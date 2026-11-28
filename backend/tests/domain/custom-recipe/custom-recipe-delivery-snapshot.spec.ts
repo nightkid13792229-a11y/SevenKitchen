@@ -26,6 +26,7 @@ function input(overrides: Partial<BuildSnapshotInput> = {}): BuildSnapshotInput 
       name: '豆豆的减重维持食谱',
       coverImageUrl: 'https://example.com/cover.jpg',
       internalId: 'r-uuid-1',
+      designRationale: '档案里记录豆豆体重偏高，所以配方以低脂为主。',
       items: [
         { name: '鸡胸肉', weightG: 320, ratioPercent: 32, preparation: '切丁煮熟' },
         { name: '糙米', weightG: 180, ratioPercent: 18 },
@@ -90,6 +91,7 @@ describe('交付内容快照', () => {
           'coverImageUrl',
           'internalId',
           'sellingPoint',
+          'designRationale',
           'dog',
           'items',
         ].sort(),
@@ -128,6 +130,18 @@ describe('交付内容快照', () => {
       expect(snapshot.generatedAt).toBe(
         new Date('2026-10-16T10:00:00+08:00').toISOString(),
       );
+    });
+
+    it('★ 设计思路随快照冻结；老输入没有该字段时为 null', () => {
+      const snapshot = buildDeliverySnapshot(input());
+      expect(snapshot.recipe.designRationale).toBe(
+        '档案里记录豆豆体重偏高，所以配方以低脂为主。',
+      );
+
+      const legacy = buildDeliverySnapshot(
+        input({ recipe: { ...input().recipe, designRationale: undefined } }),
+      );
+      expect(legacy.recipe.designRationale).toBeNull();
     });
   });
 

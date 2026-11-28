@@ -94,6 +94,13 @@ export interface SnapshotRecipe {
    * 上限 200 字，页面**默认只显示两行**，可展开。
    */
   sellingPoint?: string | null;
+  /**
+   * 面向顾客的「设计思路」（2026-11-29 加）。
+   *
+   * 来自 `Recipe.designRationale`（由订单绑定设计草稿在入仓时复制）。
+   * 定制线不再展示卖点，顾客端只看这一段；老快照没有这个键 → 页面不显示。
+   */
+  designRationale?: string | null;
   /** 封面要叠的狗信息（2026-10-18 加） */
   dog?: SnapshotDog | null;
   items: SnapshotRecipeItem[];
@@ -358,6 +365,8 @@ export function buildDeliverySnapshot(
       internalId: input.recipe.internalId ?? null,
       // 2026-10-18：封面要叠"为谁定制"，卖点要显示在封面下方
       sellingPoint: input.recipe.sellingPoint ?? null,
+      // 2026-11-29：定制线顾客端展示的是设计思路（卖点不再展示）
+      designRationale: input.recipe.designRationale ?? null,
       dog: input.dog ?? null,
       items: input.recipe.items ?? [],
     },

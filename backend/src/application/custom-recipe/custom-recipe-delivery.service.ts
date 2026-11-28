@@ -1380,6 +1380,8 @@ export class CustomRecipeDeliveryService {
       nutritionStandard: string | null;
       /** 一句话卖点（交付第 1 页封面下方那句）· 2026-10-18 */
       sellingPoint: string | null;
+      /** 面向顾客的「设计思路」（定制线交付页展示）· 2026-11-29 */
+      designRationale: string | null;
       /** 旧版单段制作步骤（DIY 卡片兼容） */
       productionSteps: string | null;
       /** 结构化制作步骤（顾客交付页优先） */
@@ -1571,6 +1573,8 @@ export class CustomRecipeDeliveryService {
         name: input.recipe.name,
         // 2026-10-18：封面下方那句话 + 封面要叠的狗信息
         sellingPoint: input.recipe.sellingPoint ?? null,
+        // 2026-11-29：定制线顾客端展示的是设计思路（卖点不再展示）
+        designRationale: input.recipe.designRationale ?? null,
         coverImageUrl: input.recipe.coverImageUrl,
         internalId: input.recipe.id,
         items,

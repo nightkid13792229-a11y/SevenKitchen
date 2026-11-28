@@ -688,6 +688,8 @@ type DesignRecipeWithItems = {
   description?: string | null;
   /** 产品展示：一句话卖点（最多 200 个字符） */
   sellingPoint?: string | null;
+  /** 面向顾客的「设计思路」（订单绑定设计专用；产品线不使用）· 2026-11-29 */
+  designRationale?: string | null;
   /** 产品展示：详情图 URL 数组 */
   detailImages?: Prisma.JsonValue | null;
   /** 产品展示：视频 URL */
@@ -6881,6 +6883,8 @@ export class RecipeDesignerService {
         coverTitle: source.coverTitle,
         description: source.description,
         sellingPoint: source.sellingPoint,
+        // 2026-11-29：售后修订草稿一并沿用设计思路
+        designRationale: source.designRationale,
         detailImages: source.detailImages,
         videoUrl: source.videoUrl,
         ...(revisionProductionSteps.length > 0
@@ -8577,6 +8581,8 @@ export class RecipeDesignerService {
       coverImageUrl: draft.coverImageUrl ?? null,
       coverTitle: draft.coverTitle ?? null,
       sellingPoint: draft.sellingPoint ?? null,
+      // 2026-11-29：交付快照的设计思路来源（订单绑定设计专用）
+      designRationale: draft.designRationale ?? null,
       detailImages: this.toJsonValue(draft.detailImages),
       videoUrl: draft.videoUrl ?? null,
       ...productionStepsData,

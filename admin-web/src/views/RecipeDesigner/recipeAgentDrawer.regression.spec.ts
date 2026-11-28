@@ -145,6 +145,20 @@ describe('AI 设计对话 · 继续讨论（2026-11-29）', () => {
   })
 })
 
+describe('AI 设计对话 · 卡片按提交位置排列（2026-11-29）', () => {
+  it('方案卡和选材卡插在提交它的消息位置，不再固定在最底部', () => {
+    expect(drawerSource).toContain('buildAgentTimeline')
+    expect(drawerSource).toContain("item.kind === 'plan'")
+    expect(drawerSource).toContain("item.kind === 'selection'")
+    expect(drawerSource.indexOf("item.kind === 'plan'")).toBeLessThan(
+      drawerSource.indexOf('agent-tool-log'),
+    )
+    expect(drawerSource.indexOf("item.kind === 'selection'")).toBeLessThan(
+      drawerSource.indexOf('agent-tool-log'),
+    )
+  })
+})
+
 describe('AI 设计对话 · 选材硬边界与一键确认（2026-11-29）', () => {
   it('提醒只统计勾选中的不可用食材，取消勾选立即消失', () => {
     expect(drawerSource).toContain('unavailableCheckedSelectionItems.length')

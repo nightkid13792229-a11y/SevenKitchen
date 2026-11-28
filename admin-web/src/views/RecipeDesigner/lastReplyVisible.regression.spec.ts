@@ -6,6 +6,6 @@ describe('AI 最后回复自动可见', () => {
     expect(drawerSource).toContain('lastAssistantMessageId')
     expect(drawerSource).toContain('scrollToMessage')
     expect(drawerSource).toContain('hasNewAssistant')
-    expect(drawerSource).toContain(':data-message-id="message.id"')
+    expect(drawerSource).toContain(':data-message-id="item.message.id"')
   })
 })

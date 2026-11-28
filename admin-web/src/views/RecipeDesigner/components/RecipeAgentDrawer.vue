@@ -36,25 +36,261 @@
         @scroll="handleScroll"
       >
         <el-empty
-          v-if="!loading && visibleMessages.length === 0 && toolMessages.length === 0"
+          v-if="!loading && timeline.length === 0 && toolMessages.length === 0"
           :image-size="64"
           description="告诉它这份食谱是做什么的，它自己取数、自己评估。"
         />
 
-        <div
-          v-for="message in visibleMessages"
-          :key="message.id"
-          class="agent-row"
-          :class="`agent-row--${message.role.toLowerCase()}`"
-          :data-message-id="message.id"
-        >
-          <span class="agent-who">{{
-            message.role === "USER" ? "我" : "AI"
-          }}</span>
-          <div class="agent-bubble">
-            {{ formatMessageContent(message.content) }}
+        <template v-for="item in timeline" :key="item.key">
+          <div
+            v-if="item.kind === 'message'"
+            class="agent-row"
+            :class="`agent-row--${item.message.role.toLowerCase()}`"
+            :data-message-id="item.message.id"
+          >
+            <span class="agent-who">{{
+              item.message.role === "USER" ? "我" : "AI"
+            }}</span>
+            <div class="agent-bubble">
+              {{ formatMessageContent(item.message.content) }}
+            </div>
           </div>
-        </div>
+
+          <div v-else-if="item.kind === 'plan'" class="agent-plan">
+            <div class="agent-plan__title">
+              营养方案{{ session.planConfirmedAt ? "（已确认）" : "（待确认）" }}
+            </div>
+            <div class="agent-plan__summary">{{ planSummary }}</div>
+            <div class="agent-plan__section-title">
+              数值约束（{{ session.plan.constraints.length }} 条）
+            </div>
+            <table
+              v-if="session.plan.constraints.length"
+              class="agent-plan__table"
+            >
+              <thead>
+                <tr>
+                  <th>约束</th>
+                  <th>范围</th>
+                  <th>单位</th>
+                  <th>依据</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in session.plan.constraints" :key="item.key">
+                  <td>{{ item.label }}</td>
+                  <td>
+                    {{
+                      formatPlanRange(
+                        item.min,
+                        item.max,
+                        item.unit,
+                        item.nutrientUnit,
+                      )
+                    }}
+                  </td>
+                  <td :title="planUnitHint(item.unit) || undefined">
+                    {{ planUnitLabel(item.unit) }}
+                  </td>
+                  <td>
+                    {{ item.source }}{{ item.basis ? ` · ${item.basis}` : "" }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-else class="agent-plan__table-note">
+              没有需要加严的数值约束；通用营养项以营养评估为准。
+            </div>
+            <div
+              v-if="session.plan.constraints.length"
+              class="agent-plan__table-note"
+            >
+              只列疾病特异性、或比通用标准更严的项；蛋白、钙磷、微量元素等未加严的通用项，会在选材后按 FEDIAF 默认标准评估。
+            </div>
+            <template v-if="visiblePlanNonNutrient.length">
+              <div class="agent-plan__section-title">
+                非数值约束（{{ visiblePlanNonNutrient.length }} 条）
+              </div>
+              <table class="agent-plan__table">
+                <thead>
+                  <tr>
+                    <th>项目</th>
+                    <th>要求</th>
+                    <th>备注</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="item in visiblePlanNonNutrient"
+                    :key="item.key"
+                  >
+                    <td>{{ item.label }}</td>
+                    <td>{{ item.value }}{{ item.unit || "" }}</td>
+                    <td>{{ item.note || "—" }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </template>
+            <div v-if="planRationale" class="agent-plan__rationale">
+              <div class="agent-plan__rationale-title">理由与建议</div>
+              <div
+                ref="rationaleRef"
+                class="agent-plan__rationale-text"
+                :class="{ 'is-collapsed': rationaleCollapsed }"
+              >
+                {{ planRationale }}
+              </div>
+              <el-button
+                v-if="rationaleOverflow"
+                size="small"
+                text
+                type="primary"
+                @click="rationaleExpanded = !rationaleExpanded"
+                >{{ rationaleExpanded ? "收起" : "展开全文" }}</el-button
+              >
+            </div>
+            <div
+              v-if="!session.planConfirmedAt"
+              class="agent-plan__actions"
+            >
+              <el-button
+                size="small"
+                type="primary"
+                :loading="deciding"
+                @click="approvePlan"
+                >{{
+                  session.phase === "PLAN"
+                    ? "确认方案，进入选材"
+                    : "重新确认方案"
+                }}</el-button
+              >
+              <el-button
+                size="small"
+                title="把光标放到下面输入框，说明要改的地方"
+                @click="startDiscussion('plan')"
+                >继续讨论</el-button
+              >
+            </div>
+            <div class="agent-plan__hint">
+              {{
+                session.planConfirmedAt
+                  ? "方案已确认，正在进入选材阶段…"
+                  : session.phase === "PLAN"
+                    ? "确认后进入选材阶段；有问题请直接回复要改的地方。"
+                    : "方案已修订，待重新确认；确认后继续核对现有选材/配方。"
+              }}
+            </div>
+
+          </div>
+
+          <div v-else-if="item.kind === 'selection'" class="agent-plan">
+            <div class="agent-plan__title">
+              食材候选{{
+                session.selectionConfirmedAt ? "（已确认）" : "（待确认）"
+              }}
+            </div>
+            <div class="agent-plan__summary">{{ session.selection.summary }}</div>
+            <table class="agent-plan__table">
+              <thead>
+                <tr>
+                  <th>选中</th>
+                  <th>名称</th>
+                  <th>理由</th>
+                  <th>状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(item, index) in selectionFoodItems" :key="index">
+                  <td>
+                    <el-checkbox
+                      :model-value="selectionChecked.includes(item.name)"
+                      :disabled="Boolean(session.selectionConfirmedAt)"
+                      @change="toggleSelectionChecked(item.name, $event)"
+                    />
+                  </td>
+                  <td>{{ item.name }}</td>
+                  <td>{{ item.reason }}</td>
+                  <td>
+                    <div class="agent-selection-status">
+                      <span>{{ dataStatusLabel(item.dataStatus) }}</span>
+                      <el-button
+                        v-if="item.dataStatus === 'MISSING'"
+                        size="small"
+                        text
+                        type="primary"
+                        @click="openIngredientCreation(item)"
+                        >新增原料</el-button
+                      >
+                      <el-button
+                        v-if="item.dataStatus === 'NEEDS_PROFILE'"
+                        size="small"
+                        text
+                        type="primary"
+                        @click="openIngredientProfile(item)"
+                        >去补档案</el-button
+                      >
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="agent-plan__table-note">
+              只列食材；补剂等配方评估出营养缺口后，在配方编辑阶段再补。
+            </div>
+            <el-alert
+              v-if="unavailableCheckedSelectionItems.length"
+              class="agent-selection-block"
+              type="error"
+              :closable="false"
+              show-icon
+              :title="`有 ${unavailableCheckedSelectionItems.length} 项勾选的食材未匹配或营养档案不全`"
+            >
+              <template #default>
+                <div>
+                  {{
+                    unavailableCheckedSelectionItems
+                      .map((item) => `${item.name}（${dataStatusLabel(item.dataStatus)}）`)
+                      .join("、")
+                  }}
+                </div>
+                <div>
+                  这些食材解决前不能进入配方编辑；不想要的可以直接取消勾选。可以让 AI 判断同物异名，或先补原料/营养档案。
+                </div>
+              </template>
+            </el-alert>
+            <div
+              v-if="uncheckedUnavailableCount > 0"
+              class="agent-plan__table-note"
+            >
+              另有 {{ uncheckedUnavailableCount }} 项不可用食材已取消勾选，不会带入配方；补好原料或档案后在对话里说一声即可重新匹配。
+            </div>
+
+            <div
+              v-if="session.phase === 'SELECT' && !session.selectionConfirmedAt"
+              class="agent-plan__actions"
+            >
+              <el-button
+                size="small"
+                type="primary"
+                :loading="deciding"
+                :disabled="
+                  selectionChecked.length === 0 ||
+                  unavailableCheckedSelectionItems.length > 0
+                "
+                @click="approveSelection"
+                >确认选材，开始设计</el-button
+              >
+            </div>
+            <div class="agent-plan__hint">
+              {{
+                session.selectionConfirmedAt
+                  ? "选材已确认；可在对话里继续调整配方。"
+                  : "确认后进入配方编辑阶段；想删减食材，可以直接在下面告诉 AI。"
+              }}
+            </div>
+
+          </div>
+        </template>
 
         <details v-if="toolMessages.length" class="agent-tool-log">
           <summary>
@@ -76,245 +312,6 @@
 
         <div v-if="session?.lastError" class="agent-error">
           {{ session.lastError }}
-        </div>
-
-        <div
-          v-if="session?.plan && !session.planConfirmedAt"
-          class="agent-plan"
-        >
-          <div class="agent-plan__title">
-            营养方案{{ session.planConfirmedAt ? "（已确认）" : "（待确认）" }}
-          </div>
-          <div class="agent-plan__summary">{{ planSummary }}</div>
-          <div class="agent-plan__section-title">
-            数值约束（{{ session.plan.constraints.length }} 条）
-          </div>
-          <table
-            v-if="session.plan.constraints.length"
-            class="agent-plan__table"
-          >
-            <thead>
-              <tr>
-                <th>约束</th>
-                <th>范围</th>
-                <th>单位</th>
-                <th>依据</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in session.plan.constraints" :key="item.key">
-                <td>{{ item.label }}</td>
-                <td>
-                  {{
-                    formatPlanRange(
-                      item.min,
-                      item.max,
-                      item.unit,
-                      item.nutrientUnit,
-                    )
-                  }}
-                </td>
-                <td :title="planUnitHint(item.unit) || undefined">
-                  {{ planUnitLabel(item.unit) }}
-                </td>
-                <td>
-                  {{ item.source }}{{ item.basis ? ` · ${item.basis}` : "" }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <div v-else class="agent-plan__table-note">
-            没有需要加严的数值约束；通用营养项以营养评估为准。
-          </div>
-          <div
-            v-if="session.plan.constraints.length"
-            class="agent-plan__table-note"
-          >
-            只列疾病特异性、或比通用标准更严的项；蛋白、钙磷、微量元素等未加严的通用项，会在选材后按 FEDIAF 默认标准评估。
-          </div>
-          <template v-if="visiblePlanNonNutrient.length">
-            <div class="agent-plan__section-title">
-              非数值约束（{{ visiblePlanNonNutrient.length }} 条）
-            </div>
-            <table class="agent-plan__table">
-              <thead>
-                <tr>
-                  <th>项目</th>
-                  <th>要求</th>
-                  <th>备注</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="item in visiblePlanNonNutrient"
-                  :key="item.key"
-                >
-                  <td>{{ item.label }}</td>
-                  <td>{{ item.value }}{{ item.unit || "" }}</td>
-                  <td>{{ item.note || "—" }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </template>
-          <div v-if="planRationale" class="agent-plan__rationale">
-            <div class="agent-plan__rationale-title">理由与建议</div>
-            <div
-              ref="rationaleRef"
-              class="agent-plan__rationale-text"
-              :class="{ 'is-collapsed': rationaleCollapsed }"
-            >
-              {{ planRationale }}
-            </div>
-            <el-button
-              v-if="rationaleOverflow"
-              size="small"
-              text
-              type="primary"
-              @click="rationaleExpanded = !rationaleExpanded"
-              >{{ rationaleExpanded ? "收起" : "展开全文" }}</el-button
-            >
-          </div>
-          <div
-            v-if="!session.planConfirmedAt"
-            class="agent-plan__actions"
-          >
-            <el-button
-              size="small"
-              type="primary"
-              :loading="deciding"
-              @click="approvePlan"
-              >{{
-                session.phase === "PLAN"
-                  ? "确认方案，进入选材"
-                  : "重新确认方案"
-              }}</el-button
-            >
-            <el-button
-              size="small"
-              title="把光标放到下面输入框，说明要改的地方"
-              @click="startDiscussion('plan')"
-              >继续讨论</el-button
-            >
-          </div>
-          <div class="agent-plan__hint">
-            {{
-              session.planConfirmedAt
-                ? "方案已确认，正在进入选材阶段…"
-                : session.phase === "PLAN"
-                  ? "确认后进入选材阶段；有问题请直接回复要改的地方。"
-                  : "方案已修订，待重新确认；确认后继续核对现有选材/配方。"
-            }}
-          </div>
-        </div>
-
-        <div
-          v-if="session?.selection && !session.selectionConfirmedAt"
-          class="agent-plan"
-        >
-          <div class="agent-plan__title">
-            食材候选{{
-              session.selectionConfirmedAt ? "（已确认）" : "（待确认）"
-            }}
-          </div>
-          <div class="agent-plan__summary">{{ session.selection.summary }}</div>
-          <table class="agent-plan__table">
-            <thead>
-              <tr>
-                <th>选中</th>
-                <th>名称</th>
-                <th>理由</th>
-                <th>状态</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(item, index) in selectionFoodItems" :key="index">
-                <td>
-                  <el-checkbox
-                    :model-value="selectionChecked.includes(item.name)"
-                    :disabled="Boolean(session.selectionConfirmedAt)"
-                    @change="toggleSelectionChecked(item.name, $event)"
-                  />
-                </td>
-                <td>{{ item.name }}</td>
-                <td>{{ item.reason }}</td>
-                <td>
-                  <div class="agent-selection-status">
-                    <span>{{ dataStatusLabel(item.dataStatus) }}</span>
-                    <el-button
-                      v-if="item.dataStatus === 'MISSING'"
-                      size="small"
-                      text
-                      type="primary"
-                      @click="openIngredientCreation(item)"
-                      >新增原料</el-button
-                    >
-                    <el-button
-                      v-if="item.dataStatus === 'NEEDS_PROFILE'"
-                      size="small"
-                      text
-                      type="primary"
-                      @click="openIngredientProfile(item)"
-                      >去补档案</el-button
-                    >
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <div class="agent-plan__table-note">
-            只列食材；补剂等配方评估出营养缺口后，在配方编辑阶段再补。
-          </div>
-          <el-alert
-            v-if="unavailableCheckedSelectionItems.length"
-            class="agent-selection-block"
-            type="error"
-            :closable="false"
-            show-icon
-            :title="`有 ${unavailableCheckedSelectionItems.length} 项勾选的食材未匹配或营养档案不全`"
-          >
-            <template #default>
-              <div>
-                {{
-                  unavailableCheckedSelectionItems
-                    .map((item) => `${item.name}（${dataStatusLabel(item.dataStatus)}）`)
-                    .join("、")
-                }}
-              </div>
-              <div>
-                这些食材解决前不能进入配方编辑；不想要的可以直接取消勾选。可以让 AI 判断同物异名，或先补原料/营养档案。
-              </div>
-            </template>
-          </el-alert>
-          <div
-            v-if="uncheckedUnavailableCount > 0"
-            class="agent-plan__table-note"
-          >
-            另有 {{ uncheckedUnavailableCount }} 项不可用食材已取消勾选，不会带入配方；补好原料或档案后在对话里说一声即可重新匹配。
-          </div>
-
-          <div
-            v-if="session.phase === 'SELECT' && !session.selectionConfirmedAt"
-            class="agent-plan__actions"
-          >
-            <el-button
-              size="small"
-              type="primary"
-              :loading="deciding"
-              :disabled="
-                selectionChecked.length === 0 ||
-                unavailableCheckedSelectionItems.length > 0
-              "
-              @click="approveSelection"
-              >确认选材，开始设计</el-button
-            >
-          </div>
-          <div class="agent-plan__hint">
-            {{
-              session.selectionConfirmedAt
-                ? "选材已确认；可在对话里继续调整配方。"
-                : "确认后进入配方编辑阶段；想删减食材，可以直接在下面告诉 AI。"
-            }}
-          </div>
         </div>
 
         <div
@@ -469,6 +466,7 @@ import {
   planUnitHint,
   planUnitLabel,
 } from "@/utils/recipeDesigner/planConstraints";
+import { buildAgentTimeline } from "@/views/RecipeDesigner/agentTimeline";
 import { sameSelectionCatalog } from "@/views/RecipeDesigner/selectionCatalog";
 
 const props = defineProps<{ modelValue: boolean; draftId: string }>();
@@ -610,17 +608,20 @@ const finishReadiness = computed<{
   }
 });
 
-/** 方案/选材已经用卡片展示，旧的摘要文字隐藏，避免重复。 */
-const visibleMessages = computed(() =>
-  messages.value.filter(
-    (message) =>
-      message.role !== "TOOL" &&
-      !(
-        message.role === "ASSISTANT" &&
-        (message.content.startsWith("【方案待确认】") ||
-          message.content.startsWith("【选材待确认】"))
-      ),
-  ),
+/** 方案/选材卡按提交位置插入时间线；旧摘要文字隐藏，避免重复。 */
+const planCardVisible = computed(
+  () => Boolean(session.value?.plan) && !session.value?.planConfirmedAt,
+);
+const selectionCardVisible = computed(
+  () =>
+    Boolean(session.value?.selection) && !session.value?.selectionConfirmedAt,
+);
+const timeline = computed(() =>
+  buildAgentTimeline({
+    messages: messages.value,
+    planCardVisible: planCardVisible.value,
+    selectionCardVisible: selectionCardVisible.value,
+  }),
 );
 const toolMessages = computed(() =>
   messages.value.filter((message) => message.role === "TOOL"),

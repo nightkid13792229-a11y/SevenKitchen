@@ -375,7 +375,9 @@ Expected: FAIL（模块不存在）。
    选第一条 `plan` 与 `selection` 都非空的对象（`plan as AgentNutritionPlan`、
    `selection as AgentSelection`），否则为 `null`。
    再按草稿 `series.orderId` 查**本单**问卷（`customRecipeOrder.findFirst`，
-   不带 `status: CANCELLED`）；查不到时回退 `insight.customRecipeOrder`。
+   不带 `status: CANCELLED`）；`series.order_id` 存的是
+   `custom_recipe_order.id`（内部 uuid，不是对外 `CR...` 订单号），
+   所以 where 用 `id` 而不是 `orderId`；查不到时回退 `insight.customRecipeOrder`。
 5. `const { assessment } = await this.designer.evaluateDraftLaunchReadiness(draft);`
 6. 组 payload（只挑字段，不整包透传 insight）：
 
@@ -383,7 +385,7 @@ Expected: FAIL（模块不存在）。
 {
   task: 'write_design_rationale',
   dog: { name, breedName, ageMonths, weightKg, bcsScore, lifeStageLabel, isNeutered, activityLevel },
-  // currentOrder = 本单问卷；没有 series.orderId 时回退 insight.customRecipeOrder
+  // currentOrder = 按 series.orderId（内部 uuid）查到的本单问卷；查不到时回退 insight.customRecipeOrder
   ownerInput: currentOrder ? { targetGoal, needsHealthManagement, allergies,
     allergyText, medicalConditions, stomachConditions, preferredIngredients,
     dislikedIngredients, additionalNotes, currentFoodMain, changeReasons } : null,

@@ -90,7 +90,8 @@ function draftRecord(overrides: Record<string, unknown> = {}) {
       id: 'series-1',
       name: '鸭肉成犬配方',
       designMode: 'ORDER',
-      orderId: 'order-1',
+      // series.order_id 存的是 custom_recipe_order.id（内部 uuid），不是 CR 订单号
+      orderId: 'order-uuid-b',
       orderQuantity: 1,
     },
     items: [
@@ -180,7 +181,7 @@ function insightRecord(overrides: Record<string, unknown> = {}) {
       attachments: ['https://cos.example.com/checkup.jpg'],
     },
     customRecipeOrder: {
-      orderId: 'order-1',
+      orderId: 'CR202611290000',
       status: 'PAID',
       targetGoal: 'MAINTAIN',
       needsHealthManagement: true,
@@ -357,7 +358,8 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
   it('本单问卷按草稿所属订单取值，而不是狗最近一笔订单', async () => {
     const { service, prisma } = createService({
       currentOrder: {
-        orderId: 'order-1',
+        // 对外的 CR 订单号与 series.order_id（内部 uuid）是两个东西
+        orderId: 'CR202611290001',
         status: 'PAID',
         targetGoal: 'LOSE_WEIGHT',
         needsHealthManagement: true,
@@ -383,12 +385,16 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     expect(prisma.customRecipeOrder.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          orderId: 'order-1',
+          id: 'order-uuid-b',
           dogId: 'dog-1',
           status: { not: 'CANCELLED' },
         },
       }),
     );
+    // series.order_id 是内部 uuid：绝不能拿它去比业务订单号 orderId
+    const where = (prisma.customRecipeOrder.findFirst.mock.calls[0][0] as any)
+      .where;
+    expect(where).not.toHaveProperty('orderId');
     // 洞察里是另一张订单（MAINTAIN / 容易软便），payload 必须用本单的
     const payload = (callDeepSeekJson.mock.calls[0][0] as any).userPayload;
     expect(payload.ownerInput.targetGoal).toBe('LOSE_WEIGHT');

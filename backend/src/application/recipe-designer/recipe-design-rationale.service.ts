@@ -301,23 +301,24 @@ export class RecipeDesignRationaleService {
    * 顾客在本单填写的问卷。
    *
    * `insight.customRecipeOrder` 是**这只狗最近一笔**非取消订单（设计器面板用），
-   * 售后改稿或多份订单时会指到别的单。这里按草稿的 `series.orderId` 精确定位；
-   * 查不到（老数据没有 series/orderId、或订单已取消）时回退到洞察，
-   * 保证旧单仍能生成。
+   * 售后改稿或多份订单时会指到别的单。`series.orderId` 存的是
+   * `custom_recipe_order.id`（内部 uuid，**不是**对外的 `CR...` 订单号），
+   * 所以必须按 `id` 精确定位；查不到（老数据没有 series/orderId、或订单已取消）
+   * 时回退到洞察，保证旧单仍能生成。
    */
   private async loadOwnerInput(
     draft: any,
     dogId: string,
     fallback: OwnerInputOrder | null,
   ): Promise<OwnerInputOrder | null> {
-    const orderId = String(draft.series?.orderId ?? '').trim();
-    if (!orderId) {
+    const seriesOrderUuid = String(draft.series?.orderId ?? '').trim();
+    if (!seriesOrderUuid) {
       return fallback;
     }
 
     const order = await this.prisma.customRecipeOrder.findFirst({
       where: {
-        orderId,
+        id: seriesOrderUuid,
         dogId,
         status: { not: CustomRecipeStatus.CANCELLED },
       },

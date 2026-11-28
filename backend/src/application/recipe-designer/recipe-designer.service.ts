@@ -1071,7 +1071,7 @@ type EditableDesignRecipeRecord = {
   publishedAt: Date | null;
 };
 
-type RecipeDesignerAccessInput =
+export type RecipeDesignerAccessInput =
   | string
   | {
       userId: string;

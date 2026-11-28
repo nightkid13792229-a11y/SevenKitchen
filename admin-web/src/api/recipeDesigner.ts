@@ -528,7 +528,10 @@ export interface AgentPlanConstraint {
   label: string;
   min: number | null;
   max: number | null;
+  /** 评估口径枚举：PERCENT_DM / PER_1000_KCAL / PER_MJ / G_PER_DAY / OTHER */
   unit: string;
+  /** 该营养素的计量单位（g / mg / ug / IU）；后端可能不填 */
+  nutrientUnit?: string;
   basis: string;
   source: string;
   citationId?: string;

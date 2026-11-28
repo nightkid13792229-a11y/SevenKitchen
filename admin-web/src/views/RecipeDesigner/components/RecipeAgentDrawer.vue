@@ -104,8 +104,19 @@
             <tbody>
               <tr v-for="item in session.plan.constraints" :key="item.key">
                 <td>{{ item.label }}</td>
-                <td>{{ formatRange(item.min, item.max) }}</td>
-                <td>{{ item.unit }}</td>
+                <td>
+                  {{
+                    formatPlanRange(
+                      item.min,
+                      item.max,
+                      item.unit,
+                      item.nutrientUnit,
+                    )
+                  }}
+                </td>
+                <td :title="planUnitHint(item.unit) || undefined">
+                  {{ planUnitLabel(item.unit) }}
+                </td>
                 <td>
                   {{ item.source }}{{ item.basis ? ` · ${item.basis}` : "" }}
                   <el-tag
@@ -165,13 +176,14 @@
           <div v-if="planRationale" class="agent-plan__rationale">
             <div class="agent-plan__rationale-title">理由与建议</div>
             <div
+              ref="rationaleRef"
               class="agent-plan__rationale-text"
-              :class="{ 'is-collapsed': !rationaleExpanded }"
+              :class="{ 'is-collapsed': rationaleCollapsed }"
             >
               {{ planRationale }}
             </div>
             <el-button
-              v-if="planRationale.length > 600"
+              v-if="rationaleOverflow"
               size="small"
               text
               type="primary"
@@ -187,7 +199,7 @@
               size="small"
               type="primary"
               :loading="deciding"
-              @click="decidePlan('APPROVE')"
+              @click="approvePlan"
               >{{
                 session.phase === "PLAN"
                   ? "确认方案，进入选材"
@@ -196,8 +208,8 @@
             >
             <el-button
               size="small"
-              :loading="deciding"
-              @click="decidePlan('CONTINUE')"
+              title="把光标放到下面输入框，说明要改的地方"
+              @click="startDiscussion('plan')"
               >继续讨论</el-button
             >
           </div>
@@ -342,13 +354,13 @@
               :disabled="
                 selectionDirty || unavailableCheckedSelectionItems.length > 0
               "
-              @click="decideSelection('APPROVE')"
+              @click="approveSelection"
               >确认选材，开始设计</el-button
             >
             <el-button
               size="small"
-              :loading="deciding"
-              @click="decideSelection('CONTINUE')"
+              title="把光标放到下面输入框，说明要改的地方"
+              @click="startDiscussion('selection')"
               >继续讨论</el-button
             >
           </div>
@@ -491,6 +503,7 @@
 
       <div class="agent-compose">
         <el-input
+          ref="composeRef"
           v-model="input"
           type="textarea"
           :rows="3"
@@ -528,7 +541,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   recipeDesignerApi,
@@ -536,6 +549,11 @@ import {
   type AgentSession,
 } from "@/api/recipeDesigner";
 import { CFCT_CLASS_OPTIONS } from "@/types/ingredient";
+import {
+  formatPlanRange,
+  planUnitHint,
+  planUnitLabel,
+} from "@/utils/recipeDesigner/planConstraints";
 
 const props = defineProps<{ modelValue: boolean; draftId: string }>();
 const emit = defineEmits<{
@@ -657,7 +675,42 @@ const planSummary = computed(() =>
 const planRationale = computed(() =>
   stripMedicationText(session.value?.plan?.rationale ?? ""),
 );
+
+/**
+ * 理由与建议的折叠（2026-11-29）。
+ *
+ * 过去按“字数 > 600”显示展开按钮，但折叠高度只有 180px：
+ * 一段 160 字的理由已经超过 7 行，却没有按钮，永久只看得到一半。
+ * 现在按真实渲染高度判断，只有真的被裁掉才出现展开/收起。
+ */
+const RATIONALE_COLLAPSE_HEIGHT = 180;
+const rationaleRef = ref<HTMLElement | null>(null);
 const rationaleExpanded = ref(false);
+const rationaleOverflow = ref(false);
+const rationaleCollapsed = computed(
+  () => rationaleOverflow.value && !rationaleExpanded.value,
+);
+
+function measureRationale() {
+  const element = rationaleRef.value;
+  if (!element) {
+    rationaleOverflow.value = false;
+    return;
+  }
+  // scrollHeight 是完整内容高度，折叠与否都能量；再加 2px 容差避免亚像素误判。
+  rationaleOverflow.value =
+    element.scrollHeight > RATIONALE_COLLAPSE_HEIGHT + 2;
+}
+
+watch(planRationale, async () => {
+  rationaleExpanded.value = false;
+  await nextTick();
+  measureRationale();
+});
+
+function handleViewportResize() {
+  if (props.modelValue) measureRationale();
+}
 const unverifiedCitations = computed(
   () => new Set(session.value?.citationAudit?.unverified ?? []),
 );
@@ -733,6 +786,7 @@ const toolMessages = computed(() =>
   messages.value.filter((message) => message.role === "TOOL"),
 );
 const input = ref("");
+const composeRef = ref<{ focus: () => void } | null>(null);
 const sending = ref(false);
 const deciding = ref(false);
 const decidingSupplement = ref(false);
@@ -910,13 +964,6 @@ async function send() {
   }
 }
 
-function formatRange(min: number | null, max: number | null): string {
-  if (min !== null && max !== null) return `${min}–${max}`;
-  if (min !== null) return `≥${min}`;
-  if (max !== null) return `≤${max}`;
-  return "—";
-}
-
 function dataStatusLabel(status: string): string {
   if (status === "MISSING") return "原料库没有";
   if (status === "NEEDS_PROFILE") return "营养档案不全";
@@ -946,15 +993,34 @@ async function rematchSelection() {
   }
 }
 
-async function decidePlan(decision: "APPROVE" | "CONTINUE") {
+async function approvePlan() {
   if (!session.value || deciding.value) return;
   deciding.value = true;
   try {
-    await recipeDesignerApi.confirmAgentPlan(props.draftId, decision);
+    await recipeDesignerApi.confirmAgentPlan(props.draftId, "APPROVE");
     await loadSession();
   } finally {
     deciding.value = false;
   }
+}
+
+const DISCUSSION_PREFIX: Record<"plan" | "selection", string> = {
+  plan: "方案需要调整：",
+  selection: "选材需要调整：",
+};
+
+/**
+ * 继续讨论（2026-11-29）。
+ *
+ * 过去这个按钮只把会话状态写回“等你回答”，不发消息、也不开新一轮，
+ * 点下去界面没有任何变化，等于没点。现在改成：把光标放进输入框，
+ * 空输入时预填一句开头，让人直接在下面说清要改哪里。
+ * 不再调后端，避免和正在跑的一轮抢会话状态。
+ */
+async function startDiscussion(kind: "plan" | "selection") {
+  if (!input.value.trim()) input.value = DISCUSSION_PREFIX[kind];
+  await nextTick();
+  composeRef.value?.focus();
 }
 
 async function revertRun() {
@@ -1007,22 +1073,19 @@ async function decideSupplement(decision: "ACCEPT" | "DECLINE") {
   }
 }
 
-async function decideSelection(decision: "APPROVE" | "CONTINUE") {
+async function approveSelection() {
   if (!session.value || deciding.value) return;
-  if (decision === "APPROVE" && selectionDirty.value) {
+  if (selectionDirty.value) {
     ElMessage.warning("请先保存选中清单");
     return;
   }
-  if (
-    decision === "APPROVE" &&
-    unavailableCheckedSelectionItems.value.length > 0
-  ) {
+  if (unavailableCheckedSelectionItems.value.length > 0) {
     ElMessage.warning("勾选的食材里还有未匹配或档案不全的，不能确认选材");
     return;
   }
   deciding.value = true;
   try {
-    await recipeDesignerApi.confirmAgentSelection(props.draftId, decision);
+    await recipeDesignerApi.confirmAgentSelection(props.draftId, "APPROVE");
     await loadSession();
   } finally {
     deciding.value = false;
@@ -1086,7 +1149,12 @@ watch(
   { immediate: true },
 );
 
+onMounted(() => {
+  window.addEventListener("resize", handleViewportResize);
+});
+
 onBeforeUnmount(() => {
+  window.removeEventListener("resize", handleViewportResize);
   if (timer !== null) {
     window.clearInterval(timer);
     timer = null;
@@ -1104,6 +1172,8 @@ watch(
       window.clearInterval(timer);
       timer = null;
     }
+    // 抽屉关闭时内容是隐藏的，量不出高度；每次打开重新量一次。
+    if (value) void nextTick(measureRationale);
   },
 );
 </script>

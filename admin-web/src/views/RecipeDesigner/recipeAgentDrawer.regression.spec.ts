@@ -97,10 +97,51 @@ describe('AI 设计对话 · 营养方案排版', () => {
 })
 
 describe('AI 设计对话 · 长理由折叠', () => {
-  it('理由超过 600 字可展开/收起', () => {
+  it('理由按真实渲染高度决定是否折叠，不再按 600 字门槛', () => {
+    // 旧实现：折叠高度 180px，但展开按钮只在字数 > 600 时出现，
+    // 160 字左右的长理由被永久裁掉一半。
     expect(drawerSource).toContain('rationaleExpanded')
+    expect(drawerSource).toContain('rationaleOverflow')
+    expect(drawerSource).toContain('measureRationale')
     expect(drawerSource).toContain('展开全文')
     expect(drawerSource).toContain('is-collapsed')
+    expect(drawerSource).not.toContain('planRationale.length > 600')
+  })
+
+  it('换方案时重新量高度并收起', () => {
+    expect(drawerSource).toContain('watch(planRationale')
+    expect(drawerSource).toContain('window.addEventListener("resize"')
+    expect(drawerSource).toContain('window.removeEventListener("resize"')
+  })
+})
+
+describe('AI 设计对话 · 方案卡单位展示（2026-11-29）', () => {
+  it('单位枚举翻成中文口径，范围补单位', () => {
+    expect(drawerSource).toContain('planUnitLabel(item.unit)')
+    expect(drawerSource).toContain('formatPlanRange(')
+    expect(drawerSource).toContain('item.nutrientUnit')
+    expect(drawerSource).toContain('planUnitHint(item.unit)')
+  })
+
+  it('不再直接渲染英文枚举和裸数值', () => {
+    expect(drawerSource).not.toContain('{{ item.unit }}')
+    expect(drawerSource).not.toContain('formatRange(item.min, item.max)')
+  })
+})
+
+describe('AI 设计对话 · 继续讨论（2026-11-29）', () => {
+  it('继续讨论把光标送进输入框，不再空转调后端', () => {
+    expect(drawerSource).toContain("startDiscussion('plan')")
+    expect(drawerSource).toContain("startDiscussion('selection')")
+    expect(drawerSource).toContain('composeRef.value?.focus()')
+    expect(drawerSource).not.toContain("decidePlan('CONTINUE')")
+    expect(drawerSource).not.toContain("decideSelection('CONTINUE')")
+  })
+
+  it('空输入时预填一句开头，已有草稿不覆盖', () => {
+    expect(drawerSource).toContain('if (!input.value.trim()) input.value =')
+    expect(drawerSource).toContain('方案需要调整：')
+    expect(drawerSource).toContain('选材需要调整：')
   })
 })
 

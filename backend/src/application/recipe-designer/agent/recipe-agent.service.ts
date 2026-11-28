@@ -921,6 +921,15 @@ export class RecipeAgentService implements OnModuleInit {
         draftId,
         access,
       );
+      /**
+       * 生成要跑几秒到十几秒：这期间老板可能已经自己写好一版并保存了。
+       * 写回前先重读一次，已有内容就不覆盖（与 finish 门槛的
+       * 「不冲掉老板手改的版本」同一条原则）。
+       */
+      const latest = (await this.designer.getDraft(draftId, access)) as any;
+      if (String(latest.designRationale ?? '').trim()) {
+        return;
+      }
       await this.designer.updateDraftPresentation(
         draftId,
         { designRationale: result.designRationale },

@@ -37,6 +37,7 @@ function draftRecord(overrides: Record<string, unknown> = {}) {
     coverTitle: '鸡肉成犬',
     description: '鲜鸡肉为主料，适合成犬日常维持。',
     sellingPoint: '鲜肉低敏，日常维持',
+    designRationale: null,
     detailImages: ['https://img.example.com/detail.jpg'],
     videoUrl: null,
     productionStepsJson: [{ sortOrder: 1, instruction: '食材称重后混合' }],
@@ -80,6 +81,7 @@ function presentationSnapshot(overrides: Record<string, unknown> = {}) {
     coverTitle: '鸡肉成犬',
     description: '鲜鸡肉为主料，适合成犬日常维持。',
     sellingPoint: '鲜肉低敏，日常维持',
+    designRationale: null,
     detailImages: ['https://img.example.com/detail.jpg'],
     videoUrl: null,
     ...overrides,
@@ -154,6 +156,39 @@ describe('RecipeDesignerService · draft presentation', () => {
         coverTitle: '鸡肉成犬',
       }),
     );
+  });
+
+  it('saves the design rationale and returns it in the snapshot', async () => {
+    prisma.designRecipe.update.mockResolvedValue(
+      presentationSnapshot({ designRationale: '档案里记录……' }),
+    );
+
+    const result = await (service as any).updateDraftPresentation(
+      'draft-1',
+      { designRationale: '档案里记录……' },
+      STAFF_ACCESS,
+    );
+
+    expect(prisma.designRecipe.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ designRationale: '档案里记录……' }),
+      }),
+    );
+    expect(result).toEqual(
+      expect.objectContaining({ designRationale: '档案里记录……' }),
+    );
+  });
+
+  it('rejects a design rationale longer than 2000 characters', async () => {
+    await expect(
+      (service as any).updateDraftPresentation(
+        'draft-1',
+        { designRationale: '写'.repeat(2001) },
+        STAFF_ACCESS,
+      ),
+    ).rejects.toThrow('设计思路不能超过2000个字符');
+
+    expect(prisma.designRecipe.update).not.toHaveBeenCalled();
   });
 
   it('rejects over-long presentation text and non-string detail images at the service boundary', async () => {

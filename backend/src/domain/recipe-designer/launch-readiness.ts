@@ -70,6 +70,7 @@ export type LaunchReadinessWarningCode =
   | 'MISSING_NUTRITION_DATA'
   | 'NUTRIENT_OUT_OF_RANGE'
   | 'AI_DELIVERY_WARNING'
+  | 'DESIGN_RATIONALE_MISSING'
   | 'TARGET_HEALTH_TAGS_MISSING'
   | 'INGREDIENT_COST_MISSING';
 
@@ -175,6 +176,8 @@ export interface LaunchReadinessPresentationInput {
   coverTitle?: string | null;
   description?: string | null;
   sellingPoint?: string | null;
+  /** 面向顾客的「设计思路」（订单绑定设计专用）· 2026-11-29 */
+  designRationale?: string | null;
   applicableLifeStages?: string[] | null;
   targetHealthTags?: string[] | null;
 }
@@ -446,6 +449,20 @@ export const buildDraftLaunchReadiness = (
         scope: 'ORDER',
         message: '订单设计未绑定顾客爱犬，请从订单重新打开设计',
         field: 'customerDogId',
+      });
+    }
+
+    /**
+     * 设计思路只提醒、不阻断（2026-11-29 老板定）：
+     * 老单不要求补写；新单由设计 Agent 完成时自动写初稿。
+     * 硬挡会把已经「加入待提交」的老单重新变成不可交付。
+     */
+    if (!normalizeText(presentation.designRationale)) {
+      warnings.push({
+        code: 'DESIGN_RATIONALE_MISSING',
+        scope: 'PRESENTATION',
+        message: '还没写设计思路：顾客在交付页会看不到这段说明',
+        field: 'designRationale',
       });
     }
   } else if (requirePresentation) {

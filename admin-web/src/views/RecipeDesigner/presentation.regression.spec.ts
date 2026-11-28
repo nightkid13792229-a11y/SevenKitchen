@@ -24,6 +24,7 @@ describe('产品展示 · API 与类型契约', () => {
       'coverTitle?: string | null',
       'description?: string | null',
       'sellingPoint?: string | null',
+      'designRationale?: string | null',
       'detailImages?: string[] | null',
       'videoUrl?: string | null'
     ]) {
@@ -43,6 +44,7 @@ describe('产品展示 · API 与类型契约', () => {
       'coverTitle?: string | null',
       'description?: string | null',
       'sellingPoint?: string | null',
+      'designRationale?: string | null',
       'detailImages?: string[] | null',
       'videoUrl?: string | null',
       'customerDogId?: string | null',

@@ -154,6 +154,7 @@ function designDraft(overrides: Record<string, unknown> = {}) {
     coverTitle: '鸡肉成犬',
     description: '鲜鸡肉为主料，适合成犬日常维持。',
     sellingPoint: '鲜肉低敏，日常维持',
+    designRationale: '档案里记录……',
     detailImages: ['https://img.example.com/detail.jpg'],
     videoUrl: null,
     productionStepsJson: [

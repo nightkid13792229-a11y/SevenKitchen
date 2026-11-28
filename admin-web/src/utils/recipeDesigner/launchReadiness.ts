@@ -30,6 +30,7 @@ export const LAUNCH_READINESS_FIELD_LABELS: Record<string, string> = {
   coverTitle: '封面标题',
   description: '详情描述',
   sellingPoint: '一句话卖点',
+  designRationale: '设计思路',
   applicableLifeStages: '适用生命阶段',
   targetHealthTags: '目标健康标签',
   'series.orderId': '订单号',

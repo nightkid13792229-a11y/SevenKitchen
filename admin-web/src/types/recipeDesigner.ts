@@ -148,6 +148,8 @@ export interface UpdateDraftPresentationPayload {
   coverTitle?: string | null
   description?: string | null
   sellingPoint?: string | null
+  /** 面向顾客的「设计思路」（订单绑定设计专用）· 2026-11-29 */
+  designRationale?: string | null
   detailImages?: string[] | null
   videoUrl?: string | null
 }
@@ -160,6 +162,7 @@ export interface DraftPresentationSnapshot {
   coverTitle: string | null
   description: string | null
   sellingPoint: string | null
+  designRationale: string | null
   detailImages: string[] | null
   videoUrl: string | null
 }
@@ -217,6 +220,7 @@ export type LaunchReadinessWarningCode =
   | 'REVIEW_REQUIRED'
   | 'MISSING_NUTRITION_DATA'
   | 'NUTRIENT_OUT_OF_RANGE'
+  | 'DESIGN_RATIONALE_MISSING'
   | 'TARGET_HEALTH_TAGS_MISSING'
   | 'AI_DELIVERY_WARNING'
 
@@ -633,6 +637,8 @@ export interface DesignRecipeDraftDetail {
   coverTitle?: string | null
   description?: string | null
   sellingPoint?: string | null
+  /** 面向顾客的「设计思路」（订单绑定设计专用）· 2026-11-29 */
+  designRationale?: string | null
   /** 详情图 URL 数组（后端存 JSON，读取时做数组归一化） */
   detailImages?: string[] | null
   videoUrl?: string | null

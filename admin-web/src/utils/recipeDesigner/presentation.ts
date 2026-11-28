@@ -21,7 +21,9 @@ import type {
 export const RECIPE_PRESENTATION_LIMITS = {
   coverTitle: 20,
   sellingPoint: 200,
-  description: 4000
+  description: 4000,
+  /** 面向顾客的「设计思路」上限（订单绑定设计专用）· 2026-11-29 */
+  designRationale: 2000
 } as const
 
 /** 封面图上传限制（与食谱管理里的封面图规则一致） */
@@ -37,6 +39,7 @@ export interface RecipePresentationForm {
   coverTitle: string
   description: string
   sellingPoint: string
+  designRationale: string
   applicableLifeStages: string[]
   targetHealthTags: string[]
 }
@@ -80,6 +83,7 @@ export function emptyPresentationForm(): RecipePresentationForm {
     coverTitle: '',
     description: '',
     sellingPoint: '',
+    designRationale: '',
     applicableLifeStages: [],
     targetHealthTags: []
   }
@@ -95,6 +99,7 @@ export function buildPresentationForm(
           | 'coverTitle'
           | 'description'
           | 'sellingPoint'
+          | 'designRationale'
           | 'applicableLifeStages'
           | 'targetHealthTags'
         >
@@ -107,6 +112,7 @@ export function buildPresentationForm(
     coverTitle: normalizeText(draft?.coverTitle),
     description: normalizeText(draft?.description),
     sellingPoint: normalizeText(draft?.sellingPoint),
+    designRationale: normalizeText(draft?.designRationale),
     applicableLifeStages: normalizePresentationStrings(
       draft?.applicableLifeStages
     ),
@@ -123,6 +129,7 @@ export function clonePresentationForm(
     coverTitle: form.coverTitle,
     description: form.description,
     sellingPoint: form.sellingPoint,
+    designRationale: form.designRationale,
     applicableLifeStages: [...form.applicableLifeStages],
     targetHealthTags: [...form.targetHealthTags]
   }
@@ -130,7 +137,12 @@ export function clonePresentationForm(
 
 function assignTextPatch(
   patch: UpdateDraftPresentationPayload,
-  key: 'coverImageUrl' | 'coverTitle' | 'description' | 'sellingPoint',
+  key:
+    | 'coverImageUrl'
+    | 'coverTitle'
+    | 'description'
+    | 'sellingPoint'
+    | 'designRationale',
   form: RecipePresentationForm,
   baseline: RecipePresentationForm
 ): void {
@@ -156,6 +168,7 @@ export function buildPresentationPatch(
   assignTextPatch(patch, 'coverTitle', form, baseline)
   assignTextPatch(patch, 'description', form, baseline)
   assignTextPatch(patch, 'sellingPoint', form, baseline)
+  assignTextPatch(patch, 'designRationale', form, baseline)
   return patch
 }
 

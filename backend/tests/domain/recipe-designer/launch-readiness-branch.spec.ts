@@ -277,6 +277,53 @@ describe('buildDraftLaunchReadiness · presentation and design branch', () => {
     expect(codes(catalogReadiness.blockers)).not.toContain('ORDER_ID_REQUIRED');
   });
 
+  it('warns instead of blocking when an ORDER draft has no design rationale', () => {
+    const readiness = buildDraftLaunchReadiness(
+      baseInput({
+        designMode: 'ORDER',
+        requirePresentation: true,
+        presentation: { ...VALID_PRESENTATION, designRationale: null },
+        order: VALID_ORDER,
+      }),
+    );
+
+    // 提醒不阻断：老单仍然可以加入待提交
+    expect(readiness.ready).toBe(true);
+    expect(readiness.blockers).toEqual([]);
+    expect(readiness.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'DESIGN_RATIONALE_MISSING',
+          scope: 'PRESENTATION',
+          field: 'designRationale',
+        }),
+      ]),
+    );
+  });
+
+  it('stops warning once a design rationale is written, and never warns CATALOG', () => {
+    const orderReadiness = buildDraftLaunchReadiness(
+      baseInput({
+        designMode: 'ORDER',
+        requirePresentation: true,
+        presentation: { ...VALID_PRESENTATION, designRationale: '档案里记录……' },
+        order: VALID_ORDER,
+      }),
+    );
+    expect(codes(orderReadiness.warnings)).not.toContain(
+      'DESIGN_RATIONALE_MISSING',
+    );
+
+    const catalogReadiness = buildDraftLaunchReadiness(
+      baseInput({
+        presentation: { ...VALID_PRESENTATION, designRationale: null },
+      }),
+    );
+    expect(codes(catalogReadiness.warnings)).not.toContain(
+      'DESIGN_RATIONALE_MISSING',
+    );
+  });
+
   it('tags common issues as COMMON without duplicating warning codes', () => {
     const readiness = buildDraftLaunchReadiness(
       baseInput({

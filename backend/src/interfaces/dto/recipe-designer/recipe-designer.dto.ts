@@ -375,6 +375,8 @@ export const RECIPE_PRESENTATION_LIMITS = {
   coverTitle: 20,
   sellingPoint: 200,
   description: 4000,
+  /** 面向顾客的「设计思路」上限（订单绑定设计专用）· 2026-11-29 */
+  designRationale: 2000,
 } as const;
 
 /**
@@ -402,6 +404,12 @@ export class UpdateRecipeDesignPresentationDto {
   @IsString()
   @MaxLength(RECIPE_PRESENTATION_LIMITS.sellingPoint)
   sellingPoint?: string | null;
+
+  /** 面向顾客的「设计思路」（订单绑定设计专用）· 2026-11-29 */
+  @IsOptional()
+  @IsString()
+  @MaxLength(RECIPE_PRESENTATION_LIMITS.designRationale)
+  designRationale?: string | null;
 
   @IsOptional()
   @IsArray()

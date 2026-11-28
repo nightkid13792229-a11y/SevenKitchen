@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  RECIPE_PRESENTATION_LIMITS,
   buildPresentationForm,
   buildPresentationPatch,
   buildPresentationTargetPatch,
@@ -20,6 +21,7 @@ const draft = {
   coverTitle: ' 鸡肉成犬 ',
   description: ' 鲜鸡肉为主料。 ',
   sellingPoint: ' 鲜肉低敏 ',
+  designRationale: ' 档案里记录…… ',
   applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
   targetHealthTags: ['tag-joint', 'tag-skin']
 }
@@ -31,6 +33,7 @@ describe('产品展示 · 草稿与表单', () => {
       coverTitle: '鸡肉成犬',
       description: '鲜鸡肉为主料。',
       sellingPoint: '鲜肉低敏',
+      designRationale: '档案里记录……',
       applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
       targetHealthTags: ['tag-joint', 'tag-skin']
     })
@@ -129,6 +132,44 @@ describe('产品展示 · PATCH 差异', () => {
       coverTitle: '新标题'
     }
     expect(isPresentationDirty(coverChanged, baseline, false)).toBe(true)
+  })
+})
+
+describe('产品展示 · 设计思路', () => {
+  it('空表单与旧草稿都归一成空字符串', () => {
+    expect(emptyPresentationForm().designRationale).toBe('')
+    expect(buildPresentationForm(null).designRationale).toBe('')
+    expect(buildPresentationForm({}).designRationale).toBe('')
+  })
+
+  it('读取草稿时 trim 设计思路', () => {
+    expect(buildPresentationForm({ designRationale: '  x  ' }).designRationale).toBe(
+      'x'
+    )
+  })
+
+  it('只在变化时才进 PATCH，清空时给 null', () => {
+    const baseline = buildPresentationForm({ designRationale: '旧内容' })
+
+    expect(
+      buildPresentationPatch({ ...clonePresentationForm(baseline) }, baseline)
+    ).toEqual({})
+    expect(
+      buildPresentationPatch(
+        { ...clonePresentationForm(baseline), designRationale: ' 新内容 ' },
+        baseline
+      )
+    ).toEqual({ designRationale: '新内容' })
+    expect(
+      buildPresentationPatch(
+        { ...clonePresentationForm(baseline), designRationale: '   ' },
+        baseline
+      )
+    ).toEqual({ designRationale: null })
+  })
+
+  it('长度上限与后端一致（2000 字）', () => {
+    expect(RECIPE_PRESENTATION_LIMITS.designRationale).toBe(2000)
   })
 })
 

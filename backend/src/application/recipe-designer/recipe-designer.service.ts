@@ -354,6 +354,7 @@ const DRAFT_PRESENTATION_SELECT = {
   coverTitle: true,
   description: true,
   sellingPoint: true,
+  designRationale: true,
   detailImages: true,
   videoUrl: true,
 } satisfies Prisma.DesignRecipeSelect;
@@ -755,6 +756,7 @@ type DraftPresentationSnapshot = {
   coverTitle: string | null;
   description: string | null;
   sellingPoint: string | null;
+  designRationale: string | null;
   detailImages: Prisma.JsonValue | null;
   videoUrl: string | null;
 };
@@ -6665,6 +6667,9 @@ export class RecipeDesignerService {
     if (dto.sellingPoint !== undefined) {
       data.sellingPoint = dto.sellingPoint;
     }
+    if (dto.designRationale !== undefined) {
+      data.designRationale = dto.designRationale;
+    }
     if (dto.detailImages !== undefined) {
       data.detailImages =
         dto.detailImages === null
@@ -6762,6 +6767,14 @@ export class RecipeDesignerService {
         `详情描述不能超过${RECIPE_PRESENTATION_LIMITS.description}个字符`,
       );
     }
+    if (
+      typeof dto.designRationale === 'string' &&
+      dto.designRationale.length > RECIPE_PRESENTATION_LIMITS.designRationale
+    ) {
+      throw new BadRequestException(
+        `设计思路不能超过${RECIPE_PRESENTATION_LIMITS.designRationale}个字符`,
+      );
+    }
     if (dto.detailImages !== undefined && dto.detailImages !== null) {
       const images: unknown[] = dto.detailImages;
       if (
@@ -6780,6 +6793,7 @@ export class RecipeDesignerService {
     coverTitle?: string | null;
     description?: string | null;
     sellingPoint?: string | null;
+    designRationale?: string | null;
     detailImages?: Prisma.JsonValue | null;
     videoUrl?: string | null;
   }): DraftPresentationSnapshot {
@@ -6790,6 +6804,7 @@ export class RecipeDesignerService {
       coverTitle: draft.coverTitle ?? null,
       description: draft.description ?? null,
       sellingPoint: draft.sellingPoint ?? null,
+      designRationale: draft.designRationale ?? null,
       detailImages: draft.detailImages ?? null,
       videoUrl: draft.videoUrl ?? null,
     };
@@ -10600,6 +10615,7 @@ export class RecipeDesignerService {
         coverTitle: draft.coverTitle,
         description: draft.description,
         sellingPoint: draft.sellingPoint,
+        designRationale: draft.designRationale ?? null,
         applicableLifeStages: draft.applicableLifeStages,
         targetHealthTags: draft.targetHealthTags,
       },

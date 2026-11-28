@@ -55,6 +55,7 @@
                 :rows="10"
                 :maxlength="RECIPE_PRESENTATION_LIMITS.designRationale"
                 show-word-limit
+                :disabled="generating"
                 placeholder="写给顾客看的说明：为什么这样搭配食材、营养上怎么考虑、适合怎样的日常喂养"
               />
               <div class="presentation-rationale__actions">

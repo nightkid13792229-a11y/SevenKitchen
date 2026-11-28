@@ -125,6 +125,20 @@ describe('产品展示 · 面板', () => {
     expect(panel).toContain('rationalePreview')
     expect(panel).toContain('顾客会在交付页看到这段说明')
     expect(panel).toContain('生成基于服务器上已保存的草稿')
+
+    // 设计思路必须落在订单分支（封面标题之后、订单信息之前），不能误入产品线
+    const orderStart = panel.indexOf('<template v-else>')
+    const orderBranch = panel.slice(
+      orderStart,
+      panel.indexOf('订单信息', orderStart)
+    )
+    expect(orderStart).toBeGreaterThan(-1)
+    expect(orderBranch).toContain('设计思路')
+    expect(orderBranch).toContain(':rows="10"')
+    expect(orderBranch).toContain(
+      ':maxlength="RECIPE_PRESENTATION_LIMITS.designRationale"'
+    )
+    expect(orderBranch).toContain(':disabled="generating"')
   })
 
   it('保存时只 PATCH 展示字段，并通知抽屉刷新', () => {

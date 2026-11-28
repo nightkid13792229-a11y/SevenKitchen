@@ -441,13 +441,23 @@
           resize="none"
           :disabled="sending || running"
           :placeholder="
-            running ? 'AI 正在设计…' : '例如：做个鸭肉低脂的成犬主食'
+            running
+              ? closing
+                ? 'AI 还在收尾，可点停止'
+                : 'AI 正在设计…'
+              : '例如：做个鸭肉低脂的成犬主食'
           "
           @keydown.enter.exact.prevent="send"
         />
         <div class="agent-compose__actions">
           <span class="agent-hint">
-            {{ running ? "正在运行" : "Enter 发送，Shift+Enter 换行" }}
+            {{
+              running
+                ? closing
+                  ? "正在收尾 · 可点停止"
+                  : "正在运行"
+                : "Enter 发送，Shift+Enter 换行"
+            }}
           </span>
           <el-button
             v-if="running"
@@ -652,6 +662,8 @@ const deciding = ref(false);
 const decidingSupplement = ref(false);
 const canRevert = ref(false);
 const reverting = ref(false);
+/** 后端运行锁：会话状态之外，"这轮还在跑"的权威信号。 */
+const runActive = ref(false);
 
 const pendingAsk = computed<{ question: string; options: string[] } | null>(
   () => {
@@ -691,9 +703,24 @@ let lastEditMessageId: string | null = null;
 let lastAssistantMessageId: string | null = null;
 const previousStatus = ref<string | null>(null);
 
-const running = computed(() => session.value?.status === "RUNNING");
+/**
+ * 这轮是否还在跑。
+ *
+ * 不能只看会话状态：补剂提案、人工决定这些动作会先把状态写成
+ * WAITING_USER，但后台循环可能还没退出（2026-11-29：状态写着"等你回答"，
+ * 循环还在空转，抽屉因此藏了"停止"，用户发什么都 409）。
+ * runActive 由后端按运行锁给出，能覆盖这段"状态已变、循环未退"的空窗。
+ */
+const running = computed(
+  () => session.value?.status === "RUNNING" || runActive.value,
+);
+/** 状态已经不是运行中，但后台还在收尾：这时也要给"停止"入口。 */
+const closing = computed(
+  () => runActive.value && session.value?.status !== "RUNNING",
+);
 const statusLabel = computed(() => {
   const status = session.value?.status;
+  if (runActive.value && status !== "RUNNING") return "正在收尾";
   if (status === "RUNNING") return "运行中";
   if (status === "WAITING_USER") return "等你回答";
   if (status === "COMPLETED") return "已完成";
@@ -728,6 +755,7 @@ async function loadSession() {
   const previousScrollTop = scrollElement?.scrollTop ?? 0;
   session.value = result?.session ?? null;
   messages.value = result?.messages ?? [];
+  runActive.value = Boolean(result?.runActive);
   const isInitialLoad = lastAssistantMessageId === null;
   const lastAssistant = [...messages.value]
     .reverse()

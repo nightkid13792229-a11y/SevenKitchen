@@ -31,6 +31,9 @@ function createService(session: any) {
   };
   service.appendMessage = jest.fn().mockResolvedValue(undefined);
   service.logger = { warn: jest.fn() };
+  // 运行锁字段：真实服务由构造函数初始化，这里按原型造对象要手动补。
+  service.active = new Set<string>();
+  service.stopped = new Set<string>();
   return service as RecipeAgentService;
 }
 

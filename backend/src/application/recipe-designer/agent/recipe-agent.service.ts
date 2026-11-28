@@ -68,6 +68,11 @@ import type { AgentSupplementProposal } from './propose-supplement';
 import { matchSelectionToLibrary } from './selection-match';
 import { assessmentGapSignature } from './assessment-progress';
 import {
+  MAX_REPEATED_PREVIEWS,
+  NoProgressGuard,
+  previewFingerprint,
+} from './no-progress-guard';
+import {
   auditPlanCitations,
   collectKnowledgeCitationIds,
 } from './citation-audit';
@@ -249,6 +254,14 @@ export class RecipeAgentService implements OnModuleInit {
     return {
       session,
       messages,
+      /**
+       * 这轮是否还在后台跑。
+       *
+       * 不能只看 status：补剂提案、人工决定等动作会把状态先写成
+       * WAITING_USER，但上一轮的循环可能还没退出（2026-11-29 实测：
+       * 前端因此隐藏了"停止"，用户连发 5 次都被 409 挡回）。
+       */
+      runActive: this.active.has(draftId),
       canRevert: await this.canRevertRun(session.id, session.status, draft.contentRevision),
     };
   }
@@ -561,6 +574,15 @@ export class RecipeAgentService implements OnModuleInit {
     if (session.phase !== 'DESIGN') {
       throw new BadRequestException('补剂提案只能在配方编辑阶段处理');
     }
+    /**
+     * 用户已经替这一轮做了决定：还在跑的循环必须停。
+     *
+     * 2026-11-29 事故：循环还没退出时用户点了"不加"，状态被改成
+     * WAITING_USER，循环却继续试算，占着草稿锁；之后所有消息 409。
+     * 只在 active 里确实有这一轮时才标记 —— 否则 stop 标记会留到下一轮，
+     * 让下一轮开场就退出。
+     */
+    if (this.active.has(draftId)) this.stopped.add(session.id);
     const proposal =
       session.supplementProposal as unknown as AgentSupplementProposal;
     if (decision === 'DECLINE') {
@@ -898,6 +920,8 @@ export class RecipeAgentService implements OnModuleInit {
     let lastAssessHadGaps = false;
     let thinkingFallbackDisabled = false;
     let selectionRepairAttempts = 0;
+    /** 同一份试算反复出现就熔断（2026-11-29：试算空转 277 次）。 */
+    const previewGuard = new NoProgressGuard(MAX_REPEATED_PREVIEWS);
     const verifiedCitationIds = new Set<string>();
     /**
      * 每次运行的第一轮强制读设计上下文。
@@ -1406,6 +1430,27 @@ export class RecipeAgentService implements OnModuleInit {
             },
           });
           return;
+        }
+
+        /**
+         * 试算空转熔断：结果一模一样就说明配方没变，再算也白算。
+         *
+         * 2026-11-29：模型对同一份配方连续试算 277 次，每次 2.5 秒，
+         * 直到上下文撑爆 HTTP 400；期间草稿锁一直被占着。
+         */
+        if (call.function.name === 'preview_assessment') {
+          if (previewGuard.hit(previewFingerprint(outcome))) {
+            const summary = outcome.ok
+              ? `同一份试算我已经跑了 ${MAX_REPEATED_PREVIEWS} 次，结果完全一样：配方没变，再算也不会有新结论。`
+              : `试算连续失败 ${MAX_REPEATED_PREVIEWS} 次，报错都一样，再试也是同一个结果。`;
+            await this.appendMessage(
+              sessionId,
+              'ASSISTANT',
+              `${summary}我先停在这里，避免继续空转。请直接告诉我下一步改哪一项，或确认这版配方。`,
+            );
+            await this.markWaiting(sessionId);
+            return;
+          }
         }
 
         // 读不到档案就不要在没有约束的情况下继续设计。

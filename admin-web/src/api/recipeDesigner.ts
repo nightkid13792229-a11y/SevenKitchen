@@ -479,6 +479,8 @@ export const recipeDesignerApi = {
   ): Promise<{
     session: AgentSession;
     messages: AgentMessage[];
+    /** 后端运行锁：状态之外，"这轮还在跑"的权威信号。 */
+    runActive?: boolean;
     canRevert?: boolean;
   } | null> =>
     api.get(`/recipe-designer/drafts/${draftId}/agent/session`),

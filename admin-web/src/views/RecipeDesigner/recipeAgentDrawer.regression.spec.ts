@@ -40,6 +40,18 @@ describe('AI 设计对话 · 完成交接', () => {
   })
 })
 
+describe('AI 设计对话 · 运行锁', () => {
+  /**
+   * 2026-11-29 事故：后端循环没退、状态已写成"等你回答"，
+   * 抽屉只看 status 就以为结束了，既没有"停止"按钮，发消息又被 409 挡回。
+   */
+  it('后台还在跑时照样给"停止"入口，不只看会话状态', () => {
+    expect(drawerSource).toContain('runActive')
+    expect(drawerSource).toContain('status === "RUNNING" || runActive.value')
+    expect(drawerSource).toContain('正在收尾 · 可点停止')
+  })
+})
+
 describe('AI 设计对话 · 第三阶段', () => {
   it('选材卡勾选后一键确认，不再单独保存', () => {
     expect(drawerSource).toContain('selectionChecked')

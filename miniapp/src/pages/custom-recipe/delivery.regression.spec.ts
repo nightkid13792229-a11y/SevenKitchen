@@ -45,6 +45,8 @@ describe('交付页 · 内容与交互（P1）', () => {
     // 2026-11-29：定制线不写也不展示卖点；老快照即使有 sellingPoint 也不渲染。
     expect(template).toContain('设计思路');
     expect(template).toContain('rationaleParagraphs');
+    // 空态整块不渲染（老快照没有 designRationale 时不能出现空卡片）
+    expect(template).toContain('v-if="rationaleParagraphs.length"');
     expect(source).toContain('splitDesignRationale');
     expect(source).toContain('designRationale');
     expect(template).not.toContain('sellingPoint');

@@ -16,9 +16,15 @@ describe('splitDesignRationale', () => {
     expect(splitDesignRationale('第一段\n第二段')).toEqual(['第一段', '第二段']);
   });
 
-  it('CRLF 换行也能正确分段', () => {
+  it('有空行时块内的单换行原样保留（不退化成逐行拆）', () => {
+    // 守卫 `if (blocks.length > 1) return blocks`：删掉它这里会变成 ['A1', 'A2', 'B']
+    expect(splitDesignRationale('A1\nA2\n\nB')).toEqual(['A1\nA2', 'B']);
+  });
+
+  it('CRLF / 单个 CR 换行也能正确分段', () => {
     expect(splitDesignRationale('第一段\r\n\r\n第二段')).toEqual(['第一段', '第二段']);
     expect(splitDesignRationale('第一段\r\n第二段')).toEqual(['第一段', '第二段']);
+    expect(splitDesignRationale('第一段\r第二段')).toEqual(['第一段', '第二段']);
   });
 
   it('空值 / 纯空白返回空数组', () => {

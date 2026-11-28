@@ -374,6 +374,8 @@ Expected: FAIL（模块不存在）。
    `this.prisma.recipeDesignAgentSession.findMany({ where: { designRecipeId: draftId }, orderBy: { startedAt: 'desc' }, take: 5, select: { plan: true, selection: true } })`；
    选第一条 `plan` 与 `selection` 都非空的对象（`plan as AgentNutritionPlan`、
    `selection as AgentSelection`），否则为 `null`。
+   再按草稿 `series.orderId` 查**本单**问卷（`customRecipeOrder.findFirst`，
+   不带 `status: CANCELLED`）；查不到时回退 `insight.customRecipeOrder`。
 5. `const { assessment } = await this.designer.evaluateDraftLaunchReadiness(draft);`
 6. 组 payload（只挑字段，不整包透传 insight）：
 
@@ -381,7 +383,8 @@ Expected: FAIL（模块不存在）。
 {
   task: 'write_design_rationale',
   dog: { name, breedName, ageMonths, weightKg, bcsScore, lifeStageLabel, isNeutered, activityLevel },
-  ownerInput: insight.customRecipeOrder ? { targetGoal, needsHealthManagement, allergies,
+  // currentOrder = 本单问卷；没有 series.orderId 时回退 insight.customRecipeOrder
+  ownerInput: currentOrder ? { targetGoal, needsHealthManagement, allergies,
     allergyText, medicalConditions, stomachConditions, preferredIngredients,
     dislikedIngredients, additionalNotes, currentFoodMain, changeReasons } : null,
   health: { structuredAllergies, allergyDetail, medicalHistory,
@@ -474,6 +477,7 @@ bash scripts/session.sh commit -m "feat(designer): 生成定制食谱设计思�
 - Modify: `backend/src/interfaces/controllers/recipe-designer.controller.ts`
 - Modify: `backend/src/app.module.ts`
 - Modify: `backend/src/application/recipe-designer/agent/recipe-agent.service.ts`
+- Modify: `backend/tests/interfaces/controllers/recipe-designer.controller.spec.ts`
 - Modify: `admin-web/src/api/recipeDesigner.ts`
 - Modify: `admin-web/src/constants/agentPurposes.ts`
 
@@ -589,13 +593,23 @@ generateDesignRationale: (
 },
 ```
 
-- [ ] **Step 4: 验证**
+- [ ] **Step 4: 控制器测试**
+
+`recipe-designer.controller.spec.ts` 的 `Test.createTestingModule` 里补
+`{ provide: RecipeDesignRationaleService, useValue: { generateForDraft: jest.fn() } }`，
+并加一条用例：调用 `controller.generateDesignRationale('draft-1', user)`，
+断言转发了 `toRecipeDesignerAccessContext(user)` 的形状、返回
+`ApiResponseDto` 包装（`{ code: 0, data: ... }`）。
+
+Run（`backend/`）：`npx jest tests/interfaces/controllers/recipe-designer.controller.spec.ts`
+
+- [ ] **Step 5: 验证**
 
 Run（`backend/`）：`npx tsc --noEmit` → 无报错；
 Run（`admin-web/`）：`npx vue-tsc -b --force` → 无报错。
 （生成逻辑的服务测试已在 Task 3 覆盖；本任务是接线。）
 
-- [ ] **Step 5: 提交**
+- [ ] **Step 6: 提交**
 
 在工位根目录执行：
 
@@ -604,8 +618,11 @@ bash scripts/session.sh commit -m "feat(designer): 设计思路生成接口与 A
   backend/src/interfaces/controllers/recipe-designer.controller.ts \
   backend/src/app.module.ts \
   backend/src/application/recipe-designer/agent/recipe-agent.service.ts \
+  backend/tests/interfaces/controllers/recipe-designer.controller.spec.ts \
   admin-web/src/api/recipeDesigner.ts \
-  admin-web/src/constants/agentPurposes.ts
+  admin-web/src/constants/agentPurposes.ts \
+  docs/superpowers/specs/2026-11-29-custom-recipe-design-rationale-design.md \
+  docs/superpowers/plans/2026-11-29-custom-recipe-design-rationale.md
 ```
 
 ---

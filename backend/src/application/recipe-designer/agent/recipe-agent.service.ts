@@ -32,6 +32,10 @@ import {
   type DeepSeekToolsResult,
 } from '../deepseek-tools-chat';
 import { RecipeDesignerService } from '../recipe-designer.service';
+import {
+  RecipeDesignRationaleService,
+  shouldAutoWriteDesignRationale,
+} from '../recipe-design-rationale.service';
 import { buildSystemPrompt } from './prompt';
 import { redactDrugDoses } from './dose-redaction';
 import { RecipeDraftPort } from './draft-port';
@@ -136,6 +140,7 @@ export class RecipeAgentService implements OnModuleInit {
     private readonly providerConfig: AgentProviderConfigService,
     private readonly designer: RecipeDesignerService,
     private readonly knowledge: KnowledgeGatewayService,
+    private readonly designRationale: RecipeDesignRationaleService,
   ) {}
 
   /**
@@ -867,6 +872,63 @@ export class RecipeAgentService implements OnModuleInit {
       });
   }
 
+  /**
+   * `finish` 之前补写设计思路（2026-11-29）。
+   *
+   * 只在订单绑定（ORDER）、还没有内容、且上线检查没有任何阻断时写；
+   * 第一次判断只是省一次 readiness 计算，真正决定写不写的是带
+   * `blockers.length` 的第二次判断。
+   *
+   * 任何失败只记日志：自动文案不能把「设计完成」弄失败，
+   * 老板还能在上线检查里手写或用「重写」按钮补。
+   */
+  private async ensureDesignRationale(
+    draftId: string,
+    actor: RecipeAgentActor,
+    flow: RecipeDesignFlow,
+  ): Promise<void> {
+    if (flow !== 'ORDER') return;
+    try {
+      const access = this.accessFor(actor);
+      const draft = (await this.designer.getDraft(draftId, access)) as any;
+      if (
+        !shouldAutoWriteDesignRationale({
+          designMode: draft.series?.designMode,
+          existing: draft.designRationale,
+          blockerCount: 0,
+        })
+      ) {
+        return;
+      }
+      const readiness = await this.designer.getDraftLaunchReadiness(
+        draftId,
+        access,
+      );
+      if (
+        !shouldAutoWriteDesignRationale({
+          designMode: draft.series?.designMode,
+          existing: draft.designRationale,
+          blockerCount: readiness.blockers.length,
+        })
+      ) {
+        return;
+      }
+      const result = await this.designRationale.generateForDraft(
+        draftId,
+        access,
+      );
+      await this.designer.updateDraftPresentation(
+        draftId,
+        { designRationale: result.designRationale },
+        access,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `[agent] 设计思路自动生成失败：${(error as Error)?.message ?? String(error)}`,
+      );
+    }
+  }
+
   private async run(
     sessionId: string,
     draftId: string,
@@ -1199,6 +1261,10 @@ export class RecipeAgentService implements OnModuleInit {
         const parsedArgs = safeParse(call.function.arguments);
         const findKey =
           call.function.name === 'kb_find' ? findQueryKey(parsedArgs) : null;
+        // finish 之前先把设计思路补上：条件不满足或失败都只是跳过/记日志。
+        if (call.function.name === 'finish') {
+          await this.ensureDesignRationale(draftId, actor, flow);
+        }
         let outcome: ToolOutcome;
         let images: KnowledgePageImage[] = [];
         let contextImages: DesignContextImage[] = [];

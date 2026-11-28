@@ -286,6 +286,14 @@ export const recipeDesignerApi = {
     data: UpdateDraftPresentationPayload,
   ): Promise<DraftPresentationSnapshot> =>
     api.patch(`/recipe-designer/drafts/${draftId}/presentation`, data),
+  /**
+   * 让 Agent 写一版「设计思路」（订单定制专属）。
+   * 只生成、不落库：拿到文本填进输入框，老板确认后再走展示资料保存。
+   */
+  generateDesignRationale: (
+    draftId: string,
+  ): Promise<{ designRationale: string; provider: string }> =>
+    api.post(`/recipe-designer/drafts/${draftId}/design-rationale`, {}),
   /** 读取草稿的结构化制作步骤（Task 7：轻量刷新步骤区，不重拉整份草稿） */
   getDraftProductionSteps: (
     draftId: string,

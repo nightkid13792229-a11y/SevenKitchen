@@ -4,6 +4,7 @@ import { validate } from 'class-validator';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { RecipeDesignerService } from '../../../src/application/recipe-designer/recipe-designer.service';
+import { RecipeDesignRationaleService } from '../../../src/application/recipe-designer/recipe-design-rationale.service';
 import { OrderRecipeDesignService } from '../../../src/application/recipe-designer/order-recipe-design.service';
 import { OrderRecipeTemplateService } from '../../../src/application/recipe-designer/order-recipe-template.service';
 import { SupplementLabelExtractionService } from '../../../src/application/recipe-designer/supplement-label-extraction.service';
@@ -373,6 +374,9 @@ describe('RecipeDesignerController', () => {
     searchTemplates: jest.fn(),
     compareOrderTemplateStage: jest.fn(),
   };
+  const designRationaleService = {
+    generateForDraft: jest.fn(),
+  };
 
   const currentUser = {
     userId: 'staff-1',
@@ -393,6 +397,10 @@ describe('RecipeDesignerController', () => {
         {
           provide: OrderRecipeTemplateService,
           useValue: orderRecipeTemplateService,
+        },
+        {
+          provide: RecipeDesignRationaleService,
+          useValue: designRationaleService,
         },
         {
           provide: OrderRecipeDesignService,
@@ -557,6 +565,37 @@ describe('RecipeDesignerController', () => {
     expect(service.deleteDraft).toHaveBeenCalledWith('design-1', {
       userId: 'staff-1',
       role: 'STAFF',
+    });
+  });
+
+  it('delegates design rationale generation with the converted access context', async () => {
+    const result = {
+      designRationale: '档案里记录豆豆体重偏高，所以配方以低脂为主。',
+      provider: 'deepseek-flash',
+    };
+    designRationaleService.generateForDraft.mockResolvedValue(result);
+
+    await expect(
+      controller.generateDesignRationale('design-1', currentUser),
+    ).resolves.toEqual(expect.objectContaining({ code: 0, data: result }));
+    // 内部角色：customerId 与 userId 相同时不重复转发（与 presentation 一致）。
+    expect(designRationaleService.generateForDraft).toHaveBeenCalledWith(
+      'design-1',
+      { userId: 'staff-1', role: 'STAFF' },
+    );
+
+    // 顾客角色：customerId 不同时保留，证明走的是同一个转换函数。
+    await controller.generateDesignRationale('design-2', {
+      userId: 'user-1',
+      customerId: 'customer-9',
+      role: 'CUSTOMER',
+    } as any);
+    expect(
+      designRationaleService.generateForDraft,
+    ).toHaveBeenLastCalledWith('design-2', {
+      userId: 'user-1',
+      role: 'CUSTOMER',
+      customerId: 'customer-9',
     });
   });
 

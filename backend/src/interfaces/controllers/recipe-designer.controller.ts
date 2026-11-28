@@ -24,6 +24,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { RecipeDesignerService } from '../../application/recipe-designer/recipe-designer.service';
+import { RecipeDesignRationaleService } from '../../application/recipe-designer/recipe-design-rationale.service';
 import { OrderRecipeDesignService } from '../../application/recipe-designer/order-recipe-design.service';
 import { OrderRecipeTemplateService } from '../../application/recipe-designer/order-recipe-template.service';
 import { SupplementLabelExtractionService } from '../../application/recipe-designer/supplement-label-extraction.service';
@@ -135,6 +136,7 @@ export class RecipeDesignerController {
     private readonly supplementLabelExtractionService: SupplementLabelExtractionService,
     private readonly orderRecipeTemplateService: OrderRecipeTemplateService,
     private readonly orderRecipeDesignService: OrderRecipeDesignService,
+    private readonly designRationaleService: RecipeDesignRationaleService,
   ) {}
 
   @Get('ingredient-options')
@@ -692,6 +694,25 @@ export class RecipeDesignerController {
         toRecipeDesignerAccessContext(user),
       );
     return ApiResponseDto.success(presentation);
+  }
+
+  /**
+   * 生成定制食谱的「设计思路」（2026-11-29）。
+   *
+   * 只生成、不落库：后台拿到文本填进输入框，老板确认后随展示资料一起保存。
+   * 非 ORDER 草稿、未绑定爱犬、模型未配置都由服务层报 400。
+   */
+  @Post('drafts/:id/design-rationale')
+  @ApiOperation({ summary: '生成定制食谱设计思路（只生成，不落库）' })
+  async generateDesignRationale(
+    @Param('id') id: string,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.designRationaleService.generateForDraft(
+      id,
+      toRecipeDesignerAccessContext(user),
+    );
+    return ApiResponseDto.success(result);
   }
 
   @Get('drafts/:id/launch-readiness')

@@ -34,6 +34,13 @@ export const AGENT_PURPOSES: AgentPurposeMeta[] = [
     defaultModel: 'deepseek-flash',
   },
   {
+    purpose: 'RECIPE_DESIGN_RATIONALE',
+    label: '定制食谱设计思路',
+    description:
+      '为订单定制食谱写面向顾客的设计依据说明（参考档案、健康记录、营养方案与选材）',
+    defaultModel: 'deepseek-flash',
+  },
+  {
     purpose: 'RECIPE_COVER_IMAGE',
     label: '食谱封面图生成',
     description: '按食谱名与食材生成封面图（约 28 秒/张，一次生成一张）',

@@ -101,7 +101,8 @@ function latestToolId(
     if (
       message.role === 'TOOL' &&
       message.toolName &&
-      toolNames.includes(message.toolName)
+      toolNames.includes(message.toolName) &&
+      toolSucceeded(message)
     ) {
       return message.id
     }
@@ -123,4 +124,13 @@ function latestSummaryId(
     }
   }
   return null
+}
+
+/** 失败的提案/修订不能把卡片挪过去；只认真正成功的工具调用。 */
+function toolSucceeded(message: AgentMessage): boolean {
+  try {
+    return JSON.parse(message.content)?.ok === true
+  } catch {
+    return false
+  }
 }

@@ -46,6 +46,8 @@ describe('AI 设计对话 · 第三阶段', () => {
     expect(drawerSource).toContain('confirmAgentSelection(')
     expect(drawerSource).toContain('确认选材，开始设计')
     expect(drawerSource).toContain('sameSelectionCatalog')
+    expect(drawerSource).toContain('!session.planConfirmedAt')
+    expect(drawerSource).toContain('running ||')
     expect(drawerSource).not.toContain('保存选中清单')
     expect(drawerSource).not.toContain('selectionDirty')
   })
@@ -156,6 +158,8 @@ describe('AI 设计对话 · 卡片按提交位置排列（2026-11-29）', () =>
     expect(drawerSource.indexOf("item.kind === 'selection'")).toBeLessThan(
       drawerSource.indexOf('agent-tool-log'),
     )
+    expect(drawerSource).toContain('agentScrollTarget')
+    expect(drawerSource).toContain('scrollToCard')
   })
 })
 
@@ -175,6 +179,10 @@ describe('AI 设计对话 · 选材硬边界与一键确认（2026-11-29）', ()
     expect(drawerSource).not.toContain('manualSelectionName')
     expect(drawerSource).not.toContain('让 AI 判断并加入')
     expect(drawerSource).not.toContain('askModelToMatch')
+  })
+
+  it('补档后要求重新提交清单，不是只口头核对', () => {
+    expect(drawerSource).toContain('重新提交清单')
   })
 
   it('不再显示 CFCT 15 类覆盖表和食材类型列', () => {

@@ -7,5 +7,7 @@ describe('AI 最后回复自动可见', () => {
     expect(drawerSource).toContain('scrollToMessage')
     expect(drawerSource).toContain('hasNewAssistant')
     expect(drawerSource).toContain(':data-message-id="item.message.id"')
+    expect(drawerSource).toContain('agentScrollTarget')
+    expect(drawerSource).toContain('scrollToCard')
   })
 })

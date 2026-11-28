@@ -1,5 +1,6 @@
 import {
   PROPOSE_SELECTION_TOOL,
+  REVISE_PLAN_TOOL,
   normalizePlan,
   normalizeSelection,
   summarizePlan,
@@ -121,6 +122,12 @@ describe('propose_selection normalization', () => {
       skippedCategories: [{ category: '自定义分类', reason: '不适用' }],
     });
     expect('skippedCategories' in normalized).toBe(false);
+  });
+
+  it('修订说明不再让选材阶段调用 reopen_selection', () => {
+    const description = REVISE_PLAN_TOOL.function.description ?? '';
+    expect(description).not.toContain('用户同意后用 reopen_selection');
+    expect(description).toContain('选材阶段不要调用 reopen_selection');
   });
 
   it('选材工具不再要求 CFCT 分类或跳过类别', () => {

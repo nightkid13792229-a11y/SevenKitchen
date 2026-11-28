@@ -10,6 +10,14 @@ export function sameSelectionCatalog(
   next: readonly string[],
 ): boolean {
   if (previous.length !== next.length) return false
-  const names = new Set(previous)
-  return next.every((name) => names.has(name))
+  const counts = new Map<string, number>()
+  for (const name of previous) {
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  for (const name of next) {
+    const count = counts.get(name) ?? 0
+    if (count === 0) return false
+    counts.set(name, count - 1)
+  }
+  return true
 }

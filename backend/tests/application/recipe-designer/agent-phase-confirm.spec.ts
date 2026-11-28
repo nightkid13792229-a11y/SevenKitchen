@@ -12,6 +12,7 @@ describe('RecipeAgentService confirm stages', () => {
       recipeDesignAgentSession: {
         findFirst: jest.fn().mockResolvedValue(session),
         update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
     service.active = new Set<string>();
@@ -94,7 +95,13 @@ describe('RecipeAgentService confirm stages', () => {
       id: 's1',
       phase: 'SELECT',
       plan: { summary: 'x' },
-      selection: { summary: 'y', items: [] },
+      planConfirmedAt: new Date('2026-11-29T00:00:00.000Z'),
+      selection: {
+        summary: 'y',
+        items: [
+          { kind: 'FOOD', name: '大米', reason: 'x', dataStatus: 'AVAILABLE' },
+        ],
+      },
     });
 
     const result = await service.confirmSelection(
@@ -106,11 +113,30 @@ describe('RecipeAgentService confirm stages', () => {
     expect(result.phase).toBe('DESIGN');
   });
 
+  it('refuses to approve SELECT with an empty stored selection', async () => {
+    const service = createService({
+      id: 's1',
+      phase: 'SELECT',
+      plan: { summary: 'x' },
+      planConfirmedAt: new Date('2026-11-29T00:00:00.000Z'),
+      selection: { summary: 'y', items: [] },
+    });
+
+    await expect(
+      service.confirmSelection(
+        'draft-1',
+        { userId: 'u1', role: 'ADMIN' },
+        'APPROVE',
+      ),
+    ).rejects.toThrow('至少要保留一条选材');
+  });
+
   it('refuses to approve SELECT without a submitted selection', async () => {
     const service = createService({
       id: 's1',
       phase: 'SELECT',
       plan: { summary: 'x' },
+      planConfirmedAt: new Date('2026-11-29T00:00:00.000Z'),
       selection: null,
     });
 

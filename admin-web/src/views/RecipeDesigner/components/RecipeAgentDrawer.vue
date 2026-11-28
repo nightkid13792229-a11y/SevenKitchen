@@ -56,7 +56,11 @@
             </div>
           </div>
 
-          <div v-else-if="item.kind === 'plan'" class="agent-plan">
+          <div
+            v-else-if="item.kind === 'plan'"
+            class="agent-plan"
+            data-agent-card="plan"
+          >
             <div class="agent-plan__title">
               营养方案{{ session.planConfirmedAt ? "（已确认）" : "（待确认）" }}
             </div>
@@ -157,6 +161,7 @@
                 size="small"
                 type="primary"
                 :loading="deciding"
+                :disabled="running"
                 @click="approvePlan"
                 >{{
                   session.phase === "PLAN"
@@ -183,7 +188,11 @@
 
           </div>
 
-          <div v-else-if="item.kind === 'selection'" class="agent-plan">
+          <div
+            v-else-if="item.kind === 'selection'"
+            class="agent-plan"
+            data-agent-card="selection"
+          >
             <div class="agent-plan__title">
               食材候选{{
                 session.selectionConfirmedAt ? "（已确认）" : "（待确认）"
@@ -262,7 +271,14 @@
               v-if="uncheckedUnavailableCount > 0"
               class="agent-plan__table-note"
             >
-              另有 {{ uncheckedUnavailableCount }} 项不可用食材已取消勾选，不会带入配方；补好原料或档案后在对话里说一声即可重新匹配。
+              另有 {{ uncheckedUnavailableCount }} 项不可用食材已取消勾选，不会带入配方；补好原料或档案后在对话里说一声，AI 会重新提交清单并刷新匹配状态。
+            </div>
+
+            <div
+              v-if="!session.planConfirmedAt"
+              class="agent-plan__table-note"
+            >
+              营养方案刚改过，请先点上方方案卡的“重新确认方案”，再确认选材。
             </div>
 
             <div
@@ -274,6 +290,8 @@
                 type="primary"
                 :loading="deciding"
                 :disabled="
+                  running ||
+                  !session.planConfirmedAt ||
                   selectionChecked.length === 0 ||
                   unavailableCheckedSelectionItems.length > 0
                 "
@@ -466,6 +484,7 @@ import {
   planUnitHint,
   planUnitLabel,
 } from "@/utils/recipeDesigner/planConstraints";
+import { agentScrollTarget } from "@/views/RecipeDesigner/agentScrollTarget";
 import { buildAgentTimeline } from "@/views/RecipeDesigner/agentTimeline";
 import { sameSelectionCatalog } from "@/views/RecipeDesigner/selectionCatalog";
 
@@ -720,12 +739,16 @@ async function loadSession() {
   await nextTick();
   const nextScrollElement = scrollRef.value;
   if (wasNearBottom || isInitialLoad) {
-    // 方案/选材卡在消息流末尾，直接滚到底会只看到卡片、看不到 AI 最后一句。
-    // 有新助手回复时优先把这条回复滚到可视区顶部。
-    const scrolledToReply =
+    // 卡片可能紧挨在最新回复上面；这时滚到卡片，别把带按钮的卡片顶出屏幕。
+    const scrollTarget =
       hasNewAssistant && lastAssistant
-        ? scrollToMessage(lastAssistant.id)
-        : false;
+        ? agentScrollTarget(timeline.value, lastAssistant.id)
+        : null;
+    const scrolledToReply = scrollTarget
+      ? scrollTarget.type === "card"
+        ? scrollToCard(scrollTarget.kind)
+        : scrollToMessage(scrollTarget.id)
+      : false;
     if (!scrolledToReply) scrollToBottom(true);
   } else if (nextScrollElement) {
     // 用户正在看上面的内容：轮询刷新时保持原来的滚动位置，不要强制拉到底部。
@@ -804,10 +827,11 @@ async function send() {
   }
 }
 
-function dataStatusLabel(status: string): string {
+function dataStatusLabel(status?: string): string {
+  if (status === "AVAILABLE") return "可用";
   if (status === "MISSING") return "原料库没有";
   if (status === "NEEDS_PROFILE") return "营养档案不全";
-  return "可用";
+  return "状态未知";
 }
 
 function openIngredientCreation(item: { name: string }) {
@@ -821,7 +845,7 @@ function openIngredientProfile(item: { name: string }) {
 }
 
 async function approvePlan() {
-  if (!session.value || deciding.value) return;
+  if (!session.value || deciding.value || running.value) return;
   deciding.value = true;
   try {
     await recipeDesignerApi.confirmAgentPlan(props.draftId, "APPROVE");
@@ -901,6 +925,14 @@ async function decideSupplement(decision: "ACCEPT" | "DECLINE") {
 
 async function approveSelection() {
   if (!session.value || deciding.value) return;
+  if (running.value) {
+    ElMessage.warning("AI 正在处理，请等这一轮结束后再确认");
+    return;
+  }
+  if (!session.value.planConfirmedAt) {
+    ElMessage.warning("请先重新确认营养方案");
+    return;
+  }
   if (selectionChecked.value.length === 0) {
     ElMessage.warning("至少要保留一条选材");
     return;
@@ -950,6 +982,17 @@ function scrollToBottom(force = false) {
   if (element) element.scrollTop = element.scrollHeight;
 }
 
+function scrollToCard(kind: "plan" | "selection"): boolean {
+  const container = scrollRef.value;
+  if (!container) return false;
+  const target = container.querySelector(
+    `[data-agent-card="${kind}"]`,
+  ) as HTMLElement | null;
+  if (!target) return false;
+  container.scrollTop = Math.max(0, target.offsetTop - 12);
+  return true;
+}
+
 function scrollToMessage(messageId: string): boolean {
   const container = scrollRef.value;
   if (!container) return false;
@@ -962,13 +1005,15 @@ function scrollToMessage(messageId: string): boolean {
 }
 
 function formatMessageContent(content: string) {
-  // 旧消息里写的是“上方”，但方案卡实际在消息流末尾；统一改成中性说法。
+  // 旧消息里写的是“上方”，卡片现在跟随提交位置；统一改成中性说法。
   return content.replace("见上方方案卡表格", "见方案卡表格");
 }
 
 watch(
   () => props.draftId,
   () => {
+    selectionCatalog = [];
+    selectionChecked.value = [];
     if (props.modelValue) void loadSession();
   },
 );

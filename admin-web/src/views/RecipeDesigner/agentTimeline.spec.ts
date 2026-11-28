@@ -17,8 +17,12 @@ function message(
   }
 }
 
-function tool(toolName: string, id: string): AgentMessage {
-  return { ...message('TOOL', '{"ok":true}', id), toolName }
+function tool(
+  toolName: string,
+  id: string,
+  content = '{"ok":true}',
+): AgentMessage {
+  return { ...message('TOOL', content, id), toolName }
 }
 
 describe('AI 设计对话时间线', () => {
@@ -132,6 +136,58 @@ describe('AI 设计对话时间线', () => {
       'plan',
       'selection',
     ])
+  })
+
+  it('两张卡同时可见时各在自己的提交位置', () => {
+    const timeline = buildAgentTimeline({
+      messages: [
+        tool('propose_plan', 'tool-plan'),
+        message('ASSISTANT', '方案好了'),
+        tool('propose_selection', 'tool-select'),
+        message('ASSISTANT', '清单好了'),
+      ],
+      planCardVisible: true,
+      selectionCardVisible: true,
+    })
+
+    expect(timeline.map((item) => item.kind)).toEqual([
+      'plan',
+      'message',
+      'selection',
+      'message',
+    ])
+  })
+
+  it('修订工具失败时不把卡片挪到失败的调用上', () => {
+    const timeline = buildAgentTimeline({
+      messages: [
+        tool('propose_plan', 'tool-plan-ok'),
+        message('ASSISTANT', '方案好了'),
+        tool('revise_plan', 'tool-plan-failed', '{"ok":false}'),
+        message('ASSISTANT', '修改没成功'),
+      ],
+      planCardVisible: true,
+      selectionCardVisible: false,
+    })
+
+    expect(timeline.map((item) => item.kind)).toEqual([
+      'plan',
+      'message',
+      'message',
+    ])
+  })
+
+  it('工具消息没有 toolName 时忽略，不当作锚点', () => {
+    const timeline = buildAgentTimeline({
+      messages: [
+        message('USER', '先看看'),
+        message('TOOL', '{"ok":true}', 'tool-no-name'),
+      ],
+      planCardVisible: true,
+      selectionCardVisible: false,
+    })
+
+    expect(timeline.map((item) => item.kind)).toEqual(['message', 'plan'])
   })
 
   it('卡片不可见时不插入，执行记录也不进时间线', () => {

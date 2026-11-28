@@ -17,4 +17,8 @@ describe('选材清单成员比较', () => {
   it('换了一项也认为清单变了', () => {
     expect(sameSelectionCatalog(['大米', '鲭鱼'], ['大米', '青花鱼'])).toBe(false)
   })
+
+  it('同名数量变了也算清单变了', () => {
+    expect(sameSelectionCatalog(['大米', '大米'], ['大米', '鲭鱼'])).toBe(false)
+  })
 })

@@ -637,6 +637,13 @@ export class RecipeAgentService implements OnModuleInit {
       return { phase: current };
     }
 
+    // 确认动作和运行中的 Agent 串行：否则会用旧清单覆盖 AI 刚提交的新清单。
+    // 只拦真正还在跑的这一轮；状态已写成等待用户、只剩 finally 释放锁时，
+    // 仍交给 startOrQueue 排队，不把 409 抛给前端。
+    if (this.active.has(draftId) && session.status === 'RUNNING') {
+      throw new ConflictException('AI 正在运行，请等这一轮结束后再确认');
+    }
+
     if (stage === 'PLAN') {
       if (!session.plan) {
         throw new BadRequestException('还没有提交营养方案');
@@ -675,10 +682,18 @@ export class RecipeAgentService implements OnModuleInit {
     if (current !== 'SELECT') {
       throw new BadRequestException('当前不在选材确认阶段');
     }
+    // 方案改过之后必须先重新确认方案，否则会出现「方案待确认、配方已开做」。
+    if (!session.planConfirmedAt) {
+      throw new BadRequestException('请先重新确认营养方案，再确认选材');
+    }
     if (!session.selection) {
       throw new BadRequestException('还没有提交选材候选');
     }
     const stored = session.selection as unknown as AgentSelection;
+    const storedItems = Array.isArray(stored.items) ? stored.items : [];
+    if (storedItems.length === 0) {
+      throw new BadRequestException('至少要保留一条选材');
+    }
     let selection = stored;
     if (Array.isArray(itemNames)) {
       const wanted = new Set(
@@ -687,14 +702,19 @@ export class RecipeAgentService implements OnModuleInit {
       if (wanted.size === 0) {
         throw new BadRequestException('至少要保留一条选材');
       }
-      const items = (stored.items ?? []).filter((item) =>
-        wanted.has(item.name),
+      // 提交的名字必须都还在清单里；否则可能是页面上的旧清单，拒绝而不是静默缩小。
+      const missing = [...wanted].filter(
+        (name) => !storedItems.some((item) => item.name === name),
       );
-      if (items.length === 0) {
-        throw new BadRequestException('选中的食材不在当前清单里');
+      if (missing.length > 0) {
+        throw new ConflictException('选材清单已更新，请刷新后重试');
       }
       // 勾选结果和确认一次落库：取消勾选不可用食材后，点一次就能进入配方。
-      selection = { ...stored, items, confirmed: false };
+      const items = storedItems.filter((item) => wanted.has(item.name));
+      selection = {
+        summary: `已确认 ${items.length} 项食材`,
+        items,
+      };
     }
     const unavailable = (selection.items ?? []).filter(
       (item) => item.dataStatus !== 'AVAILABLE',
@@ -706,8 +726,13 @@ export class RecipeAgentService implements OnModuleInit {
           .join('、')}），不能进入配方编辑；请先让 AI 判断同物异名或补档案`,
       );
     }
-    await this.prisma.recipeDesignAgentSession.update({
-      where: { id: session.id },
+    const updated = await this.prisma.recipeDesignAgentSession.updateMany({
+      where: {
+        id: session.id,
+        updatedAt: session.updatedAt,
+        phase: 'SELECT',
+        selectionConfirmedAt: null,
+      },
       data: {
         ...(Array.isArray(itemNames) ? { selection: selection as never } : {}),
         phase: 'DESIGN',
@@ -715,6 +740,9 @@ export class RecipeAgentService implements OnModuleInit {
         status: 'WAITING_USER',
       },
     });
+    if (updated.count === 0) {
+      throw new ConflictException('选材清单已更新，请刷新后重试');
+    }
     await this.startOrQueue({
       draftId,
       actor,

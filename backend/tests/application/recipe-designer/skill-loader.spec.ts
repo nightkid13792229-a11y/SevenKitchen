@@ -26,4 +26,16 @@ describe('recipe agent skills', () => {
     expect(select).not.toContain('skippedCategories');
     expect(select).toContain('只删用户点名的那一项');
   });
+
+  it('补档后要求重新提交清单，而不是只口头核对', () => {
+    const select = loadSkillsForPhase('SELECT');
+    expect(select).toContain('重新提交');
+    expect(select).toContain('propose_selection');
+  });
+
+  it('方案阶段不再让模型调用不可用的 reopen_selection', () => {
+    const plan = loadSkillsForPhase('PLAN');
+    expect(plan).not.toContain('用户同意后调用 `reopen_selection`');
+    expect(plan).toContain('方案阶段不要调用');
+  });
 });

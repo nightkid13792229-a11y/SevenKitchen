@@ -71,7 +71,7 @@ export interface AgentSelectionItem {
 export interface AgentSelection {
   summary: string;
   items: AgentSelectionItem[];
-  /** 用户明确最终确认清单时为 true；由服务端转成 phase=DESIGN，不落库。 */
+  /** 用户口头确认时由模型置 true；仅作记录，阶段推进只认人工确认按钮。 */
   confirmed?: boolean;
   notes?: string;
 }
@@ -172,7 +172,7 @@ export const REVISE_PLAN_TOOL: DeepSeekToolDefinition = {
       '用户明确要求修改已确认的营养方案时使用。用户的话是最高优先级，不要以“方案已锁定”拒绝。' +
       '传入修改后的完整方案；调用后方案更新并暂停，等用户点“重新确认方案”。' +
       '原选材/配方会保留，确认后继续核对；不要自行清空或重造。' +
-      '如果修改会让已选食材不再符合，先说明并建议重新选材，用户同意后用 reopen_selection。' +
+      '如果修改会让已选食材不再符合，先说明并建议重新选材；选材阶段不要调用 reopen_selection，设计阶段是否重开由用户决定。' +
       '如果修改涉及硬约束/医学风险，先用一句话说明风险，但仍按用户要求更新。',
   },
 };

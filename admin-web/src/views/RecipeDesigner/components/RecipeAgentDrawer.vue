@@ -119,16 +119,6 @@
                 </td>
                 <td>
                   {{ item.source }}{{ item.basis ? ` · ${item.basis}` : "" }}
-                  <el-tag
-                    v-if="
-                      item.citationId &&
-                      unverifiedCitations.has(item.citationId)
-                    "
-                    size="small"
-                    type="warning"
-                    effect="plain"
-                    >未核验</el-tag
-                  >
                 </td>
               </tr>
             </tbody>
@@ -141,13 +131,6 @@
             class="agent-plan__table-note"
           >
             只列疾病特异性、或比通用标准更严的项；蛋白、钙磷、微量元素等未加严的通用项，会在选材后按 FEDIAF 默认标准评估。
-          </div>
-          <div
-            v-if="unverifiedCitations.size"
-            class="agent-plan__table-note agent-plan__table-note--warn"
-          >
-            有 {{ unverifiedCitations.size }} 条引用未在本次知识库检索结果中核验；
-            只提示，不阻断。
           </div>
           <template v-if="visiblePlanNonNutrient.length">
             <div class="agent-plan__section-title">
@@ -600,9 +583,6 @@ watch(planRationale, async () => {
 function handleViewportResize() {
   if (props.modelValue) measureRationale();
 }
-const unverifiedCitations = computed(
-  () => new Set(session.value?.citationAudit?.unverified ?? []),
-);
 const visiblePlanNonNutrient = computed(() =>
   (session.value?.plan?.nonNutrient ?? []).filter(
     (item) =>
@@ -1143,9 +1123,6 @@ watch(
 .agent-complete {
   border-color: #b3e19d;
   background: #f0f9eb;
-}
-.agent-plan__table-note--warn {
-  color: #e6a23c;
 }
 .agent-supplement {
   border-color: #a0cfff;

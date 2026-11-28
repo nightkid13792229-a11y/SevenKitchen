@@ -57,9 +57,10 @@ describe('AI 设计对话 · 第三阶段', () => {
     expect(drawerSource).toContain('不加')
   })
 
-  it('引用未核验有提示', () => {
-    expect(drawerSource).toContain('unverifiedCitations')
-    expect(drawerSource).toContain('未核验')
+  it('数值约束不再显示「未核验」标签和提示条（2026-11-29 撤掉）', () => {
+    // 字面比对误报率高、既不阻断也帮不上判断，界面上只保留出处文字。
+    expect(drawerSource).not.toContain('未核验')
+    expect(drawerSource).not.toContain('unverifiedCitations')
   })
 
   it('支持撤销本次 AI 运行', () => {

@@ -184,6 +184,25 @@ describe('CustomRecipeDeliveryService', () => {
       expect(snapshot.recipe.items).toHaveLength(2);
     });
 
+    it('★ 设计思路随交付快照冻结（2026-11-29：顾客端展示的就是它）', async () => {
+      const designRationale = '档案里记录豆豆体重偏高，所以配方以低脂为主。';
+      const { service, txProxy } = createService({
+        recipe: buildRecipe({ designRationale }),
+      });
+
+      await service.deliver({
+        orderIdOrId: 'CR202610160001',
+        recipeIdOrBizId: 'CR1759000000000',
+        deliveredBy: 'admin-1',
+      });
+
+      const createArg = (txProxy.customRecipeDelivery.create as jest.Mock).mock
+        .calls[0][0];
+      expect(createArg.data.contentSnapshot.recipe.designRationale).toBe(
+        designRationale,
+      );
+    });
+
     it('★ 完整营养报告随交付整份冻结（2026-11-08：报告页不再回查活行）', async () => {
       const { service, txProxy } = createService({
         recipe: buildRecipe({

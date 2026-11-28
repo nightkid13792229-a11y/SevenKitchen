@@ -3020,6 +3020,33 @@ describe('RecipeDesignerService', () => {
     });
   });
 
+  it('★ 售后修订草稿沿用设计思路（顾客交付页那段说明）', async () => {
+    const designRationale = '档案里记录豆豆体重偏高，所以配方以低脂为主。';
+    prisma.designRecipe.findUnique.mockResolvedValue(
+      draft({
+        id: 'design-published',
+        createdBy: 'staff-1',
+        status: 'PUBLISHED',
+        publishedRecipeId: 'recipe-series-1',
+        publishedRecipeVersion: 2,
+        publishedAt: new Date('2026-05-27T03:00:00.000Z'),
+        designRationale,
+      }),
+    );
+    prisma.designRecipe.aggregate.mockResolvedValue({ _max: { version: 3 } });
+    prisma.designRecipe.create.mockResolvedValue(
+      draft({ id: 'design-revision', status: 'DRAFT' }),
+    );
+
+    await service.createRevisionDraft('design-published', 'staff-1');
+
+    expect(prisma.designRecipe.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ designRationale }),
+      }),
+    );
+  });
+
   it('creates a user-owned revision from a backfilled published source draft', async () => {
     prisma.designRecipe.findUnique.mockResolvedValue(
       draft({
@@ -7147,6 +7174,107 @@ describe('RecipeDesignerService', () => {
         (byIngredient.get('ingredient-chicken') ?? 0) +
           (byIngredient.get('ingredient-rice') ?? 0),
       ).toBeCloseTo(100, 1);
+    });
+
+    /** 2026-11-29：设计思路必须随草稿一起进私密食谱，否则交付页看不到 */
+    const DESIGN_RATIONALE =
+      '档案里记录豆豆体重偏高，所以配方以低脂为主。';
+
+    function readyPrivateDraft(overrides: Record<string, unknown> = {}) {
+      return draft({
+        id: 'design-rationale',
+        name: '豆豆的低脂鸡肉餐',
+        createdBy: 'customer-1',
+        customerDogId: 'dog-1',
+        isCompliant: true,
+        totalWeightG: 100,
+        energyDensityKcalPerKg: 1200,
+        missingDataReport: [],
+        calculatedNutrition: { energyDensityKcalPerKg: 1200 },
+        items: [item({ weightG: 100 })],
+        ...overrides,
+      });
+    }
+
+    it('★ 设计思路随私密食谱入仓：新建时写进 recipe.create', async () => {
+      prisma.designRecipe.findUnique.mockResolvedValue(
+        readyPrivateDraft({ designRationale: DESIGN_RATIONALE }),
+      );
+      prisma.recipe.findFirst.mockResolvedValue(null);
+      prisma.recipe.create.mockResolvedValue({
+        id: 'private-row-rationale',
+        recipeId: 'private-recipe-rationale',
+        version: 1,
+        customerDogId: 'dog-1',
+      });
+
+      await service.createPrivateRecipeSnapshot(
+        'design-rationale',
+        { target: 'ORDER' } as any,
+        { userId: 'customer-1', role: 'CUSTOMER' },
+      );
+
+      expect(prisma.recipe.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            designRationale: DESIGN_RATIONALE,
+          }),
+        }),
+      );
+    });
+
+    it('★ 设计思路随私密食谱入仓：更新已有私密食谱时也覆盖', async () => {
+      prisma.designRecipe.findUnique.mockResolvedValue(
+        readyPrivateDraft({ designRationale: DESIGN_RATIONALE }),
+      );
+      prisma.recipe.findFirst.mockResolvedValue({
+        id: 'private-row-existing',
+        recipeId: 'private-recipe-existing',
+        version: 1,
+      });
+      prisma.recipe.update.mockResolvedValue({
+        id: 'private-row-existing',
+        recipeId: 'private-recipe-existing',
+        version: 1,
+        customerDogId: 'dog-1',
+      });
+
+      await service.createPrivateRecipeSnapshot(
+        'design-rationale',
+        { target: 'ORDER' } as any,
+        { userId: 'customer-1', role: 'CUSTOMER' },
+      );
+
+      expect(prisma.recipe.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            designRationale: DESIGN_RATIONALE,
+          }),
+        }),
+      );
+    });
+
+    it('草稿没有设计思路时写 null（不是 undefined，读端不用再判一次）', async () => {
+      prisma.designRecipe.findUnique.mockResolvedValue(readyPrivateDraft());
+      prisma.recipe.findFirst.mockResolvedValue(null);
+      prisma.recipe.create.mockResolvedValue({
+        id: 'private-row-empty',
+        recipeId: 'private-recipe-empty',
+        version: 1,
+        customerDogId: 'dog-1',
+      });
+
+      await service.createPrivateRecipeSnapshot(
+        'design-rationale',
+        { target: 'ORDER' } as any,
+        { userId: 'customer-1', role: 'CUSTOMER' },
+      );
+
+      expect(prisma.recipe.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ designRationale: null }),
+        }),
+      );
     });
   });
 

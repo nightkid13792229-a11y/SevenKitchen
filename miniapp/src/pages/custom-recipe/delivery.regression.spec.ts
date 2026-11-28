@@ -41,6 +41,16 @@ describe('交付页 · 内容与交互（P1）', () => {
     expect(template).toContain('可以点击下方【自己做】自定义配置');
   });
 
+  it('★ 交付页展示设计思路，且不再出现一句话卖点', () => {
+    // 2026-11-29：定制线不写也不展示卖点；老快照即使有 sellingPoint 也不渲染。
+    expect(template).toContain('设计思路');
+    expect(template).toContain('rationaleParagraphs');
+    expect(source).toContain('splitDesignRationale');
+    expect(source).toContain('designRationale');
+    expect(template).not.toContain('sellingPoint');
+    expect(template).not.toContain('oneline');
+  });
+
   it('★ 食材清单只出现一次；营养素单独一块，不写补剂用量', () => {
     // 2026-10-24：配方组成→食材清单；要加的补剂→须额外添加的营养素
     expect(template).toContain('食材清单');

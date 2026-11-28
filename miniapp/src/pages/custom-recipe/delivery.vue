@@ -35,13 +35,16 @@
         <text class="batch-note-text">{{ batchNote }}</text>
       </view>
 
-      <!-- 一句话：默认两行，点开看全文 -->
-      <view v-if="sellingPointText" class="oneline" @tap="sellingPointOpen = !sellingPointOpen">
-        <text
-          class="oneline-text"
-          :class="{ 'oneline-text--open': sellingPointOpen }"
-        >{{ sellingPointText }}</text>
-        <text class="oneline-toggle">{{ sellingPointOpen ? '收起' : '展开' }}</text>
+      <!-- 设计思路（2026-11-29）：按空行分段，全部展开；老快照没有就整块不显示 -->
+      <view v-if="rationaleParagraphs.length" class="section design-rationale">
+        <view class="section-title">设计思路</view>
+        <view class="design-rationale__body">
+          <text
+            v-for="(paragraph, index) in rationaleParagraphs"
+            :key="index"
+            class="design-rationale__para"
+          >{{ paragraph }}</text>
+        </view>
       </view>
 
       <!-- 全营养标准 banner：封面下方、食材清单上方（2026-10-24） -->
@@ -196,6 +199,7 @@ import NutritionReportEntry from '@/components/recipe/NutritionReportEntry.vue';
 import CustomerServiceInlineButton from '@/components/CustomerServiceInlineButton.vue';
 import RecipeIngredientRatioTable from '@/components/recipe/RecipeIngredientRatioTable.vue';
 import { buildSupplementNutrientRows } from '@/utils/supplement-nutrients';
+import { splitDesignRationale } from '@/utils/design-rationale';
 
 /**
  * 交付内容 · 第 1 页「我的定制食谱」（2026-10-16，批次 2.4；2.6 拆页）
@@ -321,10 +325,9 @@ const coverSubtitles = computed(() => {
   return lines;
 });
 
-/** 一句话卖点（默认只显示两行，点开看全文） */
-const sellingPointOpen = ref(false);
-const sellingPointText = computed(() =>
-  (content.value.recipe.sellingPoint || '').trim(),
+/** 设计思路（2026-11-29）：按空行分段、全部展开；老快照没有内容就整块不渲染 */
+const rationaleParagraphs = computed(() =>
+  splitDesignRationale(content.value.recipe.designRationale),
 );
 
 /**
@@ -666,42 +669,6 @@ onPullDownRefresh(async () => {
   color: rgba(244, 236, 216, 0.45);
 }
 
-/* ===== 2026-10-18 新增：一句话卖点 ===== */
-.oneline {
-  background: #fff8ec;
-  border: 1.5px solid #e8c88a;
-  border-radius: 24rpx;
-  padding: 22rpx 26rpx;
-  margin-bottom: 20rpx;
-}
-
-.oneline-text {
-  display: block;
-  font-size: 26rpx;
-  line-height: 1.65;
-  color: #3f3222;
-  /* 默认两行：存得下 200 字，只露两行 */
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.oneline-text--open {
-  display: block;
-  -webkit-line-clamp: unset;
-  overflow: visible;
-}
-
-.oneline-toggle {
-  display: block;
-  text-align: right;
-  font-size: 21rpx;
-  font-weight: 700;
-  color: #b45309;
-  margin-top: 8rpx;
-}
-
 /* ===== 2026-10-18 新增：额外补充的营养素 ===== */
 .nutrient-box {
   background: #f4f7f5;
@@ -902,11 +869,6 @@ onPullDownRefresh(async () => {
   color: #2f3a30;
 }
 
-.oneline {
-  background: #fffdf7;
-  border-color: #e8decd;
-}
-
 .footer-note {
   color: #9a927f;
 }
@@ -947,6 +909,20 @@ onPullDownRefresh(async () => {
 .state-btn {
   color: #1e3a2f;
   background: #d8bc85;
+}
+
+/* ===== 2026-11-29 新增：设计思路（按空行分段，全部展开）===== */
+.design-rationale__body {
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+}
+
+.design-rationale__para {
+  font-size: 27rpx;
+  line-height: 1.75;
+  color: #3f3222;
+  white-space: pre-wrap;
 }
 
 </style>

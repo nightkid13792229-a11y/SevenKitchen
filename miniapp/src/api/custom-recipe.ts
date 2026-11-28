@@ -160,8 +160,16 @@ export interface DeliveryContent {
     recipeId: string;
     name: string;
     coverImageUrl?: string | null;
-    /** 一句话卖点（2026-10-18）—— 交付页默认只显示两行，可展开 */
+    /**
+     * 一句话卖点（2026-10-18）—— 定制线 2026-11-29 起不再展示，仅保留给老快照兼容
+     * （页面不读取；类型留着，避免老快照反序列化时缺少已知键）。
+     */
     sellingPoint?: string | null;
+    /**
+     * 面向顾客的「设计思路」（2026-11-29）—— 后台审核后冻结进快照；
+     * 老快照没有这个键 → 页面整块不显示。
+     */
+    designRationale?: string | null;
     /** 封面要叠的狗信息（2026-10-18）—— 顾客改档案后仍能看到"交付时那只狗" */
     dog?: {
       name: string | null;

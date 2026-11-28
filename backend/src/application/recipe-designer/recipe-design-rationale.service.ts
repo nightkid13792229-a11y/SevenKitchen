@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { CustomRecipeStatus } from '@prisma/client';
 
 import type { DesignRecipeAssessmentResult } from '../../domain/recipe-designer/recipe-assessment';
 import type { DogDesignInsight } from '../../domain/recipe-designer/dog-design-insight';
@@ -136,9 +137,31 @@ function readLegacySkippedCategories(
 interface DesignRationaleUserPayloadInput {
   draft: any;
   insight: DogDesignInsight;
+  /**
+   * 顾客在本单填写的问卷。
+   *
+   * 不能直接用 `insight.customRecipeOrder`：那是**这只狗最近一笔**订单，
+   * 售后/多份订单时会拿到别的单（见 spec §7.2「顾客在本单填写」）。
+   */
+  ownerInput: OwnerInputOrder | null;
   plan: AgentNutritionPlan | null;
   selection: AgentSelection | null;
   assessment: DesignRecipeAssessmentResult | null;
+}
+
+/** 设计洞察与订单表共有的问卷字段；两处都可直接喂给 payload。 */
+interface OwnerInputOrder {
+  targetGoal: string;
+  needsHealthManagement: boolean;
+  allergies: string[];
+  allergyText?: string | null;
+  medicalConditions: string[];
+  stomachConditions?: string[];
+  preferredIngredients: string[];
+  dislikedIngredients: string[];
+  additionalNotes?: string | null;
+  currentFoodMain?: string | null;
+  changeReasons?: string[];
 }
 
 @Injectable()
@@ -172,11 +195,17 @@ export class RecipeDesignRationaleService {
       draftId,
     );
     const { plan, selection } = await this.loadConfirmedDesign(draftId);
+    const ownerInput = await this.loadOwnerInput(
+      draft,
+      dogId,
+      insight.customRecipeOrder ?? null,
+    );
     const { assessment } =
       await this.designer.evaluateDraftLaunchReadiness(draft);
     const userPayload = this.buildUserPayload({
       draft,
       insight: insight as DogDesignInsight,
+      ownerInput,
       plan,
       selection,
       assessment,
@@ -196,6 +225,13 @@ export class RecipeDesignRationaleService {
         requestTimeoutMs: config.requestTimeoutMs,
         systemPrompt: buildDesignRationaleSystemPrompt(),
         temperature: 0.5,
+        /**
+         * 后台「重写」是用户盯着转圈的动作：DeepSeek 新模型默认开思考模式，
+         * 生产实测一次要 ~21.6 秒（先写一段没人看的推理）。这里关掉，
+         * 并用 maxTokens 给输出兜个底（600 汉字远小于 1600）。
+         */
+        extraBody: { thinking: { type: 'disabled' } },
+        maxTokens: 1600,
         userPayload:
           attempt === 0
             ? userPayload
@@ -243,16 +279,66 @@ export class RecipeDesignRationaleService {
   }
 
   /**
+   * 顾客在本单填写的问卷。
+   *
+   * `insight.customRecipeOrder` 是**这只狗最近一笔**非取消订单（设计器面板用），
+   * 售后改稿或多份订单时会指到别的单。这里按草稿的 `series.orderId` 精确定位；
+   * 查不到（老数据没有 series/orderId、或订单已取消）时回退到洞察，
+   * 保证旧单仍能生成。
+   */
+  private async loadOwnerInput(
+    draft: any,
+    dogId: string,
+    fallback: OwnerInputOrder | null,
+  ): Promise<OwnerInputOrder | null> {
+    const orderId = String(draft.series?.orderId ?? '').trim();
+    if (!orderId) {
+      return fallback;
+    }
+
+    const order = await this.prisma.customRecipeOrder.findFirst({
+      where: {
+        orderId,
+        dogId,
+        status: { not: CustomRecipeStatus.CANCELLED },
+      },
+      select: {
+        orderId: true,
+        status: true,
+        targetGoal: true,
+        needsHealthManagement: true,
+        additionalNotes: true,
+        allergies: true,
+        allergyText: true,
+        medicalConditions: true,
+        preferredIngredients: true,
+        dislikedIngredients: true,
+        currentFoodMain: true,
+        currentFoodOther: true,
+        changeReasons: true,
+        changeReasonOther: true,
+        stomachConditions: true,
+        stomachOther: true,
+        allergyStatus: true,
+      },
+    });
+
+    return order ?? fallback;
+  }
+
+  /**
    * 只挑模型需要的事实：不整包透传洞察（含历史食谱、附件签名 URL），
    * 也不把顾客附件带进文案。
    */
   private buildUserPayload(
     input: DesignRationaleUserPayloadInput,
   ): Record<string, unknown> {
-    const { draft, insight, plan, selection, assessment } = input;
+    const { draft, insight, ownerInput, plan, selection, assessment } = input;
     const dog = insight.dog;
-    const order = insight.customRecipeOrder;
     const items: any[] = Array.isArray(draft.items) ? draft.items : [];
+    // 老会话/异常数据可能没有 items（选材结构改过），按空数组降级，绝不让生成 500。
+    const selectionItems =
+      selection && Array.isArray(selection.items) ? selection.items : [];
 
     return {
       task: 'write_design_rationale',
@@ -266,19 +352,19 @@ export class RecipeDesignRationaleService {
         isNeutered: dog.isNeutered,
         activityLevel: dog.activityLevel,
       },
-      ownerInput: order
+      ownerInput: ownerInput
         ? {
-            targetGoal: order.targetGoal,
-            needsHealthManagement: order.needsHealthManagement,
-            allergies: order.allergies,
-            allergyText: order.allergyText ?? null,
-            medicalConditions: order.medicalConditions,
-            stomachConditions: order.stomachConditions ?? [],
-            preferredIngredients: order.preferredIngredients,
-            dislikedIngredients: order.dislikedIngredients,
-            additionalNotes: order.additionalNotes,
-            currentFoodMain: order.currentFoodMain ?? null,
-            changeReasons: order.changeReasons ?? [],
+            targetGoal: ownerInput.targetGoal,
+            needsHealthManagement: ownerInput.needsHealthManagement,
+            allergies: ownerInput.allergies,
+            allergyText: ownerInput.allergyText ?? null,
+            medicalConditions: ownerInput.medicalConditions,
+            stomachConditions: ownerInput.stomachConditions ?? [],
+            preferredIngredients: ownerInput.preferredIngredients,
+            dislikedIngredients: ownerInput.dislikedIngredients,
+            additionalNotes: ownerInput.additionalNotes ?? null,
+            currentFoodMain: ownerInput.currentFoodMain ?? null,
+            changeReasons: ownerInput.changeReasons ?? [],
           }
         : null,
       health: {
@@ -325,7 +411,7 @@ export class RecipeDesignRationaleService {
       selection: selection
         ? {
             summary: selection.summary,
-            items: selection.items.map((item) => ({
+            items: selectionItems.map((item) => ({
               name: item.name,
               reason: item.reason,
               foodCategory: item.foodCategory ?? null,

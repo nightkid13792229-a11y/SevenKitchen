@@ -209,11 +209,16 @@ function createService(
   options: {
     draft?: Record<string, unknown>;
     sessions?: unknown[];
+    /** 草稿所属订单（orderId）查到的问卷；默认查不到，走洞察回退 */
+    currentOrder?: Record<string, unknown> | null;
   } = {},
 ) {
   const prisma = {
     recipeDesignAgentSession: {
       findMany: jest.fn().mockResolvedValue(options.sessions ?? []),
+    },
+    customRecipeOrder: {
+      findFirst: jest.fn().mockResolvedValue(options.currentOrder ?? null),
     },
   };
   const designer = {
@@ -300,6 +305,17 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     expect(options.userPayload.revision).toBeUndefined();
   });
 
+  it('关闭思考模式并限制输出长度（后台重写要快）', async () => {
+    const { service } = createService();
+    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
+
+    await service.generateForDraft('draft-1', STAFF_ACCESS);
+
+    const options = callDeepSeekJson.mock.calls[0][0] as any;
+    expect(options.extraBody).toEqual({ thinking: { type: 'disabled' } });
+    expect(options.maxTokens).toBe(1600);
+  });
+
   it('payload 只带白名单字段，不整包透传洞察与附件', async () => {
     const { service } = createService({
       sessions: [{ plan: PLAN, selection: SELECTION }],
@@ -335,6 +351,80 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     expect(payload.recipe.supplementTargets).toEqual([
       { nutrient: 'calcium', value: 1200 },
     ]);
+  });
+
+  it('本单问卷按草稿所属订单取值，而不是狗最近一笔订单', async () => {
+    const { service, prisma } = createService({
+      currentOrder: {
+        orderId: 'order-1',
+        status: 'PAID',
+        targetGoal: 'LOSE_WEIGHT',
+        needsHealthManagement: true,
+        additionalNotes: '本单备注：想减重',
+        allergies: ['牛肉'],
+        allergyText: '吃牛肉会痒',
+        medicalConditions: ['关节炎'],
+        preferredIngredients: ['火鸡肉'],
+        dislikedIngredients: ['猪肉'],
+        currentFoodMain: '牛肉粮',
+        currentFoodOther: null,
+        changeReasons: ['想减重'],
+        changeReasonOther: null,
+        stomachConditions: ['软便'],
+        stomachOther: null,
+        allergyStatus: 'HAS_ALLERGY',
+      },
+    });
+    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
+
+    await service.generateForDraft('draft-1', STAFF_ACCESS);
+
+    expect(prisma.customRecipeOrder.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          orderId: 'order-1',
+          dogId: 'dog-1',
+          status: { not: 'CANCELLED' },
+        },
+      }),
+    );
+    // 洞察里是另一张订单（MAINTAIN / 容易软便），payload 必须用本单的
+    const payload = (callDeepSeekJson.mock.calls[0][0] as any).userPayload;
+    expect(payload.ownerInput.targetGoal).toBe('LOSE_WEIGHT');
+    expect(payload.ownerInput.additionalNotes).toBe('本单备注：想减重');
+    expect(payload.ownerInput.allergies).toEqual(['牛肉']);
+  });
+
+  it('本单订单查不到时回退到洞察里的最近订单', async () => {
+    const { service } = createService(); // customRecipeOrder.findFirst → null
+    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
+
+    await service.generateForDraft('draft-1', STAFF_ACCESS);
+
+    const payload = (callDeepSeekJson.mock.calls[0][0] as any).userPayload;
+    expect(payload.ownerInput.targetGoal).toBe('MAINTAIN');
+    expect(payload.ownerInput.additionalNotes).toBe('容易软便');
+  });
+
+  it('草稿没有 orderId 时直接用洞察里的订单，不额外查库', async () => {
+    const { service, prisma } = createService({
+      draft: {
+        series: {
+          id: 'series-1',
+          name: '鸭肉成犬配方',
+          designMode: 'ORDER',
+          orderId: null,
+          orderQuantity: 1,
+        },
+      },
+    });
+    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
+
+    await service.generateForDraft('draft-1', STAFF_ACCESS);
+
+    expect(prisma.customRecipeOrder.findFirst).not.toHaveBeenCalled();
+    const payload = (callDeepSeekJson.mock.calls[0][0] as any).userPayload;
+    expect(payload.ownerInput.targetGoal).toBe('MAINTAIN');
   });
 
   it('太短时带 revision.reasons 重试一次，第二次合格就用第二版', async () => {
@@ -427,6 +517,20 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     const payload = (callDeepSeekJson.mock.calls[0][0] as any).userPayload;
     expect(payload.plan.summary).toBe(PLAN.summary);
     expect(payload.selection.summary).toBe(SELECTION.summary);
+  });
+
+  it('老会话的 selection 缺 items 时按空数组处理，不报错', async () => {
+    const { service } = createService({
+      sessions: [{ plan: PLAN, selection: { summary: '老版选材' } }],
+    });
+    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
+
+    const result = await service.generateForDraft('draft-1', STAFF_ACCESS);
+
+    expect(result.designRationale).toBe(LONG_RATIONALE);
+    const payload = (callDeepSeekJson.mock.calls[0][0] as any).userPayload;
+    expect(payload.selection.summary).toBe('老版选材');
+    expect(payload.selection.items).toEqual([]);
   });
 
   it('CATALOG 草稿直接拒绝，不调用模型', async () => {

@@ -117,6 +117,16 @@ describe('产品展示 · 面板', () => {
     expect(panel).toContain('订单信息来自本单，只读')
   })
 
+  it('订单展示含设计思路、AI 重写按钮与顾客视角预览', () => {
+    const panel = clean(panelSource)
+    expect(panel).toContain('设计思路')
+    expect(panel).toContain('designRationale')
+    expect(panel).toContain('generateDesignRationale')
+    expect(panel).toContain('rationalePreview')
+    expect(panel).toContain('顾客会在交付页看到这段说明')
+    expect(panel).toContain('生成基于服务器上已保存的草稿')
+  })
+
   it('保存时只 PATCH 展示字段，并通知抽屉刷新', () => {
     expect(panel).toContain('recipeDesignerApi.updateDraftPresentation(')
     expect(panel).not.toContain('recipeDesignerApi.updateDraft(props.draftId')

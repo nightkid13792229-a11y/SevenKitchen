@@ -47,6 +47,50 @@
 
         <!-- 订单分支：订单信息只读，封面字段仍可编辑 -->
         <template v-else>
+          <el-form-item label="设计思路">
+            <div class="presentation-rationale">
+              <el-input
+                v-model="form.designRationale"
+                type="textarea"
+                :rows="10"
+                :maxlength="RECIPE_PRESENTATION_LIMITS.designRationale"
+                show-word-limit
+                placeholder="写给顾客看的说明：为什么这样搭配食材、营养上怎么考虑、适合怎样的日常喂养"
+              />
+              <div class="presentation-rationale__actions">
+                <el-button
+                  size="small"
+                  :loading="generating"
+                  :disabled="generating || saving"
+                  @click="generateRationale"
+                >
+                  {{ form.designRationale.trim() ? '让 Agent 重写' : '让 Agent 撰写' }}
+                </el-button>
+                <span class="presentation-hint">
+                  顾客会在交付页看到这段说明。
+                </span>
+              </div>
+              <div class="presentation-hint">
+                生成基于服务器上已保存的草稿；有未保存修改时请先保存再生成。
+              </div>
+              <div
+                v-if="rationalePreview.length"
+                class="presentation-rationale__preview"
+              >
+                <div class="presentation-rationale__preview-title">
+                  顾客会看到
+                </div>
+                <p
+                  v-for="(paragraph, index) in rationalePreview"
+                  :key="index"
+                  class="presentation-rationale__paragraph"
+                >
+                  {{ paragraph }}
+                </p>
+              </div>
+            </div>
+          </el-form-item>
+
           <el-form-item label="订单信息">
             <el-descriptions
               :column="1"
@@ -97,7 +141,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import AICoverField from './AICoverField.vue'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
 import type {
@@ -116,6 +160,7 @@ import {
   isPresentationDirty,
   normalizePresentationDesignMode,
   resolveOrderPresentationInfo,
+  splitRationaleParagraphs,
   type RecipePresentationForm
 } from '@/utils/recipeDesigner/presentation'
 
@@ -142,6 +187,7 @@ const form = reactive<RecipePresentationForm>(emptyPresentationForm())
 const baseline = ref<RecipePresentationForm>(emptyPresentationForm())
 const loading = ref(false)
 const saving = ref(false)
+const generating = ref(false)
 const error = ref('')
 
 /** 只认最后一次加载，避免切换草稿时旧响应覆盖新表单 */
@@ -158,6 +204,10 @@ const orderQuantityLabel = computed(() =>
 
 const dirty = computed(() =>
   isPresentationDirty(form, baseline.value, false)
+)
+
+const rationalePreview = computed(() =>
+  splitRationaleParagraphs(form.designRationale)
 )
 
 watch(
@@ -213,6 +263,37 @@ async function loadDraft(): Promise<void> {
 }
 
 /**
+ * 让 Agent 按当前草稿（服务器版本）撰写设计思路。
+ * 只改写表单，不自动保存 —— 老板确认文案后再点「保存展示资料」。
+ */
+async function generateRationale(): Promise<void> {
+  if (!props.draftId || generating.value) return
+  if (form.designRationale.trim()) {
+    try {
+      await ElMessageBox.confirm('重写会覆盖当前内容，继续？', '让 Agent 重写', {
+        type: 'warning',
+        confirmButtonText: '重写',
+        cancelButtonText: '取消'
+      })
+    } catch {
+      // 用户取消：保持现有内容，不调生成接口
+      return
+    }
+  }
+
+  generating.value = true
+  try {
+    const result = await recipeDesignerApi.generateDesignRationale(props.draftId)
+    form.designRationale = result.designRationale
+    ElMessage.success('已生成，确认后点「保存展示资料」')
+  } catch {
+    // 错误提示由 API 拦截器统一处理；保留现有内容方便手工修改
+  } finally {
+    generating.value = false
+  }
+}
+
+/**
  * 保存：
  *  · 展示字段走 PATCH presentation（只发变化项，空串按 null 清空）；
  *  · 成功后把基线更新为本次提交值，并通知抽屉重新拉上线检查。
@@ -242,7 +323,8 @@ async function savePresentation(): Promise<void> {
       coverImageUrl: submitted.coverImageUrl || null,
       coverTitle: submitted.coverTitle || null,
       description: submitted.description || null,
-      sellingPoint: submitted.sellingPoint || null
+      sellingPoint: submitted.sellingPoint || null,
+      designRationale: submitted.designRationale || null
     }
 
     ElMessage.success('展示资料已保存，上线检查已刷新')
@@ -353,6 +435,46 @@ async function savePresentation(): Promise<void> {
   font-size: 12px;
   line-height: 1.6;
   color: #909399;
+}
+
+.presentation-rationale {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.presentation-rationale__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.presentation-rationale__preview {
+  padding: 12px 14px;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  background: #fafafa;
+}
+
+.presentation-rationale__preview-title {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #606266;
+}
+
+.presentation-rationale__paragraph {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #303133;
+  white-space: pre-wrap;
+}
+
+.presentation-rationale__paragraph:last-child {
+  margin-bottom: 0;
 }
 
 .presentation-order {

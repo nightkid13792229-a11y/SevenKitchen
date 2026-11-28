@@ -135,6 +135,30 @@ export function clonePresentationForm(
   }
 }
 
+/**
+ * 设计思路分段（顾客视角预览 / 交付页复用）：
+ *  · 统一换行符并 trim；
+ *  · 优先按空行分段；没有空行时退回按单换行分段；
+ *  · 空文本 / 纯空白 → 空数组，调用方据此整块不渲染。
+ */
+export function splitRationaleParagraphs(
+  value: string | null | undefined
+): string[] {
+  const normalized = String(value ?? '')
+    .replace(/\r\n?/g, '\n')
+    .trim()
+  if (!normalized) return []
+  const blocks = normalized
+    .split(/\n{2,}/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  if (blocks.length > 1) return blocks
+  return normalized
+    .split(/\n/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+}
+
 function assignTextPatch(
   patch: UpdateDraftPresentationPayload,
   key:

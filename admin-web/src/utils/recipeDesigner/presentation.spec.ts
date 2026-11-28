@@ -13,6 +13,7 @@ import {
   normalizePresentationDetailImages,
   normalizePresentationDesignMode,
   resolveOrderPresentationInfo,
+  splitRationaleParagraphs,
   validatePresentationCoverFile
 } from './presentation'
 
@@ -170,6 +171,25 @@ describe('产品展示 · 设计思路', () => {
 
   it('长度上限与后端一致（2000 字）', () => {
     expect(RECIPE_PRESENTATION_LIMITS.designRationale).toBe(2000)
+  })
+
+  it('设计思路按空行分段；只有单换行时按行分；空文本返回空数组', () => {
+    expect(splitRationaleParagraphs('第一段\n\n第二段')).toEqual([
+      '第一段',
+      '第二段'
+    ])
+    expect(splitRationaleParagraphs('第一段\n第二段')).toEqual([
+      '第一段',
+      '第二段'
+    ])
+    expect(splitRationaleParagraphs('第一段\r\n\r\n第二段')).toEqual([
+      '第一段',
+      '第二段'
+    ])
+    expect(splitRationaleParagraphs('  \n\n ')).toEqual([])
+    expect(splitRationaleParagraphs('')).toEqual([])
+    expect(splitRationaleParagraphs(null)).toEqual([])
+    expect(splitRationaleParagraphs(undefined)).toEqual([])
   })
 })
 

@@ -12,6 +12,7 @@ import {
   RECIPE_DESIGN_RATIONALE_PURPOSE,
   RecipeDesignRationaleService,
   buildDesignRationaleSystemPrompt,
+  countRecipeBlockers,
   scanDesignRationaleClaims,
   shouldAutoWriteDesignRationale,
 } from 'src/application/recipe-designer/recipe-design-rationale.service';
@@ -26,7 +27,7 @@ import {
  *  · 没有已确认的 plan/selection 时降级为只按档案与成品生成；
  *  · 非 ORDER 草稿、没有绑定爱犬 → 直接拒绝，不调用模型；
  *  · payload 只带白名单字段，不整包透传洞察与附件；
- *  · finish 自动写的三个条件。
+ *  · finish 自动写的三个条件；门槛只数配方相关阻断（展示项不算）。
  */
 
 const STAFF_ACCESS = { userId: 'staff-1', role: 'STAFF' as const };
@@ -600,6 +601,54 @@ describe('shouldAutoWriteDesignRationale', () => {
         blockerCount: 0,
       }),
     ).toBe(false);
+  });
+
+  it('封面/标题未填（PRESENTATION）不影响自动写；有配方相关阻断则不写', () => {
+    // 订单设计的展示资料检查永远要求封面图与封面标题，而 Agent 传不了封面图：
+    // 这两条不能挡住设计思路（spec §7.1 / §5.3）。
+    const presentationOnly = [
+      { scope: 'PRESENTATION', code: 'COVER_IMAGE_REQUIRED' },
+      { scope: 'PRESENTATION', code: 'COVER_TITLE_REQUIRED' },
+    ];
+    expect(
+      shouldAutoWriteDesignRationale({
+        designMode: 'ORDER',
+        existing: null,
+        blockerCount: countRecipeBlockers(presentationOnly),
+      }),
+    ).toBe(true);
+
+    const withRecipeBlocker = [
+      ...presentationOnly,
+      { scope: 'COMMON', code: 'MISSING_NUTRITION_DATA' },
+    ];
+    expect(
+      shouldAutoWriteDesignRationale({
+        designMode: 'ORDER',
+        existing: null,
+        blockerCount: countRecipeBlockers(withRecipeBlocker),
+      }),
+    ).toBe(false);
+  });
+});
+
+describe('countRecipeBlockers', () => {
+  it('只数配方相关阻断：展示项不算，缺 scope 按真阻断算', () => {
+    const blockers = [
+      { scope: 'PRESENTATION', code: 'COVER_IMAGE_REQUIRED' },
+      { scope: 'COMMON', code: 'MISSING_NUTRITION_DATA' },
+      { scope: 'ORDER', code: 'CUSTOMER_DOG_REQUIRED' },
+      { code: 'LEGACY_BLOCKER_WITHOUT_SCOPE' },
+    ];
+    expect(countRecipeBlockers(blockers)).toBe(3);
+    // 只有展示项时等于没有配方相关阻断。
+    const presentationOnly = [
+      { scope: 'PRESENTATION', code: 'COVER_TITLE_REQUIRED' },
+    ];
+    expect(countRecipeBlockers(presentationOnly)).toBe(0);
+    expect(countRecipeBlockers([])).toBe(0);
+    expect(countRecipeBlockers(null)).toBe(0);
+    expect(countRecipeBlockers(undefined)).toBe(0);
   });
 });
 

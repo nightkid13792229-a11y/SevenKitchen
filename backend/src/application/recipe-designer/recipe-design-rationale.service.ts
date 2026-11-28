@@ -67,10 +67,29 @@ export function scanDesignRationaleClaims(text: string): string[] {
 }
 
 /**
+ * 数上线检查里**配方相关**的阻断：封面图 / 封面标题这类展示项不算。
+ *
+ * 为什么必须排除：ORDER 草稿的上线检查永远要求封面图（常常还要求封面标题），
+ * 而设计 Agent 没有上传封面的能力 —— 拿整份 blockers 当门槛，正常订单流程里
+ * 设计思路永远不会被自动写，等于这个功能不存在（spec §7.1 / §5.3）。
+ * 展示项是「老板交付前还要补的图」，不是「配方还没定稿」的证据。
+ *
+ * 缺 `scope` 的老数据按真阻断算：宁可不写，也不在配方没定稿时先写文案。
+ */
+export function countRecipeBlockers(
+  blockers: ReadonlyArray<{ scope?: string | null }> | null | undefined,
+): number {
+  return (Array.isArray(blockers) ? blockers : []).filter(
+    (blocker) => String(blocker?.scope ?? '').toUpperCase() !== 'PRESENTATION',
+  ).length;
+}
+
+/**
  * `finish` 自动写设计思路的三个条件：
  *   · 草稿是订单绑定（ORDER）；
  *   · 还没有内容（已有内容不覆盖，避免把老板手改的版本冲掉）；
- *   · 上线检查里没有任何阻断（配方没定稿时先写文案会白写）。
+ *   · 上线检查里没有配方相关阻断（展示项不算）——否则说明配方还没定稿，
+ *     先写文案会白写。
  *
  * 「没写设计思路」本身是提醒而不是阻断，所以不会自己卡自己。
  */

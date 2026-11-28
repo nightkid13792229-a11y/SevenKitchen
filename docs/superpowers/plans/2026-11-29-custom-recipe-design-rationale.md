@@ -27,7 +27,7 @@
 - AI 输出命中功效词（如"改善""护肾"）→ 重试一次后拒绝，不落库、不静默放行。
 - 手工设计、没有 Agent 会话（`plan`/`selection` 为空）→ 仍能生成，不报错。
 - 老交付快照有 `sellingPoint`、没有 `designRationale` → 交付页不渲染任何顶部文案块，也不报错。
-- Agent 在配方还没定稿（上线检查有阻断）时调用 `finish` → 不自动写；修好后再次 `finish` 才写。
+- Agent 在配方还没定稿（上线检查还有**配方相关**阻断）时调用 `finish` → 不自动写；修好后再次 `finish` 才写。只有封面 / 标题等展示项没填不算阻断。
 - 生成读的是服务器上已保存的草稿：编辑器里有未保存修改时，生成结果不包含那些修改（UI 要提示先保存）。
 - 空文本 / 只有单换行 / 多余空行 → 小程序分段正常，不出现空段落。
 - 非 ORDER 草稿或没有绑定爱犬 → 生成接口 400，不写库。
@@ -477,7 +477,9 @@ bash scripts/session.sh commit -m "feat(designer): 生成定制食谱设计思�
 - Modify: `backend/src/interfaces/controllers/recipe-designer.controller.ts`
 - Modify: `backend/src/app.module.ts`
 - Modify: `backend/src/application/recipe-designer/agent/recipe-agent.service.ts`
+- Modify: `backend/src/application/recipe-designer/recipe-design-rationale.service.ts`（新增 `countRecipeBlockers` 门槛）
 - Modify: `backend/tests/interfaces/controllers/recipe-designer.controller.spec.ts`
+- Modify: `backend/tests/application/recipe-designer/recipe-design-rationale.service.spec.ts`
 - Modify: `admin-web/src/api/recipeDesigner.ts`
 - Modify: `admin-web/src/constants/agentPurposes.ts`
 
@@ -485,7 +487,8 @@ bash scripts/session.sh commit -m "feat(designer): 生成定制食谱设计思�
 - Consumes: `RecipeDesignRationaleService.generateForDraft` / `shouldAutoWriteDesignRationale`（Task 3）。
 - Produces: `POST /api/v1/recipe-designer/drafts/:id/design-rationale` →
   `{ designRationale: string; provider: string }`；admin API
-  `generateDesignRationale(draftId: string)`。
+  `generateDesignRationale(draftId: string)`；
+  `countRecipeBlockers(blockers): number`（只数配方相关阻断）。
 
 - [ ] **Step 1: 注册服务与接口**
 
@@ -525,6 +528,22 @@ if (call.function.name === 'finish') {
 }
 ```
 
+- `recipe-design-rationale.service.ts` 新增导出（门槛只数配方相关阻断）：
+
+```ts
+export function countRecipeBlockers(
+  blockers: ReadonlyArray<{ scope?: string | null }> | null | undefined,
+): number {
+  return (Array.isArray(blockers) ? blockers : []).filter(
+    (blocker) => String(blocker?.scope ?? '').toUpperCase() !== 'PRESENTATION',
+  ).length;
+}
+```
+
+> 为什么必须排除 `PRESENTATION`：ORDER 的上线检查**永远**要求封面图（常常还要求
+> 封面标题），而 Agent 传不了封面图。拿整份 `blockers` 当门槛，正常订单流程里
+> 设计思路永远不会被自动写，与 spec §7.1 / §5.3 冲突。缺 `scope` 的老数据按真阻断算。
+
 - 新增私有方法（放在 `run` 附近）：
 
 ```ts
@@ -548,7 +567,7 @@ private async ensureDesignRationale(
     if (!shouldAutoWriteDesignRationale({
       designMode: draft.series?.designMode,
       existing: draft.designRationale,
-      blockerCount: readiness.blockers.length,
+      blockerCount: countRecipeBlockers(readiness.blockers),
     })) {
       return;
     }
@@ -567,7 +586,8 @@ private async ensureDesignRationale(
 ```
 
 > 第一次 `shouldAutoWrite...` 只是省一次 readiness 计算；真正决定是否写的是
-> 第二次（带 `blockers.length`）。失败只记日志，绝不让 `finish` 失败。
+> 第二次（带 `countRecipeBlockers(readiness.blockers)`，即只看配方相关阻断，
+> 封面 / 标题等展示项不算——Agent 传不了封面图）。失败只记日志，绝不让 `finish` 失败。
 
 - [ ] **Step 3: 注册 admin API 与用途**
 
@@ -618,7 +638,9 @@ bash scripts/session.sh commit -m "feat(designer): 设计思路生成接口与 A
   backend/src/interfaces/controllers/recipe-designer.controller.ts \
   backend/src/app.module.ts \
   backend/src/application/recipe-designer/agent/recipe-agent.service.ts \
+  backend/src/application/recipe-designer/recipe-design-rationale.service.ts \
   backend/tests/interfaces/controllers/recipe-designer.controller.spec.ts \
+  backend/tests/application/recipe-designer/recipe-design-rationale.service.spec.ts \
   admin-web/src/api/recipeDesigner.ts \
   admin-web/src/constants/agentPurposes.ts \
   docs/superpowers/specs/2026-11-29-custom-recipe-design-rationale-design.md \
@@ -1081,6 +1103,6 @@ bash scripts/upload-trial.sh "定制食谱交付页新增设计思路，移除�
 ## Self-Review
 
 - **Spec coverage:** 数据模型/快照（Task 1）、上线提醒与展示读写（Task 2）、生成（Task 3）、接口与 Agent 收尾（Task 4）、后台审核 UI（Task 5）、卖点清理（Task 6）、小程序（Task 7）、验证发布（Task 8）。设计稿 1~13 节均有落点。
-- **Review Focus 对应测试：** 功效词（Task 3）、无 plan/selection（Task 3）、老快照（Task 1/7）、finish 有阻断（Task 3 `shouldAutoWrite...` + Task 4 接线）、未保存草稿（Task 5 提示文案 + 生成读服务器版本，服务层自然如此）、分段（Task 5/7）、非 ORDER/无爱犬（Task 3）。
+- **Review Focus 对应测试：** 功效词（Task 3）、无 plan/selection（Task 3）、老快照（Task 1/7）、finish 有配方相关阻断（Task 3 `shouldAutoWrite...` + Task 4 `countRecipeBlockers` 接线）、未保存草稿（Task 5 提示文案 + 生成读服务器版本，服务层自然如此）、分段（Task 5/7）、非 ORDER/无爱犬（Task 3）。
 - **类型一致性：** `designRationale` 在 `SnapshotRecipe`、`LaunchReadinessPresentationInput`、`DraftPresentationSnapshot`、`RecipePresentationForm` 均为 `string | null`（表单为空串），命名一致。
 - **比例：** 计划只写接口、断言与关键实现；组件模板只给插入位置与结构，不逐行转录。

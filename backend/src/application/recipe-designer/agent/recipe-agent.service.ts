@@ -34,6 +34,7 @@ import {
 import { RecipeDesignerService } from '../recipe-designer.service';
 import {
   RecipeDesignRationaleService,
+  countRecipeBlockers,
   shouldAutoWriteDesignRationale,
 } from '../recipe-design-rationale.service';
 import { buildSystemPrompt } from './prompt';
@@ -875,9 +876,12 @@ export class RecipeAgentService implements OnModuleInit {
   /**
    * `finish` 之前补写设计思路（2026-11-29）。
    *
-   * 只在订单绑定（ORDER）、还没有内容、且上线检查没有任何阻断时写；
+   * 只在订单绑定（ORDER）、还没有内容、且上线检查没有**配方相关**阻断时写。
+   * 封面图 / 封面标题这类展示项不算阻断：Agent 传不了封面图，用整份 blockers
+   * 当门槛的话正常订单流程永远写不出来（spec §7.1 / §5.3）。
+   *
    * 第一次判断只是省一次 readiness 计算，真正决定写不写的是带
-   * `blockers.length` 的第二次判断。
+   * `countRecipeBlockers(...)` 的第二次判断。
    *
    * 任何失败只记日志：自动文案不能把「设计完成」弄失败，
    * 老板还能在上线检查里手写或用「重写」按钮补。
@@ -908,7 +912,7 @@ export class RecipeAgentService implements OnModuleInit {
         !shouldAutoWriteDesignRationale({
           designMode: draft.series?.designMode,
           existing: draft.designRationale,
-          blockerCount: readiness.blockers.length,
+          blockerCount: countRecipeBlockers(readiness.blockers),
         })
       ) {
         return;

@@ -71,4 +71,20 @@ describe('selection synthesis fallback context', () => {
     expect(text).toContain('只按已确认方案');
     expect(text).toContain('不要自行添加通用食材禁忌');
   });
+
+  it('不再要求按 CFCT 15 类分组或每类至少两个', () => {
+    const messages = buildSelectionSynthesisMessages({
+      systemPrompt: 'system',
+      phaseLine: 'select',
+      userMessage: '选材',
+      planJson: '{"summary":"plan"}',
+      designContextJson: null,
+      candidateDigest: '',
+    });
+    const text = messages.map((m) => String(m.content)).join('\n');
+
+    expect(text).not.toContain('15 类');
+    expect(text).not.toContain('每个适用类型至少 2 个');
+    expect(text).toContain('不要为了凑类别或数量多列食材');
+  });
 });

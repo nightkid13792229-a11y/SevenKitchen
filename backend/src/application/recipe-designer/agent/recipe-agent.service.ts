@@ -443,8 +443,9 @@ export class RecipeAgentService implements OnModuleInit {
     draftId: string,
     actor: RecipeAgentActor,
     decision: 'APPROVE' | 'CONTINUE',
+    itemNames?: string[],
   ): Promise<{ phase: AgentPhase }> {
-    return this.confirmStage(draftId, actor, 'SELECT', decision);
+    return this.confirmStage(draftId, actor, 'SELECT', decision, itemNames);
   }
 
   /**
@@ -617,6 +618,7 @@ export class RecipeAgentService implements OnModuleInit {
     actor: RecipeAgentActor,
     stage: 'PLAN' | 'SELECT',
     decision: 'APPROVE' | 'CONTINUE',
+    itemNames?: string[],
   ): Promise<{ phase: AgentPhase }> {
     await this.designer.getDraft(draftId, this.accessFor(actor));
     const session = await this.prisma.recipeDesignAgentSession.findFirst({
@@ -676,7 +678,24 @@ export class RecipeAgentService implements OnModuleInit {
     if (!session.selection) {
       throw new BadRequestException('还没有提交选材候选');
     }
-    const selection = session.selection as unknown as AgentSelection;
+    const stored = session.selection as unknown as AgentSelection;
+    let selection = stored;
+    if (Array.isArray(itemNames)) {
+      const wanted = new Set(
+        itemNames.map((name) => String(name).trim()).filter(Boolean),
+      );
+      if (wanted.size === 0) {
+        throw new BadRequestException('至少要保留一条选材');
+      }
+      const items = (stored.items ?? []).filter((item) =>
+        wanted.has(item.name),
+      );
+      if (items.length === 0) {
+        throw new BadRequestException('选中的食材不在当前清单里');
+      }
+      // 勾选结果和确认一次落库：取消勾选不可用食材后，点一次就能进入配方。
+      selection = { ...stored, items, confirmed: false };
+    }
     const unavailable = (selection.items ?? []).filter(
       (item) => item.dataStatus !== 'AVAILABLE',
     );
@@ -690,6 +709,7 @@ export class RecipeAgentService implements OnModuleInit {
     await this.prisma.recipeDesignAgentSession.update({
       where: { id: session.id },
       data: {
+        ...(Array.isArray(itemNames) ? { selection: selection as never } : {}),
         phase: 'DESIGN',
         selectionConfirmedAt: new Date(),
         status: 'WAITING_USER',

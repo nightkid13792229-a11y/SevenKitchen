@@ -1,6 +1,5 @@
 import type { DeepSeekToolDefinition } from '../deepseek-tools-chat';
 import { AGENT_TOOLS } from './tools';
-import { CFCT_CLASS_PROMPT } from '../../../domain/recipe-designer/cfct-classes';
 
 /**
  * 三阶段的工具白名单（2026-11-20；2026-11-24 加营养档案与试算）。

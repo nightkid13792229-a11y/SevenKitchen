@@ -14,7 +14,7 @@ import { ApiResponseDto } from '../dto/common/response.dto';
 import { StaffGuard } from '../guards/role.guard';
 
 type AgentMessageBody = { message?: string };
-type AgentDecisionBody = { decision?: string };
+type AgentDecisionBody = { decision?: string; itemNames?: string[] };
 type AgentSelectionItemsBody = { itemNames?: string[] };
 type AgentSupplementDecisionBody = { decision?: string };
 
@@ -123,11 +123,18 @@ export class RecipeAgentController {
     @Body() body: AgentDecisionBody,
     @CurrentUser() user: RequestUser,
   ): Promise<ApiResponseDto<{ phase: string }>> {
+    if (body?.itemNames !== undefined && !Array.isArray(body.itemNames)) {
+      throw new BadRequestException('itemNames 必须是数组');
+    }
+    const itemNames = Array.isArray(body?.itemNames)
+      ? body.itemNames.map((name) => String(name))
+      : undefined;
     return ApiResponseDto.success(
       await this.agentService.confirmSelection(
         draftId,
         toActor(user),
         requireDecision(body),
+        itemNames,
       ),
     );
   }

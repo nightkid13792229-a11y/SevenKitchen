@@ -11,7 +11,6 @@
  */
 import type { DeepSeekToolDefinition } from '../deepseek-tools-chat';
 import { AgentToolError } from './agent-types';
-import { CFCT_CLASS_PROMPT } from '../../../domain/recipe-designer/cfct-classes';
 import { isMedicationItem, stripMedicationSentences } from './medication';
 
 export interface AgentPlanConstraint {
@@ -60,7 +59,7 @@ export interface AgentSelectionItem {
   /** 选材阶段只允许 FOOD；SUPPLEMENT 兼容旧数据展示。 */
   kind: 'FOOD' | 'SUPPLEMENT';
   name: string;
-  /** CFCT 食材类型，如 肉类/水产/谷类/薯类/蔬菜/水果。 */
+  /** 旧数据的 CFCT 类型；新选材不再要求填，也不展示。 */
   foodCategory?: string;
   ingredientId?: string;
   nutritionFoodId?: string;
@@ -74,8 +73,6 @@ export interface AgentSelection {
   items: AgentSelectionItem[];
   /** 用户明确最终确认清单时为 true；由服务端转成 phase=DESIGN，不落库。 */
   confirmed?: boolean;
-  /** 15 类里没有列的类型及原因，供选材卡覆盖表展示。 */
-  skippedCategories?: Array<{ category: string; reason: string }>;
   notes?: string;
 }
 
@@ -83,7 +80,7 @@ const PROPOSE_PLAN_DESCRIPTION =
   '提交营养方案与约束，等用户确认。方案内容、格式与约束取舍按 recipe-plan Skill 执行；提交后本次运行暂停。';
 
 const PROPOSE_SELECTION_DESCRIPTION =
-  '提交食材候选，等用户确认。选材规则按 recipe-selection Skill 执行；confirmed=true 只表示用户口头确认，仍需用户在界面上点“确认选材”才会进入配方编辑。';
+  '提交食材候选，等用户确认。只列方案真正需要的食材，不要为凑类别或数量多列；选材规则按 recipe-selection Skill 执行；confirmed=true 只表示用户口头确认，仍需用户在界面上点“确认选材”才会进入配方编辑。';
 
 export const PROPOSE_PLAN_TOOL: DeepSeekToolDefinition = {
   type: 'function',
@@ -211,7 +208,6 @@ export const PROPOSE_SELECTION_TOOL: DeepSeekToolDefinition = {
             properties: {
               kind: { type: 'string' },
               name: { type: 'string' },
-              foodCategory: { type: 'string', description: 'CFCT 分类' },
               reason: { type: 'string' },
             },
             required: ['name', 'reason'],
@@ -222,18 +218,6 @@ export const PROPOSE_SELECTION_TOOL: DeepSeekToolDefinition = {
           type: 'boolean',
           description:
             '用户口头确认时设为 true；仅作记录，阶段推进仍以人工点“确认选材”为准',
-        },
-        skippedCategories: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              category: { type: 'string' },
-              reason: { type: 'string' },
-            },
-            required: ['category', 'reason'],
-            additionalProperties: false,
-          },
         },
         notes: { type: 'string' },
       },
@@ -300,30 +284,10 @@ export function normalizeSelection(raw: unknown): AgentSelection {
   const items = rawItems.map((entry, index) =>
     normalizeSelectionItem(entry, index),
   );
-  const rawSkipped = Array.isArray(input.skippedCategories)
-    ? input.skippedCategories
-    : [];
-  const skippedCategories: Array<{ category: string; reason: string }> = [];
-  for (const [index, entry] of rawSkipped.entries()) {
-    if (!isRecord(entry)) continue;
-    const category = readText(
-      entry.category,
-      `skippedCategories[${index}].category`,
-      40,
-    );
-    if (skippedCategories.some((item) => item.category === category)) {
-      continue;
-    }
-    skippedCategories.push({
-      category,
-      reason: readText(entry.reason, `skippedCategories[${index}].reason`, 500),
-    });
-  }
   return {
     summary,
     items,
     ...(input.confirmed === true ? { confirmed: true } : {}),
-    ...(skippedCategories.length > 0 ? { skippedCategories } : {}),
     ...(readOptionalText(input.notes, 2000)
       ? {
           notes: stripMedicationSentences(readOptionalText(input.notes, 2000)!),
@@ -356,7 +320,7 @@ export function summarizeSelection(selection: AgentSelection): string {
     `候选 ${selection.items.length} 项：`,
     ...selection.items.map(
       (item) =>
-        `- [${item.foodCategory ?? '食材'}]「${item.name}」：${item.reason}（${dataStatusLabel(item.dataStatus)}）`,
+        `- 「${item.name}」：${item.reason}（${dataStatusLabel(item.dataStatus)}）`,
     ),
     '确认后进入配方编辑阶段；库外食材需要先新增原料。补剂不在选材阶段选，等配方评估出缺口后再补。',
   ];
@@ -419,7 +383,8 @@ function normalizeSelectionItem(
   const input = isRecord(entry) ? entry : {};
   const kind = input.kind === 'SUPPLEMENT' ? 'SUPPLEMENT' : 'FOOD';
   const name = readText(input.name, `items[${index}].name`, 120);
-  const foodCategory = readOptionalText(input.foodCategory, 40) ?? '未分类';
+  // 只保留旧数据里的值；新选材不再要求填 CFCT 分类。
+  const foodCategory = readOptionalText(input.foodCategory, 40);
   const reason =
     stripMedicationSentences(
       readText(input.reason, `items[${index}].reason`, 1000),
@@ -435,7 +400,7 @@ function normalizeSelectionItem(
   return {
     kind,
     name,
-    foodCategory,
+    ...(foodCategory ? { foodCategory } : {}),
     reason,
     ...(ingredientId ? { ingredientId } : {}),
     ...(nutritionFoodId ? { nutritionFoodId } : {}),

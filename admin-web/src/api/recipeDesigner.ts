@@ -498,18 +498,11 @@ export const recipeDesignerApi = {
   confirmAgentSelection: (
     draftId: string,
     decision: "APPROVE" | "CONTINUE",
+    itemNames?: string[],
   ): Promise<{ phase: AgentPhase }> =>
     api.post(`/recipe-designer/drafts/${draftId}/agent/selection/decision`, {
       decision,
-    }),
-  rematchAgentSelection: (draftId: string): Promise<AgentSelection> =>
-    api.post(`/recipe-designer/drafts/${draftId}/agent/selection/rematch`),
-  updateAgentSelectionItems: (
-    draftId: string,
-    itemNames: string[],
-  ): Promise<AgentSelection> =>
-    api.post(`/recipe-designer/drafts/${draftId}/agent/selection/items`, {
-      itemNames,
+      ...(itemNames !== undefined ? { itemNames } : {}),
     }),
   decideAgentSupplement: (
     draftId: string,
@@ -558,7 +551,6 @@ export interface AgentNutritionPlan {
 export interface AgentSelectionItem {
   kind: "FOOD" | "SUPPLEMENT";
   name: string;
-  foodCategory?: string;
   ingredientId?: string;
   nutritionFoodId?: string;
   reason: string;
@@ -568,7 +560,6 @@ export interface AgentSelectionItem {
 export interface AgentSelection {
   summary: string;
   items: AgentSelectionItem[];
-  skippedCategories?: Array<{ category: string; reason: string }>;
   notes?: string;
 }
 

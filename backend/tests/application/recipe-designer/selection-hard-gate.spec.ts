@@ -95,4 +95,59 @@ describe('选材清单硬边界', () => {
     expect(result.phase).toBe('DESIGN');
     expect((service as any).start).toHaveBeenCalled();
   });
+
+  it('取消勾选未匹配项后可以一键确认，未勾选项不写入', async () => {
+    const service = createService({
+      id: 's1',
+      phase: 'SELECT',
+      selectionConfirmedAt: null,
+      selection: missingSelection,
+    });
+
+    const result = await service.confirmSelection('draft-1', actor, 'APPROVE', [
+      '大米',
+    ]);
+
+    expect(result.phase).toBe('DESIGN');
+    expect(
+      (service as any).prisma.recipeDesignAgentSession.update,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          phase: 'DESIGN',
+          selection: expect.objectContaining({
+            items: [expect.objectContaining({ name: '大米' })],
+          }),
+        }),
+      }),
+    );
+  });
+
+  it('一键确认传入空清单时拒绝', async () => {
+    const service = createService({
+      id: 's1',
+      phase: 'SELECT',
+      selectionConfirmedAt: null,
+      selection: availableSelection,
+    });
+
+    await expect(
+      service.confirmSelection('draft-1', actor, 'APPROVE', []),
+    ).rejects.toThrow('至少要保留一条选材');
+    expect((service as any).start).not.toHaveBeenCalled();
+  });
+
+  it('一键确认传入的食材不在清单里时拒绝', async () => {
+    const service = createService({
+      id: 's1',
+      phase: 'SELECT',
+      selectionConfirmedAt: null,
+      selection: availableSelection,
+    });
+
+    await expect(
+      service.confirmSelection('draft-1', actor, 'APPROVE', ['不存在']),
+    ).rejects.toThrow('选中的食材不在当前清单里');
+    expect((service as any).start).not.toHaveBeenCalled();
+  });
 });

@@ -19,4 +19,11 @@ describe('recipe agent skills', () => {
     expect(loadSkillsForPhase('SELECT')).not.toContain('高脂坚果');
     expect(loadSkillsForPhase('SELECT')).not.toContain('高碘海藻');
   });
+
+  it('选材规则不再要求覆盖 15 类，并支持对话里只删指定项', () => {
+    const select = loadSkillsForPhase('SELECT');
+    expect(select).not.toContain('15 类');
+    expect(select).not.toContain('skippedCategories');
+    expect(select).toContain('只删用户点名的那一项');
+  });
 });

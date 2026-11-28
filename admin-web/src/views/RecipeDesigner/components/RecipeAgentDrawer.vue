@@ -234,19 +234,10 @@
             }}
           </div>
           <div class="agent-plan__summary">{{ session.selection.summary }}</div>
-          <div v-if="hasOutsideSelection" class="agent-plan__actions">
-            <el-button
-              size="small"
-              :loading="rematching"
-              @click="rematchSelection"
-              >重新匹配库外食材</el-button
-            >
-          </div>
           <table class="agent-plan__table">
             <thead>
               <tr>
                 <th>选中</th>
-                <th>食材类型</th>
                 <th>名称</th>
                 <th>理由</th>
                 <th>状态</th>
@@ -261,7 +252,6 @@
                     @change="toggleSelectionChecked(item.name, $event)"
                   />
                 </td>
-                <td>{{ item.foodCategory || "未分类" }}</td>
                 <td>{{ item.name }}</td>
                 <td>{{ item.reason }}</td>
                 <td>
@@ -291,44 +281,33 @@
           <div class="agent-plan__table-note">
             只列食材；补剂等配方评估出营养缺口后，在配方编辑阶段再补。
           </div>
-          <div class="agent-plan__coverage-title">CFCT 15 类覆盖</div>
-          <table class="agent-plan__table agent-plan__coverage-table">
-            <thead>
-              <tr>
-                <th>类型</th>
-                <th>候选数</th>
-                <th>说明</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in cfctCoverage" :key="row.category">
-                <td>{{ row.category }}</td>
-                <td>{{ row.count }}</td>
-                <td>{{ row.reason }}</td>
-              </tr>
-            </tbody>
-          </table>
           <el-alert
-            v-if="unavailableSelectionItems.length"
+            v-if="unavailableCheckedSelectionItems.length"
             class="agent-selection-block"
             type="error"
             :closable="false"
             show-icon
-            :title="`有 ${unavailableSelectionItems.length} 项食材未匹配或营养档案不全`"
+            :title="`有 ${unavailableCheckedSelectionItems.length} 项勾选的食材未匹配或营养档案不全`"
           >
             <template #default>
               <div>
                 {{
-                  unavailableSelectionItems
+                  unavailableCheckedSelectionItems
                     .map((item) => `${item.name}（${dataStatusLabel(item.dataStatus)}）`)
                     .join("、")
                 }}
               </div>
               <div>
-                勾选的食材未解决前不能保存，也不能进入配方编辑；不想要的可以先取消勾选。可以让 AI 判断同物异名，或先补原料/营养档案。
+                这些食材解决前不能进入配方编辑；不想要的可以直接取消勾选。可以让 AI 判断同物异名，或先补原料/营养档案。
               </div>
             </template>
           </el-alert>
+          <div
+            v-if="uncheckedUnavailableCount > 0"
+            class="agent-plan__table-note"
+          >
+            另有 {{ uncheckedUnavailableCount }} 项不可用食材已取消勾选，不会带入配方；补好原料或档案后在对话里说一声即可重新匹配。
+          </div>
 
           <div
             v-if="session.phase === 'SELECT' && !session.selectionConfirmedAt"
@@ -336,67 +315,21 @@
           >
             <el-button
               size="small"
-              :loading="savingSelection"
+              type="primary"
+              :loading="deciding"
               :disabled="
                 selectionChecked.length === 0 ||
                 unavailableCheckedSelectionItems.length > 0
               "
-              @click="saveSelectionItems"
-              >保存选中清单</el-button
-            >
-            <span v-if="selectionDirty" class="agent-plan__hint"
-              >有未保存的勾选</span
-            >
-            <el-button
-              size="small"
-              type="primary"
-              :loading="deciding"
-              :disabled="
-                selectionDirty || unavailableCheckedSelectionItems.length > 0
-              "
               @click="approveSelection"
               >确认选材，开始设计</el-button
-            >
-            <el-button
-              size="small"
-              title="把光标放到下面输入框，说明要改的地方"
-              @click="startDiscussion('selection')"
-              >继续讨论</el-button
-            >
-          </div>
-
-          <div
-            v-if="session.phase === 'SELECT' && !session.selectionConfirmedAt"
-            class="agent-selection-add"
-          >
-            <el-input
-              v-model="manualSelectionName"
-              size="small"
-              placeholder="清单里没有想要的食材？输入名称，让 AI 判断"
-              maxlength="40"
-              @keydown.enter.prevent="addSelectionByName"
-            />
-            <el-button
-              size="small"
-              type="primary"
-              plain
-              :disabled="!manualSelectionName.trim() || running"
-              @click="addSelectionByName"
-              >让 AI 判断并加入</el-button
-            >
-            <el-button
-              v-if="unavailableSelectionItems.length"
-              size="small"
-              :disabled="running"
-              @click="askModelToMatch"
-              >让 AI 判断同物异名</el-button
             >
           </div>
           <div class="agent-plan__hint">
             {{
               session.selectionConfirmedAt
                 ? "选材已确认；可在对话里继续调整配方。"
-                : "确认后进入配方编辑阶段。"
+                : "确认后进入配方编辑阶段；想删减食材，可以直接在下面告诉 AI。"
             }}
           </div>
         </div>
@@ -548,12 +481,12 @@ import {
   type AgentMessage,
   type AgentSession,
 } from "@/api/recipeDesigner";
-import { CFCT_CLASS_OPTIONS } from "@/types/ingredient";
 import {
   formatPlanRange,
   planUnitHint,
   planUnitLabel,
 } from "@/utils/recipeDesigner/planConstraints";
+import { sameSelectionCatalog } from "@/views/RecipeDesigner/selectionCatalog";
 
 const props = defineProps<{ modelValue: boolean; draftId: string }>();
 const emit = defineEmits<{
@@ -576,9 +509,6 @@ const selectionFoodItems = computed(() =>
     (item) => item.kind !== "SUPPLEMENT",
   ),
 );
-const hasOutsideSelection = computed(() =>
-  selectionFoodItems.value.some((item) => item.dataStatus === "MISSING"),
-);
 const unavailableSelectionItems = computed(() =>
   selectionFoodItems.value.filter((item) => item.dataStatus !== "AVAILABLE"),
 );
@@ -589,21 +519,23 @@ const unavailableCheckedSelectionItems = computed(() =>
       item.dataStatus !== "AVAILABLE",
   ),
 );
-const manualSelectionName = ref("");
+/** 已取消勾选的不可用食材数量：只提示，不再阻断确认。 */
+const uncheckedUnavailableCount = computed(
+  () =>
+    unavailableSelectionItems.value.length -
+    unavailableCheckedSelectionItems.value.length,
+);
 const selectionChecked = ref<string[]>([]);
-const savingSelection = ref(false);
-const selectionDirty = computed(() => {
-  const current = [...selectionChecked.value].sort();
-  const all = selectionFoodItems.value.map((item) => item.name).sort();
-  return current.length !== all.length || current.some((name, i) => name !== all[i]);
-});
+
+let selectionCatalog: string[] = [];
 
 watch(
-  () => session.value?.selection,
-  (selection) => {
-    selectionChecked.value = (selection?.items ?? [])
-      .filter((item) => item.kind !== "SUPPLEMENT")
-      .map((item) => item.name);
+  () => selectionFoodItems.value.map((item) => item.name),
+  (names) => {
+    // 轮询刷新时 selection 是新对象；成员没变就保留用户取消的勾。
+    if (sameSelectionCatalog(selectionCatalog, names)) return;
+    selectionCatalog = [...names];
+    selectionChecked.value = [...names];
   },
   { immediate: true },
 );
@@ -615,49 +547,6 @@ function toggleSelectionChecked(name: string, checked: unknown) {
   selectionChecked.value = [...set];
 }
 
-function addSelectionByName() {
-  const name = manualSelectionName.value.trim();
-  if (!name || running.value) return;
-  manualSelectionName.value = "";
-  input.value =
-    `请把「${name}」加入选材候选。先用你的知识判断它和库里的同物异名/标准名，` +
-    "可以调用 match_food_name 查候选；确认后用 propose_selection 重新提交。不要用其他食材替代。";
-  void send();
-}
-
-function askModelToMatch() {
-  const names = unavailableSelectionItems.value.map((item) => item.name);
-  if (names.length === 0 || running.value) return;
-  input.value =
-    `请用你的知识判断以下食材的同物异名/标准名，并用 match_food_name 查库：${names.join("、")}。` +
-    "确认后用库内标准名重新提交 propose_selection；不要用其他食材替代。";
-  void send();
-}
-
-async function saveSelectionItems() {
-  if (!session.value || savingSelection.value) return;
-  if (selectionChecked.value.length === 0) {
-    ElMessage.warning("至少要保留一条选材");
-    return;
-  }
-  if (unavailableCheckedSelectionItems.value.length > 0) {
-    ElMessage.warning("勾选的食材里还有未匹配或档案不全的，不能保存");
-    return;
-  }
-  savingSelection.value = true;
-  try {
-    const selection = await recipeDesignerApi.updateAgentSelectionItems(
-      props.draftId,
-      selectionChecked.value,
-    );
-    session.value = { ...session.value, selection };
-    ElMessage.success("已保存选中清单");
-  } catch {
-    // API 拦截器提示
-  } finally {
-    savingSelection.value = false;
-  }
-}
 const MEDICATION_PATTERN =
   /用药|药物|处方|服药|口服|注射|抗生素|止痛药|激素/i;
 
@@ -723,35 +612,6 @@ const visiblePlanNonNutrient = computed(() =>
   ),
 );
 
-function normalizeCfctCategory(value?: string | null): string | null {
-  const text = String(value ?? "").trim();
-  if (!text) return null;
-  const exact = CFCT_CLASS_OPTIONS.find((category) => category === text);
-  if (exact) return exact;
-  return (
-    CFCT_CLASS_OPTIONS.find(
-      (category) => text.includes(category) || category.includes(text),
-    ) ?? null
-  );
-}
-
-const cfctCoverage = computed(() =>
-  CFCT_CLASS_OPTIONS.map((category) => {
-    const confirmed = Boolean(session.value?.selectionConfirmedAt);
-    const count = selectionFoodItems.value.filter(
-      (item) => normalizeCfctCategory(item.foodCategory) === category,
-    ).length;
-    const skipped = session.value?.selection?.skippedCategories?.find(
-      (item) => normalizeCfctCategory(item.category) === category,
-    )?.reason;
-    return {
-      category,
-      count,
-      reason:
-        skipped || (count >= 2 ? "已覆盖" : count === 1 ? "不足2个" : "未列"),
-    };
-  }),
-);
 const finishReadiness = computed<{
   ready?: boolean;
   blockers?: Array<{ message?: string }>;
@@ -822,7 +682,6 @@ function sendAskOption(option: string) {
   input.value = option;
   void send();
 }
-const rematching = ref(false);
 const loading = ref(false);
 const scrollRef = ref<HTMLElement | null>(null);
 const stickToBottom = ref(true);
@@ -980,19 +839,6 @@ function openIngredientProfile(item: { name: string }) {
   window.open(url, "_blank", "noopener");
 }
 
-async function rematchSelection() {
-  if (!session.value || rematching.value) return;
-  rematching.value = true;
-  try {
-    const selection = await recipeDesignerApi.rematchAgentSelection(
-      props.draftId,
-    );
-    session.value = { ...session.value, selection };
-  } finally {
-    rematching.value = false;
-  }
-}
-
 async function approvePlan() {
   if (!session.value || deciding.value) return;
   deciding.value = true;
@@ -1004,9 +850,8 @@ async function approvePlan() {
   }
 }
 
-const DISCUSSION_PREFIX: Record<"plan" | "selection", string> = {
+const DISCUSSION_PREFIX: Record<"plan", string> = {
   plan: "方案需要调整：",
-  selection: "选材需要调整：",
 };
 
 /**
@@ -1017,7 +862,7 @@ const DISCUSSION_PREFIX: Record<"plan" | "selection", string> = {
  * 空输入时预填一句开头，让人直接在下面说清要改哪里。
  * 不再调后端，避免和正在跑的一轮抢会话状态。
  */
-async function startDiscussion(kind: "plan" | "selection") {
+async function startDiscussion(kind: "plan") {
   if (!input.value.trim()) input.value = DISCUSSION_PREFIX[kind];
   await nextTick();
   composeRef.value?.focus();
@@ -1075,8 +920,8 @@ async function decideSupplement(decision: "ACCEPT" | "DECLINE") {
 
 async function approveSelection() {
   if (!session.value || deciding.value) return;
-  if (selectionDirty.value) {
-    ElMessage.warning("请先保存选中清单");
+  if (selectionChecked.value.length === 0) {
+    ElMessage.warning("至少要保留一条选材");
     return;
   }
   if (unavailableCheckedSelectionItems.value.length > 0) {
@@ -1085,7 +930,11 @@ async function approveSelection() {
   }
   deciding.value = true;
   try {
-    await recipeDesignerApi.confirmAgentSelection(props.draftId, "APPROVE");
+    await recipeDesignerApi.confirmAgentSelection(
+      props.draftId,
+      "APPROVE",
+      selectionChecked.value,
+    );
     await loadSession();
   } finally {
     deciding.value = false;
@@ -1309,14 +1158,6 @@ watch(
 .agent-selection-block {
   margin: 6px 0 8px;
 }
-.agent-selection-add {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  margin-top: 6px;
-  flex-wrap: wrap;
-}
-
 .agent-plan__summary {
   font-size: 13px;
   line-height: 1.6;
@@ -1362,11 +1203,6 @@ watch(
   color: #909399;
   margin: -2px 0 8px;
   line-height: 1.5;
-}
-.agent-plan__coverage-title {
-  font-size: 12px;
-  font-weight: 600;
-  margin: 8px 0 4px;
 }
 .agent-plan__table {
   width: 100%;

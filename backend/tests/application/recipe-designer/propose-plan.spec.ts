@@ -1,4 +1,5 @@
 import {
+  PROPOSE_SELECTION_TOOL,
   normalizePlan,
   normalizeSelection,
   summarizePlan,
@@ -106,7 +107,7 @@ describe('propose_selection normalization', () => {
     expect(normalized.items).toEqual([]);
   });
 
-  it('keeps skipped category reasons without a CFCT enum check', () => {
+  it('ignores legacy skippedCategories instead of keeping a coverage list', () => {
     const normalized = normalizeSelection({
       summary: 'x',
       items: [
@@ -119,6 +120,14 @@ describe('propose_selection normalization', () => {
       ],
       skippedCategories: [{ category: '自定义分类', reason: '不适用' }],
     });
-    expect(normalized.skippedCategories?.[0].category).toBe('自定义分类');
+    expect('skippedCategories' in normalized).toBe(false);
+  });
+
+  it('选材工具不再要求 CFCT 分类或跳过类别', () => {
+    const schema = PROPOSE_SELECTION_TOOL.function.parameters as any;
+    expect(schema.properties).not.toHaveProperty('skippedCategories');
+    expect(schema.properties.items.items.properties).not.toHaveProperty(
+      'foodCategory',
+    );
   });
 });

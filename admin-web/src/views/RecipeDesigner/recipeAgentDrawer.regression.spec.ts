@@ -41,11 +41,13 @@ describe('AI 设计对话 · 完成交接', () => {
 })
 
 describe('AI 设计对话 · 第三阶段', () => {
-  it('选材卡可以逐条勾选并保存', () => {
+  it('选材卡勾选后一键确认，不再单独保存', () => {
     expect(drawerSource).toContain('selectionChecked')
-    expect(drawerSource).toContain('保存选中清单')
-    expect(drawerSource).toContain('updateAgentSelectionItems')
-    expect(drawerSource).toContain('selectionDirty')
+    expect(drawerSource).toContain('confirmAgentSelection(')
+    expect(drawerSource).toContain('确认选材，开始设计')
+    expect(drawerSource).toContain('sameSelectionCatalog')
+    expect(drawerSource).not.toContain('保存选中清单')
+    expect(drawerSource).not.toContain('selectionDirty')
   })
 
   it('补剂先提案，人工点加入才写入', () => {
@@ -72,10 +74,9 @@ describe('AI 设计对话 · 第三阶段', () => {
     expect(drawerSource).toContain('input.value = text')
   })
 
-  it('NEEDS_PROFILE 有补档案入口，CFCT 类别会归一化', () => {
+  it('NEEDS_PROFILE 有补档案入口', () => {
     expect(drawerSource).toContain('去补档案')
     expect(drawerSource).toContain('openIngredientProfile')
-    expect(drawerSource).toContain('normalizeCfctCategory')
   })
 })
 
@@ -130,9 +131,8 @@ describe('AI 设计对话 · 方案卡单位展示（2026-11-29）', () => {
 })
 
 describe('AI 设计对话 · 继续讨论（2026-11-29）', () => {
-  it('继续讨论把光标送进输入框，不再空转调后端', () => {
+  it('方案卡的继续讨论把光标送进输入框，不再空转调后端', () => {
     expect(drawerSource).toContain("startDiscussion('plan')")
-    expect(drawerSource).toContain("startDiscussion('selection')")
     expect(drawerSource).toContain('composeRef.value?.focus()')
     expect(drawerSource).not.toContain("decidePlan('CONTINUE')")
     expect(drawerSource).not.toContain("decideSelection('CONTINUE')")
@@ -141,23 +141,31 @@ describe('AI 设计对话 · 继续讨论（2026-11-29）', () => {
   it('空输入时预填一句开头，已有草稿不覆盖', () => {
     expect(drawerSource).toContain('if (!input.value.trim()) input.value =')
     expect(drawerSource).toContain('方案需要调整：')
-    expect(drawerSource).toContain('选材需要调整：')
   })
 })
 
-describe('AI 设计对话 · 选材硬边界与手动添加', () => {
-  it('未匹配/档案不全时不能保存或确认，并提示先解决', () => {
-    expect(drawerSource).toContain('unavailableSelectionItems')
-    expect(drawerSource).toContain('unavailableCheckedSelectionItems')
-    expect(drawerSource).toContain('不能保存')
+describe('AI 设计对话 · 选材硬边界与一键确认（2026-11-29）', () => {
+  it('提醒只统计勾选中的不可用食材，取消勾选立即消失', () => {
+    expect(drawerSource).toContain('unavailableCheckedSelectionItems.length')
+    expect(drawerSource).toContain('项勾选的食材未匹配或营养档案不全')
     expect(drawerSource).toContain('不能进入配方编辑')
   })
 
-  it('可以手动输入食材，让模型判断同物异名后再加入', () => {
-    expect(drawerSource).toContain('manualSelectionName')
-    expect(drawerSource).toContain('addSelectionByName')
-    expect(drawerSource).toContain('match_food_name')
-    expect(drawerSource).toContain('让 AI 判断并加入')
+  it('行内保留新增原料/去补档案入口，删掉底部其他按钮和手工添加', () => {
+    expect(drawerSource).toContain('新增原料')
+    expect(drawerSource).toContain('去补档案')
+    expect(drawerSource).toContain('openIngredientCreation')
+    expect(drawerSource).toContain('openIngredientProfile')
+    expect(drawerSource).not.toContain('重新匹配库外食材')
+    expect(drawerSource).not.toContain('manualSelectionName')
+    expect(drawerSource).not.toContain('让 AI 判断并加入')
+    expect(drawerSource).not.toContain('askModelToMatch')
+  })
+
+  it('不再显示 CFCT 15 类覆盖表和食材类型列', () => {
+    expect(drawerSource).not.toContain('CFCT 15 类覆盖')
+    expect(drawerSource).not.toContain('cfctCoverage')
+    expect(drawerSource).not.toContain('食材类型')
   })
 })
 

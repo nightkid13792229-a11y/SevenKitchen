@@ -216,6 +216,8 @@ export class RecipeDraftPort {
     private readonly designer: RecipeDesignerService,
     private readonly access: Access,
     private readonly draftId: string,
+    /** ORDER 草稿不写卖点；产品线（CATALOG）保持原行为。 */
+    private readonly designMode: 'ORDER' | 'CATALOG' = 'CATALOG',
   ) {}
 
   /**
@@ -961,13 +963,15 @@ export class RecipeDraftPort {
     };
   }
 
-  /** 写文案：名称、封面标题、卖点、描述。 */
+  /** 写文案：名称、封面标题、卖点、描述；订单定制草稿忽略卖点。 */
   async writeCopy(patch: {
     name?: string;
     coverTitle?: string;
     sellingPoint?: string;
     description?: string;
   }): Promise<string[]> {
+    const sellingPoint =
+      this.designMode === 'ORDER' ? undefined : patch.sellingPoint;
     if (patch.name) {
       const length = countRecipeNameLength(patch.name);
       if (length > RECIPE_NAME_MAX_LENGTH) {
@@ -980,7 +984,7 @@ export class RecipeDraftPort {
     const hits = scanForbiddenClaims(
       patch.name,
       patch.coverTitle,
-      patch.sellingPoint,
+      sellingPoint,
       patch.description,
     );
     if (hits.length > 0) {
@@ -1018,8 +1022,8 @@ export class RecipeDraftPort {
       presentation.coverTitle = patch.coverTitle;
       changed.push('封面标题');
     }
-    if (patch.sellingPoint !== undefined) {
-      presentation.sellingPoint = patch.sellingPoint;
+    if (sellingPoint !== undefined) {
+      presentation.sellingPoint = sellingPoint;
       changed.push('卖点');
     }
     if (patch.description !== undefined) {

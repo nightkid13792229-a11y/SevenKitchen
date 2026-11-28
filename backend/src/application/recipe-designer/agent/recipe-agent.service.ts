@@ -37,7 +37,7 @@ import {
   countRecipeBlockers,
   shouldAutoWriteDesignRationale,
 } from '../recipe-design-rationale.service';
-import { buildSystemPrompt } from './prompt';
+import { buildSystemPrompt, flowSystemLine } from './prompt';
 import { redactDrugDoses } from './dose-redaction';
 import { RecipeDraftPort } from './draft-port';
 import { RecipeCatalogPort } from './catalog-port';
@@ -982,12 +982,13 @@ export class RecipeAgentService implements OnModuleInit {
       this.designer,
       this.accessFor(actor),
       draftId,
+      flow,
     );
     const catalog = new RecipeCatalogPort(this.prisma);
     // 阶段白名单：PLAN/SELECT 阶段写工具根本不出现在模型面前。
     const tools = toolsForPhase(phase, flow);
 
-    let messages = await this.buildMessages(sessionId, message, phase);
+    let messages = await this.buildMessages(sessionId, message, phase, flow);
     let toolCalls = 0;
     let editsSinceAssess = 0;
     let lastGapSignature: string | null = null;
@@ -1827,6 +1828,7 @@ export class RecipeAgentService implements OnModuleInit {
     sessionId: string,
     currentMessage: string,
     phase: AgentPhase,
+    flow: RecipeDesignFlow,
   ): Promise<DeepSeekToolsMessage[]> {
     const rows = await this.prisma.recipeDesignAgentMessage.findMany({
       where: { sessionId, role: { in: ['USER', 'ASSISTANT'] } },
@@ -1848,6 +1850,10 @@ export class RecipeAgentService implements OnModuleInit {
     const skill = loadSkillsForPhase(phase);
     if (skill) {
       messages.push({ role: 'system', content: skill });
+    }
+    const flowLine = flowSystemLine(flow);
+    if (flowLine) {
+      messages.push({ role: 'system', content: flowLine });
     }
     const sessionState = await this.prisma.recipeDesignAgentSession.findUnique({
       where: { id: sessionId },

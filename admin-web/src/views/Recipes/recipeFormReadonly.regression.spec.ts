@@ -31,4 +31,21 @@ describe('旧食谱编辑页 · 设计器托管字段只读（2026-10-22）', ()
       'ingredient.effectivePricePerPurchaseUnit ?? ingredient.currentPricePerPurchaseUnit',
     )
   })
+
+  it('定制食谱表单不显示卖点与 AI 文案入口', () => {
+    expect(source).toContain(
+      'const isPrivateCustomRecipe = computed(() => form.status === RecipeStatus.PRIVATE_CUSTOM)',
+    )
+    expect(source).toContain('v-if="!isPrivateCustomRecipe"')
+
+    const conditionalStart = source.indexOf('v-if="!isPrivateCustomRecipe"')
+    const sellingPointBlock = source.slice(
+      conditionalStart,
+      source.indexOf('</el-form-item>', conditionalStart),
+    )
+
+    expect(sellingPointBlock).toContain('一句话卖点')
+    expect(sellingPointBlock).toContain('form.sellingPoint')
+    expect(sellingPointBlock).toContain('handleGenerateCopywriting')
+  })
 })

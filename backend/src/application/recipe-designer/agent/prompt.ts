@@ -19,3 +19,12 @@ export function buildSystemPrompt(): string {
 不要提药物、用药、处方或剂量；营养方案和食谱设计不涉及药物。
 回答用中文。`;
 }
+
+/**
+ * 订单定制会话的补充说明：顾客端只展示设计思路，不写一句话卖点。
+ * 产品线（CATALOG）保持原样，不追加。
+ */
+export function flowSystemLine(flow: 'ORDER' | 'CATALOG'): string | null {
+  if (flow !== 'ORDER') return null;
+  return '这是订单定制食谱：顾客端只展示「设计思路」，不写一句话卖点；设计思路由系统在完成时生成，不要用 write_copy 写卖点。';
+}

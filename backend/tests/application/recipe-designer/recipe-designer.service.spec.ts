@@ -7276,6 +7276,70 @@ describe('RecipeDesignerService', () => {
         }),
       );
     });
+
+    it('★ 订单设计的卖点不随私密食谱入仓', async () => {
+      prisma.designRecipe.findUnique.mockResolvedValue(
+        readyPrivateDraft({
+          sellingPoint: '鲜肉低敏',
+          series: {
+            id: 'series-order',
+            name: '豆豆的低脂鸡肉餐',
+            designMode: 'ORDER',
+          },
+        }),
+      );
+      prisma.recipe.findFirst.mockResolvedValue(null);
+      prisma.recipe.create.mockResolvedValue({
+        id: 'private-row-order',
+        recipeId: 'private-recipe-order',
+        version: 1,
+        customerDogId: 'dog-1',
+      });
+
+      await service.createPrivateRecipeSnapshot(
+        'design-rationale',
+        { target: 'ORDER' } as any,
+        { userId: 'customer-1', role: 'CUSTOMER' },
+      );
+
+      expect(prisma.recipe.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ sellingPoint: null }),
+        }),
+      );
+    });
+
+    it('★ 产品线设计的卖点仍随私密食谱入仓', async () => {
+      prisma.designRecipe.findUnique.mockResolvedValue(
+        readyPrivateDraft({
+          sellingPoint: '鲜肉低敏',
+          series: {
+            id: 'series-catalog',
+            name: '豆豆的低脂鸡肉餐',
+            designMode: 'CATALOG',
+          },
+        }),
+      );
+      prisma.recipe.findFirst.mockResolvedValue(null);
+      prisma.recipe.create.mockResolvedValue({
+        id: 'private-row-catalog',
+        recipeId: 'private-recipe-catalog',
+        version: 1,
+        customerDogId: 'dog-1',
+      });
+
+      await service.createPrivateRecipeSnapshot(
+        'design-rationale',
+        { target: 'ORDER' } as any,
+        { userId: 'customer-1', role: 'CUSTOMER' },
+      );
+
+      expect(prisma.recipe.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ sellingPoint: '鲜肉低敏' }),
+        }),
+      );
+    });
   });
 
   describe('recipe designer series workbench', () => {

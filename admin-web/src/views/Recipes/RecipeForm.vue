@@ -199,7 +199,7 @@
             />
           </el-form-item>
 
-          <el-form-item label="一句话卖点">
+          <el-form-item v-if="!isPrivateCustomRecipe" label="一句话卖点">
             <el-input
               v-model="form.sellingPoint"
               placeholder="一句话说明这款食谱的核心卖点（可选，不超过 40 字）"
@@ -1874,6 +1874,8 @@ const isSeriesRecipe = computed(() => Boolean(currentRecipe.value?.seriesId));
 const isPrivateCustom = computed(
   () => form.status === RecipeStatus.PRIVATE_CUSTOM,
 );
+// 2026-11-29：定制食谱不上橱窗，顾客端不需要卖点，表单不再显示卖点入口。
+const isPrivateCustomRecipe = computed(() => form.status === RecipeStatus.PRIVATE_CUSTOM);
 
 const customerOptions = ref<CustomerOption[]>([]);
 const customerLoading = ref(false);

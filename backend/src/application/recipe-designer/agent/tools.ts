@@ -50,6 +50,48 @@ const NO_ARGS = {
   additionalProperties: false,
 } as const;
 
+/** 产品线（CATALOG）的展示文案：名称、封面标题、卖点、描述。 */
+const WRITE_COPY_TOOL: DeepSeekToolDefinition = {
+  type: 'function',
+  function: {
+    name: 'write_copy',
+    description: '写名称、封面标题、卖点和描述。配方定了再写。',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', maxLength: 200 },
+        coverTitle: { type: 'string', maxLength: 20 },
+        sellingPoint: { type: 'string', maxLength: 200 },
+        description: { type: 'string', maxLength: 4000 },
+      },
+      minProperties: 1,
+      required: [],
+      additionalProperties: false,
+    },
+  },
+};
+
+/** 订单定制（ORDER）的展示文案：不写卖点。 */
+export const WRITE_COPY_ORDER_TOOL: DeepSeekToolDefinition = {
+  type: 'function',
+  function: {
+    name: 'write_copy',
+    description:
+      '写名称、封面标题和描述。配方定了再写；订单设计不写一句话卖点。',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', maxLength: 200 },
+        coverTitle: { type: 'string', maxLength: 20 },
+        description: { type: 'string', maxLength: 4000 },
+      },
+      minProperties: 1,
+      required: [],
+      additionalProperties: false,
+    },
+  },
+};
+
 export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
   {
     type: 'function',
@@ -352,25 +394,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
       },
     },
   },
-  {
-    type: 'function',
-    function: {
-      name: 'write_copy',
-      description: '写名称、封面标题、卖点和描述。配方定了再写。',
-      parameters: {
-        type: 'object',
-        properties: {
-          name: { type: 'string', maxLength: 200 },
-          coverTitle: { type: 'string', maxLength: 20 },
-          sellingPoint: { type: 'string', maxLength: 200 },
-          description: { type: 'string', maxLength: 4000 },
-        },
-        minProperties: 1,
-        required: [],
-        additionalProperties: false,
-      },
-    },
-  },
+  WRITE_COPY_TOOL,
   {
     type: 'function',
     function: {

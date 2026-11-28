@@ -61,6 +61,23 @@ describe('recipe agent phase policy', () => {
     expect(tools).not.toContain('propose_selection');
   });
 
+  it('ORDER 的 write_copy 不提供卖点，CATALOG 仍提供', () => {
+    const order = toolsForPhase('DESIGN', 'ORDER').find(
+      (tool) => tool.function.name === 'write_copy',
+    )!;
+    const catalog = toolsForPhase('DESIGN', 'CATALOG').find(
+      (tool) => tool.function.name === 'write_copy',
+    )!;
+
+    expect(
+      Object.keys((order.function.parameters as any).properties),
+    ).not.toContain('sellingPoint');
+    expect(
+      Object.keys((catalog.function.parameters as any).properties),
+    ).toContain('sellingPoint');
+    expect(order.function.description).toContain('不写');
+  });
+
   it('强制评估时把工具表收窄到只剩 assess', () => {
     const tools = toolsForPhase('DESIGN', 'ORDER');
     expect(tools.map((tool) => tool.function.name)).toContain('edit_recipe');

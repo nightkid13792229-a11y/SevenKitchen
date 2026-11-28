@@ -8573,6 +8573,8 @@ export class RecipeDesignerService {
     const healthTagAssignments = this.buildPublishedHealthTagAssignments(
       draft.targetHealthTags,
     );
+    // 2026-11-29：订单定制不写卖点；草稿里残留的旧值也不复制进快照。
+    const isOrderDesign = draft.series?.designMode === RecipeDesignMode.ORDER;
     const baseData = {
       name: this.resolvePrivateRecipeSnapshotDisplayName(
         draft,
@@ -8595,7 +8597,7 @@ export class RecipeDesignerService {
       description: draft.description ?? draft.notes,
       coverImageUrl: draft.coverImageUrl ?? null,
       coverTitle: draft.coverTitle ?? null,
-      sellingPoint: draft.sellingPoint ?? null,
+      sellingPoint: isOrderDesign ? null : draft.sellingPoint ?? null,
       // 2026-11-29：交付快照的设计思路来源（订单绑定设计专用）
       designRationale: draft.designRationale ?? null,
       detailImages: this.toJsonValue(draft.detailImages),

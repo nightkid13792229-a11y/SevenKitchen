@@ -1,5 +1,5 @@
 import type { DeepSeekToolDefinition } from '../deepseek-tools-chat';
-import { AGENT_TOOLS } from './tools';
+import { AGENT_TOOLS, WRITE_COPY_ORDER_TOOL } from './tools';
 
 /**
  * 三阶段的工具白名单（2026-11-20；2026-11-24 加营养档案与试算）。
@@ -68,7 +68,7 @@ export function toolsForPhase(
   phase: AgentPhase,
   flow: 'ORDER' | 'CATALOG',
 ): DeepSeekToolDefinition[] {
-  return AGENT_TOOLS.filter((tool) => {
+  const tools = AGENT_TOOLS.filter((tool) => {
     const name = tool.function.name;
     // 产品线的需求分类只对 CATALOG 有意义。
     if (flow === 'ORDER' && name === 'read_taxonomy') {
@@ -80,6 +80,11 @@ export function toolsForPhase(
     if (phase === 'PLAN') return PLAN_TOOLS.has(name);
     return SELECT_TOOLS.has(name);
   });
+  // 订单定制不写卖点：工具参数里就不给，避免旧提示词继续让它写。
+  if (flow !== 'ORDER') return tools;
+  return tools.map((tool) =>
+    tool.function.name === 'write_copy' ? WRITE_COPY_ORDER_TOOL : tool,
+  );
 }
 
 /** 方案/选材阶段到预算阈值后，强制提交，避免无限检索。 */

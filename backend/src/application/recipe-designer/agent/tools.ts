@@ -757,17 +757,22 @@ export async function executeTool(
       }
 
       case 'write_copy': {
+        const sellingPoint = readText(args.sellingPoint);
         const changed = await context.port.writeCopy({
           name: readText(args.name),
           coverTitle: readText(args.coverTitle),
-          sellingPoint: readText(args.sellingPoint),
+          sellingPoint,
           description: readText(args.description),
         });
+        const ignoredSellingPointNote =
+          context.port.designMode === 'ORDER' && sellingPoint
+            ? '；订单设计不写一句话卖点，已忽略'
+            : '';
         return ok(
           changed,
-          changed.length === 0
+          (changed.length === 0
             ? '没有需要写的内容'
-            : `已写：${changed.join('、')}`,
+            : `已写：${changed.join('、')}`) + ignoredSellingPointNote,
         );
       }
 

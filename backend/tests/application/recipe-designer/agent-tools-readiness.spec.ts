@@ -69,3 +69,36 @@ describe('read_launch_readiness / finish 工具', () => {
     });
   });
 });
+
+describe('write_copy 工具', () => {
+  function portFor(designMode: 'ORDER' | 'CATALOG') {
+    return {
+      writeCopy: jest.fn().mockResolvedValue([]),
+      designMode,
+    };
+  }
+
+  it('ORDER 草稿收到卖点时说明已忽略，CATALOG 不追加说明', async () => {
+    const orderPort = portFor('ORDER');
+    const order = (await executeTool(
+      'write_copy',
+      { sellingPoint: '鲜肉低敏' },
+      context(orderPort as any),
+    )) as any;
+
+    expect(order.ok).toBe(true);
+    expect(order.summary).toContain('订单设计不写一句话卖点，已忽略');
+    expect(orderPort.writeCopy).toHaveBeenCalledWith(
+      expect.objectContaining({ sellingPoint: '鲜肉低敏' }),
+    );
+
+    const catalogPort = portFor('CATALOG');
+    const catalog = (await executeTool(
+      'write_copy',
+      { sellingPoint: '鲜肉低敏' },
+      context(catalogPort as any),
+    )) as any;
+
+    expect(catalog.summary).not.toContain('订单设计不写一句话卖点');
+  });
+});

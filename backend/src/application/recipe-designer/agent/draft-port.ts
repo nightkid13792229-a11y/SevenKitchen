@@ -217,7 +217,7 @@ export class RecipeDraftPort {
     private readonly access: Access,
     private readonly draftId: string,
     /** ORDER 草稿不写卖点；产品线（CATALOG）保持原行为。 */
-    private readonly designMode: 'ORDER' | 'CATALOG' = 'CATALOG',
+    readonly designMode: 'ORDER' | 'CATALOG' = 'CATALOG',
   ) {}
 
   /**

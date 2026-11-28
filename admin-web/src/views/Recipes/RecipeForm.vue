@@ -199,7 +199,7 @@
             />
           </el-form-item>
 
-          <el-form-item v-if="!isPrivateCustomRecipe" label="一句话卖点">
+          <el-form-item v-if="!isPrivateCustom" label="一句话卖点">
             <el-input
               v-model="form.sellingPoint"
               placeholder="一句话说明这款食谱的核心卖点（可选，不超过 40 字）"
@@ -1871,11 +1871,10 @@ const isSeriesRecipe = computed(() => Boolean(currentRecipe.value?.seriesId));
 // ── 私密定制：客户 + 狗狗（W4-B）──
 // 业务要求：客户定制食谱必须能追溯"给谁做的"。生产实测有 45 条历史数据没记，
 // 导致客户自己打不开自己的食谱 —— 从今往后设为私密定制时必须填。
+// 2026-11-29：定制食谱不上橱窗，顾客端不需要卖点，表单不显示卖点入口。
 const isPrivateCustom = computed(
   () => form.status === RecipeStatus.PRIVATE_CUSTOM,
 );
-// 2026-11-29：定制食谱不上橱窗，顾客端不需要卖点，表单不再显示卖点入口。
-const isPrivateCustomRecipe = computed(() => form.status === RecipeStatus.PRIVATE_CUSTOM);
 
 const customerOptions = ref<CustomerOption[]>([]);
 const customerLoading = ref(false);

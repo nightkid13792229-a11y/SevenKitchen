@@ -33,12 +33,10 @@ describe('旧食谱编辑页 · 设计器托管字段只读（2026-10-22）', ()
   })
 
   it('定制食谱表单不显示卖点与 AI 文案入口', () => {
-    expect(source).toContain(
-      'const isPrivateCustomRecipe = computed(() => form.status === RecipeStatus.PRIVATE_CUSTOM)',
-    )
-    expect(source).toContain('v-if="!isPrivateCustomRecipe"')
+    expect(source).not.toContain('isPrivateCustomRecipe')
+    expect(source).toContain('v-if="!isPrivateCustom"')
 
-    const conditionalStart = source.indexOf('v-if="!isPrivateCustomRecipe"')
+    const conditionalStart = source.indexOf('v-if="!isPrivateCustom"')
     const sellingPointBlock = source.slice(
       conditionalStart,
       source.indexOf('</el-form-item>', conditionalStart),

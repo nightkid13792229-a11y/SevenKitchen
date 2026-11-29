@@ -35,10 +35,19 @@
         <text class="batch-note-text">{{ batchNote }}</text>
       </view>
 
-      <!-- 设计思路（2026-11-29）：按空行分段，全部展开；老快照没有就整块不显示 -->
+      <!--
+        设计思路（2026-11-29）：「按空行分段」的纯文本；老快照没有就整块不显示。
+        2026-11-30：默认收起，点标题行才展开（老板：一屏全是字，下面的营养标准
+        和食材清单要翻很久才看得到）。
+      -->
       <view v-if="rationaleParagraphs.length" class="section design-rationale">
-        <view class="section-title">设计思路</view>
-        <view class="design-rationale__body">
+        <view class="design-rationale__head" @tap="toggleRationale">
+          <view class="section-title design-rationale__title">设计思路</view>
+          <text class="design-rationale__toggle">
+            {{ rationaleOpen ? '收起 ▲' : '展开 ▼' }}
+          </text>
+        </view>
+        <view v-if="rationaleOpen" class="design-rationale__body">
           <text
             v-for="(paragraph, index) in rationaleParagraphs"
             :key="index"
@@ -325,10 +334,22 @@ const coverSubtitles = computed(() => {
   return lines;
 });
 
-/** 设计思路（2026-11-29）：按空行分段、全部展开；老快照没有内容就整块不渲染 */
+/** 设计思路（2026-11-29）：按空行分段；老快照没有内容就整块不渲染 */
 const rationaleParagraphs = computed(() =>
   splitDesignRationale(content.value.recipe.designRationale),
 );
+
+/**
+ * 设计思路默认收起（2026-11-30 老板要求）。
+ *
+ * 交付页首屏原本被 4 段说明撑满，「全营养标准」和「食材清单」要往下翻很久；
+ * 现在只留标题行，谁想看再点开。和订单详情页的「原料清单」一个交互。
+ */
+const rationaleOpen = ref(false);
+
+function toggleRationale(): void {
+  rationaleOpen.value = !rationaleOpen.value;
+}
 
 /**
  * 须额外添加的营养素：**营养素名 + 每公斤食材添加浓度**。
@@ -911,11 +932,30 @@ onPullDownRefresh(async () => {
   background: #d8bc85;
 }
 
-/* ===== 2026-11-29 新增：设计思路（按空行分段，全部展开）===== */
+/* ===== 2026-11-29 新增：设计思路（按空行分段、默认收起）===== */
+/* 2026-11-30：标题行变成开关 —— 左边标题、右边「展开 ▼ / 收起 ▲」 */
+.design-rationale__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.design-rationale__title {
+  margin-bottom: 0;
+}
+
+.design-rationale__toggle {
+  flex-shrink: 0;
+  font-size: 24rpx;
+  color: #b08d4f;
+}
+
 .design-rationale__body {
   display: flex;
   flex-direction: column;
   gap: 18rpx;
+  margin-top: 20rpx;
 }
 
 .design-rationale__para {

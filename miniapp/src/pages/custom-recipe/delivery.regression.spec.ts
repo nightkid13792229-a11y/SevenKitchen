@@ -53,6 +53,18 @@ describe('交付页 · 内容与交互（P1）', () => {
     expect(template).not.toContain('oneline');
   });
 
+  it('★ 设计思路默认收起，点标题行才展开（2026-11-30 老板要求）', () => {
+    // 4 段说明原本把首屏撑满，营养标准和食材清单要翻很久才看得到。
+    expect(source).toContain('const rationaleOpen = ref(false)');
+    expect(source).toContain('function toggleRationale');
+    expect(template).toContain('@tap="toggleRationale"');
+    // 正文只在展开后渲染，收起时不留空盒子
+    expect(template).toContain('v-if="rationaleOpen"');
+    // 两个方向的文案都在：收起时给「展开」，展开后能收回去
+    expect(template).toContain("'收起 ▲'");
+    expect(template).toContain("'展开 ▼'");
+  });
+
   it('★ 食材清单只出现一次；营养素单独一块，不写补剂用量', () => {
     // 2026-10-24：配方组成→食材清单；要加的补剂→须额外添加的营养素
     expect(template).toContain('食材清单');

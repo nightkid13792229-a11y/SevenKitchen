@@ -16,7 +16,11 @@ import { StaffGuard } from '../guards/role.guard';
 type AgentMessageBody = { message?: string };
 type AgentDecisionBody = { decision?: string; itemNames?: string[] };
 type AgentSelectionItemsBody = { itemNames?: string[] };
-type AgentSupplementDecisionBody = { decision?: string };
+type AgentSupplementDecisionBody = {
+  decision?: string;
+  /** 勾选要加入的提案行（0 起）；不传 = 全部加入。 */
+  itemIndexes?: unknown;
+};
 
 /**
  * AI 食谱设计 Agent 的内部员工入口（2026-10-31 重建）。
@@ -182,6 +186,7 @@ export class RecipeAgentController {
         draftId,
         toActor(user),
         requireSupplementDecision(body),
+        requireSupplementIndexes(body),
       ),
     );
   }
@@ -236,6 +241,24 @@ function requireSupplementDecision(
     throw new BadRequestException('decision 只能是 ACCEPT 或 DECLINE');
   }
   return decision;
+}
+
+function requireSupplementIndexes(
+  body: AgentSupplementDecisionBody | undefined,
+): number[] | undefined {
+  if (body?.itemIndexes === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(body.itemIndexes)) {
+    throw new BadRequestException('itemIndexes 必须是数组');
+  }
+  return body.itemIndexes.map((value) => {
+    const index = Number(value);
+    if (!Number.isInteger(index) || index < 0) {
+      throw new BadRequestException('itemIndexes 只能是非负整数');
+    }
+    return index;
+  });
 }
 
 function requireMessage(body: AgentMessageBody | undefined): string {

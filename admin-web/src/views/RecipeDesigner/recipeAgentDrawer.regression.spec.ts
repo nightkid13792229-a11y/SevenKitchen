@@ -71,6 +71,13 @@ describe('AI 设计对话 · 第三阶段', () => {
     expect(drawerSource).toContain('不加')
   })
 
+  it('补剂提案逐条勾选，只加勾中的项', () => {
+    expect(drawerSource).toContain('supplementChecked')
+    expect(drawerSource).toContain('toggleSupplementChecked')
+    expect(drawerSource).toContain('toggleAllSupplements')
+    expect(drawerSource).toContain('supplementChecked.value.length === 0')
+  })
+
   it('数值约束不再显示「未核验」标签和提示条（2026-11-29 撤掉）', () => {
     // 字面比对误报率高、既不阻断也帮不上判断，界面上只保留出处文字。
     expect(drawerSource).not.toContain('未核验')

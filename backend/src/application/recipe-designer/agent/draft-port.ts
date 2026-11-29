@@ -489,6 +489,19 @@ export class RecipeDraftPort {
     for (const op of ops) {
       try {
         if (op.op === 'add') {
+          /**
+           * 补剂只能经提案进入配方（人工点“加入配方”才写）。
+           * 这里是硬闸：模型用 edit_recipe 直接加补剂会被拒绝，避免绕过人工确认。
+           */
+          if (await this.isSupplementTarget(op)) {
+            results.push({
+              op: 'add',
+              ok: false,
+              message:
+                '补剂不能直接加入配方：请用 propose_supplement 提交提案，等人工确认后由系统写入。',
+            });
+            continue;
+          }
           const created = (await this.designer.addItem(
             this.draftId,
             {
@@ -579,6 +592,15 @@ export class RecipeDraftPort {
         }
 
         if (op.op === 'replace') {
+          if (await this.isSupplementTarget(op)) {
+            results.push({
+              op: 'replace',
+              ok: false,
+              message:
+                '补剂不能通过替换加入配方：请用 propose_supplement 提交提案，等人工确认后由系统写入。',
+            });
+            continue;
+          }
           // 用事务版 replaceItem：失败不删旧项，保留排序/计入开关/预处理/补剂目标。
           await this.designer.replaceItem(
             op.itemId,
@@ -600,6 +622,25 @@ export class RecipeDraftPort {
     }
 
     return results;
+  }
+
+  /**
+   * 这个操作的目标是不是补剂。判断失败（档案不存在等）交给后续写入自己报错，
+   * 这里不要把正常错误吞成“补剂”。
+   */
+  private async isSupplementTarget(op: {
+    nutritionFoodId?: string;
+    ingredientId?: string;
+  }): Promise<boolean> {
+    if (!op.nutritionFoodId) return false;
+    try {
+      return await this.designer.isSupplementNutritionFoodTarget({
+        nutritionFoodId: op.nutritionFoodId,
+        ingredientId: op.ingredientId,
+      });
+    } catch {
+      return false;
+    }
   }
 
   /**

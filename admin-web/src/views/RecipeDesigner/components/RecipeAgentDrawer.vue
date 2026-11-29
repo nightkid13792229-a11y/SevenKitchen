@@ -387,6 +387,13 @@
           <table class="agent-plan__table">
             <thead>
               <tr>
+                <th>
+                  <el-checkbox
+                    :model-value="allSupplementChecked"
+                    :indeterminate="someSupplementChecked"
+                    @change="toggleAllSupplements"
+                  />
+                </th>
                 <th>补剂</th>
                 <th>克数</th>
                 <th>补什么</th>
@@ -398,6 +405,12 @@
                 v-for="(item, index) in session.supplementProposal.items"
                 :key="index"
               >
+                <td>
+                  <el-checkbox
+                    :model-value="supplementChecked.includes(index)"
+                    @change="toggleSupplementChecked(index, $event)"
+                  />
+                </td>
                 <td>{{ item.name }}</td>
                 <td>{{ item.weightG }} g</td>
                 <td>{{ item.label || item.fieldPath }}</td>
@@ -410,8 +423,9 @@
               size="small"
               type="primary"
               :loading="decidingSupplement"
+              :disabled="supplementChecked.length === 0"
               @click="decideSupplement('ACCEPT')"
-              >加入配方</el-button
+              >加入配方（{{ supplementChecked.length }} 项）</el-button
             >
             <el-button
               size="small"
@@ -421,7 +435,9 @@
             >
           </div>
           <div class="agent-plan__hint">
-            加入后才会写入配方；不点不会改变配方。
+            已选 {{ supplementChecked.length }} / 共
+            {{ session.supplementProposal.items.length }} 项；只加入勾选的项，
+            点“加入配方”才写入配方。
           </div>
         </div>
 
@@ -604,6 +620,49 @@ function toggleSelectionChecked(name: string, checked: unknown) {
   if (Boolean(checked)) set.add(name);
   else set.delete(name);
   selectionChecked.value = [...set];
+}
+
+/** 补剂提案逐条勾选：默认全选；轮询刷新只要提案内容没变就保留用户的勾。 */
+const supplementItems = computed(
+  () => session.value?.supplementProposal?.items ?? [],
+);
+const supplementChecked = ref<number[]>([]);
+let supplementCatalog = "";
+
+watch(
+  () =>
+    supplementItems.value
+      .map((item) => `${item.nutritionFoodId}|${item.fieldPath}|${item.weightG}`)
+      .join(","),
+  (catalog) => {
+    if (supplementCatalog === catalog) return;
+    supplementCatalog = catalog;
+    supplementChecked.value = supplementItems.value.map((_, index) => index);
+  },
+  { immediate: true },
+);
+
+const allSupplementChecked = computed(
+  () =>
+    supplementItems.value.length > 0 &&
+    supplementChecked.value.length === supplementItems.value.length,
+);
+const someSupplementChecked = computed(
+  () =>
+    supplementChecked.value.length > 0 && !allSupplementChecked.value,
+);
+
+function toggleSupplementChecked(index: number, checked: unknown) {
+  const set = new Set(supplementChecked.value);
+  if (Boolean(checked)) set.add(index);
+  else set.delete(index);
+  supplementChecked.value = [...set].sort((left, right) => left - right);
+}
+
+function toggleAllSupplements(checked: unknown) {
+  supplementChecked.value = Boolean(checked)
+    ? supplementItems.value.map((_, index) => index)
+    : [];
 }
 
 const MEDICATION_PATTERN =
@@ -1021,14 +1080,23 @@ async function revertRun() {
 
 async function decideSupplement(decision: "ACCEPT" | "DECLINE") {
   if (!session.value || decidingSupplement.value) return;
+  if (decision === "ACCEPT" && supplementChecked.value.length === 0) {
+    ElMessage.warning("先勾选要加入的补剂，或点“不加”");
+    return;
+  }
   decidingSupplement.value = true;
   try {
     const result = await recipeDesignerApi.decideAgentSupplement(
       props.draftId,
       decision,
+      decision === "ACCEPT" ? supplementChecked.value : undefined,
     );
     if (decision === "ACCEPT") {
-      ElMessage.success(`已加入 ${result.accepted} 项补剂`);
+      const total = session.value?.supplementProposal?.items.length ?? 0;
+      const skipped = Math.max(0, total - result.accepted);
+      ElMessage.success(
+        `已加入 ${result.accepted} 项补剂${skipped ? `，另有 ${skipped} 项未加入` : ""}`,
+      );
       emit("draft-changed");
     } else {
       ElMessage.success("已忽略补剂提案");

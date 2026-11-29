@@ -1,8 +1,11 @@
 /**
- * 补剂提案（C2，2026-11-22）。
+ * 补剂提案（C2，2026-11-22；2026-11-29 去掉条数上限）。
  *
  * AI 只能“提案”，不能直接写配方；人工在提案卡点“加入配方”后才 addItem。
  * 这样补剂不会绕过人选，也不会被模型自己加进评估。
+ *
+ * 提案一次列全，不设条数上限：唯一的闸门是“人工确认”，不是“一次几条”。
+ * 同一补剂（nutritionFoodId）重复出现会被去重，避免模型重复列导致剂量翻倍。
  */
 import type { DeepSeekToolDefinition } from '../deepseek-tools-chat';
 import { AgentToolError } from './agent-types';
@@ -32,7 +35,7 @@ export interface AgentSupplementProposal {
 }
 
 const PROPOSE_SUPPLEMENT_DESCRIPTION =
-  '提交补剂提案，等人工确认后再加入配方。提案本身不写入草稿；每项写清 nutritionFoodId、weightG、fieldPath、name、reason。最多 3 项；先 find_food 确认补剂已开启采购。';
+  '提交补剂提案，等人工确认后再加入配方。提案本身不写入草稿；每项写清 nutritionFoodId、weightG、fieldPath、name、reason。缺口有几项就一次列几项，不设条数上限（同一补剂只列一次）；先 find_food 确认补剂已开启采购。';
 
 export const PROPOSE_SUPPLEMENT_TOOL: DeepSeekToolDefinition = {
   type: 'function',
@@ -46,7 +49,6 @@ export const PROPOSE_SUPPLEMENT_TOOL: DeepSeekToolDefinition = {
         items: {
           type: 'array',
           minItems: 1,
-          maxItems: 3,
           items: {
             type: 'object',
             properties: {
@@ -83,13 +85,13 @@ export function normalizeSupplementProposal(
     throw new AgentToolError('INVALID_ARGUMENT', '补剂提案必须是对象');
   }
   const rawItems = Array.isArray(input.items) ? input.items : [];
-  if (rawItems.length === 0 || rawItems.length > 3) {
-    throw new AgentToolError(
-      'INVALID_ARGUMENT',
-      '补剂提案需要 1–3 项',
-    );
+  if (rawItems.length === 0) {
+    throw new AgentToolError('INVALID_ARGUMENT', '补剂提案至少 1 项');
   }
-  const items = rawItems.map((raw, index) => {
+  const items: AgentSupplementProposalItem[] = [];
+  /** 同一补剂只保留第一条：模型重复列同一产品会让同一瓶补剂加两遍、剂量翻倍。 */
+  const seenNutritionFoodIds = new Set<string>();
+  rawItems.forEach((raw, index) => {
     if (!isRecord(raw)) {
       throw new AgentToolError(
         'INVALID_ARGUMENT',
@@ -131,7 +133,11 @@ export function normalizeSupplementProposal(
         `补剂提案第 ${index + 1} 项 weightG 必须大于 0`,
       );
     }
-    return {
+    if (seenNutritionFoodIds.has(nutritionFoodId)) {
+      return;
+    }
+    seenNutritionFoodIds.add(nutritionFoodId);
+    items.push({
       nutritionFoodId,
       ...(readText(raw.ingredientId)
         ? { ingredientId: readText(raw.ingredientId) }
@@ -142,7 +148,7 @@ export function normalizeSupplementProposal(
       ...(readText(raw.label) ? { label: readText(raw.label) } : {}),
       ...(readText(raw.unit) ? { unit: readText(raw.unit) } : {}),
       reason,
-    };
+    });
   });
   const summary = readText(input.summary);
   return { ...(summary ? { summary } : {}), items };

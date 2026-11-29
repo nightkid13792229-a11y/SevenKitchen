@@ -788,11 +788,15 @@ export class RecipeAgentService implements OnModuleInit {
   /**
    * 补剂提案的人工决定：ACCEPT 才写入配方，DECLINE 只清掉提案。
    * 提案本身不写草稿，避免 AI 自行加补剂。
+   *
+   * 支持按条勾选：`itemIndexes` 不传 = 全部加入；传了只加勾中的。
+   * 写入走 addItems（单事务），任何一条失败整批回滚。
    */
   async decideSupplementProposal(
     draftId: string,
     actor: RecipeAgentActor,
     decision: 'ACCEPT' | 'DECLINE',
+    itemIndexes?: number[],
   ): Promise<{ accepted: number }> {
     const access = this.accessFor(actor);
     await this.designer.getDraft(draftId, access);
@@ -833,25 +837,24 @@ export class RecipeAgentService implements OnModuleInit {
     if (!Array.isArray(proposal.items) || proposal.items.length === 0) {
       throw new BadRequestException('补剂提案为空');
     }
-    let accepted = 0;
-    for (const item of proposal.items) {
-      await this.designer.addItem(
-        draftId,
-        {
-          nutritionFoodId: item.nutritionFoodId,
-          ingredientId: item.ingredientId,
-          weightG: item.weightG,
-          supplementTargets: [
-            {
-              fieldPath: item.fieldPath,
-              ...(item.unit ? { unit: item.unit } : {}),
-            },
-          ],
-        } as any,
-        access,
-      );
-      accepted += 1;
-    }
+    const selected = pickSupplementProposalItems(proposal.items, itemIndexes);
+    const created = await this.designer.addItems(
+      draftId,
+      selected.map((item) => ({
+        nutritionFoodId: item.nutritionFoodId,
+        ...(item.ingredientId ? { ingredientId: item.ingredientId } : {}),
+        weightG: item.weightG,
+        supplementTargets: [
+          {
+            fieldPath: item.fieldPath,
+            ...(item.unit ? { unit: item.unit } : {}),
+          },
+        ],
+      })) as any,
+      access,
+    );
+    const accepted = Array.isArray(created) ? created.length : selected.length;
+    const skipped = proposal.items.length - accepted;
     await this.prisma.recipeDesignAgentSession.update({
       where: { id: session.id },
       data: {
@@ -863,7 +866,9 @@ export class RecipeAgentService implements OnModuleInit {
     await this.appendMessage(
       session.id,
       'ASSISTANT',
-      `已按补剂提案加入 ${accepted} 项；请重新评估。`,
+      `已按补剂提案加入 ${accepted} 项${
+        skipped > 0 ? `（本次跳过 ${skipped} 项）` : ''
+      }；请重新评估。`,
     );
     return { accepted };
   }
@@ -2272,4 +2277,32 @@ function safeParse(text: string): unknown {
 
 function isRecord(value: unknown): value is Record<string, any> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 从补剂提案里挑出人工勾选的项。
+ *
+ * - 不传 itemIndexes：全部加入（兼容旧调用）。
+ * - 传空数组：明确报错，避免“点了加入却一项没选”把提案白清掉。
+ * - 越界/重复：越界说明提案已更新，重复按一次算。
+ */
+function pickSupplementProposalItems(
+  items: AgentSupplementProposal['items'],
+  itemIndexes?: number[],
+): AgentSupplementProposal['items'] {
+  if (itemIndexes === undefined) {
+    return items;
+  }
+  const unique = [...new Set(itemIndexes)];
+  if (unique.length === 0) {
+    throw new BadRequestException('至少选择一项补剂，或点“不加”');
+  }
+  for (const index of unique) {
+    if (!Number.isInteger(index) || index < 0 || index >= items.length) {
+      throw new BadRequestException('补剂提案已更新，请刷新后重新选择');
+    }
+  }
+  return unique
+    .sort((left, right) => left - right)
+    .map((index) => items[index]);
 }

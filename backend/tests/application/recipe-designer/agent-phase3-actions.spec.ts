@@ -5,6 +5,7 @@ function createService(session: any) {
   service.designer = {
     getDraft: jest.fn().mockResolvedValue({ contentRevision: 5 }),
     addItem: jest.fn().mockResolvedValue({ id: 'item-new' }),
+    addItems: jest.fn().mockResolvedValue([{ id: 'item-new' }]),
     restoreFromAgentSnapshot: jest
       .fn()
       .mockResolvedValue({ contentRevision: 6 }),
@@ -95,12 +96,14 @@ describe('RecipeAgentService 第三阶段动作', () => {
     });
 
     await service.decideSupplementProposal('draft-1', actor, 'ACCEPT');
-    expect((service as any).designer.addItem).toHaveBeenCalledWith(
+    expect((service as any).designer.addItems).toHaveBeenCalledWith(
       'draft-1',
-      expect.objectContaining({
-        nutritionFoodId: 'nf-zinc',
-        supplementTargets: [{ fieldPath: 'minerals.zinc', unit: 'mg' }],
-      }),
+      [
+        expect.objectContaining({
+          nutritionFoodId: 'nf-zinc',
+          supplementTargets: [{ fieldPath: 'minerals.zinc', unit: 'mg' }],
+        }),
+      ],
       expect.anything(),
     );
     const update =
@@ -127,7 +130,63 @@ describe('RecipeAgentService 第三阶段动作', () => {
     });
 
     await service.decideSupplementProposal('draft-1', actor, 'DECLINE');
-    expect((service as any).designer.addItem).not.toHaveBeenCalled();
+    expect((service as any).designer.addItems).not.toHaveBeenCalled();
+  });
+
+  it('补剂提案可逐条勾选：只把勾中的项交给批量写入', async () => {
+    const items = [
+      {
+        nutritionFoodId: 'nf-zinc',
+        name: '锌片',
+        weightG: 1,
+        fieldPath: 'minerals.zinc',
+        reason: '锌缺口',
+      },
+      {
+        nutritionFoodId: 'nf-iodine',
+        name: '碘片',
+        weightG: 0.5,
+        fieldPath: 'minerals.iodine',
+        reason: '碘缺口',
+      },
+    ];
+    const service = createService({
+      id: 's1',
+      phase: 'DESIGN',
+      supplementProposal: { items },
+    });
+
+    await service.decideSupplementProposal('draft-1', actor, 'ACCEPT', [1]);
+
+    expect((service as any).designer.addItems).toHaveBeenCalledWith(
+      'draft-1',
+      [expect.objectContaining({ nutritionFoodId: 'nf-iodine' })],
+      expect.anything(),
+    );
+  });
+
+  it('一项都没勾时拒绝，不清掉提案', async () => {
+    const service = createService({
+      id: 's1',
+      phase: 'DESIGN',
+      supplementProposal: {
+        items: [
+          {
+            nutritionFoodId: 'nf-zinc',
+            name: '锌片',
+            weightG: 1,
+            fieldPath: 'minerals.zinc',
+            reason: '锌缺口',
+          },
+        ],
+      },
+    });
+
+    await expect(
+      service.decideSupplementProposal('draft-1', actor, 'ACCEPT', []),
+    ).rejects.toThrow('至少选择一项补剂');
+    expect((service as any).prisma.recipeDesignAgentSession.update).not.toHaveBeenCalled();
+    expect((service as any).designer.addItems).not.toHaveBeenCalled();
   });
 
   it('运行后没人工改过才能撤销；撤销走快照恢复', async () => {

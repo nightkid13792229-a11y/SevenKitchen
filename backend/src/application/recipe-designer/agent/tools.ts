@@ -270,6 +270,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
         '预处理不要填：系统会按“原料 + 营养档案”自动带出最近一次确认写法；没有历史时留空，由编辑器提醒人工补。' +
         '营养档案状态必须与制作步骤/克数口径一致：需预煮的原料选熟档案并按熟重，不需要预煮的选生档案并按生重。' +
         '换营养档案用 update_item + nutritionFoodId，不要用 add/replace 重加原料；换档案前先 read_draft 看当前档案。' +
+        '补剂不能用本工具加或换：必须用 propose_supplement 提交提案，等人工确认后才写入，直接加会被拒绝。' +
         '补剂目标只传 fieldPath（营养素字段），具体数值由系统按档案计算。',
       parameters: {
         type: 'object',

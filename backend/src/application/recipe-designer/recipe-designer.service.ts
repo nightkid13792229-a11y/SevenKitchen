@@ -7106,6 +7106,91 @@ export class RecipeDesignerService {
   ) {
     const context = normalizeRecipeDesignerAccessContext(access);
     const draft = await this.assertDraftEditableByUser(designRecipeId, context);
+    const data = await this.buildDesignItemCreateData(
+      designRecipeId,
+      draft,
+      dto,
+    );
+
+    return this.prisma.$transaction(async (tx) => {
+      const created = await this.createDesignItemRow(tx, data);
+      await this.bumpDesignRecipeRevision(tx, designRecipeId);
+      return created;
+    });
+  }
+
+  /**
+   * 判断一个营养档案（或指定原料）是不是补剂。
+   *
+   * Agent 侧的硬闸用：补剂只能经“提案 → 人工确认”写入，不允许用
+   * edit_recipe 直接加。判断不了一律返回 false，交给真正的写入自己报错。
+   */
+  async isSupplementNutritionFoodTarget(input: {
+    nutritionFoodId?: string | null;
+    ingredientId?: string | null;
+  }): Promise<boolean> {
+    const nutritionFoodId = input.nutritionFoodId?.trim();
+    if (!nutritionFoodId) {
+      return false;
+    }
+    const ingredientId =
+      input.ingredientId?.trim() ||
+      (await this.resolveDesignItemIngredientId({ nutritionFoodId }));
+    return this.isIngredientIdSupplement(ingredientId);
+  }
+
+  /**
+   * 一次加入多项（补剂提案整批确认用）。
+   *
+   * 与逐条 addItem 的差别只有两点：只递增一次修订号；所有行在同一个事务里
+   * 写入，任何一条失败整批回滚 —— 不会出现“前三条进了配方、第四条报错”的半批。
+   */
+  async addItems(
+    designRecipeId: string,
+    dtos: AddRecipeDesignItemDto[],
+    access: RecipeDesignerAccessInput,
+  ) {
+    if (dtos.length === 0) {
+      return [];
+    }
+    const context = normalizeRecipeDesignerAccessContext(access);
+    const draft = await this.assertDraftEditableByUser(designRecipeId, context);
+    const agg = await this.prisma.designRecipeItem.aggregate({
+      where: { designRecipeId },
+      _max: { sortOrder: true },
+    });
+    let nextSortOrder = (agg._max.sortOrder ?? -1) + 1;
+    const dataList: Prisma.DesignRecipeItemUncheckedCreateInput[] = [];
+    for (const dto of dtos) {
+      dataList.push(
+        // 显式排序优先；否则按当前末尾顺延，避免同批所有行拿到同一个 sort_order。
+        await this.buildDesignItemCreateData(
+          designRecipeId,
+          draft,
+          dto,
+          nextSortOrder,
+        ),
+      );
+      nextSortOrder += 1;
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const created = [];
+      for (const data of dataList) {
+        created.push(await this.createDesignItemRow(tx, data));
+      }
+      await this.bumpDesignRecipeRevision(tx, designRecipeId);
+      return created;
+    });
+  }
+
+  /** 组装一条设计项要写的数据（不落库）。 */
+  private async buildDesignItemCreateData(
+    designRecipeId: string,
+    draft: { totalWeightG: number },
+    dto: AddRecipeDesignItemDto,
+    sortOrderOverride?: number,
+  ): Promise<Prisma.DesignRecipeItemUncheckedCreateInput> {
     const ingredientId = await this.resolveDesignItemIngredientId(dto);
     const resolvedPreparationMethod =
       await this.resolveDesignItemPreparationMethod(
@@ -7136,7 +7221,7 @@ export class RecipeDesignerService {
       : [];
 
     // 未显式指定排序时，自动排到当前草稿明细末尾，避免新增项 sort_order 全部为 0 导致顺序冲突
-    let sortOrder = dto.sortOrder;
+    let sortOrder = dto.sortOrder ?? sortOrderOverride;
     if (sortOrder === undefined) {
       const agg = await this.prisma.designRecipeItem.aggregate({
         where: { designRecipeId },
@@ -7145,7 +7230,7 @@ export class RecipeDesignerService {
       sortOrder = (agg._max.sortOrder ?? -1) + 1;
     }
 
-    const data: Prisma.DesignRecipeItemUncheckedCreateInput = {
+    return {
       designRecipeId,
       ingredientId,
       nutritionFoodId: dto.nutritionFoodId,
@@ -7163,17 +7248,25 @@ export class RecipeDesignerService {
     } as Prisma.DesignRecipeItemUncheckedCreateInput & {
       supplementTargets?: Prisma.InputJsonValue;
     };
+  }
 
-    return this.prisma.$transaction(async (tx) => {
-      const created = await tx.designRecipeItem.create({
-        data,
-        select: DESIGN_RECIPE_ITEM_CLIENT_SELECT,
-      });
-      await tx.designRecipe.update({
-        where: { id: designRecipeId },
-        data: { contentRevision: { increment: 1 } },
-      });
-      return created;
+  private async createDesignItemRow(
+    tx: Prisma.TransactionClient,
+    data: Prisma.DesignRecipeItemUncheckedCreateInput,
+  ) {
+    return tx.designRecipeItem.create({
+      data,
+      select: DESIGN_RECIPE_ITEM_CLIENT_SELECT,
+    });
+  }
+
+  private async bumpDesignRecipeRevision(
+    tx: Prisma.TransactionClient,
+    designRecipeId: string,
+  ) {
+    await tx.designRecipe.update({
+      where: { id: designRecipeId },
+      data: { contentRevision: { increment: 1 } },
     });
   }
 

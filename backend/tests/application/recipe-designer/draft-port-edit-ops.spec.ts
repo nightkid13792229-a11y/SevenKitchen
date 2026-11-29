@@ -29,6 +29,7 @@ describe('RecipeDraftPort editRecipe · update_item / 补剂目标', () => {
         ingredient: { name: '牛肉' },
       }),
       removeItem: jest.fn(),
+      isSupplementNutritionFoodTarget: jest.fn().mockResolvedValue(false),
       ...overrides,
     };
     const access = { userId: 'u1', role: 'ADMIN' } as any;
@@ -68,7 +69,7 @@ describe('RecipeDraftPort editRecipe · update_item / 补剂目标', () => {
     });
   });
 
-  it('add 补剂目标只传 fieldPath，不传计算值', async () => {
+  it('add 普通食材照旧写入，补剂目标原样透传', async () => {
     const { port, designer, access } = createPort();
 
     await port.editRecipe([
@@ -77,18 +78,52 @@ describe('RecipeDraftPort editRecipe · update_item / 补剂目标', () => {
         nutritionFoodId: 'nf-1',
         ingredientId: 'ing-2',
         weightG: 1,
-        supplementTargets: [{ fieldPath: 'minerals.zinc' }],
       },
     ]);
 
     expect(designer.addItem).toHaveBeenCalledWith(
       'draft-1',
-      expect.objectContaining({
-        nutritionFoodId: 'nf-1',
-        supplementTargets: [{ fieldPath: 'minerals.zinc' }],
-      }),
+      expect.objectContaining({ nutritionFoodId: 'nf-1' }),
       access,
     );
+  });
+
+  it('add 补剂被拒绝：必须走提案，等人工确认', async () => {
+    const { port, designer } = createPort({
+      isSupplementNutritionFoodTarget: jest.fn().mockResolvedValue(true),
+    });
+
+    const results = await port.editRecipe([
+      {
+        op: 'add',
+        nutritionFoodId: 'nf-zinc',
+        ingredientId: 'ing-supplement',
+        weightG: 1,
+        supplementTargets: [{ fieldPath: 'minerals.zinc' }],
+      },
+    ]);
+
+    expect(designer.addItem).not.toHaveBeenCalled();
+    expect(results[0]).toMatchObject({ op: 'add', ok: false });
+    expect(results[0].message).toContain('propose_supplement');
+  });
+
+  it('replace 成补剂同样被拒绝', async () => {
+    const { port, designer } = createPort({
+      isSupplementNutritionFoodTarget: jest.fn().mockResolvedValue(true),
+      replaceItem: jest.fn(),
+    });
+
+    const results = await port.editRecipe([
+      {
+        op: 'replace',
+        itemId: 'item-1',
+        nutritionFoodId: 'nf-zinc',
+      },
+    ]);
+
+    expect(designer.replaceItem).not.toHaveBeenCalled();
+    expect(results[0]).toMatchObject({ op: 'replace', ok: false });
   });
 
   it('预处理没变时不产生变更提示', async () => {

@@ -542,9 +542,12 @@ export const recipeDesignerApi = {
   decideAgentSupplement: (
     draftId: string,
     decision: "ACCEPT" | "DECLINE",
+    /** 勾选要加入的提案行（0 起）；不传 = 全部加入。 */
+    itemIndexes?: number[],
   ): Promise<{ accepted: number }> =>
     api.post(`/recipe-designer/drafts/${draftId}/agent/supplement/decision`, {
       decision,
+      ...(itemIndexes !== undefined ? { itemIndexes } : {}),
     }),
 };
 

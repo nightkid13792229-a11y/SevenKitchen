@@ -229,7 +229,17 @@ describe('RecipeAgentService inherit plan constraints', () => {
     const writeService = createService({ currentSlot: { status: 'DELIVERED' } });
     await expect(
       writeService.inheritPlanConstraints('draft-2', actor),
-    ).rejects.toThrow('已加入待提交或已交付');
+    ).rejects.toThrow('已加入待提交、已交付或已移除');
+  });
+
+  it('本份已被移除时同样不允许替换', async () => {
+    const readService = createService({ currentSlot: { status: 'REMOVED' } });
+    expect(await readService.getInheritablePlan('draft-2', actor)).toBeNull();
+
+    const writeService = createService({ currentSlot: { status: 'REMOVED' } });
+    await expect(
+      writeService.inheritPlanConstraints('draft-2', actor),
+    ).rejects.toThrow('已移除');
   });
 
   it('不是订单定制设计时没有可沿用的方案', async () => {
@@ -261,6 +271,7 @@ describe('RecipeAgentService inherit plan constraints', () => {
       orderId: 'o1',
       dogId: 'dog-1',
       designDraftId: { not: 'draft-2' },
+      status: { not: 'REMOVED' },
     });
   });
 

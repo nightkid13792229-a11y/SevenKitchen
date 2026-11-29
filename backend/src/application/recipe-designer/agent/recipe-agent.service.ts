@@ -489,7 +489,7 @@ export class RecipeAgentService implements OnModuleInit {
     actor: RecipeAgentActor,
   ): Promise<InheritablePlanView | null> {
     const scope = await this.resolveOrderScope(draftId, this.accessFor(actor));
-    if (!scope || this.isFinalizedStatus(scope.status)) return null;
+    if (!scope || this.isLockedStatus(scope.status)) return null;
     const source = await this.findInheritableSiblingPlan({ draftId, ...scope });
     return source ? toInheritablePlanView(source) : null;
   }
@@ -512,9 +512,9 @@ export class RecipeAgentService implements OnModuleInit {
     if (!scope) {
       throw new BadRequestException('当前不是订单定制设计，没有可沿用的方案');
     }
-    if (this.isFinalizedStatus(scope.status)) {
+    if (this.isLockedStatus(scope.status)) {
       throw new BadRequestException(
-        '这份已加入待提交或已交付，不能直接替换约束；请先让 AI 修订方案',
+        '这份已加入待提交、已交付或已移除，不能直接替换约束；请先让 AI 修订方案',
       );
     }
     const source = await this.findInheritableSiblingPlan({ draftId, ...scope });
@@ -616,9 +616,11 @@ export class RecipeAgentService implements OnModuleInit {
     };
   }
 
-  /** 已加入待提交 / 已交付：方案已冻结，不能再被替换。 */
-  private isFinalizedStatus(status: string | null): boolean {
-    return status === 'READY' || status === 'DELIVERED';
+  /** 已加入待提交 / 已交付 / 已移除：这份方案不能被替换。 */
+  private isLockedStatus(status: string | null): boolean {
+    return (
+      status === 'READY' || status === 'DELIVERED' || status === 'REMOVED'
+    );
   }
 
   /**
@@ -641,6 +643,8 @@ export class RecipeAgentService implements OnModuleInit {
       where: {
         orderId: input.orderId,
         designDraftId: { not: input.draftId },
+        // 已移除的份不能再当来源：它已经从这一单里拿掉了。
+        status: { not: 'REMOVED' },
         ...(input.dogId ? { dogId: input.dogId } : {}),
       },
       orderBy: { createdAt: 'asc' },

@@ -17,6 +17,7 @@ import type {
   FediafAssessmentTarget,
 } from '../../../domain/recipe-designer/types';
 import type { AgentDesignContext } from './design-context.types';
+import type { AgentDogRecipeHistoryContext } from './dog-history';
 import type { DraftLaunchReadiness } from '../../../domain/recipe-designer/launch-readiness';
 import type { AgentNutritionPlan } from './propose-plan';
 import { buildPlanTargetOverrides } from './plan-target-overrides';
@@ -782,6 +783,22 @@ export class RecipeDraftPort {
   /** 读本单其它已提交/已交付的食谱（只读，不含当前草稿）。 */
   async readOrderRecipes(): Promise<AgentOrderRecipesContext> {
     return this.designer.getOrderRecipesForAgent(this.draftId, this.access);
+  }
+
+  /**
+   * 读这只狗跨订单的历史食谱（只读）。
+   *
+   * 狗狗由草稿的绑定关系决定，不接受模型传 dogId —— 与
+   * `read_design_context` 同一口径，避免模型读错狗。
+   */
+  async readDogRecipeHistory(
+    limit: number,
+  ): Promise<AgentDogRecipeHistoryContext> {
+    return this.designer.getDogRecipeHistoryForAgent(
+      this.draftId,
+      this.access,
+      limit,
+    );
   }
 
   /** 读原料营养档案（只读，已验证）；支持按档案 id 或原料 id。 */

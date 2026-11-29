@@ -38,6 +38,7 @@ import {
   shouldAutoWriteDesignRationale,
 } from '../recipe-design-rationale.service';
 import { buildSystemPrompt, flowSystemLine } from './prompt';
+import { proposalReplyText } from './proposal-reply';
 import { redactDrugDoses } from './dose-redaction';
 import { RecipeDraftPort } from './draft-port';
 import { RecipeCatalogPort } from './catalog-port';
@@ -1713,6 +1714,12 @@ export class RecipeAgentService implements OnModuleInit {
               endedAt: new Date(),
             },
           });
+          // 补一句回执：下一轮回灌历史时，模型才知道自己已经答过这一轮。
+          await this.appendMessage(
+            sessionId,
+            'ASSISTANT',
+            proposalReplyText('propose_plan', plan),
+          );
           return;
         }
         if (call.function.name === 'propose_selection' && outcome.ok) {
@@ -1735,6 +1742,11 @@ export class RecipeAgentService implements OnModuleInit {
               '确实没有就保留 MISSING 并明确告诉用户。';
             continue;
           }
+          await this.appendMessage(
+            sessionId,
+            'ASSISTANT',
+            proposalReplyText('propose_selection', selection),
+          );
           return;
         }
 
@@ -1747,6 +1759,11 @@ export class RecipeAgentService implements OnModuleInit {
               endedAt: new Date(),
             },
           });
+          await this.appendMessage(
+            sessionId,
+            'ASSISTANT',
+            proposalReplyText('propose_supplement', outcome.data),
+          );
           return;
         }
 

@@ -29,7 +29,7 @@ describe('agent tools: knowledge v3', () => {
   });
 
   it('contains the recipe tools, phase tools and knowledge tools', () => {
-    expect(AGENT_TOOLS).toHaveLength(23);
+    expect(AGENT_TOOLS).toHaveLength(24);
     expect(AGENT_TOOLS.map((tool) => tool.function.name)).toEqual([
       'read_design_context',
       'match_food_name',
@@ -38,6 +38,7 @@ describe('agent tools: knowledge v3', () => {
       'find_food',
       'read_nutrition_profile',
       'read_order_recipes',
+      'read_dog_recipe_history',
       'preview_assessment',
       'edit_recipe',
       'write_production_steps',

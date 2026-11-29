@@ -150,6 +150,11 @@ import {
 } from '../../domain/recipe-designer/avoid-terms';
 import { buildAttachmentList } from './agent/design-context';
 import type { AgentDesignContext } from './agent/design-context.types';
+import {
+  DEFAULT_DOG_HISTORY_LIMIT,
+  toAgentDogRecipeHistory,
+} from './agent/dog-history';
+import type { AgentDogRecipeHistoryContext } from './agent/dog-history';
 import { AllergenVocabularyService } from '../health/allergen-vocabulary.service';
 import { IngredientPreparationHistoryService } from '../recipe/ingredient-preparation-history.service';
 import { isPreparationRequiredFoodCategory } from '../../domain/recipe-designer/preparation-field.constants';
@@ -13458,6 +13463,56 @@ export class RecipeDesignerService {
       orderQuantity: order?.recipeQuantity ?? null,
       recipes,
     };
+  }
+
+  /**
+   * 这只狗的历史食谱（Agent 的 `read_dog_recipe_history`，2026-11-30）。
+   *
+   * 与后台「爱犬信息 · 历史订单食谱」复用同一份 `getDogRecipeHistory`，
+   * 保证 AI 和营养师看到的是同一批数据；狗狗按草稿绑定关系取，
+   * 不接受外部 dogId，避免模型读错狗。
+   */
+  async getDogRecipeHistoryForAgent(
+    draftId: string,
+    access: RecipeDesignerAccessInput,
+    limit: number = DEFAULT_DOG_HISTORY_LIMIT,
+  ): Promise<AgentDogRecipeHistoryContext> {
+    const draft = (await this.getDraft(draftId, access)) as any;
+    const series = draft?.series ?? null;
+    if (series?.designMode !== 'ORDER' || !series?.orderId) {
+      return toAgentDogRecipeHistory({
+        dogName: null,
+        history: [],
+        limit,
+      });
+    }
+
+    const orderRow = await this.prisma.customRecipeOrder.findUnique({
+      where: { id: series.orderId },
+      select: { dogId: true },
+    });
+    const dogId = orderRow?.dogId ?? draft?.customerDogId ?? null;
+    if (!dogId) {
+      return toAgentDogRecipeHistory({
+        dogName: null,
+        history: [],
+        limit,
+      });
+    }
+
+    const [dogRow, history] = await Promise.all([
+      this.prisma.dog.findUnique({
+        where: { id: dogId },
+        select: { name: true },
+      }),
+      this.getDogRecipeHistory(dogId, access),
+    ]);
+
+    return toAgentDogRecipeHistory({
+      dogName: dogRow?.name ?? null,
+      history,
+      limit,
+    });
   }
 
   async updateDogDesignNotes(

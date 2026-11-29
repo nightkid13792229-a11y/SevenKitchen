@@ -2,7 +2,8 @@
  * 食谱 Agent 的工具表（2026-10-31 重建；2026-11-11 移除旧知识库检索/引用工具；
  * 2026-11-12 接入知识库 v3 的 catalog / find / read；
  * 2026-11-19 增加 read_design_context，首轮强制调用；
- * 2026-11-24 增加 read_nutrition_profile 与 preview_assessment）。
+ * 2026-11-24 增加 read_nutrition_profile 与 preview_assessment；
+ * 2026-11-30 增加 read_dog_recipe_history（跨订单看这只狗吃过什么）。
  *
  * 原则：工具的数量和返回体积，就是模型的"操作规程"。
  * 所以不加"你必须先…"的说明，而是让工具本身只回这一步需要的东西。
@@ -33,6 +34,10 @@ import {
   normalizeSupplementProposal,
 } from './propose-supplement';
 import { matchSelectionToLibrary } from './selection-match';
+import {
+  clampDogHistoryLimit,
+  summarizeDogRecipeHistory,
+} from './dog-history';
 import type { AgentNutritionPlan } from './propose-plan';
 import {
   AgentToolError,
@@ -225,6 +230,25 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
       description:
         '读本单其它已提交/已交付的食谱（不含当前草稿）：名称、状态、生命阶段、总重量、能量密度、原料与克数、步骤摘要。一单做多份时先看它，避免重复；只读，不改草稿。',
       parameters: NO_ARGS,
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_dog_recipe_history',
+      description:
+        '读这只狗跨订单的历史食谱（默认最近 5 次，最多 10 次）：名称、日期、来源、食材与用量。用户要求「与最近几次做区分」、或问「能不能看到历史食谱」时先调它，再据此替换食材；只读当前草稿绑定的狗，不接受 dogId 参数，也不含当前草稿。',
+      parameters: {
+        type: 'object',
+        properties: {
+          limit: {
+            type: 'number',
+            description: '取最近几次，默认 5，最多 10',
+          },
+        },
+        required: [],
+        additionalProperties: false,
+      },
     },
   },
   {
@@ -590,6 +614,12 @@ export async function executeTool(
                 })
                 .join('、')}`;
         return ok(orderRecipes, summary);
+      }
+
+      case 'read_dog_recipe_history': {
+        const limit = clampDogHistoryLimit(args.limit);
+        const history = await context.port.readDogRecipeHistory(limit);
+        return ok(history, summarizeDogRecipeHistory(history));
       }
 
       case 'preview_assessment': {

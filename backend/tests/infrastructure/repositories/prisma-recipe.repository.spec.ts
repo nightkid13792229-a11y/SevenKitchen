@@ -130,6 +130,26 @@ describe('PrismaRecipeRepository', () => {
     expect(result.data[0].coverTitle).toBe('皮毛友好【成年犬】');
   });
 
+  it('carries isCustomRecipe into the domain recipe so custom detail can hide selling points', async () => {
+    // 顾客详情（含交付 / 制作单）读的是 mapToDomain 之后的领域对象：
+    // 这里丢掉 isCustomRecipe，控制器就分不出定制与产品线，老定制卖点会复活。
+    const prisma = {
+      recipe: {
+        findFirst: jest.fn().mockResolvedValue(
+          publicRecipe({
+            isCustomRecipe: true,
+            sellingPoint: '老定制残留的卖点',
+          }),
+        ),
+      },
+    };
+    const repository = new PrismaRecipeRepository(prisma as any);
+
+    const recipe = await repository.findById('recipe-1');
+
+    expect(recipe?.isCustomRecipe).toBe(true);
+  });
+
   it('uses an adult series representative in the default public showcase instead of a newer under-14-week version', async () => {
     const prisma = {
       recipe: {

@@ -1640,6 +1640,52 @@ describe('RecipesController (e2e)', () => {
       );
     });
 
+    it('hides the selling point for a legacy PUBLIC custom row resolved through the raw series path', async () => {
+      // 历史数据里存在 is_custom_recipe=true 却挂在 PUBLIC 系列的脏行：
+      // 这类详情不走 recipeRepository（domain 映射），而是走
+      // resolvePublicSeriesSelection → mapPrismaRecipeToControllerRecipe →
+      // buildRecipeDetail 的原始 Prisma 行路径。卖点必须在这里也挡掉，
+      // 否则老定制食谱仍会在顾客详情 / 制作单画布上露出旧卖点。
+      mockPrismaService.recipe.findMany.mockResolvedValue([
+        publicSeriesRecipe({
+          id: 'row-legacy-custom',
+          recipeId: 'legacy-custom-recipe-id',
+          name: '老定制食谱',
+          seriesId: 'legacy-custom-series-id',
+          isCustomRecipe: true,
+          sellingPoint: '老定制残留的卖点',
+        }),
+      ]);
+
+      const customResponse = await request(app.getHttpServer())
+        .get('/api/v1/recipes/legacy-custom-series-id')
+        .expect(200);
+      expect(customResponse.body.code).toBe(0);
+      expect(customResponse.body.data.id).toBe('legacy-custom-recipe-id');
+      expect(customResponse.body.data.sellingPoint).toBeUndefined();
+
+      // 同一条原始行路径下，产品线卖点必须原样保留。
+      mockPrismaService.recipe.findMany.mockResolvedValue([
+        publicSeriesRecipe({
+          id: 'row-catalog-series',
+          recipeId: 'catalog-series-recipe-id',
+          name: '产品线食谱',
+          seriesId: 'catalog-series-id',
+          isCustomRecipe: false,
+          sellingPoint: '产品线卖点：鲜肉低敏',
+        }),
+      ]);
+
+      const catalogResponse = await request(app.getHttpServer())
+        .get('/api/v1/recipes/catalog-series-id')
+        .expect(200);
+      expect(catalogResponse.body.code).toBe(0);
+      expect(catalogResponse.body.data.id).toBe('catalog-series-recipe-id');
+      expect(catalogResponse.body.data.sellingPoint).toBe(
+        '产品线卖点：鲜肉低敏',
+      );
+    });
+
     it('selects the dog-matched public life-stage version for a series detail request', async () => {
       mockJwtAuthService.validateToken.mockReturnValue({
         userId: 'customer-1',

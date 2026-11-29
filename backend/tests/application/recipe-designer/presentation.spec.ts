@@ -11,7 +11,7 @@ import type { PrismaService } from '../../../src/infrastructure/prisma.service';
  *  · PATCH 只改传入字段（patch semantics），并统一 contentRevision +1；
  *  · null 能清空可空字段，detailImages 落库为 SQL NULL；
  *  · 权限与草稿详情一致（顾客不能改别人的草稿）；
- *  · 展示字段保存后，已持久化营养报告立即变过期；
+ *  · 展示字段保存后 contentRevision +1；新鲜报告版本跟随，不误报过期；
  *  · 上线门槛从草稿 / 系列读取展示与订单分支上下文。
  */
 

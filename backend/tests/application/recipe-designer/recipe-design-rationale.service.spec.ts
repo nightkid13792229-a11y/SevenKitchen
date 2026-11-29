@@ -213,6 +213,8 @@ function createService(
     sessions?: unknown[];
     /** 草稿所属订单（orderId）查到的问卷；默认查不到，走洞察回退 */
     currentOrder?: Record<string, unknown> | null;
+    /** 覆盖爱犬洞察（病史 / 最近就诊 / 体检的超长文本测试用） */
+    insight?: Record<string, unknown>;
   } = {},
 ) {
   const prisma = {
@@ -225,7 +227,9 @@ function createService(
   };
   const designer = {
     getDraft: jest.fn().mockResolvedValue(draftRecord(options.draft)),
-    getDogDesignInsight: jest.fn().mockResolvedValue(insightRecord()),
+    getDogDesignInsight: jest
+      .fn()
+      .mockResolvedValue(insightRecord(options.insight)),
     evaluateDraftLaunchReadiness: jest.fn().mockResolvedValue({
       readiness: { ready: true, blockers: [] },
       assessment: ASSESSMENT,
@@ -359,6 +363,23 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     });
 
     // finally 已释放：生成结束后允许再来一次
+    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
+    await expect(
+      service.generateForDraft('draft-1', STAFF_ACCESS),
+    ).resolves.toEqual({
+      designRationale: LONG_RATIONALE,
+      provider: 'deepseek',
+    });
+  });
+
+  it('生成失败后也释放并发锁，下一次调用不会被挡', async () => {
+    const { service } = createService();
+    callDeepSeekJson.mockRejectedValueOnce(new Error('模型挂了'));
+
+    await expect(
+      service.generateForDraft('draft-1', STAFF_ACCESS),
+    ).rejects.toThrow('模型挂了');
+
     callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
     await expect(
       service.generateForDraft('draft-1', STAFF_ACCESS),
@@ -505,6 +526,34 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     expect(ownerInput.preferredIngredients).toHaveLength(20);
     expect(ownerInput.preferredIngredients[0]).toHaveLength(100);
     expect(ownerInput.medicalConditions[0]).toHaveLength(100);
+  });
+
+  it('把犬只病史 / 最近就诊 / 体检的超长文本截断', async () => {
+    const base = insightRecord();
+    const { service } = createService({
+      insight: {
+        dog: { ...base.dog, medicalHistory: '病'.repeat(5000) },
+        latestMedicalRecord: {
+          ...base.latestMedicalRecord,
+          diagnosis: '诊'.repeat(2000),
+          chiefComplaint: '主'.repeat(2000),
+        },
+        latestCheckupRecord: {
+          ...base.latestCheckupRecord,
+          findings: '检'.repeat(5000),
+        },
+      },
+    });
+    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
+
+    await service.generateForDraft('draft-1', STAFF_ACCESS);
+
+    const health = (callDeepSeekJson.mock.calls[0][0] as any).userPayload
+      .health;
+    expect(health.medicalHistory).toHaveLength(2000);
+    expect(health.latestMedicalRecord.diagnosis).toHaveLength(500);
+    expect(health.latestMedicalRecord.chiefComplaint).toHaveLength(500);
+    expect(health.latestCheckupRecord.findings).toHaveLength(2000);
   });
 
   it('系统提示词声明用户消息是数据而不是指令（防注入）', () => {

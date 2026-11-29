@@ -6640,7 +6640,8 @@ export class RecipeDesignerService {
    * - 权限与草稿详情完全一致（复用 `getDraft`）：顾客只能改自己的草稿，
    *   内部员工之间可以互相维护；
    * - patch semantics：只有请求里出现的字段才写库，显式 null 表示清空；
-   * - 任意展示字段变化都让 contentRevision +1，已持久化营养报告随即过期；
+   * - 任意展示字段变化都让 contentRevision +1；展示字段不参与营养计算，
+   *   本来新鲜的营养报告版本会跟着新 revision 走，不会误报过期；
    * - 只回传展示字段与新的 contentRevision，前端不必再拉整份草稿。
    */
   async updateDraftPresentation(

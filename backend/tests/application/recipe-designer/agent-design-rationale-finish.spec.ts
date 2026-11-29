@@ -31,12 +31,10 @@ function createService(options: {
     updateDraftPresentation: jest.fn().mockResolvedValue({}),
   };
   service.designRationale = {
-    generateForDraft: jest
-      .fn()
-      .mockResolvedValue({
-        designRationale: '生成的设计思路',
-        provider: 'deepseek',
-      }),
+    generateForDraft: jest.fn().mockResolvedValue({
+      designRationale: '生成的设计思路',
+      provider: 'deepseek',
+    }),
   };
   return service as any;
 }
@@ -129,5 +127,40 @@ describe('RecipeAgentService.ensureDesignRationale', () => {
 
     expect(service.designer.getDraft).not.toHaveBeenCalled();
     expect(service.designRationale.generateForDraft).not.toHaveBeenCalled();
+  });
+});
+
+describe('RecipeAgentService.createRunSnapshot', () => {
+  it('运行快照带上设计思路，撤销运行才能恢复回运行前的版本', async () => {
+    const service = Object.create(RecipeAgentService.prototype) as any;
+    service.accessFor = jest.fn().mockReturnValue(access);
+    service.logger = { warn: jest.fn() };
+    service.designer = {
+      getDraft: jest.fn().mockResolvedValue({
+        id: 'draft-1',
+        contentRevision: 7,
+        designRationale: '运行前的设计思路',
+        items: [],
+      }),
+    };
+    service.prisma = {
+      recipeDesignAgentSnapshot: {
+        create: jest.fn().mockResolvedValue({ id: 'snap-1' }),
+      },
+    };
+
+    await service.createRunSnapshot('session-1', 'draft-1', actor);
+
+    const data =
+      service.prisma.recipeDesignAgentSnapshot.create.mock.calls[0][0].data;
+    expect(data).toEqual(
+      expect.objectContaining({
+        designRecipeId: 'draft-1',
+        sessionId: 'session-1',
+        contentRevision: 7,
+      }),
+    );
+    // createRunSnapshot 存的是整份草稿；这里守住 designRationale 不被漏掉。
+    expect(data.snapshot.draft.designRationale).toBe('运行前的设计思路');
   });
 });

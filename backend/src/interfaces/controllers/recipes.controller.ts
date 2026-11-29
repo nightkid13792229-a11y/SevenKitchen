@@ -1670,9 +1670,9 @@ export class RecipesController {
       nutritionStandard: recipe.nutritionStandard,
       nutritionDetailedData: recipe.nutritionDetailedData,
       description: recipe.description,
-      sellingPoint: (recipe as any).isCustomRecipe
-        ? undefined
-        : (recipe as any).sellingPoint,
+      // 卖点原样带出；定制线由 `buildRecipeDetail` 按 isCustomRecipe 统一挡掉
+      // （系列路径也必须经过它，避免两处判断各自演化）。
+      sellingPoint: (recipe as any).sellingPoint,
       isCustomRecipe: Boolean((recipe as any).isCustomRecipe),
       viewCount: recipe.viewCount ?? 0,
       favoriteCount: recipe.favoriteCount ?? 0,

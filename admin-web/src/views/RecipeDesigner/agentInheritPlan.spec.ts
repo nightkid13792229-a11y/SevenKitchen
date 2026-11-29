@@ -10,6 +10,7 @@ const source = {
   confirmedAt: "2026-11-29T06:30:00.000Z",
   constraintCount: 3,
   nonNutrientCount: 2,
+  fingerprint: "fp-1",
 };
 
 describe("resolveInheritPlanAction", () => {
@@ -130,6 +131,54 @@ describe("resolveInheritPlanAction", () => {
         running: false,
       }),
     ).toBe("inherit");
+  });
+
+  it("时间没变但内容指纹变了，仍然提示同步", () => {
+    expect(
+      resolveInheritPlanAction({
+        source: { ...source, fingerprint: "fp-2" },
+        session: {
+          phase: "PLAN",
+          planConfirmedAt: null,
+          plan: {
+            summary: "沿用",
+            constraints: [],
+            nonNutrient: [],
+            inheritedFrom: {
+              draftId: "draft-first",
+              name: "均衡营养 | 红薯鸡肉",
+              confirmedAt: source.confirmedAt,
+              fingerprint: "fp-1",
+            },
+          },
+        },
+        running: false,
+      }),
+    ).toBe("sync");
+  });
+
+  it("指纹一致时不提示，哪怕确认时间被重新写过", () => {
+    expect(
+      resolveInheritPlanAction({
+        source,
+        session: {
+          phase: "PLAN",
+          planConfirmedAt: null,
+          plan: {
+            summary: "沿用",
+            constraints: [],
+            nonNutrient: [],
+            inheritedFrom: {
+              draftId: "draft-first",
+              name: "均衡营养 | 红薯鸡肉",
+              confirmedAt: "2026-11-29T09:00:00.000Z",
+              fingerprint: "fp-1",
+            },
+          },
+        },
+        running: false,
+      }),
+    ).toBe("none");
   });
 });
 

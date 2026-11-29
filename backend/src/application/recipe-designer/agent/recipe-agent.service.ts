@@ -487,7 +487,7 @@ export class RecipeAgentService implements OnModuleInit {
   ): Promise<InheritablePlanView | null> {
     const scope = await this.resolveOrderScope(draftId, this.accessFor(actor));
     if (!scope) return null;
-    const source = await this.findConfirmedSiblingPlan({ draftId, ...scope });
+    const source = await this.findInheritableSiblingPlan({ draftId, ...scope });
     return source ? toInheritablePlanView(source) : null;
   }
 
@@ -509,7 +509,7 @@ export class RecipeAgentService implements OnModuleInit {
     if (!scope) {
       throw new BadRequestException('当前不是订单定制设计，没有可沿用的方案');
     }
-    const source = await this.findConfirmedSiblingPlan({ draftId, ...scope });
+    const source = await this.findInheritableSiblingPlan({ draftId, ...scope });
     if (!source) {
       throw new BadRequestException('本单还没有其它已确认的营养方案');
     }
@@ -585,12 +585,17 @@ export class RecipeAgentService implements OnModuleInit {
   }
 
   /**
-   * 同订单里最早确认的一份方案。
+   * 同订单里可以拿来沿用的那一份方案（按槽位顺序取第一份）。
    *
-   * 只认“已确认”的：还在待确认的方案可能马上被改，不能拿来当基准。
-   * 按确认时间取最早的一份，保证多份都朝同一套约束对齐。
+   * 判定“已经定下来”的两个条件满足其一即可：
+   *   1. 点过「确认方案」（planConfirmedAt 有值）；
+   *   2. 这份食谱已加入待提交或已交付（READY / DELIVERED）。
+   *
+   * 只看 1 不够：方案确认后又被修订时 planConfirmedAt 会被清空，
+   * 但那时食谱往往已经定稿并加入待提交了（2026-11-29 线上实测：
+   * 已就绪的上一份 planConfirmedAt 是空的，沿用入口因此不显示）。
    */
-  private async findConfirmedSiblingPlan(input: {
+  private async findInheritableSiblingPlan(input: {
     draftId: string;
     orderId: string;
     dogId: string | null;
@@ -605,26 +610,22 @@ export class RecipeAgentService implements OnModuleInit {
       take: 20,
       select: {
         designDraftId: true,
+        status: true,
+        updatedAt: true,
         designDraft: { select: { name: true } },
       },
     });
     if (slots.length === 0) return null;
 
+    // 每份只取“最近一次带方案的会话”：startedAt 倒序，先到先得。
     const sessions = await this.prisma.recipeDesignAgentSession.findMany({
-      where: {
-        designRecipeId: { in: slots.map((slot) => slot.designDraftId) },
-        planConfirmedAt: { not: null },
-      },
-      orderBy: { planConfirmedAt: 'asc' },
+      where: { designRecipeId: { in: slots.map((slot) => slot.designDraftId) } },
+      orderBy: { startedAt: 'desc' },
       select: { designRecipeId: true, plan: true, planConfirmedAt: true },
     });
-    const names = new Map(
-      slots.map((slot) => [
-        slot.designDraftId,
-        slot.designDraft?.name ?? '未命名食谱',
-      ]),
-    );
+    const latestPlanByDraft = new Map<string, (typeof sessions)[number]>();
     for (const session of sessions) {
+      if (latestPlanByDraft.has(session.designRecipeId)) continue;
       const plan = session.plan as unknown as AgentNutritionPlan | null;
       if (!plan || typeof plan !== 'object') continue;
       if (
@@ -633,11 +634,20 @@ export class RecipeAgentService implements OnModuleInit {
       ) {
         continue;
       }
+      latestPlanByDraft.set(session.designRecipeId, session);
+    }
+
+    for (const slot of slots) {
+      const session = latestPlanByDraft.get(slot.designDraftId);
+      if (!session) continue;
+      const finalized =
+        slot.status === 'READY' || slot.status === 'DELIVERED';
+      if (!session.planConfirmedAt && !finalized) continue;
       return {
-        draftId: session.designRecipeId,
-        name: names.get(session.designRecipeId) ?? '未命名食谱',
-        confirmedAt: (session.planConfirmedAt as Date).toISOString(),
-        plan,
+        draftId: slot.designDraftId,
+        name: slot.designDraft?.name ?? '未命名食谱',
+        confirmedAt: (session.planConfirmedAt ?? slot.updatedAt).toISOString(),
+        plan: session.plan as unknown as AgentNutritionPlan,
       };
     }
     return null;

@@ -42,7 +42,7 @@
             {{ inheritablePlan?.nonNutrientCount }} 条）。可再点一次，把这一份同步成最新。
           </template>
           <template v-else>
-            本单《{{ inheritablePlan?.name }}》已确认营养方案（数值约束
+            本单《{{ inheritablePlan?.name }}》的营养方案已定稿（数值约束
             {{ inheritablePlan?.constraintCount }} 条、非数值约束
             {{ inheritablePlan?.nonNutrientCount }} 条）。这一份可直接沿用，不用重新生成。
           </template>
@@ -103,7 +103,7 @@
                 formatInheritedConfirmedAt(
                   session?.plan?.inheritedFrom?.confirmedAt ?? "",
                 )
-              }} 确认
+              }} 定稿
             </div>
             <div class="agent-plan__summary">{{ planSummary }}</div>
             <div class="agent-plan__section-title">

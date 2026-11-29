@@ -8,16 +8,20 @@
  * 只搬约束，不搬摘要与理由：摘要/理由讲的是这一份的食材与取舍，
  * 照抄会和实际配方对不上。
  */
+import { createHash } from 'node:crypto';
 import type {
   AgentNutritionPlan,
   AgentPlanInheritedFrom,
 } from './propose-plan';
 
-/** 同订单里一份已确认方案的来源（只带沿用需要的东西）。 */
+/** 同订单里一份可沿用方案的来源（只带沿用需要的东西）。 */
 export interface ConfirmedPlanSource {
   draftId: string;
   name: string;
-  /** ISO 时间；确认那一刻。 */
+  /**
+   * ISO 时间：显式确认的时间；没点过确认但已经定稿（已就绪/已交付）的，
+   * 用定稿时间。只作展示。
+   */
   confirmedAt: string;
   plan: AgentNutritionPlan;
 }
@@ -29,6 +33,24 @@ export interface InheritablePlanView {
   confirmedAt: string;
   constraintCount: number;
   nonNutrientCount: number;
+  /** 两组约束的内容指纹：来源改过时用来提示“同步最新”。 */
+  fingerprint: string;
+}
+
+/**
+ * 两组约束的内容指纹。
+ *
+ * 为什么不用时间戳：方案确认后仍可能被修订，而“是否改过”只能看内容。
+ * 指纹只取这两组，摘要/理由的改动不该触发“同步约束”。
+ */
+export function planConstraintsFingerprint(
+  plan: Pick<AgentNutritionPlan, 'constraints' | 'nonNutrient'>,
+): string {
+  const text = JSON.stringify({
+    constraints: plan.constraints ?? [],
+    nonNutrient: plan.nonNutrient ?? [],
+  });
+  return createHash('sha1').update(text).digest('hex').slice(0, 12);
 }
 
 /** 把来源方案投影成界面用的计数，不把整份方案发给前端。 */
@@ -41,6 +63,7 @@ export function toInheritablePlanView(
     confirmedAt: source.confirmedAt,
     constraintCount: source.plan.constraints.length,
     nonNutrientCount: source.plan.nonNutrient.length,
+    fingerprint: planConstraintsFingerprint(source.plan),
   };
 }
 
@@ -75,6 +98,7 @@ export function buildInheritedPlan(input: {
     draftId: source.draftId,
     name: source.name,
     confirmedAt: source.confirmedAt,
+    fingerprint: planConstraintsFingerprint(source.plan),
   };
 
   return {

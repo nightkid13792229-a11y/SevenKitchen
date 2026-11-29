@@ -44,11 +44,12 @@ describe('inherit-plan', () => {
     expect(plan.constraints).toHaveLength(1);
     expect(plan.constraints[0]).toMatchObject({ key: 'sodium', max: 0.3 });
     expect(plan.nonNutrient).toHaveLength(1);
-    expect(plan.inheritedFrom).toEqual({
+    expect(plan.inheritedFrom).toMatchObject({
       draftId: 'draft-first',
       name: '均衡营养 | 红薯鸡肉',
       confirmedAt: '2026-11-29T06:30:00.000Z',
     });
+    expect(plan.inheritedFrom?.fingerprint).toHaveLength(12);
   });
 
   it('本份已有方案时，保留摘要/理由/备注，只换两组约束', () => {
@@ -97,6 +98,7 @@ describe('inherit-plan', () => {
       confirmedAt: '2026-11-29T06:30:00.000Z',
       constraintCount: 1,
       nonNutrientCount: 1,
+      fingerprint: expect.stringMatching(/^[0-9a-f]{12}$/),
     });
     expect(view).not.toHaveProperty('plan');
   });

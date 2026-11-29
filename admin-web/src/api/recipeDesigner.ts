@@ -575,8 +575,10 @@ export interface AgentPlanNonNutrient {
 export interface AgentPlanInheritedFrom {
   draftId: string;
   name: string;
-  /** ISO 时间；来源方案确认的那一刻。 */
+  /** ISO 时间；来源方案确认或定稿的那一刻。 */
   confirmedAt: string;
+  /** 沿用当时两组约束的内容指纹；来源改过后提示“同步最新”。 */
+  fingerprint?: string;
 }
 
 /** 本单可沿用的已确认方案（只带计数，不带整份方案）。 */
@@ -586,6 +588,8 @@ export interface InheritablePlanSource {
   confirmedAt: string;
   constraintCount: number;
   nonNutrientCount: number;
+  /** 两组约束的内容指纹：改没改过看它，不看时间。 */
+  fingerprint: string;
 }
 
 export interface AgentNutritionPlan {

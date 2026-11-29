@@ -23,7 +23,11 @@ export function resolveInheritPlanAction(input: {
   const inherited = session?.plan?.inheritedFrom;
   if (!inherited) return "inherit";
   if (inherited.draftId !== source.draftId) return "inherit";
-  return inherited.confirmedAt === source.confirmedAt ? "none" : "sync";
+  // 老数据没有指纹：退回比较时间，至少不会把“没改过”误判成改过。
+  const unchanged = inherited.fingerprint
+    ? inherited.fingerprint === source.fingerprint
+    : inherited.confirmedAt === source.confirmedAt;
+  return unchanged ? "none" : "sync";
 }
 
 /** 来源方案的确认时间，给按钮旁/方案卡上的一行说明用。 */

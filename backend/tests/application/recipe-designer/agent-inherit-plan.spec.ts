@@ -31,6 +31,8 @@ describe('RecipeAgentService inherit plan constraints', () => {
     currentSession?: any;
     sibling?: any | null;
     siblingPlan?: typeof sourcePlan | null;
+    /** 来源方案的确认时间；null = 没点过确认，靠“已定稿”进入可选范围。 */
+    planConfirmedAt?: Date | null;
   }) {
     const service = Object.create(RecipeAgentService.prototype) as any;
     service.designer = {
@@ -53,7 +55,10 @@ describe('RecipeAgentService inherit plan constraints', () => {
                 {
                   designRecipeId: siblingDraftId,
                   plan: options.siblingPlan,
-                  planConfirmedAt: new Date('2026-11-29T06:30:00.000Z'),
+                  planConfirmedAt:
+                    options.planConfirmedAt === undefined
+                      ? new Date('2026-11-29T06:30:00.000Z')
+                      : options.planConfirmedAt,
                 },
               ]
             : [],
@@ -184,5 +189,84 @@ describe('RecipeAgentService inherit plan constraints', () => {
       nonNutrientCount: 1,
     });
     expect(view).not.toHaveProperty('plan');
+  });
+});
+
+describe('RecipeAgentService inherit plan source eligibility', () => {
+  const actor = { userId: 'u1', role: 'ADMIN' as const };
+
+  function build(options: {
+    status: string;
+    planConfirmedAt: Date | null;
+  }) {
+    const service = Object.create(RecipeAgentService.prototype) as any;
+    service.designer = {
+      getDraft: jest.fn().mockResolvedValue({ series: { orderId: 'o1' } }),
+    };
+    service.prisma = {
+      orderRecipeDesign: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue({ orderId: 'o1', dogId: 'dog-1' }),
+        findMany: jest.fn().mockResolvedValue([
+          {
+            designDraftId: 'draft-first',
+            status: options.status,
+            updatedAt: new Date('2026-11-29T09:00:00.000Z'),
+            designDraft: { name: '均衡营养 | 红薯鸡肉' },
+          },
+        ]),
+      },
+      recipeDesignAgentSession: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            designRecipeId: 'draft-first',
+            plan: {
+              summary: '维持',
+              constraints: [],
+              nonNutrient: [{ key: 'a', label: '忌口', value: '无', hard: true }],
+            },
+            planConfirmedAt: options.planConfirmedAt,
+          },
+        ]),
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 's2', phase: 'PLAN' }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      recipeDesignAgentMessage: {
+        count: jest.fn().mockResolvedValue(0),
+        create: jest.fn().mockResolvedValue({}),
+      },
+    };
+    service.active = new Set<string>();
+    return service as RecipeAgentService;
+  }
+
+  it('方案确认后被修订（planConfirmedAt 清空）、但这份已就绪 → 仍可作为来源', async () => {
+    const service = build({ status: 'READY', planConfirmedAt: null });
+    const view = await service.getInheritablePlan('draft-2', actor);
+    expect(view).toMatchObject({
+      draftId: 'draft-first',
+      constraintCount: 0,
+      nonNutrientCount: 1,
+    });
+    // 没点过确认时用定稿时间展示。
+    expect(view?.confirmedAt).toBe('2026-11-29T09:00:00.000Z');
+  });
+
+  it('还在编辑、又没确认过的方案不能当来源', async () => {
+    const service = build({ status: 'EDITING', planConfirmedAt: null });
+    const view = await service.getInheritablePlan('draft-2', actor);
+    expect(view).toBeNull();
+  });
+
+  it('还在编辑，但点过确认 → 可以作为来源', async () => {
+    const service = build({
+      status: 'EDITING',
+      planConfirmedAt: new Date('2026-11-29T07:00:00.000Z'),
+    });
+    const view = await service.getInheritablePlan('draft-2', actor);
+    expect(view?.draftId).toBe('draft-first');
+    expect(view?.confirmedAt).toBe('2026-11-29T07:00:00.000Z');
   });
 });

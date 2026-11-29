@@ -33,7 +33,10 @@ function createService(options: {
   service.designRationale = {
     generateForDraft: jest
       .fn()
-      .mockResolvedValue({ designRationale: '生成的设计思路', provider: 'deepseek' }),
+      .mockResolvedValue({
+        designRationale: '生成的设计思路',
+        provider: 'deepseek',
+      }),
   };
   return service as any;
 }

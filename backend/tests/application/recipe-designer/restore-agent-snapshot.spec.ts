@@ -93,6 +93,8 @@ describe('RecipeDesignerService.restoreFromAgentSnapshot', () => {
       { userId: 'u1', role: 'ADMIN' },
     );
 
-    expect(tx.designRecipe.update.mock.calls[0][0].data.designRationale).toBeNull();
+    expect(
+      tx.designRecipe.update.mock.calls[0][0].data.designRationale,
+    ).toBeNull();
   });
 });

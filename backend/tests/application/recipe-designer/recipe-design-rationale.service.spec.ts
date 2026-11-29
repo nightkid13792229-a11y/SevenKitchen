@@ -471,8 +471,9 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
         targetGoal: 'MAINTAIN',
         needsHealthManagement: true,
         additionalNotes: '备'.repeat(5000),
-        allergies: Array.from({ length: 30 }, (_, index) =>
-          `${index}-${'过'.repeat(300)}`,
+        allergies: Array.from(
+          { length: 30 },
+          (_, index) => `${index}-${'过'.repeat(300)}`,
         ),
         allergyText: '敏'.repeat(2000),
         medicalConditions: ['病'.repeat(300)],

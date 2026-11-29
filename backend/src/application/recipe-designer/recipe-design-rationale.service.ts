@@ -178,10 +178,7 @@ const DESIGN_RATIONALE_PAYLOAD_LIMITS = {
 } as const;
 
 /** 截断一段客户自由文本；null/undefined 保持原样。 */
-function truncatePayloadText(
-  value: unknown,
-  maxLength: number,
-): string | null {
+function truncatePayloadText(value: unknown, maxLength: number): string | null {
   if (value === null || value === undefined) return null;
   const text = String(value);
   return text.length > maxLength ? text.slice(0, maxLength) : text;
@@ -192,9 +189,7 @@ function truncatePayloadList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
     .slice(0, DESIGN_RATIONALE_PAYLOAD_LIMITS.listItems)
-    .map((item) =>
-      item === null || item === undefined ? '' : String(item),
-    )
+    .map((item) => (item === null || item === undefined ? '' : String(item)))
     .map((item) =>
       item.length > DESIGN_RATIONALE_PAYLOAD_LIMITS.listItem
         ? item.slice(0, DESIGN_RATIONALE_PAYLOAD_LIMITS.listItem)
@@ -297,8 +292,7 @@ export class RecipeDesignRationaleService {
         fallbackToAnyPurpose: true,
       });
       const requestTimeoutMs = Math.min(
-        Number(config.requestTimeoutMs) ||
-          DESIGN_RATIONALE_REQUEST_TIMEOUT_MS,
+        Number(config.requestTimeoutMs) || DESIGN_RATIONALE_REQUEST_TIMEOUT_MS,
         DESIGN_RATIONALE_REQUEST_TIMEOUT_MS,
       );
 

@@ -16,6 +16,7 @@ import { InMemoryRecipeRepository } from 'src/infrastructure/repositories/in-mem
 import { DiySheetService } from 'src/application/recipe/diy-sheet.service';
 import { CustomRecipeDeliveryService } from 'src/application/custom-recipe/custom-recipe-delivery.service';
 import { RecipeCoverImageService } from 'src/application/recipe-designer/recipe-cover-image.service';
+import { SupplementPlanService } from 'src/application/supplement-shop/supplement-plan.service';
 import {
   DogService,
   DOG_REPOSITORY,
@@ -155,6 +156,17 @@ describe('RecipesController (e2e)', () => {
           provide: CustomRecipeDeliveryService,
           useValue: {
             resolveDeliveredRecipeVersion: jest.fn(async () => null),
+          },
+        },
+        {
+          /**
+           * 2026-11-2x：详情/补剂候选改为共用的补剂方案服务。
+           * 本 spec 不测补剂方案，给个空桩让控制器能装配起来。
+           */
+          provide: SupplementPlanService,
+          useValue: {
+            resolveForRecipeRequest: jest.fn(),
+            toLegacyCandidates: jest.fn(),
           },
         },
         {
@@ -1571,6 +1583,61 @@ describe('RecipesController (e2e)', () => {
       expect(foreignResponse.body.code).toBe(404);
       expect(foreignResponse.body.message).toBe('Recipe not found');
       expect(foreignResponse.body.data).toBeNull();
+    });
+
+    it('omits the selling point for custom recipes but keeps it for catalog recipes', async () => {
+      // 定制线 2026-11-29 起不再展示「一句话卖点」：老食谱库里可能还留着值，
+      // 详情接口（自己做 / 订购成品 / 制作单画布共用）必须把它挡掉；
+      // 产品线完全不受影响。
+      const customRecipe: Recipe = {
+        id: 'legacy-custom-recipe-id',
+        version: 1,
+        name: '豆豆的定制鲜食',
+        status: 'PRIVATE_CUSTOM',
+        energyDensityKcalPerKg: 1200,
+        productionLossRate: 1.07,
+        customerOwnerId: 'customer-1',
+        customerDogId: 'dog-1',
+        isCustomRecipe: true,
+        sellingPoint: '老定制食谱残留的卖点',
+        items: [],
+      };
+      const catalogRecipe: Recipe = {
+        id: 'catalog-recipe-id',
+        version: 1,
+        name: '牛肉南瓜鲜食',
+        status: 'PUBLIC',
+        energyDensityKcalPerKg: 1200,
+        productionLossRate: 1.07,
+        isCustomRecipe: false,
+        sellingPoint: '产品线卖点：鲜肉低敏',
+        items: [],
+      };
+      await recipeRepository.save(customRecipe);
+      await recipeRepository.save(catalogRecipe);
+      mockPrismaService.recipe.findMany.mockResolvedValue([]);
+      mockJwtAuthService.validateToken.mockReturnValue({
+        userId: 'customer-1',
+        customerId: 'customer-1',
+        role: 'CUSTOMER',
+      });
+
+      const customResponse = await request(app.getHttpServer())
+        .get(`/api/v1/recipes/${customRecipe.id}`)
+        .set('Authorization', 'Bearer owner-token')
+        .expect(200);
+      expect(customResponse.body.code).toBe(0);
+      expect(customResponse.body.data.id).toBe(customRecipe.id);
+      expect(customResponse.body.data.sellingPoint).toBeUndefined();
+
+      const catalogResponse = await request(app.getHttpServer())
+        .get(`/api/v1/recipes/${catalogRecipe.id}`)
+        .expect(200);
+      expect(catalogResponse.body.code).toBe(0);
+      expect(catalogResponse.body.data.id).toBe(catalogRecipe.id);
+      expect(catalogResponse.body.data.sellingPoint).toBe(
+        '产品线卖点：鲜肉低敏',
+      );
     });
 
     it('selects the dog-matched public life-stage version for a series detail request', async () => {

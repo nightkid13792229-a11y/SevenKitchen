@@ -1141,6 +1141,7 @@ export class PrismaRecipeRepository implements RecipeRepository {
       customerOwnerId: record.customerOwnerId,
       customerDogId: record.customerDogId,
       sourceDesignRecipeId: record.sourceDesignRecipeId,
+      isCustomRecipe: record.isCustomRecipe,
       items: record.items.map(
         (item): RecipeItem => ({
           id: item.id,

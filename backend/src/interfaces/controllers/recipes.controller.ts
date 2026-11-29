@@ -1670,7 +1670,10 @@ export class RecipesController {
       nutritionStandard: recipe.nutritionStandard,
       nutritionDetailedData: recipe.nutritionDetailedData,
       description: recipe.description,
-      sellingPoint: (recipe as any).sellingPoint,
+      sellingPoint: (recipe as any).isCustomRecipe
+        ? undefined
+        : (recipe as any).sellingPoint,
+      isCustomRecipe: Boolean((recipe as any).isCustomRecipe),
       viewCount: recipe.viewCount ?? 0,
       favoriteCount: recipe.favoriteCount ?? 0,
       diyGenCount: recipe.diyGenCount ?? 0,
@@ -1842,7 +1845,11 @@ export class RecipesController {
       nutritionDetailedData,
       items: allIngredients,
       description: (recipe as any).description,
-      sellingPoint: (recipe as any).sellingPoint,
+      // 定制食谱不上橱窗、顾客端不再展示「一句话卖点」（2026-11-29）：
+      // 历史食谱库里可能还留着旧值，这里统一挡掉；产品线保持不变。
+      sellingPoint: (recipe as any).isCustomRecipe
+        ? undefined
+        : (recipe as any).sellingPoint,
     };
   }
 

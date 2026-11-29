@@ -135,8 +135,7 @@ import {
   selectFrozenNutritionReport,
   type CustomRecipeDeliveryResponse,
 } from '../../utils/custom-recipe-delivery'
-import { getScenarioLabel } from '../recipe-designer/assessment'
-import { getNutritionStandardLabel } from '../../utils/label-mapping'
+import { getNutritionStandardLabel, getScenarioLabel } from '../../utils/label-mapping'
 
 interface NutritionReport {
   ingredientRows?: Array<Record<string, any>>

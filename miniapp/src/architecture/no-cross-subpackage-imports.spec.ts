@@ -63,12 +63,15 @@ const importSpecs = (source: string): string[] => {
 };
 
 /**
- * 历史遗留：这条跨分包导入在 2026-11-11 之前就存在，暂不归本次改动处理。
- * 若它也在真机上白屏，需要单独评估迁移到主包公共模块。
+ * 2026-11-30：原来这里还挂着一条"历史遗留"豁免 ——
+ * `pages/recipe-nutrition-report` 引用 `pages/recipe-designer/assessment`。
+ * 当时留的备注是"若它在真机上白屏，需要单独评估迁移到主包公共模块"。
+ * 结果真就白屏了：从交付页点「查看详细的营养报告」，整页只剩标题。
+ * 现在 `getScenarioLabel` 已搬到主包 `utils/label-mapping`，豁免清零。
+ *
+ * 不要再加豁免：白屏是顾客点得到的故障，宁可当场把公共逻辑挪回主包。
  */
-const KNOWN_ALLOWED = [
-  'pages/recipe-nutrition-report/index.vue → ../recipe-designer/assessment',
-];
+const KNOWN_ALLOWED: string[] = [];
 
 describe('分包隔离', () => {
   it('不允许从 A 分包相对导入 B 分包的文件', () => {

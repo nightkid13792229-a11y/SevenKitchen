@@ -1,8 +1,3 @@
-import {
-  FEDIAF_DOG_SCENARIO_LABELS,
-  type FediafDogScenario,
-} from '../../api/recipe-designer'
-
 export type AssessmentEntryStatus = 'MISSING_DATA' | 'DEFICIENT' | 'EXCESS' | 'COMPLIANT' | 'INFO'
 export type AssessmentOverallStatus = 'INCOMPLETE' | 'NON_COMPLIANT' | 'COMPLIANT'
 export type AssessmentStatus = AssessmentEntryStatus | AssessmentOverallStatus
@@ -777,9 +772,13 @@ function getEntryDisplayOrder(entry: AssessmentEntryLike) {
   return typeof entry.displayOrder === 'number' ? entry.displayOrder : 0
 }
 
-export function getScenarioLabel(scenario?: string) {
-  return FEDIAF_DOG_SCENARIO_LABELS[scenario as FediafDogScenario] || scenario || '未设置'
-}
+/**
+ * 场景中文名的实现在主包 `utils/label-mapping`（2026-11-30 搬走）。
+ *
+ * 营养报告页属于另一个分包，引用本文件会让它在真机上整页白屏 ——
+ * 分包之间不能互相引用。这里保留 re-export，食谱设计器内的调用方不用改。
+ */
+export { getScenarioLabel } from '../../utils/label-mapping'
 
 export function getSummaryCount(summary: AssessmentSummaryLike | undefined, key: keyof AssessmentSummaryLike) {
   if (!summary) return 0

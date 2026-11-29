@@ -4,6 +4,10 @@
  */
 
 import { request } from './api';
+import {
+  FEDIAF_DOG_SCENARIO_LABELS,
+  type FediafDogScenario,
+} from '../api/recipe-designer';
 
 // 健康标签UUID到名称的映射（动态加载）
 let healthTagUuidLabelMap: Record<string, string> = {};
@@ -81,6 +85,21 @@ export function getLifeStageLabel(stage: string): string {
     'LACTATION': '哺乳期',
   };
   return map[stage] || stage;
+}
+
+/**
+ * 获取营养场景（FEDIAF 生命阶段口径）中文名称
+ *
+ * 2026-11-30：从 `pages/recipe-designer/assessment.ts` 挪到这里。
+ * 营养报告页 2026-11-09 拆成独立分包后仍在引用那个文件 —— 分包之间不能
+ * 互相引用，报告页整个 require 失败、只剩标题栏一片空白。中文标签表本来
+ * 就是本文件的职责，放主包谁都能用。
+ *
+ * @param scenario - 场景代码，如 ADULT_MER_95
+ * @returns 中文名称；空值显示「未设置」，未知代码原样返回
+ */
+export function getScenarioLabel(scenario?: string) {
+  return FEDIAF_DOG_SCENARIO_LABELS[scenario as FediafDogScenario] || scenario || '未设置';
 }
 
 /**

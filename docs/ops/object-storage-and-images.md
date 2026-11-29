@@ -49,15 +49,26 @@ https://img.sevenkitchen.cloud/bcs-standards/{文件名}
 关键信息（详见 [scripts/README](../../scripts/README.md)）：
 
 - 脚本在生产机 `/root/.acme.sh/deploy_to_tencent_cdn.sh`；
+- 腾讯云凭证**从生产后端 `.env` 读 `COS_SECRET_ID` / `COS_SECRET_KEY`**，
+  不依赖 `tccli configure` 的人工登录态（cron 触发时没有登录态）；
 - cron 每天 `00:34` 检查续期；
 - 日志 `/var/log/tencent-cdn-deploy.log`；
 - 证书 `/etc/letsencrypt/live/img.sevenkitchen.cloud/`。
+
+**每日自检**：`/root/.acme.sh/watchdog_tencent_cdn.sh`，cron `10 3 * * *`，
+比"CDN 实际握手拿到的证书"和"服务器上最新证书"，不一致会自动重新部署。
+日志 `/var/log/tencent-cdn-watchdog.log`。
+
+> 2026-10-30 续期成功但凭证失效，部署静默失败；旧证书 2026-11-29 07:59 到期，
+> 图片全站再次不可用（后台 AI 封面候选、小程序封面/头像都是裂图）。
+> 与 2026-09-29 同类：**签发了 ≠ 装上了**。所以现在多了这个自检。
 
 排障顺序：
 
 1. 看日志有没有 `UploadCertificate` / `UpdateDomainConfig` 报错；
 2. 看 CDN 控制台实际生效的证书是不是最新；
-3. 证书过期会导致图片全站不可用；不要只看看接口返回成功。
+3. 直接跑一次自检：`/root/.acme.sh/watchdog_tencent_cdn.sh`，看两个指纹是否一致；
+4. 证书过期会导致图片全站不可用；不要只看接口返回成功。
 
 ---
 

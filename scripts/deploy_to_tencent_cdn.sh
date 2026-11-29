@@ -9,14 +9,52 @@
 #   2) acme.sh 在非 debug 模式会丢弃 reload 命令的输出，故障完全不可见。
 #      现改为脚本自行落盘日志，失败时返回非 0。
 #   3) 增加回读校验：部署后确认 CDN 上真正生效的证书就是本次上传的证书。
+#
+# 2026-11-29 修复说明：
+#   4) tccli 凭证不再依赖人工 `tccli configure`。续期钩子由 root cron 触发，
+#      环境里没有 tccli 登录态；2026-10-30 续期成功、部署却因 "secretId is invalid"
+#      整段失败，CDN 继续用旧证书，2026-11-29 07:59 旧证书过期，图片全站再次不可用。
+#      现改为从生产后端 .env 读同一腾讯云账号的 COS_SECRET_ID / COS_SECRET_KEY，
+#      只导出 tccli 需要的两个变量，不把 .env 里的数据库密码等带进子进程。
 
 set -uo pipefail
 
 DOMAIN="${1:-img.sevenkitchen.cloud}"
 CERT_DIR="/etc/letsencrypt/live/${DOMAIN}"
 LOG_FILE="/var/log/tencent-cdn-deploy.log"
+BACKEND_ENV="${BACKEND_ENV:-/opt/sevenkitchen/SevenKitchen/backend/.env}"
 
 exec >> "$LOG_FILE" 2>&1
+
+env_value() {
+    # 取 KEY=value 的 value，去掉行尾 \r 和成对引号
+    grep -m1 "^$1=" "$BACKEND_ENV" 2>/dev/null \
+        | cut -d= -f2- \
+        | tr -d '\r' \
+        | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
+}
+
+load_tencent_credentials() {
+    if [ -n "${TENCENTCLOUD_SECRET_ID:-}" ] && [ -n "${TENCENTCLOUD_SECRET_KEY:-}" ]; then
+        return 0
+    fi
+    if [ ! -r "$BACKEND_ENV" ]; then
+        echo "ERROR: 读不到 ${BACKEND_ENV}，环境里也没有 TENCENTCLOUD_SECRET_ID / TENCENTCLOUD_SECRET_KEY"
+        return 1
+    fi
+
+    local id key
+    id="$(env_value COS_SECRET_ID)"
+    key="$(env_value COS_SECRET_KEY)"
+    if [ -z "$id" ] || [ -z "$key" ]; then
+        echo "ERROR: ${BACKEND_ENV} 里缺少 COS_SECRET_ID / COS_SECRET_KEY"
+        return 1
+    fi
+
+    export TENCENTCLOUD_SECRET_ID="$id"
+    export TENCENTCLOUD_SECRET_KEY="$key"
+    return 0
+}
 
 echo ""
 echo "=========================================================="
@@ -33,6 +71,11 @@ CERT_KEY=$(cat "${CERT_DIR}/privkey.pem")
 
 if [ -z "$CERT_PUB" ] || [ -z "$CERT_KEY" ]; then
     echo "ERROR: 证书文件为空"
+    exit 1
+fi
+
+if ! load_tencent_credentials; then
+    echo "ERROR: 腾讯云凭证不可用，未执行部署"
     exit 1
 fi
 

@@ -146,6 +146,7 @@ describe('RecipeDesignerService · draft presentation', () => {
           coverTitle: '新封面标题',
           videoUrl: 'https://video.example.com/a.mp4',
           contentRevision: { increment: 1 },
+          nutritionReportRevision: 5,
         },
       }),
     );
@@ -290,6 +291,7 @@ describe('RecipeDesignerService · draft presentation', () => {
           detailImages: Prisma.DbNull,
           videoUrl: null,
           contentRevision: { increment: 1 },
+          nutritionReportRevision: 5,
         },
       }),
     );
@@ -328,14 +330,17 @@ describe('RecipeDesignerService · draft presentation', () => {
     expect(prisma.designRecipe.update).not.toHaveBeenCalled();
   });
 
-  it('makes a persisted nutrition report stale immediately after presentation patch', async () => {
+  it('keeps a fresh nutrition report fresh when only presentation changes', async () => {
+    // 写设计思路 / 换封面这类展示动作不参与营养计算：
+    // 报告本来是最新的，contentRevision 自增后报告版本要跟着走，
+    // 否则后台会误报「报告已过期」。
     prisma.designRecipe.findUnique
       .mockResolvedValueOnce(draftRecord())
       .mockResolvedValueOnce(
         draftRecord({
           contentRevision: 5,
           coverTitle: '新封面标题',
-          nutritionReportRevision: 4,
+          nutritionReportRevision: 5,
         }),
       );
 
@@ -344,6 +349,12 @@ describe('RecipeDesignerService · draft presentation', () => {
       { coverTitle: '新封面标题' },
       STAFF_ACCESS,
     );
+    expect(prisma.designRecipe.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ nutritionReportRevision: 5 }),
+      }),
+    );
+
     const report = await service.getDraftNutritionReport(
       'draft-1',
       STAFF_ACCESS,
@@ -351,10 +362,26 @@ describe('RecipeDesignerService · draft presentation', () => {
 
     expect(report).toEqual(
       expect.objectContaining({
-        revision: 4,
-        stale: true,
+        revision: 5,
+        stale: false,
       }),
     );
+  });
+
+  it('leaves an already-stale nutrition report untouched after presentation patch', async () => {
+    prisma.designRecipe.findUnique.mockResolvedValue(
+      draftRecord({ nutritionReportRevision: 3 }),
+    );
+
+    await (service as any).updateDraftPresentation(
+      'draft-1',
+      { coverTitle: '新封面标题' },
+      STAFF_ACCESS,
+    );
+
+    const data = prisma.designRecipe.update.mock.calls[0][0].data;
+    expect(data).not.toHaveProperty('nutritionReportRevision');
+    expect(data.contentRevision).toEqual({ increment: 1 });
   });
 
   it('feeds stored presentation and order context into launch readiness', async () => {

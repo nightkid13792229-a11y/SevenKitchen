@@ -6139,6 +6139,7 @@ export class RecipeDesignerService {
           coverTitle: snapshot?.coverTitle ?? null,
           description: snapshot?.description ?? null,
           sellingPoint: snapshot?.sellingPoint ?? null,
+          designRationale: snapshot?.designRationale ?? null,
           detailImages: snapshot?.detailImages ?? [],
           videoUrl: snapshot?.videoUrl ?? null,
           ...(productionStepsJson !== undefined
@@ -6695,6 +6696,25 @@ export class RecipeDesignerService {
     // 空 patch 不产生新版本，避免无意义地让报告过期。
     if (Object.keys(data).length === 0) {
       return this.toDraftPresentationSnapshot(draft);
+    }
+
+    /**
+     * 展示资料不参与营养计算：保存展示字段（封面 / 文案 / 设计思路）时
+     * 不该把一份**本来新鲜**的营养报告标成过期 —— 否则老板只是写了一段
+     * 设计思路，报告区就误报「内容已变，请重新生成」。
+     *
+     * contentRevision 仍然自增（入仓的 staged-slot 守卫靠它判断版本），
+     * 所以这里把报告版本一起推到新版本；报告本来就过期时保持原值，
+     * 让过期状态继续如实显示。
+     */
+    const nutritionReportRevision = Number(draft.nutritionReportRevision);
+    if (
+      draft.nutritionReportRevision !== null &&
+      draft.nutritionReportRevision !== undefined &&
+      Number.isFinite(nutritionReportRevision) &&
+      nutritionReportRevision === Number(draft.contentRevision)
+    ) {
+      data.nutritionReportRevision = Number(draft.contentRevision) + 1;
     }
 
     const updated = await this.prisma.designRecipe.update({

@@ -98,7 +98,13 @@ export interface FoodCandidate {
   name: string;
   /** FOOD / SUPPLEMENT；选材阶段只能留下 FOOD。 */
   type?: string | null;
-  /** 补剂是否已开启生产/采购；补剂只能选 true。 */
+  /**
+   * 补剂是否已开启生产/采购；补剂只能选 true。
+   *
+   * 只对补剂有意义：这个开关只决定补剂能否采购/生产，食材没有这个开关
+   * （全量食材该列恒为 false）。食材不返回该字段，避免模型把「恒为 false
+   * 的库列」误读成「食材未开通、不能进配方」（2026-11-29）。
+   */
   procurementEnabled?: boolean;
   category: string | null;
   preparationState: string | null;
@@ -410,8 +416,9 @@ export class RecipeDraftPort {
         ? row.nutritionProfiles
         : [];
       if (profiles.length === 0) continue;
+      const isSupplement = row.type === 'SUPPLEMENT';
       // 补剂只允许选已开启生产/采购的；关闭的直接不给 Agent 看到。
-      if (row.type === 'SUPPLEMENT' && row.procurementEnabled !== true) {
+      if (isSupplement && row.procurementEnabled !== true) {
         continue;
       }
       const primary =
@@ -421,7 +428,11 @@ export class RecipeDraftPort {
         nutritionFoodId: String(primary.nutritionFoodId),
         name: String(row.name ?? primary.displayNameZh ?? ''),
         type: row.type ?? null,
-        procurementEnabled: row.procurementEnabled === true,
+        // 只有补剂带这个标记。食材的 procurement_enabled 恒为 false（库里没有
+        // 这个开关），带出去只会让模型误判成「食材未开通采购、不能进配方」。
+        ...(isSupplement
+          ? { procurementEnabled: row.procurementEnabled === true }
+          : {}),
         category: row.category ?? primary.category ?? null,
         preparationState: primary.preparationStateLabel ?? null,
         isPrimary: Boolean(primary.isPrimary),

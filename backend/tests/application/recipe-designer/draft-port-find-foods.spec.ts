@@ -87,6 +87,47 @@ describe('RecipeDraftPort.findFoods / findFoodGroups', () => {
   });
 });
 
+describe('RecipeDraftPort · 采购开关只对补剂有意义', () => {
+  it('食材不带 procurementEnabled，补剂带 true（2026-11-29 误判回归）', async () => {
+    const designer = {
+      listIngredientOptions: jest.fn(async (input: any) =>
+        input.type === 'FOOD'
+          ? {
+              data: [
+                row({
+                  id: 'wheat-germ-oil',
+                  name: '小麦胚芽油',
+                  type: 'FOOD',
+                  procurementEnabled: false,
+                }),
+              ],
+              total: 1,
+            }
+          : {
+              data: [
+                row({
+                  id: 'on',
+                  name: '开启补剂',
+                  type: 'SUPPLEMENT',
+                  procurementEnabled: true,
+                }),
+              ],
+              total: 1,
+            },
+      ),
+    };
+    const port = new RecipeDraftPort(designer as any, {} as any, 'draft');
+
+    const foods = await port.findFoods({ search: '小麦胚芽油' });
+    expect(foods[0]?.name).toBe('小麦胚芽油');
+    expect(foods[0]).not.toHaveProperty('procurementEnabled');
+
+    const groups = await port.findFoodGroups({});
+    expect(groups.foods[0]).not.toHaveProperty('procurementEnabled');
+    expect(groups.supplements[0]?.procurementEnabled).toBe(true);
+  });
+});
+
 describe('RecipeDraftPort · 生熟营养档案', () => {
   it('同一原料返回生/熟两套档案，供模型按制作步骤选择', async () => {
     const designer = {

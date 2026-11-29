@@ -168,7 +168,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
     function: {
       name: 'find_food',
       description:
-        '按关键词或营养素找原料。返回两组：foods（食材，优先看）和 supplements（补剂，只返回已开启生产/采购的）；每条带营养素含量、单位和基准，以及 profiles（生/熟等营养档案）。选档案时按制作步骤选对应状态：需预煮的谷物/豆类/淀粉类/高草酸蔬菜选熟档案并按熟重。一次最多 8 条。',
+        '按关键词或营养素找原料。返回两组：foods（食材，优先看）和 supplements（补剂，只返回已开启生产/采购的，因此补剂一律带 procurementEnabled: true）；每条带营养素含量、单位和基准，以及 profiles（生/熟等营养档案）。食材没有「生产/采购」开关，结果里不带 procurementEnabled 字段——食材一律可以直接加入配方，不要拿这个字段当门槛。选档案时按制作步骤选对应状态：需预煮的谷物/豆类/淀粉类/高草酸蔬菜选熟档案并按熟重。一次最多 8 条。',
       parameters: {
         type: 'object',
         properties: {

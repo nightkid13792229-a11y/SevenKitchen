@@ -158,7 +158,19 @@ describe('RecipeDesignerService · draft presentation', () => {
     );
   });
 
-  it('saves the design rationale and returns it in the snapshot', async () => {
+  it('saves the design rationale on an ORDER draft and returns it in the snapshot', async () => {
+    prisma.designRecipe.findUnique.mockResolvedValue(
+      draftRecord({
+        series: {
+          id: 'series-1',
+          name: '订单鸡肉配方',
+          referenceDogId: 'dog-1',
+          designMode: 'ORDER',
+          orderId: 'order-1',
+          orderQuantity: 1,
+        },
+      }),
+    );
     prisma.designRecipe.update.mockResolvedValue(
       presentationSnapshot({ designRationale: '档案里记录……' }),
     );
@@ -177,6 +189,19 @@ describe('RecipeDesignerService · draft presentation', () => {
     expect(result).toEqual(
       expect.objectContaining({ designRationale: '档案里记录……' }),
     );
+  });
+
+  it('rejects a design rationale on a CATALOG draft (订单专属字段)', async () => {
+    // 默认 draftRecord 的 series.designMode 是 CATALOG
+    await expect(
+      (service as any).updateDraftPresentation(
+        'draft-1',
+        { designRationale: '产品线没有设计思路' },
+        STAFF_ACCESS,
+      ),
+    ).rejects.toThrow('只有订单定制的食谱才有设计思路');
+
+    expect(prisma.designRecipe.update).not.toHaveBeenCalled();
   });
 
   it('rejects a design rationale longer than 2000 characters', async () => {

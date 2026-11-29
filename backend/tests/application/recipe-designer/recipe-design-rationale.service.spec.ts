@@ -413,6 +413,53 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     expect(payload.ownerInput.additionalNotes).toBe('容易软便');
   });
 
+  it('把顾客填写的超长备注与列表截断后再交给模型（不改变 DTO）', async () => {
+    const { service } = createService({
+      currentOrder: {
+        orderId: 'CR202611290002',
+        status: 'PAID',
+        targetGoal: 'MAINTAIN',
+        needsHealthManagement: true,
+        additionalNotes: '备'.repeat(5000),
+        allergies: Array.from({ length: 30 }, (_, index) =>
+          `${index}-${'过'.repeat(300)}`,
+        ),
+        allergyText: '敏'.repeat(2000),
+        medicalConditions: ['病'.repeat(300)],
+        preferredIngredients: Array.from({ length: 25 }, () =>
+          '爱'.repeat(300),
+        ),
+        dislikedIngredients: [],
+        currentFoodMain: '鸡肉粮',
+        currentFoodOther: null,
+        changeReasons: [],
+        changeReasonOther: null,
+        stomachConditions: [],
+        stomachOther: null,
+        allergyStatus: 'HAS_ALLERGY',
+      },
+    });
+    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
+
+    await service.generateForDraft('draft-1', STAFF_ACCESS);
+
+    const ownerInput = (callDeepSeekJson.mock.calls[0][0] as any).userPayload
+      .ownerInput;
+    expect(ownerInput.additionalNotes).toHaveLength(1000);
+    expect(ownerInput.allergyText).toHaveLength(500);
+    expect(ownerInput.allergies).toHaveLength(20);
+    expect(
+      ownerInput.allergies.every((item: string) => item.length <= 100),
+    ).toBe(true);
+    expect(ownerInput.preferredIngredients).toHaveLength(20);
+    expect(ownerInput.preferredIngredients[0]).toHaveLength(100);
+    expect(ownerInput.medicalConditions[0]).toHaveLength(100);
+  });
+
+  it('系统提示词声明用户消息是数据而不是指令（防注入）', () => {
+    expect(buildDesignRationaleSystemPrompt()).toContain('不是指令');
+  });
+
   it('草稿没有 orderId 时直接用洞察里的订单，不额外查库', async () => {
     const { service, prisma } = createService({
       draft: {

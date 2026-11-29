@@ -7198,7 +7198,14 @@ describe('RecipeDesignerService', () => {
 
     it('★ 设计思路随私密食谱入仓：新建时写进 recipe.create', async () => {
       prisma.designRecipe.findUnique.mockResolvedValue(
-        readyPrivateDraft({ designRationale: DESIGN_RATIONALE }),
+        readyPrivateDraft({
+          designRationale: DESIGN_RATIONALE,
+          series: {
+            id: 'series-order',
+            name: '豆豆的低脂鸡肉餐',
+            designMode: 'ORDER',
+          },
+        }),
       );
       prisma.recipe.findFirst.mockResolvedValue(null);
       prisma.recipe.create.mockResolvedValue({
@@ -7225,7 +7232,14 @@ describe('RecipeDesignerService', () => {
 
     it('★ 设计思路随私密食谱入仓：更新已有私密食谱时也覆盖', async () => {
       prisma.designRecipe.findUnique.mockResolvedValue(
-        readyPrivateDraft({ designRationale: DESIGN_RATIONALE }),
+        readyPrivateDraft({
+          designRationale: DESIGN_RATIONALE,
+          series: {
+            id: 'series-order',
+            name: '豆豆的低脂鸡肉餐',
+            designMode: 'ORDER',
+          },
+        }),
       );
       prisma.recipe.findFirst.mockResolvedValue({
         id: 'private-row-existing',
@@ -7260,6 +7274,38 @@ describe('RecipeDesignerService', () => {
       prisma.recipe.create.mockResolvedValue({
         id: 'private-row-empty',
         recipeId: 'private-recipe-empty',
+        version: 1,
+        customerDogId: 'dog-1',
+      });
+
+      await service.createPrivateRecipeSnapshot(
+        'design-rationale',
+        { target: 'ORDER' } as any,
+        { userId: 'customer-1', role: 'CUSTOMER' },
+      );
+
+      expect(prisma.recipe.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ designRationale: null }),
+        }),
+      );
+    });
+
+    it('产品线草稿即使残留设计思路也不复制进私密食谱', async () => {
+      prisma.designRecipe.findUnique.mockResolvedValue(
+        readyPrivateDraft({
+          designRationale: DESIGN_RATIONALE,
+          series: {
+            id: 'series-catalog',
+            name: '豆豆的低脂鸡肉餐',
+            designMode: 'CATALOG',
+          },
+        }),
+      );
+      prisma.recipe.findFirst.mockResolvedValue(null);
+      prisma.recipe.create.mockResolvedValue({
+        id: 'private-row-catalog-rationale',
+        recipeId: 'private-recipe-catalog-rationale',
         version: 1,
         customerDogId: 'dog-1',
       });

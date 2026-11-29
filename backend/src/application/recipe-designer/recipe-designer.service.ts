@@ -6650,6 +6650,18 @@ export class RecipeDesignerService {
     const draft = await this.getDraft(id, access);
     this.validateDraftPresentation(dto);
 
+    /**
+     * 设计思路只属于订单定制（2026-11-29）。
+     * DTO/后台只为 ORDER 草稿提供这个字段，但服务方法可能被内部调用，
+     * 这里再挡一次，避免产品线草稿被写入一段顾客看不到的文案。
+     */
+    if (
+      dto.designRationale !== undefined &&
+      String(draft.series?.designMode ?? '').toUpperCase() !== 'ORDER'
+    ) {
+      throw new BadRequestException('只有订单定制的食谱才有设计思路');
+    }
+
     const oldCoverUrl = draft.coverImageUrl
       ? String(draft.coverImageUrl)
       : null;
@@ -8599,7 +8611,7 @@ export class RecipeDesignerService {
       coverTitle: draft.coverTitle ?? null,
       sellingPoint: isOrderDesign ? null : draft.sellingPoint ?? null,
       // 2026-11-29：交付快照的设计思路来源（订单绑定设计专用）
-      designRationale: draft.designRationale ?? null,
+      designRationale: isOrderDesign ? draft.designRationale ?? null : null,
       detailImages: this.toJsonValue(draft.detailImages),
       videoUrl: draft.videoUrl ?? null,
       ...productionStepsData,

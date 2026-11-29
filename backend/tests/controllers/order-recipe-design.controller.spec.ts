@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { validate } from 'class-validator';
 import { OrderRecipeDesignService } from '../../src/application/recipe-designer/order-recipe-design.service';
 import { OrderRecipeTemplateService } from '../../src/application/recipe-designer/order-recipe-template.service';
+import { RecipeDesignRationaleService } from '../../src/application/recipe-designer/recipe-design-rationale.service';
 import { RecipeDesignerService } from '../../src/application/recipe-designer/recipe-designer.service';
 import { SupplementLabelExtractionService } from '../../src/application/recipe-designer/supplement-label-extraction.service';
 import { TencentCosService } from '../../src/infrastructure/services/tencent-cos.service';
@@ -138,6 +139,9 @@ describe('RecipeDesignerController · order design delegation', () => {
     searchTemplates: jest.fn(),
     compareOrderTemplateStage: jest.fn(),
   };
+  const designRationaleService = {
+    generateForDraft: jest.fn(),
+  };
   const orderRecipeDesignService = {
     getWorkspace: jest.fn(),
     createFromTemplate: jest.fn(),
@@ -171,6 +175,12 @@ describe('RecipeDesignerController · order design delegation', () => {
         {
           provide: OrderRecipeTemplateService,
           useValue: orderRecipeTemplateService,
+        },
+        {
+          // 2026-11-29：控制器新增「生成设计思路」接口，注入这个服务。
+          // 本 spec 只测订单设计的委派，给一个同款空桩即可装配。
+          provide: RecipeDesignRationaleService,
+          useValue: designRationaleService,
         },
         {
           provide: OrderRecipeDesignService,

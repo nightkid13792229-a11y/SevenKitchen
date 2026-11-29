@@ -318,6 +318,56 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     expect(options.maxTokens).toBe(1600);
   });
 
+  it('模型调用超时最多 60 秒（后台配成 90 秒时也要压下来）', async () => {
+    const { service, providerConfig } = createService();
+    providerConfig.getEnabledDeepSeekRuntimeConfig.mockResolvedValue({
+      provider: 'deepseek',
+      baseUrl: 'https://example.invalid',
+      model: 'test-model',
+      apiKey: 'test-key',
+      requestTimeoutMs: 90_000,
+    });
+    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
+
+    await service.generateForDraft('draft-1', STAFF_ACCESS);
+
+    expect(callDeepSeekJson.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ requestTimeoutMs: 60_000 }),
+    );
+  });
+
+  it('同一草稿并发生成时第二次直接拒绝，结束后可再次生成', async () => {
+    const { service } = createService();
+    let resolveModel: (value: unknown) => void = () => undefined;
+    const deferred = new Promise((resolve) => {
+      resolveModel = resolve;
+    });
+    callDeepSeekJson.mockReturnValue(deferred);
+
+    const first = service.generateForDraft('draft-1', STAFF_ACCESS);
+    // 让第一次调用走到模型请求（守卫已登记）
+    await new Promise((resolve) => setImmediate(resolve));
+
+    await expect(
+      service.generateForDraft('draft-1', STAFF_ACCESS),
+    ).rejects.toThrow('设计思路正在生成，请稍候');
+
+    resolveModel({ rationale: LONG_RATIONALE });
+    await expect(first).resolves.toEqual({
+      designRationale: LONG_RATIONALE,
+      provider: 'deepseek',
+    });
+
+    // finally 已释放：生成结束后允许再来一次
+    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
+    await expect(
+      service.generateForDraft('draft-1', STAFF_ACCESS),
+    ).resolves.toEqual({
+      designRationale: LONG_RATIONALE,
+      provider: 'deepseek',
+    });
+  });
+
   it('payload 只带白名单字段，不整包透传洞察与附件', async () => {
     const { service } = createService({
       sessions: [{ plan: PLAN, selection: SELECTION }],

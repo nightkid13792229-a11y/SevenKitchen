@@ -30,6 +30,15 @@ export const DESIGN_RATIONALE_MIN_LENGTH = 150;
 export const DESIGN_RATIONALE_MAX_LENGTH = 2000;
 
 /**
+ * 单次模型调用的超时上限（2026-11-29 审查）。
+ *
+ * 后台可把 Agent 超时配到 90 秒；重写按钮最多调两次模型，配满会让老板
+ * 盯着转圈近三分钟。设计思路只输出一段短文，60 秒足够；超时后前端会
+ * 明确提示重试，而不是无限等。
+ */
+export const DESIGN_RATIONALE_REQUEST_TIMEOUT_MS = 60_000;
+
+/**
  * 只拦「功效宣称」，**不拦疾病名与过敏原**（那是顾客自己提供的记录）。
  * 与 `scanForbiddenClaims`（卖点文案）明确区分：卖点连疾病名都不能出现。
  */
@@ -225,6 +234,13 @@ interface OwnerInputOrder {
 
 @Injectable()
 export class RecipeDesignRationaleService {
+  /**
+   * 正在生成的草稿。后台重写按钮和 Agent finish 可能同时触发；
+   * 同一个草稿只允许一次模型调用，第二次直接拒绝，避免重复计费与
+   * 两次结果互相覆盖。按 draftId 记账，生成结束（含失败）即释放。
+   */
+  private readonly inFlight = new Set<string>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly designer: RecipeDesignerService,
@@ -246,68 +262,82 @@ export class RecipeDesignRationaleService {
       throw new BadRequestException('这张订单没有绑定爱犬，无法生成设计思路');
     }
 
-    // 与设计器面板、Agent 看到的同一份洞察，不另写查询。
-    const insight = await this.designer.getDogDesignInsight(
-      dogId,
-      access,
-      undefined,
-      draftId,
-    );
-    const { plan, selection } = await this.loadConfirmedDesign(draftId);
-    const ownerInput = await this.loadOwnerInput(
-      draft,
-      dogId,
-      insight.customRecipeOrder ?? null,
-    );
-    const { assessment } =
-      await this.designer.evaluateDraftLaunchReadiness(draft);
-    const userPayload = this.buildUserPayload({
-      draft,
-      insight: insight as DogDesignInsight,
-      ownerInput,
-      plan,
-      selection,
-      assessment,
-    });
+    if (this.inFlight.has(draftId)) {
+      throw new BadRequestException('设计思路正在生成，请稍候');
+    }
+    this.inFlight.add(draftId);
 
-    const config = await this.providerConfig.getEnabledDeepSeekRuntimeConfig({
-      purpose: RECIPE_DESIGN_RATIONALE_PURPOSE,
-      fallbackToAnyPurpose: true,
-    });
-
-    let issues: string[] = [];
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const parsed = await callDeepSeekJson({
-        baseUrl: config.baseUrl,
-        model: config.model,
-        apiKey: config.apiKey,
-        requestTimeoutMs: config.requestTimeoutMs,
-        systemPrompt: buildDesignRationaleSystemPrompt(),
-        temperature: 0.5,
-        /**
-         * 后台「重写」是用户盯着转圈的动作：DeepSeek 新模型默认开思考模式，
-         * 生产实测一次要 ~21.6 秒（先写一段没人看的推理）。这里关掉，
-         * 并用 maxTokens 给输出兜个底（600 汉字远小于 1600）。
-         */
-        extraBody: { thinking: { type: 'disabled' } },
-        maxTokens: 1600,
-        userPayload:
-          attempt === 0
-            ? userPayload
-            : {
-                ...userPayload,
-                revision: { reasons: issues },
-              },
+    try {
+      // 与设计器面板、Agent 看到的同一份洞察，不另写查询。
+      const insight = await this.designer.getDogDesignInsight(
+        dogId,
+        access,
+        undefined,
+        draftId,
+      );
+      const { plan, selection } = await this.loadConfirmedDesign(draftId);
+      const ownerInput = await this.loadOwnerInput(
+        draft,
+        dogId,
+        insight.customRecipeOrder ?? null,
+      );
+      const { assessment } =
+        await this.designer.evaluateDraftLaunchReadiness(draft);
+      const userPayload = this.buildUserPayload({
+        draft,
+        insight: insight as DogDesignInsight,
+        ownerInput,
+        plan,
+        selection,
+        assessment,
       });
 
-      const designRationale = normalizeRationaleText(parsed);
-      issues = collectRationaleIssues(designRationale);
-      if (issues.length === 0) {
-        return { designRationale, provider: config.provider };
-      }
-    }
+      const config = await this.providerConfig.getEnabledDeepSeekRuntimeConfig({
+        purpose: RECIPE_DESIGN_RATIONALE_PURPOSE,
+        fallbackToAnyPurpose: true,
+      });
+      const requestTimeoutMs = Math.min(
+        Number(config.requestTimeoutMs) ||
+          DESIGN_RATIONALE_REQUEST_TIMEOUT_MS,
+        DESIGN_RATIONALE_REQUEST_TIMEOUT_MS,
+      );
 
-    throw new BadRequestException(`设计思路生成失败：${issues.join('；')}`);
+      let issues: string[] = [];
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const parsed = await callDeepSeekJson({
+          baseUrl: config.baseUrl,
+          model: config.model,
+          apiKey: config.apiKey,
+          requestTimeoutMs,
+          systemPrompt: buildDesignRationaleSystemPrompt(),
+          temperature: 0.5,
+          /**
+           * 后台「重写」是用户盯着转圈的动作：DeepSeek 新模型默认开思考模式，
+           * 生产实测一次要 ~21.6 秒（先写一段没人看的推理）。这里关掉，
+           * 并用 maxTokens 给输出兜个底（600 汉字远小于 1600）。
+           */
+          extraBody: { thinking: { type: 'disabled' } },
+          maxTokens: 1600,
+          userPayload:
+            attempt === 0
+              ? userPayload
+              : {
+                  ...userPayload,
+                  revision: { reasons: issues },
+                },
+        });
+
+        const designRationale = normalizeRationaleText(parsed);
+        issues = collectRationaleIssues(designRationale);
+        if (issues.length === 0) {
+          return { designRationale, provider: config.provider };
+        }
+      }
+
+      throw new BadRequestException(`设计思路生成失败：${issues.join('；')}`);
+    } finally {
+      this.inFlight.delete(draftId);
+    }
   }
 
   /**

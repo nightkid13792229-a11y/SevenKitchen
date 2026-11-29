@@ -290,8 +290,8 @@ export const recipeDesignerApi = {
    * 让 Agent 写一版「设计思路」（订单定制专属）。
    * 只生成、不落库：拿到文本填进输入框，老板确认后再走展示资料保存。
    *
-   * 服务端最多调两次模型，慢的重试会超过默认 30 秒：超时放宽到 120 秒，
-   * 避免后端还在生成、按钮先报失败。
+   * 服务端一次调用最多 60 秒、失败还带纠错重试一次：前端超时要覆盖
+   * 两次模型调用 + 校验，放宽到 250 秒，避免后端还在生成、按钮先报失败。
    */
   generateDesignRationale: (
     draftId: string,
@@ -300,7 +300,7 @@ export const recipeDesignerApi = {
       `/recipe-designer/drafts/${draftId}/design-rationale`,
       {},
       {
-        timeout: 120_000,
+        timeout: 250_000,
         timeoutErrorMessage: '设计思路生成超时，请重试',
       },
     ),

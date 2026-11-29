@@ -38,6 +38,31 @@ export interface InheritablePlanView {
 }
 
 /**
+ * 键序无关的 JSON 序列化。
+ *
+ * 为什么不能用 JSON.stringify 直接比：plan 列是 JSONB，读回来是 Postgres
+ * 规范化后的键序（短键在前），而 propose_plan 归一化时是新构造的对象
+ * （插入序）。两边内容一样、键序不同，直接用 stringify 会判成“改过了”。
+ */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(sortKeysDeep(value));
+}
+
+function sortKeysDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeysDeep);
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return Object.keys(record)
+      .sort()
+      .reduce<Record<string, unknown>>((sorted, key) => {
+        sorted[key] = sortKeysDeep(record[key]);
+        return sorted;
+      }, {});
+  }
+  return value;
+}
+
+/**
  * 两组约束的内容指纹。
  *
  * 为什么不用时间戳：方案确认后仍可能被修订，而“是否改过”只能看内容。
@@ -46,7 +71,7 @@ export interface InheritablePlanView {
 export function planConstraintsFingerprint(
   plan: Pick<AgentNutritionPlan, 'constraints' | 'nonNutrient'>,
 ): string {
-  const text = JSON.stringify({
+  const text = canonicalJson({
     constraints: plan.constraints ?? [],
     nonNutrient: plan.nonNutrient ?? [],
   });
@@ -102,7 +127,7 @@ export function buildInheritedPlan(input: {
   };
 
   return {
-    summary: summary || `沿用本单《${source.name}》已确认方案的两组约束。`,
+    summary: summary || `沿用本单《${source.name}》营养方案的两组约束。`,
     ...(rationale ? { rationale } : {}),
     constraints: cloneConstraints(source.plan.constraints),
     nonNutrient: cloneNonNutrient(source.plan.nonNutrient),
@@ -111,9 +136,9 @@ export function buildInheritedPlan(input: {
   };
 }
 
-/** 两组约束是否逐字一致（含顺序）：用来判断修订后还算不算“沿用”。 */
+/** 两组约束内容是否一致：键序无关，顺序有关（顺序变了就是重排，仍算改过）。 */
 function sameConstraints(left: unknown[] | undefined, right: unknown[] | undefined): boolean {
-  return JSON.stringify(left ?? []) === JSON.stringify(right ?? []);
+  return canonicalJson(left ?? []) === canonicalJson(right ?? []);
 }
 
 /**

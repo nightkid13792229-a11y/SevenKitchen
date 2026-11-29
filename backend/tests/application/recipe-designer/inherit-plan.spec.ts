@@ -1,6 +1,7 @@
 import {
   buildInheritedPlan,
   keepInheritedMarker,
+  planConstraintsFingerprint,
   toInheritablePlanView,
   type ConfirmedPlanSource,
 } from '../../../src/application/recipe-designer/agent/inherit-plan';
@@ -127,6 +128,60 @@ describe('keepInheritedMarker', () => {
       },
     });
     expect(next.inheritedFrom).toBeUndefined();
+  });
+
+  it('键序不同但内容相同：保留标记，指纹也一致', () => {
+    // Postgres JSONB 读回是短键在前；归一化后的对象是插入序。
+    const dbOrdered = buildInheritedPlan({
+      source: {
+        ...source,
+        plan: {
+          summary: 's',
+          constraints: [
+            {
+              key: 'sodium',
+              max: 0.3,
+              min: null,
+              unit: 'PERCENT_DM',
+              hard: true,
+              label: '钠',
+              basis: '心脏友好',
+              source: 'FEDIAF 2025',
+            },
+          ],
+          nonNutrient: [
+            { key: 'allergy', value: '无鸡肉过敏', hard: true, label: '忌口' },
+          ],
+        } as any,
+      },
+    });
+    const normalizedOrder = {
+      ...dbOrdered,
+      constraints: [
+        {
+          label: '钠',
+          key: 'sodium',
+          min: null,
+          max: 0.3,
+          unit: 'PERCENT_DM',
+          basis: '心脏友好',
+          source: 'FEDIAF 2025',
+          hard: true,
+        },
+      ],
+      nonNutrient: [
+        { label: '忌口', key: 'allergy', value: '无鸡肉过敏', hard: true },
+      ],
+    } as any;
+
+    expect(planConstraintsFingerprint(normalizedOrder)).toBe(
+      planConstraintsFingerprint(dbOrdered),
+    );
+    const merged = keepInheritedMarker({
+      previous: dbOrdered,
+      next: normalizedOrder,
+    });
+    expect(merged.inheritedFrom?.draftId).toBe('draft-first');
   });
 
   it('本来就没有标记时不会凭空加上', () => {

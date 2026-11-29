@@ -475,18 +475,21 @@ export class RecipeAgentService implements OnModuleInit {
   }
 
   /**
-   * 本单可沿用的已确认方案（2026-11-29）。
+   * 本单可沿用的方案（2026-11-29）。
    *
    * 一单同一只狗做多份时，两组约束是“跟狗走”的：由档案、疾病标准与忌口
    * 决定，和具体配方无关。这里只返回来源的名称与条数，具体约束等用户点
    * “沿用”时再复制，避免抽屉每次打开都拉整份方案。
+   *
+   * 本份自己已经加入待提交/已交付时不再给入口：那时替换方案会和已定稿的
+   * 成品对不上。
    */
   async getInheritablePlan(
     draftId: string,
     actor: RecipeAgentActor,
   ): Promise<InheritablePlanView | null> {
     const scope = await this.resolveOrderScope(draftId, this.accessFor(actor));
-    if (!scope) return null;
+    if (!scope || this.isFinalizedStatus(scope.status)) return null;
     const source = await this.findInheritableSiblingPlan({ draftId, ...scope });
     return source ? toInheritablePlanView(source) : null;
   }
@@ -509,9 +512,14 @@ export class RecipeAgentService implements OnModuleInit {
     if (!scope) {
       throw new BadRequestException('当前不是订单定制设计，没有可沿用的方案');
     }
+    if (this.isFinalizedStatus(scope.status)) {
+      throw new BadRequestException(
+        '这份已加入待提交或已交付，不能直接替换约束；请先让 AI 修订方案',
+      );
+    }
     const source = await this.findInheritableSiblingPlan({ draftId, ...scope });
     if (!source) {
-      throw new BadRequestException('本单还没有其它已确认的营养方案');
+      throw new BadRequestException('本单还没有其它可沿用的营养方案');
     }
 
     let session = await this.prisma.recipeDesignAgentSession.findFirst({
@@ -545,19 +553,38 @@ export class RecipeAgentService implements OnModuleInit {
       source,
       existing: (session.plan ?? null) as AgentNutritionPlan | null,
     });
-    await this.prisma.recipeDesignAgentSession.update({
-      where: { id: session.id },
+    // 条件更新：从读状态到写方案之间，另一个标签页可能刚点了确认。
+    // 带上 planConfirmedAt/phase 条件，写不进去就说明状态变了，提示刷新，
+    // 避免出现“已确认标志 + 另一份方案”这种自相矛盾的状态。
+    const updated = await this.prisma.recipeDesignAgentSession.updateMany({
+      where: {
+        id: session.id,
+        planConfirmedAt: null,
+        phase: { not: 'DESIGN' },
+      },
       data: {
         plan: plan as never,
         // 引用审计是按上一份方案算的；换了约束就不该再显示旧结论。
         citationAudit: Prisma.DbNull,
+        // 上一份方案留下的补剂提案与报错同样不再适用。
+        supplementProposal: Prisma.DbNull,
+        lastError: null,
         status: 'WAITING_USER',
       },
     });
+    if (updated.count === 0) {
+      throw new ConflictException(
+        '这份方案的状态刚刚变了（可能已被确认），请刷新后再试',
+      );
+    }
+    const confirmHint =
+      session.phase === 'SELECT'
+        ? '请确认后继续核对现有选材。'
+        : '请确认后进入选材。';
     await this.appendMessage(
       session.id,
       'ASSISTANT',
-      `已沿用本单《${source.name}》的两组约束：数值约束 ${plan.constraints.length} 条、非数值约束 ${plan.nonNutrient.length} 条。请确认后进入选材。`,
+      `已沿用本单《${source.name}》的两组约束：数值约束 ${plan.constraints.length} 条、非数值约束 ${plan.nonNutrient.length} 条。${confirmHint}`,
     );
     return {
       phase: session.phase as AgentPhase,
@@ -566,22 +593,32 @@ export class RecipeAgentService implements OnModuleInit {
     };
   }
 
-  /** 当前草稿在订单里的范围：同订单、同犬只。 */
+  /** 当前草稿在订单里的范围：同订单、同犬只，以及这份自己的槽位状态。 */
   private async resolveOrderScope(
     draftId: string,
     access: Parameters<RecipeDesignerService['getDraft']>[1],
-  ): Promise<{ orderId: string; dogId: string | null } | null> {
+  ): Promise<{
+    orderId: string;
+    dogId: string | null;
+    status: string | null;
+  } | null> {
     const draft = (await this.designer.getDraft(draftId, access)) as any;
     const slot = await this.prisma.orderRecipeDesign.findFirst({
       where: { designDraftId: draftId },
-      select: { orderId: true, dogId: true },
+      select: { orderId: true, dogId: true, status: true },
     });
     const orderId = slot?.orderId ?? draft?.series?.orderId ?? null;
     if (!orderId) return null;
     return {
       orderId,
       dogId: slot?.dogId ?? draft?.series?.referenceDogId ?? null,
+      status: slot?.status ?? null,
     };
+  }
+
+  /** 已加入待提交 / 已交付：方案已冻结，不能再被替换。 */
+  private isFinalizedStatus(status: string | null): boolean {
+    return status === 'READY' || status === 'DELIVERED';
   }
 
   /**

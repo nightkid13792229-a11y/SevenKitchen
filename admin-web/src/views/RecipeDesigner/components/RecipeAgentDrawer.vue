@@ -42,7 +42,7 @@
             {{ inheritablePlan?.nonNutrientCount }} 条）。可再点一次，把这一份同步成最新。
           </template>
           <template v-else>
-            本单《{{ inheritablePlan?.name }}》的营养方案已定稿（数值约束
+            本单《{{ inheritablePlan?.name }}》已有一版营养方案（数值约束
             {{ inheritablePlan?.constraintCount }} 条、非数值约束
             {{ inheritablePlan?.nonNutrientCount }} 条）。这一份可直接沿用，不用重新生成。
           </template>
@@ -52,7 +52,7 @@
           type="primary"
           plain
           :loading="inheriting"
-          :disabled="running"
+          :disabled="running || deciding"
           @click="inheritPlanConstraints"
           >{{
             inheritPlanAction === "sync" ? "同步最新约束" : "沿用这两组约束"
@@ -103,7 +103,7 @@
                 formatInheritedConfirmedAt(
                   session?.plan?.inheritedFrom?.confirmedAt ?? "",
                 )
-              }} 定稿
+              }} 取用
             </div>
             <div class="agent-plan__summary">{{ planSummary }}</div>
             <div class="agent-plan__section-title">
@@ -202,7 +202,7 @@
                 size="small"
                 type="primary"
                 :loading="deciding"
-                :disabled="running"
+                :disabled="running || inheriting"
                 @click="approvePlan"
                 >{{
                   session.phase === "PLAN"

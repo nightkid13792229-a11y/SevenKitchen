@@ -522,11 +522,14 @@ export const recipeDesignerApi = {
     api.get(`/recipe-designer/drafts/${draftId}/agent/inheritable-plan`, {
       silent: true,
     }),
-  /** 把本单已确认方案的两组约束搬过来（数值约束 + 非数值约束）。 */
+  /** 把本单已定稿方案的两组约束搬过来（数值约束 + 非数值约束）。 */
   inheritAgentPlan: (
     draftId: string,
-  ): Promise<{ phase: AgentPhase; sessionId: string }> =>
-    api.post(`/recipe-designer/drafts/${draftId}/agent/plan/inherit`),
+  ): Promise<{
+    phase: AgentPhase;
+    plan: AgentNutritionPlan;
+    sessionId: string;
+  }> => api.post(`/recipe-designer/drafts/${draftId}/agent/plan/inherit`),
   confirmAgentSelection: (
     draftId: string,
     decision: "APPROVE" | "CONTINUE",

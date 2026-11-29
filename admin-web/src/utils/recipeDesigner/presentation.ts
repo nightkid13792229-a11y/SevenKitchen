@@ -19,7 +19,6 @@ import type {
 
 /** 与后端 RECIPE_PRESENTATION_LIMITS / 数据库 VarChar 对齐 */
 export const RECIPE_PRESENTATION_LIMITS = {
-  coverTitle: 20,
   sellingPoint: 200,
   description: 4000,
   /** 面向顾客的「设计思路」上限（订单绑定设计专用）· 2026-11-29 */
@@ -36,7 +35,6 @@ export const PRESENTATION_COVER_MIME_TYPES = [
 
 export interface RecipePresentationForm {
   coverImageUrl: string
-  coverTitle: string
   description: string
   sellingPoint: string
   designRationale: string
@@ -80,7 +78,6 @@ export function normalizePresentationDetailImages(value: unknown): string[] {
 export function emptyPresentationForm(): RecipePresentationForm {
   return {
     coverImageUrl: '',
-    coverTitle: '',
     description: '',
     sellingPoint: '',
     designRationale: '',
@@ -96,7 +93,6 @@ export function buildPresentationForm(
         Pick<
           DesignRecipeDraftDetail,
           | 'coverImageUrl'
-          | 'coverTitle'
           | 'description'
           | 'sellingPoint'
           | 'designRationale'
@@ -109,7 +105,6 @@ export function buildPresentationForm(
 ): RecipePresentationForm {
   return {
     coverImageUrl: normalizeText(draft?.coverImageUrl),
-    coverTitle: normalizeText(draft?.coverTitle),
     description: normalizeText(draft?.description),
     sellingPoint: normalizeText(draft?.sellingPoint),
     designRationale: normalizeText(draft?.designRationale),
@@ -126,7 +121,6 @@ export function clonePresentationForm(
 ): RecipePresentationForm {
   return {
     coverImageUrl: form.coverImageUrl,
-    coverTitle: form.coverTitle,
     description: form.description,
     sellingPoint: form.sellingPoint,
     designRationale: form.designRationale,
@@ -163,7 +157,6 @@ function assignTextPatch(
   patch: UpdateDraftPresentationPayload,
   key:
     | 'coverImageUrl'
-    | 'coverTitle'
     | 'description'
     | 'sellingPoint'
     | 'designRationale',
@@ -189,7 +182,6 @@ export function buildPresentationPatch(
 ): UpdateDraftPresentationPayload {
   const patch: UpdateDraftPresentationPayload = {}
   assignTextPatch(patch, 'coverImageUrl', form, baseline)
-  assignTextPatch(patch, 'coverTitle', form, baseline)
   assignTextPatch(patch, 'description', form, baseline)
   assignTextPatch(patch, 'sellingPoint', form, baseline)
   assignTextPatch(patch, 'designRationale', form, baseline)

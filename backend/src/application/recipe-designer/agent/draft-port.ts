@@ -1015,10 +1015,12 @@ export class RecipeDraftPort {
     };
   }
 
-  /** 写文案：名称、封面标题、卖点、描述；订单定制草稿忽略卖点。 */
+  /**
+   * 写文案：名称、卖点、描述；订单定制草稿忽略卖点。
+   * 封面标题已下线（2026-11-29）：不再写入，也不再参与合规扫描。
+   */
   async writeCopy(patch: {
     name?: string;
-    coverTitle?: string;
     sellingPoint?: string;
     description?: string;
   }): Promise<string[]> {
@@ -1035,7 +1037,7 @@ export class RecipeDraftPort {
     }
     const hits = scanForbiddenClaims(
       patch.name,
-      patch.coverTitle,
+      undefined,
       sellingPoint,
       patch.description,
     );
@@ -1070,10 +1072,6 @@ export class RecipeDraftPort {
     }
 
     const presentation: Record<string, string> = {};
-    if (patch.coverTitle !== undefined) {
-      presentation.coverTitle = patch.coverTitle;
-      changed.push('封面标题');
-    }
     if (sellingPoint !== undefined) {
       presentation.sellingPoint = sellingPoint;
       changed.push('卖点');

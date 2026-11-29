@@ -245,7 +245,7 @@ describe('上线检查 · 问题归属与分组', () => {
   it('订单设计只展示订单分支项，不把产品线文案混进来', () => {
     const groups = groupLaunchReadinessIssues(
       [
-        { code: 'COVER_TITLE_REQUIRED', message: '标题', scope: 'PRESENTATION' },
+        { code: 'COVER_IMAGE_REQUIRED', message: '封面', scope: 'PRESENTATION' },
         { code: 'SELLING_POINT_REQUIRED', message: '卖点', scope: 'CATALOG' },
         { code: 'CUSTOMER_DOG_REQUIRED', message: '爱犬', scope: 'ORDER' }
       ],
@@ -255,7 +255,7 @@ describe('上线检查 · 问题归属与分组', () => {
     expect(groups.map((group) => group.label)).toEqual(['展示资料', '订单'])
     expect(
       groups.flatMap((group) => group.issues.map((issue) => issue.code))
-    ).toEqual(['COVER_TITLE_REQUIRED', 'CUSTOMER_DOG_REQUIRED'])
+    ).toEqual(['COVER_IMAGE_REQUIRED', 'CUSTOMER_DOG_REQUIRED'])
   })
 })
 
@@ -285,17 +285,19 @@ describe('上线检查 · 已通过清单', () => {
     ).toBeUndefined()
     expect(codes).toEqual(
       expect.arrayContaining([
-        'COVER_TITLE_REQUIRED',
+        'PREPARATION_METHOD_REQUIRED',
         'INGREDIENT_COST_MISSING'
       ])
     )
     expect(codes).not.toEqual(
       expect.arrayContaining(['ORDER_ID_REQUIRED'])
     )
-    expect(checks.find((check) => check.code === 'COVER_TITLE_REQUIRED')).toMatchObject({
-      label: '封面标题已填写',
-      scope: 'PRESENTATION',
-      scopeLabel: '展示资料'
+    expect(
+      checks.find((check) => check.code === 'PREPARATION_METHOD_REQUIRED')
+    ).toMatchObject({
+      label: '部位/状态/预处理完整',
+      scope: 'COMMON',
+      scopeLabel: '共用'
     })
   })
 
@@ -313,7 +315,6 @@ describe('上线检查 · 已通过清单', () => {
     expect(codes).toEqual(
       expect.arrayContaining([
         'COVER_IMAGE_REQUIRED',
-        'COVER_TITLE_REQUIRED',
         'ORDER_ID_REQUIRED',
         'CUSTOMER_DOG_REQUIRED'
       ])

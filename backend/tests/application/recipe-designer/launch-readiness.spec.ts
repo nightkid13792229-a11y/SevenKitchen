@@ -661,7 +661,7 @@ describe('RecipeDesignerService · shared launch readiness gate', () => {
     expect(readiness.blockers).toEqual([]);
   });
 
-  it('still blocks order stage drafts without cover image or title', async () => {
+  it('order stage drafts still require a cover image（封面标题已下线，不再拦）', async () => {
     const readiness = await readinessFor({
       coverImageUrl: null,
       coverTitle: '   ',
@@ -685,13 +685,14 @@ describe('RecipeDesignerService · shared launch readiness gate', () => {
           scope: 'PRESENTATION',
           field: 'coverImageUrl',
         }),
-        expect.objectContaining({
-          code: 'COVER_TITLE_REQUIRED',
-          scope: 'PRESENTATION',
-          field: 'coverTitle',
-        }),
       ]),
     );
+    // 2026-11-29：封面标题已下线，空的封面标题不再阻断订单设计。
+    expect(
+      readiness.blockers.some(
+        (blocker) => String(blocker.code) === 'COVER_TITLE_REQUIRED',
+      ),
+    ).toBe(false);
     expect(
       readiness.blockers.some(
         (blocker) => blocker.code === 'SELLING_POINT_REQUIRED',

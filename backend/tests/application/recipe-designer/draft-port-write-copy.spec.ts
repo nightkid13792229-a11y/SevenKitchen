@@ -41,17 +41,16 @@ describe('RecipeDraftPort.writeCopy', () => {
     ).rejects.toMatchObject({ code: 'NAME_TOO_LONG' });
   });
 
-  it('合法文案写名称和展示资料', async () => {
+  it('合法文案写名称和展示资料（不含已下线的封面标题）', async () => {
     const { port, designer } = createPort();
 
     const changed = await port.writeCopy({
       name: '低脂鸭肉南瓜',
-      coverTitle: '鲜肉低脂日常',
       sellingPoint: '鲜肉配方，日常维持',
       description: '鸭肉与南瓜搭配，适合日常喂养。',
     });
 
-    expect(changed).toEqual(['名称', '封面标题', '卖点', '描述']);
+    expect(changed).toEqual(['名称', '卖点', '描述']);
     expect(designer.renameSeries).toHaveBeenCalledWith(
       'series-1',
       { name: '低脂鸭肉南瓜' },
@@ -60,11 +59,13 @@ describe('RecipeDraftPort.writeCopy', () => {
     expect(designer.updateDraftPresentation).toHaveBeenCalledWith(
       'draft-1',
       {
-        coverTitle: '鲜肉低脂日常',
         sellingPoint: '鲜肉配方，日常维持',
         description: '鸭肉与南瓜搭配，适合日常喂养。',
       },
       {},
+    );
+    expect(designer.updateDraftPresentation.mock.calls[0][1]).not.toHaveProperty(
+      'coverTitle',
     );
   });
 
@@ -86,21 +87,19 @@ describe('RecipeDraftPort.writeCopy', () => {
     expect(designer.updateDraftPresentation).not.toHaveBeenCalled();
   });
 
-  it('ORDER 草稿仍写名称、封面标题和描述，但不写卖点', async () => {
+  it('ORDER 草稿仍写名称和描述，但不写卖点', async () => {
     const { port, designer } = createPort({}, 'ORDER');
 
     const changed = await port.writeCopy({
       name: '低脂鸭肉南瓜',
-      coverTitle: '鲜肉低脂日常',
       sellingPoint: '鲜肉配方，日常维持',
       description: '鸭肉与南瓜搭配，适合日常喂养。',
     });
 
-    expect(changed).toEqual(['名称', '封面标题', '描述']);
+    expect(changed).toEqual(['名称', '描述']);
     expect(designer.updateDraftPresentation).toHaveBeenCalledWith(
       'draft-1',
       {
-        coverTitle: '鲜肉低脂日常',
         description: '鸭肉与南瓜搭配，适合日常喂养。',
       },
       {},

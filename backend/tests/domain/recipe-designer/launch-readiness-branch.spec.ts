@@ -123,7 +123,7 @@ describe('buildDraftLaunchReadiness · presentation and design branch', () => {
   });
 
   it.each(['CATALOG', 'ORDER'])(
-    'requires cover image and cover title for %s drafts',
+    'requires cover image for %s drafts（封面标题已下线，不再要求）',
     (designMode) => {
       const readiness = buildDraftLaunchReadiness(
         baseInput({
@@ -144,13 +144,13 @@ describe('buildDraftLaunchReadiness · presentation and design branch', () => {
             scope: 'PRESENTATION',
             field: 'coverImageUrl',
           }),
-          expect.objectContaining({
-            code: 'COVER_TITLE_REQUIRED',
-            scope: 'PRESENTATION',
-            field: 'coverTitle',
-          }),
         ]),
       );
+      expect(
+        readiness.blockers.some(
+          (blocker) => String(blocker.code) === 'COVER_TITLE_REQUIRED',
+        ),
+      ).toBe(false);
     },
   );
 

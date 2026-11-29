@@ -417,10 +417,6 @@ describe('RecipeDesignerService · draft presentation', () => {
           scope: 'PRESENTATION',
         }),
         expect.objectContaining({
-          code: 'COVER_TITLE_REQUIRED',
-          scope: 'PRESENTATION',
-        }),
-        expect.objectContaining({
           code: 'ORDER_ID_REQUIRED',
           scope: 'ORDER',
         }),

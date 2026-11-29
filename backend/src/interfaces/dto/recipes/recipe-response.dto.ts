@@ -62,13 +62,17 @@ export class RecipeSummaryDto {
   @ApiPropertyOptional({ example: 'https://example.com/cover.jpg' })
   coverImageUrl?: string;
 
+  /**
+   * 历史字段：原封面角标文案。小程序已不再展示（角标改走 series.coverBadges），
+   * 上线检查也不再要求；保留只为兼容旧数据和旧客户端。
+   */
   @ApiPropertyOptional({ example: '皮毛友好【成年犬】' })
   coverTitle?: string;
 
   @ApiPropertyOptional({
     example: ['含三文鱼', '符合 FEDIAF 2025'],
     description:
-      '系列级封面角标（来自合规词表，最多 2 个）。小程序优先展示它，为空时才回退到 coverTitle。',
+      '系列级封面角标（来自合规词表，最多 2 个）。小程序只展示它；旧版本级 coverTitle 不再回退。',
     type: [String],
   })
   coverBadges?: string[];

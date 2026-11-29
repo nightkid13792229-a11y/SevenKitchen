@@ -19,7 +19,6 @@ import {
 
 const draft = {
   coverImageUrl: ' https://img.example.com/cover.jpg ',
-  coverTitle: ' 鸡肉成犬 ',
   description: ' 鲜鸡肉为主料。 ',
   sellingPoint: ' 鲜肉低敏 ',
   designRationale: ' 档案里记录…… ',
@@ -31,7 +30,6 @@ describe('产品展示 · 草稿与表单', () => {
   it('读取草稿时 trim 文本并归一化数组', () => {
     expect(buildPresentationForm(draft)).toEqual({
       coverImageUrl: 'https://img.example.com/cover.jpg',
-      coverTitle: '鸡肉成犬',
       description: '鲜鸡肉为主料。',
       sellingPoint: '鲜肉低敏',
       designRationale: '档案里记录……',
@@ -71,13 +69,12 @@ describe('产品展示 · PATCH 差异', () => {
     const baseline = buildPresentationForm(draft)
     const form = {
       ...clonePresentationForm(baseline),
-      coverTitle: '  新标题 ',
-      description: '',
-      sellingPoint: baseline.sellingPoint
+      sellingPoint: '  新卖点 ',
+      description: ''
     }
 
     expect(buildPresentationPatch(form, baseline)).toEqual({
-      coverTitle: '新标题',
+      sellingPoint: '新卖点',
       description: null
     })
   })
@@ -128,11 +125,11 @@ describe('产品展示 · PATCH 差异', () => {
     expect(isPresentationDirty(catalogChanged, baseline, true)).toBe(true)
     expect(isPresentationDirty(catalogChanged, baseline, false)).toBe(false)
 
-    const coverChanged = {
+    const copyChanged = {
       ...clonePresentationForm(baseline),
-      coverTitle: '新标题'
+      sellingPoint: '新卖点'
     }
-    expect(isPresentationDirty(coverChanged, baseline, false)).toBe(true)
+    expect(isPresentationDirty(copyChanged, baseline, false)).toBe(true)
   })
 })
 

@@ -31,7 +31,7 @@ import { PREPARATION_FIELD_LABEL } from './preparation-field.constants';
  *  · **评估未完全合规**：只是提醒（发布时仍需审核说明），不是硬阻断。
  *
  * 产品展示与设计分支（2026-10-22）：
- *  · 订单绑定（ORDER）必须先完成产品展示：封面图 + 封面标题；
+ *  · 订单绑定（ORDER）必须先完成产品展示：封面图（封面标题 2026-11-29 下线）；
  *  · 产品线（CATALOG）的阶段草稿只以 `Recipe.status=DRAFT` 存入系列仓库，
  *    封面图 / 封面标题 / 卖点等**展示资料已上移到系列层级**，由整系列发布
  *    （`series-release-readiness.ts`）统一检查 —— 阶段发布不再要求；
@@ -58,7 +58,6 @@ export type LaunchReadinessBlockerCode =
   | 'PREPARATION_METHOD_REQUIRED'
   | 'PRODUCTION_STEPS_REQUIRED'
   | 'COVER_IMAGE_REQUIRED'
-  | 'COVER_TITLE_REQUIRED'
   | 'SELLING_POINT_REQUIRED'
   | 'ORDER_ID_REQUIRED'
   | 'ORDER_QUANTITY_INVALID'
@@ -206,7 +205,7 @@ export interface BuildDraftLaunchReadinessInput {
   presentation?: LaunchReadinessPresentationInput | null;
   order?: LaunchReadinessOrderInput | null;
   /**
-   * 是否校验产品展示字段（封面图 / 封面标题 / 产品线卖点 / 健康标签提醒）。
+   * 是否校验产品展示字段（封面图 / 产品线卖点 / 健康标签提醒）。
    *
    * 默认 `true`（保持历史行为）。产品线（CATALOG）阶段发布传 `false`：
    * 展示资料在系列层级统一维护，整系列发布时才检查；
@@ -392,7 +391,7 @@ export const buildDraftLaunchReadiness = (
   }
 
   /**
-   * 产品展示：订单绑定要求封面图 + 封面标题。
+   * 产品展示：订单绑定只要求封面图（封面标题已下线，不再校验）。
    * 只读草稿上已保存的值，不替用户生成或猜测。
    *
    * 产品线（CATALOG）由调用方传 `requirePresentation=false` 跳过：
@@ -414,14 +413,13 @@ export const buildDraftLaunchReadiness = (
       field: 'coverImageUrl',
     });
   }
-  if (requirePresentation && !normalizeText(presentation.coverTitle)) {
-    blockers.push({
-      code: 'COVER_TITLE_REQUIRED',
-      scope: 'PRESENTATION',
-      message: '请填写封面标题（最多 20 个字符）',
-      field: 'coverTitle',
-    });
-  }
+  /**
+   * 封面标题不再要求（2026-11-29）。
+   *
+   * 它原先是封面角标文案；角标已上移到系列级合规词表（coverBadges），
+   * 小程序不再展示 coverTitle，整系列发布也早已不校验它。
+   * 字段仍保留在库/接口里兼容历史数据，但不再作为上线门槛。
+   */
 
   const isOrderDesign = input.designMode === 'ORDER';
   if (isOrderDesign) {

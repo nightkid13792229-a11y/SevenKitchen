@@ -13,7 +13,7 @@
 
     <template v-else-if="draft">
       <el-form label-width="112px" label-position="left" class="presentation-form">
-        <!-- 两种设计分支都要：封面图 + 封面标题 -->
+        <!-- 两种设计分支都要：封面图（封面标题 2026-11-29 下线） -->
         <el-form-item label="封面图" required>
           <AICoverField
             v-model="form.coverImageUrl"
@@ -21,15 +21,6 @@
             :entity-id="draftId"
             :is-admin="isAdmin"
             :baseline-value="baseline.coverImageUrl"
-          />
-        </el-form-item>
-
-        <el-form-item label="封面标题" required>
-          <el-input
-            v-model="form.coverTitle"
-            :maxlength="RECIPE_PRESENTATION_LIMITS.coverTitle"
-            show-word-limit
-            placeholder="上线后显示在封面上的标题"
           />
         </el-form-item>
 
@@ -322,7 +313,6 @@ async function savePresentation(): Promise<void> {
     draft.value = {
       ...draft.value,
       coverImageUrl: submitted.coverImageUrl || null,
-      coverTitle: submitted.coverTitle || null,
       description: submitted.description || null,
       sellingPoint: submitted.sellingPoint || null,
       designRationale: submitted.designRationale || null

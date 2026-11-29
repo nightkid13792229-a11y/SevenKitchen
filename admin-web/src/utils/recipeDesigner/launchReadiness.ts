@@ -157,11 +157,6 @@ const LAUNCH_PASSED_CHECK_DEFINITIONS: Array<
     scope: 'PRESENTATION'
   },
   {
-    code: 'COVER_TITLE_REQUIRED',
-    label: '封面标题已填写',
-    scope: 'PRESENTATION'
-  },
-  {
     code: 'INGREDIENT_COST_MISSING',
     label: '原料成本已具备',
     scope: 'COMMON'

@@ -62,7 +62,6 @@ describe('产品展示 · API 与类型契约', () => {
     expect(typeSource).toContain('scope?: LaunchReadinessScope')
     for (const code of [
       'COVER_IMAGE_REQUIRED',
-      'COVER_TITLE_REQUIRED',
       'INGREDIENT_COST_MISSING',
       'SELLING_POINT_REQUIRED',
       'ORDER_ID_REQUIRED',
@@ -78,13 +77,13 @@ describe('产品展示 · API 与类型契约', () => {
 describe('产品展示 · 面板', () => {
   const panel = clean(panelSource)
 
-  it('两种分支都有 AI 封面组件与封面标题，组件已导入', () => {
+  it('两种分支都有 AI 封面组件，组件已导入；封面标题已下线', () => {
     expect(panel).toContain("import AICoverField from './AICoverField.vue'")
     expect(panel).toContain('<AICoverField')
     expect(panel).toContain(':entity-id="draftId"')
     expect(panel).toContain(':baseline-value="baseline.coverImageUrl"')
-    expect(panel).toContain('封面标题')
-    expect(panel).toContain('v-model="form.coverTitle"')
+    expect(panel).not.toContain('form.coverTitle')
+    expect(panel).not.toContain('封面标题')
     expect(panel).not.toContain('recipeApi.uploadImage')
     const field = clean(fieldSource)
     expect(field).toContain('AI 生成封面')
@@ -104,7 +103,6 @@ describe('产品展示 · 面板', () => {
     expect(panel).not.toContain('recipeHealthTagApi')
     expect(panel).not.toContain('healthTags')
     expect(panel).toContain('ORDER_DESIGN_LIFE_STAGE_LABELS')
-    expect(panel).toContain('RECIPE_PRESENTATION_LIMITS.coverTitle')
     expect(panel).toContain('RECIPE_PRESENTATION_LIMITS.sellingPoint')
   })
 

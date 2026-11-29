@@ -3,6 +3,7 @@
     v-model="visible"
     :size="'min(460px, 100%)'"
     :modal="false"
+    modal-penetrable
     :lock-scroll="false"
     :close-on-click-modal="false"
     class="agent-drawer"

@@ -69,6 +69,13 @@ import {
   type AgentNutritionPlan,
   type AgentSelection,
 } from './propose-plan';
+import {
+  buildInheritedPlan,
+  keepInheritedMarker,
+  toInheritablePlanView,
+  type ConfirmedPlanSource,
+  type InheritablePlanView,
+} from './inherit-plan';
 import type { AgentSupplementProposal } from './propose-supplement';
 import { matchSelectionToLibrary } from './selection-match';
 import { assessmentGapSignature } from './assessment-progress';
@@ -465,6 +472,175 @@ export class RecipeAgentService implements OnModuleInit {
     itemNames?: string[],
   ): Promise<{ phase: AgentPhase }> {
     return this.confirmStage(draftId, actor, 'SELECT', decision, itemNames);
+  }
+
+  /**
+   * 本单可沿用的已确认方案（2026-11-29）。
+   *
+   * 一单同一只狗做多份时，两组约束是“跟狗走”的：由档案、疾病标准与忌口
+   * 决定，和具体配方无关。这里只返回来源的名称与条数，具体约束等用户点
+   * “沿用”时再复制，避免抽屉每次打开都拉整份方案。
+   */
+  async getInheritablePlan(
+    draftId: string,
+    actor: RecipeAgentActor,
+  ): Promise<InheritablePlanView | null> {
+    const scope = await this.resolveOrderScope(draftId, this.accessFor(actor));
+    if (!scope) return null;
+    const source = await this.findConfirmedSiblingPlan({ draftId, ...scope });
+    return source ? toInheritablePlanView(source) : null;
+  }
+
+  /**
+   * 沿用本单已确认方案的两组约束（2026-11-29）。
+   *
+   * 只换数值约束与非数值约束；摘要/理由保留本份自己的，本份还没有方案时
+   * 写一句“沿用自哪一份”。已确认方案或已进入配方编辑的不允许直接覆盖，
+   * 避免方案与已落地的配方对不上。
+   */
+  async inheritPlanConstraints(
+    draftId: string,
+    actor: RecipeAgentActor,
+  ): Promise<{ phase: AgentPhase; plan: AgentNutritionPlan; sessionId: string }> {
+    if (this.active.has(draftId)) {
+      throw new ConflictException('AI 正在运行，请等这一轮结束后再沿用');
+    }
+    const scope = await this.resolveOrderScope(draftId, this.accessFor(actor));
+    if (!scope) {
+      throw new BadRequestException('当前不是订单定制设计，没有可沿用的方案');
+    }
+    const source = await this.findConfirmedSiblingPlan({ draftId, ...scope });
+    if (!source) {
+      throw new BadRequestException('本单还没有其它已确认的营养方案');
+    }
+
+    let session = await this.prisma.recipeDesignAgentSession.findFirst({
+      where: { designRecipeId: draftId },
+      orderBy: { startedAt: 'desc' },
+    });
+    if (session?.planConfirmedAt) {
+      throw new BadRequestException(
+        '本份方案已确认，不能直接替换；请让 AI 用“修订方案”调整',
+      );
+    }
+    if (session?.phase === 'DESIGN') {
+      throw new BadRequestException(
+        '已经进入配方编辑，不能直接替换约束；请先让 AI 修订方案',
+      );
+    }
+    if (!session) {
+      session = await this.prisma.recipeDesignAgentSession.create({
+        data: {
+          designRecipeId: draftId,
+          status: 'WAITING_USER',
+          phase: 'PLAN',
+          skillName: 'recipe-design',
+          skillVersion: 'v2',
+          createdBy: actor.userId,
+        },
+      });
+    }
+
+    const plan = buildInheritedPlan({
+      source,
+      existing: (session.plan ?? null) as AgentNutritionPlan | null,
+    });
+    await this.prisma.recipeDesignAgentSession.update({
+      where: { id: session.id },
+      data: {
+        plan: plan as never,
+        // 引用审计是按上一份方案算的；换了约束就不该再显示旧结论。
+        citationAudit: Prisma.DbNull,
+        status: 'WAITING_USER',
+      },
+    });
+    await this.appendMessage(
+      session.id,
+      'ASSISTANT',
+      `已沿用本单《${source.name}》的两组约束：数值约束 ${plan.constraints.length} 条、非数值约束 ${plan.nonNutrient.length} 条。请确认后进入选材。`,
+    );
+    return {
+      phase: session.phase as AgentPhase,
+      plan,
+      sessionId: session.id,
+    };
+  }
+
+  /** 当前草稿在订单里的范围：同订单、同犬只。 */
+  private async resolveOrderScope(
+    draftId: string,
+    access: Parameters<RecipeDesignerService['getDraft']>[1],
+  ): Promise<{ orderId: string; dogId: string | null } | null> {
+    const draft = (await this.designer.getDraft(draftId, access)) as any;
+    const slot = await this.prisma.orderRecipeDesign.findFirst({
+      where: { designDraftId: draftId },
+      select: { orderId: true, dogId: true },
+    });
+    const orderId = slot?.orderId ?? draft?.series?.orderId ?? null;
+    if (!orderId) return null;
+    return {
+      orderId,
+      dogId: slot?.dogId ?? draft?.series?.referenceDogId ?? null,
+    };
+  }
+
+  /**
+   * 同订单里最早确认的一份方案。
+   *
+   * 只认“已确认”的：还在待确认的方案可能马上被改，不能拿来当基准。
+   * 按确认时间取最早的一份，保证多份都朝同一套约束对齐。
+   */
+  private async findConfirmedSiblingPlan(input: {
+    draftId: string;
+    orderId: string;
+    dogId: string | null;
+  }): Promise<ConfirmedPlanSource | null> {
+    const slots = await this.prisma.orderRecipeDesign.findMany({
+      where: {
+        orderId: input.orderId,
+        designDraftId: { not: input.draftId },
+        ...(input.dogId ? { dogId: input.dogId } : {}),
+      },
+      orderBy: { createdAt: 'asc' },
+      take: 20,
+      select: {
+        designDraftId: true,
+        designDraft: { select: { name: true } },
+      },
+    });
+    if (slots.length === 0) return null;
+
+    const sessions = await this.prisma.recipeDesignAgentSession.findMany({
+      where: {
+        designRecipeId: { in: slots.map((slot) => slot.designDraftId) },
+        planConfirmedAt: { not: null },
+      },
+      orderBy: { planConfirmedAt: 'asc' },
+      select: { designRecipeId: true, plan: true, planConfirmedAt: true },
+    });
+    const names = new Map(
+      slots.map((slot) => [
+        slot.designDraftId,
+        slot.designDraft?.name ?? '未命名食谱',
+      ]),
+    );
+    for (const session of sessions) {
+      const plan = session.plan as unknown as AgentNutritionPlan | null;
+      if (!plan || typeof plan !== 'object') continue;
+      if (
+        !Array.isArray(plan.constraints) ||
+        !Array.isArray(plan.nonNutrient)
+      ) {
+        continue;
+      }
+      return {
+        draftId: session.designRecipeId,
+        name: names.get(session.designRecipeId) ?? '未命名食谱',
+        confirmedAt: (session.planConfirmedAt as Date).toISOString(),
+        plan,
+      };
+    }
+    return null;
   }
 
   /**
@@ -1439,7 +1615,10 @@ export class RecipeAgentService implements OnModuleInit {
 
         // 用户明确要求修改已确认方案：写回新方案，但不自行确认、不清空选材。
         if (call.function.name === 'revise_plan' && outcome.ok) {
-          currentPlan = outcome.data as AgentNutritionPlan;
+          currentPlan = keepInheritedMarker({
+            previous: currentPlan,
+            next: outcome.data as AgentNutritionPlan,
+          });
           await this.prisma.recipeDesignAgentSession.update({
             where: { id: sessionId },
             data: {
@@ -1461,7 +1640,10 @@ export class RecipeAgentService implements OnModuleInit {
 
         // 方案/选材提交：落库 + 暂停等用户确认。
         if (call.function.name === 'propose_plan' && outcome.ok) {
-          const plan = outcome.data as AgentNutritionPlan;
+          const plan = keepInheritedMarker({
+            previous: currentPlan,
+            next: outcome.data as AgentNutritionPlan,
+          });
           const citationAudit = auditPlanCitations(
             plan,
             verifiedCitationIds,

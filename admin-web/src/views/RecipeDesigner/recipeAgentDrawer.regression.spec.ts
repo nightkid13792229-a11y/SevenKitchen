@@ -220,3 +220,21 @@ describe('AI 设计对话 · 滚动与执行记录', () => {
     expect(drawerSource).not.toContain('<details class="agent-tool">')
   })
 })
+
+describe('AI 设计对话 · 沿用本单已确认的两组约束', () => {
+  it('没生成方案也能看到沿用入口，点一下直接落方案', () => {
+    expect(drawerSource).toContain('data-agent-inherit')
+    expect(drawerSource).toContain('沿用这两组约束')
+    expect(drawerSource).toContain('inheritAgentPlan')
+  })
+
+  it('沿用后方案卡标明来源，避免误以为是自己这份推出来的', () => {
+    expect(drawerSource).toContain('data-agent-plan-inherit')
+    expect(drawerSource).toContain('两组约束沿用自《')
+  })
+
+  it('抽屉打开和切换草稿时重新取可沿用的方案', () => {
+    expect(drawerSource).toContain('loadInheritablePlan')
+    expect(drawerSource).toContain('getInheritablePlan')
+  })
+})

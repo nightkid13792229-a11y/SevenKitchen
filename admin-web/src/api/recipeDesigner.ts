@@ -515,6 +515,18 @@ export const recipeDesignerApi = {
     api.post(`/recipe-designer/drafts/${draftId}/agent/plan/decision`, {
       decision,
     }),
+  /** 本单里可沿用的已确认方案；没有时为 null。失败不弹全局提示，入口直接不显示。 */
+  getInheritablePlan: (
+    draftId: string,
+  ): Promise<InheritablePlanSource | null> =>
+    api.get(`/recipe-designer/drafts/${draftId}/agent/inheritable-plan`, {
+      silent: true,
+    }),
+  /** 把本单已确认方案的两组约束搬过来（数值约束 + 非数值约束）。 */
+  inheritAgentPlan: (
+    draftId: string,
+  ): Promise<{ phase: AgentPhase; sessionId: string }> =>
+    api.post(`/recipe-designer/drafts/${draftId}/agent/plan/inherit`),
   confirmAgentSelection: (
     draftId: string,
     decision: "APPROVE" | "CONTINUE",
@@ -560,12 +572,30 @@ export interface AgentPlanNonNutrient {
   hard: boolean;
 }
 
+export interface AgentPlanInheritedFrom {
+  draftId: string;
+  name: string;
+  /** ISO 时间；来源方案确认的那一刻。 */
+  confirmedAt: string;
+}
+
+/** 本单可沿用的已确认方案（只带计数，不带整份方案）。 */
+export interface InheritablePlanSource {
+  draftId: string;
+  name: string;
+  confirmedAt: string;
+  constraintCount: number;
+  nonNutrientCount: number;
+}
+
 export interface AgentNutritionPlan {
   summary: string;
   rationale?: string;
   constraints: AgentPlanConstraint[];
   nonNutrient: AgentPlanNonNutrient[];
   notes?: string;
+  /** 有值时表示两组约束沿用自该方案；摘要/理由仍是本份自己的。 */
+  inheritedFrom?: AgentPlanInheritedFrom;
 }
 
 export interface AgentSelectionItem {

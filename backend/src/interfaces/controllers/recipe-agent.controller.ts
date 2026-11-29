@@ -76,6 +76,36 @@ export class RecipeAgentController {
     );
   }
 
+  @Get('drafts/:draftId/agent/inheritable-plan')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary:
+      'Get a confirmed plan in the same order whose constraints can be reused',
+  })
+  async getInheritablePlan(
+    @Param('draftId') draftId: string,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return ApiResponseDto.success(
+      await this.agentService.getInheritablePlan(draftId, toActor(user)),
+    );
+  }
+
+  @Post('drafts/:draftId/agent/plan/inherit')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary:
+      'Reuse the numeric and non-numeric constraints of a confirmed plan in the same order',
+  })
+  async inheritPlan(
+    @Param('draftId') draftId: string,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return ApiResponseDto.success(
+      await this.agentService.inheritPlanConstraints(draftId, toActor(user)),
+    );
+  }
+
   @Post('drafts/:draftId/agent/selection/rematch')
   @UseGuards(StaffGuard)
   @ApiOperation({

@@ -31,6 +31,35 @@
 
     <div class="agent-body">
       <div
+        v-if="showInheritBanner"
+        class="agent-inherit"
+        data-agent-inherit
+      >
+        <div class="agent-inherit__text">
+          <template v-if="inheritPlanAction === 'sync'">
+            本单《{{ inheritablePlan?.name }}》的方案已更新（数值约束
+            {{ inheritablePlan?.constraintCount }} 条、非数值约束
+            {{ inheritablePlan?.nonNutrientCount }} 条）。可再点一次，把这一份同步成最新。
+          </template>
+          <template v-else>
+            本单《{{ inheritablePlan?.name }}》已确认营养方案（数值约束
+            {{ inheritablePlan?.constraintCount }} 条、非数值约束
+            {{ inheritablePlan?.nonNutrientCount }} 条）。这一份可直接沿用，不用重新生成。
+          </template>
+        </div>
+        <el-button
+          size="small"
+          type="primary"
+          plain
+          :loading="inheriting"
+          :disabled="running"
+          @click="inheritPlanConstraints"
+          >{{
+            inheritPlanAction === "sync" ? "同步最新约束" : "沿用这两组约束"
+          }}</el-button
+        >
+      </div>
+      <div
         ref="scrollRef"
         class="agent-messages"
         v-loading="loading"
@@ -64,6 +93,17 @@
           >
             <div class="agent-plan__title">
               营养方案{{ session.planConfirmedAt ? "（已确认）" : "（待确认）" }}
+            </div>
+            <div
+              v-if="session?.plan?.inheritedFrom"
+              class="agent-plan__inherit"
+              data-agent-plan-inherit
+            >
+              两组约束沿用自《{{ session?.plan?.inheritedFrom?.name }}》，{{
+                formatInheritedConfirmedAt(
+                  session?.plan?.inheritedFrom?.confirmedAt ?? "",
+                )
+              }} 确认
             </div>
             <div class="agent-plan__summary">{{ planSummary }}</div>
             <div class="agent-plan__section-title">
@@ -489,6 +529,7 @@ import {
   recipeDesignerApi,
   type AgentMessage,
   type AgentSession,
+  type InheritablePlanSource,
 } from "@/api/recipeDesigner";
 import {
   formatPlanRange,
@@ -497,6 +538,10 @@ import {
 } from "@/utils/recipeDesigner/planConstraints";
 import { agentScrollTarget } from "@/views/RecipeDesigner/agentScrollTarget";
 import { buildAgentTimeline } from "@/views/RecipeDesigner/agentTimeline";
+import {
+  formatInheritedConfirmedAt,
+  resolveInheritPlanAction,
+} from "@/views/RecipeDesigner/agentInheritPlan";
 import { sameSelectionCatalog } from "@/views/RecipeDesigner/selectionCatalog";
 
 const props = defineProps<{ modelValue: boolean; draftId: string }>();
@@ -514,6 +559,9 @@ const visible = computed({
 
 const session = ref<AgentSession | null>(null);
 const messages = ref<AgentMessage[]>([]);
+/** 本单里可沿用的已确认方案；跟当前草稿无关，所以单独存。 */
+const inheritablePlan = ref<InheritablePlanSource | null>(null);
+const inheriting = ref(false);
 /** 旧选材可能含补剂；选材卡不展示补剂。 */
 const selectionFoodItems = computed(() =>
   (session.value?.selection?.items ?? []).filter(
@@ -719,6 +767,18 @@ const running = computed(
 const closing = computed(
   () => runActive.value && session.value?.status !== "RUNNING",
 );
+/**
+ * 本单已有确认方案时，第 2 份不必等 AI 重新生成：
+ * 方案卡上方给一个“沿用这两组约束”的入口。条件都在纯函数里判定。
+ */
+const inheritPlanAction = computed(() =>
+  resolveInheritPlanAction({
+    source: inheritablePlan.value,
+    session: session.value,
+    running: running.value,
+  }),
+);
+const showInheritBanner = computed(() => inheritPlanAction.value !== "none");
 const statusLabel = computed(() => {
   const status = session.value?.status;
   if (runActive.value && status !== "RUNNING") return "正在收尾";
@@ -745,6 +805,35 @@ const statusType = computed(() => {
   if (status === "WAITING_USER") return "warning";
   return "info";
 });
+
+async function loadInheritablePlan() {
+  if (!props.draftId) return;
+  try {
+    inheritablePlan.value =
+      await recipeDesignerApi.getInheritablePlan(props.draftId);
+  } catch {
+    // 拿不到就不提示，不影响正常设计流程。
+    inheritablePlan.value = null;
+  }
+}
+
+/**
+ * 沿用本单已确认方案的两组约束：不用等 AI 先生成一份再覆盖。
+ * 后端会建好（或复用）会话，点完刷新就能看到方案卡。
+ */
+async function inheritPlanConstraints() {
+  if (inheriting.value || running.value) return;
+  inheriting.value = true;
+  try {
+    await recipeDesignerApi.inheritAgentPlan(props.draftId);
+    await loadSession();
+    ElMessage.success("已沿用本单已确认方案的两组约束，请确认");
+  } catch {
+    // API 拦截器提示
+  } finally {
+    inheriting.value = false;
+  }
+}
 
 async function loadSession() {
   if (!props.draftId) return;
@@ -991,6 +1080,7 @@ async function stop() {
 
 function handleOpen() {
   void loadSession();
+  void loadInheritablePlan();
 }
 
 function isNearBottom(element: HTMLElement, threshold = 96): boolean {
@@ -1043,7 +1133,11 @@ watch(
   () => {
     selectionCatalog = [];
     selectionChecked.value = [];
-    if (props.modelValue) void loadSession();
+    inheritablePlan.value = null;
+    if (props.modelValue) {
+      void loadSession();
+      void loadInheritablePlan();
+    }
   },
 );
 
@@ -1182,6 +1276,28 @@ watch(
   margin: 4px 0 0;
   white-space: pre-wrap;
   word-break: break-all;
+}
+.agent-inherit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: 8px;
+  background: var(--el-color-primary-light-9);
+}
+.agent-inherit__text {
+  flex: 1 1 240px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-regular);
+}
+.agent-plan__inherit {
+  margin: -2px 0 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .agent-plan {
   margin: 8px 0 12px;

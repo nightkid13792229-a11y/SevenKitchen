@@ -43,6 +43,14 @@ export interface AgentPlanNonNutrientConstraint {
   hard: boolean;
 }
 
+/** 两组约束沿用的来源：同订单里一份已确认方案（2026-11-29）。 */
+export interface AgentPlanInheritedFrom {
+  draftId: string;
+  name: string;
+  /** ISO 时间；来源方案确认的那一刻。 */
+  confirmedAt: string;
+}
+
 export interface AgentNutritionPlan {
   /** 方案定位，简短；不要复述档案里的年龄/体重/品种/BCS。 */
   summary: string;
@@ -53,6 +61,8 @@ export interface AgentNutritionPlan {
   /** 非数值约束，文案形式，展示在约束表格后面。 */
   nonNutrient: AgentPlanNonNutrientConstraint[];
   notes?: string;
+  /** 有值时表示两组约束沿用自该方案；摘要/理由仍是本份自己的。 */
+  inheritedFrom?: AgentPlanInheritedFrom;
 }
 
 export interface AgentSelectionItem {

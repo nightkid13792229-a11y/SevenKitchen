@@ -20,6 +20,7 @@ import type { PurchaseListRepository } from '../../domain/purchasing/purchase-li
 import type { OrderRepository } from '../../domain/order/order.repository';
 import { ProductionBatch, PackagingUnit } from '../../domain/production';
 import type { IngredientsUsageSnapshot } from '../../domain/production/packaging-unit.entity';
+import { MAX_RAW_PHOTOS } from '../../domain/production/packaging-unit.entity';
 import {
   PackagingUnitStatus,
   ProductionBatchStatus,
@@ -764,10 +765,10 @@ export class StaffProductionService {
       );
     }
 
-    // Validate photo count per upload (支持1-3张照片的累加上传)
-    if (photoUrls.length === 0 || photoUrls.length > 3) {
+    // Validate photo count per upload (支持 1-5 张照片的累加上传)
+    if (photoUrls.length === 0 || photoUrls.length > MAX_RAW_PHOTOS) {
       throw new BadRequestException(
-        `Each upload must contain 1-3 photos. Got ${photoUrls.length}`,
+        `每次最多上传 ${MAX_RAW_PHOTOS} 张照片，本次 ${photoUrls.length} 张`,
       );
     }
 
@@ -808,6 +809,16 @@ export class StaffProductionService {
       } else {
         this.logger.log(`[KitchenService] All existing photos are valid`);
       }
+    }
+
+    // 累计张数超限要在写库前拦住，并给出员工看得懂的中文提示。
+    // 否则 domain 层会抛 ValidationError，被全局兜底成 500，
+    // 员工端只能看到「上传失败: 500」，不知道是张数到了上限。
+    const currentPhotoCount = (unit.photosRaw || []).length;
+    if (currentPhotoCount + photoUrls.length > MAX_RAW_PHOTOS) {
+      throw new BadRequestException(
+        `备料照片最多 ${MAX_RAW_PHOTOS} 张，已经上传 ${currentPhotoCount} 张`,
+      );
     }
 
     // Update photosRaw field using domain method (累加模式，触发状态转换)

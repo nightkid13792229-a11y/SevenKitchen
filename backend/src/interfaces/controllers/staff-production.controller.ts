@@ -44,6 +44,7 @@ import { ApiResponseDto } from '../dto/common/response.dto';
 import { AuthGuard } from '../auth/auth.guard';
 import { StaffGuard } from '../guards/role.guard';
 import { UserId, UserRole } from '../auth/user.decorator';
+import { MAX_RAW_PHOTOS } from '../../domain/production/packaging-unit.entity';
 
 @ApiTags('Staff Production')
 @Controller('api/v1/staff/production')
@@ -196,7 +197,7 @@ export class StaffProductionController {
 
   @Post('packaging-units/:id/photos')
   @ApiOperation({
-    summary: 'Upload production preparation photos (2-3 photos)',
+    summary: 'Upload production preparation photos (2-5 photos)',
   })
   @ApiParam({
     name: 'id',
@@ -204,7 +205,7 @@ export class StaffProductionController {
     example: 'uuid',
   })
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FilesInterceptor('files', 3))
+  @UseInterceptors(FilesInterceptor('files', MAX_RAW_PHOTOS))
   @ApiResponse({
     status: 200,
     description: 'Photos uploaded successfully',
@@ -228,11 +229,11 @@ export class StaffProductionController {
         };
       }
 
-      if (files.length > 3) {
+      if (files.length > MAX_RAW_PHOTOS) {
         console.log('[uploadProductionPhotos] Too many files:', files.length);
         return {
           code: 400,
-          message: '最多只能上传3张照片',
+          message: `最多只能上传${MAX_RAW_PHOTOS}张照片`,
           data: null,
         };
       }
@@ -473,10 +474,10 @@ export class StaffProductionController {
     @UploadedFiles() files: Express.Multer.File[],
   ): Promise<ApiResponseDto<any>> {
     // Validate file count
-    if (!files || files.length < 2 || files.length > 3) {
+    if (!files || files.length < 2 || files.length > MAX_RAW_PHOTOS) {
       return {
         code: 400,
-        message: '必须上传2-3张照片',
+        message: `必须上传2-${MAX_RAW_PHOTOS}张照片`,
         data: null,
       };
     }

@@ -19,6 +19,15 @@ export interface IngredientsUsageSnapshot {
 
 export type ProductionResultStatus = 'NORMAL' | 'SURPLUS' | 'SHORTAGE';
 
+/**
+ * 备料照片上限。
+ *
+ * 员工端界面从「2-3 张」放开到「2-5 张」后，这里一直还卡在 3 张，
+ * 导致第 4 张上传必然失败（并且被包成 500）。上限只在这里定义一份，
+ * 服务层和控制器都引用它，避免三处各写一个数字再次跑偏。
+ */
+export const MAX_RAW_PHOTOS = 5;
+
 export interface ProductionResultInput {
   resultStatus?: ProductionResultStatus;
   surplusG?: number;
@@ -224,8 +233,8 @@ export class PackagingUnit {
   /**
    * Upload raw material photos (原料照片上传)
    * 支持累加模式：每次调用追加新照片到现有列表
-   * Triggers status transition from PENDING to COMPLETED when reaching 2-3 photos
-   * @param photoUrls Array of photo URLs (1-3 photos per upload)
+   * 员工端允许每口锅累计 2-5 张备料照片
+   * @param photoUrls Array of photo URLs (1-5 photos per upload)
    * @returns boolean indicating if order should transition to FREEZING
    */
   uploadPhotos(photoUrls: string[]): boolean {
@@ -239,16 +248,16 @@ export class PackagingUnit {
     const updatedPhotos = [...existingPhotos, ...photoUrls];
 
     // Validate total count
-    if (updatedPhotos.length > 3) {
+    if (updatedPhotos.length > MAX_RAW_PHOTOS) {
       throw new ValidationError(
-        `Total photos cannot exceed 3. Currently have ${existingPhotos.length}, trying to add ${photoUrls.length}`,
+        `Total photos cannot exceed ${MAX_RAW_PHOTOS}. Currently have ${existingPhotos.length}, trying to add ${photoUrls.length}`,
       );
     }
 
     // Save updated photos array
     this.photosRaw = updatedPhotos;
 
-    // Transition to COMPLETED when reaching 2-3 photos (PENDING -> COMPLETED)
+    // Transition to COMPLETED when reaching 2+ photos (PENDING -> COMPLETED)
     const shouldTriggerOrderFreezing =
       this.status === PackagingUnitStatus.PENDING && updatedPhotos.length >= 2;
     if (shouldTriggerOrderFreezing) {
@@ -263,15 +272,15 @@ export class PackagingUnit {
   /**
    * Replace raw material photos (原料照片替换)
    * Used in FREEZING state to update photos without triggering order status change
-   * @param photoUrls Array of photo URLs (2-3 photos required)
+   * @param photoUrls Array of photo URLs (2-5 photos required)
    */
   replacePhotos(photoUrls: string[]): void {
     if (
       !Array.isArray(photoUrls) ||
       photoUrls.length < 2 ||
-      photoUrls.length > 3
+      photoUrls.length > MAX_RAW_PHOTOS
     ) {
-      throw new ValidationError('Must upload 2-3 photos');
+      throw new ValidationError(`Must upload 2-${MAX_RAW_PHOTOS} photos`);
     }
 
     this.photosRaw = photoUrls;

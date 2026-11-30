@@ -304,6 +304,7 @@ import { getBaseUrl } from '../../utils/config';
 import { calculateSupplementAmountForProduction } from '../../utils/supplement-nutrients';
 import { hasAllergyText as isAllergyNote } from './utils/note';
 import { formatWeightG } from './utils/format';
+import { resolveUploadErrorMessage } from './utils/upload-error';
 
 // 格式化函数
 function formatDecimal(value: number | null | undefined, decimals: number = 2): string {
@@ -873,7 +874,10 @@ const uploadSinglePhoto = async (task: UploadTask) => {
         throw new Error(response.message || '上传失败');
       }
     } else {
-      throw new Error(`上传失败: ${uploadRes.statusCode}`);
+      // 4xx 时后端会写清原因（比如张数已到上限），别只给员工看一个 500。
+      throw new Error(
+        resolveUploadErrorMessage(uploadRes.statusCode, uploadRes.data)
+      );
     }
   } catch (error: any) {
     console.error('[UploadSinglePhoto] Upload failed:', error);

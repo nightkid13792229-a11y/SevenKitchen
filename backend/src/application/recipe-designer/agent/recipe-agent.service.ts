@@ -47,6 +47,8 @@ import {
   PHASE_TOOL_BUDGET,
   forceProposeToolFor,
   phaseSystemLine,
+  shouldForceEditAfterPreview,
+  shouldRejectEmptyDraftPreview,
   toolsForForcedCall,
   toolsForPhase,
   type AgentPhase,
@@ -1221,6 +1223,21 @@ export class RecipeAgentService implements OnModuleInit {
     // 阶段白名单：PLAN/SELECT 阶段写工具根本不出现在模型面前。
     const tools = toolsForPhase(phase, flow);
 
+    /**
+     * 本段草稿里是否已经有食材。
+     *
+     * 空草稿上试算没有意义，也补不上任何缺口。2026-11-30 线上：草稿 0 项，
+     * 模型照样试算了 193 次，一次都没写。
+     */
+    const draftBefore = await port.readDraft();
+    let itemsInDraft = draftBefore.items.length;
+    /** 连续试算、但一次都没落地的次数。 */
+    let previewsSinceEdit = 0;
+    /** 空草稿上被拒绝的试算次数；连着来第二次就强制先写。 */
+    let emptyPreviewRejections = 0;
+    /** 到上限就强制先把配比写进草稿，而不是继续试算。 */
+    let forceEditRecipe = false;
+
     let messages = await this.buildMessages(sessionId, message, phase, flow);
     let toolCalls = 0;
     let editsSinceAssess = 0;
@@ -1279,7 +1296,9 @@ export class RecipeAgentService implements OnModuleInit {
         ? 'read_design_context'
         : forceAsk
           ? 'ask'
-          : forceProposeTool;
+          : forceEditRecipe
+            ? 'edit_recipe'
+            : forceProposeTool;
       // 防止盲改：连续改配方 20 次还没评估，先强制跑一次评估。
       if (
         !forcedTool &&
@@ -1412,6 +1431,15 @@ export class RecipeAgentService implements OnModuleInit {
               );
               await this.markWaiting(sessionId);
               return;
+            } else if (forcedTool === 'edit_recipe') {
+              // 连续两次都没写进草稿：别再假装能自动落地，交回用户。
+              await this.appendMessage(
+                sessionId,
+                'ASSISTANT',
+                '我没能把食材写进配方，先停在这里。请直接把食材和克数发给我，或告诉我先写哪几项。',
+              );
+              await this.markWaiting(sessionId);
+              return;
             } else if (forcedTool === 'propose_selection') {
               // 与方案阶段同理：长工具历史会让模型无视 tool_choice。
               const fallback = await this.callSelectionSynthesis({
@@ -1493,6 +1521,7 @@ export class RecipeAgentService implements OnModuleInit {
       let pendingForceAsk = false;
       let pendingProposeRepair: string | null = null;
       let pendingSelectionRepair: string | null = null;
+      let pendingEditNudge: string | null = null;
 
       for (const call of calls) {
         if (toolCalls >= phaseMaxToolCalls) {
@@ -1516,7 +1545,25 @@ export class RecipeAgentService implements OnModuleInit {
         let images: KnowledgePageImage[] = [];
         let contextImages: DesignContextImage[] = [];
 
-        if (findKey && zeroHitQueries.has(findKey)) {
+        if (
+          shouldRejectEmptyDraftPreview({
+            phase,
+            toolName: call.function.name,
+            itemsInDraft,
+          })
+        ) {
+          // 空草稿上试算没有意义：先把已确认清单写进配方。
+          // 2026-11-30 线上：草稿 0 项，模型连试 193 次，配方一个字没写。
+          outcome = fail(
+            'PREVIEW_WITHOUT_ITEMS',
+            '草稿里还没有食材，试算没有意义，也合不上任何缺口。请直接用 edit_recipe 把已确认的食材清单（含克数）写入配方，再评估。',
+          );
+          emptyPreviewRejections += 1;
+          // 第一次只提醒（模型可能还要先查档案拿 id）；连着第二次才强制。
+          if (emptyPreviewRejections >= 2) forceEditRecipe = true;
+          pendingEditNudge =
+            '草稿还是空的。不要再用 preview_assessment；先调用 edit_recipe 把已确认清单写进配方。';
+        } else if (findKey && zeroHitQueries.has(findKey)) {
           // 同一条查询已经 0 命中过：不再打后端，直接让模型换词。
           outcome = fail(
             'DUPLICATE_ZERO_HIT_QUERY',
@@ -1553,9 +1600,34 @@ export class RecipeAgentService implements OnModuleInit {
             editsSinceAssess = 0;
           } else if (call.function.name === 'edit_recipe' && outcome.ok) {
             editsSinceAssess += 1;
+            // 以草稿真实状态为准：可能只成功了一部分，也可能一项都没落。
+            itemsInDraft = (await port.readDraft()).items.length;
+            if (itemsInDraft > 0) {
+              previewsSinceEdit = 0;
+              emptyPreviewRejections = 0;
+              forceEditRecipe = false;
+            }
           }
           if (call.function.name === 'read_design_context' && outcome.ok) {
             designContextJson = JSON.stringify(outcome.data).slice(0, 20000);
+          }
+
+          if (
+            phase === 'DESIGN' &&
+            call.function.name === 'preview_assessment'
+          ) {
+            previewsSinceEdit += 1;
+            if (
+              shouldForceEditAfterPreview({
+                phase,
+                toolName: call.function.name,
+                previewsSinceEdit,
+              })
+            ) {
+              // 扫克数不算进展：连续几次都只有试算，强制先落地。
+              forceEditRecipe = true;
+              pendingEditNudge = `已经试算 ${previewsSinceEdit} 次还没写进配方。现在必须先用 edit_recipe 把配比落地，再评估；不要继续扫克数。`;
+            }
           }
 
           if (call.function.name === 'kb_find') {
@@ -1878,6 +1950,9 @@ export class RecipeAgentService implements OnModuleInit {
       // 全部 tool 消息写完后，再追加零命中提示/图片消息。
       if (pendingZeroHitNudge) {
         messages.push({ role: 'system', content: pendingZeroHitNudge });
+      }
+      if (pendingEditNudge) {
+        messages.push({ role: 'system', content: pendingEditNudge });
       }
       if (pendingProposeRepair) {
         messages.push({ role: 'system', content: pendingProposeRepair });

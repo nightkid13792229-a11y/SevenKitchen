@@ -61,9 +61,24 @@ export function toolsForForcedCall(
   tools: DeepSeekToolDefinition[],
   forcedTool: string | null,
 ): DeepSeekToolDefinition[] {
-  if (forcedTool !== 'assess') return tools;
-  const only = tools.filter((tool) => tool.function.name === 'assess');
-  return only.length > 0 ? only : tools;
+  if (forcedTool === 'assess') {
+    const only = tools.filter((tool) => tool.function.name === 'assess');
+    return only.length > 0 ? only : tools;
+  }
+  if (forcedTool === 'edit_recipe') {
+    // 强制落地时把试算/评估从工具表里拿掉，只留写配方和必要的只读查询。
+    // 2026-11-30：用户说「写入配方」，模型仍然连试 10 次一次没写。
+    const keep = new Set([
+      'edit_recipe',
+      'read_draft',
+      'find_food',
+      'read_nutrition_profile',
+      'match_food_name',
+    ]);
+    const only = tools.filter((tool) => keep.has(tool.function.name));
+    return only.length > 0 ? only : tools;
+  }
+  return tools;
 }
 
 export function toolsForPhase(
@@ -86,6 +101,40 @@ export function toolsForPhase(
   if (flow !== 'ORDER') return tools;
   return tools.map((tool) =>
     tool.function.name === 'write_copy' ? WRITE_COPY_ORDER_TOOL : tool,
+  );
+}
+
+/**
+ * 配方阶段连续试算多少次还没写进草稿，就强制先写。
+ *
+ * 2026-11-30 线上：用户明确说「把食材写入配方」，模型仍然连试 10 次一次没写；
+ * 更早一次在同一组食材上扫了 197 次。写工具没有被调用，缺口就永远合不上。
+ */
+export const MAX_PREVIEWS_BEFORE_EDIT = 3;
+
+/** 空草稿上的试算没有意义：直接拒绝，并要求先写配方。 */
+export function shouldRejectEmptyDraftPreview(input: {
+  phase: AgentPhase;
+  toolName: string;
+  itemsInDraft: number;
+}): boolean {
+  return (
+    input.phase === 'DESIGN' &&
+    input.toolName === 'preview_assessment' &&
+    input.itemsInDraft === 0
+  );
+}
+
+/** 试算次数到上限：下一步强制先写配方，不再继续扫克数。 */
+export function shouldForceEditAfterPreview(input: {
+  phase: AgentPhase;
+  toolName: string;
+  previewsSinceEdit: number;
+}): boolean {
+  return (
+    input.phase === 'DESIGN' &&
+    input.toolName === 'preview_assessment' &&
+    input.previewsSinceEdit >= MAX_PREVIEWS_BEFORE_EDIT
   );
 }
 

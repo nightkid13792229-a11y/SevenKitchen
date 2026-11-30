@@ -582,7 +582,7 @@ describe('FinanceExpenseService', () => {
     expect(r.total).toBe(11400);
   });
 
-  it('同月已有固定费用账单时，同类别的报销跳过（以账单为准，不双算）', async () => {
+  it('同月已有固定费用账单时，同类别的报销照样计入（不跳过，宁可重复不可漏记）', async () => {
     const prisma: any = makePrisma({
       bills: [
         {
@@ -605,10 +605,11 @@ describe('FinanceExpenseService', () => {
 
     const r = await makeService(prisma).getExpense(period, 0);
 
-    // 房租只认账单那 6000；水电没有账单，报销的 400 仍然计入
-    expect(findCategory(r, 'RENT')).toMatchObject({ amount: 6000 });
+    // 2026-11-30 起不再按类别跳过：账单 6000 + 报销 6000 都算（明细里会标「疑似重复」）；
+    // 水电没有账单，报销的 400 照算
+    expect(findCategory(r, 'RENT')).toMatchObject({ amount: 12000 });
     expect(findCategory(r, 'UTILITIES')).toMatchObject({ amount: 400 });
-    expect(r.total).toBe(6400);
+    expect(r.total).toBe(12400);
   });
 
   it('社保/税费仍由固定费用账单承担，报销里的这两类不计入', async () => {

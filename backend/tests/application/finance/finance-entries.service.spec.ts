@@ -1467,7 +1467,7 @@ describe('FinanceEntriesService', () => {
     );
   });
 
-  it('报销房租被同月账单覆盖时跳过：明细相加仍等于汇总合计', async () => {
+  it('报销房租与同月账单金额相同时照算并标提醒：明细相加仍等于汇总合计', async () => {
     const prisma: any = makePrisma({
       bills: [
         {
@@ -1506,16 +1506,21 @@ describe('FinanceEntriesService', () => {
       (item) => item.direction === 'EXPENSE',
     );
 
-    // 房租只出现一次（账单 6000），报销里的房租被跳过；工具 25 照常计入
-    expect(expense.total).toBe(6025);
+    // 2026-11-30 起不再按类别跳过：账单 6000 + 报销房租 6000（标提醒）+ 工具 25
+    expect(expense.total).toBe(12025);
     expect(sum(expenseRows)).toBe(expense.total);
     const rentRows = expenseRows.filter(
       (item) => item.categoryId === catId('RENT'),
     );
-    expect(rentRows).toHaveLength(1);
-    expect(rentRows[0]).toMatchObject({ sourceType: 'BILL', amount: 6000 });
+    expect(rentRows).toHaveLength(2);
+    expect(rentRows.filter((item) => item.sourceType === 'BILL')).toMatchObject([
+      { amount: 6000 },
+    ]);
+    expect(
+      rentRows.find((item) => item.sourceType === 'REIMBURSEMENT')?.title,
+    ).toContain('疑似与固定账单重复');
     expect(
       expenseRows.filter((item) => item.sourceType === 'REIMBURSEMENT'),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
   });
 });

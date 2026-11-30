@@ -669,8 +669,9 @@ export const REIMBURSEMENT_EXPENSE_STATUSES: readonly ReimbursementStatus[] = [
  * 报销杂费出明细行时的类别解析：`customFees[].category` 按 `code` 映射到
  * 类别字典（工具 / 杂物 / 其它 / 房租 / 水电 / 工资）。
  *
- * 房租/水电/工资如果同月已经有一张固定费用账单，由账单承担、
- * 这里跳过该笔报销（见 `loadBilledCategoryMonths`），避免同一笔钱算两次。
+ * 2026-11-30 起不再按「同月同类有账单」跳过报销：那样会把不同笔的钱一起吞掉
+ * （年付账单能挡住整整一年），而且报表上看不出少了什么。现在照算，
+ * 只在金额也对得上时加一句提醒（见 `indexBilledCategoryAmounts`）。
  */
 
 /** 报销单取数的最小字段（报销金额已经由采购/账单口径承担，这里只看自定义费） */
@@ -686,49 +687,95 @@ type ReimbursementRow = Prisma.ReimbursementGetPayload<{
   select: typeof REIMBURSEMENT_EXPENSE_SELECT;
 }>;
 
-/** 账单去重只看「覆盖哪几个月 + 哪个类别」 */
-const BILL_CATEGORY_MONTH_SELECT = {
+/** 账单「覆盖哪几个月 + 哪个类别 + 多少钱」 */
+const BILL_CATEGORY_AMOUNT_SELECT = {
   categoryId: true,
+  amount: true,
   recognitionStart: true,
   recognitionEnd: true,
 } satisfies Prisma.ExpenseBillSelect;
 
-/** 「费用所属月 + 类别 id」的键：同一月同一类别只认一个来源 */
+/** 「费用所属月 + 类别 id」的键 */
 function billedCategoryKey(month: string, categoryId: string): string {
   return `${month}|${categoryId}`;
 }
 
 /**
- * 期间内固定费用账单已覆盖的「（费用所属月, 类别）」集合。
+ * 「（费用所属月, 类别）→ 账单涉及的金额（分）」。
  *
- * 报销里的房租/水电/工资如果同月已有账单，就跳过该笔报销（以账单为准），
- * 否则同一笔钱会进两次成本。账单按服务期覆盖的**每个月**都登记，
- * 年付/季付账单在中间月份也能挡住对应的报销。
+ * 每个键下存两类金额：账单**总额**和该月的**月摊额**。
+ * 用途只有一个：给同月同类别、金额也对得上的报销加一句「疑似重复」提醒。
+ * 它**不参与取舍**——报销金额一律照算，少了哪笔账在报表上就看得见。
  */
-export async function loadBilledCategoryMonths(
+export type BilledCategoryAmounts = ReadonlyMap<string, ReadonlySet<number>>;
+
+type BilledBillRow = {
+  categoryId: string | null;
+  amount: unknown;
+  recognitionStart: Date;
+  recognitionEnd: Date;
+};
+
+/** 把账单总额按服务月份摊开，口径与 `buildBillExpenseLines` 一致（余数给前面的月份） */
+function splitBillAmountByMonth(
+  amountCents: number,
+  monthCount: number,
+): number[] {
+  const sign = amountCents < 0 ? -1 : 1;
+  const absCents = Math.abs(amountCents);
+  const base = Math.floor(absCents / monthCount);
+  const remainder = absCents - base * monthCount;
+  return Array.from({ length: monthCount }, (_, index) =>
+    index < remainder ? sign * (base + 1) : sign * base,
+  );
+}
+
+/**
+ * 账单 → 「（月, 类别）→ {总额, 月摊额}」索引。
+ *
+ * 年付账单（如 450 元 / 12 个月）在每个覆盖月里都能被命中，
+ * 这样「报了整年 450」和「报了当月 37.5」两种写法都能识别出来。
+ */
+export function indexBilledCategoryAmounts(
+  bills: readonly BilledBillRow[],
+): Map<string, Set<number>> {
+  const index = new Map<string, Set<number>>();
+  for (const bill of bills) {
+    if (!bill.categoryId) continue;
+    const months = monthKeysBetween(
+      bill.recognitionStart,
+      bill.recognitionEnd,
+    );
+    if (months.length === 0) continue;
+    const totalCents = toCents(bill.amount);
+    if (totalCents === 0) continue;
+    const shares = splitBillAmountByMonth(totalCents, months.length);
+    months.forEach((month, position) => {
+      const key = billedCategoryKey(month, bill.categoryId as string);
+      const bucket = index.get(key) ?? new Set<number>();
+      bucket.add(Math.abs(totalCents));
+      bucket.add(Math.abs(shares[position]));
+      index.set(key, bucket);
+    });
+  }
+  return index;
+}
+
+/** 期间内固定费用账单的「（月, 类别）→ 金额」索引 */
+export async function loadBilledCategoryAmounts(
   prisma: ExpensePrisma,
   period: FinancePeriod,
-): Promise<Set<string>> {
+): Promise<BilledCategoryAmounts> {
   const bills = await prisma.expenseBill.findMany({
     where: {
       status: { notIn: NON_EXPENSE_BILL_STATUSES },
       recognitionStart: { lte: period.to },
       recognitionEnd: { gte: period.from },
     },
-    select: BILL_CATEGORY_MONTH_SELECT,
+    select: BILL_CATEGORY_AMOUNT_SELECT,
   });
 
-  const covered = new Set<string>();
-  for (const bill of bills) {
-    if (!bill.categoryId) continue;
-    for (const key of monthKeysBetween(
-      bill.recognitionStart,
-      bill.recognitionEnd,
-    )) {
-      covered.add(billedCategoryKey(key, bill.categoryId));
-    }
-  }
-  return covered;
+  return indexBilledCategoryAmounts(bills);
 }
 
 /**
@@ -745,7 +792,9 @@ function isCustomFeeObject(value: unknown): value is Record<string, unknown> {
  * 金额取 `customFees[].amount`，按 `submittedAt` 归月，付款方是员工个人
  * （报销就是员工先垫的钱）。采购清单、平台运费/包装费都不在这里算：
  * 采购清单走采购支出、平台费用由固定费用账单/采购口径承担，避免同一笔钱两次进成本。
- * 房租/水电/工资同理：同月已有固定费用账单时，`billedCategoryMonths` 会命中并跳过。
+ *
+ * 同月同类别已有固定费用账单时**照算不跳过**：钱确实付了，账上就不能少。
+ * `billedCategoryAmounts` 只用来在金额也对得上时补一句「疑似重复」提醒。
  *
  * 状态与月份在这里再兜一次：真实查询已下推 where，mock/老数据不走查询时
  * 也不能把驳回单或期间外的金额算进来。
@@ -754,7 +803,7 @@ export function buildReimbursementExpenseLines(
   reimbursement: ReimbursementRow,
   period: FinancePeriod,
   categoryLookup?: FinanceCategoryLookup,
-  billedCategoryMonths?: ReadonlySet<string>,
+  billedCategoryAmounts?: BilledCategoryAmounts,
 ): FinanceExpenseLine[] {
   if (!REIMBURSEMENT_EXPENSE_STATUSES.includes(reimbursement.status)) {
     return [];
@@ -785,15 +834,18 @@ export function buildReimbursementExpenseLines(
       const description =
         typeof fee.description === 'string' ? fee.description.trim() : '';
       const category = categoryLookup?.byCode.get(categoryCode);
-      // 同月已有固定费用账单：以账单为准，这笔报销不再计入（防双算）
-      if (
-        category &&
-        billedCategoryMonths?.has(
-          billedCategoryKey(monthKey(reimbursement.submittedAt), category.id),
-        )
-      ) {
-        return null;
-      }
+      const title = `报销杂费 · ${description || category?.name || categoryName}`;
+      const billedAmounts =
+        category && billedCategoryAmounts
+          ? billedCategoryAmounts.get(
+              billedCategoryKey(
+                monthKey(reimbursement.submittedAt),
+                category.id,
+              ),
+            )
+          : undefined;
+      // 金额也对得上才提醒：不同笔的钱（27 元 vs 剪映月摊 37.5 元）不该被标成重复
+      const looksDuplicated = billedAmounts?.has(amountCents) ?? false;
       return {
         // 按 code 找类别 id：报销类别被改名后仍命中同一个类别
         categoryId: category?.id ?? null,
@@ -804,7 +856,9 @@ export function buildReimbursementExpenseLines(
         // 同一张报销单可能有多笔同类杂费，只用类别会撞 id
         rowId: `${reimbursement.id}:${categoryCode}:${index}`,
         sourceNo: reimbursement.claimNumber,
-        title: `报销杂费 · ${description || category?.name || categoryName}`,
+        title: looksDuplicated
+          ? `${title}（疑似与固定账单重复，请核对）`
+          : title,
         // 报销就是员工先垫的钱，默认从「我的微信」出
         payerAccount: 'PERSONAL_WECHAT',
       };
@@ -818,8 +872,8 @@ export async function loadReimbursementExpenseLines(
   period: FinancePeriod,
   categoryLookup?: FinanceCategoryLookup,
 ): Promise<FinanceExpenseLine[]> {
-  // 账单覆盖情况与报销单并行取：报销行要按「同月同类已有账单」去重
-  const [reimbursements, billedCategoryMonths] = await Promise.all([
+  // 账单金额与报销单并行取：只用来判断要不要加「疑似重复」提醒
+  const [reimbursements, billedCategoryAmounts] = await Promise.all([
     prisma.reimbursement.findMany({
       where: {
         status: { in: [...REIMBURSEMENT_EXPENSE_STATUSES] },
@@ -827,7 +881,7 @@ export async function loadReimbursementExpenseLines(
       },
       select: REIMBURSEMENT_EXPENSE_SELECT,
     }),
-    loadBilledCategoryMonths(prisma, period),
+    loadBilledCategoryAmounts(prisma, period),
   ]);
 
   return reimbursements.flatMap((reimbursement) =>
@@ -835,7 +889,7 @@ export async function loadReimbursementExpenseLines(
       reimbursement,
       period,
       categoryLookup,
-      billedCategoryMonths,
+      billedCategoryAmounts,
     ),
   );
 }

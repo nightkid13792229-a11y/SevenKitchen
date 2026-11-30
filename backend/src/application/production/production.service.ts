@@ -34,6 +34,15 @@ import {
   type ProductionCostSettlementRunner,
 } from './production-cost-settlement.tokens';
 
+/**
+ * 分锅重量的比较容差（克）。
+ *
+ * 损耗率是小数（如 1.05），"除回净重再乘损耗率"的往返运算会留下 1e-13 量级的
+ * 浮点尾差；厨房秤精度只有 0.1g，用 0.01g 容差吸收尾差，避免把尾差当成
+ * "还有订单没装完"，从而多开一口 0g 的空锅。
+ */
+const WEIGHT_EPSILON_G = 0.01;
+
 export const PRODUCTION_BATCH_REPOSITORY = Symbol('ProductionBatchRepository');
 
 export interface CreateProductionBatchDto {
@@ -326,20 +335,33 @@ export class ProductionService {
       // 获取损耗率（所有订单的损耗率应该相同，因为都是同一个recipe）
       const lossRate = group.recipeSnapshot.production_loss_rate || 1.07;
 
-      let remainingRawWeight = group.totalRawWeightG;
+      const overflowTolerance = 0.05; // 5% 溢出容差
+
+      // 剩余量直接由队列重算：所有订单都装完时它精确归零，
+      // 不会像"总重 - 锅重"那样在浮点减法里留下 1e-13 的尾巴
+      const sumQueuedRawWeight = () =>
+        group.itemQueue.reduce((sum, item) => sum + item.rawWeightNeededG, 0);
+
+      let remainingRawWeight = sumQueuedRawWeight();
       let potNumber = 1; // 锅序号
 
-      // 分锅循环：只要还有剩余生肉重量，就继续创建锅
-      while (remainingRawWeight > 0) {
-        // 计算本锅的净重：固定 maxCapacityG（5000g），最多允许 5% 溢出
-        const overflowTolerance = 0.05; // 5% 溢出容差
-        const maxNetWeightForThisPot = Math.min(
-          maxCapacityG * (1 + overflowTolerance),
-          remainingRawWeight / lossRate,
+      // 分锅循环：只要队列里还有有效重量，就继续创建锅
+      while (
+        remainingRawWeight > WEIGHT_EPSILON_G &&
+        group.itemQueue.length > 0
+      ) {
+        // 本锅生肉上限 = 单锅净重上限 × 损耗率。
+        // 直接从生肉口径取数，避免"先除回净重、再乘损耗率"的往返舍入误差
+        const currentPotRawWeight = Math.min(
+          maxCapacityG * (1 + overflowTolerance) * lossRate,
+          remainingRawWeight,
         );
 
-        // 计算本锅的生肉重量 = 净重 × 损耗率
-        const currentPotRawWeight = maxNetWeightForThisPot * lossRate;
+        // 本锅净重（用于显示）：固定 maxCapacityG（5000g），最多允许 5% 溢出
+        const maxNetWeightForThisPot = Math.min(
+          maxCapacityG * (1 + overflowTolerance),
+          currentPotRawWeight / lossRate,
+        );
 
         this.logger.debug(
           `[createProductionBatch] Creating pot #${potNumber}: net=${maxNetWeightForThisPot.toFixed(2)}g, raw=${currentPotRawWeight.toFixed(2)}g, remaining raw=${remainingRawWeight.toFixed(2)}g`,
@@ -352,12 +374,15 @@ export class ProductionService {
         // FIFO分配订单到本锅（允许订单拆分）
         while (
           group.itemQueue.length > 0 &&
-          allocatedRawWeight < currentPotRawWeight
+          allocatedRawWeight < currentPotRawWeight - WEIGHT_EPSILON_G
         ) {
           const nextItem = group.itemQueue[0]; // 预读队列头部
           const remainingCapacity = currentPotRawWeight - allocatedRawWeight;
 
-          if (nextItem.rawWeightNeededG <= remainingCapacity) {
+          if (
+            nextItem.rawWeightNeededG <=
+            remainingCapacity + WEIGHT_EPSILON_G
+          ) {
             // 订单可以完全放入本锅
             group.itemQueue.shift();
 
@@ -373,13 +398,23 @@ export class ProductionService {
             // 订单需要拆分：部分分配到本锅
             const partialRawWeight = remainingCapacity;
 
+            // 剩余容量不足 0.01g 时不要再拆，否则会拆出一笔"0g 的订单"进下一锅
+            if (partialRawWeight <= WEIGHT_EPSILON_G) {
+              break;
+            }
+
             // 记录部分分配
             rawMaterialAllocations[nextItem.orderItemId] = partialRawWeight;
             allocatedRawWeight += partialRawWeight;
 
             // 更新队列中该订单的剩余生肉重量
             nextItem.rawWeightNeededG -= partialRawWeight;
-            nextItem.quantityG -= partialRawWeight / lossRate; // 同步更新净重
+            if (nextItem.rawWeightNeededG <= WEIGHT_EPSILON_G) {
+              // 尾差不足 0.01g，视为已装完，别把空订单带进下一锅
+              group.itemQueue.shift();
+              nextItem.rawWeightNeededG = 0;
+            }
+            nextItem.quantityG = nextItem.rawWeightNeededG / lossRate; // 同步更新净重
 
             this.logger.debug(
               `[createProductionBatch] Partially assigned item ${nextItem.orderItemId} to pot #${potNumber}: allocated=${partialRawWeight.toFixed(2)}g, remaining=${nextItem.rawWeightNeededG.toFixed(2)}g`,
@@ -388,6 +423,14 @@ export class ProductionService {
             // 停止分配（本锅已满）
             break;
           }
+        }
+
+        // 没分到有效重量就不开锅（旧实现会在这里开出一口 0g 空锅）
+        if (allocatedRawWeight <= WEIGHT_EPSILON_G) {
+          this.logger.warn(
+            `[createProductionBatch] 食谱 ${group.recipeSnapshotId} 第 ${potNumber} 锅没有分到有效重量，跳过`,
+          );
+          break;
         }
 
         // 创建PackagingUnit
@@ -423,8 +466,8 @@ export class ProductionService {
           `[createProductionBatch] Created pot #${potNumber}: ${maxNetWeightForThisPot.toFixed(2)}g net (${currentPotRawWeight.toFixed(2)}g raw), ${sourceOrderItemIds.length} order(s)`,
         );
 
-        // 更新剩余生肉重量：扣减本锅的理论生肉重量（而不是实际填充量）
-        remainingRawWeight -= currentPotRawWeight;
+        // 更新剩余生肉重量：直接由队列重算，装完即精确归零
+        remainingRawWeight = sumQueuedRawWeight();
         potNumber++;
       }
 
@@ -456,6 +499,34 @@ export class ProductionService {
       }
     }
 
+    // Phase 2.5.1: 校验每个食谱组的锅次生肉合计 = 订单生肉合计
+    // 防止分锅/匀锅时因浮点误差悄悄丢重或多重（容差 0.01g）
+    for (const [productionGroupKey, group] of productionGroups.entries()) {
+      const recipeUnits = packagingUnits.filter(
+        (unit) => (unit as any).productionGroupKey === productionGroupKey,
+      );
+      const actualRawWeightG = recipeUnits.reduce((sum, unit) => {
+        const allocations = ((unit as any).rawMaterialAllocations ??
+          {}) as Record<string, number>;
+        return (
+          sum +
+          Object.values(allocations).reduce(
+            (total, weight) => total + weight,
+            0,
+          )
+        );
+      }, 0);
+
+      if (
+        Math.abs(actualRawWeightG - group.totalRawWeightG) > WEIGHT_EPSILON_G
+      ) {
+        throw new Error(
+          `分锅总重不一致（食谱 ${group.recipeSnapshotId}）：` +
+            `锅次生肉合计=${actualRawWeightG.toFixed(2)}g，订单生肉合计=${group.totalRawWeightG.toFixed(2)}g`,
+        );
+      }
+    }
+
     this.logger.log(
       `[createProductionBatch] Total packaging units created: ${packagingUnits.length}`,
     );
@@ -477,7 +548,7 @@ export class ProductionService {
       const lossRate = unit.recipeSnapshot.production_loss_rate || 1.07;
       const expectedRawWeight = unit.totalProductionG * lossRate;
 
-      if (Math.abs(totalRawWeight - expectedRawWeight) > 1) {
+      if (Math.abs(totalRawWeight - expectedRawWeight) > WEIGHT_EPSILON_G) {
         this.logger.error(
           `[createProductionBatch] 数据完整性错误！锅 ${unit.id}: ` +
             `分配总和=${totalRawWeight.toFixed(2)}g, 预期=${expectedRawWeight.toFixed(2)}g`,
@@ -679,7 +750,10 @@ export class ProductionService {
       const totalRawWeightG = netWeightG * lossRate;
       // 均分到几口锅：每锅都不超过产能（含 5% 溢出容差）
       const potCapacityRawG = maxCapacityG * 1.05;
-      const potCount = Math.max(1, Math.ceil(totalRawWeightG / potCapacityRawG));
+      const potCount = Math.max(
+        1,
+        Math.ceil(totalRawWeightG / potCapacityRawG),
+      );
       const rawPerPot = totalRawWeightG / potCount;
       const netPerPot = rawPerPot / lossRate;
 
@@ -739,7 +813,6 @@ export class ProductionService {
     );
     return savedBatch;
   }
-
 
   /**
    * Get production batch by ID with full details
@@ -1514,14 +1587,10 @@ export class ProductionService {
     const targetOriginalWeight = targetPot.totalProductionG;
 
     // 2. 更新生肉重量分配
-    const sourceAllocations = (sourcePot as any).rawMaterialAllocations as Record<
-      string,
-      number
-    >;
-    const targetAllocations = (targetPot as any).rawMaterialAllocations as Record<
-      string,
-      number
-    >;
+    const sourceAllocations = (sourcePot as any)
+      .rawMaterialAllocations as Record<string, number>;
+    const targetAllocations = (targetPot as any)
+      .rawMaterialAllocations as Record<string, number>;
 
     // 计算需要转移的生肉重量（净重 × 损耗率）
     const transferRawWeightG = transferNetWeightG * lossRate;

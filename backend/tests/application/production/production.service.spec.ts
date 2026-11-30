@@ -535,6 +535,87 @@ describe('ProductionService - Phase 8.10', () => {
     });
   });
 
+  describe('createProductionBatch - 分锅重量精度', () => {
+    it('同一食谱两单合计低于单锅上限时，不因浮点尾差拆成两锅', async () => {
+      // 生产实测（2026-11-30，食谱 b79d944a）：Seven 1932g + 提莫 1050g，
+      // 合计 2982g，单锅上限 5000g，本来一锅装得下。
+      // 旧实现把总生肉换算回净重再乘回损耗率，留下 4.5e-13g 尾差，
+      // 于是多开一口 0g 空锅，再由最小锅重规则把 982g 挪过去 —— 变成 2000g + 982g。
+      const recipeSnapshot: RecipeSnapshot = {
+        ...createMockRecipeSnapshot('recipe-sweet-potato-chicken'),
+        production_loss_rate: 1.05,
+      };
+
+      const itemSeven = createMockOrderItem(
+        'item-seven',
+        recipeSnapshot,
+        276,
+        1932,
+      );
+      const itemTimo = createMockOrderItem(
+        'item-timo',
+        recipeSnapshot,
+        200,
+        1050,
+      );
+      const order = createMockPurchasingOrder('order-1', [itemSeven, itemTimo]);
+
+      orderRepository.findByTargetProductionDateRange.mockResolvedValue({
+        list: [order],
+        total: 1,
+      });
+      productionRepository.save.mockImplementation(async (batch) => batch);
+
+      // Act
+      const batch = await service.createProductionBatch({
+        productionDate: '2025-01-20',
+      });
+
+      // Assert: 一锅装下全部 2982g，两口订单都在这一锅里
+      expect(batch.packagingUnits).toHaveLength(1);
+      expect(batch.packagingUnits[0].totalProductionG).toBeCloseTo(2982, 2);
+      expect(new Set(batch.packagingUnits[0].sourceOrderItemIds)).toEqual(
+        new Set(['item-seven', 'item-timo']),
+      );
+
+      // Assert: 不允许出现 0g 的空锅
+      for (const unit of batch.packagingUnits) {
+        expect(unit.totalProductionG).toBeGreaterThan(0);
+      }
+    });
+
+    it('锅次生肉合计与订单不一致时拒绝建批次，而不是悄悄丢重', async () => {
+      const recipeSnapshot: RecipeSnapshot = {
+        ...createMockRecipeSnapshot('recipe-loss-guard'),
+        production_loss_rate: 1.05,
+      };
+      const itemA = createMockOrderItem('item-a', recipeSnapshot, 300, 2250);
+      const itemB = createMockOrderItem('item-b', recipeSnapshot, 300, 1800);
+      const itemC = createMockOrderItem('item-c', recipeSnapshot, 300, 1350);
+      const order = createMockPurchasingOrder('order-1', [itemA, itemB, itemC]);
+
+      orderRepository.findByTargetProductionDateRange.mockResolvedValue({
+        list: [order],
+        total: 1,
+      });
+      productionRepository.save.mockImplementation(async (batch) => batch);
+
+      // 模拟匀锅阶段丢重：未来若再次引入浮点误差，必须在这里拦住
+      jest
+        .spyOn(service as any, 'optimizePotWeights')
+        .mockImplementation((units: PackagingUnit[]) => {
+          const allocations = (units[0] as any)
+            .rawMaterialAllocations as Record<string, number>;
+          const firstItemId = Object.keys(allocations)[0];
+          allocations[firstItemId] -= 100;
+        });
+
+      await expect(
+        service.createProductionBatch({ productionDate: '2025-01-20' }),
+      ).rejects.toThrow('分锅总重不一致');
+    });
+  });
+
   describe('createProductionBatch - 最小锅重优化 (Phase 8.12.1)', () => {
     it('挪动尾锅重量时，不应丢掉跨锅订单已在前一锅分配的那部分', async () => {
       // 生产实测（2026-10-26，食谱 3541c417）：损耗率 1.05，
@@ -1324,10 +1405,12 @@ describe('ProductionService - Phase 8.10', () => {
       mockPrisma.purchaseList.findMany.mockResolvedValueOnce([
         { id: 'pl-1', status: 'PENDING' },
       ]);
-      mockOrderRepository.findByTargetProductionDateRange.mockResolvedValueOnce({
-        list: [],
-        total: 0,
-      });
+      mockOrderRepository.findByTargetProductionDateRange.mockResolvedValueOnce(
+        {
+          list: [],
+          total: 0,
+        },
+      );
 
       await expect(
         service.createProductionBatch(

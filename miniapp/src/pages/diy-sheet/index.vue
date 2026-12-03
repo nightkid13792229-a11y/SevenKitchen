@@ -333,7 +333,7 @@
         :order-id="orderId"
         :order-no="orderId"
         :title="orderId ? `定制订单 ${orderId}` : 'DIY 制作咨询'"
-        path="/pages/diy-sheet/index"
+        :path="customerServiceCardPath"
       />
 
       <button
@@ -2020,6 +2020,15 @@ const shareTokenQueryParam = computed(() =>
 const sharePath = computed(() => {
   return `/pages/diy-sheet/index?recipeId=${recipeId.value}&dogId=${dogId.value}&perMealG=${perMealG.value}&dailyIntakeG=${dailyIntakeG.value}&${packagePlanQueryParam.value}${shareTokenQueryParam.value}`
 })
+
+/**
+ * 客服咨询卡要带上“顾客正在看的哪一份制作单”（2026-12-03）。
+ *
+ * 只带 `/pages/diy-sheet/index` 的话，客服点开时没有食谱、狗狗、每餐克数和
+ * 分装方案，页面只能弹「参数错误」。这里直接复用分享用的完整路径：
+ * 顾客聊完事回来还能回到同一份制作单，客服那边则由员工只读页接住。
+ */
+const customerServiceCardPath = computed(() => sharePath.value)
 
 const shareTitle = computed(() => {
   return `【DIY制作单】${recipe.value.name} - ${dog.value?.name || '宠物'}专属`

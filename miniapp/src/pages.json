@@ -418,6 +418,13 @@
           }
         },
         {
+          "path": "diy",
+          "style": {
+            "navigationBarTitleText": "客服查看制作单",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
           "path": "customers",
           "style": {
             "navigationBarTitleText": "客户与狗狗",

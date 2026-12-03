@@ -11,6 +11,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { buildStaffDiySheetPath } from '../../utils/customer-service-path'
 
 type EntryType = 'ORDER' | 'PRODUCT' | 'AFTERSALE' | 'REFUND' | 'GENERAL'
 
@@ -39,7 +40,15 @@ function normalizePath(path?: string) {
 
 function resolveTargetPath() {
   const explicitTarget = normalizePath(targetPath.value)
-  if (explicitTarget) return `/${explicitTarget}`
+  if (explicitTarget) {
+    /**
+     * 旧版 DIY 咨询卡（2026-12-03 之前）只带了 `/pages/diy-sheet/index`。
+     * 直接跳过去只会弹「参数错误」，这里统一改到员工只读页：
+     * 至少告诉客服“这张卡没带食谱信息，请顾客重新发起”。
+     */
+    const staffDiyTarget = buildStaffDiySheetPath(explicitTarget)
+    return `/${staffDiyTarget || explicitTarget}`
+  }
 
   if (entryType.value === 'PRODUCT' && productId.value) {
     return `/pages/recipe-detail/index?recipeId=${encodeURIComponent(productId.value)}`

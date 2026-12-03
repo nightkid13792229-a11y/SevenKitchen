@@ -1,4 +1,5 @@
 import { request } from './api'
+import { buildStaffDiySheetPath } from './customer-service-path'
 
 declare const wx: any
 
@@ -108,7 +109,14 @@ function buildCustomerServiceEntryPath(context: CustomerServiceContext) {
   ) {
     target = `pages/staff-customer-service/order?orderId=${context.orderId}&scene=${sourceType}`
   } else if (context.path) {
-    target = normalizeCustomerServiceCardPath(context.path)
+    /**
+     * DIY 制作单不能直接把顾客页面丢给客服（2026-12-03）：
+     * 顾客页面要食谱/狗狗/克数才能算，卡片只带页面名就会停在「参数错误」。
+     * 这里改成员工只读页，把卡片里顾客当时的上下文一并带过去。
+     */
+    target =
+      buildStaffDiySheetPath(context.path) ||
+      normalizeCustomerServiceCardPath(context.path)
   }
 
   const params: Record<string, string | undefined> = {
@@ -165,6 +173,21 @@ function hasLoginToken() {
   }
 }
 
+/**
+ * 制作单卡片的完整路径可能很长（分装方案 JSON）。
+ * 后端 sourcePath 只有 500 字符，这里去掉最占位的 packagePlan；
+ * 完整路径仍然放在 metadata 里，排查时不丢信息。
+ */
+function compactCustomerServiceSourcePath(path: string) {
+  const value = String(path || '')
+  const [pagePath, query = ''] = value.split('?')
+  if (!query) return value
+  const kept = query
+    .split('&')
+    .filter((pair) => !pair.startsWith('packagePlan='))
+  return `${pagePath}${kept.length ? `?${kept.join('&')}` : ''}`
+}
+
 function recordCustomerServiceContext(
   context: CustomerServiceContext,
   card: { title: string; path: string; imageUrl?: string },
@@ -180,7 +203,7 @@ function recordCustomerServiceContext(
     data: {
       sourceType: context.sourceType || 'GENERAL',
       sourceTitle: card.title,
-      sourcePath: card.path,
+      sourcePath: compactCustomerServiceSourcePath(card.path),
       orderId: context.orderId || undefined,
       productId: context.productId || undefined,
       metadata: {

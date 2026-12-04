@@ -2916,10 +2916,17 @@ export class AdminController {
         : (order.customer ?? null);
 
     const productionPhotos = await this.getOrderProductionPhotos(order);
+    /**
+     * 退款信息（2026-12-04）：员工端详情要能看出「这单退过多少钱」。
+     * 以前 DTO 里根本没有 refundStatus，详情页那段「已退款」判断是死代码 ——
+     * 老板全退完，详情页和列表一样写着「已付款」。
+     */
+    const refundStatus = await this.orderService.getOrderRefundStatus(order.id);
 
     return {
       id: order.id,
       orderNo: order.orderNo ?? null,
+      refundStatus,
       customerId: order.customerId,
       customer,
       dogId: order.dogId,

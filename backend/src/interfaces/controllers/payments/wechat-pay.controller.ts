@@ -69,6 +69,7 @@ export class AdminWechatRefundController {
         reason: dto.reason,
         adminId: user.userId,
         source: 'ADMIN_RETRY',
+        cancelOrder: dto.cancelOrder === true,
       });
       return ApiResponseDto.success(refund);
     } catch (error) {

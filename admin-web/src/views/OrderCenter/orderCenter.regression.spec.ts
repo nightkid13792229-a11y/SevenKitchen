@@ -154,6 +154,28 @@ describe('订单中心 · 内部测试账号标记（2026-10-21）', () => {
   })
 })
 
+describe('订单中心 · 退款展示（2026-12-04）', () => {
+  const clean = stripComments(page)
+
+  it('★ 全额退款挂「已全额退款」，部分退款挂「已退 ¥X」', () => {
+    expect(clean).toContain("row.refundState === 'FULL'")
+    expect(clean).toContain('已全额退款')
+    expect(clean).toContain("row.refundState === 'PARTIAL'")
+    expect(clean).toContain('refundTagText(row)')
+  })
+
+  it('★ 金额列显示实收，并把原价 + 已退写在下面', () => {
+    expect(clean).toContain('payableAmount(row)')
+    expect(clean).toContain('原价 ¥{{ formatMoney(row.amountTotal) }}')
+    expect(clean).toContain('已退 ¥{{ formatMoney(row.refundAmount) }}')
+  })
+
+  it('退款处理中单独标出来，别让没到账的钱算成已退', () => {
+    expect(clean).toContain('refundPendingAmount')
+    expect(clean).toContain('退款处理中')
+  })
+})
+
 describe('路由与售后入口（2026-10-21）', () => {
   const cleanRouter = stripComments(routerSource)
   const cleanAftersale = stripComments(aftersalePage)

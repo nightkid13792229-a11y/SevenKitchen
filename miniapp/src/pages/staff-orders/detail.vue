@@ -79,6 +79,31 @@
         </view>
       </view>
 
+      <!-- 退款信息（2026-12-04）：整单退款不改订单状态，售后卡不会出现，
+           这块补上「退了多少钱、什么时候退的」，否则详情页也看不出退过款 -->
+      <view v-if="!isAftersale && totalRefundedAmount > 0" class="aftersale-card">
+        <view class="aftersale-head">
+          <text class="aftersale-title">退款</text>
+          <text class="aftersale-state settled">
+            {{ fullyRefunded ? '已全额退回' : '部分退回' }}
+          </text>
+        </view>
+        <view class="aftersale-row">
+          <text class="aftersale-k">已退</text>
+          <text class="aftersale-v">
+            ¥{{ formatAmount(totalRefundedAmount) }} / 实付 ¥{{ formatAmount(order.amountTotal || order.totalAmount) }}
+          </text>
+        </view>
+        <view v-if="order.refundStatus?.successTime" class="aftersale-row">
+          <text class="aftersale-k">时间</text>
+          <text class="aftersale-v">{{ formatDateTime(order.refundStatus.successTime) }}</text>
+        </view>
+        <view v-if="refundRecordSummary" class="aftersale-row">
+          <text class="aftersale-k">渠道</text>
+          <text class="aftersale-v">{{ refundRecordSummary }}</text>
+        </view>
+      </view>
+
       <!-- 售后信息：以前只有顶部变红，为什么退、到哪一步都看不到 -->
       <view v-if="isAftersale" class="aftersale-card">
         <view class="aftersale-head">
@@ -290,8 +315,19 @@
           <text class="fee-value">¥{{ formatAmount(order.amountShipping) }}</text>
         </view>
         <view class="fee total">
-          <text class="fee-key">实收</text>
+          <!-- 退过款时这一行是「退款前的实付」，下面两行才是退完后的账 -->
+          <text class="fee-key">{{ totalRefundedAmount > 0 ? '实付' : '实收' }}</text>
           <text class="fee-value">¥{{ formatAmount(order.totalAmount || order.amountTotal) }}</text>
+        </view>
+        <!-- 退款（2026-12-04）：退款不改订单金额，这里必须把已退和退款后实收写清楚，
+             否则「实收」永远是退款前的数，对不上微信账单 -->
+        <view v-if="totalRefundedAmount > 0" class="fee refunded">
+          <text class="fee-key">已退</text>
+          <text class="fee-value refunded">-¥{{ formatAmount(totalRefundedAmount) }}</text>
+        </view>
+        <view v-if="totalRefundedAmount > 0" class="fee total">
+          <text class="fee-key">退款后实收</text>
+          <text class="fee-value">¥{{ formatAmount(netPaidAmount) }}</text>
         </view>
       </view>
 
@@ -737,6 +773,14 @@
           <textarea class="form-textarea" v-model="refundReason" placeholder="例如退差价、退货退款、客服协商退款" />
         </view>
         <text class="address-lock-hint">确认后会调用微信原路退款；金额小于订单实付时即为退差价。</text>
+        <!-- 全额退款停单（2026-12-04）：钱退满还让单子继续做，等于白做一单 -->
+        <view v-if="refundStopsOrderAvailable" class="stop-order-row" @tap="cancelOrderOnRefund = !cancelOrderOnRefund">
+          <text class="stop-order-check" :class="{ on: cancelOrderOnRefund }"></text>
+          <text class="stop-order-label">同时取消这张订单（停止采购 / 生产 / 发货）</text>
+        </view>
+        <text v-if="refundStopsOrderAvailable" class="address-lock-hint">
+          不勾的话，钱退完后这单仍会照常采购、生产和发货；已发货的订单只会退钱、不会取消。
+        </text>
         <button class="address-save-btn" :disabled="savingRefund" @tap="saveRefundAdjustment">
           {{ savingRefund ? '提交中...' : '确认退款' }}
         </button>
@@ -965,8 +1009,17 @@ interface OrderDetail {
   /** 顾客下单时预约的制作日期（当天零点）；老订单/现货单可能为空 */
   targetProductionDate?: string | null
   cancellationReason?: string | null
+  /**
+   * 微信原路退款（2026-12-04）：后端 `GET /admin/orders/:id` 现在会带上它。
+   * 以前 DTO 里没有这个字段，详情页那段「已退款」判断从来没生效过。
+   */
   refundStatus?: {
     success: boolean
+    amount?: number
+    status?: string
+    statusText?: string | null
+    successTime?: string | null
+    createdAt?: string | null
   } | null
   totalAmount?: number
   amountTotal?: number
@@ -1127,6 +1180,14 @@ const refundVisible = ref(false)
 const refundAmountDraft = ref('')
 const refundReason = ref('')
 const savingRefund = ref(false)
+/**
+ * 退满整单时顺手停单（2026-12-04）：默认勾上。
+ *
+ * 退款不改订单状态，钱退完单子还会照常采购 / 生产 / 发货 ——
+ * 老板实际遇到过：整单退了，单子还在采购里等着做。停单后采购、生产、
+ * 发货都走不下去；已发货的单只退钱、不取消。
+ */
+const cancelOrderOnRefund = ref(true)
 /** 线下退款登记（2026-11-19）：钱从个人账户退，微信原路退款接口退不了 */
 const offlineRefundVisible = ref(false)
 const offlineRefundAmount = ref('')
@@ -1380,6 +1441,50 @@ const isCancelled = computed(() => order.value?.status === 'CANCELLED')
 const isAftersale = computed(() => order.value?.status === 'AFTERSALE')
 const refundSucceeded = computed(() => order.value?.refundStatus?.success === true)
 
+/** 线上原路退回的金额（同一张单后端只允许退一次线上款，所以就是这一笔） */
+const onlineRefundAmount = computed(() =>
+  refundSucceeded.value ? toNumber(order.value?.refundStatus?.amount) : 0,
+)
+
+/** 这单一共退回去多少：微信原路退 + 线下登记（未作废） */
+const totalRefundedAmount = computed(
+  () =>
+    Math.round((onlineRefundAmount.value + offlineRefundTotal.value) * 100) / 100,
+)
+
+/** 退款后实收：顾客最终留下的钱 */
+const netPaidAmount = computed(() => {
+  const total = toNumber(order.value?.amountTotal ?? order.value?.totalAmount)
+  return Math.max(0, Math.round((total - totalRefundedAmount.value) * 100) / 100)
+})
+
+/** 钱已经退满整单 —— 顶部大字、停单判断、费用区都用这一份 */
+const fullyRefunded = computed(() => {
+  const total = toNumber(order.value?.amountTotal ?? order.value?.totalAmount)
+  return total > 0 && totalRefundedAmount.value + 0.005 >= total
+})
+
+/**
+ * 这次退款会不会退满整单（决定退款弹窗里要不要给「同时停单」）。
+ *
+ * 只看还没发出去的状态：已发货 / 已完成 / 已取消的钱退了也停不了单，
+ * 给了开关只会误导（点了也不生效）。
+ */
+const refundStopsOrderAvailable = computed(() => {
+  const o = order.value
+  if (!o) return false
+  if (
+    !['PAID', 'PURCHASING', 'IN_PRODUCTION', 'FREEZING', 'AFTERSALE'].includes(
+      o.status,
+    )
+  ) {
+    return false
+  }
+  const amount = Math.round(toNumber(refundAmountDraft.value) * 100) / 100
+  const total = toNumber(o.amountTotal ?? o.totalAmount)
+  return amount > 0 && amount + 0.005 >= total
+})
+
 /**
  * 正常流程一律品牌绿；**只有**售后（红）和已取消（灰）换色。
  * 以前七种颜色（橙黄蓝紫青…）员工记不住，而且绿色在订单列表里
@@ -1401,7 +1506,12 @@ const heroTone = computed(() => {
 const heroStatusLabel = computed(() => {
   const o = order.value
   if (!o) return ''
-  if (refundSucceeded.value && o.status !== 'CANCELLED') return '已退款'
+  /**
+   * 退满整单才写「已退款」（2026-12-04）。
+   * 以前只要有一笔退款成功就写「已退款」——退 ¥91 差价也这么写，
+   * 员工会以为整单退了，不敢发货。
+   */
+  if (fullyRefunded.value) return '已退款'
   switch (o.status) {
     case 'INIT':
       return '待确认'
@@ -2926,6 +3036,8 @@ function openRefundPanel() {
   if (!order.value || !canAdminRefund.value) return
   refundAmountDraft.value = formatAmount(order.value.amountTotal || order.value.totalAmount)
   refundReason.value = ''
+  // 默认勾「同时停单」（2026-12-04）：全额退款通常就是不要这单了
+  cancelOrderOnRefund.value = true
   refundVisible.value = true
 }
 
@@ -2955,6 +3067,8 @@ async function saveRefundAdjustment() {
   const reason =
     refundReason.value ||
     (refundAmount < orderAmount ? '管理员手机工作台退差价' : '管理员手机工作台主动退款')
+  /** 退满整单 + 勾了停单 + 这单还没发出去 → 后端会把订单取消 */
+  const willStopOrder = refundStopsOrderAvailable.value && cancelOrderOnRefund.value
 
   uni.showModal({
     title: refundAmount < orderAmount ? '确认退差价' : '确认退款',
@@ -2963,6 +3077,9 @@ async function saveRefundAdjustment() {
       '确认后会直接调用微信原路退款。',
       `订单：${displayOrderNo.value}`,
       `金额：¥${formatAmount(refundAmount)}`,
+      ...(willStopOrder
+        ? ['退完会同时取消这张订单：采购 / 生产 / 发货都会停。']
+        : []),
     ].join('\n'),
     confirmText: '确认退款',
     confirmColor: '#d93026',
@@ -2970,9 +3087,15 @@ async function saveRefundAdjustment() {
       if (!res.confirm || !order.value) return
       savingRefund.value = true
       try {
-        await retryWechatRefund(order.value.id, refundAmount, reason)
+        const response: any = await retryWechatRefund(
+          order.value.id,
+          refundAmount,
+          reason,
+          willStopOrder,
+        )
+        const stopped = Boolean(response?.data?.orderStopped)
         uni.showToast({
-          title: '退款已发起',
+          title: stopped ? '退款成功，已停单' : '退款已发起',
           icon: 'none',
         })
         refundVisible.value = false
@@ -4137,6 +4260,33 @@ async function saveAddressForm() {
 .fee.total { margin-top: 6rpx; padding-top: 18rpx; border-top: 1rpx solid #f2f3f5; }
 .fee.total .fee-key { font-weight: 600; color: #1e3a2f; }
 .fee.total .fee-value { font-size: 30rpx; font-weight: 700; color: #1e3a2f; }
+/* 已退 / 退款后实收（2026-12-04）：退款用红色，跟加项一眼分开 */
+.fee.refunded .fee-value { color: #c0392b; font-weight: 600; }
+.fee.refunded { margin-top: 6rpx; padding-top: 14rpx; border-top: 1rpx dashed #f2f3f5; }
+
+/* 全额退款停单开关（2026-12-04） */
+.stop-order-row { display: flex; align-items: flex-start; margin-top: 20rpx; }
+.stop-order-check {
+  flex: none;
+  width: 30rpx;
+  height: 30rpx;
+  margin: 4rpx 14rpx 0 0;
+  border: 2rpx solid #c0c4cc;
+  border-radius: 6rpx;
+  box-sizing: border-box;
+}
+.stop-order-check.on { border-color: #1e3a2f; background: #1e3a2f; }
+.stop-order-check.on::after {
+  content: '';
+  display: block;
+  width: 8rpx;
+  height: 15rpx;
+  margin: 3rpx auto 0;
+  border-right: 3rpx solid #fff;
+  border-bottom: 3rpx solid #fff;
+  transform: rotate(45deg);
+}
+.stop-order-label { flex: 1; font-size: 24rpx; color: #303133; line-height: 1.5; }
 
 .ship-type-row { display: flex; gap: 16rpx; }
 .ship-type-option {

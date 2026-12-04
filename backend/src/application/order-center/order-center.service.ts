@@ -74,6 +74,23 @@ export interface OrderCenterItem {
   stageLabel: string;
   subtypeLabel: string | null;
   amountTotal: number | null;
+  /**
+   * 已退金额（2026-12-04）。
+   *
+   * 为什么读模型必须自己算：微信原路退只写 `order_refund_record`（外加一条
+   * 结算调整），**不动订单状态、不动订单金额**；线下退款登记只写
+   * `order_offline_refund`。列表原本只读订单表，于是老板把整单退干净之后，
+   * 卡片仍旧写着「已付款 · ¥938.59」——他自己都以为没退成功。
+   *
+   * 口径：微信退款 `success = true`（已到账）+ 线下登记里没作废的。
+   */
+  refundAmount: number;
+  /** 退款已发起、微信还没回执的金额；有值就先标「退款处理中」 */
+  refundPendingAmount: number;
+  /** 实收 = 订单金额 − 已退（不小于 0）；员工端不看金额，这里是 null */
+  netAmount: number | null;
+  /** 退款状态：NONE 没退过 / PARTIAL 部分退 / FULL 已退满 */
+  refundState: 'NONE' | 'PARTIAL' | 'FULL';
   /** 赠送单（2026-10-30）：金额 0，列表上必须标出来，否则像价格出错 */
   isGift?: boolean;
   createdAt: string;
@@ -190,6 +207,14 @@ interface SupplementCaseBrief {
   status: string;
   requestType: string;
 }
+
+/** 一单的退款汇总（2026-12-04）：到账的 + 还在路上的 */
+interface OrderRefundSummary {
+  settled: number;
+  pending: number;
+}
+
+const NO_REFUND: OrderRefundSummary = { settled: 0, pending: 0 };
 
 /**
  * 已结束的售后在卡片上怎么说（2026-10-30）。
@@ -469,6 +494,11 @@ export class OrderCenterService {
               customerId: true,
               status: true,
               amount: true,
+              /** 退款金额（2026-12-04）：审核通过时和 refundStatus=SUCCESS 一起写 */
+              refundAmount: true,
+              refundStatus: true,
+              /** 线下退款登记（财务口径）：已登记就是实退，卡片的实收要减掉 */
+              offlineRefundAmount: true,
               createdAt: true,
               paymentConfirmedAt: true,
               deliveredAt: true,
@@ -544,6 +574,13 @@ export class OrderCenterService {
               userId: true,
               status: true,
               amountTotal: true,
+              /**
+               * 补剂退款（2026-12-04）：`refund_amount` 在**发起时**就写，
+               * 成功与否看 `refund_status`。所以两个都取，别只看金额，
+               * 否则退款还在处理中就会被当成已经退到手。
+               */
+              refundAmount: true,
+              refundStatus: true,
               createdAt: true,
               paidAt: true,
               packingDate: true,
@@ -598,8 +635,19 @@ export class OrderCenterService {
       : [];
     const userMap = new Map(users.map((user) => [user.id, user]));
 
+    /**
+     * 鲜食单的退款要现查（2026-12-04）：订单表上没有退款字段，
+     * 微信原路退 / 线下登记分别在两张表里。定制和补剂的金额就在自己的行上，
+     * 不用多查。只有本页真的查了鲜食单才去查，别让补剂/定制列表白挨两刀。
+     */
+    const foodRefunds = foodRows.length
+      ? await this.loadFoodRefundSummaries(
+          foodRows.map((row: any) => String(row.id)),
+        )
+      : new Map<string, OrderRefundSummary>();
+
     const items: OrderCenterItem[] = [
-      ...foodRows.map((row) => this.mapFood(row, userMap)),
+      ...foodRows.map((row) => this.mapFood(row, userMap, foodRefunds)),
       ...customRows.map((row) =>
         this.mapCustom(row, userMap, customOpenCaseMap),
       ),
@@ -611,7 +659,14 @@ export class OrderCenterService {
       .slice((page - 1) * pageSize, page * pageSize);
 
     if (actor.role === 'STAFF') {
-      for (const item of items) item.amountTotal = null;
+      for (const item of items) {
+        item.amountTotal = null;
+        // 员工不看金额（老板定的口径），退款金额也一并藏起来；
+        // 但 refundState 留着 —— 这单退没退，员工得知道，否则会照常做出来发出去
+        item.refundAmount = 0;
+        item.refundPendingAmount = 0;
+        item.netAmount = null;
+      }
     }
 
     return {
@@ -730,7 +785,11 @@ export class OrderCenterService {
     return map;
   }
 
-  private mapFood(row: any, users: Map<string, any>): OrderCenterItem {
+  private mapFood(
+    row: any,
+    users: Map<string, any>,
+    refunds: Map<string, OrderRefundSummary>,
+  ): OrderCenterItem {
     const group = this.foodGroup(row.status, row.shippedAt, row.type);
     /** 鲜食单一项一道食谱；下单链路写死单商品，这里取第一条 */
     const firstItem = Array.isArray(row.items) ? row.items[0] : null;
@@ -754,6 +813,7 @@ export class OrderCenterService {
         ? TimezoneUtil.shanghaiDateKey(row.targetProductionDate)
         : null,
       amount: Number(row.amountTotal ?? 0),
+      refund: refunds.get(String(row.id)) ?? NO_REFUND,
       hasOpenAftersale: row.status === 'AFTERSALE',
       aftersaleLabel: row.status === 'AFTERSALE' ? '售后中' : null,
       // 退款单要管理员点头才算完（和旧「后台订单」列表同一口径）
@@ -799,6 +859,20 @@ export class OrderCenterService {
       subtypeLabel: '定制食谱',
       scheduledDate: null,
       amount: Number(row.amount ?? 0),
+      /**
+       * 定制单的退款金额直接落在订单上（2026-12-04）：
+       * `refund_amount` 只在审核通过、`refund_status = SUCCESS` 时一起写；
+       * 线下退款有单独的 `offline_refund_amount`。两笔都是实退，相加。
+       */
+      refund: {
+        settled:
+          Number(row.refundAmount ?? 0) + Number(row.offlineRefundAmount ?? 0),
+        pending:
+          String(row.refundStatus ?? '').toUpperCase() === 'PROCESSING' &&
+          Number(row.refundAmount ?? 0) > 0
+            ? Number(row.refundAmount ?? 0)
+            : 0,
+      },
       isGift: row.isGift === true,
       hasOpenAftersale: Boolean(openStatus),
       aftersaleLabel: openStatus
@@ -845,6 +919,21 @@ export class OrderCenterService {
         ? TimezoneUtil.shanghaiDateKey(row.packingDate)
         : null,
       amount: Number(row.amountTotal ?? 0),
+      /**
+       * 补剂退款（2026-12-04）：`refund_amount` 发起时就写，
+       * 所以必须配 `refund_status` 才分得清「已到账」和「还在退」。
+       */
+      refund: {
+        settled:
+          String(row.refundStatus ?? '').toUpperCase() === 'SUCCESS'
+            ? Number(row.refundAmount ?? 0)
+            : 0,
+        pending: ['PENDING', 'PROCESSING'].includes(
+          String(row.refundStatus ?? '').toUpperCase(),
+        )
+          ? Number(row.refundAmount ?? 0)
+          : 0,
+      },
       hasOpenAftersale: caseOpen || row.status === 'AFTERSALE',
       aftersaleLabel: caseInfo
         ? caseOpen
@@ -876,6 +965,8 @@ export class OrderCenterService {
     subtypeLabel: string | null;
     scheduledDate: string | null;
     amount: number;
+    /** 这一单退过多少钱（2026-12-04）：不传 = 没退过 */
+    refund?: OrderRefundSummary;
     hasOpenAftersale: boolean;
     aftersaleLabel: string | null;
     /** 只有鲜食退款单会是 true；其它两类暂不标（口径同旧列表） */
@@ -896,6 +987,7 @@ export class OrderCenterService {
       string,
       any
     >;
+    const refund = this.resolveRefundState(input.amount, input.refund);
     return {
       type: input.type,
       id: input.id,
@@ -910,6 +1002,10 @@ export class OrderCenterService {
       stageLabel: this.stageLabelFor(input.type, input.rawStatus, input.group),
       subtypeLabel: input.subtypeLabel,
       amountTotal: input.amount,
+      refundAmount: refund.refundAmount,
+      refundPendingAmount: refund.refundPendingAmount,
+      netAmount: refund.netAmount,
+      refundState: refund.refundState,
       isGift: input.isGift === true,
       createdAt: input.row.createdAt.toISOString(),
       paidAt:
@@ -934,6 +1030,82 @@ export class OrderCenterService {
       packageSpecG: input.packageSpecG ?? null,
       packagePlan: input.packagePlan ?? null,
     };
+  }
+
+  /**
+   * 把「退了多少」换算成卡片要用的几个值（2026-12-04）。
+   *
+   * 金额一律按分四舍五入：微信退的是分、Prisma 回来是 Decimal，
+   * 直接相减会留出 811.8099999 这种尾巴。
+   */
+  private resolveRefundState(amount: number, summary?: OrderRefundSummary) {
+    const round = (value: number) => Math.round(value * 100) / 100;
+    const refundAmount = round(summary?.settled ?? 0);
+    const refundPendingAmount = round(summary?.pending ?? 0);
+    const netAmount = round(Math.max(0, amount - refundAmount));
+    const refundState: 'NONE' | 'PARTIAL' | 'FULL' =
+      refundAmount <= 0
+        ? 'NONE'
+        : refundAmount + 0.005 >= amount
+          ? 'FULL'
+          : 'PARTIAL';
+    return { refundAmount, refundPendingAmount, netAmount, refundState };
+  }
+
+  /**
+   * 鲜食单的退款汇总（2026-12-04）。
+   *
+   * 微信原路退只落 `order_refund_record`，线下退款登记在 `order_offline_refund`，
+   * 两笔都可能存在，而订单表上的金额和状态都不会变 —— 列表要显示「实收」
+   * 就必须在读模型里把这两边加起来。
+   *
+   * 只查本页这几单，按订单回填；没有退款记录的订单不进 Map（取不到就用 NO_REFUND）。
+   */
+  private async loadFoodRefundSummaries(
+    orderIds: string[],
+  ): Promise<Map<string, OrderRefundSummary>> {
+    const summary = new Map<string, OrderRefundSummary>();
+    if (orderIds.length === 0) return summary;
+
+    const bump = (
+      orderId: string,
+      field: keyof OrderRefundSummary,
+      amount: number,
+    ) => {
+      const row = summary.get(orderId) ?? { settled: 0, pending: 0 };
+      row[field] += amount;
+      summary.set(orderId, row);
+    };
+
+    const [online, offline] = await Promise.all([
+      this.prisma.orderRefundRecord.findMany({
+        where: { orderId: { in: orderIds } },
+        select: { orderId: true, amount: true, success: true, status: true },
+      }),
+      this.prisma.orderOfflineRefund.findMany({
+        where: { orderId: { in: orderIds }, voidedAt: null },
+        select: { orderId: true, amount: true },
+      }),
+    ]);
+
+    for (const row of online) {
+      const amount = Number(row.amount ?? 0);
+      if (!(amount > 0)) continue;
+      const status = String(row.status ?? '').toUpperCase();
+      if (row.success === true || status === 'SUCCESS') {
+        bump(row.orderId, 'settled', amount);
+      } else if (status === 'PENDING' || status === 'PROCESSING') {
+        // 钱还在路上：不能算已退，但也不能当成没退（否则卡片又写回「已付款」）
+        bump(row.orderId, 'pending', amount);
+      }
+    }
+
+    for (const row of offline) {
+      const amount = Number(row.amount ?? 0);
+      if (amount > 0) bump(row.orderId, 'settled', amount);
+    }
+
+    return summary;
   }
 
   private foodGroup(

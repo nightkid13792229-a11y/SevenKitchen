@@ -141,12 +141,49 @@
             >
               {{ row.aftersaleLabel || '售后中' }}
             </el-tag>
+            <!-- 退款（2026-12-04）：退款不改订单状态，光看状态看不出退过款；
+                 全额退完还挂着「已付款」，会让员工以为这单还得做 -->
+            <el-tag
+              v-if="row.refundState === 'FULL'"
+              type="danger"
+              size="small"
+              class="refund-tag"
+            >
+              已全额退款
+            </el-tag>
+            <el-tag
+              v-else-if="row.refundState === 'PARTIAL'"
+              type="danger"
+              effect="plain"
+              size="small"
+              class="refund-tag"
+            >
+              {{ refundTagText(row) }}
+            </el-tag>
+            <el-tag
+              v-else-if="Number(row.refundPendingAmount || 0) > 0"
+              type="warning"
+              effect="plain"
+              size="small"
+              class="refund-tag"
+            >
+              退款处理中
+            </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="金额" width="110" align="right">
+        <el-table-column label="金额" width="160" align="right">
           <template #default="{ row }">
             <span v-if="row.amountTotal === null" class="muted">—</span>
-            <span v-else>¥{{ formatMoney(row.amountTotal) }}</span>
+            <template v-else>
+              <div>¥{{ formatMoney(payableAmount(row)) }}</div>
+              <!-- 退过款就写清原价和已退，不然对不上顾客实际付了多少 -->
+              <div v-if="row.refundState === 'PARTIAL'" class="muted refund-sub">
+                原价 ¥{{ formatMoney(row.amountTotal) }} · 已退 ¥{{ formatMoney(row.refundAmount) }}
+              </div>
+              <div v-else-if="row.refundState === 'FULL'" class="muted refund-sub">
+                原价 ¥{{ formatMoney(row.amountTotal) }} · 已全额退回
+              </div>
+            </template>
             <!-- 赠送单金额是 0 元：不标出来会被当成价格异常 -->
             <el-tag
               v-if="row.isGift"
@@ -361,6 +398,23 @@ function showSubtype(row: OrderCenterItem) {
   return row.type === 'FOOD' && Boolean(row.subtypeLabel)
 }
 
+/**
+ * 退款（2026-12-04）：退款只记在退款流水上，订单状态和金额都不变，
+ * 于是全额退完表格里还是「已付款 · 原价」。这里改成显示实收 + 已退。
+ */
+function refundTagText(row: OrderCenterItem) {
+  if (!row.refundAmount) return '部分退款'
+  return `已退 ¥${formatMoney(row.refundAmount)}`
+}
+
+/** 表格里该显示的钱：退过款就是实收，没退过就是原价 */
+function payableAmount(row: OrderCenterItem): number {
+  if (row.netAmount === null || row.netAmount === undefined) {
+    return Number(row.amountTotal ?? 0)
+  }
+  return Number(row.netAmount)
+}
+
 function displayStatusLabel(row: OrderCenterItem) {
   // 2026-11-08：后端下发真实阶段（已付款 / 采购中 / 生产中 / 分装中 / 制作中…）
   if (row.stageLabel) return row.stageLabel
@@ -532,5 +586,9 @@ watch(
 .muted { color: #909399; font-size: 12px; }
 .internal-tag { margin-left: 4px; }
 .aftersale-tag { margin-left: 4px; }
+/* 退款标记（2026-12-04）：和售后标签一样挂在状态下面一行 */
+.refund-tag { margin-left: 4px; }
+/* 金额下面的小字：原价 + 已退，字号小一档 */
+.refund-sub { margin-top: 2px; font-size: 12px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; }
 </style>

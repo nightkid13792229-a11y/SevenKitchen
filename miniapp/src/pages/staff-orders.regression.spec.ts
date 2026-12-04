@@ -545,3 +545,51 @@ describe('staff order detail · 旧后台订单列表已下线', () => {
     expect(workbench).toContain('/pages/staff-order-center/index');
   });
 });
+
+/**
+ * 退款（2026-12-04）
+ *
+ * 老板全额退款后，详情页也看不出退过款：DTO 里根本没有 refundStatus，
+ * 那段「已退款」判断是死代码；费用区也只显示退款前的「实收」。
+ */
+describe('staff order detail · 退款与停单', () => {
+  const detailSource = readFileSync(
+    resolve(__dirname, 'staff-orders/detail.vue'),
+    'utf8',
+  );
+
+  it('★ 费用区写清「已退」和「退款后实收」，不再只显示退款前的数', () => {
+    expect(detailSource).toContain('totalRefundedAmount > 0');
+    expect(detailSource).toContain('已退');
+    expect(detailSource).toContain('退款后实收');
+    expect(detailSource).toContain('netPaidAmount');
+  });
+
+  it('★ 全额退款 + 还没发货时，退款弹窗给「同时取消订单」并默认勾上', () => {
+    expect(detailSource).toContain('cancelOrderOnRefund = ref(true)');
+    expect(detailSource).toContain('refundStopsOrderAvailable');
+    expect(detailSource).toContain('同时取消这张订单');
+    expect(detailSource).toContain(
+      'refundStopsOrderAvailable.value && cancelOrderOnRefund.value',
+    );
+  });
+
+  it('停单开关只在「钱退满 + 还没发出去」时出现，已发货的单不给假开关', () => {
+    expect(detailSource).toContain(
+      "!['PAID', 'PURCHASING', 'IN_PRODUCTION', 'FREEZING', 'AFTERSALE'].includes(",
+    );
+  });
+
+  it('顶栏「已退款」只在整单退满时出现，退差价不再冒充整单退款', () => {
+    expect(detailSource).toContain('if (fullyRefunded.value) return \'已退款\'');
+    expect(detailSource).not.toContain(
+      "if (refundSucceeded.value && o.status !== 'CANCELLED') return '已退款'",
+    );
+  });
+
+  it('不是售后中的单也有退款卡片（整单退款不改订单状态）', () => {
+    expect(detailSource).toContain('!isAftersale && totalRefundedAmount > 0');
+    expect(detailSource).toContain('已全额退回');
+    expect(detailSource).toContain('部分退回');
+  });
+});

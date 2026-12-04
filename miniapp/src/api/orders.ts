@@ -593,6 +593,14 @@ export function retryWechatRefund(
   orderId: string,
   amount: number,
   reason: string,
+  /**
+   * 退满整单时顺手停单（2026-12-04）。
+   *
+   * 退款只写退款流水、不改订单状态：老板把 ¥938.59 全退之后，
+   * 单子还停在「采购中」，当天照样排产。勾了这个开关，后端在钱退满
+   * 且还没发货时才会把订单取消。
+   */
+  cancelOrder = false,
 ) {
   return request({
     url: `/admin/orders/${orderId}/wechat-refund`,
@@ -600,6 +608,7 @@ export function retryWechatRefund(
     data: {
       amount,
       reason,
+      ...(cancelOrder ? { cancelOrder: true } : {}),
     },
   });
 }

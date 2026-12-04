@@ -146,6 +146,14 @@
           >
             {{ item.aftersaleLabel }}
           </text>
+          <!-- 退款（2026-12-04）：退款不改订单状态，光看主状态看不出退过款；
+               全额退完还挂着「已付款」，员工会照常做出来、发出去。
+               金额只给管理员看（员工端 amountTotal 本来就是 null），员工只看结论。 -->
+          <text v-if="item.refundState === 'FULL'" class="mini-tag refund">已全额退款</text>
+          <text v-else-if="item.refundState === 'PARTIAL'" class="mini-tag refund">
+            {{ refundTagText(item) }}
+          </text>
+          <text v-else-if="hasPendingRefund(item)" class="mini-tag refund-pending">退款处理中</text>
           <!-- 退款待审核（2026-11-10）：旧「后台订单」列表下线后把这个词补回来。
                只给管理员看 —— 退款审批在详情页，员工看到只会问「为什么我不能点」。 -->
           <text
@@ -163,8 +171,20 @@
         <view class="order-bottom">
           <text class="time-label">下单时间</text>
           <text class="meta">{{ formatTime(item.createdAt) }}</text>
+          <!-- 金额（2026-12-04）：退过款的单显示实收，否则老板看到的永远是退款前的数 -->
           <text v-if="item.amountTotal !== null" class="amount">
-            ¥{{ Number(item.amountTotal || 0).toFixed(2) }}
+            ¥{{ Number(payableAmount(item) || 0).toFixed(2) }}
+          </text>
+        </view>
+        <!-- 退款明细（2026-12-04）：整行放下方，别把右下角那点宽度挤爆 -->
+        <view v-if="item.refundState === 'PARTIAL'" class="refund-line">
+          <text class="refund-line-text">
+            原价 ¥{{ Number(item.amountTotal || 0).toFixed(2) }} · 已退 ¥{{ Number(item.refundAmount || 0).toFixed(2) }}
+          </text>
+        </view>
+        <view v-else-if="item.refundState === 'FULL'" class="refund-line">
+          <text class="refund-line-text">
+            原价 ¥{{ Number(item.amountTotal || 0).toFixed(2) }} · 已全额退回
           </text>
         </view>
 
@@ -256,6 +276,18 @@ interface OrderCenterItem {
   dogName: string | null
   createdAt: string
   amountTotal: number | null
+  /**
+   * 退款（2026-12-04）：订单表上没有退款字段，后端读模型会把
+   * 微信原路退 + 线下退款登记一起算好再给。旧接口没有这几个字段时按「没退过」处理。
+   *
+   * 为什么要它：全额退款不会改订单状态，卡片只读状态就永远写「已付款」，
+   * 老板退完款还以为没退成功，单子照样排产发货。
+   */
+  refundAmount?: number
+  refundPendingAmount?: number
+  /** 实收 = 订单金额 − 已退；员工端不看金额，后端给 null */
+  netAmount?: number | null
+  refundState?: 'NONE' | 'PARTIAL' | 'FULL'
   /** 是否有未完结的售后（待受理/处理中）：决定标签是橙色还是灰色 */
   hasOpenAftersale: boolean
   /** 售后标签文案；空 = 这单从来没提过售后。已结束的也会出现（2026-10-30） */
@@ -499,11 +531,24 @@ function loadMore() {
 }
 
 /**
+ * 已全额退款（2026-12-04）：钱都退完了，这单绝不能再发出去 —— 发一单赔一单。
+ * 主状态还是「待发货」的老单（退款时没勾停单的）靠这条兜住。
+ */
+function isFullyRefunded(item: OrderCenterItem) {
+  return item.refundState === 'FULL'
+}
+
+/**
  * 只有「待发货」才给发货按钮：鲜食是急冻完成，补剂是分装完成。
  * 定制单没有发货环节（食谱是线上交付）。
+ * 已全额退款的单也不给 —— 钱退了再发货就是白送一单。
  */
 function canShipItem(item: OrderCenterItem) {
-  return item.statusGroup === 'TO_SHIP' && item.type !== 'CUSTOM_RECIPE'
+  return (
+    item.statusGroup === 'TO_SHIP' &&
+    item.type !== 'CUSTOM_RECIPE' &&
+    !isFullyRefunded(item)
+  )
 }
 
 /**
@@ -517,7 +562,29 @@ function canShipItem(item: OrderCenterItem) {
  * 的 PAID 分开），所以这里不用再单独判类型，statusGroup 已经能区分。
  */
 function canMergeItem(item: OrderCenterItem) {
-  return item.type === 'FOOD' && item.statusGroup === 'TO_SHIP'
+  return (
+    item.type === 'FOOD' &&
+    item.statusGroup === 'TO_SHIP' &&
+    !isFullyRefunded(item)
+  )
+}
+
+/** 部分退款的标签：管理员看到退了多少钱，员工只看到「部分退款」 */
+function refundTagText(item: OrderCenterItem) {
+  if (item.amountTotal === null || !item.refundAmount) return '部分退款'
+  return `已退 ¥${Number(item.refundAmount).toFixed(2)}`
+}
+
+/** 退款已发起、微信还没回执（还没到账，不算已退） */
+function hasPendingRefund(item: OrderCenterItem) {
+  return Number(item.refundPendingAmount || 0) > 0
+}
+
+/** 卡片上该显示的钱：退过款就是实收，没退过就是原价 */
+function payableAmount(item: OrderCenterItem) {
+  return item.netAmount === null || item.netAmount === undefined
+    ? item.amountTotal
+    : item.netAmount
 }
 
 /** 退出选择态并清空勾选（换筛选、返回列表、取消时都走这里） */
@@ -859,6 +926,9 @@ onShow(() => {
 .mini-tag.aftersale-closed { background: #f2f3f5; color: #909399; }
 /* 退款待审核（2026-11-10）：比「售后中」的橙色再急一档，管理员一眼能挑出来 */
 .mini-tag.refund-review { background: #fdecea; color: #c0392b; }
+/* 退款（2026-12-04）：钱的事比履约更急，用红底跟「售后中」的橙区分开 */
+.mini-tag.refund { background: #fdecea; color: #c0392b; }
+.mini-tag.refund-pending { background: #fdf6ec; color: #b88230; }
 .mini-tag.gift { background: #eaf5ec; color: #2e7d4f; }
 .mini-tag.subtype { background: #f2f3f5; color: #606266; }
 
@@ -867,6 +937,9 @@ onShow(() => {
 .time-label { margin-right: 8rpx; padding: 2rpx 10rpx; border-radius: 6rpx; background: #f2f3f5; color: #909399; font-size: 20rpx; }
 .meta { color: #909399; font-size: 22rpx; }
 .amount { margin-left: auto; color: #1e3a2f; font-size: 28rpx; font-weight: 600; }
+/* 退款明细（2026-12-04）：原价 + 已退，靠右小字一行 */
+.refund-line { display: flex; justify-content: flex-end; margin-top: 4rpx; }
+.refund-line-text { color: #909399; font-size: 20rpx; }
 
 .order-actions { display: flex; justify-content: flex-end; margin-top: 16rpx; padding-top: 14rpx; border-top: 1rpx solid #f2f3f5; }
 .entry { margin-left: 14rpx; padding: 8rpx 20rpx; border-radius: 24rpx; background: #f5f6f8; color: #2b5040; font-size: 22rpx; }

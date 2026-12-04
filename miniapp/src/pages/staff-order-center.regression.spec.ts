@@ -411,3 +411,36 @@ describe('staff order center · 列表直接发货', () => {
     )
   })
 })
+
+/**
+ * 退款展示（2026-12-04）
+ *
+ * 老板遇到的：¥938.59 全额原路退款成功，订单中心仍写「已付款 · ¥938.59」；
+ * ¥902.81 的单退了 ¥91 差价，卡片金额还是原价。退款不改订单状态和金额，
+ * 列表只读订单表就永远看不出来。
+ */
+describe('staff order center · 退款一眼可见', () => {
+  it('★ 全额退款挂「已全额退款」，部分退款挂已退金额', () => {
+    expect(orderCenter).toContain("item.refundState === 'FULL'")
+    expect(orderCenter).toContain('已全额退款')
+    expect(orderCenter).toContain("item.refundState === 'PARTIAL'")
+    expect(orderCenter).toContain('refundTagText(item)')
+    // 员工看不到金额：只给「部分退款」四个字
+    expect(orderCenter).toContain("return '部分退款'")
+  })
+
+  it('★ 金额显示实收，并把原价 + 已退写在下面', () => {
+    expect(orderCenter).toContain('payableAmount(item)')
+    expect(orderCenter).toContain('已退 ¥{{ Number(item.refundAmount || 0).toFixed(2) }}')
+  })
+
+  it('退款还在路上时标「退款处理中」，不能算成已退', () => {
+    expect(orderCenter).toContain('hasPendingRefund(item)')
+    expect(orderCenter).toContain('退款处理中')
+  })
+
+  it('★ 已全额退款的单不再给「发货」和合并勾选（发出去就是白送）', () => {
+    expect(orderCenter).toContain('function isFullyRefunded')
+    expect(orderCenter).toContain('!isFullyRefunded(item)')
+  })
+})

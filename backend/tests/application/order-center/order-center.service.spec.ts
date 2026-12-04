@@ -72,6 +72,9 @@ describe('OrderCenterService', () => {
     supplementOrder: { findMany: jest.fn(), count: jest.fn() },
     aftersaleCase: { findMany: jest.fn() },
     customRecipeAftersale: { findMany: jest.fn() },
+    /** 退款汇总（2026-12-04）：鲜食的退款不在订单表上，读模型要现查这两张 */
+    orderRefundRecord: { findMany: jest.fn() },
+    orderOfflineRefund: { findMany: jest.fn() },
     orderItem: { findUnique: jest.fn() },
     dog: { findUnique: jest.fn() },
     user: { findMany: jest.fn() },
@@ -88,6 +91,8 @@ describe('OrderCenterService', () => {
     prisma.supplementOrder.count.mockResolvedValue(1);
     prisma.aftersaleCase.findMany.mockResolvedValue([]);
     prisma.customRecipeAftersale.findMany.mockResolvedValue([]);
+    prisma.orderRefundRecord.findMany.mockResolvedValue([]);
+    prisma.orderOfflineRefund.findMany.mockResolvedValue([]);
     prisma.user.findMany.mockResolvedValue([
       { id: 'u1', nickname: '张三', phone: '13800000000', role: 'CUSTOMER' },
     ]);
@@ -571,5 +576,153 @@ describe('OrderCenterService', () => {
     prisma.orderItem.findUnique.mockResolvedValue(null);
 
     await expect(service.getItemSnapshot('nope')).resolves.toBeNull();
+  });
+
+  /**
+   * 退款展示（2026-12-04）
+   *
+   * 老板遇到的真实情况：¥938.59 全额原路退款成功，订单中心仍写「已付款 · ¥938.59」，
+   * ¥902.81 的单退了 ¥91，卡片金额还是原价。根因是退款只落退款流水，
+   * 订单表的状态和金额都不动，而列表只读订单表。
+   */
+  describe('退款展示', () => {
+    it('★ 部分退款：金额显示实收，并给出 PARTIAL', async () => {
+      prisma.order.findMany.mockResolvedValue([foodRow({ amountTotal: 100 })]);
+      prisma.orderRefundRecord.findMany.mockResolvedValue([
+        { orderId: 'f1', amount: 30, success: true, status: 'SUCCESS' },
+      ]);
+
+      const result = await service.list({ type: 'FOOD' });
+      const food = result.items[0];
+
+      expect(food.refundAmount).toBe(30);
+      expect(food.netAmount).toBe(70);
+      expect(food.refundState).toBe('PARTIAL');
+    });
+
+    it('★ 全额退款：实收 0，状态是 FULL（否则员工以为没退、继续排产）', async () => {
+      prisma.order.findMany.mockResolvedValue([foodRow({ amountTotal: 938.59 })]);
+      prisma.orderRefundRecord.findMany.mockResolvedValue([
+        { orderId: 'f1', amount: 938.59, success: true, status: 'SUCCESS' },
+      ]);
+
+      const result = await service.list({ type: 'FOOD' });
+      const food = result.items[0];
+
+      expect(food.refundAmount).toBe(938.59);
+      expect(food.netAmount).toBe(0);
+      expect(food.refundState).toBe('FULL');
+    });
+
+    it('退款还在处理中：算 pending，不算已退', async () => {
+      prisma.order.findMany.mockResolvedValue([foodRow({ amountTotal: 100 })]);
+      prisma.orderRefundRecord.findMany.mockResolvedValue([
+        { orderId: 'f1', amount: 40, success: false, status: 'PROCESSING' },
+      ]);
+
+      const result = await service.list({ type: 'FOOD' });
+      const food = result.items[0];
+
+      expect(food.refundAmount).toBe(0);
+      expect(food.refundPendingAmount).toBe(40);
+      expect(food.refundState).toBe('NONE');
+      expect(food.netAmount).toBe(100);
+    });
+
+    it('线下退款登记也算已退（没有作废的才算）', async () => {
+      prisma.order.findMany.mockResolvedValue([foodRow({ amountTotal: 100 })]);
+      prisma.orderOfflineRefund.findMany.mockResolvedValue([
+        { orderId: 'f1', amount: 100 },
+      ]);
+
+      const result = await service.list({ type: 'FOOD' });
+
+      expect(result.items[0].refundAmount).toBe(100);
+      expect(result.items[0].refundState).toBe('FULL');
+      // 查询条件必须只取没作废的登记
+      expect(prisma.orderOfflineRefund.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ voidedAt: null }),
+        }),
+      );
+    });
+
+    it('没退过款的单 refundState 是 NONE，金额原样', async () => {
+      const result = await service.list({ type: 'FOOD' });
+
+      expect(result.items[0].refundAmount).toBe(0);
+      expect(result.items[0].netAmount).toBe(100);
+      expect(result.items[0].refundState).toBe('NONE');
+    });
+
+    it('员工看不见金额：netAmount 为 null，但退款状态照旧给', async () => {
+      prisma.order.findMany.mockResolvedValue([foodRow({ amountTotal: 100 })]);
+      prisma.orderRefundRecord.findMany.mockResolvedValue([
+        { orderId: 'f1', amount: 30, success: true, status: 'SUCCESS' },
+      ]);
+
+      const result = await service.list({ type: 'FOOD' }, { role: 'STAFF' });
+      const food = result.items[0];
+
+      expect(food.amountTotal).toBeNull();
+      expect(food.netAmount).toBeNull();
+      expect(food.refundAmount).toBe(0);
+      expect(food.refundState).toBe('PARTIAL');
+    });
+
+    it('定制单：线上退款 + 线下退款一起减，实收要对', async () => {
+      prisma.order.findMany.mockResolvedValue([]);
+      prisma.order.count.mockResolvedValue(0);
+      prisma.customRecipeOrder.findMany.mockResolvedValue([
+        customRow({
+          amount: 299,
+          refundAmount: 100,
+          offlineRefundAmount: 50,
+          refundStatus: 'SUCCESS',
+        }),
+      ]);
+      prisma.customRecipeOrder.count.mockResolvedValue(1);
+      prisma.supplementOrder.findMany.mockResolvedValue([]);
+      prisma.supplementOrder.count.mockResolvedValue(0);
+
+      const result = await service.list({ type: 'CUSTOM_RECIPE' });
+
+      expect(result.items[0].refundAmount).toBe(150);
+      expect(result.items[0].netAmount).toBe(149);
+      expect(result.items[0].refundState).toBe('PARTIAL');
+    });
+
+    it('补剂单：refund_amount 发起时就写，没 SUCCESS 不能算已退', async () => {
+      prisma.order.findMany.mockResolvedValue([]);
+      prisma.order.count.mockResolvedValue(0);
+      prisma.customRecipeOrder.findMany.mockResolvedValue([]);
+      prisma.customRecipeOrder.count.mockResolvedValue(0);
+      prisma.supplementOrder.findMany.mockResolvedValue([
+        supplementRow({
+          amountTotal: 50,
+          refundAmount: 50,
+          refundStatus: 'PROCESSING',
+        }),
+      ]);
+      prisma.supplementOrder.count.mockResolvedValue(1);
+
+      const result = await service.list({ type: 'SUPPLEMENT' });
+      const supplement = result.items[0];
+
+      expect(supplement.refundAmount).toBe(0);
+      expect(supplement.refundPendingAmount).toBe(50);
+      expect(supplement.refundState).toBe('NONE');
+
+      prisma.supplementOrder.findMany.mockResolvedValue([
+        supplementRow({
+          amountTotal: 50,
+          refundAmount: 50,
+          refundStatus: 'SUCCESS',
+        }),
+      ]);
+      const done = await service.list({ type: 'SUPPLEMENT' });
+      expect(done.items[0].refundState).toBe('FULL');
+      expect(done.items[0].netAmount).toBe(0);
+    });
   });
 });

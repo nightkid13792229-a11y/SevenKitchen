@@ -54,6 +54,15 @@ export interface OrderCenterItem {
   stageLabel?: string
   subtypeLabel: string | null
   amountTotal: number | null
+  /**
+   * 退款（2026-12-04）：退款不改订单状态，后端读模型把微信原路退 +
+   * 线下退款登记一起算好。旧接口没有这几个字段时按「没退过」处理。
+   */
+  refundAmount?: number
+  refundPendingAmount?: number
+  /** 实收 = 订单金额 − 已退；员工端不看金额，后端给 null */
+  netAmount?: number | null
+  refundState?: 'NONE' | 'PARTIAL' | 'FULL'
   /** 赠送单（2026-10-30）：金额 0，列表上要标出来 */
   isGift?: boolean
   createdAt: string

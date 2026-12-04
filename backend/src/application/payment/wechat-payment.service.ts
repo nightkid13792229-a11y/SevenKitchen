@@ -339,6 +339,14 @@ export class WechatPaymentService {
     reason: string;
     adminId?: string | null;
     source?: 'AFTERSALE_APPROVE' | 'ADMIN_RETRY';
+    /**
+     * 全额退完后是否顺手停单（2026-12-04）。
+     *
+     * 退款只记在退款流水上，订单状态不变；老板整单退完，单子还停在
+     * 「采购中」等着排产。勾了这个开关，钱退满且还没发货时就把单子取消，
+     * 采购 / 生产 / 发货一起拦住。
+     */
+    cancelOrder?: boolean;
   }) {
     const order = await this.prisma.order.findUnique({
       where: { id: input.orderId },
@@ -353,7 +361,21 @@ export class WechatPaymentService {
       orderBy: { createdAt: 'desc' },
     });
     if (existingSuccess) {
-      return this.mapRefundRecordResult(existingSuccess, true);
+      /**
+       * 已经退过款（不允许再退第二笔）：钱不动，但如果这次明确要求停单，
+       * 且累计退款已经覆盖整单，仍然把单停掉 —— 老板点「退款」的本意就是不要这单了。
+       */
+      const orderStopped = input.cancelOrder
+        ? await this.stopOrderAfterFullRefund(
+            order.id,
+            input.reason,
+            input.adminId,
+          )
+        : false;
+      return {
+        ...this.mapRefundRecordResult(existingSuccess, true),
+        orderStopped,
+      };
     }
 
     const latestRecord = await this.prisma.orderRefundRecord.findFirst({
@@ -493,6 +515,8 @@ export class WechatPaymentService {
             refundStatus: responseStatus,
             refundRecordId: record.id,
             successTime: successTime?.toISOString() ?? null,
+            // 处理中的退款回调成功后再停单（createRefund 当场停不了）
+            cancelOnSuccess: input.cancelOrder === true,
           },
           settledAt: success ? successTime ?? new Date() : null,
         },
@@ -505,6 +529,7 @@ export class WechatPaymentService {
             refundStatus: responseStatus,
             refundRecordId: record.id,
             successTime: successTime?.toISOString() ?? null,
+            cancelOnSuccess: input.cancelOrder === true,
           },
           settledAt: success ? successTime ?? new Date() : undefined,
         },
@@ -523,7 +548,23 @@ export class WechatPaymentService {
         },
       });
 
-      return this.mapRefundRecordResult(updatedRecord, false);
+      /**
+       * 钱当场退满就停单；状态还是 PROCESSING 的，等退款回调成功再停
+       * （adjustment.metadata.cancelOnSuccess 就是给回调用的标记）。
+       */
+      const orderStopped =
+        input.cancelOrder === true && success
+          ? await this.stopOrderAfterFullRefund(
+              order.id,
+              input.reason,
+              input.adminId,
+            )
+          : false;
+
+      return {
+        ...this.mapRefundRecordResult(updatedRecord, false),
+        orderStopped,
+      };
     } catch (error) {
       const message =
         error instanceof Error ? error.message : '微信退款发起失败，请稍后重试';
@@ -536,6 +577,68 @@ export class WechatPaymentService {
         },
       });
       throw error;
+    }
+  }
+
+  /**
+   * 全额退款后停单（2026-12-04）。
+   *
+   * 为什么要有这一步：退款只落 `order_refund_record`，**不改订单状态**，
+   * 于是整单退完以后订单还停在「采购中 / 生产中」，当天照样排产、照样发货
+   * （老板实际遇到过：¥938.59 全退，单子还在采购里等着做）。
+   *
+   * 只停还没发出去的单：已发货 / 已完成的钱退了货收不回来，
+   * 履约状态必须保留，顾客还要看物流。
+   *
+   * 停单失败只记日志、不往外抛 —— 钱已经退了，不能因为停单失败把退款报成失败。
+   */
+  private async stopOrderAfterFullRefund(
+    orderId: string,
+    reason: string,
+    adminId?: string | null,
+  ): Promise<boolean> {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { id: true, status: true, amountTotal: true },
+    });
+    if (!order) return false;
+    if (['SHIPPED', 'COMPLETED', 'CANCELLED'].includes(String(order.status))) {
+      return false;
+    }
+
+    const [online, offline] = await Promise.all([
+      this.prisma.orderRefundRecord.aggregate({
+        where: { orderId, success: true },
+        _sum: { amount: true },
+      }),
+      this.prisma.orderOfflineRefund.aggregate({
+        where: { orderId, voidedAt: null },
+        _sum: { amount: true },
+      }),
+    ]);
+    const refunded =
+      this.toMoneyNumber(online._sum.amount ?? 0) +
+      this.toMoneyNumber(offline._sum.amount ?? 0);
+    if (refunded + 0.005 < this.toMoneyNumber(order.amountTotal)) {
+      return false;
+    }
+
+    try {
+      await this.orderService.cancelOrder(
+        orderId,
+        `全额退款自动停单：${reason}`.slice(0, 200),
+        'admin',
+        adminId ?? null,
+      );
+      this.logger.log(`Order ${orderId} stopped after full refund`);
+      return true;
+    } catch (error) {
+      this.logger.error(
+        `Failed to stop order ${orderId} after full refund: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return false;
     }
   }
 
@@ -633,6 +736,20 @@ export class WechatPaymentService {
             adjustmentId: adjustment?.id ?? record.adjustmentId,
           },
         });
+      }
+      /**
+       * 发起时钱还没到账（PROCESSING）且管理员要求停单的，等这条成功回执再停。
+       * 只认 metadata 上的标记：正常售后单不会被这条逻辑误伤。
+       */
+      if (adjustment) {
+        const metadata =
+          (adjustment.metadata as Record<string, any> | null) ?? {};
+        if (metadata.cancelOnSuccess === true) {
+          await this.stopOrderAfterFullRefund(
+            orderId,
+            adjustment.reason || '微信退款成功',
+          );
+        }
       }
       return { handled: true, refundStatus };
     }

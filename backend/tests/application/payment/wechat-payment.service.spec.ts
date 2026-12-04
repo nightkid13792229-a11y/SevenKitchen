@@ -93,4 +93,162 @@ describe('WechatPaymentService', () => {
       null,
     );
   });
+
+  /**
+   * 全额退款停单（2026-12-04）
+   *
+   * 老板把 SK20261203-001（¥938.59）全额退了，订单还停在「采购中」，
+   * 当天照样排产 —— 因为退款只写退款流水、不动订单状态。
+   */
+  describe('createRefund · 全额退款停单', () => {
+    function createRefundService(options: {
+      orderStatus?: string;
+      amountTotal?: number;
+      refundedSoFar?: number;
+      wechatStatus?: string;
+    } = {}) {
+      const prisma: any = {
+        paymentConfig: { upsert: jest.fn().mockResolvedValue(paymentConfig) },
+        order: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'o1',
+            status: options.orderStatus ?? 'PAID',
+            amountTotal: options.amountTotal ?? 938.59,
+            paymentStatus: 'SUCCESS',
+            paidAt: new Date(),
+            paymentMethod: 'WECHAT_PAY',
+            cancellationReason: null,
+          }),
+        },
+        orderRefundRecord: {
+          findFirst: jest.fn().mockResolvedValue(null),
+          create: jest.fn().mockResolvedValue({
+            id: 'r1',
+            outRefundNo: 'RF1',
+            refundId: null,
+            status: 'PENDING',
+            adjustmentId: null,
+          }),
+          update: jest.fn().mockResolvedValue({
+            id: 'r1',
+            outRefundNo: 'RF1',
+            refundId: 'wx-r1',
+            status: options.wechatStatus ?? 'SUCCESS',
+            adjustmentId: 'a1',
+          }),
+          aggregate: jest.fn().mockResolvedValue({
+            _sum: { amount: options.refundedSoFar ?? options.amountTotal ?? 938.59 },
+          }),
+        },
+        orderOfflineRefund: {
+          aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
+        },
+        orderSettlementAdjustment: {
+          findFirst: jest.fn().mockResolvedValue(null),
+          upsert: jest.fn().mockResolvedValue({ id: 'a1' }),
+        },
+      };
+      const orderService = {
+        processPayment: jest.fn(),
+        cancelOrder: jest.fn().mockResolvedValue({}),
+      };
+      const service = new WechatPaymentService(
+        prisma,
+        orderService as any,
+        { reportSpecialOrderForOrder: jest.fn() } as any,
+      );
+      jest
+        .spyOn(service as any, 'getRuntimePaymentConfig')
+        .mockResolvedValue(paymentConfig);
+      jest.spyOn(service as any, 'callWechatPay').mockResolvedValue({
+        status: options.wechatStatus ?? 'SUCCESS',
+        refund_id: 'wx-r1',
+        success_time: '2026-12-04T03:00:00+08:00',
+      });
+      return { service, prisma, orderService };
+    }
+
+    it('★ 全额退款 + 勾了停单：退款成功后把订单取消', async () => {
+      const { service, orderService } = createRefundService();
+
+      const result = await service.createRefund({
+        orderId: 'o1',
+        amount: 938.59,
+        reason: '整单退回',
+        cancelOrder: true,
+      });
+
+      expect(result.orderStopped).toBe(true);
+      expect(orderService.cancelOrder).toHaveBeenCalledWith(
+        'o1',
+        expect.stringContaining('全额退款自动停单'),
+        'admin',
+        null,
+      );
+    });
+
+    it('只退了其中一部分：不动订单（单子还得继续做）', async () => {
+      const { service, orderService } = createRefundService({
+        amountTotal: 902.81,
+        refundedSoFar: 91,
+      });
+
+      const result = await service.createRefund({
+        orderId: 'o1',
+        amount: 91,
+        reason: '老客户折扣',
+        cancelOrder: true,
+      });
+
+      expect(result.orderStopped).toBe(false);
+      expect(orderService.cancelOrder).not.toHaveBeenCalled();
+    });
+
+    it('没勾停单：钱退满也不取消', async () => {
+      const { service, orderService } = createRefundService();
+
+      const result = await service.createRefund({
+        orderId: 'o1',
+        amount: 938.59,
+        reason: '整单退回',
+      });
+
+      expect(result.orderStopped).toBe(false);
+      expect(orderService.cancelOrder).not.toHaveBeenCalled();
+    });
+
+    it('已发货的单：钱退了也不取消（顾客还要看物流）', async () => {
+      const { service, orderService } = createRefundService({
+        orderStatus: 'SHIPPED',
+      });
+
+      const result = await service.createRefund({
+        orderId: 'o1',
+        amount: 938.59,
+        reason: '整单退回',
+        cancelOrder: true,
+      });
+
+      expect(result.orderStopped).toBe(false);
+      expect(orderService.cancelOrder).not.toHaveBeenCalled();
+    });
+
+    it('微信回处理中：当场不停，把标记写进调整记录等回调', async () => {
+      const { service, prisma, orderService } = createRefundService({
+        wechatStatus: 'PROCESSING',
+      });
+
+      const result = await service.createRefund({
+        orderId: 'o1',
+        amount: 938.59,
+        reason: '整单退回',
+        cancelOrder: true,
+      });
+
+      expect(result.orderStopped).toBe(false);
+      expect(orderService.cancelOrder).not.toHaveBeenCalled();
+      const upsertArg = prisma.orderSettlementAdjustment.upsert.mock.calls[0][0];
+      expect(upsertArg.create.metadata.cancelOnSuccess).toBe(true);
+    });
+  });
 });

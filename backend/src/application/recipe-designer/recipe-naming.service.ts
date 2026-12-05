@@ -45,8 +45,11 @@ export interface RecipeNamingInput {
   fatPercentDm?: number | null;
   lifeStageLabels: string[];
   currentName?: string | null;
-  /** 已在架的产品线名字：模型据此避重，服务端再兜一次 */
+  /** 已在架的产品线名字或同订单其他食谱名：模型据此避重，服务端再兜一次 */
   existingNames?: string[];
+  /** ORDER 定制单不带竖线，走 12 字以内自然短语规则 */
+  designMode?: 'CATALOG' | 'ORDER';
+  dogName?: string | null;
 }
 
 export interface RecipeNameCandidate {
@@ -117,7 +120,7 @@ export class RecipeNamingService {
       model: config.model,
       apiKey: config.apiKey,
       requestTimeoutMs: config.requestTimeoutMs,
-      systemPrompt: buildRecipeNamingSystemPrompt(),
+      systemPrompt: buildRecipeNamingSystemPrompt(input.designMode),
       temperature: 0.7,
       /**
        * 起名是用户盯着转圈的动作，必须快（2026-11-07）。
@@ -136,7 +139,15 @@ export class RecipeNamingService {
         retries += 1;
       },
       userPayload: {
-        task: 'generate_recipe_names',
+        task:
+          input.designMode === 'ORDER'
+            ? 'generate_custom_order_recipe_names'
+            : 'generate_recipe_names',
+        designMode: input.designMode ?? 'CATALOG',
+        ...(input.dogName ? { dogName: input.dogName } : {}),
+        ...(input.existingNames?.length
+          ? { avoidDuplicateNames: input.existingNames }
+          : {}),
         recipe: {
           foodItems: input.foodItems,
           energyDensityKcalPerKg: input.energyDensityKcalPerKg ?? null,
@@ -160,7 +171,11 @@ export class RecipeNamingService {
     );
 
     return {
-      candidates: this.normalizeCandidates(parsed, input.existingNames ?? []),
+      candidates: this.normalizeCandidates(
+        parsed,
+        input.existingNames ?? [],
+        input.designMode,
+      ),
       provider: config.provider,
     };
   }
@@ -168,6 +183,7 @@ export class RecipeNamingService {
   private normalizeCandidates(
     parsed: Record<string, unknown>,
     existingNames: string[],
+    designMode?: 'CATALOG' | 'ORDER',
   ): RecipeNameCandidate[] {
     const taken = new Set(existingNames.map((name) => name.trim()));
     const raw = Array.isArray(parsed.candidates) ? parsed.candidates : [];
@@ -179,6 +195,8 @@ export class RecipeNamingService {
         if (!name) return null;
         // 超长的直接丢，不截断
         if ([...name].length > RECIPE_NAME_MAX_LENGTH) return null;
+        // 定制命名严禁使用竖线分隔（自然短语）
+        if (designMode === 'ORDER' && /[|｜]/.test(name)) return null;
 
         return {
           name,
@@ -194,7 +212,9 @@ export class RecipeNamingService {
 
     if (candidates.length === 0) {
       throw new BadRequestException(
-        'AI 没能给出可用的名字（可能都超了 12 字），请重试',
+        designMode === 'ORDER'
+          ? 'AI 没能给出可用的定制命名（需 12 字以内自然短语且不含竖线），请重试'
+          : 'AI 没能给出可用的名字（可能都超了 12 字），请重试',
       );
     }
 
@@ -202,7 +222,22 @@ export class RecipeNamingService {
   }
 }
 
-export function buildRecipeNamingSystemPrompt(): string {
+export function buildRecipeNamingSystemPrompt(
+  designMode: 'CATALOG' | 'ORDER' = 'CATALOG',
+): string {
+  if (designMode === 'ORDER') {
+    return [
+      '你是宠物鲜食定制工作室的营养食谱命名编辑，给一位毛孩子专属定制食谱起名，名字会印在定制鲜食包装标签上。',
+      '',
+      '格式要求：自然中文短语（绝对不要使用竖线 | 或 ｜）。',
+      '  · 必须同时体现「主蛋白 + 主碳水（若配方无碳水则换主蔬果）」。',
+      '  · 可带温润柔和的食物质感/风味词或适口定语，例如：清蒸鸭胸紫薯鲜肉餐、低脂鸡肉山药泥饭、三文鱼南瓜藜麦餐。',
+      '',
+      `硬要求：≤${RECIPE_NAME_MAX_LENGTH} 个字；不得与同单已有食谱重名（见 avoidDuplicateNames）；不写疾病名、医疗宣称、疗效词（如「护胰」「治肾」「低敏」「处方」）、数字与百分比；不要强行拼「XX定制」。`,
+      '',
+      '输出 JSON：{"candidates":[{"name":"…"},{"name":"…"}]}，正好 2 条，只写 name 字段。',
+    ].join('\n');
+  }
   return [
     '你是宠物鲜食工作室的命名编辑，给一道已定稿的食谱起名。这个名字会出现在小程序货架上，也会印到生产标签上。',
     '',

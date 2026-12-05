@@ -77,8 +77,8 @@
           :type="agentDrawerVisible ? 'primary' : 'default'"
           :icon="MagicStick"
           :disabled="!draft"
-          @click="agentDrawerVisible = true"
-        >AI 设计对话</el-button>
+          @click="agentDrawerVisible = !agentDrawerVisible"
+        >{{ isOrderDesign && agentDrawerVisible ? '收起 AI 对话' : 'AI 设计对话' }}</el-button>
         <span class="save-status" :class="saveStatus">
           <el-icon v-if="saveStatus === 'saving'"><Loading /></el-icon>
           <el-icon v-else-if="saveStatus === 'error'"><WarningFilled /></el-icon>
@@ -142,13 +142,33 @@
     </div>
 
     <div class="editor-body">
-      <!-- 左：原料库 -->
-      <div class="pane pane-library" :style="{ width: paneWidths.library + 'px' }">
-        <div class="pane-title">原料库</div>
+      <!-- 左：原料库（可收起，腾出更多中间配方/AI 对话视野） -->
+      <div
+        v-if="!libraryCollapsed"
+        class="pane pane-library"
+        :style="{ width: paneWidths.library + 'px' }"
+      >
+        <div class="pane-title">
+          <span>原料库</span>
+          <el-button
+            size="small"
+            text
+            @click="libraryCollapsed = true"
+          >收起</el-button>
+        </div>
         <IngredientLibrary :scenario="draft?.fediafDogScenario" @add="handleAddOption" />
+      </div>
+      <div
+        v-else
+        class="pane-library-collapsed"
+        title="点击展开原料库"
+        @click="libraryCollapsed = false"
+      >
+        <span>展开原料库</span>
       </div>
 
       <div
+        v-if="!libraryCollapsed"
         class="pane-splitter"
         role="separator"
         aria-orientation="vertical"
@@ -397,6 +417,32 @@
           />
         </div>
       </div>
+
+      <!-- 定制模式右侧并排停靠：AI 食谱设计对话 -->
+      <template v-if="isOrderDesign && agentDrawerVisible">
+        <div
+          class="pane-splitter"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整爱犬信息与 AI 对话的宽度"
+          title="拖动调整栏宽，双击恢复默认"
+          @pointerdown="startPaneResize('dog-agent', $event)"
+          @dblclick="resetPaneWidths('dog-agent')"
+        ></div>
+        <div
+          class="pane pane-agent"
+          :style="{ width: (paneWidths.agent ?? DEFAULT_PANE_WIDTHS.agent) + 'px' }"
+        >
+          <RecipeAgentDrawer
+            v-model="agentDrawerVisible"
+            :draft-id="currentDraftId"
+            :docked="true"
+            @draft-changed="handleAgentDraftChanged"
+            @running-changed="handleAgentRunningChanged"
+            @open-launch-readiness="launchReadinessVisible = true"
+          />
+        </div>
+      </template>
     </div>
 
     <!-- 系列改名（合并命名模型：编辑页与列表、发布页共用同一个系列名） -->
@@ -452,8 +498,9 @@
     />
 
 
-    <!-- AI 食谱设计（2026-10-31 极简版）：聊天 + 执行记录 -->
+    <!-- 产品线 AI 食谱设计抽屉（定制模式改为上方右侧停靠栏） -->
     <RecipeAgentDrawer
+      v-if="!isOrderDesign"
       v-model="agentDrawerVisible"
       :draft-id="currentDraftId"
       @draft-changed="handleAgentDraftChanged"
@@ -655,6 +702,7 @@ const initialLoading = ref(true)
 /* ---------- 五栏栏宽拖拽（2026-10-29） ---------- */
 const PANE_WIDTH_STORAGE_KEY = 'recipe-designer:pane-widths:v1'
 const paneWidths = reactive<PaneWidths>({ ...DEFAULT_PANE_WIDTHS })
+const libraryCollapsed = ref(false)
 const itemsPaneRef = ref<HTMLElement | null>(null)
 let stopPaneResize: (() => void) | null = null
 
@@ -664,7 +712,8 @@ function restorePaneWidths() {
     const raw = localStorage.getItem(PANE_WIDTH_STORAGE_KEY)
     if (!raw) return
     const saved = JSON.parse(raw) as Partial<PaneWidths>
-    for (const key of Object.keys(DEFAULT_PANE_WIDTHS) as (keyof PaneWidths)[]) {
+    const keyList = Object.keys(DEFAULT_PANE_WIDTHS) as (keyof PaneWidths)[]
+    for (const key of keyList) {
       const value = Number(saved?.[key])
       if (Number.isFinite(value)) {
         paneWidths[key] = Math.min(
@@ -750,6 +799,9 @@ function resetPaneWidths(splitter: PaneSplitterKey) {
   if (splitter === 'assessment-dog') {
     paneWidths.assessment = DEFAULT_PANE_WIDTHS.assessment
     paneWidths.dog = DEFAULT_PANE_WIDTHS.dog
+  }
+  if (splitter === 'dog-agent') {
+    paneWidths.agent = DEFAULT_PANE_WIDTHS.agent
   }
   persistPaneWidths()
 }
@@ -1700,6 +1752,9 @@ async function loadDraft(targetDraftId?: string) {
       }
     }
     draft.value = detail
+    if (detail?.series?.designMode === 'ORDER') {
+      agentDrawerVisible.value = true
+    }
     syncReferenceDog()
     items.value = (detail.items ?? []).map((item) => ({
       ...item,
@@ -2320,6 +2375,29 @@ onBeforeUnmount(() => {
   width: 300px;
   min-width: 240px;
   flex-shrink: 0;
+}
+.pane-agent {
+  width: 380px;
+  min-width: 300px;
+  flex-shrink: 0;
+}
+.pane-library-collapsed {
+  width: 28px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  font-size: 12px;
+  color: #606266;
+  background: #fafafa;
+  border-right: 1px solid #ebeef5;
+  cursor: pointer;
+  user-select: none;
+}
+.pane-library-collapsed:hover {
+  color: #409eff;
+  background: #f0f7ff;
 }
 
 /* 五栏之间的拖动分界（2026-10-29）：平时是一条 1px 分隔线，悬停变蓝 */

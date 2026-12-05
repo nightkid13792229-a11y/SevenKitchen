@@ -16,6 +16,7 @@ export interface PaneWidths {
   dashboard: number
   assessment: number
   dog: number
+  agent?: number
 }
 
 export type PaneSplitterKey =
@@ -23,12 +24,14 @@ export type PaneSplitterKey =
   | 'items-dashboard'
   | 'dashboard-assessment'
   | 'assessment-dog'
+  | 'dog-agent'
 
 export const DEFAULT_PANE_WIDTHS: PaneWidths = {
   library: 250,
   dashboard: 300,
   assessment: 330,
-  dog: 300
+  dog: 300,
+  agent: 380
 }
 
 export const PANE_MIN_WIDTHS = {
@@ -37,7 +40,8 @@ export const PANE_MIN_WIDTHS = {
   items: 320,
   dashboard: 240,
   assessment: 280,
-  dog: 240
+  dog: 240,
+  agent: 300
 } as const
 
 /** 单栏上限：避免拖出离谱的宽度后，换到小屏幕直接满屏横向滚动 */
@@ -100,11 +104,21 @@ export function resizePaneWidths(
       next.dog = total - next.assessment
       break
     }
+    case 'dog-agent': {
+      const startAgent = start.agent ?? DEFAULT_PANE_WIDTHS.agent ?? 380
+      const max = Math.max(
+        PANE_MIN_WIDTHS.agent,
+        Math.min(PANE_MAX_WIDTH, startAgent + itemsWidth - PANE_MIN_WIDTHS.items)
+      )
+      next.agent = clamp(startAgent - dx, PANE_MIN_WIDTHS.agent, max)
+      break
+    }
   }
 
   next.library = Math.round(next.library)
   next.dashboard = Math.round(next.dashboard)
   next.assessment = Math.round(next.assessment)
   next.dog = Math.round(next.dog)
+  if (next.agent != null) next.agent = Math.round(next.agent)
   return next
 }

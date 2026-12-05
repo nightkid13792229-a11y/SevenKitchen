@@ -1,35 +1,66 @@
 <template>
-  <el-drawer
-    v-model="visible"
-    :size="'min(460px, 100%)'"
-    :modal="false"
-    modal-penetrable
-    :lock-scroll="false"
-    :close-on-click-modal="false"
-    class="agent-drawer"
-    @open="handleOpen"
-  >
-    <template #header>
-      <div class="agent-header">
-        <span class="agent-header__title">AI 食谱设计</span>
-        <el-tag v-if="session" size="small" :type="statusType" effect="plain">
-          {{ statusLabel }}
-        </el-tag>
-        <el-tag v-if="session" size="small" effect="plain">
-          {{ phaseLabel }}
-        </el-tag>
+  <DefineAgentHeader>
+    <div class="agent-header">
+      <span class="agent-header__title">AI 食谱设计</span>
+      <el-tag v-if="session" size="small" :type="statusType" effect="plain">
+        {{ statusLabel }}
+      </el-tag>
+      <el-tag v-if="session" size="small" effect="plain">
+        {{ phaseLabel }}
+      </el-tag>
+      <el-tag
+        v-if="designStageLabel"
+        size="small"
+        :type="designStage === 'SUPPLEMENT' ? 'success' : 'warning'"
+        effect="light"
+      >
+        {{ designStageLabel }}
+      </el-tag>
+      <el-button
+        v-if="canRevert && session && !running"
+        size="small"
+        text
+        :loading="reverting"
+        @click="revertRun"
+        >撤销本次 AI 运行</el-button
+      >
+      <el-button
+        v-if="docked"
+        size="small"
+        text
+        class="agent-header__close"
+        @click="visible = false"
+        >收起</el-button
+      >
+    </div>
+  </DefineAgentHeader>
+
+  <DefineAgentBody>
+    <div class="agent-body">
+      <div
+        v-if="showHistoryReuseBanner"
+        class="agent-inherit agent-inherit--history"
+        data-agent-history-inherit
+      >
+        <div class="agent-inherit__text">
+          老客复购：上一单（{{ lastConfirmedOrderPlan?.sourceOrderNo }}《{{
+            lastConfirmedOrderPlan?.recipeName
+          }}》）已有已确认方案。
+          <span v-if="lastConfirmedOrderPlan?.hasSubstantialChange" class="agent-inherit__diff">
+            最新档案变化：{{ lastConfirmedOrderPlan?.changes.join("、") }}
+          </span>
+          <span v-else>最新档案无实质变化，可直接沿用。</span>
+        </div>
         <el-button
-          v-if="canRevert && session && !running"
           size="small"
-          text
-          :loading="reverting"
-          @click="revertRun"
-          >撤销本次 AI 运行</el-button
+          type="primary"
+          plain
+          :loading="inheritingHistory"
+          :disabled="running || deciding"
+          @click="reuseHistoryPlan"
+          >沿用上次方案</el-button
         >
       </div>
-    </template>
-
-    <div class="agent-body">
       <div
         v-if="showInheritBanner"
         class="agent-inherit"
@@ -81,7 +112,12 @@
             <span class="agent-who">{{
               item.message.role === "USER" ? "我" : "AI"
             }}</span>
-            <div class="agent-bubble">
+            <div
+              v-if="item.message.role === 'ASSISTANT'"
+              class="agent-bubble agent-bubble--markdown"
+              v-html="renderAgentMarkdown(formatMessageContent(item.message.content))"
+            ></div>
+            <div v-else class="agent-bubble">
               {{ formatMessageContent(item.message.content) }}
             </div>
           </div>
@@ -535,11 +571,45 @@
         </div>
       </div>
     </div>
+  </DefineAgentBody>
+
+  <div v-if="docked" class="agent-docked">
+    <div class="agent-docked__header">
+      <ReuseAgentHeader />
+    </div>
+    <div class="agent-docked__content">
+      <ReuseAgentBody />
+    </div>
+  </div>
+  <el-drawer
+    v-else
+    v-model="visible"
+    :size="'min(460px, 100%)'"
+    :modal="false"
+    modal-penetrable
+    :lock-scroll="false"
+    :close-on-click-modal="false"
+    class="agent-drawer"
+    @open="handleOpen"
+  >
+    <template #header>
+      <ReuseAgentHeader />
+    </template>
+    <ReuseAgentBody />
   </el-drawer>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  defineComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  type VNode,
+} from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   recipeDesignerApi,
@@ -547,6 +617,7 @@ import {
   type AgentSession,
   type InheritablePlanSource,
 } from "@/api/recipeDesigner";
+import { renderAgentMarkdown } from "@/utils/recipeDesigner/agentMarkdown";
 import {
   formatPlanRange,
   planUnitHint,
@@ -560,7 +631,24 @@ import {
 } from "@/views/RecipeDesigner/agentInheritPlan";
 import { sameSelectionCatalog } from "@/views/RecipeDesigner/selectionCatalog";
 
-const props = defineProps<{ modelValue: boolean; draftId: string }>();
+let agentHeaderSlot: (() => VNode[]) | undefined;
+let agentBodySlot: (() => VNode[]) | undefined;
+const DefineAgentHeader = defineComponent((_, { slots }) => () => {
+  agentHeaderSlot = slots.default;
+  return null;
+});
+const ReuseAgentHeader = defineComponent(() => () => agentHeaderSlot?.() ?? null);
+const DefineAgentBody = defineComponent((_, { slots }) => () => {
+  agentBodySlot = slots.default;
+  return null;
+});
+const ReuseAgentBody = defineComponent(() => () => agentBodySlot?.() ?? null);
+
+const props = defineProps<{
+  modelValue: boolean;
+  draftId: string;
+  docked?: boolean;
+}>();
 const emit = defineEmits<{
   (event: "update:modelValue", value: boolean): void;
   (event: "draft-changed"): void;
@@ -575,6 +663,17 @@ const visible = computed({
 
 const session = ref<AgentSession | null>(null);
 const messages = ref<AgentMessage[]>([]);
+const designStage = ref<"FOOD" | "SUPPLEMENT" | null>(null);
+const lastConfirmedOrderPlan = ref<{
+  sourceDraftId: string;
+  sourceOrderId: string;
+  sourceOrderNo: string;
+  recipeName: string;
+  confirmedAt: string;
+  hasSubstantialChange: boolean;
+  changes: string[];
+} | null>(null);
+const inheritingHistory = ref(false);
 /** 本单里可沿用的已确认方案；跟当前草稿无关，所以单独存。 */
 const inheritablePlan = ref<InheritablePlanSource | null>(null);
 const inheriting = ref(false);
@@ -838,6 +937,19 @@ const inheritPlanAction = computed(() =>
   }),
 );
 const showInheritBanner = computed(() => inheritPlanAction.value !== "none");
+const showHistoryReuseBanner = computed(
+  () =>
+    Boolean(lastConfirmedOrderPlan.value) &&
+    !session.value?.planConfirmedAt &&
+    !running.value &&
+    !showInheritBanner.value,
+);
+const designStageLabel = computed(() => {
+  if (session.value?.phase !== "DESIGN") return "";
+  if (designStage.value === "FOOD") return "阶段1 · 食材与宏量";
+  if (designStage.value === "SUPPLEMENT") return "阶段2 · 补剂与评估";
+  return "";
+});
 const statusLabel = computed(() => {
   const status = session.value?.status;
   if (runActive.value && status !== "RUNNING") return "正在收尾";
@@ -894,6 +1006,26 @@ async function inheritPlanConstraints() {
   }
 }
 
+async function reuseHistoryPlan() {
+  if (!lastConfirmedOrderPlan.value || inheritingHistory.value || running.value) {
+    return;
+  }
+  inheritingHistory.value = true;
+  try {
+    await recipeDesignerApi.inheritHistoryAgentPlan(props.draftId, {
+      sourceDraftId: lastConfirmedOrderPlan.value.sourceDraftId,
+      confirm: true,
+    });
+    await loadSession();
+    emit("draft-changed");
+    ElMessage.success("已沿用历史确认方案并进入食材与宏量阶段");
+  } catch {
+    // API 拦截器提示
+  } finally {
+    inheritingHistory.value = false;
+  }
+}
+
 async function loadSession() {
   if (!props.draftId) return;
   const result = await recipeDesignerApi.getAgentSession(props.draftId);
@@ -904,6 +1036,8 @@ async function loadSession() {
   const previousScrollTop = scrollElement?.scrollTop ?? 0;
   session.value = result?.session ?? null;
   messages.value = result?.messages ?? [];
+  designStage.value = result?.designStage ?? null;
+  lastConfirmedOrderPlan.value = result?.lastConfirmedOrderPlan ?? null;
   runActive.value = Boolean(result?.runActive);
   const isInitialLoad = lastAssistantMessageId === null;
   const lastAssistant = [...messages.value]
@@ -1242,6 +1376,16 @@ watch(
     if (value) void nextTick(measureRationale);
   },
 );
+
+watch(
+  () => [props.docked, props.modelValue, props.draftId] as const,
+  ([isDocked, isVisible, draftId]) => {
+    if (isDocked && isVisible && draftId) {
+      handleOpen();
+    }
+  },
+  { immediate: true },
+);
 </script>
 
 <style scoped>
@@ -1292,6 +1436,94 @@ watch(
   word-break: break-word;
   background: var(--el-fill-color-light);
   text-align: left;
+}
+.agent-bubble--markdown {
+  white-space: normal;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.agent-bubble--markdown :deep(.md-h1),
+.agent-bubble--markdown :deep(.md-h2),
+.agent-bubble--markdown :deep(.md-h3),
+.agent-bubble--markdown :deep(.md-h4) {
+  margin: 6px 0 4px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.agent-bubble--markdown :deep(.md-h1) { font-size: 15px; }
+.agent-bubble--markdown :deep(.md-h2) { font-size: 14px; }
+.agent-bubble--markdown :deep(.md-h3),
+.agent-bubble--markdown :deep(.md-h4) { font-size: 13px; }
+.agent-bubble--markdown :deep(.md-p) {
+  margin: 0 0 6px;
+}
+.agent-bubble--markdown :deep(.md-p:last-child) {
+  margin-bottom: 0;
+}
+.agent-bubble--markdown :deep(.md-ul),
+.agent-bubble--markdown :deep(.md-ol) {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+}
+.agent-bubble--markdown :deep(.md-inline-code) {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.06);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.agent-bubble--markdown :deep(.md-table-wrap) {
+  overflow-x: auto;
+  margin: 6px 0;
+}
+.agent-bubble--markdown :deep(.md-table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.agent-bubble--markdown :deep(.md-table th),
+.agent-bubble--markdown :deep(.md-table td) {
+  border: 1px solid #dcdfe6;
+  padding: 4px 6px;
+  text-align: left;
+}
+.agent-bubble--markdown :deep(.md-table th) {
+  background: #f5f7fa;
+  font-weight: 600;
+}
+.agent-docked {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #fff;
+}
+.agent-docked__header {
+  padding: 10px 12px;
+  border-bottom: 1px solid #ebeef5;
+  background: #fafafa;
+  flex-shrink: 0;
+}
+.agent-docked__content {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 12px 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.agent-header__close {
+  margin-left: auto;
+}
+.agent-inherit--history {
+  background: #f0f9eb;
+  border-color: #c2e7b0;
+}
+.agent-inherit__diff {
+  display: block;
+  margin-top: 2px;
+  color: #b88230;
+  font-size: 12px;
 }
 .agent-row--user .agent-bubble {
   background: var(--el-color-primary-light-9);

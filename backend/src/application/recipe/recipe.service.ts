@@ -1596,6 +1596,31 @@ export class RecipeService {
 
     const recipe = pickCanonicalRecipe(series.recipes);
 
+    const isOrderMode = series.designMode === 'ORDER';
+    let siblingOrderNames: string[] = [];
+    if (isOrderMode && series.orderId) {
+      const siblingSlots = await this.prisma.orderRecipeDesign.findMany({
+        where: {
+          orderId: series.orderId,
+          seriesId: { not: seriesId },
+          status: { not: 'REMOVED' },
+        },
+        select: {
+          series: { select: { name: true } },
+          designDraft: { select: { name: true } },
+          recipe: { select: { name: true } },
+        },
+      });
+      siblingOrderNames = siblingSlots
+        .flatMap((slot) => [
+          slot.recipe?.name,
+          slot.designDraft?.name,
+          slot.series?.name,
+        ])
+        .map((n) => String(n ?? '').trim())
+        .filter(Boolean);
+    }
+
     // 在架产品线的名字：既要让模型避重，也要在服务端兜一次
     const existing = await this.prisma.recipeSeries.findMany({
       where: {
@@ -1608,7 +1633,12 @@ export class RecipeService {
       orderBy: { updatedAt: 'desc' },
       take: 200,
     });
-    const existingNames = existing.map((item) => item.name).filter(Boolean);
+    const existingNames = [
+      ...new Set([
+        ...siblingOrderNames,
+        ...existing.map((item) => item.name).filter(Boolean),
+      ]),
+    ];
     /**
      * 2026-11-08：名字先进发布草稿。AI 起名要避重的是「管理员当前打算用的名字」，
      * 不是线上还没发布的旧名，否则会一直推荐同一个旧名字。
@@ -1637,6 +1667,7 @@ export class RecipeService {
         existingNames,
         ...draftFacts,
         currentName: effectiveSeriesName,
+        designMode: isOrderMode ? 'ORDER' : 'CATALOG',
       });
     }
 
@@ -1662,6 +1693,7 @@ export class RecipeService {
         .map((stage) => RECIPE_LIFE_STAGE_LABELS[stage] || stage)
         .filter(Boolean),
       currentName: effectiveSeriesName,
+      designMode: isOrderMode ? 'ORDER' : 'CATALOG',
     });
   }
 

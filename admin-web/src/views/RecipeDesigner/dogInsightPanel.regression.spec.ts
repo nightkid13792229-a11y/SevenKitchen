@@ -62,69 +62,34 @@ describe('爱犬指导面板 · fact-only 布局', () => {
     expect(template).not.toContain('proteinMode')
   })
 
-  it('本单需求只留肠胃、当前饲喂、定制原因', () => {
+  it('本单需求包含定制目标、健康管理、疾病说明与喜好忌口', () => {
+    expect(template).toContain('定制目标')
     expect(template).toContain('肠胃情况')
-    expect(template).toContain('{{ stomachText }}')
-    expect(template).toContain('v-if="currentFoodText"')
-    expect(template).toContain('v-if="changeReasonText"')
-
-    for (const removed of [
-      'needsHealthManagement',
-      'targetGoal',
-      'goalText',
-      'medicalConditions',
-      'preferredIngredients',
-      'dislikedIngredients',
-      'allergyStatus',
-      '健康管理',
-      '体重目标',
-      '订单里填的过敏',
-      '订单里填的疾病',
-      '订单里填的喜好',
-      '订单里填的忌口',
-    ]) {
-      expect(cleanPanel, `不应再出现：${removed}`).not.toContain(removed)
-    }
+    expect(template).toContain('健康管理')
+    expect(template).toContain('喜好与忌口')
+    expect(template).toContain('当前营养方案')
+    expect(cleanPanel).toContain('targetGoal')
+    expect(cleanPanel).toContain('needsHealthManagement')
+    expect(cleanPanel).toContain('medicalConditions')
+    expect(cleanPanel).toContain('preferredIngredients')
+    expect(cleanPanel).toContain('dislikedIngredients')
+    expect(cleanPanel).toContain('preferredFoods')
+    expect(cleanPanel).toContain('pickyFoods')
   })
 
-  it('过敏信息合并展示，不再分档、不再标配方命中', () => {
-    expect(template).toContain('allergyFacts.allergens')
+  it('过敏信息展示来源与可信度标签', () => {
+    expect(template).toContain('allergyDisplayItems')
     expect(script).toContain('buildAllergyFacts(')
-    expect(template).not.toContain('档案过敏文本')
+    expect(script).toContain('allergyDetail')
     expect(template).toContain('本单填写')
-
-    for (const removed of [
-      '确诊',
-      '可疑',
-      '已排除',
-      '配方命中',
-      'allergenWarningLevel',
-      'allergyGroups',
-      'isAllergenInRecipe',
-      'CONFIRMED',
-      'SUSPECTED',
-      'RULED_OUT',
-      'TO_VERIFY',
-      'certainty',
-    ]) {
-      expect(cleanPanel, `不应再出现：${removed}`).not.toContain(removed)
-    }
-
-    // 过敏区块不再有红/橙风险色，也没有 ⚠ 提醒
-    expect(template).not.toContain('type="danger"')
-    expect(template).not.toContain('type="warning"')
-    expect(template).not.toContain('⚠')
   })
 
-  it('就诊 / 体检只显示最近一条的日期 + 诊断/结论，且不展示化验数值', () => {
+  it('就诊 / 体检展示近 5 条记录时间线且不展示原始化验数值', () => {
     expect(template).toContain('就诊 / 体检')
-    expect(template).toContain('healthFacts.medical.date')
-    expect(template).toContain('healthFacts.medical.diagnosis')
-    expect(template).toContain('healthFacts.checkup.date')
-    expect(template).toContain('healthFacts.checkup.findings')
-    expect(script).toContain('buildLatestHealthFacts(')
-    expect(script).toContain('latestMedicalRecord')
-    expect(script).toContain('latestCheckupRecord')
+    expect(template).toContain('healthTimeline.medicals')
+    expect(template).toContain('healthTimeline.checkups')
+    expect(script).toContain('medicalRecords')
+    expect(script).toContain('checkupRecords')
 
     for (const removed of [
       'labValues',
@@ -132,7 +97,6 @@ describe('爱犬指导面板 · fact-only 布局', () => {
       'vitals',
       'chiefComplaint',
       'exams',
-      'checkupType',
     ]) {
       expect(cleanPanel, `不应展示：${removed}`).not.toContain(removed)
     }

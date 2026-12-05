@@ -163,6 +163,8 @@ import {
   toAgentDogRecipeHistory,
 } from './agent/dog-history';
 import type { AgentDogRecipeHistoryContext } from './agent/dog-history';
+import { buildPlanTargetOverrides } from './agent/plan-target-overrides';
+import type { AgentNutritionPlan } from './agent/propose-plan';
 import { AllergenVocabularyService } from '../health/allergen-vocabulary.service';
 import { IngredientPreparationHistoryService } from '../recipe/ingredient-preparation-history.service';
 import { isPreparationRequiredFoodCategory } from '../../domain/recipe-designer/preparation-field.constants';
@@ -6102,7 +6104,8 @@ export class RecipeDesignerService {
         throw new NotFoundException(`Design recipe ${id} not found`);
       }
       const labeled = await this.withPreparationMethodLabels(draft);
-      return this.withItemDisplayOrder(labeled);
+      const enriched = await this.withItemProfilesAndMemory(labeled);
+      return this.withItemDisplayOrder(enriched);
     }
 
     const internalUserIds = await this.listInternalRecipeDesignerCreatorIds();
@@ -6111,7 +6114,8 @@ export class RecipeDesignerService {
     }
 
     const labeled = await this.withPreparationMethodLabels(draft);
-    return this.withItemDisplayOrder(labeled);
+    const enriched = await this.withItemProfilesAndMemory(labeled);
+    return this.withItemDisplayOrder(enriched);
   }
 
   /**
@@ -7125,11 +7129,23 @@ export class RecipeDesignerService {
       dto,
     );
 
-    return this.prisma.$transaction(async (tx) => {
-      const created = await this.createDesignItemRow(tx, data);
+    const created = await this.prisma.$transaction(async (tx) => {
+      const item = await this.createDesignItemRow(tx, data);
       await this.bumpDesignRecipeRevision(tx, designRecipeId);
-      return created;
+      return item;
     });
+    if (
+      data.ingredientId &&
+      data.nutritionFoodId &&
+      !(await this.isIngredientIdSupplement(data.ingredientId))
+    ) {
+      await this.upsertIngredientProfileHistory(
+        data.ingredientId,
+        data.nutritionFoodId,
+        context.userId,
+      );
+    }
+    return created;
   }
 
   /**
@@ -7187,7 +7203,7 @@ export class RecipeDesignerService {
       nextSortOrder += 1;
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const createdItems = await this.prisma.$transaction(async (tx) => {
       const created = [];
       for (const data of dataList) {
         created.push(await this.createDesignItemRow(tx, data));
@@ -7195,6 +7211,20 @@ export class RecipeDesignerService {
       await this.bumpDesignRecipeRevision(tx, designRecipeId);
       return created;
     });
+    for (const data of dataList) {
+      if (
+        data.ingredientId &&
+        data.nutritionFoodId &&
+        !(await this.isIngredientIdSupplement(data.ingredientId))
+      ) {
+        await this.upsertIngredientProfileHistory(
+          data.ingredientId,
+          data.nutritionFoodId,
+          context.userId,
+        );
+      }
+    }
+    return createdItems;
   }
 
   /** 组装一条设计项要写的数据（不落库）。 */
@@ -7467,8 +7497,8 @@ export class RecipeDesignerService {
       supplementTargets?: Prisma.InputJsonValue | null;
     };
 
-    return this.prisma.$transaction(async (tx) => {
-      const updated = await tx.designRecipeItem.update({
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const item = await tx.designRecipeItem.update({
         where: { id: itemId },
         data,
         select: DESIGN_RECIPE_ITEM_CLIENT_SELECT,
@@ -7477,8 +7507,21 @@ export class RecipeDesignerService {
         where: { id: draft.id },
         data: { contentRevision: { increment: 1 } },
       });
-      return updated;
+      return item;
     });
+    if (
+      nutritionFoodChanged &&
+      currentItem.ingredientId &&
+      dto.nutritionFoodId &&
+      currentItem.ingredient?.type !== IngredientType.SUPPLEMENT
+    ) {
+      await this.upsertIngredientProfileHistory(
+        currentItem.ingredientId,
+        dto.nutritionFoodId,
+        context.userId,
+      );
+    }
+    return updated;
   }
 
   /**
@@ -7763,6 +7806,7 @@ export class RecipeDesignerService {
    */
   async assessItems(input: {
     scenario: string;
+    draftId?: string;
     items: Array<{
       id: string;
       name: string;
@@ -7785,7 +7829,10 @@ export class RecipeDesignerService {
       throw new BadRequestException('配方里还没有原料，暂时无法评估');
     }
 
-    const targets = await this.targetProvider.getTargets(scenario as never);
+    const baseTargets = await this.targetProvider.getTargets(scenario as never);
+    const targets = input.draftId
+      ? await this.resolveEffectiveTargetsForDraft(input.draftId, baseTargets)
+      : baseTargets;
 
     const result = assessRecipeDraft({
       scenario: scenario as never,
@@ -7855,9 +7902,10 @@ export class RecipeDesignerService {
     access: RecipeDesignerAccessInput,
   ): Promise<ClientDesignRecipeAssessmentResult> {
     const draft = await this.getDraft(id, access);
-    const targets = await this.targetProvider.getTargets(
+    const baseTargets = await this.targetProvider.getTargets(
       draft.fediafDogScenario,
     );
+    const targets = await this.resolveEffectiveTargetsForDraft(id, baseTargets);
     const result = await this.assessLoadedDraft(draft, targets);
     const removableSupplementWarnings = this.buildRemovableSupplementWarnings(
       draft,
@@ -7963,9 +8011,61 @@ export class RecipeDesignerService {
         unit: targetUnit,
         minValue,
         maxValue,
+        overriddenByPlan: true,
+        baseMinValue: base.minValue,
+        baseMaxValue: base.maxValue,
+        ...(override.source ? { planSource: override.source } : {}),
+        ...(override.basisLabel ? { planBasis: override.basisLabel } : {}),
       });
     }
     return result;
+  }
+
+  /**
+   * 按草稿绑定 AI 会话的生效临床方案，把疾病特异性约束叠加到 FEDIAF 基线目标上。
+   * 未绑定会话、方案尚未确认或换算异常时安全退回基线目标，不阻断编辑与评估。
+   */
+  async resolveEffectiveTargetsForDraft(
+    draftId: string | undefined | null,
+    baseTargets: FediafAssessmentTarget[],
+  ): Promise<FediafAssessmentTarget[]> {
+    const id = String(draftId ?? '').trim();
+    if (!id || typeof this.prisma.recipeDesignAgentSession?.findFirst !== 'function') {
+      return baseTargets;
+    }
+    try {
+      const session = await this.prisma.recipeDesignAgentSession.findFirst({
+        where: { designRecipeId: id },
+        orderBy: { startedAt: 'desc' },
+        select: {
+          plan: true,
+          planConfirmedAt: true,
+          phase: true,
+        },
+      });
+      if (!session || (!session.planConfirmedAt && session.phase !== 'DESIGN')) {
+        return baseTargets;
+      }
+      const plan = session.plan as unknown as AgentNutritionPlan | null;
+      if (!plan || !Array.isArray(plan.constraints) || plan.constraints.length === 0) {
+        return baseTargets;
+      }
+      const resolution = buildPlanTargetOverrides(plan, baseTargets);
+      if (resolution.overrides.length === 0) {
+        return baseTargets;
+      }
+      return this.applyAssessmentTargetOverrides(
+        baseTargets,
+        resolution.overrides,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `草稿 ${id} 临床方案目标叠加失败，回退 FEDIAF 基准：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return baseTargets;
+    }
   }
 
   /** 给 Agent 读取当前草稿的通用评估目标（只读，不写回）。 */
@@ -8010,10 +8110,12 @@ export class RecipeDesignerService {
     if (this.isPublishedDraft(draft)) {
       throw new BadRequestException('已发布草稿不能由 Agent 重新评估');
     }
-    const targets = this.applyAssessmentTargetOverrides(
-      await this.targetProvider.getTargets(draft.fediafDogScenario),
-      targetOverrides,
+    const baseTargets = await this.targetProvider.getTargets(
+      draft.fediafDogScenario,
     );
+    const targets = targetOverrides?.length
+      ? this.applyAssessmentTargetOverrides(baseTargets, targetOverrides)
+      : await this.resolveEffectiveTargetsForDraft(id, baseTargets);
     const result = await this.assessLoadedDraft(draft, targets);
     const allergenWarnings = await this.buildDraftAllergenWarnings(draft);
     return {
@@ -8036,10 +8138,12 @@ export class RecipeDesignerService {
     if (this.isPublishedDraft(draft)) {
       throw new BadRequestException('已发布草稿不能由 Agent 重新评估');
     }
-    const targets = this.applyAssessmentTargetOverrides(
-      await this.targetProvider.getTargets(draft.fediafDogScenario),
-      targetOverrides,
+    const baseTargets = await this.targetProvider.getTargets(
+      draft.fediafDogScenario,
     );
+    const targets = targetOverrides?.length
+      ? this.applyAssessmentTargetOverrides(baseTargets, targetOverrides)
+      : await this.resolveEffectiveTargetsForDraft(id, baseTargets);
     const result = await this.assessLoadedDraft(draft, targets);
     const allergenWarnings = await this.buildDraftAllergenWarnings(draft);
     const { count } = await this.prisma.designRecipe.updateMany({
@@ -8316,10 +8420,12 @@ export class RecipeDesignerService {
         '草稿还没有营养阶段（FEDIAF 场景），无法试算',
       );
     }
-    const targets = this.applyAssessmentTargetOverrides(
-      await this.targetProvider.getTargets(draft.fediafDogScenario),
-      targetOverrides,
+    const baseTargets = await this.targetProvider.getTargets(
+      draft.fediafDogScenario,
     );
+    const targets = targetOverrides?.length
+      ? this.applyAssessmentTargetOverrides(baseTargets, targetOverrides)
+      : await this.resolveEffectiveTargetsForDraft(id, baseTargets);
     const assessment = assessRecipeDraft({
       scenario: draft.fediafDogScenario,
       items: assessmentItems,
@@ -8651,6 +8757,21 @@ export class RecipeDesignerService {
         displayName: publishableDraft.name,
       },
     );
+
+    // 定制确认入仓后，沉淀每种普通食材最终采用的生/熟档案到历史记忆表。
+    for (const item of publishableDraft.items) {
+      if (
+        item.ingredientId &&
+        item.nutritionFoodId &&
+        this.resolveIngredientType(item) !== IngredientType.SUPPLEMENT
+      ) {
+        await this.upsertIngredientProfileHistory(
+          item.ingredientId,
+          item.nutritionFoodId,
+          input.operatorId,
+        );
+      }
+    }
 
     return {
       recipeRowId: recipe.id,
@@ -11134,6 +11255,21 @@ export class RecipeDesignerService {
             dryMatterEntry?.currentValue ?? null,
           ),
       status: entry.status,
+      ...(entry.overriddenByPlan
+        ? {
+            overriddenByPlan: true,
+            baseMinLabel: this.formatPublishedNutrientValue(
+              entry.baseMinValue ?? null,
+              ratio,
+            ),
+            baseMaxLabel: this.formatPublishedNutrientValue(
+              entry.baseMaxValue ?? null,
+              ratio,
+            ),
+            planSource: entry.planSource ?? null,
+            planBasis: entry.planBasis ?? null,
+          }
+        : {}),
     };
   }
 
@@ -11435,7 +11571,10 @@ export class RecipeDesignerService {
   ): Promise<DesignRecipeAssessmentResult> {
     const resolvedTargets =
       targets ??
-      (await this.targetProvider.getTargets(draft.fediafDogScenario));
+      (await this.resolveEffectiveTargetsForDraft(
+        draft.id,
+        await this.targetProvider.getTargets(draft.fediafDogScenario),
+      ));
 
     return assessRecipeDraft({
       scenario: draft.fediafDogScenario,
@@ -11807,6 +11946,173 @@ export class RecipeDesignerService {
           resolvePreparationMethodText(item.preparationMethod, methodMap) ??
           null,
       })),
+    } as T;
+  }
+
+  /** 读取原料级生/熟营养档案历史选择映射（ingredientId -> nutritionFoodId）。 */
+  async getIngredientProfileHistoryMap(
+    ingredientIds: readonly string[],
+  ): Promise<Map<string, string>> {
+    const result = new Map<string, string>();
+    const ids = [
+      ...new Set(
+        ingredientIds.map((id) => String(id ?? '').trim()).filter(Boolean),
+      ),
+    ];
+    if (
+      ids.length === 0 ||
+      typeof this.prisma.ingredientNutritionProfileHistory?.findMany !==
+        'function'
+    ) {
+      return result;
+    }
+    try {
+      const rows =
+        await this.prisma.ingredientNutritionProfileHistory.findMany({
+          where: { ingredientId: { in: ids } },
+          select: { ingredientId: true, nutritionFoodId: true },
+        });
+      for (const row of rows) {
+        if (row?.ingredientId && row?.nutritionFoodId) {
+          result.set(row.ingredientId, row.nutritionFoodId);
+        }
+      }
+    } catch (error) {
+      this.logger.warn(
+        `读取原料营养档案历史失败（跳过）：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+    return result;
+  }
+
+  /** 记录或更新某采购原料最近一次被确认使用的营养档案（生/熟状态记忆）。 */
+  async upsertIngredientProfileHistory(
+    ingredientId: string,
+    nutritionFoodId: string,
+    updatedBy?: string | null,
+  ): Promise<void> {
+    const ingId = String(ingredientId ?? '').trim();
+    const foodId = String(nutritionFoodId ?? '').trim();
+    if (
+      !ingId ||
+      !foodId ||
+      typeof this.prisma.ingredientNutritionProfileHistory?.upsert !==
+        'function'
+    ) {
+      return;
+    }
+    try {
+      await this.prisma.ingredientNutritionProfileHistory.upsert({
+        where: { ingredientId: ingId },
+        create: {
+          ingredientId: ingId,
+          nutritionFoodId: foodId,
+          updatedBy: updatedBy ?? null,
+        },
+        update: {
+          nutritionFoodId: foodId,
+          updatedBy: updatedBy ?? null,
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `写入原料营养档案历史失败（不阻断主流程）：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  /** 为草稿明细补充同类生/熟备用营养档案列表（profiles）与档案来源标记（profileMemorySource）。 */
+  private async withItemProfilesAndMemory<T extends DesignRecipeWithItems>(
+    draft: T,
+  ): Promise<T> {
+    const items = draft.items ?? [];
+    if (
+      items.length === 0 ||
+      typeof this.prisma.nutritionFoodMapping?.findMany !== 'function'
+    ) {
+      return draft;
+    }
+    const ingredientIds = [
+      ...new Set(
+        items
+          .map((item) => item.ingredientId?.trim())
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    if (ingredientIds.length === 0) {
+      return draft;
+    }
+    const [mappings, historyMap] = await Promise.all([
+      this.prisma.nutritionFoodMapping.findMany({
+        where: { ingredientId: { in: ingredientIds } },
+        orderBy: [{ isPrimary: 'desc' }],
+        select: {
+          ingredientId: true,
+          nutritionFoodId: true,
+          isPrimary: true,
+          nutritionFood: {
+            select: {
+              id: true,
+              name: true,
+              displayNameZh: true,
+              preparationState: true,
+              preparationStateLabel: true,
+              dataSource: true,
+            },
+          },
+        },
+      }),
+      this.getIngredientProfileHistoryMap(ingredientIds),
+    ]);
+    const profilesByIngredient = new Map<
+      string,
+      Array<{
+        id: string;
+        nutritionFoodId: string;
+        name: string;
+        preparationState: string | null;
+        preparationStateLabel: string | null;
+        dataSource: string | null;
+        isPrimary: boolean;
+      }>
+    >();
+    for (const m of Array.isArray(mappings) ? mappings : []) {
+      if (!m?.ingredientId || !m?.nutritionFood) continue;
+      const list = profilesByIngredient.get(m.ingredientId) ?? [];
+      list.push({
+        id: m.nutritionFood.id,
+        nutritionFoodId: m.nutritionFoodId,
+        name: m.nutritionFood.displayNameZh || m.nutritionFood.name,
+        preparationState: m.nutritionFood.preparationState
+          ? String(m.nutritionFood.preparationState)
+          : null,
+        preparationStateLabel: m.nutritionFood.preparationStateLabel ?? null,
+        dataSource: m.nutritionFood.dataSource
+          ? String(m.nutritionFood.dataSource)
+          : null,
+        isPrimary: Boolean(m.isPrimary),
+      });
+      profilesByIngredient.set(m.ingredientId, list);
+    }
+    return {
+      ...draft,
+      items: items.map((item) => {
+        const ingId = item.ingredientId?.trim();
+        const profiles = ingId ? (profilesByIngredient.get(ingId) ?? []) : [];
+        const rememberedId = ingId ? historyMap.get(ingId) : undefined;
+        return {
+          ...item,
+          ...(profiles.length > 0 ? { profiles } : {}),
+          profileMemorySource:
+            rememberedId && rememberedId === item.nutritionFoodId
+              ? 'HISTORY'
+              : 'DEFAULT_NEW',
+        };
+      }),
     } as T;
   }
 
@@ -12623,26 +12929,26 @@ export class RecipeDesignerService {
       this.prisma.medicalRecord.findMany({
         where: { dogId },
         orderBy: { visitDate: 'desc' },
-        take: 1,
+        take: 5,
         select: {
           visitDate: true,
           diagnosis: true,
           status: true,
           chiefComplaint: true,
           exams: true,
-          /** 附件（2026-10-22）：只取最新一条的附件，化验原始数值仍不查询 */
+          /** 附件（2026-10-22）：取最新几条记录的附件，化验原始数值仍不查询 */
           attachments: true,
         },
       }),
       this.prisma.checkupRecord.findMany({
         where: { dogId },
         orderBy: { checkupDate: 'desc' },
-        take: 1,
+        take: 5,
         select: {
           checkupDate: true,
           checkupType: true,
           findings: true,
-          /** 附件（2026-10-22）：只取最新一条的附件，labValues 仍不查询 */
+          /** 附件（2026-10-22）：取最新几条记录的附件，labValues 仍不查询 */
           attachments: true,
         },
       }),
@@ -12754,6 +13060,40 @@ export class RecipeDesignerService {
       }
     }
 
+    let activeNutritionPlan: DogDesignInsight['activeNutritionPlan'] = null;
+    if (
+      draftId &&
+      typeof this.prisma.recipeDesignAgentSession?.findFirst === 'function'
+    ) {
+      try {
+        const agentSession =
+          await this.prisma.recipeDesignAgentSession.findFirst({
+            where: { designRecipeId: draftId },
+            orderBy: { startedAt: 'desc' },
+            select: { plan: true, planConfirmedAt: true },
+          });
+        const plan = agentSession?.plan as Record<string, any> | null;
+        if (plan && typeof plan === 'object' && plan.summary) {
+          activeNutritionPlan = {
+            summary: String(plan.summary),
+            rationale:
+              typeof plan.rationale === 'string' ? plan.rationale : null,
+            constraints: Array.isArray(plan.constraints)
+              ? plan.constraints
+              : [],
+            nonNutrient: Array.isArray(plan.nonNutrient)
+              ? plan.nonNutrient
+              : [],
+            confirmedAt: agentSession?.planConfirmedAt
+              ? agentSession.planConfirmedAt.toISOString()
+              : null,
+          };
+        }
+      } catch {
+        activeNutritionPlan = null;
+      }
+    }
+
     const insight = buildDogDesignInsight({
       dog: dogForLifeStage,
       seriesList,
@@ -12764,6 +13104,7 @@ export class RecipeDesignerService {
       checkupRecords,
       customRecipeOrders: customRecipeHistoryOrders,
       sameOrderRecipes,
+      activeNutritionPlan,
       customRecipeOrder: customOrder
         ? {
             orderId: customOrder.orderId,

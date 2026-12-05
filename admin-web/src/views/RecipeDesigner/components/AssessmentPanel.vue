@@ -48,6 +48,13 @@
             >
               <div class="entry-row-top">
                 <span class="entry-label" :title="row.label">{{ row.label }}</span>
+                <el-tooltip
+                  v-if="row.overriddenByPlan"
+                  :content="row.planOverrideTooltip"
+                  placement="top"
+                >
+                  <el-tag size="small" type="warning" effect="light" class="clinical-override-tag">临床加严</el-tag>
+                </el-tooltip>
                 <el-tag size="small" :type="row.tagType" effect="plain">{{ row.statusText }}</el-tag>
                 <span class="entry-amount">{{ row.amountText }}</span>
               </div>
@@ -95,6 +102,22 @@
         <div class="detail-row">
           <span>标准范围</span>
           <b>{{ detailRangeText }}</b>
+          <el-tag
+            v-if="activeEntry.overriddenByPlan"
+            size="small"
+            type="warning"
+            effect="light"
+            class="clinical-override-tag"
+          >临床加严</el-tag>
+        </div>
+        <div v-if="activeEntry.overriddenByPlan" class="detail-row">
+          <span>FEDIAF 原标准</span>
+          <span class="detail-sub">
+            {{ formatOverrideRange(activeEntry.baseMinValue, activeEntry.baseMaxValue, activeEntry.unit) }}
+            <template v-if="activeEntry.planSource || activeEntry.planBasis">
+              （依据：{{ [activeEntry.planSource, activeEntry.planBasis].filter(Boolean).join(' · ') }}）
+            </template>
+          </span>
         </div>
         <div v-if="detailPctText" class="detail-row">
           <span>与标准对比</span>
@@ -399,6 +422,8 @@ interface DisplayRow {
   maxLinePct: number | null
   tooltipText: string
   noneText: string
+  overriddenByPlan: boolean
+  planOverrideTooltip: string
   entry: GroupedAssessmentEntry
 }
 
@@ -435,6 +460,25 @@ function rangeText(entry: GroupedAssessmentEntry): string {
   if (min != null) return `≥ ${min}`
   if (max != null) return `≤ ${max}`
   return '—'
+}
+
+function formatOverrideRange(
+  min: number | null | undefined,
+  max: number | null | undefined,
+  unit?: string | null,
+): string {
+  const u = unit ? ` ${unit}` : ''
+  if (min != null && max != null) return `${min}–${max}${u}`
+  if (min != null) return `≥ ${min}${u}`
+  if (max != null) return `≤ ${max}${u}`
+  return '无限值'
+}
+
+function buildPlanOverrideTooltip(entry: GroupedAssessmentEntry): string {
+  const baseText = formatOverrideRange(entry.baseMinValue, entry.baseMaxValue, entry.unit)
+  const activeText = formatOverrideRange(entry.minValue, entry.maxValue, entry.unit)
+  const source = [entry.planSource, entry.planBasis].filter(Boolean).join(' · ')
+  return `FEDIAF 原范围：${baseText} → 临床约束：${activeText}${source ? `（${source}）` : ''}`
 }
 
 function statusText(status: string): string {
@@ -525,6 +569,8 @@ const displayGroups = computed<DisplayGroup[]>(() => {
         maxLinePct: geom.maxLinePct,
         tooltipText: geom.tooltipText,
         noneText: geom.noneText,
+        overriddenByPlan: entry.overriddenByPlan === true,
+        planOverrideTooltip: entry.overriddenByPlan ? buildPlanOverrideTooltip(entry) : '',
         entry
       }
     })
@@ -1142,6 +1188,9 @@ async function openDetail(row: DisplayRow) {
   white-space: nowrap;
   flex-shrink: 1;
   min-width: 0;
+}
+.clinical-override-tag {
+  flex-shrink: 0;
 }
 .entry-amount {
   margin-left: auto;

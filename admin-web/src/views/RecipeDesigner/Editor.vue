@@ -205,7 +205,27 @@
                     <div class="item-main">
                       <div class="item-name">{{ itemDisplayName(element) }}</div>
                       <div class="item-meta">
-                        <span class="item-profile-name">{{ itemProfileName(element) }}</span>
+                        <template v-if="element.profiles && element.profiles.length > 1">
+                          <select
+                            class="item-profile-select"
+                            :value="element.nutritionFoodId || ''"
+                            @change="(e: Event) => onSwitchNutritionProfile(element, (e.target as HTMLSelectElement).value)"
+                          >
+                            <option
+                              v-for="profile in element.profiles"
+                              :key="profile.nutritionFoodId"
+                              :value="profile.nutritionFoodId"
+                            >{{ formatProfileOptionLabel(profile) }}</option>
+                          </select>
+                          <el-tooltip
+                            v-if="element.profileMemorySource === 'DEFAULT_NEW'"
+                            content="该原料暂无历史生熟选择记录，暂按默认档案填入，可在此直接切换"
+                            placement="top"
+                          >
+                            <span class="profile-memory-badge">首用默认</span>
+                          </el-tooltip>
+                        </template>
+                        <span v-else class="item-profile-name">{{ itemProfileName(element) }}</span>
                       </div>
                     </div>
                     <!--
@@ -1323,6 +1343,27 @@ function isSupplementOption(option: RecipeDesignerIngredientOption): boolean {
  * 修改原料「部位 / 状态 / 预处理」：只保存自由文本。
  * 字典只用于老数据展示兜底，不再把文字反查成字典 id。
  */
+async function onSwitchNutritionProfile(item: DesignerItem, nextNutritionFoodId: string) {
+  if (!draft.value || !nextNutritionFoodId || nextNutritionFoodId === item.nutritionFoodId) {
+    return
+  }
+  try {
+    await recipeDesignerApi.updateItem(item.id, { nutritionFoodId: nextNutritionFoodId })
+    const detail = await recipeDesignerApi.getDraft(draft.value.id)
+    draft.value = detail
+    items.value = detail.items ?? []
+    await refreshInputsKeepingScroll()
+    ElMessage.success('已切换生/熟营养档案')
+  } catch {
+    // 拦截器已提示
+  }
+}
+
+function formatProfileOptionLabel(profile: NonNullable<DesignerItem['profiles']>[number]): string {
+  const state = profile.preparationStateLabel?.trim()
+  return state ? `${profile.name}（${state}）` : profile.name
+}
+
 function onPreparationMethodChange(
   item: DesignerItem,
   value: string | null | undefined
@@ -2469,6 +2510,32 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 100%;
+}
+.item-profile-select {
+  max-width: 168px;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: #606266;
+  background: #fff;
+  border: 1px solid #dcdfe6;
+  border-radius: 3px;
+  outline: none;
+  cursor: pointer;
+}
+.item-profile-select:hover,
+.item-profile-select:focus {
+  border-color: #409eff;
+}
+.profile-memory-badge {
+  font-size: 10px;
+  color: #b88230;
+  background: #fdf6ec;
+  border: 1px solid #f5dab1;
+  border-radius: 3px;
+  padding: 0 4px;
+  line-height: 16px;
+  cursor: help;
 }
 /* 预处理 + 用量 + 占比 + 开关/删除：作为一个整体参与换行。
    本栏够宽时整组贴在原料名右侧；窄到放不下时整组落到下一行，

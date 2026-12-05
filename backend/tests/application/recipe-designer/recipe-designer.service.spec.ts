@@ -10907,11 +10907,11 @@ describe('RecipeDesignerService', () => {
         attachments: [],
       });
 
-      // 按日期倒序只取一条，且不查化验原始数值
+      // 按日期倒序取近 5 条，且不查化验原始数值
       expect(prisma.medicalRecord.findMany).toHaveBeenCalledWith({
         where: { dogId: 'dog-1' },
         orderBy: { visitDate: 'desc' },
-        take: 1,
+        take: 5,
         select: {
           visitDate: true,
           diagnosis: true,
@@ -10924,7 +10924,7 @@ describe('RecipeDesignerService', () => {
       expect(prisma.checkupRecord.findMany).toHaveBeenCalledWith({
         where: { dogId: 'dog-1' },
         orderBy: { checkupDate: 'desc' },
-        take: 1,
+        take: 5,
         select: {
           checkupDate: true,
           checkupType: true,

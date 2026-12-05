@@ -120,6 +120,8 @@ export function buildPlanTargetOverrides(
       maxValue,
       unit: targetUnit,
       citationId: constraint.citationId ?? 'plan',
+      ...(constraint.source ? { source: constraint.source } : {}),
+      ...(constraint.basis ? { basisLabel: constraint.basis } : {}),
     });
   }
 

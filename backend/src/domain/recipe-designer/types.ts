@@ -40,6 +40,11 @@ export interface FediafAssessmentTarget {
   excludeFromAttention?: boolean;
   fieldPaths: readonly string[];
   calculation?: NutrientCalculation;
+  overriddenByPlan?: boolean;
+  baseMinValue?: number | null;
+  baseMaxValue?: number | null;
+  planSource?: string | null;
+  planBasis?: string | null;
 }
 
 export interface AssessmentTargetOverride {
@@ -55,6 +60,8 @@ export interface AssessmentTargetOverride {
   unit?: string;
   /** 必须来自本次会话的检索结果 */
   citationId: string;
+  source?: string | null;
+  basisLabel?: string | null;
 }
 
 export interface DesignRecipeAssessmentItemInput {
@@ -108,4 +115,9 @@ export interface AssessmentEntry {
   status: AssessmentEntryStatus;
   missingAsZero?: boolean;
   contributors?: AssessmentNutrientContributor[];
+  overriddenByPlan?: boolean;
+  baseMinValue?: number | null;
+  baseMaxValue?: number | null;
+  planSource?: string | null;
+  planBasis?: string | null;
 }

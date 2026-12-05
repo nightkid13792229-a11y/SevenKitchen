@@ -53,8 +53,9 @@ describe('DogDesignInsight · 最近就诊与体检', () => {
       exams: '血常规 / 腹部B超',
       attachments: [],
     });
-    // 不返回全量列表
-    expect(insight).not.toHaveProperty('medicalRecords');
+    // 按日期倒序返回近 5 条时间线
+    expect(insight.medicalRecords?.length).toBeLessThanOrEqual(5);
+    expect(insight.medicalRecords?.[0]?.visitDate).toBe('2026-08-02T00:00:00.000Z');
   });
 
   it('多条体检记录时只取最近一次，日期返回 ISO', () => {
@@ -79,7 +80,8 @@ describe('DogDesignInsight · 最近就诊与体检', () => {
       findings: '轻度贫血',
       attachments: [],
     });
-    expect(insight).not.toHaveProperty('checkupRecords');
+    expect(insight.checkupRecords?.length).toBeLessThanOrEqual(5);
+    expect(insight.checkupRecords?.[0]?.checkupDate).toBe('2026-07-15T00:00:00.000Z');
   });
 
   it('没有就诊 / 体检记录时两者都是 null', () => {

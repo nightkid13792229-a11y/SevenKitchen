@@ -573,6 +573,16 @@ export interface DesignerItem {
   nutritionFoodId?: string
   nutritionFoodName?: string
   nutritionProfileDisplayName?: string
+  profileMemorySource?: 'HISTORY' | 'DEFAULT_NEW'
+  profiles?: Array<{
+    id: string
+    nutritionFoodId: string
+    name: string
+    preparationState: string | null
+    preparationStateLabel: string | null
+    dataSource: string | null
+    isPrimary: boolean
+  }>
   nutritionFood?: {
     id?: string
     name?: string
@@ -800,6 +810,32 @@ export interface DogDesignInsight {
    * 没有记录时后端返回 null。
    */
   latestCheckupRecord: DogLatestCheckupRecord | null
+  /** 最近 5 条就诊记录（时间倒序）。 */
+  medicalRecords?: DogLatestMedicalRecord[]
+  /** 最近 5 条体检记录（时间倒序）。 */
+  checkupRecords?: DogLatestCheckupRecord[]
+  /** 当前草稿生效中的 AI 营养方案（若有）。 */
+  activeNutritionPlan?: {
+    summary: string
+    rationale?: string | null
+    constraints: Array<{
+      key: string
+      label: string
+      min: number | null
+      max: number | null
+      unit: string
+      nutrientUnit?: string
+      source?: string
+      basis?: string
+    }>
+    nonNutrient: Array<{
+      key: string
+      label: string
+      value: string
+      unit?: string
+    }>
+    confirmedAt?: string | null
+  } | null
   /** 这只狗实际使用过的食谱：成品鲜食订单 + 已关联食谱的定制订单 */
   historyRecipes: Array<{
     id: string

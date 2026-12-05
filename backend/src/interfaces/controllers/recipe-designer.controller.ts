@@ -1002,6 +1002,7 @@ export class RecipeDesignerController {
     @Body()
     body: {
       scenario: string;
+      draftId?: string;
       items: Array<{
         id: string;
         name: string;

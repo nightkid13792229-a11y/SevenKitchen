@@ -856,6 +856,15 @@ function assessTarget(
     ...(target.minValueNote ? { minValueNote: target.minValueNote } : {}),
     ...(target.maxValueNote ? { maxValueNote: target.maxValueNote } : {}),
     ...(target.maxValueLabel ? { maxValueLabel: target.maxValueLabel } : {}),
+    ...(target.overriddenByPlan
+      ? {
+          overriddenByPlan: true,
+          baseMinValue: target.baseMinValue ?? null,
+          baseMaxValue: target.baseMaxValue ?? null,
+          planSource: target.planSource ?? null,
+          planBasis: target.planBasis ?? null,
+        }
+      : {}),
     ...(excludeFromAttention ? { excludeFromAttention: true } : {}),
     currentValue,
     status: canCalculate

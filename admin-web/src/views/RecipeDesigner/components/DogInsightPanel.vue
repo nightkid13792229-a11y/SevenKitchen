@@ -7,6 +7,28 @@
         只陈述档案 / 订单 / 健康记录里的事实。
         这里不判断过敏可信度、不提示配方里是否含某过敏原、不给替换建议。
       -->
+      <div v-if="activePlan" class="panel-section active-plan-pin">
+        <div class="section-title">
+          <span>📌 当前营养方案</span>
+          <el-tag size="small" :type="activePlan.confirmedAt ? 'success' : 'warning'" effect="plain">
+            {{ activePlan.confirmedAt ? '已确认生效' : '待确认' }}
+          </el-tag>
+        </div>
+        <div class="fact-value">{{ activePlan.summary }}</div>
+        <div v-if="activePlan.constraints?.length" class="plan-chip-list">
+          <el-tag
+            v-for="c in activePlan.constraints"
+            :key="`${c.key}-${c.label}`"
+            size="small"
+            type="warning"
+            effect="light"
+            class="plan-chip"
+          >
+            {{ c.label }} {{ formatPlanConstraintRange(c) }}
+          </el-tag>
+        </div>
+      </div>
+
       <div class="panel-section dog-profile">
         <div class="section-title">
           <span>🐶 {{ insight.dog.name }}</span>
@@ -41,8 +63,29 @@
         <div class="section-title">本单需求</div>
         <template v-if="insight.customRecipeOrder">
           <div class="fact-row fact-row--stacked">
+            <span class="fact-label">定制目标</span>
+            <span class="fact-value">
+              {{ targetGoalText }}
+              <el-tag
+                v-if="insight.customRecipeOrder.needsHealthManagement"
+                size="small"
+                type="warning"
+                effect="plain"
+                class="inline-meta-tag"
+              >健康管理</el-tag>
+            </span>
+          </div>
+          <div v-if="medicalConditionsText" class="fact-row fact-row--stacked">
+            <span class="fact-label">健康 / 疾病说明</span>
+            <span class="fact-value">{{ medicalConditionsText }}</span>
+          </div>
+          <div class="fact-row fact-row--stacked">
             <span class="fact-label">肠胃情况</span>
             <span class="fact-value">{{ stomachText }}</span>
+          </div>
+          <div v-if="preferenceSummaryText" class="fact-row fact-row--stacked">
+            <span class="fact-label">喜好与忌口</span>
+            <span class="fact-value">{{ preferenceSummaryText }}</span>
           </div>
           <div v-if="currentFoodText" class="fact-row fact-row--stacked fact-row--secondary">
             <span class="fact-label">现在主要喂</span>
@@ -54,19 +97,25 @@
           </div>
         </template>
         <div v-else class="empty-tip">暂无本单定制需求</div>
+        <div v-if="dogFoodPrefText" class="fact-row fact-row--stacked fact-row--secondary">
+          <span class="fact-label">档案偏好 / 挑食</span>
+          <span class="fact-value">{{ dogFoodPrefText }}</span>
+        </div>
       </div>
 
       <div class="panel-section">
         <div class="section-title">过敏信息</div>
-        <div v-if="allergyFacts.allergens.length" class="allergy-list">
+        <div v-if="allergyDisplayItems.length" class="allergy-list">
           <el-tag
-            v-for="item in allergyFacts.allergens"
+            v-for="item in allergyDisplayItems"
             :key="item.text"
             size="small"
+            :type="item.certaintyTagType"
             effect="plain"
             class="allergy-chip"
           >
             {{ item.text }}
+            <span v-if="item.certaintyLabel" class="allergy-chip__certainty">· {{ item.certaintyLabel }}</span>
             <span class="allergy-chip__source">{{ sourceLabel(item.sources) }}</span>
           </el-tag>
         </div>
@@ -99,41 +148,58 @@
       <div class="panel-section panel-section--collapse">
         <el-collapse v-model="openSections">
           <el-collapse-item name="health" title="就诊 / 体检">
-            <div v-if="!healthFacts.hasAny" class="empty-tip">暂无就诊 / 体检记录</div>
-            <div v-if="healthFacts.medical" class="record-block">
+            <div v-if="!healthTimeline.hasAny" class="empty-tip">暂无就诊 / 体检记录</div>
+            <div v-if="healthTimeline.medicals.length" class="record-block">
               <div class="record-head">
-                <span class="record-title">最近就诊</span>
-                <span class="record-date">{{ healthFacts.medical.date }}</span>
+                <span class="record-title">就诊记录（近 {{ healthTimeline.medicals.length }} 条）</span>
               </div>
-              <div class="record-line">诊断：{{ healthFacts.medical.diagnosis }}</div>
-              <div v-if="healthFacts.medical.attachments.length" class="attachment-links">
-                <button
-                  v-for="(url, index) in healthFacts.medical.attachments"
-                  :key="url"
-                  type="button"
-                  class="attachment-link"
-                  @click="openAttachment(url, `就诊附件 ${index + 1}`)"
-                >
-                  查看就诊附件 {{ index + 1 }}
-                </button>
+              <div
+                v-for="(rec, rIdx) in healthTimeline.medicals"
+                :key="`med-${rIdx}`"
+                class="record-timeline-item"
+              >
+                <div class="record-meta-line">
+                  <span class="record-date">{{ formatInsightDate(rec.visitDate) || '未知日期' }}</span>
+                  <span v-if="rec.status" class="record-status">{{ rec.status }}</span>
+                </div>
+                <div class="record-line">诊断：{{ rec.diagnosis || '无明确诊断' }}</div>
+                <div v-if="rec.attachments?.length" class="attachment-links">
+                  <button
+                    v-for="(url, index) in rec.attachments"
+                    :key="url"
+                    type="button"
+                    class="attachment-link"
+                    @click="openAttachment(url, `就诊附件 ${index + 1}`)"
+                  >
+                    查看就诊附件 {{ index + 1 }}
+                  </button>
+                </div>
               </div>
             </div>
-            <div v-if="healthFacts.checkup" class="record-block">
+            <div v-if="healthTimeline.checkups.length" class="record-block">
               <div class="record-head">
-                <span class="record-title">最近体检</span>
-                <span class="record-date">{{ healthFacts.checkup.date }}</span>
+                <span class="record-title">体检记录（近 {{ healthTimeline.checkups.length }} 条）</span>
               </div>
-              <div class="record-line">结论：{{ healthFacts.checkup.findings }}</div>
-              <div v-if="healthFacts.checkup.attachments.length" class="attachment-links">
-                <button
-                  v-for="(url, index) in healthFacts.checkup.attachments"
-                  :key="url"
-                  type="button"
-                  class="attachment-link"
-                  @click="openAttachment(url, `体检附件 ${index + 1}`)"
-                >
-                  查看体检附件 {{ index + 1 }}
-                </button>
+              <div
+                v-for="(rec, cIdx) in healthTimeline.checkups"
+                :key="`chk-${cIdx}`"
+                class="record-timeline-item"
+              >
+                <div class="record-meta-line">
+                  <span class="record-date">{{ formatInsightDate(rec.checkupDate) || '未知日期' }}</span>
+                </div>
+                <div class="record-line">结论：{{ rec.findings || '未见异常或无结论记录' }}</div>
+                <div v-if="rec.attachments?.length" class="attachment-links">
+                  <button
+                    v-for="(url, index) in rec.attachments"
+                    :key="url"
+                    type="button"
+                    class="attachment-link"
+                    @click="openAttachment(url, `体检附件 ${index + 1}`)"
+                  >
+                    查看体检附件 {{ index + 1 }}
+                  </button>
+                </div>
               </div>
             </div>
           </el-collapse-item>
@@ -408,6 +474,61 @@ const { ensure: ensureChangeReasonOptions, labelOf: changeReasonLabel } =
 const { ensure: ensureStomachOptions, labelOf: stomachLabel } =
   useOptionSet('custom_recipe_stomach')
 
+const activePlan = computed(() => insight.value?.activeNutritionPlan ?? null)
+
+function formatPlanConstraintRange(c: {
+  min: number | null
+  max: number | null
+  nutrientUnit?: string
+  unit: string
+}): string {
+  const unitText = c.nutrientUnit || (c.unit === 'PERCENT_DM' ? '%DM' : c.unit)
+  if (c.min != null && c.max != null) return `${c.min}–${c.max} ${unitText}`
+  if (c.min != null) return `≥ ${c.min} ${unitText}`
+  if (c.max != null) return `≤ ${c.max} ${unitText}`
+  return unitText
+}
+
+const TARGET_GOAL_LABELS: Record<string, string> = {
+  LOSE_WEIGHT: '减重控制',
+  MAINTAIN: '日常维持',
+  GAIN_WEIGHT: '增重营养',
+  HEALTH_SUPPORT: '健康调理',
+}
+
+const targetGoalText = computed(() => {
+  const goal = insight.value?.customRecipeOrder?.targetGoal
+  if (!goal) return '未指定'
+  return TARGET_GOAL_LABELS[goal] ?? goal
+})
+
+const medicalConditionsText = computed(() => {
+  const list = insight.value?.customRecipeOrder?.medicalConditions ?? []
+  return list.length > 0 ? list.join('、') : ''
+})
+
+const preferenceSummaryText = computed(() => {
+  const order = insight.value?.customRecipeOrder
+  if (!order) return ''
+  const parts: string[] = []
+  if (order.preferredIngredients?.length) {
+    parts.push(`偏好：${order.preferredIngredients.join('、')}`)
+  }
+  if (order.dislikedIngredients?.length) {
+    parts.push(`忌口：${order.dislikedIngredients.join('、')}`)
+  }
+  return parts.join('；')
+})
+
+const dogFoodPrefText = computed(() => {
+  const dog = insight.value?.dog
+  if (!dog) return ''
+  const parts: string[] = []
+  if (dog.preferredFoods) parts.push(`喜吃：${dog.preferredFoods}`)
+  if (dog.pickyFoods) parts.push(`挑食：${dog.pickyFoods}`)
+  return parts.join('；')
+})
+
 /** 主蛋白：顾客选了就显示选的，没选就是由营养师搭配 */
 const proteinText = computed(() =>
   formatRequestedProteins(insight.value?.customRecipeOrder?.requestedProteinCodes)
@@ -482,6 +603,34 @@ const allergyFacts = computed(() =>
   })
 )
 
+const allergyDisplayItems = computed(() => {
+  const detailMap = new Map<string, string>()
+  for (const row of insight.value?.dog?.allergyDetail ?? []) {
+    const key = String(row.allergen || '').trim().toLowerCase()
+    if (key && row.certainty) {
+      detailMap.set(key, String(row.certainty).toUpperCase())
+    }
+  }
+  return allergyFacts.value.allergens.map((item) => {
+    const c = detailMap.get(item.text.trim().toLowerCase())
+    const certaintyLabel =
+      c === 'CONFIRMED'
+        ? '确诊'
+        : c === 'SUSPECTED'
+          ? '可疑'
+          : c === 'RULED_OUT'
+            ? '已排除'
+            : ''
+    const certaintyTagType: '' | 'danger' | 'warning' | 'info' =
+      c === 'CONFIRMED' ? 'danger' : c === 'SUSPECTED' ? 'warning' : 'info'
+    return {
+      ...item,
+      certaintyLabel,
+      certaintyTagType,
+    }
+  })
+})
+
 function sourceLabel(sources: readonly AllergyFactSource[]) {
   return formatAllergySources(sources)
 }
@@ -540,6 +689,26 @@ const healthFacts = computed(() =>
     latestCheckupRecord: insight.value?.latestCheckupRecord,
   })
 )
+
+const healthTimeline = computed(() => {
+  const medicals =
+    insight.value?.medicalRecords && insight.value.medicalRecords.length > 0
+      ? insight.value.medicalRecords.slice(0, 5)
+      : insight.value?.latestMedicalRecord
+        ? [insight.value.latestMedicalRecord]
+        : []
+  const checkups =
+    insight.value?.checkupRecords && insight.value.checkupRecords.length > 0
+      ? insight.value.checkupRecords.slice(0, 5)
+      : insight.value?.latestCheckupRecord
+        ? [insight.value.latestCheckupRecord]
+        : []
+  return {
+    medicals,
+    checkups,
+    hasAny: medicals.length > 0 || checkups.length > 0,
+  }
+})
 
 /* ---------- 基础档案展示辅助 ---------- */
 
@@ -830,6 +999,40 @@ defineExpose({ loadInsight })
 }
 .dog-profile .section-title {
   margin-bottom: 4px;
+}
+.active-plan-pin {
+  background: #f5f9ff;
+  border-radius: 6px;
+  padding: 10px !important;
+  margin-bottom: 4px;
+  border: 1px solid #d9ecff !important;
+}
+.plan-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.inline-meta-tag {
+  margin-left: 6px;
+}
+.allergy-chip__certainty {
+  margin-left: 2px;
+  font-weight: 600;
+}
+.record-timeline-item {
+  padding: 6px 0;
+  border-top: 1px dashed #ebeef5;
+}
+.record-timeline-item:first-of-type {
+  border-top: none;
+}
+.record-meta-line {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #909399;
+  margin-bottom: 2px;
 }
 /* 「更换参考爱犬」按钮：位于狗狗姓名下方 */
 .profile-actions {

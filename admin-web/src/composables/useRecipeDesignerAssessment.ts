@@ -268,6 +268,7 @@ export function useRecipeDesignerAssessment() {
     try {
       const result = await recipeDesignerApi.assessItems({
         scenario: String(scenario),
+        draftId,
         items: engineItems
       })
       // 只认最后一次：慢响应回来晚了就丢掉，别覆盖新结果

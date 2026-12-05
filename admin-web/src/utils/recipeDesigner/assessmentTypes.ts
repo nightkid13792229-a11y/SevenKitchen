@@ -92,6 +92,11 @@ export interface AssessmentEntry {
   status: AssessmentEntryStatus;
   missingAsZero?: boolean;
   contributors?: AssessmentNutrientContributor[];
+  overriddenByPlan?: boolean;
+  baseMinValue?: number | null;
+  baseMaxValue?: number | null;
+  planSource?: string | null;
+  planBasis?: string | null;
 }
 
 /**

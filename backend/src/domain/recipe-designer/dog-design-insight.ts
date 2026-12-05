@@ -187,6 +187,17 @@ export interface DogDesignInsight {
    */
   latestMedicalRecord: DogLatestMedicalRecord | null;
   latestCheckupRecord: DogLatestCheckupRecord | null;
+  /** 最近 5 条就诊 / 体检记录（时间倒序）。 */
+  medicalRecords?: DogLatestMedicalRecord[];
+  checkupRecords?: DogLatestCheckupRecord[];
+  /** 当前草稿生效中的 AI 营养方案（若有）。 */
+  activeNutritionPlan?: {
+    summary: string;
+    rationale?: string | null;
+    constraints: unknown[];
+    nonNutrient: unknown[];
+    confirmedAt?: string | null;
+  } | null;
   /**
    * 顾客最近一笔「食谱定制」订单里填的内容。
    *
@@ -1082,18 +1093,31 @@ export function buildDogDesignInsight(input: {
   customRecipeOrders?: readonly InsightCustomRecipeOrderLike[] | null;
   /** 当前订单其他食谱；由编辑器传入 draftId 时注入 */
   sameOrderRecipes?: readonly SameOrderRecipeInput[] | null;
+  activeNutritionPlan?: DogDesignInsight['activeNutritionPlan'];
 }): DogDesignInsight {
   const dog = input.dog;
   const breedName = firstString(
     dog.customBreedName,
     dog.breed?.name,
   ) || null;
-  const latestMedicalRecord = buildLatestMedicalRecord(
-    pickLatestByDate(input.medicalRecords, (record) => record.visitDate),
-  );
-  const latestCheckupRecord = buildLatestCheckupRecord(
-    pickLatestByDate(input.checkupRecords, (record) => record.checkupDate),
-  );
+  const sortedMedical = [...(input.medicalRecords ?? [])]
+    .map((record) => buildLatestMedicalRecord(record))
+    .filter((item): item is DogLatestMedicalRecord => Boolean(item))
+    .sort(
+      (a, b) =>
+        new Date(b.visitDate).getTime() - new Date(a.visitDate).getTime(),
+    )
+    .slice(0, 5);
+  const sortedCheckup = [...(input.checkupRecords ?? [])]
+    .map((record) => buildLatestCheckupRecord(record))
+    .filter((item): item is DogLatestCheckupRecord => Boolean(item))
+    .sort(
+      (a, b) =>
+        new Date(b.checkupDate).getTime() - new Date(a.checkupDate).getTime(),
+    )
+    .slice(0, 5);
+  const latestMedicalRecord = sortedMedical[0] ?? null;
+  const latestCheckupRecord = sortedCheckup[0] ?? null;
 
   return {
     dog: {
@@ -1148,6 +1172,11 @@ export function buildDogDesignInsight(input: {
     sameOrderRecipes: buildSameOrderHistoryRecipes(input.sameOrderRecipes),
     latestMedicalRecord,
     latestCheckupRecord,
+    medicalRecords: sortedMedical,
+    checkupRecords: sortedCheckup,
+    ...(input.activeNutritionPlan !== undefined
+      ? { activeNutritionPlan: input.activeNutritionPlan }
+      : {}),
     customRecipeOrder: input.customRecipeOrder
       ? {
           ...input.customRecipeOrder,

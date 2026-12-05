@@ -110,6 +110,8 @@ export interface FoodCandidate {
   category: string | null;
   preparationState: string | null;
   isPrimary: boolean;
+  /** HISTORY = 命中上次人工/定稿确认过的档案偏好；DEFAULT_NEW = 首次或暂无记忆，暂取默认主档案。 */
+  profileMemorySource?: 'HISTORY' | 'DEFAULT_NEW';
   /** 同一原料的营养档案（生/熟/油等）；按制作步骤选对应状态。 */
   profiles?: Array<{
     nutritionFoodId: string;
@@ -144,6 +146,7 @@ export interface FoodNameMatch {
   category: string | null;
   preparationState: string | null;
   isPrimary: boolean;
+  profileMemorySource?: 'HISTORY' | 'DEFAULT_NEW';
   profiles?: FoodCandidate['profiles'];
 }
 
@@ -385,7 +388,9 @@ export class RecipeDraftPort {
       pageSize: limit,
       type: 'FOOD',
     } as any)) as any;
-    return this.mapFoodCandidates(result, limit);
+    const rows: any[] = Array.isArray(result?.data) ? result.data : [];
+    const historyMap = await this.loadProfileHistoryMap(rows);
+    return this.mapFoodCandidates(result, limit, historyMap);
   }
 
   /**
@@ -422,6 +427,9 @@ export class RecipeDraftPort {
           category: candidate.category,
           preparationState: candidate.preparationState,
           isPrimary: candidate.isPrimary,
+          ...(candidate.profileMemorySource
+            ? { profileMemorySource: candidate.profileMemorySource }
+            : {}),
           profiles: candidate.profiles,
         });
       }
@@ -452,7 +460,11 @@ export class RecipeDraftPort {
         type: 'SUPPLEMENT',
       } as any),
     ]);
-    const foods = this.mapFoodCandidates(foodResult as any, limit);
+    const foodRows: any[] = Array.isArray((foodResult as any)?.data)
+      ? (foodResult as any).data
+      : [];
+    const foodHistoryMap = await this.loadProfileHistoryMap(foodRows);
+    const foods = this.mapFoodCandidates(foodResult as any, limit, foodHistoryMap);
     const supplements = this.mapFoodCandidates(
       supplementResult as any,
       limit,
@@ -465,7 +477,30 @@ export class RecipeDraftPort {
     };
   }
 
-  private mapFoodCandidates(result: any, limit: number): FoodCandidate[] {
+  private async loadProfileHistoryMap(
+    rows: any[],
+  ): Promise<Map<string, string>> {
+    const ids = rows
+      .map((row) => String(row?.id ?? '').trim())
+      .filter(Boolean);
+    if (
+      ids.length === 0 ||
+      typeof (this.designer as any).getIngredientProfileHistoryMap !== 'function'
+    ) {
+      return new Map();
+    }
+    try {
+      return await (this.designer as any).getIngredientProfileHistoryMap(ids);
+    } catch {
+      return new Map();
+    }
+  }
+
+  private mapFoodCandidates(
+    result: any,
+    limit: number,
+    historyMap?: Map<string, string>,
+  ): FoodCandidate[] {
     const rows: any[] = Array.isArray(result?.data) ? result.data : [];
     const candidates: FoodCandidate[] = [];
     for (const row of rows) {
@@ -478,10 +513,21 @@ export class RecipeDraftPort {
       if (isSupplement && row.procurementEnabled !== true) {
         continue;
       }
+      const ingredientId = String(row.id);
+      const rememberedProfileId = !isSupplement
+        ? historyMap?.get(ingredientId)
+        : undefined;
+      const rememberedProfile = rememberedProfileId
+        ? profiles.find(
+            (profile) => String(profile.nutritionFoodId) === rememberedProfileId,
+          )
+        : undefined;
       const primary =
-        profiles.find((profile) => profile.isPrimary) ?? profiles[0];
+        rememberedProfile ??
+        profiles.find((profile) => profile.isPrimary) ??
+        profiles[0];
       candidates.push({
-        ingredientId: String(row.id),
+        ingredientId,
         nutritionFoodId: String(primary.nutritionFoodId),
         name: String(row.name ?? primary.displayNameZh ?? ''),
         type: row.type ?? null,
@@ -489,7 +535,9 @@ export class RecipeDraftPort {
         // 这个开关），带出去只会让模型误判成「食材未开通采购、不能进配方」。
         ...(isSupplement
           ? { procurementEnabled: row.procurementEnabled === true }
-          : {}),
+          : {
+              profileMemorySource: rememberedProfile ? 'HISTORY' : 'DEFAULT_NEW',
+            }),
         category: row.category ?? primary.category ?? null,
         preparationState: primary.preparationStateLabel ?? null,
         isPrimary: Boolean(primary.isPrimary),

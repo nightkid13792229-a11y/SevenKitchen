@@ -91,6 +91,7 @@ export interface DesignRecipeItemPayload {
 }
 
 export interface UpdateDesignRecipeItemPayload {
+  nutritionFoodId?: string;
   weightG?: number;
   preparationMethod?: string | null;
   nutrientTargetKey?: string | null;
@@ -383,6 +384,7 @@ export const recipeDesignerApi = {
    */
   assessItems: (payload: {
     scenario: string;
+    draftId?: string;
     items: Array<{
       id: string;
       name: string;
@@ -495,11 +497,22 @@ export const recipeDesignerApi = {
   getAgentSession: (
     draftId: string,
   ): Promise<{
-    session: AgentSession;
+    session: AgentSession | null;
     messages: AgentMessage[];
     /** 后端运行锁：状态之外，"这轮还在跑"的权威信号。 */
     runActive?: boolean;
     canRevert?: boolean;
+    designStage?: "FOOD" | "SUPPLEMENT" | null;
+    lastConfirmedOrderPlan?: {
+      sourceDraftId: string;
+      sourceOrderId: string;
+      sourceOrderNo: string;
+      recipeName: string;
+      confirmedAt: string;
+      plan: AgentNutritionPlan;
+      hasSubstantialChange: boolean;
+      changes: string[];
+    } | null;
   } | null> =>
     api.get(`/recipe-designer/drafts/${draftId}/agent/session`),
   revertAgentRun: (
@@ -530,6 +543,21 @@ export const recipeDesignerApi = {
     plan: AgentNutritionPlan;
     sessionId: string;
   }> => api.post(`/recipe-designer/drafts/${draftId}/agent/plan/inherit`),
+  /** 老客复购：沿用该犬历史定制订单已确认方案并直接进入 FOOD 设计阶段。 */
+  inheritHistoryAgentPlan: (
+    draftId: string,
+    payload?: { sourceDraftId?: string; confirm?: boolean },
+  ): Promise<{
+    phase: AgentPhase;
+    designStage: "FOOD" | "SUPPLEMENT";
+    plan: AgentNutritionPlan;
+    sessionId: string;
+    planSourceDraftId: string;
+  }> =>
+    api.post(
+      `/recipe-designer/drafts/${draftId}/agent/plan/inherit-history`,
+      payload ?? {},
+    ),
   confirmAgentSelection: (
     draftId: string,
     decision: "APPROVE" | "CONTINUE",

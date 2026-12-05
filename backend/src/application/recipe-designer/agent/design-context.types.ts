@@ -143,6 +143,33 @@ export interface AgentDesignContextWeightPlan {
   estimatedGoalDate: string | null;
 }
 
+export interface DogContextFingerprintSnapshot {
+  capturedAt: string;
+  weightKg: number | null;
+  bcsScore: number | null;
+  allergies: string[];
+  medicalConditions: string[];
+  latestMedicalRecordId: string | null;
+  latestMedicalVisitDate: string | null;
+  latestCheckupRecordId: string | null;
+  latestCheckupDate: string | null;
+  latestAllergyRecordId: string | null;
+  targetGoal: string | null;
+  needsHealthManagement: boolean;
+}
+
+export interface LastConfirmedOrderPlanContext {
+  sourceDraftId: string;
+  sourceOrderId: string;
+  sourceOrderNo: string;
+  recipeName: string;
+  confirmedAt: string;
+  plan: Record<string, any>;
+  snapshot: DogContextFingerprintSnapshot | null;
+  hasSubstantialChange: boolean;
+  changes: string[];
+}
+
 export interface AgentDesignContext {
   mode: AgentDesignContextMode;
   order: AgentDesignContextOrder | null;
@@ -164,6 +191,8 @@ export interface AgentDesignContext {
     attachments: number;
     images: number;
   };
+  /** 同一只狗最近一次已确认/已交付定制订单的营养方案与档案差异对比。 */
+  lastConfirmedOrderPlan?: LastConfirmedOrderPlanContext | null;
   /** 缺哪些资料；不让模型把“没有记录”误当成“没有疾病”。 */
   missing: string[];
   /** 订单/狗狗读不到时的明确原因；null = 读到了。 */

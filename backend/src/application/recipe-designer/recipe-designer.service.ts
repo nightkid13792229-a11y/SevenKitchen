@@ -148,8 +148,16 @@ import {
   extractAvoidTerms,
   itemMatchesAvoidTerm,
 } from '../../domain/recipe-designer/avoid-terms';
-import { buildAttachmentList } from './agent/design-context';
-import type { AgentDesignContext } from './agent/design-context.types';
+import {
+  buildAttachmentList,
+  buildDogContextSnapshot,
+  diffDogContextSnapshots,
+} from './agent/design-context';
+import type {
+  AgentDesignContext,
+  DogContextFingerprintSnapshot,
+  LastConfirmedOrderPlanContext,
+} from './agent/design-context.types';
 import {
   DEFAULT_DOG_HISTORY_LIMIT,
   toAgentDogRecipeHistory,
@@ -13220,6 +13228,21 @@ export class RecipeDesignerService {
       if (weightRecords.length === 0) missing.push('体重记录');
     }
 
+    let lastConfirmedOrderPlan: LastConfirmedOrderPlanContext | null = null;
+    if (mode === 'ORDER' && dogId) {
+      lastConfirmedOrderPlan = await this.findLastConfirmedOrderPlanForDog({
+        dogId,
+        excludeDraftId: draftId,
+        currentSnapshot: buildDogContextSnapshot({
+          dog,
+          order,
+          medicalRecords,
+          checkupRecords,
+          allergyRecords,
+        }),
+      });
+    }
+
     return {
       mode,
       order,
@@ -13241,9 +13264,95 @@ export class RecipeDesignerService {
         attachments: attachments.length,
         images: attachments.filter((item) => item.kind === 'IMAGE').length,
       },
+      lastConfirmedOrderPlan,
       missing,
       unavailableReason,
     };
+  }
+
+  private async findLastConfirmedOrderPlanForDog(input: {
+    dogId: string;
+    excludeDraftId: string;
+    currentSnapshot: DogContextFingerprintSnapshot;
+  }): Promise<LastConfirmedOrderPlanContext | null> {
+    if (
+      typeof this.prisma.orderRecipeDesign?.findMany !== 'function' ||
+      typeof this.prisma.recipeDesignAgentSession?.findMany !== 'function'
+    ) {
+      return null;
+    }
+    const candidateSlots = await this.prisma.orderRecipeDesign.findMany({
+      where: {
+        dogId: input.dogId,
+        designDraftId: { not: input.excludeDraftId },
+        status: { not: 'REMOVED' },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 25,
+      select: {
+        orderId: true,
+        designDraftId: true,
+        status: true,
+        updatedAt: true,
+        order: { select: { id: true, orderId: true } },
+        designDraft: { select: { name: true } },
+      },
+    });
+    if (candidateSlots.length === 0) return null;
+
+    const sessions = await this.prisma.recipeDesignAgentSession.findMany({
+      where: {
+        designRecipeId: { in: candidateSlots.map((s) => s.designDraftId) },
+      },
+      orderBy: [{ planConfirmedAt: 'desc' }, { startedAt: 'desc' }],
+      select: {
+        designRecipeId: true,
+        plan: true,
+        planConfirmedAt: true,
+        dogContextSnapshot: true,
+      },
+    });
+    const sessionByDraft = new Map<string, (typeof sessions)[number]>();
+    for (const s of sessions) {
+      if (sessionByDraft.has(s.designRecipeId)) continue;
+      const plan = s.plan as Record<string, any> | null;
+      if (!plan || typeof plan !== 'object') continue;
+      if (!Array.isArray(plan.constraints) || !Array.isArray(plan.nonNutrient)) {
+        continue;
+      }
+      sessionByDraft.set(s.designRecipeId, s);
+    }
+
+    for (const slot of candidateSlots) {
+      const session = sessionByDraft.get(slot.designDraftId);
+      if (!session) continue;
+      const finalized =
+        slot.status === 'READY' || slot.status === 'DELIVERED';
+      if (!session.planConfirmedAt && !finalized) continue;
+      const confirmedAt = (
+        session.planConfirmedAt ?? slot.updatedAt
+      ).toISOString();
+      const prevSnapshot =
+        (session.dogContextSnapshot as DogContextFingerprintSnapshot | null) ??
+        null;
+      const diff = diffDogContextSnapshots(
+        prevSnapshot,
+        input.currentSnapshot,
+        confirmedAt,
+      );
+      return {
+        sourceDraftId: slot.designDraftId,
+        sourceOrderId: slot.orderId,
+        sourceOrderNo: slot.order?.orderId || slot.orderId,
+        recipeName: slot.designDraft?.name || '未命名食谱',
+        confirmedAt,
+        plan: session.plan as Record<string, any>,
+        snapshot: prevSnapshot,
+        hasSubstantialChange: diff.hasSubstantialChange,
+        changes: diff.changes,
+      };
+    }
+    return null;
   }
 
   /**

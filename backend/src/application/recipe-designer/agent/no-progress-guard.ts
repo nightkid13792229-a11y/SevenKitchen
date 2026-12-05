@@ -41,5 +41,17 @@ export function previewFingerprint(outcome: {
   return JSON.stringify([outcome.ok, outcome.data ?? outcome.error ?? null]);
 }
 
+/** 食材阶段宏量试算的结果指纹：只对宏量关键数值做稳定指纹。 */
+export function macroPreviewFingerprint(outcome: {
+  ok: boolean;
+  data?: unknown;
+  error?: unknown;
+}): string {
+  if (!outcome.ok) {
+    return JSON.stringify([false, outcome.error ?? null]);
+  }
+  return JSON.stringify([true, outcome.data ?? null]);
+}
+
 /** 同一份试算结果最多容忍几次；超过就停机。 */
 export const MAX_REPEATED_PREVIEWS = 5;

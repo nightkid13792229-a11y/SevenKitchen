@@ -111,7 +111,9 @@ describe('Agent 会话状态上下文', () => {
     const contents = orderMessages.map((message: any) =>
       String(message.content),
     );
-    const skillIndex = contents.indexOf(loadSkillsForPhase('DESIGN'));
+    const skillIndex = contents.indexOf(
+      loadSkillsForPhase('DESIGN', 'ORDER', 'FOOD'),
+    );
     const flowIndex = contents.findIndex((content: string) =>
       content.includes('不写一句话卖点'),
     );

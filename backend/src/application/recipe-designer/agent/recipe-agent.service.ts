@@ -51,6 +51,7 @@ import {
   shouldRejectEmptyDraftPreview,
   toolsForForcedCall,
   toolsForPhase,
+  type AgentDesignStage,
   type AgentPhase,
 } from './phase-policy';
 import {
@@ -85,6 +86,7 @@ import { assessmentGapSignature } from './assessment-progress';
 import {
   MAX_REPEATED_PREVIEWS,
   NoProgressGuard,
+  macroPreviewFingerprint,
   previewFingerprint,
 } from './no-progress-guard';
 import {
@@ -94,9 +96,11 @@ import {
 import { loadSkillsForPhase } from './skill-loader';
 import {
   buildSessionStateMessages,
+  orderPlanRevisionUpdate,
   planRevisionUpdate,
   selectionSubmissionUpdate,
 } from './session-state';
+import { buildDogContextSnapshot } from './design-context';
 import { fail, type RecipeAgentActor, type ToolOutcome } from './agent-types';
 import {
   buildKnowledgeImageMessage,
@@ -123,6 +127,10 @@ function positiveInt(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 const MAX_TOOL_CALLS = positiveInt(process.env.AGENT_MAX_TOOL_CALLS, 320);
+const MAX_TOOL_CALLS_ORDER = positiveInt(
+  process.env.AGENT_ORDER_MAX_TOOL_CALLS,
+  120,
+);
 /** 方案/选材阶段先收口，避免在检索里把预算烧光。 */
 /** 方案/选材阶段单次读页的 token 预算上限（默认 20k 太大）。 */
 const EARLY_PHASE_READ_BUDGET = 12000;
@@ -131,6 +139,10 @@ const MAX_NO_PROGRESS_ASSESSMENTS = 6;
 const MAX_EDITS_BETWEEN_ASSESS = 20;
 /** 一次运行最长多久。 */
 const MAX_RUN_MS = positiveInt(process.env.AGENT_MAX_RUN_MS, 30 * 60 * 1000);
+const MAX_RUN_MS_ORDER = positiveInt(
+  process.env.AGENT_ORDER_MAX_RUN_MS,
+  20 * 60 * 1000,
+);
 /** 回灌给模型的历史条数（只含用户与助手）。 */
 const HISTORY_MESSAGES = 200;
 
@@ -209,12 +221,24 @@ export class RecipeAgentService implements OnModuleInit {
       });
       let sessionId: string;
       const phase: AgentPhase = (existing?.phase ?? 'PLAN') as AgentPhase;
+      const designStage: AgentDesignStage | null =
+        flow === 'ORDER'
+          ? (((existing as any)?.designStage as AgentDesignStage | null) ??
+            'FOOD')
+          : null;
       if (existing) {
         // 不因为库里写着 RUNNING 就拒绝：真正的并发由前面的 active 锁保证。
         // 库里残留的 RUNNING 是上次进程被重启留下的，必须能接着用。
         await this.prisma.recipeDesignAgentSession.update({
           where: { id: existing.id },
-          data: { status: 'RUNNING', lastError: null, endedAt: null },
+          data: {
+            status: 'RUNNING',
+            lastError: null,
+            endedAt: null,
+            ...(flow === 'ORDER' && !(existing as any)?.designStage
+              ? { designStage: 'FOOD' }
+              : {}),
+          },
         });
         sessionId = existing.id;
       } else {
@@ -223,6 +247,7 @@ export class RecipeAgentService implements OnModuleInit {
             designRecipeId: input.draftId,
             status: 'RUNNING',
             phase: 'PLAN',
+            ...(flow === 'ORDER' ? { designStage: 'FOOD' } : {}),
             skillName: 'recipe-design',
             skillVersion: 'v2',
             createdBy: input.actor.userId,
@@ -242,6 +267,7 @@ export class RecipeAgentService implements OnModuleInit {
         input.message,
         flow,
         phase,
+        designStage,
       );
       launched = true;
       return { sessionId };
@@ -254,19 +280,41 @@ export class RecipeAgentService implements OnModuleInit {
 
   /** 会话视图：会话 + 全部消息（给抽屉展示）。 */
   async getSession(draftId: string, actor: RecipeAgentActor) {
-    const draft = await this.designer.getDraft(
-      draftId,
-      this.accessFor(actor),
-    );
+    const access = this.accessFor(actor);
+    const draft = (await this.designer.getDraft(draftId, access)) as any;
     const session = await this.prisma.recipeDesignAgentSession.findFirst({
       where: { designRecipeId: draftId },
       orderBy: { startedAt: 'desc' },
     });
-    if (!session) return null;
+    const isOrder = draft?.series?.designMode === 'ORDER';
+    let lastConfirmedOrderPlan = null;
+    if (isOrder) {
+      try {
+        const ctx = await this.designer.getAgentDesignContext(draftId, access);
+        lastConfirmedOrderPlan = ctx.lastConfirmedOrderPlan ?? null;
+      } catch {
+        lastConfirmedOrderPlan = null;
+      }
+    }
+    if (!session) {
+      return isOrder && lastConfirmedOrderPlan
+        ? {
+            session: null,
+            messages: [],
+            runActive: false,
+            canRevert: false,
+            designStage: 'FOOD',
+            lastConfirmedOrderPlan,
+          }
+        : null;
+    }
     const messages = await this.prisma.recipeDesignAgentMessage.findMany({
       where: { sessionId: session.id },
       orderBy: { seq: 'asc' },
     });
+    const designStage = isOrder
+      ? (((session as any).designStage as AgentDesignStage | null) ?? 'FOOD')
+      : null;
     return {
       session,
       messages,
@@ -279,6 +327,8 @@ export class RecipeAgentService implements OnModuleInit {
        */
       runActive: this.active.has(draftId),
       canRevert: await this.canRevertRun(session.id, session.status, draft.contentRevision),
+      designStage,
+      lastConfirmedOrderPlan,
     };
   }
 
@@ -596,6 +646,115 @@ export class RecipeAgentService implements OnModuleInit {
     };
   }
 
+  /**
+   * 复用老客这只狗在历史已确认/已交付定制订单中的营养方案。
+   * 记录 planSourceDraftId + dogContextSnapshot；confirm=true 时直接确认并进入 DESIGN/FOOD 阶段。
+   */
+  async inheritHistoryPlan(
+    draftId: string,
+    sourceDraftId: string | undefined,
+    actor: RecipeAgentActor,
+    confirm = true,
+  ): Promise<{
+    phase: AgentPhase;
+    designStage: AgentDesignStage;
+    plan: AgentNutritionPlan;
+    sessionId: string;
+    planSourceDraftId: string;
+  }> {
+    if (this.active.has(draftId)) {
+      throw new ConflictException('AI 正在运行，请等这一轮结束后再沿用');
+    }
+    const access = this.accessFor(actor);
+    const scope = await this.resolveOrderScope(draftId, access);
+    if (!scope) {
+      throw new BadRequestException('当前不是订单定制设计，无法沿用历史方案');
+    }
+    if (this.isLockedStatus(scope.status)) {
+      throw new BadRequestException(
+        '这份已加入待提交、已交付或已移除，不能直接替换方案',
+      );
+    }
+    const designContext = await this.designer.getAgentDesignContext(
+      draftId,
+      access,
+    );
+    const hist = designContext.lastConfirmedOrderPlan;
+    if (!hist) {
+      throw new BadRequestException('这只狗狗暂无可沿用的历史已确认定制方案');
+    }
+    if (sourceDraftId && hist.sourceDraftId !== sourceDraftId) {
+      throw new BadRequestException('指定的历史方案与当前最新历史记录不一致');
+    }
+
+    const currentSnapshot = buildDogContextSnapshot(designContext);
+    let session = await this.prisma.recipeDesignAgentSession.findFirst({
+      where: { designRecipeId: draftId },
+      orderBy: { startedAt: 'desc' },
+    });
+    if (!session) {
+      session = await this.prisma.recipeDesignAgentSession.create({
+        data: {
+          designRecipeId: draftId,
+          status: 'WAITING_USER',
+          phase: confirm ? 'DESIGN' : 'PLAN',
+          designStage: 'FOOD',
+          skillName: 'recipe-design',
+          skillVersion: 'v2',
+          createdBy: actor.userId,
+        },
+      });
+    }
+
+    const plan = buildInheritedPlan({
+      source: {
+        draftId: hist.sourceDraftId,
+        name: hist.recipeName,
+        confirmedAt: hist.confirmedAt,
+        plan: hist.plan as AgentNutritionPlan,
+      },
+      existing: (session.plan ?? null) as AgentNutritionPlan | null,
+    });
+    const nextPhase: AgentPhase = confirm ? 'DESIGN' : (session.phase as AgentPhase);
+    const nextDesignStage: AgentDesignStage = 'FOOD';
+
+    await this.prisma.recipeDesignAgentSession.update({
+      where: { id: session.id },
+      data: {
+        plan: plan as never,
+        planSourceDraftId: hist.sourceDraftId,
+        dogContextSnapshot: currentSnapshot as never,
+        ...(confirm
+          ? {
+              planConfirmedAt: new Date(),
+              phase: 'DESIGN',
+              designStage: 'FOOD',
+            }
+          : {}),
+        citationAudit: Prisma.DbNull,
+        supplementProposal: Prisma.DbNull,
+        lastError: null,
+        status: 'WAITING_USER',
+      },
+    });
+    await this.appendMessage(
+      session.id,
+      'ASSISTANT',
+      `已沿用历史订单 ${hist.sourceOrderNo}《${hist.recipeName}》的营养方案（数值约束 ${plan.constraints.length} 条、非数值约束 ${plan.nonNutrient.length} 条）。${
+        confirm
+          ? '已确认方案并进入食材与宏量阶段（FOOD），你可以直接发消息让我开始配比。'
+          : '请确认后进入食材与宏量阶段。'
+      }`,
+    );
+    return {
+      phase: nextPhase,
+      designStage: nextDesignStage,
+      plan,
+      sessionId: session.id,
+      planSourceDraftId: hist.sourceDraftId,
+    };
+  }
+
   /** 当前草稿在订单里的范围：同订单、同犬只，以及这份自己的槽位状态。 */
   private async resolveOrderScope(
     draftId: string,
@@ -883,7 +1042,10 @@ export class RecipeAgentService implements OnModuleInit {
     decision: 'APPROVE' | 'CONTINUE',
     itemNames?: string[],
   ): Promise<{ phase: AgentPhase }> {
-    await this.designer.getDraft(draftId, this.accessFor(actor));
+    const access = this.accessFor(actor);
+    const draft = (await this.designer.getDraft(draftId, access)) as any;
+    const flow: RecipeDesignFlow =
+      draft?.series?.designMode === 'ORDER' ? 'ORDER' : 'CATALOG';
     const session = await this.prisma.recipeDesignAgentSession.findFirst({
       where: { designRecipeId: draftId },
       orderBy: { startedAt: 'desc' },
@@ -918,6 +1080,45 @@ export class RecipeAgentService implements OnModuleInit {
       if (session.planConfirmedAt && current !== 'PLAN') {
         return { phase: current };
       }
+
+      if (flow === 'ORDER') {
+        let dogContextSnapshot: Record<string, any> | undefined;
+        try {
+          const ctx = await this.designer.getAgentDesignContext(draftId, access);
+          dogContextSnapshot = buildDogContextSnapshot(ctx);
+        } catch {
+          dogContextSnapshot = undefined;
+        }
+        const nextPhase: AgentPhase = current === 'PLAN' ? 'DESIGN' : current;
+        const hasDraftItems =
+          Array.isArray(draft?.items) && draft.items.length > 0;
+        await this.prisma.recipeDesignAgentSession.update({
+          where: { id: session.id },
+          data: {
+            planConfirmedAt: new Date(),
+            phase: nextPhase,
+            ...(current === 'PLAN' ? { designStage: 'FOOD' } : {}),
+            ...(dogContextSnapshot
+              ? { dogContextSnapshot: dogContextSnapshot as never }
+              : {}),
+            status: 'WAITING_USER',
+          },
+        });
+        const startMessage =
+          current !== 'PLAN'
+            ? '方案已确认。请按新方案核对当前配方与热密/宏量，必要时用 edit_recipe 调整；不要重造方案。'
+            : hasDraftItems
+              ? '方案已确认，直接进入食材与宏量阶段（FOOD，跳过选材）。检测到当前草稿已有配方原料，请优先检查现有配方热密与宏量构成（蛋白/脂肪/纤维/碳水），以保留、微调克数或局部替换为主；只使用 preview_macros 和 edit_recipe，达标后调用 finish_food_stage。'
+              : '方案已确认，直接进入食材与宏量阶段（FOOD，跳过选材）。当前草稿为空，请按11大食材类别（主蛋白、内脏、蛋类、水产、谷物、根茎类蔬菜、抗炎抗氧化蔬果、菌藻、坚果种子、油脂、食用盐）多样性框架选择可用食材，先用 preview_macros（最多连续2次）核算热量与宏量后用 edit_recipe 写入草稿，达标后调用 finish_food_stage 解锁补剂阶段。';
+        await this.startOrQueue({
+          draftId,
+          actor,
+          silent: true,
+          message: startMessage,
+        });
+        return { phase: nextPhase };
+      }
+
       const nextPhase: AgentPhase = current === 'PLAN' ? 'SELECT' : current;
       await this.prisma.recipeDesignAgentSession.update({
         where: { id: session.id },
@@ -1064,8 +1265,9 @@ export class RecipeAgentService implements OnModuleInit {
     message: string,
     flow: RecipeDesignFlow,
     phase: AgentPhase,
+    designStage: AgentDesignStage | null,
   ): void {
-    void this.run(sessionId, draftId, actor, message, flow, phase)
+    void this.run(sessionId, draftId, actor, message, flow, phase, designStage)
       .catch(async (error: unknown) => {
         await this.prisma.recipeDesignAgentSession
           .update({
@@ -1184,10 +1386,15 @@ export class RecipeAgentService implements OnModuleInit {
     message: string,
     flow: RecipeDesignFlow,
     phase: AgentPhase,
+    designStage: AgentDesignStage | null = null,
   ): Promise<void> {
     const startedAt = Date.now();
-    // 用户明确要求重新选材：确定性回到选材，不依赖模型是否调用工具。
-    if (phase !== 'PLAN' && /重新打开选材|回到选材|重新选材/.test(message)) {
+    // 用户明确要求重新选材：确定性回到选材（仅 CATALOG；ORDER 已取消选材卡）。
+    if (
+      flow === 'CATALOG' &&
+      phase !== 'PLAN' &&
+      /重新打开选材|回到选材|重新选材/.test(message)
+    ) {
       await this.prisma.recipeDesignAgentSession.update({
         where: { id: sessionId },
         data: {
@@ -1220,8 +1427,10 @@ export class RecipeAgentService implements OnModuleInit {
       flow,
     );
     const catalog = new RecipeCatalogPort(this.prisma);
-    // 阶段白名单：PLAN/SELECT 阶段写工具根本不出现在模型面前。
-    const tools = toolsForPhase(phase, flow);
+    // 阶段白名单：ORDER 按 designStage (FOOD / SUPPLEMENT) 动态切换工具。
+    let activeDesignStage: AgentDesignStage | undefined =
+      flow === 'ORDER' ? (designStage ?? 'FOOD') : undefined;
+    let tools = toolsForPhase(phase, flow, activeDesignStage);
 
     /**
      * 本段草稿里是否已经有食材。
@@ -1238,7 +1447,13 @@ export class RecipeAgentService implements OnModuleInit {
     /** 到上限就强制先把配比写进草稿，而不是继续试算。 */
     let forceEditRecipe = false;
 
-    let messages = await this.buildMessages(sessionId, message, phase, flow);
+    let messages = await this.buildMessages(
+      sessionId,
+      message,
+      phase,
+      flow,
+      activeDesignStage,
+    );
     let toolCalls = 0;
     let editsSinceAssess = 0;
     let lastGapSignature: string | null = null;
@@ -1271,14 +1486,17 @@ export class RecipeAgentService implements OnModuleInit {
       select: { plan: true },
     });
     let currentPlan = planRow?.plan as AgentNutritionPlan | null;
+    const maxRunMsForFlow = flow === 'ORDER' ? MAX_RUN_MS_ORDER : MAX_RUN_MS;
+    const maxToolCallsForFlow =
+      flow === 'ORDER' ? MAX_TOOL_CALLS_ORDER : MAX_TOOL_CALLS;
     const phaseMaxToolCalls =
-      phase === 'DESIGN' ? MAX_TOOL_CALLS : PHASE_TOOL_BUDGET[phase];
+      phase === 'DESIGN' ? maxToolCallsForFlow : PHASE_TOOL_BUDGET[phase];
     /** 健康档案附件只在本次运行注入一次，避免模型重读时重复计费。 */
     let designContextImagesInjected = false;
 
     while (true) {
       if (this.stopped.has(sessionId)) return;
-      if (Date.now() - startedAt > MAX_RUN_MS) {
+      if (Date.now() - startedAt > maxRunMsForFlow) {
         await this.fail(sessionId, '超过运行时长上限');
         return;
       }
@@ -1299,10 +1517,11 @@ export class RecipeAgentService implements OnModuleInit {
           : forceEditRecipe
             ? 'edit_recipe'
             : forceProposeTool;
-      // 防止盲改：连续改配方 20 次还没评估，先强制跑一次评估。
+      // 防止盲改：连续改配方 20 次还没评估，先强制跑一次（FOOD 阶段不可调用 assess）。
       if (
         !forcedTool &&
         phase === 'DESIGN' &&
+        activeDesignStage !== 'FOOD' &&
         editsSinceAssess >= MAX_EDITS_BETWEEN_ASSESS
       ) {
         forcedTool = 'assess';
@@ -1522,6 +1741,8 @@ export class RecipeAgentService implements OnModuleInit {
       let pendingProposeRepair: string | null = null;
       let pendingSelectionRepair: string | null = null;
       let pendingEditNudge: string | null = null;
+      let pendingStageTransitionPrompt: string | null = null;
+      let pendingPlanRevisionNotice: string | null = null;
 
       for (const call of calls) {
         if (toolCalls >= phaseMaxToolCalls) {
@@ -1562,7 +1783,9 @@ export class RecipeAgentService implements OnModuleInit {
           // 第一次只提醒（模型可能还要先查档案拿 id）；连着第二次才强制。
           if (emptyPreviewRejections >= 2) forceEditRecipe = true;
           pendingEditNudge =
-            '草稿还是空的。不要再用 preview_assessment；先调用 edit_recipe 把已确认清单写进配方。';
+            flow === 'ORDER'
+              ? '草稿还是空的。请先调用 edit_recipe 把初始食材（含克数）写入配方，再用 preview_macros 检查热密与宏量。'
+              : '草稿还是空的。不要再用 preview_assessment；先调用 edit_recipe 把已确认清单写进配方。';
         } else if (findKey && zeroHitQueries.has(findKey)) {
           // 同一条查询已经 0 命中过：不再打后端，直接让模型换词。
           outcome = fail(
@@ -1580,6 +1803,7 @@ export class RecipeAgentService implements OnModuleInit {
             (question, options) => {
               pendingAsk = { question, options };
             },
+            activeDesignStage ?? null,
           );
           outcome = result.outcome;
           images = result.images;
@@ -1614,7 +1838,8 @@ export class RecipeAgentService implements OnModuleInit {
 
           if (
             phase === 'DESIGN' &&
-            call.function.name === 'preview_assessment'
+            (call.function.name === 'preview_assessment' ||
+              call.function.name === 'preview_macros')
           ) {
             previewsSinceEdit += 1;
             if (
@@ -1622,11 +1847,12 @@ export class RecipeAgentService implements OnModuleInit {
                 phase,
                 toolName: call.function.name,
                 previewsSinceEdit,
+                maxPreviews: flow === 'ORDER' ? 2 : undefined,
               })
             ) {
               // 扫克数不算进展：连续几次都只有试算，强制先落地。
               forceEditRecipe = true;
-              pendingEditNudge = `已经试算 ${previewsSinceEdit} 次还没写进配方。现在必须先用 edit_recipe 把配比落地，再评估；不要继续扫克数。`;
+              pendingEditNudge = `已经试算 ${previewsSinceEdit} 次还没写进配方。现在必须先用 edit_recipe 把配比落地，再继续；不要继续扫克数。`;
             }
           }
 
@@ -1715,8 +1941,12 @@ export class RecipeAgentService implements OnModuleInit {
             '无法确定的约束删掉，或给一个大致边界并在 basis 写「待确认」。不要重新检索。';
         }
 
-        // 用户明确要求重新选材：方案不变，回到选材阶段。
-        if (call.function.name === 'reopen_selection' && outcome.ok) {
+        // 用户明确要求重新选材：方案不变，回到选材阶段（仅 CATALOG）。
+        if (
+          flow === 'CATALOG' &&
+          call.function.name === 'reopen_selection' &&
+          outcome.ok
+        ) {
           await this.prisma.recipeDesignAgentSession.update({
             where: { id: sessionId },
             data: {
@@ -1742,29 +1972,93 @@ export class RecipeAgentService implements OnModuleInit {
           return;
         }
 
-        // 用户明确要求修改已确认方案：写回新方案，但不自行确认、不清空选材。
+        // 定制两段式：食材与宏量阶段通过 -> 切换至补剂与全项评估阶段，本轮继续执行。
+        if (call.function.name === 'finish_food_stage' && outcome.ok) {
+          activeDesignStage = 'SUPPLEMENT';
+          tools = toolsForPhase(phase, flow, activeDesignStage);
+          previewsSinceEdit = 0;
+          forceEditRecipe = false;
+          await this.prisma.recipeDesignAgentSession.update({
+            where: { id: sessionId },
+            data: { designStage: 'SUPPLEMENT' },
+          });
+          await this.appendMessage(
+            sessionId,
+            'ASSISTANT',
+            '食材与宏量阶段已达标，已进入补剂与完整评估阶段，正在运行全项营养评估。',
+          );
+          pendingStageTransitionPrompt = [
+            phaseSystemLine(phase, flow, activeDesignStage),
+            loadSkillsForPhase(phase, flow, activeDesignStage),
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+        }
+
+        // 定制两段式：需要调整主食材 -> 切回 FOOD 阶段，本轮继续执行。
+        if (call.function.name === 'reopen_food_stage' && outcome.ok) {
+          activeDesignStage = 'FOOD';
+          tools = toolsForPhase(phase, flow, activeDesignStage);
+          editsSinceAssess = 0;
+          lastAssessHadGaps = false;
+          await this.prisma.recipeDesignAgentSession.update({
+            where: { id: sessionId },
+            data: { designStage: 'FOOD' },
+          });
+          await this.appendMessage(
+            sessionId,
+            'ASSISTANT',
+            '已切回食材与宏量阶段（FOOD），继续微调主食材结构。',
+          );
+          pendingStageTransitionPrompt = [
+            phaseSystemLine(phase, flow, activeDesignStage),
+            loadSkillsForPhase(phase, flow, activeDesignStage),
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+        }
+
+        // 用户明确要求修改已确认方案：ORDER 在 DESIGN 阶段直接同步更新方案并继续运行；CATALOG 仍暂停重确认。
         if (call.function.name === 'revise_plan' && outcome.ok) {
           currentPlan = keepInheritedMarker({
             previous: currentPlan,
             next: outcome.data as AgentNutritionPlan,
           });
-          await this.prisma.recipeDesignAgentSession.update({
-            where: { id: sessionId },
-            data: {
-              ...planRevisionUpdate(currentPlan),
-              citationAudit: auditPlanCitations(
-                currentPlan,
-                verifiedCitationIds,
-              ) as never,
-            },
-          });
-          await this.appendMessage(
-            sessionId,
-            'ASSISTANT',
-            '方案已按你的要求更新；请点“重新确认方案”，确认后继续核对现有选材/配方。',
+          const citationAudit = auditPlanCitations(
+            currentPlan,
+            verifiedCitationIds,
           );
-          await this.markWaiting(sessionId);
-          return;
+          if (flow === 'ORDER' && phase === 'DESIGN') {
+            await this.prisma.recipeDesignAgentSession.update({
+              where: { id: sessionId },
+              data: {
+                ...orderPlanRevisionUpdate(currentPlan),
+                citationAudit: citationAudit as never,
+              },
+            });
+            await this.appendMessage(
+              sessionId,
+              'ASSISTANT',
+              '方案已更新，评估标准已同步切换。',
+            );
+            pendingPlanRevisionNotice =
+              '方案已更新，评估标准已同步切换。请基于新方案继续评估或调整当前配方。';
+          } else {
+            await this.prisma.recipeDesignAgentSession.update({
+              where: { id: sessionId },
+              data: {
+                ...planRevisionUpdate(currentPlan),
+                citationAudit: citationAudit as never,
+              },
+            });
+            await this.appendMessage(
+              sessionId,
+              'ASSISTANT',
+              '方案已按你的要求更新；请点“重新确认方案”，确认后继续核对现有选材/配方。',
+            );
+            await this.markWaiting(sessionId);
+            return;
+          }
         }
 
         // 方案/选材提交：落库 + 暂停等用户确认。
@@ -1845,8 +2139,15 @@ export class RecipeAgentService implements OnModuleInit {
          * 2026-11-29：模型对同一份配方连续试算 277 次，每次 2.5 秒，
          * 直到上下文撑爆 HTTP 400；期间草稿锁一直被占着。
          */
-        if (call.function.name === 'preview_assessment') {
-          if (previewGuard.hit(previewFingerprint(outcome))) {
+        if (
+          call.function.name === 'preview_assessment' ||
+          call.function.name === 'preview_macros'
+        ) {
+          const fp =
+            call.function.name === 'preview_macros'
+              ? macroPreviewFingerprint(outcome)
+              : previewFingerprint(outcome);
+          if (previewGuard.hit(fp)) {
             const summary = outcome.ok
               ? `同一份试算我已经跑了 ${MAX_REPEATED_PREVIEWS} 次，结果完全一样：配方没变，再算也不会有新结论。`
               : `试算连续失败 ${MAX_REPEATED_PREVIEWS} 次，报错都一样，再试也是同一个结果。`;
@@ -1959,6 +2260,15 @@ export class RecipeAgentService implements OnModuleInit {
       }
       if (pendingSelectionRepair) {
         messages.push({ role: 'system', content: pendingSelectionRepair });
+      }
+      if (pendingPlanRevisionNotice) {
+        messages.push({ role: 'system', content: pendingPlanRevisionNotice });
+      }
+      if (pendingStageTransitionPrompt) {
+        messages.push({
+          role: 'system',
+          content: pendingStageTransitionPrompt,
+        });
       }
       if (pendingForceAsk) {
         forceAsk = true;
@@ -2114,6 +2424,7 @@ export class RecipeAgentService implements OnModuleInit {
     call: DeepSeekToolCall,
     plan: AgentNutritionPlan | null,
     onAsk: (question: string, options: string[]) => void,
+    designStage: AgentDesignStage | null = null,
   ): Promise<{
     outcome: ToolOutcome;
     images: KnowledgePageImage[];
@@ -2130,6 +2441,7 @@ export class RecipeAgentService implements OnModuleInit {
       catalog,
       knowledge,
       plan,
+      designStage,
       onAsk: (question: string, options: string[]) => onAsk(question, options),
     });
     const readSplit = splitReadImages(call.function.name, outcome);
@@ -2159,6 +2471,7 @@ export class RecipeAgentService implements OnModuleInit {
     currentMessage: string,
     phase: AgentPhase,
     flow: RecipeDesignFlow,
+    designStage?: AgentDesignStage,
   ): Promise<DeepSeekToolsMessage[]> {
     const rows = await this.prisma.recipeDesignAgentMessage.findMany({
       where: { sessionId, role: { in: ['USER', 'ASSISTANT'] } },
@@ -2175,9 +2488,12 @@ export class RecipeAgentService implements OnModuleInit {
 
     const messages: DeepSeekToolsMessage[] = [
       { role: 'system', content: buildSystemPrompt() },
-      { role: 'system', content: phaseSystemLine(phase) },
+      {
+        role: 'system',
+        content: phaseSystemLine(phase, flow, designStage),
+      },
     ];
-    const skill = loadSkillsForPhase(phase);
+    const skill = loadSkillsForPhase(phase, flow, designStage);
     if (skill) {
       messages.push({ role: 'system', content: skill });
     }
@@ -2193,18 +2509,27 @@ export class RecipeAgentService implements OnModuleInit {
         selection: true,
         selectionConfirmedAt: true,
         supplementProposal: true,
+        designStage: true,
       },
     });
+    const effectiveDesignStage =
+      designStage ??
+      ((sessionState?.designStage as AgentDesignStage | null) ?? undefined);
     messages.push(
-      ...buildSessionStateMessages({
-        plan: (sessionState?.plan as unknown as AgentNutritionPlan) ?? null,
-        planConfirmedAt: sessionState?.planConfirmedAt ?? null,
-        selection: (sessionState?.selection as unknown as AgentSelection) ?? null,
-        selectionConfirmedAt: sessionState?.selectionConfirmedAt ?? null,
-        supplementProposal:
-          (sessionState?.supplementProposal as unknown as AgentSupplementProposal) ??
-          null,
-      }),
+      ...buildSessionStateMessages(
+        {
+          plan: (sessionState?.plan as unknown as AgentNutritionPlan) ?? null,
+          planConfirmedAt: sessionState?.planConfirmedAt ?? null,
+          selection:
+            (sessionState?.selection as unknown as AgentSelection) ?? null,
+          selectionConfirmedAt: sessionState?.selectionConfirmedAt ?? null,
+          supplementProposal:
+            (sessionState?.supplementProposal as unknown as AgentSupplementProposal) ??
+            null,
+          designStage: effectiveDesignStage ?? null,
+        },
+        { flow, phase, designStage: effectiveDesignStage },
+      ),
     );
     for (const row of historyRows) {
       messages.push({

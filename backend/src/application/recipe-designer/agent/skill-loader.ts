@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'fs';
 import { join, resolve } from 'path';
-import type { AgentPhase } from './phase-policy';
+import type { AgentDesignStage, AgentPhase } from './phase-policy';
 
 const PHASE_SKILLS: Record<AgentPhase, string[]> = {
   PLAN: ['recipe-plan'],
@@ -13,11 +13,27 @@ const PHASE_SKILLS: Record<AgentPhase, string[]> = {
   ],
 };
 
+const ORDER_DESIGN_SKILLS: Record<AgentDesignStage, string[]> = {
+  FOOD: ['recipe-ingredients', 'recipe-food-stage', 'recipe-production'],
+  SUPPLEMENT: [
+    'recipe-supplement-stage',
+    'recipe-assessment',
+    'recipe-production',
+  ],
+};
+
 const cache = new Map<string, string>();
 
-/** 读阶段 Skill；仓库文件不存在时返回空，不阻断运行。 */
-export function loadSkillsForPhase(phase: AgentPhase): string {
-  const names = PHASE_SKILLS[phase] ?? [];
+/** 读阶段 Skill；支持按 flow 与 ORDER 两段式 designStage 加载。 */
+export function loadSkillsForPhase(
+  phase: AgentPhase,
+  flow?: 'ORDER' | 'CATALOG',
+  designStage?: AgentDesignStage,
+): string {
+  const names =
+    flow === 'ORDER' && phase === 'DESIGN'
+      ? (ORDER_DESIGN_SKILLS[designStage ?? 'FOOD'] ?? PHASE_SKILLS.DESIGN)
+      : (PHASE_SKILLS[phase] ?? []);
   return names
     .map((name) => loadSkill(name))
     .filter(Boolean)

@@ -15,7 +15,7 @@ import {
   KNOWLEDGE_TOOL_DEFINITIONS,
   executeKnowledgeTool,
 } from '../../knowledge-v3/knowledge-v3.tools';
-import { RecipeDraftPort } from './draft-port';
+import { RecipeDraftPort, type MacroPreviewSummary } from './draft-port';
 import { RecipeCatalogPort } from './catalog-port';
 import { summarizeKnowledgeOutcome } from './knowledge-tool-bridge';
 import { summarizeDesignContext } from './design-context';
@@ -24,6 +24,7 @@ import {
   PROPOSE_SELECTION_TOOL,
   REVISE_PLAN_TOOL,
   REOPEN_SELECTION_TOOL,
+  assertNoGenericNrcOverride,
   normalizePlan,
   normalizeSelection,
   summarizePlan,
@@ -435,6 +436,88 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'preview_macros',
+      description:
+        '仅在 ORDER 的食材与宏量阶段（FOOD）使用：用候选食材与克数试算热量、干物质、粗蛋白/脂肪/纤维/碳水占比与宏量方案目标，不返回微量元素缺口。',
+      parameters: {
+        type: 'object',
+        properties: {
+          items: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 30,
+            items: {
+              type: 'object',
+              properties: {
+                nutritionFoodId: {
+                  type: 'string',
+                  description: '来自 find_food / match_food_name 的档案 id',
+                },
+                weightG: { type: 'number', minimum: 0.1, maximum: 10000 },
+              },
+              required: ['nutritionFoodId', 'weightG'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['items'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'finish_food_stage',
+      description:
+        'ORDER 食材与宏量阶段（FOOD）达标后调用：校验草稿至少含 1 项食材、无宏量缺失且蛋白质/脂肪/纤维/碳水满足 FEDIAF 与方案约束，通过后解锁补剂与完整评估阶段（SUPPLEMENT）。',
+      parameters: NO_ARGS,
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'reopen_food_stage',
+      description:
+        'ORDER 补剂阶段（SUPPLEMENT）如发现微量元素无法仅靠补剂解决、需要回来增减或替换主食食材时调用，切回食材与宏量阶段（FOOD）。',
+      parameters: NO_ARGS,
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_recipe_name',
+      description:
+        '更新当前定制食谱的名称（ORDER 上限 12 字，自然短语不含竖线，含主蛋白+主碳水或主蔬果，无医疗宣称）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', maxLength: 60 },
+        },
+        required: ['name'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_design_rationale',
+      description:
+        '更新当前定制食谱的设计思路（designRationale），交代核心蛋白/碳水选择、脂肪与临床约束取舍及补剂思路，用户或系统随时可改。',
+      parameters: {
+        type: 'object',
+        properties: {
+          rationale: { type: 'string', maxLength: 4000 },
+        },
+        required: ['rationale'],
+        additionalProperties: false,
+      },
+    },
+  },
   PROPOSE_PLAN_TOOL,
   PROPOSE_SELECTION_TOOL,
   PROPOSE_SUPPLEMENT_TOOL,
@@ -452,6 +535,8 @@ export interface ToolExecutionContext {
   onAsk: (question: string, options: string[]) => void;
   /** 已确认方案；assess 用它做方案专属评估。 */
   plan?: AgentNutritionPlan | null;
+  /** 当前所处设计阶段（ORDER 模式下区分 FOOD / SUPPLEMENT）。 */
+  designStage?: 'FOOD' | 'SUPPLEMENT' | null;
 }
 
 export async function executeTool(
@@ -498,6 +583,7 @@ export async function executeTool(
       case 'propose_plan':
       case 'revise_plan': {
         const plan = normalizePlan(args);
+        assertNoGenericNrcOverride(plan);
         return ok(plan, summarizePlan(plan));
       }
 
@@ -620,6 +706,119 @@ export async function executeTool(
         const limit = clampDogHistoryLimit(args.limit);
         const history = await context.port.readDogRecipeHistory(limit);
         return ok(history, summarizeDogRecipeHistory(history));
+      }
+
+      case 'preview_macros': {
+        const rawItems = Array.isArray(args.items) ? args.items : [];
+        if (rawItems.length === 0) {
+          return fail('INVALID_ARGUMENT', 'items 至少给一个食材');
+        }
+        const items: Array<{ nutritionFoodId: string; weightG: number }> = [];
+        for (const [index, entry] of rawItems.entries()) {
+          if (!isRecord(entry)) {
+            return fail('INVALID_ARGUMENT', `第 ${index + 1} 个食材格式不正确`);
+          }
+          const nutritionFoodId =
+            typeof entry.nutritionFoodId === 'string'
+              ? entry.nutritionFoodId.trim()
+              : '';
+          const weightG = Number(entry.weightG);
+          if (!nutritionFoodId) {
+            return fail(
+              'INVALID_ARGUMENT',
+              `第 ${index + 1} 个食材缺少 nutritionFoodId`,
+            );
+          }
+          if (!Number.isFinite(weightG) || weightG <= 0) {
+            return fail(
+              'INVALID_ARGUMENT',
+              `第 ${index + 1} 个食材的 weightG 必须大于 0`,
+            );
+          }
+          items.push({ nutritionFoodId, weightG });
+        }
+        const summary = await context.port.previewMacros(items, context.plan);
+        return ok(summary, summarizeMacroPreview(summary));
+      }
+
+      case 'finish_food_stage': {
+        const draft = await context.port.readDraft();
+        const foodItems = draft.items.filter(
+          (item) =>
+            item.type !== 'SUPPLEMENT' &&
+            item.nutritionFoodId &&
+            item.weightG > 0,
+        );
+        if (foodItems.length === 0) {
+          return fail(
+            'FOOD_STAGE_INCOMPLETE',
+            '当前草稿还没有任何有效食材，请先写入至少 1 项食材再切换补剂阶段。',
+          );
+        }
+        const previewItems = draft.items
+          .filter((item) => item.nutritionFoodId && item.weightG > 0)
+          .map((item) => ({
+            nutritionFoodId: item.nutritionFoodId!,
+            weightG: item.weightG,
+          }));
+        const macroSummary = await context.port.previewMacros(
+          previewItems,
+          context.plan,
+        );
+        const failingTargets = macroSummary.macroTargets.filter(
+          (entry) =>
+            entry.status === 'DEFICIENT' || entry.status === 'EXCESS',
+        );
+        if (macroSummary.macroMissingData.length > 0) {
+          const names = macroSummary.macroMissingData
+            .map((m) => m.label)
+            .join('、');
+          return fail(
+            'MACRO_DATA_MISSING',
+            `存在宏量营养素数据缺失（${names}），请核对原料档案后再完成食材阶段。`,
+          );
+        }
+        if (failingTargets.length > 0) {
+          const detail = failingTargets
+            .map(
+              (entry) =>
+                `${entry.label}(${entry.status}，当前=${entry.value ?? '—'}，目标=${entry.min ?? '—'}~${entry.max ?? '—'}${entry.unit})`,
+            )
+            .join('；');
+          return fail(
+            'MACROS_OUT_OF_RANGE',
+            `宏量指标尚未达标：${detail}。请继续微调食材克数后再调用 finish_food_stage。`,
+          );
+        }
+        return ok(
+          { stage: 'SUPPLEMENT', macroSummary },
+          `食材与宏量阶段已达标（共 ${foodItems.length} 种主食材），已切换到补剂与完整评估阶段（SUPPLEMENT）。现在请调用 assess 检查全项营养并补充所需补剂。`,
+        );
+      }
+
+      case 'reopen_food_stage': {
+        return ok(
+          { stage: 'FOOD' },
+          '已切回食材与宏量阶段（FOOD），现在可以继续增减或调整主食材克数。',
+        );
+      }
+
+      case 'update_recipe_name': {
+        const name = readText(args.name);
+        if (!name) {
+          return fail('INVALID_ARGUMENT', 'name 不能为空');
+        }
+        const updated = await context.port.updateRecipeName(name);
+        return ok(updated, `已更新食谱名称：${updated.name}`);
+      }
+
+      case 'update_design_rationale': {
+        const rationale = readText(args.rationale);
+        if (!rationale) {
+          return fail('INVALID_ARGUMENT', 'rationale 不能为空');
+        }
+        const updated = await context.port.updateDesignRationale(rationale);
+        return ok(updated, '已更新设计思路（designRationale）');
       }
 
       case 'preview_assessment': {
@@ -772,13 +971,21 @@ export async function executeTool(
       }
 
       case 'read_launch_readiness': {
-        const readiness = await context.port.readLaunchReadiness();
+        const readiness = await context.port.readLaunchReadiness({
+          hideTraceNutrition:
+            context.port.designMode === 'ORDER' &&
+            (context.designStage ?? 'FOOD') === 'FOOD',
+        });
         return ok(readiness, summarizeReadiness(readiness));
       }
 
       case 'finish': {
         const summary = readText(args.summary) ?? '设计完成';
-        const readiness = await context.port.readLaunchReadiness();
+        const readiness = await context.port.readLaunchReadiness({
+          hideTraceNutrition:
+            context.port.designMode === 'ORDER' &&
+            (context.designStage ?? 'FOOD') === 'FOOD',
+        });
         return ok(
           { summary, readiness },
           `设计完成：${summary}；${summarizeReadiness(readiness)}`,
@@ -935,6 +1142,25 @@ function parseOps(
     return { ok: false, message: `不认识的 op：${String(op)}` };
   }
   return { ok: true, ops };
+}
+
+function summarizeMacroPreview(summary: MacroPreviewSummary): string {
+  const macroParts = [
+    `粗蛋白=${summary.macros.crudeProtein.dryMatterPercent ?? '—'}%DM`,
+    `脂肪=${summary.macros.fat.dryMatterPercent ?? '—'}%DM`,
+    `纤维=${summary.macros.fiber.dryMatterPercent ?? '—'}%DM`,
+    `碳水=${summary.macros.carbohydrate.dryMatterPercent ?? '—'}%DM`,
+  ].join('，');
+  const gaps = summary.macroTargets.filter(
+    (entry) => entry.status === 'DEFICIENT' || entry.status === 'EXCESS',
+  );
+  const gapText =
+    gaps.length > 0
+      ? `；宏量未达标：${gaps
+          .map((g) => `${g.label}(${g.status})`)
+          .join('、')}`
+      : '；宏量均已达标';
+  return `宏量试算 ${summary.batch.itemCount} 项 / ${summary.totalWeightG}g，热量 ${summary.energyKcal ?? '—'} kcal：${macroParts}${gapText}`;
 }
 
 function summarizeReadiness(readiness: DraftLaunchReadiness): string {

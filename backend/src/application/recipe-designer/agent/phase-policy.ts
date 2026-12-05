@@ -12,6 +12,7 @@ import { AGENT_TOOLS, WRITE_COPY_ORDER_TOOL } from './tools';
  *   DESIGN → 全部
  */
 export type AgentPhase = 'PLAN' | 'SELECT' | 'DESIGN';
+export type AgentDesignStage = 'FOOD' | 'SUPPLEMENT';
 
 const READ_TOOLS = new Set([
   'read_design_context',
@@ -81,17 +82,87 @@ export function toolsForForcedCall(
   return tools;
 }
 
+// 定制模式两段式工具白名单：食材与宏量阶段（FOOD）隐藏 trace 评估与补剂；补剂与评估阶段（SUPPLEMENT）冻结食材增删试算。
+const ORDER_FOOD_STAGE_TOOLS = new Set([
+  'read_design_context',
+  'read_draft',
+  'find_food',
+  'match_food_name',
+  'read_nutrition_profile',
+  'read_order_recipes',
+  'read_dog_recipe_history',
+  'preview_macros',
+  'edit_recipe',
+  'finish_food_stage',
+  'revise_plan',
+  'write_production_steps',
+  'update_recipe_name',
+  'update_design_rationale',
+  'write_copy',
+  'read_launch_readiness',
+  'ask',
+  'kb_catalog',
+  'kb_find',
+  'kb_read',
+]);
+
+const ORDER_SUPPLEMENT_STAGE_TOOLS = new Set([
+  'read_design_context',
+  'read_draft',
+  'find_food',
+  'read_nutrition_profile',
+  'read_order_recipes',
+  'read_dog_recipe_history',
+  'assess',
+  'propose_supplement',
+  'reopen_food_stage',
+  'revise_plan',
+  'write_production_steps',
+  'update_recipe_name',
+  'update_design_rationale',
+  'write_copy',
+  'read_launch_readiness',
+  'finish',
+  'ask',
+  'kb_catalog',
+  'kb_find',
+  'kb_read',
+]);
+
+// 通用配方（CATALOG）保留的常规设计工具（不包含定制专用阶段工具）。
+const ORDER_STAGE_ONLY_TOOLS = new Set([
+  'preview_macros',
+  'finish_food_stage',
+  'reopen_food_stage',
+  'update_recipe_name',
+  'update_design_rationale',
+]);
+
 export function toolsForPhase(
   phase: AgentPhase,
   flow: 'ORDER' | 'CATALOG',
+  designStage?: AgentDesignStage,
 ): DeepSeekToolDefinition[] {
+  const effectiveStage: AgentDesignStage | undefined =
+    flow === 'ORDER' && phase === 'DESIGN'
+      ? (designStage ?? 'FOOD')
+      : undefined;
   const tools = AGENT_TOOLS.filter((tool) => {
     const name = tool.function.name;
     // 产品线的需求分类只对 CATALOG 有意义。
     if (flow === 'ORDER' && name === 'read_taxonomy') {
       return false;
     }
+    if (flow === 'CATALOG' && ORDER_STAGE_ONLY_TOOLS.has(name)) {
+      return false;
+    }
     if (phase === 'DESIGN') {
+      if (effectiveStage === 'FOOD') {
+        return ORDER_FOOD_STAGE_TOOLS.has(name);
+      }
+      if (effectiveStage === 'SUPPLEMENT') {
+        return ORDER_SUPPLEMENT_STAGE_TOOLS.has(name);
+      }
       return !PROPOSE_TOOLS.has(name) && !SELECT_ONLY_TOOLS.has(name);
     }
     if (phase === 'PLAN') return PLAN_TOOLS.has(name);
@@ -120,7 +191,8 @@ export function shouldRejectEmptyDraftPreview(input: {
 }): boolean {
   return (
     input.phase === 'DESIGN' &&
-    input.toolName === 'preview_assessment' &&
+    (input.toolName === 'preview_assessment' ||
+      input.toolName === 'preview_macros') &&
     input.itemsInDraft === 0
   );
 }
@@ -130,11 +202,14 @@ export function shouldForceEditAfterPreview(input: {
   phase: AgentPhase;
   toolName: string;
   previewsSinceEdit: number;
+  maxPreviews?: number;
 }): boolean {
+  const limit = input.maxPreviews ?? MAX_PREVIEWS_BEFORE_EDIT;
   return (
     input.phase === 'DESIGN' &&
-    input.toolName === 'preview_assessment' &&
-    input.previewsSinceEdit >= MAX_PREVIEWS_BEFORE_EDIT
+    (input.toolName === 'preview_assessment' ||
+      input.toolName === 'preview_macros') &&
+    input.previewsSinceEdit >= limit
   );
 }
 
@@ -155,12 +230,23 @@ export function forceProposeToolFor(
  * 阶段说明只保留“当前阶段 + 加载哪个 Skill”。
  * 具体规则在 assets/skills/<name>/SKILL.md，不在这里堆。
  */
-export function phaseSystemLine(phase: AgentPhase): string {
+export function phaseSystemLine(
+  phase: AgentPhase,
+  flow?: 'ORDER' | 'CATALOG',
+  designStage?: AgentDesignStage,
+): string {
   if (phase === 'PLAN') {
     return '当前阶段：方案确认。按 recipe-plan Skill 执行；不要改配方；0 命中就换词或换文档。';
   }
   if (phase === 'SELECT') {
     return '当前阶段：选材。按 recipe-selection Skill 执行；不要改配方。';
+  }
+  if (flow === 'ORDER') {
+    const stage = designStage ?? 'FOOD';
+    if (stage === 'SUPPLEMENT') {
+      return '当前阶段：补剂与营养评估（SUPPLEMENT）。按 recipe-supplement-stage、recipe-assessment 和 recipe-production Skill 执行。';
+    }
+    return '当前阶段：食材与宏量（FOOD）。按 recipe-ingredients、recipe-food-stage 和 recipe-production Skill 执行；只看宏量指标，达标后调用 finish_food_stage。';
   }
   return '当前阶段：配方编辑。按 recipe-design 和 recipe-assessment Skill 执行。';
 }

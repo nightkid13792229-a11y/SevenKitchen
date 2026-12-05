@@ -11,6 +11,7 @@
  * 只做纯函数，方便单测；不访问 Prisma。
  */
 import type { DeepSeekToolsMessage } from '../deepseek-tools-chat';
+import type { AgentPhase, AgentDesignStage } from './phase-policy';
 import type { AgentNutritionPlan, AgentSelection } from './propose-plan';
 import type { AgentSupplementProposal } from './propose-supplement';
 
@@ -23,6 +24,13 @@ export interface AgentSessionState {
   selection: AgentSelection | null;
   selectionConfirmedAt: Date | string | null;
   supplementProposal?: AgentSupplementProposal | null;
+  designStage?: AgentDesignStage | null;
+}
+
+export interface SessionStateContextOptions {
+  flow?: 'ORDER' | 'CATALOG';
+  phase?: AgentPhase;
+  designStage?: AgentDesignStage | null;
 }
 
 function stringifyState(value: unknown): string {
@@ -39,8 +47,11 @@ function stringifyState(value: unknown): string {
  */
 export function buildSessionStateMessages(
   state: AgentSessionState,
+  options?: SessionStateContextOptions,
 ): DeepSeekToolsMessage[] {
   const messages: DeepSeekToolsMessage[] = [];
+  const skipSelection =
+    options?.flow === 'ORDER' && options?.phase === 'DESIGN';
 
   if (state.plan) {
     const confirmed = Boolean(state.planConfirmedAt);
@@ -54,7 +65,7 @@ export function buildSessionStateMessages(
     });
   }
 
-  if (state.selection) {
+  if (state.selection && !skipSelection) {
     const confirmed = Boolean(state.selectionConfirmedAt);
     messages.push({
       role: 'system',
@@ -66,7 +77,27 @@ export function buildSessionStateMessages(
     });
   }
 
+  if (options?.flow === 'ORDER' && options?.phase === 'DESIGN') {
+    const stage = options.designStage ?? state.designStage ?? 'FOOD';
+    messages.push({
+      role: 'system',
+      content:
+        stage === 'SUPPLEMENT'
+          ? '当前定制设计子阶段：SUPPLEMENT（补剂与全项评估阶段；可使用 assess / propose_supplement / reopen_food_stage）。'
+          : '当前定制设计子阶段：FOOD（食材与宏量阶段；只看宏量 preview_macros，达标后调用 finish_food_stage）。',
+    });
+  }
+
   return messages;
+}
+
+/**
+ * 定制模式方案修订的落库数据：更新方案但不清空 planConfirmedAt、不暂停等待人工再点确认。
+ */
+export function orderPlanRevisionUpdate(plan: AgentNutritionPlan) {
+  return {
+    plan: plan as never,
+  };
 }
 
 /**

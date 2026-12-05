@@ -280,3 +280,93 @@ export function summarizeFoodCategoryCoverage(
       .length,
   };
 }
+
+/** 定制配方 11 大食材多样性推荐类目（用于指导定制配方配比，非硬门禁）。 */
+export const ORDER_DIVERSITY_11_CATEGORIES = [
+  '主蛋白',
+  '内脏',
+  '蛋类',
+  '水产',
+  '谷物',
+  '根茎类蔬菜',
+  '抗炎抗氧化蔬果',
+  '菌藻',
+  '坚果种子',
+  '油脂',
+  '食用盐',
+] as const;
+
+export type OrderDiversityCategory =
+  (typeof ORDER_DIVERSITY_11_CATEGORIES)[number];
+
+const ROOT_VEG_KEYWORDS = [
+  '红薯',
+  '紫薯',
+  '土豆',
+  '马铃薯',
+  '山药',
+  '南瓜',
+  '胡萝卜',
+  '萝卜',
+  '甜菜',
+  '莲藕',
+  '芋头',
+];
+const SALT_KEYWORDS = ['食盐', '加碘盐', '无碘盐', '海盐', '食用盐', '低钠盐', '精盐'];
+
+export function isEdibleSaltName(name: string): boolean {
+  const normalized = String(name ?? '').trim();
+  if (!normalized) return false;
+  return SALT_KEYWORDS.some((kw) => normalized.includes(kw)) || normalized === '盐';
+}
+
+/** 将食材映射为定制 11 类推荐标签；仅用于 AI 建议与配方丰富度参考。 */
+export function classifyOrderDiversityCategory(input: {
+  name: string;
+  category: FoodCategory;
+}): OrderDiversityCategory | null {
+  if (input.category === 'SUPPLEMENT') return null;
+  if (isEdibleSaltName(input.name) || input.category === 'SEASONING') {
+    return '食用盐';
+  }
+  switch (input.category) {
+    case 'PROTEIN':
+      return '主蛋白';
+    case 'ORGAN':
+      return '内脏';
+    case 'EGG':
+      return '蛋类';
+    case 'AQUATIC':
+      return '水产';
+    case 'CARB':
+      return '谷物';
+    case 'MUSHROOM':
+      return '菌藻';
+    case 'NUTS':
+      return '坚果种子';
+    case 'OIL':
+      return '油脂';
+    case 'FRUIT':
+      return '抗炎抗氧化蔬果';
+    case 'VEGETABLE':
+      return ROOT_VEG_KEYWORDS.some((kw) => input.name.includes(kw))
+        ? '根茎类蔬菜'
+        : '抗炎抗氧化蔬果';
+    default:
+      return null;
+  }
+}
+
+export function summarizeOrderElevenCategoryDiversity(
+  items: Array<{ name: string; category: FoodCategory }>,
+): { covered: OrderDiversityCategory[]; missing: OrderDiversityCategory[] } {
+  const present = new Set<OrderDiversityCategory>();
+  for (const item of items) {
+    const mapped = classifyOrderDiversityCategory(item);
+    if (mapped) present.add(mapped);
+  }
+  return {
+    covered: ORDER_DIVERSITY_11_CATEGORIES.filter((c) => present.has(c)),
+    missing: ORDER_DIVERSITY_11_CATEGORIES.filter((c) => !present.has(c)),
+  };
+}

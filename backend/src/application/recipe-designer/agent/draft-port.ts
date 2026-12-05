@@ -178,6 +178,38 @@ export interface AssessmentBatch {
   energyKcal: number | null;
 }
 
+/** 食材阶段宏量试算投影：只含能量、干物质、热密与宏量指标，不含任何微量元素明细。 */
+export interface MacroPreviewSummary {
+  totalWeightG: number;
+  energyKcal: number | null;
+  dryMatterG: number | null;
+  energyDensityKcalPerKg: number | null;
+  macros: {
+    crudeProtein: { grams: number | null; dryMatterPercent: number | null };
+    fat: { grams: number | null; dryMatterPercent: number | null };
+    fiber: { grams: number | null; dryMatterPercent: number | null };
+    carbohydrate: { grams: number | null; dryMatterPercent: number | null };
+  };
+  macroTargets: Array<{
+    key: string;
+    label: string;
+    status: string;
+    value: number | null;
+    min: number | null;
+    max: number | null;
+    unit: string;
+    overriddenByPlan?: boolean;
+  }>;
+  macroMissingData: Array<{
+    key: string;
+    label: string;
+    missingItemCount: number;
+    totalItemCount: number;
+    allMissing?: boolean;
+  }>;
+  batch: AssessmentBatch;
+}
+
 export interface AssessmentSummary {
   isCompliant: boolean;
   contentRevision: number;
@@ -235,9 +267,33 @@ export class RecipeDraftPort {
     return this.designer.getAgentDesignContext(this.draftId, this.access);
   }
 
-  /** 读上线检查：交付前还差什么。 */
-  async readLaunchReadiness(): Promise<DraftLaunchReadiness> {
-    return this.designer.getDraftLaunchReadiness(this.draftId, this.access);
+  /** 读上线检查：交付前还差什么。FOOD 阶段屏蔽微量元素评估项。 */
+  async readLaunchReadiness(options?: {
+    hideTraceNutrition?: boolean;
+  }): Promise<DraftLaunchReadiness> {
+    const readiness = await this.designer.getDraftLaunchReadiness(
+      this.draftId,
+      this.access,
+    );
+    if (!options?.hideTraceNutrition) {
+      return readiness;
+    }
+    const filterNonTrace = <T extends { field?: string; code?: string }>(
+      items: T[],
+    ) =>
+      items.filter(
+        (item) =>
+          item.field !== 'assessment' &&
+          !String(item.code ?? '').includes('NUTRITION'),
+      );
+    const blockers = filterNonTrace(readiness.blockers);
+    const warnings = filterNonTrace(readiness.warnings);
+    return {
+      ...readiness,
+      ready: blockers.length === 0,
+      blockers,
+      warnings,
+    };
   }
 
   /** 读草稿摘要：不含营养明细，那些由 assess 给。 */
@@ -723,6 +779,31 @@ export class RecipeDraftPort {
   }
 
   /**
+   * 宏量试算（ORDER FOOD 阶段专用）：用候选原料 + 克数计算热密、干物质与宏量指标，
+   * 严格过滤所有微量营养素与微量缺口，避免模型提前陷入微量调参。
+   */
+  async previewMacros(
+    items: Array<{ nutritionFoodId: string; weightG: number }>,
+    plan?: AgentNutritionPlan | null,
+  ): Promise<MacroPreviewSummary> {
+    let overrides: AssessmentTargetOverride[] | undefined;
+    if (plan && plan.constraints.length > 0) {
+      const targets = await this.getAssessmentTargets();
+      const resolution = buildPlanTargetOverrides(plan, targets);
+      if (resolution.overrides.length > 0) {
+        overrides = resolution.overrides;
+      }
+    }
+    const result: any = await this.designer.assessNutritionItemsForAgent(
+      this.draftId,
+      this.access,
+      items,
+      overrides,
+    );
+    return this.projectMacroPreview(result, items.length, overrides);
+  }
+
+  /**
    * 试算：用候选原料 + 克数跑一遍评估，**不写草稿**。
    * 与 assess 的区别只有两点：原料来自参数而不是草稿；不落评估结果。
    */
@@ -1106,6 +1187,196 @@ export class RecipeDraftPort {
     }
 
     return changed;
+  }
+
+  /** 更新定制食谱名称（ORDER 上限 12 字 + 合规检查）。 */
+  async updateRecipeName(name: string): Promise<{ name: string }> {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      throw new AgentToolError('INVALID_ARGUMENT', '食谱名称不能为空');
+    }
+    const length = countRecipeNameLength(trimmed);
+    if (length > RECIPE_NAME_MAX_LENGTH) {
+      throw new AgentToolError(
+        'NAME_TOO_LONG',
+        `食谱名称最多 ${RECIPE_NAME_MAX_LENGTH} 个字（当前 ${length} 字）`,
+      );
+    }
+    const hits = scanForbiddenClaims(trimmed);
+    if (hits.length > 0) {
+      throw new AgentToolError(
+        'COPY_COMPLIANCE',
+        `名称含禁用表述：${hits.join('、')}；请改写后再提交`,
+      );
+    }
+    const draft = (await this.designer.getDraft(
+      this.draftId,
+      this.access,
+    )) as any;
+    if (draft.series?.id) {
+      await this.designer.renameSeries(
+        draft.series.id,
+        { name: trimmed } as any,
+        this.access,
+      );
+    } else {
+      await this.designer.updateDraft(
+        this.draftId,
+        { name: trimmed } as any,
+        this.access,
+      );
+    }
+    return { name: trimmed };
+  }
+
+  /** 更新设计思路（designRationale）。 */
+  async updateDesignRationale(
+    rationale: string,
+  ): Promise<{ designRationale: string }> {
+    const trimmed = rationale.trim();
+    if (!trimmed) {
+      throw new AgentToolError('INVALID_ARGUMENT', '设计思路不能为空');
+    }
+    const hits = scanForbiddenClaims(undefined, undefined, undefined, trimmed);
+    if (hits.length > 0) {
+      throw new AgentToolError(
+        'COPY_COMPLIANCE',
+        `设计思路含禁用表述：${hits.join('、')}；请改写后再提交`,
+      );
+    }
+    await this.designer.updateDraftPresentation(
+      this.draftId,
+      { designRationale: trimmed } as any,
+      this.access,
+    );
+    return { designRationale: trimmed };
+  }
+
+  private projectMacroPreview(
+    result: any,
+    itemCount: number,
+    overrides?: AssessmentTargetOverride[],
+  ): MacroPreviewSummary {
+    const assessment = result?.assessment ?? {};
+    const macroMetrics = assessment.macroMetrics ?? {};
+    const totalWeightG = Number(result?.totalWeightG ?? 0);
+    const energyKcal = toNumber(assessment.totalEnergyKcal);
+    const dryMatterG = toNumber(assessment.totalDryMatterG);
+    const energyDensityKcalPerKg =
+      dryMatterG !== null && dryMatterG > 0 && energyKcal !== null
+        ? Math.round((energyKcal / dryMatterG) * 1000)
+        : toNumber(assessment.energyDensityKcalPerKg);
+
+    const readMacro = (key: string) => ({
+      grams: toNumber(macroMetrics?.[key]?.total),
+      dryMatterPercent: toNumber(macroMetrics?.[key]?.dryMatterPercent),
+    });
+
+    const macroKeySet = new Set([
+      'protein',
+      'crudeProtein',
+      'fat',
+      'crudeFat',
+      'fiber',
+      'crudeFiber',
+      'carbohydrate',
+      'nfe',
+      'moisture',
+      'ash',
+    ]);
+    const overrideKeySet = new Set(
+      (overrides ?? []).map((o) => String(o.nutrientKey).toLowerCase()),
+    );
+    const groups: any[] = Array.isArray(assessment.groupedEntries)
+      ? assessment.groupedEntries
+      : [];
+    const isMacroEntry = (entry: any) => {
+      const key = String(entry?.nutrientKey ?? entry?.key ?? '');
+      const cleanKey = key.replace(/^macros\./i, '');
+      const category = String(entry?.category ?? '').toUpperCase();
+      return (
+        category === 'MACROS' ||
+        macroKeySet.has(cleanKey) ||
+        macroKeySet.has(key)
+      );
+    };
+
+    const macroEntries = groups.filter(isMacroEntry);
+    const macroTargets = macroEntries.map((entry) => {
+      const key = String(entry.nutrientKey ?? entry.key ?? '');
+      return {
+        key,
+        label: String(entry.label ?? entry.name ?? key),
+        status: String(entry.status ?? ''),
+        value: toNumber(entry.currentValue ?? entry.value),
+        min: toNumber(entry.minValue ?? entry.min),
+        max: toNumber(entry.maxValue ?? entry.max),
+        unit: String(entry.unit ?? ''),
+        ...(overrideKeySet.has(key.toLowerCase()) ||
+        entry.overriddenByPlan === true
+          ? { overriddenByPlan: true }
+          : {}),
+      };
+    });
+
+    const macroMissingData = macroEntries
+      .filter((entry) => {
+        const status = String(entry?.status ?? '');
+        const contributors = Array.isArray(entry?.contributors)
+          ? entry.contributors
+          : [];
+        const allMissing =
+          entry?.missingAsZero === true &&
+          contributors.length > 0 &&
+          contributors.every(
+            (c: any) =>
+              c?.missing === true ||
+              c?.missingAsZero === true ||
+              c?.amount === null ||
+              c?.amount === undefined,
+          );
+        return status === 'MISSING_DATA' || allMissing;
+      })
+      .map((entry) => {
+        const contributors = Array.isArray(entry.contributors)
+          ? entry.contributors
+          : [];
+        const missingItemCount = contributors.filter(
+          (c: any) =>
+            c?.missing === true ||
+            c?.missingAsZero === true ||
+            c?.amount === null ||
+            c?.amount === undefined,
+        ).length;
+        return {
+          key: String(entry.nutrientKey ?? entry.key ?? ''),
+          label: String(entry.label ?? entry.name ?? ''),
+          missingItemCount,
+          totalItemCount: contributors.length,
+          allMissing:
+            contributors.length > 0 && missingItemCount === contributors.length,
+        };
+      });
+
+    return {
+      totalWeightG,
+      energyKcal,
+      dryMatterG,
+      energyDensityKcalPerKg,
+      macros: {
+        crudeProtein: readMacro('crudeProtein'),
+        fat: readMacro('crudeFat'),
+        fiber: readMacro('fiber'),
+        carbohydrate: readMacro('carbohydrate'),
+      },
+      macroTargets,
+      macroMissingData,
+      batch: {
+        itemCount,
+        totalWeightG,
+        energyKcal,
+      },
+    };
   }
 }
 

@@ -110,6 +110,27 @@ export class RecipeAgentController {
     );
   }
 
+  @Post('drafts/:draftId/agent/plan/inherit-history')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary:
+      'Reuse a returning dog historical confirmed plan directly into DESIGN/FOOD stage',
+  })
+  async inheritHistoryPlan(
+    @Param('draftId') draftId: string,
+    @Body() body: { sourceDraftId?: string; confirm?: boolean },
+    @CurrentUser() user: RequestUser,
+  ) {
+    return ApiResponseDto.success(
+      await this.agentService.inheritHistoryPlan(
+        draftId,
+        body?.sourceDraftId,
+        toActor(user),
+        body?.confirm !== false,
+      ),
+    );
+  }
+
   @Post('drafts/:draftId/agent/selection/rematch')
   @UseGuards(StaffGuard)
   @ApiOperation({

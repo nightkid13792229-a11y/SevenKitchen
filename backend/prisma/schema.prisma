@@ -1086,6 +1086,7 @@ model Ingredient {
   allergenTags                  IngredientAllergenTag[]
   supplementPackagingRules      SupplementPackagingRule[]
   nutritionPreparationHistories IngredientNutritionPreparationHistory[]
+  nutritionProfileHistory       IngredientNutritionProfileHistory?
   equivalenceGroup              SupplementEquivalenceGroup?   @relation(fields: [equivalenceGroupId], references: [id], onDelete: SetNull)
 
   @@unique([name, brand, productModel])
@@ -4373,6 +4374,7 @@ model NutritionFood {
   recipeItems       RecipeItem[]
   designRecipeItems DesignRecipeItem[]
   preparationHistories IngredientNutritionPreparationHistory[]
+  profileHistories     IngredientNutritionProfileHistory[]
 
   @@unique([name, dataSource, version])
   @@index([category])
@@ -4403,6 +4405,26 @@ model IngredientNutritionPreparationHistory {
   @@unique([ingredientId, nutritionFoodId])
   @@index([nutritionFoodId])
   @@map("ingredient_nutrition_preparation_history")
+}
+
+/// 原料最近一次选用的营养档案（生/熟/加工状态记忆，2026-12-06）。
+///
+/// 与 `IngredientNutritionPreparationHistory` 对称：记录老板最近一次人工确认或使用的
+/// `nutritionFoodId`，供 AI 与新增食材自动带出对应生/熟档案。
+model IngredientNutritionProfileHistory {
+  id              String        @id @default(uuid())
+  ingredientId    String        @unique @map("ingredient_id")
+  nutritionFoodId String        @map("nutrition_food_id")
+  source          String        @default("MANUAL") @map("source") @db.VarChar(40)
+  updatedBy       String?       @map("updated_by")
+  usedAt          DateTime      @default(now()) @map("used_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+  ingredient      Ingredient    @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+  nutritionFood   NutritionFood @relation(fields: [nutritionFoodId], references: [id], onDelete: Cascade)
+
+  @@index([nutritionFoodId])
+  @@map("ingredient_nutrition_profile_history")
 }
 
 /// 营养原料与采购原料的映射关系
@@ -5813,6 +5835,12 @@ enum RecipeAgentApprovalStatus {
   REJECTED
 }
 
+/// 配方编辑阶段内的两段隔离：食材段（只看宏量） / 补剂段（全量评估与补剂收口）。
+enum RecipeAgentDesignStage {
+  FOOD
+  SUPPLEMENT
+}
+
 model RecipeDesignAgentSession {
   id               String                    @id @default(uuid())
   designRecipeId   String                    @map("design_recipe_id")
@@ -5820,9 +5848,15 @@ model RecipeDesignAgentSession {
   /// 三阶段：方案确认 / 选材 / 配方编辑（2026-11-20）。
   /// 默认 DESIGN 是为了兼容旧会话；新建会话由应用显式写 PLAN。
   phase            RecipeAgentPhase          @default(DESIGN) @map("phase")
+  /// 配方阶段两段隔离：FOOD（配食材与宏量）/ SUPPLEMENT（补微量与收口）；NULL 运行时按 FOOD 兼容
+  designStage      RecipeAgentDesignStage?   @map("design_stage")
   /// 已提交的营养方案（结构化约束）
   plan             Json?
   planConfirmedAt  DateTime?                 @map("plan_confirmed_at")
+  /// 跨单或同单沿用方案的来源草稿 ID
+  planSourceDraftId String?                  @map("plan_source_draft_id")
+  /// 确认方案时留存的犬只与健康上下文快照，供后续老狗回购比对变化
+  dogContextSnapshot Json?                   @map("dog_context_snapshot")
   /// 已提交的食材/补剂候选
   selection        Json?
   selectionConfirmedAt DateTime?             @map("selection_confirmed_at")

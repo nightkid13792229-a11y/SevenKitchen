@@ -43,22 +43,48 @@ describe('recipe agent phase policy', () => {
     expect(tools).not.toContain('write_copy');
   });
 
-  it('DESIGN exposes write tools', () => {
-    const tools = names('DESIGN', 'ORDER');
+  it('CATALOG DESIGN exposes full write tools, ORDER DESIGN splits into FOOD and SUPPLEMENT', () => {
+    const catalogTools = names('DESIGN', 'CATALOG');
+    expect(catalogTools).toContain('edit_recipe');
+    expect(catalogTools).not.toContain('match_food_name');
+    expect(catalogTools).toContain('propose_supplement');
+    expect(catalogTools).toContain('write_production_steps');
+    expect(catalogTools).toContain('read_nutrition_profile');
+    expect(catalogTools).toContain('read_order_recipes');
+    expect(catalogTools).toContain('preview_assessment');
+    expect(catalogTools).toContain('assess');
+    expect(catalogTools).toContain('write_copy');
+    expect(catalogTools).toContain('revise_plan');
+    expect(catalogTools).toContain('reopen_selection');
+    expect(catalogTools).not.toContain('propose_plan');
+    expect(catalogTools).not.toContain('propose_selection');
 
-    expect(tools).toContain('edit_recipe');
-    expect(tools).not.toContain('match_food_name');
-    expect(tools).toContain('propose_supplement');
-    expect(tools).toContain('write_production_steps');
-    expect(tools).toContain('read_nutrition_profile');
-    expect(tools).toContain('read_order_recipes');
-    expect(tools).toContain('preview_assessment');
-    expect(tools).toContain('assess');
-    expect(tools).toContain('write_copy');
-    expect(tools).toContain('revise_plan');
-    expect(tools).toContain('reopen_selection');
-    expect(tools).not.toContain('propose_plan');
-    expect(tools).not.toContain('propose_selection');
+    const orderFood = toolsForPhase('DESIGN', 'ORDER', 'FOOD').map(
+      (t) => t.function.name,
+    );
+    expect(orderFood).toContain('edit_recipe');
+    expect(orderFood).toContain('preview_macros');
+    expect(orderFood).toContain('finish_food_stage');
+    expect(orderFood).toContain('revise_plan');
+    expect(orderFood).toContain('update_recipe_name');
+    expect(orderFood).toContain('update_design_rationale');
+    expect(orderFood).not.toContain('assess');
+    expect(orderFood).not.toContain('propose_supplement');
+    expect(orderFood).not.toContain('preview_assessment');
+    expect(orderFood).not.toContain('finish');
+    expect(orderFood).not.toContain('reopen_selection');
+
+    const orderSupp = toolsForPhase('DESIGN', 'ORDER', 'SUPPLEMENT').map(
+      (t) => t.function.name,
+    );
+    expect(orderSupp).toContain('assess');
+    expect(orderSupp).toContain('propose_supplement');
+    expect(orderSupp).toContain('reopen_food_stage');
+    expect(orderSupp).toContain('finish');
+    expect(orderSupp).toContain('revise_plan');
+    expect(orderSupp).not.toContain('edit_recipe');
+    expect(orderSupp).not.toContain('preview_macros');
+    expect(orderSupp).not.toContain('finish_food_stage');
   });
 
   it('ORDER 的 write_copy 不提供卖点，CATALOG 仍提供', () => {
@@ -79,8 +105,8 @@ describe('recipe agent phase policy', () => {
   });
 
   it('强制评估时把工具表收窄到只剩 assess', () => {
-    const tools = toolsForPhase('DESIGN', 'ORDER');
-    expect(tools.map((tool) => tool.function.name)).toContain('edit_recipe');
+    const tools = toolsForPhase('DESIGN', 'ORDER', 'SUPPLEMENT');
+    expect(tools.map((tool) => tool.function.name)).toContain('propose_supplement');
 
     const forced = toolsForForcedCall(tools, 'assess');
 

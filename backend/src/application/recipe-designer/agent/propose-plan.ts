@@ -239,6 +239,21 @@ export const PROPOSE_SELECTION_TOOL: DeepSeekToolDefinition = {
   },
 };
 
+export function assertNoGenericNrcOverride(
+  plan: Pick<AgentNutritionPlan, 'constraints'>,
+): void {
+  const nrcOrAafcoPattern = /\b(?:NRC|AAFCO)\b/i;
+  for (const constraint of plan.constraints) {
+    const sourceText = `${constraint.source ?? ''} ${constraint.basis ?? ''}`;
+    if (nrcOrAafcoPattern.test(sourceText)) {
+      throw new AgentToolError(
+        'INVALID_ARGUMENT',
+        '禁止使用 NRC / AAFCO 通用标准覆盖 FEDIAF 基准；通用营养项以系统 FEDIAF 评估为准，constraints 仅填写疾病特异性或知识库明确给出的临床加严约束。',
+      );
+    }
+  }
+}
+
 export function normalizePlan(raw: unknown): AgentNutritionPlan {
   const input = isRecord(raw) ? raw : {};
   const summary =

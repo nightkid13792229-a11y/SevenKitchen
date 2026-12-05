@@ -3,6 +3,7 @@ import type {
   AgentDesignContextAttachment,
   AgentDesignContextAttachmentKind,
   AgentDesignContextAttachmentRecordType,
+  DogContextFingerprintSnapshot,
 } from './design-context.types';
 
 /**
@@ -77,6 +78,138 @@ export function buildAttachmentList(
     }));
 }
 
+/** 为狗狗当前订单与健康记录生成紧凑快照，用于老客复用方案的实质变化对比。 */
+export function buildDogContextSnapshot(
+  context: Pick<
+    AgentDesignContext,
+    'dog' | 'order' | 'medicalRecords' | 'checkupRecords' | 'allergyRecords'
+  >,
+  capturedAt = new Date().toISOString(),
+): DogContextFingerprintSnapshot {
+  const allergySet = new Set<string>();
+  for (const item of context.dog?.allergyFoods ?? []) {
+    const v = String(item ?? '').trim();
+    if (v) allergySet.add(v);
+  }
+  for (const item of context.order?.allergies ?? []) {
+    const v = String(item ?? '').trim();
+    if (v) allergySet.add(v);
+  }
+  for (const row of context.allergyRecords ?? []) {
+    const v = String(row.allergen ?? '').trim();
+    if (v) allergySet.add(v);
+  }
+  const conditionSet = new Set<string>();
+  for (const item of context.order?.medicalConditions ?? []) {
+    const v = String(item ?? '').trim();
+    if (v) conditionSet.add(v);
+  }
+  const latestMedical = context.medicalRecords?.[0] ?? null;
+  const latestCheckup = context.checkupRecords?.[0] ?? null;
+  const latestAllergy = context.allergyRecords?.[0] ?? null;
+
+  return {
+    capturedAt,
+    weightKg: context.dog?.currentWeightKg ?? null,
+    bcsScore: context.dog?.bcsScore ?? null,
+    allergies: [...allergySet].sort(),
+    medicalConditions: [...conditionSet].sort(),
+    latestMedicalRecordId: latestMedical?.id ?? null,
+    latestMedicalVisitDate: latestMedical?.visitDate ?? null,
+    latestCheckupRecordId: latestCheckup?.id ?? null,
+    latestCheckupDate: latestCheckup?.checkupDate ?? null,
+    latestAllergyRecordId: latestAllergy?.id ?? null,
+    targetGoal: context.order?.targetGoal ?? null,
+    needsHealthManagement: Boolean(context.order?.needsHealthManagement),
+  };
+}
+
+/** 对比“上次方案确认时的狗狗上下文快照”与“当前最新档案”，返回结构化实质变化。 */
+export function diffDogContextSnapshots(
+  previous: DogContextFingerprintSnapshot | null,
+  current: DogContextFingerprintSnapshot,
+  previousConfirmedAt?: string | null,
+): { hasSubstantialChange: boolean; changes: string[] } {
+  const changes: string[] = [];
+
+  if (!previous) {
+    if (
+      previousConfirmedAt &&
+      current.latestMedicalVisitDate &&
+      current.latestMedicalVisitDate > previousConfirmedAt.slice(0, 10)
+    ) {
+      changes.push(`新增就诊记录（${current.latestMedicalVisitDate}）`);
+    }
+    if (
+      previousConfirmedAt &&
+      current.latestCheckupDate &&
+      current.latestCheckupDate > previousConfirmedAt.slice(0, 10)
+    ) {
+      changes.push(`新增体检记录（${current.latestCheckupDate}）`);
+    }
+    return { hasSubstantialChange: changes.length > 0, changes };
+  }
+
+  if (
+    current.latestMedicalRecordId &&
+    current.latestMedicalRecordId !== previous.latestMedicalRecordId
+  ) {
+    changes.push(
+      `新增就诊记录${current.latestMedicalVisitDate ? `（${current.latestMedicalVisitDate}）` : ''}`,
+    );
+  }
+  if (
+    current.latestCheckupRecordId &&
+    current.latestCheckupRecordId !== previous.latestCheckupRecordId
+  ) {
+    changes.push(
+      `新增体检记录${current.latestCheckupDate ? `（${current.latestCheckupDate}）` : ''}`,
+    );
+  }
+  if (
+    current.latestAllergyRecordId &&
+    current.latestAllergyRecordId !== previous.latestAllergyRecordId
+  ) {
+    changes.push('新增过敏记录');
+  }
+  if (
+    previous.weightKg !== null &&
+    previous.weightKg > 0 &&
+    current.weightKg !== null &&
+    Math.abs(current.weightKg - previous.weightKg) / previous.weightKg > 0.1
+  ) {
+    changes.push(
+      `体重变化超过 10%（${previous.weightKg}kg → ${current.weightKg}kg）`,
+    );
+  }
+  if (
+    previous.bcsScore !== null &&
+    current.bcsScore !== null &&
+    previous.bcsScore !== current.bcsScore
+  ) {
+    changes.push(`体况评分变化（BCS ${previous.bcsScore} → ${current.bcsScore}）`);
+  }
+  if (
+    JSON.stringify(previous.allergies) !== JSON.stringify(current.allergies)
+  ) {
+    changes.push('过敏/忌口清单有变化');
+  }
+  if (
+    JSON.stringify(previous.medicalConditions) !==
+    JSON.stringify(current.medicalConditions)
+  ) {
+    changes.push('订单健康状况声明有变化');
+  }
+  if (
+    previous.targetGoal !== current.targetGoal ||
+    previous.needsHealthManagement !== current.needsHealthManagement
+  ) {
+    changes.push('定制目标或健康管理要求有变化');
+  }
+
+  return { hasSubstantialChange: changes.length > 0, changes };
+}
+
 /** 给模型看的一句摘要：这单是谁、读到了多少、缺什么。 */
 export function summarizeDesignContext(context: AgentDesignContext): string {
   const parts: string[] = [];
@@ -96,6 +229,16 @@ export function summarizeDesignContext(context: AgentDesignContext): string {
   parts.push(
     `就诊 ${counts.medicalRecords} 条、体检 ${counts.checkupRecords} 条、过敏 ${counts.allergyRecords + counts.allergyReports} 条、体重 ${counts.weightRecords} 条、附件 ${counts.attachments} 张（图片 ${counts.images} 张）`,
   );
+
+  if (context.lastConfirmedOrderPlan) {
+    const hist = context.lastConfirmedOrderPlan;
+    const changeNote = hist.hasSubstantialChange
+      ? `最新档案有变化：${hist.changes.join('、')}`
+      : '最新档案与上次确认时相比无实质变化（可直接沿用或微调）';
+    parts.push(
+      `老客历史已确认方案：《${hist.recipeName}》（订单 ${hist.sourceOrderNo}，${changeNote}）`,
+    );
+  }
 
   if (context.missing.length > 0) {
     parts.push(`缺：${context.missing.join('、')}`);

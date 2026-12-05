@@ -3,9 +3,13 @@
     <template #header>
       <div class="launch-readiness__heading">
         <div class="launch-readiness__heading-text">
-          <span class="launch-readiness__title">上线检查</span>
+          <span class="launch-readiness__title">
+            {{ readiness?.designMode === 'ORDER' ? '收尾与交付（上线检查）' : '上线检查' }}
+          </span>
           <span class="launch-readiness__subtitle">
-            发布 / 加入待提交前共用门槛
+            {{ readiness?.designMode === 'ORDER'
+              ? '一键补齐命名 / 步骤 / 设计思路，核对无误后直接入仓交付'
+              : '发布 / 加入待提交前共用门槛' }}
           </span>
         </div>
         <el-tag
@@ -129,6 +133,49 @@
           </div>
         </div>
 
+        <div
+          v-if="readiness.designMode === 'ORDER'"
+          class="launch-readiness__order-wrapup"
+        >
+          <div class="launch-readiness__wrapup-row">
+            <div class="launch-readiness__wrapup-text">
+              <div class="launch-readiness__wrapup-title">定制食谱一键收尾</div>
+              <div class="launch-readiness__wrapup-desc">
+                仅补齐空缺的定制命名、制作步骤与设计思路；已手工填写的内容和封面图保持不变。
+              </div>
+            </div>
+            <el-button
+              type="primary"
+              size="small"
+              :loading="autofilling"
+              :disabled="loading || staging || delivering"
+              @click="handleAutofillWrapup"
+            >AI 一键补齐</el-button>
+          </div>
+          <div
+            v-if="orderId && orderWorkspace"
+            class="launch-readiness__slots-bar"
+          >
+            <span class="launch-readiness__slots-stat">
+              本单进度：已就绪 {{ orderWorkspace.readyCount }} / {{ orderWorkspace.quantity }} 份
+            </span>
+            <div class="launch-readiness__slots-actions">
+              <el-button
+                v-if="orderWorkspace.slots.length < orderWorkspace.quantity"
+                size="small"
+                :loading="creatingBlankSlot"
+                @click="createBlankOrderSlotInDrawer"
+              >+ 空白草稿</el-button>
+              <el-button
+                size="small"
+                text
+                type="primary"
+                @click="goToOrderWorkspaceFromDrawer"
+              >+ 从模板新建 / 切换槽位</el-button>
+            </div>
+          </div>
+        </div>
+
         <section
           v-if="readiness.designMode !== 'ORDER' && seriesId"
           class="launch-readiness__section"
@@ -236,6 +283,7 @@
         >
           <div class="launch-readiness__section-title">订单展示</div>
           <PresentationPanel
+            ref="presentationPanelRef"
             :draft-id="draftId"
             :design-mode="readiness.designMode"
             :is-admin="isAdmin"
@@ -265,6 +313,7 @@
                 </div>
               </template>
               <ProductionStepsEditor
+                ref="stepsEditorRef"
                 :draft-id="draftId"
                 @saved="handleStepsSaved"
                 @dirty-change="(value: boolean) => (stepsDirty = value)"
@@ -419,8 +468,24 @@
 
         <div
           v-if="readiness.designMode === 'ORDER'"
-          class="launch-readiness__publish"
+          class="launch-readiness__publish launch-readiness__publish--column"
         >
+          <div
+            v-if="needsReviewNote && !isSlotDelivered"
+            class="launch-readiness__review-box"
+          >
+            <div class="launch-readiness__review-label">
+              未完全合规 · 人工审核备注 <span class="is-required">*</span>
+            </div>
+            <el-input
+              v-model="manualReviewNote"
+              type="textarea"
+              :rows="2"
+              maxlength="400"
+              show-word-limit
+              placeholder="当前配方未完全合规或含待核实项，入仓或交付前请人工填写审核说明"
+            />
+          </div>
           <!--
             售后改稿（2026-11-24）：改完就地交付，不再要求回售后待办
             再点一次「重新交付并完成」。按钮一次做完 定版 → 交付 → 结单。
@@ -432,27 +497,40 @@
             </div>
           </template>
           <template v-else-if="isAftersaleRedelivery">
-            <div class="launch-readiness__publish-hint">
-              这是售后改稿：点一次就把当前配方交付给顾客，并把这条售后标记完成；
-              顾客会收到一条新的交付通知。
+            <div class="launch-readiness__publish-row">
+              <div class="launch-readiness__publish-hint">
+                这是售后改稿：点一次就把当前配方交付给顾客，并把这条售后标记完成；
+                顾客会收到一条新的交付通知。
+              </div>
+              <el-button
+                type="success"
+                :loading="redelivering"
+                :disabled="!canStageOrder"
+                @click="redeliverToCustomer"
+              >重新交付给顾客</el-button>
             </div>
-            <el-button
-              type="success"
-              :loading="redelivering"
-              :disabled="!canStageOrder"
-              @click="redeliverToCustomer"
-            >重新交付给顾客</el-button>
           </template>
           <template v-else>
-            <div class="launch-readiness__publish-hint">
-              加入后顾客还看不到；管理员最终提交时才会一次性交付。
+            <div class="launch-readiness__publish-row">
+              <div class="launch-readiness__publish-hint">
+                单份可先「加入本单待提交」；本单全部就绪时点「入仓并直接交付」可直接完成交付。
+              </div>
+              <div class="launch-readiness__publish-actions">
+                <el-button
+                  plain
+                  type="success"
+                  :loading="staging"
+                  :disabled="!canStageOrder || delivering"
+                  @click="stageOrder"
+                >加入本单待提交</el-button>
+                <el-button
+                  type="success"
+                  :loading="delivering"
+                  :disabled="!canDeliverOrder"
+                  @click="stageAndDeliverOrder"
+                >入仓并直接交付</el-button>
+              </div>
             </div>
-            <el-button
-              type="success"
-              :loading="staging"
-              :disabled="!canStageOrder"
-              @click="stageOrder"
-            >加入本单待提交</el-button>
           </template>
         </div>
 
@@ -508,6 +586,7 @@ import { customRecipeApi } from '@/api/customRecipe'
 import ProductionStepsEditor from './ProductionStepsEditor.vue'
 import NutritionReportDrawer from './NutritionReportDrawer.vue'
 import PresentationPanel from './PresentationPanel.vue'
+import type { OrderDesignWorkspace } from '@/types/orderRecipeDesign'
 import type {
   DraftLaunchReadiness,
   DraftNutritionReportEnvelope,
@@ -548,6 +627,10 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
   (e: 'published'): void
   (e: 'staged'): void
+  (e: 'delivered'): void
+  (e: 'name-updated', name: string): void
+  (e: 'open-order-slot', payload: { draftId: string; designId: string }): void
+  (e: 'go-to-order-workspace'): void
   (e: 'redelivered'): void
   (e: 'go-to-series-list'): void
 }>()
@@ -580,6 +663,13 @@ const stepsExpanded = ref<string[]>([])
 const stepsDirty = ref(false)
 const publishing = ref(false)
 const staging = ref(false)
+const delivering = ref(false)
+const autofilling = ref(false)
+const creatingBlankSlot = ref(false)
+const manualReviewNote = ref('')
+const orderWorkspace = ref<OrderDesignWorkspace | null>(null)
+const presentationPanelRef = ref<InstanceType<typeof PresentationPanel> | null>(null)
+const stepsEditorRef = ref<InstanceType<typeof ProductionStepsEditor> | null>(null)
 /** 售后改稿「重新交付给顾客」正在进行（2026-11-24） */
 const redelivering = ref(false)
 const userStore = useUserStore()
@@ -637,9 +727,26 @@ const canStageOrder = computed(
     !presentationDirty.value &&
     !stepsDirty.value &&
     !staging.value &&
+    !delivering.value &&
     !redelivering.value &&
     isAdmin.value &&
     Boolean(props.orderId && props.designId)
+)
+
+const canDeliverOrder = computed(
+  () =>
+    Boolean(readiness.value?.ready) &&
+    !staging.value &&
+    !delivering.value &&
+    !redelivering.value &&
+    isAdmin.value &&
+    Boolean(props.orderId && props.designId)
+)
+
+const needsReviewNote = computed(() =>
+  Boolean(
+    readiness.value?.warnings.some((warning) => warning.code === 'REVIEW_REQUIRED')
+  )
 )
 
 /** 这次是售后改稿吗：只有带调整单 id 时才换成「重新交付给顾客」 */
@@ -814,28 +921,9 @@ async function stageCurrentDraft(): Promise<boolean> {
     return false
   }
   let reviewNote: string | undefined
-  if (
-    readiness.value?.warnings.some(
-      (warning) => warning.code === 'REVIEW_REQUIRED'
-    )
-  ) {
-    try {
-      const result = await ElMessageBox.prompt(
-        '配方未完全合规，请填写审核说明',
-        '审核说明',
-        {
-          confirmButtonText: '继续',
-          cancelButtonText: '取消',
-          inputType: 'textarea',
-          inputValidator: (value) =>
-            Boolean(String(value ?? '').trim()) || '审核说明不能为空',
-        }
-      )
-      reviewNote = String(result.value ?? '').trim()
-    } catch {
-      return false
-    }
-  }
+  const resolved = await resolveManualReviewNoteForOrder('继续')
+  if (!resolved.ok) return false
+  reviewNote = resolved.reviewNote
   staging.value = true
   try {
     await orderRecipeDesignApi.markReady(
@@ -849,6 +937,126 @@ async function stageCurrentDraft(): Promise<boolean> {
     return false
   } finally {
     staging.value = false
+  }
+}
+
+async function loadOrderWorkspaceInDrawer(): Promise<void> {
+  if (!props.orderId) {
+    orderWorkspace.value = null
+    return
+  }
+  try {
+    orderWorkspace.value = await orderRecipeDesignApi.getWorkspace(props.orderId)
+  } catch {
+    orderWorkspace.value = null
+  }
+}
+
+async function handleAutofillWrapup(): Promise<void> {
+  if (!props.draftId || autofilling.value) return
+  autofilling.value = true
+  try {
+    const result = await recipeDesignerApi.autofillOrderWrapup(props.draftId)
+    if (result.name) {
+      nameDraft.value = result.name
+      if (result.filledFields.includes('name')) {
+        emit('name-updated', result.name)
+      }
+    }
+    await Promise.all([
+      presentationPanelRef.value?.reload?.(),
+      stepsEditorRef.value?.reload?.(),
+      loadReadiness()
+    ])
+    const labels: Record<string, string> = {
+      name: '定制命名',
+      productionSteps: '制作步骤',
+      designRationale: '设计思路'
+    }
+    if (result.filledFields.length > 0) {
+      ElMessage.success(
+        `已一键补齐：${result.filledFields.map((f) => labels[f] ?? f).join('、')}`
+      )
+    } else if (result.errors.length === 0) {
+      ElMessage.info('命名、步骤与设计思路均已填写，无需补齐')
+    }
+    if (result.errors.length > 0) {
+      ElMessage.warning(
+        result.errors
+          .map((e) => `${labels[e.field] ?? e.field}：${e.message}`)
+          .join('；')
+      )
+    }
+  } catch {
+    // 拦截器已提示
+  } finally {
+    autofilling.value = false
+  }
+}
+
+async function createBlankOrderSlotInDrawer(): Promise<void> {
+  if (!props.orderId || creatingBlankSlot.value) return
+  creatingBlankSlot.value = true
+  try {
+    const created = await orderRecipeDesignApi.createBlank(props.orderId)
+    ElMessage.success('已新增空白草稿，正在打开')
+    emit('update:modelValue', false)
+    emit('open-order-slot', {
+      draftId: created.draftId,
+      designId: created.designId
+    })
+  } catch {
+    // 拦截器提示
+  } finally {
+    creatingBlankSlot.value = false
+  }
+}
+
+function goToOrderWorkspaceFromDrawer(): void {
+  if (!props.orderId) return
+  emit('update:modelValue', false)
+  emit('go-to-order-workspace')
+}
+
+async function flushPendingWrapupEdits(): Promise<boolean> {
+  if (presentationDirty.value) {
+    await presentationPanelRef.value?.save?.()
+    if (presentationDirty.value) return false
+  }
+  if (stepsDirty.value) {
+    await stepsEditorRef.value?.save?.()
+    if (stepsDirty.value) return false
+  }
+  return true
+}
+
+async function resolveManualReviewNoteForOrder(
+  confirmText = '继续'
+): Promise<{ ok: true; reviewNote?: string } | { ok: false }> {
+  if (!needsReviewNote.value) {
+    return { ok: true, reviewNote: undefined }
+  }
+  const inlineNote = manualReviewNote.value.trim()
+  if (inlineNote) {
+    return { ok: true, reviewNote: inlineNote }
+  }
+  try {
+    const result = await ElMessageBox.prompt(
+      '配方未完全合规，请填写审核说明',
+      '审核说明',
+      {
+        confirmButtonText: confirmText,
+        cancelButtonText: '取消',
+        inputType: 'textarea',
+        inputValidator: (value) =>
+          Boolean(String(value ?? '').trim()) || '审核说明不能为空'
+      }
+    )
+    const note = String(result.value ?? '').trim()
+    manualReviewNote.value = note
+    return { ok: true, reviewNote: note }
+  } catch {
+    return { ok: false }
   }
 }
 
@@ -871,6 +1079,57 @@ async function stageOrder(): Promise<void> {
     ElMessage.success('已加入本单待提交')
     // 普通流程：加入待提交后回工作台继续下一份 / 最终提交
     emit('staged')
+  }
+}
+
+async function stageAndDeliverOrder(): Promise<void> {
+  if (!readiness.value || readiness.value.designMode !== 'ORDER') return
+  if (!canDeliverOrder.value || !props.orderId || !props.designId) {
+    ElMessage.warning('上线检查未通过或本单信息不完整，暂时不能交付')
+    return
+  }
+
+  delivering.value = true
+  try {
+    const flushed = await flushPendingWrapupEdits()
+    if (!flushed) {
+      ElMessage.warning('请先检查并保存展示资料或制作步骤后再交付')
+      return
+    }
+    const resolved = await resolveManualReviewNoteForOrder('继续交付')
+    if (!resolved.ok) return
+
+    try {
+      await ElMessageBox.confirm(
+        `确认把「${nameDraft.value || props.draftName || '当前设计'}」入仓，并在本单份数齐备时直接交付给顾客吗？`,
+        '入仓并直接交付',
+        {
+          type: 'warning',
+          confirmButtonText: '确认入仓并交付',
+          cancelButtonText: '取消'
+        }
+      )
+    } catch {
+      return
+    }
+
+    const res = await recipeDesignerApi.stageAndDeliverOrderDesign(
+      props.orderId,
+      props.designId,
+      { reviewNote: resolved.reviewNote, deliver: true }
+    )
+    if (res.delivered) {
+      ElMessage.success('已入仓并直接交付给顾客')
+      emit('delivered')
+    } else {
+      ElMessage.success(res.message || '已加入本单待提交，等待其余份数齐备后整批交付')
+      await loadOrderWorkspaceInDrawer()
+      emit('staged')
+    }
+  } catch {
+    // 拦截器提示
+  } finally {
+    delivering.value = false
   }
 }
 
@@ -1043,6 +1302,8 @@ watch(
     presentationDirty.value = false
     reportSnapshot.value = null
     reportError.value = ''
+    manualReviewNote.value = ''
+    orderWorkspace.value = null
     if (!draftId) {
       error.value = '缺少草稿 id，无法执行上线检查'
       return
@@ -1050,6 +1311,7 @@ watch(
     // 草稿门槛与系列门面互不依赖：并行拉取，系列失败不阻塞阶段检查
     void loadReadiness()
     void loadSeriesReadiness()
+    void loadOrderWorkspaceInDrawer()
   },
   { immediate: true }
 )
@@ -1447,5 +1709,71 @@ watch(
   font-size: 12px;
   line-height: 1.5;
   color: #909399;
+}
+
+.launch-readiness__order-wrapup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid #d9ecff;
+  border-radius: 8px;
+  background: #f4f9ff;
+}
+
+.launch-readiness__wrapup-row,
+.launch-readiness__slots-bar,
+.launch-readiness__publish-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.launch-readiness__wrapup-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.launch-readiness__wrapup-desc,
+.launch-readiness__slots-stat {
+  font-size: 12px;
+  color: #606266;
+}
+
+.launch-readiness__slots-bar {
+  padding-top: 8px;
+  border-top: 1px dashed #c6e2ff;
+}
+
+.launch-readiness__slots-actions,
+.launch-readiness__publish-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.launch-readiness__publish--column {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.launch-readiness__review-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.launch-readiness__review-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #e6a23c;
+}
+
+.launch-readiness__review-label .is-required {
+  color: #f56c6c;
 }
 </style>

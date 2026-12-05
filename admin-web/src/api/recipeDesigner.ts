@@ -305,6 +305,44 @@ export const recipeDesignerApi = {
         timeoutErrorMessage: '设计思路生成超时，请重试',
       },
     ),
+  /** 定制食谱一键收尾补齐：仅补空白或占位名称/步骤/设计思路，不碰封面图 */
+  autofillOrderWrapup: (
+    draftId: string,
+  ): Promise<{
+    draftId: string;
+    name: string;
+    productionSteps: DesignerProductionStep[];
+    designRationale: string | null;
+    filledFields: Array<"name" | "productionSteps" | "designRationale">;
+    skippedFields: Array<"name" | "productionSteps" | "designRationale">;
+    errors: Array<{ field: string; message: string }>;
+    contentRevision: number;
+  }> =>
+    api.post(
+      `/recipe-designer/drafts/${draftId}/autofill-order-wrapup`,
+      {},
+      {
+        timeout: 300_000,
+        timeoutErrorMessage: "一键补齐超时，请重试或分项填写",
+      },
+    ),
+  /** 定制食谱入仓并在本单全部就绪时直接交付 */
+  stageAndDeliverOrderDesign: (
+    orderId: string,
+    designId: string,
+    payload: { reviewNote?: string; deliver?: boolean } = {},
+  ): Promise<{
+    staged: { status: string; recipeId: string; readyCount: number };
+    delivered: boolean;
+    readyCount?: number;
+    requiredCount?: number;
+    message?: string;
+    delivery?: unknown;
+  }> =>
+    api.post(
+      `/recipe-designer/orders/${encodeURIComponent(orderId)}/designs/${encodeURIComponent(designId)}/stage-and-deliver`,
+      payload,
+    ),
   /** 读取草稿的结构化制作步骤（Task 7：轻量刷新步骤区，不重拉整份草稿） */
   getDraftProductionSteps: (
     draftId: string,

@@ -86,12 +86,16 @@
         </el-button>
       </el-empty>
 
-      <div v-else-if="!loadError" class="steps-list">
+      <div v-else-if="!loadError" class="steps-list steps-list--connected">
         <div
           v-for="(step, index) in steps"
           :key="index"
           class="step-card"
+          :class="{ 'is-note-step': isNoteStep(step) }"
         >
+          <div class="step-node-badge" :class="{ 'is-note': isNoteStep(step) }">
+            {{ isNoteStep(step) ? '注' : index + 1 }}
+          </div>
           <div class="step-card__header">
             <span class="step-index">{{ stepLabel(index, step) }}</span>
             <div class="step-card__actions">
@@ -378,7 +382,7 @@ watch(
   }
 )
 
-defineExpose({ reload: loadSteps, isDirty: dirty })
+defineExpose({ reload: loadSteps, save: handleSave, isDirty: dirty })
 </script>
 
 <style scoped>
@@ -440,10 +444,74 @@ defineExpose({ reload: loadSteps, isDirty: dirty })
   gap: 10px;
 }
 
+.steps-list--connected {
+  position: relative;
+  padding-left: 34px;
+}
+
+.steps-list--connected::before {
+  content: '';
+  position: absolute;
+  left: 11px;
+  top: 14px;
+  bottom: 14px;
+  width: 2px;
+  background: #e4e7ed;
+}
+
 .step-card {
+  position: relative;
   border: 1px solid #ebeef5;
   border-radius: 8px;
   background: #fff;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.step-card:hover {
+  border-color: #c6e2ff;
+  box-shadow: 0 2px 8px rgba(64, 158, 255, 0.08);
+}
+
+.step-node-badge {
+  position: absolute;
+  left: -34px;
+  top: 9px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #ecf5ff;
+  border: 1.5px solid #409eff;
+  color: #409eff;
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+}
+
+.step-node-badge.is-note {
+  background: #fdf6ec;
+  border-color: #e6a23c;
+  color: #b88230;
+}
+
+.step-card.is-note-step {
+  border-style: dashed;
+  background: #fffdf9;
+}
+
+.step-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.72;
+  transition: opacity 0.15s ease;
+}
+
+.step-card:hover .step-card__actions,
+.step-card:focus-within .step-card__actions {
+  opacity: 1;
 }
 
 .step-card__header {

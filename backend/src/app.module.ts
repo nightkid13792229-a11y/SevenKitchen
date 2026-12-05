@@ -353,6 +353,8 @@ import { IngredientCreationDraftService } from './application/ingredient-creatio
 import { RecipeDesignerService } from './application/recipe-designer/recipe-designer.service';
 import { RecipeAgentService } from './application/recipe-designer/agent/recipe-agent.service';
 import { RecipeDesignRationaleService } from './application/recipe-designer/recipe-design-rationale.service';
+import { RecipeProductionStepsService } from './application/recipe-designer/recipe-production-steps.service';
+import { RecipeOrderWrapupService } from './application/recipe-designer/recipe-order-wrapup.service';
 import { SupplementTargetService } from './application/recipe-designer/supplement-target.service';
 import { OrderRecipeDesignService } from './application/recipe-designer/order-recipe-design.service';
 import { OrderRecipeTemplateService } from './application/recipe-designer/order-recipe-template.service';
@@ -1093,6 +1095,8 @@ validatePrismaConfig();
     RecipeDesignerService,
     RecipeAgentService,
     RecipeDesignRationaleService,
+    RecipeProductionStepsService,
+    RecipeOrderWrapupService,
     SupplementTargetService,
     OrderRecipeDesignService,
     OrderRecipeTemplateService,

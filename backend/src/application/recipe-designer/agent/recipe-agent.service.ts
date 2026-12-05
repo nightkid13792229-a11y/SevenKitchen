@@ -14,6 +14,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   type OnModuleInit,
 } from '@nestjs/common';
 
@@ -37,6 +38,7 @@ import {
   countRecipeBlockers,
   shouldAutoWriteDesignRationale,
 } from '../recipe-design-rationale.service';
+import { RecipeProductionStepsService } from '../recipe-production-steps.service';
 import { buildSystemPrompt, flowSystemLine } from './prompt';
 import { proposalReplyText } from './proposal-reply';
 import { redactDrugDoses } from './dose-redaction';
@@ -164,6 +166,8 @@ export class RecipeAgentService implements OnModuleInit {
     private readonly designer: RecipeDesignerService,
     private readonly knowledge: KnowledgeGatewayService,
     private readonly designRationale: RecipeDesignRationaleService,
+    @Optional()
+    private readonly productionStepsService?: RecipeProductionStepsService,
   ) {}
 
   /**
@@ -1421,10 +1425,11 @@ export class RecipeAgentService implements OnModuleInit {
     }
     const config = await this.resolveConfig(flow);
     const port = new RecipeDraftPort(
-      this.designer,
+      this.designer!,
       this.accessFor(actor),
       draftId,
       flow,
+      this.productionStepsService,
     );
     const catalog = new RecipeCatalogPort(this.prisma);
     // 阶段白名单：ORDER 按 designStage (FOOD / SUPPLEMENT) 动态切换工具。

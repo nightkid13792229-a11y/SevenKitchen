@@ -58,8 +58,18 @@
                 >
                   {{ form.designRationale.trim() ? '让 Agent 重写' : '让 Agent 撰写' }}
                 </el-button>
+                <el-button
+                  size="small"
+                  type="primary"
+                  plain
+                  :loading="saving"
+                  :disabled="saving || generating || !dirty"
+                  @click="savePresentation"
+                >
+                  {{ dirty ? '立即保存思路' : '已保存' }}
+                </el-button>
                 <span class="presentation-hint">
-                  顾客会在交付页看到这段说明。
+                  可随时手动微调文字，顾客会在交付页看到这段说明。
                 </span>
               </div>
               <div class="presentation-hint">
@@ -329,6 +339,11 @@ async function savePresentation(): Promise<void> {
     saving.value = false
   }
 }
+defineExpose({
+  reload: loadDraft,
+  save: savePresentation,
+  isDirty: dirty
+})
 </script>
 
 <style scoped>

@@ -493,6 +493,10 @@
       :slot-status="currentOrderSlot?.status || ''"
       @published="handleStagePublished"
       @staged="handleOrderStaged"
+      @delivered="handleOrderStaged"
+      @name-updated="(name: string) => { if (draft) { draft.name = name; if (draft.series) draft.series.name = name } void loadOrderDesignWorkspace() }"
+      @open-order-slot="(slot: { draftId: string; designId: string }) => { void router.push({ name: 'RecipeDesignerEditor', params: { draftId: slot.draftId }, query: { orderId, designId: slot.designId } }) }"
+      @go-to-order-workspace="backToOrderWorkspace"
       @redelivered="handleAftersaleRedelivered"
       @go-to-series-list="goToSeriesListFromCheck"
     />

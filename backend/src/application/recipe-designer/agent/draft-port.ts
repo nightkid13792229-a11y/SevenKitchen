@@ -23,6 +23,10 @@ import type { AgentNutritionPlan } from './propose-plan';
 import { buildPlanTargetOverrides } from './plan-target-overrides';
 import { scanForbiddenClaims } from '../recipe-copywriting-compliance';
 import {
+  RecipeProductionStepsService,
+  buildDeterministicProductionSteps,
+} from '../recipe-production-steps.service';
+import {
   RECIPE_NAME_MAX_LENGTH,
   countRecipeNameLength,
 } from '../../../domain/recipe-designer/series-name';
@@ -260,6 +264,7 @@ export class RecipeDraftPort {
     private readonly draftId: string,
     /** ORDER 草稿不写卖点；产品线（CATALOG）保持原行为。 */
     readonly designMode: 'ORDER' | 'CATALOG' = 'CATALOG',
+    private readonly productionStepsService?: RecipeProductionStepsService,
   ) {}
 
   /**
@@ -746,6 +751,53 @@ export class RecipeDraftPort {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * 通过唯一事实源（SSOT）生成并落库制作步骤：
+   * 只读取当前草稿真实落库的原料清单 + 营养档案形态，不读选材草案/对话历史。
+   */
+  async generateProductionSteps(options?: {
+    editInstruction?: string;
+  }): Promise<{ stepCount: number; source: 'AI' | 'RULE' }> {
+    if (this.productionStepsService) {
+      const generated = await this.productionStepsService.generateForDraft(
+        this.draftId,
+        options,
+      );
+      const saved = await this.designer.updateDraftProductionSteps(
+        this.draftId,
+        { steps: generated.productionSteps } as any,
+        this.access,
+      );
+      return {
+        stepCount: saved.productionSteps.length,
+        source: generated.source,
+      };
+    }
+
+    const draft = await this.readDraft();
+    const steps = buildDeterministicProductionSteps(
+      draft.items.map((item) => ({
+        id: item.itemId,
+        name: item.name,
+        itemType: item.type ?? 'FOOD',
+        weightG: item.weightG,
+        preparationState: item.nutritionPreparationState,
+        category: null,
+        preparationMethod: item.preparationMethod,
+      })),
+      options,
+    );
+    const saved = await this.designer.updateDraftProductionSteps(
+      this.draftId,
+      { steps } as any,
+      this.access,
+    );
+    return {
+      stepCount: saved.productionSteps.length,
+      source: 'RULE',
+    };
   }
 
   /**

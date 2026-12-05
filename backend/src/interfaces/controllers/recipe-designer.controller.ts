@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Optional,
   Param,
   Patch,
   Post,
@@ -16,7 +17,7 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -27,6 +28,7 @@ import { RecipeDesignerService } from '../../application/recipe-designer/recipe-
 import { RecipeDesignRationaleService } from '../../application/recipe-designer/recipe-design-rationale.service';
 import { OrderRecipeDesignService } from '../../application/recipe-designer/order-recipe-design.service';
 import { OrderRecipeTemplateService } from '../../application/recipe-designer/order-recipe-template.service';
+import { RecipeOrderWrapupService } from '../../application/recipe-designer/recipe-order-wrapup.service';
 import { SupplementLabelExtractionService } from '../../application/recipe-designer/supplement-label-extraction.service';
 import { TencentCosService } from '../../infrastructure/services/tencent-cos.service';
 import { AuthGuard, CurrentUser, type RequestUser } from '../auth';
@@ -123,6 +125,17 @@ class StageOrderDesignDto {
   reviewNote?: string;
 }
 
+class StageAndDeliverOrderDesignDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  reviewNote?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  deliver?: boolean;
+}
+
 @ApiTags('Recipe Designer')
 @ApiBearerAuth()
 @ApiSecurity('wechat-auth')
@@ -137,6 +150,8 @@ export class RecipeDesignerController {
     private readonly orderRecipeTemplateService: OrderRecipeTemplateService,
     private readonly orderRecipeDesignService: OrderRecipeDesignService,
     private readonly designRationaleService: RecipeDesignRationaleService,
+    @Optional()
+    private readonly orderWrapupService?: RecipeOrderWrapupService,
   ) {}
 
   @Get('ingredient-options')
@@ -277,6 +292,46 @@ export class RecipeDesignerController {
       dto?.reviewNote,
     );
     return ApiResponseDto.success(staged);
+  }
+
+  /**
+   * 定制食谱收尾「加入待提交并直接交付」（M4）。
+   *
+   * 只有管理员可执行；先按临床加严规则与非合规审核备注校验入仓，
+   * 若本单所有份数均已就绪则立即完成整批交付。
+   */
+  @Post('orders/:orderId/designs/:designId/stage-and-deliver')
+  @UseGuards(StaffGuard)
+  @Roles('ADMIN')
+  @ApiOperation({
+    summary:
+      'Stage an order-bound design draft and deliver the order when all slots are ready',
+  })
+  async stageAndDeliverOrderDesign(
+    @Param('orderId') orderId: string,
+    @Param('designId') designId: string,
+    @Body() dto: StageAndDeliverOrderDesignDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    if (!this.orderWrapupService) {
+      const staged = await this.orderRecipeDesignService.stageDraft(
+        orderId,
+        designId,
+        user.userId,
+        dto?.reviewNote,
+      );
+      return ApiResponseDto.success({ staged, delivered: false });
+    }
+    const result = await this.orderWrapupService.stageAndDeliverOrderDesign(
+      orderId,
+      designId,
+      user.userId,
+      {
+        reviewNote: dto?.reviewNote,
+        deliver: dto?.deliver,
+      },
+    );
+    return ApiResponseDto.success(result);
   }
 
   /**
@@ -709,6 +764,30 @@ export class RecipeDesignerController {
     @CurrentUser() user: RequestUser,
   ): Promise<ApiResponseDto<any>> {
     const result = await this.designRationaleService.generateForDraft(
+      id,
+      toRecipeDesignerAccessContext(user),
+    );
+    return ApiResponseDto.success(result);
+  }
+
+  /**
+   * 定制食谱一键收尾补齐（M4）：
+   * 仅针对空白或占位项补齐「命名 / 制作步骤 / 设计思路」，彼此独立容错，不改封面图。
+   */
+  @Post('drafts/:id/autofill-order-wrapup')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary:
+      'Autofill missing wrapup fields (name, production steps, design rationale) for an order draft',
+  })
+  async autofillOrderWrapup(
+    @Param('id') id: string,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    if (!this.orderWrapupService) {
+      throw new BadRequestException('订单收尾补齐服务暂未就绪');
+    }
+    const result = await this.orderWrapupService.autofillOrderWrapup(
       id,
       toRecipeDesignerAccessContext(user),
     );

@@ -361,10 +361,19 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
     function: {
       name: 'write_production_steps',
       description:
-        '写制作步骤。按 recipe-production Skill：只写加工到“全部原料搅拌均匀”，最后追加两条备注步骤（冷冻保存 / 烹饪推荐）；不写分装、时间、温度、设备。',
+        '按当前草稿真实落库的原料清单和生/熟形态生成并写入制作步骤（默认设置 autoGenerate=true 即可，改写局部要求时可传 editInstruction；也可显式传 steps 覆盖）。末尾自动附带分装保存与称重/烹饪推荐两条备注。',
       parameters: {
         type: 'object',
         properties: {
+          autoGenerate: {
+            type: 'boolean',
+            description: '设为 true 时由步骤服务基于当下草稿原料直接生成并写入（推荐）',
+          },
+          editInstruction: {
+            type: 'string',
+            maxLength: 300,
+            description: '当需要调整现有步骤或指定工艺要求时填写的自然语言修改指令',
+          },
           steps: {
             type: 'array',
             minItems: 1,
@@ -379,7 +388,6 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
             },
           },
         },
-        required: ['steps'],
         additionalProperties: false,
       },
     },
@@ -934,9 +942,24 @@ export async function executeTool(
       }
 
       case 'write_production_steps': {
+        const editInstruction = readText(args.editInstruction);
+        const autoGenerate =
+          args.autoGenerate === true ||
+          Boolean(editInstruction) ||
+          !Array.isArray(args.steps) ||
+          args.steps.length === 0;
+        if (autoGenerate && (!Array.isArray(args.steps) || args.steps.length === 0)) {
+          const result = await context.port.generateProductionSteps({
+            ...(editInstruction ? { editInstruction } : {}),
+          });
+          return ok(
+            result,
+            `已按当前真实原料生成 ${result.stepCount} 步制作步骤（含保存/烹饪备注）`,
+          );
+        }
         const rawSteps = Array.isArray(args.steps) ? args.steps : [];
         if (rawSteps.length === 0) {
-          return fail('INVALID_ARGUMENT', 'steps 至少需要一条');
+          return fail('INVALID_ARGUMENT', 'steps 至少需要一条，或传 autoGenerate=true');
         }
         const steps: Array<{ instruction: string }> = [];
         for (const [index, entry] of rawSteps.entries()) {

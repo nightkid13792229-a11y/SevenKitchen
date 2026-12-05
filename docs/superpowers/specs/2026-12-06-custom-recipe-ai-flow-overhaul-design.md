@@ -1,7 +1,7 @@
 # 定制食谱 AI 设计流程优化与局部重构设计稿
 
 - 日期：2026-12-06
-- 状态：待老板确认
+- 状态：已确认（2026-12-06）
 - 模块：`backend` / `admin-web`（不涉及 `miniapp`，不修改产品线 `CATALOG` 业务口径）
 - 相关文档：
   - [2026-11-29 定制食谱「设计思路」设计稿](file:///Users/zhaochen/Documents/SevenKitchen/.worktrees/20261206-custom-recipe-ai-overhaul/docs/superpowers/specs/2026-11-29-custom-recipe-design-rationale-design.md)
@@ -114,7 +114,7 @@
      - 扩展 `POST /api/v1/recipe-designer/assess-items` 请求 DTO，允许传可选 `draftId`；
      - 当 `draftId` 对应 `ORDER` 草稿且存在**已确认的** `AgentNutritionPlan`（`planConfirmedAt != null`）时，服务端自动复用 `buildPlanTargetOverrides(plan, baseTargets)` 将临床约束叠加进评估目标，并在返回项中附带 `overriddenByPlan: true`、`baseMinValue` / `baseMaxValue`；
      - 即使草稿方案刚在对话中更新（`revise_plan` 会保持 `planConfirmedAt` 不清空），前端 `Editor.vue` 触发重算时即自动按最新方案重算，`AssessmentPanel.vue` 直接展示「FEDIAF 通用标准 + 本单临床加严」的真实红绿结果。
-     - **【待老板确认口径 #1】**：目前编辑器之外，最终交付前检查（`evaluateDraftLaunchReadiness` / `stageDraft`）与**交付给顾客看的营养报告**（`nutritionDetailedData.report`）仍只按通用 FEDIAF 标准算；需要老板拍板：**定制单的临床约束是否同步生效于「交付前最终检查」和「发给顾客的营养报告」？**（详见第 8 节）。
+     - **【已确认口径 #1 · 全链路同步生效】**：定制单（`ORDER`）已确认的临床约束（`buildPlanTargetOverrides`）**全链路同步生效**——不仅作用于编辑器实时评估（`assess-items`），也同步作用于草稿正式评估（`assessDraft` / `assessDraftForAgent`）、交付前最终检查（`evaluateDraftLaunchReadiness` / `stageDraft`）以及冻结给顾客看的交付营养报告（`nutritionDetailedData.report`），确保后台配菜、交付卡点与顾客报告口径 100% 一致（详见第 8 节）。
 
 ---
 
@@ -206,7 +206,7 @@
    - 单份定制单（`quantity === 1`）：在定制收尾面板底部直接提供主按钮**「直接交付给顾客」**。后端新增原子操作接口 `POST /api/v1/recipe-designer/orders/:orderId/designs/:designId/stage-and-deliver`（保留 `AdminGuard` / `@Roles('ADMIN')`），一次点击完成标为就绪并通知顾客，彻底免去「加入本单待提交 → 返回工作台 → 再点最终提交」的来回跳转。
    - 多份定制单（`quantity > 1`）：收尾面板顶部直接显示本单 `1..N` 份状态与快捷切换标签；对于尚未建立的第 `k..N` 份空白槽位，**直接在收尾面板顶部槽位栏提供 `+ 从模板新建 / + 空白草稿` 入口**（复用既有创建接口），彻底不用退回 `OrderDesignWorkspace.vue`；每份标为就绪后，全部齐套时同一面板直接出现**「交付整单给顾客（N 份）」**（原有 `OrderDesignWorkspace.vue` 仍保留兼容入口）。
    - 售后改稿（带 `aftersaleId`）：保持当前一键**「重新交付给顾客」**就地完结。
-   - **【待老板确认口径 #2】**：当配方尚有数据缺失（`INCOMPLETE`）或未完全达标时，**点击「直接交付」或「标为就绪」时，是需要继续硬性要求填一句说明才能交，还是只弹个提醒、确认一下就直接放行？**（详见第 8 节）。
+   - **【已确认口径 #2 · 保留手填审核备注放行】**：当配方尚有数据缺失（`INCOMPLETE`）或未完全达标时，点击「直接交付给顾客」或「标为本份就绪」**仍保留必须手填审核备注（`reviewNote`）才能放行的规则**；`stage-and-deliver` 接口接收可选 `reviewNote`（未达标/缺数据时必填），前端在存在未达标项时弹出简洁的审核备注输入框，填写确认后即可一键完成交付（详见第 8 节）。
 
 ---
 
@@ -276,11 +276,12 @@
 
 | 接口 | 改动类型 | 说明 |
 |---|---|---|
-| `POST /api/v1/recipe-designer/assess-items` | 扩展入参 | 支持可选 `draftId`；定制草稿自动叠加最新 `AgentNutritionPlan` 临床约束并返回 `overriddenByPlan` 与原基线 |
+| `POST /api/v1/recipe-designer/assess-items` | 扩展入参 | 支持可选 `draftId`；定制草稿自动叠加已确认 `AgentNutritionPlan` 临床约束并返回 `overriddenByPlan` 与原基线 |
+| `assessDraft` / `evaluateDraftLaunchReadiness` / `buildPrivateSnapshotNutritionData` | 扩展口径 | 定制草稿同步叠加 `buildPlanTargetOverrides` 临床约束，使交付检查与顾客端交付营养报告和编辑器口径一致 |
 | `GET /api/v1/recipe-designer/drafts/:id/dog-insight` | 扩展返回 | 在 `latestMedicalRecord` / `latestCheckupRecord` 基础上补返 `medicalRecords` / `checkupRecords`（最近 5 条趋势）及当前会话方案摘要 |
 | `POST /api/v1/recipe-designer/naming`（现有命名接口） | 扩展入参 | 支持传 `designMode` / `draftId`，`ORDER` 模式切换为「≤12 字 + 主蛋白与主碳水」定制命名口径 |
 | `POST /api/v1/recipe-designer/drafts/:id/autofill-order-wrapup` | 新增 | 一键 AI 补齐定制单收尾资料（名称 + 严格按最终配方的步骤 + 设计思路，可选封面图） |
-| `POST /api/v1/recipe-designer/orders/:orderId/designs/:designId/stage-and-deliver` | 新增 | 单份定制单原子完成「标为就绪 + 直接交付并通知顾客」 |
+| `POST /api/v1/recipe-designer/orders/:orderId/designs/:designId/stage-and-deliver` | 新增 | 单份定制单原子完成「标为就绪 + 直接交付并通知顾客」；存在未达标/缺数据时校验必填 `reviewNote` |
 | `GET /api/v1/recipe-designer/drafts/:draftId/agent/session` | 扩展返回 | 返回 `designStage`、`lastConfirmedOrderPlan`（跨单可沿用历史方案及变化摘要） |
 | `POST /api/v1/recipe-designer/drafts/:draftId/agent/plan/inherit-history` | 新增 | 一键沿用该犬跨单历史最近一次已确认方案 |
 | `RecipeDesignerController` 明细更新 / 新增 | 扩展逻辑 | 人工新增或切换某原料的 `nutritionFoodId` 时自动 upsert `IngredientNutritionProfileHistory` |
@@ -313,9 +314,9 @@
 | 里程碑 | 交付内容 | 可独立验收点 |
 |---|---|---|
 | **M1 · AI 流程与两段式底层** | `designStage`、`preview_macros`、`finish_food_stage` / `reopen_food_stage`、去锁死 `revise_plan`、回购历史方案比对、禁止 NRC 覆盖 FEDIAF、Skill 升级与 Markdown 回复规范 | 对话不锁死可随时回改；食材段不凑微量不死循环；回购可直接沿用上次方案 |
-| **M2 · 生熟记忆与评估叠加** | `IngredientNutritionProfileHistory` 表与自动记忆写入、`find_food`/`edit_recipe` 记忆优先、`assess-items` 叠加临床方案、`AssessmentPanel` 与 `DogInsightPanel` 补齐 | 加食材自动带出上次生/熟档案；临床约束同步进编辑器评估红绿灯；爱犬 6 项漏展补齐 |
+| **M2 · 生熟记忆与评估叠加** | `IngredientNutritionProfileHistory` 表与自动记忆写入、`find_food`/`edit_recipe` 记忆优先、`assess-items` / `assessDraft` / `evaluateDraftLaunchReadiness` / 交付营养报告全链路叠加临床方案、`AssessmentPanel` 与 `DogInsightPanel` 补齐 | 加食材自动带出上次生/熟档案；临床约束在编辑器、交付检查与顾客报告全链路同步生效；爱犬 6 项漏展补齐 |
 | **M3 · 并排停靠对话与定制命名** | `RecipeAgentDrawer` 改为右侧并排停靠（可折叠调宽）+ 安全 Markdown 富文本渲染；`ORDER` 模式「≤12 字 + 主蛋白主碳水」命名口径 | 开 AI 对话不再挡住爱犬与营养评估；聊天排版清晰可读；定制名贴合生产标签口径 |
-| **M4 · 收尾与直接交付** | 「一键 AI 补齐收尾资料」接口与按钮、对话直改名称/步骤/思路工具、`ProductionStepsEditor` 连贯清单改造、定制收尾面板极简化与单份/整单直接交付 | 制作步骤 100% 匹配最新配方生熟；设计思路生成后随时可改；单份一点直接交付 |
+| **M4 · 收尾与直接交付** | 「一键 AI 补齐收尾资料」接口与按钮、对话直改名称/步骤/思路工具、`ProductionStepsEditor` 连贯清单改造、定制收尾面板极简化与单份/整单直接交付（保留未达标手填 `reviewNote`） | 制作步骤 100% 匹配最新配方生熟；设计思路生成后随时可改；单份一点直接交付（未达标需填备注） |
 
 ---
 
@@ -331,13 +332,9 @@
 
 ---
 
-## 8. 待老板拍板的 2 个业务口径（来自工程评审核查）
+## 8. 已确认的关键业务口径记录（2026-12-06）
 
-以下 2 处会影响「交付校验」和「发给顾客看到的报告内容」，需要老板最后拍板确认：
+以下 2 处口径已由老板最终确认，作为实施计划的唯一准绳：
 
-1. **【最关键】本单的临床约束（比如把粗脂肪上限收紧到 12%，或因肾病调整蛋白/磷指标）要不要同步生效到「交付前检查」和「发给顾客看的营养报告」里？**
-   - 如果**同步生效**：不仅你在编辑器里看的是叠加后的红绿灯，交付前的最终达标判断、以及顾客在手机交付页里看到的营养报告，都会按「FEDIAF + 本单临床约束」来打分（推荐，前后口径完全一致，不会出现编辑器全绿、发给顾客却显红的情况）。
-   - 如果**只改编辑器**：交付检查和顾客报告依然按通用的 FEDIAF 原标准算，只有你在后台配菜时按临床标准看。
-2. **【交付放行】如果最终配方里有个别指标因为原料档案缺字段（`INCOMPLETE`）或补剂库覆盖不了而没法全绿，点「直接交付给顾客」时怎么处理？**
-   - **选项 A（轻提醒直接交）**：弹一句提示告诉你具体差哪一项，你点「确认直接交付」就直接发给顾客，不强迫填写文字说明。
-   - **选项 B（保留文字备忘）**：跟现在一样，有未达标/缺数据时，需要填一句简短审核备注才能交付。
+1. **临床约束全链路同步生效**：定制单（`ORDER`）确认的临床约束（如粗脂肪上限、肾病蛋白/磷调整等）不仅在编辑器评估面板生效，也**同步生效于交付前最终检查以及发给顾客看的交付营养报告**，确保前后端与顾客视角完全一致。
+2. **未达标/缺数据时保留手填审核备注**：如果最终配方存在缺数据（`INCOMPLETE`）或未完全达标项，在收尾面板点「标为本份就绪」或「直接交付给顾客」时，**仍需手填一句审核备注（`reviewNote`）才能放行交付**，保留人工临床兜底责任。

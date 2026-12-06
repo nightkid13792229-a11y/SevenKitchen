@@ -1501,6 +1501,9 @@ export class RecipeAgentService implements OnModuleInit {
     const zeroHitQueries = new Set<string>();
     let consecutiveZeroHits = 0;
     let zeroHitNudged = false;
+    /** 同一次运行内对相同 find_food 条件的检索计数 & 连续纯检索刹车。 */
+    const findFoodCounts = new Map<string, number>();
+    let consecutiveReadOnlySearches = 0;
     /** 首次读到的本单档案，强制提交方案时作为干净上下文的一部分。 */
     let designContextJson: string | null = null;
     const planRow = await this.prisma.recipeDesignAgentSession.findUnique({
@@ -1780,6 +1783,21 @@ export class RecipeAgentService implements OnModuleInit {
         const parsedArgs = safeParse(call.function.arguments);
         const findKey =
           call.function.name === 'kb_find' ? findQueryKey(parsedArgs) : null;
+        const foodArgs =
+          parsedArgs && typeof parsedArgs === 'object'
+            ? (parsedArgs as Record<string, unknown>)
+            : null;
+        const foodQueryKey =
+          call.function.name === 'find_food'
+            ? [
+                String(foodArgs?.keyword ?? '').trim().toLowerCase(),
+                String(foodArgs?.type ?? '').trim().toUpperCase(),
+                String(foodArgs?.category ?? '').trim().toUpperCase(),
+              ].join('|')
+            : null;
+        const duplicateFoodCount = foodQueryKey
+          ? (findFoodCounts.get(foodQueryKey) ?? 0)
+          : 0;
         // finish 之前先把设计思路补上：条件不满足或失败都只是跳过/记日志。
         if (call.function.name === 'finish') {
           await this.ensureDesignRationale(draftId, actor, flow);
@@ -1815,7 +1833,17 @@ export class RecipeAgentService implements OnModuleInit {
             '这条查询之前 0 命中；请换更宽的词、去掉剂量/单位，或换文档，不要重复原查询。',
           );
           consecutiveZeroHits += 1;
+        } else if (foodQueryKey && duplicateFoodCount >= 2) {
+          // 同一轮里对相同关键词+类别查过 2 次，阻止第 3 次及之后的原地打转。
+          findFoodCounts.set(foodQueryKey, duplicateFoodCount + 1);
+          outcome = fail(
+            'DUPLICATE_SEARCH',
+            '本轮已多次查过相同原料条件，请直接复用前文查询结果，不要继续重复查库；调已有补剂克重用 edit_recipe，新增补剂用 propose_supplement，调整主食材或蛋白宏量请立刻调用 reopen_food_stage。',
+          );
         } else {
+          if (foodQueryKey) {
+            findFoodCounts.set(foodQueryKey, duplicateFoodCount + 1);
+          }
           const result = await this.runTool(
             port,
             catalog,
@@ -1898,6 +1926,32 @@ export class RecipeAgentService implements OnModuleInit {
           }
         }
         toolCalls += 1;
+
+        if (
+          call.function.name === 'find_food' ||
+          call.function.name === 'read_nutrition_profile'
+        ) {
+          consecutiveReadOnlySearches += 1;
+        } else if (
+          call.function.name !== 'read_design_context' &&
+          call.function.name !== 'read_draft' &&
+          call.function.name !== 'read_order_recipes' &&
+          call.function.name !== 'read_dog_recipe_history'
+        ) {
+          consecutiveReadOnlySearches = 0;
+        }
+
+        if (consecutiveReadOnlySearches === 12 || consecutiveReadOnlySearches === 18) {
+          pendingZeroHitNudge =
+            phase === 'DESIGN' && activeDesignStage === 'SUPPLEMENT'
+              ? '你已经连续检索超过 12 次却没有调整配方，请立刻行动：需要改蛋白/脂肪或替换主食材请马上调用 reopen_food_stage；只需调已有补剂克重请用 edit_recipe；缺新微量元素请用 propose_supplement。'
+              : '你已经连续检索超过 12 次却没有实质推进，请立刻基于已有信息修改配方、提交方案或向用户说明情况。';
+        } else if (consecutiveReadOnlySearches >= 24) {
+          pendingZeroHitNudge =
+            '已连续检索 24 次仍无实质操作，请立刻停止检索，向用户汇报已查清的结果和具体卡点。';
+          pendingForceAsk = true;
+          consecutiveReadOnlySearches = 0;
+        }
 
         await this.recordTool(sessionId, call, outcome);
 

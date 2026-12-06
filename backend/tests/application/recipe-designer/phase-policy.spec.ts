@@ -82,7 +82,7 @@ describe('recipe agent phase policy', () => {
     expect(orderSupp).toContain('reopen_food_stage');
     expect(orderSupp).toContain('finish');
     expect(orderSupp).toContain('revise_plan');
-    expect(orderSupp).not.toContain('edit_recipe');
+    expect(orderSupp).toContain('edit_recipe');
     expect(orderSupp).not.toContain('preview_macros');
     expect(orderSupp).not.toContain('finish_food_stage');
   });

@@ -8182,6 +8182,37 @@ export class RecipeDesignerService {
     // 仍然先过草稿权限，避免这个只读入口被拿来跨单取数。
     await this.getDraft(id, access);
 
+    const normalizeFieldToken = (raw: string): string =>
+      raw.replace(/[\s_-]+/g, '').toLowerCase();
+    const NUTRITION_FIELD_ALIASES: Record<string, string[]> = {
+      protein: ['crudeprotein', 'macros.crudeprotein'],
+      蛋白: ['crudeprotein'],
+      蛋白质: ['crudeprotein'],
+      fat: ['crudefat', 'macros.crudefat'],
+      脂肪: ['crudefat'],
+      energy: ['energykcal', 'macros.energykcal'],
+      kcal: ['energykcal'],
+      calories: ['energykcal'],
+      热量: ['energykcal'],
+      卡路里: ['energykcal'],
+      能量kcal: ['energykcal'],
+      fiber: ['crudefiber', 'macros.crudefiber'],
+      纤维: ['crudefiber'],
+      粗纤维: ['crudefiber'],
+      carb: ['carbohydrate', 'macros.carbohydrate'],
+      carbs: ['carbohydrate', 'macros.carbohydrate'],
+      碳水: ['carbohydrate'],
+      water: ['moisture', 'macros.moisture'],
+      va: ['vitamina'],
+      vd: ['vitamind'],
+      vitd: ['vitamind'],
+      vd3: ['vitamind'],
+      vitd3: ['vitamind'],
+      vitamind3: ['vitamind'],
+      维生素d3: ['vitamind'],
+      ve: ['vitamine'],
+    };
+
     const requestedFields = Array.from(
       new Set(
         (Array.isArray(input.fields) ? input.fields : [])
@@ -8190,14 +8221,25 @@ export class RecipeDesignerService {
       ),
     );
     const catalog = requestedFields.length
-      ? NUTRITION_FIELD_CATALOG.filter((field) =>
-          requestedFields.some(
-            (query) =>
+      ? NUTRITION_FIELD_CATALOG.filter((field) => {
+          const normPath = normalizeFieldToken(field.fieldPath);
+          const normKey = normalizeFieldToken(field.fieldKey);
+          const normLabel = normalizeFieldToken(field.label);
+          return requestedFields.some((query) => {
+            const normQ = normalizeFieldToken(query);
+            const aliasTargets = NUTRITION_FIELD_ALIASES[normQ] ?? [];
+            return (
               query === field.fieldPath ||
               query === field.fieldKey ||
-              query === field.label,
-          ),
-        )
+              query === field.label ||
+              normQ === normPath ||
+              normQ === normKey ||
+              normQ === normLabel ||
+              aliasTargets.includes(normKey) ||
+              aliasTargets.includes(normPath)
+            );
+          });
+        })
       : NUTRITION_FIELD_CATALOG;
     if (catalog.length === 0) {
       throw new BadRequestException(

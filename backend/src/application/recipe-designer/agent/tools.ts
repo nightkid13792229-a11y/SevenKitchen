@@ -880,6 +880,30 @@ export async function executeTool(
         if (!parsed.ok) {
           return fail('INVALID_ARGUMENT', parsed.message);
         }
+        if (context.designStage === 'SUPPLEMENT') {
+          const disallowedOp = parsed.ops.find(
+            (op) => op.op === 'add' || op.op === 'replace',
+          );
+          if (disallowedOp) {
+            return fail(
+              'SUPPLEMENT_STAGE_FOOD_LOCKED',
+              '当前处于补剂阶段（SUPPLEMENT），edit_recipe 仅允许调整或删除已有补剂用量（新增补剂请用 propose_supplement）；如需调整主食材克重、蛋白/宏量占比或替换食材，请先调用 reopen_food_stage 切回食材阶段。',
+            );
+          }
+          const draft = await context.port.readDraft();
+          const byId = new Map(draft.items.map((item) => [item.itemId, item]));
+          for (const op of parsed.ops) {
+            if ('itemId' in op) {
+              const target = byId.get(op.itemId);
+              if (target && target.type !== 'SUPPLEMENT') {
+                return fail(
+                  'SUPPLEMENT_STAGE_FOOD_LOCKED',
+                  `「${target.name}」是普通食材，当前处于补剂阶段（SUPPLEMENT），请先调用 reopen_food_stage 切回食材阶段再修改主食材或宏量。`,
+                );
+              }
+            }
+          }
+        }
         const trackNutrients = Array.isArray(args.trackNutrients)
           ? args.trackNutrients
               .filter((item): item is string => typeof item === 'string')

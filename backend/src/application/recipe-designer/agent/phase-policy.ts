@@ -114,6 +114,7 @@ const ORDER_SUPPLEMENT_STAGE_TOOLS = new Set([
   'read_order_recipes',
   'read_dog_recipe_history',
   'assess',
+  'edit_recipe',
   'propose_supplement',
   'reopen_food_stage',
   'revise_plan',
@@ -244,7 +245,7 @@ export function phaseSystemLine(
   if (flow === 'ORDER') {
     const stage = designStage ?? 'FOOD';
     if (stage === 'SUPPLEMENT') {
-      return '当前阶段：补剂与营养评估（SUPPLEMENT）。按 recipe-supplement-stage、recipe-assessment 和 recipe-production Skill 执行。';
+      return '当前阶段：补剂与营养评估（SUPPLEMENT）。按 recipe-supplement-stage、recipe-assessment 和 recipe-production Skill 执行；已有补剂可直接用 edit_recipe 调整或删减克重，新增补剂走 propose_supplement；若用户要求调整蛋白/宏量或增减替换主食材，务必先调用 reopen_food_stage 切回食材阶段。';
     }
     return '当前阶段：食材与宏量（FOOD）。按 recipe-ingredients、recipe-food-stage 和 recipe-production Skill 执行；只看宏量指标，达标后调用 finish_food_stage。';
   }

@@ -83,7 +83,7 @@ export function buildSessionStateMessages(
       role: 'system',
       content:
         stage === 'SUPPLEMENT'
-          ? '当前定制设计子阶段：SUPPLEMENT（补剂与全项评估阶段；可使用 assess / propose_supplement / reopen_food_stage）。'
+          ? '当前定制设计子阶段：SUPPLEMENT（补剂与全项评估阶段；已有补剂微调/删减可用 edit_recipe，新增补剂走 propose_supplement；若需调整蛋白/宏量或替换主食材，必须先调用 reopen_food_stage 切回 FOOD 阶段）。'
           : '当前定制设计子阶段：FOOD（食材与宏量阶段；只看宏量 preview_macros，达标后调用 finish_food_stage）。',
     });
   }

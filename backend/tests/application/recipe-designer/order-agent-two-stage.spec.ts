@@ -9,6 +9,7 @@ import {
 import { assertNoGenericNrcOverride } from '../../../src/application/recipe-designer/agent/propose-plan';
 import { loadSkillsForPhase } from '../../../src/application/recipe-designer/agent/skill-loader';
 import { executeTool } from '../../../src/application/recipe-designer/agent/tools';
+import { RecipeDesignerService } from '../../../src/application/recipe-designer/recipe-designer.service';
 import { classifyOrderDiversityCategory, summarizeOrderElevenCategoryDiversity } from '../../../src/domain/recipe-designer/food-category-map';
 
 describe('ORDER two-stage agent workflow (M1)', () => {
@@ -190,5 +191,98 @@ describe('ORDER two-stage agent workflow (M1)', () => {
     ]);
     expect(summary.covered).toEqual(['主蛋白', '食用盐']);
     expect(summary.missing).toContain('谷物');
+  });
+
+  it('edit_recipe in SUPPLEMENT stage permits editing/removing existing SUPPLEMENT items and blocks FOOD edits with reopen_food_stage hint', async () => {
+    const port: any = {
+      readDraft: jest.fn().mockResolvedValue({
+        items: [
+          { itemId: 'food-1', name: '牛霖', type: 'FOOD', weightG: 60 },
+          { itemId: 'supp-1', name: '碳酸钙粉', type: 'SUPPLEMENT', weightG: 1.5 },
+        ],
+      }),
+      editRecipe: jest.fn().mockResolvedValue([{ op: 'set_weight', ok: true, message: '已改克数' }]),
+      getLastTargetOverrides: () => undefined,
+    };
+
+    const allowed = await executeTool(
+      'edit_recipe',
+      { ops: [{ op: 'set_weight', itemId: 'supp-1', weightG: 1.0 }] },
+      { port, catalog: {} as any, knowledge: {} as any, onAsk: jest.fn(), designStage: 'SUPPLEMENT' },
+    );
+    expect(allowed.ok).toBe(true);
+    expect(port.editRecipe).toHaveBeenCalledTimes(1);
+
+    const lockedFood = await executeTool(
+      'edit_recipe',
+      { ops: [{ op: 'set_weight', itemId: 'food-1', weightG: 90 }] },
+      { port, catalog: {} as any, knowledge: {} as any, onAsk: jest.fn(), designStage: 'SUPPLEMENT' },
+    );
+    expect(lockedFood.ok).toBe(false);
+    expect(lockedFood.error?.code).toBe('SUPPLEMENT_STAGE_FOOD_LOCKED');
+    expect(lockedFood.error?.message).toContain('reopen_food_stage');
+
+    const lockedAdd = await executeTool(
+      'edit_recipe',
+      { ops: [{ op: 'add', nutritionFoodId: 'nf-1', weightG: 10 }] },
+      { port, catalog: {} as any, knowledge: {} as any, onAsk: jest.fn(), designStage: 'SUPPLEMENT' },
+    );
+    expect(lockedAdd.ok).toBe(false);
+    expect(lockedAdd.error?.code).toBe('SUPPLEMENT_STAGE_FOOD_LOCKED');
+  });
+
+  it('readNutritionProfilesForAgent normalizes spacing and matches common aliases like protein, fat, energy, 维生素D', async () => {
+    const service = Object.create(RecipeDesignerService.prototype) as any;
+    service.getDraft = jest.fn().mockResolvedValue({ id: 'draft-1' });
+    service.toNutritionProfile = (data: any) => data;
+    service.prisma = {
+      nutritionFood: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'nf-1',
+            name: '牛霖（生）',
+            preparationState: 'RAW',
+            preparationStateLabel: '生',
+            category: 'MEAT',
+            dataSource: 'USDA',
+            status: 'VERIFIED',
+            nutritionData: {
+              meta: { rawBasisType: 'PER_100_G' },
+              macros: {
+                energyKcal: 120,
+                crudeProtein: 21.5,
+                crudeFat: 3.2,
+              },
+              minerals: {},
+              vitamins: {
+                vitaminD: 12,
+              },
+              fattyAcids: {},
+              aminoAcids: {},
+              customItems: [],
+            },
+          },
+        ]),
+      },
+    };
+
+    const rows = await service.readNutritionProfilesForAgent(
+      'draft-1',
+      { userId: 'u1', role: 'ADMIN' },
+      {
+        nutritionFoodIds: ['nf-1'],
+        fields: ['protein', 'fat', 'energy', '维生素D'],
+      },
+    );
+    expect(rows).toHaveLength(1);
+    const paths = rows[0].nutrients.map((n: any) => n.fieldPath);
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        'macros.crudeProtein',
+        'macros.crudeFat',
+        'macros.energyKcal',
+        'vitamins.vitaminD',
+      ]),
+    );
   });
 });

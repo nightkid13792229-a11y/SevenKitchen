@@ -131,6 +131,34 @@ export class RecipeAgentController {
     );
   }
 
+  @Post('drafts/:draftId/agent/plan/confirm-revision')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary: 'Confirm and apply a pending nutrition plan revision',
+  })
+  async confirmPlanRevision(
+    @Param('draftId') draftId: string,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return ApiResponseDto.success(
+      await this.agentService.confirmPlanRevision(draftId, toActor(user)),
+    );
+  }
+
+  @Post('drafts/:draftId/agent/plan/cancel-revision')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary: 'Cancel a pending nutrition plan revision and keep current plan',
+  })
+  async cancelPlanRevision(
+    @Param('draftId') draftId: string,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return ApiResponseDto.success(
+      await this.agentService.cancelPlanRevision(draftId, toActor(user)),
+    );
+  }
+
   @Post('drafts/:draftId/agent/selection/rematch')
   @UseGuards(StaffGuard)
   @ApiOperation({

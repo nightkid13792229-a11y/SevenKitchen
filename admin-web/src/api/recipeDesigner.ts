@@ -551,6 +551,7 @@ export const recipeDesignerApi = {
       hasSubstantialChange: boolean;
       changes: string[];
     } | null;
+    pendingPlanRevision?: AgentNutritionPlan | null;
   } | null> =>
     api.get(`/recipe-designer/drafts/${draftId}/agent/session`),
   revertAgentRun: (
@@ -596,6 +597,16 @@ export const recipeDesignerApi = {
       `/recipe-designer/drafts/${draftId}/agent/plan/inherit-history`,
       payload ?? {},
     ),
+  /** 确认覆盖更新待确认的营养方案修订。 */
+  confirmAgentPlanRevision: (
+    draftId: string,
+  ): Promise<{ phase: AgentPhase; updated: boolean }> =>
+    api.post(`/recipe-designer/drafts/${draftId}/agent/plan/confirm-revision`),
+  /** 取消待确认的营养方案修订，保留原方案。 */
+  cancelAgentPlanRevision: (
+    draftId: string,
+  ): Promise<{ cancelled: boolean }> =>
+    api.post(`/recipe-designer/drafts/${draftId}/agent/plan/cancel-revision`),
   confirmAgentSelection: (
     draftId: string,
     decision: "APPROVE" | "CONTINUE",
@@ -632,6 +643,8 @@ export interface AgentPlanConstraint {
   basis: string;
   source: string;
   citationId?: string;
+  establishmentBasis?: string;
+  conclusionBasis?: string;
   hard: boolean;
 }
 
@@ -641,6 +654,8 @@ export interface AgentPlanNonNutrient {
   value: string;
   unit?: string;
   note?: string;
+  establishmentBasis?: string;
+  conclusionBasis?: string;
   hard: boolean;
 }
 

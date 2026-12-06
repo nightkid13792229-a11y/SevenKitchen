@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  formatPlanConstraintBadge,
   formatPlanRange,
   planUnitHint,
   planUnitLabel,
@@ -58,5 +59,34 @@ describe('formatPlanRange', () => {
 
   it('上下限都缺时显示占位符，不加单位', () => {
     expect(formatPlanRange(null, null, 'PERCENT_DM')).toBe('—')
+  })
+})
+
+describe('formatPlanConstraintBadge', () => {
+  it('干物质占比约束始终带分母 % 干物质，即使 nutrientUnit 为 g 也不会误显成 g', () => {
+    expect(
+      formatPlanConstraintBadge({ min: null, max: 15, unit: 'PERCENT_DM', nutrientUnit: 'g' }),
+    ).toBe('≤ 15% 干物质')
+    expect(
+      formatPlanConstraintBadge({ min: null, max: 40, unit: 'PERCENT_DM', nutrientUnit: 'g' }),
+    ).toBe('≤ 40% 干物质')
+    expect(
+      formatPlanConstraintBadge({ min: 21, max: 40, unit: 'PERCENT_DM', nutrientUnit: 'g' }),
+    ).toBe('21–40% 干物质')
+    expect(
+      formatPlanConstraintBadge({ min: 20.8, max: null, unit: 'PERCENT_DM', nutrientUnit: 'mg' }),
+    ).toBe('≥ 20.8 mg/100g 干物质')
+  })
+
+  it('每 1000 千卡 / 每兆焦 / 每日口径保留完整分母', () => {
+    expect(
+      formatPlanConstraintBadge({ min: null, max: 1.2, unit: 'PER_1000_KCAL', nutrientUnit: 'g' }),
+    ).toBe('≤ 1.2 g/1000kcal')
+    expect(
+      formatPlanConstraintBadge({ min: 5, max: 10, unit: 'PER_MJ', nutrientUnit: 'mg' }),
+    ).toBe('5–10 mg/MJ')
+    expect(
+      formatPlanConstraintBadge({ min: null, max: 2, unit: 'G_PER_DAY', nutrientUnit: 'g' }),
+    ).toBe('≤ 2 g/天')
   })
 })

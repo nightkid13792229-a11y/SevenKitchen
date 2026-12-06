@@ -55,14 +55,21 @@ export function buildSessionStateMessages(
 
   if (state.plan) {
     const confirmed = Boolean(state.planConfirmedAt);
+    const { pendingRevision, ...activePlan } = state.plan as AgentNutritionPlan;
     messages.push({
       role: 'system',
       content: confirmed
-        ? `已确认营养方案（JSON）：\n${stringifyState(state.plan)}`
+        ? `已确认营养方案（JSON）：\n${stringifyState(activePlan)}`
         : `当前待确认营养方案（JSON，上次提交，尚未确认）：\n${stringifyState(
-            state.plan,
+            activePlan,
           )}\n用户可能要求修改；请在此基础上调整，不要重造方案。`,
     });
+    if (confirmed && pendingRevision) {
+      messages.push({
+        role: 'system',
+        content: `当前存在一份尚未经人工确认的方案修订草案（JSON，尚未覆盖生效方案）：\n${stringifyState(pendingRevision)}`,
+      });
+    }
   }
 
   if (state.selection && !skipSelection) {
@@ -83,7 +90,7 @@ export function buildSessionStateMessages(
       role: 'system',
       content:
         stage === 'SUPPLEMENT'
-          ? '当前定制设计子阶段：SUPPLEMENT（补剂与全项评估阶段；已有补剂微调/删减可用 edit_recipe，新增补剂走 propose_supplement；若需调整蛋白/宏量或替换主食材，必须先调用 reopen_food_stage 切回 FOOD 阶段）。'
+          ? '当前定制设计子阶段：SUPPLEMENT（补剂与全项评估阶段；可直接用 edit_recipe 新增/替换/调重/删减已开启采购的补剂，新增补剂须带 supplementTargets，改完后立刻 assess 复核；若需调整蛋白/宏量或替换主食材，必须先调用 reopen_food_stage 切回 FOOD 阶段）。'
           : '当前定制设计子阶段：FOOD（食材与宏量阶段；只看宏量 preview_macros，达标后调用 finish_food_stage）。',
     });
   }
@@ -92,11 +99,31 @@ export function buildSessionStateMessages(
 }
 
 /**
- * 定制模式方案修订的落库数据：更新方案但不清空 planConfirmedAt、不暂停等待人工再点确认。
+ * 定制模式方案修订的安全落库：已有已确认方案时不直接覆盖，挂在 pendingRevision 等待人工对比确认。
+ */
+export function pendingPlanRevisionUpdate(
+  currentConfirmedPlan: AgentNutritionPlan,
+  proposedRevision: AgentNutritionPlan,
+) {
+  const { pendingRevision: _ignoredCurrent, ...base } = currentConfirmedPlan;
+  const { pendingRevision: _ignoredNext, ...next } = proposedRevision;
+  return {
+    plan: {
+      ...base,
+      pendingRevision: next,
+    } as never,
+    status: 'WAITING_USER' as const,
+    endedAt: new Date(),
+  };
+}
+
+/**
+ * 定制模式方案修订的落库数据（已确认修订生效时使用）：更新方案且保持 planConfirmedAt。
  */
 export function orderPlanRevisionUpdate(plan: AgentNutritionPlan) {
+  const { pendingRevision: _ignored, ...clean } = plan;
   return {
-    plan: plan as never,
+    plan: clean as never,
   };
 }
 

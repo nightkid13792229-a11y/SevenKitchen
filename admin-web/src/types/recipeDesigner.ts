@@ -827,14 +827,27 @@ export interface DogDesignInsight {
       nutrientUnit?: string
       source?: string
       basis?: string
+      citationId?: string
+      establishmentBasis?: string
+      conclusionBasis?: string
+      hard?: boolean
     }>
     nonNutrient: Array<{
       key: string
       label: string
       value: string
       unit?: string
+      note?: string
+      establishmentBasis?: string
+      conclusionBasis?: string
+      hard?: boolean
     }>
     confirmedAt?: string | null
+    inheritedFrom?: {
+      draftId: string
+      name: string
+      confirmedAt: string
+    } | null
   } | null
   /** 这只狗实际使用过的食谱：成品鲜食订单 + 已关联食谱的定制订单 */
   historyRecipes: Array<{

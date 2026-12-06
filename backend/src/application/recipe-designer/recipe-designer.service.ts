@@ -7158,14 +7158,45 @@ export class RecipeDesignerService {
     nutritionFoodId?: string | null;
     ingredientId?: string | null;
   }): Promise<boolean> {
+    const info = await this.getSupplementNutritionFoodTargetInfo(input);
+    return info.isSupplement;
+  }
+
+  /**
+   * 查询营养档案/原料是否为补剂，以及是否已开启采购开关（定制单直写补剂校验用）。
+   */
+  async getSupplementNutritionFoodTargetInfo(input: {
+    nutritionFoodId?: string | null;
+    ingredientId?: string | null;
+  }): Promise<{
+    isSupplement: boolean;
+    procurementEnabled: boolean;
+    ingredientName?: string;
+  }> {
     const nutritionFoodId = input.nutritionFoodId?.trim();
     if (!nutritionFoodId) {
-      return false;
+      return { isSupplement: false, procurementEnabled: false };
     }
     const ingredientId =
       input.ingredientId?.trim() ||
       (await this.resolveDesignItemIngredientId({ nutritionFoodId }));
-    return this.isIngredientIdSupplement(ingredientId);
+    if (!ingredientId) {
+      return { isSupplement: false, procurementEnabled: false };
+    }
+    const ingredients = await this.prisma.ingredient.findMany({
+      where: { id: ingredientId },
+      select: { id: true, name: true, type: true, procurementEnabled: true },
+      take: 1,
+    });
+    const row = Array.isArray(ingredients) ? ingredients[0] : undefined;
+    if (!row || row.type !== IngredientType.SUPPLEMENT) {
+      return { isSupplement: false, procurementEnabled: false };
+    }
+    return {
+      isSupplement: true,
+      procurementEnabled: row.procurementEnabled === true,
+      ingredientName: row.name,
+    };
   }
 
   /**
@@ -13197,6 +13228,14 @@ export class RecipeDesignerService {
             confirmedAt: agentSession?.planConfirmedAt
               ? agentSession.planConfirmedAt.toISOString()
               : null,
+            inheritedFrom:
+              plan.inheritedFrom && typeof plan.inheritedFrom === 'object'
+                ? {
+                    draftId: String(plan.inheritedFrom.draftId ?? ''),
+                    name: String(plan.inheritedFrom.name ?? ''),
+                    confirmedAt: String(plan.inheritedFrom.confirmedAt ?? ''),
+                  }
+                : null,
           };
         }
       } catch {

@@ -99,6 +99,7 @@ import { loadSkillsForPhase } from './skill-loader';
 import {
   buildSessionStateMessages,
   orderPlanRevisionUpdate,
+  pendingPlanRevisionUpdate,
   planRevisionUpdate,
   selectionSubmissionUpdate,
 } from './session-state';
@@ -319,8 +320,19 @@ export class RecipeAgentService implements OnModuleInit {
     const designStage = isOrder
       ? (((session as any).designStage as AgentDesignStage | null) ?? 'FOOD')
       : null;
+    const rawPlan = session.plan as AgentNutritionPlan | null;
+    const pendingPlanRevision = rawPlan?.pendingRevision ?? null;
+    const sanitizedSession = pendingPlanRevision
+      ? {
+          ...session,
+          plan: (() => {
+            const { pendingRevision: _ignored, ...rest } = rawPlan!;
+            return rest;
+          })(),
+        }
+      : session;
     return {
-      session,
+      session: sanitizedSession,
       messages,
       /**
        * 这轮是否还在后台跑。
@@ -333,6 +345,7 @@ export class RecipeAgentService implements OnModuleInit {
       canRevert: await this.canRevertRun(session.id, session.status, draft.contentRevision),
       designStage,
       lastConfirmedOrderPlan,
+      pendingPlanRevision,
     };
   }
 
@@ -774,6 +787,99 @@ export class RecipeAgentService implements OnModuleInit {
       sessionId: session.id,
       planSourceDraftId: hist.sourceDraftId,
     };
+  }
+
+  /**
+   * 定制单（ORDER）防误覆盖安全阀：用户查看改动对比后手动确认覆盖当前已确认方案。
+   */
+  async confirmPlanRevision(
+    draftId: string,
+    actor: RecipeAgentActor,
+  ): Promise<{ phase: string; updated: boolean }> {
+    const access = this.accessFor(actor);
+    await this.designer.getDraft(draftId, access);
+    const session = await this.prisma.recipeDesignAgentSession.findFirst({
+      where: { designRecipeId: draftId },
+      orderBy: { startedAt: 'desc' },
+    });
+    if (!session) throw new NotFoundException('会话不存在');
+    if (this.active.has(draftId) && session.status === 'RUNNING') {
+      throw new ConflictException('AI 正在运行，请等这一轮结束后再确认');
+    }
+    const storedPlan = session.plan as AgentNutritionPlan | null;
+    const pending = storedPlan?.pendingRevision;
+    if (!pending) {
+      throw new BadRequestException('没有待确认的营养方案修订');
+    }
+    let dogContextSnapshot: Record<string, any> | undefined;
+    try {
+      const ctx = await this.designer.getAgentDesignContext(draftId, access);
+      dogContextSnapshot = buildDogContextSnapshot(ctx);
+    } catch {
+      dogContextSnapshot = undefined;
+    }
+    await this.prisma.recipeDesignAgentSession.update({
+      where: { id: session.id },
+      data: {
+        ...orderPlanRevisionUpdate(pending),
+        planConfirmedAt: new Date(),
+        ...(dogContextSnapshot
+          ? { dogContextSnapshot: dogContextSnapshot as never }
+          : {}),
+        status: 'WAITING_USER',
+      },
+    });
+    await this.appendMessage(
+      session.id,
+      'ASSISTANT',
+      '已确认覆盖更新营养方案，评估标准已同步切换。',
+    );
+    if (session.phase === 'DESIGN') {
+      await this.startOrQueue({
+        draftId,
+        actor,
+        silent: true,
+        message:
+          '用户已确认覆盖更新营养方案。请按最新生效方案核对当前配方与评估指标，继续完成用户刚才的要求。',
+      });
+    }
+    return { phase: session.phase, updated: true };
+  }
+
+  /**
+   * 定制单（ORDER）防误覆盖安全阀：取消待确认的方案修订，完整保留原方案。
+   */
+  async cancelPlanRevision(
+    draftId: string,
+    actor: RecipeAgentActor,
+  ): Promise<{ cancelled: boolean }> {
+    const access = this.accessFor(actor);
+    await this.designer.getDraft(draftId, access);
+    const session = await this.prisma.recipeDesignAgentSession.findFirst({
+      where: { designRecipeId: draftId },
+      orderBy: { startedAt: 'desc' },
+    });
+    if (!session) throw new NotFoundException('会话不存在');
+    if (this.active.has(draftId) && session.status === 'RUNNING') {
+      throw new ConflictException('AI 正在运行，请等这一轮结束后再操作');
+    }
+    const storedPlan = session.plan as AgentNutritionPlan | null;
+    if (!storedPlan?.pendingRevision) {
+      return { cancelled: false };
+    }
+    await this.prisma.recipeDesignAgentSession.update({
+      where: { id: session.id },
+      data: {
+        ...orderPlanRevisionUpdate(storedPlan),
+        status: 'WAITING_USER',
+      },
+    });
+    await this.appendMessage(
+      session.id,
+      'ASSISTANT',
+      '已取消本次方案修订，保留原有已确认方案。',
+    );
+    return { cancelled: true };
   }
 
   /** 当前草稿在订单里的范围：同订单、同犬只，以及这份自己的槽位状态。 */
@@ -1508,9 +1614,16 @@ export class RecipeAgentService implements OnModuleInit {
     let designContextJson: string | null = null;
     const planRow = await this.prisma.recipeDesignAgentSession.findUnique({
       where: { id: sessionId },
-      select: { plan: true },
+      select: { plan: true, planConfirmedAt: true },
     });
-    let currentPlan = planRow?.plan as AgentNutritionPlan | null;
+    const rawStoredPlan = planRow?.plan as AgentNutritionPlan | null;
+    let currentPlan: AgentNutritionPlan | null = rawStoredPlan
+      ? (() => {
+          const { pendingRevision: _ignored, ...rest } = rawStoredPlan;
+          return rest;
+        })()
+      : null;
+    const hasConfirmedPlan = Boolean(planRow?.planConfirmedAt);
     const maxRunMsForFlow = flow === 'ORDER' ? MAX_RUN_MS_ORDER : MAX_RUN_MS;
     const maxToolCallsForFlow =
       flow === 'ORDER' ? MAX_TOOL_CALLS_ORDER : MAX_TOOL_CALLS;
@@ -1838,7 +1951,9 @@ export class RecipeAgentService implements OnModuleInit {
           findFoodCounts.set(foodQueryKey, duplicateFoodCount + 1);
           outcome = fail(
             'DUPLICATE_SEARCH',
-            '本轮已多次查过相同原料条件，请直接复用前文查询结果，不要继续重复查库；调已有补剂克重用 edit_recipe，新增补剂用 propose_supplement，调整主食材或蛋白宏量请立刻调用 reopen_food_stage。',
+            flow === 'ORDER'
+              ? '本轮已多次查过相同原料条件，请直接复用前文查询结果，不要继续重复查库；新增/调重/删减补剂请直接用 edit_recipe，调整主食材或蛋白宏量请立刻调用 reopen_food_stage。'
+              : '本轮已多次查过相同原料条件，请直接复用前文查询结果，不要继续重复查库；调已有补剂克重用 edit_recipe，新增补剂用 propose_supplement，调整主食材或蛋白宏量请立刻调用 reopen_food_stage。',
           );
         } else {
           if (foodQueryKey) {
@@ -1944,7 +2059,7 @@ export class RecipeAgentService implements OnModuleInit {
         if (consecutiveReadOnlySearches === 12 || consecutiveReadOnlySearches === 18) {
           pendingZeroHitNudge =
             phase === 'DESIGN' && activeDesignStage === 'SUPPLEMENT'
-              ? '你已经连续检索超过 12 次却没有调整配方，请立刻行动：需要改蛋白/脂肪或替换主食材请马上调用 reopen_food_stage；只需调已有补剂克重请用 edit_recipe；缺新微量元素请用 propose_supplement。'
+              ? '你已经连续检索超过 12 次却没有调整配方，请立刻行动：需要改蛋白/脂肪或替换主食材请马上调用 reopen_food_stage；新增或调整补剂请直接用 edit_recipe（新增须附带 supplementTargets），随后调用 assess 复核。'
               : '你已经连续检索超过 12 次却没有实质推进，请立刻基于已有信息修改配方、提交方案或向用户说明情况。';
         } else if (consecutiveReadOnlySearches >= 24) {
           pendingZeroHitNudge =
@@ -2094,17 +2209,32 @@ export class RecipeAgentService implements OnModuleInit {
             .join('\n\n');
         }
 
-        // 用户明确要求修改已确认方案：ORDER 在 DESIGN 阶段直接同步更新方案并继续运行；CATALOG 仍暂停重确认。
+        // 用户明确要求修改已确认方案：ORDER 在已有已确认方案时不静默覆盖，先落 pendingRevision 供人工对比确认。
         if (call.function.name === 'revise_plan' && outcome.ok) {
-          currentPlan = keepInheritedMarker({
+          const proposedPlan = keepInheritedMarker({
             previous: currentPlan,
             next: outcome.data as AgentNutritionPlan,
           });
           const citationAudit = auditPlanCitations(
-            currentPlan,
+            proposedPlan,
             verifiedCitationIds,
           );
-          if (flow === 'ORDER' && phase === 'DESIGN') {
+          if (flow === 'ORDER' && phase === 'DESIGN' && currentPlan && hasConfirmedPlan) {
+            await this.prisma.recipeDesignAgentSession.update({
+              where: { id: sessionId },
+              data: {
+                ...pendingPlanRevisionUpdate(currentPlan, proposedPlan),
+                citationAudit: citationAudit as never,
+              },
+            });
+            await this.appendMessage(
+              sessionId,
+              'ASSISTANT',
+              '已生成营养方案修订建议（尚未覆盖当前已确认方案）。请查看上方改动对比，点击「确认覆盖更新」使其生效，或点击「取消，保留原方案」。',
+            );
+            return;
+          } else if (flow === 'ORDER' && phase === 'DESIGN') {
+            currentPlan = proposedPlan;
             await this.prisma.recipeDesignAgentSession.update({
               where: { id: sessionId },
               data: {
@@ -2120,6 +2250,7 @@ export class RecipeAgentService implements OnModuleInit {
             pendingPlanRevisionNotice =
               '方案已更新，评估标准已同步切换。请基于新方案继续评估或调整当前配方。';
           } else {
+            currentPlan = proposedPlan;
             await this.prisma.recipeDesignAgentSession.update({
               where: { id: sessionId },
               data: {

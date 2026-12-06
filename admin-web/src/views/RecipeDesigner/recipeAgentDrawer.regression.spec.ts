@@ -89,6 +89,16 @@ describe('AI 设计对话 · 第三阶段', () => {
     expect(drawerSource).toContain('revertAgentRun')
   })
 
+  it('并排停靠时隐藏重复的已确认方案条，并提供方案修订对比确认与复购无变化拦截', () => {
+    expect(drawerSource).toContain('!docked && session?.plan && session?.planConfirmedAt')
+    expect(drawerSource).toContain('营养方案修订待确认')
+    expect(drawerSource).toContain('确认覆盖更新')
+    expect(drawerSource).toContain('取消，保留原方案')
+    expect(drawerSource).toContain('检测到档案与订单无实质变化')
+    expect(drawerSource).toContain('直接沿用上次方案')
+    expect(drawerSource).toContain('仍要重新生成')
+  })
+
   it('ask 选项变成按钮，发送失败不丢输入', () => {
     expect(drawerSource).toContain('pendingAsk')
     expect(drawerSource).toContain('sendAskOption')

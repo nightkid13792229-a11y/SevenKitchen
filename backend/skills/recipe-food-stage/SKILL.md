@@ -7,7 +7,8 @@
 - 只用 `preview_macros`、`edit_recipe`、`find_food`、`match_food_name`、`read_draft`、`revise_plan`、`finish_food_stage`。
 - 禁止调用全项评估或补剂（工具列表已隔离）。
 - 试算礼仪：`preview_macros` 连续最多试算 2 次即用 `edit_recipe` 把配比写入草稿，禁止空草稿试算或无限扫描克数。
-- 如用户要求修改方案条件（如降低脂肪、调整蛋白范围），调用 `revise_plan` 原位更新，系统自动切换标准后继续调整，不中断设计。
+- 从补剂阶段切回调整主食材时：**不要删除配方中已有的补剂**；`finish_food_stage` 会自动只按普通主食材做宏量校验并保留原有补剂，切回补剂阶段后再原地微调用量即可。
+- 如用户要求修改方案条件（如降低脂肪、调整蛋白范围），调用 `revise_plan` 提交修订对比，等待用户确认生效。
 
 ## 何时调用 `finish_food_stage`
 当同时满足以下条件时，立即调用 `finish_food_stage` 进入补剂与完整评估阶段（`SUPPLEMENT`）：

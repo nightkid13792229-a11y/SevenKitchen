@@ -78,7 +78,7 @@ describe('recipe agent phase policy', () => {
       (t) => t.function.name,
     );
     expect(orderSupp).toContain('assess');
-    expect(orderSupp).toContain('propose_supplement');
+    expect(orderSupp).not.toContain('propose_supplement');
     expect(orderSupp).toContain('reopen_food_stage');
     expect(orderSupp).toContain('finish');
     expect(orderSupp).toContain('revise_plan');
@@ -106,7 +106,7 @@ describe('recipe agent phase policy', () => {
 
   it('强制评估时把工具表收窄到只剩 assess', () => {
     const tools = toolsForPhase('DESIGN', 'ORDER', 'SUPPLEMENT');
-    expect(tools.map((tool) => tool.function.name)).toContain('propose_supplement');
+    expect(tools.map((tool) => tool.function.name)).toContain('edit_recipe');
 
     const forced = toolsForForcedCall(tools, 'assess');
 

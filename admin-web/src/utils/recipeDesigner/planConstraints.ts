@@ -72,3 +72,47 @@ export function formatPlanRange(
   const nutrient = String(nutrientUnit ?? '').trim();
   return nutrient ? `${range} ${nutrient}` : range;
 }
+
+/**
+ * 单标签完整口径文案（供「爱犬信息 · 当前营养方案」与修订对比卡使用）：
+ * 始终带出分母，避免把「脂肪 ≤ 15% 干物质」误显示成「脂肪 ≤ 15 g」。
+ */
+export function formatPlanConstraintBadge(c: {
+  min: number | null;
+  max: number | null;
+  unit?: string | null;
+  nutrientUnit?: string | null;
+}): string {
+  const range =
+    c.min != null && c.max != null
+      ? `${c.min}–${c.max}`
+      : c.min != null
+        ? `≥ ${c.min}`
+        : c.max != null
+          ? `≤ ${c.max}`
+          : '';
+  const code = normalizeCode(c.unit);
+  const nutrient = String(c.nutrientUnit ?? '').trim();
+
+  if (code === 'PERCENT_DM') {
+    const isPercentWeight =
+      !nutrient || nutrient === '%' || nutrient.toLowerCase() === 'g';
+    const unitSuffix = isPercentWeight ? '% 干物质' : ` ${nutrient}/100g 干物质`;
+    return range ? `${range}${unitSuffix}` : unitSuffix.trim();
+  }
+  if (code === 'PER_1000_KCAL') {
+    const unitSuffix = nutrient ? ` ${nutrient}/1000kcal` : ' /1000kcal';
+    return range ? `${range}${unitSuffix}` : unitSuffix.trim();
+  }
+  if (code === 'PER_MJ') {
+    const unitSuffix = nutrient ? ` ${nutrient}/MJ` : ' /MJ';
+    return range ? `${range}${unitSuffix}` : unitSuffix.trim();
+  }
+  if (code === 'G_PER_DAY') {
+    const unitSuffix = ` ${nutrient || 'g'}/天`;
+    return range ? `${range}${unitSuffix}` : unitSuffix.trim();
+  }
+  const fallbackUnit = nutrient || (code && code !== 'OTHER' ? String(c.unit).trim() : '');
+  if (!range) return fallbackUnit || '—';
+  return fallbackUnit ? `${range} ${fallbackUnit}` : range;
+}

@@ -197,6 +197,11 @@ export interface DogDesignInsight {
     constraints: unknown[];
     nonNutrient: unknown[];
     confirmedAt?: string | null;
+    inheritedFrom?: {
+      draftId: string;
+      name: string;
+      confirmedAt: string;
+    } | null;
   } | null;
   /**
    * 顾客最近一笔「食谱定制」订单里填的内容。

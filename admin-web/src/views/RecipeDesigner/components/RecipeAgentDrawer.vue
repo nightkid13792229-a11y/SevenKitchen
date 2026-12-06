@@ -91,7 +91,7 @@
         >
       </div>
       <div
-        v-if="session?.plan && session?.planConfirmedAt"
+        v-if="!docked && session?.plan && session?.planConfirmedAt"
         class="agent-confirmed-plan"
         data-agent-confirmed-plan
       >
@@ -182,6 +182,66 @@
             <div class="agent-plan__rationale-title">理由与建议</div>
             <div class="agent-plan__rationale-text">{{ planRationale }}</div>
           </div>
+        </div>
+      </div>
+      <div
+        v-if="pendingPlanRevision"
+        class="agent-plan-revision-card"
+        data-agent-plan-revision
+      >
+        <div class="agent-plan-revision-card__title">
+          ⚠️ 营养方案修订待确认（尚未覆盖当前生效方案）
+        </div>
+        <div
+          v-if="pendingPlanRevisionDiff.summaryChanged"
+          class="agent-plan-revision-card__diff-row"
+        >
+          <span class="diff-label">方案定位：</span>
+          <span class="diff-old">{{ session?.plan?.summary || "—" }}</span>
+          <span class="diff-arrow">→</span>
+          <span class="diff-new">{{ pendingPlanRevision.summary }}</span>
+        </div>
+        <div
+          v-if="pendingPlanRevisionDiff.changes.length"
+          class="agent-plan-revision-card__list"
+        >
+          <div
+            v-for="(chg, idx) in pendingPlanRevisionDiff.changes"
+            :key="idx"
+            class="agent-plan-revision-card__diff-row"
+          >
+            <el-tag
+              size="small"
+              :type="chg.action === 'ADDED' ? 'success' : chg.action === 'REMOVED' ? 'danger' : 'warning'"
+              effect="plain"
+            >
+              {{ chg.action === "ADDED" ? "新增" : chg.action === "REMOVED" ? "删除" : "修改" }}
+            </el-tag>
+            <span class="diff-label">{{ chg.label }}：</span>
+            <span v-if="chg.before" class="diff-old">{{ chg.before }}</span>
+            <span v-if="chg.before && chg.after" class="diff-arrow">→</span>
+            <span v-if="chg.after" class="diff-new">{{ chg.after }}</span>
+          </div>
+        </div>
+        <div v-else class="agent-plan-revision-card__hint">
+          数值与非数值约束条款未变化，仅更新了方案说明或依据。
+        </div>
+        <div class="agent-plan-revision-card__actions">
+          <el-button
+            size="small"
+            type="primary"
+            :loading="decidingRevision"
+            :disabled="running"
+            @click="confirmPlanRevision"
+            >确认覆盖更新</el-button
+          >
+          <el-button
+            size="small"
+            :loading="decidingRevision"
+            :disabled="running"
+            @click="cancelPlanRevision"
+            >取消，保留原方案</el-button
+          >
         </div>
       </div>
       <div
@@ -708,11 +768,13 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import {
   recipeDesignerApi,
   type AgentMessage,
+  type AgentNutritionPlan,
   type AgentSession,
   type InheritablePlanSource,
 } from "@/api/recipeDesigner";
 import { renderAgentMarkdown } from "@/utils/recipeDesigner/agentMarkdown";
 import {
+  formatPlanConstraintBadge,
   formatPlanRange,
   planUnitHint,
   planUnitLabel,
@@ -768,6 +830,9 @@ const lastConfirmedOrderPlan = ref<{
   changes: string[];
 } | null>(null);
 const inheritingHistory = ref(false);
+const confirmedRegeneratePlan = ref(false);
+const pendingPlanRevision = ref<AgentNutritionPlan | null>(null);
+const decidingRevision = ref(false);
 /** 本单里可沿用的已确认方案；跟当前草稿无关，所以单独存。 */
 const inheritablePlan = ref<InheritablePlanSource | null>(null);
 const inheriting = ref(false);
@@ -1133,6 +1198,7 @@ async function loadSession() {
   messages.value = result?.messages ?? [];
   designStage.value = result?.designStage ?? null;
   lastConfirmedOrderPlan.value = result?.lastConfirmedOrderPlan ?? null;
+  pendingPlanRevision.value = result?.pendingPlanRevision ?? null;
   runActive.value = Boolean(result?.runActive);
   const isInitialLoad = lastAssistantMessageId === null;
   const lastAssistant = [...messages.value]
@@ -1205,6 +1271,37 @@ function syncTimer() {
 async function send() {
   const text = input.value.trim();
   if (!text || sending.value || running.value) return;
+
+  // 防误操作安全阀：老客复购且档案/订单无实质变化时，首次发消息重新生成方案前拦截提醒。
+  if (
+    !session.value?.plan &&
+    !session.value?.planConfirmedAt &&
+    lastConfirmedOrderPlan.value &&
+    !lastConfirmedOrderPlan.value.hasSubstantialChange &&
+    !confirmedRegeneratePlan.value
+  ) {
+    try {
+      await ElMessageBox.confirm(
+        `经核对，爱犬最新档案与订单相比上一单（${lastConfirmedOrderPlan.value.sourceOrderNo}《${lastConfirmedOrderPlan.value.recipeName}》）无实质变化，建议直接沿用原方案，避免误操作打乱既有营养管理基线。`,
+        "检测到档案与订单无实质变化",
+        {
+          type: "warning",
+          confirmButtonText: "直接沿用上次方案",
+          cancelButtonText: "仍要重新生成",
+          distinguishCancelAndClose: true,
+        },
+      );
+      await reuseHistoryPlan();
+      return;
+    } catch (action) {
+      if (action !== "cancel") {
+        // 点右上角关闭或 Esc：取消发送，不误触发
+        return;
+      }
+      confirmedRegeneratePlan.value = true;
+    }
+  }
+
   sending.value = true;
   // 先乐观显示用户消息；接口慢或刷新失败时，至少不会“发了没反应”。
   const optimisticId = `temp-${Date.now()}`;
@@ -1259,6 +1356,115 @@ async function approvePlan() {
     emit("draft-changed");
   } finally {
     deciding.value = false;
+  }
+}
+
+const pendingPlanRevisionDiff = computed(() => {
+  const next = pendingPlanRevision.value;
+  const current = session.value?.plan ?? null;
+  if (!next) return { summaryChanged: false, changes: [] as Array<{ action: "ADDED" | "REMOVED" | "MODIFIED"; label: string; before?: string; after?: string }> };
+  const changes: Array<{
+    action: "ADDED" | "REMOVED" | "MODIFIED";
+    label: string;
+    before?: string;
+    after?: string;
+  }> = [];
+  const oldNumeric = new Map(
+    (current?.constraints ?? []).map((c) => [c.key, c]),
+  );
+  const newNumeric = new Map(
+    (next.constraints ?? []).map((c) => [c.key, c]),
+  );
+  for (const [key, item] of newNumeric) {
+    const prev = oldNumeric.get(key);
+    const afterText = formatPlanConstraintBadge(item);
+    if (!prev) {
+      changes.push({ action: "ADDED", label: item.label, after: afterText });
+    } else {
+      const beforeText = formatPlanConstraintBadge(prev);
+      if (beforeText !== afterText) {
+        changes.push({
+          action: "MODIFIED",
+          label: item.label,
+          before: beforeText,
+          after: afterText,
+        });
+      }
+    }
+  }
+  for (const [key, prev] of oldNumeric) {
+    if (!newNumeric.has(key)) {
+      changes.push({
+        action: "REMOVED",
+        label: prev.label,
+        before: formatPlanConstraintBadge(prev),
+      });
+    }
+  }
+  const oldNon = new Map(
+    (current?.nonNutrient ?? []).map((n) => [n.key, n]),
+  );
+  const newNon = new Map(
+    (next.nonNutrient ?? []).map((n) => [n.key, n]),
+  );
+  for (const [key, item] of newNon) {
+    const prev = oldNon.get(key);
+    const afterText = `${item.value}${item.unit || ""}`;
+    if (!prev) {
+      changes.push({ action: "ADDED", label: item.label, after: afterText });
+    } else {
+      const beforeText = `${prev.value}${prev.unit || ""}`;
+      if (beforeText !== afterText) {
+        changes.push({
+          action: "MODIFIED",
+          label: item.label,
+          before: beforeText,
+          after: afterText,
+        });
+      }
+    }
+  }
+  for (const [key, prev] of oldNon) {
+    if (!newNon.has(key)) {
+      changes.push({
+        action: "REMOVED",
+        label: prev.label,
+        before: `${prev.value}${prev.unit || ""}`,
+      });
+    }
+  }
+  const summaryChanged = Boolean(
+    current && current.summary?.trim() !== next.summary?.trim(),
+  );
+  return { summaryChanged, changes };
+});
+
+async function confirmPlanRevision() {
+  if (!pendingPlanRevision.value || decidingRevision.value || running.value) return;
+  decidingRevision.value = true;
+  try {
+    await recipeDesignerApi.confirmAgentPlanRevision(props.draftId);
+    ElMessage.success("已确认覆盖更新营养方案");
+    await loadSession();
+    emit("draft-changed");
+  } catch {
+    // API 拦截器提示
+  } finally {
+    decidingRevision.value = false;
+  }
+}
+
+async function cancelPlanRevision() {
+  if (!pendingPlanRevision.value || decidingRevision.value || running.value) return;
+  decidingRevision.value = true;
+  try {
+    await recipeDesignerApi.cancelAgentPlanRevision(props.draftId);
+    ElMessage.info("已取消修订，保留原有方案");
+    await loadSession();
+  } catch {
+    // API 拦截器提示
+  } finally {
+    decidingRevision.value = false;
   }
 }
 
@@ -1690,6 +1896,57 @@ watch(
   font-size: 12px;
   line-height: 1.6;
   color: var(--el-text-color-regular);
+}
+.agent-plan-revision-card {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid #f3d19e;
+  border-radius: 8px;
+  background: #fdf6ec;
+}
+.agent-plan-revision-card__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #b88230;
+  margin-bottom: 6px;
+}
+.agent-plan-revision-card__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.agent-plan-revision-card__diff-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #303133;
+}
+.agent-plan-revision-card__diff-row .diff-label {
+  font-weight: 600;
+}
+.agent-plan-revision-card__diff-row .diff-old {
+  color: #909399;
+  text-decoration: line-through;
+}
+.agent-plan-revision-card__diff-row .diff-arrow {
+  color: #909399;
+}
+.agent-plan-revision-card__diff-row .diff-new {
+  color: #e6a23c;
+  font-weight: 600;
+}
+.agent-plan-revision-card__hint {
+  font-size: 12px;
+  color: #606266;
+  margin-bottom: 8px;
+}
+.agent-plan-revision-card__actions {
+  display: flex;
+  gap: 8px;
 }
 .agent-plan__inherit {
   margin: -2px 0 8px;

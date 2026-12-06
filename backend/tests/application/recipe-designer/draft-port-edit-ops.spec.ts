@@ -165,4 +165,62 @@ describe('RecipeDraftPort editRecipe · update_item / 补剂目标', () => {
     );
     expect(results[0]).toMatchObject({ op: 'update_item', ok: true });
   });
+
+  it('定制单开启 allowDirectSupplement 时允许直接写入已开启采购的补剂，并拦截未开启采购与重复补剂', async () => {
+    const { port, designer } = createPort({
+      getDraft: jest.fn().mockResolvedValue({
+        items: [
+          {
+            id: 'item-calc',
+            nutritionFoodId: 'nf-calc',
+            ingredientId: 'ing-calc',
+            ingredient: { name: '碳酸钙粉' },
+          },
+        ],
+      }),
+      getSupplementNutritionFoodTargetInfo: jest.fn().mockImplementation(async (input: any) => {
+        if (input.nutritionFoodId === 'nf-zinc') {
+          return { isSupplement: true, procurementEnabled: true, ingredientName: '葡萄糖酸锌' };
+        }
+        if (input.nutritionFoodId === 'nf-disabled') {
+          return { isSupplement: true, procurementEnabled: false, ingredientName: '停购补剂' };
+        }
+        if (input.nutritionFoodId === 'nf-calc') {
+          return { isSupplement: true, procurementEnabled: true, ingredientName: '碳酸钙粉' };
+        }
+        return { isSupplement: false, procurementEnabled: false };
+      }),
+    });
+
+    const results = await port.editRecipe(
+      [
+        {
+          op: 'add',
+          nutritionFoodId: 'nf-zinc',
+          weightG: 0.25,
+          supplementTargets: [{ fieldPath: 'minerals.zinc' }],
+        },
+        {
+          op: 'add',
+          nutritionFoodId: 'nf-disabled',
+          weightG: 0.5,
+          supplementTargets: [{ fieldPath: 'vitamins.vitaminE' }],
+        },
+        {
+          op: 'add',
+          nutritionFoodId: 'nf-calc',
+          weightG: 2,
+          supplementTargets: [{ fieldPath: 'minerals.calcium' }],
+        },
+      ],
+      { allowDirectSupplement: true },
+    );
+
+    expect(results[0]).toMatchObject({ op: 'add', ok: true });
+    expect(designer.addItem).toHaveBeenCalledTimes(1);
+    expect(results[1]).toMatchObject({ op: 'add', ok: false });
+    expect(results[1].message).toContain('未开启采购');
+    expect(results[2]).toMatchObject({ op: 'add', ok: false });
+    expect(results[2].message).toContain('已在配方中');
+  });
 });

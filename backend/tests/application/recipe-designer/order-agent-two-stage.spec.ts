@@ -5,8 +5,12 @@ import {
 import {
   buildSessionStateMessages,
   orderPlanRevisionUpdate,
+  pendingPlanRevisionUpdate,
 } from '../../../src/application/recipe-designer/agent/session-state';
-import { assertNoGenericNrcOverride } from '../../../src/application/recipe-designer/agent/propose-plan';
+import {
+  assertNoGenericNrcOverride,
+  normalizePlan,
+} from '../../../src/application/recipe-designer/agent/propose-plan';
 import { loadSkillsForPhase } from '../../../src/application/recipe-designer/agent/skill-loader';
 import { executeTool } from '../../../src/application/recipe-designer/agent/tools';
 import { RecipeDesignerService } from '../../../src/application/recipe-designer/recipe-designer.service';
@@ -92,6 +96,80 @@ describe('ORDER two-stage agent workflow (M1)', () => {
     });
     expect(update).not.toHaveProperty('planConfirmedAt');
     expect(update).not.toHaveProperty('status');
+
+    // 防误覆盖：已有已确认方案时修订挂到 pendingRevision，不覆盖原生效 constraints
+    const pending = pendingPlanRevisionUpdate(
+      {
+        summary: '原方案',
+        constraints: [
+          {
+            key: 'fat',
+            label: '粗脂肪',
+            min: null,
+            max: 15,
+            unit: 'PERCENT_DM',
+            basis: '胆泥管理',
+            source: 'SACN5',
+            hard: true,
+          },
+        ],
+        nonNutrient: [],
+      },
+      {
+        summary: '修订方案',
+        constraints: [
+          {
+            key: 'fat',
+            label: '粗脂肪',
+            min: null,
+            max: 12,
+            unit: 'PERCENT_DM',
+            basis: '更严低脂',
+            source: 'SACN5',
+            hard: true,
+          },
+        ],
+        nonNutrient: [],
+      },
+    );
+    expect((pending.plan as any).summary).toBe('原方案');
+    expect((pending.plan as any).constraints[0].max).toBe(15);
+    expect((pending.plan as any).pendingRevision.summary).toBe('修订方案');
+    expect((pending.plan as any).pendingRevision.constraints[0].max).toBe(12);
+    expect(pending.status).toBe('WAITING_USER');
+  });
+
+  it('normalizes structured establishmentBasis and conclusionBasis on numerical and non-numerical constraints', () => {
+    const normalized = normalizePlan({
+      summary: '低脂护胆方案',
+      constraints: [
+        {
+          key: 'fat',
+          label: '粗脂肪',
+          max: 15,
+          unit: 'PERCENT_DM',
+          source: 'SACN5',
+          basis: 'SACN5-68 p16',
+          establishmentBasis: '本单备注：去年有过胆泥淤积',
+          conclusionBasis: 'SACN5 第68章：胆泥管理需控制脂肪；结合营养师要求取 ≤15% DM',
+          hard: true,
+        },
+      ],
+      nonNutrient: [
+        {
+          key: 'allergy_beef',
+          label: '规避牛肉',
+          value: '严禁使用牛肉及牛副产品',
+          establishmentBasis: '过敏档案：牛肉（确诊）',
+          conclusionBasis: '由狗狗档案直接明确，无需知识库来源',
+          hard: true,
+        },
+      ],
+    });
+    expect(normalized.constraints[0].establishmentBasis).toBe('本单备注：去年有过胆泥淤积');
+    expect(normalized.constraints[0].conclusionBasis).toContain('SACN5');
+    expect(normalized.nonNutrient[0].establishmentBasis).toBe('过敏档案：牛肉（确诊）');
+    expect(normalized.nonNutrient[0].conclusionBasis).toContain('无需知识库来源');
   });
 
   it('loads two-stage ORDER skills properly', () => {
@@ -102,7 +180,8 @@ describe('ORDER two-stage agent workflow (M1)', () => {
 
     const suppSkill = loadSkillsForPhase('DESIGN', 'ORDER', 'SUPPLEMENT');
     expect(suppSkill).toContain('reopen_food_stage');
-    expect(suppSkill).toContain('propose_supplement');
+    expect(suppSkill).toContain('edit_recipe');
+    expect(suppSkill).not.toContain('propose_supplement');
   });
 
   it('validates finish_food_stage against macro targets and food count', async () => {
@@ -179,6 +258,46 @@ describe('ORDER two-stage agent workflow (M1)', () => {
     });
     expect(resOk.ok).toBe(true);
     expect((resOk.data as any).stage).toBe('SUPPLEMENT');
+
+    // 切回 FOOD 阶段时配方中若保留了已有补剂，finish_food_stage 必须只把普通食材送进 previewMacros，避免逼迫删除补剂
+    const withExistingSupplementPort: any = {
+      designMode: 'ORDER',
+      readDraft: jest.fn().mockResolvedValue({
+        items: [
+          { itemId: 'i1', type: 'FOOD', nutritionFoodId: 'nf-beef', weightG: 100 },
+          { itemId: 's1', type: 'SUPPLEMENT', nutritionFoodId: 'nf-calc', weightG: 3.5 },
+        ],
+      }),
+      previewMacros: jest.fn().mockResolvedValue({
+        totalWeightG: 100,
+        energyKcal: 120,
+        dryMatterG: 28,
+        energyDensityKcalPerKg: 4285,
+        macros: {
+          crudeProtein: { grams: 18, dryMatterPercent: 32 },
+          fat: { grams: 3, dryMatterPercent: 10 },
+          fiber: { grams: 1, dryMatterPercent: 3 },
+          carbohydrate: { grams: 6, dryMatterPercent: 21 },
+        },
+        macroTargets: [
+          { key: 'fat', label: '粗脂肪', status: 'COMPLIANT', value: 10, min: 5, max: 14, unit: '%DM' },
+        ],
+        macroMissingData: [],
+        batch: { itemCount: 1, totalWeightG: 100, energyKcal: 120 },
+      }),
+    };
+    const resPreserved = await executeTool('finish_food_stage', {}, {
+      port: withExistingSupplementPort,
+      catalog: {} as any,
+      knowledge: {} as any,
+      onAsk: jest.fn(),
+    });
+    expect(resPreserved.ok).toBe(true);
+    expect(withExistingSupplementPort.previewMacros).toHaveBeenCalledWith(
+      [{ nutritionFoodId: 'nf-beef', weightG: 100 }],
+      undefined,
+    );
+    expect(resPreserved.summary).toContain('已保留原有 1 项补剂');
   });
 
   it('classifies edible salt and 11 ORDER diversity categories', () => {
@@ -193,7 +312,7 @@ describe('ORDER two-stage agent workflow (M1)', () => {
     expect(summary.missing).toContain('谷物');
   });
 
-  it('edit_recipe in SUPPLEMENT stage permits editing/removing existing SUPPLEMENT items and blocks FOOD edits with reopen_food_stage hint', async () => {
+  it('edit_recipe in SUPPLEMENT stage permits direct supplement add/edit/remove and blocks FOOD edits with reopen_food_stage hint', async () => {
     const port: any = {
       readDraft: jest.fn().mockResolvedValue({
         items: [
@@ -201,6 +320,9 @@ describe('ORDER two-stage agent workflow (M1)', () => {
           { itemId: 'supp-1', name: '碳酸钙粉', type: 'SUPPLEMENT', weightG: 1.5 },
         ],
       }),
+      isSupplementTarget: jest.fn().mockImplementation(async (op: any) =>
+        op.nutritionFoodId === 'nf-supp-zinc',
+      ),
       editRecipe: jest.fn().mockResolvedValue([{ op: 'set_weight', ok: true, message: '已改克数' }]),
       getLastTargetOverrides: () => undefined,
     };
@@ -211,7 +333,36 @@ describe('ORDER two-stage agent workflow (M1)', () => {
       { port, catalog: {} as any, knowledge: {} as any, onAsk: jest.fn(), designStage: 'SUPPLEMENT' },
     );
     expect(allowed.ok).toBe(true);
-    expect(port.editRecipe).toHaveBeenCalledTimes(1);
+    expect(port.editRecipe).toHaveBeenCalledWith(
+      [{ op: 'set_weight', itemId: 'supp-1', weightG: 1.0 }],
+      { allowDirectSupplement: true },
+    );
+
+    // 定制单补剂阶段可直接新增补剂（需带 supplementTargets）
+    const allowedAddSupp = await executeTool(
+      'edit_recipe',
+      {
+        ops: [
+          {
+            op: 'add',
+            nutritionFoodId: 'nf-supp-zinc',
+            weightG: 0.25,
+            supplementTargets: [{ fieldPath: 'minerals.zinc' }],
+          },
+        ],
+      },
+      { port, catalog: {} as any, knowledge: {} as any, onAsk: jest.fn(), designStage: 'SUPPLEMENT' },
+    );
+    expect(allowedAddSupp.ok).toBe(true);
+
+    // 新增补剂没传 supplementTargets 时拒绝并提示
+    const missingTargets = await executeTool(
+      'edit_recipe',
+      { ops: [{ op: 'add', nutritionFoodId: 'nf-supp-zinc', weightG: 0.25 }] },
+      { port, catalog: {} as any, knowledge: {} as any, onAsk: jest.fn(), designStage: 'SUPPLEMENT' },
+    );
+    expect(missingTargets.ok).toBe(false);
+    expect(missingTargets.error?.code).toBe('SUPPLEMENT_TARGET_REQUIRED');
 
     const lockedFood = await executeTool(
       'edit_recipe',
@@ -222,13 +373,13 @@ describe('ORDER two-stage agent workflow (M1)', () => {
     expect(lockedFood.error?.code).toBe('SUPPLEMENT_STAGE_FOOD_LOCKED');
     expect(lockedFood.error?.message).toContain('reopen_food_stage');
 
-    const lockedAdd = await executeTool(
+    const lockedAddFood = await executeTool(
       'edit_recipe',
-      { ops: [{ op: 'add', nutritionFoodId: 'nf-1', weightG: 10 }] },
+      { ops: [{ op: 'add', nutritionFoodId: 'nf-food-chicken', weightG: 10 }] },
       { port, catalog: {} as any, knowledge: {} as any, onAsk: jest.fn(), designStage: 'SUPPLEMENT' },
     );
-    expect(lockedAdd.ok).toBe(false);
-    expect(lockedAdd.error?.code).toBe('SUPPLEMENT_STAGE_FOOD_LOCKED');
+    expect(lockedAddFood.ok).toBe(false);
+    expect(lockedAddFood.error?.code).toBe('SUPPLEMENT_STAGE_FOOD_LOCKED');
   });
 
   it('readNutritionProfilesForAgent normalizes spacing and matches common aliases like protein, fat, energy, 维生素D', async () => {

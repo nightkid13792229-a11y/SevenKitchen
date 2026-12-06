@@ -10,32 +10,58 @@
       <div v-if="activePlan" class="panel-section active-plan-pin">
         <div class="section-title">
           <span>📌 当前营养方案</span>
-          <el-tag size="small" :type="activePlan.confirmedAt ? 'success' : 'warning'" effect="plain">
-            {{ activePlan.confirmedAt ? '已确认生效' : '待确认' }}
-          </el-tag>
+          <div class="active-plan-actions">
+            <el-tag size="small" :type="activePlan.confirmedAt ? 'success' : 'warning'" effect="plain">
+              {{ activePlan.confirmedAt ? '已确认生效' : '待确认' }}
+            </el-tag>
+            <el-button
+              v-if="activePlan.rationale || activePlan.inheritedFrom"
+              size="small"
+              text
+              type="primary"
+              class="plan-overview-btn"
+              @click="planOverviewVisible = true"
+            >
+              方案总览
+            </el-button>
+          </div>
         </div>
         <div class="fact-value">{{ activePlan.summary }}</div>
         <div v-if="activePlan.constraints?.length" class="plan-chip-list">
-          <el-tag
+          <button
             v-for="c in activePlan.constraints"
             :key="`${c.key}-${c.label}`"
-            size="small"
-            type="warning"
-            effect="light"
-            class="plan-chip"
+            type="button"
+            class="plan-chip-btn"
+            title="点击查看设立依据与结论依据"
+            @click="openNumericConstraintDetail(c)"
           >
-            {{ c.label }} {{ formatPlanConstraintRange(c) }}
-          </el-tag>
+            <el-tag
+              size="small"
+              type="warning"
+              effect="light"
+              class="plan-chip plan-chip--clickable"
+            >
+              <span>{{ c.label }} {{ formatPlanConstraintRange(c) }}</span>
+              <span class="plan-chip__info" aria-hidden="true">ⓘ</span>
+            </el-tag>
+          </button>
         </div>
         <div v-if="activePlan.nonNutrient?.length" class="plan-nonnutrient-list">
           <div
             v-for="n in activePlan.nonNutrient"
             :key="`${n.key}-${n.label}`"
-            class="plan-nonnutrient-item"
+            class="plan-nonnutrient-item plan-nonnutrient-item--clickable"
+            role="button"
+            tabindex="0"
+            title="点击查看设立依据与结论依据"
+            @click="openNonNutrientConstraintDetail(n)"
+            @keydown.enter="openNonNutrientConstraintDetail(n)"
           >
             <span class="plan-nonnutrient-label">{{ n.label }}：</span>
             <span class="plan-nonnutrient-value">{{ n.value }}{{ n.unit || '' }}</span>
             <span v-if="n.note" class="plan-nonnutrient-note">（{{ n.note }}）</span>
+            <span class="plan-nonnutrient-detail-cue">详情</span>
           </div>
         </div>
       </div>
@@ -432,6 +458,67 @@
       </div>
     </el-dialog>
 
+    <el-dialog
+      v-model="constraintDetailVisible"
+      :title="constraintDetail ? `${constraintDetail.label} · 约束依据详情` : '约束依据详情'"
+      width="560px"
+      append-to-body
+      destroy-on-close
+    >
+      <div v-if="constraintDetail" class="constraint-detail-body">
+        <div class="constraint-detail-head">
+          <el-tag size="small" :type="constraintDetail.kind === 'NUMERIC' ? 'warning' : 'primary'" effect="light">
+            {{ constraintDetail.kind === 'NUMERIC' ? '数值约束' : '非数值约束' }}
+          </el-tag>
+          <el-tag v-if="constraintDetail.hard !== undefined" size="small" :type="constraintDetail.hard ? 'danger' : 'info'" effect="plain">
+            {{ constraintDetail.hard ? '硬约束' : '参考建议' }}
+          </el-tag>
+          <span class="constraint-detail-value">{{ constraintDetail.requirementText }}</span>
+        </div>
+
+        <div class="constraint-basis-card">
+          <div class="constraint-basis-card__title">一、设立依据</div>
+          <div class="constraint-basis-card__sub">该条约束为何设立（对应狗狗档案或本单订单信息）</div>
+          <div class="constraint-basis-card__text">
+            {{ constraintDetail.establishmentBasis }}
+          </div>
+        </div>
+
+        <div class="constraint-basis-card">
+          <div class="constraint-basis-card__title">二、结论依据</div>
+          <div class="constraint-basis-card__sub">数值或结论出处（知识库来源/观点，或档案/订单直接明确）</div>
+          <div class="constraint-basis-card__text">
+            {{ constraintDetail.conclusionBasis }}
+          </div>
+          <div v-if="constraintDetail.citationId" class="constraint-basis-card__meta">
+            知识库定位：{{ constraintDetail.citationId }}
+          </div>
+        </div>
+      </div>
+    </el-dialog>
+
+    <el-dialog
+      v-model="planOverviewVisible"
+      title="当前营养方案总览"
+      width="600px"
+      append-to-body
+      destroy-on-close
+    >
+      <div v-if="activePlan" class="plan-overview-body">
+        <div v-if="activePlan.inheritedFrom?.name" class="plan-overview-origin">
+          约束沿用自《{{ activePlan.inheritedFrom.name }}》
+        </div>
+        <div class="plan-overview-section">
+          <div class="plan-overview-section__title">方案定位</div>
+          <div class="plan-overview-section__text">{{ activePlan.summary }}</div>
+        </div>
+        <div v-if="activePlan.rationale" class="plan-overview-section">
+          <div class="plan-overview-section__title">理由与建议</div>
+          <div class="plan-overview-section__text plan-overview-section__text--pre">{{ activePlan.rationale }}</div>
+        </div>
+      </div>
+    </el-dialog>
+
   </div>
 </template>
 
@@ -459,6 +546,7 @@ import {
   formatRequestedProteins,
   type AllergyFactSource,
 } from '@/utils/recipeDesigner/dogInsight'
+import { formatPlanConstraintBadge } from '@/utils/recipeDesigner/planConstraints'
 
 const props = defineProps<{
   dogId?: string | null
@@ -487,17 +575,81 @@ const { ensure: ensureStomachOptions, labelOf: stomachLabel } =
 
 const activePlan = computed(() => insight.value?.activeNutritionPlan ?? null)
 
+const planOverviewVisible = ref(false)
+const constraintDetailVisible = ref(false)
+const constraintDetail = ref<{
+  kind: 'NUMERIC' | 'NON_NUTRIENT'
+  label: string
+  requirementText: string
+  hard?: boolean
+  establishmentBasis: string
+  conclusionBasis: string
+  citationId?: string
+} | null>(null)
+
 function formatPlanConstraintRange(c: {
   min: number | null
   max: number | null
   nutrientUnit?: string
   unit: string
 }): string {
-  const unitText = c.nutrientUnit || (c.unit === 'PERCENT_DM' ? '%DM' : c.unit)
-  if (c.min != null && c.max != null) return `${c.min}–${c.max} ${unitText}`
-  if (c.min != null) return `≥ ${c.min} ${unitText}`
-  if (c.max != null) return `≤ ${c.max} ${unitText}`
-  return unitText
+  return formatPlanConstraintBadge(c)
+}
+
+function openNumericConstraintDetail(c: {
+  label: string
+  min: number | null
+  max: number | null
+  unit: string
+  nutrientUnit?: string
+  source?: string
+  basis?: string
+  citationId?: string
+  establishmentBasis?: string
+  conclusionBasis?: string
+  hard?: boolean
+}) {
+  const legacyConclusion = [c.source, c.basis].filter(Boolean).join(' · ')
+  constraintDetail.value = {
+    kind: 'NUMERIC',
+    label: c.label,
+    requirementText: `${c.label} ${formatPlanConstraintRange(c)}`,
+    hard: c.hard,
+    establishmentBasis:
+      c.establishmentBasis?.trim() ||
+      '该历史方案生成于新版双板块依据上线前，暂未单独拆分设立依据；可点击右上角「方案总览」查看整体说明。',
+    conclusionBasis:
+      c.conclusionBasis?.trim() ||
+      legacyConclusion ||
+      '由狗狗档案/本单订单或营养师直接明确，无需额外知识库来源。',
+    citationId: c.citationId?.trim() || undefined,
+  }
+  constraintDetailVisible.value = true
+}
+
+function openNonNutrientConstraintDetail(n: {
+  label: string
+  value: string
+  unit?: string
+  note?: string
+  establishmentBasis?: string
+  conclusionBasis?: string
+  hard?: boolean
+}) {
+  constraintDetail.value = {
+    kind: 'NON_NUTRIENT',
+    label: n.label,
+    requirementText: `${n.value}${n.unit || ''}`,
+    hard: n.hard,
+    establishmentBasis:
+      n.establishmentBasis?.trim() ||
+      '该历史方案生成于新版双板块依据上线前，暂未单独拆分设立依据；可点击右上角「方案总览」查看整体说明。',
+    conclusionBasis:
+      n.conclusionBasis?.trim() ||
+      n.note?.trim() ||
+      '由狗狗档案/本单订单或营养师直接明确，无需知识库来源。',
+  }
+  constraintDetailVisible.value = true
 }
 
 const TARGET_GOAL_LABELS: Record<string, string> = {
@@ -1018,11 +1170,39 @@ defineExpose({ loadInsight })
   margin-bottom: 4px;
   border: 1px solid #d9ecff !important;
 }
+.active-plan-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.plan-overview-btn {
+  padding: 0 4px;
+  height: auto;
+  font-size: 12px;
+}
 .plan-chip-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
   margin-top: 6px;
+}
+.plan-chip-btn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.plan-chip--clickable {
+  cursor: pointer;
+  transition: filter 0.15s ease;
+}
+.plan-chip-btn:hover .plan-chip--clickable {
+  filter: brightness(0.95);
+}
+.plan-chip__info {
+  margin-left: 4px;
+  opacity: 0.72;
+  font-size: 11px;
 }
 .plan-nonnutrient-list {
   display: flex;
@@ -1036,6 +1216,94 @@ defineExpose({ loadInsight })
   font-size: 12px;
   line-height: 1.45;
   color: #303133;
+}
+.plan-nonnutrient-item--clickable {
+  cursor: pointer;
+  padding: 3px 5px;
+  margin: 0 -5px;
+  border-radius: 4px;
+  transition: background-color 0.15s ease;
+}
+.plan-nonnutrient-item--clickable:hover {
+  background: rgba(64, 158, 255, 0.08);
+}
+.plan-nonnutrient-detail-cue {
+  margin-left: 6px;
+  color: #409eff;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.constraint-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.constraint-detail-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #ebeef5;
+}
+.constraint-detail-value {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+.constraint-basis-card {
+  background: #f8fafc;
+  border: 1px solid #e4e7ed;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.constraint-basis-card__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+.constraint-basis-card__sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #909399;
+}
+.constraint-basis-card__text {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #303133;
+  white-space: pre-wrap;
+}
+.constraint-basis-card__meta {
+  margin-top: 8px;
+  font-size: 11px;
+  color: #909399;
+}
+.plan-overview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.plan-overview-origin {
+  font-size: 12px;
+  color: #409eff;
+  background: #ecf5ff;
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+.plan-overview-section__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 4px;
+}
+.plan-overview-section__text {
+  font-size: 13px;
+  line-height: 1.65;
+  color: #606266;
+}
+.plan-overview-section__text--pre {
+  white-space: pre-wrap;
 }
 .plan-nonnutrient-label {
   font-weight: 600;

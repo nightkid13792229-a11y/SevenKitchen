@@ -293,7 +293,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
         '预处理不要填：系统会按“原料 + 营养档案”自动带出最近一次确认写法；没有历史时留空，由编辑器提醒人工补。' +
         '营养档案状态必须与制作步骤/克数口径一致：需预煮的原料选熟档案并按熟重，不需要预煮的选生档案并按生重。' +
         '换营养档案用 update_item + nutritionFoodId，不要用 add/replace 重加原料；换档案前先 read_draft 看当前档案。' +
-        '补剂不能用本工具加或换：必须用 propose_supplement 提交提案，等人工确认后才写入，直接加会被拒绝。' +
+        '定制单（ORDER）补剂阶段可直接用本工具新增/替换/调重/删除已开启采购的补剂（新增补剂须附带 supplementTargets）；产品线（CATALOG）补剂须用 propose_supplement 提交提案。' +
         '补剂目标只传 fieldPath（营养素字段），具体数值由系统按档案计算。',
       parameters: {
         type: 'object',
@@ -757,18 +757,20 @@ export async function executeTool(
             item.nutritionFoodId &&
             item.weightG > 0,
         );
+        const existingSupplements = draft.items.filter(
+          (item) => item.type === 'SUPPLEMENT' && item.weightG > 0,
+        );
         if (foodItems.length === 0) {
           return fail(
             'FOOD_STAGE_INCOMPLETE',
             '当前草稿还没有任何有效食材，请先写入至少 1 项食材再切换补剂阶段。',
           );
         }
-        const previewItems = draft.items
-          .filter((item) => item.nutritionFoodId && item.weightG > 0)
-          .map((item) => ({
-            nutritionFoodId: item.nutritionFoodId!,
-            weightG: item.weightG,
-          }));
+        // 只拿普通食材做宏量校验，自动忽略配方里已有的补剂，避免从补剂阶段切回调主食材后被迫删补剂。
+        const previewItems = foodItems.map((item) => ({
+          nutritionFoodId: item.nutritionFoodId!,
+          weightG: item.weightG,
+        }));
         const macroSummary = await context.port.previewMacros(
           previewItems,
           context.plan,
@@ -798,9 +800,13 @@ export async function executeTool(
             `宏量指标尚未达标：${detail}。请继续微调食材克数后再调用 finish_food_stage。`,
           );
         }
+        const preservedHint =
+          existingSupplements.length > 0
+            ? `（配方中已保留原有 ${existingSupplements.length} 项补剂，无需删除重加）`
+            : '';
         return ok(
           { stage: 'SUPPLEMENT', macroSummary },
-          `食材与宏量阶段已达标（共 ${foodItems.length} 种主食材），已切换到补剂与完整评估阶段（SUPPLEMENT）。现在请调用 assess 检查全项营养并补充所需补剂。`,
+          `食材与宏量阶段已达标（共 ${foodItems.length} 种主食材）${preservedHint}，已切换到补剂与完整评估阶段（SUPPLEMENT）。现在请调用 assess 检查全项营养并直接用 edit_recipe 调整或增补所需补剂。`,
         );
       }
 
@@ -881,18 +887,48 @@ export async function executeTool(
           return fail('INVALID_ARGUMENT', parsed.message);
         }
         if (context.designStage === 'SUPPLEMENT') {
-          const disallowedOp = parsed.ops.find(
-            (op) => op.op === 'add' || op.op === 'replace',
-          );
-          if (disallowedOp) {
-            return fail(
-              'SUPPLEMENT_STAGE_FOOD_LOCKED',
-              '当前处于补剂阶段（SUPPLEMENT），edit_recipe 仅允许调整或删除已有补剂用量（新增补剂请用 propose_supplement）；如需调整主食材克重、蛋白/宏量占比或替换食材，请先调用 reopen_food_stage 切回食材阶段。',
-            );
-          }
           const draft = await context.port.readDraft();
           const byId = new Map(draft.items.map((item) => [item.itemId, item]));
           for (const op of parsed.ops) {
+            if (op.op === 'add') {
+              const isSupp =
+                typeof context.port.isSupplementTarget === 'function'
+                  ? await context.port.isSupplementTarget(op)
+                  : false;
+              if (!isSupp) {
+                return fail(
+                  'SUPPLEMENT_STAGE_FOOD_LOCKED',
+                  '当前处于补剂阶段（SUPPLEMENT），edit_recipe 仅允许新增或调整补剂；如需新增主食材或调整宏量占比，请先调用 reopen_food_stage 切回食材阶段。',
+                );
+              }
+              if (!op.supplementTargets || op.supplementTargets.length === 0) {
+                return fail(
+                  'SUPPLEMENT_TARGET_REQUIRED',
+                  '新增补剂时必须提供 supplementTargets（如 [{ fieldPath: "minerals.calcium" }]），标明补充的目标营养素。',
+                );
+              }
+              continue;
+            }
+            if (op.op === 'replace') {
+              const target = byId.get(op.itemId);
+              if (target && target.type !== 'SUPPLEMENT') {
+                return fail(
+                  'SUPPLEMENT_STAGE_FOOD_LOCKED',
+                  `「${target.name}」是普通食材，当前处于补剂阶段（SUPPLEMENT），请先调用 reopen_food_stage 切回食材阶段再替换主食材。`,
+                );
+              }
+              const isSupp =
+                typeof context.port.isSupplementTarget === 'function'
+                  ? await context.port.isSupplementTarget(op)
+                  : false;
+              if (!isSupp) {
+                return fail(
+                  'SUPPLEMENT_STAGE_FOOD_LOCKED',
+                  '当前处于补剂阶段（SUPPLEMENT），替换目标也必须是补剂；如需替换为普通食材，请先调用 reopen_food_stage 切回食材阶段。',
+                );
+              }
+              continue;
+            }
             if ('itemId' in op) {
               const target = byId.get(op.itemId);
               if (target && target.type !== 'SUPPLEMENT') {
@@ -916,7 +952,12 @@ export async function executeTool(
           trackNutrients.length > 0
             ? await context.port.assess(trackOverrides)
             : null;
-        const results = await context.port.editRecipe(parsed.ops);
+        const results =
+          context.designStage === 'SUPPLEMENT'
+            ? await context.port.editRecipe(parsed.ops, {
+                allowDirectSupplement: true,
+              })
+            : await context.port.editRecipe(parsed.ops);
         const failed = results.filter((item) => !item.ok);
         let impact:
           | Array<{

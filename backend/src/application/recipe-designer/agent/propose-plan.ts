@@ -31,6 +31,10 @@ export interface AgentPlanConstraint {
   source: string;
   /** 知识库引用 id（可选）；阶段 2 用它把约束落到评估目标 */
   citationId?: string;
+  /** 设立依据：为什么设立该约束，明确对应哪条狗狗档案信息或本单订单信息 */
+  establishmentBasis?: string;
+  /** 结论依据：该数值/结论来自知识库哪一来源或观点，或直接由主人/营养师在档案/订单明确 */
+  conclusionBasis?: string;
   hard: boolean;
 }
 
@@ -40,6 +44,10 @@ export interface AgentPlanNonNutrientConstraint {
   value: string;
   unit?: string;
   note?: string;
+  /** 设立依据：为什么设立该约束，明确对应哪条狗狗档案信息或本单订单信息 */
+  establishmentBasis?: string;
+  /** 结论依据：该要求来自知识库哪一来源或观点，或直接由主人/营养师在档案/订单明确 */
+  conclusionBasis?: string;
   hard: boolean;
 }
 
@@ -65,6 +73,11 @@ export interface AgentNutritionPlan {
   notes?: string;
   /** 有值时表示两组约束沿用自该方案；摘要/理由仍是本份自己的。 */
   inheritedFrom?: AgentPlanInheritedFrom;
+  /**
+   * 定制单（ORDER）已有已确认方案时，revise_plan 提交的待确认修订版：
+   * 挂在这里不覆盖当前生效的 constraints/nonNutrient，等人工点「确认覆盖更新」后再正式生效。
+   */
+  pendingRevision?: Omit<AgentNutritionPlan, 'pendingRevision'>;
 }
 
 export interface AgentSelectionItem {
@@ -144,6 +157,18 @@ export const PROPOSE_PLAN_TOOL: DeepSeekToolDefinition = {
                 description:
                   '只填 kb_find/kb_read 返回过的 documentId:pageNo 或 anchor；没有就留空。短标签放 basis/source。',
               },
+              establishmentBasis: {
+                type: 'string',
+                maxLength: 500,
+                description:
+                  '设立依据：说明为什么设立这条约束，必须具体指向触发它的狗狗档案信息或本单订单信息（如“本单备注：去年有过胆泥淤积”“过敏档案：牛肉（确诊）”“主人/营养师明确要求”）。',
+              },
+              conclusionBasis: {
+                type: 'string',
+                maxLength: 500,
+                description:
+                  '结论依据：说明该数值/结论的依据——来自知识库时写明书目、章节与核心观点；若为主人或营养师在档案/订单中直接明确的要求，写明“由狗狗主人/营养师在档案或订单中直接明确，无需知识库来源”。',
+              },
               hard: { type: 'boolean' },
             },
             required: ['key', 'label', 'unit', 'source'],
@@ -161,6 +186,18 @@ export const PROPOSE_PLAN_TOOL: DeepSeekToolDefinition = {
               value: { type: 'string' },
               unit: { type: 'string' },
               note: { type: 'string' },
+              establishmentBasis: {
+                type: 'string',
+                maxLength: 500,
+                description:
+                  '设立依据：说明为什么设立这条非数值约束，具体指向哪条狗狗档案信息或本单订单信息。',
+              },
+              conclusionBasis: {
+                type: 'string',
+                maxLength: 500,
+                description:
+                  '结论依据：说明该要求来自知识库哪一来源/观点，或注明“由狗狗主人/营养师在档案或订单中直接明确，无需知识库来源”。',
+              },
               hard: { type: 'boolean' },
             },
             required: ['key', 'label', 'value'],
@@ -380,6 +417,20 @@ function normalizeConstraint(
     ...(readOptionalText(input.citationId, 200)
       ? { citationId: readOptionalText(input.citationId, 200)! }
       : {}),
+    ...(readOptionalText(input.establishmentBasis, 500)
+      ? {
+          establishmentBasis: stripMedicationSentences(
+            readOptionalText(input.establishmentBasis, 500)!,
+          ),
+        }
+      : {}),
+    ...(readOptionalText(input.conclusionBasis, 500)
+      ? {
+          conclusionBasis: stripMedicationSentences(
+            readOptionalText(input.conclusionBasis, 500)!,
+          ),
+        }
+      : {}),
     hard: input.hard !== false,
   };
 }
@@ -398,6 +449,20 @@ function normalizeNonNutrient(
       : {}),
     ...(readOptionalText(input.note, 1000)
       ? { note: readOptionalText(input.note, 1000)! }
+      : {}),
+    ...(readOptionalText(input.establishmentBasis, 500)
+      ? {
+          establishmentBasis: stripMedicationSentences(
+            readOptionalText(input.establishmentBasis, 500)!,
+          ),
+        }
+      : {}),
+    ...(readOptionalText(input.conclusionBasis, 500)
+      ? {
+          conclusionBasis: stripMedicationSentences(
+            readOptionalText(input.conclusionBasis, 500)!,
+          ),
+        }
       : {}),
     hard: input.hard !== false,
   };

@@ -565,11 +565,15 @@ export class RecipeDraftPort {
   }
 
   /** 一次可执行多个编辑操作；返回每一条的结果。 */
-  async editRecipe(ops: RecipeEditOp[]): Promise<EditRecipeResult[]> {
+  async editRecipe(
+    ops: RecipeEditOp[],
+    options?: { allowDirectSupplement?: boolean },
+  ): Promise<EditRecipeResult[]> {
     const results: EditRecipeResult[] = [];
     let beforeItems: Map<string, any> | null = null;
+    const allowDirectSupplement = options?.allowDirectSupplement === true;
 
-    const getBeforeItem = async (itemId: string): Promise<any | null> => {
+    const loadBeforeItems = async (): Promise<Map<string, any>> => {
       if (!beforeItems) {
         const draft = (await this.designer.getDraft(
           this.draftId,
@@ -581,7 +585,12 @@ export class RecipeDraftPort {
           ),
         );
       }
-      return beforeItems.get(itemId) ?? null;
+      return beforeItems;
+    };
+
+    const getBeforeItem = async (itemId: string): Promise<any | null> => {
+      const map = await loadBeforeItems();
+      return map.get(itemId) ?? null;
     };
 
     const getHistory = async (
@@ -599,18 +608,43 @@ export class RecipeDraftPort {
     for (const op of ops) {
       try {
         if (op.op === 'add') {
-          /**
-           * 补剂只能经提案进入配方（人工点“加入配方”才写）。
-           * 这里是硬闸：模型用 edit_recipe 直接加补剂会被拒绝，避免绕过人工确认。
-           */
-          if (await this.isSupplementTarget(op)) {
-            results.push({
-              op: 'add',
-              ok: false,
-              message:
-                '补剂不能直接加入配方：请用 propose_supplement 提交提案，等人工确认后由系统写入。',
-            });
-            continue;
+          const suppInfo = await this.getSupplementTargetInfo(op);
+          if (suppInfo.isSupplement) {
+            if (!allowDirectSupplement) {
+              /**
+               * 产品线（CATALOG）补剂只能经提案进入配方（人工点“加入配方”才写）。
+               */
+              results.push({
+                op: 'add',
+                ok: false,
+                message:
+                  '补剂不能直接加入配方：请用 propose_supplement 提交提案，等人工确认后由系统写入。',
+              });
+              continue;
+            }
+            if (!suppInfo.procurementEnabled) {
+              results.push({
+                op: 'add',
+                ok: false,
+                message: `「${suppInfo.ingredientName ?? '该补剂'}」未开启采购开关，不可写入配方；请改选已开启采购的补剂。`,
+              });
+              continue;
+            }
+            const existingMap = await loadBeforeItems();
+            const duplicate = Array.from(existingMap.values()).find(
+              (item: any) =>
+                item?.nutritionFoodId &&
+                op.nutritionFoodId &&
+                String(item.nutritionFoodId) === String(op.nutritionFoodId),
+            );
+            if (duplicate) {
+              results.push({
+                op: 'add',
+                ok: false,
+                message: `该补剂已在配方中（itemId=${duplicate.id}），请使用 set_weight 或 update_item 直接调整克重，不要重复添加。`,
+              });
+              continue;
+            }
           }
           const created = (await this.designer.addItem(
             this.draftId,
@@ -623,6 +657,12 @@ export class RecipeDraftPort {
             } as any,
             this.access,
           )) as any;
+          if (created?.id) {
+            (beforeItems as Map<string, any> | null)?.set(
+              String(created.id),
+              created,
+            );
+          }
           const after = String(
             created?.preparationMethod ?? op.preparationMethod ?? '',
           ).trim();
@@ -702,14 +742,25 @@ export class RecipeDraftPort {
         }
 
         if (op.op === 'replace') {
-          if (await this.isSupplementTarget(op)) {
-            results.push({
-              op: 'replace',
-              ok: false,
-              message:
-                '补剂不能通过替换加入配方：请用 propose_supplement 提交提案，等人工确认后由系统写入。',
-            });
-            continue;
+          const suppInfo = await this.getSupplementTargetInfo(op);
+          if (suppInfo.isSupplement) {
+            if (!allowDirectSupplement) {
+              results.push({
+                op: 'replace',
+                ok: false,
+                message:
+                  '补剂不能通过替换加入配方：请用 propose_supplement 提交提案，等人工确认后由系统写入。',
+              });
+              continue;
+            }
+            if (!suppInfo.procurementEnabled) {
+              results.push({
+                op: 'replace',
+                ok: false,
+                message: `「${suppInfo.ingredientName ?? '该补剂'}」未开启采购开关，不可替换进配方；请改选已开启采购的补剂。`,
+              });
+              continue;
+            }
           }
           // 用事务版 replaceItem：失败不删旧项，保留排序/计入开关/预处理/补剂目标。
           await this.designer.replaceItem(
@@ -738,18 +789,44 @@ export class RecipeDraftPort {
    * 这个操作的目标是不是补剂。判断失败（档案不存在等）交给后续写入自己报错，
    * 这里不要把正常错误吞成“补剂”。
    */
-  private async isSupplementTarget(op: {
+  async isSupplementTarget(op: {
     nutritionFoodId?: string;
     ingredientId?: string;
   }): Promise<boolean> {
-    if (!op.nutritionFoodId) return false;
+    const info = await this.getSupplementTargetInfo(op);
+    return info.isSupplement;
+  }
+
+  async getSupplementTargetInfo(op: {
+    nutritionFoodId?: string;
+    ingredientId?: string;
+  }): Promise<{
+    isSupplement: boolean;
+    procurementEnabled: boolean;
+    ingredientName?: string;
+  }> {
+    if (!op.nutritionFoodId) {
+      return { isSupplement: false, procurementEnabled: false };
+    }
     try {
-      return await this.designer.isSupplementNutritionFoodTarget({
+      if (
+        typeof (this.designer as any).getSupplementNutritionFoodTargetInfo ===
+        'function'
+      ) {
+        return await (this.designer as any).getSupplementNutritionFoodTargetInfo(
+          {
+            nutritionFoodId: op.nutritionFoodId,
+            ingredientId: op.ingredientId,
+          },
+        );
+      }
+      const isSupplement = await this.designer.isSupplementNutritionFoodTarget({
         nutritionFoodId: op.nutritionFoodId,
         ingredientId: op.ingredientId,
       });
+      return { isSupplement, procurementEnabled: isSupplement };
     } catch {
-      return false;
+      return { isSupplement: false, procurementEnabled: false };
     }
   }
 

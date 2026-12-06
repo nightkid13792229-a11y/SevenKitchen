@@ -113,7 +113,7 @@
         <div v-if="activeEntry.overriddenByPlan" class="detail-row">
           <span>FEDIAF 原标准</span>
           <span class="detail-sub">
-            {{ formatOverrideRange(activeEntry.baseMinValue, activeEntry.baseMaxValue, activeEntry.unit) }}
+            {{ formatOverrideRange(activeEntry.baseMinValue, activeEntry.baseMaxValue, activeEntry.unit, basisLabel(activeEntry)) }}
             <template v-if="activeEntry.planSource || activeEntry.planBasis">
               （依据：{{ [activeEntry.planSource, activeEntry.planBasis].filter(Boolean).join(' · ') }}）
             </template>
@@ -466,8 +466,10 @@ function formatOverrideRange(
   min: number | null | undefined,
   max: number | null | undefined,
   unit?: string | null,
+  basis?: string | null,
 ): string {
-  const u = unit ? ` ${unit}` : ''
+  const unitWithBasis = [unit, basis].filter(Boolean).join('/')
+  const u = unitWithBasis ? ` ${unitWithBasis}` : ''
   if (min != null && max != null) return `${min}–${max}${u}`
   if (min != null) return `≥ ${min}${u}`
   if (max != null) return `≤ ${max}${u}`
@@ -475,8 +477,9 @@ function formatOverrideRange(
 }
 
 function buildPlanOverrideTooltip(entry: GroupedAssessmentEntry): string {
-  const baseText = formatOverrideRange(entry.baseMinValue, entry.baseMaxValue, entry.unit)
-  const activeText = formatOverrideRange(entry.minValue, entry.maxValue, entry.unit)
+  const basis = basisLabel(entry)
+  const baseText = formatOverrideRange(entry.baseMinValue, entry.baseMaxValue, entry.unit, basis)
+  const activeText = formatOverrideRange(entry.minValue, entry.maxValue, entry.unit, basis)
   const source = [entry.planSource, entry.planBasis].filter(Boolean).join(' · ')
   return `FEDIAF 原范围：${baseText} → 临床约束：${activeText}${source ? `（${source}）` : ''}`
 }

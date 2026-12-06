@@ -45,6 +45,15 @@ export interface FediafAssessmentTarget {
   baseMaxValue?: number | null;
   planSource?: string | null;
   planBasis?: string | null;
+  /** % DM 临床约束延后到 assessRecipeDraft 按配方实际干物质热密换算成每 1000 kcal。 */
+  planDryMatterOverride?: {
+    minValue: number | null;
+    maxValue: number | null;
+    unit: string;
+    fallbackMinValue: number | null;
+    fallbackMaxValue: number | null;
+    rawLabel?: string;
+  };
 }
 
 export interface AssessmentTargetOverride {
@@ -62,6 +71,9 @@ export interface AssessmentTargetOverride {
   citationId: string;
   source?: string | null;
   basisLabel?: string | null;
+  explicitMin?: boolean;
+  explicitMax?: boolean;
+  rawDryMatterLabel?: string;
 }
 
 export interface DesignRecipeAssessmentItemInput {
@@ -120,4 +132,13 @@ export interface AssessmentEntry {
   baseMaxValue?: number | null;
   planSource?: string | null;
   planBasis?: string | null;
+  /** % DM 临床约束延后到 assessRecipeDraft 按配方实际干物质热密换算成每 1000 kcal。 */
+  planDryMatterOverride?: {
+    minValue: number | null;
+    maxValue: number | null;
+    unit: string;
+    fallbackMinValue: number | null;
+    fallbackMaxValue: number | null;
+    rawLabel?: string;
+  };
 }

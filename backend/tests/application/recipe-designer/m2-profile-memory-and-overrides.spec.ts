@@ -167,4 +167,149 @@ describe('M2 profile memory, full-chain clinical overrides & dog insight enrichm
     expect(insight.checkupRecords?.[0]?.findings).toBe('体检结论 6');
     expect(insight.activeNutritionPlan?.summary).toBe('低脂护胰');
   });
+
+  it('converts % DM clinical override to PER_1000_KCAL_ME when energy data is present, guards severe restriction, and falls back when energy is missing', async () => {
+    const service = Object.create(RecipeDesignerService.prototype) as any;
+    service.logger = { warn: jest.fn() };
+    service.prisma = {
+      recipeDesignAgentSession: {
+        findFirst: jest.fn().mockResolvedValue({
+          planConfirmedAt: new Date('2026-12-01T00:00:00Z'),
+          phase: 'DESIGN',
+          plan: {
+            summary: '肝病/胰腺低脂适度蛋白方案',
+            constraints: [
+              {
+                key: 'fat',
+                label: '脂肪',
+                min: null,
+                max: 15,
+                unit: 'PERCENT_DM',
+                basis: '限脂 ≤15% DM',
+                source: 'SACN5',
+                hard: true,
+              },
+              {
+                key: 'protein',
+                label: '蛋白质',
+                min: null,
+                max: 14,
+                unit: 'PERCENT_DM',
+                basis: '重度限蛋白 ≤14% DM',
+                source: 'SACN5',
+                hard: true,
+              },
+            ],
+            nonNutrient: [],
+          },
+        }),
+      },
+    };
+
+    const baseTargets: FediafAssessmentTarget[] = [
+      {
+        nutrientKey: 'fat',
+        label: '粗脂肪',
+        category: 'MACRO',
+        expressionBasis: 'PER_1000_KCAL_ME',
+        unit: 'g',
+        minValue: 13.75,
+        maxValue: null,
+        fieldPaths: ['macros.crudeFat'],
+      },
+      {
+        nutrientKey: 'fat',
+        label: '粗脂肪',
+        category: 'MACRO',
+        expressionBasis: 'PER_100G_DRY_MATTER',
+        unit: 'g',
+        minValue: 5.5,
+        maxValue: 30,
+        fieldPaths: ['macros.crudeFat'],
+      },
+      {
+        nutrientKey: 'protein',
+        label: '粗蛋白',
+        category: 'MACRO',
+        expressionBasis: 'PER_1000_KCAL_ME',
+        unit: 'g',
+        minValue: 45,
+        maxValue: null,
+        fieldPaths: ['macros.crudeProtein'],
+      },
+      {
+        nutrientKey: 'protein',
+        label: '粗蛋白',
+        category: 'MACRO',
+        expressionBasis: 'PER_100G_DRY_MATTER',
+        unit: 'g',
+        minValue: 18,
+        maxValue: null,
+        fieldPaths: ['macros.crudeProtein'],
+      },
+    ];
+
+    const effective = await service.resolveEffectiveTargetsForDraft('draft-1', baseTargets);
+
+    // 1. With valid energy density, % DM evaluates in PER_1000_KCAL_ME and guards severe max < FEDIAF min
+    const assessed = assessRecipeDraft({
+      scenario: 'ADULT_MER_95',
+      targets: effective,
+      items: [
+        {
+          id: 'i1',
+          name: '鸡胸肉与米饭',
+          weightG: 100,
+          nutritionProfile: {
+            meta: { rawBasisType: 'PER_100_G' },
+            macros: {
+              moisture: 70,
+              crudeProtein: 10, // 33.3% DM
+              crudeFat: 3,      // 10% DM -> compliant under <= 15% DM
+              fiber: 0,
+              ash: 1,
+            },
+          } as any,
+        },
+      ],
+    });
+    const fatGroup = assessed.groupedEntries.find((e) => e.nutrientKey === 'fat');
+    expect(fatGroup?.expressionBasis).toBe('PER_1000_KCAL_ME');
+    expect(fatGroup?.minValue).toBe(13.75);
+    const expectedMax = Math.round(((15 * 1000) / assessed.dryMatterEnergyKcalPer100g!) * 100) / 100;
+    expect(fatGroup?.maxValue).toBe(expectedMax);
+    expect(fatGroup?.status).toBe('COMPLIANT');
+    expect(fatGroup?.planBasis).toContain('原临床约束 ≤ 15% DM');
+
+    const proteinGroup = assessed.groupedEntries.find((e) => e.nutrientKey === 'protein');
+    expect(proteinGroup?.expressionBasis).toBe('PER_1000_KCAL_ME');
+    // Severe clinical max (< 45 g/1000kcal) drops conflicting FEDIAF min so status cleanly evaluates EXCESS
+    expect(proteinGroup?.minValue).toBeNull();
+    expect(proteinGroup?.status).toBe('EXCESS');
+
+    // 2. When energy data is missing, safely falls back to PER_100G_DRY_MATTER
+    const fallbackAssessed = assessRecipeDraft({
+      scenario: 'ADULT_MER_95',
+      targets: effective,
+      items: [
+        {
+          id: 'i2',
+          name: '缺灰分原料',
+          weightG: 100,
+          nutritionProfile: {
+            meta: { rawBasisType: 'PER_100_G' },
+            macros: {
+              moisture: 70,
+              crudeProtein: 10,
+              crudeFat: 3,
+              fiber: 0,
+            },
+          } as any,
+        },
+      ],
+    });
+    const fallbackFat = fallbackAssessed.groupedEntries.find((e) => e.nutrientKey === 'fat');
+    expect(fallbackFat?.expressionBasis).toBe('PER_100G_DRY_MATTER');
+    expect(fallbackFat?.maxValue).toBe(15);
+  });
 });

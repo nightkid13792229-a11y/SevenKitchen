@@ -7990,8 +7990,10 @@ export class RecipeDesignerService {
         }
         return converted;
       };
-      const minValue = toTargetUnit(override.minValue);
-      const maxValue = toTargetUnit(override.maxValue);
+      const rawMinValue = toTargetUnit(override.minValue);
+      const rawMaxValue = toTargetUnit(override.maxValue);
+      let minValue = rawMinValue;
+      let maxValue = rawMaxValue;
       if (
         (minValue !== null && !Number.isFinite(minValue)) ||
         (maxValue !== null && !Number.isFinite(maxValue))
@@ -8000,11 +8002,77 @@ export class RecipeDesignerService {
           `目标覆盖 ${override.nutrientKey} 的上下限必须是数字或 null`,
         );
       }
+      // 临床单侧加严（未显式写另一侧）可能比 FEDIAF 默认另一侧更严：放开未声明的一侧，仅双方显式冲突才拦截
       if (minValue !== null && maxValue !== null && minValue > maxValue) {
-        throw new BadRequestException(
-          `目标覆盖 ${override.nutrientKey} 的下限不能大于上限`,
-        );
+        if (override.explicitMin === false && override.explicitMax !== false) {
+          minValue = null;
+        } else if (
+          override.explicitMax === false &&
+          override.explicitMin !== false
+        ) {
+          maxValue = null;
+        } else {
+          throw new BadRequestException(
+            `目标覆盖 ${override.nutrientKey} 的下限不能大于上限`,
+          );
+        }
       }
+      const isPlanGeneratedOverride =
+        override.explicitMin !== undefined || override.explicitMax !== undefined;
+      const kcalBase =
+        override.basis === 'DM' && isPlanGeneratedOverride
+          ? candidates.find(
+              (target) => target.expressionBasis === 'PER_1000_KCAL_ME',
+            )
+          : undefined;
+      if (kcalBase) {
+        const kcalUnit = String(kcalBase.unit ?? '').trim();
+        const convertToKcalUnit = (value: number | null): number | null => {
+          if (value === null) return null;
+          if (
+            !fromUnit ||
+            !kcalUnit ||
+            fromUnit.toLowerCase() === kcalUnit.toLowerCase()
+          ) {
+            return value;
+          }
+          const converted = convertNutrientValue(value, fromUnit, kcalUnit);
+          return converted === null ? null : converted;
+        };
+        const explicitDmMin =
+          override.explicitMin === false ? null : convertToKcalUnit(override.minValue);
+        const explicitDmMax =
+          override.explicitMax === false ? null : convertToKcalUnit(override.maxValue);
+        const hasValidKcalSides =
+          (override.explicitMin === false || explicitDmMin !== null) &&
+          (override.explicitMax === false || explicitDmMax !== null);
+        if (hasValidKcalSides) {
+          result.push({
+            ...kcalBase,
+            expressionBasis: 'PER_1000_KCAL_ME',
+            unit: kcalUnit || targetUnit,
+            minValue: kcalBase.minValue,
+            maxValue: kcalBase.maxValue,
+            overriddenByPlan: true,
+            baseMinValue: kcalBase.minValue,
+            baseMaxValue: kcalBase.maxValue,
+            ...(override.source ? { planSource: override.source } : {}),
+            ...(override.basisLabel ? { planBasis: override.basisLabel } : {}),
+            planDryMatterOverride: {
+              minValue: explicitDmMin,
+              maxValue: explicitDmMax,
+              unit: kcalUnit || targetUnit,
+              fallbackMinValue: minValue,
+              fallbackMaxValue: maxValue,
+              ...(override.rawDryMatterLabel
+                ? { rawLabel: override.rawDryMatterLabel }
+                : {}),
+            },
+          });
+          continue;
+        }
+      }
+
       result.push({
         ...base,
         expressionBasis: desiredBasis,

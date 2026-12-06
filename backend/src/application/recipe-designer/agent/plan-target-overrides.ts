@@ -113,6 +113,17 @@ export function buildPlanTargetOverrides(
       continue;
     }
 
+    const rawDryMatterLabel =
+      basis === 'DM'
+        ? constraint.min !== null && constraint.max !== null
+          ? `${constraint.min}–${constraint.max}% DM`
+          : constraint.min !== null
+            ? `≥ ${constraint.min}% DM`
+            : constraint.max !== null
+              ? `≤ ${constraint.max}% DM`
+              : undefined
+        : undefined;
+
     overrides.push({
       nutrientKey: base.nutrientKey,
       basis,
@@ -122,6 +133,9 @@ export function buildPlanTargetOverrides(
       citationId: constraint.citationId ?? 'plan',
       ...(constraint.source ? { source: constraint.source } : {}),
       ...(constraint.basis ? { basisLabel: constraint.basis } : {}),
+      explicitMin: constraint.min !== null,
+      explicitMax: constraint.max !== null,
+      ...(rawDryMatterLabel ? { rawDryMatterLabel } : {}),
     });
   }
 

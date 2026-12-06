@@ -271,7 +271,10 @@ export function assessRecipeDraft(
     dryMatterG,
   );
 
-  const assessedEntries = input.targets.map((target) =>
+  const effectiveTargets = input.targets.map((target) =>
+    resolvePlanDryMatterTarget(target, dryMatterEnergyKcalPer100g),
+  );
+  const assessedEntries = effectiveTargets.map((target) =>
     assessTarget(target, input.items, energyTotal, moistureTotal, dryMatterG),
   );
   const arginineAdjustedEntries = applyArginineProteinMinimumAdjustment(
@@ -364,12 +367,26 @@ function applyArginineProteinMinimumAdjustment(
     return entries;
   }
 
-  const baseProteinDryMatter = entries.find(
+  const dmProteinEntry = entries.find(
     (entry) =>
       CRUDE_PROTEIN_NUTRIENT_KEYS.has(entry.nutrientKey) &&
       entry.expressionBasis === 'PER_100G_DRY_MATTER' &&
       entry.minValue !== null,
-  )?.minValue;
+  );
+  const kcalProteinEntry =
+    dmProteinEntry == null
+      ? entries.find(
+          (entry) =>
+            CRUDE_PROTEIN_NUTRIENT_KEYS.has(entry.nutrientKey) &&
+            entry.expressionBasis === 'PER_1000_KCAL_ME' &&
+            entry.minValue !== null,
+        )
+      : undefined;
+  const baseProteinDryMatter =
+    dmProteinEntry?.minValue ??
+    (kcalProteinEntry?.minValue != null
+      ? (kcalProteinEntry.minValue * dryMatterEnergyKcalPer100g) / 1000
+      : undefined);
   const baseArginineDryMatter = entries.find(
     (entry) =>
       entry.nutrientKey === ARGININE_NUTRIENT_KEY &&
@@ -872,6 +889,74 @@ function assessTarget(
       : 'MISSING_DATA',
     ...(calculatedValue.missingAsZero ? { missingAsZero: true } : {}),
     ...(contributors.length > 0 ? { contributors } : {}),
+  };
+}
+
+function resolvePlanDryMatterTarget(
+  target: FediafAssessmentTarget,
+  dryMatterEnergyKcalPer100g: number | null,
+): FediafAssessmentTarget {
+  const dmOverride = target?.planDryMatterOverride;
+  if (!dmOverride) {
+    return target;
+  }
+
+  if (
+    dryMatterEnergyKcalPer100g === null ||
+    !isPositiveFiniteNumber(dryMatterEnergyKcalPer100g)
+  ) {
+    return {
+      ...target,
+      expressionBasis: 'PER_100G_DRY_MATTER',
+      minValue: dmOverride.fallbackMinValue,
+      maxValue: dmOverride.fallbackMaxValue,
+    };
+  }
+
+  const convertDmToPer1000Kcal = (dmValue: number): number =>
+    Math.round(((dmValue * 1000) / dryMatterEnergyKcalPer100g) * 100) / 100;
+
+  let nextMin =
+    dmOverride.minValue !== null
+      ? convertDmToPer1000Kcal(dmOverride.minValue)
+      : target.minValue;
+  let nextMax =
+    dmOverride.maxValue !== null
+      ? convertDmToPer1000Kcal(dmOverride.maxValue)
+      : target.maxValue;
+
+  // 若临床加严把单侧限得比 FEDIAF 默认另一侧更严，放开未声明的一侧以免自相矛盾
+  if (
+    dmOverride.minValue === null &&
+    nextMin !== null &&
+    nextMax !== null &&
+    nextMin > nextMax
+  ) {
+    nextMin = null;
+  }
+  if (
+    dmOverride.maxValue === null &&
+    nextMin !== null &&
+    nextMax !== null &&
+    nextMax < nextMin
+  ) {
+    nextMax = null;
+  }
+
+  const energyDensityKcalPerKg = Math.round(dryMatterEnergyKcalPer100g * 10);
+  const rawSuffix = dmOverride.rawLabel
+    ? `原临床约束 ${dmOverride.rawLabel}，按干物质热密 ${energyDensityKcalPerKg} kcal/kg 换算`
+    : `按干物质热密 ${energyDensityKcalPerKg} kcal/kg 换算`;
+  const combinedBasis = target.planBasis
+    ? `${target.planBasis}（${rawSuffix}）`
+    : rawSuffix;
+
+  return {
+    ...target,
+    expressionBasis: 'PER_1000_KCAL_ME',
+    minValue: nextMin,
+    maxValue: nextMax,
+    planBasis: combinedBasis,
   };
 }
 

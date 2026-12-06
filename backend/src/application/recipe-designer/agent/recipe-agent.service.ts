@@ -719,7 +719,7 @@ export class RecipeAgentService implements OnModuleInit {
       },
       existing: (session.plan ?? null) as AgentNutritionPlan | null,
     });
-    const nextPhase: AgentPhase = confirm ? 'DESIGN' : (session.phase as AgentPhase);
+    const nextPhase: AgentPhase = confirm ? 'DESIGN' : 'PLAN';
     const nextDesignStage: AgentDesignStage = 'FOOD';
 
     await this.prisma.recipeDesignAgentSession.update({
@@ -728,28 +728,45 @@ export class RecipeAgentService implements OnModuleInit {
         plan: plan as never,
         planSourceDraftId: hist.sourceDraftId,
         dogContextSnapshot: currentSnapshot as never,
-        ...(confirm
-          ? {
-              planConfirmedAt: new Date(),
-              phase: 'DESIGN',
-              designStage: 'FOOD',
-            }
-          : {}),
+        phase: nextPhase,
+        designStage: nextDesignStage,
+        planConfirmedAt: confirm ? new Date() : null,
         citationAudit: Prisma.DbNull,
         supplementProposal: Prisma.DbNull,
         lastError: null,
         status: 'WAITING_USER',
       },
     });
-    await this.appendMessage(
-      session.id,
-      'ASSISTANT',
-      `已沿用历史订单 ${hist.sourceOrderNo}《${hist.recipeName}》的营养方案（数值约束 ${plan.constraints.length} 条、非数值约束 ${plan.nonNutrient.length} 条）。${
-        confirm
-          ? '已确认方案并进入食材与宏量阶段（FOOD），你可以直接发消息让我开始配比。'
-          : '请确认后进入食材与宏量阶段。'
-      }`,
-    );
+    const numericLines = plan.constraints.map((c) => {
+      const range =
+        c.min != null && c.max != null
+          ? `${c.min} ~ ${c.max}`
+          : c.min != null
+            ? `≥ ${c.min}`
+            : c.max != null
+              ? `≤ ${c.max}`
+              : '参考';
+      const unitLabel = c.nutrientUnit || c.unit || '';
+      const unitSuffix = unitLabel ? ` ${unitLabel}` : '';
+      const src = c.source ? `（${c.source}）` : '';
+      return `- **${c.label}**：${range}${unitSuffix}${src}`;
+    });
+    const nonNumericLines = plan.nonNutrient.map((item) => {
+      const unitText = item.unit || '';
+      const noteText = item.note ? `（${item.note}）` : '';
+      return `- **${item.label}**：${item.value}${unitText}${noteText}`;
+    });
+    const detailLines = [
+      `${confirm ? '已沿用' : '已载入'}历史订单 ${hist.sourceOrderNo}《${hist.recipeName}》的营养方案（数值约束 ${plan.constraints.length} 条、非数值约束 ${plan.nonNutrient.length} 条）。`,
+      ...(plan.summary?.trim() ? [`\n**方案摘要**：${plan.summary.trim()}`] : []),
+      ...(numericLines.length ? ['\n**数值约束**：', ...numericLines] : []),
+      ...(nonNumericLines.length ? ['\n**非数值约束**：', ...nonNumericLines] : []),
+      '',
+      confirm
+        ? '已确认方案并进入食材与宏量阶段（FOOD），你可以直接发消息让我开始配比。'
+        : '请核对下方方案卡片：确认无误请点「确认方案」，如需修改可直接回复说明。',
+    ].join('\n');
+    await this.appendMessage(session.id, 'ASSISTANT', detailLines);
     return {
       phase: nextPhase,
       designStage: nextDesignStage,

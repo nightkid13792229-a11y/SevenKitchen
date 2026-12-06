@@ -408,6 +408,7 @@
         <div class="pane-title">爱犬信息</div>
         <div class="dog-pane">
           <DogInsightPanel
+            ref="dogInsightRef"
             :dog-id="referenceDogId"
             :draft-id="draft?.id"
             :series-id="seriesId"
@@ -953,6 +954,7 @@ async function refreshInputsKeepingScroll() {
   }
 }
 
+const dogInsightRef = ref<InstanceType<typeof DogInsightPanel> | null>(null)
 let agentDraftRefresh: Promise<void> | null = null
 
 /** Agent 改完草稿后，重新拉取这一份草稿，让左侧原料和总重跟上。 */
@@ -967,6 +969,7 @@ async function handleAgentDraftChanged() {
         return
       }
       await loadDraft(draft.value?.id)
+      void dogInsightRef.value?.loadInsight()
     } finally {
       agentDraftRefresh = null
     }

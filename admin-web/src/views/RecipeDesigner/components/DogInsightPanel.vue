@@ -27,6 +27,17 @@
             {{ c.label }} {{ formatPlanConstraintRange(c) }}
           </el-tag>
         </div>
+        <div v-if="activePlan.nonNutrient?.length" class="plan-nonnutrient-list">
+          <div
+            v-for="n in activePlan.nonNutrient"
+            :key="`${n.key}-${n.label}`"
+            class="plan-nonnutrient-item"
+          >
+            <span class="plan-nonnutrient-label">{{ n.label }}：</span>
+            <span class="plan-nonnutrient-value">{{ n.value }}{{ n.unit || '' }}</span>
+            <span v-if="n.note" class="plan-nonnutrient-note">（{{ n.note }}）</span>
+          </div>
+        </div>
       </div>
 
       <div class="panel-section dog-profile">
@@ -1012,6 +1023,26 @@ defineExpose({ loadInsight })
   flex-wrap: wrap;
   gap: 4px;
   margin-top: 6px;
+}
+.plan-nonnutrient-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #d9ecff;
+}
+.plan-nonnutrient-item {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #303133;
+}
+.plan-nonnutrient-label {
+  font-weight: 600;
+  color: #409eff;
+}
+.plan-nonnutrient-note {
+  color: #909399;
 }
 .inline-meta-tag {
   margin-left: 6px;

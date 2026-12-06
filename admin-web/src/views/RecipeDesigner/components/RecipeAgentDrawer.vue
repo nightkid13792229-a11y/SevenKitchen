@@ -91,6 +91,100 @@
         >
       </div>
       <div
+        v-if="session?.plan && session?.planConfirmedAt"
+        class="agent-confirmed-plan"
+        data-agent-confirmed-plan
+      >
+        <div class="agent-confirmed-plan__bar">
+          <div class="agent-confirmed-plan__title">
+            <span>📌 已确认方案（数值 {{ session.plan.constraints.length }} 条 · 非数值 {{ visiblePlanNonNutrient.length }} 条）</span>
+            <span
+              v-if="session.plan.inheritedFrom"
+              class="agent-confirmed-plan__origin"
+            >
+              沿用自《{{ session.plan.inheritedFrom.name }}》
+            </span>
+          </div>
+          <el-button
+            size="small"
+            text
+            type="primary"
+            @click="confirmedPlanExpanded = !confirmedPlanExpanded"
+          >{{ confirmedPlanExpanded ? "收起详情" : "查看方案详情" }}</el-button>
+        </div>
+        <div
+          v-if="confirmedPlanExpanded"
+          class="agent-confirmed-plan__body"
+        >
+          <div v-if="planSummary" class="agent-plan__summary">{{ planSummary }}</div>
+          <div class="agent-plan__section-title">
+            数值约束（{{ session.plan.constraints.length }} 条）
+          </div>
+          <table
+            v-if="session.plan.constraints.length"
+            class="agent-plan__table"
+          >
+            <thead>
+              <tr>
+                <th>约束</th>
+                <th>范围</th>
+                <th>单位</th>
+                <th>依据</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in session.plan.constraints" :key="item.key">
+                <td>{{ item.label }}</td>
+                <td>
+                  {{
+                    formatPlanRange(
+                      item.min,
+                      item.max,
+                      item.unit,
+                      item.nutrientUnit,
+                    )
+                  }}
+                </td>
+                <td :title="planUnitHint(item.unit) || undefined">
+                  {{ planUnitLabel(item.unit) }}
+                </td>
+                <td>
+                  {{ item.source }}{{ item.basis ? ` · ${item.basis}` : "" }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-else class="agent-plan__table-note">
+            没有需要加严的数值约束；通用营养项以营养评估为准。
+          </div>
+          <template v-if="visiblePlanNonNutrient.length">
+            <div class="agent-plan__section-title">
+              非数值约束（{{ visiblePlanNonNutrient.length }} 条）
+            </div>
+            <table class="agent-plan__table">
+              <thead>
+                <tr>
+                  <th>项目</th>
+                  <th>要求</th>
+                  <th>备注</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in visiblePlanNonNutrient" :key="item.key">
+                  <td>{{ item.label }}</td>
+                  <td>{{ item.value }}{{ item.unit || "" }}</td>
+                  <td>{{ item.note || "—" }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </template>
+          <div v-if="planRationale" class="agent-plan__rationale">
+            <div class="agent-plan__rationale-title">理由与建议</div>
+            <div class="agent-plan__rationale-text">{{ planRationale }}</div>
+          </div>
+        </div>
+      </div>
+      <div
         ref="scrollRef"
         class="agent-messages"
         v-loading="loading"
@@ -242,7 +336,7 @@
                 @click="approvePlan"
                 >{{
                   session.phase === "PLAN"
-                    ? "确认方案，进入选材"
+                    ? (docked ? "确认方案，开始配比" : "确认方案，进入选材")
                     : "重新确认方案"
                 }}</el-button
               >
@@ -790,6 +884,7 @@ const planRationale = computed(() =>
  * 现在按真实渲染高度判断，只有真的被裁掉才出现展开/收起。
  */
 const RATIONALE_COLLAPSE_HEIGHT = 180;
+const confirmedPlanExpanded = ref(false);
 const rationaleRef = ref<HTMLElement | null>(null);
 const rationaleExpanded = ref(false);
 const rationaleOverflow = ref(false);
@@ -1014,11 +1109,11 @@ async function reuseHistoryPlan() {
   try {
     await recipeDesignerApi.inheritHistoryAgentPlan(props.draftId, {
       sourceDraftId: lastConfirmedOrderPlan.value.sourceDraftId,
-      confirm: true,
+      confirm: false,
     });
     await loadSession();
     emit("draft-changed");
-    ElMessage.success("已沿用历史确认方案并进入食材与宏量阶段");
+    ElMessage.success("已载入历史方案，请核对下方明细后确认");
   } catch {
     // API 拦截器提示
   } finally {
@@ -1161,6 +1256,7 @@ async function approvePlan() {
   try {
     await recipeDesignerApi.confirmAgentPlan(props.draftId, "APPROVE");
     await loadSession();
+    emit("draft-changed");
   } finally {
     deciding.value = false;
   }
@@ -1333,6 +1429,7 @@ function formatMessageContent(content: string) {
 watch(
   () => props.draftId,
   () => {
+    confirmedPlanExpanded.value = false;
     selectionCatalog = [];
     selectionChecked.value = [];
     inheritablePlan.value = null;
@@ -1725,5 +1822,41 @@ watch(
 .agent-hint {
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+.agent-confirmed-plan {
+  margin-bottom: 8px;
+  border: 1px solid #d9ecff;
+  border-radius: 8px;
+  background: #f5f9ff;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.agent-confirmed-plan__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+}
+.agent-confirmed-plan__title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #303133;
+  min-width: 0;
+}
+.agent-confirmed-plan__origin {
+  font-size: 11px;
+  font-weight: 400;
+  color: #606266;
+}
+.agent-confirmed-plan__body {
+  padding: 8px 10px 10px;
+  border-top: 1px dashed #c6e2ff;
+  background: #ffffff;
+  max-height: 280px;
+  overflow-y: auto;
 }
 </style>

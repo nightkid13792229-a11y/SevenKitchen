@@ -341,12 +341,6 @@
             <div v-else class="agent-plan__table-note">
               没有需要加严的数值约束；通用营养项以营养评估为准。
             </div>
-            <div
-              v-if="session.plan.constraints.length"
-              class="agent-plan__table-note"
-            >
-              只列疾病特异性、或比通用标准更严的项；蛋白、钙磷、微量元素等未加严的通用项，会在{{ docked ? "配比与评估时" : "选材后" }}按 FEDIAF 默认标准评估。
-            </div>
             <template v-if="visiblePlanNonNutrient.length">
               <div class="agent-plan__section-title">
                 非数值约束（{{ visiblePlanNonNutrient.length }} 条）
@@ -404,12 +398,6 @@
                     ? (docked ? "确认方案，开始配比" : "确认方案，进入选材")
                     : "重新确认方案"
                 }}</el-button
-              >
-              <el-button
-                size="small"
-                title="把光标放到下面输入框，说明要改的地方"
-                @click="startDiscussion('plan')"
-                >继续讨论</el-button
               >
             </div>
             <div class="agent-plan__hint">
@@ -692,7 +680,6 @@
 
       <div class="agent-compose">
         <el-input
-          ref="composeRef"
           v-model="input"
           type="textarea"
           :rows="3"
@@ -1036,7 +1023,6 @@ const toolMessages = computed(() =>
   messages.value.filter((message) => message.role === "TOOL"),
 );
 const input = ref("");
-const composeRef = ref<{ focus: () => void } | null>(null);
 const sending = ref(false);
 const deciding = ref(false);
 const decidingSupplement = ref(false);
@@ -1482,24 +1468,6 @@ async function cancelPlanRevision() {
   } finally {
     decidingRevision.value = false;
   }
-}
-
-const DISCUSSION_PREFIX: Record<"plan", string> = {
-  plan: "方案需要调整：",
-};
-
-/**
- * 继续讨论（2026-11-29）。
- *
- * 过去这个按钮只把会话状态写回“等你回答”，不发消息、也不开新一轮，
- * 点下去界面没有任何变化，等于没点。现在改成：把光标放进输入框，
- * 空输入时预填一句开头，让人直接在下面说清要改哪里。
- * 不再调后端，避免和正在跑的一轮抢会话状态。
- */
-async function startDiscussion(kind: "plan") {
-  if (!input.value.trim()) input.value = DISCUSSION_PREFIX[kind];
-  await nextTick();
-  composeRef.value?.focus();
 }
 
 async function revertRun() {

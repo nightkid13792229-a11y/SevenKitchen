@@ -99,7 +99,6 @@ describe('AI 设计对话 · 第三阶段', () => {
     expect(drawerSource).toContain('仍要重新生成')
     expect(drawerSource).toContain('lastConfirmedOrderPlan?.reviewNote')
     expect(drawerSource).toContain('确认后直接进入食材与宏量配比')
-    expect(drawerSource).toContain('配比与评估时')
   })
 
   it('ask 选项变成按钮，发送失败不丢输入', () => {
@@ -165,17 +164,11 @@ describe('AI 设计对话 · 方案卡单位展示（2026-11-29）', () => {
   })
 })
 
-describe('AI 设计对话 · 继续讨论（2026-11-29）', () => {
-  it('方案卡的继续讨论把光标送进输入框，不再空转调后端', () => {
-    expect(drawerSource).toContain("startDiscussion('plan')")
-    expect(drawerSource).toContain('composeRef.value?.focus()')
-    expect(drawerSource).not.toContain("decidePlan('CONTINUE')")
-    expect(drawerSource).not.toContain("decideSelection('CONTINUE')")
-  })
-
-  it('空输入时预填一句开头，已有草稿不覆盖', () => {
-    expect(drawerSource).toContain('if (!input.value.trim()) input.value =')
-    expect(drawerSource).toContain('方案需要调整：')
+describe('AI 设计对话 · 精简方案卡片（2026-12-07）', () => {
+  it('不再渲染冗余的“继续讨论”按钮与固定科普说明文字', () => {
+    expect(drawerSource).not.toContain('继续讨论')
+    expect(drawerSource).not.toContain("startDiscussion('plan')")
+    expect(drawerSource).not.toContain('只列疾病特异性、或比通用标准更严的项')
   })
 })
 

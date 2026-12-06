@@ -107,5 +107,7 @@ describe('plan synthesis fallback context', () => {
     expect(text).not.toContain('MAINTAIN 不要列');
     expect(text).toContain('知识库');
     expect(text).toContain('待确认');
+    expect(text).toContain('不要为了凑条数写餐次');
+    expect(text).toContain('不要把已有数值约束或过敏清单换句话重复拆写');
   });
 });

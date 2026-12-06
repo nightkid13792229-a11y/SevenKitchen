@@ -177,7 +177,8 @@ export const PROPOSE_PLAN_TOOL: DeepSeekToolDefinition = {
         },
         nonNutrient: {
           type: 'array',
-          description: '非数值约束',
+          description:
+            '非数值约束：只列真正会限制选材或配比的硬要求（如明确过敏/忌口、临床特殊质地或来源要求）；无明确依据不要凑写餐次、常规工艺形态或与数值/过敏重复的策略，可留空数组',
           items: {
             type: 'object',
             properties: {

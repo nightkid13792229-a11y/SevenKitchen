@@ -1419,8 +1419,19 @@ async function onSwitchNutritionProfile(item: DesignerItem, nextNutritionFoodId:
 }
 
 function formatProfileOptionLabel(profile: NonNullable<DesignerItem['profiles']>[number]): string {
+  const name = String(profile.name ?? '').trim()
   const state = profile.preparationStateLabel?.trim()
-  return state ? `${profile.name}（${state}）` : profile.name
+  if (!state) return name
+  if (
+    name.includes(`（${state}）`) ||
+    name.includes(`(${state})`) ||
+    name.endsWith(` ${state}`) ||
+    (state === '生' && /[（(][^）)]*生[^）)]*[）)]/.test(name)) ||
+    (state === '熟' && /[（(][^）)]*(熟|煮|蒸|烤|炒)[^）)]*[）)]/.test(name))
+  ) {
+    return name
+  }
+  return `${name}（${state}）`
 }
 
 function onPreparationMethodChange(
@@ -2743,21 +2754,116 @@ onBeforeUnmount(() => {
 .item-row :deep(.el-switch),
 .item-row :deep(.el-button) { justify-self: center; }
 
-/* 这一栏窄于 760px 时（窄窗口 / 小屏）：
-   列头收起，回到原来的换行布局，行内小字也恢复，保证控件不丢。 */
+/* 这一栏窄于 760px 时（定制常驻 AI 对话或窄窗口）：
+   改为「上主（名称 + 克重/占比/开关/删除）+ 下辅（生熟档案 + 预处理）」紧凑两行网格。 */
 @container pane-items (max-width: 760px) {
+  .pane-title {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    padding: 8px 10px;
+  }
+  .item-count {
+    margin-left: auto;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
   .item-col-head { display: none; }
   .item-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
+    display: grid;
+    grid-template-columns: 16px 34px minmax(64px, 1fr) 72px 42px 32px 24px;
+    column-gap: 4px;
+    row-gap: 5px;
+    align-items: center;
+    padding: 6px 8px;
   }
-  .item-controls { display: flex; }
-  .item-action-stack { display: flex; }
-  .item-preparation-inline { width: auto; }
-  .preparation-label { display: inline; }
-  .item-ratio-column { width: 46px; }
-  .item-row :deep(.el-switch),
-  .item-row :deep(.el-button) { justify-self: auto; }
+  .item-main,
+  .item-controls,
+  .item-action-stack {
+    display: contents;
+  }
+  .drag-handle {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: center;
+  }
+  .item-type-tag {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: center;
+    padding: 2px 4px;
+    font-size: 10.5px;
+  }
+  .item-name {
+    grid-column: 3;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .weight-editor {
+    grid-column: 4;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .weight-editor .weight-input {
+    width: 54px;
+  }
+  .item-ratio-column {
+    grid-column: 5;
+    grid-row: 1;
+    width: auto;
+    justify-self: end;
+  }
+  .item-row :deep(.el-switch) {
+    grid-column: 6;
+    grid-row: 1;
+    justify-self: center;
+  }
+  .item-row :deep(.el-button) {
+    grid-column: 7;
+    grid-row: 1;
+    justify-self: center;
+    padding: 0 2px;
+    margin-left: 0;
+  }
+  .item-meta {
+    grid-column: 2 / 4;
+    grid-row: 2;
+    margin-top: 0;
+    min-width: 0;
+    flex-wrap: nowrap;
+  }
+  .item-profile-select {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    height: 24px;
+  }
+  .profile-memory-badge {
+    flex-shrink: 0;
+  }
+  .item-preparation-inline {
+    grid-column: 4 / -1;
+    grid-row: 2;
+    width: 100%;
+    min-width: 0;
+  }
+  .preparation-label {
+    display: none;
+  }
+  .item-preparation-inline .preparation-method-field {
+    width: 100%;
+  }
+  .item-preparation-inline :deep(.preparation-method-count) {
+    display: none;
+  }
+  .item-preparation-inline:focus-within :deep(.preparation-method-count),
+  .item-preparation-inline :deep(.preparation-method-count.is-over) {
+    display: block;
+  }
+  .item-preparation-hint,
+  .item-supplement-row {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    padding-left: 20px;
+  }
 }
 </style>

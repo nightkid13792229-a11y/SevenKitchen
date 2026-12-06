@@ -550,6 +550,8 @@ export const recipeDesignerApi = {
       plan: AgentNutritionPlan;
       hasSubstantialChange: boolean;
       changes: string[];
+      reviewNote?: string | null;
+      semanticReviewed?: boolean;
     } | null;
     pendingPlanRevision?: AgentNutritionPlan | null;
   } | null> =>

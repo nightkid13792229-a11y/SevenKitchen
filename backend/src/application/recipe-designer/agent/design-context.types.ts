@@ -36,6 +36,8 @@ export interface AgentDesignContextOrder {
   stomachConditions: string[];
   stomachOther: string | null;
   requestedProteinCodes: string[];
+  /** 顾客随单上传的附件 URL 列表 */
+  attachments?: string[];
 }
 
 export interface AgentDesignContextDog {
@@ -43,6 +45,7 @@ export interface AgentDesignContextDog {
   breedName: string | null;
   birthday: string | null;
   ageMonths: number | null;
+  lifeStage?: string | null;
   gender: string | null;
   neutered: boolean | null;
   currentWeightKg: number | null;
@@ -111,6 +114,7 @@ export interface AgentDesignContextAllergyRecord {
   source: string;
   notes: string | null;
   observedAt: string | null;
+  createdAt?: string | null;
   attachmentIds: string[];
 }
 
@@ -147,15 +151,50 @@ export interface DogContextFingerprintSnapshot {
   capturedAt: string;
   weightKg: number | null;
   bcsScore: number | null;
+  lifeStage?: string | null;
+  neutered?: boolean | null;
   allergies: string[];
   medicalConditions: string[];
+  stomachConditions?: string[];
+  stomachOther?: string | null;
+  allergyText?: string | null;
+  additionalNotes?: string | null;
+  attachmentUrls?: string[];
   latestMedicalRecordId: string | null;
   latestMedicalVisitDate: string | null;
+  latestMedicalSummary?: string | null;
   latestCheckupRecordId: string | null;
   latestCheckupDate: string | null;
+  latestCheckupSummary?: string | null;
   latestAllergyRecordId: string | null;
+  latestAllergyCreatedAt?: string | null;
   targetGoal: string | null;
   needsHealthManagement: boolean;
+}
+
+export interface PlanChangeSemanticCandidate {
+  field:
+    | 'additionalNotes'
+    | 'allergyText'
+    | 'stomachOther'
+    | 'medicalRecord'
+    | 'checkupRecord';
+  label: string;
+  before: string | null;
+  after: string | null;
+  defaultChangeText: string;
+}
+
+export interface LegacyOrderComparisonFallback {
+  targetGoal: string | null;
+  needsHealthManagement: boolean;
+  medicalConditions: string[];
+  allergies: string[];
+  allergyText: string | null;
+  stomachConditions: string[];
+  stomachOther: string | null;
+  additionalNotes: string | null;
+  attachmentUrls: string[];
 }
 
 export interface LastConfirmedOrderPlanContext {
@@ -168,6 +207,9 @@ export interface LastConfirmedOrderPlanContext {
   snapshot: DogContextFingerprintSnapshot | null;
   hasSubstantialChange: boolean;
   changes: string[];
+  /** 模型语义复核后的说明（例如“已复核：备注仅字面微调”“已复核：新增体检未见异常”） */
+  reviewNote?: string | null;
+  semanticReviewed?: boolean;
 }
 
 export interface AgentDesignContext {

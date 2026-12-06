@@ -157,7 +157,11 @@ import type {
   AgentDesignContext,
   DogContextFingerprintSnapshot,
   LastConfirmedOrderPlanContext,
+  LegacyOrderComparisonFallback,
 } from './agent/design-context.types';
+import { reviewPlanChangeSemantics } from './agent/plan-change-review';
+import { AgentProviderConfigService } from '../nutrition-governance/agent-provider-config.service';
+import { callDeepSeekJson } from './deepseek-chat';
 import {
   DEFAULT_DOG_HISTORY_LIMIT,
   toAgentDogRecipeHistory,
@@ -1700,6 +1704,9 @@ export class RecipeDesignerService {
     /** 旧封面回收站（2026-10-28）：保存 / 发布成功后引用安全地移入 7 天回收站 */
     @Optional()
     private readonly coverTrashService?: CoverTrashService,
+    /** 老客复购差异轻量语义复核（2026-12-07）：放在参数表最后且 @Optional，兼容按位置构造的测试 */
+    @Optional()
+    private readonly agentProviderConfig?: AgentProviderConfigService,
   ) {}
 
   /**
@@ -13351,6 +13358,7 @@ export class RecipeDesignerService {
             stomachConditions: true,
             stomachOther: true,
             requestedProteinCodes: true,
+            attachments: true,
           },
         })) as any)
       : null;
@@ -13382,6 +13390,7 @@ export class RecipeDesignerService {
           requestedProteinCodes: (orderRow.requestedProteinCodes ?? []).map(
             (value: any) => String(value),
           ),
+          attachments: normalizeInsightAttachments(orderRow.attachments),
         }
       : null;
 
@@ -13407,6 +13416,8 @@ export class RecipeDesignerService {
               birthday: true,
               gender: true,
               isNeutered: true,
+              lifeStageOverride: true,
+              sizeClassOverride: true,
               currentWeightKg: true,
               weightUpdatedAt: true,
               bcsScore: true,
@@ -13435,8 +13446,38 @@ export class RecipeDesignerService {
     const breedRow = dogRow?.breedId
       ? await this.prisma.dogBreed.findUnique({
           where: { id: dogRow.breedId },
-          select: { name: true },
+          select: {
+            name: true,
+            sizeCategory: true,
+            adultAgeMonths: true,
+            seniorAgeYears: true,
+          },
         })
+      : null;
+
+    const derivedLifeStageLabel = dogRow
+      ? (SERIES_LIFE_STAGE_LABELS[
+          mapDogProfileToSeriesLifeStage({
+            birthday: dogRow.birthday,
+            gender: dogRow.gender ? String(dogRow.gender) : null,
+            lifeStageOverride: dogRow.lifeStageOverride
+              ? String(dogRow.lifeStageOverride)
+              : null,
+            activityLevel: dogRow.activityLevel
+              ? String(dogRow.activityLevel)
+              : null,
+            sizeClassOverride: dogRow.sizeClassOverride
+              ? String(dogRow.sizeClassOverride)
+              : null,
+            breed: breedRow
+              ? {
+                  sizeCategory: String(breedRow.sizeCategory),
+                  adultAgeMonths: breedRow.adultAgeMonths,
+                  seniorAgeYears: breedRow.seniorAgeYears,
+                }
+              : null,
+          })
+        ] ?? null)
       : null;
 
     const dog: AgentDesignContext['dog'] = dogRow
@@ -13445,6 +13486,7 @@ export class RecipeDesignerService {
           breedName: breedRow?.name ?? dogRow.customBreedName ?? null,
           birthday: toIsoDateText(dogRow.birthday),
           ageMonths: monthsSince(dogRow.birthday),
+          lifeStage: derivedLifeStageLabel,
           gender: dogRow.gender ? String(dogRow.gender) : null,
           neutered: dogRow.isNeutered ?? null,
           currentWeightKg: Number.isFinite(dogRow.currentWeightKg)
@@ -13583,6 +13625,7 @@ export class RecipeDesignerService {
               source: true,
               notes: true,
               observedAt: true,
+              createdAt: true,
               attachments: true,
             },
           })
@@ -13597,6 +13640,7 @@ export class RecipeDesignerService {
           source: String(row.source ?? ''),
           notes: row.notes ?? null,
           observedAt,
+          createdAt: toIsoDateTimeText(row.createdAt),
           attachmentIds: takeAttachments(
             'ALLERGY',
             row.id,
@@ -13784,7 +13828,21 @@ export class RecipeDesignerService {
         designDraftId: true,
         status: true,
         updatedAt: true,
-        order: { select: { id: true, orderId: true } },
+        order: {
+          select: {
+            id: true,
+            orderId: true,
+            targetGoal: true,
+            needsHealthManagement: true,
+            medicalConditions: true,
+            allergies: true,
+            allergyText: true,
+            stomachConditions: true,
+            stomachOther: true,
+            additionalNotes: true,
+            attachments: true,
+          },
+        },
         designDraft: { select: { name: true } },
       },
     });
@@ -13825,24 +13883,91 @@ export class RecipeDesignerService {
       const prevSnapshot =
         (session.dogContextSnapshot as DogContextFingerprintSnapshot | null) ??
         null;
+      const slotOrder = slot.order as any;
+      const previousOrderFallback: LegacyOrderComparisonFallback | null =
+        !prevSnapshot && slotOrder
+          ? {
+              targetGoal: slotOrder.targetGoal
+                ? String(slotOrder.targetGoal)
+                : null,
+              needsHealthManagement: Boolean(slotOrder.needsHealthManagement),
+              medicalConditions: Array.isArray(slotOrder.medicalConditions)
+                ? slotOrder.medicalConditions.map(String)
+                : [],
+              allergies: Array.isArray(slotOrder.allergies)
+                ? slotOrder.allergies.map(String)
+                : [],
+              allergyText: slotOrder.allergyText ?? null,
+              stomachConditions: Array.isArray(slotOrder.stomachConditions)
+                ? slotOrder.stomachConditions.map(String)
+                : [],
+              stomachOther: slotOrder.stomachOther ?? null,
+              additionalNotes: slotOrder.additionalNotes ?? null,
+              attachmentUrls: normalizeInsightAttachments(slotOrder.attachments),
+            }
+          : null;
       const diff = diffDogContextSnapshots(
         prevSnapshot,
         input.currentSnapshot,
         confirmedAt,
+        previousOrderFallback,
       );
+      const storedPlan = session.plan as Record<string, any>;
+      const reviewed = await reviewPlanChangeSemantics({
+        sourceDraftId: slot.designDraftId,
+        planSummary: String(storedPlan?.summary ?? ''),
+        hardChanges: diff.hardChanges,
+        semanticCandidates: diff.semanticCandidates,
+        invokeModel: this.agentProviderConfig
+          ? async (systemPrompt, userPayload) => {
+              const config = await this.resolveLightweightReviewModelConfig();
+              return callDeepSeekJson({
+                baseUrl: config.baseUrl,
+                model: config.model,
+                apiKey: config.apiKey,
+                requestTimeoutMs: Math.min(config.requestTimeoutMs || 8000, 8000),
+                systemPrompt,
+                userPayload,
+                temperature: 0.1,
+                maxTokens: 400,
+                extraBody: { thinking: { type: 'disabled' } },
+              });
+            }
+          : undefined,
+      });
       return {
         sourceDraftId: slot.designDraftId,
         sourceOrderId: slot.orderId,
         sourceOrderNo: slot.order?.orderId || slot.orderId,
         recipeName: slot.designDraft?.name || '未命名食谱',
         confirmedAt,
-        plan: session.plan as Record<string, any>,
+        plan: storedPlan,
         snapshot: prevSnapshot,
-        hasSubstantialChange: diff.hasSubstantialChange,
-        changes: diff.changes,
+        hasSubstantialChange: reviewed.hasSubstantialChange,
+        changes: reviewed.changes,
+        reviewNote: reviewed.reviewNote,
+        semanticReviewed: reviewed.semanticReviewed,
       };
     }
     return null;
+  }
+
+  /** 为老客复购差异语义复核选取最轻量的可用模型配置（优先命名/文案用途，兜底默认配置）。 */
+  private async resolveLightweightReviewModelConfig() {
+    const purposes = ['RECIPE_NAMING', 'RECIPE_COPYWRITING', 'RECIPE_DESIGN_ORDER'];
+    for (const purpose of purposes) {
+      try {
+        return await this.agentProviderConfig!.getEnabledDeepSeekRuntimeConfig({
+          purpose,
+          fallbackToDefault: false,
+        });
+      } catch {
+        // 尝试下一个用途
+      }
+    }
+    return this.agentProviderConfig!.getEnabledDeepSeekRuntimeConfig({
+      fallbackToDefault: true,
+    });
   }
 
   /**

@@ -49,7 +49,12 @@
           <span v-if="lastConfirmedOrderPlan?.hasSubstantialChange" class="agent-inherit__diff">
             最新档案变化：{{ lastConfirmedOrderPlan?.changes.join("、") }}
           </span>
-          <span v-else>最新档案无实质变化，可直接沿用。</span>
+          <span v-else>
+            最新档案无实质变化，可直接沿用。
+            <span v-if="lastConfirmedOrderPlan?.reviewNote" class="agent-inherit__review-note">
+              （{{ lastConfirmedOrderPlan.reviewNote }}）
+            </span>
+          </span>
         </div>
         <el-button
           size="small"
@@ -828,6 +833,8 @@ const lastConfirmedOrderPlan = ref<{
   confirmedAt: string;
   hasSubstantialChange: boolean;
   changes: string[];
+  reviewNote?: string | null;
+  semanticReviewed?: boolean;
 } | null>(null);
 const inheritingHistory = ref(false);
 const confirmedRegeneratePlan = ref(false);
@@ -1281,8 +1288,11 @@ async function send() {
     !confirmedRegeneratePlan.value
   ) {
     try {
+      const reviewSuffix = lastConfirmedOrderPlan.value.reviewNote
+        ? `（${lastConfirmedOrderPlan.value.reviewNote}）`
+        : "";
       await ElMessageBox.confirm(
-        `经核对，爱犬最新档案与订单相比上一单（${lastConfirmedOrderPlan.value.sourceOrderNo}《${lastConfirmedOrderPlan.value.recipeName}》）无实质变化，建议直接沿用原方案，避免误操作打乱既有营养管理基线。`,
+        `经核对，爱犬最新档案与订单相比上一单（${lastConfirmedOrderPlan.value.sourceOrderNo}《${lastConfirmedOrderPlan.value.recipeName}》）无实质变化${reviewSuffix}，建议直接沿用原方案，避免误操作打乱既有营养管理基线。`,
         "检测到档案与订单无实质变化",
         {
           type: "warning",
@@ -1896,6 +1906,9 @@ watch(
   font-size: 12px;
   line-height: 1.6;
   color: var(--el-text-color-regular);
+}
+.agent-inherit__review-note {
+  color: var(--el-text-color-secondary);
 }
 .agent-plan-revision-card {
   margin-bottom: 10px;

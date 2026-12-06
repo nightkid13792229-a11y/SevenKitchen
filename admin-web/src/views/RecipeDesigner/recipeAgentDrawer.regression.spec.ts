@@ -97,6 +97,7 @@ describe('AI 设计对话 · 第三阶段', () => {
     expect(drawerSource).toContain('检测到档案与订单无实质变化')
     expect(drawerSource).toContain('直接沿用上次方案')
     expect(drawerSource).toContain('仍要重新生成')
+    expect(drawerSource).toContain('lastConfirmedOrderPlan?.reviewNote')
   })
 
   it('ask 选项变成按钮，发送失败不丢输入', () => {

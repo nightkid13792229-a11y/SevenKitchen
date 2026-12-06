@@ -4,6 +4,10 @@ import {
   diffDogContextSnapshots,
   summarizeDesignContext,
 } from '../../../src/application/recipe-designer/agent/design-context';
+import {
+  clearPlanChangeReviewCache,
+  reviewPlanChangeSemantics,
+} from '../../../src/application/recipe-designer/agent/plan-change-review';
 
 describe('dog history plan reuse snapshot diff (M1)', () => {
   it('detects no substantial change for unchanged returning dog', () => {
@@ -193,5 +197,207 @@ describe('dog history plan reuse snapshot diff (M1)', () => {
     expect(msgContent).toContain('严格规避过敏原');
     expect(msgContent).toContain('禁用鸡肉、蛋奶');
     expect(msgContent).toContain('确认方案');
+  });
+
+  it('catches expanded hard dimensions (lifeStage, neutered, stomachConditions, attachments) and legacy order fallback without snapshot', () => {
+    const prev = buildDogContextSnapshot({
+      dog: {
+        currentWeightKg: 5,
+        bcsScore: 5,
+        lifeStage: '幼犬（14周以上）',
+        neutered: false,
+        allergyFoods: '牛肉、鸡肉',
+      } as any,
+      order: {
+        targetGoal: 'MAINTAIN',
+        needsHealthManagement: false,
+        allergies: [],
+        medicalConditions: [],
+        stomachConditions: ['NORMAL'],
+        notes: '去年有过胆泥淤积',
+        attachments: ['https://cos.example.com/a.jpg'],
+      } as any,
+      medicalRecords: [],
+      checkupRecords: [],
+      allergyRecords: [],
+    });
+    const curr = buildDogContextSnapshot({
+      dog: {
+        currentWeightKg: 5.2,
+        bcsScore: 5,
+        lifeStage: '成年犬',
+        neutered: true,
+        allergyFoods: '鸡肉、牛肉',
+      } as any,
+      order: {
+        targetGoal: 'MAINTAIN',
+        needsHealthManagement: false,
+        allergies: [],
+        medicalConditions: [],
+        stomachConditions: ['SOFT_STOOL'],
+        notes: '去年有过胆泥淤积',
+        attachments: ['https://cos.example.com/a.jpg', 'https://cos.example.com/b.jpg'],
+      } as any,
+      medicalRecords: [],
+      checkupRecords: [],
+      allergyRecords: [],
+    });
+
+    const diff = diffDogContextSnapshots(prev, curr);
+    expect(diff.hasSubstantialChange).toBe(true);
+    expect(diff.hardChanges).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('生命阶段变化'),
+        expect.stringContaining('绝育状态变化'),
+        '肠胃情况有变化',
+        '顾客随单上传了新附件',
+      ]),
+    );
+    expect(diff.semanticCandidates).toHaveLength(0);
+
+    // 历史老单（无快照）跨单直接对照原始订单字段 + 确认后的新增过敏
+    const legacyCurr = buildDogContextSnapshot({
+      dog: { currentWeightKg: 2, bcsScore: 5, allergyFoods: null } as any,
+      order: {
+        targetGoal: 'MAINTAIN',
+        needsHealthManagement: false,
+        allergies: [],
+        medicalConditions: [],
+        stomachConditions: [],
+        notes: '最近复查胆泥变多',
+        attachments: [],
+      } as any,
+      medicalRecords: [],
+      checkupRecords: [],
+      allergyRecords: [{ id: 'al-1', allergen: '牛肉', createdAt: '2026-12-03T10:00:00Z' } as any],
+    });
+    const legacyDiff = diffDogContextSnapshots(
+      null,
+      legacyCurr,
+      '2026-11-29T15:37:39.063Z',
+      {
+        targetGoal: 'MAINTAIN',
+        needsHealthManagement: false,
+        medicalConditions: [],
+        allergies: [],
+        allergyText: null,
+        stomachConditions: [],
+        stomachOther: null,
+        additionalNotes: '去年有过胆泥淤积',
+        attachmentUrls: [],
+      },
+    );
+    expect(legacyDiff.hardChanges).toContain('新增过敏记录');
+    expect(legacyDiff.semanticCandidates.map((c) => c.field)).toContain('additionalNotes');
+  });
+
+  it('two-layer semantic review: skips LLM on zero/hard changes, ignores typos with caching, flags real worsening, and falls back conservatively on error', async () => {
+    clearPlanChangeReviewCache();
+    const invokeModel = jest.fn();
+
+    // 1) 无任何变化 → 0 模型调用
+    const noChange = await reviewPlanChangeSemantics({
+      sourceDraftId: 'd-1',
+      planSummary: '低脂护胆',
+      hardChanges: [],
+      semanticCandidates: [],
+      invokeModel,
+    });
+    expect(noChange.hasSubstantialChange).toBe(false);
+    expect(invokeModel).not.toHaveBeenCalled();
+
+    // 2) 命中硬变化 → 0 模型调用
+    const hardRes = await reviewPlanChangeSemantics({
+      sourceDraftId: 'd-1',
+      planSummary: '低脂护胆',
+      hardChanges: ['体重变化超过 10%（10kg → 12kg）'],
+      semanticCandidates: [
+        {
+          field: 'additionalNotes',
+          label: '顾客额外备注',
+          before: '胆尼淤积',
+          after: '胆泥淤积',
+          defaultChangeText: '顾客额外备注有变化',
+        },
+      ],
+      invokeModel,
+    });
+    expect(hardRes.hasSubstantialChange).toBe(true);
+    expect(invokeModel).not.toHaveBeenCalled();
+
+    // 3) 仅修正错别字 → 轻模型判无实质变化 + 命中缓存不重复调用
+    invokeModel.mockResolvedValueOnce({
+      hasSubstantialChange: false,
+      reason: '备注仅修正错别字，营养需求未变',
+      substantialItems: [],
+    });
+    const typoInput = {
+      sourceDraftId: 'd-2',
+      planSummary: '低脂护胆',
+      hardChanges: [],
+      semanticCandidates: [
+        {
+          field: 'additionalNotes' as const,
+          label: '顾客额外备注',
+          before: '去年有过胆尼淤积',
+          after: '去年有过胆泥淤积',
+          defaultChangeText: '顾客额外备注有变化',
+        },
+      ],
+      invokeModel,
+    };
+    const typoRes1 = await reviewPlanChangeSemantics(typoInput);
+    expect(typoRes1.hasSubstantialChange).toBe(false);
+    expect(typoRes1.semanticReviewed).toBe(true);
+    expect(typoRes1.reviewNote).toContain('已复核：备注仅修正错别字');
+
+    const typoRes2 = await reviewPlanChangeSemantics(typoInput);
+    expect(typoRes2).toEqual(typoRes1);
+    expect(invokeModel).toHaveBeenCalledTimes(1);
+
+    // 4) 实质加重 → 轻模型判有实质变化
+    invokeModel.mockResolvedValueOnce({
+      hasSubstantialChange: true,
+      reason: '复查提示胆泥加重，需收紧脂肪',
+      substantialItems: ['复查胆泥加重，医生建议进一步限脂'],
+    });
+    const realChange = await reviewPlanChangeSemantics({
+      sourceDraftId: 'd-3',
+      planSummary: '低脂护胆',
+      hardChanges: [],
+      semanticCandidates: [
+        {
+          field: 'additionalNotes',
+          label: '顾客额外备注',
+          before: '去年有过胆泥淤积',
+          after: '上周复查胆泥加重，医生说要更低脂',
+          defaultChangeText: '顾客额外备注有变化',
+        },
+      ],
+      invokeModel,
+    });
+    expect(realChange.hasSubstantialChange).toBe(true);
+    expect(realChange.changes).toEqual(['复查胆泥加重，医生建议进一步限脂']);
+
+    // 5) 模型超时/报错 → 保守回退（不漏判、不缓存失败）
+    invokeModel.mockRejectedValueOnce(new Error('timeout'));
+    const fallbackRes = await reviewPlanChangeSemantics({
+      sourceDraftId: 'd-4',
+      planSummary: '低脂护胆',
+      hardChanges: [],
+      semanticCandidates: [
+        {
+          field: 'checkupRecord',
+          label: '新增体检记录',
+          before: null,
+          after: '日期：2026-12-06；结论：胆红素偏高',
+          defaultChangeText: '新增体检记录（2026-12-06）',
+        },
+      ],
+      invokeModel,
+    });
+    expect(fallbackRes.hasSubstantialChange).toBe(true);
+    expect(fallbackRes.semanticReviewed).toBe(false);
+    expect(fallbackRes.changes).toEqual(['新增体检记录（2026-12-06）']);
   });
 });

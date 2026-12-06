@@ -48,13 +48,13 @@
             >
               <div class="entry-row-top">
                 <span class="entry-label" :title="row.label">{{ row.label }}</span>
-                <el-tooltip
+                <el-tag
                   v-if="row.overriddenByPlan"
-                  :content="row.planOverrideTooltip"
-                  placement="top"
-                >
-                  <el-tag size="small" type="warning" effect="light" class="clinical-override-tag">临床加严</el-tag>
-                </el-tooltip>
+                  size="small"
+                  type="warning"
+                  effect="light"
+                  class="clinical-override-tag"
+                >临床加严</el-tag>
                 <el-tag size="small" :type="row.tagType" effect="plain">{{ row.statusText }}</el-tag>
                 <span class="entry-amount">{{ row.amountText }}</span>
               </div>
@@ -348,9 +348,9 @@ watch(
 defineExpose({ preserveScrollOnNextAssessmentUpdate })
 
 const BASIS_LABELS: Record<string, string> = {
-  PER_1000_KCAL_ME: '每1000千卡',
-  PER_MJ_ME: '每兆焦',
-  PER_100G_DRY_MATTER: '每100克干物质',
+  PER_1000_KCAL_ME: '1000千卡',
+  PER_MJ_ME: '兆焦',
+  PER_100G_DRY_MATTER: '100克干物质',
   RATIO: ''
 }
 
@@ -423,7 +423,6 @@ interface DisplayRow {
   tooltipText: string
   noneText: string
   overriddenByPlan: boolean
-  planOverrideTooltip: string
   entry: GroupedAssessmentEntry
 }
 
@@ -476,14 +475,6 @@ function formatOverrideRange(
   return '无限值'
 }
 
-function buildPlanOverrideTooltip(entry: GroupedAssessmentEntry): string {
-  const basis = basisLabel(entry)
-  const baseText = formatOverrideRange(entry.baseMinValue, entry.baseMaxValue, entry.unit, basis)
-  const activeText = formatOverrideRange(entry.minValue, entry.maxValue, entry.unit, basis)
-  const source = [entry.planSource, entry.planBasis].filter(Boolean).join(' · ')
-  return `FEDIAF 原范围：${baseText} → 临床约束：${activeText}${source ? `（${source}）` : ''}`
-}
-
 function statusText(status: string): string {
   switch (status) {
     case 'COMPLIANT':
@@ -531,6 +522,11 @@ function buildBar(entry: GroupedAssessmentEntry) {
     unit: entry.unit,
     expressionBasis: entry.expressionBasis,
     basisLabel: basisLabel(entry),
+    overriddenByPlan: entry.overriddenByPlan === true,
+    baseMinValue: entry.baseMinValue,
+    baseMaxValue: entry.baseMaxValue,
+    planSource: entry.planSource,
+    planBasis: entry.planBasis,
   })
 }
 
@@ -573,7 +569,6 @@ const displayGroups = computed<DisplayGroup[]>(() => {
         tooltipText: geom.tooltipText,
         noneText: geom.noneText,
         overriddenByPlan: entry.overriddenByPlan === true,
-        planOverrideTooltip: entry.overriddenByPlan ? buildPlanOverrideTooltip(entry) : '',
         entry
       }
     })

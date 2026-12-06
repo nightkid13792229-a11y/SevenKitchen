@@ -89,7 +89,7 @@ describe('buildAssessmentBar', () => {
     expect(geom.deviationText).toBe('')
   })
 
-  it('比例尺指标（RATIO）的单位后缀为 :1', () => {
+  it('比例尺指标（RATIO）的单位后缀为 :1，且未临床加严时不展示临床上下限', () => {
     const geom = buildAssessmentBar({
       minValue: 1,
       maxValue: 2,
@@ -97,6 +97,38 @@ describe('buildAssessmentBar', () => {
       expressionBasis: 'RATIO',
     })
     expect(geom.tooltipText).toContain(':1')
+    expect(geom.tooltipText).not.toContain('临床加严下限')
+    expect(geom.tooltipText).not.toContain('临床加严上限')
     expect(geom.deviationText).toBe('达成 126%')
+  })
+
+  it('临床加严时，柱状图 tooltip 在标准上下限下方新增临床加严上下限，并按临床边界计算进度', () => {
+    const geom = buildAssessmentBar({
+      minValue: 0.5,
+      maxValue: 1.0,
+      currentValue: 1.2,
+      unit: 'g',
+      expressionBasis: 'PER_1000_KCAL_ME',
+      basisLabel: '1000千卡',
+      overriddenByPlan: true,
+      baseMinValue: 1.0,
+      baseMaxValue: 4.0,
+      planSource: 'CKD 营养方案',
+      planBasis: 'IRIS 2期',
+    })
+
+    const lines = geom.tooltipText.split('\n')
+    expect(lines).toEqual([
+      '当前含量：1.20 g/1000千卡',
+      '标准下限：1.00 g/1000千卡',
+      '标准上限：4.00 g/1000千卡',
+      '临床加严下限：0.50 g/1000千卡',
+      '临床加严上限：1.00 g/1000千卡',
+      '加严依据：CKD 营养方案 · IRIS 2期',
+      '判定：超出上限 20.00%',
+    ])
+    expect(geom.deviationText).toBe('超上限 20%')
+    expect(geom.maxLinePct).toBeCloseTo(66.667, 2)
+    expect(geom.overWidthPct).toBeGreaterThan(0)
   })
 })

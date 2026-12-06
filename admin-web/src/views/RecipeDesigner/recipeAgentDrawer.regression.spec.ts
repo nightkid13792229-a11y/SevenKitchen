@@ -98,6 +98,8 @@ describe('AI 设计对话 · 第三阶段', () => {
     expect(drawerSource).toContain('直接沿用上次方案')
     expect(drawerSource).toContain('仍要重新生成')
     expect(drawerSource).toContain('lastConfirmedOrderPlan?.reviewNote')
+    expect(drawerSource).toContain('确认后直接进入食材与宏量配比')
+    expect(drawerSource).toContain('配比与评估时')
   })
 
   it('ask 选项变成按钮，发送失败不丢输入', () => {

@@ -114,8 +114,10 @@ function cloneNonNutrient(
 export function buildInheritedPlan(input: {
   source: ConfirmedPlanSource;
   existing?: AgentNutritionPlan | null;
+  sourceScope?: 'SAME_ORDER' | 'HISTORY_ORDER';
+  sourceOrderNo?: string;
 }): AgentNutritionPlan {
-  const { source, existing } = input;
+  const { source, existing, sourceScope = 'SAME_ORDER', sourceOrderNo } = input;
   const summary = String(existing?.summary ?? '').trim();
   const rationale = String(existing?.rationale ?? '').trim();
   const notes = String(existing?.notes ?? '').trim();
@@ -125,9 +127,15 @@ export function buildInheritedPlan(input: {
     confirmedAt: source.confirmedAt,
     fingerprint: planConstraintsFingerprint(source.plan),
   };
+  const fallbackSummary =
+    sourceScope === 'HISTORY_ORDER'
+      ? sourceOrderNo
+        ? `沿用历史订单 ${sourceOrderNo}《${source.name}》营养方案的两组约束。`
+        : `沿用历史订单《${source.name}》营养方案的两组约束。`
+      : `沿用本单《${source.name}》营养方案的两组约束。`;
 
   return {
-    summary: summary || `沿用本单《${source.name}》营养方案的两组约束。`,
+    summary: summary || fallbackSummary,
     ...(rationale ? { rationale } : {}),
     constraints: cloneConstraints(source.plan.constraints),
     nonNutrient: cloneNonNutrient(source.plan.nonNutrient),

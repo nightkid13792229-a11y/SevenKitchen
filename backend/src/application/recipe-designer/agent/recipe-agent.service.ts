@@ -650,7 +650,7 @@ export class RecipeAgentService implements OnModuleInit {
     const confirmHint =
       session.phase === 'SELECT'
         ? '请确认后继续核对现有选材。'
-        : '请确认后进入选材。';
+        : '请核对下方方案卡片：确认无误请点「确认方案，开始配比」，如需修改可直接回复说明。';
     await this.appendMessage(
       session.id,
       'ASSISTANT',
@@ -731,6 +731,8 @@ export class RecipeAgentService implements OnModuleInit {
         plan: hist.plan as AgentNutritionPlan,
       },
       existing: (session.plan ?? null) as AgentNutritionPlan | null,
+      sourceScope: 'HISTORY_ORDER',
+      sourceOrderNo: hist.sourceOrderNo,
     });
     const nextPhase: AgentPhase = confirm ? 'DESIGN' : 'PLAN';
     const nextDesignStage: AgentDesignStage = 'FOOD';
@@ -750,35 +752,30 @@ export class RecipeAgentService implements OnModuleInit {
         status: 'WAITING_USER',
       },
     });
-    const numericLines = plan.constraints.map((c) => {
-      const range =
-        c.min != null && c.max != null
-          ? `${c.min} ~ ${c.max}`
-          : c.min != null
-            ? `≥ ${c.min}`
-            : c.max != null
-              ? `≤ ${c.max}`
-              : '参考';
-      const unitLabel = c.nutrientUnit || c.unit || '';
-      const unitSuffix = unitLabel ? ` ${unitLabel}` : '';
-      const src = c.source ? `（${c.source}）` : '';
-      return `- **${c.label}**：${range}${unitSuffix}${src}`;
-    });
-    const nonNumericLines = plan.nonNutrient.map((item) => {
-      const unitText = item.unit || '';
-      const noteText = item.note ? `（${item.note}）` : '';
-      return `- **${item.label}**：${item.value}${unitText}${noteText}`;
-    });
-    const detailLines = [
-      `${confirm ? '已沿用' : '已载入'}历史订单 ${hist.sourceOrderNo}《${hist.recipeName}》的营养方案（数值约束 ${plan.constraints.length} 条、非数值约束 ${plan.nonNutrient.length} 条）。`,
-      ...(plan.summary?.trim() ? [`\n**方案摘要**：${plan.summary.trim()}`] : []),
-      ...(numericLines.length ? ['\n**数值约束**：', ...numericLines] : []),
-      ...(nonNumericLines.length ? ['\n**非数值约束**：', ...nonNumericLines] : []),
-      '',
-      confirm
-        ? '已确认方案并进入食材与宏量阶段（FOOD），你可以直接发消息让我开始配比。'
-        : '请核对下方方案卡片：确认无误请点「确认方案」，如需修改可直接回复说明。',
-    ].join('\n');
+    let detailLines: string;
+    if (!confirm) {
+      // 未确认时下方紧接着展示完整的待确认方案卡片，消息只做简短引导，避免重复罗列约束清单。
+      detailLines = `已载入历史订单 ${hist.sourceOrderNo}《${hist.recipeName}》的营养方案（数值约束 ${plan.constraints.length} 条、非数值约束 ${plan.nonNutrient.length} 条），请核对下方方案卡片：确认无误请点「确认方案，开始配比」，如需修改可直接回复说明。`;
+    } else {
+      const numericLines = plan.constraints.map((c) => {
+        const formatted = formatInheritedConstraintValue(c);
+        const src = c.source ? `（${c.source}）` : '';
+        return `- **${c.label}**：${formatted}${src}`;
+      });
+      const nonNumericLines = plan.nonNutrient.map((item) => {
+        const unitText = item.unit || '';
+        const noteText = item.note ? `（${item.note}）` : '';
+        return `- **${item.label}**：${item.value}${unitText}${noteText}`;
+      });
+      detailLines = [
+        `已沿用历史订单 ${hist.sourceOrderNo}《${hist.recipeName}》的营养方案（数值约束 ${plan.constraints.length} 条、非数值约束 ${plan.nonNutrient.length} 条）。`,
+        ...(plan.summary?.trim() ? [`\n**方案摘要**：${plan.summary.trim()}`] : []),
+        ...(numericLines.length ? ['\n**数值约束**：', ...numericLines] : []),
+        ...(nonNumericLines.length ? ['\n**非数值约束**：', ...nonNumericLines] : []),
+        '',
+        '已确认方案并进入食材与宏量阶段（FOOD），你可以直接发消息让我开始配比。',
+      ].join('\n');
+    }
     await this.appendMessage(session.id, 'ASSISTANT', detailLines);
     return {
       phase: nextPhase,
@@ -2929,4 +2926,49 @@ function pickSupplementProposalItems(
   return unique
     .sort((left, right) => left - right)
     .map((index) => items[index]);
+}
+
+/**
+ * 格式化沿用方案里的单条数值约束：始终带出分母口径，
+ * 避免把 PERCENT_DM（如脂肪 ≤ 15% 干物质）误打印成「≤ 15 g」。
+ */
+function formatInheritedConstraintValue(c: {
+  min: number | null;
+  max: number | null;
+  unit?: string | null;
+  nutrientUnit?: string | null;
+}): string {
+  const range =
+    c.min != null && c.max != null
+      ? `${c.min} ~ ${c.max}`
+      : c.min != null
+        ? `≥ ${c.min}`
+        : c.max != null
+          ? `≤ ${c.max}`
+          : '';
+  const code = String(c.unit ?? '').trim().toUpperCase();
+  const nutrient = String(c.nutrientUnit ?? '').trim();
+
+  if (code === 'PERCENT_DM') {
+    const isPercentWeight =
+      !nutrient || nutrient === '%' || nutrient.toLowerCase() === 'g';
+    const unitSuffix = isPercentWeight ? '% 干物质' : ` ${nutrient}/100g 干物质`;
+    return range ? `${range}${unitSuffix}` : unitSuffix.trim();
+  }
+  if (code === 'PER_1000_KCAL' || code === 'PER_1000_KCAL_ME') {
+    const unitSuffix = nutrient ? ` ${nutrient}/1000kcal` : ' /1000kcal';
+    return range ? `${range}${unitSuffix}` : unitSuffix.trim();
+  }
+  if (code === 'PER_MJ') {
+    const unitSuffix = nutrient ? ` ${nutrient}/MJ` : ' /MJ';
+    return range ? `${range}${unitSuffix}` : unitSuffix.trim();
+  }
+  if (code === 'G_PER_DAY') {
+    const unitSuffix = ` ${nutrient || 'g'}/天`;
+    return range ? `${range}${unitSuffix}` : unitSuffix.trim();
+  }
+  const fallbackUnit =
+    nutrient || (code && code !== 'OTHER' ? String(c.unit ?? '').trim() : '');
+  if (!range) return fallbackUnit || '参考';
+  return fallbackUnit ? `${range} ${fallbackUnit}` : range;
 }

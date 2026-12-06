@@ -345,7 +345,7 @@
               v-if="session.plan.constraints.length"
               class="agent-plan__table-note"
             >
-              只列疾病特异性、或比通用标准更严的项；蛋白、钙磷、微量元素等未加严的通用项，会在选材后按 FEDIAF 默认标准评估。
+              只列疾病特异性、或比通用标准更严的项；蛋白、钙磷、微量元素等未加严的通用项，会在{{ docked ? "配比与评估时" : "选材后" }}按 FEDIAF 默认标准评估。
             </div>
             <template v-if="visiblePlanNonNutrient.length">
               <div class="agent-plan__section-title">
@@ -415,10 +415,16 @@
             <div class="agent-plan__hint">
               {{
                 session.planConfirmedAt
-                  ? "方案已确认，正在进入选材阶段…"
+                  ? docked
+                    ? "方案已确认，正在进入食材与宏量配比…"
+                    : "方案已确认，正在进入选材阶段…"
                   : session.phase === "PLAN"
-                    ? "确认后进入选材阶段；有问题请直接回复要改的地方。"
-                    : "方案已修订，待重新确认；确认后继续核对现有选材/配方。"
+                    ? docked
+                      ? "确认后直接进入食材与宏量配比；有问题请直接回复要改的地方。"
+                      : "确认后进入选材阶段；有问题请直接回复要改的地方。"
+                    : docked
+                      ? "方案已修订，待重新确认；确认后继续核对现有配方。"
+                      : "方案已修订，待重新确认；确认后继续核对现有选材/配方。"
               }}
             </div>
 

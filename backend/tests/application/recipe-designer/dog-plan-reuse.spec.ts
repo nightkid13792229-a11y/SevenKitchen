@@ -106,7 +106,7 @@ describe('dog history plan reuse snapshot diff (M1)', () => {
     expect(summary).toContain('无实质变化');
   });
 
-  it('inheritHistoryPlan with confirm=false leaves planConfirmedAt=null in PLAN phase and writes full constraint details into assistant message', async () => {
+  it('inheritHistoryPlan with confirm=false leaves planConfirmedAt=null in PLAN phase, uses history order summary, and avoids duplicating constraints in assistant message', async () => {
     const updateMock = jest.fn().mockResolvedValue({});
     const appendMsgMock = jest.fn().mockResolvedValue({});
     const service = Object.create(RecipeAgentService.prototype) as any;
@@ -138,6 +138,17 @@ describe('dog history plan reuse snapshot diff (M1)', () => {
             summary: '低敏轻脂肾脏友好方案',
             rationale: '保持优质适度蛋白，限制磷摄入',
             constraints: [
+              {
+                key: 'fat',
+                label: '脂肪',
+                min: null,
+                max: 15,
+                unit: 'PERCENT_DM',
+                nutrientUnit: 'g',
+                basis: '用户指定 ≤15% DM',
+                source: 'SACN5',
+                hard: true,
+              },
               {
                 key: 'minerals.phosphorus',
                 label: '磷',
@@ -182,6 +193,10 @@ describe('dog history plan reuse snapshot diff (M1)', () => {
     );
 
     expect(res.phase).toBe('PLAN');
+    expect(res.plan.summary).toBe(
+      '沿用历史订单 CR202611299031《财宝定制·牛肉三文鱼鲜食》营养方案的两组约束。',
+    );
+    expect(res.plan.summary).not.toContain('沿用本单');
     expect(updateMock).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -192,11 +207,28 @@ describe('dog history plan reuse snapshot diff (M1)', () => {
     );
     expect(appendMsgMock).toHaveBeenCalledTimes(1);
     const msgContent = appendMsgMock.mock.calls[0][2] as string;
-    expect(msgContent).toContain('磷');
-    expect(msgContent).toContain('1 ~ 1.4');
-    expect(msgContent).toContain('严格规避过敏原');
-    expect(msgContent).toContain('禁用鸡肉、蛋奶');
-    expect(msgContent).toContain('确认方案');
+    expect(msgContent).toContain('CR202611299031');
+    expect(msgContent).toContain('数值约束 2 条、非数值约束 1 条');
+    expect(msgContent).toContain('确认方案，开始配比');
+    // 未确认时下方展示完整方案卡片，对话不再重复打印约束明细
+    expect(msgContent).not.toContain('**数值约束**');
+    expect(msgContent).not.toContain('**非数值约束**');
+    expect(msgContent).not.toContain('禁用鸡肉、蛋奶');
+
+    // confirm=true（无待确认卡片）时保留明细，并正确格式化 % 干物质 与 g/1000kcal 单位
+    appendMsgMock.mockClear();
+    const resConfirmed = await service.inheritHistoryPlan(
+      'draft-2',
+      'draft-prev',
+      { userId: 'u1', role: 'ADMIN' },
+      true,
+    );
+    expect(resConfirmed.phase).toBe('DESIGN');
+    const confirmedMsg = appendMsgMock.mock.calls[0][2] as string;
+    expect(confirmedMsg).toContain('≤ 15% 干物质');
+    expect(confirmedMsg).not.toContain('≤ 15 g');
+    expect(confirmedMsg).toContain('1 ~ 1.4 g/1000kcal');
+    expect(confirmedMsg).toContain('禁用鸡肉、蛋奶');
   });
 
   it('catches expanded hard dimensions (lifeStage, neutered, stomachConditions, attachments) and legacy order fallback without snapshot', () => {

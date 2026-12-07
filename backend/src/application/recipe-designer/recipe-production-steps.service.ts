@@ -36,7 +36,7 @@ export const DEFAULT_PRODUCTION_STEPS_SYSTEM_PROMPT = [
   '   - 若某项原料已填写「预处理」要求，步骤中的处理方式必须与之一致，不得冲突。',
   '4. 按家庭厨房方式处理食材与补剂：',
   '   - 根据肉类、内脏、水产、蔬菜、水果、谷物、蛋类、坚果种子等类别，自然说明切碎、绞碎、打碎、压泥或磨粉方式，确保最终能混合均匀；只写处理方式，不写设备型号或容量。',
-  '   - 营养补剂按传入的剂型处理：片剂压碎或磨粉，胶囊拆开或剪开取出内容物，粉剂与液体/油剂直接加入。',
+  '   - 营养补剂按传入的剂型分别处理：片剂压碎或磨粉；油剂软胶囊剪开挤出油液；非油剂/粉剂胶囊拧开或拆开胶囊壳倒出粉末（切勿把粉剂胶囊与油剂胶囊合并写成“挤出”）；粉剂与液体/油剂直接加入。',
   '   - 油脂、食用盐及所有营养补剂统一在食材晾凉后的混合环节加入。',
   '5. 流程终点明确，不写保存与烹饪备注：',
   '   - 写到「将所有处理好的食材、油脂与营养补剂充分搅拌混合均匀」为止。',
@@ -145,8 +145,8 @@ export function normalizePhysicalFormLabel(
   if (upper === 'TABLET') return '片剂（需压碎或磨粉）';
   if (upper === 'CAPSULE') {
     return isOilBased
-      ? '油剂胶囊（需剪开挤出内容物）'
-      : '胶囊（需拆开或剪开取出内容物）';
+      ? '油剂胶囊（需剪开挤出油液）'
+      : '非油剂/粉剂胶囊（需拆开胶囊壳倒出粉末，不要写成挤出）';
   }
   if (upper === 'POWDER') return '粉剂（直接加入）';
   if (upper === 'LIQUID') {
@@ -287,9 +287,18 @@ export function buildDeterministicProductionSteps(
         (item) => String(item.physicalForm ?? '').toUpperCase() === 'TABLET',
       )
       .map((item) => item.name);
-    const capsules = supplementItems
+    const oilCapsules = supplementItems
       .filter(
-        (item) => String(item.physicalForm ?? '').toUpperCase() === 'CAPSULE',
+        (item) =>
+          String(item.physicalForm ?? '').toUpperCase() === 'CAPSULE' &&
+          Boolean(item.isOilBased),
+      )
+      .map((item) => item.name);
+    const dryCapsules = supplementItems
+      .filter(
+        (item) =>
+          String(item.physicalForm ?? '').toUpperCase() === 'CAPSULE' &&
+          !item.isOilBased,
       )
       .map((item) => item.name);
     const directSupps = supplementItems
@@ -302,8 +311,11 @@ export function buildDeterministicProductionSteps(
     if (tablets.length > 0) {
       suppParts.push(`${tablets.join('、')}压碎或磨成细粉`);
     }
-    if (capsules.length > 0) {
-      suppParts.push(`${capsules.join('、')}拆开或剪开取出内容物`);
+    if (oilCapsules.length > 0) {
+      suppParts.push(`${oilCapsules.join('、')}剪开挤出油液`);
+    }
+    if (dryCapsules.length > 0) {
+      suppParts.push(`${dryCapsules.join('、')}拆开胶囊壳倒出粉末`);
     }
     if (directSupps.length > 0) {
       suppParts.push(`${directSupps.join('、')}按配方直接备齐`);
@@ -440,6 +452,7 @@ export class RecipeProductionStepsService {
 
     const existingSteps = readProductionSteps(draft.productionStepsJson);
     const editInstruction = options?.editInstruction?.trim() || undefined;
+    const startedAt = Date.now();
     let fallbackReason: string | null = null;
 
     if (this.providerConfig) {
@@ -514,6 +527,9 @@ export class RecipeProductionStepsService {
 
         if (normalized.length >= 2) {
           const steps = normalizeGeneratedProductionSteps(normalized);
+          this.logger.log(
+            `[ProductionSteps] 生成完成 draftId=${draft.id} provider=${config.provider} model=${config.model} 耗时=${Date.now() - startedAt}ms 步数=${steps.length} 原料=${items.length} 微调=${Boolean(editInstruction)}`,
+          );
           return {
             draftId: draft.id,
             productionSteps: steps,

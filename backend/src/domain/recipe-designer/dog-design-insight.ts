@@ -114,7 +114,12 @@ export interface DogDesignInsight {
     ownerId: string;
     currentWeightKg: number;
     breedName: string | null;
+    /** 匹配到的食谱系列营养标准档位名（例如「低活动成犬 / 老年版」），并非狗狗真实年龄阶段 */
     lifeStageLabel: string | null;
+    /** 狗狗真实生命阶段编码（PUPPY / ADULT / SENIOR / PREGNANCY / LACTATION） */
+    actualLifeStage?: string | null;
+    /** 狗狗真实生命阶段中文名（如「成年犬」「幼犬」「老年犬」） */
+    actualLifeStageLabel?: string | null;
     /** 性别：MALE / FEMALE */
     gender: string | null;
     /** 由生日推算的月龄（无生日则为 null） */
@@ -1079,6 +1084,9 @@ export function buildDogDesignInsight(input: {
   /** 已按 90 天窗口与订单状态（≥ FREEZING）过滤的订单，用于「最近吃过的食材」 */
   recentEatenOrderItems?: InsightOrderItemLike[];
   lifeStageLabel: string | null;
+  /** 狗狗真实生命阶段（由生日/品种阈值或人工覆盖得出，区分于合并后的营养标准档位） */
+  actualLifeStage?: string | null;
+  actualLifeStageLabel?: string | null;
   /**
    * 该狗的就诊记录。可传多条（或乱序），内部按 visitDate 取最新一条；
    * 输出只给 `latestMedicalRecord`，不返回列表。
@@ -1133,6 +1141,12 @@ export function buildDogDesignInsight(input: {
       currentWeightKg: dog.currentWeightKg ?? 0,
       breedName,
       lifeStageLabel: input.lifeStageLabel,
+      ...(input.actualLifeStage !== undefined
+        ? { actualLifeStage: input.actualLifeStage }
+        : {}),
+      ...(input.actualLifeStageLabel !== undefined
+        ? { actualLifeStageLabel: input.actualLifeStageLabel }
+        : {}),
       gender: dog.gender ?? null,
       ageMonths: calcAgeMonths(dog.birthday),
       isNeutered: dog.isNeutered ?? null,

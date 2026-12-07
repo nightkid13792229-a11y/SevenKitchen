@@ -114,6 +114,24 @@ describe('M4 · Production Steps SSOT, One-Click Wrapup, and Direct Delivery', (
               category: 'SUPPLEMENT',
             },
           },
+          {
+            id: 'item-6',
+            weightG: 0.5,
+            preparationMethod: null,
+            ingredient: {
+              name: '酒石酸氢胆碱',
+              type: 'SUPPLEMENT',
+              physicalForm: 'CAPSULE',
+              isOilBased: false,
+            },
+            nutritionFood: {
+              name: '酒石酸氢胆碱胶囊',
+              displayNameZh: '酒石酸氢胆碱',
+              preparationState: 'SUPPLEMENT',
+              preparationStateLabel: null,
+              category: 'SUPPLEMENT',
+            },
+          },
         ],
       });
       const service = new RecipeProductionStepsService({
@@ -146,10 +164,11 @@ describe('M4 · Production Steps SSOT, One-Click Wrapup, and Direct Delivery', (
           (t) => t.includes('紫薯') && t.includes('熟重') && t.includes('晾凉'),
         ),
       ).toBe(true);
-      // 补剂剂型分别体现
-      expect(joined).toContain('复合维生素压碎或磨成细粉');
-      expect(joined).toContain('深海鱼油拆开或剪开取出内容物');
-      expect(joined).toContain('肉类切小丁不绞泥');
+    // 补剂剂型分别体现（油剂胶囊与粉剂胶囊严格区分）
+    expect(joined).toContain('复合维生素压碎或磨成细粉');
+    expect(joined).toContain('深海鱼油剪开挤出油液');
+    expect(joined).toContain('酒石酸氢胆碱拆开胶囊壳倒出粉末');
+    expect(joined).toContain('肉类切小丁不绞泥');
       // 不附加储存与烹饪尾注
       expect(joined).not.toContain('分装与保存');
       expect(joined).not.toContain('称重与烹饪推荐');
@@ -209,6 +228,24 @@ describe('M4 · Production Steps SSOT, One-Click Wrapup, and Direct Delivery', (
               category: 'SUPPLEMENT',
             },
           },
+          {
+            id: 'item-3',
+            weightG: 0.5,
+            preparationMethod: null,
+            ingredient: {
+              name: '酒石酸氢胆碱',
+              type: 'SUPPLEMENT',
+              physicalForm: 'CAPSULE',
+              isOilBased: false,
+            },
+            nutritionFood: {
+              name: '酒石酸氢胆碱',
+              displayNameZh: '酒石酸氢胆碱',
+              preparationState: 'SUPPLEMENT',
+              preparationStateLabel: null,
+              category: 'SUPPLEMENT',
+            },
+          },
         ],
       });
       const providerConfig = {
@@ -260,7 +297,9 @@ describe('M4 · Production Steps SSOT, One-Click Wrapup, and Direct Delivery', (
       expect(sentIngredients[0].weightG).toBeUndefined();
       expect(sentIngredients[0].categoryLabel).toBe('肉类');
       expect(sentIngredients[1].physicalForm).toBe('CAPSULE');
-      expect(sentIngredients[1].physicalFormLabel).toContain('剪开');
+      expect(sentIngredients[1].physicalFormLabel).toContain('剪开挤出油液');
+      expect(sentIngredients[2].physicalForm).toBe('CAPSULE');
+      expect(sentIngredients[2].physicalFormLabel).toContain('拆开胶囊壳倒出粉末');
     });
 
     it('falls back to RULE with fallbackReason when AI call fails', async () => {

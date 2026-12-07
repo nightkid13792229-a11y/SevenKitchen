@@ -630,6 +630,100 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     expect(callDeepSeekJson).toHaveBeenCalledTimes(2);
   });
 
+  it('低活动成年犬、单份订单、原本吃鲜食且肠胃正常：精准传参并在误称老年犬/同单食谱/7-10天换粮时自动重试纠正', async () => {
+    const { service } = createService({
+      draft: {
+        series: {
+          id: 'series-1',
+          name: '牛肉三文鱼小米',
+          designMode: 'ORDER',
+          orderId: 'order-single-1',
+          orderQuantity: 1,
+        },
+      },
+      insight: {
+        dog: {
+          ...insightRecord().dog,
+          name: '财宝',
+          breedName: '约克夏',
+          ageMonths: 47,
+          activityLevel: 'LOW',
+          lifeStageLabel: '低活动成犬 / 老年版',
+          actualLifeStage: 'ADULT',
+          actualLifeStageLabel: '成年犬',
+        },
+        sameOrderRecipes: [],
+        historyRecipes: [
+          {
+            id: 'hist-pork',
+            name: '均衡配方｜糙米南瓜猪里脊',
+            kind: 'CUSTOM',
+            date: '2026-11-17T00:00:00.000Z',
+            status: 'COMPLETED',
+            ingredients: [{ name: '猪里脊', amount: '45%' }],
+            macros: [],
+          },
+        ],
+        customRecipeOrder: {
+          ...insightRecord().customRecipeOrder,
+          recipeQuantity: 1,
+          currentFoodMain: 'HOMEMADE',
+          currentFoodOther: null,
+          stomachConditions: ['NORMAL'],
+          stomachOther: null,
+          changeReasons: ['HEALTHIER'],
+        },
+      },
+    });
+
+    const badFirst = [
+      '【设计出发点】财宝是小型老年犬，结合档案里记录的胆泥淤积史，本次重点围绕控脂与温和蛋白展开设计。',
+      '【营养策略】遵循 FEDIAF 2025 成犬标准，控制脂肪比例以减轻消化代谢负担，适合老年犬的肠胃特点。',
+      '【选材与避坑】主蛋白选用牛霖与三文鱼，与同单其他食谱相比，与猪肉配方形成蛋白轮换，丰富日常风味。',
+      '【取舍与贴士】换食请用 7-10 天逐步过渡，并参考下方喂食建议按体况微调。',
+    ].join('\n\n');
+
+    const cleanSecond = [
+      '【设计出发点】结合档案里记录的胆泥淤积史与多种可疑过敏原，本次针对低活动量成年犬财宝的体况维持目标，重点围绕控脂减负与避开过敏原展开。',
+      '【营养策略】遵循 FEDIAF 2025 成犬营养标准，采用适中热量密度与温和蛋白水平，脂肪适度收紧以减轻代谢负担，整份配方营养指标全部达标。',
+      '【选材与避坑】核心肉源选用低脂牛霖搭配三文鱼，避开已知过敏原，并与此前定制过的猪肉配方形成蛋白与风味轮换；其余关键微量营养素按需补齐。',
+      '【取舍与贴士】为兼顾控脂与营养全面精选了瘦肉部位，新配方调整了食材结构，前 2-3 天留意便便与食欲，按下方喂食建议温热分餐即可。',
+    ].join('\n\n');
+
+    callDeepSeekJson
+      .mockResolvedValueOnce({ rationale: badFirst })
+      .mockResolvedValueOnce({ rationale: cleanSecond });
+
+    const result = await service.generateForDraft('draft-1', STAFF_ACCESS);
+
+    expect(result.designRationale).toBe(cleanSecond);
+    expect(callDeepSeekJson).toHaveBeenCalledTimes(2);
+
+    const firstPayload = (callDeepSeekJson.mock.calls[0][0] as any).userPayload;
+    expect(firstPayload.dog.actualLifeStage).toBe('ADULT');
+    expect(firstPayload.dog.actualLifeStageLabel).toBe('成年犬');
+    expect(firstPayload.dog.activityLevelLabel).toBe('低活动量');
+    expect(firstPayload.dog.nutritionStandardStageLabel).toBe(
+      '低活动成犬 / 老年版',
+    );
+    expect(firstPayload.dog.lifeStageLabel).toBeUndefined();
+    expect(firstPayload.otherRecipes.isSingleRecipeOrder).toBe(true);
+    expect(firstPayload.otherRecipes.orderRecipeQuantity).toBe(1);
+    expect(firstPayload.otherRecipes.sameOrderRecipes).toEqual([]);
+    expect(firstPayload.otherRecipes.recentHistoryRecipes).toEqual([
+      { name: '均衡配方｜糙米南瓜猪里脊', ingredients: ['猪里脊'] },
+    ]);
+    expect(firstPayload.ownerInput.currentFoodMainLabel).toBe('自制/商业鲜食');
+    expect(firstPayload.ownerInput.stomachConditionLabels).toEqual(['正常']);
+    expect(firstPayload.ownerInput.transitionGuidance).toContain('不要套用7-10天');
+
+    const retryReasons = (callDeepSeekJson.mock.calls[1][0] as any).userPayload
+      .revision.reasons as string[];
+    expect(retryReasons.some((r) => r.includes('并非老年犬'))).toBe(true);
+    expect(retryReasons.some((r) => r.includes('单份定制订单'))).toBe(true);
+    expect(retryReasons.some((r) => r.includes('7-10天换粮过渡'))).toBe(true);
+  });
+
   it('CATALOG 草稿或未绑定爱犬 → 直接拒绝，不调用模型', async () => {
     const { service: catalogSvc } = createService({
       draft: {

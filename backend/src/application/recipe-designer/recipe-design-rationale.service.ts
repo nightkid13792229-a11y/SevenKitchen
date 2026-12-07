@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { CustomRecipeStatus } from '@prisma/client';
 
 import { NUTRITION_FIELD_CATALOG } from '../../domain/ingredient/nutrition-field-catalog';
@@ -116,12 +116,118 @@ function normalizeRationaleText(parsed: Record<string, unknown>): string {
     .trim();
 }
 
+const ACTIVITY_LEVEL_LABELS: Record<string, string> = {
+  RESTING: '静养/极低活动量',
+  LOW: '低活动量',
+  NORMAL: '正常活动量',
+  HIGH: '高活动量',
+  WORKING: '工作犬/极高活动量',
+};
+
+const CURRENT_FOOD_MAIN_LABELS: Record<string, string> = {
+  DRY: '干粮（膨化狗粮）',
+  WET: '湿粮或罐头',
+  HOMEMADE: '自制/商业鲜食',
+  RAW: '生骨肉',
+  MIXED: '混着喂',
+  OTHER: '其他',
+};
+
+const STOMACH_CONDITION_LABELS: Record<string, string> = {
+  NORMAL: '正常',
+  SOFT: '软便',
+  CONSTIPATION: '便秘',
+  VOMIT: '呕吐',
+  TRANSITION_DIARRHEA: '换粮拉稀',
+  OTHER: '其他',
+};
+
+const CHANGE_REASON_LABELS: Record<string, string> = {
+  HEALTHIER: '更健康',
+  MEDICAL: '疾病调理',
+  PICKY: '挑食',
+  OTHER: '其他',
+};
+
+const SENSITIVE_STOMACH_CODES = new Set([
+  'SOFT',
+  'CONSTIPATION',
+  'VOMIT',
+  'TRANSITION_DIARRHEA',
+]);
+
+function mapCodeToLabel(
+  value: string | null | undefined,
+  labels: Record<string, string>,
+): string | null {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  return labels[raw.toUpperCase()] ?? raw;
+}
+
+function mapCodeListToLabels(
+  values: ReadonlyArray<string> | null | undefined,
+  labels: Record<string, string>,
+): string[] {
+  if (!Array.isArray(values)) return [];
+  return values
+    .map((v) => mapCodeToLabel(v, labels))
+    .filter((v): v is string => Boolean(v));
+}
+
+function hasSensitiveStomach(ownerInput: OwnerInputOrder | null): boolean {
+  if (!ownerInput) return false;
+  if (String(ownerInput.stomachOther ?? '').trim().length > 0) return true;
+  const list = Array.isArray(ownerInput.stomachConditions)
+    ? ownerInput.stomachConditions
+    : [];
+  return list.some((item) => {
+    const text = String(item ?? '').trim();
+    if (!text) return false;
+    const upper = text.toUpperCase();
+    if (upper === 'NORMAL' || text === '正常') return false;
+    return (
+      SENSITIVE_STOMACH_CODES.has(upper) ||
+      /软便|拉稀|腹泻|呕吐|便秘|敏感/.test(text)
+    );
+  });
+}
+
+function isAlreadyEatingFreshFood(ownerInput: OwnerInputOrder | null): boolean {
+  const raw = String(ownerInput?.currentFoodMain ?? '').trim();
+  if (!raw) return false;
+  return raw.toUpperCase() === 'HOMEMADE' || /鲜食|自制/.test(raw);
+}
+
+function resolveTransitionGuidance(
+  ownerInput: OwnerInputOrder | null,
+): string | null {
+  if (!ownerInput) return null;
+  const rawMain = String(ownerInput.currentFoodMain ?? '').trim();
+  if (!rawMain) return null;
+  const sensitive = hasSensitiveStomach(ownerInput);
+  if (isAlreadyEatingFreshFood(ownerInput)) {
+    return sensitive
+      ? '目前已在吃自制/商业鲜食但肠胃偏敏感，可温和提醒前几天与旧餐少量混搭过渡并观察便便状态'
+      : '目前已在吃自制/商业鲜食且肠胃正常，不要套用7-10天狗粮换鲜食过渡期；提醒新配方调整了食材结构，前2-3天留意便便与食欲、按下方喂食建议温热分餐即可';
+  }
+  return '当前主食并非鲜食，从狗粮/现有主食过渡到鲜食时，建议明确提示采用7-10天逐步换粮过渡';
+}
+
+interface RationaleFactGuardrails {
+  actualLifeStage?: string | null;
+  actualLifeStageLabel?: string | null;
+  isSingleRecipeOrder?: boolean;
+  alreadyEatingFreshNormalStomach?: boolean;
+}
+
 function collectRationaleIssues(
   text: string,
   settings: Pick<
     DesignRationaleSettings,
     'minLength' | 'maxLength' | 'forbiddenClaims' | 'forbiddenInternalTerms'
   >,
+  guardrails: RationaleFactGuardrails = {},
 ): string[] {
   const issues: string[] = [];
   if (text.length < settings.minLength) {
@@ -145,6 +251,31 @@ function collectRationaleIssues(
   if (internalTerms.length > 0) {
     issues.push(
       `出现了内部工作术语：${internalTerms.join('、')}，请改成顾客能听懂的表达`,
+    );
+  }
+  const actualStage = String(guardrails.actualLifeStage ?? '').toUpperCase();
+  if (
+    (actualStage === 'ADULT' || actualStage === 'PUPPY') &&
+    /老年犬|老年期|步入老年|高龄犬/.test(text)
+  ) {
+    const stageLabel =
+      guardrails.actualLifeStageLabel ||
+      (actualStage === 'PUPPY' ? '幼犬' : '成年犬');
+    issues.push(
+      `爱犬真实生命阶段为「${stageLabel}」，并非老年犬，请删除“老年犬/老年期”等误称，按实际年龄与活动量表述`,
+    );
+  }
+  if (guardrails.isSingleRecipeOrder && /同单其他|本单其他/.test(text)) {
+    issues.push(
+      '本单为单份定制订单，没有同单其他食谱，请勿写“与同单其他食谱相比”；如需提及往期食谱，请改写为“与此前定制过的……形成轮换”',
+    );
+  }
+  if (
+    guardrails.alreadyEatingFreshNormalStomach &&
+    /(?:7\s*[~～\-－至到]\s*10\s*天|换粮过渡|逐步换粮)/.test(text)
+  ) {
+    issues.push(
+      '爱犬目前已在吃自制/商业鲜食且肠胃正常，无需套用“7-10天换粮过渡”，请改为温和提醒新配方前2-3天观察便便与食欲即可',
     );
   }
   return issues;
@@ -325,10 +456,12 @@ interface OwnerInputOrder {
   currentFoodOther?: string | null;
   changeReasons?: string[];
   changeReasonOther?: string | null;
+  recipeQuantity?: number | null;
 }
 
 @Injectable()
 export class RecipeDesignRationaleService {
+  private readonly logger = new Logger(RecipeDesignRationaleService.name);
   /**
    * 正在生成的草稿。按 draftId 记账，同一草稿同时只允许一次模型调用，
    * 生成结束（含失败）即释放。
@@ -421,6 +554,14 @@ export class RecipeDesignRationaleService {
         { hasEditInstruction: Boolean(cleanInstruction) },
       );
 
+      const startedAt = Date.now();
+      const factGuardrails = this.buildFactGuardrails({
+        draft,
+        insight: insight as DogDesignInsight,
+        ownerInput,
+        settings,
+      });
+
       const maxAttempts = 1 + Math.max(0, settings.maxRetries);
       let issues: string[] = [];
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -445,10 +586,20 @@ export class RecipeDesignRationaleService {
         });
 
         const designRationale = normalizeRationaleText(parsed);
-        issues = collectRationaleIssues(designRationale, settings);
+        issues = collectRationaleIssues(
+          designRationale,
+          settings,
+          factGuardrails,
+        );
         if (issues.length === 0) {
+          this.logger.log(
+            `[DesignRationale] 生成完成 draftId=${draftId} provider=${config.provider} model=${config.model} 耗时=${Date.now() - startedAt}ms 字数=${designRationale.length} 重试=${attempt}`,
+          );
           return { designRationale, provider: config.provider };
         }
+        this.logger.warn(
+          `[DesignRationale] 第 ${attempt + 1} 次校验未通过 draftId=${draftId}：${issues.join('；')}`,
+        );
       }
 
       throw new BadRequestException(`设计思路生成失败：${issues.join('；')}`);
@@ -536,10 +687,66 @@ export class RecipeDesignRationaleService {
         stomachConditions: true,
         stomachOther: true,
         allergyStatus: true,
+        recipeQuantity: true,
       },
     });
 
     return order ?? fallback;
+  }
+
+  private resolveOrderRecipeQuantity(
+    draft: any,
+    insight: DogDesignInsight,
+    ownerInput: OwnerInputOrder | null,
+    sameOrderCount: number,
+  ): number {
+    const candidates = [
+      ownerInput?.recipeQuantity,
+      insight.customRecipeOrder?.recipeQuantity,
+      draft?.series?.orderQuantity,
+    ];
+    for (const candidate of candidates) {
+      const num = Number(candidate);
+      if (Number.isFinite(num) && num >= 1) {
+        return Math.round(num);
+      }
+    }
+    return sameOrderCount + 1;
+  }
+
+  private buildFactGuardrails(input: {
+    draft: any;
+    insight: DogDesignInsight;
+    ownerInput: OwnerInputOrder | null;
+    settings: DesignRationaleSettings;
+  }): RationaleFactGuardrails {
+    const { draft, insight, ownerInput, settings } = input;
+    const sameOrderCount = summarizeHistoryRecipes(
+      insight.sameOrderRecipes,
+      5,
+    ).length;
+    const orderRecipeQuantity = this.resolveOrderRecipeQuantity(
+      draft,
+      insight,
+      ownerInput,
+      sameOrderCount,
+    );
+    return {
+      actualLifeStage: settings.dataSources.dogAndHealth
+        ? (insight.dog.actualLifeStage ?? null)
+        : null,
+      actualLifeStageLabel: settings.dataSources.dogAndHealth
+        ? (insight.dog.actualLifeStageLabel ?? null)
+        : null,
+      isSingleRecipeOrder:
+        settings.dataSources.otherRecipes &&
+        sameOrderCount === 0 &&
+        orderRecipeQuantity <= 1,
+      alreadyEatingFreshNormalStomach:
+        settings.dataSources.ownerQuestionnaire &&
+        isAlreadyEatingFreshFood(ownerInput) &&
+        !hasSensitiveStomach(ownerInput),
+    };
   }
 
   /**
@@ -585,15 +792,26 @@ export class RecipeDesignRationaleService {
     };
 
     if (sources.dogAndHealth) {
+      const actualLifeStageLabel =
+        dog.actualLifeStageLabel ??
+        (dog.lifeStageLabel && !dog.lifeStageLabel.includes('/')
+          ? dog.lifeStageLabel
+          : null);
       payload.dog = {
         name: dog.name,
         breedName: dog.breedName,
         ageMonths: dog.ageMonths,
         weightKg: dog.currentWeightKg,
         bcsScore: dog.bcsScore,
-        lifeStageLabel: dog.lifeStageLabel,
+        actualLifeStage: dog.actualLifeStage ?? null,
+        actualLifeStageLabel,
+        nutritionStandardStageLabel: dog.lifeStageLabel,
         isNeutered: dog.isNeutered,
         activityLevel: dog.activityLevel,
+        activityLevelLabel: mapCodeToLabel(
+          dog.activityLevel,
+          ACTIVITY_LEVEL_LABELS,
+        ),
       };
       payload.health = {
         structuredAllergies: truncatePayloadList(dog.structuredAllergies),
@@ -658,6 +876,10 @@ export class RecipeDesignRationaleService {
             stomachConditions: truncatePayloadList(
               ownerInput.stomachConditions,
             ),
+            stomachConditionLabels: mapCodeListToLabels(
+              truncatePayloadList(ownerInput.stomachConditions),
+              STOMACH_CONDITION_LABELS,
+            ),
             stomachOther: truncatePayloadText(
               ownerInput.stomachOther,
               DESIGN_RATIONALE_PAYLOAD_LIMITS.otherText,
@@ -673,15 +895,24 @@ export class RecipeDesignRationaleService {
               DESIGN_RATIONALE_PAYLOAD_LIMITS.additionalNotes,
             ),
             currentFoodMain: ownerInput.currentFoodMain ?? null,
+            currentFoodMainLabel: mapCodeToLabel(
+              ownerInput.currentFoodMain,
+              CURRENT_FOOD_MAIN_LABELS,
+            ),
             currentFoodOther: truncatePayloadText(
               ownerInput.currentFoodOther,
               DESIGN_RATIONALE_PAYLOAD_LIMITS.otherText,
             ),
             changeReasons: truncatePayloadList(ownerInput.changeReasons),
+            changeReasonLabels: mapCodeListToLabels(
+              truncatePayloadList(ownerInput.changeReasons),
+              CHANGE_REASON_LABELS,
+            ),
             changeReasonOther: truncatePayloadText(
               ownerInput.changeReasonOther,
               DESIGN_RATIONALE_PAYLOAD_LIMITS.otherText,
             ),
+            transitionGuidance: resolveTransitionGuidance(ownerInput),
           }
         : null;
     }
@@ -794,7 +1025,16 @@ export class RecipeDesignRationaleService {
         insight.historyRecipes,
         3,
       );
+      const orderRecipeQuantity = this.resolveOrderRecipeQuantity(
+        draft,
+        insight,
+        ownerInput,
+        sameOrderRecipes.length,
+      );
       payload.otherRecipes = {
+        orderRecipeQuantity,
+        isSingleRecipeOrder:
+          sameOrderRecipes.length === 0 && orderRecipeQuantity <= 1,
         sameOrderRecipes,
         recentHistoryRecipes,
       };

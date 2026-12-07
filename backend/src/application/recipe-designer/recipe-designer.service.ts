@@ -201,6 +201,7 @@ import {
   MIN_PRODUCTION_LOSS_RATE,
   GlobalConfigService,
 } from '../config/global-config.service';
+import { resolveDogProfileStage } from '../../domain/dog/dog-stage.service';
 import {
   ORDERED_RECIPE_SERIES_LIFE_STAGES,
   RECIPE_SERIES_BUSINESS_STATUS_LABELS,
@@ -13152,8 +13153,18 @@ export class RecipeDesignerService {
       return eatenAt != null && eatenAt >= recentWindowStart;
     });
 
-    const lifeStage = mapDogProfileToSeriesLifeStage(dogForLifeStage);
+    const resolvedStage = resolveDogProfileStage(dogForLifeStage);
+    const lifeStage = resolvedStage.recipeLifeStage;
     const lifeStageLabel = SERIES_LIFE_STAGE_LABELS[lifeStage] ?? null;
+    const actualLifeStage = resolvedStage.effectiveLifeStage;
+    const actualLifeStageLabelMap: Record<string, string> = {
+      PUPPY: '幼犬',
+      ADULT: '成年犬',
+      SENIOR: '老年犬',
+      PREGNANCY: '妊娠期母犬',
+      LACTATION: '哺乳期母犬',
+    };
+    const actualLifeStageLabel = actualLifeStageLabelMap[actualLifeStage] ?? null;
 
     /**
      * 顾客最近一笔「食谱定制」订单（老板确认的第 4 条）。
@@ -13384,6 +13395,8 @@ export class RecipeDesignerService {
       orderItems,
       recentEatenOrderItems,
       lifeStageLabel,
+      actualLifeStage,
+      actualLifeStageLabel,
       medicalRecords,
       checkupRecords,
       customRecipeOrders: customRecipeHistoryOrders,

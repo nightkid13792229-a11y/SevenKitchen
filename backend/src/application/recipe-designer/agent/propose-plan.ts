@@ -31,10 +31,16 @@ export interface AgentPlanConstraint {
   source: string;
   /** 知识库引用 id（可选）；阶段 2 用它把约束落到评估目标 */
   citationId?: string;
-  /** 设立依据：为什么设立该约束，明确对应哪条狗狗档案信息或本单订单信息 */
+  /** 设立依据：为什么设立该约束，明确对应狗狗档案、本单订单信息或营养师指定 */
   establishmentBasis?: string;
-  /** 结论依据：该数值/结论来自知识库哪一来源或观点，或直接由主人/营养师在档案/订单明确 */
+  /** 结论依据：结合本单情况最终如何定出该数值/做法（与文献原文分开） */
   conclusionBasis?: string;
+  /** 知识库具体来源：材料名称、章节与页码/表号（如《小动物临床营养学（第5版）》（SACN5）第68章《肝胆疾病》p.16） */
+  sourceReference?: string;
+  /** 知识库原文摘录：直接摘自 kb_read 原文的关键句（英文文献保留英文原句） */
+  sourceQuote?: string;
+  /** 知识库原文的中文直译（若原文已是中文可留空） */
+  sourceQuoteZh?: string;
   hard: boolean;
 }
 
@@ -44,10 +50,16 @@ export interface AgentPlanNonNutrientConstraint {
   value: string;
   unit?: string;
   note?: string;
-  /** 设立依据：为什么设立该约束，明确对应哪条狗狗档案信息或本单订单信息 */
+  /** 设立依据：为什么设立该约束，明确对应狗狗档案、本单订单信息或营养师指定 */
   establishmentBasis?: string;
-  /** 结论依据：该要求来自知识库哪一来源或观点，或直接由主人/营养师在档案/订单明确 */
+  /** 结论依据：结合本单情况最终如何定出该做法（与文献原文分开） */
   conclusionBasis?: string;
+  /** 知识库具体来源：材料名称、章节与页码/表号 */
+  sourceReference?: string;
+  /** 知识库原文摘录：直接摘自 kb_read 原文的关键句（英文文献保留英文原句） */
+  sourceQuote?: string;
+  /** 知识库原文的中文直译（若原文已是中文可留空） */
+  sourceQuoteZh?: string;
   hard: boolean;
 }
 
@@ -159,15 +171,33 @@ export const PROPOSE_PLAN_TOOL: DeepSeekToolDefinition = {
               },
               establishmentBasis: {
                 type: 'string',
-                maxLength: 500,
+                maxLength: 600,
                 description:
-                  '设立依据：说明为什么设立这条约束，必须具体指向触发它的狗狗档案信息或本单订单信息（如“本单备注：去年有过胆泥淤积”“过敏档案：牛肉（确诊）”“主人/营养师明确要求”）。',
+                  '设立依据：说明为什么设立这条约束，必须明确区分狗主人档案/本单订单信息与营养师对话指定（如“本单备注：去年有过胆泥淤积”“营养师在本单对话中明确指定……”“沿用历史订单 CRxxx 方案（该单由营养师在对话中指定……）”）。严禁把营养师要求笼统写成“用户明确要求”，也不要带入历史草稿修订痕迹（如“严于上一版 25% DM”）。',
               },
               conclusionBasis: {
                 type: 'string',
-                maxLength: 500,
+                maxLength: 600,
                 description:
-                  '结论依据：说明该数值/结论的依据——来自知识库时写明书目、章节与核心观点；若为主人或营养师在档案/订单中直接明确的要求，写明“由狗狗主人/营养师在档案或订单中直接明确，无需知识库来源”。',
+                  '结论依据（本单采用说明）：说明结合本单情况最终如何定出该数值/做法，与文献原文分开写；若完全由狗主人（档案/订单）或营养师直接明确、无需知识库文献支撑，写明“由狗狗主人（档案/订单）或营养师直接明确，无需知识库来源”。',
+              },
+              sourceReference: {
+                type: 'string',
+                maxLength: 300,
+                description:
+                  '具体来源（来自知识库时必填）：写明引用材料的名称、具体章节与页码或表号（如“《小动物临床营养学（第5版）》（SACN5）第68章《肝胆疾病》p.16”或“FEDIAF 2025 指南 Table III-3a”）；非知识库来源时留空。',
+              },
+              sourceQuote: {
+                type: 'string',
+                maxLength: 1200,
+                description:
+                  '原文摘录（来自知识库时必填）：直接摘自本次 kb_read 读到的关键原句（英文文献保留英文原文），不得凭记忆编造，不得省略关键限定对象或紧邻的例外句；非知识库来源时留空。',
+              },
+              sourceQuoteZh: {
+                type: 'string',
+                maxLength: 1200,
+                description:
+                  '原文中文直译（英文等外文原文必填）：忠实直译 sourceQuote 的完整原意，不要混入本单决策说明；若原文已是中文或无原文摘录则留空。',
               },
               hard: { type: 'boolean' },
             },
@@ -189,15 +219,33 @@ export const PROPOSE_PLAN_TOOL: DeepSeekToolDefinition = {
               note: { type: 'string' },
               establishmentBasis: {
                 type: 'string',
-                maxLength: 500,
+                maxLength: 600,
                 description:
-                  '设立依据：说明为什么设立这条非数值约束，具体指向哪条狗狗档案信息或本单订单信息。',
+                  '设立依据：说明为什么设立这条非数值约束，明确区分狗主人档案/本单订单信息与营养师对话指定；严禁把营养师要求笼统写成“用户明确要求”，也不要带入过时草稿修订痕迹。',
               },
               conclusionBasis: {
                 type: 'string',
-                maxLength: 500,
+                maxLength: 600,
                 description:
-                  '结论依据：说明该要求来自知识库哪一来源/观点，或注明“由狗狗主人/营养师在档案或订单中直接明确，无需知识库来源”。',
+                  '结论依据（本单采用说明）：说明结合本单情况最终如何落地该要求，与文献原文分开写；若完全由狗主人（档案/订单）或营养师直接明确、无需知识库来源，写明“由狗狗主人（档案/订单）或营养师直接明确，无需知识库来源”。',
+              },
+              sourceReference: {
+                type: 'string',
+                maxLength: 300,
+                description:
+                  '具体来源（来自知识库时必填）：写明引用材料的名称、具体章节与页码或表号；非知识库来源时留空。',
+              },
+              sourceQuote: {
+                type: 'string',
+                maxLength: 1200,
+                description:
+                  '原文摘录（来自知识库时必填）：直接摘自本次 kb_read 读到的关键原句（英文文献保留英文原文），不得编造或省略关键限定/例外句；非知识库来源时留空。',
+              },
+              sourceQuoteZh: {
+                type: 'string',
+                maxLength: 1200,
+                description:
+                  '原文中文直译（外文原文必填）：忠实直译 sourceQuote 的完整原意，不要混入本单决策说明；若原文已是中文或无原文摘录则留空。',
               },
               hard: { type: 'boolean' },
             },
@@ -418,19 +466,28 @@ function normalizeConstraint(
     ...(readOptionalText(input.citationId, 200)
       ? { citationId: readOptionalText(input.citationId, 200)! }
       : {}),
-    ...(readOptionalText(input.establishmentBasis, 500)
+    ...(readOptionalText(input.establishmentBasis, 600)
       ? {
           establishmentBasis: stripMedicationSentences(
-            readOptionalText(input.establishmentBasis, 500)!,
+            readOptionalText(input.establishmentBasis, 600)!,
           ),
         }
       : {}),
-    ...(readOptionalText(input.conclusionBasis, 500)
+    ...(readOptionalText(input.conclusionBasis, 600)
       ? {
           conclusionBasis: stripMedicationSentences(
-            readOptionalText(input.conclusionBasis, 500)!,
+            readOptionalText(input.conclusionBasis, 600)!,
           ),
         }
+      : {}),
+    ...(readOptionalText(input.sourceReference, 300)
+      ? { sourceReference: readOptionalText(input.sourceReference, 300)! }
+      : {}),
+    ...(readOptionalText(input.sourceQuote, 1200)
+      ? { sourceQuote: readOptionalText(input.sourceQuote, 1200)! }
+      : {}),
+    ...(readOptionalText(input.sourceQuoteZh, 1200)
+      ? { sourceQuoteZh: readOptionalText(input.sourceQuoteZh, 1200)! }
       : {}),
     hard: input.hard !== false,
   };
@@ -451,19 +508,28 @@ function normalizeNonNutrient(
     ...(readOptionalText(input.note, 1000)
       ? { note: readOptionalText(input.note, 1000)! }
       : {}),
-    ...(readOptionalText(input.establishmentBasis, 500)
+    ...(readOptionalText(input.establishmentBasis, 600)
       ? {
           establishmentBasis: stripMedicationSentences(
-            readOptionalText(input.establishmentBasis, 500)!,
+            readOptionalText(input.establishmentBasis, 600)!,
           ),
         }
       : {}),
-    ...(readOptionalText(input.conclusionBasis, 500)
+    ...(readOptionalText(input.conclusionBasis, 600)
       ? {
           conclusionBasis: stripMedicationSentences(
-            readOptionalText(input.conclusionBasis, 500)!,
+            readOptionalText(input.conclusionBasis, 600)!,
           ),
         }
+      : {}),
+    ...(readOptionalText(input.sourceReference, 300)
+      ? { sourceReference: readOptionalText(input.sourceReference, 300)! }
+      : {}),
+    ...(readOptionalText(input.sourceQuote, 1200)
+      ? { sourceQuote: readOptionalText(input.sourceQuote, 1200)! }
+      : {}),
+    ...(readOptionalText(input.sourceQuoteZh, 1200)
+      ? { sourceQuoteZh: readOptionalText(input.sourceQuoteZh, 1200)! }
       : {}),
     hard: input.hard !== false,
   };

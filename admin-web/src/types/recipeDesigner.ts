@@ -830,6 +830,9 @@ export interface DogDesignInsight {
       citationId?: string
       establishmentBasis?: string
       conclusionBasis?: string
+      sourceReference?: string
+      sourceQuote?: string
+      sourceQuoteZh?: string
       hard?: boolean
     }>
     nonNutrient: Array<{
@@ -840,6 +843,9 @@ export interface DogDesignInsight {
       note?: string
       establishmentBasis?: string
       conclusionBasis?: string
+      sourceReference?: string
+      sourceQuote?: string
+      sourceQuoteZh?: string
       hard?: boolean
     }>
     confirmedAt?: string | null

@@ -647,6 +647,9 @@ export interface AgentPlanConstraint {
   citationId?: string;
   establishmentBasis?: string;
   conclusionBasis?: string;
+  sourceReference?: string;
+  sourceQuote?: string;
+  sourceQuoteZh?: string;
   hard: boolean;
 }
 
@@ -658,6 +661,9 @@ export interface AgentPlanNonNutrient {
   note?: string;
   establishmentBasis?: string;
   conclusionBasis?: string;
+  sourceReference?: string;
+  sourceQuote?: string;
+  sourceQuoteZh?: string;
   hard: boolean;
 }
 

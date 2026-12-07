@@ -139,7 +139,7 @@ describe('ORDER two-stage agent workflow (M1)', () => {
     expect(pending.status).toBe('WAITING_USER');
   });
 
-  it('normalizes structured establishmentBasis and conclusionBasis on numerical and non-numerical constraints', () => {
+  it('normalizes structured establishmentBasis, conclusionBasis and source quote fields on constraints', () => {
     const normalized = normalizePlan({
       summary: '低脂护胆方案',
       constraints: [
@@ -150,8 +150,15 @@ describe('ORDER two-stage agent workflow (M1)', () => {
           unit: 'PERCENT_DM',
           source: 'SACN5',
           basis: 'SACN5-68 p16',
-          establishmentBasis: '本单备注：去年有过胆泥淤积',
-          conclusionBasis: 'SACN5 第68章：胆泥管理需控制脂肪；结合营养师要求取 ≤15% DM',
+          establishmentBasis:
+            '本单备注“去年有过胆泥淤积”，并沿用历史订单 CR202611299031 中营养师指定的脂肪上限 ≤15% DM',
+          conclusionBasis:
+            '文献指出肝病本身无常规限脂理由，但严重胆道疾病可影响脂肪消化；本单结合胆泥病史与营养师指定采用更严上限 ≤15% DM',
+          sourceReference: '《小动物临床营养学（第5版）》（SACN5）第68章《肝胆疾病》p.16',
+          sourceQuote:
+            'Other studies showed that dogs with experimental shunts tolerate foods containing 20 to 25% DM fat (Center, 1996b). Clinically significant impaired fat digestion may occur in animals with severe biliary disease with subtotal or total biliary obstruction. There appears to be no reason for routinely restricting dietary fat in dogs and cats with liver disease.',
+          sourceQuoteZh:
+            '其他研究表明，患有实验性门体分流的犬可以耐受含 20%–25% 干物质脂肪的食物。在伴有次全或完全胆道梗阻的严重胆道疾病动物中，可能会出现具有临床意义的脂肪消化障碍。对于患有肝病的犬和猫，似乎没有常规限制膳食脂肪的理由。',
           hard: true,
         },
       ],
@@ -161,15 +168,24 @@ describe('ORDER two-stage agent workflow (M1)', () => {
           label: '规避牛肉',
           value: '严禁使用牛肉及牛副产品',
           establishmentBasis: '过敏档案：牛肉（确诊）',
-          conclusionBasis: '由狗狗档案直接明确，无需知识库来源',
+          conclusionBasis: '由狗狗主人（档案/订单）直接明确，无需知识库来源',
+          sourceReference: '  ',
+          sourceQuote: '',
+          sourceQuoteZh: '',
           hard: true,
         },
       ],
     });
-    expect(normalized.constraints[0].establishmentBasis).toBe('本单备注：去年有过胆泥淤积');
-    expect(normalized.constraints[0].conclusionBasis).toContain('SACN5');
+    expect(normalized.constraints[0].establishmentBasis).toContain('CR202611299031');
+    expect(normalized.constraints[0].conclusionBasis).toContain('15% DM');
+    expect(normalized.constraints[0].sourceReference).toContain('第68章');
+    expect(normalized.constraints[0].sourceQuote).toContain('experimental shunts');
+    expect(normalized.constraints[0].sourceQuoteZh).toContain('实验性门体分流');
     expect(normalized.nonNutrient[0].establishmentBasis).toBe('过敏档案：牛肉（确诊）');
     expect(normalized.nonNutrient[0].conclusionBasis).toContain('无需知识库来源');
+    expect(normalized.nonNutrient[0].sourceReference).toBeUndefined();
+    expect(normalized.nonNutrient[0].sourceQuote).toBeUndefined();
+    expect(normalized.nonNutrient[0].sourceQuoteZh).toBeUndefined();
   });
 
   it('loads two-stage ORDER skills properly', () => {

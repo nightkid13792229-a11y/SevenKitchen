@@ -461,7 +461,7 @@
     <el-dialog
       v-model="constraintDetailVisible"
       :title="constraintDetail ? `${constraintDetail.label} · 约束依据详情` : '约束依据详情'"
-      width="560px"
+      width="620px"
       append-to-body
       destroy-on-close
     >
@@ -478,7 +478,7 @@
 
         <div class="constraint-basis-card">
           <div class="constraint-basis-card__title">一、设立依据</div>
-          <div class="constraint-basis-card__sub">该条约束为何设立（对应狗狗档案或本单订单信息）</div>
+          <div class="constraint-basis-card__sub">该条约束为何设立（对应狗狗档案、本单订单信息或营养师指定）</div>
           <div class="constraint-basis-card__text">
             {{ constraintDetail.establishmentBasis }}
           </div>
@@ -486,12 +486,26 @@
 
         <div class="constraint-basis-card">
           <div class="constraint-basis-card__title">二、结论依据</div>
-          <div class="constraint-basis-card__sub">数值或结论出处（知识库来源/观点，或档案/订单直接明确）</div>
+          <div class="constraint-basis-card__sub">本单采用结论与参考材料出处（具体章节、原文与中文翻译）</div>
           <div class="constraint-basis-card__text">
             {{ constraintDetail.conclusionBasis }}
           </div>
-          <div v-if="constraintDetail.citationId" class="constraint-basis-card__meta">
-            知识库定位：{{ constraintDetail.citationId }}
+          <div
+            v-if="constraintDetail.sourceReference || constraintDetail.sourceQuote || constraintDetail.sourceQuoteZh"
+            class="constraint-source-box"
+          >
+            <div v-if="constraintDetail.sourceReference" class="constraint-source-item">
+              <div class="constraint-source-item__label">具体来源</div>
+              <div class="constraint-source-item__value">{{ constraintDetail.sourceReference }}</div>
+            </div>
+            <div v-if="constraintDetail.sourceQuote" class="constraint-source-item">
+              <div class="constraint-source-item__label">原文摘录</div>
+              <div class="constraint-source-item__quote">{{ constraintDetail.sourceQuote }}</div>
+            </div>
+            <div v-if="constraintDetail.sourceQuoteZh" class="constraint-source-item">
+              <div class="constraint-source-item__label">中文翻译</div>
+              <div class="constraint-source-item__value">{{ constraintDetail.sourceQuoteZh }}</div>
+            </div>
           </div>
         </div>
       </div>
@@ -584,7 +598,9 @@ const constraintDetail = ref<{
   hard?: boolean
   establishmentBasis: string
   conclusionBasis: string
-  citationId?: string
+  sourceReference?: string
+  sourceQuote?: string
+  sourceQuoteZh?: string
 } | null>(null)
 
 function formatPlanConstraintRange(c: {
@@ -607,6 +623,9 @@ function openNumericConstraintDetail(c: {
   citationId?: string
   establishmentBasis?: string
   conclusionBasis?: string
+  sourceReference?: string
+  sourceQuote?: string
+  sourceQuoteZh?: string
   hard?: boolean
 }) {
   const legacyConclusion = [c.source, c.basis].filter(Boolean).join(' · ')
@@ -621,8 +640,10 @@ function openNumericConstraintDetail(c: {
     conclusionBasis:
       c.conclusionBasis?.trim() ||
       legacyConclusion ||
-      '由狗狗档案/本单订单或营养师直接明确，无需额外知识库来源。',
-    citationId: c.citationId?.trim() || undefined,
+      '由狗狗主人（档案/订单）或营养师直接明确，无需额外知识库来源。',
+    sourceReference: c.sourceReference?.trim() || undefined,
+    sourceQuote: c.sourceQuote?.trim() || undefined,
+    sourceQuoteZh: c.sourceQuoteZh?.trim() || undefined,
   }
   constraintDetailVisible.value = true
 }
@@ -634,6 +655,9 @@ function openNonNutrientConstraintDetail(n: {
   note?: string
   establishmentBasis?: string
   conclusionBasis?: string
+  sourceReference?: string
+  sourceQuote?: string
+  sourceQuoteZh?: string
   hard?: boolean
 }) {
   constraintDetail.value = {
@@ -647,7 +671,10 @@ function openNonNutrientConstraintDetail(n: {
     conclusionBasis:
       n.conclusionBasis?.trim() ||
       n.note?.trim() ||
-      '由狗狗档案/本单订单或营养师直接明确，无需知识库来源。',
+      '由狗狗主人（档案/订单）或营养师直接明确，无需知识库来源。',
+    sourceReference: n.sourceReference?.trim() || undefined,
+    sourceQuote: n.sourceQuote?.trim() || undefined,
+    sourceQuoteZh: n.sourceQuoteZh?.trim() || undefined,
   }
   constraintDetailVisible.value = true
 }
@@ -1274,10 +1301,39 @@ defineExpose({ loadInsight })
   color: #303133;
   white-space: pre-wrap;
 }
-.constraint-basis-card__meta {
-  margin-top: 8px;
+.constraint-source-box {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed #dcdfe6;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.constraint-source-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.constraint-source-item__label {
   font-size: 11px;
-  color: #909399;
+  font-weight: 600;
+  color: #606266;
+}
+.constraint-source-item__value {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #303133;
+  white-space: pre-wrap;
+}
+.constraint-source-item__quote {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #4b5563;
+  background: #ffffff;
+  border-left: 3px solid #cbd5e1;
+  padding: 6px 10px;
+  border-radius: 4px;
+  white-space: pre-wrap;
 }
 .plan-overview-body {
   display: flex;

@@ -26,5 +26,5 @@ export function buildSystemPrompt(): string {
  */
 export function flowSystemLine(flow: 'ORDER' | 'CATALOG'): string | null {
   if (flow !== 'ORDER') return null;
-  return '这是订单定制食谱：顾客端只展示「设计思路」，不写一句话卖点；设计思路由系统在完成时生成，不要用 write_copy 写卖点。每次收尾回复前，逐条对照用户本轮消息里的每一项要求（包括非营养核查，如历史食谱食材重叠、偏好忌口等），确保逐项给出明确结论。';
+  return '这是订单定制食谱：只专注配方食材、克重、补剂与营养评估；食谱命名、封面图、设计思路、制作步骤与最终交付统一由人工在「收尾与交付」弹窗中完成，不在对话中处理或询问收尾与交付。每次回复前，逐条对照用户本轮消息里的每一项要求（包括非营养核查，如历史食谱食材重叠、偏好忌口等），确保逐项给出明确结论。';
 }

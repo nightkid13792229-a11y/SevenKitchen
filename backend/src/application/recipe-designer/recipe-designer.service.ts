@@ -721,6 +721,8 @@ type DesignRecipeWithItems = {
   /** 生成报告时的 contentRevision；与当前值不同即表示报告过期 */
   nutritionReportRevision?: number | null;
   nutritionReportGeneratedAt?: Date | null;
+  ingredientsRevision?: number;
+  wrapupIngredientsRevision?: number | null;
   /** 写评估结果时的 contentRevision；与当前值不同即表示评估过期 */
   assessmentContentRevision?: number | null;
   createdBy: string;
@@ -3449,6 +3451,7 @@ export class RecipeDesignerService {
               where: { id: targetDraft.id },
               data: {
                 contentRevision: { increment: 1 },
+                ingredientsRevision: { increment: 1 },
                 status: DesignRecipeStatus.DRAFT,
                 fediafDogScenario:
                   mapSeriesLifeStageToScenario(targetLifeStage),
@@ -6170,6 +6173,7 @@ export class RecipeDesignerService {
             ? { productionStepsJson }
             : {}),
           contentRevision: { increment: 1 },
+          ingredientsRevision: { increment: 1 },
           ...(items.length > 0
             ? {
                 items: {
@@ -6424,6 +6428,22 @@ export class RecipeDesignerService {
     });
 
     return { draftId: draft.id, productionSteps };
+  }
+
+  /**
+   * 标记收尾内容（步骤 / 思路 / 封面）已同步到当前最新原料版本，
+   * 后续仅在原料再次变动时才触发「收尾内容可能过期」提醒。
+   */
+  async syncWrapupIngredientsRevision(draftId: string): Promise<void> {
+    const row = await this.prisma.designRecipe.findUnique({
+      where: { id: draftId },
+      select: { ingredientsRevision: true },
+    });
+    if (!row) return;
+    await this.prisma.designRecipe.update({
+      where: { id: draftId },
+      data: { wrapupIngredientsRevision: row.ingredientsRevision },
+    });
   }
 
   private buildDesignRecipeWorkbenchCards(
@@ -7082,6 +7102,7 @@ export class RecipeDesignerService {
         where: { id: draft.id },
         data: {
           contentRevision: { increment: 1 },
+          ingredientsRevision: { increment: 1 },
           status: DesignRecipeStatus.DRAFT,
           name: baseline.name,
           fediafDogScenario: baseline.fediafDogScenario,
@@ -7347,7 +7368,10 @@ export class RecipeDesignerService {
   ) {
     await tx.designRecipe.update({
       where: { id: designRecipeId },
-      data: { contentRevision: { increment: 1 } },
+      data: {
+        contentRevision: { increment: 1 },
+        ingredientsRevision: { increment: 1 },
+      },
     });
   }
 
@@ -7543,7 +7567,10 @@ export class RecipeDesignerService {
       });
       await tx.designRecipe.update({
         where: { id: draft.id },
-        data: { contentRevision: { increment: 1 } },
+        data: {
+          contentRevision: { increment: 1 },
+          ingredientsRevision: { increment: 1 },
+        },
       });
       return item;
     });
@@ -7664,7 +7691,10 @@ export class RecipeDesignerService {
       });
       await tx.designRecipe.update({
         where: { id: current.id },
-        data: { contentRevision: { increment: 1 } },
+        data: {
+          contentRevision: { increment: 1 },
+          ingredientsRevision: { increment: 1 },
+        },
       });
       return created;
     });
@@ -7705,7 +7735,10 @@ export class RecipeDesignerService {
       }
       await tx.designRecipe.update({
         where: { id: designRecipeId },
-        data: { contentRevision: { increment: 1 } },
+        data: {
+          contentRevision: { increment: 1 },
+          ingredientsRevision: { increment: 1 },
+        },
       });
       return { updatedCount };
     });
@@ -7822,7 +7855,10 @@ export class RecipeDesignerService {
       });
       await tx.designRecipe.update({
         where: { id: draft.id },
-        data: { contentRevision: { increment: 1 } },
+        data: {
+          contentRevision: { increment: 1 },
+          ingredientsRevision: { increment: 1 },
+        },
       });
       return deleted;
     });
@@ -11002,16 +11038,31 @@ export class RecipeDesignerService {
      */
     const requirePresentation = designMode === RecipeDesignMode.ORDER;
 
+    const productionStepCount = this.readDraftProductionSteps(
+      draft.productionStepsJson,
+    ).length;
+    const hasWrapupArtifact =
+      productionStepCount > 0 ||
+      Boolean(String(draft.coverImageUrl ?? '').trim()) ||
+      Boolean(String(draft.designRationale ?? '').trim());
+    const wrapupContentStale =
+      designMode === RecipeDesignMode.ORDER &&
+      hasWrapupArtifact &&
+      draft.wrapupIngredientsRevision !== null &&
+      draft.wrapupIngredientsRevision !== undefined &&
+      Number(draft.ingredientsRevision ?? 0) >
+        Number(draft.wrapupIngredientsRevision);
+
     const readiness = buildDraftLaunchReadiness({
       draftId: draft.id,
       seriesId: draft.seriesId ?? null,
       designMode,
       requirePresentation,
       name: options.name ?? draft.series?.name ?? draft.name,
+      dogName: (draft as any).customerDog?.name ?? null,
+      wrapupContentStale,
       items: launchItems,
-      productionStepCount: this.readDraftProductionSteps(
-        draft.productionStepsJson,
-      ).length,
+      productionStepCount,
       assessment: assessment
         ? this.toLaunchReadinessAssessmentSnapshot(assessment)
         : null,

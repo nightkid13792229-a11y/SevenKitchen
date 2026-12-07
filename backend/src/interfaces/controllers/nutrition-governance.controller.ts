@@ -2,7 +2,9 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
+  Optional,
   Param,
   Post,
   Put,
@@ -13,6 +15,7 @@ import {
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
+import { IsString, MaxLength } from 'class-validator';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
@@ -27,6 +30,7 @@ import {
   NutritionMatchConfidence,
   SupplementNutritionDraftStatus,
 } from '@prisma/client';
+import { AgentPromptConfigService } from '../../application/nutrition-governance/agent-prompt-config.service';
 import { NutritionGovernanceService } from '../../application/nutrition-governance/nutrition-governance.service';
 import { AuthGuard, CurrentUser } from '../auth';
 import type { RequestUser } from '../auth';
@@ -73,6 +77,12 @@ function supplementLabelFileFilter(
   callback(null, true);
 }
 
+class UpdateAgentPromptDto {
+  @IsString()
+  @MaxLength(20000)
+  systemPrompt!: string;
+}
+
 @ApiTags('Admin Nutrition Governance')
 @ApiBearerAuth()
 @Controller('api/v1/admin/nutrition-governance')
@@ -82,6 +92,8 @@ export class NutritionGovernanceController {
   constructor(
     private readonly nutritionGovernanceService: NutritionGovernanceService,
     private readonly cosService: TencentCosService,
+    @Optional()
+    private readonly agentPromptConfigService?: AgentPromptConfigService,
   ) {}
 
   @Get('overview')
@@ -225,6 +237,48 @@ export class NutritionGovernanceController {
       purpose,
     );
     return new ApiResponseDto(0, 'Agent 设置已保存', result);
+  }
+
+  @Get('agent-prompts')
+  @ApiOperation({ summary: '获取指定轻量 Agent 的系统提示词配置' })
+  async getAgentPrompt(
+    @Query('purpose') purpose: string,
+  ): Promise<ApiResponseDto<unknown>> {
+    if (!this.agentPromptConfigService) {
+      throw new BadRequestException('提示词配置服务暂未就绪');
+    }
+    const result = await this.agentPromptConfigService.getPromptConfig(purpose);
+    return new ApiResponseDto(0, 'Success', result);
+  }
+
+  @Put('agent-prompts')
+  @ApiOperation({ summary: '保存指定轻量 Agent 的系统提示词' })
+  async updateAgentPrompt(
+    @Query('purpose') purpose: string,
+    @Body() dto: UpdateAgentPromptDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<unknown>> {
+    if (!this.agentPromptConfigService) {
+      throw new BadRequestException('提示词配置服务暂未就绪');
+    }
+    const result = await this.agentPromptConfigService.updatePromptConfig(
+      purpose,
+      dto.systemPrompt,
+      user.userId,
+    );
+    return new ApiResponseDto(0, '系统提示词已保存', result);
+  }
+
+  @Delete('agent-prompts')
+  @ApiOperation({ summary: '恢复指定轻量 Agent 的默认系统提示词' })
+  async resetAgentPrompt(
+    @Query('purpose') purpose: string,
+  ): Promise<ApiResponseDto<unknown>> {
+    if (!this.agentPromptConfigService) {
+      throw new BadRequestException('提示词配置服务暂未就绪');
+    }
+    const result = await this.agentPromptConfigService.resetPromptConfig(purpose);
+    return new ApiResponseDto(0, '已恢复默认系统提示词', result);
   }
 
   /**

@@ -69,9 +69,9 @@
           :icon="CircleCheck"
           :disabled="!draft"
           :loading="launchCheckOpening"
-          title="公共门槛 + 展示资料 + 分支条件（产品线文案或订单信息）"
+          :title="isOrderDesign ? '核对并交付当前定制食谱' : '核对当前阶段是否具备入仓条件'"
           @click="openLaunchReadiness"
-        >上线检查</el-button>
+        >{{ isOrderDesign ? '收尾与交付' : '入仓检查' }}</el-button>
         <el-button
           text
           :type="agentDrawerVisible ? 'primary' : 'default'"

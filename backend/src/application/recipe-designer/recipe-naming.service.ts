@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 
+import { AgentPromptConfigService } from '../nutrition-governance/agent-prompt-config.service';
 import { AgentProviderConfigService } from '../nutrition-governance/agent-provider-config.service';
 import { callDeepSeekJson } from './deepseek-chat';
 import { getForbiddenClaimPatterns, scanForbiddenClaims } from './recipe-copywriting-compliance';
@@ -77,6 +78,8 @@ function text(value: unknown): string {
 export class RecipeNamingService {
   constructor(
     private readonly agentProviderConfigService: AgentProviderConfigService,
+    @Optional()
+    private readonly agentPromptConfigService?: AgentPromptConfigService,
   ) {}
 
   async isAvailable(): Promise<boolean> {
@@ -115,12 +118,24 @@ export class RecipeNamingService {
     let promptTokens = 0;
     let completionTokens = 0;
     let retries = 0;
+    const promptPurpose =
+      input.designMode === 'ORDER'
+        ? 'RECIPE_NAMING_ORDER'
+        : 'RECIPE_NAMING_CATALOG';
+    const defaultPrompt = buildRecipeNamingSystemPrompt(input.designMode);
+    const systemPrompt = this.agentPromptConfigService
+      ? await this.agentPromptConfigService.getEffectivePrompt(
+          promptPurpose,
+          defaultPrompt,
+        )
+      : defaultPrompt;
+
     const parsed = await callDeepSeekJson({
       baseUrl: config.baseUrl,
       model: config.model,
       apiKey: config.apiKey,
       requestTimeoutMs: config.requestTimeoutMs,
-      systemPrompt: buildRecipeNamingSystemPrompt(input.designMode),
+      systemPrompt,
       temperature: 0.7,
       /**
        * 起名是用户盯着转圈的动作，必须快（2026-11-07）。

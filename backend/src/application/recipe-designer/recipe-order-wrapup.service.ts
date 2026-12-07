@@ -558,6 +558,9 @@ export class RecipeOrderWrapupService {
       if (refreshed?.coverImageUrl) {
         coverImageUrl = String(refreshed.coverImageUrl).trim() || coverImageUrl;
       }
+      if (errors.length === 0) {
+        await this.designer.syncWrapupIngredientsRevision(draftId);
+      }
     } catch {
       // ignore refresh read failures when partial fields already returned
     }

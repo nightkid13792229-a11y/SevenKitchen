@@ -12,11 +12,24 @@ import {
   type ProductionStep,
 } from '../../domain/recipe-designer/production-steps';
 import { PrismaService } from '../../infrastructure/prisma.service';
+import { AgentPromptConfigService } from '../nutrition-governance/agent-prompt-config.service';
 import { AgentProviderConfigService } from '../nutrition-governance/agent-provider-config.service';
 import { callDeepSeekJson } from './deepseek-chat';
 
 export const RECIPE_PRODUCTION_STEPS_PURPOSE = 'RECIPE_PRODUCTION_STEPS';
 const PRODUCTION_STEPS_TIMEOUT_MS = 30_000;
+
+export const DEFAULT_PRODUCTION_STEPS_SYSTEM_PROMPT = [
+  '你是宠物鲜食中央厨房的 SOP 工艺师，根据当前已经定稿落库的配方原料清单与每项食材标注的营养档案形态（生鲜 RAW / 熟制 COOKED 等）生成结构化制作步骤。',
+  '',
+  '硬约束：',
+  '1. 只能使用传入的 ingredients 列表与克重，严禁自行增删原料，更不能引用任何历史版本。',
+  '2. RAW 食材必须写明按生重称量再加工；COOKED/STEAMED/BOILED 食材必须写明熟制后按熟重称量。',
+  '3. 主流程只写到「所有原料及补剂充分搅拌均匀」为止（不写分装盒规格、不写设备型号）。',
+  '4. 若传入 editInstruction，必须在当前步骤或原料基础上准确体现该修改意见。',
+  '5. 末尾必须紧跟两条备注步骤：一条「备注 · 分装与保存：…」、一条「备注 · 称重与烹饪推荐：…」。',
+  '6. 输出纯 JSON：{"steps":[{"instruction":"..."}]}，总条数 4~12 条，每条不超过 400 字。',
+].join('\n');
 
 export const STORAGE_NOTE_STEP_TEXT =
   '备注 · 分装与保存：冷却至室温后按单餐份量密封分装，冷藏可保存 3 天，冷冻（-18℃ 以下）可保存 30 天；食用前提前置于冷藏室缓慢解冻。';
@@ -239,6 +252,8 @@ export class RecipeProductionStepsService {
     private readonly prisma: PrismaService,
     @Optional()
     private readonly providerConfig?: AgentProviderConfigService,
+    @Optional()
+    private readonly promptConfig?: AgentPromptConfigService,
   ) {}
 
   async generateForDraft(
@@ -323,6 +338,12 @@ export class RecipeProductionStepsService {
           Number(config.requestTimeoutMs) || PRODUCTION_STEPS_TIMEOUT_MS,
           PRODUCTION_STEPS_TIMEOUT_MS,
         );
+        const systemPrompt = this.promptConfig
+          ? await this.promptConfig.getEffectivePrompt(
+              RECIPE_PRODUCTION_STEPS_PURPOSE,
+              DEFAULT_PRODUCTION_STEPS_SYSTEM_PROMPT,
+            )
+          : DEFAULT_PRODUCTION_STEPS_SYSTEM_PROMPT;
         const parsed = await callDeepSeekJson({
           baseUrl: config.baseUrl,
           model: config.model,
@@ -331,17 +352,7 @@ export class RecipeProductionStepsService {
           temperature: 0.3,
           extraBody: { thinking: { type: 'disabled' } },
           maxTokens: 1200,
-          systemPrompt: [
-            '你是宠物鲜食中央厨房的 SOP 工艺师，根据当前已经定稿落库的配方原料清单与每项食材标注的营养档案形态（生鲜 RAW / 熟制 COOKED 等）生成结构化制作步骤。',
-            '',
-            '硬约束：',
-            '1. 只能使用传入的 ingredients 列表与克重，严禁自行增删原料，更不能引用任何历史版本。',
-            '2. RAW 食材必须写明按生重称量再加工；COOKED/STEAMED/BOILED 食材必须写明熟制后按熟重称量。',
-            '3. 主流程只写到「所有原料及补剂充分搅拌均匀」为止（不写分装盒规格、不写设备型号）。',
-            '4. 若传入 editInstruction，必须在当前步骤或原料基础上准确体现该修改意见。',
-            '5. 末尾必须紧跟两条备注步骤：一条「备注 · 分装与保存：…」、一条「备注 · 称重与烹饪推荐：…」。',
-            '6. 输出纯 JSON：{"steps":[{"instruction":"..."}]}，总条数 4~12 条，每条不超过 400 字。',
-          ].join('\n'),
+          systemPrompt,
           userPayload: {
             recipeName: draft.name,
             scenario: draft.fediafDogScenario,

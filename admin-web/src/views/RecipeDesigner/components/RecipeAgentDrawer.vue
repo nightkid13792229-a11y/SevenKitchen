@@ -648,32 +648,9 @@
           v-if="session?.status === 'COMPLETED'"
           class="agent-plan agent-complete"
         >
-          <div class="agent-plan__title">设计完成</div>
+          <div class="agent-plan__title">配方设计已完成</div>
           <div class="agent-plan__summary">
-            配方已提交。{{
-              finishReadiness
-                ? `上线检查：阻断 ${finishReadiness.blockers?.length ?? 0} 项、提醒 ${finishReadiness.warnings?.length ?? 0} 项。`
-                : "请打开上线检查确认是否可交付。"
-            }}
-          </div>
-          <div
-            v-if="finishReadiness?.blockers?.length"
-            class="agent-plan__notes"
-          >
-            <div
-              v-for="(blocker, index) in finishReadiness.blockers"
-              :key="index"
-            >
-              · {{ blocker.message }}
-            </div>
-          </div>
-          <div class="agent-plan__actions">
-            <el-button
-              size="small"
-              type="primary"
-              @click="emit('open-launch-readiness')"
-              >打开上线检查</el-button
-            >
+            配方食材、补剂与营养评估已写入当前草稿。如需继续调整可直接发消息，确认无误后在页面顶部打开「收尾与交付」。
           </div>
         </div>
       </div>

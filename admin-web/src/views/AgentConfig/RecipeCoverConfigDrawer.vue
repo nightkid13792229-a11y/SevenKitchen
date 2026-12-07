@@ -56,21 +56,41 @@
         </el-form-item>
       </el-form>
 
-      <h3>系统提示词</h3>
+      <div class="prompt-head">
+        <h3>系统提示词</h3>
+        <el-button
+          v-if="config?.defaultPromptTemplate"
+          size="small"
+          text
+          type="primary"
+          :disabled="saving || form.promptTemplate.trim() === config.defaultPromptTemplate.trim()"
+          @click="restoreDefaultPrompt"
+        >恢复默认提示词</el-button>
+      </div>
       <el-form label-width="110px">
         <el-form-item label="DeepSeek">
           <el-input
             v-model="form.promptTemplate"
             type="textarea"
-            :rows="10"
+            :autosize="{ minRows: 8, maxRows: 20 }"
             placeholder="给 DeepSeek 的系统提示词"
           />
         </el-form-item>
       </el-form>
 
       <div class="actions">
-        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
-        <el-button @click="visible = false">取消</el-button>
+        <el-button :disabled="saving" @click="visible = false">取消</el-button>
+        <el-button
+          :type="showRegenerate ? 'default' : 'primary'"
+          :loading="saving && !regenAfterSave"
+          @click="save(false)"
+        >{{ showRegenerate ? '仅保存' : '保存' }}</el-button>
+        <el-button
+          v-if="showRegenerate"
+          type="primary"
+          :loading="saving && regenAfterSave"
+          @click="save(true)"
+        >保存并立即重新生成</el-button>
       </div>
     </div>
   </el-drawer>
@@ -86,11 +106,19 @@ import type {
   UpdateRecipeCoverConfigPayload
 } from '@/types/nutritionGovernance'
 
+const props = defineProps<{
+  showRegenerate?: boolean
+}>()
+
 const visible = defineModel<boolean>({ default: false })
-const emit = defineEmits<{ (e: 'saved'): void }>()
+const emit = defineEmits<{
+  (e: 'saved'): void
+  (e: 'saved-and-regenerate'): void
+}>()
 
 const loading = ref(false)
 const saving = ref(false)
+const regenAfterSave = ref(false)
 const config = ref<RecipeCoverConfig | null>(null)
 const form = reactive<UpdateRecipeCoverConfigPayload>({
   deepseek: {
@@ -139,8 +167,15 @@ async function load() {
   }
 }
 
-async function save() {
+function restoreDefaultPrompt() {
+  if (!config.value?.defaultPromptTemplate) return
+  form.promptTemplate = config.value.defaultPromptTemplate
+  ElMessage.info('已填入系统默认提示词，保存后生效')
+}
+
+async function save(triggerRegenerate = false) {
   saving.value = true
+  regenAfterSave.value = triggerRegenerate
   try {
     const data = await nutritionGovernanceApi.updateRecipeCoverConfig({
       deepseek: { ...form.deepseek },
@@ -148,13 +183,20 @@ async function save() {
       promptTemplate: form.promptTemplate
     })
     config.value = data
-    ElMessage.success('AI 食谱封面配置已保存')
-    emit('saved')
+    ElMessage.success(
+      triggerRegenerate ? '配置已保存，正在重新生成封面…' : 'AI 食谱封面配置已保存'
+    )
     visible.value = false
+    if (triggerRegenerate) {
+      emit('saved-and-regenerate')
+    } else {
+      emit('saved')
+    }
   } catch (error: any) {
     ElMessage.error(error?.message || '保存失败')
   } finally {
     saving.value = false
+    regenAfterSave.value = false
   }
 }
 
@@ -181,7 +223,20 @@ h3 {
   font-size: 14px;
   color: #303133;
 }
+.prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 22px;
+  margin-bottom: 10px;
+}
+.prompt-head h3 {
+  margin: 0;
+}
 .actions {
   margin-top: 20px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 </style>

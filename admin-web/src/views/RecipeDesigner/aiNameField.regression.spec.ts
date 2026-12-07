@@ -3,9 +3,10 @@ import fieldSource from '@/views/RecipeDesigner/components/AiNameField.vue?raw'
 import apiSource from '@/api/recipeNaming.ts?raw'
 
 describe('AI 命名字段', () => {
-  it('输入框旁有 AI 生成按钮与 12 字计数器', () => {
-    expect(fieldSource).toContain('AI 生成')
+  it('输入框旁有 AI 换名按钮与 12 字计数器', () => {
+    expect(fieldSource).toContain('AI 换名')
     expect(fieldSource).toContain('/ {{ RECIPE_NAME_MAX_LENGTH }}')
+    expect(fieldSource).toContain('showConfigGear')
   })
 
   it('超长的候选被丢弃，不是截断', () => {
@@ -70,16 +71,15 @@ describe('系列级资料的维护入口', () => {
     expect(quickSource).toContain('双拼')
   })
 
-  it('定制设计没有发布抽屉，名称仍在检查抽屉里改', () => {
+  it('定制设计没有发布抽屉，名称仍在收尾抽屉里改', () => {
     expect(drawerSource).toContain('AiNameField')
-    expect(drawerSource).toContain(
-      "v-if=\"readiness.seriesId && readiness.designMode === 'ORDER'\""
-    )
+    expect(drawerSource).toContain('v-if="readiness.seriesId"')
     expect(drawerSource).toContain(':series-id="readiness.seriesId"')
+    expect(drawerSource).toContain('@saved="handleNameSaved"')
   })
 
-  it('上线检查的系列资料只读展示，并给出去发布 / 更新的入口', () => {
-    expect(drawerSource).toContain('系列资料（共用）')
+  it('入仓检查的系列资料只读展示，并给出去发布 / 更新的入口', () => {
+    expect(drawerSource).toContain('系列共用资料')
     expect(drawerSource).toContain('去发布 / 更新')
     expect(drawerSource).toContain('go-to-series-list')
   })

@@ -35,7 +35,8 @@ export const LAUNCH_READINESS_FIELD_LABELS: Record<string, string> = {
   targetHealthTags: '目标健康标签',
   'series.orderId': '订单号',
   'series.orderQuantity': '本单份数',
-  customerDogId: '顾客爱犬'
+  customerDogId: '顾客爱犬',
+  wrapup: '收尾内容'
 }
 
 /** 问题归属的固定展示顺序：公共 → 展示 → 当前分支 */
@@ -227,6 +228,50 @@ export function launchReadinessModeLabel(
 /** 抽屉标题旁的状态文案 */
 export function launchReadinessStatusLabel(ready: boolean): string {
   return ready ? '可以上线' : '有阻断项'
+}
+
+/** 按模式与阻断数生成业务状态标签 */
+export function launchReadinessModeStatusLabel(
+  ready: boolean,
+  designMode?: string | null,
+  blockerCount = 0
+): string {
+  if (!ready) {
+    return blockerCount > 0 ? `待补齐 ${blockerCount} 项` : '待补齐'
+  }
+  return String(designMode ?? '').trim().toUpperCase() === 'ORDER'
+    ? '可交付'
+    : '可入仓'
+}
+
+/**
+ * 精简版「已通过核心检查」：过滤掉常态系统检查项
+ *（订单已绑定、本单份数有效、顾客爱犬已绑定、已有原料、总重量、能量密度），
+ * 这些项异常时仍会作为硬阻断弹出，但不占已通过清单版面。
+ */
+const BOILERPLATE_PASSED_CODES = new Set<string>([
+  'NO_INCLUDED_ITEMS',
+  'TOTAL_WEIGHT_INVALID',
+  'ENERGY_DENSITY_INVALID',
+  'ORDER_ID_REQUIRED',
+  'ORDER_QUANTITY_INVALID',
+  'CUSTOMER_DOG_REQUIRED'
+])
+
+export function buildLaunchCorePassedChecks(
+  readiness: Pick<
+    DraftLaunchReadiness,
+    'blockers' | 'warnings' | 'designMode'
+  >
+): LaunchPassedCheck[] {
+  const hasNameBlocker = readiness.blockers.some(
+    (b) => b.code === 'NAME_REQUIRED' || b.code === 'NAME_TOO_LONG'
+  )
+  return buildLaunchPassedChecks(readiness).filter((check) => {
+    if (BOILERPLATE_PASSED_CODES.has(check.code)) return false
+    if (check.code === 'NAME_REQUIRED' && hasNameBlocker) return false
+    return true
+  })
 }
 
 /** 抽屉总览的一句话结论 */

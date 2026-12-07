@@ -414,7 +414,18 @@ export interface RecipeCoverConfig {
   deepseek: RecipeCoverProviderSettings
   ark: RecipeCoverProviderSettings
   promptTemplate: string
+  defaultPromptTemplate?: string
   ready: boolean
+}
+
+export interface AgentPromptConfig {
+  purpose: string
+  label: string
+  providerPurpose: string
+  systemPrompt: string
+  defaultSystemPrompt: string
+  isCustomized: boolean
+  updatedAt: string | null
 }
 
 export interface UpdateRecipeCoverConfigPayload {

@@ -34,10 +34,22 @@ export const AGENT_PURPOSES: AgentPurposeMeta[] = [
     defaultModel: 'deepseek-flash',
   },
   {
+    purpose: 'RECIPE_NAMING',
+    label: '食谱命名',
+    description: '为定制订单或产品线食谱生成 12 字以内合规名称',
+    defaultModel: 'deepseek-flash',
+  },
+  {
     purpose: 'RECIPE_DESIGN_RATIONALE',
     label: '定制食谱设计思路',
     description:
       '为订单定制食谱写面向顾客的设计依据说明（参考档案、健康记录、营养方案与选材）',
+    defaultModel: 'deepseek-flash',
+  },
+  {
+    purpose: 'RECIPE_PRODUCTION_STEPS',
+    label: '食谱制作步骤',
+    description: '根据已保存原料清单与营养形态生成厨房制作步骤与保存备注',
     defaultModel: 'deepseek-flash',
   },
   {

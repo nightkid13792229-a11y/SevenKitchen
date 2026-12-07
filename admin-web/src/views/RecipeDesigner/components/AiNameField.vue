@@ -19,8 +19,17 @@
         :title="available ? '' : 'AI 命名服务未配置'"
         @click="generate"
       >
-        ✦ AI 生成
+        ✦ AI 换名
       </el-button>
+      <el-button
+        v-if="showConfigGear"
+        class="gear-btn"
+        :icon="Setting"
+        circle
+        size="small"
+        title="配置 AI 命名模型与提示词"
+        @click="emit('open-config')"
+      />
     </div>
 
     <div v-if="isOverLimit" class="over-tip">
@@ -69,6 +78,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Setting } from '@element-plus/icons-vue'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
 import {
   RECIPE_NAME_MAX_LENGTH,
@@ -87,12 +97,15 @@ const props = defineProps<{
    * 传了 = 写发布草稿，随「发布这一版」生效，成功后组件再标记已保存。
    */
   persistName?: (name: string) => Promise<void>
+  /** 仅管理员可见：在 AI 换名按钮旁显示调试小齿轮 */
+  showConfigGear?: boolean
 }>()
 
 const emit = defineEmits<{
   (event: 'update:modelValue', value: string): void
   /** 采用候选并已成功写库 */
   (event: 'saved', name: string): void
+  (event: 'open-config'): void
 }>()
 
 const available = ref(true)
@@ -206,6 +219,10 @@ async function use(name: string) {
     adopting.value = ''
   }
 }
+
+defineExpose({
+  triggerGenerate: generate
+})
 </script>
 
 <style scoped>

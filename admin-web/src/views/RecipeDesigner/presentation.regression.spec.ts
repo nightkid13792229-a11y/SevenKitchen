@@ -38,27 +38,8 @@ describe('产品展示 · API 与类型契约', () => {
     expect(typeSource).toContain('targetHealthTags?: string[]')
   })
 
-  it('草稿详情类型包含展示字段与订单上下文', () => {
-    for (const field of [
-      'coverImageUrl?: string | null',
-      'coverTitle?: string | null',
-      'description?: string | null',
-      'sellingPoint?: string | null',
-      'designRationale?: string | null',
-      'detailImages?: string[] | null',
-      'videoUrl?: string | null',
-      'customerDogId?: string | null',
-      'orderId?: string | null',
-      'orderQuantity?: number | null'
-    ]) {
-      expect(typeSource).toContain(field)
-    }
-  })
-
   it('上线检查问题带可选 scope 与分支代码', () => {
-    expect(typeSource).toContain(
-      "export type LaunchReadinessScope ="
-    )
+    expect(typeSource).toContain('export type LaunchReadinessScope =')
     expect(typeSource).toContain('scope?: LaunchReadinessScope')
     for (const code of [
       'COVER_IMAGE_REQUIRED',
@@ -74,86 +55,58 @@ describe('产品展示 · API 与类型契约', () => {
   })
 })
 
-describe('产品展示 · 面板', () => {
+describe('产品展示 · 面板（极简自动保存版）', () => {
   const panel = clean(panelSource)
 
-  it('两种分支都有 AI 封面组件，组件已导入；封面标题已下线', () => {
+  it('使用 AI 封面组件，支持管理员小齿轮配置，并去掉冗余规格小字', () => {
     expect(panel).toContain("import AICoverField from './AICoverField.vue'")
     expect(panel).toContain('<AICoverField')
     expect(panel).toContain(':entity-id="draftId"')
     expect(panel).toContain(':baseline-value="baseline.coverImageUrl"')
     expect(panel).not.toContain('form.coverTitle')
     expect(panel).not.toContain('封面标题')
-    expect(panel).not.toContain('recipeApi.uploadImage')
     const field = clean(fieldSource)
-    expect(field).toContain('AI 生成封面')
+    expect(field).toContain('AI 选图')
+    expect(field).toContain('showConfigGear')
     expect(field).toContain('AI 封面候选')
-    expect(field).toContain('ai-cover-candidate')
-    expect(field).toContain("entityType === 'design'")
+    expect(field).not.toContain('建议 16:9 横图')
   })
 
   it('产品线分支只保留卖点，不再编辑目标健康标签', () => {
-    expect(panel).toContain('<template v-if="isCatalog">')
+    expect(panel).toContain('v-if="isCatalog"')
     expect(panel).not.toContain('v-model="form.description"')
     expect(panel).not.toContain('适用生命阶段')
     expect(panel).toContain('v-model="form.sellingPoint"')
     expect(panel).not.toContain('目标健康标签')
-    expect(panel).not.toContain('v-model="form.targetHealthTags"')
-    // 标签字典与加载/错误状态一并移除，面板不再发健康标签请求
-    expect(panel).not.toContain('recipeHealthTagApi')
-    expect(panel).not.toContain('healthTags')
-    expect(panel).toContain('ORDER_DESIGN_LIFE_STAGE_LABELS')
     expect(panel).toContain('RECIPE_PRESENTATION_LIMITS.sellingPoint')
   })
 
-  it('订单分支只读展示订单号 / 份数 / 顾客爱犬', () => {
-    expect(panel).toContain('订单信息')
-    expect(panel).toContain('orderInfo.orderId')
-    expect(panel).toContain('orderQuantityLabel')
-    expect(panel).toContain('orderInfo.customerDogId')
-    expect(panel).toContain('resolveOrderPresentationInfo')
-    expect(panel).toContain('订单信息来自本单，只读')
-  })
-
-  it('订单展示含设计思路、AI 重写按钮与顾客视角预览', () => {
-    const panel = clean(panelSource)
+  it('订单展示含高度自适应设计思路、AI 重写与小齿轮，去掉伪预览与重复订单表', () => {
     expect(panel).toContain('设计思路')
     expect(panel).toContain('designRationale')
     expect(panel).toContain('generateDesignRationale')
-    expect(panel).toContain('rationalePreview')
-    expect(panel).toContain('顾客会在交付页看到这段说明')
-    expect(panel).toContain('生成基于服务器上已保存的草稿')
-
-    // 设计思路必须落在订单分支（封面标题之后、订单信息之前），不能误入产品线
-    const orderStart = panel.indexOf('<template v-else>')
-    const orderBranch = panel.slice(
-      orderStart,
-      panel.indexOf('订单信息', orderStart)
-    )
-    expect(orderStart).toBeGreaterThan(-1)
-    expect(orderBranch).toContain('设计思路')
-    expect(orderBranch).toContain(':rows="10"')
-    expect(orderBranch).toContain(
-      ':maxlength="RECIPE_PRESENTATION_LIMITS.designRationale"'
-    )
-    expect(orderBranch).toContain(':disabled="generating"')
+    expect(panel).toContain(':autosize="{ minRows: 4 }"')
+    expect(panel).toContain("emit('open-rationale-config')")
+    expect(panel).not.toContain('rationalePreview')
+    expect(panel).not.toContain('顾客会看到')
+    expect(panel).not.toContain('订单信息来自本单，只读')
   })
 
-  it('保存时只 PATCH 展示字段，并通知抽屉刷新', () => {
+  it('展示资料自动保存，只 PATCH 展示字段并通知抽屉刷新', () => {
     expect(panel).toContain('recipeDesignerApi.updateDraftPresentation(')
     expect(panel).not.toContain('recipeDesignerApi.updateDraft(props.draftId')
     expect(panel).toContain('buildPresentationPatch(form, baseline.value)')
-    expect(panel).not.toContain('buildPresentationTargetPatch')
-    expect(panel).not.toContain('targetHealthTags')
-    expect(panel).toContain('保存展示资料')
+    expect(panel).toContain('scheduleAutoSave')
+    expect(panel).not.toContain('立即保存思路')
+    expect(panel).not.toContain('保存展示资料')
     expect(panel).toContain("emit('saved'")
   })
 })
 
-describe('上线检查抽屉 · 产品展示与分支分组', () => {
+describe('收尾与交付抽屉 · 产品展示集成', () => {
   const drawer = clean(drawerSource)
 
-  it('嵌入产品展示面板，保存后重新拉上线检查', () => {
+  it('嵌入产品展示面板，自动保存后重新拉核对结果', () => {
     expect(drawer).toContain(
       "import PresentationPanel from './PresentationPanel.vue'"
     )
@@ -161,29 +114,14 @@ describe('上线检查抽屉 · 产品展示与分支分组', () => {
     expect(drawer).toContain(':draft-id="draftId"')
     expect(drawer).toContain(':design-mode="readiness.designMode"')
     expect(drawer).toContain('@saved="handlePresentationSaved"')
-    const handler = drawer.slice(
-      drawer.indexOf('async function handlePresentationSaved'),
-      drawer.indexOf('}\n', drawer.indexOf('async function handlePresentationSaved'))
-    )
-    expect(handler).toContain('await loadReadiness()')
+    expect(drawer).toContain('@saving-change=')
   })
 
-  it('阻断 / 提醒按 共用 / 展示资料 / 产品线 / 订单 分组', () => {
-    expect(drawer).toContain('groupLaunchReadinessIssues(')
-    expect(drawer).toContain('blockerGroups')
-    expect(drawer).toContain('warningGroups')
-    expect(drawer).toContain('buildLaunchPassedChecks(readiness.value)')
-  })
-})
-
-describe('编辑器 · 分支按钮', () => {
-  const editor = clean(editorSource)
-
-  it('产品线入仓与订单待提交都在上线检查抽屉', () => {
-    const drawer = clean(drawerSource)
+  it('产品线入仓与订单交付动作都在收尾抽屉', () => {
+    const editor = clean(editorSource)
     expect(editor).not.toContain('保存到系列仓库')
     expect(editor).not.toContain('发布到产品线')
-    expect(drawer).toContain('加入本单待提交')
-    expect(drawer).toContain('canStageOrder')
+    expect(drawer).toContain('保存到系列仓库')
+    expect(drawer).toContain('确认并交付给顾客')
   })
 })

@@ -4722,6 +4722,10 @@ model DesignRecipe {
   nutritionReportRevision Int?                         @map("nutrition_report_revision")
   /// 报告生成时间
   nutritionReportGeneratedAt DateTime?                 @map("nutrition_report_generated_at")
+  /// 原料最近一次变动时的版本计数（用于判断收尾内容是否因改原料而过期）
+  ingredientsRevision       Int                        @default(0) @map("ingredients_revision")
+  /// 最近一次收尾内容同步对应的原料版本（null 表示尚未走过一键收尾）
+  wrapupIngredientsRevision Int?                       @map("wrapup_ingredients_revision")
   createdBy              String                        @map("created_by")
   publishedAt            DateTime?                     @map("published_at")
   publishedRecipeId      String?                       @map("published_recipe_id")
@@ -6007,6 +6011,16 @@ model RecipeCoverConfig {
   updatedAt      DateTime @updatedAt @map("updated_at")
 
   @@map("recipe_cover_config")
+}
+
+/// 轻量 Agent 在线可编辑的系统提示词（按 purpose 独立存储；无记录时使用内置默认）
+model AgentPromptConfig {
+  purpose      String   @id @map("purpose") @db.VarChar(80)
+  systemPrompt String   @map("system_prompt") @db.Text
+  updatedBy    String?  @map("updated_by")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("agent_prompt_config")
 }
 
 /// 旧封面回收站：7 天后删除，支持引用安全（2026-10-28）

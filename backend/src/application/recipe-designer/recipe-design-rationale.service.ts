@@ -1,9 +1,10 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { CustomRecipeStatus } from '@prisma/client';
 
 import type { DesignRecipeAssessmentResult } from '../../domain/recipe-designer/recipe-assessment';
 import type { DogDesignInsight } from '../../domain/recipe-designer/dog-design-insight';
 import { PrismaService } from '../../infrastructure/prisma.service';
+import { AgentPromptConfigService } from '../nutrition-governance/agent-prompt-config.service';
 import { AgentProviderConfigService } from '../nutrition-governance/agent-provider-config.service';
 import type { AgentNutritionPlan, AgentSelection } from './agent/propose-plan';
 import { callDeepSeekJson } from './deepseek-chat';
@@ -240,6 +241,8 @@ export class RecipeDesignRationaleService {
     private readonly prisma: PrismaService,
     private readonly designer: RecipeDesignerService,
     private readonly providerConfig: AgentProviderConfigService,
+    @Optional()
+    private readonly promptConfig?: AgentPromptConfigService,
   ) {}
 
   async generateForDraft(
@@ -296,6 +299,14 @@ export class RecipeDesignRationaleService {
         DESIGN_RATIONALE_REQUEST_TIMEOUT_MS,
       );
 
+      const defaultPrompt = buildDesignRationaleSystemPrompt();
+      const systemPrompt = this.promptConfig
+        ? await this.promptConfig.getEffectivePrompt(
+            RECIPE_DESIGN_RATIONALE_PURPOSE,
+            defaultPrompt,
+          )
+        : defaultPrompt;
+
       let issues: string[] = [];
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const parsed = await callDeepSeekJson({
@@ -303,7 +314,7 @@ export class RecipeDesignRationaleService {
           model: config.model,
           apiKey: config.apiKey,
           requestTimeoutMs,
-          systemPrompt: buildDesignRationaleSystemPrompt(),
+          systemPrompt,
           temperature: 0.5,
           /**
            * 后台「重写」是用户盯着转圈的动作：DeepSeek 新模型默认开思考模式，

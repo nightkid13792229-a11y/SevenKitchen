@@ -37,10 +37,11 @@ describe('编辑器 · 本单设计横幅', () => {
 describe('编辑器 · 管理员加入本单待提交', () => {
   const source = clean(editor)
 
-  it('「加入本单待提交」在上线检查抽屉中，管理员才可操作', () => {
+  it('定制交付与标记就绪入口在收尾抽屉中，仅管理员可操作', () => {
     const readinessDrawer = clean(drawer)
-    expect(readinessDrawer).toContain('加入本单待提交')
-    expect(readinessDrawer).toContain('canStageOrder')
+    expect(readinessDrawer).toContain('确认并交付给顾客')
+    expect(readinessDrawer).toContain('标记本份就绪')
+    expect(readinessDrawer).toContain('canSubmitOrderAction')
     expect(readinessDrawer).toContain('isAdmin')
     expect(source).toContain('ADMIN_ONLY_TIP')
   })
@@ -51,10 +52,10 @@ describe('编辑器 · 管理员加入本单待提交', () => {
     expect(readinessDrawer).toContain('orderRecipeDesignApi.markReady')
   })
 
-  it('加入成功后回到本单工作台，让员工看到进度更新', () => {
+  it('标记就绪后回到本单工作台，让员工看到进度更新', () => {
     expect(source).toContain('返回本单工作台')
     expect(source).toContain("router.push(`/order-design/${encodeURIComponent(orderId)}`)")
-    expect(clean(drawer)).toContain('已加入本单待提交')
+    expect(clean(drawer)).toContain('已标记本份就绪')
   })
 
   it('本单设计模式不提供目录发布入口，避免绕过待提交', () => {

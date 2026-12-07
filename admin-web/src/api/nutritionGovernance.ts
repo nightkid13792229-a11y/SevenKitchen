@@ -1,5 +1,6 @@
 import api from './index'
 import type {
+  AgentPromptConfig,
   AgentProviderSettings,
   AgentSettingsTestResult,
   ApplyIngredientCandidateConfigurationPayload,
@@ -75,6 +76,26 @@ export const nutritionGovernanceApi = {
   ): Promise<AgentProviderSettings> =>
     api.put('/admin/nutrition-governance/agent-settings', data, {
       params: purpose ? { purpose } : {}
+    }),
+
+  getAgentPrompt: (purpose: string): Promise<AgentPromptConfig> =>
+    api.get('/admin/nutrition-governance/agent-prompts', {
+      params: { purpose }
+    }),
+
+  updateAgentPrompt: (
+    purpose: string,
+    systemPrompt: string
+  ): Promise<AgentPromptConfig> =>
+    api.put(
+      '/admin/nutrition-governance/agent-prompts',
+      { systemPrompt },
+      { params: { purpose } }
+    ),
+
+  resetAgentPrompt: (purpose: string): Promise<AgentPromptConfig> =>
+    api.delete('/admin/nutrition-governance/agent-prompts', {
+      params: { purpose }
     }),
 
   /** 智谱封面图配置：只读写 provider=ZHIPU / purpose=RECIPE_COVER_IMAGE 这一行 */

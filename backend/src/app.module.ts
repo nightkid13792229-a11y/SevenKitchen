@@ -259,6 +259,7 @@ import { IngredientCreationMergeService } from './application/ingredient-creatio
 import { IngredientCreationOnlineService } from './application/ingredient-creation/ingredient-creation-online.service';
 import { SearchGovernanceController } from './interfaces/controllers/search-governance.controller';
 import { SearchGovernanceService } from './application/search-governance/search-governance.service';
+import { AgentPromptConfigService } from './application/nutrition-governance/agent-prompt-config.service';
 import { AgentProviderConfigService } from './application/nutrition-governance/agent-provider-config.service';
 import { TrustedNutritionWebSearchService } from './application/nutrition-governance/trusted-nutrition-web-search.service';
 import {
@@ -990,6 +991,7 @@ validatePrismaConfig();
     // 它读 global_config.health_extraction_daily_limit（后台可改、即时生效），
     // 把用量写进 health_extraction_daily_usage。
     HealthExtractionQuotaService,
+    AgentPromptConfigService,
     AgentProviderConfigService,
     TrustedNutritionWebSearchService,
     NutritionGovernanceService,

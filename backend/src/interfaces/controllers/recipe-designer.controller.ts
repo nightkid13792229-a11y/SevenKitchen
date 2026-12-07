@@ -29,6 +29,7 @@ import { RecipeDesignRationaleService } from '../../application/recipe-designer/
 import { OrderRecipeDesignService } from '../../application/recipe-designer/order-recipe-design.service';
 import { OrderRecipeTemplateService } from '../../application/recipe-designer/order-recipe-template.service';
 import { RecipeOrderWrapupService } from '../../application/recipe-designer/recipe-order-wrapup.service';
+import { RecipeProductionStepsService } from '../../application/recipe-designer/recipe-production-steps.service';
 import { SupplementLabelExtractionService } from '../../application/recipe-designer/supplement-label-extraction.service';
 import { TencentCosService } from '../../infrastructure/services/tencent-cos.service';
 import { AuthGuard, CurrentUser, type RequestUser } from '../auth';
@@ -152,6 +153,8 @@ export class RecipeDesignerController {
     private readonly designRationaleService: RecipeDesignRationaleService,
     @Optional()
     private readonly orderWrapupService?: RecipeOrderWrapupService,
+    @Optional()
+    private readonly productionStepsService?: RecipeProductionStepsService,
   ) {}
 
   @Get('ingredient-options')
@@ -878,6 +881,34 @@ export class RecipeDesignerController {
       toRecipeDesignerAccessContext(user),
     );
     return ApiResponseDto.success(result);
+  }
+
+  @Post('drafts/:id/production-steps/generate')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary: 'Generate production steps via AI for a draft and persist them',
+  })
+  async generateDraftProductionSteps(
+    @Param('id') id: string,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    if (!this.productionStepsService) {
+      throw new BadRequestException('制作步骤生成服务暂未就绪');
+    }
+    const access = toRecipeDesignerAccessContext(user);
+    // 先校验草稿访问权限
+    await this.recipeDesignerService.getDraft(id, access);
+    const generated = await this.productionStepsService.generateForDraft(id);
+    const saved = await this.recipeDesignerService.updateDraftProductionSteps(
+      id,
+      { steps: generated.productionSteps } as any,
+      access,
+    );
+    return ApiResponseDto.success({
+      ...saved,
+      source: generated.source,
+      provider: generated.provider,
+    });
   }
 
   @Post('drafts/:id/private-recipe-snapshot')

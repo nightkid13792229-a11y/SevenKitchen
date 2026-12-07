@@ -2081,15 +2081,11 @@ export class RecipeAgentService implements OnModuleInit {
           turnContextImages.push(...contextImages);
         }
 
-        // 设计完成：显式收口，前端显示“已完成”和上线检查结果。
+        // 设计完成：只确认配方本身已完成，不在对话框里弹出收尾或交付引导。
         if (call.function.name === 'finish' && outcome.ok) {
           const finishData = outcome.data as {
             summary?: string;
-            readiness?: { blockers?: unknown[] };
           };
-          const blockerCount = Array.isArray(finishData.readiness?.blockers)
-            ? finishData.readiness!.blockers!.length
-            : 0;
           await this.prisma.recipeDesignAgentSession.update({
             where: { id: sessionId },
             data: {
@@ -2101,11 +2097,7 @@ export class RecipeAgentService implements OnModuleInit {
           await this.appendMessage(
             sessionId,
             'ASSISTANT',
-            `设计完成：${finishData.summary ?? '已完成'}。${
-              blockerCount > 0
-                ? `上线检查还有 ${blockerCount} 项阻断，请打开上线检查处理。`
-                : '可以打开上线检查交付。'
-            }`,
+            `配方设计已完成：${finishData.summary ?? '配方与营养评估已更新'}。`,
           );
           return;
         }

@@ -22,24 +22,31 @@
       </el-upload>
 
       <div class="ai-cover-field__actions">
-        <el-button
-          v-if="isAdmin"
-          type="primary"
-          plain
-          size="small"
-          :loading="generating"
-          @click="generate"
-        >AI 生成封面</el-button>
-        <el-button
-          v-if="modelValue"
-          link
-          type="danger"
-          size="small"
-          @click="remove"
-        >移除封面</el-button>
-        <span class="ai-cover-field__hint">
-          建议 16:9 横图，JPG / PNG / WebP，不超过 5MB。
-        </span>
+        <div class="ai-cover-field__btn-row">
+          <el-button
+            v-if="isAdmin"
+            type="primary"
+            plain
+            size="small"
+            :loading="generating"
+            @click="generate"
+          >✦ AI 选图</el-button>
+          <el-button
+            v-if="isAdmin && showConfigGear"
+            :icon="Setting"
+            circle
+            size="small"
+            title="配置 AI 封面模型与提示词"
+            @click="emit('open-config')"
+          />
+          <el-button
+            v-if="modelValue"
+            link
+            type="danger"
+            size="small"
+            @click="remove"
+          >移除</el-button>
+        </div>
       </div>
     </div>
 
@@ -85,7 +92,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { Plus, Setting } from '@element-plus/icons-vue'
 import { recipeApi } from '@/api/recipes'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
 import type { AiCoverCandidate } from '@/types/recipeDesigner'
@@ -96,10 +103,12 @@ const props = defineProps<{
   entityId: string
   isAdmin?: boolean
   baselineValue?: string
+  showConfigGear?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
+  (e: 'open-config'): void
 }>()
 
 const generating = ref(false)
@@ -165,7 +174,7 @@ function applyPreview() {
   candidates.value = []
   selectedUrl.value = ''
   previewVisible.value = false
-  ElMessage.success('封面已替换，保存后生效')
+  ElMessage.success('封面已替换')
 }
 
 function discardPreview() {
@@ -214,7 +223,7 @@ async function handleUpload(file: File) {
     pendingUrl.value = result.url
     pendingReason.value = 'UPLOAD_DISCARDED'
     emit('update:modelValue', result.url)
-    ElMessage.success('封面图上传成功，保存后生效')
+    ElMessage.success('封面图上传成功')
   } catch (error: any) {
     if (!error?.__apiErrorToasted) {
       ElMessage.error(error?.message || '封面图上传失败')
@@ -224,9 +233,19 @@ async function handleUpload(file: File) {
   }
   return false
 }
+
+defineExpose({
+  triggerGenerate: generate
+})
 </script>
 
 <style scoped>
+.ai-cover-field__btn-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .ai-cover-field__row {
   display: flex;
   gap: 16px;

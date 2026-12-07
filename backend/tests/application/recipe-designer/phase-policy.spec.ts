@@ -48,12 +48,13 @@ describe('recipe agent phase policy', () => {
     expect(catalogTools).toContain('edit_recipe');
     expect(catalogTools).not.toContain('match_food_name');
     expect(catalogTools).toContain('propose_supplement');
-    expect(catalogTools).toContain('write_production_steps');
+    expect(catalogTools).not.toContain('write_production_steps');
+    expect(catalogTools).not.toContain('write_copy');
+    expect(catalogTools).not.toContain('read_launch_readiness');
     expect(catalogTools).toContain('read_nutrition_profile');
     expect(catalogTools).toContain('read_order_recipes');
     expect(catalogTools).toContain('preview_assessment');
     expect(catalogTools).toContain('assess');
-    expect(catalogTools).toContain('write_copy');
     expect(catalogTools).toContain('revise_plan');
     expect(catalogTools).toContain('reopen_selection');
     expect(catalogTools).not.toContain('propose_plan');
@@ -66,8 +67,11 @@ describe('recipe agent phase policy', () => {
     expect(orderFood).toContain('preview_macros');
     expect(orderFood).toContain('finish_food_stage');
     expect(orderFood).toContain('revise_plan');
-    expect(orderFood).toContain('update_recipe_name');
-    expect(orderFood).toContain('update_design_rationale');
+    expect(orderFood).not.toContain('update_recipe_name');
+    expect(orderFood).not.toContain('update_design_rationale');
+    expect(orderFood).not.toContain('write_production_steps');
+    expect(orderFood).not.toContain('write_copy');
+    expect(orderFood).not.toContain('read_launch_readiness');
     expect(orderFood).not.toContain('assess');
     expect(orderFood).not.toContain('propose_supplement');
     expect(orderFood).not.toContain('preview_assessment');
@@ -85,23 +89,29 @@ describe('recipe agent phase policy', () => {
     expect(orderSupp).toContain('edit_recipe');
     expect(orderSupp).not.toContain('preview_macros');
     expect(orderSupp).not.toContain('finish_food_stage');
+    expect(orderSupp).not.toContain('write_production_steps');
+    expect(orderSupp).not.toContain('update_recipe_name');
+    expect(orderSupp).not.toContain('update_design_rationale');
+    expect(orderSupp).not.toContain('write_copy');
+    expect(orderSupp).not.toContain('read_launch_readiness');
   });
 
-  it('ORDER 的 write_copy 不提供卖点，CATALOG 仍提供', () => {
-    const order = toolsForPhase('DESIGN', 'ORDER').find(
-      (tool) => tool.function.name === 'write_copy',
-    )!;
-    const catalog = toolsForPhase('DESIGN', 'CATALOG').find(
-      (tool) => tool.function.name === 'write_copy',
-    )!;
-
-    expect(
-      Object.keys((order.function.parameters as any).properties),
-    ).not.toContain('sellingPoint');
-    expect(
-      Object.keys((catalog.function.parameters as any).properties),
-    ).toContain('sellingPoint');
-    expect(order.function.description).toContain('不写');
+  it('设计对话 Agent 在所有阶段均不暴露收尾与交付工具', () => {
+    const forbidden = [
+      'write_production_steps',
+      'update_recipe_name',
+      'update_design_rationale',
+      'write_copy',
+      'read_launch_readiness',
+    ];
+    for (const flow of ['ORDER', 'CATALOG'] as const) {
+      for (const phase of ['PLAN', 'SELECT', 'DESIGN'] as const) {
+        const exposed = toolsForPhase(phase, flow).map((t) => t.function.name);
+        for (const toolName of forbidden) {
+          expect(exposed).not.toContain(toolName);
+        }
+      }
+    }
   });
 
   it('强制评估时把工具表收窄到只剩 assess', () => {

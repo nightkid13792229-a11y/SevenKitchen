@@ -27,10 +27,9 @@ describe('AI 设计对话 · 方案重新确认', () => {
 })
 
 describe('AI 设计对话 · 完成交接', () => {
-  it('完成态显示完成卡和上线检查入口', () => {
-    expect(drawerSource).toContain('设计完成')
-    expect(drawerSource).toContain('打开上线检查')
-    expect(drawerSource).toContain('finishReadiness')
+  it('完成态仅确认配方设计已完成，不再在对话框内推送上线检查与交付操作', () => {
+    expect(drawerSource).toContain('配方设计已完成')
+    expect(drawerSource).not.toContain('打开上线检查')
     expect(drawerSource).toContain("session?.status === 'COMPLETED'")
   })
 

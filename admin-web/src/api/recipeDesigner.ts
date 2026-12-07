@@ -384,6 +384,15 @@ export const recipeDesignerApi = {
     payload: UpdateDesignRecipeProductionStepsPayload,
   ): Promise<DesignRecipeProductionStepsResult> =>
     api.patch(`/recipe-designer/drafts/${draftId}/production-steps`, payload),
+  /** AI 生成最新制作步骤并保存 */
+  generateDraftProductionSteps: (
+    draftId: string,
+  ): Promise<DesignRecipeProductionStepsResult & { source?: string; provider?: string | null }> =>
+    api.post(
+      `/recipe-designer/drafts/${draftId}/production-steps/generate`,
+      {},
+      { timeout: 120000 },
+    ),
   /** 售后改稿：重新打开已交付的一份设计 */
   reopenAftersaleDesign: (
     aftersaleId: string,

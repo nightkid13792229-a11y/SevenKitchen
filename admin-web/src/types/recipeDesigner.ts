@@ -199,6 +199,7 @@ export type LaunchReadinessScope =
  */
 export type LaunchReadinessBlockerCode =
   | 'NAME_REQUIRED'
+  | 'NAME_TOO_LONG'
   | 'NO_INCLUDED_ITEMS'
   | 'TOTAL_WEIGHT_INVALID'
   | 'ENERGY_DENSITY_INVALID'
@@ -220,8 +221,10 @@ export type LaunchReadinessWarningCode =
   | 'MISSING_NUTRITION_DATA'
   | 'NUTRIENT_OUT_OF_RANGE'
   | 'DESIGN_RATIONALE_MISSING'
+  | 'WRAPUP_CONTENT_STALE'
   | 'TARGET_HEALTH_TAGS_MISSING'
   | 'AI_DELIVERY_WARNING'
+  | 'INGREDIENT_COST_MISSING'
 
 export interface LaunchReadinessIssue<TCode extends string = string> {
   code: TCode

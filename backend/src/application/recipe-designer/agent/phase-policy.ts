@@ -82,7 +82,8 @@ export function toolsForForcedCall(
   return tools;
 }
 
-// 定制模式两段式工具白名单：食材与宏量阶段（FOOD）隐藏 trace 评估与补剂；补剂与评估阶段（SUPPLEMENT）冻结食材增删试算。
+// 定制模式两段式工具白名单：只保留配方设计、宏量、补剂与营养评估；
+// 收尾项（命名 / 制作步骤 / 设计思路 / 文案 / 交付核对）统一收敛在「收尾与交付」弹窗，不再在对话 Agent 里提供。
 const ORDER_FOOD_STAGE_TOOLS = new Set([
   'read_design_context',
   'read_draft',
@@ -95,11 +96,6 @@ const ORDER_FOOD_STAGE_TOOLS = new Set([
   'edit_recipe',
   'finish_food_stage',
   'revise_plan',
-  'write_production_steps',
-  'update_recipe_name',
-  'update_design_rationale',
-  'write_copy',
-  'read_launch_readiness',
   'ask',
   'kb_catalog',
   'kb_find',
@@ -117,16 +113,20 @@ const ORDER_SUPPLEMENT_STAGE_TOOLS = new Set([
   'edit_recipe',
   'reopen_food_stage',
   'revise_plan',
-  'write_production_steps',
-  'update_recipe_name',
-  'update_design_rationale',
-  'write_copy',
-  'read_launch_readiness',
   'finish',
   'ask',
   'kb_catalog',
   'kb_find',
   'kb_read',
+]);
+
+// 收尾与交付工具已统一迁移到「收尾与交付」弹窗，设计对话 Agent 不再调用。
+const WRAPUP_ONLY_TOOLS = new Set([
+  'write_production_steps',
+  'update_recipe_name',
+  'update_design_rationale',
+  'write_copy',
+  'read_launch_readiness',
 ]);
 
 // 通用配方（CATALOG）保留的常规设计工具（不包含定制专用阶段工具）。
@@ -151,6 +151,9 @@ export function toolsForPhase(
     const name = tool.function.name;
     // 产品线的需求分类只对 CATALOG 有意义。
     if (flow === 'ORDER' && name === 'read_taxonomy') {
+      return false;
+    }
+    if (WRAPUP_ONLY_TOOLS.has(name)) {
       return false;
     }
     if (flow === 'CATALOG' && ORDER_STAGE_ONLY_TOOLS.has(name)) {

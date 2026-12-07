@@ -49,6 +49,7 @@ export type LaunchReadinessScope =
 
 export type LaunchReadinessBlockerCode =
   | 'NAME_REQUIRED'
+  | 'NAME_TOO_LONG'
   | 'NO_INCLUDED_ITEMS'
   | 'TOTAL_WEIGHT_INVALID'
   | 'ENERGY_DENSITY_INVALID'
@@ -70,6 +71,7 @@ export type LaunchReadinessWarningCode =
   | 'NUTRIENT_OUT_OF_RANGE'
   | 'AI_DELIVERY_WARNING'
   | 'DESIGN_RATIONALE_MISSING'
+  | 'WRAPUP_CONTENT_STALE'
   | 'TARGET_HEALTH_TAGS_MISSING'
   | 'INGREDIENT_COST_MISSING';
 
@@ -204,6 +206,10 @@ export interface BuildDraftLaunchReadinessInput {
   reportError?: string | null;
   presentation?: LaunchReadinessPresentationInput | null;
   order?: LaunchReadinessOrderInput | null;
+  /** 顾客爱犬名字（ORDER 模式用来识别「XX定制 · 模板名」类占位名称） */
+  dogName?: string | null;
+  /** 原料在上一次收尾内容生成之后又改动过（仅提示，不阻断） */
+  wrapupContentStale?: boolean;
   /**
    * 是否校验产品展示字段（封面图 / 产品线卖点 / 健康标签提醒）。
    *
@@ -251,11 +257,29 @@ export const hasValidSupplementTargets = (value: unknown): boolean => {
 export const hasPreparationMethod = (value: unknown): boolean =>
   normalizeText(value).length > 0;
 
+const ORDER_NAME_MAX_LENGTH = 12;
+
+function isOrderPlaceholderRecipeName(
+  name: string,
+  dogName?: string | null,
+): boolean {
+  const trimmed = normalizeText(name);
+  if (!trimmed) return true;
+  if (/^未命名/.test(trimmed)) return true;
+  if (/定制\s*[·・]/.test(trimmed)) return true;
+  const cleanDog = normalizeText(dogName);
+  if (cleanDog && trimmed.startsWith(`${cleanDog}定制`)) return true;
+  return false;
+}
+
 export const buildDraftLaunchReadiness = (
   input: BuildDraftLaunchReadinessInput,
 ): DraftLaunchReadiness => {
   const blockers: LaunchReadinessBlocker[] = [];
   const warnings: LaunchReadinessWarning[] = [];
+
+  const isOrderMode =
+    String(input.designMode ?? '').trim().toUpperCase() === 'ORDER';
 
   const includedItems = input.items.filter((item) => item.included);
   const supplementCount = includedItems.filter(
@@ -267,13 +291,30 @@ export const buildDraftLaunchReadiness = (
       .map((item) => item.ingredientId || item.id),
   ).size;
 
-  if (!normalizeText(input.name)) {
+  const trimmedName = normalizeText(input.name);
+  if (!trimmedName) {
     blockers.push({
       code: 'NAME_REQUIRED',
       scope: 'COMMON',
       message: '请填写食谱名称（系列名称或草稿名称）',
       field: 'name',
     });
+  } else if (isOrderMode) {
+    if (isOrderPlaceholderRecipeName(trimmedName, input.dogName)) {
+      blockers.push({
+        code: 'NAME_REQUIRED',
+        scope: 'COMMON',
+        message: '食谱名称仍是默认占位名，请改为正式名称（不超过 12 字）',
+        field: 'name',
+      });
+    } else if ([...trimmedName].length > ORDER_NAME_MAX_LENGTH) {
+      blockers.push({
+        code: 'NAME_TOO_LONG',
+        scope: 'COMMON',
+        message: `食谱名称已超过 ${ORDER_NAME_MAX_LENGTH} 字，标签印不下，请精简至 ${ORDER_NAME_MAX_LENGTH} 字以内`,
+        field: 'name',
+      });
+    }
   }
 
   if (includedItems.length === 0) {
@@ -333,7 +374,7 @@ export const buildDraftLaunchReadiness = (
       blockers.push({
         code: 'SUPPLEMENT_TARGETS_REQUIRED',
         scope: 'COMMON',
-        message: `补剂「${item.name}」未填写有效的补剂目标：需要至少一条包含 fieldPath 且每 kg 目标值大于 0 的 supplementTargets`,
+        message: `补剂「${item.name}」还没有配置有效的目标营养素，请先在编辑器里设置每 kg 目标值`,
         itemId: item.id,
         field: 'supplementTargets',
       });
@@ -461,6 +502,16 @@ export const buildDraftLaunchReadiness = (
         scope: 'PRESENTATION',
         message: '还没写设计思路：顾客在交付页会看不到这段说明',
         field: 'designRationale',
+      });
+    }
+
+    if (input.wrapupContentStale) {
+      warnings.push({
+        code: 'WRAPUP_CONTENT_STALE',
+        scope: 'PRESENTATION',
+        message:
+          '原料刚在编辑器里修改过，请核对封面图、设计思路与制作步骤是否需要按最新配方重新生成',
+        field: 'wrapup',
       });
     }
   } else if (requirePresentation) {

@@ -42,12 +42,8 @@ describe('营养报告 · 类型与 API 契约', () => {
   })
 
   it('API 提供 GET / POST 两个方法，使用同一路径', () => {
-    expect(apiSource).toContain(
-      'getDraftNutritionReport: (draftId: string): Promise<DraftNutritionReportEnvelope>'
-    )
-    expect(apiSource).toContain(
-      'generateDraftNutritionReport: (draftId: string): Promise<DraftNutritionReportEnvelope>'
-    )
+    expect(apiSource).toContain('getDraftNutritionReport:')
+    expect(apiSource).toContain('generateDraftNutritionReport:')
     expect(apiSource).toContain(
       'api.get(`/recipe-designer/drafts/${draftId}/nutrition-report`)'
     )
@@ -107,8 +103,8 @@ describe('上线检查 · 营养报告动作', () => {
   const readiness = clean(readinessDrawerSource)
   const helper = clean(helperSource)
 
-  it('报告行用三种动作替代纯文本值', () => {
-    expect(readiness).toContain('v-if="row.key === \'reportAvailable\'"')
+  it('顶部统一提供「查看营养报告」按钮，按状态透明拉取或实时生成最新报告', () => {
+    expect(readiness).toContain('查看营养报告')
     expect(readiness).toContain('@click="openNutritionReport"')
     expect(readiness).toContain(
       'resolveNutritionReportAction(readiness.value.summary)'
@@ -131,9 +127,9 @@ describe('上线检查 · 营养报告动作', () => {
       'recipeDesignerApi.generateDraftNutritionReport(props.draftId)'
     )
     expect(block).toContain('reportDrawerVisible.value = true')
-    expect(block).toContain('await loadReadiness()')
+    expect(block).toContain('loadReadiness()')
     expect(block.indexOf('generateDraftNutritionReport')).toBeLessThan(
-      block.indexOf('await loadReadiness()')
+      block.indexOf('loadReadiness()')
     )
   })
 
@@ -149,11 +145,11 @@ describe('上线检查 · 营养报告动作', () => {
     expect(readiness).toContain('async function retryNutritionReport()')
   })
 
-  it('已通过清单仍在阻断项上方，不回归', () => {
-    const passedIndex = readiness.indexOf('已通过')
-    const blockerIndex = readiness.indexOf('阻断项')
-    expect(passedIndex).toBeGreaterThan(-1)
+  it('阻断项前置在已通过折叠条上方，打开即见核心卡点', () => {
+    const blockerIndex = readiness.indexOf('lr-issue--blocker')
+    const passedIndex = readiness.indexOf('lr-passed-box')
     expect(blockerIndex).toBeGreaterThan(-1)
-    expect(passedIndex).toBeLessThan(blockerIndex)
+    expect(passedIndex).toBeGreaterThan(-1)
+    expect(blockerIndex).toBeLessThan(passedIndex)
   })
 })

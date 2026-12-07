@@ -9,12 +9,16 @@ import {
   type ProviderSettingsView,
   type UpdateProviderSettingsInput,
 } from '../nutrition-governance/agent-provider-config.service';
-import { RecipeCoverConfigService } from './recipe-cover-config.service';
+import {
+  DEFAULT_RECIPE_COVER_PROMPT,
+  RecipeCoverConfigService,
+} from './recipe-cover-config.service';
 
 export interface RecipeCoverSettingsView {
   deepseek: ProviderSettingsView;
   ark: ProviderSettingsView;
   promptTemplate: string;
+  defaultPromptTemplate: string;
   ready: boolean;
 }
 
@@ -48,6 +52,7 @@ export class RecipeCoverSettingsService {
       deepseek,
       ark,
       promptTemplate,
+      defaultPromptTemplate: DEFAULT_RECIPE_COVER_PROMPT,
       ready: this.isReady(deepseek, ark, promptTemplate),
     };
   }
@@ -77,6 +82,7 @@ export class RecipeCoverSettingsService {
       deepseek,
       ark,
       promptTemplate,
+      defaultPromptTemplate: DEFAULT_RECIPE_COVER_PROMPT,
       ready: this.isReady(deepseek, ark, promptTemplate),
     };
   }

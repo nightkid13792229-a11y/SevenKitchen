@@ -58,6 +58,7 @@ import {
 } from './phase-policy';
 import {
   countFindHits,
+  findFoodQueryKey,
   findQueryKey,
   nextZeroHitStreak,
 } from './research-guard';
@@ -1893,17 +1894,9 @@ export class RecipeAgentService implements OnModuleInit {
         const parsedArgs = safeParse(call.function.arguments);
         const findKey =
           call.function.name === 'kb_find' ? findQueryKey(parsedArgs) : null;
-        const foodArgs =
-          parsedArgs && typeof parsedArgs === 'object'
-            ? (parsedArgs as Record<string, unknown>)
-            : null;
         const foodQueryKey =
           call.function.name === 'find_food'
-            ? [
-                String(foodArgs?.keyword ?? '').trim().toLowerCase(),
-                String(foodArgs?.type ?? '').trim().toUpperCase(),
-                String(foodArgs?.category ?? '').trim().toUpperCase(),
-              ].join('|')
+            ? findFoodQueryKey(parsedArgs)
             : null;
         const duplicateFoodCount = foodQueryKey
           ? (findFoodCounts.get(foodQueryKey) ?? 0)
@@ -2166,6 +2159,7 @@ export class RecipeAgentService implements OnModuleInit {
           tools = toolsForPhase(phase, flow, activeDesignStage);
           previewsSinceEdit = 0;
           forceEditRecipe = false;
+          findFoodCounts.clear();
           await this.prisma.recipeDesignAgentSession.update({
             where: { id: sessionId },
             data: { designStage: 'SUPPLEMENT' },
@@ -2189,6 +2183,7 @@ export class RecipeAgentService implements OnModuleInit {
           tools = toolsForPhase(phase, flow, activeDesignStage);
           editsSinceAssess = 0;
           lastAssessHadGaps = false;
+          findFoodCounts.clear();
           await this.prisma.recipeDesignAgentSession.update({
             where: { id: sessionId },
             data: { designStage: 'FOOD' },

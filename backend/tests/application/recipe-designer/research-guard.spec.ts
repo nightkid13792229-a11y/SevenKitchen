@@ -1,5 +1,6 @@
 import {
   countFindHits,
+  findFoodQueryKey,
   findQueryKey,
   nextZeroHitStreak,
 } from '../../../src/application/recipe-designer/agent/research-guard';
@@ -57,6 +58,32 @@ describe('research guard', () => {
 
     it('preserves the streak when hits are unknown', () => {
       expect(nextZeroHitStreak(2, null)).toBe(2);
+    });
+  });
+
+  describe('findFoodQueryKey', () => {
+    it('distinguishes different search terms and nutrientKey filters', () => {
+      const beef = findFoodQueryKey({ search: '牛霖' });
+      const salmon = findFoodQueryKey({ search: '三文鱼' });
+      const calcium = findFoodQueryKey({ search: '碳酸钙' });
+      const byCalcium = findFoodQueryKey({ nutrientKey: 'calcium', limit: 8 });
+      const byIodine = findFoodQueryKey({ nutrientKey: 'iodine', limit: 8 });
+
+      expect(new Set([beef, salmon, calcium, byCalcium, byIodine]).size).toBe(5);
+    });
+
+    it('normalizes same search terms regardless of whitespace or case', () => {
+      expect(findFoodQueryKey({ search: '  NOW   Foods ', limit: 8 })).toBe(
+        findFoodQueryKey({ search: 'now foods', limit: 5 }),
+      );
+      expect(findFoodQueryKey({ nutrientKey: 'Calcium' })).toBe(
+        findFoodQueryKey({ nutrientKey: 'calcium' }),
+      );
+    });
+
+    it('returns deterministic sentinel for empty query and null for invalid input', () => {
+      expect(findFoodQueryKey({})).toBe('__empty__');
+      expect(findFoodQueryKey(null)).toBeNull();
     });
   });
 });

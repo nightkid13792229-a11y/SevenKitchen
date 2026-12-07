@@ -32,6 +32,30 @@ export function findQueryKey(args: unknown): string | null {
   return `${query}|${collections}|${documentIds}`;
 }
 
+/** 把一次 find_food 的参数压成稳定 key，避免不同检索词被误判成重复查库。 */
+export function findFoodQueryKey(args: unknown): string | null {
+  if (!isRecord(args)) return null;
+  const search = String(args.search ?? args.keyword ?? '')
+    .normalize('NFKC')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  const nutrientKey = String(args.nutrientKey ?? '')
+    .normalize('NFKC')
+    .trim()
+    .toLowerCase();
+  const type = String(args.type ?? '')
+    .trim()
+    .toUpperCase();
+  const category = String(args.category ?? '')
+    .trim()
+    .toUpperCase();
+  if (!search && !nutrientKey && !type && !category) {
+    return '__empty__';
+  }
+  return [search, nutrientKey, type, category].join('|');
+}
+
 /** 成功结果里 hits 的条数；不是 kb_find / 不是成功结果时返回 null。 */
 export function countFindHits(outcome: ToolOutcome): number | null {
   if (!outcome.ok) return null;

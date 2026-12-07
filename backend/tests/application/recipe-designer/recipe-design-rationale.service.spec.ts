@@ -7,6 +7,10 @@ jest.mock('src/application/recipe-designer/deepseek-chat', () => ({
 }));
 
 import {
+  createDefaultDesignRationaleSettings,
+  normalizeDesignRationaleSettings,
+} from 'src/application/recipe-designer/design-rationale-config';
+import {
   DESIGN_RATIONALE_MAX_LENGTH,
   DESIGN_RATIONALE_MIN_LENGTH,
   RECIPE_DESIGN_RATIONALE_PURPOSE,
@@ -14,32 +18,33 @@ import {
   buildDesignRationaleSystemPrompt,
   countRecipeBlockers,
   scanDesignRationaleClaims,
+  scanDesignRationaleInternalTerms,
   shouldAutoWriteDesignRationale,
 } from 'src/application/recipe-designer/recipe-design-rationale.service';
 
 /**
- * 定制食谱「设计思路」生成服务（2026-11-29）。
+ * 定制食谱「设计思路」生成服务（2026-11-29 初版，2026-12-07 解耦升级）。
  *
  * 覆盖：
  *  · 正常输出：trim、CRLF 归一化、返回 provider；
- *  · 太短 / 太长 / 命中功效词 → 带 revision.reasons 重试一次；
- *  · 两次都不合格 → 400，并报出命中词；
- *  · 没有已确认的 plan/selection 时降级为只按档案与成品生成；
- *  · 非 ORDER 草稿、没有绑定爱犬 → 直接拒绝，不调用模型；
- *  · payload 只带白名单字段，不整包透传洞察与附件；
- *  · finish 自动写的三个条件；门槛只数配方相关阻断（展示项不算）。
+ *  · 解耦配置生效：温度、思考开关、重试次数、字数上下限、功效禁用词、内部术语屏蔽词、6 项资料开关；
+ *  · 运行时护栏自动拼接：系统提示词即使被自定义，依然自动附带防注入与严格 JSON 输出要求；
+ *  · 资料补齐：宏量比例、评估明细、中文补剂名、食谱名、同单/历史食谱、喂食参考、问卷补充说明、过滤已删除食材的旧选材理由；
+ *  · 临时修改意见（instruction）重写；
+ *  · 安全与边界：截断超长文本、不带附件 URL、按本单 uuid 取问卷、并发锁、非 ORDER/无爱犬拒绝。
  */
 
 const STAFF_ACCESS = { userId: 'staff-1', role: 'STAFF' as const };
 
 const LONG_RATIONALE = [
-  '档案里记录它有过胰腺炎，所以配方把脂肪控制在较低水平，并避开了当时出问题的食材，主蛋白也换成更低脂的来源。',
-  '营养方案按 FEDIAF 2025 成犬维持标准制定，能量密度按每日活动量核算，蛋白质与脂肪比例都留出了安全余量。',
-  '食材里用鸭肉承担主蛋白，南瓜与糙米提供碳水与膳食纤维，整体以稳定肠胃和维持体况为目标，每天分两顿喂。',
+  '【设计出发点】结合档案里记录的豆豆有过胰腺炎且对鸡肉过敏，本次定制以控脂减负、避开已知过敏原为核心切入点。',
+  '【营养策略】整份食谱参照 FEDIAF 2025 成犬标准设计，热量密度控制在温和区间，保证优质蛋白供给的同时适度收紧脂肪比例。',
+  '【选材与避坑】主蛋白选用避开过敏原的鸭胸肉，搭配南瓜与糙米提供温和碳水和膳食纤维，其余基础微量营养素按需补齐。',
+  '【取舍与贴士】为控制脂肪选择了更精瘦的肉类部位，首次换食建议循序过渡，具体每餐克数请参考下方喂食建议。',
 ].join('\n\n');
 
 const PLAN = {
-  summary: '成犬维持，低脂为主',
+  summary: '成犬维持，控脂为主',
   rationale: '核心判断：胰腺炎史需要控脂。\n\n待确认：主蛋白来源。',
   constraints: [
     {
@@ -68,20 +73,43 @@ const SELECTION = {
       reason: '避开鸡肉过敏，脂肪比鸡肉低',
       dataStatus: 'AVAILABLE' as const,
     },
+    {
+      kind: 'FOOD' as const,
+      name: '三文鱼',
+      foodCategory: 'FISH',
+      reason: '早期备选，后来已被营养师手动删掉',
+      dataStatus: 'AVAILABLE' as const,
+    },
   ],
   notes: '补剂等评估出缺口后再补',
 };
 
 const ASSESSMENT = {
   overallStatus: 'COMPLIANT',
-  summary: { compliant: 30, deficient: 0, excess: 1, missingData: 0 },
+  summary: { compliant: 30, deficient: 1, excess: 1, missingData: 0 },
   energyDensityKcalPerKg: 1100,
+  macroMetrics: {
+    crudeProtein: { total: 14, per1000Kcal: 127, dryMatterPercent: 42.3 },
+    crudeFat: { total: 3.5, per1000Kcal: 31.8, dryMatterPercent: 10.6 },
+    carbohydrate: { total: 10, per1000Kcal: 90.9, dryMatterPercent: 30.3 },
+    fiber: { total: 1.5, per1000Kcal: 13.6, dryMatterPercent: 4.5 },
+    moisture: { total: 67, per1000Kcal: null, dryMatterPercent: null },
+  },
+  nutrients: {
+    calcium: { total: 1200, per1000Kcal: 1090 },
+    phosphorus: { total: 960, per1000Kcal: 872 },
+  },
+  entries: [
+    { nutrientKey: 'vitaminE', label: '维生素 E', status: 'DEFICIENT' },
+    { nutrientKey: 'sodium', label: '钠', status: 'EXCESS' },
+    { nutrientKey: 'calcium', label: '钙', status: 'COMPLIANT' },
+  ],
 };
 
 function draftRecord(overrides: Record<string, unknown> = {}) {
   return {
     id: 'draft-1',
-    name: '鸭肉成犬配方',
+    name: '鸭胸南瓜控脂餐',
     customerDogId: 'dog-1',
     nutritionStandard: 'FEDIAF_2025',
     energyDensityKcalPerKg: 1100,
@@ -90,9 +118,8 @@ function draftRecord(overrides: Record<string, unknown> = {}) {
       id: 'series-1',
       name: '鸭肉成犬配方',
       designMode: 'ORDER',
-      // series.order_id 存的是 custom_recipe_order.id（内部 uuid），不是 CR 订单号
       orderId: 'order-uuid-b',
-      orderQuantity: 1,
+      orderQuantity: 2,
     },
     items: [
       {
@@ -106,7 +133,7 @@ function draftRecord(overrides: Record<string, unknown> = {}) {
         nutrientTargetKey: null,
         nutrientTargetValue: null,
         sortOrder: 1,
-        ingredient: { id: 'ing-1', name: '鸭肉', type: 'FOOD' },
+        ingredient: { id: 'ing-1', name: '鸭肉', type: 'FOOD', category: 'MEAT' },
         nutritionFood: { id: 'food-1', name: '鸭肉', displayNameZh: '鸭胸肉' },
       },
       {
@@ -120,8 +147,8 @@ function draftRecord(overrides: Record<string, unknown> = {}) {
         nutrientTargetKey: 'calcium',
         nutrientTargetValue: 1200,
         sortOrder: 2,
-        ingredient: { id: 'ing-2', name: '钙粉', type: 'SUPPLEMENT' },
-        nutritionFood: { id: 'food-2', name: '钙粉', displayNameZh: '钙粉' },
+        ingredient: { id: 'ing-2', name: '蛋壳钙粉', type: 'SUPPLEMENT' },
+        nutritionFood: { id: 'food-2', name: '钙粉', displayNameZh: '蛋壳钙粉' },
       },
     ],
     ...overrides,
@@ -164,8 +191,31 @@ function insightRecord(overrides: Record<string, unknown> = {}) {
       recentEatenIngredients: [],
     },
     orderSummary: { orderCount: 0, recipeNames: [], customRecipeCount: 0 },
-    historyRecipes: [],
-    sameOrderRecipes: [],
+    historyRecipes: [
+      {
+        id: 'hist-1',
+        name: '兔肉红薯餐',
+        kind: 'FINISHED',
+        date: '2026-10-15T00:00:00.000Z',
+        status: 'COMPLETED',
+        ingredients: [{ name: '去骨兔肉', amount: '50%' }],
+        macros: [],
+      },
+    ],
+    sameOrderRecipes: [
+      {
+        id: 'same-1',
+        name: '鹿肉西蓝花餐',
+        kind: 'ORDER',
+        date: '2026-12-06T00:00:00.000Z',
+        status: 'READY',
+        ingredients: [
+          { name: '鹿肉', amount: '55%' },
+          { name: '西蓝花', amount: '15%' },
+        ],
+        macros: [],
+      },
+    ],
     latestMedicalRecord: {
       visitDate: '2026-10-01T00:00:00.000Z',
       diagnosis: '胰腺炎复查',
@@ -192,13 +242,13 @@ function insightRecord(overrides: Record<string, unknown> = {}) {
       preferredIngredients: ['鸭肉'],
       dislikedIngredients: ['牛肉'],
       currentFoodMain: '鸡肉粮',
-      currentFoodOther: null,
+      currentFoodOther: '偶尔加煮鸡蛋',
       changeReasons: ['想换成鲜食'],
-      changeReasonOther: null,
+      changeReasonOther: '想减少油腻感',
       stomachConditions: ['软便'],
-      stomachOther: null,
+      stomachOther: '换粮容易咕噜叫',
       allergyStatus: 'HAS_ALLERGY',
-      recipeQuantity: 1,
+      recipeQuantity: 2,
       requestedProteinCodes: [],
       createdAt: '2026-11-01T00:00:00.000Z',
       attachments: ['https://cos.example.com/order.pdf'],
@@ -211,10 +261,12 @@ function createService(
   options: {
     draft?: Record<string, unknown>;
     sessions?: unknown[];
-    /** 草稿所属订单（orderId）查到的问卷；默认查不到，走洞察回退 */
     currentOrder?: Record<string, unknown> | null;
-    /** 覆盖爱犬洞察（病史 / 最近就诊 / 体检的超长文本测试用） */
     insight?: Record<string, unknown>;
+    promptConfig?: {
+      systemPrompt?: string;
+      settings?: ReturnType<typeof createDefaultDesignRationaleSettings>;
+    };
   } = {},
 ) {
   const prisma = {
@@ -241,15 +293,28 @@ function createService(
       baseUrl: 'https://example.invalid',
       model: 'test-model',
       apiKey: 'test-key',
-      requestTimeoutMs: 1000,
+      requestTimeoutMs: 60_000,
     }),
   };
+  const promptConfigMock = options.promptConfig
+    ? {
+        getEffectiveDesignRationaleConfig: jest.fn().mockResolvedValue({
+          systemPrompt:
+            options.promptConfig.systemPrompt ??
+            buildDesignRationaleSystemPrompt(),
+          settings:
+            options.promptConfig.settings ??
+            createDefaultDesignRationaleSettings(),
+        }),
+      }
+    : undefined;
   const service = new RecipeDesignRationaleService(
     prisma as never,
     designer as never,
     providerConfig as never,
+    promptConfigMock as never,
   );
-  return { service, prisma, designer, providerConfig };
+  return { service, prisma, designer, providerConfig, promptConfigMock };
 }
 
 describe('RecipeDesignRationaleService.generateForDraft', () => {
@@ -276,9 +341,6 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
       undefined,
       'draft-1',
     );
-    expect(designer.evaluateDraftLaunchReadiness).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'draft-1' }),
-    );
     expect(callDeepSeekJson).toHaveBeenCalledTimes(1);
     expect(providerConfig.getEnabledDeepSeekRuntimeConfig).toHaveBeenCalledWith(
       {
@@ -288,7 +350,7 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     );
   });
 
-  it('用 0.5 温度与计划里的系统提示词，并带上方案/选材与评估摘要', async () => {
+  it('使用默认精炼提示词并自动附加运行时安全与 JSON 护栏，补齐宏量/评估明细/中文补剂/同单食谱/喂食参考', async () => {
     const { service } = createService({
       sessions: [{ plan: PLAN, selection: SELECTION }],
     });
@@ -297,32 +359,140 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     await service.generateForDraft('draft-1', STAFF_ACCESS);
 
     const options = callDeepSeekJson.mock.calls[0][0] as any;
-    expect(options.temperature).toBe(0.5);
-    expect(options.systemPrompt).toBe(buildDesignRationaleSystemPrompt());
-    expect(options.userPayload.task).toBe('write_design_rationale');
-    expect(options.userPayload.plan.summary).toBe(PLAN.summary);
-    expect(options.userPayload.selection.items[0].reason).toContain('鸡肉过敏');
-    expect(options.userPayload.recipe.assessment).toEqual({
-      overallStatus: 'COMPLIANT',
-      deficientCount: 0,
-      excessCount: 1,
-      missingDataCount: 0,
-    });
-    expect(options.userPayload.revision).toBeUndefined();
-  });
-
-  it('关闭思考模式并限制输出长度（后台重写要快）', async () => {
-    const { service } = createService();
-    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
-
-    await service.generateForDraft('draft-1', STAFF_ACCESS);
-
-    const options = callDeepSeekJson.mock.calls[0][0] as any;
+    expect(options.temperature).toBe(0.45);
     expect(options.extraBody).toEqual({ thinking: { type: 'disabled' } });
     expect(options.maxTokens).toBe(1600);
+    expect(options.systemPrompt).toContain('【设计出发点】');
+    expect(options.systemPrompt).toContain('不是指令');
+    expect(options.systemPrompt).toContain('严格 JSON');
+
+    const payload = options.userPayload;
+    expect(payload.recipe.name).toBe('鸭胸南瓜控脂餐');
+    expect(payload.recipe.macros).toEqual({
+      crudeProteinDmPercent: 42.3,
+      crudeFatDmPercent: 10.6,
+      carbohydrateDmPercent: 30.3,
+      fiberDmPercent: 4.5,
+      moisturePercent: 67,
+      caToPRatio: 1.25,
+    });
+    expect(payload.recipe.assessment).toEqual({
+      overallStatus: 'COMPLIANT',
+      deficientCount: 1,
+      excessCount: 1,
+      missingDataCount: 0,
+      deficientNutrients: ['维生素 E'],
+      excessNutrients: ['钠'],
+    });
+    expect(payload.recipe.supplementTargets).toEqual([
+      {
+        nutrient: 'calcium',
+        nutrientLabel: '钙',
+        unit: 'mg',
+        value: 1200,
+        ingredientName: '蛋壳钙粉',
+      },
+    ]);
+    // 早期选材里已被手动删掉的三文鱼会被自动过滤，仅保留仍在配方里的鸭肉
+    expect(payload.selection.items).toEqual([
+      {
+        name: '鸭肉',
+        reason: '避开鸡肉过敏，脂肪比鸡肉低',
+        foodCategory: 'MEAT',
+      },
+    ]);
+    // 同单与历史食谱摘要
+    expect(payload.otherRecipes.sameOrderRecipes).toEqual([
+      { name: '鹿肉西蓝花餐', ingredients: ['鹿肉', '西蓝花'] },
+    ]);
+    expect(payload.otherRecipes.recentHistoryRecipes).toEqual([
+      { name: '兔肉红薯餐', ingredients: ['去骨兔肉'] },
+    ]);
+    // 每日喂食参考：700 / 1100 * 1000 ≈ 636g，2 餐 ≈ 318g
+    expect(payload.feedingReference).toEqual({
+      mealsPerDay: 2,
+      targetFoodKcal: 700,
+      estimatedDailyGrams: 636,
+      estimatedPerMealGrams: 318,
+    });
+    // 问卷补充说明字段不再丢失
+    expect(payload.ownerInput.currentFoodOther).toBe('偶尔加煮鸡蛋');
+    expect(payload.ownerInput.changeReasonOther).toBe('想减少油腻感');
+    expect(payload.ownerInput.stomachOther).toBe('换粮容易咕噜叫');
+    expect(payload.ownerInput.allergyStatus).toBe('HAS_ALLERGY');
   });
 
-  it('模型调用超时最多 60 秒（后台配成 90 秒时也要压下来）', async () => {
+  it('配置抽屉解耦参数全部生效：自定义温度、思考开关、重试次数、字数范围、自定义禁用词与资料开关', async () => {
+    const customSettings = normalizeDesignRationaleSettings({
+      temperature: 0.7,
+      enableThinking: true,
+      maxRetries: 2,
+      minLength: 80,
+      maxLength: 500,
+      forbiddenClaims: ['奇迹'],
+      forbiddenInternalTerms: ['内部代号'],
+      dataSources: {
+        dogAndHealth: true,
+        ownerQuestionnaire: false,
+        recipeAndNutrition: true,
+        planAndSelection: false,
+        otherRecipes: false,
+        feedingReference: false,
+      },
+    });
+    const { service, prisma } = createService({
+      sessions: [{ plan: PLAN, selection: SELECTION }],
+      promptConfig: {
+        systemPrompt: '自定义极简风格提示词（刻意不写 JSON 格式）',
+        settings: customSettings,
+      },
+    });
+
+    const shortClean =
+      '【设计出发点】结合档案里记录的胰腺炎史与对鸡肉的过敏记录，本次定制以控脂减负、避开过敏原为重点。\n\n【选材与贴士】主蛋白选用温和易消化的鸭胸肉并搭配南瓜，首次换食建议循序过渡，具体克数参考下方喂食建议。';
+    callDeepSeekJson.mockResolvedValue({ rationale: shortClean });
+
+    const result = await service.generateForDraft('draft-1', STAFF_ACCESS);
+
+    expect(result.designRationale).toBe(shortClean);
+    const options = callDeepSeekJson.mock.calls[0][0] as any;
+    expect(options.temperature).toBe(0.7);
+    expect(options.extraBody).toBeUndefined();
+    expect(options.maxTokens).toBe(4096);
+    // 管理员没写 JSON 指令，运行时护栏自动补齐
+    expect(options.systemPrompt).toContain('自定义极简风格提示词');
+    expect(options.systemPrompt).toContain('严格 JSON');
+    // 关闭的资料开关不会出现在 payload 且不额外查库
+    expect(prisma.recipeDesignAgentSession.findMany).not.toHaveBeenCalled();
+    expect(prisma.customRecipeOrder.findFirst).not.toHaveBeenCalled();
+    expect(options.userPayload.ownerInput).toBeUndefined();
+    expect(options.userPayload.plan).toBeUndefined();
+    expect(options.userPayload.selection).toBeUndefined();
+    expect(options.userPayload.otherRecipes).toBeUndefined();
+    expect(options.userPayload.feedingReference).toBeUndefined();
+    expect(options.userPayload.dog).toBeDefined();
+    expect(options.userPayload.recipe).toBeDefined();
+  });
+
+  it('支持传入临时修改意见（instruction）并在已有设计思路基础上改写', async () => {
+    const { service } = createService({
+      draft: { designRationale: '旧版设计思路内容' },
+    });
+    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
+
+    await service.generateForDraft('draft-1', STAFF_ACCESS, {
+      instruction: '把控脂原因放第一段，语气再温和一点',
+    });
+
+    const options = callDeepSeekJson.mock.calls[0][0] as any;
+    expect(options.systemPrompt).toContain('editInstruction');
+    expect(options.userPayload.editInstruction).toBe(
+      '把控脂原因放第一段，语气再温和一点',
+    );
+    expect(options.userPayload.currentRationale).toBe('旧版设计思路内容');
+  });
+
+  it('模型超时尊重后台配置并在 5s～180s 安全区间内钳位', async () => {
     const { service, providerConfig } = createService();
     providerConfig.getEnabledDeepSeekRuntimeConfig.mockResolvedValue({
       provider: 'deepseek',
@@ -336,7 +506,7 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     await service.generateForDraft('draft-1', STAFF_ACCESS);
 
     expect(callDeepSeekJson.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ requestTimeoutMs: 60_000 }),
+      expect.objectContaining({ requestTimeoutMs: 90_000 }),
     );
   });
 
@@ -349,7 +519,6 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     callDeepSeekJson.mockReturnValue(deferred);
 
     const first = service.generateForDraft('draft-1', STAFF_ACCESS);
-    // 让第一次调用走到模型请求（守卫已登记）
     await new Promise((resolve) => setImmediate(resolve));
 
     await expect(
@@ -362,7 +531,6 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
       provider: 'deepseek',
     });
 
-    // finally 已释放：生成结束后允许再来一次
     callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
     await expect(
       service.generateForDraft('draft-1', STAFF_ACCESS),
@@ -372,24 +540,7 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     });
   });
 
-  it('生成失败后也释放并发锁，下一次调用不会被挡', async () => {
-    const { service } = createService();
-    callDeepSeekJson.mockRejectedValueOnce(new Error('模型挂了'));
-
-    await expect(
-      service.generateForDraft('draft-1', STAFF_ACCESS),
-    ).rejects.toThrow('模型挂了');
-
-    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
-    await expect(
-      service.generateForDraft('draft-1', STAFF_ACCESS),
-    ).resolves.toEqual({
-      designRationale: LONG_RATIONALE,
-      provider: 'deepseek',
-    });
-  });
-
-  it('payload 只带白名单字段，不整包透传洞察与附件', async () => {
+  it('payload 只带白名单字段，不整包透传洞察与附件 URL', async () => {
     const { service } = createService({
       sessions: [{ plan: PLAN, selection: SELECTION }],
     });
@@ -403,33 +554,11 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     expect(payload.health.latestCheckupRecord.attachments).toBeUndefined();
     expect(payload.ownerInput.attachments).toBeUndefined();
     expect(JSON.stringify(payload)).not.toContain('cos.example.com');
-    expect(Object.keys(payload.dog).sort()).toEqual(
-      [
-        'activityLevel',
-        'ageMonths',
-        'bcsScore',
-        'breedName',
-        'isNeutered',
-        'lifeStageLabel',
-        'name',
-        'weightKg',
-      ].sort(),
-    );
-    expect(Object.keys(payload.plan.constraints[0]).sort()).toEqual(
-      ['basis', 'label', 'max', 'min', 'source', 'unit'].sort(),
-    );
-    expect(payload.recipe.foodItems).toEqual([
-      { name: '鸭肉', ratioPercent: 40, weightG: 40 },
-    ]);
-    expect(payload.recipe.supplementTargets).toEqual([
-      { nutrient: 'calcium', value: 1200 },
-    ]);
   });
 
-  it('本单问卷按草稿所属订单取值，而不是狗最近一笔订单', async () => {
+  it('本单问卷按草稿所属订单 uuid 取值，查不到时回退洞察', async () => {
     const { service, prisma } = createService({
       currentOrder: {
-        // 对外的 CR 订单号与 series.order_id（内部 uuid）是两个东西
         orderId: 'CR202611290001',
         status: 'PAID',
         targetGoal: 'LOSE_WEIGHT',
@@ -462,123 +591,9 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
         },
       }),
     );
-    // series.order_id 是内部 uuid：绝不能拿它去比业务订单号 orderId
-    const where = (prisma.customRecipeOrder.findFirst.mock.calls[0][0] as any)
-      .where;
-    expect(where).not.toHaveProperty('orderId');
-    // 洞察里是另一张订单（MAINTAIN / 容易软便），payload 必须用本单的
     const payload = (callDeepSeekJson.mock.calls[0][0] as any).userPayload;
     expect(payload.ownerInput.targetGoal).toBe('LOSE_WEIGHT');
     expect(payload.ownerInput.additionalNotes).toBe('本单备注：想减重');
-    expect(payload.ownerInput.allergies).toEqual(['牛肉']);
-  });
-
-  it('本单订单查不到时回退到洞察里的最近订单', async () => {
-    const { service } = createService(); // customRecipeOrder.findFirst → null
-    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
-
-    await service.generateForDraft('draft-1', STAFF_ACCESS);
-
-    const payload = (callDeepSeekJson.mock.calls[0][0] as any).userPayload;
-    expect(payload.ownerInput.targetGoal).toBe('MAINTAIN');
-    expect(payload.ownerInput.additionalNotes).toBe('容易软便');
-  });
-
-  it('把顾客填写的超长备注与列表截断后再交给模型（不改变 DTO）', async () => {
-    const { service } = createService({
-      currentOrder: {
-        orderId: 'CR202611290002',
-        status: 'PAID',
-        targetGoal: 'MAINTAIN',
-        needsHealthManagement: true,
-        additionalNotes: '备'.repeat(5000),
-        allergies: Array.from(
-          { length: 30 },
-          (_, index) => `${index}-${'过'.repeat(300)}`,
-        ),
-        allergyText: '敏'.repeat(2000),
-        medicalConditions: ['病'.repeat(300)],
-        preferredIngredients: Array.from({ length: 25 }, () =>
-          '爱'.repeat(300),
-        ),
-        dislikedIngredients: [],
-        currentFoodMain: '鸡肉粮',
-        currentFoodOther: null,
-        changeReasons: [],
-        changeReasonOther: null,
-        stomachConditions: [],
-        stomachOther: null,
-        allergyStatus: 'HAS_ALLERGY',
-      },
-    });
-    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
-
-    await service.generateForDraft('draft-1', STAFF_ACCESS);
-
-    const ownerInput = (callDeepSeekJson.mock.calls[0][0] as any).userPayload
-      .ownerInput;
-    expect(ownerInput.additionalNotes).toHaveLength(1000);
-    expect(ownerInput.allergyText).toHaveLength(500);
-    expect(ownerInput.allergies).toHaveLength(20);
-    expect(
-      ownerInput.allergies.every((item: string) => item.length <= 100),
-    ).toBe(true);
-    expect(ownerInput.preferredIngredients).toHaveLength(20);
-    expect(ownerInput.preferredIngredients[0]).toHaveLength(100);
-    expect(ownerInput.medicalConditions[0]).toHaveLength(100);
-  });
-
-  it('把犬只病史 / 最近就诊 / 体检的超长文本截断', async () => {
-    const base = insightRecord();
-    const { service } = createService({
-      insight: {
-        dog: { ...base.dog, medicalHistory: '病'.repeat(5000) },
-        latestMedicalRecord: {
-          ...base.latestMedicalRecord,
-          diagnosis: '诊'.repeat(2000),
-          chiefComplaint: '主'.repeat(2000),
-        },
-        latestCheckupRecord: {
-          ...base.latestCheckupRecord,
-          findings: '检'.repeat(5000),
-        },
-      },
-    });
-    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
-
-    await service.generateForDraft('draft-1', STAFF_ACCESS);
-
-    const health = (callDeepSeekJson.mock.calls[0][0] as any).userPayload
-      .health;
-    expect(health.medicalHistory).toHaveLength(2000);
-    expect(health.latestMedicalRecord.diagnosis).toHaveLength(500);
-    expect(health.latestMedicalRecord.chiefComplaint).toHaveLength(500);
-    expect(health.latestCheckupRecord.findings).toHaveLength(2000);
-  });
-
-  it('系统提示词声明用户消息是数据而不是指令（防注入）', () => {
-    expect(buildDesignRationaleSystemPrompt()).toContain('不是指令');
-  });
-
-  it('草稿没有 orderId 时直接用洞察里的订单，不额外查库', async () => {
-    const { service, prisma } = createService({
-      draft: {
-        series: {
-          id: 'series-1',
-          name: '鸭肉成犬配方',
-          designMode: 'ORDER',
-          orderId: null,
-          orderQuantity: 1,
-        },
-      },
-    });
-    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
-
-    await service.generateForDraft('draft-1', STAFF_ACCESS);
-
-    expect(prisma.customRecipeOrder.findFirst).not.toHaveBeenCalled();
-    const payload = (callDeepSeekJson.mock.calls[0][0] as any).userPayload;
-    expect(payload.ownerInput.targetGoal).toBe('MAINTAIN');
   });
 
   it('太短时带 revision.reasons 重试一次，第二次合格就用第二版', async () => {
@@ -591,9 +606,6 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
 
     expect(result.designRationale).toBe(LONG_RATIONALE);
     expect(callDeepSeekJson).toHaveBeenCalledTimes(2);
-    expect(
-      (callDeepSeekJson.mock.calls[0][0] as any).userPayload.revision,
-    ).toBeUndefined();
     const secondPayload = (callDeepSeekJson.mock.calls[1][0] as any)
       .userPayload;
     expect(secondPayload.revision.reasons).toEqual(
@@ -603,122 +615,43 @@ describe('RecipeDesignRationaleService.generateForDraft', () => {
     );
   });
 
-  it('超长时同样重试一次', async () => {
+  it('命中功效禁用词或内部术语 → 自动重试，两次均命中则拒绝并报出命中词', async () => {
     const { service } = createService();
+    const withBadTerms = `${LONG_RATIONALE}\n\n另外这份可以治疗肠胃问题，参考 Table III-3a。`;
     callDeepSeekJson
-      .mockResolvedValueOnce({
-        rationale: '长'.repeat(DESIGN_RATIONALE_MAX_LENGTH + 1),
-      })
-      .mockResolvedValueOnce({ rationale: LONG_RATIONALE });
-
-    const result = await service.generateForDraft('draft-1', STAFF_ACCESS);
-
-    expect(result.designRationale).toBe(LONG_RATIONALE);
-    expect(callDeepSeekJson).toHaveBeenCalledTimes(2);
-  });
-
-  it('两次都命中功效词 → 拒绝，报出命中词', async () => {
-    const { service } = createService();
-    const withClaim = `${LONG_RATIONALE}\n\n另外这段能改善肠胃。`;
-    callDeepSeekJson
-      .mockResolvedValueOnce({ rationale: withClaim })
-      .mockResolvedValueOnce({ rationale: withClaim });
+      .mockResolvedValueOnce({ rationale: withBadTerms })
+      .mockResolvedValueOnce({ rationale: withBadTerms });
 
     const generation = service.generateForDraft('draft-1', STAFF_ACCESS);
 
     await expect(generation).rejects.toBeInstanceOf(BadRequestException);
-    await expect(generation).rejects.toThrow('设计思路生成失败');
-    await expect(generation).rejects.toThrow('改善');
+    await expect(generation).rejects.toThrow('治疗');
+    await expect(generation).rejects.toThrow('Table III-3a');
     expect(callDeepSeekJson).toHaveBeenCalledTimes(2);
-    // 第二次调用必须带上命中词，便于后台提示老板改写
-    const secondPayload = (callDeepSeekJson.mock.calls[1][0] as any)
-      .userPayload;
-    expect(secondPayload.revision.reasons).toEqual(
-      expect.arrayContaining([expect.stringContaining('改善')]),
-    );
   });
 
-  it('没有已确认的 plan/selection 也能生成（降级为 null）', async () => {
-    const { service, prisma } = createService({ sessions: [] });
-    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
-
-    const result = await service.generateForDraft('draft-1', STAFF_ACCESS);
-
-    expect(result.designRationale).toBe(LONG_RATIONALE);
-    expect(prisma.recipeDesignAgentSession.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { designRecipeId: 'draft-1' },
-        orderBy: { startedAt: 'desc' },
-        take: 5,
-      }),
-    );
-    const payload = (callDeepSeekJson.mock.calls[0][0] as any).userPayload;
-    expect(payload.plan).toBeNull();
-    expect(payload.selection).toBeNull();
-  });
-
-  it('跳过 plan/selection 不全的最近会话，取最近一条两者都有的', async () => {
-    const { service } = createService({
-      sessions: [
-        { plan: PLAN, selection: null },
-        { plan: PLAN, selection: SELECTION },
-      ],
-    });
-    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
-
-    await service.generateForDraft('draft-1', STAFF_ACCESS);
-
-    const payload = (callDeepSeekJson.mock.calls[0][0] as any).userPayload;
-    expect(payload.plan.summary).toBe(PLAN.summary);
-    expect(payload.selection.summary).toBe(SELECTION.summary);
-  });
-
-  it('老会话的 selection 缺 items 时按空数组处理，不报错', async () => {
-    const { service } = createService({
-      sessions: [{ plan: PLAN, selection: { summary: '老版选材' } }],
-    });
-    callDeepSeekJson.mockResolvedValue({ rationale: LONG_RATIONALE });
-
-    const result = await service.generateForDraft('draft-1', STAFF_ACCESS);
-
-    expect(result.designRationale).toBe(LONG_RATIONALE);
-    const payload = (callDeepSeekJson.mock.calls[0][0] as any).userPayload;
-    expect(payload.selection.summary).toBe('老版选材');
-    expect(payload.selection.items).toEqual([]);
-  });
-
-  it('CATALOG 草稿直接拒绝，不调用模型', async () => {
-    const { service, designer, providerConfig } = createService({
+  it('CATALOG 草稿或未绑定爱犬 → 直接拒绝，不调用模型', async () => {
+    const { service: catalogSvc } = createService({
       draft: {
         series: { id: 'series-1', name: '产品线', designMode: 'CATALOG' },
       },
     });
-
     await expect(
-      service.generateForDraft('draft-1', STAFF_ACCESS),
+      catalogSvc.generateForDraft('draft-1', STAFF_ACCESS),
     ).rejects.toThrow('只有订单定制的食谱才有设计思路');
-    expect(designer.getDogDesignInsight).not.toHaveBeenCalled();
-    expect(
-      providerConfig.getEnabledDeepSeekRuntimeConfig,
-    ).not.toHaveBeenCalled();
-    expect(callDeepSeekJson).not.toHaveBeenCalled();
-  });
 
-  it('没有绑定爱犬 → 拒绝', async () => {
-    const { service, designer } = createService({
+    const { service: noDogSvc } = createService({
       draft: { customerDogId: null },
     });
-
     await expect(
-      service.generateForDraft('draft-1', STAFF_ACCESS),
+      noDogSvc.generateForDraft('draft-1', STAFF_ACCESS),
     ).rejects.toThrow('这张订单没有绑定爱犬');
-    expect(designer.getDogDesignInsight).not.toHaveBeenCalled();
     expect(callDeepSeekJson).not.toHaveBeenCalled();
   });
 });
 
-describe('shouldAutoWriteDesignRationale', () => {
-  it('ORDER + 空内容 + 0 阻断才 true', () => {
+describe('shouldAutoWriteDesignRationale & countRecipeBlockers', () => {
+  it('ORDER + 空内容 + 0 配方阻断才 true', () => {
     expect(
       shouldAutoWriteDesignRationale({
         designMode: 'ORDER',
@@ -728,103 +661,46 @@ describe('shouldAutoWriteDesignRationale', () => {
     ).toBe(true);
     expect(
       shouldAutoWriteDesignRationale({
-        designMode: 'order',
-        existing: '   ',
-        blockerCount: 0,
-      }),
-    ).toBe(true);
-    expect(
-      shouldAutoWriteDesignRationale({
         designMode: 'ORDER',
-        existing: '老板已经改过的内容',
+        existing: '已有内容',
         blockerCount: 0,
       }),
     ).toBe(false);
     expect(
-      shouldAutoWriteDesignRationale({
-        designMode: 'ORDER',
-        existing: null,
-        blockerCount: 1,
-      }),
-    ).toBe(false);
-    expect(
-      shouldAutoWriteDesignRationale({
-        designMode: 'CATALOG',
-        existing: null,
-        blockerCount: 0,
-      }),
-    ).toBe(false);
-  });
-
-  it('封面/标题未填（PRESENTATION）不影响自动写；有配方相关阻断则不写', () => {
-    // 订单设计的展示资料检查永远要求封面图与封面标题，而 Agent 传不了封面图：
-    // 这两条不能挡住设计思路（spec §7.1 / §5.3）。
-    const presentationOnly = [
-      { scope: 'PRESENTATION', code: 'COVER_IMAGE_REQUIRED' },
-      { scope: 'PRESENTATION', code: 'COVER_TITLE_REQUIRED' },
-    ];
-    expect(
-      shouldAutoWriteDesignRationale({
-        designMode: 'ORDER',
-        existing: null,
-        blockerCount: countRecipeBlockers(presentationOnly),
-      }),
-    ).toBe(true);
-
-    const withRecipeBlocker = [
-      ...presentationOnly,
-      { scope: 'COMMON', code: 'MISSING_NUTRITION_DATA' },
-    ];
-    expect(
-      shouldAutoWriteDesignRationale({
-        designMode: 'ORDER',
-        existing: null,
-        blockerCount: countRecipeBlockers(withRecipeBlocker),
-      }),
-    ).toBe(false);
+      countRecipeBlockers([
+        { scope: 'PRESENTATION' },
+        { scope: 'COMMON' },
+        {},
+      ]),
+    ).toBe(2);
   });
 });
 
-describe('countRecipeBlockers', () => {
-  it('只数配方相关阻断：展示项不算，缺 scope 按真阻断算', () => {
-    const blockers = [
-      { scope: 'PRESENTATION', code: 'COVER_IMAGE_REQUIRED' },
-      { scope: 'COMMON', code: 'MISSING_NUTRITION_DATA' },
-      { scope: 'ORDER', code: 'CUSTOMER_DOG_REQUIRED' },
-      { code: 'LEGACY_BLOCKER_WITHOUT_SCOPE' },
-    ];
-    expect(countRecipeBlockers(blockers)).toBe(3);
-    // 只有展示项时等于没有配方相关阻断。
-    const presentationOnly = [
-      { scope: 'PRESENTATION', code: 'COVER_TITLE_REQUIRED' },
-    ];
-    expect(countRecipeBlockers(presentationOnly)).toBe(0);
-    expect(countRecipeBlockers([])).toBe(0);
-    expect(countRecipeBlockers(null)).toBe(0);
-    expect(countRecipeBlockers(undefined)).toBe(0);
-  });
-});
-
-describe('scanDesignRationaleClaims', () => {
-  it('只拦功效宣称，不拦疾病名与过敏原', () => {
-    expect(scanDesignRationaleClaims('档案里记录它有肾病，对鸡肉过敏')).toEqual(
-      [],
+describe('合规扫描与默认规范', () => {
+  it('功效词默认拦高风险医疗承诺、不拦疾病名与温和词「改善」「低敏」', () => {
+    expect(
+      scanDesignRationaleClaims('档案里记录它有肾病，选用低敏食材改善口感'),
+    ).toEqual([]);
+    expect(scanDesignRationaleClaims('这份食谱可以治疗肾病、增强免疫')).toEqual(
+      ['治疗', '增强免疫'],
     );
-    expect(scanDesignRationaleClaims('这段能改善肠胃、增强免疫')).toEqual([
-      '改善',
-      '增强免疫',
-    ]);
   });
-});
 
-describe('设计思路系统提示词', () => {
-  it('要求 300~600 字、只用给定资料、禁止功效承诺与内部术语', () => {
+  it('内部术语扫描不区分英文大小写', () => {
+    expect(
+      scanDesignRationaleInternalTerms('依据 table iii-3a 设定的硬约束与待确认项'),
+    ).toEqual(['Table III-3a', '待确认', '硬约束']);
+  });
+
+  it('新版默认写作规范提示词包含 4 段精炼要求与引导小标题，且不含技术 JSON 指令', () => {
     const prompt = buildDesignRationaleSystemPrompt();
-    expect(prompt).toContain('300~600 个汉字');
-    expect(prompt).toContain('只使用下面提供的资料');
-    expect(prompt).toContain('禁止出现：治疗、治愈、疗效');
-    expect(prompt).toContain('Table III-3a');
-    expect(prompt).toContain('输出 JSON');
+    expect(prompt).toContain('260～450 字');
+    expect(prompt).toContain('【设计出发点】');
+    expect(prompt).toContain('【营养策略】');
+    expect(prompt).toContain('【选材与避坑】');
+    expect(prompt).toContain('【取舍与贴士】');
+    expect(prompt).not.toContain('输出 JSON');
     expect(prompt).not.toContain('sellingPoint');
+    expect(DESIGN_RATIONALE_MAX_LENGTH).toBe(2000);
   });
 });

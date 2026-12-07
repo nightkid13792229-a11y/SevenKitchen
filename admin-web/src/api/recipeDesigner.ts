@@ -296,10 +296,13 @@ export const recipeDesignerApi = {
    */
   generateDesignRationale: (
     draftId: string,
+    options?: { instruction?: string },
   ): Promise<{ designRationale: string; provider: string }> =>
     api.post(
       `/recipe-designer/drafts/${draftId}/design-rationale`,
-      {},
+      options?.instruction?.trim()
+        ? { instruction: options.instruction.trim() }
+        : {},
       {
         timeout: 300_000,
         timeoutErrorMessage: '设计思路生成超时，请重试',

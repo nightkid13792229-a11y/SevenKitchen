@@ -85,11 +85,15 @@ export const nutritionGovernanceApi = {
 
   updateAgentPrompt: (
     purpose: string,
-    systemPrompt: string
+    systemPrompt: string,
+    settings?: Record<string, unknown>
   ): Promise<AgentPromptConfig> =>
     api.put(
       '/admin/nutrition-governance/agent-prompts',
-      { systemPrompt },
+      {
+        systemPrompt,
+        ...(settings ? { settings } : {})
+      },
       { params: { purpose } }
     ),
 

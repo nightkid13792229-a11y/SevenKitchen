@@ -6017,6 +6017,7 @@ model RecipeCoverConfig {
 model AgentPromptConfig {
   purpose      String   @id @map("purpose") @db.VarChar(80)
   systemPrompt String   @map("system_prompt") @db.Text
+  configJson   Json?    @map("config_json")
   updatedBy    String?  @map("updated_by")
   updatedAt    DateTime @updatedAt @map("updated_at")
 

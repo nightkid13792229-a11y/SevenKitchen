@@ -1,6 +1,14 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../infrastructure/prisma.service';
+import {
+  areDesignRationaleSettingsEqual,
+  createDefaultDesignRationaleSettings,
+  DESIGN_RATIONALE_RUNTIME_GUARDRAIL_NOTE,
+  normalizeDesignRationaleSettings,
+  type DesignRationaleSettings,
+} from '../recipe-designer/design-rationale-config';
 import {
   buildDesignRationaleSystemPrompt,
   RECIPE_DESIGN_RATIONALE_PURPOSE,
@@ -24,18 +32,28 @@ export interface AgentPromptConfigView {
   systemPrompt: string;
   defaultSystemPrompt: string;
   isCustomized: boolean;
+  hasCustomPrompt: boolean;
+  hasCustomSettings: boolean;
+  settings: DesignRationaleSettings | null;
+  defaultSettings: DesignRationaleSettings | null;
+  runtimeGuardrailNote: string | null;
   updatedAt: string | null;
 }
 
 const MAX_PROMPT_LENGTH = 20_000;
 
+interface EditablePromptMeta {
+  label: string;
+  providerPurpose: string;
+  getDefault: () => string;
+  getDefaultSettings?: () => DesignRationaleSettings;
+  normalizeSettings?: (raw: unknown) => DesignRationaleSettings;
+  runtimeGuardrailNote?: string;
+}
+
 const EDITABLE_PROMPT_REGISTRY: Record<
   EditableAgentPromptPurpose,
-  {
-    label: string;
-    providerPurpose: string;
-    getDefault: () => string;
-  }
+  EditablePromptMeta
 > = {
   RECIPE_NAMING_ORDER: {
     label: '定制食谱命名',
@@ -51,6 +69,9 @@ const EDITABLE_PROMPT_REGISTRY: Record<
     label: '定制食谱设计思路',
     providerPurpose: RECIPE_DESIGN_RATIONALE_PURPOSE,
     getDefault: () => buildDesignRationaleSystemPrompt(),
+    getDefaultSettings: () => createDefaultDesignRationaleSettings(),
+    normalizeSettings: (raw) => normalizeDesignRationaleSettings(raw),
+    runtimeGuardrailNote: DESIGN_RATIONALE_RUNTIME_GUARDRAIL_NOTE,
   },
   RECIPE_PRODUCTION_STEPS: {
     label: '食谱制作步骤',
@@ -95,30 +116,91 @@ export class AgentPromptConfigService {
     }
   }
 
-  async getPromptConfig(rawPurpose: string): Promise<AgentPromptConfigView> {
-    const purpose = normalizeEditablePurpose(rawPurpose);
+  async getEffectiveDesignRationaleConfig(
+    fallbackDefaultPrompt: string,
+  ): Promise<{ systemPrompt: string; settings: DesignRationaleSettings }> {
+    const defaultSettings = createDefaultDesignRationaleSettings();
+    try {
+      const row = await this.prisma.agentPromptConfig.findUnique({
+        where: { purpose: RECIPE_DESIGN_RATIONALE_PURPOSE },
+      });
+      const storedPrompt = String(row?.systemPrompt ?? '').trim();
+      const settings = row?.configJson
+        ? normalizeDesignRationaleSettings(row.configJson)
+        : defaultSettings;
+      return {
+        systemPrompt: storedPrompt || fallbackDefaultPrompt,
+        settings,
+      };
+    } catch {
+      return {
+        systemPrompt: fallbackDefaultPrompt,
+        settings: defaultSettings,
+      };
+    }
+  }
+
+  private buildConfigView(
+    purpose: EditableAgentPromptPurpose,
+    row: {
+      systemPrompt: string;
+      configJson?: unknown;
+      updatedAt?: Date | null;
+    } | null,
+  ): AgentPromptConfigView {
     const meta = EDITABLE_PROMPT_REGISTRY[purpose];
     const defaultSystemPrompt = meta.getDefault();
-    const row = await this.prisma.agentPromptConfig.findUnique({
-      where: { purpose },
-    });
-    const stored = String(row?.systemPrompt ?? '').trim();
-    const isCustomized = stored.length > 0;
+    const storedPrompt = String(row?.systemPrompt ?? '').trim();
+    const systemPrompt = storedPrompt || defaultSystemPrompt;
+    const hasCustomPrompt =
+      storedPrompt.length > 0 && storedPrompt !== defaultSystemPrompt.trim();
+
+    const defaultSettings = meta.getDefaultSettings
+      ? meta.getDefaultSettings()
+      : null;
+    const settings =
+      defaultSettings && meta.normalizeSettings
+        ? row?.configJson != null
+          ? meta.normalizeSettings(row.configJson)
+          : defaultSettings
+        : null;
+    const hasCustomSettings = Boolean(
+      defaultSettings &&
+        settings &&
+        row?.configJson != null &&
+        !areDesignRationaleSettingsEqual(settings, defaultSettings),
+    );
+    const isCustomized = hasCustomPrompt || hasCustomSettings;
+
     return {
       purpose,
       label: meta.label,
       providerPurpose: meta.providerPurpose,
-      systemPrompt: isCustomized ? stored : defaultSystemPrompt,
+      systemPrompt,
       defaultSystemPrompt,
       isCustomized,
+      hasCustomPrompt,
+      hasCustomSettings,
+      settings,
+      defaultSettings,
+      runtimeGuardrailNote: meta.runtimeGuardrailNote ?? null,
       updatedAt: row?.updatedAt ? row.updatedAt.toISOString() : null,
     };
+  }
+
+  async getPromptConfig(rawPurpose: string): Promise<AgentPromptConfigView> {
+    const purpose = normalizeEditablePurpose(rawPurpose);
+    const row = await this.prisma.agentPromptConfig.findUnique({
+      where: { purpose },
+    });
+    return this.buildConfigView(purpose, row);
   }
 
   async updatePromptConfig(
     rawPurpose: string,
     systemPromptInput: string,
     userId?: string,
+    settingsInput?: Record<string, unknown>,
   ): Promise<AgentPromptConfigView> {
     const purpose = normalizeEditablePurpose(rawPurpose);
     const systemPrompt = String(systemPromptInput ?? '').trim();
@@ -132,46 +214,40 @@ export class AgentPromptConfigService {
     }
 
     const meta = EDITABLE_PROMPT_REGISTRY[purpose];
-    const defaultSystemPrompt = meta.getDefault();
+    let configJsonToSave: Prisma.InputJsonValue | undefined;
+    if (meta.normalizeSettings && settingsInput !== undefined) {
+      configJsonToSave = meta.normalizeSettings(
+        settingsInput,
+      ) as unknown as Prisma.InputJsonValue;
+    }
+
     const saved = await this.prisma.agentPromptConfig.upsert({
       where: { purpose },
       create: {
         purpose,
         systemPrompt,
+        ...(configJsonToSave !== undefined
+          ? { configJson: configJsonToSave }
+          : {}),
         updatedBy: userId ?? null,
       },
       update: {
         systemPrompt,
+        ...(configJsonToSave !== undefined
+          ? { configJson: configJsonToSave }
+          : {}),
         updatedBy: userId ?? null,
       },
     });
 
-    return {
-      purpose,
-      label: meta.label,
-      providerPurpose: meta.providerPurpose,
-      systemPrompt: saved.systemPrompt,
-      defaultSystemPrompt,
-      isCustomized: true,
-      updatedAt: saved.updatedAt.toISOString(),
-    };
+    return this.buildConfigView(purpose, saved);
   }
 
   async resetPromptConfig(rawPurpose: string): Promise<AgentPromptConfigView> {
     const purpose = normalizeEditablePurpose(rawPurpose);
-    const meta = EDITABLE_PROMPT_REGISTRY[purpose];
     await this.prisma.agentPromptConfig.deleteMany({
       where: { purpose },
     });
-    const defaultSystemPrompt = meta.getDefault();
-    return {
-      purpose,
-      label: meta.label,
-      providerPurpose: meta.providerPurpose,
-      systemPrompt: defaultSystemPrompt,
-      defaultSystemPrompt,
-      isCustomized: false,
-      updatedAt: null,
-    };
+    return this.buildConfigView(purpose, null);
   }
 }

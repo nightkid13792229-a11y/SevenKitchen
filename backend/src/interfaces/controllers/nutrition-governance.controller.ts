@@ -15,7 +15,7 @@ import {
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
-import { IsString, MaxLength } from 'class-validator';
+import { IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
@@ -81,6 +81,10 @@ class UpdateAgentPromptDto {
   @IsString()
   @MaxLength(20000)
   systemPrompt!: string;
+
+  @IsOptional()
+  @IsObject()
+  settings?: Record<string, unknown>;
 }
 
 @ApiTags('Admin Nutrition Governance')
@@ -265,8 +269,9 @@ export class NutritionGovernanceController {
       purpose,
       dto.systemPrompt,
       user.userId,
+      dto.settings,
     );
-    return new ApiResponseDto(0, '系统提示词已保存', result);
+    return new ApiResponseDto(0, '配置已保存', result);
   }
 
   @Delete('agent-prompts')

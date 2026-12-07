@@ -418,6 +418,26 @@ export interface RecipeCoverConfig {
   ready: boolean
 }
 
+export interface DesignRationaleDataSources {
+  dogAndHealth: boolean
+  ownerQuestionnaire: boolean
+  recipeAndNutrition: boolean
+  planAndSelection: boolean
+  otherRecipes: boolean
+  feedingReference: boolean
+}
+
+export interface DesignRationaleSettings {
+  temperature: number
+  enableThinking: boolean
+  maxRetries: number
+  minLength: number
+  maxLength: number
+  forbiddenClaims: string[]
+  forbiddenInternalTerms: string[]
+  dataSources: DesignRationaleDataSources
+}
+
 export interface AgentPromptConfig {
   purpose: string
   label: string
@@ -425,6 +445,11 @@ export interface AgentPromptConfig {
   systemPrompt: string
   defaultSystemPrompt: string
   isCustomized: boolean
+  hasCustomPrompt?: boolean
+  hasCustomSettings?: boolean
+  settings?: DesignRationaleSettings | null
+  defaultSettings?: DesignRationaleSettings | null
+  runtimeGuardrailNote?: string | null
   updatedAt: string | null
 }
 

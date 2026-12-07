@@ -81,14 +81,14 @@ describe('产品展示 · 面板（极简自动保存版）', () => {
     expect(panel).toContain('RECIPE_PRESENTATION_LIMITS.sellingPoint')
   })
 
-  it('订单展示含高度自适应设计思路、AI 重写与小齿轮，去掉伪预览与重复订单表', () => {
+  it('订单展示含高度自适应设计思路、按意见重写、小齿轮配置与可折叠顾客端分段预览', () => {
     expect(panel).toContain('设计思路')
     expect(panel).toContain('designRationale')
     expect(panel).toContain('generateDesignRationale')
     expect(panel).toContain(':autosize="{ minRows: 4 }"')
     expect(panel).toContain("emit('open-rationale-config')")
-    expect(panel).not.toContain('rationalePreview')
-    expect(panel).not.toContain('顾客会看到')
+    expect(panel).toContain('rewriteInstruction')
+    expect(panel).toContain('顾客端分段预览')
     expect(panel).not.toContain('订单信息来自本单，只读')
   })
 

@@ -765,10 +765,12 @@ export class RecipeDesignerController {
   async generateDesignRationale(
     @Param('id') id: string,
     @CurrentUser() user: RequestUser,
+    @Body() body?: { instruction?: string },
   ): Promise<ApiResponseDto<any>> {
     const result = await this.designRationaleService.generateForDraft(
       id,
       toRecipeDesignerAccessContext(user),
+      body?.instruction ? { instruction: body.instruction } : undefined,
     );
     return ApiResponseDto.success(result);
   }

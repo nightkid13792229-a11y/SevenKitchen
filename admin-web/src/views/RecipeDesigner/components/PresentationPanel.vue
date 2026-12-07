@@ -81,14 +81,62 @@
           placeholder="写给顾客看的搭配说明（未填不影响交付）"
           @blur="flushAutoSave"
         />
+        <div v-if="rationaleParagraphs.length > 0" class="rationale-preview-wrap">
+          <button
+            type="button"
+            class="rationale-preview-toggle"
+            @click="customerPreviewOpen = !customerPreviewOpen"
+          >
+            <span>顾客端分段预览（{{ rationaleParagraphs.length }} 段 · {{ rationaleCharCount }} 字）</span>
+            <span>{{ customerPreviewOpen ? '收起 ▲' : '展开 ▼' }}</span>
+          </button>
+          <div v-if="customerPreviewOpen" class="rationale-preview-card">
+            <p
+              v-for="(para, idx) in rationaleParagraphs"
+              :key="idx"
+              class="rationale-preview-para"
+            >{{ para }}</p>
+          </div>
+        </div>
       </div>
     </template>
+
+    <!-- AI 重写弹窗：支持选填临时修改意见 -->
+    <el-dialog
+      v-model="rewriteDialogVisible"
+      title="AI 重写设计思路"
+      width="460px"
+      append-to-body
+      :close-on-click-modal="!generating"
+    >
+      <div class="rewrite-dialog-body">
+        <p class="rewrite-dialog-tip">
+          将按当前配置重新生成并覆盖现有设计思路；如需定向调整，可填写一句临时修改意见。
+        </p>
+        <el-input
+          v-model="rewriteInstruction"
+          type="textarea"
+          :rows="3"
+          maxlength="500"
+          show-word-limit
+          placeholder="临时修改意见（选填）：例如把控脂原因放第一段、语气再温和一点、强调和鹿肉餐交替喂（留空则整篇重写）"
+        />
+      </div>
+      <template #footer>
+        <el-button :disabled="generating" @click="rewriteDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="generating"
+          @click="confirmRewriteRationale"
+        >确认重写</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { Setting } from '@element-plus/icons-vue'
 import AICoverField from './AICoverField.vue'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
@@ -133,6 +181,9 @@ const loading = ref(false)
 const saving = ref(false)
 const generating = ref(false)
 const error = ref('')
+const rewriteDialogVisible = ref(false)
+const rewriteInstruction = ref('')
+const customerPreviewOpen = ref(false)
 
 const coverFieldRef = ref<InstanceType<typeof AICoverField> | null>(null)
 const coverBlockRef = ref<HTMLElement | null>(null)
@@ -150,6 +201,22 @@ const isCatalog = computed(
 const dirty = computed(() =>
   isPresentationDirty(form, baseline.value, false)
 )
+
+const rationaleCharCount = computed(() => form.designRationale.trim().length)
+
+const rationaleParagraphs = computed(() => {
+  const normalized = form.designRationale.replace(/\r\n?/g, '\n').trim()
+  if (!normalized) return []
+  const blocks = normalized
+    .split(/\n{2,}/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  if (blocks.length > 1) return blocks
+  return normalized
+    .split(/\n/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+})
 
 function clearAutoSaveTimer() {
   if (autoSaveTimer) {
@@ -274,24 +341,16 @@ async function loadDraft(): Promise<void> {
   }
 }
 
-async function generateRationale(skipConfirm = false): Promise<void> {
+async function runGenerateRationale(instruction?: string): Promise<void> {
   if (!props.draftId || generating.value) return
-  if (!skipConfirm && form.designRationale.trim()) {
-    try {
-      await ElMessageBox.confirm('重写会覆盖当前设计思路，确定继续？', 'AI 重写设计思路', {
-        type: 'warning',
-        confirmButtonText: '重写',
-        cancelButtonText: '取消'
-      })
-    } catch {
-      return
-    }
-  }
 
   clearAutoSaveTimer()
   generating.value = true
   try {
-    const result = await recipeDesignerApi.generateDesignRationale(props.draftId)
+    const result = await recipeDesignerApi.generateDesignRationale(
+      props.draftId,
+      instruction?.trim() ? { instruction: instruction.trim() } : undefined
+    )
     form.designRationale = result.designRationale
     await savePresentation(true)
     ElMessage.success('设计思路已生成并自动保存')
@@ -300,6 +359,22 @@ async function generateRationale(skipConfirm = false): Promise<void> {
   } finally {
     generating.value = false
   }
+}
+
+async function generateRationale(skipConfirm = false): Promise<void> {
+  if (!props.draftId || generating.value) return
+  if (!skipConfirm && form.designRationale.trim()) {
+    rewriteInstruction.value = ''
+    rewriteDialogVisible.value = true
+    return
+  }
+  await runGenerateRationale()
+}
+
+async function confirmRewriteRationale(): Promise<void> {
+  const instruction = rewriteInstruction.value.trim()
+  rewriteDialogVisible.value = false
+  await runGenerateRationale(instruction || undefined)
 }
 
 async function savePresentation(silent = false): Promise<boolean> {
@@ -410,5 +485,61 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.rationale-preview-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rationale-preview-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px dashed #dcdfe6;
+  border-radius: 6px;
+  background: #fafafa;
+  color: #606266;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rationale-preview-toggle:hover {
+  border-color: #c6e2ff;
+  color: #409eff;
+}
+
+.rationale-preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid #efe6d5;
+  border-radius: 8px;
+  background: #fdfaf3;
+}
+
+.rationale-preview-para {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.75;
+  color: #3f3222;
+  white-space: pre-wrap;
+}
+
+.rewrite-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rewrite-dialog-tip {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #606266;
 }
 </style>

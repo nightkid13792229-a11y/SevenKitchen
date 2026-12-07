@@ -633,4 +633,13 @@ describe('recipe-order phase one UI contract', () => {
     expect(loadRecipeDetailSource.indexOf('if (shareToken.value) {'))
       .toBeLessThan(loadRecipeDetailSource.indexOf('url: `/recipes/${recipeId.value}`'))
   });
+
+  it('states raw-frozen cooking requirement, pre-included supplements, and all-in SF cold-chain shipping', () => {
+    expect(source).not.toContain('温和加热');
+    expect(source).toContain('生鲜急冻成品，必须蒸/炖/低温慢煮熟透后喂食');
+    expect(templateSource).toContain('生鲜急冻成品 · 已配齐全部补剂');
+    expect(templateSource).toContain('无需另购补剂');
+    expect(templateSource).toContain('已含顺丰冷链配送');
+    expect(templateSource).toContain('已含顺丰冷链配送（不另收运费）');
+  });
 });

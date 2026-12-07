@@ -81,6 +81,11 @@ import { buildCookingAdviceForOrder } from '../../application/cooking/cooking-ti
 @ApiTags('Orders')
 @Controller('api/v1/orders')
 export class OrdersController {
+  private readonly inFlightCustomerPaidCancels = new Map<
+    string,
+    Promise<ApiResponseDto<OrderDto> | ApiResponseDto<null>>
+  >();
+
   constructor(
     private readonly orderService: OrderService,
     private readonly wechatPaymentService: WechatPaymentService,
@@ -875,6 +880,42 @@ export class OrdersController {
         return ApiResponseDto.error(404, 'Order not found');
       }
 
+      if (order.status === OrderStatus.PAID) {
+        return await this.executeCustomerPaidOrderCancel(
+          id,
+          user.customerId,
+          cancelOrderDto.reason,
+        );
+      }
+
+      if (order.status === OrderStatus.CANCELLED) {
+        const existingRefund = await this.orderService.getOrderRefundStatus(id);
+        if (existingRefund) {
+          const response = await this.mapOrderToDto(order);
+          return ApiResponseDto.success(response);
+        }
+      }
+
+      if (
+        order.status === OrderStatus.PURCHASING ||
+        order.status === OrderStatus.IN_PRODUCTION ||
+        order.status === OrderStatus.FREEZING ||
+        order.status === OrderStatus.SHIPPED ||
+        order.status === OrderStatus.COMPLETED
+      ) {
+        return ApiResponseDto.error(
+          400,
+          '订单已开始采购，无法自助取消，请联系客服',
+        );
+      }
+
+      if (order.status === OrderStatus.AFTERSALE) {
+        return ApiResponseDto.error(
+          400,
+          '订单当前处于售后处理中，无法自助取消，请联系客服',
+        );
+      }
+
       const cancelledOrder = await this.orderService.cancelOrder(
         id,
         cancelOrderDto.reason,
@@ -1478,12 +1519,87 @@ export class OrdersController {
     };
   }
 
+  private executeCustomerPaidOrderCancel(
+    orderId: string,
+    customerId: string,
+    reason: string,
+  ): Promise<ApiResponseDto<OrderDto> | ApiResponseDto<null>> {
+    const existing = this.inFlightCustomerPaidCancels.get(orderId);
+    if (existing) {
+      return existing;
+    }
+
+    const task = (async (): Promise<
+      ApiResponseDto<OrderDto> | ApiResponseDto<null>
+    > => {
+      const checkedOrder =
+        await this.orderService.prepareCustomerPaidOrderCancel(
+          orderId,
+          customerId,
+        );
+
+      const cleanReason =
+        reason && reason.trim() ? reason.trim().slice(0, 200) : '用户主动取消';
+
+      const refundResult = await this.wechatPaymentService.createRefund({
+        orderId: checkedOrder.id,
+        amount: checkedOrder.amountTotal,
+        reason: cleanReason,
+        adminId: null,
+        source: 'CUSTOMER_CANCEL',
+        cancelOrder: true,
+      });
+
+      const refreshedOrder =
+        (await this.orderService.getOrderById(checkedOrder.id)) ?? checkedOrder;
+      const response = await this.mapOrderToDto(refreshedOrder);
+
+      if (!response.refundStatus && refundResult) {
+        const refundStatusCode = String(refundResult.status || 'PROCESSING');
+        const isSuccess = refundStatusCode === 'SUCCESS';
+        const nowIso = new Date().toISOString();
+        response.refundStatus = {
+          exists: true,
+          success: isSuccess,
+          status: refundStatusCode,
+          statusText: isSuccess
+            ? '微信原路退款成功'
+            : '退款处理中，预计很快原路退回',
+          amount: checkedOrder.amountTotal,
+          outRefundNo: refundResult.outRefundNo ?? null,
+          refundId: refundResult.refundId ?? null,
+          successTime: isSuccess ? nowIso : null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+      }
+
+      const isInFlight =
+        response.refundStatus != null &&
+        !response.refundStatus.success &&
+        ['PROCESSING', 'PENDING'].includes(response.refundStatus.status);
+
+      return ApiResponseDto.success(
+        response,
+        isInFlight ? '退款处理中，请勿重复提交' : 'Success',
+      );
+    })();
+
+    this.inFlightCustomerPaidCancels.set(orderId, task);
+    return task.finally(() => {
+      if (this.inFlightCustomerPaidCancels.get(orderId) === task) {
+        this.inFlightCustomerPaidCancels.delete(orderId);
+      }
+    });
+  }
+
   private async getRefundStatusForResponse(order: Order) {
     if (order.paymentMethod !== 'WECHAT_PAY') {
       return null;
     }
 
     const looksLikeRefundFlow =
+      order.status === OrderStatus.PAID ||
       order.status === OrderStatus.AFTERSALE ||
       order.status === OrderStatus.CANCELLED ||
       (order.cancellationReason || '').includes('售后退款');

@@ -500,4 +500,20 @@ describe('order detail runtime regressions', () => {
       'currentStr < minDateStr.value ? minDateStr.value : currentStr',
     )
   })
+
+  it('uses 待付金额 for PENDING_PAYMENT, handles PAID self-cancel refund, and supports post-checkout payment confirmation', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/pages/order-detail/index.vue'),
+      'utf-8',
+    )
+
+    expect(source).toContain("order.status === 'PENDING_PAYMENT' ? '待付金额' : '实付金额'")
+    expect(source).toContain('cancelPaidOrder')
+    expect(source).not.toContain(
+      `<button\n          class="btn-action btn-secondary"\n          @tap="applyAftersaleType('REFUND')"`,
+    )
+    expect(source).toContain('订单尚未进入采购，确认取消后将全额原路退回微信')
+    expect(source).toContain('pendingPostCheckoutPaymentConfirm')
+    expect(source).toContain('order.value?.refundStatus || orderFinancialSummary.value?.refundStatus')
+  })
 })

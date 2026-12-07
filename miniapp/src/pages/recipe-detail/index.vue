@@ -110,6 +110,13 @@
         @add-dog="goCreateDog"
       />
 
+      <view v-if="canBuyFinishedFood" class="finished-food-form-card">
+        <text class="finished-food-form-title">成品鲜食说明</text>
+        <text class="finished-food-form-copy">
+          本品为生鲜食材与补剂按配方配齐后真空急冻的生鲜配餐包，无需另买补剂；收到后必须蒸 / 炖 / 低温慢煮熟透后再喂食。
+        </text>
+      </view>
+
     </view>
 
     <!-- 食谱配方：主料按占比、需额外补充的营养素按每公斤浓度，分块展示（口径不同，避免同一列混用） -->
@@ -170,7 +177,7 @@
           <text class="supplement-nutrient-value">{{ row.concentration }}</text>
         </view>
         <text class="supplement-nutrient-note">
-          具体的补剂产品和实际用量，可点击下方【自己做】生成制作单后查看。
+          购买成品鲜食时，厨房已按配方为您配齐并添加全部营养素，无需另买补剂；仅选择下方【自己做】在家自制时需自备补剂（可在制作单查看具体产品与用量）。
         </text>
       </view>
 
@@ -1992,6 +1999,29 @@ function onReviewSubmitted() {
   font-size: 21rpx;
   line-height: 1.6;
   color: #968f6d;
+}
+
+.finished-food-form-card {
+  margin: 20rpx;
+  padding: 20rpx 24rpx;
+  background-color: #f2f4ea;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 12rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.finished-food-form-title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.finished-food-form-copy {
+  font-size: 24rpx;
+  line-height: 1.6;
+  color: #26261f;
 }
 
 /* 核心营养成分板块 */

@@ -2178,6 +2178,12 @@ describe('OrderService - Phase 8.16: Order Cancellation', () => {
     findByOrderId: jest.fn(),
   };
 
+  const mockCancelPrismaService = {
+    preparationMethod: { findMany: jest.fn().mockResolvedValue([]) },
+    order: { findUnique: jest.fn(), update: jest.fn() },
+    purchaseList: { findFirst: jest.fn().mockResolvedValue(null) },
+  };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -2228,10 +2234,7 @@ describe('OrderService - Phase 8.16: Order Cancellation', () => {
         },
         {
           provide: PrismaService,
-          useValue: {
-            preparationMethod: { findMany: jest.fn().mockResolvedValue([]) },
-            order: { findUnique: jest.fn(), update: jest.fn() },
-          },
+          useValue: mockCancelPrismaService,
         },
       ],
     }).compile();
@@ -2399,6 +2402,117 @@ describe('OrderService - Phase 8.16: Order Cancellation', () => {
 
       expect(result.status).toBe(OrderStatus.CANCELLED);
       expect(result.cancelledBy).toBe('system');
+    });
+  });
+
+  describe('prepareCustomerPaidOrderCancel', () => {
+    const createPaidFreshFoodOrder = (
+      status: OrderStatus = OrderStatus.PAID,
+      overrides: Partial<{
+        customerId: string;
+        type: OrderType;
+        paymentMethod: string | null;
+        amountTotal: number;
+      }> = {},
+    ) => {
+      const item = new OrderItem(
+        'item-1',
+        'order-1',
+        'dog-1',
+        createMockRecipeSnapshot(),
+        1000,
+        10,
+        100,
+        null,
+        310.34,
+      );
+      const order = new Order(
+        'order-1',
+        overrides.customerId ?? 'customer-1',
+        status,
+        overrides.type ?? OrderType.FRESH_FOOD,
+        new Date('2025-01-01T00:00:00Z'),
+        null,
+        null,
+        100,
+        10,
+        overrides.amountTotal ?? 110,
+        [item],
+      );
+      order.paymentMethod =
+        overrides.paymentMethod !== undefined
+          ? overrides.paymentMethod
+          : 'WECHAT_PAY';
+      order.paymentStatus = 'SUCCESS';
+      order.paidAt = new Date('2025-01-01T01:00:00Z');
+      return order;
+    };
+
+    beforeEach(() => {
+      mockCancelPrismaService.purchaseList.findFirst.mockResolvedValue(null);
+    });
+
+    it('should allow owner to self-cancel PAID WECHAT_PAY fresh-food order before purchasing', async () => {
+      const order = createPaidFreshFoodOrder(OrderStatus.PAID);
+      orderRepository.findById.mockResolvedValue(order);
+
+      const result = await service.prepareCustomerPaidOrderCancel(
+        'order-1',
+        'customer-1',
+      );
+      expect(result.id).toBe('order-1');
+    });
+
+    it('should reject cross-customer cancellation', async () => {
+      const order = createPaidFreshFoodOrder(OrderStatus.PAID, {
+        customerId: 'other-customer',
+      });
+      orderRepository.findById.mockResolvedValue(order);
+
+      await expect(
+        service.prepareCustomerPaidOrderCancel('order-1', 'customer-1'),
+      ).rejects.toThrow('Order not found');
+    });
+
+    it('should reject cancellation once order enters PURCHASING or later', async () => {
+      for (const status of [
+        OrderStatus.PURCHASING,
+        OrderStatus.IN_PRODUCTION,
+        OrderStatus.FREEZING,
+        OrderStatus.SHIPPED,
+        OrderStatus.COMPLETED,
+      ]) {
+        const order = createPaidFreshFoodOrder(status);
+        orderRepository.findById.mockResolvedValue(order);
+        await expect(
+          service.prepareCustomerPaidOrderCancel('order-1', 'customer-1'),
+        ).rejects.toThrow('订单已开始采购，无法自助取消，请联系客服');
+      }
+    });
+
+    it('should reject cancellation when ORDER_DEMAND purchase list already exists during PAID window', async () => {
+      const order = createPaidFreshFoodOrder(OrderStatus.PAID);
+      orderRepository.findById.mockResolvedValue(order);
+      mockCancelPrismaService.purchaseList.findFirst.mockResolvedValueOnce({
+        id: 'pl-1',
+      });
+
+      await expect(
+        service.prepareCustomerPaidOrderCancel('order-1', 'customer-1'),
+      ).rejects.toThrow('订单已开始采购，无法自助取消，请联系客服');
+    });
+
+    it('should reject offline or non-WeChat payment orders with customer-service hint', async () => {
+      const order = createPaidFreshFoodOrder(OrderStatus.PAID, {
+        paymentMethod: 'OFFLINE_WECHAT',
+      });
+      orderRepository.findById.mockResolvedValue(order);
+
+      await expect(
+        service.prepareCustomerPaidOrderCancel('order-1', 'customer-1'),
+      ).rejects.toThrow(
+        '该订单为线下收款或非微信在线支付订单，无法自动原路退款，请联系客服处理',
+      );
     });
   });
 });

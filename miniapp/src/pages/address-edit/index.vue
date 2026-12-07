@@ -1,6 +1,10 @@
 <template>
   <view class="container">
     <view class="form-section">
+      <button class="btn-wechat-import" type="button" @tap="importWechatAddress">
+        一键获取微信收货地址
+      </button>
+
       <view class="form-item">
         <text class="label">收货人姓名 *</text>
         <input class="input" placeholder="请输入收货人姓名" v-model="formData.recipientName" />
@@ -43,22 +47,9 @@
         </view>
       </view>
 
-      <!-- 隐私协议勾选 -->
-      <view class="privacy-agreement">
-        <view class="checkbox-wrapper" @tap="togglePrivacyAgreement">
-          <view :class="['checkbox', { checked: isPrivacyAgreed }]">
-            <text v-if="isPrivacyAgreed" class="check-icon">✓</text>
-          </view>
-        </view>
-        <text class="agreement-text">
-          我同意
-          <text class="link" @tap.stop="goToPrivacy">《隐私政策》</text>
-          中关于收货信息收集和使用的约定
-        </text>
-      </view>
-      <view class="privacy-hint">（收货信息仅用于商品配送）</view>
+      <view class="privacy-hint">收货信息仅用于商品配送</view>
 
-      <button class="btn" :class="{ 'btn-disabled': !isPrivacyAgreed }" :disabled="!isPrivacyAgreed" @tap="save">保存</button>
+      <button class="btn" :class="{ 'btn-disabled': saving }" :disabled="saving" @tap="save">{{ saving ? '保存中...' : '保存' }}</button>
     </view>
   </view>
 </template>
@@ -89,7 +80,7 @@ const formData = ref<FormData>({
 })
 
 const addressId = ref<string | null>(null)
-const isPrivacyAgreed = ref(false)
+const saving = ref(false)
 
 // 页面参数（从订单详情页新增地址时传递）
 let pageMode = '' // 'select' | 'edit' | ''
@@ -142,8 +133,59 @@ onMounted(() => {
 
   if (addressId.value) {
     loadAddress()
+  } else {
+    initFirstAddressDefault()
   }
 })
+
+async function initFirstAddressDefault() {
+  try {
+    const res: any = await request({
+      url: '/addresses',
+      method: 'GET',
+      quiet: true,
+      suppressErrorToast: true,
+    })
+    if (res.code === 0 && Array.isArray(res.data) && res.data.length === 0) {
+      formData.value.isDefault = true
+    }
+  } catch (error) {
+    console.warn('Init default flag failed:', error)
+  }
+}
+
+function importWechatAddress() {
+  if (typeof uni.chooseAddress !== 'function') {
+    uni.showToast({
+      title: '当前环境不支持获取微信收货地址',
+      icon: 'none',
+    })
+    return
+  }
+
+  uni.chooseAddress({
+    success: (res: any) => {
+      formData.value = {
+        ...formData.value,
+        recipientName: res.userName || formData.value.recipientName,
+        phone: res.telNumber || formData.value.phone,
+        province: res.provinceName || '',
+        city: res.cityName || '',
+        district: res.countyName || '',
+        detail: res.detailInfo || '',
+      }
+      initRegionValue()
+    },
+    fail: (err: any) => {
+      const msg = String(err?.errMsg || '')
+      if (msg.includes('cancel')) return
+      uni.showToast({
+        title: '未能获取微信收货地址，请手动填写',
+        icon: 'none',
+      })
+    },
+  })
+}
 
 function loadAddress() {
   uni.showLoading({ title: '加载中...' })
@@ -181,17 +223,9 @@ function onDefaultChange(e: any) {
   formData.value.isDefault = e.detail.value
 }
 
-// 切换隐私协议同意状态
-function togglePrivacyAgreement() {
-  isPrivacyAgreed.value = !isPrivacyAgreed.value
-}
+async function save() {
+  if (saving.value) return
 
-// 跳转到隐私政策页面
-function goToPrivacy() {
-  uni.navigateTo({ url: '/pages/privacy/index' })
-}
-
-function save() {
   const { recipientName, phone, province, city, district, detail } = formData.value
 
   if (!recipientName || !phone || !province || !city || !district || !detail) {
@@ -210,6 +244,7 @@ function save() {
     return
   }
 
+  saving.value = true
   uni.showLoading({ title: '保存中...' })
 
   const payload = {
@@ -224,67 +259,67 @@ function save() {
     isDefault: formData.value.isDefault
   }
 
-  const promise = addressId.value
-    ? request({
-        url: `/addresses/${addressId.value}`,
-        method: 'PUT',
-        data: payload
-      })
-    : request({
-        url: '/addresses',
-        method: 'POST',
-        data: payload
-      })
+  try {
+    const res: any = addressId.value
+      ? await request({
+          url: `/addresses/${addressId.value}`,
+          method: 'PUT',
+          data: payload
+        })
+      : await request({
+          url: '/addresses',
+          method: 'POST',
+          data: payload
+        })
 
-  promise.then((res: any) => {
-    if (res.code === 0) {
-      const savedAddressId = res.data.id
+    if (res.code !== 0) {
+      throw new Error(res.message || '保存失败')
+    }
 
-      // 如果是从订单详情页的新增地址入口进入
-      if (pageMode === 'select' && pageFrom === 'order-detail' && pageOrderId && !addressId.value) {
-        // 1. 先调用API更新订单地址
-        request({
+    const savedAddressId = res.data?.id
+
+    // 如果是从订单详情页的新增地址入口进入
+    if (pageMode === 'select' && pageFrom === 'order-detail' && pageOrderId && !addressId.value && savedAddressId) {
+      try {
+        await request({
           url: `/orders/${pageOrderId}/address`,
           method: 'PUT',
           data: { addressId: savedAddressId }
-        }).then(() => {
-          // 2. 返回订单详情页
-          uni.navigateBack()
-
-          // 3. 通知订单详情页刷新
-          setTimeout(() => {
-            uni.$emit('address-selected', savedAddressId)
-          }, 100)
-        }).catch((err: any) => {
-          console.error('Update order address error:', err)
-          uni.showToast({
-            title: '地址保存成功，但更新订单失败',
-            icon: 'none'
-          })
-          // 即使更新订单失败，也返回上一页
-          setTimeout(() => {
-            uni.navigateBack()
-          }, 1500)
-        }).finally(() => {
-          uni.hideLoading()
         })
-      } else {
-        // 普通新增地址或编辑地址，返回上一页
-        uni.showToast({
-          title: '保存成功',
-          icon: 'success'
-        })
+        uni.navigateBack()
         setTimeout(() => {
-          uni.navigateBack()
-        }, 1500)
-        uni.hideLoading()
+          uni.$emit('address-selected', savedAddressId)
+        }, 100)
+      } catch (err) {
+        console.error('Update order address error:', err)
+        uni.showToast({
+          title: '地址保存成功，但更新订单失败',
+          icon: 'none'
+        })
+        uni.navigateBack()
       }
+      return
     }
-  }).catch((err: any) => {
+
+    if (pageMode === 'select' && savedAddressId) {
+      uni.$emit('address-selected', { addressId: savedAddressId })
+    }
+
+    uni.showToast({
+      title: '保存成功',
+      icon: 'success'
+    })
+    uni.navigateBack()
+  } catch (err: any) {
     console.error('Save address error:', err)
-  }).finally(() => {
-    // Note: hideLoading is called in each branch above
-  })
+    uni.showToast({
+      title: err?.message || '保存失败，请重试',
+      icon: 'none'
+    })
+  } finally {
+    saving.value = false
+    uni.hideLoading()
+  }
 }
 </script>
 
@@ -297,6 +332,19 @@ function save() {
   background-color: #f3eddd;
   padding: 30rpx;
   border-radius: 8rpx;
+}
+
+.btn-wechat-import {
+  width: 100%;
+  height: 82rpx;
+  line-height: 82rpx;
+  margin: 0 0 28rpx;
+  background-color: #eef2e4;
+  color: #1e3a2f;
+  border: 1rpx solid #1e3a2f;
+  border-radius: 10rpx;
+  font-size: 28rpx;
+  font-weight: 700;
 }
 
 .form-item {

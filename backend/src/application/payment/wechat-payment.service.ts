@@ -338,7 +338,7 @@ export class WechatPaymentService {
     amount: number;
     reason: string;
     adminId?: string | null;
-    source?: 'AFTERSALE_APPROVE' | 'ADMIN_RETRY';
+    source?: 'AFTERSALE_APPROVE' | 'ADMIN_RETRY' | 'CUSTOMER_CANCEL';
     /**
      * 全额退完后是否顺手停单（2026-12-04）。
      *
@@ -506,7 +506,7 @@ export class WechatPaymentService {
           status: success ? 'SETTLED' : 'PENDING',
           requiresCustomerPayment: false,
           visibleToCustomer: true,
-          createdBy: 'admin',
+          createdBy: input.source === 'CUSTOMER_CANCEL' ? 'customer' : 'admin',
           createdById: input.adminId ?? null,
           metadata: {
             outRefundNo,

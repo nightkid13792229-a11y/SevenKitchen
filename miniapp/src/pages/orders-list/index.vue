@@ -302,7 +302,21 @@
               </button>
               <template v-else>
                 <button
-                  v-if="getAftersaleEntryLabel(order.status, order.completedAt)"
+                  v-if="order.status === 'PAID'"
+                  class="action-btn secondary"
+                  :disabled="cancellingId === order.id || isRefundProcessing(order)"
+                  @tap="cancelOrderFromList(order)"
+                >
+                  {{
+                    cancellingId === order.id
+                      ? '退款中'
+                      : isRefundProcessing(order)
+                        ? '退款处理中'
+                        : getAftersaleEntryLabel(order.status, order.completedAt)
+                  }}
+                </button>
+                <button
+                  v-else-if="getAftersaleEntryLabel(order.status, order.completedAt)"
                   class="action-btn secondary"
                   @tap="applyAftersale(order)"
                 >
@@ -439,7 +453,12 @@ import {
   canApplyRemake,
   canCancelOrder,
   getAftersaleEntryLabel,
+  isAftersaleLocked,
 } from '../../utils/order-aftersale';
+import {
+  getCustomerServiceConfig,
+  openCustomerServiceChat,
+} from '../../utils/customer-service';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import OrderProgressSteps from '../../components/OrderProgressSteps.vue';
 
@@ -478,6 +497,8 @@ interface Order {
   reshipFromOrderId?: string | null;
   refundStatus?: {
     success: boolean;
+    status?: string;
+    statusText?: string;
   } | null;
   totalAmount?: number;
   itemCount?: number;
@@ -1493,20 +1514,48 @@ async function confirmReceivedFromList(order: FoodOrderRow) {
   });
 }
 
+function isRefundProcessing(order: Order): boolean {
+  const rs = order.refundStatus;
+  if (!rs || rs.success) return false;
+  return ['PROCESSING', 'PENDING'].includes(String(rs.status || ''));
+}
+
+async function contactServiceForOrder(order: Order): Promise<void> {
+  try {
+    const config = await getCustomerServiceConfig();
+    openCustomerServiceChat(config, {
+      sourceType: 'ORDER',
+      orderId: order.id,
+      orderNo: order.orderNo || order.id,
+      title: `订单 ${order.orderNo || order.id}`,
+      path: `/pages/order-detail/index?id=${order.id}`,
+    });
+  } catch (error) {
+    uni.navigateTo({ url: `/pages/order-detail/index?id=${order.id}` });
+  }
+}
+
 /**
- * 进入售后申请页。
- *
- * 原先写死 type=REFUND，但"已完成且超过 7 天"的订单其实只允许投诉建议，
- * 顾客会被带到一个默认选中"申请退款"的页面，提交时才被拒绝。
- * 现在按"当前状态下第一个真正允许的类型"进入。
+ * 列表卡次按钮入口：
+ * - 已付款（未采购）走一键自助取消并原路退款，不跳售后表单
+ * - 锁定期（采购中 / 生产中 / 急冻中）直接拉起客服沟通，不再误报「已过售后申请期」
+ * - 已发货 / 已完成进入对应售后申请页
  */
 function applyAftersale(order: FoodOrderRow) {
   const status = String(order.status || '');
   const completedAt = order.completedAt;
 
-  // 已付款（未采购）→ 取消订单；已发货/已完成 → 售后；
-  // 其余已过售后申请期 → 去详情页联系客服（2026-11-03 删除投诉建议入口）
-  if (canCancelOrder(status) || canApplyRefund(status, completedAt)) {
+  if (canCancelOrder(status)) {
+    void cancelOrderFromList(order);
+    return;
+  }
+
+  if (isAftersaleLocked(status)) {
+    void contactServiceForOrder(order);
+    return;
+  }
+
+  if (canApplyRefund(status, completedAt)) {
     uni.navigateTo({
       url: `/pages/aftersale-apply/index?orderId=${order.id}&type=REFUND`,
     });
@@ -1518,11 +1567,7 @@ function applyAftersale(order: FoodOrderRow) {
     });
     return;
   }
-  uni.showToast({
-    title: '该订单已过售后申请期，请在详情页联系客服',
-    icon: 'none',
-  });
-  uni.navigateTo({ url: `/pages/order-detail/index?id=${order.id}` });
+  void contactServiceForOrder(order);
 }
 
 function isCustomPaymentExpired(order: UnifiedOrder): boolean {
@@ -2073,11 +2118,22 @@ async function cancelOrderFromList(order: UnifiedOrder): Promise<void> {
   if (order._orderType !== 'food') return;
   if (cancellingId.value) return;
 
+  const isPaidOrder = order.status === 'PAID';
+  if (isPaidOrder && isRefundProcessing(order)) {
+    uni.showToast({
+      title: '退款处理中，请耐心等待',
+      icon: 'none',
+    });
+    return;
+  }
+
   const confirmed = await new Promise<boolean>((resolve) => {
     uni.showModal({
-      title: '取消这一单？',
-      content: '取消后订单关闭，不会扣款。',
-      confirmText: '取消订单',
+      title: isPaidOrder ? '取消订单并全额退款' : '取消这一单？',
+      content: isPaidOrder
+        ? '订单尚未进入采购，确认取消后将全额原路退回微信。确定取消吗？'
+        : '取消后订单关闭，不会扣款。',
+      confirmText: isPaidOrder ? '确认取消' : '取消订单',
       cancelText: '再想想',
       success: (res) => resolve(Boolean(res.confirm)),
       fail: () => resolve(false),
@@ -2087,22 +2143,63 @@ async function cancelOrderFromList(order: UnifiedOrder): Promise<void> {
 
   cancellingId.value = order.id;
   try {
-    const res = await request({
+    const res = await request<Order>({
       url: `/orders/${order.id}/cancel`,
       method: 'POST',
       data: { reason: '用户主动取消' },
       quiet: true,
+      suppressErrorToast: true,
     });
     if (res.code !== 0) {
+      if (isPaidOrder) {
+        uni.showModal({
+          title: '无法自助取消',
+          content: res.message || '请联系客服协助处理。',
+          confirmText: '联系客服',
+          cancelText: '知道了',
+          success: (modalRes) => {
+            if (modalRes.confirm) {
+              void contactServiceForOrder(order);
+            }
+          },
+        });
+        await loadOrders();
+        return;
+      }
       throw new Error(res.message || '取消失败');
     }
-    uni.showToast({ title: '订单已取消', icon: 'none' });
+
+    const rs = res.data?.refundStatus;
+    if (isPaidOrder) {
+      if (rs && !rs.success && ['PROCESSING', 'PENDING'].includes(String(rs.status || ''))) {
+        uni.showToast({ title: '退款处理中，预计很快原路退回', icon: 'none', duration: 2500 });
+      } else {
+        uni.showToast({ title: '订单已取消，已发起全额退款', icon: 'success' });
+      }
+    } else {
+      uni.showToast({ title: '订单已取消', icon: 'none' });
+    }
     await loadOrders();
   } catch (error: any) {
-    uni.showToast({
-      title: error?.message || '取消失败，请稍后重试',
-      icon: 'none',
-    });
+    if (isPaidOrder) {
+      uni.showModal({
+        title: '无法自助取消',
+        content: error?.message || '请联系客服协助处理。',
+        confirmText: '联系客服',
+        cancelText: '知道了',
+        success: (modalRes) => {
+          if (modalRes.confirm) {
+            void contactServiceForOrder(order);
+          }
+        },
+      });
+      await loadOrders();
+    } else {
+      uni.showToast({
+        title: error?.message || '取消失败，请稍后重试',
+        icon: 'none',
+      });
+    }
   } finally {
     cancellingId.value = '';
   }

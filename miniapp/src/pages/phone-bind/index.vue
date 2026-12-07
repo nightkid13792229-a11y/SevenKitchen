@@ -2,9 +2,13 @@
   <view class="phone-bind-page">
     <view class="panel">
       <view class="icon-shell">手机</view>
-      <text class="title">手机号快捷登录</text>
+      <text class="title">{{ fromCheckout ? "绑定手机号" : "绑定手机号" }}</text>
       <text class="desc">
-        手机号仅用于账号识别、历史资料同步、订单履约和售后服务。完成后可继续使用下单、支付、订单和售后功能。
+        {{
+          fromCheckout
+            ? "绑定手机号用于订单确认、制作进度与顺丰冷链物流通知。绑定完成后将自动返回当前确认订单页，已填地址、日期和备注均会保留。"
+            : "手机号仅用于订单履约通知、物流配送联系及历史资料同步，绑定后可继续下单、支付与查看售后。"
+        }}
       </text>
 
       <view v-if="pendingMerge" class="history-card">
@@ -31,7 +35,7 @@
         :disabled="loading"
         @getphonenumber="handleGetPhoneNumber"
       >
-        {{ loading ? "登录中..." : "手机号快捷登录" }}
+        {{ loading ? "绑定中..." : "微信一键绑定手机号" }}
       </button>
 
       <button
@@ -63,12 +67,17 @@ import { getCurrentMiniProgramAppId } from "../../utils/account";
 
 const loading = ref(false);
 const redirectUrl = ref("/pages/home/index");
+const fromCheckout = ref(false);
 const pendingMerge = ref<any | null>(null);
 
 onLoad((options: any) => {
   if (options?.redirect) {
     redirectUrl.value = decodeURIComponent(options.redirect);
   }
+  fromCheckout.value =
+    options?.source === "checkout" ||
+    redirectUrl.value.includes("/pages/checkout/index");
+  uni.setNavigationBarTitle({ title: "绑定手机号" });
 });
 
 function saveLoginState(data: any) {
@@ -96,6 +105,21 @@ function goAfterBound() {
     return;
   }
 
+  const targetPath = normalizedTarget.split("?")[0];
+  const pages = getCurrentPages();
+  if (pages.length > 1) {
+    const prevPage = pages[pages.length - 2] as any;
+    const prevRoute = prevPage?.route
+      ? prevPage.route.startsWith("/")
+        ? prevPage.route
+        : `/${prevPage.route}`
+      : "";
+    if (!prevRoute || prevRoute === targetPath) {
+      uni.navigateBack();
+      return;
+    }
+  }
+
   uni.redirectTo({
     url: normalizedTarget,
     fail: () => uni.switchTab({ url: "/pages/home/index" }),
@@ -107,7 +131,7 @@ function getPhoneAuthFailMessage(detail: any): string {
   if (errMsg.includes("deny") || errMsg.includes("cancel")) {
     return "你已取消手机号授权，请重新点击按钮并同意授权。";
   }
-  return "请先完成手机号快捷登录。";
+  return "请先完成绑定手机号。";
 }
 
 async function handleGetPhoneNumber(event: any) {

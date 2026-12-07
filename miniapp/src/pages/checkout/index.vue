@@ -63,31 +63,23 @@
         <text class="title-text">确认日期</text>
       </view>
 
-      <!-- 只读模式：点击后才弹出选择器 -->
+      <!-- 直接点日期弹出系统日历选择 -->
       <picker
-        v-if="showProductionDatePicker"
         mode="date"
         :value="selectedProductionDate"
         :start="currentMinProductionDate()"
         @change="onProductionDateChange"
-        @cancel="showProductionDatePicker = false"
+        @tap="syncProductionDateFloor"
       >
-        <view class="date-picker-button">
+        <view class="date-display-button">
+          <text class="date-label">制作日期：</text>
           <text class="date-value">{{
             formatDisplayDate(selectedProductionDate)
           }}</text>
+          <text class="auto-tag">预约制作日期</text>
           <text class="picker-arrow">▼</text>
         </view>
       </picker>
-
-      <view v-else class="date-display-button" @tap="openProductionDatePicker">
-        <text class="date-label">制作日期：</text>
-        <text class="date-value">{{
-          formatDisplayDate(selectedProductionDate)
-        }}</text>
-        <text class="auto-tag">预约制作日期</text>
-        <text class="picker-arrow">▼</text>
-      </view>
 
       <!-- 提示文字 -->
       <view class="date-tips">
@@ -210,8 +202,14 @@
           <view class="config-item">
             <text class="config-label">烹饪要求</text>
             <text class="config-value">{{
-              orderConfig.cookingMethod === 'RAW' ? '蒸/炖/低温慢煮' : '预加热'
+              orderConfig.cookingMethod === 'RAW'
+                ? '生鲜急冻发货，收货后需蒸 / 炖 / 低温慢煮熟透后食用'
+                : '预加热'
             }}</text>
+          </view>
+          <view class="config-item">
+            <text class="config-label">补剂配比</text>
+            <text class="config-value">厨房已按配方配齐全部补剂，无需另购</text>
           </view>
         </view>
       </view>
@@ -248,7 +246,7 @@
       </view>
 
       <view class="price-card-note">
-        <text class="price-note-text">已含冷链配送费</text>
+        <text class="price-note-text">已含顺丰冷链配送（不另收运费）</text>
       </view>
 
       <!-- 售后保障复述：支付前最后一次安心（与订购页同一口径） -->
@@ -293,14 +291,16 @@
         <text class="bottom-total">{{ bottomPriceTitle }}</text>
         <view class="bottom-estimate">
           <text class="bottom-price-per-package">{{ bottomPricePerPackageText }}</text>
+          <text class="bottom-shipping-note">已含顺丰冷链配送</text>
         </view>
       </view>
       <button
         class="btn-submit-order"
-        :disabled="!canSubmitOrder"
-        @tap="submitOrder"
+        :disabled="submitting"
+        :class="{ 'is-disabled': !canSubmitOrder || submitting }"
+        @tap="submitOrder()"
       >
-        提交订单
+        {{ submitting ? '提交支付中...' : '提交订单并支付' }}
       </button>
     </view>
 
@@ -353,6 +353,8 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import { request } from '../../utils/api'
+import { createWechatPayment } from '../../api/orders';
+import { requestWechatOrderPayment } from '../../utils/wechat-payment';
 import { quoteTastingPack } from '../../api/tastingPack';
 import { ensurePhoneBound } from '../../utils/account';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
@@ -464,7 +466,7 @@ const addressList = ref<Address[]>([]);
 const customerNote = ref('');
 
 // ========== 制作日期相关 ==========
-const showProductionDatePicker = ref(false);
+const submitting = ref(false);
 
 // 顾客最早只能约到这里：
 // 每天早上 6 点前下单可约当天，6 点起最早次日制作（管理员代下单不受限）。
@@ -858,7 +860,7 @@ async function openAddressSelector() {
         recipientName: addr.recipientName,
         phone: addr.phone,
         regionText: formatRegionText(addr.region),
-        detailAddress: addr.detailAddress,
+        detailAddress: addr.detailAddress || addr.detail || '',
         isDefault: addr.isDefault,
       }));
       showAddressSelector.value = true;
@@ -882,18 +884,11 @@ function selectAddress(addr: Address) {
 }
 
 // ========== 制作日期相关 ==========
-function openProductionDatePicker() {
-  // 页面可能跨过早上 6 点：打开选择器时把已经不合法的“今天”拉回最早可选日
-  syncProductionDateFloor();
-  showProductionDatePicker.value = true;
-}
-
 function onProductionDateChange(e: any) {
   const picked = String(e?.detail?.value || '');
   const min = currentMinProductionDate();
   // 兜底：某些机型对 picker 的 start 限制不生效，选到更早的日期就拉回最早可选日
   selectedProductionDate.value = picked && picked >= min ? picked : min;
-  showProductionDatePicker.value = false;
   console.log('[Checkout] Production date changed:', {
     productionDate: selectedProductionDate.value,
     shippingDate: calculatedShippingDate.value,
@@ -969,7 +964,7 @@ async function loadAddressById(addressId: string) {
           recipientName: address.recipientName,
           phone: address.phone,
           regionText: formatRegionText(address.region),
-          detailAddress: address.detailAddress,
+          detailAddress: address.detailAddress || address.detail || '',
           isDefault: address.isDefault,
         };
         uni.showToast({
@@ -1040,17 +1035,29 @@ async function loadDefaultAddress() {
       method: 'GET',
     });
 
-    if (res.code === 0 && res.data && res.data.length > 0) {
-      const defaultAddr =
-        res.data.find((addr: any) => addr.isDefault) || res.data[0];
-      if (defaultAddr) {
+    if (res.code === 0 && Array.isArray(res.data)) {
+      if (res.data.length === 0) {
+        selectedAddress.value = null;
+        return;
+      }
+
+      // 优先保留顾客当前已选中的地址（且在服务端列表里仍存在），避免切页/选非默认地址被覆盖
+      const matchedSelected = selectedAddress.value?.id
+        ? res.data.find((addr: any) => addr.id === selectedAddress.value!.id)
+        : null;
+      const targetAddr =
+        matchedSelected ||
+        res.data.find((addr: any) => addr.isDefault) ||
+        res.data[0];
+
+      if (targetAddr) {
         selectedAddress.value = {
-          id: defaultAddr.id,
-          recipientName: defaultAddr.recipientName,
-          phone: defaultAddr.phone,
-          regionText: formatRegionText(defaultAddr.region),
-          detailAddress: defaultAddr.detailAddress,
-          isDefault: defaultAddr.isDefault,
+          id: targetAddr.id,
+          recipientName: targetAddr.recipientName,
+          phone: targetAddr.phone,
+          regionText: formatRegionText(targetAddr.region),
+          detailAddress: targetAddr.detailAddress || targetAddr.detail || '',
+          isDefault: targetAddr.isDefault,
         };
       }
     }
@@ -1227,7 +1234,39 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
 
 // ========== 订单提交 ==========
 async function submitOrder(hasRefreshedSnapshot = false) {
-  if (!canSubmitOrder.value) return;
+  if (submitting.value && !hasRefreshedSnapshot) return;
+
+  if (!selectedAddress.value) {
+    uni.pageScrollTo({ scrollTop: 0, duration: 250 });
+    uni.showModal({
+      title: '请先添加收货地址',
+      content: '我们需要收货地址才能安排制作与顺丰冷链配送。',
+      confirmText: '去添加',
+      cancelText: '稍后再说',
+      success: (res) => {
+        if (res.confirm) {
+          goToAddAddress();
+        }
+      },
+    });
+    return;
+  }
+
+  if (!isStockOrder.value && !selectedProductionDate.value) {
+    uni.showToast({
+      title: '请先选择制作日期',
+      icon: 'none',
+    });
+    return;
+  }
+
+  if (!pricingSnapshotId.value) {
+    uni.showToast({
+      title: '价格快照已失效',
+      icon: 'none',
+    });
+    return;
+  }
 
   // 页面可能从早上 6 点前一直停留到 6 点后：提交前再按最新规则收紧一次，
   // 避免把已经被规则淘汰的“今天”发到后端。
@@ -1243,25 +1282,13 @@ async function submitOrder(hasRefreshedSnapshot = false) {
 
   // 手机号唯一的强制点：下单后需要用它做订单履约与售后联系。
   // 放在这一秒而不是页面加载时，是为了不打断顾客核对订单的过程。
-  if (!(await ensurePhoneBound())) return;
+  if (!(await ensurePhoneBound('checkout'))) return;
 
-  if (!selectedAddress.value) {
-    uni.showToast({
-      title: '请先选择收货地址',
-      icon: 'none',
-    });
-    return;
-  }
+  if (!canSubmitOrder.value) return;
 
-  if (!pricingSnapshotId.value) {
-    uni.showToast({
-      title: '价格快照已失效',
-      icon: 'none',
-    });
-    return;
-  }
-
+  submitting.value = true;
   let submittedOrderId = '';
+  let confirmedOrder = false;
 
   try {
     uni.showLoading({ title: '提交中...' });
@@ -1303,6 +1330,7 @@ async function submitOrder(hasRefreshedSnapshot = false) {
     if (confirmRes.code !== 0) {
       throw new Error(confirmRes.message || '确认订单失败');
     }
+    confirmedOrder = true;
 
     // 漏斗：订单提交成功（漏斗第 8 步）
     trackFunnelEvent({
@@ -1318,15 +1346,18 @@ async function submitOrder(hasRefreshedSnapshot = false) {
       },
     });
 
+    // 3. 确认订单后直接拉起微信支付，省去跳去详情页再点一次支付
+    uni.showLoading({ title: '调起支付中...' });
+    const payRes = await createWechatPayment(orderId);
+    if (payRes.code !== 0 || !payRes.data) {
+      throw new Error(payRes.message || '发起微信支付失败');
+    }
+
     uni.hideLoading();
-    uni.showToast({
-      title: '订单已生成',
-      icon: 'success',
-      duration: 1500,
-    });
+    await requestWechatOrderPayment(payRes.data);
 
     uni.redirectTo({
-      url: `/pages/order-detail/index?orderId=${orderId}`,
+      url: `/pages/order-detail/index?orderId=${orderId}&paymentSuccess=1`,
     });
   } catch (error: any) {
     console.error('Submit order error:', error);
@@ -1341,11 +1372,25 @@ async function submitOrder(hasRefreshedSnapshot = false) {
         });
         return;
       }
+      submitting.value = false;
       await submitOrder(true);
       return;
     }
 
-    if (submittedOrderId) {
+    if (confirmedOrder && submittedOrderId) {
+      uni.hideLoading();
+      uni.showModal({
+        title: '支付未完成',
+        content: '未扣款，订单已为您保留在待付款',
+        showCancel: false,
+        confirmText: '查看订单',
+        success: () => {
+          uni.redirectTo({
+            url: `/pages/order-detail/index?orderId=${submittedOrderId}`,
+          });
+        },
+      });
+    } else if (submittedOrderId) {
       uni.showModal({
         title: '订单已生成',
         content: `${error.message || '订单确认未完成'}，请前往订单详情核对后继续处理。`,
@@ -1363,6 +1408,7 @@ async function submitOrder(hasRefreshedSnapshot = false) {
       });
     }
   } finally {
+    submitting.value = false;
     uni.hideLoading();
   }
 }
@@ -2178,24 +2224,37 @@ function goToAddAddress() {
   text-align: right;
 }
 
+.bottom-shipping-note {
+  max-width: 100%;
+  font-size: 20rpx;
+  line-height: 1.3;
+  color: #1e3a2f;
+  white-space: nowrap;
+  text-align: right;
+}
+
 .btn-submit-order {
   width: 240rpx;
   flex-shrink: 0;
   margin: 0;
   height: 80rpx;
   line-height: 1;
+  padding: 0 12rpx;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
   background-color: #1e3a2f;
   color: #f3eddd;
   border-radius: 40rpx;
-  font-size: 30rpx;
+  font-size: 26rpx;
   font-weight: 700;
+  white-space: nowrap;
   border: none;
 }
 
-.btn-submit-order[disabled] {
+.btn-submit-order[disabled],
+.btn-submit-order.is-disabled {
   background-color: #eef2e4;
   color: #968f6d;
 }

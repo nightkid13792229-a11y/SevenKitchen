@@ -64,7 +64,10 @@ import { enforceWaybillLock } from '../shipping/waybill-lock';
 // 容器解析不到就会注入 undefined，而 enforceWaybillLock 是 fail closed 的。
 import { WaybillReceiptGuardService } from '../shipping/waybill-receipt-guard.service';
 import { ORDER_STATUS_HISTORY_REPOSITORY } from './order.service.tokens';
-import { ValidationError } from '../../domain/common/errors';
+import {
+  InvalidStateTransitionError,
+  ValidationError,
+} from '../../domain/common/errors';
 import {
   REFERENCE_PACK_SPEC_G,
   resolveReferencePackCount,
@@ -2965,6 +2968,74 @@ export class OrderService {
     await this.releaseTastingPackStockIfNeeded(savedOrder, reason);
 
     return savedOrder;
+  }
+
+  /**
+   * 校验客户本人对已付款（尚未进入采购）成品鲜食订单发起自助取消退全款的前置条件。
+   * 既查订单状态，也查是否已进入采购汇总单（避免 PAID -> PURCHASING 时间差漏网）。
+   */
+  async prepareCustomerPaidOrderCancel(
+    orderId: string,
+    customerId: string,
+  ): Promise<Order> {
+    const order = await this.orderRepository.findById(orderId);
+    if (!order || order.customerId !== customerId) {
+      throw new NotFoundException('Order not found');
+    }
+
+    if (
+      order.status === OrderStatus.PURCHASING ||
+      order.status === OrderStatus.IN_PRODUCTION ||
+      order.status === OrderStatus.FREEZING ||
+      order.status === OrderStatus.SHIPPED ||
+      order.status === OrderStatus.COMPLETED
+    ) {
+      throw new BadRequestException(
+        '订单已开始采购，无法自助取消，请联系客服',
+      );
+    }
+
+    if (order.status === OrderStatus.AFTERSALE) {
+      throw new BadRequestException(
+        '订单当前处于售后处理中，无法自助取消，请联系客服',
+      );
+    }
+
+    if (order.status !== OrderStatus.PAID) {
+      throw new InvalidStateTransitionError(
+        `Customer cannot self-refund order in status: ${order.status}.`,
+      );
+    }
+
+    if (order.type !== OrderType.FRESH_FOOD) {
+      throw new BadRequestException(
+        '当前订单类型暂不支持自助取消，请联系客服处理',
+      );
+    }
+
+    const purchaseList = await this.prisma.purchaseList?.findFirst({
+      where: {
+        kind: 'ORDER_DEMAND',
+        sourceOrderIds: { has: orderId },
+      },
+      select: { id: true },
+    });
+    if (purchaseList) {
+      throw new BadRequestException(
+        '订单已开始采购，无法自助取消，请联系客服',
+      );
+    }
+
+    if (
+      order.paymentMethod !== 'WECHAT_PAY' ||
+      Number(order.amountTotal ?? 0) <= 0
+    ) {
+      throw new BadRequestException(
+        '该订单为线下收款或非微信在线支付订单，无法自动原路退款，请联系客服处理',
+      );
+    }
+
+    return order;
   }
 
   /**

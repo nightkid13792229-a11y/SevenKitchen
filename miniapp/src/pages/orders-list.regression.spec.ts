@@ -65,7 +65,7 @@ describe('orders list repurchase action contract', () => {
   });
 
   it('labels the aftersale entry by stage and keeps using the shared rule with completedAt', () => {
-    // 入口文案随阶段变化：已付款→取消订单 / 已发货·已完成→申请售后 / 锁定期→投诉建议
+    // 入口文案随阶段变化：已付款→取消订单 / 已发货·已完成→申请售后 / 锁定期→联系客服
     expect(source).toContain('getAftersaleEntryLabel(order.status, order.completedAt)');
     // 列表页不再写死 FREEZING/SHIPPED/COMPLETED，统一走共享规则
     expect(source).not.toContain("return ['FREEZING', 'SHIPPED', 'COMPLETED'].includes(status)");
@@ -87,5 +87,13 @@ describe('orders list repurchase action contract', () => {
     expect(source).toContain('justify-content: flex-start');
     expect(source).toContain('flex: 0 1 auto;');
     expect(source).toContain('logistics__copy');
+  });
+
+  it('handles PAID self-cancel with refund directly and routes locked orders to customer service without false expired toast', () => {
+    expect(source).not.toContain('该订单已过售后申请期');
+    expect(source).toContain('isAftersaleLocked(status)');
+    expect(source).toContain('contactServiceForOrder');
+    expect(source).toContain('订单尚未进入采购，确认取消后将全额原路退回微信');
+    expect(source).toContain('isRefundProcessing');
   });
 });

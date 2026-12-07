@@ -50,6 +50,12 @@
         >
           <text class="standard-explain-text">{{ nutritionStandardExplain }}</text>
         </view>
+        <view class="fresh-food-notice-card">
+          <text class="fresh-food-notice-title">生鲜急冻成品 · 已配齐全部补剂</text>
+          <text class="fresh-food-notice-copy">
+            食材与配方所需补剂已由厨房按份配齐并真空急冻发货，无需另购补剂；收到后必须蒸 / 炖 / 低温慢煮熟透后再喂食。已含顺丰冷链配送（不另收运费）。
+          </text>
+        </view>
       </view>
     </view>
 
@@ -313,6 +319,13 @@
               <view class="product-explanation-title-accent"></view>
               <text class="product-explanation-title">{{ card.title }}</text>
             </view>
+            <text
+              v-for="point in card.points"
+              :key="point"
+              class="product-explanation-storage-note"
+            >
+              {{ point }}
+            </text>
             <view class="product-explanation-cooking-list">
               <view
                 v-for="method in card.cookingMethods"
@@ -410,6 +423,7 @@
         <text class="bottom-total">{{ bottomPriceTitle }}</text>
         <view class="bottom-estimate">
           <text class="bottom-price-per-package">{{ bottomPricePerPackageText }}</text>
+          <text class="bottom-shipping-note">已含顺丰冷链配送</text>
         </view>
       </view>
       <button
@@ -819,14 +833,16 @@ const productExplanationCards = computed<ProductExplanationCard[]>(() => [
     title: '烹饪方法',
     mediaKind: 'cooking',
     mediaLabel: '烹饪',
-    points: [],
+    points: [
+      '生鲜急冻成品，必须蒸 / 炖 / 低温慢煮熟透后喂食；全部补剂已配齐，无需另购。',
+    ],
     cookingNote: '烹饪时间与重量、体积相关，请参考产品标签。',
     // 2026-09-21：删掉与标签完全重复的正文句（"建议蒸、炖、低温慢煮。"
     // /"不建议微波、炸、炒、煎"），标签本身已经把答案说完了。
     cookingMethods: [
       {
         label: '建议',
-        title: '温和加热',
+        title: '生鲜急冻成品，必须蒸/炖/低温慢煮熟透后喂食',
         tags: ['蒸', '炖', '低温慢煮'],
         tone: 'recommend',
       },
@@ -2893,6 +2909,38 @@ onShow(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: right;
+}
+
+.bottom-shipping-note {
+  max-width: 100%;
+  font-size: 20rpx;
+  line-height: 1.3;
+  color: #1e3a2f;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.fresh-food-notice-card {
+  margin-top: 18rpx;
+  padding: 18rpx 20rpx;
+  background-color: #f2f4ea;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 12rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.fresh-food-notice-title {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.fresh-food-notice-copy {
+  font-size: 23rpx;
+  line-height: 1.55;
+  color: #26261f;
 }
 
 .btn-buy-now {

@@ -52,7 +52,7 @@ export function getCurrentPagePathWithQuery(): string {
   }
 }
 
-export async function ensurePhoneBound(): Promise<boolean> {
+export async function ensurePhoneBound(source?: string): Promise<boolean> {
   if (!uni.getStorageSync("token")) {
     uni.navigateTo({ url: "/pages/login/index" });
     return false;
@@ -81,6 +81,7 @@ export async function ensurePhoneBound(): Promise<boolean> {
   }
 
   const redirect = encodeURIComponent(getCurrentPagePathWithQuery());
-  uni.navigateTo({ url: `/pages/phone-bind/index?redirect=${redirect}` });
+  const sourceQuery = source ? `&source=${encodeURIComponent(source)}` : "";
+  uni.navigateTo({ url: `/pages/phone-bind/index?redirect=${redirect}${sourceQuery}` });
   return false;
 }

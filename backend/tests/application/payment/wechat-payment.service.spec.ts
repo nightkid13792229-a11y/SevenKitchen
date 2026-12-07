@@ -250,5 +250,65 @@ describe('WechatPaymentService', () => {
       const upsertArg = prisma.orderSettlementAdjustment.upsert.mock.calls[0][0];
       expect(upsertArg.create.metadata.cancelOnSuccess).toBe(true);
     });
+
+    it('客户已付款自助取消：使用 CUSTOMER_CANCEL 来源且无 adminId 时可全额退款并停单', async () => {
+      const { service, prisma, orderService } = createRefundService();
+
+      const result = await service.createRefund({
+        orderId: 'o1',
+        amount: 938.59,
+        reason: '用户主动取消',
+        adminId: null,
+        source: 'CUSTOMER_CANCEL',
+        cancelOrder: true,
+      });
+
+      expect(result.orderStopped).toBe(true);
+      expect(prisma.orderRefundRecord.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            source: 'CUSTOMER_CANCEL',
+            operatorId: null,
+          }),
+        }),
+      );
+      expect(orderService.cancelOrder).toHaveBeenCalledWith(
+        'o1',
+        expect.stringContaining('全额退款自动停单：用户主动取消'),
+        'admin',
+        null,
+      );
+    });
+
+    it('退款处理中重复点击：幂等复用在途退款记录，不重复调用微信退款', async () => {
+      const { service, prisma } = createRefundService({
+        wechatStatus: 'PROCESSING',
+      });
+      prisma.orderRefundRecord.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 'r-in-flight',
+          outRefundNo: 'RF-IN-FLIGHT',
+          refundId: 'wx-in-flight',
+          status: 'PROCESSING',
+          adjustmentId: 'a1',
+        });
+      const callSpy = jest.spyOn(service as any, 'callWechatPay');
+
+      const result = await service.createRefund({
+        orderId: 'o1',
+        amount: 938.59,
+        reason: '用户主动取消',
+        adminId: null,
+        source: 'CUSTOMER_CANCEL',
+        cancelOrder: true,
+      });
+
+      expect(result.reused).toBe(true);
+      expect(result.status).toBe('PROCESSING');
+      expect(result.outRefundNo).toBe('RF-IN-FLIGHT');
+      expect(callSpy).not.toHaveBeenCalled();
+      expect(prisma.orderRefundRecord.create).not.toHaveBeenCalled();
+    });
   });
 });

@@ -38,7 +38,9 @@
         </view>
 
         <view class="hero-price-row">
-          <text class="hero-price-label">实付金额</text>
+          <text class="hero-price-label">{{
+            order.status === 'PENDING_PAYMENT' ? '待付金额' : '实付金额'
+          }}</text>
           <text class="hero-price-value">¥{{ formatAmount(order.amountTotal ?? order.totalAmount) }}</text>
         </view>
 
@@ -951,13 +953,29 @@
         </button>
       </view>
 
-      <!-- 已付款（尚未进入采购）：可整单取消、全额退款 -->
+      <!-- 已付款（尚未进入采购）：支持一键自助取消并原路退全款 -->
       <view v-else-if="order.status === 'PAID'" class="action-buttons">
         <button
           class="btn-action btn-secondary"
-          @tap="applyAftersaleType('REFUND')"
+          :disabled="
+            cancellingPaidOrder ||
+            Boolean(
+              orderRefundStatus &&
+                !orderRefundStatus.success &&
+                ['PROCESSING', 'PENDING'].includes(orderRefundStatus.status),
+            )
+          "
+          @tap="cancelPaidOrder"
         >
-          取消订单
+          {{
+            cancellingPaidOrder
+              ? '取消处理中...'
+              : orderRefundStatus &&
+                  !orderRefundStatus.success &&
+                  ['PROCESSING', 'PENDING'].includes(orderRefundStatus.status)
+                ? '退款处理中'
+                : '取消订单'
+          }}
         </button>
       </view>
 
@@ -1154,7 +1172,14 @@ interface Order {
   paymentTimeoutMinutes?: number | null;
   paymentAutoCloseEnabled?: boolean | null;
   refundStatus?: {
+    exists?: boolean;
     success: boolean;
+    status?: string;
+    statusText?: string;
+    amount?: number;
+    outRefundNo?: string | null;
+    refundId?: string | null;
+    successTime?: string | null;
   } | null;
   // Phase 9.1: Aftersale fields
   aftersaleType?: string;
@@ -1229,8 +1254,10 @@ const customerServiceConfig = ref<CustomerServiceConfig>({
   orderDetailMerchantNote: null,
 });
 const paying = ref(false);
+const cancellingPaidOrder = ref(false);
 // 支付成功后、后端回调确认前的中间态：防止重复支付
 const paymentConfirming = ref(false);
+const pendingPostCheckoutPaymentConfirm = ref(false);
 // 页面是否仍活跃（离开后停止支付确认轮询）
 let pageActive = true;
 const shippingNotificationPreference =
@@ -1431,7 +1458,7 @@ const shouldShowFinancialSummary = computed(() => {
 });
 
 const orderRefundStatus = computed(() => {
-  return orderFinancialSummary.value?.refundStatus || null;
+  return order.value?.refundStatus || orderFinancialSummary.value?.refundStatus || null;
 });
 
 const visibleSettlementAdjustments = computed(() => {
@@ -1987,6 +2014,8 @@ onMounted(async () => {
   const pages = getCurrentPages();
   const currentPage = pages[pages.length - 1] as any;
   orderId.value = currentPage.options?.id || currentPage.options?.orderId || '';
+  pendingPostCheckoutPaymentConfirm.value =
+    currentPage.options?.paymentSuccess === '1';
 
   // 获取用户信息 - 使用正确的存储key 'user'（与TabBar一致）
   try {
@@ -2142,6 +2171,16 @@ async function loadOrderDetail(quiet = false) {
       prefetchSharePhotoImage();
       fetchOrderFinancialSummary();
       fetchShippingNotificationPreference();
+
+      if (pendingPostCheckoutPaymentConfirm.value) {
+        pendingPostCheckoutPaymentConfirm.value = false;
+        if (isPaymentSettled()) {
+          await maybePromptShippingNotificationAfterPayment();
+        } else {
+          paymentConfirming.value = true;
+          pollPaymentConfirmation(1);
+        }
+      }
     }
   } catch (error) {
     console.error('Load order detail error:', error);
@@ -3133,6 +3172,94 @@ async function cancelOrder() {
         } finally {
           uni.hideLoading();
         }
+      }
+    },
+  });
+}
+
+// 已付款（尚未进入采购）订单：一键自助取消并原路退回微信
+async function cancelPaidOrder() {
+  if (cancellingPaidOrder.value || !orderId.value) return;
+
+  if (
+    orderRefundStatus.value &&
+    !orderRefundStatus.value.success &&
+    ['PROCESSING', 'PENDING'].includes(String(orderRefundStatus.value.status || ''))
+  ) {
+    uni.showToast({
+      title: '退款正在处理中，请耐心等待',
+      icon: 'none',
+    });
+    return;
+  }
+
+  uni.showModal({
+    title: '取消订单并全额退款',
+    content: '订单尚未进入采购，确认取消后将全额原路退回微信。是否继续？',
+    confirmText: '确认取消',
+    cancelText: '暂不取消',
+    success: async (res) => {
+      if (!res.confirm || cancellingPaidOrder.value) return;
+      cancellingPaidOrder.value = true;
+      try {
+        uni.showLoading({ title: '申请退款中...' });
+        const result = await request<Order>({
+          url: `/orders/${orderId.value}/cancel`,
+          method: 'POST',
+          suppressErrorToast: true,
+          data: {
+            reason: '用户主动取消',
+          },
+        });
+        if (result.code === 0) {
+          const refundStatus = result.data?.refundStatus;
+          if (
+            refundStatus &&
+            !refundStatus.success &&
+            ['PROCESSING', 'PENDING'].includes(String(refundStatus.status || ''))
+          ) {
+            uni.showToast({
+              title: '退款处理中，预计很快原路退回',
+              icon: 'none',
+              duration: 2500,
+            });
+          } else {
+            uni.showToast({
+              title: '订单已取消，已发起全额退款',
+              icon: 'success',
+            });
+          }
+          await loadOrderDetail(true);
+        } else {
+          uni.showModal({
+            title: '无法自助取消',
+            content: result.message || '请联系客服协助处理。',
+            confirmText: '联系客服',
+            cancelText: '知道了',
+            success: (modalRes) => {
+              if (modalRes.confirm) {
+                contactService();
+              }
+            },
+          });
+          await loadOrderDetail(true);
+        }
+      } catch (error: any) {
+        uni.showModal({
+          title: '无法自助取消',
+          content: error?.message || '请联系客服协助处理。',
+          confirmText: '联系客服',
+          cancelText: '知道了',
+          success: (modalRes) => {
+            if (modalRes.confirm) {
+              contactService();
+            }
+          },
+        });
+        await loadOrderDetail(true);
+      } finally {
+        cancellingPaidOrder.value = false;
+        uni.hideLoading();
       }
     },
   });

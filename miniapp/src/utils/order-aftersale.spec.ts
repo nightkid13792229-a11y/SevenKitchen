@@ -121,10 +121,10 @@ describe('order aftersale windows', () => {
     expect(getAftersaleEntryLabel('PAID')).toBe('取消订单');
     expect(getAftersaleEntryLabel('SHIPPED')).toBe('申请售后');
     expect(getAftersaleEntryLabel('COMPLETED')).toBe('申请售后');
-    // 锁定期只剩投诉建议
-    expect(getAftersaleEntryLabel('PURCHASING')).toBe('投诉建议');
-    expect(getAftersaleEntryLabel('IN_PRODUCTION')).toBe('投诉建议');
-    expect(getAftersaleEntryLabel('FREEZING')).toBe('投诉建议');
+    // 锁定期统一展示联系客服，不再以「投诉建议」误导并触发已过售后申请期提示
+    expect(getAftersaleEntryLabel('PURCHASING')).toBe('联系客服');
+    expect(getAftersaleEntryLabel('IN_PRODUCTION')).toBe('联系客服');
+    expect(getAftersaleEntryLabel('FREEZING')).toBe('联系客服');
     expect(getAftersaleEntryLabel('CANCELLED')).toBe('');
     expect(getAftersaleEntryLabel('INIT')).toBe('');
   });

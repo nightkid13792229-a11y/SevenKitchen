@@ -229,6 +229,17 @@ describe('OrdersController (e2e)', () => {
     photoShareToken: {
       create: jest.fn().mockResolvedValue({}),
     },
+    purchaseList: {
+      findFirst: jest.fn().mockResolvedValue(null),
+    },
+    orderRefundRecord: {
+      findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue(null),
+    },
+    orderSettlementAdjustment: {
+      findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue(null),
+    },
   };
 
   beforeEach(async () => {
@@ -2760,6 +2771,276 @@ describe('OrdersController (e2e)', () => {
 
       expect(response.body.code).toBe(404);
       expect(response.body.message).toBe('Order not found');
+    });
+  });
+
+  describe('POST /api/v1/orders/:id/cancel - PAID self-cancel & refund', () => {
+    const ownerCustomerId = 'test-customer-id';
+
+    function createCancelableTestOrder(overrides: {
+      id: string;
+      customerId?: string;
+      status: OrderStatus;
+      type?: OrderType;
+      paymentMethod?: string | null;
+      amountTotal?: number;
+    }) {
+      const order = createTestOrder({
+        id: overrides.id,
+        customerId: overrides.customerId ?? ownerCustomerId,
+        status: overrides.status,
+        type: overrides.type ?? OrderType.FRESH_FOOD,
+        items: [
+          createTestOrderItem({
+            id: `item-${overrides.id}`,
+            orderId: overrides.id,
+            quantityG: 1000,
+            packageCount: 10,
+          }),
+        ],
+        amountProduct: overrides.amountTotal ?? 250,
+        amountShipping: 0,
+        amountTotal: overrides.amountTotal ?? 250,
+      });
+      order.paymentMethod =
+        overrides.paymentMethod !== undefined
+          ? overrides.paymentMethod
+          : 'WECHAT_PAY';
+      if (overrides.status !== OrderStatus.PENDING_PAYMENT) {
+        order.paymentStatus = 'SUCCESS';
+        order.paidAt = new Date('2025-01-01T01:00:00Z');
+      }
+      return order;
+    }
+
+    beforeEach(() => {
+      mockWechatPaymentService.createRefund.mockReset();
+      mockPrismaService.purchaseList.findFirst.mockResolvedValue(null);
+      mockPrismaService.orderRefundRecord.findMany.mockResolvedValue([]);
+      mockPrismaService.orderSettlementAdjustment.findMany.mockResolvedValue([]);
+    });
+
+    it('should cancel PENDING_PAYMENT order directly by customer without calling createRefund', async () => {
+      const order = createCancelableTestOrder({
+        id: 'order-pending-cancel-1',
+        status: OrderStatus.PENDING_PAYMENT,
+        paymentMethod: null,
+      });
+      await orderRepository.save(order);
+
+      const response = await request(app.getHttpServer())
+        .post(`/api/v1/orders/${order.id}/cancel`)
+        .set('X-Customer-Id', ownerCustomerId)
+        .send({ reason: '不想买了' })
+        .expect(200);
+
+      expect(response.body.code).toBe(0);
+      expect(response.body.data.status).toBe(OrderStatus.CANCELLED);
+      expect(mockWechatPaymentService.createRefund).not.toHaveBeenCalled();
+    });
+
+    it('should refund and cancel PAID WeChat fresh-food order on synchronous refund SUCCESS', async () => {
+      const order = createCancelableTestOrder({
+        id: 'order-paid-cancel-success',
+        status: OrderStatus.PAID,
+        paymentMethod: 'WECHAT_PAY',
+        amountTotal: 250,
+      });
+      await orderRepository.save(order);
+
+      mockWechatPaymentService.createRefund.mockImplementationOnce(
+        async (input: { orderId: string; reason: string }) => {
+          await orderService.cancelOrder(
+            input.orderId,
+            `全额退款自动停单：${input.reason}`,
+            'admin',
+            null,
+          );
+          return {
+            outRefundNo: 'RF-SYNC-001',
+            refundId: 'WX-RF-001',
+            status: 'SUCCESS',
+            adjustmentId: 'adj-1',
+            recordId: 'rec-1',
+            reused: false,
+            orderStopped: true,
+          };
+        },
+      );
+
+      const response = await request(app.getHttpServer())
+        .post(`/api/v1/orders/${order.id}/cancel`)
+        .set('X-Customer-Id', ownerCustomerId)
+        .send({ reason: '用户主动取消' })
+        .expect(200);
+
+      expect(response.body.code).toBe(0);
+      expect(response.body.data.status).toBe(OrderStatus.CANCELLED);
+      expect(response.body.data.refundStatus).toMatchObject({
+        exists: true,
+        success: true,
+        status: 'SUCCESS',
+        outRefundNo: 'RF-SYNC-001',
+      });
+      expect(mockWechatPaymentService.createRefund).toHaveBeenCalledWith({
+        orderId: order.id,
+        amount: 250,
+        reason: '用户主动取消',
+        adminId: null,
+        source: 'CUSTOMER_CANCEL',
+        cancelOrder: true,
+      });
+
+      const history = await statusHistoryRepository.findByOrderId(order.id);
+      expect(history.some((h) => h.toStatus === OrderStatus.CANCELLED)).toBe(
+        true,
+      );
+    });
+
+    it('should return PROCESSING refundStatus without double-triggering on concurrent/repeat clicks', async () => {
+      const order = createCancelableTestOrder({
+        id: 'order-paid-cancel-processing',
+        status: OrderStatus.PAID,
+        paymentMethod: 'WECHAT_PAY',
+        amountTotal: 250,
+      });
+      await orderRepository.save(order);
+
+      mockWechatPaymentService.createRefund.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return {
+          outRefundNo: 'RF-PROC-001',
+          refundId: 'WX-PROC-001',
+          status: 'PROCESSING',
+          adjustmentId: 'adj-2',
+          recordId: 'rec-2',
+          reused: false,
+        };
+      });
+
+      const [r1, r2] = await Promise.all([
+        request(app.getHttpServer())
+          .post(`/api/v1/orders/${order.id}/cancel`)
+          .set('X-Customer-Id', ownerCustomerId)
+          .send({ reason: '用户主动取消' })
+          .expect(200),
+        request(app.getHttpServer())
+          .post(`/api/v1/orders/${order.id}/cancel`)
+          .set('X-Customer-Id', ownerCustomerId)
+          .send({ reason: '用户主动取消' })
+          .expect(200),
+      ]);
+
+      expect(mockWechatPaymentService.createRefund).toHaveBeenCalledTimes(1);
+      expect(r1.body.code).toBe(0);
+      expect(r1.body.message).toBe('退款处理中，请勿重复提交');
+      expect(r1.body.data.status).toBe(OrderStatus.PAID);
+      expect(r1.body.data.refundStatus).toMatchObject({
+        exists: true,
+        success: false,
+        status: 'PROCESSING',
+        outRefundNo: 'RF-PROC-001',
+      });
+      expect(r2.body.data.refundStatus.outRefundNo).toBe('RF-PROC-001');
+
+      // Sequential repeat click while DB record is PROCESSING should return idempotent status
+      mockPrismaService.orderRefundRecord.findMany.mockResolvedValueOnce([
+        {
+          id: 'rec-2',
+          orderId: order.id,
+          outRefundNo: 'RF-PROC-001',
+          refundId: 'WX-PROC-001',
+          amount: 250,
+          status: 'PROCESSING',
+          statusText: '退款处理中，等待微信确认',
+          success: false,
+          successTime: null,
+          createdAt: new Date('2025-01-01T02:00:00Z'),
+          updatedAt: new Date('2025-01-01T02:00:00Z'),
+        },
+      ]);
+      const detailRes = await request(app.getHttpServer())
+        .get(`/api/v1/orders/${order.id}`)
+        .set('X-Customer-Id', ownerCustomerId)
+        .expect(200);
+      expect(detailRes.body.data.refundStatus).toMatchObject({
+        status: 'PROCESSING',
+        success: false,
+      });
+    });
+
+    it('should reject PURCHASING or purchase-listed order cleanly without triggering refund', async () => {
+      const purchasingOrder = createCancelableTestOrder({
+        id: 'order-purchasing-cancel',
+        status: OrderStatus.PURCHASING,
+      });
+      await orderRepository.save(purchasingOrder);
+
+      const res1 = await request(app.getHttpServer())
+        .post(`/api/v1/orders/${purchasingOrder.id}/cancel`)
+        .set('X-Customer-Id', ownerCustomerId)
+        .send({ reason: '用户主动取消' })
+        .expect(200);
+      expect(res1.body.code).toBe(400);
+      expect(res1.body.message).toBe('订单已开始采购，无法自助取消，请联系客服');
+
+      const paidWithPurchaseList = createCancelableTestOrder({
+        id: 'order-paid-with-pl',
+        status: OrderStatus.PAID,
+      });
+      await orderRepository.save(paidWithPurchaseList);
+      mockPrismaService.purchaseList.findFirst.mockResolvedValueOnce({
+        id: 'pl-race',
+      });
+
+      const res2 = await request(app.getHttpServer())
+        .post(`/api/v1/orders/${paidWithPurchaseList.id}/cancel`)
+        .set('X-Customer-Id', ownerCustomerId)
+        .send({ reason: '用户主动取消' })
+        .expect(200);
+      expect(res2.body.code).toBe(400);
+      expect(res2.body.message).toBe('订单已开始采购，无法自助取消，请联系客服');
+      expect(mockWechatPaymentService.createRefund).not.toHaveBeenCalled();
+    });
+
+    it('should reject offline PAID order with customer-service hint without refund', async () => {
+      const offlineOrder = createCancelableTestOrder({
+        id: 'order-offline-paid-cancel',
+        status: OrderStatus.PAID,
+        paymentMethod: 'OFFLINE_WECHAT',
+      });
+      await orderRepository.save(offlineOrder);
+
+      const response = await request(app.getHttpServer())
+        .post(`/api/v1/orders/${offlineOrder.id}/cancel`)
+        .set('X-Customer-Id', ownerCustomerId)
+        .send({ reason: '用户主动取消' })
+        .expect(200);
+
+      expect(response.body.code).toBe(400);
+      expect(response.body.message).toBe(
+        '该订单为线下收款或非微信在线支付订单，无法自动原路退款，请联系客服处理',
+      );
+      expect(mockWechatPaymentService.createRefund).not.toHaveBeenCalled();
+    });
+
+    it('should return 404 when cancelling another customer PAID order', async () => {
+      const otherOrder = createCancelableTestOrder({
+        id: 'order-other-paid-cancel',
+        customerId: 'someone-else',
+        status: OrderStatus.PAID,
+      });
+      await orderRepository.save(otherOrder);
+
+      const response = await request(app.getHttpServer())
+        .post(`/api/v1/orders/${otherOrder.id}/cancel`)
+        .set('X-Customer-Id', ownerCustomerId)
+        .send({ reason: '用户主动取消' })
+        .expect(200);
+
+      expect(response.body.code).toBe(404);
+      expect(response.body.message).toBe('Order not found');
+      expect(mockWechatPaymentService.createRefund).not.toHaveBeenCalled();
     });
   });
 });

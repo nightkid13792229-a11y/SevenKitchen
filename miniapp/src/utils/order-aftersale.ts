@@ -129,7 +129,7 @@ export function canApplyAftersale(
  * 售后入口的文案：不同阶段叫法不同，避免让顾客在"取消"场景看到"申请退款"。
  *   · 已付款（未采购）→ 取消订单
  *   · 已发货/已完成   → 申请售后
- *   · 锁定期          → 投诉建议
+ *   · 锁定期          → 联系客服
  */
 export function getAftersaleEntryLabel(
   status: string,
@@ -142,6 +142,7 @@ export function getAftersaleEntryLabel(
   ) {
     return '申请售后';
   }
+  if (isAftersaleLocked(status)) return '联系客服';
   if (canApplyComplaint(status)) return '投诉建议';
   return '';
 }

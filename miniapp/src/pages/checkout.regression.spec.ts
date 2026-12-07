@@ -119,7 +119,7 @@ describe('checkout direct-buy storage contract', () => {
     // 只删抵扣：支付金额与运费说明仍在
     expect(source).toContain('price-value-large')
     expect(source).toContain('totalAmount')
-    expect(source).toContain('已含冷链配送费')
+    expect(source).toContain('已含顺丰冷链配送（不另收运费）')
   })
 
   it('把顾客在确认订单页填的备注随下单请求一起提交', () => {
@@ -142,5 +142,33 @@ describe('checkout direct-buy storage contract', () => {
     expect(source).toContain('function currentMinProductionDate()')
     expect(source).toContain('syncProductionDateFloor')
     expect(source).not.toContain('const minProductionDate = computed')
+  })
+
+  it('supports direct WeChat pay on submit, single-tap date picker, and non-default address preservation', () => {
+    const templateSource = source.slice(0, source.indexOf('<script setup'))
+
+    // 1. 保留完整核对信息并直接拉起微信支付
+    expect(source).toContain('createWechatPayment')
+    expect(source).toContain('requestWechatOrderPayment')
+    expect(source).toContain('submitting')
+    expect(templateSource).toContain('提交订单并支付')
+    expect(source).toContain('未扣款，订单已为您保留在待付款')
+    expect(source).toContain('paymentSuccess=1')
+
+    // 2. 生鲜自煮与配齐补剂 + 不拆运费提示
+    expect(templateSource).toContain('生鲜急冻发货，收货后需蒸 / 炖 / 低温慢煮熟透后食用')
+    expect(templateSource).toContain('厨房已按配方配齐全部补剂，无需另购')
+    expect(templateSource).toContain('已含顺丰冷链配送（不另收运费）')
+    expect(templateSource).toContain('已含顺丰冷链配送')
+
+    // 3. 制作日期点一次直接弹日历，无两步状态切换
+    expect(templateSource).not.toContain('showProductionDatePicker')
+    expect(templateSource).toContain('<picker')
+    expect(templateSource).toContain('mode="date"')
+
+    // 4. 保留已选非默认地址且无地址点提交明确引导添加
+    expect(source).toContain('matchedSelected')
+    expect(source).toContain('请先添加收货地址')
+    expect(source).toContain('uni.pageScrollTo')
   })
 })

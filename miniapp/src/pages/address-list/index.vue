@@ -16,7 +16,7 @@
           <view class="address-text">
             <text>{{ address.region.province }} {{ address.region.city }} {{ address.region.district }} {{ address.detail }}</text>
           </view>
-          <view class="address-footer" v-if="mode === 'manage'">
+          <view class="address-footer">
             <view class="footer-left">
               <button
                 class="btn-small btn-edit"

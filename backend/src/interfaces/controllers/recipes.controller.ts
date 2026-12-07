@@ -66,6 +66,7 @@ import {
 } from '../../domain/dog/allergen-vocabulary';
 import { AllergenVocabularyService } from '../../application/health/allergen-vocabulary.service';
 import { pickCoverBadgeNames } from '../../domain/recipe-designer/cover-badge-policy';
+import { readProductionSteps } from '../../domain/recipe-designer/production-steps';
 import { DiySheetService } from '../../application/recipe/diy-sheet.service';
 import { RecipeService } from '../../application/recipe/recipe.service';
 import { CustomRecipeDeliveryService } from '../../application/custom-recipe/custom-recipe-delivery.service';
@@ -1670,6 +1671,8 @@ export class RecipesController {
       nutritionStandard: recipe.nutritionStandard,
       nutritionDetailedData: recipe.nutritionDetailedData,
       description: recipe.description,
+      productionSteps: recipe.productionSteps,
+      productionStepsJson: recipe.productionStepsJson,
       // 卖点原样带出；定制线由 `buildRecipeDetail` 按 isCustomRecipe 统一挡掉
       // （系列路径也必须经过它，避免两处判断各自演化）。
       sellingPoint: (recipe as any).sellingPoint,
@@ -1845,6 +1848,13 @@ export class RecipesController {
       nutritionDetailedData,
       items: allIngredients,
       description: (recipe as any).description,
+      productionSteps: recipe.productionSteps || undefined,
+      /**
+       * 结构化制作步骤（2026-12-07 补齐）：
+       * 顾客端 DIY 制作单与客服查看制作单均优先读 productionStepsList，
+       * 老食谱再回退纯文本 productionSteps。
+       */
+      productionStepsList: readProductionSteps(recipe.productionStepsJson),
       // 定制食谱不上橱窗、顾客端不再展示「一句话卖点」（2026-11-29）：
       // 历史食谱库里可能还留着旧值，这里统一挡掉；产品线保持不变。
       sellingPoint: (recipe as any).isCustomRecipe

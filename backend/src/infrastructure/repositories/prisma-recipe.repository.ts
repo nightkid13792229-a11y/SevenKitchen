@@ -1133,6 +1133,8 @@ export class PrismaRecipeRepository implements RecipeRepository {
       nutritionStandard: record.nutritionStandard,
       nutritionDetailedData: record.nutritionDetailedData,
       description: record.description,
+      productionSteps: record.productionSteps,
+      productionStepsJson: record.productionStepsJson,
       viewCount: record.viewCount ?? 0,
       favoriteCount: record.favoriteCount ?? 0,
       diyGenCount: record.diyGenCount ?? 0,

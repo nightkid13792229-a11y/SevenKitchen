@@ -113,6 +113,21 @@ export class RecipeDetailDto extends RecipeSummaryDto {
   @ApiPropertyOptional({ description: '一句话卖点（合规文案）' })
   sellingPoint?: string;
 
+  @ApiPropertyOptional({ description: '纯文本制作步骤（历史食谱兜底）' })
+  productionSteps?: string;
+
+  @ApiPropertyOptional({
+    description: '结构化制作步骤（DIY 制作单优先按此渲染）',
+    type: [Object],
+  })
+  productionStepsList?: Array<{
+    sortOrder: number;
+    instruction: string;
+    durationMinutes: number | null;
+    temperatureC: number | null;
+    equipment: string | null;
+  }>;
+
   @ApiPropertyOptional({ example: 'HIGH_ACTIVITY_ADULT' })
   selectedLifeStage?: string;
 

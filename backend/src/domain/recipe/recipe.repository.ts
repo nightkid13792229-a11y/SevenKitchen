@@ -69,6 +69,8 @@ export interface Recipe {
   nutritionDetailedData?: any;
   description?: string | null;
   sellingPoint?: string | null;
+  productionSteps?: string | null;
+  productionStepsJson?: unknown;
   /** 定制线标记（2026-11-29：定制详情不再返回卖点） */
   isCustomRecipe?: boolean;
   viewCount?: number;

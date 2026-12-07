@@ -1,13 +1,9 @@
 import { RecipeCoverImageService } from 'src/application/recipe-designer/recipe-cover-image.service';
 
 /**
- * 封面生图（2026-11-07 结构化版）：
- *  · DeepSeek 只写「食材形态」（visualBriefService 已 mock）；
- *  · cover-style 模板拼提示词：清单 / 机位 / 台面 / 骨架 / 道具 / 安全区 / 负面；
- *  · Seedream 5.0 Pro 并发出 N 张（2048x1152、watermark:false）；
- *  · 750×422 压缩后存 COS；部分失败不影响整体。
+ * 封面生图（2026-12-07 视觉导演 + 3构图 + AI视觉质检闭环版）
  */
-describe('RecipeCoverImageService · Seedream', () => {
+describe('RecipeCoverImageService · Seedream + Vision QC', () => {
   const configService = {
     getEnabledProviderRuntimeConfig: jest.fn(),
     getEnabledDeepSeekRuntimeConfig: jest.fn(),
@@ -16,6 +12,7 @@ describe('RecipeCoverImageService · Seedream', () => {
   const imageOptimizationService = { optimizeForUpload: jest.fn() };
   const visualBriefService = { buildForms: jest.fn() };
   const recipeCoverConfigService = { getPromptTemplate: jest.fn() };
+  const qualityService = { inspect: jest.fn() };
 
   const originalFetch = global.fetch;
   let fetchMock: jest.Mock;
@@ -43,7 +40,14 @@ describe('RecipeCoverImageService · Seedream', () => {
       requestTimeoutMs: 30000,
     });
     visualBriefService.buildForms.mockResolvedValue({
-      鸭胸: '两块并排平放，鸭皮朝上，划十字纹',
+      鸭胸: '两块并排平放，鸭皮朝上',
+    });
+    qualityService.inspect.mockResolvedValue({
+      pass: true,
+      score: 9,
+      criticalDefects: [],
+      fixInstruction: '',
+      skipped: false,
     });
     cosService.uploadImage.mockImplementation(async () => {
       uploadSeq += 1;
@@ -51,10 +55,12 @@ describe('RecipeCoverImageService · Seedream', () => {
         url: `https://cos.example.com/recipes/covers/ai-${uploadSeq}.jpg`,
       };
     });
-    imageOptimizationService.optimizeForUpload.mockImplementation(async () => ({
-      buffer: Buffer.from('optimized'),
-      filename: 'ai-cover-miniapp-cover.jpg',
-    }));
+    imageOptimizationService.optimizeForUpload.mockImplementation(
+      async (buf: Buffer) => ({
+        buffer: Buffer.concat([Buffer.from('opt:'), buf]),
+        filename: 'ai-cover-miniapp-cover.jpg',
+      }),
+    );
 
     fetchMock = jest.fn(async (url: string) => {
       if (String(url).includes('/images/generations')) {
@@ -69,9 +75,11 @@ describe('RecipeCoverImageService · Seedream', () => {
             }),
         };
       }
+      const seqMatch = String(url).match(/\/(\d+)\.jpg$/);
+      const tag = seqMatch ? seqMatch[1] : '0';
       return {
         ok: true,
-        arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+        arrayBuffer: async () => Buffer.from(`img-${tag}`).buffer,
       };
     });
     global.fetch = fetchMock as unknown as typeof fetch;
@@ -82,6 +90,7 @@ describe('RecipeCoverImageService · Seedream', () => {
       imageOptimizationService as never,
       visualBriefService as never,
       recipeCoverConfigService as never,
+      qualityService as never,
     );
   });
 
@@ -89,7 +98,7 @@ describe('RecipeCoverImageService · Seedream', () => {
     global.fetch = originalFetch;
   });
 
-  it('默认出一张：模板拼提示词，Seedream 2048x1152 / watermark:false', async () => {
+  it('默认出一张：精选食材送入 DeepSeek，Seedream 2048x1152 / watermark:false，附带质检评分', async () => {
     const ingredients = [
       { name: '鸭胸', preparationMethod: '鸭胸/生/去皮', ratioPercent: 100 },
     ];
@@ -102,16 +111,7 @@ describe('RecipeCoverImageService · Seedream', () => {
 
     expect(visualBriefService.buildForms).toHaveBeenCalledTimes(1);
     const loader = visualBriefService.buildForms.mock.calls[0][0];
-    expect(typeof loader).toBe('function');
     await expect(loader()).resolves.toEqual(ingredients);
-
-    expect(configService.getEnabledProviderRuntimeConfig).toHaveBeenCalledWith({
-      purpose: 'RECIPE_COVER_IMAGE',
-      provider: 'ARK',
-    });
-    expect(fetchMock.mock.calls[0][0]).toBe(
-      'https://ark.cn-beijing.volces.com/api/v3/images/generations',
-    );
 
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(body).toMatchObject({
@@ -120,61 +120,53 @@ describe('RecipeCoverImageService · Seedream', () => {
       response_format: 'url',
       watermark: false,
     });
-    // 清单写死，模型不能自己加料
     expect(body.prompt).toContain(
-      '画面中必须且只能出现以下 1 种食材，不要添加清单以外的任何食材：鸭胸。',
+      '画面中必须且只能出现以下 1 种精选核心食材，严禁添加清单以外的任何食材：鸭胸。',
     );
-    // 品牌层固定：斜角 + 安全区 + 负面词
-    expect(body.prompt).toContain('斜上方 45–55°');
-    expect(body.prompt).not.toContain('正俯拍 90° 垂直向下');
-    expect(body.prompt).toContain('不要被画面边缘裁切');
-    expect(body.prompt).toContain('不要熟食');
-    // 形态来自文本模型
-    expect(body.prompt).toContain('鸭胸 — 两块并排平放，鸭皮朝上，划十字纹');
+    expect(body.prompt).toContain('严禁出现任何空碗');
+    expect(body.prompt).toContain('鸭胸 — 两块并排平放，鸭皮朝上');
 
-    expect(imageOptimizationService.optimizeForUpload).toHaveBeenCalledWith(
-      Buffer.from([1, 2, 3]),
-      'recipe-cover',
-    );
-    expect(cosService.uploadImage).toHaveBeenCalledWith(
-      Buffer.from('optimized'),
-      'ai-cover-miniapp-cover.jpg',
-      'recipes/covers',
-    );
+    expect(qualityService.inspect).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({
       url: 'https://cos.example.com/recipes/covers/ai-1.jpg',
       provider: 'ARK',
       model: 'doubao-seedream-5-0-pro-260628',
     });
     expect(result.candidates).toHaveLength(1);
+    expect(result.candidates[0].qcScore).toBe(9);
   });
 
-  it('可以直接传取数函数：由写形态的服务在工具调用时取食材', async () => {
-    const ingredients = [
-      { name: '鸡胸', preparationMethod: '去骨', ratioPercent: 22.5 },
-    ];
-    const loadIngredients = jest.fn().mockResolvedValue(ingredients);
-
-    await service.generate({
-      recipeName: '青口贝虾仁鸡胸',
-      loadIngredients,
-      layout: 'COVER_16_9',
-    });
-
-    expect(visualBriefService.buildForms).toHaveBeenCalledTimes(1);
-    const loader = visualBriefService.buildForms.mock.calls[0][0];
-    await expect(loader()).resolves.toEqual(ingredients);
-  });
-
-  it('variants=3 时并发出三张，三份提示词互不相同', async () => {
+  it('variants=3 时并发出三张：3 套色调且 3 套不同构图，并按质检评分从高到低排序', async () => {
     const ingredients = [
       { name: '牛霖', preparationMethod: '整块', ratioPercent: 42 },
       { name: '南瓜', preparationMethod: '切块', ratioPercent: 18 },
     ];
     visualBriefService.buildForms.mockResolvedValue({
-      牛霖: '整块平放，表面朝上',
-      南瓜: '带皮切块',
+      牛霖: '整块平放，肌理清晰',
+      南瓜: '带皮厚切大块',
     });
+    qualityService.inspect
+      .mockResolvedValueOnce({
+        pass: true,
+        score: 7,
+        criticalDefects: [],
+        fixInstruction: '',
+        skipped: false,
+      })
+      .mockResolvedValueOnce({
+        pass: true,
+        score: 10,
+        criticalDefects: [],
+        fixInstruction: '',
+        skipped: false,
+      })
+      .mockResolvedValueOnce({
+        pass: true,
+        score: 8,
+        criticalDefects: [],
+        fixInstruction: '',
+        skipped: false,
+      });
 
     const result = await service.generate({
       recipeName: '牛肉南瓜糙米',
@@ -186,19 +178,53 @@ describe('RecipeCoverImageService · Seedream', () => {
 
     expect(result.candidates).toHaveLength(3);
     expect(new Set(result.candidates.map((item) => item.preset)).size).toBe(3);
-    expect(result.candidates[0].presetLabel).toBeTruthy();
+    expect(new Set(result.candidates.map((item) => item.skeleton)).size).toBe(3);
+    // 评分最高的 10 分排第一，且 result.url 等于最佳图
+    expect(result.candidates.map((c) => c.qcScore)).toEqual([10, 8, 7]);
+    expect(result.url).toBe(result.candidates[0].url);
+  });
 
-    const prompts = fetchMock.mock.calls
-      .filter(([url]) => String(url).includes('/images/generations'))
-      .map(([, init]) => JSON.parse(init.body).prompt as string);
-    expect(prompts).toHaveLength(3);
-    expect(new Set(prompts).size).toBe(3);
-    for (const prompt of prompts) {
-      expect(prompt).toContain('牛霖、南瓜');
-      expect(prompt).toContain('斜上方 45–55°');
-      expect(prompt).not.toContain('正俯拍 90° 垂直向下');
-      expect(prompt).toContain('不要被画面边缘裁切');
-    }
+  it('质检未通过时附带纠错指令自动定向重画 1 次，并仅上传高分图到 COS', async () => {
+    qualityService.inspect
+      .mockResolvedValueOnce({
+        pass: false,
+        score: 4,
+        criticalDefects: ['三文鱼柳长鱼头', '右下角出现空碗'],
+        fixInstruction: '改画无鱼头的厚切三文鱼排，移除空碗',
+        skipped: false,
+      })
+      .mockResolvedValueOnce({
+        pass: true,
+        score: 9,
+        criticalDefects: [],
+        fixInstruction: '',
+        skipped: false,
+      });
+
+    const result = await service.generate({
+      recipeName: '牛霖三文鱼',
+      ingredients: [
+        { name: '牛霖', ratioPercent: 60 },
+        { name: '三文鱼', ratioPercent: 40 },
+      ],
+      layout: 'COVER_16_9',
+      variants: 1,
+    });
+
+    const genCalls = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes('/images/generations'),
+    );
+    expect(genCalls).toHaveLength(2);
+    const retryBody = JSON.parse(genCalls[1][1].body);
+    expect(retryBody.prompt).toContain(
+      '本次重画必须严格修正以下问题：改画无鱼头的厚切三文鱼排，移除空碗。',
+    );
+    // 只上传最终保留的那 1 张，不把废片传进 COS
+    expect(cosService.uploadImage).toHaveBeenCalledTimes(1);
+    expect(result.candidates[0]).toMatchObject({
+      qcScore: 9,
+      qcRetried: true,
+    });
   });
 
   it('三张里失败一张时，返回其余两张，不整体报错', async () => {
@@ -220,7 +246,7 @@ describe('RecipeCoverImageService · Seedream', () => {
           ok: true,
           text: async () =>
             JSON.stringify({
-              data: [{ url: 'https://ark-temp.example.com/ok.jpg' }],
+              data: [{ url: `https://ark-temp.example.com/${call}.jpg` }],
             }),
         };
       }

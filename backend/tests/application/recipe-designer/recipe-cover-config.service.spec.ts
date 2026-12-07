@@ -17,14 +17,14 @@ describe('RecipeCoverConfigService', () => {
     jest.clearAllMocks();
   });
 
-  it('没有配置时返回默认提示词', async () => {
+  it('没有配置时返回最新默认提示词', async () => {
     prisma.recipeCoverConfig.findUnique.mockResolvedValue(null);
     const prompt = await service.getPromptTemplate();
     expect(prompt).toContain('get_recipe_ingredients');
-    expect(prompt).toContain('自然、原始、完整形态');
     expect(prompt).toContain('不要看食谱里的预处理字段');
-    expect(prompt).toContain('整块/大块');
-    expect(prompt).toContain('不要写：摆放位置');
+    expect(prompt).toContain('厚切带皮鱼排');
+    expect(prompt).toContain('不画鱼头');
+    expect(prompt).toContain('干净盛放在小陶碗里');
     expect(prompt).toBe(DEFAULT_RECIPE_COVER_PROMPT);
   });
 
@@ -37,29 +37,25 @@ describe('RecipeCoverConfigService', () => {
     );
   });
 
-  it('线上残留的旧默认提示词（带鸭心/南瓜/西兰花私货）自动回退到新默认', async () => {
-    prisma.recipeCoverConfig.findUnique.mockResolvedValue({
+  it('线上残留的旧默认提示词自动回退到新默认（含 2026-11-18 整条鱼旧版）', async () => {
+    prisma.recipeCoverConfig.findUnique.mockResolvedValueOnce({
       promptTemplate:
         'You are a commercial food photographer. Put duck heart, duck gizzard and duck liver on three separate small dishes. Broccoli is a tree-like green head.',
     });
-
     await expect(service.getPromptTemplate()).resolves.toBe(
       DEFAULT_RECIPE_COVER_PROMPT,
     );
-  });
 
-  it('线上残留的 2026-11-07 旧默认也自动回退到新版', async () => {
-    prisma.recipeCoverConfig.findUnique.mockResolvedValue({
+    prisma.recipeCoverConfig.findUnique.mockResolvedValueOnce({
       promptTemplate:
-        '你是高端鲜食狗粮品牌的商业食物摄影师兼食物造型师。\n然后为每一种食材写一句「形态说明」。',
+        '你是高端鲜食狗粮品牌的商业食物造型师。\n· 鱼：整条鱼，鱼头鱼尾完整；',
     });
-
     await expect(service.getPromptTemplate()).resolves.toBe(
       DEFAULT_RECIPE_COVER_PROMPT,
     );
   });
 
-  it('返回已保存提示词的 trim 结果', async () => {
+  it('返回已保存自定义提示词的 trim 结果', async () => {
     prisma.recipeCoverConfig.findUnique.mockResolvedValue({
       promptTemplate: '  自定义提示词  ',
     });

@@ -22,9 +22,9 @@ interface ImagePresetConfig {
 const IMAGE_PRESETS: Record<ImageUploadPreset, ImagePresetConfig> = {
   'recipe-cover': {
     suffix: 'miniapp-cover',
-    width: 750,
-    height: 422,
-    maxBytes: 160 * 1024,
+    width: 1080,
+    height: 608,
+    maxBytes: 240 * 1024,
   },
   'home-header-bg': {
     suffix: 'home-header',
@@ -34,7 +34,7 @@ const IMAGE_PRESETS: Record<ImageUploadPreset, ImagePresetConfig> = {
   },
 };
 
-const JPEG_QUALITY_STEPS = [82, 76, 70, 64, 58, 52, 46, 40, 34];
+const JPEG_QUALITY_STEPS = [86, 80, 74, 68, 62, 56, 50, 44, 38];
 
 @Injectable()
 export class ImageOptimizationService {

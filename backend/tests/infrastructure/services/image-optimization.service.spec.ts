@@ -82,10 +82,10 @@ describe('ImageOptimizationService', () => {
     expect(output.filename).toMatch(/^source-cover-miniapp-cover\.jpg$/);
     expect(output.contentType).toBe('image/jpeg');
     expect(metadata.format).toBe('jpeg');
-    expect(metadata.width).toBe(750);
-    expect(metadata.height).toBe(422);
+    expect(metadata.width).toBe(1080);
+    expect(metadata.height).toBe(608);
     expect(output.buffer.length).toBeLessThan(input.length);
-    expect(output.buffer.length).toBeLessThanOrEqual(160 * 1024);
+    expect(output.buffer.length).toBeLessThanOrEqual(240 * 1024);
   });
 
   it('creates a lightweight fixed-size jpeg for the home banner', async () => {

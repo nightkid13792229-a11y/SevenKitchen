@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   AgentProviderConfigService,
   ARK_PROVIDER,
@@ -10,6 +10,10 @@ import { ImageOptimizationService } from '../../infrastructure/services/image-op
 import { RecipeCoverConfigService } from './recipe-cover-config.service';
 import { RecipeCoverVisualBriefService } from './recipe-cover-visual-brief.service';
 import {
+  RecipeCoverQualityService,
+  type CoverQualityReport,
+} from './recipe-cover-quality.service';
+import {
   buildRecipeCoverPrompt,
   type RecipeCoverIngredient,
   type RecipeCoverSupplement,
@@ -20,6 +24,7 @@ import {
   getCoverSkeleton,
   MAX_COVER_VARIANTS,
   pickCoverVariants,
+  selectCoverIngredients,
   variantKey,
   type CoverPresetId,
   type CoverSkeletonId,
@@ -40,7 +45,10 @@ const MAX_VARIANTS = MAX_COVER_VARIANTS;
 const RECENT_VARIANTS_KEEP = 6;
 const RECENT_DEDUPE_KEYS = 200;
 
-/** 画面比例：COVER_16_9 走 750×422 压缩；SQUARE 仅兼容旧调用 */
+/** 视觉质检未通过时，单张候选最多定向重画 1 次（严控成本与耗时） */
+const MAX_QC_RETRIES_PER_VARIANT = 1;
+
+/** 画面比例：COVER_16_9 走 recipe-cover 压缩预设；SQUARE 仅兼容旧调用 */
 export type RecipeCoverLayout = 'SQUARE' | 'COVER_16_9';
 
 export interface GenerateRecipeCoverInput {
@@ -51,7 +59,7 @@ export interface GenerateRecipeCoverInput {
   foodNames?: string[];
   /** 系列 / 定制封面的完整食材数据（名字 / 部位状态预处理 / 占比） */
   ingredients?: RecipeCoverIngredient[];
-  /** 补剂（可选）：只在边缘小碟里表现粉/胶囊/油，不出现品牌包装 */
+  /** 补剂（可选）：仅在食品极少时克制点缀天然形态，不堆白粉碟 */
   supplements?: RecipeCoverSupplement[];
   /**
    * 工具取数：写提示词的服务在模型调用 `get_recipe_ingredients` 时才取。
@@ -67,35 +75,45 @@ export interface GenerateRecipeCoverInput {
   dedupeKey?: string;
 }
 
-/** 一张候选：URL + 用了哪套预设/骨架（前台给运营看的标签） */
+/** 一张候选：URL + 用了哪套预设/构图骨架 + 可选视觉质检评分 */
 export interface RecipeCoverCandidate {
   url: string;
   preset: CoverPresetId;
   presetLabel: string;
   skeleton: CoverSkeletonId;
   skeletonLabel: string;
+  /** 视觉 AI 质检综合评分（1–10）；质检跳过时不返回 */
+  qcScore?: number;
+  /** 是否经历过质检定向重画 */
+  qcRetried?: boolean;
 }
 
 export interface GenerateRecipeCoverResult {
   url: string;
   provider: string;
   model: string;
-  /** 本次出的候选；单张时长度也是 1 */
+  /** 本次出的候选（已按质检评分从高到低排序）；单张时长度也是 1 */
   candidates: RecipeCoverCandidate[];
 }
 
+interface CoverRenderJob {
+  variant: CoverVariant | null;
+  prompt: string;
+  expectedIngredients: string[];
+  heroName?: string;
+  buildRetryPrompt: (fixInstruction: string) => string;
+}
+
 /**
- * AI 生成食谱封面（DeepSeek 写形态 + 模板拼提示词 + Seedream 5.0 Pro）
+ * AI 生成食谱封面（视觉导演选材 + DeepSeek 写形态 + 3预设×3构图 + Seedream 5.0 Pro + 视觉 AI 质检闭环）
  *
  * ```
- * ① DeepSeek 给每样食材写一句形态说明（结构化）
- * ② cover-style.ts 按「品牌层 + 预设 + 骨架」拼成 N 份提示词
- * ③ Seedream 并发出 N 张（2048×1152）
- * ④ 每张立刻下载 → 750×422 压缩 → 转存 COS
+ * ① 视觉导演精选最多 7 种核心上镜食材（同类不扎堆、大鱼画鱼排、内脏进小碗、杜绝空碗）
+ * ② DeepSeek 为精选食材写一句高级造型形态（仅调 1 次）
+ * ③ cover-style.ts 按「品牌层 + 3 预设 × 3 构图骨架」拼成 N 份提示词
+ * ④ Seedream 并发出 N 张（2048×1152）→ 视觉 AI 审图质检 → 明显穿帮自动定向重画 1 次择优
+ * ⑤ 择优后的成图压缩 → 转存 COS → 按质检评分从高到低排序返回
  * ```
- *
- * 并发是有意的：3 张串行要 2–3 分钟，并发约 40–70 秒。
- * 部分失败不整体报错，只要有一张成功就返回，并记日志。
  */
 @Injectable()
 export class RecipeCoverImageService {
@@ -110,6 +128,8 @@ export class RecipeCoverImageService {
     private readonly imageOptimizationService: ImageOptimizationService,
     private readonly visualBriefService: RecipeCoverVisualBriefService,
     private readonly recipeCoverConfigService: RecipeCoverConfigService,
+    @Optional()
+    private readonly qualityService?: RecipeCoverQualityService,
   ) {}
 
   /** DeepSeek / Ark / 提示词三者都就绪才可用 */
@@ -139,7 +159,7 @@ export class RecipeCoverImageService {
         provider: ARK_PROVIDER,
       });
 
-    // 系列 / 定制：DeepSeek 通过工具取食材再写形态；旧入口才走 foodNames
+    // 系列 / 定制：视觉导演精选后由 DeepSeek 写形态；旧入口才走 foodNames
     const inlineIngredients = input.ingredients ?? [];
     const loadIngredients =
       input.loadIngredients ??
@@ -151,39 +171,48 @@ export class RecipeCoverImageService {
       Math.min(MAX_VARIANTS, Math.round(Number(input.variants) || 1)),
     );
 
-    const jobs = loadIngredients
+    const jobs: CoverRenderJob[] = loadIngredients
       ? await this.buildVariantJobs(input, loadIngredients, variantCount)
       : [
           {
-            variant: null as CoverVariant | null,
+            variant: null,
             prompt: buildRecipeCoverPrompt({
               recipeName: input.recipeName,
               lifeStageLabels: input.lifeStageLabels,
               foodNames: input.foodNames,
               ingredients: input.ingredients,
             }),
+            expectedIngredients: (input.foodNames ?? []).filter(Boolean),
+            heroName: input.foodNames?.[0],
+            buildRetryPrompt: (fix) =>
+              `${buildRecipeCoverPrompt({
+                recipeName: input.recipeName,
+                lifeStageLabels: input.lifeStageLabels,
+                foodNames: input.foodNames,
+                ingredients: input.ingredients,
+              })} Strictly fix: ${fix}`,
           },
         ];
 
     this.logger.log(
       `[cover] 开始生成：${input.recipeName}（${jobs.length} 张：${jobs
-        .map((job) =>
-          job.variant ? variantKey(job.variant) : 'legacy',
-        )
+        .map((job) => (job.variant ? variantKey(job.variant) : 'legacy'))
         .join(' / ')}）`,
     );
 
-    // ① 并发出图；部分失败不影响整体
+    // ① 并发出图 + 视觉质检闭环；部分失败不影响整体
     const settled = await Promise.allSettled(
-      jobs.map(async (job) => ({
+      jobs.map(async (job, index) => ({
         job,
-        url: await this.renderOne(config, job.prompt, layout),
+        index,
+        rendered: await this.renderWithQualityCheck(config, job, layout),
       })),
     );
 
     const successes: Array<{
-      job: (typeof jobs)[number];
-      url: string;
+      job: CoverRenderJob;
+      index: number;
+      rendered: { url: string; qcScore?: number; qcRetried?: boolean };
     }> = [];
     const failures: unknown[] = [];
     for (const item of settled) {
@@ -212,23 +241,44 @@ export class RecipeCoverImageService {
       this.rememberVariants(input, jobs);
     }
 
-    const candidates: RecipeCoverCandidate[] = successes.map(({ job, url }) => {
-      const preset = job.variant
-        ? getCoverPreset(job.variant.preset)
-        : null;
-      const skeleton = job.variant
-        ? getCoverSkeleton(job.variant.skeleton)
-        : getCoverSkeleton('HERO_ARC');
-      return {
-        url,
-        preset: job.variant?.preset ?? 'STONE_WARM',
-        presetLabel: preset?.label ?? '默认',
-        skeleton: job.variant?.skeleton ?? 'HERO_ARC',
-        skeletonLabel: skeleton.label,
-      };
+    // ② 按视觉质检评分从高到低排序，默认把最佳成片排在第一位
+    successes.sort((a, b) => {
+      const scoreA = a.rendered.qcScore ?? -1;
+      const scoreB = b.rendered.qcScore ?? -1;
+      if (scoreB !== scoreA) return scoreB - scoreA;
+      return a.index - b.index;
     });
 
-    this.logger.log(`[cover] 生成完成：${candidates.map((c) => c.url).join(' , ')}`);
+    const candidates: RecipeCoverCandidate[] = successes.map(
+      ({ job, rendered }) => {
+        const preset = job.variant
+          ? getCoverPreset(job.variant.preset)
+          : null;
+        const skeleton = job.variant
+          ? getCoverSkeleton(job.variant.skeleton)
+          : getCoverSkeleton('HERO_ARC');
+        return {
+          url: rendered.url,
+          preset: job.variant?.preset ?? 'STONE_WARM',
+          presetLabel: preset?.label ?? '默认',
+          skeleton: job.variant?.skeleton ?? 'HERO_ARC',
+          skeletonLabel: skeleton.label,
+          ...(typeof rendered.qcScore === 'number'
+            ? { qcScore: rendered.qcScore }
+            : {}),
+          ...(rendered.qcRetried ? { qcRetried: true } : {}),
+        };
+      },
+    );
+
+    this.logger.log(
+      `[cover] 生成完成：${candidates
+        .map(
+          (c) =>
+            `${c.url}${typeof c.qcScore === 'number' ? `(qc=${c.qcScore}${c.qcRetried ? ',retried' : ''})` : ''}`,
+        )
+        .join(' , ')}`,
+    );
 
     return {
       url: candidates[0].url,
@@ -239,43 +289,58 @@ export class RecipeCoverImageService {
   }
 
   /**
-   * 每张候选需要什么提示词：一份食材形态 + N 个「预设 × 骨架」。
-   * 文本模型只调用一次，三张共用同一份形态说明，省时也保证三张是同一道菜。
+   * 视觉导演精选食材 → DeepSeek 写形态（只调 1 次）→ 拼成 N 个互不相同的「预设 × 构图骨架」提示词。
    */
   private async buildVariantJobs(
     input: GenerateRecipeCoverInput,
     loadIngredients: () => Promise<RecipeCoverIngredient[]>,
     variantCount: number,
-  ): Promise<Array<{ variant: CoverVariant | null; prompt: string }>> {
+  ): Promise<CoverRenderJob[]> {
     const raw = await loadIngredients();
-    const ingredients = [...raw]
+    const sorted = [...raw]
       .filter((item) => String(item?.name ?? '').trim())
       .sort(
         (a, b) => Number(b.ratioPercent ?? 0) - Number(a.ratioPercent ?? 0),
       );
 
-    if (ingredients.length === 0) {
+    if (sorted.length === 0) {
       throw new BadRequestException('这个食谱没有可用于生成封面的食材');
     }
 
+    // 视觉导演先做减法（最多 7 种核心上镜食材），DeepSeek 只为真正上镜的食材写形态
+    const curated = selectCoverIngredients(sorted);
+    const curatedNames = curated.map((item) => item.name);
+    const heroName = curatedNames[0];
+
     const forms = await this.visualBriefService.buildForms(
-      async () => ingredients,
+      async () => curated,
     );
     const variants = pickCoverVariants(
       variantCount,
       this.recentVariants.get(this.dedupeKeyOf(input)) ?? [],
     );
 
-    return variants.map((variant) => ({
-      variant,
-      prompt: buildCoverPrompt({
-        ingredients,
-        supplements: input.supplements ?? [],
-        forms,
-        preset: getCoverPreset(variant.preset),
-        skeleton: getCoverSkeleton(variant.skeleton),
-      }),
-    }));
+    return variants.map((variant) => {
+      const preset = getCoverPreset(variant.preset);
+      const skeleton = getCoverSkeleton(variant.skeleton);
+      const build = (fixInstruction?: string) =>
+        buildCoverPrompt({
+          ingredients: curated,
+          supplements: input.supplements ?? [],
+          forms,
+          preset,
+          skeleton,
+          fixInstruction,
+        });
+
+      return {
+        variant,
+        prompt: build(),
+        expectedIngredients: curatedNames,
+        heroName,
+        buildRetryPrompt: (fixInstruction: string) => build(fixInstruction),
+      };
+    });
   }
 
   private dedupeKeyOf(input: GenerateRecipeCoverInput): string {
@@ -303,12 +368,105 @@ export class RecipeCoverImageService {
     }
   }
 
-  /** 一张：生图 → 下载 → 压缩（16:9）→ 转存 COS */
-  private async renderOne(
-    config: { baseUrl: string; model: string; apiKey: string; requestTimeoutMs: number },
-    prompt: string,
+  /**
+   * 单张出图 + 视觉 AI 质检闭环：
+   *  ① 出图 → 下载
+   *  ② 视觉质检：发现鱼柳长鱼头、空碗、文字乱码等硬伤时，附带纠错指令自动重画最多 1 次
+   *  ③ 对比两次评分，保留更优者 → 压缩 → 转存 COS（未采用的废片绝不上传 COS）
+   */
+  private async renderWithQualityCheck(
+    config: {
+      baseUrl: string;
+      model: string;
+      apiKey: string;
+      requestTimeoutMs: number;
+    },
+    job: CoverRenderJob,
     layout: RecipeCoverLayout,
-  ): Promise<string> {
+  ): Promise<{ url: string; qcScore?: number; qcRetried?: boolean }> {
+    let bestBuffer = await this.generateAndDownload(config, job.prompt);
+    let bestReport: CoverQualityReport | null = null;
+    let qcRetried = false;
+
+    if (this.qualityService) {
+      bestReport = await this.qualityService.inspect({
+        imageBuffer: bestBuffer,
+        expectedIngredients: job.expectedIngredients,
+        heroName: job.heroName,
+      });
+
+      let retries = 0;
+      while (
+        !bestReport.skipped &&
+        !bestReport.pass &&
+        retries < MAX_QC_RETRIES_PER_VARIANT
+      ) {
+        retries += 1;
+        qcRetried = true;
+        const reason =
+          bestReport.fixInstruction ||
+          bestReport.criticalDefects.join('；') ||
+          '修正畸形食材、去掉空碗并保持画面克制留白';
+        this.logger.warn(
+          `[cover-qc] 质检未通过（score=${bestReport.score}，问题：${bestReport.criticalDefects.join(
+            '；',
+          )}），定向重画：${reason}`,
+        );
+
+        try {
+          const retryPrompt = job.buildRetryPrompt(reason);
+          const retryBuffer = await this.generateAndDownload(
+            config,
+            retryPrompt,
+          );
+          const retryReport = await this.qualityService.inspect({
+            imageBuffer: retryBuffer,
+            expectedIngredients: job.expectedIngredients,
+            heroName: job.heroName,
+          });
+
+          if (this.isBetterCandidate(retryReport, bestReport)) {
+            bestBuffer = retryBuffer;
+            bestReport = retryReport;
+          }
+        } catch (error: any) {
+          this.logger.warn(
+            `[cover-qc] 定向重画失败，保留首版成图：${error?.message || String(error)}`,
+          );
+          break;
+        }
+      }
+    }
+
+    const url = await this.optimizeAndUpload(bestBuffer, layout);
+    return {
+      url,
+      ...(bestReport && !bestReport.skipped && bestReport.score !== null
+        ? { qcScore: bestReport.score }
+        : {}),
+      ...(qcRetried ? { qcRetried: true } : {}),
+    };
+  }
+
+  private isBetterCandidate(
+    candidate: CoverQualityReport,
+    currentBest: CoverQualityReport,
+  ): boolean {
+    if (candidate.skipped) return false;
+    if (candidate.pass && !currentBest.pass) return true;
+    if (!candidate.pass && currentBest.pass) return false;
+    return (candidate.score ?? 0) >= (currentBest.score ?? 0);
+  }
+
+  private async generateAndDownload(
+    config: {
+      baseUrl: string;
+      model: string;
+      apiKey: string;
+      requestTimeoutMs: number;
+    },
+    prompt: string,
+  ): Promise<Buffer> {
     const { url: temporaryUrl } = await callSeedreamImage({
       baseUrl: config.baseUrl,
       model: config.model,
@@ -322,8 +480,13 @@ export class RecipeCoverImageService {
       watermark: false,
     });
 
-    const buffer = await this.downloadTemporaryImage(temporaryUrl);
+    return this.downloadTemporaryImage(temporaryUrl);
+  }
 
+  private async optimizeAndUpload(
+    buffer: Buffer,
+    layout: RecipeCoverLayout,
+  ): Promise<string> {
     let uploadBuffer = buffer;
     let uploadFilename = `ai-cover-${Date.now()}.jpg`;
     if (layout === 'COVER_16_9') {

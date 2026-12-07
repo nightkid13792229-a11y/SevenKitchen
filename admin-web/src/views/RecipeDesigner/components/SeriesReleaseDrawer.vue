@@ -124,12 +124,16 @@
         <div v-if="aiCoverCandidates.length > 0" class="series-release__ai-preview">
           <div class="series-release__ai-candidates">
             <div
-              v-for="candidate in aiCoverCandidates"
+              v-for="(candidate, index) in aiCoverCandidates"
               :key="candidate.url"
               class="series-release__ai-candidate"
               :class="{ 'is-active': aiCoverSelectedUrl === candidate.url }"
               @click="aiCoverSelectedUrl = candidate.url"
             >
+              <span
+                v-if="index === 0 && typeof candidate.qcScore === 'number'"
+                class="series-release__ai-candidate-badge"
+              >AI 优选</span>
               <img
                 :src="candidate.url"
                 alt="AI 生成封面候选"
@@ -139,6 +143,7 @@
               <span class="series-release__ai-candidate-label">
                 {{ candidate.presetLabel }}
                 <template v-if="candidate.skeletonLabel"> · {{ candidate.skeletonLabel }}</template>
+                <template v-if="typeof candidate.qcScore === 'number'"> · {{ candidate.qcScore }}分</template>
               </span>
             </div>
           </div>
@@ -1161,8 +1166,15 @@ defineExpose({ loadReadiness })
 }
 .series-release__ai-candidates { display: flex; gap: 10px; flex-wrap: wrap; }
 .series-release__ai-candidate {
+  position: relative;
   width: 176px; padding: 6px; border: 2px solid transparent; border-radius: 8px;
   background: #fff; cursor: pointer;
+}
+.series-release__ai-candidate-badge {
+  position: absolute; top: 10px; left: 10px; z-index: 1;
+  padding: 1px 6px; border-radius: 999px;
+  background: rgba(30, 58, 47, 0.88); color: #fff;
+  font-size: 10px; line-height: 1.5;
 }
 .series-release__ai-candidate.is-active { border-color: #409eff; }
 .series-release__ai-candidate-image {

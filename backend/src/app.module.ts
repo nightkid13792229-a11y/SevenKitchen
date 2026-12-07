@@ -107,6 +107,7 @@ import { CoverReferenceService } from './application/recipe-designer/cover-refer
 import { CoverTrashService } from './application/recipe-designer/cover-trash.service';
 import { RecipeCoverConfigService } from './application/recipe-designer/recipe-cover-config.service';
 import { RecipeCoverImageService } from './application/recipe-designer/recipe-cover-image.service';
+import { RecipeCoverQualityService } from './application/recipe-designer/recipe-cover-quality.service';
 import { RecipeCoverVisualBriefService } from './application/recipe-designer/recipe-cover-visual-brief.service';
 import { SeriesCoverImageService } from './application/recipe-designer/series-cover-image.service';
 import { InMemoryAddressRepository } from './infrastructure/repositories/in-memory-address.repository';
@@ -643,6 +644,7 @@ validatePrismaConfig();
     DesignRecipeCoverImageService,
     RecipeCoverConfigService,
     RecipeCoverImageService,
+    RecipeCoverQualityService,
     RecipeCoverVisualBriefService,
     SeriesCoverImageService,
     AddressService,

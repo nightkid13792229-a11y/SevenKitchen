@@ -543,6 +543,10 @@ export interface AiCoverCandidate {
   presetLabel: string
   skeleton: string
   skeletonLabel: string
+  /** 视觉 AI 质检综合评分（1–10）；质检跳过时缺省 */
+  qcScore?: number
+  /** 是否经历过质检定向重画 */
+  qcRetried?: boolean
 }
 
 /** AI 生成系列封面的结果（2026-10-27，POST /admin/recipe-series/:id/ai-cover） */

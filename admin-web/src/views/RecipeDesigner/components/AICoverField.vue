@@ -59,21 +59,29 @@
     >
       <div class="ai-cover-candidates">
         <div
-          v-for="candidate in candidates"
+          v-for="(candidate, index) in candidates"
           :key="candidate.url"
           class="ai-cover-candidate"
           :class="{ 'is-active': selectedUrl === candidate.url }"
           @click="selectedUrl = candidate.url"
         >
+          <span
+            v-if="index === 0 && typeof candidate.qcScore === 'number'"
+            class="ai-cover-candidate__badge"
+          >AI 优选</span>
           <img :src="candidate.url" class="ai-cover-candidate__img" />
           <div class="ai-cover-candidate__label">
             {{ candidate.presetLabel }}
             <span v-if="candidate.skeletonLabel">· {{ candidate.skeletonLabel }}</span>
+            <span
+              v-if="typeof candidate.qcScore === 'number'"
+              class="ai-cover-candidate__score"
+            >· {{ candidate.qcScore }}分</span>
           </div>
         </div>
       </div>
       <div class="ai-cover-candidates__hint">
-        每张的摆法不同，先看哪张最像这道菜；没选中的会自动丢弃。
+        3 种不同构图与光影，已自动质检择优并按推荐顺序排列；没选中的会自动丢弃。
       </div>
       <template #footer>
         <el-button @click="discardPreview">都不要</el-button>
@@ -291,12 +299,29 @@ defineExpose({
   gap: 14px;
 }
 .ai-cover-candidate {
+  position: relative;
   border: 2px solid transparent;
   border-radius: 8px;
   overflow: hidden;
   cursor: pointer;
   background: #fafafa;
   transition: border-color 0.15s ease;
+}
+.ai-cover-candidate__badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(30, 58, 47, 0.88);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.ai-cover-candidate__score {
+  color: #1e3a2f;
+  font-weight: 500;
 }
 .ai-cover-candidate.is-active {
   border-color: #1e3a2f;

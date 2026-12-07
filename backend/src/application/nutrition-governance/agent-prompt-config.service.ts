@@ -16,6 +16,7 @@ import {
 import { buildRecipeNamingSystemPrompt } from '../recipe-designer/recipe-naming.service';
 import {
   DEFAULT_PRODUCTION_STEPS_SYSTEM_PROMPT,
+  PRODUCTION_STEPS_RUNTIME_GUARDRAIL_NOTE,
   RECIPE_PRODUCTION_STEPS_PURPOSE,
 } from '../recipe-designer/recipe-production-steps.service';
 
@@ -77,6 +78,7 @@ const EDITABLE_PROMPT_REGISTRY: Record<
     label: '食谱制作步骤',
     providerPurpose: RECIPE_PRODUCTION_STEPS_PURPOSE,
     getDefault: () => DEFAULT_PRODUCTION_STEPS_SYSTEM_PROMPT,
+    runtimeGuardrailNote: PRODUCTION_STEPS_RUNTIME_GUARDRAIL_NOTE,
   },
 };
 

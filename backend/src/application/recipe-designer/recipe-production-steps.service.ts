@@ -17,31 +17,60 @@ import { AgentProviderConfigService } from '../nutrition-governance/agent-provid
 import { callDeepSeekJson } from './deepseek-chat';
 
 export const RECIPE_PRODUCTION_STEPS_PURPOSE = 'RECIPE_PRODUCTION_STEPS';
-const PRODUCTION_STEPS_TIMEOUT_MS = 30_000;
+export const PRODUCTION_STEPS_RUNTIME_GUARDRAIL_NOTE =
+  '产品线与定制线共用这套制作步骤提示词；输出格式与去序号由系统底层自动保障，这里只需维护家庭厨房撰写规范即可。';
+const DEFAULT_PRODUCTION_STEPS_TIMEOUT_MS = 60_000;
+const MIN_PRODUCTION_STEPS_TIMEOUT_MS = 5_000;
+const MAX_PRODUCTION_STEPS_TIMEOUT_MS = 120_000;
 
 export const DEFAULT_PRODUCTION_STEPS_SYSTEM_PROMPT = [
-  '你是宠物鲜食中央厨房的 SOP 工艺师，根据当前已经定稿落库的配方原料清单与每项食材标注的营养档案形态（生鲜 RAW / 熟制 COOKED 等）生成结构化制作步骤。',
+  '你是宠物鲜食的家庭厨房制作指导师，负责把当前已经定稿的食谱原料清单，写成顾客在家自己动手就能看懂、照着做的制作步骤。面向对象是普通家庭厨房（不是中央厨房或工厂），语言自然、简练、易执行，一步一个明确动作。',
   '',
-  '硬约束：',
-  '1. 只能使用传入的 ingredients 列表与克重，严禁自行增删原料，更不能引用任何历史版本。',
-  '2. RAW 食材必须写明按生重称量再加工；COOKED/STEAMED/BOILED 食材必须写明熟制后按熟重称量。',
-  '3. 主流程只写到「所有原料及补剂充分搅拌均匀」为止（不写分装盒规格、不写设备型号）。',
-  '4. 若传入 editInstruction，必须在当前步骤或原料基础上准确体现该修改意见。',
-  '5. 末尾必须紧跟两条备注步骤：一条「备注 · 分装与保存：…」、一条「备注 · 称重与烹饪推荐：…」。',
-  '6. 输出纯 JSON：{"steps":[{"instruction":"..."}]}，总条数 4~12 条，每条不超过 400 字。',
+  '撰写规范：',
+  '1. 严格对齐当前原料：只使用本次传入的原料清单，严禁自行增删原料，也不要引用任何未在清单中的食材或历史版本。',
+  '2. 严禁写具体用量：所有食材和营养补剂都不写具体克重、毫升数、粒数或比例数字（顾客在制作单里会按份数动态换算重量），只需写清称量口径（如生重、熟重、干重）。',
+  '3. 严格跟随生/熟档案自适应：',
+  '   - 标注为「熟制 / 清蒸 / 水煮」的食材：统一安排在前面的预煮环节，按食材特性写明是否需要提前浸泡（如豆类、难煮谷物）、蒸熟或煮熟并沥水，彻底晾凉至不烫手后，再按熟重称量并切碎、压泥或打碎。',
+  '   - 标注为「生鲜」的食材：不要安排加热或蒸煮，按生重称量后直接清洗、去筋膜并切碎、绞碎或打碎备用。',
+  '   - 标注为「干制品 / 风干 / 冻干」的食材：按干重称量，需要磨粉、打碎或泡发的按实际特性说明。',
+  '   - 若某项原料已填写「预处理」要求，步骤中的处理方式必须与之一致，不得冲突。',
+  '4. 按家庭厨房方式处理食材与补剂：',
+  '   - 根据肉类、内脏、水产、蔬菜、水果、谷物、蛋类、坚果种子等类别，自然说明切碎、绞碎、打碎、压泥或磨粉方式，确保最终能混合均匀；只写处理方式，不写设备型号或容量。',
+  '   - 营养补剂按传入的剂型处理：片剂压碎或磨粉，胶囊拆开或剪开取出内容物，粉剂与液体/油剂直接加入。',
+  '   - 油脂、食用盐及所有营养补剂统一在食材晾凉后的混合环节加入。',
+  '5. 流程终点明确，不写保存与烹饪备注：',
+  '   - 写到「将所有处理好的食材、油脂与营养补剂充分搅拌混合均匀」为止。',
+  '   - 不要写真空封口、分装、贴标，也不要在末尾追加冷冻/冷藏保存、保质期、食用前加热方式等备注（顾客制作单下方已有独立的「储存和烹饪」板块）。',
+  '6. 不编造、不越界：不编造具体烹饪分钟数或精确温度（用「蒸至熟透」「晾至不烫手」等直观标准表达）；不出现品牌名、价格、狗狗信息、疾病名或任何功效宣称。',
+  '7. 响应修改要求：若传入 editInstruction（用户修改要求），必须在满足上述规范的前提下准确体现该要求。',
+  '8. 步数与排版：按原料复杂程度自然控制在 3~8 步（最多不超过 10 步），不要把简单动作拆得太碎，也不要把全程糊成一大段；每条直接写操作正文，不要在开头自己加「1.」「第一步」等序号。',
 ].join('\n');
 
-export const STORAGE_NOTE_STEP_TEXT =
-  '备注 · 分装与保存：冷却至室温后按单餐份量密封分装，冷藏可保存 3 天，冷冻（-18℃ 以下）可保存 30 天；食用前提前置于冷藏室缓慢解冻。';
+const PRODUCTION_STEPS_OUTPUT_FORMAT_SUFFIX = [
+  '',
+  '【系统输出格式要求（由系统自动附加）】',
+  '仅输出纯 JSON，不要包含 Markdown 代码块或任何额外解释，结构必须严格为：',
+  '{"steps":[{"instruction":"单步操作正文（不含开头序号，不超过 400 字）"}]}',
+  '数组总条数 2~12 条。',
+].join('\n');
 
-interface PersistedDraftItemForSteps {
+export function composeProductionStepsSystemPrompt(basePrompt: string): string {
+  const trimmed = String(basePrompt ?? '').trim();
+  const body = trimmed || DEFAULT_PRODUCTION_STEPS_SYSTEM_PROMPT;
+  return `${body}\n${PRODUCTION_STEPS_OUTPUT_FORMAT_SUFFIX}`;
+}
+
+export interface PersistedDraftItemForSteps {
   id: string;
   name: string;
   itemType: string;
-  weightG: number;
+  weightG?: number;
   preparationState: string | null;
+  preparationStateLabel?: string | null;
   category: string | null;
   preparationMethod: string | null;
+  physicalForm?: string | null;
+  isOilBased?: boolean;
 }
 
 export interface GenerateProductionStepsResult {
@@ -49,94 +78,112 @@ export interface GenerateProductionStepsResult {
   productionSteps: ProductionStep[];
   source: 'AI' | 'RULE';
   provider: string | null;
+  fallbackReason?: string | null;
 }
 
-function normalizePreparationLabel(state: string | null | undefined): string {
+const COOKED_STATES = new Set(['COOKED', 'STEAMED', 'BOILED']);
+const DRIED_STATES = new Set(['DRIED', 'AIR_DRIED', 'FREEZE_DRIED']);
+
+export function normalizePreparationLabel(
+  state: string | null | undefined,
+  stateLabel?: string | null,
+): string {
   const upper = String(state ?? '')
     .trim()
     .toUpperCase();
-  if (upper === 'RAW') return '生鲜';
-  if (upper === 'COOKED') return '熟制';
-  if (upper === 'STEAMED') return '清蒸';
-  if (upper === 'BOILED') return '水煮';
-  if (upper === 'DRIED') return '干制品';
+  if (upper === 'RAW') return '生鲜（按生重称量）';
+  if (upper === 'COOKED') return '熟制（预煮晾凉后按熟重称量）';
+  if (upper === 'STEAMED') return '清蒸熟制（蒸熟晾凉后按熟重称量）';
+  if (upper === 'BOILED') return '水煮熟制（煮熟沥水晾凉后按熟重称量）';
+  if (upper === 'DRIED') return '干制品（按干重称量）';
+  if (upper === 'AIR_DRIED') return '风干制品（按干重称量）';
+  if (upper === 'FREEZE_DRIED') return '冻干制品';
+  if (upper === 'SOAKED') return '泡发形态';
   if (upper === 'OIL') return '油脂类';
+  if (upper === 'POWDER') return '粉剂';
+  if (upper === 'CONCENTRATE') return '浓缩液/提取物';
+  if (upper === 'CANNED') return '罐头/即食成品';
   if (upper === 'SUPPLEMENT') return '营养补剂';
+  const customLabel = String(stateLabel ?? '').trim();
+  if (customLabel) return customLabel;
   return upper ? upper : '按配方标准形态';
 }
 
-function buildCookingNoteStep(items: PersistedDraftItemForSteps[]): string {
-  const foodItems = items.filter((item) => item.itemType !== 'SUPPLEMENT');
-  const rawNames = foodItems
-    .filter((item) => String(item.preparationState ?? '').toUpperCase() === 'RAW')
-    .map((item) => item.name);
-  const cookedNames = foodItems
-    .filter((item) =>
-      ['COOKED', 'STEAMED', 'BOILED'].includes(
-        String(item.preparationState ?? '').toUpperCase(),
-      ),
-    )
-    .map((item) => item.name);
-
-  const parts: string[] = [];
-  if (rawNames.length > 0) {
-    parts.push(`${rawNames.join('、')} 按生重称量后切配`);
-  }
-  if (cookedNames.length > 0) {
-    parts.push(`${cookedNames.join('、')} 需熟制后按熟重称量`);
-  }
-  if (parts.length === 0) {
-    parts.push('各食材均严格按当前配比表中标定的营养档案形态称重');
-  }
-  return `备注 · 称重与烹饪推荐：${parts.join('；')}。建议全程采用低温清蒸或少水隔水慢蒸锁住营养（不额外加盐或调味料），熟肉食材蒸熟后连同原汁拌匀即可。`;
+export function normalizeCategoryLabel(
+  category: string | null | undefined,
+): string | null {
+  const upper = String(category ?? '')
+    .trim()
+    .toUpperCase();
+  if (!upper) return null;
+  const map: Record<string, string> = {
+    MEAT: '肉类',
+    ORGAN: '内脏',
+    SEAFOOD: '水产海鲜',
+    VEGETABLE: '蔬菜',
+    FRUIT: '水果',
+    GRAIN: '谷物/豆类',
+    DAIRY: '乳制品',
+    EGG: '蛋类',
+    OIL: '油脂',
+    SUPPLEMENT: '营养补剂',
+    OTHER: '其他食材',
+  };
+  return map[upper] ?? upper;
 }
 
-function isStorageNoteStep(instruction: string): boolean {
-  return (
-    instruction.includes('分装与保存') ||
-    instruction.includes('冷冻') ||
-    instruction.includes('冷藏')
-  );
-}
-
-function isCookingNoteStep(instruction: string): boolean {
-  return (
-    instruction.includes('烹饪推荐') ||
-    instruction.includes('称重与烹饪') ||
-    instruction.includes('喂食与烹饪')
-  );
+export function normalizePhysicalFormLabel(
+  physicalForm: string | null | undefined,
+  isOilBased?: boolean,
+): string | null {
+  const upper = String(physicalForm ?? '')
+    .trim()
+    .toUpperCase();
+  if (!upper) {
+    return isOilBased ? '油剂（直接加入）' : null;
+  }
+  if (upper === 'TABLET') return '片剂（需压碎或磨粉）';
+  if (upper === 'CAPSULE') {
+    return isOilBased
+      ? '油剂胶囊（需剪开挤出内容物）'
+      : '胶囊（需拆开或剪开取出内容物）';
+  }
+  if (upper === 'POWDER') return '粉剂（直接加入）';
+  if (upper === 'LIQUID') {
+    return isOilBased ? '液体油剂（直接加入）' : '液体（直接加入）';
+  }
+  return upper;
 }
 
 /**
- * 保证任意制作步骤数组末尾包含「分装保存备注」与「称重/烹饪推荐备注」两条标准尾注。
+ * 清除模型偶发自带的开头序号（例如「1. 」「第一步：」「（2）」），避免与前端编号重复。
  */
-export function ensureMandatoryTailSteps(
+export function stripLeadingStepPrefix(instruction: string): string {
+  let text = String(instruction ?? '').trim();
+  if (!text) return '';
+  text = text
+    .replace(
+      /^(?:第\s*[0-9一二三四五六七八九十百]+\s*步|步骤\s*[0-9一二三四五六七八九十百]+)\s*[:：.、)）-]?\s*/u,
+      '',
+    )
+    .replace(/^[（(]\s*\d{1,2}\s*[)）]\s*[:：.、-]?\s*/u, '')
+    .replace(/^\d{1,2}\s*[.、:：]\s*/u, '')
+    .replace(/^[-•·]\s+/u, '')
+    .trim();
+  return text;
+}
+
+/**
+ * 清洗、校验并结构化生成出的制作步骤（不强制追加保存/烹饪备注）。
+ */
+export function normalizeGeneratedProductionSteps(
   steps: Array<{ instruction: string }>,
-  items: PersistedDraftItemForSteps[],
 ): ProductionStep[] {
   const cleaned = steps
-    .map((step) => step.instruction.trim())
+    .map((step) => stripLeadingStepPrefix(step.instruction))
     .filter((text) => text.length > 0);
 
-  const hasStorage = cleaned.some(isStorageNoteStep);
-  const hasCooking = cleaned.some(isCookingNoteStep);
-
-  const body = cleaned.filter(
-    (text) => !isStorageNoteStep(text) && !isCookingNoteStep(text),
-  );
-  const tail = cleaned.filter(
-    (text) => isStorageNoteStep(text) || isCookingNoteStep(text),
-  );
-
-  const resultTexts = [...body, ...tail];
-  if (!hasStorage) {
-    resultTexts.push(STORAGE_NOTE_STEP_TEXT);
-  }
-  if (!hasCooking) {
-    resultTexts.push(buildCookingNoteStep(items));
-  }
-
-  const structured = resultTexts.slice(0, 50).map((instruction, index) => ({
+  const structured = cleaned.slice(0, 50).map((instruction, index) => ({
     sortOrder: index + 1,
     instruction,
     durationMinutes: null,
@@ -151,8 +198,24 @@ export function ensureMandatoryTailSteps(
   return validated.steps;
 }
 
+function formatItemWithPrep(item: PersistedDraftItemForSteps): string {
+  const prep = String(item.preparationMethod ?? '').trim();
+  return prep ? `${item.name}（${prep}）` : item.name;
+}
+
+function isOilFood(item: PersistedDraftItemForSteps): boolean {
+  const state = String(item.preparationState ?? '').toUpperCase();
+  const cat = String(item.category ?? '').toUpperCase();
+  return state === 'OIL' || cat === 'OIL' || Boolean(item.isOilBased);
+}
+
 /**
- * 按当前草稿真实落库食材 + 营养档案形态生成确定性厨房步骤（无模型或失败时兜底）。
+ * 按当前草稿真实落库食材 + 营养档案形态生成家庭厨房确定性步骤（AI 不可用或异常时兜底）。
+ *
+ * 口径与 AI 默认提示词完全一致：
+ * - 严格跟随生/熟档案自适应（熟档预煮晾凉按熟重；生档生制按生重不加热）；
+ * - 绝不写任何具体克重或补剂用量；
+ * - 写到全部原料与补剂充分搅拌均匀为止，不附加储存/烹饪尾注。
  */
 export function buildDeterministicProductionSteps(
   items: PersistedDraftItemForSteps[],
@@ -163,76 +226,115 @@ export function buildDeterministicProductionSteps(
     (item) => item.itemType === 'SUPPLEMENT',
   );
 
-  const rawWeighList = foodItems.filter(
-    (item) => String(item.preparationState ?? '').toUpperCase() === 'RAW',
-  );
-  const cookedWeighList = foodItems.filter((item) =>
-    ['COOKED', 'STEAMED', 'BOILED'].includes(
-      String(item.preparationState ?? '').toUpperCase(),
-    ),
-  );
-  const otherFoodList = foodItems.filter(
+  const cookedFoodList = foodItems.filter(
     (item) =>
-      !['RAW', 'COOKED', 'STEAMED', 'BOILED'].includes(
-        String(item.preparationState ?? '').toUpperCase(),
-      ),
+      !isOilFood(item) &&
+      COOKED_STATES.has(String(item.preparationState ?? '').toUpperCase()),
   );
+  const rawFoodList = foodItems.filter(
+    (item) =>
+      !isOilFood(item) &&
+      String(item.preparationState ?? '').toUpperCase() === 'RAW',
+  );
+  const driedFoodList = foodItems.filter(
+    (item) =>
+      !isOilFood(item) &&
+      DRIED_STATES.has(String(item.preparationState ?? '').toUpperCase()),
+  );
+  const oilFoodList = foodItems.filter((item) => isOilFood(item));
+  const otherFoodList = foodItems.filter((item) => {
+    if (isOilFood(item)) return false;
+    const state = String(item.preparationState ?? '').toUpperCase();
+    return (
+      !COOKED_STATES.has(state) && state !== 'RAW' && !DRIED_STATES.has(state)
+    );
+  });
 
   const instructions: string[] = [];
 
-  if (rawWeighList.length > 0) {
-    const desc = rawWeighList
-      .map((item) => `${item.name} ${Math.round(item.weightG * 10) / 10}g（生重）`)
-      .join('、');
-    instructions.push(`按配方生重依次精准称取：${desc}，切碎或绞细备用。`);
+  if (cookedFoodList.length > 0) {
+    const desc = cookedFoodList.map(formatItemWithPrep).join('、');
+    instructions.push(
+      `将需要熟制的食材（${desc}）清洗处理后蒸熟或煮熟并沥干水分，彻底晾凉至不烫手，再按熟重称量，视质地切碎、压泥或打碎备用。`,
+    );
   }
 
-  if (cookedWeighList.length > 0) {
-    const desc = cookedWeighList
-      .map(
-        (item) =>
-          `${item.name}（成菜按 ${Math.round(item.weightG * 10) / 10}g 熟重计）`,
-      )
-      .join('、');
+  if (rawFoodList.length > 0) {
+    const desc = rawFoodList.map(formatItemWithPrep).join('、');
     instructions.push(
-      `将需要熟重的食材单独清蒸或蒸熟定型后，精确称取熟重：${desc}。`,
+      `将生鲜食材（${desc}）清洗沥干，按生重称量后切块、绞碎、切碎或打碎备用（生制处理，不额外加热）。`,
+    );
+  }
+
+  if (driedFoodList.length > 0) {
+    const desc = driedFoodList.map(formatItemWithPrep).join('、');
+    instructions.push(
+      `将干制食材（${desc}）按干重称量，按食材特性磨粉、打碎或泡发处理备用。`,
     );
   }
 
   if (otherFoodList.length > 0) {
-    const desc = otherFoodList
-      .map((item) => `${item.name} ${Math.round(item.weightG * 10) / 10}g`)
-      .join('、');
-    instructions.push(`按配方克重称取油脂及辅料：${desc}。`);
-  }
-
-  if (rawWeighList.length > 0) {
+    const desc = otherFoodList.map(formatItemWithPrep).join('、');
     instructions.push(
-      '将生称肉类及蔬果类原料放入耐高温蒸盘中，低温隔水清蒸至中心全熟（肉芯无血水），连同蒸出的原汤保留冷却至不烫手。',
+      `按配方称取其余食材（${desc}），视质地切碎或整理备用。`,
     );
   }
 
-  if (supplementItems.length > 0) {
-    const suppDesc = supplementItems
-      .map((item) => `${item.name} ${Math.round(item.weightG * 10) / 10}g`)
-      .join('、');
-    instructions.push(
-      `待主食材冷却至温热（≤40℃）后，依次加入营养补剂（${suppDesc}）及油脂类原料，避免高温破坏热敏维生素与益生菌活性。`,
-    );
+  if (supplementItems.length > 0 || oilFoodList.length > 0) {
+    const suppParts: string[] = [];
+    const tablets = supplementItems
+      .filter(
+        (item) => String(item.physicalForm ?? '').toUpperCase() === 'TABLET',
+      )
+      .map((item) => item.name);
+    const capsules = supplementItems
+      .filter(
+        (item) => String(item.physicalForm ?? '').toUpperCase() === 'CAPSULE',
+      )
+      .map((item) => item.name);
+    const directSupps = supplementItems
+      .filter((item) => {
+        const form = String(item.physicalForm ?? '').toUpperCase();
+        return form !== 'TABLET' && form !== 'CAPSULE';
+      })
+      .map((item) => item.name);
+
+    if (tablets.length > 0) {
+      suppParts.push(`${tablets.join('、')}压碎或磨成细粉`);
+    }
+    if (capsules.length > 0) {
+      suppParts.push(`${capsules.join('、')}拆开或剪开取出内容物`);
+    }
+    if (directSupps.length > 0) {
+      suppParts.push(`${directSupps.join('、')}按配方直接备齐`);
+    }
+    if (oilFoodList.length > 0) {
+      suppParts.push(
+        `油脂类原料（${oilFoodList.map((item) => item.name).join('、')}）按配方备齐`,
+      );
+    }
+    if (suppParts.length > 0) {
+      instructions.push(`准备营养补剂与油脂：${suppParts.join('；')}。`);
+    }
   }
 
   const editNote = options?.editInstruction?.trim();
   if (editNote) {
-    instructions.push(`工艺调整要求：${editNote}`);
+    instructions.push(`按调整要求处理：${editNote}`);
   }
 
-  instructions.push(
-    '将所有处理好的食材、原汁及补剂充分翻拌混合至质地均匀，即完成全部加工工序。',
-  );
+  if (cookedFoodList.length > 0) {
+    instructions.push(
+      '确认预煮食材已彻底晾凉至不烫手后，将所有处理好的食材、油脂与营养补剂放入大盆中，充分搅拌混合均匀即可。',
+    );
+  } else {
+    instructions.push(
+      '将所有处理好的食材、油脂与营养补剂放入大盆中，充分搅拌混合均匀即可。',
+    );
+  }
 
-  return ensureMandatoryTailSteps(
+  return normalizeGeneratedProductionSteps(
     instructions.map((instruction) => ({ instruction })),
-    items,
   );
 }
 
@@ -240,9 +342,10 @@ export function buildDeterministicProductionSteps(
  * 定制与产品线共用的「制作步骤唯一事实源（SSOT）」服务。
  *
  * 硬规则：
- * 1. 只读取草稿当下真实落库的 `DesignRecipeItem` 与 `NutritionFood.preparationState`；
- *    绝不读取 Agent 会话 `selection` 或对话历史。
- * 2. 生成结果与人工改写同源校验，并固定保留末尾两条备注步骤（分装保存 + 称重/烹饪推荐）。
+ * 1. 只读取草稿当下真实落库的 `DesignRecipeItem`、`Ingredient.physicalForm` 与 `NutritionFood.preparationState`；
+ *    绝不读取 Agent 会话 `selection` 或对话历史；
+ * 2. 不向模型传递具体克重，面向家庭厨房场景，严格按生/熟档案自适应；
+ * 3. 主流程写到所有食材与补剂搅拌均匀为止，不附加重复的储存/烹饪尾注。
  */
 @Injectable()
 export class RecipeProductionStepsService {
@@ -278,12 +381,20 @@ export class RecipeProductionStepsService {
             id: true,
             weightG: true,
             preparationMethod: true,
-            ingredient: { select: { name: true, type: true } },
+            ingredient: {
+              select: {
+                name: true,
+                type: true,
+                physicalForm: true,
+                isOilBased: true,
+              },
+            },
             nutritionFood: {
               select: {
                 displayNameZh: true,
                 name: true,
                 preparationState: true,
+                preparationStateLabel: true,
                 category: true,
               },
             },
@@ -313,8 +424,12 @@ export class RecipeProductionStepsService {
           itemType: isSupp ? 'SUPPLEMENT' : 'FOOD',
           weightG: Number(item.weightG ?? 0),
           preparationState: item.nutritionFood?.preparationState ?? null,
+          preparationStateLabel:
+            item.nutritionFood?.preparationStateLabel ?? null,
           category: item.nutritionFood?.category ?? null,
           preparationMethod: item.preparationMethod ?? null,
+          physicalForm: item.ingredient?.physicalForm ?? null,
+          isOilBased: Boolean(item.ingredient?.isOilBased),
         };
       },
     );
@@ -325,6 +440,7 @@ export class RecipeProductionStepsService {
 
     const existingSteps = readProductionSteps(draft.productionStepsJson);
     const editInstruction = options?.editInstruction?.trim() || undefined;
+    let fallbackReason: string | null = null;
 
     if (this.providerConfig) {
       try {
@@ -334,16 +450,21 @@ export class RecipeProductionStepsService {
             fallbackToAnyPurpose: true,
           },
         );
-        const requestTimeoutMs = Math.min(
-          Number(config.requestTimeoutMs) || PRODUCTION_STEPS_TIMEOUT_MS,
-          PRODUCTION_STEPS_TIMEOUT_MS,
-        );
-        const systemPrompt = this.promptConfig
+        const configuredTimeout = Number(config.requestTimeoutMs);
+        const requestTimeoutMs =
+          Number.isFinite(configuredTimeout) && configuredTimeout > 0
+            ? Math.min(
+                Math.max(configuredTimeout, MIN_PRODUCTION_STEPS_TIMEOUT_MS),
+                MAX_PRODUCTION_STEPS_TIMEOUT_MS,
+              )
+            : DEFAULT_PRODUCTION_STEPS_TIMEOUT_MS;
+        const basePrompt = this.promptConfig
           ? await this.promptConfig.getEffectivePrompt(
               RECIPE_PRODUCTION_STEPS_PURPOSE,
               DEFAULT_PRODUCTION_STEPS_SYSTEM_PROMPT,
             )
           : DEFAULT_PRODUCTION_STEPS_SYSTEM_PROMPT;
+        const systemPrompt = composeProductionStepsSystemPrompt(basePrompt);
         const parsed = await callDeepSeekJson({
           baseUrl: config.baseUrl,
           model: config.model,
@@ -351,20 +472,29 @@ export class RecipeProductionStepsService {
           requestTimeoutMs,
           temperature: 0.3,
           extraBody: { thinking: { type: 'disabled' } },
-          maxTokens: 1200,
+          maxTokens: 1500,
           systemPrompt,
           userPayload: {
             recipeName: draft.name,
-            scenario: draft.fediafDogScenario,
             editInstruction: editInstruction ?? null,
-            existingSteps: existingSteps.map((s) => s.instruction),
+            // 仅在局部微调时传入现有步骤，避免全量重写被旧风格污染
+            existingSteps: editInstruction
+              ? existingSteps.map((s) => s.instruction)
+              : null,
             ingredients: items.map((item) => ({
               name: item.name,
               type: item.itemType,
-              weightG: Math.round(item.weightG * 10) / 10,
+              category: item.category,
+              categoryLabel: normalizeCategoryLabel(item.category),
               preparationState: item.preparationState,
               preparationLabel: normalizePreparationLabel(
                 item.preparationState,
+                item.preparationStateLabel,
+              ),
+              physicalForm: item.physicalForm ?? null,
+              physicalFormLabel: normalizePhysicalFormLabel(
+                item.physicalForm,
+                item.isOilBased,
               ),
               preparationMethod: item.preparationMethod,
             })),
@@ -383,19 +513,28 @@ export class RecipeProductionStepsService {
           .filter((entry): entry is { instruction: string } => entry !== null);
 
         if (normalized.length >= 2) {
-          const steps = ensureMandatoryTailSteps(normalized, items);
+          const steps = normalizeGeneratedProductionSteps(normalized);
           return {
             draftId: draft.id,
             productionSteps: steps,
             source: 'AI',
             provider: config.provider,
+            fallbackReason: null,
           };
         }
-      } catch (error) {
+        fallbackReason = 'AI 返回的步骤条数不足或格式异常';
         this.logger.warn(
-          `[ProductionSteps] AI 生成降级为厨房规则生成 draftId=${draft.id}: ${error instanceof Error ? error.message : String(error)}`,
+          `[ProductionSteps] ${fallbackReason}，降级为规则生成 draftId=${draft.id}`,
+        );
+      } catch (error) {
+        fallbackReason =
+          error instanceof Error ? error.message : String(error);
+        this.logger.warn(
+          `[ProductionSteps] AI 生成降级为规则生成 draftId=${draft.id}: ${fallbackReason}`,
         );
       }
+    } else {
+      fallbackReason = '未配置可用的 AI 模型服务';
     }
 
     const steps = buildDeterministicProductionSteps(items, { editInstruction });
@@ -404,6 +543,7 @@ export class RecipeProductionStepsService {
       productionSteps: steps,
       source: 'RULE',
       provider: null,
+      fallbackReason,
     };
   }
 }

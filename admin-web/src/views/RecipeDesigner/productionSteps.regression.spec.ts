@@ -30,6 +30,8 @@ describe('设计器 · 制作步骤纯文本编辑器（极简自适应版）', 
     expect(component).toContain('recipeDesignerApi.getDraftProductionSteps')
     expect(component).toContain('recipeDesignerApi.updateDraftProductionSteps')
     expect(component).toContain('recipeDesignerApi.generateDraftProductionSteps')
+    expect(component).toContain('editInstruction')
+    expect(component).toContain('fallbackReason')
     expect(component).toContain('showConfigGear')
     expect(component).toContain("emit('open-config')")
     expect(designerApiSource).toContain(

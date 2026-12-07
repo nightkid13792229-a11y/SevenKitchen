@@ -461,8 +461,12 @@ export class RecipeOrderWrapupService {
                     weightG: Number(item?.weightG ?? 0),
                     preparationState:
                       item?.nutritionFood?.preparationState ?? null,
+                    preparationStateLabel:
+                      item?.nutritionFood?.preparationStateLabel ?? null,
                     category: item?.nutritionFood?.category ?? null,
                     preparationMethod: item?.preparationMethod ?? null,
+                    physicalForm: item?.ingredient?.physicalForm ?? null,
+                    isOilBased: Boolean(item?.ingredient?.isOilBased),
                   }));
                   if (fallbackItems.length === 0) {
                     throw new BadRequestException(

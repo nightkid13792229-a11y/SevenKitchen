@@ -772,6 +772,13 @@ export class UpdateRecipeProductionStepsDto {
   steps!: RecipeProductionStepDto[];
 }
 
+export class GenerateRecipeProductionStepsDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  editInstruction?: string;
+}
+
 export class PublishRecipeDesignDraftDto {
   @IsOptional()
   @IsString()

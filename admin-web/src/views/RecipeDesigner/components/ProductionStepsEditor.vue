@@ -54,7 +54,16 @@
       :title="`保存失败：${saveError}`"
     />
 
-    <div v-else-if="!loadError" v-loading="loading || generating">
+    <el-alert
+      v-if="!loadError && fallbackNotice"
+      type="warning"
+      closable
+      show-icon
+      :title="fallbackNotice"
+      @close="fallbackNotice = ''"
+    />
+
+    <div v-if="!loadError" v-loading="loading || generating">
       <el-input
         ref="textareaRef"
         v-model="stepsText"
@@ -102,6 +111,7 @@ const saving = ref(false)
 const generating = ref(false)
 const loadError = ref('')
 const saveError = ref('')
+const fallbackNotice = ref('')
 
 const rootRef = ref<HTMLElement | null>(null)
 const textareaRef = ref<{ focus?: () => void } | null>(null)
@@ -241,6 +251,7 @@ async function loadSteps(): Promise<void> {
   loading.value = true
   loadError.value = ''
   saveError.value = ''
+  fallbackNotice.value = ''
   hydrating = true
 
   try {
@@ -290,17 +301,22 @@ async function saveSteps(silent = false): Promise<boolean> {
 
 async function handleGenerate(skipConfirm = false): Promise<void> {
   if (!props.draftId || generating.value) return
+  let editInstruction = ''
   if (!skipConfirm && stepCount.value > 0) {
     try {
-      await ElMessageBox.confirm(
-        '重新生成会覆盖当前的制作步骤，确定继续？',
+      const promptRes = await ElMessageBox.prompt(
+        '重新生成会覆盖当前制作步骤。可填写本次修改要求（留空则按规范重新整份生成）：',
         'AI 重写步骤',
         {
-          type: 'warning',
           confirmButtonText: '重写',
-          cancelButtonText: '取消'
+          cancelButtonText: '取消',
+          inputPlaceholder:
+            '例如：肉类切小丁不绞碎、紫薯蒸熟压泥（可选，留空直接整份重写）',
+          inputValidator: (val) =>
+            !val || val.trim().length <= 300 || '修改要求请控制在 300 字以内'
         }
       )
+      editInstruction = String(promptRes.value ?? '').trim()
     } catch {
       return
     }
@@ -309,14 +325,24 @@ async function handleGenerate(skipConfirm = false): Promise<void> {
   clearAutoSaveTimer()
   generating.value = true
   saveError.value = ''
+  fallbackNotice.value = ''
   try {
-    const res = await recipeDesignerApi.generateDraftProductionSteps(props.draftId)
+    const res = await recipeDesignerApi.generateDraftProductionSteps(
+      props.draftId,
+      editInstruction ? { editInstruction } : undefined
+    )
     hydrating = true
     const text = stepsToText(res.productionSteps ?? [])
     stepsText.value = text
     baselineText.value = text
     hydrating = false
-    ElMessage.success('制作步骤已生成并自动保存')
+    if (res.source === 'RULE') {
+      const reason = res.fallbackReason ? `（${res.fallbackReason}）` : ''
+      fallbackNotice.value = `本次 AI 生成未成功${reason}，已自动使用规则模板生成并保存，可检查模型配置或稍后重试。`
+      ElMessage.warning('AI 生成失败，已使用规则模板兜底并保存')
+    } else {
+      ElMessage.success('制作步骤已由 AI 生成并自动保存')
+    }
     emit('saved', res.productionSteps ?? [])
   } catch {
     // 拦截器已提示

@@ -60,6 +60,7 @@ import {
   UpdateRecipeDesignPresentationDto,
   UpdateRecipeDesignItemDto,
   UpdateRecipeProductionStepsDto,
+  GenerateRecipeProductionStepsDto,
   UpdateRecipeSeriesReleaseSettingsDto,
   SaveSeriesReleaseDraftDto,
 } from '../dto/recipe-designer/recipe-designer.dto';
@@ -892,6 +893,7 @@ export class RecipeDesignerController {
   })
   async generateDraftProductionSteps(
     @Param('id') id: string,
+    @Body() dto: GenerateRecipeProductionStepsDto,
     @CurrentUser() user: RequestUser,
   ): Promise<ApiResponseDto<any>> {
     if (!this.productionStepsService) {
@@ -900,7 +902,11 @@ export class RecipeDesignerController {
     const access = toRecipeDesignerAccessContext(user);
     // 先校验草稿访问权限
     await this.recipeDesignerService.getDraft(id, access);
-    const generated = await this.productionStepsService.generateForDraft(id);
+    const editInstruction = dto?.editInstruction?.trim() || undefined;
+    const generated = await this.productionStepsService.generateForDraft(
+      id,
+      editInstruction ? { editInstruction } : undefined,
+    );
     const saved = await this.recipeDesignerService.updateDraftProductionSteps(
       id,
       { steps: generated.productionSteps } as any,
@@ -910,6 +916,7 @@ export class RecipeDesignerController {
       ...saved,
       source: generated.source,
       provider: generated.provider,
+      fallbackReason: generated.fallbackReason ?? null,
     });
   }
 

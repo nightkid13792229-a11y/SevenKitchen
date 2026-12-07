@@ -361,7 +361,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
     function: {
       name: 'write_production_steps',
       description:
-        '按当前草稿真实落库的原料清单和生/熟形态生成并写入制作步骤（默认设置 autoGenerate=true 即可，改写局部要求时可传 editInstruction；也可显式传 steps 覆盖）。末尾自动附带分装保存与称重/烹饪推荐两条备注。',
+        '按当前草稿真实落库的原料清单、生/熟营养档案与补剂剂型生成并写入家庭厨房制作步骤（默认设置 autoGenerate=true 即可，改写局部要求时可传 editInstruction；也可显式传 steps 覆盖）。不写具体克重和补剂用量，写到搅拌均匀即止，不附加储存/烹饪备注。',
       parameters: {
         type: 'object',
         properties: {
@@ -1019,7 +1019,7 @@ export async function executeTool(
           });
           return ok(
             result,
-            `已按当前真实原料生成 ${result.stepCount} 步制作步骤（含保存/烹饪备注）`,
+            `已按当前真实原料生成 ${result.stepCount} 步制作步骤（${result.source === 'AI' ? 'AI 生成' : '规则兜底'}）`,
           );
         }
         const rawSteps = Array.isArray(args.steps) ? args.steps : [];

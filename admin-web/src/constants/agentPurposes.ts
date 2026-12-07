@@ -49,7 +49,7 @@ export const AGENT_PURPOSES: AgentPurposeMeta[] = [
   {
     purpose: 'RECIPE_PRODUCTION_STEPS',
     label: '食谱制作步骤',
-    description: '根据已保存原料清单与营养形态生成厨房制作步骤与保存备注',
+    description: '根据已保存原料清单、生熟形态与补剂剂型生成家庭厨房制作步骤（产品线与定制线共用）',
     defaultModel: 'deepseek-flash',
   },
   {

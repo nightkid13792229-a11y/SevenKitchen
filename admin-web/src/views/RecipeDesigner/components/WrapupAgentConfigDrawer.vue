@@ -2,7 +2,7 @@
   <el-drawer
     v-model="visible"
     :title="drawerTitle"
-    :size="hasRationaleSettings ? '700px' : '620px'"
+    :size="hasStructuredSettings ? '700px' : '620px'"
     destroy-on-close
     append-to-body
     :close-on-click-modal="false"
@@ -11,7 +11,7 @@
       <!-- 1. 模型与生成参数 -->
       <section class="cfg-section">
         <div class="cfg-section__head">
-          <h3>{{ hasRationaleSettings ? '模型与生成参数' : '模型与连接' }}</h3>
+          <h3>{{ hasStructuredSettings ? '模型与生成参数' : '模型与连接' }}</h3>
           <el-tag
             size="small"
             :type="providerForm.enabled ? 'success' : 'info'"
@@ -111,6 +111,48 @@
                 controls-position="right"
               />
               <span class="cfg-tip">次（字数不符或命中禁用词时自动带原因重写）</span>
+            </el-form-item>
+          </template>
+
+          <template v-else-if="hasCopywritingSettings">
+            <el-form-item label="表达风格">
+              <div class="cfg-style-row">
+                <el-radio-group
+                  :model-value="copyTemperaturePreset"
+                  size="small"
+                  @update:model-value="applyCopyTemperaturePreset"
+                >
+                  <el-radio-button value="steady">严谨平实</el-radio-button>
+                  <el-radio-button value="balanced">平衡自然</el-radio-button>
+                  <el-radio-button value="warm">灵动生动</el-radio-button>
+                </el-radio-group>
+                <el-input-number
+                  v-model="copywritingForm.temperature"
+                  :min="0.1"
+                  :max="1.0"
+                  :step="0.05"
+                  :precision="2"
+                  size="small"
+                  controls-position="right"
+                  class="cfg-temp-input"
+                />
+              </div>
+            </el-form-item>
+
+            <el-form-item label="深度思考">
+              <el-switch v-model="copywritingForm.enableThinking" />
+              <span class="cfg-tip">默认关闭以保响应速度</span>
+            </el-form-item>
+
+            <el-form-item label="不合规自动重试">
+              <el-input-number
+                v-model="copywritingForm.maxRetries"
+                :min="0"
+                :max="3"
+                :step="1"
+                controls-position="right"
+              />
+              <span class="cfg-tip">次（命中法规禁用词或超字数时自动重写）</span>
             </el-form-item>
           </template>
         </el-form>
@@ -241,11 +283,128 @@
         </el-form>
       </section>
 
+      <!-- 3B. 字数与合规底线（产品线文案专属） -->
+      <section v-if="hasCopywritingSettings" class="cfg-section">
+        <div class="cfg-section__head">
+          <h3>字数与合规底线</h3>
+          <span class="cfg-head-note">遵守《宠物饲料标签规定》，命中禁用词将自动重写</span>
+        </div>
+
+        <el-form label-width="110px" size="default" class="cfg-form">
+          <el-form-item label="卖点字数上限">
+            <div class="cfg-range-row">
+              <el-input-number
+                v-model="copywritingForm.sellingPointMaxLength"
+                :min="12"
+                :max="60"
+                :step="2"
+                size="small"
+                controls-position="right"
+              />
+              <span class="cfg-tip">字（推荐 24–30 字，卡片一行美观展示）</span>
+            </div>
+          </el-form-item>
+
+          <el-form-item label="详细说明字数">
+            <div class="cfg-range-row">
+              <el-input-number
+                v-model="copywritingForm.descriptionMinLength"
+                :min="40"
+                :max="320"
+                :step="10"
+                size="small"
+                controls-position="right"
+              />
+              <span class="cfg-range-sep">至</span>
+              <el-input-number
+                v-model="copywritingForm.descriptionMaxLength"
+                :min="80"
+                :max="400"
+                :step="10"
+                size="small"
+                controls-position="right"
+              />
+              <span class="cfg-tip">字</span>
+            </div>
+          </el-form-item>
+
+          <el-form-item label="功效禁用词">
+            <div class="cfg-words-box">
+              <div class="cfg-words-list">
+                <el-tag
+                  v-for="word in copywritingForm.forbiddenClaims"
+                  :key="word"
+                  size="small"
+                  type="danger"
+                  effect="plain"
+                  closable
+                  @close="removeCopyWord('forbiddenClaims', word)"
+                >
+                  {{ word }}
+                </el-tag>
+                <span
+                  v-if="copywritingForm.forbiddenClaims.length === 0"
+                  class="cfg-words-empty"
+                >暂无禁用词</span>
+              </div>
+              <div class="cfg-words-add">
+                <el-input
+                  v-model="newClaimWord"
+                  size="small"
+                  placeholder="输入功效禁用词，回车添加"
+                  maxlength="40"
+                  @keyup.enter="addCopyWord('forbiddenClaims')"
+                />
+                <el-button
+                  size="small"
+                  @click="addCopyWord('forbiddenClaims')"
+                >添加</el-button>
+              </div>
+            </div>
+          </el-form-item>
+
+          <el-form-item label="内部术语屏蔽词">
+            <div class="cfg-words-box">
+              <div class="cfg-words-list">
+                <el-tag
+                  v-for="word in copywritingForm.forbiddenInternalTerms"
+                  :key="word"
+                  size="small"
+                  type="warning"
+                  effect="plain"
+                  closable
+                  @close="removeCopyWord('forbiddenInternalTerms', word)"
+                >
+                  {{ word }}
+                </el-tag>
+                <span
+                  v-if="copywritingForm.forbiddenInternalTerms.length === 0"
+                  class="cfg-words-empty"
+                >暂无屏蔽词</span>
+              </div>
+              <div class="cfg-words-add">
+                <el-input
+                  v-model="newInternalWord"
+                  size="small"
+                  placeholder="输入内部术语，回车添加"
+                  maxlength="40"
+                  @keyup.enter="addCopyWord('forbiddenInternalTerms')"
+                />
+                <el-button
+                  size="small"
+                  @click="addCopyWord('forbiddenInternalTerms')"
+                >添加</el-button>
+              </div>
+            </div>
+          </el-form-item>
+        </el-form>
+      </section>
+
       <!-- 4. 写作规范提示词 -->
       <section class="cfg-section">
         <div class="cfg-section__head">
           <div class="cfg-section__title-row">
-            <h3>{{ hasRationaleSettings ? '写作规范提示词' : '系统提示词' }}</h3>
+            <h3>{{ hasStructuredSettings ? '写作规范提示词' : '系统提示词' }}</h3>
             <el-tag
               size="small"
               :type="promptConfig?.isCustomized ? 'warning' : 'info'"
@@ -261,7 +420,7 @@
             :disabled="saving || resetting || !canResetConfig"
             :loading="resetting"
             @click="handleResetPrompt"
-          >{{ hasRationaleSettings ? '恢复全部默认配置' : '恢复默认提示词' }}</el-button>
+          >{{ hasStructuredSettings ? '恢复全部默认配置' : '恢复默认提示词' }}</el-button>
         </div>
 
         <el-alert
@@ -288,11 +447,13 @@
       <div class="cfg-footer">
         <el-button :disabled="saving" @click="visible = false">取消</el-button>
         <el-button
+          :type="showRegenerate ? 'default' : 'primary'"
           :loading="saving && !regenerateAfterSave"
           :disabled="loading || saving"
           @click="handleSave(false)"
-        >仅保存</el-button>
+        >{{ showRegenerate ? '仅保存' : '保存' }}</el-button>
         <el-button
+          v-if="showRegenerate"
           type="primary"
           :loading="saving && regenerateAfterSave"
           :disabled="loading || saving"
@@ -311,14 +472,21 @@ import type {
   AgentPromptConfig,
   AgentProviderSettings,
   DesignRationaleDataSources,
-  DesignRationaleSettings
+  DesignRationaleSettings,
+  RecipeCopywritingSettings
 } from '@/types/nutritionGovernance'
 
-const props = defineProps<{
-  promptPurpose: string
-  providerPurpose: string
-  title?: string
-}>()
+const props = withDefaults(
+  defineProps<{
+    promptPurpose: string
+    providerPurpose: string
+    title?: string
+    showRegenerate?: boolean
+  }>(),
+  {
+    showRegenerate: true
+  }
+)
 
 const visible = defineModel<boolean>({ default: false })
 
@@ -384,6 +552,19 @@ function createEmptyRationaleSettings(): DesignRationaleSettings {
   }
 }
 
+function createEmptyCopywritingSettings(): RecipeCopywritingSettings {
+  return {
+    temperature: 0.4,
+    enableThinking: false,
+    maxRetries: 1,
+    sellingPointMaxLength: 30,
+    descriptionMinLength: 80,
+    descriptionMaxLength: 180,
+    forbiddenClaims: [],
+    forbiddenInternalTerms: []
+  }
+}
+
 const loading = ref(false)
 const saving = ref(false)
 const testing = ref(false)
@@ -395,6 +576,9 @@ const promptConfig = ref<AgentPromptConfig | null>(null)
 const promptDraft = ref('')
 const rationaleForm = reactive<DesignRationaleSettings>(
   createEmptyRationaleSettings()
+)
+const copywritingForm = reactive<RecipeCopywritingSettings>(
+  createEmptyCopywritingSettings()
 )
 const newClaimWord = ref('')
 const newInternalWord = ref('')
@@ -416,6 +600,16 @@ const hasRationaleSettings = computed(
     Boolean(promptConfig.value?.settings)
 )
 
+const hasCopywritingSettings = computed(
+  () =>
+    props.promptPurpose === 'RECIPE_COPYWRITING' &&
+    Boolean(promptConfig.value?.settings)
+)
+
+const hasStructuredSettings = computed(
+  () => hasRationaleSettings.value || hasCopywritingSettings.value
+)
+
 const drawerTitle = computed(
   () => props.title || `${promptConfig.value?.label || 'Agent'} 配置调试`
 )
@@ -432,6 +626,75 @@ function applyTemperaturePreset(preset: string | number | boolean | undefined) {
   if (preset === 'steady') rationaleForm.temperature = 0.3
   else if (preset === 'balanced') rationaleForm.temperature = 0.45
   else if (preset === 'warm') rationaleForm.temperature = 0.7
+}
+
+const copyTemperaturePreset = computed(() => {
+  const t = copywritingForm.temperature
+  if (Math.abs(t - 0.25) < 0.03) return 'steady'
+  if (Math.abs(t - 0.4) < 0.03) return 'balanced'
+  if (Math.abs(t - 0.65) < 0.03) return 'warm'
+  return ''
+})
+
+function applyCopyTemperaturePreset(preset: string | number | boolean | undefined) {
+  if (preset === 'steady') copywritingForm.temperature = 0.25
+  else if (preset === 'balanced') copywritingForm.temperature = 0.4
+  else if (preset === 'warm') copywritingForm.temperature = 0.65
+}
+
+function hydrateCopywritingForm(
+  settings: RecipeCopywritingSettings | null | undefined
+) {
+  const next = settings ?? createEmptyCopywritingSettings()
+  copywritingForm.temperature = next.temperature
+  copywritingForm.enableThinking = Boolean(next.enableThinking)
+  copywritingForm.maxRetries = next.maxRetries
+  copywritingForm.sellingPointMaxLength = next.sellingPointMaxLength
+  copywritingForm.descriptionMinLength = next.descriptionMinLength
+  copywritingForm.descriptionMaxLength = next.descriptionMaxLength
+  copywritingForm.forbiddenClaims = [...(next.forbiddenClaims ?? [])]
+  copywritingForm.forbiddenInternalTerms = [
+    ...(next.forbiddenInternalTerms ?? [])
+  ]
+}
+
+function snapshotCopywritingForm(): RecipeCopywritingSettings {
+  return {
+    temperature: Number(copywritingForm.temperature),
+    enableThinking: Boolean(copywritingForm.enableThinking),
+    maxRetries: Number(copywritingForm.maxRetries),
+    sellingPointMaxLength: Number(copywritingForm.sellingPointMaxLength),
+    descriptionMinLength: Number(copywritingForm.descriptionMinLength),
+    descriptionMaxLength: Number(copywritingForm.descriptionMaxLength),
+    forbiddenClaims: [...copywritingForm.forbiddenClaims],
+    forbiddenInternalTerms: [...copywritingForm.forbiddenInternalTerms]
+  }
+}
+
+function addCopyWord(target: 'forbiddenClaims' | 'forbiddenInternalTerms') {
+  const inputRef = target === 'forbiddenClaims' ? newClaimWord : newInternalWord
+  const raw = inputRef.value.trim()
+  if (!raw) return
+  const parts = raw
+    .split(/[、,，\n]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+  const list = copywritingForm[target]
+  for (const word of parts) {
+    if (!list.includes(word) && list.length < 120) {
+      list.push(word)
+    }
+  }
+  inputRef.value = ''
+}
+
+function removeCopyWord(
+  target: 'forbiddenClaims' | 'forbiddenInternalTerms',
+  word: string
+) {
+  copywritingForm[target] = copywritingForm[target].filter(
+    (item) => item !== word
+  )
 }
 
 function hydrateRationaleForm(settings: DesignRationaleSettings | null | undefined) {
@@ -476,11 +739,24 @@ const isRationaleSettingsDirtyFromDefault = computed(() => {
   )
 })
 
+const isCopywritingSettingsDirtyFromDefault = computed(() => {
+  if (!hasCopywritingSettings.value || !promptConfig.value?.defaultSettings) {
+    return false
+  }
+  return (
+    JSON.stringify(snapshotCopywritingForm()) !==
+    JSON.stringify(promptConfig.value.defaultSettings)
+  )
+})
+
 const canResetConfig = computed(() => {
   if (promptConfig.value?.isCustomized) return true
   const defaultPrompt = (promptConfig.value?.defaultSystemPrompt ?? '').trim()
   if (promptDraft.value.trim() !== defaultPrompt) return true
-  return isRationaleSettingsDirtyFromDefault.value
+  return (
+    isRationaleSettingsDirtyFromDefault.value ||
+    isCopywritingSettingsDirtyFromDefault.value
+  )
 })
 
 const apiKeyPlaceholder = computed(() => {
@@ -527,7 +803,11 @@ async function loadConfig() {
     providerSettings.value = provider
     promptConfig.value = prompt
     promptDraft.value = prompt.systemPrompt
-    hydrateRationaleForm(prompt.settings)
+    if (props.promptPurpose === 'RECIPE_COPYWRITING') {
+      hydrateCopywritingForm(prompt.settings as RecipeCopywritingSettings | null)
+    } else {
+      hydrateRationaleForm(prompt.settings as DesignRationaleSettings | null)
+    }
     newClaimWord.value = ''
     newInternalWord.value = ''
 
@@ -593,10 +873,10 @@ async function handleTest() {
 async function handleResetPrompt() {
   try {
     await ElMessageBox.confirm(
-      hasRationaleSettings.value
-        ? '确认恢复全部默认配置吗？自定义提示词、资料开关、字数范围和词表都会恢复为系统默认。'
+      hasStructuredSettings.value
+        ? '确认恢复全部默认配置吗？自定义提示词、参数、字数范围和词表都会恢复为系统默认。'
         : '确认恢复为系统默认提示词吗？当前自定义内容会被清除。',
-      hasRationaleSettings.value ? '恢复全部默认配置' : '恢复默认提示词',
+      hasStructuredSettings.value ? '恢复全部默认配置' : '恢复默认提示词',
       {
         type: 'warning',
         confirmButtonText: '恢复默认',
@@ -613,9 +893,13 @@ async function handleResetPrompt() {
     )
     promptConfig.value = reset
     promptDraft.value = reset.systemPrompt
-    hydrateRationaleForm(reset.settings)
+    if (props.promptPurpose === 'RECIPE_COPYWRITING') {
+      hydrateCopywritingForm(reset.settings as RecipeCopywritingSettings | null)
+    } else {
+      hydrateRationaleForm(reset.settings as DesignRationaleSettings | null)
+    }
     ElMessage.success(
-      hasRationaleSettings.value ? '已恢复全部默认配置' : '已恢复系统默认提示词'
+      hasStructuredSettings.value ? '已恢复全部默认配置' : '已恢复系统默认提示词'
     )
   } catch (error: any) {
     if (!error?.__apiErrorToasted) {
@@ -639,6 +923,13 @@ async function handleSave(triggerRegenerate: boolean) {
     ElMessage.warning('最多字数至少要大于最少字数 50 字')
     return
   }
+  if (
+    hasCopywritingSettings.value &&
+    copywritingForm.descriptionMaxLength < copywritingForm.descriptionMinLength + 40
+  ) {
+    ElMessage.warning('详细说明最多字数至少要大于最少字数 40 字')
+    return
+  }
 
   saving.value = true
   regenerateAfterSave.value = triggerRegenerate
@@ -658,14 +949,18 @@ async function handleSave(triggerRegenerate: boolean) {
     const shouldSavePromptOrSettings =
       promptText !== defaultPrompt ||
       isRationaleSettingsDirtyFromDefault.value ||
+      isCopywritingSettingsDirtyFromDefault.value ||
       Boolean(promptConfig.value?.isCustomized)
     if (shouldSavePromptOrSettings) {
+      const settingsPayload = hasRationaleSettings.value
+        ? (snapshotRationaleForm() as unknown as Record<string, unknown>)
+        : hasCopywritingSettings.value
+          ? (snapshotCopywritingForm() as unknown as Record<string, unknown>)
+          : undefined
       promptConfig.value = await nutritionGovernanceApi.updateAgentPrompt(
         props.promptPurpose,
         promptText,
-        hasRationaleSettings.value
-          ? (snapshotRationaleForm() as unknown as Record<string, unknown>)
-          : undefined
+        settingsPayload
       )
     }
 

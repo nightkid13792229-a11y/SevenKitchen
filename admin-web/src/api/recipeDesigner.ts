@@ -9,6 +9,9 @@ import {
 } from "@/utils/recipeDesigner/seriesAiCover";
 import type {
   AssessmentTarget,
+  AutofillSeriesReleaseResult,
+  CatalogReleaseWrapupField,
+  CatalogSeriesInsight,
   CreateRecipeSeriesPayload,
   DesignerItem,
   DesignRecipeDraftDetail,
@@ -19,6 +22,7 @@ import type {
   DraftNutritionReportEnvelope,
   DraftPresentationSnapshot,
   FediafDogScenario,
+  GenerateSeriesCopywritingResult,
   IngredientOptionListResponse,
   RecipeDesignerIngredientOption,
   RecipeDesignerSeriesCard,
@@ -535,7 +539,7 @@ export const recipeDesignerApi = {
     });
   },
 
-  // 爱犬洞察 + AI 建议
+  // 爱犬洞察 + 产品线系列洞察
   getDogDesignInsight: (
     dogId: string,
     recentDays?: number,
@@ -547,6 +551,31 @@ export const recipeDesignerApi = {
         ...(draftId ? { draftId } : {}),
       },
     }),
+  getCatalogSeriesInsight: (
+    seriesId: string,
+    draftId?: string,
+  ): Promise<CatalogSeriesInsight> =>
+    api.get(`/recipe-designer/series/${seriesId}/catalog-insight`, {
+      params: draftId ? { draftId } : undefined,
+    }),
+  generateSeriesCopywriting: (
+    seriesId: string,
+    payload?: { editInstruction?: string },
+  ): Promise<GenerateSeriesCopywritingResult> =>
+    api.post(
+      `/recipe-designer/series/${seriesId}/ai-copywriting`,
+      payload ?? {},
+      { timeout: 120000 },
+    ),
+  autofillSeriesRelease: (
+    seriesId: string,
+    payload?: { overwrite?: boolean; fields?: CatalogReleaseWrapupField[] },
+  ): Promise<AutofillSeriesReleaseResult> =>
+    api.post(
+      `/recipe-designer/series/${seriesId}/autofill-release`,
+      payload ?? {},
+      { timeout: 180000 },
+    ),
   updateDogDesignNotes: (
     dogId: string,
     data: UpdateDogDesignNotesPayload,
@@ -579,6 +608,17 @@ export const recipeDesignerApi = {
       changes: string[];
       reviewNote?: string | null;
       semanticReviewed?: boolean;
+    } | null;
+    inheritableSeriesPlan?: {
+      sourceDraftId: string;
+      lifeStage: string;
+      lifeStageLabel: string;
+      recipeName: string;
+      isRecommendedTemplate: boolean;
+      confirmedAt: string;
+      constraintCount: number;
+      nonNutrientCount: number;
+      summary: string;
     } | null;
     pendingPlanRevision?: AgentNutritionPlan | null;
   } | null> =>
@@ -624,6 +664,21 @@ export const recipeDesignerApi = {
   }> =>
     api.post(
       `/recipe-designer/drafts/${draftId}/agent/plan/inherit-history`,
+      payload ?? {},
+    ),
+  /** 产品线同系列跨阶段：沿用同系列已确认方案并直接进入 FOOD 阶段。 */
+  inheritSeriesAgentPlan: (
+    draftId: string,
+    payload?: { sourceDraftId?: string; confirm?: boolean },
+  ): Promise<{
+    phase: AgentPhase;
+    designStage: "FOOD" | "SUPPLEMENT";
+    plan: AgentNutritionPlan;
+    sessionId: string;
+    planSourceDraftId: string;
+  }> =>
+    api.post(
+      `/recipe-designer/drafts/${draftId}/agent/plan/inherit-series`,
       payload ?? {},
     ),
   /** 确认覆盖更新待确认的营养方案修订。 */

@@ -357,6 +357,7 @@ import { RecipeAgentService } from './application/recipe-designer/agent/recipe-a
 import { RecipeDesignRationaleService } from './application/recipe-designer/recipe-design-rationale.service';
 import { RecipeProductionStepsService } from './application/recipe-designer/recipe-production-steps.service';
 import { RecipeOrderWrapupService } from './application/recipe-designer/recipe-order-wrapup.service';
+import { RecipeCatalogWrapupService } from './application/recipe-designer/recipe-catalog-wrapup.service';
 import { SupplementTargetService } from './application/recipe-designer/supplement-target.service';
 import { OrderRecipeDesignService } from './application/recipe-designer/order-recipe-design.service';
 import { OrderRecipeTemplateService } from './application/recipe-designer/order-recipe-template.service';
@@ -1101,6 +1102,7 @@ validatePrismaConfig();
     RecipeDesignRationaleService,
     RecipeProductionStepsService,
     RecipeOrderWrapupService,
+    RecipeCatalogWrapupService,
     SupplementTargetService,
     OrderRecipeDesignService,
     OrderRecipeTemplateService,

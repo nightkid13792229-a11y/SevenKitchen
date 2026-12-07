@@ -255,9 +255,9 @@ describe('设计器 · 爱犬面板头部与附件（2026-10-22）', () => {
 })
 
 describe('设计器 · 爱犬信息命名 / 附件预览 / 历史食谱（2026-10-22）', () => {
-  it('面板标题改为「爱犬信息」', () => {
+  it('面板标题在订单定制模式为「爱犬信息」，在产品线模式为「系列与定位」', () => {
     const editor = stripComments(editorSource)
-    expect(editor).toContain('<div class="pane-title">爱犬信息</div>')
+    expect(editor).toContain("isOrderDesign ? '爱犬信息' : '系列与定位'")
     expect(editor).not.toContain('<div class="pane-title">爱犬指导</div>')
   })
 

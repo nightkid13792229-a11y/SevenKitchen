@@ -93,13 +93,13 @@ describe('收尾与交付抽屉 · 极简结构与交互', () => {
     expect(drawer).toContain('if (seq !== requestSeq) return')
   })
 
-  it('CATALOG 抽屉只读展示系列共用资料，并提示去发布 / 更新', () => {
+  it('CATALOG 抽屉只读展示系列共用资料，并支持就地打开系列发布抽屉', () => {
     expect(drawer).toContain('seriesId?: string')
     expect(drawer).toContain('if (!props.seriesId || props.orderId)')
     expect(drawer).toContain('recipeDesignerApi.getSeriesReleaseReadiness(props.seriesId)')
-    expect(drawer).toContain("emit('go-to-series-list')")
+    expect(drawer).toContain("emit('open-series-release')")
     expect(drawer).toContain('系列共用资料')
-    expect(drawer).toContain('去发布 / 更新')
+    expect(drawer).toContain('编辑 / 发布系列资料')
     expect(drawer).not.toContain('目标健康标签')
   })
 

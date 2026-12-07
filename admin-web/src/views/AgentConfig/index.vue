@@ -53,17 +53,40 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="90" align="right">
+        <el-table-column label="操作" width="210" align="right">
           <template #default="{ row }">
-            <el-button
-              v-if="!row.composite"
-              size="small"
-              text
-              type="primary"
-              @click="openConfig(row)"
-            >
-              配置
-            </el-button>
+            <template v-if="!row.composite">
+              <el-dropdown
+                v-if="row.purpose === 'RECIPE_NAMING'"
+                trigger="click"
+                @command="(cmd: string) => openPromptConfig(cmd, 'RECIPE_NAMING')"
+              >
+                <el-button size="small" text type="primary">提示词 ▾</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="RECIPE_NAMING_CATALOG">产品线食谱命名提示词</el-dropdown-item>
+                    <el-dropdown-item command="RECIPE_NAMING_ORDER">定制食谱命名提示词</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <el-button
+                v-else-if="hasPromptEditor(row.purpose)"
+                size="small"
+                text
+                type="primary"
+                @click="openPromptConfig(row.purpose, row.purpose)"
+              >
+                提示词与参数
+              </el-button>
+              <el-button
+                size="small"
+                text
+                type="primary"
+                @click="openConfig(row)"
+              >
+                配置
+              </el-button>
+            </template>
           </template>
         </el-table-column>
       </el-table>
@@ -110,6 +133,16 @@
       @saved="loadRecipeCoverConfig"
     />
 
+    <!-- 提示词与结构化参数调试抽屉（与编辑器/发布弹窗小齿轮共用） -->
+    <WrapupAgentConfigDrawer
+      v-model="promptDrawerVisible"
+      :prompt-purpose="promptDrawerPurpose"
+      :provider-purpose="promptDrawerProviderPurpose"
+      :title="promptDrawerTitle"
+      :show-regenerate="false"
+      @saved="loadAll"
+    />
+
     <!-- 配置抽屉（可复用，按用途传参） -->
     <AgentSettingsDrawer
       v-model="drawerVisible"
@@ -136,6 +169,7 @@ import {
 } from '@/constants/agentPurposes'
 import AgentSettingsDrawer from './components/AgentSettingsDrawer.vue'
 import RecipeCoverConfigDrawer from './RecipeCoverConfigDrawer.vue'
+import WrapupAgentConfigDrawer from '@/views/RecipeDesigner/components/WrapupAgentConfigDrawer.vue'
 import {
   buildZhipuImageSettingsPayload,
   resolveZhipuImageStatus,
@@ -187,6 +221,36 @@ const drawerSettings = ref<AgentProviderSettings | null>(null)
 const drawerLoading = ref(false)
 const drawerSaving = ref(false)
 const drawerTesting = ref(false)
+
+const promptDrawerVisible = ref(false)
+const promptDrawerPurpose = ref('')
+const promptDrawerProviderPurpose = ref('')
+const promptDrawerTitle = ref('')
+
+const PROMPT_EDITABLE_PURPOSES = new Set([
+  'RECIPE_COPYWRITING',
+  'RECIPE_DESIGN_RATIONALE',
+  'RECIPE_PRODUCTION_STEPS'
+])
+
+const PROMPT_TITLES: Record<string, string> = {
+  RECIPE_NAMING_CATALOG: '产品线食谱命名配置',
+  RECIPE_NAMING_ORDER: '定制食谱命名配置',
+  RECIPE_COPYWRITING: '产品线食谱文案配置',
+  RECIPE_DESIGN_RATIONALE: '定制食谱设计思路配置',
+  RECIPE_PRODUCTION_STEPS: '食谱制作步骤配置'
+}
+
+function hasPromptEditor(purpose: string): boolean {
+  return PROMPT_EDITABLE_PURPOSES.has(purpose)
+}
+
+function openPromptConfig(promptPurpose: string, providerPurpose: string): void {
+  promptDrawerPurpose.value = promptPurpose
+  promptDrawerProviderPurpose.value = providerPurpose
+  promptDrawerTitle.value = PROMPT_TITLES[promptPurpose] || 'Agent 提示词配置'
+  promptDrawerVisible.value = true
+}
 
 /** AI 食谱设计：一个入口，下挂产品线与定制订单两套配置 */
 const RECIPE_DESIGN_FLOWS = [

@@ -29,6 +29,45 @@
     </div>
 
     <div v-else-if="readiness" v-loading="loading" class="sr">
+      <!-- 管理员一键 AI 补齐系列展示资料（名称 / 卖点 / 健康标签 / 封面角标 / AI 封面 1 张） -->
+      <div v-if="isAdmin" class="sr-ai-bar">
+        <span class="sr-ai-bar__title">
+          <template v-if="hasMissingReleasePresentation">
+            有空缺的系列展示资料，可一次生成（含 1 张 AI 封面）
+          </template>
+          <template v-else>
+            系列展示资料已齐备，可按最新配方重新生成指定项
+          </template>
+        </span>
+        <div class="sr-ai-bar__actions">
+          <template v-if="hasMissingReleasePresentation">
+            <el-button
+              type="primary"
+              size="small"
+              :loading="autofillingRelease"
+              :disabled="loading || publishing || uploading || aiCoverGenerating"
+              @click="handleAutofillRelease"
+            >✦ AI 一键补齐展示资料</el-button>
+            <el-button
+              size="small"
+              link
+              :disabled="autofillingRelease || loading || publishing"
+              @click="openRegenerateReleaseDialog"
+            >重生成指定项</el-button>
+          </template>
+          <template v-else>
+            <el-button
+              type="primary"
+              plain
+              size="small"
+              :loading="autofillingRelease"
+              :disabled="loading || publishing || uploading || aiCoverGenerating"
+              @click="openRegenerateReleaseDialog"
+            >✦ 按最新配方重新生成</el-button>
+          </template>
+        </div>
+      </div>
+
       <!-- 差什么：只在真有问题时出现，一行说清 -->
       <div v-if="readiness.blockers.length" class="sr-notice">
         <el-icon class="sr-notice__icon"><WarningFilled /></el-icon>
@@ -94,11 +133,18 @@
               <el-button
                 size="small"
                 :loading="aiCoverGenerating"
-                :disabled="aiCoverGenerating || !!aiCoverUnavailableReason"
+                :disabled="autofillingRelease || aiCoverGenerating || !!aiCoverUnavailableReason"
                 @click="handleGenerateAiCover"
               >
                 {{ aiCoverButtonLabel }}
               </el-button>
+              <el-button
+                :icon="Setting"
+                circle
+                size="small"
+                title="配置 AI 封面模型与摄影提示词"
+                @click="coverConfigDrawerVisible = true"
+              />
             </div>
             <span v-if="aiCoverHint" class="sr-hint">{{ aiCoverHint }}</span>
           </div>
@@ -210,10 +256,13 @@
             <label class="sr-field__label">食谱名称</label>
             <div class="sr-field__body">
               <AiNameField
+                ref="aiNameFieldRef"
                 v-model="nameDraft"
                 :series-id="seriesId"
                 :persist-name="persistNameDraft"
+                :show-config-gear="isAdmin"
                 @saved="onNameAdopted"
+                @open-config="openReleaseAgentConfig('name')"
               />
               <div class="sr-hint">价值点在前、食材在后，最多 12 个字——多了标签印不下。</div>
             </div>
@@ -235,13 +284,30 @@
           <div class="sr-field">
             <label class="sr-field__label">一句话卖点</label>
             <div class="sr-field__body">
+              <div v-if="isAdmin" class="sr-copy-actions">
+                <el-button
+                  size="small"
+                  :loading="generatingCopywriting"
+                  :disabled="generatingCopywriting || autofillingRelease"
+                  @click="handleClickGenerateCopywriting"
+                >
+                  {{ sellingDraft.trim() ? '✦ AI 重写卖点' : '✦ AI 生成卖点与标签' }}
+                </el-button>
+                <el-button
+                  :icon="Setting"
+                  circle
+                  size="small"
+                  title="配置产品线文案模型、提示词与合规词表"
+                  @click="openReleaseAgentConfig('copywriting')"
+                />
+              </div>
               <el-input
                 v-model="sellingDraft"
                 type="textarea"
                 :rows="2"
                 :maxlength="RECIPE_PRESENTATION_LIMITS.sellingPoint"
                 show-word-limit
-                placeholder="例如：鲜肉低敏，日常维持"
+                placeholder="例如：含鲜鸭肉与红薯，适合成犬日常维持，符合 FEDIAF 2025"
                 @change="saveSellingPoint"
               />
             </div>
@@ -310,14 +376,109 @@
         class="series-release__cover-preview-large"
       />
     </el-dialog>
+
+    <!-- 按最新配方勾选重新生成系列展示资料弹窗 -->
+    <el-dialog
+      v-model="regenerateDialogVisible"
+      title="按最新配方重新生成展示资料"
+      width="460px"
+      append-to-body
+      :close-on-click-modal="!autofillingRelease"
+    >
+      <div class="sr-regen-body">
+        <p class="sr-regen-tip">
+          将按当前系列最新配方重新生成并覆盖勾选的展示资料（写入发布草稿，不会直接改动线上）；未勾选项保持不变。
+        </p>
+        <el-checkbox-group v-model="regenerateFields" class="sr-regen-list">
+          <el-checkbox value="name" class="sr-regen-item">
+            <span class="sr-regen-item__title">食谱名称</span>
+            <span class="sr-regen-item__desc">按「价值点｜食材」规范拟定 12 字以内货架名</span>
+          </el-checkbox>
+          <el-checkbox value="sellingPoint" class="sr-regen-item">
+            <span class="sr-regen-item__title">一句话卖点</span>
+            <span class="sr-regen-item__desc">按最新主料与营养标准撰写合规卖点</span>
+          </el-checkbox>
+          <el-checkbox value="healthTags" class="sr-regen-item">
+            <span class="sr-regen-item__title">健康标签</span>
+            <span class="sr-regen-item__desc">从合规叶子标签库推荐匹配标签</span>
+          </el-checkbox>
+          <el-checkbox value="coverBadges" class="sr-regen-item">
+            <span class="sr-regen-item__title">封面角标</span>
+            <span class="sr-regen-item__desc">从合规角标白名单推荐最多 2 个角标</span>
+          </el-checkbox>
+          <el-checkbox value="coverImage" class="sr-regen-item">
+            <span class="sr-regen-item__title">AI 封面图</span>
+            <span class="sr-regen-item__desc">按最新原料生成 1 张封面并自动写入草稿</span>
+          </el-checkbox>
+        </el-checkbox-group>
+      </div>
+      <template #footer>
+        <el-button :disabled="autofillingRelease" @click="regenerateDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="autofillingRelease"
+          :disabled="regenerateFields.length === 0 || autofillingRelease"
+          @click="confirmRegenerateRelease"
+        >确认重新生成</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- AI 重写卖点弹窗（支持选填临时意见） -->
+    <el-dialog
+      v-model="copyRewriteDialogVisible"
+      title="AI 重写一句话卖点"
+      width="460px"
+      append-to-body
+      :close-on-click-modal="!generatingCopywriting"
+    >
+      <div class="sr-regen-body">
+        <p class="sr-regen-tip">
+          将按当前配方与合规词表重新撰写一句话卖点；如需定向微调，可填一句临时意见。
+        </p>
+        <el-input
+          v-model="copyRewriteInstruction"
+          type="textarea"
+          :rows="3"
+          maxlength="500"
+          show-word-limit
+          placeholder="临时修改意见（选填）：例如突出单一动物蛋白、强调鲜肉现制与成犬维持（留空直接重写）"
+        />
+      </div>
+      <template #footer>
+        <el-button :disabled="generatingCopywriting" @click="copyRewriteDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="generatingCopywriting"
+          @click="confirmRewriteCopywriting"
+        >确认重写</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 管理员专属：产品线命名 / 文案 Agent 配置抽屉 -->
+    <WrapupAgentConfigDrawer
+      v-if="isAdmin"
+      v-model="releaseAgentConfigVisible"
+      :prompt-purpose="releaseAgentConfigState.promptPurpose"
+      :provider-purpose="releaseAgentConfigState.providerPurpose"
+      :title="releaseAgentConfigState.title"
+      @saved-and-regenerate="handleReleaseAgentConfigSavedAndRegenerate"
+    />
+
+    <!-- 管理员专属：AI 食谱封面配置抽屉 -->
+    <RecipeCoverConfigDrawer
+      v-if="isAdmin"
+      v-model="coverConfigDrawerVisible"
+      :show-regenerate="true"
+      @saved-and-regenerate="handleCoverConfigSavedAndRegenerate"
+    />
   </el-drawer>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadProps } from 'element-plus'
-import { WarningFilled } from '@element-plus/icons-vue'
+import { Setting, WarningFilled } from '@element-plus/icons-vue'
 import { nutritionGovernanceApi } from '@/api/nutritionGovernance'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
 import { recipeApi } from '@/api/recipes'
@@ -338,8 +499,11 @@ import { getApiErrorMessage } from '@/utils/apiError'
 import { useIsAdmin } from '@/composables/useAdminRole'
 import AiNameField from './AiNameField.vue'
 import QuickTaxonomyPicker from './QuickTaxonomyPicker.vue'
+import WrapupAgentConfigDrawer from './WrapupAgentConfigDrawer.vue'
+import RecipeCoverConfigDrawer from '@/views/AgentConfig/RecipeCoverConfigDrawer.vue'
 import type {
   AiCoverCandidate,
+  CatalogReleaseWrapupField,
   SeriesReleaseDraftField,
   SeriesReleaseReadiness,
   SeriesReleaseResult
@@ -402,6 +566,47 @@ const nameDraft = ref('')
 const sellingDraft = ref('')
 const badgeDraft = ref<string[]>([])
 const tagDraft = ref<string[]>([])
+const aiNameFieldRef = ref<InstanceType<typeof AiNameField> | null>(null)
+
+// 一键 AI 补齐与按项重生成状态
+const autofillingRelease = ref(false)
+const generatingCopywriting = ref(false)
+const regenerateDialogVisible = ref(false)
+const ALL_RELEASE_FIELDS: CatalogReleaseWrapupField[] = [
+  'name',
+  'sellingPoint',
+  'healthTags',
+  'coverBadges',
+  'coverImage'
+]
+const regenerateFields = ref<CatalogReleaseWrapupField[]>([...ALL_RELEASE_FIELDS])
+const copyRewriteDialogVisible = ref(false)
+const copyRewriteInstruction = ref('')
+
+// 管理员小齿轮配置抽屉状态
+const releaseAgentConfigVisible = ref(false)
+const coverConfigDrawerVisible = ref(false)
+const releaseAgentConfigState = reactive<{
+  target: 'name' | 'copywriting'
+  promptPurpose: string
+  providerPurpose: string
+  title: string
+}>({
+  target: 'name',
+  promptPurpose: 'RECIPE_NAMING_CATALOG',
+  providerPurpose: 'RECIPE_NAMING',
+  title: '产品线食谱命名配置'
+})
+
+const hasMissingReleasePresentation = computed(() => {
+  if (!readiness.value) return false
+  return (
+    isTemporarySeriesName(effectiveName.value) ||
+    !String(readiness.value.presentation.sellingPoint ?? '').trim() ||
+    !(readiness.value.presentation.targetHealthTags ?? []).length ||
+    !String(readiness.value.presentation.coverImageUrl ?? '').trim()
+  )
+})
 
 const healthTags = ref<RecipeHealthTag[]>([])
 const healthTagsLoading = ref(false)
@@ -945,6 +1150,160 @@ function openStageDesigner(stage: { stageCode: string }): void {
   emit('design-stage', stage.stageCode)
 }
 
+function openReleaseAgentConfig(target: 'name' | 'copywriting'): void {
+  releaseAgentConfigState.target = target
+  if (target === 'name') {
+    releaseAgentConfigState.promptPurpose = 'RECIPE_NAMING_CATALOG'
+    releaseAgentConfigState.providerPurpose = 'RECIPE_NAMING'
+    releaseAgentConfigState.title = '产品线食谱命名配置'
+  } else {
+    releaseAgentConfigState.promptPurpose = 'RECIPE_COPYWRITING'
+    releaseAgentConfigState.providerPurpose = 'RECIPE_COPYWRITING'
+    releaseAgentConfigState.title = '产品线食谱文案配置'
+  }
+  releaseAgentConfigVisible.value = true
+}
+
+function handleReleaseAgentConfigSavedAndRegenerate(): void {
+  if (releaseAgentConfigState.target === 'name') {
+    aiNameFieldRef.value?.triggerGenerate?.()
+  } else {
+    void runGenerateCopywriting()
+  }
+}
+
+async function handleCoverConfigSavedAndRegenerate(): Promise<void> {
+  void loadAiCoverAvailability()
+  if (!props.seriesId || autofillingRelease.value) return
+  autofillingRelease.value = true
+  try {
+    await flushDraftSaves().catch(() => undefined)
+    const res = await recipeDesignerApi.autofillSeriesRelease(props.seriesId, {
+      overwrite: true,
+      fields: ['coverImage']
+    })
+    await loadReadiness()
+    emit('saved')
+    if (res.errors.length > 0) {
+      ElMessage.warning(res.errors.map((e) => e.message).join('；'))
+    } else {
+      ElMessage.success('已按新配置重新生成 1 张封面图并写入发布草稿')
+    }
+  } catch (err) {
+    ElMessage.error(getApiErrorMessage(err, '重新生成封面图失败'))
+  } finally {
+    autofillingRelease.value = false
+  }
+}
+
+function handleClickGenerateCopywriting(): void {
+  if (sellingDraft.value.trim()) {
+    copyRewriteInstruction.value = ''
+    copyRewriteDialogVisible.value = true
+    return
+  }
+  void runGenerateCopywriting()
+}
+
+async function confirmRewriteCopywriting(): Promise<void> {
+  const instruction = copyRewriteInstruction.value.trim()
+  copyRewriteDialogVisible.value = false
+  await runGenerateCopywriting(instruction || undefined)
+}
+
+async function runGenerateCopywriting(editInstruction?: string): Promise<void> {
+  if (!props.seriesId || generatingCopywriting.value) return
+  generatingCopywriting.value = true
+  try {
+    await flushDraftSaves().catch(() => undefined)
+    const result = await recipeDesignerApi.generateSeriesCopywriting(
+      props.seriesId,
+      editInstruction ? { editInstruction } : undefined
+    )
+    const patch: Record<string, unknown> = {}
+    if (result.sellingPoint) {
+      sellingDraft.value = result.sellingPoint
+      patch.sellingPoint = result.sellingPoint
+    }
+    if (tagDraft.value.length === 0 && result.suggestedTagIds.length > 0) {
+      tagDraft.value = [...result.suggestedTagIds]
+      patch.targetHealthTags = [...result.suggestedTagIds]
+    }
+    if (badgeDraft.value.length === 0 && result.suggestedCoverBadgeIds.length > 0) {
+      badgeDraft.value = [...result.suggestedCoverBadgeIds]
+      patch.badgeHealthTagIds = [...result.suggestedCoverBadgeIds]
+    }
+    if (Object.keys(patch).length > 0) {
+      await enqueueDraftPatch(patch)
+    }
+    ElMessage.success('已生成合规卖点并存入发布草稿')
+  } catch (err) {
+    ElMessage.error(getApiErrorMessage(err, 'AI 生成卖点失败，请重试'))
+  } finally {
+    generatingCopywriting.value = false
+  }
+}
+
+function openRegenerateReleaseDialog(): void {
+  regenerateFields.value = [...ALL_RELEASE_FIELDS]
+  regenerateDialogVisible.value = true
+}
+
+async function handleAutofillRelease(): Promise<void> {
+  if (!props.seriesId || autofillingRelease.value) return
+  autofillingRelease.value = true
+  try {
+    await flushDraftSaves().catch(() => undefined)
+    const res = await recipeDesignerApi.autofillSeriesRelease(props.seriesId, {
+      overwrite: false
+    })
+    await loadReadiness()
+    emit('saved')
+    const filled = res.filledFields.length
+    if (res.errors.length > 0) {
+      ElMessage.warning(
+        `已补齐 ${filled} 项，另有 ${res.errors.length} 项失败：${res.errors.map((e) => e.message).join('；')}`
+      )
+    } else if (filled > 0) {
+      ElMessage.success(`已一键补齐 ${filled} 项系列展示资料并存入草稿`)
+    } else {
+      ElMessage.info('系列展示资料已齐备，无需补齐')
+    }
+  } catch (err) {
+    ElMessage.error(getApiErrorMessage(err, '一键补齐系列资料失败'))
+  } finally {
+    autofillingRelease.value = false
+  }
+}
+
+async function confirmRegenerateRelease(): Promise<void> {
+  if (!props.seriesId || autofillingRelease.value || regenerateFields.value.length === 0) {
+    return
+  }
+  autofillingRelease.value = true
+  try {
+    await flushDraftSaves().catch(() => undefined)
+    const res = await recipeDesignerApi.autofillSeriesRelease(props.seriesId, {
+      overwrite: true,
+      fields: [...regenerateFields.value]
+    })
+    regenerateDialogVisible.value = false
+    await loadReadiness()
+    emit('saved')
+    if (res.errors.length > 0) {
+      ElMessage.warning(
+        `已重新生成 ${res.filledFields.length} 项，失败 ${res.errors.length} 项：${res.errors.map((e) => e.message).join('；')}`
+      )
+    } else {
+      ElMessage.success(`已按最新配方重新生成 ${res.filledFields.length} 项并写入草稿`)
+    }
+  } catch (err) {
+    ElMessage.error(getApiErrorMessage(err, '按最新配方重新生成失败'))
+  } finally {
+    autofillingRelease.value = false
+  }
+}
+
 async function handleRelease(): Promise<void> {
   const value = readiness.value
   if (!value || publishing.value) return
@@ -1159,7 +1518,24 @@ defineExpose({ loadReadiness })
 .sr-foot__tip { font-size: 12px; color: #909399; }
 .sr-foot__actions { display: flex; align-items: center; gap: 10px; }
 
-.series-release__ai-cover-actions { margin-top: 8px; }
+.series-release__ai-cover-actions { margin-top: 8px; display: flex; align-items: center; gap: 6px; }
+.sr-ai-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 14px; border-radius: 8px;
+  background: #f4f8ff; border: 1px solid #d9ecff;
+}
+.sr-ai-bar__title { font-size: 13px; font-weight: 500; color: #303133; }
+.sr-ai-bar__actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.sr-copy-actions { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.sr-regen-body { display: flex; flex-direction: column; gap: 12px; }
+.sr-regen-tip { margin: 0; font-size: 12.5px; color: #606266; line-height: 1.5; }
+.sr-regen-list { display: flex; flex-direction: column; gap: 10px; }
+.sr-regen-item {
+  display: flex; align-items: flex-start; height: auto; margin-right: 0;
+  padding: 8px 10px; border: 1px solid #ebeef5; border-radius: 6px;
+}
+.sr-regen-item__title { display: block; font-weight: 600; font-size: 13px; color: #303133; }
+.sr-regen-item__desc { display: block; font-size: 12px; color: #909399; margin-top: 2px; }
 .series-release__ai-preview {
   margin-top: 12px; padding: 12px; border: 1px solid #dbe6ff;
   background: #f7f9ff; border-radius: 8px;

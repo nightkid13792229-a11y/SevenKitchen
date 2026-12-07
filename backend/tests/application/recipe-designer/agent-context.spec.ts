@@ -99,7 +99,7 @@ describe('Agent 会话状态上下文', () => {
     ).toBe(true);
   });
 
-  it('ORDER 在 Skill 之后追加“不写卖点”说明，CATALOG 不追加', async () => {
+  it('ORDER 与 CATALOG 在 Skill 之后都追加各自的业务定位说明', async () => {
     const service = buildMessagesService();
 
     const orderMessages = await service.buildMessages(
@@ -108,18 +108,18 @@ describe('Agent 会话状态上下文', () => {
       'DESIGN',
       'ORDER',
     );
-    const contents = orderMessages.map((message: any) =>
+    const orderContents = orderMessages.map((message: any) =>
       String(message.content),
     );
-    const skillIndex = contents.indexOf(
+    const orderSkillIndex = orderContents.indexOf(
       loadSkillsForPhase('DESIGN', 'ORDER', 'FOOD'),
     );
-    const flowIndex = contents.findIndex((content: string) =>
-      content.includes('不写一句话卖点'),
+    const orderFlowIndex = orderContents.findIndex((content: string) =>
+      content.includes('这是订单定制食谱'),
     );
 
-    expect(skillIndex).toBeGreaterThanOrEqual(0);
-    expect(flowIndex).toBeGreaterThan(skillIndex);
+    expect(orderSkillIndex).toBeGreaterThanOrEqual(0);
+    expect(orderFlowIndex).toBeGreaterThan(orderSkillIndex);
 
     const catalogMessages = await service.buildMessages(
       'session-1',
@@ -127,11 +127,19 @@ describe('Agent 会话状态上下文', () => {
       'DESIGN',
       'CATALOG',
     );
-    expect(
-      catalogMessages.some((message: any) =>
-        String(message.content).includes('不写一句话卖点'),
-      ),
-    ).toBe(false);
+    const catalogContents = catalogMessages.map((message: any) =>
+      String(message.content),
+    );
+    const catalogSkillIndex = catalogContents.indexOf(
+      loadSkillsForPhase('DESIGN', 'CATALOG', 'FOOD'),
+    );
+    const catalogFlowIndex = catalogContents.findIndex((content: string) =>
+      content.includes('这是产品线通用食谱'),
+    );
+
+    expect(catalogSkillIndex).toBeGreaterThanOrEqual(0);
+    expect(catalogFlowIndex).toBeGreaterThan(catalogSkillIndex);
+    expect(catalogContents[catalogFlowIndex]).toContain('read_series_stages');
   });
 
   function buildMessagesService() {

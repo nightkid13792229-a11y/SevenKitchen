@@ -438,6 +438,21 @@ export interface DesignRationaleSettings {
   dataSources: DesignRationaleDataSources
 }
 
+export interface RecipeCopywritingSettings {
+  temperature: number
+  enableThinking: boolean
+  maxRetries: number
+  sellingPointMaxLength: number
+  descriptionMinLength: number
+  descriptionMaxLength: number
+  forbiddenClaims: string[]
+  forbiddenInternalTerms: string[]
+}
+
+export type EditableAgentPromptSettings =
+  | DesignRationaleSettings
+  | RecipeCopywritingSettings
+
 export interface AgentPromptConfig {
   purpose: string
   label: string
@@ -447,8 +462,8 @@ export interface AgentPromptConfig {
   isCustomized: boolean
   hasCustomPrompt?: boolean
   hasCustomSettings?: boolean
-  settings?: DesignRationaleSettings | null
-  defaultSettings?: DesignRationaleSettings | null
+  settings?: EditableAgentPromptSettings | null
+  defaultSettings?: EditableAgentPromptSettings | null
   runtimeGuardrailNote?: string | null
   updatedAt: string | null
 }

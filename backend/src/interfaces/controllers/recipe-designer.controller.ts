@@ -17,7 +17,13 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsArray,
+  IsBoolean,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -29,6 +35,10 @@ import { RecipeDesignRationaleService } from '../../application/recipe-designer/
 import { OrderRecipeDesignService } from '../../application/recipe-designer/order-recipe-design.service';
 import { OrderRecipeTemplateService } from '../../application/recipe-designer/order-recipe-template.service';
 import { RecipeOrderWrapupService } from '../../application/recipe-designer/recipe-order-wrapup.service';
+import {
+  RecipeCatalogWrapupService,
+  type CatalogReleaseWrapupField,
+} from '../../application/recipe-designer/recipe-catalog-wrapup.service';
 import { RecipeProductionStepsService } from '../../application/recipe-designer/recipe-production-steps.service';
 import { SupplementLabelExtractionService } from '../../application/recipe-designer/supplement-label-extraction.service';
 import { TencentCosService } from '../../infrastructure/services/tencent-cos.service';
@@ -138,6 +148,24 @@ class StageAndDeliverOrderDesignDto {
   deliver?: boolean;
 }
 
+class GenerateSeriesCopywritingDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  editInstruction?: string;
+}
+
+class AutofillSeriesReleaseDto {
+  @IsOptional()
+  @IsBoolean()
+  overwrite?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  fields?: CatalogReleaseWrapupField[];
+}
+
 @ApiTags('Recipe Designer')
 @ApiBearerAuth()
 @ApiSecurity('wechat-auth')
@@ -156,6 +184,8 @@ export class RecipeDesignerController {
     private readonly orderWrapupService?: RecipeOrderWrapupService,
     @Optional()
     private readonly productionStepsService?: RecipeProductionStepsService,
+    @Optional()
+    private readonly catalogWrapupService?: RecipeCatalogWrapupService,
   ) {}
 
   @Get('ingredient-options')
@@ -564,6 +594,74 @@ export class RecipeDesignerController {
         toRecipeDesignerAccessContext(user),
       );
     return ApiResponseDto.success(readiness);
+  }
+
+  @Get('series/:seriesId/catalog-insight')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary:
+      'Get catalog series insight (active plan, 5-stage progress & template hints, taxonomy peers)',
+  })
+  async getCatalogSeriesInsight(
+    @Param('seriesId') seriesId: string,
+    @Query('draftId') draftId: string | undefined,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    const insight = await this.recipeDesignerService.getCatalogSeriesInsight(
+      seriesId,
+      draftId,
+      toRecipeDesignerAccessContext(user),
+    );
+    return ApiResponseDto.success(insight);
+  }
+
+  @Post('series/:seriesId/ai-copywriting')
+  @UseGuards(StaffGuard)
+  @Roles('ADMIN')
+  @ApiOperation({
+    summary:
+      'Generate compliant selling point, description, health tags and cover badges for a catalog series',
+  })
+  async generateSeriesCopywriting(
+    @Param('seriesId') seriesId: string,
+    @Body() dto: GenerateSeriesCopywritingDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    if (!this.catalogWrapupService) {
+      throw new BadRequestException('系列文案生成服务未启用');
+    }
+    const result = await this.catalogWrapupService.generateSeriesCopywriting(
+      seriesId,
+      toRecipeDesignerAccessContext(user),
+      { editInstruction: dto?.editInstruction },
+    );
+    return ApiResponseDto.success(result);
+  }
+
+  @Post('series/:seriesId/autofill-release')
+  @UseGuards(StaffGuard)
+  @Roles('ADMIN')
+  @ApiOperation({
+    summary:
+      'One-click AI autofill or selective regenerate for catalog series release presentation (1 cover image)',
+  })
+  async autofillSeriesRelease(
+    @Param('seriesId') seriesId: string,
+    @Body() dto: AutofillSeriesReleaseDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    if (!this.catalogWrapupService) {
+      throw new BadRequestException('系列一键补齐服务未启用');
+    }
+    const result = await this.catalogWrapupService.autofillSeriesRelease(
+      seriesId,
+      toRecipeDesignerAccessContext(user),
+      {
+        overwrite: dto?.overwrite === true,
+        fields: dto?.fields,
+      },
+    );
+    return ApiResponseDto.success(result);
   }
 
   @Patch('series/:seriesId/release-settings')

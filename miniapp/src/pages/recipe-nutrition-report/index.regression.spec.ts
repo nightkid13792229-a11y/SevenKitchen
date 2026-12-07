@@ -84,6 +84,16 @@ describe('营养报告页 · 交付快照优先', () => {
     expect(source).not.toContain('临床加严');
   });
 
+  it('公开通用食谱使用合规中性营养配比说明，与定制食谱的「专属调整」话术解耦', () => {
+    expect(source).toContain('isCatalogCompliantReport');
+    expect(source).toContain('CATALOG_COMPLIANT');
+    expect(source).toContain('配方营养特性设计');
+    expect(source).toContain('配方特性');
+    expect(source).toContain('本款设计目标');
+    expect(source).toContain('配方设计');
+    expect(source).toContain('依据本款食谱的营养定位与食材结构');
+  });
+
   it('★ 取不到交付 / 取到了没报告 —— 都不能退回"按食谱编号现取"', () => {
     const loader = source.match(
       /async function loadFromDeliverySnapshot\(\)[\s\S]*?\n}/,

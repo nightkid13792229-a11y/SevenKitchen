@@ -11,6 +11,11 @@
  */
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/prisma.service';
+import {
+  groupOrderNamingIngredients,
+  toCommonNamingFoodName,
+  type RecipeNamingFoodItem,
+} from '../recipe-naming.service';
 
 export interface TaxonomyOverview {
   kinds: Array<{
@@ -31,16 +36,54 @@ export interface TaxonomyMatchView {
   matches: Array<{ id: string; path: string }>;
 }
 
+export interface TaxonomyNodeSeriesEntry {
+  seriesId: string;
+  name: string;
+  lifeStages: string[];
+  status: string;
+  healthTags: string[];
+  mainProteins: string[];
+  mainCarbs: string[];
+  topIngredients: string[];
+}
+
 export interface TaxonomyNodeView {
   node: { id: string; path: string };
   total: number;
-  series: Array<{
-    name: string;
-    lifeStages: string[];
-    status: string;
-    healthTags: string[];
+  series: TaxonomyNodeSeriesEntry[];
+}
+
+export interface SeriesShelfContext {
+  links: Array<{
+    kindId: string;
+    kindCode: string;
+    kindName: string;
+    nodeId: string;
+    nodePath: string;
+  }>;
+  peersByNode: Array<{
+    nodeId: string;
+    nodePath: string;
+    kindCode: string;
+    kindName: string;
+    total: number;
+    peers: TaxonomyNodeSeriesEntry[];
   }>;
 }
+
+const STAGE_SUMMARY_PRIORITY = [
+  'HIGH_ACTIVITY_ADULT',
+  'PUPPY_14_WEEKS_PLUS',
+  'LOW_ACTIVITY_ADULT_OR_SENIOR',
+  'REPRODUCTION',
+  'PUPPY_UNDER_14_WEEKS',
+] as const;
+
+type SeriesIngredientSummary = {
+  mainProteins: string[];
+  mainCarbs: string[];
+  topIngredients: string[];
+};
 
 const NODE_LIMIT = 60;
 const SERIES_LIMIT = 20;
@@ -219,6 +262,7 @@ export class RecipeCatalogPort {
         include: {
           series: {
             select: {
+              id: true,
               name: true,
               businessStatus: true,
               requiredLifeStages: true,
@@ -229,18 +273,328 @@ export class RecipeCatalogPort {
       }),
     ]);
 
+    const seriesIds = links
+      .map((link) => link.series?.id)
+      .filter((id): id is string => Boolean(id));
+    const ingredientMap = await this.loadSeriesIngredientSummaries(seriesIds);
+
     return {
       node: {
         id: node.id,
         path: node.parent ? `${node.parent.name} / ${node.name}` : node.name,
       },
       total,
-      series: links.map((link) => ({
-        name: link.series.name,
-        lifeStages: link.series.requiredLifeStages ?? [],
-        status: String(link.series.businessStatus),
-        healthTags: link.series.targetHealthTags ?? [],
-      })),
+      series: links.map((link) => {
+        const sid = link.series.id ?? '';
+        const ing = ingredientMap.get(sid);
+        return {
+          seriesId: sid,
+          name: link.series.name,
+          lifeStages: link.series.requiredLifeStages ?? [],
+          status: String(link.series.businessStatus),
+          healthTags: link.series.targetHealthTags ?? [],
+          mainProteins: ing?.mainProteins ?? [],
+          mainCarbs: ing?.mainCarbs ?? [],
+          topIngredients: ing?.topIngredients ?? [],
+        };
+      }),
     };
+  }
+
+  /**
+   * 读当前产品线系列所挂的需求分类及同分类下的货架竞品主蛋白/主碳水对照。
+   * 供编辑页右侧「系列与定位信息」面板和 AI 对话复用。
+   */
+  async getSeriesShelfContext(seriesId: string): Promise<SeriesShelfContext> {
+    const sid = String(seriesId ?? '').trim();
+    if (
+      !sid ||
+      typeof this.prisma.recipeSeriesTaxonomy?.findMany !== 'function'
+    ) {
+      return { links: [], peersByNode: [] };
+    }
+
+    const ownLinks = await this.prisma.recipeSeriesTaxonomy.findMany({
+      where: { seriesId: sid },
+      include: {
+        node: {
+          select: {
+            id: true,
+            name: true,
+            parent: { select: { name: true } },
+            kind: { select: { id: true, code: true, name: true } },
+          },
+        },
+      },
+    });
+
+    const links = ownLinks
+      .filter((link) => Boolean(link.node && link.node.kind))
+      .map((link) => ({
+        kindId: link.node.kind.id,
+        kindCode: link.node.kind.code,
+        kindName: link.node.kind.name,
+        nodeId: link.node.id,
+        nodePath: link.node.parent
+          ? `${link.node.parent.name} / ${link.node.name}`
+          : link.node.name,
+      }));
+
+    if (links.length === 0) {
+      return { links: [], peersByNode: [] };
+    }
+
+    const nodeIds = [...new Set(links.map((item) => item.nodeId))];
+    const peerLinks = await this.prisma.recipeSeriesTaxonomy.findMany({
+      where: {
+        nodeId: { in: nodeIds },
+        seriesId: { not: sid },
+        series: {
+          designMode: 'CATALOG',
+          status: 'ACTIVE',
+          deletedAt: null,
+        },
+      },
+      take: 60,
+      include: {
+        series: {
+          select: {
+            id: true,
+            name: true,
+            businessStatus: true,
+            requiredLifeStages: true,
+            targetHealthTags: true,
+          },
+        },
+      },
+    });
+
+    const peerSeriesIds = [
+      ...new Set(
+        peerLinks
+          .map((item) => item.series?.id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    const ingredientMap =
+      await this.loadSeriesIngredientSummaries(peerSeriesIds);
+
+    const peersByNodeMap = new Map<string, TaxonomyNodeSeriesEntry[]>();
+    for (const peerLink of peerLinks) {
+      if (!peerLink.series) continue;
+      const list = peersByNodeMap.get(peerLink.nodeId) ?? [];
+      if (list.some((item) => item.seriesId === peerLink.series.id)) continue;
+      const ing = ingredientMap.get(peerLink.series.id);
+      list.push({
+        seriesId: peerLink.series.id,
+        name: peerLink.series.name,
+        lifeStages: peerLink.series.requiredLifeStages ?? [],
+        status: String(peerLink.series.businessStatus),
+        healthTags: peerLink.series.targetHealthTags ?? [],
+        mainProteins: ing?.mainProteins ?? [],
+        mainCarbs: ing?.mainCarbs ?? [],
+        topIngredients: ing?.topIngredients ?? [],
+      });
+      peersByNodeMap.set(peerLink.nodeId, list);
+    }
+
+    const peersByNode = links.map((link) => {
+      const peers = (peersByNodeMap.get(link.nodeId) ?? [])
+        .sort((a, b) => {
+          const rankA = a.status === 'PUBLIC' ? 0 : 1;
+          const rankB = b.status === 'PUBLIC' ? 0 : 1;
+          if (rankA !== rankB) return rankA - rankB;
+          return a.name.localeCompare(b.name, 'zh-CN');
+        })
+        .slice(0, 10);
+      return {
+        nodeId: link.nodeId,
+        nodePath: link.nodePath,
+        kindCode: link.kindCode,
+        kindName: link.kindName,
+        total: peersByNodeMap.get(link.nodeId)?.length ?? 0,
+        peers,
+      };
+    });
+
+    return { links, peersByNode };
+  }
+
+  /**
+   * 批量提取系列代表配方的核心食材（主蛋白 / 主碳水 / 前 5 种食材），
+   * 优先已发布食谱，缺失时回退最新设计草稿。
+   */
+  private async loadSeriesIngredientSummaries(
+    seriesIds: string[],
+  ): Promise<Map<string, SeriesIngredientSummary>> {
+    const result = new Map<string, SeriesIngredientSummary>();
+    const ids = [...new Set(seriesIds.filter(Boolean))];
+    if (ids.length === 0) return result;
+
+    const stageRank = (stage: string | null | undefined): number => {
+      const idx = STAGE_SUMMARY_PRIORITY.indexOf(
+        String(stage ?? '') as (typeof STAGE_SUMMARY_PRIORITY)[number],
+      );
+      return idx === -1 ? STAGE_SUMMARY_PRIORITY.length : idx;
+    };
+
+    const summarizeItems = (
+      rawItems: Array<{
+        weightG?: number | null;
+        exampleWeight?: number | null;
+        ratioPercent?: number | null;
+        ingredient?: { name?: string | null; type?: string | null } | null;
+        nutritionFood?: {
+          displayNameZh?: string | null;
+          name?: string | null;
+          category?: string | null;
+        } | null;
+      }>,
+    ): SeriesIngredientSummary => {
+      const foods = rawItems.filter((item) => {
+        const type = String(item.ingredient?.type ?? '').toUpperCase();
+        const cat = String(item.nutritionFood?.category ?? '').toUpperCase();
+        return type !== 'SUPPLEMENT' && cat !== 'SUPPLEMENT';
+      });
+      const weighted = foods
+        .map((item) => {
+          const name = String(
+            item.ingredient?.name ||
+              item.nutritionFood?.displayNameZh ||
+              item.nutritionFood?.name ||
+              '',
+          ).trim();
+          const weight = Number(
+            item.weightG ?? item.exampleWeight ?? item.ratioPercent ?? 0,
+          );
+          return {
+            name,
+            weight: Number.isFinite(weight) && weight > 0 ? weight : 0,
+            category: item.nutritionFood?.category ?? null,
+          };
+        })
+        .filter((item) => item.name.length > 0 && item.name !== '水')
+        .sort((a, b) => b.weight - a.weight);
+
+      const totalWeight = weighted.reduce((sum, item) => sum + item.weight, 0);
+      const namingItems: RecipeNamingFoodItem[] = weighted
+        .slice(0, 12)
+        .map((item) => ({
+          name: item.name,
+          ratio: totalWeight > 0 ? item.weight / totalWeight : null,
+          category: item.category,
+        }));
+      const grouped = groupOrderNamingIngredients(namingItems);
+      const topIngredients: string[] = [];
+      for (const item of weighted) {
+        const clean = toCommonNamingFoodName(item.name, item.category) || item.name;
+        if (clean && !topIngredients.includes(clean)) {
+          topIngredients.push(clean);
+        }
+        if (topIngredients.length >= 5) break;
+      }
+      return {
+        mainProteins: grouped.mainProteins.slice(0, 2),
+        mainCarbs: grouped.mainCarbs.slice(0, 2),
+        topIngredients,
+      };
+    };
+
+    try {
+      const recipes =
+        typeof this.prisma.recipe?.findMany === 'function'
+          ? await this.prisma.recipe.findMany({
+              where: {
+                seriesId: { in: ids },
+                status: 'PUBLIC',
+              },
+              orderBy: { updatedAt: 'desc' },
+              select: {
+                seriesId: true,
+                seriesLifeStage: true,
+                updatedAt: true,
+                items: {
+                  orderBy: { sortOrder: 'asc' },
+                  select: {
+                    exampleWeight: true,
+                    ratioPercent: true,
+                    ingredient: { select: { name: true, type: true } },
+                    nutritionFood: {
+                      select: {
+                        displayNameZh: true,
+                        name: true,
+                        category: true,
+                      },
+                    },
+                  },
+                },
+              },
+            })
+          : [];
+
+      const bySeries = new Map<string, typeof recipes>();
+      for (const rec of recipes) {
+        if (!rec.seriesId || !rec.items?.length) continue;
+        const list = bySeries.get(rec.seriesId) ?? [];
+        list.push(rec);
+        bySeries.set(rec.seriesId, list);
+      }
+
+      for (const [sid, list] of bySeries.entries()) {
+        list.sort(
+          (a, b) => stageRank(a.seriesLifeStage) - stageRank(b.seriesLifeStage),
+        );
+        result.set(sid, summarizeItems(list[0].items));
+      }
+
+      const missingIds = ids.filter((id) => !result.has(id));
+      if (
+        missingIds.length > 0 &&
+        typeof this.prisma.designRecipe?.findMany === 'function'
+      ) {
+        const drafts = await this.prisma.designRecipe.findMany({
+          where: { seriesId: { in: missingIds } },
+          orderBy: { updatedAt: 'desc' },
+          select: {
+            seriesId: true,
+            seriesLifeStage: true,
+            updatedAt: true,
+            items: {
+              orderBy: { sortOrder: 'asc' },
+              select: {
+                weightG: true,
+                ratioPercent: true,
+                ingredient: { select: { name: true, type: true } },
+                nutritionFood: {
+                  select: {
+                    displayNameZh: true,
+                    name: true,
+                    category: true,
+                  },
+                },
+              },
+            },
+          },
+        });
+        const draftsBySeries = new Map<string, typeof drafts>();
+        for (const d of drafts) {
+          if (!d.seriesId || !d.items?.length) continue;
+          const list = draftsBySeries.get(d.seriesId) ?? [];
+          list.push(d);
+          draftsBySeries.set(d.seriesId, list);
+        }
+        for (const [sid, list] of draftsBySeries.entries()) {
+          list.sort(
+            (a, b) =>
+              stageRank(a.seriesLifeStage) - stageRank(b.seriesLifeStage),
+          );
+          result.set(sid, summarizeItems(list[0].items));
+        }
+      }
+    } catch {
+      // 摘要查询失败不阻断目录阅读
+    }
+
+    return result;
   }
 }

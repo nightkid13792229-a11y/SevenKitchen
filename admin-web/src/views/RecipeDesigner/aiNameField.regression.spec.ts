@@ -78,10 +78,10 @@ describe('系列级资料的维护入口', () => {
     expect(drawerSource).toContain('@saved="handleNameSaved"')
   })
 
-  it('入仓检查的系列资料只读展示，并给出去发布 / 更新的入口', () => {
+  it('入仓检查的系列资料只读展示，并给出就地编辑 / 发布系列资料的入口', () => {
     expect(drawerSource).toContain('系列共用资料')
-    expect(drawerSource).toContain('去发布 / 更新')
-    expect(drawerSource).toContain('go-to-series-list')
+    expect(drawerSource).toContain('编辑 / 发布系列资料')
+    expect(drawerSource).toContain('open-series-release')
   })
 })
 

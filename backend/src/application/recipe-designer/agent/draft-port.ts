@@ -304,6 +304,11 @@ export class RecipeDraftPort {
     };
   }
 
+  /** 读同系列其他生命阶段已设计/已发布配方与推荐样板映射（CATALOG 产品线专用）。 */
+  async readSeriesStages(): Promise<unknown> {
+    return this.designer.getAgentSeriesStagesContext(this.draftId, this.access);
+  }
+
   /** 读草稿摘要：不含营养明细，那些由 assess 给。 */
   async readDraft(): Promise<DraftSummary> {
     const draft = (await this.designer.getDraft(

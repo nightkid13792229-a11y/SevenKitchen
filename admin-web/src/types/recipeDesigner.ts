@@ -1111,3 +1111,112 @@ export interface TaxonomySeriesItem {
   /** 归类改在发布草稿里、还没发布（2026-11-08） */
   hasDraftTaxonomy: boolean
 }
+
+export interface CatalogSeriesShelfPeer {
+  seriesId: string
+  name: string
+  lifeStages: string[]
+  status: string
+  healthTags: string[]
+  mainProteins: string[]
+  mainCarbs: string[]
+  topIngredients: string[]
+}
+
+export interface CatalogSeriesInsightStage {
+  lifeStage: string
+  label: string
+  status: 'PUBLISHED' | 'STAGED' | 'NEEDS_REPUBLISH' | 'DRAFT' | 'EMPTY' | string
+  statusLabel: string
+  draftId: string | null
+  publishedRecipeId: string | null
+  itemCount: number
+  foodCount: number
+  supplementCount: number
+  isCompliant: boolean | null
+  updatedAt: string | null
+  topFoods: string[]
+  isRecommendedTemplate: boolean
+  hasConfirmedPlan: boolean
+  confirmedPlan?: {
+    summary: string
+    constraintCount: number
+    nonNutrientCount: number
+    constraints: Array<Record<string, any>>
+    nonNutrient: Array<Record<string, any>>
+  } | null
+}
+
+export interface CatalogSeriesInsight {
+  series: {
+    id: string
+    name: string
+    businessStatus: string
+    businessStatusLabel: string
+    referenceDogId: string | null
+    targetHealthTags: string[]
+    healthTagNames: string[]
+    hasCover: boolean
+    hasSellingPoint: boolean
+  }
+  currentStage: {
+    lifeStage: string | null
+    label: string
+    recommendedTemplateStage: string | null
+    recommendedTemplateLabel: string | null
+    templateHint: string
+  }
+  stages: CatalogSeriesInsightStage[]
+  activeNutritionPlan: DogDesignInsight['activeNutritionPlan']
+  taxonomy: {
+    links: Array<{
+      kindId: string
+      kindCode: string
+      kindName: string
+      nodeId: string
+      nodePath: string
+    }>
+    peersByNode: Array<{
+      nodeId: string
+      nodePath: string
+      kindCode: string
+      kindName: string
+      total: number
+      peers: CatalogSeriesShelfPeer[]
+    }>
+  }
+}
+
+export type CatalogReleaseWrapupField =
+  | 'name'
+  | 'sellingPoint'
+  | 'healthTags'
+  | 'coverBadges'
+  | 'coverImage'
+
+export interface GenerateSeriesCopywritingResult {
+  sellingPoint: string
+  description: string
+  suggestedTags: string[]
+  suggestedTagIds: string[]
+  suggestedCoverBadgeIds: string[]
+  basis: string
+  provider: string
+}
+
+export interface AutofillSeriesReleaseResult {
+  seriesId: string
+  name: string
+  sellingPoint: string | null
+  description: string | null
+  targetHealthTags: string[]
+  badgeHealthTagIds: string[]
+  coverImageUrl: string | null
+  filledFields: CatalogReleaseWrapupField[]
+  skippedFields: CatalogReleaseWrapupField[]
+  errors: Array<{
+    field: CatalogReleaseWrapupField
+    message: string
+  }>
+  releaseDraftUpdatedAt: string | null
+}

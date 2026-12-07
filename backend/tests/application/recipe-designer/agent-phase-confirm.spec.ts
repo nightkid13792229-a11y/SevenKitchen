@@ -21,7 +21,7 @@ describe('RecipeAgentService confirm stages', () => {
     return service as RecipeAgentService;
   }
 
-  it('moves PLAN to SELECT only after approval', async () => {
+  it('moves PLAN directly to DESIGN (FOOD stage) only after approval', async () => {
     const service = createService({
       id: 's1',
       phase: 'PLAN',
@@ -35,12 +35,15 @@ describe('RecipeAgentService confirm stages', () => {
       'APPROVE',
     );
 
-    expect(result.phase).toBe('SELECT');
+    expect(result.phase).toBe('DESIGN');
     expect(
       (service as any).prisma.recipeDesignAgentSession.update,
     ).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ phase: 'SELECT' }),
+        data: expect.objectContaining({
+          phase: 'DESIGN',
+          designStage: 'FOOD',
+        }),
       }),
     );
     expect((service as any).start).toHaveBeenCalledWith(
@@ -238,7 +241,7 @@ describe('RecipeAgentService confirm stages', () => {
       'APPROVE',
     );
 
-    expect(result.phase).toBe('SELECT');
+    expect(result.phase).toBe('DESIGN');
     expect((service as any).pendingStageStart.get('draft-1')).toEqual(
       expect.objectContaining({ message: expect.any(String) }),
     );

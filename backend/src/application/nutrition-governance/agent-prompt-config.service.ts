@@ -10,6 +10,14 @@ import {
   type DesignRationaleSettings,
 } from '../recipe-designer/design-rationale-config';
 import {
+  areCopywritingSettingsEqual,
+  buildDefaultCopywritingSystemPrompt,
+  createDefaultCopywritingSettings,
+  normalizeCopywritingSettings,
+  RECIPE_COPYWRITING_RUNTIME_GUARDRAIL_NOTE,
+  type RecipeCopywritingSettings,
+} from '../recipe-designer/recipe-copywriting-config';
+import {
   buildDesignRationaleSystemPrompt,
   RECIPE_DESIGN_RATIONALE_PURPOSE,
 } from '../recipe-designer/recipe-design-rationale.service';
@@ -23,8 +31,13 @@ import {
 export type EditableAgentPromptPurpose =
   | 'RECIPE_NAMING_ORDER'
   | 'RECIPE_NAMING_CATALOG'
+  | 'RECIPE_COPYWRITING'
   | 'RECIPE_DESIGN_RATIONALE'
   | 'RECIPE_PRODUCTION_STEPS';
+
+export type EditableAgentPromptSettings =
+  | DesignRationaleSettings
+  | RecipeCopywritingSettings;
 
 export interface AgentPromptConfigView {
   purpose: EditableAgentPromptPurpose;
@@ -35,8 +48,8 @@ export interface AgentPromptConfigView {
   isCustomized: boolean;
   hasCustomPrompt: boolean;
   hasCustomSettings: boolean;
-  settings: DesignRationaleSettings | null;
-  defaultSettings: DesignRationaleSettings | null;
+  settings: EditableAgentPromptSettings | null;
+  defaultSettings: EditableAgentPromptSettings | null;
   runtimeGuardrailNote: string | null;
   updatedAt: string | null;
 }
@@ -47,8 +60,12 @@ interface EditablePromptMeta {
   label: string;
   providerPurpose: string;
   getDefault: () => string;
-  getDefaultSettings?: () => DesignRationaleSettings;
-  normalizeSettings?: (raw: unknown) => DesignRationaleSettings;
+  getDefaultSettings?: () => EditableAgentPromptSettings;
+  normalizeSettings?: (raw: unknown) => EditableAgentPromptSettings;
+  areSettingsEqual?: (
+    a: EditableAgentPromptSettings,
+    b: EditableAgentPromptSettings,
+  ) => boolean;
   runtimeGuardrailNote?: string;
 }
 
@@ -66,12 +83,30 @@ const EDITABLE_PROMPT_REGISTRY: Record<
     providerPurpose: 'RECIPE_NAMING',
     getDefault: () => buildRecipeNamingSystemPrompt('CATALOG'),
   },
+  RECIPE_COPYWRITING: {
+    label: '产品线食谱文案',
+    providerPurpose: 'RECIPE_COPYWRITING',
+    getDefault: () => buildDefaultCopywritingSystemPrompt(),
+    getDefaultSettings: () => createDefaultCopywritingSettings(),
+    normalizeSettings: (raw) => normalizeCopywritingSettings(raw),
+    areSettingsEqual: (a, b) =>
+      areCopywritingSettingsEqual(
+        a as RecipeCopywritingSettings,
+        b as RecipeCopywritingSettings,
+      ),
+    runtimeGuardrailNote: RECIPE_COPYWRITING_RUNTIME_GUARDRAIL_NOTE,
+  },
   RECIPE_DESIGN_RATIONALE: {
     label: '定制食谱设计思路',
     providerPurpose: RECIPE_DESIGN_RATIONALE_PURPOSE,
     getDefault: () => buildDesignRationaleSystemPrompt(),
     getDefaultSettings: () => createDefaultDesignRationaleSettings(),
     normalizeSettings: (raw) => normalizeDesignRationaleSettings(raw),
+    areSettingsEqual: (a, b) =>
+      areDesignRationaleSettingsEqual(
+        a as DesignRationaleSettings,
+        b as DesignRationaleSettings,
+      ),
     runtimeGuardrailNote: DESIGN_RATIONALE_RUNTIME_GUARDRAIL_NOTE,
   },
   RECIPE_PRODUCTION_STEPS: {
@@ -142,6 +177,30 @@ export class AgentPromptConfigService {
     }
   }
 
+  async getEffectiveCopywritingConfig(
+    fallbackDefaultPrompt: string,
+  ): Promise<{ systemPrompt: string; settings: RecipeCopywritingSettings }> {
+    const defaultSettings = createDefaultCopywritingSettings();
+    try {
+      const row = await this.prisma.agentPromptConfig.findUnique({
+        where: { purpose: 'RECIPE_COPYWRITING' },
+      });
+      const storedPrompt = String(row?.systemPrompt ?? '').trim();
+      const settings = row?.configJson
+        ? normalizeCopywritingSettings(row.configJson)
+        : defaultSettings;
+      return {
+        systemPrompt: storedPrompt || fallbackDefaultPrompt,
+        settings,
+      };
+    } catch {
+      return {
+        systemPrompt: fallbackDefaultPrompt,
+        settings: defaultSettings,
+      };
+    }
+  }
+
   private buildConfigView(
     purpose: EditableAgentPromptPurpose,
     row: {
@@ -166,11 +225,17 @@ export class AgentPromptConfigService {
           ? meta.normalizeSettings(row.configJson)
           : defaultSettings
         : null;
+    const settingsEqual =
+      defaultSettings && settings
+        ? meta.areSettingsEqual
+          ? meta.areSettingsEqual(settings, defaultSettings)
+          : JSON.stringify(settings) === JSON.stringify(defaultSettings)
+        : true;
     const hasCustomSettings = Boolean(
       defaultSettings &&
         settings &&
         row?.configJson != null &&
-        !areDesignRationaleSettingsEqual(settings, defaultSettings),
+        !settingsEqual,
     );
     const isCustomized = hasCustomPrompt || hasCustomSettings;
 

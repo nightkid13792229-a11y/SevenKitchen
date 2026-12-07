@@ -5,12 +5,17 @@ describe('recipe agent skills', () => {
     expect(loadSkillsForPhase('PLAN')).toContain('recipe-plan');
   });
 
-  it('loads design and assessment skills', () => {
-    const text = loadSkillsForPhase('DESIGN');
-    expect(text).toContain('recipe-design');
-    expect(text).toContain('recipe-assessment');
-    expect(text).toContain('recipe-supplement');
-    expect(text).toContain('recipe-production');
+  it('loads two-stage design skills (FOOD and SUPPLEMENT) for both ORDER and CATALOG', () => {
+    const foodCatalog = loadSkillsForPhase('DESIGN', 'CATALOG', 'FOOD');
+    expect(foodCatalog).toContain('recipe-food-stage');
+    expect(foodCatalog).toContain('recipe-ingredients');
+    expect(foodCatalog).not.toContain('recipe-supplement-stage');
+
+    const suppCatalog = loadSkillsForPhase('DESIGN', 'CATALOG', 'SUPPLEMENT');
+    expect(suppCatalog).toContain('recipe-supplement-stage');
+    expect(suppCatalog).toContain('recipe-assessment');
+    expect(suppCatalog).toContain('recipe-supplement');
+    expect(suppCatalog).not.toContain('recipe-food-stage');
   });
 
   it('does not hard-code general food taboos in skills', () => {

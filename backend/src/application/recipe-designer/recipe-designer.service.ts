@@ -213,6 +213,13 @@ import {
   type RecipeSeriesLifeStage,
   type RecipeSeriesStageStatus,
 } from '../../domain/recipe/recipe-series';
+import {
+  CATALOG_STAGE_DESIGN_ORDER,
+  describeStageTemplateHint,
+  getRecommendedTemplateStage,
+  getSeriesLifeStageLabel,
+} from '../../domain/recipe-designer/series-stage-template';
+import { RecipeCatalogPort } from './agent/catalog-port';
 
 /** 「最近吃过的食材」时间窗口（天）默认值 */
 const RECENT_EATEN_WINDOW_DAYS = 90;
@@ -14526,6 +14533,444 @@ export class RecipeDesignerService {
     return {
       isCustomer: true,
       hasDesignHistory: await this.hasCustomerDesignHistory(context),
+    };
+  }
+
+  /**
+   * 读当前草稿所属产品线系列的 5 个生命阶段明细与样板映射，供 AI 工具 `read_series_stages` 调用。
+   */
+  async getAgentSeriesStagesContext(
+    draftId: string,
+    access: RecipeDesignerAccessInput,
+  ) {
+    const draft = (await this.getDraft(draftId, access)) as any;
+    const seriesId = draft?.series?.id ?? draft?.seriesId ?? null;
+    if (!seriesId) {
+      return {
+        seriesId: null,
+        seriesName: draft?.name ?? '未命名食谱',
+        currentStage: draft?.seriesLifeStage ?? null,
+        currentStageLabel: getSeriesLifeStageLabel(draft?.seriesLifeStage),
+        recommendedTemplateStage: getRecommendedTemplateStage(
+          draft?.seriesLifeStage,
+        ),
+        recommendedTemplateLabel: getRecommendedTemplateStage(
+          draft?.seriesLifeStage,
+        )
+          ? getSeriesLifeStageLabel(
+              getRecommendedTemplateStage(draft?.seriesLifeStage),
+            )
+          : null,
+        templateHint: describeStageTemplateHint(draft?.seriesLifeStage),
+        stages: [],
+      };
+    }
+
+    const insight = await this.getCatalogSeriesInsight(
+      seriesId,
+      draftId,
+      access,
+      { includeStageItems: true },
+    );
+    return {
+      seriesId: insight.series.id,
+      seriesName: insight.series.name,
+      currentStage: insight.currentStage.lifeStage,
+      currentStageLabel: insight.currentStage.label,
+      recommendedTemplateStage: insight.currentStage.recommendedTemplateStage,
+      recommendedTemplateLabel: insight.currentStage.recommendedTemplateLabel,
+      templateHint: insight.currentStage.templateHint,
+      stages: insight.stages.map((stage) => ({
+        lifeStage: stage.lifeStage,
+        lifeStageLabel: stage.label,
+        status: stage.status,
+        statusLabel: stage.statusLabel,
+        isCurrent: stage.lifeStage === insight.currentStage.lifeStage,
+        isRecommendedTemplate: stage.isRecommendedTemplate,
+        draftId: stage.draftId,
+        itemCount: stage.itemCount,
+        foodCount: stage.foodCount,
+        supplementCount: stage.supplementCount,
+        topFoods: stage.topFoods,
+        items: stage.items ?? [],
+        confirmedPlan: stage.confirmedPlan ?? null,
+      })),
+      taxonomy: insight.taxonomy,
+    };
+  }
+
+  /**
+   * 产品线编辑页右侧「系列与定位信息」面板聚合接口（一次请求拉齐：
+   * 当前阶段置顶方案 + 5 阶段进度与推荐样板 + 需求分类与同类主蛋白对照 + 健康标签）。
+   */
+  async getCatalogSeriesInsight(
+    seriesId: string,
+    draftId: string | undefined,
+    access: RecipeDesignerAccessInput,
+    options?: { includeStageItems?: boolean },
+  ) {
+    const context = normalizeRecipeDesignerAccessContext(access);
+    const series = await this.prisma.recipeSeries.findUnique({
+      where: { id: seriesId },
+      select: {
+        id: true,
+        name: true,
+        createdBy: true,
+        designMode: true,
+        businessStatus: true,
+        referenceDogId: true,
+        targetHealthTags: true,
+        sellingPoint: true,
+        coverImageUrl: true,
+        status: true,
+        deletedAt: true,
+      },
+    });
+    if (
+      !series ||
+      series.status !== RecipeSeriesStatus.ACTIVE ||
+      series.deletedAt ||
+      !(await this.isSeriesAccessibleByContext(series, context))
+    ) {
+      throw new NotFoundException('食谱系列不存在');
+    }
+
+    const [drafts, recipes] = await Promise.all([
+      this.prisma.designRecipe.findMany({
+        where: { seriesId },
+        orderBy: [{ updatedAt: 'desc' }],
+        select: {
+          id: true,
+          name: true,
+          seriesLifeStage: true,
+          fediafDogScenario: true,
+          status: true,
+          publishedRecipeId: true,
+          updatedAt: true,
+          totalWeightG: true,
+          isCompliant: true,
+          items: {
+            orderBy: { sortOrder: 'asc' },
+            select: {
+              weightG: true,
+              ratioPercent: true,
+              preparationMethod: true,
+              ingredient: { select: { name: true, type: true } },
+              nutritionFood: {
+                select: {
+                  displayNameZh: true,
+                  name: true,
+                  preparationState: true,
+                  category: true,
+                },
+              },
+            },
+          },
+        },
+      }),
+      this.prisma.recipe.findMany({
+        where: { seriesId },
+        orderBy: [{ updatedAt: 'desc' }],
+        select: {
+          id: true,
+          recipeId: true,
+          name: true,
+          seriesLifeStage: true,
+          status: true,
+          updatedAt: true,
+          items: {
+            orderBy: { sortOrder: 'asc' },
+            select: {
+              exampleWeight: true,
+              ratioPercent: true,
+              preparationMethod: true,
+              ingredient: { select: { name: true, type: true } },
+              nutritionFood: {
+                select: {
+                  displayNameZh: true,
+                  name: true,
+                  preparationState: true,
+                  category: true,
+                },
+              },
+            },
+          },
+        },
+      }),
+    ]);
+
+    const currentDraft = draftId
+      ? drafts.find((row) => row.id === draftId) ?? null
+      : null;
+    const currentLifeStage =
+      currentDraft?.seriesLifeStage ??
+      (currentDraft?.fediafDogScenario
+        ? mapScenarioToSeriesLifeStage(currentDraft.fediafDogScenario)
+        : null);
+
+    // 读取各草稿最新 AI 会话方案（用于：当前阶段置顶方案 + 同系列其他阶段已确认方案标记）
+    const draftIds = drafts.map((row) => row.id);
+    const sessionsByDraftId = new Map<
+      string,
+      { plan: Record<string, any> | null; planConfirmedAt: Date | null }
+    >();
+    if (
+      draftIds.length > 0 &&
+      typeof this.prisma.recipeDesignAgentSession?.findMany === 'function'
+    ) {
+      try {
+        const sessions = await this.prisma.recipeDesignAgentSession.findMany({
+          where: { designRecipeId: { in: draftIds } },
+          orderBy: { startedAt: 'desc' },
+          select: {
+            designRecipeId: true,
+            plan: true,
+            planConfirmedAt: true,
+          },
+        });
+        for (const row of sessions) {
+          if (sessionsByDraftId.has(row.designRecipeId)) continue;
+          sessionsByDraftId.set(row.designRecipeId, {
+            plan: (row.plan as Record<string, any> | null) ?? null,
+            planConfirmedAt: row.planConfirmedAt ?? null,
+          });
+        }
+      } catch {
+        // 忽略会话读取失败，不影响洞察面板基础展示
+      }
+    }
+
+    const toActivePlan = (
+      entry:
+        | { plan: Record<string, any> | null; planConfirmedAt: Date | null }
+        | undefined,
+    ): DogDesignInsight['activeNutritionPlan'] => {
+      const rawPlan = entry?.plan;
+      if (!rawPlan || typeof rawPlan !== 'object' || !rawPlan.summary) {
+        return null;
+      }
+      return {
+        summary: String(rawPlan.summary),
+        rationale:
+          typeof rawPlan.rationale === 'string' ? rawPlan.rationale : null,
+        constraints: Array.isArray(rawPlan.constraints)
+          ? rawPlan.constraints
+          : [],
+        nonNutrient: Array.isArray(rawPlan.nonNutrient)
+          ? rawPlan.nonNutrient
+          : [],
+        confirmedAt: entry?.planConfirmedAt
+          ? entry.planConfirmedAt.toISOString()
+          : null,
+        inheritedFrom:
+          rawPlan.inheritedFrom && typeof rawPlan.inheritedFrom === 'object'
+            ? {
+                draftId: String(rawPlan.inheritedFrom.draftId ?? ''),
+                name: String(rawPlan.inheritedFrom.name ?? ''),
+                confirmedAt: String(rawPlan.inheritedFrom.confirmedAt ?? ''),
+              }
+            : null,
+      };
+    };
+
+    const activeNutritionPlan = draftId
+      ? toActivePlan(sessionsByDraftId.get(draftId))
+      : null;
+
+    const recommendedTemplateStage =
+      getRecommendedTemplateStage(currentLifeStage);
+
+    const resolveStageStatusLabel = (status: string): string => {
+      if (status === 'PUBLISHED') return '已发布';
+      if (status === 'STAGED') return '已入仓待发';
+      if (status === 'NEEDS_REPUBLISH') return '有改动待重发';
+      if (status === 'DRAFT') return '草稿中';
+      return '空白';
+    };
+
+    const stages = CATALOG_STAGE_DESIGN_ORDER.map((lifeStage) => {
+      const stageDrafts = drafts.filter(
+        (row) =>
+          (row.seriesLifeStage ??
+            mapScenarioToSeriesLifeStage(row.fediafDogScenario)) === lifeStage,
+      );
+      const editableDraft =
+        stageDrafts.find((row) => row.status !== DesignRecipeStatus.PUBLISHED) ??
+        stageDrafts[0] ??
+        null;
+      const stageRecipes = recipes.filter(
+        (row) => row.seriesLifeStage === lifeStage,
+      );
+      const liveRecipe =
+        stageRecipes.find((row) => row.status === RecipeStatus.PUBLIC) ?? null;
+      const stagedRecipe =
+        stageRecipes.find((row) => row.status === RecipeStatus.DRAFT) ?? null;
+
+      let status = 'EMPTY';
+      if (liveRecipe) {
+        status =
+          editableDraft &&
+          editableDraft.status !== DesignRecipeStatus.PUBLISHED &&
+          editableDraft.items.length > 0
+            ? 'NEEDS_REPUBLISH'
+            : 'PUBLISHED';
+      } else if (stagedRecipe) {
+        status = 'STAGED';
+      } else if (editableDraft && editableDraft.items.length > 0) {
+        status = 'DRAFT';
+      }
+
+      const sourceItems =
+        editableDraft && editableDraft.items.length > 0
+          ? editableDraft.items
+          : liveRecipe?.items ?? stagedRecipe?.items ?? [];
+      const foodItems = sourceItems.filter((item: any) => {
+        const type = String(item.ingredient?.type ?? '').toUpperCase();
+        const cat = String(item.nutritionFood?.category ?? '').toUpperCase();
+        return type !== 'SUPPLEMENT' && cat !== 'SUPPLEMENT';
+      });
+      const supplementItems = sourceItems.filter((item: any) => {
+        const type = String(item.ingredient?.type ?? '').toUpperCase();
+        const cat = String(item.nutritionFood?.category ?? '').toUpperCase();
+        return type === 'SUPPLEMENT' || cat === 'SUPPLEMENT';
+      });
+
+      const totalFoodWeight = foodItems.reduce(
+        (sum: number, item: any) =>
+          sum + Math.max(0, Number(item.weightG ?? item.exampleWeight ?? 0)),
+        0,
+      );
+      const topFoods = [...foodItems]
+        .sort(
+          (a: any, b: any) =>
+            Number(b.weightG ?? b.exampleWeight ?? 0) -
+            Number(a.weightG ?? a.exampleWeight ?? 0),
+        )
+        .slice(0, 4)
+        .map((item: any) =>
+          String(
+            item.ingredient?.name ||
+              item.nutritionFood?.displayNameZh ||
+              item.nutritionFood?.name ||
+              '',
+          ).trim(),
+        )
+        .filter(Boolean);
+
+      const stagePlan = editableDraft
+        ? toActivePlan(sessionsByDraftId.get(editableDraft.id))
+        : null;
+      const confirmedPlan =
+        stagePlan && stagePlan.confirmedAt ? stagePlan : null;
+
+      return {
+        lifeStage,
+        label: getSeriesLifeStageLabel(lifeStage),
+        status,
+        statusLabel: resolveStageStatusLabel(status),
+        draftId: editableDraft?.id ?? null,
+        publishedRecipeId: liveRecipe?.recipeId ?? stagedRecipe?.recipeId ?? null,
+        itemCount: sourceItems.length,
+        foodCount: foodItems.length,
+        supplementCount: supplementItems.length,
+        isCompliant: editableDraft?.isCompliant ?? null,
+        updatedAt:
+          editableDraft?.updatedAt?.toISOString?.() ??
+          liveRecipe?.updatedAt?.toISOString?.() ??
+          null,
+        topFoods,
+        isRecommendedTemplate: lifeStage === recommendedTemplateStage,
+        hasConfirmedPlan: Boolean(confirmedPlan),
+        confirmedPlan: confirmedPlan
+          ? {
+              summary: confirmedPlan.summary,
+              constraintCount: confirmedPlan.constraints.length,
+              nonNutrientCount: confirmedPlan.nonNutrient.length,
+              constraints: confirmedPlan.constraints,
+              nonNutrient: confirmedPlan.nonNutrient,
+            }
+          : null,
+        ...(options?.includeStageItems
+          ? {
+              items: sourceItems.map((item: any) => {
+                const weight = Number(item.weightG ?? item.exampleWeight ?? 0);
+                const isSupp =
+                  String(item.ingredient?.type ?? '').toUpperCase() ===
+                    'SUPPLEMENT' ||
+                  String(item.nutritionFood?.category ?? '').toUpperCase() ===
+                    'SUPPLEMENT';
+                return {
+                  name: String(
+                    item.ingredient?.name ||
+                      item.nutritionFood?.displayNameZh ||
+                      item.nutritionFood?.name ||
+                      '',
+                  ).trim(),
+                  type: isSupp ? 'SUPPLEMENT' : 'FOOD',
+                  weightG: round2(weight),
+                  ratioPercent:
+                    !isSupp && totalFoodWeight > 0
+                      ? round2((weight / totalFoodWeight) * 100)
+                      : null,
+                  preparationState: item.nutritionFood?.preparationState ?? null,
+                  preparationMethod: item.preparationMethod ?? null,
+                };
+              }),
+            }
+          : {}),
+      };
+    });
+
+    const catalogPort = new RecipeCatalogPort(this.prisma);
+    const taxonomy = await catalogPort.getSeriesShelfContext(series.id);
+
+    // 解析目标健康标签中文名称
+    let healthTagNames: string[] = [];
+    const tagIds = Array.isArray(series.targetHealthTags)
+      ? series.targetHealthTags.filter(Boolean)
+      : [];
+    if (
+      tagIds.length > 0 &&
+      typeof this.prisma.recipeHealthTag?.findMany === 'function'
+    ) {
+      try {
+        const tagRows = await this.prisma.recipeHealthTag.findMany({
+          where: { id: { in: tagIds } },
+          select: { id: true, name: true },
+        });
+        const tagMap = new Map(tagRows.map((row) => [row.id, row.name]));
+        healthTagNames = tagIds.map((id) => tagMap.get(id) ?? id);
+      } catch {
+        healthTagNames = tagIds;
+      }
+    }
+
+    return {
+      series: {
+        id: series.id,
+        name: series.name,
+        businessStatus: String(series.businessStatus),
+        businessStatusLabel:
+          RECIPE_SERIES_BUSINESS_STATUS_LABELS[series.businessStatus] ??
+          String(series.businessStatus),
+        referenceDogId: series.referenceDogId ?? null,
+        targetHealthTags: tagIds,
+        healthTagNames,
+        hasCover: Boolean(series.coverImageUrl),
+        hasSellingPoint: Boolean(series.sellingPoint),
+      },
+      currentStage: {
+        lifeStage: currentLifeStage,
+        label: getSeriesLifeStageLabel(currentLifeStage),
+        recommendedTemplateStage,
+        recommendedTemplateLabel: recommendedTemplateStage
+          ? getSeriesLifeStageLabel(recommendedTemplateStage)
+          : null,
+        templateHint: describeStageTemplateHint(currentLifeStage),
+      },
+      stages,
+      activeNutritionPlan,
+      taxonomy,
     };
   }
 

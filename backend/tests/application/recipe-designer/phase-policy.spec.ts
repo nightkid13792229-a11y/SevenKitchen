@@ -43,22 +43,36 @@ describe('recipe agent phase policy', () => {
     expect(tools).not.toContain('write_copy');
   });
 
-  it('CATALOG DESIGN exposes full write tools, ORDER DESIGN splits into FOOD and SUPPLEMENT', () => {
-    const catalogTools = names('DESIGN', 'CATALOG');
-    expect(catalogTools).toContain('edit_recipe');
-    expect(catalogTools).not.toContain('match_food_name');
-    expect(catalogTools).toContain('propose_supplement');
-    expect(catalogTools).not.toContain('write_production_steps');
-    expect(catalogTools).not.toContain('write_copy');
-    expect(catalogTools).not.toContain('read_launch_readiness');
-    expect(catalogTools).toContain('read_nutrition_profile');
-    expect(catalogTools).toContain('read_order_recipes');
-    expect(catalogTools).toContain('preview_assessment');
-    expect(catalogTools).toContain('assess');
-    expect(catalogTools).toContain('revise_plan');
-    expect(catalogTools).toContain('reopen_selection');
-    expect(catalogTools).not.toContain('propose_plan');
-    expect(catalogTools).not.toContain('propose_selection');
+  it('both CATALOG and ORDER DESIGN split into FOOD and SUPPLEMENT with flow-specific tool isolation', () => {
+    const catalogFood = toolsForPhase('DESIGN', 'CATALOG', 'FOOD').map(
+      (t) => t.function.name,
+    );
+    expect(catalogFood).toContain('edit_recipe');
+    expect(catalogFood).toContain('preview_macros');
+    expect(catalogFood).toContain('finish_food_stage');
+    expect(catalogFood).toContain('revise_plan');
+    expect(catalogFood).toContain('read_taxonomy');
+    expect(catalogFood).toContain('read_series_stages');
+    expect(catalogFood).not.toContain('read_order_recipes');
+    expect(catalogFood).not.toContain('read_dog_recipe_history');
+    expect(catalogFood).not.toContain('assess');
+    expect(catalogFood).not.toContain('propose_supplement');
+    expect(catalogFood).not.toContain('finish');
+    expect(catalogFood).not.toContain('reopen_selection');
+
+    const catalogSupp = toolsForPhase('DESIGN', 'CATALOG', 'SUPPLEMENT').map(
+      (t) => t.function.name,
+    );
+    expect(catalogSupp).toContain('assess');
+    expect(catalogSupp).toContain('reopen_food_stage');
+    expect(catalogSupp).toContain('finish');
+    expect(catalogSupp).toContain('edit_recipe');
+    expect(catalogSupp).toContain('read_series_stages');
+    expect(catalogSupp).not.toContain('propose_supplement');
+    expect(catalogSupp).not.toContain('read_order_recipes');
+    expect(catalogSupp).not.toContain('read_dog_recipe_history');
+    expect(catalogSupp).not.toContain('preview_macros');
+    expect(catalogSupp).not.toContain('finish_food_stage');
 
     const orderFood = toolsForPhase('DESIGN', 'ORDER', 'FOOD').map(
       (t) => t.function.name,
@@ -67,6 +81,9 @@ describe('recipe agent phase policy', () => {
     expect(orderFood).toContain('preview_macros');
     expect(orderFood).toContain('finish_food_stage');
     expect(orderFood).toContain('revise_plan');
+    expect(orderFood).toContain('read_order_recipes');
+    expect(orderFood).not.toContain('read_series_stages');
+    expect(orderFood).not.toContain('read_taxonomy');
     expect(orderFood).not.toContain('update_recipe_name');
     expect(orderFood).not.toContain('update_design_rationale');
     expect(orderFood).not.toContain('write_production_steps');
@@ -87,6 +104,7 @@ describe('recipe agent phase policy', () => {
     expect(orderSupp).toContain('finish');
     expect(orderSupp).toContain('revise_plan');
     expect(orderSupp).toContain('edit_recipe');
+    expect(orderSupp).not.toContain('read_series_stages');
     expect(orderSupp).not.toContain('preview_macros');
     expect(orderSupp).not.toContain('finish_food_stage');
     expect(orderSupp).not.toContain('write_production_steps');
@@ -149,6 +167,7 @@ describe('recipe agent phase policy', () => {
     expect(phaseSystemLine('PLAN')).toContain('不要改配方');
     expect(phaseSystemLine('PLAN')).toContain('0 命中就换词');
     expect(phaseSystemLine('SELECT')).toContain('不要改配方');
-    expect(phaseSystemLine('DESIGN')).toContain('配方编辑');
+    expect(phaseSystemLine('DESIGN', 'CATALOG', 'FOOD')).toContain('食材与宏量');
+    expect(phaseSystemLine('DESIGN', 'CATALOG', 'SUPPLEMENT')).toContain('补剂与营养评估');
   });
 });

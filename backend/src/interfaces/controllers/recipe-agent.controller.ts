@@ -131,6 +131,27 @@ export class RecipeAgentController {
     );
   }
 
+  @Post('drafts/:draftId/agent/plan/inherit-series')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary:
+      'Reuse a sibling life-stage confirmed plan in the same catalog series directly into DESIGN/FOOD stage',
+  })
+  async inheritSeriesPlan(
+    @Param('draftId') draftId: string,
+    @Body() body: { sourceDraftId?: string; confirm?: boolean },
+    @CurrentUser() user: RequestUser,
+  ) {
+    return ApiResponseDto.success(
+      await this.agentService.inheritSeriesPlan(
+        draftId,
+        body?.sourceDraftId,
+        toActor(user),
+        body?.confirm !== false,
+      ),
+    );
+  }
+
   @Post('drafts/:draftId/agent/plan/confirm-revision')
   @UseGuards(StaffGuard)
   @ApiOperation({

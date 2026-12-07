@@ -67,6 +67,27 @@
         >
       </div>
       <div
+        v-if="showSeriesReuseBanner"
+        class="agent-inherit agent-inherit--series"
+        data-agent-series-inherit
+      >
+        <div class="agent-inherit__text">
+          同系列{{ inheritableSeriesPlan?.isRecommendedTemplate ? "推荐样板" : "已有阶段" }}「{{
+            inheritableSeriesPlan?.lifeStageLabel
+          }}」已确认营养方案（数值约束 {{ inheritableSeriesPlan?.constraintCount }} 条、非数值约束
+          {{ inheritableSeriesPlan?.nonNutrientCount }} 条），可直接沿用定位并进入配比。
+        </div>
+        <el-button
+          size="small"
+          type="primary"
+          plain
+          :loading="inheritingSeries"
+          :disabled="running || deciding"
+          @click="reuseSeriesPlan"
+          >沿用「{{ inheritableSeriesPlan?.lifeStageLabel }}」方案</el-button
+        >
+      </div>
+      <div
         v-if="showInheritBanner"
         class="agent-inherit"
         data-agent-inherit
@@ -395,7 +416,7 @@
                 @click="approvePlan"
                 >{{
                   session.phase === "PLAN"
-                    ? (docked ? "确认方案，开始配比" : "确认方案，进入选材")
+                    ? "确认方案，开始配比"
                     : "重新确认方案"
                 }}</el-button
               >
@@ -403,16 +424,10 @@
             <div class="agent-plan__hint">
               {{
                 session.planConfirmedAt
-                  ? docked
-                    ? "方案已确认，正在进入食材与宏量配比…"
-                    : "方案已确认，正在进入选材阶段…"
+                  ? "方案已确认，正在进入食材与宏量配比…"
                   : session.phase === "PLAN"
-                    ? docked
-                      ? "确认后直接进入食材与宏量配比；有问题请直接回复要改的地方。"
-                      : "确认后进入选材阶段；有问题请直接回复要改的地方。"
-                    : docked
-                      ? "方案已修订，待重新确认；确认后继续核对现有配方。"
-                      : "方案已修订，待重新确认；确认后继续核对现有选材/配方。"
+                    ? "确认后直接进入食材与宏量配比；有问题请直接回复要改的地方。"
+                    : "方案已修订，待重新确认；确认后继续核对现有配方。"
               }}
             </div>
 
@@ -650,7 +665,11 @@
         >
           <div class="agent-plan__title">配方设计已完成</div>
           <div class="agent-plan__summary">
-            配方食材、补剂与营养评估已写入当前草稿。如需继续调整可直接发消息，确认无误后在页面顶部打开「收尾与交付」。
+            {{
+              isCatalogMode
+                ? "配方食材、补剂与营养评估已写入当前阶段草稿。如需继续调整可直接发消息，确认无误后在页面顶部打开「入仓检查」生成制作步骤并入仓，再通过「系列发布」一键补齐展示资料。"
+                : "配方食材、补剂与营养评估已写入当前草稿。如需继续调整可直接发消息，确认无误后在页面顶部打开「收尾与交付」。"
+            }}
           </div>
         </div>
       </div>
@@ -779,7 +798,9 @@ const props = defineProps<{
   modelValue: boolean;
   draftId: string;
   docked?: boolean;
+  designMode?: "ORDER" | "CATALOG";
 }>();
+const isCatalogMode = computed(() => props.designMode === "CATALOG");
 const emit = defineEmits<{
   (event: "update:modelValue", value: boolean): void;
   (event: "draft-changed"): void;
@@ -807,6 +828,18 @@ const lastConfirmedOrderPlan = ref<{
   semanticReviewed?: boolean;
 } | null>(null);
 const inheritingHistory = ref(false);
+const inheritableSeriesPlan = ref<{
+  sourceDraftId: string;
+  lifeStage: string;
+  lifeStageLabel: string;
+  recipeName: string;
+  isRecommendedTemplate: boolean;
+  confirmedAt: string;
+  constraintCount: number;
+  nonNutrientCount: number;
+  summary: string;
+} | null>(null);
+const inheritingSeries = ref(false);
 const confirmedRegeneratePlan = ref(false);
 const pendingPlanRevision = ref<AgentNutritionPlan | null>(null);
 const decidingRevision = ref(false);
@@ -1080,6 +1113,14 @@ const showHistoryReuseBanner = computed(
     !running.value &&
     !showInheritBanner.value,
 );
+const showSeriesReuseBanner = computed(
+  () =>
+    Boolean(inheritableSeriesPlan.value) &&
+    !session.value?.planConfirmedAt &&
+    !running.value &&
+    !showInheritBanner.value &&
+    !showHistoryReuseBanner.value,
+);
 const designStageLabel = computed(() => {
   if (session.value?.phase !== "DESIGN") return "";
   if (designStage.value === "FOOD") return "阶段1 · 食材与宏量";
@@ -1162,6 +1203,28 @@ async function reuseHistoryPlan() {
   }
 }
 
+async function reuseSeriesPlan() {
+  if (!inheritableSeriesPlan.value || inheritingSeries.value || running.value) {
+    return;
+  }
+  inheritingSeries.value = true;
+  try {
+    await recipeDesignerApi.inheritSeriesAgentPlan(props.draftId, {
+      sourceDraftId: inheritableSeriesPlan.value.sourceDraftId,
+      confirm: true,
+    });
+    await loadSession();
+    emit("draft-changed");
+    ElMessage.success(
+      `已沿用同系列「${inheritableSeriesPlan.value.lifeStageLabel}」方案，开始食材与宏量配比`,
+    );
+  } catch {
+    // API 拦截器提示
+  } finally {
+    inheritingSeries.value = false;
+  }
+}
+
 async function loadSession() {
   if (!props.draftId) return;
   const result = await recipeDesignerApi.getAgentSession(props.draftId);
@@ -1174,6 +1237,7 @@ async function loadSession() {
   messages.value = result?.messages ?? [];
   designStage.value = result?.designStage ?? null;
   lastConfirmedOrderPlan.value = result?.lastConfirmedOrderPlan ?? null;
+  inheritableSeriesPlan.value = result?.inheritableSeriesPlan ?? null;
   pendingPlanRevision.value = result?.pendingPlanRevision ?? null;
   runActive.value = Boolean(result?.runActive);
   const isInitialLoad = lastAssistantMessageId === null;

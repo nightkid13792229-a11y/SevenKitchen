@@ -135,10 +135,10 @@
       </div>
 
       <div v-else-if="readiness" v-loading="loading" class="lr-sections">
-        <!-- 区块 1：交付前核对（阻断前置 + 一键去处理 + 已通过折叠） -->
+        <!-- 区块 1：交付前核对 / 入仓前核对（阻断前置 + 一键去处理 + 已通过折叠） -->
         <section class="lr-card">
           <div class="lr-card__head">
-            <h3 class="lr-card__title">交付前核对</h3>
+            <h3 class="lr-card__title">{{ isOrderMode ? '交付前核对' : '入仓前核对' }}</h3>
             <span class="lr-card__meta">
               <template v-if="readiness.blockers.length > 0">
                 阻断 {{ readiness.blockers.length }} 项 · 提醒 {{ readiness.warnings.length }} 项
@@ -238,8 +238,8 @@
               size="small"
               type="primary"
               plain
-              @click="emit('go-to-series-list')"
-            >去发布 / 更新 →</el-button>
+              @click="emit('open-series-release')"
+            >编辑 / 发布系列资料 →</el-button>
           </div>
 
           <div v-if="seriesLoading">
@@ -581,6 +581,7 @@ const emit = defineEmits<{
   (e: 'go-to-order-workspace'): void
   (e: 'redelivered'): void
   (e: 'go-to-series-list'): void
+  (e: 'open-series-release'): void
 }>()
 
 const visible = computed({

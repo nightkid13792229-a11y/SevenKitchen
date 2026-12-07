@@ -78,7 +78,7 @@
           :icon="MagicStick"
           :disabled="!draft"
           @click="agentDrawerVisible = !agentDrawerVisible"
-        >{{ isOrderDesign && agentDrawerVisible ? '收起 AI 对话' : 'AI 设计对话' }}</el-button>
+        >{{ agentDrawerVisible ? '收起 AI 对话' : 'AI 设计对话' }}</el-button>
         <span class="save-status" :class="saveStatus">
           <el-icon v-if="saveStatus === 'saving'"><Loading /></el-icon>
           <el-icon v-else-if="saveStatus === 'error'"><WarningFilled /></el-icon>
@@ -403,11 +403,12 @@
         @dblclick="resetPaneWidths('assessment-dog')"
       ></div>
 
-      <!-- 最右：爱犬信息 -->
+      <!-- 最右：定制模式显示「爱犬信息」，产品线显示「系列与定位」 -->
       <div class="pane pane-dog" :style="{ width: paneWidths.dog + 'px' }">
-        <div class="pane-title">爱犬信息</div>
+        <div class="pane-title">{{ isOrderDesign ? '爱犬信息' : '系列与定位' }}</div>
         <div class="dog-pane">
           <DogInsightPanel
+            v-if="isOrderDesign"
             ref="dogInsightRef"
             :dog-id="referenceDogId"
             :draft-id="draft?.id"
@@ -416,16 +417,28 @@
             :energy-density-kcal-per-kg="assessment?.energyDensityKcalPerKg ?? null"
             @dog-changed="(dogId: string | null) => (referenceDogId = dogId)"
           />
+          <CatalogSeriesInsightPanel
+            v-else
+            ref="catalogInsightRef"
+            :series-id="seriesId"
+            :draft-id="draft?.id || currentDraftId"
+            :current-item-count="items.length"
+            :energy-density-kcal-per-kg="assessment?.energyDensityKcalPerKg ?? null"
+            @switch-stage="handleSwitchStageByLifeStage"
+            @copied-ingredients="handleCatalogIngredientsCopied"
+            @open-series-release="openSeriesReleaseDrawerInEditor"
+            @dog-changed="(dogId: string | null) => (referenceDogId = dogId)"
+          />
         </div>
       </div>
 
-      <!-- 定制模式右侧并排停靠：AI 食谱设计对话 -->
-      <template v-if="isOrderDesign && agentDrawerVisible">
+      <!-- 统一右侧并排停靠：AI 食谱设计对话（定制与产品线共用，不再遮挡评估面板） -->
+      <template v-if="agentDrawerVisible">
         <div
           class="pane-splitter"
           role="separator"
           aria-orientation="vertical"
-          aria-label="调整爱犬信息与 AI 对话的宽度"
+          aria-label="调整右侧信息与 AI 对话的宽度"
           title="拖动调整栏宽，双击恢复默认"
           @pointerdown="startPaneResize('dog-agent', $event)"
           @dblclick="resetPaneWidths('dog-agent')"
@@ -438,6 +451,7 @@
             v-model="agentDrawerVisible"
             :draft-id="currentDraftId"
             :docked="true"
+            :design-mode="isOrderDesign ? 'ORDER' : 'CATALOG'"
             @draft-changed="handleAgentDraftChanged"
             @running-changed="handleAgentRunningChanged"
             @open-launch-readiness="launchReadinessVisible = true"
@@ -500,17 +514,19 @@
       @go-to-order-workspace="backToOrderWorkspace"
       @redelivered="handleAftersaleRedelivered"
       @go-to-series-list="goToSeriesListFromCheck"
+      @open-series-release="openSeriesReleaseDrawerInEditor"
     />
 
-
-    <!-- 产品线 AI 食谱设计抽屉（定制模式改为上方右侧停靠栏） -->
-    <RecipeAgentDrawer
-      v-if="!isOrderDesign"
-      v-model="agentDrawerVisible"
-      :draft-id="currentDraftId"
-      @draft-changed="handleAgentDraftChanged"
-      @running-changed="handleAgentRunningChanged"
-      @open-launch-readiness="launchReadinessVisible = true"
+    <!-- 产品线系列发布抽屉（编辑器内原地直达，不再来回跳回列表页） -->
+    <SeriesReleaseDrawer
+      v-if="!isOrderDesign && seriesId"
+      v-model="seriesReleaseDrawerVisible"
+      :series-id="seriesId"
+      :series-name="seriesDisplayName"
+      @saved="handleSeriesReleaseUpdated"
+      @released="handleSeriesReleaseUpdated"
+      @updated="handleSeriesReleaseUpdated"
+      @design-stage="handleSwitchStageByLifeStage"
     />
   </div>
 </template>
@@ -551,6 +567,8 @@ import AssessmentPanel from './components/AssessmentPanel.vue'
 import GaugePanel from './components/GaugePanel.vue'
 import MacroCompositionPanel from './components/MacroCompositionPanel.vue'
 import DogInsightPanel from './components/DogInsightPanel.vue'
+import CatalogSeriesInsightPanel from './components/CatalogSeriesInsightPanel.vue'
+import SeriesReleaseDrawer from './components/SeriesReleaseDrawer.vue'
 import SupplementTargetDialog from './components/SupplementTargetDialog.vue'
 import PreparationMethodField from './components/PreparationMethodField.vue'
 import { PREPARATION_FIELD_LABEL } from '@/constants/preparationField'
@@ -955,6 +973,8 @@ async function refreshInputsKeepingScroll() {
 }
 
 const dogInsightRef = ref<InstanceType<typeof DogInsightPanel> | null>(null)
+const catalogInsightRef = ref<InstanceType<typeof CatalogSeriesInsightPanel> | null>(null)
+const seriesReleaseDrawerVisible = ref(false)
 let agentDraftRefresh: Promise<void> | null = null
 
 /** Agent 改完草稿后，重新拉取这一份草稿，让左侧原料和总重跟上。 */
@@ -970,6 +990,7 @@ async function handleAgentDraftChanged() {
       }
       await loadDraft(draft.value?.id)
       void dogInsightRef.value?.loadInsight()
+      void catalogInsightRef.value?.refresh()
     } finally {
       agentDraftRefresh = null
     }
@@ -2128,7 +2149,61 @@ async function openLaunchReadiness() {
  * 这里把系列 id / 名称带过去，列表页打开后直接弹出对应系列的抽屉，
  * 不让管理员自己在一堆卡片里找。
  */
+const LIFE_STAGE_TO_SCENARIO: Record<string, FediafDogScenario> = {
+  HIGH_ACTIVITY_ADULT: 'ADULT_MER_110',
+  LOW_ACTIVITY_ADULT_OR_SENIOR: 'ADULT_MER_95',
+  PUPPY_14_WEEKS_PLUS: 'LATE_GROWTH',
+  PUPPY_UNDER_14_WEEKS: 'EARLY_GROWTH_REPRODUCTION',
+  REPRODUCTION: 'REPRODUCTION'
+}
+
+/** 从右侧 5 阶段面板或系列发布抽屉直接切换目标阶段（已有草稿直接打开，空白则新建空草稿） */
+async function handleSwitchStageByLifeStage(lifeStage: string) {
+  const scenario = LIFE_STAGE_TO_SCENARIO[lifeStage]
+  if (!scenario || !seriesId || switchingStage.value) return
+  if (draft.value?.fediafDogScenario === scenario) return
+  switchingStage.value = true
+  try {
+    await flushNow()
+    const next = await recipeDesignerApi.createSeriesStageDraft(seriesId, {
+      scenario
+    })
+    currentDraftId.value = next.id
+    seriesReleaseDrawerVisible.value = false
+    router.replace({
+      path: `/recipe-designer/series/${seriesId}/drafts/${next.id}`,
+      query: route.query
+    })
+    await loadDraft(next.id)
+    void catalogInsightRef.value?.refresh()
+    ElMessage.success(`已切换到「${SERIES_LIFE_STAGE_LABELS[lifeStage] ?? lifeStage}」`)
+  } catch {
+    // 错误提示由拦截器处理
+  } finally {
+    switchingStage.value = false
+  }
+}
+
+async function handleCatalogIngredientsCopied() {
+  await loadDraft(currentDraftId.value)
+  void catalogInsightRef.value?.refresh()
+}
+
+function openSeriesReleaseDrawerInEditor() {
+  launchReadinessVisible.value = false
+  seriesReleaseDrawerVisible.value = true
+}
+
+async function handleSeriesReleaseUpdated() {
+  await loadDraft(currentDraftId.value)
+  void catalogInsightRef.value?.refresh()
+}
+
 function goToSeriesListFromCheck(): void {
+  if (seriesId && !isOrderDesign.value) {
+    openSeriesReleaseDrawerInEditor()
+    return
+  }
   launchReadinessVisible.value = false
   const query: Record<string, string> = {}
   if (seriesId) query.releaseSeriesId = seriesId

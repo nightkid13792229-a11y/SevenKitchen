@@ -18,6 +18,7 @@ const READ_TOOLS = new Set([
   'read_design_context',
   'read_draft',
   'read_taxonomy',
+  'read_series_stages',
   'read_nutrition_profile',
   'read_order_recipes',
   'read_dog_recipe_history',
@@ -26,6 +27,13 @@ const READ_TOOLS = new Set([
   'kb_find',
   'kb_read',
 ]);
+
+/** 按业务线硬隔离的只读工具：防止产品线触碰订单/顾客狗、定制线触碰货架目录。 */
+const ORDER_ONLY_TOOLS = new Set([
+  'read_order_recipes',
+  'read_dog_recipe_history',
+]);
+const CATALOG_ONLY_TOOLS = new Set(['read_taxonomy', 'read_series_stages']);
 
 /** 方案/选材阶段的工具预算；必须大于下面的强制提交阈值。 */
 export const PHASE_TOOL_BUDGET = {
@@ -82,11 +90,14 @@ export function toolsForForcedCall(
   return tools;
 }
 
-// 定制模式两段式工具白名单：只保留配方设计、宏量、补剂与营养评估；
-// 收尾项（命名 / 制作步骤 / 设计思路 / 文案 / 交付核对）统一收敛在「收尾与交付」弹窗，不再在对话 Agent 里提供。
-const ORDER_FOOD_STAGE_TOOLS = new Set([
+// 统一两段式工具白名单（ORDER 与 CATALOG 共用食材/宏量 → 补剂/评估解耦架构；
+// 按 flow 硬隔离订单/狗狗工具与货架/系列阶段工具）。
+// 收尾项（命名 / 制作步骤 / 设计思路 / 文案 / 交付核对）统一收敛在「收尾与交付 / 入仓与系列发布」弹窗，不再在对话 Agent 里提供。
+const DESIGN_FOOD_STAGE_TOOLS = new Set([
   'read_design_context',
   'read_draft',
+  'read_taxonomy',
+  'read_series_stages',
   'find_food',
   'match_food_name',
   'read_nutrition_profile',
@@ -102,9 +113,11 @@ const ORDER_FOOD_STAGE_TOOLS = new Set([
   'kb_read',
 ]);
 
-const ORDER_SUPPLEMENT_STAGE_TOOLS = new Set([
+const DESIGN_SUPPLEMENT_STAGE_TOOLS = new Set([
   'read_design_context',
   'read_draft',
+  'read_taxonomy',
+  'read_series_stages',
   'find_food',
   'read_nutrition_profile',
   'read_order_recipes',
@@ -120,7 +133,7 @@ const ORDER_SUPPLEMENT_STAGE_TOOLS = new Set([
   'kb_read',
 ]);
 
-// 收尾与交付工具已统一迁移到「收尾与交付」弹窗，设计对话 Agent 不再调用。
+// 收尾与交付工具已统一迁移到「收尾与交付 / 入仓与系列发布」弹窗，设计对话 Agent 不再调用。
 const WRAPUP_ONLY_TOOLS = new Set([
   'write_production_steps',
   'update_recipe_name',
@@ -129,42 +142,31 @@ const WRAPUP_ONLY_TOOLS = new Set([
   'read_launch_readiness',
 ]);
 
-// 通用配方（CATALOG）保留的常规设计工具（不包含定制专用阶段工具）。
-const ORDER_STAGE_ONLY_TOOLS = new Set([
-  'preview_macros',
-  'finish_food_stage',
-  'reopen_food_stage',
-  'update_recipe_name',
-  'update_design_rationale',
-]);
-
 export function toolsForPhase(
   phase: AgentPhase,
   flow: 'ORDER' | 'CATALOG',
   designStage?: AgentDesignStage,
 ): DeepSeekToolDefinition[] {
   const effectiveStage: AgentDesignStage | undefined =
-    flow === 'ORDER' && phase === 'DESIGN'
-      ? (designStage ?? 'FOOD')
-      : undefined;
+    phase === 'DESIGN' ? (designStage ?? 'FOOD') : undefined;
   const tools = AGENT_TOOLS.filter((tool) => {
     const name = tool.function.name;
-    // 产品线的需求分类只对 CATALOG 有意义。
-    if (flow === 'ORDER' && name === 'read_taxonomy') {
+    // 业务线硬隔离：定制单不看货架目录/系列阶段；产品线不看订单/顾客狗历史。
+    if (flow === 'ORDER' && CATALOG_ONLY_TOOLS.has(name)) {
+      return false;
+    }
+    if (flow === 'CATALOG' && ORDER_ONLY_TOOLS.has(name)) {
       return false;
     }
     if (WRAPUP_ONLY_TOOLS.has(name)) {
       return false;
     }
-    if (flow === 'CATALOG' && ORDER_STAGE_ONLY_TOOLS.has(name)) {
-      return false;
-    }
     if (phase === 'DESIGN') {
       if (effectiveStage === 'FOOD') {
-        return ORDER_FOOD_STAGE_TOOLS.has(name);
+        return DESIGN_FOOD_STAGE_TOOLS.has(name);
       }
       if (effectiveStage === 'SUPPLEMENT') {
-        return ORDER_SUPPLEMENT_STAGE_TOOLS.has(name);
+        return DESIGN_SUPPLEMENT_STAGE_TOOLS.has(name);
       }
       return !PROPOSE_TOOLS.has(name) && !SELECT_ONLY_TOOLS.has(name);
     }
@@ -239,17 +241,19 @@ export function phaseSystemLine(
   designStage?: AgentDesignStage,
 ): string {
   if (phase === 'PLAN') {
+    if (flow === 'CATALOG') {
+      return '当前阶段：产品定位与营养方案确认。按 recipe-plan Skill 执行；先用 read_series_stages 看同系列其他阶段、用 read_taxonomy 核对同分类在架主蛋白与碳水差异化；不要改配方；0 命中就换词或换文档。';
+    }
     return '当前阶段：方案确认。按 recipe-plan Skill 执行；不要改配方；0 命中就换词或换文档。';
   }
   if (phase === 'SELECT') {
     return '当前阶段：选材。按 recipe-selection Skill 执行；不要改配方。';
   }
-  if (flow === 'ORDER') {
-    const stage = designStage ?? 'FOOD';
-    if (stage === 'SUPPLEMENT') {
-      return '当前阶段：补剂与营养评估（SUPPLEMENT）。按 recipe-supplement-stage、recipe-assessment 和 recipe-production Skill 执行；可直接用 edit_recipe 新增、替换、调重或删减已开启采购的补剂（新增须附带 supplementTargets），改完立刻调用 assess 复核闭环；若用户要求调整蛋白/宏量或增减替换主食材，务必先调用 reopen_food_stage 切回食材阶段。';
-    }
-    return '当前阶段：食材与宏量（FOOD）。按 recipe-ingredients、recipe-food-stage 和 recipe-production Skill 执行；只看宏量指标，达标后调用 finish_food_stage。';
+  const stage = designStage ?? 'FOOD';
+  if (stage === 'SUPPLEMENT') {
+    return '当前阶段：补剂与营养评估（SUPPLEMENT）。按 recipe-supplement-stage、recipe-assessment 和 recipe-production Skill 执行；可直接用 edit_recipe 新增、替换、调重或删减已开启采购的补剂（新增须附带 supplementTargets），改完立刻调用 assess 复核闭环；若用户要求调整蛋白/宏量或增减替换主食材，务必先调用 reopen_food_stage 切回食材阶段。';
   }
-  return '当前阶段：配方编辑。按 recipe-design 和 recipe-assessment Skill 执行。';
+  return flow === 'CATALOG'
+    ? '当前阶段：食材与宏量（FOOD）。按 recipe-ingredients、recipe-food-stage 和 recipe-production Skill 执行；先 read_draft 与 read_series_stages 判断是沿用样板微调还是空白 11 类搭料，只看宏量指标，达标后调用 finish_food_stage。'
+    : '当前阶段：食材与宏量（FOOD）。按 recipe-ingredients、recipe-food-stage 和 recipe-production Skill 执行；只看宏量指标，达标后调用 finish_food_stage。';
 }

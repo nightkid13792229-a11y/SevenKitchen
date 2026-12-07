@@ -50,8 +50,7 @@ export function buildSessionStateMessages(
   options?: SessionStateContextOptions,
 ): DeepSeekToolsMessage[] {
   const messages: DeepSeekToolsMessage[] = [];
-  const skipSelection =
-    options?.flow === 'ORDER' && options?.phase === 'DESIGN';
+  const skipSelection = options?.phase === 'DESIGN';
 
   if (state.plan) {
     const confirmed = Boolean(state.planConfirmedAt);
@@ -84,14 +83,16 @@ export function buildSessionStateMessages(
     });
   }
 
-  if (options?.flow === 'ORDER' && options?.phase === 'DESIGN') {
+  if (options?.phase === 'DESIGN') {
     const stage = options.designStage ?? state.designStage ?? 'FOOD';
+    const modePrefix =
+      options.flow === 'CATALOG' ? '当前产品线设计子阶段' : '当前定制设计子阶段';
     messages.push({
       role: 'system',
       content:
         stage === 'SUPPLEMENT'
-          ? '当前定制设计子阶段：SUPPLEMENT（补剂与全项评估阶段；可直接用 edit_recipe 新增/替换/调重/删减已开启采购的补剂，新增补剂须带 supplementTargets，改完后立刻 assess 复核；若需调整蛋白/宏量或替换主食材，必须先调用 reopen_food_stage 切回 FOOD 阶段）。'
-          : '当前定制设计子阶段：FOOD（食材与宏量阶段；只看宏量 preview_macros，达标后调用 finish_food_stage）。',
+          ? `${modePrefix}：SUPPLEMENT（补剂与全项评估阶段；可直接用 edit_recipe 新增/替换/调重/删减已开启采购的补剂，新增补剂须带 supplementTargets，改完后立刻 assess 复核；若需调整蛋白/宏量或替换主食材，必须先调用 reopen_food_stage 切回 FOOD 阶段）。`
+          : `${modePrefix}：FOOD（食材与宏量阶段；只看宏量 preview_macros，达标后调用 finish_food_stage）。`,
     });
   }
 

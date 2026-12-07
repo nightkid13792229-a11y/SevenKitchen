@@ -44,11 +44,11 @@
 
       <view v-if="clinicalAdjustments.length > 0" class="section adjustment-section">
         <view class="adjustment-head">
-          <text class="section-title adjustment-title">专属营养目标调整</text>
-          <text class="adjustment-badge">专属调整</text>
+          <text class="section-title adjustment-title">{{ adjustmentSectionTitle }}</text>
+          <text class="adjustment-badge">{{ adjustmentBadgeLabel }}</text>
         </view>
         <text class="adjustment-intro">
-          结合爱犬的体质与健康档案，以下指标在通用标准基础上做了针对性调整：
+          {{ adjustmentIntroText }}
         </text>
         <view class="adjustment-list">
           <view
@@ -70,7 +70,7 @@
                 </text>
               </view>
               <view class="adjustment-metric">
-                <text class="adjustment-metric-label">专属目标</text>
+                <text class="adjustment-metric-label">{{ adjustmentTargetLabel }}</text>
                 <text class="adjustment-metric-value adjustment-metric-target">
                   {{ item.targetRangeLabel || '-' }}
                 </text>
@@ -159,7 +159,7 @@
             <view v-for="row in section.rows" :key="row.key || row.name" :class="['table-row', getRowStatusClass(row)]">
               <view class="table-cell nutrient-name-cell nutrient-name-stack">
                 <text class="nutrient-name-text">{{ row.name }}</text>
-                <text v-if="row.overriddenByPlan" class="row-adjustment-tag">专属调整</text>
+                <text v-if="row.overriddenByPlan" class="row-adjustment-tag">{{ adjustmentRowTagLabel }}</text>
               </view>
               <text class="table-cell unit-cell">{{ row.unit || '-' }}</text>
               <view class="table-cell report-number-cell bound-stack">
@@ -203,6 +203,7 @@ interface NutritionReport {
   energyDensityRows?: Array<Record<string, any>>
   nutrientSections?: Record<string, NutritionSection>
   clinicalAdjustments?: Array<Record<string, any>>
+  adjustmentDisplayMode?: 'CATALOG_COMPLIANT' | 'CUSTOM_ORDER' | string
 }
 
 interface NutritionSection {
@@ -237,6 +238,36 @@ const clinicalAdjustments = computed(() =>
   Array.isArray(report.value?.clinicalAdjustments)
     ? report.value!.clinicalAdjustments!
     : [],
+)
+/**
+ * 公开通用食谱与私密定制食谱在 C 端的话术区分（2026-12-07）：
+ * - 定制食谱（带 orderId 交付快照，或 PRIVATE_CUSTOM）：沿用「专属营养目标调整 / 专属调整」；
+ * - 公开通用食谱（PUBLIC 非定制 / 后端标记 CATALOG_COMPLIANT）：改用符合《宠物饲料标签规定》的
+ *   中性营养配比说明，仅展示客观指标对照，不暗示针对特定个体健康档案或疾病干预。
+ */
+const isCatalogCompliantReport = computed(() => {
+  if (orderId.value) return false
+  if (report.value?.adjustmentDisplayMode === 'CATALOG_COMPLIANT') return true
+  const status = String(recipe.value?.status || '').toUpperCase()
+  if (status === 'PRIVATE_CUSTOM' || recipe.value?.isCustomRecipe === true) return false
+  return status === 'PUBLIC'
+})
+const adjustmentSectionTitle = computed(() =>
+  isCatalogCompliantReport.value ? '配方营养特性设计' : '专属营养目标调整',
+)
+const adjustmentBadgeLabel = computed(() =>
+  isCatalogCompliantReport.value ? '配方特性' : '专属调整',
+)
+const adjustmentIntroText = computed(() =>
+  isCatalogCompliantReport.value
+    ? '依据本款食谱的营养定位与食材结构，以下指标在通用营养基准之上进行了精细化配比设计：'
+    : '结合爱犬的体质与健康档案，以下指标在通用标准基础上做了针对性调整：',
+)
+const adjustmentTargetLabel = computed(() =>
+  isCatalogCompliantReport.value ? '本款设计目标' : '专属目标',
+)
+const adjustmentRowTagLabel = computed(() =>
+  isCatalogCompliantReport.value ? '配方设计' : '专属调整',
 )
 const standardName = computed(() => {
   const standard = recipe.value?.nutritionDetailedData?.standard || recipe.value?.nutritionStandard

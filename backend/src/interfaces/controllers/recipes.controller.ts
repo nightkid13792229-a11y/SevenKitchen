@@ -1311,9 +1311,51 @@ export class RecipesController {
    * DB fields use snake_case (e.g., ash_dm_pct)
    * API expects camelCase (e.g., ashPercent)
    */
-  private mapNutritionDetailedData(dbData: any): any {
+  private mapNutritionDetailedData(
+    dbData: any,
+    options?: { isPublicCatalog?: boolean },
+  ): any {
     if (!dbData) return undefined;
     const summary = dbData.summary ?? dbData;
+
+    let report = dbData.report;
+    if (options?.isPublicCatalog && report && typeof report === 'object') {
+      // 老板 2026-12-07 确认口径：公开通用食谱 C 端展示须遵守《宠物饲料标签规定》，
+      // 仅保留客观营养素目标对比，剔除后台方案依据（planSource / planBasis）中的临床文献或疾病字眼。
+      const stripPlanMeta = (row: any) => {
+        if (!row || typeof row !== 'object') return row;
+        const { planSource: _s, planBasis: _b, ...safeRow } = row;
+        return safeRow;
+      };
+      const sanitizedSections =
+        report.nutrientSections && typeof report.nutrientSections === 'object'
+          ? Object.fromEntries(
+              Object.entries(report.nutrientSections).map(
+                ([sectionKey, section]: [string, any]) => [
+                  sectionKey,
+                  section &&
+                  typeof section === 'object' &&
+                  Array.isArray(section.rows)
+                    ? { ...section, rows: section.rows.map(stripPlanMeta) }
+                    : section,
+                ],
+              ),
+            )
+          : report.nutrientSections;
+      report = {
+        ...report,
+        adjustmentDisplayMode: 'CATALOG_COMPLIANT',
+        ...(Array.isArray(report.clinicalAdjustments)
+          ? {
+              clinicalAdjustments:
+                report.clinicalAdjustments.map(stripPlanMeta),
+            }
+          : {}),
+        ...(sanitizedSections !== undefined
+          ? { nutrientSections: sanitizedSections }
+          : {}),
+      };
+    }
 
     return {
       source: dbData.source,
@@ -1321,7 +1363,7 @@ export class RecipesController {
       standard: dbData.standard,
       scenario: dbData.scenario,
       generatedAt: dbData.generatedAt,
-      report: dbData.report,
+      report,
       summary: dbData.summary,
       energyDensityKcalPerKg: summary.energy_density_kcal_per_kg,
       proteinPercent: summary.protein_dm_pct,
@@ -1804,8 +1846,11 @@ export class RecipesController {
         }),
     );
 
+    const isPublicCatalogRecipe =
+      recipe.status === RecipeStatus.PUBLIC && !(recipe as any).isCustomRecipe;
     const nutritionDetailedData = this.mapNutritionDetailedData(
       (recipe as any).nutritionDetailedData,
+      { isPublicCatalog: isPublicCatalogRecipe },
     );
 
     const selectedLifeStage =

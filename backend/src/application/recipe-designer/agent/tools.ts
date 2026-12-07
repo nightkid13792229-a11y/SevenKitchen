@@ -143,7 +143,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
       description:
         '查看产品线的需求分类（只读）。产品线按 5 个分类维度划分：主蛋白、健康需求、场景、季节、工艺形态。' +
         '第一步**不带参数**调用，拿到这 5 个分类各自多少节点、挂了多少道；' +
-        '再给 kind 看该分类下的节点；再给 nodeId 看该节点下的食谱（最多 20 条）。' +
+        '再给 kind 看该分类下的节点；再给 nodeId 看该节点下的食谱（含主蛋白、主碳水与核心食材摘要，最多 20 条），用于货架差异化查重。' +
         '不要把「需求分类」当成「健康需求」一个维度 —— 健康需求只是其中之一。',
       parameters: {
         type: 'object',
@@ -165,6 +165,15 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
         required: [],
         additionalProperties: false,
       },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_series_stages',
+      description:
+        '查看本产品线系列中 5 个生命阶段（普通成年犬、低能量成年犬/老年犬、14周以上幼犬、小于14周幼犬、繁殖期）的已有配方、原料克重与已确认营养方案，以及推荐样板映射关系（普通成年犬→低能量/老年犬；14周以上幼犬→小于14周幼犬/繁殖期）。产品线设计时务必先读，保持同系列主食材骨架一致、改动最少。',
+      parameters: NO_ARGS,
     },
   },
   {
@@ -293,7 +302,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
         '预处理不要填：系统会按“原料 + 营养档案”自动带出最近一次确认写法；没有历史时留空，由编辑器提醒人工补。' +
         '营养档案状态必须与制作步骤/克数口径一致：需预煮的原料选熟档案并按熟重，不需要预煮的选生档案并按生重。' +
         '换营养档案用 update_item + nutritionFoodId，不要用 add/replace 重加原料；换档案前先 read_draft 看当前档案。' +
-        '定制单（ORDER）补剂阶段可直接用本工具新增/替换/调重/删除已开启采购的补剂（新增补剂须附带 supplementTargets）；产品线（CATALOG）补剂须用 propose_supplement 提交提案。' +
+        '补剂阶段（SUPPLEMENT）可直接用本工具新增/替换/调重/删除已开启采购的补剂（新增补剂须附带 supplementTargets），改完立刻调用 assess 复核。' +
         '补剂目标只传 fieldPath（营养素字段），具体数值由系统按档案计算。',
       parameters: {
         type: 'object',
@@ -449,7 +458,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
     function: {
       name: 'preview_macros',
       description:
-        '仅在 ORDER 的食材与宏量阶段（FOOD）使用：用候选食材与克数试算热量、干物质、粗蛋白/脂肪/纤维/碳水占比与宏量方案目标，不返回微量元素缺口。',
+        '食材与宏量阶段（FOOD）专用：用候选食材与克数试算热量、干物质、粗蛋白/脂肪/纤维/碳水占比与宏量方案目标，不返回微量元素缺口。',
       parameters: {
         type: 'object',
         properties: {
@@ -481,7 +490,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
     function: {
       name: 'finish_food_stage',
       description:
-        'ORDER 食材与宏量阶段（FOOD）达标后调用：校验草稿至少含 1 项食材、无宏量缺失且蛋白质/脂肪/纤维/碳水满足 FEDIAF 与方案约束，通过后解锁补剂与完整评估阶段（SUPPLEMENT）。',
+        '食材与宏量阶段（FOOD）达标后调用：校验草稿至少含 1 项食材、无宏量缺失且蛋白质/脂肪/纤维/碳水满足 FEDIAF 与方案约束，通过后解锁补剂与完整评估阶段（SUPPLEMENT）。',
       parameters: NO_ARGS,
     },
   },
@@ -490,7 +499,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
     function: {
       name: 'reopen_food_stage',
       description:
-        'ORDER 补剂阶段（SUPPLEMENT）如发现微量元素无法仅靠补剂解决、需要回来增减或替换主食食材时调用，切回食材与宏量阶段（FOOD）。',
+        '补剂阶段（SUPPLEMENT）如发现微量元素无法仅靠补剂解决、需要回来增减或替换主食食材时调用，切回食材与宏量阶段（FOOD）。',
       parameters: NO_ARGS,
     },
   },
@@ -688,6 +697,34 @@ export async function executeTool(
           profiles.length === 0
             ? '没有读到营养档案'
             : `读到 ${profiles.length} 份营养档案。${summary}`,
+        );
+      }
+
+      case 'read_series_stages': {
+        const seriesStages = (await context.port.readSeriesStages()) as {
+          seriesName?: string;
+          currentStageLabel?: string;
+          recommendedTemplateLabel?: string | null;
+          stages?: Array<{
+            lifeStageLabel: string;
+            statusLabel: string;
+            itemCount: number;
+            isCurrent?: boolean;
+          }>;
+        };
+        const completed = (seriesStages?.stages ?? []).filter(
+          (stage) => !stage.isCurrent && stage.itemCount > 0,
+        );
+        const recHint = seriesStages?.recommendedTemplateLabel
+          ? `；推荐样板：${seriesStages.recommendedTemplateLabel}`
+          : '';
+        return ok(
+          seriesStages,
+          completed.length === 0
+            ? `同系列暂无其他已配原料的阶段（当前：${seriesStages?.currentStageLabel ?? '未指定'}）${recHint}`
+            : `同系列已有 ${completed.length} 个参考阶段：${completed
+                .map((stage) => `${stage.lifeStageLabel}（${stage.statusLabel}，${stage.itemCount} 项原料）`)
+                .join('、')}${recHint}`,
         );
       }
 
@@ -1060,9 +1097,7 @@ export async function executeTool(
 
       case 'read_launch_readiness': {
         const readiness = await context.port.readLaunchReadiness({
-          hideTraceNutrition:
-            context.port.designMode === 'ORDER' &&
-            (context.designStage ?? 'FOOD') === 'FOOD',
+          hideTraceNutrition: (context.designStage ?? 'FOOD') === 'FOOD',
         });
         return ok(readiness, summarizeReadiness(readiness));
       }
@@ -1070,9 +1105,7 @@ export async function executeTool(
       case 'finish': {
         const summary = readText(args.summary) ?? '设计完成';
         const readiness = await context.port.readLaunchReadiness({
-          hideTraceNutrition:
-            context.port.designMode === 'ORDER' &&
-            (context.designStage ?? 'FOOD') === 'FOOD',
+          hideTraceNutrition: (context.designStage ?? 'FOOD') === 'FOOD',
         });
         return ok(
           { summary, readiness },

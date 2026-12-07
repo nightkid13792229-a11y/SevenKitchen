@@ -13,7 +13,7 @@ const PHASE_SKILLS: Record<AgentPhase, string[]> = {
   ],
 };
 
-const ORDER_DESIGN_SKILLS: Record<AgentDesignStage, string[]> = {
+const DESIGN_STAGE_SKILLS: Record<AgentDesignStage, string[]> = {
   FOOD: ['recipe-ingredients', 'recipe-food-stage', 'recipe-production'],
   SUPPLEMENT: [
     'recipe-supplement-stage',
@@ -24,15 +24,15 @@ const ORDER_DESIGN_SKILLS: Record<AgentDesignStage, string[]> = {
 
 const cache = new Map<string, string>();
 
-/** 读阶段 Skill；支持按 flow 与 ORDER 两段式 designStage 加载。 */
+/** 读阶段 Skill；ORDER 与 CATALOG 在 DESIGN 阶段统一按 FOOD / SUPPLEMENT 两段式加载。 */
 export function loadSkillsForPhase(
   phase: AgentPhase,
-  flow?: 'ORDER' | 'CATALOG',
+  _flow?: 'ORDER' | 'CATALOG',
   designStage?: AgentDesignStage,
 ): string {
   const names =
-    flow === 'ORDER' && phase === 'DESIGN'
-      ? (ORDER_DESIGN_SKILLS[designStage ?? 'FOOD'] ?? PHASE_SKILLS.DESIGN)
+    phase === 'DESIGN'
+      ? (DESIGN_STAGE_SKILLS[designStage ?? 'FOOD'] ?? PHASE_SKILLS.DESIGN)
       : (PHASE_SKILLS[phase] ?? []);
   return names
     .map((name) => loadSkill(name))

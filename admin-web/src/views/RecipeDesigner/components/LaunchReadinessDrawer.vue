@@ -8,7 +8,7 @@
           </span>
           <span class="launch-readiness__subtitle">
             {{ readiness?.designMode === 'ORDER'
-              ? '一键补齐命名 / 步骤 / 设计思路，核对无误后直接入仓交付'
+              ? '手动触发生成命名 / 步骤 / 设计思路 / AI 封面，核对无误后直接入仓交付'
               : '发布 / 加入待提交前共用门槛' }}
           </span>
         </div>
@@ -139,18 +139,27 @@
         >
           <div class="launch-readiness__wrapup-row">
             <div class="launch-readiness__wrapup-text">
-              <div class="launch-readiness__wrapup-title">定制食谱一键收尾</div>
+              <div class="launch-readiness__wrapup-title">定制食谱手动收尾</div>
               <div class="launch-readiness__wrapup-desc">
-                仅补齐空缺的定制命名、制作步骤与设计思路；已手工填写的内容和封面图保持不变。
+                基于当前已保存的最新原料明细：可一键补齐空缺的命名、制作步骤、设计思路与 AI 封面图（生成 1 张直填保存）；修改配方后也可按勾选项重新生成。
               </div>
             </div>
-            <el-button
-              type="primary"
-              size="small"
-              :loading="autofilling"
-              :disabled="loading || staging || delivering"
-              @click="handleAutofillWrapup"
-            >AI 一键补齐</el-button>
+            <div class="launch-readiness__wrapup-actions">
+              <el-button
+                type="primary"
+                size="small"
+                :loading="autofilling"
+                :disabled="loading || staging || delivering"
+                @click="handleAutofillWrapup"
+              >AI 一键补齐</el-button>
+              <el-button
+                type="primary"
+                plain
+                size="small"
+                :disabled="autofilling || loading || staging || delivering"
+                @click="openRegenerateDialog"
+              >按最新配方重新生成</el-button>
+            </div>
           </div>
           <div
             v-if="orderId && orderWorkspace"
@@ -567,6 +576,47 @@
     :error="reportError"
     @retry="retryNutritionReport"
   />
+
+  <el-dialog
+    v-model="regenerateDialogVisible"
+    title="按最新配方重新生成"
+    width="460px"
+    append-to-body
+    :close-on-click-modal="!autofilling"
+  >
+    <div class="wrapup-regen-body">
+      <p class="wrapup-regen-tip">
+        将根据当前已保存的最新原料明细，重新生成并覆盖以下勾选项目；未勾选的项目将保留您现有的内容。
+      </p>
+      <el-checkbox-group v-model="regenerateFields" class="wrapup-regen-list">
+        <el-checkbox value="name" class="wrapup-regen-item">
+          <span class="wrapup-regen-item__title">定制命名</span>
+          <span class="wrapup-regen-item__desc">按最新主蛋白与辅材重新拟定食谱名称</span>
+        </el-checkbox>
+        <el-checkbox value="productionSteps" class="wrapup-regen-item">
+          <span class="wrapup-regen-item__title">制作步骤</span>
+          <span class="wrapup-regen-item__desc">按最新原料、克重与预处理方式重写步骤</span>
+        </el-checkbox>
+        <el-checkbox value="designRationale" class="wrapup-regen-item">
+          <span class="wrapup-regen-item__title">设计思路</span>
+          <span class="wrapup-regen-item__desc">按最新食材搭配与补剂方案重写说明</span>
+        </el-checkbox>
+        <el-checkbox value="coverImage" class="wrapup-regen-item">
+          <span class="wrapup-regen-item__title">AI 封面图</span>
+          <span class="wrapup-regen-item__desc">按最新原料生成 1 张封面并直接替换保存</span>
+        </el-checkbox>
+      </el-checkbox-group>
+    </div>
+    <template #footer>
+      <el-button :disabled="autofilling" @click="regenerateDialogVisible = false">取消</el-button>
+      <el-button
+        type="primary"
+        :loading="autofilling"
+        :disabled="regenerateFields.length === 0 || autofilling"
+        @click="confirmRegenerateWrapup"
+      >确认重新生成</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
@@ -664,7 +714,17 @@ const stepsDirty = ref(false)
 const publishing = ref(false)
 const staging = ref(false)
 const delivering = ref(false)
+type OrderWrapupField = 'name' | 'productionSteps' | 'designRationale' | 'coverImage'
+const ALL_WRAPUP_FIELDS: OrderWrapupField[] = [
+  'name',
+  'productionSteps',
+  'designRationale',
+  'coverImage'
+]
+
 const autofilling = ref(false)
+const regenerateDialogVisible = ref(false)
+const regenerateFields = ref<OrderWrapupField[]>([...ALL_WRAPUP_FIELDS])
 const creatingBlankSlot = ref(false)
 const manualReviewNote = ref('')
 const orderWorkspace = ref<OrderDesignWorkspace | null>(null)
@@ -952,11 +1012,17 @@ async function loadOrderWorkspaceInDrawer(): Promise<void> {
   }
 }
 
-async function handleAutofillWrapup(): Promise<void> {
-  if (!props.draftId || autofilling.value) return
+async function runOrderWrapup(options: {
+  overwrite: boolean
+  fields: OrderWrapupField[]
+}): Promise<boolean> {
+  if (!props.draftId || autofilling.value) return false
   autofilling.value = true
   try {
-    const result = await recipeDesignerApi.autofillOrderWrapup(props.draftId)
+    const result = await recipeDesignerApi.autofillOrderWrapup(props.draftId, {
+      overwrite: options.overwrite,
+      fields: options.fields
+    })
     if (result.name) {
       nameDraft.value = result.name
       if (result.filledFields.includes('name')) {
@@ -971,14 +1037,19 @@ async function handleAutofillWrapup(): Promise<void> {
     const labels: Record<string, string> = {
       name: '定制命名',
       productionSteps: '制作步骤',
-      designRationale: '设计思路'
+      designRationale: '设计思路',
+      coverImage: 'AI 封面图'
     }
     if (result.filledFields.length > 0) {
       ElMessage.success(
-        `已一键补齐：${result.filledFields.map((f) => labels[f] ?? f).join('、')}`
+        `${options.overwrite ? '已按最新配方重新生成' : '已一键补齐'}：${result.filledFields
+          .map((f) => labels[f] ?? f)
+          .join('、')}`
       )
     } else if (result.errors.length === 0) {
-      ElMessage.info('命名、步骤与设计思路均已填写，无需补齐')
+      ElMessage.info(
+        '命名、步骤、设计思路与封面图均已填写；如调整过配方，可点「按最新配方重新生成」'
+      )
     }
     if (result.errors.length > 0) {
       ElMessage.warning(
@@ -987,10 +1058,35 @@ async function handleAutofillWrapup(): Promise<void> {
           .join('；')
       )
     }
+    return true
   } catch {
     // 拦截器已提示
+    return false
   } finally {
     autofilling.value = false
+  }
+}
+
+async function handleAutofillWrapup(): Promise<void> {
+  await runOrderWrapup({
+    overwrite: false,
+    fields: [...ALL_WRAPUP_FIELDS]
+  })
+}
+
+function openRegenerateDialog(): void {
+  regenerateFields.value = [...ALL_WRAPUP_FIELDS]
+  regenerateDialogVisible.value = true
+}
+
+async function confirmRegenerateWrapup(): Promise<void> {
+  if (regenerateFields.value.length === 0) return
+  const ok = await runOrderWrapup({
+    overwrite: true,
+    fields: [...regenerateFields.value]
+  })
+  if (ok) {
+    regenerateDialogVisible.value = false
   }
 }
 
@@ -1749,11 +1845,56 @@ watch(
 }
 
 .launch-readiness__slots-actions,
-.launch-readiness__publish-actions {
+.launch-readiness__publish-actions,
+.launch-readiness__wrapup-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.wrapup-regen-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wrapup-regen-tip {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #606266;
+}
+
+.wrapup-regen-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wrapup-regen-item {
+  height: auto;
+  margin-right: 0;
+  align-items: flex-start;
+}
+
+.wrapup-regen-item :deep(.el-checkbox__label) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: normal;
+  line-height: 1.45;
+}
+
+.wrapup-regen-item__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.wrapup-regen-item__desc {
+  font-size: 12px;
+  color: #909399;
 }
 
 .launch-readiness__publish--column {

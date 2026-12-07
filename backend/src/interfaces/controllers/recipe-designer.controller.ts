@@ -771,18 +771,24 @@ export class RecipeDesignerController {
   }
 
   /**
-   * 定制食谱一键收尾补齐（M4）：
-   * 仅针对空白或占位项补齐「命名 / 制作步骤 / 设计思路」，彼此独立容错，不改封面图。
+   * 定制食谱手动一键收尾 / 按最新配方重新生成：
+   * 支持「命名 / 制作步骤 / 设计思路 / AI 封面图（直填 1 张）」，
+   * 默认仅补空缺项；传入 overwrite=true 与 fields 时按最新已保存配方覆盖刷新指定项。
    */
   @Post('drafts/:id/autofill-order-wrapup')
   @UseGuards(StaffGuard)
   @ApiOperation({
     summary:
-      'Autofill missing wrapup fields (name, production steps, design rationale) for an order draft',
+      'Generate or regenerate wrapup fields (name, production steps, design rationale, AI cover) for an order draft',
   })
   async autofillOrderWrapup(
     @Param('id') id: string,
     @CurrentUser() user: RequestUser,
+    @Body()
+    body?: {
+      overwrite?: boolean;
+      fields?: Array<'name' | 'productionSteps' | 'designRationale' | 'coverImage'>;
+    },
   ): Promise<ApiResponseDto<any>> {
     if (!this.orderWrapupService) {
       throw new BadRequestException('订单收尾补齐服务暂未就绪');
@@ -790,6 +796,10 @@ export class RecipeDesignerController {
     const result = await this.orderWrapupService.autofillOrderWrapup(
       id,
       toRecipeDesignerAccessContext(user),
+      {
+        overwrite: body?.overwrite === true,
+        fields: Array.isArray(body?.fields) ? body.fields : undefined,
+      },
     );
     return ApiResponseDto.success(result);
   }

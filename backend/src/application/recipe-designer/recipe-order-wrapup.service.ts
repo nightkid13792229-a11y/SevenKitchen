@@ -13,6 +13,7 @@ import {
   countRecipeNameLength,
 } from '../../domain/recipe-designer/series-name';
 import { OrderDesignSubmitService } from '../custom-recipe/order-design-submit.service';
+import { DesignRecipeCoverImageService } from './design-recipe-cover-image.service';
 import { OrderRecipeDesignService } from './order-recipe-design.service';
 import { RecipeDesignRationaleService } from './recipe-design-rationale.service';
 import { RecipeDesignerService } from './recipe-designer.service';
@@ -25,15 +26,36 @@ import {
   buildDeterministicProductionSteps,
 } from './recipe-production-steps.service';
 
+export type OrderWrapupField =
+  | 'name'
+  | 'productionSteps'
+  | 'designRationale'
+  | 'coverImage';
+
+const VALID_WRAPUP_FIELDS = new Set<OrderWrapupField>([
+  'name',
+  'productionSteps',
+  'designRationale',
+  'coverImage',
+]);
+
+export interface AutofillOrderWrapupOptions {
+  /** 为 true 时按最新草稿原料覆盖重写所选字段；默认 false 只补空缺项 */
+  overwrite?: boolean;
+  /** 指定要处理的字段集合；不传时默认全部可用收尾项 */
+  fields?: OrderWrapupField[];
+}
+
 export interface AutofillOrderWrapupResult {
   draftId: string;
   name: string;
   productionSteps: ProductionStep[];
   designRationale: string | null;
-  filledFields: Array<'name' | 'productionSteps' | 'designRationale'>;
-  skippedFields: Array<'name' | 'productionSteps' | 'designRationale'>;
+  coverImageUrl: string | null;
+  filledFields: OrderWrapupField[];
+  skippedFields: OrderWrapupField[];
   errors: Array<{
-    field: 'name' | 'productionSteps' | 'designRationale';
+    field: OrderWrapupField;
     message: string;
   }>;
   contentRevision: number;
@@ -165,7 +187,8 @@ function toFoodNamingItems(items: any[]): RecipeNamingFoodItem[] {
 /**
  * 定制食谱收尾与交付编排服务（M4）。
  *
- * - `autofillOrderWrapup`：只补空项与占位名称，彼此独立容错，不碰封面图；
+ * - `autofillOrderWrapup`：支持补齐空项（默认）与按最新配方覆盖重新生成（`overwrite: true`），
+ *   涵盖定制命名、制作步骤、设计思路与 AI 封面图（生成 1 张直填保存），彼此独立容错；
  * - `stageAndDeliverOrderDesign`：先走入仓（含临床加严规则与非合规人工审核备注硬校验），
  *   齐备后一步完成本单整批交付。
  */
@@ -181,11 +204,14 @@ export class RecipeOrderWrapupService {
     private readonly recipeNamingService?: RecipeNamingService,
     @Optional()
     private readonly orderDesignSubmitService?: OrderDesignSubmitService,
+    @Optional()
+    private readonly coverImageService?: DesignRecipeCoverImageService,
   ) {}
 
   async autofillOrderWrapup(
     draftId: string,
     access: Parameters<RecipeDesignerService['getDraft']>[1],
+    options?: AutofillOrderWrapupOptions,
   ): Promise<AutofillOrderWrapupResult> {
     const draft = (await this.designer.getDraft(draftId, access)) as any;
     const designMode = String(draft?.series?.designMode ?? '').toUpperCase();
@@ -193,184 +219,331 @@ export class RecipeOrderWrapupService {
       throw new BadRequestException('只有订单定制食谱支持一键收尾补齐');
     }
 
-    const filledFields: AutofillOrderWrapupResult['filledFields'] = [];
-    const skippedFields: AutofillOrderWrapupResult['skippedFields'] = [];
+    const overwrite = options?.overwrite === true;
+    const requestedList: OrderWrapupField[] =
+      Array.isArray(options?.fields) && options.fields.length > 0
+        ? options.fields.filter((f): f is OrderWrapupField =>
+            VALID_WRAPUP_FIELDS.has(f),
+          )
+        : this.coverImageService
+          ? ['name', 'productionSteps', 'designRationale', 'coverImage']
+          : ['name', 'productionSteps', 'designRationale'];
+    const requestedFields = new Set<OrderWrapupField>(requestedList);
+
+    const filledFields: OrderWrapupField[] = [];
+    const skippedFields: OrderWrapupField[] = [];
     const errors: AutofillOrderWrapupResult['errors'] = [];
 
     let currentName = String(draft?.name ?? '').trim();
     let productionSteps = readProductionSteps(draft?.productionStepsJson);
     let designRationale: string | null =
       String(draft?.designRationale ?? '').trim() || null;
+    let coverImageUrl: string | null =
+      String(draft?.coverImageUrl ?? '').trim() || null;
     let contentRevision = Number(draft?.contentRevision ?? 0);
 
     const dogName = String(draft?.customerDog?.name ?? '').trim() || null;
     const foodItems = toFoodNamingItems(draft?.items ?? []);
 
-    // 1. 名称补齐（仅针对空名 / 占位名 / 超 12 字）
-    if (!isOrderPlaceholderName(currentName, dogName)) {
-      skippedFields.push('name');
-    } else {
-      try {
-        let existingNames: string[] = [];
+    // 1. 名称生成/补齐（先执行，使后续封面图与设计思路能看到最新名称）
+    if (requestedFields.has('name')) {
+      if (!overwrite && !isOrderPlaceholderName(currentName, dogName)) {
+        skippedFields.push('name');
+      } else {
         try {
-          const orderRecipes = await this.designer.getOrderRecipesForAgent(
-            draftId,
-            access,
-          );
-          existingNames = (orderRecipes?.recipes ?? [])
-            .map((entry) => String(entry?.name ?? '').trim())
-            .filter(Boolean);
-        } catch {
-          existingNames = [];
-        }
-
-        let nextName: string | null = null;
-        if (this.recipeNamingService && foodItems.length > 0) {
+          let existingNames: string[] = [];
           try {
-            const nutrition = draft?.calculatedNutrition ?? {};
-            const namingResult = await this.recipeNamingService.generate({
-              designMode: 'ORDER',
-              dogName,
-              foodItems,
-              energyDensityKcalPerKg:
-                typeof draft?.energyDensityKcalPerKg === 'number'
-                  ? draft.energyDensityKcalPerKg
-                  : (nutrition?.energyDensityKcalPerKg ?? null),
-              moisturePercent: nutrition?.moisturePercent ?? null,
-              proteinPercentDm: nutrition?.proteinPercentDm ?? null,
-              fatPercentDm: nutrition?.fatPercentDm ?? null,
-              lifeStageLabels: Array.isArray(draft?.applicableLifeStages)
-                ? draft.applicableLifeStages.map((s: unknown) => String(s))
-                : [],
-              currentName,
-              existingNames,
-            });
-            const preferred = namingResult.candidates.find(
-              (candidate) =>
-                !candidate.duplicate &&
-                countRecipeNameLength(candidate.name) <=
-                  RECIPE_NAME_MAX_LENGTH &&
-                !/[|｜]/.test(candidate.name),
+            const orderRecipes = await this.designer.getOrderRecipesForAgent(
+              draftId,
+              access,
             );
-            nextName =
-              preferred?.name ??
-              namingResult.candidates.find(
-                (candidate) =>
-                  countRecipeNameLength(candidate.name) <=
-                    RECIPE_NAME_MAX_LENGTH && !/[|｜]/.test(candidate.name),
-              )?.name ??
-              null;
+            existingNames = (orderRecipes?.recipes ?? [])
+              .map((entry) => String(entry?.name ?? '').trim())
+              .filter(Boolean);
           } catch {
-            nextName = null;
+            existingNames = [];
           }
-        }
 
-        if (!nextName) {
-          nextName = buildFallbackOrderRecipeName(foodItems, existingNames);
-        }
+          let nextName: string | null = null;
+          if (this.recipeNamingService && foodItems.length > 0) {
+            try {
+              const nutrition = draft?.calculatedNutrition ?? {};
+              const namingResult = await this.recipeNamingService.generate({
+                designMode: 'ORDER',
+                dogName,
+                foodItems,
+                energyDensityKcalPerKg:
+                  typeof draft?.energyDensityKcalPerKg === 'number'
+                    ? draft.energyDensityKcalPerKg
+                    : (nutrition?.energyDensityKcalPerKg ?? null),
+                moisturePercent: nutrition?.moisturePercent ?? null,
+                proteinPercentDm: nutrition?.proteinPercentDm ?? null,
+                fatPercentDm: nutrition?.fatPercentDm ?? null,
+                lifeStageLabels: Array.isArray(draft?.applicableLifeStages)
+                  ? draft.applicableLifeStages.map((s: unknown) => String(s))
+                  : [],
+                currentName,
+                existingNames,
+              });
+              const preferred = namingResult.candidates.find(
+                (candidate) =>
+                  !candidate.duplicate &&
+                  countRecipeNameLength(candidate.name) <=
+                    RECIPE_NAME_MAX_LENGTH &&
+                  !/[|｜]/.test(candidate.name),
+              );
+              nextName =
+                preferred?.name ??
+                namingResult.candidates.find(
+                  (candidate) =>
+                    countRecipeNameLength(candidate.name) <=
+                      RECIPE_NAME_MAX_LENGTH && !/[|｜]/.test(candidate.name),
+                )?.name ??
+                null;
+            } catch {
+              nextName = null;
+            }
+          }
 
-        if (draft?.series?.id) {
-          await this.designer.renameSeries(
-            draft.series.id,
-            { name: nextName } as any,
-            access,
-          );
-        } else {
-          await this.designer.updateDraft(
-            draftId,
-            { name: nextName } as any,
-            access,
-          );
+          if (!nextName) {
+            nextName = buildFallbackOrderRecipeName(foodItems, existingNames);
+          }
+
+          if (draft?.series?.id) {
+            await this.designer.renameSeries(
+              draft.series.id,
+              { name: nextName } as any,
+              access,
+            );
+          } else {
+            await this.designer.updateDraft(
+              draftId,
+              { name: nextName } as any,
+              access,
+            );
+          }
+          currentName = nextName;
+          filledFields.push('name');
+        } catch (error) {
+          errors.push({
+            field: 'name',
+            message: error instanceof Error ? error.message : '名称生成失败',
+          });
         }
-        currentName = nextName;
-        filledFields.push('name');
-      } catch (error) {
-        errors.push({
-          field: 'name',
-          message: error instanceof Error ? error.message : '名称生成失败',
-        });
       }
     }
 
-    // 2. 制作步骤补齐（仅当前步骤为空时生成，SSOT 只读真实落库原料）
-    if (productionSteps.length > 0) {
+    // 2. 制作步骤、设计思路、AI 封面图（1 张直填）并行生成，完成后顺序落库避免版本竞态
+    const shouldGenerateSteps =
+      requestedFields.has('productionSteps') &&
+      (overwrite || productionSteps.length === 0);
+    if (requestedFields.has('productionSteps') && !shouldGenerateSteps) {
       skippedFields.push('productionSteps');
-    } else {
-      try {
-        let generatedSteps: ProductionStep[];
-        if (this.productionStepsService) {
-          const generated =
-            await this.productionStepsService.generateForDraft(draftId);
-          generatedSteps = generated.productionSteps;
-        } else {
-          const fallbackItems = (Array.isArray(draft?.items) ? draft.items : [])
-            .map((item: any) => ({
-              id: String(item?.id ?? ''),
-              name: String(
-                item?.ingredient?.name ||
-                  item?.nutritionFood?.displayNameZh ||
-                  item?.nutritionFood?.displayName ||
-                  item?.nutritionFood?.name ||
-                  item?.nutritionFood?.foodName ||
-                  '未知原料',
-              ).trim(),
-              itemType: isSupplementDraftItem(item) ? 'SUPPLEMENT' : 'FOOD',
-              weightG: Number(item?.weightG ?? 0),
-              preparationState: item?.nutritionFood?.preparationState ?? null,
-              category: item?.nutritionFood?.category ?? null,
-              preparationMethod: item?.preparationMethod ?? null,
-            }));
-          if (fallbackItems.length === 0) {
-            throw new BadRequestException(
-              '草稿中还没有任何原料，无法生成制作步骤',
-            );
-          }
-          generatedSteps = buildDeterministicProductionSteps(fallbackItems);
-        }
+    }
 
-        const savedSteps = await this.designer.updateDraftProductionSteps(
-          draftId,
-          { steps: generatedSteps } as any,
-          access,
-        );
-        productionSteps = savedSteps.productionSteps;
-        contentRevision += 1;
-        filledFields.push('productionSteps');
-      } catch (error) {
+    const shouldGenerateRationale =
+      requestedFields.has('designRationale') && (overwrite || !designRationale);
+    if (requestedFields.has('designRationale') && !shouldGenerateRationale) {
+      skippedFields.push('designRationale');
+    }
+
+    const shouldGenerateCover =
+      requestedFields.has('coverImage') && (overwrite || !coverImageUrl);
+    if (requestedFields.has('coverImage') && !shouldGenerateCover) {
+      skippedFields.push('coverImage');
+    }
+
+    const [stepsGenResult, rationaleGenResult, coverGenResult] =
+      await Promise.all([
+        shouldGenerateSteps
+          ? (async (): Promise<
+              | { ok: true; steps: ProductionStep[] }
+              | { ok: false; message: string }
+            > => {
+              try {
+                let generatedSteps: ProductionStep[];
+                if (this.productionStepsService) {
+                  const generated =
+                    await this.productionStepsService.generateForDraft(draftId);
+                  generatedSteps = generated.productionSteps;
+                } else {
+                  const fallbackItems = (
+                    Array.isArray(draft?.items) ? draft.items : []
+                  ).map((item: any) => ({
+                    id: String(item?.id ?? ''),
+                    name: String(
+                      item?.ingredient?.name ||
+                        item?.nutritionFood?.displayNameZh ||
+                        item?.nutritionFood?.displayName ||
+                        item?.nutritionFood?.name ||
+                        item?.nutritionFood?.foodName ||
+                        '未知原料',
+                    ).trim(),
+                    itemType: isSupplementDraftItem(item)
+                      ? 'SUPPLEMENT'
+                      : 'FOOD',
+                    weightG: Number(item?.weightG ?? 0),
+                    preparationState:
+                      item?.nutritionFood?.preparationState ?? null,
+                    category: item?.nutritionFood?.category ?? null,
+                    preparationMethod: item?.preparationMethod ?? null,
+                  }));
+                  if (fallbackItems.length === 0) {
+                    throw new BadRequestException(
+                      '草稿中还没有任何原料，无法生成制作步骤',
+                    );
+                  }
+                  generatedSteps =
+                    buildDeterministicProductionSteps(fallbackItems);
+                }
+                return { ok: true, steps: generatedSteps };
+              } catch (error) {
+                return {
+                  ok: false,
+                  message:
+                    error instanceof Error ? error.message : '制作步骤生成失败',
+                };
+              }
+            })()
+          : Promise.resolve(null),
+
+        shouldGenerateRationale
+          ? (async (): Promise<
+              { ok: true; text: string } | { ok: false; message: string }
+            > => {
+              try {
+                const generated =
+                  await this.designRationaleService.generateForDraft(
+                    draftId,
+                    access,
+                  );
+                return { ok: true, text: generated.designRationale };
+              } catch (error) {
+                return {
+                  ok: false,
+                  message:
+                    error instanceof Error ? error.message : '设计思路生成失败',
+                };
+              }
+            })()
+          : Promise.resolve(null),
+
+        shouldGenerateCover
+          ? (async (): Promise<
+              { ok: true; url: string } | { ok: false; message: string }
+            > => {
+              if (!this.coverImageService) {
+                return { ok: false, message: 'AI 封面生成服务暂未就绪' };
+              }
+              try {
+                const generated =
+                  await this.coverImageService.generateForDraft(
+                    draftId,
+                    access,
+                    { variants: 1 },
+                  );
+                const url = String(
+                  generated?.url ?? generated?.candidates?.[0]?.url ?? '',
+                ).trim();
+                if (!url) {
+                  throw new Error('AI 封面未返回有效图片地址');
+                }
+                return { ok: true, url };
+              } catch (error) {
+                return {
+                  ok: false,
+                  message:
+                    error instanceof Error ? error.message : 'AI 封面生成失败',
+                };
+              }
+            })()
+          : Promise.resolve(null),
+      ]);
+
+    // 顺序落库制作步骤
+    if (stepsGenResult) {
+      if (!stepsGenResult.ok) {
         errors.push({
           field: 'productionSteps',
-          message: error instanceof Error ? error.message : '制作步骤生成失败',
+          message: stepsGenResult.message,
         });
+      } else {
+        try {
+          const savedSteps = await this.designer.updateDraftProductionSteps(
+            draftId,
+            { steps: stepsGenResult.steps } as any,
+            access,
+          );
+          productionSteps = savedSteps.productionSteps;
+          contentRevision += 1;
+          filledFields.push('productionSteps');
+        } catch (error) {
+          errors.push({
+            field: 'productionSteps',
+            message:
+              error instanceof Error ? error.message : '制作步骤保存失败',
+          });
+        }
       }
     }
 
-    // 3. 设计思路补齐（仅当前为空时生成并落库）
-    if (designRationale) {
-      skippedFields.push('designRationale');
-    } else {
+    // 顺序落库展示资料（设计思路与 AI 封面图合并保存；不碰未请求的字段）
+    const presentationPatch: Record<string, string> = {};
+    if (rationaleGenResult) {
+      if (!rationaleGenResult.ok) {
+        errors.push({
+          field: 'designRationale',
+          message: rationaleGenResult.message,
+        });
+      } else {
+        presentationPatch.designRationale = rationaleGenResult.text;
+      }
+    }
+    if (coverGenResult) {
+      if (!coverGenResult.ok) {
+        errors.push({
+          field: 'coverImage',
+          message: coverGenResult.message,
+        });
+      } else {
+        presentationPatch.coverImageUrl = coverGenResult.url;
+      }
+    }
+
+    if (Object.keys(presentationPatch).length > 0) {
       try {
-        const generated = await this.designRationaleService.generateForDraft(
-          draftId,
-          access,
-        );
         const saved = await this.designer.updateDraftPresentation(
           draftId,
-          { designRationale: generated.designRationale } as any,
+          presentationPatch as any,
           access,
         );
-        designRationale =
-          String(
-            (saved as any)?.designRationale ?? generated.designRationale,
-          ).trim() || null;
+        if (presentationPatch.designRationale !== undefined) {
+          designRationale =
+            String(
+              (saved as any)?.designRationale ??
+                presentationPatch.designRationale,
+            ).trim() || null;
+          filledFields.push('designRationale');
+        }
+        if (presentationPatch.coverImageUrl !== undefined) {
+          coverImageUrl =
+            String(
+              (saved as any)?.coverImageUrl ?? presentationPatch.coverImageUrl,
+            ).trim() || null;
+          filledFields.push('coverImage');
+        }
         if (typeof (saved as any)?.contentRevision === 'number') {
           contentRevision = (saved as any).contentRevision;
         }
-        filledFields.push('designRationale');
       } catch (error) {
-        errors.push({
-          field: 'designRationale',
-          message: error instanceof Error ? error.message : '设计思路生成失败',
-        });
+        const message =
+          error instanceof Error ? error.message : '展示资料保存失败';
+        if (presentationPatch.designRationale !== undefined) {
+          errors.push({ field: 'designRationale', message });
+        }
+        if (presentationPatch.coverImageUrl !== undefined) {
+          errors.push({ field: 'coverImage', message });
+        }
       }
     }
 
@@ -382,6 +555,9 @@ export class RecipeOrderWrapupService {
       if (refreshed?.name) {
         currentName = String(refreshed.name).trim();
       }
+      if (refreshed?.coverImageUrl) {
+        coverImageUrl = String(refreshed.coverImageUrl).trim() || coverImageUrl;
+      }
     } catch {
       // ignore refresh read failures when partial fields already returned
     }
@@ -391,6 +567,7 @@ export class RecipeOrderWrapupService {
       name: currentName,
       productionSteps,
       designRationale,
+      coverImageUrl,
       filledFields,
       skippedFields,
       errors,

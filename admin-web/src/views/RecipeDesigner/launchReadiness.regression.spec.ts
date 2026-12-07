@@ -258,4 +258,12 @@ describe('上线检查 · 非合规审核说明', () => {
     expect(drawerSource).toContain('orderRecipeDesignApi.markReady')
     expect(drawerSource).toContain('reviewNote')
   })
+
+  it('定制单收尾支持一键补齐（含 AI 封面直填）与按最新配方勾选重新生成', () => {
+    expect(drawerSource).toContain('AI 一键补齐')
+    expect(drawerSource).toContain('按最新配方重新生成')
+    expect(drawerSource).toContain('confirmRegenerateWrapup')
+    expect(drawerSource).toContain("value=\"coverImage\"")
+    expect(drawerSource).toContain('overwrite: true')
+  })
 })

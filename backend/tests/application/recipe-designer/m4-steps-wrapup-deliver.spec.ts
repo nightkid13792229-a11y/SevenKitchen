@@ -264,6 +264,166 @@ describe('M4 · Production Steps SSOT, One-Click Wrapup, and Direct Delivery', (
       expect([...chosen].length).toBeLessThanOrEqual(12);
     });
 
+    it('autofillOrderWrapup generates 1 AI cover directly when missing and supports selective overwrite regeneration', async () => {
+      const designer = {
+        getDraft: jest.fn().mockResolvedValue({
+          id: 'draft-order-3',
+          name: '牛肉小米鲜食',
+          series: { id: 'series-3', designMode: 'ORDER' },
+          customerDog: { name: '财宝' },
+          applicableLifeStages: ['ADULT'],
+          contentRevision: 9,
+          coverImageUrl: null,
+          designRationale: '旧版设计思路',
+          productionStepsJson: [
+            {
+              sortOrder: 1,
+              instruction: '旧步骤',
+              durationMinutes: null,
+              temperatureC: null,
+              equipment: null,
+            },
+          ],
+          items: [
+            {
+              id: 'item-a',
+              weightG: 250,
+              ingredient: { name: '牛霖', type: 'FOOD' },
+              nutritionFood: { name: '牛霖', preparationState: 'RAW', category: 'MEAT' },
+            },
+          ],
+        }),
+        renameSeries: jest.fn().mockResolvedValue({ id: 'series-3', name: '牛霖鲜食餐' }),
+        updateDraft: jest.fn(),
+        updateDraftProductionSteps: jest.fn().mockResolvedValue({
+          draftId: 'draft-order-3',
+          productionSteps: [
+            {
+              sortOrder: 1,
+              instruction: '按最新配方重算的新步骤',
+              durationMinutes: null,
+              temperatureC: null,
+              equipment: null,
+            },
+          ],
+        }),
+        updateDraftPresentation: jest.fn().mockImplementation((_id, patch) => ({
+          designRationale: patch.designRationale ?? '旧版设计思路',
+          coverImageUrl: patch.coverImageUrl ?? null,
+          contentRevision: 10,
+        })),
+        getOrderRecipesForAgent: jest.fn().mockResolvedValue({ recipes: [] }),
+      };
+
+      const designRationaleService = {
+        generateForDraft: jest.fn().mockResolvedValue({
+          designRationale: '按最新配方重写的设计思路',
+          provider: 'DEEPSEEK',
+        }),
+      };
+
+      const productionStepsService = {
+        generateForDraft: jest.fn().mockResolvedValue({
+          draftId: 'draft-order-3',
+          productionSteps: [
+            {
+              sortOrder: 1,
+              instruction: '按最新配方重算的新步骤',
+              durationMinutes: null,
+              temperatureC: null,
+              equipment: null,
+            },
+          ],
+          source: 'AI',
+          provider: 'DEEPSEEK',
+        }),
+      };
+
+      const coverImageService = {
+        generateForDraft: jest.fn().mockResolvedValue({
+          url: 'https://cos.example/generated-cover-1.png',
+          provider: 'SEEDREAM',
+          model: 'seedream',
+          foodNames: ['牛霖'],
+          candidates: [
+            {
+              url: 'https://cos.example/generated-cover-1.png',
+              preset: 'clean',
+              presetLabel: '默认',
+              skeleton: '',
+              skeletonLabel: '',
+            },
+          ],
+        }),
+      };
+
+      const wrapup = new RecipeOrderWrapupService(
+        designer as any,
+        designRationaleService as any,
+        {} as any,
+        productionStepsService as any,
+        undefined,
+        undefined,
+        coverImageService as any,
+      );
+
+      // 1) 默认补空模式：跳过已填的名称/步骤/思路，自动生成 1 张封面并直填保存
+      const firstPass = await wrapup.autofillOrderWrapup('draft-order-3', {
+        userId: 'admin-1',
+        role: 'ADMIN',
+      });
+      expect(firstPass.filledFields).toEqual(['coverImage']);
+      expect(firstPass.skippedFields).toEqual([
+        'name',
+        'productionSteps',
+        'designRationale',
+      ]);
+      expect(coverImageService.generateForDraft).toHaveBeenCalledWith(
+        'draft-order-3',
+        { userId: 'admin-1', role: 'ADMIN' },
+        { variants: 1 },
+      );
+      expect(firstPass.coverImageUrl).toBe(
+        'https://cos.example/generated-cover-1.png',
+      );
+      expect(designer.updateDraftPresentation).toHaveBeenCalledWith(
+        'draft-order-3',
+        { coverImageUrl: 'https://cos.example/generated-cover-1.png' },
+        { userId: 'admin-1', role: 'ADMIN' },
+      );
+
+      // 2) 改完配方后按勾选项覆盖重新生成：只重写步骤、设计思路、封面，不动手工命名
+      designer.renameSeries.mockClear();
+      designer.updateDraftProductionSteps.mockClear();
+      designer.updateDraftPresentation.mockClear();
+      coverImageService.generateForDraft.mockClear();
+
+      const regenPass = await wrapup.autofillOrderWrapup(
+        'draft-order-3',
+        { userId: 'admin-1', role: 'ADMIN' },
+        {
+          overwrite: true,
+          fields: ['productionSteps', 'designRationale', 'coverImage'],
+        },
+      );
+      expect(regenPass.filledFields).toEqual([
+        'productionSteps',
+        'designRationale',
+        'coverImage',
+      ]);
+      expect(regenPass.skippedFields).toEqual([]);
+      expect(designer.renameSeries).not.toHaveBeenCalled();
+      expect(designer.updateDraftProductionSteps).toHaveBeenCalledTimes(1);
+      expect(designer.updateDraftPresentation).toHaveBeenCalledWith(
+        'draft-order-3',
+        {
+          designRationale: '按最新配方重写的设计思路',
+          coverImageUrl: 'https://cos.example/generated-cover-1.png',
+        },
+        { userId: 'admin-1', role: 'ADMIN' },
+      );
+    });
+
     it('stageAndDeliverOrderDesign delivers single-slot ready order and requires manual reviewNote when non-compliant', async () => {
       const stageDraft = jest
         .fn()

@@ -1901,10 +1901,8 @@ export class RecipeAgentService implements OnModuleInit {
         const duplicateFoodCount = foodQueryKey
           ? (findFoodCounts.get(foodQueryKey) ?? 0)
           : 0;
-        // finish 之前先把设计思路补上：条件不满足或失败都只是跳过/记日志。
-        if (call.function.name === 'finish') {
-          await this.ensureDesignRationale(draftId, actor, flow);
-        }
+        // 2026-12-07：收尾项（命名 / 制作步骤 / 设计思路 / AI 封面）改为由营养师在「上线检查」手动触发，
+        // 不再在 finish 时静默自动生成设计思路，避免未确认配方前先落文案。
         let outcome: ToolOutcome;
         let images: KnowledgePageImage[] = [];
         let contextImages: DesignContextImage[] = [];

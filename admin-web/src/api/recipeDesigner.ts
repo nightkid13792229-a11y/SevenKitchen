@@ -305,25 +305,33 @@ export const recipeDesignerApi = {
         timeoutErrorMessage: '设计思路生成超时，请重试',
       },
     ),
-  /** 定制食谱一键收尾补齐：仅补空白或占位名称/步骤/设计思路，不碰封面图 */
+  /** 定制食谱手动收尾：支持补齐空项（含直填 1 张 AI 封面）或按最新配方勾选覆盖重生成 */
   autofillOrderWrapup: (
     draftId: string,
+    options?: {
+      overwrite?: boolean;
+      fields?: Array<'name' | 'productionSteps' | 'designRationale' | 'coverImage'>;
+    },
   ): Promise<{
     draftId: string;
     name: string;
     productionSteps: DesignerProductionStep[];
     designRationale: string | null;
-    filledFields: Array<"name" | "productionSteps" | "designRationale">;
-    skippedFields: Array<"name" | "productionSteps" | "designRationale">;
+    coverImageUrl: string | null;
+    filledFields: Array<'name' | 'productionSteps' | 'designRationale' | 'coverImage'>;
+    skippedFields: Array<'name' | 'productionSteps' | 'designRationale' | 'coverImage'>;
     errors: Array<{ field: string; message: string }>;
     contentRevision: number;
   }> =>
     api.post(
       `/recipe-designer/drafts/${draftId}/autofill-order-wrapup`,
-      {},
+      {
+        ...(options?.overwrite ? { overwrite: true } : {}),
+        ...(options?.fields ? { fields: options.fields } : {}),
+      },
       {
         timeout: 300_000,
-        timeoutErrorMessage: "一键补齐超时，请重试或分项填写",
+        timeoutErrorMessage: "收尾生成超时，请重试或分项填写",
       },
     ),
   /** 定制食谱入仓并在本单全部就绪时直接交付 */

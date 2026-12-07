@@ -1584,6 +1584,15 @@ async function openDetail(row: DisplayRow) {
 .weight-editor .weight-input {
   width: 76px;
 }
+.weight-editor :deep(.el-input-number.is-without-controls .el-input__wrapper),
+.weight-editor :deep(.el-input__wrapper) {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+.weight-editor :deep(.el-input__inner) {
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
 .weight-unit {
   font-size: 12px;
   color: #909399;

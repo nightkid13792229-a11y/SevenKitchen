@@ -214,4 +214,11 @@ describe('设计器 · 部位 / 状态 / 预处理可直接编辑（2026-10-26�
     expect(field).toContain('width: 240px')
     expect(field).toContain('preparation-method-field')
   })
+
+  it('用量数字输入框覆盖 Element Plus 默认左右大留白，避免窄栏下数字被截断', () => {
+    expect(editor).toContain('.weight-editor :deep(.el-input-number.is-without-controls .el-input__wrapper)')
+    expect(editor).toContain('padding-left: 6px;')
+    expect(editor).toContain('padding-right: 6px;')
+    expect(editor).not.toContain('width: 54px;')
+  })
 })

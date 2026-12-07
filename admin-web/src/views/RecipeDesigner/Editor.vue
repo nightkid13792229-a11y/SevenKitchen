@@ -2653,14 +2653,23 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 .weight-editor .weight-input {
-  width: 70px;
+  width: 72px;
+}
+/* 覆盖 Element Plus .el-input-number.is-without-controls 默认左右各 15px 留白，
+   避免窄输入框（如 68px/72px）里 3–6 位数字被左右裁切。 */
+.weight-editor :deep(.el-input-number.is-without-controls .el-input__wrapper),
+.weight-editor :deep(.el-input__wrapper) {
+  padding-left: 6px;
+  padding-right: 6px;
 }
 .weight-editor :deep(.el-input__inner) {
-  padding: 0 4px;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
 }
 .weight-unit {
   font-size: 12px;
   color: #909399;
+  white-space: nowrap;
 }
 /* 重量百分比 */
 .item-ratio-column {
@@ -2689,7 +2698,7 @@ onBeforeUnmount(() => {
 /* 列头与原料行共用这一组列宽。这一栏窄到放不下时，
    由文件末尾的容器查询退回原来的「换行 + 行内小字」布局。 */
 .pane-items {
-  --item-grid: 22px 40px minmax(0, 1fr) 240px 84px 50px 56px 34px;
+  --item-grid: 22px 40px minmax(0, 1fr) 240px 92px 50px 56px 34px;
   container-type: inline-size;
   container-name: pane-items;
 }
@@ -2770,7 +2779,7 @@ onBeforeUnmount(() => {
   .item-col-head { display: none; }
   .item-row {
     display: grid;
-    grid-template-columns: 16px 34px minmax(64px, 1fr) 72px 42px 32px 24px;
+    grid-template-columns: 16px 34px minmax(56px, 1fr) 86px 42px 32px 24px;
     column-gap: 4px;
     row-gap: 5px;
     align-items: center;
@@ -2804,7 +2813,7 @@ onBeforeUnmount(() => {
     justify-self: end;
   }
   .weight-editor .weight-input {
-    width: 54px;
+    width: 68px;
   }
   .item-ratio-column {
     grid-column: 5;

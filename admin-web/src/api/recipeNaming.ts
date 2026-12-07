@@ -30,6 +30,14 @@ export const recipeNamingApi = {
   availability: (): Promise<{ available: boolean }> =>
     api.get('/admin/recipe-designer/naming/availability'),
 
-  candidates: (seriesId: string): Promise<RecipeNameCandidatesResult> =>
-    api.post(`/admin/recipe-designer/series/${seriesId}/name-candidates`)
+  candidates: (
+    seriesId: string,
+    options?: { excludeNames?: string[] }
+  ): Promise<RecipeNameCandidatesResult> =>
+    api.post(
+      `/admin/recipe-designer/series/${seriesId}/name-candidates`,
+      options?.excludeNames?.length
+        ? { excludeNames: options.excludeNames }
+        : undefined
+    )
 }

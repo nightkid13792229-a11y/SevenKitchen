@@ -8,6 +8,15 @@
     :close-on-click-modal="false"
   >
     <div v-loading="loading" class="wrapup-agent-cfg">
+      <section v-if="inputContextHints.length > 0" class="cfg-section">
+        <div class="cfg-section__head">
+          <h3>后台自动提供给 AI 的资料</h3>
+        </div>
+        <ul class="cfg-context-list">
+          <li v-for="hint in inputContextHints" :key="hint">{{ hint }}</li>
+        </ul>
+      </section>
+
       <section class="cfg-section">
         <div class="cfg-section__head">
           <h3>模型与连接</h3>
@@ -69,6 +78,15 @@
             </el-form-item>
           </template>
         </el-form>
+      </section>
+
+      <section v-if="inputContextHints.length > 0" class="cfg-section">
+        <div class="cfg-section__head">
+          <h3>后台自动提供给 AI 的资料</h3>
+        </div>
+        <ul class="cfg-context-list">
+          <li v-for="hint in inputContextHints" :key="hint">{{ hint }}</li>
+        </ul>
       </section>
 
       <section class="cfg-section">
@@ -169,6 +187,24 @@ const providerForm = reactive({
 const drawerTitle = computed(
   () => props.title || `${promptConfig.value?.label || 'Agent'} 配置调试`
 )
+
+const inputContextHints = computed<string[]>(() => {
+  if (props.promptPurpose === 'RECIPE_NAMING_ORDER') {
+    return [
+      '核心食材分组（主蛋白、主碳水、核心蔬果）：已按占比排序并转为通俗肉名，自动剔除内脏、油脂、坚果、食盐与补剂',
+      '低脂自动判定：按配方实测脂肪与水分自动给出是否满足「低脂」条件的标记',
+      '避重名单：同订单其他食谱（含草稿）、该犬历史定制食谱，以及点「换一批」时刚看过的候选名',
+      '硬校验底线：最多 12 字、严禁竖线、自动拦截医疗与调理禁用词；未达低脂标准时自动拦掉「低脂/轻脂」'
+    ]
+  }
+  if (props.promptPurpose === 'RECIPE_NAMING_CATALOG') {
+    return [
+      '配方原料清单与占比、能量密度、水分、干物质蛋白与脂肪、适用生命阶段',
+      '在架产品线避重名单、12 字硬上限与合规禁用词表'
+    ]
+  }
+  return []
+})
 
 const apiKeyPlaceholder = computed(() => {
   if (!providerSettings.value?.apiKeyConfigured) {
@@ -375,6 +411,16 @@ watch(
   margin-left: 10px;
   font-size: 12px;
   color: #909399;
+}
+
+.cfg-context-list {
+  margin: 0;
+  padding: 10px 14px 10px 26px;
+  background: #f5f7fa;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #606266;
 }
 
 .cfg-test-btn {

@@ -115,6 +115,8 @@ const adopting = ref('')
 /** 已经落库的名字，用来判断失焦时要不要真的发请求 */
 const savedValue = ref('')
 const candidates = ref<RecipeNameCandidate[]>([])
+/** 本次会话中已展示过的候选名，用于「换一批」避重 */
+const seenCandidateNames = ref<string[]>([])
 
 /** 按"字"数，与后端同一口径：中文、数字、符号都算 1 个字 */
 function countLength(value: string): number {
@@ -128,6 +130,14 @@ watch(
   () => props.modelValue,
   (value) => {
     if (!adopting.value && !value) savedValue.value = ''
+  }
+)
+
+watch(
+  () => props.seriesId,
+  () => {
+    candidates.value = []
+    seenCandidateNames.value = []
   }
 )
 
@@ -147,12 +157,25 @@ async function generate() {
   if (!props.seriesId || generating.value) return
   generating.value = true
   try {
-    const result = await recipeNamingApi.candidates(props.seriesId)
+    const excludeNames = Array.from(
+      new Set([
+        ...seenCandidateNames.value,
+        ...(props.modelValue.trim() ? [props.modelValue.trim()] : [])
+      ])
+    ).slice(-12)
+    const result = await recipeNamingApi.candidates(props.seriesId, {
+      excludeNames
+    })
     // 超长的直接丢掉，不截断：截断会造出一个意思不通的名字。
     // 后端已经只要 2 条，这里再兜一次底。
     candidates.value = (result.candidates || [])
       .filter((item) => countLength(item.name) <= RECIPE_NAME_MAX_LENGTH)
       .slice(0, 2)
+    for (const item of candidates.value) {
+      if (item.name && !seenCandidateNames.value.includes(item.name)) {
+        seenCandidateNames.value.push(item.name)
+      }
+    }
     if (candidates.value.length === 0) {
       ElMessage.warning('AI 没给出可用的名字（可能都超了 12 字），再试一次')
     }

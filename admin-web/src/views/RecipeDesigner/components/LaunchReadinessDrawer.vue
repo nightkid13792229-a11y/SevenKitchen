@@ -331,6 +331,11 @@
               ref="aiNameFieldRef"
               v-model="nameDraft"
               :series-id="readiness.seriesId"
+              :placeholder="
+                isOrderMode
+                  ? '例如：牛肉小米南瓜、低脂鸡肉红薯'
+                  : '例如：均衡营养｜三文鱼南瓜'
+              "
               :show-config-gear="isAdmin"
               @saved="handleNameSaved"
               @open-config="openWrapupAgentConfig('name')"

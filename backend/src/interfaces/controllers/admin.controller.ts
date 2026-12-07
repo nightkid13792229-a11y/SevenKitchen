@@ -5272,10 +5272,20 @@ export class AdminController {
   @ApiOperation({ summary: 'AI 生成食谱名称候选（只生成，不落库）' })
   async generateSeriesNameCandidates(
     @Param('seriesId') seriesId: string,
+    @Body() body?: { excludeNames?: string[] },
   ): Promise<ApiResponseDto<any>> {
     try {
-      const result =
-        await this.recipeService.generateSeriesNameCandidates(seriesId);
+      const excludeNames = Array.isArray(body?.excludeNames)
+        ? body.excludeNames
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => item.trim())
+            .filter(Boolean)
+            .slice(0, 20)
+        : [];
+      const result = await this.recipeService.generateSeriesNameCandidates(
+        seriesId,
+        { excludeNames },
+      );
       return ApiResponseDto.success(result);
     } catch (error) {
       if (error instanceof BadRequestException) {

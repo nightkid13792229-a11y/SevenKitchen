@@ -19,6 +19,9 @@ import { RecipeDesignRationaleService } from './recipe-design-rationale.service'
 import { RecipeDesignerService } from './recipe-designer.service';
 import {
   RecipeNamingService,
+  groupOrderNamingIngredients,
+  isLowFatRecipeForNaming,
+  toCommonNamingFoodName,
   type RecipeNamingFoodItem,
 } from './recipe-naming.service';
 import {
@@ -93,48 +96,66 @@ export function isOrderPlaceholderName(
   return false;
 }
 
-function cleanIngredientShortName(name: string): string {
-  return String(name ?? '')
-    .replace(/（.*?）|\(.*?\)/g, '')
-    .replace(/生鲜|熟制|去皮|去骨|鲜肉|冷冻|冷藏/g, '')
-    .trim();
-}
-
 /**
- * AI 命名未配置或异常时的确定性定制食谱命名（≤12 字自然短语，无竖线）。
+ * AI 命名未配置或异常时的确定性定制食谱命名（≤12 字通俗自然短语，无竖线，不强加「餐/饭」后缀）。
  */
 export function buildFallbackOrderRecipeName(
   foodItems: RecipeNamingFoodItem[],
   existingNames: string[] = [],
+  options?: { isLowFat?: boolean },
 ): string {
   const taken = new Set(existingNames.map((item) => item.trim()));
-  const names = foodItems
-    .map((item) => cleanIngredientShortName(item.name))
-    .filter((item) => item.length > 0);
-  const first = (names[0] ?? '鲜肉').slice(0, 4);
-  const second = (names[1] ?? '').slice(0, 4);
-  const suffixes = ['鲜食餐', '营养餐', '手造餐', '均衡餐', '膳食餐', '食谱'];
+  const groups = groupOrderNamingIngredients(foodItems);
+  const protein = groups.mainProteins[0] || '';
+  const secondProtein = groups.mainProteins[1] || '';
+  const carb = groups.mainCarbs[0] || '';
+  const veg =
+    groups.vegetablesAndFruits.find((item) => item !== carb) ||
+    groups.vegetablesAndFruits[0] ||
+    '';
 
-  for (const suffix of suffixes) {
-    const base =
-      second && second !== first
-        ? `${first}${second}${suffix}`
-        : `${first}${suffix}`;
-    const candidate =
-      countRecipeNameLength(base) <= RECIPE_NAME_MAX_LENGTH
-        ? base
-        : `${first}${suffix}`.slice(0, RECIPE_NAME_MAX_LENGTH);
+  const fallbackPool: string[] = [];
+  const pushCandidate = (candidate: string) => {
+    const trimmed = candidate.trim();
     if (
-      candidate &&
-      countRecipeNameLength(candidate) <= RECIPE_NAME_MAX_LENGTH &&
-      !taken.has(candidate)
+      trimmed &&
+      countRecipeNameLength(trimmed) <= RECIPE_NAME_MAX_LENGTH &&
+      !fallbackPool.includes(trimmed)
     ) {
+      fallbackPool.push(trimmed);
+    }
+  };
+
+  if (options?.isLowFat) {
+    if (protein && carb && veg) pushCandidate(`低脂${protein}${carb}${veg}`);
+    if (protein && carb) pushCandidate(`低脂${protein}${carb}`);
+    if (protein && veg) pushCandidate(`低脂${protein}${veg}`);
+  }
+  if (protein && carb && veg) pushCandidate(`${protein}${carb}${veg}`);
+  if (protein && carb) pushCandidate(`${protein}${carb}`);
+  if (protein && secondProtein && carb) {
+    pushCandidate(`${protein}${secondProtein}${carb}`);
+  }
+  if (protein && veg) pushCandidate(`${protein}${veg}`);
+  if (protein && secondProtein) pushCandidate(`${protein}${secondProtein}`);
+
+  // 极端情况（仅识别到单个食材或未分组食材）
+  const rawNames = foodItems
+    .map((item) => toCommonNamingFoodName(item.name, item.category))
+    .filter((item) => item.length > 0);
+  const first = (protein || rawNames[0] || '鲜肉').slice(0, 4);
+  const second = (carb || veg || rawNames[1] || '').slice(0, 4);
+  if (first && second && second !== first) pushCandidate(`${first}${second}`);
+  pushCandidate(`${first}鲜食`);
+
+  for (const candidate of fallbackPool) {
+    if (!taken.has(candidate)) {
       return candidate;
     }
   }
 
   for (let idx = 2; idx <= 9; idx += 1) {
-    const candidate = `${first.slice(0, 7)}鲜食${idx}`.slice(
+    const candidate = `${first.slice(0, 7)}配方${idx}`.slice(
       0,
       RECIPE_NAME_MAX_LENGTH,
     );
@@ -142,7 +163,7 @@ export function buildFallbackOrderRecipeName(
       return candidate;
     }
   }
-  return '定制鲜食餐';
+  return '定制鲜食';
 }
 
 function isSupplementDraftItem(item: any): boolean {
@@ -253,41 +274,90 @@ export class RecipeOrderWrapupService {
         try {
           let existingNames: string[] = [];
           try {
-            const orderRecipes = await this.designer.getOrderRecipesForAgent(
-              draftId,
-              access,
-            );
-            existingNames = (orderRecipes?.recipes ?? [])
-              .map((entry) => String(entry?.name ?? '').trim())
-              .filter(Boolean);
+            if (
+              draft?.series?.id &&
+              typeof this.designer.resolveOrderAvoidDuplicateNames === 'function'
+            ) {
+              existingNames =
+                await this.designer.resolveOrderAvoidDuplicateNames(
+                  draft.series.id,
+                );
+            } else {
+              const orderRecipes = await this.designer.getOrderRecipesForAgent(
+                draftId,
+                access,
+              );
+              existingNames = (orderRecipes?.recipes ?? [])
+                .map((entry) => String(entry?.name ?? '').trim())
+                .filter(Boolean);
+            }
           } catch {
             existingNames = [];
           }
 
-          let nextName: string | null = null;
-          if (this.recipeNamingService && foodItems.length > 0) {
+          let namingFacts: {
+            foodItems: RecipeNamingFoodItem[];
+            energyDensityKcalPerKg: number | null;
+            moisturePercent: number | null;
+            proteinPercentDm: number | null;
+            fatPercentDm: number | null;
+            lifeStageLabels: string[];
+          } | null = null;
+          if (
+            draft?.series?.id &&
+            typeof this.designer.resolveDesignDraftNamingFacts === 'function'
+          ) {
             try {
-              const nutrition = draft?.calculatedNutrition ?? {};
+              namingFacts = await this.designer.resolveDesignDraftNamingFacts(
+                draft.series.id,
+              );
+            } catch {
+              namingFacts = null;
+            }
+          }
+
+          const nutrition = draft?.calculatedNutrition ?? {};
+          const effectiveFoodItems =
+            namingFacts?.foodItems?.length ? namingFacts.foodItems : foodItems;
+          const moisturePercent =
+            namingFacts?.moisturePercent ?? nutrition?.moisturePercent ?? null;
+          const fatPercentDm =
+            namingFacts?.fatPercentDm ?? nutrition?.fatPercentDm ?? null;
+          const isLowFat = isLowFatRecipeForNaming({
+            moisturePercent,
+            fatPercentDm,
+          });
+
+          let nextName: string | null = null;
+          if (this.recipeNamingService && effectiveFoodItems.length > 0) {
+            try {
               const namingResult = await this.recipeNamingService.generate({
                 designMode: 'ORDER',
                 dogName,
-                foodItems,
+                foodItems: effectiveFoodItems,
                 energyDensityKcalPerKg:
-                  typeof draft?.energyDensityKcalPerKg === 'number'
+                  namingFacts?.energyDensityKcalPerKg ??
+                  (typeof draft?.energyDensityKcalPerKg === 'number'
                     ? draft.energyDensityKcalPerKg
-                    : (nutrition?.energyDensityKcalPerKg ?? null),
-                moisturePercent: nutrition?.moisturePercent ?? null,
-                proteinPercentDm: nutrition?.proteinPercentDm ?? null,
-                fatPercentDm: nutrition?.fatPercentDm ?? null,
-                lifeStageLabels: Array.isArray(draft?.applicableLifeStages)
-                  ? draft.applicableLifeStages.map((s: unknown) => String(s))
-                  : [],
+                    : (nutrition?.energyDensityKcalPerKg ?? null)),
+                moisturePercent,
+                proteinPercentDm:
+                  namingFacts?.proteinPercentDm ??
+                  nutrition?.proteinPercentDm ??
+                  null,
+                fatPercentDm,
+                lifeStageLabels: namingFacts?.lifeStageLabels?.length
+                  ? namingFacts.lifeStageLabels
+                  : Array.isArray(draft?.applicableLifeStages)
+                    ? draft.applicableLifeStages.map((s: unknown) => String(s))
+                    : [],
                 currentName,
                 existingNames,
               });
               const preferred = namingResult.candidates.find(
                 (candidate) =>
                   !candidate.duplicate &&
+                  !candidate.complianceWarning &&
                   countRecipeNameLength(candidate.name) <=
                     RECIPE_NAME_MAX_LENGTH &&
                   !/[|｜]/.test(candidate.name),
@@ -296,8 +366,10 @@ export class RecipeOrderWrapupService {
                 preferred?.name ??
                 namingResult.candidates.find(
                   (candidate) =>
+                    !candidate.complianceWarning &&
                     countRecipeNameLength(candidate.name) <=
-                      RECIPE_NAME_MAX_LENGTH && !/[|｜]/.test(candidate.name),
+                      RECIPE_NAME_MAX_LENGTH &&
+                    !/[|｜]/.test(candidate.name),
                 )?.name ??
                 null;
             } catch {
@@ -306,7 +378,11 @@ export class RecipeOrderWrapupService {
           }
 
           if (!nextName) {
-            nextName = buildFallbackOrderRecipeName(foodItems, existingNames);
+            nextName = buildFallbackOrderRecipeName(
+              effectiveFoodItems,
+              existingNames,
+              { isLowFat },
+            );
           }
 
           if (draft?.series?.id) {

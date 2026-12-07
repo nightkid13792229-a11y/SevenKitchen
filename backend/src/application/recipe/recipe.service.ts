@@ -1555,6 +1555,7 @@ export class RecipeService {
    */
   async generateSeriesNameCandidates(
     seriesId: string,
+    options?: { excludeNames?: string[] },
   ): Promise<RecipeNamingResult> {
     if (!this.recipeNamingService) {
       throw new BadRequestException('AI 命名服务不可用');
@@ -1597,48 +1598,74 @@ export class RecipeService {
     const recipe = pickCanonicalRecipe(series.recipes);
 
     const isOrderMode = series.designMode === 'ORDER';
-    let siblingOrderNames: string[] = [];
-    if (isOrderMode && series.orderId) {
-      const siblingSlots = await this.prisma.orderRecipeDesign.findMany({
+    let existingNames: string[] = [];
+    if (isOrderMode) {
+      if (this.recipeDesignerService?.resolveOrderAvoidDuplicateNames) {
+        existingNames =
+          await this.recipeDesignerService.resolveOrderAvoidDuplicateNames(
+            seriesId,
+          );
+      } else {
+        const dogId = series.customerDogId || series.referenceDogId || null;
+        const orConditions: Array<{ orderId?: string; dogId?: string }> = [];
+        if (series.orderId) orConditions.push({ orderId: series.orderId });
+        if (dogId) orConditions.push({ dogId });
+        if (orConditions.length > 0) {
+          const siblingSlots = await this.prisma.orderRecipeDesign.findMany({
+            where: {
+              OR: orConditions,
+              seriesId: { not: seriesId },
+              status: { not: 'REMOVED' },
+            },
+            orderBy: { updatedAt: 'desc' },
+            take: 40,
+            select: {
+              series: { select: { name: true } },
+              designDraft: { select: { name: true } },
+              recipe: { select: { name: true } },
+            },
+          });
+          existingNames = Array.from(
+            new Set(
+              siblingSlots
+                .flatMap((slot) => [
+                  slot.recipe?.name,
+                  slot.designDraft?.name,
+                  slot.series?.name,
+                ])
+                .map((n) => String(n ?? '').trim())
+                .filter(
+                  (n) =>
+                    Boolean(n) && !/^未命名/.test(n) && !/定制\s*[·・]/.test(n),
+                ),
+            ),
+          );
+        }
+      }
+    } else {
+      // 在架产品线的名字：既要让模型避重，也要在服务端兜一次
+      const existing = await this.prisma.recipeSeries.findMany({
         where: {
-          orderId: series.orderId,
-          seriesId: { not: seriesId },
-          status: { not: 'REMOVED' },
+          deletedAt: null,
+          customerDogId: null,
+          businessStatus: { not: 'PRIVATE_CUSTOM' },
+          NOT: { id: seriesId },
         },
-        select: {
-          series: { select: { name: true } },
-          designDraft: { select: { name: true } },
-          recipe: { select: { name: true } },
-        },
+        select: { name: true },
+        orderBy: { updatedAt: 'desc' },
+        take: 200,
       });
-      siblingOrderNames = siblingSlots
-        .flatMap((slot) => [
-          slot.recipe?.name,
-          slot.designDraft?.name,
-          slot.series?.name,
-        ])
-        .map((n) => String(n ?? '').trim())
-        .filter(Boolean);
+      existingNames = [
+        ...new Set(existing.map((item) => item.name).filter(Boolean)),
+      ];
     }
 
-    // 在架产品线的名字：既要让模型避重，也要在服务端兜一次
-    const existing = await this.prisma.recipeSeries.findMany({
-      where: {
-        deletedAt: null,
-        customerDogId: null,
-        businessStatus: { not: 'PRIVATE_CUSTOM' },
-        NOT: { id: seriesId },
-      },
-      select: { name: true },
-      orderBy: { updatedAt: 'desc' },
-      take: 200,
-    });
-    const existingNames = [
-      ...new Set([
-        ...siblingOrderNames,
-        ...existing.map((item) => item.name).filter(Boolean),
-      ]),
-    ];
+    const excludeNames = Array.isArray(options?.excludeNames)
+      ? options.excludeNames
+          .map((item) => String(item ?? '').trim())
+          .filter(Boolean)
+          .slice(0, 20)
+      : [];
     /**
      * 2026-11-08：名字先进发布草稿。AI 起名要避重的是「管理员当前打算用的名字」，
      * 不是线上还没发布的旧名，否则会一直推荐同一个旧名字。
@@ -1648,27 +1675,28 @@ export class RecipeService {
       : null;
     const effectiveSeriesName = String(draftName || series.name || '').trim();
 
-    if (!recipe) {
+    if (isOrderMode || !recipe) {
       /**
-       * 订单定制的设计草稿要等「加入本单待提交」才生成正式食谱。
-       * 在那之前系列下一条 `Recipe` 都没有，但草稿里原料早就齐了——
-       * 这时用草稿当事实来源起名，否则定制单入仓前永远起不了名。
-       * 草稿也还是空的，才继续报「先设计再起名」（那时这句话才是准的）。
+       * 订单定制优先以最新活跃草稿为事实来源（确保改完配方立刻点「AI 换名」
+       * 或售后改稿时读到的是最新原料与低脂评估，而不是旧版已入仓食谱）；
+       * 产品线在入仓前同样回退读取草稿。
        */
       const draftFacts =
         await this.recipeDesignerService?.resolveDesignDraftNamingFacts(
           seriesId,
         );
-      if (!draftFacts) {
+      if (draftFacts) {
+        return this.recipeNamingService.generate({
+          existingNames,
+          excludeNames,
+          ...draftFacts,
+          currentName: effectiveSeriesName,
+          designMode: isOrderMode ? 'ORDER' : 'CATALOG',
+        });
+      }
+      if (!recipe) {
         throw new BadRequestException('这个系列还没有配方，先设计再起名');
       }
-
-      return this.recipeNamingService.generate({
-        existingNames,
-        ...draftFacts,
-        currentName: effectiveSeriesName,
-        designMode: isOrderMode ? 'ORDER' : 'CATALOG',
-      });
     }
 
     const detailed = (recipe.nutritionDetailedData as any) || {};
@@ -1684,6 +1712,7 @@ export class RecipeService {
 
     return this.recipeNamingService.generate({
       existingNames,
+      excludeNames,
       foodItems,
       energyDensityKcalPerKg: recipe.energyDensityKcalPerKg ?? null,
       moisturePercent: nutrition?.moisture_pct ?? null,

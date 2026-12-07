@@ -222,7 +222,11 @@ const RECENT_EATEN_WINDOW_DAYS = 90;
  * 定制单在「加入本单待提交」之前没有正式食谱，只能拿草稿当事实来源。
  */
 export interface DesignDraftNamingFacts {
-  foodItems: Array<{ name: string; ratio: number | null }>;
+  foodItems: Array<{
+    name: string;
+    ratio: number | null;
+    category?: string | null;
+  }>;
   energyDensityKcalPerKg: number | null;
   moisturePercent: number | null;
   fatPercentDm: number | null;
@@ -10847,15 +10851,35 @@ export class RecipeDesignerService {
       drafts[0];
     const draft = canonical as unknown as DesignRecipeWithItems;
 
-    const foodItems = draft.items
+    const eligibleFoodItems = draft.items
       .filter((item) => this.isItemIncludedInAssessment(item))
       .filter(
         (item) => this.resolveIngredientType(item) === IngredientType.FOOD,
+      );
+    const totalFoodWeight = eligibleFoodItems.reduce(
+      (sum, item) => sum + Math.max(0, Number(item.weightG ?? 0)),
+      0,
+    );
+    const foodItems = [...eligibleFoodItems]
+      .sort(
+        (left, right) =>
+          Number(right.ratioPercent ?? right.weightG ?? 0) -
+          Number(left.ratioPercent ?? left.weightG ?? 0),
       )
-      .map((item) => ({
-        name: this.resolveIngredientDisplayName(item),
-        ratio: item.ratioPercent ?? null,
-      }))
+      .map((item) => {
+        const weight = Math.max(0, Number(item.weightG ?? 0));
+        const ratio =
+          item.ratioPercent !== null && item.ratioPercent !== undefined
+            ? item.ratioPercent
+            : totalFoodWeight > 0
+              ? Math.round((weight / totalFoodWeight) * 10000) / 100
+              : null;
+        return {
+          name: this.resolveIngredientDisplayName(item),
+          ratio,
+          category: this.resolveDraftItemDisplayCategory(item),
+        };
+      })
       .filter((item) => Boolean(item.name));
     if (foodItems.length === 0) {
       return null;
@@ -10911,6 +10935,59 @@ export class RecipeDesignerService {
         .map((stage) => RECIPE_LIFE_STAGE_LABELS[stage] || stage)
         .filter(Boolean),
     };
+  }
+
+  /**
+   * 收集定制食谱起名时需要避重的名称：
+   * 同订单全部非移除槽位（含编辑中草稿） + 该犬历史定制单食谱名。
+   * 不混入商城产品线名称，避免干扰定制命名风格。
+   */
+  async resolveOrderAvoidDuplicateNames(seriesId: string): Promise<string[]> {
+    const id = seriesId?.trim();
+    if (!id) return [];
+
+    const series = await this.prisma.recipeSeries.findUnique({
+      where: { id },
+      select: { orderId: true, customerDogId: true, referenceDogId: true },
+    });
+    if (!series) return [];
+
+    const dogId = series.customerDogId || series.referenceDogId || null;
+    const orConditions: Array<{ orderId?: string; dogId?: string }> = [];
+    if (series.orderId) orConditions.push({ orderId: series.orderId });
+    if (dogId) orConditions.push({ dogId });
+    if (orConditions.length === 0) return [];
+
+    const slots = await this.prisma.orderRecipeDesign.findMany({
+      where: {
+        OR: orConditions,
+        seriesId: { not: id },
+        status: { not: 'REMOVED' },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 40,
+      select: {
+        recipe: { select: { name: true } },
+        designDraft: { select: { name: true } },
+        series: { select: { name: true } },
+      },
+    });
+
+    const names = slots
+      .flatMap((slot) => [
+        slot.recipe?.name,
+        slot.designDraft?.name,
+        slot.series?.name,
+      ])
+      .map((value) => String(value ?? '').trim())
+      .filter(
+        (value) =>
+          Boolean(value) &&
+          !/^未命名/.test(value) &&
+          !/定制\s*[·・]/.test(value),
+      );
+
+    return Array.from(new Set(names));
   }
 
   /**

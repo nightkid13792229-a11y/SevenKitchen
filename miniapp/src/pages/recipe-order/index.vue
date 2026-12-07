@@ -512,6 +512,10 @@ import {
   normalizeDogAllergenProfile,
   type DogAllergenProfile,
 } from '../../utils/dog-allergy-match'
+import {
+  parsePackagePlanQuery,
+  resolveRepurchasePackagePlan,
+} from '../../utils/repurchase-config'
 
 interface Dog {
   id: string
@@ -1269,17 +1273,20 @@ function formatIngredientAmount(ingredient: IngredientCostItem): string {
   return `${amount.toFixed(1)}${displayUnit}`
 }
 
-// 自动配置参数（从订单详情页"再次购买"传递）
+// 自动配置参数（从订单列表/订单详情页"再次购买"传递）
 const autoConfigParams = ref<{
   dogId?: string
   packageCount?: number
-  perMealG?: number
+  packageSpecG?: number
+  packagePlan?: PackagePlanItem[]
+  previousDailyIntakeG?: number
 }>({})
 const detailHandoffDogId = ref('')
-// 是否从「订单详情 → 再次购买」进入。
+// 是否从「订单 → 再次购买」进入。
 // 注意不能用 autoConfigParams 本身判断：它初始化成 {} 恒为真，
 // 导致 entrySource 一直被记成 'buy_again'，从详情页正常进来的流量全被误标。
 const isBuyAgainEntry = ref(false)
+const hasAppliedAutoConfig = ref(false)
 
 onMounted(async () => {
   const pages = getCurrentPages()
@@ -1297,10 +1304,20 @@ onMounted(async () => {
   // 解析自动配置参数
   if (currentPage.options?.autoConfig === 'true') {
     isBuyAgainEntry.value = true
+    const parsedPlan = parsePackagePlanQuery(currentPage.options?.packagePlan)
+    const fallbackSpecG = currentPage.options?.packageSpecG
+      ? Number(currentPage.options.packageSpecG)
+      : currentPage.options?.perMealG
+        ? Number(currentPage.options.perMealG)
+        : undefined
     autoConfigParams.value = {
       dogId: currentPage.options?.dogId,
       packageCount: currentPage.options?.packageCount ? Number(currentPage.options.packageCount) : undefined,
-      perMealG: currentPage.options?.perMealG ? Number(currentPage.options.perMealG) : undefined,
+      packageSpecG: fallbackSpecG,
+      packagePlan: parsedPlan.length > 0 ? parsedPlan : undefined,
+      previousDailyIntakeG: currentPage.options?.previousDailyIntakeG
+        ? Number(currentPage.options.previousDailyIntakeG)
+        : undefined,
     }
   }
 
@@ -1660,32 +1677,34 @@ async function loadDogCalcResult(dogId: string) {
         calcDetails: result.calcDetails
       }
 
-      // 重新计算每日饭量：每餐饭量 × 每日餐数
+      // 重新计算每日饭量：始终以狗狗当前最新体重档案为准，不被再次购买的历史克重覆盖
       displayDailyIntakeG.value = result.perMealIntakeG * (selectedDog.value?.mealsPerDay || 2)
       dogCalcFailed.value = false
 
-      // 小型犬自动选满 1000g 的最短周期（7 / 15 / 30 天），避免一进页就被起订量卡死
-      const hasBuyAgainPackageCount = Boolean(
-        isBuyAgainEntry.value && autoConfigParams.value.packageCount,
-      )
-      if (!isCustomPackagePlan.value && !hasBuyAgainPackageCount) {
-        const recommended = pickRecommendedCycleDays({
-          dailyIntakeG: displayDailyIntakeG.value,
-          mealsPerDay: selectedDog.value?.mealsPerDay || 2,
-          preferredDays: selectedCycleDays.value || DEFAULT_ORDER_CYCLE_DAYS,
-        })
-        if (recommended.autoAdjusted) {
-          selectedCycleDays.value = recommended.days
-          lastSelectedCycleDays.value = recommended.days
-          autoAdjustedCycleNotice.value = recommended.meetsMinimum
-            ? `已按${selectedDog.value?.name || '狗狗'}的饭量自动选择 ${recommended.days} 天（满足 1000g 最小制作重量）`
-            : ''
-        } else {
-          autoAdjustedCycleNotice.value = ''
-        }
-      }
+      // 首次由「再次购买」进入时，按规则恢复上次的周期或自定义分装
+      const appliedRepurchase = applyAutoConfig()
 
-      rebuildPackagePlan()
+      if (!appliedRepurchase) {
+        // 小型犬自动选满 1000g 的最短周期（7 / 15 / 30 天），避免一进页就被起订量卡死
+        if (!isCustomPackagePlan.value) {
+          const recommended = pickRecommendedCycleDays({
+            dailyIntakeG: displayDailyIntakeG.value,
+            mealsPerDay: selectedDog.value?.mealsPerDay || 2,
+            preferredDays: selectedCycleDays.value || DEFAULT_ORDER_CYCLE_DAYS,
+          })
+          if (recommended.autoAdjusted) {
+            selectedCycleDays.value = recommended.days
+            lastSelectedCycleDays.value = recommended.days
+            autoAdjustedCycleNotice.value = recommended.meetsMinimum
+              ? `已按${selectedDog.value?.name || '狗狗'}的饭量自动选择 ${recommended.days} 天（满足 1000g 最小制作重量）`
+              : ''
+          } else {
+            autoAdjustedCycleNotice.value = ''
+          }
+        }
+
+        rebuildPackagePlan()
+      }
 
       console.log('[更新后]', {
         perMealG: perMealG.value,
@@ -1693,9 +1712,6 @@ async function loadDogCalcResult(dogId: string) {
         packagePlan: packagePlan.value
       })
       console.log('========== [RecipeOrder] loadDogCalcResult 结束 ==========')
-
-      // 应用自动配置参数（如果有）
-      applyAutoConfig()
 
       // 加载价格预览
       loadPricePreview()
@@ -1718,26 +1734,45 @@ async function loadDogCalcResult(dogId: string) {
   }
 }
 
-// 应用自动配置参数
-function applyAutoConfig() {
+// 应用「再次购买」自动配置参数（仅首次生效，切狗或切版本后不重复覆盖）
+function applyAutoConfig(): boolean {
+  if (!isBuyAgainEntry.value || hasAppliedAutoConfig.value) {
+    return false
+  }
+  hasAppliedAutoConfig.value = true
+
   const params = autoConfigParams.value
+  const resolved = resolveRepurchasePackagePlan({
+    latestDailyIntakeG: displayDailyIntakeG.value,
+    mealsPerDay: selectedDog.value?.mealsPerDay || 2,
+    dogName: selectedDog.value?.name,
+    previousPackagePlan: params.packagePlan,
+    previousPackageCount: params.packageCount,
+    previousPackageSpecG: params.packageSpecG,
+    previousDailyIntakeG: params.previousDailyIntakeG,
+  })
 
-  if (params.perMealG && params.perMealG > 0) {
-    displayDailyIntakeG.value = params.perMealG * (selectedDog.value?.mealsPerDay || 2)
-    console.log('[AutoConfig] 已设置每餐饭量:', params.perMealG)
+  if (resolved.mode === 'standard_cycle') {
+    isCustomPackagePlan.value = false
+    showPackageEditor.value = false
+    selectedCycleDays.value = resolved.cycleDays
+    lastSelectedCycleDays.value = resolved.cycleDays
+    autoAdjustedCycleNotice.value = resolved.notice
+    rebuildPackagePlan()
+    return true
   }
 
-  if (params.packageCount) {
-    const mealsPerDay = selectedDog.value?.mealsPerDay || 2
-    const cycleDays = Math.round(params.packageCount / mealsPerDay)
-    if ((ORDER_CYCLE_OPTIONS as readonly number[]).includes(cycleDays)) {
-      selectedCycleDays.value = cycleDays
-      lastSelectedCycleDays.value = cycleDays
-      console.log('[AutoConfig] 已设置订购周期:', cycleDays, '天')
-    }
+  if (resolved.mode === 'custom_plan') {
+    isCustomPackagePlan.value = true
+    showPackageEditor.value = true
+    selectedCycleDays.value = null
+    packagePlan.value = resolved.packagePlan.map((row) => ({ ...row }))
+    packagePlanDogId.value = selectedDogId.value || null
+    autoAdjustedCycleNotice.value = resolved.notice
+    return true
   }
 
-  rebuildPackagePlan()
+  return false
 }
 
 function clearPricePreviewDebounce() {
@@ -2103,13 +2138,17 @@ onShow(() => {
 
 .recipe-order-page {
   min-height: 100vh;
-  background-color: #fbfcf7;
-  padding-bottom: 140rpx;
+  background-color: #f0f3e9;
+  padding: 20rpx 20rpx calc(190rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
 }
 
 /* 通用区块 */
 .section {
   background-color: #fbfcf7;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
   padding: 24rpx;
   margin-bottom: 20rpx;
 }
@@ -2143,9 +2182,10 @@ onShow(() => {
   align-items: center;
   justify-content: space-between;
   gap: 16rpx;
-  padding: 16rpx 20rpx;
+  padding: 16rpx 20rpx calc(16rpx + env(safe-area-inset-bottom));
   background-color: #fbfcf7;
   border-top: 1rpx solid #e5e8d4;
+  box-shadow: 0 -8rpx 24rpx rgba(30, 46, 36, 0.06);
   z-index: 999;
 }
 
@@ -2221,13 +2261,17 @@ onShow(() => {
 /* Redesigned recipe order page */
 .recipe-order-page {
   min-height: 100vh;
-  background-color: #fbfcf7;
-  padding-bottom: 170rpx;
+  background-color: #f0f3e9;
+  padding: 20rpx 20rpx calc(190rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
 }
 
 .recipe-info-section {
   background-color: #fbfcf7;
-  margin-bottom: 16rpx;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
+  margin-bottom: 20rpx;
 }
 
 .recipe-compact-head {
@@ -2477,6 +2521,9 @@ onShow(() => {
 
 .section {
   background-color: #fbfcf7;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
   padding: 28rpx;
   margin-bottom: 20rpx;
 }

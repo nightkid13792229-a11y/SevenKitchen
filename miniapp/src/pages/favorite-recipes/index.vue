@@ -1,19 +1,36 @@
 <template>
   <view class="favorite-recipes">
-    <!-- 空状态 -->
+    <!-- 初次加载状态 -->
     <view v-if="isLoading" class="loading-state">
-      <text class="loading-text">加载中...</text>
+      <text class="loading-text">正在加载收藏的食谱...</text>
     </view>
 
-    <view v-else-if="favorites.length === 0" class="empty-state">
-      <text class="icon">⭐</text>
+    <!-- 加载失败状态 -->
+    <view v-else-if="loadError && favorites.length === 0" class="state-card">
+      <view class="state-emblem state-emblem--warn">
+        <text class="state-emblem-text">!</text>
+      </view>
+      <text class="title">加载收藏列表失败</text>
+      <text class="desc">{{ loadError }}</text>
+      <button class="btn-browse" @tap="retryLoadFavorites">重新加载</button>
+    </view>
+
+    <!-- 空状态 -->
+    <view v-else-if="favorites.length === 0" class="state-card">
+      <view class="state-emblem">
+        <text class="state-emblem-text">藏</text>
+      </view>
       <text class="title">还没有收藏的食谱</text>
-      <text class="desc">去食谱列表逛逛吧</text>
-      <button class="btn-browse" @tap="goToRecipeList">浏览食谱</button>
+      <text class="desc">看到心仪的鲜食食谱，点击收藏就能随时回来查看</text>
+      <button class="btn-browse" @tap="goToRecipeList">去逛逛食谱</button>
     </view>
 
     <!-- 食谱列表 -->
     <view v-else class="recipe-list">
+      <view class="list-header">
+        <text class="list-summary">共收藏 {{ total || favorites.length }} 道食谱</text>
+      </view>
+
       <view
         v-for="item in favorites"
         :key="item.id"
@@ -27,7 +44,8 @@
           mode="aspectFill"
         />
         <view v-else class="recipe-cover-placeholder">
-          <text class="placeholder-icon">🍖</text>
+          <text class="placeholder-initial">{{ getRecipeInitial(item.recipe?.name) }}</text>
+          <text class="placeholder-brand">赛文的食堂</text>
         </view>
 
         <view class="recipe-info">
@@ -37,18 +55,44 @@
           </text>
 
           <view class="recipe-meta">
+            <text
+              v-if="getReferencePriceText(item.recipe?.recipeId)"
+              class="recipe-price"
+            >
+              {{ getReferencePriceText(item.recipe?.recipeId) }}
+            </text>
             <text class="meta-item">
-              能量：{{ item.recipe?.energyDensityKcalPerKg || 0 }} kcal/kg
+              能量 {{ item.recipe?.energyDensityKcalPerKg || 0 }} kcal/kg
             </text>
           </view>
 
           <!-- 健康标签暂不展示：待标签字典合规化后仅展示合规标签 -->
         </view>
 
-        <view class="recipe-action" @tap.stop="removeFavorite(item.recipeId, item.recipe?.name)">
-          <text class="action-icon">🗑️</text>
-          <text class="action-text">取消收藏</text>
+        <view class="recipe-action-row">
+          <text class="action-detail">查看详情 ›</text>
+          <view
+            class="action-remove"
+            @tap.stop="removeFavorite(item.recipeId, item.recipe?.name)"
+          >
+            <text class="action-remove-text">取消收藏</text>
+          </view>
         </view>
+      </view>
+
+      <!-- 分页底栏 -->
+      <view class="list-footer">
+        <text v-if="isLoadingMore" class="footer-status">正在加载更多...</text>
+        <view
+          v-else-if="hasMore"
+          class="footer-load-more"
+          @tap="loadMoreFavorites"
+        >
+          <text class="footer-load-more-text">加载更多</text>
+        </view>
+        <text v-else class="footer-status">
+          已展示全部 {{ total || favorites.length }} 道收藏食谱
+        </text>
       </view>
     </view>
   </view>
@@ -56,8 +100,17 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { onShow, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
-import { getFavorites, removeFavorite as apiRemoveFavorite, request } from '../../utils/api'
+import {
+  onShow,
+  onReachBottom,
+  onShareAppMessage,
+  onShareTimeline,
+} from '@dcloudio/uni-app'
+import {
+  getFavorites,
+  removeFavorite as apiRemoveFavorite,
+  request,
+} from '../../utils/api'
 import { normalizeImageUrl, CURRENT_SHARE_CONFIG } from '../../utils/config'
 
 interface FavoriteItem {
@@ -71,100 +124,173 @@ interface FavoriteItem {
     coverImageUrl?: string
     description?: string
     energyDensityKcalPerKg: number
-    targetHealthTags: string[]
+    targetHealthTags?: string[]
   } | null
   createdAt: string
 }
 
 const favorites = ref<FavoriteItem[]>([])
 const isLoading = ref(true)
+const isLoadingMore = ref(false)
+const loadError = ref('')
 const currentPage = ref(1)
 const pageSize = 20
 const total = ref(0)
+const hasMore = ref(false)
+const referencePriceMap = ref<Record<string, number>>({})
+
 const HOME_RECIPE_STATS_DIRTY_KEY = 'home_recipe_stats_dirty'
+let hasInitialized = false
+let referencePriceRequestSeq = 0
 
-// 健康标签UUID到名称的映射（动态加载）
-const healthTagUuidLabelMap = ref<Record<string, string>>({})
+function computeHasMore(
+  loadedCount: number,
+  totalCount: number,
+  page: number,
+  totalPages?: number,
+): boolean {
+  if (typeof totalPages === 'number' && totalPages > 0) {
+    return page < totalPages && loadedCount < totalCount
+  }
+  return loadedCount < totalCount
+}
 
-// 加载健康标签映射表
-async function loadHealthTagMapping(): Promise<void> {
+async function loadReferencePrices(items: FavoriteItem[]): Promise<void> {
+  const targetIds = Array.from(
+    new Set(
+      items
+        .map((item) => item.recipe?.recipeId)
+        .filter(
+          (id): id is string =>
+            Boolean(id) && referencePriceMap.value[id] === undefined,
+        ),
+    ),
+  ).slice(0, 30)
+
+  if (targetIds.length === 0) return
+
+  const requestSeq = referencePriceRequestSeq
+
   try {
     const res: any = await request({
-      url: '/recipes/filter-options',
-      method: 'GET'
+      url: '/recipes/reference-prices',
+      method: 'GET',
+      data: { ids: targetIds.join(',') },
+      quiet: true,
+      suppressErrorToast: true,
     })
-    if (res.code === 0 && res.data) {
-      const uuidMap: Record<string, string> = {}
-      if (res.data.healthTags && Array.isArray(res.data.healthTags)) {
-        res.data.healthTags.forEach((tag: any) => {
-          if (tag.value && tag.label) {
-            uuidMap[tag.value] = tag.label
-          }
-        })
+
+    if (res?.code !== 0 || requestSeq !== referencePriceRequestSeq) return
+
+    const responseItems = Array.isArray(res?.data?.items) ? res.data.items : []
+    const nextMap = { ...referencePriceMap.value }
+
+    responseItems.forEach((entry: any) => {
+      const recipeId = entry?.recipeId
+      const minPricePer100g = Number(entry?.minPricePer100g)
+      if (!recipeId || !Number.isFinite(minPricePer100g) || !(minPricePer100g > 0)) {
+        return
       }
-      healthTagUuidLabelMap.value = uuidMap
-      console.log('[FavoriteRecipes] 健康标签映射表加载完成，共', Object.keys(uuidMap).length, '个标签')
-    }
-  } catch (err) {
-    console.error('[FavoriteRecipes] 加载健康标签映射表失败:', err)
+      nextMap[recipeId] = minPricePer100g
+    })
+
+    referencePriceMap.value = nextMap
+  } catch (error) {
+    console.warn('[FavoriteRecipes] Load reference prices failed:', error)
   }
 }
 
-// 加载收藏列表
-async function loadFavorites() {
-  isLoading.value = true
+function getReferencePriceText(recipeId?: string): string {
+  if (!recipeId) return ''
+  const price = referencePriceMap.value[recipeId]
+  if (!Number.isFinite(price) || !(price > 0)) return ''
+  return `约¥${price.toFixed(2)}/100g`
+}
+
+function getRecipeInitial(name?: string): string {
+  const trimmed = String(name || '').trim()
+  return trimmed ? trimmed.slice(0, 1) : '食'
+}
+
+// 加载收藏列表（reset=true 重新加载第1页，reset=false 追加下一页）
+async function loadFavorites(reset = true): Promise<void> {
+  if (!reset && (isLoading.value || isLoadingMore.value || !hasMore.value)) {
+    return
+  }
+
+  const targetPage = reset ? 1 : currentPage.value + 1
+  if (reset) {
+    loadError.value = ''
+    if (favorites.value.length === 0) {
+      isLoading.value = true
+    }
+  } else {
+    isLoadingMore.value = true
+  }
+
   try {
-    const result = await getFavorites(currentPage.value, pageSize)
-    favorites.value = result.list
-    total.value = result.total
+    const result = await getFavorites(targetPage, pageSize)
+    const incomingList: FavoriteItem[] = Array.isArray(result?.list) ? result.list : []
+    const resolvedTotal = Number(result?.total) || 0
+
+    if (reset) {
+      favorites.value = incomingList
+      currentPage.value = Number(result?.page) || 1
+      total.value = resolvedTotal
+      hasMore.value = computeHasMore(
+        favorites.value.length,
+        resolvedTotal,
+        currentPage.value,
+        result?.totalPages,
+      )
+      referencePriceRequestSeq += 1
+      referencePriceMap.value = {}
+      void loadReferencePrices(incomingList)
+    } else {
+      const existingIds = new Set(favorites.value.map((item) => item.id))
+      const appended = incomingList.filter((item) => !existingIds.has(item.id))
+      favorites.value = [...favorites.value, ...appended]
+      currentPage.value = Number(result?.page) || targetPage
+      total.value = resolvedTotal || favorites.value.length
+      hasMore.value =
+        incomingList.length > 0 &&
+        computeHasMore(
+          favorites.value.length,
+          total.value,
+          currentPage.value,
+          result?.totalPages,
+        )
+      void loadReferencePrices(appended)
+    }
   } catch (error) {
     console.error('[FavoriteRecipes] Failed to load favorites:', error)
+    if (reset && favorites.value.length === 0) {
+      loadError.value = '网络不太顺畅，请稍后重试'
+    }
     uni.showToast({
-      title: '加载失败',
-      icon: 'none'
+      title: reset ? '加载失败' : '加载更多失败',
+      icon: 'none',
     })
   } finally {
     isLoading.value = false
+    isLoadingMore.value = false
   }
 }
 
-// 获取健康标签中文名称
-function getHealthTagLabel(tagOrUuid: string): string {
-  // 优先使用动态映射（UUID -> label）
-  if (healthTagUuidLabelMap.value[tagOrUuid]) {
-    return healthTagUuidLabelMap.value[tagOrUuid]
-  }
-
-  // 兼容旧的枚举值（用于向后兼容）
-  const enumMap: Record<string, string> = {
-    'HEALTHY': '健康',
-    'PICKY_EATER': '挑食',
-    'SENSITIVE_STOMACH': '敏感胃',
-    'PANCREATITIS_SUPPORT': '胰腺炎友好',
-    'LOW_FAT': '低脂',
-    'SKIN_COAT_CARE': '护肤',
-  }
-
-  if (enumMap[tagOrUuid]) {
-    return enumMap[tagOrUuid]
-  }
-
-  // 如果都找不到，返回原始值
-  return tagOrUuid
+function retryLoadFavorites(): void {
+  void loadFavorites(true)
 }
 
-// 解析健康标签
-function parseHealthTags(tags: string[] | undefined): string[] {
-  if (!tags || !Array.isArray(tags)) return []
-  // 映射标签为中文名称
-  return tags.slice(0, 3).map(tag => getHealthTagLabel(tag))
+function loadMoreFavorites(): void {
+  void loadFavorites(false)
 }
 
 // 取消收藏
-async function removeFavorite(recipeId: string, recipeName?: string) {
+async function removeFavorite(recipeId: string, recipeName?: string): Promise<void> {
   uni.showModal({
     title: '确认取消收藏',
-    content: `确定要取消收藏"${recipeName || '该食谱'}"吗？`,
+    content: `确定要取消收藏“${recipeName || '该食谱'}”吗？`,
+    confirmColor: '#1e3a2f',
     success: async (res) => {
       if (res.confirm) {
         try {
@@ -172,69 +298,74 @@ async function removeFavorite(recipeId: string, recipeName?: string) {
           uni.setStorageSync(HOME_RECIPE_STATS_DIRTY_KEY, '1')
           uni.showToast({
             title: '已取消收藏',
-            icon: 'success'
+            icon: 'success',
           })
-          // 重新加载列表
-          await loadFavorites()
+          await loadFavorites(true)
         } catch (error) {
           console.error('[FavoriteRecipes] Failed to remove favorite:', error)
           uni.showToast({
             title: (error as Error).message || '取消收藏失败',
-            icon: 'none'
+            icon: 'none',
           })
         }
       }
-    }
+    },
   })
 }
 
 // 跳转到食谱详情
-function goToRecipeDetail(recipeId: string) {
+function goToRecipeDetail(recipeId?: string): void {
+  if (!recipeId) {
+    uni.showToast({
+      title: '该食谱信息暂不可用',
+      icon: 'none',
+    })
+    return
+  }
   uni.navigateTo({
-    url: `/pages/recipe-detail/index?recipeId=${recipeId}`
+    url: `/pages/recipe-detail/index?recipeId=${encodeURIComponent(recipeId)}`,
   })
 }
 
 // 跳转到食谱列表
-function goToRecipeList() {
+function goToRecipeList(): void {
   uni.switchTab({
-    url: '/pages/home/index'
+    url: '/pages/home/index',
   })
 }
 
 onMounted(async () => {
-  // 【修复】先加载健康标签映射，再加载收藏列表
-  await loadHealthTagMapping()
-  loadFavorites()
+  hasInitialized = true
+  await loadFavorites(true)
 })
 
-// 页面显示时重新加载（从其他页面返回时）
+// 页面显示时重新加载（从详情页返回时同步最新收藏状态）
 onShow(() => {
-  loadFavorites()
+  if (!hasInitialized) return
+  void loadFavorites(true)
+})
+
+// 上拉加载下一页收藏
+onReachBottom(() => {
+  if (hasMore.value && !isLoading.value && !isLoadingMore.value) {
+    void loadFavorites(false)
+  }
 })
 
 // 配置分享功能
 onShareAppMessage(() => {
-  console.log('[Favorites Share] ========== 转发给朋友分享函数被调用 ==========')
-  const config = {
+  return {
     title: '我收藏的狗狗食谱 - Setar 赛文的食堂',
     imageUrl: CURRENT_SHARE_CONFIG.defaultImageUrl,
-    path: '/pages/favorite-recipes/index'
+    path: '/pages/favorite-recipes/index',
   }
-  console.log('[Favorites Share] 分享配置:', JSON.stringify(config, null, 2))
-  console.log('[Favorites Share] 图片URL:', config.imageUrl)
-  return config
 })
 
 onShareTimeline(() => {
-  console.log('[Favorites Share] ========== 分享到朋友圈函数被调用 ==========')
-  const config = {
+  return {
     title: '我收藏的狗狗食谱 - Setar 赛文的食堂',
-    imageUrl: CURRENT_SHARE_CONFIG.defaultImageUrl
+    imageUrl: CURRENT_SHARE_CONFIG.defaultImageUrl,
   }
-  console.log('[Favorites Share] 朋友圈配置:', JSON.stringify(config, null, 2))
-  console.log('[Favorites Share] 图片URL:', config.imageUrl)
-  return config
 })
 </script>
 
@@ -242,7 +373,9 @@ onShareTimeline(() => {
 .favorite-recipes {
   min-height: 100vh;
   background: #f0f3e9;
-  padding-bottom: 40rpx;
+  padding: 24rpx;
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
 }
 
 /* 加载状态 */
@@ -250,61 +383,108 @@ onShareTimeline(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding-top: 200rpx;
+  padding-top: 220rpx;
 }
 
 .loading-text {
   font-size: 28rpx;
-  color: #968f6d;
+  color: #6b6653;
 }
 
-/* 空状态 */
-.empty-state {
+/* 空状态 / 错误状态卡片 */
+.state-card {
+  margin-top: 120rpx;
+  background: #fbfcf7;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 28rpx;
+  padding: 72rpx 40rpx;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding-top: 200rpx;
+  box-shadow: 0 8rpx 28rpx rgba(30, 46, 36, 0.05);
 }
 
-.icon {
-  font-size: 120rpx;
-  margin-bottom: 32rpx;
+.state-emblem {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 56rpx;
+  background: #f6efe0;
+  border: 1rpx solid #e2cfa6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 28rpx;
+}
+
+.state-emblem--warn {
+  background: #fdf2ef;
+  border-color: #efd3cb;
+}
+
+.state-emblem-text {
+  font-size: 44rpx;
+  font-weight: 700;
+  color: #8a6b33;
+}
+
+.state-emblem--warn .state-emblem-text {
+  color: #b4553f;
 }
 
 .title {
   font-size: 32rpx;
-  font-weight: bold;
+  font-weight: 700;
   color: #26261f;
-  margin-bottom: 16rpx;
+  margin-bottom: 14rpx;
 }
 
 .desc {
-  font-size: 28rpx;
-  color: #968f6d;
-  margin-bottom: 48rpx;
+  font-size: 26rpx;
+  color: #6b6653;
+  text-align: center;
+  line-height: 1.6;
+  margin-bottom: 44rpx;
 }
 
 .btn-browse {
-  width: 300rpx;
-  height: 72rpx;
+  min-width: 300rpx;
+  height: 80rpx;
+  line-height: 80rpx;
+  padding: 0 44rpx;
   background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
-  border: 1rpx solid rgba(216, 188, 133, 0.6);
+  border: 1rpx solid rgba(216, 188, 133, 0.55);
   color: #f3eddd;
-  border-radius: 36rpx;
+  border-radius: 999rpx;
   font-size: 28rpx;
+  font-weight: 600;
+}
+
+.btn-browse::after {
   border: none;
 }
 
 /* 食谱列表 */
 .recipe-list {
-  padding: 24rpx;
+  display: flex;
+  flex-direction: column;
+}
+
+.list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8rpx 18rpx;
+}
+
+.list-summary {
+  font-size: 24rpx;
+  color: #6b6653;
 }
 
 .recipe-card {
   background: #fbfcf7;
   border: 1rpx solid #e5e8d4;
-  border-radius: 28rpx;
+  border-radius: 24rpx;
   overflow: hidden;
   margin-bottom: 24rpx;
   box-shadow: 0 8rpx 28rpx rgba(30, 46, 36, 0.05);
@@ -312,33 +492,46 @@ onShareTimeline(() => {
 
 .recipe-cover {
   width: 100%;
-  height: 360rpx;
+  height: 340rpx;
   background: #f2f4ea;
+  display: block;
 }
 
 .recipe-cover-placeholder {
   width: 100%;
-  height: 360rpx;
+  height: 340rpx;
   background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 10rpx;
 }
 
-.placeholder-icon {
-  font-size: 100rpx;
+.placeholder-initial {
+  font-size: 72rpx;
+  font-weight: 700;
+  color: #f3eddd;
+  line-height: 1;
+}
+
+.placeholder-brand {
+  font-size: 22rpx;
+  letter-spacing: 4rpx;
+  color: #d8bc85;
 }
 
 .recipe-info {
-  padding: 24rpx;
+  padding: 24rpx 26rpx 20rpx;
 }
 
 .recipe-name {
   font-size: 32rpx;
-  font-weight: bold;
+  font-weight: 700;
   color: #26261f;
-  margin-bottom: 12rpx;
+  margin-bottom: 10rpx;
   display: block;
+  line-height: 1.4;
 }
 
 .recipe-desc {
@@ -354,46 +547,74 @@ onShareTimeline(() => {
 
 .recipe-meta {
   display: flex;
-  align-items: center;
-  margin-bottom: 12rpx;
-}
-
-.meta-item {
-  font-size: 24rpx;
-  color: #968f6d;
-}
-
-.recipe-tags {
-  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 12rpx;
 }
 
-.tag {
-  font-size: 22rpx;
-  color: #1e3a2f;
-  background: #eef2e4;
-  border: 1rpx solid #dde3cd;
-  padding: 6rpx 16rpx;
-  border-radius: 12rpx;
+.recipe-price {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #b4553f;
 }
 
-.recipe-action {
+.meta-item {
+  font-size: 24rpx;
+  color: #8c8670;
+}
+
+.recipe-action-row {
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 20rpx;
+  justify-content: space-between;
+  padding: 18rpx 26rpx;
   border-top: 1rpx solid #eef1e2;
   background: #fbfcf7;
 }
 
-.action-icon {
-  font-size: 32rpx;
-  margin-right: 8rpx;
+.action-detail {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #1e3a2f;
 }
 
-.action-text {
-  font-size: 28rpx;
+.action-remove {
+  padding: 10rpx 24rpx;
+  border-radius: 999rpx;
+  background: #fdf2ef;
+  border: 1rpx solid #efd3cb;
+}
+
+.action-remove-text {
+  font-size: 24rpx;
+  font-weight: 500;
   color: #b4553f;
+}
+
+/* 分页底栏 */
+.list-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16rpx 0 24rpx;
+}
+
+.footer-status {
+  font-size: 24rpx;
+  color: #8c8670;
+}
+
+.footer-load-more {
+  padding: 14rpx 40rpx;
+  border-radius: 999rpx;
+  background: #fbfcf7;
+  border: 1rpx solid #dde3cd;
+}
+
+.footer-load-more-text {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #1e3a2f;
 }
 </style>

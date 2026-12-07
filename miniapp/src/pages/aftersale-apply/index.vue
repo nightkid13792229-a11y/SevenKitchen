@@ -6,7 +6,7 @@
 
     <!-- 订单信息加载失败错误态 -->
     <view v-if="loadFailed" class="section load-failed">
-      <text class="load-failed-icon">⚠️</text>
+      <view class="load-failed-badge">!</view>
       <text class="load-failed-title">订单信息加载失败</text>
       <text class="load-failed-desc">暂时无法确认订单信息，为避免提交到错误订单，请重试或联系客服。</text>
       <button class="btn-retry" @tap="loadOrderInfo">重新加载</button>
@@ -40,7 +40,7 @@
           :class="{ active: selectedType === type.value }"
           @tap="selectType(type.value)"
         >
-          <text class="type-icon">{{ type.icon }}</text>
+          <view class="type-badge" :class="{ active: selectedType === type.value }">{{ type.badge }}</view>
           <text class="type-label">{{ type.label }}</text>
           <text v-if="selectedType === type.value" class="check-icon">✓</text>
         </view>
@@ -117,8 +117,8 @@ const submitting = ref(false);
 const loadFailed = ref(false);
 
 const ALL_AFTERSALE_TYPES = [
-  { value: 'REFUND' as const, label: '申请退款', icon: '💰', cancelLabel: '取消订单' },
-  { value: 'REMAKE' as const, label: '申请重做', icon: '🔄' },
+  { value: 'REFUND' as const, label: '申请退款', badge: '退', cancelLabel: '取消订单' },
+  { value: 'REMAKE' as const, label: '申请重做', badge: '重' },
 ];
 
 /**
@@ -419,28 +419,30 @@ function getStatusText(status: string): string {
 <style scoped lang="scss">
 .aftersale-apply-page {
   min-height: 100vh;
-  background-color: #fbfcf7;
-  padding-bottom: 120rpx;
+  background-color: #f0f3e9;
+  padding-bottom: calc(140rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
 }
 
 .header {
-  background-color: #fbfcf7;
-  padding: 30rpx;
-  text-align: center;
-  border-bottom: 1rpx solid #eef1e2;
+  background-color: #f0f3e9;
+  padding: 28rpx 24rpx 8rpx;
+  text-align: left;
 }
 
 .page-title {
   font-size: 36rpx;
-  font-weight: bold;
-  color: #26261f;
+  font-weight: 700;
+  color: #1e3a2f;
 }
 
 .section {
   background-color: #fbfcf7;
+  border: 1rpx solid #e5e8d4;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
   margin: 20rpx;
-  padding: 30rpx;
-  border-radius: 16rpx;
+  padding: 28rpx;
+  border-radius: 24rpx;
 }
 
 .load-failed {
@@ -450,10 +452,19 @@ function getStatusText(status: string): string {
   padding: 60rpx 40rpx;
   text-align: center;
 
-  .load-failed-icon {
-    font-size: 88rpx;
-    line-height: 1;
-    margin-bottom: 20rpx;
+  .load-failed-badge {
+    width: 84rpx;
+    height: 84rpx;
+    border-radius: 50%;
+    background-color: #f7e9e3;
+    border: 2rpx solid rgba(180, 85, 63, 0.35);
+    color: #b4553f;
+    font-size: 44rpx;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 24rpx;
   }
 
   .load-failed-title {
@@ -536,42 +547,61 @@ function getStatusText(status: string): string {
 .type-option {
   display: flex;
   align-items: center;
-  padding: 30rpx;
-  border: 2rpx solid #eef1e2;
-  border-radius: 12rpx;
+  padding: 24rpx 26rpx;
+  background-color: #f2f4ea;
+  border: 2rpx solid #e5e8d4;
+  border-radius: 16rpx;
   position: relative;
 
   &.active {
     border-color: #1e3a2f;
-    background-color: #eef2e4;
+    background-color: #eef3ea;
   }
 }
 
-.type-icon {
-  font-size: 48rpx;
+.type-badge {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 16rpx;
+  background-color: #e5ebd8;
+  color: #1e3a2f;
+  font-size: 26rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin-right: 20rpx;
+  flex-shrink: 0;
+
+  &.active {
+    background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
+    color: #d8bc85;
+  }
 }
 
 .type-label {
   flex: 1;
   font-size: 30rpx;
+  font-weight: 600;
   color: #26261f;
 }
 
 .check-icon {
-  font-size: 40rpx;
-  color: #b08d4f;
+  font-size: 34rpx;
+  color: #1e3a2f;
   font-weight: bold;
 }
 
 .reason-input {
   width: 100%;
-  min-height: 300rpx;
+  min-height: 280rpx;
   padding: 20rpx;
-  border: 1rpx solid #eef1e2;
-  border-radius: 8rpx;
+  box-sizing: border-box;
+  border: 1rpx solid #dde3cd;
+  border-radius: 14rpx;
   font-size: 28rpx;
-  background-color: #fbfcf7;
+  color: #26261f;
+  background-color: #f2f4ea;
 }
 
 .char-count {
@@ -652,8 +682,9 @@ function getStatusText(status: string): string {
   left: 0;
   right: 0;
   background-color: #fbfcf7;
-  padding: 20rpx 30rpx;
-  box-shadow: 0 -2rpx 10rpx rgba(30, 46, 36, 0.1);
+  border-top: 1rpx solid #e5e8d4;
+  padding: 20rpx 30rpx calc(20rpx + env(safe-area-inset-bottom));
+  box-shadow: 0 -8rpx 24rpx rgba(30, 46, 36, 0.06);
   display: flex;
   align-items: center;
   gap: 18rpx;

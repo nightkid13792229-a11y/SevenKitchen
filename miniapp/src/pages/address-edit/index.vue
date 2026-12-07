@@ -40,7 +40,7 @@
         <view class="compact-switch-wrap">
           <switch
             class="compact-switch"
-            color="#07c160"
+            color="#1e3a2f"
             :checked="formData.isDefault"
             @change="onDefaultChange"
           />
@@ -325,13 +325,18 @@ async function save() {
 
 <style scoped>
 .container {
-  padding: 20rpx;
+  min-height: 100vh;
+  background-color: #f0f3e9;
+  padding: 24rpx;
+  box-sizing: border-box;
 }
 
 .form-section {
-  background-color: #f3eddd;
+  background-color: #fbfcf7;
+  border: 1rpx solid #e5e8d4;
   padding: 30rpx;
-  border-radius: 8rpx;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
 }
 
 .btn-wechat-import {
@@ -342,13 +347,17 @@ async function save() {
   background-color: #eef2e4;
   color: #1e3a2f;
   border: 1rpx solid #1e3a2f;
-  border-radius: 10rpx;
+  border-radius: 999rpx;
   font-size: 28rpx;
   font-weight: 700;
 }
 
+.btn-wechat-import::after {
+  border: none;
+}
+
 .form-item {
-  margin-bottom: 30rpx;
+  margin-bottom: 28rpx;
 }
 
 .default-address-row {
@@ -380,33 +389,35 @@ async function save() {
 .label {
   display: block;
   font-size: 28rpx;
-  margin-bottom: 10rpx;
+  margin-bottom: 12rpx;
   color: #26261f;
-  font-weight: bold;
+  font-weight: 700;
 }
 
 .input {
   width: 100%;
-  height: 80rpx;
-  border: 1px solid #dde3cd;
-  border-radius: 8rpx;
-  padding: 0 20rpx;
+  height: 82rpx;
+  background-color: #f2f4ea;
+  border: 1rpx solid #dde3cd;
+  border-radius: 14rpx;
+  padding: 0 22rpx;
   font-size: 28rpx;
+  color: #26261f;
   box-sizing: border-box;
 }
 
 /* 省市区选择器样式 */
 .picker-input {
   width: 100%;
-  height: 80rpx;
-  border: 1px solid #dde3cd;
-  border-radius: 8rpx;
-  padding: 0 20rpx;
+  height: 82rpx;
+  border: 1rpx solid #dde3cd;
+  border-radius: 14rpx;
+  padding: 0 22rpx;
   display: flex;
   align-items: center;
   justify-content: space-between;
   box-sizing: border-box;
-  background-color: #f3eddd;
+  background-color: #f2f4ea;
 }
 
 .selected-text {
@@ -430,10 +441,12 @@ async function save() {
 .textarea {
   width: 100%;
   min-height: 150rpx;
-  border: 1px solid #dde3cd;
-  border-radius: 8rpx;
-  padding: 20rpx;
+  background-color: #f2f4ea;
+  border: 1rpx solid #dde3cd;
+  border-radius: 14rpx;
+  padding: 20rpx 22rpx;
   font-size: 28rpx;
+  color: #26261f;
   box-sizing: border-box;
 }
 
@@ -445,15 +458,22 @@ async function save() {
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  background-color: #1e3a2f;
+  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
+  border: 1rpx solid rgba(216, 188, 133, 0.5);
   color: #f3eddd;
-  border-radius: 8rpx;
-  font-size: 32rpx;
+  border-radius: 999rpx;
+  font-size: 30rpx;
+  font-weight: 600;
   margin-top: 20rpx;
 }
 
+.btn::after {
+  border: none;
+}
+
 .btn-disabled {
-  background-color: #c9c9b8 !important;
+  background: #dfe3d2 !important;
+  border-color: transparent !important;
   color: #968f6d !important;
 }
 
@@ -463,8 +483,8 @@ async function save() {
   align-items: flex-start;
   margin-top: 40rpx;
   padding: 24rpx;
-  background-color: #fbfcf7;
-  border-radius: 12rpx;
+  background-color: #f2f4ea;
+  border-radius: 14rpx;
   border: 1rpx solid #e5e8d4;
 }
 
@@ -477,11 +497,11 @@ async function save() {
   width: 40rpx;
   height: 40rpx;
   border: 2rpx solid #dde3cd;
-  border-radius: 6rpx;
+  border-radius: 8rpx;
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: #f3eddd;
+  background-color: #fbfcf7;
 }
 
 .checkbox.checked {

@@ -74,22 +74,6 @@
         </text>
         <view class="mall-shortcuts">
           <view
-            class="mall-shortcut mall-shortcut-production"
-            @tap="goToOrders('IN_PROGRESS')"
-          >
-            <text v-if="orderCounts.inProgress > 0" class="shortcut-badge">{{
-              orderCounts.inProgress
-            }}</text>
-            <view class="shortcut-icon-shell">
-              <image
-                class="shortcut-icon-image"
-                src="/static/ui-icons/production.png"
-                mode="aspectFit"
-              />
-            </view>
-            <text class="shortcut-text">已付款</text>
-          </view>
-          <view
             class="mall-shortcut mall-shortcut-payment"
             @tap="goToOrders('PENDING_PAYMENT')"
           >
@@ -105,7 +89,23 @@
                 mode="aspectFit"
               />
             </view>
-            <text class="shortcut-text">未付款</text>
+            <text class="shortcut-text">待付款</text>
+          </view>
+          <view
+            class="mall-shortcut mall-shortcut-production"
+            @tap="goToOrders('IN_PROGRESS')"
+          >
+            <text v-if="orderCounts.inProgress > 0" class="shortcut-badge">{{
+              orderCounts.inProgress
+            }}</text>
+            <view class="shortcut-icon-shell">
+              <image
+                class="shortcut-icon-image"
+                src="/static/ui-icons/production.png"
+                mode="aspectFit"
+              />
+            </view>
+            <text class="shortcut-text">制作中</text>
           </view>
           <view
             class="mall-shortcut mall-shortcut-shipping"
@@ -121,7 +121,7 @@
                 mode="aspectFit"
               />
             </view>
-            <text class="shortcut-text">已发货</text>
+            <text class="shortcut-text">待收货</text>
           </view>
           <view
             class="mall-shortcut mall-shortcut-received"
@@ -935,9 +935,9 @@ onShow(() => {
   margin: 24rpx;
   padding: 18rpx 24rpx;
   border-radius: 12rpx;
-  background: #fff7ed;
-  border: 1rpx solid #f1dcc2;
-  color: #b45309;
+  background: #f6efe0;
+  border: 1rpx solid rgba(176, 141, 79, 0.4);
+  color: #8a6b33;
   font-size: 24rpx;
   line-height: 1.5;
 }
@@ -945,7 +945,7 @@ onShow(() => {
 .mall-summary-error {
   display: block;
   margin: -16rpx 0 18rpx;
-  color: #b45309;
+  color: #8a6b33;
   font-size: 22rpx;
   text-align: right;
 }

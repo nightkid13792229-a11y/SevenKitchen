@@ -2,7 +2,7 @@
   <view class="order-detail-page">
     <!-- 加载失败错误态 -->
     <view v-if="loadError" class="order-error-state">
-      <text class="order-error-icon">⚠️</text>
+      <view class="order-error-badge">!</view>
       <text class="order-error-title">加载失败</text>
       <text class="order-error-desc">订单可能不存在，或网络暂时异常，请稍后重试</text>
       <view class="order-error-actions">
@@ -907,7 +907,7 @@
           <view class="compact-switch-wrap">
             <switch
               class="compact-switch"
-              color="#07c160"
+              color="#1e3a2f"
               :checked="addressForm.isDefault"
               @change="onAddressDefaultChange"
             />
@@ -1058,6 +1058,7 @@ import {
 import { getNutritionStandardLabel } from '../../utils/label-mapping';
 import { requestWechatOrderPayment } from '../../utils/wechat-payment';
 import { openCustomerServiceChat } from '../../utils/customer-service';
+import { buildBuyAgainQueryPairs } from '../../utils/repurchase-config';
 import { confirmWechatReceiptBeforeInternalComplete } from '../../utils/wechat-confirm-receipt';
 import {
   getOrderStatusText,
@@ -1826,7 +1827,7 @@ const customerRequirementText = computed(() => {
     return requirements.join('；');
   }
 
-  return '无特殊备注';
+  return '';
 });
 
 const orderDetailDeliveryNote = computed(() => {
@@ -3024,42 +3025,24 @@ function getStatusText(orderOrStatus: Order | string): string {
   return statusMap[status] || getOrderStatusText(status);
 }
 
-function getStatusIcon(status: string): string {
-  // Phase 9: Simplified status icons aligned with e-commerce standards
-  const iconMap: Record<string, string> = {
-    INIT: '📝',
-    PENDING_PAYMENT: '💳',
-    PAID: '✓',
-    PURCHASING: '🛒',
-    IN_PRODUCTION: '👨‍🍳',
-    FREEZING: '❄️',
-    SHIPPED: '🚚',
-    COMPLETED: '✅',
-    CANCELLED: '✕',
-    AFTERSALE: '!',
-  };
-  return iconMap[status] || '';
-}
-
 function getStatusColor(orderOrStatus: Order | string): string {
   const status = typeof orderOrStatus === 'string' ? orderOrStatus : orderOrStatus.status
   if (typeof orderOrStatus !== 'string' && isRefundedOrder(orderOrStatus)) {
-    return '#16a34a'
+    return '#1e3a2f'
   }
-  // Phase 9: Simplified status colors aligned with e-commerce standards
   const colorMap: Record<string, string> = {
-    INIT: '#999',
-    PENDING_PAYMENT: '#ff9800',
-    PAID: '#1890ff',
-    PURCHASING: '#faad14',
-    IN_PRODUCTION: '#1890ff',
-    FREEZING: '#722ed1',
-    SHIPPED: '#52c41a',
-    COMPLETED: '#52c41a',
-    CANCELLED: '#999',
-    AFTERSALE: '#f5222d',
+    INIT: '#968f6d',
+    PENDING_PAYMENT: '#b08d4f',
+    PAID: '#1e3a2f',
+    PURCHASING: '#8a6b33',
+    IN_PRODUCTION: '#1e3a2f',
+    FREEZING: '#2b5040',
+    SHIPPED: '#1e3a2f',
+    COMPLETED: '#1e3a2f',
+    CANCELLED: '#968f6d',
+    AFTERSALE: '#b4553f',
   };
-  return colorMap[status] || '#999';
+  return colorMap[status] || '#968f6d';
 }
 
 function isRefundedOrder(currentOrder: Order): boolean {
@@ -3475,31 +3458,18 @@ async function buyAgain() {
         return;
       }
 
-      // 构建完整参数用于自动配置
-      const dogId = firstItem.dogId || '';
-      const packageCount = firstItem.packageCount || 7;
-      const packageSpecG = firstItem.packageSpecG || 100;
-
-      // ✅ 修复：直接使用用户配置的 packageSpecG 作为每餐饭量
-      // 而不是使用系统推荐值 (dailyIntakeG / mealsPerDay)
-      const perMealG = packageSpecG;
-
-      // 构建URL参数
-      // Note: WeChat miniprogram doesn't support URLSearchParams
-      const queryPairs = [
-        `recipeId=${encodeURIComponent(recipeId)}`,
-        `autoConfig=true`,
-        `packageCount=${packageCount}`,
-        `packageSpecG=${packageSpecG}`,
-        `perMealG=${Math.round(perMealG)}`,
-      ];
-      if (dogId) {
-        queryPairs.push(`dogId=${encodeURIComponent(dogId)}`);
-      }
-      const previousLifeStage = firstItem.recipeSnapshot?.series_life_stage;
-      if (previousLifeStage) {
-        queryPairs.push(`previousLifeStage=${encodeURIComponent(previousLifeStage)}`);
-      }
+      const dogId = firstItem.dogId || firstItem.dog?.id || '';
+      const previousLifeStage =
+        firstItem.recipeSnapshot?.series_life_stage || recipe.selectedLifeStage || '';
+      const queryPairs = buildBuyAgainQueryPairs({
+        recipeId,
+        dogId,
+        packageCount: firstItem.packageCount,
+        packageSpecG: firstItem.packageSpecG,
+        packagePlan: firstItem.packagePlan,
+        dailyIntakeG: firstItem.dailyIntakeG,
+        previousLifeStage,
+      });
       const queryString = queryPairs.join('&');
 
       // 跳转到订购成品页
@@ -3622,7 +3592,7 @@ async function applyRefund() {
 <style scoped>
 .order-detail-page {
   min-height: 100vh;
-  background-color: #fbfcf7;
+  background-color: #f0f3e9;
   /* 和固定底栏等高 + 安全区，最后一段不会被压住（2026-11-09） */
   padding-bottom: calc(150rpx + env(safe-area-inset-bottom));
 }
@@ -3637,9 +3607,18 @@ async function applyRefund() {
   text-align: center;
 }
 
-.order-error-icon {
-  font-size: 96rpx;
-  line-height: 1;
+.order-error-badge {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 50%;
+  background-color: #f7e9e3;
+  border: 2rpx solid rgba(180, 85, 63, 0.35);
+  color: #b4553f;
+  font-size: 46rpx;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin-bottom: 24rpx;
 }
 
@@ -3760,7 +3739,9 @@ async function applyRefund() {
 
 .section {
   background-color: #fbfcf7;
-  border-radius: 16rpx;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
   padding: 24rpx;
   margin-bottom: 20rpx;
 }
@@ -4761,7 +4742,9 @@ async function applyRefund() {
 /* 支付方式提示 */
 .payment-guide-section {
   background-color: #fbfcf7;
-  border-radius: 16rpx;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
   padding: 24rpx;
   margin-bottom: 20rpx;
 }
@@ -5414,9 +5397,9 @@ async function applyRefund() {
 .cooking-warn {
   padding: 3rpx 10rpx;
   border-radius: 6rpx;
-  background: #fde8e6;
-  border: 1rpx solid #f6c9c4;
-  color: #b42318;
+  background: #f7e9e3;
+  border: 1rpx solid rgba(180, 85, 63, 0.35);
+  color: #b4553f;
   font-size: 20rpx;
   font-weight: 700;
 }
@@ -5476,9 +5459,9 @@ async function applyRefund() {
   margin-top: 14rpx;
   padding: 16rpx 18rpx;
   border-radius: 12rpx;
-  background: #fdf3e7;
-  border: 1rpx solid #f3dfc4;
-  color: #7a4a12;
+  background: #f6efe0;
+  border: 1rpx solid rgba(176, 141, 79, 0.4);
+  color: #8a6b33;
   font-size: 21rpx;
   line-height: 1.55;
 }

@@ -1430,13 +1430,17 @@ function goToAddAddress() {
 <style scoped>
 .checkout-page {
   min-height: 100vh;
-  background-color: #fbfcf7;
-  padding-bottom: 200rpx;
+  background-color: #f0f3e9;
+  padding: 20rpx 20rpx calc(210rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
 }
 
 .section {
   background-color: #fbfcf7;
-  padding: 24rpx;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
+  padding: 26rpx 24rpx;
   margin-bottom: 20rpx;
 }
 
@@ -1500,9 +1504,10 @@ function goToAddAddress() {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 20rpx;
-  background-color: #fbfcf7;
-  border-radius: 12rpx;
+  padding: 22rpx 20rpx;
+  background-color: #f2f4ea;
+  border: 1rpx solid #e3e6d4;
+  border-radius: 16rpx;
   transition: background-color 0.2s;
 }
 
@@ -1706,7 +1711,10 @@ function goToAddAddress() {
 /* 制作日期选择 */
 .production-date-section {
   background-color: #fbfcf7;
-  padding: 24rpx;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
+  padding: 26rpx 24rpx;
   margin-bottom: 20rpx;
 }
 
@@ -1714,9 +1722,9 @@ function goToAddAddress() {
   display: flex;
   align-items: center;
   padding: 24rpx;
-  background-color: #fbfcf7;
-  border-radius: 12rpx;
-  border: 1rpx solid #e5e8d4;
+  background-color: #f2f4ea;
+  border-radius: 14rpx;
+  border: 1rpx solid #dde3cd;
 }
 
 .date-display-button:active {
@@ -1804,7 +1812,10 @@ function goToAddAddress() {
 /* 配置信息板块 */
 .config-info-section {
   background-color: #fbfcf7;
-  padding: 24rpx;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
+  padding: 26rpx 24rpx;
   margin-bottom: 20rpx;
 }
 
@@ -1839,8 +1850,9 @@ function goToAddAddress() {
 }
 
 .recipe-card-top {
-  background-color: #fbfcf7;
-  border-left: 4rpx solid #1e3a2f;
+  background-color: #f2f4ea;
+  border: 1rpx solid #e3e6d4;
+  border-left: 6rpx solid #1e3a2f;
   margin-bottom: 16rpx;
 }
 
@@ -1912,10 +1924,15 @@ function goToAddAddress() {
 }
 
 .recipe-version {
-  display: block;
-  margin-top: 4rpx;
-  font-size: 22rpx;
-  color: #b45309;
+  display: inline-block;
+  flex-shrink: 0;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background-color: #f6efe0;
+  border: 1rpx solid rgba(176, 141, 79, 0.4);
+  font-size: 21rpx;
+  font-weight: 600;
+  color: #8a6b33;
 }
 
 .recipe-name {
@@ -1957,7 +1974,10 @@ function goToAddAddress() {
 /* 简化价格展示 */
 .price-section {
   background-color: #fbfcf7;
-  padding: 24rpx;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
+  padding: 26rpx 24rpx;
   margin-bottom: 20rpx;
 }
 
@@ -1965,9 +1985,10 @@ function goToAddAddress() {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 32rpx 24rpx;
-  background-color: #fbfcf7;
-  border-radius: 12rpx;
+  padding: 28rpx 24rpx;
+  background: linear-gradient(150deg, #fdf8ee 0%, #f6efe0 100%);
+  border: 1rpx solid rgba(176, 141, 79, 0.35);
+  border-radius: 16rpx;
 }
 
 .price-card-note {
@@ -2008,10 +2029,11 @@ function goToAddAddress() {
 .checkout-assurance {
   display: flex;
   align-items: flex-start;
-  margin: 20rpx 24rpx 0;
+  margin: 20rpx 0 0;
   padding: 18rpx 20rpx;
   background: #eef3ea;
-  border-radius: 12rpx;
+  border: 1rpx solid #d4e0ce;
+  border-radius: 14rpx;
 }
 
 .checkout-assurance-icon {

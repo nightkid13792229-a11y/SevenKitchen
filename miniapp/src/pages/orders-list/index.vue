@@ -461,6 +461,7 @@ import {
 } from '../../utils/customer-service';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import OrderProgressSteps from '../../components/OrderProgressSteps.vue';
+import { buildBuyAgainQueryPairs as buildRepurchaseQueryPairs } from '../../utils/repurchase-config';
 
 const { ensure: ensureGoalOptions, labelOf: goalLabel } = useOptionSet(
   CUSTOM_RECIPE_GOAL_SET,
@@ -520,6 +521,7 @@ interface Order {
   firstItem?: {
     dogId?: string;
     dog?: {
+      id?: string;
       name?: string;
       breedName?: string;
       weightKg?: number;
@@ -529,6 +531,7 @@ interface Order {
       id: string;
       name: string;
       coverImageUrl?: string | null;
+      series_life_stage?: string | null;
     };
     packageCount: number;
     packageSpecG: number;
@@ -732,14 +735,14 @@ const statusTabs = computed(() =>
  * 刻意不用旧的蓝色系（已废弃），和鲜食卡片保持同一套语义。
  */
 const SUPPLEMENT_STATUS_COLORS: Record<string, string> = {
-  PENDING_PAYMENT: '#ff9800',
-  PAID: '#52c41a',
-  PACKING: '#faad14',
-  PACKED: '#faad14',
-  SHIPPED: '#52c41a',
-  COMPLETED: '#52c41a',
-  CANCELLED: '#999',
-  AFTERSALE: '#f5222d',
+  PENDING_PAYMENT: '#b08d4f',
+  PAID: '#1e3a2f',
+  PACKING: '#8a6b33',
+  PACKED: '#8a6b33',
+  SHIPPED: '#1e3a2f',
+  COMPLETED: '#1e3a2f',
+  CANCELLED: '#968f6d',
+  AFTERSALE: '#b4553f',
 };
 
 /** 是否处于「筛选后」状态：决定空态要不要给「看全部订单」 */
@@ -1657,29 +1660,22 @@ function getRepurchasePackageSpecG(item: Order['firstItem']): number {
   return firstPlanRow ? Math.round(Number(firstPlanRow.packageSpecG)) : 0;
 }
 
-function buildBuyAgainQueryPairs(order: FoodOrderRow, recipeId: string): string[] {
+function buildBuyAgainQueryPairs(
+  order: FoodOrderRow,
+  recipeId: string,
+  resolvedLifeStage?: string | null,
+): string[] {
   const firstItem = order.firstItem;
-  const queryPairs = [
-    `recipeId=${encodeURIComponent(recipeId)}`,
-    `autoConfig=true`,
-  ];
-
-  if (firstItem?.dogId) {
-    queryPairs.push(`dogId=${encodeURIComponent(firstItem.dogId)}`);
-  }
-
-  const packageCount = getRepurchasePackageCount(firstItem);
-  if (packageCount > 0) {
-    queryPairs.push(`packageCount=${packageCount}`);
-  }
-
-  const packageSpecG = getRepurchasePackageSpecG(firstItem);
-  if (packageSpecG > 0) {
-    queryPairs.push(`packageSpecG=${packageSpecG}`);
-    queryPairs.push(`perMealG=${packageSpecG}`);
-  }
-
-  return queryPairs;
+  return buildRepurchaseQueryPairs({
+    recipeId,
+    dogId: firstItem?.dogId || firstItem?.dog?.id || '',
+    packageCount: getRepurchasePackageCount(firstItem),
+    packageSpecG: getRepurchasePackageSpecG(firstItem),
+    packagePlan: firstItem?.packagePlan,
+    dailyIntakeG: firstItem?.dailyIntakeG,
+    previousLifeStage:
+      firstItem?.recipeSnapshot?.series_life_stage || resolvedLifeStage || '',
+  });
 }
 
 async function buyAgain(order: FoodOrderRow) {
@@ -1712,7 +1708,11 @@ async function buyAgain(order: FoodOrderRow) {
       return;
     }
 
-    const queryPairs = buildBuyAgainQueryPairs(order, recipeId);
+    const queryPairs = buildBuyAgainQueryPairs(
+      order,
+      recipeId,
+      res.data.selectedLifeStage,
+    );
     uni.hideLoading();
     uni.navigateTo({
       url: `/pages/recipe-order/index?${queryPairs.join('&')}`,
@@ -1819,54 +1819,52 @@ function getStatusColor(orderOrStatus: UnifiedOrder | string): string {
   const status = typeof orderOrStatus === 'string' ? orderOrStatus : orderOrStatus.status
   if (typeof orderOrStatus !== 'string') {
     if (orderOrStatus._orderType === 'supplement') {
-      if (isSupplementRefunded(orderOrStatus)) return '#16a34a'
-      return SUPPLEMENT_STATUS_COLORS[status] || '#999'
+      if (isSupplementRefunded(orderOrStatus)) return '#1e3a2f'
+      return SUPPLEMENT_STATUS_COLORS[status] || '#968f6d'
     }
     if (orderOrStatus._orderType === 'custom') {
       const request = customRefundRequest(orderOrStatus);
       if (request) {
         const requestStatus = String(request.status);
-        if (['PENDING', 'PROCESSING'].includes(requestStatus)) return '#faad14';
-        if (requestStatus === 'REFUNDED') return '#52c41a';
-        return '#f5222d';
+        if (['PENDING', 'PROCESSING'].includes(requestStatus)) return '#b08d4f';
+        if (requestStatus === 'REFUNDED') return '#1e3a2f';
+        return '#b4553f';
       }
       const tone = String(orderOrStatus.renderable?.status?.tone || '')
       const toneColors: Record<string, string> = {
-        success: '#52c41a',
-        warning: '#faad14',
-        danger: '#f5222d',
-        info: '#1890ff',
-        progress: '#1890ff',
-        neutral: '#999',
-        muted: '#999',
+        success: '#1e3a2f',
+        warning: '#b08d4f',
+        danger: '#b4553f',
+        info: '#2b5040',
+        progress: '#2b5040',
+        neutral: '#968f6d',
+        muted: '#968f6d',
       }
       if (toneColors[tone]) return toneColors[tone]
-      if (status === 'PENDING_PAYMENT') return '#ff9800'
-      if (status === 'CANCELLED') return '#999'
-      return '#52c41a'
+      if (status === 'PENDING_PAYMENT') return '#b08d4f'
+      if (status === 'CANCELLED') return '#968f6d'
+      return '#1e3a2f'
     }
     if (isRefundedOrder(orderOrStatus)) {
-      return '#16a34a'
+      return '#1e3a2f'
     }
     if (isPaymentExpired(orderOrStatus)) {
-      return '#999'
+      return '#968f6d'
     }
   }
-  // Phase 9: Simplified status colors aligned with e-commerce standards
-  // Phase 9.1: Added PURCHASING, FREEZING and AFTERSALE status colors
   const colorMap: Record<string, string> = {
-    INIT: '#999',
-    PENDING_PAYMENT: '#ff9800',
-    PAID: '#52c41a',
-    PURCHASING: '#faad14',
-    IN_PRODUCTION: '#1890ff',
-    FREEZING: '#722ed1',
-    SHIPPED: '#52c41a',
-    COMPLETED: '#52c41a',
-    CANCELLED: '#999',
-    AFTERSALE: '#f5222d',
+    INIT: '#968f6d',
+    PENDING_PAYMENT: '#b08d4f',
+    PAID: '#1e3a2f',
+    PURCHASING: '#8a6b33',
+    IN_PRODUCTION: '#1e3a2f',
+    FREEZING: '#2b5040',
+    SHIPPED: '#1e3a2f',
+    COMPLETED: '#1e3a2f',
+    CANCELLED: '#968f6d',
+    AFTERSALE: '#b4553f',
   };
-  return colorMap[status] || '#999';
+  return colorMap[status] || '#968f6d';
 }
 
 function isRefundedOrder(order: FoodOrderRow): boolean {
@@ -2323,10 +2321,11 @@ onUnmounted(() => {
 
 .order-item {
   background-color: #fbfcf7;
+  border: 1rpx solid #e5e8d4;
   padding: 24rpx;
   margin-bottom: 20rpx;
-  border-radius: 16rpx;
-  box-shadow: 0 2rpx 8rpx rgba(30, 46, 36, 0.06);
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
 }
 
 .order-header {
@@ -2622,41 +2621,41 @@ onUnmounted(() => {
 
 /* ===== 定制单（2026-10-18 并入三单合一）===== */
 .order-type-tag--food {
-  background: #e8f5e9;
-  color: #2e7d32;
+  background: #eef3ea;
+  color: #1e3a2f;
 }
 
-/* 类型色条：定制橙 / 成品绿 / 补剂紫（需求 2.10） */
+/* 类型色条：鲜食墨绿 / 定制香槟金 / 补剂灰绿 */
 .order-type-stripe {
   width: 4rpx;
   height: 26rpx;
   align-self: center;
   border-radius: 999rpx;
-  background: #2e7d32;
+  background: #1e3a2f;
 }
 
 .order-type-stripe--custom {
-  background: #b45309;
+  background: #b08d4f;
 }
 
 .order-type-stripe--supplement {
-  background: #7c3aed;
+  background: #6b6653;
 }
 
 .order-type-tag--custom {
-  background: #fff1e3;
-  color: #b45309;
+  background: #f6efe0;
+  color: #8a6b33;
 }
 
 .order-type-tag--supplement {
-  background: #f3e8ff;
-  color: #7c3aed;
+  background: #eef2e4;
+  color: #6b6653;
 }
 
 .custom-order-sub {
   display: block;
   font-size: 22rpx;
-  color: #8a7a66;
+  color: #6b6653;
   margin-top: 8rpx;
   line-height: 1.5;
 }
@@ -2665,7 +2664,7 @@ onUnmounted(() => {
   display: block;
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: #b45309;
+  color: #8a6b33;
   line-height: 1.5;
 }
 
@@ -2713,8 +2712,8 @@ onUnmounted(() => {
   margin: 8rpx 20rpx 0;
   padding: 18rpx 20rpx;
   border-radius: 12rpx;
-  background: #fff7ed;
-  border: 1rpx solid #f1dcc2;
+  background: #f6efe0;
+  border: 1rpx solid rgba(176, 141, 79, 0.4);
 }
 
 .load-warning__text {
@@ -2722,14 +2721,14 @@ onUnmounted(() => {
   min-width: 0;
   font-size: 22rpx;
   line-height: 1.5;
-  color: #b45309;
+  color: #8a6b33;
 }
 
 .load-warning__retry {
   flex: 0 0 auto;
   font-size: 22rpx;
   font-weight: 700;
-  color: #1e5b35;
+  color: #1e3a2f;
 }
 
 .state-block {
@@ -2791,41 +2790,41 @@ onUnmounted(() => {
   border: 0;
   font-size: 22rpx;
   font-weight: 700;
-  color: #2e7d32;
+  color: #1e3a2f;
 }
 
 .order-type-dot {
   width: 10rpx;
   height: 10rpx;
   border-radius: 999rpx;
-  background: #2e7d32;
+  background: #1e3a2f;
 }
 
 .order-type-tag--food {
   background: transparent;
-  color: #2e7d32;
+  color: #1e3a2f;
 }
 
 .order-type-tag--food .order-type-dot {
-  background: #2e7d32;
+  background: #1e3a2f;
 }
 
 .order-type-tag--custom {
   background: transparent;
-  color: #b45309;
+  color: #8a6b33;
 }
 
 .order-type-tag--custom .order-type-dot {
-  background: #b45309;
+  background: #b08d4f;
 }
 
 .order-type-tag--supplement {
   background: transparent;
-  color: #7c3aed;
+  color: #6b6653;
 }
 
 .order-type-tag--supplement .order-type-dot {
-  background: #7c3aed;
+  background: #6b6653;
 }
 
 /* 管理员测试视图的小黑标要保留底色，否则会变成一行普通文字 */
@@ -2857,8 +2856,8 @@ onUnmounted(() => {
   flex: none;
   padding: 2rpx 10rpx;
   border-radius: 999rpx;
-  background: #fdf1e3;
-  color: #a9651b;
+  background: #f7e9e3;
+  color: #b4553f;
   font-size: 20rpx;
   font-weight: 600;
 }
@@ -2901,7 +2900,7 @@ onUnmounted(() => {
   margin-top: 6rpx;
   font-size: 22rpx;
   line-height: 1.5;
-  color: #b45309;
+  color: #8a6b33;
 }
 
 /* 取消 / 售后：不画进度，用一条状态带 */

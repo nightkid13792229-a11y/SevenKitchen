@@ -37,14 +37,22 @@ describe('orders list repurchase action contract', () => {
   });
 
   it('uses the same safe repurchase handoff as order detail', () => {
+    const repurchaseHelperSource = readFileSync(
+      resolve(process.cwd(), 'src/utils/repurchase-config.ts'),
+      'utf-8',
+    );
     expect(repurchaseSource).toContain("url: `/recipes/${recipeId}`");
     expect(repurchaseSource).toContain("'PUBLIC'");
     expect(repurchaseSource).toContain("'ACTIVE'");
     expect(repurchaseSource).toContain('该食谱已下架，无法再次购买');
-    expect(repurchaseSource).toContain('autoConfig=true');
+    expect(repurchaseSource).toContain('buildRepurchaseQueryPairs');
+    expect(repurchaseSource).toContain('dogId');
     expect(repurchaseSource).toContain('packageCount');
     expect(repurchaseSource).toContain('packageSpecG');
-    expect(repurchaseSource).toContain('perMealG');
+    expect(repurchaseSource).toContain('packagePlan');
+    expect(repurchaseSource).toContain('previousLifeStage');
+    expect(repurchaseHelperSource).toContain('autoConfig=true');
+    expect(repurchaseHelperSource).not.toContain('perMealG=');
   });
 
   it('keeps list confirm receipt behind the WeChat confirm-receipt helper', () => {

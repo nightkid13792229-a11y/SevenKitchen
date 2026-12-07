@@ -119,9 +119,9 @@ function onAction() {
 .life-stage-bar {
   display: flex;
   align-items: center;
-  background: #fff;
-  border: 1px solid #ede0d0;
-  border-radius: 22rpx;
+  background: #f2f4ea;
+  border: 1rpx solid #dde3cd;
+  border-radius: 20rpx;
   padding: 20rpx 24rpx;
   margin-top: 16rpx;
 }
@@ -135,13 +135,13 @@ function onAction() {
   display: block;
   font-size: 26rpx;
   font-weight: 700;
-  color: #3f3222;
+  color: #1e3a2f;
 }
 
 .life-stage-bar__subtitle {
   display: block;
   font-size: 22rpx;
-  color: #8a7a66;
+  color: #6b6653;
   line-height: 1.55;
   margin-top: 6rpx;
 }
@@ -151,29 +151,36 @@ function onAction() {
   margin-left: 16rpx;
   font-size: 23rpx;
   font-weight: 700;
-  color: #b45309;
+  color: #1e3a2f;
 }
 
 .tone-warn {
-  background: #fffcf7;
-  border-color: #f0dfc4;
+  background: #fdf8ee;
+  border-color: rgba(176, 141, 79, 0.45);
+}
+
+.tone-warn .life-stage-bar__title,
+.tone-warn .life-stage-bar__action {
+  color: #8a6b33;
 }
 
 .tone-danger {
-  background: #fffbfa;
-  border-color: #f0c8bc;
+  background: #fdf3f0;
+  border-color: rgba(180, 85, 63, 0.4);
 }
 
-.tone-danger .life-stage-bar__title {
-  color: #a33a2c;
+.tone-danger .life-stage-bar__title,
+.tone-danger .life-stage-bar__action {
+  color: #b4553f;
 }
 
 .tone-muted {
-  background: #f7f7f5;
-  border-color: #e6e4df;
+  background: #f4f6ec;
+  border-color: #e3e6d4;
 }
 
+.tone-muted .life-stage-bar__title,
 .tone-muted .life-stage-bar__action {
-  color: #7a736a;
+  color: #6b6653;
 }
 </style>

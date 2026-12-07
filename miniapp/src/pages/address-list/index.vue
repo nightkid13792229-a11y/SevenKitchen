@@ -214,19 +214,24 @@ function deleteAddress(addressId: string) {
 
 <style scoped>
 .container {
-  padding: 20rpx;
-  padding-bottom: 120rpx;
+  min-height: 100vh;
+  background-color: #f0f3e9;
+  padding: 24rpx;
+  padding-bottom: calc(156rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
 }
 
 .address-list {
-  padding: 20rpx 0;
+  padding: 4rpx 0;
 }
 
 .address-item {
-  background-color: #f3eddd;
-  padding: 30rpx;
+  background-color: #fbfcf7;
+  border: 1rpx solid #e5e8d4;
+  padding: 28rpx;
   margin-bottom: 20rpx;
-  border-radius: 8rpx;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
 }
 
 .address-content {
@@ -238,52 +243,56 @@ function deleteAddress(addressId: string) {
 .address-header {
   display: flex;
   align-items: center;
-  margin-bottom: 10rpx;
+  margin-bottom: 4rpx;
 }
 
 .recipient-name {
-  font-size: 32rpx;
-  font-weight: bold;
-  margin-right: 20rpx;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #26261f;
+  margin-right: 18rpx;
 }
 
 .phone {
-  font-size: 28rpx;
+  font-size: 26rpx;
   color: #6b6653;
-  margin-right: 20rpx;
+  margin-right: 16rpx;
 }
 
 .default-tag {
-  font-size: 24rpx;
-  color: #1e3a2f;
-  background-color: #eef2e4;
-  padding: 4rpx 12rpx;
-  border-radius: 4rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+  color: #8a6b33;
+  background-color: #f6efe0;
+  border: 1rpx solid rgba(176, 141, 79, 0.4);
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
 }
 
 .address-text {
-  font-size: 28rpx;
+  font-size: 26rpx;
   color: #6b6653;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .address-footer {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding-top: 8rpx;
+  padding-top: 16rpx;
   border-top: 1rpx solid #eef1e2;
 }
 
 .footer-left {
   display: flex;
-  gap: 12rpx;
+  gap: 14rpx;
   flex-shrink: 0;
 }
 
 .btn-small {
   font-size: 24rpx;
-  border-radius: 4rpx;
+  font-weight: 600;
+  border-radius: 999rpx;
   border: none;
   outline: none;
   margin: 0;
@@ -300,27 +309,30 @@ function deleteAddress(addressId: string) {
 }
 
 .btn-default {
-  background-color: #b08d4f;
-  color: #f3eddd;
-  padding: 5rpx 10rpx;
+  background-color: #f6efe0;
+  color: #8a6b33;
+  border: 1rpx solid rgba(176, 141, 79, 0.45);
+  padding: 12rpx 22rpx;
 }
 
 .btn-edit {
-  background-color: #8a6b33;
-  color: #f3eddd;
-  padding: 5rpx 10rpx;
+  background-color: #eef2e4;
+  color: #1e3a2f;
+  border: 1rpx solid #d4dcc0;
+  padding: 12rpx 22rpx;
 }
 
 .btn-delete {
   color: #968f6d;
-  padding: 5rpx 0;
+  padding: 12rpx 8rpx;
   background-color: transparent;
 }
 
 .empty-state {
   text-align: center;
-  padding: 100rpx 0;
+  padding: 140rpx 0;
   color: #968f6d;
+  font-size: 28rpx;
 }
 
 .bottom-bar {
@@ -328,9 +340,10 @@ function deleteAddress(addressId: string) {
   bottom: 0;
   left: 0;
   right: 0;
-  background-color: #f3eddd;
-  padding: 20rpx;
-  border-top: 1px solid #e5e8d4;
+  background-color: #fbfcf7;
+  padding: 20rpx 24rpx calc(20rpx + env(safe-area-inset-bottom));
+  border-top: 1rpx solid #e5e8d4;
+  box-shadow: 0 -8rpx 24rpx rgba(30, 46, 36, 0.06);
 }
 
 .btn-add {
@@ -341,10 +354,16 @@ function deleteAddress(addressId: string) {
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  background-color: #1e3a2f;
+  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
+  border: 1rpx solid rgba(216, 188, 133, 0.5);
   color: #f3eddd;
-  border-radius: 8rpx;
-  font-size: 32rpx;
+  border-radius: 999rpx;
+  font-size: 30rpx;
+  font-weight: 600;
+}
+
+.btn-add::after {
+  border: none;
 }
 </style>
 

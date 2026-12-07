@@ -1713,7 +1713,7 @@ function onReviewSubmitted() {
 
 .recipe-detail-page {
   min-height: 100vh;
-  background-color: #fbfcf7;
+  background-color: #f0f3e9;
   padding-bottom: 190rpx;
 }
 
@@ -1787,8 +1787,11 @@ function onReviewSubmitted() {
 /* 基础信息区 */
 .info-section {
   background-color: #fbfcf7;
-  padding: 24rpx;
-  margin-bottom: 20rpx;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
+  padding: 28rpx 24rpx;
+  margin: 20rpx;
 }
 
 .recipe-name {
@@ -1910,8 +1913,10 @@ function onReviewSubmitted() {
 /* 原料卡片 */
 .ingredients-card {
   background-color: #fbfcf7;
-  border-radius: 16rpx;
-  padding: 24rpx;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
+  padding: 26rpx 24rpx;
   margin: 20rpx;
 }
 
@@ -1991,11 +1996,12 @@ function onReviewSubmitted() {
 .nutrition-state-tag {
   display: inline-block;
   padding: 2rpx 10rpx;
-  border-radius: 4rpx;
+  border-radius: 6rpx;
   font-size: 20rpx;
   font-weight: normal;
-  background-color: #fbfcf7;
-  color: #26261f;
+  background-color: #eef2e4;
+  border: 1rpx solid #dde3cd;
+  color: #1e3a2f;
 }
 
 .preparation-method {
@@ -2116,23 +2122,23 @@ function onReviewSubmitted() {
 }
 
 .finished-food-form-card {
-  margin: 20rpx;
+  margin: 18rpx 0 0;
   padding: 20rpx 24rpx;
   background-color: #f2f4ea;
   border: 1rpx solid #e5e8d4;
-  border-radius: 12rpx;
+  border-radius: 14rpx;
   display: flex;
   flex-direction: column;
   gap: 8rpx;
 }
 
 .allergy-alert-card {
-  margin: 16rpx 20rpx 0;
+  margin: 16rpx 0 0;
   padding: 18rpx 22rpx;
   background-color: #fdf6ec;
   border: 1rpx solid rgba(176, 141, 79, 0.45);
   border-left: 6rpx solid #b08d4f;
-  border-radius: 12rpx;
+  border-radius: 14rpx;
   display: flex;
   flex-direction: column;
   gap: 6rpx;
@@ -2171,15 +2177,17 @@ function onReviewSubmitted() {
 /* 核心营养成分板块 */
 .nutrition-panel {
   background-color: #fbfcf7;
-  border-radius: 16rpx;
-  padding: 24rpx;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
+  padding: 26rpx 24rpx;
   margin: 20rpx;
 }
 
 .nutrition-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 20rpx;
+  gap: 16rpx;
 }
 
 .nutrition-item-small {
@@ -2187,8 +2195,9 @@ function onReviewSubmitted() {
   flex-direction: column;
   align-items: center;
   padding: 20rpx;
-  background-color: #fbfcf7;
-  border-radius: 12rpx;
+  background-color: #f2f4ea;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 14rpx;
   text-align: center;
 }
 

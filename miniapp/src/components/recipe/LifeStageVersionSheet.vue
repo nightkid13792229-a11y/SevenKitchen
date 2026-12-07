@@ -84,7 +84,7 @@ function confirm() {
 .life-stage-sheet-mask {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(20, 41, 31, 0.48);
   z-index: 900;
   display: flex;
   align-items: flex-end;
@@ -92,9 +92,9 @@ function confirm() {
 
 .life-stage-sheet {
   width: 100%;
-  background: #fff;
+  background: #fbfcf7;
   border-radius: 28rpx 28rpx 0 0;
-  padding: 28rpx 32rpx 40rpx;
+  padding: 28rpx 32rpx calc(40rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 
@@ -107,12 +107,12 @@ function confirm() {
 .life-stage-sheet__title {
   font-size: 30rpx;
   font-weight: 700;
-  color: #3f3222;
+  color: #26261f;
 }
 
 .life-stage-sheet__close {
   font-size: 40rpx;
-  color: #9b8d7a;
+  color: #6b6653;
   padding: 0 8rpx;
 }
 
@@ -123,15 +123,16 @@ function confirm() {
 .life-stage-sheet__option {
   display: flex;
   align-items: center;
-  padding: 22rpx 20rpx;
+  padding: 22rpx 22rpx;
   border-radius: 18rpx;
-  border: 1px solid #eee3d4;
+  background: #ffffff;
+  border: 1rpx solid #e3e6d4;
   margin-top: 14rpx;
 }
 
 .life-stage-sheet__option.active {
-  border-color: #b45309;
-  background: #fffaf3;
+  border-color: #1e3a2f;
+  background: #eef3ea;
 }
 
 .life-stage-sheet__copy {
@@ -143,31 +144,35 @@ function confirm() {
   display: block;
   font-size: 27rpx;
   font-weight: 600;
-  color: #3f3222;
+  color: #26261f;
 }
 
 .life-stage-sheet__subtitle {
   display: block;
   font-size: 22rpx;
-  color: #8a7a66;
+  color: #6b6653;
   margin-top: 4rpx;
 }
 
 .life-stage-sheet__note {
   display: block;
   font-size: 21rpx;
-  color: #b45309;
+  color: #8a6b33;
   margin-top: 4rpx;
 }
 
 .life-stage-sheet__tag {
   font-size: 20rpx;
-  color: #6b7f5a;
+  color: #1e3a2f;
+  background: #eef3ea;
+  border-radius: 999rpx;
+  padding: 4rpx 14rpx;
   margin-left: 12rpx;
 }
 
 .life-stage-sheet__tag--current {
-  color: #b45309;
+  color: #8a6b33;
+  background: #f6efe0;
 }
 
 .life-stage-sheet__footer {
@@ -179,13 +184,16 @@ function confirm() {
   height: 84rpx;
   line-height: 84rpx;
   border-radius: 999rpx;
-  background: #b45309;
-  color: #fff;
+  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
+  border: 1rpx solid rgba(216, 188, 133, 0.5);
+  color: #f3eddd;
   font-size: 28rpx;
   font-weight: 600;
 }
 
 .life-stage-sheet__confirm.is-disabled {
-  background: #d9cfc3;
+  background: #dfe3d2;
+  border-color: transparent;
+  color: #968f6d;
 }
 </style>

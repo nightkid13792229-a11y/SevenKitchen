@@ -162,28 +162,28 @@ const hasVersions = computed(() => (props.versionCount || 0) > 1)
 .life-stage-card {
   display: flex;
   align-items: center;
-  background: #fff;
-  border: 1px solid #ede0d0;
-  border-radius: 22rpx;
+  background: #f2f4ea;
+  border: 1rpx solid #dde3cd;
+  border-radius: 20rpx;
   padding: 20rpx 24rpx;
 }
 
-/* 匹配 · 中性绿 */
+/* 匹配 · 品牌淡绿 */
 .life-stage-card--matched {
-  background: #f7fbf8;
-  border-color: #cfe3d5;
+  background: #eef3ea;
+  border-color: #d4e0ce;
 }
 
-/* 手动换过 · 提示黄（不吓人，只是提醒） */
+/* 手动换过 · 品牌香槟金浅底 */
 .life-stage-card--manual {
-  background: #fffcf7;
-  border-color: #f0dfc4;
+  background: #fdf8ee;
+  border-color: rgba(176, 141, 79, 0.45);
 }
 
-/* 没有完全匹配 · 警示（用告警色，顾客需要注意到） */
+/* 没有完全匹配 · 品牌陶土红浅底 */
 .life-stage-card--mismatch {
-  background: #fffbfa;
-  border-color: #f0c8bc;
+  background: #fdf3f0;
+  border-color: rgba(180, 85, 63, 0.4);
 }
 
 .life-stage-card__main {
@@ -200,8 +200,8 @@ const hasVersions = computed(() => (props.versionCount || 0) > 1)
   width: 26rpx;
   height: 26rpx;
   border-radius: 50%;
-  background: #b4453a;
-  color: #fff;
+  background: #b4553f;
+  color: #f3eddd;
   font-size: 18rpx;
   font-weight: 800;
   text-align: center;
@@ -212,13 +212,21 @@ const hasVersions = computed(() => (props.versionCount || 0) > 1)
 .life-stage-card__title {
   font-size: 25rpx;
   font-weight: 700;
-  color: #3f3222;
+  color: #1e3a2f;
+}
+
+.life-stage-card--manual .life-stage-card__title {
+  color: #8a6b33;
+}
+
+.life-stage-card--mismatch .life-stage-card__title {
+  color: #b4553f;
 }
 
 .life-stage-card__copy {
   display: block;
   font-size: 22rpx;
-  color: #8a7a66;
+  color: #6b6653;
   line-height: 1.55;
   margin-top: 6rpx;
 }
@@ -226,9 +234,17 @@ const hasVersions = computed(() => (props.versionCount || 0) > 1)
 .life-stage-card__action {
   font-size: 23rpx;
   font-weight: 700;
-  color: #b45309;
+  color: #1e3a2f;
   margin-left: 16rpx;
   flex: 0 0 auto;
+}
+
+.life-stage-card--manual .life-stage-card__action {
+  color: #8a6b33;
+}
+
+.life-stage-card--mismatch .life-stage-card__action {
+  color: #b4553f;
 }
 
 /* ===== 双动作（2026-10-18）===== */
@@ -242,8 +258,8 @@ const hasVersions = computed(() => (props.versionCount || 0) > 1)
 }
 
 .life-stage-card__action--primary {
-  background: #b45309;
-  color: #fff;
+  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
+  color: #f3eddd;
   border-radius: 999rpx;
   padding: 6rpx 18rpx;
 }
@@ -251,7 +267,7 @@ const hasVersions = computed(() => (props.versionCount || 0) > 1)
 /* warning 形态：顾客必须注意到，所以即使"已匹配"也用告警底色 */
 .life-stage-card--loud.life-stage-card--matched,
 .life-stage-card--loud.life-stage-card--manual {
-  background: #fffbfa;
-  border-color: #f0c8bc;
+  background: #fdf3f0;
+  border-color: rgba(180, 85, 63, 0.4);
 }
 </style>

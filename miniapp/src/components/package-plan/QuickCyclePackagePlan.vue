@@ -373,9 +373,10 @@ defineExpose({ commitAll })
   display: flex;
   align-items: center;
   gap: 12rpx;
-  padding: 16rpx;
-  border-radius: 8rpx;
-  background-color: #fbfcf7;
+  padding: 16rpx 18rpx;
+  border-radius: 14rpx;
+  background-color: #f2f4ea;
+  border: 1rpx solid #dde3cd;
 }
 
 .package-input-group {
@@ -398,8 +399,8 @@ defineExpose({ commitAll })
   min-width: 0;
   height: 58rpx;
   text-align: center;
-  border: 1rpx solid #e5e8d4;
-  border-radius: 8rpx;
+  border: 1rpx solid #d4dcc0;
+  border-radius: 10rpx;
   font-size: 28rpx;
   color: #26261f;
   background-color: #fbfcf7;

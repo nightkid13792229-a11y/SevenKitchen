@@ -46,11 +46,18 @@
       <button class="dog-state-button dog-state-button--ghost" @tap="emit('retry')">重新加载</button>
     </view>
 
-    <!-- 真的没有档案 -->
+    <!-- 真的没有档案（或未登录时的引导态） -->
     <view v-else-if="state === 'empty'" class="dog-state-card">
-      <text class="dog-state-title">请先创建狗狗档案</text>
-      <text class="dog-state-copy">系统会结合狗狗档案和当前食谱，算出这只狗每天吃多少。</text>
-      <button class="dog-state-button" @tap="emit('create-dog')">创建狗狗档案</button>
+      <text class="dog-state-title">{{
+        unauthenticated ? '登录后自动匹配你家狗狗' : '请先创建狗狗档案'
+      }}</text>
+      <text class="dog-state-copy">{{
+        unauthenticated
+          ? '登录后将读取你的狗狗档案，自动匹配生命阶段、过敏提醒与饭量。'
+          : '系统会结合狗狗档案和当前食谱，算出这只狗每天吃多少。'
+      }}</text>
+      <button v-if="unauthenticated" class="dog-state-button" @tap="emit('login')">立即登录</button>
+      <button v-else class="dog-state-button" @tap="emit('create-dog')">创建狗狗档案</button>
     </view>
 
     <!-- 正常：胶囊 + （可选的）六项读数 -->
@@ -74,6 +81,14 @@
               <text class="dog-name">{{ dog.name }}</text>
             </view>
           </view>
+          <view
+            v-if="showAddChip"
+            class="dog-chip dog-chip--add"
+            @tap="emit('create-dog')"
+          >
+            <text class="dog-add-plus">+</text>
+            <text class="dog-add-label">添加狗狗</text>
+          </view>
         </scroll-view>
 
         <view v-if="showFacts" class="dog-facts-wrap">
@@ -86,6 +101,9 @@
               <text class="dog-fact-label">{{ fact.label }}</text>
               <text class="dog-fact-value">{{ fact.value }}</text>
             </view>
+          </view>
+          <view v-if="calcFailed" class="dog-calc-retry" @tap="emit('retry-calc')">
+            <text class="dog-calc-retry-text">饭量计算失败，点此重试</text>
           </view>
         </view>
 
@@ -144,6 +162,12 @@ const props = withDefaults(
     hint?: string
     /** 六项读数下方是否留一条脚注位（成品页 / DIY 页放「饭量怎么算的」） */
     factsFooter?: boolean
+    /** 未登录时改为「登录后自动匹配你家狗狗」而非误报「请先创建狗狗档案」 */
+    unauthenticated?: boolean
+    /** 狗狗条末尾显示「+ 添加狗狗」，方便多狗家庭在购买途中新增 */
+    showAddChip?: boolean
+    /** 饭量计算失败时显示可点击的重试条 */
+    calcFailed?: boolean
   }>(),
   {
     dogs: () => [],
@@ -155,6 +179,9 @@ const props = withDefaults(
     perMealG: 0,
     hint: '',
     factsFooter: false,
+    unauthenticated: false,
+    showAddChip: false,
+    calcFailed: false,
   },
 )
 
@@ -162,6 +189,8 @@ const emit = defineEmits<{
   (event: 'select', dogId: string): void
   (event: 'create-dog'): void
   (event: 'retry'): void
+  (event: 'login'): void
+  (event: 'retry-calc'): void
 }>()
 
 const selectedDog = computed(
@@ -239,8 +268,16 @@ const factItems = computed(() => {
   if (!dog) return []
 
   const mealsText = dog.mealsPerDay ? `${dog.mealsPerDay}餐` : '计算中'
-  const dailyText = props.dailyIntakeG > 0 ? `${Math.round(props.dailyIntakeG)}g` : '计算中'
-  const perMealText = props.perMealG > 0 ? `${Math.round(props.perMealG)}g` : '计算中'
+  const dailyText = props.dailyIntakeG > 0
+    ? `${Math.round(props.dailyIntakeG)}g`
+    : props.calcFailed
+      ? '计算失败'
+      : '计算中'
+  const perMealText = props.perMealG > 0
+    ? `${Math.round(props.perMealG)}g`
+    : props.calcFailed
+      ? '计算失败'
+      : '计算中'
 
   return [
     { label: '年龄', value: dogAgeText(dog) },
@@ -295,6 +332,48 @@ const factItems = computed(() => {
 .dog-chip.active {
   border-color: #1e3a2f;
   background-color: #eef2e4;
+}
+
+.dog-chip--add {
+  width: auto;
+  min-width: 168rpx;
+  justify-content: center;
+  border-style: dashed;
+  border-color: #b08d4f;
+  background-color: #fdfbf4;
+  padding: 12rpx 20rpx;
+  gap: 8rpx;
+}
+
+.dog-add-plus {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #b08d4f;
+  line-height: 1;
+}
+
+.dog-add-label {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #8a6b33;
+  white-space: nowrap;
+}
+
+.dog-calc-retry {
+  margin-top: 12rpx;
+  padding: 12rpx 18rpx;
+  border-radius: 10rpx;
+  background-color: #fdf3f0;
+  border: 1rpx solid rgba(180, 85, 63, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dog-calc-retry-text {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #b4553f;
 }
 
 .dog-avatar {

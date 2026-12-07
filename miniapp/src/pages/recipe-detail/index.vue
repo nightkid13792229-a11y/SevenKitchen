@@ -75,8 +75,11 @@
           :state="dogPanelState"
           facts="none"
           :panel="false"
+          :unauthenticated="!hasToken"
+          :show-add-chip="hasToken"
           @select="selectDogForDetail"
           @create-dog="goCreateDog"
+          @login="goLoginForDetail"
           @retry="retryDogsLoad"
         />
       </view>
@@ -109,6 +112,15 @@
         @retry="loadRecipeDetail"
         @add-dog="goCreateDog"
       />
+
+      <view
+        v-if="recipeAllergyMatch.hasMatch"
+        class="allergy-alert-card"
+        :class="{ 'allergy-alert-card--confirmed': recipeAllergyMatch.severity === 'confirmed' }"
+      >
+        <text class="allergy-alert-title">过敏原提醒</text>
+        <text class="allergy-alert-copy">{{ recipeAllergyAlertText }}</text>
+      </view>
 
       <view v-if="canBuyFinishedFood" class="finished-food-form-card">
         <text class="finished-food-form-title">成品鲜食说明</text>
@@ -384,6 +396,17 @@
           </button>
         </view>
 
+        <CustomerServiceInlineButton
+          class="detail-service-btn"
+          :compact="true"
+          source-type="PRODUCT"
+          :product-id="selectedRecipeIdForActions"
+          :product-name="recipe.name"
+          :image-url="normalizeImageUrl(recipe.coverImageUrl || '')"
+          title="食谱咨询"
+          :path="detailSharePath"
+        />
+
         <view class="action-buttons">
           <button class="btn-diy" @tap="generateDiySheet">
             自己做
@@ -499,6 +522,14 @@ import { buildSupplementNutrientRowsFromItems } from '../../utils/supplement-nut
 import ReviewList from '../../components/ReviewList.vue'
 import ReviewForm from '../../components/ReviewForm.vue'
 import NutritionReportEntry from '../../components/recipe/NutritionReportEntry.vue'
+import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
+import { dogApi } from '../../api/dogs'
+import {
+  buildAllergyAlertMessage,
+  matchRecipeAllergens,
+  normalizeDogAllergenProfile,
+  type DogAllergenProfile,
+} from '../../utils/dog-allergy-match'
 
 interface RecipeItem {
   ingredientId: string
@@ -954,12 +985,69 @@ onMounted(async () => {
  * 之前只靠 onMounted 拉一次列表，导致「已经建好档了，页面还在说没建档」，
  * 用户会以为没成功并再建一次。这里在每次显示时补一次刷新。
  */
+const selectedDogAllergenProfile = ref<DogAllergenProfile | null>(null)
+let allergenProfileRequestSeq = 0
+let pendingDogRefreshOnShow = false
+
+const recipeAllergyMatch = computed(() =>
+  matchRecipeAllergens(
+    (recipe.value.items || []).map((item) => item.name),
+    selectedDogAllergenProfile.value,
+  ),
+)
+
+const recipeAllergyAlertText = computed(() =>
+  buildAllergyAlertMessage(selectedDogName.value, recipeAllergyMatch.value),
+)
+
+const detailSharePath = computed(() => {
+  const id = selectedRecipeIdForActions.value || recipeId.value
+  if (!id) return '/pages/home/index'
+  const params = [`recipeId=${encodeURIComponent(id)}`]
+  if (shareToken.value) {
+    params.push(`shareToken=${encodeURIComponent(shareToken.value)}`)
+  }
+  return `/pages/recipe-detail/index?${params.join('&')}`
+})
+
+async function loadSelectedDogAllergenProfile(targetDogId: string) {
+  const seq = ++allergenProfileRequestSeq
+  if (!targetDogId || !hasToken.value) {
+    selectedDogAllergenProfile.value = null
+    return
+  }
+  try {
+    const res: any = await dogApi.allergenProfile(targetDogId)
+    if (seq !== allergenProfileRequestSeq || targetDogId !== selectedDogId.value) {
+      return
+    }
+    selectedDogAllergenProfile.value =
+      res?.code === 0 ? normalizeDogAllergenProfile(res.data) : null
+  } catch {
+    if (seq === allergenProfileRequestSeq) {
+      selectedDogAllergenProfile.value = null
+    }
+  }
+}
+
 onShow(() => {
   hasToken.value = Boolean(uni.getStorageSync('token'))
   if (!recipeId.value) return
-  // 已有狗狗时无需重复请求；为空则重新拉，让预告消失、新狗狗自动选中
-  if (!dogs.value.length) {
-    loadDogsForDetail()
+  // 已有狗狗时通常无需重复请求；为空或从「+ 添加狗狗」返回时重新拉取，让新狗狗立即可选
+  if (!dogs.value.length || pendingDogRefreshOnShow) {
+    const shouldAutoSelectNewDog = pendingDogRefreshOnShow
+    const previousDogIds = new Set(dogs.value.map((dog) => dog.id))
+    pendingDogRefreshOnShow = false
+    void loadDogsForDetail().then(() => {
+      if (shouldAutoSelectNewDog) {
+        const addedDog = dogs.value.find((dog) => !previousDogIds.has(dog.id))
+        if (addedDog) {
+          selectDogForDetail(addedDog.id)
+        }
+      }
+    })
+  } else if (selectedDogId.value) {
+    void loadSelectedDogAllergenProfile(selectedDogId.value)
   }
 })
 
@@ -1150,6 +1238,7 @@ async function loadDogsForDetail() {
           )
           if (selectedDogId.value && stillExists) {
             dogId.value = selectedDogId.value
+            void loadSelectedDogAllergenProfile(selectedDogId.value)
             loadRecipeDetail()
           } else if (selectedDogId.value) {
             // 之前选的狗被删了：回到锁版状态，别拿一个不存在的 id 请求
@@ -1163,6 +1252,7 @@ async function loadDogsForDetail() {
         }
         dogId.value = selectedDogId.value
         uni.setStorageSync('dogId', selectedDogId.value)
+        void loadSelectedDogAllergenProfile(selectedDogId.value)
         loadRecipeDetail()
       }
     } else {
@@ -1179,7 +1269,10 @@ function syncSelectedDogFromMatch(matchedDogId?: string | null) {
   // 选中项与持久化都在 composable 里（含"列表外的不采纳"那条校验）
   syncFromMatch(matchedDogId)
   // 本页还有一个请求用的 dogId，跟着一起改
-  if (matchedDogId) dogId.value = matchedDogId
+  if (matchedDogId) {
+    dogId.value = matchedDogId
+    void loadSelectedDogAllergenProfile(matchedDogId)
+  }
 }
 
 async function checkFavoriteStatus() {
@@ -1344,7 +1437,14 @@ function selectDogForDetail(nextDogId: string) {
   dogId.value = nextDogId
   selectedManualLifeStage.value = ''
   uni.setStorageSync('dogId', nextDogId)
+  void loadSelectedDogAllergenProfile(nextDogId)
   loadRecipeDetail()
+}
+
+function goLoginForDetail() {
+  uni.navigateTo({
+    url: `/pages/login/index?redirect=${encodeURIComponent(detailSharePath.value)}`,
+  })
 }
 
 function goCreateDog() {
@@ -1358,6 +1458,7 @@ function goCreateDog() {
     return
   }
 
+  pendingDogRefreshOnShow = true
   navigateToDogCreate({ source: 'recipe_detail', recipeId: recipeId.value })
 }
 
@@ -1423,7 +1524,20 @@ function selectLifeStageVersionByStage(lifeStage: string) {
 }
 
 function goSuitableRecipes() {
-  uni.reLaunch({ url: '/pages/home/index' })
+  if (dogStage.value) {
+    try {
+      uni.setStorageSync('home_pending_life_stage_filter', {
+        lifeStage: dogStage.value,
+        label: dogStageLabel.value || getLifeStageLabel(dogStage.value),
+      })
+    } catch {
+      // 存储失败不阻断回首页
+    }
+  }
+  uni.switchTab({
+    url: '/pages/home/index',
+    fail: () => uni.reLaunch({ url: '/pages/home/index' }),
+  })
 }
 
 
@@ -2012,6 +2126,36 @@ function onReviewSubmitted() {
   gap: 8rpx;
 }
 
+.allergy-alert-card {
+  margin: 16rpx 20rpx 0;
+  padding: 18rpx 22rpx;
+  background-color: #fdf6ec;
+  border: 1rpx solid rgba(176, 141, 79, 0.45);
+  border-left: 6rpx solid #b08d4f;
+  border-radius: 12rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.allergy-alert-card--confirmed {
+  background-color: #fdf3f0;
+  border-color: rgba(180, 85, 63, 0.4);
+  border-left-color: #b4553f;
+}
+
+.allergy-alert-title {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #b4553f;
+}
+
+.allergy-alert-copy {
+  font-size: 23rpx;
+  line-height: 1.55;
+  color: #26261f;
+}
+
 .finished-food-form-title {
   font-size: 26rpx;
   font-weight: 700;
@@ -2187,11 +2331,15 @@ function onReviewSubmitted() {
 }
 
 .quick-actions {
-  flex: 0 0 88rpx;
+  flex: 0 0 80rpx;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 0;
+}
+
+.detail-service-btn {
+  flex: 0 0 auto;
 }
 
 .action-buttons {

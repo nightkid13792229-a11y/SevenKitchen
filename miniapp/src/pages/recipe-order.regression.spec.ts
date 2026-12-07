@@ -134,7 +134,7 @@ describe('recipe-order phase one UI contract', () => {
 
     expect(pagesJsonSource).toContain('"navigationBarTitleText": "订购成品"');
     expect(pagesJsonSource).not.toContain('"navigationBarTitleText": "成品配置页面"');
-    expect(templateSource).toContain('确认订单');
+    expect(templateSource).toContain('去结算');
     expect(templateSource).not.toContain('去确认订单');
     expect(templateSource).not.toContain('立即下单');
     expect(templateSource).not.toContain('保存采购及分装配置');
@@ -250,8 +250,8 @@ describe('recipe-order phase one UI contract', () => {
     // 2026-11-01：按钮文案改成顾客话术，且搬进共享组件
     expect(packagePlanComponentSource).toContain('>再加一种分装</button>');
     expect(templateSource).not.toContain('>添加规格</button>');
-    // 起订量提示改为在 script 里拼成一条 warning（不再写死在模板）
-    expect(source).toContain('最低订购量为 1000g');
+    // 起订量提示改为老板定稿文案（1000g 最小制作重量）
+    expect(source).toContain('1000g为最小制作重量，请确保订单总重大于1000g。');
     expect(source).toContain('getNutritionStandardExplain');
     // 2026-11-07：年龄/性别口径跟着六项搬进共享组件
     expect(dogPanelComponentSource).toContain('function dogAgeText');
@@ -431,7 +431,7 @@ describe('recipe-order phase one UI contract', () => {
   });
 
   it('keeps the bottom pricing summary next to the confirmation button and right aligned', () => {
-    expect(templateSource).toContain('确认订单');
+    expect(templateSource).toContain('去结算');
     expect(templateSource).toContain('bottom-price-per-package');
     expect(templateSource).not.toContain('bottom-price-package-summary');
     expect(templateSource).not.toContain('去确认订单');
@@ -641,5 +641,23 @@ describe('recipe-order phase one UI contract', () => {
     expect(templateSource).toContain('无需另购补剂');
     expect(templateSource).toContain('已含顺丰冷链配送');
     expect(templateSource).toContain('已含顺丰冷链配送（不另收运费）');
+  });
+
+  it('implements P1 compact header, 1000g auto-selection & boss warning, unified bag pricing, allergy alert, add-dog and calc retry', () => {
+    expect(templateSource).toContain('recipe-compact-head');
+    expect(templateSource).toContain('去结算');
+    expect(source).toContain('pickRecommendedCycleDays');
+    expect(source).toContain('1000g为最小制作重量，请确保订单总重大于1000g。');
+    expect(source).not.toContain('均摊冷链包装越划算');
+    expect(source).not.toContain('每餐约 ¥');
+    expect(source).toContain('¥${averagePricePerPackage.value.toFixed(2)}/袋');
+    expect(templateSource).toContain('switchToShortestMinimumCycle');
+    expect(templateSource).toContain('openCustomForMinimumWeight');
+    expect(templateSource).toContain(':show-add-chip="true"');
+    expect(templateSource).toContain(':calc-failed="dogCalcFailed"');
+    expect(templateSource).toContain('@retry-calc="retryDogCalc"');
+    expect(templateSource).toContain('orderAllergyMatch.hasMatch');
+    expect(templateSource).toContain('过敏原提醒');
+    expect(source).toContain('home_pending_life_stage_filter');
   });
 });

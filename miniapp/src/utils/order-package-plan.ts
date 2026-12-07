@@ -55,6 +55,99 @@ export function isMinimumOrderMet(totalGrams: number): boolean {
   return Number.isFinite(totalGrams) && totalGrams >= MIN_ORDER_WEIGHT_G
 }
 
+export interface MinimumCycleRecommendation {
+  days: number
+  autoAdjusted: boolean
+  totalGrams: number
+  meetsMinimum: boolean
+}
+
+/**
+ * 找到满足 1000g 最小制作重量的最短周期（在 7 / 15 / 30 天内）。
+ * 若 30 天仍不足 1000g（超小型犬），返回 null 交由自定义分装兜底。
+ */
+export function findShortestMinimumCycleDays(input: {
+  dailyIntakeG: number | null | undefined
+  mealsPerDay: number | null | undefined
+}): number | null {
+  const dailyIntakeG = normalizePositiveNumber(input.dailyIntakeG, 0)
+  if (dailyIntakeG <= 0) return null
+
+  for (const days of ORDER_CYCLE_OPTIONS) {
+    const plan = buildDefaultPackagePlan({
+      dailyIntakeG,
+      mealsPerDay: input.mealsPerDay,
+      days,
+    })
+    const { totalGrams } = getPackagePlanTotal(plan)
+    if (isMinimumOrderMet(totalGrams)) {
+      return days
+    }
+  }
+
+  return null
+}
+
+/**
+ * 进入订购页时自动选定满足 1000g 最小制作重量的最短天数，避免小型犬一进来就被 7 天卡死。
+ */
+export function pickRecommendedCycleDays(input: {
+  dailyIntakeG: number | null | undefined
+  mealsPerDay: number | null | undefined
+  preferredDays?: number | null
+}): MinimumCycleRecommendation {
+  const preferredDays = normalizePositiveInteger(
+    input.preferredDays,
+    DEFAULT_ORDER_CYCLE_DAYS,
+  )
+  const preferredPlan = buildDefaultPackagePlan({
+    dailyIntakeG: input.dailyIntakeG,
+    mealsPerDay: input.mealsPerDay,
+    days: preferredDays,
+  })
+  const preferredTotal = getPackagePlanTotal(preferredPlan).totalGrams
+
+  if (isMinimumOrderMet(preferredTotal)) {
+    return {
+      days: preferredDays,
+      autoAdjusted: false,
+      totalGrams: preferredTotal,
+      meetsMinimum: true,
+    }
+  }
+
+  const shortestDays = findShortestMinimumCycleDays({
+    dailyIntakeG: input.dailyIntakeG,
+    mealsPerDay: input.mealsPerDay,
+  })
+  if (shortestDays !== null) {
+    const shortestPlan = buildDefaultPackagePlan({
+      dailyIntakeG: input.dailyIntakeG,
+      mealsPerDay: input.mealsPerDay,
+      days: shortestDays,
+    })
+    return {
+      days: shortestDays,
+      autoAdjusted: shortestDays !== preferredDays,
+      totalGrams: getPackagePlanTotal(shortestPlan).totalGrams,
+      meetsMinimum: true,
+    }
+  }
+
+  const maxDays = ORDER_CYCLE_OPTIONS[ORDER_CYCLE_OPTIONS.length - 1]
+  const maxPlan = buildDefaultPackagePlan({
+    dailyIntakeG: input.dailyIntakeG,
+    mealsPerDay: input.mealsPerDay,
+    days: maxDays,
+  })
+  return {
+    days: maxDays,
+    autoAdjusted: maxDays !== preferredDays,
+    totalGrams: getPackagePlanTotal(maxPlan).totalGrams,
+    meetsMinimum: false,
+  }
+}
+
 export function estimateFeedDays(
   totalGrams: number,
   dailyIntakeG: number,

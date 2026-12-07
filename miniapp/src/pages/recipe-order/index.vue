@@ -9,40 +9,41 @@
 
     <block v-else>
     <view class="recipe-info-section">
-      <image
-        v-if="recipe.coverImageUrl"
-        :src="normalizeImageUrl(recipe.coverImageUrl)"
-        class="recipe-cover-image"
-        mode="aspectFill"
-      />
-      <view v-else class="recipe-cover-placeholder">
-        <text class="hero-placeholder-text">鲜食</text>
-      </view>
-
       <view class="recipe-info-body">
-        <text class="recipe-info-title">{{ recipe.name || '鲜食' }}</text>
+        <view class="recipe-compact-head">
+          <image
+            v-if="recipe.coverImageUrl"
+            :src="normalizeImageUrl(recipe.coverImageUrl)"
+            class="recipe-cover-image"
+            mode="aspectFill"
+          />
+          <view v-else class="recipe-cover-placeholder">
+            <text class="hero-placeholder-text">鲜食</text>
+          </view>
 
-        <!-- 一句话卖点：价值主张要和价格出现在同一个决策页上 -->
-        <view v-if="recipe.sellingPoint" class="recipe-selling-point">
-          <text class="recipe-selling-point-text">{{ recipe.sellingPoint }}</text>
-        </view>
+          <view class="recipe-compact-meta">
+            <text class="recipe-info-title">{{ recipe.name || '鲜食' }}</text>
 
-        <!-- 健康标签暂不展示：与食谱详情页保持一致，待标签字典合规化后仅展示合规标签 -->
+            <!-- 一句话卖点：价值主张要和价格出现在同一个决策页上 -->
+            <view v-if="recipe.sellingPoint" class="recipe-selling-point">
+              <text class="recipe-selling-point-text">{{ recipe.sellingPoint }}</text>
+            </view>
 
-        <!-- 营养标准背书（与食谱详情页同一展示方式） -->
-        <view
-          v-if="recipeNutritionStandardLabel"
-          class="standard-card"
-          @tap="toggleStandardExplain"
-        >
-          <view class="standard-main">
-            <text class="standard-badge">✓</text>
-            <view class="standard-copy">
-              <text class="standard-title">符合 {{ recipeNutritionStandardLabel }}</text>
-              <text class="standard-sub">犬营养标准</text>
+            <!-- 营养标准背书（紧凑胶囊版，点击可展开说明） -->
+            <view
+              v-if="recipeNutritionStandardLabel"
+              class="standard-card"
+              @tap="toggleStandardExplain"
+            >
+              <view class="standard-main">
+                <text class="standard-badge">✓</text>
+                <view class="standard-copy">
+                  <text class="standard-title">符合 {{ recipeNutritionStandardLabel }} 犬营养标准</text>
+                </view>
+              </view>
+              <text class="standard-toggle">{{ standardExplainVisible ? '收起' : '说明' }}</text>
             </view>
           </view>
-          <text class="standard-toggle">{{ standardExplainVisible ? '收起' : '说明' }}</text>
         </view>
         <view
           v-if="standardExplainVisible && nutritionStandardExplain"
@@ -69,9 +70,12 @@
           :daily-intake-g="displayDailyIntakeG"
           :per-meal-g="perMealG"
           :facts-footer="true"
+          :show-add-chip="true"
+          :calc-failed="dogCalcFailed"
           @select="selectDog"
           @create-dog="goToCreateDog"
           @retry="retryDogsLoad"
+          @retry-calc="retryDogCalc"
         >
           <!--
             饭量说明放六项读数正下方（2026-11-07）：顾客是看到「每日饭量 / 每餐约」
@@ -118,6 +122,15 @@
             <text class="life-stage-history-text">{{ lifeStageHistoryNote }}</text>
           </view>
 
+          <view
+            v-if="orderAllergyMatch.hasMatch"
+            class="allergy-alert-card"
+            :class="{ 'allergy-alert-card--confirmed': orderAllergyMatch.severity === 'confirmed' }"
+          >
+            <text class="allergy-alert-title">过敏原提醒</text>
+            <text class="allergy-alert-copy">{{ orderAllergyAlertText }}</text>
+          </view>
+
           <LifeStageVersionSheet
             :visible="versionSheetVisible"
             :versions="lifeStageVersionOptions"
@@ -149,6 +162,30 @@
         @update-row="updatePackagePlanRow"
         @remove-row="removePackagePlanRow"
       />
+
+      <view v-if="autoAdjustedCycleNotice" class="auto-cycle-hint">
+        <text class="auto-cycle-hint-text">{{ autoAdjustedCycleNotice }}</text>
+      </view>
+
+      <view
+        v-if="!minimumOrderMet && displayDailyIntakeG > 0"
+        class="min-weight-recovery"
+      >
+        <button
+          v-if="shortestMinimumCycleDays && shortestMinimumCycleDays !== selectedCycleDays"
+          class="min-weight-btn min-weight-btn--primary"
+          @tap="switchToShortestMinimumCycle"
+        >
+          一键切到 {{ shortestMinimumCycleDays }} 天
+        </button>
+        <button
+          v-if="!isCustomPackagePlan"
+          class="min-weight-btn min-weight-btn--ghost"
+          @tap="openCustomForMinimumWeight"
+        >
+          自己定分装凑满 1000g
+        </button>
+      </view>
     </view>
 
     <view class="section ingredient-source-section" v-if="selectedDog">
@@ -431,7 +468,7 @@
         :disabled="!canBuyNow"
         @tap="buyNow"
       >
-        确认订单
+        去结算
       </button>
     </view>
     </block>
@@ -458,7 +495,9 @@ import {
   ORDER_CYCLE_OPTIONS,
   buildDefaultPackagePlan,
   estimateFeedDays,
+  findShortestMinimumCycleDays,
   isMinimumOrderMet,
+  pickRecommendedCycleDays,
   type PackagePlanItem,
 } from '../../utils/order-package-plan'
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
@@ -466,6 +505,13 @@ import QuickCyclePackagePlan from '@/components/package-plan/QuickCyclePackagePl
 import DogContextPanel from '@/components/dog/DogContextPanel.vue'
 import { trackFunnelEvent } from '../../utils/funnel'
 import { navigateToDogCreate } from '../../utils/dog-profile-entry'
+import { dogApi } from '../../api/dogs'
+import {
+  buildAllergyAlertMessage,
+  matchRecipeAllergens,
+  normalizeDogAllergenProfile,
+  type DogAllergenProfile,
+} from '../../utils/dog-allergy-match'
 
 interface Dog {
   id: string
@@ -498,6 +544,7 @@ interface Recipe {
   designSource?: string
   applicableLifeStages?: string[]
   targetHealthTags?: string[]
+  items?: Array<{ name?: string; ingredientName?: string }>
 }
 
 interface RecipeLifeStageVersion {
@@ -899,11 +946,81 @@ const minimumOrderMet = computed(() => isMinimumOrderMet(totalGrams.value))
  * 分装区当前的问题清单：有几个列几个。
  * 以前"每袋不足 30g"和"总重不足 1000g"是二选一显示，改完一个又冒一个。
  */
+const autoAdjustedCycleNotice = ref('')
+const dogCalcFailed = ref(false)
+const selectedDogAllergenProfile = ref<DogAllergenProfile | null>(null)
+let allergenProfileRequestSeq = 0
+let pendingDogRefreshOnShow = false
+
+const shortestMinimumCycleDays = computed(() =>
+  findShortestMinimumCycleDays({
+    dailyIntakeG: displayDailyIntakeG.value,
+    mealsPerDay: selectedDog.value?.mealsPerDay || 2,
+  }),
+)
+
+const orderAllergyMatch = computed(() => {
+  const namesFromRecipe = Array.isArray(recipe.value?.items)
+    ? recipe.value.items.map((item) => item?.name || item?.ingredientName || '')
+    : []
+  const namesFromPreview = displayIngredients.value.map((item) => item?.name || '')
+  return matchRecipeAllergens(
+    [...namesFromRecipe, ...namesFromPreview],
+    selectedDogAllergenProfile.value,
+  )
+})
+
+const orderAllergyAlertText = computed(() =>
+  buildAllergyAlertMessage(selectedDog.value?.name || '', orderAllergyMatch.value),
+)
+
+async function loadSelectedDogAllergenProfile(targetDogId: string) {
+  const seq = ++allergenProfileRequestSeq
+  if (!targetDogId) {
+    selectedDogAllergenProfile.value = null
+    return
+  }
+  try {
+    const res: any = await dogApi.allergenProfile(targetDogId)
+    if (seq !== allergenProfileRequestSeq || targetDogId !== selectedDogId.value) {
+      return
+    }
+    selectedDogAllergenProfile.value =
+      res?.code === 0 ? normalizeDogAllergenProfile(res.data) : null
+  } catch {
+    if (seq === allergenProfileRequestSeq) {
+      selectedDogAllergenProfile.value = null
+    }
+  }
+}
+
+function switchToShortestMinimumCycle() {
+  const targetDays = shortestMinimumCycleDays.value
+  if (!targetDays) return
+  if (isCustomPackagePlan.value) {
+    isCustomPackagePlan.value = false
+    showPackageEditor.value = false
+  }
+  selectCycle(targetDays)
+}
+
+function openCustomForMinimumWeight() {
+  if (!isCustomPackagePlan.value) {
+    autoAdjustedCycleNotice.value = ''
+    togglePackageEditor()
+  }
+}
+
+function retryDogCalc() {
+  if (!selectedDogId.value) return
+  loadDogCalcResult(selectedDogId.value)
+}
+
 const packagePlanWarnings = computed(() => {
   const list: string[] = []
   if (packagePlanValidationMessage.value) list.push(packagePlanValidationMessage.value)
   if (!minimumOrderMet.value) {
-    list.push(`当前 ${Math.round(totalGrams.value)}g，最低订购量为 1000g`)
+    list.push('1000g为最小制作重量，请确保订单总重大于1000g。')
   }
   return list
 })
@@ -992,7 +1109,22 @@ const lifeStageHistoryNote = computed(() => {
 })
 
 function goSuitableRecipes() {
-  uni.reLaunch({ url: '/pages/home/index' })
+  if (selectedDogRecipeLifeStage.value) {
+    try {
+      uni.setStorageSync('home_pending_life_stage_filter', {
+        lifeStage: selectedDogRecipeLifeStage.value,
+        label:
+          selectedDogRecipeLifeStageLabel.value ||
+          getLifeStageLabel(selectedDogRecipeLifeStage.value),
+      })
+    } catch {
+      // 存储失败不阻断回首页
+    }
+  }
+  uni.switchTab({
+    url: '/pages/home/index',
+    fail: () => uni.reLaunch({ url: '/pages/home/index' }),
+  })
 }
 const averagePricePerPackage = computed(() => {
   if (!pricePreview.value || totalPackages.value <= 0) return 0
@@ -1016,12 +1148,6 @@ const bottomPricePerPackageText = computed(() => {
   if (!minimumOrderMet.value) return `当前 ${Math.round(totalGrams.value)}g，暂不可下单`
   if (pricePreviewError.value) return '请稍后重试或切换分装/采购方案'
   if (!pricePreview.value || totalPackages.value <= 0) return '等待价格生成'
-
-  // 默认分装下「1 袋 = 1 顿」（袋数 = 餐次 × 天数），所以按"每餐"讲比按"每袋"讲更直观，
-  // 也是从首页「¥X/100g」到整单总价之间的那次换算。
-  if (!isCustomPackagePlan.value && isSinglePackageSpec.value) {
-    return `每餐约 ¥${averagePricePerPackage.value.toFixed(2)}`
-  }
 
   if (isSinglePackageSpec.value) {
     return `¥${averagePricePerPackage.value.toFixed(2)}/袋`
@@ -1192,6 +1318,7 @@ onMounted(async () => {
       await loadDogs({ silentSelection: true })
       await loadRecipeDetail()
       if (selectedDogId.value) {
+        void loadSelectedDogAllergenProfile(selectedDogId.value)
         loadDogCalcResult(selectedDogId.value)
       }
     } finally {
@@ -1470,9 +1597,12 @@ async function selectDog(dogId: string) {
   packagePlan.value = []
   displayDailyIntakeG.value = 0
   dogCalcResult.value = null
+  dogCalcFailed.value = false
+  autoAdjustedCycleNotice.value = ''
   packagePlanDogId.value = null
   pricePreviewError.value = ''
   resetPricePreviewState()
+  void loadSelectedDogAllergenProfile(dogId)
   await loadRecipeDetail()
   loadDogCalcResult(dogId)
   if (selectedLifeStageLabel.value) {
@@ -1486,6 +1616,7 @@ async function selectDog(dogId: string) {
 
 async function loadDogCalcResult(dogId: string) {
   const requestSeq = ++dogCalcRequestSeq
+  dogCalcFailed.value = false
   console.log('========== [RecipeOrder] loadDogCalcResult 开始 ==========')
   console.log('[调用参数]', {
     dogId,
@@ -1531,6 +1662,29 @@ async function loadDogCalcResult(dogId: string) {
 
       // 重新计算每日饭量：每餐饭量 × 每日餐数
       displayDailyIntakeG.value = result.perMealIntakeG * (selectedDog.value?.mealsPerDay || 2)
+      dogCalcFailed.value = false
+
+      // 小型犬自动选满 1000g 的最短周期（7 / 15 / 30 天），避免一进页就被起订量卡死
+      const hasBuyAgainPackageCount = Boolean(
+        isBuyAgainEntry.value && autoConfigParams.value.packageCount,
+      )
+      if (!isCustomPackagePlan.value && !hasBuyAgainPackageCount) {
+        const recommended = pickRecommendedCycleDays({
+          dailyIntakeG: displayDailyIntakeG.value,
+          mealsPerDay: selectedDog.value?.mealsPerDay || 2,
+          preferredDays: selectedCycleDays.value || DEFAULT_ORDER_CYCLE_DAYS,
+        })
+        if (recommended.autoAdjusted) {
+          selectedCycleDays.value = recommended.days
+          lastSelectedCycleDays.value = recommended.days
+          autoAdjustedCycleNotice.value = recommended.meetsMinimum
+            ? `已按${selectedDog.value?.name || '狗狗'}的饭量自动选择 ${recommended.days} 天（满足 1000g 最小制作重量）`
+            : ''
+        } else {
+          autoAdjustedCycleNotice.value = ''
+        }
+      }
+
       rebuildPackagePlan()
 
       console.log('[更新后]', {
@@ -1545,12 +1699,15 @@ async function loadDogCalcResult(dogId: string) {
 
       // 加载价格预览
       loadPricePreview()
+    } else if (requestSeq === dogCalcRequestSeq && dogId === selectedDogId.value) {
+      dogCalcFailed.value = true
     }
   } catch (error) {
     if (requestSeq !== dogCalcRequestSeq) {
       return
     }
 
+    dogCalcFailed.value = true
     console.error('Load dog calc error:', error)
 
     // 显示错误提示
@@ -1628,6 +1785,7 @@ function selectCycle(days: number) {
 
   selectedCycleDays.value = days
   lastSelectedCycleDays.value = days
+  autoAdjustedCycleNotice.value = ''
   showPackageEditor.value = false
   rebuildPackagePlan()
   pricePreviewError.value = ''
@@ -1804,6 +1962,7 @@ async function continueBuyNow() {
 }
 
 function goToCreateDog() {
+  pendingDogRefreshOnShow = true
   // 从订购流程建档：带回跳信息，建档成功后自动回到本页继续下单
   navigateToDogCreate({
     source: 'recipe_order',
@@ -1818,66 +1977,82 @@ let dogListLoadedOnce = false
 
 onShow(() => {
   if (!recipeId.value || !dogListLoadedOnce) return
-  // 从建档页返回且此前没有狗狗档案时，重新拉取狗狗列表（新档案会自动选中）
-  if (dogs.value.length === 0) {
-    loadDogs()
+  // 从建档页返回（包括首次建档或点击「+ 添加狗狗」新增二狗）时刷新列表并自动选中新狗狗
+  if (dogs.value.length === 0 || pendingDogRefreshOnShow) {
+    const shouldAutoSelectNewDog = pendingDogRefreshOnShow
+    const previousDogIds = new Set(dogs.value.map((dog) => dog.id))
+    pendingDogRefreshOnShow = false
+    void loadDogs({ silentSelection: shouldAutoSelectNewDog && previousDogIds.size > 0 }).then(() => {
+      if (shouldAutoSelectNewDog) {
+        const addedDog = dogs.value.find((dog) => !previousDogIds.has(dog.id))
+        if (addedDog) {
+          void selectDog(addedDog.id)
+        }
+      }
+    })
+  } else if (selectedDogId.value) {
+    void loadSelectedDogAllergenProfile(selectedDogId.value)
   }
 })
 </script>
 
 <style scoped>
 
-/* 营养标准背书卡（与食谱详情页同一展示方式） */
+/* 营养标准背书卡（紧凑胶囊版） */
 .standard-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 20rpx;
-  padding: 22rpx 24rpx;
+  margin-top: 10rpx;
+  padding: 10rpx 16rpx;
   background: linear-gradient(150deg, #fdf8ee 0%, #f6efe0 100%);
-  border: 1rpx solid rgba(176, 141, 79, 0.45);
-  border-radius: 16rpx;
-  box-shadow: 0 8rpx 22rpx rgba(176, 141, 79, 0.14);
+  border: 1rpx solid rgba(176, 141, 79, 0.4);
+  border-radius: 12rpx;
 }
 
 .standard-main {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: 10rpx;
+  min-width: 0;
 }
 
 .standard-badge {
-  width: 40rpx;
-  height: 40rpx;
+  width: 30rpx;
+  height: 30rpx;
   border-radius: 50%;
   background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
   color: #d8bc85;
-  font-size: 24rpx;
+  font-size: 20rpx;
   font-weight: 700;
   text-align: center;
-  line-height: 40rpx;
+  line-height: 30rpx;
+  flex-shrink: 0;
 }
 
 .standard-copy {
   display: flex;
   flex-direction: column;
-  gap: 4rpx;
+  gap: 2rpx;
+  min-width: 0;
 }
 
 .standard-title {
-  font-size: 28rpx;
+  font-size: 22rpx;
   font-weight: 700;
   color: #26261f;
 }
 
 .standard-sub {
-  font-size: 22rpx;
+  font-size: 20rpx;
   color: #968f6d;
 }
 
 .standard-toggle {
-  font-size: 24rpx;
+  font-size: 22rpx;
   color: #b08d4f;
+  flex-shrink: 0;
+  margin-left: 8rpx;
 }
 
 .standard-explain {
@@ -2052,11 +2227,24 @@ onShow(() => {
 
 .recipe-info-section {
   background-color: #fbfcf7;
-  margin-bottom: 20rpx;
-}.recipe-cover-image, .recipe-cover-placeholder {
-  width: 100%;
-  height: 360rpx;
-}.recipe-cover-placeholder {
+  margin-bottom: 16rpx;
+}
+
+.recipe-compact-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 20rpx;
+}
+
+.recipe-cover-image,
+.recipe-cover-placeholder {
+  width: 132rpx;
+  height: 132rpx;
+  border-radius: 14rpx;
+  flex-shrink: 0;
+}
+
+.recipe-cover-placeholder {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2064,34 +2252,118 @@ onShow(() => {
 }
 
 .hero-placeholder-text {
-  font-size: 32rpx;
+  font-size: 26rpx;
   color: #6b6653;
+}
+
+.recipe-compact-meta {
+  flex: 1;
+  min-width: 0;
 }
 
 .recipe-info-body {
-  padding: 28rpx 28rpx 32rpx;
-}.recipe-info-title {
+  padding: 20rpx 24rpx 22rpx;
+}
+
+.recipe-info-title {
   display: block;
-  font-size: 40rpx;
+  font-size: 32rpx;
   font-weight: 800;
   color: #26261f;
   line-height: 1.3;
-  text-align: center;
+  text-align: left;
 }
 
-/* 一句话卖点：与食谱详情页保持同一视觉语言 */
+/* 一句话卖点：紧凑单行展示 */
 .recipe-selling-point {
-  margin-top: 16rpx;
-  padding: 16rpx 20rpx;
+  margin-top: 8rpx;
+  padding: 6rpx 12rpx;
   background: rgba(176, 141, 79, 0.08);
-  border-left: 6rpx solid #b08d4f;
-  border-radius: 10rpx;
+  border-left: 4rpx solid #b08d4f;
+  border-radius: 8rpx;
 }
 
 .recipe-selling-point-text {
-  font-size: 26rpx;
-  line-height: 1.55;
+  font-size: 22rpx;
+  line-height: 1.45;
   color: #6b6653;
+}
+
+.allergy-alert-card {
+  margin-top: 14rpx;
+  padding: 16rpx 20rpx;
+  background-color: #fdf6ec;
+  border: 1rpx solid rgba(176, 141, 79, 0.45);
+  border-left: 6rpx solid #b08d4f;
+  border-radius: 12rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.allergy-alert-card--confirmed {
+  background-color: #fdf3f0;
+  border-color: rgba(180, 85, 63, 0.4);
+  border-left-color: #b4553f;
+}
+
+.allergy-alert-title {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #b4553f;
+}
+
+.allergy-alert-copy {
+  font-size: 23rpx;
+  line-height: 1.55;
+  color: #26261f;
+}
+
+.auto-cycle-hint {
+  margin-top: 14rpx;
+  padding: 12rpx 18rpx;
+  background-color: #eef2e4;
+  border: 1rpx solid #d4dcc0;
+  border-radius: 10rpx;
+}
+
+.auto-cycle-hint-text {
+  font-size: 22rpx;
+  line-height: 1.5;
+  color: #1e3a2f;
+}
+
+.min-weight-recovery {
+  margin-top: 14rpx;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.min-weight-btn {
+  margin: 0;
+  height: 64rpx;
+  line-height: 64rpx;
+  padding: 0 24rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  border: none;
+}
+
+.min-weight-btn::after {
+  border: none;
+}
+
+.min-weight-btn--primary {
+  background-color: #1e3a2f;
+  color: #f3eddd;
+}
+
+.min-weight-btn--ghost {
+  background-color: #f6efe0;
+  color: #8a6b33;
+  border: 1rpx solid rgba(176, 141, 79, 0.45);
 }
 
 /* ===== 交付与保障 ===== */

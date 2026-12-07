@@ -239,15 +239,16 @@ describe('recipe detail nutrition report regressions', () => {
     expect(templateSource).not.toContain('class="tags-row"')
   })
 
-  it('does not render a customer service entry on recipe detail', () => {
+  it('renders an inline customer service entry in the bottom bar without floating button', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/recipe-detail/index.vue'),
       'utf-8',
     )
 
     expect(source).not.toContain('<CustomerServiceFloatButton')
-    expect(source).not.toContain("source-type=\"PRODUCT\"")
     expect(source).not.toContain("import CustomerServiceFloatButton")
+    expect(source).toContain('<CustomerServiceInlineButton')
+    expect(source).toContain('source-type="PRODUCT"')
   })
 
   it('renders food nutrition state labels separately from preparation methods', () => {
@@ -605,5 +606,19 @@ describe('recipe detail · pinRecipe 锁版入口（2026-11-15）', () => {
     expect(source).toContain('无需另买补剂')
     expect(source).toContain('蒸 / 炖 / 低温慢煮熟透后再喂食')
     expect(source).toContain('购买成品鲜食时，厨房已按配方为您配齐并添加全部营养素')
+  })
+
+  it('wires dog allergy alert, unlogged login prompt, add-dog chip, and suitable-recipe filter handoff', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/pages/recipe-detail/index.vue'),
+      'utf-8',
+    )
+
+    expect(source).toContain('recipeAllergyMatch')
+    expect(source).toContain('过敏原提醒')
+    expect(source).toContain(':unauthenticated="!hasToken"')
+    expect(source).toContain(':show-add-chip="hasToken"')
+    expect(source).toContain('@login="goLoginForDetail"')
+    expect(source).toContain('home_pending_life_stage_filter')
   })
 })

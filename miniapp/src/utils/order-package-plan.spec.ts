@@ -5,8 +5,10 @@ import {
   ORDER_CYCLE_OPTIONS,
   buildDefaultPackagePlan,
   estimateFeedDays,
+  findShortestMinimumCycleDays,
   getPackagePlanTotal,
   isMinimumOrderMet,
+  pickRecommendedCycleDays,
 } from './order-package-plan'
 
 describe('order-package-plan miniapp helper', () => {
@@ -93,4 +95,36 @@ describe('order-package-plan miniapp helper', () => {
     expect(estimateFeedDays(0, 300)).toBe('-')
   })
 
+  it('auto-selects shortest cycle meeting 1000g for small dogs without changing qualifying cycles', () => {
+    // 每日 200g -> 7 天 1400g 已满足，不自动改动
+    expect(
+      pickRecommendedCycleDays({ dailyIntakeG: 200, mealsPerDay: 2, preferredDays: 7 }),
+    ).toEqual({
+      days: 7,
+      autoAdjusted: false,
+      totalGrams: 1400,
+      meetsMinimum: true,
+    })
+
+    // 每日 100g（小型犬）-> 7 天仅 700g，自动选 15 天（1500g）
+    expect(
+      pickRecommendedCycleDays({ dailyIntakeG: 100, mealsPerDay: 2, preferredDays: 7 }),
+    ).toEqual({
+      days: 15,
+      autoAdjusted: true,
+      totalGrams: 1500,
+      meetsMinimum: true,
+    })
+
+    // 每日 60g（超小型犬）-> 7 天 420g、15 天 900g，自动选 30 天（1800g）
+    expect(
+      pickRecommendedCycleDays({ dailyIntakeG: 60, mealsPerDay: 2, preferredDays: 7 }),
+    ).toEqual({
+      days: 30,
+      autoAdjusted: true,
+      totalGrams: 1800,
+      meetsMinimum: true,
+    })
+    expect(findShortestMinimumCycleDays({ dailyIntakeG: 60, mealsPerDay: 2 })).toBe(30)
+  })
 })

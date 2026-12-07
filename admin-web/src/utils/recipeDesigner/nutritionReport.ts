@@ -120,6 +120,43 @@ export function nutrientRowStatusClass(status?: string | null): string {
   }
 }
 
+export function clinicalAdjustmentStatusMeta(status?: string | null): {
+  label: string
+  tagType: 'success' | 'danger' | 'warning' | 'info'
+} {
+  switch (String(status ?? '').trim().toUpperCase()) {
+    case 'COMPLIANT':
+      return { label: '达标', tagType: 'success' }
+    case 'DEFICIENT':
+      return { label: '偏低', tagType: 'danger' }
+    case 'EXCESS':
+      return { label: '超标', tagType: 'warning' }
+    case 'MISSING_DATA':
+      return { label: '缺数据', tagType: 'info' }
+    default:
+      return { label: '参考', tagType: 'info' }
+  }
+}
+
+export function formatClinicalAdjustmentBasis(row: {
+  planSource?: string | null
+  planBasis?: string | null
+}): string {
+  const parts = [row.planSource, row.planBasis]
+    .map((item) => String(item ?? '').trim())
+    .filter(Boolean)
+  return parts.join(' · ') || '-'
+}
+
+export function hasChangedBound(
+  currentLabel?: string | null,
+  baseLabel?: string | null
+): boolean {
+  const base = String(baseLabel ?? '').trim()
+  const current = String(currentLabel ?? '').trim()
+  return Boolean(base) && base !== current
+}
+
 /**
  * 是否展示生成时间 / 内容版本。
  * 没有信封（加载中 / 还没请求）或从未生成过报告时都不展示。

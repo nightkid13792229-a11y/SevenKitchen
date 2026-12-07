@@ -86,6 +86,19 @@ describe('营养报告抽屉', () => {
     expect(drawer).toContain('nutrientRowStatusClass(row.status)')
   })
 
+  it('有临床加严约束时顶部展示「本单临床加严约束」并在明细行标注「临床加严」与原标准对照', () => {
+    expect(drawer).toContain('v-if="clinicalAdjustments.length > 0"')
+    expect(drawer).toContain('本单临床加严约束')
+    expect(drawer).toContain('row.baseRangeLabel')
+    expect(drawer).toContain('row.targetRangeLabel')
+    expect(drawer).toContain('row.currentWithUnitLabel')
+    expect(drawer).toContain('formatClinicalAdjustmentBasis(row)')
+    expect(drawer).toContain('v-if="row.overriddenByPlan"')
+    expect(drawer).toContain('>临床加严</el-tag>')
+    expect(drawer).toContain('hasChangedBound(row.minLabel, row.baseMinLabel)')
+    expect(drawer).toContain('hasChangedBound(row.maxLabel, row.baseMaxLabel)')
+  })
+
   it('加载 / 错误 / 空报告都有可交互状态，且不跳转路由', () => {
     expect(drawer).toContain('props.loading')
     expect(drawer).toContain('el-skeleton')

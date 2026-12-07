@@ -180,10 +180,12 @@ export interface SnapshotNutritionReport {
   macroRows: SnapshotNutritionReportRow[];
   energyDensityRows: SnapshotNutritionReportRow[];
   nutrientSections: Record<string, SnapshotNutrientSection>;
+  /** 仅当存在专属营养目标调整时冻结，供顾客端展示「专属调整」对照 */
+  clinicalAdjustments?: SnapshotNutritionReportRow[];
 }
 
 export interface SnapshotNutritionReportRow {
-  [key: string]: string | undefined;
+  [key: string]: string | boolean | undefined;
 }
 
 export interface SnapshotNutrientSection {

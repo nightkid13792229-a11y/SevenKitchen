@@ -301,6 +301,28 @@ export interface DraftNutritionReportNutrientRow {
   dryMatterLabel: string
   /** COMPLIANT / DEFICIENT / EXCESS / MISSING_DATA 等 */
   status?: string
+  overriddenByPlan?: boolean
+  baseMinLabel?: string
+  baseMaxLabel?: string
+  planSource?: string | null
+  planBasis?: string | null
+}
+
+export interface DraftNutritionReportClinicalAdjustmentRow {
+  key: string
+  name: string
+  unit: string
+  minLabel: string
+  maxLabel: string
+  targetRangeLabel: string
+  baseMinLabel: string
+  baseMaxLabel: string
+  baseRangeLabel: string
+  currentLabel: string
+  currentWithUnitLabel: string
+  status?: string
+  planSource?: string | null
+  planBasis?: string | null
 }
 
 export interface DraftNutritionReportNutrientSection {
@@ -315,6 +337,7 @@ export interface DraftNutritionReport {
   macroRows: DraftNutritionReportMacroRow[]
   energyDensityRows: DraftNutritionReportEnergyDensityRow[]
   nutrientSections: Record<string, DraftNutritionReportNutrientSection>
+  clinicalAdjustments?: DraftNutritionReportClinicalAdjustmentRow[]
 }
 
 /**

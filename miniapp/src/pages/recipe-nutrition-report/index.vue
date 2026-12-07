@@ -42,6 +42,50 @@
         <text class="report-title">营养报告</text>
       </view>
 
+      <view v-if="clinicalAdjustments.length > 0" class="section adjustment-section">
+        <view class="adjustment-head">
+          <text class="section-title adjustment-title">专属营养目标调整</text>
+          <text class="adjustment-badge">专属调整</text>
+        </view>
+        <text class="adjustment-intro">
+          结合爱犬的体质与健康档案，以下指标在通用标准基础上做了针对性调整：
+        </text>
+        <view class="adjustment-list">
+          <view
+            v-for="item in clinicalAdjustments"
+            :key="item.key || item.name"
+            class="adjustment-card"
+          >
+            <view class="adjustment-card-top">
+              <text class="adjustment-name">{{ item.name }}</text>
+              <text :class="['adjustment-pill', getAdjustmentPillClass(item.status)]">
+                {{ getAdjustmentStatusText(item.status) }}
+              </text>
+            </view>
+            <view class="adjustment-metrics">
+              <view class="adjustment-metric">
+                <text class="adjustment-metric-label">通用标准</text>
+                <text class="adjustment-metric-value adjustment-metric-muted">
+                  {{ item.baseRangeLabel || '-' }}
+                </text>
+              </view>
+              <view class="adjustment-metric">
+                <text class="adjustment-metric-label">专属目标</text>
+                <text class="adjustment-metric-value adjustment-metric-target">
+                  {{ item.targetRangeLabel || '-' }}
+                </text>
+              </view>
+              <view class="adjustment-metric">
+                <text class="adjustment-metric-label">本食谱含量</text>
+                <text class="adjustment-metric-value adjustment-metric-current">
+                  {{ item.currentWithUnitLabel || item.currentLabel || '-' }}
+                </text>
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+
       <view v-if="ingredientRows.length > 0" class="section">
         <text class="section-title">食谱原料清单</text>
         <view class="compact-report-table-wrap">
@@ -113,10 +157,25 @@
               <text class="table-cell report-number-cell">{{ section.dryMatterHeader || '/100gDM' }}</text>
             </view>
             <view v-for="row in section.rows" :key="row.key || row.name" :class="['table-row', getRowStatusClass(row)]">
-              <text class="table-cell nutrient-name-cell">{{ row.name }}</text>
+              <view class="table-cell nutrient-name-cell nutrient-name-stack">
+                <text class="nutrient-name-text">{{ row.name }}</text>
+                <text v-if="row.overriddenByPlan" class="row-adjustment-tag">专属调整</text>
+              </view>
               <text class="table-cell unit-cell">{{ row.unit || '-' }}</text>
-              <text class="table-cell report-number-cell">{{ row.minLabel }}</text>
-              <text class="table-cell report-number-cell">{{ row.maxLabel }}</text>
+              <view class="table-cell report-number-cell bound-stack">
+                <text>{{ row.minLabel }}</text>
+                <text
+                  v-if="row.overriddenByPlan && hasChangedBound(row.minLabel, row.baseMinLabel)"
+                  class="bound-base-text"
+                >原 {{ row.baseMinLabel }}</text>
+              </view>
+              <view class="table-cell report-number-cell bound-stack">
+                <text>{{ row.maxLabel }}</text>
+                <text
+                  v-if="row.overriddenByPlan && hasChangedBound(row.maxLabel, row.baseMaxLabel)"
+                  class="bound-base-text"
+                >原 {{ row.baseMaxLabel }}</text>
+              </view>
               <text class="table-cell report-number-cell report-current-cell">{{ row.currentLabel }}</text>
               <text class="table-cell report-number-cell">{{ row.dryMatterLabel || '-' }}</text>
             </view>
@@ -129,6 +188,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
 import { fetchDelivery } from '../../api/custom-recipe'
 import {
@@ -142,6 +202,7 @@ interface NutritionReport {
   macroRows?: Array<Record<string, any>>
   energyDensityRows?: Array<Record<string, any>>
   nutrientSections?: Record<string, NutritionSection>
+  clinicalAdjustments?: Array<Record<string, any>>
 }
 
 interface NutritionSection {
@@ -172,6 +233,11 @@ const STATIC_LOGO_SRC = '/static/logo.png'
 const ingredientRows = computed(() => report.value?.ingredientRows || [])
 const macroRows = computed(() => report.value?.macroRows || [])
 const energyDensityRows = computed(() => report.value?.energyDensityRows || [])
+const clinicalAdjustments = computed(() =>
+  Array.isArray(report.value?.clinicalAdjustments)
+    ? report.value!.clinicalAdjustments!
+    : [],
+)
 const standardName = computed(() => {
   const standard = recipe.value?.nutritionDetailedData?.standard || recipe.value?.nutritionStandard
   const scenario = recipe.value?.nutritionDetailedData?.scenario
@@ -186,13 +252,40 @@ const nutrientSections = computed(() => {
     .filter((section) => section && Array.isArray(section.rows) && section.rows.length > 0)
 })
 
+let initialLoadTriggered = false
+
+function safeDecodeParam(value: unknown): string {
+  const raw = typeof value === 'string' ? value.trim() : ''
+  if (!raw) return ''
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
+function initFromOptions(options?: Record<string, unknown> | null) {
+  if (initialLoadTriggered) return
+  initialLoadTriggered = true
+  recipeId.value = safeDecodeParam(options?.recipeId)
+  shareToken.value = safeDecodeParam(options?.shareToken)
+  orderId.value = safeDecodeParam(options?.orderId)
+  reload()
+}
+
+onLoad((options) => {
+  initFromOptions(options as Record<string, unknown> | undefined)
+})
+
 onMounted(() => {
+  if (initialLoadTriggered) return
   const pages = getCurrentPages()
   const currentPage = pages[pages.length - 1] as any
-  recipeId.value = currentPage.options?.recipeId || ''
-  shareToken.value = currentPage.options?.shareToken || ''
-  orderId.value = currentPage.options?.orderId || ''
-  reload()
+  initFromOptions({
+    recipeId: currentPage?.options?.recipeId || '',
+    shareToken: currentPage?.options?.shareToken || '',
+    orderId: currentPage?.options?.orderId || '',
+  })
 })
 
 /** 重试按钮与首次加载共用：带订单号走交付快照，否则走食谱活行 */
@@ -310,6 +403,30 @@ function getRowStatusClass(row: Record<string, any>) {
     INFO: 'status-info',
   }
   return map[String(row.status || '')] || ''
+}
+
+function getAdjustmentStatusText(status: unknown): string {
+  const code = String(status ?? '').trim().toUpperCase()
+  const map: Record<string, string> = {
+    COMPLIANT: '已达标',
+    DEFICIENT: '偏低',
+    EXCESS: '偏高',
+    MISSING_DATA: '待补充',
+  }
+  return map[code] || '已设定'
+}
+
+function getAdjustmentPillClass(status: unknown): string {
+  const code = String(status ?? '').trim().toUpperCase()
+  if (code === 'COMPLIANT') return 'adjustment-pill--ok'
+  if (code === 'DEFICIENT' || code === 'EXCESS') return 'adjustment-pill--warn'
+  return 'adjustment-pill--neutral'
+}
+
+function hasChangedBound(currentLabel: unknown, baseLabel: unknown): boolean {
+  const base = String(baseLabel ?? '').trim()
+  const current = String(currentLabel ?? '').trim()
+  return Boolean(base) && base !== current
 }
 </script>
 
@@ -590,5 +707,164 @@ function getRowStatusClass(row: Record<string, any>) {
   color: #26261f;
   font-size: 26rpx;
   font-weight: 700;
+}
+
+.adjustment-section {
+  background: #faf6ec;
+  border-color: #e6d7b8;
+}
+
+.adjustment-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 10rpx;
+}
+
+.adjustment-title {
+  margin-bottom: 0;
+}
+
+.adjustment-badge {
+  flex-shrink: 0;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: #f2e2be;
+  color: #7c5616;
+  font-size: 22rpx;
+  font-weight: 700;
+}
+
+.adjustment-intro {
+  display: block;
+  margin-bottom: 20rpx;
+  color: #6b6653;
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+
+.adjustment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+
+.adjustment-card {
+  padding: 20rpx;
+  border-radius: 18rpx;
+  background: #fbfcf7;
+  border: 1rpx solid #e8dec8;
+}
+
+.adjustment-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 14rpx;
+}
+
+.adjustment-name {
+  color: #26261f;
+  font-size: 28rpx;
+  font-weight: 700;
+}
+
+.adjustment-pill {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.adjustment-pill--ok {
+  background: #e7f3eb;
+  color: #266143;
+}
+
+.adjustment-pill--warn {
+  background: #faeae6;
+  color: #b4553f;
+}
+
+.adjustment-pill--neutral {
+  background: #eff1e8;
+  color: #6b6653;
+}
+
+.adjustment-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.adjustment-metric {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.adjustment-metric-label {
+  flex: 0 0 130rpx;
+  color: #7b7562;
+  font-size: 23rpx;
+}
+
+.adjustment-metric-value {
+  flex: 1;
+  text-align: right;
+  font-size: 24rpx;
+  word-break: break-word;
+}
+
+.adjustment-metric-muted {
+  color: #8c8672;
+}
+
+.adjustment-metric-target {
+  color: #8a5c12;
+  font-weight: 700;
+}
+
+.adjustment-metric-current {
+  color: #26261f;
+  font-weight: 700;
+}
+
+.nutrient-name-stack {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6rpx;
+}
+
+.nutrient-name-text {
+  color: inherit;
+}
+
+.row-adjustment-tag {
+  display: inline-block;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: #f2e2be;
+  color: #7c5616;
+  font-size: 20rpx;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.bound-stack {
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2rpx;
+}
+
+.bound-base-text {
+  color: #968f6d;
+  font-size: 20rpx;
+  font-weight: 400;
 }
 </style>

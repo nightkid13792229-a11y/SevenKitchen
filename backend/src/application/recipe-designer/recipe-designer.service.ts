@@ -168,6 +168,7 @@ import {
 } from './agent/dog-history';
 import type { AgentDogRecipeHistoryContext } from './agent/dog-history';
 import { buildPlanTargetOverrides } from './agent/plan-target-overrides';
+import { buildPublishedClinicalAdjustments } from '../../domain/recipe-designer/published-nutrition-report';
 import type { AgentNutritionPlan } from './agent/propose-plan';
 import { AllergenVocabularyService } from '../health/allergen-vocabulary.service';
 import { IngredientPreparationHistoryService } from '../recipe/ingredient-preparation-history.service';
@@ -11236,6 +11237,7 @@ export class RecipeDesignerService {
       macroRows: this.buildPublishedMacroReportRows(assessment),
       energyDensityRows: this.buildPublishedEnergyDensityRows(assessment),
       nutrientSections: this.buildPublishedNutrientSections(assessment),
+      clinicalAdjustments: buildPublishedClinicalAdjustments(assessment),
     };
   }
 

@@ -86,4 +86,5 @@ export interface SetarNutritionReport {
   macroRows?: Array<Record<string, unknown>>;
   energyDensityRows?: Array<Record<string, unknown>>;
   nutrientSections?: Record<string, unknown>;
+  clinicalAdjustments?: Array<Record<string, unknown>>;
 }

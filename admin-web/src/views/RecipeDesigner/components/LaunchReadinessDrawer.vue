@@ -1008,12 +1008,21 @@ async function openNutritionReport(): Promise<void> {
   reportDrawerVisible.value = true
 
   try {
-    const snapshot = needsGenerate
+    let snapshot = needsGenerate
       ? await recipeDesignerApi.generateDraftNutritionReport(props.draftId)
       : await recipeDesignerApi.getDraftNutritionReport(props.draftId)
+    let regenerated = needsGenerate
+    if (
+      !needsGenerate &&
+      snapshot?.report &&
+      !Array.isArray(snapshot.report.clinicalAdjustments)
+    ) {
+      snapshot = await recipeDesignerApi.generateDraftNutritionReport(props.draftId)
+      regenerated = true
+    }
     if (seq !== reportRequestSeq) return
     reportSnapshot.value = snapshot
-    if (needsGenerate) {
+    if (regenerated) {
       void loadReadiness()
     }
   } catch {

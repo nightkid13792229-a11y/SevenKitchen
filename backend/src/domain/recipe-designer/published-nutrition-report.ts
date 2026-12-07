@@ -110,6 +110,23 @@ export function buildPublishedNutritionDetailedData(
   };
 }
 
+export type PublishedClinicalAdjustmentRow = {
+  key: string;
+  name: string;
+  unit: string;
+  minLabel: string;
+  maxLabel: string;
+  targetRangeLabel: string;
+  baseMinLabel: string;
+  baseMaxLabel: string;
+  baseRangeLabel: string;
+  currentLabel: string;
+  currentWithUnitLabel: string;
+  status: string;
+  planSource: string | null;
+  planBasis: string | null;
+};
+
 export function buildPublishedNutritionReport(input: {
   items: PublishedReportItemInput[];
   assessment: DesignRecipeAssessmentResult;
@@ -120,7 +137,97 @@ export function buildPublishedNutritionReport(input: {
     macroRows: buildMacroReportRows(assessment),
     energyDensityRows: buildEnergyDensityRows(assessment),
     nutrientSections: buildNutrientSections(assessment),
+    clinicalAdjustments: buildPublishedClinicalAdjustments(assessment),
   };
+}
+
+/**
+ * 汇总本单已生效的临床加严 / 专属营养目标调整（覆盖宏量与微量/比例全项）。
+ *
+ * 宏量营养素（蛋白质/脂肪/膳食纤维/碳水）不在四类营养素分区里，
+ * 通过本数组统一透出给 Web 端「营养报告（临床加严）」与顾客端「营养报告（专属调整）」。
+ */
+export function buildPublishedClinicalAdjustments(
+  assessment: DesignRecipeAssessmentResult,
+): PublishedClinicalAdjustmentRow[] {
+  const rows: PublishedClinicalAdjustmentRow[] = [];
+  for (const group of assessment.groupedEntries ?? []) {
+    const entry = group.overriddenByPlan
+      ? group
+      : group.details?.find((detail) => detail.overriddenByPlan);
+    if (!entry || !entry.overriddenByPlan) continue;
+
+    const ratio = isRatioEntry(entry);
+    const unitWithBasis = formatClinicalAdjustmentUnit(entry);
+    const unitSuffix = ratio ? '' : unitWithBasis ? ` ${unitWithBasis}` : '';
+    const minLabel = formatNutrientValue(entry.minValue, ratio);
+    const maxLabel = formatNutrientValue(entry.maxValue, ratio);
+    const baseMinLabel = formatNutrientValue(entry.baseMinValue ?? null, ratio);
+    const baseMaxLabel = formatNutrientValue(entry.baseMaxValue ?? null, ratio);
+    const currentLabel = formatNutrientValue(entry.currentValue, ratio);
+
+    rows.push({
+      key: entry.nutrientKey,
+      name: entry.label,
+      unit: unitWithBasis,
+      minLabel,
+      maxLabel,
+      targetRangeLabel: formatAdjustmentRangeLabel(
+        entry.minValue,
+        entry.maxValue,
+        ratio,
+        unitSuffix,
+      ),
+      baseMinLabel,
+      baseMaxLabel,
+      baseRangeLabel: formatAdjustmentRangeLabel(
+        entry.baseMinValue ?? null,
+        entry.baseMaxValue ?? null,
+        ratio,
+        unitSuffix,
+      ),
+      currentLabel,
+      currentWithUnitLabel:
+        currentLabel === '-' ? '-' : `${currentLabel}${unitSuffix}`,
+      status: entry.status,
+      planSource: entry.planSource ?? null,
+      planBasis: entry.planBasis ?? null,
+    });
+  }
+  return rows;
+}
+
+function formatClinicalAdjustmentUnit(entry: AssessmentEntry): string {
+  if (isRatioEntry(entry)) return '比例';
+  const unit = String(entry.unit ?? '').trim();
+  if (entry.expressionBasis === 'PER_1000_KCAL_ME') {
+    return unit ? `${unit}/1000kcal` : '/1000kcal';
+  }
+  if (entry.expressionBasis === 'PER_100G_DRY_MATTER') {
+    if (unit === '%') return '% DM';
+    return unit ? `${unit}/100gDM` : '/100gDM';
+  }
+  return unit || '-';
+}
+
+function formatAdjustmentRangeLabel(
+  minValue: number | null,
+  maxValue: number | null,
+  ratio: boolean,
+  unitSuffix: string,
+): string {
+  const hasMin = minValue !== null && Number.isFinite(minValue);
+  const hasMax = maxValue !== null && Number.isFinite(maxValue);
+  if (hasMin && hasMax) {
+    return `${formatNutrientValue(minValue, ratio)}–${formatNutrientValue(maxValue, ratio)}${unitSuffix}`;
+  }
+  if (hasMin) {
+    return `≥ ${formatNutrientValue(minValue, ratio)}${unitSuffix}`;
+  }
+  if (hasMax) {
+    return `≤ ${formatNutrientValue(maxValue, ratio)}${unitSuffix}`;
+  }
+  return '无限制';
 }
 
 function buildIngredientReportRows(
@@ -335,6 +442,15 @@ function buildNutrientReportRow(
       ? ''
       : formatReportNumber(dryMatterEntry?.currentValue ?? null),
     status: entry.status,
+    ...(entry.overriddenByPlan
+      ? {
+          overriddenByPlan: true,
+          baseMinLabel: formatNutrientValue(entry.baseMinValue ?? null, ratio),
+          baseMaxLabel: formatNutrientValue(entry.baseMaxValue ?? null, ratio),
+          planSource: entry.planSource ?? null,
+          planBasis: entry.planBasis ?? null,
+        }
+      : {}),
   };
 }
 

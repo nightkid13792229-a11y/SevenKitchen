@@ -753,6 +753,9 @@ export class RecipeAgentService implements OnModuleInit {
         status: 'WAITING_USER',
       },
     });
+    if (confirm) {
+      await this.invalidateDraftNutritionReport(draftId);
+    }
     let detailLines: string;
     if (!confirm) {
       // 未确认时下方紧接着展示完整的待确认方案卡片，消息只做简短引导，避免重复罗列约束清单。
@@ -785,6 +788,31 @@ export class RecipeAgentService implements OnModuleInit {
       sessionId: session.id,
       planSourceDraftId: hist.sourceDraftId,
     };
+  }
+
+  /**
+   * 营养方案生效或修订后，把草稿已缓存的营养报告标记为过期（置空 nutritionReportRevision），
+   * 确保下次点击「查看营养报告」自动按最新临床约束重新生成，而不影响 contentRevision 乐观锁。
+   */
+  private async invalidateDraftNutritionReport(draftId: string): Promise<void> {
+    if (typeof this.prisma.designRecipe?.updateMany !== 'function') return;
+    try {
+      await this.prisma.designRecipe.updateMany({
+        where: {
+          id: draftId,
+          nutritionReportRevision: { not: null },
+        },
+        data: {
+          nutritionReportRevision: null,
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `草稿 ${draftId} 临床方案变更后失效旧营养报告缓存失败：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   /**
@@ -827,6 +855,7 @@ export class RecipeAgentService implements OnModuleInit {
         status: 'WAITING_USER',
       },
     });
+    await this.invalidateDraftNutritionReport(draftId);
     await this.appendMessage(
       session.id,
       'ASSISTANT',
@@ -1229,6 +1258,7 @@ export class RecipeAgentService implements OnModuleInit {
             status: 'WAITING_USER',
           },
         });
+        await this.invalidateDraftNutritionReport(draftId);
         const startMessage =
           current !== 'PLAN'
             ? '方案已确认。请按新方案核对当前配方与热密/宏量，必要时用 edit_recipe 调整；不要重造方案。'
@@ -1253,6 +1283,7 @@ export class RecipeAgentService implements OnModuleInit {
           status: 'WAITING_USER',
         },
       });
+      await this.invalidateDraftNutritionReport(draftId);
       await this.startOrQueue({
         draftId,
         actor,
@@ -2224,6 +2255,7 @@ export class RecipeAgentService implements OnModuleInit {
                 citationAudit: citationAudit as never,
               },
             });
+            await this.invalidateDraftNutritionReport(draftId);
             await this.appendMessage(
               sessionId,
               'ASSISTANT',

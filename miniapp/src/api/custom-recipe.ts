@@ -141,10 +141,11 @@ export interface DeliveryNutritionReport {
   macroRows: Array<DeliveryReportRow>;
   energyDensityRows: Array<DeliveryReportRow>;
   nutrientSections: Record<string, DeliveryNutrientSection>;
+  clinicalAdjustments?: Array<DeliveryReportRow>;
 }
 
-/** 报告里的一行：字段随分区不同（原料名 / 数值标签 / 标准上下限…） */
-export type DeliveryReportRow = Record<string, string | undefined>;
+/** 报告里的一行：字段随分区不同（原料名 / 数值标签 / 标准上下限 / 专属调整标记…） */
+export type DeliveryReportRow = Record<string, string | boolean | undefined>;
 
 export interface DeliveryNutrientSection {
   /** 分区键（minerals / vitamins / aminoAcids / fattyAcids）—— 报告页的列表 key */

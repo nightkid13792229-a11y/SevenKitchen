@@ -198,6 +198,23 @@ const NUTRIENT_ROW_FIELDS = [
   'currentLabel',
   'dryMatterLabel',
   'status',
+  'baseMinLabel',
+  'baseMaxLabel',
+] as const;
+
+const CLINICAL_ADJUSTMENT_ROW_FIELDS = [
+  'key',
+  'name',
+  'unit',
+  'minLabel',
+  'maxLabel',
+  'targetRangeLabel',
+  'baseMinLabel',
+  'baseMaxLabel',
+  'baseRangeLabel',
+  'currentLabel',
+  'currentWithUnitLabel',
+  'status',
 ] as const;
 
 function pickStringFields(
@@ -225,6 +242,28 @@ function readReportRows(
     .filter((row) => Object.keys(row).length > 0);
 }
 
+function readNutrientSectionRows(
+  value: unknown,
+): Array<Record<string, string | boolean>> {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((row): row is Record<string, unknown> => isRecord(row))
+    .map((row) => {
+      const picked: Record<string, string | boolean> = pickStringFields(
+        row,
+        NUTRIENT_ROW_FIELDS,
+      );
+      if (row.overriddenByPlan === true) {
+        picked.overriddenByPlan = true;
+      } else {
+        delete picked.baseMinLabel;
+        delete picked.baseMaxLabel;
+      }
+      return picked;
+    })
+    .filter((row) => Object.keys(row).length > 0);
+}
+
 export function readDeliveryNutritionReport(
   detailed: unknown,
 ): SnapshotNutritionReport | null {
@@ -249,7 +288,7 @@ export function readDeliveryNutritionReport(
   for (const key of REPORT_SECTION_KEYS) {
     const section = rawSections[key];
     if (!isRecord(section)) continue;
-    const rows = readReportRows(section.rows, NUTRIENT_ROW_FIELDS);
+    const rows = readNutrientSectionRows(section.rows);
     if (rows.length === 0) continue;
     nutrientSections[key] = {
       // 分区键要一起冻结：报告页拿它当列表 key
@@ -263,14 +302,26 @@ export function readDeliveryNutritionReport(
     };
   }
 
+  const clinicalAdjustments = readReportRows(
+    report.clinicalAdjustments,
+    CLINICAL_ADJUSTMENT_ROW_FIELDS,
+  );
+
   const hasAnything =
     ingredientRows.length > 0 ||
     macroRows.length > 0 ||
     energyDensityRows.length > 0 ||
-    Object.keys(nutrientSections).length > 0;
+    Object.keys(nutrientSections).length > 0 ||
+    clinicalAdjustments.length > 0;
   if (!hasAnything) return null;
 
-  return { ingredientRows, macroRows, energyDensityRows, nutrientSections };
+  return {
+    ingredientRows,
+    macroRows,
+    energyDensityRows,
+    nutrientSections,
+    ...(clinicalAdjustments.length > 0 ? { clinicalAdjustments } : {}),
+  };
 }
 
 /** 报告头要显示的场景（如 `EARLY_GROWTH_REPRODUCTION`）；没有就不写 */

@@ -62,7 +62,7 @@ describe('营养报告页 · 交付快照优先', () => {
   );
 
   it('带订单号时从交付快照取报告', () => {
-    expect(source).toContain("currentPage.options?.orderId");
+    expect(source).toContain('options?.orderId');
     expect(source).toContain('loadFromDeliverySnapshot');
     expect(source).toContain('fetchDelivery(orderId.value');
     expect(source).toContain('selectFrozenNutritionReport');
@@ -72,6 +72,16 @@ describe('营养报告页 · 交付快照优先', () => {
     );
     // 只要这一份（整批会白下几十 KB）
     expect(source).toContain('singleItem: true');
+  });
+
+  it('存在专属调整时展示「专属调整」对照卡与明细标签，不展示偏医用的「临床加严」措辞', () => {
+    expect(source).toContain('v-if="clinicalAdjustments.length > 0"');
+    expect(source).toContain('专属营养目标调整');
+    expect(source).toContain('专属调整');
+    expect(source).toContain('v-if="row.overriddenByPlan"');
+    expect(source).toContain('hasChangedBound(row.minLabel, row.baseMinLabel)');
+    expect(source).toContain('hasChangedBound(row.maxLabel, row.baseMaxLabel)');
+    expect(source).not.toContain('临床加严');
   });
 
   it('★ 取不到交付 / 取到了没报告 —— 都不能退回"按食谱编号现取"', () => {

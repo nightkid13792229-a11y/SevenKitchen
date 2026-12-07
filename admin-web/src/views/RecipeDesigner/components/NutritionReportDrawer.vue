@@ -65,6 +65,53 @@
       />
 
       <div v-else class="nutrition-report__content">
+        <section
+          v-if="clinicalAdjustments.length > 0"
+          class="nutrition-report__section nutrition-report__clinical"
+        >
+          <div class="nutrition-report__section-head">
+            <span class="nutrition-report__section-title">本单临床加严约束</span>
+            <el-tag size="small" type="warning" effect="light">
+              临床加严 · {{ clinicalAdjustments.length }} 项
+            </el-tag>
+          </div>
+          <table class="report-table clinical-table">
+            <thead>
+              <tr>
+                <th class="col-clin-name">营养素</th>
+                <th class="col-clin-range">FEDIAF 原标准</th>
+                <th class="col-clin-range">本单临床要求</th>
+                <th class="col-clin-current">食谱含量</th>
+                <th class="col-clin-basis">加严依据</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="row in clinicalAdjustments"
+                :key="row.key || row.name"
+                :class="nutrientRowStatusClass(row.status)"
+              >
+                <td class="col-clin-name">{{ row.name }}</td>
+                <td class="col-clin-range col-muted">{{ row.baseRangeLabel }}</td>
+                <td class="col-clin-range col-clinical-target">{{ row.targetRangeLabel }}</td>
+                <td class="col-clin-current">
+                  <div class="clin-current-cell">
+                    <span>{{ row.currentWithUnitLabel }}</span>
+                    <el-tag
+                      size="small"
+                      :type="clinicalAdjustmentStatusMeta(row.status).tagType"
+                      effect="plain"
+                    >{{ clinicalAdjustmentStatusMeta(row.status).label }}</el-tag>
+                  </div>
+                </td>
+                <td class="col-clin-basis col-muted">
+                  {{ formatClinicalAdjustmentBasis(row) }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
         <section class="nutrition-report__section">
           <div class="nutrition-report__section-title">食谱原料清单</div>
           <table class="report-table">
@@ -159,10 +206,33 @@
                 :key="row.key || row.name"
                 :class="nutrientRowStatusClass(row.status)"
               >
-                <td class="col-name">{{ row.name }}</td>
+                <td class="col-name">
+                  <div class="nutrient-name-cell">
+                    <span>{{ row.name }}</span>
+                    <el-tag
+                      v-if="row.overriddenByPlan"
+                      size="small"
+                      type="warning"
+                      effect="light"
+                      class="clinical-tag"
+                    >临床加严</el-tag>
+                  </div>
+                </td>
                 <td class="col-unit">{{ row.unit }}</td>
-                <td class="col-number">{{ row.minLabel }}</td>
-                <td class="col-number">{{ row.maxLabel }}</td>
+                <td class="col-number">
+                  <div>{{ row.minLabel }}</div>
+                  <div
+                    v-if="row.overriddenByPlan && hasChangedBound(row.minLabel, row.baseMinLabel)"
+                    class="bound-base"
+                  >原 {{ row.baseMinLabel }}</div>
+                </td>
+                <td class="col-number">
+                  <div>{{ row.maxLabel }}</div>
+                  <div
+                    v-if="row.overriddenByPlan && hasChangedBound(row.maxLabel, row.baseMaxLabel)"
+                    class="bound-base"
+                  >原 {{ row.baseMaxLabel }}</div>
+                </td>
                 <td class="col-number">{{ row.currentLabel }}</td>
                 <td class="col-number">{{ row.dryMatterLabel }}</td>
               </tr>
@@ -184,6 +254,9 @@ import type { DraftNutritionReportEnvelope } from '@/types/recipeDesigner'
 import { formatDateTime } from '@/utils/date'
 import {
   buildNutrientSectionList,
+  clinicalAdjustmentStatusMeta,
+  formatClinicalAdjustmentBasis,
+  hasChangedBound,
   hasNutritionReportMeta,
   nutrientRowStatusClass,
   orderEnergyDensityRows
@@ -217,6 +290,11 @@ const energyDensityRows = computed(() =>
 )
 const nutrientSections = computed(() =>
   buildNutrientSectionList(report.value?.nutrientSections)
+)
+const clinicalAdjustments = computed(() =>
+  Array.isArray(report.value?.clinicalAdjustments)
+    ? report.value.clinicalAdjustments
+    : []
 )
 </script>
 
@@ -300,6 +378,72 @@ const nutrientSections = computed(() =>
   font-size: 14px;
   font-weight: 600;
   color: #303133;
+}
+
+.nutrition-report__section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nutrition-report__clinical {
+  padding: 12px;
+  border: 1px solid #f3d19e;
+  border-radius: 8px;
+  background: #fdf9f2;
+}
+
+.clinical-table .col-clin-name {
+  width: 14%;
+  font-weight: 600;
+}
+
+.clinical-table .col-clin-range {
+  width: 19%;
+  font-variant-numeric: tabular-nums;
+}
+
+.clinical-table .col-clin-current {
+  width: 20%;
+  font-variant-numeric: tabular-nums;
+}
+
+.clinical-table .col-clin-basis {
+  width: 28%;
+}
+
+.col-muted {
+  color: #909399;
+}
+
+.col-clinical-target {
+  color: #b86e00;
+  font-weight: 600;
+}
+
+.clin-current-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.nutrient-name-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.clinical-tag {
+  flex-shrink: 0;
+}
+
+.bound-base {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #909399;
+  font-weight: 400;
 }
 
 .report-table {

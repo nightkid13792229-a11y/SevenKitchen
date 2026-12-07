@@ -130,6 +130,31 @@ describe('M2 profile memory, full-chain clinical overrides & dog insight enrichm
     expect(reportRow.overriddenByPlan).toBe(true);
     expect(reportRow.baseMaxLabel).toBe('30');
     expect(reportRow.planSource).toBe('SACN5');
+
+    const fullReport = service.buildPublishedNutritionReport(
+      {
+        items: [
+          {
+            id: 'i1',
+            nutritionFood: { displayNameZh: '鸡胸肉', name: '鸡胸肉' },
+          },
+        ],
+      },
+      assessment,
+    );
+    expect(fullReport.clinicalAdjustments).toHaveLength(1);
+    expect(fullReport.clinicalAdjustments[0]).toMatchObject({
+      key: 'fat',
+      name: '粗脂肪',
+      unit: 'g/100gDM',
+      minLabel: '5.5',
+      maxLabel: '12',
+      targetRangeLabel: '5.5–12 g/100gDM',
+      baseRangeLabel: '5.5–30 g/100gDM',
+      status: 'EXCESS',
+      planSource: 'SACN5',
+      planBasis: '胰腺炎急性期低脂',
+    });
   });
 
   it('builds 5-record medical/checkup timelines and attaches activeNutritionPlan in dog insight', () => {

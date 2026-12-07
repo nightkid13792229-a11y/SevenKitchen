@@ -273,6 +273,100 @@ describe('readDeliveryNutritionReport', () => {
 
     expect(Object.keys(report?.nutrientSections ?? {})).toEqual(['vitamins']);
   });
+
+  it('保留临床加严 / 专属调整字段（clinicalAdjustments 与明细行 overriddenByPlan/原上下限），不漏内部文献字段', () => {
+    const report = readDeliveryNutritionReport({
+      report: {
+        macroRows: [{ key: 'crudeFat', name: '脂肪', dryMatterLabel: '9.5%' }],
+        nutrientSections: {
+          minerals: {
+            key: 'minerals',
+            title: '微量元素',
+            dryMatterHeader: '/100gDM',
+            rows: [
+              {
+                key: 'phosphorus',
+                name: '磷',
+                unit: 'g',
+                minLabel: '0.5',
+                maxLabel: '1',
+                currentLabel: '0.82',
+                dryMatterLabel: '0.32',
+                status: 'COMPLIANT',
+                overriddenByPlan: true,
+                baseMinLabel: '1',
+                baseMaxLabel: '-',
+                planSource: 'SACN5',
+                planBasis: 'CKD IRIS 2期限磷',
+              },
+              {
+                key: 'calcium',
+                name: '钙',
+                unit: 'g',
+                minLabel: '1.25',
+                maxLabel: '-',
+                currentLabel: '1.4',
+                dryMatterLabel: '0.55',
+                status: 'COMPLIANT',
+                baseMinLabel: '1.25',
+              },
+            ],
+          },
+        },
+        clinicalAdjustments: [
+          {
+            key: 'fat',
+            name: '粗脂肪',
+            unit: 'g/1000kcal',
+            minLabel: '13.75',
+            maxLabel: '25',
+            targetRangeLabel: '13.75–25 g/1000kcal',
+            baseMinLabel: '13.75',
+            baseMaxLabel: '-',
+            baseRangeLabel: '≥ 13.75 g/1000kcal',
+            currentLabel: '21.5',
+            currentWithUnitLabel: '21.5 g/1000kcal',
+            status: 'COMPLIANT',
+            planSource: 'SACN5',
+            planBasis: '胰腺炎低脂管理',
+          },
+        ],
+      },
+    });
+
+    expect(report?.clinicalAdjustments).toEqual([
+      {
+        key: 'fat',
+        name: '粗脂肪',
+        unit: 'g/1000kcal',
+        minLabel: '13.75',
+        maxLabel: '25',
+        targetRangeLabel: '13.75–25 g/1000kcal',
+        baseMinLabel: '13.75',
+        baseMaxLabel: '-',
+        baseRangeLabel: '≥ 13.75 g/1000kcal',
+        currentLabel: '21.5',
+        currentWithUnitLabel: '21.5 g/1000kcal',
+        status: 'COMPLIANT',
+      },
+    ]);
+    expect(report?.nutrientSections.minerals.rows[0]).toEqual({
+      key: 'phosphorus',
+      name: '磷',
+      unit: 'g',
+      minLabel: '0.5',
+      maxLabel: '1',
+      currentLabel: '0.82',
+      dryMatterLabel: '0.32',
+      status: 'COMPLIANT',
+      overriddenByPlan: true,
+      baseMinLabel: '1',
+      baseMaxLabel: '-',
+    });
+    // 未加严行不应保留 baseMinLabel
+    expect(report?.nutrientSections.minerals.rows[1]).not.toHaveProperty('baseMinLabel');
+    expect(report?.nutrientSections.minerals.rows[1]).not.toHaveProperty('overriddenByPlan');
+  });
 });
 
 describe('readDeliveryScenario', () => {

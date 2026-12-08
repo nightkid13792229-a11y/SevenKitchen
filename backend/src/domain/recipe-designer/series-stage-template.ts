@@ -26,6 +26,37 @@ export const CATALOG_STAGE_DESIGN_ORDER = [
 export type CatalogSeriesLifeStage =
   (typeof CATALOG_STAGE_DESIGN_ORDER)[number];
 
+export type CatalogLifeStageFamily = 'ADULT_FAMILY' | 'GROWTH_REPRO_FAMILY';
+
+export function getLifeStageFamily(
+  stage: string | null | undefined,
+): CatalogLifeStageFamily | null {
+  const key = String(stage ?? '').trim();
+  if (
+    key === 'HIGH_ACTIVITY_ADULT' ||
+    key === 'LOW_ACTIVITY_ADULT_OR_SENIOR'
+  ) {
+    return 'ADULT_FAMILY';
+  }
+  if (
+    key === 'PUPPY_14_WEEKS_PLUS' ||
+    key === 'PUPPY_UNDER_14_WEEKS' ||
+    key === 'REPRODUCTION'
+  ) {
+    return 'GROWTH_REPRO_FAMILY';
+  }
+  return null;
+}
+
+export function isSameLifeStageFamily(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  const familyA = getLifeStageFamily(a);
+  const familyB = getLifeStageFamily(b);
+  return familyA !== null && familyA === familyB;
+}
+
 /** 首选样板来源：目标阶段 → 推荐复制/沿用的源阶段 */
 export const RECOMMENDED_TEMPLATE_STAGE_MAP: Partial<
   Record<CatalogSeriesLifeStage, CatalogSeriesLifeStage>

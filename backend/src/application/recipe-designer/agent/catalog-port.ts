@@ -23,6 +23,11 @@ import {
   isEdibleSaltName,
   type OrderDiversityCategory,
 } from '../../../domain/recipe-designer/food-category-map';
+import { AgentToolError } from './agent-types';
+import type {
+  CatalogStarterProposal,
+  CatalogStarterProposalItem,
+} from './catalog-starter';
 import {
   groupOrderNamingIngredients,
   toCommonNamingFoodName,
@@ -1083,6 +1088,134 @@ export class RecipeCatalogPort {
       overusedAlerts,
       byCategory,
       peerSeriesInSameNodes,
+    };
+  }
+
+  /**
+   * 实名校验通用食谱起手提案里的每一项普通食材：
+   * 必须命中原料库有效 `FOOD`（不按 `procurementEnabled` 过滤）且具备 `VERIFIED` 营养档案；
+   * 缺采购价的二梯队 `VERIFIED` 食材允许通过并标记 `missingPurchasePrice: true`。
+   */
+  async verifyCatalogStarterProposal(
+    proposal: CatalogStarterProposal,
+  ): Promise<CatalogStarterProposal> {
+    const foods =
+      typeof this.prisma.ingredient?.findMany === 'function'
+        ? await this.prisma.ingredient.findMany({
+            where: {
+              type: 'FOOD',
+              nutritionFoodMappings: {
+                some: { nutritionFood: { status: 'VERIFIED' } },
+              },
+            },
+            select: {
+              id: true,
+              name: true,
+              type: true,
+              currentPricePerPurchaseUnit: true,
+              purchaseToBaseRatio: true,
+              nutritionFoodMappings: {
+                where: { nutritionFood: { status: 'VERIFIED' } },
+                select: {
+                  isPrimary: true,
+                  nutritionFoodId: true,
+                  nutritionFood: {
+                    select: {
+                      id: true,
+                      name: true,
+                      displayNameZh: true,
+                      preparationState: true,
+                      status: true,
+                    },
+                  },
+                },
+              },
+            },
+          })
+        : [];
+
+    const byIngId = new Map<string, (typeof foods)[number]>();
+    const byNfId = new Map<string, (typeof foods)[number]>();
+    const byName = new Map<string, (typeof foods)[number]>();
+    for (const ing of foods) {
+      const verifiedMappings = (ing.nutritionFoodMappings ?? []).filter(
+        (m) =>
+          !m.nutritionFood?.status || m.nutritionFood.status === 'VERIFIED',
+      );
+      if (verifiedMappings.length === 0) continue;
+      byIngId.set(ing.id, ing);
+      const normName = String(ing.name ?? '').trim().toLowerCase();
+      if (normName && !byName.has(normName)) {
+        byName.set(normName, ing);
+      }
+      for (const m of verifiedMappings) {
+        const nfId = m.nutritionFoodId || m.nutritionFood?.id || '';
+        if (nfId && !byNfId.has(nfId)) {
+          byNfId.set(nfId, ing);
+        }
+      }
+    }
+
+    const invalidItems: string[] = [];
+    const verifiedItems: CatalogStarterProposalItem[] = [];
+    for (const item of proposal.items) {
+      const normName = item.name.trim().toLowerCase();
+      const matchedIng =
+        (item.ingredientId ? byIngId.get(item.ingredientId) : undefined) ??
+        (item.nutritionFoodId ? byNfId.get(item.nutritionFoodId) : undefined) ??
+        byName.get(normName);
+
+      if (!matchedIng) {
+        invalidItems.push(item.name);
+        continue;
+      }
+      const verifiedMappings = (matchedIng.nutritionFoodMappings ?? []).filter(
+        (m) =>
+          !m.nutritionFood?.status || m.nutritionFood.status === 'VERIFIED',
+      );
+      if (verifiedMappings.length === 0) {
+        invalidItems.push(item.name);
+        continue;
+      }
+      const selectedMapping =
+        (item.nutritionFoodId
+          ? verifiedMappings.find(
+              (m) =>
+                m.nutritionFoodId === item.nutritionFoodId ||
+                m.nutritionFood?.id === item.nutritionFoodId,
+            )
+          : undefined) ??
+        verifiedMappings.find((m) => m.isPrimary) ??
+        verifiedMappings[0];
+      const nf = selectedMapping.nutritionFood;
+      const nutritionFoodId = selectedMapping.nutritionFoodId || nf?.id || '';
+      if (!nutritionFoodId) {
+        invalidItems.push(item.name);
+        continue;
+      }
+
+      verifiedItems.push({
+        ...item,
+        kind: 'FOOD',
+        name: matchedIng.name,
+        ingredientId: matchedIng.id,
+        nutritionFoodId,
+        dataStatus: 'AVAILABLE',
+        missingPurchasePrice: !hasIngredientPurchasePrice(matchedIng),
+        defaultPrepState: nf?.preparationState ?? null,
+      });
+    }
+
+    if (invalidItems.length > 0) {
+      throw new AgentToolError(
+        'INVALID_CATALOG_STARTER_ITEMS',
+        `以下食材未命中原料库有效 FOOD 或缺少已核验（VERIFIED）营养档案，请立即替换为库内真实可用食材：${invalidItems.join('、')}`,
+      );
+    }
+
+    return {
+      ...proposal,
+      items: verifiedItems,
     };
   }
 

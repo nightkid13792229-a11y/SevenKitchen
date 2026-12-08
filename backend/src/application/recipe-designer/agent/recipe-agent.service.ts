@@ -89,8 +89,10 @@ import {
   PROPOSE_PLAN_TOOL,
   PROPOSE_SELECTION_TOOL,
   type AgentNutritionPlan,
+  type AgentPlanConstraint,
   type AgentSelection,
 } from './propose-plan';
+import type { CatalogStarterProposal } from './catalog-starter';
 import {
   buildInheritedPlan,
   keepInheritedMarker,
@@ -412,6 +414,9 @@ export class RecipeAgentService implements OnModuleInit {
       runActive: this.active.has(draftId),
       canRevert: await this.canRevertRun(session.id, session.status, draft.contentRevision),
       designStage,
+      workingTargets: Array.isArray((session as any).workingTargets)
+        ? ((session as any).workingTargets as AgentPlanConstraint[])
+        : [],
       lastConfirmedOrderPlan,
       inheritableSeriesPlan,
       pendingPlanRevision,
@@ -611,6 +616,131 @@ export class RecipeAgentService implements OnModuleInit {
     itemNames?: string[],
   ): Promise<{ phase: AgentPhase }> {
     return this.confirmStage(draftId, actor, 'SELECT', decision, itemNames);
+  }
+
+  /**
+   * 通用食谱起手提案一次确认（常规纯食材 / 特殊约束+食材联合提案）。
+   * 确认后原子推进至 DESIGN / FOOD 并立即由 AI 写入食材配比与补剂闭环。
+   */
+  async confirmCatalogStarter(
+    draftId: string,
+    actor: RecipeAgentActor,
+    decision: 'APPROVE' | 'CONTINUE',
+    itemNames?: string[],
+  ): Promise<{ phase: AgentPhase }> {
+    const access = this.accessFor(actor);
+    const draft = (await this.designer.getDraft(draftId, access)) as any;
+    if (draft?.series?.designMode === 'ORDER') {
+      throw new BadRequestException('定制食谱请使用方案与选材确认入口');
+    }
+    const session = await this.prisma.recipeDesignAgentSession.findFirst({
+      where: { designRecipeId: draftId },
+      orderBy: { startedAt: 'desc' },
+    });
+    if (!session) {
+      throw new NotFoundException('会话不存在');
+    }
+    const current = session.phase as AgentPhase;
+    if (decision === 'CONTINUE') {
+      await this.prisma.recipeDesignAgentSession.update({
+        where: { id: session.id },
+        data: { status: 'WAITING_USER' },
+      });
+      return { phase: current };
+    }
+    if (this.active.has(draftId) && session.status === 'RUNNING') {
+      throw new ConflictException('AI 正在运行，请等这一轮结束后再确认');
+    }
+    if (current === 'DESIGN' && session.selectionConfirmedAt) {
+      return { phase: 'DESIGN' };
+    }
+    if (current !== 'SELECT') {
+      throw new BadRequestException('当前不在通用食谱起手提案确认阶段');
+    }
+    const stored = session.selection as unknown as CatalogStarterProposal | null;
+    const storedItems = Array.isArray(stored?.items) ? stored!.items : [];
+    if (!stored || storedItems.length === 0) {
+      throw new BadRequestException('还没有提交通用食谱起手食材提案');
+    }
+
+    let nextSelection: CatalogStarterProposal = stored;
+    if (Array.isArray(itemNames)) {
+      const wanted = new Set(
+        itemNames.map((name) => String(name).trim()).filter(Boolean),
+      );
+      if (wanted.size === 0) {
+        throw new BadRequestException('至少要保留一条起手食材');
+      }
+      const missing = [...wanted].filter(
+        (name) => !storedItems.some((item) => item.name === name),
+      );
+      if (missing.length > 0) {
+        throw new ConflictException('起手食材清单已更新，请刷新后重试');
+      }
+      const filteredItems = storedItems.filter((item) =>
+        wanted.has(item.name),
+      );
+      nextSelection = {
+        ...stored,
+        items: filteredItems,
+      };
+    }
+
+    const unavailable = (nextSelection.items ?? []).filter(
+      (item) => item.dataStatus !== 'AVAILABLE',
+    );
+    if (unavailable.length > 0) {
+      throw new BadRequestException(
+        `起手食材还有 ${unavailable.length} 项未命中有效库内档案（${unavailable
+          .map((item) => item.name)
+          .join('、')}），请让 AI 替换为库内真实可用食材`,
+      );
+    }
+
+    const catalogMode =
+      stored.catalogMode === 'SPECIAL' ? 'SPECIAL' : 'ROUTINE';
+    if (catalogMode === 'SPECIAL' && !session.plan) {
+      throw new BadRequestException(
+        '特殊健康需求起手提案缺少营养约束方案，请让 AI 重新提交',
+      );
+    }
+
+    const now = new Date();
+    const updated = await this.prisma.recipeDesignAgentSession.updateMany({
+      where: {
+        id: session.id,
+        updatedAt: session.updatedAt,
+        phase: 'SELECT',
+      },
+      data: {
+        ...(Array.isArray(itemNames)
+          ? { selection: nextSelection as never }
+          : {}),
+        planConfirmedAt: catalogMode === 'SPECIAL' ? now : null,
+        selectionConfirmedAt: now,
+        phase: 'DESIGN',
+        designStage: 'FOOD',
+        status: 'WAITING_USER',
+      },
+    });
+    if (updated.count === 0) {
+      throw new ConflictException('起手提案状态已更新，请刷新后重试');
+    }
+
+    await this.invalidateDraftNutritionReport(draftId);
+    const approvedNames = nextSelection.items.map((item) => item.name).join('、');
+    const startMessage =
+      catalogMode === 'SPECIAL'
+        ? `营养师已确认特殊健康需求营养约束与这组差异化食材（${approvedNames}），已直接进入产品线配比阶段（FOOD）。请立即用 edit_recipe 写入这些已确认食材（可先用 preview_macros 估算初始克重并平衡宏量），宏量与特殊约束达标后立刻调用 finish_food_stage，同一轮内接着配齐补剂并用 assess 复核达标后 finish。`
+        : `营养师已确认按这组差异化食材开配（${approvedNames}），采用 FEDIAF 通用标准（跳过营养方案），已进入产品线配比阶段（FOOD）。请立即用 edit_recipe 写入这些已确认食材并用 preview_macros 平衡宏量，宏量达标后立刻调用 finish_food_stage，同一轮内接着配齐补剂并用 assess 复核达标后 finish。`;
+
+    await this.startOrQueue({
+      draftId,
+      actor,
+      silent: true,
+      message: startMessage,
+    });
+    return { phase: 'DESIGN' };
   }
 
   /**
@@ -1966,7 +2096,7 @@ export class RecipeAgentService implements OnModuleInit {
     let designContextJson: string | null = null;
     const planRow = await this.prisma.recipeDesignAgentSession.findUnique({
       where: { id: sessionId },
-      select: { plan: true, planConfirmedAt: true },
+      select: { plan: true, planConfirmedAt: true, workingTargets: true },
     });
     const rawStoredPlan = planRow?.plan as AgentNutritionPlan | null;
     let currentPlan: AgentNutritionPlan | null = rawStoredPlan
@@ -1976,6 +2106,11 @@ export class RecipeAgentService implements OnModuleInit {
         })()
       : null;
     const hasConfirmedPlan = Boolean(planRow?.planConfirmedAt);
+    let currentWorkingTargets: AgentPlanConstraint[] = Array.isArray(
+      (planRow as any)?.workingTargets,
+    )
+      ? ((planRow as any).workingTargets as AgentPlanConstraint[])
+      : [];
     const maxRunMsForFlow = MAX_RUN_MS_ORDER;
     const maxToolCallsForFlow = MAX_TOOL_CALLS_ORDER;
     const phaseMaxToolCalls =
@@ -2331,6 +2466,8 @@ export class RecipeAgentService implements OnModuleInit {
             },
             activeDesignStage ?? null,
             seriesId,
+            hasConfirmedPlan,
+            currentWorkingTargets,
           );
           outcome = result.outcome;
           images = result.images;
@@ -2518,13 +2655,16 @@ export class RecipeAgentService implements OnModuleInit {
 
         if (
           (call.function.name === 'propose_plan' ||
-            call.function.name === 'propose_selection') &&
+            call.function.name === 'propose_selection' ||
+            call.function.name === 'propose_catalog_starter') &&
           !outcome.ok &&
           outcome.error?.code !== 'PENDING_QUESTIONS_IN_PLAN'
         ) {
           pendingProposeRepair =
-            `${call.function.name} 校验失败：只修正被指出的字段/约束，其余保持不变；` +
-            '无法确定的约束删掉，或给一个大致边界并在 basis 写「待确认」。不要重新检索。';
+            call.function.name === 'propose_catalog_starter'
+              ? `${call.function.name} 校验失败（${outcome.error?.message ?? '参数不合法'}）：请只替换未命中库内有效 FOOD / 缺 VERIFIED 档案的食材或修正约束格式后重新提交；不要退回无效猜测。`
+              : `${call.function.name} 校验失败：只修正被指出的字段/约束，其余保持不变；` +
+                '无法确定的约束删掉，或给一个大致边界并在 basis 写「待确认」。不要重新检索。';
         }
 
         // 用户明确要求重新选材：方案不变，回到选材阶段（仅 CATALOG）。
@@ -2720,6 +2860,60 @@ export class RecipeAgentService implements OnModuleInit {
             proposalReplyText('propose_selection', selection),
           );
           return;
+        }
+
+        if (call.function.name === 'propose_catalog_starter' && outcome.ok) {
+          const data = outcome.data as {
+            selection: CatalogStarterProposal;
+            plan: AgentNutritionPlan | null;
+          };
+          const citationAudit = data.plan
+            ? auditPlanCitations(data.plan, verifiedCitationIds)
+            : undefined;
+          await this.prisma.recipeDesignAgentSession.update({
+            where: { id: sessionId },
+            data: {
+              phase: 'SELECT',
+              selection: data.selection as never,
+              selectionConfirmedAt: null,
+              ...(data.plan
+                ? {
+                    plan: data.plan as never,
+                    planConfirmedAt: null,
+                    citationAudit: citationAudit as never,
+                  }
+                : !hasConfirmedPlan
+                  ? {
+                      plan: Prisma.DbNull,
+                      planConfirmedAt: null,
+                    }
+                  : {}),
+              status: 'WAITING_USER',
+              endedAt: new Date(),
+            },
+          });
+          await this.appendMessage(
+            sessionId,
+            'ASSISTANT',
+            data.selection.catalogMode === 'SPECIAL'
+              ? `已生成「特殊营养约束 + 差异化食材」合并起手提案：${data.selection.summary}（约束 ${data.plan?.constraints.length ?? 0} 条 + 食材 ${data.selection.items.length} 项）。请查看上方提案卡片，满意后点击「确认约束并按这组开配」，如需调整直接回复即可。`
+              : `已生成「差异化食材」起手提案：${data.selection.summary}（按 FEDIAF 通用标准，共 ${data.selection.items.length} 项食材）。请查看上方提案卡片，满意后点击「按这组食材开配」，如需替换直接回复即可。`,
+          );
+          return;
+        }
+
+        if (call.function.name === 'record_working_targets' && outcome.ok) {
+          const data = outcome.data as {
+            workingTargets: AgentPlanConstraint[];
+          };
+          currentWorkingTargets = data.workingTargets;
+          await this.prisma.recipeDesignAgentSession.update({
+            where: { id: sessionId },
+            data: {
+              workingTargets: currentWorkingTargets as never,
+            },
+          });
+          await this.invalidateDraftNutritionReport(draftId);
         }
 
         if (call.function.name === 'propose_supplement' && outcome.ok) {
@@ -3042,6 +3236,8 @@ export class RecipeAgentService implements OnModuleInit {
     onAsk: (ask: AgentAskPayload) => void,
     designStage: AgentDesignStage | null = null,
     seriesId: string | null = null,
+    hasConfirmedPlan = false,
+    workingTargets: AgentPlanConstraint[] | null = null,
   ): Promise<{
     outcome: ToolOutcome;
     images: KnowledgePageImage[];
@@ -3058,6 +3254,8 @@ export class RecipeAgentService implements OnModuleInit {
       catalog,
       knowledge,
       plan,
+      hasConfirmedPlan,
+      workingTargets,
       designStage,
       seriesId,
       onAsk: (ask: AgentAskPayload) => onAsk(ask),

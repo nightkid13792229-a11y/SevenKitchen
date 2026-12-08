@@ -38,6 +38,8 @@ const CATALOG_ONLY_TOOLS = new Set([
   'read_taxonomy',
   'read_series_stages',
   'read_catalog_ingredient_stats',
+  'propose_catalog_starter',
+  'record_working_targets',
 ]);
 
 /** 方案/选材阶段的工具预算；必须大于下面的强制提交阈值。 */
@@ -46,7 +48,11 @@ export const PHASE_TOOL_BUDGET = {
   SELECT: 120,
 } as const;
 
-const PROPOSE_TOOLS = new Set(['propose_plan', 'propose_selection']);
+const PROPOSE_TOOLS = new Set([
+  'propose_plan',
+  'propose_selection',
+  'propose_catalog_starter',
+]);
 // 选材专用的“名字对库”工具：DESIGN 不再需要。
 const SELECT_ONLY_TOOLS = new Set(['match_food_name']);
 const PLAN_TOOLS = new Set([...READ_TOOLS, 'propose_plan']);

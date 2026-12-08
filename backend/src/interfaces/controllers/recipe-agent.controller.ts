@@ -243,6 +243,33 @@ export class RecipeAgentController {
     );
   }
 
+  @Post('drafts/:draftId/agent/catalog-starter/decision')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary:
+      'Approve or continue the catalog starter proposal (routine or merged special constraints + ingredients)',
+  })
+  async confirmCatalogStarter(
+    @Param('draftId') draftId: string,
+    @Body() body: AgentDecisionBody,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<{ phase: string }>> {
+    if (body?.itemNames !== undefined && !Array.isArray(body.itemNames)) {
+      throw new BadRequestException('itemNames 必须是数组');
+    }
+    const itemNames = Array.isArray(body?.itemNames)
+      ? body.itemNames.map((name) => String(name))
+      : undefined;
+    return ApiResponseDto.success(
+      await this.agentService.confirmCatalogStarter(
+        draftId,
+        toActor(user),
+        requireDecision(body),
+        itemNames,
+      ),
+    );
+  }
+
   @Post('drafts/:draftId/agent/supplement/decision')
   @UseGuards(StaffGuard)
   @ApiOperation({ summary: 'Accept or decline the pending supplement proposal' })

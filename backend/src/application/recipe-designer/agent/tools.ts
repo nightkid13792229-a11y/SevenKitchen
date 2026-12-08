@@ -38,6 +38,13 @@ import {
   PROPOSE_SUPPLEMENT_TOOL,
   normalizeSupplementProposal,
 } from './propose-supplement';
+import {
+  PROPOSE_CATALOG_STARTER_TOOL,
+  RECORD_WORKING_TARGETS_TOOL,
+  normalizeCatalogStarterInput,
+  normalizeWorkingTargetsInput,
+  summarizeCatalogStarter,
+} from './catalog-starter';
 import { matchSelectionToLibrary } from './selection-match';
 import {
   analyzeHistoryOverlap,
@@ -46,7 +53,10 @@ import {
   summarizeDogRecipeHistory,
   type HistoryOverlapReport,
 } from './dog-history';
-import type { AgentNutritionPlan } from './propose-plan';
+import type {
+  AgentNutritionPlan,
+  AgentPlanConstraint,
+} from './propose-plan';
 import {
   AgentToolError,
   fail,
@@ -631,6 +641,8 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
   PROPOSE_PLAN_TOOL,
   PROPOSE_SELECTION_TOOL,
   PROPOSE_SUPPLEMENT_TOOL,
+  PROPOSE_CATALOG_STARTER_TOOL,
+  RECORD_WORKING_TARGETS_TOOL,
   REVISE_PLAN_TOOL,
   REOPEN_SELECTION_TOOL,
   ...KNOWLEDGE_TOOL_DEFINITIONS,
@@ -645,6 +657,10 @@ export interface ToolExecutionContext {
   onAsk: (ask: AgentAskPayload) => void;
   /** 已确认方案；assess 用它做方案专属评估。 */
   plan?: AgentNutritionPlan | null;
+  /** 方案是否已人工确认（用于 record_working_targets 硬约束冲突校验）。 */
+  hasConfirmedPlan?: boolean;
+  /** 当前会话已记录的设计期内部调整目标。 */
+  workingTargets?: AgentPlanConstraint[] | null;
   /** 当前所处设计阶段（ORDER 模式下区分 FOOD / SUPPLEMENT）。 */
   designStage?: 'FOOD' | 'SUPPLEMENT' | null;
   /** 产品线系列 ID（供 read_catalog_ingredient_stats 查询同分类在架竞品）。 */
@@ -705,6 +721,34 @@ export async function executeTool(
           context.port.findFoods(input),
         );
         return ok(matched, summarizeSelection(matched));
+      }
+
+      case 'propose_catalog_starter': {
+        const normalized = normalizeCatalogStarterInput(args);
+        const verifiedSelection =
+          await context.catalog.verifyCatalogStarterProposal(
+            normalized.selection,
+          );
+        return ok(
+          {
+            selection: verifiedSelection,
+            plan: normalized.plan,
+          },
+          summarizeCatalogStarter(verifiedSelection, normalized.plan),
+        );
+      }
+
+      case 'record_working_targets': {
+        const workingTargets = normalizeWorkingTargetsInput(args, {
+          confirmedFormalPlan: context.hasConfirmedPlan
+            ? (context.plan ?? null)
+            : null,
+          existingWorkingTargets: context.workingTargets ?? null,
+        });
+        return ok(
+          { workingTargets },
+          `已记录 ${workingTargets.length} 条设计期内部调整目标（仅用于本次配比校验，不写入正式营养方案或 C 端报告）。`,
+        );
       }
 
       case 'reopen_selection': {

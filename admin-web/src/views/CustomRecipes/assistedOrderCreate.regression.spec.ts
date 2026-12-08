@@ -20,6 +20,7 @@ import helperSource from '@/utils/assistedOrder.ts?raw'
 import roleSource from '@/utils/customerRole.ts?raw'
 import orderCenterSource from '@/views/OrderCenter/index.vue?raw'
 import orderDetailSource from '@/views/CustomRecipes/OrderDetail.vue?raw'
+import dogsListSource from '@/views/Dogs/index.vue?raw'
 import routerSource from '@/router/index.ts?raw'
 
 /** 剥注释后再断言 —— 注释里可能还会提到已移除/禁止的入口 */
@@ -36,6 +37,7 @@ const cleanHelper = stripComments(helperSource)
 const cleanRole = stripComments(roleSource)
 const cleanOrderCenter = stripComments(orderCenterSource)
 const cleanOrderDetail = stripComments(orderDetailSource)
+const cleanDogsList = stripComments(dogsListSource)
 const cleanRouter = stripComments(routerSource)
 
 describe('入口与路由', () => {
@@ -280,5 +282,54 @@ describe('API 封装', () => {
     expect(cleanApi).toContain("'OFFLINE_WECHAT'")
     expect(cleanApi).toContain("'OFFLINE_ALIPAY'")
     expect(cleanApi).not.toContain('WECHAT_ONLINE')
+  })
+})
+
+describe('两栏工作台与交互优化（2026-12-08）', () => {
+  it('★ 未选狗狗时第 2/3 步仅保留温和提示卡片（不禁用控件）', () => {
+    expect(cleanPage).toContain('v-if="!form.dogId"')
+    expect(cleanPage).toContain('请先在上方选定顾客和狗狗')
+    expect(cleanPage).toContain('intake-empty-guard')
+  })
+
+  it('★ 选定狗狗后自动收起搜索区，支持「更换顾客 / 狗狗」展开及 450ms 自动防抖搜索', () => {
+    expect(cleanPage).toContain('searchOpen.value = false')
+    expect(cleanPage).toContain("searchOpen ? '收起搜索' : '更换顾客 / 狗狗'")
+    expect(cleanPage).toContain('450')
+    expect(cleanPage).toContain('allergyFoods')
+  })
+
+  it('★ 主蛋白支持 1 份点击直接替换、份数减少自动裁剪、过敏互斥徽标与冲突确认', () => {
+    expect(cleanPage).toContain('if (qty === 1)')
+    expect(cleanPage).toContain('form.requestedProteinCodes = [code]')
+    expect(cleanPage).toContain('form.requestedProteinCodes.slice(0, nextQty)')
+    expect(cleanPage).toContain('isProteinOptionAllergic(')
+    expect(cleanPage).toContain('conflictingProteinLabels')
+  })
+
+  it('★ 未收款模式隐藏收款方式/实收/流水/差异原因，并在切回或变更时清空残留', () => {
+    expect(cleanPage).toContain('v-if="!form.payment.isGift && form.payment.collected"')
+    expect(cleanPage).toContain('onCollectedChange')
+    expect(cleanPage).toContain('form.payment.externalRef = \'\'')
+    expect(cleanPage).toContain('form.payment.overrideReason = \'\'')
+  })
+
+  it('★ 右栏待完成核对清单可点击滚动并高亮目标区块', () => {
+    expect(cleanPage).toContain('missingChecklist')
+    expect(cleanPage).toContain('collectAssistedOrderChecklist(')
+    expect(cleanPage).toContain('scrollToSection(')
+    expect(cleanPage).toContain('target-pulse')
+  })
+
+  it('★ 支持订单详情与狗狗列表管理员快捷跳转 (?customerId=&dogId=)', () => {
+    expect(cleanOrderDetail).toContain('再来一单（代客下单）')
+    expect(cleanOrderDetail).toContain("path: '/custom-recipes/assisted-order'")
+    expect(cleanOrderDetail).toContain('canReorderAssisted')
+    expect(cleanDogsList).toContain('代客下单')
+    expect(cleanDogsList).toContain('isAdmin && row.ownerId && row.id')
+    expect(cleanDogsList).toContain("path: '/custom-recipes/assisted-order'")
+    expect(cleanPage).toContain('preselectFromQuery')
+    expect(cleanPage).toContain('route.query.customerId')
+    expect(cleanPage).toContain('route.query.dogId')
   })
 })

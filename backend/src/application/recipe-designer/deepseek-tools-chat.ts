@@ -49,6 +49,8 @@ export interface DeepSeekToolsResult {
   reasoningContent?: string | null;
   /** 本次是否因为供应商 400 从思考模式降级到关闭思考 */
   thinkingFallback?: boolean;
+  /** 思考模式降级时供应商返回的 400 错误摘要 */
+  thinkingFallbackReason?: string | null;
 }
 
 export interface DeepSeekToolsOptions {
@@ -92,6 +94,10 @@ export async function callDeepSeekTools(
   options: DeepSeekToolsOptions,
 ): Promise<DeepSeekToolsResult> {
   const url = `${options.baseUrl.replace(/\/+$/, '')}${DEEPSEEK_CHAT_PATH}`;
+  const outboundMessages = sanitizeMessagesForThinking(
+    options.messages,
+    options.thinking === 'enabled',
+  );
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const controller = new AbortController();
@@ -112,7 +118,7 @@ export async function callDeepSeekTools(
           signal: controller.signal,
           body: JSON.stringify({
             model: options.model,
-            messages: options.messages,
+            messages: outboundMessages,
             tools: options.tools,
             tool_choice: options.toolChoice ?? 'auto',
             // DeepSeek 新模型默认开启 thinking（effort=high）：工具调用场景
@@ -150,7 +156,11 @@ export async function callDeepSeekTools(
             ...options,
             thinking: 'disabled',
           });
-          return { ...fallback, thinkingFallback: true };
+          return {
+            ...fallback,
+            thinkingFallback: true,
+            thinkingFallbackReason: detail || 'HTTP 400',
+          };
         }
         if (isRetryableStatus(response.status) && attempt < MAX_ATTEMPTS) {
           continue;
@@ -295,4 +305,34 @@ function isAbortError(error: unknown): boolean {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 规整出站消息里的 `reasoning_content`（不修改入参对象）：
+ * - 开启思考模式时：DeepSeek 要求本轮带 `tool_calls` 的 `assistant` 消息必须包含
+ *   字符串类型 `reasoning_content`（上一轮强制关思考时缺失则补空串 `""`）。
+ * - 关闭思考模式（含 400 降级重发）时：剥离 `reasoning_content`，避免不识别该字段的网关报错。
+ */
+function sanitizeMessagesForThinking(
+  messages: DeepSeekToolsMessage[],
+  thinkingEnabled: boolean,
+): DeepSeekToolsMessage[] {
+  return messages.map((msg) => {
+    if (thinkingEnabled) {
+      if (
+        msg.role === 'assistant' &&
+        Array.isArray(msg.tool_calls) &&
+        msg.tool_calls.length > 0 &&
+        typeof msg.reasoning_content !== 'string'
+      ) {
+        return { ...msg, reasoning_content: '' };
+      }
+      return msg;
+    }
+    if ('reasoning_content' in msg) {
+      const { reasoning_content: _ignored, ...rest } = msg;
+      return rest;
+    }
+    return msg;
+  });
 }

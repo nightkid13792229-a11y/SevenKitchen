@@ -123,6 +123,7 @@ const DESIGN_SUPPLEMENT_STAGE_TOOLS = new Set([
   'read_order_recipes',
   'read_dog_recipe_history',
   'assess',
+  'solve_supplements',
   'edit_recipe',
   'reopen_food_stage',
   'revise_plan',
@@ -251,7 +252,7 @@ export function phaseSystemLine(
   }
   const stage = designStage ?? 'FOOD';
   if (stage === 'SUPPLEMENT') {
-    return '当前阶段：补剂与营养评估（SUPPLEMENT）。按 recipe-supplement-stage、recipe-assessment 和 recipe-production Skill 执行；可直接用 edit_recipe 新增、替换、调重或删减已开启采购的补剂（新增须附带 supplementTargets），改完立刻调用 assess 复核闭环；若用户要求调整蛋白/宏量或增减替换主食材，务必先调用 reopen_food_stage 切回食材阶段。';
+    return '当前阶段：补剂与营养评估（SUPPLEMENT）。按 recipe-supplement-stage、recipe-assessment 和 recipe-production Skill 执行；进入后优先调用 solve_supplements 一次求解连续小数补剂组合，或用 edit_recipe 新增/替换/调重/删减已开启采购的补剂（新增须带 supplementTargets）及合规微调食用盐/功能性油脂，改完立刻 assess 复核；若仅为钙磷比异常而磷正常，禁止盲目退回 FOOD 阶段，仅在确需改动肉蛋谷蔬果主食材时调用 reopen_food_stage（本轮最多 2 次）。';
   }
   return flow === 'CATALOG'
     ? '当前阶段：食材与宏量（FOOD）。按 recipe-ingredients、recipe-food-stage 和 recipe-production Skill 执行；先 read_draft 与 read_series_stages 判断是沿用样板微调还是空白 11 类搭料，只看宏量指标，达标后调用 finish_food_stage。'

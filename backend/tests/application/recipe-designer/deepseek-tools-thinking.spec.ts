@@ -85,4 +85,84 @@ describe('callDeepSeekTools · 思考内容', () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('thinking is not supported'),
     );
+    expect(result.thinkingFallbackReason).toContain('thinking is not supported');
+  });
+
+  it('开启 thinking 时自动为缺失 reasoning_content 的 assistant tool_calls 补空串且不篡改原数组', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{ message: { content: 'ok', reasoning_content: 'r2', tool_calls: [] } }],
+      }),
+    });
+    global.fetch = fetchMock as any;
+
+    const inputMessages: any[] = [
+      { role: 'user', content: '设计低脂食谱' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_draft', arguments: '{}' } }],
+      },
+      { role: 'tool', tool_call_id: 'c1', content: '{}' },
+    ];
+
+    await callDeepSeekTools({
+      baseUrl: 'https://example.com',
+      model: 'deepseek-test',
+      apiKey: 'key',
+      requestTimeoutMs: 1000,
+      messages: inputMessages,
+      tools: [],
+      thinking: 'enabled',
+    });
+
+    const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sentBody.messages[1].reasoning_content).toBe('');
+    expect('reasoning_content' in inputMessages[1]).toBe(false);
+  });
+
+  it('关闭 thinking（含 400 降级重发）时剥离出站消息中的 reasoning_content', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        text: async () => JSON.stringify({ error: { message: 'thinking rejected' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: 'ok', tool_calls: [] } }],
+        }),
+      });
+    global.fetch = fetchMock as any;
+
+    const result = await callDeepSeekTools({
+      baseUrl: 'https://example.com',
+      model: 'deepseek-test',
+      apiKey: 'key',
+      requestTimeoutMs: 1000,
+      messages: [
+        { role: 'user', content: 'hi' },
+        {
+          role: 'assistant',
+          content: null,
+          reasoning_content: '上一轮思考内容',
+          tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_draft', arguments: '{}' } }],
+        },
+        { role: 'tool', tool_call_id: 'c1', content: '{}' },
+      ],
+      tools: [],
+      thinking: 'enabled',
+    });
+
+    const retryBody = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(retryBody.thinking).toEqual({ type: 'disabled' });
+    expect('reasoning_content' in retryBody.messages[1]).toBe(false);
+    expect(result.thinkingFallback).toBe(true);
+    expect(result.thinkingFallbackReason).toContain('thinking rejected');
   });

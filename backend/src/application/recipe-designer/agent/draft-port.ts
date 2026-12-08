@@ -30,6 +30,12 @@ import {
   RECIPE_NAME_MAX_LENGTH,
   countRecipeNameLength,
 } from '../../../domain/recipe-designer/series-name';
+import { isEdibleSaltName } from '../../../domain/recipe-designer/food-category-map';
+import {
+  solveSupplementPlan,
+  type SolverRecommendationAction,
+  type SolverUnsolvableGap,
+} from '../../../domain/recipe-designer/supplement-solver';
 
 type Access = Parameters<RecipeDesignerService['getDraft']>[1];
 
@@ -55,6 +61,7 @@ export interface DraftSummary {
     itemId: string;
     name: string;
     type: 'FOOD' | 'SUPPLEMENT' | null;
+    foodCategory?: 'EDIBLE_SALT' | 'FUNCTIONAL_OIL' | 'OTHER';
     weightG: number;
     preparationMethod: string | null;
     nutritionFoodId: string | null;
@@ -154,6 +161,24 @@ export interface FoodNameMatch {
   profiles?: FoodCandidate['profiles'];
 }
 
+export interface AssessmentRatioParty {
+  key: string;
+  label: string;
+  value: number | null;
+  min: number | null;
+  max: number | null;
+  unit: string;
+  contributors: Array<{
+    itemName: string;
+    amountUnit?: string;
+    ingredientType?: string;
+    amount: number | null;
+    unit: string;
+    missing?: boolean;
+    missingAsZero?: boolean;
+  }>;
+}
+
 export interface AssessmentGap {
   key: string;
   label: string;
@@ -164,18 +189,15 @@ export interface AssessmentGap {
   unit: string;
   /** 还差多少（DEFICIENT: max(0, min - value)；EXCESS: max(0, value - max)）。 */
   deficit?: number | null;
-  /** 补剂剂量的可执行提示，如「1 片 ≈ 0.064/1000kcal；目标 0.26；约需 4 片」。 */
+  /** 补剂剂量的可执行提示（按 contributor.weightG 归一化后的连续小数指导）。 */
   doseGuidance?: string;
+  /** 钙磷比异常时拆解钙与磷各自的实测值、目标区间和 Top3 来源。 */
+  ratioBreakdown?: {
+    calcium: AssessmentRatioParty;
+    phosphorus: AssessmentRatioParty;
+  };
   /** 这个缺口主要来自哪些原料；用于让模型改对 item，而不是盲试。 */
-  contributors?: Array<{
-    itemName: string;
-    amountUnit?: string;
-    ingredientType?: string;
-    amount: number | null;
-    unit: string;
-    missing?: boolean;
-    missingAsZero?: boolean;
-  }>;
+  contributors?: AssessmentRatioParty['contributors'];
 }
 
 /** 试算批次信息：让模型知道这次算的是多大批次。 */
@@ -337,38 +359,46 @@ export class RecipeDraftPort {
         : null,
       totalWeightG: Number(draft.totalWeightG ?? 0),
       itemCount: items.length,
-      items: items.map((item: any) => ({
-        itemId: item.id,
-        name:
+      items: items.map((item: any) => {
+        const type: 'FOOD' | 'SUPPLEMENT' | null = item.ingredient?.type ?? null;
+        const name =
           item.ingredient?.name ??
           item.nutritionFood?.displayNameZh ??
           item.nutritionFood?.name ??
-          '未命名',
-        type: item.ingredient?.type ?? null,
-        weightG: Number(item.weightG ?? 0),
-        preparationMethod:
-          item.preparationMethodLabel ?? item.preparationMethod ?? null,
-        nutritionFoodId: item.nutritionFoodId ?? null,
-        nutritionProfileName:
-          item.nutritionFood?.displayNameZh ??
-          item.nutritionFood?.name ??
-          null,
-        nutritionPreparationState:
-          item.nutritionFood?.preparationState ?? null,
-        supplementTargets: Array.isArray(item.supplementTargets)
-          ? item.supplementTargets.map((target: any) => ({
-              fieldPath: String(target?.fieldPath ?? ''),
-              label: String(target?.label ?? ''),
-              unit: String(target?.unit ?? ''),
-              targetValuePerKg:
-                Number.isFinite(Number(target?.targetValuePerKg))
+          '未命名';
+        const foodCategory =
+          type === 'SUPPLEMENT'
+            ? undefined
+            : classifyDraftItemFoodCategory(item, name);
+        return {
+          itemId: item.id,
+          name,
+          type,
+          ...(foodCategory ? { foodCategory } : {}),
+          weightG: Number(item.weightG ?? 0),
+          preparationMethod:
+            item.preparationMethodLabel ?? item.preparationMethod ?? null,
+          nutritionFoodId: item.nutritionFoodId ?? null,
+          nutritionProfileName:
+            item.nutritionFood?.displayNameZh ??
+            item.nutritionFood?.name ??
+            null,
+          nutritionPreparationState:
+            item.nutritionFood?.preparationState ?? null,
+          supplementTargets: Array.isArray(item.supplementTargets)
+            ? item.supplementTargets.map((target: any) => ({
+                fieldPath: String(target?.fieldPath ?? ''),
+                label: String(target?.label ?? ''),
+                unit: String(target?.unit ?? ''),
+                targetValuePerKg: Number.isFinite(Number(target?.targetValuePerKg))
                   ? Number(target.targetValuePerKg)
                   : Number.isFinite(Number(target?.targetValue))
                     ? Number(target.targetValue)
                     : null,
-            }))
-          : [],
-      })),
+              }))
+            : [],
+        };
+      }),
       lastAssessment:
         assessmentRevision === null
           ? null
@@ -836,6 +866,261 @@ export class RecipeDraftPort {
   }
 
   /**
+   * 识别 SUPPLEMENT 阶段待新增/替换目标的原料分类：
+   * 仅区分 SUPPLEMENT / EDIBLE_SALT / FUNCTIONAL_OIL / OTHER。
+   */
+  async getEditTargetInfo(op: {
+    nutritionFoodId?: string;
+    ingredientId?: string;
+  }): Promise<{
+    kind: 'SUPPLEMENT' | 'EDIBLE_SALT' | 'FUNCTIONAL_OIL' | 'OTHER';
+    procurementEnabled: boolean;
+    ingredientName?: string;
+  }> {
+    if (
+      typeof (this.designer as any).resolveEditTargetClassification === 'function'
+    ) {
+      try {
+        return await (this.designer as any).resolveEditTargetClassification({
+          nutritionFoodId: op.nutritionFoodId,
+          ingredientId: op.ingredientId,
+        });
+      } catch {
+        return { kind: 'OTHER', procurementEnabled: false };
+      }
+    }
+    const supp = await this.getSupplementTargetInfo(op);
+    return {
+      kind: supp.isSupplement ? 'SUPPLEMENT' : 'OTHER',
+      procurementEnabled: supp.procurementEnabled,
+      ingredientName: supp.ingredientName,
+    };
+  }
+
+  /**
+   * 补剂阶段微调食用盐/功能性油脂前校验宏量与临床方案红线：
+   * 仅当引入新的超标/缺口或加重既有违约时拦截并报错，不阻碍向达标方向调整。
+   */
+  async validateSupplementStageFoodEdit(
+    ops: RecipeEditOp[],
+    plan: AgentNutritionPlan | null,
+  ): Promise<
+    | { ok: true }
+    | {
+        ok: false;
+        code: 'SUPPLEMENT_STAGE_CONSTRAINT_VIOLATION';
+        message: string;
+      }
+  > {
+    if (
+      typeof (this.designer as any).previewDraftAfterOpsForAgent !== 'function'
+    ) {
+      return { ok: true };
+    }
+
+    const preview = await (this.designer as any).previewDraftAfterOpsForAgent(
+      this.draftId,
+      this.access,
+      ops,
+    );
+    const before = preview.beforeAssess;
+    const after = preview.afterAssess;
+    const breaches: string[] = [];
+
+    const macroMetricMap: Record<string, { key: string; label: string }> = {
+      fat: { key: 'crudeFat', label: '粗脂肪' },
+      crudeFat: { key: 'crudeFat', label: '粗脂肪' },
+      protein: { key: 'crudeProtein', label: '粗蛋白' },
+      crudeProtein: { key: 'crudeProtein', label: '粗蛋白' },
+      fiber: { key: 'fiber', label: '粗纤维' },
+      crudeFiber: { key: 'fiber', label: '粗纤维' },
+      carbohydrate: { key: 'carbohydrate', label: '碳水化合物' },
+    };
+
+    const planList = Array.isArray(plan?.constraints) ? plan!.constraints : [];
+    for (const pc of planList) {
+      if (pc.unit === 'PERCENT_DM' && macroMetricMap[pc.key]) {
+        const meta = macroMetricMap[pc.key];
+        const bVal = before?.macroMetrics?.[meta.key]?.dryMatterPercent ?? null;
+        const aVal = after?.macroMetrics?.[meta.key]?.dryMatterPercent ?? null;
+        const msg = checkBoundWorsened(
+          meta.label,
+          '%DM',
+          bVal,
+          aVal,
+          pc.min ?? null,
+          pc.max ?? null,
+        );
+        if (msg) breaches.push(msg);
+      }
+    }
+
+    const guardEntryKeys = new Set([
+      'crudeProtein',
+      'crudeFat',
+      'sodium',
+      'potassium',
+      'chloride',
+    ]);
+    const findEntry = (assess: any, k: string, prefBasis?: string) => {
+      const entries = Array.isArray(assess?.entries) ? assess.entries : [];
+      if (prefBasis) {
+        const hit = entries.find(
+          (e: any) => e.nutrientKey === k && e.expressionBasis === prefBasis,
+        );
+        if (hit) return hit;
+      }
+      return entries.find((e: any) => e.nutrientKey === k);
+    };
+
+    for (const k of guardEntryKeys) {
+      const aEntry = findEntry(after, k);
+      if (!aEntry) continue;
+      const bEntry = findEntry(before, k, aEntry.expressionBasis);
+      const msg = checkBoundWorsened(
+        aEntry.label ?? k,
+        aEntry.unit ?? '',
+        bEntry?.currentValue ?? null,
+        aEntry.currentValue ?? null,
+        aEntry.minValue ?? null,
+        aEntry.maxValue ?? null,
+      );
+      if (msg) breaches.push(msg);
+    }
+
+    if (breaches.length > 0) {
+      return {
+        ok: false,
+        code: 'SUPPLEMENT_STAGE_CONSTRAINT_VIOLATION',
+        message: `补剂阶段微调食用盐或油脂后将触发/加重约束违约：${breaches.join('；')}。请减小调整幅度，或若确因底材失衡请先评估是否需调用 reopen_food_stage。`,
+      };
+    }
+
+    return { ok: true };
+  }
+
+  /**
+   * 运行确定性多约束补剂精准求解器；默认把推荐方案落库并立刻跑完 `assess` + `assessPlan`。
+   */
+  async solveSupplements(input: {
+    plan?: AgentNutritionPlan | null;
+    apply?: boolean;
+    adjustSalt?: boolean;
+  }): Promise<{
+    applied: boolean;
+    feasible: boolean;
+    overallStatusBefore: string;
+    overallStatusAfter: string;
+    actions: SolverRecommendationAction[];
+    unsolvableGaps: SolverUnsolvableGap[];
+    notes: string[];
+    editResults?: EditRecipeResult[];
+    assessment?: AssessmentSummary;
+    planAssessment?: {
+      assessment: any | null;
+      overrides: AssessmentTargetOverride[];
+      unsupported: Array<{ key: string; reason: string }>;
+    } | null;
+  }> {
+    if (
+      typeof (this.designer as any).getSupplementSolverContext !== 'function'
+    ) {
+      throw new AgentToolError('SOLVER_UNAVAILABLE', '当前服务实例不支持补剂求解器');
+    }
+
+    const ctx = await (this.designer as any).getSupplementSolverContext(
+      this.draftId,
+      this.access,
+    );
+    const planConstraints = Array.isArray(input.plan?.constraints)
+      ? input.plan!.constraints.map((c) => ({
+          key: String(c.key),
+          label: String(c.label ?? c.key),
+          min: c.min ?? null,
+          max: c.max ?? null,
+          unit: String(c.unit ?? ''),
+        }))
+      : [];
+
+    const solved = solveSupplementPlan({
+      scenario: ctx.scenario,
+      targets: ctx.targets,
+      draftItems: ctx.draftItems,
+      catalogSupplements: ctx.catalogSupplements,
+      planConstraints,
+      adjustSalt: input.adjustSalt !== false,
+      edibleSaltCandidate: ctx.edibleSaltCandidate ?? null,
+    });
+
+    const apply = input.apply !== false;
+    if (!apply) {
+      return {
+        applied: false,
+        feasible: solved.feasible,
+        overallStatusBefore: solved.overallStatusBefore,
+        overallStatusAfter: solved.overallStatusAfter,
+        actions: solved.actions,
+        unsolvableGaps: solved.unsolvableGaps,
+        notes: solved.notes,
+      };
+    }
+
+    const ops: RecipeEditOp[] = [];
+    for (const action of solved.actions) {
+      if (action.op === 'keep') continue;
+      if (action.op === 'remove' && action.itemId) {
+        ops.push({ op: 'remove', itemId: action.itemId });
+        continue;
+      }
+      if (action.op === 'set_weight' && action.itemId) {
+        ops.push({
+          op: 'set_weight',
+          itemId: action.itemId,
+          weightG: action.targetWeightG,
+        });
+        continue;
+      }
+      if (action.op === 'add' && action.nutritionFoodId) {
+        const targets =
+          action.ingredientType === 'SUPPLEMENT'
+            ? action.supplementTargets
+                .filter(Boolean)
+                .map((fp) => ({ fieldPath: fp }))
+            : undefined;
+        ops.push({
+          op: 'add',
+          nutritionFoodId: action.nutritionFoodId,
+          ...(action.ingredientId ? { ingredientId: action.ingredientId } : {}),
+          weightG: action.targetWeightG,
+          ...(targets && targets.length > 0 ? { supplementTargets: targets } : {}),
+        });
+      }
+    }
+
+    const editResults =
+      ops.length > 0
+        ? await this.editRecipe(ops, { allowDirectSupplement: true })
+        : [];
+    const assessment = await this.assess(this.getLastTargetOverrides());
+    const planAssessment = input.plan ? await this.assessPlan(input.plan) : null;
+
+    return {
+      applied: true,
+      feasible: solved.feasible && assessment.isCompliant,
+      overallStatusBefore: solved.overallStatusBefore,
+      overallStatusAfter: assessment.isCompliant
+        ? 'COMPLIANT'
+        : 'NON_COMPLIANT',
+      actions: solved.actions,
+      unsolvableGaps: solved.unsolvableGaps,
+      notes: solved.notes,
+      ...(editResults.length > 0 ? { editResults } : {}),
+      assessment,
+      ...(planAssessment ? { planAssessment } : {}),
+    };
+  }
+
+  /**
    * 通过唯一事实源（SSOT）生成并落库制作步骤：
    * 只读取当前草稿真实落库的原料清单 + 营养档案形态，不读选材草案/对话历史。
    */
@@ -1142,53 +1427,51 @@ export class RecipeDraftPort {
       })
       .slice(0, MAX_AGENT_ASSESSMENT_GAPS)
       .map((entry) => {
+        const key = String(entry.nutrientKey ?? entry.key ?? '');
         const value = toNumber(entry.currentValue ?? entry.value);
         const min = toNumber(entry.minValue ?? entry.min);
         const max = toNumber(entry.maxValue ?? entry.max);
         const status = String(entry.status ?? '');
+        const entryUnit = String(entry.unit ?? '');
         const contributors = Array.isArray(entry.contributors)
           ? entry.contributors
           : [];
-        const mappedContributors = contributors
-          .slice(0, 3)
-          .map((contributor: any) => ({
-            itemName: String(contributor.itemName ?? ''),
-            amountUnit:
-              typeof contributor.amountUnit === 'string'
-                ? contributor.amountUnit
-                : undefined,
-            ingredientType:
-              typeof contributor.ingredientType === 'string'
-                ? contributor.ingredientType
-                : undefined,
-            amount: toNumber(contributor.amount),
-            unit: String(contributor.unit ?? ''),
-            missing: contributor.missing === true,
-            missingAsZero: contributor.missingAsZero === true,
-          }));
+        const mappedContributors = mapAssessmentContributors(contributors);
         const deficit =
           status === 'DEFICIENT' && min !== null && value !== null
             ? Math.max(0, min - value)
             : status === 'EXCESS' && max !== null && value !== null
               ? Math.max(0, value - max)
               : null;
+        const ratioDetails =
+          key === 'calciumPhosphorusRatio' || key === 'ca_p_ratio'
+            ? buildRatioGapDetails({
+                min,
+                max,
+                value,
+                allGroups,
+                totalEnergyKcal,
+              })
+            : null;
         const supplement = contributors.find(
           (contributor: any) =>
             contributor?.ingredientType === 'SUPPLEMENT' &&
             toNumber(contributor.amount) !== null &&
             toNumber(contributor.amount)! > 0,
         );
-        let doseGuidance: string | undefined;
-        if (supplement && min !== null && value !== null && totalEnergyKcal) {
-          const amount = toNumber(supplement.amount)!;
-          const perUnit = (amount / totalEnergyKcal) * 1000;
-          if (perUnit > 0) {
-            const units = Math.ceil(Math.max(0, min - value) / perUnit);
-            doseGuidance = `1${supplement.amountUnit ?? '份'} ≈ ${round(perUnit)}${String(entry.unit ?? '')}/1000kcal；目标 ${min}${String(entry.unit ?? '')}；约需 ${units}${supplement.amountUnit ?? '份'}`;
-          }
-        }
+        const doseGuidance =
+          ratioDetails?.doseGuidance ??
+          buildContinuousDoseGuidance({
+            status,
+            value,
+            min,
+            max,
+            unit: entryUnit,
+            totalEnergyKcal,
+            supplement,
+          });
         return {
-          key: String(entry.nutrientKey ?? entry.key ?? ''),
+          key,
           label: String(
             entry.label ?? entry.name ?? entry.nutrientKey ?? entry.key ?? '',
           ),
@@ -1196,9 +1479,12 @@ export class RecipeDraftPort {
           value,
           min,
           max,
-          unit: String(entry.unit ?? ''),
+          unit: entryUnit,
           deficit,
           ...(doseGuidance ? { doseGuidance } : {}),
+          ...(ratioDetails?.ratioBreakdown
+            ? { ratioBreakdown: ratioDetails.ratioBreakdown }
+            : {}),
           contributors: mappedContributors,
         };
       });
@@ -1650,4 +1936,218 @@ function buildPreparationChange(
 
 function round(value: number): string {
   return Number.isFinite(value) ? value.toFixed(3) : '?';
+}
+
+function formatDose(value: number): string {
+  if (!Number.isFinite(value)) return '?';
+  if (value === 0) return '0';
+  const abs = Math.abs(value);
+  if (abs < 0.01) return String(Number(value.toPrecision(2)));
+  return String(Number(value.toFixed(3)));
+}
+
+function mapAssessmentContributors(
+  contributors: unknown[],
+): AssessmentRatioParty['contributors'] {
+  return contributors.slice(0, 3).map((contributor: any) => ({
+    itemName: String(contributor?.itemName ?? ''),
+    amountUnit:
+      typeof contributor?.amountUnit === 'string'
+        ? contributor.amountUnit
+        : undefined,
+    ingredientType:
+      typeof contributor?.ingredientType === 'string'
+        ? contributor.ingredientType
+        : undefined,
+    amount: toNumber(contributor?.amount),
+    unit: String(contributor?.unit ?? ''),
+    missing: contributor?.missing === true,
+    missingAsZero: contributor?.missingAsZero === true,
+  }));
+}
+
+function buildContinuousDoseGuidance(input: {
+  status: string;
+  value: number | null;
+  min: number | null;
+  max: number | null;
+  unit: string;
+  totalEnergyKcal: number | null;
+  supplement: any;
+}): string | undefined {
+  const { status, value, min, max, unit, totalEnergyKcal, supplement } = input;
+  if (!supplement || value === null || !totalEnergyKcal || totalEnergyKcal <= 0) {
+    return undefined;
+  }
+  const amount = toNumber(supplement.amount);
+  if (amount === null || amount <= 0) return undefined;
+  const weightG = toNumber(supplement.weightG);
+  const perRawUnit = weightG !== null && weightG > 0 ? amount / weightG : amount;
+  const perUnitPer1000Kcal = (perRawUnit / totalEnergyKcal) * 1000;
+  if (perUnitPer1000Kcal <= 0) return undefined;
+  const unitLabel = String(supplement.amountUnit ?? '份');
+
+  if (status === 'DEFICIENT' && min !== null && value < min) {
+    const delta = Math.max(0, min - value) / perUnitPer1000Kcal;
+    if (weightG !== null && weightG > 0) {
+      return `1${unitLabel} ≈ ${round(perUnitPer1000Kcal)}${unit}/1000kcal；目标 ${min}${unit}；当前 ${formatDose(weightG)}${unitLabel}，建议调至约 ${formatDose(weightG + delta)}${unitLabel}（增加 ${formatDose(delta)}${unitLabel}）`;
+    }
+    return `1${unitLabel} ≈ ${round(perUnitPer1000Kcal)}${unit}/1000kcal；目标 ${min}${unit}；约需增加 ${formatDose(delta)}${unitLabel}`;
+  }
+
+  if (status === 'EXCESS' && max !== null && value > max) {
+    const delta = Math.max(0, value - max) / perUnitPer1000Kcal;
+    if (weightG !== null && weightG > 0) {
+      if (delta < weightG) {
+        return `1${unitLabel} ≈ ${round(perUnitPer1000Kcal)}${unit}/1000kcal；上限 ${max}${unit}；当前 ${formatDose(weightG)}${unitLabel}，建议调至约 ${formatDose(Math.max(0, weightG - delta))}${unitLabel}（减少 ${formatDose(delta)}${unitLabel}）`;
+      }
+      return `1${unitLabel} ≈ ${round(perUnitPer1000Kcal)}${unit}/1000kcal；上限 ${max}${unit}；当前 ${formatDose(weightG)}${unitLabel} 即使移除仍超出上限，建议先移除该补剂并核查其余来源`;
+    }
+    return `1${unitLabel} ≈ ${round(perUnitPer1000Kcal)}${unit}/1000kcal；上限 ${max}${unit}；约需减少 ${formatDose(delta)}${unitLabel}`;
+  }
+
+  return undefined;
+}
+
+function buildRatioGapDetails(input: {
+  min: number | null;
+  max: number | null;
+  value: number | null;
+  allGroups: any[];
+  totalEnergyKcal: number | null;
+}): {
+  ratioBreakdown?: AssessmentGap['ratioBreakdown'];
+  doseGuidance?: string;
+} {
+  const calciumEntry = input.allGroups.find((entry) => {
+    const k = String(entry?.nutrientKey ?? entry?.key ?? '');
+    return k === 'calcium' || k === 'minerals.calcium';
+  });
+  const phosphorusEntry = input.allGroups.find((entry) => {
+    const k = String(entry?.nutrientKey ?? entry?.key ?? '');
+    return k === 'phosphorus' || k === 'minerals.phosphorus';
+  });
+  if (!calciumEntry || !phosphorusEntry) {
+    return {
+      doseGuidance: `钙磷比当前 ${input.value ?? '?'}（目标 ${input.min ?? '?'}–${input.max ?? '?'}）；请优先调用 solve_supplements 调整钙补充剂（如碳酸钙粉/鸡蛋壳粉/柠檬酸钙粉），不要盲目切回 FOOD 阶段改主食材`,
+    };
+  }
+
+  const mapParty = (entry: any, fallbackKey: string, fallbackLabel: string): AssessmentRatioParty => ({
+    key: String(entry.nutrientKey ?? entry.key ?? fallbackKey),
+    label: String(entry.label ?? entry.name ?? fallbackLabel),
+    value: toNumber(entry.currentValue ?? entry.value),
+    min: toNumber(entry.minValue ?? entry.min),
+    max: toNumber(entry.maxValue ?? entry.max),
+    unit: String(entry.unit ?? ''),
+    contributors: mapAssessmentContributors(
+      Array.isArray(entry.contributors) ? entry.contributors : [],
+    ),
+  });
+
+  const calciumParty = mapParty(calciumEntry, 'calcium', '钙');
+  const phosphorusParty = mapParty(phosphorusEntry, 'phosphorus', '磷');
+
+  const caContribs = Array.isArray(calciumEntry.contributors)
+    ? calciumEntry.contributors
+    : [];
+  const caSupp = caContribs.find(
+    (c: any) =>
+      c?.ingredientType === 'SUPPLEMENT' &&
+      toNumber(c.amount) !== null &&
+      toNumber(c.amount)! > 0,
+  );
+
+  let suppSuggestion =
+    '请直接调用 solve_supplements 自动配平钙补充剂（如碳酸钙粉/鸡蛋壳粉/柠檬酸钙粉），不要盲目退回 FOOD 阶段';
+  if (
+    caSupp &&
+    calciumParty.value !== null &&
+    phosphorusParty.value !== null &&
+    phosphorusParty.value > 0 &&
+    input.totalEnergyKcal &&
+    input.totalEnergyKcal > 0
+  ) {
+    const caAmount = toNumber(caSupp.amount)!;
+    const caWeight = toNumber(caSupp.weightG);
+    const perRawUnit = caWeight !== null && caWeight > 0 ? caAmount / caWeight : caAmount;
+    const caPerUnit = (perRawUnit / input.totalEnergyKcal) * 1000;
+    const lower = input.min ?? 1.0;
+    const upper = input.max ?? 2.0;
+    const targetRatio = Math.min(upper, Math.max(lower, 1.35));
+    let desiredCa = targetRatio * phosphorusParty.value;
+    if (calciumParty.min !== null) desiredCa = Math.max(calciumParty.min, desiredCa);
+    if (calciumParty.max !== null) desiredCa = Math.min(calciumParty.max, desiredCa);
+    if (caPerUnit > 0) {
+      const deltaUnits = (desiredCa - calciumParty.value) / caPerUnit;
+      const unitLabel = String(caSupp.amountUnit ?? '份');
+      const suggestedWeight =
+        caWeight !== null && caWeight > 0
+          ? Math.max(0, caWeight + deltaUnits)
+          : null;
+      suppSuggestion =
+        suggestedWeight !== null
+          ? `钙主要补剂「${String(caSupp.itemName ?? '钙补剂')}」当前 ${formatDose(caWeight!)}${unitLabel}，约调至 ${formatDose(suggestedWeight)}${unitLabel}（或直接调用 solve_supplements 配平，不要盲目切回 FOOD 阶段）`
+          : `建议用 solve_supplements 调整钙补剂「${String(caSupp.itemName ?? '钙补剂')}」（不要盲目切回 FOOD 阶段）`;
+    }
+  }
+
+  return {
+    ratioBreakdown: {
+      calcium: calciumParty,
+      phosphorus: phosphorusParty,
+    },
+    doseGuidance: `当前钙 ${calciumParty.value ?? '?'}${calciumParty.unit} / 磷 ${phosphorusParty.value ?? '?'}${phosphorusParty.unit} = 钙磷比 ${input.value ?? '?'}（目标 ${input.min ?? '?'}–${input.max ?? '?'}）；${suppSuggestion}`,
+  };
+}
+
+function classifyDraftItemFoodCategory(
+  item: any,
+  resolvedName: string,
+): 'EDIBLE_SALT' | 'FUNCTIONAL_OIL' | 'OTHER' {
+  if (isEdibleSaltName(resolvedName)) {
+    return 'EDIBLE_SALT';
+  }
+  const props =
+    item?.ingredient?.properties &&
+    typeof item.ingredient.properties === 'object' &&
+    !Array.isArray(item.ingredient.properties)
+      ? (item.ingredient.properties as Record<string, unknown>)
+      : {};
+  const cfctClass =
+    typeof props.cfct_class === 'string' ? props.cfct_class.trim() : '';
+  const nfCat = String(item?.nutritionFood?.category ?? '').toUpperCase();
+  const prepState = String(
+    item?.nutritionFood?.preparationState ?? '',
+  ).toUpperCase();
+  if (cfctClass === '油脂类' || nfCat === 'OIL' || prepState === 'OIL') {
+    return 'FUNCTIONAL_OIL';
+  }
+  return 'OTHER';
+}
+
+function checkBoundWorsened(
+  label: string,
+  unit: string,
+  beforeVal: number | null,
+  afterVal: number | null,
+  minVal: number | null,
+  maxVal: number | null,
+): string | null {
+  if (afterVal === null || !Number.isFinite(afterVal)) return null;
+  const violation = (v: number | null): number => {
+    if (v === null || !Number.isFinite(v)) return 0;
+    if (minVal !== null && v < minVal) return minVal - v;
+    if (maxVal !== null && v > maxVal) return v - maxVal;
+    return 0;
+  };
+  const vBefore = violation(beforeVal);
+  const vAfter = violation(afterVal);
+  if (vAfter <= 1e-6 || vAfter <= vBefore + 1e-6) {
+    return null;
+  }
+  if (maxVal !== null && afterVal > maxVal) {
+    return `${label}由 ${beforeVal?.toFixed(2) ?? '?'}${unit} 升至 ${afterVal.toFixed(2)}${unit}，超过上限 ${maxVal}${unit}`;
+  }
+  return `${label}由 ${beforeVal?.toFixed(2) ?? '?'}${unit} 降至 ${afterVal.toFixed(2)}${unit}，低于下限 ${minVal}${unit}`;
 }

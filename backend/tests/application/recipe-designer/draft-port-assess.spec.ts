@@ -194,8 +194,192 @@ describe('RecipeDraftPort · 缺数据与补剂剂量', () => {
     expect(summary.gaps[0]).toMatchObject({
       key: 'iodine',
       deficit: 0.196,
-      doseGuidance: '1片 ≈ 0.064mg/1000kcal；目标 0.26mg；约需 4片',
+      doseGuidance: '1片 ≈ 0.064mg/1000kcal；目标 0.26mg；约需增加 3.062片',
     });
+  });
+
+  it('按 contributor.weightG 归一化计算连续小数 doseGuidance（含 DEFICIENT 与 EXCESS）', async () => {
+    const designer = {
+      assessDraftForAgent: jest.fn().mockResolvedValue({
+        assessment: {
+          overallStatus: 'NON_COMPLIANT',
+          totalEnergyKcal: 148,
+          summary: { compliant: 36, deficient: 1, excess: 1, missingData: 0 },
+          groupedEntries: [
+            {
+              nutrientKey: 'zinc',
+              label: '锌',
+              status: 'DEFICIENT',
+              unit: 'mg',
+              currentValue: 12,
+              minValue: 18,
+              maxValue: 50,
+              contributors: [
+                {
+                  itemId: 's-zn',
+                  itemName: '葡萄糖酸锌片',
+                  weightG: 0.25,
+                  amountUnit: '片',
+                  ingredientType: 'SUPPLEMENT',
+                  amount: 0.888, // 0.25片贡献0.888mg -> 1片=3.552mg -> 3.552/148*1000=24mg/1000kcal
+                  unit: 'mg',
+                  missing: false,
+                },
+              ],
+            },
+            {
+              nutrientKey: 'calcium',
+              label: '钙',
+              status: 'EXCESS',
+              unit: 'g',
+              currentValue: 4.5,
+              minValue: 1.25,
+              maxValue: 4.0,
+              contributors: [
+                {
+                  itemId: 's-ca',
+                  itemName: '碳酸钙粉',
+                  weightG: 2,
+                  amountUnit: 'g',
+                  ingredientType: 'SUPPLEMENT',
+                  amount: 0.592, // 2g贡献0.592g -> 1g=0.296g -> 0.296/148*1000=2g/1000kcal
+                  unit: 'g',
+                  missing: false,
+                },
+              ],
+            },
+          ],
+        },
+        contentRevision: 50,
+        allergenWarnings: [],
+      }),
+    };
+    const port = new RecipeDraftPort(
+      designer as any,
+      { userId: 'u1' } as any,
+      'draft-1',
+    );
+
+    const summary = await port.assess();
+    const zincGap = summary.gaps.find((g) => g.key === 'zinc');
+    const caGap = summary.gaps.find((g) => g.key === 'calcium');
+
+    // 1片 = 24mg/1000kcal，差 6mg -> +0.25片 -> 调整后 0.5片（不能再四舍五入/Math.ceil）
+    expect(zincGap?.doseGuidance).toContain('24.000mg/1000kcal');
+    expect(zincGap?.doseGuidance).toContain('当前 0.25片');
+    expect(zincGap?.doseGuidance).toContain('0.5片');
+    expect(zincGap?.doseGuidance).toContain('增加 0.25片');
+
+    // 1g = 2g/1000kcal，超 0.5g -> -0.25g -> 调整后 1.75g
+    expect(caGap?.doseGuidance).toContain('2.000g/1000kcal');
+    expect(caGap?.doseGuidance).toContain('当前 2g');
+    expect(caGap?.doseGuidance).toContain('1.75g');
+    expect(caGap?.doseGuidance).toContain('减少 0.25g');
+  });
+
+  it('calciumPhosphorusRatio 超标/不足时附带钙磷各自数值、Top3 来源与调钙补剂建议', async () => {
+    const designer = {
+      assessDraftForAgent: jest.fn().mockResolvedValue({
+        assessment: {
+          overallStatus: 'NON_COMPLIANT',
+          totalEnergyKcal: 148,
+          summary: { compliant: 38, deficient: 0, excess: 1, missingData: 0 },
+          groupedEntries: [
+            {
+              nutrientKey: 'calcium',
+              label: '钙',
+              status: 'COMPLIANT',
+              unit: 'g',
+              currentValue: 6.3,
+              minValue: 1.25,
+              maxValue: 6.25,
+              contributors: [
+                {
+                  itemId: 's-ca',
+                  itemName: '碳酸钙粉',
+                  weightG: 2.3,
+                  amountUnit: 'g',
+                  ingredientType: 'SUPPLEMENT',
+                  amount: 0.9102,
+                  unit: 'g',
+                  missing: false,
+                },
+                {
+                  itemId: 'f-chicken',
+                  itemName: '鸡胸肉',
+                  weightG: 40,
+                  amountUnit: 'g',
+                  ingredientType: 'FOOD',
+                  amount: 0.004,
+                  unit: 'g',
+                  missing: false,
+                },
+              ],
+            },
+            {
+              nutrientKey: 'phosphorus',
+              label: '磷',
+              status: 'COMPLIANT',
+              unit: 'g',
+              currentValue: 1.087,
+              minValue: 1.0,
+              maxValue: 4.0,
+              contributors: [
+                {
+                  itemId: 'f-chicken',
+                  itemName: '鸡胸肉',
+                  weightG: 40,
+                  amountUnit: 'g',
+                  ingredientType: 'FOOD',
+                  amount: 0.088,
+                  unit: 'g',
+                  missing: false,
+                },
+              ],
+            },
+            {
+              nutrientKey: 'calciumPhosphorusRatio',
+              label: '钙磷比',
+              status: 'EXCESS',
+              unit: ':1',
+              currentValue: 5.8,
+              minValue: 1.0,
+              maxValue: 2.0,
+              contributors: [],
+            },
+          ],
+        },
+        contentRevision: 67,
+        allergenWarnings: [],
+      }),
+    };
+    const port = new RecipeDraftPort(
+      designer as any,
+      { userId: 'u1' } as any,
+      'draft-1',
+    );
+
+    const summary = await port.assess();
+    const ratioGap = summary.gaps.find((g) => g.key === 'calciumPhosphorusRatio');
+
+    expect(ratioGap?.ratioBreakdown).toMatchObject({
+      calcium: {
+        value: 6.3,
+        min: 1.25,
+        max: 6.25,
+        unit: 'g',
+      },
+      phosphorus: {
+        value: 1.087,
+        min: 1.0,
+        max: 4.0,
+        unit: 'g',
+      },
+    });
+    expect(ratioGap?.ratioBreakdown?.calcium.contributors[0]?.itemName).toBe('碳酸钙粉');
+    expect(ratioGap?.ratioBreakdown?.phosphorus.contributors[0]?.itemName).toBe('鸡胸肉');
+    expect(ratioGap?.doseGuidance).toContain('碳酸钙粉');
+    expect(ratioGap?.doseGuidance).toContain('solve_supplements');
   });
 });
 

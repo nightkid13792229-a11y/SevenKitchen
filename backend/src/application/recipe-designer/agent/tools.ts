@@ -548,8 +548,31 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
     function: {
       name: 'reopen_food_stage',
       description:
-        '补剂阶段（SUPPLEMENT）如发现微量元素无法仅靠补剂解决、需要回来增减或替换主食食材时调用，切回食材与宏量阶段（FOOD）。',
+        '补剂阶段（SUPPLEMENT）如发现结构性宏量问题无法仅靠补剂/盐/油脂解决、需要回来增减或替换肉蛋谷蔬果主食材时调用（单轮最多 2 次）；单纯钙磷比失调应优先调钙补剂或调用 solve_supplements，不要退回 FOOD。',
       parameters: NO_ARGS,
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'solve_supplements',
+      description:
+        '确定性多约束补剂精准求解器：基于当前主食材、临床方案约束与启用采购的补剂档案，按连续精确小数一次求得满足 FEDIAF 与钙磷比（居中约 1.35）等的最佳补剂与食用盐组合；默认直接应用到草稿并复跑正式 assess 评估。进入 SUPPLEMENT 阶段应优先调用它。',
+      parameters: {
+        type: 'object',
+        properties: {
+          apply: {
+            type: 'boolean',
+            description: '是否把求解结果直接应用到草稿并复跑正式 assess，默认 true。',
+          },
+          adjustSalt: {
+            type: 'boolean',
+            description: '是否允许联动微调食用盐配平钠与电解质，默认 true。',
+          },
+        },
+        required: [],
+        additionalProperties: false,
+      },
     },
   },
   {
@@ -1001,54 +1024,116 @@ export async function executeTool(
         if (context.designStage === 'SUPPLEMENT') {
           const draft = await context.port.readDraft();
           const byId = new Map(draft.items.map((item) => [item.itemId, item]));
+          const resolveTargetKind = async (targetOp: {
+            nutritionFoodId?: string;
+            ingredientId?: string;
+          }) => {
+            if (typeof context.port.getEditTargetInfo === 'function') {
+              return context.port.getEditTargetInfo(targetOp);
+            }
+            const isSupp =
+              typeof context.port.isSupplementTarget === 'function'
+                ? await context.port.isSupplementTarget(targetOp)
+                : false;
+            return {
+              kind: (isSupp ? 'SUPPLEMENT' : 'OTHER') as
+                | 'SUPPLEMENT'
+                | 'EDIBLE_SALT'
+                | 'FUNCTIONAL_OIL'
+                | 'OTHER',
+              procurementEnabled: isSupp,
+            };
+          };
+          const classifyDraftItem = (item: any) => {
+            if (item.type === 'SUPPLEMENT') return 'SUPPLEMENT';
+            if (item.foodCategory) return item.foodCategory;
+            return 'OTHER';
+          };
+
+          let touchedSaltOrOil = false;
           for (const op of parsed.ops) {
             if (op.op === 'add') {
-              const isSupp =
-                typeof context.port.isSupplementTarget === 'function'
-                  ? await context.port.isSupplementTarget(op)
-                  : false;
-              if (!isSupp) {
+              const info = await resolveTargetKind(op);
+              if (info.kind === 'OTHER') {
                 return fail(
                   'SUPPLEMENT_STAGE_FOOD_LOCKED',
-                  '当前处于补剂阶段（SUPPLEMENT），edit_recipe 仅允许新增或调整补剂；如需新增主食材或调整宏量占比，请先调用 reopen_food_stage 切回食材阶段。',
+                  '当前处于补剂阶段（SUPPLEMENT），edit_recipe 仅允许新增或调整补剂以及食用盐/功能性油脂；如需新增普通主食材或调整宏量结构，请先调用 reopen_food_stage 切回食材阶段。',
                 );
               }
-              if (!op.supplementTargets || op.supplementTargets.length === 0) {
-                return fail(
-                  'SUPPLEMENT_TARGET_REQUIRED',
-                  '新增补剂时必须提供 supplementTargets（如 [{ fieldPath: "minerals.calcium" }]），标明补充的目标营养素。',
-                );
+              if (info.kind === 'SUPPLEMENT') {
+                if (!op.supplementTargets || op.supplementTargets.length === 0) {
+                  return fail(
+                    'SUPPLEMENT_TARGET_REQUIRED',
+                    '新增补剂时必须提供 supplementTargets（如 [{ fieldPath: "minerals.calcium" }]），标明补充的目标营养素。',
+                  );
+                }
+              } else {
+                touchedSaltOrOil = true;
               }
               continue;
             }
             if (op.op === 'replace') {
               const target = byId.get(op.itemId);
-              if (target && target.type !== 'SUPPLEMENT') {
+              const targetKind = target ? classifyDraftItem(target) : 'OTHER';
+              if (target && targetKind === 'OTHER') {
                 return fail(
                   'SUPPLEMENT_STAGE_FOOD_LOCKED',
                   `「${target.name}」是普通食材，当前处于补剂阶段（SUPPLEMENT），请先调用 reopen_food_stage 切回食材阶段再替换主食材。`,
                 );
               }
-              const isSupp =
-                typeof context.port.isSupplementTarget === 'function'
-                  ? await context.port.isSupplementTarget(op)
-                  : false;
-              if (!isSupp) {
+              const nextInfo = await resolveTargetKind(op);
+              const compatible =
+                (targetKind === 'SUPPLEMENT' && nextInfo.kind === 'SUPPLEMENT') ||
+                (targetKind === 'FUNCTIONAL_OIL' &&
+                  nextInfo.kind === 'FUNCTIONAL_OIL') ||
+                (targetKind === 'EDIBLE_SALT' && nextInfo.kind === 'EDIBLE_SALT');
+              if (!compatible) {
                 return fail(
                   'SUPPLEMENT_STAGE_FOOD_LOCKED',
-                  '当前处于补剂阶段（SUPPLEMENT），替换目标也必须是补剂；如需替换为普通食材，请先调用 reopen_food_stage 切回食材阶段。',
+                  '当前处于补剂阶段（SUPPLEMENT），替换目标必须保持同类别（补剂换补剂、油脂换油脂、盐换盐）；如需替换普通主食材，请先调用 reopen_food_stage 切回食材阶段。',
                 );
+              }
+              if (targetKind !== 'SUPPLEMENT') {
+                touchedSaltOrOil = true;
               }
               continue;
             }
             if ('itemId' in op) {
               const target = byId.get(op.itemId);
-              if (target && target.type !== 'SUPPLEMENT') {
-                return fail(
-                  'SUPPLEMENT_STAGE_FOOD_LOCKED',
-                  `「${target.name}」是普通食材，当前处于补剂阶段（SUPPLEMENT），请先调用 reopen_food_stage 切回食材阶段再修改主食材或宏量。`,
-                );
+              if (target) {
+                const targetKind = classifyDraftItem(target);
+                if (targetKind === 'OTHER') {
+                  return fail(
+                    'SUPPLEMENT_STAGE_FOOD_LOCKED',
+                    `「${target.name}」是普通食材，当前处于补剂阶段（SUPPLEMENT），请先调用 reopen_food_stage 切回食材阶段再修改主食材或宏量。`,
+                  );
+                }
+                if (targetKind !== 'SUPPLEMENT') {
+                  if (op.op === 'update_item' && op.nutritionFoodId) {
+                    const nextInfo = await resolveTargetKind(op);
+                    if (nextInfo.kind !== targetKind) {
+                      return fail(
+                        'SUPPLEMENT_STAGE_FOOD_LOCKED',
+                        '补剂阶段变更档案不能跨类改成普通主食材，请调用 reopen_food_stage。',
+                      );
+                    }
+                  }
+                  touchedSaltOrOil = true;
+                }
               }
+            }
+          }
+
+          if (
+            touchedSaltOrOil &&
+            typeof context.port.validateSupplementStageFoodEdit === 'function'
+          ) {
+            const guard = await context.port.validateSupplementStageFoodEdit(
+              parsed.ops,
+              context.plan ?? null,
+            );
+            if (!guard.ok) {
+              return fail(guard.code, guard.message);
             }
           }
         }
@@ -1167,6 +1252,36 @@ export async function executeTool(
         return ok(
           planResult ? { ...summary, planAssessment: planResult } : summary,
           summarizeAssessment(summary) + summarizePlanAssessment(planResult),
+        );
+      }
+
+      case 'solve_supplements': {
+        const apply = args.apply !== false;
+        const adjustSalt = args.adjustSalt !== false;
+        const solved = await context.port.solveSupplements({
+          plan: context.plan ?? null,
+          apply,
+          adjustSalt,
+        });
+        const actionDesc = solved.actions
+          .filter((a) => a.op !== 'keep')
+          .slice(0, 8)
+          .map((a) =>
+            a.op === 'remove'
+              ? `移除 ${a.name}`
+              : `${a.name} ${a.targetWeightG}${a.amountUnit}`,
+          )
+          .join('、');
+        const unsolvableNote =
+          solved.unsolvableGaps.length > 0
+            ? `；无解项：${solved.unsolvableGaps.map((g) => `${g.label}（${g.reason}）`).join('；')}`
+            : '';
+        const assessSummary = solved.assessment
+          ? `；${summarizeAssessment(solved.assessment)}${summarizePlanAssessment(solved.planAssessment ?? null)}`
+          : `；预测状态：${solved.overallStatusAfter}`;
+        return ok(
+          solved,
+          `${apply ? '已应用' : '试算'}补剂求解方案${actionDesc ? `：${actionDesc}` : ''}${assessSummary}${unsolvableNote}`,
         );
       }
 

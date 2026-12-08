@@ -53,9 +53,16 @@ import {
 } from '../../domain/recipe-designer/nutrition-profile-reader';
 import {
   classifyFoodCategory,
+  isEdibleSaltName,
   sortRecipeItemsByDisplayOrder,
   type FoodCategory,
 } from '../../domain/recipe-designer/food-category-map';
+import type {
+  SolverCandidateSupplementInput,
+  SolverEdibleSaltCandidate,
+  SolverExistingItemInput,
+} from '../../domain/recipe-designer/supplement-solver';
+import type { RecipeEditOp } from './agent/agent-types';
 import { buildFoodWeightRatioMap } from '../../domain/recipe/food-ratio-normalization';
 import {
   assessRecipeDraft,
@@ -7241,6 +7248,575 @@ export class RecipeDesignerService {
   }
 
   /**
+   * 识别待编辑原料的类型（补剂 / 食用盐 / 功能性油脂 / 其他普通食材），
+   * 严格按结构化分类 `cfct_class` / `category` / `preparationState` 与食用盐白名单判定，
+   * 绝不按名称子串“油”误放行油麦菜等普通食材。
+   */
+  async resolveEditTargetClassification(input: {
+    nutritionFoodId?: string | null;
+    ingredientId?: string | null;
+  }): Promise<{
+    kind: 'SUPPLEMENT' | 'EDIBLE_SALT' | 'FUNCTIONAL_OIL' | 'OTHER';
+    procurementEnabled: boolean;
+    ingredientName?: string;
+  }> {
+    const nutritionFoodId = input.nutritionFoodId?.trim();
+    const nutritionFood = nutritionFoodId
+      ? await this.prisma.nutritionFood.findUnique({
+          where: { id: nutritionFoodId },
+          select: {
+            id: true,
+            name: true,
+            displayNameZh: true,
+            category: true,
+            preparationState: true,
+          },
+        })
+      : null;
+
+    const ingredientId =
+      input.ingredientId?.trim() ||
+      (nutritionFoodId
+        ? await this.resolveDesignItemIngredientId({ nutritionFoodId })
+        : null);
+
+    const ingredient = ingredientId
+      ? await this.prisma.ingredient.findUnique({
+          where: { id: ingredientId },
+          select: {
+            id: true,
+            name: true,
+            type: true,
+            procurementEnabled: true,
+            properties: true,
+          },
+        })
+      : null;
+
+    const displayName =
+      ingredient?.name ??
+      nutritionFood?.displayNameZh ??
+      nutritionFood?.name ??
+      undefined;
+
+    if (
+      ingredient?.type === IngredientType.SUPPLEMENT ||
+      (!ingredient && nutritionFood?.category === NutritionFoodCategory.SUPPLEMENT)
+    ) {
+      return {
+        kind: 'SUPPLEMENT',
+        procurementEnabled: ingredient?.procurementEnabled === true,
+        ingredientName: displayName,
+      };
+    }
+
+    if (
+      (ingredient?.name && isEdibleSaltName(ingredient.name)) ||
+      (nutritionFood?.displayNameZh && isEdibleSaltName(nutritionFood.displayNameZh)) ||
+      (nutritionFood?.name && isEdibleSaltName(nutritionFood.name))
+    ) {
+      return {
+        kind: 'EDIBLE_SALT',
+        procurementEnabled: true,
+        ingredientName: displayName,
+      };
+    }
+
+    const props =
+      ingredient?.properties &&
+      typeof ingredient.properties === 'object' &&
+      !Array.isArray(ingredient.properties)
+        ? (ingredient.properties as Record<string, unknown>)
+        : {};
+    const cfctClass =
+      typeof props.cfct_class === 'string' ? props.cfct_class.trim() : '';
+    const isFunctionalOil =
+      cfctClass === '油脂类' ||
+      nutritionFood?.category === NutritionFoodCategory.OIL ||
+      nutritionFood?.preparationState === 'OIL';
+
+    if (isFunctionalOil) {
+      return {
+        kind: 'FUNCTIONAL_OIL',
+        procurementEnabled: true,
+        ingredientName: displayName,
+      };
+    }
+
+    return {
+      kind: 'OTHER',
+      procurementEnabled: false,
+      ingredientName: displayName,
+    };
+  }
+
+  /**
+   * 模拟执行一组 `edit_recipe` 操作前后的评估结果（只读，不落库），
+   * 用于 SUPPLEMENT 阶段微调食用盐/功能性油脂前的宏量与方案红线拦截校验。
+   */
+  async previewDraftAfterOpsForAgent(
+    id: string,
+    access: RecipeDesignerAccessInput,
+    ops: RecipeEditOp[],
+  ): Promise<{
+    beforeAssess: DesignRecipeAssessmentResult;
+    afterAssess: DesignRecipeAssessmentResult;
+  }> {
+    const draft = await this.getDraft(id, access);
+    if (this.isPublishedDraft(draft)) {
+      throw new BadRequestException('已发布草稿不能预览编辑');
+    }
+    if (!draft.fediafDogScenario) {
+      throw new BadRequestException('草稿缺少营养阶段（FEDIAF 场景）');
+    }
+
+    const baseTargets = await this.targetProvider.getTargets(
+      draft.fediafDogScenario,
+    );
+    const targets = await this.resolveEffectiveTargetsForDraft(id, baseTargets);
+    const beforeAssess = await this.assessLoadedDraft(draft, targets);
+
+    // 拉取 ops 里新涉及的 NutritionFood 与 Ingredient，构造内存草稿克隆
+    const neededNfIds = new Set<string>();
+    const neededIngIds = new Set<string>();
+    for (const op of ops) {
+      if ('nutritionFoodId' in op && op.nutritionFoodId) {
+        neededNfIds.add(op.nutritionFoodId);
+      }
+      if ('ingredientId' in op && op.ingredientId) {
+        neededIngIds.add(op.ingredientId);
+      }
+    }
+
+    const [extraFoods, extraIngredients] = await Promise.all([
+      neededNfIds.size > 0
+        ? this.prisma.nutritionFood.findMany({
+            where: { id: { in: Array.from(neededNfIds) } },
+            include: {
+              mappings: {
+                include: {
+                  ingredient: {
+                    select: {
+                      id: true,
+                      name: true,
+                      type: true,
+                      unitDisplayLabel: true,
+                      purchaseUnit: true,
+                      properties: true,
+                    },
+                  },
+                },
+              },
+            },
+          })
+        : Promise.resolve([]),
+      neededIngIds.size > 0
+        ? this.prisma.ingredient.findMany({
+            where: { id: { in: Array.from(neededIngIds) } },
+            select: {
+              id: true,
+              name: true,
+              type: true,
+              unitDisplayLabel: true,
+              purchaseUnit: true,
+              properties: true,
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const foodById = new Map(extraFoods.map((f) => [f.id, f]));
+    const ingById = new Map(extraIngredients.map((i) => [i.id, i]));
+
+    let nextItems = [...(draft.items ?? [])] as any[];
+    for (const op of ops) {
+      if (op.op === 'remove') {
+        nextItems = nextItems.filter((it) => it.id !== op.itemId);
+        continue;
+      }
+      if (op.op === 'set_weight') {
+        nextItems = nextItems.map((it) =>
+          it.id === op.itemId ? { ...it, weightG: op.weightG } : it,
+        );
+        continue;
+      }
+      if (op.op === 'update_item') {
+        const nextFood = op.nutritionFoodId
+          ? foodById.get(op.nutritionFoodId)
+          : undefined;
+        nextItems = nextItems.map((it) =>
+          it.id === op.itemId
+            ? {
+                ...it,
+                ...(op.weightG !== undefined ? { weightG: op.weightG } : {}),
+                ...(nextFood
+                  ? {
+                      nutritionFoodId: nextFood.id,
+                      nutritionFood: nextFood,
+                    }
+                  : {}),
+              }
+            : it,
+        );
+        continue;
+      }
+      if (op.op === 'add') {
+        const nf = foodById.get(op.nutritionFoodId);
+        if (!nf) {
+          throw new BadRequestException(`营养档案 ${op.nutritionFoodId} 不存在`);
+        }
+        const resolvedIng =
+          (op.ingredientId ? ingById.get(op.ingredientId) : null) ??
+          nf.mappings?.find((m: any) => m.isPrimary)?.ingredient ??
+          nf.mappings?.[0]?.ingredient ??
+          null;
+        nextItems.push({
+          id: `virtual-add-${nextItems.length}`,
+          nutritionFoodId: nf.id,
+          ingredientId: resolvedIng?.id ?? op.ingredientId ?? null,
+          weightG: op.weightG,
+          ingredient: resolvedIng,
+          nutritionFood: nf,
+          supplementTargets: op.supplementTargets ?? [],
+        });
+        continue;
+      }
+      if (op.op === 'replace') {
+        const nf = foodById.get(op.nutritionFoodId);
+        if (!nf) {
+          throw new BadRequestException(`营养档案 ${op.nutritionFoodId} 不存在`);
+        }
+        const resolvedIng =
+          (op.ingredientId ? ingById.get(op.ingredientId) : null) ??
+          nf.mappings?.find((m: any) => m.isPrimary)?.ingredient ??
+          nf.mappings?.[0]?.ingredient ??
+          null;
+        nextItems = nextItems.map((it) =>
+          it.id === op.itemId
+            ? {
+                ...it,
+                nutritionFoodId: nf.id,
+                ingredientId: resolvedIng?.id ?? it.ingredientId,
+                ingredient: resolvedIng ?? it.ingredient,
+                nutritionFood: nf,
+              }
+            : it,
+        );
+      }
+    }
+
+    const afterDraft = { ...draft, items: nextItems } as DesignRecipeWithItems;
+    const afterAssess = await this.assessLoadedDraft(afterDraft, targets);
+    return { beforeAssess, afterAssess };
+  }
+
+  /**
+   * 组装确定性补剂求解器所需的全部上下文：有效目标（含临床方案叠加）、
+   * 当前草稿原料（精确营养档案与单位）、全部已开启采购且已验证的补剂档案，
+   * 以及用于低钠/无盐补钠的食用盐候选和狗狗过敏/忌口避让信号。
+   */
+  async getSupplementSolverContext(
+    id: string,
+    access: RecipeDesignerAccessInput,
+  ): Promise<{
+    draftId: string;
+    contentRevision: number;
+    scenario: FediafDogScenarioCode;
+    targets: FediafAssessmentTarget[];
+    draftItems: SolverExistingItemInput[];
+    catalogSupplements: SolverCandidateSupplementInput[];
+    edibleSaltCandidate: SolverEdibleSaltCandidate | null;
+  }> {
+    const draft = await this.getDraft(id, access);
+    if (this.isPublishedDraft(draft)) {
+      throw new BadRequestException('已发布草稿不能调用补剂求解器');
+    }
+    if (!draft.fediafDogScenario) {
+      throw new BadRequestException('草稿缺少营养阶段（FEDIAF 场景）');
+    }
+
+    const baseTargets = await this.targetProvider.getTargets(
+      draft.fediafDogScenario,
+    );
+    const targets = await this.resolveEffectiveTargetsForDraft(id, baseTargets);
+
+    const allergyTerms = await this.resolveDraftAllergyAvoidTerms(draft);
+    const medicalTerms = Array.from(
+      new Set([...allergyTerms.blockingTerms, ...allergyTerms.warningTerms]),
+    );
+    const hasConflict = async (name: string): Promise<boolean> => {
+      if (!name) return false;
+      if (this.allergenVocabulary && medicalTerms.length > 0) {
+        const hits = await this.allergenVocabulary.matchIngredients({
+          dogAllergens: medicalTerms,
+          ingredientNames: [name],
+        });
+        if (hits.length > 0) return true;
+      }
+      return allergyTerms.avoidTerms.some((term) =>
+        itemMatchesAvoidTerm(name, term),
+      );
+    };
+
+    const existingItems = Array.isArray(draft.items) ? draft.items : [];
+    const inDraftByKey = new Map<string, number>();
+    const draftItems: SolverExistingItemInput[] = await Promise.all(
+      existingItems.map(async (item) => {
+        const name = this.resolveIngredientDisplayName(item);
+        const type = this.resolveIngredientType(item);
+    const profile = this.toAssessmentNutritionProfile(item);
+        const metaUnit = String(
+          (profile as any)?.meta?.amountUnitLabel ??
+            (profile as any)?.meta?.servingUnitLabel ??
+            '',
+        ).trim();
+        const amountUnit =
+          type === IngredientType.SUPPLEMENT
+            ? metaUnit ||
+              this.resolveSupplementServingUnitLabel(item) ||
+              '份'
+            : 'g';
+        const key = `${item.ingredientId ?? ''}::${item.nutritionFoodId ?? ''}`;
+        if (type === IngredientType.SUPPLEMENT) {
+          inDraftByKey.set(
+            key,
+            (inDraftByKey.get(key) ?? 0) + Number(item.weightG ?? 0),
+          );
+        }
+        return {
+          itemId: item.id,
+          ingredientId: item.ingredientId ?? null,
+          nutritionFoodId: item.nutritionFoodId ?? null,
+          name,
+          ingredientType: type,
+          weightG: Number(item.weightG ?? 0),
+          amountUnit,
+          nutritionProfile: profile,
+          isEdibleSalt: type !== IngredientType.SUPPLEMENT && isEdibleSaltName(name),
+          allergenFlag: await hasConflict(name),
+        };
+      }),
+    );
+
+    const verifiedMappingWhere = {
+      nutritionFood: { status: NutritionFoodStatus.VERIFIED },
+    };
+
+    const rawSupplements = await this.prisma.ingredient.findMany({
+      where: {
+        type: IngredientType.SUPPLEMENT,
+        procurementEnabled: true,
+        nutritionFoodMappings: { some: verifiedMappingWhere },
+      },
+      orderBy: { name: 'asc' },
+      select: {
+        id: true,
+        name: true,
+        baseUnit: true,
+        unitDisplayLabel: true,
+        properties: true,
+        nutritionFoodMappings: {
+          where: verifiedMappingWhere,
+          orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+          select: {
+            isPrimary: true,
+            nutritionFoodId: true,
+            nutritionFood: {
+              select: {
+                id: true,
+                name: true,
+                displayNameZh: true,
+                nutritionData: true,
+                defaultSupplementTargets: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const catalogSupplements: SolverCandidateSupplementInput[] = [];
+    for (const ing of rawSupplements) {
+      const mapping =
+        ing.nutritionFoodMappings.find((m) => m.isPrimary) ??
+        ing.nutritionFoodMappings[0];
+      if (!mapping?.nutritionFood) continue;
+
+      let profile = this.toNutritionProfile(mapping.nutritionFood.nutritionData);
+      if (!profile) continue;
+
+      const unitLabel =
+        String(ing.unitDisplayLabel ?? '').trim() ||
+        readSupplementDisplayUnit(ing.properties) ||
+        (ing.baseUnit === BaseUnit.G ? 'g' : '份');
+      const meta = (profile as any).meta ?? {};
+      if (
+        meta.rawBasisType === 'PER_SERVING' &&
+        !meta.amountUnitLabel &&
+        !meta.servingUnitLabel &&
+        unitLabel
+      ) {
+        profile = {
+          ...profile,
+          meta: {
+            ...meta,
+            amountUnitLabel: unitLabel,
+            servingUnitLabel: unitLabel,
+            usageUnit: unitLabel,
+          },
+        };
+      }
+      const effectiveUnit =
+        String(
+          (profile as any).meta?.amountUnitLabel ??
+            (profile as any).meta?.servingUnitLabel ??
+            unitLabel,
+        ).trim() || '份';
+
+      const defaultTargetsRaw = mapping.nutritionFood.defaultSupplementTargets;
+      const defaultSupplementTargets = Array.isArray(defaultTargetsRaw)
+        ? defaultTargetsRaw
+            .map((t: any) =>
+              typeof t === 'string' ? t : String(t?.fieldPath ?? ''),
+            )
+            .filter(Boolean)
+        : [];
+
+      const k = `${ing.id}::${mapping.nutritionFood.id}`;
+      const inDraftW = inDraftByKey.get(k) ?? 0;
+
+      catalogSupplements.push({
+        ingredientId: ing.id,
+        ingredientName: ing.name,
+        nutritionFoodId: mapping.nutritionFood.id,
+        nutritionFoodName:
+          mapping.nutritionFood.displayNameZh ?? mapping.nutritionFood.name,
+        amountUnit: effectiveUnit,
+        nutritionProfile: profile,
+        defaultSupplementTargets,
+        hasAllergenConflict: await hasConflict(ing.name),
+        alreadyInDraft: inDraftByKey.has(k),
+        inDraftWeightG: inDraftW,
+      });
+    }
+
+    // 查一份库内已验证的食用盐作为补钠/电解质平衡候选（若草稿尚未加盐）
+    const saltCandidates = await this.prisma.ingredient.findMany({
+      where: {
+        type: IngredientType.FOOD,
+        name: { contains: '盐' },
+        nutritionFoodMappings: { some: verifiedMappingWhere },
+      },
+      take: 10,
+      select: {
+        id: true,
+        name: true,
+        nutritionFoodMappings: {
+          where: verifiedMappingWhere,
+          orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+          select: {
+            isPrimary: true,
+            nutritionFoodId: true,
+            nutritionFood: {
+              select: { id: true, name: true, nutritionData: true },
+            },
+          },
+        },
+      },
+    });
+    const matchedSalt = saltCandidates.find(
+      (c) => isEdibleSaltName(c.name) && c.nutritionFoodMappings.length > 0,
+    );
+    const matchedSaltMapping = matchedSalt?.nutritionFoodMappings[0];
+    const edibleSaltCandidate: SolverEdibleSaltCandidate | null =
+      matchedSalt && matchedSaltMapping?.nutritionFood
+        ? {
+            ingredientId: matchedSalt.id,
+            ingredientName: matchedSalt.name,
+            nutritionFoodId: matchedSaltMapping.nutritionFood.id,
+            nutritionProfile: this.toNutritionProfile(
+              matchedSaltMapping.nutritionFood.nutritionData,
+            ),
+          }
+        : null;
+
+    return {
+      draftId: draft.id,
+      contentRevision: draft.contentRevision,
+      scenario: draft.fediafDogScenario,
+      targets,
+      draftItems,
+      catalogSupplements,
+      edibleSaltCandidate,
+    };
+  }
+
+  private async resolveDraftAllergyAvoidTerms(
+    draft: DesignRecipeWithItems,
+  ): Promise<{
+    blockingTerms: string[];
+    warningTerms: string[];
+    avoidTerms: string[];
+  }> {
+    const dogId = (draft as { customerDogId?: string | null }).customerDogId;
+    if (!dogId) {
+      return { blockingTerms: [], warningTerms: [], avoidTerms: [] };
+    }
+    const dog = await this.prisma.dog.findUnique({
+      where: { id: dogId },
+      select: {
+        allergyFoods: true,
+        allergyRecords: { select: { allergen: true, certainty: true } },
+      },
+    });
+    const blocking: string[] = [];
+    const warning: string[] = [];
+    for (const record of dog?.allergyRecords ?? []) {
+      const certainty = String(record.certainty || 'SUSPECTED').toUpperCase();
+      if (certainty === 'RULED_OUT') continue;
+      const terms = splitAllergyKeywords(record.allergen);
+      if (certainty === 'CONFIRMED') {
+        blocking.push(...terms);
+      } else {
+        warning.push(...terms);
+      }
+    }
+    warning.push(...splitAllergyKeywords(dog?.allergyFoods));
+    const blockingSet = new Set(blocking);
+    const blockingTerms = Array.from(new Set(blocking.filter(Boolean)));
+    const warningTerms = Array.from(
+      new Set(warning.filter((term) => term && !blockingSet.has(term))),
+    );
+
+    const orderId = (draft as any)?.series?.orderId ?? null;
+    const order = orderId
+      ? await this.prisma.customRecipeOrder.findUnique({
+          where: { id: orderId },
+          select: {
+            allergyText: true,
+            additionalNotes: true,
+            dislikedIngredients: true,
+            allergies: true,
+          },
+        })
+      : null;
+    const latestMedical = await this.prisma.medicalRecord.findFirst({
+      where: { dogId },
+      orderBy: { visitDate: 'desc' },
+      select: { treatment: true },
+    });
+    const avoidTerms = extractAvoidTerms([
+      order?.allergyText,
+      order?.additionalNotes,
+      ...(order?.dislikedIngredients ?? []),
+      ...(order?.allergies ?? []),
+      latestMedical?.treatment,
+    ]);
+
+    return { blockingTerms, warningTerms, avoidTerms };
+  }
+
+  /**
    * 一次加入多项（补剂提案整批确认用）。
    *
    * 与逐条 addItem 的差别只有两点：只递增一次修订号；所有行在同一个事务里
@@ -8660,33 +9236,8 @@ export class RecipeDesignerService {
       return [];
     }
 
-    const dog = await this.prisma.dog.findUnique({
-      where: { id: dogId },
-      select: {
-        allergyFoods: true,
-        allergyRecords: { select: { allergen: true, certainty: true } },
-      },
-    });
-
-    const blocking: string[] = [];
-    const warning: string[] = [];
-    for (const record of dog?.allergyRecords ?? []) {
-      const certainty = String(record.certainty || 'SUSPECTED').toUpperCase();
-      if (certainty === 'RULED_OUT') continue;
-      const terms = splitAllergyKeywords(record.allergen);
-      if (certainty === 'CONFIRMED') {
-        blocking.push(...terms);
-      } else {
-        warning.push(...terms);
-      }
-    }
-    warning.push(...splitAllergyKeywords(dog?.allergyFoods));
-
-    const blockingSet = new Set(blocking);
-    const blockingTerms = Array.from(new Set(blocking.filter(Boolean)));
-    const warningTerms = Array.from(
-      new Set(warning.filter((term) => term && !blockingSet.has(term))),
-    );
+    const { blockingTerms, warningTerms, avoidTerms } =
+      await this.resolveDraftAllergyAvoidTerms(draft);
 
     const warnings: DraftAllergenWarning[] = [];
 
@@ -8723,31 +9274,6 @@ export class RecipeDesignerService {
 
     // 2) 本单忌口：订单备注、忌口列表、订单过敏原文、最近一次医嘱。
     //    这些不是医学过敏，但顾客明确说了“不吃”，必须作为提醒落到配方上。
-    const orderId = (draft as any)?.series?.orderId ?? null;
-    const order = orderId
-      ? await this.prisma.customRecipeOrder.findUnique({
-          where: { id: orderId },
-          select: {
-            allergyText: true,
-            additionalNotes: true,
-            dislikedIngredients: true,
-            allergies: true,
-          },
-        })
-      : null;
-    const latestMedical = await this.prisma.medicalRecord.findFirst({
-      where: { dogId },
-      orderBy: { visitDate: 'desc' },
-      select: { treatment: true },
-    });
-    const avoidTerms = extractAvoidTerms([
-      order?.allergyText,
-      order?.additionalNotes,
-      ...(order?.dislikedIngredients ?? []),
-      ...(order?.allergies ?? []),
-      latestMedical?.treatment,
-    ]);
-
     if (avoidTerms.length > 0) {
       const seen = new Set(
         warnings.map(

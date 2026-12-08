@@ -91,7 +91,7 @@ export function buildSessionStateMessages(
       role: 'system',
       content:
         stage === 'SUPPLEMENT'
-          ? `${modePrefix}：SUPPLEMENT（补剂与全项评估阶段；可直接用 edit_recipe 新增/替换/调重/删减已开启采购的补剂，新增补剂须带 supplementTargets，改完后立刻 assess 复核；若需调整蛋白/宏量或替换主食材，必须先调用 reopen_food_stage 切回 FOOD 阶段）。`
+          ? `${modePrefix}：SUPPLEMENT（补剂与全项评估阶段；优先调用 solve_supplements 一次求解连续小数补剂配比，也可用 edit_recipe 微调补剂（新增带 supplementTargets）或食用盐/功能性油脂，改完立刻 assess 复核；钙磷比问题优先调钙补剂，不要盲目调用 reopen_food_stage）。`
           : `${modePrefix}：FOOD（食材与宏量阶段；只看宏量 preview_macros，达标后调用 finish_food_stage）。`,
     });
   }

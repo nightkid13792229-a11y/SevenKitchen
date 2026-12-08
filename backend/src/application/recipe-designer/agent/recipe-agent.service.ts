@@ -153,7 +153,13 @@ const MAX_TOOL_CALLS_ORDER = positiveInt(
 /** 方案/选材阶段先收口，避免在检索里把预算烧光。 */
 /** 方案/选材阶段单次读页的 token 预算上限（默认 20k 太大）。 */
 const EARLY_PHASE_READ_BUDGET = 12000;
-const MAX_NO_PROGRESS_ASSESSMENTS = 6;
+/**
+ * 同样的缺口连着出现几次且没有任何实质推进时停止。
+ * 2026-12-09：由 6 收紧到 3，与错误文案「连续3次评估无实质进展」对齐，避免空转烧钱。
+ */
+const MAX_NO_PROGRESS_ASSESSMENTS = 3;
+/** 单次运行最多允许从 SUPPLEMENT 退回 FOOD 阶段几次，防 Ca:P 问题反复推倒主食材空转。 */
+const MAX_REOPEN_FOOD_STAGE = 2;
 /** 连续改配方多少次没有评估，就强制先评估一次。 */
 const MAX_EDITS_BETWEEN_ASSESS = 20;
 /** 一次运行最长多久。 */
@@ -1908,7 +1914,9 @@ export class RecipeAgentService implements OnModuleInit {
     let lastGapSignature: string | null = null;
     let sameGapCount = 0;
     let lastAssessHadGaps = false;
+    let reopenFoodStageCount = 0;
     let thinkingFallbackDisabled = false;
+    let thinkingFallbackCount = 0;
     let selectionRepairAttempts = 0;
     /** 方案阶段如果模型仍把「待确认」写进 rationale，最多拦截纠偏一次。 */
     let planPendingQuestionRepairs = 0;
@@ -2041,10 +2049,26 @@ export class RecipeAgentService implements OnModuleInit {
       }
 
       if (response.thinkingFallback) {
-        thinkingFallbackDisabled = true;
-        this.logger.warn(
-          '思考模式被供应商拒绝，本次运行剩余调用已降级为关闭思考',
-        );
+        thinkingFallbackCount += 1;
+        const reason = response.thinkingFallbackReason ?? 'HTTP 400';
+        const lockPermanent =
+          isPermanentThinkingUnsupported(reason) || thinkingFallbackCount >= 2;
+        if (lockPermanent) {
+          thinkingFallbackDisabled = true;
+        }
+        const warnText = lockPermanent
+          ? `思考模式第 ${thinkingFallbackCount} 次被供应商拒绝，已锁定关闭思考（原因：${reason}）`
+          : `思考模式偶发被供应商拒绝，本轮已降级重试（第 ${thinkingFallbackCount} 次，下一轮继续尝试开启；原因：${reason}）`;
+        this.logger.warn(warnText);
+        await this.appendMessage(sessionId, 'TOOL', warnText, {
+          toolName: 'thinking_fallback',
+          toolResult: {
+            ok: false,
+            fallbackCount: thinkingFallbackCount,
+            locked: lockPermanent,
+            reason,
+          },
+        });
       }
 
       if (forcedTool) {
@@ -2187,9 +2211,9 @@ export class RecipeAgentService implements OnModuleInit {
         role: 'assistant',
         content: response.content ?? null,
         tool_calls: calls,
-        ...(thinkingEnabled && response.reasoningContent
-          ? { reasoning_content: response.reasoningContent }
-          : {}),
+        // 思考模式下每条带 tool_calls 的 assistant 都必须回传 string 类型 reasoning_content；
+        // 关闭思考时由 callDeepSeekTools 在出站前剥离，避免强/弱思考轮次交替丢失字段。
+        reasoning_content: response.reasoningContent ?? '',
       });
       // 方案/选材以卡片呈现；同一轮的说明文字不再写入消息，避免和卡片重复。
       const hasCardProposal = calls.some(
@@ -2273,7 +2297,15 @@ export class RecipeAgentService implements OnModuleInit {
           findFoodCounts.set(foodQueryKey, duplicateFoodCount + 1);
           outcome = fail(
             'DUPLICATE_SEARCH',
-            '本轮已多次查过相同原料条件，请直接复用前文查询结果，不要继续重复查库；新增/调重/删减补剂请直接用 edit_recipe，调整主食材或蛋白宏量请立刻调用 reopen_food_stage。',
+            '本轮已多次查过相同原料条件，请直接复用前文查询结果，不要继续重复查库；新增/调重/删减补剂请优先调用 solve_supplements 或直接用 edit_recipe，仅结构性缺口再调用 reopen_food_stage。',
+          );
+        } else if (
+          call.function.name === 'reopen_food_stage' &&
+          reopenFoodStageCount >= MAX_REOPEN_FOOD_STAGE
+        ) {
+          outcome = fail(
+            'REOPEN_FOOD_STAGE_LIMIT',
+            `本轮已切回食材阶段 ${MAX_REOPEN_FOOD_STAGE} 次，已达到防空转上限；请留在 SUPPLEMENT 阶段调用 solve_supplements 或直接用 edit_recipe 调整补剂/盐/油脂，若确有结构性冲突无法解决请停下说明交由营养师处理。`,
           );
         } else {
           if (foodQueryKey) {
@@ -2335,6 +2367,18 @@ export class RecipeAgentService implements OnModuleInit {
           }
           if (call.function.name === 'assess') {
             editsSinceAssess = 0;
+          } else if (
+            call.function.name === 'solve_supplements' &&
+            outcome.ok &&
+            (outcome.data as any)?.applied
+          ) {
+            editsSinceAssess = 0;
+            itemsInDraft = (await port.readDraft()).items.length;
+            if (itemsInDraft > 0) {
+              previewsSinceEdit = 0;
+              emptyPreviewRejections = 0;
+              forceEditRecipe = false;
+            }
           } else if (call.function.name === 'edit_recipe' && outcome.ok) {
             editsSinceAssess += 1;
             // 以草稿真实状态为准：可能只成功了一部分，也可能一项都没落。
@@ -2530,6 +2574,7 @@ export class RecipeAgentService implements OnModuleInit {
 
         // 定制两段式：需要调整主食材 -> 切回 FOOD 阶段，本轮继续执行。
         if (call.function.name === 'reopen_food_stage' && outcome.ok) {
+          reopenFoodStageCount += 1;
           activeDesignStage = 'FOOD';
           tools = toolsForPhase(phase, flow, activeDesignStage);
           editsSinceAssess = 0;
@@ -2721,8 +2766,18 @@ export class RecipeAgentService implements OnModuleInit {
           return;
         }
 
-        if (call.function.name === 'assess') {
-          const signature = assessmentGapSignature(outcome);
+        const progressAssessOutcome =
+          call.function.name === 'assess'
+            ? outcome
+            : call.function.name === 'solve_supplements' &&
+                outcome.ok &&
+                (outcome.data as any)?.applied &&
+                (outcome.data as any)?.assessment
+              ? { ok: true as const, data: (outcome.data as any).assessment }
+              : null;
+
+        if (progressAssessOutcome) {
+          const signature = assessmentGapSignature(progressAssessOutcome);
           lastAssessHadGaps = Boolean(
             signature && signature !== 'compliant',
           );
@@ -2737,8 +2792,8 @@ export class RecipeAgentService implements OnModuleInit {
               sameGapCount = 1;
             }
             if (sameGapCount >= MAX_NO_PROGRESS_ASSESSMENTS) {
-              const gaps = Array.isArray((outcome as any)?.data?.gaps)
-                ? (outcome as any).data.gaps
+              const gaps = Array.isArray((progressAssessOutcome as any)?.data?.gaps)
+                ? (progressAssessOutcome as any).data.gaps
                 : [];
               const gapText = gaps
                 .slice(0, 5)
@@ -3231,6 +3286,17 @@ export function shouldEnableThinking(
   if (phase === 'SELECT') return false;
   if (phase !== 'DESIGN') return false;
   return toolCalls <= 1 || lastAssessHadGaps || editsSinceAssess >= 8;
+}
+
+function isPermanentThinkingUnsupported(
+  reason: string | null | undefined,
+): boolean {
+  const text = String(reason ?? '');
+  if (!text) return false;
+  // 不能把“missing reasoning_content”当成模型不支持思考而永久关闭
+  return /thinking\s+is\s+not\s+supported|does\s+not\s+support\s+thinking|unsupported.*thinking|thinking.*unsupported|unknown.*thinking|unrecognized.*thinking|invalid.*thinking/i.test(
+    text,
+  );
 }
 
 function dedupeKnowledgeImages(

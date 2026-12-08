@@ -41,6 +41,12 @@ import { AdminGuard, StaffGuard } from '../guards/role.guard';
 export class AdminRecipeTaxonomyController {
   constructor(private readonly taxonomy: RecipeTaxonomyService) {}
 
+  @Get('panorama')
+  @ApiOperation({ summary: '产品线需求分类全景聚合（A 砖块全景 + C 交叉矩阵）' })
+  async getPanorama() {
+    return ApiResponseDto.success(await this.taxonomy.getPanorama());
+  }
+
   @Get('tree')
   @ApiOperation({ summary: '需求分类树（含每节点归属数）' })
   async getTree(@Query() query: ListTaxonomySeriesQueryDto) {

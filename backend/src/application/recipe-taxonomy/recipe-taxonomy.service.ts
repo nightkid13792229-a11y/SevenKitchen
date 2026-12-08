@@ -20,10 +20,47 @@ import {
   loadSeriesReleaseDraftContext,
   persistSeriesReleaseDraft,
 } from '../recipe-designer/series-release-draft.store';
+import { loadSeriesIngredientSummaries } from '../recipe-designer/agent/catalog-port';
 import {
   validateTaxonomyNodeSelection,
   type ValidatedTaxonomyNode,
 } from './taxonomy-node-validation';
+
+export interface CatalogTaxonomyPanoramaResult {
+  kinds: Array<{
+    id: string;
+    code: string;
+    name: string;
+    sort: number;
+    totalLeafCount: number;
+    coveredLeafCount: number;
+    nodes: Array<{
+      id: string;
+      parentId: string | null;
+      name: string;
+      definition: string;
+      sort: number;
+      isLeaf: boolean;
+      publishedCount: number;
+      draftCount: number;
+    }>;
+  }>;
+  summary: {
+    publishedSeriesTotal: number;
+    draftSeriesTotal: number;
+    unclassifiedPublishedCount: number;
+    unclassifiedDraftCount: number;
+  };
+  series: Array<{
+    seriesId: string;
+    name: string;
+    businessStatus: 'PUBLIC' | 'DRAFT';
+    nodeIdsByKind: Record<string, string>;
+    mainProteins: string[];
+    mainCarbs: string[];
+    hasDraftTaxonomy: boolean;
+  }>;
+}
 
 type TaxonomyNodeRef = ValidatedTaxonomyNode;
 
@@ -148,6 +185,200 @@ export class RecipeTaxonomyService {
   }
 
   /**
+   * 产品线需求分类全景聚合（A 砖块全景 + C 二维交叉矩阵唯一数据源）。
+   *
+   * 统计口径：
+   * - 仅纳入 `designMode = 'CATALOG'`、`status = 'ACTIVE'`、`deletedAt = null`、`customerDogId = null`、`businessStatus IN ('PUBLIC', 'DRAFT')`；
+   * - 每个系列只计 1 次（绝不按 5 个生命阶段重复计算）；
+   * - `coveredLeafCount` 与 `publishedCount` 严格仅计 `PUBLIC` 已上架系列；`DRAFT` 仅计入 `draftCount` 提示“设计中 N”。
+   */
+  async getPanorama(): Promise<CatalogTaxonomyPanoramaResult> {
+    const [kinds, allActiveNodes, seriesRows] = await Promise.all([
+      this.prisma.recipeTaxonomyKind.findMany({ orderBy: { sort: 'asc' } }),
+      this.prisma.recipeTaxonomyNode.findMany({
+        where: { status: 'ACTIVE' },
+        orderBy: { sort: 'asc' },
+        select: {
+          id: true,
+          kindId: true,
+          parentId: true,
+          name: true,
+          definition: true,
+          sort: true,
+        },
+      }),
+      this.prisma.recipeSeries.findMany({
+        where: {
+          deletedAt: null,
+          customerDogId: null,
+          designMode: 'CATALOG',
+          status: 'ACTIVE',
+          businessStatus: { in: ['PUBLIC', 'DRAFT'] },
+        },
+        select: {
+          id: true,
+          name: true,
+          businessStatus: true,
+          releaseDraft: true,
+          taxonomyLinks: {
+            select: { kindId: true, nodeId: true },
+          },
+        },
+        orderBy: { updatedAt: 'desc' },
+      }),
+    ]);
+
+    const kindCodeById = new Map(kinds.map((k) => [k.id, k.code]));
+    const ingredientSummaries = await loadSeriesIngredientSummaries(
+      this.prisma,
+      seriesRows.map((row) => row.id),
+    );
+
+    const directPublishedCount = new Map<string, number>();
+    const directDraftCount = new Map<string, number>();
+    let publishedSeriesTotal = 0;
+    let draftSeriesTotal = 0;
+    let unclassifiedPublishedCount = 0;
+    let unclassifiedDraftCount = 0;
+
+    const series: CatalogTaxonomyPanoramaResult['series'] = seriesRows.map(
+      (row) => {
+        const isPublic = row.businessStatus === 'PUBLIC';
+        const liveLinks = (row.taxonomyLinks ?? []).map((link) => ({
+          kindId: link.kindId,
+          nodeId: link.nodeId,
+        }));
+        const nodeIdsByKind: Record<string, string> = {};
+        for (const link of liveLinks) {
+          const kindCode = kindCodeById.get(link.kindId);
+          if (kindCode && !nodeIdsByKind[kindCode]) {
+            nodeIdsByKind[kindCode] = link.nodeId;
+          }
+          if (isPublic) {
+            directPublishedCount.set(
+              link.nodeId,
+              (directPublishedCount.get(link.nodeId) ?? 0) + 1,
+            );
+          } else {
+            directDraftCount.set(
+              link.nodeId,
+              (directDraftCount.get(link.nodeId) ?? 0) + 1,
+            );
+          }
+        }
+
+        if (isPublic) {
+          publishedSeriesTotal += 1;
+          if (liveLinks.length === 0) unclassifiedPublishedCount += 1;
+        } else {
+          draftSeriesTotal += 1;
+          if (liveLinks.length === 0) unclassifiedDraftCount += 1;
+        }
+
+        let hasDraftTaxonomy = false;
+        if (isPublic && row.releaseDraft) {
+          const parsedDraft = parseSeriesReleaseDraft(row.releaseDraft);
+          const touchedTaxonomy =
+            parsedDraft.touched.length === 0 ||
+            parsedDraft.touched.includes('taxonomy');
+          hasDraftTaxonomy =
+            touchedTaxonomy &&
+            taxonomySignature(parsedDraft.taxonomy) !==
+              taxonomySignature(liveLinks);
+        }
+
+        const ing = ingredientSummaries.get(row.id);
+        return {
+          seriesId: row.id,
+          name: row.name,
+          businessStatus: isPublic ? 'PUBLIC' : 'DRAFT',
+          nodeIdsByKind,
+          mainProteins: ing?.mainProteins ?? [],
+          mainCarbs: ing?.mainCarbs ?? [],
+          hasDraftTaxonomy,
+        };
+      },
+    );
+
+    const childrenByParentId = new Map<string, string[]>();
+    for (const node of allActiveNodes) {
+      if (!node.parentId) continue;
+      const list = childrenByParentId.get(node.parentId) ?? [];
+      list.push(node.id);
+      childrenByParentId.set(node.parentId, list);
+    }
+
+    const rollupCounts = (
+      nodeId: string,
+      directMap: Map<string, number>,
+      visiting = new Set<string>(),
+    ): number => {
+      if (visiting.has(nodeId)) return 0;
+      visiting.add(nodeId);
+      const children = childrenByParentId.get(nodeId) ?? [];
+      if (children.length === 0) {
+        return directMap.get(nodeId) ?? 0;
+      }
+      return (
+        (directMap.get(nodeId) ?? 0) +
+        children.reduce(
+          (sum, childId) => sum + rollupCounts(childId, directMap, visiting),
+          0,
+        )
+      );
+    };
+
+    const nodesByKindId = new Map<string, typeof allActiveNodes>();
+    for (const node of allActiveNodes) {
+      const list = nodesByKindId.get(node.kindId) ?? [];
+      list.push(node);
+      nodesByKindId.set(node.kindId, list);
+    }
+
+    const panoramaKinds: CatalogTaxonomyPanoramaResult['kinds'] = kinds.map(
+      (kind) => {
+        const kindNodes = (nodesByKindId.get(kind.id) ?? []).map((node) => {
+          const children = childrenByParentId.get(node.id) ?? [];
+          const isLeaf = children.length === 0;
+          const publishedCount = rollupCounts(node.id, directPublishedCount);
+          const draftCount = rollupCounts(node.id, directDraftCount);
+          return {
+            id: node.id,
+            parentId: node.parentId,
+            name: node.name,
+            definition: node.definition ?? '',
+            sort: node.sort,
+            isLeaf,
+            publishedCount,
+            draftCount,
+          };
+        });
+        const leafNodes = kindNodes.filter((n) => n.isLeaf);
+        return {
+          id: kind.id,
+          code: kind.code,
+          name: kind.name,
+          sort: kind.sort,
+          totalLeafCount: leafNodes.length,
+          coveredLeafCount: leafNodes.filter((n) => n.publishedCount > 0).length,
+          nodes: kindNodes,
+        };
+      },
+    );
+
+    return {
+      kinds: panoramaKinds,
+      summary: {
+        publishedSeriesTotal,
+        draftSeriesTotal,
+        unclassifiedPublishedCount,
+        unclassifiedDraftCount,
+      },
+      series,
+    };
+  }
+
+  /**
    * 校验待归类的节点。四条规则缺一不可：存在、启用、叶子、同一分类只能一个。
    *
    * 实现抽到 `taxonomy-node-validation.ts`，发布草稿保存也走同一份。
@@ -176,11 +407,13 @@ export class RecipeTaxonomyService {
         id: true,
         name: true,
         status: true,
+        businessStatus: true,
         deletedAt: true,
         designMode: true,
         coverImageUrl: true,
         coverTitle: true,
         sellingPoint: true,
+        targetHealthTags: true,
         releaseDraft: true,
         releaseDraftUpdatedAt: true,
       },
@@ -188,8 +421,11 @@ export class RecipeTaxonomyService {
     if (!series || series.deletedAt || series.status !== 'ACTIVE') {
       throw new NotFoundException('食谱系列不存在');
     }
-    if (series.designMode === 'ORDER') {
+    if (series.designMode === 'ORDER' || series.businessStatus !== 'PUBLIC') {
       await this.writeLiveLinks(seriesId, nodes, actorId, 'replace');
+      if (series.designMode !== 'ORDER' && series.releaseDraft) {
+        await this.clearStaleDraftTaxonomy(series as any, actorId);
+      }
       return;
     }
 
@@ -215,7 +451,7 @@ export class RecipeTaxonomyService {
   /**
    * 批量归类：同一批节点写到多个系列，语义与单道一致。
    *
-   * 草稿模式下按分类合并：只覆盖本次选中的分类，其它分类保持原值。
+   * 已上架（PUBLIC）草稿模式下按分类合并；未上架草稿与定制线直接写正式表。
    */
   async batchClassify(
     seriesIds: string[],
@@ -231,19 +467,25 @@ export class RecipeTaxonomyService {
         id: true,
         name: true,
         status: true,
+        businessStatus: true,
         deletedAt: true,
         designMode: true,
         coverImageUrl: true,
         coverTitle: true,
         sellingPoint: true,
+        targetHealthTags: true,
         releaseDraft: true,
         releaseDraftUpdatedAt: true,
       },
     });
     const liveSeriesIds: string[] = [];
+    const draftSeriesToClean: typeof seriesRows = [];
     for (const series of seriesRows) {
-      if (series.designMode === 'ORDER') {
+      if (series.designMode === 'ORDER' || series.businessStatus !== 'PUBLIC') {
         liveSeriesIds.push(series.id);
+        if (series.designMode !== 'ORDER' && series.releaseDraft) {
+          draftSeriesToClean.push(series);
+        }
         continue;
       }
       const context = await loadSeriesReleaseDraftContext(
@@ -266,8 +508,51 @@ export class RecipeTaxonomyService {
     }
     if (liveSeriesIds.length > 0) {
       await this.writeLiveLinks(liveSeriesIds, nodes, actorId, 'merge');
+      for (const series of draftSeriesToClean) {
+        await this.clearStaleDraftTaxonomy(series as any, actorId);
+      }
     }
     return { updated: seriesIds.length };
+  }
+
+  private async clearStaleDraftTaxonomy(
+    series: {
+      id: string;
+      name: string;
+      coverImageUrl: string | null;
+      coverTitle: string | null;
+      sellingPoint: string | null;
+      targetHealthTags?: string[];
+      releaseDraft: unknown;
+      releaseDraftUpdatedAt: Date | null;
+    },
+    actorId: string | null,
+  ): Promise<void> {
+    if (!series.releaseDraft) return;
+    const context = await loadSeriesReleaseDraftContext(
+      this.prisma,
+      {
+        ...series,
+        targetHealthTags: series.targetHealthTags ?? [],
+      } as any,
+    );
+    const parsed = parseSeriesReleaseDraft(series.releaseDraft);
+    const strippedTouched = parsed.touched.filter(
+      (field) => field !== 'taxonomy',
+    );
+    const syncedDraft: SeriesReleaseDraftPayload = {
+      ...(context.draft ?? context.live),
+      taxonomy: [...context.live.taxonomy],
+      touched: strippedTouched,
+    };
+    await persistSeriesReleaseDraft(
+      this.prisma,
+      series.id,
+      syncedDraft,
+      context.live,
+      actorId,
+      series.releaseDraftUpdatedAt ?? null,
+    );
   }
 
   /** 旧的直接写线上路径：只留给订单定制系列 / 历史调用。 */

@@ -101,7 +101,10 @@ import {
   type SeriesReleaseDraftContext,
 } from './series-release-draft.store';
 import { resolveSeriesCoverBadgeIds } from './cover-badge-selection';
-import { validateTaxonomyNodeSelection } from '../recipe-taxonomy/taxonomy-node-validation';
+import {
+  validateTaxonomyNodeSelection,
+  type ValidatedTaxonomyNode,
+} from '../recipe-taxonomy/taxonomy-node-validation';
 import type {
   AssessmentEntry,
   AssessmentExpressionBasis,
@@ -2785,6 +2788,47 @@ export class RecipeDesignerService {
         : 'ADULT_MER_110');
     const lifeStage = mapScenarioToSeriesLifeStage(scenario);
 
+    let initialTaxonomyNodes: ValidatedTaxonomyNode[] = [];
+    if (
+      isInternalRecipeDesignerRole(context) &&
+      Array.isArray(dto.taxonomyNodeIds) &&
+      dto.taxonomyNodeIds.length > 0
+    ) {
+      initialTaxonomyNodes = await validateTaxonomyNodeSelection(
+        this.prisma,
+        dto.taxonomyNodeIds,
+      );
+      if (
+        initialTaxonomyNodes.length > 0 &&
+        typeof this.prisma.recipeTaxonomyKind?.findUnique === 'function'
+      ) {
+        const processKind = await this.prisma.recipeTaxonomyKind.findUnique({
+          where: { code: 'PROCESS' },
+          select: { id: true },
+        });
+        const hasProcessNode =
+          Boolean(processKind) &&
+          initialTaxonomyNodes.some((node) => node.kindId === processKind!.id);
+        if (
+          processKind &&
+          !hasProcessNode &&
+          typeof this.prisma.recipeTaxonomyNode?.findFirst === 'function'
+        ) {
+          const defaultSteamed = await this.prisma.recipeTaxonomyNode.findFirst({
+            where: {
+              kindId: processKind.id,
+              name: '蒸煮鲜食',
+              status: 'ACTIVE',
+            },
+            select: { id: true, kindId: true, name: true, status: true },
+          });
+          if (defaultSteamed) {
+            initialTaxonomyNodes = [...initialTaxonomyNodes, defaultSteamed];
+          }
+        }
+      }
+    }
+
     for (
       let attempt = 1;
       attempt <= DESIGN_RECIPE_VERSION_CREATE_MAX_ATTEMPTS;
@@ -2802,6 +2846,17 @@ export class RecipeDesignerService {
                 ...(referenceDogId ? { referenceDogId } : {}),
               },
             });
+
+            if (initialTaxonomyNodes.length > 0) {
+              await tx.recipeSeriesTaxonomy.createMany({
+                data: initialTaxonomyNodes.map((node) => ({
+                  seriesId: series.id,
+                  kindId: node.kindId,
+                  nodeId: node.id,
+                  createdBy: context.userId,
+                })),
+              });
+            }
 
             const version = await this.allocateNextDesignRecipeVersion(
               tx,
@@ -15538,7 +15593,9 @@ export class RecipeDesignerService {
     });
 
     const catalogPort = new RecipeCatalogPort(this.prisma);
-    const taxonomy = await catalogPort.getSeriesShelfContext(series.id);
+    const taxonomy = await catalogPort.getSeriesShelfContext(series.id, {
+      useEffectiveTaxonomy: true,
+    });
 
     // 解析目标健康标签中文名称
     let healthTagNames: string[] = [];

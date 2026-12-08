@@ -163,6 +163,11 @@ export class CreateRecipeSeriesDto {
   @IsOptional()
   @IsString()
   referenceDogId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  taxonomyNodeIds?: string[];
 }
 
 export const PRIVATE_RECIPE_SNAPSHOT_TARGETS = ['ORDER', 'DIY'] as const;

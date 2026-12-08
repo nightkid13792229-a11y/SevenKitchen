@@ -26,7 +26,7 @@ function seriesRow(overrides: Record<string, unknown> = {}) {
     name: '三文鱼 · 南瓜糙米',
     status: 'ACTIVE',
     deletedAt: null,
-    businessStatus: 'DRAFT',
+    businessStatus: 'PUBLIC',
     designMode: 'CATALOG',
     coverImageUrl: 'https://img.example.com/cover.jpg',
     coverTitle: null,

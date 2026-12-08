@@ -24,7 +24,11 @@ describe('AdminRecipeTaxonomyController 路由契约', () => {
     ).toBe('api/v1/admin/recipe-taxonomy');
   });
 
-  it('七个路由与前端 api 约定一致', () => {
+  it('八个路由与前端 api 约定一致', () => {
+    expect(routeOf('getPanorama')).toEqual({
+      path: 'panorama',
+      method: RequestMethod.GET,
+    });
     expect(routeOf('getTree')).toEqual({
       path: 'tree',
       method: RequestMethod.GET,

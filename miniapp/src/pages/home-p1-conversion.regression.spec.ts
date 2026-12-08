@@ -42,4 +42,25 @@ describe('home P1 conversion and allergy filter regressions', () => {
     expect(template).toContain('clearAllergenExclusion')
     expect(source).toContain('HOME_PENDING_LIFE_STAGE_FILTER_KEY')
   })
+
+  it('queues concurrent recipe refreshes instead of dropping mid-flight filters and clears stale allergen state', () => {
+    const refreshStart = source.indexOf('function refreshRecipesWithFilters()')
+    expect(refreshStart).toBeGreaterThan(-1)
+    const refreshSlice = source.slice(refreshStart, refreshStart + 220)
+    expect(refreshSlice).toContain('if (loading.value)')
+    expect(refreshSlice).toContain('pendingShelfRefresh = true')
+
+    const clearAllStart = source.indexOf('function clearAllFilters()')
+    expect(clearAllStart).toBeGreaterThan(-1)
+    const clearAllSlice = source.slice(clearAllStart, clearAllStart + 420)
+    expect(clearAllSlice).toContain('excludedFilterTouchedByUser.value = true')
+    expect(clearAllSlice).toContain("pendingLifeStageLabel.value = ''")
+
+    const authExpiredStart = source.indexOf('function handleAuthExpired()')
+    expect(authExpiredStart).toBeGreaterThan(-1)
+    expect(source.slice(authExpiredStart, authExpiredStart + 240)).toContain(
+      'allergenSuggestion.value = null',
+    )
+    expect(source).toContain('allergenSuggestionSeq')
+  })
 })

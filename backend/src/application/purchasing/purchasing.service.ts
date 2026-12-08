@@ -2665,6 +2665,52 @@ export class PurchasingService {
     return saved;
   }
   /**
+   * 过滤已有在途或成功退款记录的订单，避免顾客刚自助取消（微信退款处于 PROCESSING）时仍被纳入采购。
+   */
+  private async filterOutRefundingOrders<T extends { id: string }>(
+    orders: T[],
+    stage: string,
+  ): Promise<T[]> {
+    if (orders.length === 0) return orders;
+
+    const orderIds = orders.map((order) => order.id);
+    const [refundRecords, offlineRefunds] = await Promise.all([
+      this.prisma?.orderRefundRecord?.findMany?.({
+        where: {
+          orderId: { in: orderIds },
+          OR: [
+            { success: true },
+            { status: { in: ['PENDING', 'PROCESSING'] } },
+          ],
+        },
+        select: { orderId: true },
+      }) ?? [],
+      this.prisma?.orderOfflineRefund?.findMany?.({
+        where: {
+          orderId: { in: orderIds },
+          voidedAt: null,
+        },
+        select: { orderId: true },
+      }) ?? [],
+    ]);
+
+    const excludedIds = new Set<string>();
+    for (const record of refundRecords) {
+      if (record?.orderId) excludedIds.add(record.orderId);
+    }
+    for (const record of offlineRefunds) {
+      if (record?.orderId) excludedIds.add(record.orderId);
+    }
+
+    if (excludedIds.size === 0) return orders;
+
+    this.logger.log(
+      `[${stage}] Excluded ${excludedIds.size} PAID order(s) with active or settled refund records: ${Array.from(excludedIds).join(', ')}`,
+    );
+    return orders.filter((order) => !excludedIds.has(order.id));
+  }
+
+  /**
    * 计算指定日期范围的采购需求
    * 复用订单的 pricingBreakdownSnapshot 中的 ingredientDetails
    */
@@ -2690,12 +2736,17 @@ export class PurchasingService {
 
     // 查询制作日期范围内的待生产订单（PAID状态）
     // 使用 targetProductionDate 而不是 createdAt，因为采购需求基于制作日期
-    const { list: orders } =
+    const { list: rawOrders } =
       await this.orderRepository.findByTargetProductionDateRange({
         status: OrderStatus.PAID,
         startDate: start_date,
         endDate: end_date,
       });
+
+    const orders = await this.filterOutRefundingOrders(
+      rawOrders,
+      'calculatePurchaseRequirements',
+    );
 
     this.logger.log(`Found ${orders.length} PAID orders in query range`);
 
@@ -2927,12 +2978,16 @@ export class PurchasingService {
     // 2. 查询影响的订单（用于预览）
     const start_date = new Date(`${startDate}T00:00:00`);
     const end_date = new Date(`${end}T23:59:59.999`);
-    const { list: orders } =
+    const { list: rawOrders } =
       await this.orderRepository.findByTargetProductionDateRange({
         status: OrderStatus.PAID,
         startDate: start_date,
         endDate: end_date,
       });
+    const orders = await this.filterOutRefundingOrders(
+      rawOrders,
+      'previewPurchaseRequirements',
+    );
 
     // 3. 组装订单信息
     const affectedOrders = orders.map((order) => ({
@@ -3060,12 +3115,16 @@ export class PurchasingService {
       this.buildInventoryAllocationLines(enrichedRequirements);
 
     // 查询订单ID列表（使用制作日期查询）
-    const { list: orders } =
+    const { list: rawOrders } =
       await this.orderRepository.findByTargetProductionDateRange({
         status: OrderStatus.PAID,
         startDate: queryStartDate,
         endDate: queryEndDate,
       });
+    const orders = await this.filterOutRefundingOrders(
+      rawOrders,
+      'generatePurchaseList',
+    );
     const sourceOrderIds = orders.map((o) => o.id);
 
     // 创建采购明细：只采购库存抵扣后的缺口
@@ -3230,9 +3289,18 @@ export class PurchasingService {
     );
     const orderResults = await Promise.all(orderPromises);
     const orders = orderResults.filter((o) => o !== null);
-    const validOrders = orders.filter((o) => o.status === OrderStatus.PAID);
+    const paidOrders = orders.filter((o) => o.status === OrderStatus.PAID);
+    const validOrders = await this.filterOutRefundingOrders(
+      paidOrders,
+      'addOrdersToPurchaseList',
+    );
 
     if (validOrders.length === 0) {
+      if (paidOrders.length > 0) {
+        throw new BadRequestException(
+          '选中订单正在退款或已退款，无法追加到采购清单',
+        );
+      }
       throw new BadRequestException('没有可追加的PAID状态订单');
     }
 

@@ -3013,16 +3013,58 @@ export class OrderService {
       );
     }
 
-    const purchaseList = await this.prisma.purchaseList?.findFirst({
-      where: {
-        kind: 'ORDER_DEMAND',
-        sourceOrderIds: { has: orderId },
-      },
-      select: { id: true },
-    });
-    if (purchaseList) {
+    const [purchaseList, activeAllocation, refundRecords, offlineRefunds] =
+      await Promise.all([
+        this.prisma.purchaseList?.findFirst?.({
+          where: {
+            kind: 'ORDER_DEMAND',
+            sourceOrderIds: { has: orderId },
+          },
+          select: { id: true },
+        }),
+        this.prisma.inventoryAllocation?.findFirst?.({
+          where: {
+            sourceType: 'PRODUCTION',
+            status: 'ACTIVE',
+            sourceOrderIds: { has: orderId },
+          },
+          select: { id: true },
+        }),
+        this.prisma.orderRefundRecord?.findMany?.({
+          where: { orderId },
+          select: { success: true, status: true, amount: true },
+        }),
+        this.prisma.orderOfflineRefund?.findMany?.({
+          where: { orderId, voidedAt: null },
+          select: { amount: true },
+        }),
+      ]);
+    if (purchaseList || activeAllocation) {
       throw new BadRequestException(
         '订单已开始采购，无法自助取消，请联系客服',
+      );
+    }
+
+    const activeOfflineRefund = (offlineRefunds ?? []).reduce(
+      (sum, item) => sum + Math.abs(this.toNumber(item?.amount)),
+      0,
+    );
+    if (activeOfflineRefund > 0) {
+      throw new BadRequestException(
+        '该订单已有退款记录，无法自助取消，请联系客服处理',
+      );
+    }
+
+    const settledOnlineRefund = (refundRecords ?? [])
+      .filter((item) => item?.success === true)
+      .reduce((sum, item) => sum + Math.abs(this.toNumber(item?.amount)), 0);
+    const orderTotal = this.roundMoney(this.toNumber(order.amountTotal));
+    if (
+      settledOnlineRefund > 0 &&
+      settledOnlineRefund + 0.005 < orderTotal
+    ) {
+      throw new BadRequestException(
+        '该订单已有部分退款记录，无法自助取消，请联系客服处理',
       );
     }
 

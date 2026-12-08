@@ -3042,5 +3042,78 @@ describe('OrdersController (e2e)', () => {
       expect(response.body.message).toBe('Order not found');
       expect(mockWechatPaymentService.createRefund).not.toHaveBeenCalled();
     });
+
+    it('should treat CANCELLED order as idempotent only for PROCESSING/SUCCESS refunds and reject FAILED refunds', async () => {
+      const processingCancelled = createCancelableTestOrder({
+        id: 'order-cancelled-processing',
+        status: OrderStatus.CANCELLED,
+      });
+      await orderRepository.save(processingCancelled);
+      mockPrismaService.orderRefundRecord.findMany.mockResolvedValueOnce([
+        {
+          id: 'rec-ok',
+          orderId: processingCancelled.id,
+          outRefundNo: 'RF-OK',
+          amount: 250,
+          status: 'PROCESSING',
+          statusText: '退款处理中，等待微信确认',
+          success: false,
+          successTime: null,
+          createdAt: new Date('2025-01-01T02:00:00Z'),
+          updatedAt: new Date('2025-01-01T02:00:00Z'),
+        },
+      ]);
+
+      const okRes = await request(app.getHttpServer())
+        .post(`/api/v1/orders/${processingCancelled.id}/cancel`)
+        .set('X-Customer-Id', ownerCustomerId)
+        .send({ reason: '用户主动取消' })
+        .expect(200);
+      expect(okRes.body.code).toBe(0);
+
+      mockPrismaService.orderRefundRecord.findMany.mockResolvedValueOnce([
+        {
+          id: 'rec-fail',
+          orderId: processingCancelled.id,
+          outRefundNo: 'RF-FAIL',
+          amount: 250,
+          status: 'FAILED',
+          statusText: '退款发起失败，未确认钱款退回',
+          success: false,
+          successTime: null,
+          createdAt: new Date('2025-01-01T02:00:00Z'),
+          updatedAt: new Date('2025-01-01T02:00:00Z'),
+        },
+      ]);
+
+      const failRes = await request(app.getHttpServer())
+        .post(`/api/v1/orders/${processingCancelled.id}/cancel`)
+        .set('X-Customer-Id', ownerCustomerId)
+        .send({ reason: '用户主动取消' })
+        .expect(200);
+      expect(failRes.body.code).toBe(400);
+    });
+
+    it('should preserve series_life_stage in order summary recipeSnapshot for orders-list repurchase', async () => {
+      const stagedOrder = createCancelableTestOrder({
+        id: 'order-summary-stage',
+        status: OrderStatus.COMPLETED,
+      });
+      stagedOrder.items[0].recipeSnapshot.series_life_stage = 'PUPPY';
+      stagedOrder.items[0].recipeSnapshot.series_life_stage_label = '幼犬期';
+      await orderRepository.save(stagedOrder);
+
+      const listRes = await request(app.getHttpServer())
+        .get('/api/v1/orders')
+        .set('X-Customer-Id', ownerCustomerId)
+        .expect(200);
+
+      const rows = Array.isArray(listRes.body.data) ? listRes.body.data : [];
+      const found = rows.find((row: any) => row.id === stagedOrder.id);
+      expect(found?.firstItem?.recipeSnapshot).toMatchObject({
+        series_life_stage: 'PUPPY',
+        series_life_stage_label: '幼犬期',
+      });
+    });
   });
 });

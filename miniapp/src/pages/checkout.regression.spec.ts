@@ -171,4 +171,15 @@ describe('checkout direct-buy storage contract', () => {
     expect(source).toContain('请先添加收货地址')
     expect(source).toContain('uni.pageScrollTo')
   })
+
+  it('closes address selector on manage-address exit and reuses pendingCreatedOrderId without consuming a new snapshot', () => {
+    const goListStart = source.indexOf('function goToAddressList()')
+    expect(goListStart).toBeGreaterThan(-1)
+    const goListSlice = source.slice(goListStart, goListStart + 180)
+    expect(goListSlice).toContain('showAddressSelector.value = false')
+
+    expect(source).toContain('pendingCreatedOrderId')
+    expect(source).toContain('pendingOrderConfirmed')
+    expect(source).toContain('fail: redirectToOrderDetail')
+  })
 })

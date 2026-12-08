@@ -2182,6 +2182,9 @@ describe('OrderService - Phase 8.16: Order Cancellation', () => {
     preparationMethod: { findMany: jest.fn().mockResolvedValue([]) },
     order: { findUnique: jest.fn(), update: jest.fn() },
     purchaseList: { findFirst: jest.fn().mockResolvedValue(null) },
+    inventoryAllocation: { findFirst: jest.fn().mockResolvedValue(null) },
+    orderRefundRecord: { findMany: jest.fn().mockResolvedValue([]) },
+    orderOfflineRefund: { findMany: jest.fn().mockResolvedValue([]) },
   };
 
   beforeEach(async () => {
@@ -2450,6 +2453,11 @@ describe('OrderService - Phase 8.16: Order Cancellation', () => {
 
     beforeEach(() => {
       mockCancelPrismaService.purchaseList.findFirst.mockResolvedValue(null);
+      mockCancelPrismaService.inventoryAllocation.findFirst.mockResolvedValue(
+        null,
+      );
+      mockCancelPrismaService.orderRefundRecord.findMany.mockResolvedValue([]);
+      mockCancelPrismaService.orderOfflineRefund.findMany.mockResolvedValue([]);
     });
 
     it('should allow owner to self-cancel PAID WECHAT_PAY fresh-food order before purchasing', async () => {
@@ -2513,6 +2521,37 @@ describe('OrderService - Phase 8.16: Order Cancellation', () => {
       ).rejects.toThrow(
         '该订单为线下收款或非微信在线支付订单，无法自动原路退款，请联系客服处理',
       );
+    });
+
+    it('should reject cancellation when ACTIVE PRODUCTION inventory allocation exists during PAID window', async () => {
+      const order = createPaidFreshFoodOrder(OrderStatus.PAID);
+      orderRepository.findById.mockResolvedValue(order);
+      mockCancelPrismaService.inventoryAllocation.findFirst.mockResolvedValueOnce(
+        { id: 'alloc-1' },
+      );
+
+      await expect(
+        service.prepareCustomerPaidOrderCancel('order-1', 'customer-1'),
+      ).rejects.toThrow('订单已开始采购，无法自助取消，请联系客服');
+    });
+
+    it('should reject cancellation when partial online refund or offline refund already exists', async () => {
+      const order = createPaidFreshFoodOrder(OrderStatus.PAID);
+      orderRepository.findById.mockResolvedValue(order);
+      mockCancelPrismaService.orderRefundRecord.findMany.mockResolvedValueOnce([
+        { success: true, status: 'SUCCESS', amount: 50 },
+      ]);
+
+      await expect(
+        service.prepareCustomerPaidOrderCancel('order-1', 'customer-1'),
+      ).rejects.toThrow('该订单已有部分退款记录，无法自助取消，请联系客服处理');
+
+      mockCancelPrismaService.orderOfflineRefund.findMany.mockResolvedValueOnce([
+        { amount: 50 },
+      ]);
+      await expect(
+        service.prepareCustomerPaidOrderCancel('order-1', 'customer-1'),
+      ).rejects.toThrow('该订单已有退款记录，无法自助取消，请联系客服处理');
     });
   });
 });

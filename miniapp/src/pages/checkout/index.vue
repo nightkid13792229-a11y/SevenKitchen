@@ -420,6 +420,8 @@ interface OrderConfig {
   recipeId?: string;
   recipeName: string;
   recipeCoverImage?: string;
+  lifeStage?: string;
+  lifeStageLabel?: string;
   /** 订单种类：鲜食（默认）或试吃装现货 */
   orderKind?: 'FRESH_FOOD' | 'TASTING_PACK';
   /** 试吃装买了几个套装 */
@@ -464,6 +466,8 @@ const directBuyPrice = ref({
 const showAddressSelector = ref(false);
 const addressList = ref<Address[]>([]);
 const customerNote = ref('');
+const pendingCreatedOrderId = ref('');
+const pendingOrderConfirmed = ref(false);
 
 // ========== 制作日期相关 ==========
 const submitting = ref(false);
@@ -934,6 +938,7 @@ onShow(async () => {
 onMounted(() => {
   const handleAddressSelected = (data: any) => {
     console.log('[Checkout] Address selected event:', data);
+    showAddressSelector.value = false;
     if (data && data.addressId) {
       // 加载选中的地址
       loadAddressById(data.addressId);
@@ -1287,50 +1292,57 @@ async function submitOrder(hasRefreshedSnapshot = false) {
   if (!canSubmitOrder.value) return;
 
   submitting.value = true;
-  let submittedOrderId = '';
-  let confirmedOrder = false;
+  let submittedOrderId = pendingCreatedOrderId.value;
+  let confirmedOrder = pendingOrderConfirmed.value;
 
   try {
     uni.showLoading({ title: '提交中...' });
 
-    // 1. 创建订单
-    const createRes = await request({
-      url: '/orders',
-      method: 'POST',
-      suppressErrorToast: true,
-      data: {
-        // 现货订单用 TASTING_PACK：服务端据此跳过排产、
-        // 并把成品库存扣掉；鲜食仍走 FRESH_FOOD
-        type: isStockOrder.value ? 'TASTING_PACK' : 'FRESH_FOOD',
-        addressId: selectedAddress.value!.id,
-        snapshotId: pricingSnapshotId.value,
-        // 现货不排产，不带制作日期
-        ...(isStockOrder.value
-          ? {}
-          : { targetProductionDate: selectedProductionDate.value }),
-        // 备注是结算页才填的，价格快照里没有它；
-        // 必须随下单请求一起提交，客服与制作才能看到
-        customerNote: customerNote.value.trim() || undefined,
-      },
-    });
+    if (!submittedOrderId) {
+      // 1. 创建订单
+      const createRes = await request({
+        url: '/orders',
+        method: 'POST',
+        suppressErrorToast: true,
+        data: {
+          // 现货订单用 TASTING_PACK：服务端据此跳过排产、
+          // 并把成品库存扣掉；鲜食仍走 FRESH_FOOD
+          type: isStockOrder.value ? 'TASTING_PACK' : 'FRESH_FOOD',
+          addressId: selectedAddress.value!.id,
+          snapshotId: pricingSnapshotId.value,
+          // 现货不排产，不带制作日期
+          ...(isStockOrder.value
+            ? {}
+            : { targetProductionDate: selectedProductionDate.value }),
+          // 备注是结算页才填的，价格快照里没有它；
+          // 必须随下单请求一起提交，客服与制作才能看到
+          customerNote: customerNote.value.trim() || undefined,
+        },
+      });
 
-    if (createRes.code !== 0) {
-      throw new Error(createRes.message || '创建订单失败');
+      if (createRes.code !== 0) {
+        throw new Error(createRes.message || '创建订单失败');
+      }
+
+      submittedOrderId = createRes.data.id;
+      pendingCreatedOrderId.value = submittedOrderId;
     }
 
-    const orderId = createRes.data.id;
-    submittedOrderId = orderId;
+    const orderId = submittedOrderId;
 
-    // 2. 确认订单
-    const confirmRes = await request({
-      url: `/orders/${orderId}/confirm`,
-      method: 'POST',
-    });
+    if (!confirmedOrder) {
+      // 2. 确认订单
+      const confirmRes = await request({
+        url: `/orders/${orderId}/confirm`,
+        method: 'POST',
+      });
 
-    if (confirmRes.code !== 0) {
-      throw new Error(confirmRes.message || '确认订单失败');
+      if (confirmRes.code !== 0) {
+        throw new Error(confirmRes.message || '确认订单失败');
+      }
+      confirmedOrder = true;
+      pendingOrderConfirmed.value = true;
     }
-    confirmedOrder = true;
 
     // 漏斗：订单提交成功（漏斗第 8 步）
     trackFunnelEvent({
@@ -1361,7 +1373,7 @@ async function submitOrder(hasRefreshedSnapshot = false) {
     });
   } catch (error: any) {
     console.error('Submit order error:', error);
-    if (isPricingSnapshotExpiredError(error) && !hasRefreshedSnapshot) {
+    if (!submittedOrderId && isPricingSnapshotExpiredError(error) && !hasRefreshedSnapshot) {
       uni.hideLoading();
       const refreshed = await refreshDirectBuyPricingSnapshot();
       if (!refreshed.success) return;
@@ -1379,27 +1391,31 @@ async function submitOrder(hasRefreshedSnapshot = false) {
 
     if (confirmedOrder && submittedOrderId) {
       uni.hideLoading();
+      const redirectToOrderDetail = () => {
+        uni.redirectTo({
+          url: `/pages/order-detail/index?orderId=${submittedOrderId}`,
+        });
+      };
       uni.showModal({
         title: '支付未完成',
         content: '未扣款，订单已为您保留在待付款',
         showCancel: false,
         confirmText: '查看订单',
-        success: () => {
-          uni.redirectTo({
-            url: `/pages/order-detail/index?orderId=${submittedOrderId}`,
-          });
-        },
+        success: redirectToOrderDetail,
+        fail: redirectToOrderDetail,
       });
     } else if (submittedOrderId) {
+      const redirectToOrderDetail = () => {
+        uni.redirectTo({
+          url: `/pages/order-detail/index?orderId=${submittedOrderId}`,
+        });
+      };
       uni.showModal({
         title: '订单已生成',
         content: `${error.message || '订单确认未完成'}，请前往订单详情核对后继续处理。`,
         showCancel: false,
-        success: () => {
-          uni.redirectTo({
-            url: `/pages/order-detail/index?orderId=${submittedOrderId}`,
-          });
-        },
+        success: redirectToOrderDetail,
+        fail: redirectToOrderDetail,
       });
     } else {
       uni.showToast({
@@ -1415,6 +1431,7 @@ async function submitOrder(hasRefreshedSnapshot = false) {
 
 // ========== 页面跳转 ==========
 function goToAddressList() {
+  showAddressSelector.value = false;
   uni.navigateTo({
     url: '/pages/address-list/index?mode=select',
   });

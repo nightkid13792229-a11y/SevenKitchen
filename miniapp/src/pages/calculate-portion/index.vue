@@ -323,7 +323,7 @@
         <view class="result-top-row">
           <text class="result-recipe-name">{{ freshFoodCalc.recipeName }}</text>
           <text v-if="freshFoodCalc.lifeStageLabel" class="result-stage-tag">
-            已匹配 {{ freshFoodCalc.lifeStageLabel }}
+            {{ freshFoodCalc.lifeStageMatched ? `已匹配 ${freshFoodCalc.lifeStageLabel}` : `${freshFoodCalc.lifeStageLabel}版` }}
           </text>
         </view>
 
@@ -451,6 +451,7 @@ interface FreshFoodCalcResult {
   matchedRecipeId: string
   recipeName: string
   lifeStageLabel: string
+  lifeStageMatched: boolean
   dailyKcal: number
   totalDer: number
   treatDeduction: number
@@ -498,6 +499,7 @@ const freshFoodCalc = ref<FreshFoodCalcResult | null>(null)
 const freshCalcLoading = ref(false)
 const freshCalcError = ref('')
 let freshCalcRequestSeq = 0
+let hasInitialized = false
 
 const foodInfo = ref<FoodInfo>({
   inputMode: 'direct',
@@ -535,6 +537,7 @@ const selectedStoreRecipe = computed<StoreRecipeSummary | null>(() => {
 })
 
 onMounted(async () => {
+  hasInitialized = true
   isLoggedIn.value = Boolean(getToken())
   const tasks: Promise<unknown>[] = [loadStoreRecipes()]
   if (isLoggedIn.value) {
@@ -561,7 +564,9 @@ onShow(() => {
   const wasLoggedOut = !isLoggedIn.value
   isLoggedIn.value = true
 
-  if (wasLoggedOut || dogs.value.length === 0) {
+  if (!hasInitialized) return
+
+  if (wasLoggedOut || dogs.value.length === 0 || hasInitialized) {
     void loadDogs()
   }
   if (storeRecipes.value.length === 0 && !storeRecipesLoading.value) {
@@ -762,6 +767,7 @@ async function calculateFreshFoodPortion(): Promise<void> {
     let matchedRecipeId = recipe.id
     let recipeName = recipe.name
     let lifeStageLabel = ''
+    let lifeStageMatched = false
 
     try {
       const detailRes: any = await request({
@@ -779,6 +785,16 @@ async function calculateFreshFoodPortion(): Promise<void> {
           String(detailRes.data.selectedRecipeId || detailRes.data.id || recipe.id)
         recipeName = String(detailRes.data.name || recipe.name)
         lifeStageLabel = String(detailRes.data.selectedLifeStageLabel || '')
+        const matchInfo = detailRes.data.lifeStageMatch
+        const matchType = String(matchInfo?.matchType || '').toUpperCase()
+        lifeStageMatched = Boolean(
+          lifeStageLabel &&
+            matchInfo &&
+            matchInfo.matched !== false &&
+            matchType !== 'MISMATCH' &&
+            matchType !== 'UNAVAILABLE' &&
+            matchType !== 'LEGACY',
+        )
       }
     } catch (detailErr) {
       console.warn('[CalculatePortion] Recipe life-stage match fallback:', detailErr)
@@ -805,6 +821,7 @@ async function calculateFreshFoodPortion(): Promise<void> {
         matchedRecipeId,
         recipeName,
         lifeStageLabel,
+        lifeStageMatched,
         dailyKcal: Math.round(Number(data.finalFoodKcal || data.totalDer) || calculateDER()),
         totalDer: Math.round(Number(data.totalDer) || calculateDER()),
         treatDeduction: Math.round(Number(data.treatDeduction) || 0),
@@ -1005,6 +1022,29 @@ function calculate(): void {
   }
 
   const dailyEnergyNeed = calculateDER()
+  if (!Number.isFinite(dailyEnergyNeed) || dailyEnergyNeed <= 0) {
+    uni.showToast({
+      title: '当前体重数据异常，请先完善狗狗档案',
+      icon: 'none',
+    })
+    return
+  }
+
+  const rawMealsInput = foodInfo.value.mealsPerDay
+  const parsedMeals =
+    rawMealsInput === undefined ||
+    rawMealsInput === null ||
+    String(rawMealsInput).trim() === ''
+      ? 2
+      : Number(rawMealsInput)
+  if (!Number.isFinite(parsedMeals) || parsedMeals < 1) {
+    uni.showToast({
+      title: '请输入每天喂食次数（至少1次）',
+      icon: 'none',
+    })
+    return
+  }
+  const mealsPerDay = Math.round(parsedMeals)
 
   let foodCalories: number
   if (inputMode.value === 'direct') {
@@ -1017,7 +1057,6 @@ function calculate(): void {
   }
 
   const dailyFoodWeight = (dailyEnergyNeed / foodCalories) * 100
-  const mealsPerDay = Number(foodInfo.value.mealsPerDay) || 2
   const perMealFoodWeight = dailyFoodWeight / mealsPerDay
 
   result.value = {

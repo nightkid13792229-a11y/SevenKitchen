@@ -141,7 +141,14 @@ describe('WechatPaymentService', () => {
           }),
         },
         orderOfflineRefund: {
+          findFirst: jest.fn().mockResolvedValue(null),
           aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
+        },
+        purchaseList: {
+          findFirst: jest.fn().mockResolvedValue(null),
+        },
+        inventoryAllocation: {
+          findFirst: jest.fn().mockResolvedValue(null),
         },
         orderSettlementAdjustment: {
           findFirst: jest.fn().mockResolvedValue(null),
@@ -307,6 +314,57 @@ describe('WechatPaymentService', () => {
       expect(result.reused).toBe(true);
       expect(result.status).toBe('PROCESSING');
       expect(result.outRefundNo).toBe('RF-IN-FLIGHT');
+      expect(callSpy).not.toHaveBeenCalled();
+      expect(prisma.orderRefundRecord.create).not.toHaveBeenCalled();
+    });
+
+    it('客户已付款自助取消：此前已有部分退款时不伪装全额成功，直接拦下转人工', async () => {
+      const { service, prisma } = createRefundService({
+        amountTotal: 938.59,
+      });
+      prisma.orderRefundRecord.findFirst.mockResolvedValueOnce({
+        id: 'r-partial',
+        outRefundNo: 'RF-PARTIAL',
+        refundId: 'wx-partial',
+        amount: 91,
+        status: 'SUCCESS',
+        success: true,
+        adjustmentId: 'a-partial',
+      });
+      prisma.orderRefundRecord.aggregate.mockResolvedValueOnce({
+        _sum: { amount: 91 },
+      });
+
+      await expect(
+        service.createRefund({
+          orderId: 'o1',
+          amount: 938.59,
+          reason: '用户主动取消',
+          adminId: null,
+          source: 'CUSTOMER_CANCEL',
+          cancelOrder: true,
+        }),
+      ).rejects.toThrow('该订单已有部分退款记录，无法自助取消，请联系客服处理');
+    });
+
+    it('客户已付款自助取消：发微信前复核发现已进采购/库存占货时立即拦截', async () => {
+      const { service, prisma } = createRefundService();
+      prisma.inventoryAllocation.findFirst.mockResolvedValueOnce({
+        id: 'alloc-race',
+      });
+      const callSpy = jest.spyOn(service as any, 'callWechatPay');
+
+      await expect(
+        service.createRefund({
+          orderId: 'o1',
+          amount: 938.59,
+          reason: '用户主动取消',
+          adminId: null,
+          source: 'CUSTOMER_CANCEL',
+          cancelOrder: true,
+        }),
+      ).rejects.toThrow('订单已开始采购，无法自助取消，请联系客服');
+
       expect(callSpy).not.toHaveBeenCalled();
       expect(prisma.orderRefundRecord.create).not.toHaveBeenCalled();
     });

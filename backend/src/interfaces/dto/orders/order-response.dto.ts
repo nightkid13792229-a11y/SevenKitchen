@@ -629,6 +629,8 @@ export class OrderSummaryDto {
       id: string;
       name: string;
       coverImageUrl?: string | null;
+      series_life_stage?: string | null;
+      series_life_stage_label?: string | null;
     };
     packageCount: number;
     packageSpecG: number;

@@ -686,7 +686,14 @@ const activeLifeStageFilterLabel = computed(() => {
 })
 const allergenExcludedSummaryText = computed(() => {
   const names = getExcludedIngredientNames()
-  if (names.length === 0) return ''
+  const matchedAvoidTagIds = allergenSuggestion.value && shelfOptions.avoid.length > 0
+    ? matchAllergenAvoidTagIds(
+        allergenSuggestion.value.profile,
+        shelfOptions.avoid,
+        shelfOptions.total,
+      ).matchedTagIds.filter((id) => newFilters.value.avoidTagIds.includes(id))
+    : []
+  if (names.length === 0 && matchedAvoidTagIds.length === 0) return ''
   if (allergenSuggestion.value && allergenSuggestion.value.allergenNames.length > 0) {
     return allergenSuggestion.value.allergenNames.join('、')
   }
@@ -701,6 +708,8 @@ const hasShelfFilters = computed(
     filterState.value.excludedIngredients.length > 0
 )
 let pendingShelfRefresh = false
+let recipeRequestSeq = 0
+let allergenSuggestionSeq = 0
 
 type ShelfSheetKey = 'main' | 'needs' | 'avoid'
 
@@ -1260,6 +1269,8 @@ function handleAuthExpired() {
   if (dogs.value.length > 0) {
     dogs.value = []
   }
+  allergenSuggestionSeq += 1
+  allergenSuggestion.value = null
   refreshCurrentTabBar()
 }
 
@@ -1382,6 +1393,8 @@ onShow(() => {
     if (dogs.value.length > 0) {
       dogs.value = []
     }
+    allergenSuggestionSeq += 1
+    allergenSuggestion.value = null
   }
 
   loadHomeHeaderBackground()
@@ -1654,6 +1667,7 @@ function loadFilterOptions(): Promise<void> {
  *                 （不知道顾客说的是哪只，静默套用别的狗的过敏会让人莫名其妙）
  */
 async function loadAllergenSuggestion(): Promise<void> {
+  const requestSeq = ++allergenSuggestionSeq
   if (!isLoggedIn.value || dogs.value.length === 0) {
     allergenSuggestion.value = null
     return
@@ -1666,13 +1680,16 @@ async function loadAllergenSuggestion(): Promise<void> {
     let profile: any = null
     try {
       const res: any = await dogApi.allergenProfile(dogId)
+      if (requestSeq !== allergenSuggestionSeq) return
       if (res?.code !== 0) continue
       profile = res?.data || null
     } catch {
+      if (requestSeq !== allergenSuggestionSeq) return
       // 过敏档案读不到不能挡住首页 —— 静默跳过
       continue
     }
 
+    if (requestSeq !== allergenSuggestionSeq) return
     const normalizedProfile = normalizeDogAllergenProfile(profile)
     if (!normalizedProfile || !normalizedProfile.hasAnyAllergen) continue
 
@@ -1801,9 +1818,10 @@ function loadRecipes(isRefresh = false) {
   }
 
   loading.value = true
+  const requestSeq = ++recipeRequestSeq
   if (recipeLoadTimeout) clearTimeout(recipeLoadTimeout)
   recipeLoadTimeout = setTimeout(() => {
-    if (loading.value) {
+    if (loading.value && requestSeq === recipeRequestSeq) {
       loading.value = false
       uni.showToast({ title: '加载超时，请下拉刷新', icon: 'none' })
     }
@@ -1842,6 +1860,7 @@ function loadRecipes(isRefresh = false) {
     data: params,
     quiet: true
   }).then((res: any) => {
+    if (requestSeq !== recipeRequestSeq) return
     if (res.code === 0 && res.data) {
       // 后端现在返回分页数据格式：{ data: [], total, page, pageSize, hasMore }
       const newRecipes = (res.data.data || []).map((recipe: Recipe) => ({
@@ -1892,15 +1911,17 @@ function loadRecipes(isRefresh = false) {
       icon: 'none'
     })
   }).finally(() => {
-    if (recipeLoadTimeout) {
-      clearTimeout(recipeLoadTimeout)
-      recipeLoadTimeout = null
+    if (requestSeq === recipeRequestSeq) {
+      if (recipeLoadTimeout) {
+        clearTimeout(recipeLoadTimeout)
+        recipeLoadTimeout = null
+      }
+      loading.value = false
+      if (isRefresh) {
+        uni.stopPullDownRefresh()
+      }
     }
-    loading.value = false
-    if (isRefresh) {
-      uni.stopPullDownRefresh()
-    }
-    if (pendingShelfRefresh) {
+    if (pendingShelfRefresh && !loading.value) {
       pendingShelfRefresh = false
       refreshRecipesWithFilters()
     }
@@ -1938,6 +1959,10 @@ function resetRecipeListForRefresh() {
 }
 
 function refreshRecipesWithFilters() {
+  if (loading.value) {
+    pendingShelfRefresh = true
+    return
+  }
   resetRecipeListForRefresh()
   loadRecipes(true)
 }
@@ -2183,6 +2208,8 @@ function openExcludedTagsDrawer() {
 
 // 清除所有筛选（含橱窗三筛选）
 function clearAllFilters() {
+  excludedFilterTouchedByUser.value = true
+  pendingLifeStageLabel.value = ''
   filterState.value = {
     selectedLifeStages: [],
     selectedHealthTags: [],

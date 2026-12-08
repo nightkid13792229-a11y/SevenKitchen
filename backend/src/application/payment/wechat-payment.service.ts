@@ -361,6 +361,21 @@ export class WechatPaymentService {
       orderBy: { createdAt: 'desc' },
     });
     if (existingSuccess) {
+      if (input.source === 'CUSTOMER_CANCEL') {
+        const onlineAgg = await this.prisma.orderRefundRecord.aggregate?.({
+          where: { orderId: order.id, success: true },
+          _sum: { amount: true },
+        });
+        const settledOnline = this.toMoneyNumber(
+          onlineAgg?._sum?.amount ?? existingSuccess.amount ?? 0,
+        );
+        const orderAmount = this.toMoneyNumber(order.amountTotal);
+        if (settledOnline + 0.005 < orderAmount) {
+          throw new BadRequestException(
+            '该订单已有部分退款记录，无法自助取消，请联系客服处理',
+          );
+        }
+      }
       /**
        * 已经退过款（不允许再退第二笔）：钱不动，但如果这次明确要求停单，
        * 且累计退款已经覆盖整单，仍然把单停掉 —— 老板点「退款」的本意就是不要这单了。
@@ -418,6 +433,48 @@ export class WechatPaymentService {
 
     if (order.paymentMethod !== 'WECHAT_PAY') {
       throw new BadRequestException('该订单不是微信线上支付订单，不能自动发起微信退款');
+    }
+
+    if (input.source === 'CUSTOMER_CANCEL') {
+      if (order.status !== OrderStatus.PAID) {
+        throw new BadRequestException(
+          '订单状态已更新，当前无法自助取消，请联系客服处理',
+        );
+      }
+
+      const [purchaseList, activeAllocation, activeOfflineRefund] =
+        await Promise.all([
+          this.prisma.purchaseList?.findFirst?.({
+            where: {
+              kind: 'ORDER_DEMAND',
+              sourceOrderIds: { has: order.id },
+            },
+            select: { id: true },
+          }),
+          this.prisma.inventoryAllocation?.findFirst?.({
+            where: {
+              sourceType: 'PRODUCTION',
+              status: 'ACTIVE',
+              sourceOrderIds: { has: order.id },
+            },
+            select: { id: true },
+          }),
+          this.prisma.orderOfflineRefund?.findFirst?.({
+            where: { orderId: order.id, voidedAt: null },
+            select: { id: true },
+          }),
+        ]);
+
+      if (purchaseList || activeAllocation) {
+        throw new BadRequestException(
+          '订单已开始采购，无法自助取消，请联系客服',
+        );
+      }
+      if (activeOfflineRefund) {
+        throw new BadRequestException(
+          '该订单已有退款记录，无法自助取消，请联系客服处理',
+        );
+      }
     }
 
     const config = await this.getRuntimePaymentConfig();

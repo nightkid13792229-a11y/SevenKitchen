@@ -115,5 +115,8 @@ describe('fresh food purchase P2 visual polish and repurchase closed-loop', () =
     expect(source).toContain('/pages/recipe-order/index?recipeId=')
     expect(source).toContain('setPendingLoginRedirect')
     expect(source).not.toContain('请先登录后使用饭量计算功能')
+    expect(source).toContain('lifeStageMatched')
+    expect(source).toContain('请输入每天喂食次数（至少1次）')
+    expect(source).toContain('当前体重数据异常，请先完善狗狗档案')
   })
 })

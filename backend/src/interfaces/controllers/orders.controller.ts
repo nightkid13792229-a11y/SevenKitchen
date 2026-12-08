@@ -890,7 +890,11 @@ export class OrdersController {
 
       if (order.status === OrderStatus.CANCELLED) {
         const existingRefund = await this.orderService.getOrderRefundStatus(id);
-        if (existingRefund) {
+        if (
+          existingRefund &&
+          (existingRefund.success ||
+            ['PROCESSING', 'PENDING'].includes(existingRefund.status))
+        ) {
           const response = await this.mapOrderToDto(order);
           return ApiResponseDto.success(response);
         }
@@ -1458,6 +1462,9 @@ export class OrdersController {
               id: item.recipeSnapshot.id,
               name: item.recipeSnapshot.name,
               coverImageUrl,
+              series_life_stage: item.recipeSnapshot.series_life_stage ?? null,
+              series_life_stage_label:
+                item.recipeSnapshot.series_life_stage_label ?? null,
             }
           : undefined,
         packageCount: item.packageCount,

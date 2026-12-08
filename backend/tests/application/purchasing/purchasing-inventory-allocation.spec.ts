@@ -1107,6 +1107,55 @@ describe('PurchasingService inventory allocation calculation', () => {
       }),
     ]);
   });
+
+  it('excludes PAID orders that already have an in-flight or settled refund from purchase calculation and generation', async () => {
+    const activeOrder = makePaidOrder('beef', '牛肉', 2000, 'order-active');
+    const refundingOrder = makePaidOrder(
+      'spinach',
+      '菠菜',
+      600,
+      'order-refunding',
+    );
+    prismaMock.orderRefundRecord = {
+      findMany: jest.fn().mockResolvedValue([{ orderId: 'order-refunding' }]),
+    };
+    prismaMock.orderOfflineRefund = {
+      findMany: jest.fn().mockResolvedValue([]),
+    };
+
+    const { service, purchaseListRepository } = await createService({
+      orders: [activeOrder, refundingOrder],
+      availability: new Map([
+        [
+          'beef',
+          {
+            ingredientId: 'beef',
+            onHandQuantityG: 0,
+            allocatedQuantityG: 0,
+            availableQuantityG: 0,
+          },
+        ],
+      ]),
+    });
+
+    try {
+      const result = await service.generatePurchaseList(
+        { startDate: '2026-04-20' },
+        'admin-1',
+      );
+
+      const savedList = purchaseListRepository.save.mock.calls[0][0];
+      expect(savedList.sourceOrderIds).toEqual(['order-active']);
+      expect(result.purchaseList.items.map((item: any) => item.ingredientId)).toEqual([
+        'beef',
+      ]);
+      expect(refundingOrder.transitionTo).not.toHaveBeenCalled();
+      expect(activeOrder.transitionTo).toHaveBeenCalledWith(OrderStatus.PURCHASING);
+    } finally {
+      delete prismaMock.orderRefundRecord;
+      delete prismaMock.orderOfflineRefund;
+    }
+  });
   describe('D4 net ordering', () => {
     const netService: any = new PurchasingService(
       {} as any,

@@ -7546,19 +7546,27 @@ export class RecipeDesignerService {
     );
     const hasConflict = async (name: string): Promise<boolean> => {
       if (!name) return false;
-      if (this.allergenVocabulary && medicalTerms.length > 0) {
-        const hits = await this.allergenVocabulary.matchIngredients({
-          dogAllergens: medicalTerms,
-          ingredientNames: [name],
-        });
-        if (hits.length > 0) return true;
+      if (medicalTerms.length > 0) {
+        if (this.allergenVocabulary) {
+          const hits = await this.allergenVocabulary.matchIngredients({
+            dogAllergens: medicalTerms,
+            ingredientNames: [name],
+          });
+          if (hits.length > 0) return true;
+        } else if (
+          medicalTerms.some((term) => itemMatchesAvoidTerm(name, term))
+        ) {
+          return true;
+        }
       }
       return allergyTerms.avoidTerms.some((term) =>
         itemMatchesAvoidTerm(name, term),
       );
     };
 
-    const existingItems = Array.isArray(draft.items) ? draft.items : [];
+    const existingItems = (Array.isArray(draft.items) ? draft.items : []).filter(
+      (item) => this.isItemIncludedInAssessment(item),
+    );
     const inDraftByKey = new Map<string, number>();
     const draftItems: SolverExistingItemInput[] = await Promise.all(
       existingItems.map(async (item) => {
@@ -7649,23 +7657,7 @@ export class RecipeDesignerService {
         String(ing.unitDisplayLabel ?? '').trim() ||
         readSupplementDisplayUnit(ing.properties) ||
         (ing.baseUnit === BaseUnit.G ? 'g' : '份');
-      const meta = (profile as any).meta ?? {};
-      if (
-        meta.rawBasisType === 'PER_SERVING' &&
-        !meta.amountUnitLabel &&
-        !meta.servingUnitLabel &&
-        unitLabel
-      ) {
-        profile = {
-          ...profile,
-          meta: {
-            ...meta,
-            amountUnitLabel: unitLabel,
-            servingUnitLabel: unitLabel,
-            usageUnit: unitLabel,
-          },
-        };
-      }
+      profile = this.ensureServingUnitOnProfile(profile, unitLabel) ?? profile;
       const effectiveUnit =
         String(
           (profile as any).meta?.amountUnitLabel ??
@@ -7707,6 +7699,7 @@ export class RecipeDesignerService {
         name: { contains: '盐' },
         nutritionFoodMappings: { some: verifiedMappingWhere },
       },
+      orderBy: { name: 'asc' },
       take: 10,
       select: {
         id: true,
@@ -7724,9 +7717,17 @@ export class RecipeDesignerService {
         },
       },
     });
-    const matchedSalt = saltCandidates.find(
-      (c) => isEdibleSaltName(c.name) && c.nutritionFoodMappings.length > 0,
-    );
+    let matchedSalt: (typeof saltCandidates)[number] | undefined;
+    for (const cand of saltCandidates) {
+      if (
+        isEdibleSaltName(cand.name) &&
+        cand.nutritionFoodMappings.length > 0 &&
+        !(await hasConflict(cand.name))
+      ) {
+        matchedSalt = cand;
+        break;
+      }
+    }
     const matchedSaltMapping = matchedSalt?.nutritionFoodMappings[0];
     const edibleSaltCandidate: SolverEdibleSaltCandidate | null =
       matchedSalt && matchedSaltMapping?.nutritionFood
@@ -12434,6 +12435,17 @@ export class RecipeDesignerService {
       return profile;
     }
 
+    return this.ensureServingUnitOnProfile(
+      profile,
+      this.resolveSupplementServingUnitLabel(item),
+    );
+  }
+
+  private ensureServingUnitOnProfile(
+    profile: NutritionProfile | null,
+    unitLabel: string | null | undefined,
+  ): NutritionProfile | null {
+    if (!profile) return profile;
     const meta = (profile as any).meta ?? {};
     if (
       meta.rawBasisType !== 'PER_SERVING' ||
@@ -12443,19 +12455,17 @@ export class RecipeDesignerService {
     ) {
       return profile;
     }
-
-    const servingUnitLabel = this.resolveSupplementServingUnitLabel(item);
-    if (!servingUnitLabel) {
+    const clean = String(unitLabel ?? '').trim();
+    if (!clean) {
       return profile;
     }
-
     return {
       ...profile,
       meta: {
         ...meta,
-        amountUnitLabel: servingUnitLabel,
-        servingUnitLabel,
-        usageUnit: servingUnitLabel,
+        amountUnitLabel: clean,
+        servingUnitLabel: clean,
+        usageUnit: clean,
       },
     };
   }

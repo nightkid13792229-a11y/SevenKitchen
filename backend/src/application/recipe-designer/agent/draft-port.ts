@@ -962,21 +962,18 @@ export class RecipeDraftPort {
       'potassium',
       'chloride',
     ]);
-    const findEntry = (assess: any, k: string, prefBasis?: string) => {
-      const entries = Array.isArray(assess?.entries) ? assess.entries : [];
-      if (prefBasis) {
-        const hit = entries.find(
-          (e: any) => e.nutrientKey === k && e.expressionBasis === prefBasis,
-        );
-        if (hit) return hit;
-      }
-      return entries.find((e: any) => e.nutrientKey === k);
-    };
+    const afterEntries = Array.isArray(after?.entries) ? after.entries : [];
+    const beforeEntries = Array.isArray(before?.entries) ? before.entries : [];
 
-    for (const k of guardEntryKeys) {
-      const aEntry = findEntry(after, k);
-      if (!aEntry) continue;
-      const bEntry = findEntry(before, k, aEntry.expressionBasis);
+    for (const aEntry of afterEntries) {
+      const k = String(aEntry?.nutrientKey ?? '');
+      if (!guardEntryKeys.has(k)) continue;
+      const bEntry =
+        beforeEntries.find(
+          (e: any) =>
+            e?.nutrientKey === k &&
+            e?.expressionBasis === aEntry?.expressionBasis,
+        ) ?? beforeEntries.find((e: any) => e?.nutrientKey === k);
       const msg = checkBoundWorsened(
         aEntry.label ?? k,
         aEntry.unit ?? '',
@@ -1467,6 +1464,10 @@ export class RecipeDraftPort {
             min,
             max,
             unit: entryUnit,
+            expressionBasis:
+              typeof entry.expressionBasis === 'string'
+                ? entry.expressionBasis
+                : undefined,
             totalEnergyKcal,
             supplement,
           });
@@ -1972,38 +1973,62 @@ function buildContinuousDoseGuidance(input: {
   min: number | null;
   max: number | null;
   unit: string;
+  expressionBasis?: string;
   totalEnergyKcal: number | null;
   supplement: any;
 }): string | undefined {
-  const { status, value, min, max, unit, totalEnergyKcal, supplement } = input;
-  if (!supplement || value === null || !totalEnergyKcal || totalEnergyKcal <= 0) {
+  const {
+    status,
+    value,
+    min,
+    max,
+    unit,
+    expressionBasis,
+    totalEnergyKcal,
+    supplement,
+  } = input;
+  if (
+    !supplement ||
+    value === null ||
+    !totalEnergyKcal ||
+    totalEnergyKcal <= 0 ||
+    expressionBasis === 'PER_100G_DRY_MATTER'
+  ) {
     return undefined;
   }
   const amount = toNumber(supplement.amount);
   if (amount === null || amount <= 0) return undefined;
   const weightG = toNumber(supplement.weightG);
   const perRawUnit = weightG !== null && weightG > 0 ? amount / weightG : amount;
-  const perUnitPer1000Kcal = (perRawUnit / totalEnergyKcal) * 1000;
-  if (perUnitPer1000Kcal <= 0) return undefined;
+  const isMj = expressionBasis === 'PER_MJ_ME';
+  const denominatorLabel = isMj ? 'MJ' : '1000kcal';
+  const perUnitPerBasis = isMj
+    ? perRawUnit / (totalEnergyKcal * 0.004184)
+    : (perRawUnit / totalEnergyKcal) * 1000;
+  if (perUnitPerBasis <= 0) return undefined;
   const unitLabel = String(supplement.amountUnit ?? '份');
+  const densityLabel =
+    Math.abs(perUnitPerBasis) < 0.001
+      ? formatDose(perUnitPerBasis)
+      : round(perUnitPerBasis);
 
   if (status === 'DEFICIENT' && min !== null && value < min) {
-    const delta = Math.max(0, min - value) / perUnitPer1000Kcal;
+    const delta = Math.max(0, min - value) / perUnitPerBasis;
     if (weightG !== null && weightG > 0) {
-      return `1${unitLabel} ≈ ${round(perUnitPer1000Kcal)}${unit}/1000kcal；目标 ${min}${unit}；当前 ${formatDose(weightG)}${unitLabel}，建议调至约 ${formatDose(weightG + delta)}${unitLabel}（增加 ${formatDose(delta)}${unitLabel}）`;
+      return `1${unitLabel} ≈ ${densityLabel}${unit}/${denominatorLabel}；目标 ${min}${unit}；当前 ${formatDose(weightG)}${unitLabel}，建议调至约 ${formatDose(weightG + delta)}${unitLabel}（增加 ${formatDose(delta)}${unitLabel}）`;
     }
-    return `1${unitLabel} ≈ ${round(perUnitPer1000Kcal)}${unit}/1000kcal；目标 ${min}${unit}；约需增加 ${formatDose(delta)}${unitLabel}`;
+    return `1${unitLabel} ≈ ${densityLabel}${unit}/${denominatorLabel}；目标 ${min}${unit}；约需增加 ${formatDose(delta)}${unitLabel}`;
   }
 
   if (status === 'EXCESS' && max !== null && value > max) {
-    const delta = Math.max(0, value - max) / perUnitPer1000Kcal;
+    const delta = Math.max(0, value - max) / perUnitPerBasis;
     if (weightG !== null && weightG > 0) {
       if (delta < weightG) {
-        return `1${unitLabel} ≈ ${round(perUnitPer1000Kcal)}${unit}/1000kcal；上限 ${max}${unit}；当前 ${formatDose(weightG)}${unitLabel}，建议调至约 ${formatDose(Math.max(0, weightG - delta))}${unitLabel}（减少 ${formatDose(delta)}${unitLabel}）`;
+        return `1${unitLabel} ≈ ${densityLabel}${unit}/${denominatorLabel}；上限 ${max}${unit}；当前 ${formatDose(weightG)}${unitLabel}，建议调至约 ${formatDose(Math.max(0, weightG - delta))}${unitLabel}（减少 ${formatDose(delta)}${unitLabel}）`;
       }
-      return `1${unitLabel} ≈ ${round(perUnitPer1000Kcal)}${unit}/1000kcal；上限 ${max}${unit}；当前 ${formatDose(weightG)}${unitLabel} 即使移除仍超出上限，建议先移除该补剂并核查其余来源`;
+      return `1${unitLabel} ≈ ${densityLabel}${unit}/${denominatorLabel}；上限 ${max}${unit}；当前 ${formatDose(weightG)}${unitLabel} 即使移除仍超出上限，建议先移除该补剂并核查其余来源`;
     }
-    return `1${unitLabel} ≈ ${round(perUnitPer1000Kcal)}${unit}/1000kcal；上限 ${max}${unit}；约需减少 ${formatDose(delta)}${unitLabel}`;
+    return `1${unitLabel} ≈ ${densityLabel}${unit}/${denominatorLabel}；上限 ${max}${unit}；约需减少 ${formatDose(delta)}${unitLabel}`;
   }
 
   return undefined;

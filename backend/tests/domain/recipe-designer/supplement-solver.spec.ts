@@ -47,7 +47,7 @@ describe('solveSupplementPlan · 确定性多约束补剂配平求解器', () =>
     expect(sodiumEntry?.status).toBe('COMPLIANT');
     expect(potassiumEntry?.status).toBe('COMPLIANT');
 
-    // 不应引入纤维粉或冗余同类钙剂
+    // 不应引入纤维粉或冗余同类钙剂，且不应在已用复合B族（B-Right含胆碱）时再多加酒石酸氢胆碱
     const chosenNames = solved.actions
       .filter((a) => a.targetWeightG > 0 && a.ingredientType === 'SUPPLEMENT')
       .map((a) => a.name);
@@ -55,6 +55,7 @@ describe('solveSupplementPlan · 确定性多约束补剂配平求解器', () =>
     expect(chosenNames).not.toContain('洋车前子壳粉');
     expect(chosenNames).not.toContain('菊粉');
     expect(chosenNames.filter((n) => ['碳酸钙粉', '鸡蛋壳粉', '柠檬酸钙粉', '骨粉'].includes(n)).length).toBeLessThanOrEqual(1);
+    expect(chosenNames.filter((n) => ['复合B族维生素', '酒石酸氢胆碱'].includes(n)).length).toBeLessThanOrEqual(1);
   });
 
   it('咖喱历史失衡草稿（seq 67：碳酸钙粉 3.3g 致 Ca:P=5.8 + 缺锰）：一次重算配平到 COMPLIANT', async () => {
@@ -79,6 +80,14 @@ describe('solveSupplementPlan · 确定性多约束补剂配平求解器', () =>
     const caPRatio = findEntry(solved.assessmentAfter, 'calciumPhosphorusRatio');
     expect(caPRatio?.currentValue).toBeGreaterThanOrEqual(1.25);
     expect(caPRatio?.currentValue).toBeLessThanOrEqual(1.45);
+
+    // 原草稿中健康合理的液态 D3 滴剂（100 IU/滴）不应因高规格胶囊 colScale 钳位失真被踢出替换
+    const d3DropAction = solved.actions.find(
+      (a) => a.nutritionFoodId === '656aa7e3-726d-4221-9479-c88c16c46e02',
+    );
+    expect(d3DropAction).toBeDefined();
+    expect(d3DropAction!.targetWeightG).toBeGreaterThan(0);
+    expect(d3DropAction!.amountUnit).toBe('滴');
   });
 
   it('咖喱 1000g（1kg）标准批量配方：连续小数求解达标，且补剂用量与标准批量等比例准确缩放', async () => {
@@ -640,5 +649,113 @@ describe('solveSupplementPlan · 确定性多约束补剂配平求解器', () =>
     expect(chosen).not.toContain('碘化钾');
     expect(chosen).toContain('复合B族维生素');
     expect(chosen).not.toContain('营养酵母粉');
+  });
+
+  it('稀疏消元保护软带约束：基线钙已达硬下限且 Ca:P=1.05（仅违背 1.25 舒适软带）时，不会误删把 Ca:P 拉回 1.25–1.45 的钙补剂', () => {
+    // 能量 ~127 kcal/100g -> 1000g ≈ 1270 kcal；phosphorus=158mg/100g ≈ 1.24g/1000kcal
+    // calcium=166mg/100g ≈ 1.31g/1000kcal -> 满足 Ca>=1.25 且 Ca:P=1.05 在硬区间 [1,2] 内
+    const foodProfile = normalizeNutritionProfile({
+      meta: { rawBasisType: 'PER_100_G' },
+      macros: {
+        moisture: 70,
+        crudeProtein: 20,
+        crudeFat: 4,
+        fiber: 1,
+        ash: 1,
+        carbohydrate: 4,
+      },
+      minerals: {
+        calcium: 166,
+        phosphorus: 158,
+        zinc: 0.5,
+      },
+    } as unknown as NutritionProfile);
+
+    const targets: FediafAssessmentTarget[] = [
+      {
+        nutrientKey: 'calcium',
+        label: '钙',
+        category: 'MINERAL',
+        expressionBasis: 'PER_1000_KCAL_ME',
+        unit: 'g',
+        minValue: 1.25,
+        maxValue: 6.25,
+        fieldPaths: ['minerals.calcium'],
+      },
+      {
+        nutrientKey: 'phosphorus',
+        label: '磷',
+        category: 'MINERAL',
+        expressionBasis: 'PER_1000_KCAL_ME',
+        unit: 'g',
+        minValue: 1.0,
+        maxValue: 4.0,
+        fieldPaths: ['minerals.phosphorus'],
+      },
+      {
+        nutrientKey: 'calciumPhosphorusRatio',
+        label: '钙磷比',
+        category: 'RATIO',
+        expressionBasis: 'RATIO',
+        unit: ':1',
+        minValue: 1.0,
+        maxValue: 2.0,
+        fieldPaths: ['minerals.calcium', 'minerals.phosphorus'],
+        calculation: 'RATIO',
+      },
+      {
+        nutrientKey: 'zinc',
+        label: '锌',
+        category: 'MINERAL',
+        expressionBasis: 'PER_1000_KCAL_ME',
+        unit: 'mg',
+        minValue: 18,
+        maxValue: null,
+        fieldPaths: ['minerals.zinc'],
+      },
+    ];
+
+    const res = solveSupplementPlan({
+      scenario: 'ADULT_MER_110',
+      targets,
+      draftItems: [
+        {
+          itemId: 'f1',
+          name: '基线肉粮',
+          ingredientType: 'FOOD',
+          weightG: 1000,
+          amountUnit: 'g',
+          nutritionProfile: foodProfile,
+        },
+      ],
+      catalogSupplements: [
+        {
+          ingredientId: 'ca',
+          ingredientName: '碳酸钙粉',
+          nutritionFoodId: 'nf-ca',
+          amountUnit: 'g',
+          nutritionProfile: normalizeNutritionProfile({
+            meta: { rawBasisType: 'PER_1_G', amountUnitLabel: 'g' },
+            minerals: { calcium: 353 },
+          } as unknown as NutritionProfile),
+        },
+        {
+          ingredientId: 'zn',
+          ingredientName: '葡萄糖酸锌',
+          nutritionFoodId: 'nf-zn',
+          amountUnit: '粒',
+          nutritionProfile: normalizeNutritionProfile({
+            meta: { rawBasisType: 'PER_SERVING', amountUnitLabel: '粒' },
+            minerals: { zinc: 30 },
+          } as unknown as NutritionProfile),
+        },
+      ],
+    });
+
+    expect(res.feasible).toBe(true);
+    const ratio = findEntry(res.assessmentAfter, 'calciumPhosphorusRatio');
+    expect(ratio?.currentValue).toBeGreaterThanOrEqual(1.25);
+    expect(ratio?.currentValue).toBeLessThanOrEqual(1.45);
+    expect(res.actions.some((a) => a.name === '碳酸钙粉' && a.targetWeightG > 0)).toBe(true);
   });
 });

@@ -4,6 +4,7 @@ import {
   assessRecipeDraft,
   type DesignRecipeAssessmentResult,
 } from './recipe-assessment';
+import { NUTRITION_FIELD_CATALOG } from '../ingredient/nutrition-field-catalog';
 import type { NutritionProfile } from '../ingredient/types';
 import type {
   AssessmentOverallStatus,
@@ -191,34 +192,13 @@ const PLAN_KEY_TO_TARGET_KEY: Record<string, string> = {
   phosphorus: 'phosphorus',
 };
 
-const FIELD_TO_LABEL: Record<string, { label: string; unit: string }> = {
-  'minerals.calcium': { label: '钙', unit: 'mg' },
-  'minerals.phosphorus': { label: '磷', unit: 'mg' },
-  'minerals.iron': { label: '铁', unit: 'mg' },
-  'minerals.zinc': { label: '锌', unit: 'mg' },
-  'minerals.copper': { label: '铜', unit: 'mg' },
-  'minerals.manganese': { label: '锰', unit: 'mg' },
-  'minerals.selenium': { label: '硒', unit: 'μg' },
-  'minerals.iodine': { label: '碘', unit: 'μg' },
-  'minerals.magnesium': { label: '镁', unit: 'mg' },
-  'minerals.potassium': { label: '钾', unit: 'mg' },
-  'minerals.sodium': { label: '钠', unit: 'mg' },
-  'minerals.chloride': { label: '氯', unit: 'mg' },
-  'vitamins.vitaminA': { label: '维生素 A', unit: 'IU' },
-  'vitamins.vitaminD': { label: '维生素 D', unit: 'IU' },
-  'vitamins.vitaminE': { label: '维生素 E', unit: 'IU' },
-  'vitamins.vitaminB1': { label: '维生素 B1', unit: 'mg' },
-  'vitamins.vitaminB2': { label: '维生素 B2', unit: 'mg' },
-  'vitamins.vitaminB3': { label: '维生素 B3', unit: 'mg' },
-  'vitamins.vitaminB5': { label: '维生素 B5', unit: 'mg' },
-  'vitamins.vitaminB6': { label: '维生素 B6', unit: 'mg' },
-  'vitamins.vitaminB9': { label: '维生素 B9', unit: 'μg' },
-  'vitamins.vitaminB12': { label: '维生素 B12', unit: 'μg' },
-  'vitamins.choline': { label: '胆碱', unit: 'mg' },
-  'fattyAcids.epa': { label: 'EPA', unit: 'mg' },
-  'fattyAcids.dha': { label: 'DHA', unit: 'mg' },
-  'aminoAcids.taurine': { label: '牛磺酸', unit: 'mg' },
-};
+const CATALOG_TARGET_FIELD_PATHS = NUTRITION_FIELD_CATALOG.filter(
+  (field) =>
+    field.tabKey !== 'macros' ||
+    field.fieldKey === 'fiber' ||
+    field.fieldKey === 'solubleFiber' ||
+    field.fieldKey === 'insolubleFiber',
+).map((field) => field.fieldPath);
 
 /**
  * 确定性多约束补剂（含可选食用盐微调）精准求解器。
@@ -396,8 +376,8 @@ export function solveSupplementPlan(
     input.planConstraints ?? [],
   );
 
-  // 外层不动点迭代（处理脂肪/油脂类补剂引起的能量密/DM%反作用与 arginine/planDM 换算阈值变化）
-  let effectiveTargets = input.targets;
+  // 外层不动点迭代（处理脂肪/油脂与矿物质引起的能量密/DM%反作用与 arginine/planDM 换算阈值变化）
+  const effectiveTargets = input.targets;
   let referenceAssess = baselineForGuard;
   let activeWeights = new Map<string, number>();
 
@@ -413,22 +393,18 @@ export function solveSupplementPlan(
       existingSaltWeightG: existingSaltItem?.weightG ?? 0,
     });
 
-    activeWeights = lpSolution.weights;
-
-    // 首轮求得极小量组合后做稀疏消元：尽量剔除被同时选中但多余的低价值伴随补剂（避免同时下两款同类钙剂）
-    if (outerIter === 0) {
-      activeWeights = pruneRedundantSelections({
-        vectors,
-        initialWeights: activeWeights,
-        foodOnlyAssess,
-        referenceAssess,
-        originalTargets: input.targets,
-        effectiveTargets,
-        planConstraints: input.planConstraints ?? [],
-        seleniumNeedActive,
-        existingSaltWeightG: existingSaltItem?.weightG ?? 0,
-      });
-    }
+    // 每轮外层迭代均执行稀疏消元，确保重求解后依然保持最少且无冗余的补剂组合
+    activeWeights = pruneRedundantSelections({
+      vectors,
+      initialWeights: lpSolution.weights,
+      foodOnlyAssess,
+      referenceAssess,
+      originalTargets: input.targets,
+      effectiveTargets,
+      planConstraints: input.planConstraints ?? [],
+      seleniumNeedActive,
+      existingSaltWeightG: existingSaltItem?.weightG ?? 0,
+    });
 
     const trialItems = assembleTrialAssessmentItems(
       fixedFoodDraftItems,
@@ -442,16 +418,21 @@ export function solveSupplementPlan(
       targets: effectiveTargets,
     });
 
-    // 若经由真实 assessRecipeDraft 复核后已完全合规，或参考能量与前一轮偏差 < 0.05 kcal，立即收敛退出
     const prevEnergy = referenceAssess.totalEnergyKcal ?? 0;
     const nextEnergy = nextAssess.totalEnergyKcal ?? 0;
     const energyDelta = Math.abs(nextEnergy - prevEnergy);
+    const prevDmEnergy = referenceAssess.dryMatterEnergyKcalPer100g ?? 0;
+    const nextDmEnergy = nextAssess.dryMatterEnergyKcalPer100g ?? 0;
+    const dmEnergyDelta = Math.abs(nextDmEnergy - prevDmEnergy);
     const hasPlanFail =
       nextAssess.overallStatus !== 'COMPLIANT' ||
       hasAnyPlanMacroViolation(nextAssess, input.planConstraints ?? []);
 
     referenceAssess = nextAssess;
-    if (!hasPlanFail || (outerIter > 0 && energyDelta < 0.05)) {
+    if (
+      !hasPlanFail ||
+      (outerIter > 0 && energyDelta < 0.05 && dmEnergyDelta < 0.05)
+    ) {
       break;
     }
   }
@@ -738,7 +719,7 @@ function hasMacroOverhead(profile: NutritionProfile): boolean {
 
 function inferPositiveFieldPaths(profile: NutritionProfile): string[] {
   const found: string[] = [];
-  for (const fp of Object.keys(FIELD_TO_LABEL)) {
+  for (const fp of CATALOG_TARGET_FIELD_PATHS) {
     const amt =
       readProfileFieldAmount(profile, fp, 1, { missingValueAsZero: true })
         .amount ?? 0;
@@ -869,7 +850,7 @@ function calibrateVectorCostsAndScales(
 
     cand.colScale =
       Number.isFinite(minDoseNeeded) && minDoseNeeded > 0
-        ? Math.min(100, Math.max(0.01, minDoseNeeded))
+        ? Math.min(100, Math.max(1e-5, minDoseNeeded))
         : 1;
 
     // 计算临床洁净度惩罚：
@@ -945,7 +926,12 @@ function solveLinearSubproblem(params: {
   seleniumNeedActive: boolean;
   existingSaltWeightG: number;
   allowedCandidateKeys?: Set<string>;
-}): { weights: Map<string, number>; objective: number; hardSlackSum: number } {
+}): {
+  weights: Map<string, number>;
+  objective: number;
+  hardSlackSum: number;
+  softBandSlackSum: number;
+} {
   const activeVectors = params.allowedCandidateKeys
     ? params.vectors.filter((v) =>
         params.allowedCandidateKeys!.has(v.candidate.key),
@@ -983,7 +969,12 @@ function solveLinearSubproblem(params: {
   });
 
   if (columns.length === 0) {
-    return { weights: new Map(), objective: Infinity, hardSlackSum: Infinity };
+    return {
+      weights: new Map(),
+      objective: Infinity,
+      hardSlackSum: Infinity,
+      softBandSlackSum: Infinity,
+    };
   }
 
   // 计算盐基线偏移（因为 saltBaseline 是 existingSaltWeightG，而 foodOnlyAssess 没算这块盐）
@@ -1008,7 +999,6 @@ function solveLinearSubproblem(params: {
 
   const rows: LinearConstraintRow[] = [];
 
-  // 若有 SALT_DEC 变量，加一条上界约束 Δ- <= existingSaltWeightG / s
   columns.forEach((col, colIdx) => {
     if (col.upperBound !== undefined) {
       const coeffs = new Array(columns.length).fill(0);
@@ -1024,7 +1014,93 @@ function solveLinearSubproblem(params: {
     }
   });
 
-  // 1. 添加全部 FEDIAF / 方案覆盖指标约束（使用 referenceAssess.entries 已校准过 planDryMatter / arginine 的数值）
+  buildNutrientConstraintRows({
+    rows,
+    columns,
+    activeVectors,
+    referenceAssess: params.referenceAssess,
+    originalTargets: params.originalTargets,
+    seleniumNeedActive: params.seleniumNeedActive,
+    baseEnergy,
+    baseDm,
+    getBaseNutrientTotal,
+  });
+
+  buildCaPRatioRows({
+    rows,
+    columns,
+    activeVectors,
+    referenceAssess: params.referenceAssess,
+    getBaseNutrientTotal,
+  });
+
+  buildPlanDryMatterRows({
+    rows,
+    columns,
+    activeVectors,
+    planConstraints: params.planConstraints,
+    baseDm,
+    getBaseMacroTotal,
+  });
+
+  const solved = solveTableauSimplex(
+    rows,
+    columns.map((c) => c.cost),
+  );
+
+  const weights = new Map<string, number>();
+  for (const vec of activeVectors) {
+    weights.set(
+      vec.candidate.key,
+      vec.candidate.kind === 'SALT' ? saltBaseline : 0,
+    );
+  }
+  columns.forEach((col, colIdx) => {
+    const val = solved.primal[colIdx] ?? 0;
+    if (val <= 1e-9) return;
+    const cand = activeVectors[col.candidateIndex].candidate;
+    const next = (weights.get(cand.key) ?? 0) + val * col.scaleToNative;
+    weights.set(cand.key, Math.max(0, next));
+  });
+
+  let hardSlackSum = 0;
+  let softBandSlackSum = 0;
+  for (let i = 0; i < rows.length; i += 1) {
+    const v = solved.rowViolation[i] ?? 0;
+    if (rows[i].penaltyWeight >= HARD_PENALTY) {
+      hardSlackSum += v;
+    } else if (rows[i].penaltyWeight >= SOFT_BAND_PENALTY) {
+      softBandSlackSum += v;
+    }
+  }
+
+  return {
+    weights,
+    objective: solved.objective,
+    hardSlackSum,
+    softBandSlackSum,
+  };
+}
+
+function buildNutrientConstraintRows(params: {
+  rows: LinearConstraintRow[];
+  columns: CandidateLpColumn[];
+  activeVectors: ProbeVector[];
+  referenceAssess: DesignRecipeAssessmentResult;
+  originalTargets: FediafAssessmentTarget[];
+  seleniumNeedActive: boolean;
+  baseEnergy: number;
+  baseDm: number;
+  getBaseNutrientTotal: (nKey: string) => number;
+}): void {
+  const {
+    rows,
+    columns,
+    activeVectors,
+    baseEnergy,
+    baseDm,
+    getBaseNutrientTotal,
+  } = params;
   const originalMaxByKeyBasis = new Map<string, number>();
   for (const t of params.originalTargets) {
     if (t.maxValue !== null) {
@@ -1038,7 +1114,6 @@ function solveLinearSubproblem(params: {
     if (entry.excludeFromAttention && !SELENIUM_KEYS.has(nKey)) continue;
     if (entry.status === 'INFO') continue;
 
-    // 若本次启用了含硒补剂，恢复 EU 硒合法上限（按 nutrientKey + expressionBasis 精确匹配，避免不同口径覆盖）
     const effectiveMax =
       SELENIUM_KEYS.has(nKey) && params.seleniumNeedActive
         ? originalMaxByKeyBasis.get(`${nKey}::${entry.expressionBasis}`) ??
@@ -1161,67 +1236,96 @@ function solveLinearSubproblem(params: {
       }
     }
   }
+}
 
-  // 2. 添加钙磷比硬范围 + 临床推荐中心软带（优先落在 1.25–1.45 并向 1.35 靠拢）
-  const ratioEntry = params.referenceAssess.entries.find((e) =>
+function buildCaPRatioRows(params: {
+  rows: LinearConstraintRow[];
+  columns: CandidateLpColumn[];
+  activeVectors: ProbeVector[];
+  referenceAssess: DesignRecipeAssessmentResult;
+  getBaseNutrientTotal: (nKey: string) => number;
+}): void {
+  const {
+    rows,
+    columns,
+    activeVectors,
+    referenceAssess,
+    getBaseNutrientTotal,
+  } = params;
+  const ratioEntry = referenceAssess.entries.find((e) =>
     CA_P_RATIO_KEYS.has(e.nutrientKey),
   );
-  if (ratioEntry) {
-    const caKey =
-      params.referenceAssess.entries.find((e) => CALCIUM_KEYS.has(e.nutrientKey))
-        ?.nutrientKey ?? 'calcium';
-    const pKey =
-      params.referenceAssess.entries.find((e) =>
-        PHOSPHORUS_KEYS.has(e.nutrientKey),
-      )?.nutrientKey ?? 'phosphorus';
-    const ca0 = getBaseNutrientTotal(caKey);
-    const p0 = getBaseNutrientTotal(pKey);
+  if (!ratioEntry) return;
 
-    const addRatioBound = (
-      ratio: number,
-      sense: '>=' | '<=',
-      penaltyWeight: number,
-      tag: string,
-    ) => {
-      const scale = Math.max(ratio * p0, 1e-5);
-      const coeffs = columns.map((col) => {
-        const vec = activeVectors[col.candidateIndex];
-        const caJ = vec.deltaNutrientTotals.get(caKey) ?? 0;
-        const pJ = vec.deltaNutrientTotals.get(pKey) ?? 0;
-        return (caJ - ratio * pJ) * col.scaleToNative;
-      });
-      const rhs = ratio * p0 - ca0;
-      rows.push({
-        name: `cap_${tag}`,
-        sense,
-        coeffs,
-        rhs,
-        penaltyWeight,
-        rowScale: scale,
-      });
-    };
+  const caKey =
+    referenceAssess.entries.find((e) => CALCIUM_KEYS.has(e.nutrientKey))
+      ?.nutrientKey ?? 'calcium';
+  const pKey =
+    referenceAssess.entries.find((e) => PHOSPHORUS_KEYS.has(e.nutrientKey))
+      ?.nutrientKey ?? 'phosphorus';
+  const ca0 = getBaseNutrientTotal(caKey);
+  const p0 = getBaseNutrientTotal(pKey);
 
-    const hardMin = ratioEntry.minValue ?? 1.0;
-    const hardMax = ratioEntry.maxValue ?? 2.0;
-    addRatioBound(hardMin, '>=', HARD_PENALTY, 'hard_min');
-    addRatioBound(hardMax, '<=', HARD_PENALTY, 'hard_max');
+  const addRatioBound = (
+    ratio: number,
+    sense: '>=' | '<=',
+    penaltyWeight: number,
+    tag: string,
+  ) => {
+    const scale = Math.max(ratio * p0, 1e-5);
+    const coeffs = columns.map((col) => {
+      const vec = activeVectors[col.candidateIndex];
+      const caJ = vec.deltaNutrientTotals.get(caKey) ?? 0;
+      const pJ = vec.deltaNutrientTotals.get(pKey) ?? 0;
+      return (caJ - ratio * pJ) * col.scaleToNative;
+    });
+    const rhs = ratio * p0 - ca0;
+    rows.push({
+      name: `cap_${tag}`,
+      sense,
+      coeffs,
+      rhs,
+      penaltyWeight,
+      rowScale: scale,
+    });
+  };
 
-    const comfortMin = Math.min(hardMax, Math.max(hardMin, 1.25));
-    const comfortMax = Math.max(hardMin, Math.min(hardMax, 1.45));
-    if (comfortMax >= comfortMin) {
-      addRatioBound(comfortMin, '>=', SOFT_BAND_PENALTY, 'band_min');
-      addRatioBound(comfortMax, '<=', SOFT_BAND_PENALTY, 'band_max');
-      const center = Math.min(
-        comfortMax,
-        Math.max(comfortMin, (comfortMin + comfortMax) / 2),
-      );
-      addRatioBound(center, '>=', SOFT_CENTER_PENALTY, 'center_ge');
-      addRatioBound(center, '<=', SOFT_CENTER_PENALTY, 'center_le');
-    }
+  const hardMin = ratioEntry.minValue ?? 1.0;
+  const hardMax = ratioEntry.maxValue ?? 2.0;
+  addRatioBound(hardMin, '>=', HARD_PENALTY, 'hard_min');
+  addRatioBound(hardMax, '<=', HARD_PENALTY, 'hard_max');
+
+  const comfortMin = Math.min(hardMax, Math.max(hardMin, 1.25));
+  const comfortMax = Math.max(hardMin, Math.min(hardMax, 1.45));
+  if (comfortMax >= comfortMin) {
+    addRatioBound(comfortMin, '>=', SOFT_BAND_PENALTY, 'band_min');
+    addRatioBound(comfortMax, '<=', SOFT_BAND_PENALTY, 'band_max');
+    const center = Math.min(
+      comfortMax,
+      Math.max(comfortMin, (comfortMin + comfortMax) / 2),
+    );
+    addRatioBound(center, '>=', SOFT_CENTER_PENALTY, 'center_ge');
+    addRatioBound(center, '<=', SOFT_CENTER_PENALTY, 'center_le');
   }
+}
 
-  // 3. 添加方案直接 PERCENT_DM 约束（确保 crudeFat 12–15% DM、crudeFiber <= 5% DM 等精确成立）
-  for (const pc of params.planConstraints) {
+function buildPlanDryMatterRows(params: {
+  rows: LinearConstraintRow[];
+  columns: CandidateLpColumn[];
+  activeVectors: ProbeVector[];
+  planConstraints: SolverPlanConstraintLimit[];
+  baseDm: number;
+  getBaseMacroTotal: (mk: MacroMetricKey) => number;
+}): void {
+  const {
+    rows,
+    columns,
+    activeVectors,
+    planConstraints,
+    baseDm,
+    getBaseMacroTotal,
+  } = params;
+  for (const pc of planConstraints) {
     if (pc.unit !== 'PERCENT_DM') continue;
     const macroKey = PLAN_KEY_TO_MACRO[pc.key];
     if (!macroKey) continue;
@@ -1269,37 +1373,6 @@ function solveLinearSubproblem(params: {
       }
     }
   }
-
-  const solved = solveTableauSimplex(
-    rows,
-    columns.map((c) => c.cost),
-  );
-
-  // 汇总决策变量回到每个 candidate 的最终真实用量
-  const weights = new Map<string, number>();
-  for (const vec of activeVectors) {
-    weights.set(
-      vec.candidate.key,
-      vec.candidate.kind === 'SALT' ? saltBaseline : 0,
-    );
-  }
-  columns.forEach((col, colIdx) => {
-    const val = solved.primal[colIdx] ?? 0;
-    if (val <= 1e-9) return;
-    const cand = activeVectors[col.candidateIndex].candidate;
-    const next = (weights.get(cand.key) ?? 0) + val * col.scaleToNative;
-    weights.set(cand.key, Math.max(0, next));
-  });
-
-  // 统计硬约束违约总量（只统计惩罚 >= HARD_PENALTY）
-  let hardSlackSum = 0;
-  for (let i = 0; i < rows.length; i += 1) {
-    if (rows[i].penaltyWeight >= HARD_PENALTY) {
-      hardSlackSum += solved.rowViolation[i] ?? 0;
-    }
-  }
-
-  return { weights, objective: solved.objective, hardSlackSum };
 }
 
 /**
@@ -1479,7 +1552,7 @@ function solveTableauSimplex(
         rc[j] -= rcFactor * pivotRow[j];
       }
       rc[enter] = 0;
-      obj -= rcFactor * rhs[leave];
+      obj += rcFactor * rhs[leave];
     }
   }
 
@@ -1534,7 +1607,10 @@ function pruneRedundantSelections(params: {
       ...params,
       allowedCandidateKeys: trialSet,
     });
-    if (trialSol.hardSlackSum <= baseSol.hardSlackSum + 1e-5) {
+    if (
+      trialSol.hardSlackSum <= baseSol.hardSlackSum + 1e-5 &&
+      trialSol.softBandSlackSum <= baseSol.softBandSlackSum + 1e-5
+    ) {
       activeSet.delete(cand.candidate.key);
       bestWeights = trialSol.weights;
     }

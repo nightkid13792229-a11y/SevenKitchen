@@ -270,6 +270,88 @@ describe('Phase 1 · solve_supplements 工具、SUPPLEMENT 盐/油微调与防�
     );
     expect(resSaltTooMuch.ok).toBe(false);
     expect(resSaltTooMuch.error?.code).toBe('SUPPLEMENT_STAGE_CONSTRAINT_VIOLATION');
+
+    // 4. 多口径条目校验：即使 chloride 第1条 PER_100G_DRY_MATTER 无上限(maxValue=null)，第2条 PER_1000_KCAL_ME 超上限 5.87 仍应拦截
+    designer.previewDraftAfterOpsForAgent.mockResolvedValueOnce({
+      beforeAssess: {
+        macroMetrics: {
+          crudeFat: { dryMatterPercent: 13 },
+          crudeProtein: { dryMatterPercent: 26 },
+        },
+        entries: [
+          { nutrientKey: 'chloride', label: '氯', currentValue: 1.0, minValue: 0.11, maxValue: null, expressionBasis: 'PER_100G_DRY_MATTER', unit: 'g' },
+          { nutrientKey: 'chloride', label: '氯', currentValue: 3.0, minValue: 0.38, maxValue: 5.87, expressionBasis: 'PER_1000_KCAL_ME', unit: 'g' },
+        ],
+      },
+      afterAssess: {
+        macroMetrics: {
+          crudeFat: { dryMatterPercent: 13 },
+          crudeProtein: { dryMatterPercent: 26 },
+        },
+        entries: [
+          { nutrientKey: 'chloride', label: '氯', currentValue: 2.5, minValue: 0.11, maxValue: null, expressionBasis: 'PER_100G_DRY_MATTER', unit: 'g' },
+          { nutrientKey: 'chloride', label: '氯', currentValue: 6.4, minValue: 0.38, maxValue: 5.87, expressionBasis: 'PER_1000_KCAL_ME', unit: 'g' },
+        ],
+      },
+    });
+    const resChlorideMultiBasis = await executeTool(
+      'edit_recipe',
+      { ops: [{ op: 'set_weight', itemId: 'food-salt', weightG: 2.5 }] },
+      ctx,
+    );
+    expect(resChlorideMultiBasis.ok).toBe(false);
+    expect(resChlorideMultiBasis.error?.code).toBe('SUPPLEMENT_STAGE_CONSTRAINT_VIOLATION');
+    expect(resChlorideMultiBasis.error?.message).toContain('氯');
+  });
+
+  it('RecipeDesignerService.getSupplementSolverContext 过滤 includeInAssessment=false 条目并与 assess 口径一致', async () => {
+    const service = Object.create(RecipeDesignerService.prototype) as any;
+    service.getDraft = jest.fn().mockResolvedValue({
+      id: 'd1',
+      name: '测试',
+      contentRevision: 3,
+      fediafDogScenario: 'ADULT_MER_110',
+      customerDogId: null,
+      series: { id: 's1', name: 's1', designMode: 'ORDER', orderId: null },
+      items: [
+        {
+          id: 'included-item',
+          ingredientId: 'ing-1',
+          nutritionFoodId: 'nf-1',
+          weightG: 500,
+          includeInAssessment: true,
+          ingredient: { id: 'ing-1', name: '鸡胸肉', type: 'FOOD' },
+          nutritionFood: {
+            id: 'nf-1',
+            name: '鸡胸肉',
+            nutritionData: { meta: { rawBasisType: 'PER_100_G' }, macros: { moisture: 75 } },
+          },
+        },
+        {
+          id: 'excluded-item',
+          ingredientId: 'ing-2',
+          nutritionFoodId: 'nf-2',
+          weightG: 100,
+          includeInAssessment: false,
+          ingredient: { id: 'ing-2', name: '未计入补剂', type: 'SUPPLEMENT' },
+          nutritionFood: {
+            id: 'nf-2',
+            name: '未计入补剂',
+            nutritionData: { meta: { rawBasisType: 'PER_1_G' }, minerals: { zinc: 10 } },
+          },
+        },
+      ],
+    });
+    service.targetProvider = { getTargets: jest.fn().mockResolvedValue([]) };
+    service.resolveEffectiveTargetsForDraft = jest.fn().mockResolvedValue([]);
+    service.prisma = {
+      ingredient: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+    };
+
+    const ctx = await service.getSupplementSolverContext('d1', { userId: 'u1', role: 'ADMIN' });
+    expect(ctx.draftItems.map((i: any) => i.itemId)).toEqual(['included-item']);
   });
 
   it('executeTool(solve_supplements)：委托端口执行，支持 apply=true 落地并触发 assess，apply=false 只读试算', async () => {

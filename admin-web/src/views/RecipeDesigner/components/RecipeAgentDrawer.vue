@@ -1653,6 +1653,7 @@ const isCatalogStarter = computed(() => {
   const starterMode = session.value?.selection?.catalogMode;
   return (
     isCatalogMode.value &&
+    session.value?.phase === "SELECT" &&
     Boolean(session.value?.selection) &&
     !session.value?.selectionConfirmedAt &&
     (starterMode === "ROUTINE" || starterMode === "SPECIAL")
@@ -1672,7 +1673,9 @@ const planCardVisible = computed(
 );
 const selectionCardVisible = computed(
   () =>
-    Boolean(session.value?.selection) && !session.value?.selectionConfirmedAt,
+    Boolean(session.value?.selection) &&
+    !session.value?.selectionConfirmedAt &&
+    (!session.value?.selection?.catalogMode || session.value?.phase === "SELECT"),
 );
 const groupedSelectionItems = computed(() => {
   const groups = new Map<string, typeof selectionFoodItems.value>();
@@ -1962,12 +1965,17 @@ const statusType = computed(() => {
   return "info";
 });
 
+let inheritablePlanRequestSeq = 0;
+
 async function loadInheritablePlan() {
   if (!props.draftId) return;
+  const reqSeq = ++inheritablePlanRequestSeq;
   try {
-    inheritablePlan.value =
-      await recipeDesignerApi.getInheritablePlan(props.draftId);
+    const res = await recipeDesignerApi.getInheritablePlan(props.draftId);
+    if (reqSeq !== inheritablePlanRequestSeq) return;
+    inheritablePlan.value = res;
   } catch {
+    if (reqSeq !== inheritablePlanRequestSeq) return;
     // 拿不到就不提示，不影响正常设计流程。
     inheritablePlan.value = null;
   }
@@ -2561,6 +2569,19 @@ function formatMessageContent(content: string) {
 watch(
   () => props.draftId,
   () => {
+    sessionRequestSeq += 1;
+    inheritablePlanRequestSeq += 1;
+    if (timer !== null) {
+      window.clearInterval(timer);
+      timer = null;
+    }
+    if (finalRefreshTimer !== null) {
+      window.clearTimeout(finalRefreshTimer);
+      finalRefreshTimer = null;
+    }
+    runActive.value = false;
+    canRevert.value = false;
+    confirmedRegeneratePlan.value = false;
     confirmedPlanExpanded.value = false;
     session.value = null;
     messages.value = [];

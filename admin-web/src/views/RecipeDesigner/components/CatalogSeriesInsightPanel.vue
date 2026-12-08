@@ -733,14 +733,16 @@ async function loadInsight() {
     } else {
       insight.value = null
     }
-    if (sessionRes.status === 'fulfilled' && sessionRes.value) {
-      sessionWorkingTargets.value = Array.isArray(sessionRes.value.workingTargets)
-        ? sessionRes.value.workingTargets
-        : []
-      sessionCatalogMode.value = sessionRes.value.catalogMode ?? null
-    } else {
-      sessionWorkingTargets.value = []
-      sessionCatalogMode.value = null
+    if (shouldFetchSession) {
+      if (sessionRes.status === 'fulfilled' && sessionRes.value) {
+        sessionWorkingTargets.value = Array.isArray(sessionRes.value.workingTargets)
+          ? sessionRes.value.workingTargets
+          : []
+        sessionCatalogMode.value = sessionRes.value.catalogMode ?? null
+      } else {
+        sessionWorkingTargets.value = []
+        sessionCatalogMode.value = null
+      }
     }
   } catch {
     if (reqSeq === insightRequestSeq) {
@@ -834,6 +836,25 @@ watch(
     void loadInsight()
   },
   { immediate: true }
+)
+
+watch(
+  () => [props.workingTargets, props.catalogMode] as const,
+  ([nextTargets, nextMode], prev) => {
+    if (nextTargets != null) {
+      sessionWorkingTargets.value = nextTargets
+    }
+    if (nextMode != null) {
+      sessionCatalogMode.value = nextMode
+    }
+    const turnedNull =
+      Boolean(prev) &&
+      ((nextTargets === null && prev?.[0] != null) ||
+        (nextMode === null && prev?.[1] != null))
+    if (turnedNull && props.seriesId && props.draftId) {
+      void loadInsight()
+    }
+  }
 )
 
 defineExpose({

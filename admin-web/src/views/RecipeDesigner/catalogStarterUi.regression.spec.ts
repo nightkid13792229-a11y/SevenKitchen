@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import type { AgentMessage, AgentSession } from '@/api/recipeDesigner'
 import { buildAgentTimeline } from '@/views/RecipeDesigner/agentTimeline'
 import { buildAssessmentBar } from '@/utils/recipeDesigner/assessmentBar'
@@ -924,5 +924,206 @@ describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => 
     await flushPromises()
     expect(document.body.textContent).toContain('肾病犬需增加每日饮水摄入')
     wrapper.unmount()
+  })
+
+  it('Fix Reviewer Important #1: collapsing AI drawer (workingTargets prop -> null) preserves and refreshes workingTargets in CatalogSeriesInsightPanel', async () => {
+    mockGetCatalogSeriesInsight.mockResolvedValue({
+      ...baseInsight,
+      taxonomy: { ...baseInsight.taxonomy, hasHealthNeed: false }
+    })
+    mockGetAgentSession.mockResolvedValue({
+      session: null,
+      messages: [],
+      workingTargets: [workingTargetFixture],
+      catalogMode: 'ROUTINE',
+      effectiveTaxonomyLinks: baseInsight.taxonomy.links
+    })
+
+    const wrapper = mount(CatalogSeriesInsightPanel, {
+      props: {
+        seriesId: 'series-1',
+        draftId: 'draft-1',
+        workingTargets: [workingTargetFixture],
+        catalogMode: 'ROUTINE'
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="working-targets-card"]').exists()).toBe(true)
+
+    // Simulate AI drawer collapsed in Editor.vue (props reset back to null)
+    await wrapper.setProps({
+      workingTargets: null,
+      catalogMode: null
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="working-targets-card"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="working-targets-card"]').text()).toContain('粗脂肪')
+    expect(mockGetAgentSession).toHaveBeenCalledWith('draft-1')
+    wrapper.unmount()
+  })
+
+  it('Fix Reviewer Important #2 & Minor #2: phase !== SELECT renders planCard instead of stranding starter, pendingAsk disables starter CTA, and reuseSeriesPlan branches toast by return phase', async () => {
+    // Part A: unconfirmed starter selection left over while phase transitioned to PLAN -> plan card MUST remain visible
+    const strandedPlanSession: AgentSession = {
+      id: 'sess-stranded',
+      designRecipeId: 'draft-stranded',
+      status: 'WAITING_USER',
+      phase: 'PLAN',
+      plan: baseSpecialPlan,
+      planConfirmedAt: null,
+      selection: {
+        catalogMode: 'SPECIAL',
+        summary: '旧首发食材',
+        items: [
+          {
+            kind: 'FOOD',
+            name: '鸭肉',
+            category11: '肉类',
+            reason: '主力',
+            dataStatus: 'AVAILABLE'
+          }
+        ]
+      },
+      selectionConfirmedAt: null,
+      stepCount: 2,
+      promptTokens: 50,
+      completionTokens: 20,
+      startedAt: '2026-12-09T01:00:00.000Z'
+    }
+    mockGetAgentSession.mockResolvedValueOnce({
+      session: strandedPlanSession,
+      messages: [
+        {
+          id: 'm1',
+          seq: 1,
+          role: 'TOOL',
+          toolName: 'propose_catalog_starter',
+          content: '{"ok":true}',
+          createdAt: '2026-12-09T01:00:00.000Z'
+        }
+      ],
+      catalogMode: 'SPECIAL',
+      workingTargets: [],
+      effectiveTaxonomyLinks: baseInsight.taxonomy.links
+    })
+
+    const planWrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-stranded',
+        docked: true,
+        designMode: 'CATALOG'
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+    expect(planWrapper.find('[data-catalog-starter-card]').exists()).toBe(false)
+    const planCard = planWrapper.find('[data-agent-card="plan"]')
+    expect(planCard.exists()).toBe(true)
+    expect(planCard.text()).toContain('确认方案，开始配比')
+    planWrapper.unmount()
+
+    // Part B: pendingAsk active on starter SELECT card disables confirm-catalog-starter-btn
+    const askStarterSession: AgentSession = {
+      ...strandedPlanSession,
+      id: 'sess-ask-starter',
+      phase: 'SELECT',
+      plan: null
+    }
+    mockGetAgentSession.mockResolvedValueOnce({
+      session: askStarterSession,
+      messages: [
+        {
+          id: 'm1',
+          seq: 1,
+          role: 'TOOL',
+          toolName: 'propose_catalog_starter',
+          content: '{"ok":true}',
+          createdAt: '2026-12-09T01:00:00.000Z'
+        },
+        {
+          id: 'm2',
+          seq: 2,
+          role: 'TOOL',
+          toolName: 'ask',
+          content: JSON.stringify({
+            ok: true,
+            data: {
+              questions: [
+                {
+                  id: 'q1',
+                  question: '偏好做法？',
+                  options: ['鲜食蒸煮', '低温烘焙']
+                }
+              ]
+            }
+          }),
+          createdAt: '2026-12-09T01:01:00.000Z'
+        }
+      ],
+      catalogMode: 'ROUTINE',
+      workingTargets: [],
+      effectiveTaxonomyLinks: baseInsight.taxonomy.links
+    })
+    const askWrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-ask',
+        docked: true,
+        designMode: 'CATALOG'
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+    const starterBtn = askWrapper.find('[data-testid="confirm-catalog-starter-btn"]')
+    expect(starterBtn.exists()).toBe(true)
+    expect((starterBtn.element as HTMLButtonElement).disabled).toBe(true)
+    askWrapper.unmount()
+
+    // Part C: reuseSeriesPlan toast respects res.phase ('PLAN' vs 'DESIGN')
+    const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation((() => undefined) as any)
+    mockGetAgentSession.mockResolvedValue({
+      session: null,
+      messages: [],
+      catalogMode: 'SPECIAL',
+      workingTargets: [],
+      effectiveTaxonomyLinks: baseInsight.taxonomy.links,
+      inheritableSeriesPlan: {
+        sourceDraftId: 'adult-draft-1',
+        lifeStage: 'HIGH_ACTIVITY_ADULT',
+        lifeStageLabel: '普通成年犬',
+        recipeName: '低磷护肾犬餐',
+        isRecommendedTemplate: false,
+        confirmedAt: '2026-12-09T00:00:00.000Z',
+        constraintCount: 2,
+        nonNutrientCount: 0,
+        summary: '低磷护肾',
+        requiresReconfirmation: true
+      }
+    })
+    mockInheritSeriesAgentPlan.mockResolvedValueOnce({
+      phase: 'PLAN',
+      designStage: 'FOOD',
+      plan: { summary: 'test', constraints: [], nonNutrient: [] },
+      sessionId: 'sess-1',
+      planSourceDraftId: 'adult-draft-1'
+    })
+    const reuseWrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-reuse',
+        docked: true,
+        designMode: 'CATALOG'
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+    await reuseWrapper.find('[data-agent-series-inherit] button').trigger('click')
+    await flushPromises()
+    expect(successSpy).toHaveBeenCalledWith(expect.stringContaining('请核查安全界限后手动确认'))
+    successSpy.mockRestore()
+    reuseWrapper.unmount()
   })
 })

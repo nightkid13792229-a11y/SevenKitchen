@@ -15394,16 +15394,26 @@ export class RecipeDesignerService {
       if (!rawPlan || typeof rawPlan !== 'object' || !rawPlan.summary) {
         return null;
       }
+      const constraints = Array.isArray(rawPlan.constraints)
+        ? rawPlan.constraints
+        : [];
+      const nonNutrient = Array.isArray(rawPlan.nonNutrient)
+        ? rawPlan.nonNutrient
+        : [];
+      if (
+        !entry?.planConfirmedAt &&
+        rawPlan.pendingRevision &&
+        constraints.length === 0 &&
+        nonNutrient.length === 0
+      ) {
+        return null;
+      }
       return {
         summary: String(rawPlan.summary),
         rationale:
           typeof rawPlan.rationale === 'string' ? rawPlan.rationale : null,
-        constraints: Array.isArray(rawPlan.constraints)
-          ? rawPlan.constraints
-          : [],
-        nonNutrient: Array.isArray(rawPlan.nonNutrient)
-          ? rawPlan.nonNutrient
-          : [],
+        constraints,
+        nonNutrient,
         confirmedAt: entry?.planConfirmedAt
           ? entry.planConfirmedAt.toISOString()
           : null,

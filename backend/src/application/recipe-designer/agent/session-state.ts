@@ -67,15 +67,27 @@ export function buildSessionStateMessages(
   if (state.plan) {
     const confirmed = Boolean(state.planConfirmedAt);
     const { pendingRevision, ...activePlan } = state.plan as AgentNutritionPlan;
-    messages.push({
-      role: 'system',
-      content: confirmed
-        ? `已确认营养方案（JSON）：\n${stringifyState(activePlan)}`
-        : `当前待确认营养方案（JSON，上次提交，尚未确认）：\n${stringifyState(
-            activePlan,
-          )}\n用户可能要求修改；请在此基础上调整，不要重造方案。`,
-    });
-    if (confirmed && pendingRevision) {
+    const hasFormalPlan =
+      (Array.isArray(activePlan.constraints) &&
+        activePlan.constraints.length > 0) ||
+      (Array.isArray(activePlan.nonNutrient) &&
+        activePlan.nonNutrient.length > 0);
+    if (!confirmed && pendingRevision && !hasFormalPlan) {
+      messages.push({
+        role: 'system',
+        content: '当前生效基准：常规通用（FEDIAF 通用标准，尚未覆盖生效方案）。',
+      });
+    } else {
+      messages.push({
+        role: 'system',
+        content: confirmed
+          ? `已确认营养方案（JSON）：\n${stringifyState(activePlan)}`
+          : `当前待确认营养方案（JSON，上次提交，尚未确认）：\n${stringifyState(
+              activePlan,
+            )}\n用户可能要求修改；请在此基础上调整，不要重造方案。`,
+      });
+    }
+    if (pendingRevision) {
       messages.push({
         role: 'system',
         content: `当前存在一份尚未经人工确认的方案修订草案（JSON，尚未覆盖生效方案）：\n${stringifyState(pendingRevision)}`,

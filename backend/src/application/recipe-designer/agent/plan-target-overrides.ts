@@ -121,7 +121,7 @@ function buildConstraintTargetOverrides(
   const dedupedOverrides = new Map<string, AssessmentTargetOverride>();
   const unsupported: Array<{ key: string; reason: string }> = [];
 
-  for (const constraint of constraints) {
+  for (const constraint of Array.isArray(constraints) ? constraints : []) {
     if (
       !constraint ||
       typeof constraint !== 'object' ||

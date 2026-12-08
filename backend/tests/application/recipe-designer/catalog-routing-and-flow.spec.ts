@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { resolveCatalogInitialSessionState } from '../../../src/application/recipe-designer/agent/catalog-routing';
 import {
@@ -303,6 +304,9 @@ describe('Task 5: CATALOG 5-Scenario Routing, Cross-Family Gate & FOOD -> SUPPLE
           create: jest.fn().mockResolvedValue({ id: 'm1' }),
         },
       };
+      service.prisma.designRecipe.updateMany = jest
+        .fn()
+        .mockResolvedValue({ count: 1 });
       service.createRunSnapshot = jest.fn().mockResolvedValue(undefined);
       service.appendMessage = jest.fn().mockResolvedValue(undefined);
       service.launch = jest.fn();
@@ -388,6 +392,15 @@ describe('Task 5: CATALOG 5-Scenario Routing, Cross-Family Gate & FOOD -> SUPPLE
         planSourceDraftId: 'draft-adult',
         planConfirmedAt: expect.any(Date),
       });
+      expect(service.prisma.designRecipe.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: 'draft-senior',
+            nutritionReportRevision: { not: null },
+          },
+          data: { nutritionReportRevision: null },
+        }),
+      );
       expect(service.launch).toHaveBeenCalledWith(
         'sess-new',
         'draft-senior',
@@ -913,10 +926,86 @@ describe('Task 5: CATALOG 5-Scenario Routing, Cross-Family Gate & FOOD -> SUPPLE
       expect(sessionRow.plan.constraints).toEqual([]);
       expect(sessionRow.plan.pendingRevision?.constraints).toHaveLength(1);
 
-      // Canceling pending revision on a sentinel routine base resets session.plan cleanly to Prisma.DbNull
+      // While pendingRevision awaits confirmation:
+      // 1) getSession() hides the empty sentinel session.plan so RecipeAgentDrawer won't show a duplicate card;
+      // 2) confirmStage('PLAN', 'APPROVE') rejects accidental confirmation over sentinel base;
+      // 3) buildSessionStateMessages injects pendingRevision even though planConfirmedAt is null.
       service.active.delete('draft-1');
+      service.canRevertRun = jest.fn().mockResolvedValue(false);
+      service.prisma.recipeSeries = {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'series-1',
+          businessStatus: 'DRAFT',
+          releaseDraft: null,
+        }),
+      };
+      service.prisma.recipeSeriesTaxonomy = {
+        findMany: jest.fn().mockResolvedValue([]),
+      };
+      const pendingView = await service.getSession('draft-1', {
+        userId: 'staff-1',
+        role: 'STAFF',
+      });
+      expect(pendingView.session.plan).toBeNull();
+      expect(pendingView.pendingPlanRevision?.constraints).toHaveLength(1);
+      expect(pendingView.catalogMode).toBe('ROUTINE');
+
+      await expect(
+        service.confirmPlan('draft-1', { userId: 'staff-1', role: 'STAFF' }, 'APPROVE'),
+      ).rejects.toThrow(BadRequestException);
+
+      const stateMsgs = buildSessionStateMessages(
+        {
+          plan: sessionRow.plan,
+          planConfirmedAt: sessionRow.planConfirmedAt,
+          selection: null,
+          selectionConfirmedAt: null,
+          designStage: 'FOOD',
+        },
+        { flow: 'CATALOG', phase: 'DESIGN', designStage: 'FOOD' },
+      );
+      const stateCombined = stateMsgs.map((m) => m.content).join('\n');
+      expect(stateCombined).toContain('方案修订草案');
+      expect(stateCombined).toContain('14');
+      expect(stateCombined).not.toContain('当前待确认营养方案（JSON，上次提交，尚未确认）');
+
+      // Canceling pending revision on a sentinel routine base resets session.plan cleanly to Prisma.DbNull
       await service.cancelPlanRevision('draft-1', { userId: 'staff-1', role: 'STAFF' });
       expect(sessionRow.plan).toBe(Prisma.DbNull);
+
+      // Confirming a staged revision updates plan, sets planConfirmedAt, and flips catalogMode to SPECIAL
+      sessionRow.plan = {
+        summary: '常规通用（FEDIAF 通用标准）',
+        constraints: [],
+        nonNutrient: [],
+        pendingRevision: {
+          summary: '正式低脂减重配方',
+          constraints: [
+            {
+              key: 'fat',
+              label: '粗脂肪',
+              min: null,
+              max: 14,
+              unit: 'PERCENT_DM',
+              source: 'SACN5',
+              basis: '减重限脂',
+              hard: true,
+            },
+          ],
+          nonNutrient: [],
+        },
+      };
+      sessionRow.planConfirmedAt = null;
+      service.startOrQueue = jest.fn().mockResolvedValue(undefined);
+      await service.confirmPlanRevision('draft-1', { userId: 'staff-1', role: 'STAFF' });
+      expect(sessionRow.planConfirmedAt).toBeInstanceOf(Date);
+      expect(sessionRow.plan.constraints).toHaveLength(1);
+      const confirmedView = await service.getSession('draft-1', {
+        userId: 'staff-1',
+        role: 'STAFF',
+      });
+      expect(confirmedView.catalogMode).toBe('SPECIAL');
+      expect(confirmedView.pendingPlanRevision).toBeNull();
     });
   });
 

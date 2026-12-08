@@ -491,13 +491,20 @@ export class RecipeAgentService implements OnModuleInit {
       ((session as any).designStage as AgentDesignStage | null) ?? 'FOOD';
     const rawPlan = session.plan as AgentNutritionPlan | null;
     const pendingPlanRevision = rawPlan?.pendingRevision ?? null;
+    const hideSentinelPlan = Boolean(
+      !session.planConfirmedAt &&
+        pendingPlanRevision &&
+        !hasFormalPlanContent(rawPlan),
+    );
     const sanitizedSession = pendingPlanRevision
       ? {
           ...session,
-          plan: (() => {
-            const { pendingRevision: _ignored, ...rest } = rawPlan!;
-            return rest;
-          })(),
+          plan: hideSentinelPlan
+            ? null
+            : (() => {
+                const { pendingRevision: _ignored, ...rest } = rawPlan!;
+                return rest;
+              })(),
         }
       : session;
     return {
@@ -1981,6 +1988,16 @@ export class RecipeAgentService implements OnModuleInit {
       if (!session.plan) {
         throw new BadRequestException('还没有提交营养方案');
       }
+      const storedPlanForStage = session.plan as unknown as AgentNutritionPlan;
+      if (
+        !session.planConfirmedAt &&
+        storedPlanForStage?.pendingRevision &&
+        !hasFormalPlanContent(storedPlanForStage)
+      ) {
+        throw new BadRequestException(
+          '当前营养方案正在修订对比确认中，请在顶部「营养方案修订待确认」卡片点击「确认覆盖更新」或「取消」',
+        );
+      }
       if (current !== 'PLAN' && current !== 'SELECT' && current !== 'DESIGN') {
         throw new BadRequestException('当前不在方案确认阶段');
       }
@@ -2437,10 +2454,7 @@ export class RecipeAgentService implements OnModuleInit {
     });
     const rawStoredPlan = planRow?.plan as AgentNutritionPlan | null;
     let currentPlan: AgentNutritionPlan | null = rawStoredPlan
-      ? (() => {
-          const { pendingRevision: _ignored, ...rest } = rawStoredPlan;
-          return rest;
-        })()
+      ? cleanPlanSnapshot(rawStoredPlan)
       : null;
     let hasConfirmedPlan = Boolean(planRow?.planConfirmedAt);
     let currentWorkingTargets: AgentPlanConstraint[] = Array.isArray(
@@ -3114,12 +3128,20 @@ export class RecipeAgentService implements OnModuleInit {
             phase === 'DESIGN' &&
             ((currentPlan && hasConfirmedPlan) || flow === 'CATALOG')
           ) {
-            const basePlan: AgentNutritionPlan = currentPlan ?? {
-              summary: '常规通用（FEDIAF 通用标准）',
-              rationale: '当前按 FEDIAF 通用标准设计。',
-              constraints: [],
-              nonNutrient: [],
-            };
+            const isSentinelStart = Boolean(
+              flow === 'CATALOG' &&
+                (!currentPlan ||
+                  (!hasConfirmedPlan && !hasFormalPlanContent(currentPlan))),
+            );
+            const basePlan: AgentNutritionPlan =
+              currentPlan && !isSentinelStart
+                ? currentPlan
+                : {
+                    summary: '常规通用（FEDIAF 通用标准）',
+                    rationale: '当前按 FEDIAF 通用标准设计。',
+                    constraints: [],
+                    nonNutrient: [],
+                  };
             await this.prisma.recipeDesignAgentSession.update({
               where: { id: sessionId },
               data: {
@@ -3130,7 +3152,7 @@ export class RecipeAgentService implements OnModuleInit {
             await this.appendMessage(
               sessionId,
               'ASSISTANT',
-              flow === 'CATALOG' && !currentPlan
+              isSentinelStart
                 ? '已生成特殊营养方案修订建议（尚未覆盖当前 FEDIAF 通用标准）。请查看上方改动对比，点击「确认覆盖更新」使其生效，或点击「取消，保留原方案」。'
                 : '已生成营养方案修订建议（尚未覆盖当前已确认方案）。请查看上方改动对比，点击「确认覆盖更新」使其生效，或点击「取消，保留原方案」。',
             );

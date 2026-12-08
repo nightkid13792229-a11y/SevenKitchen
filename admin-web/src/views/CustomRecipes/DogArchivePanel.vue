@@ -1,5 +1,9 @@
 <template>
-  <section id="sec-archive" class="archive-panel">
+  <section
+    id="sec-archive"
+    class="archive-panel"
+    :class="{ 'archive-panel--embedded': embedded }"
+  >
     <div v-if="!embedded" class="archive-panel__header">
       <div class="archive-panel__title-wrap">
         <span class="archive-panel__title">狗狗健康档案</span>
@@ -427,18 +431,21 @@ function cancelEditAllergy() {
 }
 
 async function saveAllergyFoods() {
-  if (!props.canEdit || !props.dogId || savingAllergy.value) return
+  const targetDogId = props.dogId
+  if (!props.canEdit || !targetDogId || savingAllergy.value) return
   const trimmed = allergyInput.value.trim()
   savingAllergy.value = true
   try {
-    await dogApi.update(props.dogId, {
+    await dogApi.update(targetDogId, {
       allergyFoods: trimmed || null,
     })
+    if (props.dogId !== targetDogId) return
     ElMessage.success('过敏食物已更新到狗狗档案')
     editingAllergy.value = false
     emit('allergy-saved', trimmed)
     emit('reload')
   } catch (error) {
+    if (props.dogId !== targetDogId) return
     toastApiError(error, '保存过敏食物失败，请重试', (message) =>
       ElMessage.error(message),
     )
@@ -555,11 +562,14 @@ function sourceTagType(source: unknown): 'warning' | 'danger' | 'success' {
 .archive-panel__body {
   padding: 14px 16px;
   min-height: 140px;
-  max-height: 620px;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.archive-panel:not(.archive-panel--embedded) .archive-panel__body {
+  max-height: 440px;
+  overflow-y: auto;
 }
 
 .archive-panel__alert {

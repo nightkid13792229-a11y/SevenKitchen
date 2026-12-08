@@ -1141,7 +1141,9 @@ import {
   mergeAllergyPrefill,
   normalizeLastIntake,
   requiresInternalConfirmation,
+  resetPaymentOnDogChange,
   shouldSyncActualAmount,
+  syncAllergyAfterArchiveSave,
 } from '@/utils/assistedOrder'
 import type {
   AllergyPrefillSource,
@@ -1263,6 +1265,8 @@ const archiveOverview = ref<any>(null)
 const archiveLoading = ref(false)
 const archiveLoadError = ref('')
 const allergySource = ref<UiAllergySource>('NONE')
+const lastIntakeDraft = ref<AssistedIntakeDraft | null>(null)
+const lastAppliedArchiveTerms = ref<string[]>([])
 
 const archiveAllergies = computed(() =>
   extractArchiveAllergies(archiveOverview.value),
@@ -1375,13 +1379,17 @@ const paymentValidationError = computed(() =>
   }),
 )
 
-const missingChecklist = computed(() =>
-  collectAssistedOrderChecklist(form, {
+const missingChecklist = computed(() => {
+  const items = collectAssistedOrderChecklist(form, {
     maxQuantity: maxQuantity.value,
     proteinMode: proteinMode.value,
     quotePayable: quote.value?.payableAmount ?? null,
-  }),
-)
+  })
+  // 未选狗狗前右侧仅展示身份待选，避免出现未挂载表单块的失效跳转项
+  return form.dogId
+    ? items
+    : items.filter((item) => item.sectionId === 'sec-identity')
+})
 
 const submitting = ref(false)
 const submitError = ref('')
@@ -1550,7 +1558,9 @@ watch(guestKeyword, (raw) => {
     guestSearchTimer = null
   }
   if (!raw.trim()) {
+    guestSearchSeq += 1
     guestResults.value = []
+    guestSearching.value = false
     return
   }
   guestSearchTimer = setTimeout(() => {
@@ -1746,8 +1756,12 @@ function resetIntakeState() {
   archiveOverview.value = null
   archiveLoading.value = false
   archiveLoadError.value = ''
+  lastIntakeDraft.value = null
+  lastAppliedArchiveTerms.value = []
   quote.value = null
   quoteError.value = ''
+  actualAmountTouched.value = false
+  resetPaymentOnDogChange(form.payment)
   resetIntakeFields()
 }
 
@@ -1823,10 +1837,10 @@ async function loadDogContext(dogId: string) {
     }
 
     // 档案过敏与上次答卷合并（档案过敏优先级永远最高）
-    const mergedAllergy = mergeAllergyPrefill(
-      extractArchiveAllergies(archiveOverview.value),
-      draft,
-    )
+    const archiveTerms = extractArchiveAllergies(archiveOverview.value)
+    const mergedAllergy = mergeAllergyPrefill(archiveTerms, draft)
+    lastIntakeDraft.value = draft
+    lastAppliedArchiveTerms.value = archiveTerms
     form.allergyStatus = mergedAllergy.allergyStatus
     form.allergyText = mergedAllergy.allergyText
     allergySource.value = mergedAllergy.source
@@ -1872,16 +1886,20 @@ function handleArchiveAllergySaved(savedAllergyFoods: string) {
       },
     }
   }
-  const archiveTerms = extractArchiveAllergies(archiveOverview.value)
-  if (archiveTerms.length > 0) {
-    const merged = mergeAllergyPrefill(archiveTerms, {
+  const nextArchiveTerms = extractArchiveAllergies(archiveOverview.value)
+  const synced = syncAllergyAfterArchiveSave(
+    {
       allergyStatus: form.allergyStatus,
       allergyText: form.allergyText,
-    })
-    form.allergyStatus = merged.allergyStatus
-    form.allergyText = merged.allergyText
-    allergySource.value = 'ARCHIVE'
-  }
+    },
+    lastAppliedArchiveTerms.value,
+    nextArchiveTerms,
+    lastIntakeDraft.value,
+  )
+  form.allergyStatus = synced.allergyStatus
+  form.allergyText = synced.allergyText
+  allergySource.value = synced.source
+  lastAppliedArchiveTerms.value = nextArchiveTerms
 }
 
 function applyMedicalAvoidHint() {
@@ -1908,6 +1926,8 @@ function clearIntakePrefill() {
   intakeRequestSeq += 1
   intakeLoadedForDog.value = form.dogId
   intakePrefill.value = null
+  lastIntakeDraft.value = null
+  lastAppliedArchiveTerms.value = extractArchiveAllergies(archiveOverview.value)
   resetIntakeFields()
 }
 
@@ -2039,11 +2059,8 @@ watch(
   (nextQty) => {
     if (nextQty === null || nextQty === undefined) {
       form.requestedProteinCodes = []
-    } else if (
-      proteinMode.value === 'SELF' &&
-      form.requestedProteinCodes.length > nextQty
-    ) {
-      // 份数从多改少（如 3 → 1）时自动裁剪超出的主蛋白，不残留非法提交态
+    } else if (form.requestedProteinCodes.length > nextQty) {
+      // 份数从多改少（如 3 → 1，含临时切营养师后再切回）自动裁剪超出主蛋白
       form.requestedProteinCodes = form.requestedProteinCodes.slice(0, nextQty)
     }
     void refreshQuote()
@@ -2055,9 +2072,8 @@ watch(maxQuantity, (max) => {
     form.recipeQuantity = max
   }
   if (
-    proteinMode.value === 'SELF' &&
     form.recipeQuantity !== null &&
-    form.requestedProteinCodes.length !== form.recipeQuantity
+    form.requestedProteinCodes.length > form.recipeQuantity
   ) {
     form.requestedProteinCodes = form.requestedProteinCodes.slice(
       0,
@@ -2069,7 +2085,8 @@ watch(maxQuantity, (max) => {
 // ===== 缺项定位跳转 + 高亮脉冲 =====
 
 function scrollToSection(sectionId: string) {
-  const el = document.getElementById(sectionId)
+  const el =
+    document.getElementById(sectionId) || document.getElementById('sec-intake')
   if (!el) return
   el.scrollIntoView({ behavior: 'smooth', block: 'center' })
   el.classList.add('target-pulse')
@@ -2248,76 +2265,48 @@ async function submitGuestDog() {
 // ===== URL 带参直达预选（?customerId=...&dogId=...） =====
 
 async function preselectFromQuery(customerId: string, dogId: string) {
+  if (!isAdmin.value) {
+    searchOpen.value = true
+    return
+  }
+
   try {
-    const result = await customRecipeApi.listCustomerDogs(customerId)
-    const customerDogs = Array.isArray(result?.data) ? result.data : []
-    const matchedDog = customerDogs.find((dog) => dog.id === dogId)
-    if (!matchedDog) {
+    const result = await customRecipeApi.getAssistedSelection(customerId, dogId)
+    const customer = result?.customer
+    const matchedDog = result?.dog
+    if (!customer || !matchedDog) {
       ElMessage.warning('未找到指定的顾客或狗狗档案，请手动搜索选择')
       searchOpen.value = true
       return
     }
 
-    let customerName = String(matchedDog.ownerNickname || '').trim() || '未命名顾客'
-    let customerPhone: string | null = matchedDog.ownerPhone ?? null
-    let role = 'CUSTOMER'
-    let isInternal = false
-    let source: CustomerSource = 'EXISTING'
-
-    // 若是无手机号顾客或需要辨别内部账号，轻量补齐一次角色/代客信息（失败不阻塞预选）
-    if (customerName !== '未命名顾客') {
-      try {
-        const searchRes = await customRecipeApi.searchAssistedCustomerDogs(
-          customerName,
-          true,
-        )
-        const card = (searchRes?.items ?? []).find(
-          (item) => item.id === customerId,
-        )
-        if (card) {
-          customerName = String(card.name || '').trim() || customerName
-          customerPhone = card.phone ?? customerPhone
-          role = card.role || 'CUSTOMER'
-          isInternal = card.isInternal === true
-        } else if (!customerPhone) {
-          const guestRes = await customRecipeApi.searchGuestCustomers(
-            customerName,
-          )
-          const guest = (guestRes?.items ?? []).find(
-            (item) => item.id === customerId,
-          )
-          if (guest) {
-            source = 'GUEST'
-            customerName = guest.name || customerName
-            customerPhone = guest.phone ?? null
-          }
-        }
-      } catch {
-        // 辅助识别失败不影响直接选中狗狗
-      }
-    }
-
+    const source: CustomerSource = customer.isGuest ? 'GUEST' : 'EXISTING'
     selectedCustomer.value = {
-      id: customerId,
-      name: customerName,
-      phone: customerPhone,
+      id: customer.id,
+      name: customer.name || '未命名顾客',
+      phone: customer.phone ?? null,
       source,
-      role,
-      isInternal,
-      dogCount: customerDogs.length,
+      role: customer.role || 'CUSTOMER',
+      isInternal: customer.isInternal === true,
+      dogCount: Number(customer.dogCount) || 1,
     }
     selectedDog.value = {
       id: matchedDog.id,
       name: matchedDog.name,
-      breedName: matchedDog.breedName || matchedDog.customBreedName || null,
-      ageText: formatDogAge(matchedDog.birthday),
+      breedName: matchedDog.breedName ?? null,
+      ageText: matchedDog.ageText || formatDogAge(matchedDog.birthday),
       weightText: formatDogWeight(matchedDog.currentWeightKg),
     }
+    customerMode.value = source
     if (source === 'GUEST') {
-      customerMode.value = 'GUEST'
-      dogs.value = customerDogs
+      try {
+        const listRes = await customRecipeApi.listCustomerDogs(customer.id)
+        dogs.value = Array.isArray(listRes?.data) ? listRes.data : []
+      } catch {
+        dogs.value = []
+      }
     }
-    form.customerId = customerId
+    form.customerId = customer.id
     form.dogId = matchedDog.id
     searchOpen.value = false
     handleDogSelected(matchedDog.id, true)
@@ -2458,6 +2447,8 @@ onMounted(async () => {
 .workbench-aside {
   position: sticky;
   top: 16px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -2470,6 +2461,8 @@ onMounted(async () => {
   }
   .workbench-aside {
     position: static;
+    max-height: none;
+    overflow: visible;
   }
 }
 

@@ -36,8 +36,9 @@ describe('AdminCustomRecipeController · 顾客狗狗合并搜索', () => {
 
   let app: INestApplication;
   let prisma: {
-    user: { findMany: jest.Mock };
-    dogBreed: { findMany: jest.Mock };
+    user: { findMany: jest.Mock; findUnique: jest.Mock };
+    dog: { findFirst: jest.Mock; count: jest.Mock };
+    dogBreed: { findMany: jest.Mock; findUnique: jest.Mock };
   };
   let customRecipeService: {
     getOrderByOrderId: jest.Mock;
@@ -73,8 +74,9 @@ describe('AdminCustomRecipeController · 顾客狗狗合并搜索', () => {
 
   beforeAll(async () => {
     prisma = {
-      user: { findMany: jest.fn() },
-      dogBreed: { findMany: jest.fn() },
+      user: { findMany: jest.fn(), findUnique: jest.fn() },
+      dog: { findFirst: jest.fn(), count: jest.fn() },
+      dogBreed: { findMany: jest.fn(), findUnique: jest.fn() },
     };
     customRecipeService = {
       getOrderByOrderId: jest.fn(),
@@ -128,9 +130,13 @@ describe('AdminCustomRecipeController · 顾客狗狗合并搜索', () => {
 
   beforeEach(() => {
     prisma.user.findMany.mockReset().mockResolvedValue([customerRow()]);
+    prisma.user.findUnique.mockReset();
+    prisma.dog.findFirst.mockReset();
+    prisma.dog.count.mockReset().mockResolvedValue(1);
     prisma.dogBreed.findMany
       .mockReset()
       .mockResolvedValue([{ id: 'breed-1', name: '柯基' }]);
+    prisma.dogBreed.findUnique.mockReset();
     customRecipeService.getOrderByOrderId.mockReset();
     viewService.buildStaffView.mockClear();
     aftersaleService.hasOpenForOrder.mockClear();
@@ -164,6 +170,7 @@ describe('AdminCustomRecipeController · 顾客狗狗合并搜索', () => {
 
     const query = prisma.user.findMany.mock.calls[0][0];
     expect(query.where.role).toEqual({ in: ['CUSTOMER'] });
+    expect(query.where.isGuest).toBe(false);
     expect(query.take).toBe(30);
     expect(query.orderBy).toEqual({ updatedAt: 'desc' });
     expect(query.select.dogs.select).toEqual(
@@ -341,5 +348,115 @@ describe('AdminCustomRecipeController · 顾客狗狗合并搜索', () => {
       role: 'ADMIN',
     });
     expect(viewService.buildStaffView).toHaveBeenCalled();
+  });
+
+  describe('GET assisted-selection（URL 直达精确身份解析）', () => {
+    const PRESELECT_BASE =
+      '/api/v1/admin/custom-recipe/assisted-selection';
+
+    it('★ STAFF 调精确预选返回 403', async () => {
+      await get(`${PRESELECT_BASE}?customerId=c1&dogId=d1`, 'STAFF').expect(403);
+      expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('★ 代客客户（isGuest=true）能带出 guestContactName/guestContactPhone 与 isGuest=true', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        id: 'guest-1',
+        nickname: '小王代客',
+        phone: null,
+        role: 'CUSTOMER',
+        isGuest: true,
+        guestContactName: '王先生',
+        guestContactPhone: '13600001111',
+      });
+      prisma.dog.findFirst.mockResolvedValue({
+        id: 'dog-g1',
+        ownerId: 'guest-1',
+        name: '豆包',
+        breedId: 'breed-1',
+        customBreedName: null,
+        birthday: new Date('2024-01-01T00:00:00.000Z'),
+        currentWeightKg: 6.5,
+      });
+      prisma.dogBreed.findUnique.mockResolvedValue({
+        id: 'breed-1',
+        name: '泰迪',
+      });
+      prisma.dog.count.mockResolvedValue(2);
+
+      const res = await get(
+        `${PRESELECT_BASE}?customerId=guest-1&dogId=dog-g1`,
+        'ADMIN',
+      ).expect(200);
+
+      expect(res.body.data.customer).toMatchObject({
+        id: 'guest-1',
+        name: '王先生',
+        phone: '13600001111',
+        role: 'CUSTOMER',
+        isGuest: true,
+        isInternal: false,
+        dogCount: 2,
+      });
+      expect(res.body.data.dog).toMatchObject({
+        id: 'dog-g1',
+        name: '豆包',
+        breedName: '泰迪',
+        currentWeightKg: 6.5,
+      });
+    });
+
+    it('★ 无昵称内部账号（role=ADMIN, nickname=null）也能正确识别为 isInternal=true', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        id: 'admin-noname',
+        nickname: null,
+        phone: '13999990000',
+        role: 'ADMIN',
+        isGuest: false,
+        guestContactName: null,
+        guestContactPhone: null,
+      });
+      prisma.dog.findFirst.mockResolvedValue({
+        id: 'dog-a1',
+        ownerId: 'admin-noname',
+        name: '测试汪',
+        breedId: null,
+        customBreedName: '边牧',
+        birthday: null,
+        currentWeightKg: 14,
+      });
+
+      const res = await get(
+        `${PRESELECT_BASE}?customerId=admin-noname&dogId=dog-a1`,
+        'ADMIN',
+      ).expect(200);
+
+      expect(res.body.data.customer).toMatchObject({
+        id: 'admin-noname',
+        name: '未命名顾客',
+        phone: '13999990000',
+        role: 'ADMIN',
+        isGuest: false,
+        isInternal: true,
+      });
+    });
+
+    it('★ 狗狗不存在或不属于该顾客时返回 404', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        id: 'c1',
+        nickname: '张三',
+        phone: '13800000000',
+        role: 'CUSTOMER',
+        isGuest: false,
+        guestContactName: null,
+        guestContactPhone: null,
+      });
+      prisma.dog.findFirst.mockResolvedValue(null);
+
+      await get(
+        `${PRESELECT_BASE}?customerId=c1&dogId=wrong-dog`,
+        'ADMIN',
+      ).expect(404);
+    });
   });
 });

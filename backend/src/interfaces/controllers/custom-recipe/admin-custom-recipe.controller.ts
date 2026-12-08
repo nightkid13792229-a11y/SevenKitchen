@@ -227,6 +227,7 @@ export class AdminCustomRecipeController {
     const customers = await this.prisma.user.findMany({
       where: {
         role: { in: roles },
+        isGuest: false,
         OR: [
           { phone: { contains: keyword } },
           { nickname: { contains: keyword, mode: 'insensitive' } },
@@ -318,6 +319,93 @@ export class AdminCustomRecipeController {
     }
     if (months >= 1) return `${months}个月`;
     return `${days}天`;
+  }
+
+  /**
+   * URL 直达（再来一单 / 狗狗列表快捷跳转）：按精确 customerId + dogId 返回顾客与狗狗身份。
+   * 避免用昵称模糊搜索（空昵称或常见昵称如「微信用户」会匹配不到，也不该把代客客户误当真实顾客）。
+   */
+  @Get('assisted-selection')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '代客下单精确身份预选（仅管理员）' })
+  async getAssistedSelection(
+    @Query('customerId') rawCustomerId?: string,
+    @Query('dogId') rawDogId?: string,
+  ) {
+    const customerId = String(rawCustomerId ?? '').trim();
+    const dogId = String(rawDogId ?? '').trim();
+    if (!customerId || !dogId) {
+      throw new BadRequestException('customerId 和 dogId 不能为空');
+    }
+
+    const [user, dog, dogCount] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: customerId },
+        select: {
+          id: true,
+          nickname: true,
+          phone: true,
+          role: true,
+          isGuest: true,
+          guestContactName: true,
+          guestContactPhone: true,
+        },
+      }),
+      this.prisma.dog.findFirst({
+        where: { id: dogId, ownerId: customerId },
+        select: {
+          id: true,
+          ownerId: true,
+          name: true,
+          breedId: true,
+          customBreedName: true,
+          birthday: true,
+          currentWeightKg: true,
+        },
+      }),
+      this.prisma.dog.count({ where: { ownerId: customerId } }),
+    ]);
+
+    if (!user || !dog) {
+      throw new NotFoundException('未找到指定的顾客或狗狗档案');
+    }
+
+    const breed = dog.breedId
+      ? await this.prisma.dogBreed.findUnique({
+          where: { id: dog.breedId },
+          select: { id: true, name: true },
+        })
+      : null;
+
+    const isGuest = user.isGuest === true;
+    const displayName = isGuest
+      ? String(user.guestContactName || '').trim() ||
+        String(user.nickname || '').trim() ||
+        '未命名顾客'
+      : String(user.nickname || '').trim() || '未命名顾客';
+    const phone = isGuest
+      ? user.guestContactPhone || user.phone || null
+      : user.phone || null;
+
+    return ApiResponseDto.success({
+      customer: {
+        id: user.id,
+        name: displayName,
+        phone,
+        role: user.role,
+        isGuest,
+        isInternal: !isGuest && user.role !== UserRole.CUSTOMER,
+        dogCount,
+      },
+      dog: {
+        id: dog.id,
+        name: dog.name,
+        breedName: dog.customBreedName || breed?.name || null,
+        birthday: dog.birthday,
+        ageText: this.dogAgeText(dog.birthday),
+        currentWeightKg: dog.currentWeightKg,
+      },
+    });
   }
 
   /**

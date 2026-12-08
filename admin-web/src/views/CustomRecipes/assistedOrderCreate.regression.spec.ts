@@ -329,6 +329,8 @@ describe('两栏工作台与交互优化（2026-12-08）', () => {
     expect(cleanDogsList).toContain('isAdmin && row.ownerId && row.id')
     expect(cleanDogsList).toContain("path: '/custom-recipes/assisted-order'")
     expect(cleanPage).toContain('preselectFromQuery')
+    expect(cleanPage).toContain('customRecipeApi.getAssistedSelection')
+    expect(cleanPage).toContain('resetPaymentOnDogChange')
     expect(cleanPage).toContain('route.query.customerId')
     expect(cleanPage).toContain('route.query.dogId')
   })

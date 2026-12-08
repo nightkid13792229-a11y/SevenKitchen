@@ -358,6 +358,67 @@ export function mergeAllergyPrefill(
 }
 
 /**
+ * 右侧档案原地保存 allergyFoods 后，与左侧表单实时双向同步：
+ * - 从左侧移除已被档案删掉的旧项，但保留员工在左侧另外手填的项；
+ * - 若档案过敏被完全清空且左侧无新增项，则回落到上次答卷态（无上次答卷则清空并归零来源）。
+ */
+export function syncAllergyAfterArchiveSave(
+  currentForm: { allergyStatus: AssistedAllergyAnswer; allergyText: string },
+  previousArchiveTerms: string[],
+  nextArchiveTerms: string[],
+  lastIntakeDraft: Pick<AssistedIntakeDraft, 'allergyStatus' | 'allergyText'> | null,
+): {
+  allergyStatus: AssistedAllergyAnswer
+  allergyText: string
+  source: AllergyPrefillSource
+} {
+  const prevKeys = new Set(dedupeTerms(previousArchiveTerms).map(normalizeAllergen))
+  const nextArchive = dedupeTerms(nextArchiveTerms)
+  const nextKeys = new Set(nextArchive.map(normalizeAllergen))
+
+  const manualOrExtraTerms = dedupeTerms(
+    parseAllergyText(currentForm.allergyText),
+  ).filter(
+    (term) =>
+      !prevKeys.has(normalizeAllergen(term)) &&
+      !nextKeys.has(normalizeAllergen(term)),
+  )
+
+  if (nextArchive.length > 0) {
+    if (manualOrExtraTerms.length > 0) {
+      return {
+        allergyStatus: 'HAS_ALLERGY',
+        allergyText: [...nextArchive, ...manualOrExtraTerms].join('、'),
+        source: 'ARCHIVE_AND_LAST_ORDER',
+      }
+    }
+    return {
+      allergyStatus: 'HAS_ALLERGY',
+      allergyText: nextArchive.join('、'),
+      source: 'ARCHIVE',
+    }
+  }
+
+  if (manualOrExtraTerms.length > 0) {
+    const lastOrderKeys = new Set(
+      dedupeTerms(parseAllergyText(lastIntakeDraft?.allergyText)).map(
+        normalizeAllergen,
+      ),
+    )
+    const fromLastOrder = manualOrExtraTerms.some((term) =>
+      lastOrderKeys.has(normalizeAllergen(term)),
+    )
+    return {
+      allergyStatus: 'HAS_ALLERGY',
+      allergyText: manualOrExtraTerms.join('、'),
+      source: fromLastOrder ? 'LAST_ORDER' : 'NONE',
+    }
+  }
+
+  return mergeAllergyPrefill([], lastIntakeDraft)
+}
+
+/**
  * 判断某个主蛋白选项是否命中过敏食物（防止「火鸡 / 鸡蛋」误伤鸡、「牛奶」误伤牛等）。
  */
 export function isProteinAllergic(
@@ -763,6 +824,15 @@ export function getPaymentValidationError(input: {
   }
 
   return null
+}
+
+/** 切换狗狗或重选顾客时清空上一只狗的实收金额/改价原因/流水号，避免串单 */
+export function resetPaymentOnDogChange(
+  payment: AssistedOrderFormState['payment'],
+): void {
+  payment.amount = null
+  payment.overrideReason = ''
+  payment.externalRef = ''
 }
 
 export interface AssistedChecklistItem {

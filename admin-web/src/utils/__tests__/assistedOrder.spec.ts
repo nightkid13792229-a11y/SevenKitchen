@@ -24,7 +24,9 @@ import {
   isProteinAllergic,
   mergeAllergyPrefill,
   requiresInternalConfirmation,
+  resetPaymentOnDogChange,
   shouldSyncActualAmount,
+  syncAllergyAfterArchiveSave,
 } from '@/utils/assistedOrder'
 import type {
   AssistedCustomerDogSearchItem,
@@ -984,5 +986,76 @@ describe('赠送单 · 校验与载荷', () => {
       quotePayable: 299,
     })
     expect(issues).toEqual([])
+  })
+})
+
+describe('切狗收款重置与档案保存双向同步', () => {
+  it('★ 切狗时重置实收金额、改价原因和流水号，防止上一只狗的改价带到下一只狗', () => {
+    const form = makeForm({
+      payment: {
+        collected: true,
+        isGift: false,
+        giftReason: '',
+        giftNote: '',
+        channel: 'OFFLINE_WECHAT',
+        amount: 500,
+        externalRef: 'wx-dog-a',
+        overrideReason: '老客户优惠',
+      },
+    })
+
+    resetPaymentOnDogChange(form.payment)
+
+    expect(form.payment.amount).toBeNull()
+    expect(form.payment.overrideReason).toBe('')
+    expect(form.payment.externalRef).toBe('')
+    // 默认收款开关与线下渠道可保留给下一单继续用
+    expect(form.payment.collected).toBe(true)
+    expect(form.payment.channel).toBe('OFFLINE_WECHAT')
+  })
+
+  it('★ 右侧档案清空过敏食物时，左侧仅含原档案带入项的也要同步清空并归位来源', () => {
+    const res = syncAllergyAfterArchiveSave(
+      { allergyStatus: 'HAS_ALLERGY', allergyText: '鸡肉、牛肉' },
+      ['鸡肉', '牛肉'],
+      [],
+      null,
+    )
+
+    expect(res).toEqual({
+      allergyStatus: '',
+      allergyText: '',
+      source: 'NONE',
+    })
+  })
+
+  it('★ 右侧档案删掉某一项过敏（鸡肉、牛肉 → 鸡肉）时，保留员工在左侧另外手填的项（羊肉）并更新来源', () => {
+    const res = syncAllergyAfterArchiveSave(
+      { allergyStatus: 'HAS_ALLERGY', allergyText: '鸡肉、牛肉、羊肉' },
+      ['鸡肉', '牛肉'],
+      ['鸡肉'],
+      { allergyStatus: 'NO_ALLERGY', allergyText: '' },
+    )
+
+    expect(res).toEqual({
+      allergyStatus: 'HAS_ALLERGY',
+      allergyText: '鸡肉、羊肉',
+      source: 'ARCHIVE_AND_LAST_ORDER',
+    })
+  })
+
+  it('★ 右侧档案清空后若上次订单曾填「不过敏」，回退成上次订单态', () => {
+    const res = syncAllergyAfterArchiveSave(
+      { allergyStatus: 'HAS_ALLERGY', allergyText: '鸡肉' },
+      ['鸡肉'],
+      [],
+      { allergyStatus: 'NO_ALLERGY', allergyText: '' },
+    )
+
+    expect(res).toEqual({
+      allergyStatus: 'NO_ALLERGY',
+      allergyText: '',
+      source: 'LAST_ORDER',
+    })
   })
 })

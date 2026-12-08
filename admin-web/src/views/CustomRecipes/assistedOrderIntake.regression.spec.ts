@@ -92,6 +92,7 @@ describe('带入上次定制需求与档案合并 · 接线', () => {
     expect(cleanPage).toContain('applyMedicalAvoidHint')
     expect(cleanPage).toContain('一键填入过敏食物')
     expect(cleanPage).toContain('@allergy-saved="handleArchiveAllergySaved"')
+    expect(cleanPage).toContain('syncAllergyAfterArchiveSave')
     expect(cleanPage).toContain('allergySource')
   })
 
@@ -160,7 +161,8 @@ describe('狗狗常驻档案面板与抽屉 · 接线', () => {
     expect(cleanPanel).toContain('档案里记录的过敏食物')
     expect(cleanPanel).toContain('编辑过敏食物')
     expect(cleanPanel).toContain('canEdit')
-    expect(cleanPanel).toContain('dogApi.update(props.dogId, {')
+    expect(cleanPanel).toContain('dogApi.update(targetDogId, {')
+    expect(cleanPanel).toContain('if (props.dogId !== targetDogId) return')
     expect(cleanPanel).toContain('allergyFoods: trimmed || null')
     expect(cleanPanel).toContain("emit('allergy-saved', trimmed)")
     expect(cleanPanel).toContain("emit('reload')")

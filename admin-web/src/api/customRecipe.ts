@@ -688,6 +688,20 @@ export interface AssistedCustomerDogSearchItem {
   dogs: AssistedCustomerDogSearchDog[]
 }
 
+/** URL 带参直达精确身份预选响应 */
+export interface AssistedSelectionResult {
+  customer: {
+    id: string
+    name: string
+    phone?: string | null
+    role: string
+    isGuest: boolean
+    isInternal: boolean
+    dogCount: number
+  }
+  dog: AssistedCustomerDogSearchDog
+}
+
 /** 代客客户（无账号顾客）搜索项 */
 export interface GuestCustomerSearchItem {
   id: string
@@ -815,6 +829,13 @@ export const customRecipeApi = {
         },
       },
     ),
+
+  /** URL 带参直达精确查询顾客与狗狗身份（静默失败由页面温和回退） */
+  getAssistedSelection: (customerId: string, dogId: string) =>
+    api.get<AssistedSelectionResult>(`${BASE}/assisted-selection`, {
+      params: { customerId, dogId },
+      silent: true,
+    } as any),
 
   /** 搜索代客客户（无账号；只返回 isGuest=true） */
   searchGuestCustomers: (keyword?: string) =>

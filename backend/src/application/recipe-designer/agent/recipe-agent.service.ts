@@ -759,6 +759,7 @@ export class RecipeAgentService implements OnModuleInit {
             }
           : {
               planConfirmedAt: now,
+              planSourceDraftId: null,
             }),
         selectionConfirmedAt: now,
         phase: 'DESIGN',

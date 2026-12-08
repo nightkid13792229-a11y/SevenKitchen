@@ -1261,8 +1261,8 @@ export class RecipeDraftPort {
   ): Promise<MacroPreviewSummary> {
     let overrides: AssessmentTargetOverride[] | undefined;
     if (
-      (plan && plan.constraints.length > 0) ||
-      (workingTargets && workingTargets.length > 0)
+      (Array.isArray(plan?.constraints) && plan.constraints.length > 0) ||
+      (Array.isArray(workingTargets) && workingTargets.length > 0)
     ) {
       const targets = await this.getAssessmentTargets();
       const merged = mergePlanAndWorkingTargetOverrides({

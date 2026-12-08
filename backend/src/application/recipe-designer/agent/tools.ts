@@ -942,11 +942,13 @@ export async function executeTool(
           }
           items.push({ nutritionFoodId, weightG });
         }
-        const summary = await context.port.previewMacros(
-          items,
-          context.plan,
-          context.workingTargets,
-        );
+        const summary = context.workingTargets?.length
+          ? await context.port.previewMacros(
+              items,
+              context.plan,
+              context.workingTargets,
+            )
+          : await context.port.previewMacros(items, context.plan);
         return ok(summary, summarizeMacroPreview(summary));
       }
 
@@ -972,11 +974,13 @@ export async function executeTool(
           nutritionFoodId: item.nutritionFoodId!,
           weightG: item.weightG,
         }));
-        const macroSummary = await context.port.previewMacros(
-          previewItems,
-          context.plan,
-          context.workingTargets,
-        );
+        const macroSummary = context.workingTargets?.length
+          ? await context.port.previewMacros(
+              previewItems,
+              context.plan,
+              context.workingTargets,
+            )
+          : await context.port.previewMacros(previewItems, context.plan);
         const failingTargets = macroSummary.macroTargets.filter(
           (entry) =>
             entry.status === 'DEFICIENT' || entry.status === 'EXCESS',

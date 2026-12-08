@@ -24,6 +24,7 @@ export interface AssessmentBarInput {
   /** 表达基准文案，如「1000千卡」 */
   basisLabel?: string | null
   overriddenByPlan?: boolean
+  overrideSource?: 'PLAN' | 'WORKING_TARGET'
   baseMinValue?: number | null
   baseMaxValue?: number | null
   planSource?: string | null
@@ -78,6 +79,10 @@ export function buildAssessmentBar(entry: AssessmentBarInput): AssessmentBarGeom
   if (entry.overriddenByPlan === true) {
     const baseMin = toFiniteOrNull(entry.baseMinValue)
     const baseMax = toFiniteOrNull(entry.baseMaxValue)
+    const isWorkingTarget = entry.overrideSource === 'WORKING_TARGET'
+    const minLabel = isWorkingTarget ? '调整目标下限' : '临床加严下限'
+    const maxLabel = isWorkingTarget ? '调整目标上限' : '临床加严上限'
+    const basisPrefix = isWorkingTarget ? '调整依据' : '加严依据'
     tooltipLines.push(
       baseMin != null ? `标准下限：${fmtNum(baseMin)} ${unitSuffix}` : '标准下限：未设下限',
     )
@@ -85,13 +90,13 @@ export function buildAssessmentBar(entry: AssessmentBarInput): AssessmentBarGeom
       baseMax != null ? `标准上限：${fmtNum(baseMax)} ${unitSuffix}` : '标准上限：无上限',
     )
     tooltipLines.push(
-      min != null ? `临床加严下限：${fmtNum(min)} ${unitSuffix}` : '临床加严下限：未设下限',
+      min != null ? `${minLabel}：${fmtNum(min)} ${unitSuffix}` : `${minLabel}：未设下限`,
     )
     tooltipLines.push(
-      max != null ? `临床加严上限：${fmtNum(max)} ${unitSuffix}` : '临床加严上限：无上限',
+      max != null ? `${maxLabel}：${fmtNum(max)} ${unitSuffix}` : `${maxLabel}：无上限`,
     )
     const planSourceText = [entry.planSource, entry.planBasis].filter(Boolean).join(' · ')
-    if (planSourceText) tooltipLines.push(`加严依据：${planSourceText}`)
+    if (planSourceText) tooltipLines.push(`${basisPrefix}：${planSourceText}`)
   } else {
     tooltipLines.push(
       min != null ? `标准下限：${fmtNum(min)} ${unitSuffix}` : '标准下限：未设下限',

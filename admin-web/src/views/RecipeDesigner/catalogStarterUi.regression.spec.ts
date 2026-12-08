@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import type { AgentMessage, AgentSession } from '@/api/recipeDesigner'
 import { buildAgentTimeline } from '@/views/RecipeDesigner/agentTimeline'
+import { buildAssessmentBar } from '@/utils/recipeDesigner/assessmentBar'
 import CatalogSeriesInsightPanel from '@/views/RecipeDesigner/components/CatalogSeriesInsightPanel.vue'
 import AssessmentPanel from '@/views/RecipeDesigner/components/AssessmentPanel.vue'
 import RecipeAgentDrawer from '@/views/RecipeDesigner/components/RecipeAgentDrawer.vue'
@@ -19,6 +20,17 @@ const mockGetTree = vi.fn()
 const mockGetSeriesLinks = vi.fn()
 const mockReplaceLinks = vi.fn()
 
+const mockConfirmAgentSelection = vi.fn(
+  async (_draftId: string, _decision: unknown, _itemNames?: unknown) => ({ phase: 'DESIGN' })
+)
+const mockInheritSeriesAgentPlan = vi.fn(async (_draftId: string, _payload?: unknown) => ({
+  phase: 'PLAN',
+  designStage: 'FOOD',
+  plan: { summary: 'test', constraints: [], nonNutrient: [] },
+  sessionId: 'sess-1',
+  planSourceDraftId: 'adult-draft-1'
+}))
+
 vi.mock('@/api/recipeDesigner', async () => {
   const actual = await vi.importActual<typeof import('@/api/recipeDesigner')>('@/api/recipeDesigner')
   return {
@@ -32,7 +44,10 @@ vi.mock('@/api/recipeDesigner', async () => {
       getInheritablePlan: () => mockGetInheritablePlan(),
       assessContributors: vi.fn(async () => []),
       confirmAgentPlan: vi.fn(async () => ({ phase: 'SELECT' })),
-      confirmAgentSelection: vi.fn(async () => ({ phase: 'DESIGN' }))
+      confirmAgentSelection: (draftId: string, decision: unknown, itemNames?: unknown) =>
+        mockConfirmAgentSelection(draftId, decision, itemNames),
+      inheritSeriesAgentPlan: (draftId: string, payload?: unknown) =>
+        mockInheritSeriesAgentPlan(draftId, payload)
     }
   }
 })
@@ -133,6 +148,8 @@ describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => 
     mockGetCatalogSeriesInsight.mockReset()
     mockGetAgentSession.mockReset()
     mockConfirmCatalogStarter.mockReset()
+    mockConfirmAgentSelection.mockReset()
+    mockInheritSeriesAgentPlan.mockReset()
     mockStartAgentRun.mockReset()
     mockGetInheritablePlan.mockReset()
     mockGetTree.mockReset()
@@ -150,6 +167,14 @@ describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => 
     })
     mockGetInheritablePlan.mockResolvedValue(null)
     mockConfirmCatalogStarter.mockResolvedValue({ phase: 'DESIGN' })
+    mockConfirmAgentSelection.mockResolvedValue({ phase: 'DESIGN' })
+    mockInheritSeriesAgentPlan.mockResolvedValue({
+      phase: 'PLAN',
+      designStage: 'FOOD',
+      plan: { summary: 'test', constraints: [], nonNutrient: [] },
+      sessionId: 'sess-1',
+      planSourceDraftId: 'adult-draft-1'
+    })
     mockStartAgentRun.mockResolvedValue({ sessionId: 'sess-1' })
     mockGetTree.mockResolvedValue({
       kinds: [
@@ -268,6 +293,7 @@ describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => 
 
     expect(mockReplaceLinks).toHaveBeenCalledWith('series-1', ['n-turkey'])
     expect(wrapper.emitted('taxonomy-updated')).toHaveLength(1)
+    expect(mockGetCatalogSeriesInsight).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('常规通用 · FEDIAF')
     wrapper.unmount()
   })
@@ -628,5 +654,275 @@ describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => 
     expect(editorSource).toContain("route.query.autoOpenAgent")
     expect(editorSource).toContain("@taxonomy-updated")
     expect(editorSource).toContain("handleCatalogTaxonomyUpdated")
+
+    // Important #4: autoOpenAgent only runs on mount / query watch, NOT inside loadDraft()
+    const loadDraftStart = editorSource.indexOf('async function loadDraft(')
+    const loadDraftEnd = editorSource.indexOf('async function handleSwitchStage(', loadDraftStart)
+    const loadDraftBody = editorSource.slice(loadDraftStart, loadDraftEnd)
+    expect(loadDraftBody).not.toContain('autoOpenAgent')
+    expect(editorSource).not.toContain('=== undefined')
+  })
+
+  it('Critical #1: legacy CATALOG propose_selection session without selection.catalogMode stays on legacy 确认选材 button (no confirmCatalogStarter 400)', async () => {
+    const legacySession: AgentSession = {
+      id: 'sess-legacy',
+      designRecipeId: 'draft-legacy',
+      status: 'WAITING_USER',
+      phase: 'SELECT',
+      plan: baseSpecialPlan,
+      planConfirmedAt: '2026-12-09T00:30:00.000Z',
+      selection: {
+        summary: '老版选材卡片（无 catalogMode）',
+        items: [
+          {
+            kind: 'FOOD',
+            name: '鸡胸肉',
+            reason: '低脂白肉',
+            dataStatus: 'AVAILABLE'
+          }
+        ]
+      },
+      selectionConfirmedAt: null,
+      stepCount: 2,
+      promptTokens: 50,
+      completionTokens: 20,
+      startedAt: '2026-12-09T00:00:00.000Z'
+    }
+
+    mockGetAgentSession.mockResolvedValue({
+      session: legacySession,
+      messages: [
+        {
+          id: 'm-leg',
+          seq: 1,
+          role: 'TOOL',
+          toolName: 'propose_selection',
+          content: '{"ok":true}',
+          createdAt: '2026-12-09T00:35:00.000Z'
+        }
+      ],
+      catalogMode: 'ROUTINE',
+      workingTargets: [],
+      effectiveTaxonomyLinks: baseInsight.taxonomy.links
+    })
+
+    const wrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-legacy',
+        docked: true,
+        designMode: 'CATALOG'
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-catalog-starter-card]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="confirm-catalog-starter-btn"]').exists()).toBe(false)
+    const legacyBtn = wrapper.findAll('button').find((b) => b.text().includes('确认选材，开始设计'))
+    expect(legacyBtn).toBeDefined()
+    await legacyBtn!.trigger('click')
+    await flushPromises()
+
+    expect(mockConfirmAgentSelection).toHaveBeenCalledWith('draft-legacy', 'APPROVE', ['鸡胸肉'])
+    expect(mockConfirmCatalogStarter).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('Important #2: Scenario 2 (currentItemCount > 0) and untagged blank drafts do NOT render one-click starter CTA', async () => {
+    mockGetAgentSession.mockResolvedValue({
+      session: null,
+      messages: [],
+      catalogMode: 'ROUTINE',
+      workingTargets: [],
+      effectiveTaxonomyLinks: baseInsight.taxonomy.links
+    })
+
+    // Case A: Existing recipe with 16 items
+    const existingWrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-existing',
+        docked: true,
+        designMode: 'CATALOG',
+        currentItemCount: 16
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+    expect(existingWrapper.find('[data-testid="catalog-quick-start-btn"]').exists()).toBe(false)
+    expect(existingWrapper.text()).toContain('16 项原料')
+    existingWrapper.unmount()
+
+    // Case B: Blank draft without taxonomy links
+    mockGetAgentSession.mockResolvedValue({
+      session: null,
+      messages: [],
+      catalogMode: 'ROUTINE',
+      workingTargets: [],
+      effectiveTaxonomyLinks: []
+    })
+    const untaggedWrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-untagged',
+        docked: true,
+        designMode: 'CATALOG',
+        currentItemCount: 0
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+    expect(untaggedWrapper.find('[data-testid="catalog-quick-start-btn"]').exists()).toBe(false)
+    expect(untaggedWrapper.text()).toContain('需求分类')
+    untaggedWrapper.unmount()
+  })
+
+  it('Important #3: Scenario 5 requiresReconfirmation suppresses auto-start claim and honors PLAN return phase on click', async () => {
+    mockGetAgentSession.mockResolvedValue({
+      session: null,
+      messages: [],
+      catalogMode: 'SPECIAL',
+      workingTargets: [],
+      effectiveTaxonomyLinks: baseInsight.taxonomy.links,
+      crossFamilyPlanNotice: {
+        sourceDraftId: 'adult-draft-1',
+        sourceStage: 'HIGH_ACTIVITY_ADULT',
+        sourceStageLabel: '普通成年犬',
+        summary: '低磷护肾特殊定位',
+        constraintCount: 2,
+        message: '跨生命阶段安全门禁：请重新确认。'
+      },
+      inheritableSeriesPlan: {
+        sourceDraftId: 'adult-draft-1',
+        lifeStage: 'HIGH_ACTIVITY_ADULT',
+        lifeStageLabel: '普通成年犬',
+        recipeName: '低磷护肾犬餐',
+        isRecommendedTemplate: false,
+        confirmedAt: '2026-12-09T00:00:00.000Z',
+        constraintCount: 2,
+        nonNutrientCount: 0,
+        summary: '低磷护肾',
+        requiresReconfirmation: true
+      }
+    })
+
+    const wrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-puppy',
+        docked: true,
+        designMode: 'CATALOG'
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+
+    const seriesBanner = wrapper.find('[data-agent-series-inherit]')
+    expect(seriesBanner.exists()).toBe(true)
+    expect(seriesBanner.text()).not.toContain('可直接沿用定位并进入配比')
+    expect(seriesBanner.text()).toContain('核查')
+    await seriesBanner.find('button').trigger('click')
+    await flushPromises()
+    expect(mockInheritSeriesAgentPlan).toHaveBeenCalledWith('draft-puppy', {
+      sourceDraftId: 'adult-draft-1',
+      confirm: false
+    })
+    wrapper.unmount()
+  })
+
+  it('Minor #5 & #6: assessmentBar uses WORKING_TARGET labels and SPECIAL starter non-nutrient rows open basis modal', async () => {
+    const geom = buildAssessmentBar({
+      minValue: 5.5,
+      maxValue: 14,
+      currentValue: 12,
+      unit: '%',
+      expressionBasis: 'PER_100G_DRY_MATTER',
+      basisLabel: '100克干物质',
+      overriddenByPlan: true,
+      overrideSource: 'WORKING_TARGET',
+      baseMinValue: 5.5,
+      baseMaxValue: 33,
+      planSource: '研发内部微调',
+      planBasis: '适口性减脂'
+    })
+    expect(geom.tooltipText).toContain('调整目标下限')
+    expect(geom.tooltipText).toContain('调整目标上限')
+    expect(geom.tooltipText).toContain('调整依据')
+    expect(geom.tooltipText).not.toContain('临床加严')
+
+    // Minor #6: non-nutrient clickable in SPECIAL starter card
+    const specialWithNonNutrient: AgentSession = {
+      id: 'sess-special-nn',
+      designRecipeId: 'draft-nn',
+      status: 'WAITING_USER',
+      phase: 'SELECT',
+      plan: {
+        ...baseSpecialPlan,
+        nonNutrient: [
+          {
+            key: 'waterRatio',
+            label: '含水量目标',
+            value: '≥75',
+            unit: '%',
+            note: '保持湿润利尿',
+            establishmentBasis: '肾病犬需增加每日饮水摄入。',
+            conclusionBasis: '保持熟重含水 ≥75%。',
+            hard: false
+          }
+        ]
+      },
+      planConfirmedAt: null,
+      selection: {
+        catalogMode: 'SPECIAL',
+        summary: '肾护首发组合',
+        items: [
+          {
+            kind: 'FOOD',
+            name: '鸭肉',
+            category11: '肉类',
+            reason: '主力蛋白',
+            dataStatus: 'AVAILABLE'
+          }
+        ]
+      },
+      selectionConfirmedAt: null,
+      stepCount: 2,
+      promptTokens: 50,
+      completionTokens: 20,
+      startedAt: '2026-12-09T00:00:00.000Z'
+    }
+    mockGetAgentSession.mockResolvedValue({
+      session: specialWithNonNutrient,
+      messages: [
+        {
+          id: 'm1',
+          seq: 1,
+          role: 'TOOL',
+          toolName: 'propose_catalog_starter',
+          content: '{"ok":true}',
+          createdAt: '2026-12-09T01:00:00.000Z'
+        }
+      ],
+      catalogMode: 'SPECIAL',
+      workingTargets: [],
+      effectiveTaxonomyLinks: baseInsight.taxonomy.links
+    })
+    const wrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-nn',
+        docked: true,
+        designMode: 'CATALOG'
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+    const nonNutrientBtn = wrapper.find('[data-testid="starter-nonnutrient-basis-btn"]')
+    expect(nonNutrientBtn.exists()).toBe(true)
+    await nonNutrientBtn.trigger('click')
+    await flushPromises()
+    expect(document.body.textContent).toContain('肾病犬需增加每日饮水摄入')
+    wrapper.unmount()
   })
 })

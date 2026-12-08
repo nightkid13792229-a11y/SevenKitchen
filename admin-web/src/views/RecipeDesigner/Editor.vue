@@ -456,6 +456,7 @@
             :draft-id="currentDraftId"
             :docked="true"
             :design-mode="isOrderDesign ? 'ORDER' : 'CATALOG'"
+            :current-item-count="items.length"
             @draft-changed="handleAgentDraftChanged"
             @running-changed="handleAgentRunningChanged"
             @session-updated="handleAgentSessionUpdated"
@@ -983,8 +984,8 @@ async function refreshInputsKeepingScroll() {
 const dogInsightRef = ref<InstanceType<typeof DogInsightPanel> | null>(null)
 const catalogInsightRef = ref<InstanceType<typeof CatalogSeriesInsightPanel> | null>(null)
 const agentDrawerRef = ref<InstanceType<typeof RecipeAgentDrawer> | null>(null)
-const agentWorkingTargets = ref<AgentPlanConstraint[] | undefined>(undefined)
-const agentCatalogMode = ref<'ROUTINE' | 'SPECIAL' | undefined>(undefined)
+const agentWorkingTargets = ref<AgentPlanConstraint[] | null>(null)
+const agentCatalogMode = ref<'ROUTINE' | 'SPECIAL' | null>(null)
 const seriesReleaseDrawerVisible = ref(false)
 let agentDraftRefresh: Promise<void> | null = null
 
@@ -997,8 +998,7 @@ function handleAgentSessionUpdated(payload: {
 }
 
 async function handleCatalogTaxonomyUpdated() {
-  agentCatalogMode.value = undefined
-  await catalogInsightRef.value?.refresh()
+  agentCatalogMode.value = null
   await agentDrawerRef.value?.refresh()
 }
 
@@ -1789,8 +1789,8 @@ async function loadDraft(targetDraftId?: string) {
   initialLoading.value = true
   const id = targetDraftId ?? draftId
   if (draft.value?.id !== id) {
-    agentWorkingTargets.value = undefined
-    agentCatalogMode.value = undefined
+    agentWorkingTargets.value = null
+    agentCatalogMode.value = null
   }
   try {
     let detail = await recipeDesignerApi.getDraft(id)
@@ -1820,10 +1820,7 @@ async function loadDraft(targetDraftId?: string) {
       }
     }
     draft.value = detail
-    if (
-      detail?.series?.designMode === 'ORDER' ||
-      String(route.query.autoOpenAgent || '') === '1'
-    ) {
+    if (detail?.series?.designMode === 'ORDER') {
       agentDrawerVisible.value = true
     }
     syncReferenceDog()
@@ -2228,7 +2225,9 @@ function openSeriesReleaseDrawerInEditor() {
 
 async function handleSeriesReleaseUpdated() {
   await loadDraft(currentDraftId.value)
+  agentCatalogMode.value = null
   void catalogInsightRef.value?.refresh()
+  void agentDrawerRef.value?.refresh()
 }
 
 function goToSeriesListFromCheck(): void {
@@ -2317,6 +2316,13 @@ onMounted(() => {
   }
   void loadDraft()
   void loadOrderDesignWorkspace()
+})
+
+watch(agentDrawerVisible, (visible) => {
+  if (!visible) {
+    agentWorkingTargets.value = null
+    agentCatalogMode.value = null
+  }
 })
 
 watch(

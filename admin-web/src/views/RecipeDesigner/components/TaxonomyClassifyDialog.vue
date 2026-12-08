@@ -79,6 +79,7 @@ const props = defineProps<{
   kinds: TaxonomyKindView[]
   initialNodeIds: string[]
   footerNote?: string
+  successMessage?: string
 }>()
 
 const footerNoteText = computed(
@@ -154,7 +155,7 @@ async function save() {
     } else {
       await recipeTaxonomyApi.batchLinks(props.seriesIds, nodeIds)
     }
-    ElMessage.success('归类已存进发布草稿，发布后生效')
+    ElMessage.success(props.successMessage ?? '归类已存进发布草稿，发布后生效')
     emit('saved')
     emit('update:modelValue', false)
   } catch (error: any) {

@@ -263,7 +263,7 @@
               {{ link.nodePath }}
             </el-tag>
           </div>
-          <span v-else class="empty-inline">暂未归类（可在系列发布资料里设置）</span>
+          <span v-else class="empty-inline">暂未归类（点右侧「修改分类」即可直接设置）</span>
           <el-button
             size="small"
             text
@@ -466,7 +466,12 @@
       :initial-node-ids="taxonomyInitialNodeIds"
       :footer-note="
         insight?.series?.businessStatus === 'DRAFT'
-          ? '未上架草稿：保存后直接生效并同步至 AI 设计定位（兼作先存发布草稿；待点「发布这一版」后影响顾客筛选）'
+          ? '未上架草稿：保存后直接生效并同步至 AI 设计定位（无需先点发布）'
+          : undefined
+      "
+      :success-message="
+        insight?.series?.businessStatus === 'DRAFT'
+          ? '分类已直接保存并同步 AI 定位'
           : undefined
       "
       @saved="handleTaxonomySaved"
@@ -699,7 +704,10 @@ async function loadRefDogInsight(dogId: string | null | undefined) {
   }
 }
 
+let insightRequestSeq = 0
+
 async function loadInsight() {
+  const reqSeq = ++insightRequestSeq
   if (!props.seriesId) {
     insight.value = null
     sessionWorkingTargets.value = []
@@ -711,16 +719,19 @@ async function loadInsight() {
     const shouldFetchSession =
       Boolean(props.draftId) &&
       typeof recipeDesignerApi.getAgentSession === 'function' &&
-      (props.workingTargets === undefined || props.catalogMode === undefined)
+      (props.workingTargets == null || props.catalogMode == null)
     const [insightRes, sessionRes] = await Promise.allSettled([
       recipeDesignerApi.getCatalogSeriesInsight(props.seriesId, props.draftId),
       shouldFetchSession
         ? recipeDesignerApi.getAgentSession(props.draftId!)
         : Promise.resolve(null)
     ])
+    if (reqSeq !== insightRequestSeq) return
     if (insightRes.status === 'fulfilled') {
       insight.value = insightRes.value
       void loadRefDogInsight(insightRes.value.series.referenceDogId)
+    } else {
+      insight.value = null
     }
     if (sessionRes.status === 'fulfilled' && sessionRes.value) {
       sessionWorkingTargets.value = Array.isArray(sessionRes.value.workingTargets)
@@ -732,9 +743,13 @@ async function loadInsight() {
       sessionCatalogMode.value = null
     }
   } catch {
-    // 拦截器提示
+    if (reqSeq === insightRequestSeq) {
+      insight.value = null
+    }
   } finally {
-    loading.value = false
+    if (reqSeq === insightRequestSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -764,8 +779,8 @@ async function openTaxonomyDialog() {
 }
 
 async function handleTaxonomySaved() {
-  await loadInsight()
   emit('taxonomy-updated')
+  await loadInsight()
 }
 
 async function searchDogs(query: string) {

@@ -538,6 +538,7 @@ function buildBar(entry: GroupedAssessmentEntry) {
     expressionBasis: entry.expressionBasis,
     basisLabel: basisLabel(entry),
     overriddenByPlan: entry.overriddenByPlan === true,
+    overrideSource: entry.overrideSource,
     baseMinValue: entry.baseMinValue,
     baseMaxValue: entry.baseMaxValue,
     planSource: entry.planSource,

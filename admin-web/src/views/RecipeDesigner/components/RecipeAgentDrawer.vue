@@ -72,10 +72,16 @@
         data-agent-series-inherit
       >
         <div class="agent-inherit__text">
-          同系列{{ inheritableSeriesPlan?.isRecommendedTemplate ? "推荐样板" : "已有阶段" }}「{{
-            inheritableSeriesPlan?.lifeStageLabel
-          }}」已确认营养方案（数值约束 {{ inheritableSeriesPlan?.constraintCount }} 条、非数值约束
-          {{ inheritableSeriesPlan?.nonNutrientCount }} 条），可直接沿用定位并进入配比。
+          <template v-if="inheritableSeriesPlan?.requiresReconfirmation">
+            跨生命阶段参考方案：同系列「{{ inheritableSeriesPlan?.lifeStageLabel }}」方案含特殊加严约束（数值约束 {{ inheritableSeriesPlan?.constraintCount }} 条、非数值约束
+            {{ inheritableSeriesPlan?.nonNutrientCount }} 条），不可直接进入配比；需先载入并核查安全界限。
+          </template>
+          <template v-else>
+            同系列{{ inheritableSeriesPlan?.isRecommendedTemplate ? "推荐样板" : "已有阶段" }}「{{
+              inheritableSeriesPlan?.lifeStageLabel
+            }}」已确认营养方案（数值约束 {{ inheritableSeriesPlan?.constraintCount }} 条、非数值约束
+            {{ inheritableSeriesPlan?.nonNutrientCount }} 条），可直接沿用定位并进入配比。
+          </template>
         </div>
         <el-button
           size="small"
@@ -84,8 +90,10 @@
           :loading="inheritingSeries"
           :disabled="running || deciding"
           @click="reuseSeriesPlan"
-          >沿用「{{ inheritableSeriesPlan?.lifeStageLabel }}」方案</el-button
         >
+          <template v-if="inheritableSeriesPlan?.requiresReconfirmation">载入参考并核查</template>
+          <template v-else>沿用「{{ inheritableSeriesPlan?.lifeStageLabel }}」方案</template>
+        </el-button>
       </div>
       <div
         v-if="showInheritBanner"
@@ -318,35 +326,49 @@
           v-if="!loading && timeline.length === 0 && toolMessages.length === 0 && isCatalogMode"
           class="agent-catalog-empty"
         >
-          <div class="agent-catalog-empty__title">按货架定位一键启动研发</div>
-          <div v-if="effectiveTaxonomyLinks.length" class="agent-catalog-empty__tags">
-            <el-tag
-              v-for="link in effectiveTaxonomyLinks"
-              :key="`${link.kindId}-${link.nodeId}`"
-              size="small"
-              effect="plain"
+          <template v-if="(props.currentItemCount ?? 0) > 0">
+            <div class="agent-catalog-empty__title">在现有配方基础上继续微调</div>
+            <div class="agent-catalog-empty__desc">
+              当前草稿已有 {{ props.currentItemCount }} 项原料，可直接输入微调指令（如控脂、减磷、平衡钙磷或补齐补剂），调整目标仅作内部配比对照，绝不写入 C 端报告。
+            </div>
+          </template>
+          <template v-else-if="effectiveTaxonomyLinks.length === 0">
+            <div class="agent-catalog-empty__title">先完成产品线货架定位，再一键启动研发</div>
+            <div class="agent-catalog-empty__desc">
+              当前系列暂未设置需求分类。请在右侧「系列与定位 → 需求分类」点击「修改分类」设置后，即可按定位一键规划差异化食材（也可直接在下方告诉 AI 目标定位）。
+            </div>
+          </template>
+          <template v-else>
+            <div class="agent-catalog-empty__title">按货架定位一键启动研发</div>
+            <div class="agent-catalog-empty__tags">
+              <el-tag
+                v-for="link in effectiveTaxonomyLinks"
+                :key="`${link.kindId}-${link.nodeId}`"
+                size="small"
+                effect="plain"
+                type="primary"
+              >
+                {{ link.nodePath }}
+              </el-tag>
+            </div>
+            <div class="agent-catalog-empty__desc">
+              {{
+                catalogMode === "SPECIAL"
+                  ? "当前关联了特殊健康需求，AI 将同步提出加严约束与首发差异化食材。"
+                  : "当前为常规通用食谱，跳过营养方案环节，严格按 FEDIAF 通用标准规划首发差异化食材。"
+              }}
+            </div>
+            <el-button
               type="primary"
+              size="small"
+              :loading="sending || running"
+              :disabled="sending || running"
+              data-testid="catalog-quick-start-btn"
+              @click="startCatalogQuickDesign"
             >
-              {{ link.nodePath }}
-            </el-tag>
-          </div>
-          <div class="agent-catalog-empty__desc">
-            {{
-              catalogMode === "SPECIAL"
-                ? "当前关联了特殊健康需求，AI 将同步提出加严约束与首发差异化食材。"
-                : "当前为常规通用食谱，跳过营养方案环节，严格按 FEDIAF 通用标准规划首发差异化食材。"
-            }}
-          </div>
-          <el-button
-            type="primary"
-            size="small"
-            :loading="sending || running"
-            :disabled="sending || running"
-            data-testid="catalog-quick-start-btn"
-            @click="startCatalogQuickDesign"
-          >
-            ✦ 按「{{ catalogQuickStartLabel }}」规划差异化食材
-          </el-button>
+              ✦ 按「{{ catalogQuickStartLabel }}」规划差异化食材
+            </el-button>
+          </template>
         </div>
         <el-empty
           v-else-if="!loading && timeline.length === 0 && toolMessages.length === 0"
@@ -629,7 +651,17 @@
                       >
                         <td>{{ nonNum.label }}</td>
                         <td>{{ nonNum.value }}{{ nonNum.unit || "" }}</td>
-                        <td>{{ nonNum.note || "—" }}</td>
+                        <td>
+                          <el-button
+                            size="small"
+                            text
+                            type="primary"
+                            data-testid="starter-nonnutrient-basis-btn"
+                            @click="openNonNutrientBasisDetail(nonNum)"
+                          >
+                            {{ nonNum.note || "查看依据" }} ⓘ
+                          </el-button>
+                        </td>
                       </tr>
                     </tbody>
                   </table>
@@ -740,7 +772,10 @@
                 另有 {{ uncheckedUnavailableCount }} 项不可用食材已取消勾选，不会带入配方；补好原料或档案后在对话里说一声，AI 会重新提交清单并刷新匹配状态。
               </div>
 
-              <div class="agent-plan__actions">
+              <div
+                v-if="session?.phase === 'SELECT' && !session?.selectionConfirmedAt"
+                class="agent-plan__actions"
+              >
                 <el-button
                   size="small"
                   type="primary"
@@ -748,6 +783,7 @@
                   :loading="deciding"
                   :disabled="
                     running ||
+                    Boolean(pendingAsk) ||
                     selectionChecked.length === 0 ||
                     unavailableCheckedSelectionItems.length > 0
                   "
@@ -755,6 +791,9 @@
                 >
                   {{ isCatalogMergedStarter ? "确认约束并按这组开配" : "按这组食材开配" }}
                 </el-button>
+              </div>
+              <div v-if="pendingAsk" class="agent-plan__table-note">
+                请先完成下方待确认选择题后，再确认首发组合。
               </div>
               <div class="agent-plan__hint">
                 {{
@@ -1309,6 +1348,7 @@ import {
   type AgentMessage,
   type AgentNutritionPlan,
   type AgentPlanConstraint,
+  type AgentPlanNonNutrient,
   type AgentSession,
   type InheritablePlanSource,
 } from "@/api/recipeDesigner";
@@ -1359,6 +1399,7 @@ const props = defineProps<{
   draftId: string;
   docked?: boolean;
   designMode?: "ORDER" | "CATALOG";
+  currentItemCount?: number;
 }>();
 const isCatalogMode = computed(() => props.designMode === "CATALOG");
 const emit = defineEmits<{
@@ -1427,6 +1468,7 @@ const inheritableSeriesPlan = ref<{
   constraintCount: number;
   nonNutrientCount: number;
   summary: string;
+  requiresReconfirmation?: boolean;
 } | null>(null);
 const inheritingSeries = ref(false);
 const confirmedRegeneratePlan = ref(false);
@@ -1607,15 +1649,15 @@ const finishReadiness = computed<{
 });
 
 /** 方案/选材卡按提交位置插入时间线；旧摘要文字隐藏，避免重复。 */
-const isCatalogStarter = computed(
-  () =>
+const isCatalogStarter = computed(() => {
+  const starterMode = session.value?.selection?.catalogMode;
+  return (
     isCatalogMode.value &&
     Boolean(session.value?.selection) &&
     !session.value?.selectionConfirmedAt &&
-    (Boolean(session.value?.selection?.catalogMode) ||
-      catalogMode.value === "ROUTINE" ||
-      Boolean(session.value?.plan && !session.value?.planConfirmedAt)),
-);
+    (starterMode === "ROUTINE" || starterMode === "SPECIAL")
+  );
+});
 const isCatalogMergedStarter = computed(
   () =>
     isCatalogStarter.value &&
@@ -1973,17 +2015,24 @@ async function reuseSeriesPlan() {
   if (!inheritableSeriesPlan.value || inheritingSeries.value || running.value) {
     return;
   }
+  const sourceStageLabel = inheritableSeriesPlan.value.lifeStageLabel;
   inheritingSeries.value = true;
   try {
-    await recipeDesignerApi.inheritSeriesAgentPlan(props.draftId, {
+    const res = await recipeDesignerApi.inheritSeriesAgentPlan(props.draftId, {
       sourceDraftId: inheritableSeriesPlan.value.sourceDraftId,
-      confirm: true,
+      confirm: !inheritableSeriesPlan.value.requiresReconfirmation,
     });
     await loadSession();
     emit("draft-changed");
-    ElMessage.success(
-      `已沿用同系列「${inheritableSeriesPlan.value.lifeStageLabel}」方案，开始食材与宏量配比`,
-    );
+    if (res?.phase === "DESIGN") {
+      ElMessage.success(
+        `已沿用同系列「${sourceStageLabel}」方案，开始食材与宏量配比`,
+      );
+    } else {
+      ElMessage.success(
+        `已载入「${sourceStageLabel}」参考方案至待确认区，请核查安全界限后手动确认`,
+      );
+    }
   } catch {
     // API 拦截器提示
   } finally {
@@ -1991,9 +2040,13 @@ async function reuseSeriesPlan() {
   }
 }
 
+let sessionRequestSeq = 0;
+
 async function loadSession() {
   if (!props.draftId) return;
+  const reqSeq = ++sessionRequestSeq;
   const result = await recipeDesignerApi.getAgentSession(props.draftId);
+  if (reqSeq !== sessionRequestSeq) return;
   const scrollElement = scrollRef.value;
   const wasNearBottom = scrollElement
     ? isNearBottom(scrollElement)
@@ -2361,14 +2414,37 @@ function openConstraintBasisDetail(c: AgentPlanConstraint) {
   constraintDetailVisible.value = true;
 }
 
+function openNonNutrientBasisDetail(n: AgentPlanNonNutrient) {
+  constraintDetail.value = {
+    title: `${n.label || n.key} · 约束依据`,
+    targetText: `${n.value ?? ""}${n.unit || ""}${n.note ? `（${n.note}）` : ""}`,
+    establishmentBasis: String(n.establishmentBasis ?? "").trim(),
+    conclusionBasis: String(n.conclusionBasis ?? n.note ?? "").trim(),
+    sourceReference: String(n.sourceReference ?? "").trim(),
+    sourceQuote: String(n.sourceQuote ?? "").trim(),
+    sourceQuoteZh: String(n.sourceQuoteZh ?? "").trim(),
+  };
+  constraintDetailVisible.value = true;
+}
+
 async function startCatalogQuickDesign() {
   if (sending.value || running.value || !props.draftId) return;
+  if ((props.currentItemCount ?? 0) > 0 || effectiveTaxonomyLinks.value.length === 0) {
+    return;
+  }
   input.value = `请按「${catalogQuickStartLabel.value}」规划一组差异化首发食材组合并开配。`;
   await send();
 }
 
 async function approveCatalogStarter() {
   if (!session.value || deciding.value) return;
+  if (session.value.phase !== "SELECT" || session.value.selectionConfirmedAt) {
+    return;
+  }
+  if (pendingAsk.value) {
+    ElMessage.warning("请先回答下方的待确认选择题");
+    return;
+  }
   if (running.value) {
     ElMessage.warning("AI 正在处理，请等这一轮结束后再确认");
     return;
@@ -2486,6 +2562,17 @@ watch(
   () => props.draftId,
   () => {
     confirmedPlanExpanded.value = false;
+    session.value = null;
+    messages.value = [];
+    designStage.value = null;
+    pendingPlanRevision.value = null;
+    inheritableSeriesPlan.value = null;
+    lastConfirmedOrderPlan.value = null;
+    constraintDetailVisible.value = false;
+    constraintDetail.value = null;
+    lastAssistantMessageId = null;
+    lastEditMessageId = null;
+    previousStatus.value = null;
     selectionCatalog = [];
     selectionChecked.value = [];
     inheritablePlan.value = null;
@@ -2493,10 +2580,6 @@ watch(
     catalogMode.value = "ROUTINE";
     effectiveTaxonomyLinks.value = [];
     crossFamilyPlanNotice.value = null;
-    if (props.modelValue) {
-      void loadSession();
-      void loadInheritablePlan();
-    }
   },
 );
 
@@ -2536,8 +2619,9 @@ watch(
 
 watch(
   () => [props.docked, props.modelValue, props.draftId] as const,
-  ([isDocked, isVisible, draftId]) => {
-    if (isDocked && isVisible && draftId) {
+  ([isDocked, isVisible, draftId], prev) => {
+    const draftChangedWhileOpen = Boolean(prev && isVisible && draftId && prev[2] !== draftId);
+    if (isVisible && draftId && (isDocked || draftChangedWhileOpen)) {
       handleOpen();
     }
   },

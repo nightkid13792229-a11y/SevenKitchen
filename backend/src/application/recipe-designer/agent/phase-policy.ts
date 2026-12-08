@@ -255,5 +255,5 @@ export function phaseSystemLine(
   }
   return flow === 'CATALOG'
     ? '当前阶段：食材与宏量（FOOD）。按 recipe-ingredients、recipe-food-stage 和 recipe-production Skill 执行；先 read_draft 与 read_series_stages 判断是沿用样板微调还是空白 11 类搭料，只看宏量指标，达标后调用 finish_food_stage。'
-    : '当前阶段：食材与宏量（FOOD）。按 recipe-ingredients、recipe-food-stage 和 recipe-production Skill 执行；只看宏量指标，达标后调用 finish_food_stage。';
+    : '当前阶段：食材与宏量（FOOD）。按 recipe-ingredients、recipe-food-stage 和 recipe-production Skill 执行；空白草稿先 read_dog_recipe_history 与 read_order_recipes 执行「硬避最近 1 次 + 软轮换最近 3 次」防重选材（禁整套照搬历史食谱），只看宏量指标，达标后调用 finish_food_stage。';
 }

@@ -1578,7 +1578,7 @@ export class RecipeAgentService implements OnModuleInit {
             ? '方案已确认。请按新方案核对当前配方与热密/宏量，必要时用 edit_recipe 调整；不要重造方案。'
             : hasDraftItems
               ? '方案已确认，直接进入食材与宏量阶段（FOOD，跳过选材）。检测到当前草稿已有配方原料，请优先检查现有配方热密与宏量构成（蛋白/脂肪/纤维/碳水），以保留、微调克数或局部替换为主；只使用 preview_macros 和 edit_recipe，达标后调用 finish_food_stage。'
-              : '方案已确认，直接进入食材与宏量阶段（FOOD，跳过选材）。当前草稿为空，请按11大食材类别（主蛋白、内脏、蛋类、水产、谷物、根茎类蔬菜、抗炎抗氧化蔬果、菌藻、坚果种子、油脂、食用盐）多样性框架选择可用食材，先用 preview_macros（最多连续2次）核算热量与宏量后用 edit_recipe 写入草稿，达标后调用 finish_food_stage 解锁补剂阶段。';
+              : '方案已确认，直接进入食材与宏量阶段（FOOD，跳过选材）。当前草稿为空，请先调用 read_dog_recipe_history（及同单 read_order_recipes）查看该狗狗历史食谱，严格执行「硬避最近 1 次 + 软轮换最近 3 份不同食谱 + 4 步降级兜底」原则（即使只指定沿用主蛋白，其余内脏、水产、谷物、根茎、蔬菜、菌藻、油脂仍须优先换新，严禁整套照搬上次食谱；食用盐等功能性刚需豁免），结合 11 大食材类别多样性框架选择可用食材，先用 preview_macros（最多连续 2 次）核算热量与宏量后用 edit_recipe 写入草稿，达标后调用 finish_food_stage 解锁补剂阶段。';
         await this.startOrQueue({
           draftId,
           actor,

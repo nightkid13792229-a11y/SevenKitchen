@@ -146,3 +146,247 @@ export function summarizeDogRecipeHistory(
   });
   return `最近 ${context.recipes.length} 次（${context.note}）：${lines.join('；')}`;
 }
+
+/** 软轮换对照窗口：去重后的最近 3 份不同历史食谱。 */
+export const RECENT_ROTATION_DISTINCT_LIMIT = 3;
+
+export interface HistoryOverlapReport {
+  /** 去重后的不同历史食谱数（最多统计最近 3 份）。 */
+  distinctRecipeCount: number;
+  /** 最近 1 次历史食谱信息；无历史时为 null。 */
+  latestRecipe: { name: string; usedAt: string | null } | null;
+  /** 与最近 1 次历史食谱重合的非豁免主食材名。 */
+  latestOverlap: string[];
+  /** 当前草稿的非豁免主食材总数。 */
+  latestNonExemptTotal: number;
+  /** 与最近 1 次历史食谱的非豁免重合比例（0~1）。 */
+  latestOverlapRate: number;
+  /** 在最近 3 份不同历史食谱中出现 >= 2 次且本单仍使用的非豁免食材。 */
+  recent3FrequentOverlap: Array<{ name: string; count: number }>;
+  /** 天然豁免项（如食用盐），不计入重合率。 */
+  exemptMatches: string[];
+  /** 给模型与核查记录看的简明结论。 */
+  summaryText: string;
+}
+
+const EXEMPT_FOOD_PATTERN = /(食盐|食用盐|海盐|岩盐|精盐|低钠盐|无碘盐|加碘盐)/;
+const GUARD_SUFFIXES = ['油', '籽', '仁', '粉', '蛋', '肝', '心', '肾', '脾', '胗'] as const;
+const STRIP_PREFIX_PATTERN =
+  /^(鲜|生|熟|全|纯瘦|水煮|清蒸|蒸|去皮|带皮|去壳|去骨|去脂|干|精制|无碘|加碘|长粒|整粒|钢切|有机)+/;
+
+function extractCoreNames(raw: string): string[] {
+  const withoutBrand = String(raw ?? '').split('·')[0] ?? '';
+  const withoutParens = withoutBrand
+    .replace(/（[^）]*）/g, '')
+    .replace(/\([^)]*\)/g, '')
+    .replace(/\s+/g, '')
+    .trim();
+  if (!withoutParens) return [];
+
+  const parts = withoutParens
+    .split(/[/／、,，]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  const cores = new Set<string>();
+  for (const part of parts) {
+    let cleaned = part;
+    const stripped = cleaned.replace(STRIP_PREFIX_PATTERN, '');
+    if (stripped.length >= 2) {
+      cleaned = stripped;
+    }
+    if (cleaned.endsWith('米饭') && cleaned.length >= 3) {
+      cleaned = cleaned.slice(0, -1);
+    }
+    if (cleaned === '白米') {
+      cleaned = '大米';
+    }
+    if (cleaned) {
+      cores.add(cleaned);
+    }
+  }
+  return [...cores];
+}
+
+function guardSuffixOf(name: string): string | null {
+  for (const suffix of GUARD_SUFFIXES) {
+    if (name.endsWith(suffix)) return suffix;
+  }
+  return null;
+}
+
+function isSameFoodName(aRaw: string, bRaw: string): boolean {
+  const aCores = extractCoreNames(aRaw);
+  const bCores = extractCoreNames(bRaw);
+  for (const a of aCores) {
+    for (const b of bCores) {
+      if (a === b) return true;
+      if (a.length >= 2 && b.length >= 2) {
+        if (guardSuffixOf(a) !== guardSuffixOf(b)) continue;
+        if (a.includes(b) || b.includes(a)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function isExemptRotationFood(name: string): boolean {
+  return EXEMPT_FOOD_PATTERN.test(String(name ?? ''));
+}
+
+interface DistinctHistoryRecipe {
+  name: string;
+  usedAt: string | null;
+  ingredientNames: string[];
+}
+
+/** 将同一款食谱在「定制交付」与「鲜食订单」中的重复记录合并为 1 份。 */
+function deduplicateHistoryRecipes(
+  recipes: AgentDogRecipeHistoryEntry[],
+  limit = RECENT_ROTATION_DISTINCT_LIMIT,
+): DistinctHistoryRecipe[] {
+  const result: DistinctHistoryRecipe[] = [];
+  const byKey = new Map<string, DistinctHistoryRecipe>();
+
+  for (const recipe of recipes) {
+    const key = String(recipe.name ?? '').replace(/\s+/g, '').trim();
+    if (!key) continue;
+    const names = (recipe.ingredients ?? [])
+      .map((item) => String(item.name ?? '').trim())
+      .filter(Boolean);
+
+    const existing = byKey.get(key);
+    if (existing) {
+      for (const n of names) {
+        if (!existing.ingredientNames.includes(n)) {
+          existing.ingredientNames.push(n);
+        }
+      }
+      continue;
+    }
+    if (result.length >= limit) break;
+
+    const entry: DistinctHistoryRecipe = {
+      name: recipe.name,
+      usedAt: recipe.usedAt ?? null,
+      ingredientNames: [...new Set(names)],
+    };
+    byKey.set(key, entry);
+    result.push(entry);
+  }
+  return result;
+}
+
+/**
+ * 核查当前草稿普通主食材与该狗狗最近历史食谱的重合度：
+ * - 硬避对照：最近 1 份历史食谱
+ * - 软轮换对照：去重后最近 3 份不同历史食谱
+ * - 功能性刚需（如食用盐）单列豁免，不计入重合率
+ */
+export function analyzeHistoryOverlap(
+  draftFoodNames: string[],
+  history: AgentDogRecipeHistoryContext,
+): HistoryOverlapReport {
+  const distinct = deduplicateHistoryRecipes(
+    history.recipes ?? [],
+    RECENT_ROTATION_DISTINCT_LIMIT,
+  );
+  const cleanedDraftNames = [
+    ...new Set(
+      (draftFoodNames ?? []).map((n) => String(n ?? '').trim()).filter(Boolean),
+    ),
+  ];
+
+  if (distinct.length === 0) {
+    return {
+      distinctRecipeCount: 0,
+      latestRecipe: null,
+      latestOverlap: [],
+      latestNonExemptTotal: cleanedDraftNames.filter(
+        (n) => !isExemptRotationFood(n),
+      ).length,
+      latestOverlapRate: 0,
+      recent3FrequentOverlap: [],
+      exemptMatches: [],
+      summaryText: '该狗狗尚无已完成的历史食谱，无需与历史做去重比对。',
+    };
+  }
+
+  const latest = distinct[0];
+  const latestOverlap: string[] = [];
+  const exemptMatches: string[] = [];
+  const recent3FrequentOverlap: Array<{ name: string; count: number }> = [];
+  let nonExemptTotal = 0;
+
+  for (const foodName of cleanedDraftNames) {
+    const matchedLatest = latest.ingredientNames.some((histName) =>
+      isSameFoodName(foodName, histName),
+    );
+    if (isExemptRotationFood(foodName)) {
+      if (matchedLatest) exemptMatches.push(foodName);
+      continue;
+    }
+    nonExemptTotal += 1;
+    if (matchedLatest) {
+      latestOverlap.push(foodName);
+    }
+
+    if (distinct.length >= 2) {
+      let appearCount = 0;
+      for (const rec of distinct) {
+        if (rec.ingredientNames.some((h) => isSameFoodName(foodName, h))) {
+          appearCount += 1;
+        }
+      }
+      if (appearCount >= 2) {
+        recent3FrequentOverlap.push({ name: foodName, count: appearCount });
+      }
+    }
+  }
+
+  const rate =
+    nonExemptTotal > 0
+      ? Math.round((latestOverlap.length / nonExemptTotal) * 100) / 100
+      : 0;
+  const ratePct = Math.round(rate * 100);
+  const latestDate = latest.usedAt ? latest.usedAt.slice(0, 10) : '日期未知';
+
+  const parts: string[] = [];
+  if (latestOverlap.length === 0) {
+    parts.push(
+      `与最近 1 次食谱《${latest.name}》（${latestDate}）无非豁免主食材重合`,
+    );
+  } else {
+    parts.push(
+      `与最近 1 次食谱《${latest.name}》（${latestDate}）重合 ${latestOverlap.length}/${nonExemptTotal} 项（${ratePct}%）：${latestOverlap.join('、')}`,
+    );
+  }
+
+  if (recent3FrequentOverlap.length > 0) {
+    const freqText = recent3FrequentOverlap
+      .map((item) => `${item.name}（近 ${distinct.length} 份出现 ${item.count} 次）`)
+      .join('、');
+    parts.push(`近 ${distinct.length} 份高频复现：${freqText}`);
+  }
+
+  if (exemptMatches.length > 0) {
+    parts.push(`功能性豁免项不计重合：${exemptMatches.join('、')}`);
+  }
+
+  if (latestOverlap.length >= 2 || rate >= 0.3) {
+    parts.push(
+      '请核对：除人工明确指定沿用项、功能性刚需油脂或受健康/忌口约束确实无合适替代外，其余可轮换食材应优先调用 reopen_food_stage 替换；若确因指定或受限而沿用，必须在最终 finish 汇总中逐项说明原因',
+    );
+  }
+
+  return {
+    distinctRecipeCount: distinct.length,
+    latestRecipe: { name: latest.name, usedAt: latest.usedAt },
+    latestOverlap,
+    latestNonExemptTotal: nonExemptTotal,
+    latestOverlapRate: rate,
+    recent3FrequentOverlap,
+    exemptMatches,
+    summaryText: `${parts.join('；')}。`,
+  };
+}

@@ -40,8 +40,11 @@ import {
 } from './propose-supplement';
 import { matchSelectionToLibrary } from './selection-match';
 import {
+  analyzeHistoryOverlap,
   clampDogHistoryLimit,
+  DEFAULT_DOG_HISTORY_LIMIT,
   summarizeDogRecipeHistory,
+  type HistoryOverlapReport,
 } from './dog-history';
 import type { AgentNutritionPlan } from './propose-plan';
 import {
@@ -251,7 +254,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
     function: {
       name: 'read_dog_recipe_history',
       description:
-        '读这只狗跨订单的历史食谱（默认最近 5 次，最多 10 次）：名称、日期、来源、食材与用量。用户要求「与最近几次做区分」、或问「能不能看到历史食谱」时先调它，再据此替换食材；只读当前草稿绑定的狗，不接受 dogId 参数，也不含当前草稿。',
+        '读这只狗跨订单的历史食谱（默认最近 5 条，最多 10 条）：名称、日期、来源、食材与用量。定制单新建空白草稿开配前默认先调用，用于执行「硬避最近 1 次 + 软轮换最近 3 份不同食谱」防重规则（即使人工指定沿用主蛋白，其余配菜/谷物仍须轮换）；只读当前草稿绑定的狗，不接受 dogId 参数，也不含当前草稿。',
       parameters: {
         type: 'object',
         properties: {
@@ -887,9 +890,35 @@ export async function executeTool(
           existingSupplements.length > 0
             ? `（配方中已保留原有 ${existingSupplements.length} 项补剂，无需删除重加）`
             : '';
+
+        let historyOverlap: HistoryOverlapReport | undefined;
+        if (
+          context.port.designMode === 'ORDER' &&
+          typeof context.port.readDogRecipeHistory === 'function'
+        ) {
+          try {
+            const history = await context.port.readDogRecipeHistory(
+              DEFAULT_DOG_HISTORY_LIMIT,
+            );
+            const foodNames = foodItems
+              .map((item) => item.name || item.nutritionProfileName || '')
+              .filter(Boolean);
+            historyOverlap = analyzeHistoryOverlap(foodNames, history);
+          } catch {
+            historyOverlap = undefined;
+          }
+        }
+
+        const overlapHint = historyOverlap
+          ? `【历史食谱重合核查】${historyOverlap.summaryText}`
+          : '';
         return ok(
-          { stage: 'SUPPLEMENT', macroSummary },
-          `食材与宏量阶段已达标（共 ${foodItems.length} 种主食材）${preservedHint}，已切换到补剂与完整评估阶段（SUPPLEMENT）。现在请调用 assess 检查全项营养并直接用 edit_recipe 调整或增补所需补剂。`,
+          {
+            stage: 'SUPPLEMENT',
+            macroSummary,
+            ...(historyOverlap ? { historyOverlap } : {}),
+          },
+          `食材与宏量阶段已达标（共 ${foodItems.length} 种主食材）${preservedHint}，已切换到补剂与完整评估阶段（SUPPLEMENT）。${overlapHint ? `${overlapHint}` : ''}现在请调用 assess 检查全项营养并直接用 edit_recipe 调整或增补所需补剂。`,
         );
       }
 

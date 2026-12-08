@@ -4,7 +4,8 @@
 只聚焦**能量、干物质能量密度、以及宏量营养素（粗蛋白 / 脂肪 / 粗纤维 / 碳水化合物）**与当前方案宏观目标达标。本阶段有意隐藏维生素、矿物质、微量元素缺口，不要在食品配比期陷入微量调参。
 
 ## 允许与禁止动作
-- 只用 `preview_macros`、`edit_recipe`、`find_food`、`match_food_name`、`read_draft`、`revise_plan`、`finish_food_stage`（产品线可额外读 `read_series_stages`、`read_taxonomy`）。
+- 只用 `preview_macros`、`edit_recipe`、`find_food`、`match_food_name`、`read_draft`、`revise_plan`、`finish_food_stage`（定制单可额外读 `read_dog_recipe_history`、`read_order_recipes`；产品线可额外读 `read_series_stages`、`read_taxonomy`）。
+- 定制单（ORDER）空白草稿配料前，先调用 `read_dog_recipe_history` 与 `read_order_recipes`，按 `recipe-ingredients` 的「硬避最近 1 次 + 软轮换最近 3 次 + 4 步降级兜底」原则选材；即使指定沿用主蛋白，其余非指定食材也必须优先换新，严禁把历史食谱整套照搬。
 - 禁止调用全项评估或补剂（工具列表已隔离）。
 - 试算礼仪：`preview_macros` 连续最多试算 2 次即用 `edit_recipe` 把配比写入草稿，禁止空草稿试算或无限扫描克数。
 - 从补剂阶段切回调整主食材时：**不要删除配方中已有的补剂**；`finish_food_stage` 会自动只按普通主食材做宏量校验并保留原有补剂，切回补剂阶段后再原地微调用量即可。
@@ -13,5 +14,6 @@
 ## 何时调用 `finish_food_stage`
 当同时满足以下条件时，立即调用 `finish_food_stage` 进入补剂与完整评估阶段（`SUPPLEMENT`）：
 1. 草稿中已有完整主食材组合（至少 ≥1 项 `FOOD` 原料）；
-2. 能量、干物质、粗蛋白、脂肪、纤维、碳水均已符合 FEDIAF 与当前方案约束（`macroTargets` 无 `DEFICIENT` / `EXCESS`，且 `macroMissingData` 为空）。
-3. 进入 `SUPPLEMENT` 后不再在对话里撰写命名、卖点、制作步骤或设计思路，统一留给人工在收尾/发布弹窗完成。
+2. 能量、干物质、粗蛋白、脂肪、纤维、碳水均已符合 FEDIAF 与当前方案约束（`macroTargets` 无 `DEFICIENT` / `EXCESS`，且 `macroMissingData` 为空）；
+3. 定制单（ORDER）调用 `finish_food_stage` 后，系统会附带返回「历史食谱重合核查」结果：若存在非指定、非受限的食材与最近 1 次食谱大量重合，应立即调用 `reopen_food_stage` 替换后再推进；若确属指定沿用或因约束无法替换，记住原因并在最终 `finish` 汇报中逐项写明；
+4. 进入 `SUPPLEMENT` 后不再在对话里撰写命名、卖点、制作步骤或设计思路，统一留给人工在收尾/发布弹窗完成。

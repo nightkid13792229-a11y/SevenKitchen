@@ -161,7 +161,9 @@ const NUT_SEED_FALLBACK_KEYWORDS = [
   '榛子',
   '松子',
   '南瓜子',
+  '南瓜籽',
   '葵花籽',
+  '葵花子',
   '亚麻籽',
   '奇亚籽',
   '黑芝麻',
@@ -208,11 +210,8 @@ function classifyCatalogDiversityCategory(input: {
   if (mapped) return mapped;
 
   if (isEdibleSaltName(name)) return '食用盐';
-  if (MUSHROOM_FALLBACK_KEYWORDS.some((kw) => name.includes(kw))) return '菌藻';
-  if (NUT_SEED_FALLBACK_KEYWORDS.some((kw) => name.includes(kw))) {
-    return '坚果种子';
-  }
-  switch (String(input.nutritionCategory ?? '').toUpperCase()) {
+  const nutCat = String(input.nutritionCategory ?? '').toUpperCase();
+  switch (nutCat) {
     case 'MEAT':
       return '主蛋白';
     case 'ORGAN':
@@ -227,46 +226,39 @@ function classifyCatalogDiversityCategory(input: {
       return '抗炎抗氧化蔬果';
     case 'OIL':
       return '油脂';
-    case 'VEGETABLE':
-      return ROOT_VEG_FALLBACK_KEYWORDS.some((kw) => name.includes(kw))
-        ? '根茎类蔬菜'
-        : '抗炎抗氧化蔬果';
-    default:
-      return null;
   }
+  if (MUSHROOM_FALLBACK_KEYWORDS.some((kw) => name.includes(kw))) return '菌藻';
+  if (
+    !name.endsWith('油') &&
+    NUT_SEED_FALLBACK_KEYWORDS.some((kw) => name.includes(kw))
+  ) {
+    return '坚果种子';
+  }
+  if (nutCat === 'VEGETABLE') {
+    return ROOT_VEG_FALLBACK_KEYWORDS.some((kw) => name.includes(kw))
+      ? '根茎类蔬菜'
+      : '抗炎抗氧化蔬果';
+  }
+  return null;
 }
 
+/**
+ * 与入仓/发布成本门槛（`resolveItemCostPerBaseUnit` / `assertSeriesReleaseTargetsHaveCost`）保持完全一致：
+ * 仅以原料 `currentPricePerPurchaseUnit > 0 && purchaseToBaseRatio > 0` 判为已配采购价；
+ * 参考报价（referencePrice）尚未形成真实采购单价，仍算二梯队待补采购价。
+ */
 function hasIngredientPurchasePrice(ing: {
   currentPricePerPurchaseUnit?: unknown;
   purchaseToBaseRatio?: unknown;
-  procurementSkus?: Array<{
-    isActive?: boolean;
-    currentPurchasePrice?: unknown;
-    referencePricePerPurchaseUnit?: unknown;
-    referencePurchasePrice?: unknown;
-  }>;
 }): boolean {
   const ingPrice = Number(ing.currentPricePerPurchaseUnit ?? 0);
   const ingRatio = Number(ing.purchaseToBaseRatio ?? 1);
-  if (
+  return (
     Number.isFinite(ingPrice) &&
     ingPrice > 0 &&
     Number.isFinite(ingRatio) &&
     ingRatio > 0
-  ) {
-    return true;
-  }
-  const skus = Array.isArray(ing.procurementSkus) ? ing.procurementSkus : [];
-  return skus.some((sku) => {
-    if (sku.isActive === false) return false;
-    const price = Number(
-      sku.currentPurchasePrice ??
-        sku.referencePricePerPurchaseUnit ??
-        sku.referencePurchasePrice ??
-        0,
-    );
-    return Number.isFinite(price) && price > 0;
-  });
+  );
 }
 
 const NODE_LIMIT = 60;
@@ -677,10 +669,10 @@ export class RecipeCatalogPort {
     seriesId?: string;
     includeDraftDays?: number;
   }): Promise<CatalogIngredientStatsResult> {
-    const includeDraftDays = Math.max(
-      1,
-      Math.min(90, Math.round(input?.includeDraftDays ?? 30)),
-    );
+    const rawDraftDays = Number(input?.includeDraftDays);
+    const includeDraftDays = Number.isFinite(rawDraftDays)
+      ? Math.max(1, Math.min(90, Math.round(rawDraftDays)))
+      : 30;
     const cutoff = new Date(
       Date.now() - includeDraftDays * 24 * 60 * 60 * 1000,
     );
@@ -790,7 +782,10 @@ export class RecipeCatalogPort {
         typeof this.prisma.designRecipe?.findMany === 'function'
       ) {
         const drafts = await this.prisma.designRecipe.findMany({
-          where: { seriesId: { in: missingSeriesIds } },
+          where: {
+            seriesId: { in: missingSeriesIds },
+            status: { not: 'ARCHIVED' },
+          },
           orderBy: { updatedAt: 'desc' },
           select: {
             seriesId: true,
@@ -813,7 +808,8 @@ export class RecipeCatalogPort {
                     displayNameZh: true,
                     category: true,
                     mappings: {
-                      where: { isPrimary: true },
+                      orderBy: { isPrimary: 'desc' },
+                      take: 1,
                       select: { ingredientId: true },
                     },
                   },

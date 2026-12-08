@@ -193,7 +193,13 @@ describe('RecipeCatalogPort.getCatalogIngredientStats & read_catalog_ingredient_
           // Verify FOOD filter NEVER uses procurementEnabled: true
           expect(where?.procurementEnabled).toBeUndefined();
           expect(where?.status).toBeUndefined();
-          return [ingCarrot, ingPorkPriced, ingVenisonUnpriced, ingShiitakeUnpriced];
+          return [
+            ingCarrot,
+            ingPorkPriced,
+            ingVenisonUnpriced,
+            ingShiitakeUnpriced,
+            ingChickenPendingOnly,
+          ];
         }),
       },
       recipeSeriesTaxonomy: {
@@ -285,6 +291,137 @@ describe('RecipeCatalogPort.getCatalogIngredientStats & read_catalog_ingredient_
       c.underusedCandidates.map((u) => u.ingredientId),
     );
     expect(allCandidateIds).not.toContain(ingChickenPendingOnly.id);
+  });
+
+  it('classifies nut/seed oils without cfct_class into 油脂 instead of 坚果种子, and keeps reference-only SKU prices in Tier-2', async () => {
+    const ingFlaxseedOil = {
+      id: 'ing-flax-oil',
+      name: '亚麻籽油',
+      type: 'FOOD',
+      procurementEnabled: false,
+      currentPricePerPurchaseUnit: 0,
+      purchaseToBaseRatio: 1,
+      properties: {}, // no cfct_class
+      nutritionFoodMappings: [
+        {
+          isPrimary: true,
+          nutritionFoodId: 'nf-flax-oil',
+          nutritionFood: {
+            id: 'nf-flax-oil',
+            name: '亚麻籽油',
+            displayNameZh: '亚麻籽油',
+            category: 'OIL',
+            preparationState: 'RAW',
+            status: 'VERIFIED',
+          },
+        },
+      ],
+      procurementSkus: [
+        {
+          id: 'sku-flax',
+          isActive: true,
+          currentPurchasePrice: null,
+          referencePricePerPurchaseUnit: 35,
+          referencePurchasePrice: 35,
+        },
+      ],
+    };
+    const prisma = makePrisma({
+      seriesFindMany: [],
+      recipeFindMany: [],
+      designRecipeFindMany: [],
+    });
+    prisma.ingredient.findMany.mockResolvedValue([ingFlaxseedOil]);
+    const port = new RecipeCatalogPort(prisma);
+
+    const stats = await port.getCatalogIngredientStats({ includeDraftDays: Number.NaN });
+    const oilCat = stats.byCategory.find((c) => c.category11 === '油脂')!;
+    const nutCat = stats.byCategory.find((c) => c.category11 === '坚果种子')!;
+    expect(nutCat.underusedCandidates).toEqual([]);
+    expect(oilCat.underusedCandidates).toEqual([
+      expect.objectContaining({
+        ingredientId: 'ing-flax-oil',
+        name: '亚麻籽油',
+        missingPurchasePrice: true,
+      }),
+    ]);
+  });
+
+  it('populates peerSeriesInSameNodes via effective taxonomy when seriesId is provided and excludes ARCHIVED drafts', async () => {
+    const prisma = makePrisma({
+      seriesFindMany: [],
+      recipeFindMany: [],
+      designRecipeFindMany: [],
+    });
+    prisma.recipeSeriesTaxonomy.findMany = jest.fn(async ({ where }: any) => {
+      if (where?.seriesId === 's-1') {
+        return [
+          {
+            kindId: 'k-protein',
+            nodeId: 'n-salmon',
+            node: {
+              id: 'n-salmon',
+              name: '三文鱼',
+              parent: { name: '鱼类' },
+              kind: { id: 'k-protein', code: 'MAIN_PROTEIN', name: '主蛋白' },
+            },
+          },
+        ];
+      }
+      return [
+        {
+          nodeId: 'n-cod',
+          series: {
+            id: 's-peer',
+            name: '鳕鱼低敏',
+            businessStatus: 'PUBLIC',
+            requiredLifeStages: ['HIGH_ACTIVITY_ADULT'],
+            targetHealthTags: [],
+          },
+        },
+      ];
+    });
+    prisma.recipeSeries.findUnique = jest.fn().mockResolvedValue({
+      id: 's-1',
+      businessStatus: 'PUBLIC',
+      releaseDraft: {
+        taxonomy: [{ kindId: 'k-protein', nodeId: 'n-cod' }],
+        touched: ['taxonomy'],
+      },
+    });
+    prisma.recipeTaxonomyNode = {
+      findMany: jest.fn().mockResolvedValue([
+        {
+          id: 'n-cod',
+          name: '鳕鱼',
+          parent: { name: '鱼类' },
+          kind: { id: 'k-protein', code: 'MAIN_PROTEIN', name: '主蛋白' },
+        },
+      ]),
+    };
+
+    const port = new RecipeCatalogPort(prisma);
+    const stats = await port.getCatalogIngredientStats({ seriesId: 's-1' });
+    expect(stats.peerSeriesInSameNodes).toEqual([
+      expect.objectContaining({
+        nodeId: 'n-cod',
+        peers: [expect.objectContaining({ seriesId: 's-peer', name: '鳕鱼低敏' })],
+      }),
+    ]);
+
+    // Ensure designRecipe fallback excludes ARCHIVED drafts
+    const prismaWithDrafts = makePrisma({
+      seriesFindMany: [{ id: 's-draft-1', businessStatus: 'DRAFT' }],
+      recipeFindMany: [],
+    });
+    await new RecipeCatalogPort(prismaWithDrafts).getCatalogIngredientStats();
+    expect(prismaWithDrafts.designRecipe.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { not: 'ARCHIVED' },
+        }),
+      }),
+    );
   });
 
   it('exposes read_catalog_ingredient_stats only to CATALOG and executes cleanly via executeTool', async () => {

@@ -36,6 +36,7 @@ describe('agent tools: knowledge v3', () => {
       'read_draft',
       'read_taxonomy',
       'read_series_stages',
+      'read_catalog_ingredient_stats',
       'find_food',
       'read_nutrition_profile',
       'read_order_recipes',

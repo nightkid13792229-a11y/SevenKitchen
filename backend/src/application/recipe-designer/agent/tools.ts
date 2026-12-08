@@ -942,7 +942,11 @@ export async function executeTool(
           }
           items.push({ nutritionFoodId, weightG });
         }
-        const summary = await context.port.previewMacros(items, context.plan);
+        const summary = await context.port.previewMacros(
+          items,
+          context.plan,
+          context.workingTargets,
+        );
         return ok(summary, summarizeMacroPreview(summary));
       }
 
@@ -971,6 +975,7 @@ export async function executeTool(
         const macroSummary = await context.port.previewMacros(
           previewItems,
           context.plan,
+          context.workingTargets,
         );
         const failingTargets = macroSummary.macroTargets.filter(
           (entry) =>
@@ -1232,7 +1237,10 @@ export async function executeTool(
               .filter(Boolean)
               .slice(0, 12)
           : [];
-        const trackOverrides = context.port.getLastTargetOverrides();
+        const trackOverrides =
+          context.workingTargets && context.workingTargets.length > 0
+            ? undefined
+            : context.port.getLastTargetOverrides();
         const before =
           trackNutrients.length > 0
             ? await context.port.assess(trackOverrides)

@@ -13,14 +13,21 @@ import type {
 } from '../recipe-designer.service';
 import { AgentToolError, type RecipeEditOp } from './agent-types';
 import type {
+  AssessmentOverrideSource,
   AssessmentTargetOverride,
   FediafAssessmentTarget,
 } from '../../../domain/recipe-designer/types';
 import type { AgentDesignContext } from './design-context.types';
 import type { AgentDogRecipeHistoryContext } from './dog-history';
 import type { DraftLaunchReadiness } from '../../../domain/recipe-designer/launch-readiness';
-import type { AgentNutritionPlan } from './propose-plan';
-import { buildPlanTargetOverrides } from './plan-target-overrides';
+import type {
+  AgentNutritionPlan,
+  AgentPlanConstraint,
+} from './propose-plan';
+import {
+  buildPlanTargetOverrides,
+  mergePlanAndWorkingTargetOverrides,
+} from './plan-target-overrides';
 import { scanForbiddenClaims } from '../recipe-copywriting-compliance';
 import {
   RecipeProductionStepsService,
@@ -228,6 +235,7 @@ export interface MacroPreviewSummary {
     max: number | null;
     unit: string;
     overriddenByPlan?: boolean;
+    overrideSource?: AssessmentOverrideSource;
   }>;
   macroMissingData: Array<{
     key: string;
@@ -1249,13 +1257,21 @@ export class RecipeDraftPort {
   async previewMacros(
     items: Array<{ nutritionFoodId: string; weightG: number }>,
     plan?: AgentNutritionPlan | null,
+    workingTargets?: AgentPlanConstraint[] | null,
   ): Promise<MacroPreviewSummary> {
     let overrides: AssessmentTargetOverride[] | undefined;
-    if (plan && plan.constraints.length > 0) {
+    if (
+      (plan && plan.constraints.length > 0) ||
+      (workingTargets && workingTargets.length > 0)
+    ) {
       const targets = await this.getAssessmentTargets();
-      const resolution = buildPlanTargetOverrides(plan, targets);
-      if (resolution.overrides.length > 0) {
-        overrides = resolution.overrides;
+      const merged = mergePlanAndWorkingTargetOverrides({
+        plan,
+        workingTargets,
+        targets,
+      });
+      if (merged.length > 0) {
+        overrides = merged;
       }
     }
     const result: any = await this.designer.assessNutritionItemsForAgent(
@@ -1753,8 +1769,8 @@ export class RecipeDraftPort {
       'moisture',
       'ash',
     ]);
-    const overrideKeySet = new Set(
-      (overrides ?? []).map((o) => String(o.nutrientKey).toLowerCase()),
+    const overrideByKey = new Map(
+      (overrides ?? []).map((o) => [String(o.nutrientKey).toLowerCase(), o]),
     );
     const groups: any[] = Array.isArray(assessment.groupedEntries)
       ? assessment.groupedEntries
@@ -1773,6 +1789,8 @@ export class RecipeDraftPort {
     const macroEntries = groups.filter(isMacroEntry);
     const macroTargets = macroEntries.map((entry) => {
       const key = String(entry.nutrientKey ?? entry.key ?? '');
+      const matchedOverride = overrideByKey.get(key.toLowerCase());
+      const overrideSource = matchedOverride?.overrideSource ?? entry.overrideSource;
       return {
         key,
         label: String(entry.label ?? entry.name ?? key),
@@ -1781,9 +1799,11 @@ export class RecipeDraftPort {
         min: toNumber(entry.minValue ?? entry.min),
         max: toNumber(entry.maxValue ?? entry.max),
         unit: String(entry.unit ?? ''),
-        ...(overrideKeySet.has(key.toLowerCase()) ||
-        entry.overriddenByPlan === true
-          ? { overriddenByPlan: true }
+        ...(matchedOverride || entry.overriddenByPlan === true
+          ? {
+              overriddenByPlan: true,
+              ...(overrideSource ? { overrideSource } : {}),
+            }
           : {}),
       };
     });

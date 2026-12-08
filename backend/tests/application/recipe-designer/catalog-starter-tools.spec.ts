@@ -1,10 +1,17 @@
 import {
+  BadRequestException,
+  ConflictException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import {
   getLifeStageFamily,
   isSameLifeStageFamily,
 } from '../../../src/domain/recipe-designer/series-stage-template';
 import { executeTool } from '../../../src/application/recipe-designer/agent/tools';
 import { RecipeCatalogPort } from '../../../src/application/recipe-designer/agent/catalog-port';
+import { RecipeDraftPort } from '../../../src/application/recipe-designer/agent/draft-port';
 import { RecipeAgentService } from '../../../src/application/recipe-designer/agent/recipe-agent.service';
+import { RecipeAgentController } from '../../../src/interfaces/controllers/recipe-agent.controller';
 import { AgentToolError } from '../../../src/application/recipe-designer/agent/agent-types';
 
 describe('Task 4: Life-Stage Family, propose_catalog_starter, record_working_targets & confirmCatalogStarter', () => {
@@ -276,6 +283,54 @@ describe('Task 4: Life-Stage Family, propose_catalog_starter, record_working_tar
       expect(data.selection.catalogMode).toBe('SPECIAL');
       expect(data.plan.constraints).toHaveLength(1);
     });
+
+    it('rejects mismatched ingredientId vs nutritionFoodId and deduplicates duplicate ingredients', async () => {
+      const catalog = makeCatalogWithVerifiedFoods();
+      const mismatchOutcome = await executeTool(
+        'propose_catalog_starter',
+        {
+          catalogMode: 'ROUTINE',
+          summary: '测试冲突 ID',
+          items: [
+            {
+              name: '鳕鱼',
+              ingredientId: 'ing-cod',
+              nutritionFoodId: 'nf-shiitake',
+              category11: '主蛋白',
+              reason: '测试不匹配',
+            },
+          ],
+        },
+        {
+          port: {} as any,
+          catalog,
+          knowledge: {} as any,
+          onAsk: jest.fn(),
+        },
+      );
+      expect(mismatchOutcome.ok).toBe(false);
+      expect(mismatchOutcome.error?.code).toBe('INVALID_CATALOG_STARTER_ITEMS');
+
+      const dedupOutcome = await executeTool(
+        'propose_catalog_starter',
+        {
+          catalogMode: 'ROUTINE',
+          summary: '测试去重',
+          items: [
+            { name: '鳕鱼', category11: '主蛋白', reason: 'A' },
+            { name: '鳕鱼', category11: '主蛋白', reason: 'B' },
+          ],
+        },
+        {
+          port: {} as any,
+          catalog,
+          knowledge: {} as any,
+          onAsk: jest.fn(),
+        },
+      );
+      expect(dedupOutcome.ok).toBe(true);
+      expect((dedupOutcome.data as any).selection.items).toHaveLength(1);
+    });
   });
 
   describe('confirmCatalogStarter', () => {
@@ -304,9 +359,11 @@ describe('Task 4: Life-Stage Family, propose_catalog_starter, record_working_tar
             selectionConfirmedAt: null,
             ...sessionOverrides,
           }),
+          update: jest.fn().mockResolvedValue({}),
           updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         },
         designRecipe: {
+          update: jest.fn().mockResolvedValue({}),
           updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         },
       };
@@ -347,7 +404,10 @@ describe('Task 4: Life-Stage Family, propose_catalog_starter, record_working_tar
           data: expect.objectContaining({
             phase: 'DESIGN',
             designStage: 'FOOD',
+            plan: Prisma.DbNull,
             planConfirmedAt: null,
+            planSourceDraftId: null,
+            citationAudit: Prisma.DbNull,
             selectionConfirmedAt: expect.any(Date),
           }),
         }),
@@ -414,6 +474,204 @@ describe('Task 4: Life-Stage Family, propose_catalog_starter, record_working_tar
         }),
       );
       expect(service.startOrQueue).toHaveBeenCalled();
+    });
+
+    it('enforces all confirmCatalogStarter guards and selection validation', async () => {
+      const baseRoutine = {
+        catalogMode: 'ROUTINE',
+        summary: '日常方案',
+        items: [
+          {
+            kind: 'FOOD',
+            name: '鳕鱼',
+            ingredientId: 'ing-cod',
+            nutritionFoodId: 'nf-cod',
+            reason: '主蛋白',
+            dataStatus: 'AVAILABLE',
+          },
+          {
+            kind: 'FOOD',
+            name: '南瓜',
+            ingredientId: 'ing-pumpkin',
+            nutritionFoodId: 'nf-pumpkin',
+            reason: '蔬果',
+            dataStatus: 'AVAILABLE',
+          },
+        ],
+      };
+
+      // 1. Rejects ORDER drafts
+      const orderService = buildServiceForConfirm({ selection: baseRoutine });
+      orderService.designer.getDraft.mockResolvedValueOnce({
+        id: 'draft-1',
+        series: { id: 'series-1', designMode: 'ORDER' },
+      });
+      await expect(
+        orderService.confirmCatalogStarter(
+          'draft-1',
+          { userId: 'staff-1', role: 'STAFF' },
+          'APPROVE',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // 2. CONTINUE transitions status to WAITING_USER without advancing phase
+      const continueService = buildServiceForConfirm({
+        phase: 'SELECT',
+        status: 'RUNNING',
+        selection: baseRoutine,
+      });
+      await expect(
+        continueService.confirmCatalogStarter(
+          'draft-1',
+          { userId: 'staff-1', role: 'STAFF' },
+          'CONTINUE',
+        ),
+      ).resolves.toEqual({ phase: 'SELECT' });
+      expect(continueService.prisma.recipeDesignAgentSession.updateMany).not.toHaveBeenCalled();
+
+      // 3. Active RUNNING session throws ConflictException
+      const runningService = buildServiceForConfirm({
+        status: 'RUNNING',
+        selection: baseRoutine,
+      });
+      runningService.active.add('draft-1');
+      await expect(
+        runningService.confirmCatalogStarter(
+          'draft-1',
+          { userId: 'staff-1', role: 'STAFF' },
+          'APPROVE',
+        ),
+      ).rejects.toThrow(ConflictException);
+
+      // 4. Rejects non-SELECT phase
+      const wrongPhaseService = buildServiceForConfirm({
+        phase: 'PLAN',
+        selection: baseRoutine,
+      });
+      await expect(
+        wrongPhaseService.confirmCatalogStarter(
+          'draft-1',
+          { userId: 'staff-1', role: 'STAFF' },
+          'APPROVE',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // 5. Rejects unanswered ask
+      const unansweredAskService = buildServiceForConfirm({
+        selection: baseRoutine,
+      });
+      unansweredAskService.prisma.recipeDesignAgentMessage = {
+        findMany: jest.fn().mockResolvedValue([
+          { role: 'USER', toolName: null },
+          { role: 'TOOL', toolName: 'ask' },
+        ]),
+      };
+      await expect(
+        unansweredAskService.confirmCatalogStarter(
+          'draft-1',
+          { userId: 'staff-1', role: 'STAFF' },
+          'APPROVE',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // 6. Rejects legacy propose_selection payloads without catalogMode
+      const legacyService = buildServiceForConfirm({
+        selection: {
+          summary: '旧版选材',
+          items: baseRoutine.items,
+        },
+      });
+      await expect(
+        legacyService.confirmCatalogStarter(
+          'draft-1',
+          { userId: 'staff-1', role: 'STAFF' },
+          'APPROVE',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // 7. Rejects SPECIAL without valid non-empty plan
+      const missingPlanService = buildServiceForConfirm({
+        selection: { ...baseRoutine, catalogMode: 'SPECIAL' },
+        plan: { summary: '空', constraints: [], nonNutrient: [] },
+      });
+      await expect(
+        missingPlanService.confirmCatalogStarter(
+          'draft-1',
+          { userId: 'staff-1', role: 'STAFF' },
+          'APPROVE',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // 8. Rejects empty itemNames and stale itemNames, filters valid subset
+      const emptyFilterService = buildServiceForConfirm({ selection: baseRoutine });
+      await expect(
+        emptyFilterService.confirmCatalogStarter(
+          'draft-1',
+          { userId: 'staff-1', role: 'STAFF' },
+          'APPROVE',
+          [],
+        ),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        emptyFilterService.confirmCatalogStarter(
+          'draft-1',
+          { userId: 'staff-1', role: 'STAFF' },
+          'APPROVE',
+          ['不存在'],
+        ),
+      ).rejects.toThrow(ConflictException);
+
+      await expect(
+        emptyFilterService.confirmCatalogStarter(
+          'draft-1',
+          { userId: 'staff-1', role: 'STAFF' },
+          'APPROVE',
+          ['鳕鱼'],
+        ),
+      ).resolves.toEqual({ phase: 'DESIGN' });
+      expect(
+        emptyFilterService.prisma.recipeDesignAgentSession.updateMany,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            selection: expect.objectContaining({
+              items: [expect.objectContaining({ name: '鳕鱼' })],
+            }),
+          }),
+        }),
+      );
+
+      // 9. Rejects MISSING dataStatus items
+      const missingDataService = buildServiceForConfirm({
+        selection: {
+          ...baseRoutine,
+          items: [{ ...baseRoutine.items[0], dataStatus: 'MISSING' }],
+        },
+      });
+      await expect(
+        missingDataService.confirmCatalogStarter(
+          'draft-1',
+          { userId: 'staff-1', role: 'STAFF' },
+          'APPROVE',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // 10. Controller rejects malformed body fields
+      const controller = new RecipeAgentController({} as any);
+      await expect(
+        controller.confirmCatalogStarter(
+          'draft-1',
+          { decision: 'APPROVE', itemNames: 'not-array' as any },
+          { userId: 'staff-1', role: 'STAFF' } as any,
+        ),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        controller.confirmCatalogStarter(
+          'draft-1',
+          { decision: 'BAD' as any },
+          { userId: 'staff-1', role: 'STAFF' } as any,
+        ),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 
@@ -499,6 +757,363 @@ describe('Task 4: Life-Stage Family, propose_catalog_starter, record_working_tar
 
       expect(outcome.ok).toBe(false);
       expect(outcome.error?.message).toContain('revise_plan');
+    });
+
+    it('merges distinct keys, supports replaceExisting=true, and rejects tightening or alias overlaps with formal plan constraints', async () => {
+      const mergedOutcome = await executeTool(
+        'record_working_targets',
+        {
+          targets: [
+            {
+              key: 'fat',
+              label: '粗脂肪',
+              min: null,
+              max: 20,
+              unit: 'PERCENT_DM',
+            },
+          ],
+        },
+        {
+          port: {} as any,
+          catalog: {} as any,
+          knowledge: {} as any,
+          onAsk: jest.fn(),
+          plan: null,
+          hasConfirmedPlan: false,
+          workingTargets: [
+            {
+              key: 'protein',
+              label: '粗蛋白',
+              min: 28,
+              max: null,
+              unit: 'PERCENT_DM',
+              basis: '高蛋白',
+              source: '营养师本次调整指定',
+              hard: false,
+            },
+          ],
+        } as any,
+      );
+      expect(mergedOutcome.ok).toBe(true);
+      expect((mergedOutcome.data as any).workingTargets).toHaveLength(2);
+
+      const replacedOutcome = await executeTool(
+        'record_working_targets',
+        {
+          replaceExisting: true,
+          targets: [
+            {
+              key: 'fat',
+              label: '粗脂肪',
+              min: null,
+              max: 18,
+              unit: 'PERCENT_DM',
+            },
+          ],
+        },
+        {
+          port: {} as any,
+          catalog: {} as any,
+          knowledge: {} as any,
+          onAsk: jest.fn(),
+          plan: null,
+          hasConfirmedPlan: false,
+          workingTargets: [
+            {
+              key: 'protein',
+              label: '粗蛋白',
+              min: 28,
+              max: null,
+              unit: 'PERCENT_DM',
+              basis: '高蛋白',
+              source: '营养师本次调整指定',
+              hard: false,
+            },
+          ],
+        } as any,
+      );
+      expect(replacedOutcome.ok).toBe(true);
+      expect((replacedOutcome.data as any).workingTargets).toHaveLength(1);
+      expect((replacedOutcome.data as any).workingTargets[0].key).toBe('fat');
+
+      // Tightening (14 -> 12) + alias key (crudeFat vs fat) + hard: false must all route to revise_plan
+      const tightenOutcome = await executeTool(
+        'record_working_targets',
+        {
+          targets: [
+            {
+              key: 'crudeFat',
+              label: '粗脂肪',
+              min: null,
+              max: 12,
+              unit: 'PERCENT_DM',
+            },
+          ],
+        },
+        {
+          port: {} as any,
+          catalog: {} as any,
+          knowledge: {} as any,
+          onAsk: jest.fn(),
+          hasConfirmedPlan: true,
+          plan: {
+            summary: '控制脂肪方案',
+            constraints: [
+              {
+                key: 'fat',
+                label: '粗脂肪',
+                min: null,
+                max: 14,
+                unit: 'PERCENT_DM',
+                source: 'SACN5',
+                basis: '控脂',
+                hard: false,
+              },
+            ],
+            nonNutrient: [],
+          },
+          workingTargets: [],
+        } as any,
+      );
+      expect(tightenOutcome.ok).toBe(false);
+      expect(tightenOutcome.error?.code).toBe('CONFLICTS_WITH_CONFIRMED_PLAN');
+      expect(tightenOutcome.error?.message).toContain('revise_plan');
+    });
+  });
+
+  describe('workingTargets evaluation parity & getSession exposure', () => {
+    it('merges plan + workingTargets in RecipeDraftPort.previewMacros and finish_food_stage', async () => {
+      const assessNutritionItemsForAgent = jest.fn().mockResolvedValue({
+        contentRevision: 2,
+        totalWeightG: 500,
+        assessment: {
+          totalEnergyKcal: 800,
+          totalDryMatterG: 150,
+          macroMetrics: {
+            crudeProtein: { total: 40, dryMatterPercent: 26.7 },
+            fat: { total: 30, dryMatterPercent: 20 },
+            carbohydrate: { total: 10, dryMatterPercent: 6.7 },
+          },
+          groupedEntries: [
+            {
+              nutrientKey: 'fat',
+              label: '粗脂肪',
+              category: 'MACROS',
+              status: 'EXCESS',
+              currentValue: 20,
+              minValue: 5.5,
+              maxValue: 16,
+              unit: '% DM',
+              overriddenByPlan: true,
+              overrideSource: 'WORKING_TARGET',
+            },
+          ],
+        },
+      });
+      const designer: any = {
+        getDraftAssessmentTargets: jest.fn().mockResolvedValue([
+          {
+            nutrientKey: 'sodium',
+            label: '钠',
+            unit: 'g',
+            expressionBasis: 'PER_1000_KCAL_ME',
+            minValue: 0.25,
+            maxValue: null,
+          },
+          {
+            nutrientKey: 'fat',
+            label: '粗脂肪',
+            unit: 'g',
+            expressionBasis: 'PER_100G_DRY_MATTER',
+            minValue: 5.5,
+            maxValue: null,
+          },
+        ]),
+        assessNutritionItemsForAgent,
+      };
+      const port = new RecipeDraftPort(
+        designer,
+        { userId: 'staff-1' } as any,
+        'draft-1',
+      );
+      const formalPlan = {
+        summary: '低钠方案',
+        constraints: [
+          {
+            key: 'sodium',
+            label: '钠',
+            min: null,
+            max: 1.5,
+            unit: 'PER_1000_KCAL',
+            source: 'SACN5',
+            basis: '限钠',
+            hard: true,
+          },
+        ],
+        nonNutrient: [],
+      };
+      const workingTargets = [
+        {
+          key: 'fat',
+          label: '粗脂肪',
+          min: null,
+          max: 16,
+          unit: 'PERCENT_DM',
+          basis: '本次限脂',
+          source: '营养师本次调整指定',
+          hard: false,
+        },
+      ];
+
+      const summary = await port.previewMacros(
+        [{ nutritionFoodId: 'nf-cod', weightG: 500 }],
+        formalPlan as any,
+        workingTargets as any,
+      );
+
+      expect(assessNutritionItemsForAgent).toHaveBeenCalledWith(
+        'draft-1',
+        { userId: 'staff-1' },
+        [{ nutritionFoodId: 'nf-cod', weightG: 500 }],
+        expect.arrayContaining([
+          expect.objectContaining({
+            nutrientKey: 'sodium',
+            overrideSource: 'PLAN',
+            maxValue: 1.5,
+          }),
+          expect.objectContaining({
+            nutrientKey: 'fat',
+            overrideSource: 'WORKING_TARGET',
+            maxValue: 16,
+          }),
+        ]),
+      );
+      expect(summary.macroTargets[0]).toMatchObject({
+        key: 'fat',
+        status: 'EXCESS',
+        overrideSource: 'WORKING_TARGET',
+      });
+
+      // finish_food_stage must forward workingTargets and block if macro target fails
+      (port as any).readDraft = jest.fn().mockResolvedValue({
+        items: [
+          {
+            itemId: 'i1',
+            name: '鳕鱼',
+            type: 'FOOD',
+            nutritionFoodId: 'nf-cod',
+            weightG: 500,
+          },
+        ],
+      });
+      const stageOutcome = await executeTool(
+        'finish_food_stage',
+        {},
+        {
+          port,
+          catalog: {} as any,
+          knowledge: {} as any,
+          onAsk: jest.fn(),
+          plan: formalPlan as any,
+          workingTargets: workingTargets as any,
+        },
+      );
+      expect(stageOutcome.ok).toBe(false);
+      expect(stageOutcome.error?.code).toBe('MACROS_OUT_OF_RANGE');
+
+      // edit_recipe(trackNutrients) must NOT force plan-only lastTargetOverrides when workingTargets exist
+      (port as any).lastTargetOverrides = [{ nutrientKey: 'sodium', overrideSource: 'PLAN' }];
+      (port as any).assess = jest.fn().mockResolvedValue({
+        isCompliant: true,
+        contentRevision: 3,
+        totalEnergyKcal: 800,
+        counts: { compliant: 10, deficient: 0, excess: 0, missingData: 0 },
+        gaps: [],
+      });
+      (port as any).editRecipe = jest.fn().mockResolvedValue([{ ok: true, message: 'updated' }]);
+      await executeTool(
+        'edit_recipe',
+        {
+          ops: [{ op: 'set_weight', itemId: 'i1', weightG: 450 }],
+          trackNutrients: ['fat'],
+        },
+        {
+          port,
+          catalog: {} as any,
+          knowledge: {} as any,
+          onAsk: jest.fn(),
+          plan: formalPlan as any,
+          workingTargets: workingTargets as any,
+          designStage: 'FOOD',
+        },
+      );
+      expect((port as any).assess).toHaveBeenCalledWith(undefined);
+    });
+
+    it('exposes workingTargets in getSession() when present and returns [] when !session with inheritableSeriesPlan', async () => {
+      const service = Object.create(RecipeAgentService.prototype) as any;
+      service.active = new Set();
+      service.designer = {
+        getDraft: jest.fn().mockResolvedValue({
+          id: 'draft-1',
+          seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+          fediafDogScenario: 'ADULT_MER_95',
+          contentRevision: 1,
+          series: { id: 'series-1', designMode: 'CATALOG' },
+        }),
+      };
+      service.findInheritableSeriesStagePlan = jest.fn().mockResolvedValue(null);
+      service.canRevertRun = jest.fn().mockResolvedValue(false);
+      service.prisma = {
+        recipeDesignAgentSession: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'sess-1',
+            phase: 'DESIGN',
+            status: 'WAITING_USER',
+            designStage: 'FOOD',
+            plan: null,
+            workingTargets: [
+              {
+                key: 'fat',
+                label: '粗脂肪',
+                min: null,
+                max: 20,
+                unit: 'PERCENT_DM',
+                basis: '控脂',
+                source: '营养师本次调整指定',
+                hard: false,
+              },
+            ],
+          }),
+        },
+        recipeDesignAgentMessage: {
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+      };
+
+      const withSession = await service.getSession('draft-1', {
+        userId: 'staff-1',
+        role: 'STAFF',
+      });
+      expect(withSession.workingTargets).toHaveLength(1);
+      expect(withSession.workingTargets[0].key).toBe('fat');
+
+      service.prisma.recipeDesignAgentSession.findFirst.mockResolvedValueOnce(null);
+      service.findInheritableSeriesStagePlan.mockResolvedValueOnce({
+        draftId: 'adult-1',
+        lifeStage: 'HIGH_ACTIVITY_ADULT',
+        lifeStageLabel: '成年活跃犬',
+        name: '鳕鱼成年',
+        isRecommendedTemplate: true,
+        confirmedAt: '2026-12-09T00:00:00Z',
+        plan: { constraints: [], nonNutrient: [], summary: 's' },
+      });
+      const withoutSession = await service.getSession('draft-1', {
+        userId: 'staff-1',
+        role: 'STAFF',
+      });
+      expect(withoutSession.workingTargets).toEqual([]);
+      expect(withoutSession.inheritableSeriesPlan?.sourceDraftId).toBe('adult-1');
     });
   });
 });

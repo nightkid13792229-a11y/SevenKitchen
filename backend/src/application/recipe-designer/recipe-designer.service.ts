@@ -177,10 +177,7 @@ import {
   toAgentDogRecipeHistory,
 } from './agent/dog-history';
 import type { AgentDogRecipeHistoryContext } from './agent/dog-history';
-import {
-  buildPlanTargetOverrides,
-  buildWorkingTargetOverrides,
-} from './agent/plan-target-overrides';
+import { mergePlanAndWorkingTargetOverrides } from './agent/plan-target-overrides';
 import { buildPublishedClinicalAdjustments } from '../../domain/recipe-designer/published-nutrition-report';
 import type {
   AgentNutritionPlan,
@@ -8854,50 +8851,27 @@ export class RecipeDesignerService {
       }
 
       const plan = session.plan as unknown as AgentNutritionPlan | null;
-      const hasActivePlan = Boolean(
-        (session.planConfirmedAt || session.phase === 'DESIGN') &&
-          plan &&
-          Array.isArray(plan.constraints) &&
-          plan.constraints.length > 0,
-      );
-      const planOverrides = hasActivePlan
-        ? buildPlanTargetOverrides(plan!, baseTargets).overrides
-        : [];
-
-      const workingTargetsRaw = session.workingTargets;
-      const hasWorkingTargets =
-        mode === 'DESIGN' &&
-        session.phase === 'DESIGN' &&
-        Array.isArray(workingTargetsRaw) &&
-        workingTargetsRaw.length > 0;
-      let workingOverrides: AssessmentTargetOverride[] = [];
-      if (hasWorkingTargets) {
-        try {
-          const coveredKeys = new Set(
-            planOverrides.map((override) => override.nutrientKey.toLowerCase()),
-          );
-          const dedupedWorking = new Map<string, AssessmentTargetOverride>();
-          for (const override of buildWorkingTargetOverrides(
-            workingTargetsRaw as unknown as AgentPlanConstraint[],
-            baseTargets,
-          ).overrides) {
-            const key = override.nutrientKey.toLowerCase();
-            if (!coveredKeys.has(key)) {
-              dedupedWorking.set(key, override);
-            }
-          }
-          workingOverrides = Array.from(dedupedWorking.values());
-        } catch (error) {
+      const combinedOverrides = mergePlanAndWorkingTargetOverrides({
+        plan,
+        workingTargets: Array.isArray(session.workingTargets)
+          ? (session.workingTargets as unknown as AgentPlanConstraint[])
+          : null,
+        targets: baseTargets,
+        includePlan: Boolean(
+          (session.planConfirmedAt || session.phase === 'DESIGN') &&
+            plan &&
+            Array.isArray(plan.constraints) &&
+            plan.constraints.length > 0,
+        ),
+        includeWorkingTargets: mode === 'DESIGN' && session.phase === 'DESIGN',
+        onWorkingTargetError: (error) => {
           this.logger.warn(
             `草稿 ${id} 设计期调整目标解析失败，仅保留正式方案与 FEDIAF 基准：${
               error instanceof Error ? error.message : String(error)
             }`,
           );
-          workingOverrides = [];
-        }
-      }
-
-      const combinedOverrides = [...planOverrides, ...workingOverrides];
+        },
+      });
       if (combinedOverrides.length === 0) {
         return baseTargets;
       }

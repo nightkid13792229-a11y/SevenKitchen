@@ -48,6 +48,29 @@ const CANONICAL_NUTRIENT_KEYS: Record<string, string> = {
   protein: 'protein',
   crudeprotein: 'protein',
   crude_protein: 'protein',
+  fiber: 'fiber',
+  crudefiber: 'fiber',
+  crude_fiber: 'fiber',
+  carbohydrate: 'carbohydrate',
+  carbohydrates: 'carbohydrate',
+  nfe: 'carbohydrate',
+  calcium: 'calcium',
+  phosphorus: 'phosphorus',
+  sodium: 'sodium',
+  potassium: 'potassium',
+  magnesium: 'magnesium',
+  iron: 'iron',
+  copper: 'copper',
+  zinc: 'zinc',
+  manganese: 'manganese',
+  selenium: 'selenium',
+  iodine: 'iodine',
+  vitamina: 'vitaminA',
+  vitamin_a: 'vitaminA',
+  vitamind: 'vitaminD',
+  vitamin_d: 'vitaminD',
+  vitamine: 'vitaminE',
+  vitamin_e: 'vitaminE',
   capratio: 'caPRatio',
   calciumphosphorusratio: 'caPRatio',
   ca_p_ratio: 'caPRatio',
@@ -344,45 +367,16 @@ export function normalizeCatalogStarterInput(raw: unknown): {
   };
 }
 
-function checkWorkingTargetConflict(
-  working: AgentPlanConstraint,
-  formal: AgentPlanConstraint,
+/**
+ * 正式营养方案（`PLAN`）在评估解析中永远独占其覆盖的营养素键；
+ * 任何同营养素键（含软约束或进一步收紧）若写进 `workingTargets` 都会被正式方案屏蔽，
+ * 因此统一判为冲突，必须引导模型走 `revise_plan` 修改正式方案。
+ */
+function conflictsWithFormalPlanConstraint(
+  _working: AgentPlanConstraint,
+  _formal: AgentPlanConstraint,
 ): boolean {
-  if (formal.hard === false) return false;
-  const formalUnit = formal.unit.trim().toUpperCase();
-  const workingUnit = working.unit.trim().toUpperCase();
-  const formalNutrientUnit = (formal.nutrientUnit ?? '').trim().toLowerCase();
-  const workingNutrientUnit = (working.nutrientUnit ?? '').trim().toLowerCase();
-  if (formalUnit !== workingUnit || formalNutrientUnit !== workingNutrientUnit) {
-    return true;
-  }
-  if (
-    formal.max !== null &&
-    (working.max === null || working.max > formal.max)
-  ) {
-    return true;
-  }
-  if (
-    formal.min !== null &&
-    (working.min === null || working.min < formal.min)
-  ) {
-    return true;
-  }
-  if (
-    formal.max !== null &&
-    working.min !== null &&
-    working.min > formal.max
-  ) {
-    return true;
-  }
-  if (
-    formal.min !== null &&
-    working.max !== null &&
-    working.max < formal.min
-  ) {
-    return true;
-  }
-  return false;
+  return true;
 }
 
 export function normalizeWorkingTargetsInput(
@@ -452,12 +446,12 @@ export function normalizeWorkingTargetsInput(
       const conflictingFormal = formalConstraints.find(
         (formal) =>
           canonicalNutrientKey(formal.key) === wCanon &&
-          checkWorkingTargetConflict(working, formal),
+          conflictsWithFormalPlanConstraint(working, formal),
       );
       if (conflictingFormal) {
         throw new AgentToolError(
           'CONFLICTS_WITH_CONFIRMED_PLAN',
-          `「${working.label}」调整目标与已确认正式方案的硬约束（${conflictingFormal.label}）冲突；如需突破或改写正式方案，请改用 revise_plan 提交方案修订对比确认卡。`,
+          `「${working.label}」已在正式营养方案中设为约束（${conflictingFormal.label}），如需改写或收紧该指标请改用 revise_plan 提交方案修订对比确认卡；record_working_targets 仅用于补充正式方案未包含的调整目标。`,
         );
       }
     }

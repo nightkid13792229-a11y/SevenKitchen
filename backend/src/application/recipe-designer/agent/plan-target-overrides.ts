@@ -54,6 +54,61 @@ export function buildWorkingTargetOverrides(
   );
 }
 
+/**
+ * 合并正式营养方案（`PLAN`）与设计期内部调整目标（`WORKING_TARGET`）。
+ *
+ * - 正式 `PLAN` 永远优先生效（`overrideSource: 'PLAN'`）；
+ * - `WORKING_TARGET` 仅补充正式方案未覆盖的营养素，且按同一评估目标键去重，后项覆盖前项；
+ * - 若 `workingTargets` 解析异常，仅忽略设计期目标而保留正式方案，调用方可通过 `onWorkingTargetError` 记日志。
+ */
+export function mergePlanAndWorkingTargetOverrides(input: {
+  plan?: AgentNutritionPlan | null;
+  workingTargets?: AgentPlanConstraint[] | null;
+  targets: FediafAssessmentTarget[];
+  includePlan?: boolean;
+  includeWorkingTargets?: boolean;
+  onWorkingTargetError?: (error: unknown) => void;
+}): AssessmentTargetOverride[] {
+  const includePlan = input.includePlan ?? true;
+  const includeWorkingTargets = input.includeWorkingTargets ?? true;
+  const planOverrides =
+    includePlan &&
+    input.plan &&
+    Array.isArray(input.plan.constraints) &&
+    input.plan.constraints.length > 0
+      ? buildPlanTargetOverrides(input.plan, input.targets).overrides
+      : [];
+
+  let workingOverrides: AssessmentTargetOverride[] = [];
+  if (
+    includeWorkingTargets &&
+    Array.isArray(input.workingTargets) &&
+    input.workingTargets.length > 0
+  ) {
+    try {
+      const coveredKeys = new Set(
+        planOverrides.map((override) => override.nutrientKey.toLowerCase()),
+      );
+      const dedupedWorking = new Map<string, AssessmentTargetOverride>();
+      for (const override of buildWorkingTargetOverrides(
+        input.workingTargets,
+        input.targets,
+      ).overrides) {
+        const key = override.nutrientKey.toLowerCase();
+        if (!coveredKeys.has(key)) {
+          dedupedWorking.set(key, override);
+        }
+      }
+      workingOverrides = Array.from(dedupedWorking.values());
+    } catch (error) {
+      input.onWorkingTargetError?.(error);
+      workingOverrides = [];
+    }
+  }
+
+  return [...planOverrides, ...workingOverrides];
+}
+
 function buildConstraintTargetOverrides(
   constraints: AgentPlanConstraint[],
   targets: FediafAssessmentTarget[],

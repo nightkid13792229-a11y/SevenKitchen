@@ -367,6 +367,7 @@ export class RecipeAgentService implements OnModuleInit {
           runActive: false,
           canRevert: false,
           designStage: 'FOOD',
+          workingTargets: [],
           lastConfirmedOrderPlan,
           inheritableSeriesPlan: null,
         };
@@ -378,6 +379,7 @@ export class RecipeAgentService implements OnModuleInit {
           runActive: false,
           canRevert: false,
           designStage: 'FOOD',
+          workingTargets: [],
           lastConfirmedOrderPlan: null,
           inheritableSeriesPlan,
         };
@@ -657,10 +659,34 @@ export class RecipeAgentService implements OnModuleInit {
     if (current !== 'SELECT') {
       throw new BadRequestException('当前不在通用食谱起手提案确认阶段');
     }
+    if (this.prisma.recipeDesignAgentMessage?.findMany) {
+      const recentMessages =
+        await this.prisma.recipeDesignAgentMessage.findMany({
+          where: {
+            sessionId: session.id,
+            OR: [{ role: 'USER' }, { role: 'TOOL', toolName: 'ask' }],
+          },
+          orderBy: { seq: 'asc' },
+          select: { role: true, toolName: true },
+        });
+      if (hasUnansweredAskAfterLastUser(recentMessages)) {
+        throw new BadRequestException(
+          '还有待确认问题尚未回答，请先完成选择后再确认起手提案',
+        );
+      }
+    }
     const stored = session.selection as unknown as CatalogStarterProposal | null;
     const storedItems = Array.isArray(stored?.items) ? stored!.items : [];
     if (!stored || storedItems.length === 0) {
       throw new BadRequestException('还没有提交通用食谱起手食材提案');
+    }
+    if (
+      stored.catalogMode !== 'ROUTINE' &&
+      stored.catalogMode !== 'SPECIAL'
+    ) {
+      throw new BadRequestException(
+        '当前会话使用的是旧版选材卡片，请使用选材确认入口完成确认',
+      );
     }
 
     let nextSelection: CatalogStarterProposal = stored;
@@ -697,9 +723,17 @@ export class RecipeAgentService implements OnModuleInit {
       );
     }
 
-    const catalogMode =
-      stored.catalogMode === 'SPECIAL' ? 'SPECIAL' : 'ROUTINE';
-    if (catalogMode === 'SPECIAL' && !session.plan) {
+    const catalogMode = stored.catalogMode;
+    const storedPlan = session.plan as unknown as AgentNutritionPlan | null;
+    const hasNonEmptySpecialPlan = Boolean(
+      storedPlan &&
+        typeof storedPlan === 'object' &&
+        ((Array.isArray(storedPlan.constraints) &&
+          storedPlan.constraints.length > 0) ||
+          (Array.isArray(storedPlan.nonNutrient) &&
+            storedPlan.nonNutrient.length > 0)),
+    );
+    if (catalogMode === 'SPECIAL' && !hasNonEmptySpecialPlan) {
       throw new BadRequestException(
         '特殊健康需求起手提案缺少营养约束方案，请让 AI 重新提交',
       );
@@ -716,7 +750,16 @@ export class RecipeAgentService implements OnModuleInit {
         ...(Array.isArray(itemNames)
           ? { selection: nextSelection as never }
           : {}),
-        planConfirmedAt: catalogMode === 'SPECIAL' ? now : null,
+        ...(catalogMode === 'ROUTINE'
+          ? {
+              plan: Prisma.DbNull,
+              planConfirmedAt: null,
+              planSourceDraftId: null,
+              citationAudit: Prisma.DbNull,
+            }
+          : {
+              planConfirmedAt: now,
+            }),
         selectionConfirmedAt: now,
         phase: 'DESIGN',
         designStage: 'FOOD',
@@ -2105,7 +2148,7 @@ export class RecipeAgentService implements OnModuleInit {
           return rest;
         })()
       : null;
-    const hasConfirmedPlan = Boolean(planRow?.planConfirmedAt);
+    let hasConfirmedPlan = Boolean(planRow?.planConfirmedAt);
     let currentWorkingTargets: AgentPlanConstraint[] = Array.isArray(
       (planRow as any)?.workingTargets,
     )
@@ -2363,7 +2406,8 @@ export class RecipeAgentService implements OnModuleInit {
       const hasCardProposal = calls.some(
         (call) =>
           call.function.name === 'propose_plan' ||
-          call.function.name === 'propose_selection',
+          call.function.name === 'propose_selection' ||
+          call.function.name === 'propose_catalog_starter',
       );
       if (response.content && !hasCardProposal) {
         await this.appendMessage(sessionId, 'ASSISTANT', response.content);
@@ -2466,7 +2510,7 @@ export class RecipeAgentService implements OnModuleInit {
             },
             activeDesignStage ?? null,
             seriesId,
-            hasConfirmedPlan,
+            hasConfirmedPlan || (phase === 'DESIGN' && Boolean(currentPlan)),
             currentWorkingTargets,
           );
           outcome = result.outcome;
@@ -2475,22 +2519,29 @@ export class RecipeAgentService implements OnModuleInit {
           // 方案阶段兜底：如果模型仍把未决的「待确认」问题写进方案 rationale，
           // 拦截一次让模型要么先走 ask 多步骤选择器问清，要么直接定案去掉「待确认」。
           if (
-            phase === 'PLAN' &&
             !forcedTool &&
-            call.function.name === 'propose_plan' &&
             outcome.ok &&
-            planPendingQuestionRepairs < 1
+            planPendingQuestionRepairs < 1 &&
+            ((phase === 'PLAN' && call.function.name === 'propose_plan') ||
+              (phase === 'SELECT' &&
+                call.function.name === 'propose_catalog_starter'))
           ) {
-            const proposed = outcome.data as AgentNutritionPlan;
+            const proposed =
+              call.function.name === 'propose_catalog_starter'
+                ? ((outcome.data as { plan?: AgentNutritionPlan | null })
+                    ?.plan ?? null)
+                : (outcome.data as AgentNutritionPlan);
             const pendingQuestions = extractRationalePendingQuestions(
               proposed?.rationale,
             );
             if (pendingQuestions.length > 0) {
               planPendingQuestionRepairs += 1;
               const preview = pendingQuestions.slice(0, 3).join('；');
-              const guidance = hasAnsweredAskInPlan
-                ? `你刚提交的方案理由里仍带有「待确认」问题（${preview}）。本会话方案阶段已经向用户确认过并收到回答，请不要再新增待确认问题；请结合已有信息直接定案、删掉「待确认」段落后重新调用 propose_plan。`
-                : `你刚提交的方案理由里仍带有「待确认」问题（${preview}）。请不要把未决问题塞进方案卡片：如果这些问题真的会影响营养方案方向或约束数值，请改用 ask 工具（用 questions 数组一次性给出 1–4 道带选项的选择题，前端会展示成多步骤选择器）等用户选完再提交方案；如果只是可自行决定的次要细节，请直接做出合理决定、删掉「待确认」段落后重新调用 propose_plan。`;
+              const retryTool = call.function.name;
+              const guidance =
+                hasAnsweredAskInPlan && call.function.name === 'propose_plan'
+                  ? `你刚提交的方案理由里仍带有「待确认」问题（${preview}）。本会话方案阶段已经向用户确认过并收到回答，请不要再新增待确认问题；请结合已有信息直接定案、删掉「待确认」段落后重新调用 propose_plan。`
+                  : `你刚提交的方案理由里仍带有「待确认」问题（${preview}）。请不要把未决问题塞进提案卡片：如果这些问题真的会影响营养方案方向或约束数值，请改用 ask 工具（用 questions 数组一次性给出 1–4 道带选项的选择题，前端会展示成多步骤选择器）等用户选完再提交方案；如果只是可自行决定的次要细节，请直接做出合理决定、删掉「待确认」段落后重新调用 ${retryTool}。`;
               outcome = {
                 ok: false,
                 error: {
@@ -2773,6 +2824,7 @@ export class RecipeAgentService implements OnModuleInit {
             return;
           } else if (phase === 'DESIGN') {
             currentPlan = proposedPlan;
+            hasConfirmedPlan = true;
             await this.prisma.recipeDesignAgentSession.update({
               where: { id: sessionId },
               data: {
@@ -2880,24 +2932,35 @@ export class RecipeAgentService implements OnModuleInit {
                 ? {
                     plan: data.plan as never,
                     planConfirmedAt: null,
+                    planSourceDraftId: null,
                     citationAudit: citationAudit as never,
                   }
                 : !hasConfirmedPlan
                   ? {
                       plan: Prisma.DbNull,
                       planConfirmedAt: null,
+                      planSourceDraftId: null,
+                      citationAudit: Prisma.DbNull,
                     }
                   : {}),
               status: 'WAITING_USER',
               endedAt: new Date(),
             },
           });
+          const missingPriceNames = data.selection.items
+            .filter((item) => item.missingPurchasePrice)
+            .map((item) => item.name);
+          const priceNote =
+            missingPriceNames.length > 0
+              ? ` 其中 ${missingPriceNames.join('、')} 暂缺采购价（二梯队候选，入仓前补价即可，不阻断开配）。`
+              : '';
           await this.appendMessage(
             sessionId,
             'ASSISTANT',
-            data.selection.catalogMode === 'SPECIAL'
+            (data.selection.catalogMode === 'SPECIAL'
               ? `已生成「特殊营养约束 + 差异化食材」合并起手提案：${data.selection.summary}（约束 ${data.plan?.constraints.length ?? 0} 条 + 食材 ${data.selection.items.length} 项）。请查看上方提案卡片，满意后点击「确认约束并按这组开配」，如需调整直接回复即可。`
-              : `已生成「差异化食材」起手提案：${data.selection.summary}（按 FEDIAF 通用标准，共 ${data.selection.items.length} 项食材）。请查看上方提案卡片，满意后点击「按这组食材开配」，如需替换直接回复即可。`,
+              : `已生成「差异化食材」起手提案：${data.selection.summary}（按 FEDIAF 通用标准，共 ${data.selection.items.length} 项食材）。请查看上方提案卡片，满意后点击「按这组食材开配」，如需替换直接回复即可。`) +
+              priceNote,
           );
           return;
         }

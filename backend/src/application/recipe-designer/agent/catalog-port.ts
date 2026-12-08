@@ -1137,6 +1137,7 @@ export class RecipeCatalogPort {
     const byIngId = new Map<string, (typeof foods)[number]>();
     const byNfId = new Map<string, (typeof foods)[number]>();
     const byName = new Map<string, (typeof foods)[number]>();
+    const byFoodName = new Map<string, (typeof foods)[number]>();
     for (const ing of foods) {
       const verifiedMappings = (ing.nutritionFoodMappings ?? []).filter(
         (m) =>
@@ -1153,22 +1154,54 @@ export class RecipeCatalogPort {
         if (nfId && !byNfId.has(nfId)) {
           byNfId.set(nfId, ing);
         }
+        const nfZh = String(m.nutritionFood?.displayNameZh ?? '')
+          .trim()
+          .toLowerCase();
+        if (nfZh && !byFoodName.has(nfZh)) {
+          byFoodName.set(nfZh, ing);
+        }
+        const nfName = String(m.nutritionFood?.name ?? '')
+          .trim()
+          .toLowerCase();
+        if (nfName && !byFoodName.has(nfName)) {
+          byFoodName.set(nfName, ing);
+        }
       }
     }
 
     const invalidItems: string[] = [];
+    const seenIngIds = new Set<string>();
     const verifiedItems: CatalogStarterProposalItem[] = [];
     for (const item of proposal.items) {
       const normName = item.name.trim().toLowerCase();
+      const matchedByIngId = item.ingredientId
+        ? byIngId.get(item.ingredientId)
+        : undefined;
+      const matchedByNfId = item.nutritionFoodId
+        ? byNfId.get(item.nutritionFoodId)
+        : undefined;
+      if (
+        matchedByIngId &&
+        matchedByNfId &&
+        matchedByIngId.id !== matchedByNfId.id
+      ) {
+        invalidItems.push(`${item.name}（ingredientId 与 nutritionFoodId 不匹配）`);
+        continue;
+      }
       const matchedIng =
-        (item.ingredientId ? byIngId.get(item.ingredientId) : undefined) ??
-        (item.nutritionFoodId ? byNfId.get(item.nutritionFoodId) : undefined) ??
-        byName.get(normName);
+        matchedByIngId ??
+        matchedByNfId ??
+        byName.get(normName) ??
+        byFoodName.get(normName);
 
       if (!matchedIng) {
         invalidItems.push(item.name);
         continue;
       }
+      if (seenIngIds.has(matchedIng.id)) {
+        continue;
+      }
+      seenIngIds.add(matchedIng.id);
       const verifiedMappings = (matchedIng.nutritionFoodMappings ?? []).filter(
         (m) =>
           !m.nutritionFood?.status || m.nutritionFood.status === 'VERIFIED',
@@ -1177,16 +1210,19 @@ export class RecipeCatalogPort {
         invalidItems.push(item.name);
         continue;
       }
-      const selectedMapping =
-        (item.nutritionFoodId
-          ? verifiedMappings.find(
-              (m) =>
-                m.nutritionFoodId === item.nutritionFoodId ||
-                m.nutritionFood?.id === item.nutritionFoodId,
-            )
-          : undefined) ??
-        verifiedMappings.find((m) => m.isPrimary) ??
-        verifiedMappings[0];
+      const selectedMapping = item.nutritionFoodId
+        ? verifiedMappings.find(
+            (m) =>
+              m.nutritionFoodId === item.nutritionFoodId ||
+              m.nutritionFood?.id === item.nutritionFoodId,
+          )
+        : verifiedMappings.find((m) => m.isPrimary) ?? verifiedMappings[0];
+      if (!selectedMapping) {
+        invalidItems.push(
+          `${item.name}（nutritionFoodId 与食材不匹配或未核验）`,
+        );
+        continue;
+      }
       const nf = selectedMapping.nutritionFood;
       const nutritionFoodId = selectedMapping.nutritionFoodId || nf?.id || '';
       if (!nutritionFoodId) {

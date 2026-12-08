@@ -13,6 +13,7 @@ import type {
   CatalogReleaseWrapupField,
   CatalogSeriesInsight,
   CreateRecipeSeriesPayload,
+  CrossFamilyPlanNotice,
   DesignerItem,
   DesignRecipeDraftDetail,
   DesignRecipeProductionStepsResult,
@@ -597,6 +598,16 @@ export const recipeDesignerApi = {
     runActive?: boolean;
     canRevert?: boolean;
     designStage?: "FOOD" | "SUPPLEMENT" | null;
+    workingTargets?: AgentPlanConstraint[];
+    catalogMode?: "ROUTINE" | "SPECIAL";
+    effectiveTaxonomyLinks?: Array<{
+      kindId: string;
+      kindCode: string;
+      kindName: string;
+      nodeId: string;
+      nodePath: string;
+    }>;
+    crossFamilyPlanNotice?: CrossFamilyPlanNotice | null;
     lastConfirmedOrderPlan?: {
       sourceDraftId: string;
       sourceOrderId: string;
@@ -619,6 +630,7 @@ export const recipeDesignerApi = {
       constraintCount: number;
       nonNutrientCount: number;
       summary: string;
+      requiresReconfirmation?: boolean;
     } | null;
     pendingPlanRevision?: AgentNutritionPlan | null;
   } | null> =>
@@ -636,6 +648,18 @@ export const recipeDesignerApi = {
     api.post(`/recipe-designer/drafts/${draftId}/agent/plan/decision`, {
       decision,
     }),
+  confirmCatalogStarter: (
+    draftId: string,
+    decision: "APPROVE" | "CONTINUE",
+    itemNames?: string[],
+  ): Promise<{ phase: AgentPhase }> =>
+    api.post(
+      `/recipe-designer/drafts/${draftId}/agent/catalog-starter/decision`,
+      {
+        decision,
+        ...(itemNames ? { itemNames } : {}),
+      },
+    ),
   /** 本单里可沿用的已确认方案；没有时为 null。失败不弹全局提示，入口直接不显示。 */
   getInheritablePlan: (
     draftId: string,
@@ -784,12 +808,25 @@ export interface AgentSelectionItem {
   name: string;
   ingredientId?: string;
   nutritionFoodId?: string;
+  category11?: string;
   reason: string;
   dataStatus: "AVAILABLE" | "MISSING" | "NEEDS_PROFILE";
+  usedCount?: number;
+  draftUsedCount?: number;
+  missingPurchasePrice?: boolean;
+  defaultPrepState?: string | null;
 }
 
 export interface AgentSelection {
+  catalogMode?: "ROUTINE" | "SPECIAL";
   summary: string;
+  taxonomySummary?: string[];
+  diversityNote?: string;
+  overusedAvoided?: Array<{
+    name: string;
+    category: string;
+    usedCount: number;
+  }>;
   items: AgentSelectionItem[];
   notes?: string;
 }

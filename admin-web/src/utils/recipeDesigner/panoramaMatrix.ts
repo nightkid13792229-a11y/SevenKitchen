@@ -1,0 +1,251 @@
+import type {
+  CatalogTaxonomyPanoramaNode,
+  CatalogTaxonomyPanoramaResult,
+  CatalogTaxonomyPanoramaSeries
+} from '@/types/recipeDesigner'
+
+export interface CrossMatrixCell {
+  rowId: string
+  rowKindCode: string
+  colId: string
+  publishedCount: number
+  draftCount: number
+  isBlank: boolean
+  publishedSeries: CatalogTaxonomyPanoramaSeries[]
+  draftSeries: CatalogTaxonomyPanoramaSeries[]
+}
+
+export interface CrossMatrixRow {
+  id: string
+  name: string
+  kindCode: 'SCENARIO' | 'HEALTH_NEED' | 'SEASON' | string
+  isPinnedDaily?: boolean
+  cells: Record<string, CrossMatrixCell>
+}
+
+export interface CrossMatrixColumn {
+  id: string
+  name: string
+  parentId: string | null
+}
+
+export interface CrossMatrixResult {
+  columns: CrossMatrixColumn[]
+  rows: CrossMatrixRow[]
+}
+
+export interface CrossMatrixOptions {
+  rowKindCode: 'SCENARIO' | 'HEALTH_NEED' | 'SEASON'
+  healthParentId?: string
+  proteinParentId?: string
+  includeDailyRow?: boolean
+}
+
+export const TEMP_CATALOG_NAME_MAX_LENGTH = 12
+
+/**
+ * 同维度单选替换，跨维度自由组合；再次点击已选中节点取消勾选。
+ */
+export function toggleSelectionByKind(
+  selectedByKind: Record<string, string>,
+  kindCode: string,
+  nodeId: string
+): Record<string, string> {
+  const next = { ...selectedByKind }
+  if (next[kindCode] === nodeId) {
+    delete next[kindCode]
+  } else {
+    next[kindCode] = nodeId
+  }
+  return next
+}
+
+/**
+ * 生成带需求分类新建通用食谱的临时名称，严格遵循 `Array.from(name).length <= 12` 字符上限。
+ */
+export function buildInitialCatalogTempName(selectedLabels: string[]): string {
+  const prefix = '新食谱'
+  const cleaned = [
+    ...new Set(
+      selectedLabels
+        .map((label) => String(label ?? '').split('/').pop()?.trim() ?? '')
+        .filter(Boolean)
+    )
+  ]
+  if (cleaned.length === 0) {
+    return '新食谱·待定位'
+  }
+
+  let current = prefix
+  for (const label of cleaned) {
+    const candidate = `${current}·${label}`
+    if (Array.from(candidate).length <= TEMP_CATALOG_NAME_MAX_LENGTH) {
+      current = candidate
+      continue
+    }
+    const currentChars = Array.from(current)
+    const remaining = TEMP_CATALOG_NAME_MAX_LENGTH - currentChars.length - 1
+    if (current === prefix) {
+      const clipped = Array.from(label)
+        .slice(0, Math.max(1, remaining))
+        .join('')
+      return clipped ? `${prefix}·${clipped}` : prefix
+    }
+    if (remaining >= 2) {
+      const clipped = Array.from(label).slice(0, remaining).join('')
+      return `${current}·${clipped}`
+    }
+    break
+  }
+
+  const trimmed = current.replace(/·+$/, '')
+  return Array.from(trimmed).length <= TEMP_CATALOG_NAME_MAX_LENGTH
+    ? trimmed
+    : Array.from(trimmed).slice(0, TEMP_CATALOG_NAME_MAX_LENGTH).join('').replace(/·+$/, '')
+}
+
+function resolveKindNodes(
+  panorama: CatalogTaxonomyPanoramaResult,
+  kindCode: string
+): CatalogTaxonomyPanoramaNode[] {
+  return panorama.kinds.find((k) => k.code === kindCode)?.nodes ?? []
+}
+
+function collectMatchingNodeIds(
+  nodes: CatalogTaxonomyPanoramaNode[],
+  targetId: string
+): Set<string> {
+  const ids = new Set<string>([targetId])
+  let added = true
+  while (added) {
+    added = false
+    for (const node of nodes) {
+      if (node.parentId && ids.has(node.parentId) && !ids.has(node.id)) {
+        ids.add(node.id)
+        added = true
+      }
+    }
+  }
+  return ids
+}
+
+/**
+ * 构建全景交叉矩阵（口径 3A：格子主数字严格仅统计 PUBLIC 系列，DRAFT 仅作草 N 角标且不消除空白态）。
+ */
+export function buildCrossMatrix(
+  panorama: CatalogTaxonomyPanoramaResult,
+  options: CrossMatrixOptions
+): CrossMatrixResult {
+  const proteinNodes = resolveKindNodes(panorama, 'MAIN_PROTEIN')
+  const columnNodes = proteinNodes
+    .filter((n) => n.isLeaf)
+    .filter((n) => {
+      if (!options.proteinParentId) return true
+      return n.parentId === options.proteinParentId || n.id === options.proteinParentId
+    })
+    .slice()
+    .sort((a, b) => a.sort - b.sort)
+
+  const columns: CrossMatrixColumn[] = columnNodes.map((n) => ({
+    id: n.id,
+    name: n.name,
+    parentId: n.parentId
+  }))
+
+  const rowDefinitions: Array<{
+    id: string
+    name: string
+    kindCode: 'SCENARIO' | 'HEALTH_NEED' | 'SEASON'
+    isPinnedDaily?: boolean
+    matchSet: Set<string>
+  }> = []
+
+  const scenarioNodes = resolveKindNodes(panorama, 'SCENARIO')
+  const dailyNode =
+    scenarioNodes.find((n) => n.isLeaf && n.name === '日常主食') ??
+    scenarioNodes.find((n) => n.isLeaf)
+
+  const includeDaily = options.includeDailyRow ?? true
+  if (includeDaily && options.rowKindCode !== 'SCENARIO' && dailyNode) {
+    rowDefinitions.push({
+      id: dailyNode.id,
+      name: dailyNode.name,
+      kindCode: 'SCENARIO',
+      isPinnedDaily: true,
+      matchSet: collectMatchingNodeIds(scenarioNodes, dailyNode.id)
+    })
+  }
+
+  const targetNodes = resolveKindNodes(panorama, options.rowKindCode)
+  const leafRows = targetNodes
+    .filter((n) => n.isLeaf)
+    .filter((n) => {
+      if (options.rowKindCode === 'HEALTH_NEED' && options.healthParentId) {
+        return n.parentId === options.healthParentId || n.id === options.healthParentId
+      }
+      return true
+    })
+    .slice()
+    .sort((a, b) => a.sort - b.sort)
+
+  for (const rowNode of leafRows) {
+    rowDefinitions.push({
+      id: rowNode.id,
+      name: rowNode.name,
+      kindCode: options.rowKindCode,
+      matchSet: collectMatchingNodeIds(targetNodes, rowNode.id)
+    })
+  }
+
+  const colMatchSets = new Map<string, Set<string>>(
+    columns.map((c) => [c.id, collectMatchingNodeIds(proteinNodes, c.id)])
+  )
+
+  const rows: CrossMatrixRow[] = rowDefinitions.map((rowDef) => {
+    const cells: Record<string, CrossMatrixCell> = {}
+    for (const col of columns) {
+      const colMatch = colMatchSets.get(col.id)!
+      const publishedMap = new Map<string, CatalogTaxonomyPanoramaSeries>()
+      const draftMap = new Map<string, CatalogTaxonomyPanoramaSeries>()
+
+      for (const s of panorama.series) {
+        const proteinId = s.nodeIdsByKind?.MAIN_PROTEIN
+        const rowId = s.nodeIdsByKind?.[rowDef.kindCode]
+        if (!proteinId || !rowId) continue
+        if (!colMatch.has(proteinId) || !rowDef.matchSet.has(rowId)) continue
+
+        if (s.businessStatus === 'PUBLIC') {
+          publishedMap.set(s.seriesId, s)
+        } else {
+          draftMap.set(s.seriesId, s)
+        }
+      }
+
+      const publishedSeries = Array.from(publishedMap.values())
+      const draftSeries = Array.from(draftMap.values())
+      const publishedCount = publishedSeries.length
+      const draftCount = draftSeries.length
+
+      cells[col.id] = {
+        rowId: rowDef.id,
+        rowKindCode: rowDef.kindCode,
+        colId: col.id,
+        publishedCount,
+        draftCount,
+        isBlank: publishedCount === 0,
+        publishedSeries,
+        draftSeries
+      }
+    }
+
+    return {
+      id: rowDef.id,
+      name: rowDef.name,
+      kindCode: rowDef.kindCode,
+      ...(rowDef.isPinnedDaily ? { isPinnedDaily: true } : {}),
+      cells
+    }
+  })
+
+  return { columns, rows }
+}

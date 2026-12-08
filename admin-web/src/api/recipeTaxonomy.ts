@@ -6,6 +6,7 @@
  */
 import api from './index'
 import type {
+  CatalogTaxonomyPanoramaResult,
   TaxonomyKindView,
   TaxonomySeriesItem
 } from '@/types/recipeDesigner'
@@ -59,6 +60,9 @@ export interface UpdateTaxonomyNodePayload {
 }
 
 export const recipeTaxonomyApi = {
+  getPanorama: (): Promise<CatalogTaxonomyPanoramaResult> =>
+    api.get('/admin/recipe-taxonomy/panorama'),
+
   getTree: (scope: TaxonomyScopeParams = {}): Promise<TaxonomyTreeResult> =>
     api.get('/admin/recipe-taxonomy/tree', { params: scope }),
 

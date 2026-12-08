@@ -101,7 +101,12 @@
               >{{ option.label }}</el-radio-button>
             </el-radio-group>
             <el-checkbox v-model="onlyDraft" size="small" label="只看有草稿" />
-            <el-radio-group v-model="filters.status" size="small" @change="onStatusFilterChange">
+            <el-radio-group
+              v-if="showStatusFilter"
+              v-model="filters.status"
+              size="small"
+              @change="onStatusFilterChange"
+            >
               <el-radio-button
                 v-for="option in statusFilterOptions"
                 :key="option.label"
@@ -117,8 +122,14 @@
         </div>
       </template>
 
+      <CatalogPanoramaView
+        v-if="viewMode === 'TAXONOMY' && filters.mode === 'CATALOG'"
+        :design-mode="filters.mode"
+        :status="filters.status"
+        @sub-view-change="onPanoramaSubViewChange"
+      />
       <TaxonomyView
-        v-if="viewMode === 'TAXONOMY'"
+        v-else-if="viewMode === 'TAXONOMY'"
         :design-mode="filters.mode"
         :status="filters.status"
       />
@@ -311,6 +322,7 @@ import { dogApi } from '@/api/dogs'
 import { customRecipeApi } from '@/api/customRecipe'
 import SeriesReleaseDrawer from './components/SeriesReleaseDrawer.vue'
 import TaxonomyView from './components/TaxonomyView.vue'
+import CatalogPanoramaView from './components/CatalogPanoramaView.vue'
 import {
   FEDIAF_DOG_SCENARIO_LABELS,
   type FediafDogScenario,
@@ -364,6 +376,20 @@ const filters = reactive({
 })
 /** 2026-10-26：列表与需求分类是同一页的两种看法 */
 const viewMode = ref<'SERIES' | 'TAXONOMY'>('SERIES')
+const panoramaSubView = ref<'BOARD' | 'MATRIX' | 'TREE'>('BOARD')
+
+const showStatusFilter = computed(
+  () =>
+    !(
+      viewMode.value === 'TAXONOMY' &&
+      filters.mode === 'CATALOG' &&
+      panoramaSubView.value !== 'TREE'
+    )
+)
+
+function onPanoramaSubViewChange(subView: 'BOARD' | 'MATRIX' | 'TREE') {
+  panoramaSubView.value = subView
+}
 
 useFilterQueryState(filters)
 

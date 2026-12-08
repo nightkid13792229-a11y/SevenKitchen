@@ -78,6 +78,7 @@ export interface CreateRecipeSeriesPayload {
   name: string
   scenario?: FediafDogScenario
   referenceDogId?: string
+  taxonomyNodeIds?: string[]
 }
 
 export interface RecipeDesignerNutritionWarning {
@@ -1219,4 +1220,95 @@ export interface AutofillSeriesReleaseResult {
     message: string
   }>
   releaseDraftUpdatedAt: string | null
+}
+
+export interface CatalogTaxonomyPanoramaNode {
+  id: string
+  parentId: string | null
+  name: string
+  definition: string
+  sort: number
+  isLeaf: boolean
+  publishedCount: number
+  draftCount: number
+}
+
+export interface CatalogTaxonomyPanoramaKind {
+  id: string
+  code: string
+  name: string
+  sort: number
+  totalLeafCount: number
+  coveredLeafCount: number
+  nodes: CatalogTaxonomyPanoramaNode[]
+}
+
+export interface CatalogTaxonomyPanoramaSeries {
+  seriesId: string
+  name: string
+  businessStatus: 'PUBLIC' | 'DRAFT'
+  nodeIdsByKind: Record<string, string>
+  mainProteins: string[]
+  mainCarbs: string[]
+  hasDraftTaxonomy: boolean
+}
+
+export interface CatalogTaxonomyPanoramaResult {
+  kinds: CatalogTaxonomyPanoramaKind[]
+  summary: {
+    publishedSeriesTotal: number
+    draftSeriesTotal: number
+    unclassifiedPublishedCount: number
+    unclassifiedDraftCount: number
+  }
+  series: CatalogTaxonomyPanoramaSeries[]
+}
+
+export interface CrossFamilyPlanNotice {
+  sourceDraftId: string
+  sourceStage: string
+  sourceStageLabel: string
+  summary: string
+  constraintCount: number
+  message: string
+}
+
+export interface AgentWorkingTargetConstraint {
+  key: string
+  label: string
+  min: number | null
+  max: number | null
+  unit: string
+  nutrientUnit?: string
+  basis: string
+  source: string
+  hard: boolean
+}
+
+export interface CatalogStarterProposalItem {
+  kind: 'FOOD' | 'SUPPLEMENT'
+  name: string
+  ingredientId?: string
+  nutritionFoodId?: string
+  category11?: string
+  reason: string
+  dataStatus: 'AVAILABLE' | 'MISSING' | 'NEEDS_PROFILE'
+  usedCount?: number
+  draftUsedCount?: number
+  missingPurchasePrice?: boolean
+  defaultPrepState?: string | null
+}
+
+export interface CatalogStarterProposal {
+  catalogMode: 'ROUTINE' | 'SPECIAL'
+  summary: string
+  taxonomySummary?: string[]
+  diversityNote?: string
+  overusedAvoided?: Array<{
+    name: string
+    category: string
+    usedCount: number
+  }>
+  items: CatalogStarterProposalItem[]
+  notes?: string
 }

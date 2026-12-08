@@ -598,6 +598,7 @@ function openNodeDrawer(kindCode: string, tile: CatalogTaxonomyPanoramaNode): vo
 }
 
 async function createFromDrawer(): Promise<void> {
+  if (creating.value) return
   const merged = { ...selectedByKind.value, ...drawerSelection.value }
   selectedByKind.value = merged
   drawerVisible.value = false

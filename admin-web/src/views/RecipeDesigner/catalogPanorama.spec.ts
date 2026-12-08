@@ -387,9 +387,10 @@ describe('Task 6: Panorama Matrix, Selection Basket & Dual-View UI', () => {
     expect(Array.from(withDot).length).toBeLessThanOrEqual(12)
     expect(withDot.endsWith('·')).toBe(false)
 
-    const withEmoji = buildInitialCatalogTempName(['🐶鸭肉低敏超长标签名称测试'])
+    const withEmoji = buildInitialCatalogTempName(['一二三四五六七🐶八九'])
     expect(Array.from(withEmoji).length).toBeLessThanOrEqual(12)
     expect(withEmoji.endsWith('\uD83D')).toBe(false)
+    expect(withEmoji.endsWith('🐶')).toBe(true)
   })
 
   it('buildCrossMatrix handles empty data, duplicate seriesId, parent filters, missing nodeIdsByKind, and SEASON rows', () => {
@@ -520,6 +521,7 @@ describe('Task 6: Panorama Matrix, Selection Basket & Dual-View UI', () => {
     const tileNewBtns = wrapper.findAll('.tile-new-btn')
     await tileNewBtns[0]!.trigger('click')
     await tileNewBtns[0]!.trigger('click')
+    await wrapper.find('[data-testid="create-with-taxonomy-btn"]').trigger('click')
     expect(mockCreateSeries).toHaveBeenCalledTimes(1)
 
     resolveCreate?.({
@@ -631,7 +633,17 @@ describe('Task 6: Panorama Matrix, Selection Basket & Dual-View UI', () => {
     await wrapper.find('[data-matrix-cell="n-weight:n-turkey"]').trigger('click')
     expect(wrapper.find('.quick-create-bar').exists()).toBe(true)
 
-    // Switch matrix row dimension to SEASON -> stale quickCreatePrompt must disappear
+    // Remove selection chip while in MATRIX -> stale quickCreatePrompt must disappear
+    const closeBtn = wrapper.find('.selection-basket .el-tag__close')
+    if (closeBtn.exists()) {
+      await closeBtn.trigger('click')
+      expect(wrapper.find('.quick-create-bar').exists()).toBe(false)
+    }
+
+    // Re-open quick-create prompt then switch matrix row dimension to SEASON -> must disappear
+    await wrapper.find('[data-matrix-cell="n-weight:n-turkey"]').trigger('click')
+    expect(wrapper.find('.quick-create-bar').exists()).toBe(true)
+
     const seasonTab = wrapper.findAll('.el-radio-button').find((el) => el.text().includes('季节'))
     await seasonTab?.find('input').setValue(true)
     await flushPromises()

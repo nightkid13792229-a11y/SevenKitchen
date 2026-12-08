@@ -43,6 +43,7 @@ import {
   getRecommendedTemplateStage,
   getSeriesLifeStageLabel,
   getTemplateStagePriorityList,
+  isSameLifeStageFamily,
 } from '../../../domain/recipe-designer/series-stage-template';
 import {
   mapScenarioToSeriesLifeStage,
@@ -93,6 +94,13 @@ import {
   type AgentSelection,
 } from './propose-plan';
 import type { CatalogStarterProposal } from './catalog-starter';
+import {
+  hasFormalPlanContent,
+  resolveCatalogInitialSessionState,
+  type CatalogRoutingDecision,
+  type CatalogSeriesSiblingStage,
+} from './catalog-routing';
+import type { SeriesShelfContext } from './catalog-port';
 import {
   buildInheritedPlan,
   keepInheritedMarker,
@@ -248,10 +256,21 @@ export class RecipeAgentService implements OnModuleInit {
         where: { designRecipeId: input.draftId },
         orderBy: { startedAt: 'desc' },
       });
+      const catalogContext =
+        flow === 'CATALOG' &&
+        (!existing ||
+          existing.phase === 'PLAN' ||
+          existing.phase === 'SELECT')
+          ? await this.resolveCatalogContextForDraft(draft, existing ?? null)
+          : null;
+      const initialRouting = !existing ? catalogContext?.routing ?? null : null;
       let sessionId: string;
-      const phase: AgentPhase = (existing?.phase ?? 'PLAN') as AgentPhase;
-      const designStage: AgentDesignStage =
-        ((existing as any)?.designStage as AgentDesignStage | null) ?? 'FOOD';
+      const phase: AgentPhase = (existing?.phase ??
+        initialRouting?.phase ??
+        'PLAN') as AgentPhase;
+      const designStage: AgentDesignStage = existing
+        ? (((existing as any)?.designStage as AgentDesignStage | null) ?? 'FOOD')
+        : (initialRouting?.designStage ?? 'FOOD');
       if (existing) {
         // 不因为库里写着 RUNNING 就拒绝：真正的并发由前面的 active 锁保证。
         // 库里残留的 RUNNING 是上次进程被重启留下的，必须能接着用。
@@ -266,12 +285,31 @@ export class RecipeAgentService implements OnModuleInit {
         });
         sessionId = existing.id;
       } else {
+        const inherited = initialRouting?.inheritedPlan;
+        const inheritedPlanPayload = inherited
+          ? {
+              ...inherited.plan,
+              inheritedFrom: {
+                draftId: inherited.sourceDraftId,
+                name: `${inherited.sourceStageLabel}（同系列）`,
+                confirmedAt:
+                  inherited.confirmedAt ?? new Date().toISOString(),
+              },
+            }
+          : null;
         const session = await this.prisma.recipeDesignAgentSession.create({
           data: {
             designRecipeId: input.draftId,
             status: 'RUNNING',
-            phase: 'PLAN',
-            designStage: 'FOOD',
+            phase,
+            designStage,
+            ...(inheritedPlanPayload && inherited
+              ? {
+                  plan: inheritedPlanPayload as never,
+                  planConfirmedAt: new Date(),
+                  planSourceDraftId: inherited.sourceDraftId,
+                }
+              : {}),
             skillName: 'recipe-design',
             skillVersion: 'v2',
             createdBy: input.actor.userId,
@@ -292,6 +330,7 @@ export class RecipeAgentService implements OnModuleInit {
         flow,
         phase,
         designStage,
+        catalogContext?.routing ?? null,
       );
       launched = true;
       return { sessionId };
@@ -322,6 +361,12 @@ export class RecipeAgentService implements OnModuleInit {
       constraintCount: number;
       nonNutrientCount: number;
       summary: string;
+      requiresReconfirmation: boolean;
+    } | null = null;
+    let catalogContext: {
+      routing: CatalogRoutingDecision | null;
+      effectiveTaxonomyLinks: SeriesShelfContext['links'];
+      hasHealthNeed: boolean;
     } | null = null;
     if (isOrder) {
       try {
@@ -353,12 +398,47 @@ export class RecipeAgentService implements OnModuleInit {
             constraintCount: found.plan.constraints.length,
             nonNutrientCount: found.plan.nonNutrient.length,
             summary: found.plan.summary,
+            requiresReconfirmation: found.requiresReconfirmation,
           };
         }
       } catch {
         inheritableSeriesPlan = null;
       }
+      catalogContext = await this.resolveCatalogContextForDraft(
+        draft,
+        session ?? null,
+      );
     }
+    const selectionPayload =
+      (session?.selection as unknown as CatalogStarterProposal | null) ?? null;
+    const resolvedCatalogMode: 'ROUTINE' | 'SPECIAL' | undefined = !isOrder
+      ? session?.planConfirmedAt &&
+        hasFormalPlanContent(
+          session.plan as unknown as AgentNutritionPlan | null,
+        )
+        ? 'SPECIAL'
+        : selectionPayload?.catalogMode === 'ROUTINE' ||
+            selectionPayload?.catalogMode === 'SPECIAL'
+          ? selectionPayload.catalogMode
+          : catalogContext?.hasHealthNeed ||
+              Boolean(catalogContext?.routing?.crossFamilyPlanSource)
+            ? 'SPECIAL'
+            : catalogContext?.routing?.catalogMode ?? 'ROUTINE'
+      : undefined;
+    const crossFamilySource = catalogContext?.routing?.crossFamilyPlanSource;
+    const crossFamilyPlanNotice =
+      !isOrder &&
+      !session?.planConfirmedAt &&
+      crossFamilySource
+        ? {
+            sourceDraftId: crossFamilySource.draftId,
+            sourceStage: crossFamilySource.stage,
+            sourceStageLabel: crossFamilySource.stageLabel,
+            summary: crossFamilySource.plan.summary,
+            constraintCount: crossFamilySource.plan.constraints.length,
+            message: `同系列「${crossFamilySource.stageLabel}」存在特殊健康需求方案，跨成年犬↔幼犬/繁殖期需先核查安全界限并重新确认`,
+          }
+        : null;
     if (!session) {
       if (isOrder && lastConfirmedOrderPlan) {
         return {
@@ -372,7 +452,7 @@ export class RecipeAgentService implements OnModuleInit {
           inheritableSeriesPlan: null,
         };
       }
-      if (!isOrder && inheritableSeriesPlan) {
+      if (!isOrder && (inheritableSeriesPlan || draft?.series?.id)) {
         return {
           session: null,
           messages: [],
@@ -380,6 +460,9 @@ export class RecipeAgentService implements OnModuleInit {
           canRevert: false,
           designStage: 'FOOD',
           workingTargets: [],
+          catalogMode: resolvedCatalogMode ?? 'ROUTINE',
+          effectiveTaxonomyLinks: catalogContext?.effectiveTaxonomyLinks ?? [],
+          crossFamilyPlanNotice,
           lastConfirmedOrderPlan: null,
           inheritableSeriesPlan,
         };
@@ -419,6 +502,14 @@ export class RecipeAgentService implements OnModuleInit {
       workingTargets: Array.isArray((session as any).workingTargets)
         ? ((session as any).workingTargets as AgentPlanConstraint[])
         : [],
+      ...(!isOrder
+        ? {
+            catalogMode: resolvedCatalogMode ?? 'ROUTINE',
+            effectiveTaxonomyLinks:
+              catalogContext?.effectiveTaxonomyLinks ?? [],
+            crossFamilyPlanNotice,
+          }
+        : {}),
       lastConfirmedOrderPlan,
       inheritableSeriesPlan,
       pendingPlanRevision,
@@ -1114,6 +1205,7 @@ export class RecipeAgentService implements OnModuleInit {
       });
     }
 
+    const effectiveConfirm = source.requiresReconfirmation ? false : confirm;
     const basePlan: AgentNutritionPlan = {
       ...source.plan,
       inheritedFrom: {
@@ -1122,14 +1214,14 @@ export class RecipeAgentService implements OnModuleInit {
         confirmedAt: source.confirmedAt,
       },
     };
-    const nextPhase: AgentPhase = confirm ? 'DESIGN' : 'PLAN';
+    const nextPhase: AgentPhase = effectiveConfirm ? 'DESIGN' : 'PLAN';
     const nextDesignStage: AgentDesignStage = 'FOOD';
 
     await this.prisma.recipeDesignAgentSession.update({
       where: { id: session.id },
       data: {
         plan: basePlan as never,
-        planConfirmedAt: confirm ? new Date() : null,
+        planConfirmedAt: effectiveConfirm ? new Date() : null,
         planSourceDraftId: source.draftId,
         phase: nextPhase,
         designStage: nextDesignStage,
@@ -1146,12 +1238,14 @@ export class RecipeAgentService implements OnModuleInit {
     await this.appendMessage(
       session.id,
       'ASSISTANT',
-      confirm
+      effectiveConfirm
         ? `已沿用同系列「${source.lifeStageLabel}」的营养定位方案（数值约束 ${basePlan.constraints.length} 条、非数值约束 ${basePlan.nonNutrient.length} 条），已直接进入「${currentStageLabel}」食材与宏量配比阶段。`
-        : `已读取同系列「${source.lifeStageLabel}」的营养定位方案，请确认无误后点击「确认方案，开始配比」。`,
+        : source.requiresReconfirmation
+          ? `同系列「${source.lifeStageLabel}」属于跨生命阶段（成年犬 ↔ 幼犬/繁殖期），禁止直接静默套用临床上限。已载入参考方案至「${currentStageLabel}」待确认区，请核对是否满足目标阶段 FEDIAF 底线后再点击「确认方案，开始配比」或让 AI 调整。`
+          : `已读取同系列「${source.lifeStageLabel}」的营养定位方案，请确认无误后点击「确认方案，开始配比」。`,
     );
 
-    if (confirm) {
+    if (effectiveConfirm) {
       const startMessage = hasDraftItems
         ? `已沿用同系列「${source.lifeStageLabel}」营养方案并进入食材与宏量阶段（FOOD）。当前「${currentStageLabel}」草稿已有原料，请先读 read_draft 与 read_series_stages，保持同系列主食材骨架一致、改动最少，只微调克数比例或局部替换来适配「${currentStageLabel}」的 FEDIAF 宏量要求；使用 preview_macros 和 edit_recipe，达标后调用 finish_food_stage。`
         : `已沿用同系列「${source.lifeStageLabel}」营养方案并进入食材与宏量阶段（FOOD）。当前「${currentStageLabel}」草稿为空，请先调用 read_series_stages 读取同系列「${source.lifeStageLabel}」的原料骨架，保持主蛋白与核心食材一致、改动最少地适配「${currentStageLabel}」的 FEDIAF 宏量要求，写入草稿后调用 finish_food_stage。`;
@@ -1172,7 +1266,7 @@ export class RecipeAgentService implements OnModuleInit {
     };
   }
 
-  /** 查找同系列其他生命阶段已确认的营养方案（按样板映射优先级排序）。 */
+  /** 查找同系列其他生命阶段已确认的营养方案（按同家族优先 + 样板映射优先级排序）。 */
   private async findInheritableSeriesStagePlan(input: {
     seriesId: string;
     excludeDraftId: string;
@@ -1186,6 +1280,7 @@ export class RecipeAgentService implements OnModuleInit {
     isRecommendedTemplate: boolean;
     confirmedAt: string;
     plan: AgentNutritionPlan;
+    requiresReconfirmation: boolean;
   } | null> {
     if (
       typeof this.prisma.designRecipe?.findMany !== 'function' ||
@@ -1259,6 +1354,10 @@ export class RecipeAgentService implements OnModuleInit {
             ? mapScenarioToSeriesLifeStage(d.fediafDogScenario)
             : null) ??
           '';
+        const sameFamily = isSameLifeStageFamily(
+          input.currentLifeStage,
+          stage,
+        );
         return {
           draftId: d.id,
           lifeStage: stage,
@@ -1267,6 +1366,8 @@ export class RecipeAgentService implements OnModuleInit {
           isRecommendedTemplate: Boolean(recommended && stage === recommended),
           confirmedAt: entry.confirmedAt.toISOString(),
           plan: entry.plan,
+          requiresReconfirmation: !sameFamily,
+          sameFamily,
           rank: stageRank(stage),
         };
       })
@@ -1279,14 +1380,160 @@ export class RecipeAgentService implements OnModuleInit {
         (item) => item.draftId === input.preferredSourceDraftId,
       );
       if (explicit) {
-        const { rank: _r, ...rest } = explicit;
+        const { rank: _r, sameFamily: _sf, ...rest } = explicit;
         return rest;
       }
     }
 
-    candidates.sort((a, b) => a.rank - b.rank);
-    const { rank: _r, ...best } = candidates[0];
+    candidates.sort((a, b) =>
+      a.sameFamily === b.sameFamily
+        ? a.rank - b.rank
+        : a.sameFamily
+          ? -1
+          : 1,
+    );
+    const { rank: _r, sameFamily: _sf, ...best } = candidates[0];
     return best;
+  }
+
+  /**
+   * 计算通用食谱（CATALOG）的有效分类、跨阶段安全门禁与五场景初始路由判定。
+   */
+  private async resolveCatalogContextForDraft(
+    draft: any,
+    currentSession?: {
+      plan?: unknown;
+      planConfirmedAt?: Date | string | null;
+    } | null,
+  ): Promise<{
+    routing: CatalogRoutingDecision | null;
+    effectiveTaxonomyLinks: SeriesShelfContext['links'];
+    hasHealthNeed: boolean;
+  }> {
+    const seriesId: string | undefined = draft?.series?.id;
+    if (!seriesId || draft?.series?.designMode === 'ORDER') {
+      return {
+        routing: null,
+        effectiveTaxonomyLinks: [],
+        hasHealthNeed: false,
+      };
+    }
+
+    let shelfContext: SeriesShelfContext | null = null;
+    try {
+      if (typeof this.prisma.recipeSeriesTaxonomy?.findMany === 'function') {
+        shelfContext = await new RecipeCatalogPort(
+          this.prisma,
+        ).getSeriesShelfContext(seriesId, { useEffectiveTaxonomy: true });
+      }
+    } catch {
+      shelfContext = null;
+    }
+
+    const currentStage =
+      draft.seriesLifeStage ??
+      (draft.fediafDogScenario
+        ? mapScenarioToSeriesLifeStage(draft.fediafDogScenario)
+        : null);
+
+    let siblingStages: CatalogSeriesSiblingStage[] = [];
+    if (typeof this.prisma.designRecipe?.findMany === 'function') {
+      try {
+        const siblingDrafts = await this.prisma.designRecipe.findMany({
+          where: {
+            seriesId,
+            id: { not: draft.id },
+            status: { not: 'ARCHIVED' },
+          },
+          orderBy: { updatedAt: 'desc' },
+          select: {
+            id: true,
+            name: true,
+            seriesLifeStage: true,
+            fediafDogScenario: true,
+            items: { select: { id: true } },
+          },
+        });
+        const planByDraftId = new Map<
+          string,
+          { plan: AgentNutritionPlan; planConfirmedAt: Date }
+        >();
+        if (
+          siblingDrafts.length > 0 &&
+          typeof this.prisma.recipeDesignAgentSession?.findMany === 'function'
+        ) {
+          const siblingSessions =
+            await this.prisma.recipeDesignAgentSession.findMany({
+              where: {
+                designRecipeId: {
+                  in: siblingDrafts.map((s: any) => s.id),
+                },
+                planConfirmedAt: { not: null },
+              },
+              orderBy: { startedAt: 'desc' },
+              select: {
+                designRecipeId: true,
+                plan: true,
+                planConfirmedAt: true,
+              },
+            });
+          for (const s of siblingSessions) {
+            if (planByDraftId.has(s.designRecipeId) || !s.planConfirmedAt) {
+              continue;
+            }
+            const rawPlan = s.plan as unknown as AgentNutritionPlan | null;
+            if (!hasFormalPlanContent(rawPlan)) continue;
+            planByDraftId.set(s.designRecipeId, {
+              plan: rawPlan!,
+              planConfirmedAt: s.planConfirmedAt,
+            });
+          }
+        }
+        siblingStages = siblingDrafts.map((d: any) => {
+          const stage =
+            d.seriesLifeStage ??
+            (d.fediafDogScenario
+              ? mapScenarioToSeriesLifeStage(d.fediafDogScenario)
+              : null);
+          const count = Array.isArray(d.items)
+            ? d.items.length
+            : typeof d.itemsCount === 'number'
+              ? d.itemsCount
+              : Number(d._count?.items ?? 0);
+          const confirmed = planByDraftId.get(d.id);
+          return {
+            draftId: d.id,
+            name: d.name ?? '',
+            lifeStage: stage,
+            itemsCount: count,
+            confirmedPlan: confirmed?.plan ?? null,
+            planConfirmedAt: confirmed?.planConfirmedAt ?? null,
+          };
+        });
+      } catch {
+        siblingStages = [];
+      }
+    }
+
+    const currentItemsCount = Array.isArray(draft.items)
+      ? draft.items.length
+      : Number(draft._count?.items ?? 0);
+    const routing = resolveCatalogInitialSessionState({
+      currentDraftId: draft.id,
+      currentLifeStage: currentStage,
+      currentDraftItemsCount: currentItemsCount,
+      currentDraftConfirmedPlan:
+        (currentSession?.plan as unknown as AgentNutritionPlan | null) ?? null,
+      currentDraftPlanConfirmedAt: currentSession?.planConfirmedAt ?? null,
+      siblingStages,
+      hasHealthNeedTaxonomy: Boolean(shelfContext?.hasHealthNeed),
+    });
+
+    return {
+      routing,
+      effectiveTaxonomyLinks: shelfContext?.links ?? [],
+      hasHealthNeed: Boolean(shelfContext?.hasHealthNeed),
+    };
   }
 
   /**
@@ -1924,8 +2171,18 @@ export class RecipeAgentService implements OnModuleInit {
     flow: RecipeDesignFlow,
     phase: AgentPhase,
     designStage: AgentDesignStage | null,
+    catalogRouting: CatalogRoutingDecision | null = null,
   ): void {
-    void this.run(sessionId, draftId, actor, message, flow, phase, designStage)
+    void this.run(
+      sessionId,
+      draftId,
+      actor,
+      message,
+      flow,
+      phase,
+      designStage,
+      catalogRouting,
+    )
       .catch(async (error: unknown) => {
         await this.prisma.recipeDesignAgentSession
           .update({
@@ -2045,6 +2302,7 @@ export class RecipeAgentService implements OnModuleInit {
     flow: RecipeDesignFlow,
     phase: AgentPhase,
     designStage: AgentDesignStage | null = null,
+    catalogRouting: CatalogRoutingDecision | null = null,
   ): Promise<void> {
     const startedAt = Date.now();
     const config = await this.resolveConfig(flow);
@@ -2091,6 +2349,7 @@ export class RecipeAgentService implements OnModuleInit {
       phase,
       flow,
       activeDesignStage,
+      catalogRouting,
     );
     let toolCalls = 0;
     let editsSinceAssess = 0;
@@ -2125,8 +2384,12 @@ export class RecipeAgentService implements OnModuleInit {
      * 第一轮指定 read_design_context，之后恢复 auto。
      */
     let firstModelCall = true;
-    /** 方案/选材阶段在预算快用完时，强制提交方案/选材。 */
-    let forceProposeTool: 'propose_plan' | 'propose_selection' | null = null;
+    /** 方案/选材阶段在预算快用完时，强制提交方案/选材/起手卡。 */
+    let forceProposeTool:
+      | 'propose_plan'
+      | 'propose_selection'
+      | 'propose_catalog_starter'
+      | null = null;
     /** 连续 0 命中到 5 次时，强制先问用户，而不是硬交方案。 */
     let forceAsk = false;
     /** 已经 0 命中的查询 key：同一条不再执行。 */
@@ -2364,6 +2627,14 @@ export class RecipeAgentService implements OnModuleInit {
                 await this.markWaiting(sessionId);
                 return;
               }
+            } else if (forcedTool === 'propose_catalog_starter') {
+              await this.appendMessage(
+                sessionId,
+                'ASSISTANT',
+                '起手差异化食材提案还没整理好，我先停在这里。请回复“继续规划起手食材”，或直接告诉我你想用的核心食材或定位。',
+              );
+              await this.markWaiting(sessionId);
+              return;
             } else {
               throw new Error(`模型未调用 ${forcedTool}`);
             }
@@ -2740,11 +3011,11 @@ export class RecipeAgentService implements OnModuleInit {
             'ASSISTANT',
             '已回到选材阶段；正在重新生成食材清单，请稍候确认。',
           );
-          // 当前 run 还占着 active；登记续跑，等 finally 释放后自动进入选材。
+          // 当前 run 还占着 active；登记续跑，等 finally 释放后自动进入选材/起手阶段。
           this.pendingStageStart.set(draftId, {
             actor,
             message:
-              '已按用户要求回到选材阶段。请按已确认方案重新列食材，用 propose_selection 提交；不要列补剂。',
+              '已按用户要求回到起手选材阶段。请按产品线定位与全盘频次重新提交 11 大类差异化食材，用 propose_catalog_starter 提交；不要列补剂。',
           });
           await this.markWaiting(sessionId);
           return;
@@ -3116,7 +3387,7 @@ export class RecipeAgentService implements OnModuleInit {
           consecutiveZeroHits = 0;
         }
 
-        const nextForce = forceProposeToolFor(phase, toolCalls);
+        const nextForce = forceProposeToolFor(phase, toolCalls, flow);
         if (nextForce) {
           forceProposeTool = nextForce;
         }
@@ -3352,6 +3623,7 @@ export class RecipeAgentService implements OnModuleInit {
     phase: AgentPhase,
     flow: RecipeDesignFlow,
     designStage?: AgentDesignStage,
+    catalogRouting?: CatalogRoutingDecision | null,
   ): Promise<DeepSeekToolsMessage[]> {
     const rows = await this.prisma.recipeDesignAgentMessage.findMany({
       where: { sessionId, role: { in: ['USER', 'ASSISTANT'] } },
@@ -3389,6 +3661,7 @@ export class RecipeAgentService implements OnModuleInit {
         selection: true,
         selectionConfirmedAt: true,
         supplementProposal: true,
+        workingTargets: true,
         designStage: true,
       },
     });
@@ -3406,9 +3679,19 @@ export class RecipeAgentService implements OnModuleInit {
           supplementProposal:
             (sessionState?.supplementProposal as unknown as AgentSupplementProposal) ??
             null,
+          workingTargets:
+            ((sessionState as any)?.workingTargets as
+              | AgentPlanConstraint[]
+              | null) ?? null,
           designStage: effectiveDesignStage ?? null,
         },
-        { flow, phase, designStage: effectiveDesignStage },
+        {
+          flow,
+          phase,
+          designStage: effectiveDesignStage,
+          catalogMode: catalogRouting?.catalogMode,
+          crossFamilyPlanSource: catalogRouting?.crossFamilyPlanSource ?? null,
+        },
       ),
     );
     if (phase === 'PLAN' && this.prisma.recipeDesignAgentMessage?.findMany) {

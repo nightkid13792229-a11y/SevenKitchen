@@ -69,6 +69,23 @@ const SELECT_TOOLS = new Set([
   'revise_plan',
 ]);
 
+// 产品线（CATALOG）场景 1 起手差异化规划工具：支持查全盘 11 大类频次与低频候选池、查档案并一次提交起手卡（禁止直接写草稿）。
+const CATALOG_STARTER_TOOLS = new Set([
+  'read_design_context',
+  'read_draft',
+  'read_taxonomy',
+  'read_series_stages',
+  'read_catalog_ingredient_stats',
+  'find_food',
+  'match_food_name',
+  'read_nutrition_profile',
+  'kb_catalog',
+  'kb_find',
+  'kb_read',
+  'propose_catalog_starter',
+  'ask',
+]);
+
 /**
  * 强制某个工具时收窄工具表。
  *
@@ -118,6 +135,7 @@ const DESIGN_FOOD_STAGE_TOOLS = new Set([
   'preview_macros',
   'edit_recipe',
   'finish_food_stage',
+  'record_working_targets',
   'revise_plan',
   'ask',
   'kb_catalog',
@@ -184,6 +202,7 @@ export function toolsForPhase(
       return !PROPOSE_TOOLS.has(name) && !SELECT_ONLY_TOOLS.has(name);
     }
     if (phase === 'PLAN') return PLAN_TOOLS.has(name);
+    if (flow === 'CATALOG') return CATALOG_STARTER_TOOLS.has(name);
     return SELECT_TOOLS.has(name);
   });
   // 订单定制不写卖点：工具参数里就不给，避免旧提示词继续让它写。
@@ -235,13 +254,14 @@ export function shouldForceEditAfterPreview(input: {
 export function forceProposeToolFor(
   phase: AgentPhase,
   toolCalls: number,
-): 'propose_plan' | 'propose_selection' | null {
+  flow?: 'ORDER' | 'CATALOG',
+): 'propose_plan' | 'propose_selection' | 'propose_catalog_starter' | null {
   // 只在资源预算快用尽时兜底，不用来替代“证据够不够”的判断。
   if (phase === 'DESIGN') return null;
   const forceAt = PHASE_TOOL_BUDGET[phase] - 12;
   if (toolCalls < forceAt) return null;
-  return phase === 'PLAN' ? 'propose_plan' : 'propose_selection';
-  return null;
+  if (phase === 'PLAN') return 'propose_plan';
+  return flow === 'CATALOG' ? 'propose_catalog_starter' : 'propose_selection';
 }
 
 /**
@@ -255,11 +275,14 @@ export function phaseSystemLine(
 ): string {
   if (phase === 'PLAN') {
     if (flow === 'CATALOG') {
-      return '当前阶段：产品定位与营养方案确认。按 recipe-plan Skill 执行；先用 read_series_stages 看同系列其他阶段、用 read_taxonomy 核对同分类在架主蛋白与碳水差异化；不要改配方；0 命中就换词或换文档。';
+      return '当前阶段：产品定位与跨生命阶段特殊营养方案确认（PLAN）。按 recipe-plan Skill 执行；严禁将成年犬临床上限直接静默套用到幼犬或繁殖期，先用 read_series_stages 看同系列方案并结合目标阶段 FEDIAF 下限核查冲突、用 read_taxonomy 核对同分类定位差异化，提交适配当前阶段的完整方案等待人工确认；不要改配方；0 命中就换词或换文档。';
     }
     return '当前阶段：方案确认。按 recipe-plan Skill 执行；不要改配方；0 命中就换词或换文档。';
   }
   if (phase === 'SELECT') {
+    if (flow === 'CATALOG') {
+      return '当前阶段：产品线起手差异化规划（SELECT）。按 recipe-catalog-starter Skill 执行；调用 read_taxonomy、read_series_stages 与 read_catalog_ingredient_stats 选择 11 大类低频差异化真实食材，并用 propose_catalog_starter 一次提交起手提案（常规主食跳过营养方案；仅存在健康需求时附带比 FEDIAF 更严的特殊约束）；不要改配方。';
+    }
     return '当前阶段：选材。按 recipe-selection Skill 执行；不要改配方。';
   }
   const stage = designStage ?? 'FOOD';
@@ -267,6 +290,6 @@ export function phaseSystemLine(
     return '当前阶段：补剂与营养评估（SUPPLEMENT）。按 recipe-supplement-stage、recipe-assessment 和 recipe-production Skill 执行；进入后优先调用 solve_supplements 一次求解连续小数补剂组合，或用 edit_recipe 新增/替换/调重/删减已开启采购的补剂（新增须带 supplementTargets）及合规微调食用盐/功能性油脂，改完立刻 assess 复核；若仅为钙磷比异常而磷正常，禁止盲目退回 FOOD 阶段，仅在确需改动肉蛋谷蔬果主食材时调用 reopen_food_stage（本轮最多 2 次）。';
   }
   return flow === 'CATALOG'
-    ? '当前阶段：食材与宏量（FOOD）。按 recipe-ingredients、recipe-food-stage 和 recipe-production Skill 执行；先 read_draft 与 read_series_stages 判断是沿用样板微调还是空白 11 类搭料，只看宏量指标，达标后调用 finish_food_stage。'
+    ? '当前阶段：食材与宏量（FOOD）。按 recipe-ingredients、recipe-food-stage 和 recipe-production Skill 执行；先读 read_draft 与 read_series_stages 判断是已有配方/样板微调还是补充调整：若用户口头给出轻量宏量目标（如降低脂肪、提高蛋白）且不要求改变产品临床定位，先用 record_working_targets 记录（不进正式方案、不走 revise_plan）再直接 edit_recipe/preview_macros；若只要求调补剂且主食材宏量已达标，直接调用 finish_food_stage 无缝切入 SUPPLEMENT；达标后调用 finish_food_stage。'
     : '当前阶段：食材与宏量（FOOD）。按 recipe-ingredients、recipe-food-stage 和 recipe-production Skill 执行；空白草稿先 read_dog_recipe_history 与 read_order_recipes 执行「硬避最近 1 次 + 软轮换最近 3 次」防重选材（禁整套照搬历史食谱），只看宏量指标，达标后调用 finish_food_stage。';
 }

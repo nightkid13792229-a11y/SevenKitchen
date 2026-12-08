@@ -27,13 +27,15 @@ const cache = new Map<string, string>();
 /** 读阶段 Skill；ORDER 与 CATALOG 在 DESIGN 阶段统一按 FOOD / SUPPLEMENT 两段式加载。 */
 export function loadSkillsForPhase(
   phase: AgentPhase,
-  _flow?: 'ORDER' | 'CATALOG',
+  flow?: 'ORDER' | 'CATALOG',
   designStage?: AgentDesignStage,
 ): string {
   const names =
     phase === 'DESIGN'
       ? (DESIGN_STAGE_SKILLS[designStage ?? 'FOOD'] ?? PHASE_SKILLS.DESIGN)
-      : (PHASE_SKILLS[phase] ?? []);
+      : phase === 'SELECT' && flow === 'CATALOG'
+        ? ['recipe-catalog-starter']
+        : (PHASE_SKILLS[phase] ?? []);
   return names
     .map((name) => loadSkill(name))
     .filter(Boolean)

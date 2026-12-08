@@ -1,0 +1,802 @@
+import { resolveCatalogInitialSessionState } from '../../../src/application/recipe-designer/agent/catalog-routing';
+import {
+  phaseSystemLine,
+  toolsForPhase,
+} from '../../../src/application/recipe-designer/agent/phase-policy';
+import { loadSkillsForPhase } from '../../../src/application/recipe-designer/agent/skill-loader';
+import { buildSessionStateMessages } from '../../../src/application/recipe-designer/agent/session-state';
+import { RecipeAgentService } from '../../../src/application/recipe-designer/agent/recipe-agent.service';
+import * as deepseekChat from '../../../src/application/recipe-designer/deepseek-tools-chat';
+
+const sampleSpecialPlan = {
+  summary: '低脂减重控热量方案',
+  rationale: '核心判断：限制粗脂肪上限。\n\n关键取舍：保留优质高蛋白。',
+  constraints: [
+    {
+      key: 'fat',
+      label: '粗脂肪',
+      min: null,
+      max: 14,
+      unit: 'PERCENT_DM',
+      source: 'SACN5',
+      basis: '低脂减重控制',
+      hard: true,
+    },
+  ],
+  nonNutrient: [],
+};
+
+describe('Task 5: CATALOG 5-Scenario Routing, Cross-Family Gate & FOOD -> SUPPLEMENT Loop', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  describe('resolveCatalogInitialSessionState (pure router · Scenarios 1-5)', () => {
+    it('Scenario 1: blank series routes to SELECT starter proposal with catalogs tools & recipe-catalog-starter skill', () => {
+      const decision = resolveCatalogInitialSessionState({
+        currentDraftId: 'draft-adult',
+        currentLifeStage: 'HIGH_ACTIVITY_ADULT',
+        currentDraftItemsCount: 0,
+        siblingStages: [
+          {
+            draftId: 'draft-senior',
+            name: '老年阶段',
+            lifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+            itemsCount: 0,
+            confirmedPlan: null,
+          },
+        ],
+        hasHealthNeedTaxonomy: false,
+      });
+
+      expect(decision.scenario).toBe(1);
+      expect(decision.phase).toBe('SELECT');
+      expect(decision.designStage).toBe('FOOD');
+      expect(decision.catalogMode).toBe('ROUTINE');
+      expect(decision.inheritedPlan).toBeNull();
+      expect(decision.crossFamilyPlanSource).toBeNull();
+
+      const starterTools = toolsForPhase('SELECT', 'CATALOG').map(
+        (t) => t.function.name,
+      );
+      expect(starterTools).toContain('read_catalog_ingredient_stats');
+      expect(starterTools).toContain('propose_catalog_starter');
+      expect(starterTools).toContain('find_food');
+      expect(starterTools).toContain('kb_find');
+      expect(starterTools).toContain('kb_read');
+      expect(starterTools).not.toContain('edit_recipe');
+      expect(starterTools).not.toContain('propose_plan');
+      expect(starterTools).not.toContain('propose_selection');
+
+      const starterSkill = loadSkillsForPhase('SELECT', 'CATALOG');
+      expect(starterSkill).toContain('recipe-catalog-starter');
+      expect(starterSkill).not.toContain('# recipe-selection');
+    });
+
+    it('Scenario 1 SPECIAL: blank series with HEALTH_NEED taxonomy marks catalogMode=SPECIAL while keeping SELECT starter stage', () => {
+      const decision = resolveCatalogInitialSessionState({
+        currentDraftId: 'draft-adult',
+        currentLifeStage: 'HIGH_ACTIVITY_ADULT',
+        currentDraftItemsCount: 0,
+        siblingStages: [],
+        hasHealthNeedTaxonomy: true,
+      });
+
+      expect(decision.scenario).toBe(1);
+      expect(decision.phase).toBe('SELECT');
+      expect(decision.catalogMode).toBe('SPECIAL');
+    });
+
+    it('Scenario 2 (Review Focus #1): existing recipe with 16 items & no special plan skips PLAN/SELECT into DESIGN/FOOD with record_working_targets', () => {
+      const decision = resolveCatalogInitialSessionState({
+        currentDraftId: 'draft-quinoa',
+        currentLifeStage: 'HIGH_ACTIVITY_ADULT',
+        currentDraftItemsCount: 16,
+        siblingStages: [],
+        hasHealthNeedTaxonomy: false,
+      });
+
+      expect(decision.scenario).toBe(2);
+      expect(decision.phase).toBe('DESIGN');
+      expect(decision.designStage).toBe('FOOD');
+      expect(decision.inheritedPlan).toBeNull();
+
+      const foodTools = toolsForPhase('DESIGN', 'CATALOG', 'FOOD').map(
+        (t) => t.function.name,
+      );
+      expect(foodTools).toContain('edit_recipe');
+      expect(foodTools).toContain('preview_macros');
+      expect(foodTools).toContain('finish_food_stage');
+      expect(foodTools).toContain('record_working_targets');
+      expect(foodTools).toContain('read_catalog_ingredient_stats');
+    });
+
+    it('Scenario 3: same-family sibling (HIGH_ACTIVITY_ADULT -> LOW_ACTIVITY_ADULT_OR_SENIOR) auto-inherits confirmed special plan into DESIGN/FOOD', () => {
+      const decision = resolveCatalogInitialSessionState({
+        currentDraftId: 'draft-senior',
+        currentLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+        currentDraftItemsCount: 0,
+        siblingStages: [
+          {
+            draftId: 'draft-adult',
+            name: '成年低脂犬',
+            lifeStage: 'HIGH_ACTIVITY_ADULT',
+            itemsCount: 12,
+            confirmedPlan: sampleSpecialPlan,
+            planConfirmedAt: new Date('2026-12-08T10:00:00Z'),
+          },
+        ],
+        hasHealthNeedTaxonomy: true,
+      });
+
+      expect(decision.scenario).toBe(3);
+      expect(decision.phase).toBe('DESIGN');
+      expect(decision.designStage).toBe('FOOD');
+      expect(decision.catalogMode).toBe('SPECIAL');
+      expect(decision.inheritedPlan).toEqual(
+        expect.objectContaining({
+          sourceDraftId: 'draft-adult',
+          sourceStage: 'HIGH_ACTIVITY_ADULT',
+          plan: sampleSpecialPlan,
+        }),
+      );
+      expect(decision.crossFamilyPlanSource).toBeNull();
+    });
+
+    it('Scenario 4: cross-family routine sibling (HIGH_ACTIVITY_ADULT with items, no special plan -> blank PUPPY_14_WEEKS_PLUS) enters DESIGN/FOOD directly', () => {
+      const decision = resolveCatalogInitialSessionState({
+        currentDraftId: 'draft-puppy',
+        currentLifeStage: 'PUPPY_14_WEEKS_PLUS',
+        currentDraftItemsCount: 0,
+        siblingStages: [
+          {
+            draftId: 'draft-adult',
+            name: '成年鸡肉日常',
+            lifeStage: 'HIGH_ACTIVITY_ADULT',
+            itemsCount: 14,
+            confirmedPlan: null,
+            planConfirmedAt: null,
+          },
+        ],
+        hasHealthNeedTaxonomy: false,
+      });
+
+      expect(decision.scenario).toBe(4);
+      expect(decision.phase).toBe('DESIGN');
+      expect(decision.designStage).toBe('FOOD');
+      expect(decision.inheritedPlan).toBeNull();
+      expect(decision.crossFamilyPlanSource).toBeNull();
+    });
+
+    it('Scenario 5 (Review Focus #5): cross-family special health-need gates PUPPY_14_WEEKS_PLUS at PLAN BOTH when blank (0 items) and when copied (16 items)', () => {
+      const siblings = [
+        {
+          draftId: 'draft-adult',
+          name: '成年低脂胰腺炎',
+          lifeStage: 'HIGH_ACTIVITY_ADULT',
+          itemsCount: 14,
+          confirmedPlan: sampleSpecialPlan,
+          planConfirmedAt: new Date('2026-12-08T10:00:00Z'),
+        },
+      ];
+
+      for (const itemsCount of [0, 16]) {
+        const decision = resolveCatalogInitialSessionState({
+          currentDraftId: 'draft-puppy',
+          currentLifeStage: 'PUPPY_14_WEEKS_PLUS',
+          currentDraftItemsCount: itemsCount,
+          siblingStages: siblings,
+          hasHealthNeedTaxonomy: true,
+        });
+
+        expect(decision.scenario).toBe(5);
+        expect(decision.phase).toBe('PLAN');
+        expect(decision.designStage).toBe('FOOD');
+        expect(decision.inheritedPlan).toBeNull();
+        expect(decision.crossFamilyPlanSource).toEqual(
+          expect.objectContaining({
+            draftId: 'draft-adult',
+            stage: 'HIGH_ACTIVITY_ADULT',
+            plan: sampleSpecialPlan,
+          }),
+        );
+      }
+    });
+
+    it('Scenario 3 overrides Scenario 5 when a same-family growth/repro sibling already has a confirmed plan', () => {
+      const puppyPlan = {
+        ...sampleSpecialPlan,
+        summary: '幼犬适配版低脂方案',
+      };
+      const decision = resolveCatalogInitialSessionState({
+        currentDraftId: 'draft-repro',
+        currentLifeStage: 'REPRODUCTION',
+        currentDraftItemsCount: 0,
+        siblingStages: [
+          {
+            draftId: 'draft-adult',
+            name: '成年低脂',
+            lifeStage: 'HIGH_ACTIVITY_ADULT',
+            itemsCount: 14,
+            confirmedPlan: sampleSpecialPlan,
+            planConfirmedAt: new Date('2026-12-08T10:00:00Z'),
+          },
+          {
+            draftId: 'draft-puppy',
+            name: '幼犬低脂',
+            lifeStage: 'PUPPY_14_WEEKS_PLUS',
+            itemsCount: 14,
+            confirmedPlan: puppyPlan,
+            planConfirmedAt: new Date('2026-12-08T12:00:00Z'),
+          },
+        ],
+        hasHealthNeedTaxonomy: true,
+      });
+
+      expect(decision.scenario).toBe(3);
+      expect(decision.phase).toBe('DESIGN');
+      expect(decision.inheritedPlan?.sourceDraftId).toBe('draft-puppy');
+      expect(decision.crossFamilyPlanSource).toBeNull();
+    });
+  });
+
+  describe('RecipeAgentService.start() routing, cross-family inherit gate & session state', () => {
+    function buildAgentServiceForRouting(options: {
+      currentDraft: Record<string, any>;
+      siblingDrafts: any[];
+      siblingSessions: any[];
+      hasHealthNeed?: boolean;
+    }) {
+      const service = Object.create(RecipeAgentService.prototype) as any;
+      service.active = new Set();
+      service.stopped = new Set();
+      service.pendingStageStart = new Map();
+      service.logger = { warn: jest.fn(), log: jest.fn() };
+      service.designer = {
+        getDraft: jest.fn().mockResolvedValue(options.currentDraft),
+      };
+      const createdSessions: any[] = [];
+      service.prisma = {
+        recipeDesignAgentSession: {
+          findFirst: jest.fn().mockResolvedValue(null),
+          findMany: jest.fn().mockResolvedValue(options.siblingSessions),
+          create: jest.fn().mockImplementation(async ({ data }: any) => {
+            const row = { id: 'sess-new', ...data };
+            createdSessions.push(row);
+            return row;
+          }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        designRecipe: {
+          findMany: jest.fn().mockResolvedValue(options.siblingDrafts),
+        },
+        recipeSeries: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'series-1',
+            businessStatus: 'DRAFT',
+            releaseDraft: null,
+          }),
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+        recipeSeriesTaxonomy: {
+          findMany: jest.fn().mockResolvedValue(
+            options.hasHealthNeed
+              ? [
+                  {
+                    kindId: 'k-hn',
+                    nodeId: 'n-hn',
+                    node: {
+                      id: 'n-hn',
+                      name: '减重',
+                      slug: 'weight-loss',
+                      parent: null,
+                      kind: { code: 'HEALTH_NEED', name: '健康需求' },
+                    },
+                  },
+                ]
+              : [],
+          ),
+        },
+        recipeDesignAgentMessage: {
+          count: jest.fn().mockResolvedValue(0),
+          create: jest.fn().mockResolvedValue({ id: 'm1' }),
+        },
+      };
+      service.createRunSnapshot = jest.fn().mockResolvedValue(undefined);
+      service.appendMessage = jest.fn().mockResolvedValue(undefined);
+      service.launch = jest.fn();
+      return { service, createdSessions };
+    }
+
+    it('starts Scenario 2 existing routine CATALOG draft directly in DESIGN/FOOD without entering PLAN', async () => {
+      const { service, createdSessions } = buildAgentServiceForRouting({
+        currentDraft: {
+          id: 'draft-quinoa',
+          seriesId: 'series-1',
+          seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+          fediafDogScenario: 'ADULT_MER_110',
+          series: { id: 'series-1', designMode: 'CATALOG' },
+          items: new Array(16).fill({ id: 'i', type: 'FOOD', weightG: 50 }),
+        },
+        siblingDrafts: [],
+        siblingSessions: [],
+      });
+
+      await service.start({
+        draftId: 'draft-quinoa',
+        actor: { userId: 'staff-1', role: 'STAFF' },
+        message: '1、把脂肪降到 20% DM 以内 2、把补剂调整好',
+      });
+
+      expect(createdSessions[0]).toMatchObject({
+        phase: 'DESIGN',
+        designStage: 'FOOD',
+      });
+      expect(createdSessions[0].planConfirmedAt ?? null).toBeNull();
+      expect(service.launch).toHaveBeenCalledWith(
+        'sess-new',
+        'draft-quinoa',
+        expect.anything(),
+        expect.any(String),
+        'CATALOG',
+        'DESIGN',
+        'FOOD',
+        expect.objectContaining({ scenario: 2, phase: 'DESIGN' }),
+      );
+    });
+
+    it('starts Scenario 3 same-family sibling directly in DESIGN/FOOD with inherited planConfirmedAt', async () => {
+      const { service, createdSessions } = buildAgentServiceForRouting({
+        currentDraft: {
+          id: 'draft-senior',
+          seriesId: 'series-1',
+          seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+          fediafDogScenario: 'ADULT_MER_95',
+          series: { id: 'series-1', designMode: 'CATALOG' },
+          items: [],
+        },
+        siblingDrafts: [
+          {
+            id: 'draft-adult',
+            name: '成年阶段',
+            seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+            fediafDogScenario: 'ADULT_MER_110',
+            updatedAt: new Date('2026-12-08T10:00:00Z'),
+            items: [{ id: 'i1' }],
+          },
+        ],
+        siblingSessions: [
+          {
+            designRecipeId: 'draft-adult',
+            plan: sampleSpecialPlan,
+            planConfirmedAt: new Date('2026-12-08T10:00:00Z'),
+          },
+        ],
+        hasHealthNeed: true,
+      });
+
+      await service.start({
+        draftId: 'draft-senior',
+        actor: { userId: 'staff-1', role: 'STAFF' },
+        message: '适配低活动量成年犬/老年犬',
+      });
+
+      expect(createdSessions[0]).toMatchObject({
+        phase: 'DESIGN',
+        designStage: 'FOOD',
+        planSourceDraftId: 'draft-adult',
+        planConfirmedAt: expect.any(Date),
+      });
+      expect(service.launch).toHaveBeenCalledWith(
+        'sess-new',
+        'draft-senior',
+        expect.anything(),
+        expect.any(String),
+        'CATALOG',
+        'DESIGN',
+        'FOOD',
+        expect.objectContaining({ scenario: 3, phase: 'DESIGN' }),
+      );
+    });
+
+    it('starts Scenario 5 cross-family copied draft at PLAN (never silent auto-confirm) and blocks silent inheritSeriesPlan', async () => {
+      const { service, createdSessions } = buildAgentServiceForRouting({
+        currentDraft: {
+          id: 'draft-puppy',
+          seriesId: 'series-1',
+          seriesLifeStage: 'PUPPY_14_WEEKS_PLUS',
+          fediafDogScenario: 'LATE_GROWTH',
+          series: { id: 'series-1', designMode: 'CATALOG' },
+          items: new Array(16).fill({ id: 'i', type: 'FOOD', weightG: 50 }),
+        },
+        siblingDrafts: [
+          {
+            id: 'draft-adult',
+            name: '成年阶段',
+            seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+            fediafDogScenario: 'ADULT_MER_110',
+            updatedAt: new Date('2026-12-08T10:00:00Z'),
+            items: new Array(16).fill({ id: 'i' }),
+          },
+        ],
+        siblingSessions: [
+          {
+            designRecipeId: 'draft-adult',
+            plan: sampleSpecialPlan,
+            planConfirmedAt: new Date('2026-12-08T10:00:00Z'),
+          },
+        ],
+        hasHealthNeed: true,
+      });
+
+      await service.start({
+        draftId: 'draft-puppy',
+        actor: { userId: 'staff-1', role: 'STAFF' },
+        message: '已从成年阶段复制原料，请适配 14 周以上幼犬',
+      });
+
+      expect(createdSessions[0]).toMatchObject({
+        phase: 'PLAN',
+        designStage: 'FOOD',
+      });
+      expect(createdSessions[0].planConfirmedAt ?? null).toBeNull();
+      expect(service.launch).toHaveBeenCalledWith(
+        'sess-new',
+        'draft-puppy',
+        expect.anything(),
+        expect.any(String),
+        'CATALOG',
+        'PLAN',
+        'FOOD',
+        expect.objectContaining({ scenario: 5, phase: 'PLAN' }),
+      );
+
+      // getSession() exposes crossFamilyPlanNotice & requiresReconfirmation
+      const sessionView = await service.getSession('draft-puppy', {
+        userId: 'staff-1',
+        role: 'STAFF',
+      });
+      expect(sessionView.crossFamilyPlanNotice).toEqual(
+        expect.objectContaining({
+          sourceDraftId: 'draft-adult',
+          sourceStage: 'HIGH_ACTIVITY_ADULT',
+        }),
+      );
+      expect(sessionView.inheritableSeriesPlan?.requiresReconfirmation).toBe(
+        true,
+      );
+
+      // Even if caller calls inheritSeriesPlan(..., confirm = true), cross-family gate prevents silent auto-confirm!
+      service.active.delete('draft-puppy');
+      service.invalidateDraftNutritionReport = jest.fn().mockResolvedValue(undefined);
+      const inheritResult = await service.inheritSeriesPlan(
+        'draft-puppy',
+        'draft-adult',
+        { userId: 'staff-1', role: 'STAFF' },
+        true,
+      );
+      expect(inheritResult.phase).toBe('PLAN');
+      expect(service.prisma.recipeDesignAgentSession.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            phase: 'PLAN',
+            planConfirmedAt: null,
+          }),
+        }),
+      );
+    });
+
+    it('injects workingTargets into buildSessionStateMessages for DESIGN prompt context', () => {
+      const msgs = buildSessionStateMessages(
+        {
+          plan: null,
+          planConfirmedAt: null,
+          selection: null,
+          selectionConfirmedAt: null,
+          workingTargets: [
+            {
+              key: 'fat',
+              label: '粗脂肪',
+              min: null,
+              max: 20,
+              unit: 'PERCENT_DM',
+              basis: '口头降低脂肪',
+              source: '营养师本次调整指定',
+              hard: false,
+            },
+          ],
+          designStage: 'FOOD',
+        },
+        { flow: 'CATALOG', phase: 'DESIGN', designStage: 'FOOD' },
+      );
+
+      const joined = msgs.map((m) => m.content).join('\n');
+      expect(joined).toContain('本次调整目标');
+      expect(joined).toContain('粗脂肪');
+      expect(joined).toContain('不写入 C 端报告');
+    });
+  });
+
+  describe('Single-run FOOD -> SUPPLEMENT closure in CATALOG mode', () => {
+    it('switches tools from FOOD to SUPPLEMENT mid-run when finish_food_stage succeeds and closes with assess + finish in the same run', async () => {
+      const service = Object.create(RecipeAgentService.prototype) as any;
+      service.active = new Set(['draft-1']);
+      service.stopped = new Set();
+      service.logger = { warn: jest.fn(), log: jest.fn() };
+      service.providerConfig = {
+        getEnabledDeepSeekRuntimeConfig: jest.fn().mockResolvedValue({
+          baseUrl: 'https://mock',
+          model: 'deepseek-chat',
+          apiKey: 'sk-test',
+          requestTimeoutMs: 5000,
+        }),
+      };
+      service.designer = {
+        getDraft: jest.fn().mockResolvedValue({
+          id: 'draft-1',
+          name: '藜麦南瓜生蚝鸡腿牛肉',
+          fediafDogScenario: 'ADULT_MER_110',
+          contentRevision: 5,
+          seriesId: 'series-1',
+          series: { id: 'series-1', designMode: 'CATALOG' },
+          items: [
+            {
+              id: 'item-chicken',
+              name: '鸡腿肉',
+              type: 'FOOD',
+              weightG: 300,
+              nutritionFoodId: 'nf-chicken',
+              supplementTargets: [],
+            },
+            {
+              id: 'item-bone',
+              name: '碳酸钙',
+              type: 'SUPPLEMENT',
+              weightG: 4,
+              nutritionFoodId: 'nf-ca',
+              supplementTargets: [{ fieldPath: 'minerals.calcium' }],
+            },
+          ],
+          latestAssessment: null,
+        }),
+        getAgentDesignContext: jest.fn().mockResolvedValue({
+          mode: 'CATALOG',
+          series: { id: 'series-1', name: '藜麦鸡腿系列' },
+          fediafDogScenario: 'ADULT_MER_110',
+          counts: {
+            medicalRecords: 0,
+            checkupRecords: 0,
+            allergyRecords: 0,
+            allergyReports: 0,
+            weightRecords: 0,
+            attachments: 0,
+            images: 0,
+          },
+          attachments: [],
+          missing: [],
+          lastConfirmedOrderPlan: null,
+        }),
+        assessNutritionItemsForAgent: jest.fn().mockResolvedValue({
+          contentRevision: 5,
+          totalWeightG: 300,
+          assessment: {
+            totalEnergyKcal: 600,
+            totalDryMatterG: 100,
+            macroMetrics: {
+              crudeProtein: { total: 35, dryMatterPercent: 35 },
+              fat: { total: 18, dryMatterPercent: 18 },
+              carbohydrate: { total: 20, dryMatterPercent: 20 },
+            },
+            groupedEntries: [
+              {
+                nutrientKey: 'fat',
+                label: '粗脂肪',
+                category: 'MACROS',
+                status: 'COMPLIANT',
+                currentValue: 18,
+                minValue: 5.5,
+                maxValue: 20,
+                unit: '% DM',
+              },
+            ],
+          },
+        }),
+        getDraftAssessmentTargets: jest.fn().mockResolvedValue([
+          {
+            nutrientKey: 'fat',
+            label: '粗脂肪',
+            unit: 'g',
+            expressionBasis: 'PER_100G_DRY_MATTER',
+            minValue: 5.5,
+            maxValue: null,
+          },
+        ]),
+        updateDraftItem: jest.fn().mockResolvedValue({}),
+        assessDraftForAgent: jest.fn().mockResolvedValue({
+          contentRevision: 6,
+          allergenWarnings: [],
+          assessment: {
+            isCompliant: true,
+            totalEnergyKcal: 600,
+            summary: { compliantCount: 30, deficientCount: 0, excessCount: 0, missingDataCount: 0 },
+            groupedEntries: [],
+          },
+        }),
+        getDraftLaunchReadiness: jest.fn().mockResolvedValue({
+          canPublish: true,
+          blockers: [],
+          warnings: [],
+        }),
+      };
+
+      const sessionRow: any = {
+        id: 'sess-1',
+        status: 'RUNNING',
+        phase: 'DESIGN',
+        designStage: 'FOOD',
+        plan: null,
+        planConfirmedAt: null,
+        selection: null,
+        selectionConfirmedAt: null,
+        supplementProposal: null,
+        workingTargets: [],
+      };
+      service.prisma = {
+        recipeDesignAgentSession: {
+          findUnique: jest.fn().mockResolvedValue(sessionRow),
+          update: jest.fn().mockImplementation(async ({ data }: any) => {
+            Object.assign(sessionRow, data);
+            return sessionRow;
+          }),
+        },
+        designRecipe: {
+          findUnique: jest.fn().mockResolvedValue({ seriesId: 'series-1' }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+        recipeDesignAgentMessage: {
+          findMany: jest.fn().mockResolvedValue([]),
+          count: jest.fn().mockResolvedValue(0),
+          create: jest.fn().mockResolvedValue({ id: 'm-1' }),
+        },
+        recipeDesignAgentToolCall: {
+          create: jest.fn().mockResolvedValue({ id: 'tc-1' }),
+        },
+      };
+
+      const seenToolsPerCall: string[][] = [];
+      const callSpy = jest
+        .spyOn(deepseekChat, 'callDeepSeekTools')
+        .mockImplementation(async (input: any) => {
+          seenToolsPerCall.push(input.tools.map((t: any) => t.function.name));
+          const step = seenToolsPerCall.length;
+          if (step === 1) {
+            return {
+              content: '',
+              toolCalls: [
+                {
+                  id: 'c1',
+                  type: 'function',
+                  function: { name: 'read_design_context', arguments: '{}' },
+                },
+              ],
+            } as any;
+          }
+          if (step === 2) {
+            return {
+              content: '',
+              toolCalls: [
+                {
+                  id: 'c2',
+                  type: 'function',
+                  function: {
+                    name: 'record_working_targets',
+                    arguments: JSON.stringify({
+                      targets: [
+                        {
+                          key: 'fat',
+                          label: '粗脂肪',
+                          min: null,
+                          max: 20,
+                          unit: 'PERCENT_DM',
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            } as any;
+          }
+          if (step === 3) {
+            return {
+              content: '',
+              toolCalls: [
+                {
+                  id: 'c3',
+                  type: 'function',
+                  function: { name: 'finish_food_stage', arguments: '{}' },
+                },
+              ],
+            } as any;
+          }
+          if (step === 4) {
+            return {
+              content: '',
+              toolCalls: [
+                {
+                  id: 'c4',
+                  type: 'function',
+                  function: { name: 'assess', arguments: '{}' },
+                },
+              ],
+            } as any;
+          }
+          return {
+            content: '',
+            toolCalls: [
+              {
+                id: 'c5',
+                type: 'function',
+                function: {
+                  name: 'finish',
+                  arguments: JSON.stringify({
+                    summary: '已控制粗脂肪 ≤ 20% DM 并完成补剂全项复核。',
+                  }),
+                },
+              },
+            ],
+          } as any;
+        });
+
+      await service.run(
+        'sess-1',
+        'draft-1',
+        { userId: 'staff-1', role: 'STAFF' },
+        '1、把脂肪降到 20% DM 以内 2、把补剂调整好',
+        'CATALOG',
+        'DESIGN',
+        'FOOD',
+      );
+
+      expect(callSpy).toHaveBeenCalledTimes(5);
+      // Step 2 (FOOD) has FOOD tools including record_working_targets & finish_food_stage, no assess
+      expect(seenToolsPerCall[1]).toContain('record_working_targets');
+      expect(seenToolsPerCall[1]).toContain('finish_food_stage');
+      expect(seenToolsPerCall[1]).not.toContain('assess');
+      // After finish_food_stage succeeds at Step 3, Step 4 dynamically swaps to SUPPLEMENT tools!
+      expect(seenToolsPerCall[3]).toContain('assess');
+      expect(seenToolsPerCall[3]).toContain('finish');
+      expect(seenToolsPerCall[3]).not.toContain('finish_food_stage');
+      expect(sessionRow.workingTargets).toHaveLength(1);
+      expect(sessionRow.status).toBe('COMPLETED');
+    });
+  });
+
+  describe('ORDER regression guard', () => {
+    it('ORDER blank draft starts at PLAN and never sees catalog skills or catalog starter/working target tools', async () => {
+      const orderSelect = toolsForPhase('SELECT', 'ORDER').map(
+        (t) => t.function.name,
+      );
+      expect(orderSelect).toContain('propose_selection');
+      expect(orderSelect).not.toContain('propose_catalog_starter');
+      expect(orderSelect).not.toContain('record_working_targets');
+      expect(orderSelect).not.toContain('read_catalog_ingredient_stats');
+
+      const orderFood = toolsForPhase('DESIGN', 'ORDER', 'FOOD').map(
+        (t) => t.function.name,
+      );
+      expect(orderFood).not.toContain('propose_catalog_starter');
+      expect(orderFood).not.toContain('record_working_targets');
+      expect(orderFood).not.toContain('read_catalog_ingredient_stats');
+
+      expect(loadSkillsForPhase('SELECT', 'ORDER')).toContain(
+        'recipe-selection',
+      );
+      expect(loadSkillsForPhase('SELECT', 'ORDER')).not.toContain(
+        'recipe-catalog-starter',
+      );
+      expect(phaseSystemLine('DESIGN', 'ORDER', 'FOOD')).toContain(
+        'read_dog_recipe_history',
+      );
+    });
+  });
+});

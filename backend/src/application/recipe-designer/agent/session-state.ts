@@ -12,7 +12,11 @@
  */
 import type { DeepSeekToolsMessage } from '../deepseek-tools-chat';
 import type { AgentPhase, AgentDesignStage } from './phase-policy';
-import type { AgentNutritionPlan, AgentSelection } from './propose-plan';
+import type {
+  AgentNutritionPlan,
+  AgentPlanConstraint,
+  AgentSelection,
+} from './propose-plan';
 import type { AgentSupplementProposal } from './propose-supplement';
 
 /** 方案/选材 JSON 的上下文上限，避免把整份长清单塞爆。 */
@@ -24,6 +28,7 @@ export interface AgentSessionState {
   selection: AgentSelection | null;
   selectionConfirmedAt: Date | string | null;
   supplementProposal?: AgentSupplementProposal | null;
+  workingTargets?: AgentPlanConstraint[] | null;
   designStage?: AgentDesignStage | null;
 }
 
@@ -31,6 +36,13 @@ export interface SessionStateContextOptions {
   flow?: 'ORDER' | 'CATALOG';
   phase?: AgentPhase;
   designStage?: AgentDesignStage | null;
+  catalogMode?: 'ROUTINE' | 'SPECIAL';
+  crossFamilyPlanSource?: {
+    draftId: string;
+    stage: string;
+    stageLabel: string;
+    plan: AgentNutritionPlan;
+  } | null;
 }
 
 function stringifyState(value: unknown): string {
@@ -80,6 +92,44 @@ export function buildSessionStateMessages(
         : `当前待确认选材（JSON，上次提交，尚未确认）：\n${stringifyState(
             state.selection,
           )}\n用户可能要求增删；请在此基础上调整，不要重造清单。`,
+    });
+  }
+
+  if (
+    options?.flow === 'CATALOG' &&
+    options?.phase === 'SELECT' &&
+    options?.catalogMode
+  ) {
+    messages.push({
+      role: 'system',
+      content:
+        options.catalogMode === 'SPECIAL'
+          ? '当前产品线起手定位模式：SPECIAL（已挂接健康需求分类，需结合知识库提炼比 FEDIAF 更严的特殊约束，并与 11 大类差异化食材通过 propose_catalog_starter 一次提交）。'
+          : '当前产品线起手定位模式：ROUTINE（未挂接健康需求分类，采用 FEDIAF 通用标准；跳过营养方案和翻书，仅需调用 read_catalog_ingredient_stats 与 find_food 规划 11 大类差异化食材并提交 propose_catalog_starter）。',
+    });
+  }
+
+  if (
+    options?.flow === 'CATALOG' &&
+    options?.phase === 'PLAN' &&
+    !state.plan &&
+    options?.crossFamilyPlanSource
+  ) {
+    const src = options.crossFamilyPlanSource;
+    messages.push({
+      role: 'system',
+      content: `【跨生命阶段安全门禁提醒】检测到同系列「${src.stageLabel}」存在已确认的特殊健康需求方案（JSON：\n${stringifyState(src.plan)}）。由于当前目标草稿跨越了「成年犬 ↔ 幼犬/繁殖期」家族边界，严禁静默套用成年犬限蛋白/限磷/限脂临床上限；请先结合当前生命阶段 FEDIAF 下限逐条核查冲突，再用 propose_plan 提交适配当前阶段的营养方案等待人工确认。`,
+    });
+  }
+
+  if (
+    options?.phase === 'DESIGN' &&
+    Array.isArray(state.workingTargets) &&
+    state.workingTargets.length > 0
+  ) {
+    messages.push({
+      role: 'system',
+      content: `当前设计期内部微调目标（「本次调整目标」JSON，仅用于本次配比校验，不写入正式营养方案，也不写入 C 端报告）：\n${stringifyState(state.workingTargets)}`,
     });
   }
 

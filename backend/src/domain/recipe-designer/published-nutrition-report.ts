@@ -62,6 +62,13 @@ const NUTRIENT_SECTION_DEFINITIONS = [
 
 type NutrientSectionKey = (typeof NUTRIENT_SECTION_DEFINITIONS)[number]['key'];
 
+/**
+ * 构建已发布食谱的完整营养报告数据结构（C 端展示与发布快照共用）。
+ *
+ * 注意：调用方必须传入在 `PUBLISH_REPORT` 口径下评估的 `assessment`
+ * （即仅含正式确认营养方案 `PLAN`、不含设计期 `WORKING_TARGET`），
+ * 否则各营养素行的 `minLabel` / `maxLabel` / `status` 需由服务层重算还原。
+ */
 export function buildPublishedNutritionDetailedData(
   input: BuildPublishedNutritionReportInput,
 ): NutritionDetailedData {

@@ -8,7 +8,9 @@ import type { AgentNutritionPlan, AgentPlanConstraint } from './propose-plan';
 
 const KEY_ALIASES: Record<string, string[]> = {
   fat: ['fat', 'crudeFat'],
+  crudeFat: ['fat', 'crudeFat'],
   protein: ['protein', 'crudeProtein'],
+  crudeProtein: ['protein', 'crudeProtein'],
   sodium: ['sodium'],
   calcium: ['calcium'],
   phosphorus: ['phosphorus'],
@@ -57,11 +59,27 @@ function buildConstraintTargetOverrides(
   targets: FediafAssessmentTarget[],
   overrideSource: AssessmentOverrideSource,
 ): PlanTargetResolution {
-  const overrides: AssessmentTargetOverride[] = [];
+  const dedupedOverrides = new Map<string, AssessmentTargetOverride>();
   const unsupported: Array<{ key: string; reason: string }> = [];
 
   for (const constraint of constraints) {
-    if (constraint.min === null && constraint.max === null) continue;
+    if (
+      !constraint ||
+      typeof constraint !== 'object' ||
+      typeof constraint.key !== 'string' ||
+      typeof constraint.unit !== 'string'
+    ) {
+      continue;
+    }
+    const rawMin = constraint.min ?? null;
+    const rawMax = constraint.max ?? null;
+    if (rawMin === null && rawMax === null) continue;
+    if (
+      (rawMin !== null && !Number.isFinite(rawMin)) ||
+      (rawMax !== null && !Number.isFinite(rawMax))
+    ) {
+      continue;
+    }
     const unit = constraint.unit.trim().toUpperCase();
     let basis: 'DM' | 'PER_1000_KCAL';
     let factor = 1;
@@ -123,12 +141,12 @@ function buildConstraintTargetOverrides(
       return converted === null ? null : round(converted);
     };
     const minValue =
-      constraint.min === null ? base.minValue : toTargetUnit(constraint.min);
+      rawMin === null ? base.minValue : toTargetUnit(rawMin);
     const maxValue =
-      constraint.max === null ? base.maxValue : toTargetUnit(constraint.max);
+      rawMax === null ? base.maxValue : toTargetUnit(rawMax);
     if (
-      (constraint.min !== null && minValue === null) ||
-      (constraint.max !== null && maxValue === null)
+      (rawMin !== null && minValue === null) ||
+      (rawMax !== null && maxValue === null)
     ) {
       unsupported.push({
         key: constraint.key,
@@ -139,12 +157,12 @@ function buildConstraintTargetOverrides(
 
     const rawDryMatterLabel =
       basis === 'DM'
-        ? constraint.min !== null && constraint.max !== null
-          ? `${constraint.min}–${constraint.max}% DM`
-          : constraint.min !== null
-            ? `≥ ${constraint.min}% DM`
-            : constraint.max !== null
-              ? `≤ ${constraint.max}% DM`
+        ? rawMin !== null && rawMax !== null
+          ? `${rawMin}–${rawMax}% DM`
+          : rawMin !== null
+            ? `≥ ${rawMin}% DM`
+            : rawMax !== null
+              ? `≤ ${rawMax}% DM`
               : undefined
         : undefined;
 
@@ -153,7 +171,7 @@ function buildConstraintTargetOverrides(
         ? constraint.source?.trim() || '营养师本次调整指定'
         : constraint.source;
 
-    overrides.push({
+    dedupedOverrides.set(base.nutrientKey.toLowerCase(), {
       nutrientKey: base.nutrientKey,
       basis,
       minValue,
@@ -165,13 +183,13 @@ function buildConstraintTargetOverrides(
       overrideSource,
       ...(resolvedSource ? { source: resolvedSource } : {}),
       ...(constraint.basis ? { basisLabel: constraint.basis } : {}),
-      explicitMin: constraint.min !== null,
-      explicitMax: constraint.max !== null,
+      explicitMin: rawMin !== null,
+      explicitMax: rawMax !== null,
       ...(rawDryMatterLabel ? { rawDryMatterLabel } : {}),
     });
   }
 
-  return { overrides, unsupported };
+  return { overrides: Array.from(dedupedOverrides.values()), unsupported };
 }
 
 function round(value: number): number {

@@ -8817,15 +8817,29 @@ export class RecipeDesignerService {
         workingTargetsRaw.length > 0;
       let workingOverrides: AssessmentTargetOverride[] = [];
       if (hasWorkingTargets) {
-        const coveredKeys = new Set(
-          planOverrides.map((override) => override.nutrientKey.toLowerCase()),
-        );
-        workingOverrides = buildWorkingTargetOverrides(
-          workingTargetsRaw as unknown as AgentPlanConstraint[],
-          baseTargets,
-        ).overrides.filter(
-          (override) => !coveredKeys.has(override.nutrientKey.toLowerCase()),
-        );
+        try {
+          const coveredKeys = new Set(
+            planOverrides.map((override) => override.nutrientKey.toLowerCase()),
+          );
+          const dedupedWorking = new Map<string, AssessmentTargetOverride>();
+          for (const override of buildWorkingTargetOverrides(
+            workingTargetsRaw as unknown as AgentPlanConstraint[],
+            baseTargets,
+          ).overrides) {
+            const key = override.nutrientKey.toLowerCase();
+            if (!coveredKeys.has(key)) {
+              dedupedWorking.set(key, override);
+            }
+          }
+          workingOverrides = Array.from(dedupedWorking.values());
+        } catch (error) {
+          this.logger.warn(
+            `草稿 ${id} 设计期调整目标解析失败，仅保留正式方案与 FEDIAF 基准：${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+          workingOverrides = [];
+        }
       }
 
       const combinedOverrides = [...planOverrides, ...workingOverrides];

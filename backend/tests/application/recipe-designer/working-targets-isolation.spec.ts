@@ -121,7 +121,7 @@ function makeDraft() {
               ash: 1,
               fiber: 0,
             },
-            minerals: { sodium: 0.45 }, // ~2.8 g/1000kcal -> exceeds 2 g/1000kcal if overridden
+            minerals: { sodium: 450 }, // 450mg = 0.45g -> ~3.24 g/1000kcal -> exceeds 2 g/1000kcal if overridden, compliant under FEDIAF (>=0.25)
             vitamins: {},
             fattyAcids: {},
             aminoAcids: {},
@@ -346,7 +346,8 @@ describe('workingTargets isolation (DESIGN vs PUBLISH_REPORT)', () => {
     expect(sodiumRow?.overriddenByPlan).toBeUndefined();
     expect(sodiumRow?.maxLabel).toBe('-');
 
-    // Pure domain builder also excludes WORKING_TARGET rows if called directly
+    // Pure domain builder strips clinicalAdjustments and overriddenByPlan metadata for WORKING_TARGET
+    // (full FEDIAF bound/status restoration requires PUBLISH_REPORT evaluation via buildPublishedNutritionDetailedDataForDraft)
     const directReport = buildPublishedNutritionDetailedData({
       items: [
         {
@@ -437,5 +438,181 @@ describe('workingTargets isolation (DESIGN vs PUBLISH_REPORT)', () => {
         minValue: 30,
       }),
     });
+  });
+
+  it('deduplicates alias/repeated workingTargets keeping the latest target without duplicating AssessmentEntry rows', async () => {
+    const service = createService({
+      phase: 'DESIGN',
+      plan: null,
+      planConfirmedAt: null,
+      workingTargets: [
+        {
+          key: 'fat',
+          label: '粗脂肪',
+          min: null,
+          max: 22,
+          unit: 'PERCENT_DM',
+          basis: '第一轮目标',
+          source: '营养师本次调整指定',
+          hard: false,
+        },
+        {
+          key: 'crudeFat',
+          label: '粗脂肪',
+          min: null,
+          max: 20,
+          unit: 'PERCENT_DM',
+          basis: '第二轮目标',
+          source: '营养师本次调整指定',
+          hard: false,
+        },
+      ],
+    });
+
+    const targets = await (service as any).resolveEffectiveTargetsForDraft(
+      'draft-1',
+      makeBaseTargets(),
+      { mode: 'DESIGN' },
+    );
+    const fatTargets = targets.filter(
+      (t: FediafAssessmentTarget) => t.nutrientKey === 'fat',
+    );
+    expect(fatTargets).toHaveLength(1);
+    expect(fatTargets[0].planDryMatterOverride?.maxValue).toBe(20);
+  });
+
+  it('isolates malformed workingTargets so confirmed formal plan overrides are never dropped', async () => {
+    const service = createService({
+      phase: 'DESIGN',
+      planConfirmedAt: new Date('2026-12-08T00:00:00Z'),
+      plan: {
+        summary: '低钠方案',
+        constraints: [
+          {
+            key: 'sodium',
+            label: '钠',
+            min: null,
+            max: 1.5,
+            unit: 'PER_1000_KCAL',
+            basis: '限制钠',
+            source: 'SACN5',
+            hard: true,
+          },
+        ],
+        nonNutrient: [],
+      },
+      workingTargets: [
+        null,
+        { key: 'fat', max: 20 }, // missing unit (malformed)
+      ],
+    });
+
+    const targets = await (service as any).resolveEffectiveTargetsForDraft(
+      'draft-1',
+      makeBaseTargets(),
+      { mode: 'DESIGN' },
+    );
+    const sodium = targets.find(
+      (t: FediafAssessmentTarget) => t.nutrientKey === 'sodium',
+    );
+    expect(sodium).toMatchObject({
+      overrideSource: 'PLAN',
+      maxValue: 1.5,
+      planSource: 'SACN5',
+    });
+  });
+
+  it('ignores workingTargets in DESIGN mode when session phase is PLAN', async () => {
+    const service = createService({
+      phase: 'PLAN',
+      plan: null,
+      planConfirmedAt: null,
+      workingTargets: [
+        {
+          key: 'fat',
+          label: '粗脂肪',
+          min: null,
+          max: 20,
+          unit: 'PERCENT_DM',
+          basis: '旧目标',
+          source: '营养师本次调整指定',
+          hard: false,
+        },
+      ],
+    });
+
+    const targets = await (service as any).resolveEffectiveTargetsForDraft(
+      'draft-1',
+      makeBaseTargets(),
+      { mode: 'DESIGN' },
+    );
+    expect(targets.every((t: FediafAssessmentTarget) => !t.overriddenByPlan)).toBe(true);
+  });
+
+  it('excludes workingTargets in generateDraftNutritionReport and evaluateDraftLaunchReadiness', async () => {
+    const draft = makeDraft();
+    const prisma = {
+      user: { findMany: jest.fn().mockResolvedValue([{ id: 'staff-1' }]) },
+      preparationMethod: { findMany: jest.fn().mockResolvedValue([]) },
+      designRecipe: {
+        findUnique: jest.fn().mockResolvedValue(draft),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      recipeDesignAgentSession: {
+        findFirst: jest.fn().mockResolvedValue({
+          phase: 'DESIGN',
+          plan: null,
+          planConfirmedAt: null,
+          workingTargets: [
+            {
+              key: 'fat',
+              label: '粗脂肪',
+              min: null,
+              max: 20,
+              unit: 'PERCENT_DM',
+              basis: '口头减脂到 20% DM',
+              source: '营养师本次调整指定',
+              hard: false,
+            },
+            {
+              key: 'sodium',
+              label: '钠',
+              min: null,
+              max: 2,
+              unit: 'PER_1000_KCAL',
+              basis: '口头限钠',
+              source: '营养师本次调整指定',
+              hard: false,
+            },
+          ],
+        }),
+      },
+    } as unknown as PrismaService;
+    const targetProvider = {
+      getTargets: jest.fn().mockResolvedValue(makeBaseTargets()),
+    };
+    const service = new RecipeDesignerService(
+      prisma,
+      targetProvider as any,
+      {} as any,
+    );
+
+    const generated = await service.generateDraftNutritionReport('draft-1', {
+      userId: 'staff-1',
+      role: 'STAFF',
+    });
+    expect((generated.report as any)?.clinicalAdjustments).toEqual([]);
+    const generatedSodium = (
+      generated.report as any
+    )?.nutrientSections?.minerals?.rows?.find((r: any) => r.key === 'sodium');
+    expect(generatedSodium?.maxLabel).toBe('-');
+    expect(generatedSodium?.overriddenByPlan).toBeUndefined();
+
+    const { readiness, assessment } = await service.evaluateDraftLaunchReadiness(draft);
+    expect(assessment?.summary.excess).toBe(0);
+    expect(readiness.warnings.some((w) => w.code === 'NUTRIENT_OUT_OF_RANGE')).toBe(
+      false,
+    );
+    expect(assessment?.overallStatus).toBe('COMPLIANT');
   });
 });

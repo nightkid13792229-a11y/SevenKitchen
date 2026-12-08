@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { resolveCatalogInitialSessionState } from '../../../src/application/recipe-designer/agent/catalog-routing';
 import {
   phaseSystemLine,
@@ -768,6 +769,393 @@ describe('Task 5: CATALOG 5-Scenario Routing, Cross-Family Gate & FOOD -> SUPPLE
       expect(seenToolsPerCall[3]).not.toContain('finish_food_stage');
       expect(sessionRow.workingTargets).toHaveLength(1);
       expect(sessionRow.status).toBe('COMPLETED');
+    });
+
+    it('stages pendingRevision & pauses WAITING_USER when CATALOG Scenario 2 DESIGN draft invokes revise_plan without prior plan, and cancelPlanRevision clears sentinel base', async () => {
+      const service = Object.create(RecipeAgentService.prototype) as any;
+      service.active = new Set(['draft-1']);
+      service.stopped = new Set();
+      service.logger = { warn: jest.fn(), log: jest.fn() };
+      service.providerConfig = {
+        getEnabledDeepSeekRuntimeConfig: jest.fn().mockResolvedValue({
+          baseUrl: 'https://mock',
+          model: 'deepseek-chat',
+          apiKey: 'sk-test',
+          requestTimeoutMs: 5000,
+        }),
+      };
+      service.designer = {
+        getDraft: jest.fn().mockResolvedValue({
+          id: 'draft-1',
+          name: '藜麦鸡腿',
+          fediafDogScenario: 'ADULT_MER_110',
+          contentRevision: 5,
+          seriesId: 'series-1',
+          series: { id: 'series-1', designMode: 'CATALOG' },
+          items: [
+            {
+              id: 'i1',
+              name: '鸡腿肉',
+              type: 'FOOD',
+              weightG: 300,
+              nutritionFoodId: 'nf-chicken',
+              supplementTargets: [],
+            },
+          ],
+        }),
+        getAgentDesignContext: jest.fn().mockResolvedValue({
+          mode: 'CATALOG',
+          series: { id: 'series-1', name: '藜麦鸡腿' },
+          counts: {
+            medicalRecords: 0,
+            checkupRecords: 0,
+            allergyRecords: 0,
+            allergyReports: 0,
+            weightRecords: 0,
+            attachments: 0,
+            images: 0,
+          },
+          attachments: [],
+          missing: [],
+        }),
+      };
+      const sessionRow: any = {
+        id: 'sess-1',
+        phase: 'DESIGN',
+        designStage: 'FOOD',
+        status: 'RUNNING',
+        plan: null,
+        planConfirmedAt: null,
+        selection: null,
+        selectionConfirmedAt: null,
+        supplementProposal: null,
+        workingTargets: [],
+      };
+      service.prisma = {
+        recipeDesignAgentSession: {
+          findUnique: jest.fn().mockResolvedValue(sessionRow),
+          findFirst: jest.fn().mockResolvedValue(sessionRow),
+          update: jest.fn().mockImplementation(async ({ data }: any) => {
+            Object.assign(sessionRow, data);
+            return sessionRow;
+          }),
+        },
+        designRecipe: {
+          findUnique: jest.fn().mockResolvedValue({ seriesId: 'series-1' }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+        recipeDesignAgentMessage: {
+          findMany: jest.fn().mockResolvedValue([]),
+          count: jest.fn().mockResolvedValue(0),
+          create: jest.fn().mockResolvedValue({ id: 'm1' }),
+        },
+        recipeDesignAgentToolCall: {
+          create: jest.fn().mockResolvedValue({ id: 'tc1' }),
+        },
+      };
+
+      jest
+        .spyOn(deepseekChat, 'callDeepSeekTools')
+        .mockResolvedValueOnce({
+          content: '',
+          toolCalls: [
+            {
+              id: 'c1',
+              type: 'function',
+              function: { name: 'read_design_context', arguments: '{}' },
+            },
+          ],
+        } as any)
+        .mockResolvedValueOnce({
+          content: '',
+          toolCalls: [
+            {
+              id: 'c2',
+              type: 'function',
+              function: {
+                name: 'revise_plan',
+                arguments: JSON.stringify({
+                  summary: '正式低脂减重配方',
+                  rationale: '核心判断：低脂控制。\n\n关键取舍：维持高蛋白。',
+                  constraints: [
+                    {
+                      key: 'fat',
+                      label: '粗脂肪',
+                      min: null,
+                      max: 14,
+                      unit: 'PERCENT_DM',
+                      source: 'SACN5',
+                      basis: '减重限脂',
+                      establishmentBasis: '营养师在本单对话中明确指定正式改版为低脂功能配方',
+                      conclusionBasis: '将粗脂肪上限定为 14% DM',
+                      hard: true,
+                    },
+                  ],
+                  nonNutrient: [],
+                }),
+              },
+            },
+          ],
+        } as any);
+
+      await service.run(
+        'sess-1',
+        'draft-1',
+        { userId: 'staff-1', role: 'STAFF' },
+        '请将本款升级为正式低脂减重功能食谱（脂肪 ≤ 14% DM）',
+        'CATALOG',
+        'DESIGN',
+        'FOOD',
+      );
+
+      expect(sessionRow.status).toBe('WAITING_USER');
+      expect(sessionRow.planConfirmedAt).toBeNull();
+      expect(sessionRow.plan.constraints).toEqual([]);
+      expect(sessionRow.plan.pendingRevision?.constraints).toHaveLength(1);
+
+      // Canceling pending revision on a sentinel routine base resets session.plan cleanly to Prisma.DbNull
+      service.active.delete('draft-1');
+      await service.cancelPlanRevision('draft-1', { userId: 'staff-1', role: 'STAFF' });
+      expect(sessionRow.plan).toBe(Prisma.DbNull);
+    });
+  });
+
+  describe('Edge cases & security guards (malformed plans, null lifeStage, archived/downgraded siblings, mode override)', () => {
+    it('normalizes malformed cross-family plan missing constraints array without crashing getSession() and treats null lifeStage as cross-family', async () => {
+      const decision = resolveCatalogInitialSessionState({
+        currentDraftId: 'draft-unknown',
+        currentLifeStage: null,
+        currentDraftItemsCount: 0,
+        siblingStages: [
+          {
+            draftId: 'draft-adult',
+            name: '成年低敏',
+            lifeStage: 'HIGH_ACTIVITY_ADULT',
+            itemsCount: 10,
+            confirmedPlan: {
+              summary: '单一动物蛋白',
+              rationale: '单一蛋白防敏',
+              nonNutrient: [
+                { key: 'proteinSource', label: '单一蛋白', value: '仅鱼类', hard: true },
+              ],
+            } as any,
+            planConfirmedAt: new Date('2026-12-08T10:00:00Z'),
+          },
+        ],
+        hasHealthNeedTaxonomy: true,
+      });
+
+      expect(decision.scenario).toBe(5);
+      expect(decision.phase).toBe('PLAN');
+      expect(decision.crossFamilyPlanSource?.plan.constraints).toEqual([]);
+
+      const service = Object.create(RecipeAgentService.prototype) as any;
+      service.active = new Set();
+      service.stopped = new Set();
+      service.designer = {
+        getDraft: jest.fn().mockResolvedValue({
+          id: 'draft-unknown',
+          seriesLifeStage: null,
+          fediafDogScenario: null,
+          contentRevision: 1,
+          series: { id: 'series-1', designMode: 'CATALOG' },
+          items: [],
+        }),
+      };
+      service.canRevertRun = jest.fn().mockResolvedValue(false);
+      service.prisma = {
+        recipeDesignAgentSession: {
+          findFirst: jest.fn().mockResolvedValue(null),
+          findMany: jest.fn().mockResolvedValue([
+            {
+              designRecipeId: 'draft-adult',
+              plan: {
+                summary: '单一动物蛋白',
+                nonNutrient: [{ key: 'p', label: '单一蛋白', value: '鱼', hard: true }],
+              },
+              planConfirmedAt: new Date('2026-12-08T10:00:00Z'),
+            },
+          ]),
+        },
+        designRecipe: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'draft-adult',
+              name: '成年低敏',
+              seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+              fediafDogScenario: 'ADULT_MER_110',
+              updatedAt: new Date(),
+              items: [{ id: 'i1' }],
+            },
+          ]),
+        },
+        recipeSeries: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'series-1',
+            businessStatus: 'DRAFT',
+            releaseDraft: null,
+          }),
+        },
+        recipeSeriesTaxonomy: {
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+      };
+
+      const view = await service.getSession('draft-unknown', {
+        userId: 'staff-1',
+        role: 'STAFF',
+      });
+      expect(view.crossFamilyPlanNotice?.constraintCount).toBe(0);
+      expect(view.inheritableSeriesPlan?.requiresReconfirmation).toBe(true);
+      expect(view.inheritableSeriesPlan?.constraintCount).toBe(0);
+    });
+
+    it('takes latest sibling session only so downgraded planConfirmedAt=null masks stale confirmed session, and excludes ARCHIVED drafts', async () => {
+      const service = Object.create(RecipeAgentService.prototype) as any;
+      service.active = new Set();
+      service.prisma = {
+        designRecipe: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'draft-adult',
+              name: '成年阶段',
+              seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+              fediafDogScenario: 'ADULT_MER_110',
+              items: [{ id: 'i1' }],
+            },
+          ]),
+        },
+        recipeDesignAgentSession: {
+          // Ordered desc: latest session has planConfirmedAt=null (downgraded to ROUTINE); older session had confirmed plan
+          findMany: jest.fn().mockResolvedValue([
+            {
+              designRecipeId: 'draft-adult',
+              plan: null,
+              planConfirmedAt: null,
+            },
+            {
+              designRecipeId: 'draft-adult',
+              plan: sampleSpecialPlan,
+              planConfirmedAt: new Date('2026-12-07T00:00:00Z'),
+            },
+          ]),
+        },
+        recipeSeries: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'series-1',
+            businessStatus: 'DRAFT',
+            releaseDraft: null,
+          }),
+        },
+        recipeSeriesTaxonomy: {
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+      };
+
+      const ctx = await service.resolveCatalogContextForDraft({
+        id: 'draft-puppy',
+        seriesLifeStage: 'PUPPY_14_WEEKS_PLUS',
+        series: { id: 'series-1', designMode: 'CATALOG' },
+        items: [],
+      });
+      expect(service.prisma.designRecipe.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            status: { not: 'ARCHIVED' },
+          }),
+        }),
+      );
+      // Since latest sibling session has planConfirmedAt=null, Scenario 4 ROUTINE applies (NOT stale Scenario 5!)
+      expect(ctx.routing?.scenario).toBe(4);
+      expect(ctx.routing?.phase).toBe('DESIGN');
+
+      const inheritable = await service.findInheritableSeriesStagePlan({
+        seriesId: 'series-1',
+        excludeDraftId: 'draft-puppy',
+        currentLifeStage: 'PUPPY_14_WEEKS_PLUS',
+      });
+      expect(inheritable).toBeNull();
+    });
+
+    it('preserves manual selection.catalogMode override in buildMessages on resumed SELECT turns', async () => {
+      const service = Object.create(RecipeAgentService.prototype) as any;
+      service.prisma = {
+        recipeDesignAgentMessage: {
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+        recipeDesignAgentSession: {
+          findUnique: jest.fn().mockResolvedValue({
+            plan: null,
+            planConfirmedAt: null,
+            selection: {
+              catalogMode: 'ROUTINE',
+              summary: '营养师改为常规 FEDIAF',
+              items: [{ name: '鳕鱼' }],
+            },
+            selectionConfirmedAt: null,
+            supplementProposal: null,
+            workingTargets: [],
+            designStage: 'FOOD',
+          }),
+        },
+      };
+
+      const msgs = await service.buildMessages(
+        'sess-1',
+        '把紫甘蓝换成芦笋',
+        'SELECT',
+        'CATALOG',
+        'FOOD',
+        { catalogMode: 'SPECIAL' } as any,
+      );
+      const joined = msgs.map((m: any) => m.content).join('\n');
+      expect(joined).toContain('ROUTINE');
+      expect(joined).not.toContain('当前产品线起手定位模式：SPECIAL');
+    });
+
+    it('ORDER blank draft start() still initializes in PLAN (never CATALOG SELECT)', async () => {
+      const service = Object.create(RecipeAgentService.prototype) as any;
+      service.active = new Set();
+      service.stopped = new Set();
+      service.pendingStageStart = new Map();
+      service.designer = {
+        getDraft: jest.fn().mockResolvedValue({
+          id: 'order-draft-1',
+          series: { id: 'series-o1', designMode: 'ORDER' },
+          items: [],
+        }),
+      };
+      const createdSessions: any[] = [];
+      service.prisma = {
+        recipeDesignAgentSession: {
+          findFirst: jest.fn().mockResolvedValue(null),
+          create: jest.fn().mockImplementation(async ({ data }: any) => {
+            createdSessions.push(data);
+            return { id: 'sess-o1', ...data };
+          }),
+        },
+      };
+      service.createRunSnapshot = jest.fn().mockResolvedValue(undefined);
+      service.appendMessage = jest.fn().mockResolvedValue(undefined);
+      service.launch = jest.fn();
+
+      await service.start({
+        draftId: 'order-draft-1',
+        actor: { userId: 'staff-1', role: 'STAFF' },
+        message: '给胰腺炎狗狗配一份低脂食谱',
+      });
+
+      expect(createdSessions[0].phase).toBe('PLAN');
+      expect(service.launch).toHaveBeenCalledWith(
+        'sess-o1',
+        'order-draft-1',
+        expect.anything(),
+        expect.any(String),
+        'ORDER',
+        'PLAN',
+        'FOOD',
+        null,
+      );
     });
   });
 

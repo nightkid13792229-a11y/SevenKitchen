@@ -95,6 +95,7 @@ import {
 } from './propose-plan';
 import type { CatalogStarterProposal } from './catalog-starter';
 import {
+  cleanPlanSnapshot,
   hasFormalPlanContent,
   resolveCatalogInitialSessionState,
   type CatalogRoutingDecision,
@@ -316,6 +317,9 @@ export class RecipeAgentService implements OnModuleInit {
           },
         });
         sessionId = session.id;
+        if (inheritedPlanPayload && inherited) {
+          await this.invalidateDraftNutritionReport(input.draftId);
+        }
       }
 
       await this.createRunSnapshot(sessionId, input.draftId, input.actor);
@@ -395,9 +399,14 @@ export class RecipeAgentService implements OnModuleInit {
             recipeName: found.name,
             isRecommendedTemplate: found.isRecommendedTemplate,
             confirmedAt: found.confirmedAt,
-            constraintCount: found.plan.constraints.length,
-            nonNutrientCount: found.plan.nonNutrient.length,
-            summary: found.plan.summary,
+            constraintCount: Array.isArray(found.plan?.constraints)
+              ? found.plan.constraints.length
+              : 0,
+            nonNutrientCount: Array.isArray(found.plan?.nonNutrient)
+              ? found.plan.nonNutrient.length
+              : 0,
+            summary:
+              typeof found.plan?.summary === 'string' ? found.plan.summary : '',
             requiresReconfirmation: found.requiresReconfirmation,
           };
         }
@@ -434,8 +443,13 @@ export class RecipeAgentService implements OnModuleInit {
             sourceDraftId: crossFamilySource.draftId,
             sourceStage: crossFamilySource.stage,
             sourceStageLabel: crossFamilySource.stageLabel,
-            summary: crossFamilySource.plan.summary,
-            constraintCount: crossFamilySource.plan.constraints.length,
+            summary:
+              typeof crossFamilySource.plan?.summary === 'string'
+                ? crossFamilySource.plan.summary
+                : '',
+            constraintCount: Array.isArray(crossFamilySource.plan?.constraints)
+              ? crossFamilySource.plan.constraints.length
+              : 0,
             message: `同系列「${crossFamilySource.stageLabel}」存在特殊健康需求方案，跨成年犬↔幼犬/繁殖期需先核查安全界限并重新确认`,
           }
         : null;
@@ -1292,6 +1306,7 @@ export class RecipeAgentService implements OnModuleInit {
       where: {
         seriesId: input.seriesId,
         id: { not: input.excludeDraftId },
+        status: { not: 'ARCHIVED' },
       },
       orderBy: { updatedAt: 'desc' },
       select: {
@@ -1307,7 +1322,6 @@ export class RecipeAgentService implements OnModuleInit {
     const sessions = await this.prisma.recipeDesignAgentSession.findMany({
       where: {
         designRecipeId: { in: drafts.map((d) => d.id) },
-        planConfirmedAt: { not: null },
       },
       orderBy: { startedAt: 'desc' },
       select: {
@@ -1317,20 +1331,19 @@ export class RecipeAgentService implements OnModuleInit {
       },
     });
 
+    const latestSeenDraftIds = new Set<string>();
     const planByDraftId = new Map<
       string,
       { plan: AgentNutritionPlan; confirmedAt: Date }
     >();
     for (const s of sessions) {
-      if (planByDraftId.has(s.designRecipeId) || !s.planConfirmedAt) continue;
+      if (latestSeenDraftIds.has(s.designRecipeId)) continue;
+      latestSeenDraftIds.add(s.designRecipeId);
+      if (!s.planConfirmedAt) continue;
       const raw = s.plan as unknown as AgentNutritionPlan | null;
-      if (!raw || typeof raw !== 'object') continue;
-      if (!Array.isArray(raw.constraints) || !Array.isArray(raw.nonNutrient)) {
-        continue;
-      }
-      const { pendingRevision: _ignored, ...cleanPlan } = raw;
+      if (!hasFormalPlanContent(raw)) continue;
       planByDraftId.set(s.designRecipeId, {
-        plan: cleanPlan,
+        plan: cleanPlanSnapshot(raw!),
         confirmedAt: s.planConfirmedAt,
       });
     }
@@ -1468,7 +1481,6 @@ export class RecipeAgentService implements OnModuleInit {
                 designRecipeId: {
                   in: siblingDrafts.map((s: any) => s.id),
                 },
-                planConfirmedAt: { not: null },
               },
               orderBy: { startedAt: 'desc' },
               select: {
@@ -1477,14 +1489,15 @@ export class RecipeAgentService implements OnModuleInit {
                 planConfirmedAt: true,
               },
             });
+          const latestSeenSiblingIds = new Set<string>();
           for (const s of siblingSessions) {
-            if (planByDraftId.has(s.designRecipeId) || !s.planConfirmedAt) {
-              continue;
-            }
+            if (latestSeenSiblingIds.has(s.designRecipeId)) continue;
+            latestSeenSiblingIds.add(s.designRecipeId);
+            if (!s.planConfirmedAt) continue;
             const rawPlan = s.plan as unknown as AgentNutritionPlan | null;
             if (!hasFormalPlanContent(rawPlan)) continue;
             planByDraftId.set(s.designRecipeId, {
-              plan: rawPlan!,
+              plan: cleanPlanSnapshot(rawPlan!),
               planConfirmedAt: s.planConfirmedAt,
             });
           }
@@ -1618,10 +1631,27 @@ export class RecipeAgentService implements OnModuleInit {
     if (!storedPlan?.pendingRevision) {
       return { cancelled: false };
     }
+    const baseHasContent = hasFormalPlanContent({
+      summary: typeof storedPlan.summary === 'string' ? storedPlan.summary : '',
+      constraints: Array.isArray(storedPlan.constraints)
+        ? storedPlan.constraints
+        : [],
+      nonNutrient: Array.isArray(storedPlan.nonNutrient)
+        ? storedPlan.nonNutrient
+        : [],
+    });
+    const clearSentinelBase = !session.planConfirmedAt && !baseHasContent;
     await this.prisma.recipeDesignAgentSession.update({
       where: { id: session.id },
       data: {
-        ...orderPlanRevisionUpdate(storedPlan),
+        ...(clearSentinelBase
+          ? {
+              plan: Prisma.DbNull,
+              planConfirmedAt: null,
+              planSourceDraftId: null,
+              citationAudit: Prisma.DbNull,
+            }
+          : orderPlanRevisionUpdate(storedPlan)),
         status: 'WAITING_USER',
       },
     });
@@ -3080,18 +3110,29 @@ export class RecipeAgentService implements OnModuleInit {
             proposedPlan,
             verifiedCitationIds,
           );
-          if (phase === 'DESIGN' && currentPlan && hasConfirmedPlan) {
+          if (
+            phase === 'DESIGN' &&
+            ((currentPlan && hasConfirmedPlan) || flow === 'CATALOG')
+          ) {
+            const basePlan: AgentNutritionPlan = currentPlan ?? {
+              summary: '常规通用（FEDIAF 通用标准）',
+              rationale: '当前按 FEDIAF 通用标准设计。',
+              constraints: [],
+              nonNutrient: [],
+            };
             await this.prisma.recipeDesignAgentSession.update({
               where: { id: sessionId },
               data: {
-                ...pendingPlanRevisionUpdate(currentPlan, proposedPlan),
+                ...pendingPlanRevisionUpdate(basePlan, proposedPlan),
                 citationAudit: citationAudit as never,
               },
             });
             await this.appendMessage(
               sessionId,
               'ASSISTANT',
-              '已生成营养方案修订建议（尚未覆盖当前已确认方案）。请查看上方改动对比，点击「确认覆盖更新」使其生效，或点击「取消，保留原方案」。',
+              flow === 'CATALOG' && !currentPlan
+                ? '已生成特殊营养方案修订建议（尚未覆盖当前 FEDIAF 通用标准）。请查看上方改动对比，点击「确认覆盖更新」使其生效，或点击「取消，保留原方案」。'
+                : '已生成营养方案修订建议（尚未覆盖当前已确认方案）。请查看上方改动对比，点击「确认覆盖更新」使其生效，或点击「取消，保留原方案」。',
             );
             return;
           } else if (phase === 'DESIGN') {
@@ -3668,6 +3709,16 @@ export class RecipeAgentService implements OnModuleInit {
     const effectiveDesignStage =
       designStage ??
       ((sessionState?.designStage as AgentDesignStage | null) ?? undefined);
+    const storedSelection =
+      (sessionState?.selection as unknown as CatalogStarterProposal | null) ??
+      null;
+    const effectiveCatalogMode: 'ROUTINE' | 'SPECIAL' | undefined =
+      flow === 'CATALOG'
+        ? storedSelection?.catalogMode === 'ROUTINE' ||
+          storedSelection?.catalogMode === 'SPECIAL'
+          ? storedSelection.catalogMode
+          : catalogRouting?.catalogMode
+        : undefined;
     messages.push(
       ...buildSessionStateMessages(
         {
@@ -3689,7 +3740,7 @@ export class RecipeAgentService implements OnModuleInit {
           flow,
           phase,
           designStage: effectiveDesignStage,
-          catalogMode: catalogRouting?.catalogMode,
+          catalogMode: effectiveCatalogMode,
           crossFamilyPlanSource: catalogRouting?.crossFamilyPlanSource ?? null,
         },
       ),

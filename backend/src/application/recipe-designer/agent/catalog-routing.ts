@@ -74,9 +74,14 @@ export function hasFormalPlanContent(
   return hasConstraints || hasNonNutrient;
 }
 
-function cleanPlanSnapshot(plan: AgentNutritionPlan): AgentNutritionPlan {
+export function cleanPlanSnapshot(plan: AgentNutritionPlan): AgentNutritionPlan {
   const { pendingRevision: _ignored, ...rest } = plan;
-  return rest;
+  return {
+    ...rest,
+    summary: typeof rest.summary === 'string' ? rest.summary : '',
+    constraints: Array.isArray(rest.constraints) ? rest.constraints : [],
+    nonNutrient: Array.isArray(rest.nonNutrient) ? rest.nonNutrient : [],
+  };
 }
 
 function toIsoStringOrNull(

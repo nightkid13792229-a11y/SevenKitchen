@@ -250,3 +250,21 @@ describe('AI 设计对话 · 沿用本单已确认的两组约束', () => {
     expect(drawerSource).toContain('getInheritablePlan')
   })
 })
+
+describe('AI 设计对话 · 多步骤待确认选择器与确认按钮拦阻（2026-12-09）', () => {
+  it('存在未回答的 ask 或方案内仍有待确认问题时隐藏「确认方案，开始配比」按钮', () => {
+    expect(drawerSource).toContain('planConfirmBlockedReason')
+    expect(drawerSource).toContain('data-agent-plan-pending-block')
+    expect(drawerSource).toContain('extractPlanPendingQuestions')
+    expect(drawerSource).toContain('整理成选择题确认')
+  })
+
+  it('提供多步骤选择题卡片，支持逐题切换、推荐标签、自定义输入与一次提交', () => {
+    expect(drawerSource).toContain('data-agent-ask-stepper')
+    expect(drawerSource).toContain('askStepIndex')
+    expect(drawerSource).toContain('其他 / 补充说明')
+    expect(drawerSource).toContain('全部按推荐')
+    expect(drawerSource).toContain('提交回答，生成方案')
+    expect(drawerSource).toContain('submitAskAnswers')
+  })
+})

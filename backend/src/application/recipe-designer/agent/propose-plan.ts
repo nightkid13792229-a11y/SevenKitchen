@@ -11,6 +11,7 @@
  */
 import type { DeepSeekToolDefinition } from '../deepseek-tools-chat';
 import { AgentToolError } from './agent-types';
+import { stripEmptyPendingSectionFromRationale } from './ask-questions';
 import { isMedicationItem, stripMedicationSentences } from './medication';
 
 export interface AgentPlanConstraint {
@@ -132,7 +133,7 @@ export const PROPOSE_PLAN_TOOL: DeepSeekToolDefinition = {
           type: 'string',
           maxLength: 2000,
           description:
-            '理由与建议；分“核心判断 / 关键取舍 / 待确认”三段，用空行分隔，每段最多 3 条，不超过 1200 字。',
+            '理由与建议；只分“核心判断 / 关键取舍”两段，用空行分隔，每段最多 3 条，不超过 1200 字。不要写“待确认”段落，也不要在理由末尾向用户提问；如果仍有会影响方案走向的关键分歧，必须在提交方案前先调用 ask（questions 数组）一次性问清。',
         },
         constraints: {
           type: 'array',
@@ -346,9 +347,12 @@ export function normalizePlan(raw: unknown): AgentNutritionPlan {
     stripMedicationSentences(readText(input.summary, 'summary', 4000)) ||
     '营养管理方案';
   const rationaleRaw = readOptionalText(input.rationale, 2000);
-  const rationale = rationaleRaw
-    ? stripMedicationSentences(rationaleRaw)
-    : undefined;
+  const rationaleCleaned = rationaleRaw
+    ? stripEmptyPendingSectionFromRationale(
+        stripMedicationSentences(rationaleRaw),
+      )
+    : '';
+  const rationale = rationaleCleaned || undefined;
   const rawConstraints = Array.isArray(input.constraints)
     ? input.constraints
     : [];

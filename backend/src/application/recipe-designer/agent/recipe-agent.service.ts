@@ -48,6 +48,13 @@ import {
   mapScenarioToSeriesLifeStage,
 } from '../../../domain/recipe/recipe-series';
 import { buildSystemPrompt, flowSystemLine } from './prompt';
+import {
+  extractRationalePendingQuestions,
+  formatAskMessage,
+  hasAnsweredAskInSession,
+  hasUnansweredAskAfterLastUser,
+  type AgentAskPayload,
+} from './ask-questions';
 import { proposalReplyText } from './proposal-reply';
 import { redactDrugDoses } from './dose-redaction';
 import { RecipeDraftPort } from './draft-port';
@@ -1524,6 +1531,23 @@ export class RecipeAgentService implements OnModuleInit {
       if (session.planConfirmedAt && current !== 'PLAN') {
         return { phase: current };
       }
+      // 有尚未回答的 ask 提问时，禁止跳过确认直接开始配比。
+      if (this.prisma.recipeDesignAgentMessage?.findMany) {
+        const recentMessages =
+          await this.prisma.recipeDesignAgentMessage.findMany({
+            where: {
+              sessionId: session.id,
+              OR: [{ role: 'USER' }, { role: 'TOOL', toolName: 'ask' }],
+            },
+            orderBy: { seq: 'asc' },
+            select: { role: true, toolName: true },
+          });
+        if (hasUnansweredAskAfterLastUser(recentMessages)) {
+          throw new BadRequestException(
+            '还有待确认问题尚未回答，请先完成选择后再确认方案',
+          );
+        }
+      }
 
       if (flow === 'ORDER') {
         let dogContextSnapshot: Record<string, any> | undefined;
@@ -1886,6 +1910,20 @@ export class RecipeAgentService implements OnModuleInit {
     let lastAssessHadGaps = false;
     let thinkingFallbackDisabled = false;
     let selectionRepairAttempts = 0;
+    /** 方案阶段如果模型仍把「待确认」写进 rationale，最多拦截纠偏一次。 */
+    let planPendingQuestionRepairs = 0;
+    let hasAnsweredAskInPlan = false;
+    if (phase === 'PLAN' && this.prisma.recipeDesignAgentMessage?.findMany) {
+      const askTimeline = await this.prisma.recipeDesignAgentMessage.findMany({
+        where: {
+          sessionId,
+          OR: [{ role: 'USER' }, { role: 'TOOL', toolName: 'ask' }],
+        },
+        orderBy: { seq: 'asc' },
+        select: { role: true, toolName: true },
+      });
+      hasAnsweredAskInPlan = hasAnsweredAskInSession(askTimeline);
+    }
     /** 同一份试算反复出现就熔断（2026-11-29：试算空转 277 次）。 */
     const previewGuard = new NoProgressGuard(MAX_REPEATED_PREVIEWS);
     const verifiedCitationIds = new Set<string>();
@@ -2188,7 +2226,7 @@ export class RecipeAgentService implements OnModuleInit {
         }
         // ask 的问题先攒着，等工具结果落库后再写助手消息：
         // 顺序反了会出现"执行记录有、问题没显示"（2026-11-01 实测）。
-        let pendingAsk: { question: string; options: string[] } | null = null;
+        let pendingAsk: AgentAskPayload | null = null;
         const parsedArgs = safeParse(call.function.arguments);
         const findKey =
           call.function.name === 'kb_find' ? findQueryKey(parsedArgs) : null;
@@ -2247,14 +2285,42 @@ export class RecipeAgentService implements OnModuleInit {
             this.knowledge,
             call,
             currentPlan,
-            (question, options) => {
-              pendingAsk = { question, options };
+            (ask) => {
+              pendingAsk = ask;
             },
             activeDesignStage ?? null,
           );
           outcome = result.outcome;
           images = result.images;
           contextImages = result.contextImages;
+          // 方案阶段兜底：如果模型仍把未决的「待确认」问题写进方案 rationale，
+          // 拦截一次让模型要么先走 ask 多步骤选择器问清，要么直接定案去掉「待确认」。
+          if (
+            phase === 'PLAN' &&
+            !forcedTool &&
+            call.function.name === 'propose_plan' &&
+            outcome.ok &&
+            planPendingQuestionRepairs < 1
+          ) {
+            const proposed = outcome.data as AgentNutritionPlan;
+            const pendingQuestions = extractRationalePendingQuestions(
+              proposed?.rationale,
+            );
+            if (pendingQuestions.length > 0) {
+              planPendingQuestionRepairs += 1;
+              const preview = pendingQuestions.slice(0, 3).join('；');
+              const guidance = hasAnsweredAskInPlan
+                ? `你刚提交的方案理由里仍带有「待确认」问题（${preview}）。本会话方案阶段已经向用户确认过并收到回答，请不要再新增待确认问题；请结合已有信息直接定案、删掉「待确认」段落后重新调用 propose_plan。`
+                : `你刚提交的方案理由里仍带有「待确认」问题（${preview}）。请不要把未决问题塞进方案卡片：如果这些问题真的会影响营养方案方向或约束数值，请改用 ask 工具（用 questions 数组一次性给出 1–4 道带选项的选择题，前端会展示成多步骤选择器）等用户选完再提交方案；如果只是可自行决定的次要细节，请直接做出合理决定、删掉「待确认」段落后重新调用 propose_plan。`;
+              outcome = {
+                ok: false,
+                error: {
+                  code: 'PENDING_QUESTIONS_IN_PLAN',
+                  message: guidance,
+                },
+              };
+            }
+          }
           if (
             outcome.ok &&
             (call.function.name === 'kb_find' ||
@@ -2399,7 +2465,8 @@ export class RecipeAgentService implements OnModuleInit {
         if (
           (call.function.name === 'propose_plan' ||
             call.function.name === 'propose_selection') &&
-          !outcome.ok
+          !outcome.ok &&
+          outcome.error?.code !== 'PENDING_QUESTIONS_IN_PLAN'
         ) {
           pendingProposeRepair =
             `${call.function.name} 校验失败：只修正被指出的字段/约束，其余保持不变；` +
@@ -2701,7 +2768,7 @@ export class RecipeAgentService implements OnModuleInit {
           await this.appendMessage(
             sessionId,
             'ASSISTANT',
-            formatAsk(pendingAsk),
+            formatAskMessage(pendingAsk),
           );
           await this.markWaiting(sessionId);
           return;
@@ -2907,7 +2974,7 @@ export class RecipeAgentService implements OnModuleInit {
     knowledge: KnowledgeGatewayService,
     call: DeepSeekToolCall,
     plan: AgentNutritionPlan | null,
-    onAsk: (question: string, options: string[]) => void,
+    onAsk: (ask: AgentAskPayload) => void,
     designStage: AgentDesignStage | null = null,
   ): Promise<{
     outcome: ToolOutcome;
@@ -2926,7 +2993,7 @@ export class RecipeAgentService implements OnModuleInit {
       knowledge,
       plan,
       designStage,
-      onAsk: (question: string, options: string[]) => onAsk(question, options),
+      onAsk: (ask: AgentAskPayload) => onAsk(ask),
     });
     const readSplit = splitReadImages(call.function.name, outcome);
     const contextSplit = splitDesignContextImages(
@@ -3015,6 +3082,23 @@ export class RecipeAgentService implements OnModuleInit {
         { flow, phase, designStage: effectiveDesignStage },
       ),
     );
+    if (phase === 'PLAN' && this.prisma.recipeDesignAgentMessage?.findMany) {
+      const askTimeline = await this.prisma.recipeDesignAgentMessage.findMany({
+        where: {
+          sessionId,
+          OR: [{ role: 'USER' }, { role: 'TOOL', toolName: 'ask' }],
+        },
+        orderBy: { seq: 'asc' },
+        select: { role: true, toolName: true },
+      });
+      if (hasAnsweredAskInSession(askTimeline)) {
+        messages.push({
+          role: 'system',
+          content:
+            '本会话在方案阶段已经通过 ask 完成了关键问题确认并收到用户回复。请直接结合用户回答调用 propose_plan 提交最终可确认的营养方案；除非用户本轮新回复引入了此前完全未出现的硬性矛盾，否则不要再次调用 ask，也不要在 rationale 末尾再写「待确认」或继续提问。',
+        });
+      }
+    }
     for (const row of historyRows) {
       messages.push({
         role: row.role === 'USER' ? 'user' : 'assistant',
@@ -3159,13 +3243,6 @@ function dedupeKnowledgeImages(
     seen.add(key);
     return true;
   });
-}
-
-function formatAsk(ask: { question: string; options: string[] }): string {
-  if (ask.options.length === 0) return ask.question;
-  return `${ask.question}\n\n${ask.options
-    .map((option, index) => `${index + 1}. ${option}`)
-    .join('\n')}`;
 }
 
 function safeParse(text: string): unknown {

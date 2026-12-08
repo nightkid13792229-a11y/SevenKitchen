@@ -20,6 +20,10 @@ import { RecipeCatalogPort } from './catalog-port';
 import { summarizeKnowledgeOutcome } from './knowledge-tool-bridge';
 import { summarizeDesignContext } from './design-context';
 import {
+  normalizeAskArgs,
+  type AgentAskPayload,
+} from './ask-questions';
+import {
   PROPOSE_PLAN_TOOL,
   PROPOSE_SELECTION_TOOL,
   REVISE_PLAN_TOOL,
@@ -441,14 +445,56 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
     function: {
       name: 'ask',
       description:
-        '只有在"目的不清楚"或"两个方向都合理但选错要重做"时才用。一次只问一个问题。',
+        '只有在存在会影响方案方向或核心约束的关键分歧/信息缺失时才用。如果有多个待确认点，必须用 questions 数组一次性汇总为 1–4 道选择题（不要拆成多轮逐个追问），前端会渲染成多步骤选择器；每题给出 2–5 个清晰选项，推荐选项放第 1 位并加“（推荐）”；无需自己加“其他”选项（界面自动提供）。仅单题时也可兼容传 question/options。',
       parameters: {
         type: 'object',
         properties: {
-          question: { type: 'string' },
-          options: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+          title: {
+            type: 'string',
+            maxLength: 80,
+            description: '可选标题，如「定营养方案前，有 2 个关键问题需要确认」',
+          },
+          questions: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 5,
+            description: '多步骤问题列表（优先使用；最多 4–5 题）',
+            items: {
+              type: 'object',
+              properties: {
+                question: {
+                  type: 'string',
+                  maxLength: 300,
+                  description: '单个明确的问题',
+                },
+                options: {
+                  type: 'array',
+                  items: { type: 'string', maxLength: 120 },
+                  minItems: 2,
+                  maxItems: 5,
+                  description:
+                    '可选方案列表；推荐项放第一位并前缀“（推荐）”，不要写“其他”',
+                },
+                allowMultiple: {
+                  type: 'boolean',
+                  description: '是否允许多选；默认单选（false）',
+                },
+              },
+              required: ['question', 'options'],
+              additionalProperties: false,
+            },
+          },
+          question: {
+            type: 'string',
+            description: '兼容单题提问（未传 questions 时使用）',
+          },
+          options: {
+            type: 'array',
+            items: { type: 'string' },
+            maxItems: 5,
+            description: '兼容单题选项（未传 questions 时使用）',
+          },
         },
-        required: ['question'],
         additionalProperties: false,
       },
     },
@@ -549,7 +595,7 @@ export interface ToolExecutionContext {
   /** 知识库 v3 的 3 个只读动作：catalog / find / read。 */
   knowledge: KnowledgeGatewayService;
   /** ask 工具把问题交回运行时：运行时暂停并等用户回答。 */
-  onAsk: (question: string, options: string[]) => void;
+  onAsk: (ask: AgentAskPayload) => void;
   /** 已确认方案；assess 用它做方案专属评估。 */
   plan?: AgentNutritionPlan | null;
   /** 当前所处设计阶段（ORDER 模式下区分 FOOD / SUPPLEMENT）。 */
@@ -1133,17 +1179,19 @@ export async function executeTool(
       }
 
       case 'ask': {
-        const question = readText(args.question);
-        if (!question) {
-          return fail('INVALID_ARGUMENT', 'question 不能为空');
+        const payload = normalizeAskArgs(args);
+        if (!payload) {
+          return fail(
+            'INVALID_ARGUMENT',
+            'ask 必须提供至少一个有效的 question（或 questions 数组）',
+          );
         }
-        const options = Array.isArray(args.options)
-          ? args.options.filter(
-              (item): item is string => typeof item === 'string',
-            )
-          : [];
-        context.onAsk(question, options);
-        return ok({ question, options }, `已向用户提问：${question}`);
+        context.onAsk(payload);
+        const summary =
+          payload.questions.length > 1
+            ? `已向用户发起 ${payload.questions.length} 个待确认问题：${payload.questions.map((q) => q.question).join('；')}`
+            : `已向用户提问：${payload.question}`;
+        return ok(payload, summary);
       }
 
       case 'kb_catalog':

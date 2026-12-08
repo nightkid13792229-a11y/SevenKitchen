@@ -284,7 +284,13 @@
 
         <template v-for="item in timeline" :key="item.key">
           <div
-            v-if="item.kind === 'message'"
+            v-if="
+              item.kind === 'message' &&
+              !(
+                pendingAsk &&
+                pendingAsk.assistantMessageId === item.message.id
+              )
+            "
             class="agent-row"
             :class="`agent-row--${item.message.role.toLowerCase()}`"
             :data-message-id="item.message.id"
@@ -408,7 +414,26 @@
               v-if="!session.planConfirmedAt"
               class="agent-plan__actions"
             >
+              <div
+                v-if="planConfirmBlockedReason"
+                class="agent-plan__pending-block"
+                data-agent-plan-pending-block
+              >
+                <div class="agent-plan__pending-block-text">
+                  {{ planConfirmBlockedReason }}
+                </div>
+                <el-button
+                  v-if="!pendingAsk && planPendingQuestions.length > 0"
+                  size="small"
+                  type="warning"
+                  plain
+                  :disabled="running || sending"
+                  @click="convertPlanPendingToAsk"
+                  >整理成选择题确认</el-button
+                >
+              </div>
               <el-button
+                v-else
                 size="small"
                 type="primary"
                 :loading="deciding"
@@ -425,9 +450,11 @@
               {{
                 session.planConfirmedAt
                   ? "方案已确认，正在进入食材与宏量配比…"
-                  : session.phase === "PLAN"
-                    ? "确认后直接进入食材与宏量配比；有问题请直接回复要改的地方。"
-                    : "方案已修订，待重新确认；确认后继续核对现有配方。"
+                  : planConfirmBlockedReason
+                    ? "完成待确认问题并更新为最终方案后，将自动开放确认入口。"
+                    : session.phase === "PLAN"
+                      ? "确认后直接进入食材与宏量配比；有问题请直接回复要改的地方。"
+                      : "方案已修订，待重新确认；确认后继续核对现有配方。"
               }}
             </div>
 
@@ -645,17 +672,198 @@
           </div>
         </div>
 
-        <div v-if="pendingAsk" class="agent-plan agent-ask">
-          <div class="agent-plan__title">AI 在等你的选择</div>
-          <div class="agent-plan__summary">{{ pendingAsk.question }}</div>
-          <div class="agent-plan__actions">
-            <el-button
-              v-for="option in pendingAsk.options"
-              :key="option"
-              size="small"
-              @click="sendAskOption(option)"
-              >{{ option }}</el-button
+        <div
+          v-if="pendingAsk && currentAskQuestion"
+          class="agent-plan agent-ask agent-ask-stepper"
+          data-agent-ask-stepper
+        >
+          <div class="agent-ask-stepper__header">
+            <div class="agent-plan__title agent-ask-stepper__title">
+              {{
+                pendingAsk.title ||
+                (pendingAsk.questions.length > 1
+                  ? "定方案前，请先逐题确认"
+                  : "AI 需要您先确认")
+              }}
+            </div>
+            <span
+              v-if="pendingAsk.questions.length > 1"
+              class="agent-ask-stepper__progress"
             >
+              第 {{ askStepIndex + 1 }} / {{ pendingAsk.questions.length }} 题
+            </span>
+          </div>
+
+          <div
+            v-if="pendingAsk.questions.length > 1"
+            class="agent-ask-stepper__steps"
+          >
+            <button
+              v-for="(q, idx) in pendingAsk.questions"
+              :key="q.id"
+              type="button"
+              class="agent-ask-stepper__step-pill"
+              :class="{
+                'is-active': idx === askStepIndex,
+                'is-answered': isQuestionAnswered(q, askAnswers[q.id]),
+              }"
+              @click="askStepIndex = idx"
+            >
+              <span class="agent-ask-stepper__step-num">
+                {{ isQuestionAnswered(q, askAnswers[q.id]) ? "✓" : idx + 1 }}
+              </span>
+              <span class="agent-ask-stepper__step-label">问题 {{ idx + 1 }}</span>
+            </button>
+          </div>
+
+          <div class="agent-ask-stepper__question">
+            <span>{{ currentAskQuestion.question }}</span>
+            <el-tag
+              v-if="currentAskQuestion.allowMultiple"
+              size="small"
+              effect="plain"
+              type="info"
+              class="agent-ask-stepper__multi-tag"
+              >可多选</el-tag
+            >
+          </div>
+
+          <div class="agent-ask-stepper__options">
+            <button
+              v-for="(option, optIdx) in currentAskQuestion.options"
+              :key="option"
+              type="button"
+              class="agent-ask-stepper__option"
+              :class="{
+                'is-selected': isAskOptionSelected(
+                  currentAskQuestion.id,
+                  option,
+                ),
+              }"
+              @click="toggleAskOption(currentAskQuestion, option)"
+            >
+              <span
+                class="agent-ask-stepper__indicator"
+                :class="{
+                  'is-checkbox': currentAskQuestion.allowMultiple,
+                  'is-selected': isAskOptionSelected(
+                    currentAskQuestion.id,
+                    option,
+                  ),
+                }"
+              >
+                <span
+                  v-if="isAskOptionSelected(currentAskQuestion.id, option)"
+                  class="agent-ask-stepper__check"
+                  >{{ currentAskQuestion.allowMultiple ? "✓" : "" }}</span
+                >
+              </span>
+              <span class="agent-ask-stepper__option-index"
+                >{{ optIdx + 1 }}.</span
+              >
+              <span class="agent-ask-stepper__option-text">{{
+                parseOptionLabel(option).label
+              }}</span>
+              <span
+                v-if="parseOptionLabel(option).recommended"
+                class="agent-ask-stepper__rec-tag"
+                >推荐</span
+              >
+            </button>
+
+            <div
+              class="agent-ask-stepper__option agent-ask-stepper__option--other"
+              :class="{
+                'is-selected': Boolean(
+                  askAnswers[currentAskQuestion.id]?.useOther,
+                ),
+              }"
+              @click="selectAskOther(currentAskQuestion)"
+            >
+              <span
+                class="agent-ask-stepper__indicator"
+                :class="{
+                  'is-checkbox': currentAskQuestion.allowMultiple,
+                  'is-selected': Boolean(
+                    askAnswers[currentAskQuestion.id]?.useOther,
+                  ),
+                }"
+              >
+                <span
+                  v-if="askAnswers[currentAskQuestion.id]?.useOther"
+                  class="agent-ask-stepper__check"
+                  >{{ currentAskQuestion.allowMultiple ? "✓" : "" }}</span
+                >
+              </span>
+              <span class="agent-ask-stepper__option-text">
+                其他 / 补充说明
+              </span>
+            </div>
+            <el-input
+              v-if="askAnswers[currentAskQuestion.id]?.useOther"
+              :model-value="askAnswers[currentAskQuestion.id]?.customText ?? ''"
+              size="small"
+              class="agent-ask-stepper__custom-input"
+              placeholder="请输入您的具体要求或补充说明…"
+              @update:model-value="
+                setAskCustomText(currentAskQuestion.id, String($event ?? ''))
+              "
+              @keydown.enter.exact.prevent="handleAskStepEnter"
+            />
+          </div>
+
+          <div class="agent-ask-stepper__footer">
+            <div class="agent-ask-stepper__footer-left">
+              <el-button
+                v-if="askStepIndex > 0"
+                size="small"
+                @click="askStepIndex -= 1"
+                >上一题</el-button
+              >
+              <el-button
+                v-if="
+                  pendingAsk.questions.length > 1 && canApplyAllRecommended
+                "
+                size="small"
+                text
+                type="primary"
+                @click="applyAllRecommendedAnswers"
+                >全部按推荐</el-button
+              >
+            </div>
+            <div class="agent-ask-stepper__footer-right">
+              <el-button
+                v-if="askStepIndex < pendingAsk.questions.length - 1"
+                size="small"
+                type="primary"
+                :disabled="!currentAskAnswered"
+                @click="askStepIndex += 1"
+                >下一题</el-button
+              >
+              <el-button
+                v-else
+                size="small"
+                type="primary"
+                :loading="sending"
+                :disabled="!allAskQuestionsAnswered || sending || running"
+                @click="submitAskAnswers"
+                >{{
+                  session?.phase === "PLAN"
+                    ? "提交回答，生成方案"
+                    : "提交回答"
+                }}</el-button
+              >
+            </div>
+          </div>
+          <div
+            v-if="
+              pendingAsk.questions.length > 1 &&
+              askStepIndex === pendingAsk.questions.length - 1 &&
+              !allAskQuestionsAnswered
+            "
+            class="agent-plan__hint"
+          >
+            还有未完成的题目，请点击上方题号补选后再提交。
           </div>
         </div>
 
@@ -775,6 +983,19 @@ import {
 } from "@/utils/recipeDesigner/planConstraints";
 import { agentScrollTarget } from "@/views/RecipeDesigner/agentScrollTarget";
 import { buildAgentTimeline } from "@/views/RecipeDesigner/agentTimeline";
+import {
+  buildRecommendedAnswers,
+  createEmptyAskAnswers,
+  extractPlanPendingQuestions,
+  formatAskSubmission,
+  hasRecommendedOptions,
+  isQuestionAnswered,
+  parseOptionLabel,
+  parsePendingAsk,
+  type AgentAskAnswerDraft,
+  type AgentAskQuestion,
+  type AgentAskState,
+} from "@/views/RecipeDesigner/agentAsk";
 import {
   formatInheritedConfirmedAt,
   resolveInheritPlanAction,
@@ -950,6 +1171,9 @@ const planSummary = computed(() =>
 const planRationale = computed(() =>
   stripMedicationText(session.value?.plan?.rationale ?? ""),
 );
+const planPendingQuestions = computed(() =>
+  extractPlanPendingQuestions(planRationale.value),
+);
 
 /**
  * 理由与建议的折叠（2026-11-29）。
@@ -1041,34 +1265,170 @@ const reverting = ref(false);
 /** 后端运行锁：会话状态之外，"这轮还在跑"的权威信号。 */
 const runActive = ref(false);
 
-const pendingAsk = computed<{ question: string; options: string[] } | null>(
-  () => {
-    if (running.value) return null;
-    let lastUserIndex = -1;
-    messages.value.forEach((message, index) => {
-      if (message.role === "USER") lastUserIndex = index;
-    });
-    const after = messages.value.slice(lastUserIndex + 1);
-    const ask = after
-      .filter((message) => message.role === "TOOL" && message.toolName === "ask")
-      .pop();
-    if (!ask) return null;
-    try {
-      const data = JSON.parse(ask.content)?.data;
-      const options = Array.isArray(data?.options)
-        ? data.options.map((option: unknown) => String(option)).filter(Boolean)
-        : [];
-      if (options.length === 0) return null;
-      return { question: String(data?.question ?? ""), options };
-    } catch {
-      return null;
+const pendingAsk = computed<AgentAskState | null>(() => {
+  if (running.value) return null;
+  return parsePendingAsk(messages.value);
+});
+
+const planConfirmBlockedReason = computed(() => {
+  if (pendingAsk.value) {
+    return "还有待确认问题尚未回答，请先完成下方选择题，待 AI 更新为最终方案后再确认。";
+  }
+  if (planPendingQuestions.value.length > 0) {
+    return `方案理由中仍有 ${planPendingQuestions.value.length} 项待确认问题，暂不开放开始配比；请先回复确认，或点右侧按钮转为选择题逐项确认。`;
+  }
+  return "";
+});
+
+const askStepIndex = ref(0);
+const askAnswers = ref<Record<string, AgentAskAnswerDraft>>({});
+let activeAskMessageId = "";
+
+watch(
+  pendingAsk,
+  (next) => {
+    if (!next) {
+      activeAskMessageId = "";
+      askStepIndex.value = 0;
+      askAnswers.value = {};
+      return;
     }
+    // 轮询刷新时同一条 ask 不重置已选内容。
+    if (next.messageId === activeAskMessageId) return;
+    activeAskMessageId = next.messageId;
+    askStepIndex.value = 0;
+    askAnswers.value = createEmptyAskAnswers(next);
   },
+  { immediate: true },
 );
+
+const currentAskQuestion = computed<AgentAskQuestion | null>(() => {
+  if (!pendingAsk.value) return null;
+  return (
+    pendingAsk.value.questions[askStepIndex.value] ??
+    pendingAsk.value.questions[0] ??
+    null
+  );
+});
+
+const currentAskAnswered = computed(() => {
+  if (!currentAskQuestion.value) return false;
+  return isQuestionAnswered(
+    currentAskQuestion.value,
+    askAnswers.value[currentAskQuestion.value.id],
+  );
+});
+
+const allAskQuestionsAnswered = computed(() => {
+  if (!pendingAsk.value) return false;
+  return pendingAsk.value.questions.every((q) =>
+    isQuestionAnswered(q, askAnswers.value[q.id]),
+  );
+});
+
+const canApplyAllRecommended = computed(() =>
+  pendingAsk.value ? hasRecommendedOptions(pendingAsk.value) : false,
+);
+
+function isAskOptionSelected(questionId: string, option: string): boolean {
+  const draft = askAnswers.value[questionId];
+  return Boolean(draft && draft.selected.includes(option));
+}
+
+function toggleAskOption(question: AgentAskQuestion, option: string) {
+  const existing = askAnswers.value[question.id] ?? {
+    selected: [],
+    useOther: false,
+    customText: "",
+  };
+  if (question.allowMultiple) {
+    const nextSelected = existing.selected.includes(option)
+      ? existing.selected.filter((item) => item !== option)
+      : [...existing.selected, option];
+    askAnswers.value[question.id] = {
+      ...existing,
+      selected: nextSelected,
+    };
+    return;
+  }
+  askAnswers.value[question.id] = {
+    selected: [option],
+    useOther: false,
+    customText: "",
+  };
+}
+
+function selectAskOther(question: AgentAskQuestion) {
+  const existing = askAnswers.value[question.id] ?? {
+    selected: [],
+    useOther: false,
+    customText: "",
+  };
+  if (question.allowMultiple) {
+    askAnswers.value[question.id] = {
+      ...existing,
+      useOther: !existing.useOther,
+    };
+    return;
+  }
+  askAnswers.value[question.id] = {
+    selected: [],
+    useOther: true,
+    customText: existing.customText,
+  };
+}
+
+function setAskCustomText(questionId: string, value: string) {
+  const existing = askAnswers.value[questionId] ?? {
+    selected: [],
+    useOther: true,
+    customText: "",
+  };
+  askAnswers.value[questionId] = {
+    ...existing,
+    customText: value,
+  };
+}
+
+function applyAllRecommendedAnswers() {
+  if (!pendingAsk.value) return;
+  askAnswers.value = buildRecommendedAnswers(pendingAsk.value);
+  askStepIndex.value = Math.max(0, pendingAsk.value.questions.length - 1);
+  ElMessage.success("已按推荐选中全部选项，确认无误后点击提交即可");
+}
+
+function handleAskStepEnter() {
+  if (!pendingAsk.value || !currentAskAnswered.value) return;
+  if (askStepIndex.value < pendingAsk.value.questions.length - 1) {
+    askStepIndex.value += 1;
+    return;
+  }
+  if (allAskQuestionsAnswered.value) {
+    void submitAskAnswers();
+  }
+}
 
 function sendAskOption(option: string) {
   input.value = option;
   void send();
+}
+
+function submitAskAnswers() {
+  if (!pendingAsk.value || !allAskQuestionsAnswered.value) return;
+  const text = formatAskSubmission(
+    pendingAsk.value,
+    askAnswers.value,
+    session.value?.phase === "PLAN",
+  );
+  if (!text) return;
+  sendAskOption(text);
+}
+
+function convertPlanPendingToAsk() {
+  if (running.value || sending.value) return;
+  sendAskOption(
+    "请把上面方案末尾的待确认问题整理成选择题（调用 ask 的 questions 数组）让我逐项选择，选完后再直接给出最终可确认的营养方案。",
+  );
 }
 const loading = ref(false);
 const scrollRef = ref<HTMLElement | null>(null);
@@ -2002,8 +2362,202 @@ watch(
   background: #ecf5ff;
 }
 .agent-ask {
-  border-color: #d3d4d6;
-  background: #f4f4f5;
+  border-color: #c6e2ff;
+  background: #f5faff;
+}
+.agent-ask-stepper {
+  padding: 12px 14px;
+}
+.agent-ask-stepper__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.agent-ask-stepper__title {
+  margin-bottom: 0;
+  color: #1f2d3d;
+}
+.agent-ask-stepper__progress {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: 999px;
+  padding: 1px 8px;
+  flex-shrink: 0;
+}
+.agent-ask-stepper__steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.agent-ask-stepper__step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #dcdfe6;
+  background: #ffffff;
+  color: #606266;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.agent-ask-stepper__step-pill:hover {
+  border-color: var(--el-color-primary-light-5);
+  color: var(--el-color-primary);
+}
+.agent-ask-stepper__step-pill.is-answered {
+  border-color: #b3e19d;
+  background: #f0f9eb;
+  color: #529b2e;
+}
+.agent-ask-stepper__step-pill.is-active {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary);
+  color: #ffffff;
+}
+.agent-ask-stepper__step-num {
+  font-weight: 600;
+}
+.agent-ask-stepper__question {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.6;
+  color: #303133;
+  margin-bottom: 8px;
+}
+.agent-ask-stepper__multi-tag {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.agent-ask-stepper__options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.agent-ask-stepper__option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #dcdfe6;
+  background: #ffffff;
+  text-align: left;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #303133;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.agent-ask-stepper__option:hover {
+  border-color: var(--el-color-primary-light-5);
+  background: #fafcff;
+}
+.agent-ask-stepper__option.is-selected {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+.agent-ask-stepper__option--other {
+  border-style: dashed;
+  color: #606266;
+}
+.agent-ask-stepper__indicator {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 1.5px solid #c0c4cc;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: #ffffff;
+}
+.agent-ask-stepper__indicator.is-checkbox {
+  border-radius: 3px;
+}
+.agent-ask-stepper__indicator.is-selected {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary);
+}
+.agent-ask-stepper__indicator:not(.is-checkbox).is-selected::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffffff;
+}
+.agent-ask-stepper__check {
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+.agent-ask-stepper__option-index {
+  font-weight: 600;
+  color: #909399;
+  flex-shrink: 0;
+}
+.agent-ask-stepper__option-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+.agent-ask-stepper__rec-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #529b2e;
+  background: #f0f9eb;
+  border: 1px solid #c2e7b0;
+  border-radius: 4px;
+  padding: 0 5px;
+  line-height: 18px;
+}
+.agent-ask-stepper__custom-input {
+  margin-top: 2px;
+}
+.agent-ask-stepper__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.agent-ask-stepper__footer-left,
+.agent-ask-stepper__footer-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.agent-plan__pending-block {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #f3d19e;
+  background: #fdf6ec;
+}
+.agent-plan__pending-block-text {
+  flex: 1 1 200px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #b88230;
 }
 .agent-selection-block {
   margin: 6px 0 8px;

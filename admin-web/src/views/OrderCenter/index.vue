@@ -226,8 +226,10 @@
     <el-drawer
       v-model="customDrawerVisible"
       title="定制订单详情"
-      size="60%"
+      :with-header="false"
+      size="760px"
       direction="rtl"
+      class="custom-order-drawer"
       destroy-on-close
     >
       <OrderDetail
@@ -591,4 +593,13 @@ watch(
 /* 金额下面的小字：原价 + 已退，字号小一档 */
 .refund-sub { margin-top: 2px; font-size: 12px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; }
+:deep(.custom-order-drawer) {
+  max-width: 92vw;
+}
+:deep(.custom-order-drawer .el-drawer__body) {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
 </style>

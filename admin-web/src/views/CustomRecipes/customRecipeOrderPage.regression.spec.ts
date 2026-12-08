@@ -30,13 +30,13 @@ function stripComments(source: string): string {
  */
 describe('一键交付与重新交付（第 1、2 条）', () => {
   it('已付款/制作中/已交付都出现交付区，状态判断走白名单', () => {
-    expect(orderDetail).toContain('<div class="recipe-creation-section" v-if="canDeliver">')
+    expect(orderDetail).toContain('class="detail-card recipe-creation-section" v-if="canDeliver"')
     expect(orderDetail).toContain('const canDeliver = computed(() => canDeliverCustomRecipe(order.value?.status));')
   })
 
   it('候选食谱走新接口，页面自己不发请求', () => {
     expect(orderDetail).toContain('customRecipeApi.listRecipeCandidates(props.orderId)')
-    expect(orderDetail).toContain('<h3>{{ isRedelivery ? \'重新交付食谱\' : \'从已设计好的食谱交付\' }}</h3>')
+    expect(orderDetail).toContain("{{ isRedelivery ? '重新交付食谱' : '从已设计好的食谱交付' }}")
   })
 
   it('候选列表展示名称 / 版本 / 更新时间 / 当前已挂', () => {
@@ -65,8 +65,10 @@ describe('一键交付与重新交付（第 1、2 条）', () => {
     expect(orderDetail).toContain("{{ isRedelivery ? '重新交付' : '交付到订单' }}")
   })
 
-  it('重新交付默认不预选，换食谱必须是有意识的选择', () => {
-    expect(orderDetail).toContain('selectedCandidateId.value = isRedelivery.value')
+  it('首次复用与重新交付均默认不预选，杜绝误把历史食谱发给新订单', () => {
+    expect(orderDetail).toContain('const legacyCandidatesExpanded = ref(false);')
+    expect(orderDetail).toContain("selectedCandidateId.value = '';")
+    expect(orderDetail).not.toContain('candidates.value[0]?.recipeId')
   })
 })
 
@@ -105,9 +107,9 @@ describe('设计资料收口：订单抽屉不展开健康明细（2026-10-21）
 
   it('★ 「下单后档案有更新」提醒移到订单顶部，不再有设计资料区', () => {
     const alert = cleanDetail.indexOf('下单后档案有更新，请按最新信息设计')
-    const orderInfo = cleanDetail.indexOf('订单信息')
+    const stageCard = cleanDetail.indexOf('订单进度')
     expect(alert).toBeGreaterThan(-1)
-    expect(orderInfo).toBeGreaterThan(alert)
+    expect(stageCard).toBeGreaterThan(alert)
     expect(cleanDetail).toContain('profileUpdateDetail')
     expect(cleanDetail).toContain('v-if="allergyComparison.changed || medicalComparison.changed"')
     expect(cleanDetail).not.toContain('设计资料')
@@ -214,7 +216,7 @@ describe('退款与时效信息（第 5 条）', () => {
   it('退款状态 / 金额 / 到账时间都有，且未成功时提示核查', () => {
     expect(orderDetail).toContain('Boolean(order.value?.refundStatus)')
     expect(orderDetail).toContain('getCustomRecipeRefundStatusText(order.value?.refundStatus)')
-    expect(orderDetail).toContain('Number(order.refundAmount)')
+    expect(orderDetail).toContain('formatMoney(order.refundAmount)')
     expect(orderDetail).toContain('formatDateTime(order.refundedAt)')
     expect(orderDetail).toContain('退款尚未确认成功，请到微信商户平台核实后再答复顾客。')
   })
@@ -223,7 +225,7 @@ describe('退款与时效信息（第 5 条）', () => {
     expect(orderDetail).toContain('order.paymentTransactionId')
     expect(orderDetail).toContain('order.cancelledAt')
     expect(orderDetail).toContain('order.cancellationReason')
-    expect(orderDetail).toContain('order.inProgressAt')
+    expect(orderDetail).toContain('inProgressAt')
   })
 
   it('详情页的预计交付带倒计时/超期高亮', () => {

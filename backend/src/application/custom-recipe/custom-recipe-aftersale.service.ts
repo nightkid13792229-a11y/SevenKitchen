@@ -791,6 +791,58 @@ export class CustomRecipeAftersaleService {
     return Boolean(row);
   }
 
+  /**
+   * 查订单当前进行中的售后/调整单摘要（供后台订单详情抽屉直接联动展示）。
+   */
+  async listOpenForOrder(
+    orderId: string,
+    now: Date = new Date(),
+  ): Promise<
+    Array<{
+      id: string;
+      type: string;
+      status: string;
+      statusLabel: string;
+      source: string;
+      description: string;
+      deliveryItemIds: string[];
+      createdAt: string;
+      hoursWaiting: number;
+    }>
+  > {
+    const rows = await this.prisma.customRecipeAftersale.findMany({
+      where: { orderId, status: { in: ['PENDING', 'ACCEPTED', 'PROCESSING'] } },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        source: true,
+        description: true,
+        deliveryItemIds: true,
+        createdAt: true,
+      },
+    });
+
+    return rows.map((row) => ({
+      id: row.id,
+      type: row.type,
+      status: row.status,
+      statusLabel:
+        CUSTOM_RECIPE_AFTERSALE_STATUS_LABELS[row.status] ?? String(row.status),
+      source: row.source,
+      description: row.description,
+      deliveryItemIds: Array.isArray(row.deliveryItemIds)
+        ? row.deliveryItemIds
+        : [],
+      createdAt: row.createdAt.toISOString(),
+      hoursWaiting: Math.max(
+        0,
+        Math.floor((now.getTime() - row.createdAt.getTime()) / (60 * 60 * 1000)),
+      ),
+    }));
+  }
+
   async listForStaff(input?: {
     status?: string | null;
     includeClosed?: boolean;

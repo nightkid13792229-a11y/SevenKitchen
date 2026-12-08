@@ -885,6 +885,8 @@ export class CustomRecipeService implements ICustomRecipeRepository {
             recipeId: true,
             name: true,
             coverImageUrl: true,
+            nutritionStandard: true,
+            energyDensityKcalPerKg: true,
           },
         },
         attachmentsRecords: true,
@@ -902,10 +904,44 @@ export class CustomRecipeService implements ICustomRecipeRepository {
           select: {
             id: true,
             version: true,
+            recipeVersion: true,
             deliveredAt: true,
             confirmedAt: true,
             items: true,
             notifyStatus: true,
+          },
+        },
+        /**
+         * 多份交付批次（最新一版）：用于后台订单详情完整展示本单交付的全部食谱。
+         */
+        deliveryBatches: {
+          orderBy: { version: 'desc' },
+          take: 1,
+          select: {
+            id: true,
+            version: true,
+            deliveredAt: true,
+            confirmedAt: true,
+            notifyStatus: true,
+            items: {
+              orderBy: { sortOrder: 'asc' },
+              select: {
+                id: true,
+                recipeId: true,
+                recipeVersion: true,
+                sortOrder: true,
+                recipe: {
+                  select: {
+                    id: true,
+                    recipeId: true,
+                    name: true,
+                    coverImageUrl: true,
+                    nutritionStandard: true,
+                    energyDensityKcalPerKg: true,
+                  },
+                },
+              },
+            },
           },
         },
       },

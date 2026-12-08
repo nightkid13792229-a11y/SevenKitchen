@@ -613,11 +613,79 @@ export class AdminCustomRecipeController {
       },
     });
 
-    return ApiResponseDto.success({
-      items: rows.map((row: { replacedByDeliveryId: string | null; revokedAt: Date | null }) => ({
+    let items: Array<Record<string, any>> = rows.map(
+      (row: {
+        replacedByDeliveryId: string | null;
+        revokedAt: Date | null;
+        deliveredBy: string;
+      }) => ({
         ...row,
         /** 当前生效的那一版（页面直接用它标"当前版本"，不自己判断） */
         isCurrent: row.replacedByDeliveryId === null && row.revokedAt === null,
+      }),
+    );
+
+    // 多份整批交付只写 custom_recipe_delivery_batch，老单份表为空时从批次表补齐交付历史
+    if (items.length === 0 && this.prisma.customRecipeDeliveryBatch) {
+      const batches = await this.prisma.customRecipeDeliveryBatch.findMany({
+        where: { orderId: order.id },
+        orderBy: { version: 'desc' },
+        select: {
+          id: true,
+          version: true,
+          deliveredBy: true,
+          deliveredAt: true,
+          notifyStatus: true,
+          notifiedAt: true,
+          confirmedAt: true,
+          _count: { select: { items: true } },
+        },
+      });
+      items = batches.map((batch, index) => ({
+        id: batch.id,
+        version: batch.version,
+        recipeId: '',
+        recipeVersion: null,
+        deliveredBy: batch.deliveredBy,
+        deliveredAt: batch.deliveredAt,
+        notifyStatus: batch.notifyStatus,
+        notifiedAt: batch.notifiedAt,
+        confirmedAt: batch.confirmedAt,
+        revokedAt: null,
+        recipeCount: batch._count?.items ?? 0,
+        isCurrent: index === 0,
+      }));
+    }
+
+    // 交付人如存的是员工 user.id，补上真实姓名便于展示
+    const staffIds = Array.from(
+      new Set(
+        items
+          .map((item) => String(item.deliveredBy || '').trim())
+          .filter(Boolean),
+      ),
+    );
+    const staffNameMap = new Map<string, string>();
+    if (staffIds.length > 0 && this.prisma.user?.findMany) {
+      try {
+        const users = await this.prisma.user.findMany({
+          where: { id: { in: staffIds } },
+          select: { id: true, nickname: true, phone: true },
+        });
+        for (const u of users) {
+          const name = String(u.nickname || u.phone || '').trim();
+          if (name) staffNameMap.set(u.id, name);
+        }
+      } catch {
+        // 查不到员工名时保持原字段，不影响历史展示
+      }
+    }
+
+    return ApiResponseDto.success({
+      items: items.map((item) => ({
+        ...item,
+        deliveredByName:
+          staffNameMap.get(String(item.deliveredBy || '').trim()) || null,
       })),
     });
   }
@@ -637,17 +705,88 @@ export class AdminCustomRecipeController {
       await this.customRecipeService.signOrderMedia(order),
     );
 
-    const hasAnyDelivery = (order.deliveries ?? []).length > 0;
+    const latestBatch = Array.isArray(order.deliveryBatches)
+      ? order.deliveryBatches[0]
+      : null;
+    const hasAnyDelivery =
+      (order.deliveries ?? []).length > 0 || Boolean(latestBatch);
+
+    // 统一组装「当前已交付的全部食谱」：优先取最新交付批次（兼容多份），老订单退回 order.recipe
+    const deliveredRecipes: Array<{
+      deliveryItemId: string | null;
+      recipeId: string;
+      recipeBizId: string | null;
+      name: string;
+      version: number | null;
+      nutritionStandard: string | null;
+      energyDensityKcalPerKg: number | null;
+    }> = [];
+    if (latestBatch?.items?.length) {
+      for (const item of latestBatch.items) {
+        const rec = item.recipe;
+        const id = String(rec?.id || item.recipeId || '').trim();
+        if (!id) continue;
+        deliveredRecipes.push({
+          deliveryItemId: item.id ?? null,
+          recipeId: id,
+          recipeBizId: rec?.recipeId ?? null,
+          name: rec?.name ?? '',
+          version: item.recipeVersion ?? null,
+          nutritionStandard: rec?.nutritionStandard ?? null,
+          energyDensityKcalPerKg: rec?.energyDensityKcalPerKg ?? null,
+        });
+      }
+    } else if (order.recipe?.id || order.recipeId) {
+      deliveredRecipes.push({
+        deliveryItemId: null,
+        recipeId: String(order.recipe?.id || order.recipeId),
+        recipeBizId: order.recipe?.recipeId ?? null,
+        name: order.recipe?.name ?? '',
+        version: order.deliveries?.[0]?.recipeVersion ?? null,
+        nutritionStandard: order.recipe?.nutritionStandard ?? null,
+        energyDensityKcalPerKg: order.recipe?.energyDensityKcalPerKg ?? null,
+      });
+    }
+
+    // 当前进行中的售后/调整单摘要（供后台详情抽屉直接提醒并直达售后待办）
+    const openAftersales =
+      typeof this.aftersaleService.listOpenForOrder === 'function'
+        ? await this.aftersaleService.listOpenForOrder(order.id)
+        : [];
+    const hasOpenAftersale =
+      openAftersales.length > 0 ||
+      (typeof this.aftersaleService.listOpenForOrder !== 'function' &&
+        (await this.aftersaleService.hasOpenForOrder(order.id)));
+
+    // 线下退款操作人真实姓名（避免前端直接展示系统 UUID）
+    let offlineRefundByStaffName: string | null = null;
+    if (order.offlineRefundByStaffId && this.prisma.user?.findUnique) {
+      try {
+        const staff = await this.prisma.user.findUnique({
+          where: { id: order.offlineRefundByStaffId },
+          select: { nickname: true, phone: true },
+        });
+        offlineRefundByStaffName =
+          String(staff?.nickname || staff?.phone || '').trim() || null;
+      } catch {
+        offlineRefundByStaffName = null;
+      }
+    }
 
     return ApiResponseDto.success({
       ...order,
       amount: Number(order.amount),
+      originalAmount: this.toNullableNumber(order.originalAmount),
+      discountAmount: this.toNullableNumber(order.discountAmount),
       /**
        * 线下收/退款金额是 Prisma Decimal，JSON 里默认会变成字符串。
        * 页面要直接拿它做金额比较与默认值，这里统一成 number | null。
        */
       actualPaidAmount: this.toNullableNumber(order.actualPaidAmount),
       offlineRefundAmount: this.toNullableNumber(order.offlineRefundAmount),
+      offlineRefundByStaffName,
+      deliveredRecipes,
+      openAftersales,
       /**
        * ★ 后台视角的渲染契约（批次 5.5）。
        *
@@ -666,7 +805,7 @@ export class AdminCustomRecipeController {
          */
         viewer: this.resolveViewerRole(req),
         hasAnyDelivery,
-        hasOpenAftersale: await this.aftersaleService.hasOpenForOrder(order.id),
+        hasOpenAftersale,
       }),
     });
   }

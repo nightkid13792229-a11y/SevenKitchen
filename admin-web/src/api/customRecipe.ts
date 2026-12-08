@@ -63,6 +63,10 @@ export interface CustomRecipeDeliveryHistoryItem {
   recipeId: string
   recipeVersion: number | null
   deliveredBy: string
+  /** 后端按员工账号补齐的真实姓名；查不到时为 null */
+  deliveredByName?: string | null
+  /** 多份整批交付时的食谱份数 */
+  recipeCount?: number
   deliveredAt: string
   /** PENDING / SENT / SKIPPED / FAILED —— 通知是否发出去 */
   notifyStatus: string | null
@@ -71,6 +75,30 @@ export interface CustomRecipeDeliveryHistoryItem {
   revokedAt: string | null
   /** 当前生效的那一版（后端算的，页面不自己判断） */
   isCurrent: boolean
+}
+
+/** 当前有效交付中的一份食谱（兼容单份与多份批次） */
+export interface CustomRecipeDeliveredRecipeItem {
+  deliveryItemId: string | null
+  recipeId: string
+  recipeBizId?: string | null
+  name: string
+  version?: number | null
+  nutritionStandard?: string | null
+  energyDensityKcalPerKg?: number | null
+}
+
+/** 本单当前进行中的售后/调整单摘要 */
+export interface CustomRecipeOpenAftersaleSummary {
+  id: string
+  type: string
+  status: string
+  statusLabel: string
+  source: string
+  description: string
+  deliveryItemIds: string[]
+  createdAt: string
+  hoursWaiting: number
 }
 
 export interface CustomRecipeOrderDetail {
@@ -116,6 +144,8 @@ export interface CustomRecipeOrderDetail {
   scheduledDate?: string
   estimatedDeliveryDate?: string | null
   amount?: number
+  originalAmount?: number | null
+  discountAmount?: number | null
   createdAt?: string
   paymentConfirmedAt?: string | null
   /** 微信支付交易号，客服对账/排查用 */
@@ -152,6 +182,8 @@ export interface CustomRecipeOrderDetail {
   offlineRefundMethod?: string | null
   offlineRefundNote?: string | null
   offlineRefundByStaffId?: string | null
+  /** 线下退款登记操作人的真实姓名（后端按 user.id 补齐） */
+  offlineRefundByStaffName?: string | null
   recipeId?: string | null
   customer?: {
     id?: string
@@ -170,6 +202,10 @@ export interface CustomRecipeOrderDetail {
     nutritionStandard?: string | null
     energyDensityKcalPerKg?: number | null
   } | null
+  /** 当前生效交付的全部食谱清单（兼容单份与多份） */
+  deliveredRecipes?: CustomRecipeDeliveredRecipeItem[]
+  /** 当前进行中的售后/调整单摘要 */
+  openAftersales?: CustomRecipeOpenAftersaleSummary[]
   attachmentsRecords?: CustomRecipeAttachment[]
 }
 

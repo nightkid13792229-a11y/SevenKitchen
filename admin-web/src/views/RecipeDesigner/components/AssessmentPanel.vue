@@ -49,7 +49,14 @@
               <div class="entry-row-top">
                 <span class="entry-label" :title="row.label">{{ row.label }}</span>
                 <el-tag
-                  v-if="row.overriddenByPlan"
+                  v-if="row.overriddenByPlan && row.overrideSource === 'WORKING_TARGET'"
+                  size="small"
+                  type="primary"
+                  effect="light"
+                  class="working-target-tag"
+                >调整目标</el-tag>
+                <el-tag
+                  v-else-if="row.overriddenByPlan"
                   size="small"
                   type="warning"
                   effect="light"
@@ -103,7 +110,14 @@
           <span>标准范围</span>
           <b>{{ detailRangeText }}</b>
           <el-tag
-            v-if="activeEntry.overriddenByPlan"
+            v-if="activeEntry.overriddenByPlan && activeEntry.overrideSource === 'WORKING_TARGET'"
+            size="small"
+            type="primary"
+            effect="light"
+            class="working-target-tag"
+          >调整目标</el-tag>
+          <el-tag
+            v-else-if="activeEntry.overriddenByPlan"
             size="small"
             type="warning"
             effect="light"
@@ -423,6 +437,7 @@ interface DisplayRow {
   tooltipText: string
   noneText: string
   overriddenByPlan: boolean
+  overrideSource?: 'PLAN' | 'WORKING_TARGET'
   entry: GroupedAssessmentEntry
 }
 
@@ -569,6 +584,7 @@ const displayGroups = computed<DisplayGroup[]>(() => {
         tooltipText: geom.tooltipText,
         noneText: geom.noneText,
         overriddenByPlan: entry.overriddenByPlan === true,
+        overrideSource: entry.overrideSource,
         entry
       }
     })
@@ -1187,7 +1203,8 @@ async function openDetail(row: DisplayRow) {
   flex-shrink: 1;
   min-width: 0;
 }
-.clinical-override-tag {
+.clinical-override-tag,
+.working-target-tag {
   flex-shrink: 0;
 }
 .entry-amount {

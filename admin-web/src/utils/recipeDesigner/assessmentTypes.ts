@@ -93,6 +93,7 @@ export interface AssessmentEntry {
   missingAsZero?: boolean;
   contributors?: AssessmentNutrientContributor[];
   overriddenByPlan?: boolean;
+  overrideSource?: 'PLAN' | 'WORKING_TARGET';
   baseMinValue?: number | null;
   baseMaxValue?: number | null;
   planSource?: string | null;

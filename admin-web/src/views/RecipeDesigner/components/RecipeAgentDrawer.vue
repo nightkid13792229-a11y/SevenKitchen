@@ -116,6 +116,44 @@
           }}</el-button
         >
       </div>
+      <el-alert
+        v-if="isCatalogMode && crossFamilyPlanNotice"
+        class="agent-cross-family-alert"
+        data-testid="cross-family-notice"
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="`跨生命阶段安全门禁：同系列「${crossFamilyPlanNotice.sourceStageLabel}」含特殊加严约束（${crossFamilyPlanNotice.constraintCount} 条）`"
+      >
+        <template #default>
+          <div>{{ crossFamilyPlanNotice.message }}</div>
+          <div v-if="crossFamilyPlanNotice.summary" class="agent-cross-family-summary">
+            来源定位：{{ crossFamilyPlanNotice.summary }}
+          </div>
+        </template>
+      </el-alert>
+      <div
+        v-if="isCatalogMode && workingTargets.length > 0"
+        class="agent-working-targets"
+        data-testid="drawer-working-targets"
+      >
+        <div class="agent-working-targets__title">
+          🎯 本次调整目标（仅内部配比，不写入 C 端报告）
+        </div>
+        <div class="agent-working-targets__chips">
+          <button
+            v-for="target in workingTargets"
+            :key="`${target.key}-${target.label}`"
+            type="button"
+            class="agent-basis-chip-btn"
+            @click="openConstraintBasisDetail(target)"
+          >
+            <el-tag size="small" type="primary" effect="light">
+              {{ target.label }} {{ formatPlanConstraintBadge(target) }} ⓘ
+            </el-tag>
+          </button>
+        </div>
+      </div>
       <div
         v-if="!docked && session?.plan && session?.planConfirmedAt"
         class="agent-confirmed-plan"
@@ -276,8 +314,42 @@
         v-loading="loading"
         @scroll="handleScroll"
       >
+        <div
+          v-if="!loading && timeline.length === 0 && toolMessages.length === 0 && isCatalogMode"
+          class="agent-catalog-empty"
+        >
+          <div class="agent-catalog-empty__title">按货架定位一键启动研发</div>
+          <div v-if="effectiveTaxonomyLinks.length" class="agent-catalog-empty__tags">
+            <el-tag
+              v-for="link in effectiveTaxonomyLinks"
+              :key="`${link.kindId}-${link.nodeId}`"
+              size="small"
+              effect="plain"
+              type="primary"
+            >
+              {{ link.nodePath }}
+            </el-tag>
+          </div>
+          <div class="agent-catalog-empty__desc">
+            {{
+              catalogMode === "SPECIAL"
+                ? "当前关联了特殊健康需求，AI 将同步提出加严约束与首发差异化食材。"
+                : "当前为常规通用食谱，跳过营养方案环节，严格按 FEDIAF 通用标准规划首发差异化食材。"
+            }}
+          </div>
+          <el-button
+            type="primary"
+            size="small"
+            :loading="sending || running"
+            :disabled="sending || running"
+            data-testid="catalog-quick-start-btn"
+            @click="startCatalogQuickDesign"
+          >
+            ✦ 按「{{ catalogQuickStartLabel }}」规划差异化食材
+          </el-button>
+        </div>
         <el-empty
-          v-if="!loading && timeline.length === 0 && toolMessages.length === 0"
+          v-else-if="!loading && timeline.length === 0 && toolMessages.length === 0"
           :image-size="64"
           description="告诉它这份食谱是做什么的，它自己取数、自己评估。"
         />
@@ -454,7 +526,7 @@
                     ? "完成待确认问题并更新为最终方案后，将自动开放确认入口。"
                     : session.phase === "PLAN"
                       ? "确认后直接进入食材与宏量配比；有问题请直接回复要改的地方。"
-                      : "方案已修订，待重新确认；确认后继续核对现有配方。"
+                      : "方案已修订，待重新确认；确认后继续调配当前配方。"
               }}
             </div>
 
@@ -464,7 +536,235 @@
             v-else-if="item.kind === 'selection'"
             class="agent-plan"
             data-agent-card="selection"
+            :data-catalog-starter-card="isCatalogStarter ? 'true' : undefined"
           >
+            <template v-if="isCatalogStarter">
+              <div class="agent-starter-head">
+                <div class="agent-plan__title">
+                  {{
+                    isCatalogMergedStarter
+                      ? "特殊健康需求 · 约束与首发食材确认（待确认）"
+                      : "首发差异化食材推荐（待确认）"
+                  }}
+                </div>
+                <el-tag
+                  size="small"
+                  :type="isCatalogMergedStarter ? 'warning' : 'success'"
+                  effect="light"
+                >
+                  {{
+                    isCatalogMergedStarter
+                      ? "特殊健康需求 · 含加严约束"
+                      : "FEDIAF 通用标准 · 跳过营养方案"
+                  }}
+                </el-tag>
+              </div>
+
+              <template v-if="isCatalogMergedStarter && session?.plan">
+                <div class="agent-plan__summary">{{ planSummary }}</div>
+                <div class="agent-plan__section-title">
+                  加严数值约束（{{ session.plan.constraints.length }} 条 · 点击可看双板块依据）
+                </div>
+                <table
+                  v-if="session.plan.constraints.length"
+                  class="agent-plan__table"
+                >
+                  <thead>
+                    <tr>
+                      <th>约束</th>
+                      <th>范围</th>
+                      <th>单位</th>
+                      <th>依据详情</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="constraint in session.plan.constraints"
+                      :key="constraint.key"
+                    >
+                      <td>{{ constraint.label }}</td>
+                      <td>
+                        {{
+                          formatPlanRange(
+                            constraint.min,
+                            constraint.max,
+                            constraint.unit,
+                            constraint.nutrientUnit,
+                          )
+                        }}
+                      </td>
+                      <td :title="planUnitHint(constraint.unit) || undefined">
+                        {{ planUnitLabel(constraint.unit) }}
+                      </td>
+                      <td>
+                        <el-button
+                          size="small"
+                          text
+                          type="primary"
+                          data-testid="starter-constraint-basis-btn"
+                          @click="openConstraintBasisDetail(constraint)"
+                        >
+                          {{ constraint.source || "查看依据" }} ⓘ
+                        </el-button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+                <template v-if="visiblePlanNonNutrient.length">
+                  <div class="agent-plan__section-title">
+                    非数值约束（{{ visiblePlanNonNutrient.length }} 条）
+                  </div>
+                  <table class="agent-plan__table">
+                    <thead>
+                      <tr>
+                        <th>项目</th>
+                        <th>要求</th>
+                        <th>备注</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr
+                        v-for="nonNum in visiblePlanNonNutrient"
+                        :key="nonNum.key"
+                      >
+                        <td>{{ nonNum.label }}</td>
+                        <td>{{ nonNum.value }}{{ nonNum.unit || "" }}</td>
+                        <td>{{ nonNum.note || "—" }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </template>
+                <div v-if="planRationale" class="agent-plan__rationale">
+                  <div class="agent-plan__rationale-title">定位说明</div>
+                  <div class="agent-plan__rationale-text">{{ planRationale }}</div>
+                </div>
+              </template>
+
+              <div class="agent-plan__summary">{{ session?.selection?.summary }}</div>
+              <el-alert
+                v-if="session?.selection?.overusedAvoided?.length"
+                type="info"
+                :closable="false"
+                show-icon
+                class="agent-overused-alert"
+                :title="`已避开同分类高频食材：${session?.selection?.overusedAvoided?.map((a) => `${a.name}（${a.usedCount}次）`).join('、')}`"
+              />
+
+              <div class="agent-starter-groups">
+                <div
+                  v-for="group in groupedSelectionItems"
+                  :key="group.category"
+                  class="agent-starter-group"
+                >
+                  <div class="agent-starter-group__title">{{ group.category }}</div>
+                  <div
+                    v-for="(food, idx) in group.items"
+                    :key="`${group.category}-${food.name}-${idx}`"
+                    class="agent-starter-food-row"
+                  >
+                    <el-checkbox
+                      :model-value="selectionChecked.includes(food.name)"
+                      :disabled="Boolean(session?.selectionConfirmedAt)"
+                      @change="toggleSelectionChecked(food.name, $event)"
+                    />
+                    <div class="agent-starter-food-main">
+                      <div class="agent-starter-food-top">
+                        <span class="agent-starter-food-name">{{ food.name }}</span>
+                        <el-tag
+                          v-if="food.missingPurchasePrice"
+                          size="small"
+                          type="warning"
+                          effect="plain"
+                        >
+                          待补采购价
+                        </el-tag>
+                        <span
+                          v-if="typeof food.usedCount === 'number'"
+                          class="agent-starter-usage"
+                        >
+                          在架 {{ food.usedCount }} 次
+                        </span>
+                        <span class="agent-starter-status">
+                          {{ dataStatusLabel(food.dataStatus) }}
+                        </span>
+                        <el-button
+                          v-if="food.dataStatus === 'MISSING'"
+                          size="small"
+                          text
+                          type="primary"
+                          @click="openIngredientCreation(food)"
+                          >新增原料</el-button
+                        >
+                        <el-button
+                          v-if="food.dataStatus === 'NEEDS_PROFILE'"
+                          size="small"
+                          text
+                          type="primary"
+                          @click="openIngredientProfile(food)"
+                          >去补档案</el-button
+                        >
+                      </div>
+                      <div v-if="food.reason" class="agent-starter-food-reason">
+                        {{ food.reason }}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <el-alert
+                v-if="unavailableCheckedSelectionItems.length"
+                class="agent-selection-block"
+                type="error"
+                :closable="false"
+                show-icon
+                :title="`有 ${unavailableCheckedSelectionItems.length} 项勾选的食材未匹配或营养档案不全`"
+              >
+                <template #default>
+                  <div>
+                    {{
+                      unavailableCheckedSelectionItems
+                        .map((item) => `${item.name}（${dataStatusLabel(item.dataStatus)}）`)
+                        .join("、")
+                    }}
+                  </div>
+                  <div>
+                    这些食材解决前不能进入配方编辑；不想要的可以直接取消勾选。可以让 AI 判断同物异名，或先补原料/营养档案。
+                  </div>
+                </template>
+              </el-alert>
+              <div
+                v-if="uncheckedUnavailableCount > 0"
+                class="agent-plan__table-note"
+              >
+                另有 {{ uncheckedUnavailableCount }} 项不可用食材已取消勾选，不会带入配方；补好原料或档案后在对话里说一声，AI 会重新提交清单并刷新匹配状态。
+              </div>
+
+              <div class="agent-plan__actions">
+                <el-button
+                  size="small"
+                  type="primary"
+                  data-testid="confirm-catalog-starter-btn"
+                  :loading="deciding"
+                  :disabled="
+                    running ||
+                    selectionChecked.length === 0 ||
+                    unavailableCheckedSelectionItems.length > 0
+                  "
+                  @click="approveCatalogStarter"
+                >
+                  {{ isCatalogMergedStarter ? "确认约束并按这组开配" : "按这组食材开配" }}
+                </el-button>
+              </div>
+              <div class="agent-plan__hint">
+                {{
+                  isCatalogMergedStarter
+                    ? "一次确认加严约束与首发食材后，直接进入定量配比。"
+                    : "确认首发食材后，直接按 FEDIAF 通用标准进入定量配比。"
+                }}
+              </div>
+            </template>
+            <template v-else>
             <div class="agent-plan__title">
               食材候选{{
                 session.selectionConfirmedAt ? "（已确认）" : "（待确认）"
@@ -578,6 +878,7 @@
                   : "确认后进入配方编辑阶段；想删减食材，可以直接在下面告诉 AI。"
               }}
             </div>
+            </template>
 
           </div>
         </template>
@@ -927,6 +1228,42 @@
         </div>
       </div>
     </div>
+    <el-dialog
+      v-model="constraintDetailVisible"
+      :title="constraintDetail?.title || '约束依据详情'"
+      width="540px"
+      append-to-body
+    >
+      <div v-if="constraintDetail" class="constraint-detail-body">
+        <div class="constraint-detail-row">
+          <span class="constraint-detail-label">当前目标</span>
+          <span class="constraint-detail-value">{{ constraintDetail.targetText }}</span>
+        </div>
+        <div class="constraint-detail-section">
+          <div class="constraint-detail-section__title">一、设立依据</div>
+          <div class="constraint-detail-section__text">
+            {{ constraintDetail.establishmentBasis || "未单独填写设立依据" }}
+          </div>
+        </div>
+        <div class="constraint-detail-section">
+          <div class="constraint-detail-section__title">二、结论依据</div>
+          <div v-if="constraintDetail.sourceReference" class="constraint-detail-source">
+            来源：{{ constraintDetail.sourceReference }}
+          </div>
+          <div v-if="constraintDetail.sourceQuote" class="constraint-detail-quote">
+            <div class="constraint-detail-quote__label">文献原文</div>
+            <div class="constraint-detail-quote__text">{{ constraintDetail.sourceQuote }}</div>
+          </div>
+          <div v-if="constraintDetail.sourceQuoteZh" class="constraint-detail-quote">
+            <div class="constraint-detail-quote__label">中文直译</div>
+            <div class="constraint-detail-quote__text">{{ constraintDetail.sourceQuoteZh }}</div>
+          </div>
+          <div class="constraint-detail-section__text">
+            {{ constraintDetail.conclusionBasis || "以当前配方定位与评估标准为准" }}
+          </div>
+        </div>
+      </div>
+    </el-dialog>
   </DefineAgentBody>
 
   <div v-if="docked" class="agent-docked">
@@ -971,9 +1308,11 @@ import {
   recipeDesignerApi,
   type AgentMessage,
   type AgentNutritionPlan,
+  type AgentPlanConstraint,
   type AgentSession,
   type InheritablePlanSource,
 } from "@/api/recipeDesigner";
+import type { CrossFamilyPlanNotice } from "@/types/recipeDesigner";
 import { renderAgentMarkdown } from "@/utils/recipeDesigner/agentMarkdown";
 import {
   formatPlanConstraintBadge,
@@ -1027,6 +1366,13 @@ const emit = defineEmits<{
   (event: "draft-changed"): void;
   (event: "open-launch-readiness"): void;
   (event: "running-changed", value: boolean): void;
+  (
+    event: "session-updated",
+    payload: {
+      workingTargets: AgentPlanConstraint[];
+      catalogMode: "ROUTINE" | "SPECIAL";
+    },
+  ): void;
 }>();
 
 const visible = computed({
@@ -1037,6 +1383,28 @@ const visible = computed({
 const session = ref<AgentSession | null>(null);
 const messages = ref<AgentMessage[]>([]);
 const designStage = ref<"FOOD" | "SUPPLEMENT" | null>(null);
+const workingTargets = ref<AgentPlanConstraint[]>([]);
+const catalogMode = ref<"ROUTINE" | "SPECIAL">("ROUTINE");
+const effectiveTaxonomyLinks = ref<
+  Array<{
+    kindId: string;
+    kindCode: string;
+    kindName: string;
+    nodeId: string;
+    nodePath: string;
+  }>
+>([]);
+const crossFamilyPlanNotice = ref<CrossFamilyPlanNotice | null>(null);
+const constraintDetailVisible = ref(false);
+const constraintDetail = ref<{
+  title: string;
+  targetText: string;
+  establishmentBasis: string;
+  conclusionBasis: string;
+  sourceReference: string;
+  sourceQuote: string;
+  sourceQuoteZh: string;
+} | null>(null);
 const lastConfirmedOrderPlan = ref<{
   sourceDraftId: string;
   sourceOrderId: string;
@@ -1239,13 +1607,50 @@ const finishReadiness = computed<{
 });
 
 /** 方案/选材卡按提交位置插入时间线；旧摘要文字隐藏，避免重复。 */
+const isCatalogStarter = computed(
+  () =>
+    isCatalogMode.value &&
+    Boolean(session.value?.selection) &&
+    !session.value?.selectionConfirmedAt &&
+    (Boolean(session.value?.selection?.catalogMode) ||
+      catalogMode.value === "ROUTINE" ||
+      Boolean(session.value?.plan && !session.value?.planConfirmedAt)),
+);
+const isCatalogMergedStarter = computed(
+  () =>
+    isCatalogStarter.value &&
+    Boolean(session.value?.plan) &&
+    !session.value?.planConfirmedAt,
+);
 const planCardVisible = computed(
-  () => Boolean(session.value?.plan) && !session.value?.planConfirmedAt,
+  () =>
+    Boolean(session.value?.plan) &&
+    !session.value?.planConfirmedAt &&
+    !isCatalogMergedStarter.value,
 );
 const selectionCardVisible = computed(
   () =>
     Boolean(session.value?.selection) && !session.value?.selectionConfirmedAt,
 );
+const groupedSelectionItems = computed(() => {
+  const groups = new Map<string, typeof selectionFoodItems.value>();
+  for (const item of selectionFoodItems.value) {
+    const category = item.category11?.trim() || "其他食材";
+    const list = groups.get(category) ?? [];
+    list.push(item);
+    groups.set(category, list);
+  }
+  return Array.from(groups.entries()).map(([category, items]) => ({
+    category,
+    items,
+  }));
+});
+const catalogQuickStartLabel = computed(() => {
+  const labels = effectiveTaxonomyLinks.value
+    .map((l) => l.nodePath.split("›").pop()?.trim() || l.nodePath)
+    .filter(Boolean);
+  return labels.length > 0 ? labels.join(" · ") : "当前定位";
+});
 const timeline = computed(() =>
   buildAgentTimeline({
     messages: messages.value,
@@ -1597,6 +2002,18 @@ async function loadSession() {
   session.value = result?.session ?? null;
   messages.value = result?.messages ?? [];
   designStage.value = result?.designStage ?? null;
+  workingTargets.value = Array.isArray(result?.workingTargets)
+    ? result.workingTargets
+    : [];
+  catalogMode.value = result?.catalogMode ?? "ROUTINE";
+  effectiveTaxonomyLinks.value = Array.isArray(result?.effectiveTaxonomyLinks)
+    ? result.effectiveTaxonomyLinks
+    : [];
+  crossFamilyPlanNotice.value = result?.crossFamilyPlanNotice ?? null;
+  emit("session-updated", {
+    workingTargets: workingTargets.value,
+    catalogMode: catalogMode.value,
+  });
   lastConfirmedOrderPlan.value = result?.lastConfirmedOrderPlan ?? null;
   inheritableSeriesPlan.value = result?.inheritableSeriesPlan ?? null;
   pendingPlanRevision.value = result?.pendingPlanRevision ?? null;
@@ -1931,6 +2348,53 @@ async function decideSupplement(decision: "ACCEPT" | "DECLINE") {
   }
 }
 
+function openConstraintBasisDetail(c: AgentPlanConstraint) {
+  constraintDetail.value = {
+    title: `${c.label || c.key} · 约束依据`,
+    targetText: `${formatPlanRange(c.min, c.max, c.unit, c.nutrientUnit)} ${planUnitLabel(c.unit)}`.trim(),
+    establishmentBasis: String(c.establishmentBasis ?? "").trim(),
+    conclusionBasis: String(c.conclusionBasis ?? c.basis ?? "").trim(),
+    sourceReference: String(c.sourceReference ?? c.source ?? "").trim(),
+    sourceQuote: String(c.sourceQuote ?? "").trim(),
+    sourceQuoteZh: String(c.sourceQuoteZh ?? "").trim(),
+  };
+  constraintDetailVisible.value = true;
+}
+
+async function startCatalogQuickDesign() {
+  if (sending.value || running.value || !props.draftId) return;
+  input.value = `请按「${catalogQuickStartLabel.value}」规划一组差异化首发食材组合并开配。`;
+  await send();
+}
+
+async function approveCatalogStarter() {
+  if (!session.value || deciding.value) return;
+  if (running.value) {
+    ElMessage.warning("AI 正在处理，请等这一轮结束后再确认");
+    return;
+  }
+  if (selectionChecked.value.length === 0) {
+    ElMessage.warning("至少要保留一条选材");
+    return;
+  }
+  if (unavailableCheckedSelectionItems.value.length > 0) {
+    ElMessage.warning("勾选的食材里还有未匹配或档案不全的，不能开配");
+    return;
+  }
+  deciding.value = true;
+  try {
+    await recipeDesignerApi.confirmCatalogStarter(
+      props.draftId,
+      "APPROVE",
+      selectionChecked.value,
+    );
+    await loadSession();
+    emit("draft-changed");
+  } finally {
+    deciding.value = false;
+  }
+}
+
 async function approveSelection() {
   if (!session.value || deciding.value) return;
   if (running.value) {
@@ -2025,6 +2489,10 @@ watch(
     selectionCatalog = [];
     selectionChecked.value = [];
     inheritablePlan.value = null;
+    workingTargets.value = [];
+    catalogMode.value = "ROUTINE";
+    effectiveTaxonomyLinks.value = [];
+    crossFamilyPlanNotice.value = null;
     if (props.modelValue) {
       void loadSession();
       void loadInheritablePlan();
@@ -2075,6 +2543,10 @@ watch(
   },
   { immediate: true },
 );
+
+defineExpose({
+  refresh: loadSession,
+});
 </script>
 
 <style scoped>
@@ -2698,5 +3170,165 @@ watch(
   background: #ffffff;
   max-height: 280px;
   overflow-y: auto;
+}
+.agent-cross-family-alert {
+  margin-bottom: 8px;
+  flex-shrink: 0;
+}
+.agent-working-targets {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid #b3d8ff;
+  border-radius: 8px;
+  background: #ecf5ff;
+  flex-shrink: 0;
+}
+.agent-working-targets__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 6px;
+}
+.agent-working-targets__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.agent-basis-chip-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.agent-catalog-empty {
+  padding: 20px 14px;
+  border: 1px dashed #c6e2ff;
+  border-radius: 10px;
+  background: #f5f9ff;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.agent-catalog-empty__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+.agent-catalog-empty__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.agent-catalog-empty__desc {
+  font-size: 12px;
+  color: #606266;
+  line-height: 1.5;
+}
+.agent-starter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.agent-overused-alert {
+  margin: 8px 0;
+}
+.agent-starter-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+.agent-starter-group {
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: #fafafa;
+}
+.agent-starter-group__title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #606266;
+  margin-bottom: 6px;
+}
+.agent-starter-food-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0;
+  border-top: 1px dashed #ebeef5;
+}
+.agent-starter-food-row:first-of-type {
+  border-top: none;
+}
+.agent-starter-food-main {
+  flex: 1;
+  min-width: 0;
+}
+.agent-starter-food-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.agent-starter-food-name {
+  font-weight: 500;
+  color: #303133;
+  font-size: 12.5px;
+}
+.agent-starter-usage,
+.agent-starter-status {
+  font-size: 11px;
+  color: #909399;
+}
+.agent-starter-food-reason {
+  font-size: 11.5px;
+  color: #606266;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+.constraint-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 13px;
+}
+.constraint-detail-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 10px;
+  background: #f5f7fa;
+  border-radius: 6px;
+}
+.constraint-detail-label {
+  color: #909399;
+}
+.constraint-detail-value {
+  font-weight: 600;
+}
+.constraint-detail-section__title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.constraint-detail-source {
+  font-size: 12px;
+  color: #409eff;
+  margin-bottom: 6px;
+}
+.constraint-detail-quote {
+  padding: 8px 10px;
+  border-left: 3px solid #dcdfe6;
+  background: #fafafa;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+.constraint-detail-quote__label {
+  font-weight: 600;
+  color: #606266;
+  margin-bottom: 2px;
 }
 </style>

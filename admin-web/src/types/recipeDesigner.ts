@@ -1170,6 +1170,7 @@ export interface CatalogSeriesInsight {
   stages: CatalogSeriesInsightStage[]
   activeNutritionPlan: DogDesignInsight['activeNutritionPlan']
   taxonomy: {
+    hasHealthNeed?: boolean
     links: Array<{
       kindId: string
       kindCode: string

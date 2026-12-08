@@ -3,7 +3,28 @@
     <div v-if="loading && !insight" v-loading="true" class="panel-loading" />
 
     <template v-else-if="insight">
-      <!-- 区块 1：置顶当前营养定位方案（无参考犬也常驻显示） -->
+      <!-- 定位模式标牌：常规通用 · FEDIAF vs 特殊健康需求 · 含加严约束 -->
+      <div class="panel-section mode-pin" data-testid="catalog-mode-badge">
+        <div class="section-title">
+          <span>🧭 配方定位</span>
+          <el-tag
+            size="small"
+            :type="effectiveCatalogMode === 'SPECIAL' ? 'warning' : 'success'"
+            effect="light"
+          >
+            {{
+              effectiveCatalogMode === 'SPECIAL'
+                ? '特殊健康需求 · 含加严约束'
+                : '常规通用 · FEDIAF'
+            }}
+          </el-tag>
+        </div>
+        <div v-if="effectiveCatalogMode === 'ROUTINE' && !activePlan" class="mode-sub-hint">
+          按 FEDIAF 通用营养标准配比；无疾病特异加严约束。
+        </div>
+      </div>
+
+      <!-- 区块 1：置顶当前营养定位方案（仅特殊需求正式加严约束） -->
       <div v-if="activePlan" class="panel-section active-plan-pin">
         <div class="section-title">
           <span>📌 当前营养方案</span>
@@ -64,6 +85,41 @@
             <span v-if="n.note" class="plan-nonnutrient-note">（{{ n.note }}）</span>
             <span class="plan-nonnutrient-detail-cue">详情</span>
           </div>
+        </div>
+      </div>
+
+      <!-- 区块 1B：内部配比微调目标（与正式当前营养方案物理隔离，绝不写入 C 端报告） -->
+      <div
+        v-if="effectiveWorkingTargets.length > 0"
+        class="panel-section working-targets-pin"
+        data-testid="working-targets-card"
+      >
+        <div class="section-title">
+          <span>🎯 本次调整目标（仅内部配比）</span>
+          <el-tag size="small" type="primary" effect="plain">不进报告</el-tag>
+        </div>
+        <div class="working-targets-hint">
+          仅作本次后台调优与评估对照，绝不写入 C 端营养报告。
+        </div>
+        <div class="plan-chip-list">
+          <button
+            v-for="t in effectiveWorkingTargets"
+            :key="`${t.key}-${t.label}`"
+            type="button"
+            class="plan-chip-btn"
+            title="点击查看设立依据与结论依据"
+            @click="openNumericConstraintDetail(t)"
+          >
+            <el-tag
+              size="small"
+              type="primary"
+              effect="light"
+              class="plan-chip plan-chip--clickable"
+            >
+              <span>{{ t.label }} {{ formatPlanConstraintBadge(t) }}</span>
+              <span class="plan-chip__info" aria-hidden="true">ⓘ</span>
+            </el-tag>
+          </button>
         </div>
       </div>
 
@@ -208,6 +264,16 @@
             </el-tag>
           </div>
           <span v-else class="empty-inline">暂未归类（可在系列发布资料里设置）</span>
+          <el-button
+            size="small"
+            text
+            type="primary"
+            :loading="loadingTaxonomy"
+            data-testid="edit-taxonomy-btn"
+            @click="openTaxonomyDialog"
+          >
+            修改分类
+          </el-button>
         </div>
 
         <div class="shelf-meta-row">
@@ -391,19 +457,40 @@
         <el-button type="primary" :loading="savingDog" @click="saveReferenceDog">保存</el-button>
       </template>
     </el-dialog>
+    <!-- 内联修改需求分类弹窗 -->
+    <TaxonomyClassifyDialog
+      v-model="taxonomyDialogVisible"
+      :series-ids="[seriesId]"
+      :series-name="insight?.series?.name"
+      :kinds="taxonomyKinds"
+      :initial-node-ids="taxonomyInitialNodeIds"
+      :footer-note="
+        insight?.series?.businessStatus === 'DRAFT'
+          ? '未上架草稿：保存后直接生效并同步至 AI 设计定位（兼作先存发布草稿；待点「发布这一版」后影响顾客筛选）'
+          : undefined
+      "
+      @saved="handleTaxonomySaved"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { recipeDesignerApi } from '@/api/recipeDesigner'
+import { recipeDesignerApi, type AgentPlanConstraint } from '@/api/recipeDesigner'
+import { recipeTaxonomyApi } from '@/api/recipeTaxonomy'
 import { dogApi } from '@/api/dogs'
-import { formatPlanRange, planUnitLabel } from '@/utils/recipeDesigner/planConstraints'
+import {
+  formatPlanConstraintBadge,
+  formatPlanRange,
+  planUnitLabel
+} from '@/utils/recipeDesigner/planConstraints'
+import TaxonomyClassifyDialog from './TaxonomyClassifyDialog.vue'
 import type {
   CatalogSeriesInsight,
   CatalogSeriesInsightStage,
-  DogDesignInsight
+  DogDesignInsight,
+  TaxonomyKindView
 } from '@/types/recipeDesigner'
 
 const props = defineProps<{
@@ -411,6 +498,8 @@ const props = defineProps<{
   draftId?: string
   currentItemCount?: number
   energyDensityKcalPerKg?: number | null
+  workingTargets?: AgentPlanConstraint[] | null
+  catalogMode?: 'ROUTINE' | 'SPECIAL' | null
 }>()
 
 const emit = defineEmits<{
@@ -418,12 +507,20 @@ const emit = defineEmits<{
   (e: 'copied-ingredients'): void
   (e: 'open-series-release'): void
   (e: 'dog-changed', dogId: string | null): void
+  (e: 'taxonomy-updated'): void
 }>()
 
 const loading = ref(false)
 const insight = ref<CatalogSeriesInsight | null>(null)
 const copyingFromStage = ref<string | null>(null)
 const openOptionalSections = ref<string[]>([])
+const sessionWorkingTargets = ref<AgentPlanConstraint[]>([])
+const sessionCatalogMode = ref<'ROUTINE' | 'SPECIAL' | null>(null)
+
+const taxonomyDialogVisible = ref(false)
+const loadingTaxonomy = ref(false)
+const taxonomyKinds = ref<TaxonomyKindView[]>([])
+const taxonomyInitialNodeIds = ref<string[]>([])
 
 const planOverviewVisible = ref(false)
 const constraintDetailVisible = ref(false)
@@ -446,6 +543,23 @@ const dogLoading = ref(false)
 const savingDog = ref(false)
 
 const activePlan = computed(() => insight.value?.activeNutritionPlan ?? null)
+
+const effectiveWorkingTargets = computed<AgentPlanConstraint[]>(
+  () => props.workingTargets ?? sessionWorkingTargets.value
+)
+
+const effectiveCatalogMode = computed<'ROUTINE' | 'SPECIAL'>(() => {
+  if (props.catalogMode) return props.catalogMode
+  if (sessionCatalogMode.value) return sessionCatalogMode.value
+  if (
+    activePlan.value ||
+    insight.value?.taxonomy?.hasHealthNeed ||
+    (insight.value?.taxonomy?.links ?? []).some((link) => link.kindCode === 'HEALTH_NEED')
+  ) {
+    return 'SPECIAL'
+  }
+  return 'ROUTINE'
+})
 
 const recommendedStage = computed<CatalogSeriesInsightStage | null>(() => {
   const recCode = insight.value?.currentStage?.recommendedTemplateStage
@@ -588,21 +702,70 @@ async function loadRefDogInsight(dogId: string | null | undefined) {
 async function loadInsight() {
   if (!props.seriesId) {
     insight.value = null
+    sessionWorkingTargets.value = []
+    sessionCatalogMode.value = null
     return
   }
   loading.value = true
   try {
-    const data = await recipeDesignerApi.getCatalogSeriesInsight(
-      props.seriesId,
-      props.draftId
-    )
-    insight.value = data
-    void loadRefDogInsight(data.series.referenceDogId)
+    const shouldFetchSession =
+      Boolean(props.draftId) &&
+      typeof recipeDesignerApi.getAgentSession === 'function' &&
+      (props.workingTargets === undefined || props.catalogMode === undefined)
+    const [insightRes, sessionRes] = await Promise.allSettled([
+      recipeDesignerApi.getCatalogSeriesInsight(props.seriesId, props.draftId),
+      shouldFetchSession
+        ? recipeDesignerApi.getAgentSession(props.draftId!)
+        : Promise.resolve(null)
+    ])
+    if (insightRes.status === 'fulfilled') {
+      insight.value = insightRes.value
+      void loadRefDogInsight(insightRes.value.series.referenceDogId)
+    }
+    if (sessionRes.status === 'fulfilled' && sessionRes.value) {
+      sessionWorkingTargets.value = Array.isArray(sessionRes.value.workingTargets)
+        ? sessionRes.value.workingTargets
+        : []
+      sessionCatalogMode.value = sessionRes.value.catalogMode ?? null
+    } else {
+      sessionWorkingTargets.value = []
+      sessionCatalogMode.value = null
+    }
   } catch {
     // 拦截器提示
   } finally {
     loading.value = false
   }
+}
+
+async function openTaxonomyDialog() {
+  if (!props.seriesId || loadingTaxonomy.value) return
+  loadingTaxonomy.value = true
+  try {
+    const [treeRes, linksRes] = await Promise.all([
+      recipeTaxonomyApi.getTree({ designMode: 'CATALOG' }),
+      recipeTaxonomyApi.getSeriesLinks(props.seriesId).catch(() => null)
+    ])
+    taxonomyKinds.value = Array.isArray(treeRes?.kinds) ? treeRes.kinds : []
+    const rawLinks = Array.isArray(linksRes)
+      ? linksRes
+      : Array.isArray((linksRes as { links?: unknown[] } | null)?.links)
+        ? (linksRes as { links: Array<{ nodeId?: string }> }).links
+        : (insight.value?.taxonomy?.links ?? [])
+    taxonomyInitialNodeIds.value = rawLinks
+      .map((item) => String((item as { nodeId?: string })?.nodeId ?? '').trim())
+      .filter(Boolean)
+    taxonomyDialogVisible.value = true
+  } catch {
+    // 拦截器提示
+  } finally {
+    loadingTaxonomy.value = false
+  }
+}
+
+async function handleTaxonomySaved() {
+  await loadInsight()
+  emit('taxonomy-updated')
 }
 
 async function searchDogs(query: string) {
@@ -1163,5 +1326,31 @@ defineExpose({
   font-weight: 600;
   color: #606266;
   margin-bottom: 2px;
+}
+
+.mode-pin {
+  background: #f4f7fc;
+  border: 1px solid #d9e6fb;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.mode-sub-hint {
+  font-size: 11.5px;
+  color: #606266;
+  line-height: 1.45;
+}
+
+.working-targets-pin {
+  background: #ecf5ff;
+  border: 1px solid #b3d8ff;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.working-targets-hint {
+  font-size: 11.5px;
+  color: #409eff;
+  line-height: 1.45;
 }
 </style>

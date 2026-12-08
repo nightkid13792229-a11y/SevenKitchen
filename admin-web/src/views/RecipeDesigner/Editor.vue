@@ -424,10 +424,13 @@
             :draft-id="draft?.id || currentDraftId"
             :current-item-count="items.length"
             :energy-density-kcal-per-kg="assessment?.energyDensityKcalPerKg ?? null"
+            :working-targets="agentWorkingTargets"
+            :catalog-mode="agentCatalogMode"
             @switch-stage="handleSwitchStageByLifeStage"
             @copied-ingredients="handleCatalogIngredientsCopied"
             @open-series-release="openSeriesReleaseDrawerInEditor"
             @dog-changed="(dogId: string | null) => (referenceDogId = dogId)"
+            @taxonomy-updated="handleCatalogTaxonomyUpdated"
           />
         </div>
       </div>
@@ -448,12 +451,14 @@
           :style="{ width: (paneWidths.agent ?? DEFAULT_PANE_WIDTHS.agent) + 'px' }"
         >
           <RecipeAgentDrawer
+            ref="agentDrawerRef"
             v-model="agentDrawerVisible"
             :draft-id="currentDraftId"
             :docked="true"
             :design-mode="isOrderDesign ? 'ORDER' : 'CATALOG'"
             @draft-changed="handleAgentDraftChanged"
             @running-changed="handleAgentRunningChanged"
+            @session-updated="handleAgentSessionUpdated"
             @open-launch-readiness="launchReadinessVisible = true"
           />
         </div>
@@ -539,7 +544,10 @@ import { ArrowDown, ArrowLeft, CircleCheck, CircleCheckFilled, Delete, EditPen, 
 import draggable from 'vuedraggable'
 import RecipeAgentDrawer from './components/RecipeAgentDrawer.vue'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
-import type { CreateRecipeSeriesStageDraftPayload } from '@/api/recipeDesigner'
+import type {
+  AgentPlanConstraint,
+  CreateRecipeSeriesStageDraftPayload
+} from '@/api/recipeDesigner'
 import { nutritionFoodApi, type NutritionFoodDetail } from '@/api/ingredients'
 import { orderRecipeDesignApi } from '@/api/orderRecipeDesign'
 import type {
@@ -974,8 +982,25 @@ async function refreshInputsKeepingScroll() {
 
 const dogInsightRef = ref<InstanceType<typeof DogInsightPanel> | null>(null)
 const catalogInsightRef = ref<InstanceType<typeof CatalogSeriesInsightPanel> | null>(null)
+const agentDrawerRef = ref<InstanceType<typeof RecipeAgentDrawer> | null>(null)
+const agentWorkingTargets = ref<AgentPlanConstraint[] | undefined>(undefined)
+const agentCatalogMode = ref<'ROUTINE' | 'SPECIAL' | undefined>(undefined)
 const seriesReleaseDrawerVisible = ref(false)
 let agentDraftRefresh: Promise<void> | null = null
+
+function handleAgentSessionUpdated(payload: {
+  workingTargets: AgentPlanConstraint[]
+  catalogMode: 'ROUTINE' | 'SPECIAL'
+}) {
+  agentWorkingTargets.value = payload.workingTargets
+  agentCatalogMode.value = payload.catalogMode
+}
+
+async function handleCatalogTaxonomyUpdated() {
+  agentCatalogMode.value = undefined
+  await catalogInsightRef.value?.refresh()
+  await agentDrawerRef.value?.refresh()
+}
 
 /** Agent 改完草稿后，重新拉取这一份草稿，让左侧原料和总重跟上。 */
 async function handleAgentDraftChanged() {
@@ -1763,6 +1788,10 @@ function isNonGramMeasured(item: DesignerItem): boolean {
 async function loadDraft(targetDraftId?: string) {
   initialLoading.value = true
   const id = targetDraftId ?? draftId
+  if (draft.value?.id !== id) {
+    agentWorkingTargets.value = undefined
+    agentCatalogMode.value = undefined
+  }
   try {
     let detail = await recipeDesignerApi.getDraft(id)
     // 已发布正式草稿不可直接编辑：自动创建可编辑修订版并跳转（与小程序行为一致）
@@ -1791,7 +1820,10 @@ async function loadDraft(targetDraftId?: string) {
       }
     }
     draft.value = detail
-    if (detail?.series?.designMode === 'ORDER') {
+    if (
+      detail?.series?.designMode === 'ORDER' ||
+      String(route.query.autoOpenAgent || '') === '1'
+    ) {
       agentDrawerVisible.value = true
     }
     syncReferenceDog()
@@ -2280,9 +2312,21 @@ onMounted(() => {
   restorePaneWidths()
   registerBeforeUnload()
   window.addEventListener('keydown', handleKeydown)
+  if (String(route.query.autoOpenAgent || '') === '1') {
+    agentDrawerVisible.value = true
+  }
   void loadDraft()
   void loadOrderDesignWorkspace()
 })
+
+watch(
+  () => route.query.autoOpenAgent,
+  (val) => {
+    if (String(val || '') === '1') {
+      agentDrawerVisible.value = true
+    }
+  }
+)
 
 onBeforeUnmount(() => {
   stopPaneResize?.()

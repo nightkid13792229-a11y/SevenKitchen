@@ -26,7 +26,7 @@ export function buildAgentTimeline(input: {
     latestToolId(input.messages, ['propose_plan', 'revise_plan']) ??
     latestSummaryId(input.messages, PLAN_SUMMARY_PREFIX)
   const selectionAnchorId =
-    latestToolId(input.messages, ['propose_selection']) ??
+    latestToolId(input.messages, ['propose_selection', 'propose_catalog_starter']) ??
     latestSummaryId(input.messages, SELECTION_SUMMARY_PREFIX)
   const items: AgentTimelineItem[] = []
   let planPlaced = false

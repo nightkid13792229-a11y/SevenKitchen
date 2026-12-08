@@ -53,7 +53,7 @@
     </div>
 
     <template #footer>
-      <span class="footer-note">先存发布草稿，点「发布这一版」后才影响顾客筛选</span>
+      <span class="footer-note">{{ footerNoteText }}</span>
       <el-button @click="emit('update:modelValue', false)">取消</el-button>
       <el-button type="primary" :loading="saving" @click="save">保存归类</el-button>
     </template>
@@ -78,7 +78,12 @@ const props = defineProps<{
   seriesName?: string
   kinds: TaxonomyKindView[]
   initialNodeIds: string[]
+  footerNote?: string
 }>()
+
+const footerNoteText = computed(
+  () => props.footerNote ?? '先存发布草稿，点「发布这一版」后才影响顾客筛选'
+)
 
 const emit = defineEmits<{
   (event: 'update:modelValue', value: boolean): void

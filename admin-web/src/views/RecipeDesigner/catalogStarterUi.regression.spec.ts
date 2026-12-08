@@ -1,0 +1,632 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
+import type { AgentMessage, AgentSession } from '@/api/recipeDesigner'
+import { buildAgentTimeline } from '@/views/RecipeDesigner/agentTimeline'
+import CatalogSeriesInsightPanel from '@/views/RecipeDesigner/components/CatalogSeriesInsightPanel.vue'
+import AssessmentPanel from '@/views/RecipeDesigner/components/AssessmentPanel.vue'
+import RecipeAgentDrawer from '@/views/RecipeDesigner/components/RecipeAgentDrawer.vue'
+import editorSource from '@/views/RecipeDesigner/Editor.vue?raw'
+import drawerSource from '@/views/RecipeDesigner/components/RecipeAgentDrawer.vue?raw'
+
+const mockGetCatalogSeriesInsight = vi.fn()
+const mockGetAgentSession = vi.fn()
+const mockConfirmCatalogStarter = vi.fn()
+const mockStartAgentRun = vi.fn()
+const mockGetInheritablePlan = vi.fn(async () => null)
+const mockGetTree = vi.fn()
+const mockGetSeriesLinks = vi.fn()
+const mockReplaceLinks = vi.fn()
+
+vi.mock('@/api/recipeDesigner', async () => {
+  const actual = await vi.importActual<typeof import('@/api/recipeDesigner')>('@/api/recipeDesigner')
+  return {
+    ...actual,
+    recipeDesignerApi: {
+      ...actual.recipeDesignerApi,
+      getCatalogSeriesInsight: (...args: unknown[]) => mockGetCatalogSeriesInsight(...args),
+      getAgentSession: (...args: unknown[]) => mockGetAgentSession(...args),
+      confirmCatalogStarter: (...args: unknown[]) => mockConfirmCatalogStarter(...args),
+      startAgentRun: (...args: unknown[]) => mockStartAgentRun(...args),
+      getInheritablePlan: () => mockGetInheritablePlan(),
+      assessContributors: vi.fn(async () => []),
+      confirmAgentPlan: vi.fn(async () => ({ phase: 'SELECT' })),
+      confirmAgentSelection: vi.fn(async () => ({ phase: 'DESIGN' }))
+    }
+  }
+})
+
+vi.mock('@/api/recipeTaxonomy', () => ({
+  recipeTaxonomyApi: {
+    getTree: (...args: unknown[]) => mockGetTree(...args),
+    getSeriesLinks: (...args: unknown[]) => mockGetSeriesLinks(...args),
+    replaceLinks: (...args: unknown[]) => mockReplaceLinks(...args),
+    batchLinks: vi.fn(async () => undefined)
+  }
+}))
+
+vi.mock('@/api/dogs', () => ({
+  dogApi: {
+    list: vi.fn(async () => ({ data: [] }))
+  }
+}))
+
+const baseInsight = {
+  series: {
+    id: 'series-1',
+    name: '新食谱·鸭肉',
+    businessStatus: 'DRAFT',
+    businessStatusLabel: '未上架草稿',
+    referenceDogId: null,
+    targetHealthTags: [],
+    healthTagNames: [],
+    hasCover: false,
+    hasSellingPoint: false
+  },
+  currentStage: {
+    lifeStage: 'HIGH_ACTIVITY_ADULT',
+    label: '普通成年犬',
+    recommendedTemplateStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+    recommendedTemplateLabel: '低能量成年犬 / 老年犬',
+    templateHint: '建议作为成年犬主样板'
+  },
+  stages: [],
+  activeNutritionPlan: null,
+  taxonomy: {
+    hasHealthNeed: false,
+    links: [
+      {
+        kindId: 'k-protein',
+        kindCode: 'MAIN_PROTEIN',
+        kindName: '主蛋白',
+        nodeId: 'n-duck',
+        nodePath: '禽类 › 鸭肉'
+      }
+    ],
+    peersByNode: []
+  }
+}
+
+const workingTargetFixture = {
+  key: 'crudeFat',
+  label: '粗脂肪',
+  min: null,
+  max: 14,
+  unit: 'PERCENT_DM',
+  nutrientUnit: '%',
+  basis: '低脂优化控能',
+  source: '研发内部微调目标',
+  establishmentBasis: '仅作为本次配方低脂倾向的内部配比目标',
+  conclusionBasis: '将粗脂肪上限定为 ≤ 14% 干物质，用于研发对比试配',
+  sourceReference: '研发内部试验记录 #1',
+  hard: false
+}
+
+const baseSpecialPlan = {
+  summary: '低磷护肾特殊营养定位',
+  rationale: '针对慢性肾病轻中度支持限制磷含量。',
+  constraints: [
+    {
+      key: 'phosphorus',
+      label: '磷',
+      min: 0.2,
+      max: 0.5,
+      unit: 'PERCENT_DM',
+      nutrientUnit: 'g',
+      basis: 'IRIS Stage 2 限磷区间',
+      source: 'IRIS CKD Guideline 2023',
+      establishmentBasis: '慢性肾病犬肾小球滤过率下降时需限制膳食磷负荷。',
+      conclusionBasis: '参考 IRIS 指南将膳食磷控制于 0.2–0.5% 干物质。',
+      sourceReference: 'IRIS 2023 CKD Recommendations',
+      sourceQuote: 'Dietary phosphorus restriction is recommended in dogs with CKD.',
+      sourceQuoteZh: '建议对慢性肾病犬实施膳食磷限制。',
+      hard: true
+    }
+  ],
+  nonNutrient: [],
+  notes: ''
+}
+
+describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => {
+  beforeEach(() => {
+    mockGetCatalogSeriesInsight.mockReset()
+    mockGetAgentSession.mockReset()
+    mockConfirmCatalogStarter.mockReset()
+    mockStartAgentRun.mockReset()
+    mockGetInheritablePlan.mockReset()
+    mockGetTree.mockReset()
+    mockGetSeriesLinks.mockReset()
+    mockReplaceLinks.mockReset()
+
+    mockGetCatalogSeriesInsight.mockResolvedValue(baseInsight)
+    mockGetAgentSession.mockResolvedValue({
+      session: null,
+      messages: [],
+      workingTargets: [],
+      catalogMode: 'ROUTINE',
+      effectiveTaxonomyLinks: [],
+      crossFamilyPlanNotice: null
+    })
+    mockGetInheritablePlan.mockResolvedValue(null)
+    mockConfirmCatalogStarter.mockResolvedValue({ phase: 'DESIGN' })
+    mockStartAgentRun.mockResolvedValue({ sessionId: 'sess-1' })
+    mockGetTree.mockResolvedValue({
+      kinds: [
+        {
+          id: 'k-protein',
+          code: 'MAIN_PROTEIN',
+          name: '主蛋白',
+          nodes: [
+            {
+              id: 'p-poultry',
+              name: '禽类',
+              definition: '禽肉',
+              children: [
+                { id: 'n-duck', name: '鸭肉', definition: '鸭肉蛋白', children: [] },
+                { id: 'n-turkey', name: '火鸡', definition: '火鸡蛋白', children: [] }
+              ]
+            }
+          ]
+        }
+      ]
+    })
+    mockGetSeriesLinks.mockResolvedValue({
+      links: [{ nodeId: 'n-duck' }]
+    })
+    mockReplaceLinks.mockResolvedValue({ ok: true })
+  })
+
+  it('CatalogSeriesInsightPanel displays mode badges, isolates workingTargets from formal plan, and edits taxonomy inline', async () => {
+    mockGetCatalogSeriesInsight.mockResolvedValueOnce({
+      ...baseInsight,
+      activeNutritionPlan: {
+        summary: baseSpecialPlan.summary,
+        rationale: baseSpecialPlan.rationale,
+        constraints: baseSpecialPlan.constraints,
+        nonNutrient: [],
+        confirmedAt: '2026-12-09T01:00:00.000Z',
+        inheritedFrom: null
+      },
+      taxonomy: {
+        ...baseInsight.taxonomy,
+        hasHealthNeed: true
+      }
+    })
+    mockGetAgentSession.mockResolvedValueOnce({
+      session: null,
+      messages: [],
+      workingTargets: [workingTargetFixture],
+      catalogMode: 'SPECIAL',
+      effectiveTaxonomyLinks: baseInsight.taxonomy.links
+    })
+
+    const wrapper = mount(CatalogSeriesInsightPanel, {
+      props: {
+        seriesId: 'series-1',
+        draftId: 'draft-1'
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+
+    // Mode pill shows SPECIAL
+    expect(wrapper.text()).toContain('特殊健康需求 · 含加严约束')
+
+    // Separate formal plan & working targets sections
+    expect(wrapper.find('.active-plan-pin').exists()).toBe(true)
+    expect(wrapper.find('.active-plan-pin').text()).toContain('当前营养方案')
+    const workingCard = wrapper.find('[data-testid="working-targets-card"]')
+    expect(workingCard.exists()).toBe(true)
+    expect(workingCard.text()).toContain('本次调整目标（仅内部配比）')
+    expect(workingCard.text()).toContain('绝不写入 C 端营养报告')
+    expect(workingCard.text()).toContain('粗脂肪')
+    // Must stay outside active-plan-pin
+    expect(wrapper.find('.active-plan-pin [data-testid="working-targets-card"]').exists()).toBe(false)
+
+    // Inline taxonomy editing button lazy-loads tree + links and saves directly via replaceLinks
+    const editBtn = wrapper.find('[data-testid="edit-taxonomy-btn"]')
+    expect(editBtn.exists()).toBe(true)
+    await editBtn.trigger('click')
+    await flushPromises()
+
+    expect(mockGetTree).toHaveBeenCalledWith({ designMode: 'CATALOG' })
+    expect(mockGetSeriesLinks).toHaveBeenCalledWith('series-1')
+
+    // Select 火鸡 in dialog and save -> emits taxonomy-updated and reloads insight
+    const dialogBody = document.body.querySelector('.classify-body')
+    expect(dialogBody).not.toBeNull()
+    const turkeyOption = Array.from(document.body.querySelectorAll('.classify-body .option')).find(
+      (el) => el.textContent?.includes('火鸡')
+    )
+    expect(turkeyOption).toBeTruthy()
+    const turkeyRadio = turkeyOption?.querySelector('input[type="radio"]') as HTMLInputElement | null
+    turkeyRadio?.click()
+    await flushPromises()
+
+    mockGetCatalogSeriesInsight.mockResolvedValueOnce({
+      ...baseInsight,
+      taxonomy: {
+        hasHealthNeed: false,
+        links: [
+          {
+            kindId: 'k-protein',
+            kindCode: 'MAIN_PROTEIN',
+            kindName: '主蛋白',
+            nodeId: 'n-turkey',
+            nodePath: '禽类 › 火鸡'
+          }
+        ],
+        peersByNode: []
+      }
+    })
+    const saveBtn = Array.from(document.body.querySelectorAll('.el-dialog__footer button')).find(
+      (btn) => btn.textContent?.includes('保存归类')
+    ) as HTMLButtonElement | undefined
+    saveBtn?.click()
+    await flushPromises()
+
+    expect(mockReplaceLinks).toHaveBeenCalledWith('series-1', ['n-turkey'])
+    expect(wrapper.emitted('taxonomy-updated')).toHaveLength(1)
+    expect(wrapper.text()).toContain('常规通用 · FEDIAF')
+    wrapper.unmount()
+  })
+
+  it('AssessmentPanel differentiates WORKING_TARGET ("调整目标") vs PLAN ("临床加严") in rows and detail modal', async () => {
+    const assessment = {
+      scenario: 'ADULT_MER_110',
+      totalWeightG: 1000,
+      totalEnergyKcal: 1300,
+      dryMatterG: 250,
+      dryMatterEnergyKcalPer100g: 520,
+      energyDensityKcalPerKg: 1300,
+      normalizedToKg: false,
+      items: [],
+      nutrients: {},
+      macroMetrics: {
+        crudeProtein: { total: 0, per1000Kcal: 0, dryMatterPercent: 30 },
+        crudeFat: { total: 0, per1000Kcal: 0, dryMatterPercent: 12 },
+        carbohydrate: { total: 0, per1000Kcal: 0, dryMatterPercent: 20 },
+        fiber: { total: 0, per1000Kcal: 0, dryMatterPercent: 4 },
+        solubleFiber: { total: 0, per1000Kcal: 0, dryMatterPercent: 1 },
+        insolubleFiber: { total: 0, per1000Kcal: 0, dryMatterPercent: 3 },
+        ash: { total: 0, per1000Kcal: 0, dryMatterPercent: 5 },
+        moisture: { total: 0, per1000Kcal: 0, dryMatterPercent: 75 },
+        energyDensity: { total: 0, per1000Kcal: 0, dryMatterPercent: null }
+      },
+      dataGaps: [],
+      overallStatus: 'COMPLIANT',
+      summary: { compliant: 2, deficient: 0, excess: 0, missingData: 0 },
+      rawSummary: { compliant: 2, deficient: 0, excess: 0, missingData: 0 },
+      groupedEntries: [
+        {
+          nutrientKey: 'crudeFat',
+          label: '粗脂肪',
+          category: 'MACRO',
+          expressionBasis: 'PER_100G_DRY_MATTER',
+          unit: '%',
+          minValue: 5.5,
+          maxValue: 14,
+          currentValue: 12,
+          status: 'COMPLIANT',
+          overriddenByPlan: true,
+          overrideSource: 'WORKING_TARGET',
+          baseMinValue: 5.5,
+          baseMaxValue: 33,
+          planSource: '研发内部微调目标',
+          planBasis: '仅微调减脂',
+          details: [],
+          detailCount: 1
+        },
+        {
+          nutrientKey: 'phosphorus',
+          label: '磷',
+          category: 'MINERAL',
+          expressionBasis: 'PER_100G_DRY_MATTER',
+          unit: 'g',
+          minValue: 0.2,
+          maxValue: 0.5,
+          currentValue: 0.4,
+          status: 'COMPLIANT',
+          overriddenByPlan: true,
+          overrideSource: 'PLAN',
+          baseMinValue: 0.4,
+          baseMaxValue: 1.6,
+          planSource: 'IRIS 2023',
+          planBasis: '临床限磷',
+          details: [],
+          detailCount: 1
+        }
+      ]
+    } as any
+
+    const wrapper = mount(AssessmentPanel, {
+      props: { assessment },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+
+    const rows = wrapper.findAll('.entry-row')
+    expect(rows.length).toBe(2)
+
+    const fatRow = rows.find((r) => r.text().includes('粗脂肪'))!
+    expect(fatRow.find('.working-target-tag').text()).toBe('调整目标')
+    expect(fatRow.find('.clinical-override-tag').exists()).toBe(false)
+
+    const pRow = rows.find((r) => r.text().includes('磷'))!
+    expect(pRow.find('.clinical-override-tag').text()).toBe('临床加严')
+    expect(pRow.find('.working-target-tag').exists()).toBe(false)
+
+    // Open detail dialog for crudeFat -> should also show 调整目标
+    await fatRow.trigger('click')
+    await flushPromises()
+    expect(document.body.textContent).toContain('调整目标')
+    expect(document.body.textContent).toContain('FEDIAF 原标准')
+
+    wrapper.unmount()
+  })
+
+  it('buildAgentTimeline anchors propose_catalog_starter messages in timeline', () => {
+    const messages: AgentMessage[] = [
+      {
+        id: 'm1',
+        seq: 1,
+        role: 'TOOL',
+        toolName: 'propose_catalog_starter',
+        content: '{"ok":true}',
+        createdAt: '2026-12-09T01:00:00.000Z'
+      },
+      {
+        id: 'm2',
+        seq: 2,
+        role: 'ASSISTANT',
+        content: '已为你准备好首发食材组合。',
+        createdAt: '2026-12-09T01:00:01.000Z'
+      }
+    ]
+    const timeline = buildAgentTimeline({
+      messages,
+      planCardVisible: false,
+      selectionCardVisible: true
+    })
+    expect(timeline.map((i) => i.kind)).toEqual(['selection', 'message'])
+  })
+
+  it('RecipeAgentDrawer renders ROUTINE starter card (FEDIAF skip banner, overused alert, missingPurchasePrice badge, single CTA)', async () => {
+    const routineSession: AgentSession = {
+      id: 'sess-routine',
+      designRecipeId: 'draft-1',
+      status: 'WAITING_USER',
+      phase: 'SELECT',
+      plan: null,
+      planConfirmedAt: null,
+      selection: {
+        catalogMode: 'ROUTINE',
+        summary: '常规成年犬鸭肉日常主食首发组合',
+        taxonomySummary: ['主蛋白：鸭肉', '场景：日常主食'],
+        overusedAvoided: [{ name: '鸡胸肉', category: '禽肉', usedCount: 9 }],
+        items: [
+          {
+            kind: 'FOOD',
+            name: '鸭胸肉',
+            category11: '高蛋白低脂肉类',
+            reason: '主蛋白差异化选择',
+            dataStatus: 'AVAILABLE',
+            usedCount: 2,
+            missingPurchasePrice: true
+          },
+          {
+            kind: 'FOOD',
+            name: '南瓜',
+            category11: '根茎/瓜果蔬菜',
+            reason: '温和膳食纤维与碳水',
+            dataStatus: 'AVAILABLE',
+            usedCount: 3,
+            missingPurchasePrice: false
+          }
+        ]
+      },
+      selectionConfirmedAt: null,
+      stepCount: 2,
+      promptTokens: 100,
+      completionTokens: 50,
+      startedAt: '2026-12-09T01:00:00.000Z'
+    }
+
+    mockGetAgentSession.mockResolvedValue({
+      session: routineSession,
+      messages: [
+        {
+          id: 'm1',
+          seq: 1,
+          role: 'TOOL',
+          toolName: 'propose_catalog_starter',
+          content: '{"ok":true}',
+          createdAt: '2026-12-09T01:00:00.000Z'
+        }
+      ],
+      catalogMode: 'ROUTINE',
+      workingTargets: [],
+      effectiveTaxonomyLinks: baseInsight.taxonomy.links,
+      crossFamilyPlanNotice: null
+    })
+
+    const wrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-1',
+        docked: true,
+        designMode: 'CATALOG'
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+
+    const starterCard = wrapper.find('[data-catalog-starter-card]')
+    expect(starterCard.exists()).toBe(true)
+    expect(starterCard.text()).toContain('FEDIAF 通用标准 · 跳过营养方案')
+    expect(starterCard.text()).toContain('鸡胸肉')
+    expect(starterCard.text()).toContain('待补采购价')
+    expect(starterCard.text()).toContain('高蛋白低脂肉类')
+    expect(starterCard.text()).toContain('按这组食材开配')
+    expect(starterCard.text()).not.toContain('确认约束并按这组开配')
+
+    const confirmBtn = wrapper.find('[data-testid="confirm-catalog-starter-btn"]')
+    await confirmBtn.trigger('click')
+    await flushPromises()
+
+    expect(mockConfirmCatalogStarter).toHaveBeenCalledWith('draft-1', 'APPROVE', [
+      '鸭胸肉',
+      '南瓜'
+    ])
+    wrapper.unmount()
+  })
+
+  it('RecipeAgentDrawer merges SPECIAL plan + selection into one starter card with clickable dual-section basis modal', async () => {
+    const specialSession: AgentSession = {
+      id: 'sess-special',
+      designRecipeId: 'draft-2',
+      status: 'WAITING_USER',
+      phase: 'SELECT',
+      plan: baseSpecialPlan,
+      planConfirmedAt: null,
+      selection: {
+        catalogMode: 'SPECIAL',
+        summary: '肾病低磷火鸡首发食材组合',
+        items: [
+          {
+            kind: 'FOOD',
+            name: '火鸡胸',
+            category11: '高蛋白低脂肉类',
+            reason: '低磷白肉主蛋白',
+            dataStatus: 'AVAILABLE'
+          }
+        ]
+      },
+      selectionConfirmedAt: null,
+      stepCount: 3,
+      promptTokens: 200,
+      completionTokens: 80,
+      startedAt: '2026-12-09T01:00:00.000Z'
+    }
+
+    mockGetAgentSession.mockResolvedValue({
+      session: specialSession,
+      messages: [
+        {
+          id: 'm1',
+          seq: 1,
+          role: 'TOOL',
+          toolName: 'propose_catalog_starter',
+          content: '{"ok":true}',
+          createdAt: '2026-12-09T01:00:00.000Z'
+        }
+      ],
+      catalogMode: 'SPECIAL',
+      workingTargets: [],
+      effectiveTaxonomyLinks: [
+        {
+          kindId: 'k-health',
+          kindCode: 'HEALTH_NEED',
+          kindName: '健康需求',
+          nodeId: 'n-ckd',
+          nodePath: '器官养护 › 慢性肾病'
+        }
+      ],
+      crossFamilyPlanNotice: null
+    })
+
+    const wrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-2',
+        docked: true,
+        designMode: 'CATALOG'
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+
+    // Merged starter renders ONE starter card instead of separate plan + selection cards
+    expect(wrapper.findAll('[data-agent-card="plan"]').length).toBe(0)
+    const starterCard = wrapper.find('[data-catalog-starter-card]')
+    expect(starterCard.exists()).toBe(true)
+    expect(starterCard.text()).toContain('特殊健康需求')
+    expect(starterCard.text()).toContain('磷')
+    expect(starterCard.text()).toContain('火鸡胸')
+    expect(starterCard.text()).toContain('确认约束并按这组开配')
+
+    // Click constraint basis trigger -> dual-section basis modal opens
+    const basisBtn = starterCard.find('[data-testid="starter-constraint-basis-btn"]')
+    expect(basisBtn.exists()).toBe(true)
+    await basisBtn.trigger('click')
+    await flushPromises()
+    expect(document.body.textContent).toContain('一、设立依据')
+    expect(document.body.textContent).toContain('二、结论依据')
+    expect(document.body.textContent).toContain('Dietary phosphorus restriction is recommended')
+
+    await wrapper.find('[data-testid="confirm-catalog-starter-btn"]').trigger('click')
+    await flushPromises()
+    expect(mockConfirmCatalogStarter).toHaveBeenCalledWith('draft-2', 'APPROVE', ['火鸡胸'])
+    wrapper.unmount()
+  })
+
+  it('RecipeAgentDrawer empty state offers one-click starter button, shows crossFamilyPlanNotice, and removes legacy copy', async () => {
+    mockGetAgentSession.mockResolvedValue({
+      session: null,
+      messages: [],
+      catalogMode: 'ROUTINE',
+      workingTargets: [],
+      effectiveTaxonomyLinks: [
+        {
+          kindId: 'k-protein',
+          kindCode: 'MAIN_PROTEIN',
+          kindName: '主蛋白',
+          nodeId: 'n-duck',
+          nodePath: '禽类 › 鸭肉'
+        }
+      ],
+      crossFamilyPlanNotice: {
+        sourceDraftId: 'adult-draft-1',
+        sourceStage: 'HIGH_ACTIVITY_ADULT',
+        sourceStageLabel: '普通成年犬',
+        summary: '低磷护肾特殊定位',
+        constraintCount: 2,
+        message: '跨成犬与幼犬/繁殖期不可自动沿用特殊健康需求约束，请按当前阶段重新确认。'
+      }
+    })
+
+    const wrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-empty',
+        docked: true,
+        designMode: 'CATALOG'
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+
+    const crossNotice = wrapper.find('[data-testid="cross-family-notice"]')
+    expect(crossNotice.exists()).toBe(true)
+    expect(crossNotice.text()).toContain('普通成年犬')
+
+    const quickBtn = wrapper.find('[data-testid="catalog-quick-start-btn"]')
+    expect(quickBtn.exists()).toBe(true)
+    expect(quickBtn.text()).toContain('按「')
+    expect(quickBtn.text()).toContain('规划差异化食材')
+
+    await quickBtn.trigger('click')
+    await flushPromises()
+    expect(mockStartAgentRun).toHaveBeenCalledTimes(1)
+
+    expect(drawerSource).not.toContain('继续核对现有配方')
+    wrapper.unmount()
+  })
+
+  it('Editor.vue wires ?autoOpenAgent=1 auto-open and @taxonomy-updated synchronization', () => {
+    expect(editorSource).toContain("route.query.autoOpenAgent")
+    expect(editorSource).toContain("@taxonomy-updated")
+    expect(editorSource).toContain("handleCatalogTaxonomyUpdated")
+  })
+})

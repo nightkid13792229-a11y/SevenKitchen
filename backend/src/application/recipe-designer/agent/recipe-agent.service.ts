@@ -1882,6 +1882,15 @@ export class RecipeAgentService implements OnModuleInit {
       this.productionStepsService,
     );
     const catalog = new RecipeCatalogPort(this.prisma);
+    const draftMeta =
+      flow === 'CATALOG' &&
+      typeof this.prisma.designRecipe?.findUnique === 'function'
+        ? await this.prisma.designRecipe.findUnique({
+            where: { id: draftId },
+            select: { seriesId: true },
+          })
+        : null;
+    const seriesId = draftMeta?.seriesId ?? null;
     // 阶段白名单：ORDER 与 CATALOG 在 DESIGN 阶段统一按 designStage (FOOD / SUPPLEMENT) 动态切换工具。
     let activeDesignStage: AgentDesignStage | undefined =
       phase === 'DESIGN' ? (designStage ?? 'FOOD') : undefined;
@@ -2321,6 +2330,7 @@ export class RecipeAgentService implements OnModuleInit {
               pendingAsk = ask;
             },
             activeDesignStage ?? null,
+            seriesId,
           );
           outcome = result.outcome;
           images = result.images;
@@ -3031,6 +3041,7 @@ export class RecipeAgentService implements OnModuleInit {
     plan: AgentNutritionPlan | null,
     onAsk: (ask: AgentAskPayload) => void,
     designStage: AgentDesignStage | null = null,
+    seriesId: string | null = null,
   ): Promise<{
     outcome: ToolOutcome;
     images: KnowledgePageImage[];
@@ -3048,6 +3059,7 @@ export class RecipeAgentService implements OnModuleInit {
       knowledge,
       plan,
       designStage,
+      seriesId,
       onAsk: (ask: AgentAskPayload) => onAsk(ask),
     });
     const readSplit = splitReadImages(call.function.name, outcome);

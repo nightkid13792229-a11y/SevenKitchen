@@ -186,6 +186,27 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
   {
     type: 'function',
     function: {
+      name: 'read_catalog_ingredient_stats',
+      description:
+        '仅产品线通用食谱使用：统计全产品线（按系列去重）11 大类食材的真实使用频次、高频惯性避坑榜与分级低频候选池（已配采购单价优先，缺价补位会标注 missingPurchasePrice），并返回同需求分类下的竞品摘要，用于起手规划差异化食材组合。',
+      parameters: {
+        type: 'object',
+        properties: {
+          includeDraftDays: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 90,
+            description: '可选：辅助统计近 N 天内设计中草稿系列的防撞车次数，默认 30',
+          },
+        },
+        required: [],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'find_food',
       description:
         '按关键词或营养素找原料。返回两组：foods（食材，优先看）和 supplements（补剂，只返回已开启生产/采购的，因此补剂一律带 procurementEnabled: true）；每条带营养素含量、单位和基准，以及 profiles（生/熟等营养档案）。食材没有「生产/采购」开关，结果里不带 procurementEnabled 字段——食材一律可以直接加入配方，不要拿这个字段当门槛。选档案时按制作步骤选对应状态：需预煮的谷物/豆类/淀粉类/高草酸蔬菜选熟档案并按熟重。一次最多 8 条。',
@@ -626,6 +647,8 @@ export interface ToolExecutionContext {
   plan?: AgentNutritionPlan | null;
   /** 当前所处设计阶段（ORDER 模式下区分 FOOD / SUPPLEMENT）。 */
   designStage?: 'FOOD' | 'SUPPLEMENT' | null;
+  /** 产品线系列 ID（供 read_catalog_ingredient_stats 查询同分类在架竞品）。 */
+  seriesId?: string | null;
 }
 
 export async function executeTool(
@@ -797,6 +820,27 @@ export async function executeTool(
             : `同系列已有 ${completed.length} 个参考阶段：${completed
                 .map((stage) => `${stage.lifeStageLabel}（${stage.statusLabel}，${stage.itemCount} 项原料）`)
                 .join('、')}${recHint}`,
+        );
+      }
+
+      case 'read_catalog_ingredient_stats': {
+        const includeDraftDays =
+          typeof args.includeDraftDays === 'number'
+            ? args.includeDraftDays
+            : undefined;
+        const stats = await context.catalog.getCatalogIngredientStats({
+          seriesId: context.seriesId ?? undefined,
+          includeDraftDays,
+        });
+        const topAlerts = stats.overusedAlerts
+          .slice(0, 5)
+          .map((item) => `${item.name}(${item.usedCount}次)`)
+          .join('、');
+        return ok(
+          stats,
+          `已统计 ${stats.publishedSeriesCount} 个已上架通用系列（近 ${includeDraftDays ?? 30} 天设计中草稿 ${stats.recentDraftSeriesCount} 个）${
+            topAlerts ? `；高频避坑 Top：${topAlerts}` : ''
+          }`,
         );
       }
 

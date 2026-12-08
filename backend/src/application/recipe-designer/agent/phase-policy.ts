@@ -19,6 +19,7 @@ const READ_TOOLS = new Set([
   'read_draft',
   'read_taxonomy',
   'read_series_stages',
+  'read_catalog_ingredient_stats',
   'read_nutrition_profile',
   'read_order_recipes',
   'read_dog_recipe_history',
@@ -33,7 +34,11 @@ const ORDER_ONLY_TOOLS = new Set([
   'read_order_recipes',
   'read_dog_recipe_history',
 ]);
-const CATALOG_ONLY_TOOLS = new Set(['read_taxonomy', 'read_series_stages']);
+const CATALOG_ONLY_TOOLS = new Set([
+  'read_taxonomy',
+  'read_series_stages',
+  'read_catalog_ingredient_stats',
+]);
 
 /** 方案/选材阶段的工具预算；必须大于下面的强制提交阈值。 */
 export const PHASE_TOOL_BUDGET = {
@@ -98,6 +103,7 @@ const DESIGN_FOOD_STAGE_TOOLS = new Set([
   'read_draft',
   'read_taxonomy',
   'read_series_stages',
+  'read_catalog_ingredient_stats',
   'find_food',
   'match_food_name',
   'read_nutrition_profile',

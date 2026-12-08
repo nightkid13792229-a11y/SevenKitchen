@@ -17,6 +17,13 @@ import {
   resolveSeriesReleaseDraftApplied,
 } from '../../../domain/recipe-designer/series-release-draft';
 import {
+  ORDER_DIVERSITY_11_CATEGORIES,
+  classifyFoodCategory,
+  classifyOrderDiversityCategory,
+  isEdibleSaltName,
+  type OrderDiversityCategory,
+} from '../../../domain/recipe-designer/food-category-map';
+import {
   groupOrderNamingIngredients,
   toCommonNamingFoodName,
   type RecipeNamingFoodItem,
@@ -90,6 +97,177 @@ export type SeriesIngredientSummary = {
   mainCarbs: string[];
   topIngredients: string[];
 };
+
+export interface CatalogIngredientStatsResult {
+  publishedSeriesCount: number;
+  recentDraftSeriesCount: number;
+  overusedAlerts: Array<{
+    ingredientId: string;
+    name: string;
+    category11: OrderDiversityCategory | '其他';
+    usedCount: number;
+    draftUsedCount: number;
+    ratioPercent: number;
+  }>;
+  byCategory: Array<{
+    category11: OrderDiversityCategory;
+    usedRanking: Array<{
+      ingredientId: string;
+      name: string;
+      usedCount: number;
+      draftUsedCount: number;
+    }>;
+    underusedCandidates: Array<{
+      ingredientId: string;
+      nutritionFoodId: string;
+      name: string;
+      usedCount: number;
+      draftUsedCount: number;
+      missingPurchasePrice: boolean;
+      defaultPrepState: string | null;
+    }>;
+  }>;
+  peerSeriesInSameNodes: SeriesShelfContext['peersByNode'];
+}
+
+const STAGE_RANK = (stage: string | null | undefined): number => {
+  const idx = STAGE_SUMMARY_PRIORITY.indexOf(
+    String(stage ?? '') as (typeof STAGE_SUMMARY_PRIORITY)[number],
+  );
+  return idx === -1 ? STAGE_SUMMARY_PRIORITY.length : idx;
+};
+
+const MUSHROOM_FALLBACK_KEYWORDS = [
+  '香菇',
+  '平菇',
+  '金针菇',
+  '杏鲍菇',
+  '木耳',
+  '银耳',
+  '海带',
+  '紫菜',
+  '裙带菜',
+  '猴头菇',
+  '冬菇',
+  '口蘑',
+  '茶树菇',
+  '蘑菇',
+];
+const NUT_SEED_FALLBACK_KEYWORDS = [
+  '核桃',
+  '杏仁',
+  '巴旦木',
+  '腰果',
+  '榛子',
+  '松子',
+  '南瓜子',
+  '葵花籽',
+  '亚麻籽',
+  '奇亚籽',
+  '黑芝麻',
+  '白芝麻',
+  '芝麻',
+  '花生',
+];
+const ROOT_VEG_FALLBACK_KEYWORDS = [
+  '红薯',
+  '紫薯',
+  '土豆',
+  '马铃薯',
+  '山药',
+  '南瓜',
+  '胡萝卜',
+  '萝卜',
+  '甜菜',
+  '莲藕',
+  '芋头',
+];
+
+function readCfctClassFromProps(properties: unknown): string | null {
+  if (!properties || typeof properties !== 'object' || Array.isArray(properties)) {
+    return null;
+  }
+  const value = (properties as Record<string, unknown>).cfct_class;
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function classifyCatalogDiversityCategory(input: {
+  name: string;
+  cfctClass?: string | null;
+  nutritionCategory?: string | null;
+}): OrderDiversityCategory | null {
+  const name = String(input.name ?? '').trim();
+  if (!name) return null;
+  const foodCat = classifyFoodCategory({
+    name,
+    cfctClass: input.cfctClass ?? null,
+    nutritionCategory: input.nutritionCategory ?? null,
+    ingredientType: 'FOOD',
+  });
+  const mapped = classifyOrderDiversityCategory({ name, category: foodCat });
+  if (mapped) return mapped;
+
+  if (isEdibleSaltName(name)) return '食用盐';
+  if (MUSHROOM_FALLBACK_KEYWORDS.some((kw) => name.includes(kw))) return '菌藻';
+  if (NUT_SEED_FALLBACK_KEYWORDS.some((kw) => name.includes(kw))) {
+    return '坚果种子';
+  }
+  switch (String(input.nutritionCategory ?? '').toUpperCase()) {
+    case 'MEAT':
+      return '主蛋白';
+    case 'ORGAN':
+      return '内脏';
+    case 'EGG':
+      return '蛋类';
+    case 'SEAFOOD':
+      return '水产';
+    case 'GRAIN':
+      return '谷物';
+    case 'FRUIT':
+      return '抗炎抗氧化蔬果';
+    case 'OIL':
+      return '油脂';
+    case 'VEGETABLE':
+      return ROOT_VEG_FALLBACK_KEYWORDS.some((kw) => name.includes(kw))
+        ? '根茎类蔬菜'
+        : '抗炎抗氧化蔬果';
+    default:
+      return null;
+  }
+}
+
+function hasIngredientPurchasePrice(ing: {
+  currentPricePerPurchaseUnit?: unknown;
+  purchaseToBaseRatio?: unknown;
+  procurementSkus?: Array<{
+    isActive?: boolean;
+    currentPurchasePrice?: unknown;
+    referencePricePerPurchaseUnit?: unknown;
+    referencePurchasePrice?: unknown;
+  }>;
+}): boolean {
+  const ingPrice = Number(ing.currentPricePerPurchaseUnit ?? 0);
+  const ingRatio = Number(ing.purchaseToBaseRatio ?? 1);
+  if (
+    Number.isFinite(ingPrice) &&
+    ingPrice > 0 &&
+    Number.isFinite(ingRatio) &&
+    ingRatio > 0
+  ) {
+    return true;
+  }
+  const skus = Array.isArray(ing.procurementSkus) ? ing.procurementSkus : [];
+  return skus.some((sku) => {
+    if (sku.isActive === false) return false;
+    const price = Number(
+      sku.currentPurchasePrice ??
+        sku.referencePricePerPurchaseUnit ??
+        sku.referencePurchasePrice ??
+        0,
+    );
+    return Number.isFinite(price) && price > 0;
+  });
+}
 
 const NODE_LIMIT = 60;
 const SERIES_LIMIT = 20;
@@ -489,6 +667,427 @@ export class RecipeCatalogPort {
     });
 
     return { links, peersByNode, hasHealthNeed };
+  }
+
+  /**
+   * 统计全产品线通用食谱（按系列去重）的 11 大类食材使用频次，
+   * 并按两级优先级生成低频差异化候选池（有 VERIFIED 营养档案且有采购价优先，缺价补位标提示）。
+   */
+  async getCatalogIngredientStats(input?: {
+    seriesId?: string;
+    includeDraftDays?: number;
+  }): Promise<CatalogIngredientStatsResult> {
+    const includeDraftDays = Math.max(
+      1,
+      Math.min(90, Math.round(input?.includeDraftDays ?? 30)),
+    );
+    const cutoff = new Date(
+      Date.now() - includeDraftDays * 24 * 60 * 60 * 1000,
+    );
+
+    const seriesRows =
+      typeof this.prisma.recipeSeries?.findMany === 'function'
+        ? await this.prisma.recipeSeries.findMany({
+            where: {
+              deletedAt: null,
+              customerDogId: null,
+              designMode: 'CATALOG',
+              status: 'ACTIVE',
+              OR: [
+                { businessStatus: 'PUBLIC' },
+                { businessStatus: 'DRAFT', updatedAt: { gte: cutoff } },
+              ],
+            },
+            select: {
+              id: true,
+              businessStatus: true,
+            },
+          })
+        : [];
+
+    const seriesStatusById = new Map<string, 'PUBLIC' | 'DRAFT'>();
+    let publishedSeriesCount = 0;
+    let recentDraftSeriesCount = 0;
+    for (const row of seriesRows) {
+      const status = row.businessStatus === 'PUBLIC' ? 'PUBLIC' : 'DRAFT';
+      seriesStatusById.set(row.id, status);
+      if (status === 'PUBLIC') publishedSeriesCount += 1;
+      else recentDraftSeriesCount += 1;
+    }
+
+    const allSeriesIds = [...seriesStatusById.keys()];
+    type RawRepItem = {
+      ingredientId?: string | null;
+      ingredient?: {
+        id?: string | null;
+        name?: string | null;
+        type?: string | null;
+        properties?: unknown;
+      } | null;
+      nutritionFood?: {
+        name?: string | null;
+        displayNameZh?: string | null;
+        category?: string | null;
+        mappings?: Array<{ ingredientId?: string | null }>;
+      } | null;
+    };
+    const itemsBySeries = new Map<string, RawRepItem[]>();
+
+    if (allSeriesIds.length > 0) {
+      const recipes =
+        typeof this.prisma.recipe?.findMany === 'function'
+          ? await this.prisma.recipe.findMany({
+              where: { seriesId: { in: allSeriesIds }, status: 'PUBLIC' },
+              orderBy: { updatedAt: 'desc' },
+              select: {
+                seriesId: true,
+                seriesLifeStage: true,
+                updatedAt: true,
+                items: {
+                  select: {
+                    ingredientId: true,
+                    ingredient: {
+                      select: {
+                        id: true,
+                        name: true,
+                        type: true,
+                        properties: true,
+                      },
+                    },
+                    nutritionFood: {
+                      select: {
+                        name: true,
+                        displayNameZh: true,
+                        category: true,
+                      },
+                    },
+                  },
+                },
+              },
+            })
+          : [];
+
+      const recipesBySeries = new Map<string, typeof recipes>();
+      for (const rec of recipes) {
+        if (!rec.seriesId || !rec.items?.length) continue;
+        const list = recipesBySeries.get(rec.seriesId) ?? [];
+        list.push(rec);
+        recipesBySeries.set(rec.seriesId, list);
+      }
+      for (const [sid, list] of recipesBySeries.entries()) {
+        list.sort(
+          (a, b) =>
+            STAGE_RANK(a.seriesLifeStage) - STAGE_RANK(b.seriesLifeStage),
+        );
+        itemsBySeries.set(sid, list[0].items);
+      }
+
+      const missingSeriesIds = allSeriesIds.filter(
+        (sid) => !itemsBySeries.has(sid),
+      );
+      if (
+        missingSeriesIds.length > 0 &&
+        typeof this.prisma.designRecipe?.findMany === 'function'
+      ) {
+        const drafts = await this.prisma.designRecipe.findMany({
+          where: { seriesId: { in: missingSeriesIds } },
+          orderBy: { updatedAt: 'desc' },
+          select: {
+            seriesId: true,
+            seriesLifeStage: true,
+            updatedAt: true,
+            items: {
+              select: {
+                ingredientId: true,
+                ingredient: {
+                  select: {
+                    id: true,
+                    name: true,
+                    type: true,
+                    properties: true,
+                  },
+                },
+                nutritionFood: {
+                  select: {
+                    name: true,
+                    displayNameZh: true,
+                    category: true,
+                    mappings: {
+                      where: { isPrimary: true },
+                      select: { ingredientId: true },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+        const draftsBySeries = new Map<string, typeof drafts>();
+        for (const draft of drafts) {
+          if (!draft.seriesId || !draft.items?.length) continue;
+          const list = draftsBySeries.get(draft.seriesId) ?? [];
+          list.push(draft);
+          draftsBySeries.set(draft.seriesId, list);
+        }
+        for (const [sid, list] of draftsBySeries.entries()) {
+          list.sort(
+            (a, b) =>
+              STAGE_RANK(a.seriesLifeStage) - STAGE_RANK(b.seriesLifeStage),
+          );
+          itemsBySeries.set(sid, list[0].items);
+        }
+      }
+    }
+
+    const usageMap = new Map<
+      string,
+      {
+        ingredientId: string;
+        name: string;
+        category11: OrderDiversityCategory | null;
+        usedCount: number;
+        draftUsedCount: number;
+      }
+    >();
+
+    for (const [sid, repItems] of itemsBySeries.entries()) {
+      const seriesStatus = seriesStatusById.get(sid);
+      if (!seriesStatus) continue;
+      const seenInSeries = new Set<string>();
+      for (const item of repItems) {
+        const ingType = String(item.ingredient?.type ?? '').toUpperCase();
+        const nfCat = String(item.nutritionFood?.category ?? '').toUpperCase();
+        if (ingType === 'SUPPLEMENT' || nfCat === 'SUPPLEMENT') continue;
+
+        const name = String(
+          item.ingredient?.name ||
+            item.nutritionFood?.displayNameZh ||
+            item.nutritionFood?.name ||
+            '',
+        ).trim();
+        if (!name || name === '水') continue;
+
+        const ingredientId =
+          item.ingredientId ||
+          item.ingredient?.id ||
+          item.nutritionFood?.mappings?.[0]?.ingredientId ||
+          '';
+        if (!ingredientId || seenInSeries.has(ingredientId)) continue;
+        seenInSeries.add(ingredientId);
+
+        const existing = usageMap.get(ingredientId) ?? {
+          ingredientId,
+          name,
+          category11: classifyCatalogDiversityCategory({
+            name,
+            cfctClass: readCfctClassFromProps(item.ingredient?.properties),
+            nutritionCategory: item.nutritionFood?.category ?? null,
+          }),
+          usedCount: 0,
+          draftUsedCount: 0,
+        };
+        if (seriesStatus === 'PUBLIC') existing.usedCount += 1;
+        else existing.draftUsedCount += 1;
+        usageMap.set(ingredientId, existing);
+      }
+    }
+
+    // 普通食材禁止按 procurementEnabled 过滤；仅要求有效 FOOD + 至少一份 VERIFIED 营养档案。
+    const eligibleIngredients =
+      typeof this.prisma.ingredient?.findMany === 'function'
+        ? await this.prisma.ingredient.findMany({
+            where: {
+              type: 'FOOD',
+              nutritionFoodMappings: {
+                some: {
+                  nutritionFood: { status: 'VERIFIED' },
+                },
+              },
+            },
+            select: {
+              id: true,
+              name: true,
+              type: true,
+              properties: true,
+              currentPricePerPurchaseUnit: true,
+              purchaseToBaseRatio: true,
+              nutritionFoodMappings: {
+                where: { nutritionFood: { status: 'VERIFIED' } },
+                select: {
+                  isPrimary: true,
+                  nutritionFoodId: true,
+                  nutritionFood: {
+                    select: {
+                      id: true,
+                      name: true,
+                      displayNameZh: true,
+                      category: true,
+                      preparationState: true,
+                      status: true,
+                    },
+                  },
+                },
+              },
+              procurementSkus: {
+                where: { isActive: true },
+                select: {
+                  id: true,
+                  isActive: true,
+                  currentPurchasePrice: true,
+                  referencePricePerPurchaseUnit: true,
+                  referencePurchasePrice: true,
+                },
+              },
+            },
+          })
+        : [];
+
+    type CandidateItem = {
+      ingredientId: string;
+      nutritionFoodId: string;
+      name: string;
+      category11: OrderDiversityCategory | null;
+      usedCount: number;
+      draftUsedCount: number;
+      missingPurchasePrice: boolean;
+      defaultPrepState: string | null;
+    };
+    const candidatesByCategory = new Map<OrderDiversityCategory, CandidateItem[]>();
+    for (const cat of ORDER_DIVERSITY_11_CATEGORIES) {
+      candidatesByCategory.set(cat, []);
+    }
+
+    for (const ing of eligibleIngredients) {
+      const name = String(ing.name ?? '').trim();
+      if (!name || name === '水') continue;
+      const verifiedMappings = (ing.nutritionFoodMappings ?? []).filter(
+        (m) =>
+          !m.nutritionFood?.status || m.nutritionFood.status === 'VERIFIED',
+      );
+      if (verifiedMappings.length === 0) continue;
+      const primaryMapping =
+        verifiedMappings.find((m) => m.isPrimary) ?? verifiedMappings[0];
+      const nf = primaryMapping.nutritionFood;
+      const nutritionFoodId = primaryMapping.nutritionFoodId || nf?.id || '';
+      if (!nutritionFoodId) continue;
+
+      const category11 = classifyCatalogDiversityCategory({
+        name,
+        cfctClass: readCfctClassFromProps(ing.properties),
+        nutritionCategory: nf?.category ?? null,
+      });
+      const usage = usageMap.get(ing.id);
+      if (usage && !usage.category11 && category11) {
+        usage.category11 = category11;
+      }
+      if (!category11) continue;
+
+      const usedCount = usage?.usedCount ?? 0;
+      if (usedCount > 2) continue;
+
+      candidatesByCategory.get(category11)?.push({
+        ingredientId: ing.id,
+        nutritionFoodId,
+        name,
+        category11,
+        usedCount,
+        draftUsedCount: usage?.draftUsedCount ?? 0,
+        missingPurchasePrice: !hasIngredientPurchasePrice(ing),
+        defaultPrepState: nf?.preparationState ?? null,
+      });
+    }
+
+    const overusedAlerts = [...usageMap.values()]
+      .filter((entry) => entry.usedCount > 0)
+      .sort(
+        (a, b) =>
+          b.usedCount - a.usedCount ||
+          b.draftUsedCount - a.draftUsedCount ||
+          a.name.localeCompare(b.name, 'zh-CN'),
+      )
+      .slice(0, 15)
+      .map((entry) => ({
+        ingredientId: entry.ingredientId,
+        name: entry.name,
+        category11: entry.category11 ?? ('其他' as const),
+        usedCount: entry.usedCount,
+        draftUsedCount: entry.draftUsedCount,
+        ratioPercent:
+          publishedSeriesCount > 0
+            ? Math.round((entry.usedCount / publishedSeriesCount) * 1000) / 10
+            : 0,
+      }));
+
+    const byCategory = ORDER_DIVERSITY_11_CATEGORIES.map((category11) => {
+      const usedRanking = [...usageMap.values()]
+        .filter(
+          (entry) =>
+            entry.category11 === category11 &&
+            (entry.usedCount > 0 || entry.draftUsedCount > 0),
+        )
+        .sort(
+          (a, b) =>
+            b.usedCount - a.usedCount ||
+            b.draftUsedCount - a.draftUsedCount ||
+            a.name.localeCompare(b.name, 'zh-CN'),
+        )
+        .slice(0, 8)
+        .map(({ ingredientId, name, usedCount, draftUsedCount }) => ({
+          ingredientId,
+          name,
+          usedCount,
+          draftUsedCount,
+        }));
+
+      const underusedCandidates = (candidatesByCategory.get(category11) ?? [])
+        .sort(
+          (a, b) =>
+            Number(a.missingPurchasePrice) - Number(b.missingPurchasePrice) ||
+            a.usedCount - b.usedCount ||
+            a.draftUsedCount - b.draftUsedCount ||
+            a.name.localeCompare(b.name, 'zh-CN'),
+        )
+        .slice(0, 12)
+        .map(
+          ({
+            ingredientId,
+            nutritionFoodId,
+            name,
+            usedCount,
+            draftUsedCount,
+            missingPurchasePrice,
+            defaultPrepState,
+          }) => ({
+            ingredientId,
+            nutritionFoodId,
+            name,
+            usedCount,
+            draftUsedCount,
+            missingPurchasePrice,
+            defaultPrepState,
+          }),
+        );
+
+      return {
+        category11,
+        usedRanking,
+        underusedCandidates,
+      };
+    });
+
+    const sid = String(input?.seriesId ?? '').trim();
+    const peerSeriesInSameNodes = sid
+      ? (await this.getSeriesShelfContext(sid, { useEffectiveTaxonomy: true }))
+          .peersByNode
+      : [];
+
+    return {
+      publishedSeriesCount,
+      recentDraftSeriesCount,
+      overusedAlerts,
+      byCategory,
+      peerSeriesInSameNodes,
+    };
   }
 
   /**

@@ -68,7 +68,13 @@ export function buildInitialCatalogTempName(selectedLabels: string[]): string {
   const cleaned = [
     ...new Set(
       selectedLabels
-        .map((label) => String(label ?? '').split('/').pop()?.trim() ?? '')
+        .map((label) =>
+          String(label ?? '')
+            .split('/')
+            .pop()
+            ?.trim()
+            .replace(/^·+|·+$/g, '') ?? ''
+        )
         .filter(Boolean)
     )
   ]
@@ -89,11 +95,15 @@ export function buildInitialCatalogTempName(selectedLabels: string[]): string {
       const clipped = Array.from(label)
         .slice(0, Math.max(1, remaining))
         .join('')
+        .replace(/·+$/, '')
       return clipped ? `${prefix}·${clipped}` : prefix
     }
     if (remaining >= 2) {
-      const clipped = Array.from(label).slice(0, remaining).join('')
-      return `${current}·${clipped}`
+      const clipped = Array.from(label)
+        .slice(0, remaining)
+        .join('')
+        .replace(/·+$/, '')
+      return clipped ? `${current}·${clipped}` : current.replace(/·+$/, '')
     }
     break
   }

@@ -159,6 +159,7 @@
                   size="small"
                   text
                   class="tile-new-btn"
+                  :disabled="creating"
                   @click="quickCreateFromTile(kind.code, tile.id)"
                 >
                   ＋ 新建
@@ -321,7 +322,8 @@ import {
 import type {
   CatalogTaxonomyPanoramaNode,
   CatalogTaxonomyPanoramaResult,
-  CatalogTaxonomyPanoramaSeries
+  CatalogTaxonomyPanoramaSeries,
+  FediafDogScenario
 } from '@/types/recipeDesigner'
 import TaxonomyView from './TaxonomyView.vue'
 
@@ -340,6 +342,7 @@ const router = useRouter()
 const subView = ref<PanoramaSubView>('BOARD')
 const loading = ref(false)
 const creating = ref(false)
+const openingSeries = ref(false)
 const panorama = ref<CatalogTaxonomyPanoramaResult | null>(null)
 const selectedByKind = ref<Record<string, string>>({})
 const onlyBlank = ref(false)
@@ -358,16 +361,41 @@ const drawerSelection = ref<Record<string, string>>({})
 
 watch(
   subView,
-  (val) => {
+  (val, prev) => {
     emit('sub-view-change', val)
+    quickCreatePrompt.value = null
+    if (prev === 'TREE' && (val === 'BOARD' || val === 'MATRIX')) {
+      void loadPanorama()
+    }
   },
   { immediate: true }
 )
+
+watch([matrixRowKind, matrixHealthParentId, matrixProteinParentId], () => {
+  quickCreatePrompt.value = null
+})
+
+function pruneStaleSelections(): void {
+  const next: Record<string, string> = {}
+  let changed = false
+  for (const [kindCode, nodeId] of Object.entries(selectedByKind.value)) {
+    if (nodeLookup.value.has(nodeId)) {
+      next[kindCode] = nodeId
+    } else {
+      changed = true
+    }
+  }
+  if (changed) {
+    selectedByKind.value = next
+    quickCreatePrompt.value = null
+  }
+}
 
 async function loadPanorama(): Promise<void> {
   loading.value = true
   try {
     panorama.value = await recipeTaxonomyApi.getPanorama()
+    pruneStaleSelections()
   } catch {
     panorama.value = null
   } finally {
@@ -408,6 +436,7 @@ const hasHealthNeedSelected = computed(() =>
 )
 
 function onSelectTile(kindCode: string, nodeId: string): void {
+  quickCreatePrompt.value = null
   selectedByKind.value = toggleSelectionByKind(
     selectedByKind.value,
     kindCode,
@@ -416,6 +445,7 @@ function onSelectTile(kindCode: string, nodeId: string): void {
 }
 
 function removeSelectionKind(kindCode: string): void {
+  quickCreatePrompt.value = null
   const next = { ...selectedByKind.value }
   delete next[kindCode]
   selectedByKind.value = next
@@ -429,8 +459,11 @@ function clearSelections(): void {
 async function handleCreateWithTaxonomy(
   overrideSelection?: Record<string, string>
 ): Promise<void> {
+  if (creating.value) return
   const targetSelection = overrideSelection ?? selectedByKind.value
-  const nodeIds = Object.values(targetSelection).filter(Boolean)
+  const nodeIds = Object.values(targetSelection).filter(
+    (id) => Boolean(id) && nodeLookup.value.has(id)
+  )
   const labels = nodeIds
     .map((id) => nodeLookup.value.get(id)?.node.name ?? '')
     .filter(Boolean)
@@ -446,7 +479,7 @@ async function handleCreateWithTaxonomy(
       card?.initialDraftId || card?.stages?.find((s) => s.draftId)?.draftId
     if (targetDraftId) {
       await router.push(
-        `/recipe-designer/series/${card.id}/drafts/${targetDraftId}?autoOpenAgent=1`
+        `/recipe-designer/series/${encodeURIComponent(card.id)}/drafts/${encodeURIComponent(targetDraftId)}?autoOpenAgent=1`
       )
     } else {
       ElMessage.success('食谱已创建，请在列表点开阶段进入设计')
@@ -460,6 +493,8 @@ async function handleCreateWithTaxonomy(
 }
 
 function quickCreateFromTile(kindCode: string, nodeId: string): void {
+  if (creating.value) return
+  quickCreatePrompt.value = null
   const merged = { ...selectedByKind.value, [kindCode]: nodeId }
   selectedByKind.value = merged
   void handleCreateWithTaxonomy(merged)
@@ -569,7 +604,17 @@ async function createFromDrawer(): Promise<void> {
   await handleCreateWithTaxonomy(merged)
 }
 
+const STAGE_CODE_TO_SCENARIO: Record<string, FediafDogScenario> = {
+  HIGH_ACTIVITY_ADULT: 'ADULT_MER_110',
+  LOW_ACTIVITY_ADULT_OR_SENIOR: 'ADULT_MER_95',
+  PUPPY_14_WEEKS_PLUS: 'LATE_GROWTH',
+  PUPPY_UNDER_14_WEEKS: 'EARLY_GROWTH_REPRODUCTION',
+  REPRODUCTION: 'REPRODUCTION'
+}
+
 async function openSeriesInEditor(seriesId: string): Promise<void> {
+  if (openingSeries.value) return
+  openingSeries.value = true
   try {
     const readiness = await recipeDesignerApi.getSeriesReleaseReadiness(seriesId)
     const stages = Array.isArray(readiness?.stages) ? readiness.stages : []
@@ -580,32 +625,40 @@ async function openSeriesInEditor(seriesId: string): Promise<void> {
       'REPRODUCTION',
       'PUPPY_UNDER_14_WEEKS'
     ]
+    const stageSort = (a: { stageCode: string }, b: { stageCode: string }) =>
+      (preferredOrder.indexOf(a.stageCode) === -1
+        ? 99
+        : preferredOrder.indexOf(a.stageCode)) -
+      (preferredOrder.indexOf(b.stageCode) === -1
+        ? 99
+        : preferredOrder.indexOf(b.stageCode))
     const withDraft = stages
       .filter((s) => Boolean(s.designDraftId))
-      .sort(
-        (a, b) =>
-          (preferredOrder.indexOf(a.stageCode) === -1
-            ? 99
-            : preferredOrder.indexOf(a.stageCode)) -
-          (preferredOrder.indexOf(b.stageCode) === -1
-            ? 99
-            : preferredOrder.indexOf(b.stageCode))
-      )
+      .sort(stageSort)
     let draftId = withDraft[0]?.designDraftId ?? ''
     if (!draftId) {
+      const nonEmptyStages = stages
+        .filter((s) => s.status && s.status !== 'EMPTY')
+        .sort(stageSort)
+      const fallbackStageCode = nonEmptyStages[0]?.stageCode ?? 'HIGH_ACTIVITY_ADULT'
+      const scenario = STAGE_CODE_TO_SCENARIO[fallbackStageCode] ?? 'ADULT_MER_110'
       const created = await recipeDesignerApi.createSeriesStageDraft(seriesId, {
-        scenario: 'ADULT_MER_110'
+        scenario
       })
       draftId = created?.id ?? ''
     }
     if (draftId) {
       drawerVisible.value = false
-      await router.push(`/recipe-designer/series/${seriesId}/drafts/${draftId}`)
+      await router.push(
+        `/recipe-designer/series/${encodeURIComponent(seriesId)}/drafts/${encodeURIComponent(draftId)}`
+      )
     } else {
       ElMessage.warning('未能定位该系列的可编辑草稿')
     }
   } catch {
     // 拦截器提示
+  } finally {
+    openingSeries.value = false
   }
 }
 

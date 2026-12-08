@@ -621,4 +621,17 @@ describe('recipe detail · pinRecipe 锁版入口（2026-11-15）', () => {
     expect(source).toContain('@login="goLoginForDetail"')
     expect(source).toContain('home_pending_life_stage_filter')
   })
+
+  it('keeps the customer review section hidden on recipe detail until reviews are re-enabled', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/pages/recipe-detail/index.vue'),
+      'utf-8',
+    )
+    const template = source.slice(0, source.indexOf('<script setup'))
+
+    expect(source).toContain('const RECIPE_REVIEWS_ENABLED = false')
+    expect(template).toMatch(/<ReviewList[\s\S]*?v-if="RECIPE_REVIEWS_ENABLED"/)
+    expect(template).toMatch(/<ReviewForm[\s\S]*?v-if="RECIPE_REVIEWS_ENABLED"/)
+    expect(source).toContain('if (!RECIPE_REVIEWS_ENABLED) return')
+  })
 })

@@ -350,8 +350,12 @@
       <NutritionReportEntry @open="openNutritionReportPage" />
     </view>
 
-    <!-- 用户评价板块（写评价入口收进标题行，提升可见性） -->
-    <ReviewList ref="reviewListRef" :recipe-id="selectedRecipeIdForActions">
+    <!-- 用户评价板块暂对顾客隐藏，待评价体系后续改版后再开启 -->
+    <ReviewList
+      v-if="RECIPE_REVIEWS_ENABLED"
+      ref="reviewListRef"
+      :recipe-id="selectedRecipeIdForActions"
+    >
       <template #action>
         <button class="btn-write-review" @tap="openReviewForm">
           写评价
@@ -361,6 +365,7 @@
 
     <!-- 评论表单弹窗 -->
     <ReviewForm
+      v-if="RECIPE_REVIEWS_ENABLED"
       v-model:visible="showReviewForm"
       :recipe-id="selectedRecipeIdForActions"
       @submitted="onReviewSubmitted"
@@ -688,6 +693,8 @@ const dogsLoadFailed = ref(false)
 const hasToken = ref(Boolean(uni.getStorageSync('token')))
 
 const initialDogId = ref('')
+// 评价模块暂对顾客隐藏，待后续评价体系整体改版后再开启
+const RECIPE_REVIEWS_ENABLED = false
 const showReviewForm = ref(false)
 const reviewListRef = ref<InstanceType<typeof ReviewList> | null>(null)
 const selectedManualLifeStage = ref('')
@@ -1587,6 +1594,7 @@ function formatCalciumPhosphorusRatio(ratio: string | number | undefined | null)
 }
 
 async function openReviewForm() {
+  if (!RECIPE_REVIEWS_ENABLED) return
   const token = uni.getStorageSync('token')
   if (!token) {
     promptLoginAndRedirect('写评价需要登录，登录后继续为你填写评价')

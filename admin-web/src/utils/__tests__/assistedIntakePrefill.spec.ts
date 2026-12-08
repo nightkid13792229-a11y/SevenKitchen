@@ -48,12 +48,16 @@ describe('带入上次定制需求 · 归一化', () => {
     expect(normalizeLastIntake(undefined, { maxQuantity: 5 })).toBeNull()
   })
 
-  it('★ 原样带回上次的答案', () => {
-    const draft = normalizeLastIntake(makeIntake(), { maxQuantity: 5 })
+  it('★ 带回上次答案时，份数恒为 null、主蛋白清空并回落营养师配（绝不自动填份数）', () => {
+    const draft = normalizeLastIntake(makeIntake({ recipeQuantity: 3 }), {
+      maxQuantity: 5,
+    })
 
     expect(draft).toMatchObject({
       targetGoal: 'MAINTAIN',
-      recipeQuantity: 1,
+      recipeQuantity: null,
+      requestedProteinCodes: [],
+      proteinMode: 'DIETITIAN',
       allergyStatus: 'HAS_ALLERGY',
       allergyText: '鸡肉、牛肉',
       currentFoodMain: 'COMMERCIAL_DRY',
@@ -61,33 +65,11 @@ describe('带入上次定制需求 · 归一化', () => {
       changeReasons: ['HEALTHIER'],
       stomachConditions: ['SOFT_STOOL'],
       additionalNotes: '不吃硬的',
-      proteinMode: 'DIETITIAN',
       proteinCleared: false,
     })
   })
 
-  it('★ 份数被当前上限压住（多份关闭时只能是 1）', () => {
-    const draft = normalizeLastIntake(
-      makeIntake({ recipeQuantity: 3 }),
-      { maxQuantity: 1 },
-    )
-    expect(draft?.recipeQuantity).toBe(1)
-  })
-
-  it('★ 份数非法或为 0 时回落 1', () => {
-    expect(
-      normalizeLastIntake(makeIntake({ recipeQuantity: 0 }), {
-        maxQuantity: 5,
-      })?.recipeQuantity,
-    ).toBe(1)
-    expect(
-      normalizeLastIntake(makeIntake({ recipeQuantity: 2.7 }), {
-        maxQuantity: 5,
-      })?.recipeQuantity,
-    ).toBe(2)
-  })
-
-  it('★ 主蛋白数量与份数一致 → 选「自己选」', () => {
+  it('★ 即使上次选了 2 份且自选主蛋白，带入时份数仍为 null、主蛋白清空并回落营养师配', () => {
     const draft = normalizeLastIntake(
       makeIntake({
         recipeQuantity: 2,
@@ -97,58 +79,7 @@ describe('带入上次定制需求 · 归一化', () => {
     )
 
     expect(draft).toMatchObject({
-      recipeQuantity: 2,
-      proteinMode: 'SELF',
-      requestedProteinCodes: ['CHICKEN', 'DUCK'],
-      proteinCleared: false,
-    })
-  })
-
-  it('★ 主蛋白数量对不上 → 清空并回落「营养师配」，且标记出来', () => {
-    const draft = normalizeLastIntake(
-      makeIntake({
-        recipeQuantity: 3,
-        requestedProteinCodes: ['CHICKEN', 'DUCK', 'PORK'],
-      }),
-      { maxQuantity: 1 },
-    )
-
-    expect(draft).toMatchObject({
-      recipeQuantity: 1,
-      proteinMode: 'DIETITIAN',
-      requestedProteinCodes: [],
-      proteinCleared: true,
-    })
-  })
-
-  it('★ 有 code 已下线时不能"过滤后刚好对得上"就当成上次的选择', () => {
-    // 上次 2 个 code、份数 1；过滤掉下线的 SALMON 后剩 1 个 —— 数量刚好相等，
-    // 但那不是上次的选择结果，必须清空让人重选。
-    const draft = normalizeLastIntake(
-      makeIntake({
-        recipeQuantity: 1,
-        requestedProteinCodes: ['CHICKEN', 'SALMON'],
-      }),
-      { maxQuantity: 5 },
-    )
-
-    expect(draft).toMatchObject({
-      proteinMode: 'DIETITIAN',
-      requestedProteinCodes: [],
-      proteinCleared: true,
-    })
-  })
-
-  it('★ 唯一一个 code 已下线时也清空并标记', () => {
-    const draft = normalizeLastIntake(
-      makeIntake({
-        recipeQuantity: 1,
-        requestedProteinCodes: ['SALMON'],
-      }),
-      { maxQuantity: 5 },
-    )
-
-    expect(draft).toMatchObject({
+      recipeQuantity: null,
       proteinMode: 'DIETITIAN',
       requestedProteinCodes: [],
       proteinCleared: true,

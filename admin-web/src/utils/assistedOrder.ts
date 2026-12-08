@@ -16,6 +16,7 @@ import type {
 } from '@/api/customRecipe'
 import { calculateAge } from '@/types/dog'
 import { isInternalCustomerRole } from '@/utils/customerRole'
+import { normalizeAllergen, parseAllergyText } from '@/utils/customRecipe'
 
 /** 代客单可登记的线下渠道。刻意不含微信在线支付：线下单不能走微信退款。 */
 export const ASSISTED_PAYMENT_CHANNELS: ReadonlyArray<{
@@ -88,7 +89,8 @@ export interface AssistedOrderFormState {
   customerId: string
   dogId: string
   targetGoal: string
-  recipeQuantity: number
+  /** 默认必须为 null，每次下单（含带入上次答卷）都由操作人显式选定份数 */
+  recipeQuantity: number | null
   requestedProteinCodes: string[]
   allergyStatus: AssistedAllergyAnswer
   allergyText: string
@@ -115,13 +117,12 @@ export interface AssistedOrderFormState {
 /**
  * 「上次定制需求」按当前配置校正后、可以直接填进表单的一组值。
  *
- * 为什么要有这一层：后端回放的是**那一单的原值**，而这一次的配置可能已经变了
- * （多份开关关闭、选项字典下线、主蛋白数量必须等于份数）。
- * 直接把原值塞进表单，员工看到的是一个必然提交失败的页面。
+ * 份数（recipeQuantity）恒为 null，主蛋白恒清空并回落 DIETITIAN：
+ * 避免员工复用上次订单时忘记改份数而返工。
  */
 export interface AssistedIntakeDraft {
   targetGoal: string
-  recipeQuantity: number
+  recipeQuantity: null
   requestedProteinCodes: string[]
   proteinMode: ProteinChoiceMode
   allergyStatus: AssistedAllergyAnswer
@@ -131,13 +132,13 @@ export interface AssistedIntakeDraft {
   changeReasons: string[]
   stomachConditions: string[]
   additionalNotes: string
-  /** 上次选了主蛋白，但数量与本次份数对不上，于是被清空 */
+  /** 上次选了自选主蛋白，本次因需重选份数而清空 */
   proteinCleared: boolean
 }
 
 export interface IntakePrefillOptions {
   /** 当前允许的最多份数（多份开关关闭时为 1） */
-  maxQuantity: number
+  maxQuantity?: number
   /** 允许的健康方向；不传按代客三档 */
   allowedGoals?: readonly string[]
   /** 当前喂食选项的 code；不传 = 不校验（字典还没加载） */
@@ -174,16 +175,9 @@ function keepKnownCodes(
  */
 export function normalizeLastIntake(
   intake: DogLastIntake | null | undefined,
-  options: IntakePrefillOptions,
+  options: IntakePrefillOptions = {},
 ): AssistedIntakeDraft | null {
   if (!intake) return null
-
-  const maxQuantity = Math.max(1, Math.floor(Number(options.maxQuantity) || 1))
-  const rawQuantity = Math.floor(Number(intake.recipeQuantity))
-  const recipeQuantity = Math.min(
-    maxQuantity,
-    Number.isFinite(rawQuantity) && rawQuantity >= 1 ? rawQuantity : 1,
-  )
 
   const allowedGoals =
     options.allowedGoals ?? (ASSISTED_TARGET_GOAL_CODES as readonly string[])
@@ -191,13 +185,6 @@ export function normalizeLastIntake(
     ? trimText(intake.targetGoal)
     : ''
 
-  /**
-   * 主蛋白：**先按"上次实际选了几个"判断**，再看过滤后还剩几个。
-   *
-   * 为什么不在过滤后再比数量：历史数据里"2 个 code、份数 1"，
-   * 如果其中一个 code 已下线，过滤后刚好剩 1 个，就会误判成"数量对得上"
-   * 而填进一个其实不是上次选择的结果。宁可清空让员工重选。
-   */
   const rawProteinCodes = Array.from(
     new Set(
       (Array.isArray(intake.requestedProteinCodes)
@@ -208,14 +195,6 @@ export function normalizeLastIntake(
         .filter((item) => item.length > 0),
     ),
   )
-  const proteinCodes = keepKnownCodes(
-    rawProteinCodes,
-    PROTEIN_OPTIONS.map((option) => option.code),
-  )
-  const proteinMatchesQuantity =
-    rawProteinCodes.length > 0 &&
-    rawProteinCodes.length === recipeQuantity &&
-    proteinCodes.length === recipeQuantity
 
   const allergyStatus: AssistedAllergyAnswer =
     intake.allergyStatus === 'HAS_ALLERGY'
@@ -233,9 +212,10 @@ export function normalizeLastIntake(
 
   return {
     targetGoal,
-    recipeQuantity,
-    requestedProteinCodes: proteinMatchesQuantity ? proteinCodes : [],
-    proteinMode: proteinMatchesQuantity ? 'SELF' : 'DIETITIAN',
+    // 硬规定：带入上次需求时绝不自动填充份数，也不带入自选主蛋白
+    recipeQuantity: null,
+    requestedProteinCodes: [],
+    proteinMode: 'DIETITIAN',
     allergyStatus,
     // 只有明确「有过敏」才保留原文：NO_ALLERGY / UNKNOWN 带着旧文本会被误读成过敏
     /**
@@ -262,8 +242,245 @@ export function normalizeLastIntake(
       options.allowedStomach,
     ),
     additionalNotes: trimText(intake.additionalNotes),
-    proteinCleared: rawProteinCodes.length > 0 && !proteinMatchesQuantity,
+    proteinCleared: rawProteinCodes.length > 0,
   }
+}
+
+export type AllergyPrefillSource =
+  | 'ARCHIVE'
+  | 'ARCHIVE_AND_LAST_ORDER'
+  | 'LAST_ORDER'
+  | 'NONE'
+
+/** 按大小写与空格去重，保留第一次出现的写法 */
+function dedupeTerms(terms: string[]): string[] {
+  const result: string[] = []
+  const seen = new Set<string>()
+  for (const raw of terms) {
+    const text = trimText(raw)
+    if (!text) continue
+    const key = normalizeAllergen(text)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    result.push(text)
+  }
+  return result
+}
+
+/**
+ * 从狗狗健康档案提取有效过敏食物清单（排除 RULED_OUT，合并手填 allergyFoods 并去重）。
+ */
+export function extractArchiveAllergies(overview: any): string[] {
+  if (!overview || typeof overview !== 'object') return []
+  const collected: string[] = []
+
+  const pushRecords = (records: unknown) => {
+    if (!Array.isArray(records)) return
+    for (const item of records) {
+      if (!item || typeof item !== 'object') continue
+      const record = item as { allergen?: unknown; certainty?: unknown }
+      if (String(record.certainty || '').toUpperCase() === 'RULED_OUT') {
+        continue
+      }
+      const allergen = trimText(record.allergen)
+      if (allergen) collected.push(allergen)
+    }
+  }
+
+  pushRecords(overview.allergies)
+  pushRecords(overview.dog?.allergyRecords)
+
+  for (const item of parseAllergyText(overview.dog?.allergyFoods)) {
+    collected.push(item)
+  }
+
+  return dedupeTerms(collected)
+}
+
+/**
+ * 合并「狗狗健康档案过敏」与「上次定制单过敏问答」。
+ *
+ * 档案过敏永远优先：只要档案有过敏，即使首次下单或上次选了 NO_ALLERGY，
+ * 也会自动选成 HAS_ALLERGY 并填入档案过敏食物。
+ */
+export function mergeAllergyPrefill(
+  archiveAllergies: string[],
+  intakeDraft: Pick<AssistedIntakeDraft, 'allergyStatus' | 'allergyText'> | null,
+): {
+  allergyStatus: AssistedAllergyAnswer
+  allergyText: string
+  source: AllergyPrefillSource
+} {
+  const archiveList = dedupeTerms(archiveAllergies)
+  if (archiveList.length > 0) {
+    if (intakeDraft?.allergyStatus === 'HAS_ALLERGY') {
+      const archiveKeys = new Set(archiveList.map(normalizeAllergen))
+      const lastOrderTerms = dedupeTerms(parseAllergyText(intakeDraft.allergyText))
+      const extras = lastOrderTerms.filter(
+        (term) => !archiveKeys.has(normalizeAllergen(term)),
+      )
+      if (extras.length > 0) {
+        return {
+          allergyStatus: 'HAS_ALLERGY',
+          allergyText: [...archiveList, ...extras].join('、'),
+          source: 'ARCHIVE_AND_LAST_ORDER',
+        }
+      }
+    }
+    return {
+      allergyStatus: 'HAS_ALLERGY',
+      allergyText: archiveList.join('、'),
+      source: 'ARCHIVE',
+    }
+  }
+
+  if (intakeDraft?.allergyStatus === 'HAS_ALLERGY') {
+    return {
+      allergyStatus: 'HAS_ALLERGY',
+      allergyText: trimText(intakeDraft.allergyText),
+      source: 'LAST_ORDER',
+    }
+  }
+
+  if (intakeDraft?.allergyStatus === 'NO_ALLERGY') {
+    return {
+      allergyStatus: 'NO_ALLERGY',
+      allergyText: '',
+      source: 'LAST_ORDER',
+    }
+  }
+
+  return {
+    allergyStatus: '',
+    allergyText: '',
+    source: 'NONE',
+  }
+}
+
+/**
+ * 判断某个主蛋白选项是否命中过敏食物（防止「火鸡 / 鸡蛋」误伤鸡、「牛奶」误伤牛等）。
+ */
+export function isProteinAllergic(
+  proteinCode: string,
+  allergyTerms: string[],
+): boolean {
+  const code = trimText(proteinCode).toUpperCase()
+  if (!code || !Array.isArray(allergyTerms) || allergyTerms.length === 0) {
+    return false
+  }
+
+  return allergyTerms.some((raw) => {
+    const term = trimText(raw).toLowerCase()
+    if (!term) return false
+
+    switch (code) {
+      case 'CHICKEN': {
+        const cleaned = term
+          .replace(/火鸡肉?/g, '')
+          .replace(/鸡蛋[黄白清]?/g, '')
+        return cleaned.includes('鸡') || /\bchicken\b/.test(cleaned)
+      }
+      case 'TURKEY':
+        return term.includes('火鸡') || /\bturkey\b/.test(term)
+      case 'DUCK': {
+        const cleaned = term.replace(/咸?鸭蛋[黄]?/g, '')
+        return cleaned.includes('鸭') || /\bduck\b/.test(cleaned)
+      }
+      case 'PORK':
+        return term.includes('猪') || /\bpork\b/.test(term)
+      case 'BEEF': {
+        const cleaned = term.replace(/牛奶|牛乳|奶牛|牛初乳|牛油/g, '')
+        return cleaned.includes('牛') || /\bbeef\b/.test(cleaned)
+      }
+      case 'RABBIT':
+        return term.includes('兔') || /\brabbit\b/.test(term)
+      default:
+        return false
+    }
+  })
+}
+
+export function findConflictingProteinCodes(
+  proteinCodes: string[],
+  allergyTerms: string[],
+): string[] {
+  if (!Array.isArray(proteinCodes) || proteinCodes.length === 0) return []
+  return proteinCodes.filter((code) => isProteinAllergic(code, allergyTerms))
+}
+
+const AVOID_TREATMENT_CUE =
+  /不吃|不要吃|不能吃|忌口|忌食|忌|避免|禁吃|禁食|禁用|过敏/
+const POSITIVE_TREATMENT_CUE = /^(?:多吃|建议吃|推荐|可以吃|适合)/
+const MEAT_GROUP_RE = /^([牛羊鸡鸭鹅猪兔鱼虾蟹]{2,})肉?$/
+
+function expandMedicalAvoidFoods(clause: string): string[] {
+  const stripped = clause
+    .replace(
+      /^.*?(?:不能吃|不要吃|不吃|忌口|忌食|忌|避免食用|避免|禁吃|禁食|禁用|过敏)[:：\s]*/,
+      '',
+    )
+    .replace(/(?:等食物|等肉类|等食材|等|食物|饮食)$/g, '')
+    .trim()
+  if (!stripped) return []
+
+  const pieces = stripped
+    .split(/[、,，/；;\s]+|和|及|与/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+
+  const expanded: string[] = []
+  for (const piece of pieces) {
+    const cleanPiece = piece.replace(/(?:肉类|制品)$/, '').trim()
+    const match = MEAT_GROUP_RE.exec(cleanPiece)
+    if (match) {
+      for (const ch of match[1] ?? '') {
+        expanded.push(`${ch}肉`)
+      }
+    } else if (cleanPiece) {
+      expanded.push(cleanPiece)
+    }
+  }
+  return dedupeTerms(expanded)
+}
+
+/**
+ * 从最近就诊医嘱里提取忌口提示与可直接回填的过敏食物文本。
+ */
+export function extractLatestMedicalAvoidHint(
+  overview: any,
+): { date: string; treatment: string; suggestedAllergyText: string } | null {
+  const visits = overview?.recentVisits
+  if (!Array.isArray(visits)) return null
+
+  for (const visit of visits) {
+    if (!visit || typeof visit !== 'object') continue
+    const treatment = trimText((visit as { treatment?: unknown }).treatment)
+    if (!treatment || !AVOID_TREATMENT_CUE.test(treatment)) continue
+
+    const clauses = treatment
+      .split(/[，,。.;；\n]+/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+
+    const avoidItems: string[] = []
+    for (const clause of clauses) {
+      if (POSITIVE_TREATMENT_CUE.test(clause)) continue
+      if (AVOID_TREATMENT_CUE.test(clause)) {
+        avoidItems.push(...expandMedicalAvoidFoods(clause))
+      }
+    }
+
+    const deduped = dedupeTerms(avoidItems)
+    if (deduped.length === 0) continue
+
+    return {
+      date: trimText((visit as { date?: unknown }).date),
+      treatment,
+      suggestedAllergyText: deduped.join('、'),
+    }
+  }
+
+  return null
 }
 
 /** 提示条上的来源日期：「11 月 2 日」；非法时间返回空串 */
@@ -530,6 +747,11 @@ export function getPaymentValidationError(input: {
     })
   }
 
+  // 未收款（待付款）：不要求实收金额、收款方式或差异原因
+  if (!input.collected) {
+    return null
+  }
+
   const amount = Number(input.amount)
   if (!Number.isFinite(amount)) return '请输入实收金额'
   if (amount < 0) return '实收金额不能为负数'
@@ -543,31 +765,66 @@ export function getPaymentValidationError(input: {
   return null
 }
 
-/**
- * 提交前的完整校验。
- *
- * 顺序按页面从上到下，返回的每一条都能直接展示给员工；
- * 页面只显示第一条 + 顶部汇总，不自己再写一套规则。
- */
-export function collectAssistedOrderIssues(
+export interface AssistedChecklistItem {
+  field: string
+  label: string
+  sectionId: string
+}
+
+interface InternalChecklistEntry extends AssistedChecklistItem {
+  message: string
+}
+
+function buildAssistedOrderChecks(
   form: AssistedOrderFormState,
   options: AssistedOrderValidationOptions,
-): string[] {
-  const issues: string[] = []
+): InternalChecklistEntry[] {
+  const checks: InternalChecklistEntry[] = []
 
   if (!String(form.customerId || '').trim()) {
-    issues.push('请选择顾客')
+    checks.push({
+      field: 'customerId',
+      label: '选择顾客',
+      sectionId: 'sec-identity',
+      message: '请选择顾客',
+    })
   }
   if (!String(form.dogId || '').trim()) {
-    issues.push('请选择狗狗')
+    checks.push({
+      field: 'dogId',
+      label: '选择狗狗',
+      sectionId: 'sec-identity',
+      message: '请选择狗狗',
+    })
   }
 
   const maxQuantity = Math.max(1, Math.floor(Number(options.maxQuantity) || 1))
-  const quantity = Number(form.recipeQuantity)
+  const rawQuantity = form.recipeQuantity
+  const quantityMissing =
+    rawQuantity === null ||
+    rawQuantity === undefined ||
+    String(rawQuantity).trim() === ''
+  const quantity = Number(rawQuantity)
   const quantityValid =
-    Number.isInteger(quantity) && quantity >= 1 && quantity <= maxQuantity
-  if (!quantityValid) {
-    issues.push(`份数必须是 1~${maxQuantity} 的整数`)
+    !quantityMissing &&
+    Number.isInteger(quantity) &&
+    quantity >= 1 &&
+    quantity <= maxQuantity
+
+  if (quantityMissing) {
+    checks.push({
+      field: 'recipeQuantity',
+      label: '选择定制份数',
+      sectionId: 'sec-quantity',
+      message: '请选择定制份数',
+    })
+  } else if (!quantityValid) {
+    checks.push({
+      field: 'recipeQuantity',
+      label: '选择定制份数',
+      sectionId: 'sec-quantity',
+      message: `份数必须是 1~${maxQuantity} 的整数`,
+    })
   }
 
   if (
@@ -575,17 +832,32 @@ export function collectAssistedOrderIssues(
       String(form.targetGoal || ''),
     )
   ) {
-    issues.push('请选择健康管理方向')
+    checks.push({
+      field: 'targetGoal',
+      label: '健康管理方向',
+      sectionId: 'sec-goal',
+      message: '请选择健康管理方向',
+    })
   }
 
   if (options.proteinMode === 'SELF' && quantityValid) {
     if (form.requestedProteinCodes.length !== quantity) {
-      issues.push(`请选择 ${quantity} 种主蛋白，或改选“营养师配”`)
+      checks.push({
+        field: 'requestedProteinCodes',
+        label: `选满 ${quantity} 种主蛋白`,
+        sectionId: 'sec-protein',
+        message: `请选择 ${quantity} 种主蛋白，或改选“营养师配”`,
+      })
     } else if (
       new Set(form.requestedProteinCodes).size !==
       form.requestedProteinCodes.length
     ) {
-      issues.push('主蛋白不能重复选择')
+      checks.push({
+        field: 'requestedProteinCodes',
+        label: '主蛋白不能重复',
+        sectionId: 'sec-protein',
+        message: '主蛋白不能重复选择',
+      })
     }
   }
 
@@ -593,39 +865,139 @@ export function collectAssistedOrderIssues(
     form.allergyStatus !== 'HAS_ALLERGY' &&
     form.allergyStatus !== 'NO_ALLERGY'
   ) {
-    issues.push('请先回答狗狗是否对部分食物过敏')
+    checks.push({
+      field: 'allergyStatus',
+      label: '是否对食物过敏',
+      sectionId: 'sec-allergy',
+      message: '请先回答狗狗是否对部分食物过敏',
+    })
   } else if (
     form.allergyStatus === 'HAS_ALLERGY' &&
     !String(form.allergyText || '').trim()
   ) {
-    issues.push('请补充过敏食物')
+    checks.push({
+      field: 'allergyText',
+      label: '填写过敏食物',
+      sectionId: 'sec-allergy',
+      message: '请补充过敏食物',
+    })
   }
 
   if (!String(form.currentFoodMain || '').trim()) {
-    issues.push('请选择现在主要喂什么')
+    checks.push({
+      field: 'currentFoodMain',
+      label: '现在主要喂什么',
+      sectionId: 'sec-current-food',
+      message: '请选择现在主要喂什么',
+    })
   } else if (
     form.currentFoodMain === 'OTHER' &&
     !String(form.currentFoodOther || '').trim()
   ) {
-    issues.push('请补充现在主要喂什么的说明')
+    checks.push({
+      field: 'currentFoodOther',
+      label: '补充当前食物说明',
+      sectionId: 'sec-current-food',
+      message: '请补充现在主要喂什么的说明',
+    })
   }
 
   if (!Array.isArray(form.changeReasons) || form.changeReasons.length === 0) {
-    issues.push('请选择定制原因')
+    checks.push({
+      field: 'changeReasons',
+      label: '定制原因',
+      sectionId: 'sec-reasons',
+      message: '请选择定制原因',
+    })
   }
 
-  const paymentError = getPaymentValidationError({
-    collected: form.payment.collected,
-    amount: form.payment.amount,
-    payableAmount: options.quotePayable,
-    overrideReason: form.payment.overrideReason,
-    isGift: form.payment.isGift === true,
-    giftReason: form.payment.giftReason,
-    giftNote: form.payment.giftNote,
-  })
-  if (paymentError) issues.push(paymentError)
+  // 份数还没选时自然还没有报价，避免重复提示「获取系统报价」
+  if (quantityValid || options.quotePayable !== null) {
+    const paymentError = getPaymentValidationError({
+      collected: form.payment.collected,
+      amount: form.payment.amount,
+      payableAmount: options.quotePayable,
+      overrideReason: form.payment.overrideReason,
+      isGift: form.payment.isGift === true,
+      giftReason: form.payment.giftReason,
+      giftNote: form.payment.giftNote,
+    })
+    if (paymentError) {
+      if (paymentError === '请先获取服务端报价') {
+        checks.push({
+          field: 'quote',
+          label: '获取系统报价',
+          sectionId: 'sec-payment',
+          message: paymentError,
+        })
+      } else if (paymentError === '实收金额与系统报价不一致时，必须填写原因') {
+        checks.push({
+          field: 'overrideReason',
+          label: '实收差异原因',
+          sectionId: 'sec-payment',
+          message: paymentError,
+        })
+      } else if (paymentError === '请选择赠送原因') {
+        checks.push({
+          field: 'giftReason',
+          label: '选择赠送原因',
+          sectionId: 'sec-payment',
+          message: paymentError,
+        })
+      } else if (paymentError === '赠送原因选「其他」时必须补充说明') {
+        checks.push({
+          field: 'giftNote',
+          label: '补充赠送说明',
+          sectionId: 'sec-payment',
+          message: paymentError,
+        })
+      } else {
+        checks.push({
+          field: 'amount',
+          label: '核对实收金额',
+          sectionId: 'sec-payment',
+          message: paymentError,
+        })
+      }
+    }
+  } else if (form.payment.isGift === true) {
+    const giftError = getGiftValidationError({
+      giftReason: form.payment.giftReason,
+      giftNote: form.payment.giftNote,
+    })
+    if (giftError) {
+      checks.push({
+        field: giftError === '请选择赠送原因' ? 'giftReason' : 'giftNote',
+        label: giftError === '请选择赠送原因' ? '选择赠送原因' : '补充赠送说明',
+        sectionId: 'sec-payment',
+        message: giftError,
+      })
+    }
+  }
 
-  return issues
+  return checks
+}
+
+/**
+ * 右侧实时缺项定位清单（点击可直接平滑滚动定位到对应区块）。
+ */
+export function collectAssistedOrderChecklist(
+  form: AssistedOrderFormState,
+  options: AssistedOrderValidationOptions,
+): AssistedChecklistItem[] {
+  return buildAssistedOrderChecks(form, options).map(
+    ({ field, label, sectionId }) => ({ field, label, sectionId }),
+  )
+}
+
+/**
+ * 提交前的完整校验（向后兼容旧接口，复用清单真源）。
+ */
+export function collectAssistedOrderIssues(
+  form: AssistedOrderFormState,
+  options: AssistedOrderValidationOptions,
+): string[] {
+  return buildAssistedOrderChecks(form, options).map((item) => item.message)
 }
 
 /**
@@ -638,6 +1010,16 @@ export function buildAssistedOrderPayload(
   form: AssistedOrderFormState,
   options: { proteinMode: ProteinChoiceMode; quotePayable: number },
 ): CreateAssistedOrderPayload {
+  const quantity = Number(form.recipeQuantity)
+  if (
+    form.recipeQuantity === null ||
+    form.recipeQuantity === undefined ||
+    !Number.isInteger(quantity) ||
+    quantity < 1
+  ) {
+    throw new Error('请选择定制份数')
+  }
+
   if (
     form.allergyStatus !== 'HAS_ALLERGY' &&
     form.allergyStatus !== 'NO_ALLERGY'
@@ -672,6 +1054,16 @@ export function buildAssistedOrderPayload(
     }
   }
 
+  // 未收款（待付款）：不上传假渠道、实收金额、流水号或差异原因
+  if (!form.payment.collected) {
+    return {
+      ...buildRequirementPayload(form, options),
+      payment: {
+        collected: false,
+      },
+    }
+  }
+
   const amount = Number(form.payment.amount)
   if (!Number.isFinite(amount)) {
     throw new Error('请输入实收金额')
@@ -684,7 +1076,7 @@ export function buildAssistedOrderPayload(
   return {
     ...buildRequirementPayload(form, options),
     payment: {
-      collected: form.payment.collected,
+      collected: true,
       channel: form.payment.channel,
       amount,
       externalRef: String(form.payment.externalRef || '').trim() || null,

@@ -7,8 +7,12 @@ import {
   buildAssistedOrderPayload,
   buildCustomerDogCards,
   buildSelectedIdentity,
+  collectAssistedOrderChecklist,
   collectAssistedOrderIssues,
   describeCustomer,
+  extractArchiveAllergies,
+  extractLatestMedicalAvoidHint,
+  findConflictingProteinCodes,
   formatDiscountRate,
   formatDogAge,
   formatDogWeight,
@@ -17,6 +21,8 @@ import {
   getGiftValidationError,
   getPaymentValidationError,
   isInternalCustomer,
+  isProteinAllergic,
+  mergeAllergyPrefill,
   requiresInternalConfirmation,
   shouldSyncActualAmount,
 } from '@/utils/assistedOrder'
@@ -150,12 +156,34 @@ describe('实收差异原因', () => {
 
     expect(
       getPaymentValidationError({
-        collected: false,
+        collected: true,
         amount: -1,
         payableAmount: 900,
         overrideReason: '测试',
       }),
     ).toBe('实收金额不能为负数')
+  })
+
+  it('未收款（collected: false 且非赠送）不需要渠道、实收或差异原因', () => {
+    expect(
+      getPaymentValidationError({
+        collected: false,
+        amount: null,
+        payableAmount: 299,
+        overrideReason: '',
+        isGift: false,
+      }),
+    ).toBeNull()
+
+    expect(
+      getPaymentValidationError({
+        collected: false,
+        amount: 0,
+        payableAmount: 299,
+        overrideReason: '',
+        isGift: false,
+      }),
+    ).toBeNull()
   })
 
   it('没有服务端报价时不允许提交', () => {
@@ -201,6 +229,68 @@ describe('提交前完整校验', () => {
     expect(issues).toContain('请选择现在主要喂什么')
     expect(issues).toContain('请选择定制原因')
     expect(issues).toContain('请先获取服务端报价')
+  })
+
+  it('份数留空（null）时缺项清单返回选择定制份数并定位到 sec-quantity，且不误报缺少报价', () => {
+    const checklist = collectAssistedOrderChecklist(
+      makeForm({ recipeQuantity: null }),
+      { ...options, quotePayable: null },
+    )
+    expect(checklist).toEqual([
+      {
+        field: 'recipeQuantity',
+        label: '选择定制份数',
+        sectionId: 'sec-quantity',
+      },
+    ])
+    expect(
+      collectAssistedOrderIssues(makeForm({ recipeQuantity: null }), {
+        ...options,
+        quotePayable: null,
+      }),
+    ).toContain('请选择定制份数')
+  })
+
+  it('缺项清单为每类必填项返回精准 sectionId 供点击跳转定位', () => {
+    const checklist = collectAssistedOrderChecklist(
+      makeForm({
+        customerId: '',
+        dogId: '',
+        recipeQuantity: 2,
+        targetGoal: '',
+        requestedProteinCodes: ['CHICKEN'],
+        allergyStatus: '',
+        currentFoodMain: '',
+        changeReasons: [],
+        payment: {
+          collected: true,
+          channel: 'OFFLINE_WECHAT',
+          amount: 800,
+          externalRef: '',
+          overrideReason: '',
+        },
+      }),
+      { maxQuantity: 5, proteinMode: 'SELF', quotePayable: 900 },
+    )
+
+    expect(checklist).toEqual([
+      { field: 'customerId', label: '选择顾客', sectionId: 'sec-identity' },
+      { field: 'dogId', label: '选择狗狗', sectionId: 'sec-identity' },
+      { field: 'targetGoal', label: '健康管理方向', sectionId: 'sec-goal' },
+      {
+        field: 'requestedProteinCodes',
+        label: '选满 2 种主蛋白',
+        sectionId: 'sec-protein',
+      },
+      { field: 'allergyStatus', label: '是否对食物过敏', sectionId: 'sec-allergy' },
+      {
+        field: 'currentFoodMain',
+        label: '现在主要喂什么',
+        sectionId: 'sec-current-food',
+      },
+      { field: 'changeReasons', label: '定制原因', sectionId: 'sec-reasons' },
+      { field: 'overrideReason', label: '实收差异原因', sectionId: 'sec-payment' },
+    ])
   })
 
   it('份数必须落在 1–当前上限', () => {
@@ -337,6 +427,159 @@ describe('提交载荷', () => {
     )
 
     expect(payload.payment.overrideReason).toBeNull()
+  })
+
+  it('未收款提交只传 { collected: false }，不附带假渠道/实收/差异原因', () => {
+    const payload = buildAssistedOrderPayload(
+      makeForm({
+        recipeQuantity: 1,
+        payment: {
+          collected: false,
+          isGift: false,
+          channel: 'OFFLINE_WECHAT',
+          amount: 100,
+          externalRef: 'dirty-ref',
+          overrideReason: 'dirty-reason',
+        },
+      }),
+      { proteinMode: 'DIETITIAN', quotePayable: 299 },
+    )
+
+    expect(payload.payment).toEqual({ collected: false })
+  })
+
+  it('份数为空（null）时拼载荷直接拦截', () => {
+    expect(() =>
+      buildAssistedOrderPayload(makeForm({ recipeQuantity: null }), {
+        proteinMode: 'DIETITIAN',
+        quotePayable: 299,
+      }),
+    ).toThrow('请选择定制份数')
+  })
+})
+
+describe('档案过敏合并与主蛋白过敏预警', () => {
+  it('extractArchiveAllergies 排除 RULED_OUT，合并结构化记录与手填过敏食物并大小写去重', () => {
+    const result = extractArchiveAllergies({
+      allergies: [
+        { allergen: '鸡肉', certainty: 'CONFIRMED' },
+        { allergen: '玉米', certainty: 'RULED_OUT' },
+        { allergen: 'Beef', certainty: 'SUSPECTED' },
+      ],
+      dog: {
+        allergyFoods: 'beef、羊肉，鸡肉',
+        allergyRecords: [
+          { allergen: '鸡蛋', certainty: 'TO_VERIFY' },
+          { allergen: '鸭肉', certainty: 'RULED_OUT' },
+        ],
+      },
+    })
+
+    expect(result).toEqual(['鸡肉', 'Beef', '鸡蛋', '羊肉'])
+  })
+
+  it('mergeAllergyPrefill：档案有过敏时，哪怕首次下单或上次选没有过敏，也优先带出档案过敏', () => {
+    expect(mergeAllergyPrefill(['鸡肉', '牛肉'], null)).toEqual({
+      allergyStatus: 'HAS_ALLERGY',
+      allergyText: '鸡肉、牛肉',
+      source: 'ARCHIVE',
+    })
+
+    expect(
+      mergeAllergyPrefill(['鸡肉'], {
+        allergyStatus: 'NO_ALLERGY',
+        allergyText: '',
+      }),
+    ).toEqual({
+      allergyStatus: 'HAS_ALLERGY',
+      allergyText: '鸡肉',
+      source: 'ARCHIVE',
+    })
+
+    expect(
+      mergeAllergyPrefill(['鸡肉'], {
+        allergyStatus: 'HAS_ALLERGY',
+        allergyText: '鸡肉、牛肉',
+      }),
+    ).toEqual({
+      allergyStatus: 'HAS_ALLERGY',
+      allergyText: '鸡肉、牛肉',
+      source: 'ARCHIVE_AND_LAST_ORDER',
+    })
+  })
+
+  it('mergeAllergyPrefill：档案无过敏时沿用上次答卷', () => {
+    expect(
+      mergeAllergyPrefill([], {
+        allergyStatus: 'NO_ALLERGY',
+        allergyText: '',
+      }),
+    ).toEqual({
+      allergyStatus: 'NO_ALLERGY',
+      allergyText: '',
+      source: 'LAST_ORDER',
+    })
+
+    expect(
+      mergeAllergyPrefill([], {
+        allergyStatus: 'HAS_ALLERGY',
+        allergyText: '羊肉',
+      }),
+    ).toEqual({
+      allergyStatus: 'HAS_ALLERGY',
+      allergyText: '羊肉',
+      source: 'LAST_ORDER',
+    })
+
+    expect(mergeAllergyPrefill([], null)).toEqual({
+      allergyStatus: '',
+      allergyText: '',
+      source: 'NONE',
+    })
+  })
+
+  it('isProteinAllergic 精准识别鸡/火鸡/牛/猪/鸭/兔，不把火鸡或鸡蛋误判成鸡肉', () => {
+    expect(isProteinAllergic('CHICKEN', ['鸡肉'])).toBe(true)
+    expect(isProteinAllergic('CHICKEN', ['鸡'])).toBe(true)
+    expect(isProteinAllergic('CHICKEN', ['火鸡'])).toBe(false)
+    expect(isProteinAllergic('CHICKEN', ['火鸡肉', '鸡蛋'])).toBe(false)
+    expect(isProteinAllergic('TURKEY', ['火鸡肉'])).toBe(true)
+    expect(isProteinAllergic('TURKEY', ['鸡肉'])).toBe(false)
+    expect(isProteinAllergic('BEEF', ['牛肉'])).toBe(true)
+    expect(isProteinAllergic('BEEF', ['牛奶'])).toBe(false)
+    expect(isProteinAllergic('DUCK', ['鸭肉'])).toBe(true)
+    expect(isProteinAllergic('DUCK', ['鸭蛋'])).toBe(false)
+    expect(isProteinAllergic('PORK', ['猪里脊'])).toBe(true)
+    expect(isProteinAllergic('RABBIT', ['兔肉'])).toBe(true)
+
+    expect(
+      findConflictingProteinCodes(['CHICKEN', 'PORK', 'BEEF'], ['鸡肉', '牛肉']),
+    ).toEqual(['CHICKEN', 'BEEF'])
+  })
+
+  it('extractLatestMedicalAvoidHint 从最近就诊医嘱提取忌口提醒与建议过敏文本', () => {
+    expect(
+      extractLatestMedicalAvoidHint({
+        recentVisits: [
+          {
+            date: '2026-11-12',
+            treatment: '不吃牛羊鸡肉和鸡蛋，多吃兔、猪里脊、鱼肉',
+          },
+        ],
+      }),
+    ).toEqual({
+      date: '2026-11-12',
+      treatment: '不吃牛羊鸡肉和鸡蛋，多吃兔、猪里脊、鱼肉',
+      suggestedAllergyText: '牛肉、羊肉、鸡肉、鸡蛋',
+    })
+
+    expect(
+      extractLatestMedicalAvoidHint({
+        recentVisits: [
+          { date: '2026-11-12', treatment: '按时吃药，一周后复查' },
+        ],
+      }),
+    ).toBeNull()
   })
 })
 

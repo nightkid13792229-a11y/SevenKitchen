@@ -362,24 +362,25 @@ describe('RecipeTaxonomy Panorama, Draft Direct-Write & Effective Shelf Context'
       });
 
       const proteinKind = panorama.kinds.find((k: any) => k.code === 'MAIN_PROTEIN');
+      expect(proteinKind).toBeDefined();
       // Leaf nodes under MAIN_PROTEIN: n-cod, n-salmon (2 leaves; n-fish-parent is parent)
-      expect(proteinKind.totalLeafCount).toBe(2);
+      expect(proteinKind!.totalLeafCount).toBe(2);
       // Only n-salmon has a PUBLIC series; n-cod only has a DRAFT series -> coveredLeafCount = 1
-      expect(proteinKind.coveredLeafCount).toBe(1);
+      expect(proteinKind!.coveredLeafCount).toBe(1);
 
-      const codNode = proteinKind.nodes.find((n: any) => n.id === 'n-cod');
+      const codNode = proteinKind!.nodes.find((n: any) => n.id === 'n-cod');
       expect(codNode).toMatchObject({
         isLeaf: true,
         publishedCount: 0,
         draftCount: 1,
       });
-      const salmonNode = proteinKind.nodes.find((n: any) => n.id === 'n-salmon');
+      const salmonNode = proteinKind!.nodes.find((n: any) => n.id === 'n-salmon');
       expect(salmonNode).toMatchObject({
         isLeaf: true,
         publishedCount: 1,
         draftCount: 0,
       });
-      const fishParent = proteinKind.nodes.find((n: any) => n.id === 'n-fish-parent');
+      const fishParent = proteinKind!.nodes.find((n: any) => n.id === 'n-fish-parent');
       expect(fishParent).toMatchObject({
         isLeaf: false,
         publishedCount: 1,

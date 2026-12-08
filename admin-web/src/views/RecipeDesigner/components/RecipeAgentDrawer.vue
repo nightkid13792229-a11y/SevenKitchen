@@ -1692,7 +1692,7 @@ const groupedSelectionItems = computed(() => {
 });
 const catalogQuickStartLabel = computed(() => {
   const labels = effectiveTaxonomyLinks.value
-    .map((l) => l.nodePath.split("›").pop()?.trim() || l.nodePath)
+    .map((l) => l.nodePath.split(/[›/]/).pop()?.trim() || l.nodePath)
     .filter(Boolean);
   return labels.length > 0 ? labels.join(" · ") : "当前定位";
 });

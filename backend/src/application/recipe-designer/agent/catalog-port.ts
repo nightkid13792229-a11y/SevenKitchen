@@ -929,16 +929,6 @@ export class RecipeCatalogPort {
                   },
                 },
               },
-              procurementSkus: {
-                where: { isActive: true },
-                select: {
-                  id: true,
-                  isActive: true,
-                  currentPurchasePrice: true,
-                  referencePricePerPurchaseUnit: true,
-                  referencePurchasePrice: true,
-                },
-              },
             },
           })
         : [];

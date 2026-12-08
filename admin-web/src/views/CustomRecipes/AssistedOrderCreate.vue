@@ -2,10 +2,10 @@
   <div class="assisted-order-page">
     <div class="page-header">
       <div>
+        <div class="breadcrumb">订单与售后 / 订单中心 / 代客下单</div>
         <h2>代客下单</h2>
         <p class="subtitle">
-          为已有账号顾客或无账号代客客户创建定制食谱订单。金额以服务端报价为准；
-          线下收款只登记，不发起线上支付。
+          左栏填单、右栏常驻狗狗档案与核对清单；份数每次需手动选定，未收款单无需提前选收款方式。
         </p>
       </div>
       <el-button @click="goBack">返回订单中心</el-button>
@@ -17,610 +17,905 @@
       :closable="false"
       show-icon
       title="代客下单需要管理员权限"
-      description="当前账号可以查看页面，但不能创建顾客、狗狗或提交订单。请联系管理员操作。"
+      description="当前账号可以查看页面，但不能创建顾客、狗狗、修改档案或提交订单。请联系管理员操作。"
       class="page-alert"
     />
 
-    <!-- 第一步：顾客与狗狗（合并选择） -->
-    <el-card shadow="never" class="section-card">
-      <template #header>
-        <div class="section-header">
-          <span class="step-badge">1</span>
-          <span class="section-title">选择顾客与狗狗</span>
-          <span class="section-hint">
-            一张卡片同时选顾客和狗；内部账号会二次确认
-          </span>
-        </div>
-      </template>
-
-      <!-- 顶部已选身份：顾客 + 狗狗；「重新选择」整体重置 -->
-      <div v-if="selectedIdentity" class="selected-identity">
-        <div class="selected-identity__body">
-          <div class="selected-identity__row">
-            <span class="selected-identity__label">当前顾客</span>
-            <span class="selected-identity__name">{{ selectedIdentity.customerName }}</span>
-            <span class="selected-identity__phone">{{ selectedIdentity.customerPhone }}</span>
-            <el-tag
-              v-if="selectedIdentity.isInternal"
-              size="small"
-              type="danger"
-              effect="dark"
-            >
-              {{ INTERNAL_CUSTOMER_ACCOUNT_BADGE }}
-            </el-tag>
-            <el-tag v-else size="small" type="success" effect="plain">真实顾客</el-tag>
-          </div>
-          <div class="selected-identity__row">
-            <template v-if="selectedIdentity.dogId">
-              <span class="selected-identity__label">已选狗狗</span>
-              <span class="selected-identity__name">{{ selectedIdentity.dogName }}</span>
-              <span class="selected-identity__meta">
-                {{ selectedIdentity.dogBreedName }} · {{ selectedIdentity.dogAgeText }} ·
-                {{ selectedIdentity.dogWeightText }}
-              </span>
-            </template>
-            <span v-else class="selected-identity__empty">
-              还没有选择狗狗，请在下方选择或新建
-            </span>
-          </div>
-          <div v-if="selectedIdentity.isInternal" class="selected-identity__warn">
-            这是内部账号，不是真实顾客，仅用于测试。
-          </div>
-        </div>
-        <div class="identity-actions">
-          <el-button
-            v-if="selectedIdentity.dogId"
-            plain
-            @click="openDogArchive"
-          >
-            查看档案
-          </el-button>
-          <el-button plain @click="resetSelection">重新选择</el-button>
-        </div>
-      </div>
-
-      <el-radio-group v-model="customerMode" class="mode-row" @change="handleCustomerModeChange">
-        <el-radio-button value="EXISTING">已有账号顾客</el-radio-button>
-        <el-radio-button value="GUEST">代客客户（无账号）</el-radio-button>
-      </el-radio-group>
-
-      <template v-if="customerMode === 'EXISTING'">
-        <div class="search-row">
-          <el-input
-            v-model="existingKeyword"
-            clearable
-            placeholder="姓名 / 手机号 / 狗名"
-            class="search-input"
-            @keyup.enter="searchExistingCustomers"
-          />
-          <el-button type="primary" :loading="existingSearching" @click="searchExistingCustomers">
-            搜索顾客
-          </el-button>
-          <el-checkbox
-            v-model="includeInternal"
-            :disabled="!isAdmin"
-            @change="handleIncludeInternalChange"
-          >
-            包含内部账号（仅管理员）
-          </el-checkbox>
-        </div>
-
-        <div
-          v-if="existingSearched && !existingSearching && existingResults.length === 0"
-          class="empty-hint"
-        >
-          没有匹配的顾客。可以切换到「代客客户（无账号）」新建档案。
-        </div>
-
-        <div v-if="existingResults.length > 0" class="result-list">
-          <div
-            v-for="card in existingResults"
-            :key="card.customerId"
-            class="customer-option"
-            :class="{ 'customer-option--on': selectedCustomer?.id === card.customerId }"
-          >
-            <div class="customer-main">
-              {{ card.name }}
-              <el-tag
-                size="small"
-                :type="card.isInternal ? 'danger' : 'success'"
-                effect="plain"
-              >
-                {{ card.isInternal ? INTERNAL_CUSTOMER_ACCOUNT_BADGE : '真实顾客' }}
-              </el-tag>
-            </div>
-            <div class="customer-meta">
-              手机号：{{ card.phone || '未填写' }} · {{ card.dogs.length }} 只狗
-            </div>
-            <div v-if="card.dogs.length > 0" class="result-dogs">
-              <div
-                v-for="dog in card.dogs"
-                :key="dog.id"
-                class="result-dog"
-                :class="{ 'result-dog--on': form.dogId === dog.id }"
-                @click="selectCustomerDog(card, dog)"
-              >
-                <span class="result-dog__name">🐶 {{ dog.name }}</span>
-                <span class="result-dog__meta">
-                  {{ dog.breedName || '品种未填写' }} · {{ dog.ageText }} · {{ dog.weightText }}
-                </span>
-                <el-tag v-if="form.dogId === dog.id" size="small" type="primary">已选择</el-tag>
+    <div class="workbench-grid">
+      <!-- ==================== 左侧主填单区 ==================== -->
+      <div class="workbench-main">
+        <!-- 第一步：顾客与狗狗 -->
+        <el-card id="sec-identity" shadow="never" class="section-card">
+          <template #header>
+            <div class="section-header section-header--between">
+              <div class="section-header__left">
+                <span class="step-badge">1</span>
+                <span class="section-title">顾客与狗狗</span>
+                <span class="section-hint">选定狗狗后自动收起搜索区并加载健康档案</span>
+              </div>
+              <div v-if="selectedIdentity" class="section-header__actions">
+                <el-button
+                  v-if="form.dogId"
+                  size="small"
+                  plain
+                  @click="searchOpen = !searchOpen"
+                >
+                  {{ searchOpen ? '收起搜索' : '更换顾客 / 狗狗' }}
+                </el-button>
+                <el-button size="small" link type="info" @click="resetSelection">
+                  重新选择
+                </el-button>
               </div>
             </div>
-            <div v-else class="empty-hint small">这位顾客还没有狗狗档案</div>
-          </div>
-        </div>
-      </template>
+          </template>
 
-      <template v-else>
-        <div class="search-row">
-          <el-input
-            v-model="guestKeyword"
-            clearable
-            placeholder="姓名 / 手机号 / 微信"
-            class="search-input"
-            @keyup.enter="searchGuestCustomers"
-          />
-          <el-button type="primary" :loading="guestSearching" @click="searchGuestCustomers">
-            搜索代客客户
-          </el-button>
-          <el-button :disabled="!isAdmin" @click="openGuestDialog">新建代客客户</el-button>
-        </div>
-
-        <div v-if="guestResults.length > 0" class="result-list">
-          <div
-            v-for="item in guestResults"
-            :key="item.id"
-            class="customer-option"
-            :class="{ 'customer-option--on': selectedCustomer?.id === item.id }"
-            @click="selectGuestCustomer(item)"
-          >
-            <div class="customer-main">
-              {{ item.name || '未命名顾客' }}
-              <el-tag size="small" type="warning" effect="plain">代客客户</el-tag>
+          <!-- 精炼已选身份条 -->
+          <div v-if="selectedIdentity" class="selected-identity">
+            <div class="selected-identity__body">
+              <div class="selected-identity__row">
+                <span class="selected-identity__label">当前顾客</span>
+                <span class="selected-identity__name">{{ selectedIdentity.customerName }}</span>
+                <span class="selected-identity__phone">{{ selectedIdentity.customerPhone }}</span>
+                <el-tag
+                  v-if="selectedIdentity.isInternal"
+                  size="small"
+                  type="danger"
+                  effect="dark"
+                >
+                  {{ INTERNAL_CUSTOMER_ACCOUNT_BADGE }}
+                </el-tag>
+                <el-tag
+                  v-else-if="selectedCustomer?.source === 'GUEST'"
+                  size="small"
+                  type="warning"
+                  effect="plain"
+                >
+                  代客客户
+                </el-tag>
+                <el-tag v-else size="small" type="success" effect="plain">真实顾客</el-tag>
+              </div>
+              <div class="selected-identity__row">
+                <template v-if="selectedIdentity.dogId">
+                  <span class="selected-identity__label">已选狗狗</span>
+                  <span class="selected-identity__name">🐶 {{ selectedIdentity.dogName }}</span>
+                  <span class="selected-identity__meta">
+                    {{ selectedIdentity.dogBreedName }} · {{ selectedIdentity.dogAgeText }} ·
+                    {{ selectedIdentity.dogWeightText }}
+                  </span>
+                </template>
+                <span v-else class="selected-identity__empty">
+                  还没有选择狗狗，请在下方选择或新建
+                </span>
+              </div>
+              <div v-if="selectedIdentity.isInternal" class="selected-identity__warn">
+                这是内部账号，不是真实顾客，仅用于测试。
+              </div>
             </div>
-            <div class="customer-meta">
-              手机号：{{ item.phone || '未填写' }} · {{ item.dogCount }} 只狗
-              <span v-if="item.wechat"> · 微信：{{ item.wechat }}</span>
+            <div class="identity-actions">
+              <el-button
+                v-if="selectedIdentity.dogId"
+                class="mobile-archive-btn"
+                plain
+                size="small"
+                @click="openDogArchive"
+              >
+                查看档案
+              </el-button>
+              <span v-if="selectedIdentity.dogId" class="desktop-archive-tip">
+                右侧已展开完整档案 →
+              </span>
             </div>
           </div>
-        </div>
 
-        <template v-if="isGuestSelected">
-          <div class="owner-banner">
-            <span>当前顾客：{{ ownerSummary }}</span>
-            <el-button
-              type="primary"
-              plain
-              :disabled="!isAdmin"
-              @click="openDogDialog"
-            >
-              新建狗狗档案
-            </el-button>
+          <!-- 搜索区（未选定狗狗时默认展开，选定狗狗后自动收起；点「更换顾客 / 狗狗」可展开） -->
+          <div v-show="isSearchAreaVisible" class="search-area">
+            <div class="mode-toolbar">
+              <el-radio-group v-model="customerMode" @change="handleCustomerModeChange">
+                <el-radio-button value="EXISTING">已有账号顾客</el-radio-button>
+                <el-radio-button value="GUEST">代客客户（无账号）</el-radio-button>
+              </el-radio-group>
+            </div>
+
+            <template v-if="customerMode === 'EXISTING'">
+              <div class="search-row">
+                <el-input
+                  v-model="existingKeyword"
+                  clearable
+                  placeholder="输入姓名、手机号或狗名（输入停顿半秒自动搜索）"
+                  class="search-input"
+                  @keyup.enter="searchExistingCustomers"
+                />
+                <el-button
+                  type="primary"
+                  :loading="existingSearching"
+                  @click="searchExistingCustomers"
+                >
+                  搜索顾客
+                </el-button>
+                <el-checkbox
+                  v-model="includeInternal"
+                  :disabled="!isAdmin"
+                  @change="handleIncludeInternalChange"
+                >
+                  包含内部账号（仅管理员）
+                </el-checkbox>
+              </div>
+
+              <div
+                v-if="existingSearched && !existingSearching && existingResults.length === 0"
+                class="empty-hint"
+              >
+                没有匹配的顾客。可以切换到「代客客户（无账号）」新建档案。
+              </div>
+
+              <div v-if="existingResults.length > 0" class="result-list">
+                <div
+                  v-for="card in existingResults"
+                  :key="card.customerId"
+                  class="customer-option"
+                  :class="{ 'customer-option--on': selectedCustomer?.id === card.customerId }"
+                >
+                  <div class="customer-main">
+                    {{ card.name }}
+                    <el-tag
+                      size="small"
+                      :type="card.isInternal ? 'danger' : 'success'"
+                      effect="plain"
+                    >
+                      {{ card.isInternal ? INTERNAL_CUSTOMER_ACCOUNT_BADGE : '真实顾客' }}
+                    </el-tag>
+                  </div>
+                  <div class="customer-meta">
+                    手机号：{{ card.phone || '未填写' }} · {{ card.dogs.length }} 只狗
+                  </div>
+                  <div v-if="card.dogs.length > 0" class="result-dogs">
+                    <div
+                      v-for="dog in card.dogs"
+                      :key="dog.id"
+                      class="result-dog"
+                      :class="{ 'result-dog--on': form.dogId === dog.id }"
+                      @click="selectCustomerDog(card, dog)"
+                    >
+                      <span class="result-dog__name">🐶 {{ dog.name }}</span>
+                      <span class="result-dog__meta">
+                        {{ dog.breedName || '品种未填写' }} · {{ dog.ageText }} · {{ dog.weightText }}
+                      </span>
+                      <el-tag v-if="form.dogId === dog.id" size="small" type="primary">已选择</el-tag>
+                    </div>
+                  </div>
+                  <div v-else class="empty-hint small">这位顾客还没有狗狗档案</div>
+                </div>
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="search-row">
+                <el-input
+                  v-model="guestKeyword"
+                  clearable
+                  placeholder="姓名 / 手机号 / 微信（停顿半秒自动搜索）"
+                  class="search-input"
+                  @keyup.enter="searchGuestCustomers"
+                />
+                <el-button
+                  type="primary"
+                  :loading="guestSearching"
+                  @click="searchGuestCustomers"
+                >
+                  搜索代客客户
+                </el-button>
+                <el-button :disabled="!isAdmin" @click="openGuestDialog">新建代客客户</el-button>
+              </div>
+
+              <div v-if="guestResults.length > 0" class="result-list">
+                <div
+                  v-for="item in guestResults"
+                  :key="item.id"
+                  class="customer-option"
+                  :class="{ 'customer-option--on': selectedCustomer?.id === item.id }"
+                  @click="selectGuestCustomer(item)"
+                >
+                  <div class="customer-main">
+                    {{ item.name || '未命名顾客' }}
+                    <el-tag size="small" type="warning" effect="plain">代客客户</el-tag>
+                  </div>
+                  <div class="customer-meta">
+                    手机号：{{ item.phone || '未填写' }} · {{ item.dogCount }} 只狗
+                    <span v-if="item.wechat"> · 微信：{{ item.wechat }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <template v-if="isGuestSelected">
+                <div class="owner-banner">
+                  <span>当前顾客：{{ ownerSummary }}</span>
+                  <el-button
+                    type="primary"
+                    plain
+                    :disabled="!isAdmin"
+                    @click="openDogDialog"
+                  >
+                    新建狗狗档案
+                  </el-button>
+                </div>
+
+                <div v-loading="dogsLoading" class="dog-area">
+                  <el-alert
+                    v-if="dogsError"
+                    type="error"
+                    :title="dogsError"
+                    :closable="false"
+                    show-icon
+                    class="page-alert"
+                  >
+                    <template #default>
+                      <el-button link type="primary" @click="loadDogs">重新加载</el-button>
+                    </template>
+                  </el-alert>
+                  <div v-else-if="dogs.length > 0" class="dog-grid">
+                    <div
+                      v-for="dog in dogs"
+                      :key="dog.id"
+                      class="dog-card"
+                      :class="{ 'dog-card--on': form.dogId === dog.id }"
+                      @click="selectGuestDog(dog)"
+                    >
+                      <el-avatar :size="48" :src="dog.avatarUrl || undefined" class="dog-avatar">
+                        🐶
+                      </el-avatar>
+                      <div class="dog-body">
+                        <div class="dog-name">{{ dog.name }}</div>
+                        <div class="dog-meta">
+                          {{ dog.breedName || dog.customBreedName || '品种未填写' }} ·
+                          {{ ageText(dog.birthday) }} ·
+                          {{ weightText(dog.currentWeightKg) }}
+                        </div>
+                        <div class="dog-owner">主人：{{ ownerSummary }}</div>
+                      </div>
+                      <el-tag v-if="form.dogId === dog.id" size="small" type="primary">已选择</el-tag>
+                    </div>
+                  </div>
+                  <el-empty
+                    v-else
+                    description="这位代客客户还没有狗狗，请先新建档案"
+                  />
+                </div>
+              </template>
+            </template>
+          </div>
+        </el-card>
+
+        <!-- 第二步：定制需求 -->
+        <el-card id="sec-intake" shadow="never" class="section-card">
+          <template #header>
+            <div class="section-header section-header--between">
+              <div class="section-header__left">
+                <span class="step-badge">2</span>
+                <span class="section-title">定制需求</span>
+                <span class="section-hint">核心项在前，背景项自动联动档案与上次记录</span>
+              </div>
+              <el-button
+                v-if="form.dogId"
+                link
+                type="primary"
+                @click="clearIntakePrefill"
+              >
+                清空重填
+              </el-button>
+            </div>
+          </template>
+
+          <!-- 未选狗温柔锁定，防止先填一半后选狗被清空 -->
+          <div v-if="!form.dogId" class="intake-empty-guard">
+            <div class="intake-empty-guard__title">请先在上方选定顾客和狗狗</div>
+            <div class="intake-empty-guard__desc">
+              选定狗狗后，系统会自动加载它的健康档案过敏信息与上一次定制答卷（份数仍需每次手动选定）。
+            </div>
           </div>
 
-          <div v-loading="dogsLoading" class="dog-area">
+          <template v-else>
             <el-alert
-              v-if="dogsError"
+              v-if="intakePrefill"
+              type="info"
+              :closable="false"
+              show-icon
+              class="intake-prefill"
+            >
+              <template #title>
+                <template v-if="intakePrefill.dateText">
+                  已带入 {{ intakePrefill.dateText }} 那一单的定制答案
+                </template>
+                <template v-else>已带入上次那一单的定制答案</template>
+                <span class="intake-prefill__order">（{{ intakePrefill.orderId }}）</span>
+              </template>
+              <div class="intake-prefill__body">
+                <span>
+                  份数每次需手动选定，未自动回填<span v-if="intakePrefill.proteinCleared">
+                    （上次的自选主蛋白已同步清空，请选好份数后重新确认）</span>；
+                  过敏、肠胃这类会变的信息，请跟顾客确认一下。
+                </span>
+              </div>
+            </el-alert>
+
+            <el-alert
+              v-if="intakeOptionsError"
               type="error"
-              :title="dogsError"
+              :title="intakeOptionsError"
               :closable="false"
               show-icon
               class="page-alert"
-            >
-              <template #default>
-                <el-button link type="primary" @click="loadDogs">重新加载</el-button>
-              </template>
-            </el-alert>
-            <div v-else-if="dogs.length > 0" class="dog-grid">
-              <div
-                v-for="dog in dogs"
-                :key="dog.id"
-                class="dog-card"
-                :class="{ 'dog-card--on': form.dogId === dog.id }"
-                @click="selectGuestDog(dog)"
-              >
-                <el-avatar :size="52" :src="dog.avatarUrl || undefined" class="dog-avatar">
-                  🐶
-                </el-avatar>
-                <div class="dog-body">
-                  <div class="dog-name">{{ dog.name }}</div>
-                  <div class="dog-meta">
-                    {{ dog.breedName || dog.customBreedName || '品种未填写' }} ·
-                    {{ ageText(dog.birthday) }} ·
-                    {{ weightText(dog.currentWeightKg) }}
+            />
+
+            <!-- 2A：本单核心定制（复购常改） -->
+            <div class="intake-block intake-block--core">
+              <div class="intake-block__title">本单核心定制（复购常改）</div>
+
+              <div class="core-row">
+                <!-- 份数（默认为空，点击选择） -->
+                <div id="sec-quantity" class="core-field">
+                  <label class="field-label">
+                    <span class="required-star">*</span> 定制份数
+                  </label>
+                  <div class="pill-group">
+                    <button
+                      v-for="qty in maxQuantity"
+                      :key="qty"
+                      type="button"
+                      class="pill-btn"
+                      :class="{ 'pill-btn--active': form.recipeQuantity === qty }"
+                      @click="selectQuantity(qty)"
+                    >
+                      {{ qty }} 份
+                    </button>
                   </div>
-                  <div class="dog-owner">主人：{{ ownerSummary }}</div>
+                  <div class="field-sub-hint">
+                    <span v-if="form.recipeQuantity === null" class="warn-text">
+                      请先选择份数以获取系统报价
+                    </span>
+                    <span v-else>1–{{ maxQuantity }} 份，每份独立设计</span>
+                    <span v-if="multiRecipeDisabled" class="warn-text">
+                      · 多份购买暂未开放，只能下 1 份
+                    </span>
+                  </div>
                 </div>
-                <el-tag v-if="form.dogId === dog.id" size="small" type="primary">已选择</el-tag>
+
+                <!-- 健康管理方向 -->
+                <div id="sec-goal" class="core-field">
+                  <label class="field-label">
+                    <span class="required-star">*</span> 健康管理方向
+                  </label>
+                  <div class="pill-group">
+                    <button
+                      v-for="option in goalOptions"
+                      :key="option.code"
+                      type="button"
+                      class="pill-btn"
+                      :class="{ 'pill-btn--active': form.targetGoal === option.code }"
+                      @click="form.targetGoal = option.code"
+                    >
+                      {{ option.label }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 主蛋白 -->
+              <div id="sec-protein" class="core-field">
+                <div class="protein-head">
+                  <label class="field-label">主蛋白</label>
+                  <span class="field-sub-hint">
+                    <template v-if="proteinMode === 'DIETITIAN'">
+                      不指定主蛋白，交给营养师搭配
+                    </template>
+                    <template v-else-if="form.recipeQuantity === null">
+                      请先选择份数，再选择对应数量的主蛋白
+                    </template>
+                    <template v-else-if="form.recipeQuantity === 1">
+                      下 1 份时点新肉类可直接切换，无需先取消旧选项
+                    </template>
+                    <template v-else>
+                      请选满 {{ form.recipeQuantity }} 种主蛋白（已选
+                      {{ form.requestedProteinCodes.length }} 种）
+                    </template>
+                  </span>
+                </div>
+
+                <div class="protein-controls">
+                  <el-radio-group v-model="proteinMode" size="small">
+                    <el-radio-button value="DIETITIAN">营养师配</el-radio-button>
+                    <el-radio-button value="SELF">自己选</el-radio-button>
+                  </el-radio-group>
+
+                  <div v-if="proteinMode === 'DIETITIAN'" class="field-sub-hint">
+                    <template v-if="form.recipeQuantity === null">
+                      由营养师结合狗狗档案与忌口搭配
+                    </template>
+                    <template v-else>
+                      由营养师结合狗狗档案与忌口搭配 {{ form.recipeQuantity }} 种主蛋白
+                    </template>
+                  </div>
+
+                  <div v-else class="pill-group">
+                    <template v-if="form.recipeQuantity === null">
+                      <span class="warn-text">请先在上方选择定制份数</span>
+                    </template>
+                    <template v-else>
+                      <button
+                        v-for="option in PROTEIN_OPTIONS"
+                        :key="option.code"
+                        type="button"
+                        class="pill-btn"
+                        :class="{
+                          'pill-btn--active': form.requestedProteinCodes.includes(option.code),
+                          'pill-btn--allergen': isProteinOptionAllergic(option.code),
+                          'pill-btn--allergen-active':
+                            form.requestedProteinCodes.includes(option.code) &&
+                            isProteinOptionAllergic(option.code),
+                        }"
+                        @click="toggleProtein(option.code)"
+                      >
+                        <span>{{ option.label }}</span>
+                        <span
+                          v-if="isProteinOptionAllergic(option.code)"
+                          class="allergen-chip"
+                        >
+                          · 过敏
+                        </span>
+                      </button>
+                    </template>
+                  </div>
+                </div>
+
+                <div
+                  v-if="proteinMode === 'SELF' && conflictingProteinLabels.length > 0"
+                  class="protein-allergy-alert"
+                >
+                  ⚠ 注意：你勾选的主蛋白（{{ conflictingProteinLabels.join('、') }}）命中了档案或本单填写的过敏食物，请再次和顾客确认！
+                </div>
               </div>
             </div>
-            <el-empty
-              v-else
-              description="这位代客客户还没有狗狗，请先新建档案"
-            />
-          </div>
-        </template>
-      </template>
-    </el-card>
 
-    <!-- 第二步：定制需求 -->
-    <el-card shadow="never" class="section-card">
-      <template #header>
-        <div class="section-header">
-          <span class="step-badge">2</span>
-          <span class="section-title">定制需求</span>
-          <span class="section-hint">与顾客自助单同一套问卷，带 * 为必填</span>
-        </div>
-      </template>
+            <!-- 2B：健康与喂养背景 -->
+            <div class="intake-block">
+              <div class="intake-block__title">健康与喂养背景（自动联动档案与上次记录）</div>
 
-      <!--
-        「已带入上次答案」提示条（2026-11-16）。
-        自动带入如果不说明来源，员工会以为是自己填的或系统猜的；
-        旁边必须给「清空重填」，否则想从头填一遍还得逐个删。
-      -->
-      <el-alert
-        v-if="intakePrefill"
-        type="info"
-        :closable="false"
-        show-icon
-        class="intake-prefill"
-      >
-        <template #title>
-          <template v-if="intakePrefill.dateText">
-            已带入 {{ intakePrefill.dateText }} 那一单的答案
+              <!-- 食物过敏 -->
+              <div id="sec-allergy" class="allergy-panel">
+                <div class="allergy-panel__head">
+                  <div class="allergy-panel__title-wrap">
+                    <label class="field-label">
+                      <span class="required-star">*</span> 食物过敏
+                    </label>
+                    <el-tag
+                      size="small"
+                      :type="allergySourceBadge.type"
+                      effect="plain"
+                    >
+                      {{ allergySourceBadge.text }}
+                    </el-tag>
+                  </div>
+                  <el-radio-group v-model="form.allergyStatus">
+                    <el-radio value="HAS_ALLERGY">有过敏</el-radio>
+                    <el-radio value="NO_ALLERGY">没有过敏</el-radio>
+                  </el-radio-group>
+                </div>
+
+                <div v-if="form.allergyStatus === 'HAS_ALLERGY'" class="allergy-panel__input">
+                  <el-input
+                    v-model="form.allergyText"
+                    type="textarea"
+                    :rows="2"
+                    maxlength="1000"
+                    show-word-limit
+                    placeholder="例如：鸡肉、牛肉、鸡蛋；多个用顿号分开（确认收款后会自动同步进狗狗档案）"
+                  />
+                  <div class="field-sub-hint">
+                    无变化可直接跳过；若顾客本次有新增过敏食物，直接补在框里，确认收款后会自动写回狗狗过敏档案。
+                  </div>
+                </div>
+
+                <!-- 档案无过敏但最近就诊医嘱写了忌口时的快捷提示 -->
+                <div v-if="visibleMedicalAvoidHint" class="medical-avoid-hint">
+                  <div class="medical-avoid-hint__text">
+                    <strong>就诊医嘱提醒（{{ visibleMedicalAvoidHint.date || '最近就诊' }}）：</strong>
+                    <span>{{ visibleMedicalAvoidHint.treatment }}</span>
+                    <span class="medical-avoid-hint__sub">（做食谱时系统也会自动带入）</span>
+                  </div>
+                  <el-button
+                    link
+                    type="primary"
+                    size="small"
+                    @click="applyMedicalAvoidHint"
+                  >
+                    一键填入过敏食物
+                  </el-button>
+                </div>
+              </div>
+
+              <div class="background-row">
+                <div id="sec-current-food" class="core-field">
+                  <label class="field-label">
+                    <span class="required-star">*</span> 现在主要喂什么
+                  </label>
+                  <el-select
+                    v-model="form.currentFoodMain"
+                    clearable
+                    placeholder="请选择"
+                    style="width: 100%"
+                  >
+                    <el-option
+                      v-for="option in currentFoodOptions"
+                      :key="option.code"
+                      :label="option.label"
+                      :value="option.code"
+                    />
+                  </el-select>
+                  <el-input
+                    v-if="form.currentFoodMain === 'OTHER'"
+                    v-model="form.currentFoodOther"
+                    maxlength="120"
+                    placeholder="请补充现在主要喂的是什么"
+                    class="other-input"
+                  />
+                </div>
+
+                <div id="sec-reasons" class="core-field">
+                  <label class="field-label">
+                    <span class="required-star">*</span> 定制原因
+                  </label>
+                  <el-checkbox-group v-model="form.changeReasons">
+                    <el-checkbox
+                      v-for="option in changeReasonOptions"
+                      :key="option.code"
+                      :value="option.code"
+                    >
+                      {{ option.label }}
+                    </el-checkbox>
+                  </el-checkbox-group>
+                </div>
+              </div>
+
+              <div class="core-field">
+                <label class="field-label">最近肠胃情况</label>
+                <el-checkbox-group v-model="form.stomachConditions">
+                  <el-checkbox
+                    v-for="option in stomachOptions"
+                    :key="option.code"
+                    :value="option.code"
+                  >
+                    {{ option.label }}
+                  </el-checkbox>
+                </el-checkbox-group>
+              </div>
+
+              <div class="core-field">
+                <label class="field-label">备注（给营养师的补充说明）</label>
+                <el-input
+                  v-model="form.additionalNotes"
+                  type="textarea"
+                  :rows="2"
+                  maxlength="500"
+                  show-word-limit
+                  placeholder="例如：换粮、用药、不爱嚼硬的"
+                />
+              </div>
+            </div>
           </template>
-          <template v-else>已带入上次那一单的答案</template>
-          <span class="intake-prefill__order">（{{ intakePrefill.orderId }}）</span>
-          ，可直接修改
-        </template>
-        <div class="intake-prefill__body">
-          <span>
-            <template v-if="intakePrefill.adjusted">
-              份数/主蛋白已按当前规则校正<span v-if="intakePrefill.proteinCleared">
-                ：上次的主蛋白数量与本次份数对不上，已清空，请重新选择</span>。
-            </template>
-            过敏、肠胃这类会变的信息，请跟顾客确认一下。
-          </span>
-          <el-button link type="primary" @click="clearIntakePrefill">
-            清空重填
-          </el-button>
-        </div>
-      </el-alert>
+        </el-card>
 
-      <el-alert
-        v-if="intakeOptionsError"
-        type="error"
-        :title="intakeOptionsError"
-        :closable="false"
-        show-icon
-        class="page-alert"
-      />
+        <!-- 第三步：报价与收款登记 -->
+        <el-card id="sec-payment" shadow="never" class="section-card">
+          <template #header>
+            <div class="section-header">
+              <span class="step-badge">3</span>
+              <span class="section-title">报价与收款登记</span>
+              <span class="section-hint">应付金额只从服务端读取；线下收款只登记，不发起线上支付</span>
+            </div>
+          </template>
 
-      <el-form label-width="130px" :model="form" class="intake-form">
-        <el-form-item label="健康管理方向" required>
-          <el-radio-group v-model="form.targetGoal">
-            <el-radio v-for="option in goalOptions" :key="option.code" :value="option.code">
-              {{ option.label }}
-            </el-radio>
-          </el-radio-group>
-        </el-form-item>
-
-        <el-form-item label="份数" required>
-          <el-input-number
-            v-model="form.recipeQuantity"
-            :min="1"
-            :max="maxQuantity"
-            :precision="0"
-          />
-          <span class="field-hint">1–{{ maxQuantity }} 份，每份独立设计</span>
-          <span v-if="multiRecipeDisabled" class="field-warn">多份购买暂未开放，只能下 1 份</span>
-        </el-form-item>
-
-        <el-form-item label="主蛋白">
-          <el-radio-group v-model="proteinMode">
-            <el-radio-button value="DIETITIAN">营养师配</el-radio-button>
-            <el-radio-button value="SELF">自己选</el-radio-button>
-          </el-radio-group>
-          <div v-if="proteinMode === 'DIETITIAN'" class="field-hint block-hint">
-            不指定主蛋白，由营养师根据狗狗档案搭配 {{ form.recipeQuantity }} 种。
-          </div>
-          <div v-else class="protein-block">
-            <el-checkbox-group v-model="form.requestedProteinCodes">
-              <el-checkbox
-                v-for="option in PROTEIN_OPTIONS"
-                :key="option.code"
-                :value="option.code"
-              >
-                {{ option.label }}
-              </el-checkbox>
-            </el-checkbox-group>
-            <div
-              v-if="form.requestedProteinCodes.length !== form.recipeQuantity"
-              class="field-warn"
+          <div v-loading="quoteLoading" class="quote-area">
+            <div v-if="form.recipeQuantity === null" class="empty-hint">
+              请先在上方第 2 步选择定制份数，系统将自动计算权威报价。
+            </div>
+            <el-alert
+              v-else-if="quoteError"
+              type="error"
+              :title="quoteError"
+              :closable="false"
+              show-icon
             >
-              请选择恰好 {{ form.recipeQuantity }} 种主蛋白（已选
-              {{ form.requestedProteinCodes.length }} 种）。
+              <template #default>
+                <el-button link type="primary" @click="refreshQuote">重新获取报价</el-button>
+              </template>
+            </el-alert>
+            <el-descriptions v-else-if="quote" :column="3" border>
+              <el-descriptions-item label="原价">
+                ¥{{ formatMoney(quote.originalAmount) }}
+              </el-descriptions-item>
+              <el-descriptions-item label="优惠">
+                {{ formatDiscountRate(quote.discountRate) }}
+                <span class="muted">（-¥{{ formatMoney(quote.discountAmount) }}）</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="系统应付">
+                <span class="payable">¥{{ formatMoney(quote.payableAmount) }}</span>
+              </el-descriptions-item>
+            </el-descriptions>
+            <div v-else class="empty-hint">正在获取服务端报价…</div>
+
+            <div v-if="isGiftOrder && quote" class="gift-badge-line">
+              <el-tag type="success" effect="plain">
+                本单赠送{{ form.payment.giftReason ? ` · ${giftReasonLabel}` : '' }}
+              </el-tag>
+              <span class="muted">实收 ¥0.00（系统报价仅作记录）</span>
             </div>
           </div>
-        </el-form-item>
 
-        <el-form-item label="是否对食物过敏" required>
-          <el-radio-group v-model="form.allergyStatus">
-            <el-radio value="HAS_ALLERGY">有过敏</el-radio>
-            <el-radio value="NO_ALLERGY">没有过敏</el-radio>
-          </el-radio-group>
-        </el-form-item>
+          <el-divider />
 
-        <el-form-item v-if="form.allergyStatus === 'HAS_ALLERGY'" label="过敏食物" required>
-          <el-input
-            v-model="form.allergyText"
-            type="textarea"
-            :rows="2"
-            maxlength="1000"
-            show-word-limit
-            placeholder="例如：鸡肉、牛肉、鹿肉；多个用顿号分开"
-          />
-        </el-form-item>
+          <div class="payment-grid">
+            <div class="core-field">
+              <label class="field-label">
+                <span class="required-star">*</span> 结算方式
+              </label>
+              <el-radio-group
+                v-model="form.payment.isGift"
+                @change="onSettlementChange"
+              >
+                <el-radio :value="false">正常收款</el-radio>
+                <el-radio :value="true">赠送（0 元）</el-radio>
+              </el-radio-group>
+              <div class="field-sub-hint">
+                赠送单记 0 元成交，照常占名额、设计、交付、写档案
+              </div>
+            </div>
 
-        <el-form-item label="现在主要喂什么" required>
-          <el-select
-            v-model="form.currentFoodMain"
-            clearable
-            placeholder="请选择"
-            style="width: 260px"
+            <div v-if="!form.payment.isGift" class="core-field">
+              <label class="field-label">
+                <span class="required-star">*</span> 收款状态
+              </label>
+              <el-radio-group
+                v-model="form.payment.collected"
+                @change="onCollectedChange"
+              >
+                <el-radio :value="true">已收款</el-radio>
+                <el-radio :value="false">未收款（待付款）</el-radio>
+              </el-radio-group>
+              <div class="field-sub-hint">
+                未收款时订单进入待付款，收到钱再到订单中心确认收款
+              </div>
+            </div>
+          </div>
+
+          <!-- 正常收款 & 已收款：展示收款方式、实收金额、流水号、差异原因 -->
+          <template v-if="!form.payment.isGift && form.payment.collected">
+            <div class="paid-details-grid">
+              <div class="core-field">
+                <label class="field-label">
+                  <span class="required-star">*</span> 收款方式
+                </label>
+                <el-select v-model="form.payment.channel" style="width: 100%">
+                  <el-option
+                    v-for="channel in ASSISTED_PAYMENT_CHANNELS"
+                    :key="channel.value"
+                    :label="channel.label"
+                    :value="channel.value"
+                  />
+                </el-select>
+              </div>
+
+              <div class="core-field">
+                <label class="field-label">
+                  <span class="required-star">*</span> 实收金额（元）
+                </label>
+                <el-input-number
+                  v-model="form.payment.amount"
+                  :min="0"
+                  :precision="2"
+                  :step="1"
+                  style="width: 100%"
+                  @change="onActualAmountChange"
+                />
+              </div>
+
+              <div class="core-field">
+                <label class="field-label">流水号 / 备注（选填）</label>
+                <el-input
+                  v-model="form.payment.externalRef"
+                  maxlength="100"
+                  placeholder="例如：微信/支付宝转账单号"
+                />
+              </div>
+            </div>
+
+            <div v-if="needsOverrideReason" class="override-wrap">
+              <label class="field-label field-label--warn">
+                <span class="required-star">*</span> 实收与系统应付不一致，请填写差异原因
+              </label>
+              <el-input
+                v-model="form.payment.overrideReason"
+                type="textarea"
+                :rows="2"
+                maxlength="200"
+                show-word-limit
+                placeholder="例如：老客户抹零优惠"
+              />
+              <div class="field-warn">
+                实收 ¥{{ formatMoney(form.payment.amount) }}，系统应付
+                ¥{{ formatMoney(quote?.payableAmount) }}，请填写差异原因。
+              </div>
+            </div>
+          </template>
+
+          <!-- 正常收款 & 未收款：隐藏多余项，只给精简提示 -->
+          <div
+            v-else-if="!form.payment.isGift && !form.payment.collected"
+            class="unpaid-notice"
           >
-            <el-option
-              v-for="option in currentFoodOptions"
-              :key="option.code"
-              :label="option.label"
-              :value="option.code"
-            />
-          </el-select>
-          <el-input
-            v-if="form.currentFoodMain === 'OTHER'"
-            v-model="form.currentFoodOther"
-            maxlength="120"
-            placeholder="请补充现在主要喂的是什么"
-            class="other-input"
-          />
-        </el-form-item>
+            <template v-if="quote">
+              本单将按系统应付
+              <strong>¥{{ formatMoney(quote.payableAmount) }}</strong>
+              创建为「待付款」订单；等顾客实际付款后，再到订单中心点「确认收款」时选择收款方式与实收金额即可，这里无需提前填写。
+            </template>
+            <template v-else>
+              本单将创建为「待付款」订单；请先选定定制份数以获取系统应付金额，收款方式与实收金额留待顾客实际付款时再确认。
+            </template>
+          </div>
 
-        <el-form-item label="定制原因" required>
-          <el-checkbox-group v-model="form.changeReasons">
-            <el-checkbox
-              v-for="option in changeReasonOptions"
-              :key="option.code"
-              :value="option.code"
-            >
-              {{ option.label }}
-            </el-checkbox>
-          </el-checkbox-group>
-        </el-form-item>
+          <!-- 赠送单细节 -->
+          <div v-else class="gift-details-grid">
+            <div class="core-field">
+              <label class="field-label">
+                <span class="required-star">*</span> 赠送原因
+              </label>
+              <el-select
+                v-model="form.payment.giftReason"
+                placeholder="请选择赠送原因"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="option in ASSISTED_GIFT_REASON_OPTIONS"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+            </div>
 
-        <el-form-item label="最近肠胃情况">
-          <el-checkbox-group v-model="form.stomachConditions">
-            <el-checkbox
-              v-for="option in stomachOptions"
-              :key="option.code"
-              :value="option.code"
-            >
-              {{ option.label }}
-            </el-checkbox>
-          </el-checkbox-group>
-        </el-form-item>
-
-        <el-form-item label="备注">
-          <el-input
-            v-model="form.additionalNotes"
-            type="textarea"
-            :rows="3"
-            maxlength="500"
-            show-word-limit
-            placeholder="给营养师的补充说明，例如换粮、用药、不爱嚼硬的"
-          />
-        </el-form-item>
-      </el-form>
-    </el-card>
-
-    <!-- 第三步：报价与收款 -->
-    <el-card shadow="never" class="section-card">
-      <template #header>
-        <div class="section-header">
-          <span class="step-badge">3</span>
-          <span class="section-title">报价与收款</span>
-          <span class="section-hint">应付金额只从服务端报价读取，页面不自行计算</span>
-        </div>
-      </template>
-
-      <div v-loading="quoteLoading" class="quote-area">
-        <el-alert
-          v-if="quoteError"
-          type="error"
-          :title="quoteError"
-          :closable="false"
-          show-icon
-        />
-        <el-descriptions v-else-if="quote" :column="3" border>
-          <el-descriptions-item label="原价">
-            ¥{{ formatMoney(quote.originalAmount) }}
-          </el-descriptions-item>
-          <el-descriptions-item label="优惠">
-            {{ formatDiscountRate(quote.discountRate) }}
-            <span class="muted">（-¥{{ formatMoney(quote.discountAmount) }}）</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="应付">
-            <span class="payable">¥{{ formatMoney(quote.payableAmount) }}</span>
-          </el-descriptions-item>
-        </el-descriptions>
-        <div v-else class="empty-hint">正在获取服务端报价…</div>
-
-        <div v-if="isGiftOrder && quote" class="gift-badge-line">
-          <el-tag type="success" effect="plain">
-            本单赠送{{ form.payment.giftReason ? ` · ${giftReasonLabel}` : '' }}
-          </el-tag>
-          <span class="muted">实收 ¥0.00（系统报价仅作记录）</span>
-        </div>
+            <div class="core-field">
+              <label class="field-label">
+                <span v-if="form.payment.giftReason === 'OTHER'" class="required-star">*</span>
+                补充说明
+              </label>
+              <el-input
+                v-model="form.payment.giftNote"
+                maxlength="200"
+                placeholder="例如：第三次复购，送一份新口味"
+              />
+              <div v-if="form.payment.giftReason === 'OTHER'" class="field-warn">
+                赠送原因选「其他」时，请写一句说明。
+              </div>
+            </div>
+          </div>
+        </el-card>
       </div>
 
-      <el-divider />
+      <!-- ==================== 右侧常驻看板（档案 + 核对与提交） ==================== -->
+      <aside class="workbench-aside">
+        <DogArchivePanel
+          :dog-id="form.dogId"
+          :dog-name="selectedIdentity?.dogName || ''"
+          :overview="archiveOverview"
+          :loading="archiveLoading"
+          :load-error="archiveLoadError"
+          :can-edit="isAdmin"
+          @reload="reloadCurrentArchive"
+          @allergy-saved="handleArchiveAllergySaved"
+        />
 
-      <el-form label-width="130px" :model="form" class="payment-form">
-        <!--
-          先问「这单收不收钱」，再问收款细节（2026-10-30）。
-
-          以前没有这一层：赠送只能靠「把实收改成 0 + 手写差异原因」表达，
-          而收款方式还是必填 —— 等于逼员工给一笔不存在的钱挑渠道，
-          订单上于是留下「线下微信」这种假记录。
-        -->
-        <el-form-item label="结算方式" required>
-          <el-radio-group
-            v-model="form.payment.isGift"
-            @change="onSettlementChange"
-          >
-            <el-radio :value="false">正常收款</el-radio>
-            <el-radio :value="true">赠送（0 元）</el-radio>
-          </el-radio-group>
-          <span class="field-hint">
-            赠送单记 0 元成交，照常占名额、设计、交付、写档案
-          </span>
-        </el-form-item>
-
-        <template v-if="!form.payment.isGift">
-          <el-form-item label="收款状态" required>
-            <el-radio-group v-model="form.payment.collected">
-              <el-radio :value="true">已收款</el-radio>
-              <el-radio :value="false">未收款</el-radio>
-            </el-radio-group>
-            <span class="field-hint">未收款时订单进入待付款，之后可在订单中心确认收款</span>
-          </el-form-item>
-
-          <el-form-item label="收款方式" required>
-            <el-select v-model="form.payment.channel" style="width: 240px">
-              <el-option
-                v-for="channel in ASSISTED_PAYMENT_CHANNELS"
-                :key="channel.value"
-                :label="channel.label"
-                :value="channel.value"
-              />
-            </el-select>
-            <span class="field-hint">只登记线下收款，不提供线上支付选项</span>
-          </el-form-item>
-
-          <el-form-item label="实收金额" required>
-            <el-input-number
-              v-model="form.payment.amount"
-              :min="0"
-              :precision="2"
-              :step="1"
-              @change="onActualAmountChange"
-            />
-            <span class="field-hint">默认等于服务端应付</span>
-          </el-form-item>
-
-          <el-form-item v-if="form.payment.collected" label="线下流水号/备注（选填）">
-            <el-input
-              v-model="form.payment.externalRef"
-              maxlength="100"
-              show-word-limit
-              placeholder="选填，例如微信/支付宝转账单号"
-              style="width: 360px"
-            />
-          </el-form-item>
-
-          <el-form-item v-if="needsOverrideReason" label="实收差异原因" required>
-            <el-input
-              v-model="form.payment.overrideReason"
-              type="textarea"
-              :rows="2"
-              maxlength="200"
-              show-word-limit
-              placeholder="实收与系统报价不一致时必须说明，例如抹零、老客户优惠"
-            />
-            <div class="field-warn block-hint">
-              实收 ¥{{ formatMoney(form.payment.amount) }}，系统应付
-              ¥{{ formatMoney(quote?.payableAmount) }}，请填写差异原因。
-            </div>
-          </el-form-item>
-        </template>
-
-        <!-- 赠送单：只问「为什么送」，钱与渠道都不存在 -->
-        <template v-else>
-          <el-form-item label="赠送原因" required>
-            <el-select
-              v-model="form.payment.giftReason"
-              placeholder="请选择赠送原因"
-              style="width: 240px"
+        <!-- 本单核对与提交卡 -->
+        <section id="sec-summary" class="summary-card">
+          <div class="summary-card__header">
+            <span class="summary-card__title">本单核对与提交</span>
+            <el-tag
+              size="small"
+              :type="missingChecklist.length === 0 ? 'success' : 'danger'"
+              effect="plain"
             >
-              <el-option
-                v-for="option in ASSISTED_GIFT_REASON_OPTIONS"
-                :key="option.value"
-                :label="option.label"
-                :value="option.value"
-              />
-            </el-select>
-            <span class="field-hint">下单后可按原因筛选、统计</span>
-          </el-form-item>
+              {{ missingChecklist.length === 0 ? '可提交' : `还差 ${missingChecklist.length} 项` }}
+            </el-tag>
+          </div>
 
-          <el-form-item
-            label="补充说明"
-            :required="form.payment.giftReason === 'OTHER'"
-          >
-            <el-input
-              v-model="form.payment.giftNote"
-              type="textarea"
-              :rows="2"
-              maxlength="200"
-              show-word-limit
-              placeholder="选填，例如：第三次复购，送一份新口味"
-            />
-            <div
-              v-if="form.payment.giftReason === 'OTHER'"
-              class="field-warn block-hint"
-            >
-              赠送原因选「其他」时，请写一句说明。
+          <div class="summary-card__body">
+            <div class="summary-rows">
+              <div class="summary-row">
+                <span class="summary-row__label">定制对象</span>
+                <span class="summary-row__val">{{ summaryDogText }}</span>
+              </div>
+              <div class="summary-row">
+                <span class="summary-row__label">定制份数</span>
+                <span class="summary-row__val">{{ summaryQtyText }}</span>
+              </div>
+              <div class="summary-row">
+                <span class="summary-row__label">系统原价</span>
+                <span class="summary-row__val">
+                  {{ quote ? `¥${formatMoney(quote.originalAmount)}` : '—' }}
+                </span>
+              </div>
+              <div class="summary-row">
+                <span class="summary-row__label">多份优惠</span>
+                <span class="summary-row__val summary-row__val--muted">
+                  {{
+                    quote
+                      ? `${formatDiscountRate(quote.discountRate)}（-¥${formatMoney(quote.discountAmount)}）`
+                      : '—'
+                  }}
+                </span>
+              </div>
+
+              <div class="summary-total">
+                <span class="summary-total__label">{{ summaryPayLabel }}</span>
+                <span
+                  class="summary-total__value"
+                  :class="summaryPayValueClass"
+                >
+                  {{ summaryPayValueText }}
+                </span>
+              </div>
+              <div class="summary-total__sub">{{ summaryPaySubText }}</div>
             </div>
-          </el-form-item>
 
-          <el-form-item label="本单金额">
-            <span class="gift-amount">¥0.00</span>
-            <span class="field-hint">
-              系统报价 ¥{{ formatMoney(quote?.payableAmount) }} 只作记录，本单不收款
-            </span>
-          </el-form-item>
-        </template>
-      </el-form>
-    </el-card>
+            <!-- 实时缺项提醒（点击平滑定位并高亮对应区块） -->
+            <div v-if="missingChecklist.length > 0" class="missing-checklist">
+              <div class="missing-checklist__title">
+                还差以下必填项（点哪条跳到哪条）：
+              </div>
+              <div class="missing-checklist__items">
+                <button
+                  v-for="item in missingChecklist"
+                  :key="item.field"
+                  type="button"
+                  class="missing-chip"
+                  @click="scrollToSection(item.sectionId)"
+                >
+                  {{ item.label }} →
+                </button>
+              </div>
+            </div>
 
-    <el-alert
-      v-if="submitError"
-      type="error"
-      :title="submitError"
-      :closable="false"
-      show-icon
-      class="submit-error"
-    />
+            <el-alert
+              v-if="submitError"
+              type="error"
+              :title="submitError"
+              :closable="false"
+              show-icon
+              class="submit-error"
+            />
 
-    <div class="footer-actions">
-      <el-button @click="goBack">取消</el-button>
-      <el-button
-        type="primary"
-        :loading="submitting"
-        :disabled="!canSubmit"
-        @click="submitOrder"
-      >
-        提交代客订单
-      </el-button>
+            <div class="summary-actions">
+              <el-button
+                type="primary"
+                size="large"
+                class="submit-btn"
+                :loading="submitting"
+                :disabled="!canSubmit"
+                @click="submitOrder"
+              >
+                提交代客订单
+              </el-button>
+              <el-button class="cancel-btn" @click="goBack">取消并返回</el-button>
+            </div>
+          </div>
+        </section>
+      </aside>
     </div>
 
-    <!--
-      狗狗档案抽屉（2026-11-16）：下单时不离开页面也能看过敏、病史、
-      最近就诊/体检和报告原件（含过敏检测报告）。
-    -->
+    <!-- 窄屏兜底抽屉（复用 DogArchivePanel） -->
     <DogArchiveDrawer
       v-model="archiveVisible"
       :dog-id="archiveDogId"
       :dog-name="archiveDogName"
+      :can-edit="isAdmin"
+      @allergy-saved="handleArchiveAllergySaved"
     />
 
     <!-- 新建代客客户 -->
@@ -644,7 +939,7 @@
       </template>
     </el-dialog>
 
-    <!-- 给代客客户新建狗狗 -->
+    <!-- 给代客客户新建狗狗（含过敏食物） -->
     <el-dialog v-model="dogDialogVisible" title="新建狗狗档案" width="720px">
       <el-form ref="dogFormRef" :model="dogForm" :rules="dogRules" label-width="110px">
         <el-row :gutter="16">
@@ -768,6 +1063,15 @@
             </el-form-item>
           </el-col>
         </el-row>
+        <el-form-item label="过敏食物">
+          <el-input
+            v-model="dogForm.allergyFoods"
+            type="textarea"
+            :rows="2"
+            maxlength="500"
+            placeholder="选填，例如：鸡肉、牛肉（多个用顿号分开）"
+          />
+        </el-form-item>
         <el-form-item label="既往病史">
           <el-input v-model="dogForm.medicalHistory" type="textarea" :rows="2" maxlength="500" />
         </el-form-item>
@@ -783,8 +1087,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { customRecipeApi } from '@/api/customRecipe'
@@ -796,6 +1100,7 @@ import type {
 } from '@/api/customRecipe'
 import { dogApi } from '@/api/dogs'
 import DogArchiveDrawer from './DogArchiveDrawer.vue'
+import DogArchivePanel from './DogArchivePanel.vue'
 import {
   ActivityLevel,
   ActivityLevelLabels,
@@ -810,6 +1115,7 @@ import type { DogBreed, DogProfile } from '@/types/dog'
 import { ADMIN_ONLY_TIP, useIsAdmin } from '@/composables/useAdminRole'
 import { getApiErrorMessage, toastApiError } from '@/utils/apiError'
 import { INTERNAL_CUSTOMER_ACCOUNT_BADGE } from '@/utils/customerRole'
+import { parseAllergyText } from '@/utils/customRecipe'
 import {
   ASSISTED_GIFT_REASON_OPTIONS,
   ASSISTED_PAYMENT_CHANNELS,
@@ -818,20 +1124,27 @@ import {
   buildAssistedOrderPayload,
   buildCustomerDogCards,
   buildSelectedIdentity,
+  collectAssistedOrderChecklist,
   collectAssistedOrderIssues,
   describeCustomer,
+  extractArchiveAllergies,
+  extractLatestMedicalAvoidHint,
+  findConflictingProteinCodes,
   formatDiscountRate,
   formatDogAge,
   formatDogWeight,
   formatIntakeOrderDate,
   formatMoney,
   getGiftReasonLabel,
-  normalizeLastIntake,
   getPaymentValidationError,
+  isProteinAllergic,
+  mergeAllergyPrefill,
+  normalizeLastIntake,
   requiresInternalConfirmation,
   shouldSyncActualAmount,
 } from '@/utils/assistedOrder'
 import type {
+  AllergyPrefillSource,
   AssistedCustomerDogCard,
   AssistedDogSummary,
   AssistedIntakeDraft,
@@ -841,6 +1154,7 @@ import type {
 
 type CustomerMode = 'EXISTING' | 'GUEST'
 type CustomerSource = 'EXISTING' | 'GUEST'
+type UiAllergySource = AllergyPrefillSource | 'MEDICAL_HINT'
 
 interface SelectedCustomer {
   id: string
@@ -852,10 +1166,12 @@ interface SelectedCustomer {
   dogCount: number
 }
 
+const route = useRoute()
 const router = useRouter()
 const isAdmin = useIsAdmin()
 
 const customerMode = ref<CustomerMode>('EXISTING')
+const searchOpen = ref(true)
 const existingKeyword = ref('')
 const guestKeyword = ref('')
 const existingResults = ref<AssistedCustomerDogCard[]>([])
@@ -863,7 +1179,6 @@ const guestResults = ref<GuestCustomerSearchItem[]>([])
 const existingSearching = ref(false)
 const existingSearched = ref(false)
 const guestSearching = ref(false)
-/** 内部账号开关：默认关闭，只有管理员能用；打开后才搜 ADMIN / STAFF */
 const includeInternal = ref(false)
 const selectedCustomer = ref<SelectedCustomer | null>(null)
 const selectedDog = ref<AssistedDogSummary | null>(null)
@@ -877,17 +1192,12 @@ const isGuestSelected = computed(() => selectedCustomer.value?.source === 'GUEST
 const ownerSummary = computed(() =>
   describeCustomer(selectedCustomer.value?.name, selectedCustomer.value?.phone),
 )
-/**
- * 顶部已选身份卡：顾客 + 狗狗一起展示。
- *
- * 只在选中顾客后出现；狗狗还没选（代客客户刚建档）时也显示顾客，
- * 提示继续选狗，不能让员工以为「点了顾客就等于选完」。
- */
 const selectedIdentity = computed(() =>
   selectedCustomer.value
     ? buildSelectedIdentity(selectedCustomer.value, selectedDog.value)
     : null,
 )
+const isSearchAreaVisible = computed(() => !form.dogId || searchOpen.value)
 
 const configLoaded = ref(false)
 const config = reactive({
@@ -895,12 +1205,6 @@ const config = reactive({
   maxRecipeQuantity: 5,
 })
 
-/**
- * 后台当前允许的份数。
- *
- * 多份开关关闭时只能 1 份（与后端同一口径）；配置没读到时先按业务
- * 硬上限 5 展示，但真正提交仍由后端拦。
- */
 const maxQuantity = computed(() => {
   if (!configLoaded.value) return 5
   const configured = Number(config.maxRecipeQuantity)
@@ -918,7 +1222,8 @@ const form = reactive<AssistedOrderFormState>({
   customerId: '',
   dogId: '',
   targetGoal: '',
-  recipeQuantity: 1,
+  // 老板明确要求：定制食谱份数默认必须为空（null），不自动填 1 份
+  recipeQuantity: null,
   requestedProteinCodes: [],
   allergyStatus: '',
   allergyText: '',
@@ -933,7 +1238,7 @@ const form = reactive<AssistedOrderFormState>({
     giftReason: '',
     giftNote: '',
     channel: 'OFFLINE_WECHAT' as AssistedPaymentChannel,
-    amount: 0,
+    amount: null,
     externalRef: '',
     overrideReason: '',
   },
@@ -941,33 +1246,71 @@ const form = reactive<AssistedOrderFormState>({
 
 const proteinMode = ref<ProteinChoiceMode>('DIETITIAN')
 
-/**
- * 「已带入上次答案」提示条（2026-11-16）。
- *
- * 只在真的带入成功时才有值：没历史的狗保持 null，页面与以前完全一样。
- * `proteinCleared` 用来解释"为什么主蛋白是空的"—— 不说明的话，
- * 员工会以为自己漏填了。
- */
 const intakePrefill = ref<{
   orderId: string
   dateText: string
-  /** 是否真的按当前规则改过份数/主蛋白（没改就别说"已校正"） */
   adjusted: boolean
   proteinCleared: boolean
 } | null>(null)
-/** 防止切换狗狗后旧请求的答案覆盖新狗狗的表单 */
+
+/** 统一请求序号：防止切狗时旧请求（lastIntake / healthOverview）覆盖新狗 */
 let intakeRequestSeq = 0
-/**
- * 已经为哪只狗读过「上次答案」。
- *
- * 同一只狗再点一次（列表刷新、误点）时不再重读，
- * 否则会把员工刚改过的内容用旧答案覆盖掉 —— 清空重填之后也一样。
- */
 const intakeLoadedForDog = ref('')
-/** 正在读哪只狗（同一只狗的请求还在飞时，不再重复发） */
 let intakeLoadingForDog = ''
 
-/** 狗狗档案抽屉 */
+/** 右侧常驻狗狗档案状态 */
+const archiveOverview = ref<any>(null)
+const archiveLoading = ref(false)
+const archiveLoadError = ref('')
+const allergySource = ref<UiAllergySource>('NONE')
+
+const archiveAllergies = computed(() =>
+  extractArchiveAllergies(archiveOverview.value),
+)
+
+const activeAllergyTerms = computed(() => {
+  const formTerms =
+    form.allergyStatus === 'HAS_ALLERGY'
+      ? parseAllergyText(form.allergyText)
+      : []
+  return Array.from(new Set([...archiveAllergies.value, ...formTerms]))
+})
+
+const conflictingProteinLabels = computed(() =>
+  findConflictingProteinCodes(
+    form.requestedProteinCodes,
+    activeAllergyTerms.value,
+  )
+    .map(
+      (code) =>
+        PROTEIN_OPTIONS.find((option) => option.code === code)?.label || code,
+    ),
+)
+
+const visibleMedicalAvoidHint = computed(() => {
+  if (archiveAllergies.value.length > 0) return null
+  return extractLatestMedicalAvoidHint(archiveOverview.value)
+})
+
+const allergySourceBadge = computed<{
+  text: string
+  type: 'primary' | 'success' | 'info' | 'warning'
+}>(() => {
+  switch (allergySource.value) {
+    case 'ARCHIVE':
+      return { text: '已从狗狗档案带出', type: 'primary' }
+    case 'ARCHIVE_AND_LAST_ORDER':
+      return { text: '已合并档案与上次订单', type: 'primary' }
+    case 'MEDICAL_HINT':
+      return { text: '已从就诊医嘱填入', type: 'warning' }
+    case 'LAST_ORDER':
+      return { text: '已沿用上次定制单', type: 'info' }
+    default:
+      return { text: '档案暂无过敏记录', type: 'info' }
+  }
+})
+
+/** 窄屏兜底抽屉 */
 const archiveVisible = ref(false)
 const archiveDogId = ref('')
 const archiveDogName = ref('')
@@ -999,7 +1342,12 @@ let quoteRequestSeq = 0
 const amountDifference = computed(() => {
   const payable = quote.value?.payableAmount
   const amount = Number(form.payment.amount)
-  if (payable === null || payable === undefined || !Number.isFinite(amount)) {
+  if (
+    payable === null ||
+    payable === undefined ||
+    form.payment.amount === null ||
+    !Number.isFinite(amount)
+  ) {
     return null
   }
   return Math.round((amount - payable) * 100) / 100
@@ -1011,6 +1359,7 @@ const giftReasonLabel = computed(() =>
 const needsOverrideReason = computed(
   () =>
     !isGiftOrder.value &&
+    form.payment.collected &&
     amountDifference.value !== null &&
     amountDifference.value !== 0,
 )
@@ -1026,6 +1375,14 @@ const paymentValidationError = computed(() =>
   }),
 )
 
+const missingChecklist = computed(() =>
+  collectAssistedOrderChecklist(form, {
+    maxQuantity: maxQuantity.value,
+    proteinMode: proteinMode.value,
+    quotePayable: quote.value?.payableAmount ?? null,
+  }),
+)
+
 const submitting = ref(false)
 const submitError = ref('')
 const canSubmit = computed(
@@ -1033,12 +1390,101 @@ const canSubmit = computed(
     isAdmin.value &&
     !submitting.value &&
     !quoteLoading.value &&
-    quote.value !== null,
+    quote.value !== null &&
+    missingChecklist.value.length === 0,
 )
 
-// ===== 顾客与狗狗合并搜索 =====
+// ===== 右侧核对摘要展示文案 =====
+
+const summaryDogText = computed(() => {
+  if (!selectedIdentity.value) return '尚未选择'
+  const dogName = selectedIdentity.value.dogName || '待选狗狗'
+  return `${dogName}（${selectedIdentity.value.customerName}）`
+})
+
+const summaryQtyText = computed(() => {
+  if (form.recipeQuantity === null) return '待选择份数'
+  const proteinText =
+    proteinMode.value === 'SELF'
+      ? form.requestedProteinCodes
+          .map(
+            (code) =>
+              PROTEIN_OPTIONS.find((item) => item.code === code)?.label || code,
+          )
+          .join('、') || '待选主蛋白'
+      : '营养师配'
+  return `${form.recipeQuantity} 份（${proteinText}）`
+})
+
+const summaryChannelLabel = computed(
+  () =>
+    ASSISTED_PAYMENT_CHANNELS.find(
+      (item) => item.value === form.payment.channel,
+    )?.label || '线下收款',
+)
+
+const summaryPayLabel = computed(() => {
+  if (isGiftOrder.value) return '本单金额（赠送）'
+  if (!form.payment.collected) return '待收应付'
+  return '本单实收'
+})
+
+const summaryPayValueText = computed(() => {
+  if (isGiftOrder.value) return '¥0.00'
+  if (!form.payment.collected) {
+    return quote.value ? `¥${formatMoney(quote.value.payableAmount)}` : '待选份数'
+  }
+  if (form.payment.amount === null) return '—'
+  return `¥${formatMoney(form.payment.amount)}`
+})
+
+const summaryPayValueClass = computed(() => {
+  if (isGiftOrder.value) return 'summary-total__value--gift'
+  if (!form.payment.collected) return 'summary-total__value--pending'
+  return 'summary-total__value--paid'
+})
+
+const summaryPaySubText = computed(() => {
+  if (isGiftOrder.value) return '赠送单 · 系统报价仅作记录'
+  if (!form.payment.collected) return '未收款 · 提交后进入待付款'
+  return `已收款 · ${summaryChannelLabel.value}`
+})
+
+// ===== 顾客与狗狗搜索（含 450ms 防抖） =====
+
+let existingSearchTimer: ReturnType<typeof setTimeout> | null = null
+let guestSearchTimer: ReturnType<typeof setTimeout> | null = null
+let existingSearchSeq = 0
+let guestSearchSeq = 0
+
+async function runExistingSearch(keyword: string) {
+  const seq = ++existingSearchSeq
+  existingSearching.value = true
+  try {
+    const result = await customRecipeApi.searchAssistedCustomerDogs(
+      keyword,
+      includeInternal.value,
+    )
+    if (seq !== existingSearchSeq) return
+    existingResults.value = buildCustomerDogCards(result?.items ?? [])
+    existingSearched.value = true
+  } catch (error) {
+    if (seq !== existingSearchSeq) return
+    existingResults.value = []
+    existingSearched.value = true
+    toastApiError(error, '搜索顾客失败', (message) => ElMessage.error(message))
+  } finally {
+    if (seq === existingSearchSeq) {
+      existingSearching.value = false
+    }
+  }
+}
 
 async function searchExistingCustomers() {
+  if (existingSearchTimer) {
+    clearTimeout(existingSearchTimer)
+    existingSearchTimer = null
+  }
   const keyword = existingKeyword.value.trim()
   if (!keyword) {
     existingResults.value = []
@@ -1046,25 +1492,27 @@ async function searchExistingCustomers() {
     ElMessage.warning('请输入姓名、手机号或狗名后再搜索')
     return
   }
-
-  existingSearching.value = true
-  try {
-    const result = await customRecipeApi.searchAssistedCustomerDogs(
-      keyword,
-      includeInternal.value,
-    )
-    existingResults.value = buildCustomerDogCards(result?.items ?? [])
-    existingSearched.value = true
-  } catch (error) {
-    existingResults.value = []
-    existingSearched.value = true
-    toastApiError(error, '搜索顾客失败', (message) => ElMessage.error(message))
-  } finally {
-    existingSearching.value = false
-  }
+  await runExistingSearch(keyword)
 }
 
-/** 打开/关闭内部账号后，如果已经有关键词就立即重搜，避免结果与开关不一致 */
+watch(existingKeyword, (raw) => {
+  if (existingSearchTimer) {
+    clearTimeout(existingSearchTimer)
+    existingSearchTimer = null
+  }
+  const keyword = raw.trim()
+  if (!keyword) {
+    existingSearchSeq += 1
+    existingResults.value = []
+    existingSearched.value = false
+    existingSearching.value = false
+    return
+  }
+  existingSearchTimer = setTimeout(() => {
+    void runExistingSearch(keyword)
+  }, 450)
+})
+
 function handleIncludeInternalChange() {
   if (existingKeyword.value.trim()) {
     void searchExistingCustomers()
@@ -1072,26 +1520,49 @@ function handleIncludeInternalChange() {
 }
 
 async function searchGuestCustomers() {
+  if (guestSearchTimer) {
+    clearTimeout(guestSearchTimer)
+    guestSearchTimer = null
+  }
+  const seq = ++guestSearchSeq
   guestSearching.value = true
   try {
     const result = await customRecipeApi.searchGuestCustomers(
       guestKeyword.value.trim() || undefined,
     )
+    if (seq !== guestSearchSeq) return
     guestResults.value = result?.items ?? []
   } catch (error) {
+    if (seq !== guestSearchSeq) return
     guestResults.value = []
     toastApiError(error, '搜索代客客户失败', (message) => ElMessage.error(message))
   } finally {
-    guestSearching.value = false
+    if (seq === guestSearchSeq) {
+      guestSearching.value = false
+    }
   }
 }
 
-/**
- * 点一只狗 = 同时选中它的主人和它自己。
- *
- * 内部账号（ADMIN / STAFF）在库里也是 User，搜索打开开关就能选到；
- * 但那不是真实顾客，必须弹窗确认，取消则什么都不改。
- */
+watch(guestKeyword, (raw) => {
+  if (customerMode.value !== 'GUEST') return
+  if (guestSearchTimer) {
+    clearTimeout(guestSearchTimer)
+    guestSearchTimer = null
+  }
+  if (!raw.trim()) {
+    guestResults.value = []
+    return
+  }
+  guestSearchTimer = setTimeout(() => {
+    void searchGuestCustomers()
+  }, 450)
+})
+
+onBeforeUnmount(() => {
+  if (existingSearchTimer) clearTimeout(existingSearchTimer)
+  if (guestSearchTimer) clearTimeout(guestSearchTimer)
+})
+
 async function selectCustomerDog(
   card: AssistedCustomerDogCard,
   dog: AssistedDogSummary,
@@ -1125,6 +1596,7 @@ async function selectCustomerDog(
   form.customerId = card.customerId
   const changed = form.dogId !== dog.id
   form.dogId = dog.id
+  searchOpen.value = false
   handleDogSelected(dog.id, changed)
 }
 
@@ -1141,6 +1613,7 @@ function selectGuestCustomer(item: GuestCustomerSearchItem) {
   selectedDog.value = null
   form.customerId = item.id
   form.dogId = ''
+  searchOpen.value = true
   resetIntakeState()
   void loadDogs()
 }
@@ -1152,6 +1625,7 @@ function resetSelection() {
   form.dogId = ''
   dogs.value = []
   dogsError.value = ''
+  searchOpen.value = true
   resetIntakeState()
 }
 
@@ -1163,7 +1637,7 @@ function handleCustomerModeChange() {
   }
 }
 
-// ===== 代客客户的狗狗（无账号顾客才需要单独建档）=====
+// ===== 代客客户的狗狗 =====
 
 async function loadDogs() {
   const customer = selectedCustomer.value
@@ -1183,7 +1657,6 @@ async function loadDogs() {
     } else {
       form.dogId = ''
       selectedDog.value = null
-      // 狗没了，上一只狗的答案和"已带入"提示也必须一起清掉
       resetIntakeState()
     }
     customer.dogCount = dogs.value.length
@@ -1197,7 +1670,6 @@ async function loadDogs() {
 }
 
 function selectGuestDog(dog: DogProfile) {
-  // 只认 dog.id：狗名可能重复，绝不能按名字匹配
   const changed = form.dogId !== dog.id
   selectedDog.value = {
     id: dog.id,
@@ -1207,6 +1679,7 @@ function selectGuestDog(dog: DogProfile) {
     weightText: formatDogWeight(dog.currentWeightKg),
   }
   form.dogId = dog.id
+  searchOpen.value = false
   handleDogSelected(dog.id, changed)
 }
 
@@ -1218,17 +1691,41 @@ function weightText(weight?: number | null) {
   return formatDogWeight(weight)
 }
 
-// ===== 上次定制需求带入（2026-11-16）=====
+// ===== 份数与主蛋白交互 =====
 
-/**
- * 清空第 2 步问卷。
- *
- * 只清「定制需求」，不动顾客、狗狗和收款信息 ——
- * 换狗时清空的是上一只狗的答案，不是员工刚填的收款方式。
- */
+function selectQuantity(qty: number) {
+  if (qty < 1 || qty > maxQuantity.value) return
+  form.recipeQuantity = qty
+}
+
+function isProteinOptionAllergic(code: string): boolean {
+  return isProteinAllergic(code, activeAllergyTerms.value)
+}
+
+function toggleProtein(code: string) {
+  const qty = form.recipeQuantity
+  if (!qty || qty < 1) return
+
+  if (qty === 1) {
+    form.requestedProteinCodes = [code]
+    return
+  }
+
+  const current = form.requestedProteinCodes
+  if (current.includes(code)) {
+    form.requestedProteinCodes = current.filter((item) => item !== code)
+  } else if (current.length < qty) {
+    form.requestedProteinCodes = [...current, code]
+  } else {
+    ElMessage.warning(`当前选择了 ${qty} 份，最多选 ${qty} 种主蛋白；如需更换请先取消一项`)
+  }
+}
+
+// ===== 上次定制需求 + 狗狗档案并行带入 =====
+
 function resetIntakeFields() {
   form.targetGoal = ''
-  form.recipeQuantity = 1
+  form.recipeQuantity = null
   form.requestedProteinCodes = []
   proteinMode.value = 'DIETITIAN'
   form.allergyStatus = ''
@@ -1238,21 +1735,28 @@ function resetIntakeFields() {
   form.changeReasons = []
   form.stomachConditions = []
   form.additionalNotes = ''
+  allergySource.value = 'NONE'
 }
 
-/** 清空带入状态：请求序号 +1，让飞行中的请求作废 */
 function resetIntakeState() {
   intakeRequestSeq += 1
   intakePrefill.value = null
   intakeLoadedForDog.value = ''
+  intakeLoadingForDog = ''
+  archiveOverview.value = null
+  archiveLoading.value = false
+  archiveLoadError.value = ''
+  quote.value = null
+  quoteError.value = ''
   resetIntakeFields()
 }
 
 function applyIntakeDraft(draft: AssistedIntakeDraft) {
   form.targetGoal = draft.targetGoal
-  form.recipeQuantity = draft.recipeQuantity
-  form.requestedProteinCodes = [...draft.requestedProteinCodes]
-  proteinMode.value = draft.proteinMode
+  // 硬规则：绝不自动填充份数
+  form.recipeQuantity = null
+  form.requestedProteinCodes = []
+  proteinMode.value = 'DIETITIAN'
   form.allergyStatus = draft.allergyStatus
   form.allergyText = draft.allergyText
   form.currentFoodMain = draft.currentFoodMain
@@ -1262,70 +1766,132 @@ function applyIntakeDraft(draft: AssistedIntakeDraft) {
   form.additionalNotes = draft.additionalNotes
 }
 
-/**
- * 读这只狗上一次的定制需求并带入。
- *
- * 失败一律静默：带入是"少填一遍"的加速，**不能拦住下单**。
- * 选项字典还没加载时（页面刚打开就点狗）不传白名单，
- * 否则会把所有 code 当"已下线"全过滤掉。
- */
-async function loadLastIntake(dogId: string) {
+async function loadDogContext(dogId: string) {
   const seq = ++intakeRequestSeq
   intakeLoadingForDog = dogId
+  archiveLoading.value = true
+  archiveLoadError.value = ''
+  archiveOverview.value = null
+
   try {
-    const result = await customRecipeApi.getDogLastIntake(dogId)
-    // 期间换了狗 / 又点了一次 → 这份结果作废
+    const [intakeRes, overviewRes] = await Promise.allSettled([
+      customRecipeApi.getDogLastIntake(dogId),
+      dogApi.getHealthOverview(dogId, false),
+    ])
+
+    // 换狗或重复触发时，旧响应不得覆盖当前狗
     if (seq !== intakeRequestSeq || form.dogId !== dogId) return
 
-    const intake = result?.intake ?? null
+    if (overviewRes.status === 'fulfilled') {
+      archiveOverview.value = overviewRes.value
+      archiveLoadError.value = ''
+    } else {
+      archiveOverview.value = null
+      archiveLoadError.value = getApiErrorMessage(
+        overviewRes.reason,
+        '加载狗狗档案失败，请重试',
+      )
+    }
+
+    const intake =
+      intakeRes.status === 'fulfilled' ? intakeRes.value?.intake ?? null : null
     intakeLoadedForDog.value = dogId
-    if (!intake) {
-      intakePrefill.value = null
-      return
+
+    let draft: AssistedIntakeDraft | null = null
+    if (intake) {
+      const foodCodes = currentFoodOptions.value.map((option) => option.code)
+      const reasonCodes = changeReasonOptions.value.map((option) => option.code)
+      const stomachCodes = stomachOptions.value.map((option) => option.code)
+      draft = normalizeLastIntake(intake, {
+        maxQuantity: maxQuantity.value,
+        allowedCurrentFoods: foodCodes.length ? foodCodes : undefined,
+        allowedChangeReasons: reasonCodes.length ? reasonCodes : undefined,
+        allowedStomach: stomachCodes.length ? stomachCodes : undefined,
+      })
     }
 
-    const foodCodes = currentFoodOptions.value.map((option) => option.code)
-    const reasonCodes = changeReasonOptions.value.map((option) => option.code)
-    const stomachCodes = stomachOptions.value.map((option) => option.code)
-    const draft = normalizeLastIntake(intake, {
-      maxQuantity: maxQuantity.value,
-      allowedCurrentFoods: foodCodes.length ? foodCodes : undefined,
-      allowedChangeReasons: reasonCodes.length ? reasonCodes : undefined,
-      allowedStomach: stomachCodes.length ? stomachCodes : undefined,
-    })
-    if (!draft) {
+    if (draft) {
+      applyIntakeDraft(draft)
+      intakePrefill.value = {
+        orderId: intake!.orderId,
+        dateText: formatIntakeOrderDate(intake!.orderCreatedAt),
+        adjusted: draft.proteinCleared,
+        proteinCleared: draft.proteinCleared,
+      }
+    } else {
       intakePrefill.value = null
-      return
     }
 
-    applyIntakeDraft(draft)
-    intakePrefill.value = {
-      orderId: intake.orderId,
-      dateText: formatIntakeOrderDate(intake.orderCreatedAt),
-      adjusted:
-        draft.proteinCleared ||
-        draft.recipeQuantity !== Number(intake.recipeQuantity),
-      proteinCleared: draft.proteinCleared,
-    }
-  } catch {
-    // 静默：请求本身带 silent，拦截器不弹错；页面保持空白，员工照常从零填
-    if (seq === intakeRequestSeq) {
-      intakePrefill.value = null
-    }
+    // 档案过敏与上次答卷合并（档案过敏优先级永远最高）
+    const mergedAllergy = mergeAllergyPrefill(
+      extractArchiveAllergies(archiveOverview.value),
+      draft,
+    )
+    form.allergyStatus = mergedAllergy.allergyStatus
+    form.allergyText = mergedAllergy.allergyText
+    allergySource.value = mergedAllergy.source
   } finally {
     if (seq === intakeRequestSeq) {
       intakeLoadingForDog = ''
+      archiveLoading.value = false
     }
   }
 }
 
-/**
- * 选中一只狗之后的统一处理。
- *
- * 换狗必须先清空上一只狗的答案再读 —— 否则会出现
- * 「A 的过敏 + B 的肠胃」这种拼出来的脏表单。
- * 同一只狗再点一次（比如列表刷新）不清空，避免抹掉员工刚改的内容。
- */
+async function reloadCurrentArchive() {
+  const dogId = form.dogId
+  if (!dogId) return
+
+  const seq = intakeRequestSeq
+  archiveLoading.value = true
+  archiveLoadError.value = ''
+  try {
+    const data = await dogApi.getHealthOverview(dogId, false)
+    if (seq !== intakeRequestSeq || form.dogId !== dogId) return
+    archiveOverview.value = data
+  } catch (error) {
+    if (seq !== intakeRequestSeq || form.dogId !== dogId) return
+    archiveLoadError.value = getApiErrorMessage(
+      error,
+      '加载狗狗档案失败，请重试',
+    )
+  } finally {
+    if (seq === intakeRequestSeq && form.dogId === dogId) {
+      archiveLoading.value = false
+    }
+  }
+}
+
+function handleArchiveAllergySaved(savedAllergyFoods: string) {
+  if (archiveOverview.value?.dog) {
+    archiveOverview.value = {
+      ...archiveOverview.value,
+      dog: {
+        ...archiveOverview.value.dog,
+        allergyFoods: savedAllergyFoods,
+      },
+    }
+  }
+  const archiveTerms = extractArchiveAllergies(archiveOverview.value)
+  if (archiveTerms.length > 0) {
+    const merged = mergeAllergyPrefill(archiveTerms, {
+      allergyStatus: form.allergyStatus,
+      allergyText: form.allergyText,
+    })
+    form.allergyStatus = merged.allergyStatus
+    form.allergyText = merged.allergyText
+    allergySource.value = 'ARCHIVE'
+  }
+}
+
+function applyMedicalAvoidHint() {
+  const hint = visibleMedicalAvoidHint.value
+  if (!hint) return
+  form.allergyStatus = 'HAS_ALLERGY'
+  form.allergyText = hint.suggestedAllergyText
+  allergySource.value = 'MEDICAL_HINT'
+}
+
 function handleDogSelected(dogId: string, changed: boolean) {
   if (changed) {
     resetIntakeState()
@@ -1333,18 +1899,16 @@ function handleDogSelected(dogId: string, changed: boolean) {
     intakeLoadedForDog.value === dogId ||
     intakeLoadingForDog === dogId
   ) {
-    // 同一只狗：已经读过 / 正在读 → 不再发请求，避免覆盖员工刚改的内容
     return
   }
-  void loadLastIntake(dogId)
+  void loadDogContext(dogId)
 }
 
-/** 清空重填：保留顾客与狗狗，只把问卷恢复成空白 */
 function clearIntakePrefill() {
   intakeRequestSeq += 1
   intakeLoadedForDog.value = form.dogId
-  resetIntakeFields()
   intakePrefill.value = null
+  resetIntakeFields()
 }
 
 function openDogArchive() {
@@ -1364,7 +1928,6 @@ async function loadConfig() {
     config.maxRecipeQuantity = Number(data.maxRecipeQuantity) || 5
     configLoaded.value = true
   } catch {
-    // 配置读取失败不阻塞报价；提交时后端仍会按真实配置校验
     configLoaded.value = false
   }
 }
@@ -1395,16 +1958,26 @@ function applyQuote(next: CustomRecipeQuote) {
     actualAmountTouched.value,
   )
   quote.value = next
-  // 赠送单金额恒为 0，不能被报价刷新改回 299
   if (syncAmount && !isGiftOrder.value) {
     form.payment.amount = next.payableAmount
   }
 }
 
 async function refreshQuote() {
-  const quantity = Number(form.recipeQuantity)
-  if (!Number.isInteger(quantity) || quantity < 1) {
+  const rawQty = form.recipeQuantity
+  if (rawQty === null || rawQty === undefined) {
+    quoteRequestSeq += 1
     quote.value = null
+    quoteError.value = ''
+    quoteLoading.value = false
+    return
+  }
+
+  const quantity = Number(rawQty)
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    quoteRequestSeq += 1
+    quote.value = null
+    quoteLoading.value = false
     return
   }
 
@@ -1431,19 +2004,26 @@ function onActualAmountChange() {
   actualAmountTouched.value = true
 }
 
-/**
- * 切换「正常收款 / 赠送」。
- *
- * 两个方向都必须清理另一侧留下的字段，否则会出现
- * 「赠送单里还挂着一笔 299 的实收」「正常单里还留着赠送原因」这种脏数据。
- */
-function onSettlementChange(value: boolean) {
+function onCollectedChange(collected: boolean | string | number | undefined) {
+  actualAmountTouched.value = false
+  form.payment.externalRef = ''
+  form.payment.overrideReason = ''
+  if (collected === true) {
+    if (!form.payment.channel) {
+      form.payment.channel = 'OFFLINE_WECHAT'
+    }
+    form.payment.amount = quote.value?.payableAmount ?? null
+  } else {
+    form.payment.amount = quote.value?.payableAmount ?? null
+  }
+}
+
+function onSettlementChange(value: boolean | string | number | undefined) {
   actualAmountTouched.value = false
   form.payment.externalRef = ''
   form.payment.overrideReason = ''
 
   if (value === true) {
-    // 赠送一定是已成交：不能挂成待付款的 0 元单
     form.payment.collected = true
     form.payment.amount = 0
     return
@@ -1451,31 +2031,50 @@ function onSettlementChange(value: boolean) {
 
   form.payment.giftReason = ''
   form.payment.giftNote = ''
-  form.payment.amount = quote.value?.payableAmount ?? 0
+  form.payment.amount = quote.value?.payableAmount ?? null
 }
 
 watch(
   () => form.recipeQuantity,
-  () => {
+  (nextQty) => {
+    if (nextQty === null || nextQty === undefined) {
+      form.requestedProteinCodes = []
+    } else if (
+      proteinMode.value === 'SELF' &&
+      form.requestedProteinCodes.length > nextQty
+    ) {
+      // 份数从多改少（如 3 → 1）时自动裁剪超出的主蛋白，不残留非法提交态
+      form.requestedProteinCodes = form.requestedProteinCodes.slice(0, nextQty)
+    }
     void refreshQuote()
   },
 )
 
 watch(maxQuantity, (max) => {
-  if (form.recipeQuantity > max) {
+  if (form.recipeQuantity !== null && form.recipeQuantity > max) {
     form.recipeQuantity = max
   }
-  /**
-   * 配置读回来后上限可能从 5 变成 1：份数被压下来了，但主蛋白还挂着
-   * "上次选了 3 种" —— 表单从此必然提交失败。这里跟着清空，让员工重选。
-   */
   if (
     proteinMode.value === 'SELF' &&
+    form.recipeQuantity !== null &&
     form.requestedProteinCodes.length !== form.recipeQuantity
   ) {
-    form.requestedProteinCodes = []
+    form.requestedProteinCodes = form.requestedProteinCodes.slice(
+      0,
+      form.recipeQuantity,
+    )
   }
 })
+
+// ===== 缺项定位跳转 + 高亮脉冲 =====
+
+function scrollToSection(sectionId: string) {
+  const el = document.getElementById(sectionId)
+  if (!el) return
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  el.classList.add('target-pulse')
+  setTimeout(() => el.classList.remove('target-pulse'), 1400)
+}
 
 // ===== 新建代客客户 =====
 
@@ -1535,6 +2134,8 @@ async function submitGuestCustomer() {
     form.customerId = item.id
     form.dogId = ''
     dogs.value = []
+    searchOpen.value = true
+    resetIntakeState()
     guestDialogVisible.value = false
     ElMessage.success('代客客户已创建，请继续新建或选择狗狗')
   } catch (error) {
@@ -1544,7 +2145,7 @@ async function submitGuestCustomer() {
   }
 }
 
-// ===== 给代客客户建狗 =====
+// ===== 给代客客户建狗（含过敏食物） =====
 
 const dogDialogVisible = ref(false)
 const dogSaving = ref(false)
@@ -1562,6 +2163,7 @@ const dogForm = reactive({
   lifeStageOverride: LifeStageOverride.NONE,
   sizeClassOverride: null as DogSizeCategory | null,
   mealsPerDay: 2,
+  allergyFoods: '',
   medicalHistory: '',
 })
 const dogRules: FormRules = {
@@ -1593,6 +2195,7 @@ function openDogDialog() {
   dogForm.lifeStageOverride = LifeStageOverride.NONE
   dogForm.sizeClassOverride = null
   dogForm.mealsPerDay = 2
+  dogForm.allergyFoods = ''
   dogForm.medicalHistory = ''
   dogDialogVisible.value = true
 }
@@ -1625,6 +2228,7 @@ async function submitGuestDog() {
       lifeStageOverride: dogForm.lifeStageOverride,
       sizeClassOverride: dogForm.sizeClassOverride,
       mealsPerDay: Number(dogForm.mealsPerDay),
+      allergyFoods: dogForm.allergyFoods.trim() || null,
       medicalHistory: dogForm.medicalHistory.trim() || null,
     })
     dogDialogVisible.value = false
@@ -1641,6 +2245,88 @@ async function submitGuestDog() {
   }
 }
 
+// ===== URL 带参直达预选（?customerId=...&dogId=...） =====
+
+async function preselectFromQuery(customerId: string, dogId: string) {
+  try {
+    const result = await customRecipeApi.listCustomerDogs(customerId)
+    const customerDogs = Array.isArray(result?.data) ? result.data : []
+    const matchedDog = customerDogs.find((dog) => dog.id === dogId)
+    if (!matchedDog) {
+      ElMessage.warning('未找到指定的顾客或狗狗档案，请手动搜索选择')
+      searchOpen.value = true
+      return
+    }
+
+    let customerName = String(matchedDog.ownerNickname || '').trim() || '未命名顾客'
+    let customerPhone: string | null = matchedDog.ownerPhone ?? null
+    let role = 'CUSTOMER'
+    let isInternal = false
+    let source: CustomerSource = 'EXISTING'
+
+    // 若是无手机号顾客或需要辨别内部账号，轻量补齐一次角色/代客信息（失败不阻塞预选）
+    if (customerName !== '未命名顾客') {
+      try {
+        const searchRes = await customRecipeApi.searchAssistedCustomerDogs(
+          customerName,
+          true,
+        )
+        const card = (searchRes?.items ?? []).find(
+          (item) => item.id === customerId,
+        )
+        if (card) {
+          customerName = String(card.name || '').trim() || customerName
+          customerPhone = card.phone ?? customerPhone
+          role = card.role || 'CUSTOMER'
+          isInternal = card.isInternal === true
+        } else if (!customerPhone) {
+          const guestRes = await customRecipeApi.searchGuestCustomers(
+            customerName,
+          )
+          const guest = (guestRes?.items ?? []).find(
+            (item) => item.id === customerId,
+          )
+          if (guest) {
+            source = 'GUEST'
+            customerName = guest.name || customerName
+            customerPhone = guest.phone ?? null
+          }
+        }
+      } catch {
+        // 辅助识别失败不影响直接选中狗狗
+      }
+    }
+
+    selectedCustomer.value = {
+      id: customerId,
+      name: customerName,
+      phone: customerPhone,
+      source,
+      role,
+      isInternal,
+      dogCount: customerDogs.length,
+    }
+    selectedDog.value = {
+      id: matchedDog.id,
+      name: matchedDog.name,
+      breedName: matchedDog.breedName || matchedDog.customBreedName || null,
+      ageText: formatDogAge(matchedDog.birthday),
+      weightText: formatDogWeight(matchedDog.currentWeightKg),
+    }
+    if (source === 'GUEST') {
+      customerMode.value = 'GUEST'
+      dogs.value = customerDogs
+    }
+    form.customerId = customerId
+    form.dogId = matchedDog.id
+    searchOpen.value = false
+    handleDogSelected(matchedDog.id, true)
+  } catch {
+    ElMessage.warning('未能带入指定的顾客或狗狗档案，请手动搜索选择')
+    searchOpen.value = true
+  }
+}
+
 // ===== 提交 =====
 
 async function submitOrder() {
@@ -1651,6 +2337,7 @@ async function submitOrder() {
     return
   }
 
+  const checklist = missingChecklist.value
   const issues = collectAssistedOrderIssues(form, {
     maxQuantity: maxQuantity.value,
     proteinMode: proteinMode.value,
@@ -1659,17 +2346,22 @@ async function submitOrder() {
   if (issues.length > 0) {
     submitError.value = issues.join('；')
     ElMessage.error(issues[0])
+    if (checklist[0]) {
+      scrollToSection(checklist[0].sectionId)
+    }
     return
   }
 
   if (!quote.value) {
     submitError.value = '请先获取服务端报价'
+    scrollToSection('sec-quantity')
     return
   }
 
   if (paymentValidationError.value) {
     submitError.value = paymentValidationError.value
     ElMessage.error(paymentValidationError.value)
+    scrollToSection('sec-payment')
     return
   }
 
@@ -1702,44 +2394,113 @@ function goBack() {
 
 onMounted(async () => {
   await Promise.allSettled([loadConfig(), loadIntakeOptions(), loadBreeds()])
-  await refreshQuote()
+
+  const qCustomerId = String(route.query.customerId || '').trim()
+  const qDogId = String(route.query.dogId || '').trim()
+  if (qCustomerId && qDogId) {
+    await preselectFromQuery(qCustomerId, qDogId)
+  }
 })
 </script>
 
 <style scoped>
 .assisted-order-page {
   padding: 16px;
-  max-width: 1180px;
+  max-width: 1440px;
+  margin: 0 auto;
 }
+
+.breadcrumb {
+  font-size: 12px;
+  color: #909399;
+  margin-bottom: 4px;
+}
+
 .page-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
+
 .page-header h2 {
   margin: 0;
   font-size: 20px;
+  color: #303133;
 }
+
 .subtitle {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   color: #909399;
   font-size: 13px;
-  max-width: 760px;
   line-height: 1.5;
 }
+
 .page-alert {
   margin-bottom: 12px;
 }
-.section-card {
-  margin-bottom: 14px;
+
+.workbench-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(340px, 1fr);
+  gap: 20px;
+  align-items: start;
 }
+
+.workbench-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.workbench-aside {
+  position: sticky;
+  top: 16px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (max-width: 1099px) {
+  .workbench-grid {
+    grid-template-columns: 1fr;
+  }
+  .workbench-aside {
+    position: static;
+  }
+}
+
+.section-card {
+  border-radius: 10px;
+}
+
 .section-header {
   display: flex;
   align-items: center;
   gap: 8px;
 }
+
+.section-header--between {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.section-header__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.section-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .step-badge {
   display: inline-flex;
   align-items: center;
@@ -1750,48 +2511,142 @@ onMounted(async () => {
   background: #409eff;
   color: #fff;
   font-size: 12px;
+  font-weight: 600;
 }
+
 .section-title {
   font-size: 15px;
   font-weight: 600;
+  color: #303133;
 }
+
 .section-hint {
   color: #909399;
   font-size: 12px;
-  margin-left: 4px;
 }
-.mode-row {
-  margin-bottom: 12px;
+
+.selected-identity {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid #b3d8ff;
+  background: #ecf5ff;
+  border-radius: 8px;
+  padding: 10px 14px;
 }
+
+.selected-identity__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.selected-identity__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  line-height: 1.75;
+}
+
+.selected-identity__label {
+  color: #909399;
+  font-size: 12px;
+}
+
+.selected-identity__name {
+  color: #303133;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.selected-identity__phone,
+.selected-identity__meta {
+  color: #606266;
+  font-size: 12px;
+}
+
+.selected-identity__empty {
+  color: #e6a23c;
+  font-size: 13px;
+}
+
+.selected-identity__warn {
+  color: #f56c6c;
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.identity-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.desktop-archive-tip {
+  font-size: 12px;
+  color: #409eff;
+  font-weight: 500;
+}
+
+.mobile-archive-btn {
+  display: none;
+}
+
+@media (max-width: 1099px) {
+  .desktop-archive-tip {
+    display: none;
+  }
+  .mobile-archive-btn {
+    display: inline-flex;
+  }
+}
+
+.search-area {
+  margin-top: 12px;
+}
+
+.mode-toolbar {
+  margin-bottom: 10px;
+}
+
 .search-row {
   display: flex;
   gap: 10px;
   align-items: center;
   flex-wrap: wrap;
 }
+
 .search-input {
-  width: 320px;
+  flex: 1;
+  min-width: 240px;
 }
+
 .result-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 10px;
   margin-top: 12px;
 }
+
 .customer-option {
   border: 1px solid #dcdfe6;
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 10px 12px;
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
 }
+
 .customer-option:hover {
   border-color: #409eff;
 }
+
 .customer-option--on {
   border-color: #409eff;
   background: #ecf5ff;
 }
+
 .customer-main {
   font-weight: 600;
   color: #303133;
@@ -1799,13 +2654,153 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
 }
+
 .customer-meta {
   color: #606266;
   font-size: 12px;
   margin-top: 4px;
   line-height: 1.5;
 }
-/* 「已带入上次答案」提示条（2026-11-16） */
+
+.result-dogs {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+
+.result-dog {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: #fff;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.result-dog:hover {
+  border-color: #409eff;
+  background: #f5f9ff;
+}
+
+.result-dog--on {
+  border-color: #409eff;
+  background: #d9ecff;
+}
+
+.result-dog__name {
+  font-weight: 600;
+  color: #303133;
+}
+
+.result-dog__meta {
+  color: #606266;
+  font-size: 12px;
+}
+
+.empty-hint {
+  color: #909399;
+  font-size: 13px;
+  padding: 8px 0;
+}
+
+.empty-hint.small {
+  padding: 6px 0;
+  font-size: 12px;
+}
+
+.owner-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #f5f7fa;
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin: 12px 0;
+  color: #303133;
+  font-size: 13px;
+}
+
+.dog-area {
+  min-height: 80px;
+}
+
+.dog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+}
+
+.dog-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #dcdfe6;
+  border-radius: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.dog-card:hover {
+  border-color: #409eff;
+}
+
+.dog-card--on {
+  border-color: #409eff;
+  background: #ecf5ff;
+}
+
+.dog-avatar {
+  background: #f0f2f5;
+  flex-shrink: 0;
+}
+
+.dog-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.dog-name {
+  font-weight: 600;
+  color: #303133;
+}
+
+.dog-meta,
+.dog-owner {
+  color: #606266;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dog-owner {
+  color: #909399;
+}
+
+/* 第二步：未选狗温柔锁与分层 */
+.intake-empty-guard {
+  padding: 28px 16px;
+  text-align: center;
+}
+
+.intake-empty-guard__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #606266;
+}
+
+.intake-empty-guard__desc {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #909399;
+}
+
 .intake-prefill {
   margin-bottom: 16px;
 }
@@ -1819,219 +2814,429 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  font-size: 13px;
+  gap: 12px;
+  font-size: 12px;
   color: #606266;
 }
 
-.identity-actions {
+.intake-block {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.selected-identity {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  border: 1px solid #b3d8ff;
-  background: #ecf5ff;
-  border-radius: 6px;
-  padding: 12px 14px;
-  margin-bottom: 14px;
+.intake-block--core {
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid #ebeef5;
 }
-.selected-identity__body {
-  flex: 1;
+
+.intake-block__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #909399;
+}
+
+.core-row,
+.background-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 720px) {
+  .core-row,
+  .background-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.core-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
 }
-.selected-identity__row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  line-height: 1.8;
+
+.field-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
 }
-.selected-identity__label {
+
+.field-label--warn {
+  color: #e6a23c;
+}
+
+.required-star {
+  color: #f56c6c;
+  margin-right: 2px;
+}
+
+.field-sub-hint {
+  font-size: 12px;
   color: #909399;
+  line-height: 1.5;
+}
+
+.warn-text {
+  color: #e6a23c;
   font-size: 12px;
 }
-.selected-identity__name {
+
+.pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 8px;
+  border: 1px solid #dcdfe6;
+  background: #f5f7fa;
   color: #303133;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pill-btn:hover {
+  border-color: #409eff;
+}
+
+.pill-btn--active {
+  background: #409eff;
+  border-color: #409eff;
+  color: #fff;
+}
+
+.pill-btn--allergen {
+  border-color: #f56c6c;
+  background: #fef0f0;
+  color: #c45656;
+}
+
+.pill-btn--allergen-active {
+  background: #f56c6c;
+  border-color: #f56c6c;
+  color: #fff;
+}
+
+.allergen-chip {
+  font-size: 11px;
   font-weight: 600;
 }
-.selected-identity__phone,
-.selected-identity__meta {
-  color: #606266;
-  font-size: 13px;
+
+.protein-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
-.selected-identity__empty {
-  color: #e6a23c;
-  font-size: 13px;
+
+.protein-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
-.selected-identity__warn {
+
+.protein-allergy-alert {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #fef0f0;
+  border: 1px solid #fde2e2;
   color: #f56c6c;
   font-size: 12px;
-  margin-top: 2px;
-}
-.result-dogs {
-  margin-top: 10px;
-  display: grid;
-  gap: 8px;
-}
-.result-dog {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
-  padding: 8px 10px;
-  transition: border-color 0.15s, background 0.15s;
-}
-.result-dog:hover {
-  border-color: #409eff;
-  background: #f5f9ff;
-}
-.result-dog--on {
-  border-color: #409eff;
-  background: #d9ecff;
-}
-.result-dog__name {
   font-weight: 600;
-  color: #303133;
 }
-.result-dog__meta {
-  color: #606266;
-  font-size: 12px;
+
+.allergy-panel {
+  border: 1px solid #ebeef5;
+  background: #fafafa;
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
-.empty-hint.small {
-  padding: 6px 0;
-  font-size: 12px;
-}
-.owner-banner {
+
+.allergy-panel__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  background: #f5f7fa;
-  border-radius: 6px;
-  padding: 10px 12px;
-  margin-bottom: 12px;
-  color: #303133;
-  font-size: 13px;
-}
-.dog-area {
-  min-height: 80px;
-}
-.dog-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 10px;
+  flex-wrap: wrap;
 }
-.dog-card {
+
+.allergy-panel__title-wrap {
   display: flex;
   align-items: center;
-  gap: 12px;
-  border: 1px solid #dcdfe6;
+  gap: 8px;
+}
+
+.allergy-panel__input {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.medical-avoid-hint {
+  border: 1px solid #f3d19e;
+  background: #fdf6ec;
   border-radius: 6px;
-  padding: 10px 12px;
-  cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
-}
-.dog-card:hover {
-  border-color: #409eff;
-}
-.dog-card--on {
-  border-color: #409eff;
-  background: #ecf5ff;
-}
-.dog-avatar {
-  background: #f0f2f5;
-  flex-shrink: 0;
-}
-.dog-body {
-  flex: 1;
-  min-width: 0;
-}
-.dog-name {
-  font-weight: 600;
-  color: #303133;
-}
-.dog-meta,
-.dog-owner {
-  color: #606266;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
   font-size: 12px;
-  line-height: 1.6;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: #b88230;
 }
-.dog-owner {
+
+.medical-avoid-hint__sub {
   color: #909399;
 }
-.empty-hint {
-  color: #909399;
-  font-size: 13px;
-  padding: 10px 0;
-}
-.field-hint {
-  color: #909399;
-  font-size: 12px;
-  margin-left: 10px;
-}
-.field-warn {
-  color: #e6a23c;
-  font-size: 12px;
-  margin-left: 10px;
-}
-.block-hint {
-  display: block;
-  margin-left: 0;
-  margin-top: 4px;
-}
-.protein-block {
-  width: 100%;
-}
+
 .other-input {
-  width: 320px;
-  margin-left: 10px;
+  margin-top: 6px;
 }
-.intake-form .el-form-item,
-.payment-form .el-form-item {
-  margin-bottom: 18px;
-}
+
+/* 第三步：收款 */
 .quote-area {
-  min-height: 60px;
+  min-height: 44px;
 }
+
 .payable {
   color: #f56c6c;
   font-size: 18px;
   font-weight: 600;
 }
-/* 赠送单：金额恒为 0，不能被看成「打错价」 */
-.gift-amount {
-  color: #67c23a;
-  font-size: 18px;
-  font-weight: 600;
-}
+
 .gift-badge-line {
   display: flex;
   align-items: center;
   gap: 10px;
   margin-top: 10px;
 }
+
 .muted {
   color: #909399;
   font-size: 12px;
 }
-.submit-error {
-  margin-bottom: 12px;
+
+.payment-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
 }
-.footer-actions {
+
+.paid-details-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #ebeef5;
+}
+
+.gift-details-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #ebeef5;
+}
+
+@media (max-width: 720px) {
+  .payment-grid,
+  .paid-details-grid,
+  .gift-details-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.override-wrap {
+  margin-top: 12px;
   display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding-bottom: 24px;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-warn {
+  color: #e6a23c;
+  font-size: 12px;
+}
+
+.unpaid-notice {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #f5f7fa;
+  border: 1px solid #ebeef5;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #606266;
+}
+
+/* 右侧：本单核对与提交 */
+.summary-card {
+  background: #fff;
+  border: 1px solid #e4e7ed;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.summary-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.summary-card__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.summary-card__body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.summary-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.summary-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.summary-row__label {
+  color: #909399;
+}
+
+.summary-row__val {
+  font-weight: 500;
+  color: #303133;
+  text-align: right;
+}
+
+.summary-row__val--muted {
+  color: #909399;
+  font-weight: 400;
+}
+
+.summary-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-top: 10px;
+  border-top: 1px solid #ebeef5;
+}
+
+.summary-total__label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.summary-total__value {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.summary-total__value--paid {
+  color: #f56c6c;
+}
+
+.summary-total__value--pending {
+  color: #e6a23c;
+}
+
+.summary-total__value--gift {
+  color: #67c23a;
+}
+
+.summary-total__sub {
+  text-align: right;
+  font-size: 11px;
+  color: #909399;
+}
+
+.missing-checklist {
+  border: 1px solid #fde2e2;
+  background: #fef0f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.missing-checklist__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #f56c6c;
+}
+
+.missing-checklist__items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.missing-chip {
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid #f56c6c;
+  background: #fff;
+  color: #f56c6c;
+  cursor: pointer;
+}
+
+.missing-chip:hover {
+  background: #f56c6c;
+  color: #fff;
+}
+
+.submit-error {
+  margin-bottom: 0;
+}
+
+.summary-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.submit-btn,
+.cancel-btn {
+  width: 100%;
+  margin-left: 0 !important;
+}
+
+.target-pulse {
+  outline: 2px solid #e6a23c;
+  outline-offset: 2px;
+  transition: outline-color 0.3s ease;
 }
 </style>

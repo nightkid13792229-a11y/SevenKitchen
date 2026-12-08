@@ -1,9 +1,10 @@
 import type {
+  AssessmentOverrideSource,
   AssessmentTargetOverride,
   FediafAssessmentTarget,
 } from '../../../domain/recipe-designer/types';
 import { convertNutrientValue } from '../../../domain/recipe-designer/unit-conversion';
-import type { AgentNutritionPlan } from './propose-plan';
+import type { AgentNutritionPlan, AgentPlanConstraint } from './propose-plan';
 
 const KEY_ALIASES: Record<string, string[]> = {
   fat: ['fat', 'crudeFat'],
@@ -33,10 +34,33 @@ export function buildPlanTargetOverrides(
   plan: AgentNutritionPlan,
   targets: FediafAssessmentTarget[],
 ): PlanTargetResolution {
+  return buildConstraintTargetOverrides(plan.constraints, targets, 'PLAN');
+}
+
+/**
+ * 把通用食谱设计期口头微调目标（workingTargets）翻译成评估引擎 target overrides，
+ * 标记为 `overrideSource: 'WORKING_TARGET'`，仅用于编辑期与 Agent 配比。
+ */
+export function buildWorkingTargetOverrides(
+  workingTargets: AgentPlanConstraint[],
+  targets: FediafAssessmentTarget[],
+): PlanTargetResolution {
+  return buildConstraintTargetOverrides(
+    workingTargets,
+    targets,
+    'WORKING_TARGET',
+  );
+}
+
+function buildConstraintTargetOverrides(
+  constraints: AgentPlanConstraint[],
+  targets: FediafAssessmentTarget[],
+  overrideSource: AssessmentOverrideSource,
+): PlanTargetResolution {
   const overrides: AssessmentTargetOverride[] = [];
   const unsupported: Array<{ key: string; reason: string }> = [];
 
-  for (const constraint of plan.constraints) {
+  for (const constraint of constraints) {
     if (constraint.min === null && constraint.max === null) continue;
     const unit = constraint.unit.trim().toUpperCase();
     let basis: 'DM' | 'PER_1000_KCAL';
@@ -124,14 +148,22 @@ export function buildPlanTargetOverrides(
               : undefined
         : undefined;
 
+    const resolvedSource =
+      overrideSource === 'WORKING_TARGET'
+        ? constraint.source?.trim() || '营养师本次调整指定'
+        : constraint.source;
+
     overrides.push({
       nutrientKey: base.nutrientKey,
       basis,
       minValue,
       maxValue,
       unit: targetUnit,
-      citationId: constraint.citationId ?? 'plan',
-      ...(constraint.source ? { source: constraint.source } : {}),
+      citationId:
+        constraint.citationId ??
+        (overrideSource === 'WORKING_TARGET' ? 'working_target' : 'plan'),
+      overrideSource,
+      ...(resolvedSource ? { source: resolvedSource } : {}),
       ...(constraint.basis ? { basisLabel: constraint.basis } : {}),
       explicitMin: constraint.min !== null,
       explicitMax: constraint.max !== null,

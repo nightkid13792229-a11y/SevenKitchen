@@ -174,9 +174,15 @@ import {
   toAgentDogRecipeHistory,
 } from './agent/dog-history';
 import type { AgentDogRecipeHistoryContext } from './agent/dog-history';
-import { buildPlanTargetOverrides } from './agent/plan-target-overrides';
+import {
+  buildPlanTargetOverrides,
+  buildWorkingTargetOverrides,
+} from './agent/plan-target-overrides';
 import { buildPublishedClinicalAdjustments } from '../../domain/recipe-designer/published-nutrition-report';
-import type { AgentNutritionPlan } from './agent/propose-plan';
+import type {
+  AgentNutritionPlan,
+  AgentPlanConstraint,
+} from './agent/propose-plan';
 import { AllergenVocabularyService } from '../health/allergen-vocabulary.service';
 import { IngredientPreparationHistoryService } from '../recipe/ingredient-preparation-history.service';
 import { isPreparationRequiredFoodCategory } from '../../domain/recipe-designer/preparation-field.constants';
@@ -6336,7 +6342,9 @@ export class RecipeDesignerService {
 
     let report: unknown;
     try {
-      const assessment = await this.assessLoadedDraft(draft);
+      const assessment = await this.assessLoadedDraft(draft, undefined, {
+        mode: 'PUBLISH_REPORT',
+      });
       const detailedData =
         await this.buildPublishedNutritionDetailedDataForDraft(
           draft,
@@ -8718,6 +8726,9 @@ export class RecipeDesignerService {
             minValue: kcalBase.minValue,
             maxValue: kcalBase.maxValue,
             overriddenByPlan: true,
+            ...(override.overrideSource
+              ? { overrideSource: override.overrideSource }
+              : {}),
             baseMinValue: kcalBase.minValue,
             baseMaxValue: kcalBase.maxValue,
             ...(override.source ? { planSource: override.source } : {}),
@@ -8744,6 +8755,9 @@ export class RecipeDesignerService {
         minValue,
         maxValue,
         overriddenByPlan: true,
+        ...(override.overrideSource
+          ? { overrideSource: override.overrideSource }
+          : {}),
         baseMinValue: base.minValue,
         baseMaxValue: base.maxValue,
         ...(override.source ? { planSource: override.source } : {}),
@@ -8755,16 +8769,20 @@ export class RecipeDesignerService {
 
   /**
    * 按草稿绑定 AI 会话的生效临床方案，把疾病特异性约束叠加到 FEDIAF 基线目标上。
+   * - `mode = 'DESIGN'`（默认）：叠加已生效正式 `plan` 以及设计期 `workingTargets`（正式方案优先，不覆盖同营养素硬约束）；
+   * - `mode = 'PUBLISH_REPORT'`：仅叠加已生效正式 `plan`，严格忽略 `workingTargets`，保证 C 端营养报告纯净。
    * 未绑定会话、方案尚未确认或换算异常时安全退回基线目标，不阻断编辑与评估。
    */
   async resolveEffectiveTargetsForDraft(
     draftId: string | undefined | null,
     baseTargets: FediafAssessmentTarget[],
+    options?: { mode?: 'DESIGN' | 'PUBLISH_REPORT' },
   ): Promise<FediafAssessmentTarget[]> {
     const id = String(draftId ?? '').trim();
     if (!id || typeof this.prisma.recipeDesignAgentSession?.findFirst !== 'function') {
       return baseTargets;
     }
+    const mode = options?.mode ?? 'DESIGN';
     try {
       const session = await this.prisma.recipeDesignAgentSession.findFirst({
         where: { designRecipeId: id },
@@ -8773,22 +8791,50 @@ export class RecipeDesignerService {
           plan: true,
           planConfirmedAt: true,
           phase: true,
+          workingTargets: true,
         },
       });
-      if (!session || (!session.planConfirmedAt && session.phase !== 'DESIGN')) {
+      if (!session) {
         return baseTargets;
       }
+
       const plan = session.plan as unknown as AgentNutritionPlan | null;
-      if (!plan || !Array.isArray(plan.constraints) || plan.constraints.length === 0) {
-        return baseTargets;
+      const hasActivePlan = Boolean(
+        (session.planConfirmedAt || session.phase === 'DESIGN') &&
+          plan &&
+          Array.isArray(plan.constraints) &&
+          plan.constraints.length > 0,
+      );
+      const planOverrides = hasActivePlan
+        ? buildPlanTargetOverrides(plan!, baseTargets).overrides
+        : [];
+
+      const workingTargetsRaw = session.workingTargets;
+      const hasWorkingTargets =
+        mode === 'DESIGN' &&
+        session.phase === 'DESIGN' &&
+        Array.isArray(workingTargetsRaw) &&
+        workingTargetsRaw.length > 0;
+      let workingOverrides: AssessmentTargetOverride[] = [];
+      if (hasWorkingTargets) {
+        const coveredKeys = new Set(
+          planOverrides.map((override) => override.nutrientKey.toLowerCase()),
+        );
+        workingOverrides = buildWorkingTargetOverrides(
+          workingTargetsRaw as unknown as AgentPlanConstraint[],
+          baseTargets,
+        ).overrides.filter(
+          (override) => !coveredKeys.has(override.nutrientKey.toLowerCase()),
+        );
       }
-      const resolution = buildPlanTargetOverrides(plan, baseTargets);
-      if (resolution.overrides.length === 0) {
+
+      const combinedOverrides = [...planOverrides, ...workingOverrides];
+      if (combinedOverrides.length === 0) {
         return baseTargets;
       }
       return this.applyAssessmentTargetOverrides(
         baseTargets,
-        resolution.overrides,
+        combinedOverrides,
       );
     } catch (error) {
       this.logger.warn(
@@ -11335,8 +11381,24 @@ export class RecipeDesignerService {
     draft: DesignRecipeWithItems,
     assessment?: DesignRecipeAssessmentResult,
   ) {
+    const hasWorkingTargetOverride = Boolean(
+      assessment?.groupedEntries?.some(
+        (entry) =>
+          entry.overrideSource === 'WORKING_TARGET' ||
+          entry.details?.some(
+            (detail) => detail.overrideSource === 'WORKING_TARGET',
+          ),
+      ) ||
+        assessment?.entries?.some(
+          (entry) => entry.overrideSource === 'WORKING_TARGET',
+        ),
+    );
     const resolvedAssessment =
-      assessment ?? (await this.assessLoadedDraft(draft));
+      assessment && !hasWorkingTargetOverride
+        ? assessment
+        : await this.assessLoadedDraft(draft, undefined, {
+            mode: 'PUBLISH_REPORT',
+          });
 
     if (resolvedAssessment.energyDensityKcalPerKg === null) {
       throw new BadRequestException('缺少能量数据，无法生成营养报告');
@@ -11542,7 +11604,9 @@ export class RecipeDesignerService {
     let assessment: DesignRecipeAssessmentResult | null = null;
     let assessmentError: string | null = null;
     try {
-      assessment = await this.assessLoadedDraft(draft);
+      assessment = await this.assessLoadedDraft(draft, undefined, {
+        mode: 'PUBLISH_REPORT',
+      });
     } catch (error) {
       assessmentError = this.resolveLaunchReadinessErrorMessage(error);
       this.logger.warn(
@@ -12068,7 +12132,7 @@ export class RecipeDesignerService {
             dryMatterEntry?.currentValue ?? null,
           ),
       status: entry.status,
-      ...(entry.overriddenByPlan
+      ...(entry.overriddenByPlan && entry.overrideSource !== 'WORKING_TARGET'
         ? {
             overriddenByPlan: true,
             baseMinLabel: this.formatPublishedNutrientValue(
@@ -12381,12 +12445,14 @@ export class RecipeDesignerService {
   private async assessLoadedDraft(
     draft: DesignRecipeWithItems,
     targets?: FediafAssessmentTarget[],
+    options?: { mode?: 'DESIGN' | 'PUBLISH_REPORT' },
   ): Promise<DesignRecipeAssessmentResult> {
     const resolvedTargets =
       targets ??
       (await this.resolveEffectiveTargetsForDraft(
         draft.id,
         await this.targetProvider.getTargets(draft.fediafDogScenario),
+        options,
       ));
 
     return assessRecipeDraft({

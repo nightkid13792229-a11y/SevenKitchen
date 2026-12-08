@@ -876,6 +876,7 @@ function assessTarget(
     ...(target.overriddenByPlan
       ? {
           overriddenByPlan: true,
+          ...(target.overrideSource ? { overrideSource: target.overrideSource } : {}),
           baseMinValue: target.baseMinValue ?? null,
           baseMaxValue: target.baseMaxValue ?? null,
           planSource: target.planSource ?? null,
@@ -944,8 +945,10 @@ function resolvePlanDryMatterTarget(
   }
 
   const energyDensityKcalPerKg = Math.round(dryMatterEnergyKcalPer100g * 10);
+  const rawLabelPrefix =
+    target.overrideSource === 'WORKING_TARGET' ? '原调整目标' : '原临床约束';
   const rawSuffix = dmOverride.rawLabel
-    ? `原临床约束 ${dmOverride.rawLabel}，按干物质热密 ${energyDensityKcalPerKg} kcal/kg 换算`
+    ? `${rawLabelPrefix} ${dmOverride.rawLabel}，按干物质热密 ${energyDensityKcalPerKg} kcal/kg 换算`
     : `按干物质热密 ${energyDensityKcalPerKg} kcal/kg 换算`;
   const combinedBasis = target.planBasis
     ? `${target.planBasis}（${rawSuffix}）`

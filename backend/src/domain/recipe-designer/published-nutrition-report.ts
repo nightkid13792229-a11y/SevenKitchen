@@ -150,12 +150,14 @@ export function buildPublishedNutritionReport(input: {
 export function buildPublishedClinicalAdjustments(
   assessment: DesignRecipeAssessmentResult,
 ): PublishedClinicalAdjustmentRow[] {
+  const isFormalPlanOverride = (entry: AssessmentEntry): boolean =>
+    Boolean(entry.overriddenByPlan && entry.overrideSource !== 'WORKING_TARGET');
   const rows: PublishedClinicalAdjustmentRow[] = [];
   for (const group of assessment.groupedEntries ?? []) {
-    const entry = group.overriddenByPlan
+    const entry = isFormalPlanOverride(group)
       ? group
-      : group.details?.find((detail) => detail.overriddenByPlan);
-    if (!entry || !entry.overriddenByPlan) continue;
+      : group.details?.find((detail) => isFormalPlanOverride(detail));
+    if (!entry) continue;
 
     const ratio = isRatioEntry(entry);
     const unitWithBasis = formatClinicalAdjustmentUnit(entry);
@@ -442,7 +444,7 @@ function buildNutrientReportRow(
       ? ''
       : formatReportNumber(dryMatterEntry?.currentValue ?? null),
     status: entry.status,
-    ...(entry.overriddenByPlan
+    ...(entry.overriddenByPlan && entry.overrideSource !== 'WORKING_TARGET'
       ? {
           overriddenByPlan: true,
           baseMinLabel: formatNutrientValue(entry.baseMinValue ?? null, ratio),

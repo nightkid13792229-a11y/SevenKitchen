@@ -26,6 +26,8 @@ export type AssessmentNutrientCategory = AssessmentCategory;
 
 export type NutrientCalculation = 'SUM' | 'RATIO';
 
+export type AssessmentOverrideSource = 'PLAN' | 'WORKING_TARGET';
+
 export interface FediafAssessmentTarget {
   nutrientKey: string;
   label: string;
@@ -41,6 +43,7 @@ export interface FediafAssessmentTarget {
   fieldPaths: readonly string[];
   calculation?: NutrientCalculation;
   overriddenByPlan?: boolean;
+  overrideSource?: AssessmentOverrideSource;
   baseMinValue?: number | null;
   baseMaxValue?: number | null;
   planSource?: string | null;
@@ -69,6 +72,7 @@ export interface AssessmentTargetOverride {
   unit?: string;
   /** 必须来自本次会话的检索结果 */
   citationId: string;
+  overrideSource?: AssessmentOverrideSource;
   source?: string | null;
   basisLabel?: string | null;
   explicitMin?: boolean;
@@ -128,6 +132,7 @@ export interface AssessmentEntry {
   missingAsZero?: boolean;
   contributors?: AssessmentNutrientContributor[];
   overriddenByPlan?: boolean;
+  overrideSource?: AssessmentOverrideSource;
   baseMinValue?: number | null;
   baseMaxValue?: number | null;
   planSource?: string | null;

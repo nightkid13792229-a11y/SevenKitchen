@@ -5857,6 +5857,8 @@ model RecipeDesignAgentSession {
   /// 已提交的营养方案（结构化约束）
   plan             Json?
   planConfirmedAt  DateTime?                 @map("plan_confirmed_at")
+  /// 通用食谱设计期口头微调目标（仅内部配比参考；绝不写入正式营养方案或 C 端报告）
+  workingTargets   Json?                     @map("working_targets")
   /// 跨单或同单沿用方案的来源草稿 ID
   planSourceDraftId String?                  @map("plan_source_draft_id")
   /// 确认方案时留存的犬只与健康上下文快照，供后续老狗回购比对变化

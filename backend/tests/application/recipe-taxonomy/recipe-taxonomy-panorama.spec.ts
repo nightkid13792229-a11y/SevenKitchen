@@ -168,6 +168,78 @@ describe('RecipeTaxonomy Panorama, Draft Direct-Write & Effective Shelf Context'
       );
     });
 
+    it('preserves other dirty releaseDraft fields while stripping taxonomy on DRAFT series, and batchClassify splits DRAFT vs PUBLIC', async () => {
+      const { prisma, service } = buildTaxonomyService({
+        businessStatus: 'DRAFT',
+        releaseDraft: {
+          name: '新改系列名',
+          taxonomy: [{ kindId: 'k-protein', nodeId: 'n-salmon' }],
+          touched: ['name', 'taxonomy'],
+        },
+        releaseDraftUpdatedAt: new Date('2026-12-08T00:00:00Z'),
+      });
+      prisma.recipeSeriesTaxonomy.findMany.mockResolvedValue([
+        { kindId: 'k-protein', nodeId: 'n-cod' },
+      ]);
+
+      await service.replaceSeriesLinks('s-1', ['n-cod'], 'staff-1');
+      const updateCall = prisma.recipeSeries.updateMany.mock.calls[0][0];
+      expect(updateCall.data.releaseDraft.name).toBe('新改系列名');
+      expect(updateCall.data.releaseDraft.touched).toEqual(['name']);
+      expect(updateCall.data.releaseDraft.taxonomy).toEqual([
+        { kindId: 'k-protein', nodeId: 'n-cod' },
+      ]);
+
+      // batchClassify mixed DRAFT + PUBLIC
+      prisma.recipeSeries.findMany = jest.fn().mockResolvedValue([
+        {
+          id: 's-draft',
+          name: '草稿系列',
+          status: 'ACTIVE',
+          businessStatus: 'DRAFT',
+          deletedAt: null,
+          designMode: 'CATALOG',
+          coverImageUrl: null,
+          coverTitle: null,
+          sellingPoint: null,
+          targetHealthTags: [],
+          releaseDraft: null,
+          releaseDraftUpdatedAt: null,
+        },
+        {
+          id: 's-pub',
+          name: '已上架系列',
+          status: 'ACTIVE',
+          businessStatus: 'PUBLIC',
+          deletedAt: null,
+          designMode: 'CATALOG',
+          coverImageUrl: null,
+          coverTitle: null,
+          sellingPoint: null,
+          targetHealthTags: [],
+          releaseDraft: null,
+          releaseDraftUpdatedAt: null,
+        },
+      ]);
+      prisma.recipeSeriesTaxonomy.createMany.mockClear();
+      prisma.recipeSeries.updateMany.mockClear();
+
+      await service.batchClassify(['s-draft', 's-pub'], ['n-cod'], 'staff-1');
+
+      expect(prisma.recipeSeriesTaxonomy.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            seriesId: 's-draft',
+            kindId: 'k-protein',
+            nodeId: 'n-cod',
+            createdBy: 'staff-1',
+          },
+        ],
+      });
+      expect(prisma.recipeSeries.updateMany).toHaveBeenCalledTimes(1);
+      expect(prisma.recipeSeries.updateMany.mock.calls[0][0].where.id).toBe('s-pub');
+    });
+
     it('keeps staging taxonomy in releaseDraft for PUBLIC CATALOG series without touching live recipe_series_taxonomy', async () => {
       const { prisma, service } = buildTaxonomyService({
         businessStatus: 'PUBLIC',
@@ -280,7 +352,7 @@ describe('RecipeTaxonomy Panorama, Draft Direct-Write & Effective Shelf Context'
       };
 
       const service = new RecipeTaxonomyService(prisma);
-      const panorama = await (service as any).getPanorama();
+      const panorama = await service.getPanorama();
 
       expect(panorama.summary).toEqual({
         publishedSeriesTotal: 2,
@@ -520,19 +592,33 @@ describe('RecipeTaxonomy Panorama, Draft Direct-Write & Effective Shelf Context'
 
       // Default (live only): sees n-salmon, hasHealthNeed = false
       const liveContext = await port.getSeriesShelfContext('s-pub');
-      expect((liveContext as any).hasHealthNeed).toBe(false);
+      expect(liveContext.hasHealthNeed).toBe(false);
       expect(liveContext.links.map((l) => l.nodeId)).toEqual(['n-salmon']);
 
       // Effective taxonomy: sees releaseDraft.taxonomy (n-cod + n-low-fat), hasHealthNeed = true
-      const effectiveContext = await (port as any).getSeriesShelfContext(
-        's-pub',
-        { useEffectiveTaxonomy: true },
-      );
+      const effectiveContext = await port.getSeriesShelfContext('s-pub', {
+        useEffectiveTaxonomy: true,
+      });
       expect(effectiveContext.hasHealthNeed).toBe(true);
-      expect(effectiveContext.links.map((l: any) => l.nodeId)).toEqual([
+      expect(effectiveContext.links.map((l) => l.nodeId)).toEqual([
         'n-cod',
         'n-low-fat',
       ]);
+
+      // Effective taxonomy when releaseDraft explicitly cleared taxonomy to []
+      prisma.recipeSeries.findUnique.mockResolvedValueOnce({
+        id: 's-pub',
+        businessStatus: 'PUBLIC',
+        releaseDraft: {
+          taxonomy: [],
+          touched: ['taxonomy'],
+        },
+      });
+      const clearedContext = await port.getSeriesShelfContext('s-pub', {
+        useEffectiveTaxonomy: true,
+      });
+      expect(clearedContext.hasHealthNeed).toBe(false);
+      expect(clearedContext.links).toEqual([]);
     });
   });
 });

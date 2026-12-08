@@ -340,6 +340,14 @@
           >
             确认付款
           </el-button>
+          <el-button
+            v-if="canReorderAssisted"
+            type="primary"
+            plain
+            @click="openAssistedReorder"
+          >
+            再来一单（代客下单）
+          </el-button>
           <!--
             线下收款单（2026-10-21 · 代客定制食谱订单 Task 5）。
 
@@ -735,6 +743,7 @@
 
 <script setup lang="ts">
 import { computed, h, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Document } from '@element-plus/icons-vue';
 import {
@@ -798,8 +807,26 @@ const props = defineProps<{
 
 const emit = defineEmits(['refresh', 'close']);
 
+const router = useRouter();
+
 /** 口径 2：交付 / 取消只允许管理员，前端按角色隐藏敏感按钮 */
 const isAdmin = useIsAdmin();
+
+const canReorderAssisted = computed(() =>
+  isAdmin.value
+  && Boolean((order.value?.customer?.id || order.value?.customerId) && (order.value?.dog?.id || order.value?.dogId))
+);
+
+const openAssistedReorder = () => {
+  const customerId = order.value?.customer?.id || order.value?.customerId;
+  const dogId = order.value?.dog?.id || order.value?.dogId;
+  if (!customerId || !dogId) return;
+  emit('close');
+  router.push({
+    path: '/custom-recipes/assisted-order',
+    query: { customerId, dogId },
+  });
+};
 
 // 状态
 const loading = ref(false);

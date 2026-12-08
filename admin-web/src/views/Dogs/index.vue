@@ -118,7 +118,7 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="操作" width="320" fixed="right" align="center">
+      <el-table-column label="操作" width="390" fixed="right" align="center">
         <template #default="{ row }">
           <el-button
             type="primary"
@@ -147,6 +147,17 @@
           >
             健康档案
           </el-button>
+          <template v-if="isAdmin && row.ownerId && row.id">
+            <el-divider direction="vertical" />
+            <el-button
+              type="warning"
+              size="small"
+              link
+              @click="handleAssistedOrder(row)"
+            >
+              代客下单
+            </el-button>
+          </template>
           <el-divider direction="vertical" />
           <el-button
             type="danger"
@@ -189,6 +200,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search } from '@element-plus/icons-vue'
 import { dogApi } from '@/api/dogs'
+import { useIsAdmin } from '@/composables/useAdminRole'
 import type { DogProfile, DogBreed } from '@/types/dog'
 import { calculateAge, ActivityLevelLabels, LifeStageLabels } from '@/types/dog'
 import { ActivityLevel, LifeStageOverride } from '@/types/dog'
@@ -196,6 +208,7 @@ import Breeds from '@/views/Breeds/index.vue'
 
 const router = useRouter()
 const route = useRoute()
+const isAdmin = useIsAdmin()
 
 const activeTab = ref<'dogs' | 'breeds'>(route.query.tab === 'breeds' ? 'breeds' : 'dogs')
 
@@ -294,6 +307,15 @@ const handleEdit = (row: DogProfile) => {
 /** 营养师端 · 某只狗的完整健康档案（第八期） */
 const handleHealth = (row: DogProfile) => {
   router.push(`/dogs/${row.id}/health`)
+}
+
+/** 管理员代客下单快捷入口 */
+const handleAssistedOrder = (row: DogProfile) => {
+  if (!row.ownerId || !row.id) return
+  router.push({
+    path: '/custom-recipes/assisted-order',
+    query: { customerId: row.ownerId, dogId: row.id },
+  })
 }
 
 const handleDelete = async (row: DogProfile) => {

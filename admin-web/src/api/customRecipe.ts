@@ -76,6 +76,8 @@ export interface CustomRecipeDeliveryHistoryItem {
 export interface CustomRecipeOrderDetail {
   id?: string
   orderId: string
+  customerId?: string
+  dogId?: string
   status: string
   /** 本单购买/应交付的份数；老订单没有这个字段，后端按 1 份处理（2026-10-21） */
   recipeQuantity?: number

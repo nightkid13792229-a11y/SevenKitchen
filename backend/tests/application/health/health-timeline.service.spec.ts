@@ -250,8 +250,16 @@ describe('HealthTimelineService', () => {
         {
           id: 'a1',
           allergen: '鸡肉',
+          certainty: 'CONFIRMED',
           notes: '皮肤瘙痒',
           createdAt: new Date('2025-12-01T00:00:00.000Z'),
+        },
+        {
+          id: 'a2',
+          allergen: '玉米',
+          certainty: 'RULED_OUT',
+          notes: '已排除',
+          createdAt: new Date('2025-12-02T00:00:00.000Z'),
         },
       ])
       prisma.vaccineRecord.findMany = jest.fn().mockResolvedValue([
@@ -269,12 +277,14 @@ describe('HealthTimelineService', () => {
       return prisma
     }
 
-    it('过敏排在最前（安全底线），并带上狗的档案信息', async () => {
+    it('过敏排在最前（安全底线），并带上狗的档案信息与 certainty', async () => {
       const service = new HealthTimelineService(buildSummaryPrisma())
       const summary = await service.getVisitSummary(CUSTOMER_ID, DOG_ID)
 
-      expect(summary.allergies).toHaveLength(1)
+      expect(summary.allergies).toHaveLength(2)
       expect(summary.allergies[0].allergen).toBe('鸡肉')
+      expect(summary.allergies[0].certainty).toBe('CONFIRMED')
+      expect(summary.allergies[1].certainty).toBe('RULED_OUT')
       expect(summary.dog.name).toBe('面包')
       expect(summary.dog.breedName).toBe('比熊')
       expect(summary.dog.gender).toBe('公')
@@ -364,7 +374,7 @@ describe('HealthTimelineService', () => {
       expect(summary.counts).toEqual({
         visits: 2,
         checkups: 1,
-        allergies: 1,
+        allergies: 2,
         vaccines: 1,
         weights: 2,
       })

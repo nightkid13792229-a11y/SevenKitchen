@@ -131,6 +131,21 @@ describe('正常收款 · 口径不变', () => {
     ).toThrow('实收金额与系统报价不一致时，必须填写原因');
   });
 
+  it('★ 未收款（collected: false）不要求渠道/金额，应收款落报价且不留假渠道', () => {
+    const result = resolvePayment({ collected: false }, 299);
+
+    expect(result).toEqual({
+      collected: false,
+      isGift: false,
+      giftReason: null,
+      giftNote: null,
+      channel: null,
+      amount: 299,
+      externalRef: null,
+      overrideReason: null,
+    });
+  });
+
   it('★ 正常收款不会被误标成赠送', () => {
     const result = resolvePayment({
       collected: true,

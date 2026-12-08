@@ -209,6 +209,22 @@ describe('AdminCustomRecipeController · 代客下单接口', () => {
     expect(assistedOrderService.create).not.toHaveBeenCalled();
   });
 
+  it('★ 未收款只传 { collected: false }（不传 channel/amount）→ DTO 放行并透传给 service', async () => {
+    const unpaidBody = validBody();
+    (unpaidBody as any).payment = { collected: false };
+
+    await post(unpaidBody, 'ADMIN').expect(201);
+
+    expect(assistedOrderService.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payment: expect.objectContaining({
+          collected: false,
+        }),
+      }),
+      'admin-1',
+    );
+  });
+
   it('★ 缺少收款信息 / 收款渠道非法 → 400，不调用 service', async () => {
     const missingPayment = validBody();
     delete (missingPayment as any).payment;

@@ -109,7 +109,7 @@ export interface StaffHealthOverview {
     medicalHistory: string;
   };
   counts: Record<string, number>;
-  allergies: { allergen: string; notes: string; date: string }[];
+  allergies: { allergen: string; notes: string; date: string; certainty?: string }[];
   ongoingConditions: any[];
   recentVisits: any[];
   recentCheckups: any[];

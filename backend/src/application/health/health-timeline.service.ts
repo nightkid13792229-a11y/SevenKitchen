@@ -60,7 +60,7 @@ export interface HealthVisitSummaryResponse {
     weightUpdatedAt: string | null
   }
   /** 安全底线：先给医生看过敏 */
-  allergies: { allergen: string; notes: string; date: string }[]
+  allergies: { allergen: string; notes: string; date: string; certainty?: string }[]
   /** 还没结束的病史（待确认 / 治疗中 / 慢性） */
   ongoingConditions: {
     id: string
@@ -330,6 +330,7 @@ export class HealthTimelineService {
         notes: record.notes || '',
         // 2026-10-04 第二期：检测日期优先，其次观察日期，最后才退回录入日期
         date: resolveAllergyDate(record),
+        certainty: record.certainty,
       })),
       ongoingConditions,
       recentVisits: medical.slice(0, SUMMARY_RECENT_LIMIT).map((record) => ({

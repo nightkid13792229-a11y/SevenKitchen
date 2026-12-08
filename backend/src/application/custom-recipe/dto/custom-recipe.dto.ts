@@ -439,7 +439,10 @@ export class CustomRecipeOrderDetailResponseDTO extends CustomRecipeOrderRespons
  * 记成微信支付会让取消/退款误走微信原路退回。
  */
 export class AssistedOrderPaymentDTO {
-  @ApiProperty({ description: '是否已收款：true 直接建已付款单' })
+  @ApiProperty({
+    description:
+      '是否已收款：true 直接建已付款单，false 建待付款单（非赠送单未收款时无需传渠道与实收）',
+  })
   @IsBoolean()
   collected!: boolean;
 
@@ -474,21 +477,25 @@ export class AssistedOrderPaymentDTO {
   giftNote?: string | null;
 
   @ApiPropertyOptional({
-    description: '线下收款渠道（不含 WECHAT_ONLINE）；赠送单可不填',
+    description: '线下收款渠道（不含 WECHAT_ONLINE）；赠送单或未收款单可不填',
     enum: ['OFFLINE_WECHAT', 'OFFLINE_ALIPAY', 'OTHER'],
+    nullable: true,
   })
   @IsOptional()
   @IsIn(['OFFLINE_WECHAT', 'OFFLINE_ALIPAY', 'OTHER'])
   channel?: string | null;
 
-  @ApiPropertyOptional({ description: '实际收到的金额（元）；赠送单可不填' })
+  @ApiPropertyOptional({
+    description: '实际收到的金额（元）；赠送单或未收款单可不填',
+    nullable: true,
+  })
   @IsOptional()
   @IsNumber()
   @Min(0)
   amount?: number | null;
 
   @ApiPropertyOptional({
-    description: '线下微信/支付宝流水号或备注（可选）',
+    description: '线下微信/支付宝流水号或备注（可选；未收款/赠送单不生效）',
     nullable: true,
   })
   @IsOptional()
@@ -497,7 +504,7 @@ export class AssistedOrderPaymentDTO {
   externalRef?: string | null;
 
   @ApiPropertyOptional({
-    description: '实收与系统报价不一致时的原因（不一致必填）',
+    description: '实收与系统报价不一致时的原因（已收款且金额不一致时必填）',
     nullable: true,
   })
   @IsOptional()

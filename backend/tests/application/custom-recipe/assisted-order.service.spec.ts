@@ -256,14 +256,10 @@ describe('AssistedOrderService', () => {
     expect(writtenData.paymentChannel).toBe('OFFLINE_ALIPAY');
   });
 
-  it('★ 未收款 → PENDING_PAYMENT，应付仍是报价，不写实收/渠道/确认时间', async () => {
+  it('★ 未收款（只传 collected: false，不传渠道和实收）→ PENDING_PAYMENT，应付仍是报价，不写实收/渠道/差异原因/确认时间，不写档案', async () => {
     const result = await submit({
       payment: {
         collected: false,
-        channel: 'OFFLINE_WECHAT',
-        amount: 538.2,
-        externalRef: null,
-        overrideReason: null,
       },
     });
 
@@ -271,6 +267,9 @@ describe('AssistedOrderService', () => {
       status: CustomRecipeStatus.PENDING_PAYMENT,
       amount: 538.2,
       actualPaidAmount: null,
+      paymentChannel: null,
+      isGift: false,
+      giftReason: null,
     });
 
     expect(writtenData).toMatchObject({
@@ -279,6 +278,10 @@ describe('AssistedOrderService', () => {
       actualPaidAmount: null,
       paymentChannel: null,
       externalPaymentRef: null,
+      priceOverrideReason: null,
+      isGift: false,
+      giftReason: null,
+      giftNote: null,
       paymentConfirmedAt: null,
     });
 
@@ -286,6 +289,102 @@ describe('AssistedOrderService', () => {
     expect(
       customRecipeService.syncPaidOrderToHealthProfile,
     ).not.toHaveBeenCalled();
+  });
+
+  it('★ 未收款即使夹带了旧渠道/实收/差异原因，也一律清空并按系统报价落库', async () => {
+    const result = await submit({
+      payment: {
+        collected: false,
+        channel: 'OFFLINE_WECHAT',
+        amount: 100,
+        externalRef: 'wx-dirty',
+        overrideReason: '脏原因',
+      },
+    });
+
+    expect(result).toMatchObject({
+      status: CustomRecipeStatus.PENDING_PAYMENT,
+      amount: 538.2,
+      actualPaidAmount: null,
+      paymentChannel: null,
+    });
+    expect(writtenData).toMatchObject({
+      status: CustomRecipeStatus.PENDING_PAYMENT,
+      amount: 538.2,
+      actualPaidAmount: null,
+      paymentChannel: null,
+      externalPaymentRef: null,
+      priceOverrideReason: null,
+      isGift: false,
+      paymentConfirmedAt: null,
+    });
+  });
+
+  it('★ 赠送单不能选未收款（collected: false, isGift: true）→ 400', async () => {
+    await expect(
+      submit({
+        payment: {
+          collected: false,
+          isGift: true,
+          giftReason: 'REPEAT_CUSTOMER',
+        },
+      }),
+    ).rejects.toThrow('赠送单必须是已成交状态，不能选未收款');
+
+    expect(
+      customRecipeService.createOrderAtNextAvailableSlot,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('★ 已收款缺少收款渠道或实收金额 → 400', async () => {
+    await expect(
+      submit({
+        payment: {
+          collected: true,
+          amount: 538.2,
+        },
+      }),
+    ).rejects.toThrow('收款渠道只能是线下微信、线下支付宝或其他');
+
+    await expect(
+      submit({
+        payment: {
+          collected: true,
+          channel: 'OFFLINE_WECHAT',
+          amount: null,
+        },
+      }),
+    ).rejects.toThrow('实收金额必须是数字');
+  });
+
+  it.each([undefined, null])('份数缺失 (%p) → 400，且不排期', async (qty) => {
+    await expect(submit({ recipeQuantity: qty })).rejects.toThrow(
+      '份数必须是 1~5 的整数',
+    );
+    expect(
+      customRecipeService.createOrderAtNextAvailableSlot,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('★ 过敏问答校验：未答/UNKNOWN、有过敏未填食物、无过敏却填了食物 → 400', async () => {
+    await expect(
+      submit({ allergyStatus: AllergyAnswerStatus.UNKNOWN }),
+    ).rejects.toThrow('请先回答：狗狗是否对部分食物过敏');
+
+    await expect(
+      submit({
+        allergyStatus: AllergyAnswerStatus.HAS_ALLERGY,
+        allergyText: '  ',
+        allergies: [],
+      }),
+    ).rejects.toThrow('请补充过敏食物');
+
+    await expect(
+      submit({
+        allergyStatus: AllergyAnswerStatus.NO_ALLERGY,
+        allergyText: '鸡肉',
+      }),
+    ).rejects.toThrow('回答“没有过敏”时请清空过敏食物');
   });
 
   it('★ 有账号顾客（isGuest=false）的代客单 assistedForGuest=false', async () => {

@@ -593,6 +593,25 @@ export class AssistedOrderService {
       };
     }
 
+    /**
+     * 未收款单（2026-12-08）。
+     *
+     * 未收款时还没有真实收款发生，不要求也不落库线下渠道、实收金额、流水号或差异原因；
+     * 订单按系统报价（payableAmount）进入待付款，等顾客实际付款后再由后台确认收款。
+     */
+    if (raw.collected === false) {
+      return {
+        collected: false,
+        isGift: false,
+        giftReason: null,
+        giftNote: null,
+        channel: null,
+        amount: payableAmount,
+        externalRef: null,
+        overrideReason: null,
+      };
+    }
+
     const channel = this.normalizeOptional(raw.channel);
     if (
       !channel ||

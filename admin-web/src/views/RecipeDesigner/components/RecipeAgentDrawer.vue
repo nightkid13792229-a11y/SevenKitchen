@@ -1265,6 +1265,22 @@ const reverting = ref(false);
 /** 后端运行锁：会话状态之外，"这轮还在跑"的权威信号。 */
 const runActive = ref(false);
 
+/**
+ * 这轮是否还在跑。
+ *
+ * 不能只看会话状态：补剂提案、人工决定这些动作会先把状态写成
+ * WAITING_USER，但后台循环可能还没退出（2026-11-29：状态写着"等你回答"，
+ * 循环还在空转，抽屉因此藏了"停止"，用户发什么都 409）。
+ * runActive 由后端按运行锁给出，能覆盖这段"状态已变、循环未退"的空窗。
+ */
+const running = computed(
+  () => session.value?.status === "RUNNING" || runActive.value,
+);
+/** 状态已经不是运行中，但后台还在收尾：这时也要给"停止"入口。 */
+const closing = computed(
+  () => runActive.value && session.value?.status !== "RUNNING",
+);
+
 const pendingAsk = computed<AgentAskState | null>(() => {
   if (running.value) return null;
   return parsePendingAsk(messages.value);
@@ -1439,21 +1455,6 @@ let lastEditMessageId: string | null = null;
 let lastAssistantMessageId: string | null = null;
 const previousStatus = ref<string | null>(null);
 
-/**
- * 这轮是否还在跑。
- *
- * 不能只看会话状态：补剂提案、人工决定这些动作会先把状态写成
- * WAITING_USER，但后台循环可能还没退出（2026-11-29：状态写着"等你回答"，
- * 循环还在空转，抽屉因此藏了"停止"，用户发什么都 409）。
- * runActive 由后端按运行锁给出，能覆盖这段"状态已变、循环未退"的空窗。
- */
-const running = computed(
-  () => session.value?.status === "RUNNING" || runActive.value,
-);
-/** 状态已经不是运行中，但后台还在收尾：这时也要给"停止"入口。 */
-const closing = computed(
-  () => runActive.value && session.value?.status !== "RUNNING",
-);
 /**
  * 本单已有确认方案时，第 2 份不必等 AI 重新生成：
  * 方案卡上方给一个“沿用这两组约束”的入口。条件都在纯函数里判定。

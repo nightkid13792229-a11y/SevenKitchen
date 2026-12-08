@@ -267,4 +267,13 @@ describe('AI 设计对话 · 多步骤待确认选择器与确认按钮拦阻（
     expect(drawerSource).toContain('提交回答，生成方案')
     expect(drawerSource).toContain('submitAskAnswers')
   })
+
+  it('running 必须在 immediate watch(pendingAsk) 之前初始化，避免渲染阶段 TDZ 白屏', () => {
+    const runningIndex = drawerSource.indexOf('const running = computed(')
+    const pendingAskIndex = drawerSource.indexOf('const pendingAsk = computed')
+    const watchPendingAskIndex = drawerSource.indexOf('watch(\n  pendingAsk,')
+    expect(runningIndex).toBeGreaterThan(-1)
+    expect(pendingAskIndex).toBeGreaterThan(runningIndex)
+    expect(watchPendingAskIndex).toBeGreaterThan(pendingAskIndex)
+  })
 })

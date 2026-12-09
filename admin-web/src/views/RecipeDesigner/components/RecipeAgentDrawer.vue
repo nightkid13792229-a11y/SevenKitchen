@@ -163,7 +163,7 @@
         </div>
       </div>
       <div
-        v-if="!docked && session?.plan && session?.planConfirmedAt"
+        v-if="session?.plan && session?.planConfirmedAt"
         class="agent-confirmed-plan"
         data-agent-confirmed-plan
       >
@@ -177,12 +177,21 @@
               沿用自《{{ session.plan.inheritedFrom.name }}》
             </span>
           </div>
-          <el-button
-            size="small"
-            text
-            type="primary"
-            @click="confirmedPlanExpanded = !confirmedPlanExpanded"
-          >{{ confirmedPlanExpanded ? "收起详情" : "查看方案详情" }}</el-button>
+          <div class="agent-confirmed-plan__actions">
+            <el-button
+              size="small"
+              text
+              type="primary"
+              data-testid="locate-confirmed-plan-btn"
+              @click="jumpToConfirmedPlanCard"
+            >定位到对话</el-button>
+            <el-button
+              size="small"
+              text
+              type="primary"
+              @click="confirmedPlanExpanded = !confirmedPlanExpanded"
+            >{{ confirmedPlanExpanded ? "收起详情" : "查看方案详情" }}</el-button>
+          </div>
         </div>
         <div
           v-if="confirmedPlanExpanded"
@@ -403,12 +412,25 @@
           </div>
 
           <div
-            v-else-if="item.kind === 'plan'"
+            v-else-if="item.kind === 'plan' && session?.plan"
             class="agent-plan"
+            :class="{ 'agent-plan--confirmed': Boolean(session.planConfirmedAt) }"
             data-agent-card="plan"
           >
-            <div class="agent-plan__title">
-              营养方案{{ session.planConfirmedAt ? "（已确认）" : "（待确认）" }}
+            <div class="agent-plan__head-row">
+              <div class="agent-plan__title">
+                营养方案{{ session.planConfirmedAt ? "（已确认）" : "（待确认）" }}
+              </div>
+              <el-button
+                v-if="session.planConfirmedAt"
+                size="small"
+                text
+                type="primary"
+                data-testid="toggle-confirmed-plan-btn"
+                @click="toggleTimelinePlanExpanded"
+              >
+                {{ timelinePlanExpanded ? "收起详情" : "展开详情" }}
+              </el-button>
             </div>
             <div
               v-if="session?.plan?.inheritedFrom"
@@ -422,6 +444,31 @@
               }} 取用
             </div>
             <div class="agent-plan__summary">{{ planSummary }}</div>
+            <div
+              v-if="session.planConfirmedAt && !timelinePlanExpanded"
+              class="agent-plan__collapsed-chips"
+            >
+              <button
+                v-for="c in session.plan.constraints"
+                :key="c.key"
+                type="button"
+                class="agent-basis-chip-btn"
+                @click="openConstraintBasisDetail(c)"
+              >
+                <el-tag size="small" type="warning" effect="light">
+                  {{ c.label }} {{ formatPlanConstraintBadge(c) }}
+                </el-tag>
+              </button>
+              <el-tag
+                v-if="visiblePlanNonNutrient.length"
+                size="small"
+                type="info"
+                effect="plain"
+              >
+                非数值项 {{ visiblePlanNonNutrient.length }} 条
+              </el-tag>
+            </div>
+            <template v-if="!session.planConfirmedAt || timelinePlanExpanded">
             <div class="agent-plan__section-title">
               数值约束（{{ session.plan.constraints.length }} 条）
             </div>
@@ -504,6 +551,7 @@
                 >{{ rationaleExpanded ? "收起" : "展开全文" }}</el-button
               >
             </div>
+            </template>
             <div
               v-if="!session.planConfirmedAt"
               class="agent-plan__actions"
@@ -540,10 +588,10 @@
                 }}</el-button
               >
             </div>
-            <div class="agent-plan__hint">
+            <div v-if="!session.planConfirmedAt || timelinePlanExpanded" class="agent-plan__hint">
               {{
                 session.planConfirmedAt
-                  ? "方案已确认，正在进入食材与宏量配比…"
+                  ? "该营养方案已确认生效；如需修改约束可在对话中直接说明。"
                   : planConfirmBlockedReason
                     ? "完成待确认问题并更新为最终方案后，将自动开放确认入口。"
                     : session.phase === "PLAN"
@@ -555,8 +603,9 @@
           </div>
 
           <div
-            v-else-if="item.kind === 'selection'"
+            v-else-if="item.kind === 'selection' && session?.selection"
             class="agent-plan"
+            :class="{ 'agent-plan--confirmed': Boolean(session?.selectionConfirmedAt) }"
             data-agent-card="selection"
             :data-catalog-starter-card="isCatalogStarter ? 'true' : undefined"
           >
@@ -565,23 +614,56 @@
                 <div class="agent-plan__title">
                   {{
                     isCatalogMergedStarter
-                      ? "特殊健康需求 · 约束与首发食材确认（待确认）"
-                      : "首发差异化食材推荐（待确认）"
+                      ? `特殊健康需求 · 约束与首发食材确认（${session?.selectionConfirmedAt ? "已确认" : "待确认"}）`
+                      : `首发差异化食材推荐（${session?.selectionConfirmedAt ? "已确认" : "待确认"}）`
                   }}
                 </div>
-                <el-tag
-                  size="small"
-                  :type="isCatalogMergedStarter ? 'warning' : 'success'"
-                  effect="light"
-                >
-                  {{
-                    isCatalogMergedStarter
-                      ? "特殊健康需求 · 含加严约束"
-                      : "FEDIAF 通用标准 · 跳过营养方案"
-                  }}
-                </el-tag>
+                <div class="agent-starter-head__right">
+                  <el-tag
+                    size="small"
+                    :type="isCatalogMergedStarter ? 'warning' : 'success'"
+                    effect="light"
+                  >
+                    {{
+                      isCatalogMergedStarter
+                        ? "特殊健康需求 · 含加严约束"
+                        : "FEDIAF 通用标准 · 跳过营养方案"
+                    }}
+                  </el-tag>
+                  <el-button
+                    v-if="session?.selectionConfirmedAt"
+                    size="small"
+                    text
+                    type="primary"
+                    data-testid="toggle-confirmed-selection-btn"
+                    @click="timelineSelectionExpanded = !timelineSelectionExpanded"
+                  >
+                    {{ timelineSelectionExpanded ? "收起详情" : "展开详情" }}
+                  </el-button>
+                </div>
               </div>
 
+              <div
+                v-if="session?.selectionConfirmedAt && !timelineSelectionExpanded"
+                class="agent-plan__collapsed-summary"
+              >
+                <div v-if="session?.selection?.summary" class="agent-plan__summary">
+                  {{ session.selection.summary }}
+                </div>
+                <div class="agent-plan__collapsed-chips">
+                  <el-tag
+                    v-for="food in selectionFoodItems"
+                    :key="food.name"
+                    size="small"
+                    type="success"
+                    effect="plain"
+                  >
+                    {{ food.name }}
+                  </el-tag>
+                </div>
+              </div>
+
+              <template v-if="!session?.selectionConfirmedAt || timelineSelectionExpanded">
               <template v-if="isCatalogMergedStarter && session?.plan">
                 <div class="agent-plan__summary">{{ planSummary }}</div>
                 <div class="agent-plan__section-title">
@@ -797,19 +879,49 @@
               </div>
               <div class="agent-plan__hint">
                 {{
-                  isCatalogMergedStarter
-                    ? "一次确认加严约束与首发食材后，直接进入定量配比。"
-                    : "确认首发食材后，直接按 FEDIAF 通用标准进入定量配比。"
+                  session?.selectionConfirmedAt
+                    ? "已按该组首发食材进入定量配比。"
+                    : isCatalogMergedStarter
+                      ? "一次确认加严约束与首发食材后，直接进入定量配比。"
+                      : "确认首发食材后，直接按 FEDIAF 通用标准进入定量配比。"
                 }}
               </div>
+              </template>
             </template>
             <template v-else>
-            <div class="agent-plan__title">
-              食材候选{{
-                session.selectionConfirmedAt ? "（已确认）" : "（待确认）"
-              }}
+            <div class="agent-plan__head-row">
+              <div class="agent-plan__title">
+                食材候选{{
+                  session.selectionConfirmedAt ? "（已确认）" : "（待确认）"
+                }}
+              </div>
+              <el-button
+                v-if="session.selectionConfirmedAt"
+                size="small"
+                text
+                type="primary"
+                data-testid="toggle-confirmed-selection-btn"
+                @click="timelineSelectionExpanded = !timelineSelectionExpanded"
+              >
+                {{ timelineSelectionExpanded ? "收起详情" : "展开详情" }}
+              </el-button>
             </div>
             <div class="agent-plan__summary">{{ session.selection.summary }}</div>
+            <div
+              v-if="session.selectionConfirmedAt && !timelineSelectionExpanded"
+              class="agent-plan__collapsed-chips"
+            >
+              <el-tag
+                v-for="food in selectionFoodItems"
+                :key="food.name"
+                size="small"
+                type="success"
+                effect="plain"
+              >
+                {{ food.name }}
+              </el-tag>
+            </div>
+            <template v-if="!session.selectionConfirmedAt || timelineSelectionExpanded">
             <table class="agent-plan__table">
               <thead>
                 <tr>
@@ -917,6 +1029,7 @@
                   : "确认后进入配方编辑阶段；想删减食材，可以直接在下面告诉 AI。"
               }}
             </div>
+            </template>
             </template>
 
           </div>
@@ -1594,12 +1707,31 @@ const planPendingQuestions = computed(() =>
  */
 const RATIONALE_COLLAPSE_HEIGHT = 180;
 const confirmedPlanExpanded = ref(false);
+const timelinePlanExpanded = ref(false);
+const timelineSelectionExpanded = ref(false);
 const rationaleRef = ref<HTMLElement | null>(null);
 const rationaleExpanded = ref(false);
 const rationaleOverflow = ref(false);
 const rationaleCollapsed = computed(
   () => rationaleOverflow.value && !rationaleExpanded.value,
 );
+
+function toggleTimelinePlanExpanded() {
+  timelinePlanExpanded.value = !timelinePlanExpanded.value;
+  if (timelinePlanExpanded.value) {
+    void nextTick(measureRationale);
+  }
+}
+
+function jumpToConfirmedPlanCard() {
+  timelinePlanExpanded.value = true;
+  void nextTick(() => {
+    measureRationale();
+    if (!scrollToCard("plan")) {
+      scrollToCard("selection");
+    }
+  });
+}
 
 function measureRationale() {
   const element = rationaleRef.value;
@@ -1648,34 +1780,40 @@ const finishReadiness = computed<{
   }
 });
 
-/** 方案/选材卡按提交位置插入时间线；旧摘要文字隐藏，避免重复。 */
+/** 方案/选材卡按提交位置插入时间线；确认后原地保留为折叠摘要卡，避免对话历史断层。 */
+const hasStandalonePlanTool = computed(() =>
+  messages.value.some(
+    (m) =>
+      m.role === "TOOL" &&
+      (m.toolName === "propose_plan" || m.toolName === "revise_plan"),
+  ),
+);
 const isCatalogStarter = computed(() => {
   const starterMode = session.value?.selection?.catalogMode;
   return (
     isCatalogMode.value &&
-    session.value?.phase === "SELECT" &&
     Boolean(session.value?.selection) &&
-    !session.value?.selectionConfirmedAt &&
-    (starterMode === "ROUTINE" || starterMode === "SPECIAL")
+    (starterMode === "ROUTINE" || starterMode === "SPECIAL") &&
+    (session.value?.phase === "SELECT" ||
+      Boolean(session.value?.selectionConfirmedAt))
   );
 });
 const isCatalogMergedStarter = computed(
   () =>
     isCatalogStarter.value &&
+    session.value?.selection?.catalogMode === "SPECIAL" &&
     Boolean(session.value?.plan) &&
-    !session.value?.planConfirmedAt,
+    (!session.value?.planConfirmedAt || !hasStandalonePlanTool.value),
 );
 const planCardVisible = computed(
-  () =>
-    Boolean(session.value?.plan) &&
-    !session.value?.planConfirmedAt &&
-    !isCatalogMergedStarter.value,
+  () => Boolean(session.value?.plan) && !isCatalogMergedStarter.value,
 );
 const selectionCardVisible = computed(
   () =>
     Boolean(session.value?.selection) &&
-    !session.value?.selectionConfirmedAt &&
-    (!session.value?.selection?.catalogMode || session.value?.phase === "SELECT"),
+    (!session.value?.selection?.catalogMode ||
+      session.value?.phase === "SELECT" ||
+      Boolean(session.value?.selectionConfirmedAt)),
 );
 const groupedSelectionItems = computed(() => {
   const groups = new Map<string, typeof selectionFoodItems.value>();
@@ -2583,6 +2721,8 @@ watch(
     canRevert.value = false;
     confirmedRegeneratePlan.value = false;
     confirmedPlanExpanded.value = false;
+    timelinePlanExpanded.value = false;
+    timelineSelectionExpanded.value = false;
     session.value = null;
     messages.value = [];
     designStage.value = null;
@@ -3239,6 +3379,37 @@ defineExpose({
 .agent-hint {
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+.agent-plan--confirmed {
+  border-color: #d9ecff;
+  background: #f8fbff;
+}
+.agent-plan__head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.agent-plan__head-row .agent-plan__title {
+  margin-bottom: 0;
+}
+.agent-plan__collapsed-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.agent-starter-head__right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.agent-confirmed-plan__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 .agent-confirmed-plan {
   margin-bottom: 8px;

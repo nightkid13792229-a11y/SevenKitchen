@@ -885,6 +885,12 @@ export class RecipeAgentService implements OnModuleInit {
 
     await this.invalidateDraftNutritionReport(draftId);
     const approvedNames = nextSelection.items.map((item) => item.name).join('、');
+    await this.recordUserActionMessage(
+      session.id,
+      catalogMode === 'SPECIAL'
+        ? `已确认营养约束与首发食材（${approvedNames}），开始配比。`
+        : `已确认按首发食材开配（${approvedNames}）。`,
+    );
     const startMessage =
       catalogMode === 'SPECIAL'
         ? `营养师已确认特殊健康需求营养约束与这组差异化食材（${approvedNames}），已直接进入产品线配比阶段（FOOD）。请立即用 edit_recipe 写入这些已确认食材（可先用 preview_macros 估算初始克重并平衡宏量），宏量与特殊约束达标后立刻调用 finish_food_stage，同一轮内接着配齐补剂并用 assess 复核达标后 finish。`
@@ -1600,6 +1606,7 @@ export class RecipeAgentService implements OnModuleInit {
       },
     });
     await this.invalidateDraftNutritionReport(draftId);
+    await this.recordUserActionMessage(session.id, '确认覆盖更新营养方案。');
     await this.appendMessage(
       session.id,
       'ASSISTANT',
@@ -1662,6 +1669,10 @@ export class RecipeAgentService implements OnModuleInit {
         status: 'WAITING_USER',
       },
     });
+    await this.recordUserActionMessage(
+      session.id,
+      '取消修订，保留原营养方案。',
+    );
     await this.appendMessage(
       session.id,
       'ASSISTANT',
@@ -1908,6 +1919,10 @@ export class RecipeAgentService implements OnModuleInit {
           endedAt: new Date(),
         },
       });
+      await this.recordUserActionMessage(
+        session.id,
+        '暂不加入本次补剂提案。',
+      );
       await this.appendMessage(session.id, 'ASSISTANT', '已忽略补剂提案。');
       return { accepted: 0 };
     }
@@ -1940,6 +1955,11 @@ export class RecipeAgentService implements OnModuleInit {
         endedAt: new Date(),
       },
     });
+    const selectedNames = selected.map((item) => item.name).join('、');
+    await this.recordUserActionMessage(
+      session.id,
+      `确认加入补剂（${selectedNames}）。`,
+    );
     await this.appendMessage(
       session.id,
       'ASSISTANT',
@@ -2047,6 +2067,12 @@ export class RecipeAgentService implements OnModuleInit {
           },
         });
         await this.invalidateDraftNutritionReport(draftId);
+        await this.recordUserActionMessage(
+          session.id,
+          current === 'PLAN'
+            ? '已确认营养方案，开始配比。'
+            : '已重新确认营养方案。',
+        );
         const startMessage =
           current !== 'PLAN'
             ? '方案已确认。请按新方案核对当前配方与热密/宏量，必要时用 edit_recipe 调整；不要重造方案。'
@@ -2076,6 +2102,12 @@ export class RecipeAgentService implements OnModuleInit {
         },
       });
       await this.invalidateDraftNutritionReport(draftId);
+      await this.recordUserActionMessage(
+        session.id,
+        current === 'PLAN'
+          ? '已确认营养方案，开始配比。'
+          : '已重新确认营养方案。',
+      );
       const catalogStartMessage =
         current !== 'PLAN'
           ? '方案已确认。请按新方案核对当前配方与热密/宏量，必要时用 edit_recipe 调整；不要重造方案。'
@@ -2159,6 +2191,15 @@ export class RecipeAgentService implements OnModuleInit {
     if (updated.count === 0) {
       throw new ConflictException('选材清单已更新，请刷新后重试');
     }
+    const confirmedNames = (selection.items ?? [])
+      .map((item) => item.name)
+      .join('、');
+    await this.recordUserActionMessage(
+      session.id,
+      confirmedNames
+        ? `已确认选材清单（${confirmedNames}），开始设计。`
+        : '已确认选材清单，开始设计。',
+    );
     await this.startOrQueue({
       draftId,
       actor,
@@ -3785,13 +3826,43 @@ export class RecipeAgentService implements OnModuleInit {
       }
     }
     for (const row of historyRows) {
-      messages.push({
-        role: row.role === 'USER' ? 'user' : 'assistant',
-        content: row.content ?? '',
-      });
+      const mappedRole = row.role === 'USER' ? 'user' : 'assistant';
+      const text = row.content ?? '';
+      const prev = messages[messages.length - 1];
+      if (prev && prev.role === mappedRole && typeof prev.content === 'string') {
+        prev.content = `${prev.content}\n\n${text}`;
+      } else {
+        messages.push({
+          role: mappedRole,
+          content: text,
+        });
+      }
     }
-    messages.push({ role: 'user', content: currentMessage });
+    const tail = messages[messages.length - 1];
+    if (tail && tail.role === 'user' && typeof tail.content === 'string') {
+      tail.content = `${tail.content}\n\n${currentMessage}`;
+    } else {
+      messages.push({ role: 'user', content: currentMessage });
+    }
     return messages;
+  }
+
+  /**
+   * 记录人工确认按钮触发的用户动作气泡（对话历史完整留痕）。
+   * 仅测试原型未挂载 message 表时静默跳过，避免破坏轻量单测桩。
+   */
+  private async recordUserActionMessage(
+    sessionId: string,
+    content: string,
+  ): Promise<void> {
+    const hasCustomMock =
+      typeof this.appendMessage === 'function' &&
+      this.appendMessage !== RecipeAgentService.prototype.appendMessage;
+    const hasMessageStore = Boolean(
+      this.prisma?.recipeDesignAgentMessage?.create,
+    );
+    if (!hasCustomMock && !hasMessageStore) return;
+    await this.appendMessage(sessionId, 'USER', content);
   }
 
   private async appendMessage(

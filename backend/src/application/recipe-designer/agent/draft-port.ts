@@ -214,17 +214,82 @@ export interface AssessmentBatch {
   energyKcal: number | null;
 }
 
-/** 食材阶段宏量试算投影：只含能量、干物质、热密与宏量指标，不含任何微量元素明细。 */
+export interface PanelMacroRow {
+  grams: number | null;
+  asFedPercent: number | null;
+  dryMatterPercent: number | null;
+  energyPercent: number | null;
+}
+
+export interface PanelMetricsSnapshot {
+  totalWeightG: number;
+  totalEnergyKcal: number | null;
+  dryMatterG: number | null;
+  moisturePercent: number | null;
+  /** 每公斤配方热量密度（kcal/kg，与面板「每公斤配方」完全一致）。 */
+  energyDensityKcalPerKg: number | null;
+  /** 每公斤干物质热量密度（kcal/kg DM，与面板「每公斤干物质」完全一致）。 */
+  dryMatterEnergyDensityKcalPerKg: number | null;
+  macros: {
+    crudeProtein: PanelMacroRow;
+    crudeFat: PanelMacroRow;
+    carbohydrate: PanelMacroRow;
+    fiber: PanelMacroRow;
+    ash: PanelMacroRow;
+    moisture: PanelMacroRow;
+  };
+  ratios: {
+    calciumPhosphorusRatio: number | null;
+    omega6Omega3Ratio: number | null;
+  };
+}
+
+export interface RecipeItemSnapshotRow {
+  name: string;
+  weightG: number;
+  ratioPercent?: number | null;
+}
+
+/** 食材阶段宏量试算投影：含与前端面板同口径的水分、热密、宏量指标与关键比例。 */
 export interface MacroPreviewSummary {
   totalWeightG: number;
   energyKcal: number | null;
   dryMatterG: number | null;
   energyDensityKcalPerKg: number | null;
+  dryMatterEnergyDensityKcalPerKg?: number | null;
   macros: {
-    crudeProtein: { grams: number | null; dryMatterPercent: number | null };
-    fat: { grams: number | null; dryMatterPercent: number | null };
-    fiber: { grams: number | null; dryMatterPercent: number | null };
-    carbohydrate: { grams: number | null; dryMatterPercent: number | null };
+    crudeProtein: {
+      grams: number | null;
+      asFedPercent?: number | null;
+      dryMatterPercent: number | null;
+      energyPercent?: number | null;
+    };
+    fat: {
+      grams: number | null;
+      asFedPercent?: number | null;
+      dryMatterPercent: number | null;
+      energyPercent?: number | null;
+    };
+    fiber: {
+      grams: number | null;
+      asFedPercent?: number | null;
+      dryMatterPercent: number | null;
+    };
+    carbohydrate: {
+      grams: number | null;
+      asFedPercent?: number | null;
+      dryMatterPercent: number | null;
+      energyPercent?: number | null;
+    };
+    moisture?: {
+      grams: number | null;
+      asFedPercent: number | null;
+      dryMatterPercent: number | null;
+    };
+  };
+  keyRatios?: {
+    calciumPhosphorusRatio: number | null;
+    omega6Omega3Ratio: number | null;
   };
   macroTargets: Array<{
     key: string;
@@ -269,6 +334,10 @@ export interface AssessmentSummary {
   allergens: string[];
   /** 命中的过敏/忌口提示（含 item 与原因），比 allergens 名字更有用。 */
   warnings: DraftWarning[];
+  /** 与食谱编辑页「宏量构成」+「关键比例仪表」完全同口径的整方实测指标。 */
+  panelMetrics?: PanelMetricsSnapshot;
+  /** 本次评估实际计入的当前在方原料与克数快照。 */
+  recipeItemsSnapshot?: RecipeItemSnapshotRow[];
 }
 
 export interface PreparationChange {
@@ -805,16 +874,29 @@ export class RecipeDraftPort {
               continue;
             }
           }
-          // 用事务版 replaceItem：失败不删旧项，保留排序/计入开关/预处理/补剂目标。
-          await this.designer.replaceItem(
+          // 用事务版 replaceItem：失败不删旧项，保留排序/计入开关/预处理/补剂目标；若传了 weightG 一并更新克数。
+          const replaced = (await this.designer.replaceItem(
             op.itemId,
             {
               nutritionFoodId: op.nutritionFoodId,
               ingredientId: op.ingredientId,
+              ...(op.weightG !== undefined ? { weightG: op.weightG } : {}),
             } as any,
             this.access,
-          );
-          results.push({ op: 'replace', ok: true, message: '已替换' });
+          )) as any;
+          const replacedName = String(
+            replaced?.ingredient?.name ?? replaced?.nutritionFood?.name ?? '',
+          ).trim();
+          const replacedWeight =
+            toNumber(replaced?.weightG) ??
+            (op.weightG !== undefined ? op.weightG : null);
+          const replaceMsg =
+            replacedName && replacedWeight !== null
+              ? `已替换为 ${replacedName} ${replacedWeight}g`
+              : replacedWeight !== null
+                ? `已替换（${replacedWeight}g）`
+                : '已替换';
+          results.push({ op: 'replace', ok: true, message: replaceMsg });
         }
       } catch (error) {
         results.push({
@@ -1521,6 +1603,23 @@ export class RecipeDraftPort {
           .filter((warning: DraftWarning) => Boolean(warning.allergen))
       : [];
     const allergens = [...new Set(warnings.map((warning) => warning.allergen))];
+    const panelMetrics = buildPanelMetricsSnapshot(
+      assessment,
+      toNumber(result?.totalWeightG) ?? 0,
+    );
+    const recipeItemsSnapshot: RecipeItemSnapshotRow[] | undefined =
+      Array.isArray(assessment.items)
+        ? assessment.items
+            .filter(isRecord)
+            .map((item: any) => ({
+              name: String(item.name ?? '').trim(),
+              weightG: Number(item.weightG ?? 0),
+              ...(toNumber(item.ratioPercent) !== null
+                ? { ratioPercent: toNumber(item.ratioPercent) }
+                : {}),
+            }))
+            .filter((item: RecipeItemSnapshotRow) => Boolean(item.name))
+        : undefined;
 
     return {
       isCompliant:
@@ -1542,6 +1641,8 @@ export class RecipeDraftPort {
       missingData,
       allergens,
       warnings,
+      ...(panelMetrics ? { panelMetrics } : {}),
+      ...(recipeItemsSnapshot ? { recipeItemsSnapshot } : {}),
     };
   }
 
@@ -1743,19 +1844,45 @@ export class RecipeDraftPort {
     overrides?: AssessmentTargetOverride[],
   ): MacroPreviewSummary {
     const assessment = result?.assessment ?? {};
-    const macroMetrics = assessment.macroMetrics ?? {};
-    const totalWeightG = Number(result?.totalWeightG ?? 0);
+    const totalWeightG = Number(
+      result?.totalWeightG ?? assessment?.totalWeightG ?? 0,
+    );
+    const panel = buildPanelMetricsSnapshot(assessment, totalWeightG);
     const energyKcal = toNumber(assessment.totalEnergyKcal);
-    const dryMatterG = toNumber(assessment.totalDryMatterG);
+    const dryMatterG =
+      toNumber(assessment.dryMatterG) ?? toNumber(assessment.totalDryMatterG);
     const energyDensityKcalPerKg =
-      dryMatterG !== null && dryMatterG > 0 && energyKcal !== null
-        ? Math.round((energyKcal / dryMatterG) * 1000)
-        : toNumber(assessment.energyDensityKcalPerKg);
+      toNumber(assessment.energyDensityKcalPerKg) ??
+      (totalWeightG > 0 && energyKcal !== null
+        ? (energyKcal / totalWeightG) * 1000
+        : null);
+    const dryMatterEnergyDensityKcalPerKg =
+      panel?.dryMatterEnergyDensityKcalPerKg ??
+      (dryMatterG !== null && dryMatterG > 0 && energyKcal !== null
+        ? (energyKcal / dryMatterG) * 1000
+        : null);
 
-    const readMacro = (key: string) => ({
-      grams: toNumber(macroMetrics?.[key]?.total),
-      dryMatterPercent: toNumber(macroMetrics?.[key]?.dryMatterPercent),
-    });
+    const macroMetrics = assessment.macroMetrics ?? {};
+    const readMacro = (key: string, energyFactor = 0) => {
+      const grams = toNumber(macroMetrics?.[key]?.total);
+      const asFedPercent =
+        grams !== null && totalWeightG > 0
+          ? (grams * 100) / totalWeightG
+          : null;
+      const energyPercent =
+        energyFactor > 0 &&
+        grams !== null &&
+        energyKcal !== null &&
+        energyKcal > 0
+          ? (grams * energyFactor * 100) / energyKcal
+          : null;
+      return {
+        grams,
+        asFedPercent,
+        dryMatterPercent: toNumber(macroMetrics?.[key]?.dryMatterPercent),
+        ...(energyFactor > 0 ? { energyPercent } : {}),
+      };
+    };
 
     const macroKeySet = new Set([
       'protein',
@@ -1852,12 +1979,19 @@ export class RecipeDraftPort {
       energyKcal,
       dryMatterG,
       energyDensityKcalPerKg,
+      dryMatterEnergyDensityKcalPerKg,
       macros: {
-        crudeProtein: readMacro('crudeProtein'),
-        fat: readMacro('crudeFat'),
-        fiber: readMacro('fiber'),
-        carbohydrate: readMacro('carbohydrate'),
+        crudeProtein: readMacro('crudeProtein', 3.5),
+        fat: readMacro('crudeFat', 8.5),
+        fiber: readMacro('fiber', 0),
+        carbohydrate: readMacro('carbohydrate', 3.5),
+        moisture: readMacro('moisture', 0),
       },
+      ...(panel
+        ? {
+            keyRatios: panel.ratios,
+          }
+        : {}),
       macroTargets,
       macroMissingData,
       batch: {
@@ -1867,6 +2001,89 @@ export class RecipeDraftPort {
       },
     };
   }
+}
+
+function buildPanelMetricsSnapshot(
+  assessment: any,
+  fallbackTotalWeightG: number,
+): PanelMetricsSnapshot | undefined {
+  if (!isRecord(assessment)) return undefined;
+  const macroMetrics = isRecord(assessment.macroMetrics)
+    ? assessment.macroMetrics
+    : null;
+  const groups = Array.isArray(assessment.groupedEntries)
+    ? assessment.groupedEntries
+    : [];
+  const findRatio = (key: string): number | null => {
+    const found = groups.find(
+      (entry: any) => String(entry?.nutrientKey ?? entry?.key ?? '') === key,
+    );
+    return toNumber(found?.currentValue ?? found?.value);
+  };
+  const caP = findRatio('calciumPhosphorusRatio');
+  const omega = findRatio('omega6Omega3Ratio');
+  if (!macroMetrics && caP === null && omega === null) {
+    return undefined;
+  }
+
+  const totalWeightG =
+    toNumber(assessment.totalWeightG) ?? fallbackTotalWeightG;
+  const totalEnergyKcal = toNumber(assessment.totalEnergyKcal);
+  const dryMatterG =
+    toNumber(assessment.dryMatterG) ?? toNumber(assessment.totalDryMatterG);
+  const energyDensityKcalPerKg =
+    toNumber(assessment.energyDensityKcalPerKg) ??
+    (totalWeightG > 0 && totalEnergyKcal !== null
+      ? (totalEnergyKcal / totalWeightG) * 1000
+      : null);
+  const dmPer100g = toNumber(assessment.dryMatterEnergyKcalPer100g);
+  const dryMatterEnergyDensityKcalPerKg =
+    dmPer100g !== null
+      ? dmPer100g * 10
+      : dryMatterG !== null && dryMatterG > 0 && totalEnergyKcal !== null
+        ? (totalEnergyKcal / dryMatterG) * 1000
+        : null;
+
+  const buildRow = (key: string, energyFactor: number): PanelMacroRow => {
+    const metric = macroMetrics?.[key];
+    const grams = toNumber(metric?.total);
+    const asFedPercent =
+      grams !== null && totalWeightG > 0 ? (grams * 100) / totalWeightG : null;
+    const dryMatterPercent = toNumber(metric?.dryMatterPercent);
+    const energyPercent =
+      grams !== null && totalEnergyKcal !== null && totalEnergyKcal > 0
+        ? (grams * energyFactor * 100) / totalEnergyKcal
+        : null;
+    return {
+      grams,
+      asFedPercent,
+      dryMatterPercent,
+      energyPercent,
+    };
+  };
+
+  const moistureRow = buildRow('moisture', 0);
+
+  return {
+    totalWeightG,
+    totalEnergyKcal,
+    dryMatterG,
+    moisturePercent: moistureRow.asFedPercent,
+    energyDensityKcalPerKg,
+    dryMatterEnergyDensityKcalPerKg,
+    macros: {
+      crudeProtein: buildRow('crudeProtein', 3.5),
+      crudeFat: buildRow('crudeFat', 8.5),
+      carbohydrate: buildRow('carbohydrate', 3.5),
+      fiber: buildRow('fiber', 0),
+      ash: buildRow('ash', 0),
+      moisture: moistureRow,
+    },
+    ratios: {
+      calciumPhosphorusRatio: caP,
+      omega6Omega3Ratio: omega,
+    },
+  };
 }
 
 function toNumber(value: unknown): number | null {

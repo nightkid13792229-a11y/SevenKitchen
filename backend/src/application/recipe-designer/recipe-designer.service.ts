@@ -7555,6 +7555,7 @@ export class RecipeDesignerService {
           it.id === op.itemId
             ? {
                 ...it,
+                ...(op.weightG !== undefined ? { weightG: op.weightG } : {}),
                 nutritionFoodId: nf.id,
                 ingredientId: resolvedIng?.id ?? it.ingredientId,
                 ingredient: resolvedIng ?? it.ingredient,

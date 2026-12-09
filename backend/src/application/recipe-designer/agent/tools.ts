@@ -1544,11 +1544,22 @@ function parseOps(
       if (!itemId || !nutritionFoodId) {
         return { ok: false, message: 'replace 需要 itemId 和 nutritionFoodId' };
       }
+      const weightG =
+        entry.weightG === undefined || entry.weightG === null
+          ? undefined
+          : Number(entry.weightG);
+      if (
+        weightG !== undefined &&
+        (!Number.isFinite(weightG) || weightG <= 0)
+      ) {
+        return { ok: false, message: 'replace 的 weightG 必须大于 0' };
+      }
       ops.push({
         op: 'replace',
         itemId,
         nutritionFoodId,
         ingredientId: readText(entry.ingredientId),
+        ...(weightG !== undefined ? { weightG } : {}),
       });
       continue;
     }
@@ -1558,12 +1569,19 @@ function parseOps(
 }
 
 function summarizeMacroPreview(summary: MacroPreviewSummary): string {
-  const macroParts = [
+  const moisturePct = summary.macros.moisture?.asFedPercent;
+  const omegaRatio = summary.keyRatios?.omega6Omega3Ratio;
+  const caPRatio = summary.keyRatios?.calciumPhosphorusRatio;
+  const macroList = [
+    ...(moisturePct != null ? [`水分=${moisturePct.toFixed(1)}%`] : []),
     `粗蛋白=${summary.macros.crudeProtein.dryMatterPercent ?? '—'}%DM`,
     `脂肪=${summary.macros.fat.dryMatterPercent ?? '—'}%DM`,
     `纤维=${summary.macros.fiber.dryMatterPercent ?? '—'}%DM`,
     `碳水=${summary.macros.carbohydrate.dryMatterPercent ?? '—'}%DM`,
-  ].join('，');
+    ...(caPRatio != null ? [`钙磷比=${caPRatio.toFixed(2)}:1`] : []),
+    ...(omegaRatio != null ? [`Omega-6:Omega-3=${omegaRatio.toFixed(2)}:1`] : []),
+  ];
+  const macroParts = macroList.join('，');
   const gaps = summary.macroTargets.filter(
     (entry) => entry.status === 'DEFICIENT' || entry.status === 'EXCESS',
   );
@@ -1573,7 +1591,9 @@ function summarizeMacroPreview(summary: MacroPreviewSummary): string {
           .map((g) => `${g.label}(${g.status})`)
           .join('、')}`
       : '；宏量均已达标';
-  return `宏量试算 ${summary.batch.itemCount} 项 / ${summary.totalWeightG}g，热量 ${summary.energyKcal ?? '—'} kcal：${macroParts}${gapText}`;
+  const dmText =
+    summary.dryMatterG != null ? `，干物质 ${summary.dryMatterG.toFixed(1)}g` : '';
+  return `宏量试算 ${summary.batch.itemCount} 项 / ${summary.totalWeightG}g${dmText}，热量 ${summary.energyKcal ?? '—'} kcal：${macroParts}${gapText}`;
 }
 
 function summarizeReadiness(readiness: DraftLaunchReadiness): string {
@@ -1665,6 +1685,24 @@ function summarizeAssessment(summary: {
   }>;
   allergens: string[];
   warnings?: Array<{ allergen: string; kind: 'ALLERGY' | 'AVOID' }>;
+  panelMetrics?: {
+    totalWeightG: number;
+    dryMatterG: number | null;
+    moisturePercent: number | null;
+    energyDensityKcalPerKg: number | null;
+    dryMatterEnergyDensityKcalPerKg: number | null;
+    macros: {
+      crudeProtein: { dryMatterPercent: number | null };
+      crudeFat: { dryMatterPercent: number | null };
+      carbohydrate: { dryMatterPercent: number | null };
+      fiber: { dryMatterPercent: number | null };
+    };
+    ratios: {
+      calciumPhosphorusRatio: number | null;
+      omega6Omega3Ratio: number | null;
+    };
+  };
+  recipeItemsSnapshot?: Array<{ name: string; weightG: number }>;
 }): string {
   const parts = [
     summary.isCompliant ? '达标' : '未达标',
@@ -1721,6 +1759,52 @@ function summarizeAssessment(summary: {
     }
   } else if (summary.allergens.length > 0) {
     parts.push(`⚠ 命中过敏原：${summary.allergens.join('、')}`);
+  }
+  if (summary.panelMetrics) {
+    const pm = summary.panelMetrics;
+    const panelSegments: string[] = [];
+    if (pm.totalWeightG > 0) {
+      panelSegments.push(`总重 ${Number(pm.totalWeightG.toFixed(1))}g`);
+    }
+    if (pm.dryMatterG != null) {
+      panelSegments.push(`干物质 ${pm.dryMatterG.toFixed(1)}g`);
+    }
+    if (pm.moisturePercent != null) {
+      panelSegments.push(`水分 ${pm.moisturePercent.toFixed(1)}%`);
+    }
+    if (pm.energyDensityKcalPerKg != null) {
+      panelSegments.push(`每公斤配方 ${Math.round(pm.energyDensityKcalPerKg)} kcal/kg`);
+    }
+    if (pm.dryMatterEnergyDensityKcalPerKg != null) {
+      panelSegments.push(`每公斤干物质 ${Math.round(pm.dryMatterEnergyDensityKcalPerKg)} kcal/kg DM`);
+    }
+    if (pm.macros.crudeProtein.dryMatterPercent != null) {
+      panelSegments.push(`粗蛋白 ${pm.macros.crudeProtein.dryMatterPercent.toFixed(1)}%DM`);
+    }
+    if (pm.macros.crudeFat.dryMatterPercent != null) {
+      panelSegments.push(`粗脂肪 ${pm.macros.crudeFat.dryMatterPercent.toFixed(1)}%DM`);
+    }
+    if (pm.macros.carbohydrate.dryMatterPercent != null) {
+      panelSegments.push(`净碳水 ${pm.macros.carbohydrate.dryMatterPercent.toFixed(1)}%DM`);
+    }
+    if (pm.macros.fiber.dryMatterPercent != null) {
+      panelSegments.push(`膳食纤维 ${pm.macros.fiber.dryMatterPercent.toFixed(1)}%DM`);
+    }
+    if (pm.ratios.calciumPhosphorusRatio != null) {
+      panelSegments.push(`钙磷比 ${pm.ratios.calciumPhosphorusRatio.toFixed(2)}:1`);
+    }
+    if (pm.ratios.omega6Omega3Ratio != null) {
+      panelSegments.push(`Omega-6:Omega-3 ${pm.ratios.omega6Omega3Ratio.toFixed(2)}:1`);
+    }
+    if (panelSegments.length > 0) {
+      parts.push(`整方面板指标：${panelSegments.join('、')}`);
+    }
+  }
+  if (summary.recipeItemsSnapshot && summary.recipeItemsSnapshot.length > 0) {
+    const itemsText = summary.recipeItemsSnapshot
+      .map((it) => `${it.name} ${Number(Number(it.weightG).toFixed(4))}g`)
+      .join('、');
+    parts.push(`当前在方原料（${summary.recipeItemsSnapshot.length}项）：${itemsText}`);
   }
   return parts.join('；');
 }

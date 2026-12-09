@@ -70,5 +70,11 @@ export type RecipeEditOp =
       supplementTargets?: RecipeSupplementTargetInput[];
     }
   | { op: 'set_weight'; itemId: string; weightG: number }
-  | { op: 'replace'; itemId: string; nutritionFoodId: string; ingredientId?: string }
+  | {
+      op: 'replace';
+      itemId: string;
+      nutritionFoodId: string;
+      ingredientId?: string;
+      weightG?: number;
+    }
   | { op: 'remove'; itemId: string };

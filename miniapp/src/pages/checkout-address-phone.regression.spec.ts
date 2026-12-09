@@ -25,6 +25,24 @@ describe('checkout phone-bind and address UX P0 regressions', () => {
     expect(account).toContain('ensurePhoneBound');
   });
 
+  it('shows current masked phone and change-phone action when user already bound a phone', () => {
+    const phoneBind = readFileSync(
+      resolve(process.cwd(), 'src/pages/phone-bind/index.vue'),
+      'utf-8',
+    );
+    const accountSettings = readFileSync(
+      resolve(process.cwd(), 'src/pages/account-settings/index.vue'),
+      'utf-8',
+    );
+
+    expect(phoneBind).toContain('当前已绑定');
+    expect(phoneBind).toContain('maskedBoundPhone');
+    expect(phoneBind).toContain('更换绑定手机号');
+    expect(phoneBind).toContain('当前已绑定该手机号');
+    expect(phoneBind).toContain('url: "/users/me"');
+    expect(accountSettings).toContain('uni.setStorageSync("user", res.data)');
+  });
+
   it('allows edit/default/delete in address-list even when opened in select mode', () => {
     const addressList = readFileSync(
       resolve(process.cwd(), 'src/pages/address-list/index.vue'),

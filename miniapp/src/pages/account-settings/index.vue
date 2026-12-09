@@ -243,6 +243,7 @@ async function loadUserInfo() {
     if (seq !== requestSeq) return;
     if (res.code === 0 && res.data) {
       userInfo.value = res.data;
+      uni.setStorageSync("user", res.data);
       loadFailed.value = false;
     } else {
       loadFailed.value = true;

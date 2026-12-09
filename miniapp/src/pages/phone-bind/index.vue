@@ -2,12 +2,20 @@
   <view class="phone-bind-page">
     <view class="panel">
       <view class="icon-shell">手机</view>
-      <text class="title">{{ fromCheckout ? "绑定手机号" : "绑定手机号" }}</text>
+      <text class="title">{{ isBound ? "已绑定手机号" : "绑定手机号" }}</text>
+
+      <view v-if="isBound && !pendingMerge" class="bound-card">
+        <text class="bound-label">当前已绑定</text>
+        <text class="bound-phone">{{ maskedBoundPhone }}</text>
+      </view>
+
       <text class="desc">
         {{
-          fromCheckout
-            ? "绑定手机号用于订单确认、制作进度与顺丰冷链物流通知。绑定完成后将自动返回当前确认订单页，已填地址、日期和备注均会保留。"
-            : "手机号仅用于订单履约通知、物流配送联系及历史资料同步，绑定后可继续下单、支付与查看售后。"
+          isBound
+            ? "如需更换，可点击下方按钮通过微信授权新手机号。更换后订单确认、制作进度与物流联系将同步至新号码。"
+            : fromCheckout
+              ? "绑定手机号用于订单确认、制作进度与顺丰冷链物流通知。绑定完成后将自动返回当前确认订单页，已填地址、日期和备注均会保留。"
+              : "手机号仅用于订单履约通知、物流配送联系及历史资料同步，绑定后可继续下单、支付与查看售后。"
         }}
       </text>
 
@@ -35,7 +43,15 @@
         :disabled="loading"
         @getphonenumber="handleGetPhoneNumber"
       >
-        {{ loading ? "绑定中..." : "微信一键绑定手机号" }}
+        {{
+          loading
+            ? isBound
+              ? "更换中..."
+              : "绑定中..."
+            : isBound
+              ? "更换绑定手机号"
+              : "微信一键绑定手机号"
+        }}
       </button>
 
       <button
@@ -60,15 +76,63 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
-import { onLoad } from "@dcloudio/uni-app";
-import { markTokenReady, request, setToken } from "../../utils/api";
-import { getCurrentMiniProgramAppId } from "../../utils/account";
+import { computed, ref } from "vue";
+import { onLoad, onShow } from "@dcloudio/uni-app";
+import { getToken, markTokenReady, request, setToken } from "../../utils/api";
+import {
+  getCurrentMiniProgramAppId,
+  getStoredUser,
+} from "../../utils/account";
+import { maskPhoneNumber } from "../../utils/me-orders";
 
 const loading = ref(false);
 const redirectUrl = ref("/pages/home/index");
 const fromCheckout = ref(false);
 const pendingMerge = ref<any | null>(null);
+const boundPhone = ref("");
+
+let phoneRequestSeq = 0;
+
+const maskedBoundPhone = computed(() => maskPhoneNumber(boundPhone.value));
+const isBound = computed(() => Boolean(maskedBoundPhone.value));
+
+function syncNavigationTitle() {
+  uni.setNavigationBarTitle({
+    title: isBound.value ? "更换手机号" : "绑定手机号",
+  });
+}
+
+function hydrateBoundPhoneFromStorage() {
+  const storedUser = getStoredUser();
+  boundPhone.value = String(storedUser?.phone || "").trim();
+  syncNavigationTitle();
+}
+
+async function refreshBoundPhone() {
+  if (!getToken()) {
+    boundPhone.value = "";
+    syncNavigationTitle();
+    return;
+  }
+
+  const seq = ++phoneRequestSeq;
+  try {
+    const res = await request({
+      url: "/users/me",
+      method: "GET",
+      quiet: true,
+      suppressErrorToast: true,
+    });
+    if (seq !== phoneRequestSeq) return;
+    if (res.code === 0 && res.data) {
+      uni.setStorageSync("user", res.data);
+      boundPhone.value = String(res.data.phone || "").trim();
+      syncNavigationTitle();
+    }
+  } catch {
+    // 静默兜底：网络异常时保留本地缓存展示，不阻塞用户操作
+  }
+}
 
 onLoad((options: any) => {
   if (options?.redirect) {
@@ -77,7 +141,12 @@ onLoad((options: any) => {
   fromCheckout.value =
     options?.source === "checkout" ||
     redirectUrl.value.includes("/pages/checkout/index");
-  uni.setNavigationBarTitle({ title: "绑定手机号" });
+  hydrateBoundPhoneFromStorage();
+});
+
+onShow(() => {
+  hydrateBoundPhoneFromStorage();
+  void refreshBoundPhone();
 });
 
 function saveLoginState(data: any) {
@@ -87,6 +156,8 @@ function saveLoginState(data: any) {
   if (data?.user) {
     uni.setStorageSync("user", data.user);
     uni.setStorageSync("userLoginTrigger", Date.now());
+    boundPhone.value = String(data.user.phone || "").trim();
+    syncNavigationTitle();
   }
   markTokenReady();
 }
@@ -126,19 +197,26 @@ function goAfterBound() {
   });
 }
 
-function getPhoneAuthFailMessage(detail: any): string {
+function getPhoneAuthFailMessage(detail: any, alreadyBound: boolean): string {
   const errMsg = String(detail?.errMsg || "");
   if (errMsg.includes("deny") || errMsg.includes("cancel")) {
-    return "你已取消手机号授权，请重新点击按钮并同意授权。";
+    return alreadyBound
+      ? "你已取消手机号授权，如需更换请重新点击按钮。"
+      : "你已取消手机号授权，请重新点击按钮并同意授权。";
   }
-  return "请先完成绑定手机号。";
+  return alreadyBound ? "未获取到新手机号，请重试。" : "请先完成绑定手机号。";
 }
 
 async function handleGetPhoneNumber(event: any) {
+  const wasBound = isBound.value;
+  const previousPhone = boundPhone.value;
   const detail = event?.detail || {};
   const code = detail.code;
   if (!code) {
-    uni.showToast({ title: getPhoneAuthFailMessage(detail), icon: "none" });
+    uni.showToast({
+      title: getPhoneAuthFailMessage(detail, wasBound),
+      icon: "none",
+    });
     return;
   }
 
@@ -157,10 +235,16 @@ async function handleGetPhoneNumber(event: any) {
       pendingMerge.value = null;
       if (response.data?.token) {
         saveLoginState(response.data);
-        uni.showToast({ title: "绑定成功", icon: "success" });
+        uni.showToast({
+          title: wasBound ? "更换成功" : "绑定成功",
+          icon: "success",
+        });
         setTimeout(goAfterBound, 500);
       } else {
-        uni.showToast({ title: "绑定失败，请重试", icon: "none" });
+        uni.showToast({
+          title: wasBound ? "更换失败，请重试" : "绑定失败，请重试",
+          icon: "none",
+        });
       }
       return;
     }
@@ -171,11 +255,22 @@ async function handleGetPhoneNumber(event: any) {
       return;
     }
 
+    const nextPhone = String(response.data?.user?.phone || "").trim();
     saveLoginState(response.data);
-    uni.showToast({ title: "绑定成功", icon: "success" });
+    if (wasBound && previousPhone && nextPhone === previousPhone) {
+      uni.showToast({ title: "当前已绑定该手机号", icon: "none" });
+      return;
+    }
+    uni.showToast({
+      title: wasBound ? "更换成功" : "绑定成功",
+      icon: "success",
+    });
     setTimeout(goAfterBound, 500);
   } catch (error: any) {
-    uni.showToast({ title: error?.message || "绑定失败", icon: "none" });
+    uni.showToast({
+      title: error?.message || (wasBound ? "更换失败" : "绑定失败"),
+      icon: "none",
+    });
   } finally {
     loading.value = false;
   }
@@ -249,6 +344,30 @@ function cancelMerge() {
   font-size: 40rpx;
   font-weight: 700;
   margin-bottom: 18rpx;
+}
+
+.bound-card {
+  background: #f3f6ec;
+  border: 1rpx solid #dbe2cb;
+  border-radius: 18rpx;
+  padding: 28rpx 24rpx;
+  margin-bottom: 28rpx;
+  text-align: center;
+}
+
+.bound-label {
+  display: block;
+  color: #6b6653;
+  font-size: 24rpx;
+  margin-bottom: 10rpx;
+}
+
+.bound-phone {
+  display: block;
+  color: #1e3a2f;
+  font-size: 40rpx;
+  font-weight: 700;
+  letter-spacing: 2rpx;
 }
 
 .desc {

@@ -100,11 +100,15 @@ const historyTexts = ref<string[]>([])
 watch(
   () => [props.modelValue, props.label] as const,
   ([value, label]) => {
-    if (editing.value) return
+    const nextValue = value ? String(value) : null
+    // 正在输入且外部值未发生实质变化时不打断用户输入；
+    // 外部撤销/重做/同步改写了值时必须强制回显，避免残留旧草稿或超长文本。
+    if (editing.value && nextValue === lastCommittedValue.value) return
     const nextText = resolvePreparationMethodDisplayText(value, label)
     text.value = nextText
+    focusText.value = nextText
     committedText.value = nextText
-    lastCommittedValue.value = value ? String(value) : null
+    lastCommittedValue.value = nextValue
   }
 )
 

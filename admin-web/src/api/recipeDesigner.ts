@@ -42,6 +42,8 @@ import type {
   SupplementLabelExtractionDraft,
   SupplementNutritionBasisType,
   SupplementUsageUnit,
+  SyncDesignRecipeItemsPayload,
+  SyncDesignRecipeItemsResult,
   UpdateDesignRecipeDraftPayload,
   UpdateDesignRecipeProductionStepsPayload,
   UpdateDogDesignNotesPayload,
@@ -506,7 +508,14 @@ export const recipeDesignerApi = {
   getAssessmentInputs: (draftId: string): Promise<DraftAssessmentInputs> =>
     api.get(`/recipe-designer/drafts/${draftId}/assessment-inputs`),
 
-  // 明细项
+  // 明细项（整表原子同步：编辑器统一单飞写通道）
+  syncDraftItems: (
+    draftId: string,
+    data: SyncDesignRecipeItemsPayload,
+  ): Promise<SyncDesignRecipeItemsResult> =>
+    api.put(`/recipe-designer/drafts/${draftId}/items/sync`, data, {
+      silent: true,
+    }),
   addItem: (
     draftId: string,
     data: DesignRecipeItemPayload,

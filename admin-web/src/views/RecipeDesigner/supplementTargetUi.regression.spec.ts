@@ -4,7 +4,7 @@ import assessmentSource from '@/views/RecipeDesigner/components/AssessmentPanel.
 import dialogSource from '@/views/RecipeDesigner/components/SupplementTargetDialog.vue?raw'
 import preparationFieldSource from '@/views/RecipeDesigner/components/PreparationMethodField.vue?raw'
 import designerApiSource from '@/api/recipeDesigner.ts?raw'
-import saveQueueSource from '@/composables/useDesignerSaveQueue.ts?raw'
+import draftSyncSource from '@/composables/useDraftItemsSync.ts?raw'
 import designerTypesSource from '@/types/recipeDesigner.ts?raw'
 
 function clean(source: string) {
@@ -18,19 +18,16 @@ describe('设计器 · 添加补剂必须先选择目标营养素', () => {
   const editor = clean(editorSource)
   const dialog = clean(dialogSource)
 
-  it('原料库 / 智能添加的补剂统一走目标选择弹窗，不直接 addItem', () => {
+  it('原料库 / 智能添加的补剂统一走目标选择弹窗，不直接绕过弹窗写入', () => {
     expect(editor).toContain('isSupplementOption(option)')
     expect(editor).toContain('openSupplementTargetAddDialog')
     expect(editor).toContain('SupplementTargetDialog')
 
     const addStart = editor.indexOf('async function handleAddOption')
     const supplementBranch = editor.indexOf('isSupplementOption(option)', addStart)
-    const addItemCall = editor.indexOf(
-      'recipeDesignerApi.addItem(draft.value.id, payload)',
-      addStart
-    )
+    const directPushCall = editor.indexOf('items.value = [...items.value, newItem]', addStart)
     expect(supplementBranch).toBeGreaterThan(addStart)
-    expect(addItemCall).toBeGreaterThan(supplementBranch)
+    expect(directPushCall).toBeGreaterThan(supplementBranch)
   })
 
   it('弹窗只列出独立营养字段，不再提供派生组合目标', () => {
@@ -56,10 +53,12 @@ describe('设计器 · 添加补剂必须先选择目标营养素', () => {
     expect(assessmentSource).toContain("emit('add-ingredient', option, profile, info.weightG, entry.nutrientKey)")
   })
 
-  it('添加 / 修改目标都随 addItem / updateItem 提交目标定义', () => {
-    expect(editor).toContain('supplementTargets: payloadTargets')
-    expect(editor).toContain('recipeDesignerApi.updateItem(dialogState.itemId, {')
-    expect(editor).toContain('supplementTargets: payloadTargets')
+  it('添加 / 修改目标都通过整表同步提交完整目标定义', () => {
+    expect(editor).toContain('const storedTargets = buildStoredSupplementTargets(targets)')
+    expect(editor).toContain('item.supplementTargets = storedTargets')
+    expect(draftSyncSource).toContain('syncDraftItems')
+    expect(draftSyncSource).toContain('supplementTargets')
+    expect(designerApiSource).toContain('syncDraftItems:')
     expect(designerApiSource).toContain('supplementTargets?: RecipeDesignSupplementTargetPayload[]')
   })
 
@@ -170,13 +169,17 @@ describe('设计器 · 原料预处理控件内联与 Tab 顺序', () => {
     expect(designerTypesSource).toContain('preparationMethod?: string')
   })
 
-  it('预处理修改通过 updateItem 持久化，不复制历史默认值', () => {
-    expect(editor).toContain('data: { preparationMethod: nextMethod }')
+  it('预处理修改纳入快照并走统一单飞同步，不复制历史默认值', () => {
+    expect(editor).toContain('item.preparationMethod = nextMethod ?? undefined')
+    expect(editor).toContain('scheduleSync()')
     expect(editor).not.toContain('historicalPreparation')
   })
 
-  it('同一原料排队的多个字段修改会合并，不会互相覆盖', () => {
-    expect(saveQueueSource).toContain('...existing.data, ...op.data')
+  it('统一单飞整表同步器自动携带同条原料全部字段，不会出现多字段互相覆盖', () => {
+    expect(draftSyncSource).toContain('buildSyncItemPayload')
+    expect(draftSyncSource).toContain('preparationMethod')
+    expect(draftSyncSource).toContain('includeInAssessment')
+    expect(draftSyncSource).toContain('weightG')
   })
 })
 

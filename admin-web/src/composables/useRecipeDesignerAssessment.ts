@@ -50,6 +50,47 @@ export interface LocalAssessmentEngineItem {
  * 客户端不需要（也就不会缓存一份可能过期的）。
  */
 const inputsCache = new Map<string, DraftAssessmentInputs>()
+/**
+ * 按草稿维护「只增不删」的营养档案映射（按 nutritionFoodId|ingredientId 与 nutritionFoodId 索引）。
+ *
+ * 2026-12-09 撤销/重做重构：删除原料落盘后再撤销恢复、或停用原料重新启用时，
+ * 服务端行 id 可能变化或不在上一次 refreshInputs 的 items 里；保留这份按营养档案本身
+ * 索引的增量缓存，撤销后可零等待算出评估，不再闪成「缺数据」。
+ */
+const profileByFoodKeyCache = new Map<
+  string,
+  Map<string, NutritionProfile | null>
+>()
+
+function mergeProfilesIntoFoodKeyCache(
+  draftId: string,
+  inputs: DraftAssessmentInputs
+): void {
+  let map = profileByFoodKeyCache.get(draftId)
+  if (!map) {
+    map = new Map<string, NutritionProfile | null>()
+    profileByFoodKeyCache.set(draftId, map)
+  }
+  const byKey = inputs.profilesByKey
+  if (byKey && typeof byKey === 'object') {
+    for (const [key, value] of Object.entries(byKey)) {
+      if (value) {
+        map.set(key, value as NutritionProfile)
+      }
+    }
+  }
+  for (const inputItem of inputs.items ?? []) {
+    const profile = (inputItem.nutritionProfile as NutritionProfile | null) ?? null
+    if (!profile) continue
+    const foodId = String(inputItem.nutritionFoodId ?? '').trim()
+    if (!foodId) continue
+    const ingId = String(inputItem.ingredientId ?? '').trim()
+    map.set(`${foodId}|${ingId}`, profile)
+    if (!map.has(foodId)) {
+      map.set(foodId, profile)
+    }
+  }
+}
 
 /** 防抖定时器：连续编辑时只在停下来之后请求一次 */
 const DEBOUNCE_MS = 400
@@ -104,6 +145,7 @@ export function useRecipeDesignerAssessment() {
     try {
       const inputs = await recipeDesignerApi.getAssessmentInputs(draftId)
       inputsCache.set(draftId, inputs)
+      mergeProfilesIntoFoodKeyCache(draftId, inputs)
     } catch (error: any) {
       inputsError.value = error?.message || '评估数据加载失败'
     } finally {
@@ -126,6 +168,7 @@ export function useRecipeDesignerAssessment() {
     try {
       const inputs = await recipeDesignerApi.getAssessmentInputs(draftId)
       inputsCache.set(draftId, inputs)
+      mergeProfilesIntoFoodKeyCache(draftId, inputs)
     } catch (error: any) {
       inputsError.value = error?.message || '评估数据加载失败'
     } finally {
@@ -135,10 +178,12 @@ export function useRecipeDesignerAssessment() {
 
   function clearInputs(draftId: string) {
     inputsCache.delete(draftId)
+    profileByFoodKeyCache.delete(draftId)
   }
 
   function buildEngineItems(draftId: string, items: DesignerItem[]): LocalAssessmentEngineItem[] {
     const cached = inputsCache.get(draftId)
+    const foodKeyMap = profileByFoodKeyCache.get(draftId)
     const profileByItemId = new Map<string, NutritionProfile | null>()
     if (cached) {
       for (const inputItem of cached.items) {
@@ -147,20 +192,29 @@ export function useRecipeDesignerAssessment() {
     }
     return items
       .filter((item) => item.includeInAssessment !== false)
-      .map((item) => ({
-        id: item.id,
-        name:
-          itemIngredientName(item) ||
-          item.name ||
-          item.nutritionFoodName ||
-          item.nutritionFood?.displayNameZh ||
-          item.nutritionFood?.name ||
-          item.nutritionProfileDisplayName ||
-          '',
-        ingredientType: itemIngredientType(item),
-        weightG: Number(item.weightG ?? 0),
-        nutritionProfile: profileByItemId.get(item.id) ?? null
-      }))
+      .map((item) => {
+        const foodId = String(item.nutritionFoodId ?? '').trim()
+        const ingId = String(item.ingredientId ?? item.ingredient?.id ?? '').trim()
+        const resolvedProfile =
+          profileByItemId.get(item.id) ??
+          (foodId && foodKeyMap
+            ? foodKeyMap.get(`${foodId}|${ingId}`) ?? foodKeyMap.get(foodId) ?? null
+            : null)
+        return {
+          id: item.clientKey || item.id,
+          name:
+            itemIngredientName(item) ||
+            item.name ||
+            item.nutritionFoodName ||
+            item.nutritionFood?.displayNameZh ||
+            item.nutritionFood?.name ||
+            item.nutritionProfileDisplayName ||
+            '',
+          ingredientType: itemIngredientType(item),
+          weightG: Number(item.weightG ?? 0),
+          nutritionProfile: resolvedProfile
+        }
+      })
   }
 
   /**

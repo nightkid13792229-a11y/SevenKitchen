@@ -693,13 +693,19 @@ export interface DesignerItem {
   nutrientTargetValue?: number | null
   /** 补剂目标营养素定义与计算值 */
   supplementTargets?: DesignerSupplementTarget[] | null
+  /** 模板补剂的可替换原料 id 数组 */
+  supplementAlternatives?: string[] | null
   sortOrder?: number
+  /** 前端编辑期稳定行键（撤销/重做及同步回填新 id 时保持不变） */
+  clientKey?: string
 }
 
 export interface DesignRecipeDraftDetail {
   id: string
   name: string
   version: number
+  contentRevision?: number
+  ingredientsRevision?: number
   status: string
   reviewStatus: string
   reviewNote?: string | null
@@ -764,6 +770,8 @@ export interface AssessmentTarget {
 
 export interface AssessmentInputItem {
   id: string
+  nutritionFoodId?: string
+  ingredientId?: string | null
   name: string
   ingredientType?: string | null
   weightG: number
@@ -777,6 +785,43 @@ export interface DraftAssessmentInputs {
   nutritionStandard: string
   targets: AssessmentTarget[]
   items: AssessmentInputItem[]
+  /** 覆盖全部原料（含停用项）的归一化营养档案索引，key 为 nutritionFoodId|ingredientId 或 nutritionFoodId */
+  profilesByKey?: Record<string, unknown>
+}
+
+export interface SyncDesignRecipeSupplementTargetPayload {
+  fieldPath: string
+  label?: string
+  unit?: string
+  /** 落库口径原目标值：撤销恢复或保持原目标时原样带回，避免浓度被重算放大 */
+  targetValue?: number | null
+}
+
+export interface SyncDesignRecipeItemPayload {
+  id?: string
+  clientKey?: string
+  ingredientId?: string | null
+  nutritionFoodId: string
+  weightG: number
+  includeInAssessment?: boolean
+  preparationMethod?: string | null
+  nutrientTargetKey?: string | null
+  nutrientTargetValue?: number | null
+  supplementTargets?: SyncDesignRecipeSupplementTargetPayload[] | null
+  supplementAlternatives?: string[] | null
+}
+
+export interface SyncDesignRecipeItemsPayload {
+  expectedIngredientsRevision?: number
+  items: SyncDesignRecipeItemPayload[]
+}
+
+export interface SyncDesignRecipeItemsResult {
+  contentRevision: number
+  ingredientsRevision: number
+  changed: boolean
+  items: DesignerItem[]
+  idMap: Record<string, string>
 }
 
 /**

@@ -47,18 +47,38 @@
         </el-dropdown>
       </div>
       <div class="header-right">
-        <el-button
-          text
-          :icon="RefreshLeft"
-          :disabled="!canUndo"
-          @click="undo"
-        >撤销</el-button>
-        <el-button
-          text
-          :icon="RefreshRight"
-          :disabled="!canRedo"
-          @click="redo"
-        >重做</el-button>
+        <el-tooltip
+          :content="undoTooltip"
+          placement="bottom"
+          :show-after="200"
+        >
+          <span class="history-btn-wrap">
+            <el-button
+              text
+              :icon="RefreshLeft"
+              :disabled="!canUndo"
+              @click="undo"
+            >
+              撤销<span v-if="undoCount > 0" class="history-count">({{ undoCount }})</span>
+            </el-button>
+          </span>
+        </el-tooltip>
+        <el-tooltip
+          :content="redoTooltip"
+          placement="bottom"
+          :show-after="200"
+        >
+          <span class="history-btn-wrap">
+            <el-button
+              text
+              :icon="RefreshRight"
+              :disabled="!canRedo"
+              @click="redo"
+            >
+              重做<span v-if="redoCount > 0" class="history-count">({{ redoCount }})</span>
+            </el-button>
+          </span>
+        </el-tooltip>
         <!--
           上线检查：产品线（CATALOG）与本单设计（ORDER）共用公共门槛，
           并分别检查展示资料与各自的分支条件（产品线文案 / 订单信息）。
@@ -79,11 +99,25 @@
           :disabled="!draft"
           @click="toggleAgentDrawer"
         >{{ agentDrawerVisible && (!isUnifiedRightTabs || rightActiveTab === 'ai') ? '收起 AI 对话' : 'AI 食谱设计' }}</el-button>
-        <span class="save-status" :class="saveStatus">
+        <span class="save-status" :class="saveStatus" :title="saveError || undefined">
           <el-icon v-if="saveStatus === 'saving'"><Loading /></el-icon>
-          <el-icon v-else-if="saveStatus === 'error'"><WarningFilled /></el-icon>
+          <el-icon v-else-if="saveStatus === 'error' || saveStatus === 'conflict'"><WarningFilled /></el-icon>
           <el-icon v-else><CircleCheckFilled /></el-icon>
           {{ saveStatusText }}
+          <el-button
+            v-if="saveStatus === 'error' && !willAutoRetry"
+            size="small"
+            link
+            type="danger"
+            @click="retryManualSave"
+          >重试</el-button>
+          <el-button
+            v-else-if="saveStatus === 'conflict'"
+            size="small"
+            link
+            type="warning"
+            @click="resolveConflictByReload"
+          >刷新最新</el-button>
         </span>
       </div>
     </div>
@@ -209,15 +243,22 @@
             <div class="item-list-body">
               <draggable
                 v-model="items"
-                item-key="id"
+                item-key="clientKey"
                 handle=".drag-handle"
                 animation="150"
                 ghost-class="drag-ghost"
                 @start="handleReorderStart"
                 @end="handleReorder"
               >
-                <template #item="{ element, index }">
-                  <div class="item-row" :class="{ 'item-row-excluded': element.includeInAssessment === false }">
+                <template #item="{ element }">
+                  <div
+                    class="item-row"
+                    :data-client-key="getItemClientKey(element)"
+                    :class="{
+                      'item-row-excluded': element.includeInAssessment === false,
+                      'item-row-highlight': highlightedKeys.has(getItemClientKey(element))
+                    }"
+                  >
                     <div class="drag-handle">
                       <el-icon><Rank /></el-icon>
                     </div>
@@ -657,7 +698,18 @@ import {
   type RecipeDesignerIngredientOption
 } from '@/types/recipeDesigner'
 import { useRecipeDesignerAssessment } from '@/composables/useRecipeDesignerAssessment'
-import { useDesignerSaveQueue } from '@/composables/useDesignerSaveQueue'
+import {
+  attachItemClientKey,
+  generateItemClientKey,
+  getItemClientKey,
+  hasVisibleBlockingOverlayInDom,
+  shouldHandleUndoShortcut,
+  useRecipeDesignerHistory
+} from '@/composables/useRecipeDesignerHistory'
+import {
+  useDraftItemsSync,
+  type DraftSyncConflictInfo
+} from '@/composables/useDraftItemsSync'
 import IngredientLibrary from './components/IngredientLibrary.vue'
 import AssessmentPanel from './components/AssessmentPanel.vue'
 import GaugePanel from './components/GaugePanel.vue'
@@ -843,6 +895,8 @@ interface SupplementTargetDialogState {
   mode: 'add' | 'edit'
   ingredientId?: string
   itemId?: string
+  itemClientKey?: string
+  option?: RecipeDesignerIngredientOption
   nutritionFoodId: string
   ingredientName: string
   nutritionFoodName: string
@@ -1040,15 +1094,105 @@ const {
   dispose: disposeAssessment
 } = useRecipeDesignerAssessment()
 const {
+  canUndo,
+  canRedo,
+  undoCount,
+  redoCount,
+  undoLabel,
+  redoLabel,
+  reset: resetHistory,
+  commit: commitHistory,
+  undo: stepUndo,
+  redo: stepRedo,
+  rollbackLastCommit,
+  applyServerIdMap
+} = useRecipeDesignerHistory()
+
+let conflictDialogOpen = false
+
+const {
   saveStatus,
+  saveError,
   willAutoRetry,
-  enqueue,
+  reset: resetSync,
+  markSynced,
+  discardPending,
+  scheduleSync,
   flushNow,
-  hasPending,
-  cancelPendingRemove,
-  cancelBatchOrders,
-  cancelItemOps
-} = useDesignerSaveQueue()
+  hasPending
+} = useDraftItemsSync({
+  getDraftId: () => draft.value?.id || currentDraftId.value,
+  getItems: () => items.value,
+  onSynced(result, { isLatest }) {
+    const enrichedById = new Map(
+      (result.items ?? []).map((item) => [item.id, item])
+    )
+    applyServerIdMap(result.idMap, enrichedById)
+
+    // 按 idMap(clientKey -> serverId) 静默回填服务端主键；
+    // 仅在同步期间用户无新编辑时合入只读展示元数据（严禁按数组下标对齐、不跳变当前视觉顺序）。
+    items.value = items.value.map((localItem) => {
+      const key = getItemClientKey(localItem)
+      const mappedId = result.idMap[key]
+      const nextId = mappedId || localItem.id
+      const enriched = enrichedById.get(nextId)
+      if (!enriched) {
+        return nextId !== localItem.id
+          ? { ...localItem, id: nextId, clientKey: key }
+          : localItem
+      }
+      if (!isLatest) {
+        return {
+          ...localItem,
+          id: nextId,
+          clientKey: key,
+          profiles: localItem.profiles ?? enriched.profiles,
+          profileMemorySource:
+            localItem.profileMemorySource ?? enriched.profileMemorySource,
+          ingredient: localItem.ingredient ?? enriched.ingredient
+        }
+      }
+      return {
+        ...localItem,
+        id: nextId,
+        clientKey: key,
+        profiles: enriched.profiles ?? localItem.profiles,
+        profileMemorySource:
+          enriched.profileMemorySource ?? localItem.profileMemorySource,
+        ingredient: enriched.ingredient ?? localItem.ingredient,
+        nutritionFood:
+          localItem.nutritionFoodId === enriched.nutritionFoodId
+            ? enriched.nutritionFood ?? localItem.nutritionFood
+            : localItem.nutritionFood,
+        preparationMethodLabel:
+          localItem.preparationMethod === enriched.preparationMethod
+            ? enriched.preparationMethodLabel ?? localItem.preparationMethodLabel
+            : localItem.preparationMethodLabel,
+        nutrientTargetKey: enriched.nutrientTargetKey ?? localItem.nutrientTargetKey,
+        nutrientTargetValue:
+          enriched.nutrientTargetValue ?? localItem.nutrientTargetValue,
+        supplementTargets:
+          enriched.supplementTargets ?? localItem.supplementTargets,
+        supplementAlternatives:
+          enriched.supplementAlternatives ?? localItem.supplementAlternatives
+      }
+    })
+
+    if (draft.value) {
+      draft.value.contentRevision = result.contentRevision
+      draft.value.ingredientsRevision = result.ingredientsRevision
+    }
+    if (result.changed && agentDrawerVisible.value) {
+      void agentDrawerRef.value?.refresh()
+    }
+  },
+  onConflict(info) {
+    void handleSyncConflict(info)
+  },
+  onRejected(message) {
+    ElMessage.error(message)
+  }
+})
 
 async function loadAssessmentContributors(nutrientKey: string) {
   if (!draft.value) return []
@@ -1146,18 +1290,22 @@ async function handleCatalogTaxonomyUpdated() {
   await agentDrawerRef.value?.refresh()
 }
 
-/** Agent 改完草稿后，重新拉取这一份草稿，让左侧原料和总重跟上。 */
+/** Agent 改完草稿后，重新拉取这一份草稿，并压入同一条撤销历史线。 */
 async function handleAgentDraftChanged() {
   if (!draft.value || agentDraftRefresh) return
   agentDraftRefresh = (async () => {
     try {
-      // 先把人工未保存的修改落盘，避免 AI 刷新把本地改动盖掉。
-      await flushNow()
+      // 若本地有未保存的人工改动，先尝试落盘；如与 AI 并发碰撞 409，交由冲突弹窗二选一处理，不再盲目覆盖。
       if (hasPending()) {
-        ElMessage.warning("还有未保存的修改，稍后会自动刷新")
-        return
+        const flushed = await flushNow()
+        if (!flushed) {
+          if (saveStatus.value !== 'conflict') {
+            ElMessage.warning('还有未保存的修改，请先处理保存异常后再刷新')
+          }
+          return
+        }
       }
-      await loadDraft(draft.value?.id)
+      await reloadExternalItemsAsSnapshot('AI 调整配方')
       void dogInsightRef.value?.loadInsight()
       void catalogInsightRef.value?.refresh()
     } finally {
@@ -1351,11 +1499,33 @@ const saveStatusText = computed(() => {
       return '待保存'
     case 'saving':
       return '保存中…'
+    case 'conflict':
+      return '配方已被更新，存在冲突'
     case 'error':
-      return willAutoRetry.value ? '保存失败，自动重试中' : '保存失败，请重试'
+      return willAutoRetry.value ? '保存失败，自动重试中' : '保存失败'
     default:
       return '已保存'
   }
+})
+
+const isMacPlatform =
+  typeof navigator !== 'undefined' &&
+  /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || '')
+
+const undoTooltip = computed(() => {
+  if (!canUndo.value) return '暂无可撤销操作'
+  const shortcut = isMacPlatform ? '⌘Z' : 'Ctrl+Z'
+  return undoLabel.value
+    ? `撤销：${undoLabel.value}（${shortcut}）`
+    : `撤销（${shortcut}）`
+})
+
+const redoTooltip = computed(() => {
+  if (!canRedo.value) return '暂无可重做操作'
+  const shortcut = isMacPlatform ? '⇧⌘Z' : 'Ctrl+Y'
+  return redoLabel.value
+    ? `重做：${redoLabel.value}（${shortcut}）`
+    : `重做（${shortcut}）`
 })
 
 const stageLabel = computed(() => {
@@ -1363,24 +1533,10 @@ const stageLabel = computed(() => {
   return SERIES_LIFE_STAGE_LABELS[stage] ?? stage
 })
 
-// ---------- 撤销 / 重做 ----------
-type HistoryEntry =
-  | { type: 'add'; item: DesignerItem }
-  | { type: 'remove'; item: DesignerItem; index: number }
-  | {
-      type: 'update'
-      itemId: string
-      field: 'weightG' | 'preparationMethod' | 'includeInAssessment'
-      before: unknown
-      after: unknown
-    }
-  | { type: 'reorder'; before: string[]; after: string[] }
+// ---------- 撤销 / 重做（整表快照 + 视觉反馈） ----------
+const highlightedKeys = ref<Set<string>>(new Set())
+let highlightTimer: ReturnType<typeof setTimeout> | null = null
 
-const HISTORY_LIMIT = 50
-const undoStack = ref<HistoryEntry[]>([])
-const redoStack = ref<HistoryEntry[]>([])
-const canUndo = computed(() => undoStack.value.length > 0)
-const canRedo = computed(() => redoStack.value.length > 0)
 // 系列生命阶段草稿且非正式版时，允许一键恢复正式版本
 const canRevert = computed(() => {
   const detail = draft.value
@@ -1389,193 +1545,157 @@ const canRevert = computed(() => {
 })
 const reverting = ref(false)
 
-function recordHistory(entry: HistoryEntry) {
-  undoStack.value.push(entry)
-  if (undoStack.value.length > HISTORY_LIMIT) undoStack.value.shift()
-  redoStack.value.length = 0
+function formatWeightShort(item: DesignerItem, overrideWeight?: number): string {
+  const value = Number(overrideWeight ?? item.weightG ?? 0)
+  const rounded = Math.round(value * 100) / 100
+  return `${rounded}${itemUnitLabel(item)}`
 }
 
-function applyUpdateField(item: DesignerItem, field: 'weightG' | 'preparationMethod' | 'includeInAssessment', value: unknown) {
-  if (field === 'weightG') item.weightG = Number(value ?? 0)
-  else if (field === 'preparationMethod') item.preparationMethod = (value as string | undefined) ?? undefined
-  else item.includeInAssessment = Boolean(value)
+function blurActiveEditorInput() {
+  if (typeof document === 'undefined') return
+  const active = document.activeElement as HTMLElement | null
+  if (!active || active === document.body) return
+  const tag = active.tagName?.toUpperCase()
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    active.blur()
+  }
+}
+
+function flashAffectedRows(keys: string[]) {
+  if (highlightTimer) {
+    clearTimeout(highlightTimer)
+    highlightTimer = null
+  }
+  const validKeys = keys.filter(Boolean)
+  if (validKeys.length === 0) {
+    highlightedKeys.value = new Set()
+    return
+  }
+  highlightedKeys.value = new Set(validKeys)
+  void nextTick(() => {
+    const firstKey = validKeys[0]
+    if (!firstKey || !itemsPaneRef.value) return
+    const rowEl = itemsPaneRef.value.querySelector<HTMLElement>(
+      `[data-client-key="${CSS.escape(firstKey)}"]`
+    )
+    rowEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  })
+  highlightTimer = setTimeout(() => {
+    highlightedKeys.value = new Set()
+    highlightTimer = null
+  }, 1200)
+}
+
+function applyHistoryTravel(
+  travel: { items: DesignerItem[]; label: string; affectedKeys: string[] },
+  prefix: '已撤销' | '已重做'
+) {
+  items.value = travel.items
   itemsRevision.value += 1
+  scheduleSync()
+  ElMessage.info({
+    message: `${prefix}：${travel.label}`,
+    grouping: true,
+    duration: 1800
+  })
+  flashAffectedRows(travel.affectedKeys)
 }
 
-function buildUpdateData(field: 'weightG' | 'preparationMethod' | 'includeInAssessment', value: unknown) {
-  if (field === 'weightG') return { weightG: Number(value ?? 0) }
-  if (field === 'preparationMethod') return { preparationMethod: (value as string | null | undefined) ?? null }
-  return { includeInAssessment: Boolean(value) }
+function undo() {
+  blurActiveEditorInput()
+  const travel = stepUndo()
+  if (!travel) return
+  applyHistoryTravel(travel, '已撤销')
 }
 
-function applyOrderByIds(ids: string[]) {
-  const byId = new Map(items.value.map((item) => [item.id, item]))
-  const next = ids.map((id) => byId.get(id)).filter((item): item is DesignerItem => Boolean(item))
-  for (const item of items.value) {
-    if (!next.some((candidate) => candidate.id === item.id)) next.push(item)
+function redo() {
+  blurActiveEditorInput()
+  const travel = stepRedo()
+  if (!travel) return
+  applyHistoryTravel(travel, '已重做')
+}
+
+async function retryManualSave() {
+  const ok = await flushNow()
+  if (ok) {
+    ElMessage.success('已重新保存成功')
   }
-  items.value = next
 }
 
-/**
- * 撤销删除后服务器上原料已不存在时，用原信息重新创建原料（生成新 id 并替换本地引用）。
- *
- * ⚠️ 补剂目标必须**连原值一起带回去**（2026-10-28）。
- * 目标浓度是「本份提供量 ÷ 配方总重 × 1000」，而总重取的是上一次评估回写的缓存；
- * 删除/撤销后它可能明显偏小，重算会把目标放大几十上百倍
- * （实测：海藻粉碘目标 144,834 μg，正常应 ~918）。
- */
-async function recreateItem(snapshot: DesignerItem) {
-  if (!draft.value) return
-  const supplementTargets = normalizeSupplementTargetDefinitions(
-    snapshot.supplementTargets
+function attachClientKeysPreservingExisting(
+  incomingItems: DesignerItem[],
+  previousItems: DesignerItem[]
+): DesignerItem[] {
+  const prevKeyById = new Map(
+    previousItems.map((item) => [item.id, getItemClientKey(item)])
   )
-  /** 旧目标值（落库口径是 `targetValue`，本地装饰用 `targetValuePerKg`） */
-  const storedTargetValues = new Map<string, number>()
-  if (Array.isArray(snapshot.supplementTargets)) {
-    for (const raw of snapshot.supplementTargets) {
-      if (!raw || typeof raw !== 'object') continue
-      const record = raw as {
-        fieldPath?: unknown
-        targetValue?: unknown
-        targetValuePerKg?: unknown
-      }
-      const fieldPath =
-        typeof record.fieldPath === 'string' ? record.fieldPath.trim() : ''
-      if (!fieldPath) continue
-      const value = Number(record.targetValue ?? record.targetValuePerKg)
-      if (Number.isFinite(value) && value > 0) {
-        storedTargetValues.set(fieldPath, value)
-      }
-    }
-  }
-  const payload = {
-    ingredientId: snapshot.ingredientId ?? snapshot.ingredient?.id,
-    nutritionFoodId: snapshot.nutritionFoodId ?? '',
-    weightG: Number(snapshot.weightG ?? 0),
-    includeInAssessment: snapshot.includeInAssessment,
-    preparationMethod: snapshot.preparationMethod,
-    nutrientTargetKey: snapshot.nutrientTargetKey ?? undefined,
-    nutrientTargetValue: snapshot.nutrientTargetValue ?? undefined,
-    ...(supplementTargets.length > 0
-      ? {
-          supplementTargets: supplementTargets.map((target) => ({
-            fieldPath: target.fieldPath,
-            label: target.label,
-            unit: target.unit,
-            ...(storedTargetValues.has(target.fieldPath)
-              ? { targetValue: storedTargetValues.get(target.fieldPath) }
-              : {})
-          }))
-        }
-      : {})
-  }
+  return incomingItems.map((item) =>
+    attachItemClientKey(item, prevKeyById.get(item.id))
+  )
+}
+
+async function reloadExternalItemsAsSnapshot(label: string) {
+  const id = draft.value?.id || currentDraftId.value
+  if (!id) return
+  const detail = await recipeDesignerApi.getDraft(id)
+  const prevKeys = new Set(items.value.map((item) => getItemClientKey(item)))
+  const nextItems = attachClientKeysPreservingExisting(
+    detail.items ?? [],
+    items.value
+  )
+  const affectedKeys = nextItems
+    .map((item) => getItemClientKey(item))
+    .filter((key) => !prevKeys.has(key))
+
+  draft.value = detail
+  syncReferenceDog()
+  items.value = nextItems
+  itemsRevision.value += 1
+  markSynced(detail.ingredientsRevision, nextItems)
+  commitHistory(nextItems, {
+    label,
+    affectedKeys:
+      affectedKeys.length > 0
+        ? affectedKeys
+        : nextItems.slice(0, 1).map((item) => getItemClientKey(item))
+  })
+  await loadInputs(detail.id, detail.fediafDogScenario, nextItems)
+}
+
+async function resolveConflictByReload() {
   try {
-    const created = await recipeDesignerApi.addItem(draft.value.id, payload)
-    const oldId = snapshot.id
-    const decorated: DesignerItem = {
-      ...created,
-      nutritionFood: snapshot.nutritionFood ?? created.nutritionFood,
-      supplementTargets:
-        supplementTargets.length > 0
-          ? buildStoredSupplementTargets(supplementTargets)
-          : created.supplementTargets
-    }
-    items.value = items.value.map((item) => (item.id === oldId ? decorated : item))
-    // 旧 id 在服务器上已失效：丢弃指向它的待保存操作，并把历史栈中的 id 换成新 id
-    cancelItemOps(oldId)
-    remapHistoryItemId(oldId, created.id)
-    await refreshInputsKeepingScroll()
+    await reloadExternalItemsAsSnapshot('同步最新服务端配方')
+    ElMessage.success('已加载最新配方（之前的本地修改保留在撤销历史中）')
   } catch {
-    ElMessage.error('原料恢复失败，请重试')
-    items.value = items.value.filter((item) => item.id !== snapshot.id)
+    ElMessage.error('加载最新配方失败，请重试')
   }
 }
 
-function remapHistoryItemId(oldId: string, newId: string) {
-  for (const stack of [undoStack.value, redoStack.value]) {
-    for (const entry of stack) {
-      if (entry.type === 'remove' || entry.type === 'add') {
-        if (entry.item.id === oldId) entry.item.id = newId
-      } else if (entry.type === 'update' && entry.itemId === oldId) {
-        entry.itemId = newId
+async function handleSyncConflict(info: DraftSyncConflictInfo) {
+  if (conflictDialogOpen) return
+  conflictDialogOpen = true
+  try {
+    await ElMessageBox.confirm(
+      `${info.message || '这份配方刚刚被 AI 或其他窗口修改过。'}\n\n「采用最新配方」会把你刚才的本地改动留在「撤销」上一步；「以本地覆盖」会用你当前屏幕上的配方覆盖保存。`,
+      '检测到并发修改',
+      {
+        type: 'warning',
+        confirmButtonText: '采用最新配方',
+        cancelButtonText: '以本地覆盖',
+        distinguishCancelAndClose: true
+      }
+    )
+    await resolveConflictByReload()
+  } catch (action) {
+    if (action === 'cancel') {
+      const ok = await flushNow({ forceOverwrite: true })
+      if (ok) {
+        ElMessage.success('已使用当前本地配方覆盖保存')
       }
     }
+  } finally {
+    conflictDialogOpen = false
   }
-}
-
-async function applyHistoryEntry(entry: HistoryEntry, direction: 'undo' | 'redo') {
-  const isUndo = direction === 'undo'
-  switch (entry.type) {
-    case 'add': {
-      if (isUndo) {
-        // 撤销新增：本地移除 + 排队删除
-        items.value = items.value.filter((item) => item.id !== entry.item.id)
-        enqueue({ kind: 'removeItem', itemId: entry.item.id })
-      } else {
-        // 重做新增：若删除尚未发送则直接恢复；否则重新创建
-        if (cancelPendingRemove(entry.item.id)) {
-          items.value = [...items.value, entry.item]
-        } else {
-          await recreateItem(entry.item)
-        }
-      }
-      break
-    }
-    case 'remove': {
-      if (isUndo) {
-        const index = Math.min(entry.index, items.value.length)
-        const next = [...items.value]
-        next.splice(index, 0, entry.item)
-        items.value = next
-        if (cancelPendingRemove(entry.item.id)) {
-          // 删除请求尚未发送：本地恢复即可，服务器上原料仍在
-        } else {
-          // 已发送：服务器上原料已删除，重新创建并换新 id
-          await recreateItem(entry.item)
-        }
-      } else {
-        items.value = items.value.filter((item) => item.id !== entry.item.id)
-        enqueue({ kind: 'removeItem', itemId: entry.item.id })
-      }
-      break
-    }
-    case 'update': {
-      const value = isUndo ? entry.before : entry.after
-      const item = items.value.find((candidate) => candidate.id === entry.itemId)
-      if (item) applyUpdateField(item, entry.field, value)
-      enqueue({
-        kind: 'updateItem',
-        itemId: entry.itemId,
-        data: buildUpdateData(entry.field, value)
-      })
-      break
-    }
-    case 'reorder': {
-      cancelBatchOrders()
-      const ids = isUndo ? entry.before : entry.after
-      applyOrderByIds(ids)
-      enqueue({
-        kind: 'batchOrder',
-        order: ids.map((id, index) => ({ id, sortOrder: index }))
-      })
-      break
-    }
-  }
-}
-
-async function undo() {
-  const entry = undoStack.value.pop()
-  if (!entry) return
-  redoStack.value.push(entry)
-  await applyHistoryEntry(entry, 'undo')
-}
-
-async function redo() {
-  const entry = redoStack.value.pop()
-  if (!entry) return
-  undoStack.value.push(entry)
-  await applyHistoryEntry(entry, 'redo')
 }
 
 function isSupplementItem(item: DesignerItem): boolean {
@@ -1596,15 +1716,40 @@ async function onSwitchNutritionProfile(item: DesignerItem, nextNutritionFoodId:
   if (!draft.value || !nextNutritionFoodId || nextNutritionFoodId === item.nutritionFoodId) {
     return
   }
-  try {
-    await recipeDesignerApi.updateItem(item.id, { nutritionFoodId: nextNutritionFoodId })
-    const detail = await recipeDesignerApi.getDraft(draft.value.id)
-    draft.value = detail
-    items.value = detail.items ?? []
+  const clientKey = getItemClientKey(item)
+  const targetProfile = item.profiles?.find(
+    (profile) => profile.nutritionFoodId === nextNutritionFoodId
+  )
+  item.nutritionFoodId = nextNutritionFoodId
+  if (targetProfile) {
+    item.nutritionFoodName = targetProfile.name
+    item.nutritionProfileDisplayName = targetProfile.name
+    item.nutritionFood = {
+      ...(item.nutritionFood ?? {}),
+      id: targetProfile.nutritionFoodId,
+      name: targetProfile.name,
+      displayNameZh: targetProfile.name,
+      preparationState: targetProfile.preparationState
+    }
+  }
+  items.value = [...items.value]
+  itemsRevision.value += 1
+  commitHistory(items.value, {
+    label: `切换 ${itemDisplayName(item)} 营养档案`,
+    affectedKeys: [clientKey]
+  })
+  const ok = await flushNow()
+  if (!ok && saveStatus.value === 'error') {
+    const rolledBack = rollbackLastCommit()
+    if (rolledBack) {
+      items.value = rolledBack
+      itemsRevision.value += 1
+    }
+    return
+  }
+  if (ok) {
     await refreshInputsKeepingScroll()
     ElMessage.success('已切换生/熟营养档案')
-  } catch {
-    // 拦截器已提示
   }
 }
 
@@ -1632,14 +1777,15 @@ function onPreparationMethodChange(
   const currentMethod = String(item.preparationMethod ?? '').trim() || null
   if (nextMethod === currentMethod) return
 
+  const clientKey = getItemClientKey(item)
   item.preparationMethod = nextMethod ?? undefined
   item.preparationMethodLabel = nextMethod
   itemsRevision.value += 1
-  enqueue({
-    kind: 'updateItem',
-    itemId: item.id,
-    data: { preparationMethod: nextMethod }
+  commitHistory(items.value, {
+    label: `修改 ${itemDisplayName(item)} 预处理方式`,
+    affectedKeys: [clientKey]
   })
+  scheduleSync()
 }
 
 // ---------- 补剂目标营养素与添加浓度（2026-10-22） ----------
@@ -1739,6 +1885,7 @@ async function openSupplementTargetEditor(item: DesignerItem) {
   supplementTargetDialog.value = {
     mode: 'edit',
     itemId: item.id,
+    itemClientKey: getItemClientKey(item),
     nutritionFoodId,
     ingredientName: itemDisplayName(item),
     nutritionFoodName,
@@ -1788,6 +1935,7 @@ async function openSupplementTargetAddDialog(
   supplementTargetDialog.value = {
     mode: 'add',
     ingredientId: option.id,
+    option,
     nutritionFoodId: profile.nutritionFoodId,
     ingredientName: option.name,
     nutritionFoodName: detail.name,
@@ -1807,11 +1955,7 @@ async function confirmSupplementTargets(
     return
   }
 
-  const payloadTargets = targets.map((target) => ({
-    fieldPath: target.fieldPath,
-    label: target.label,
-    unit: target.unit
-  }))
+  const storedTargets = buildStoredSupplementTargets(targets)
 
   supplementDialogSaving.value = true
   try {
@@ -1820,62 +1964,93 @@ async function confirmSupplementTargets(
         ElMessage.error('缺少原料信息，无法添加补剂')
         return
       }
-      const created = await recipeDesignerApi.addItem(draft.value.id, {
+      const clientKey = generateItemClientKey()
+      const opt = dialogState.option
+      const newItem: DesignerItem = {
+        id: clientKey,
+        clientKey,
+        name: dialogState.ingredientName,
         ingredientId: dialogState.ingredientId,
+        ingredientName: dialogState.ingredientName,
+        ingredientType: 'SUPPLEMENT',
+        ingredient: {
+          id: dialogState.ingredientId,
+          name: dialogState.ingredientName,
+          type: 'SUPPLEMENT',
+          unitDisplayLabel: opt?.unitDisplayLabel ?? null,
+          purchaseUnit: opt?.purchaseUnit ?? null,
+          properties: opt?.properties ?? null
+        },
         nutritionFoodId: dialogState.nutritionFoodId,
-        weightG: dialogState.weightG,
-        includeInAssessment: true,
-        supplementTargets: payloadTargets
-      })
-      const decoratedItem: DesignerItem = {
-        ...created,
+        nutritionFoodName: dialogState.nutritionFoodName,
         nutritionFood: {
-          ...(created.nutritionFood ?? {}),
           id: dialogState.nutritionFoodId,
           name: dialogState.nutritionFoodName,
           nutritionData: dialogState.profile
         },
-        supplementTargets: buildStoredSupplementTargets(targets)
+        weightG: dialogState.weightG,
+        includeInAssessment: true,
+        supplementTargets: storedTargets
       }
-      items.value = [...items.value, decoratedItem]
-      recordHistory({ type: 'add', item: decoratedItem })
+      items.value = [...items.value, newItem]
+      itemsRevision.value += 1
+      commitHistory(items.value, {
+        label: `添加 ${dialogState.ingredientName} ${formatWeightShort(newItem)}`,
+        affectedKeys: [clientKey]
+      })
+      const ok = await flushNow()
+      if (!ok) {
+        const rolledBack = rollbackLastCommit()
+        if (rolledBack) {
+          items.value = rolledBack
+          itemsRevision.value += 1
+        }
+        return
+      }
       supplementTargetDialog.value = null
       await refreshInputsKeepingScroll()
     } else {
-      if (!dialogState.itemId) {
+      const targetKey = dialogState.itemClientKey || dialogState.itemId
+      if (!targetKey) {
         ElMessage.error('缺少补剂明细，无法保存目标')
         return
       }
-      // 目标编辑走独立接口；先把此前的用量/预处理修改落盘，
-      // 否则旧的 updateItem 请求可能在目标保存后把 supplementTargets 覆盖回旧值。
-      await flushNow()
-      if (hasPending()) {
-        await waitForSaveIdle()
-      }
-      if (hasPending() || saveStatus.value === 'error') {
-        ElMessage.error('原料修改尚未保存成功，暂时不能保存补剂目标，请稍后重试')
+      const item = items.value.find(
+        (candidate) =>
+          getItemClientKey(candidate) === targetKey ||
+          candidate.id === dialogState.itemId
+      )
+      if (!item) {
+        ElMessage.error('找不到对应补剂明细，无法保存目标')
         return
       }
-      const updated = await recipeDesignerApi.updateItem(dialogState.itemId, {
-        supplementTargets: payloadTargets
+      const itemClientKey = getItemClientKey(item)
+      item.supplementTargets = storedTargets
+      item.nutrientTargetKey = storedTargets[0]?.nutrientTargetKey ?? null
+      item.nutrientTargetValue = null
+      item.nutritionFood = {
+        ...(item.nutritionFood ?? {}),
+        nutritionData: dialogState.profile
+      }
+      items.value = [...items.value]
+      itemsRevision.value += 1
+      commitHistory(items.value, {
+        label: `修改 ${itemDisplayName(item)} 补剂目标`,
+        affectedKeys: [itemClientKey]
       })
-      const item = items.value.find(
-        (candidate) => candidate.id === dialogState.itemId
-      )
-      if (item) {
-        // 以服务端返回为准，避免本地多选 3 项、数据库只落 1 项却继续显示 3 项。
-        item.supplementTargets =
-          updated.supplementTargets ?? buildStoredSupplementTargets(targets)
-        item.nutritionFood = {
-          ...(item.nutritionFood ?? {}),
-          nutritionData: dialogState.profile
+      const ok = await flushNow()
+      if (!ok) {
+        const rolledBack = rollbackLastCommit()
+        if (rolledBack) {
+          items.value = rolledBack
+          itemsRevision.value += 1
         }
+        return
       }
       supplementTargetDialog.value = null
       ElMessage.success('补剂目标营养素已更新')
     }
   } catch (error) {
-    // 后端校验失败时保留弹窗，并明确告知失败原因，避免只改到本地显示。
     ElMessage.error(
       error instanceof Error && error.message
         ? error.message
@@ -1944,6 +2119,7 @@ async function loadDraft(targetDraftId?: string) {
         const revision = (await recipeDesignerApi.createRevisionDraft(
           detail.id
         )) as unknown as DesignRecipeDraftDetail
+        const revisionId = revision?.id ?? detail.id
         if (revision?.id && revision.id !== detail.id) {
           ElMessage.info('已创建可编辑修订版本')
           currentDraftId.value = revision.id
@@ -1951,11 +2127,11 @@ async function loadDraft(targetDraftId?: string) {
             path: `/recipe-designer/series/${detail.seriesId ?? seriesId}/drafts/${revision.id}`,
             query: route.query
           })
-          detail = revision
         } else {
-          currentDraftId.value = revision?.id ?? detail.id
-          detail = revision
+          currentDraftId.value = revisionId
         }
+        // 重新拉一次完整装饰后的草稿，确保 profiles 与 ingredientsRevision 完整无缺失
+        detail = await recipeDesignerApi.getDraft(revisionId)
       } catch {
         ElMessage.error('正式版本无法直接编辑，进入修订版失败')
         initialLoading.value = false
@@ -1968,14 +2144,14 @@ async function loadDraft(targetDraftId?: string) {
       agentDrawerVisible.value = true
     }
     syncReferenceDog()
-    items.value = (detail.items ?? []).map((item) => ({
-      ...item,
-      includeInAssessment: item.includeInAssessment !== false
-    }))
-    undoStack.value = []
-    redoStack.value = []
+    const mappedItems = (detail.items ?? []).map((item) =>
+      attachItemClientKey(item)
+    )
+    items.value = mappedItems
+    resetSync(detail.id, detail.ingredientsRevision, mappedItems)
+    resetHistory(mappedItems)
     // 带上当前原料：跨阶段复制/切换阶段会换掉原料 id，缓存对不上时会自动重新拉取
-    await loadInputs(detail.id, detail.fediafDogScenario, items.value)
+    await loadInputs(detail.id, detail.fediafDogScenario, mappedItems)
   } catch {
     ElMessage.error('草稿加载失败')
   } finally {
@@ -2008,6 +2184,7 @@ async function handleSwitchStage(scenario: string) {
   }
   switchingStage.value = true
   try {
+    await flushNow()
     const payload: CreateRecipeSeriesStageDraftPayload = {
       scenario: scenario as FediafDogScenario,
       sourceDraftId: currentDraftId.value
@@ -2068,7 +2245,7 @@ async function switchOrderDesignStage(scenario: string) {
   try {
     // 先把还在保存队列里的克数 / 排序刷完，否则紧接着刷新草稿会把它们丢掉
     await flushNow()
-    if (hasPending() || saveStatus.value === 'error') {
+    if (hasPending() || saveStatus.value === 'error' || saveStatus.value === 'conflict') {
       ElMessage.warning('还有改动尚未保存成功，请稍候再试')
       return
     }
@@ -2105,17 +2282,18 @@ async function handleRevert() {
   }
   reverting.value = true
   try {
-    const reverted = (await recipeDesignerApi.revertDraftToLatestOfficial(
-      currentDraftId.value
-    )) as unknown as DesignRecipeDraftDetail
+    discardPending()
+    await recipeDesignerApi.revertDraftToLatestOfficial(currentDraftId.value)
+    // 统一再拉一次完整装饰后的草稿，确保 profiles / ingredientsRevision 齐全
+    const reverted = await recipeDesignerApi.getDraft(currentDraftId.value)
     draft.value = reverted
-    items.value = (reverted.items ?? []).map((item) => ({
-      ...item,
-      includeInAssessment: item.includeInAssessment !== false
-    }))
-    undoStack.value = []
-    redoStack.value = []
-    await loadInputs(reverted.id, reverted.fediafDogScenario, items.value)
+    const mappedItems = (reverted.items ?? []).map((item) =>
+      attachItemClientKey(item)
+    )
+    items.value = mappedItems
+    resetSync(reverted.id, reverted.ingredientsRevision, mappedItems)
+    resetHistory(mappedItems)
+    await loadInputs(reverted.id, reverted.fediafDogScenario, mappedItems)
     ElMessage.success('已恢复正式版')
   } catch {
     // 错误提示由拦截器统一处理
@@ -2142,7 +2320,7 @@ async function handleAddOption(
 
   /**
    * 补剂必须先明确目标营养素（默认目标或人工选择），
-   * 不允许绕过弹窗直接 addItem，也不做营养缺口推断。
+   * 不允许绕过弹窗直接写入，也不做营养缺口推断。
    */
   if (isSupplementOption(option)) {
     await openSupplementTargetAddDialog(
@@ -2154,107 +2332,147 @@ async function handleAddOption(
     return
   }
 
-  const payload = {
+  const clientKey = generateItemClientKey()
+  const nextWeightG = weightG ?? 100
+  const newItem: DesignerItem = {
+    id: clientKey,
+    clientKey,
+    name: option.name,
     ingredientId: option.id,
+    ingredientName: option.name,
+    ingredientType: option.type,
+    ingredient: {
+      id: option.id,
+      name: option.name,
+      type: option.type,
+      unitDisplayLabel: option.unitDisplayLabel ?? null,
+      purchaseUnit: option.purchaseUnit ?? null,
+      properties: option.properties ?? null
+    },
     nutritionFoodId: profile.nutritionFoodId,
-    weightG: weightG ?? 100,
+    nutritionFoodName: profile.name,
+    nutritionProfileDisplayName: profile.name,
+    nutritionFood: {
+      id: profile.nutritionFoodId,
+      name: profile.name,
+      nameEn: profile.nameEn ?? null
+    },
+    weightG: nextWeightG,
     includeInAssessment: true
   }
 
-  try {
-    const created = await recipeDesignerApi.addItem(draft.value.id, payload)
-    items.value = [...items.value, created]
-    recordHistory({ type: 'add', item: created })
-    await refreshInputsKeepingScroll()
-  } catch {
-    // 拦截器已提示
+  items.value = [...items.value, newItem]
+  itemsRevision.value += 1
+  commitHistory(items.value, {
+    label: `添加 ${option.name} ${formatWeightShort(newItem)}`,
+    affectedKeys: [clientKey]
+  })
+  const ok = await flushNow()
+  if (!ok && saveStatus.value === 'error') {
+    const rolledBack = rollbackLastCommit()
+    if (rolledBack) {
+      items.value = rolledBack
+      itemsRevision.value += 1
+    }
+    return
   }
+  if (ok) {
+    await refreshInputsKeepingScroll()
+  }
+}
+
+function commitWeightChange(item: DesignerItem, weightG: number) {
+  const before = Number(item.weightG ?? 0)
+  if (!Number.isFinite(weightG) || weightG < 0) return
+  if (weightG === before) return
+
+  const clientKey = getItemClientKey(item)
+  item.weightG = weightG
+  itemsRevision.value += 1
+  commitHistory(items.value, {
+    label: `修改 ${itemDisplayName(item)} 用量 ${formatWeightShort(item, before)} → ${formatWeightShort(item, weightG)}`,
+    affectedKeys: [clientKey],
+    mergeKey: `weight:${clientKey}`,
+    mergeLabelBuilder: (baseItems, nextItems) => {
+      const baseItem = baseItems.find((c) => getItemClientKey(c) === clientKey)
+      const nextItem = nextItems.find((c) => getItemClientKey(c) === clientKey)
+      const fromText = baseItem
+        ? formatWeightShort(baseItem)
+        : formatWeightShort(item, before)
+      const toText = nextItem
+        ? formatWeightShort(nextItem)
+        : formatWeightShort(item, weightG)
+      return `修改 ${itemDisplayName(item)} 用量 ${fromText} → ${toText}`
+    }
+  })
+  // 本地即时生效（修订号触发重新评估），防抖单飞同步
+  scheduleSync()
 }
 
 function onWeightChange(item: DesignerItem, value: number | undefined) {
   const weightG = Number(value ?? 0)
-  if (!Number.isFinite(weightG) || weightG < 0) return
-  const before = item.weightG
-  item.weightG = weightG
-  itemsRevision.value += 1
-  recordHistory({
-    type: 'update',
-    itemId: item.id,
-    field: 'weightG',
-    before,
-    after: weightG
-  })
-  // 本地即时生效（修订号触发重新评估），防抖保存
-  enqueue({
-    kind: 'updateItem',
-    itemId: item.id,
-    data: { weightG }
-  })
+  commitWeightChange(item, weightG)
 }
 
 function onToggleInclude(item: DesignerItem, value: boolean) {
-  const after = value
-  const before = !after
+  const after = Boolean(value)
+  const before = item.includeInAssessment !== false
+  if (after === before) return
+  const clientKey = getItemClientKey(item)
   item.includeInAssessment = after
   itemsRevision.value += 1
-  recordHistory({
-    type: 'update',
-    itemId: item.id,
-    field: 'includeInAssessment',
-    before,
-    after
+  commitHistory(items.value, {
+    label: `${after ? '启用' : '停用'} ${itemDisplayName(item)} 计入评估`,
+    affectedKeys: [clientKey]
   })
-  enqueue({
-    kind: 'updateItem',
-    itemId: item.id,
-    data: { includeInAssessment: after }
-  })
+  scheduleSync()
 }
 
-/** 弹窗内修改原料用量：本地即时生效（评估自动重算）+ 保存队列 */
+/** 弹窗内修改原料用量：按稳定 clientKey 查找，兼容回退 id */
 async function applyItemWeight(itemId: string, weightG: number): Promise<void> {
-  const item = items.value.find((candidate) => candidate.id === itemId)
+  const item = items.value.find(
+    (candidate) =>
+      getItemClientKey(candidate) === itemId || candidate.id === itemId
+  )
   if (!item) return
-  const before = item.weightG
-  item.weightG = weightG
-  itemsRevision.value += 1
-  recordHistory({
-    type: 'update',
-    itemId,
-    field: 'weightG',
-    before,
-    after: weightG
-  })
-  enqueue({
-    kind: 'updateItem',
-    itemId,
-    data: { weightG }
-  })
+  commitWeightChange(item, weightG)
 }
 
 async function handleRemoveItem(item: DesignerItem) {
-  const index = items.value.findIndex((candidate) => candidate.id === item.id)
-  items.value = items.value.filter((candidate) => candidate.id !== item.id)
-  recordHistory({ type: 'remove', item: { ...item }, index: index < 0 ? 0 : index })
-  enqueue({ kind: 'removeItem', itemId: item.id })
+  const clientKey = getItemClientKey(item)
+  items.value = items.value.filter(
+    (candidate) => getItemClientKey(candidate) !== clientKey
+  )
+  itemsRevision.value += 1
+  commitHistory(items.value, {
+    label: `删除 ${itemDisplayName(item)} ${formatWeightShort(item)}`,
+    affectedKeys: [clientKey]
+  })
+  scheduleSync()
 }
 
-let reorderBeforeIds: string[] = []
+let reorderBeforeKeys: string[] = []
 
 function handleReorderStart() {
-  reorderBeforeIds = items.value.map((item) => item.id)
+  reorderBeforeKeys = items.value.map((item) => getItemClientKey(item))
 }
 
 async function handleReorder() {
   if (!draft.value) return
-  const afterIds = items.value.map((item) => item.id)
-  recordHistory({ type: 'reorder', before: reorderBeforeIds, after: afterIds })
-  cancelBatchOrders()
-  const order = items.value.map((item, index) => ({
-    id: item.id,
-    sortOrder: index
-  }))
-  enqueue({ kind: 'batchOrder', order })
+  const afterKeys = items.value.map((item) => getItemClientKey(item))
+  const changed =
+    afterKeys.length !== reorderBeforeKeys.length ||
+    afterKeys.some((key, index) => key !== reorderBeforeKeys[index])
+  if (!changed) return
+
+  const movedKeys = afterKeys.filter(
+    (key, index) => key !== reorderBeforeKeys[index]
+  )
+  commitHistory(items.value, {
+    label: '调整原料顺序',
+    affectedKeys: movedKeys
+  })
+  scheduleSync()
 }
 
 /**
@@ -2305,7 +2523,7 @@ async function openLaunchReadiness() {
     if (hasPending()) {
       await waitForSaveIdle()
     }
-    if (hasPending() || saveStatus.value === 'error') {
+    if (hasPending() || saveStatus.value === 'error' || saveStatus.value === 'conflict') {
       ElMessage.error('还有改动尚未保存成功，已停止本次上线检查；请等待保存完成后再试')
       return
     }
@@ -2358,7 +2576,9 @@ async function handleSwitchStageByLifeStage(lifeStage: string) {
 }
 
 async function handleCatalogIngredientsCopied() {
-  await loadDraft(currentDraftId.value)
+  // 用户已明确确认从其他阶段覆盖当前原料：先丢弃本地未发出的防抖同步，再压入同一条历史线
+  discardPending()
+  await reloadExternalItemsAsSnapshot('复制其他阶段原料')
   void catalogInsightRef.value?.refresh()
 }
 
@@ -2366,7 +2586,8 @@ async function handleCatalogCopyAndAiAdjust(payload: {
   sourceStageLabel: string
   targetStageLabel: string
 }) {
-  await loadDraft(currentDraftId.value)
+  discardPending()
+  await reloadExternalItemsAsSnapshot('复制其他阶段原料')
   void catalogInsightRef.value?.refresh()
   rightInsightCollapsed.value = false
   rightActiveTab.value = 'ai'
@@ -2452,16 +2673,14 @@ function registerBeforeUnload() {
 }
 
 function handleKeydown(event: KeyboardEvent) {
-  if (!(event.metaKey || event.ctrlKey)) return
-  const key = event.key.toLowerCase()
-  if (key === 'z') {
-    event.preventDefault()
-    if (event.shiftKey) void redo()
-    else void undo()
-  } else if (key === 'y') {
-    event.preventDefault()
-    void redo()
-  }
+  const action = shouldHandleUndoShortcut(event, {
+    blocked: initialLoading.value || switchingStage.value || reverting.value,
+    hasBlockingOverlay: hasVisibleBlockingOverlayInDom
+  })
+  if (!action) return
+  event.preventDefault()
+  if (action === 'undo') undo()
+  else redo()
 }
 
 onMounted(() => {
@@ -2510,8 +2729,25 @@ watch(
   }
 )
 
+watch(
+  () => route.params.draftId,
+  async (nextDraftId) => {
+    const targetId = String(nextDraftId || '').trim()
+    if (!targetId || targetId === currentDraftId.value) return
+    if (hasPending()) {
+      await flushNow()
+    }
+    currentDraftId.value = targetId
+    await loadDraft(targetId)
+  }
+)
+
 onBeforeUnmount(() => {
   stopPaneResize?.()
+  if (highlightTimer) {
+    clearTimeout(highlightTimer)
+    highlightTimer = null
+  }
   window.removeEventListener('keydown', handleKeydown)
   if (hasPending()) {
     void flushNow()
@@ -2644,6 +2880,18 @@ onBeforeUnmount(() => {
 }
 .save-status.error {
   color: #f56c6c;
+}
+.save-status.conflict {
+  color: #e6a23c;
+}
+.history-btn-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+.history-count {
+  margin-left: 2px;
+  font-size: 11px;
+  color: #909399;
 }
 .editor-body {
   flex: 1;
@@ -2889,6 +3137,11 @@ onBeforeUnmount(() => {
 }
 .item-row-excluded {
   opacity: 0.6;
+}
+.item-row-highlight {
+  border-color: #409eff;
+  background: #ecf5ff;
+  transition: background-color 0.35s ease, border-color 0.35s ease;
 }
 .drag-handle {
   cursor: grab;

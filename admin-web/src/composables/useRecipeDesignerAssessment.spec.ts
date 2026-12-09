@@ -280,4 +280,62 @@ describe('useRecipeDesignerAssessment 档案齐备性（撤销删除后）', () 
     expect(assessment.value).toBe(previous)
     expect(assessError.value).toContain('营养档案')
   })
+
+  it('★ 删除后再刷新输入又撤销恢复（新 serverId）：直接命中只增不删的 foodKey 缓存且透传 clientKey', async () => {
+    const draftId = 'draft-foodkey-cache'
+    const profileA = { macros: { energyKcal: 120 } }
+    const profileB = { macros: { energyKcal: 80 } }
+    mockedGetAssessmentInputs.mockResolvedValueOnce({
+      draftId,
+      name: '测试草稿',
+      scenario,
+      nutritionStandard: 'FEDIAF_2025',
+      targets: [],
+      items: [
+        { id: 'a', nutritionFoodId: 'nf-a', ingredientId: 'ing-a', name: '鸡肉', weightG: 100, nutritionProfile: profileA },
+        { id: 'b', nutritionFoodId: 'nf-b', ingredientId: 'ing-b', name: '南瓜', weightG: 50, nutritionProfile: profileB }
+      ],
+      profilesByKey: {
+        'nf-a|ing-a': profileA,
+        'nf-b|ing-b': profileB
+      }
+    } as never)
+
+    const { loadInputs, refreshInputs, compute } = useRecipeDesignerAssessment()
+    await loadInputs(draftId, scenario, [
+      { id: 'a', clientKey: 'ck-a', nutritionFoodId: 'nf-a', ingredientId: 'ing-a', weightG: 100 } as DesignerItem,
+      { id: 'b', clientKey: 'ck-b', nutritionFoodId: 'nf-b', ingredientId: 'ing-b', weightG: 50 } as DesignerItem
+    ])
+
+    // 模拟删除 b 后又发生了一次 refreshInputs（新响应里已不含 b）
+    mockedGetAssessmentInputs.mockResolvedValueOnce({
+      draftId,
+      name: '测试草稿',
+      scenario,
+      nutritionStandard: 'FEDIAF_2025',
+      targets: [],
+      items: [
+        { id: 'a', nutritionFoodId: 'nf-a', ingredientId: 'ing-a', name: '鸡肉', weightG: 100, nutritionProfile: profileA }
+      ],
+      profilesByKey: {
+        'nf-a|ing-a': profileA
+      }
+    } as never)
+    await refreshInputs(draftId)
+    expect(mockedGetAssessmentInputs).toHaveBeenCalledTimes(2)
+
+    // 撤销删除 b（拿到了新 serverId = 'b-new'），应直接命中 foodKey 缓存，零额外请求即可完成评估
+    await compute(scenario, draftId, [
+      { id: 'a', clientKey: 'ck-a', nutritionFoodId: 'nf-a', ingredientId: 'ing-a', weightG: 100 } as DesignerItem,
+      { id: 'b-new', clientKey: 'ck-b', nutritionFoodId: 'nf-b', ingredientId: 'ing-b', weightG: 50 } as DesignerItem
+    ])
+
+    expect(mockedGetAssessmentInputs).toHaveBeenCalledTimes(2)
+    expect(mockedAssessItems).toHaveBeenCalledTimes(1)
+    const payload = mockedAssessItems.mock.calls[0]![0] as {
+      items: Array<{ id: string; nutritionProfile?: unknown }>
+    }
+    expect(payload.items.map((i) => i.id)).toEqual(['ck-a', 'ck-b'])
+    expect(payload.items[1]?.nutritionProfile).toEqual(profileB)
+  })
 })

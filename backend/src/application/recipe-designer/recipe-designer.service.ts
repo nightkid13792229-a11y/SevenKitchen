@@ -7673,11 +7673,20 @@ export class RecipeDesignerService {
     const resolvedItems: ResolvedSyncItem[] = [];
     let snapshotTotalWeightG = 0;
 
+    const seenInputIds = new Set<string>();
+    const seenClientKeys = new Set<string>();
+
     for (let index = 0; index < incomingItems.length; index += 1) {
       const raw = incomingItems[index];
       const nutritionFoodId = String(raw.nutritionFoodId ?? '').trim();
       const food = foodById.get(nutritionFoodId)!;
       const rawId = raw.id ? String(raw.id).trim() : '';
+      if (rawId) {
+        if (seenInputIds.has(rawId)) {
+          throw new BadRequestException(`同步明细中存在重复的原料 id：${rawId}`);
+        }
+        seenInputIds.add(rawId);
+      }
       const matchedExisting =
         rawId && existingById.has(rawId) && !seenKeepIds.has(rawId)
           ? existingById.get(rawId)!
@@ -7685,9 +7694,15 @@ export class RecipeDesignerService {
       if (matchedExisting) {
         seenKeepIds.add(matchedExisting.id);
       }
-      const clientKey = String(
-        raw.clientKey || matchedExisting?.id || rawId || `sync-${index}`,
-      ).trim();
+      const trimmedClientKey = String(raw.clientKey ?? '').trim();
+      const clientKey =
+        trimmedClientKey || matchedExisting?.id || rawId || `sync-${index}`;
+      if (seenClientKeys.has(clientKey)) {
+        throw new BadRequestException(
+          `同步明细中存在重复的 clientKey：${clientKey}`,
+        );
+      }
+      seenClientKeys.add(clientKey);
 
       const requestedIngredientId = raw.ingredientId
         ? String(raw.ingredientId).trim()
@@ -7710,7 +7725,13 @@ export class RecipeDesignerService {
           ingredientId = matchedExisting.ingredientId ?? null;
         }
       } else if (matchedExisting && nutritionFoodChanged) {
-        if (matchedExisting.ingredient?.type === IngredientType.SUPPLEMENT) {
+        const targetFoodHasSupplement = food.mappings.some(
+          (mapping) => mapping.ingredient?.type === IngredientType.SUPPLEMENT,
+        );
+        if (
+          matchedExisting.ingredient?.type === IngredientType.SUPPLEMENT ||
+          targetFoodHasSupplement
+        ) {
           throw new BadRequestException(
             '补剂换营养档案请删除后重新添加，避免补剂目标错配',
           );
@@ -7774,9 +7795,10 @@ export class RecipeDesignerService {
       });
     }
 
-    // 3. 解析预处理与补剂目标（字段级 diff：仅真正改动项才写预处理历史）
+    // 3. 解析预处理与补剂目标（本阶段只读不写副作用，预处理历史延后至事务提交后写入）
     type PreparedSyncItem = ResolvedSyncItem & {
       preparationMethod: string | null;
+      shouldRememberPreparation: boolean;
       nutrientTargetKey: string | null;
       nutrientTargetValue: number | null;
       supplementTargets: DesignSupplementTarget[] | null;
@@ -7784,9 +7806,40 @@ export class RecipeDesignerService {
       hasSupplementAlternativesUpdate: boolean;
     };
 
+    const resolveSyncPreparationReadOnly = async (
+      explicitPreparationMethod: string | null | undefined,
+      ingredientId: string | null,
+      nutritionFoodId: string,
+    ): Promise<{ text: string | null; shouldRemember: boolean }> => {
+      if (
+        explicitPreparationMethod === null ||
+        (typeof explicitPreparationMethod === 'string' &&
+          !explicitPreparationMethod.trim())
+      ) {
+        return { text: null, shouldRemember: false };
+      }
+      const normalizedExplicit = this.normalizePreparationMethod(
+        explicitPreparationMethod,
+      );
+      if (normalizedExplicit) {
+        return { text: normalizedExplicit, shouldRemember: true };
+      }
+      if (!ingredientId || !nutritionFoodId) {
+        return { text: null, shouldRemember: false };
+      }
+      const fallback = await (
+        this.ingredientPreparationHistoryService as any
+      )?.getLatestTextForProfile?.(ingredientId, nutritionFoodId);
+      return {
+        text: this.normalizePreparationMethod(fallback),
+        shouldRemember: false,
+      };
+    };
+
     const preparedItems: PreparedSyncItem[] = [];
     for (const item of resolvedItems) {
       let preparationMethod: string | null;
+      let shouldRememberPreparation = false;
       if (item.isSupplement) {
         preparationMethod = null;
       } else if (item.matchedExisting) {
@@ -7803,18 +7856,22 @@ export class RecipeDesignerService {
         if (!prepChanged && !item.nutritionFoodChanged) {
           preparationMethod = existingNorm;
         } else {
-          preparationMethod = await this.resolveDesignItemPreparationMethod(
+          const resolvedPrep = await resolveSyncPreparationReadOnly(
             item.raw.preparationMethod,
             item.ingredientId,
             item.nutritionFoodId,
           );
+          preparationMethod = resolvedPrep.text;
+          shouldRememberPreparation = resolvedPrep.shouldRemember;
         }
       } else {
-        preparationMethod = await this.resolveDesignItemPreparationMethod(
+        const resolvedPrep = await resolveSyncPreparationReadOnly(
           item.raw.preparationMethod,
           item.ingredientId,
           item.nutritionFoodId,
         );
+        preparationMethod = resolvedPrep.text;
+        shouldRememberPreparation = resolvedPrep.shouldRemember;
       }
 
       let nutrientTargetKey: string | null = null;
@@ -7883,6 +7940,7 @@ export class RecipeDesignerService {
       preparedItems.push({
         ...item,
         preparationMethod,
+        shouldRememberPreparation,
         nutrientTargetKey,
         nutrientTargetValue,
         supplementTargets,
@@ -7891,7 +7949,32 @@ export class RecipeDesignerService {
       });
     }
 
-    // 4. 无实质变化短路：避免误递增版本号导致营养报告或 AI 撤销失效
+    const normalizeSupplementTargetsForCompare = (raw: unknown) => {
+      if (!Array.isArray(raw) || raw.length === 0) return null;
+      return raw
+        .filter((entry): entry is Record<string, unknown> =>
+          Boolean(entry && typeof entry === 'object'),
+        )
+        .map((entry) => ({
+          fieldPath: String(entry.fieldPath ?? '').trim(),
+          nutrientTargetKey:
+            entry.nutrientTargetKey == null
+              ? null
+              : String(entry.nutrientTargetKey),
+          label: entry.label == null ? null : String(entry.label),
+          unit: entry.unit == null ? null : String(entry.unit),
+          targetValue:
+            entry.targetValue === undefined || entry.targetValue === null
+              ? null
+              : Number(entry.targetValue),
+          expressionBasis:
+            entry.expressionBasis == null
+              ? null
+              : String(entry.expressionBasis),
+        }));
+    };
+
+    // 4. 无实质变化短路：避免误递增版本号导致营养报告或 AI 撤销失效（按语义字段规范化，不受 PostgreSQL jsonb 键序影响）
     const keepIds = Array.from(seenKeepIds);
     const isUnchanged =
       keepIds.length === existingDraft.items.length &&
@@ -7912,8 +7995,12 @@ export class RecipeDesignerService {
             (item.nutrientTargetKey ?? null) &&
           (existing.nutrientTargetValue ?? null) ===
             (item.nutrientTargetValue ?? null) &&
-          JSON.stringify(existing.supplementTargets ?? null) ===
-            JSON.stringify(item.supplementTargets ?? null) &&
+          JSON.stringify(
+            normalizeSupplementTargetsForCompare(existing.supplementTargets),
+          ) ===
+            JSON.stringify(
+              normalizeSupplementTargetsForCompare(item.supplementTargets),
+            ) &&
           JSON.stringify(
             normalizeAlternatives(existing.supplementAlternatives),
           ) === JSON.stringify(item.supplementAlternatives)
@@ -7939,21 +8026,33 @@ export class RecipeDesignerService {
       };
     }
 
-    // 5. 单事务原子对齐：删旧、原地改、建新，并递增版本号
+    // 5. 单事务原子对齐：先以原子条件更新锁定父草稿并递增版本号，再删旧/原地改/建新
     const idMap: Record<string, string> = {};
     await this.prisma.$transaction(async (tx) => {
       if (dto.expectedIngredientsRevision !== undefined) {
-        const current = await tx.designRecipe.findUnique({
-          where: { id: designRecipeId },
-          select: {
-            ingredientsRevision: true,
-            contentRevision: true,
+        const bumped = await tx.designRecipe.updateMany({
+          where: {
+            id: designRecipeId,
+            ingredientsRevision: dto.expectedIngredientsRevision,
+          },
+          data: {
+            contentRevision: { increment: 1 },
+            ingredientsRevision: { increment: 1 },
           },
         });
-        if (
-          current &&
-          current.ingredientsRevision !== dto.expectedIngredientsRevision
-        ) {
+        if (bumped.count === 0) {
+          const current = await tx.designRecipe.findUnique({
+            where: { id: designRecipeId },
+            select: {
+              ingredientsRevision: true,
+              contentRevision: true,
+            },
+          });
+          if (!current) {
+            throw new NotFoundException(
+              `Design recipe ${designRecipeId} not found`,
+            );
+          }
           throw new ConflictException({
             message: '配方刚刚已被其他操作更新，请刷新最新内容后再继续',
             code: 'INGREDIENTS_REVISION_CONFLICT',
@@ -7962,6 +8061,8 @@ export class RecipeDesignerService {
             currentContentRevision: current.contentRevision,
           });
         }
+      } else {
+        await this.bumpDesignRecipeRevision(tx, designRecipeId);
       }
 
       if (keepIds.length === 0) {
@@ -8033,12 +8134,26 @@ export class RecipeDesignerService {
           idMap[item.clientKey] = created.id;
         }
       }
-
-      await this.bumpDesignRecipeRevision(tx, designRecipeId);
     });
 
-    // 6. 仅对新增或换档的非补剂食材更新生/熟档案偏好历史
+    // 6. 事务提交后再写预处理历史与生/熟档案偏好历史（仅对真正变动项，避免回滚脏写）
     for (const item of preparedItems) {
+      if (item.shouldRememberPreparation && item.preparationMethod) {
+        try {
+          await (
+            this.ingredientPreparationHistoryService as any
+          )?.rememberProfileText?.(
+            item.ingredientId ?? '',
+            item.nutritionFoodId ?? '',
+            item.preparationMethod,
+            'MANUAL',
+          );
+        } catch (error) {
+          this.logger.warn(
+            `预处理历史写回失败（不阻断保存）：${(error as Error)?.message ?? String(error)}`,
+          );
+        }
+      }
       if (
         !item.isSupplement &&
         item.ingredientId &&
@@ -11764,20 +11879,8 @@ export class RecipeDesignerService {
       );
     }
 
-    const totalWeightG = this.resolveSupplementTargetTotalWeightG(input);
-    if (
-      totalWeightG === null ||
-      !(totalWeightG > 0) ||
-      !(Number(input.weightG) > 0)
-    ) {
-      // 总重量还未知（新建草稿/尚未评估）时只落目标定义，浓度等评估后再算
-      return definitions.map((definition) =>
-        this.toDesignSupplementTarget(definition, null),
-      );
-    }
-
     /**
-     * 所有目标都带着原值（= 原样恢复）时，直接用原值，不重算。
+     * 所有目标都带着原值（= 原样恢复或停用补剂保原值）时，直接用原值，不重算、不清空。
      * 部分带值时仍然整体重算，避免同一条记录里一半是旧值一半是新值。
      */
     const allPreset =
@@ -11791,6 +11894,18 @@ export class RecipeDesignerService {
           definition,
           presetTargetValues.get(definition.fieldPath) ?? null,
         ),
+      );
+    }
+
+    const totalWeightG = this.resolveSupplementTargetTotalWeightG(input);
+    if (
+      totalWeightG === null ||
+      !(totalWeightG > 0) ||
+      !(Number(input.weightG) > 0)
+    ) {
+      // 总重量还未知（新建草稿/尚未评估）时只落目标定义，浓度等评估后再算
+      return definitions.map((definition) =>
+        this.toDesignSupplementTarget(definition, null),
       );
     }
 

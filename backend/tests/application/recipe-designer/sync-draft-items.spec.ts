@@ -28,7 +28,7 @@ function chickenProfile(): NutritionProfileV2 {
     fattyAcids: {},
     aminoAcids: {},
     customItems: [],
-  } as NutritionProfileV2;
+  } as unknown as NutritionProfileV2;
 }
 
 function kelpProfile(): NutritionProfileV2 {
@@ -40,7 +40,7 @@ function kelpProfile(): NutritionProfileV2 {
     fattyAcids: {},
     aminoAcids: {},
     customItems: [],
-  } as NutritionProfileV2;
+  } as unknown as NutritionProfileV2;
 }
 
 function fishOilCapsuleProfile(): NutritionProfileV2 {
@@ -55,7 +55,7 @@ function fishOilCapsuleProfile(): NutritionProfileV2 {
     fattyAcids: { epa: 0.36, dha: 0.24 },
     aminoAcids: {},
     customItems: [],
-  } as NutritionProfileV2;
+  } as unknown as NutritionProfileV2;
 }
 
 function buildFoodRow(
@@ -167,6 +167,29 @@ function createHarness(options: {
         ingredientsRevision: state.ingredientsRevision,
         contentRevision: state.contentRevision,
       })),
+      updateMany: jest.fn(
+        async ({
+          where,
+          data,
+        }: {
+          where: { id: string; ingredientsRevision?: number };
+          data: Record<string, any>;
+        }) => {
+          if (
+            where.ingredientsRevision !== undefined &&
+            state.ingredientsRevision !== where.ingredientsRevision
+          ) {
+            return { count: 0 };
+          }
+          if (data.contentRevision?.increment) {
+            state.contentRevision += data.contentRevision.increment;
+          }
+          if (data.ingredientsRevision?.increment) {
+            state.ingredientsRevision += data.ingredientsRevision.increment;
+          }
+          return { count: 1 };
+        },
+      ),
       update: jest.fn(async ({ data }: { data: Record<string, any> }) => {
         if (data.contentRevision?.increment) {
           state.contentRevision += data.contentRevision.increment;
@@ -985,5 +1008,231 @@ describe('RecipeDesignerService.syncDraftItems', () => {
     expect(profilesByKey['nf-chicken-raw|ing-chicken']).toBeTruthy();
     expect(profilesByKey['nf-pumpkin|ing-pumpkin']).toBeTruthy();
     expect(profilesByKey['nf-pumpkin']).toBeTruthy();
+  });
+
+  it('PostgreSQL jsonb 键序重排时，含补剂的无变化同步依然触发短路不递增版本号', async () => {
+    const harness = createHarness({
+      initialItems: [
+        buildDraftItem(
+          {
+            id: 'item-kelp',
+            weightG: 1,
+            preparationMethod: null,
+            sortOrder: 0,
+            nutrientTargetKey: 'iodine',
+            nutrientTargetValue: 918,
+            // 故意按 PostgreSQL jsonb 长度→字典序排列对象键
+            supplementTargets: [
+              {
+                unit: 'μg',
+                label: '碘',
+                fieldPath: 'minerals.iodine',
+                targetValue: 918,
+                expressionBasis: null,
+                nutrientTargetKey: 'iodine',
+              },
+            ],
+          },
+          kelp,
+        ),
+      ],
+      foods: [kelp],
+    });
+
+    const result = await harness.service.syncDraftItems(
+      'draft-1',
+      {
+        expectedIngredientsRevision: 3,
+        items: [
+          {
+            id: 'item-kelp',
+            clientKey: 'ck-kelp',
+            ingredientId: 'ing-kelp',
+            nutritionFoodId: 'nf-kelp',
+            weightG: 1,
+            includeInAssessment: true,
+            supplementTargets: [
+              {
+                fieldPath: 'minerals.iodine',
+                label: '碘',
+                unit: 'μg',
+                targetValue: 918,
+              },
+            ],
+          },
+        ],
+      },
+      STAFF_ACCESS,
+    );
+
+    expect(result.changed).toBe(false);
+    expect(result.ingredientsRevision).toBe(3);
+    expect(harness.prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('事务内原子条件更新（updateMany）拦住并发写入冲突，不触碰明细且不提前写预处理历史', async () => {
+    const harness = createHarness({
+      initialItems: [
+        buildDraftItem(
+          { id: 'item-chicken', weightG: 200, preparationMethod: '切丁', sortOrder: 0 },
+          chickenRaw,
+        ),
+      ],
+      foods: [chickenRaw],
+    });
+
+    // 模拟 pre-check 通过后、事务开始瞬间另一个请求把版本推进到了 4
+    harness.txMock.designRecipe.updateMany.mockResolvedValueOnce({ count: 0 });
+    harness.txMock.designRecipe.findUnique.mockResolvedValueOnce({
+      ingredientsRevision: 4,
+      contentRevision: 4,
+    });
+
+    await expect(
+      harness.service.syncDraftItems(
+        'draft-1',
+        {
+          expectedIngredientsRevision: 3,
+          items: [
+            {
+              id: 'item-chicken',
+              clientKey: 'ck-chicken',
+              ingredientId: 'ing-chicken',
+              nutritionFoodId: 'nf-chicken-raw',
+              weightG: 240,
+              preparationMethod: '蒸熟切块',
+            },
+          ],
+        },
+        STAFF_ACCESS,
+      ),
+    ).rejects.toThrow(ConflictException);
+
+    expect(harness.txMock.designRecipeItem.deleteMany).not.toHaveBeenCalled();
+    expect(harness.txMock.designRecipeItem.update).not.toHaveBeenCalled();
+    // 事务回滚时预处理历史绝不提前泄漏写入
+    expect(harness.rememberProfileText).not.toHaveBeenCalled();
+  });
+
+  it('停用补剂（includeInAssessment=false）原带 targetValue 在同步其他食材时不被抹空', async () => {
+    const harness = createHarness({
+      initialItems: [
+        buildDraftItem({ id: 'item-chicken', weightG: 200, sortOrder: 0 }, chickenRaw),
+        buildDraftItem(
+          {
+            id: 'item-kelp',
+            weightG: 1,
+            includeInAssessment: false,
+            preparationMethod: null,
+            sortOrder: 1,
+            nutrientTargetKey: 'iodine',
+            nutrientTargetValue: 918,
+            supplementTargets: [
+              {
+                fieldPath: 'minerals.iodine',
+                nutrientTargetKey: 'iodine',
+                label: '碘',
+                unit: 'μg',
+                targetValue: 918,
+              },
+            ],
+          },
+          kelp,
+        ),
+      ],
+      foods: [chickenRaw, kelp],
+    });
+
+    const result = await harness.service.syncDraftItems(
+      'draft-1',
+      {
+        expectedIngredientsRevision: 3,
+        items: [
+          {
+            id: 'item-chicken',
+            clientKey: 'ck-chicken',
+            ingredientId: 'ing-chicken',
+            nutritionFoodId: 'nf-chicken-raw',
+            weightG: 250,
+            includeInAssessment: true,
+            preparationMethod: '切丁',
+          },
+          {
+            id: 'item-kelp',
+            clientKey: 'ck-kelp',
+            ingredientId: 'ing-kelp',
+            nutritionFoodId: 'nf-kelp',
+            weightG: 1,
+            includeInAssessment: false,
+            supplementTargets: [
+              {
+                fieldPath: 'minerals.iodine',
+                label: '碘',
+                unit: 'μg',
+                targetValue: 918,
+              },
+            ],
+          },
+        ],
+      },
+      STAFF_ACCESS,
+    );
+
+    expect(result.changed).toBe(true);
+    const kelpRow = harness.getState().items.find((i) => i.id === 'item-kelp');
+    expect(kelpRow?.nutrientTargetValue).toBe(918);
+  });
+
+  it('拒绝重复 id 与重复 clientKey，空白 clientKey 正确回退到稳定键', async () => {
+    const harness = createHarness({
+      initialItems: [
+        buildDraftItem({ id: 'item-chicken', weightG: 200, sortOrder: 0 }, chickenRaw),
+      ],
+      foods: [chickenRaw, pumpkin],
+    });
+
+    await expect(
+      harness.service.syncDraftItems(
+        'draft-1',
+        {
+          items: [
+            { id: 'item-chicken', clientKey: 'ck-1', nutritionFoodId: 'nf-chicken-raw', weightG: 100 },
+            { id: 'item-chicken', clientKey: 'ck-2', nutritionFoodId: 'nf-chicken-raw', weightG: 100 },
+          ],
+        },
+        STAFF_ACCESS,
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      harness.service.syncDraftItems(
+        'draft-1',
+        {
+          items: [
+            { clientKey: 'dup-ck', nutritionFoodId: 'nf-chicken-raw', weightG: 100 },
+            { clientKey: 'dup-ck', nutritionFoodId: 'nf-pumpkin', weightG: 50 },
+          ],
+        },
+        STAFF_ACCESS,
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    const trimmed = await harness.service.syncDraftItems(
+      'draft-1',
+      {
+        items: [
+          {
+            id: 'item-chicken',
+            clientKey: '   ',
+            ingredientId: 'ing-chicken',
+            nutritionFoodId: 'nf-chicken-raw',
+            weightG: 210,
+            preparationMethod: '切丁',
+          },
+        ],
+      },
+      STAFF_ACCESS,
+    );
+    expect(trimmed.idMap['item-chicken']).toBe('item-chicken');
   });
 });

@@ -595,15 +595,10 @@
           <text class="health-preview-note__value">{{ healthPickyPreview }}</text>
         </view>
 
-        <!-- 健康档案的唯一入口 + 衔接选鲜食的轻入口 -->
-        <view class="health-entry-actions">
-          <button class="health-entry-btn health-entry-actions__btn" @tap="goToHealthProfile">
-            去健康管理
-          </button>
-          <button class="health-secondary-btn health-entry-actions__btn" @tap="goToCustomRecipe">
-            按档案选鲜食 ›
-          </button>
-        </view>
+        <!-- 健康档案的唯一入口 -->
+        <button class="health-entry-btn" @tap="goToHealthProfile">
+          去健康管理
+        </button>
       </view>
     </view>
 
@@ -2231,17 +2226,6 @@ function goToWeightTrend() {
     url: `/pages/dog-profile-health/index?dogId=${encodeURIComponent(dogId.value)}&from=overview&tab=weight`,
   })
 }
-
-function goToCustomRecipe() {
-  if (!dogId.value) {
-    return
-  }
-
-  uni.setStorageSync('dogId', dogId.value)
-  uni.navigateTo({
-    url: `/pages/custom-recipe/index?dogId=${encodeURIComponent(dogId.value)}`,
-  })
-}
 </script>
 
 <style scoped>
@@ -3078,17 +3062,6 @@ function goToCustomRecipe() {
 }
 
 /* 健康档案入口：概览页内嵌编辑器已移除，这里是唯一入口，要显眼 */
-.health-entry-actions {
-  margin-top: 24rpx;
-  display: flex;
-  gap: 16rpx;
-}
-
-.health-entry-actions__btn {
-  flex: 1;
-  margin-top: 0;
-}
-
 .health-entry-btn {
   margin-top: 24rpx;
   height: 80rpx;
@@ -3101,20 +3074,8 @@ function goToCustomRecipe() {
   border-radius: 999rpx;
 }
 
-.health-entry-btn::after,
-.health-secondary-btn::after {
+.health-entry-btn::after {
   border: none;
-}
-
-.health-secondary-btn {
-  height: 80rpx;
-  line-height: 80rpx;
-  font-size: 26rpx;
-  font-weight: 600;
-  color: #1e3a2f;
-  background: #f4f7ee;
-  border: 1rpx solid #1e3a2f;
-  border-radius: 999rpx;
 }
 
 .section-card__title-group {

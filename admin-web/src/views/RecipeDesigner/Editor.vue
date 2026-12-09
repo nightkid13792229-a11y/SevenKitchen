@@ -754,10 +754,11 @@ async function loadOrderDesignWorkspace() {
 // 进入已发布草稿会自动跳转到修订版，此后用 currentDraftId 跟随最新草稿
 const currentDraftId = ref(draftId)
 const agentDrawerVisible = ref(false)
-const RIGHT_PANE_LAYOUT_STORAGE_KEY = 'recipe-designer:right-pane-layout:v1'
-const rightPaneLayout = ref<'tabs' | 'split'>('tabs')
+const RIGHT_PANE_LAYOUT_STORAGE_KEY = 'recipe-designer:right-pane-layout:v2'
+const rightPaneLayout = ref<'tabs' | 'split'>('split')
 const rightActiveTab = ref<'insight' | 'ai'>('insight')
 const rightInsightCollapsed = ref(false)
+let hasAppliedInitialCatalogOpen = false
 const isUnifiedRightTabs = computed(
   () => agentDrawerVisible.value && rightPaneLayout.value === 'tabs'
 )
@@ -769,7 +770,7 @@ function restoreRightPaneLayout() {
       rightPaneLayout.value = saved
     }
   } catch {
-    // 忽略：保持默认双页签协同模式
+    // 忽略：保持默认并排展开模式
   }
 }
 
@@ -2475,6 +2476,18 @@ onMounted(() => {
   void loadDraft()
   void loadOrderDesignWorkspace()
 })
+
+watch(
+  () => draft.value,
+  (loaded) => {
+    if (!loaded || hasAppliedInitialCatalogOpen) return
+    hasAppliedInitialCatalogOpen = true
+    if (!isOrderDesign.value) {
+      rightInsightCollapsed.value = false
+      agentDrawerVisible.value = true
+    }
+  }
+)
 
 watch(agentDrawerVisible, (visible) => {
   if (visible) {

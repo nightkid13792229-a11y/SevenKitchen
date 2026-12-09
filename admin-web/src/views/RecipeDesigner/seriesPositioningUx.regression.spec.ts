@@ -391,7 +391,9 @@ describe('系列与定位板块及 AI 协同体验优化回归验证', () => {
     emptyWrapper.unmount()
   })
 
-  it('Editor.vue 具备双页签协同、宽屏并排切换、一键收起与 AI 复制微调联动契约', () => {
+  it('Editor.vue 通用食谱默认并排展开「系列与定位」与「AI 食谱设计」，并支持页签切换、一键收起与 AI 复制微调联动', () => {
+    expect(editorSource).toContain("const rightPaneLayout = ref<'tabs' | 'split'>('split')")
+    expect(editorSource).toContain('hasAppliedInitialCatalogOpen')
     expect(editorSource).toContain('right-workspace-tabs')
     expect(editorSource).toContain('right-layout-split-btn')
     expect(editorSource).toContain('collapse-insight-btn')

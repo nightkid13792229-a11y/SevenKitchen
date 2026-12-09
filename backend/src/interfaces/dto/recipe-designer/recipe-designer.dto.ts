@@ -715,6 +715,109 @@ export class UpdateRecipeDesignItemDto {
 }
 
 /**
+ * 整表同步时的补剂目标营养素（2026-12-09 撤销/重做重构）。
+ *
+ * 独立声明 `targetValue`（落库口径），避免控制器 `ValidationPipe({ whitelist: true })`
+ * 静默剥离撤销恢复时带回的原目标值；`targetValuePerKg` 仍仅作兼容接收、不被信任。
+ */
+export class SyncDesignRecipeSupplementTargetDto {
+  @IsString()
+  @IsNotEmpty()
+  fieldPath!: string;
+
+  @IsOptional()
+  @IsString()
+  label?: string;
+
+  @IsOptional()
+  @IsString()
+  unit?: string;
+
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === null || value === undefined || value === '' ? value : Number(value),
+  )
+  @IsNumber()
+  targetValue?: number | null;
+
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === null || value === undefined || value === '' ? value : Number(value),
+  )
+  @IsNumber()
+  targetValuePerKg?: number | null;
+}
+
+/** 整表同步单条原料明细 */
+export class SyncDesignRecipeItemDto {
+  @IsOptional()
+  @IsString()
+  id?: string;
+
+  @IsOptional()
+  @IsString()
+  clientKey?: string;
+
+  @IsOptional()
+  @IsString()
+  ingredientId?: string | null;
+
+  @IsString()
+  @IsNotEmpty()
+  nutritionFoodId!: string;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  weightG!: number;
+
+  @IsOptional()
+  @IsBoolean()
+  includeInAssessment?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  @IsPreparationMethodContentLength()
+  preparationMethod?: string | null;
+
+  @IsOptional()
+  @IsString()
+  nutrientTargetKey?: string | null;
+
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === null || value === undefined || value === '' ? value : Number(value),
+  )
+  @IsNumber()
+  nutrientTargetValue?: number | null;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SyncDesignRecipeSupplementTargetDto)
+  supplementTargets?: SyncDesignRecipeSupplementTargetDto[] | null;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  supplementAlternatives?: string[] | null;
+}
+
+/** PUT /recipe-designer/drafts/:id/items/sync 请求体 */
+export class SyncDesignRecipeItemsDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  expectedIngredientsRevision?: number;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SyncDesignRecipeItemDto)
+  items!: SyncDesignRecipeItemDto[];
+}
+
+/**
  * 替换草稿原料（2026-10-24 · P0b-2b）。
  *
  * 换入新营养档案时保留旧项的排序、是否参与评估和预处理；

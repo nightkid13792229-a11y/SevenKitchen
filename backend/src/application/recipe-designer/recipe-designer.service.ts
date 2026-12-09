@@ -138,6 +138,7 @@ import type {
   RenameRecipeSeriesDto,
   ReorderRecipeDesignItemsDto,
   SaveSeriesReleaseDraftDto,
+  SyncDesignRecipeItemsDto,
   UpdateDogDesignNotesDto,
   UpdateRecipeDesignDraftDto,
   UpdateRecipeDesignPresentationDto,
@@ -7563,6 +7564,504 @@ export class RecipeDesignerService {
     return this.withPreparationMethodLabels(reverted);
   }
 
+  /**
+   * 整表原子同步草稿原料明细（2026-12-09 撤销/重做重构）。
+   *
+   * 供 Web 编辑器所有原料修改与撤销/重做走唯一单飞写通道：
+   * - 可选 `expectedIngredientsRevision` 乐观锁，并发变更返回 409 不静默覆盖；
+   * - 复用真实有效重量口径（`getProfileEffectiveWeightG`）与补剂目标校验，保留原 `targetValue` 与 `supplementAlternatives`；
+   * - 仅对真正发生变化的原料执行映射校验与历史写回，无实质变化直接短路不递增版本号；
+   * - 单事务内保留同草稿已有行 ID 原地更新、删除移除项、创建新增/恢复项，并返回 `idMap(clientKey -> serverId)` 与完整装饰后的 `items`。
+   */
+  async syncDraftItems(
+    designRecipeId: string,
+    dto: SyncDesignRecipeItemsDto,
+    access: RecipeDesignerAccessInput,
+  ) {
+    const context = normalizeRecipeDesignerAccessContext(access);
+    await this.assertDraftEditableByUser(designRecipeId, context);
+
+    const existingDraft = await this.loadDraft(designRecipeId);
+    if (
+      dto.expectedIngredientsRevision !== undefined &&
+      dto.expectedIngredientsRevision !== existingDraft.ingredientsRevision
+    ) {
+      throw new ConflictException({
+        message: '配方刚刚已被其他操作更新，请刷新最新内容后再继续',
+        code: 'INGREDIENTS_REVISION_CONFLICT',
+        expectedIngredientsRevision: dto.expectedIngredientsRevision,
+        currentIngredientsRevision: existingDraft.ingredientsRevision,
+        currentContentRevision: existingDraft.contentRevision,
+      });
+    }
+
+    const incomingItems = Array.isArray(dto.items) ? dto.items : [];
+    const existingById = new Map(
+      existingDraft.items.map((item) => [item.id, item]),
+    );
+    const seenKeepIds = new Set<string>();
+
+    // 1. 预加载全部被引用的营养档案及其映射，用于归属校验、补剂判定与有效总重计算
+    const uniqueFoodIds = Array.from(
+      new Set(
+        incomingItems
+          .map((item) => String(item.nutritionFoodId ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
+    const loadedFoods =
+      uniqueFoodIds.length > 0
+        ? await this.prisma.nutritionFood.findMany({
+            where: { id: { in: uniqueFoodIds } },
+            select: {
+              id: true,
+              name: true,
+              nutritionData: true,
+              defaultSupplementTargets: true,
+              mappings: {
+                select: {
+                  ingredientId: true,
+                  isPrimary: true,
+                  ingredient: {
+                    select: {
+                      id: true,
+                      name: true,
+                      type: true,
+                      unitDisplayLabel: true,
+                      purchaseUnit: true,
+                      properties: true,
+                    },
+                  },
+                },
+              },
+            },
+          })
+        : [];
+    const foodById = new Map(loadedFoods.map((food) => [food.id, food]));
+    for (const foodId of uniqueFoodIds) {
+      if (!foodById.has(foodId)) {
+        throw new NotFoundException(`Nutrition food ${foodId} not found`);
+      }
+    }
+
+    const normalizeAlternatives = (raw: unknown): string[] | null => {
+      if (!Array.isArray(raw)) return null;
+      const list = Array.from(
+        new Set(
+          raw
+            .map((entry) => String(entry ?? '').trim())
+            .filter(Boolean),
+        ),
+      );
+      return list.length > 0 ? list : null;
+    };
+
+    // 2. 逐项解析归属、校验切换规则，并按真实有效重量口径统计本次快照总重
+    type ResolvedSyncItem = {
+      sortOrder: number;
+      clientKey: string;
+      matchedExisting: DesignRecipeWithItems['items'][number] | null;
+      ingredientId: string | null;
+      nutritionFoodId: string;
+      weightG: number;
+      includeInAssessment: boolean;
+      isSupplement: boolean;
+      nutritionFoodChanged: boolean;
+      raw: SyncDesignRecipeItemsDto['items'][number];
+    };
+
+    const resolvedItems: ResolvedSyncItem[] = [];
+    let snapshotTotalWeightG = 0;
+
+    for (let index = 0; index < incomingItems.length; index += 1) {
+      const raw = incomingItems[index];
+      const nutritionFoodId = String(raw.nutritionFoodId ?? '').trim();
+      const food = foodById.get(nutritionFoodId)!;
+      const rawId = raw.id ? String(raw.id).trim() : '';
+      const matchedExisting =
+        rawId && existingById.has(rawId) && !seenKeepIds.has(rawId)
+          ? existingById.get(rawId)!
+          : null;
+      if (matchedExisting) {
+        seenKeepIds.add(matchedExisting.id);
+      }
+      const clientKey = String(
+        raw.clientKey || matchedExisting?.id || rawId || `sync-${index}`,
+      ).trim();
+
+      const requestedIngredientId = raw.ingredientId
+        ? String(raw.ingredientId).trim()
+        : undefined;
+      const nutritionFoodChanged = Boolean(
+        matchedExisting && matchedExisting.nutritionFoodId !== nutritionFoodId,
+      );
+
+      let ingredientId: string | null;
+      if (matchedExisting && !nutritionFoodChanged) {
+        if (
+          requestedIngredientId &&
+          requestedIngredientId !== matchedExisting.ingredientId
+        ) {
+          ingredientId = await this.resolveDesignItemIngredientId({
+            ingredientId: requestedIngredientId,
+            nutritionFoodId,
+          });
+        } else {
+          ingredientId = matchedExisting.ingredientId ?? null;
+        }
+      } else if (matchedExisting && nutritionFoodChanged) {
+        if (matchedExisting.ingredient?.type === IngredientType.SUPPLEMENT) {
+          throw new BadRequestException(
+            '补剂换营养档案请删除后重新添加，避免补剂目标错配',
+          );
+        }
+        if (
+          matchedExisting.ingredientId &&
+          !food.mappings.some(
+            (mapping) => mapping.ingredientId === matchedExisting.ingredientId,
+          )
+        ) {
+          throw new BadRequestException(
+            '这个营养档案不属于当前原料，不能直接切换',
+          );
+        }
+        ingredientId = matchedExisting.ingredientId ?? null;
+      } else {
+        ingredientId = await this.resolveDesignItemIngredientId({
+          ingredientId: requestedIngredientId,
+          nutritionFoodId,
+        });
+      }
+
+      const mappedIngredient =
+        (ingredientId
+          ? food.mappings.find((mapping) => mapping.ingredientId === ingredientId)
+              ?.ingredient
+          : null) ??
+        matchedExisting?.ingredient ??
+        null;
+      const isSupplement =
+        mappedIngredient?.type === IngredientType.SUPPLEMENT ||
+        (ingredientId
+          ? await this.isIngredientIdSupplement(ingredientId)
+          : false);
+
+      const includeInAssessment = raw.includeInAssessment !== false;
+      const weightG = Number(raw.weightG ?? 0);
+      if (includeInAssessment) {
+        const baseProfile = this.toNutritionProfile(food.nutritionData);
+        const effectiveProfile = this.withSupplementServingUnit(baseProfile, {
+          ingredient: mappedIngredient,
+          nutritionFood: food,
+        } as unknown as DesignRecipeItemWithFood);
+        snapshotTotalWeightG += getProfileEffectiveWeightG(
+          effectiveProfile,
+          weightG,
+        );
+      }
+
+      resolvedItems.push({
+        sortOrder: index,
+        clientKey,
+        matchedExisting,
+        ingredientId,
+        nutritionFoodId,
+        weightG,
+        includeInAssessment,
+        isSupplement,
+        nutritionFoodChanged,
+        raw,
+      });
+    }
+
+    // 3. 解析预处理与补剂目标（字段级 diff：仅真正改动项才写预处理历史）
+    type PreparedSyncItem = ResolvedSyncItem & {
+      preparationMethod: string | null;
+      nutrientTargetKey: string | null;
+      nutrientTargetValue: number | null;
+      supplementTargets: DesignSupplementTarget[] | null;
+      supplementAlternatives: string[] | null;
+      hasSupplementAlternativesUpdate: boolean;
+    };
+
+    const preparedItems: PreparedSyncItem[] = [];
+    for (const item of resolvedItems) {
+      let preparationMethod: string | null;
+      if (item.isSupplement) {
+        preparationMethod = null;
+      } else if (item.matchedExisting) {
+        const existingNorm = this.normalizePreparationMethod(
+          item.matchedExisting.preparationMethod,
+        );
+        const incomingNorm =
+          item.raw.preparationMethod === undefined
+            ? existingNorm
+            : this.normalizePreparationMethod(item.raw.preparationMethod);
+        const prepChanged =
+          item.raw.preparationMethod !== undefined &&
+          incomingNorm !== existingNorm;
+        if (!prepChanged && !item.nutritionFoodChanged) {
+          preparationMethod = existingNorm;
+        } else {
+          preparationMethod = await this.resolveDesignItemPreparationMethod(
+            item.raw.preparationMethod,
+            item.ingredientId,
+            item.nutritionFoodId,
+          );
+        }
+      } else {
+        preparationMethod = await this.resolveDesignItemPreparationMethod(
+          item.raw.preparationMethod,
+          item.ingredientId,
+          item.nutritionFoodId,
+        );
+      }
+
+      let nutrientTargetKey: string | null = null;
+      let nutrientTargetValue: number | null = null;
+      let supplementTargets: DesignSupplementTarget[] | null = null;
+
+      if (item.isSupplement) {
+        if (item.raw.supplementTargets !== undefined) {
+          if (
+            item.raw.supplementTargets === null ||
+            item.raw.supplementTargets.length === 0
+          ) {
+            throw new BadRequestException(
+              '补剂必须至少保留一个目标营养素，不能清空目标',
+            );
+          }
+          supplementTargets = await this.resolveDesignSupplementTargetsForWrite(
+            {
+              nutritionFoodId: item.nutritionFoodId,
+              explicitTargets: item.raw.supplementTargets,
+              weightG: item.weightG,
+              includeInAssessment: item.includeInAssessment,
+              baseTotalWeightG: snapshotTotalWeightG,
+            },
+          );
+          nutrientTargetKey = supplementTargets[0]?.nutrientTargetKey ?? null;
+          nutrientTargetValue = supplementTargets[0]?.targetValue ?? null;
+        } else if (
+          item.matchedExisting &&
+          Array.isArray(item.matchedExisting.supplementTargets) &&
+          item.matchedExisting.supplementTargets.length > 0 &&
+          item.raw.nutrientTargetKey === undefined
+        ) {
+          supplementTargets = item.matchedExisting
+            .supplementTargets as unknown as DesignSupplementTarget[];
+          nutrientTargetKey =
+            item.matchedExisting.nutrientTargetKey ??
+            supplementTargets[0]?.nutrientTargetKey ??
+            null;
+          nutrientTargetValue =
+            item.matchedExisting.nutrientTargetValue ??
+            supplementTargets[0]?.targetValue ??
+            null;
+        } else {
+          supplementTargets = await this.resolveDesignSupplementTargetsForWrite(
+            {
+              nutritionFoodId: item.nutritionFoodId,
+              legacyTargetKey: item.raw.nutrientTargetKey,
+              legacyTargetValue: item.raw.nutrientTargetValue,
+              weightG: item.weightG,
+              includeInAssessment: item.includeInAssessment,
+              baseTotalWeightG: snapshotTotalWeightG,
+            },
+          );
+          nutrientTargetKey = supplementTargets[0]?.nutrientTargetKey ?? null;
+          nutrientTargetValue = supplementTargets[0]?.targetValue ?? null;
+        }
+      }
+
+      const hasSupplementAlternativesUpdate =
+        item.raw.supplementAlternatives !== undefined;
+      const supplementAlternatives = hasSupplementAlternativesUpdate
+        ? normalizeAlternatives(item.raw.supplementAlternatives)
+        : normalizeAlternatives(item.matchedExisting?.supplementAlternatives);
+
+      preparedItems.push({
+        ...item,
+        preparationMethod,
+        nutrientTargetKey,
+        nutrientTargetValue,
+        supplementTargets,
+        supplementAlternatives,
+        hasSupplementAlternativesUpdate,
+      });
+    }
+
+    // 4. 无实质变化短路：避免误递增版本号导致营养报告或 AI 撤销失效
+    const keepIds = Array.from(seenKeepIds);
+    const isUnchanged =
+      keepIds.length === existingDraft.items.length &&
+      preparedItems.length === existingDraft.items.length &&
+      preparedItems.every((item) => {
+        const existing = item.matchedExisting;
+        if (!existing) return false;
+        return (
+          existing.nutritionFoodId === item.nutritionFoodId &&
+          (existing.ingredientId ?? null) === (item.ingredientId ?? null) &&
+          Number(existing.weightG) === Number(item.weightG) &&
+          (existing.includeInAssessment !== false) ===
+            item.includeInAssessment &&
+          (this.normalizePreparationMethod(existing.preparationMethod) ??
+            null) === (item.preparationMethod ?? null) &&
+          existing.sortOrder === item.sortOrder &&
+          (existing.nutrientTargetKey ?? null) ===
+            (item.nutrientTargetKey ?? null) &&
+          (existing.nutrientTargetValue ?? null) ===
+            (item.nutrientTargetValue ?? null) &&
+          JSON.stringify(existing.supplementTargets ?? null) ===
+            JSON.stringify(item.supplementTargets ?? null) &&
+          JSON.stringify(
+            normalizeAlternatives(existing.supplementAlternatives),
+          ) === JSON.stringify(item.supplementAlternatives)
+        );
+      });
+
+    if (isUnchanged) {
+      const idMap: Record<string, string> = {};
+      for (const item of preparedItems) {
+        if (item.matchedExisting) {
+          idMap[item.clientKey] = item.matchedExisting.id;
+        }
+      }
+      const labeled = await this.withPreparationMethodLabels(existingDraft);
+      const enriched = await this.withItemProfilesAndMemory(labeled);
+      const ordered = this.withItemDisplayOrder(enriched);
+      return {
+        contentRevision: existingDraft.contentRevision,
+        ingredientsRevision: existingDraft.ingredientsRevision,
+        changed: false,
+        items: ordered.items,
+        idMap,
+      };
+    }
+
+    // 5. 单事务原子对齐：删旧、原地改、建新，并递增版本号
+    const idMap: Record<string, string> = {};
+    await this.prisma.$transaction(async (tx) => {
+      if (dto.expectedIngredientsRevision !== undefined) {
+        const current = await tx.designRecipe.findUnique({
+          where: { id: designRecipeId },
+          select: {
+            ingredientsRevision: true,
+            contentRevision: true,
+          },
+        });
+        if (
+          current &&
+          current.ingredientsRevision !== dto.expectedIngredientsRevision
+        ) {
+          throw new ConflictException({
+            message: '配方刚刚已被其他操作更新，请刷新最新内容后再继续',
+            code: 'INGREDIENTS_REVISION_CONFLICT',
+            expectedIngredientsRevision: dto.expectedIngredientsRevision,
+            currentIngredientsRevision: current.ingredientsRevision,
+            currentContentRevision: current.contentRevision,
+          });
+        }
+      }
+
+      if (keepIds.length === 0) {
+        await tx.designRecipeItem.deleteMany({
+          where: { designRecipeId },
+        });
+      } else {
+        await tx.designRecipeItem.deleteMany({
+          where: {
+            designRecipeId,
+            id: { notIn: keepIds },
+          },
+        });
+      }
+
+      for (const item of preparedItems) {
+        const supplementTargetsValue =
+          item.isSupplement && item.supplementTargets
+            ? this.toJsonValue(item.supplementTargets)
+            : Prisma.DbNull;
+        const supplementAlternativesField = item.hasSupplementAlternativesUpdate
+          ? {
+              supplementAlternatives: item.supplementAlternatives
+                ? this.toJsonValue(item.supplementAlternatives)
+                : Prisma.DbNull,
+            }
+          : {};
+
+        if (item.matchedExisting) {
+          await tx.designRecipeItem.update({
+            where: { id: item.matchedExisting.id },
+            data: {
+              ingredientId: item.ingredientId,
+              nutritionFoodId: item.nutritionFoodId,
+              weightG: item.weightG,
+              includeInAssessment: item.includeInAssessment,
+              preparationMethod: item.preparationMethod,
+              nutrientTargetKey: item.nutrientTargetKey,
+              nutrientTargetValue: item.nutrientTargetValue,
+              supplementTargets: supplementTargetsValue,
+              ...supplementAlternativesField,
+              sortOrder: item.sortOrder,
+            },
+          });
+          idMap[item.clientKey] = item.matchedExisting.id;
+        } else {
+          const created = await tx.designRecipeItem.create({
+            data: {
+              designRecipeId,
+              ingredientId: item.ingredientId,
+              nutritionFoodId: item.nutritionFoodId,
+              weightG: item.weightG,
+              includeInAssessment: item.includeInAssessment,
+              preparationMethod: item.preparationMethod,
+              nutrientTargetKey: item.nutrientTargetKey,
+              nutrientTargetValue: item.nutrientTargetValue,
+              supplementTargets: supplementTargetsValue,
+              ...(item.supplementAlternatives
+                ? {
+                    supplementAlternatives: this.toJsonValue(
+                      item.supplementAlternatives,
+                    ),
+                  }
+                : {}),
+              sortOrder: item.sortOrder,
+            },
+            select: { id: true },
+          });
+          idMap[item.clientKey] = created.id;
+        }
+      }
+
+      await this.bumpDesignRecipeRevision(tx, designRecipeId);
+    });
+
+    // 6. 仅对新增或换档的非补剂食材更新生/熟档案偏好历史
+    for (const item of preparedItems) {
+      if (
+        !item.isSupplement &&
+        item.ingredientId &&
+        (!item.matchedExisting || item.nutritionFoodChanged)
+      ) {
+        await this.upsertIngredientProfileHistory(
+          item.ingredientId,
+          item.nutritionFoodId,
+          context.userId,
+        );
+      }
+    }
+
+    const updatedDraft = await this.getDraft(designRecipeId, access);
+    return {
+      contentRevision: updatedDraft.contentRevision,
+      ingredientsRevision: updatedDraft.ingredientsRevision,
+      changed: true,
+      items: updatedDraft.items,
+      idMap,
+    };
+  }
+
   async addItem(
     designRecipeId: string,
     dto: AddRecipeDesignItemDto,
@@ -13909,13 +14408,34 @@ export class RecipeDesignerService {
     const targets = await this.targetProvider.getTargets(
       draft.fediafDogScenario,
     );
+    const profilesByKey: Record<string, NutritionProfile | null> = {};
+    for (const item of draft.items) {
+      const profile = this.toAssessmentNutritionProfile(item);
+      const exactKey = `${item.nutritionFoodId}|${item.ingredientId ?? ''}`;
+      profilesByKey[exactKey] = profile;
+      if (!(item.nutritionFoodId in profilesByKey)) {
+        profilesByKey[item.nutritionFoodId] = profile;
+      }
+    }
+    const items = draft.items
+      .filter((item) => this.isItemIncludedInAssessment(item))
+      .map((item) => ({
+        id: item.id,
+        nutritionFoodId: item.nutritionFoodId,
+        ingredientId: item.ingredientId ?? null,
+        name: this.resolveIngredientDisplayName(item),
+        ingredientType: this.resolveIngredientType(item),
+        weightG: item.weightG,
+        nutritionProfile: this.toAssessmentNutritionProfile(item),
+      }));
     return {
       draftId: draft.id,
       name: draft.name,
       scenario: draft.fediafDogScenario,
       nutritionStandard: draft.nutritionStandard ?? 'FEDIAF_2025',
       targets: this.toJsonValue(targets),
-      items: this.toJsonValue(this.buildAssessmentItems(draft)),
+      items: this.toJsonValue(items),
+      profilesByKey: this.toJsonValue(profilesByKey),
     };
   }
 

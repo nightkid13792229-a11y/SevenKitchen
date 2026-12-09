@@ -64,6 +64,7 @@ import {
   ReleaseRecipeSeriesDto,
   ReorderRecipeDesignItemsDto,
   SetRecipeSeriesReferenceDogDto,
+  SyncDesignRecipeItemsDto,
   UpdateDogDesignNotesDto,
   UpdateRecipeDesignItemOrderDto,
   UpdateRecipeDesignDraftDto,
@@ -1075,6 +1076,24 @@ export class RecipeDesignerController {
       toRecipeDesignerAccessContext(user),
     );
     return ApiResponseDto.success(draft);
+  }
+
+  @Put('drafts/:id/items/sync')
+  @ApiOperation({
+    summary:
+      'Atomically synchronize all items of a design draft (snapshot sync for editor & undo/redo)',
+  })
+  async syncDraftItems(
+    @Param('id') id: string,
+    @Body() dto: SyncDesignRecipeItemsDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.recipeDesignerService.syncDraftItems(
+      id,
+      dto,
+      toRecipeDesignerAccessContext(user),
+    );
+    return ApiResponseDto.success(result);
   }
 
   @Post('drafts/:id/items')

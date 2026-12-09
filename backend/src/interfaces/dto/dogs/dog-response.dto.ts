@@ -138,6 +138,18 @@ export class DogProfileDto {
   @ApiProperty({ enum: LifeStageOverride })
   lifeStageOverride!: LifeStageOverride;
 
+  @ApiPropertyOptional({ description: '配种日（怀孕期用）', nullable: true })
+  matingDate?: string | null;
+
+  @ApiPropertyOptional({ description: '预产期（怀孕期用）', nullable: true })
+  expectedDueDate?: string | null;
+
+  @ApiPropertyOptional({ description: '分娩日（哺乳期用）', nullable: true })
+  deliveryDate?: string | null;
+
+  @ApiPropertyOptional({ description: '窝仔数（哺乳期用）', nullable: true })
+  litterSize?: number | null;
+
   @ApiPropertyOptional({ enum: DogSizeCategory, nullable: true })
   sizeClassOverride?: DogSizeCategory | null;
 

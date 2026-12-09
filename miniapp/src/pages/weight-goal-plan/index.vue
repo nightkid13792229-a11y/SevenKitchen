@@ -121,7 +121,12 @@
           </view>
         </view>
 
-        <button class="btn btn--primary" :disabled="submitting" @tap="submitCreate">
+        <button
+          class="btn btn--primary"
+          :class="{ 'btn--disabled': submitting }"
+          :disabled="submitting"
+          @tap="submitCreate"
+        >
           {{ submitting ? '建立中…' : '就用这个方案' }}
         </button>
       </template>
@@ -129,6 +134,7 @@
       <view v-else-if="!loading" class="card">
         <text class="card__title">暂时不需要制定计划</text>
         <text class="card__desc">{{ emptyReason }}</text>
+        <button class="btn btn--primary" @tap="goBack">返回</button>
       </view>
     </template>
 
@@ -198,6 +204,7 @@
 
           <button
             class="btn btn--primary"
+            :class="{ 'btn--disabled': submitting || !targetChanged }"
             :disabled="submitting || !targetChanged"
             @tap="submitTarget"
           >{{ targetChanged ? '保存目标体重' : '目标体重没有变化' }}</button>
@@ -252,6 +259,7 @@
       <view v-else-if="!loading" class="card">
         <text class="card__title">没有进行中的计划</text>
         <text class="card__desc">可以回到体重管理区重新制定。</text>
+        <button class="btn btn--primary" @tap="goBack">返回</button>
       </view>
     </template>
 
@@ -330,7 +338,7 @@ const statusLabel = computed(() =>
 )
 
 const targetEcho = computed(() =>
-  targetWeightKg.value ? formatWeightEcho(targetWeightKg.value) : '',
+  targetWeightKg.value ? formatWeightEcho(targetWeightKg.value, unit.value) : '',
 )
 
 const targetHint = computed(() => {
@@ -476,10 +484,29 @@ async function loadAdjustments() {
 
 // ==================== 输入处理 ====================
 
+function toPositiveKgNumber(kgText: string): number | null {
+  if (!kgText) return null
+  const parsed = Number(kgText)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
+
+function goBack() {
+  if (getCurrentPages().length > 1) {
+    uni.navigateBack()
+    return
+  }
+
+  uni.redirectTo({
+    url: dogId.value
+      ? `/pages/dog-profile-health/index?dogId=${encodeURIComponent(dogId.value)}&tab=weight`
+      : '/pages/home/index',
+  })
+}
+
 function onTargetInput(event: any) {
   const raw = String(event?.detail?.value ?? '')
   targetInputText.value = raw
-  targetWeightKg.value = parseWeightInputToKg(raw, unit.value)
+  targetWeightKg.value = toPositiveKgNumber(parseWeightInputToKg(raw, unit.value))
 }
 
 function switchUnit(next: WeightUnit) {
@@ -487,14 +514,17 @@ function switchUnit(next: WeightUnit) {
   // 先把当前输入按旧单位固化成公斤，再按新单位重新展示
   const kg = parseWeightInputToKg(targetInputText.value, unit.value)
   unit.value = next
-  targetWeightKg.value = kg
+  targetWeightKg.value = toPositiveKgNumber(kg)
   targetInputText.value = kg ? formatWeightForInput(kg, next) : ''
 }
 
 function selectAdjustIntensity(level: { key: string; allowed: boolean }) {
   if (!level.allowed) {
+    const isGain = plan.value?.direction === 'GAIN'
     uni.showToast({
-      title: '只能往更温和方向调，想更激进请等系统自动调整',
+      title: isGain
+        ? '只能往更保守方向调，想更快请等系统自动调整'
+        : '只能往更温和方向调，想更激进请等系统自动调整',
       icon: 'none',
     })
     return
@@ -585,15 +615,16 @@ async function submitIntensity(key: WeightGoalIntensityKey) {
 
 function confirmCancel() {
   uni.showModal({
-    title: '取消计划',
-    content: '取消后每日能量会恢复成正常维持量，之后可以重新制定。确定取消吗？',
-    confirmText: '取消计划',
+    title: '终止当前计划？',
+    content: '终止后每日能量将恢复为正常维持量，随时可重新制定。',
+    cancelText: '暂不终止',
+    confirmText: '确认终止',
     confirmColor: '#c0392b',
     success: async (res) => {
       if (!res.confirm) return
       const result = await weightGoalPlanApi.cancel(dogId.value)
       if (result.code === 0) {
-        uni.showToast({ title: '计划已取消', icon: 'none' })
+        uni.showToast({ title: '计划已终止', icon: 'none' })
         setTimeout(() => uni.navigateBack(), 800)
       } else {
         uni.showToast({ title: result.message || '操作失败', icon: 'none' })
@@ -611,12 +642,13 @@ function formatDate(value: string) {
 }
 
 function reasonLabel(reason: string) {
+  const isGain = plan.value?.direction === 'GAIN'
   const map: Record<string, string> = {
-    RATE_TOO_SLOW: '减得偏慢，系统加大力度',
-    RATE_TOO_FAST: '减得偏快，系统放缓力度',
+    RATE_TOO_SLOW: isGain ? '增得偏慢，系统提高每日热量' : '减得偏慢，系统加大力度',
+    RATE_TOO_FAST: isGain ? '增得偏快，系统放缓热量增量' : '减得偏快，系统放缓力度',
     MANUAL: '你手动调整',
     GOAL_REACHED: '达标，转入维持期',
-    MAINTENANCE_UNDERSHOOT: '维持期仍在掉重，热量上调',
+    MAINTENANCE_UNDERSHOOT: isGain ? '维持期体重偏低，热量上调' : '维持期仍在掉重，热量上调',
     FLOOR_REACHED: '已到安全边界，不再调整',
   }
   return map[reason] || reason
@@ -970,7 +1002,7 @@ function reasonLabel(reason: string) {
   background: linear-gradient(135deg, #1e3a2f 0%, #24493a 100%);
 }
 
-.btn--primary[disabled] {
+.btn--disabled {
   opacity: 0.5;
 }
 

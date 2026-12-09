@@ -483,6 +483,101 @@ describe('DogsController (e2e)', () => {
       expect(typeof response.body.data.totalDer).toBe('number');
     });
 
+    it('should preserve reproduction fields during calc-preview when lifeStageOverride is PREGNANCY or LACTATION', async () => {
+      const prevAlgorithm = process.env.ENERGY_ALGORITHM;
+      process.env.ENERGY_ALGORITHM = 'v2';
+
+      try {
+        const matingDate = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000)
+          .toISOString()
+          .slice(0, 10);
+        const deliveryDate = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000)
+          .toISOString()
+          .slice(0, 10);
+
+        const pregnancyRes = await request(app.getHttpAdapter().getInstance())
+          .post('/api/v1/dogs/calc-preview')
+          .send({
+            breedId: '550e8400-e29b-41d4-a716-446655440000',
+            birthday: '2022-01-01T00:00:00Z',
+            gender: DogGender.FEMALE,
+            isNeutered: false,
+            currentWeightKg: 10.0,
+            bcsScore: 5,
+            activityLevel: ActivityLevel.NORMAL,
+            lifeStageOverride: LifeStageOverride.PREGNANCY,
+            matingDate,
+          })
+          .expect(200);
+
+        expect(pregnancyRes.body).toHaveProperty('code', 0);
+        expect(pregnancyRes.body.data.finalFoodKcal).toBeGreaterThan(0);
+
+        const lactationFourRes = await request(app.getHttpAdapter().getInstance())
+          .post('/api/v1/dogs/calc-preview')
+          .send({
+            breedId: '550e8400-e29b-41d4-a716-446655440000',
+            birthday: '2022-01-01T00:00:00Z',
+            gender: DogGender.FEMALE,
+            isNeutered: false,
+            currentWeightKg: 10.0,
+            bcsScore: 5,
+            activityLevel: ActivityLevel.NORMAL,
+            lifeStageOverride: LifeStageOverride.LACTATION,
+            deliveryDate,
+            litterSize: 4,
+          })
+          .expect(200);
+
+        const lactationOneRes = await request(app.getHttpAdapter().getInstance())
+          .post('/api/v1/dogs/calc-preview')
+          .send({
+            breedId: '550e8400-e29b-41d4-a716-446655440000',
+            birthday: '2022-01-01T00:00:00Z',
+            gender: DogGender.FEMALE,
+            isNeutered: false,
+            currentWeightKg: 10.0,
+            bcsScore: 5,
+            activityLevel: ActivityLevel.NORMAL,
+            lifeStageOverride: LifeStageOverride.LACTATION,
+            deliveryDate,
+            litterSize: 1,
+          })
+          .expect(200);
+
+        expect(lactationFourRes.body).toHaveProperty('code', 0);
+        expect(lactationOneRes.body).toHaveProperty('code', 0);
+        expect(lactationFourRes.body.data.finalFoodKcal).toBeGreaterThan(
+          lactationOneRes.body.data.finalFoodKcal,
+        );
+
+        const mixedPreviewRes = await request(app.getHttpAdapter().getInstance())
+          .post('/api/v1/dogs/calc-preview')
+          .send({
+            breedId: '00000000-0000-0000-0000-000000000000',
+            customBreedName: '中华田园犬',
+            birthday: '2022-01-01T00:00:00Z',
+            gender: DogGender.MALE,
+            isNeutered: true,
+            currentWeightKg: 10.0,
+            bcsScore: 5,
+            activityLevel: ActivityLevel.LOW,
+            lifeStageOverride: LifeStageOverride.NONE,
+            sizeClassOverride: DogSizeCategory.MEDIUM,
+          })
+          .expect(200);
+
+        expect(mixedPreviewRes.body).toHaveProperty('code', 0);
+        expect(mixedPreviewRes.body.data.finalFoodKcal).toBeGreaterThan(0);
+      } finally {
+        if (prevAlgorithm === undefined) {
+          delete process.env.ENERGY_ALGORITHM;
+        } else {
+          process.env.ENERGY_ALGORITHM = prevAlgorithm;
+        }
+      }
+    });
+
     it('should return 400 for invalid payload', async () => {
       const invalidPayload = {
         breedId: 'invalid-uuid',
@@ -750,6 +845,58 @@ describe('DogsController (e2e)', () => {
 
       expect(response.body).toHaveProperty('code', 0);
       expect(response.body.data.profile).toHaveProperty('avatarUrl', avatarUrl);
+    });
+
+    it('should persist and return reproduction fields across PUT and GET, and allow clearing them', async () => {
+      const createRes = await request(app.getHttpAdapter().getInstance())
+        .post('/api/v1/dogs')
+        .set('X-Customer-Id', 'test-owner-id')
+        .send({
+          name: 'Mama',
+          breedId: '550e8400-e29b-41d4-a716-446655440000',
+          birthday: '2022-01-01T00:00:00Z',
+          gender: DogGender.FEMALE,
+          isNeutered: false,
+          currentWeightKg: 10.0,
+          bcsScore: 5,
+          activityLevel: ActivityLevel.NORMAL,
+          lifeStageOverride: LifeStageOverride.PREGNANCY,
+          matingDate: '2026-10-01',
+          expectedDueDate: '2026-12-03',
+        })
+        .expect(201);
+
+      const dogId = createRes.body.data.profile.id;
+      expect(createRes.body.data.profile.lifeStageOverride).toBe(LifeStageOverride.PREGNANCY);
+      expect(createRes.body.data.profile.matingDate).toContain('2026-10-01');
+      expect(createRes.body.data.profile.expectedDueDate).toContain('2026-12-03');
+
+      const updateRes = await request(app.getHttpAdapter().getInstance())
+        .put(`/api/v1/dogs/${dogId}`)
+        .set('X-Customer-Id', 'test-owner-id')
+        .send({
+          lifeStageOverride: LifeStageOverride.LACTATION,
+          matingDate: null,
+          expectedDueDate: null,
+          deliveryDate: '2026-12-01',
+          litterSize: 5,
+        })
+        .expect(200);
+
+      expect(updateRes.body).toHaveProperty('code', 0);
+      expect(updateRes.body.data.profile.lifeStageOverride).toBe(LifeStageOverride.LACTATION);
+      expect(updateRes.body.data.profile.matingDate).toBeNull();
+      expect(updateRes.body.data.profile.expectedDueDate).toBeNull();
+      expect(updateRes.body.data.profile.deliveryDate).toContain('2026-12-01');
+      expect(updateRes.body.data.profile.litterSize).toBe(5);
+
+      const getRes = await request(app.getHttpAdapter().getInstance())
+        .get(`/api/v1/dogs/${dogId}`)
+        .set('X-Customer-Id', 'test-owner-id')
+        .expect(200);
+
+      expect(getRes.body.data.profile.deliveryDate).toContain('2026-12-01');
+      expect(getRes.body.data.profile.litterSize).toBe(5);
     });
   });
 });

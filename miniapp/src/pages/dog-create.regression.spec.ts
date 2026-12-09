@@ -431,7 +431,7 @@ describe('dog-create runtime regressions', () => {
   describe('活动量热量说明与算法一致', () => {
     it('不再对成年犬宣称 5 档细分乘数', () => {
       const source = readFileSync(
-        resolve(process.cwd(), 'src/utils/dog-profile-overview.ts'),
+        resolve(process.cwd(), 'src/utils/dog-feeding-impact.ts'),
         'utf-8',
       )
       // 只取真正渲染给顾客的 items 段，避免把代码注释也算进来
@@ -641,5 +641,12 @@ describe('dog-create · BCS 板块整改', () => {
     // 屏幕显示的分必须就是写进表单的分，否则顾客会看到两个数
     expect(page).toContain('effectiveBcs')
     expect(page).toContain('formData.value.bcsScore = applyBcsScoreMap(')
+  })
+
+  it('建档页体重上限与全局 MAX_WEIGHT_KG=130 对齐', () => {
+    const page = read()
+    expect(page).toContain('parsed <= MAX_WEIGHT_KG')
+    expect(page).toContain('title: weightRangeHint.value')
+    expect(page).not.toContain('0.1-200kg')
   })
 })

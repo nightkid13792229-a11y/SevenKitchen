@@ -14,7 +14,20 @@
     <view v-else-if="profile" class="content">
       <view id="overview-section-basic" class="section-card section-card--profile">
         <view class="section-card__header">
-          <text class="section-card__eyebrow">基础信息</text>
+          <view class="section-card__title-group">
+            <text class="section-card__eyebrow">基础信息</text>
+            <picker
+              v-if="dogList.length > 1 && activeEditSection === ''"
+              mode="selector"
+              :range="dogSwitchLabels"
+              :value="dogSwitchIndex"
+              @change="onOverviewDogSwitch"
+            >
+              <view class="dog-switch-pill">
+                <text class="dog-switch-pill__text">切换狗狗 ▾</text>
+              </view>
+            </picker>
+          </view>
           <text class="section-link" @tap="toggleSectionEdit('basic')">
             {{ activeEditSection === 'basic' ? '取消' : '编辑' }}
           </text>
@@ -23,7 +36,10 @@
         <view class="profile-hero">
           <view
             class="profile-hero__avatar"
-            :class="{ 'profile-hero__avatar--editable': activeEditSection === 'basic' }"
+            :class="{
+              'profile-hero__avatar--editable': activeEditSection === 'basic',
+              'profile-hero__avatar--previewable': activeEditSection === '' && hasCustomAvatar,
+            }"
             @tap="handleDogAvatarTap"
           >
             <image
@@ -32,7 +48,7 @@
               mode="aspectFill"
               @error="onDogAvatarImageError"
             />
-            <view class="profile-hero__avatar-badge">{{ avatarText }}</view>
+            <view v-if="!hasCustomAvatar" class="profile-hero__avatar-badge">{{ avatarText }}</view>
             <view v-if="activeEditSection === 'basic'" class="profile-hero__avatar-overlay">
               <text class="profile-hero__avatar-action">
                 {{ isUploadingAvatar ? '上传中...' : '更换头像' }}
@@ -41,7 +57,14 @@
           </view>
 
           <view class="profile-hero__copy">
-            <text class="profile-hero__name">{{ form.name || '未命名' }}</text>
+            <view class="profile-hero__name-row">
+              <text class="profile-hero__name">{{ form.name || '未命名' }}</text>
+              <text
+                v-if="genderBadgeText"
+                class="profile-hero__gender"
+                :class="form.gender === 'FEMALE' ? 'profile-hero__gender--female' : 'profile-hero__gender--male'"
+              >{{ genderBadgeText }}</text>
+            </view>
             <text class="profile-hero__breed">{{ breedLabel }}</text>
           </view>
         </view>
@@ -63,23 +86,23 @@
               <view
                 class="chip chip--gender"
                 :class="{ 'chip--gender-male-active': form.gender === 'MALE' }"
-                @tap="form.gender = 'MALE'"
+                @tap="selectGender('MALE')"
               >
                 弟弟
               </view>
               <view
                 class="chip chip--gender"
                 :class="{ 'chip--gender-female-active': form.gender === 'FEMALE' }"
-                @tap="form.gender = 'FEMALE'"
+                @tap="selectGender('FEMALE')"
               >
                 妹妹
               </view>
             </view>
           </view>
 
-          <view class="field-group">
+          <view id="overview-birthday-field" class="field-group">
             <text class="field-label">生日</text>
-            <picker mode="date" :value="form.birthday" @change="form.birthday = $event.detail.value">
+            <picker mode="date" :value="form.birthday" :end="todayText" @change="form.birthday = $event.detail.value">
               <view class="field-picker">
                 {{ form.birthday || '请选择生日' }}
               </view>
@@ -89,7 +112,7 @@
           <view class="field-group">
             <view class="field-label-row">
               <text class="field-label">当前体重（{{ weightUnitLabel }}）</text>
-              <text class="field-link" @tap="goToHealthProfile">健康管理</text>
+              <text class="field-link" @tap="goToWeightTrend">记体重趋势 ›</text>
             </view>
             <!-- 单位必须显式显示并可切换：内部一律按公斤存，
                  顾客按「斤」填若不换算，热量会翻倍。 -->
@@ -119,22 +142,11 @@
             <text v-else-if="weightEcho" class="weight-echo">{{ weightEcho }}</text>
           </view>
 
-          <!-- 生命阶段（2026-09-29，阶段 A）
-               此前顾客端**只有建档时**能指定生命阶段，编辑页没有入口 ——
-               一只成年犬忽然怀孕，顾客无从切换。这里补上入口与必要的日期字段。 -->
-
-          <!-- 体况确认状态与重评提醒（2026-09-29，阶段 C7/C8）
-               新算法让体况分第一次真正起作用；而生产库 99.98% 的档案从未确认过。
-               这里把「确没确认」「该不该重评」直接显示给顾客。 -->
-          <view class="bcs-status" :class="{ 'bcs-status--pending': !bcsStatus.confirmed }">
-            <text class="bcs-status__text">{{ bcsStatus.text }}</text>
-            <text v-if="bcsStatus.reviewHint" class="bcs-status__hint">{{ bcsStatus.reviewHint }}</text>
-          </view>
-          <view class="field-group">
+          <view id="overview-life-stage-section" class="field-group">
             <text class="field-label">生命阶段</text>
             <view class="life-stage-grid">
               <text
-                v-for="option in lifeStageOptions"
+                v-for="option in visibleLifeStageOptions"
                 :key="option.value"
                 class="life-stage-chip"
                 :class="{ active: form.lifeStageOverride === option.value }"
@@ -154,7 +166,7 @@
               </view>
               <view class="repro-field">
                 <text class="repro-field__label">配种日</text>
-                <picker mode="date" :value="form.matingDate" @change="onMatingDateChange">
+                <picker mode="date" :value="form.matingDate" :end="todayText" @change="onMatingDateChange">
                   <view class="repro-field__value">
                     {{ form.matingDate || '请选择（不知道预产期时填这个）' }}
                   </view>
@@ -167,7 +179,7 @@
             <template v-if="form.lifeStageOverride === 'LACTATION'">
               <view class="repro-field">
                 <text class="repro-field__label">分娩日</text>
-                <picker mode="date" :value="form.deliveryDate" @change="onDeliveryDateChange">
+                <picker mode="date" :value="form.deliveryDate" :end="todayText" @change="onDeliveryDateChange">
                   <view class="repro-field__value">{{ form.deliveryDate || '请选择' }}</view>
                 </picker>
               </view>
@@ -318,10 +330,36 @@
         </view>
       </view>
 
+      <!-- 外露关键提醒条：体况待确认/需重评、繁殖期已过期直接到主页，一点直达对应编辑位置 -->
+      <view
+        v-if="activeEditSection === '' && showExposedBcsAlert"
+        class="overview-alert-banner"
+        :class="{ 'overview-alert-banner--pending': !bcsStatus.confirmed }"
+        @tap="openBcsAssessmentFromAlert"
+      >
+        <view class="overview-alert-banner__copy">
+          <text class="overview-alert-banner__title">{{ exposedBcsAlertTitle }}</text>
+          <text class="overview-alert-banner__desc">{{ exposedBcsAlertDesc }}</text>
+        </view>
+        <text class="overview-alert-banner__action">{{ bcsStatus.confirmed ? '去重评 ›' : '去确认 ›' }}</text>
+      </view>
+
+      <view
+        v-if="activeEditSection === '' && reproductionExpiredHint"
+        class="overview-alert-banner overview-alert-banner--warning"
+        @tap="openLifeStageFromAlert"
+      >
+        <view class="overview-alert-banner__copy">
+          <text class="overview-alert-banner__title">繁殖期信息需要更新</text>
+          <text class="overview-alert-banner__desc">{{ reproductionExpiredHint }}</text>
+        </view>
+        <text class="overview-alert-banner__action">去更新 ›</text>
+      </view>
+
       <view id="overview-section-feeding" class="section-card">
         <view class="section-card__header">
           <view>
-            <text class="section-card__title">喂养、能量&BCS</text>
+            <text class="section-card__title">日常喂养与体态</text>
           </view>
           <text class="section-link" @tap="toggleSectionEdit('feeding')">
             {{ activeEditSection === 'feeding' ? '取消' : '编辑' }}
@@ -381,8 +419,16 @@
             <text class="field-hint">按日常喂零食频率选一个最接近的档位即可。</text>
           </view>
 
-          <view class="field-group">
-            <text class="field-label">BCS体态评分</text>
+          <view id="overview-bcs-section" class="field-group">
+            <text class="field-label">体态评估</text>
+            <view
+              v-if="!bcsStatus.confirmed || bcsStatus.reviewHint"
+              class="bcs-status"
+              :class="{ 'bcs-status--pending': !bcsStatus.confirmed }"
+            >
+              <text class="bcs-status__text">{{ bcsStatus.text }}</text>
+              <text v-if="bcsStatus.reviewHint" class="bcs-status__hint">{{ bcsStatus.reviewHint }}</text>
+            </view>
             <!-- 已有确认结果且本次还没作答时，如实显示当前值：
                  不让顾客以为"我的答案丢了"，也不替他编一组答案 -->
             <text
@@ -475,6 +521,17 @@
           </view>
         </view>
 
+        <view
+          v-else-if="hasValidCollapsedEnergy"
+          class="energy-summary-bar"
+          @tap="toggleEnergySection"
+        >
+          <text class="energy-summary-bar__main">
+            每日主食参考约 <text class="energy-summary-bar__kcal">{{ collapsedMainFoodKcalText }}</text>
+          </text>
+          <text class="energy-summary-bar__link">点展开看明细 ›</text>
+        </view>
+
         <view v-else class="empty-card">
           <text class="empty-card__title">还没有可用的热量估算</text>
           <text class="empty-card__desc">先补齐基础信息和喂养参数，再自动生成热量估算结果。</text>
@@ -500,20 +557,24 @@
             <text class="allergy-tags__label">过敏原</text>
             <text class="allergy-tags__add" @tap="addAllergyFromOverview">+ 添加</text>
           </view>
-          <view v-if="allergyNames.length > 0" class="allergy-tags__list">
+          <view v-if="allergyItems.length > 0" class="allergy-tags__list">
             <view
-              v-for="(name, index) in allergyNames"
-              :key="name"
+              v-for="item in allergyItems"
+              :key="item.id || item.allergen"
               class="allergy-tags__item"
             >
-              <text>{{ name }}</text>
+              <text>{{ item.allergen }}</text>
               <text
                 class="allergy-tags__remove"
-                @tap.stop="removeAllergyFromOverview(index)"
+                @tap.stop="removeAllergyFromOverview(item)"
               >×</text>
             </view>
           </view>
-          <text v-if="allergyNames.length === 0" class="allergy-tags__empty">
+          <view v-if="healthAllergyFoodsPreview" class="allergy-tags__text">
+            <text class="allergy-tags__text-label">定制时补充的忌口</text>
+            <text class="allergy-tags__text-value">{{ healthAllergyFoodsPreview }}</text>
+          </view>
+          <text v-if="allergyItems.length === 0 && !healthAllergyFoodsPreview" class="allergy-tags__empty">
             还没记过敏原。知道对什么过敏就在这里加一条；也可以在定制食谱里拍检测报告自动读。
           </text>
         </view>
@@ -534,13 +595,15 @@
           <text class="health-preview-note__value">{{ healthPickyPreview }}</text>
         </view>
 
-        <!-- 健康档案的唯一入口。
-             概览页原先内嵌了一个健康记录编辑器，但保存/删除事件从未接线 ——
-             顾客填完点"保存这一条"不入库、不提示、退出即丢（见 2026-09-27 体检报告 H2）。
-             按老板决定移除，统一到真正能保存的「健康管理」页，避免顾客白做工。 -->
-        <button class="health-entry-btn" @tap="goToHealthProfile">
-          去健康管理
-        </button>
+        <!-- 健康档案的唯一入口 + 衔接选鲜食的轻入口 -->
+        <view class="health-entry-actions">
+          <button class="health-entry-btn health-entry-actions__btn" @tap="goToHealthProfile">
+            去健康管理
+          </button>
+          <button class="health-secondary-btn health-entry-actions__btn" @tap="goToCustomRecipe">
+            按档案选鲜食 ›
+          </button>
+        </view>
       </view>
     </view>
 
@@ -557,8 +620,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
+import { todayDateText } from '../../utils/date'
 import DogAvatarCropper from '../../components/dog-profile/DogAvatarCropper.vue'
 import { dogApi } from '../../api/dogs'
 import { addDogToCache } from '../../utils/dog-cache'
@@ -574,6 +638,7 @@ import {
   buildDogOverviewEnergySection,
   buildDogOverviewFeedingFacts,
   buildDogOverviewHealthFacts,
+  formatBirthdayDate,
   resolveDogBreedLabel,
   resolveDogBreedName,
   resolveDogOverviewTreatLevel,
@@ -607,6 +672,7 @@ import {
   shouldPersistProfileWeightRecord,
 } from '../../utils/weight-management'
 import {
+  MAX_WEIGHT_KG,
   formatWeightForInput,
   getWeightRangeHint,
   getWeightUnitLabel,
@@ -648,6 +714,7 @@ interface DogProfileDetail {
   allergyRecords?: any[]
   /** 过敏自由文本（定制页填写，2026-10-19） */
   allergyFoods?: string
+  preferredFoods?: string
   pickyFoods?: string
   dirtyFields?: string[]
   [key: string]: any
@@ -710,6 +777,7 @@ function isTreatLevelActive(level: string) {
 }
 const sizeLabelMap = Object.fromEntries(sizeClassChoices.map(option => [option.value, option.label]))
 const dogId = ref('')
+const dogList = ref<DogProfileDetail[]>([])
 const profile = ref<DogProfileDetail | null>(null)
 const calcResult = ref<DogCalcResult | null>(null)
 const persistedCalcResult = ref<DogCalcResult | null>(null)
@@ -726,6 +794,8 @@ const isUploadingAvatar = ref(false)
 const showAvatarCropper = ref(false)
 const avatarCropSourcePath = ref('')
 const avatarLocalPreviewPath = ref('')
+const avatarImageFailed = ref(false)
+const pendingRouteAction = ref<{ edit?: Exclude<EditableSection, ''>; focus?: string } | null>(null)
 const breedSearchKeyword = ref('')
 const showManualBreedEntry = ref(false)
 const showSizeOverrideEditor = ref(false)
@@ -770,6 +840,7 @@ const form = reactive<Record<string, any>>({
   checkupRecords: [],
   allergyRecords: [],
   allergyFoods: '',
+  preferredFoods: '',
   pickyFoods: '',
   // 活动量/餐数是否亲自选过（定制门槛按此判定，不看"有没有值"；
   // 体况的确认状态在上面的「体况确认状态」一组里）
@@ -786,7 +857,22 @@ const avatarText = computed(() => {
   const name = String(form.name || '').trim()
   return name ? name.slice(0, 1) : '汪'
 })
+const hasCustomAvatar = computed(() =>
+  Boolean(avatarLocalPreviewPath.value || (String(form.avatarUrl || '').trim() && !avatarImageFailed.value)),
+)
 const dogAvatarSrc = computed(() => resolveDogAvatarSrc(form.avatarUrl, avatarLocalPreviewPath.value))
+const genderBadgeText = computed(() => {
+  if (form.gender === 'FEMALE') return '妹妹 ♀'
+  if (form.gender === 'MALE') return '弟弟 ♂'
+  return ''
+})
+const dogSwitchLabels = computed(() =>
+  dogList.value.map(item => String(item.name || '').trim() || '未命名狗狗'),
+)
+const dogSwitchIndex = computed(() => {
+  const index = dogList.value.findIndex(item => item.id === dogId.value)
+  return index >= 0 ? index : 0
+})
 
 const breedLabel = computed(() => resolveDogBreedLabel(form, breeds.value))
 const derivedBreedSizeCategory = computed(() => breeds.value.find(breed => breed.id === form.breedId)?.sizeCategory || '')
@@ -798,6 +884,7 @@ const basicFacts = computed(() => buildDogOverviewBasicFacts(
 ))
 const feedingFacts = computed(() => buildDogOverviewFeedingFacts(form, calcResult.value))
 const healthFacts = computed(() => buildDogOverviewHealthFacts(form))
+const healthAllergyFoodsPreview = computed(() => String(form.allergyFoods || '').trim())
 const healthPickyPreview = computed(() => String(form.pickyFoods || '').trim())
 /**
  * 过敏原明细。
@@ -806,11 +893,15 @@ const healthPickyPreview = computed(() => String(form.pickyFoods || '').trim())
  * 而唯一能看到明细的编辑态保存是坏的（点了不入库），等于这条信息拿不到。
  * 这里把过敏原名字直接列出来（数据本来就已经在 form 里，不用额外请求）。
  */
-const allergyNames = computed(() =>
+const allergyItems = computed(() =>
   (form.allergyRecords || [])
-    .map((record: any) => String(record?.allergen || '').trim())
-    .filter(Boolean),
+    .filter((record: any) => String(record?.allergen || '').trim().length > 0)
+    .map((record: any) => ({
+      id: String(record?.id || ''),
+      allergen: String(record?.allergen || '').trim(),
+    })),
 )
+const allergyNames = computed(() => allergyItems.value.map(item => item.allergen))
 /**
  * 过敏原的增删（2026-10-04）。
  *
@@ -869,8 +960,14 @@ function addAllergyFromOverview() {
   })
 }
 
-function removeAllergyFromOverview(index: number) {
-  const record = (form.allergyRecords || [])[index]
+function removeAllergyFromOverview(target: { id?: string; allergen?: string } | number) {
+  const records = form.allergyRecords || []
+  const record = typeof target === 'number'
+    ? records[target]
+    : records.find((item: any) =>
+        (target?.id && item?.id === target.id) ||
+        (target?.allergen && String(item?.allergen || '').trim() === target.allergen),
+      )
   const allergen = String(record?.allergen || '').trim()
   if (!dogId.value || !record?.id) return
 
@@ -901,6 +998,23 @@ function removeAllergyFromOverview(index: number) {
 }
 
 const energySection = computed(() => buildDogOverviewEnergySection(form, calcResult.value))
+const hasValidCollapsedEnergy = computed(() => {
+  const raw = calcResult.value?.finalFoodKcal
+  return Boolean(
+    energySection.value &&
+    typeof raw === 'number' &&
+    Number.isFinite(raw) &&
+    raw > 0,
+  )
+})
+const collapsedMainFoodKcalText = computed(() => {
+  const raw = calcResult.value?.finalFoodKcal
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return `${Math.round(raw)} kcal`
+  }
+
+  return ''
+})
 const isMixedBreed = computed(() => form.breedId === MIXED_BREED_VIRTUAL_ID)
 const parsedCurrentWeightKg = computed(() => {
   const trimmed = typeof form.currentWeightKg === 'string' ? form.currentWeightKg.trim() : ''
@@ -909,7 +1023,7 @@ const parsedCurrentWeightKg = computed(() => {
   }
 
   const parsed = Number(trimmed)
-  return Number.isFinite(parsed) && parsed > 0 && parsed <= 200 ? parsed : null
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_WEIGHT_KG ? parsed : null
 })
 const hasValidCurrentWeightKg = computed(() => parsedCurrentWeightKg.value !== null)
 
@@ -964,6 +1078,8 @@ const weightEcho = computed(() =>
 
 // ========== 生命阶段与繁殖期信息（2026-09-29，阶段 A） ==========
 
+const todayText = computed(() => todayDateText())
+
 const lifeStageOptions = [
   { value: 'NONE', label: '自动判断' },
   { value: 'ADULT', label: '成年期' },
@@ -972,15 +1088,29 @@ const lifeStageOptions = [
   { value: 'LACTATION', label: '哺乳期' },
 ]
 
+const visibleLifeStageOptions = computed(() =>
+  form.gender === 'MALE'
+    ? lifeStageOptions.filter(option => option.value !== 'PREGNANCY' && option.value !== 'LACTATION')
+    : lifeStageOptions,
+)
+
+function selectGender(gender: 'MALE' | 'FEMALE') {
+  form.gender = gender
+  if (gender === 'MALE' && (form.lifeStageOverride === 'PREGNANCY' || form.lifeStageOverride === 'LACTATION')) {
+    form.lifeStageOverride = 'NONE'
+    form.matingDate = ''
+    form.expectedDueDate = ''
+    form.deliveryDate = ''
+    form.litterSize = ''
+  }
+}
+
 function selectLifeStage(stage: string) {
   form.lifeStageOverride = stage
 }
 
 function toDateInputValue(value?: string | null): string {
-  if (!value) return ''
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toISOString().split('T')[0]
+  return formatBirthdayDate(value)
 }
 
 /**
@@ -992,12 +1122,13 @@ function toDateInputValue(value?: string | null): string {
  * 这里只负责把事实告诉顾客，推动他更新档案。
  */
 const reproductionExpiredHint = computed(() => {
-  const today = new Date()
+  const todayUtc = new Date(`${todayText.value}T00:00:00.000Z`)
 
   if (form.lifeStageOverride === 'LACTATION' && form.deliveryDate) {
-    const delivery = new Date(form.deliveryDate)
-    if (!Number.isNaN(delivery.getTime())) {
-      const weeks = (today.getTime() - delivery.getTime()) / (7 * 86400000)
+    const deliveryDateText = formatBirthdayDate(form.deliveryDate)
+    if (deliveryDateText) {
+      const delivery = new Date(`${deliveryDateText}T00:00:00.000Z`)
+      const weeks = (todayUtc.getTime() - delivery.getTime()) / (7 * 86400000)
       if (weeks > 8) {
         return '分娩已超过 8 周（通常已断奶），系统已改按成犬计算每日能量。建议把生命阶段改回「自动判断」。'
       }
@@ -1005,9 +1136,10 @@ const reproductionExpiredHint = computed(() => {
   }
 
   if (form.lifeStageOverride === 'PREGNANCY' && form.expectedDueDate) {
-    const due = new Date(form.expectedDueDate)
-    if (!Number.isNaN(due.getTime())) {
-      const days = (today.getTime() - due.getTime()) / 86400000
+    const dueDateText = formatBirthdayDate(form.expectedDueDate)
+    if (dueDateText) {
+      const due = new Date(`${dueDateText}T00:00:00.000Z`)
+      const days = (todayUtc.getTime() - due.getTime()) / 86400000
       if (days > 14) {
         return '预产期已过两周以上，系统已改按成犬计算每日能量。如果已经生产，请更新为「哺乳期」并填写分娩日与窝仔数。'
       }
@@ -1064,6 +1196,55 @@ const bcsStatus = computed(() => {
     reviewHint,
   }
 })
+
+const showExposedBcsAlert = computed(() =>
+  Boolean(!bcsStatus.value.confirmed || bcsStatus.value.reviewHint),
+)
+const exposedBcsAlertTitle = computed(() =>
+  bcsStatus.value.confirmed ? '建议重新评估体况' : '体况还没确认过',
+)
+const exposedBcsAlertDesc = computed(() =>
+  bcsStatus.value.confirmed
+    ? bcsStatus.value.reviewHint
+    : '摸摸肋骨花 10 秒确认，每日饭量会算得更准',
+)
+
+function resolveFocusAnchorSelector(focus: string | undefined, edit: Exclude<EditableSection, ''>) {
+  if (focus === 'birthday') return SECTION_ANCHORS.birthday
+  if (focus === 'bcs') return SECTION_ANCHORS.bcs
+  if (focus === 'life-stage') return SECTION_ANCHORS.lifeStage
+  return SECTION_ANCHORS[edit]
+}
+
+async function openBcsAssessmentFromAlert() {
+  if (activeEditSection.value !== 'feeding') {
+    toggleSectionEdit('feeding')
+  }
+  await nextTick()
+  void scrollToSection(SECTION_ANCHORS.bcs)
+}
+
+async function openLifeStageFromAlert() {
+  if (activeEditSection.value !== 'basic') {
+    toggleSectionEdit('basic')
+  }
+  await nextTick()
+  void scrollToSection(SECTION_ANCHORS.lifeStage)
+}
+
+async function applyPendingRouteAction() {
+  const pending = pendingRouteAction.value
+  if (!pending?.edit) {
+    return
+  }
+
+  pendingRouteAction.value = null
+  if (activeEditSection.value !== pending.edit) {
+    toggleSectionEdit(pending.edit)
+  }
+  await nextTick()
+  void scrollToSection(resolveFocusAnchorSelector(pending.focus, pending.edit))
+}
 
 const onExpectedDueDateChange = (e: any) => {
   form.expectedDueDate = e.detail.value
@@ -1181,9 +1362,18 @@ const energySectionDescription = computed(() => {
 
 onLoad((options: any) => {
   const value = Array.isArray(options?.dogId) ? options.dogId[0] : options?.dogId
+  const rawEdit = Array.isArray(options?.edit) ? options.edit[0] : options?.edit
+  const rawFocus = Array.isArray(options?.focus) ? options.focus[0] : options?.focus
+  if (rawEdit === 'basic' || rawEdit === 'feeding') {
+    pendingRouteAction.value = {
+      edit: rawEdit,
+      focus: typeof rawFocus === 'string' ? rawFocus : undefined,
+    }
+  }
   if (value) {
     dogId.value = value
     lastSeenWeightSyncSignal = uni.getStorageSync(getWeightSyncSignalKey(dogId.value)) || null
+    void loadDogList()
     void loadDogProfile()
     void loadBreeds()
     void loadHotBreeds()
@@ -1210,7 +1400,7 @@ onShow(() => {
       if (activeEditSection.value === 'basic') {
         const syncedWeightValue = uni.getStorageSync(getWeightSyncValueKey(dogId.value))
         const syncedWeight = Number(syncedWeightValue)
-        if (Number.isFinite(syncedWeight) && syncedWeight > 0 && syncedWeight <= 200) {
+        if (Number.isFinite(syncedWeight) && syncedWeight > 0 && syncedWeight <= MAX_WEIGHT_KG) {
           isHydrating.value = true
           form.currentWeightKg = syncedWeight.toString()
           // 从「健康管理」页同步回来的体重是公斤，输入框显示文本要按当前单位重建
@@ -1233,6 +1423,7 @@ onShow(() => {
   }
 
   if (hasLoadedOnce.value && dogId.value && !activeEditSection.value) {
+    void loadDogList()
     void loadDogProfile()
   }
 })
@@ -1318,6 +1509,38 @@ async function loadHotBreeds() {
   }
 }
 
+async function loadDogList() {
+  try {
+    const res: any = await dogApi.list()
+    if (res?.code === 0 && Array.isArray(res.data)) {
+      dogList.value = res.data
+    }
+  } catch {
+    // Multi-dog switching is additive; overview still works for single dog.
+  }
+}
+
+async function onOverviewDogSwitch(event: any) {
+  const index = Number(event?.detail?.value)
+  const targetDog = dogList.value[index]
+  if (!targetDog?.id || targetDog.id === dogId.value) {
+    return
+  }
+
+  if (autoPreviewTimer) {
+    clearTimeout(autoPreviewTimer)
+    autoPreviewTimer = null
+  }
+  activeEditSection.value = ''
+  bcsAnswers.value = {}
+  avatarLocalPreviewPath.value = ''
+  avatarImageFailed.value = false
+  dogId.value = targetDog.id
+  uni.setStorageSync('dogId', targetDog.id)
+  lastSeenWeightSyncSignal = uni.getStorageSync(getWeightSyncSignalKey(targetDog.id)) || null
+  await loadDogProfile()
+}
+
 async function loadDogProfile() {
   if (!dogId.value) {
     loadError.value = '缺少狗狗ID，无法打开爱犬概览。'
@@ -1333,6 +1556,7 @@ async function loadDogProfile() {
     if (res.code === 0 && res.data?.profile) {
       applyServerState(res.data.profile, res.data.calcResult || null)
       hasLoadedOnce.value = true
+      await applyPendingRouteAction()
       return
     }
 
@@ -1369,7 +1593,8 @@ function populateForm(nextProfile: DogProfileDetail) {
   form.breedName = nextProfile.customBreedName ? '' : resolvedBreedName
   form.customBreedName = nextProfile.customBreedName || ''
   form.avatarUrl = nextProfile.avatarUrl || ''
-  form.birthday = nextProfile.birthday ? new Date(nextProfile.birthday).toISOString().split('T')[0] : ''
+  avatarImageFailed.value = false
+  form.birthday = formatBirthdayDate(nextProfile.birthday)
   form.gender = nextProfile.gender || 'MALE'
   form.isNeutered = nextProfile.isNeutered ?? false
   form.currentWeightKg = nextProfile.currentWeightKg?.toString() || ''
@@ -1401,7 +1626,9 @@ function populateForm(nextProfile: DogProfileDetail) {
   form.checkupRecords = cloneDeep(mergedHealthState.checkupRecords)
   form.allergyRecords = cloneDeep(mergedHealthState.allergyRecords)
   form.allergyFoods = String(nextProfile.allergyFoods || '')
+  form.preferredFoods = String(nextProfile.preferredFoods || '')
   form.pickyFoods = mergedHealthState.pickyFoods
+  bcsAnswers.value = {}
   breedSearchKeyword.value = form.customBreedName || form.breedName || ''
   showManualBreedEntry.value = form.breedId === MIXED_BREED_VIRTUAL_ID
   showSizeOverrideEditor.value = false
@@ -1446,6 +1673,7 @@ function toggleSectionEdit(section: Exclude<EditableSection, ''>) {
     return
   }
 
+  bcsAnswers.value = {}
   if (profile.value) {
     applyServerState(profile.value, persistedCalcResult.value)
   }
@@ -1466,6 +1694,7 @@ function toggleSectionEdit(section: Exclude<EditableSection, ''>) {
 }
 
 function cancelSectionEdit() {
+  bcsAnswers.value = {}
   if (profile.value) {
     applyServerState(profile.value, persistedCalcResult.value)
   }
@@ -1540,11 +1769,24 @@ function showOverviewAvatarCropError(message: string) {
 function onDogAvatarImageError() {
   if (avatarLocalPreviewPath.value) {
     avatarLocalPreviewPath.value = ''
+    return
   }
+
+  avatarImageFailed.value = true
 }
 
 async function handleDogAvatarTap() {
-  if (activeEditSection.value !== 'basic' || !dogId.value || isUploadingAvatar.value) {
+  if (activeEditSection.value !== 'basic') {
+    if (hasCustomAvatar.value && dogAvatarSrc.value) {
+      uni.previewImage({
+        urls: [dogAvatarSrc.value],
+        current: dogAvatarSrc.value,
+      })
+    }
+    return
+  }
+
+  if (!dogId.value || isUploadingAvatar.value) {
     return
   }
 
@@ -1723,6 +1965,12 @@ async function previewRecommendation(options: { silent: boolean }) {
   isPreviewLoading.value = true
 
   try {
+    const litterSizeValue = form.litterSize ? Number(String(form.litterSize).trim()) : null
+    const validLitterSize =
+      Number.isInteger(litterSizeValue) && (litterSizeValue as number) >= 1 && (litterSizeValue as number) <= 12
+        ? litterSizeValue
+        : null
+
     const res: any = await dogApi.preview({
       breedId: form.breedId,
       customBreedName: form.breedId === MIXED_BREED_VIRTUAL_ID ? (form.customBreedName || undefined) : undefined,
@@ -1733,6 +1981,22 @@ async function previewRecommendation(options: { silent: boolean }) {
       bcsScore: Number(form.bcsScore) || 5,
       activityLevel: form.activityLevel,
       lifeStageOverride: form.lifeStageOverride,
+      matingDate:
+        form.lifeStageOverride === 'PREGNANCY' && form.matingDate
+          ? new Date(form.matingDate).toISOString()
+          : null,
+      expectedDueDate:
+        form.lifeStageOverride === 'PREGNANCY' && form.expectedDueDate
+          ? new Date(form.expectedDueDate).toISOString()
+          : null,
+      deliveryDate:
+        form.lifeStageOverride === 'LACTATION' && form.deliveryDate
+          ? new Date(form.deliveryDate).toISOString()
+          : null,
+      litterSize:
+        form.lifeStageOverride === 'LACTATION'
+          ? validLitterSize
+          : null,
       sizeClassOverride: effectiveSizeClass.value || null,
       mealsPerDay: parseInt(form.mealsPerDay, 10) || 2,
       treatInputMode: 'ESTIMATE_LEVEL',
@@ -1775,6 +2039,31 @@ async function saveBasicSection() {
   if (!form.birthday) {
     uni.showToast({ title: '请选择生日', icon: 'none' })
     return
+  }
+
+  if (form.birthday > todayText.value) {
+    uni.showToast({ title: '生日不能晚于今天', icon: 'none' })
+    return
+  }
+
+  if (form.lifeStageOverride === 'PREGNANCY' && form.matingDate && form.matingDate > todayText.value) {
+    uni.showToast({ title: '配种日不能晚于今天', icon: 'none' })
+    return
+  }
+
+  if (form.lifeStageOverride === 'LACTATION') {
+    if (form.deliveryDate && form.deliveryDate > todayText.value) {
+      uni.showToast({ title: '分娩日不能晚于今天', icon: 'none' })
+      return
+    }
+
+    if (form.litterSize !== '') {
+      const parsedLitter = Number(String(form.litterSize).trim())
+      if (!Number.isInteger(parsedLitter) || parsedLitter < 1 || parsedLitter > 12) {
+        uni.showToast({ title: '窝仔数请填写 1 到 12 的整数', icon: 'none' })
+        return
+      }
+    }
   }
 
   if (!hasValidCurrentWeightKg.value) {
@@ -1843,13 +2132,24 @@ async function saveSection(section: Exclude<EditableSection, ''>) {
         await dogApi.createWeightRecord(
           dogId.value,
           buildProfileWeightRecordPayload({
-            recordDate: new Date().toISOString().split('T')[0],
+            recordDate: todayDateText(),
             weightKg: Number(res.data.profile.currentWeightKg),
           }),
         )
       } catch (historyError) {
         console.error('[DogProfileOverview] Failed to persist weight history:', historyError)
         successMessage = '基础信息已保存，体重历史未记录'
+      }
+    }
+
+    if (section === 'basic') {
+      addDogToCache({
+        ...res.data.profile,
+        name: res.data.profile.name || '',
+      })
+      const listIndex = dogList.value.findIndex(item => item.id === res.data.profile.id)
+      if (listIndex >= 0) {
+        dogList.value[listIndex] = { ...dogList.value[listIndex], ...res.data.profile }
       }
     }
 
@@ -1882,7 +2182,10 @@ async function saveSection(section: Exclude<EditableSection, ''>) {
  */
 const SECTION_ANCHORS = {
   basic: '#overview-section-basic',
+  birthday: '#overview-birthday-field',
+  lifeStage: '#overview-life-stage-section',
   feeding: '#overview-section-feeding',
+  bcs: '#overview-bcs-section',
 } as const
 
 function scrollToSection(selector: string) {
@@ -1916,6 +2219,27 @@ function goToHealthProfile() {
 
   uni.navigateTo({
     url: `/pages/dog-profile-health/index?dogId=${encodeURIComponent(dogId.value)}&from=overview`,
+  })
+}
+
+function goToWeightTrend() {
+  if (!dogId.value) {
+    return
+  }
+
+  uni.navigateTo({
+    url: `/pages/dog-profile-health/index?dogId=${encodeURIComponent(dogId.value)}&from=overview&tab=weight`,
+  })
+}
+
+function goToCustomRecipe() {
+  if (!dogId.value) {
+    return
+  }
+
+  uni.setStorageSync('dogId', dogId.value)
+  uni.navigateTo({
+    url: `/pages/custom-recipe/index?dogId=${encodeURIComponent(dogId.value)}`,
   })
 }
 </script>
@@ -2754,6 +3078,17 @@ function goToHealthProfile() {
 }
 
 /* 健康档案入口：概览页内嵌编辑器已移除，这里是唯一入口，要显眼 */
+.health-entry-actions {
+  margin-top: 24rpx;
+  display: flex;
+  gap: 16rpx;
+}
+
+.health-entry-actions__btn {
+  flex: 1;
+  margin-top: 0;
+}
+
 .health-entry-btn {
   margin-top: 24rpx;
   height: 80rpx;
@@ -2766,8 +3101,152 @@ function goToHealthProfile() {
   border-radius: 999rpx;
 }
 
-.health-entry-btn::after {
+.health-entry-btn::after,
+.health-secondary-btn::after {
   border: none;
+}
+
+.health-secondary-btn {
+  height: 80rpx;
+  line-height: 80rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+  background: #f4f7ee;
+  border: 1rpx solid #1e3a2f;
+  border-radius: 999rpx;
+}
+
+.section-card__title-group {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  flex-wrap: wrap;
+}
+
+.dog-switch-pill {
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: #eef4ea;
+  border: 1rpx solid rgba(30, 58, 47, 0.16);
+}
+
+.dog-switch-pill__text {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.profile-hero__avatar--previewable {
+  cursor: pointer;
+}
+
+.profile-hero__name-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  flex-wrap: wrap;
+}
+
+.profile-hero__gender {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 700;
+}
+
+.profile-hero__gender--male {
+  color: #1e3a2f;
+  background: #e6f0ea;
+  border: 1rpx solid rgba(30, 58, 47, 0.2);
+}
+
+.profile-hero__gender--female {
+  color: #9e4b3c;
+  background: #fbeee8;
+  border: 1rpx solid rgba(180, 85, 63, 0.24);
+}
+
+.overview-alert-banner {
+  margin-top: 20rpx;
+  padding: 22rpx 26rpx;
+  border-radius: 28rpx;
+  background: #fdf6ec;
+  border: 1rpx solid #e8c68d;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+}
+
+.overview-alert-banner--pending {
+  background: #fdf3ee;
+  border-color: #eab9a5;
+}
+
+.overview-alert-banner--warning {
+  background: #fff7eb;
+  border-color: #e2b878;
+}
+
+.overview-alert-banner__copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.overview-alert-banner__title {
+  display: block;
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #7c5318;
+}
+
+.overview-alert-banner__desc {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 23rpx;
+  line-height: 1.5;
+  color: #6b6653;
+}
+
+.overview-alert-banner__action {
+  flex-shrink: 0;
+  padding: 10rpx 20rpx;
+  border-radius: 999rpx;
+  background: #1e3a2f;
+  color: #f6efe0;
+  font-size: 22rpx;
+  font-weight: 700;
+}
+
+.energy-summary-bar {
+  margin-top: 18rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 22rpx;
+  background: #f5f8ef;
+  border: 1rpx solid rgba(30, 58, 47, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.energy-summary-bar__main {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.energy-summary-bar__kcal {
+  font-weight: 800;
+  color: #1e3a2f;
+}
+
+.energy-summary-bar__link {
+  flex-shrink: 0;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #0f7b49;
 }
 
 .field-help {

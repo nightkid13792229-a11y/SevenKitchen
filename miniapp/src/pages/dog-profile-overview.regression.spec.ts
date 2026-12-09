@@ -196,3 +196,32 @@ describe('dog-profile-overview · 体况输入口径统一', () => {
     expect(source).not.toContain('seedBcsAnswersFromForm')
   })
 })
+
+describe('dog-profile-overview · 16项体验审核升级回归校验', () => {
+  const readOverview = () => readFileSync(
+    resolve(process.cwd(), 'src/pages/dog-profile-overview/index.vue'),
+    'utf-8',
+  )
+
+  it('基础信息支持性别徽标、切换狗狗、隐藏有图单字角标，并开放外露体况/繁殖提醒', () => {
+    const source = readOverview()
+
+    expect(source).toContain('profile-hero__gender')
+    expect(source).toContain('dog-switch-pill')
+    expect(source).toContain('v-if="!hasCustomAvatar"')
+    expect(source).toContain('openBcsAssessmentFromAlert')
+    expect(source).toContain('openLifeStageFromAlert')
+    expect(source).toContain('日常喂养与体态')
+    expect(source).toContain('energy-summary-bar')
+    expect(source).toContain('hasValidCollapsedEnergy')
+    expect(source).toContain('formatBirthdayDate')
+    expect(source).toContain('goToWeightTrend')
+    expect(source).toContain('tab=weight')
+    expect(source).toContain('goToCustomRecipe')
+    expect(source).toContain('healthAllergyFoodsPreview')
+    expect(source).toContain('visibleLifeStageOptions')
+    expect(source).toContain(':end="todayText"')
+    expect(source).toContain('MAX_WEIGHT_KG')
+    expect(source).toContain('bcsAnswers.value = {}')
+  })
+})

@@ -51,7 +51,9 @@ describe('实时保存 · 契约', () => {
      *    所以没有"等 1.2 秒"这回事。它那边改由切标签守卫拦（见下面那条）。
      */
     expect(source).toContain('recordsSectionRef.value?.flushAutoSaves?.()')
-    expect(source).toContain('weightSectionRef.value?.flushAutoSaves?.()')
+    // 体重不再在切标签/失焦时静默自动提交，改由未保存提醒弹窗保护、显式点「保存这条体重」提交
+    expect(source).toContain('还有体重没保存')
+    expect(source).not.toContain('weightSectionRef.value?.flushAutoSaves?.()')
     expect(source).not.toContain('vaccineSectionRef.value?.flushAutoSaves?.()')
   })
 
@@ -211,10 +213,11 @@ describe('实时保存 · 契约', () => {
     expect(source).toContain('function drawChartWithRetry()')
   })
 
-  it('体重：保存成功后把"刚记下的数值"显出来（输入框会清空，别让人以为丢了）', () => {
+  it('体重：保存成功后准确回显实际补录日期（不被 reset 成今天覆盖）', () => {
     const source = weight()
 
-    expect(source).toContain('lastSavedText.value = `${newWeight} kg · ${formData.value.recordDate}`')
+    expect(source).toContain('const savedRecordDate = formData.value.recordDate')
+    expect(source).toContain('lastSavedText.value = `${newWeight} kg · ${savedRecordDate}`')
     expect(source).toContain('已记下 {{ lastSavedText }}，见下方「历史记录」')
   })
 
@@ -224,13 +227,13 @@ describe('实时保存 · 契约', () => {
     expect(source).toContain('v-if="!embedded || showAddEntry" class="health-card weight-record-card"')
   })
 
-  it('体重：失焦才算一条，绝不会把打到一半的数字存进去', () => {
+  it('体重：去掉失焦静默提交，改为卡片内显式「保存这条体重」按钮', () => {
     const source = weight()
 
-    expect(source).toContain('@blur="onWeightInputBlur"')
-    expect(source).toContain('async function flushAutoSaves()')
-    // 空输入直接返回 —— 不存半截数据
-    expect(source).toContain("if (!String(weightInputText.value || '').trim()) {")
+    expect(source).not.toContain('@blur="onWeightInputBlur"')
+    expect(source).not.toContain('function onWeightInputBlur(')
+    expect(source).toContain('保存这条体重')
+    expect(source).toContain('todayDateText()')
   })
 })
 

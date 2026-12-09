@@ -1,7 +1,8 @@
 import {
   getBcsChoiceOptions,
   getFeedingImpactExplanation,
-} from './dog-profile-overview'
+} from './dog-feeding-impact'
+import { MAX_WEIGHT_KG } from './weight-unit'
 
 const MIXED_BREED_VIRTUAL_ID = '00000000-0000-0000-0000-000000000000'
 const TREAT_LEVEL_LABELS: Record<string, string> = {
@@ -90,7 +91,6 @@ export const ACTIVITY_LEVEL_NOTE =
 const VALID_ACTIVITY_LEVELS = new Set(ACTIVITY_LEVEL_CHOICES.map(option => option.value))
 const VALID_MEAL_CHOICES = new Set(MEAL_CHOICES)
 const VALID_TREAT_LEVELS = new Set(TREAT_LEVEL_CHOICES)
-const VALID_BCS_SCORES = new Set(getBcsChoiceOptions().map(option => option.value))
 const CREATE_GENDER_CHOICES = [
   { value: 'MALE', label: '弟弟', symbol: '♂' },
   { value: 'FEMALE', label: '妹妹', symbol: '♀' },
@@ -153,7 +153,7 @@ export function getCreateMealChoices() {
 
 export function normalizeCreateBcsScore(value: unknown) {
   const parsed = typeof value === 'number' ? value : Number(value)
-  return VALID_BCS_SCORES.has(parsed) ? parsed : 5
+  return getBcsChoiceOptions().some(option => option.value === parsed) ? parsed : 5
 }
 
 export function normalizeCreateActivityLevel(value: unknown) {
@@ -228,7 +228,7 @@ function hasValue(value: unknown) {
 
 function hasValidWeight(value: unknown) {
   if (typeof value === 'number') {
-    return Number.isFinite(value) && value > 0 && value <= 200
+    return Number.isFinite(value) && value > 0 && value <= MAX_WEIGHT_KG
   }
 
   if (typeof value !== 'string') {
@@ -241,7 +241,7 @@ function hasValidWeight(value: unknown) {
   }
 
   const parsed = Number(trimmed)
-  return Number.isFinite(parsed) && parsed > 0 && parsed <= 200
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_WEIGHT_KG
 }
 
 function hasValidMealsPerDay(value: unknown) {

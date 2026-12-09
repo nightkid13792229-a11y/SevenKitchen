@@ -223,7 +223,7 @@ describe('疫苗 · 边界与状态（老板 2026-10-16："这种小问题还有
   it('档案里没有生日 → 说"还缺一个生日"，**不能**说"该打的都打完了"', () => {
     expect(tab).toContain('档案里还缺一个生日')
     expect(tab).toContain("planData && !planData.birthday")
-    expect(tab).toContain("url: `/pages/dog-create/index?dogId=${props.dogId}`")
+    expect(tab).toContain("url: `/pages/dog-profile-overview/index?dogId=${encodeURIComponent(props.dogId)}&edit=basic&focus=birthday`")
   })
 
   it('加载/失败态里的叫法与板块一致，都叫"免疫计划"（不叫"免疫安排"）', () => {

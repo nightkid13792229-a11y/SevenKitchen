@@ -13,7 +13,7 @@
       <view v-if="showAddEntry" class="input-card">
         <view class="input-item">
           <text class="input-label">记录日期</text>
-          <picker mode="date" :value="formData.recordDate" @change="onDateChange">
+          <picker mode="date" :value="formData.recordDate" :end="todayDate" @change="onDateChange">
             <view class="picker-button">
               {{ formData.recordDate || '请选择日期' }} ▼
             </view>
@@ -32,7 +32,6 @@
               :focus="weightInputFocused"
               :value="weightInputText"
               @input="onWeightInput"
-              @blur="onWeightInputBlur"
             />
             <view class="weight-unit-toggle">
               <text
@@ -62,7 +61,6 @@
             type="text"
             v-model="formData.note"
             placeholder="如：饭后测量、运动后等"
-            @blur="onWeightInputBlur"
           />
         </view>
       </view>
@@ -80,15 +78,15 @@
         />
       </view>
 
-      <!-- 内嵌到健康管理页时隐藏（改由底部那个自适应按钮统一保存） -->
       <button
-        v-if="!externalSave"
+        v-if="showAddEntry"
         class="health-section__action"
+        :class="{ 'health-section__action--disabled': isSavingRecord }"
         :loading="isSavingRecord"
         :disabled="isSavingRecord"
         @tap="saveRecord"
       >
-        {{ isSavingRecord ? '保存中...' : '保存记录' }}
+        {{ isSavingRecord ? '保存中...' : '保存这条体重' }}
       </button>
     </view>
 
@@ -148,7 +146,7 @@
 
       <view v-else-if="plan.status === 'MAINTENANCE'" class="plan-note plan-note--maintenance">
         <text class="plan-note__text">
-          已达标，现在进入维持期 —— **这不是结束**。前 2 周每 2 周复查一次，之后每月一次；
+          已达标，现在进入维持期 —— <text class="plan-note__strong">这不是结束</text>。前 2 周每 2 周复查一次，之后每月一次；
           维持满 3 个月计划会自动结束。
         </text>
       </view>
@@ -164,11 +162,10 @@
           @tap="resumePlan"
         >恢复计划</button>
         <button
-          v-else
-          class="plan-btn plan-btn--primary"
+          class="plan-btn"
+          :class="{ 'plan-btn--primary': plan.status !== 'PAUSED' }"
           @tap="goToAdjustPlan"
-        >调整计划</button>
-        <button class="plan-btn" @tap="goToAdjustPlan">查看调整记录</button>
+        >调整计划与记录</button>
         <button class="plan-btn plan-btn--danger" @tap="confirmEndPlan">结束计划</button>
       </view>
     </view>
@@ -186,6 +183,9 @@
     <view v-else-if="planBlockedReason" class="health-card plan-entry-card">
       <text class="health-section__title">设定体重目标</text>
       <text class="health-section__desc">{{ planBlockedReason }}</text>
+      <button class="plan-btn plan-btn--primary" @tap="goToOverviewForMissingProfile">
+        {{ missingProfileActionLabel }}
+      </button>
     </view>
 
     <!-- 体重趋势图 -->
@@ -244,8 +244,11 @@
 <script setup lang="ts">
 import { getCurrentInstance, ref, computed, watch, onMounted, nextTick } from 'vue'
 import { request } from '../../utils/api'
+import { todayDateText } from '../../utils/date'
 import {
+  MAX_WEIGHT_KG,
   formatWeightForInput,
+  getWeightRangeHint,
   getWeightUnitLabel,
   parseWeightInputToKg,
   type WeightUnit,
@@ -345,10 +348,29 @@ const planBlockedReason = computed(() => {
     return '档案里还没有当前体重，先补上体重才能算方案。'
   }
   if (bcs === null || bcs === undefined || bcs <= 0) {
-    return '还没有确认体况评分，先建档页确认一下，才能判断是偏胖还是偏瘦。'
+    return '还没有确认体况评分，请先在爱犬概览确认体况评分，才能判断是偏胖还是偏瘦。'
   }
   return ''
 })
+
+const missingProfileActionLabel = computed(() => {
+  const weight = props.dogProfile?.currentWeightKg
+  if (!weight || weight <= 0) {
+    return '去爱犬概览补体重 ›'
+  }
+  return '去爱犬概览确认体况 ›'
+})
+
+function goToOverviewForMissingProfile() {
+  if (!props.dogId) return
+  const weight = props.dogProfile?.currentWeightKg
+  const missingWeight = !weight || weight <= 0
+  const focus = missingWeight ? 'basic' : 'bcs'
+  const edit = missingWeight ? 'basic' : 'feeding'
+  uni.navigateTo({
+    url: `/pages/dog-profile-overview/index?dogId=${encodeURIComponent(props.dogId)}&edit=${edit}&focus=${focus}`,
+  })
+}
 
 const canOfferPlan = computed(() => {
   const bcs = props.dogProfile?.bcsScore
@@ -485,8 +507,10 @@ const isSavingRecord = ref(false)
 const syncToProfile = ref(false)
 const syncToProfileTouched = ref(false)
 
+const todayDate = computed(() => todayDateText())
+
 const formData = ref<FormData>({
-  recordDate: new Date().toISOString().split('T')[0],
+  recordDate: todayDateText(),
   weightKg: '',
   note: '',
 })
@@ -533,7 +557,8 @@ function resetForDog() {
   formData.value.weightKg = ''
   weightInputText.value = ''
   formData.value.note = ''
-  formData.value.recordDate = new Date().toISOString().split('T')[0]
+  formData.value.recordDate = todayDateText()
+  lastSavedText.value = ''
   syncToProfileTouched.value = false
   syncToProfile.value = resolveDefaultSyncToProfile()
 }
@@ -594,11 +619,12 @@ function resolveDefaultSyncToProfile() {
 
 const emit = defineEmits<{
   (event: 'dirty-change', value: boolean): void
+  (event: 'records-changed', payload?: { syncedWeightKg?: number | null }): void
 }>()
 
-/** 有没有填了体重但还没保存 —— 决定底部按钮是否可点 */
+/** 有没有填了体重或备注还没保存 —— 切换标签或切狗时用于提醒保存 */
 const hasPendingWeightInput = computed(() =>
-  Boolean(String(weightInputText.value || '').trim()),
+  Boolean(String(weightInputText.value || '').trim() || String(formData.value.note || '').trim()),
 )
 
 watch(hasPendingWeightInput, (value) => emit('dirty-change', value), { immediate: true })
@@ -611,34 +637,19 @@ function focusWeightInput() {
   weightInputFocused.value = true
 }
 
-defineExpose({ saveRecord, focusInput: focusWeightInput, flushAutoSaves })
-
-// 保存记录
-/**
- * 体重输入失焦 → 立刻记下（2026-10-03 老板定：删掉底部保存按钮，改实时保存）。
- *
- * 为什么是"失焦"而不是"停顿 1 秒"：体重是数字，打到一半（"6"）停下来
- * 不该被当成 6kg 存进去 —— 打完点别处/切走才算一条。
- * 没有有效体重（空着、或 0）就什么都不做，绝不会存半截数据。
- */
-function onWeightInputBlur() {
-  void flushAutoSaves()
+function reload() {
+  void Promise.all([loadRecords(), loadPlan()])
 }
 
-/** 把等待中的体重输入落库（失焦、切标签、离开页面时调用） */
-async function flushAutoSaves() {
-  if (!String(weightInputText.value || '').trim()) {
-    return
-  }
+defineExpose({ saveRecord, focusInput: focusWeightInput, reload })
 
-  if (isSavingRecord.value || !props.showAddEntry) {
-    return
-  }
-
-  await saveRecord()
-}
-
+// 体重由家长确认单位、备注和同步开关后，点卡片内「保存这条体重」按钮提交；
+// 不在失焦时静默提交清空，避免想切“斤/公斤”或写备注时误存。
 async function saveRecord() {
+  if (isSavingRecord.value) {
+    return
+  }
+
   if (!props.dogId) {
     uni.showToast({
       title: '请先选择狗狗',
@@ -647,16 +658,17 @@ async function saveRecord() {
     return
   }
 
-  // 验证输入
-  if (!formData.value.weightKg || parseFloat(formData.value.weightKg) <= 0) {
+  // 验证输入（与档案和后端 MAX_WEIGHT_KG = 130 对齐）
+  const parsedWeight = parseFloat(formData.value.weightKg || '')
+  if (!Number.isFinite(parsedWeight) || parsedWeight <= 0 || parsedWeight > MAX_WEIGHT_KG) {
     uni.showToast({
-      title: '请输入有效的体重',
+      title: getWeightRangeHint(weightUnit.value),
       icon: 'none',
     })
     return
   }
 
-  const newWeight = parseFloat(formData.value.weightKg)
+  const newWeight = parsedWeight
   isSavingRecord.value = true
   try {
     // 创建体重记录
@@ -684,17 +696,19 @@ async function saveRecord() {
       // 阶段 B2-3：记完体重顺带刷新计划卡片 ——
       // 后端会在这一步按实测速率自动校正力度，卡片上的能量与速率都会变。
       await loadPlan()
+      const savedRecordDate = formData.value.recordDate
       formData.value.weightKg = ''
       weightInputText.value = ''
       formData.value.note = ''
-      formData.value.recordDate = new Date().toISOString().split('T')[0]
+      formData.value.recordDate = todayDateText()
       syncToProfileTouched.value = false
       syncToProfile.value = resolveDefaultSyncToProfile()
+      emit('records-changed', { syncedWeightKg: syncedToProfile ? newWeight : null })
 
       // 2026-10-03 老板实测："填完提示成功，但体重栏里的数值消失了"。
       // 数值确实没丢（它进了下面的「历史记录」），但输入框一清空就看不出所以然 ——
-      // 所以这一行留在卡片上，直到下次输入：写清记了多少、去哪儿看。
-      lastSavedText.value = `${newWeight} kg · ${formData.value.recordDate}`
+      // 所以这一行留在卡片上，直到下次输入：写清记了多少、去哪儿看（补录历史日期时也显示真实录的日期）。
+      lastSavedText.value = `${newWeight} kg · ${savedRecordDate}`
       uni.showToast({
         title: syncRequested
           ? syncedToProfile
@@ -764,6 +778,8 @@ async function deleteRecord(recordId: string) {
           })
 
           await loadRecords()
+          await loadPlan()
+          emit('records-changed', { syncedWeightKg: null })
 
           uni.showToast({
             title: '删除成功',
@@ -1074,6 +1090,25 @@ function drawChart() {
 }
 
 /* 保存按钮 */
+.health-section__action {
+  margin-top: 24rpx;
+  width: 100%;
+  height: 80rpx;
+  line-height: 80rpx;
+  border-radius: 999rpx;
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--health-accent, #0e6f78);
+}
+
+.health-section__action::after {
+  border: none;
+}
+
+.health-section__action--disabled {
+  opacity: 0.6;
+}
 
 
 
@@ -1334,6 +1369,11 @@ function drawChart() {
   font-size: 23rpx;
   line-height: 1.6;
   color: #46564d;
+}
+
+.plan-note__strong {
+  font-weight: 700;
+  color: #1e3a2f;
 }
 
 .plan-actions {

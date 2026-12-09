@@ -202,6 +202,10 @@ export class DogsController {
       activityLevelConfirmed: createDogDto.activityLevelConfirmed,
       mealsPerDayConfirmed: createDogDto.mealsPerDayConfirmed,
       preferredFoods: createDogDto.preferredFoods,
+      matingDate: createDogDto.matingDate,
+      expectedDueDate: createDogDto.expectedDueDate,
+      deliveryDate: createDogDto.deliveryDate,
+      litterSize: createDogDto.litterSize,
     });
 
     // Save medical records if provided
@@ -1001,7 +1005,7 @@ export class DogsController {
       'temp-owner-id',
       'Temp',
       calcPreviewDto.breedId,
-      null, // customBreedName - not applicable for calc preview
+      calcPreviewDto.customBreedName ?? null,
       new Date(calcPreviewDto.birthday),
       calcPreviewDto.gender,
       calcPreviewDto.isNeutered,
@@ -1018,6 +1022,17 @@ export class DogsController {
       null, // allergyFoods
       null, // pickyFoods
       0,
+      null, // avatarUrl
+      null, // weightUpdatedAt
+      null, // bcsScoreConfirmedAt
+      null, // bcsConfirmedWeightKg
+      null, // activityLevelConfirmedAt
+      null, // mealsPerDayConfirmedAt
+      null, // preferredFoods
+      this.parseOptionalDate(calcPreviewDto.matingDate),
+      this.parseOptionalDate(calcPreviewDto.expectedDueDate),
+      this.parseOptionalDate(calcPreviewDto.deliveryDate),
+      calcPreviewDto.litterSize ?? null,
     );
 
     // Direct calculation without database save
@@ -1254,6 +1269,10 @@ export class DogsController {
       activityLevelConfirmed: Boolean(dog.activityLevelConfirmedAt),
       mealsPerDayConfirmed: Boolean(dog.mealsPerDayConfirmedAt),
       lifeStageOverride: dog.lifeStageOverride,
+      matingDate: this.formatOptionalIsoDate(dog.matingDate),
+      expectedDueDate: this.formatOptionalIsoDate(dog.expectedDueDate),
+      deliveryDate: this.formatOptionalIsoDate(dog.deliveryDate),
+      litterSize: dog.litterSize ?? null,
       sizeClassOverride: dog.sizeClassOverride,
       mealsPerDay: dog.mealsPerDay,
       treatInputMode: dog.treatInputMode,
@@ -1268,6 +1287,24 @@ export class DogsController {
       pickyFoods: dog.pickyFoods,
       cachedTargetFoodKcal: dog.cachedTargetFoodKcal,
     };
+  }
+
+  private parseOptionalDate(value?: string | null): Date | null {
+    if (!value) {
+      return null;
+    }
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
+  private formatOptionalIsoDate(
+    value?: Date | string | null,
+  ): string | null {
+    if (!value) {
+      return null;
+    }
+    const date = value instanceof Date ? value : new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
   }
 
   private mapBreedToDto(breed: any) {

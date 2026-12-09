@@ -148,3 +148,37 @@ describe('健康记录 · 饮食事件已下线', () => {
     expect(service).not.toContain('diet: 5')
   })
 })
+
+describe('健康记录时间线、分享与爱犬列表细节优化（#13-#16）', () => {
+  const read = (path: string) =>
+    readFileSync(resolve(process.cwd(), path), 'utf-8')
+
+  it('时间线支持分类筛选、点击卡片跳转、统一加载/空态口径并避免空态重复叠栈', () => {
+    const page = read('src/pages/dog-health/timeline.vue')
+    expect(page).toContain('BASE_FILTER_OPTIONS')
+    expect(page).toContain('filterOptions')
+    expect(page).toContain('filteredEvents')
+    expect(page).toContain('openEventDetail')
+    expect(page).toContain('dog_profile_health_pending_tab')
+    expect(page).toContain('uni.navigateBack()')
+    expect(page).not.toContain('把五类记录按时间排成一条线')
+  })
+
+  it('分享页不直接露出原始 ** 星号', () => {
+    const share = read('src/pages/dog-health/share.vue')
+    const template = share.slice(0, share.indexOf('<script'))
+    expect(template).not.toContain('**')
+    expect(template).toContain('bold-inline')
+  })
+
+  it('爱犬列表页显示头像与精确年龄体重，弱化删除进 ··· 菜单并保留快捷入口', () => {
+    const list = read('src/pages/dog-profile-list/index.vue')
+    expect(list).toContain('resolveDogAvatarSrc(dog.avatarUrl)')
+    expect(list).toContain('calculateDogAgeText')
+    expect(list).toContain('formatWeightWithJin')
+    expect(list).toContain('openDogActions')
+    expect(list).toContain('查看档案')
+    expect(list).toContain('健康管理')
+    expect(list).not.toContain('class="btn-delete"')
+  })
+})

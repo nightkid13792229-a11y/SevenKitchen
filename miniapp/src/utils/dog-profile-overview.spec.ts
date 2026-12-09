@@ -46,8 +46,9 @@ describe('dog-profile-overview', () => {
     expect(facts).toEqual([
       { label: '体型', value: '小型犬' },
       { label: '年龄', value: '3岁' },
+      { label: '生日', value: '2023-04-06 生日' },
       { label: '生命阶段', value: '成年期' },
-      { label: '体重', value: '5kg' },
+      { label: '体重', value: '5kg（10斤）' },
       { label: '是否绝育', value: '已绝育' },
     ])
   })
@@ -79,8 +80,8 @@ describe('dog-profile-overview', () => {
     )
 
     expect(facts).toEqual([
-      { label: 'BCS体态评分', value: '5分（标准）' },
-      { label: '活动水平', value: '每日散步1-2小时，正常活动量' },
+      { label: '体态评估', value: '5分 · 理想体态' },
+      { label: '活动水平', value: '规律运动（每天有稳定的主动运动，合计约 1 小时（例如固定的跑步、丢球））' },
       { label: '每日餐数', value: '2餐/天' },
       { label: '零食评估', value: '较少零食' },
     ])
@@ -99,8 +100,8 @@ describe('dog-profile-overview', () => {
     )
 
     expect(facts).toEqual([
-      { label: 'BCS体态评分', value: '5分（标准）' },
-      { label: '活动水平', value: '偶尔散步，每日运动少于30分钟' },
+      { label: '体态评估', value: '5分 · 理想体态' },
+      { label: '活动水平', value: '城市日常（每天主要在小区遛 1-2 次，合计约 30-45 分钟）' },
       { label: '每日餐数', value: '3餐/天' },
       { label: '零食评估', value: '适中零食' },
     ])
@@ -172,21 +173,67 @@ describe('dog-profile-overview', () => {
     expect(energySection?.badges).toEqual([])
   })
 
-  it('builds health facts for the overview card without relying on legacy allergyFoods', () => {
+  it('builds deduplicated health facts and shows preferredFoods when provided', () => {
     const facts = buildDogOverviewHealthFacts({
       medicalRecords: [{ chiefComplaint: '腹泻' }, { chiefComplaint: '皮肤红点' }],
       checkupRecords: [{ checkupType: '年度体检' }],
       allergyRecords: [{ allergen: '鸡肉' }],
       allergyFoods: '鸡肉',
+      preferredFoods: '牛肉、南瓜',
       pickyFoods: '西兰花',
     })
 
     expect(facts).toEqual([
       { label: '病史记录', value: '2条' },
       { label: '体检记录', value: '1条' },
-      { label: '过敏记录', value: '1条' },
-      { label: '饮食提醒', value: '已填写挑食提醒' },
+      { label: '喜欢的食材', value: '牛肉、南瓜' },
     ])
+  })
+
+  it('preserves exact years and months in basicFacts even when calcDetails carries integer ageMonths', () => {
+    const facts = buildDogOverviewBasicFacts(
+      {
+        birthday: '2022-09-06T00:00:00.000Z',
+        currentWeightKg: 12.5,
+        isNeutered: true,
+      },
+      {
+        totalDer: 640,
+        treatDeduction: 20,
+        finalFoodKcal: 620,
+        calcDetails: {
+          weightKg: 12.5,
+          ageMonths: 43,
+          lifeStage: 'ADULT',
+          stageFactor: 1.6,
+          bcsMultiplier: 1,
+          isNeutered: true,
+          activityLevel: 'LOW',
+          treatPercentage: 3,
+        },
+      },
+      { breedSizeCategory: 'MEDIUM' },
+      now,
+    )
+
+    expect(facts).toContainEqual({ label: '年龄', value: '3岁7个月' })
+    expect(facts).toContainEqual({ label: '体重', value: '12.5kg（25斤）' })
+    expect(facts).toContainEqual({ label: '生日', value: '2022-09-06 生日' })
+  })
+
+  it('keeps string currentWeightKg intact in basicFacts when calcResult is null', () => {
+    const facts = buildDogOverviewBasicFacts(
+      {
+        birthday: '2022-09-06',
+        currentWeightKg: '12.5' as unknown as number,
+        isNeutered: false,
+      },
+      null,
+      { breedSizeCategory: 'MEDIUM' },
+      now,
+    )
+
+    expect(facts).toContainEqual({ label: '体重', value: '12.5kg（25斤）' })
   })
 
   it('detects diet reminder changes from saved content', () => {

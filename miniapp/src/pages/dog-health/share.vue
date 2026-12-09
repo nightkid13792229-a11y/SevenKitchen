@@ -32,7 +32,7 @@
         </text>
       </view>
       <text class="block__note">
-        默认全部给出去。不想给的那一项，点一下取消即可 —— 取消的内容**不会**出现在分享里。
+        默认全部给出去。不想给的那一项，点一下取消即可 —— 取消的内容<text class="bold-inline">不会</text>出现在分享里。
       </text>
 
       <view
@@ -85,7 +85,7 @@
 
     <view class="footer">
       <text class="footer__text">
-        分享出去的是一份**快照**：之后你新记录的内容不会自动出现在里面，要重新分享一次。
+        分享出去的是一份<text class="bold-inline">快照</text>：之后你新记录的内容不会自动出现在里面，要重新分享一次。
       </text>
     </view>
   </view>
@@ -478,5 +478,10 @@ async function stopShare(item: { token: string; contentMode: string }) {
   font-size: 22rpx;
   line-height: 1.6;
   color: #8a968a;
+}
+
+.bold-inline {
+  font-weight: 700;
+  color: #1e3a2f;
 }
 </style>

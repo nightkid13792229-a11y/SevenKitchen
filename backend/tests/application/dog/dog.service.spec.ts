@@ -597,5 +597,26 @@ describe('DogService', () => {
       expect(result.breedId).toBe('breed-standard-schnauzer');
       expect(result.birthday.toISOString()).toBe('2022-06-01T00:00:00.000Z');
     });
+
+    it('recalculates cachedTargetFoodKcal when reproduction fields update', async () => {
+      const dog = createDogForUpdate();
+      dog.gender = DogGender.FEMALE;
+      dog.isNeutered = false;
+      dog.lifeStageOverride = LifeStageOverride.LACTATION;
+      dog.cachedTargetFoodKcal = 123;
+
+      dogRepository.findById.mockResolvedValue(dog);
+      dogRepository.save.mockImplementation(async (nextDog) => nextDog);
+      dogBreedRepository.findById.mockResolvedValue(null);
+
+      const result = await service.updateDogProfile('dog-id-1', {
+        deliveryDate: new Date().toISOString().slice(0, 10),
+        litterSize: 5,
+      });
+
+      expect(result.litterSize).toBe(5);
+      expect(result.deliveryDate).toBeInstanceOf(Date);
+      expect(result.cachedTargetFoodKcal).not.toBe(123);
+    });
   });
 });

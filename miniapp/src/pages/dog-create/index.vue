@@ -698,6 +698,7 @@ import {
   resolveBcsFromAnswers,
 } from '../../utils/bcs-questionnaire'
 import {
+  MAX_WEIGHT_KG,
   formatWeightEcho,
   formatWeightForInput,
   getWeightRangeHint,
@@ -1187,7 +1188,7 @@ const parsedCurrentWeightKg = computed(() => {  if (typeof formData.value.curren
   }
 
   const parsed = Number(trimmed)
-  return Number.isFinite(parsed) && parsed > 0 && parsed <= 200 ? parsed : null
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_WEIGHT_KG ? parsed : null
 })
 
 const hasValidCurrentWeightKg = computed(() => parsedCurrentWeightKg.value !== null)
@@ -2422,7 +2423,7 @@ function showCreateStepBlockedToast(step: DogProfileCreateStep) {
 
 function showInvalidWeightToast() {
   uni.showToast({
-    title: '请输入有效的体重(0.1-200kg)',
+    title: weightRangeHint.value,
     icon: 'none',
     duration: 2000,
   })

@@ -70,27 +70,35 @@ export class UpdateDogDto {
   // 顾客把狗切到「怀孕」或「哺乳」时填写的日期与窝仔数；
   // 算法据此按 FEDIAF 表 VII-8b 分段计算能量（此前只能给全程定值）。
 
-  @ApiPropertyOptional({ description: '配种日（怀孕期用）' })
+  @ApiPropertyOptional({ description: '配种日（怀孕期用）', nullable: true })
   @IsOptional()
   @IsDateString()
-  matingDate?: string;
+  matingDate?: string | null;
 
-  @ApiPropertyOptional({ description: '预产期（怀孕期用；与配种日同时存在时以本字段为准）' })
+  @ApiPropertyOptional({
+    description: '预产期（怀孕期用；与配种日同时存在时以本字段为准）',
+    nullable: true,
+  })
   @IsOptional()
   @IsDateString()
-  expectedDueDate?: string;
+  expectedDueDate?: string | null;
 
-  @ApiPropertyOptional({ description: '分娩日（哺乳期用）' })
+  @ApiPropertyOptional({ description: '分娩日（哺乳期用）', nullable: true })
   @IsOptional()
   @IsDateString()
-  deliveryDate?: string;
+  deliveryDate?: string | null;
 
-  @ApiPropertyOptional({ description: '窝仔数（哺乳期用，1-12）', minimum: 1, maximum: 12 })
+  @ApiPropertyOptional({
+    description: '窝仔数（哺乳期用，1-12）',
+    minimum: 1,
+    maximum: 12,
+    nullable: true,
+  })
   @IsOptional()
   @IsInt()
   @Min(1)
   @Max(12)
-  litterSize?: number;
+  litterSize?: number | null;
 
   @ApiPropertyOptional({
     description: 'Current weight in kg',

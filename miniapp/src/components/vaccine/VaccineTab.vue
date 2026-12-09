@@ -176,6 +176,10 @@ const props = withDefaults(defineProps<{
   dogName: '',
 })
 
+const emit = defineEmits<{
+  (event: 'records-changed'): void
+}>()
+
 const loading = ref(false)
 const saving = ref(false)
 const loadError = ref('')
@@ -237,9 +241,11 @@ async function loadAll() {
   }
 }
 
-/** 缺生日时，把家长送到档案编辑页（就这一条路） */
+/** 缺生日时，把家长直接送到爱犬概览并展开基础信息编辑态 */
 function goFillBirthday() {
-  uni.navigateTo({ url: `/pages/dog-create/index?dogId=${props.dogId}` })
+  uni.navigateTo({
+    url: `/pages/dog-profile-overview/index?dogId=${encodeURIComponent(props.dogId)}&edit=basic&focus=birthday`,
+  })
 }
 
 function reload() {
@@ -256,6 +262,7 @@ watch(() => props.dogId, () => {
 /** 任何写操作成功之后都走它：重新拉一次，整屏重绘（技术方案 3.4） */
 async function refreshAfterWrite() {
   await loadAll()
+  emit('records-changed')
 }
 
 /* ══ 录入器 ═══════════════════════════════════════════════════════════════ */
@@ -930,10 +937,12 @@ defineExpose({
   addRecord,
   /** 底部「上传疫苗本 / 报告」选到"抗体检测报告"时 → 开抗体录入卡 */
   addAntibodyTest,
-  /** 录入器开着（有内容还没保存）→ 切书签前拦一下 */
-  countUnsaveableDrafts: () => (editorVisible.value ? 1 : 0),
+  /** 录入器开着或还有多页待录队列 → 切书签/切狗前拦一下 */
+  countUnsaveableDrafts: () => (editorVisible.value ? 1 : 0) + antibodyQueue.value.length,
   /** 识别结果还没逐条确认 → 切书签前拦一下 */
   unconfirmedDraftCount: () => scanRows.value.length,
+  /** 正在保存/删除记录时，拦截多狗切换以免并发写入串号 */
+  isSaving: () => saving.value,
 })
 </script>
 

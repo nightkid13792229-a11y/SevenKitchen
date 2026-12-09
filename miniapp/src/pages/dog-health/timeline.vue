@@ -3,9 +3,19 @@
     <view class="hero">
       <text class="hero__eyebrow">健康记录</text>
       <text class="hero__title">{{ dogName || '健康记录' }}</text>
-      <text class="hero__subtitle">
-        {{ total > 0 ? `共 ${total} 条记录，从新到旧` : '还没有记录' }}
-      </text>
+      <text class="hero__subtitle">{{ heroSubtitle }}</text>
+    </view>
+
+    <view v-if="!loadError && !isLoading && events.length > 0" class="filter-bar">
+      <view
+        v-for="option in filterOptions"
+        :key="option.key"
+        class="filter-chip"
+        :class="{ 'filter-chip--active': activeFilter === option.key }"
+        @tap="activeFilter = option.key"
+      >
+        <text>{{ option.label }}</text>
+      </view>
     </view>
 
     <view v-if="loadError" class="state">
@@ -16,29 +26,36 @@
 
     <view v-else-if="isLoading" class="state">
       <text class="state__title">正在整理健康记录</text>
-      <text class="state__desc">把五类记录按时间排成一条线，请稍候。</text>
+      <text class="state__desc">正在整理就诊、体检、疫苗、体重等记录，请稍候。</text>
     </view>
 
     <view v-else-if="events.length === 0" class="state">
       <text class="state__title">还没有健康记录</text>
       <text class="state__desc">
-        在健康管理里记下看病、体检、疫苗和体重，这里会自动排成一条时间线。
+        在健康管理里记下就诊、体检、疫苗和体重，这里会自动排成一条时间线。
       </text>
       <button class="state__button" @tap="goHealth">去记录</button>
     </view>
 
+    <view v-else-if="filteredEvents.length === 0" class="state">
+      <text class="state__title">这一类还没有记录</text>
+      <text class="state__desc">可以切回「全部」查看其他健康记录，或去对应板块补一条。</text>
+      <button class="state__button" @tap="activeFilter = 'all'">查看全部</button>
+    </view>
+
     <view v-else class="timeline">
       <view
-        v-for="(event, index) in events"
+        v-for="(event, index) in filteredEvents"
         :key="`${event.type}-${event.id}-${index}`"
         class="timeline__row"
+        @tap="openEventDetail(event)"
       >
         <!-- 左侧时间轴：日期 + 圆点 + 竖线 -->
         <view class="timeline__rail">
           <text class="timeline__date">{{ formatMonthDay(event.date) }}</text>
           <text class="timeline__year">{{ formatYear(event.date) }}</text>
           <view class="timeline__dot" :class="`timeline__dot--${event.type}`" />
-          <view v-if="index < events.length - 1" class="timeline__line" />
+          <view v-if="index < filteredEvents.length - 1" class="timeline__line" />
         </view>
 
         <view class="timeline__card health-card">
@@ -49,6 +66,7 @@
             <text v-if="event.flag" class="timeline__flag" :class="`timeline__flag--${event.flag}`">
               {{ event.flag === 'overdue' ? '已逾期' : '即将到期' }}
             </text>
+            <text class="timeline__more">查看 ›</text>
           </view>
           <text class="timeline__title">{{ event.title }}</text>
           <text v-if="event.detail" class="timeline__detail">{{ event.detail }}</text>
@@ -56,7 +74,7 @@
       </view>
     </view>
 
-    <view v-if="!isLoading && events.length > 0" class="footer-note">
+    <view v-if="!isLoading && filteredEvents.length > 0" class="footer-note">
       <text class="footer-note__text">
         时间线只汇总你自己记录的内容，不构成诊断。
       </text>
@@ -97,14 +115,46 @@ const TYPE_LABELS: Record<HealthEventType, string> = {
   weight: '体重',
 }
 
+type TimelineFilterKey = 'all' | 'visit' | 'checkup' | 'vaccine' | 'weight' | 'allergy'
+
+const BASE_FILTER_OPTIONS: Array<{ key: TimelineFilterKey; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'visit', label: '就诊' },
+  { key: 'checkup', label: '体检' },
+  { key: 'vaccine', label: '疫苗' },
+  { key: 'weight', label: '体重' },
+]
+
 const dogId = ref('')
 const dogName = ref('')
 const total = ref(0)
 const events = ref<HealthEvent[]>([])
+const activeFilter = ref<TimelineFilterKey>('all')
 const isLoading = ref(false)
 const loadError = ref('')
 
 const pageTitle = computed(() => (dogName.value ? `${dogName.value} · 健康记录` : '健康记录'))
+const filterOptions = computed(() => {
+  const hasAllergy = events.value.some(item => item.type === 'allergy')
+  return hasAllergy
+    ? [...BASE_FILTER_OPTIONS, { key: 'allergy' as const, label: '过敏' }]
+    : BASE_FILTER_OPTIONS
+})
+const filteredEvents = computed(() =>
+  activeFilter.value === 'all'
+    ? events.value
+    : events.value.filter(item => item.type === activeFilter.value),
+)
+const heroSubtitle = computed(() => {
+  if (total.value <= 0) {
+    return '还没有记录'
+  }
+  if (activeFilter.value === 'all') {
+    return `共 ${total.value} 条记录，从新到旧`
+  }
+  const activeLabel = filterOptions.value.find(item => item.key === activeFilter.value)?.label || '全部'
+  return `${activeLabel} · ${filteredEvents.value.length} 条记录`
+})
 
 onLoad((options: any) => {
   const value = Array.isArray(options?.dogId) ? options.dogId[0] : options?.dogId
@@ -141,9 +191,53 @@ async function load() {
   }
 }
 
-function goHealth() {
+function goHealth(tab?: 'medical' | 'checkup' | 'vaccine' | 'weight') {
+  const pages = getCurrentPages()
+  const prevRoute = pages.length > 1 ? String((pages[pages.length - 2] as any)?.route || '') : ''
+  if (pages.length > 1 && (!tab || prevRoute === 'pages/dog-profile-health/index')) {
+    if (tab) {
+      uni.setStorageSync('dog_profile_health_pending_tab', tab)
+    }
+    uni.navigateBack()
+    return
+  }
+
+  const query = [`dogId=${encodeURIComponent(dogId.value)}`]
+  if (tab) {
+    query.push(`tab=${encodeURIComponent(tab)}`)
+  }
   uni.redirectTo({
-    url: `/pages/dog-profile-health/index?dogId=${encodeURIComponent(dogId.value)}`,
+    url: `/pages/dog-profile-health/index?${query.join('&')}`,
+  })
+}
+
+function resolveHealthTabForEvent(type: HealthEventType): 'medical' | 'checkup' | 'vaccine' | 'weight' | null {
+  if (type === 'visit') return 'medical'
+  if (type === 'checkup') return 'checkup'
+  if (type === 'vaccine') return 'vaccine'
+  if (type === 'weight') return 'weight'
+  return null
+}
+
+function openEventDetail(event: HealthEvent) {
+  if (!dogId.value) return
+  const targetTab = resolveHealthTabForEvent(event.type)
+  const contentParts = [event.date, event.title, event.detail].filter(Boolean)
+  uni.showModal({
+    title: TYPE_LABELS[event.type] || '健康记录',
+    content: contentParts.join('\n'),
+    confirmText: targetTab ? '去该板块看看' : '去爱犬概览',
+    cancelText: '关闭',
+    success: ({ confirm }) => {
+      if (!confirm) return
+      if (targetTab) {
+        goHealth(targetTab)
+        return
+      }
+      uni.navigateTo({
+        url: `/pages/dog-profile-overview/index?dogId=${encodeURIComponent(dogId.value)}`,
+      })
+    },
   })
 }
 
@@ -240,6 +334,29 @@ function formatYear(date: string) {
   margin-top: 24rpx;
 }
 
+.filter-bar {
+  margin-top: 20rpx;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.filter-chip {
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #46564d;
+  background: #fbfcf7;
+  border: 1rpx solid rgba(30, 58, 47, 0.14);
+}
+
+.filter-chip--active {
+  color: #f3eddd;
+  background: #1e3a2f;
+  border-color: #1e3a2f;
+}
+
 .timeline__row {
   display: flex;
   gap: 20rpx;
@@ -301,6 +418,12 @@ function formatYear(date: string) {
   display: flex;
   align-items: center;
   gap: 12rpx;
+}
+
+.timeline__more {
+  margin-left: auto;
+  font-size: 22rpx;
+  color: #8a968a;
 }
 
 .timeline__badge {

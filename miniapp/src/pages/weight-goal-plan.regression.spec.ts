@@ -164,18 +164,33 @@ describe('体重管理计划 · 老板定的护栏', () => {
     const card = read(CARD)
     const page = read(PAGE)
     expect(card).toContain('恢复成正常维持量')
-    expect(page).toContain('恢复成正常维持量')
+    expect(page).toContain('恢复为正常维持量')
+    expect(page).toContain('暂不终止')
+    expect(page).toContain('确认终止')
   })
 })
 
-describe('体重管理计划 · 体重单位', () => {
-  it('目标体重支持斤/公斤切换，避免「斤当公斤」的老问题', () => {
+describe('体重管理计划 · 体重单位与文案细节优化', () => {
+  it('目标体重支持斤/公斤切换，且回显传当前单位、空态有返回按钮、增重文案按方向区分', () => {
     const page = read(PAGE)
+    const card = read(CARD)
     expect(page).toContain('parseWeightInputToKg')
     expect(page).toContain('formatWeightForInput')
     expect(page).toContain("type WeightUnit")
-    // 内部一律存公斤：输入事件与单位切换都必须经过换算函数
-    expect(page).toMatch(/targetWeightKg\.value = parseWeightInputToKg/)
+    expect(page).toContain('formatWeightEcho(targetWeightKg.value, unit.value)')
+    expect(page).toMatch(/toPositiveKgNumber\(parseWeightInputToKg/)
     expect(page).toMatch(/const kg = parseWeightInputToKg/)
+    expect(page).toContain('@tap="goBack">返回</button>')
+    expect(page.match(/@tap="goBack">返回<\/button>/g)?.length || 0).toBeGreaterThanOrEqual(2)
+    expect(page).not.toContain('.btn--primary[disabled]')
+    expect(page).toContain('btn--disabled')
+    expect(page).toContain('增得偏慢，系统提高每日热量')
+    expect(page).toContain('只能往更保守方向调，想更快请等系统自动调整')
+
+    expect(card).toContain('调整计划与记录')
+    expect(card).not.toContain('查看调整记录')
+    expect(card).not.toContain('**这不是结束**')
+    expect(card).toContain('请先在爱犬概览确认体况评分')
+    expect(card).toContain('goToOverviewForMissingProfile')
   })
 })

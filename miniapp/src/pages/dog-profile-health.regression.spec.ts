@@ -108,13 +108,15 @@ describe('dog profile health page regressions', () => {
     expect(source).toContain('flushActiveTabAutoSaves')
   })
 
-  it('切狗时只看记录草稿（饮食偏好已不在本页）', () => {
+  it('切狗时统一拦截病历、体重和疫苗未保存/未确认草稿（饮食偏好已不在本页）', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/dog-profile-health/index.vue'),
       'utf-8',
     )
 
-    expect(source).toContain('if (hasUnsavedRecordDraft.value) {')
+    expect(source).toContain('hasUnsavedRecordDraft.value ||')
+    expect(source).toContain("activeHealthTab.value === 'weight' && hasUnsavedSectionDraft.value")
+    expect(source).toContain('hasUnsavedVaccineDraft')
     expect(source).not.toContain('hasUnsavedDietReminder')
   })
 
@@ -125,7 +127,7 @@ describe('dog profile health page regressions', () => {
     )
 
     expect(source).toContain('const latestRequestedDogId = ref(\'\')')
-    expect(source).toContain('async function loadDogProfile(requestedDogId: string)')
+    expect(source).toContain('async function loadDogProfile(requestedDogId: string')
     expect(source).toContain('shouldDiscardDogHealthProfileResponse({')
     expect(source).toContain('populateForm(res.data.profile)')
     expect(source).toContain('loadAllHealthRecordLists(requestedDogId)')
@@ -425,7 +427,8 @@ describe('dog-profile-health · 底部按钮与书签', () => {
     // 疫苗板块 2026-10-15 起没有延迟自动保存（保存是家长点的那一下）——
     // 它那边由切标签守卫拦（见下一条断言）
     expect(page).toContain('vaccineSectionRef.value?.countUnsaveableDrafts?.()')
-    expect(page).toContain('weightSectionRef.value?.flushAutoSaves?.()')
+    expect(page).toContain('还有体重没保存')
+    expect(page).not.toContain('weightSectionRef.value?.flushAutoSaves?.()')
     expect(page).toContain('onHide(')
     expect(page).toContain('onUnload(')
     // 主按钮：选了狗是「新增记录」，没选狗是返回
@@ -873,5 +876,18 @@ describe('狗狗名字过长不许压住右侧信息（2026-10-09）', () => {
 
     expect(block).toContain('flex: 1;')
     expect(block).toContain('overflow: hidden;')
+  })
+
+  it('健康管理页支持 tab 参数直达、精准汇总健康记录条数、切换清头像并在返回体重页刷新计划', () => {
+    const page = readPage('src/pages/dog-profile-health/index.vue')
+
+    expect(page).toContain('resolveRequestedHealthTab(options?.tab)')
+    expect(page).toContain('loadHealthTimelineSummary')
+    expect(page).toContain('onVaccineRecordsChanged')
+    expect(page).toContain('onWeightRecordsChanged')
+    expect(page).toContain('visitShortcutSubtitle')
+    expect(page).toContain("form.avatarUrl = ''")
+    expect(page).toContain('weightSectionRef.value?.reload?.()')
+    expect(page).toContain('vaccineSectionRef.value?.isSaving?.()')
   })
 })

@@ -511,4 +511,49 @@ describe('dog-profile-form', () => {
     expect(payload).not.toHaveProperty('currentWeightKg')
     expect(payload.bcsScore).toBe(5)
   })
+
+  it('preserves and clears lifeStageOverride and reproduction fields in basic edit payload, enforcing MAX_WEIGHT_KG and MALE guard', () => {
+    const pregnancyPayload = buildDogEditPayload({
+      name: '豆花',
+      breedId: 'breed-1',
+      birthday: '2022-01-01',
+      gender: 'FEMALE',
+      isNeutered: false,
+      currentWeightKg: '12',
+      lifeStageOverride: 'PREGNANCY',
+      matingDate: '2026-10-01',
+      expectedDueDate: '2026-12-03',
+      deliveryDate: '',
+      litterSize: '',
+      sizeClassOverride: null,
+    }, 'basic')
+
+    expect(pregnancyPayload.lifeStageOverride).toBe('PREGNANCY')
+    expect(pregnancyPayload.matingDate).toBe('2026-10-01T00:00:00.000Z')
+    expect(pregnancyPayload.expectedDueDate).toBe('2026-12-03T00:00:00.000Z')
+    expect(pregnancyPayload.deliveryDate).toBeNull()
+    expect(pregnancyPayload.litterSize).toBeNull()
+
+    const resetPayload = buildDogEditPayload({
+      name: '豆花',
+      breedId: 'breed-1',
+      birthday: '2022-01-01',
+      gender: 'MALE',
+      isNeutered: false,
+      currentWeightKg: '150',
+      lifeStageOverride: 'LACTATION',
+      matingDate: '2026-10-01',
+      expectedDueDate: '2026-12-03',
+      deliveryDate: '2026-11-15',
+      litterSize: '4',
+      sizeClassOverride: null,
+    }, 'basic')
+
+    expect(resetPayload.lifeStageOverride).toBe('NONE')
+    expect(resetPayload.matingDate).toBeNull()
+    expect(resetPayload.expectedDueDate).toBeNull()
+    expect(resetPayload.deliveryDate).toBeNull()
+    expect(resetPayload.litterSize).toBeNull()
+    expect(resetPayload.currentWeightKg).toBeUndefined()
+  })
 })

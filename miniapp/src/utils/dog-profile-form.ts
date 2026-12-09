@@ -7,6 +7,7 @@ import {
   isCreateBasicStepReady,
   isCreateFeedingStepReady,
 } from './dog-profile-create-view'
+import { MAX_WEIGHT_KG } from './weight-unit'
 
 const DOG_PROFILE_ENTRY_ROUTE = '/pages/dog-profile-overview/index'
 const DOG_PROFILE_CREATE_ROUTE = '/pages/dog-create/index'
@@ -62,7 +63,7 @@ function parseNonNegativeNumber(value: unknown) {
 
 function parseValidWeight(value: unknown) {
   if (typeof value === 'number') {
-    return Number.isFinite(value) && value > 0 && value <= 200 ? value : null
+    return Number.isFinite(value) && value > 0 && value <= MAX_WEIGHT_KG ? value : null
   }
 
   if (typeof value !== 'string') {
@@ -75,7 +76,85 @@ function parseValidWeight(value: unknown) {
   }
 
   const parsed = Number(trimmed)
-  return Number.isFinite(parsed) && parsed > 0 && parsed <= 200 ? parsed : null
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_WEIGHT_KG ? parsed : null
+}
+
+function normalizeOptionalDate(value: unknown) {
+  if (typeof value !== 'string') {
+    return value ?? null
+  }
+
+  const trimmed = value.trim()
+  if (!trimmed) {
+    return null
+  }
+
+  const parsed = new Date(trimmed)
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
+}
+
+function parsePositiveLitterSize(value: unknown) {
+  if (value === null || value === undefined || value === '') {
+    return null
+  }
+
+  const parsed = typeof value === 'number' ? value : Number(String(value).trim())
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 12) {
+    return null
+  }
+
+  return parsed
+}
+
+function buildReproductionEditPayload(form: Record<string, any>) {
+  const rawStage = hasValue(form.lifeStageOverride) ? String(form.lifeStageOverride) : undefined
+  if (!rawStage) {
+    return {}
+  }
+
+  // 公犬（弟弟）不能保存妊娠或哺乳阶段
+  const lifeStageOverride =
+    form.gender === 'MALE' && (rawStage === 'PREGNANCY' || rawStage === 'LACTATION')
+      ? 'NONE'
+      : rawStage
+
+  if (lifeStageOverride === 'PREGNANCY') {
+    return {
+      lifeStageOverride,
+      matingDate: normalizeOptionalDate(form.matingDate),
+      expectedDueDate: normalizeOptionalDate(form.expectedDueDate),
+      deliveryDate: null,
+      litterSize: null,
+    }
+  }
+
+  if (lifeStageOverride === 'LACTATION') {
+    return {
+      lifeStageOverride,
+      matingDate: null,
+      expectedDueDate: null,
+      deliveryDate: normalizeOptionalDate(form.deliveryDate),
+      litterSize: parsePositiveLitterSize(form.litterSize),
+    }
+  }
+
+  const hasReproductionKeys =
+    'matingDate' in form ||
+    'expectedDueDate' in form ||
+    'deliveryDate' in form ||
+    'litterSize' in form
+
+  return {
+    lifeStageOverride,
+    ...(hasReproductionKeys
+      ? {
+          matingDate: null,
+          expectedDueDate: null,
+          deliveryDate: null,
+          litterSize: null,
+        }
+      : {}),
+  }
 }
 
 function normalizeDate(value: unknown) {
@@ -374,6 +453,7 @@ export function buildDogEditPayload(
       gender: form.gender,
       isNeutered: typeof form.isNeutered === 'boolean' ? form.isNeutered : undefined,
       sizeClassOverride: form.sizeClassOverride ?? null,
+      ...buildReproductionEditPayload(form),
     })
   }
 

@@ -1,4 +1,21 @@
 import { buildRecommendationSummary } from './dog-recommendation-summary'
+import { getBcsLabel } from './bcs-questionnaire'
+import { getCreateActivityChoices } from './dog-profile-create-view'
+import {
+  getBcsChoiceOptions,
+  getFeedingImpactExplanation,
+  type BcsChoiceOption,
+  type FeedingImpactExplanation,
+  type FeedingImpactExplanationType,
+} from './dog-feeding-impact'
+
+export {
+  getBcsChoiceOptions,
+  getFeedingImpactExplanation,
+  type BcsChoiceOption,
+  type FeedingImpactExplanation,
+  type FeedingImpactExplanationType,
+}
 
 /**
  * 生命阶段 → 中文。
@@ -59,9 +76,14 @@ export interface DogOverviewProfile {
   breedName?: string | null
   customBreedName?: string | null
   name?: string
+  gender?: string | null
   birthday?: string
   currentWeightKg?: number | null
   lifeStageOverride?: string | null
+  matingDate?: string | null
+  expectedDueDate?: string | null
+  deliveryDate?: string | null
+  litterSize?: number | null
   isNeutered?: boolean | null
   bcsScore?: number | null
   activityLevel?: string | null
@@ -74,6 +96,7 @@ export interface DogOverviewProfile {
   checkupRecords?: any[] | null
   allergyRecords?: any[] | null
   allergyFoods?: string | null
+  preferredFoods?: string | null
   pickyFoods?: string | null
 }
 
@@ -128,24 +151,6 @@ export interface OverviewEnergySectionData {
   }
 }
 
-export type FeedingImpactExplanationType = 'bcs' | 'activity' | 'treat'
-
-export interface BcsChoiceOption {
-  value: number
-  label: string
-  status: string
-  detail: string
-}
-
-export interface FeedingImpactExplanation {
-  title: string
-  summary: string
-  items: Array<{
-    label: string
-    detail: string
-  }>
-}
-
 interface BuildBasicFactsOptions {
   breedSizeCategory?: string | null
 }
@@ -197,12 +202,41 @@ export function calculateDogAgeText(birthday?: string, now = new Date()) {
 }
 
 
-function formatWeight(value: number | null | undefined) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
+export function formatWeightWithJin(value: number | string | null | undefined) {
+  const numericValue =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim()
+        ? Number(value.trim())
+        : Number.NaN
+
+  if (!Number.isFinite(numericValue) || numericValue <= 0) {
     return ''
   }
 
-  return Number.isInteger(value) ? `${value}kg` : `${value.toFixed(1)}kg`
+  const kgText = Number.isInteger(numericValue) ? `${numericValue}kg` : `${numericValue.toFixed(1)}kg`
+  const jinValue = Math.round(numericValue * 2 * 10) / 10
+  const jinText = `${jinValue}斤`
+  return `${kgText}（${jinText}）`
+}
+
+export function formatBirthdayDate(birthday?: string | null) {
+  const trimmed = String(birthday || '').trim()
+  if (!trimmed) {
+    return ''
+  }
+
+  const matched = trimmed.match(/^\d{4}-\d{2}-\d{2}/)
+  if (matched) {
+    return matched[0]
+  }
+
+  const parsed = new Date(trimmed)
+  if (Number.isNaN(parsed.getTime())) {
+    return ''
+  }
+
+  return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`
 }
 
 function formatKcal(value: number | null | undefined) {
@@ -286,33 +320,12 @@ function getActivityLevelDescription(activityLevel?: string | null) {
     return ''
   }
 
-  return ACTIVITY_LEVEL_DESCRIPTIONS[activityLevel] || getActivityLevelLabel(activityLevel)
-}
-
-function getBcsStatusText(score?: number | null) {
-  if (typeof score !== 'number' || !Number.isFinite(score)) {
-    return ''
+  const choice = getCreateActivityChoices().find(item => item.value === activityLevel)
+  if (choice) {
+    return `${choice.label}（${choice.description}）`
   }
 
-  if (score <= 2) return '偏瘦'
-  if (score === 3) return '略瘦'
-  if (score <= 5) return '标准'
-  if (score <= 7) return '偏胖'
-  return '肥胖'
-}
-
-export function getBcsChoiceOptions(): BcsChoiceOption[] {
-  return [
-    { value: 1, label: '1分', status: '偏瘦', detail: '体况系数 ×1.4' },
-    { value: 2, label: '2分', status: '偏瘦', detail: '体况系数 ×1.4' },
-    { value: 3, label: '3分', status: '略瘦', detail: '体况系数 ×1.2' },
-    { value: 4, label: '4分', status: '标准', detail: '体况系数 ×1.0' },
-    { value: 5, label: '5分', status: '标准', detail: '体况系数 ×1.0' },
-    { value: 6, label: '6分', status: '偏胖', detail: '体况系数 ×0.9' },
-    { value: 7, label: '7分', status: '偏胖', detail: '体况系数 ×0.8' },
-    { value: 8, label: '8分', status: '肥胖', detail: '体况系数 ×0.7' },
-    { value: 9, label: '9分', status: '肥胖', detail: '体况系数 ×0.6' },
-  ]
+  return ACTIVITY_LEVEL_DESCRIPTIONS[activityLevel] || getActivityLevelLabel(activityLevel)
 }
 
 function buildAgeDetailFromMonths(ageMonths?: number, lifeStage?: string | null) {
@@ -320,12 +333,19 @@ function buildAgeDetailFromMonths(ageMonths?: number, lifeStage?: string | null)
     return ''
   }
 
-  // v2 的幼犬档位是 PUPPY_GROWTH_CURVE；不认它会把不到 1 岁的狗显示成"0岁"
-  if (lifeStage === 'PUPPY' || lifeStage === 'PUPPY_GROWTH_CURVE' || lifeStage === 'GROWTH' || ageMonths < 12) {
-    return `${ageMonths}个月`
+  const normalized = Math.max(0, Math.floor(ageMonths))
+  if (normalized === 0) {
+    return '不足1个月'
   }
 
-  return `${Math.floor(ageMonths / 12)}岁`
+  // v2 的幼犬档位是 PUPPY_GROWTH_CURVE；不认它会把不到 1 岁的狗显示成"0岁"
+  if (lifeStage === 'PUPPY' || lifeStage === 'PUPPY_GROWTH_CURVE' || lifeStage === 'GROWTH' || normalized < 12) {
+    return `${normalized}个月`
+  }
+
+  const years = Math.floor(normalized / 12)
+  const restMonths = normalized % 12
+  return restMonths === 0 ? `${years}岁` : `${years}岁${restMonths}个月`
 }
 
 function resolveLifeStageInfo(
@@ -333,26 +353,26 @@ function resolveLifeStageInfo(
   calcResult: DogOverviewCalcResult | null | undefined,
   now = new Date(),
 ): OverviewLifeStageInfo | null {
+  const exactAgeText = calculateDogAgeText(profile?.birthday, now)
   const calcDetails = calcResult?.calcDetails
   if (calcDetails?.lifeStage) {
     return {
       label: getLifeStageLabel(calcDetails.lifeStage),
-      detail: buildAgeDetailFromMonths(calcDetails.ageMonths, calcDetails.lifeStage) || calculateDogAgeText(profile?.birthday, now),
+      detail: exactAgeText || buildAgeDetailFromMonths(calcDetails.ageMonths, calcDetails.lifeStage),
     }
   }
 
   if (profile?.lifeStageOverride && profile.lifeStageOverride !== 'NONE') {
     return {
       label: getLifeStageLabel(profile.lifeStageOverride),
-      detail: calculateDogAgeText(profile.birthday, now),
+      detail: exactAgeText,
     }
   }
 
-  const ageText = calculateDogAgeText(profile?.birthday, now)
-  return ageText
+  return exactAgeText
     ? {
         label: '',
-        detail: ageText,
+        detail: exactAgeText,
       }
     : null
 }
@@ -363,13 +383,13 @@ function resolveAgeFact(
   now = new Date(),
 ): OverviewFactItem | null {
   const lifeStageInfo = resolveLifeStageInfo(profile, calcResult, now)
-  const ageText = lifeStageInfo?.detail || calculateDogAgeText(profile?.birthday, now)
+  const ageText = calculateDogAgeText(profile?.birthday, now) || lifeStageInfo?.detail || ''
   if (!ageText) {
     return null
   }
 
   return {
-    label: ageText.endsWith('个月') ? '月龄' : '年龄',
+    label: !ageText.includes('岁') && ageText.endsWith('个月') ? '月龄' : '年龄',
     value: ageText,
   }
 }
@@ -451,56 +471,6 @@ export function resolveDogOverviewTreatLevel(
   return ''
 }
 
-export function getFeedingImpactExplanation(type: FeedingImpactExplanationType): FeedingImpactExplanation {
-  const map: Record<FeedingImpactExplanationType, FeedingImpactExplanation> = {
-    bcs: {
-      title: 'BCS 如何影响热量',
-      summary: 'BCS 会通过体况系数直接乘到总能量需求上。越偏瘦，系数越高；越偏胖，系数越低。',
-      items: [
-        { label: '1-2分 偏瘦', detail: '按 ×1.4 计算，会明显上调总能量需求。' },
-        { label: '3分 略瘦', detail: '按 ×1.2 计算，会适度上调总能量需求。' },
-        { label: '4-5分 标准', detail: '按 ×1.0 计算，保持基准热量。' },
-        { label: '6分 偏胖', detail: '按 ×0.9 计算，会下调约 10% 的热量。' },
-        { label: '7分 偏胖', detail: '按 ×0.8 计算，会下调约 20% 的热量。' },
-        { label: '8分 肥胖', detail: '按 ×0.7 计算，会下调约 30% 的热量。' },
-        { label: '9分 肥胖', detail: '按 ×0.6 计算，会下调约 40% 的热量。' },
-      ],
-    },
-    activity: {
-      title: '活动水平如何影响热量',
-      /**
-       * 2026-09-27 更正：原文案按 5 档列出了逐级递增的活动系数，
-       * 但实测（dog-stage.service.ts / dog-calc.service.ts）**成年犬只分两档**：
-       *   休息静养 与 城市日常 走同一档，规律运动 与 高活动 走同一档。
-       * 按原文案提问，顾客会以为自己正在做 5 档精细调节 —— 与实际不符。
-       * 现在按真实计算口径说明，避免"说明与结果对不上"的信任问题。
-       */
-      summary: '活动水平通过活动系数影响总能量需求。运动越多，所需热量越高；分档方式随犬只阶段不同。',
-      items: [
-        { label: '成年犬（最常见）', detail: '实际只分两档：休息静养 / 城市日常 按较低档，规律运动 / 高活动 按较高档。' },
-        { label: '工作犬', detail: '按最高档计算，适用于有实际工作任务或高强度训练。' },
-        { label: '老年犬', detail: '按 5 档细分计算，档位差异会被完整体现。' },
-        { label: '幼犬 / 妊娠哺乳期', detail: '按生命阶段单独计算，不再额外按活动量调整。' },
-      ],
-    },
-    treat: {
-      title: '零食如何影响热量',
-      summary: '零食热量会先从每日总能量需求中预留出来，因此零食越多，主食热量越少。',
-      /**
-       * 2026-09-27：选择器已由 4 档精简为 3 档（去掉中间最难区分的「适中」），
-       * 这里的解释必须同步 —— 否则顾客会看到"面板讲 4 档、选项只有 3 档"的矛盾。
-       * 说明文案也不再逐档重复"剔除零食热量后再计算主食热量"（标题下已统一说明）。
-       */      items: [
-        { label: '不给零食', detail: '按 0% 预留，主食可使用全部热量。' },
-        { label: '较少零食', detail: '按 3% 预留，适合偶尔给小零食。' },
-        { label: '较多零食', detail: '按 10% 预留，也是当前安全上限。' },
-      ],
-    },
-  }
-
-  return map[type]
-}
-
 export function buildDogOverviewBasicFacts(
   profile: DogOverviewProfile | null | undefined,
   calcResult: DogOverviewCalcResult | null | undefined,
@@ -514,8 +484,9 @@ export function buildDogOverviewBasicFacts(
   const facts: OverviewFactItem[] = []
   const sizeLabel = getSizeLabel(profile.sizeClassOverride || options.breedSizeCategory)
   const ageFact = resolveAgeFact(profile, calcResult, now)
+  const birthdayText = formatBirthdayDate(profile.birthday)
   const lifeStageInfo = resolveLifeStageInfo(profile, calcResult, now)
-  const weightText = formatWeight(calcResult?.calcDetails?.weightKg ?? profile.currentWeightKg)
+  const weightText = formatWeightWithJin(calcResult?.calcDetails?.weightKg ?? profile.currentWeightKg)
   const isNeutered = calcResult?.calcDetails?.isNeutered ?? profile.isNeutered
 
   if (sizeLabel) {
@@ -524,6 +495,10 @@ export function buildDogOverviewBasicFacts(
 
   if (ageFact) {
     facts.push(ageFact)
+  }
+
+  if (birthdayText) {
+    facts.push({ label: '生日', value: `${birthdayText} 生日` })
   }
 
   if (lifeStageInfo?.label) {
@@ -551,7 +526,10 @@ export function buildDogOverviewFeedingFacts(
 
   const facts: OverviewFactItem[] = []
   const bcsScore = profile.bcsScore
-  const bcsStatus = getBcsStatusText(bcsScore)
+  const bcsLabel =
+    typeof bcsScore === 'number' && Number.isFinite(bcsScore)
+      ? getBcsLabel(bcsScore)
+      : ''
   const activityLevel = getActivityLevelDescription(profile.activityLevel || calcResult?.calcDetails?.activityLevel || '')
   const mealsPerDayValue = parseMealsPerDay(profile.mealsPerDay)
   const mealsPerDay = mealsPerDayValue
@@ -561,8 +539,8 @@ export function buildDogOverviewFeedingFacts(
 
   if (typeof bcsScore === 'number' && Number.isFinite(bcsScore)) {
     facts.push({
-      label: 'BCS体态评分',
-      value: bcsStatus ? `${bcsScore}分（${bcsStatus}）` : `${bcsScore}分`,
+      label: '体态评估',
+      value: bcsLabel ? `${bcsScore}分 · ${bcsLabel}` : `${bcsScore}分`,
     })
   }
 
@@ -632,15 +610,18 @@ export function buildDogOverviewHealthFacts(
 ): OverviewHealthFact[] {
   const medicalCount = Array.isArray(profile?.medicalRecords) ? profile!.medicalRecords!.length : 0
   const checkupCount = Array.isArray(profile?.checkupRecords) ? profile!.checkupRecords!.length : 0
-  const allergyCount = Array.isArray(profile?.allergyRecords) ? profile!.allergyRecords!.length : 0
-  const pickyFoods = String(profile?.pickyFoods || '').trim()
+  const preferredFoods = String(profile?.preferredFoods || '').trim()
 
-  return [
+  const facts: OverviewHealthFact[] = [
     { label: '病史记录', value: `${medicalCount}条` },
     { label: '体检记录', value: `${checkupCount}条` },
-    { label: '过敏记录', value: `${allergyCount}条` },
-    { label: '饮食提醒', value: pickyFoods ? '已填写挑食提醒' : '暂未填写' },
   ]
+
+  if (preferredFoods) {
+    facts.push({ label: '喜欢的食材', value: preferredFoods })
+  }
+
+  return facts
 }
 
 export function hasDietReminderChanges(

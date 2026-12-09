@@ -501,6 +501,10 @@ export class DogService {
       'bcsScore',
       'activityLevel',
       'lifeStageOverride',
+      'matingDate',
+      'expectedDueDate',
+      'deliveryDate',
+      'litterSize',
       'sizeClassOverride',
       'isNeutered',
       'treatInputMode',
@@ -513,24 +517,25 @@ export class DogService {
       (field) => dto[field as keyof UpdateDogProfileDto] !== undefined,
     );
 
-    // Apply updates
-    dog.updateProfile(dto as Partial<Dog>);
+    // 繁殖期日期先在写入实体前转换为 Date | null，避免字符串中间态落进实体字段。
+    const normalizedUpdates: UpdateDogProfileDto = {
+      ...dto,
+      ...(dto.matingDate !== undefined
+        ? { matingDate: toNullableDate(dto.matingDate) }
+        : {}),
+      ...(dto.expectedDueDate !== undefined
+        ? { expectedDueDate: toNullableDate(dto.expectedDueDate) }
+        : {}),
+      ...(dto.deliveryDate !== undefined
+        ? { deliveryDate: toNullableDate(dto.deliveryDate) }
+        : {}),
+      ...(dto.litterSize !== undefined
+        ? { litterSize: dto.litterSize ?? null }
+        : {}),
+    };
 
-    // 繁殖期日期：DTO 传进来是字符串，实体要 Date。
-    // 单独转换而不是依赖 `as Partial<Dog>` —— 那个断言会绕过类型检查，
-    // 字符串直接赋给 Date 字段不会报错，但会在下游悄悄出错。
-    if (dto.matingDate !== undefined) {
-      dog.matingDate = toNullableDate(dto.matingDate);
-    }
-    if (dto.expectedDueDate !== undefined) {
-      dog.expectedDueDate = toNullableDate(dto.expectedDueDate);
-    }
-    if (dto.deliveryDate !== undefined) {
-      dog.deliveryDate = toNullableDate(dto.deliveryDate);
-    }
-    if (dto.litterSize !== undefined) {
-      dog.litterSize = dto.litterSize ?? null;
-    }
+    // Apply updates
+    dog.updateProfile(normalizedUpdates as Partial<Dog>);
 
     // 确认状态：只有顾客这次真的点了那一项，才刷新确认时间。
     // 只认 true —— 不传或传 false 都不清掉已有确认（改个名字不该让确认状态失效）。

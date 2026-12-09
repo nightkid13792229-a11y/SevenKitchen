@@ -88,7 +88,7 @@
         <view class="health-entry health-entry--records" @tap="goHealthTimeline">
           <view class="health-entry__copy">
             <text class="health-entry__title">健康记录</text>
-            <text class="health-entry__hint">{{ visitShortcutHint }} · 就诊、体检、疫苗、体重都在这里</text>
+            <text class="health-entry__hint">{{ visitShortcutHint }} · {{ visitShortcutSubtitle }}</text>
           </view>
           <text class="health-entry__arrow">›</text>
         </view>
@@ -162,6 +162,7 @@
             ref="vaccineSectionRef"
             :dog-id="dogId"
             :dog-name="form.name"
+            @records-changed="onVaccineRecordsChanged"
           />
         </template>
 
@@ -174,6 +175,7 @@
           :dog-id="dogId"
           :dog-profile="weightSectionDogProfile"
           @dirty-change="hasUnsavedSectionDraft = $event"
+          @records-changed="onWeightRecordsChanged"
         />
           </view>
         </view>
@@ -232,6 +234,7 @@ import WeightManagementSection from '../../components/dog-profile/WeightManageme
 import StickyActionBar from '../../components/dog-profile/StickyActionBar.vue'
 import { dogApi } from '../../api/dogs'
 import { resolveDogAvatarSrc } from '../../utils/dog-avatar'
+import { formatBirthdayDate } from '../../utils/dog-profile-overview'
 import { buildHealthHeroFacts } from '../../utils/health-hero'
 import { trackDogProfileEvent } from '../../utils/dog-profile-analytics'
 import {
@@ -391,6 +394,15 @@ const HEALTH_ENTRY_LABELS: Record<HealthEntrySource, string> = {
 }
 
 const activeHealthTab = ref<HealthTabKey>('medical')
+const pendingInitialTab = ref<HealthTabKey | null>(null)
+const HEALTH_TAB_KEYS: readonly HealthTabKey[] = ['medical', 'checkup', 'vaccine', 'weight']
+
+function resolveRequestedHealthTab(rawTab: unknown): HealthTabKey | null {
+  const value = String(Array.isArray(rawTab) ? rawTab[0] : rawTab || '').trim()
+  return HEALTH_TAB_KEYS.includes(value as HealthTabKey)
+    ? (value as HealthTabKey)
+    : null
+}
 
 /**
  * 疫苗板块的远程开关（2026-10-16 上线前风险控制 B4）。
@@ -442,6 +454,13 @@ async function loadVaccineFeatureFlag(force = false) {
 
   const flag = await fetchVaccineFeatureFlag()
   vaccineFeature.value = flag
+
+  if (pendingInitialTab.value === 'vaccine') {
+    if (flag.enabled) {
+      switchHealthTab('vaccine')
+    }
+    pendingInitialTab.value = null
+  }
 
   if (!flag.enabled && flag.notice) {
     console.warn('[VaccineFeature] 疫苗板块已被远程关闭：', flag.notice)
@@ -578,6 +597,21 @@ function selectHealthTab(key: HealthTabKey) {
     return
   }
 
+  if (activeHealthTab.value === 'weight' && hasUnsavedSectionDraft.value) {
+    uni.showModal({
+      title: '还有体重没保存',
+      content: '填好的体重或备注还没点「保存这条体重」，现在切走就会丢掉。',
+      confirmText: '留下',
+      cancelText: '切走',
+      success: ({ confirm }) => {
+        if (!confirm) {
+          switchHealthTab(key)
+        }
+      },
+    })
+    return
+  }
+
   switchHealthTab(key)
 }
 
@@ -590,8 +624,17 @@ function switchHealthTab(key: HealthTabKey) {
   // 否则新板块明明没改动，底部按钮却亮着
   hasUnsavedSectionDraft.value = false
   hasUnsavedRecordDraft.value = false
+  if (dogId.value) {
+    void loadHealthTimelineSummary(dogId.value)
+  }
 }
 
+
+const timelineExtraCounts = reactive({
+  weight: 0,
+  vaccine: 0,
+  allergy: 0,
+})
 
 const recordsByType = reactive<Record<HealthRecordType, Record<string, any>[]>>({
   medical: [],
@@ -704,6 +747,12 @@ const form = reactive<Record<string, any>>({
 onLoad((options: any) => {
   const value = Array.isArray(options?.dogId) ? options.dogId[0] : options?.dogId
   const from = Array.isArray(options?.from) ? options.from[0] : options?.from
+  const requestedTab = resolveRequestedHealthTab(options?.tab)
+  if (requestedTab === 'vaccine') {
+    pendingInitialTab.value = 'vaccine'
+  } else if (requestedTab) {
+    activeHealthTab.value = requestedTab
+  }
   // 记住从哪进来的：底部按钮的文案与"兜底返回"都要跟着变（老板要求）
   entrySource.value = from === 'home' || from === 'overview' ? from : 'unknown'
   /*
@@ -750,6 +799,18 @@ onShow(() => {
    * 这一条也顺带保住了原本的用途：从建档页返回时列表是空的，仍然会重拉 ✓
    */
   if (isLoading.value) return
+
+  const pendingTabRaw = uni.getStorageSync('dog_profile_health_pending_tab')
+  if (pendingTabRaw) {
+    uni.removeStorageSync('dog_profile_health_pending_tab')
+    const nextTab = resolveRequestedHealthTab(pendingTabRaw)
+    if (nextTab === 'vaccine' && !vaccineFeature.value.enabled) {
+      pendingInitialTab.value = 'vaccine'
+    } else if (nextTab) {
+      switchHealthTab(nextTab)
+    }
+  }
+
   if (!dogs.value.length) {
     armStartupWatchdog()
     void loadDogs()
@@ -761,6 +822,14 @@ onShow(() => {
    */
   if (dogId.value && activeHealthTab.value === 'vaccine') {
     vaccineSectionRef.value?.reload?.()
+  }
+
+  if (dogId.value && activeHealthTab.value === 'weight') {
+    weightSectionRef.value?.reload?.()
+  }
+
+  if (dogId.value) {
+    void loadHealthTimelineSummary(dogId.value)
   }
 })
 
@@ -844,13 +913,20 @@ function onDogPickerChange(event: any) {
     return
   }
 
-  if (isSaving.value || isProfileLoading.value || isHealthRecordSaving.value) {
+  if (isSaving.value || isProfileLoading.value || isHealthRecordSaving.value || vaccineSectionRef.value?.isSaving?.()) {
     selectedDogIndex.value = getCurrentDogIndex()
     return
   }
 
-  // 饮食偏好已不在本页（2026-10-02）→ 只看向"记录草稿"
-  if (hasUnsavedRecordDraft.value) {
+  // 多狗切换前统一拦截所有未保存或未确认的草稿（病历/体检、体重、疫苗识别/录入）
+  const hasUnsavedVaccineDraft =
+    (vaccineSectionRef.value?.unconfirmedDraftCount?.() || 0) > 0 ||
+    (vaccineSectionRef.value?.countUnsaveableDrafts?.() || 0) > 0
+  if (
+    hasUnsavedRecordDraft.value ||
+    (activeHealthTab.value === 'weight' && hasUnsavedSectionDraft.value) ||
+    hasUnsavedVaccineDraft
+  ) {
     confirmSwitchDogWithUnsavedChanges(index)
     return
   }
@@ -925,6 +1001,7 @@ function confirmSwitchDogWithUnsavedChanges(index: number) {
 function resetHealthForm() {
   form.id = ''
   form.name = ''
+  form.avatarUrl = ''
   form.breedId = ''
   form.breedName = ''
   form.customBreedName = ''
@@ -946,23 +1023,32 @@ function resetHealthForm() {
   savedDietPreferences.pickyFoods = ''
   savingRecordKey.value = ''
   hasUnsavedRecordDraft.value = false
+  hasUnsavedSectionDraft.value = false
+  timelineExtraCounts.weight = 0
+  timelineExtraCounts.vaccine = 0
+  timelineExtraCounts.allergy = 0
   for (const type of HEALTH_RECORD_TYPES) {
     recordsByType[type] = []
     loadingByType[type] = false
   }
 }
 
-async function loadDogProfile(requestedDogId: string) {
+async function loadDogProfile(requestedDogId: string, options: { silent?: boolean } = {}) {
   if (!requestedDogId) {
     return
   }
 
+  const silent = Boolean(options.silent)
   latestRequestedDogId.value = requestedDogId
-  isProfileLoading.value = true
-  loadError.value = ''
+  if (!silent) {
+    isProfileLoading.value = true
+    loadError.value = ''
+  }
 
   try {
-    uni.showLoading({ title: '加载中...' })
+    if (!silent) {
+      uni.showLoading({ title: '加载中...' })
+    }
     const res: any = await dogApi.detail(requestedDogId)
     if (res.code !== 0 || !res.data?.profile) {
       throw new Error(res.message || '加载狗狗档案失败')
@@ -985,15 +1071,19 @@ async function loadDogProfile(requestedDogId: string) {
       return
     }
 
-    dogId.value = ''
-    loadError.value = error?.message || '加载狗狗档案失败，请稍后重试。'
+    if (!silent) {
+      dogId.value = ''
+      loadError.value = error?.message || '加载狗狗档案失败，请稍后重试。'
+    }
   } finally {
     if (!shouldDiscardDogHealthProfileResponse({
       requestedDogId,
       latestRequestedDogId: latestRequestedDogId.value,
     })) {
-      isProfileLoading.value = false
-      uni.hideLoading()
+      if (!silent) {
+        isProfileLoading.value = false
+        uni.hideLoading()
+      }
     }
   }
 }
@@ -1005,7 +1095,7 @@ function populateForm(profile: Record<string, any>) {
   form.breedId = profile.breedId || ''
   form.breedName = profile.breedName || ''
   form.customBreedName = profile.customBreedName || ''
-  form.birthday = profile.birthday ? new Date(profile.birthday).toISOString().split('T')[0] : ''
+  form.birthday = formatBirthdayDate(profile.birthday)
   form.gender = profile.gender || 'MALE'
   form.isNeutered = profile.isNeutered ?? false
   form.currentWeightKg = profile.currentWeightKg?.toString() || ''
@@ -1134,10 +1224,52 @@ async function loadHealthRecordList(type: HealthRecordType, targetDogId = dogId.
  */
 const HEALTH_PAGE_RECORD_TYPES: HealthRecordType[] = ['medical', 'checkup']
 
+async function loadHealthTimelineSummary(targetDogId: string) {
+  if (!targetDogId) {
+    timelineExtraCounts.weight = 0
+    timelineExtraCounts.vaccine = 0
+    timelineExtraCounts.allergy = 0
+    return
+  }
+
+  try {
+    const res: any = await dogApi.healthTimeline(targetDogId)
+    if (shouldDiscardHealthRecordListResponse(targetDogId) || res?.code !== 0) {
+      return
+    }
+
+    const events = Array.isArray(res?.data?.events) ? res.data.events : []
+    timelineExtraCounts.weight = events.filter((item: any) => item?.type === 'weight').length
+    timelineExtraCounts.vaccine = events.filter((item: any) => item?.type === 'vaccine').length
+    timelineExtraCounts.allergy = events.filter((item: any) => item?.type === 'allergy').length
+  } catch {
+    // 时间线摘要拉取失败不影响各板块正文使用
+  }
+}
+
 async function loadAllHealthRecordLists(targetDogId: string) {
-  await Promise.all(
-    HEALTH_PAGE_RECORD_TYPES.map(type => loadHealthRecordList(type, targetDogId)),
-  )
+  await Promise.all([
+    ...HEALTH_PAGE_RECORD_TYPES.map(type => loadHealthRecordList(type, targetDogId)),
+    loadHealthTimelineSummary(targetDogId),
+  ])
+}
+
+function onVaccineRecordsChanged() {
+  if (dogId.value) {
+    void loadHealthTimelineSummary(dogId.value)
+  }
+}
+
+function onWeightRecordsChanged(payload?: { syncedWeightKg?: number | null }) {
+  if (!dogId.value) {
+    return
+  }
+
+  void loadHealthTimelineSummary(dogId.value)
+  if (typeof payload?.syncedWeightKg === 'number' && Number.isFinite(payload.syncedWeightKg) && payload.syncedWeightKg > 0) {
+    form.currentWeightKg = String(payload.syncedWeightKg)
+    void loadDogProfile(dogId.value, { silent: true })
+  }
 }
 
 async function saveHealthRecord({
@@ -1278,11 +1410,13 @@ const vaccineSectionRef = ref<{
   addRecord?: () => void
   countUnsaveableDrafts?: () => number
   unconfirmedDraftCount?: () => number
+  isSaving?: () => boolean
 } | null>(null)
 
 const weightSectionRef = ref<{
   saveRecord?: () => Promise<void>
   focusInput?: () => void
+  reload?: () => void
 } | null>(null)
 
 /** 疫苗/体重板块自己的未保存状态（就诊/体检复用 hasUnsavedRecordDraft） */
@@ -1494,10 +1628,6 @@ function onVaccineAddTap() {
 function flushActiveTabAutoSaves() {
   if (isRecordTab.value) {
     recordsSectionRef.value?.flushAutoSaves?.()
-    return
-  }
-  if (activeHealthTab.value === 'weight') {
-    weightSectionRef.value?.flushAutoSaves?.()
   }
 }
 
@@ -1557,14 +1687,22 @@ function goHealthTimeline() {
   })
 }
 
-/** 时间线入口上的小字：让顾客知道里面有多少条，不然不会点 */
+/** 时间线入口上的小字：按当前可见全部板块精确汇总，避免漏掉疫苗和体重 */
 const visitShortcutHint = computed(() => {
   const count =
     (recordsByType.medical?.length || 0) +
     (recordsByType.checkup?.length || 0) +
-    (recordsByType.allergy?.length || 0)
+    timelineExtraCounts.allergy +
+    timelineExtraCounts.weight +
+    (vaccineFeature.value.enabled ? timelineExtraCounts.vaccine : 0)
   return count > 0 ? `已记 ${count} 条` : '还没有记录'
 })
+
+const visitShortcutSubtitle = computed(() =>
+  vaccineFeature.value.enabled
+    ? '就诊、体检、疫苗、体重都在这里'
+    : '就诊、体检、体重都在这里',
+)
 
 /**
  * AI 健康分析（2026-10-01，第七期）。

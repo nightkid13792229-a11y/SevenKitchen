@@ -8,6 +8,11 @@
         @tap="viewDog(dog.id)"
       >
         <view class="dog-card-content">
+          <image
+            class="dog-avatar"
+            :src="resolveDogAvatarSrc(dog.avatarUrl)"
+            mode="aspectFill"
+          />
           <view class="dog-main-info">
             <view class="name-row">
               <text class="dog-name">{{ dog.name }}</text>
@@ -15,23 +20,22 @@
                 {{ dog.gender === 'MALE' ? '♂' : '♀' }}
               </text>
             </view>
-            <text class="dog-breed">{{ dog.breedName || '未知品种' }}</text>
+            <text class="dog-breed">{{ formatDogSubtitle(dog) }}</text>
           </view>
-          <view class="dog-stats">
-            <text class="stat-text">{{ dog.currentWeightKg }}kg · {{ calculateAgeText(dog.birthday) }}</text>
-            <text class="arrow">›</text>
+          <view class="dog-more-btn" @tap.stop="openDogActions(dog)">
+            <text class="dog-more-btn__dots">···</text>
           </view>
         </view>
-        <view class="dog-card-footer">
-          <text class="card-tip">点击卡片可编辑档案</text>
-          <button
-            class="btn-delete"
-            :disabled="deletingDogId === dog.id"
-            :loading="deletingDogId === dog.id"
-            @tap.stop="confirmDeleteDog(dog)"
-          >
-            {{ deletingDogId === dog.id ? '删除中' : '删除' }}
-          </button>
+        <view class="dog-card-footer" @tap.stop>
+          <view class="dog-card-actions">
+            <text class="quick-action-btn quick-action-btn--primary" @tap.stop="viewDog(dog.id)">
+              查看档案
+            </text>
+            <text class="quick-action-btn quick-action-btn--health" @tap.stop="goToDogHealth(dog.id)">
+              健康管理
+            </text>
+          </view>
+          <text class="arrow" @tap.stop="viewDog(dog.id)">›</text>
         </view>
       </view>
       
@@ -61,12 +65,16 @@ import { request, waitForToken } from '../../utils/api'
 import { getCachedDogs, removeDogFromCache, setCachedDogs } from '../../utils/dog-cache'
 import { resolveDogProfileEntryRoute } from '../../utils/dog-profile-form'
 import { navigateToDogCreate } from '../../utils/dog-profile-entry'
+import { resolveDogAvatarSrc } from '../../utils/dog-avatar'
+import { calculateDogAgeText, formatWeightWithJin } from '../../utils/dog-profile-overview'
 
 interface DogProfile {
   id: string
   name: string
+  avatarUrl?: string | null
   gender?: string
   breedName?: string
+  customBreedName?: string | null
   birthday: string
   currentWeightKg?: number
 }
@@ -138,6 +146,31 @@ function viewDog(dogId: string) {
   })
 }
 
+function goToDogHealth(dogId: string) {
+  uni.navigateTo({
+    url: `/pages/dog-profile-health/index?dogId=${encodeURIComponent(dogId)}`,
+  })
+}
+
+function openDogActions(dog: DogProfile) {
+  if (deletingDogId.value === dog.id) {
+    return
+  }
+
+  uni.showActionSheet({
+    itemList: ['查看档案', '健康管理', '删除该狗狗档案'],
+    success: ({ tapIndex }) => {
+      if (tapIndex === 0) {
+        viewDog(dog.id)
+      } else if (tapIndex === 1) {
+        goToDogHealth(dog.id)
+      } else if (tapIndex === 2) {
+        confirmDeleteDog(dog)
+      }
+    },
+  })
+}
+
 function createDog() {
   navigateToDogCreate({ source: 'dog_list' })
 }
@@ -195,16 +228,11 @@ async function deleteDogProfile(dog: DogProfile) {
   }
 }
 
-// 计算年龄文本
-function calculateAgeText(birthday: string) {
-  const birth = new Date(birthday)
-  const now = new Date()
-  const months = Math.floor((now.getTime() - birth.getTime()) / (1000 * 60 * 60 * 24 * 30))
-  if (months < 12) {
-    return `${months}个月`
-  }
-  const years = Math.floor(months / 12)
-  return `${years}岁`
+function formatDogSubtitle(dog: DogProfile) {
+  const breedText = String(dog.customBreedName || dog.breedName || '').trim() || '未知品种'
+  const weightText = formatWeightWithJin(dog.currentWeightKg)
+  const ageText = calculateDogAgeText(dog.birthday)
+  return [breedText, weightText, ageText].filter(Boolean).join(' · ')
 }
 </script>
 
@@ -239,12 +267,22 @@ function calculateAgeText(birthday: string) {
 .dog-card-content {
   width: 100%;
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  gap: 22rpx;
+}
+
+.dog-avatar {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 26rpx;
+  flex-shrink: 0;
+  background: #eef2e4;
+  border: 1rpx solid rgba(176, 141, 79, 0.24);
 }
 
 .dog-main-info {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 8rpx;
@@ -254,15 +292,21 @@ function calculateAgeText(birthday: string) {
   display: flex;
   align-items: center;
   gap: 12rpx;
+  min-width: 0;
 }
 
 .dog-name {
   font-size: 32rpx;
   font-weight: bold;
   color: #26261f;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .gender-icon {
+  flex-shrink: 0;
   font-size: 28rpx;
   font-weight: bold;
 }
@@ -278,18 +322,23 @@ function calculateAgeText(birthday: string) {
 .dog-breed {
   font-size: 26rpx;
   color: #968f6d;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.dog-stats {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8rpx;
+.dog-more-btn {
+  flex-shrink: 0;
+  padding: 10rpx 16rpx;
+  border-radius: 16rpx;
+  background: #f2f4ea;
 }
 
-.stat-text {
+.dog-more-btn__dots {
   font-size: 26rpx;
+  font-weight: 700;
   color: #6b6653;
+  letter-spacing: 2rpx;
 }
 
 .arrow {
@@ -300,39 +349,36 @@ function calculateAgeText(birthday: string) {
 
 .dog-card-footer {
   width: 100%;
-  margin-top: 24rpx;
+  margin-top: 22rpx;
   padding-top: 20rpx;
   border-top: 1rpx solid #eef1e2;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 20rpx;
+  gap: 16rpx;
 }
 
-.card-tip {
-  font-size: 24rpx;
-  color: #968f6d;
+.dog-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
 }
 
-.btn-delete {
-  min-width: 140rpx;
-  height: 64rpx;
-  line-height: 64rpx;
-  margin: 0;
-  padding: 0 24rpx;
+.quick-action-btn {
+  padding: 10rpx 24rpx;
   border-radius: 999rpx;
-  border: 1rpx solid rgba(180, 85, 63, 0.4);
-  background-color: #f8e8e2;
-  color: #b4553f;
-  font-size: 26rpx;
+  font-size: 24rpx;
+  font-weight: 600;
 }
 
-.btn-delete::after {
-  border: none;
+.quick-action-btn--primary {
+  color: #1e3a2f;
+  background: #eef4ea;
 }
 
-.btn-delete[disabled] {
-  opacity: 0.7;
+.quick-action-btn--health {
+  color: #0e6f78;
+  background: #e4f1f2;
 }
 
 /* 空状态样式 */

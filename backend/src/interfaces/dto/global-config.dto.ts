@@ -129,4 +129,18 @@ export class UpdateGlobalConfigDto {
   @Min(0)
   @Max(100000)
   healthExtractionDailyLimit?: number;
+
+  /** 15天装标准备餐周期折扣率（0.50–1.00，默认 0.98） */
+  @IsOptional()
+  @IsNumber()
+  @Min(0.5)
+  @Max(1)
+  cycle15DiscountRate?: number;
+
+  /** 30天装标准备餐周期折扣率（0.50–1.00，默认 0.95） */
+  @IsOptional()
+  @IsNumber()
+  @Min(0.5)
+  @Max(1)
+  cycle30DiscountRate?: number;
 }

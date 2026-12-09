@@ -5,6 +5,13 @@
  */
 
 import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  DEFAULT_CYCLE_15_DISCOUNT_RATE,
+  DEFAULT_CYCLE_30_DISCOUNT_RATE,
+  MAX_CYCLE_DISCOUNT_RATE,
+  MIN_CYCLE_DISCOUNT_RATE,
+  normalizeCycleDiscountRate,
+} from '../../domain/pricing/cycle-discount';
 import type { GlobalConfig } from '../../domain/pricing/pricing.service';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { TencentCosService } from '../../infrastructure/services/tencent-cos.service';
@@ -126,6 +133,14 @@ export class GlobalConfigService {
       healthExtractionDailyLimit: this.normalizeDailyLimit(
         (config as any).healthExtractionDailyLimit,
       ),
+      cycle15DiscountRate: normalizeCycleDiscountRate(
+        (config as any).cycle15DiscountRate,
+        DEFAULT_CYCLE_15_DISCOUNT_RATE,
+      ),
+      cycle30DiscountRate: normalizeCycleDiscountRate(
+        (config as any).cycle30DiscountRate,
+        DEFAULT_CYCLE_30_DISCOUNT_RATE,
+      ),
     };
   }
 
@@ -223,6 +238,10 @@ export class GlobalConfigService {
       vaccineFeatureNotice: string | null;
       /** 识别每日上限（B5）；0 = 不限量 */
       healthExtractionDailyLimit: number;
+      /** 15天装周期折扣率（0.50–1.00，默认 0.98） */
+      cycle15DiscountRate: number;
+      /** 30天装周期折扣率（0.50–1.00，默认 0.95） */
+      cycle30DiscountRate: number;
     }>,
   ): Promise<GlobalConfig> {
     const previousDiySheetHeaderBgImageUrl =
@@ -341,6 +360,34 @@ export class GlobalConfigService {
       updateData.healthExtractionDailyLimit = limit;
     }
 
+    if (dto.cycle15DiscountRate !== undefined) {
+      const rate = Number(dto.cycle15DiscountRate);
+      if (
+        !Number.isFinite(rate) ||
+        rate < MIN_CYCLE_DISCOUNT_RATE ||
+        rate > MAX_CYCLE_DISCOUNT_RATE
+      ) {
+        throw new BadRequestException(
+          '15天装折扣率必须在 0.50 到 1.00 之间（0.98 表示 98 折）',
+        );
+      }
+      updateData.cycle15DiscountRate = Math.round(rate * 10000) / 10000;
+    }
+
+    if (dto.cycle30DiscountRate !== undefined) {
+      const rate = Number(dto.cycle30DiscountRate);
+      if (
+        !Number.isFinite(rate) ||
+        rate < MIN_CYCLE_DISCOUNT_RATE ||
+        rate > MAX_CYCLE_DISCOUNT_RATE
+      ) {
+        throw new BadRequestException(
+          '30天装折扣率必须在 0.50 到 1.00 之间（0.95 表示 95 折）',
+        );
+      }
+      updateData.cycle30DiscountRate = Math.round(rate * 10000) / 10000;
+    }
+
     // Update or create the config record
     const config = await this.prisma.globalConfig.upsert({
       where: { id: 'singleton' },
@@ -403,6 +450,14 @@ export class GlobalConfigService {
       healthExtractionDailyLimit: this.normalizeDailyLimit(
         (config as any).healthExtractionDailyLimit,
       ),
+      cycle15DiscountRate: normalizeCycleDiscountRate(
+        (config as any).cycle15DiscountRate,
+        DEFAULT_CYCLE_15_DISCOUNT_RATE,
+      ),
+      cycle30DiscountRate: normalizeCycleDiscountRate(
+        (config as any).cycle30DiscountRate,
+        DEFAULT_CYCLE_30_DISCOUNT_RATE,
+      ),
     };
   }
 
@@ -439,6 +494,8 @@ export class GlobalConfigService {
       vaccineFeatureNotice: null,
       // 识别每日上限（B5）：默认 500 次/天
       healthExtractionDailyLimit: DEFAULT_HEALTH_EXTRACTION_DAILY_LIMIT,
+      cycle15DiscountRate: DEFAULT_CYCLE_15_DISCOUNT_RATE,
+      cycle30DiscountRate: DEFAULT_CYCLE_30_DISCOUNT_RATE,
     };
   }
 

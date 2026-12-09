@@ -9,6 +9,13 @@
     @tap="handleCustomerServiceTap"
   >
     <image
+      v-if="iconKind === 'headset'"
+      class="customer-service-inline-icon"
+      src="/static/ui-icons/service-headset.png"
+      mode="aspectFit"
+    />
+    <image
+      v-else
       class="customer-service-inline-icon"
       src="/static/ui-icons/service-chat.png"
       mode="aspectFit"
@@ -44,6 +51,8 @@ const props = withDefaults(
     compact?: boolean
     /** 只要一个圆形图标，不显示文字（2026-10-24 制作单底栏用） */
     iconOnly?: boolean
+    /** 图标样式：chat（气泡，默认）或 headset（耳机，订购页圆钮） */
+    iconKind?: 'chat' | 'headset'
   }>(),
   {
     sourceType: 'GENERAL',
@@ -57,6 +66,7 @@ const props = withDefaults(
     label: '找 Seven爸爸',
     compact: false,
     iconOnly: false,
+    iconKind: 'chat',
   },
 )
 

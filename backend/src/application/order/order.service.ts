@@ -12,7 +12,11 @@ import {
   Logger,
   ForbiddenException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import {
+  Prisma,
+  RecipeSeriesBusinessStatus,
+  RecipeSeriesStatus,
+} from '@prisma/client';
 import { randomUUID } from 'crypto';
 import type { OrderRepository } from '../../domain/order/order.repository';
 import type {
@@ -36,9 +40,25 @@ import {
   AftersaleType,
   OrderType,
   OrderStatus,
+  RecipeStatus,
   calculateDogEnergy,
   calculateDailyIntakeG,
+  Dog,
 } from '../../domain';
+import {
+  GUEST_BENCHMARKS,
+  computeGuestBenchmarkEnergy,
+} from '../../domain/pricing/guest-estimate';
+import {
+  DEFAULT_CYCLE_15_DISCOUNT_RATE,
+  DEFAULT_CYCLE_30_DISCOUNT_RATE,
+  STANDARD_CYCLE_DAYS,
+  formatCycleDiscountTag,
+  normalizeCycleDiscountRate,
+  resolveConfiguredCycleDiscountRate,
+  resolveOrderCycleDiscount,
+  type OrderCycleDiscountResolution,
+} from '../../domain/pricing/cycle-discount';
 import { DogBreed } from '../../domain/dog/dog-breed.entity';
 import type { RecipeSnapshot } from '../../domain/recipe/types';
 import { ORDER_REPOSITORY } from './order.service.tokens';
@@ -1518,20 +1538,43 @@ export class OrderService {
     );
 
     // 10. 创建 PricingBreakdownSnapshot
+    const breakdown = pricingResult.pricingBreakdown || {};
+    const snapshotDiscountRate = Number(
+      pricingResult.discountRate ?? breakdown.discountRate ?? 1.0,
+    );
+    const snapshotOriginalProduct = Number(
+      pricingResult.originalAmountProduct ??
+        breakdown.originalProductPrice ??
+        breakdown.productPrice ??
+        pricingResult.amountProduct,
+    );
+    const snapshotDiscountAmount = Number(
+      pricingResult.discountAmount ??
+        breakdown.discountAmount ??
+        Math.max(0, this.roundMoney(snapshotOriginalProduct - pricingResult.amountProduct)),
+    );
+    const snapshotOriginalTotal = Number(
+      pricingResult.originalAmountTotal ??
+        this.roundMoney(snapshotOriginalProduct + pricingResult.amountShipping),
+    );
     const pricingBreakdownSnapshot = new PricingBreakdownSnapshot(
-      pricingResult.pricingBreakdown.costIngredients,
-      pricingResult.pricingBreakdown.costPackaging,
-      pricingResult.pricingBreakdown.costLabor,
-      pricingResult.pricingBreakdown.costOverhead,
-      pricingResult.pricingBreakdown.totalProductCost,
-      pricingResult.pricingBreakdown.productPrice,
+      breakdown.costIngredients,
+      breakdown.costPackaging,
+      breakdown.costLabor,
+      breakdown.costOverhead,
+      breakdown.totalProductCost,
+      breakdown.productPrice,
       pricingResult.amountShipping,
       pricingResult.amountTotal,
       null, // shippingTemplateId
       'targetMargin_40%', // marginStrategyName (简化)
       new Date(),
       null, // ingredientPriceVersionHash
-      pricingResult.pricingBreakdown.ingredientDetails, // 保存原料详情，用于采购清单
+      breakdown.ingredientDetails, // 保存原料详情，用于采购清单
+      snapshotOriginalProduct,
+      snapshotDiscountRate,
+      snapshotDiscountAmount,
+      snapshotOriginalTotal,
     );
 
     // 11. 创建订单（使用快照价格，不重新计算）
@@ -1989,9 +2032,41 @@ export class OrderService {
       const globalConfig = await this.globalConfigService.getGlobalConfig();
       const packageInput = this.resolveOrderItemPackageInput(itemDto);
 
+      // Phase 8.9: Calculate dailyIntakeG from DogCalc + Recipe energy density
+      // 同上：幼犬生长曲线要犬种的预期成年体重
+      const dogCalcResult = calculateDogEnergy(
+        dog,
+        recipe.energyDensityKcalPerKg,
+        await this.loadDogBreed(dog.breedId),
+      );
+
+      // 计划生效时按计划能量换算（阶段 D3）
+      const finalKcal = await this.resolvePlanAwareFinalKcal(
+        dog.id,
+        dogCalcResult,
+      );
+
+      // Calculate dailyIntakeG = finalFoodKcal / (energyDensityKcalPerKg / 1000)
+      // Formula: dailyIntakeG = (finalFoodKcal / energyDensityKcalPerKg) * 1000
+      const dailyIntakeG = calculateDailyIntakeG(
+        finalKcal,
+        recipe.energyDensityKcalPerKg,
+      );
+
       // Use frontend-provided cycleDays and dailyIntakeG if available
       const days = itemDto.cycleDays ?? packageInput.packageCount;
       const dailyG = itemDto.dailyIntakeG ?? packageInput.quantityG / days;
+      const discountResolution = resolveOrderCycleDiscount({
+        cycleDays: itemDto.cycleDays,
+        quantityG: packageInput.quantityG,
+        packageCount: packageInput.packageCount,
+        packageSpecG: packageInput.packageSpecG,
+        packagePlan: packageInput.packagePlan,
+        expectedMealsPerDay: dog.mealsPerDay || 2,
+        expectedDailyIntakeG: dailyIntakeG,
+        minOrderWeightG: globalConfig.minOrderWeightG,
+        globalConfig,
+      });
 
       pricing = await this.pricingService.calculateOrderPrice({
         dog: {
@@ -2005,7 +2080,7 @@ export class OrderService {
         },
         dailyG,
         days,
-        discountRate: 1.0,
+        discountRate: discountResolution.discountRate,
         globalConfig,
         totalNetFoodWeightG: packageInput.quantityG,
         packagePlan: packageInput.hasExplicitPackagePlan
@@ -2032,28 +2107,6 @@ export class OrderService {
           shippingTemplateId = shippingResult.templateId;
         }
       }
-
-      // Phase 8.9: Calculate dailyIntakeG from DogCalc + Recipe energy density
-      // Get DogCalc result (finalFoodKcal)
-      // 同上：幼犬生长曲线要犬种的预期成年体重
-      const dogCalcResult = calculateDogEnergy(
-        dog,
-        recipe.energyDensityKcalPerKg,
-        await this.loadDogBreed(dog.breedId),
-      );
-
-      // 计划生效时按计划能量换算（阶段 D3）
-      const finalKcal = await this.resolvePlanAwareFinalKcal(
-        dog.id,
-        dogCalcResult,
-      );
-
-      // Calculate dailyIntakeG = finalFoodKcal / (energyDensityKcalPerKg / 1000)
-      // Formula: dailyIntakeG = (finalFoodKcal / energyDensityKcalPerKg) * 1000
-      const dailyIntakeG = calculateDailyIntakeG(
-        finalKcal,
-        recipe.energyDensityKcalPerKg,
-      );
       // 与快照创建走同一份构建器，避免两条下单路径产出不同形状的配方快照
       const recipeSnapshot: RecipeSnapshot = buildProductionRecipeSnapshot({
         recipe,
@@ -2099,10 +2152,9 @@ export class OrderService {
       throw new NotFoundException('Failed to calculate pricing');
     }
 
-    // Calculate amounts from pricing
-    const amountProduct = pricing.productPrice;
-    const amountShipping = shippingFee;
-    const amountTotal = amountProduct + amountShipping;
+    const amountProduct = this.roundMoney(pricing.productPrice);
+    const amountShipping = this.roundMoney(shippingFee);
+    const amountTotal = this.roundMoney(amountProduct + amountShipping);
 
     // Debug logging for pricing discrepancy
     console.log('[Create Order From Items] Pricing calculation:');
@@ -2123,13 +2175,25 @@ export class OrderService {
     // Phase 7.1: Create pricing breakdown snapshot
     const globalConfig = await this.globalConfigService.getGlobalConfig();
     const marginStrategyName = `targetMargin_${(globalConfig.targetMargin * 100).toFixed(0)}%`;
+    const appliedDiscountRate = Number(pricing.discountRate ?? 1.0);
+    const originalProductPrice = this.roundMoney(
+      pricing.originalProductPrice ??
+        (appliedDiscountRate > 0 && appliedDiscountRate < 1
+          ? pricing.productPrice / appliedDiscountRate
+          : pricing.productPrice),
+    );
+    const roundedProductPrice = this.roundMoney(pricing.productPrice);
+    const roundedDiscountAmount = this.roundMoney(
+      Math.max(0, originalProductPrice - roundedProductPrice),
+    );
+    const roundedOriginalTotal = this.roundMoney(originalProductPrice + amountShipping);
     const pricingBreakdownSnapshot = new PricingBreakdownSnapshot(
       pricing.costIngredients,
       pricing.costPackaging,
       pricing.costLabor,
       pricing.costOverhead,
       pricing.totalProductCost,
-      pricing.productPrice,
+      roundedProductPrice,
       shippingFee,
       amountTotal,
       shippingTemplateId,
@@ -2137,6 +2201,10 @@ export class OrderService {
       new Date(),
       null, // ingredientPriceVersionHash - not available in in-memory repos
       pricing.ingredientDetails, // 保存原料详情，用于采购清单
+      originalProductPrice,
+      appliedDiscountRate,
+      roundedDiscountAmount,
+      roundedOriginalTotal,
     );
 
     const order = new Order(
@@ -2347,8 +2415,13 @@ export class OrderService {
 
   async previewPricing(dto: CreateOrderDraftDto): Promise<{
     amountProduct: number;
+    originalAmountProduct?: number;
     amountShipping: number;
     amountTotal: number;
+    originalAmountTotal?: number;
+    discountRate?: number;
+    discountAmount?: number;
+    discountTag?: string;
     snapshotId?: string; // ✅ 新增：快照ID
     pricingBreakdown?: {
       costIngredients: number;
@@ -2357,6 +2430,9 @@ export class OrderService {
       costOverhead: number;
       totalProductCost: number;
       productPrice: number;
+      originalProductPrice?: number;
+      discountRate?: number;
+      discountAmount?: number;
       weightPackagingG?: number;
       ingredientDetails?: Array<{
         name: string;
@@ -2508,6 +2584,21 @@ export class OrderService {
     // Use frontend-provided cycleDays and dailyIntakeG if available
     const days = itemDto.cycleDays ?? packageInput.packageCount;
     const dailyG = itemDto.dailyIntakeG ?? packageInput.quantityG / days;
+    const expectedDailyIntakeG = await this.computeDogDailyIntakeForRecipe(
+      dog,
+      recipe,
+    );
+    const discountResolution = resolveOrderCycleDiscount({
+      cycleDays: itemDto.cycleDays,
+      quantityG: packageInput.quantityG,
+      packageCount: packageInput.packageCount,
+      packageSpecG: packageInput.packageSpecG,
+      packagePlan: packageInput.packagePlan,
+      expectedMealsPerDay: dog.mealsPerDay || 2,
+      expectedDailyIntakeG,
+      minOrderWeightG: globalConfig.minOrderWeightG,
+      globalConfig,
+    });
 
     const pricing = await this.pricingService.calculateOrderPrice({
       dog: {
@@ -2521,7 +2612,7 @@ export class OrderService {
       },
       dailyG,
       days,
-      discountRate: 1.0,
+      discountRate: discountResolution.discountRate,
       globalConfig,
       totalNetFoodWeightG: packageInput.quantityG,
       packagePlan: packageInput.hasExplicitPackagePlan
@@ -2562,6 +2653,7 @@ export class OrderService {
     // Debug logging for pricing comparison
     console.log('[PreviewPricing] Pricing calculation:');
     console.log('  productPrice:', pricing.productPrice);
+    console.log('  discountRate:', discountResolution.discountRate);
     console.log('  shippingFee:', shippingFee);
     console.log('  amountTotal:', pricing.productPrice + shippingFee);
     console.log('  Input params:', {
@@ -2578,28 +2670,11 @@ export class OrderService {
      * 定制费抵扣成品货款已于 2026-10-20 整体取消：
      * 报价就是货款 + 运费，不再计算、记录或返回任何抵扣字段。
      */
-    const amountProduct = this.roundMoney(pricing.productPrice);
-    const amountShipping = this.roundMoney(shippingFee);
-
-    const pricingResult = {
-      amountProduct,
-      amountShipping,
-      amountTotal: this.roundMoney(amountProduct + amountShipping),
-      pricingBreakdown: {
-        costIngredients: pricing.costIngredients,
-        costPackaging: pricing.costPackaging,
-        costLabor: pricing.costLabor,
-        costOverhead: pricing.costOverhead,
-        totalProductCost: pricing.totalProductCost,
-        // 成本口径的原始货款：成本与毛利按它解释，不能被售价口径改写
-        productPrice: pricing.productPrice,
-        weightPackagingG: pricing.weightPackagingG,
-        ingredientDetails: pricing.ingredientDetails,
-        packagingDetails: pricing.packagingDetails,
-        laborDetails: pricing.laborDetails,
-        overheadDetails: pricing.overheadDetails,
-      },
-    };
+    const pricingResult = this.buildDiscountedPricingResult(
+      pricing,
+      shippingFee,
+      discountResolution,
+    );
 
     if (isNonPersistingPreview) {
       return pricingResult;
@@ -2635,6 +2710,572 @@ export class OrderService {
     return {
       ...pricingResult,
       snapshotId: snapshot.id, // 返回快照ID
+    };
+  }
+
+  /**
+   * 一次算清 7天 / 15天 / 30天三档标准备餐周期报价（供小程序订购页展示与秒切，不生成下单快照）。
+   */
+  async previewStandardCycleTiers(dto: {
+    customerId: string;
+    dogId: string;
+    recipeId: string;
+    addressId?: string | null;
+  }) {
+    const dog = await this.dogRepository.findById(dto.dogId);
+    if (!dog) {
+      throw new NotFoundException(`Dog not found: ${dto.dogId}`);
+    }
+    if (dog.ownerId && dto.customerId && dog.ownerId !== dto.customerId) {
+      throw new NotFoundException(`Dog not found: ${dto.dogId}`);
+    }
+
+    const weightKg = Number((dog as any).currentWeightKg);
+    if (!Number.isFinite(weightKg) || weightKg <= 0) {
+      throw new BadRequestException('狗狗档案缺少体重，无法计算报价');
+    }
+
+    const { recipe, globalConfig, pricingRecipeItems } =
+      await this.loadRecipePricingContext(dto.recipeId);
+    const energyDensity = Number(recipe.energyDensityKcalPerKg);
+    if (!Number.isFinite(energyDensity) || energyDensity <= 0) {
+      throw new BadRequestException('食谱缺少能量密度，无法计算报价');
+    }
+
+    const dailyIntakeG = await this.computeDogDailyIntakeForRecipe(dog, recipe);
+    if (!dailyIntakeG || dailyIntakeG <= 0) {
+      throw new BadRequestException('无法计算狗狗每日喂食量，请检查狗狗档案');
+    }
+
+    const mealsPerDay = Math.max(1, Math.floor(Number(dog.mealsPerDay) || 2));
+    const perMealG = Math.max(30, Math.round(dailyIntakeG / mealsPerDay));
+    const minOrderWeightG = Number(globalConfig.minOrderWeightG || 1000);
+
+    const cycles = await Promise.all(
+      STANDARD_CYCLE_DAYS.map((days) =>
+        this.evaluateStandardCycleTier({
+          days,
+          dailyIntakeG,
+          mealsPerDay,
+          perMealG,
+          minOrderWeightG,
+          recipe,
+          pricingRecipeItems,
+          globalConfig,
+        }),
+      ),
+    );
+
+    const hasAvailableTier = cycles.some((tier) => tier.minOrderMet);
+    const boostPlan = !hasAvailableTier
+      ? await this.evaluateBoostPlanForUltraSmallDog({
+          dailyIntakeG,
+          mealsPerDay,
+          perMealG,
+          minOrderWeightG,
+          recipe,
+          pricingRecipeItems,
+          globalConfig,
+        })
+      : null;
+
+    return {
+      dogId: dog.id,
+      recipeId: recipe.id,
+      dailyIntakeG: perMealG * mealsPerDay,
+      rawDailyIntakeG: dailyIntakeG,
+      perMealG,
+      mealsPerDay,
+      minOrderWeightG,
+      cycle15DiscountRate: normalizeCycleDiscountRate(
+        globalConfig.cycle15DiscountRate,
+        DEFAULT_CYCLE_15_DISCOUNT_RATE,
+      ),
+      cycle30DiscountRate: normalizeCycleDiscountRate(
+        globalConfig.cycle30DiscountRate,
+        DEFAULT_CYCLE_30_DISCOUNT_RATE,
+      ),
+      cycles,
+      boostPlan,
+    };
+  }
+
+  /**
+   * 未建档新客体型估算报价（只展示参考，不生成可下单快照）。
+   * 基准犬只：3 岁健康已绝育成年犬，BCS 5/9，正常活动量，不扣零食，每日 2 餐；
+   * 体型分三档：小型犬 5kg / 中型犬 12kg / 大型犬 25kg。
+   */
+  async previewGuestEstimate(dto: {
+    recipeId: string;
+    sizeCategory?: 'SMALL' | 'MEDIUM' | 'LARGE';
+    shareToken?: string | null;
+  }) {
+    const recipe = await this.resolveGuestVisibleRecipe(
+      dto.recipeId,
+      dto.shareToken,
+    );
+    await this.assertRecipeOrderableAsFinishedFood(recipe);
+
+    const energyDensity = Number(recipe.energyDensityKcalPerKg);
+    if (!Number.isFinite(energyDensity) || energyDensity <= 0) {
+      throw new BadRequestException('食谱缺少能量密度，无法计算参考报价');
+    }
+
+    const { globalConfig, pricingRecipeItems } =
+      await this.loadRecipePricingItemsOnly(recipe);
+    const minOrderWeightG = Number(globalConfig.minOrderWeightG || 1000);
+    const asOf = new Date();
+    const benchmarkBirthday = new Date(asOf);
+    benchmarkBirthday.setFullYear(benchmarkBirthday.getFullYear() - 3);
+
+    const sizeEstimates = await Promise.all(
+      GUEST_BENCHMARKS.map(async (benchmark) => {
+        const { dailyIntakeG, mealsPerDay } = computeGuestBenchmarkEnergy(
+          benchmark,
+          energyDensity,
+          benchmarkBirthday,
+        );
+        const perMealG = Math.max(30, Math.round(dailyIntakeG / mealsPerDay));
+
+        const cycles = await Promise.all(
+          STANDARD_CYCLE_DAYS.map((days) =>
+            this.evaluateStandardCycleTier({
+              days,
+              dailyIntakeG,
+              mealsPerDay,
+              perMealG,
+              minOrderWeightG,
+              recipe,
+              pricingRecipeItems,
+              globalConfig,
+              includeIngredientDetails: true,
+            }),
+          ),
+        );
+
+        return {
+          sizeCategory: benchmark.sizeCategory,
+          label: benchmark.label,
+          approxWeightText: benchmark.approxWeightText,
+          weightKg: benchmark.weightKg,
+          mealsPerDay,
+          dailyIntakeG: perMealG * mealsPerDay,
+          rawDailyIntakeG: dailyIntakeG,
+          perMealG,
+          minOrderWeightG,
+          cycles,
+        };
+      }),
+    );
+
+    const activeSize = dto.sizeCategory ?? 'SMALL';
+    return {
+      recipeId: recipe.id,
+      activeSize,
+      minOrderWeightG,
+      energyDensityKcalPerKg: energyDensity,
+      cycle15DiscountRate: normalizeCycleDiscountRate(
+        globalConfig.cycle15DiscountRate,
+        DEFAULT_CYCLE_15_DISCOUNT_RATE,
+      ),
+      cycle30DiscountRate: normalizeCycleDiscountRate(
+        globalConfig.cycle30DiscountRate,
+        DEFAULT_CYCLE_30_DISCOUNT_RATE,
+      ),
+      disclaimer:
+        '按 3 岁健康已绝育成年犬（标准体况、正常活动量、每日 2 餐）估算参考，建档后按爱犬实际需求精准配餐。',
+      sizes: sizeEstimates,
+    };
+  }
+
+  private async resolveGuestVisibleRecipe(
+    recipeId: string,
+    shareToken?: string | null,
+  ) {
+    if (this.prisma?.recipe?.findFirst) {
+      const latestPublished = await this.prisma.recipe.findFirst({
+        where: {
+          recipeId,
+          status: RecipeStatus.PUBLIC,
+          isCustomRecipe: false,
+          AND: [
+            {
+              OR: [
+                { seriesId: null },
+                {
+                  series: {
+                    is: {
+                      businessStatus: RecipeSeriesBusinessStatus.PUBLIC,
+                      status: RecipeSeriesStatus.ACTIVE,
+                      deletedAt: null,
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        orderBy: { version: 'desc' },
+        select: { version: true },
+      });
+      if (latestPublished && this.recipeRepository.findByIdAndVersion) {
+        const published = await this.recipeRepository.findByIdAndVersion(
+          recipeId,
+          latestPublished.version,
+        );
+        if (published) {
+          return published;
+        }
+      }
+    }
+
+    const recipe = await this.recipeRepository.findById(recipeId);
+    if (!recipe || (recipe as any).isCustomRecipe) {
+      throw new NotFoundException(`Recipe not found: ${recipeId}`);
+    }
+
+    if (recipe.status && recipe.status !== RecipeStatus.PUBLIC) {
+      if (!shareToken || !this.prisma?.recipeShareToken?.findFirst) {
+        throw new NotFoundException(`Recipe not found: ${recipeId}`);
+      }
+      const tokenRecord = await this.prisma.recipeShareToken.findFirst({
+        where: {
+          recipe: { recipeId: recipe.id },
+          token: shareToken,
+          expiresAt: { gt: new Date() },
+        },
+      });
+      if (!tokenRecord) {
+        throw new NotFoundException(`Recipe not found: ${recipeId}`);
+      }
+    }
+
+    return recipe;
+  }
+
+  private async loadRecipePricingContext(recipeId: string) {
+    const recipe = await this.recipeRepository.findById(recipeId);
+    if (!recipe) {
+      throw new NotFoundException(`Recipe not found: ${recipeId}`);
+    }
+    await this.assertRecipeOrderableAsFinishedFood(recipe);
+    const { globalConfig, pricingRecipeItems } =
+      await this.loadRecipePricingItemsOnly(recipe);
+    return { recipe, globalConfig, pricingRecipeItems };
+  }
+
+  private async loadRecipePricingItemsOnly(recipe: {
+    id: string;
+    items?: any[];
+  }) {
+    const recipeItems = recipe.items || [];
+    const ingredientMap = await this.resolveOrderRecipeIngredientMap({
+      recipeItems,
+      useSupplementProcurementAlternatives: false,
+    });
+    const prepMethodMap = await this.loadPreparationMethodNameMap(
+      recipeItems.map((item) => item.preparationMethod),
+    );
+    const pricingRecipeItems: PricingRecipeItem[] = recipeItems.map((ri) => {
+      const ingredient = ingredientMap.get(ri.ingredientId);
+      if (!ingredient) {
+        throw new NotFoundException(`Ingredient not found: ${ri.ingredientId}`);
+      }
+      const prepMethodText =
+        resolvePreparationMethodText(ri.preparationMethod, prepMethodMap, {
+          preserveUnresolvedLegacy: false,
+        }) ?? null;
+
+      return {
+        id: (ri as any).id,
+        ingredientId: ingredient.id,
+        ingredient,
+        preparationMethod: prepMethodText,
+        ratioPercent: ri.ratioPercent ?? null,
+        exampleWeight: ri.exampleWeight ?? null,
+        nutrientTargetKey: ri.nutrientTargetKey ?? null,
+        nutrientTargetValue: ri.nutrientTargetValue ?? null,
+        supplementTargets: ri.supplementTargets ?? null,
+      };
+    });
+    const globalConfig = await this.globalConfigService.getGlobalConfig();
+    return { globalConfig, pricingRecipeItems };
+  }
+
+  private async computeDogDailyIntakeForRecipe(
+    dog: Dog,
+    recipe: { energyDensityKcalPerKg?: number | null },
+  ): Promise<number | null> {
+    const weightKg = Number((dog as any)?.currentWeightKg);
+    if (
+      !dog ||
+      !Number.isFinite(weightKg) ||
+      weightKg <= 0 ||
+      !dog.birthday ||
+      typeof recipe?.energyDensityKcalPerKg !== 'number' ||
+      !Number.isFinite(recipe.energyDensityKcalPerKg) ||
+      recipe.energyDensityKcalPerKg <= 0
+    ) {
+      return null;
+    }
+
+    try {
+      const dogCalcResult = calculateDogEnergy(
+        dog,
+        recipe.energyDensityKcalPerKg,
+        await this.loadDogBreed(dog.breedId),
+      );
+      const finalKcal = await this.resolvePlanAwareFinalKcal(
+        dog.id,
+        dogCalcResult,
+      );
+      return calculateDailyIntakeG(
+        finalKcal,
+        recipe.energyDensityKcalPerKg,
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  private buildDiscountedPricingResult(
+    pricing: {
+      costIngredients: number;
+      costPackaging: number;
+      costLabor: number;
+      costOverhead: number;
+      totalProductCost: number;
+      productPrice: number;
+      originalProductPrice?: number;
+      weightPackagingG?: number;
+      ingredientDetails?: any[];
+      packagingDetails?: any;
+      laborDetails?: any;
+      overheadDetails?: any;
+    },
+    shippingFee: number,
+    discountResolution: OrderCycleDiscountResolution,
+  ) {
+    const rate = Number(discountResolution.discountRate || 1.0);
+    const originalProductRaw =
+      pricing.originalProductPrice !== undefined
+        ? pricing.originalProductPrice
+        : rate > 0 && rate < 1
+          ? pricing.productPrice / rate
+          : pricing.productPrice;
+    const originalAmountProduct = this.roundMoney(originalProductRaw);
+    const amountProduct = this.roundMoney(pricing.productPrice);
+    const amountShipping = this.roundMoney(shippingFee);
+    const amountTotal = this.roundMoney(amountProduct + amountShipping);
+    const originalAmountTotal = this.roundMoney(
+      originalAmountProduct + amountShipping,
+    );
+    const discountAmount = this.roundMoney(
+      Math.max(0, originalAmountProduct - amountProduct),
+    );
+
+    return {
+      amountProduct,
+      originalAmountProduct,
+      amountShipping,
+      amountTotal,
+      originalAmountTotal,
+      discountRate: rate,
+      discountAmount,
+      discountTag: discountResolution.discountTag,
+      pricingBreakdown: {
+        costIngredients: pricing.costIngredients,
+        costPackaging: pricing.costPackaging,
+        costLabor: pricing.costLabor,
+        costOverhead: pricing.costOverhead,
+        totalProductCost: pricing.totalProductCost,
+        productPrice: amountProduct,
+        originalProductPrice: originalAmountProduct,
+        discountRate: rate,
+        discountAmount,
+        weightPackagingG: pricing.weightPackagingG,
+        ingredientDetails: pricing.ingredientDetails,
+        packagingDetails: pricing.packagingDetails,
+        laborDetails: pricing.laborDetails,
+        overheadDetails: pricing.overheadDetails,
+      },
+    };
+  }
+
+  private async evaluateStandardCycleTier(params: {
+    days: number;
+    dailyIntakeG: number;
+    mealsPerDay: number;
+    perMealG: number;
+    minOrderWeightG: number;
+    recipe: any;
+    pricingRecipeItems: PricingRecipeItem[];
+    globalConfig: any;
+    includeIngredientDetails?: boolean;
+  }) {
+    const {
+      days,
+      dailyIntakeG,
+      mealsPerDay,
+      perMealG,
+      minOrderWeightG,
+      recipe,
+      pricingRecipeItems,
+      globalConfig,
+      includeIngredientDetails = false,
+    } = params;
+    const packageSpecG = perMealG;
+    const packageCount = mealsPerDay * days;
+    const totalGrams = packageSpecG * packageCount;
+    const discountRate = resolveConfiguredCycleDiscountRate(days, globalConfig);
+    const discountTag = formatCycleDiscountTag(discountRate);
+    const minOrderMet = totalGrams >= minOrderWeightG;
+
+    if (!minOrderMet) {
+      return {
+        days,
+        packageSpecG,
+        packageCount,
+        totalGrams,
+        minOrderMet: false,
+        shortfallG: Math.max(0, minOrderWeightG - totalGrams),
+        discountRate,
+        discountTag,
+        originalAmountProduct: null,
+        amountProduct: null,
+        amountShipping: null,
+        amountTotal: null,
+        originalAmountTotal: null,
+        discountAmount: 0,
+        perBagPrice: null,
+        ...(includeIngredientDetails ? { ingredientDetails: [] } : {}),
+      };
+    }
+
+    const pricing = await this.pricingService.calculateOrderPrice({
+      dog: { mealsPerDay },
+      recipe: {
+        id: recipe.id,
+        productionLossRate: recipe.productionLossRate,
+        batchLaborHours: recipe.batchLaborHours || 2.0,
+        items: pricingRecipeItems,
+      },
+      dailyG: dailyIntakeG,
+      days,
+      discountRate,
+      globalConfig,
+      totalNetFoodWeightG: totalGrams,
+      packagePlan: [{ packageSpecG, packageCount }],
+      totalPacks: packageCount,
+      singlePackSpecG: packageSpecG,
+    });
+
+    const shippingResult =
+      await this.shippingService.calculateShippingFeePreview({
+        totalWeightG: totalGrams + (pricing.weightPackagingG || 0),
+        shippingTemplateId: null,
+      });
+
+    const summary = this.buildDiscountedPricingResult(
+      pricing,
+      shippingResult.amountShipping,
+      {
+        discountRate,
+        discountTag,
+        eligible: discountRate < 1,
+      },
+    );
+
+    return {
+      days,
+      packageSpecG,
+      packageCount,
+      totalGrams,
+      minOrderMet: true,
+      shortfallG: 0,
+      discountRate: summary.discountRate,
+      discountTag: summary.discountTag,
+      originalAmountProduct: summary.originalAmountProduct,
+      amountProduct: summary.amountProduct,
+      amountShipping: summary.amountShipping,
+      amountTotal: summary.amountTotal,
+      originalAmountTotal: summary.originalAmountTotal,
+      discountAmount: summary.discountAmount,
+      perBagPrice: this.roundMoney(summary.amountTotal / packageCount),
+      ...(includeIngredientDetails
+        ? { ingredientDetails: pricing.ingredientDetails || [] }
+        : {}),
+    };
+  }
+
+  private async evaluateBoostPlanForUltraSmallDog(params: {
+    dailyIntakeG: number;
+    mealsPerDay: number;
+    perMealG: number;
+    minOrderWeightG: number;
+    recipe: any;
+    pricingRecipeItems: PricingRecipeItem[];
+    globalConfig: any;
+  }) {
+    const {
+      dailyIntakeG,
+      mealsPerDay,
+      perMealG,
+      minOrderWeightG,
+      recipe,
+      pricingRecipeItems,
+      globalConfig,
+    } = params;
+    const minSpec = Math.max(40, perMealG);
+    const maxSpec = Math.max(minSpec + 40, 100);
+    let packageSpecG = minSpec;
+    let packageCount = Math.ceil(minOrderWeightG / minSpec);
+
+    for (let spec = minSpec; spec <= maxSpec; spec += 1) {
+      if (minOrderWeightG % spec === 0 && minOrderWeightG / spec <= 35) {
+        packageSpecG = spec;
+        packageCount = minOrderWeightG / spec;
+        break;
+      }
+    }
+
+    const totalGrams = packageSpecG * packageCount;
+    const pricing = await this.pricingService.calculateOrderPrice({
+      dog: { mealsPerDay },
+      recipe: {
+        id: recipe.id,
+        productionLossRate: recipe.productionLossRate,
+        batchLaborHours: recipe.batchLaborHours || 2.0,
+        items: pricingRecipeItems,
+      },
+      dailyG: dailyIntakeG,
+      days: Math.max(1, Math.round(totalGrams / Math.max(1, dailyIntakeG))),
+      discountRate: 1.0,
+      globalConfig,
+      totalNetFoodWeightG: totalGrams,
+      packagePlan: [{ packageSpecG, packageCount }],
+      totalPacks: packageCount,
+      singlePackSpecG: packageSpecG,
+    });
+    const shippingResult =
+      await this.shippingService.calculateShippingFeePreview({
+        totalWeightG: totalGrams + (pricing.weightPackagingG || 0),
+        shippingTemplateId: null,
+      });
+    const summary = this.buildDiscountedPricingResult(
+      pricing,
+      shippingResult.amountShipping,
+      { discountRate: 1.0, discountTag: '', eligible: false },
+    );
+
+    return {
+      packageSpecG,
+      packageCount,
+      totalGrams,
+      amountProduct: summary.amountProduct,
+      amountShipping: summary.amountShipping,
+      amountTotal: summary.amountTotal,
+      perBagPrice: this.roundMoney(summary.amountTotal / packageCount),
     };
   }
 
@@ -2777,8 +3418,26 @@ export class OrderService {
       'Platform service supports food safety, R&D, and operations',
     ];
 
+    const appliedRate = Number(snapshot.discountRate ?? 1.0);
+    const originalProductPrice =
+      snapshot.originalProductPrice ?? snapshot.productPrice;
+    const discountAmount =
+      snapshot.discountAmount ??
+      Math.max(0, Math.round((originalProductPrice - snapshot.productPrice) * 100) / 100);
+    const originalTotalPrice =
+      snapshot.originalTotalPrice ??
+      Math.round((originalProductPrice + snapshot.shippingFee) * 100) / 100;
+
     return {
       productPrice: snapshot.productPrice,
+      ...(appliedRate < 1
+        ? {
+            originalProductPrice,
+            discountRate: appliedRate,
+            discountAmount,
+            originalTotalPrice,
+          }
+        : {}),
       shippingFee: snapshot.shippingFee,
       totalPrice: snapshot.totalPrice,
       costIngredients: snapshot.costIngredients,

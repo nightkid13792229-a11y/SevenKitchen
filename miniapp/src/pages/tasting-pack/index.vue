@@ -124,7 +124,7 @@
       <view class="footer">
         <view class="footer-price">
           <text class="footer-amount">¥{{ amountTotal }}</text>
-          <text class="footer-sub">{{ sets }} 套 · 含运费</text>
+          <text class="footer-sub">{{ sets }} 套 · {{ quote ? '含运费' : '运费结算时计算' }}</text>
         </view>
         <view
           class="buy-btn"
@@ -168,8 +168,16 @@ const maxSets = computed(() => {
   if (!pack.value) return 1;
   return Math.max(1, Math.min(pack.value.maxSetsPerOrder, pack.value.availableSets || 1));
 });
-const amountProduct = computed(() => quote.value?.amountProduct ?? 0);
-const amountTotal = computed(() => quote.value?.amountTotal ?? 0);
+const amountProduct = computed(
+  () =>
+    quote.value?.amountProduct ??
+    (pack.value ? round2(pack.value.unitPrice * sets.value) : 0),
+);
+const amountTotal = computed(
+  () =>
+    quote.value?.amountTotal ??
+    (pack.value ? round2(pack.value.unitPrice * sets.value) : 0),
+);
 const shippingText = computed(() => {
   if (!quote.value) return '结算时计算';
   return quote.value.amountShipping > 0
@@ -189,6 +197,10 @@ function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+function hasAuthSession(): boolean {
+  return Boolean(uni.getStorageSync('customer_id') || uni.getStorageSync('token'));
+}
+
 let packCode = '';
 
 async function load() {
@@ -198,7 +210,15 @@ async function load() {
     const res = await fetchTastingPackDetail(packCode);
     if (res.code === 0 && res.data?.pack) {
       pack.value = res.data.pack;
-      await refreshQuote();
+      if (hasAuthSession()) {
+        try {
+          await refreshQuote();
+        } catch {
+          quote.value = null;
+        }
+      } else {
+        quote.value = null;
+      }
     } else {
       pack.value = null;
       errorMessage.value = res.message || '试吃装不存在或已下架';
@@ -245,7 +265,13 @@ async function changeSets(delta: number) {
   const next = sets.value + delta;
   if (next < 1 || next > maxSets.value) return;
   sets.value = next;
-  await refreshQuote();
+  if (hasAuthSession()) {
+    try {
+      await refreshQuote();
+    } catch {
+      quote.value = null;
+    }
+  }
 }
 
 async function buyNow() {

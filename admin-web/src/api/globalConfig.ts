@@ -29,6 +29,10 @@ export interface GlobalConfig {
    * 只用于新建定制食谱时写进食谱；已有食谱与交付快照保持原值。
    */
   productionLossRate: number;
+  /** 15天装标准备餐周期折扣率（0.50–1.00，默认 0.98 即 98 折） */
+  cycle15DiscountRate?: number;
+  /** 30天装标准备餐周期折扣率（0.50–1.00，默认 0.95 即 95 折） */
+  cycle30DiscountRate?: number;
   ingredientPriceAutoApproveThreshold: number;
   defaultProductLabelId: string | null;
   defaultIcePackId: string | null;

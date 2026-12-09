@@ -654,6 +654,7 @@ const filterState = ref<FilterState>({
 })
 const SHELF_FILTER_STORAGE_KEY = 'home_shelf_filters_v1'
 const HOME_PENDING_LIFE_STAGE_FILTER_KEY = 'home_pending_life_stage_filter'
+const HOME_PENDING_AVOID_ALLERGEN_KEY = 'home_pending_avoid_allergen_filter'
 
 interface ShelfFilters {
   mainProteinNodeIds: string[]
@@ -679,6 +680,9 @@ function readShelfFilters(): ShelfFilters {
 
 const newFilters = ref<ShelfFilters>(readShelfFilters())
 const pendingLifeStageLabel = ref('')
+const pendingAvoidAllergenLabel = ref('')
+const pendingAvoidAllergenTerms = ref<string[]>([])
+const pendingAvoidAddedTagIds = ref<string[]>([])
 const activeLifeStageFilterLabel = computed(() => {
   const stage = filterState.value.selectedLifeStages[0]
   if (!stage) return ''
@@ -693,7 +697,12 @@ const allergenExcludedSummaryText = computed(() => {
         shelfOptions.total,
       ).matchedTagIds.filter((id) => newFilters.value.avoidTagIds.includes(id))
     : []
-  if (names.length === 0 && matchedAvoidTagIds.length === 0) return ''
+  if (names.length === 0 && matchedAvoidTagIds.length === 0 && !pendingAvoidAllergenLabel.value) {
+    return ''
+  }
+  if (pendingAvoidAllergenLabel.value && (names.length > 0 || newFilters.value.avoidTagIds.length > 0)) {
+    return pendingAvoidAllergenLabel.value
+  }
   if (allergenSuggestion.value && allergenSuggestion.value.allergenNames.length > 0) {
     return allergenSuggestion.value.allergenNames.join('、')
   }
@@ -1027,6 +1036,9 @@ function applyShelfDraft(): void {
   const nextExcluded = draftFilterState.value.excludedIngredients.join(',')
   if (shelfOpenSheet.value === 'avoid') {
     excludedFilterTouchedByUser.value = true
+    pendingAvoidAllergenLabel.value = ''
+    pendingAvoidAllergenTerms.value = []
+    pendingAvoidAddedTagIds.value = []
   }
   shelfSelected.mainProteinNodeIds = [...shelfDraft.mainProteinNodeIds]
   shelfSelected.needTagIds = [...shelfDraft.needTagIds]
@@ -1052,6 +1064,9 @@ function applyShelfDraft(): void {
 function resetShelfAll(): void {
   excludedFilterTouchedByUser.value = true
   pendingLifeStageLabel.value = ''
+  pendingAvoidAllergenLabel.value = ''
+  pendingAvoidAllergenTerms.value = []
+  pendingAvoidAddedTagIds.value = []
   filterState.value.selectedLifeStages = []
   filterState.value.excludedIngredients = []
   draftFilterState.value.selectedLifeStages = []
@@ -1074,21 +1089,27 @@ function clearLifeStageFilter(): void {
 
 function clearAllergenExclusion(): void {
   excludedFilterTouchedByUser.value = true
+  pendingAvoidAllergenLabel.value = ''
+  pendingAvoidAllergenTerms.value = []
   filterState.value.excludedIngredients = []
   draftFilterState.value.excludedIngredients = []
+  const removeTagSet = new Set<string>(pendingAvoidAddedTagIds.value)
   if (allergenSuggestion.value) {
     const { matchedTagIds } = matchAllergenAvoidTagIds(
       allergenSuggestion.value.profile,
       shelfOptions.avoid,
       shelfOptions.total,
     )
-    if (matchedTagIds.length > 0) {
-      shelfSelected.avoidTagIds = shelfSelected.avoidTagIds.filter(
-        (id) => !matchedTagIds.includes(id),
-      )
-      persistShelf()
-      newFilters.value = shelfSnapshot()
-    }
+    matchedTagIds.forEach((id) => removeTagSet.add(id))
+  }
+  pendingAvoidAddedTagIds.value = []
+  if (removeTagSet.size > 0) {
+    shelfSelected.avoidTagIds = shelfSelected.avoidTagIds.filter(
+      (id) => !removeTagSet.has(id),
+    )
+    shelfDraft.avoidTagIds = [...shelfSelected.avoidTagIds]
+    persistShelf()
+    newFilters.value = shelfSnapshot()
   }
   refreshRecipesWithFilters()
 }
@@ -1111,6 +1132,96 @@ function consumePendingLifeStageFilter(): boolean {
   }
 }
 
+function consumePendingAvoidAllergenFilter(): boolean {
+  try {
+    const pending = uni.getStorageSync(HOME_PENDING_AVOID_ALLERGEN_KEY)
+    if (!pending || typeof pending !== 'object') {
+      return false
+    }
+    uni.removeStorageSync(HOME_PENDING_AVOID_ALLERGEN_KEY)
+    const terms = Array.isArray(pending.terms)
+      ? pending.terms
+          .map((t: unknown) => String(t || '').trim())
+          .filter(Boolean)
+      : []
+    if (terms.length === 0) return false
+    pendingAvoidAllergenTerms.value = terms
+    pendingAvoidAllergenLabel.value =
+      String(pending.label || '').trim() || terms[0]
+    excludedFilterTouchedByUser.value = true
+    return applyPendingAvoidAllergenTerms()
+  } catch {
+    return false
+  }
+}
+
+function applyPendingAvoidAllergenTerms(): boolean {
+  const terms = pendingAvoidAllergenTerms.value
+  if (!terms.length) return false
+
+  let changed = false
+  const normalizedTerms = terms.map((t) => t.toLowerCase())
+  const matchedIngIds: string[] = []
+  for (const [name, ids] of Object.entries(ingredientNameToIds.value)) {
+    const lowerName = name.toLowerCase()
+    if (
+      normalizedTerms.some(
+        (term) =>
+          lowerName === term ||
+          (term.length >= 2 && lowerName.includes(term)) ||
+          (lowerName.length >= 2 && term.includes(lowerName)),
+      )
+    ) {
+      matchedIngIds.push(...ids)
+    }
+  }
+  if (matchedIngIds.length > 0) {
+    const mergedIds = Array.from(
+      new Set([...filterState.value.excludedIngredients, ...matchedIngIds]),
+    )
+    if (mergedIds.length !== filterState.value.excludedIngredients.length) {
+      changed = true
+    }
+    filterState.value.excludedIngredients = mergedIds
+    draftFilterState.value.excludedIngredients = [...mergedIds]
+  }
+
+  if (shelfOptions.avoid.length > 0) {
+    const matchedTagIds: string[] = []
+    for (const opt of shelfOptions.avoid) {
+      const labelLower = String(opt.label || '').trim().toLowerCase()
+      if (!labelLower) continue
+      const hit = normalizedTerms.some(
+        (term) =>
+          labelLower === term ||
+          (labelLower.length >= 2 && term.includes(labelLower)) ||
+          (term.length >= 2 && labelLower.includes(term)) ||
+          (opt.parentId && labelLower.length === 1 && term.startsWith(labelLower)),
+      )
+      if (hit && !matchedTagIds.includes(opt.value)) {
+        matchedTagIds.push(opt.value)
+      }
+    }
+    if (matchedTagIds.length > 0) {
+      pendingAvoidAddedTagIds.value = Array.from(
+        new Set([...pendingAvoidAddedTagIds.value, ...matchedTagIds]),
+      )
+      const mergedTags = Array.from(
+        new Set([...shelfSelected.avoidTagIds, ...matchedTagIds]),
+      )
+      if (mergedTags.length !== shelfSelected.avoidTagIds.length) {
+        changed = true
+      }
+      shelfSelected.avoidTagIds = mergedTags
+      shelfDraft.avoidTagIds = [...mergedTags]
+      persistShelf()
+      newFilters.value = shelfSnapshot()
+    }
+  }
+
+  return changed
+}
+
 async function loadShelfOptions(): Promise<void> {
   shelfOptionsLoading.value = true
   shelfOptionsError.value = false
@@ -1130,6 +1241,9 @@ async function loadShelfOptions(): Promise<void> {
     shelfOptions.needs = Array.isArray(res.data.needs) ? res.data.needs : []
     shelfOptions.avoid = Array.isArray(res.data.avoid) ? res.data.avoid : []
     shelfOptions.total = Number(res.data.total || 0)
+    if (applyPendingAvoidAllergenTerms() && hasMountedHome.value) {
+      refreshRecipesWithFilters()
+    }
     void loadAllergenSuggestion()
   } catch {
     shelfOptionsError.value = true
@@ -1340,6 +1454,7 @@ onMounted(() => {
   }
 
   consumePendingLifeStageFilter()
+  consumePendingAvoidAllergenFilter()
 
   // 【修复】先加载筛选项（包含健康标签映射），再加载食谱
   // 这样可以确保在渲染食谱标签时，映射表已经准备好了
@@ -1400,13 +1515,14 @@ onShow(() => {
   loadHomeHeaderBackground()
 
   const hasPendingLifeStage = consumePendingLifeStageFilter()
+  const hasPendingAvoid = consumePendingAvoidAllergenFilter()
   const recipeStatsDirty = uni.getStorageSync(HOME_RECIPE_STATS_DIRTY_KEY)
   if (recipeStatsDirty) {
     uni.removeStorageSync(HOME_RECIPE_STATS_DIRTY_KEY)
     ensureHealthTagMappingLoaded().finally(() => {
       loadRecipes(true)
     })
-  } else if (hasPendingLifeStage) {
+  } else if (hasPendingLifeStage || hasPendingAvoid) {
     refreshRecipesWithFilters()
   }
 })
@@ -1648,6 +1764,10 @@ function loadFilterOptions(): Promise<void> {
       }
       ingredientNameMap.value = nameMap
       ingredientNameToIds.value = nameToIds
+
+      if (applyPendingAvoidAllergenTerms() && hasMountedHome.value) {
+        refreshRecipesWithFilters()
+      }
 
       // 筛选项（含食材名→ID 映射）就绪后才能把过敏档案套进来
       void loadAllergenSuggestion()

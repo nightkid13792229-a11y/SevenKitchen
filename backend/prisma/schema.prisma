@@ -2313,6 +2313,10 @@ model GlobalConfig {
   /// 健康报告识别（疫苗本 / 体检 / 病历 / 过敏报告）的**全局每日上限**（B5）。
   /// 0 = 不限量。判断发生在调模型**之前**：超了直接拒绝，一分钱不花 ✓。
   healthExtractionDailyLimit           Int      @default(500) @map("health_extraction_daily_limit")
+  /// 15 天装标准备餐周期商品价折扣率（默认 0.98 即 98 折，可配置区间 0.50–1.00；运费不打折）
+  cycle15DiscountRate                  Decimal  @default(0.98) @map("cycle_15_discount_rate") @db.Decimal(5, 4)
+  /// 30 天装标准备餐周期商品价折扣率（默认 0.95 即 95 折，可配置区间 0.50–1.00；运费不打折）
+  cycle30DiscountRate                  Decimal  @default(0.95) @map("cycle_30_discount_rate") @db.Decimal(5, 4)
 
   @@map("global_config")
 }

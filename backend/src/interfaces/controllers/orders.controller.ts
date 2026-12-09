@@ -64,6 +64,8 @@ import {
   PricingPreviewRequestDto,
   PricingPreviewResponseDto,
   PricingBreakdownResponseDto,
+  CyclesPricingPreviewRequestDto,
+  GuestPricingEstimateRequestDto,
 } from '../dto/orders/pricing-preview.dto';
 import { SharePhotosResponseDto } from '../dto/orders/share-photos.dto';
 import { ApiResponseDto } from '../dto/common/response.dto';
@@ -803,6 +805,11 @@ export class OrdersController {
       costOverhead: snapshot.costOverhead,
       totalProductCost: snapshot.totalProductCost,
       productPrice: snapshot.productPrice,
+      originalProductPrice:
+        snapshot.originalProductPrice ?? snapshot.productPrice,
+      discountRate: snapshot.discountRate ?? 1.0,
+      discountAmount: snapshot.discountAmount ?? 0,
+      originalTotalPrice: snapshot.originalTotalPrice ?? snapshot.totalPrice,
       shippingFee: snapshot.shippingFee,
       totalPrice: snapshot.totalPrice,
       shippingTemplateId: snapshot.shippingTemplateId,
@@ -1059,78 +1066,155 @@ export class OrdersController {
 
       return ApiResponseDto.success(preview);
     } catch (error) {
-      // Determine if this is a validation error (expected user-input issue) vs system error
-      const isValidationError =
-        error instanceof BadRequestException ||
-        (error &&
-          typeof error === 'object' &&
-          'response' in error &&
-          typeof error.response === 'object' &&
-          error.response !== null &&
-          'message' in error.response &&
-          'statusCode' in error.response &&
-          error.response.statusCode === 400);
-
-      // Log validation errors at WARN level (expected user-input state)
-      // Log system errors at ERROR level (unexpected failures)
-      if (isValidationError) {
-        console.warn(
-          `[${correlationId}] Pricing preview validation failure (expected user-input state)`,
-          {
-            customerId,
-            orderType: requestDto.type,
-            error: error instanceof Error ? error.message : String(error),
-          },
-        );
-      } else {
-        console.error(`[${correlationId}] Pricing preview error`, {
+      return this.handlePricingPreviewError(
+        correlationId,
+        {
           customerId,
           orderType: requestDto.type,
-          error: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack : undefined,
           requestBody: JSON.stringify(requestDto, null, 2),
-        });
-      }
-
-      // Handle known exceptions
-      if (error instanceof NotFoundException) {
-        return ApiResponseDto.error(404, error.message);
-      }
-
-      // Handle validation errors (from class-validator)
-      if (
-        error &&
-        typeof error === 'object' &&
-        'response' in error &&
-        typeof error.response === 'object' &&
-        error.response !== null &&
-        'message' in error.response
-      ) {
-        const validationMessage = Array.isArray(error.response.message)
-          ? error.response.message.join(', ')
-          : String(error.response.message);
-        return ApiResponseDto.error(
-          422,
-          `Validation error: ${validationMessage}`,
-        );
-      }
-
-      // Handle domain validation errors
-      if (
-        error &&
-        typeof error === 'object' &&
-        'message' in error &&
-        typeof error.message === 'string'
-      ) {
-        return ApiResponseDto.error(400, error.message);
-      }
-
-      // Unknown error - return generic message (don't leak internal details)
-      return ApiResponseDto.error(
-        500,
-        'An error occurred while calculating pricing. Please try again.',
+        },
+        error,
       );
     }
+  }
+
+  @Post('pricing/cycles-preview')
+  @UseGuards(AuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Preview 7/15/30-day tiered cycle pricing for a dog & recipe',
+  })
+  @ApiSecurity('X-Customer-Id')
+  @ApiBody({ type: CyclesPricingPreviewRequestDto })
+  async previewCyclesPricing(
+    @Body() requestDto: CyclesPricingPreviewRequestDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    const correlationId = `cycles-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    try {
+      const result = await this.orderService.previewStandardCycleTiers({
+        customerId: user.customerId,
+        dogId: requestDto.dogId,
+        recipeId: requestDto.recipeId,
+        addressId: requestDto.addressId,
+      });
+      return ApiResponseDto.success(result);
+    } catch (error) {
+      return this.handlePricingPreviewError(
+        correlationId,
+        {
+          customerId: user.customerId,
+          orderType: 'CYCLES_PREVIEW',
+          requestBody: JSON.stringify(requestDto, null, 2),
+        },
+        error,
+      );
+    }
+  }
+
+  @Post('pricing/guest-estimate')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Estimate 7/15/30-day prices by body size (SMALL/MEDIUM/LARGE) for unprofiled guests',
+  })
+  @ApiBody({ type: GuestPricingEstimateRequestDto })
+  async previewGuestEstimate(@Body() requestDto: GuestPricingEstimateRequestDto) {
+    const correlationId = `guest-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    try {
+      const result = await this.orderService.previewGuestEstimate({
+        recipeId: requestDto.recipeId,
+        sizeCategory: requestDto.sizeCategory,
+        shareToken: requestDto.shareToken,
+      });
+      return ApiResponseDto.success(result);
+    } catch (error) {
+      return this.handlePricingPreviewError(
+        correlationId,
+        {
+          customerId: 'guest',
+          orderType: 'GUEST_ESTIMATE',
+          requestBody: JSON.stringify(requestDto, null, 2),
+        },
+        error,
+      );
+    }
+  }
+
+  private handlePricingPreviewError(
+    correlationId: string,
+    context: {
+      customerId: string;
+      orderType: string;
+      requestBody: string;
+    },
+    error: unknown,
+  ): ApiResponseDto<null> {
+    const isValidationError =
+      error instanceof BadRequestException ||
+      (error &&
+        typeof error === 'object' &&
+        'response' in error &&
+        typeof (error as any).response === 'object' &&
+        (error as any).response !== null &&
+        'message' in (error as any).response &&
+        'statusCode' in (error as any).response &&
+        (error as any).response.statusCode === 400);
+
+    if (isValidationError) {
+      console.warn(
+        `[${correlationId}] Pricing preview validation failure (expected user-input state)`,
+        {
+          customerId: context.customerId,
+          orderType: context.orderType,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      );
+    } else {
+      console.error(`[${correlationId}] Pricing preview error`, {
+        customerId: context.customerId,
+        orderType: context.orderType,
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+        requestBody: context.requestBody,
+      });
+    }
+
+    if (error instanceof NotFoundException) {
+      return ApiResponseDto.error(404, error.message);
+    }
+
+    if (
+      error &&
+      typeof error === 'object' &&
+      'response' in error &&
+      typeof (error as any).response === 'object' &&
+      (error as any).response !== null &&
+      'message' in (error as any).response
+    ) {
+      const msg = (error as any).response.message;
+      const validationMessage = Array.isArray(msg)
+        ? msg.join(', ')
+        : String(msg);
+      return ApiResponseDto.error(
+        422,
+        `Validation error: ${validationMessage}`,
+      );
+    }
+
+    if (
+      error &&
+      typeof error === 'object' &&
+      'message' in error &&
+      typeof (error as any).message === 'string'
+    ) {
+      return ApiResponseDto.error(400, (error as any).message);
+    }
+
+    return ApiResponseDto.error(
+      500,
+      'An error occurred while calculating pricing. Please try again.',
+    );
   }
 
   /**

@@ -153,6 +153,30 @@ export class PriceExplanationDto {
   @ApiProperty({ description: 'Product price (CNY)', example: 111.67 })
   productPrice!: number;
 
+  @ApiPropertyOptional({
+    description: 'Original product price before cycle discount (CNY)',
+    example: 117.55,
+  })
+  originalProductPrice?: number;
+
+  @ApiPropertyOptional({
+    description: 'Cycle discount rate (1.0 = no discount)',
+    example: 0.95,
+  })
+  discountRate?: number;
+
+  @ApiPropertyOptional({
+    description: 'Discount amount deducted from original price (CNY)',
+    example: 5.88,
+  })
+  discountAmount?: number;
+
+  @ApiPropertyOptional({
+    description: 'Original total price before cycle discount (CNY)',
+    example: 129.55,
+  })
+  originalTotalPrice?: number;
+
   @ApiProperty({ description: 'Shipping fee (CNY)', example: 12.0 })
   shippingFee!: number;
 
@@ -418,6 +442,24 @@ export class PricingBreakdownDto {
   @ApiProperty({ description: 'Product price (with margin)', example: 111.67 })
   productPrice!: number;
 
+  @ApiPropertyOptional({
+    description: 'Original product price before cycle discount',
+    example: 117.55,
+  })
+  originalProductPrice?: number;
+
+  @ApiPropertyOptional({
+    description: 'Applied cycle discount rate (1.0 = no discount)',
+    example: 0.95,
+  })
+  discountRate?: number;
+
+  @ApiPropertyOptional({
+    description: 'Discount amount on product price (CNY)',
+    example: 5.88,
+  })
+  discountAmount?: number;
+
   @ApiPropertyOptional({ description: 'Detailed ingredient cost breakdown' })
   ingredientDetails?: IngredientCostItemDto[];
 
@@ -453,6 +495,30 @@ export class PricingBreakdownResponseDto {
 
   @ApiProperty({ description: 'Product price (CNY)', example: 111.67 })
   productPrice!: number;
+
+  @ApiPropertyOptional({
+    description: 'Original product price before cycle discount (CNY)',
+    example: 117.55,
+  })
+  originalProductPrice?: number;
+
+  @ApiPropertyOptional({
+    description: 'Cycle discount rate (1.0 = no discount)',
+    example: 0.95,
+  })
+  discountRate?: number;
+
+  @ApiPropertyOptional({
+    description: 'Discount amount deducted from original price (CNY)',
+    example: 5.88,
+  })
+  discountAmount?: number;
+
+  @ApiPropertyOptional({
+    description: 'Original total price before cycle discount (CNY)',
+    example: 129.55,
+  })
+  originalTotalPrice?: number;
 
   @ApiProperty({ description: 'Shipping fee (CNY)', example: 12.0 })
   shippingFee!: number;
@@ -497,6 +563,12 @@ export class PricingPreviewResponseDto {
   @ApiProperty({ description: 'Product amount', example: 111.67 })
   amountProduct!: number;
 
+  @ApiPropertyOptional({
+    description: 'Original product amount before cycle discount',
+    example: 117.55,
+  })
+  originalAmountProduct?: number;
+
   @ApiProperty({ description: 'Shipping amount', example: 12.0 })
   amountShipping!: number;
 
@@ -504,8 +576,77 @@ export class PricingPreviewResponseDto {
   amountTotal!: number;
 
   @ApiPropertyOptional({
+    description: 'Original total amount before cycle discount',
+    example: 129.55,
+  })
+  originalAmountTotal?: number;
+
+  @ApiPropertyOptional({
+    description: 'Applied cycle discount rate (1.0 = no discount)',
+    example: 0.95,
+  })
+  discountRate?: number;
+
+  @ApiPropertyOptional({
+    description: 'Cycle discount savings amount (CNY)',
+    example: 5.88,
+  })
+  discountAmount?: number;
+
+  @ApiPropertyOptional({
+    description: 'Formatted discount tag (e.g., 95折)',
+    example: '95折',
+  })
+  discountTag?: string;
+
+  @ApiPropertyOptional({
+    description: 'Pricing snapshot ID for creating the order',
+  })
+  snapshotId?: string;
+
+  @ApiPropertyOptional({
     description: 'Pricing breakdown (optional)',
     type: PricingBreakdownDto,
   })
   pricingBreakdown?: PricingBreakdownDto | null;
+}
+
+export class CyclesPricingPreviewRequestDto {
+  @ApiProperty({ description: 'Dog ID', example: 'uuid' })
+  @IsUUID()
+  dogId!: string;
+
+  @ApiProperty({ description: 'Recipe ID', example: 'uuid' })
+  @IsUUID()
+  recipeId!: string;
+
+  @ApiPropertyOptional({ description: 'Address ID', example: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  addressId?: string;
+}
+
+const GUEST_SIZE_CODES = ['SMALL', 'MEDIUM', 'LARGE'] as const;
+
+export class GuestPricingEstimateRequestDto {
+  @ApiProperty({ description: 'Recipe ID', example: 'uuid' })
+  @IsUUID()
+  recipeId!: string;
+
+  @ApiPropertyOptional({
+    description: 'Selected body-size benchmark (defaults to SMALL)',
+    enum: GUEST_SIZE_CODES,
+    example: 'SMALL',
+  })
+  @IsOptional()
+  @IsEnum(GUEST_SIZE_CODES)
+  sizeCategory?: 'SMALL' | 'MEDIUM' | 'LARGE';
+
+  @ApiPropertyOptional({
+    description: 'Optional share token for private recipe link',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  shareToken?: string;
 }

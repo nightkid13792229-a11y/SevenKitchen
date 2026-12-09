@@ -171,6 +171,32 @@
           <span class="form-tip">单个订单的最小重量要求</span>
         </el-form-item>
 
+        <el-form-item label="15天装折扣率" prop="cycle15DiscountRate">
+          <el-input-number
+            v-model="form.cycle15DiscountRate"
+            :min="0.5"
+            :max="1"
+            :step="0.01"
+            :precision="2"
+            :controls="true"
+            style="width: 300px"
+          />
+          <span class="form-tip">0.98 表示 98 折，1.00 表示不打折（仅作用于商品价，运费不打折）</span>
+        </el-form-item>
+
+        <el-form-item label="30天装折扣率" prop="cycle30DiscountRate">
+          <el-input-number
+            v-model="form.cycle30DiscountRate"
+            :min="0.5"
+            :max="1"
+            :step="0.01"
+            :precision="2"
+            :controls="true"
+            style="width: 300px"
+          />
+          <span class="form-tip">0.95 表示 95 折，1.00 表示不打折（仅作用于商品价，运费不打折）</span>
+        </el-form-item>
+
         <el-form-item label="支付超时时间（分钟）" prop="paymentTimeoutMinutes">
           <el-input-number
             v-model="form.paymentTimeoutMinutes"
@@ -611,6 +637,8 @@ const form = ref<GlobalConfig>({
   targetBatchUtilization: 0.8,
   supplementLossRate: 1.05,
   productionLossRate: 1.07,
+  cycle15DiscountRate: 0.98,
+  cycle30DiscountRate: 0.95,
   ingredientPriceAutoApproveThreshold: 0.08,
   defaultProductLabelId: null,
   defaultIcePackId: null,
@@ -660,6 +688,14 @@ const rules: FormRules = {
     { required: true, message: '请输入最小订单重量', trigger: 'blur' },
     { type: 'number', min: 100, message: '不能小于100克', trigger: 'blur' },
   ],
+  cycle15DiscountRate: [
+    { required: true, message: '请输入15天装折扣率', trigger: 'blur' },
+    { type: 'number', min: 0.5, max: 1, message: '范围0.50-1.00之间', trigger: 'blur' },
+  ],
+  cycle30DiscountRate: [
+    { required: true, message: '请输入30天装折扣率', trigger: 'blur' },
+    { type: 'number', min: 0.5, max: 1, message: '范围0.50-1.00之间', trigger: 'blur' },
+  ],
   paymentTimeoutMinutes: [
     { required: true, message: '请输入支付超时时间', trigger: 'blur' },
     { type: 'number', min: 5, max: 180, message: '范围5-180分钟之间', trigger: 'blur' },
@@ -676,6 +712,8 @@ const loadConfig = async () => {
       ...form.value,
       ...data,
       productionLossRate: Number(data?.productionLossRate ?? 1.07),
+      cycle15DiscountRate: Number(data?.cycle15DiscountRate ?? 0.98),
+      cycle30DiscountRate: Number(data?.cycle30DiscountRate ?? 0.95),
     }
   } catch (error) {
     ElMessage.error('加载配置失败')

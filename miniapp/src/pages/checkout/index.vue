@@ -245,6 +245,14 @@
         <text class="price-value-large">¥{{ totalAmount.toFixed(2) }}</text>
       </view>
 
+      <view
+        v-if="!isStockOrder && directBuyPrice.discountAmount > 0"
+        class="price-discount-row"
+      >
+        <text class="price-discount-label">周期阶梯优惠</text>
+        <text class="price-discount-value">-¥{{ directBuyPrice.discountAmount.toFixed(2) }}</text>
+      </view>
+
       <view class="price-card-note">
         <text class="price-note-text">已含顺丰冷链配送（不另收运费）</text>
       </view>
@@ -458,8 +466,12 @@ const orderConfig = ref<OrderConfig>({
 // 立即购买模式的价格显示（从URL参数获取，仅用于显示）
 const directBuyPrice = ref({
   amountProduct: 0,
+  originalAmountProduct: 0,
   amountShipping: 0,
   amountTotal: 0,
+  originalAmountTotal: 0,
+  discountRate: 1,
+  discountAmount: 0,
 });
 
 // ========== 地址选择器相关 ==========
@@ -744,10 +756,40 @@ function buildDirectBuyPrice(
     ),
   );
 
+  const originalAmountProduct = Math.max(
+    amountProduct,
+    readNumberValue(
+      storedConfig.originalAmountProduct,
+      readNumberValue(options.originalAmountProduct, amountProduct),
+    ),
+  );
+  const originalAmountTotal = Math.max(
+    amountTotal > 0 ? amountTotal : amountTotalFallback,
+    readNumberValue(
+      storedConfig.originalAmountTotal,
+      readNumberValue(options.originalAmountTotal, amountTotal > 0 ? amountTotal : amountTotalFallback),
+    ),
+  );
+  const discountRate = readPositiveNumber(
+    storedConfig.discountRate,
+    readPositiveNumber(options.discountRate, 1),
+  ) || 1;
+  const discountAmount = Math.max(
+    0,
+    readNumberValue(
+      storedConfig.discountAmount,
+      readNumberValue(options.discountAmount, 0),
+    ),
+  );
+
   return {
     amountProduct,
+    originalAmountProduct,
     amountShipping,
     amountTotal: amountTotal > 0 ? amountTotal : amountTotalFallback,
+    originalAmountTotal,
+    discountRate,
+    discountAmount,
   };
 }
 
@@ -1095,7 +1137,7 @@ function buildPricingPreviewItemFromOrderConfig() {
     packageCount: orderConfig.value.totalPackages,
     packageSpecG: getPrimaryPackageSpecG(orderConfig.value.packagePlan),
     packagePlan: orderConfig.value.packagePlan,
-    cycleDays: orderConfig.value.cycleDays,
+    cycleDays: orderConfig.value.cycleDays > 0 ? orderConfig.value.cycleDays : undefined,
     dailyIntakeG: orderConfig.value.dailyIntakeG,
     cookingMethod: orderConfig.value.cookingMethod || undefined,
     customRequirements: customerNote.value.trim() || undefined,
@@ -1204,8 +1246,14 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
 
     const refreshedPrice = {
       amountProduct: res.data.amountProduct || 0,
+      originalAmountProduct:
+        res.data.originalAmountProduct ?? res.data.amountProduct ?? 0,
       amountShipping: res.data.amountShipping || 0,
       amountTotal: res.data.amountTotal || 0,
+      originalAmountTotal:
+        res.data.originalAmountTotal ?? res.data.amountTotal ?? 0,
+      discountRate: res.data.discountRate ?? 1,
+      discountAmount: res.data.discountAmount ?? 0,
     };
 
     pricingSnapshotId.value = res.data.snapshotId;
@@ -1216,8 +1264,12 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
       ...storedConfig,
       snapshotId: pricingSnapshotId.value,
       amountProduct: refreshedPrice.amountProduct,
+      originalAmountProduct: refreshedPrice.originalAmountProduct,
       amountShipping: refreshedPrice.amountShipping,
       amountTotal: refreshedPrice.amountTotal,
+      originalAmountTotal: refreshedPrice.originalAmountTotal,
+      discountRate: refreshedPrice.discountRate,
+      discountAmount: refreshedPrice.discountAmount,
     });
 
     return {
@@ -2083,6 +2135,27 @@ function goToAddAddress() {
   font-size: 48rpx;
   font-weight: bold;
   color: #b4553f;
+}
+
+.price-discount-row {
+  margin-top: 12rpx;
+  padding: 10rpx 20rpx;
+  background-color: #f6efe0;
+  border-radius: 10rpx;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.price-discount-label {
+  font-size: 24rpx;
+  color: #8a6b33;
+}
+
+.price-discount-value {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #1e3a2f;
 }
 
 /* 支付方式提示 */

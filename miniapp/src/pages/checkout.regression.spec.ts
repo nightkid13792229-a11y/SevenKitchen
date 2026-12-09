@@ -182,4 +182,10 @@ describe('checkout direct-buy storage contract', () => {
     expect(source).toContain('pendingOrderConfirmed')
     expect(source).toContain('fail: redirectToOrderDetail')
   })
+
+  it('displays cycle discount savings row cleanly without undefined isDirectBuy flag', () => {
+    expect(source).toContain('!isStockOrder && directBuyPrice.discountAmount > 0')
+    expect(source).not.toContain('isDirectBuy')
+    expect(source).toContain('cycleDays: orderConfig.value.cycleDays > 0 ? orderConfig.value.cycleDays : undefined')
+  })
 })

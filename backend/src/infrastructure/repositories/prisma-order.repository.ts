@@ -365,6 +365,10 @@ export class PrismaOrderRepository implements OrderRepository {
       costOverhead: snapshot.costOverhead,
       totalProductCost: snapshot.totalProductCost,
       productPrice: snapshot.productPrice,
+      originalProductPrice: snapshot.originalProductPrice ?? snapshot.productPrice,
+      discountRate: snapshot.discountRate ?? 1.0,
+      discountAmount: snapshot.discountAmount ?? 0,
+      originalTotalPrice: snapshot.originalTotalPrice ?? snapshot.totalPrice,
       shippingFee: snapshot.shippingFee,
       totalPrice: snapshot.totalPrice,
       shippingTemplateId: snapshot.shippingTemplateId,
@@ -390,6 +394,10 @@ export class PrismaOrderRepository implements OrderRepository {
       new Date(raw.createdAt),
       raw.ingredientPriceVersionHash ?? null,
       raw.ingredientDetails ?? undefined, // 读取原料详情
+      raw.originalProductPrice ?? raw.productPrice ?? null,
+      raw.discountRate ?? 1.0,
+      raw.discountAmount ?? 0,
+      raw.originalTotalPrice ?? raw.totalPrice ?? null,
     );
   }
 

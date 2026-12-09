@@ -426,7 +426,6 @@ export class AdminTastingPackController {
  * 试吃装 · 顾客端
  */
 @ApiTags('Tasting Pack')
-@UseGuards(AuthGuard)
 @Controller('api/v1/tasting-packs')
 export class PublicTastingPackController {
   constructor(
@@ -467,6 +466,7 @@ export class PublicTastingPackController {
   }
 
   @Post(':idOrCode/quote')
+  @UseGuards(AuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: '生成购买报价（含价格快照，下单时凭快照锁价）',

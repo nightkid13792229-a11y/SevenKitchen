@@ -71,6 +71,10 @@ export interface GlobalConfig {
   vaccineFeatureNotice?: string | null;
   /** 健康报告识别的全局每日上限（B5）；0 = 不限量 */
   healthExtractionDailyLimit?: number;
+  /** 15 天装标准备餐周期折扣率（0.50–1.00，默认 0.98） */
+  cycle15DiscountRate?: number;
+  /** 30 天装标准备餐周期折扣率（0.50–1.00，默认 0.95） */
+  cycle30DiscountRate?: number;
 }
 
 // 设备推荐相关接口
@@ -231,6 +235,9 @@ export interface PricingBreakdown {
   costOverhead: number;
   totalProductCost: number;
   productPrice: number;
+  originalProductPrice?: number;
+  discountRate?: number;
+  discountAmount?: number;
   shippingFee: number;
   totalPrice: number;
   weightPackagingG?: number; // Total weight including packaging (in grams)
@@ -590,6 +597,9 @@ export class PricingService {
       costOverhead,
       totalProductCost,
       productPrice: baseProductPrice * discountRate,
+      originalProductPrice: baseProductPrice,
+      discountRate,
+      discountAmount: Math.max(0, baseProductPrice - baseProductPrice * discountRate),
       shippingFee,
       totalPrice: finalTotal,
       weightPackagingG,

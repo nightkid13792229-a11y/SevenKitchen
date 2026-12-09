@@ -649,3 +649,107 @@ export function updateOrderSettlementAdjustmentStatus(
     data: { status },
   });
 }
+
+export interface CycleTierPreviewItem {
+  days: number;
+  packageSpecG: number;
+  packageCount: number;
+  totalGrams: number;
+  minOrderMet: boolean;
+  shortfallG: number;
+  discountRate: number;
+  discountTag: string;
+  originalAmountProduct: number | null;
+  amountProduct: number | null;
+  amountShipping: number | null;
+  amountTotal: number | null;
+  originalAmountTotal: number | null;
+  discountAmount: number;
+  perBagPrice: number | null;
+  ingredientDetails?: Array<{
+    name: string;
+    type: string;
+    amount: number;
+    unit: string;
+    displayUnit?: string;
+    netAmount?: number;
+  }>;
+}
+
+export interface UltraSmallDogBoostPlan {
+  packageSpecG: number;
+  packageCount: number;
+  totalGrams: number;
+  amountProduct: number;
+  amountShipping: number;
+  amountTotal: number;
+  perBagPrice: number;
+}
+
+export interface CyclesPricingPreviewResponse {
+  dogId: string;
+  recipeId: string;
+  dailyIntakeG: number;
+  rawDailyIntakeG: number;
+  perMealG: number;
+  mealsPerDay: number;
+  minOrderWeightG: number;
+  cycle15DiscountRate: number;
+  cycle30DiscountRate: number;
+  cycles: CycleTierPreviewItem[];
+  boostPlan: UltraSmallDogBoostPlan | null;
+}
+
+export interface GuestSizeEstimateItem {
+  sizeCategory: 'SMALL' | 'MEDIUM' | 'LARGE';
+  label: string;
+  approxWeightText: string;
+  weightKg: number;
+  mealsPerDay: number;
+  dailyIntakeG: number;
+  rawDailyIntakeG: number;
+  perMealG: number;
+  minOrderWeightG: number;
+  cycles: CycleTierPreviewItem[];
+}
+
+export interface GuestPricingEstimateResponse {
+  recipeId: string;
+  activeSize: 'SMALL' | 'MEDIUM' | 'LARGE';
+  minOrderWeightG: number;
+  energyDensityKcalPerKg: number;
+  cycle15DiscountRate: number;
+  cycle30DiscountRate: number;
+  disclaimer: string;
+  sizes: GuestSizeEstimateItem[];
+}
+
+/** 一次算清 7/15/30 天三档标准备餐周期报价 */
+export function previewStandardCycleTiers(params: {
+  dogId: string;
+  recipeId: string;
+  addressId?: string;
+}) {
+  return request<CyclesPricingPreviewResponse>({
+    url: '/orders/pricing/cycles-preview',
+    method: 'POST',
+    data: params,
+    quiet: true,
+    suppressErrorToast: true,
+  });
+}
+
+/** 未建档新客按体型（小/中/大型犬）获取参考估价，不生成下单快照 */
+export function previewGuestEstimate(params: {
+  recipeId: string;
+  sizeCategory?: 'SMALL' | 'MEDIUM' | 'LARGE';
+  shareToken?: string;
+}) {
+  return request<GuestPricingEstimateResponse>({
+    url: '/orders/pricing/guest-estimate',
+    method: 'POST',
+    data: params,
+    quiet: true,
+    suppressErrorToast: true,
+  });
+}

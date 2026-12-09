@@ -37,6 +37,11 @@ export class PricingBreakdownSnapshot {
       procurementSkuId?: string;
       procurementSkuName?: string;
     }>,
+    // Optional cycle discount traceability (2026-12-10)
+    public readonly originalProductPrice?: number | null,
+    public readonly discountRate?: number | null,
+    public readonly discountAmount?: number | null,
+    public readonly originalTotalPrice?: number | null,
   ) {
     // Validate all cost fields are non-negative
     if (costIngredients < 0) {

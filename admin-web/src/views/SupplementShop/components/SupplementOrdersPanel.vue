@@ -1,5 +1,222 @@
 <template>
-  <div class="supplement-orders-panel" :class="{ 'is-embedded': embedded }">
+  <div
+    class="supplement-orders-panel"
+    :class="{ 'is-embedded': embedded, 'is-single-drawer': singleOrderMode }"
+  >
+    <!-- 单笔补剂订单抽屉模式（从订单中心直接打开，去掉列表“套娃”） -->
+    <template v-if="singleOrderMode">
+      <div class="single-sticky-header">
+        <div class="single-title-group">
+          <span class="single-order-no">{{ current?.orderNo || '补剂订单' }}</span>
+          <el-button
+            v-if="current?.orderNo"
+            link
+            type="primary"
+            size="small"
+            @click="copyOrderNo(current.orderNo)"
+          >
+            复制
+          </el-button>
+          <el-tag
+            v-if="current"
+            :type="SUPPLEMENT_ORDER_STATUS_TYPES[current.status]"
+            size="small"
+          >
+            {{ SUPPLEMENT_ORDER_STATUS_LABELS[current.status] || current.status }}
+          </el-tag>
+          <el-tag
+            v-if="current?.hasOpenAftersale"
+            type="warning"
+            size="small"
+            effect="plain"
+          >
+            {{ current.openAftersaleLabel || '售后中' }}
+          </el-tag>
+          <el-tag
+            v-if="current?.refundStatus === 'SUCCESS'"
+            type="danger"
+            size="small"
+            effect="plain"
+          >
+            已退款
+          </el-tag>
+        </div>
+        <div class="single-header-actions">
+          <el-button size="small" :loading="loading" @click="reloadSingle(false)">
+            刷新
+          </el-button>
+          <el-button size="small" @click="emit('close')">关闭</el-button>
+        </div>
+      </div>
+
+      <div v-loading="loading" class="single-body">
+        <template v-if="current">
+          <div class="single-action-bar">
+            <el-button
+              v-if="current.status === 'PENDING_PAYMENT'"
+              type="primary"
+              size="small"
+              @click="handleConfirmPayment(current)"
+            >
+              确认收款
+            </el-button>
+            <el-button
+              v-if="current.status === 'PAID'"
+              type="primary"
+              plain
+              size="small"
+              @click="openSchedule(current)"
+            >
+              排期
+            </el-button>
+            <el-button
+              v-if="['PAID', 'PACKING'].includes(current.status)"
+              type="primary"
+              size="small"
+              @click="openPack(current)"
+            >
+              分装工单
+            </el-button>
+            <el-button
+              v-if="current.status === 'PACKED'"
+              type="primary"
+              size="small"
+              @click="openShip(current)"
+            >
+              发货
+            </el-button>
+            <el-button
+              v-if="current.status === 'SHIPPED'"
+              type="success"
+              size="small"
+              @click="completeOrder(current)"
+            >
+              完成订单
+            </el-button>
+            <el-button
+              v-if="['PACKED', 'SHIPPED', 'COMPLETED'].includes(current.status)"
+              size="small"
+              @click="openLabels(current)"
+            >
+              打印标签
+            </el-button>
+            <el-button
+              v-if="['PENDING_PAYMENT', 'PAID', 'PACKED'].includes(current.status)"
+              size="small"
+              @click="openAddress(current)"
+            >
+              改地址
+            </el-button>
+            <el-button size="small" @click="openSnapshot(current)">快照</el-button>
+            <el-button
+              v-if="['PAID', 'PACKED'].includes(current.status)"
+              size="small"
+              @click="handleNotifyDelay(current)"
+            >
+              延迟通知
+            </el-button>
+            <el-button
+              v-if="!['CANCELLED', 'AFTERSALE'].includes(current.status)"
+              type="warning"
+              plain
+              size="small"
+              @click="openAftersale(current)"
+            >
+              售后
+            </el-button>
+            <el-button
+              v-if="['PENDING_PAYMENT', 'PAID'].includes(current.status)"
+              type="danger"
+              plain
+              size="small"
+              @click="handleCancel(current)"
+            >
+              {{ current.status === 'PAID' ? '取消并退款' : '取消' }}
+            </el-button>
+          </div>
+
+          <el-descriptions :column="2" border size="small" class="single-descriptions">
+            <el-descriptions-item label="实付金额" :span="2">
+              补剂 ¥{{ current.amountSupplement.toFixed(2) }} + 服务费
+              ¥{{ current.amountServiceFee.toFixed(2) }} + 包材
+              ¥{{ current.amountPackaging.toFixed(2) }} + 运费
+              ¥{{ current.amountShipping.toFixed(2) }} = 实付
+              <strong>¥{{ current.amountTotal.toFixed(2) }}</strong>
+            </el-descriptions-item>
+            <el-descriptions-item label="狗狗 / 来源" :span="2">
+              {{ current.dogName || '—' }}
+              <span v-if="current.recipeName" class="muted"> · {{ current.recipeName }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="分装袋数">
+              {{ current.bagCount }} 袋
+            </el-descriptions-item>
+            <el-descriptions-item label="分装日">
+              {{ current.packingDate || '—' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="支付方式">
+              {{ formatPaymentMethod(current.paymentMethod) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="下单时间">
+              {{ formatTime(current.createdAt) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="收货信息" :span="2">
+              <div>{{ current.receiverName }} {{ current.receiverPhone }}</div>
+              <div class="muted">{{ current.receiverRegion }}{{ current.receiverDetail }}</div>
+            </el-descriptions-item>
+            <el-descriptions-item label="运费说明" :span="2">
+              {{ current.shippingDescription || '—' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="快递信息" :span="2">
+              {{ current.trackingNumber || '—' }} {{ current.carrierCode || '' }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="current.hasOpenAftersale" label="进行中售后" :span="2">
+              <el-tag type="warning" size="small">{{ current.openAftersaleLabel || '售后中' }}</el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item v-if="current.aftersaleType" label="旧售后" :span="2">
+              {{ current.aftersaleType === 'REFUND' ? '退款' : '免费补发' }} ·
+              {{ current.aftersaleReason }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="current.refundStatus" label="退款状态" :span="2">
+              {{ REFUND_STATUS_LABELS[current.refundStatus] || current.refundStatus }}
+              <template v-if="current.refundAmount">
+                · ¥{{ current.refundAmount.toFixed(2) }}
+              </template>
+              <template v-if="current.refundedAt">
+                · {{ formatTime(current.refundedAt) }}
+              </template>
+            </el-descriptions-item>
+            <el-descriptions-item v-if="current.reshipFromOrderNo" label="补发来源" :span="2">
+              原单 {{ current.reshipFromOrderNo }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="current.remark" label="备注" :span="2">
+              {{ current.remark }}
+            </el-descriptions-item>
+          </el-descriptions>
+
+          <div class="single-section-title">补剂分装明细（共 {{ current.items.length }} 项）</div>
+          <el-table :data="current.items" border size="small" class="pack-table">
+            <el-table-column prop="name" label="补剂" min-width="140" />
+            <el-table-column label="分装量" width="100" align="center">
+              <template #default="{ row }">{{ row.packedAmount }}{{ row.unit }}</template>
+            </el-table-column>
+            <el-table-column label="售价" width="85" align="right">
+              <template #default="{ row }">¥{{ row.price.toFixed(2) }}</template>
+            </el-table-column>
+            <el-table-column label="批号" width="110">
+              <template #default="{ row }">{{ row.batchNo || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="标签效期" width="110">
+              <template #default="{ row }">
+                {{ row.packedExpiryDate ? row.packedExpiryDate.slice(0, 10) : '—' }}
+              </template>
+            </el-table-column>
+          </el-table>
+        </template>
+        <el-empty v-else-if="!loading" description="未找到该补剂订单" />
+      </div>
+    </template>
+
+    <template v-else>
     <div class="page-header">
       <div>
         <!-- 嵌入「订单管理」的标签页时，外层标签已经写了「补剂订单」，再放大标题就是重复信息 -->
@@ -210,6 +427,7 @@
         @current-change="onPageChange"
       />
     </el-card>
+    </template>
 
     <!-- 制作单快照 -->
     <el-dialog v-model="snapshotVisible" title="制作单快照" width="680px">
@@ -511,7 +729,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
@@ -546,12 +764,22 @@ const props = withDefaults(
     embedded?: boolean;
     /** 从订单中心点进来时，直接把这一单筛出来；没有则回退到地址栏 keyword */
     initialKeyword?: string;
+    /** 单笔补剂订单抽屉模式：传入订单主键 id 时只渲染该单详情与操作，不再套外层列表 */
+    orderId?: string;
   }>(),
   {
     embedded: false,
     initialKeyword: '',
+    orderId: '',
   },
 );
+
+const emit = defineEmits<{
+  (e: 'refresh'): void;
+  (e: 'close'): void;
+}>();
+
+const singleOrderMode = computed(() => Boolean(props.orderId));
 
 const route = useRoute();
 const router = useRouter();
@@ -633,8 +861,35 @@ async function loadCounts() {
   counts.value = await supplementOrderApi.summary();
 }
 
+async function reloadSingle(notifyParent = true) {
+  if (!props.orderId) return;
+  loading.value = true;
+  try {
+    current.value = await supplementOrderApi.detail(props.orderId);
+    if (notifyParent) {
+      emit('refresh');
+    }
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function copyOrderNo(orderNo: string) {
+  try {
+    await navigator.clipboard.writeText(orderNo);
+    ElMessage.success(`已复制订单号：${orderNo}`);
+  } catch {
+    ElMessage.info(orderNo);
+  }
+}
+
 async function loadAll() {
+  if (singleOrderMode.value) {
+    await reloadSingle(true);
+    return;
+  }
   await Promise.all([loadOrders(), loadCounts()]);
+  emit('refresh');
 }
 
 function onPageChange(next: number) {
@@ -959,7 +1214,22 @@ function openDetail(order: SupplementOrder) {
   detailVisible.value = true;
 }
 
-onMounted(loadAll);
+onMounted(() => {
+  if (singleOrderMode.value) {
+    void reloadSingle(false);
+  } else {
+    void Promise.all([loadOrders(), loadCounts()]);
+  }
+});
+
+watch(
+  () => props.orderId,
+  (next, prev) => {
+    if (next && next !== prev) {
+      void reloadSingle(false);
+    }
+  },
+);
 </script>
 
 <style scoped>
@@ -970,6 +1240,74 @@ onMounted(loadAll);
 /* 嵌进「订单管理」的标签页时，外层已经提供了内容区留白，这里再留一次会显得上下都是空的 */
 .supplement-orders-panel.is-embedded {
   padding: 0;
+}
+
+.supplement-orders-panel.is-single-drawer {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.single-sticky-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid #ebeef5;
+  background: #fff;
+  flex-shrink: 0;
+}
+
+.single-title-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.single-order-no {
+  font-size: 16px;
+  font-weight: 600;
+  color: #303133;
+  font-variant-numeric: tabular-nums;
+}
+
+.single-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.single-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px 24px;
+}
+
+.single-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f5f7fa;
+}
+
+.single-descriptions {
+  margin-bottom: 16px;
+}
+
+.single-section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 8px;
 }
 
 /* 状态列可能同时有「履约状态」和「售后中/退款中」两个标签 */

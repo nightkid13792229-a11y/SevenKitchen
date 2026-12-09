@@ -1,6 +1,26 @@
 <template>
-  <div class="order-detail-page">
-    <el-page-header @back="goBack" title="返回">
+  <div class="order-detail-page" :class="{ 'is-drawer': drawerMode }">
+    <div v-if="drawerMode" class="drawer-sticky-header">
+      <div class="drawer-title-group">
+        <span class="page-title">鲜食订单 #{{ orderId }}</span>
+        <el-tag v-if="order" :type="getStatusType(order)" size="small">
+          {{ getStatusText(order) }}
+        </el-tag>
+      </div>
+      <div class="drawer-header-actions">
+        <el-button size="small" :loading="loading" @click="reloadAll">刷新</el-button>
+        <el-button
+          size="small"
+          type="primary"
+          plain
+          @click="emit('open-full', orderId)"
+        >
+          完整页打开 ↗
+        </el-button>
+        <el-button size="small" @click="emit('close')">关闭</el-button>
+      </div>
+    </div>
+    <el-page-header v-else @back="goBack" title="返回">
       <template #content>
         <span class="page-title">订单详情 #{{ orderId }}</span>
       </template>
@@ -616,7 +636,7 @@
 <script setup lang="ts">
 import { orderTypeLabel, orderTypeTagType } from './orderType';
 
-import { ref, computed, onMounted, reactive } from 'vue'
+import { ref, computed, onMounted, reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import OrderTimeline from './components/OrderTimeline.vue'
@@ -657,10 +677,27 @@ const OrderStatusEnum = OrderStatus
 const OrderTypeEnum = OrderType
 const PaymentStatusEnum = PaymentStatus
 
+const props = withDefaults(
+  defineProps<{
+    orderId?: string
+    drawerMode?: boolean
+  }>(),
+  {
+    orderId: '',
+    drawerMode: false,
+  }
+)
+
+const emit = defineEmits<{
+  (e: 'refresh'): void
+  (e: 'close'): void
+  (e: 'open-full', orderId: string): void
+}>()
+
 const route = useRoute()
 const router = useRouter()
 
-const orderId = computed(() => route.params.id as string)
+const orderId = computed(() => props.orderId || (route.params.id as string))
 
 const loading = ref(false)
 const order = ref<Order | null>(null)
@@ -1030,6 +1067,7 @@ const handleShippingSubmit = async (data: { carrierCode: string; trackingNumber:
     }
     loadOrder()
     loadHistory()
+    emit('refresh')
   } catch (error) {
     ElMessage.error('发货失败')
   }
@@ -1083,6 +1121,7 @@ const handleComplete = async () => {
     ElMessage.success('操作成功')
     loadOrder()
     loadHistory()
+    emit('refresh')
   } catch (error: any) {
     if (error !== 'cancel') {
       ElMessage.error('操作失败')
@@ -1102,6 +1141,7 @@ const handleCancelSubmit = async (reason: string) => {
     ElMessage.success('订单已取消')
     loadOrder()
     loadHistory()
+    emit('refresh')
   } catch (error) {
     ElMessage.error('取消订单失败')
   }
@@ -1120,6 +1160,7 @@ const handleConfirmPaymentSubmit = async (data: { actualAmount?: number }) => {
     confirmPaymentDialogVisible.value = false
     loadOrder()
     loadHistory()
+    emit('refresh')
   } catch (error: any) {
     ElMessage.error(error.message || '确认收款失败')
   }
@@ -1165,16 +1206,70 @@ const handleViewSnapshot = (snapshot: RecipeSnapshot) => {
   snapshotDialogVisible.value = true
 }
 
-onMounted(() => {
+const reloadAll = () => {
+  if (!orderId.value) return
   loadOrder()
   loadHistory()
   loadFinancialSummary()
+}
+
+onMounted(() => {
+  reloadAll()
+})
+
+watch(orderId, (next, prev) => {
+  if (next && next !== prev) {
+    reloadAll()
+  }
 })
 </script>
 
 <style scoped>
 .order-detail-page {
   padding: 0;
+}
+
+.order-detail-page.is-drawer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.drawer-sticky-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid #ebeef5;
+  background: #fff;
+  flex-shrink: 0;
+}
+
+.drawer-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.drawer-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.order-detail-page.is-drawer .detail-content {
+  margin-top: 0;
+  padding: 16px 20px 24px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.order-detail-page.is-drawer .loading-container {
+  padding: 24px 20px;
 }
 
 .page-title {

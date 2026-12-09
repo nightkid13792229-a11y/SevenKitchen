@@ -23,6 +23,73 @@ export type OrderCenterStatusFilter =
   | 'MAKING'
   | 'DELIVERED'
 
+export type OrderCenterSortBy = 'created_desc' | 'schedule_asc'
+
+export type OrderCenterTodoFilter =
+  | 'ALL_TODO'
+  | 'ALL_URGENT'
+  | 'ALL_TO_SHIP'
+  | 'ALL_AFTERSALE'
+  | 'FOOD_PAID'
+  | 'FOOD_PRODUCING'
+  | 'FOOD_TO_SHIP'
+  | 'FOOD_AFTERSALE'
+  | 'CUSTOM_PAID'
+  | 'CUSTOM_MAKING'
+  | 'CUSTOM_URGENT'
+  | 'CUSTOM_AFTERSALE'
+  | 'SUPPLEMENT_TO_SHIP'
+  | 'SUPPLEMENT_UNPAID'
+  | 'SUPPLEMENT_SHIPPED'
+  | 'SUPPLEMENT_AFTERSALE'
+
+export interface OrderCenterTodoCounts {
+  all: {
+    todo: number
+    foodPaid: number
+    customTodo: number
+    urgent: number
+    customUrgent: number
+    foodUrgent: number
+    supplementUrgent: number
+    toShip: number
+    foodToShip: number
+    supplementToShip: number
+    aftersale: number
+    needsRefundReview: number
+  }
+  food: {
+    paid: number
+    producing: number
+    toShip: number
+    aftersale: number
+    needsRefundReview: number
+  }
+  custom: {
+    paid: number
+    making: number
+    urgent: number
+    overdue: number
+    soon: number
+    aftersale: number
+  }
+  supplement: {
+    toShip: number
+    unpaid: number
+    shipped: number
+    aftersale: number
+  }
+}
+
+export interface OrderCenterSummary {
+  orderCount: number
+  validOrderCount: number
+  cancelledCount: number
+  grossAmount: number | null
+  refundAmount: number | null
+  netAmount: number | null
+}
+
 export interface OrderCenterQuery {
   type?: OrderCenterType
   status?: OrderCenterStatusFilter
@@ -33,6 +100,12 @@ export interface OrderCenterQuery {
   aftersale?: boolean
   /** 只看赠送单（2026-10-30）；只对食谱定制生效 */
   gift?: boolean
+  /** 隐藏内部测试单（排除非 CUSTOMER 账号） */
+  hideInternal?: boolean
+  /** 排序方式 */
+  sortBy?: OrderCenterSortBy
+  /** 顶部待办卡片快筛 */
+  todoFilter?: OrderCenterTodoFilter
   page?: number
   pageSize?: number
 }
@@ -72,6 +145,30 @@ export interface OrderCenterItem {
   completedAt: string | null
   hasOpenAftersale: boolean
   aftersaleLabel: string | null
+  /** 退款待审核（鲜食退款单） */
+  needsRefundReview?: boolean
+  itemId?: string | null
+  recipeId?: string | null
+  recipeName?: string | null
+  dogId?: string | null
+  dogName?: string | null
+  packageCount?: number | null
+  packageSpecG?: number | null
+  packagePlan?: Array<{ packageSpecG: number; packageCount: number }> | null
+  /** 食谱定制购买份数 */
+  recipeQuantity?: number | null
+  /** 食谱定制来源（SELF / ASSISTED） */
+  orderSource?: string | null
+  /** 食谱定制收款渠道 */
+  paymentChannel?: string | null
+  /** 鲜食 / 补剂支付方式 */
+  paymentMethod?: string | null
+  /** 食谱定制预计交付日（YYYY-MM-DD） */
+  estimatedDeliveryDate?: string | null
+  /** 补剂商品摘要 */
+  supplementSummary?: string | null
+  /** 补剂分装袋数 */
+  bagCount?: number | null
 }
 
 export interface OrderCenterResponse {
@@ -84,6 +181,8 @@ export interface OrderCenterResponse {
     CUSTOM_RECIPE: number
     SUPPLEMENT: number
   }
+  todoCounts?: OrderCenterTodoCounts
+  summary?: OrderCenterSummary
 }
 
 export interface SupplementAftersaleCase {

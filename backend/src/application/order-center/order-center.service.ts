@@ -36,6 +36,73 @@ export type OrderCenterStatusFilter =
   | 'MAKING'
   | 'DELIVERED';
 
+export type OrderCenterSortBy = 'created_desc' | 'schedule_asc';
+
+export type OrderCenterTodoFilter =
+  | 'ALL_TODO'
+  | 'ALL_URGENT'
+  | 'ALL_TO_SHIP'
+  | 'ALL_AFTERSALE'
+  | 'FOOD_PAID'
+  | 'FOOD_PRODUCING'
+  | 'FOOD_TO_SHIP'
+  | 'FOOD_AFTERSALE'
+  | 'CUSTOM_PAID'
+  | 'CUSTOM_MAKING'
+  | 'CUSTOM_URGENT'
+  | 'CUSTOM_AFTERSALE'
+  | 'SUPPLEMENT_TO_SHIP'
+  | 'SUPPLEMENT_UNPAID'
+  | 'SUPPLEMENT_SHIPPED'
+  | 'SUPPLEMENT_AFTERSALE';
+
+export interface OrderCenterTodoCounts {
+  all: {
+    todo: number;
+    foodPaid: number;
+    customTodo: number;
+    urgent: number;
+    customUrgent: number;
+    foodUrgent: number;
+    supplementUrgent: number;
+    toShip: number;
+    foodToShip: number;
+    supplementToShip: number;
+    aftersale: number;
+    needsRefundReview: number;
+  };
+  food: {
+    paid: number;
+    producing: number;
+    toShip: number;
+    aftersale: number;
+    needsRefundReview: number;
+  };
+  custom: {
+    paid: number;
+    making: number;
+    urgent: number;
+    overdue: number;
+    soon: number;
+    aftersale: number;
+  };
+  supplement: {
+    toShip: number;
+    unpaid: number;
+    shipped: number;
+    aftersale: number;
+  };
+}
+
+export interface OrderCenterSummary {
+  orderCount: number;
+  validOrderCount: number;
+  cancelledCount: number;
+  grossAmount: number | null;
+  refundAmount: number | null;
+  netAmount: number | null;
+}
+
 export interface OrderCenterQuery {
   type?: OrderCenterType;
   status?: OrderCenterStatusFilter;
@@ -46,6 +113,12 @@ export interface OrderCenterQuery {
   aftersale?: boolean;
   /** 只看赠送单（2026-10-30）；只对食谱定制生效 */
   gift?: boolean;
+  /** 隐藏内部测试单（排除非 CUSTOMER 账号） */
+  hideInternal?: boolean;
+  /** 排序方式：默认下单时间倒序；可选排期/交付日紧急优先 */
+  sortBy?: OrderCenterSortBy;
+  /** 顶部待办卡片快筛 */
+  todoFilter?: OrderCenterTodoFilter;
   page?: number;
   pageSize?: number;
 }
@@ -147,6 +220,20 @@ export interface OrderCenterItem {
   packageCount: number | null;
   packageSpecG: number | null;
   packagePlan: Array<{ packageSpecG: number; packageCount: number }> | null;
+  /** 食谱定制购买份数（1-5）；其余类型为 null */
+  recipeQuantity?: number | null;
+  /** 食谱定制订单来源（SELF / ASSISTED）；其余类型为 null */
+  orderSource?: string | null;
+  /** 食谱定制收款渠道（WECHAT_ONLINE / OFFLINE_WECHAT / OFFLINE_ALIPAY / OTHER） */
+  paymentChannel?: string | null;
+  /** 鲜食 / 补剂支付方式 */
+  paymentMethod?: string | null;
+  /** 食谱定制预计交付日（YYYY-MM-DD）；与 scheduledDate 一致，便于前端清晰区分口径 */
+  estimatedDeliveryDate?: string | null;
+  /** 补剂商品摘要（如「螯合钙粉 120g + 挪威鱼油 60粒」）；其余类型为 null */
+  supplementSummary?: string | null;
+  /** 补剂分装袋数；其余类型为 null */
+  bagCount?: number | null;
 }
 
 const GROUP_LABELS: Record<UnifiedStatusGroup, string> = {
@@ -306,109 +393,99 @@ export class OrderCenterService {
   async list(query: OrderCenterQuery, actor: { role?: string } = {}) {
     const page = Math.max(1, Number(query.page) || 1);
     const pageSize = Math.min(100, Math.max(1, Number(query.pageSize) || 20));
-    const fetchSize = Math.min(500, page * pageSize);
+    const sortBy: OrderCenterSortBy =
+      query.sortBy === 'schedule_asc' ? 'schedule_asc' : 'created_desc';
 
-    const keywordUserIds = await this.resolveKeywordUserIds(query.keyword);
-    const dateWhere = this.buildDateWhere(query);
-    const want = (type: OrderCenterType) => !query.type || query.type === type;
+    const [
+      keywordUserIds,
+      internalUserIds,
+      supplementCaseIndex,
+      customOpenCaseMap,
+    ] = await Promise.all([
+      this.resolveKeywordUserIds(query.keyword),
+      query.hideInternal ? this.resolveInternalUserIds() : Promise.resolve([]),
+      this.resolveSupplementCaseIndex(),
+      this.resolveCustomOpenCaseMap(),
+    ]);
 
-    /**
-     * 「只看赠送单」只对食谱定制有意义（2026-10-30）。
-     *
-     * 赠送是定制单的结算方式，鲜食/补剂没有这个概念；
-     * 开关打开时列表只查定制单且只查 isGift，但顶部三个数量仍按原口径统计，
-     * 否则切到这个筛选，鲜食/补剂会显示 0，像是数据丢了。
-     */
-    const onlyGift = query.gift === true;
-    const wantRows = (type: OrderCenterType) =>
-      onlyGift ? type === 'CUSTOM_RECIPE' : want(type);
-    /**
-     * 补剂售后收口到订单中心（2026-10-30）。
-     *
-     * 以前这里只取「待受理 / 处理中」的售后单，于是**已经处理完的售后**
-     * 在订单中心里彻底看不见 —— 退款成功还会把订单改成「已取消」，
-     * 卡片上连「这单退过款」都没有。补剂售后独立页撤掉之后，
-     * 订单中心就是员工唯一能看到售后的地方，所以口径改成：
-     * **这单提过售后就会出现**，再用卡片标签区分「进行中 / 已结束」。
-     *
-     * 一单可能有多条售后（被驳回后重新申请、退款后又补发），
-     * 卡片上取最新那条；完整历史在补剂订单详情的「售后记录」里。
-     */
-    const supplementCaseIndex = await this.resolveSupplementCaseIndex();
     const supplementAftersaleIds = Array.from(supplementCaseIndex.keys());
-    /**
-     * 定制的售后走的是**自己那张表**（`custom_recipe_aftersale`：改稿/退款），
-     * 不是鲜食的订单状态、也不是补剂的售后单。
-     *
-     * 2026-10-30 之前这里直接返回空 → 「只看售后」一开，
-     * 定制的售后单会**静默消失**，员工会以为没有单子。现在补上。
-     *
-     * ⚠️ 无论有没有开「只看售后」都要查：卡片上的「售后处理中」标记
-     * 跟筛选是两回事（和补剂的标记口径保持一致）。
-     */
-    const customOpenCaseMap = await this.resolveCustomOpenCaseMap();
+    const supplementOpenAftersaleIds = Array.from(supplementCaseIndex.entries())
+      .filter(([, brief]) =>
+        ['PENDING', 'PROCESSING'].includes(brief.status),
+      )
+      .map(([orderId]) => orderId);
     const customOpenIds = Array.from(customOpenCaseMap.keys());
+
+    const todayKey = TimezoneUtil.shanghaiDateKey(new Date());
+    const todayStart = TimezoneUtil.parseDateOnly(todayKey);
+    const tomorrowEnd = TimezoneUtil.addDays(todayStart, 2);
+
+    const onlyGift = query.gift === true;
+    const wantType = (type: OrderCenterType) =>
+      !query.type || query.type === type;
+    const wantRows = (type: OrderCenterType) => {
+      if (onlyGift && type !== 'CUSTOM_RECIPE') return false;
+      if (!wantType(type)) return false;
+      return this.todoFilterMatchesType(query.todoFilter, type);
+    };
+
+    const ctx = {
+      keywordUserIds,
+      internalUserIds,
+      customOpenIds,
+      supplementAftersaleIds,
+      supplementOpenAftersaleIds,
+      todayStart,
+      tomorrowEnd,
+    };
+
+    // 列表实际查询条件（含 type / status / todoFilter / gift 等全部条件）
+    const activeFoodWhere = this.buildFoodWhere(query, ctx, true);
+    const activeCustomWhere = this.buildCustomWhere(query, ctx, true);
+    const activeSupplementWhere = this.buildSupplementWhere(query, ctx, true);
+
+    // 顶部分类 Tab 计数：不受当前选中类型 / 待办快筛影响，切换类型时其余分类保持真实数量不归零
+    const tabQuery: OrderCenterQuery = {
+      ...query,
+      type: undefined,
+      status: undefined,
+      todoFilter: undefined,
+    };
+    const tabFoodWhere = this.buildFoodWhere(tabQuery, ctx, false);
+    const tabCustomWhere = this.buildCustomWhere(tabQuery, ctx, false);
+    const tabSupplementWhere = this.buildSupplementWhere(tabQuery, ctx, false);
+
+    // 单类型 + 默认倒序时直接数据库分页，突破原 500 条硬上限；跨类型或按紧急度排序时放宽至 5000 条
+    const isSingleTypeCreatedSort =
+      Boolean(query.type) && sortBy === 'created_desc';
+    const singleSkip = isSingleTypeCreatedSort ? (page - 1) * pageSize : 0;
+    const singleTake = isSingleTypeCreatedSort
+      ? pageSize
+      : Math.min(5000, sortBy === 'schedule_asc' ? 5000 : page * pageSize);
 
     const [
       foodRows,
       customRows,
       supplementRows,
-      foodTotal,
-      customTotal,
-      supplementTotal,
+      activeFoodTotal,
+      activeCustomTotal,
+      activeSupplementTotal,
+      tabFoodCount,
+      tabCustomCount,
+      tabSupplementCount,
+      todoCounts,
     ] = await Promise.all([
       wantRows('FOOD')
         ? this.prisma.order.findMany({
-            where: {
-              ...dateWhere,
-              /**
-               * 状态条件和关键词条件都放进 AND：试吃装待发货本身是 OR
-               * （FREEZING 或 试吃装 PAID），再和关键词的 OR 平铺会互相覆盖。
-               */
-              AND: [
-                this.foodStatusWhere(query),
-                ...(query.keyword
-                  ? [
-                      {
-                        OR: [
-                          {
-                            orderNo: {
-                              contains: query.keyword,
-                              mode: 'insensitive' as const,
-                            },
-                          },
-                          {
-                            id: {
-                              contains: query.keyword,
-                              mode: 'insensitive' as const,
-                            },
-                          },
-                          // 老「后台订单」页的搜索支持狗狗名，平移过来不能丢
-                          {
-                            dog: {
-                              name: {
-                                contains: query.keyword,
-                                mode: 'insensitive' as const,
-                              },
-                            },
-                          },
-                          ...(keywordUserIds && keywordUserIds.length > 0
-                            ? [{ customerId: { in: keywordUserIds } }]
-                            : []),
-                        ],
-                      },
-                    ]
-                  : []),
-              ],
-            },
+            where: activeFoodWhere,
             select: {
               id: true,
               orderNo: true,
               customerId: true,
               status: true,
-              /** 「退款待审核」要判售后类型（2026-11-10） */
               aftersaleType: true,
               type: true,
+              paymentMethod: true,
               amountTotal: true,
               createdAt: true,
               paidAt: true,
@@ -417,21 +494,12 @@ export class OrderCenterService {
               targetProductionDate: true,
               shippingAddressSnapshot: true,
               dogId: true,
-              /** 卡片上要显示狗狗名（2026-11-02） */
               dog: { select: { name: true } },
-              /**
-               * 为什么要带 items：鲜食单的「下单那一版食谱」只存在
-               * `order_item.recipe_snapshot` 里，没有别的表能还原。
-               * 一次下单只有一项（下单链路写死了单商品），取第一条即可。
-               */
               items: {
-                // dogId 也带上：订单级 dogId 理论上够用，但订单项这一份才是
-                // 「这道食谱是给哪只狗的」，两边不一致时以订单项为准
                 select: {
                   id: true,
                   dogId: true,
                   recipeSnapshot: true,
-                  // 卡片上的分装规格（2026-11-14）：袋数 × 每袋克重
                   packageCount: true,
                   packageSpecG: true,
                   packagePlan: true,
@@ -440,145 +508,53 @@ export class OrderCenterService {
               },
             },
             orderBy: { createdAt: 'desc' },
-            take: fetchSize,
+            skip: singleSkip,
+            take: singleTake,
           })
         : Promise.resolve([]),
       wantRows('CUSTOM_RECIPE')
         ? this.prisma.customRecipeOrder.findMany({
-            where: {
-              ...dateWhere,
-              ...(query.status
-                ? {
-                    status: {
-                      in: this.customStatuses(query.status) as never[],
-                    },
-                  }
-                : {}),
-              ...(query.keyword
-                ? {
-                    OR: [
-                      {
-                        orderId: {
-                          contains: query.keyword,
-                          mode: 'insensitive',
-                        },
-                      },
-                      { id: { contains: query.keyword, mode: 'insensitive' } },
-                      // 定制单也按狗狗名搜（老搜索的同一口径）
-                      {
-                        dog: {
-                          name: {
-                            contains: query.keyword,
-                            mode: 'insensitive',
-                          },
-                        },
-                      },
-                      ...(keywordUserIds && keywordUserIds.length > 0
-                        ? [{ customerId: { in: keywordUserIds } }]
-                        : []),
-                    ],
-                  }
-                : {}),
-              ...(query.aftersale
-                ? {
-                    id: {
-                      in: customOpenIds.length ? customOpenIds : ['__none__'],
-                    },
-                  }
-                : {}),
-              ...(onlyGift ? { isGift: true } : {}),
-            },
+            where: activeCustomWhere,
             select: {
               id: true,
               orderId: true,
               customerId: true,
               status: true,
               amount: true,
-              /** 退款金额（2026-12-04）：审核通过时和 refundStatus=SUCCESS 一起写 */
               refundAmount: true,
               refundStatus: true,
-              /** 线下退款登记（财务口径）：已登记就是实退，卡片的实收要减掉 */
               offlineRefundAmount: true,
               createdAt: true,
               paymentConfirmedAt: true,
               deliveredAt: true,
               cancelledAt: true,
-              /** 赠送单标记（2026-10-30）：列表要标出来，否则 ¥0 像价格异常 */
+              scheduledDate: true,
+              estimatedDeliveryDate: true,
+              recipeQuantity: true,
+              orderSource: true,
+              paymentChannel: true,
               isGift: true,
-              /** 交付后的食谱（未交付为 null）：员工端「看食谱」靠它 */
               recipeId: true,
-              /**
-               * 卡片上要显示的是食谱名，不是顾客名；
-               * `recipeId` 一起取，是因为小程序要的是**业务编号**
-               * （食谱详情页按 `recipe.recipe_id` 查，给主键会 404）。
-               */
               recipe: { select: { recipeId: true, name: true } },
               dogId: true,
-              /** 卡片上要显示狗狗名（2026-11-02） */
               dog: { select: { name: true } },
             },
             orderBy: { createdAt: 'desc' },
-            take: fetchSize,
+            skip: singleSkip,
+            take: singleTake,
           })
         : Promise.resolve([]),
       wantRows('SUPPLEMENT')
         ? this.prisma.supplementOrder.findMany({
-            where: {
-              ...(query.dateField === 'packing' &&
-              (query.dateFrom || query.dateTo)
-                ? this.buildPackingDateWhere(query)
-                : dateWhere),
-              ...(query.status
-                ? {
-                    status: {
-                      in: this.supplementStatuses(query.status) as never[],
-                    },
-                  }
-                : {}),
-              ...(query.keyword
-                ? {
-                    OR: [
-                      {
-                        orderNo: {
-                          contains: query.keyword,
-                          mode: 'insensitive',
-                        },
-                      },
-                      { id: { contains: query.keyword, mode: 'insensitive' } },
-                      // 补剂单的狗名是下单快照，直接在这张表上搜
-                      {
-                        dogName: {
-                          contains: query.keyword,
-                          mode: 'insensitive',
-                        },
-                      },
-                      ...(keywordUserIds && keywordUserIds.length > 0
-                        ? [{ userId: { in: keywordUserIds } }]
-                        : []),
-                    ],
-                  }
-                : {}),
-              ...(query.aftersale
-                ? {
-                    id: {
-                      in: supplementAftersaleIds.length
-                        ? supplementAftersaleIds
-                        : ['__none__'],
-                    },
-                  }
-                : {}),
-            },
+            where: activeSupplementWhere,
             select: {
               id: true,
               orderNo: true,
               userId: true,
               status: true,
+              bagCount: true,
+              paymentMethod: true,
               amountTotal: true,
-              /**
-               * 补剂退款（2026-12-04）：`refund_amount` 在**发起时**就写，
-               * 成功与否看 `refund_status`。所以两个都取，别只看金额，
-               * 否则退款还在处理中就会被当成已经退到手。
-               */
               refundAmount: true,
               refundStatus: true,
               createdAt: true,
@@ -587,37 +563,33 @@ export class OrderCenterService {
               shippedAt: true,
               completedAt: true,
               shippingAddressSnapshot: true,
-              /** 补剂单可能从食谱/制作单带过来；为空就是纯补剂单，前端不显示入口 */
               recipeId: true,
-              /** 补剂单自带了食谱名快照，不用再连表 */
               recipeName: true,
               dogId: true,
-              /** 补剂单的狗狗名也是下单快照 */
               dogName: true,
+              items: {
+                select: { name: true, packedAmount: true, unit: true },
+                take: 5,
+              },
             },
             orderBy: { createdAt: 'desc' },
-            take: fetchSize,
+            skip: singleSkip,
+            take: singleTake,
           })
         : Promise.resolve([]),
-      want('FOOD')
-        ? this.prisma.order.count({
-            where: this.foodCountWhere(query, keywordUserIds),
-          })
+      wantRows('FOOD')
+        ? this.prisma.order.count({ where: activeFoodWhere })
         : 0,
-      want('CUSTOM_RECIPE')
-        ? this.prisma.customRecipeOrder.count({
-            where: this.customCountWhere(query, keywordUserIds, customOpenIds),
-          })
+      wantRows('CUSTOM_RECIPE')
+        ? this.prisma.customRecipeOrder.count({ where: activeCustomWhere })
         : 0,
-      want('SUPPLEMENT')
-        ? this.prisma.supplementOrder.count({
-            where: this.supplementCountWhere(
-              query,
-              keywordUserIds,
-              supplementAftersaleIds,
-            ),
-          })
+      wantRows('SUPPLEMENT')
+        ? this.prisma.supplementOrder.count({ where: activeSupplementWhere })
         : 0,
+      this.prisma.order.count({ where: tabFoodWhere }),
+      this.prisma.customRecipeOrder.count({ where: tabCustomWhere }),
+      this.prisma.supplementOrder.count({ where: tabSupplementWhere }),
+      this.computeTodoCounts(ctx),
     ]);
 
     const userIds = Array.from(
@@ -635,18 +607,32 @@ export class OrderCenterService {
       : [];
     const userMap = new Map(users.map((user) => [user.id, user]));
 
-    /**
-     * 鲜食单的退款要现查（2026-12-04）：订单表上没有退款字段，
-     * 微信原路退 / 线下登记分别在两张表里。定制和补剂的金额就在自己的行上，
-     * 不用多查。只有本页真的查了鲜食单才去查，别让补剂/定制列表白挨两刀。
-     */
     const foodRefunds = foodRows.length
       ? await this.loadFoodRefundSummaries(
           foodRows.map((row: any) => String(row.id)),
         )
       : new Map<string, OrderRefundSummary>();
 
-    const items: OrderCenterItem[] = [
+    const summary = await this.computeSummary(
+      {
+        wantFood: wantRows('FOOD'),
+        wantCustom: wantRows('CUSTOM_RECIPE'),
+        wantSupplement: wantRows('SUPPLEMENT'),
+        foodWhere: activeFoodWhere,
+        customWhere: activeCustomWhere,
+        supplementWhere: activeSupplementWhere,
+        foodRows,
+        customRows,
+        supplementRows,
+        foodTotal: activeFoodTotal,
+        customTotal: activeCustomTotal,
+        supplementTotal: activeSupplementTotal,
+        foodRefunds,
+      },
+      actor,
+    );
+
+    const mapped: OrderCenterItem[] = [
       ...foodRows.map((row) => this.mapFood(row, userMap, foodRefunds)),
       ...customRows.map((row) =>
         this.mapCustom(row, userMap, customOpenCaseMap),
@@ -654,30 +640,38 @@ export class OrderCenterService {
       ...supplementRows.map((row) =>
         this.mapSupplement(row, userMap, supplementCaseIndex),
       ),
-    ]
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .slice((page - 1) * pageSize, page * pageSize);
+    ];
+
+    const sorted = this.sortItems(mapped, sortBy);
+    const items = isSingleTypeCreatedSort
+      ? sorted
+      : sorted.slice((page - 1) * pageSize, page * pageSize);
 
     if (actor.role === 'STAFF') {
       for (const item of items) {
         item.amountTotal = null;
-        // 员工不看金额（老板定的口径），退款金额也一并藏起来；
-        // 但 refundState 留着 —— 这单退没退，员工得知道，否则会照常做出来发出去
         item.refundAmount = 0;
         item.refundPendingAmount = 0;
         item.netAmount = null;
       }
     }
 
+    const total = activeFoodTotal + activeCustomTotal + activeSupplementTotal;
+
     return {
       items,
-      total: foodTotal + customTotal + supplementTotal,
+      total,
       page,
       pageSize,
       counts: {
-        FOOD: foodTotal,
-        CUSTOM_RECIPE: customTotal,
-        SUPPLEMENT: supplementTotal,
+        FOOD: tabFoodCount,
+        CUSTOM_RECIPE: tabCustomCount,
+        SUPPLEMENT: tabSupplementCount,
+      },
+      todoCounts,
+      summary: {
+        ...summary,
+        orderCount: total,
       },
     };
   }
@@ -837,6 +831,7 @@ export class OrderCenterService {
           packageSpecG: number;
           packageCount: number;
         }> | null) ?? null,
+      paymentMethod: row.paymentMethod ?? null,
     });
   }
 
@@ -847,6 +842,11 @@ export class OrderCenterService {
   ): OrderCenterItem {
     const group = this.customGroup(row.status);
     const openStatus = openCaseMap.get(row.id);
+    const estimatedDeliveryDate = row.estimatedDeliveryDate
+      ? TimezoneUtil.shanghaiDateKey(row.estimatedDeliveryDate)
+      : row.scheduledDate
+        ? TimezoneUtil.shanghaiDateKey(row.scheduledDate)
+        : null;
     return this.baseItem({
       type: 'CUSTOM_RECIPE',
       id: row.id,
@@ -857,7 +857,11 @@ export class OrderCenterService {
       group,
       rawStatus: row.status,
       subtypeLabel: '定制食谱',
-      scheduledDate: null,
+      scheduledDate: estimatedDeliveryDate,
+      estimatedDeliveryDate,
+      recipeQuantity: Number(row.recipeQuantity ?? 1) || 1,
+      orderSource: row.orderSource ?? null,
+      paymentChannel: row.paymentChannel ?? null,
       amount: Number(row.amount ?? 0),
       /**
        * 定制单的退款金额直接落在订单上（2026-12-04）：
@@ -905,6 +909,17 @@ export class OrderCenterService {
     const caseInfo = caseIndex.get(row.id);
     const caseOpen =
       caseInfo?.status === 'PENDING' || caseInfo?.status === 'PROCESSING';
+    const suppItems = Array.isArray(row.items) ? row.items : [];
+    const supplementSummary = suppItems.length
+      ? suppItems
+          .slice(0, 2)
+          .map(
+            (it: any) =>
+              `${it.name || ''}${it.packedAmount != null ? ` ${it.packedAmount}${it.unit || ''}` : ''}`.trim(),
+          )
+          .filter(Boolean)
+          .join(' + ') + (suppItems.length > 2 ? ` 等${suppItems.length}项` : '')
+      : null;
     return this.baseItem({
       type: 'SUPPLEMENT',
       id: row.id,
@@ -950,6 +965,9 @@ export class OrderCenterService {
       recipeName: row.recipeName ?? null,
       dogId: row.dogId ?? null,
       dogName: row.dogName ?? null,
+      paymentMethod: row.paymentMethod ?? null,
+      supplementSummary,
+      bagCount: row.bagCount ?? null,
     });
   }
 
@@ -981,6 +999,13 @@ export class OrderCenterService {
     packageCount?: number | null;
     packageSpecG?: number | null;
     packagePlan?: Array<{ packageSpecG: number; packageCount: number }> | null;
+    recipeQuantity?: number | null;
+    orderSource?: string | null;
+    paymentChannel?: string | null;
+    paymentMethod?: string | null;
+    estimatedDeliveryDate?: string | null;
+    supplementSummary?: string | null;
+    bagCount?: number | null;
   }): OrderCenterItem {
     const user = input.users.get(input.userId);
     const address = (input.row.shippingAddressSnapshot ?? {}) as Record<
@@ -1029,6 +1054,13 @@ export class OrderCenterService {
       packageCount: input.packageCount ?? null,
       packageSpecG: input.packageSpecG ?? null,
       packagePlan: input.packagePlan ?? null,
+      recipeQuantity: input.recipeQuantity ?? null,
+      orderSource: input.orderSource ?? null,
+      paymentChannel: input.paymentChannel ?? null,
+      paymentMethod: input.paymentMethod ?? null,
+      estimatedDeliveryDate: input.estimatedDeliveryDate ?? null,
+      supplementSummary: input.supplementSummary ?? null,
+      bagCount: input.bagCount ?? null,
     };
   }
 
@@ -1272,52 +1304,175 @@ export class OrderCenterService {
     }
   }
 
-  private foodCountWhere(query: OrderCenterQuery, userIds: string[] | null) {
+  private async resolveInternalUserIds(): Promise<string[]> {
+    const users = await this.prisma.user.findMany({
+      where: { role: { not: 'CUSTOMER' } },
+      select: { id: true },
+    });
+    return users.map((u) => u.id);
+  }
+
+  private todoFilterMatchesType(
+    todoFilter: OrderCenterTodoFilter | undefined,
+    type: OrderCenterType,
+  ): boolean {
+    if (!todoFilter) return true;
+    switch (todoFilter) {
+      case 'ALL_TODO':
+        return type === 'FOOD' || type === 'CUSTOM_RECIPE';
+      case 'ALL_URGENT':
+      case 'ALL_AFTERSALE':
+        return true;
+      case 'ALL_TO_SHIP':
+        return type === 'FOOD' || type === 'SUPPLEMENT';
+      case 'FOOD_PAID':
+      case 'FOOD_PRODUCING':
+      case 'FOOD_TO_SHIP':
+      case 'FOOD_AFTERSALE':
+        return type === 'FOOD';
+      case 'CUSTOM_PAID':
+      case 'CUSTOM_MAKING':
+      case 'CUSTOM_URGENT':
+      case 'CUSTOM_AFTERSALE':
+        return type === 'CUSTOM_RECIPE';
+      case 'SUPPLEMENT_TO_SHIP':
+      case 'SUPPLEMENT_UNPAID':
+      case 'SUPPLEMENT_SHIPPED':
+      case 'SUPPLEMENT_AFTERSALE':
+        return type === 'SUPPLEMENT';
+      default:
+        return true;
+    }
+  }
+
+  private buildFoodWhere(
+    query: OrderCenterQuery,
+    ctx: {
+      keywordUserIds: string[] | null;
+      internalUserIds: string[];
+      tomorrowEnd: Date;
+    },
+    applyTodoFilter: boolean,
+  ): Prisma.OrderWhereInput {
+    const andClauses: Prisma.OrderWhereInput[] = [this.foodStatusWhere(query)];
+
+    if (ctx.internalUserIds.length > 0) {
+      andClauses.push({ customerId: { notIn: ctx.internalUserIds } });
+    }
+
+    if (applyTodoFilter && query.todoFilter) {
+      switch (query.todoFilter) {
+        case 'ALL_TODO':
+        case 'FOOD_PAID':
+          andClauses.push({ status: 'PAID', type: { not: 'TASTING_PACK' } });
+          break;
+        case 'FOOD_PRODUCING':
+          andClauses.push({ status: { in: ['PURCHASING', 'IN_PRODUCTION'] } });
+          break;
+        case 'ALL_TO_SHIP':
+        case 'FOOD_TO_SHIP':
+          andClauses.push({
+            OR: [
+              { status: 'FREEZING' },
+              { status: 'PAID', type: 'TASTING_PACK' },
+            ],
+          });
+          break;
+        case 'ALL_URGENT':
+          andClauses.push({
+            status: { in: ['PAID', 'PURCHASING', 'IN_PRODUCTION'] },
+            targetProductionDate: { not: null, lt: ctx.tomorrowEnd },
+          });
+          break;
+        case 'ALL_AFTERSALE':
+        case 'FOOD_AFTERSALE':
+          andClauses.push({ status: 'AFTERSALE' });
+          break;
+        default:
+          andClauses.push({ id: { in: [] } });
+          break;
+      }
+    }
+
+    if (query.keyword) {
+      andClauses.push({
+        OR: [
+          {
+            orderNo: {
+              contains: query.keyword,
+              mode: 'insensitive' as const,
+            },
+          },
+          { id: { contains: query.keyword, mode: 'insensitive' as const } },
+          {
+            dog: {
+              name: {
+                contains: query.keyword,
+                mode: 'insensitive' as const,
+              },
+            },
+          },
+          ...(ctx.keywordUserIds && ctx.keywordUserIds.length > 0
+            ? [{ customerId: { in: ctx.keywordUserIds } }]
+            : []),
+        ],
+      });
+    }
+
     return {
       ...this.buildDateWhere(query),
-      // 和列表同口径：草稿单不计入「共 X 单」
-      AND: [
-        this.foodStatusWhere(query),
-        ...(query.keyword
-          ? [
-              {
-                OR: [
-                  {
-                    orderNo: {
-                      contains: query.keyword,
-                      mode: 'insensitive' as const,
-                    },
-                  },
-                  {
-                    id: {
-                      contains: query.keyword,
-                      mode: 'insensitive' as const,
-                    },
-                  },
-                  {
-                    dog: {
-                      name: {
-                        contains: query.keyword,
-                        mode: 'insensitive' as const,
-                      },
-                    },
-                  },
-                  ...(userIds && userIds.length > 0
-                    ? [{ customerId: { in: userIds } }]
-                    : []),
-                ],
-              },
-            ]
-          : []),
-      ],
+      AND: andClauses,
     };
   }
 
-  private customCountWhere(
+  private buildCustomWhere(
     query: OrderCenterQuery,
-    userIds: string[] | null,
-    openIds: string[],
-  ) {
+    ctx: {
+      keywordUserIds: string[] | null;
+      internalUserIds: string[];
+      customOpenIds: string[];
+      tomorrowEnd: Date;
+    },
+    applyTodoFilter: boolean,
+  ): Prisma.CustomRecipeOrderWhereInput {
+    const extraAnd: Prisma.CustomRecipeOrderWhereInput[] = [];
+
+    if (ctx.internalUserIds.length > 0) {
+      extraAnd.push({ customerId: { notIn: ctx.internalUserIds } });
+    }
+
+    if (applyTodoFilter && query.todoFilter) {
+      switch (query.todoFilter) {
+        case 'ALL_TODO':
+          extraAnd.push({ status: { in: ['PAID', 'IN_PROGRESS'] } });
+          break;
+        case 'CUSTOM_PAID':
+          extraAnd.push({ status: 'PAID' });
+          break;
+        case 'CUSTOM_MAKING':
+          extraAnd.push({ status: 'IN_PROGRESS' });
+          break;
+        case 'ALL_URGENT':
+        case 'CUSTOM_URGENT':
+          extraAnd.push({
+            status: { in: ['PAID', 'IN_PROGRESS'] },
+            estimatedDeliveryDate: { not: null, lt: ctx.tomorrowEnd },
+          });
+          break;
+        case 'ALL_AFTERSALE':
+        case 'CUSTOM_AFTERSALE':
+          extraAnd.push({
+            id: {
+              in: ctx.customOpenIds.length ? ctx.customOpenIds : ['__none__'],
+            },
+          });
+          break;
+        default:
+          extraAnd.push({ id: { in: [] } });
+          break;
+      }
+    }
+
     return {
       ...this.buildDateWhere(query),
       ...(query.status
@@ -1332,12 +1487,7 @@ export class OrderCenterService {
                   mode: 'insensitive' as const,
                 },
               },
-              {
-                id: {
-                  contains: query.keyword,
-                  mode: 'insensitive' as const,
-                },
-              },
+              { id: { contains: query.keyword, mode: 'insensitive' as const } },
               {
                 dog: {
                   name: {
@@ -1346,25 +1496,85 @@ export class OrderCenterService {
                   },
                 },
               },
-              ...(userIds && userIds.length > 0
-                ? [{ customerId: { in: userIds } }]
+              ...(ctx.keywordUserIds && ctx.keywordUserIds.length > 0
+                ? [{ customerId: { in: ctx.keywordUserIds } }]
                 : []),
             ],
           }
         : {}),
       ...(query.aftersale
-        ? { id: { in: openIds.length ? openIds : ['__none__'] } }
+        ? {
+            id: {
+              in: ctx.customOpenIds.length ? ctx.customOpenIds : ['__none__'],
+            },
+          }
         : {}),
-      // 总数必须跟着「只看赠送单」一起收窄，否则页码会按 7 条算
       ...(query.gift ? { isGift: true } : {}),
+      ...(extraAnd.length ? { AND: extraAnd } : {}),
     };
   }
 
-  private supplementCountWhere(
+  private buildSupplementWhere(
     query: OrderCenterQuery,
-    userIds: string[] | null,
-    openIds: string[],
-  ) {
+    ctx: {
+      keywordUserIds: string[] | null;
+      internalUserIds: string[];
+      supplementAftersaleIds: string[];
+      supplementOpenAftersaleIds: string[];
+      tomorrowEnd: Date;
+    },
+    applyTodoFilter: boolean,
+  ): Prisma.SupplementOrderWhereInput {
+    const extraAnd: Prisma.SupplementOrderWhereInput[] = [];
+
+    if (ctx.internalUserIds.length > 0) {
+      extraAnd.push({ userId: { notIn: ctx.internalUserIds } });
+    }
+
+    if (applyTodoFilter && query.todoFilter) {
+      switch (query.todoFilter) {
+        case 'ALL_TO_SHIP':
+        case 'SUPPLEMENT_TO_SHIP':
+          extraAnd.push({ status: { in: ['PAID', 'PACKED'] } });
+          break;
+        case 'SUPPLEMENT_UNPAID':
+          extraAnd.push({ status: 'PENDING_PAYMENT' });
+          break;
+        case 'SUPPLEMENT_SHIPPED':
+          extraAnd.push({ status: 'SHIPPED' });
+          break;
+        case 'ALL_URGENT':
+          extraAnd.push({
+            status: { in: ['PAID', 'PACKING', 'PACKED'] },
+            packingDate: { not: null, lt: ctx.tomorrowEnd },
+          });
+          break;
+        case 'ALL_AFTERSALE':
+          extraAnd.push({
+            OR: [
+              { status: 'AFTERSALE' },
+              ...(ctx.supplementOpenAftersaleIds.length
+                ? [{ id: { in: ctx.supplementOpenAftersaleIds } }]
+                : []),
+            ],
+          });
+          break;
+        case 'SUPPLEMENT_AFTERSALE':
+          extraAnd.push({
+            OR: [
+              { status: 'AFTERSALE' },
+              ...(ctx.supplementAftersaleIds.length
+                ? [{ id: { in: ctx.supplementAftersaleIds } }]
+                : []),
+            ],
+          });
+          break;
+        default:
+          extraAnd.push({ id: { in: [] } });
+          break;
+      }
+    }
+
     return {
       ...(query.dateField === 'packing' && (query.dateFrom || query.dateTo)
         ? this.buildPackingDateWhere(query)
@@ -1381,27 +1591,376 @@ export class OrderCenterService {
                   mode: 'insensitive' as const,
                 },
               },
-              {
-                id: {
-                  contains: query.keyword,
-                  mode: 'insensitive' as const,
-                },
-              },
+              { id: { contains: query.keyword, mode: 'insensitive' as const } },
               {
                 dogName: {
                   contains: query.keyword,
                   mode: 'insensitive' as const,
                 },
               },
-              ...(userIds && userIds.length > 0
-                ? [{ userId: { in: userIds } }]
+              ...(ctx.keywordUserIds && ctx.keywordUserIds.length > 0
+                ? [{ userId: { in: ctx.keywordUserIds } }]
                 : []),
             ],
           }
         : {}),
       ...(query.aftersale
-        ? { id: { in: openIds.length ? openIds : ['__none__'] } }
+        ? {
+            id: {
+              in: ctx.supplementAftersaleIds.length
+                ? ctx.supplementAftersaleIds
+                : ['__none__'],
+            },
+          }
         : {}),
+      ...(extraAnd.length ? { AND: extraAnd } : {}),
     };
+  }
+
+  private async computeTodoCounts(ctx: {
+    internalUserIds: string[];
+    customOpenIds: string[];
+    supplementAftersaleIds: string[];
+    supplementOpenAftersaleIds: string[];
+    todayStart: Date;
+    tomorrowEnd: Date;
+  }): Promise<OrderCenterTodoCounts> {
+    const foodInternal = ctx.internalUserIds.length
+      ? { customerId: { notIn: ctx.internalUserIds } }
+      : {};
+    const customInternal = ctx.internalUserIds.length
+      ? { customerId: { notIn: ctx.internalUserIds } }
+      : {};
+    const suppInternal = ctx.internalUserIds.length
+      ? { userId: { notIn: ctx.internalUserIds } }
+      : {};
+
+    const [
+      foodPaid,
+      foodProducing,
+      foodToShip,
+      foodAftersale,
+      foodNeedsRefundReview,
+      foodUrgent,
+      customPaid,
+      customMaking,
+      customOverdue,
+      customSoon,
+      customAftersale,
+      suppToShip,
+      suppUnpaid,
+      suppShipped,
+      suppOpenAftersale,
+      suppAllAftersale,
+      suppUrgent,
+    ] = await Promise.all([
+      this.prisma.order.count({
+        where: { ...foodInternal, status: 'PAID', type: { not: 'TASTING_PACK' } },
+      }),
+      this.prisma.order.count({
+        where: {
+          ...foodInternal,
+          status: { in: ['PURCHASING', 'IN_PRODUCTION'] },
+        },
+      }),
+      this.prisma.order.count({
+        where: {
+          ...foodInternal,
+          OR: [
+            { status: 'FREEZING' },
+            { status: 'PAID', type: 'TASTING_PACK' },
+          ],
+        },
+      }),
+      this.prisma.order.count({
+        where: { ...foodInternal, status: 'AFTERSALE' },
+      }),
+      this.prisma.order.count({
+        where: {
+          ...foodInternal,
+          status: 'AFTERSALE',
+          aftersaleType: 'REFUND',
+        },
+      }),
+      this.prisma.order.count({
+        where: {
+          ...foodInternal,
+          status: { in: ['PAID', 'PURCHASING', 'IN_PRODUCTION'] },
+          targetProductionDate: { not: null, lt: ctx.tomorrowEnd },
+        },
+      }),
+      this.prisma.customRecipeOrder.count({
+        where: { ...customInternal, status: 'PAID' },
+      }),
+      this.prisma.customRecipeOrder.count({
+        where: { ...customInternal, status: 'IN_PROGRESS' },
+      }),
+      this.prisma.customRecipeOrder.count({
+        where: {
+          ...customInternal,
+          status: { in: ['PAID', 'IN_PROGRESS'] },
+          estimatedDeliveryDate: { not: null, lt: ctx.todayStart },
+        },
+      }),
+      this.prisma.customRecipeOrder.count({
+        where: {
+          ...customInternal,
+          status: { in: ['PAID', 'IN_PROGRESS'] },
+          estimatedDeliveryDate: {
+            gte: ctx.todayStart,
+            lt: ctx.tomorrowEnd,
+          },
+        },
+      }),
+      ctx.customOpenIds.length
+        ? this.prisma.customRecipeOrder.count({
+            where: { ...customInternal, id: { in: ctx.customOpenIds } },
+          })
+        : Promise.resolve(0),
+      this.prisma.supplementOrder.count({
+        where: { ...suppInternal, status: { in: ['PAID', 'PACKED'] } },
+      }),
+      this.prisma.supplementOrder.count({
+        where: { ...suppInternal, status: 'PENDING_PAYMENT' },
+      }),
+      this.prisma.supplementOrder.count({
+        where: { ...suppInternal, status: 'SHIPPED' },
+      }),
+      this.prisma.supplementOrder.count({
+        where: {
+          ...suppInternal,
+          OR: [
+            { status: 'AFTERSALE' },
+            ...(ctx.supplementOpenAftersaleIds.length
+              ? [{ id: { in: ctx.supplementOpenAftersaleIds } }]
+              : []),
+          ],
+        },
+      }),
+      this.prisma.supplementOrder.count({
+        where: {
+          ...suppInternal,
+          OR: [
+            { status: 'AFTERSALE' },
+            ...(ctx.supplementAftersaleIds.length
+              ? [{ id: { in: ctx.supplementAftersaleIds } }]
+              : []),
+          ],
+        },
+      }),
+      this.prisma.supplementOrder.count({
+        where: {
+          ...suppInternal,
+          status: { in: ['PAID', 'PACKING', 'PACKED'] },
+          packingDate: { not: null, lt: ctx.tomorrowEnd },
+        },
+      }),
+    ]);
+
+    const customUrgent = customOverdue + customSoon;
+    const customTodo = customPaid + customMaking;
+
+    return {
+      all: {
+        todo: foodPaid + customTodo,
+        foodPaid,
+        customTodo,
+        urgent: customUrgent + foodUrgent + suppUrgent,
+        customUrgent,
+        foodUrgent,
+        supplementUrgent: suppUrgent,
+        toShip: foodToShip + suppToShip,
+        foodToShip,
+        supplementToShip: suppToShip,
+        aftersale: foodAftersale + customAftersale + suppOpenAftersale,
+        needsRefundReview: foodNeedsRefundReview,
+      },
+      food: {
+        paid: foodPaid,
+        producing: foodProducing,
+        toShip: foodToShip,
+        aftersale: foodAftersale,
+        needsRefundReview: foodNeedsRefundReview,
+      },
+      custom: {
+        paid: customPaid,
+        making: customMaking,
+        urgent: customUrgent,
+        overdue: customOverdue,
+        soon: customSoon,
+        aftersale: customAftersale,
+      },
+      supplement: {
+        toShip: suppToShip,
+        unpaid: suppUnpaid,
+        shipped: suppShipped,
+        aftersale: suppAllAftersale,
+      },
+    };
+  }
+
+  private async computeSummary(
+    input: {
+      wantFood: boolean;
+      wantCustom: boolean;
+      wantSupplement: boolean;
+      foodWhere: Prisma.OrderWhereInput;
+      customWhere: Prisma.CustomRecipeOrderWhereInput;
+      supplementWhere: Prisma.SupplementOrderWhereInput;
+      foodRows: any[];
+      customRows: any[];
+      supplementRows: any[];
+      foodTotal: number;
+      customTotal: number;
+      supplementTotal: number;
+      foodRefunds: Map<string, OrderRefundSummary>;
+    },
+    actor: { role?: string },
+  ): Promise<OrderCenterSummary> {
+    // 命中整表都在本页结果里时直接复用已查到的行，避免重复扫表
+    const reuseFood =
+      !input.wantFood || input.foodRows.length >= input.foodTotal;
+    const reuseCustom =
+      !input.wantCustom || input.customRows.length >= input.customTotal;
+    const reuseSupp =
+      !input.wantSupplement ||
+      input.supplementRows.length >= input.supplementTotal;
+
+    const [foodMeta, customMeta, suppMeta] = await Promise.all([
+      reuseFood
+        ? Promise.resolve(input.wantFood ? input.foodRows : [])
+        : this.prisma.order.findMany({
+            where: input.foodWhere,
+            select: { id: true, status: true, amountTotal: true },
+          }),
+      reuseCustom
+        ? Promise.resolve(input.wantCustom ? input.customRows : [])
+        : this.prisma.customRecipeOrder.findMany({
+            where: input.customWhere,
+            select: {
+              status: true,
+              amount: true,
+              refundAmount: true,
+              offlineRefundAmount: true,
+            },
+          }),
+      reuseSupp
+        ? Promise.resolve(input.wantSupplement ? input.supplementRows : [])
+        : this.prisma.supplementOrder.findMany({
+            where: input.supplementWhere,
+            select: {
+              status: true,
+              amountTotal: true,
+              refundAmount: true,
+              refundStatus: true,
+            },
+          }),
+    ]);
+
+    let cancelledCount = 0;
+    let validOrderCount = 0;
+
+    for (const r of foodMeta) {
+      if (r.status === 'CANCELLED') cancelledCount += 1;
+      else validOrderCount += 1;
+    }
+    for (const r of customMeta) {
+      if (r.status === 'CANCELLED') cancelledCount += 1;
+      else validOrderCount += 1;
+    }
+    for (const r of suppMeta) {
+      if (r.status === 'CANCELLED') cancelledCount += 1;
+      else validOrderCount += 1;
+    }
+
+    if (actor.role === 'STAFF') {
+      return {
+        orderCount: validOrderCount + cancelledCount,
+        validOrderCount,
+        cancelledCount,
+        grossAmount: null,
+        refundAmount: null,
+        netAmount: null,
+      };
+    }
+
+    const round = (v: number) => Math.round(v * 100) / 100;
+    const validFoods = foodMeta.filter((r) => r.status !== 'CANCELLED');
+    const foodRefundMap = reuseFood
+      ? input.foodRefunds
+      : validFoods.length
+        ? await this.loadFoodRefundSummaries(
+            validFoods.map((r) => String(r.id)),
+          )
+        : new Map<string, OrderRefundSummary>();
+
+    let gross = 0;
+    let refunded = 0;
+    let net = 0;
+
+    for (const r of validFoods) {
+      const amt = Number(r.amountTotal ?? 0);
+      const ref = foodRefundMap.get(String(r.id))?.settled ?? 0;
+      gross += amt;
+      refunded += ref;
+      net += Math.max(0, amt - ref);
+    }
+
+    for (const r of customMeta) {
+      if (r.status === 'CANCELLED') continue;
+      const amt = Number(r.amount ?? 0);
+      const ref =
+        Number(r.refundAmount ?? 0) + Number(r.offlineRefundAmount ?? 0);
+      gross += amt;
+      refunded += ref;
+      net += Math.max(0, amt - ref);
+    }
+
+    for (const r of suppMeta) {
+      if (r.status === 'CANCELLED') continue;
+      const amt = Number(r.amountTotal ?? 0);
+      const ref =
+        String(r.refundStatus ?? '').toUpperCase() === 'SUCCESS'
+          ? Number(r.refundAmount ?? 0)
+          : 0;
+      gross += amt;
+      refunded += ref;
+      net += Math.max(0, amt - ref);
+    }
+
+    return {
+      orderCount: validOrderCount + cancelledCount,
+      validOrderCount,
+      cancelledCount,
+      grossAmount: round(gross),
+      refundAmount: round(refunded),
+      netAmount: round(net),
+    };
+  }
+
+  private sortItems(
+    items: OrderCenterItem[],
+    sortBy: OrderCenterSortBy,
+  ): OrderCenterItem[] {
+    if (sortBy !== 'schedule_asc') {
+      return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+    const isTerminal = (item: OrderCenterItem) =>
+      ['COMPLETED', 'CANCELLED', 'DELIVERED', 'SHIPPED'].includes(
+        String(item.rawStatus || '').toUpperCase(),
+      );
+    return items.sort((a, b) => {
+      const aActive = !isTerminal(a) && Boolean(a.scheduledDate);
+      const bActive = !isTerminal(b) && Boolean(b.scheduledDate);
+      if (aActive && !bActive) return -1;
+      if (!aActive && bActive) return 1;
+      if (aActive && bActive) {
+        const cmp = String(a.scheduledDate).localeCompare(
+          String(b.scheduledDate),
+        );
+        if (cmp !== 0) return cmp;
+      }
+      return b.createdAt.localeCompare(a.createdAt);
+    });
   }
 }

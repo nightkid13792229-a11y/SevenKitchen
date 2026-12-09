@@ -44,14 +44,18 @@ describe('订单中心 · 定制订单走抽屉', () => {
     expect(clean).toContain("query.type === 'CUSTOM_RECIPE'")
   })
 
-  it('鲜食跳详情；补剂在订单中心里开抽屉（2026-10-31）', () => {
-    expect(clean).toContain('router.push(`/orders/${row.id}`)')
+  it('三类订单统一走右侧抽屉：鲜食抽屉支持跳完整详情页，补剂走单笔详情模式并同步刷新（2026-12-09）', () => {
+    expect(clean).toContain("import FoodOrderDetail from '@/views/Orders/Detail.vue'")
+    expect(clean).toContain('openFoodOrder(row.id)')
+    expect(clean).toContain('openFoodFullPage')
+    expect(clean).toContain('router.push(`/orders/${id}`)')
     expect(clean).toContain(
       "import SupplementOrdersPanel from '@/views/SupplementShop/components/SupplementOrdersPanel.vue'",
     )
-    expect(clean).toContain('openSupplementOrder(row.orderNo)')
-    expect(clean).toContain('supplementDrawerKeyword')
-    expect(supplementPanelSource).toContain('initialKeyword')
+    expect(clean).toContain('openSupplementOrder(row.id)')
+    expect(clean).toContain(':order-id="supplementDrawerOrderId"')
+    expect(clean).toContain('@refresh="load"')
+    expect(supplementPanelSource).toContain('singleOrderMode')
     expect(stripComments(routerSource)).toContain('redirectTo("/order-center", { type: "SUPPLEMENT" })')
   })
 
@@ -68,10 +72,12 @@ describe('订单中心 · 定制订单走抽屉', () => {
 describe('订单中心 · 类型与子类型（2026-10-21）', () => {
   const clean = stripComments(page)
 
-  it('★ 定制类型改叫「食谱定制」', () => {
+  it('★ 定制类型改叫「食谱定制」，分类数量直接嵌进切换按钮', () => {
     expect(clean).toContain("if (type === 'CUSTOM_RECIPE') return '食谱定制'")
-    expect(clean).toContain('食谱定制 {{ counts.CUSTOM_RECIPE }}')
-    expect(clean).toContain('value="CUSTOM_RECIPE">食谱定制</el-radio-button>')
+    expect(clean).toContain('value="CUSTOM_RECIPE"')
+    expect(clean).toContain('{{ counts.CUSTOM_RECIPE }}')
+    expect(clean).toContain('{{ counts.FOOD }}')
+    expect(clean).toContain('{{ counts.SUPPLEMENT }}')
   })
 
   it('★ 三类订单用不同颜色的类型标签', () => {
@@ -193,5 +199,33 @@ describe('路由与售后入口（2026-10-21）', () => {
     expect(cleanAftersale).toContain('/order-center?type=CUSTOM_RECIPE&orderId=')
     expect(cleanAftersale).toContain('encodeURIComponent(orderId)')
     expect(cleanAftersale).not.toContain('`/custom-recipes/${encodeURIComponent(orderId)}`')
+  })
+})
+
+describe('订单中心 · 2026-12-09 管理员视角一体化改版', () => {
+  const clean = stripComments(page)
+
+  it('★ 顶部 4 张分类专属待办卡片 + 汇总条 + 隐藏内部测试单 + 排序', () => {
+    expect(clean).toContain('kpi-grid')
+    expect(clean).toContain('toggleTodoFilter')
+    expect(clean).toContain('隐藏内部测试单')
+    expect(clean).toContain('query.hideInternal')
+    expect(clean).toContain('summary-strip')
+    expect(clean).toContain('schedule_asc')
+  })
+
+  it('★ 关键词搜索支持狗狗名提示、重置同时清赠送与待办筛选、日期口径仅补剂显示', () => {
+    expect(clean).toContain('订单号 / 顾客姓名 / 手机号 / 狗狗名')
+    expect(clean).toContain('query.gift = false')
+    expect(clean).toContain('query.todoFilter = undefined')
+    expect(clean).toContain("v-if=\"query.type === 'SUPPLEMENT'\"")
+  })
+
+  it('★ 列表展示狗狗与订单内容、排期交付节点、已完成绿色与已取消灰色明确区分', () => {
+    expect(clean).toContain('狗狗与订单内容')
+    expect(clean).toContain('排期 / 交付节点')
+    expect(clean).toContain('退款待审核')
+    expect(clean).toContain("case 'DELIVERED':\n      case 'COMPLETED':\n        return 'success'")
+    expect(clean).toContain("case 'CANCELLED':\n        return 'info'")
   })
 })

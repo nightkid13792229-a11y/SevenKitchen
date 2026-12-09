@@ -236,6 +236,81 @@ export class OrderCenterQueryDto {
   @IsBoolean()
   gift?: boolean;
 
+  @ApiPropertyOptional({
+    description: '隐藏内部测试单（排除非 CUSTOMER 账号）',
+  })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  hideInternal?: boolean;
+
+  @ApiPropertyOptional({
+    enum: ['created_desc', 'schedule_asc'],
+    default: 'created_desc',
+    description: '排序方式：下单时间倒序 / 排期交付日紧急优先',
+  })
+  @IsOptional()
+  @IsIn(['created_desc', 'schedule_asc'])
+  sortBy?: 'created_desc' | 'schedule_asc';
+
+  @ApiPropertyOptional({
+    enum: [
+      'ALL_TODO',
+      'ALL_URGENT',
+      'ALL_TO_SHIP',
+      'ALL_AFTERSALE',
+      'FOOD_PAID',
+      'FOOD_PRODUCING',
+      'FOOD_TO_SHIP',
+      'FOOD_AFTERSALE',
+      'CUSTOM_PAID',
+      'CUSTOM_MAKING',
+      'CUSTOM_URGENT',
+      'CUSTOM_AFTERSALE',
+      'SUPPLEMENT_TO_SHIP',
+      'SUPPLEMENT_UNPAID',
+      'SUPPLEMENT_SHIPPED',
+      'SUPPLEMENT_AFTERSALE',
+    ],
+    description: '顶部待办卡片快筛键（按分类专属待办筛选）',
+  })
+  @IsOptional()
+  @IsIn([
+    'ALL_TODO',
+    'ALL_URGENT',
+    'ALL_TO_SHIP',
+    'ALL_AFTERSALE',
+    'FOOD_PAID',
+    'FOOD_PRODUCING',
+    'FOOD_TO_SHIP',
+    'FOOD_AFTERSALE',
+    'CUSTOM_PAID',
+    'CUSTOM_MAKING',
+    'CUSTOM_URGENT',
+    'CUSTOM_AFTERSALE',
+    'SUPPLEMENT_TO_SHIP',
+    'SUPPLEMENT_UNPAID',
+    'SUPPLEMENT_SHIPPED',
+    'SUPPLEMENT_AFTERSALE',
+  ])
+  todoFilter?:
+    | 'ALL_TODO'
+    | 'ALL_URGENT'
+    | 'ALL_TO_SHIP'
+    | 'ALL_AFTERSALE'
+    | 'FOOD_PAID'
+    | 'FOOD_PRODUCING'
+    | 'FOOD_TO_SHIP'
+    | 'FOOD_AFTERSALE'
+    | 'CUSTOM_PAID'
+    | 'CUSTOM_MAKING'
+    | 'CUSTOM_URGENT'
+    | 'CUSTOM_AFTERSALE'
+    | 'SUPPLEMENT_TO_SHIP'
+    | 'SUPPLEMENT_UNPAID'
+    | 'SUPPLEMENT_SHIPPED'
+    | 'SUPPLEMENT_AFTERSALE';
+
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()
   @Type(() => Number)

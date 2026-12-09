@@ -1,118 +1,253 @@
 <template>
   <div class="order-center">
-    <div class="page-header">
-      <div>
-        <h2>订单中心</h2>
-        <p class="subtitle">
-          三类订单统一视图，只读；点订单号去对应详情。售后单独筛选，不占状态。
-        </p>
+    <!-- 1. 精简操作顶栏（避免与全局面包屑标题重复） -->
+    <div class="top-action-bar">
+      <div class="top-hint">
+        三类订单统一管理，点击任意订单行即可滑出右侧详情抽屉。
       </div>
       <div class="header-actions">
+        <el-button :loading="loading" @click="load">刷新</el-button>
+        <el-button :disabled="exporting || items.length === 0" :loading="exporting" @click="handleExportCsv">
+          导出当前列表
+        </el-button>
         <el-tooltip
           v-if="isAdmin"
-          content="为已有账号顾客或无账号代客客户代下定制食谱订单（线下收款）"
+          content="代客下单：为已有账号顾客或无账号代客客户代下定制食谱订单（线下收款）"
           placement="bottom"
         >
-          <el-button type="primary" @click="openAssistedOrder">代客下单</el-button>
+          <el-button type="primary" @click="openAssistedOrder">代客下定制单</el-button>
         </el-tooltip>
-        <el-tooltip v-else :content="`${ADMIN_ONLY_TIP}：代客下单`" placement="bottom">
-          <span><el-button type="primary" disabled>代客下单</el-button></span>
+        <el-tooltip v-else :content="`${ADMIN_ONLY_TIP}：代客下单（定制食谱）`" placement="bottom">
+          <span><el-button type="primary" disabled>代客下定制单</el-button></span>
         </el-tooltip>
       </div>
     </div>
 
+    <!-- 2. 按当前分类动态切换的 4 张待办快筛卡片 -->
+    <div class="kpi-grid">
+      <button
+        v-for="card in kpiCards"
+        :key="card.key"
+        type="button"
+        class="kpi-card"
+        :class="{ 'is-active': query.todoFilter === card.key }"
+        @click="toggleTodoFilter(card.key)"
+      >
+        <div class="kpi-card-top">
+          <span class="kpi-label">{{ card.label }}</span>
+          <span v-if="query.todoFilter === card.key" class="kpi-active-badge">筛选中 ✕</span>
+        </div>
+        <div class="kpi-card-main">
+          <span class="kpi-count" :class="`tone-${card.tone}`">{{ card.count }}</span>
+          <span class="kpi-sub">{{ card.sub }}</span>
+        </div>
+      </button>
+    </div>
+
+    <!-- 3. 分类 Tab + 即时筛选栏 + 当前视图金额汇总 -->
     <el-card shadow="never" class="filter-card">
       <div class="type-row">
         <div class="type-left">
-        <el-radio-group v-model="query.type" @change="handleTypeChange">
-          <el-radio-button :value="undefined">全部</el-radio-button>
-          <el-radio-button value="FOOD">鲜食</el-radio-button>
-          <el-radio-button value="CUSTOM_RECIPE">食谱定制</el-radio-button>
-          <el-radio-button value="SUPPLEMENT">补剂</el-radio-button>
-        </el-radio-group>
-        <!--
-          赠送单筛选（2026-10-30）：赠送是定制单的结算方式，
-          鲜食/补剂没有这个概念，所以只在「食谱定制」下出现。
-        -->
-        <el-checkbox
-          v-if="query.type === 'CUSTOM_RECIPE'"
-          v-model="query.gift"
-          class="gift-filter"
-          @change="handleSearch"
-        >
-          只看赠送单
-        </el-checkbox>
+          <el-radio-group v-model="query.type" @change="handleTypeChange">
+            <el-radio-button :value="undefined">
+              全部 <span class="tab-count">{{ totalAllCount }}</span>
+            </el-radio-button>
+            <el-radio-button value="FOOD">
+              鲜食 <span class="tab-count">{{ counts.FOOD }}</span>
+            </el-radio-button>
+            <el-radio-button value="CUSTOM_RECIPE">
+              食谱定制 <span class="tab-count">{{ counts.CUSTOM_RECIPE }}</span>
+            </el-radio-button>
+            <el-radio-button value="SUPPLEMENT">
+              补剂 <span class="tab-count">{{ counts.SUPPLEMENT }}</span>
+            </el-radio-button>
+          </el-radio-group>
         </div>
-        <div class="counts">
-          <span>鲜食 {{ counts.FOOD }}</span>
-          <span>食谱定制 {{ counts.CUSTOM_RECIPE }}</span>
-          <span>补剂 {{ counts.SUPPLEMENT }}</span>
+
+        <div class="type-right">
+          <span class="sort-label">排序</span>
+          <el-select
+            v-model="query.sortBy"
+            size="small"
+            style="width: 170px"
+            @change="handleImmediateSearch"
+          >
+            <el-option label="下单时间（最新在前）" value="created_desc" />
+            <el-option label="排期/交付日（最急在前）" value="schedule_asc" />
+          </el-select>
+          <el-button size="small" @click="handleReset">重置筛选</el-button>
         </div>
       </div>
 
-      <el-form :inline="true" class="filter-form" @submit.prevent>
-        <el-form-item label="状态">
-          <el-select v-model="query.status" clearable placeholder="全部" style="width: 130px">
-            <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
+      <div class="filter-controls">
+        <div class="control-item">
+          <span class="control-label">状态</span>
+          <el-select
+            v-model="query.status"
+            clearable
+            placeholder="全部状态"
+            style="width: 126px"
+            @change="handleImmediateSearch"
+          >
+            <el-option
+              v-for="item in statusOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
           </el-select>
-        </el-form-item>
-        <el-form-item label="日期">
+        </div>
+
+        <div class="control-item">
+          <span class="control-label">日期</span>
+          <el-radio-group
+            v-model="activeDatePreset"
+            size="small"
+            @change="handleDatePresetChange"
+          >
+            <el-radio-button value="all">全部</el-radio-button>
+            <el-radio-button value="today">今天</el-radio-button>
+            <el-radio-button value="7d">近7天</el-radio-button>
+            <el-radio-button value="30d">近30天</el-radio-button>
+            <el-radio-button value="month">本月</el-radio-button>
+          </el-radio-group>
           <el-date-picker
             v-model="dateRange"
             type="daterange"
             value-format="YYYY-MM-DD"
-            start-placeholder="开始"
-            end-placeholder="结束"
-            style="width: 240px"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            style="width: 224px"
+            @change="handleManualDateChange"
           />
-        </el-form-item>
-        <el-form-item v-if="query.type === 'SUPPLEMENT' || !query.type" label="日期口径">
-          <el-select v-model="query.dateField" style="width: 110px">
+        </div>
+
+        <div v-if="query.type === 'SUPPLEMENT'" class="control-item">
+          <span class="control-label">口径</span>
+          <el-select
+            v-model="query.dateField"
+            style="width: 108px"
+            @change="handleImmediateSearch"
+          >
             <el-option label="下单时间" value="created" />
             <el-option label="分装日" value="packing" />
           </el-select>
-        </el-form-item>
-        <el-form-item label="关键词">
+        </div>
+
+        <div class="control-item keyword-item">
           <el-input
             v-model="query.keyword"
             clearable
-            placeholder="订单号 / 姓名 / 手机号"
-            style="width: 210px"
-            @keyup.enter="handleSearch"
+            placeholder="订单号 / 顾客姓名 / 手机号 / 狗狗名"
+            style="width: 245px"
+            @input="handleKeywordInput"
+            @clear="handleImmediateSearch"
+            @keyup.enter="handleImmediateSearch"
           />
-        </el-form-item>
-        <el-form-item>
-          <!-- 2026-10-30：补剂售后改成「提过就算」，已解决/已驳回的也会出现，
-               所以文案不能再写「只看售后中」 -->
-          <el-checkbox v-model="query.aftersale">只看有售后</el-checkbox>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="handleSearch">查询</el-button>
-          <el-button @click="handleReset">重置</el-button>
-        </el-form-item>
-      </el-form>
+        </div>
+
+        <div class="control-checks">
+          <el-checkbox v-model="query.aftersale" @change="handleImmediateSearch">
+            只看有售后
+          </el-checkbox>
+          <el-checkbox v-model="query.hideInternal" @change="handleImmediateSearch">
+            隐藏内部测试单
+          </el-checkbox>
+          <el-checkbox
+            v-if="query.type === 'CUSTOM_RECIPE'"
+            v-model="query.gift"
+            @change="handleImmediateSearch"
+          >
+            只看赠送单
+          </el-checkbox>
+        </div>
+      </div>
+
+      <!-- 当前筛选结果汇总条 -->
+      <div class="summary-strip">
+        <div class="summary-metrics">
+          <span>
+            当前结果 <strong>{{ summary.orderCount }}</strong> 单
+            <span v-if="summary.cancelledCount > 0" class="muted">
+              （含已取消 {{ summary.cancelledCount }} 单，金额统计已剔除）
+            </span>
+          </span>
+          <template v-if="summary.grossAmount !== null">
+            <span class="summary-sep">·</span>
+            <span>订单总额 <strong>¥{{ formatMoney(summary.grossAmount) }}</strong></span>
+            <template v-if="Number(summary.refundAmount || 0) > 0">
+              <span class="summary-sep">·</span>
+              <span class="text-danger">已退 <strong>¥{{ formatMoney(summary.refundAmount) }}</strong></span>
+            </template>
+            <span class="summary-sep">·</span>
+            <span class="text-success">净实收 <strong>¥{{ formatMoney(summary.netAmount) }}</strong></span>
+          </template>
+        </div>
+        <span v-if="query.todoFilter" class="active-filter-tip">
+          当前待办筛选：{{ activeKpiLabel }}
+          <el-button link type="primary" size="small" @click="clearTodoFilter">清除</el-button>
+        </span>
+      </div>
     </el-card>
 
-    <el-card shadow="never">
-      <el-table v-loading="loading" :data="items" row-key="id" stripe>
-        <el-table-column label="类型" width="92">
+    <!-- 4. 重构后的订单表格 -->
+    <el-card shadow="never" class="table-card">
+      <el-table
+        v-loading="loading"
+        :data="items"
+        row-key="id"
+        stripe
+        row-class-name="clickable-row"
+        @row-click="openOrder"
+      >
+        <el-table-column label="订单号 / 类型" width="205">
           <template #default="{ row }">
-            <el-tag size="small" effect="plain" :type="typeTagType(row.type)">
-              {{ typeLabel(row.type) }}
-            </el-tag>
-            <!-- 定制 / 补剂的 subtype 与类型名重复，只保留鲜食的「试吃装 / 定制服务」 -->
-            <div v-if="showSubtype(row)" class="muted">{{ row.subtypeLabel }}</div>
+            <div class="order-no-line">
+              <el-link type="primary" class="mono-num" @click.stop="openOrder(row)">
+                {{ row.orderNo }}
+              </el-link>
+              <el-button
+                link
+                size="small"
+                class="copy-btn"
+                title="复制订单号"
+                @click.stop="copyOrderNo(row.orderNo)"
+              >
+                复制
+              </el-button>
+            </div>
+            <div v-if="!query.type || showSubtype(row)" class="type-sub-line">
+              <el-tag
+                v-if="!query.type"
+                size="small"
+                effect="plain"
+                :type="typeTagType(row.type)"
+              >
+                {{ typeLabel(row.type) }}
+              </el-tag>
+              <span v-if="showSubtype(row)" class="muted">{{ row.subtypeLabel }}</span>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column label="订单号" min-width="180">
+
+        <el-table-column label="狗狗与订单内容" min-width="235">
           <template #default="{ row }">
-            <el-link type="primary" @click="openOrder(row)">{{ row.orderNo }}</el-link>
+            <div class="content-main-line">
+              <span v-if="row.dogName" class="dog-pill">{{ row.dogName }}</span>
+              <span class="content-title" :title="formatOrderContent(row).title">
+                {{ formatOrderContent(row).title }}
+              </span>
+            </div>
+            <div v-if="formatOrderContent(row).spec" class="muted content-spec">
+              {{ formatOrderContent(row).spec }}
+            </div>
           </template>
         </el-table-column>
-        <el-table-column label="顾客" min-width="130">
+
+        <el-table-column label="顾客" min-width="150">
           <template #default="{ row }">
-            <div>
-              {{ row.customerName || '—' }}
+            <div class="customer-line">
+              <span>{{ row.customerName || '—' }}</span>
               <el-tag
                 v-if="isInternalCustomerRole(row.customerRole)"
                 size="small"
@@ -123,88 +258,132 @@
                 {{ INTERNAL_CUSTOMER_BADGE }}
               </el-tag>
             </div>
-            <div class="muted">{{ row.customerPhone || '' }}</div>
+            <div class="muted mono-num">{{ row.customerPhone || '' }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="120">
+
+        <el-table-column label="状态与异常" width="142">
           <template #default="{ row }">
-            <el-tag :type="statusTagTypeForRow(row)" size="small">
-              {{ displayStatusLabel(row) }}
-            </el-tag>
-            <!-- 2026-11-08：主状态已是「售后中」时不再重复挂同一个词；
-                 退款中 / 售后待处理 这类不同说法照常显示 -->
-            <el-tag
-              v-if="row.hasOpenAftersale && (row.aftersaleLabel || '售后中') !== row.stageLabel"
-              type="warning"
-              size="small"
-              class="aftersale-tag"
-            >
-              {{ row.aftersaleLabel || '售后中' }}
-            </el-tag>
-            <!-- 退款（2026-12-04）：退款不改订单状态，光看状态看不出退过款；
-                 全额退完还挂着「已付款」，会让员工以为这单还得做 -->
-            <el-tag
-              v-if="row.refundState === 'FULL'"
-              type="danger"
-              size="small"
-              class="refund-tag"
-            >
-              已全额退款
-            </el-tag>
-            <el-tag
-              v-else-if="row.refundState === 'PARTIAL'"
-              type="danger"
-              effect="plain"
-              size="small"
-              class="refund-tag"
-            >
-              {{ refundTagText(row) }}
-            </el-tag>
-            <el-tag
-              v-else-if="Number(row.refundPendingAmount || 0) > 0"
-              type="warning"
-              effect="plain"
-              size="small"
-              class="refund-tag"
-            >
-              退款处理中
-            </el-tag>
+            <div class="status-stack">
+              <el-tag :type="statusTagTypeForRow(row)" size="small">
+                {{ displayStatusLabel(row) }}
+              </el-tag>
+              <el-tag
+                v-if="row.needsRefundReview"
+                type="danger"
+                effect="dark"
+                size="small"
+              >
+                退款待审核
+              </el-tag>
+              <el-tag
+                v-else-if="row.hasOpenAftersale && (row.aftersaleLabel || '售后中') !== row.stageLabel"
+                type="warning"
+                size="small"
+              >
+                {{ row.aftersaleLabel || '售后中' }}
+              </el-tag>
+              <el-tag
+                v-if="row.refundState === 'FULL'"
+                type="danger"
+                size="small"
+              >
+                已全额退款
+              </el-tag>
+              <el-tag
+                v-else-if="row.refundState === 'PARTIAL'"
+                type="danger"
+                effect="plain"
+                size="small"
+              >
+                {{ refundTagText(row) }}
+              </el-tag>
+              <el-tag
+                v-else-if="Number(row.refundPendingAmount || 0) > 0"
+                type="warning"
+                effect="plain"
+                size="small"
+              >
+                退款处理中
+              </el-tag>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column label="金额" width="160" align="right">
+
+        <el-table-column label="实收 / 结算" width="158" align="right">
           <template #default="{ row }">
             <span v-if="row.amountTotal === null" class="muted">—</span>
             <template v-else>
-              <div>¥{{ formatMoney(payableAmount(row)) }}</div>
-              <!-- 退过款就写清原价和已退，不然对不上顾客实际付了多少 -->
-              <div v-if="row.refundState === 'PARTIAL'" class="muted refund-sub">
+              <div class="amount-main mono-num">¥{{ formatMoney(payableAmount(row)) }}</div>
+              <div class="settlement-line">
+                <el-tag
+                  v-if="row.isGift || resolveSettlementBadge(row).kind === 'gift'"
+                  type="success"
+                  size="small"
+                  effect="plain"
+                >
+                  {{ resolveSettlementBadge(row).label }}
+                </el-tag>
+                <el-tag
+                  v-else-if="resolveSettlementBadge(row).kind === 'offline'"
+                  type="info"
+                  size="small"
+                  effect="plain"
+                >
+                  {{ resolveSettlementBadge(row).label }}
+                </el-tag>
+                <span v-else class="muted">{{ resolveSettlementBadge(row).label }}</span>
+              </div>
+              <div v-if="row.refundState === 'PARTIAL'" class="muted refund-sub mono-num">
                 原价 ¥{{ formatMoney(row.amountTotal) }} · 已退 ¥{{ formatMoney(row.refundAmount) }}
               </div>
-              <div v-else-if="row.refundState === 'FULL'" class="muted refund-sub">
+              <div v-else-if="row.refundState === 'FULL'" class="muted refund-sub mono-num">
                 原价 ¥{{ formatMoney(row.amountTotal) }} · 已全额退回
               </div>
             </template>
-            <!-- 赠送单金额是 0 元：不标出来会被当成价格异常 -->
-            <el-tag
-              v-if="row.isGift"
-              type="success"
-              size="small"
-              effect="plain"
-              class="gift-tag"
-            >
-              赠送
-            </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="下单时间" width="165">
-          <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
-        </el-table-column>
-        <el-table-column label="生产/分装日" width="120">
-          <template #default="{ row }">{{ row.scheduledDate || '—' }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="100" fixed="right">
+
+        <el-table-column label="排期 / 交付节点" width="142">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openOrder(row)">查看</el-button>
+            <div
+              class="mono-num"
+              :class="{ 'schedule-overdue': resolveScheduleDisplay(row).urgency === 'overdue' }"
+            >
+              {{ resolveScheduleDisplay(row).primary }}
+            </div>
+            <div v-if="resolveScheduleDisplay(row).badge" class="schedule-badge-line">
+              <el-tag
+                size="small"
+                :type="resolveScheduleDisplay(row).urgency === 'overdue' ? 'danger' : 'warning'"
+                :effect="resolveScheduleDisplay(row).urgency === 'overdue' ? 'dark' : 'light'"
+              >
+                {{ resolveScheduleDisplay(row).badge }}
+              </el-tag>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="下单时间" width="138">
+          <template #default="{ row }">
+            <span class="muted mono-num">{{ formatOrderCenterTime(row.createdAt) }}</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="操作" width="136" fixed="right" align="right">
+          <template #default="{ row }">
+            <div class="row-actions" @click.stop>
+              <el-button
+                v-if="quickActionForRow(row)"
+                link
+                type="primary"
+                class="quick-action-btn"
+                @click="handleQuickAction(row)"
+              >
+                {{ quickActionForRow(row)?.label }}
+              </el-button>
+              <el-button link type="primary" @click="openOrder(row)">查看</el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -216,20 +395,41 @@
           :total="total"
           :page-sizes="[20, 50, 100]"
           layout="total, sizes, prev, pager, next"
-          @current-change="load"
-          @size-change="handleSearch"
+          @current-change="handlePageChange"
+          @size-change="handleImmediateSearch"
         />
       </div>
     </el-card>
 
-    <!-- 定制订单详情：从订单中心直接打开，不再跳独立的定制单列表页 -->
+    <!-- 5. 三类订单统一右侧详情抽屉 -->
+    <!-- 鲜食订单抽屉（默认右侧抽屉 + 右上角支持跳完整详情页） -->
+    <el-drawer
+      v-model="foodDrawerVisible"
+      title="鲜食订单详情"
+      :with-header="false"
+      size="820px"
+      direction="rtl"
+      class="unified-order-drawer"
+      destroy-on-close
+    >
+      <FoodOrderDetail
+        v-if="foodDrawerVisible && foodDrawerOrderId"
+        :order-id="foodDrawerOrderId"
+        drawer-mode
+        @refresh="load"
+        @close="foodDrawerVisible = false"
+        @open-full="openFoodFullPage"
+      />
+    </el-drawer>
+
+    <!-- 食谱定制详情抽屉 -->
     <el-drawer
       v-model="customDrawerVisible"
       title="定制订单详情"
       :with-header="false"
       size="760px"
       direction="rtl"
-      class="custom-order-drawer"
+      class="custom-order-drawer unified-order-drawer"
       destroy-on-close
     >
       <OrderDetail
@@ -240,34 +440,43 @@
       />
     </el-drawer>
 
-    <!-- 补剂订单详情：从订单中心直接打开，不再跳隐藏的补剂订单页 -->
+    <!-- 补剂单笔详情抽屉（去掉外层列表“套娃”，操作完自动刷新订单中心） -->
     <el-drawer
       v-model="supplementDrawerVisible"
-      title="补剂订单"
-      size="92%"
+      title="补剂订单详情"
+      :with-header="false"
+      size="740px"
       direction="rtl"
+      class="unified-order-drawer"
       destroy-on-close
     >
       <SupplementOrdersPanel
-        v-if="supplementDrawerVisible"
+        v-if="supplementDrawerVisible && supplementDrawerOrderId"
         embedded
-        :initial-keyword="supplementDrawerKeyword"
+        :order-id="supplementDrawerOrderId"
+        @refresh="load"
+        @close="supplementDrawerVisible = false"
       />
     </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { orderCenterApi } from '@/api/orderCenter'
 import type {
   OrderCenterItem,
   OrderCenterQuery,
   OrderCenterStatusFilter,
+  OrderCenterSummary,
+  OrderCenterTodoCounts,
+  OrderCenterTodoFilter,
   OrderCenterType,
   UnifiedStatusGroup,
 } from '@/api/orderCenter'
+import FoodOrderDetail from '@/views/Orders/Detail.vue'
 import OrderDetail from '@/views/CustomRecipes/OrderDetail.vue'
 import SupplementOrdersPanel from '@/views/SupplementShop/components/SupplementOrdersPanel.vue'
 import { ADMIN_ONLY_TIP, useIsAdmin } from '@/composables/useAdminRole'
@@ -275,48 +484,55 @@ import {
   INTERNAL_CUSTOMER_BADGE,
   isInternalCustomerRole,
 } from '@/utils/customerRole'
+import {
+  buildDatePresetRange,
+  buildKpiCards,
+  buildOrderCenterCsv,
+  formatOrderCenterTime,
+  formatOrderContent,
+  parseOrderCenterQuery,
+  resolveScheduleDisplay,
+  resolveSettlementBadge,
+  serializeOrderCenterQuery,
+  type DatePresetKey,
+} from './orderCenterHelpers'
 
+const route = useRoute()
 const router = useRouter()
-/** 代客下单会创建订单并登记线下收款，后端仅管理员可用 */
 const isAdmin = useIsAdmin()
+
 const loading = ref(false)
+const exporting = ref(false)
 const items = ref<OrderCenterItem[]>([])
 const total = ref(0)
 const counts = reactive({ FOOD: 0, CUSTOM_RECIPE: 0, SUPPLEMENT: 0 })
-const dateRange = ref<[string, string] | null>(null)
-
-/** 定制订单详情抽屉（2026-10-21 合并入口） */
-const customDrawerVisible = ref(false)
-const customDrawerOrderId = ref('')
-
-/** 补剂订单抽屉（2026-10-31 合并入口）：按订单号筛出这一单，操作仍在原面板里 */
-const supplementDrawerVisible = ref(false)
-const supplementDrawerKeyword = ref('')
-
-const route = useRoute();
-const initialType = String(route.query.type || '');
-/** 深链 /order-center?type=CUSTOM_RECIPE&orderId=CR...：列表加载完后自动开抽屉 */
-const initialOrderId = String(route.query.orderId || '').trim();
-const query = reactive<OrderCenterQuery>({
-  type: ['FOOD', 'CUSTOM_RECIPE', 'SUPPLEMENT'].includes(initialType)
-    ? (initialType as OrderCenterType)
-    : undefined,
-  status: undefined,
-  dateField: 'created',
-  keyword: String(route.query.keyword || '').trim(),
-  aftersale: String(route.query.aftersale || '') === '1',
-  gift: false,
-  page: 1,
-  pageSize: 20,
+const todoCounts = ref<OrderCenterTodoCounts | undefined>(undefined)
+const summary = reactive<OrderCenterSummary>({
+  orderCount: 0,
+  validOrderCount: 0,
+  cancelledCount: 0,
+  grossAmount: null,
+  refundAmount: null,
+  netAmount: null,
 })
 
-/**
- * 状态筛选按类型收窄（2026-11-08）。
- *
- * 「处理中」把已付款 / 采购中 / 生产中压成一句，运营看不出单子停在哪一步；
- * 现在筛选直接对应卡片上的真实阶段，卡片写什么、下拉里就有什么。
- * 草稿单（原来的「待处理」）不是员工待办，入口一并去掉。
- */
+// 从 URL 恢复筛选条件与页码，确保从详情页返回时精准回到原位
+const parsedInitial = parseOrderCenterQuery(route.query)
+const query = reactive<OrderCenterQuery>({ ...parsedInitial.query })
+const dateRange = ref<[string, string] | null>(parsedInitial.dateRange)
+const activeDatePreset = ref<DatePresetKey>(dateRange.value ? 'all' : 'all')
+
+/** 深链 /order-center?type=CUSTOM_RECIPE&orderId=CR...：列表加载完后自动开抽屉 */
+const initialOrderId = String(route.query.orderId || '').trim()
+
+/** 三类统一抽屉状态 */
+const foodDrawerVisible = ref(false)
+const foodDrawerOrderId = ref('')
+const customDrawerVisible = ref(false)
+const customDrawerOrderId = ref('')
+const supplementDrawerVisible = ref(false)
+const supplementDrawerOrderId = ref('')
+
 const STATUS_OPTIONS: Record<
   'ALL' | OrderCenterType,
   Array<{ label: string; value: OrderCenterStatusFilter }>
@@ -363,13 +579,12 @@ const STATUS_OPTIONS: Record<
 }
 
 const statusOptions = computed(() => STATUS_OPTIONS[query.type || 'ALL'])
+const totalAllCount = computed(() => counts.FOOD + counts.CUSTOM_RECIPE + counts.SUPPLEMENT)
+const kpiCards = computed(() => buildKpiCards(query.type, todoCounts.value))
+const activeKpiLabel = computed(
+  () => kpiCards.value.find((c) => c.key === query.todoFilter)?.label || '',
+)
 
-/**
- * 定制单在订单中心显示**自己的原始状态**，不并到「处理中」。
- *
- * 订单中心的统一状态组只是拿来筛选（PAID / IN_PROGRESS 都算处理中），
- * 但运营看这张表时要能直接分辨「已付款」「制作中」「已交付」。
- */
 const CUSTOM_RAW_STATUS_LABELS: Record<string, string> = {
   PENDING_PAYMENT: '待付款',
   PAID: '已付款',
@@ -385,31 +600,21 @@ function typeLabel(type: OrderCenterType) {
   return '补剂'
 }
 
-/**
- * 三类订单用不同颜色的类型标签，扫一眼就能区分。
- * 空字符串是 Element Plus 的默认蓝色，这里给鲜食 / 定制 / 补剂分别用绿 / 橙 / 蓝。
- */
 function typeTagType(type: OrderCenterType) {
   if (type === 'FOOD') return 'success'
   if (type === 'CUSTOM_RECIPE') return 'warning'
   return 'primary'
 }
 
-/** 定制 / 补剂后端的 subtypeLabel 与类型名重复，只展示鲜食的有意义子类型 */
 function showSubtype(row: OrderCenterItem) {
   return row.type === 'FOOD' && Boolean(row.subtypeLabel)
 }
 
-/**
- * 退款（2026-12-04）：退款只记在退款流水上，订单状态和金额都不变，
- * 于是全额退完表格里还是「已付款 · 原价」。这里改成显示实收 + 已退。
- */
 function refundTagText(row: OrderCenterItem) {
   if (!row.refundAmount) return '部分退款'
   return `已退 ¥${formatMoney(row.refundAmount)}`
 }
 
-/** 表格里该显示的钱：退过款就是实收，没退过就是原价 */
 function payableAmount(row: OrderCenterItem): number {
   if (row.netAmount === null || row.netAmount === undefined) {
     return Number(row.amountTotal ?? 0)
@@ -418,9 +623,7 @@ function payableAmount(row: OrderCenterItem): number {
 }
 
 function displayStatusLabel(row: OrderCenterItem) {
-  // 2026-11-08：后端下发真实阶段（已付款 / 采购中 / 生产中 / 分装中 / 制作中…）
   if (row.stageLabel) return row.stageLabel
-  // 旧接口兜底：定制单继续用原始状态，其余用统一组
   if (row.type === 'CUSTOM_RECIPE') {
     return CUSTOM_RAW_STATUS_LABELS[String(row.rawStatus || '').toUpperCase()] || row.statusLabel
   }
@@ -435,21 +638,22 @@ function statusTagType(status: UnifiedStatusGroup) {
   return ''
 }
 
-/** 定制单按原始状态上色；其余订单仍用统一状态组 */
+/**
+ * 统一三类状态色：已完成(绿) 与 已取消(灰) 明确区分，避免定制单扫屏混淆。
+ */
 function statusTagTypeForRow(row: OrderCenterItem) {
   if (row.type === 'CUSTOM_RECIPE') {
     switch (String(row.rawStatus || '').toUpperCase()) {
       case 'PAID':
-        return 'warning'
-      case 'DELIVERED':
-        return 'success'
-      case 'COMPLETED':
-      case 'CANCELLED':
-        return 'info'
       case 'PENDING_PAYMENT':
         return 'warning'
       case 'IN_PROGRESS':
         return 'primary'
+      case 'DELIVERED':
+      case 'COMPLETED':
+        return 'success'
+      case 'CANCELLED':
+        return 'info'
       default:
         return statusTagType(row.statusGroup)
     }
@@ -457,64 +661,214 @@ function statusTagTypeForRow(row: OrderCenterItem) {
   return statusTagType(row.statusGroup)
 }
 
-function formatMoney(value: number) {
+function formatMoney(value: number | null | undefined) {
   return Number(value || 0).toFixed(2)
 }
 
-function formatTime(value: string | null) {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '—'
-  return date.toLocaleString('zh-CN', { hour12: false })
+function quickActionForRow(
+  row: OrderCenterItem,
+): { label: string; kind: 'open' | 'designer' } | null {
+  if (row.needsRefundReview) return { label: '去审退款', kind: 'open' }
+  if (row.type === 'CUSTOM_RECIPE') {
+    const st = String(row.rawStatus || '').toUpperCase()
+    if (st === 'IN_PROGRESS' && row.dogId) {
+      return { label: '去设计', kind: 'designer' }
+    }
+    if (st === 'PAID') return { label: '去接单', kind: 'open' }
+  }
+  if (row.statusGroup === 'TO_SHIP') return { label: '去发货', kind: 'open' }
+  if (row.type === 'FOOD' && row.rawStatus === 'PAID') {
+    return { label: '去排产', kind: 'open' }
+  }
+  return null
 }
 
-/** 切换类型：离开食谱定制时清赠送筛选；状态不在新类型里就回到「全部」 */
-function handleTypeChange() {
-  if (query.type !== 'CUSTOM_RECIPE') {
-    query.gift = false
+function handleQuickAction(row: OrderCenterItem) {
+  const action = quickActionForRow(row)
+  if (!action) {
+    openOrder(row)
+    return
   }
-  const allowed = statusOptions.value.map((item) => item.value)
-  if (query.status && !allowed.includes(query.status)) {
-    query.status = undefined
+  if (action.kind === 'designer') {
+    window.open(`/order-design/${encodeURIComponent(row.orderNo)}`, '_blank')
+    return
   }
-  handleSearch()
+  openOrder(row)
 }
 
+function syncUrlQuery() {
+  const nextQuery = serializeOrderCenterQuery(query, dateRange.value)
+  router.replace({ path: route.path, query: nextQuery }).catch(() => {})
+}
+
+let loadSeq = 0
 async function load() {
+  const seq = ++loadSeq
   loading.value = true
   try {
     const result = await orderCenterApi.list({
       ...query,
       dateFrom: dateRange.value?.[0],
       dateTo: dateRange.value?.[1],
+      dateField: query.type === 'SUPPLEMENT' ? query.dateField : 'created',
       keyword: query.keyword?.trim() || undefined,
-      // 只有食谱定制会带这个参数，其余类型传了也不该生效
       gift: query.type === 'CUSTOM_RECIPE' ? query.gift || undefined : undefined,
+      hideInternal: query.hideInternal || undefined,
+      aftersale: query.aftersale || undefined,
+      todoFilter: query.todoFilter || undefined,
     })
+    if (seq !== loadSeq) return
     items.value = result.items
     total.value = result.total
     counts.FOOD = result.counts.FOOD
     counts.CUSTOM_RECIPE = result.counts.CUSTOM_RECIPE
     counts.SUPPLEMENT = result.counts.SUPPLEMENT
+    todoCounts.value = result.todoCounts
+    if (result.summary) {
+      summary.orderCount = result.summary.orderCount
+      summary.validOrderCount = result.summary.validOrderCount
+      summary.cancelledCount = result.summary.cancelledCount
+      summary.grossAmount = result.summary.grossAmount
+      summary.refundAmount = result.summary.refundAmount
+      summary.netAmount = result.summary.netAmount
+    } else {
+      summary.orderCount = result.total
+      summary.validOrderCount = result.total
+      summary.cancelledCount = 0
+      summary.grossAmount = null
+      summary.refundAmount = null
+      summary.netAmount = null
+    }
   } finally {
-    loading.value = false
+    if (seq === loadSeq) {
+      loading.value = false
+    }
   }
 }
 
-function handleSearch() {
+function handleImmediateSearch() {
   query.page = 1
-  load()
+  syncUrlQuery()
+  void load()
+}
+
+function handlePageChange() {
+  syncUrlQuery()
+  void load()
+}
+
+let keywordTimer: ReturnType<typeof setTimeout> | null = null
+function handleKeywordInput() {
+  if (keywordTimer) clearTimeout(keywordTimer)
+  keywordTimer = setTimeout(() => {
+    handleImmediateSearch()
+  }, 300)
+}
+
+function handleTypeChange() {
+  query.todoFilter = undefined
+  if (query.type !== 'CUSTOM_RECIPE') {
+    query.gift = false
+  }
+  if (query.type !== 'SUPPLEMENT') {
+    query.dateField = 'created'
+  }
+  const allowed = statusOptions.value.map((item) => item.value)
+  if (query.status && !allowed.includes(query.status)) {
+    query.status = undefined
+  }
+  handleImmediateSearch()
+}
+
+function toggleTodoFilter(key: OrderCenterTodoFilter) {
+  query.todoFilter = query.todoFilter === key ? undefined : key
+  handleImmediateSearch()
+}
+
+function clearTodoFilter() {
+  query.todoFilter = undefined
+  handleImmediateSearch()
+}
+
+function handleDatePresetChange(preset: string | number | boolean | undefined) {
+  const key = (preset || 'all') as DatePresetKey
+  dateRange.value = buildDatePresetRange(key)
+  handleImmediateSearch()
+}
+
+function handleManualDateChange() {
+  activeDatePreset.value = dateRange.value ? ('custom' as DatePresetKey) : 'all'
+  handleImmediateSearch()
 }
 
 function handleReset() {
   query.type = undefined
   query.status = undefined
+  query.todoFilter = undefined
   query.dateField = 'created'
   query.keyword = ''
   query.aftersale = false
+  query.hideInternal = false
+  query.gift = false
+  query.sortBy = 'created_desc'
   query.page = 1
   dateRange.value = null
-  load()
+  activeDatePreset.value = 'all'
+  syncUrlQuery()
+  void load()
+}
+
+async function copyOrderNo(orderNo: string) {
+  try {
+    await navigator.clipboard.writeText(orderNo)
+    ElMessage.success(`已复制订单号：${orderNo}`)
+  } catch {
+    ElMessage.info(orderNo)
+  }
+}
+
+async function handleExportCsv() {
+  exporting.value = true
+  try {
+    const res = await orderCenterApi.list({
+      ...query,
+      dateFrom: dateRange.value?.[0],
+      dateTo: dateRange.value?.[1],
+      dateField: query.type === 'SUPPLEMENT' ? query.dateField : 'created',
+      keyword: query.keyword?.trim() || undefined,
+      gift: query.type === 'CUSTOM_RECIPE' ? query.gift || undefined : undefined,
+      hideInternal: query.hideInternal || undefined,
+      aftersale: query.aftersale || undefined,
+      todoFilter: query.todoFilter || undefined,
+      page: 1,
+      pageSize: 100,
+    })
+    const csv = buildOrderCenterCsv(res.items)
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `订单中心_${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+    ElMessage.success(`已导出 ${res.items.length} 条订单`)
+  } finally {
+    exporting.value = false
+  }
+}
+
+function openFoodOrder(id: string) {
+  const cleanId = String(id || '').trim()
+  if (!cleanId) return
+  foodDrawerOrderId.value = cleanId
+  foodDrawerVisible.value = true
+}
+
+function openFoodFullPage(id: string) {
+  foodDrawerVisible.value = false
+  router.push(`/orders/${id}`)
 }
 
 function openCustomOrder(orderId: string) {
@@ -524,35 +878,31 @@ function openCustomOrder(orderId: string) {
   customDrawerVisible.value = true
 }
 
-function openSupplementOrder(orderNo: string) {
-  const keyword = String(orderNo || '').trim()
-  if (!keyword) return
-  supplementDrawerKeyword.value = keyword
+function openSupplementOrder(id: string) {
+  const cleanId = String(id || '').trim()
+  if (!cleanId) return
+  supplementDrawerOrderId.value = cleanId
   supplementDrawerVisible.value = true
 }
 
 function openOrder(row: OrderCenterItem) {
   if (row.type === 'FOOD') {
-    router.push(`/orders/${row.id}`)
+    openFoodOrder(row.id)
     return
   }
   if (row.type === 'CUSTOM_RECIPE') {
-    // 定制订单统一在订单中心里看，不再跳独立列表页
     openCustomOrder(row.orderNo)
     return
   }
-  // 补剂订单也在订单中心里开抽屉，不再跳隐藏页
-  openSupplementOrder(row.orderNo)
+  openSupplementOrder(row.id)
 }
 
-/** 去代客下单页（仅管理员；按钮对其他人置灰并说明原因） */
 function openAssistedOrder() {
   if (!isAdmin.value) return
   router.push('/custom-recipes/assisted-order')
 }
 
 onMounted(async () => {
-  // 深链要在列表加载完成后打开，避免抽屉先闪一下再被列表刷新打断
   try {
     await load()
   } finally {
@@ -562,7 +912,10 @@ onMounted(async () => {
   }
 })
 
-// 已经在订单中心时再跳到深链，组件会被复用、onMounted 不会再跑，这里兜住
+onBeforeUnmount(() => {
+  if (keywordTimer) clearTimeout(keywordTimer)
+})
+
 watch(
   () => route.query.orderId,
   (value) => {
@@ -575,28 +928,365 @@ watch(
 </script>
 
 <style scoped>
-.order-center { padding: 16px; }
-.page-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 12px; }
-.page-header h2 { margin: 0; font-size: 20px; }
-.header-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-.subtitle { margin: 6px 0 0; color: #909399; font-size: 13px; }
-.filter-card { margin-bottom: 12px; }
-.type-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-.type-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.counts { display: flex; gap: 14px; color: #606266; font-size: 13px; }
-.filter-form { margin-top: 12px; }
-.muted { color: #909399; font-size: 12px; }
-.internal-tag { margin-left: 4px; }
-.aftersale-tag { margin-left: 4px; }
-/* 退款标记（2026-12-04）：和售后标签一样挂在状态下面一行 */
-.refund-tag { margin-left: 4px; }
-/* 金额下面的小字：原价 + 已退，字号小一档 */
-.refund-sub { margin-top: 2px; font-size: 12px; }
-.pager { display: flex; justify-content: flex-end; margin-top: 14px; }
-:deep(.custom-order-drawer) {
+.order-center {
+  padding: 12px 16px 20px;
+}
+
+.top-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.top-hint {
+  color: #909399;
+  font-size: 13px;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 顶部 4 张分类专属待办卡片 */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 1024px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.kpi-card {
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid #e4e7ed;
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
+}
+
+.kpi-card:hover {
+  border-color: #409eff;
+}
+
+.kpi-card.is-active {
+  border-color: #409eff;
+  background: #ecf5ff;
+  box-shadow: 0 0 0 1px rgba(64, 158, 255, 0.2);
+}
+
+.kpi-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kpi-label {
+  font-size: 13px;
+  color: #606266;
+}
+
+.kpi-active-badge {
+  font-size: 12px;
+  color: #409eff;
+  font-weight: 500;
+}
+
+.kpi-card-main {
+  margin-top: 6px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.kpi-count {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-count.tone-primary {
+  color: #409eff;
+}
+
+.kpi-count.tone-warning {
+  color: #e6a23c;
+}
+
+.kpi-count.tone-danger {
+  color: #f56c6c;
+}
+
+.kpi-count.tone-info {
+  color: #606266;
+}
+
+.kpi-sub {
+  font-size: 12px;
+  color: #909399;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 筛选卡片 */
+.filter-card {
+  margin-bottom: 12px;
+}
+
+.filter-card :deep(.el-card__body) {
+  padding: 14px 16px 0;
+}
+
+.type-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+.type-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tab-count {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.82;
+}
+
+.type-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sort-label {
+  font-size: 12px;
+  color: #909399;
+}
+
+.filter-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 0;
+}
+
+.control-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.control-label {
+  font-size: 13px;
+  color: #606266;
+  white-space: nowrap;
+}
+
+.control-checks {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.summary-strip {
+  margin: 0 -16px;
+  padding: 9px 16px;
+  border-top: 1px solid #f0f2f5;
+  background: #fafafa;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #606266;
+}
+
+.summary-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-sep {
+  color: #dcdfe6;
+}
+
+.text-danger {
+  color: #f56c6c;
+}
+
+.text-success {
+  color: #67c23a;
+}
+
+.active-filter-tip {
+  font-size: 12px;
+  color: #409eff;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 表格 */
+.table-card :deep(.clickable-row) {
+  cursor: pointer;
+}
+
+.mono-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.order-no-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.copy-btn {
+  padding: 0 4px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.copy-btn:hover {
+  color: #409eff;
+}
+
+.type-sub-line {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.content-main-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dog-pill {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f4f4f5;
+  border: 1px solid #e9e9eb;
+  color: #303133;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.content-title {
+  color: #303133;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.content-spec {
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.customer-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.status-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.amount-main {
+  font-weight: 600;
+  color: #303133;
+}
+
+.settlement-line {
+  margin-top: 3px;
+}
+
+.refund-sub {
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+.schedule-overdue {
+  color: #f56c6c;
+  font-weight: 600;
+}
+
+.schedule-badge-line {
+  margin-top: 4px;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.quick-action-btn {
+  font-weight: 500;
+}
+
+.muted {
+  color: #909399;
+  font-size: 12px;
+}
+
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+:deep(.unified-order-drawer) {
   max-width: 92vw;
 }
-:deep(.custom-order-drawer .el-drawer__body) {
+
+:deep(.unified-order-drawer .el-drawer__body) {
   padding: 0;
   overflow: hidden;
   display: flex;

@@ -1,0 +1,88 @@
+import {
+  isTemporarySeriesName,
+  matchesSeriesIssueFilter,
+  matchesSeriesTaxonomyFilter,
+  resolveEffectiveSeriesWorkbenchPresentation,
+  sortSeriesWorkbenchCards,
+} from '../series-workbench-meta';
+
+describe('series-workbench-meta', () => {
+  it('detects temporary series names consistently', () => {
+    expect(isTemporarySeriesName('未命名1209-1420')).toBe(true);
+    expect(isTemporarySeriesName('   ')).toBe(true);
+    expect(isTemporarySeriesName('鸭肉南瓜尊享')).toBe(false);
+  });
+
+  it('merges touched draft presentation fields over live fields', () => {
+    const result = resolveEffectiveSeriesWorkbenchPresentation({
+      name: '未命名1209-1000',
+      businessStatus: 'DRAFT',
+      designMode: 'CATALOG',
+      coverImageUrl: null,
+      sellingPoint: null,
+      liveTaxonomyNodeIds: [],
+      releaseDraft: {
+        name: '鸡肉南瓜餐',
+        coverImageUrl: 'https://cdn.example.com/cover.jpg',
+        sellingPoint: '温和好消化',
+        taxonomy: [{ kindId: 'k1', nodeId: 'n1' }],
+        touched: ['name', 'coverImageUrl', 'taxonomy'],
+      },
+    });
+
+    expect(result.effectiveName).toBe('鸡肉南瓜餐');
+    expect(result.coverImageUrl).toBe('https://cdn.example.com/cover.jpg');
+    expect(result.sellingPoint).toBeNull();
+    expect(result.taxonomyNodeIds).toEqual(['n1']);
+    expect(result.isTemporaryName).toBe(false);
+    expect(result.missingFields).toEqual(['一句话卖点']);
+  });
+
+  it('skips missingFields warnings for PRIVATE_CUSTOM series', () => {
+    const result = resolveEffectiveSeriesWorkbenchPresentation({
+      name: '牛牛的定制食谱',
+      businessStatus: 'PRIVATE_CUSTOM',
+      designMode: 'CATALOG',
+      coverImageUrl: null,
+      sellingPoint: null,
+      liveTaxonomyNodeIds: [],
+    });
+
+    expect(result.missingFields).toEqual([]);
+  });
+
+  it('filters cards by issueFilter and taxonomyNodeId accurately', () => {
+    const card = {
+      id: 's1',
+      name: '未命名1209-1111',
+      coverImageUrl: null,
+      taxonomyNodeIds: [],
+      hasReleaseDraft: false,
+      hasPendingUpdates: true,
+      pendingStageCount: 1,
+      missingFields: ['正式名称', '封面图', '需求归类'],
+      publishedStageCount: 2,
+      updatedAt: '2026-12-09T10:00:00Z',
+    };
+
+    expect(matchesSeriesIssueFilter(card, 'NO_COVER')).toBe(true);
+    expect(matchesSeriesIssueFilter(card, 'TEMP_NAME')).toBe(true);
+    expect(matchesSeriesIssueFilter(card, 'UNCLASSIFIED')).toBe(true);
+    expect(matchesSeriesIssueFilter(card, 'PENDING_UPDATE')).toBe(true);
+    expect(matchesSeriesIssueFilter(card, 'NEEDS_FIX')).toBe(true);
+    expect(matchesSeriesTaxonomyFilter(card, 'UNCLASSIFIED')).toBe(true);
+    expect(matchesSeriesTaxonomyFilter(card, 'n1')).toBe(false);
+  });
+
+  it('sorts cards by publishedStageCount asc/desc and updatedAt fallback', () => {
+    const cards = [
+      { id: 'a', name: 'A', publishedStageCount: 3, updatedAt: '2026-12-01T00:00:00Z' },
+      { id: 'b', name: 'B', publishedStageCount: 1, updatedAt: '2026-12-05T00:00:00Z' },
+      { id: 'c', name: 'C', publishedStageCount: 5, updatedAt: '2026-12-03T00:00:00Z' },
+    ];
+
+    expect(sortSeriesWorkbenchCards(cards, 'STAGES_ASC').map((c) => c.id)).toEqual(['b', 'a', 'c']);
+    expect(sortSeriesWorkbenchCards(cards, 'STAGES_DESC').map((c) => c.id)).toEqual(['c', 'a', 'b']);
+    expect(sortSeriesWorkbenchCards(cards, 'UPDATED_DESC').map((c) => c.id)).toEqual(['b', 'c', 'a']);
+  });
+});

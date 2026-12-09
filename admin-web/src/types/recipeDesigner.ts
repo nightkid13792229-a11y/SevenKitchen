@@ -20,6 +20,39 @@ export const FEDIAF_DOG_SCENARIO_LABELS: Record<FediafDogScenario, string> = {
 
 export type RecipeDesignerSeriesStatusFilter = 'DRAFT' | 'PUBLIC' | 'PRIVATE_CUSTOM'
 
+export type RecipeDesignerSeriesIssueFilter =
+  | 'NO_COVER'
+  | 'TEMP_NAME'
+  | 'UNCLASSIFIED'
+  | 'PENDING_UPDATE'
+  | 'NEEDS_FIX'
+
+export type RecipeDesignerSeriesSortBy =
+  | 'UPDATED_DESC'
+  | 'STAGES_ASC'
+  | 'STAGES_DESC'
+  | 'CREATED_DESC'
+
+export interface SeriesWorkbenchTaxonomyTag {
+  kindCode: string
+  kindName: string
+  nodeId: string
+  nodeName: string
+}
+
+export interface RecipeDesignerSeriesListSummary {
+  catalogTotal: number
+  publicCount: number
+  hasReleaseDraftCount: number
+  draftCount: number
+  needsFixCount: number
+  noCoverCount: number
+  unclassifiedCount: number
+  tempNameCount: number
+  privateCustomCount: number
+  orderCount: number
+}
+
 export type RecipeSeriesStageStatus =
   | 'NOT_DESIGNED'
   | 'MODIFIED'
@@ -35,6 +68,8 @@ export interface RecipeDesignerSeriesStage {
   recipeStatusCategory?: 'NOT_DESIGNED' | RecipeDesignerSeriesStatusFilter
   draftId?: string | null
   recipeId?: string | null
+  /** 已发布阶段存在尚未重新发布的新修改或入库稿 */
+  hasPendingUpdate?: boolean
   updatedAt?: string | null
 }
 
@@ -45,11 +80,15 @@ export interface RecipeDesignerSeriesCard {
   name: string
   businessStatus?: RecipeDesignerSeriesStatusFilter
   businessStatusLabel?: string
+  coverImageUrl?: string | null
+  sellingPoint?: string | null
+  taxonomyNodeIds?: string[]
+  taxonomyTags?: SeriesWorkbenchTaxonomyTag[]
+  missingFields?: string[]
+  /** 仅草稿态、0 正式配方且所有草稿无原料的空壳系列，供批量清理 */
+  isEmptyDraft?: boolean
   /**
    * 工作台卡片可选的发布状态扩展字段（2026-10-22 重新发布）。
-   *
-   * 列表接口目前**不返回**这些字段；卡片只在后端补上时展示待更新数量，
-   * 前端不为了显示这个数字额外给每张卡片拉一次 readiness。
    */
   releaseState?: SeriesReleaseState
   hasPendingUpdates?: boolean
@@ -60,6 +99,7 @@ export interface RecipeDesignerSeriesCard {
   referenceDogName?: string | null
   /** 参考爱犬名称列表：第一位为当前参考犬，其后为历史上发布时记录过的参考犬 */
   referenceDogNames?: string[] | null
+  createdAt?: string | null
   updatedAt?: string
   publishedStageCount: number
   stages: RecipeDesignerSeriesStage[]

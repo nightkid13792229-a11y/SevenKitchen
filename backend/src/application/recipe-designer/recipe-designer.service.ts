@@ -94,6 +94,13 @@ import {
   type SeriesReleaseDraftPayload,
 } from '../../domain/recipe-designer/series-release-draft';
 import {
+  matchesSeriesIssueFilter,
+  matchesSeriesTaxonomyFilter,
+  resolveEffectiveSeriesWorkbenchPresentation,
+  sortSeriesWorkbenchCards,
+  type SeriesWorkbenchTaxonomyTag,
+} from '../../domain/recipe-designer/series-workbench-meta';
+import {
   clearStaleSeriesReleaseDraft,
   isSeriesReleaseDraftExpected,
   loadSeriesReleaseDraftContext,
@@ -963,6 +970,7 @@ type RecipeSeriesWorkbenchRecord = {
   orderId?: string | null;
   orderQuantity?: number | null;
   deletedAt?: Date | null;
+  createdAt?: Date | string | null;
   updatedAt?: Date | string | null;
   /** 草稿更新时间：有值 = 有未发布的改动（2026-11-08） */
   releaseDraftUpdatedAt?: Date | string | null;
@@ -971,6 +979,15 @@ type RecipeSeriesWorkbenchRecord = {
   coverTitle?: string | null;
   sellingPoint?: string | null;
   targetHealthTags?: unknown;
+  taxonomyLinks?: Array<{
+    kindId: string;
+    nodeId: string;
+    node?: {
+      id: string;
+      name: string;
+      kind?: { code: string; name: string } | null;
+    } | null;
+  }>;
   designs: Array<{
     id: string;
     seriesId?: string | null;
@@ -2555,9 +2572,19 @@ export class RecipeDesignerService {
     const designMode = query.designMode ?? RecipeDesignMode.CATALOG;
     // designMode 在库里有默认值 CATALOG（非空），直接等值过滤即可
     const designModeWhere: Prisma.RecipeSeriesWhereInput = { designMode };
+    const visibilityWhere = await this.buildSeriesVisibilityWhere(context);
+    const excludePrivateCustomWhere: Prisma.RecipeSeriesWhereInput =
+      query.excludePrivateCustom === true && !query.status
+        ? {
+            businessStatus: {
+              not: RecipeSeriesBusinessStatus.PRIVATE_CUSTOM,
+            },
+          }
+        : {};
     const where: Prisma.RecipeSeriesWhereInput = {
-      ...(await this.buildSeriesVisibilityWhere(context)),
+      ...visibilityWhere,
       ...(query.status ? { businessStatus: query.status } : {}),
+      ...excludePrivateCustomWhere,
       ...(query.hasReleaseDraft === true
         ? { releaseDraftUpdatedAt: { not: null } }
         : query.hasReleaseDraft === false
@@ -2566,7 +2593,19 @@ export class RecipeDesignerService {
       ...(searchWhere ?? {}),
       AND: [designModeWhere],
     };
-    const [series, rawTotal] = (await Promise.all([
+    const needsInMemoryFilterOrSort = Boolean(
+      isInternalRecipeDesignerRole(context) &&
+        (query.taxonomyNodeId?.trim() ||
+          query.issueFilter ||
+          query.sortBy === 'STAGES_ASC' ||
+          query.sortBy === 'STAGES_DESC'),
+    );
+    const dbOrderBy: Prisma.RecipeSeriesOrderByWithRelationInput[] =
+      query.sortBy === 'CREATED_DESC'
+        ? [{ createdAt: 'desc' }, { id: 'desc' }]
+        : [{ updatedAt: 'desc' }, { id: 'desc' }];
+
+    const [series, rawTotal, summary] = (await Promise.all([
       this.prisma.recipeSeries.findMany({
         where,
         include: {
@@ -2578,19 +2617,39 @@ export class RecipeDesignerService {
             select: RECIPE_SERIES_WORKBENCH_RECIPE_SELECT,
             orderBy: { updatedAt: 'desc' },
           },
+          taxonomyLinks: {
+            select: {
+              kindId: true,
+              nodeId: true,
+              node: {
+                select: {
+                  id: true,
+                  name: true,
+                  kind: { select: { code: true, name: true } },
+                },
+              },
+            },
+          },
         },
-        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-        ...(usePagination
+        orderBy: dbOrderBy,
+        ...(usePagination && !needsInMemoryFilterOrSort
           ? {
               skip: (page - 1) * pageSize,
               take: pageSize,
             }
           : {}),
       }),
-      usePagination
+      usePagination && !needsInMemoryFilterOrSort
         ? this.prisma.recipeSeries.count({ where })
         : Promise.resolve(0),
-    ])) as [RecipeSeriesWorkbenchRecord[], number];
+      query.includeSummary && isInternalRecipeDesignerRole(context)
+        ? this.loadSeriesWorkbenchSummary(visibilityWhere)
+        : Promise.resolve(undefined),
+    ])) as [
+      RecipeSeriesWorkbenchRecord[],
+      number,
+      Awaited<ReturnType<RecipeDesignerService['loadSeriesWorkbenchSummary']>> | undefined,
+    ];
     let total = rawTotal;
 
     const modeSeries = series.filter(
@@ -2625,6 +2684,66 @@ export class RecipeDesignerService {
      */
     const draftMarker = await this.resolveSeriesHasReleaseDraftMap(modeSeries);
     const hasReleaseDraftBySeriesId = draftMarker.map;
+    const presentationBySeriesId = new Map<
+      string,
+      ReturnType<typeof resolveEffectiveSeriesWorkbenchPresentation>
+    >();
+    const taxonomyNodeInfoMap = new Map<
+      string,
+      { kindCode: string; kindName: string; nodeId: string; nodeName: string }
+    >();
+    const missingDraftNodeIds = new Set<string>();
+
+    for (const record of modeSeries) {
+      const liveLinks = record.taxonomyLinks ?? [];
+      for (const link of liveLinks) {
+        if (link.node?.id && link.node.kind) {
+          taxonomyNodeInfoMap.set(link.node.id, {
+            kindCode: link.node.kind.code,
+            kindName: link.node.kind.name,
+            nodeId: link.node.id,
+            nodeName: link.node.name,
+          });
+        }
+      }
+      const presentation = resolveEffectiveSeriesWorkbenchPresentation({
+        name: record.name,
+        businessStatus: record.businessStatus,
+        designMode: record.designMode,
+        coverImageUrl: record.coverImageUrl,
+        sellingPoint: record.sellingPoint,
+        releaseDraft: record.releaseDraft,
+        liveTaxonomyNodeIds: liveLinks.map((link) => link.nodeId),
+      });
+      presentationBySeriesId.set(record.id, presentation);
+      for (const nodeId of presentation.taxonomyNodeIds) {
+        if (!taxonomyNodeInfoMap.has(nodeId)) {
+          missingDraftNodeIds.add(nodeId);
+        }
+      }
+    }
+
+    if (missingDraftNodeIds.size > 0) {
+      const extraNodes = await this.prisma.recipeTaxonomyNode.findMany({
+        where: { id: { in: Array.from(missingDraftNodeIds) } },
+        select: {
+          id: true,
+          name: true,
+          kind: { select: { code: true, name: true } },
+        },
+      });
+      for (const node of extraNodes) {
+        if (node.kind) {
+          taxonomyNodeInfoMap.set(node.id, {
+            kindCode: node.kind.code,
+            kindName: node.kind.name,
+            nodeId: node.id,
+            nodeName: node.name,
+          });
+        }
+      }
+    }
+
     const cards = modeSeries.map((record) => {
       const referenceDogIds = [
         record.referenceDogId,
@@ -2637,6 +2756,13 @@ export class RecipeDesignerService {
             .filter(Boolean),
         ),
       ];
+      const presentation = presentationBySeriesId.get(record.id);
+      const taxonomyTags: SeriesWorkbenchTaxonomyTag[] = (
+        presentation?.taxonomyNodeIds ?? []
+      )
+        .map((id) => taxonomyNodeInfoMap.get(id))
+        .filter((tag): tag is SeriesWorkbenchTaxonomyTag => Boolean(tag));
+
       return this.buildSeriesWorkbenchCard(
         record,
         context.userId,
@@ -2644,23 +2770,52 @@ export class RecipeDesignerService {
         referenceDogNames[0] ?? null,
         referenceDogNames,
         hasReleaseDraftBySeriesId.get(record.id) ?? false,
+        {
+          coverImageUrl: presentation?.coverImageUrl ?? record.coverImageUrl ?? null,
+          sellingPoint: presentation?.sellingPoint ?? record.sellingPoint ?? null,
+          taxonomyNodeIds: presentation?.taxonomyNodeIds ?? [],
+          taxonomyTags,
+          missingFields: presentation?.missingFields ?? [],
+        },
       );
     });
     let items = this.filterSeriesWorkbenchCards(cards, query.status);
+    if (query.excludePrivateCustom === true && !query.status) {
+      items = items.filter(
+        (card) => card.businessStatus !== RecipeSeriesBusinessStatus.PRIVATE_CUSTOM,
+      );
+    }
     // 下推 SQL 只过滤「标记非空」；stale 草稿在真实差异里为 false，
     // 这一步保证「只看有草稿」不会翻出一堆假标记（total 已按 SQL 估算）。
     if (query.hasReleaseDraft === true) {
       items = items.filter((card) => card.hasReleaseDraft === true);
     }
-    /**
-     * 清掉的 stale 草稿原本也算在 SQL count 里；分页 total 需要减掉，
-     * 否则「只看有草稿」会出现第 N 页是空的。
-     */
-    if (
+    if (query.taxonomyNodeId?.trim()) {
+      items = items.filter((card) =>
+        matchesSeriesTaxonomyFilter(card, query.taxonomyNodeId),
+      );
+    }
+    if (query.issueFilter) {
+      items = items.filter((card) =>
+        matchesSeriesIssueFilter(card, query.issueFilter),
+      );
+    }
+    if (needsInMemoryFilterOrSort) {
+      items = sortSeriesWorkbenchCards(items, query.sortBy ?? 'UPDATED_DESC');
+      total = items.length;
+      if (usePagination) {
+        const start = (page - 1) * pageSize;
+        items = items.slice(start, start + pageSize);
+      }
+    } else if (
       query.hasReleaseDraft === true &&
       usePagination &&
       draftMarker.cleared > 0
     ) {
+      /**
+       * 清掉的 stale 草稿原本也算在 SQL count 里；分页 total 需要减掉，
+       * 否则「只看有草稿」会出现第 N 页是空的。
+       */
       total = await this.prisma.recipeSeries.count({ where });
     }
     const hasMore = usePagination ? page * pageSize < total : false;
@@ -2696,11 +2851,27 @@ export class RecipeDesignerService {
         };
       });
       return usePagination
-        ? { items: orderItems, page, pageSize, hasMore, total }
+        ? {
+            items: orderItems,
+            page,
+            pageSize,
+            hasMore,
+            total,
+            ...(summary ? { summary } : {}),
+          }
         : orderItems;
     }
 
-    return usePagination ? { items, page, pageSize, hasMore, total } : items;
+    return usePagination
+      ? {
+          items,
+          page,
+          pageSize,
+          hasMore,
+          total,
+          ...(summary ? { summary } : {}),
+        }
+      : items;
   }
 
   async createSeries(
@@ -5716,6 +5887,141 @@ export class RecipeDesignerService {
     return { map: result, cleared: staleDrafts.length };
   }
 
+  private async loadSeriesWorkbenchSummary(
+    visibilityWhere: Prisma.RecipeSeriesWhereInput,
+  ) {
+    const rows = await this.prisma.recipeSeries.findMany({
+      where: visibilityWhere,
+      select: {
+        id: true,
+        name: true,
+        designMode: true,
+        businessStatus: true,
+        coverImageUrl: true,
+        sellingPoint: true,
+        releaseDraft: true,
+        releaseDraftUpdatedAt: true,
+        taxonomyLinks: { select: { nodeId: true } },
+        recipes: {
+          select: {
+            recipeId: true,
+            seriesLifeStage: true,
+            status: true,
+          },
+        },
+        designs: {
+          select: {
+            id: true,
+            seriesLifeStage: true,
+            status: true,
+            publishedRecipeId: true,
+            publishedAt: true,
+            _count: { select: { items: true } },
+          },
+        },
+      },
+    });
+
+    let catalogTotal = 0;
+    let publicCount = 0;
+    let hasReleaseDraftCount = 0;
+    let draftCount = 0;
+    let needsFixCount = 0;
+    let noCoverCount = 0;
+    let unclassifiedCount = 0;
+    let tempNameCount = 0;
+    let privateCustomCount = 0;
+    let orderCount = 0;
+
+    for (const row of rows) {
+      const mode = row.designMode ?? RecipeDesignMode.CATALOG;
+      if (mode === RecipeDesignMode.ORDER) {
+        orderCount += 1;
+        continue;
+      }
+      if (row.businessStatus === RecipeSeriesBusinessStatus.PRIVATE_CUSTOM) {
+        privateCustomCount += 1;
+        continue;
+      }
+
+      catalogTotal += 1;
+      if (row.businessStatus === RecipeSeriesBusinessStatus.PUBLIC) {
+        publicCount += 1;
+      } else {
+        draftCount += 1;
+      }
+
+      const presentation = resolveEffectiveSeriesWorkbenchPresentation({
+        name: row.name,
+        businessStatus: row.businessStatus,
+        designMode: mode,
+        coverImageUrl: row.coverImageUrl,
+        sellingPoint: row.sellingPoint,
+        releaseDraft: row.releaseDraft,
+        liveTaxonomyNodeIds: row.taxonomyLinks.map((link) => link.nodeId),
+      });
+
+      const hasNoCover = !presentation.coverImageUrl;
+      const isUnclassified = presentation.taxonomyNodeIds.length === 0;
+      const isTempName = presentation.isTemporaryName;
+      if (hasNoCover) noCoverCount += 1;
+      if (isUnclassified) unclassifiedCount += 1;
+      if (isTempName) tempNameCount += 1;
+      if (
+        hasNoCover ||
+        isUnclassified ||
+        isTempName ||
+        presentation.missingFields.length > 0
+      ) {
+        needsFixCount += 1;
+      }
+
+      const publicStageSet = new Set(
+        row.recipes
+          .filter(
+            (recipe) =>
+              recipe.status === RecipeStatus.PUBLIC && recipe.seriesLifeStage,
+          )
+          .map((recipe) => recipe.seriesLifeStage as string),
+      );
+      const hasDraftRecipeOnPublishedStage = row.recipes.some(
+        (recipe) =>
+          recipe.status === RecipeStatus.DRAFT &&
+          recipe.seriesLifeStage &&
+          publicStageSet.has(recipe.seriesLifeStage),
+      );
+      const hasModifiedDesignOnPublishedStage = row.designs.some(
+        (design) =>
+          design.seriesLifeStage &&
+          publicStageSet.has(design.seriesLifeStage) &&
+          design.status !== DesignRecipeStatus.PUBLISHED &&
+          !design.publishedRecipeId &&
+          !design.publishedAt &&
+          (design._count?.items ?? 0) > 0,
+      );
+      const hasPendingUpdate =
+        Boolean(row.releaseDraftUpdatedAt) ||
+        hasDraftRecipeOnPublishedStage ||
+        hasModifiedDesignOnPublishedStage;
+      if (hasPendingUpdate) {
+        hasReleaseDraftCount += 1;
+      }
+    }
+
+    return {
+      catalogTotal,
+      publicCount,
+      hasReleaseDraftCount,
+      draftCount,
+      needsFixCount,
+      noCoverCount,
+      unclassifiedCount,
+      tempNameCount,
+      privateCustomCount,
+      orderCount,
+    };
+  }
+
   private buildSeriesWorkbenchCard(
     series: RecipeSeriesWorkbenchRecord,
     _userId: string,
@@ -5723,6 +6029,13 @@ export class RecipeDesignerService {
     referenceDogName?: string | null,
     referenceDogNames?: string[],
     hasReleaseDraft = Boolean(series.releaseDraftUpdatedAt),
+    presentationMeta?: {
+      coverImageUrl: string | null;
+      sellingPoint: string | null;
+      taxonomyNodeIds: string[];
+      taxonomyTags: SeriesWorkbenchTaxonomyTag[];
+      missingFields: string[];
+    },
   ) {
     const businessStatus =
       series.businessStatus ?? RecipeSeriesBusinessStatus.DRAFT;
@@ -5751,6 +6064,9 @@ export class RecipeDesignerService {
       ]);
       const recipeStatusCategory =
         this.resolveSeriesStageRecipeStatusCategory(status);
+      const hasPendingUpdate =
+        Boolean(latestPublicRecipe?.recipeId) &&
+        (status === 'MODIFIED' || status === 'SUBMITTED');
 
       return {
         lifeStage,
@@ -5760,12 +6076,23 @@ export class RecipeDesignerService {
         recipeStatusCategory,
         draftId: latestDesign?.id ?? null,
         recipeId: latestPublicRecipe?.recipeId ?? null,
+        hasPendingUpdate,
         updatedAt: latestRecord?.updatedAt ?? null,
       };
     });
     const publishedStageCount = stages.filter((stage) =>
       Boolean(stage.recipeId),
     ).length;
+    const pendingStageCodes = stages
+      .filter((stage) => stage.hasPendingUpdate)
+      .map((stage) => stage.lifeStage);
+    const pendingStageCount = pendingStageCodes.length;
+    const hasPendingUpdates = pendingStageCount > 0;
+    const isEmptyDraft =
+      businessStatus === RecipeSeriesBusinessStatus.DRAFT &&
+      publishedStageCount === 0 &&
+      series.recipes.length === 0 &&
+      !series.designs.some((design) => this.hasDesignRecipeItems(design));
     const initialDraftId =
       initialDraftIdOverride ||
       (stages.find((stage) => stage.draftId)?.draftId ?? '');
@@ -5776,6 +6103,17 @@ export class RecipeDesignerService {
       name: series.name,
       /** 有未发布的草稿（名称 / 封面 / 卖点 / 角标 / 归类 / 新版本之一） */
       hasReleaseDraft,
+      hasPendingUpdates,
+      pendingStageCodes,
+      pendingStageCount,
+      isEmptyDraft,
+      coverImageUrl:
+        presentationMeta?.coverImageUrl ?? series.coverImageUrl ?? null,
+      sellingPoint:
+        presentationMeta?.sellingPoint ?? series.sellingPoint ?? null,
+      taxonomyNodeIds: presentationMeta?.taxonomyNodeIds ?? [],
+      taxonomyTags: presentationMeta?.taxonomyTags ?? [],
+      missingFields: presentationMeta?.missingFields ?? [],
       businessStatus,
       businessStatusLabel:
         RECIPE_SERIES_BUSINESS_STATUS_LABELS[businessStatus] ?? businessStatus,
@@ -5783,6 +6121,7 @@ export class RecipeDesignerService {
       referenceDogName: referenceDogName ?? null,
       referenceDogNames:
         referenceDogNames ?? (referenceDogName ? [referenceDogName] : []),
+      createdAt: series.createdAt ?? null,
       updatedAt: series.updatedAt,
       publishedStageCount,
       stages,

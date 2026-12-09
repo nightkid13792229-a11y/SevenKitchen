@@ -83,17 +83,16 @@ describe('产品线发布 · 草稿化契约（2026-11-08）', () => {
     expect(drawerSource).toContain('UPLOAD_DISCARDED')
   })
 
-  it('「只看有草稿」下推到后端分页，不再只过滤当前页', () => {
+  it('「只看有草稿」下推到后端分页并随地址栏持久化', () => {
     expect(indexSource).toContain(
-      'hasReleaseDraft: onlyDraft.value || undefined'
+      'hasReleaseDraft: filters.onlyDraft || undefined'
     )
     expect(indexSource).not.toContain('visibleSeries')
     expect(apiSource).toContain('hasReleaseDraft?: boolean')
   })
 
-  it('卡片入口按状态显示「查看 / 上线」', () => {
-    expect(indexSource).toContain(
-      "card.businessStatus === 'PUBLIC' ? '查看' : '上线'"
-    )
+  it('卡片入口按状态与是否有更新动态区分主操作', () => {
+    expect(indexSource).toContain('resolveSeriesPrimaryAction')
+    expect(indexSource).toContain('openSeriesReleaseDrawer')
   })
 })

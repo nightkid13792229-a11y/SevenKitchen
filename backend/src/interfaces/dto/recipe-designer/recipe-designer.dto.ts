@@ -19,6 +19,12 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { PRODUCTION_STEP_LIMITS } from '../../../domain/recipe-designer/production-steps';
+import {
+  RECIPE_DESIGNER_SERIES_ISSUE_FILTERS,
+  RECIPE_DESIGNER_SERIES_SORT_OPTIONS,
+  type RecipeDesignerSeriesIssueFilter,
+  type RecipeDesignerSeriesSortBy,
+} from '../../../domain/recipe-designer/series-workbench-meta';
 import { ORDERED_RECIPE_SERIES_LIFE_STAGES } from '../../../domain/recipe/recipe-series';
 
 /**
@@ -146,6 +152,33 @@ export class ListRecipeDesignerSeriesDto {
   @Transform(({ value }) => value === true || value === 'true' || value === '1')
   @IsBoolean()
   hasReleaseDraft?: boolean;
+
+  /** 商城产品线视图排除历史私人定制（2026-12-09 管理员列表升级） */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  excludePrivateCustom?: boolean;
+
+  /** 按需求分类节点筛选；传 UNCLASSIFIED 表示筛选未归类系列 */
+  @IsOptional()
+  @IsString()
+  taxonomyNodeId?: string;
+
+  /** 管理员资料完整度 / 待更新快捷筛选 */
+  @IsOptional()
+  @IsIn(RECIPE_DESIGNER_SERIES_ISSUE_FILTERS)
+  issueFilter?: RecipeDesignerSeriesIssueFilter;
+
+  /** 排序方式：默认最近更新倒序 */
+  @IsOptional()
+  @IsIn(RECIPE_DESIGNER_SERIES_SORT_OPTIONS)
+  sortBy?: RecipeDesignerSeriesSortBy;
+
+  /** 是否附带管理员顶部待办汇总数字 */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  includeSummary?: boolean;
 }
 
 export class CreateRecipeSeriesDto {

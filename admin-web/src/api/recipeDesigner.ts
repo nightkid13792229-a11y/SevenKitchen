@@ -27,6 +27,9 @@ import type {
   IngredientOptionListResponse,
   RecipeDesignerIngredientOption,
   RecipeDesignerSeriesCard,
+  RecipeDesignerSeriesIssueFilter,
+  RecipeDesignerSeriesListSummary,
+  RecipeDesignerSeriesSortBy,
   RecipeDesignerSeriesStatusFilter,
   AiCoverCandidate,
   SeriesAiCoverResult,
@@ -47,12 +50,22 @@ import type {
 
 export interface RecipeDesignerSeriesListQuery {
   status?: RecipeDesignerSeriesStatusFilter;
-  designMode?: "CATALOG" | "ORDER";
+  designMode?: 'CATALOG' | 'ORDER';
   search?: string;
   page?: number;
   pageSize?: number;
   /** 只看有发布草稿的系列（2026-11-08：下推到后端 where / count） */
   hasReleaseDraft?: boolean;
+  /** 商城产品线视图排除历史私人定制 */
+  excludePrivateCustom?: boolean;
+  /** 按需求分类节点筛选，UNCLASSIFIED 表示未归类 */
+  taxonomyNodeId?: string;
+  /** 资料完整度 / 待更新快捷筛选 */
+  issueFilter?: RecipeDesignerSeriesIssueFilter;
+  /** 排序方式 */
+  sortBy?: RecipeDesignerSeriesSortBy;
+  /** 是否附带顶部待办汇总统计 */
+  includeSummary?: boolean;
 }
 
 export interface RecipeDesignerSeriesListResult {
@@ -62,6 +75,7 @@ export interface RecipeDesignerSeriesListResult {
   hasMore: boolean;
   /** 总条数（2026-10-30 分页）：旧后端可能没有，前端需要兜底 */
   total?: number;
+  summary?: RecipeDesignerSeriesListSummary;
 }
 
 export interface CreateRecipeSeriesStageDraftPayload {

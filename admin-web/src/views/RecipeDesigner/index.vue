@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h2>食谱列表 &amp; 设计</h2>
-        <p class="subtitle">为爱犬档案定制鲜食配方系列，配餐员设计、管理员审核发布</p>
+        <p class="subtitle">管理产品线食谱与订单定制配方，一站掌握阶段完成度、资料缺项与上线状态</p>
       </div>
       <div class="header-actions">
         <el-button
@@ -11,28 +11,14 @@
           type="primary"
           :icon="Plus"
           :loading="creating"
-          @click="createSeries"
+          @click="openCreateSeriesModal"
         >
           新建食谱
         </el-button>
       </div>
     </div>
 
-    <!--
-      顾客改了健康信息 → 告知营养师（2026-10-04 第四期接线）。
-
-      老板第 25 条："顾客改了健康信息，要实时告知正在为该狗设计食谱的营养师。"
-
-      ⚠️ 这块的后端接口**早就实现好了**（staff-dog-health.controller.ts 的
-      /admin/dogs/health-updates，前端 api 也封装好了），
-      但**全 admin-web 没有任何页面调用它** —— 属于"能力已建、UI 从未接线"。
-      过敏信息直接影响配方能不能用，这条提醒必须真的出现在营养师眼前。
-    -->
-    <!--
-      从定制订单进来时显示本单进度（2026-10-21）：
-      营养师必须知道“这单要设计几份、已经设计了几份”，
-      不能只看到一只狗就猜。
-    -->
+    <!-- 从定制订单进来时显示本单进度 -->
     <el-alert
       v-if="multiOrderProgress"
       class="multi-order-progress-alert"
@@ -50,6 +36,7 @@
       </div>
     </el-alert>
 
+    <!-- 顾客健康信息变更提醒 -->
     <el-alert
       v-if="healthUpdates.length > 0"
       class="health-update-alert"
@@ -78,31 +65,54 @@
       </div>
     </el-alert>
 
+    <!-- 管理员待办汇总栏（商城产品线 + 按系列视角下显示） -->
+    <section
+      v-if="filters.tab === 'CATALOG' && viewMode === 'SERIES' && summary"
+      class="kpi-grid"
+    >
+      <button
+        v-for="kpi in kpiCards"
+        :key="kpi.key"
+        type="button"
+        class="kpi-card"
+        :class="{ 'is-active': activeKpiKey === kpi.key }"
+        @click="applyKpiFilter(kpi.key)"
+      >
+        <div class="kpi-card__top">
+          <span class="kpi-card__label">
+            <span class="kpi-dot" :class="`kpi-dot--${kpi.dot}`" />
+            {{ kpi.label }}
+          </span>
+          <span class="kpi-card__count">{{ kpi.count }}</span>
+        </div>
+        <div class="kpi-card__sub" :title="kpi.sub">{{ kpi.sub }}</div>
+      </button>
+    </section>
+
     <el-card shadow="never" class="list-card">
+      <!-- 第一层：三类业务大类页签 + 按系列/按需求分类视角切换 -->
       <template #header>
-        <div class="card-header">
-          <span>食谱设计</span>
-          <div class="card-header-controls">
-            <el-input
-              v-model="filters.search"
-              class="series-search"
-              placeholder="搜索系列名称 / 原料 / 参考爱犬"
-              clearable
+        <div class="top-tabs-row">
+          <div class="business-tabs" role="tablist">
+            <button
+              v-for="tab in businessTabs"
+              :key="tab.value"
+              type="button"
+              role="tab"
+              class="business-tab"
+              :class="{ 'is-active': filters.tab === tab.value }"
+              @click="onTabChange(tab.value)"
             >
-              <template #prefix>
-                <el-icon><Search /></el-icon>
-              </template>
-            </el-input>
-            <el-radio-group v-model="filters.mode" size="small" @change="onDesignModeChange">
-              <el-radio-button
-                v-for="option in designModeOptions"
-                :key="option.value"
-                :value="option.value"
-              >{{ option.label }}</el-radio-button>
-            </el-radio-group>
-            <el-checkbox v-model="onlyDraft" size="small" label="只看有草稿" />
+              <span>{{ tab.label }}</span>
+              <span v-if="typeof tab.count === 'number'" class="business-tab__badge">
+                {{ tab.count }}
+              </span>
+            </button>
+          </div>
+
+          <div class="top-tabs-right">
             <el-radio-group
-              v-if="showStatusFilter"
+              v-if="showTaxonomyStatusFilter"
               v-model="filters.status"
               size="small"
               @change="onStatusFilterChange"
@@ -113,7 +123,7 @@
                 :value="option.value"
               >{{ option.label }}</el-radio-button>
             </el-radio-group>
-            <!-- 2026-10-26 需求分类：按系列 / 按需求分类 两种看法，数据源互不影响 -->
+
             <el-radio-group v-model="viewMode" size="small">
               <el-radio-button value="SERIES">按系列</el-radio-button>
               <el-radio-button value="TAXONOMY">按需求分类</el-radio-button>
@@ -122,6 +132,7 @@
         </div>
       </template>
 
+      <!-- 按需求分类视角：自动隐藏仅对「按系列」有效的搜索、排序与表格切换 -->
       <CatalogPanoramaView
         v-if="viewMode === 'TAXONOMY' && filters.mode === 'CATALOG'"
         :design-mode="filters.mode"
@@ -134,70 +145,282 @@
         :status="filters.status"
       />
 
-      <el-empty
-        v-if="viewMode === 'SERIES' && loading && series.length === 0"
-        description="加载中…"
-      />
-      <el-empty
-        v-else-if="viewMode === 'SERIES' && !loading && series.length === 0"
-        :description="emptyDescription"
-      />
-
-      <div v-if="viewMode === 'SERIES'" v-loading="loading" class="series-grid">
-        <div v-for="card in series" :key="card.id" class="series-card">
-          <div class="series-card-head">
-            <div class="series-name-wrap">
-              <span class="series-name">{{ card.name }}</span>
-              <el-tag
-                v-if="isTemporarySeriesName(card.name)"
-                size="small"
-                type="warning"
-                effect="plain"
-              >
-                待改名
-              </el-tag>
-            </div>
-            <el-tag
+      <template v-if="viewMode === 'SERIES'">
+        <!-- 第二层：仅在「按系列」视角显示的精简工具条 -->
+        <div class="series-toolbar">
+          <div class="series-toolbar__left">
+            <el-input
+              v-model="filters.search"
+              class="series-search"
               size="small"
-              :type="card.businessStatus === 'PUBLIC' ? 'success' : card.businessStatus === 'PRIVATE_CUSTOM' ? 'warning' : 'info'"
+              placeholder="搜索系列名称 / 原料 / 参考爱犬"
+              clearable
             >
-              {{ card.businessStatusLabel || card.businessStatus || '草稿' }}
-            </el-tag>
-          </div>
-          <div class="series-meta">
-            <span v-if="card.referenceDogName" class="dog-chip">🐶 {{ card.referenceDogName }}</span>
-            <span v-if="historicalDogNames(card)" class="dog-chip muted" :title="`历史参考犬：${historicalDogNames(card)}`">
-              曾参考：{{ historicalDogNames(card) }}
-            </span>
-            <span class="updated-at">更新于 {{ formatTime(card.updatedAt) }}</span>
-          </div>
-          <div v-if="filters.mode === 'ORDER'" class="order-meta">
-            <el-tag size="small" type="success" effect="plain">订单定制</el-tag>
-            <span v-if="card.orderNo">订单 {{ card.orderNo }}</span>
-            <span v-if="card.orderDogName">🐶 {{ card.orderDogName }}</span>
-            <span v-if="card.orderQuantity">共 {{ card.orderQuantity }} 份</span>
-            <span v-if="card.orderStatus">· {{ orderStatusLabel(card.orderStatus) }}</span>
+              <template #prefix>
+                <el-icon><Search /></el-icon>
+              </template>
+            </el-input>
+
+            <el-select
+              v-if="filters.tab === 'CATALOG'"
+              v-model="filters.taxonomyNodeId"
+              size="small"
+              clearable
+              filterable
+              placeholder="全部需求归类"
+              class="toolbar-select"
+              @change="onToolbarFilterChange"
+            >
+              <el-option label="全部需求归类" value="" />
+              <el-option label="未归类" value="UNCLASSIFIED" />
+              <el-option-group
+                v-for="group in taxonomyFilterGroups"
+                :key="group.kindId"
+                :label="group.kindName"
+              >
+                <el-option
+                  v-for="opt in group.options"
+                  :key="opt.id"
+                  :label="opt.label"
+                  :value="opt.id"
+                />
+              </el-option-group>
+            </el-select>
+
+            <el-select
+              v-if="filters.tab === 'CATALOG'"
+              v-model="filters.issueFilter"
+              size="small"
+              clearable
+              placeholder="全部完整度"
+              class="toolbar-select"
+              @change="onIssueFilterChange"
+            >
+              <el-option label="全部完整度" value="" />
+              <el-option label="有修改/草稿待发" value="PENDING_UPDATE" />
+              <el-option label="需补全资料（汇总）" value="NEEDS_FIX" />
+              <el-option label="缺封面图" value="NO_COVER" />
+              <el-option label="未归类" value="UNCLASSIFIED" />
+              <el-option label="待改名" value="TEMP_NAME" />
+            </el-select>
+
+            <el-select
+              v-model="filters.sortBy"
+              size="small"
+              class="toolbar-select toolbar-select--sort"
+              @change="onToolbarFilterChange"
+            >
+              <el-option label="排序：最近更新" value="UPDATED_DESC" />
+              <el-option label="排序：已发布阶段（少→多）" value="STAGES_ASC" />
+              <el-option label="排序：已发布阶段（多→少）" value="STAGES_DESC" />
+              <el-option label="排序：最近创建" value="CREATED_DESC" />
+            </el-select>
+
+            <el-button
+              v-if="hasActiveSeriesFilters"
+              size="small"
+              link
+              type="primary"
+              @click="resetSeriesFilters"
+            >
+              重置筛选
+            </el-button>
           </div>
 
-          <div class="stage-grid">
-            <div
-              v-for="stage in card.stages"
-              :key="stage.lifeStage"
-              class="stage-cell stage-clickable"
-              :class="stageCellClass(stage)"
-              @click="openStage(card, stage)"
+          <div class="series-toolbar__right">
+            <span class="result-count">共 {{ seriesTotal }} 条</span>
+            <el-radio-group v-model="filters.layout" size="small">
+              <el-radio-button value="CARD">卡片</el-radio-button>
+              <el-radio-button value="TABLE">表格巡检</el-radio-button>
+            </el-radio-group>
+          </div>
+        </div>
+
+        <!-- 批量操作浮条（表格视图勾选后出现） -->
+        <div
+          v-if="filters.layout === 'TABLE' && selectedSeriesIds.length > 0"
+          class="batch-action-bar"
+        >
+          <div class="batch-action-bar__left">
+            <span>已勾选 <strong>{{ selectedSeriesIds.length }}</strong> 条食谱</span>
+            <el-button size="small" link type="primary" @click="clearTableSelection">
+              取消选择
+            </el-button>
+          </div>
+          <div class="batch-action-bar__right">
+            <el-button
+              v-if="filters.tab === 'CATALOG'"
+              size="small"
+              @click="openBatchClassifyDialog"
             >
-              <div class="stage-label">{{ stage.label }}</div>
-              <div class="stage-status">
-                <el-tag size="small" :type="stageTagType(stage)" effect="plain">
-                  {{ stageStatusLabel(stage) }}
-                </el-tag>
-                <span class="click-guard" @click.stop>
+              批量归类
+            </el-button>
+            <el-button
+              v-if="filters.tab !== 'ORDER'"
+              size="small"
+              type="danger"
+              plain
+              :loading="cleaningEmptyDrafts"
+              @click="handleBatchCleanEmptyDrafts"
+            >
+              批量清理空草稿
+            </el-button>
+          </div>
+        </div>
+
+        <!-- 顶部生命阶段图例（单行替代原卡片上重复 24 遍的提示） -->
+        <div class="stage-legend-bar">
+          <div class="stage-legend-items">
+            <span class="legend-title">生命阶段图例：</span>
+            <span class="legend-item">
+              <span class="legend-swatch legend-swatch--published" />已发布（线上一致）
+            </span>
+            <span class="legend-item">
+              <span class="legend-swatch legend-swatch--pending" />有修改待重发
+            </span>
+            <span class="legend-item">
+              <span class="legend-swatch legend-swatch--draft" />设计草稿
+            </span>
+            <span class="legend-item">
+              <span class="legend-swatch legend-swatch--blank" />空白未设计
+            </span>
+          </div>
+          <span class="legend-tip">点击任意阶段进入设计 · 悬停阶段可复制原料</span>
+        </div>
+
+        <el-empty
+          v-if="loading && series.length === 0"
+          description="加载中…"
+        />
+        <el-empty
+          v-else-if="!loading && series.length === 0"
+          :description="emptyDescription"
+        />
+
+        <!-- 卡片视图：大屏最多 3 列，无截断阶段短名 + 封面缩略图 + 归类标签 -->
+        <div
+          v-else-if="filters.layout === 'CARD'"
+          v-loading="loading"
+          class="series-grid"
+        >
+          <article v-for="card in series" :key="card.id" class="series-card">
+            <div class="series-card__top">
+              <!-- 左侧封面缩略图 / 私人定制标识 -->
+              <div
+                v-if="filters.tab === 'PRIVATE' || card.businessStatus === 'PRIVATE_CUSTOM'"
+                class="series-thumb series-thumb--private"
+                title="历史私人定制"
+              >
+                🐶
+              </div>
+              <div
+                v-else-if="card.coverImageUrl"
+                class="series-thumb series-thumb--image"
+                @click="handleCardTitleClick(card)"
+              >
+                <img :src="card.coverImageUrl" :alt="card.name" loading="lazy" />
+              </div>
+              <div
+                v-else
+                class="series-thumb series-thumb--empty"
+                title="尚未设置封面图"
+                @click="handleCardTitleClick(card)"
+              >
+                <el-icon class="thumb-empty-icon"><Picture /></el-icon>
+                <span>缺封面</span>
+              </div>
+
+              <!-- 右侧标题 + 状态 + 标签 -->
+              <div class="series-card__info">
+                <div class="series-card-head">
+                  <button
+                    type="button"
+                    class="series-name-btn"
+                    :title="card.name"
+                    @click="handleCardTitleClick(card)"
+                  >
+                    {{ card.name }}
+                  </button>
+                  <el-tag
+                    size="small"
+                    :type="cardStatusTag(card).type"
+                    effect="light"
+                    class="status-pill"
+                  >
+                    {{ cardStatusTag(card).label }}
+                  </el-tag>
+                </div>
+
+                <div class="series-tags-row">
+                  <el-tag
+                    v-if="isTemporarySeriesName(card.name)"
+                    size="small"
+                    type="warning"
+                    effect="plain"
+                  >
+                    待改名
+                  </el-tag>
+                  <template v-if="filters.tab === 'CATALOG'">
+                    <el-tag
+                      v-for="tag in (card.taxonomyTags ?? []).slice(0, 3)"
+                      :key="tag.nodeId"
+                      size="small"
+                      :type="tag.kindCode === 'MAIN_PROTEIN' ? 'info' : 'primary'"
+                      effect="plain"
+                    >
+                      {{ tag.nodeName }}
+                    </el-tag>
+                    <el-tag
+                      v-if="(card.taxonomyTags?.length ?? 0) === 0"
+                      size="small"
+                      type="warning"
+                      effect="plain"
+                    >
+                      未归类
+                    </el-tag>
+                  </template>
+                  <span v-if="card.referenceDogName" class="dog-chip">🐶 {{ card.referenceDogName }}</span>
+                  <span
+                    v-if="historicalDogNames(card)"
+                    class="dog-chip muted"
+                    :title="`历史参考犬：${historicalDogNames(card)}`"
+                  >
+                    曾参考：{{ historicalDogNames(card) }}
+                  </span>
+                </div>
+
+                <div v-if="filters.mode === 'ORDER'" class="order-meta">
+                  <el-tag size="small" type="success" effect="plain">订单定制</el-tag>
+                  <span v-if="card.orderNo">订单 {{ card.orderNo }}</span>
+                  <span v-if="card.orderDogName">🐶 {{ card.orderDogName }}</span>
+                  <span v-if="card.orderQuantity">共 {{ card.orderQuantity }} 份</span>
+                  <span v-if="card.orderStatus">· {{ orderStatusLabel(card.orderStatus) }}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 中部 5 个生命阶段（短名零截断，悬停才浮现复制菜单） -->
+            <div class="stage-grid">
+              <div
+                v-for="stage in card.stages"
+                :key="stage.lifeStage"
+                class="stage-cell stage-clickable"
+                :class="stageCellClass(stage)"
+                :title="`${stage.label}（${stageVisual(stage).statusText}）— 点击进入设计`"
+                @click="openStage(card, stage)"
+              >
+                <span class="stage-hover-guard" @click.stop>
                   <el-dropdown
                     trigger="click"
                     @command="(cmd: string) => handleStageCommand(cmd, card, stage)"
                   >
-                    <el-button size="small" text :icon="MoreFilled" class="stage-more" />
+                    <button
+                      type="button"
+                      class="stage-copy-trigger"
+                      title="复制原料 / 复制为新系列"
+                    >
+                      <el-icon><CopyDocument /></el-icon>
+                    </button>
                     <template #dropdown>
                       <el-dropdown-menu>
                         <el-dropdown-item command="copyItems">复制其他阶段原料</el-dropdown-item>
@@ -206,59 +429,335 @@
                     </template>
                   </el-dropdown>
                 </span>
+                <div class="stage-label">{{ getStageShortLabel(stage) }}</div>
+                <div class="stage-status-line">
+                  <span class="stage-dot" :class="`stage-dot--${stageVisual(stage).state.toLowerCase()}`" />
+                  <span>{{ stageVisual(stage).statusText }}</span>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div v-if="filters.mode === 'CATALOG'" class="release-progress">
-            <el-tag size="small" type="info" effect="plain">
-              已发布 {{ stageProgressLabel(card) }} 阶段
-            </el-tag>
-            <el-tag v-if="card.hasReleaseDraft" size="small" type="primary" effect="plain">
-              有草稿待发布
-            </el-tag>
-            <el-tag
-              v-if="cardPendingStageCount(card) > 0"
-              size="small"
-              type="warning"
-              effect="plain"
-            >
-              待重新发布 {{ cardPendingStageCount(card) }} 个阶段
-            </el-tag>
-            <el-tag
-              v-else-if="hasCardPendingUpdates(card)"
-              size="small"
-              type="warning"
-              effect="plain"
-            >
-              待重新发布
-            </el-tag>
-            <span class="release-progress-hint">
-              未发布的阶段可在「发布 / 更新」里查看
-            </span>
-          </div>
+            <!-- 底部：真实状态摘要 + 主按钮 + 更多菜单 -->
+            <div class="series-card__footer">
+              <div class="series-footer-meta">
+                <div
+                  class="series-note"
+                  :class="`series-note--${cardStatusNote(card).tone}`"
+                  :title="cardStatusNote(card).text"
+                >
+                  {{ cardStatusNote(card).text }}
+                </div>
+                <div class="series-submeta">
+                  <span v-if="filters.tab === 'CATALOG'">已发布 {{ stageProgressLabel(card) }} 阶段 · </span>
+                  <span>更新于 {{ formatTime(card.updatedAt) }}</span>
+                </div>
+              </div>
 
-          <div v-if="filters.mode === 'CATALOG'" class="series-card-actions">
-            <el-button size="small" text type="primary" @click="openSeriesReleaseDrawer(card)">{{ seriesReleaseEntryLabel(card) }}</el-button>
-            <el-button size="small" text @click="handleCardCommand('duplicate', card)">复制系列</el-button>
-            <el-button size="small" text type="danger" @click="handleCardCommand('delete', card)">删除系列</el-button>
-          </div>
+              <div v-if="filters.mode === 'CATALOG'" class="series-card-actions">
+                <el-button
+                  size="small"
+                  :type="primaryAction(card).buttonType"
+                  :plain="primaryAction(card).plain"
+                  @click="handlePrimaryAction(card)"
+                >
+                  {{ primaryAction(card).label }}
+                </el-button>
+                <el-dropdown
+                  trigger="click"
+                  @command="(cmd: string) => handleCardCommand(cmd, card)"
+                >
+                  <el-button size="small" text :icon="MoreFilled" class="card-more-btn" title="更多操作" />
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="duplicate">
+                        {{ filters.tab === 'PRIVATE' ? '复制为通用产品线' : '复制整个系列' }}
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="filters.tab === 'CATALOG'" command="classify">
+                        快速设置归类
+                      </el-dropdown-item>
+                      <el-dropdown-item
+                        v-if="filters.tab === 'CATALOG' && card.businessStatus === 'PUBLIC'"
+                        command="unpublish"
+                      >
+                        <span class="dropdown-warn-text">下架该系列</span>
+                      </el-dropdown-item>
+                      <el-dropdown-item divided command="delete">
+                        <span class="dropdown-danger-text">删除系列</span>
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
+            </div>
+          </article>
         </div>
-      </div>
-      <div
-        v-if="viewMode === 'SERIES' && seriesTotal > SERIES_PAGE_SIZE"
-        class="series-pagination"
-      >
-        <el-pagination
-          background
-          layout="prev, pager, next, total"
-          :total="seriesTotal"
-          :page-size="SERIES_PAGE_SIZE"
-          :current-page="filters.page"
-          @current-change="handleSeriesPageChange"
-        />
-      </div>
+
+        <!-- 表格巡检视图：适合管理员横向对比 + 多选批量处理 -->
+        <div v-else v-loading="loading" class="series-table-wrap">
+          <el-table
+            ref="tableRef"
+            :data="series"
+            row-key="id"
+            size="small"
+            class="series-table"
+            @selection-change="handleTableSelectionChange"
+          >
+            <el-table-column type="selection" width="42" />
+
+            <el-table-column label="食谱系列" min-width="230">
+              <template #default="{ row }">
+                <div class="table-series-cell">
+                  <div
+                    v-if="filters.tab === 'PRIVATE' || row.businessStatus === 'PRIVATE_CUSTOM'"
+                    class="table-thumb table-thumb--private"
+                  >
+                    🐶
+                  </div>
+                  <img
+                    v-else-if="row.coverImageUrl"
+                    :src="row.coverImageUrl"
+                    :alt="row.name"
+                    class="table-thumb table-thumb--img"
+                    @click="handleCardTitleClick(row)"
+                  />
+                  <div v-else class="table-thumb table-thumb--empty" @click="handleCardTitleClick(row)">
+                    缺图
+                  </div>
+                  <div class="table-series-text">
+                    <button
+                      type="button"
+                      class="table-name-btn"
+                      :title="row.name"
+                      @click="handleCardTitleClick(row)"
+                    >
+                      {{ row.name }}
+                    </button>
+                    <div class="table-series-sub">
+                      <span v-if="isTemporarySeriesName(row.name)" class="sub-warn">待改名</span>
+                      <span v-if="row.referenceDogName">🐶 {{ row.referenceDogName }}</span>
+                      <span v-if="filters.mode === 'ORDER' && row.orderNo">
+                        订单 {{ row.orderNo }} · {{ orderStatusLabel(row.orderStatus) }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="状态" width="104">
+              <template #default="{ row }">
+                <el-tag size="small" :type="cardStatusTag(row).type" effect="light">
+                  {{ cardStatusTag(row).label }}
+                </el-tag>
+              </template>
+            </el-table-column>
+
+            <el-table-column v-if="filters.tab === 'CATALOG'" label="主蛋白 / 归类" min-width="150">
+              <template #default="{ row }">
+                <div class="table-tags">
+                  <el-tag
+                    v-for="tag in (row.taxonomyTags ?? []).slice(0, 3)"
+                    :key="tag.nodeId"
+                    size="small"
+                    :type="tag.kindCode === 'MAIN_PROTEIN' ? 'info' : 'primary'"
+                    effect="plain"
+                  >
+                    {{ tag.nodeName }}
+                  </el-tag>
+                  <el-tag
+                    v-if="(row.taxonomyTags?.length ?? 0) === 0"
+                    size="small"
+                    type="warning"
+                    effect="plain"
+                  >
+                    未归类
+                  </el-tag>
+                </div>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="5 阶段状态（点击进编辑）" min-width="255">
+              <template #default="{ row }">
+                <div class="table-stages">
+                  <button
+                    v-for="stage in row.stages"
+                    :key="stage.lifeStage"
+                    type="button"
+                    class="table-stage-chip"
+                    :class="stageCellClass(stage)"
+                    :title="`${stage.label}：${stageVisual(stage).statusText}`"
+                    @click="openStage(row, stage)"
+                  >
+                    {{ getStageTableLabel(stage) }}
+                  </button>
+                </div>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="待处理提醒" min-width="175">
+              <template #default="{ row }">
+                <span
+                  class="series-note"
+                  :class="`series-note--${cardStatusNote(row).tone}`"
+                >
+                  {{ cardStatusNote(row).text }}
+                </span>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="最近更新" width="100">
+              <template #default="{ row }">
+                <span class="updated-at">{{ formatTime(row.updatedAt) }}</span>
+              </template>
+            </el-table-column>
+
+            <el-table-column v-if="filters.mode === 'CATALOG'" label="操作" width="145" align="right" fixed="right">
+              <template #default="{ row }">
+                <div class="table-actions">
+                  <el-button
+                    size="small"
+                    :type="primaryAction(row).buttonType"
+                    :plain="primaryAction(row).plain"
+                    @click="handlePrimaryAction(row)"
+                  >
+                    {{ primaryAction(row).label }}
+                  </el-button>
+                  <el-dropdown
+                    trigger="click"
+                    @command="(cmd: string) => handleCardCommand(cmd, row)"
+                  >
+                    <el-button size="small" text :icon="MoreFilled" class="card-more-btn" />
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="duplicate">
+                          {{ filters.tab === 'PRIVATE' ? '复制为通用产品线' : '复制整个系列' }}
+                        </el-dropdown-item>
+                        <el-dropdown-item v-if="filters.tab === 'CATALOG'" command="classify">
+                          快速设置归类
+                        </el-dropdown-item>
+                        <el-dropdown-item
+                          v-if="filters.tab === 'CATALOG' && row.businessStatus === 'PUBLIC'"
+                          command="unpublish"
+                        >
+                          <span class="dropdown-warn-text">下架该系列</span>
+                        </el-dropdown-item>
+                        <el-dropdown-item divided command="delete">
+                          <span class="dropdown-danger-text">删除系列</span>
+                        </el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
+        <div
+          v-if="seriesTotal > SERIES_PAGE_SIZE"
+          class="series-pagination"
+        >
+          <el-pagination
+            background
+            layout="prev, pager, next, total"
+            :total="seriesTotal"
+            :page-size="SERIES_PAGE_SIZE"
+            :current-page="filters.page"
+            @current-change="handleSeriesPageChange"
+          />
+        </div>
+      </template>
     </el-card>
+
+    <!-- 轻量新建食谱防呆弹窗（可选填名称与起步阶段，留空自动用临时名） -->
+    <el-dialog
+      v-model="createModalVisible"
+      title="新建产品线食谱"
+      width="460px"
+      destroy-on-close
+    >
+      <p class="dialog-lead">
+        可先填个好认的名字或选择起步阶段，减少列表留下无名空草稿；直接留空也会自动生成临时名快速开始。
+      </p>
+      <el-form label-position="top">
+        <el-form-item v-if="pendingReferenceDogName" label="已关联订单参考爱犬">
+          <el-tag type="info" effect="plain">🐶 {{ pendingReferenceDogName }}</el-tag>
+        </el-form-item>
+        <el-form-item label="食谱名称（可选，最多 12 个字）">
+          <el-input
+            v-model="createForm.name"
+            maxlength="12"
+            show-word-limit
+            clearable
+            placeholder="例如：低脂火鸡南瓜餐（留空则自动生成临时名）"
+          />
+        </el-form-item>
+        <el-form-item label="默认起步生命阶段">
+          <el-select v-model="createForm.scenario" class="full-width">
+            <el-option
+              v-for="opt in createScenarioOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="createModalVisible = false">取消</el-button>
+        <el-button type="primary" :loading="creating" @click="createSeries">
+          创建并进入设计
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 防误删双重保护弹窗 -->
+    <el-dialog
+      v-model="deleteDialogVisible"
+      :title="deleteTargetIsPublic ? '已上架系列不可直接删除' : '确认删除食谱系列'"
+      width="460px"
+      destroy-on-close
+    >
+      <template v-if="deleteTargetCard">
+        <div v-if="deleteTargetIsPublic" class="delete-public-guard">
+          <p class="dialog-lead">
+            <strong>「{{ deleteTargetCard.name }}」</strong>当前正在顾客端上架销售。为防止误删在售商品，请先在「发布管理」中下架该系列，再执行删除。
+          </p>
+        </div>
+        <div v-else class="delete-confirm-body">
+          <p class="dialog-lead">
+            删除系列 <strong>「{{ deleteTargetCard.name }}」</strong>将同时清空其下所有未发布草稿，且无法恢复。
+          </p>
+          <p class="delete-input-label">
+            请输入完整系列名称 <strong>{{ deleteTargetCard.name }}</strong> 以解锁删除：
+          </p>
+          <el-input
+            v-model="deleteConfirmInput"
+            :placeholder="`请输入「${deleteTargetCard.name}」`"
+            clearable
+          />
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="deleteDialogVisible = false">取消</el-button>
+        <el-button
+          v-if="deleteTargetIsPublic"
+          type="primary"
+          @click="goToUnpublishFromDelete"
+        >
+          去发布管理下架
+        </el-button>
+        <el-button
+          v-else
+          type="danger"
+          :disabled="!canConfirmDelete"
+          :loading="deletingSeries"
+          @click="confirmDeleteSeries"
+        >
+          确认删除
+        </el-button>
+      </template>
+    </el-dialog>
 
     <!-- 复制其他阶段原料：选择来源阶段 -->
     <el-dialog v-model="copyItemsDialogVisible" title="复制其他阶段原料" width="460px">
@@ -288,11 +787,17 @@
       </template>
     </el-dialog>
 
-    <!--
-      系列发布（2026-10-22 · 两阶段发布）：
-      阶段设计先保存进系列仓库，整条系列就绪后由管理员在这里一次性发布。
-      卡片上的「系列发布」只负责打开抽屉，能不能发布由 release-readiness 决定。
-    -->
+    <!-- 快速归类 / 批量归类弹窗 -->
+    <TaxonomyClassifyDialog
+      v-model="classifyDialogVisible"
+      :series-ids="classifySeriesIds"
+      :series-name="classifySeriesName"
+      :kinds="taxonomyKinds"
+      :initial-node-ids="classifyInitialNodeIds"
+      @saved="handleClassifySaved"
+    />
+
+    <!-- 系列发布抽屉 -->
     <SeriesReleaseDrawer
       v-model="releaseDrawerVisible"
       :series-id="releaseDrawerSeriesId"
@@ -309,8 +814,9 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { MoreFilled, Plus, Search } from '@element-plus/icons-vue'
+import { CopyDocument, MoreFilled, Picture, Plus, Search } from '@element-plus/icons-vue'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
+import { recipeTaxonomyApi } from '@/api/recipeTaxonomy'
 import { resolveCopySourceStages } from '@/utils/recipeDesigner/copySourceStages'
 import { useFilterQueryState } from '@/composables/useFilterQueryState'
 import { resolveDogScenarioFromDetail } from '@/utils/recipeDesigner/dogScenario'
@@ -318,17 +824,32 @@ import {
   buildTemporarySeriesName,
   isTemporarySeriesName
 } from '@/utils/recipeDesigner/seriesName'
+import {
+  buildSeriesStatusNote,
+  buildTaxonomyFilterGroups,
+  getStageShortLabel,
+  getStageTableLabel,
+  LIFE_STAGE_TO_SCENARIO,
+  resolveSeriesPrimaryAction,
+  resolveStageVisualState,
+  type SeriesTabKey
+} from '@/utils/recipeDesigner/seriesListDisplay'
 import { dogApi } from '@/api/dogs'
 import { customRecipeApi } from '@/api/customRecipe'
 import SeriesReleaseDrawer from './components/SeriesReleaseDrawer.vue'
+import TaxonomyClassifyDialog from './components/TaxonomyClassifyDialog.vue'
 import TaxonomyView from './components/TaxonomyView.vue'
 import CatalogPanoramaView from './components/CatalogPanoramaView.vue'
 import {
   FEDIAF_DOG_SCENARIO_LABELS,
   type FediafDogScenario,
   type RecipeDesignerSeriesCard,
+  type RecipeDesignerSeriesIssueFilter,
+  type RecipeDesignerSeriesListSummary,
+  type RecipeDesignerSeriesSortBy,
   type RecipeDesignerSeriesStage,
-  type RecipeDesignerSeriesStatusFilter
+  type RecipeDesignerSeriesStatusFilter,
+  type TaxonomyKindView
 } from '@/types/recipeDesigner'
 
 const router = useRouter()
@@ -347,12 +868,16 @@ const entryOrderId = ref('')
 const loading = ref(false)
 const creating = ref(false)
 const series = ref<RecipeDesignerSeriesCard[]>([])
-/** 产品线 / 订单定制的选项；新增模式只需要改这里 */
+const summary = ref<RecipeDesignerSeriesListSummary | null>(null)
+const taxonomyKinds = ref<TaxonomyKindView[]>([])
+
+/** 产品线 / 订单定制模式配置（供业务切换及回归契约对齐） */
 const designModeOptions = [
-  { value: 'CATALOG' as const, label: '产品线食谱' },
+  { value: 'CATALOG' as const, label: '商城产品线' },
   { value: 'ORDER' as const, label: '订单定制食谱' }
 ]
-/** 状态筛选项；新增状态只需要改这里，地址栏同步会自动跟着走 */
+
+/** 状态筛选项（在「按需求分类 → 树形维护」下沿用） */
 const statusFilterOptions: Array<{
   value: RecipeDesignerSeriesStatusFilter | undefined
   label: string
@@ -362,60 +887,242 @@ const statusFilterOptions: Array<{
   { value: 'PUBLIC', label: '已发布' },
   { value: 'PRIVATE_CUSTOM', label: '定制' }
 ]
+
 /**
- * 列表筛选的唯一状态源（2026-10-30）。
- * 新增一类筛选：只在下面加一个字段，地址栏同步 + 刷新恢复会自动生效，
- * 不需要再补第二处登记。
+ * 列表筛选的唯一状态源（所有筛选、视角、表格视图与页码全部同步地址栏，
+ * 进入编辑器返回后自动恢复现场）。
  */
 const filters = reactive({
   mode: 'CATALOG' as 'CATALOG' | 'ORDER',
+  tab: 'CATALOG' as SeriesTabKey,
   status: undefined as RecipeDesignerSeriesStatusFilter | undefined,
   search: '',
-  // 页码也是筛选状态的一部分：刷新后停在第 N 页
+  onlyDraft: false,
+  taxonomyNodeId: '',
+  issueFilter: '' as '' | RecipeDesignerSeriesIssueFilter,
+  sortBy: 'UPDATED_DESC' as RecipeDesignerSeriesSortBy,
+  viewMode: 'SERIES' as 'SERIES' | 'TAXONOMY',
+  layout: 'CARD' as 'CARD' | 'TABLE',
   page: 1
 })
-/** 2026-10-26：列表与需求分类是同一页的两种看法 */
-const viewMode = ref<'SERIES' | 'TAXONOMY'>('SERIES')
+
+useFilterQueryState(filters)
+
+// 兼容历史地址栏仅带 mode=ORDER 或 status=PRIVATE_CUSTOM 的链接
+if (filters.mode === 'ORDER' && filters.tab !== 'ORDER') {
+  filters.tab = 'ORDER'
+} else if (filters.tab === 'ORDER' && filters.mode !== 'ORDER') {
+  filters.mode = 'ORDER'
+} else if (filters.tab === 'PRIVATE') {
+  filters.mode = 'CATALOG'
+  filters.status = 'PRIVATE_CUSTOM'
+} else if (filters.mode === 'CATALOG' && filters.status === 'PRIVATE_CUSTOM') {
+  filters.tab = 'PRIVATE'
+}
+
+const viewMode = computed<'SERIES' | 'TAXONOMY'>({
+  get: () => filters.viewMode,
+  set: (value) => {
+    filters.viewMode = value
+  }
+})
+
 const panoramaSubView = ref<'BOARD' | 'MATRIX' | 'TREE'>('BOARD')
 
-const showStatusFilter = computed(
+const showTaxonomyStatusFilter = computed(
   () =>
-    !(
-      viewMode.value === 'TAXONOMY' &&
-      filters.mode === 'CATALOG' &&
-      panoramaSubView.value !== 'TREE'
-    )
+    viewMode.value === 'TAXONOMY' &&
+    !(filters.mode === 'CATALOG' && panoramaSubView.value !== 'TREE')
 )
 
 function onPanoramaSubViewChange(subView: 'BOARD' | 'MATRIX' | 'TREE') {
   panoramaSubView.value = subView
 }
 
-useFilterQueryState(filters)
-
 const seriesTotal = ref(0)
 const SERIES_PAGE_SIZE = 24
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 
-/** 从订单入口带入的参考爱犬：不弹窗，点“新建食谱”时直接使用。 */
+const businessTabs = computed(() => [
+  {
+    value: 'CATALOG' as SeriesTabKey,
+    label: designModeOptions[0]!.label,
+    count: summary.value?.catalogTotal
+  },
+  {
+    value: 'PRIVATE' as SeriesTabKey,
+    label: '历史私人定制',
+    count: summary.value?.privateCustomCount
+  },
+  {
+    value: 'ORDER' as SeriesTabKey,
+    label: designModeOptions[1]!.label,
+    count: summary.value?.orderCount
+  }
+])
+
+type KpiKey = 'ALL' | 'PUBLIC' | 'HAS_DRAFT' | 'DRAFT' | 'NEEDS_FIX'
+
+const kpiCards = computed(() => {
+  const s = summary.value
+  if (!s) return []
+  return [
+    {
+      key: 'ALL' as KpiKey,
+      label: '全部产品线',
+      count: s.catalogTotal,
+      sub: '商城通用食谱系列',
+      dot: 'primary'
+    },
+    {
+      key: 'PUBLIC' as KpiKey,
+      label: '已上架在售',
+      count: s.publicCount,
+      sub: '顾客端当前可见商品',
+      dot: 'success'
+    },
+    {
+      key: 'HAS_DRAFT' as KpiKey,
+      label: '有草稿待发布',
+      count: s.hasReleaseDraftCount,
+      sub: '含配方修改或资料草稿',
+      dot: 'info'
+    },
+    {
+      key: 'DRAFT' as KpiKey,
+      label: '设计中草稿',
+      count: s.draftCount,
+      sub: '尚未上架的新系列',
+      dot: 'muted'
+    },
+    {
+      key: 'NEEDS_FIX' as KpiKey,
+      label: '需补全资料',
+      count: s.needsFixCount,
+      sub: `缺封面 ${s.noCoverCount} · 未归类 ${s.unclassifiedCount} · 待改名 ${s.tempNameCount}`,
+      dot: 'warning'
+    }
+  ]
+})
+
+const activeKpiKey = computed<KpiKey>(() => {
+  if (filters.issueFilter === 'PENDING_UPDATE' || filters.onlyDraft) return 'HAS_DRAFT'
+  if (
+    filters.issueFilter === 'NEEDS_FIX' ||
+    filters.issueFilter === 'NO_COVER' ||
+    filters.issueFilter === 'UNCLASSIFIED' ||
+    filters.issueFilter === 'TEMP_NAME'
+  ) {
+    return 'NEEDS_FIX'
+  }
+  if (filters.status === 'PUBLIC') return 'PUBLIC'
+  if (filters.status === 'DRAFT') return 'DRAFT'
+  return 'ALL'
+})
+
+function applyKpiFilter(key: KpiKey) {
+  filters.onlyDraft = false
+  filters.issueFilter = ''
+  filters.status = undefined
+  if (key === 'PUBLIC') {
+    filters.status = 'PUBLIC'
+  } else if (key === 'DRAFT') {
+    filters.status = 'DRAFT'
+  } else if (key === 'HAS_DRAFT') {
+    filters.issueFilter = 'PENDING_UPDATE'
+  } else if (key === 'NEEDS_FIX') {
+    filters.issueFilter = 'NEEDS_FIX'
+  }
+  filters.page = 1
+  void loadSeries(1)
+}
+
+const taxonomyFilterGroups = computed(() => buildTaxonomyFilterGroups(taxonomyKinds.value))
+
+const hasActiveSeriesFilters = computed(() =>
+  Boolean(
+    filters.search.trim() ||
+      filters.taxonomyNodeId ||
+      filters.issueFilter ||
+      filters.onlyDraft ||
+      (filters.tab === 'CATALOG' && filters.status) ||
+      filters.sortBy !== 'UPDATED_DESC'
+  )
+)
+
+function resetSeriesFilters() {
+  filters.search = ''
+  filters.taxonomyNodeId = ''
+  filters.issueFilter = ''
+  filters.onlyDraft = false
+  filters.sortBy = 'UPDATED_DESC'
+  if (filters.tab === 'CATALOG') {
+    filters.status = undefined
+  }
+  filters.page = 1
+  void loadSeries(1)
+}
+
+/** 从订单入口带入的参考爱犬 */
 const pendingReferenceDogId = ref<string | null>(null)
 const pendingReferenceDogName = ref<string | null>(null)
 const pendingScenario = ref<FediafDogScenario | undefined>(undefined)
 
-// 系列发布（阶段设计先入系列仓库，整条系列就绪后一次性发布）
-const releaseDrawerVisible = ref(false)
-const onlyDraft = ref(false)
-/**
- * 「只看有草稿」下推到后端 where / count（2026-11-08）：
- * 之前只过滤当前页，total 不变、翻页还会看到没草稿的系列。
- */
-watch(onlyDraft, () => {
-  filters.page = 1
-  void loadSeries(1)
+// 轻量新建弹窗
+const createModalVisible = ref(false)
+const createForm = reactive<{
+  name: string
+  scenario: FediafDogScenario
+}>({
+  name: '',
+  scenario: 'ADULT_MER_110'
 })
 
+const createScenarioOptions: Array<{ value: FediafDogScenario; label: string }> = [
+  { value: 'ADULT_MER_110', label: `${FEDIAF_DOG_SCENARIO_LABELS.ADULT_MER_110}（推荐作为首个样板）` },
+  { value: 'ADULT_MER_95', label: FEDIAF_DOG_SCENARIO_LABELS.ADULT_MER_95 },
+  { value: 'LATE_GROWTH', label: FEDIAF_DOG_SCENARIO_LABELS.LATE_GROWTH },
+  { value: 'EARLY_GROWTH_REPRODUCTION', label: FEDIAF_DOG_SCENARIO_LABELS.EARLY_GROWTH_REPRODUCTION },
+  { value: 'REPRODUCTION', label: FEDIAF_DOG_SCENARIO_LABELS.REPRODUCTION }
+]
+
+function openCreateSeriesModal() {
+  createForm.name = ''
+  createForm.scenario = pendingScenario.value ?? 'ADULT_MER_110'
+  createModalVisible.value = true
+}
+
+// 系列发布抽屉
+const releaseDrawerVisible = ref(false)
 const releaseDrawerSeriesId = ref('')
 const releaseDrawerSeriesName = ref('')
+
+// 防误删弹窗
+const deleteDialogVisible = ref(false)
+const deleteTargetCard = ref<RecipeDesignerSeriesCard | null>(null)
+const deleteConfirmInput = ref('')
+const deletingSeries = ref(false)
+
+const deleteTargetIsPublic = computed(
+  () => deleteTargetCard.value?.businessStatus === 'PUBLIC'
+)
+const canConfirmDelete = computed(
+  () =>
+    Boolean(deleteTargetCard.value) &&
+    deleteConfirmInput.value.trim() === deleteTargetCard.value!.name
+)
+
+// 表格多选与批量操作
+const tableRef = ref<any>(null)
+const selectedSeriesRows = ref<RecipeDesignerSeriesCard[]>([])
+const selectedSeriesIds = computed(() => selectedSeriesRows.value.map((row) => row.id))
+const cleaningEmptyDrafts = ref(false)
+
+// 快速归类 / 批量归类弹窗
+const classifyDialogVisible = ref(false)
+const classifySeriesIds = ref<string[]>([])
+const classifySeriesName = ref('')
+const classifyInitialNodeIds = ref<string[]>([])
 
 // 跨阶段复制原料
 const copyItemsDialogVisible = ref(false)
@@ -427,76 +1134,64 @@ const copyTargetStage = ref<RecipeDesignerSeriesStage | null>(null)
 const copyingItems = ref(false)
 const duplicatingStage = ref(false)
 
-
 function formatTime(value?: string): string {
   if (!value) return '—'
   const date = new Date(value)
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-/** 历史上参考过该系列的狗狗名称（不含当前参考犬），用于卡片提示 */
 function historicalDogNames(card: RecipeDesignerSeriesCard): string {
   const names = card.referenceDogNames ?? []
   if (names.length <= 1) return ''
   return names.slice(1).join('、')
 }
 
-function stageTagType(stage: RecipeDesignerSeriesStage): 'success' | 'warning' | 'info' | 'danger' | 'primary' {
-  if (stage.recipeId) return 'success'
-  if (stage.draftId) return 'primary'
-  return 'info'
+function stageVisual(stage: RecipeDesignerSeriesStage) {
+  return resolveStageVisualState(stage)
 }
 
-function stageStatusLabel(stage: RecipeDesignerSeriesStage): string {
-  if (stage.recipeId) return '已发布'
-  if (stage.draftId) return '有草稿'
-  return '空白'
-}
-
-/** 阶段格子底色：已发布=绿底、有草稿=蓝底、空白=灰底 */
 function stageCellClass(stage: RecipeDesignerSeriesStage): Record<string, boolean> {
-  if (stage.recipeId) return { 'stage-cell-published': true }
-  if (stage.draftId) return { 'stage-cell-drafted': true }
-  return { 'stage-cell-blank': true }
+  const { state } = resolveStageVisualState(stage)
+  return {
+    'stage-cell-pending': state === 'PENDING_UPDATE',
+    'stage-cell-published': state === 'PUBLISHED',
+    'stage-cell-drafted': state === 'DRAFT',
+    'stage-cell-blank': state === 'BLANK'
+  }
 }
 
-/**
- * 卡片上的阶段进度：只用列表接口已经返回的数据，不额外为每张卡片拉 readiness。
- * 精确的必填阶段就绪数（READY + PUBLIC）由抽屉打开后按后端门槛展示。
- */
+function cardStatusTag(card: RecipeDesignerSeriesCard): {
+  label: string
+  type: 'success' | 'warning' | 'info' | 'primary'
+} {
+  if (card.businessStatus === 'PRIVATE_CUSTOM') {
+    return { label: '私人定制', type: 'warning' }
+  }
+  const hasPending =
+    Boolean(card.hasReleaseDraft) ||
+    Boolean(card.hasPendingUpdates) ||
+    (card.pendingStageCount ?? 0) > 0
+  if (card.businessStatus === 'PUBLIC' && hasPending) {
+    return { label: '有更新待发', type: 'primary' }
+  }
+  if (card.businessStatus === 'PUBLIC') {
+    return { label: '已上架', type: 'success' }
+  }
+  return { label: '草稿中', type: 'info' }
+}
+
 function stageProgressLabel(card: RecipeDesignerSeriesCard): string {
   const total = Array.isArray(card.stages) ? card.stages.length : 0
   const published = Number(card.publishedStageCount) || 0
   return `${Math.min(published, total)}/${total}`
 }
 
-/**
- * 卡片上的待更新阶段数（2026-10-22）。
- *
- * 列表接口目前不返回这些字段，所以**只在卡片真有数据时**才展示；
- * 前端不为了这个数字给每张卡片额外拉一次 readiness。
- */
-function cardPendingStageCount(card: RecipeDesignerSeriesCard): number {
-  const count = Number(card.pendingStageCount)
-  if (Number.isFinite(count) && count > 0) return Math.trunc(count)
-  if (Array.isArray(card.pendingStageCodes)) return card.pendingStageCodes.length
-  return 0
+function primaryAction(card: RecipeDesignerSeriesCard) {
+  return resolveSeriesPrimaryAction(card, filters.tab)
 }
 
-function hasCardPendingUpdates(card: RecipeDesignerSeriesCard): boolean {
-  return (
-    card.releaseState === 'NEEDS_UPDATE' ||
-    card.hasPendingUpdates === true ||
-    cardPendingStageCount(card) > 0
-  )
-}
-
-/**
- * 卡片入口文案（2026-11-08 草稿化之后）：
- * 已上线只进详情看，未上线才是真的「上线」。
- */
-function seriesReleaseEntryLabel(card: RecipeDesignerSeriesCard): string {
-  return card.businessStatus === 'PUBLIC' ? '查看' : '上线'
+function cardStatusNote(card: RecipeDesignerSeriesCard) {
+  return buildSeriesStatusNote(card, filters.tab)
 }
 
 function openSeriesReleaseDrawer(card: RecipeDesignerSeriesCard): void {
@@ -505,13 +1200,32 @@ function openSeriesReleaseDrawer(card: RecipeDesignerSeriesCard): void {
   releaseDrawerVisible.value = true
 }
 
-/**
- * 从编辑器「上线检查」跳过来时，直接打开对应系列的发布 / 更新抽屉。
- *
- * 地址栏带着 `releaseSeriesId` / `releaseSeriesName`；打开后立刻把这两个参数
- * 从地址栏去掉，避免刷新页面又弹一次。系列可能不在当前页（列表分页），
- * 所以不依赖卡片，直接按 id 打开，抽屉自己会拉门槛数据。
- */
+function handleCardTitleClick(card: RecipeDesignerSeriesCard): void {
+  if (filters.tab === 'CATALOG' && card.businessStatus !== 'PRIVATE_CUSTOM') {
+    openSeriesReleaseDrawer(card)
+    return
+  }
+  const preferredStage =
+    card.stages.find((stage) => Boolean(stage.draftId)) ??
+    card.stages.find((stage) => Boolean(stage.recipeId)) ??
+    card.stages[0]
+  if (preferredStage) {
+    void openStage(card, preferredStage)
+  }
+}
+
+function handlePrimaryAction(card: RecipeDesignerSeriesCard): void {
+  if (filters.tab === 'PRIVATE' || card.businessStatus === 'PRIVATE_CUSTOM') {
+    handleCardTitleClick(card)
+    return
+  }
+  if (filters.tab === 'ORDER') {
+    handleCardTitleClick(card)
+    return
+  }
+  openSeriesReleaseDrawer(card)
+}
+
 function openReleaseDrawerFromQuery(): void {
   const seriesIdFromQuery = String(route.query.releaseSeriesId ?? '').trim()
   if (!seriesIdFromQuery) return
@@ -527,25 +1241,51 @@ function openReleaseDrawerFromQuery(): void {
   void router.replace({ query })
 }
 
-/** 发布成功后刷新列表：卡片状态与阶段进度立即反映整系列已发布 */
 async function handleSeriesReleased(): Promise<void> {
   await loadSeries(filters.page)
 }
 
-/** 发布抽屉里点「还没设计」的阶段：复用列表卡片的进编辑器逻辑 */
-function handleDesignStage(stageCode: string): void {
+/**
+ * 跨页修复：从发布抽屉点击「去设计」某个阶段时，
+ * 如果系列在当前页，沿用 openStage；不在当前页，直接用阶段映射创建/复用草稿并跳转。
+ */
+async function handleDesignStage(stageCode: string): Promise<void> {
   const card = series.value.find((item) => item.id === releaseDrawerSeriesId.value)
   const stage = card?.stages?.find((item) => item.lifeStage === stageCode)
-  if (!card || !stage) {
-    ElMessage.warning('这条产品线不在当前列表页，请回列表点该阶段进入')
+  if (card && stage) {
+    await openStage(card, stage)
     return
   }
-  void openStage(card, stage)
+  const seriesId = releaseDrawerSeriesId.value
+  const scenario = LIFE_STAGE_TO_SCENARIO[stageCode]
+  if (!seriesId || !scenario) {
+    ElMessage.warning('未识别到目标生命阶段，请重试')
+    return
+  }
+  try {
+    const draft = await recipeDesignerApi.createSeriesStageDraft(seriesId, { scenario })
+    if (draft?.id) {
+      releaseDrawerVisible.value = false
+      router.push(draftRoute(seriesId, draft.id))
+    } else {
+      ElMessage.warning('阶段草稿创建失败，请重试')
+    }
+  } catch {
+    // 拦截器已提示
+  }
 }
 
-/** 下架 / 系列状态变化后刷新列表，卡片入口文案与进度同步更新 */
 async function handleSeriesUpdated(): Promise<void> {
   await loadSeries(filters.page)
+}
+
+async function loadTaxonomyTree() {
+  try {
+    const res = await recipeTaxonomyApi.getTree({ designMode: 'CATALOG' })
+    taxonomyKinds.value = Array.isArray(res?.kinds) ? res.kinds : []
+  } catch {
+    taxonomyKinds.value = []
+  }
 }
 
 async function loadSeries(targetPage = filters.page) {
@@ -553,11 +1293,24 @@ async function loadSeries(targetPage = filters.page) {
   filters.page = page
   loading.value = true
   try {
+    const effectiveStatus =
+      filters.tab === 'PRIVATE' ? 'PRIVATE_CUSTOM' : filters.status
     const res = await recipeDesignerApi.listSeries({
       designMode: filters.mode,
-      status: filters.status,
+      status: effectiveStatus,
+      excludePrivateCustom: filters.tab === 'CATALOG' && !effectiveStatus ? true : undefined,
       search: filters.search.trim() || undefined,
-      hasReleaseDraft: onlyDraft.value || undefined,
+      hasReleaseDraft: filters.onlyDraft || undefined,
+      taxonomyNodeId:
+        filters.tab === 'CATALOG' && filters.taxonomyNodeId
+          ? filters.taxonomyNodeId
+          : undefined,
+      issueFilter:
+        filters.tab === 'CATALOG' && filters.issueFilter
+          ? filters.issueFilter
+          : undefined,
+      sortBy: filters.sortBy !== 'UPDATED_DESC' ? filters.sortBy : undefined,
+      includeSummary: true,
       page,
       pageSize: SERIES_PAGE_SIZE
     })
@@ -566,21 +1319,23 @@ async function loadSeries(targetPage = filters.page) {
       seriesTotal.value = res.length
     } else {
       series.value = res.items
+      if (res.summary) {
+        summary.value = res.summary
+      }
       if (typeof res.total === 'number') {
         seriesTotal.value = res.total
       } else {
-        // 兼容旧后端：至少能判断还有没有下一页
         seriesTotal.value =
           (page - 1) * SERIES_PAGE_SIZE +
           res.items.length +
           (res.hasMore ? 1 : 0)
       }
-      // 删除 / 下架后当前页可能空了：自动回到上一页
       if (res.items.length === 0 && page > 1) {
         await loadSeries(page - 1)
         return
       }
     }
+    clearTableSelection()
   } catch {
     series.value = []
     seriesTotal.value = 0
@@ -589,13 +1344,11 @@ async function loadSeries(targetPage = filters.page) {
   }
 }
 
-/** 翻页：换页后回到页面顶部 */
 function handleSeriesPageChange(page: number) {
   void loadSeries(page)
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-/** 状态筛选变化：重置到第一页重新加载 */
 function orderStatusLabel(status: string): string {
   const labels: Record<string, string> = {
     PENDING_PAYMENT: '待付款',
@@ -614,14 +1367,45 @@ function onStatusFilterChange() {
   void loadSeries(1)
 }
 
-/** 切换产品线 / 订单定制：回到第一页并清空状态筛选，避免两种上下文混用 */
-function onDesignModeChange() {
-  filters.status = undefined
+function onToolbarFilterChange() {
   filters.page = 1
   void loadSeries(1)
 }
 
-/** 名称搜索：输入停顿 300ms 后自动搜索（清空按钮立即生效） */
+function onIssueFilterChange() {
+  if (filters.issueFilter) {
+    filters.status = undefined
+    filters.onlyDraft = false
+  }
+  filters.page = 1
+  void loadSeries(1)
+}
+
+function onTabChange(nextTab: SeriesTabKey) {
+  if (filters.tab === nextTab) return
+  filters.tab = nextTab
+  filters.page = 1
+  filters.onlyDraft = false
+  filters.taxonomyNodeId = ''
+  filters.issueFilter = ''
+  clearTableSelection()
+
+  if (nextTab === 'ORDER') {
+    filters.mode = 'ORDER'
+    filters.status = undefined
+  } else if (nextTab === 'PRIVATE') {
+    filters.mode = 'CATALOG'
+    filters.status = 'PRIVATE_CUSTOM'
+    if (filters.viewMode === 'TAXONOMY') {
+      filters.viewMode = 'SERIES'
+    }
+  } else {
+    filters.mode = 'CATALOG'
+    filters.status = undefined
+  }
+  void loadSeries(1)
+}
+
 watch(() => filters.search, () => {
   if (searchTimer) clearTimeout(searchTimer)
   searchTimer = setTimeout(() => {
@@ -636,28 +1420,33 @@ const emptyDescription = computed(() => {
       ? `没有找到包含「${filters.search.trim()}」的订单定制系列`
       : '还没有订单定制系列；请从订单设计工作台创建设计'
   }
-  return filters.search.trim()
-    ? `没有找到名称、原料或爱犬包含「${filters.search.trim()}」的设计系列`
-    : '还没有设计系列，点击右上角「新建食谱」开始'
+  if (filters.tab === 'PRIVATE') {
+    return filters.search.trim()
+      ? `没有找到包含「${filters.search.trim()}」的历史私人定制`
+      : '暂无历史私人定制食谱'
+  }
+  return hasActiveSeriesFilters.value
+    ? '没有符合当前筛选条件的食谱系列，试试重置筛选条件'
+    : '还没有产品线食谱，点击右上角「新建食谱」开始'
 })
 
 async function createSeries() {
-  // 一键创建：不再弹「参考爱犬 / 默认阶段」。
-  // 产品线默认普通成年犬；参考爱犬只在从订单带入时使用，阶段由后端/编辑器再切。
   const referenceDogId = pendingReferenceDogId.value || undefined
-  // 临时名固定 12 个字（含日期时间）；狗名放在卡片标签上，不塞进名字
-  const name = buildTemporarySeriesName()
+  const typedName = createForm.name.trim()
+  const name = typedName || buildTemporarySeriesName()
+  const scenario = createForm.scenario || pendingScenario.value
   creating.value = true
   try {
     const card = await recipeDesignerApi.createSeries({
       name,
       referenceDogId,
-      scenario: pendingScenario.value
+      scenario
     })
+    createModalVisible.value = false
     ElMessage.success(
       referenceDogId
         ? '食谱创建成功，已按参考爱犬带出默认阶段；可在编辑器切换阶段。'
-        : '食谱创建成功，默认阶段为普通成年犬；可在编辑器切换阶段、设置参考爱犬。'
+        : '食谱创建成功，正在进入编辑器。'
     )
     pendingReferenceDogId.value = null
     pendingReferenceDogName.value = null
@@ -676,12 +1465,9 @@ async function createSeries() {
 }
 
 async function openStage(card: RecipeDesignerSeriesCard, stage: RecipeDesignerSeriesStage) {
-  // 订单定制列表进入时，把业务订单号带进编辑器：锁狗、显示本单进度。
   entryOrderId.value =
     filters.mode === 'ORDER' && card.orderNo ? card.orderNo : ''
   if (stage.draftId) {
-    // 已有草稿：若草稿为空且该阶段有已发布配方，走后端"自动带入已发布原料"，
-    // 避免进入历史遗留的空草稿；否则直接进入该草稿（已发布草稿由编辑器自动创建修订版）
     try {
       const detail = await recipeDesignerApi.getDraft(stage.draftId)
       if (detail.items.length === 0 && stage.recipeId) {
@@ -717,36 +1503,151 @@ async function handleCardCommand(command: string, card: RecipeDesignerSeriesCard
   if (command === 'duplicate') {
     try {
       await recipeDesignerApi.duplicateSeries(card.id)
-      ElMessage.success('系列已复制')
+      ElMessage.success(
+        filters.tab === 'PRIVATE'
+          ? '已复制为通用产品线草稿，可切换到「商城产品线」查看'
+          : '系列已复制'
+      )
       await loadSeries(1)
     } catch {
       // 已提示
     }
-  } else if (command === 'delete') {
+  } else if (command === 'classify') {
+    if (taxonomyKinds.value.length === 0) {
+      await loadTaxonomyTree()
+    }
+    classifySeriesIds.value = [card.id]
+    classifySeriesName.value = card.name
+    classifyInitialNodeIds.value = [...(card.taxonomyNodeIds ?? [])]
+    classifyDialogVisible.value = true
+  } else if (command === 'unpublish') {
     try {
       await ElMessageBox.confirm(
-        `删除系列「${card.name}」将同时删除其全部未发布的配方草稿，且不可恢复。请输入系列名称确认：`,
-        '删除确认',
+        `下架「${card.name}」后，顾客端将不再展示该食谱系列（已有历史订单不受影响）。确定下架吗？`,
+        '下架确认',
         {
-          confirmButtonText: '删除',
+          confirmButtonText: '确认下架',
           cancelButtonText: '取消',
           type: 'warning'
         }
       )
-      await recipeDesignerApi.deleteSeries(card.id, {
-        confirmName: card.name,
-        confirmUserVisibleRemoval: true
-      })
-      ElMessage.success('系列已删除')
+      await recipeDesignerApi.unpublishSeries(card.id)
+      ElMessage.success('系列已下架')
       await loadSeries(filters.page)
     } catch (error) {
       if (error === 'cancel' || error === 'close') return
-      // 其它错误已由拦截器提示
     }
+  } else if (command === 'delete') {
+    deleteTargetCard.value = card
+    deleteConfirmInput.value = ''
+    deleteDialogVisible.value = true
   }
 }
 
-/** 阶段单元格操作：跨阶段复制原料 / 复制该阶段为新系列 */
+function goToUnpublishFromDelete() {
+  const card = deleteTargetCard.value
+  deleteDialogVisible.value = false
+  if (card) {
+    openSeriesReleaseDrawer(card)
+  }
+}
+
+async function confirmDeleteSeries() {
+  const card = deleteTargetCard.value
+  if (!card || !canConfirmDelete.value) return
+  deletingSeries.value = true
+  try {
+    await recipeDesignerApi.deleteSeries(card.id, {
+      confirmName: card.name,
+      confirmUserVisibleRemoval: true
+    })
+    deleteDialogVisible.value = false
+    ElMessage.success('系列已删除')
+    await loadSeries(filters.page)
+  } catch {
+    // 拦截器已提示
+  } finally {
+    deletingSeries.value = false
+  }
+}
+
+function handleTableSelectionChange(rows: RecipeDesignerSeriesCard[]) {
+  selectedSeriesRows.value = rows
+}
+
+function clearTableSelection() {
+  selectedSeriesRows.value = []
+  tableRef.value?.clearSelection?.()
+}
+
+async function openBatchClassifyDialog() {
+  if (selectedSeriesIds.value.length === 0) return
+  if (taxonomyKinds.value.length === 0) {
+    await loadTaxonomyTree()
+  }
+  classifySeriesIds.value = [...selectedSeriesIds.value]
+  classifySeriesName.value = ''
+  classifyInitialNodeIds.value = []
+  classifyDialogVisible.value = true
+}
+
+async function handleClassifySaved() {
+  await loadSeries(filters.page)
+}
+
+async function handleBatchCleanEmptyDrafts() {
+  const emptyDrafts = selectedSeriesRows.value.filter(
+    (card) => card.isEmptyDraft === true && card.businessStatus === 'DRAFT'
+  )
+  const skippedCount = selectedSeriesRows.value.length - emptyDrafts.length
+  if (emptyDrafts.length === 0) {
+    ElMessage.info('勾选的食谱中没有可清理的空壳草稿（已上架或已填原料的系列会自动跳过）')
+    return
+  }
+  const namesPreview = emptyDrafts
+    .slice(0, 5)
+    .map((item) => `「${item.name}」`)
+    .join('、')
+  const suffix = emptyDrafts.length > 5 ? ` 等 ${emptyDrafts.length} 条` : ''
+  const skipNote = skippedCount > 0 ? `；其余 ${skippedCount} 条非空或已上架系列将自动跳过` : ''
+
+  try {
+    await ElMessageBox.confirm(
+      `将清理 ${emptyDrafts.length} 条空草稿：${namesPreview}${suffix}${skipNote}。清理后不可恢复，确定继续吗？`,
+      '批量清理空草稿',
+      {
+        confirmButtonText: `确认清理（${emptyDrafts.length} 条）`,
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    )
+  } catch {
+    return
+  }
+
+  cleaningEmptyDrafts.value = true
+  let deleted = 0
+  try {
+    for (const card of emptyDrafts) {
+      try {
+        await recipeDesignerApi.deleteSeries(card.id, {
+          confirmName: card.name,
+          confirmUserVisibleRemoval: true
+        })
+        deleted += 1
+      } catch {
+        // 单条失败继续清理其余空草稿
+      }
+    }
+    if (deleted > 0) {
+      ElMessage.success(`已清理 ${deleted} 条空草稿`)
+    }
+    await loadSeries(filters.page)
+  } finally {
+    cleaningEmptyDrafts.value = false
+  }
+}
+
 async function handleStageCommand(
   command: string,
   card: RecipeDesignerSeriesCard,
@@ -782,7 +1683,6 @@ async function handleStageCommand(
 }
 
 function openCopyItemsDialog(card: RecipeDesignerSeriesCard, targetStage: RecipeDesignerSeriesStage) {
-  // 来源阶段：其他已经有原料来源的阶段（有草稿或已有正式版本，含已发布的成熟阶段）
   const sources = resolveCopySourceStages(card.stages, targetStage.lifeStage)
   if (sources.length === 0) {
     ElMessage.info('暂无可复制的来源阶段（其他阶段还没有草稿或正式版本）')
@@ -807,8 +1707,6 @@ async function confirmCopyItems() {
   }
   copyingItems.value = true
   try {
-    // 后端按生命阶段解析来源（优先该阶段草稿，没有草稿时用已发布正式版本），
-    // 目标阶段还没有草稿时会自动创建，并返回更新后的目标草稿。
     const targetDraft = await recipeDesignerApi.copySeriesStageIngredients(
       card.id,
       targetStage.lifeStage,
@@ -827,13 +1725,6 @@ async function confirmCopyItems() {
   }
 }
 
-/**
- * 从「定制食谱订单」一键进来时（?dogId=xxx&openCreate=1），
- * 预填参考爱犬并直接打开创建对话框。
- *
- * 2026-09-28：此前设计器与定制订单之间**没有任何通路**，
- * 营养师只能手工新建系列、再自己搜出那只狗，"参考顾客信息设计"无从谈起。
- */
 function draftRoute(seriesId: string, draftId: string) {
   const base = `/recipe-designer/series/${seriesId}/drafts/${draftId}`
   return entryOrderId.value
@@ -846,8 +1737,6 @@ async function applyEntryQuery() {
   const orderId = String(route.query.orderId || '').trim()
   entryOrderId.value = orderId
 
-  // 从订单带入参考爱犬：不弹窗，点“新建食谱”时直接使用；
-  // 犬的生命阶段能推断就带出，推断不出来再用普通成年犬默认值。
   if (dogId) {
     pendingReferenceDogId.value = dogId
     try {
@@ -861,12 +1750,6 @@ async function applyEntryQuery() {
     }
   }
 
-  /**
-   * 从订单进来时带上本单份数与已设计数量。
-   *
-   * 数量以订单为准，已设计数量以“可交付候选”接口为准；
-   * 两个接口失败都不影响设计器主流程，最多是不显示这条提示。
-   */
   if (orderId) {
     try {
       const [order, candidates] = await Promise.all([
@@ -885,16 +1768,6 @@ async function applyEntryQuery() {
   }
 }
 
-/**
- * 健康信息变更提醒（2026-10-04 第四期）。
- *
- * 老板第 25 条："顾客改了健康信息，要实时告知正在为该狗设计食谱的营养师。"
- *
- * 后端接口（/admin/dogs/health-updates）与前端 api 封装**早就有了**，
- * 但全 admin-web 没有任何页面调用它 —— 能力建好了、UI 从未接线。
- * 它返回的是"最近改过健康记录、且带进行中定制单"的狗，
- * 也就是营养师此刻真正需要重新核对的那些。
- */
 const HEALTH_UPDATE_DAYS = 7
 const healthUpdates = ref<
   Array<{ dogId: string; dogName: string; updatedAt: string }>
@@ -906,12 +1779,10 @@ async function loadHealthUpdates() {
     const items = res?.data?.items
     healthUpdates.value = Array.isArray(items) ? items : []
   } catch {
-    // 提醒拉不到不影响设计系列列表本身
     healthUpdates.value = []
   }
 }
 
-/** 相对时间：营养师要的是"多久之前改的"，不是具体时间戳 */
 function formatUpdateTime(value: string) {
   const at = new Date(value).getTime()
   if (!Number.isFinite(at)) return ''
@@ -928,34 +1799,49 @@ function openDogHealth(dogId: string) {
 }
 
 onMounted(async () => {
-  // 地址栏里可能带着 page=3：按恢复的页码加载
   await loadSeries(filters.page)
   openReleaseDrawerFromQuery()
   void applyEntryQuery()
-  // 健康信息变更提醒（2026-10-04 第四期）。
-  // 不 await：它是辅助信息，不该拖慢设计系列列表的首屏。
   void loadHealthUpdates()
+  void loadTaxonomyTree()
 })
 
 onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer)
-})</script>
+})
+</script>
 
 <style scoped>
-.multi-order-progress-alert {
+.recipe-designer-list {
+  padding: 20px;
+}
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
   margin-bottom: 16px;
 }
+.page-header h2 {
+  margin: 0 0 4px;
+}
+.subtitle {
+  margin: 0;
+  color: #909399;
+  font-size: 13px;
+}
+.header-actions {
+  display: flex;
+  gap: 8px;
+}
 
+.multi-order-progress-alert,
+.health-update-alert {
+  margin-bottom: 16px;
+}
 .multi-order-progress-note {
   margin-top: 4px;
   font-size: 13px;
   color: #606266;
-}
-
-
-/* 健康信息变更提醒（2026-10-04 第四期） */
-.health-update-alert {
-  margin-bottom: 16px;
 }
 .health-update-list {
   margin-top: 6px;
@@ -982,202 +1868,677 @@ onBeforeUnmount(() => {
   color: #909399;
 }
 
-.recipe-designer-list {
-  padding: 20px;
-}
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
+/* 顶部管理员待办汇总栏 */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
   margin-bottom: 16px;
 }
-.page-header h2 {
-  margin: 0 0 4px;
+@media (max-width: 1180px) {
+  .kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
-.subtitle {
-  margin: 0;
-  color: #909399;
-  font-size: 13px;
+@media (max-width: 720px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
-.header-actions {
+.kpi-card {
   display: flex;
+  flex-direction: column;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #e4e7ed;
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+.kpi-card:hover {
+  border-color: #a0cfff;
+  box-shadow: 0 2px 10px rgba(64, 158, 255, 0.08);
+}
+.kpi-card.is-active {
+  border-color: #409eff;
+  background: #f0f7ff;
+  box-shadow: 0 0 0 1px #409eff inset;
+}
+.kpi-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
 }
-.card-header {
+.kpi-card__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #606266;
+}
+.kpi-card__count {
+  font-size: 20px;
+  font-weight: 600;
+  color: #303133;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-card__sub {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #909399;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kpi-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.kpi-dot--primary { background: #409eff; }
+.kpi-dot--success { background: #67c23a; }
+.kpi-dot--info { background: #0ea5e9; }
+.kpi-dot--muted { background: #909399; }
+.kpi-dot--warning { background: #e6a23c; }
+
+/* 卡片头部：第一层业务页签 + 视角切换 */
+.top-tabs-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
 }
-.card-header-controls {
+.business-tabs {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
   flex-wrap: wrap;
-  justify-content: flex-end;
+}
+.business-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #606266;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.business-tab:hover {
+  background: #f5f7fa;
+  color: #303133;
+}
+.business-tab.is-active {
+  background: #409eff;
+  color: #ffffff;
+}
+.business-tab__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+  min-width: 20px;
+  height: 18px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: #f0f2f5;
+  color: #606266;
+}
+.business-tab.is-active .business-tab__badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+.top-tabs-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* 第二层精简工具条 */
+.series-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #ebeef5;
+}
+.series-toolbar__left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.series-toolbar__right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
 }
 .series-search {
-  width: 280px;
+  width: 240px;
 }
-.series-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  gap: 16px;
-  min-height: 120px;
+.toolbar-select {
+  width: 148px;
 }
-.series-pagination {
-  display: flex;
-  justify-content: center;
-  margin-top: 18px;
+.toolbar-select--sort {
+  width: 178px;
 }
-.loadmore-tip {
-  text-align: center;
-  padding: 10px 0;
+.result-count {
   font-size: 12px;
   color: #909399;
 }
-.load-more-sentinel {
-  height: 1px;
-  width: 100%;
-}
-.series-card {
-  border: 1px solid #e4e7ed;
+
+/* 批量操作浮条 */
+.batch-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-top: 12px;
   border-radius: 8px;
+  background: #ecf5ff;
+  border: 1px solid #b3d8ff;
+  font-size: 13px;
+}
+.batch-action-bar__left,
+.batch-action-bar__right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 阶段图例条 */
+.stage-legend-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0 12px;
+  font-size: 12px;
+  color: #909399;
+}
+.stage-legend-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+.legend-title {
+  font-weight: 500;
+  color: #606266;
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+.legend-swatch--published { background: #67c23a; }
+.legend-swatch--pending { background: #e6a23c; }
+.legend-swatch--draft { background: #409eff; }
+.legend-swatch--blank {
+  background: #fafafa;
+  border: 1px dashed #c0c4cc;
+}
+.legend-tip {
+  color: #909399;
+}
+
+/* 卡片网格：大屏最多 3 列，确保每张卡片 5 阶段绝不截断 */
+.series-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  min-height: 120px;
+}
+@media (max-width: 1279px) {
+  .series-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 820px) {
+  .series-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.series-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid #e4e7ed;
+  border-radius: 10px;
   padding: 14px;
-  transition: box-shadow 0.2s;
+  background: #ffffff;
+  transition: box-shadow 0.2s, border-color 0.2s;
 }
 .series-card:hover {
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  border-color: #c6e2ff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.06);
+}
+
+.series-card__top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.series-thumb {
+  width: 56px;
+  height: 56px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.series-thumb--image {
+  border: 1px solid #ebeef5;
+  cursor: pointer;
+}
+.series-thumb--image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.series-thumb--empty {
+  border: 1px dashed #e6a23c;
+  background: #fdf6ec;
+  color: #e6a23c;
+  font-size: 11px;
+  gap: 2px;
+  cursor: pointer;
+}
+.thumb-empty-icon {
+  font-size: 15px;
+}
+.series-thumb--private {
+  border: 1px solid #f3d19e;
+  background: #fdf6ec;
+  font-size: 22px;
+}
+
+.series-card__info {
+  flex: 1;
+  min-width: 0;
 }
 .series-card-head {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
 }
-.series-name-wrap {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.series-name-wrap .el-tag {
-  flex-shrink: 0;
-}
-.series-name {
+.series-name-btn {
+  border: none;
+  padding: 0;
+  margin: 0;
+  background: transparent;
   font-weight: 600;
   font-size: 15px;
+  color: #303133;
+  text-align: left;
+  cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-width: 100%;
 }
-.series-meta {
+.series-name-btn:hover {
+  color: #409eff;
+}
+.status-pill {
+  flex-shrink: 0;
+}
+
+.series-tags-row {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
   align-items: center;
-  margin: 8px 0 10px;
-  font-size: 12px;
-  color: #606266;
+  gap: 6px;
+  margin-top: 6px;
 }
 .dog-chip {
   display: inline-flex;
   align-items: center;
   background: #f4f4f5;
   border-radius: 10px;
-  padding: 2px 10px;
+  padding: 1px 8px;
   font-size: 12px;
   color: #606266;
 }
 .dog-chip.muted {
-  color: #c0c4cc;
-}
-.updated-at {
   color: #909399;
 }
+.order-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #606266;
+}
+
+/* 5 阶段清晰无截断矩阵 */
 .stage-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
 }
 .stage-cell {
+  position: relative;
   border: 1px solid #ebeef5;
-  border-radius: 6px;
-  padding: 6px 4px;
+  border-radius: 7px;
+  padding: 7px 3px;
   text-align: center;
   background: #fafafa;
   min-width: 0;
-  overflow: hidden;
 }
 .stage-cell.stage-clickable {
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  transition: transform 0.12s, border-color 0.15s, box-shadow 0.15s;
 }
 .stage-cell.stage-clickable:hover {
-  border-color: #a0cfff;
-  background: #ecf5ff;
+  transform: translateY(-1px);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
 }
 .stage-cell.stage-cell-published {
-  border-color: #67c23a;
+  border-color: #b3e19d;
   background: #f0f9eb;
+  color: #529b2e;
+}
+.stage-cell.stage-cell-pending {
+  border-color: #f3d19e;
+  background: #fdf6ec;
+  color: #b88230;
 }
 .stage-cell.stage-cell-drafted {
-  border-color: #409eff;
+  border-color: #a0cfff;
   background: #ecf5ff;
+  color: #337ecc;
 }
 .stage-cell.stage-cell-blank {
-  border-color: #ebeef5;
+  border: 1px dashed #dcdfe6;
   background: #fafafa;
+  color: #909399;
 }
-.stage-label {
-  font-size: 11px;
+
+.stage-hover-guard {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.stage-cell:hover .stage-hover-guard,
+.stage-hover-guard:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+.stage-copy-trigger {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid #dcdfe6;
+  background: rgba(255, 255, 255, 0.92);
   color: #606266;
-  margin-bottom: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.stage-status {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-width: 0;
-}
-.stage-status .el-tag {
-  max-width: 100%;
-  min-width: 0;
-  padding: 0 5px;
-  font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.stage-more {
-  flex-shrink: 0;
-  padding: 4px;
-}
-/* 拦截 ⋯ 按钮点击冒泡，避免触发卡片跳转 */
-.click-guard {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  font-size: 11px;
 }
-.series-card-actions {
-  margin-top: 10px;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 6px;
+.stage-copy-trigger:hover {
+  border-color: #409eff;
+  color: #409eff;
 }
-.release-progress {
-  display: flex;
+
+.stage-label {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.stage-status-line {
+  margin-top: 4px;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 10px;
+  justify-content: center;
+  gap: 4px;
+  font-size: 11px;
+}
+.stage-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.stage-dot--published { background: #67c23a; }
+.stage-dot--pending_update { background: #e6a23c; }
+.stage-dot--draft { background: #409eff; }
+.stage-dot--blank { background: #c0c4cc; }
+
+/* 卡片底部 */
+.series-card__footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #f0f2f5;
+}
+.series-footer-meta {
+  flex: 1;
+  min-width: 0;
+}
+.series-note {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.series-note--warning {
+  color: #d97706;
+  font-weight: 500;
+}
+.series-note--primary {
+  color: #409eff;
+  font-weight: 500;
+}
+.series-note--muted {
+  color: #909399;
+}
+.series-submeta {
+  margin-top: 3px;
   font-size: 12px;
   color: #909399;
 }
-.release-progress-hint {
-  font-size: 12px;
-  color: #c0c4cc;
+.series-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.card-more-btn {
+  padding: 5px;
+  color: #909399;
+}
+.card-more-btn:hover {
+  color: #303133;
+}
+.dropdown-warn-text {
+  color: #e6a23c;
+}
+.dropdown-danger-text {
+  color: #f56c6c;
+}
+
+/* 表格巡检视图 */
+.series-table-wrap {
+  width: 100%;
+}
+.table-series-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.table-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.table-thumb--img {
+  object-fit: cover;
+  border: 1px solid #ebeef5;
+  cursor: pointer;
+}
+.table-thumb--empty {
+  border: 1px dashed #e6a23c;
+  background: #fdf6ec;
+  color: #e6a23c;
+  font-size: 11px;
+  cursor: pointer;
+}
+.table-thumb--private {
+  border: 1px solid #f3d19e;
+  background: #fdf6ec;
+  font-size: 16px;
+}
+.table-series-text {
+  min-width: 0;
+  flex: 1;
+}
+.table-name-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.table-name-btn:hover {
+  color: #409eff;
+}
+.table-series-sub {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #909399;
+}
+.sub-warn {
+  color: #e6a23c;
+  font-weight: 500;
+}
+.table-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.table-stages {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.table-stage-chip {
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid #ebeef5;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.12s;
+}
+.table-stage-chip:hover {
+  opacity: 0.85;
+}
+.table-stage-chip.stage-cell-published {
+  border-color: #b3e19d;
+  background: #f0f9eb;
+  color: #529b2e;
+}
+.table-stage-chip.stage-cell-pending {
+  border-color: #f3d19e;
+  background: #fdf6ec;
+  color: #b88230;
+}
+.table-stage-chip.stage-cell-drafted {
+  border-color: #a0cfff;
+  background: #ecf5ff;
+  color: #337ecc;
+}
+.table-stage-chip.stage-cell-blank {
+  border: 1px dashed #dcdfe6;
+  background: #fafafa;
+  color: #909399;
+}
+.table-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.updated-at {
+  color: #909399;
+  font-variant-numeric: tabular-nums;
+}
+
+.series-pagination {
+  display: flex;
+  justify-content: center;
+  margin-top: 18px;
+}
+
+.dialog-lead {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #606266;
+}
+.delete-input-label {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #303133;
+}
+.full-width {
+  width: 100%;
 }
 .form-tip {
   font-size: 12px;
@@ -1185,18 +2546,10 @@ onBeforeUnmount(() => {
   line-height: 1.5;
   margin-top: 4px;
 }
-.create-name-tip {
-  margin-left: 96px;
-  margin-bottom: 8px;
-}
-
-.order-meta {
+.copy-source-group {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 6px 0 4px;
-  font-size: 12px;
-  color: #606266;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 </style>

@@ -3,28 +3,200 @@
     <div v-if="loading && !insight" v-loading="true" class="panel-loading" />
 
     <template v-else-if="insight">
-      <!-- 定位模式标牌：常规通用 · FEDIAF vs 特殊健康需求 · 含加严约束 -->
-      <div class="panel-section mode-pin" data-testid="catalog-mode-badge">
-        <div class="section-title">
-          <span>🧭 配方定位</span>
-          <el-tag
-            size="small"
-            :type="effectiveCatalogMode === 'SPECIAL' ? 'warning' : 'success'"
-            effect="light"
-          >
-            {{
+      <!-- 区块 1：货架定位与防撞车（开配第 1 步置顶） -->
+      <div class="panel-section positioning-card" data-testid="catalog-mode-badge">
+        <div class="positioning-head">
+          <el-tooltip
+            :content="
               effectiveCatalogMode === 'SPECIAL'
-                ? '特殊健康需求 · 含加严约束'
-                : '常规通用 · FEDIAF'
-            }}
-          </el-tag>
+                ? '关联特殊健康需求分类，AI 与评估同步执行加严约束，并写入 C 端营养报告。'
+                : '按 FEDIAF 通用营养标准配比；无疾病特异加严约束。'
+            "
+            placement="top"
+          >
+            <el-tag
+              size="small"
+              :type="effectiveCatalogMode === 'SPECIAL' ? 'warning' : 'success'"
+              effect="light"
+              class="mode-badge-tag"
+            >
+              {{
+                effectiveCatalogMode === 'SPECIAL'
+                  ? '特殊健康需求 · 含加严约束'
+                  : '常规通用 · FEDIAF'
+              }}
+            </el-tag>
+          </el-tooltip>
+          <el-button
+            size="small"
+            text
+            type="primary"
+            class="positioning-edit-btn"
+            :loading="loadingTaxonomy"
+            data-testid="edit-taxonomy-btn"
+            @click="openTaxonomyDialog"
+          >
+            修改分类
+          </el-button>
         </div>
-        <div v-if="effectiveCatalogMode === 'ROUTINE' && !activePlan" class="mode-sub-hint">
-          按 FEDIAF 通用营养标准配比；无疾病特异加严约束。
+
+        <div class="shelf-meta-block">
+          <div class="shelf-meta-label">需求分类</div>
+          <div v-if="insight.taxonomy.links.length" class="tag-wrap">
+            <el-tag
+              v-for="link in insight.taxonomy.links"
+              :key="`${link.kindId}-${link.nodeId}`"
+              size="small"
+              effect="plain"
+              type="primary"
+            >
+              {{ link.nodePath }}
+            </el-tag>
+          </div>
+          <div v-else class="taxonomy-empty-callout">
+            <span>暂未归类（AI 需按分类规划差异化食材）</span>
+            <el-button
+              size="small"
+              type="primary"
+              :loading="loadingTaxonomy"
+              @click="openTaxonomyDialog"
+            >
+              立即设置
+            </el-button>
+          </div>
+        </div>
+
+        <div class="health-tag-row">
+          <div class="health-tag-row__content">
+            <span class="shelf-meta-label">健康标签</span>
+            <div v-if="insight.series.healthTagNames.length" class="tag-wrap">
+              <el-tag
+                v-for="tag in insight.series.healthTagNames"
+                :key="tag"
+                size="small"
+                effect="plain"
+              >
+                {{ tag }}
+              </el-tag>
+            </div>
+            <span v-else class="empty-inline">暂未设置</span>
+          </div>
+          <el-button
+            size="small"
+            text
+            type="primary"
+            class="inline-action-btn"
+            data-testid="edit-health-tags-btn"
+            @click="emit('open-series-release')"
+          >
+            {{ insight.series.healthTagNames.length ? '编辑' : '去补充' }}
+          </el-button>
+        </div>
+
+        <!-- 同分类在架主蛋白自动防撞车（默认折叠 1 行结论，可展开查看全部） -->
+        <div
+          v-if="peerNodesWithRecipes.length"
+          class="peer-clash-box"
+          :class="{
+            'is-clash': peerOverlap.clashes.length > 0,
+            'is-clear': peerOverlap.clashes.length === 0 && Boolean(peerOverlap.primaryFoodLabel)
+          }"
+          data-testid="peer-clash-summary"
+        >
+          <div
+            class="peer-clash-summary"
+            role="button"
+            tabindex="0"
+            @click="peersExpanded = !peersExpanded"
+            @keydown.enter="peersExpanded = !peersExpanded"
+          >
+            <span class="peer-clash-summary__text">{{ peerOverlapHeadline }}</span>
+            <span class="peer-clash-summary__toggle">
+              {{ peersExpanded ? '收起 ▴' : '对照 ▾' }}
+            </span>
+          </div>
+
+          <div v-if="peersExpanded" class="peers-block" data-testid="peer-clash-list">
+            <div
+              v-for="group in peerNodesWithRecipes"
+              :key="group.nodeId"
+              class="peer-group"
+            >
+              <div class="peer-group__head">
+                <span>{{ group.nodePath }}</span>
+                <span class="peer-group__count">共 {{ group.total }} 款</span>
+              </div>
+              <div class="peer-list">
+                <div
+                  v-for="peer in visiblePeersForGroup(group)"
+                  :key="peer.seriesId"
+                  class="peer-row"
+                  :class="{ 'is-clashed': clashedSeriesIdSet.has(peer.seriesId) }"
+                >
+                  <div class="peer-row__name">
+                    <span>{{ peer.name }}</span>
+                    <el-tag
+                      v-if="clashedSeriesIdSet.has(peer.seriesId)"
+                      size="small"
+                      type="warning"
+                      effect="light"
+                      class="peer-status-tag"
+                    >
+                      主蛋白重复
+                    </el-tag>
+                    <el-tag
+                      v-else-if="peer.status === 'PUBLIC'"
+                      size="small"
+                      type="success"
+                      effect="plain"
+                      class="peer-status-tag"
+                    >
+                      在架
+                    </el-tag>
+                  </div>
+                  <div class="peer-row__ingredients">
+                    <template v-if="peer.mainProteins.length || peer.mainCarbs.length">
+                      <span
+                        v-if="peer.mainProteins.length"
+                        class="peer-chip peer-chip--protein"
+                        :class="{ 'is-clashed': clashedSeriesIdSet.has(peer.seriesId) }"
+                      >
+                        主蛋白：{{ peer.mainProteins.join(' / ') }}
+                      </span>
+                      <span v-if="peer.mainCarbs.length" class="peer-chip peer-chip--carb">
+                        碳水：{{ peer.mainCarbs.join(' / ') }}
+                      </span>
+                    </template>
+                    <span v-else-if="peer.topIngredients.length" class="peer-chip">
+                      {{ peer.topIngredients.slice(0, 3).join('、') }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <el-button
+                v-if="group.peers.length > DEFAULT_VISIBLE_PEERS"
+                size="small"
+                text
+                type="primary"
+                class="peer-more-btn"
+                data-testid="peer-expand-all-btn"
+                @click.stop="toggleGroupExpanded(group.nodeId)"
+              >
+                {{
+                  expandedPeerGroups[group.nodeId]
+                    ? '收起部分'
+                    : `展开全部 ${group.peers.length} 款 ▾`
+                }}
+              </el-button>
+            </div>
+          </div>
+        </div>
+        <div v-else class="empty-tip-inline">
+          归类后自动对照同分类在架食谱主蛋白防撞车。
         </div>
       </div>
 
-      <!-- 区块 1：置顶当前营养定位方案（仅特殊需求正式加严约束） -->
+      <!-- 区块 2A：置顶当前营养方案（仅特殊需求正式加严约束时展示） -->
       <div v-if="activePlan" class="panel-section active-plan-pin">
         <div class="section-title">
           <span>📌 当前营养方案</span>
@@ -88,7 +260,7 @@
         </div>
       </div>
 
-      <!-- 区块 1B：内部配比微调目标（与正式当前营养方案物理隔离，绝不写入 C 端报告） -->
+      <!-- 区块 2B：内部配比微调目标（与正式当前营养方案物理隔离，绝不写入 C 端报告） -->
       <div
         v-if="effectiveWorkingTargets.length > 0"
         class="panel-section working-targets-pin"
@@ -123,24 +295,31 @@
         </div>
       </div>
 
-      <!-- 区块 2：本系列 5 阶段进度与样板联动 -->
-      <div class="panel-section">
+      <!-- 区块 3：本系列 5 阶段进度与 AI 复用联动 -->
+      <div class="panel-section stages-section">
         <div class="section-title">
           <span>📋 本系列 5 阶段</span>
-          <el-tag size="small" :type="insight.series.businessStatus === 'PUBLIC' ? 'success' : 'info'" effect="plain">
-            {{ insight.series.businessStatusLabel }}
-          </el-tag>
+          <div class="stages-header-meta">
+            <span class="stages-progress-text">已入仓 {{ readyStageCount }}/5</span>
+            <el-tag
+              size="small"
+              :type="insight.series.businessStatus === 'PUBLIC' ? 'success' : 'info'"
+              effect="plain"
+            >
+              {{ insight.series.businessStatusLabel }}
+            </el-tag>
+          </div>
         </div>
 
-        <div class="template-hint-box">
-          {{ insight.currentStage.templateHint }}
-        </div>
-
-        <!-- 推荐样板一键复制条（严格按普通成年犬→低能老年犬、14周+幼犬→14周-幼犬/繁殖期） -->
-        <div v-if="recommendedStage && recommendedStage.itemCount > 0" class="template-recommend-card">
+        <!-- 情景感知单条行动卡：当前阶段为空且推荐样板就绪 → 一键复制并让 AI 微调 -->
+        <div
+          v-if="isCurrentStageEmpty && recommendedStage && recommendedStage.itemCount > 0"
+          class="template-recommend-card"
+          data-testid="stage-action-card"
+        >
           <div class="template-recommend-card__head">
             <span class="template-recommend-card__badge">推荐样板</span>
-            <span class="template-recommend-card__name">{{ recommendedStage.label }}</span>
+            <span class="template-recommend-card__name">{{ recommendedStageShortLabel }}</span>
             <span class="template-recommend-card__meta">
               {{ recommendedStage.foodCount }}食材 · {{ recommendedStage.supplementCount }}补剂
             </span>
@@ -148,23 +327,39 @@
           <div v-if="recommendedStage.topFoods.length" class="template-recommend-card__foods">
             主料：{{ recommendedStage.topFoods.join('、') }}
           </div>
-          <el-button
-            size="small"
-            type="primary"
-            plain
-            :loading="copyingFromStage === recommendedStage.lifeStage"
-            :disabled="Boolean(copyingFromStage)"
-            class="template-recommend-card__btn"
-            @click="copyIngredientsFromStage(recommendedStage)"
-          >
-            一键复制「{{ recommendedStage.label }}」原料到本阶段
-          </el-button>
+          <div class="template-recommend-card__actions">
+            <el-button
+              size="small"
+              type="primary"
+              :loading="copyingFromStage === recommendedStage.lifeStage"
+              :disabled="Boolean(copyingFromStage)"
+              class="template-recommend-card__btn"
+              data-testid="copy-and-ai-adjust-btn"
+              @click="copyAndAiAdjustFromStage(recommendedStage)"
+            >
+              ✦ 复制并让 AI 按本阶段微调
+            </el-button>
+            <el-button
+              size="small"
+              plain
+              :loading="copyingFromStage === recommendedStage.lifeStage"
+              :disabled="Boolean(copyingFromStage)"
+              class="template-recommend-card__btn"
+              data-testid="copy-only-btn"
+              @click="copyIngredientsFromStage(recommendedStage)"
+            >
+              仅一键复制「{{ recommendedStageShortLabel }}」原料
+            </el-button>
+          </div>
         </div>
+
+        <!-- 当前阶段为空且推荐样板未设计 → 单条轻提示 -->
         <div
-          v-else-if="recommendedStage && recommendedStage.itemCount === 0"
+          v-else-if="isCurrentStageEmpty && recommendedStage && recommendedStage.itemCount === 0"
           class="template-missing-tip"
+          data-testid="stage-action-card"
         >
-          <span>推荐样板「{{ recommendedStage.label }}」尚未设计，建议先做它再复制回来改动最少。</span>
+          <span>推荐样板「{{ recommendedStageShortLabel }}」尚未设计，建议先完成它再复制回来微调。</span>
           <el-button
             size="small"
             link
@@ -175,7 +370,29 @@
           </el-button>
         </div>
 
-        <!-- 5 阶段清单：一键切换 + 一键复制 -->
+        <!-- 当前阶段为空且本身为主样板起点 → 1 条简洁起步提示 -->
+        <div
+          v-else-if="isCurrentStageEmpty && insight.currentStage.templateHint"
+          class="template-hint-box"
+          data-testid="stage-action-card"
+        >
+          {{ insight.currentStage.templateHint }}
+        </div>
+
+        <!-- 当前阶段已有原料 → 隐藏“去先做样板”的劝退提示，改为极简正向提示 -->
+        <div
+          v-else-if="!isCurrentStageEmpty"
+          class="stage-filled-note"
+          data-testid="stage-filled-note"
+        >
+          {{
+            hasEmptySiblingStage
+              ? '本阶段已配料，可切换到空白阶段一键复制复用。'
+              : '本系列 5 个阶段均已配料，可核对各阶段达标状态并发布。'
+          }}
+        </div>
+
+        <!-- 5 阶段紧凑清单：短名不折行 + 达标/方案信号 + 一键切换/复制 -->
         <div class="stage-list">
           <div
             v-for="stage in insight.stages"
@@ -190,12 +407,20 @@
               class="stage-row__main"
               role="button"
               tabindex="0"
+              :title="stage.label"
               @click="handleStageRowClick(stage)"
               @keydown.enter="handleStageRowClick(stage)"
             >
               <div class="stage-row__top">
                 <span class="stage-row__label">
-                  {{ stage.label }}
+                  <span
+                    class="stage-dot"
+                    :class="stageDotClass(stage)"
+                    aria-hidden="true"
+                  />
+                  <span class="stage-row__name">
+                    {{ formatShortLifeStageLabel(stage.lifeStage, stage.label) }}
+                  </span>
                   <span
                     v-if="stage.lifeStage === insight.currentStage.lifeStage"
                     class="stage-current-pill"
@@ -205,142 +430,82 @@
                     class="stage-template-pill"
                   >样板</span>
                 </span>
-                <el-tag size="small" :type="stageStatusTagType(stage.status)" effect="plain">
-                  {{ stage.statusLabel }}
-                </el-tag>
-              </div>
-              <div v-if="stage.topFoods.length" class="stage-row__foods">
-                {{ stage.topFoods.join(' · ') }}
-              </div>
-              <div v-else class="stage-row__foods is-empty">
-                暂未配料
-              </div>
-            </div>
-            <div
-              v-if="stage.lifeStage !== insight.currentStage.lifeStage && stage.itemCount > 0"
-              class="stage-row__ops"
-            >
-              <el-button
-                size="small"
-                text
-                type="primary"
-                :loading="copyingFromStage === stage.lifeStage"
-                :disabled="Boolean(copyingFromStage)"
-                title="将该阶段的原料复制到当前阶段草稿"
-                @click.stop="copyIngredientsFromStage(stage)"
-              >
-                复制原料
-              </el-button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 区块 3：货架定位与同分类主蛋白对照 -->
-      <div class="panel-section">
-        <div class="section-title">
-          <span>🏷️ 货架定位与同类对照</span>
-          <el-button
-            size="small"
-            text
-            type="primary"
-            @click="emit('open-series-release')"
-          >
-            系列发布资料 →
-          </el-button>
-        </div>
-
-        <div class="shelf-meta-row">
-          <span class="fact-label">需求分类</span>
-          <div v-if="insight.taxonomy.links.length" class="tag-wrap">
-            <el-tag
-              v-for="link in insight.taxonomy.links"
-              :key="`${link.kindId}-${link.nodeId}`"
-              size="small"
-              effect="plain"
-              type="primary"
-            >
-              {{ link.nodePath }}
-            </el-tag>
-          </div>
-          <span v-else class="empty-inline">暂未归类（点右侧「修改分类」即可直接设置）</span>
-          <el-button
-            size="small"
-            text
-            type="primary"
-            :loading="loadingTaxonomy"
-            data-testid="edit-taxonomy-btn"
-            @click="openTaxonomyDialog"
-          >
-            修改分类
-          </el-button>
-        </div>
-
-        <div class="shelf-meta-row">
-          <span class="fact-label">健康标签</span>
-          <div v-if="insight.series.healthTagNames.length" class="tag-wrap">
-            <el-tag
-              v-for="tag in insight.series.healthTagNames"
-              :key="tag"
-              size="small"
-              effect="plain"
-            >
-              {{ tag }}
-            </el-tag>
-          </div>
-          <span v-else class="empty-inline">暂未选择</span>
-        </div>
-
-        <div v-if="peerNodesWithRecipes.length" class="peers-block">
-          <div class="peers-title">同分类在架食谱（防主蛋白撞车）</div>
-          <div
-            v-for="group in peerNodesWithRecipes"
-            :key="group.nodeId"
-            class="peer-group"
-          >
-            <div class="peer-group__head">
-              <span>{{ group.nodePath }}</span>
-              <span class="peer-group__count">共 {{ group.total }} 款</span>
-            </div>
-            <div class="peer-list">
-              <div
-                v-for="peer in group.peers.slice(0, 6)"
-                :key="peer.seriesId"
-                class="peer-row"
-              >
-                <div class="peer-row__name">
-                  <span>{{ peer.name }}</span>
+                <span class="stage-row__badges">
+                  <span
+                    v-if="stage.isCompliant === true"
+                    class="stage-signal stage-signal--ok"
+                    data-testid="stage-compliant-badge"
+                    title="营养评估已达标"
+                  >✓达标</span>
+                  <span
+                    v-else-if="stage.itemCount > 0 && stage.isCompliant === false"
+                    class="stage-signal stage-signal--warn"
+                    title="营养评估尚有未达标项"
+                  >待达标</span>
+                  <span
+                    v-if="stage.hasConfirmedPlan"
+                    class="stage-signal stage-signal--plan"
+                    data-testid="stage-plan-badge"
+                    title="已确认特殊健康营养方案"
+                  >含方案</span>
                   <el-tag
-                    v-if="peer.status === 'PUBLIC'"
                     size="small"
-                    type="success"
+                    :type="stageStatusTagType(stage.status)"
                     effect="plain"
-                    class="peer-status-tag"
-                  >在架</el-tag>
-                </div>
-                <div class="peer-row__ingredients">
-                  <template v-if="peer.mainProteins.length || peer.mainCarbs.length">
-                    <span v-if="peer.mainProteins.length" class="peer-chip peer-chip--protein">
-                      主蛋白：{{ peer.mainProteins.join(' / ') }}
-                    </span>
-                    <span v-if="peer.mainCarbs.length" class="peer-chip peer-chip--carb">
-                      碳水：{{ peer.mainCarbs.join(' / ') }}
-                    </span>
-                  </template>
-                  <span v-else-if="peer.topIngredients.length" class="peer-chip">
-                    {{ peer.topIngredients.slice(0, 3).join('、') }}
-                  </span>
-                </div>
+                    class="stage-status-tag"
+                  >
+                    {{ compactStageStatusLabel(stage) }}
+                  </el-tag>
+                </span>
+              </div>
+              <div class="stage-row__sub">
+                <span v-if="stage.topFoods.length" class="stage-row__foods">
+                  {{ stage.topFoods.join(' · ') }}
+                </span>
+                <span v-else class="stage-row__foods is-empty">
+                  暂未配料
+                </span>
+                <el-button
+                  v-if="stage.lifeStage !== insight.currentStage.lifeStage && stage.itemCount > 0"
+                  size="small"
+                  text
+                  type="primary"
+                  class="stage-copy-btn"
+                  :loading="copyingFromStage === stage.lifeStage"
+                  :disabled="Boolean(copyingFromStage)"
+                  title="将该阶段的原料复制到当前阶段草稿"
+                  @click.stop="copyIngredientsFromStage(stage)"
+                >
+                  复制原料
+                </el-button>
               </div>
             </div>
           </div>
         </div>
-        <div v-else class="empty-tip-inline">
-          归类后这里会自动对照同分类在架食谱的主蛋白与主碳水。
-        </div>
+
+        <!-- 收尾总出口：系列发布与上架资料 -->
+        <button
+          type="button"
+          class="series-release-entry"
+          data-testid="open-series-release-btn"
+          @click="emit('open-series-release')"
+        >
+          <span class="series-release-entry__label">系列发布与上架资料</span>
+          <span
+            class="series-release-entry__status"
+            :class="missingRelease.count > 0 ? 'is-missing' : 'is-ready'"
+          >
+            <template v-if="missingRelease.count > 0">
+              缺 {{ missingRelease.count }} 项（{{ missingRelease.labels.slice(0, 2).join('/') }}）→
+            </template>
+            <template v-else>
+              资料齐备 →
+            </template>
+          </span>
+        </button>
       </div>
 
-      <!-- 区块 4：参考爱犬（可选，默认折叠，仅用于看喂食克数换算） -->
+      <!-- 区块 4：参考爱犬（可选，默认折叠，标题直显每日喂食克数） -->
       <div class="panel-section panel-section--collapse">
         <el-collapse v-model="openOptionalSections">
           <el-collapse-item name="refDog" :title="referenceDogTitle">
@@ -457,6 +622,7 @@
         <el-button type="primary" :loading="savingDog" @click="saveReferenceDog">保存</el-button>
       </template>
     </el-dialog>
+
     <!-- 内联修改需求分类弹窗 -->
     <TaxonomyClassifyDialog
       v-model="taxonomyDialogVisible"
@@ -480,7 +646,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { recipeDesignerApi, type AgentPlanConstraint } from '@/api/recipeDesigner'
 import { recipeTaxonomyApi } from '@/api/recipeTaxonomy'
@@ -490,18 +656,29 @@ import {
   formatPlanRange,
   planUnitLabel
 } from '@/utils/recipeDesigner/planConstraints'
+import {
+  analyzePeerProteinOverlap,
+  countMissingReleaseItems,
+  extractCurrentFoodNames,
+  formatShortLifeStageLabel
+} from '@/utils/recipeDesigner/catalogSeriesDisplay'
 import TaxonomyClassifyDialog from './TaxonomyClassifyDialog.vue'
 import type {
   CatalogSeriesInsight,
   CatalogSeriesInsightStage,
+  CatalogSeriesShelfPeer,
+  DesignerItem,
   DogDesignInsight,
   TaxonomyKindView
 } from '@/types/recipeDesigner'
+
+const DEFAULT_VISIBLE_PEERS = 4
 
 const props = defineProps<{
   seriesId: string
   draftId?: string
   currentItemCount?: number
+  currentItems?: DesignerItem[]
   energyDensityKcalPerKg?: number | null
   workingTargets?: AgentPlanConstraint[] | null
   catalogMode?: 'ROUTINE' | 'SPECIAL' | null
@@ -510,6 +687,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'switch-stage', lifeStage: string): void
   (e: 'copied-ingredients'): void
+  (
+    e: 'copy-and-ai-adjust',
+    payload: {
+      sourceStageLabel: string
+      targetStageLabel: string
+    }
+  ): void
   (e: 'open-series-release'): void
   (e: 'dog-changed', dogId: string | null): void
   (e: 'taxonomy-updated'): void
@@ -519,6 +703,8 @@ const loading = ref(false)
 const insight = ref<CatalogSeriesInsight | null>(null)
 const copyingFromStage = ref<string | null>(null)
 const openOptionalSections = ref<string[]>([])
+const peersExpanded = ref(false)
+const expandedPeerGroups = reactive<Record<string, boolean>>({})
 const sessionWorkingTargets = ref<AgentPlanConstraint[]>([])
 const sessionCatalogMode = ref<'ROUTINE' | 'SPECIAL' | null>(null)
 
@@ -566,21 +752,92 @@ const effectiveCatalogMode = computed<'ROUTINE' | 'SPECIAL'>(() => {
   return 'ROUTINE'
 })
 
+const currentStageEntry = computed<CatalogSeriesInsightStage | null>(() => {
+  const curCode = insight.value?.currentStage?.lifeStage
+  if (!curCode) return null
+  return insight.value?.stages.find((stage) => stage.lifeStage === curCode) ?? null
+})
+
+const effectiveCurrentItemCount = computed(() => {
+  if (typeof props.currentItemCount === 'number') return props.currentItemCount
+  return currentStageEntry.value?.itemCount ?? 0
+})
+
+const isCurrentStageEmpty = computed(() => effectiveCurrentItemCount.value === 0)
+
+const hasEmptySiblingStage = computed(() =>
+  (insight.value?.stages ?? []).some(
+    (stage) =>
+      stage.lifeStage !== insight.value?.currentStage?.lifeStage && stage.itemCount === 0
+  )
+)
+
+const readyStageCount = computed(() =>
+  (insight.value?.stages ?? []).filter((stage) =>
+    stage.status === 'PUBLISHED' ||
+    stage.status === 'STAGED' ||
+    stage.status === 'NEEDS_REPUBLISH'
+  ).length
+)
+
 const recommendedStage = computed<CatalogSeriesInsightStage | null>(() => {
   const recCode = insight.value?.currentStage?.recommendedTemplateStage
   if (!recCode) return null
   return insight.value?.stages.find((stage) => stage.lifeStage === recCode) ?? null
 })
 
+const recommendedStageShortLabel = computed(() => {
+  if (!recommendedStage.value) return ''
+  return formatShortLifeStageLabel(
+    recommendedStage.value.lifeStage,
+    recommendedStage.value.label
+  )
+})
+
 const peerNodesWithRecipes = computed(() =>
   (insight.value?.taxonomy?.peersByNode ?? []).filter((group) => group.peers.length > 0)
 )
 
-const referenceDogTitle = computed(() =>
-  refDogInsight.value
-    ? `参考爱犬（可选 · ${refDogInsight.value.dog.name}）`
-    : '参考爱犬（可选）'
+const currentFoodNames = computed(() => {
+  const fromProps = extractCurrentFoodNames(props.currentItems)
+  if (fromProps.length > 0) return fromProps
+  return currentStageEntry.value?.topFoods ?? []
+})
+
+const peerOverlap = computed(() =>
+  analyzePeerProteinOverlap(currentFoodNames.value, peerNodesWithRecipes.value)
 )
+
+const clashedSeriesIdSet = computed(() => new Set(peerOverlap.value.clashedSeriesIds))
+
+const peerOverlapHeadline = computed(() => {
+  const { clashes, totalUniquePeers, primaryFoodLabel } = peerOverlap.value
+  if (clashes.length > 0) {
+    const first = clashes[0]!
+    return clashes.length === 1
+      ? `⚠️ 与《${first.peerName}》主蛋白重复（${first.matchedProtein}）`
+      : `⚠️ 与《${first.peerName}》等 ${clashes.length} 款主蛋白重复（${first.matchedProtein}）`
+  }
+  if (primaryFoodLabel) {
+    return `✅ 主蛋白「${primaryFoodLabel}」与同分类 ${totalUniquePeers} 款不撞车`
+  }
+  return `同分类在架 ${totalUniquePeers} 款食谱（防主蛋白撞车）`
+})
+
+const missingRelease = computed(() =>
+  countMissingReleaseItems(
+    insight.value?.series,
+    (insight.value?.taxonomy?.links?.length ?? 0) > 0
+  )
+)
+
+const referenceDogTitle = computed(() => {
+  if (!refDogInsight.value) return '参考爱犬（可选）'
+  if (refDogDailyGrams.value) {
+    return `参考爱犬 · ${refDogInsight.value.dog.name}（约 ${refDogDailyGrams.value} g/天）`
+  }
+  return `参考爱犬 · ${refDogInsight.value.dog.name}`
+})
 
 const refDogSummary = computed(() => {
   const dog = refDogInsight.value?.dog
@@ -603,6 +860,33 @@ const refDogDailyGrams = computed(() => {
   if (!kcal || !density || density <= 0) return null
   return Math.round((kcal / density) * 1000)
 })
+
+function visiblePeersForGroup(group: {
+  nodeId: string
+  peers: CatalogSeriesShelfPeer[]
+}): CatalogSeriesShelfPeer[] {
+  if (expandedPeerGroups[group.nodeId]) return group.peers
+  return group.peers.slice(0, DEFAULT_VISIBLE_PEERS)
+}
+
+function toggleGroupExpanded(nodeId: string) {
+  expandedPeerGroups[nodeId] = !expandedPeerGroups[nodeId]
+}
+
+function stageDotClass(stage: CatalogSeriesInsightStage): string {
+  if (stage.lifeStage === insight.value?.currentStage?.lifeStage) return 'is-current'
+  if (stage.isCompliant === true || stage.status === 'PUBLISHED' || stage.status === 'STAGED') {
+    return 'is-ok'
+  }
+  if (stage.itemCount > 0) return 'is-draft'
+  return 'is-empty'
+}
+
+function compactStageStatusLabel(stage: CatalogSeriesInsightStage): string {
+  if (stage.status === 'NEEDS_REPUBLISH') return '待重发'
+  if (stage.status === 'STAGED') return '已入仓'
+  return stage.statusLabel
+}
 
 function stageStatusTagType(status: string): 'success' | 'warning' | 'primary' | 'info' {
   if (status === 'PUBLISHED') return 'success'
@@ -653,14 +937,17 @@ function handleStageRowClick(stage: CatalogSeriesInsightStage) {
   emit('switch-stage', stage.lifeStage)
 }
 
-async function copyIngredientsFromStage(sourceStage: CatalogSeriesInsightStage) {
+async function copyIngredientsFromStage(
+  sourceStage: CatalogSeriesInsightStage,
+  options?: { triggerAiAdjust?: boolean }
+) {
   const targetStage = insight.value?.currentStage?.lifeStage
   if (!props.seriesId || !targetStage || copyingFromStage.value) return
 
-  if ((props.currentItemCount ?? 0) > 0) {
+  if (effectiveCurrentItemCount.value > 0) {
     try {
       await ElMessageBox.confirm(
-        `当前阶段已有 ${props.currentItemCount} 种原料。从「${sourceStage.label}」复制将覆盖当前草稿原料，确定继续吗？`,
+        `当前阶段已有 ${effectiveCurrentItemCount.value} 种原料。从「${sourceStage.label}」复制将覆盖当前草稿原料，确定继续吗？`,
         '覆盖当前原料',
         {
           type: 'warning',
@@ -678,14 +965,26 @@ async function copyIngredientsFromStage(sourceStage: CatalogSeriesInsightStage) 
     await recipeDesignerApi.copySeriesStageIngredients(props.seriesId, targetStage, {
       sourceLifeStage: sourceStage.lifeStage
     })
-    ElMessage.success(`已从「${sourceStage.label}」复制原料到当前阶段`)
-    emit('copied-ingredients')
+    if (options?.triggerAiAdjust) {
+      ElMessage.success(`已复制「${sourceStage.label}」原料，正在启动 AI 按本阶段微调`)
+      emit('copy-and-ai-adjust', {
+        sourceStageLabel: sourceStage.label,
+        targetStageLabel: insight.value?.currentStage?.label || targetStage
+      })
+    } else {
+      ElMessage.success(`已从「${sourceStage.label}」复制原料到当前阶段`)
+      emit('copied-ingredients')
+    }
     await loadInsight()
   } catch {
     // 拦截器提示
   } finally {
     copyingFromStage.value = null
   }
+}
+
+async function copyAndAiAdjustFromStage(sourceStage: CatalogSeriesInsightStage) {
+  await copyIngredientsFromStage(sourceStage, { triggerAiAdjust: true })
 }
 
 async function loadRefDogInsight(dogId: string | null | undefined) {
@@ -858,7 +1157,8 @@ watch(
 )
 
 defineExpose({
-  refresh: loadInsight
+  refresh: loadInsight,
+  openTaxonomyDialog
 })
 </script>
 
@@ -866,7 +1166,7 @@ defineExpose({
 .catalog-insight-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   padding: 10px 12px 20px;
   font-size: 12.5px;
   color: #303133;
@@ -888,11 +1188,137 @@ defineExpose({
   border-bottom: none;
 }
 
+.positioning-card {
+  background: #fafcff;
+  border: 1px solid #e4ecf7;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.positioning-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mode-badge-tag {
+  font-weight: 600;
+}
+
+.positioning-edit-btn {
+  padding: 0 2px;
+  flex-shrink: 0;
+}
+
+.shelf-meta-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.shelf-meta-label {
+  font-size: 11.5px;
+  color: #909399;
+  flex-shrink: 0;
+}
+
+.taxonomy-empty-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: #fdf6ec;
+  border: 1px solid #f3d19e;
+  font-size: 12px;
+  color: #606266;
+}
+
+.health-tag-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #e4e7ed;
+}
+
+.health-tag-row__content {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.inline-action-btn {
+  padding: 0 2px;
+  flex-shrink: 0;
+}
+
+.peer-clash-box {
+  border-radius: 6px;
+  border: 1px solid #e4e7ed;
+  background: #f5f7fa;
+  padding: 7px 8px;
+}
+
+.peer-clash-box.is-clear {
+  background: #f0f9eb;
+  border-color: #c2e7b0;
+}
+
+.peer-clash-box.is-clash {
+  background: #fdf6ec;
+  border-color: #f3d19e;
+}
+
+.peer-clash-summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.peer-clash-summary__text {
+  font-weight: 500;
+  color: #303133;
+  flex: 1;
+  min-width: 0;
+}
+
+.peer-clash-summary__toggle {
+  color: #409eff;
+  font-size: 11.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
 .active-plan-pin {
   background: #fdf6ec;
   border: 1px solid #f3d19e;
   border-radius: 8px;
   padding: 10px;
+}
+
+.working-targets-pin {
+  background: #ecf5ff;
+  border: 1px solid #b3d8ff;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.working-targets-hint {
+  font-size: 11.5px;
+  color: #409eff;
+  line-height: 1.45;
 }
 
 .section-title {
@@ -903,6 +1329,19 @@ defineExpose({
   font-weight: 600;
   font-size: 13px;
   color: #303133;
+}
+
+.stages-header-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.stages-progress-text {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #606266;
 }
 
 .active-plan-actions {
@@ -989,6 +1428,15 @@ defineExpose({
   line-height: 1.5;
 }
 
+.stage-filled-note {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #f5f7fa;
+  color: #606266;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
 .template-recommend-card {
   display: flex;
   flex-direction: column;
@@ -1030,8 +1478,15 @@ defineExpose({
   color: #606266;
 }
 
+.template-recommend-card__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .template-recommend-card__btn {
   width: 100%;
+  margin-left: 0 !important;
 }
 
 .template-missing-tip {
@@ -1045,6 +1500,7 @@ defineExpose({
   border: 1px dashed #dcdfe6;
   color: #606266;
   font-size: 12px;
+  line-height: 1.45;
 }
 
 .stage-list {
@@ -1056,8 +1512,6 @@ defineExpose({
 .stage-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
   padding: 7px 8px;
   border-radius: 6px;
   border: 1px solid #ebeef5;
@@ -1089,7 +1543,7 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
 }
 
 .stage-row__label {
@@ -1097,7 +1551,35 @@ defineExpose({
   font-size: 12.5px;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.stage-row__name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stage-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #dcdfe6;
+}
+
+.stage-dot.is-current {
+  background: #409eff;
+}
+
+.stage-dot.is-ok {
+  background: #67c23a;
+}
+
+.stage-dot.is-draft {
+  background: #e6a23c;
 }
 
 .stage-current-pill,
@@ -1106,6 +1588,7 @@ defineExpose({
   font-weight: 500;
   padding: 0 4px;
   border-radius: 3px;
+  flex-shrink: 0;
 }
 
 .stage-current-pill {
@@ -1118,28 +1601,103 @@ defineExpose({
   color: #529b2e;
 }
 
-.stage-row__foods {
+.stage-row__badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.stage-signal {
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.stage-signal--ok {
+  color: #67c23a;
+}
+
+.stage-signal--warn {
+  color: #e6a23c;
+}
+
+.stage-signal--plan {
+  color: #b88230;
+  background: #fdf6ec;
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.stage-status-tag {
+  flex-shrink: 0;
+}
+
+.stage-row__sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   margin-top: 3px;
+  padding-left: 12px;
+}
+
+.stage-row__foods {
   font-size: 11.5px;
   color: #606266;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
 }
 
 .stage-row__foods.is-empty {
   color: #a8abb2;
 }
 
-.shelf-meta-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.stage-copy-btn {
+  padding: 0 2px;
+  height: auto;
+  flex-shrink: 0;
 }
 
-.fact-label {
-  font-size: 11.5px;
-  color: #909399;
+.series-release-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #dcdfe6;
+  background: #fafbfc;
+  cursor: pointer;
+  font-size: 12px;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.series-release-entry:hover {
+  border-color: #409eff;
+  background: #f4f8ff;
+}
+
+.series-release-entry__label {
+  font-weight: 600;
+  color: #303133;
+}
+
+.series-release-entry__status {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.series-release-entry__status.is-missing {
+  color: #409eff;
+}
+
+.series-release-entry__status.is-ready {
+  color: #67c23a;
 }
 
 .tag-wrap {
@@ -1158,13 +1716,9 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-top: 2px;
-}
-
-.peers-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: #606266;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
 }
 
 .peer-group {
@@ -1173,7 +1727,7 @@ defineExpose({
   gap: 5px;
   padding: 7px 8px;
   border-radius: 6px;
-  background: #fafafa;
+  background: #fff;
   border: 1px solid #ebeef5;
 }
 
@@ -1204,6 +1758,12 @@ defineExpose({
 .peer-row:first-child {
   padding-top: 0;
   border-top: none;
+}
+
+.peer-row.is-clashed {
+  background: #fffaf0;
+  border-radius: 4px;
+  padding: 4px 5px;
 }
 
 .peer-row__name {
@@ -1239,9 +1799,21 @@ defineExpose({
   color: #c45656;
 }
 
+.peer-chip--protein.is-clashed {
+  background: #fde2e2;
+  color: #d93025;
+  font-weight: 600;
+}
+
 .peer-chip--carb {
   background: #fdf6ec;
   color: #b88230;
+}
+
+.peer-more-btn {
+  align-self: center;
+  padding: 2px 6px;
+  height: auto;
 }
 
 .ref-dog-box {
@@ -1362,31 +1934,5 @@ defineExpose({
   font-weight: 600;
   color: #606266;
   margin-bottom: 2px;
-}
-
-.mode-pin {
-  background: #f4f7fc;
-  border: 1px solid #d9e6fb;
-  border-radius: 8px;
-  padding: 8px 10px;
-}
-
-.mode-sub-hint {
-  font-size: 11.5px;
-  color: #606266;
-  line-height: 1.45;
-}
-
-.working-targets-pin {
-  background: #ecf5ff;
-  border: 1px solid #b3d8ff;
-  border-radius: 8px;
-  padding: 10px;
-}
-
-.working-targets-hint {
-  font-size: 11.5px;
-  color: #409eff;
-  line-height: 1.45;
 }
 </style>

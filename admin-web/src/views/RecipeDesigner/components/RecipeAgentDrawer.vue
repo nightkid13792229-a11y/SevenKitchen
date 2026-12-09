@@ -1,7 +1,7 @@
 <template>
   <DefineAgentHeader>
     <div class="agent-header">
-      <span class="agent-header__title">AI 食谱设计</span>
+      <span v-if="!hideDockedTitle" class="agent-header__title">AI 食谱设计</span>
       <el-tag v-if="session" size="small" :type="statusType" effect="plain">
         {{ statusLabel }}
       </el-tag>
@@ -25,7 +25,16 @@
         >撤销本次 AI 运行</el-button
       >
       <el-button
-        v-if="docked"
+        v-if="docked && showMergeTabAction"
+        size="small"
+        text
+        class="agent-header__merge"
+        data-testid="agent-merge-tabs-btn"
+        @click="emit('toggle-layout')"
+        >合并页签</el-button
+      >
+      <el-button
+        v-if="docked && !hideDockedTitle"
         size="small"
         text
         class="agent-header__close"
@@ -141,12 +150,56 @@
         </template>
       </el-alert>
       <div
-        v-if="isCatalogMode && workingTargets.length > 0"
+        v-if="isCatalogMode && compactContext"
+        class="agent-compact-context"
+        data-testid="agent-compact-context-bar"
+      >
+        <div class="agent-compact-context__main">
+          <span
+            class="agent-compact-context__mode"
+            :class="catalogMode === 'SPECIAL' ? 'is-special' : 'is-routine'"
+          >
+            {{ catalogMode === "SPECIAL" ? "特殊需求" : "常规通用" }}
+          </span>
+          <span class="agent-compact-context__sep">·</span>
+          <span class="agent-compact-context__tax">
+            {{ effectiveTaxonomyLinks.length > 0 ? catalogQuickStartLabel : "未归类" }}
+          </span>
+          <el-tag
+            v-if="compactActiveConstraintCount > 0"
+            size="small"
+            :type="session?.planConfirmedAt ? 'warning' : 'primary'"
+            effect="light"
+            class="agent-compact-context__count"
+          >
+            {{ compactActiveConstraintCount }} 条目标生效中
+          </el-tag>
+        </div>
+        <div class="agent-compact-context__actions">
+          <el-button
+            v-if="effectiveTaxonomyLinks.length === 0"
+            size="small"
+            text
+            type="primary"
+            @click="emit('open-taxonomy')"
+          >设分类</el-button>
+          <el-button
+            v-if="showPositioningLink"
+            size="small"
+            text
+            type="primary"
+            data-testid="agent-open-positioning-btn"
+            @click="emit('open-positioning')"
+          >定位详情</el-button>
+        </div>
+      </div>
+      <div
+        v-if="isCatalogMode && !compactContext && workingTargets.length > 0"
         class="agent-working-targets"
         data-testid="drawer-working-targets"
       >
         <div class="agent-working-targets__title">
-          🎯 本次调整目标（仅内部配比，不写入 C 端报告）
+          🎯 本次内部调整目标（仅内部配比，不写入 C 端报告）
         </div>
         <div class="agent-working-targets__chips">
           <button
@@ -162,11 +215,12 @@
           </button>
         </div>
       </div>
-      <div
-        v-if="session?.plan && session?.planConfirmedAt"
-        class="agent-confirmed-plan"
-        data-agent-confirmed-plan
-      >
+      <template v-if="!(isCatalogMode && compactContext)">
+        <div
+          v-if="session?.plan && session?.planConfirmedAt"
+          class="agent-confirmed-plan"
+          data-agent-confirmed-plan
+        >
         <div class="agent-confirmed-plan__bar">
           <div class="agent-confirmed-plan__title">
             <span>📌 已确认方案（数值 {{ session.plan.constraints.length }} 条 · 非数值 {{ visiblePlanNonNutrient.length }} 条）</span>
@@ -265,6 +319,7 @@
           </div>
         </div>
       </div>
+      </template>
       <div
         v-if="pendingPlanRevision"
         class="agent-plan-revision-card"
@@ -344,8 +399,16 @@
           <template v-else-if="effectiveTaxonomyLinks.length === 0">
             <div class="agent-catalog-empty__title">先完成产品线货架定位，再一键启动研发</div>
             <div class="agent-catalog-empty__desc">
-              当前系列暂未设置需求分类。请在右侧「系列与定位 → 需求分类」点击「修改分类」设置后，即可按定位一键规划差异化食材（也可直接在下方告诉 AI 目标定位）。
+              当前系列暂未设置需求分类。点击下方按钮设置后，即可按定位一键规划差异化食材（也可直接在下方告诉 AI 目标定位）。
             </div>
+            <el-button
+              type="primary"
+              size="small"
+              data-testid="agent-open-taxonomy-btn"
+              @click="emit('open-taxonomy')"
+            >
+              立即设置需求分类
+            </el-button>
           </template>
           <template v-else>
             <div class="agent-catalog-empty__title">按货架定位一键启动研发</div>
@@ -1419,7 +1482,11 @@
   </DefineAgentBody>
 
   <div v-if="docked" class="agent-docked">
-    <div class="agent-docked__header">
+    <div
+      v-if="!hideDockedTitle || hasDockedStatusTags"
+      class="agent-docked__header"
+      :class="{ 'agent-docked__header--sub': hideDockedTitle }"
+    >
       <ReuseAgentHeader />
     </div>
     <div class="agent-docked__content">
@@ -1493,6 +1560,7 @@ import {
   resolveInheritPlanAction,
 } from "@/views/RecipeDesigner/agentInheritPlan";
 import { sameSelectionCatalog } from "@/views/RecipeDesigner/selectionCatalog";
+import { buildStageCopyAiPrompt } from "@/utils/recipeDesigner/catalogSeriesDisplay";
 
 let agentHeaderSlot: (() => VNode[]) | undefined;
 let agentBodySlot: (() => VNode[]) | undefined;
@@ -1513,12 +1581,19 @@ const props = defineProps<{
   docked?: boolean;
   designMode?: "ORDER" | "CATALOG";
   currentItemCount?: number;
+  compactContext?: boolean;
+  hideDockedTitle?: boolean;
+  showMergeTabAction?: boolean;
+  showPositioningLink?: boolean;
 }>();
 const isCatalogMode = computed(() => props.designMode === "CATALOG");
 const emit = defineEmits<{
   (event: "update:modelValue", value: boolean): void;
   (event: "draft-changed"): void;
   (event: "open-launch-readiness"): void;
+  (event: "open-taxonomy"): void;
+  (event: "open-positioning"): void;
+  (event: "toggle-layout"): void;
   (event: "running-changed", value: boolean): void;
   (
     event: "session-updated",
@@ -1833,6 +1908,20 @@ const catalogQuickStartLabel = computed(() => {
     .map((l) => l.nodePath.split(/[›/]/).pop()?.trim() || l.nodePath)
     .filter(Boolean);
   return labels.length > 0 ? labels.join(" · ") : "当前定位";
+});
+const hasDockedStatusTags = computed(() =>
+  Boolean(
+    session.value ||
+      designStageLabel.value ||
+      (canRevert.value && session.value && !running.value),
+  ),
+);
+const compactActiveConstraintCount = computed(() => {
+  const formalCount = session.value?.planConfirmedAt
+    ? (session.value.plan?.constraints?.length ?? 0) +
+      visiblePlanNonNutrient.value.length
+    : 0;
+  return formalCount + workingTargets.value.length;
 });
 const timeline = computed(() =>
   buildAgentTimeline({
@@ -2789,8 +2878,49 @@ watch(
   { immediate: true },
 );
 
+async function startStageAdjustmentFromCopy(payload: {
+  sourceStageLabel: string;
+  targetStageLabel: string;
+}) {
+  if (!props.draftId || running.value || sending.value) return;
+  await loadSession();
+  const promptText = buildStageCopyAiPrompt(
+    payload.sourceStageLabel,
+    payload.targetStageLabel,
+  );
+  if (inheritableSeriesPlan.value && !session.value?.planConfirmedAt) {
+    const requiresReview = Boolean(
+      inheritableSeriesPlan.value.requiresReconfirmation,
+    );
+    inheritingSeries.value = true;
+    try {
+      await recipeDesignerApi.inheritSeriesAgentPlan(props.draftId, {
+        sourceDraftId: inheritableSeriesPlan.value.sourceDraftId,
+        confirm: !requiresReview,
+      });
+      await loadSession();
+      emit("draft-changed");
+    } catch {
+      // API 拦截器提示
+      return;
+    } finally {
+      inheritingSeries.value = false;
+    }
+    if (requiresReview) {
+      input.value = promptText;
+      ElMessage.info(
+        "已复制原料并载入跨阶段参考方案，请先核查并确认安全界限后再发送微调指令",
+      );
+      return;
+    }
+  }
+  input.value = promptText;
+  await send();
+}
+
 defineExpose({
   refresh: loadSession,
+  startStageAdjustmentFromCopy,
 });
 </script>
 
@@ -3606,5 +3736,63 @@ defineExpose({
   font-weight: 600;
   color: #606266;
   margin-bottom: 2px;
+}
+.agent-docked__header--sub {
+  padding: 6px 12px;
+  min-height: 0;
+  background: #fafbfc;
+}
+.agent-header__merge {
+  margin-left: auto;
+}
+.agent-compact-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 12px 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #f5f7fa;
+  border: 1px solid #e4e7ed;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.agent-compact-context__main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+.agent-compact-context__mode {
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.agent-compact-context__mode.is-routine {
+  color: #67c23a;
+}
+.agent-compact-context__mode.is-special {
+  color: #e6a23c;
+}
+.agent-compact-context__sep {
+  color: #c0c4cc;
+}
+.agent-compact-context__tax {
+  color: #303133;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 150px;
+}
+.agent-compact-context__count {
+  flex-shrink: 0;
+}
+.agent-compact-context__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 </style>

@@ -508,6 +508,19 @@ describe('diy sheet layout regressions', () => {
     expect(source).toContain('pendingSavePromise')
   })
 
+  it('loadPricePreview 以 DIY_SHEET 身份静默拉取明细，不弹成品起订量类错误提示', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/pages/diy-sheet/index.vue'),
+      'utf-8',
+    )
+    const previewBody =
+      source.match(/async function loadPricePreview\(\) \{[\s\S]*?\n\}/)?.[0] || ''
+
+    expect(previewBody).toContain("url: '/orders/pricing/preview'")
+    expect(previewBody).toContain("pricingPurpose: 'DIY_SHEET'")
+    expect(previewBody).toContain('suppressErrorToast: true')
+  })
+
   /**
    * 2026-09-22：设计来源（内部系统名）在页面和制作单图片上都不再出现。
    */

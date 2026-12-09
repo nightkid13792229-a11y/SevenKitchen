@@ -2620,6 +2620,8 @@ export class OrderService {
         : undefined,
       totalPacks: packageInput.packageCount,
       singlePackSpecG: packageInput.packageSpecG, // Use frontend-provided package spec
+      // DIY 制作单不涉及成品下单，豁免 1000g 成品起订量校验，避免小型犬/小份制作单报错
+      skipMinOrderWeightCheck: isDiySheetPreview,
     });
 
     const totalWeightG =

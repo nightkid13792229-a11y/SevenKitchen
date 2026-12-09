@@ -97,4 +97,82 @@ describe('PricingService package plan validation', () => {
       1000,
     );
   });
+
+  it('enforces minOrderWeightG by default but skips it for DIY sheet preview when skipMinOrderWeightCheck is true', async () => {
+    const packagingService = {
+      calculatePackagingCostForPlan: jest.fn().mockResolvedValue({
+        cost: 10,
+        weightG: 30,
+        breakdown: {
+          perPackConsumables: {
+            vacuumBagName: 'Small vacuum bag',
+            vacuumBagSpec: '100g',
+            labelName: 'Product label',
+            labelSpec: 'standard',
+            vacuumBagCostPerPack: 1,
+            labelCostPerPack: 0.5,
+            weightPerPack: 5,
+          },
+          shippingContainers: [],
+        },
+      }),
+      calculatePackagingCost: jest.fn(),
+    };
+    const service = new PricingService({} as any, packagingService as any);
+    const configWithMin1000 = {
+      ...globalConfig,
+      minOrderWeightG: 1000,
+      diySheetHeaderBgImageUrl: null,
+    };
+
+    // 成品下单默认仍严格拦截不足 1000g
+    await expect(
+      service.calculateOrderPrice({
+        dog: { mealsPerDay: 2 },
+        recipe: {
+          id: 'recipe-1',
+          productionLossRate: 1,
+          batchLaborHours: 0,
+          items: [],
+        },
+        totalNetFoodWeightG: 700,
+        packagePlan: [{ packageSpecG: 100, packageCount: 7 }],
+        globalConfig: configWithMin1000,
+      }),
+    ).rejects.toThrow('订单净重不足 1000g');
+
+    // DIY 制作单放行不足 1000g
+    const diyResult = await service.calculateOrderPrice({
+      dog: { mealsPerDay: 2 },
+      recipe: {
+        id: 'recipe-1',
+        productionLossRate: 1,
+        batchLaborHours: 0,
+        items: [],
+      },
+      totalNetFoodWeightG: 700,
+      packagePlan: [{ packageSpecG: 100, packageCount: 7 }],
+      globalConfig: configWithMin1000,
+      skipMinOrderWeightCheck: true,
+    });
+    expect(diyResult).toBeDefined();
+
+    // 即便豁免起订量，净重 <= 0 仍必须拦截
+    await expect(
+      service.calculateOrderPrice({
+        dog: { mealsPerDay: 2 },
+        recipe: {
+          id: 'recipe-1',
+          productionLossRate: 1,
+          batchLaborHours: 0,
+          items: [],
+        },
+        dailyG: 0,
+        days: 7,
+        totalNetFoodWeightG: 0,
+        globalConfig: configWithMin1000,
+        skipMinOrderWeightCheck: true,
+      }),
+    ).rejects.toThrow('制作净重必须大于 0g');
+  });
 });

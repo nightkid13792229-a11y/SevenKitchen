@@ -1628,6 +1628,8 @@ async function loadPricePreview() {
     const res = await request({
       url: '/orders/pricing/preview',
       method: 'POST',
+      // DIY 制作单已有本地兜底算法，不向顾客弹出成品报价类错误 toast
+      suppressErrorToast: true,
       data: {
         dogId: dogId.value,
         type: 'FRESH_FOOD',

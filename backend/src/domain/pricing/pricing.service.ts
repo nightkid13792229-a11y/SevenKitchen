@@ -145,6 +145,8 @@ export interface PricingCalculationInput {
   discountRate?: number;
   globalConfig: GlobalConfig;
   singlePackSpecG?: number; // Optional: use provided value instead of calculating
+  /** DIY 制作单只算采购清单、不涉及成品下单，豁免 1000g 成品起订量校验 */
+  skipMinOrderWeightCheck?: boolean;
 }
 
 /**
@@ -383,7 +385,13 @@ export class PricingService {
       packagePlanSummary?.totalQuantityG ??
       providedTotalNetFoodWeightG ??
       (dailyG as number) * (days as number);
-    if (totalNetFoodWeightG < globalConfig.minOrderWeightG) {
+    if (!Number.isFinite(totalNetFoodWeightG) || totalNetFoodWeightG <= 0) {
+      throw new ValidationError('制作净重必须大于 0g');
+    }
+    if (
+      !input.skipMinOrderWeightCheck &&
+      totalNetFoodWeightG < globalConfig.minOrderWeightG
+    ) {
       throw new ValidationError(
         `订单净重不足 ${globalConfig.minOrderWeightG}g (当前 ${totalNetFoodWeightG}g)`,
       );

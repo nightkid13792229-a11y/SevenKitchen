@@ -44,10 +44,10 @@
     <view class="submit-section">
       <button
         class="submit-btn"
-        :disabled="!canSubmit"
+        :disabled="!canSubmit || submitting"
         @tap="handleSubmit"
       >
-        完成设置
+        {{ submitting ? '保存中...' : '完成设置' }}
       </button>
     </view>
   </view>
@@ -68,10 +68,11 @@ const avatarUrl = ref('')
 const nickname = ref('')
 const isNewAvatar = ref(false) // 标记是否是新选择的头像（需要上传）
 const redirectUrl = ref('')
+const submitting = ref(false)
 
-// 是否可以提交
+// 是否可以提交：只要求昵称非空，避免未单独上传头像的用户无法修改昵称
 const canSubmit = computed(() => {
-  return avatarUrl.value.length > 0 && nickname.value.trim().length > 0
+  return nickname.value.trim().length > 0
 })
 
 onLoad((options: any) => {
@@ -82,12 +83,44 @@ onLoad((options: any) => {
 
 function finishProfileSetup() {
   if (redirectUrl.value) {
+    const normalizedTarget = redirectUrl.value.startsWith('/')
+      ? redirectUrl.value
+      : `/${redirectUrl.value}`
+    const tabPages = [
+      '/pages/home/index',
+      '/pages/staff-workbench/index',
+      '/pages/me/index',
+    ]
+    const matchedTab = tabPages.find((page) => normalizedTarget.startsWith(page))
+    if (matchedTab) {
+      uni.switchTab({ url: matchedTab })
+      return
+    }
+    const targetPath = normalizedTarget.split('?')[0]
+    const pages = getCurrentPages()
+    if (pages.length > 1) {
+      const prevPage = pages[pages.length - 2] as any
+      const prevRoute = prevPage?.route
+        ? prevPage.route.startsWith('/')
+          ? prevPage.route
+          : `/${prevPage.route}`
+        : ''
+      if (!prevRoute || prevRoute === targetPath) {
+        uni.navigateBack()
+        return
+      }
+    }
     uni.redirectTo({
-      url: redirectUrl.value,
+      url: normalizedTarget,
       fail: () => uni.switchTab({ url: '/pages/me/index' }),
     })
   } else {
-    uni.switchTab({ url: '/pages/me/index' })
+    const pages = getCurrentPages()
+    if (pages.length > 1) {
+      uni.navigateBack()
+    } else {
+      uni.switchTab({ url: '/pages/me/index' })
+    }
   }
 }
 
@@ -124,7 +157,7 @@ function onNicknameInput(e: any) {
 
 // 提交
 async function handleSubmit() {
-  if (!canSubmit.value) {
+  if (!canSubmit.value || submitting.value) {
     return
   }
 
@@ -138,6 +171,8 @@ async function handleSubmit() {
     return
   }
 
+  submitting.value = true
+  let keepLockedForNav = false
   try {
     uni.showLoading({ title: '保存中...' })
 
@@ -180,7 +215,10 @@ async function handleSubmit() {
       method: 'PUT',
       data: {
         nickname: trimmedNickname,
-        avatarUrl: avatarUploadFailed ? undefined : uploadedAvatarUrl
+        avatarUrl:
+          avatarUploadFailed || !uploadedAvatarUrl
+            ? undefined
+            : uploadedAvatarUrl,
       }
     })
 
@@ -204,6 +242,7 @@ async function handleSubmit() {
       }
 
       // 延迟跳转：有回跳目标则返回，否则去"我的"
+      keepLockedForNav = true
       setTimeout(() => {
         finishProfileSetup()
       }, 1500)
@@ -220,11 +259,17 @@ async function handleSubmit() {
       title: error.message || '保存失败，请重试',
       icon: 'none'
     })
+  } finally {
+    if (!keepLockedForNav) {
+      submitting.value = false
+    }
   }
 }
 
 // 保存用户信息的辅助函数
 async function saveUserInfo(nickname: string, avatarUrl: string | null) {
+  submitting.value = true
+  let keepLockedForNav = false
   try {
     uni.showLoading({ title: '保存中...' })
 
@@ -256,6 +301,7 @@ async function saveUserInfo(nickname: string, avatarUrl: string | null) {
       }
 
       // 延迟跳转：有回跳目标则返回，否则去"我的"
+      keepLockedForNav = true
       setTimeout(() => {
         finishProfileSetup()
       }, 1500)
@@ -272,6 +318,10 @@ async function saveUserInfo(nickname: string, avatarUrl: string | null) {
       title: error.message || '保存失败，请重试',
       icon: 'none'
     })
+  } finally {
+    if (!keepLockedForNav) {
+      submitting.value = false
+    }
   }
 }
 
@@ -432,6 +482,10 @@ async function uploadAvatar(filePath: string): Promise<string> {
   font-weight: 600;
   border: none;
   box-shadow: 0 12rpx 32rpx rgba(30, 58, 47, 0.22);
+}
+
+.submit-btn::after {
+  border: none;
 }
 
 .submit-btn[disabled] {

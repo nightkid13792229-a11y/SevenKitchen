@@ -52,6 +52,18 @@ export function clearCustomerTestUserCaches() {
   ].forEach(removeStorage)
 }
 
+/** 退出登录或身份彻底重置时，连带清掉用户信息与管理员测试模式备份 */
+export function clearAllCustomerSessionStorage() {
+  clearCustomerTestUserCaches()
+  ;[
+    'user',
+    'userInfo',
+    'userId',
+    CUSTOMER_TEST_MODE_ACTIVE_KEY,
+    CUSTOMER_TEST_MODE_ADMIN_BACKUP_KEY,
+  ].forEach(removeStorage)
+}
+
 export function getCustomerTestModeState() {
   const activeMarker = readStorage<boolean>(CUSTOMER_TEST_MODE_ACTIVE_KEY)
   const backup = readStorage(CUSTOMER_TEST_MODE_ADMIN_BACKUP_KEY)

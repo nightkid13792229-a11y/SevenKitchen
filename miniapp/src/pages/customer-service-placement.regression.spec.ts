@@ -117,8 +117,8 @@ describe('customer service page placement regressions', () => {
     const meTemplateSource = meSource.slice(0, meSource.indexOf('<script setup'))
 
     expect(meTemplateSource).not.toContain('购物车')
-    // 用商城快捷入口的文案当"这一行还在"的标记；文案随订单页统一改过，
-    // 这里守的是"入口行存在"，不是某个具体叫法
-    expect(meTemplateSource).toContain('制作中')
+    // 2026-12-09 改版后快捷入口由 activeOrderShortcuts 按三类订单动态渲染，
+    // 这里守的是"订单快捷入口行存在且没有购物车"
+    expect(meTemplateSource).toContain('activeOrderShortcuts')
   })
 })

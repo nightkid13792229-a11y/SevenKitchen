@@ -391,7 +391,7 @@
           <button
             v-if="hasActiveFilter"
             class="empty-action secondary"
-            @tap="resetFilters"
+            @tap="resetAllFilters"
           >
             看全部订单
           </button>
@@ -798,6 +798,12 @@ onLoad((options: any) => {
   if (options && options.viewAll === 'true') {
     viewAllOrders.value = true;
   }
+  if (options && typeof options.type === 'string') {
+    const matchedType = TYPE_TABS.find((tab) => tab.value === options.type);
+    if (matchedType) {
+      selectedType.value = matchedType.value;
+    }
+  }
   if (options && typeof options.status === 'string') {
     const matchedTab = statusTabs.value.find(
       (tab) => tab.value === options.status,
@@ -1156,6 +1162,13 @@ function selectRange(range: RangeFilter): void {
 }
 
 function resetFilters(): void {
+  selectedType.value = 'ALL';
+  selectedRange.value = 'ALL';
+  filterOrders();
+}
+
+function resetAllFilters(): void {
+  selectedStatus.value = 'ALL';
   selectedType.value = 'ALL';
   selectedRange.value = 'ALL';
   filterOrders();

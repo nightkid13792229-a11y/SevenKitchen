@@ -1,333 +1,663 @@
 <template>
   <view class="me-container">
     <!-- 未登录状态 -->
-    <view v-if="!isLoggedIn" class="not-logged-in">
-      <image
-        class="login-avatar"
-        src="/static/user-avatar-default.png"
-        mode="aspectFill"
-      ></image>
-      <text class="login-title">未登录</text>
-      <button class="login-btn" @tap="goToLogin">立即登录</button>
+    <view v-if="!isLoggedIn" class="guest-page">
+      <view class="guest-hero">
+        <image
+          class="guest-avatar"
+          src="/static/user-avatar-default.png"
+          mode="aspectFill"
+        />
+        <text class="guest-title">欢迎来到赛文的食堂</text>
+        <text class="guest-subtitle">
+          登录后同步你家毛孩子的档案、食谱与订单进度
+        </text>
+        <button
+          class="guest-login-btn"
+          hover-class="tap-hover"
+          @tap="goToLogin"
+        >
+          立即登录
+        </button>
+      </view>
 
-      <view class="benefits-section">
-        <text class="benefits-title">登录后可享受：</text>
-        <view class="benefit-item">创建狗狗档案</view>
-        <view class="benefit-item">个性化定制食谱</view>
-        <view class="benefit-item">在线下单购买</view>
-        <view class="benefit-item">查看订单状态</view>
+      <view class="page-cards page-cards--overlap">
+        <view class="card benefits-card">
+          <view class="card-header">
+            <view class="card-heading">
+              <view class="section-accent" />
+              <text class="card-title">登录后可立即使用</text>
+            </view>
+          </view>
+
+          <view class="benefit-list">
+            <view class="benefit-row">
+              <view class="benefit-icon-shell">
+                <image
+                  class="benefit-icon"
+                  src="/static/me-icons/paw.png"
+                  mode="aspectFit"
+                />
+              </view>
+              <view class="benefit-copy">
+                <text class="benefit-name">专属狗狗档案与精准饭量</text>
+                <text class="benefit-desc">
+                  按体重与年龄自动算出每日食量与参考价格
+                </text>
+              </view>
+            </view>
+
+            <view class="benefit-row">
+              <view class="benefit-icon-shell">
+                <image
+                  class="benefit-icon"
+                  src="/static/me-icons/order-truck.png"
+                  mode="aspectFit"
+                />
+              </view>
+              <view class="benefit-copy">
+                <text class="benefit-name">实时查看鲜食、补剂与定制进度</text>
+                <text class="benefit-desc">
+                  冷链物流与定制食谱交付节点及时提醒
+                </text>
+              </view>
+            </view>
+
+            <view class="benefit-row">
+              <view class="benefit-icon-shell">
+                <image
+                  class="benefit-icon"
+                  src="/static/me-icons/menu-heart.png"
+                  mode="aspectFit"
+                />
+              </view>
+              <view class="benefit-copy">
+                <text class="benefit-name">收藏与复用专属食谱制作单</text>
+                <text class="benefit-desc">
+                  自己做或复购成品，一键调出上次配方
+                </text>
+              </view>
+            </view>
+          </view>
+        </view>
+
+        <view class="card menu-card">
+          <view
+            class="menu-row"
+            hover-class="row-hover"
+            @tap="handleContactService"
+          >
+            <view class="menu-left">
+              <view class="menu-icon-shell">
+                <image
+                  class="menu-icon"
+                  src="/static/me-icons/menu-chat.png"
+                  mode="aspectFit"
+                />
+              </view>
+              <text class="menu-label">联系 Seven爸爸</text>
+            </view>
+            <view class="menu-right">
+              <text class="menu-meta menu-meta--accent">售前咨询</text>
+              <text class="arrow">›</text>
+            </view>
+          </view>
+
+          <view
+            class="menu-row"
+            hover-class="row-hover"
+            @tap="handleOpenLegalSheet"
+          >
+            <view class="menu-left">
+              <view class="menu-icon-shell">
+                <image
+                  class="menu-icon"
+                  src="/static/me-icons/menu-sheet.png"
+                  mode="aspectFit"
+                />
+              </view>
+              <text class="menu-label">隐私政策与用户协议</text>
+            </view>
+            <view class="menu-right">
+              <text class="arrow">›</text>
+            </view>
+          </view>
+        </view>
       </view>
     </view>
 
     <!-- 已登录状态 -->
     <view v-else class="logged-in">
-      <view v-if="customerTestModeActive" class="customer-test-banner">
-        <text class="customer-test-title">当前为普通用户测试模式</text>
-        <text class="customer-test-action" @tap="exitCustomerTestMode">退出</text>
-      </view>
-
-      <view
-        v-if="profileLoadFailed"
-        class="profile-refresh-error"
-        @tap="retryLoadUserInfo"
-      >
-        <text>资料加载失败，点击重试</text>
-      </view>
-
-      <view
-        v-if="!userInfo.phone"
-        class="phone-bind-alert"
-        @tap="goToPhoneBind"
-      >
-        <view>
-          <text class="phone-bind-title">请尽快绑定手机号</text>
-          <text class="phone-bind-desc"
-            >绑定后可同步历史订单、宠物资料和售后记录。</text
-          >
-        </view>
-        <text class="phone-bind-action">去绑定</text>
-      </view>
-
-      <view class="user-profile-section" @tap="editProfile">
-        <image
-          class="user-avatar"
-          :src="resolveUserAvatarSrc(userInfo.avatarUrl)"
-          mode="aspectFill"
-        ></image>
-        <text class="user-nickname">{{ userInfo.nickname || "用户" }}</text>
-        <text class="edit-hint">点击编辑资料</text>
-      </view>
-
-      <view class="mall-section">
-        <view class="mall-section-header">
-          <text class="mall-section-title">我的商城</text>
-          <text class="mall-section-link" @tap="goToOrders('ALL')"
-            >全部订单</text
-          >
-        </view>
-        <text
-          v-if="orderSummaryError"
-          class="mall-summary-error"
-          @tap="loadOrderSummary"
-        >
-          订单数量加载失败，点击重试
-        </text>
-        <view class="mall-shortcuts">
-          <view
-            class="mall-shortcut mall-shortcut-payment"
-            @tap="goToOrders('PENDING_PAYMENT')"
-          >
-            <text
-              v-if="orderCounts.pendingPayment > 0"
-              class="shortcut-badge"
-              >{{ orderCounts.pendingPayment }}</text
-            >
-            <view class="shortcut-icon-shell">
-              <image
-                class="shortcut-icon-image"
-                src="/static/mall/payment.png"
-                mode="aspectFit"
-              />
-            </view>
-            <text class="shortcut-text">待付款</text>
-          </view>
-          <view
-            class="mall-shortcut mall-shortcut-production"
-            @tap="goToOrders('IN_PROGRESS')"
-          >
-            <text v-if="orderCounts.inProgress > 0" class="shortcut-badge">{{
-              orderCounts.inProgress
-            }}</text>
-            <view class="shortcut-icon-shell">
-              <image
-                class="shortcut-icon-image"
-                src="/static/ui-icons/production.png"
-                mode="aspectFit"
-              />
-            </view>
-            <text class="shortcut-text">制作中</text>
-          </view>
-          <view
-            class="mall-shortcut mall-shortcut-shipping"
-            @tap="goToOrders('WAIT_RECEIVE')"
-          >
-            <text v-if="orderCounts.waitReceive > 0" class="shortcut-badge">{{
-              orderCounts.waitReceive
-            }}</text>
-            <view class="shortcut-icon-shell">
-              <image
-                class="shortcut-icon-image"
-                src="/static/mall/shipping.png"
-                mode="aspectFit"
-              />
-            </view>
-            <text class="shortcut-text">待收货</text>
-          </view>
-          <view
-            class="mall-shortcut mall-shortcut-received"
-            @tap="goToOrders('COMPLETED')"
-          >
-            <text v-if="orderCounts.received > 0" class="shortcut-badge">{{
-              orderCounts.received
-            }}</text>
-            <view class="shortcut-icon-shell">
-              <image
-                class="shortcut-icon-image"
-                src="/static/mall/received.png"
-                mode="aspectFit"
-              />
-            </view>
-            <text class="shortcut-text">已完成</text>
-          </view>
-          <view
-            class="mall-shortcut mall-shortcut-aftersale"
-            @tap="goToOrders('AFTERSALE')"
-          >
-            <text v-if="orderCounts.aftersale > 0" class="shortcut-badge">{{
-              orderCounts.aftersale
-            }}</text>
-            <view class="shortcut-icon-shell">
-              <image
-                class="shortcut-icon-image"
-                src="/static/mall/aftersale.png"
-                mode="aspectFit"
-              />
-            </view>
-            <text class="shortcut-text">售后中</text>
-          </view>
-        </view>
-      </view>
-
-      <!-- 基本信息板块 -->
-      <view class="info-section">
-        <view class="section-header">基本信息</view>
-
-        <view class="info-row" @tap="editNickname">
-          <view class="info-label">用户昵称</view>
-          <view class="info-value-wrapper">
-            <text class="info-value">{{ userInfo.nickname || "未设置" }}</text>
-            <text class="arrow">›</text>
-          </view>
-        </view>
-
-        <view class="info-row" @tap="editPhone">
-          <view class="info-label">手机号</view>
-          <view class="info-value-wrapper">
-            <text class="info-value">{{ userInfo.phone || "未设置" }}</text>
-            <text class="arrow">›</text>
-          </view>
-        </view>
-
-        <view class="info-row" @tap="handleTestIdentityHiddenTap">
-          <view class="info-label">账户ID</view>
-          <view class="info-value-wrapper">
-            <text class="info-value info-id">{{ userInfo.id }}</text>
-          </view>
-        </view>
-      </view>
-
-      <!-- 功能列表 -->
-      <view class="function-list">
-        <view class="function-item" @tap="goToDogList">
-          <text class="function-text">我的狗狗</text>
-          <text class="function-count">({{ userInfo.dogCount || 0 }}只)</text>
-        </view>
-
-        <!-- 还没有档案时给一个直接入口：原先「我的」页只能先进列表页才能建档 -->
-        <view
-          v-if="!userInfo.dogCount"
-          class="function-item"
-          @tap="goToDogCreate"
-        >
-          <text class="function-text">创建狗狗档案</text>
-          <text class="function-action">去创建 ›</text>
-        </view>
-
-        <view class="function-item" @tap="goToOrderList">
-          <text class="function-text">我的订单</text>
-          <text class="function-count">({{ totalOrderCount }}笔)</text>
-        </view>
-
-        <!--
-          消息（2026-10-18 加）。
-          底部只有 3 个 tab，塞不下第 4 个；消息是"被动来看"的，
-          不值得占 tab —— 放这里 + 首页铃铛两处就够。
-        -->
-        <view class="function-item" @tap="goToMessages">
-          <text class="function-text">消息</text>
-          <text v-if="unreadMessageCount > 0" class="function-badge">
-            {{ unreadMessageCount > 99 ? '99+' : unreadMessageCount }}
-          </text>
-          <text v-else class="function-count">(0条)</text>
-        </view>
-
-        <view class="function-item" @tap="goToAddressList">
-          <text class="function-text">收货地址</text>
-          <text class="function-count">({{ userInfo.addressCount || 0 }}个)</text>
-        </view>
-
-        <view class="function-item" @tap="goToDiySheetList">
-          <text class="function-text">我的制作单</text>
-          <text class="function-count"
-            >({{ userInfo.diySheetCount || 0 }}张)</text
-          >
-        </view>
-
-        <view class="function-item" @tap="goToFavoriteRecipes">
-          <text class="function-text">收藏的食谱</text>
-          <text class="function-count"
-            >({{ userInfo.favoriteRecipeCount || 0 }}个)</text
-          >
-        </view>
-
-        <!-- W2：只给已经用食谱设计器设计过食谱的用户看 -->
-        <view
-          v-if="shouldShowRecipeDesignerEntry"
-          class="function-item"
-          @tap="goToRecipeDesigner"
-        >
-          <text class="function-text">食谱设计</text>
-        </view>
-
-        <!--
-          2026-10-18 · 需求 2.10：**三种订单合并到一个入口**。
-
-          原来这里单独有一个「我的定制订单」—— 顾客要在「我的订单」和它之间来回切
-          才能看到自己全部的订单。定制单已经并进 `orders-list`（带类型筛选），
-          所以这个独立入口**取消**，只留一个「我的订单」。
-
-          想只看定制单：进「我的订单」→ 顶部选「定制」。
-        -->
-
-        <view class="function-item" @tap="goToFeedback">
-          <text class="function-text">建议反馈</text>
-        </view>
-
-      </view>
-
-      <view v-if="testIdentityPanelVisible && canUseTestIdentityPanel()" class="test-identity-panel">
-        <view class="section-header">测试身份</view>
-        <view class="test-identity-body">
-          <text class="test-identity-status">
-            {{ customerTestModeActive ? "当前为普通用户测试模式" : "当前为管理员模式" }}
-          </text>
-          <button
-            v-if="!customerTestModeActive"
-            class="test-identity-btn"
-            @tap="enterCustomerTestMode"
-          >
-            进入普通用户测试模式
-          </button>
-          <button
-            v-else
-            class="test-identity-btn secondary"
+      <!-- 顶部深墨绿紧凑个人名片 -->
+      <view class="hero-header">
+        <view v-if="customerTestModeActive" class="customer-test-banner">
+          <text class="customer-test-title">当前为普通用户测试模式</text>
+          <text
+            class="customer-test-action"
+            hover-class="tap-hover"
             @tap="exitCustomerTestMode"
           >
-            退出普通用户测试模式
-          </button>
-          <button
-            v-if="!customerTestModeActive"
-            class="test-identity-btn danger"
-            @tap="resetCustomerTestModeData"
-          >
-            重置测试用户数据
-          </button>
+            退出
+          </text>
+        </view>
+
+        <!-- 首次加载骨架（不盖全屏黑罩） -->
+        <view v-if="isInitialLoading" class="hero-skeleton">
+          <view class="skel-avatar" />
+          <view class="skel-lines">
+            <view class="skel-line skel-line--md" />
+            <view class="skel-line skel-line--sm" />
+          </view>
+        </view>
+
+        <view v-else class="hero-profile-row">
+          <image
+            class="user-avatar"
+            :src="resolveUserAvatarSrc(userInfo.avatarUrl)"
+            mode="aspectFill"
+            @tap="goToAccountSettings"
+          />
+
+          <view class="hero-identity">
+            <view
+              class="nickname-row"
+              hover-class="tap-hover"
+              @tap="goToAccountSettings"
+            >
+              <text class="user-nickname">{{ userInfo.nickname || "用户" }}</text>
+              <text class="nickname-arrow">›</text>
+            </view>
+
+            <text v-if="maskedPhone" class="user-phone">{{ maskedPhone }}</text>
+            <view
+              v-else
+              class="phone-bind-pill"
+              hover-class="tap-hover"
+              @tap="goToPhoneBind"
+            >
+              <text class="phone-bind-pill__text">
+                绑定手机号，同步历史订单与物流通知 ›
+              </text>
+            </view>
+          </view>
+
+          <view class="hero-actions">
+            <view
+              class="hero-icon-btn"
+              hover-class="tap-hover"
+              @tap="goToMessages"
+            >
+              <image
+                class="hero-icon"
+                src="/static/me-icons/bell.png"
+                mode="aspectFit"
+              />
+              <text v-if="unreadMessageCount > 0" class="hero-bell-badge">
+                {{ unreadMessageCount > 99 ? "99+" : unreadMessageCount }}
+              </text>
+            </view>
+
+            <view
+              class="hero-icon-btn"
+              hover-class="tap-hover"
+              @tap="goToAccountSettings"
+            >
+              <image
+                class="hero-icon"
+                src="/static/me-icons/settings.png"
+                mode="aspectFit"
+              />
+            </view>
+          </view>
         </view>
       </view>
 
-      <!-- 退出登录 -->
-      <view class="logout-section">
-        <button class="logout-btn" @tap="handleLogout">退出登录</button>
-      </view>
-    </view>
+      <view class="page-cards page-cards--overlap">
+        <view
+          v-if="profileLoadFailed"
+          class="profile-refresh-error"
+          hover-class="row-hover"
+          @tap="retryLoadUserInfo"
+        >
+          <text>资料加载失败，点击重试</text>
+        </view>
 
-    <!-- Loading -->
-    <view v-if="isLoading" class="loading-overlay">
-      <text class="loading-text">加载中...</text>
+        <!-- 首次加载卡片骨架 -->
+        <template v-if="isInitialLoading">
+          <view class="card skel-card">
+            <view class="skel-bar skel-bar--title" />
+            <view class="skel-bar skel-bar--tabs" />
+            <view class="skel-grid">
+              <view class="skel-box" />
+              <view class="skel-box" />
+              <view class="skel-box" />
+              <view class="skel-box" />
+              <view class="skel-box" />
+            </view>
+          </view>
+          <view class="card skel-card">
+            <view class="skel-bar skel-bar--title" />
+            <view class="skel-dog-row">
+              <view class="skel-pill" />
+              <view class="skel-pill" />
+            </view>
+          </view>
+        </template>
+
+        <template v-else>
+          <!-- 1. 我的订单（三类订单动态适配 + 活跃进度直达） -->
+          <view class="card orders-card">
+            <view class="card-header">
+              <view class="card-heading">
+                <view class="section-accent" />
+                <text class="card-title">我的订单</text>
+              </view>
+              <view
+                class="card-link"
+                hover-class="tap-hover"
+                @tap="goToOrders('ALL', selectedOrderType)"
+              >
+                <text class="card-link__text">{{ orderAllLinkText }}</text>
+                <text class="arrow">›</text>
+              </view>
+            </view>
+
+            <!-- 轻量品类切换（全部 / 鲜食 / 补剂 / 定制） -->
+            <view class="order-type-tabs">
+              <view
+                v-for="tab in orderTypeTabs"
+                :key="tab.value"
+                class="order-type-tab"
+                :class="{
+                  'order-type-tab--active': selectedOrderType === tab.value,
+                }"
+                @tap="selectOrderType(tab.value)"
+              >
+                <text class="order-type-tab__label">{{ tab.label }}</text>
+                <view
+                  v-if="tab.value !== 'ALL' && hasActiveTypeDot(tab.value)"
+                  class="order-type-tab__dot"
+                />
+              </view>
+            </view>
+
+            <text
+              v-if="orderSummaryError"
+              class="orders-summary-error"
+              @tap="loadOrderSummary"
+            >
+              订单数量加载失败，点击重试
+            </text>
+
+            <!-- 5 个快捷状态（随品类动态换词与图示；已完成不挂红点） -->
+            <view class="order-shortcuts">
+              <view
+                v-for="item in activeOrderShortcuts"
+                :key="item.status"
+                class="order-shortcut"
+                hover-class="tap-hover"
+                @tap="goToOrders(item.status, selectedOrderType)"
+              >
+                <view class="shortcut-icon-shell">
+                  <image
+                    class="shortcut-icon"
+                    :src="item.icon"
+                    mode="aspectFit"
+                  />
+                  <text v-if="item.showBadge" class="shortcut-badge">
+                    {{ item.count > 99 ? "99+" : item.count }}
+                  </text>
+                </view>
+                <text class="shortcut-label">{{ item.label }}</text>
+              </view>
+            </view>
+
+            <!-- 活跃订单最新进度直达条（无进行中订单时自动隐藏） -->
+            <view
+              v-if="activeSpotlight"
+              class="spotlight-bar"
+              hover-class="row-hover"
+              @tap="openSpotlightOrder"
+            >
+              <view class="spotlight-left">
+                <text
+                  class="spotlight-tag"
+                  :class="`spotlight-tag--${activeSpotlight.orderType}`"
+                >
+                  {{ activeSpotlight.tag }}
+                </text>
+                <text class="spotlight-text">{{ activeSpotlight.text }}</text>
+              </view>
+              <text class="spotlight-action">
+                {{ activeSpotlight.actionLabel }} ›
+              </text>
+            </view>
+          </view>
+
+          <!-- 2. 我的毛孩子 -->
+          <view class="card dogs-card">
+            <view class="card-header">
+              <view class="card-heading">
+                <view class="section-accent" />
+                <text class="card-title">我的毛孩子</text>
+                <text v-if="displayDogCount > 0" class="dogs-count">
+                  {{ displayDogCount }}只
+                </text>
+              </view>
+              <view
+                class="card-link"
+                hover-class="tap-hover"
+                @tap="goToDogList"
+              >
+                <text class="card-link__text">管理档案</text>
+                <text class="arrow">›</text>
+              </view>
+            </view>
+
+            <scroll-view
+              v-if="dogs.length > 0"
+              scroll-x
+              class="dog-scroll"
+              :show-scrollbar="false"
+            >
+              <view class="dog-scroll-inner">
+                <view
+                  v-for="dog in dogs"
+                  :key="dog.id"
+                  class="dog-chip"
+                  hover-class="tap-hover"
+                  @tap="goToDogDetail(dog.id)"
+                >
+                  <image
+                    class="dog-chip__avatar"
+                    :src="resolveDogAvatarSrc(dog.avatarUrl)"
+                    mode="aspectFill"
+                  />
+                  <view class="dog-chip__copy">
+                    <text class="dog-chip__name">{{ dog.name }}</text>
+                    <text v-if="getDogMeta(dog)" class="dog-chip__meta">
+                      {{ getDogMeta(dog) }}
+                    </text>
+                  </view>
+                </view>
+
+                <view
+                  class="dog-chip dog-chip--add"
+                  hover-class="tap-hover"
+                  @tap="goToDogCreate"
+                >
+                  <text class="dog-chip__plus">＋</text>
+                  <text class="dog-chip__add-text">添加狗狗</text>
+                </view>
+              </view>
+            </scroll-view>
+
+            <view
+              v-else-if="displayDogCount > 0"
+              class="empty-dog-card"
+              hover-class="row-hover"
+              @tap="goToDogList"
+            >
+              <view class="empty-dog-left">
+                <view class="empty-dog-icon-shell">
+                  <image
+                    class="empty-dog-icon"
+                    src="/static/me-icons/paw.png"
+                    mode="aspectFit"
+                  />
+                </view>
+                <view class="empty-dog-copy">
+                  <text class="empty-dog-title">
+                    查看 {{ displayDogCount }} 只狗狗的档案
+                  </text>
+                  <text class="empty-dog-desc">点击进入爱犬信息与健康记录</text>
+                </view>
+              </view>
+              <text class="empty-dog-btn">去查看</text>
+            </view>
+
+            <view
+              v-else
+              class="empty-dog-card"
+              hover-class="row-hover"
+              @tap="goToDogCreate"
+            >
+              <view class="empty-dog-left">
+                <view class="empty-dog-icon-shell">
+                  <image
+                    class="empty-dog-icon"
+                    src="/static/me-icons/paw.png"
+                    mode="aspectFit"
+                  />
+                </view>
+                <view class="empty-dog-copy">
+                  <text class="empty-dog-title">还没有狗狗档案</text>
+                  <text class="empty-dog-desc">
+                    建档后一键算出每日饭量与专属报价
+                  </text>
+                </view>
+              </view>
+              <text class="empty-dog-btn">去建档</text>
+            </view>
+          </view>
+
+          <!-- 3. 我的食谱与常用 -->
+          <view class="card menu-card">
+            <view class="menu-group-header">
+              <view class="section-accent" />
+              <text class="menu-group-title">我的食谱与常用</text>
+            </view>
+
+            <view
+              class="menu-row"
+              hover-class="row-hover"
+              @tap="goToDiySheetList"
+            >
+              <view class="menu-left">
+                <view class="menu-icon-shell">
+                  <image
+                    class="menu-icon"
+                    src="/static/me-icons/menu-sheet.png"
+                    mode="aspectFit"
+                  />
+                </view>
+                <text class="menu-label">我的制作单</text>
+              </view>
+              <view class="menu-right">
+                <text class="menu-meta">{{ userInfo.diySheetCount || 0 }}张</text>
+                <text class="arrow">›</text>
+              </view>
+            </view>
+
+            <view
+              class="menu-row"
+              hover-class="row-hover"
+              @tap="goToFavoriteRecipes"
+            >
+              <view class="menu-left">
+                <view class="menu-icon-shell">
+                  <image
+                    class="menu-icon"
+                    src="/static/me-icons/menu-heart.png"
+                    mode="aspectFit"
+                  />
+                </view>
+                <text class="menu-label">收藏的食谱</text>
+              </view>
+              <view class="menu-right">
+                <text class="menu-meta">
+                  {{ userInfo.favoriteRecipeCount || 0 }}个
+                </text>
+                <text class="arrow">›</text>
+              </view>
+            </view>
+
+            <view
+              class="menu-row"
+              hover-class="row-hover"
+              @tap="goToAddressList"
+            >
+              <view class="menu-left">
+                <view class="menu-icon-shell">
+                  <image
+                    class="menu-icon"
+                    src="/static/me-icons/menu-pin.png"
+                    mode="aspectFit"
+                  />
+                </view>
+                <text class="menu-label">收货地址</text>
+              </view>
+              <view class="menu-right">
+                <text class="menu-meta">{{ userInfo.addressCount || 0 }}个</text>
+                <text class="arrow">›</text>
+              </view>
+            </view>
+
+            <!-- W2：只给已经用食谱设计器设计过食谱的用户看 -->
+            <view
+              v-if="shouldShowRecipeDesignerEntry"
+              class="menu-row"
+              hover-class="row-hover"
+              @tap="goToRecipeDesigner"
+            >
+              <view class="menu-left">
+                <view class="menu-icon-shell">
+                  <image
+                    class="menu-icon"
+                    src="/static/me-icons/menu-designer.png"
+                    mode="aspectFit"
+                  />
+                </view>
+                <text class="menu-label">食谱设计</text>
+              </view>
+              <view class="menu-right">
+                <text class="arrow">›</text>
+              </view>
+            </view>
+          </view>
+
+          <!-- 4. 帮助与服务 -->
+          <view class="card menu-card">
+            <view class="menu-group-header">
+              <view class="section-accent" />
+              <text class="menu-group-title">帮助与服务</text>
+            </view>
+
+            <view
+              class="menu-row"
+              hover-class="row-hover"
+              @tap="handleContactService"
+            >
+              <view class="menu-left">
+                <view class="menu-icon-shell">
+                  <image
+                    class="menu-icon"
+                    src="/static/me-icons/menu-chat.png"
+                    mode="aspectFit"
+                  />
+                </view>
+                <text class="menu-label">联系 Seven爸爸</text>
+              </view>
+              <view class="menu-right">
+                <text class="menu-meta menu-meta--accent">在线咨询</text>
+                <text class="arrow">›</text>
+              </view>
+            </view>
+
+            <view
+              class="menu-row"
+              hover-class="row-hover"
+              @tap="goToMessages"
+            >
+              <view class="menu-left">
+                <view class="menu-icon-shell">
+                  <image
+                    class="menu-icon"
+                    src="/static/me-icons/menu-msg.png"
+                    mode="aspectFit"
+                  />
+                </view>
+                <text class="menu-label">消息中心</text>
+              </view>
+              <view class="menu-right">
+                <text v-if="unreadMessageCount > 0" class="menu-badge">
+                  {{ unreadMessageCount > 99 ? "99+" : unreadMessageCount }}
+                </text>
+                <text v-else class="menu-meta">暂无未读</text>
+                <text class="arrow">›</text>
+              </view>
+            </view>
+
+            <view
+              class="menu-row"
+              hover-class="row-hover"
+              @tap="goToFeedback"
+            >
+              <view class="menu-left">
+                <view class="menu-icon-shell">
+                  <image
+                    class="menu-icon"
+                    src="/static/me-icons/menu-feedback.png"
+                    mode="aspectFit"
+                  />
+                </view>
+                <text class="menu-label">建议反馈</text>
+              </view>
+              <view class="menu-right">
+                <text class="arrow">›</text>
+              </view>
+            </view>
+          </view>
+        </template>
+      </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { onShow } from "@dcloudio/uni-app";
+import { onPullDownRefresh, onShow } from "@dcloudio/uni-app";
 import {
   AUTH_EXPIRED_EVENT,
-  getToken,
   clearToken,
+  getToken,
   request,
 } from "../../utils/api";
 import { resolveUserAvatarSrc } from "../../utils/user-profile";
 import { refreshCurrentTabBar } from '../../utils/tabbar';
-import { fetchUnreadMessageCount } from '@/api/messages';
-import { storeUnreadMessageCount } from '@/utils/unread-message-badge';
-import { navigateToDogCreate } from '../../utils/dog-profile-entry';
-import { useRecipeDesignerEntry } from '../../utils/recipe-designer-entry';
+import { fetchUnreadMessageCount } from "@/api/messages";
+import { storeUnreadMessageCount } from "@/utils/unread-message-badge";
+import { navigateToDogCreate } from "../../utils/dog-profile-entry";
+import { resolveDogProfileEntryRoute } from "../../utils/dog-profile-form";
+import { resolveDogAvatarSrc } from "../../utils/dog-avatar";
+import { useRecipeDesignerEntry } from "../../utils/recipe-designer-entry";
 import {
-  applyCustomerTestModeSession,
+  clearAllCustomerSessionStorage,
   getCustomerTestModeState,
   restoreAdminSessionFromCustomerTestMode,
 } from "../../utils/customer-test-mode";
+import {
+  defaultCustomerServiceConfig,
+  getCustomerServiceConfig,
+  openCustomerServiceChat,
+  type CustomerServiceConfig,
+} from "../../utils/customer-service";
+import {
+  ME_ORDER_TYPE_TABS,
+  buildOrdersListUrl,
+  createEmptyOrderSummary,
+  formatDogMetaShort,
+  getOrderAllLinkText,
+  getOrderShortcutsForType,
+  getSpotlightForType,
+  hasActiveOrdersForType,
+  maskPhoneNumber,
+  normalizeOrderSummary,
+  resolveSpotlightUrl,
+  type MeOrderStatusKey,
+  type MeOrderSummaryData,
+  type MeOrderType,
+} from "../../utils/me-orders";
 
 interface UserInfo {
   id: string;
@@ -336,25 +666,41 @@ interface UserInfo {
   avatarUrl?: string;
   role: string;
   dogCount: number;
-  /** 鲜食订单数（后端 orderCount 只数鲜食） */
   orderCount: number;
-  /** 补剂订单数；老接口可能没有这个字段 */
   supplementOrderCount?: number;
   addressCount: number;
   diySheetCount: number;
   favoriteRecipeCount: number;
 }
 
+interface MeDogCard {
+  id: string;
+  name: string;
+  avatarUrl?: string | null;
+  currentWeightKg?: number | null;
+  birthday?: string | null;
+}
+
 const isLoggedIn = ref(Boolean(getToken()));
-const isLoading = ref(false);
-/** 资料刷新失败：有 token 时不要直接变成未登录，给重试 */
+const isInitialLoading = ref(false);
 const profileLoadFailed = ref(false);
-/** 三类订单汇总（2026-10-25） */
-const orderSummaryTotal = ref(0);
+const orderSummary = ref<MeOrderSummaryData>(createEmptyOrderSummary());
 const orderSummaryLoaded = ref(false);
 const orderSummaryError = ref(false);
+const selectedOrderType = ref<MeOrderType>("ALL");
+const dogs = ref<MeDogCard[]>([]);
+const unreadMessageCount = ref(0);
+const customerTestModeActive = ref(false);
+const exitingTestMode = ref(false);
+const customerServiceConfig = ref<CustomerServiceConfig>({
+  ...defaultCustomerServiceConfig,
+});
+
 let profileRequestSeq = 0;
 let summaryRequestSeq = 0;
+let dogsRequestSeq = 0;
+let lastLoadedToken = "";
+
 const userInfo = ref<UserInfo>({
   id: "",
   role: "CUSTOMER",
@@ -366,80 +712,63 @@ const userInfo = ref<UserInfo>({
   favoriteRecipeCount: 0,
 });
 
-/**
- * 「我的订单 (N笔)」要数三类订单。
- *
- * 后端 orderCount 只数鲜食（它的语义不能动：账号迁移拿它判断"有没有需要搬的
- * 数据"），补剂有 supplementOrderCount；定制单没有并入 userInfo。
- * 所以以 `/orders/summary` 的三类总数优先，汇总还没回来时才用旧的鲜食+补剂兜底。
- */
-const totalOrderCount = computed(() => {
-  if (orderSummaryLoaded.value) return orderSummaryTotal.value;
-  return (
+const orderTypeTabs = ME_ORDER_TYPE_TABS;
+
+const maskedPhone = computed(() => maskPhoneNumber(userInfo.value.phone));
+
+const fallbackTotalOrderCount = computed(
+  () =>
     (userInfo.value.orderCount || 0) +
-    (userInfo.value.supplementOrderCount || 0)
-  );
-});
+    (userInfo.value.supplementOrderCount || 0),
+);
 
-const orderCounts = ref({
-  pendingPayment: 0,
-  inProgress: 0,
-  waitReceive: 0,
-  received: 0,
-  aftersale: 0,
-});
-const testIdentityPanelVisible = ref(false);
-const customerTestModeActive = ref(false);
+const orderAllLinkText = computed(() =>
+  getOrderAllLinkText(
+    selectedOrderType.value,
+    orderSummary.value,
+    fallbackTotalOrderCount.value,
+    orderSummaryLoaded.value,
+  ),
+);
 
-// 标志位：防止更新后立即重新加载
-let isJustUpdated = false;
-let updateTimer: NodeJS.Timeout | null = null;
-let testIdentityTapCount = 0;
-let testIdentityTapTimer: ReturnType<typeof setTimeout> | null = null;
+const activeOrderShortcuts = computed(() =>
+  getOrderShortcutsForType(selectedOrderType.value, orderSummary.value),
+);
+
+const activeSpotlight = computed(() =>
+  getSpotlightForType(selectedOrderType.value, orderSummary.value),
+);
+
+const displayDogCount = computed(() =>
+  dogs.value.length > 0 ? dogs.value.length : userInfo.value.dogCount || 0,
+);
+
+function hasActiveTypeDot(orderType: MeOrderType): boolean {
+  return hasActiveOrdersForType(orderType, orderSummary.value);
+}
+
+function selectOrderType(orderType: MeOrderType) {
+  selectedOrderType.value = orderType;
+}
+
+function getDogMeta(dog: MeDogCard): string {
+  return formatDogMetaShort(dog);
+}
 
 function refreshCustomerTestModeState() {
   customerTestModeActive.value = getCustomerTestModeState().active;
 }
 
-function canUseTestIdentityPanel() {
-  return userInfo.value.role === "ADMIN" || customerTestModeActive.value;
+function isAuthError(error: unknown): boolean {
+  const message = String((error as { message?: string })?.message || error || "");
+  return message.includes("Authentication required") || message.includes("401");
 }
 
-function handleTestIdentityHiddenTap() {
-  if (!canUseTestIdentityPanel()) return;
-
-  testIdentityTapCount += 1;
-  if (testIdentityTapTimer) {
-    clearTimeout(testIdentityTapTimer);
-  }
-  testIdentityTapTimer = setTimeout(() => {
-    testIdentityTapCount = 0;
-    testIdentityTapTimer = null;
-  }, 1500);
-
-  if (testIdentityTapCount >= 5) {
-    testIdentityPanelVisible.value = true;
-    testIdentityTapCount = 0;
-  }
-}
-
-function isAuthError(error: any): boolean {
-  const message = String(error?.message || error || '');
-  return message.includes('Authentication required') || message.includes('401');
-}
-
-// 加载用户信息
 async function loadUserInfo() {
-  // 如果刚刚更新过，跳过这次加载
-  if (isJustUpdated) {
-    return;
-  }
-
   const seq = ++profileRequestSeq;
-  // 首屏没有资料时才盖全屏；从别的页面回来只静默刷新，不整页黑一下
   const isInitialLoad = !userInfo.value.id;
   if (isInitialLoad) {
-    isLoading.value = true;
+    isInitialLoading.value = true;
   }
   profileLoadFailed.value = false;
 
@@ -447,7 +776,6 @@ async function loadUserInfo() {
     const res = await request({
       url: "/users/me",
       method: "GET",
-      // 登录态失效由页面切到“未登录”表达，不在这里弹“请先登录”
       suppressErrorToast: true,
     });
 
@@ -465,23 +793,16 @@ async function loadUserInfo() {
     if (isAuthError(error)) {
       clearUserSessionState();
     } else {
-      // 网络/服务异常不能把有 token 的人直接当成未登录
       console.error("加载用户信息失败:", error);
       profileLoadFailed.value = true;
     }
   } finally {
     if (seq === profileRequestSeq && isInitialLoad) {
-      isLoading.value = false;
+      isInitialLoading.value = false;
     }
   }
 }
 
-/**
- * 三类订单统一汇总（2026-10-25）。
- *
- * 不再只查鲜食 `/orders`；否则定制的待付款、制作中、退款审核中，
- * 以及补剂的待付款、分装中都不会进角标，点和数字对不上。
- */
 async function loadOrderSummary() {
   const seq = ++summaryRequestSeq;
   orderSummaryError.value = false;
@@ -500,20 +821,7 @@ async function loadOrderSummary() {
       return;
     }
 
-    const data = res.data as Record<string, unknown>;
-    const number = (value: unknown) => {
-      const parsed = Number(value);
-      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-    };
-
-    orderCounts.value = {
-      pendingPayment: number(data.pendingPayment),
-      inProgress: number(data.inProgress),
-      waitReceive: number(data.waitReceive),
-      received: number(data.completed),
-      aftersale: number(data.aftersale),
-    };
-    orderSummaryTotal.value = number(data.total);
+    orderSummary.value = normalizeOrderSummary(res.data);
     orderSummaryLoaded.value = true;
     orderSummaryError.value = false;
   } catch (error) {
@@ -523,18 +831,46 @@ async function loadOrderSummary() {
   }
 }
 
-/**
- * 彻底清掉当前账号的页面状态。
- *
- * 退出登录、401、测试模式恢复失败都走这里；否则换账号后
- * 上一位用户的未读红点、订单角标、食谱设计入口、测试面板会残留。
- */
-function clearUserSessionState() {
+async function loadDogs() {
+  const seq = ++dogsRequestSeq;
+  try {
+    const res = await request({
+      url: "/dogs",
+      method: "GET",
+      quiet: true,
+      suppressErrorToast: true,
+    } as any);
+    if (seq !== dogsRequestSeq) return;
+    if (res.code === 0 && Array.isArray(res.data)) {
+      dogs.value = res.data;
+    }
+  } catch (error) {
+    if (seq !== dogsRequestSeq) return;
+    if (isAuthError(error)) {
+      clearUserSessionState();
+    } else {
+      console.warn("[Me Page] Load dogs failed:", error);
+    }
+  }
+}
+
+async function refreshUnreadMessages() {
+  if (!getToken()) {
+    unreadMessageCount.value = storeUnreadMessageCount(0);
+    refreshCurrentTabBar();
+    return;
+  }
+  unreadMessageCount.value = storeUnreadMessageCount(
+    await fetchUnreadMessageCount(),
+  );
+  refreshCurrentTabBar();
+}
+
+function resetAccountScopedData() {
   profileRequestSeq += 1;
   summaryRequestSeq += 1;
+  dogsRequestSeq += 1;
 
-  isLoggedIn.value = false;
-  isLoading.value = false;
   profileLoadFailed.value = false;
   userInfo.value = {
     id: "",
@@ -546,162 +882,42 @@ function clearUserSessionState() {
     diySheetCount: 0,
     favoriteRecipeCount: 0,
   };
-  orderCounts.value = {
-    pendingPayment: 0,
-    inProgress: 0,
-    waitReceive: 0,
-    received: 0,
-    aftersale: 0,
-  };
-  orderSummaryTotal.value = 0;
+  orderSummary.value = createEmptyOrderSummary();
   orderSummaryLoaded.value = false;
   orderSummaryError.value = false;
-  unreadMessageCount.value = storeUnreadMessageCount(0);
-  testIdentityPanelVisible.value = false;
-  customerTestModeActive.value = false;
-  testIdentityTapCount = 0;
+  selectedOrderType.value = "ALL";
+  dogs.value = [];
+}
 
-  isJustUpdated = false;
-  if (updateTimer) {
-    clearTimeout(updateTimer);
-    updateTimer = null;
-  }
-  if (testIdentityTapTimer) {
-    clearTimeout(testIdentityTapTimer);
-    testIdentityTapTimer = null;
-  }
+function clearUserSessionState() {
+  lastLoadedToken = "";
+  resetAccountScopedData();
+
+  isLoggedIn.value = false;
+  isInitialLoading.value = false;
+  unreadMessageCount.value = storeUnreadMessageCount(0);
+  customerTestModeActive.value = false;
+  exitingTestMode.value = false;
 
   resetRecipeDesignerEntry();
   refreshCurrentTabBar();
 }
 
 function retryLoadUserInfo() {
-  isJustUpdated = false;
   profileLoadFailed.value = false;
   void loadUserInfo();
 }
 
-// 跳转登录页
 function goToLogin() {
   uni.navigateTo({
-    url: "/pages/login/index",
+    url: "/pages/login/index?redirect=%2Fpages%2Fme%2Findex",
   });
 }
 
-// 跳转狗狗列表
-async function goToDogList() {
+function goToAccountSettings() {
   uni.navigateTo({
-    url: "/pages/dog-profile-list/index",
+    url: "/pages/account-settings/index",
   });
-}
-
-// 直接建档（统一入口：带来源埋点，建档成功后回到「我的」页）
-function goToDogCreate() {
-  navigateToDogCreate({ source: 'my_page' })
-}
-
-/**
- * 未读消息数（2026-10-18）。
- *
- * 失败静默给 0 —— 红点拿不到不该打扰顾客。
- * onShow 时刷新，从消息页返回要立刻变。
- */
-const unreadMessageCount = ref(0)
-async function refreshUnreadMessages() {
-  if (!uni.getStorageSync('token')) {
-    unreadMessageCount.value = storeUnreadMessageCount(0)
-    refreshCurrentTabBar()
-    return
-  }
-  unreadMessageCount.value = storeUnreadMessageCount(
-    await fetchUnreadMessageCount(),
-  )
-  refreshCurrentTabBar()
-}
-
-function goToMessages() {
-  uni.navigateTo({ url: '/pages/messages/index' })
-}
-
-// 跳转订单列表
-function goToOrderList() {
-  uni.navigateTo({
-    url: '/pages/orders-list/index'
-  })
-}
-
-// 跳转地址列表
-function goToAddressList() {
-  uni.navigateTo({
-    url: '/pages/address-list/index'
-  })
-}
-
-// 跳转我的制作单列表
-async function goToDiySheetList() {
-  uni.navigateTo({
-    url: "/pages/diy-sheet-list/index",
-  });
-}
-
-// 跳转收藏的食谱列表
-async function goToFavoriteRecipes() {
-  uni.navigateTo({
-    url: "/pages/favorite-recipes/index",
-  });
-}
-
-async function goToRecipeDesigner() {
-  uni.navigateTo({
-    url: "/pages/recipe-designer/list",
-  });
-}
-
-async function goToFeedback() {
-  uni.navigateTo({
-    url: "/pages/feedback-list/index",
-  });
-}
-
-async function goToOrders(status = "ALL") {
-  uni.navigateTo({
-    url: `/pages/orders-list/index?status=${encodeURIComponent(status)}`,
-  });
-}
-
-// 编辑资料（头像和昵称）
-function editProfile() {
-  uni.navigateTo({
-    url: "/pages/profile-setup/index",
-  });
-}
-
-// 编辑昵称
-function editNickname() {
-  uni.showModal({
-    title: "修改昵称",
-    editable: true,
-    placeholderText: userInfo.value.nickname || "请输入昵称",
-    success: async (res) => {
-      if (res.confirm && res.content) {
-        const nickname = res.content.trim();
-        if (nickname.length < 1 || nickname.length > 20) {
-          uni.showToast({
-            title: "昵称长度必须在1-20个字符之间",
-            icon: "none",
-          });
-          return;
-        }
-
-        await updateUserInfo({ nickname });
-      }
-    },
-  });
-}
-
-// 编辑手机号
-function editPhone() {
-  goToPhoneBind();
 }
 
 function goToPhoneBind() {
@@ -710,157 +926,117 @@ function goToPhoneBind() {
   });
 }
 
-async function enterCustomerTestMode() {
-  isLoading.value = true;
-  try {
-    const res = await request({
-      url: "/admin/test-identity/customer-mode",
-      method: "POST",
-    });
-    if (res.code !== 0 || !res.data?.token || !res.data?.user) {
-      throw new Error(res.message || "进入测试模式失败");
-    }
-    applyCustomerTestModeSession({
-      token: res.data.token,
-      user: res.data.user,
-    });
-    uni.showToast({ title: "已进入普通用户测试模式", icon: "success" });
-    setTimeout(() => {
-      uni.switchTab({ url: "/pages/home/index" });
-    }, 500);
-  } catch (error: any) {
-    uni.showToast({
-      title: error?.message || "进入测试模式失败",
-      icon: "none",
-    });
-  } finally {
-    isLoading.value = false;
-  }
+function goToOrders(
+  status: MeOrderStatusKey | "ALL" = "ALL",
+  orderType: MeOrderType = selectedOrderType.value,
+) {
+  uni.navigateTo({
+    url: buildOrdersListUrl(status, orderType),
+  });
+}
+
+function openSpotlightOrder() {
+  if (!activeSpotlight.value) return;
+  uni.navigateTo({
+    url: resolveSpotlightUrl(activeSpotlight.value),
+  });
+}
+
+function goToDogList() {
+  uni.navigateTo({
+    url: "/pages/dog-profile-list/index",
+  });
+}
+
+function goToDogDetail(dogId: string) {
+  uni.navigateTo({
+    url: resolveDogProfileEntryRoute(dogId),
+  });
+}
+
+function goToDogCreate() {
+  navigateToDogCreate({ source: "my_page" });
+}
+
+function goToMessages() {
+  uni.navigateTo({ url: "/pages/messages/index" });
+}
+
+function goToAddressList() {
+  uni.navigateTo({
+    url: "/pages/address-list/index",
+  });
+}
+
+function goToDiySheetList() {
+  uni.navigateTo({
+    url: "/pages/diy-sheet-list/index",
+  });
+}
+
+function goToFavoriteRecipes() {
+  uni.navigateTo({
+    url: "/pages/favorite-recipes/index",
+  });
+}
+
+function goToRecipeDesigner() {
+  uni.navigateTo({
+    url: "/pages/recipe-designer/list",
+  });
+}
+
+function goToFeedback() {
+  uni.navigateTo({
+    url: "/pages/feedback-list/index",
+  });
+}
+
+async function handleContactService() {
+  const cfg = await getCustomerServiceConfig();
+  customerServiceConfig.value = cfg;
+  openCustomerServiceChat(cfg, {
+    sourceType: "GENERAL",
+    path: "/pages/me/index",
+  });
+}
+
+function handleOpenLegalSheet() {
+  uni.showActionSheet({
+    itemList: ["《隐私政策》", "《用户协议》"],
+    success: (res) => {
+      if (res.tapIndex === 0) {
+        uni.navigateTo({ url: "/pages/privacy/index" });
+      } else if (res.tapIndex === 1) {
+        uni.navigateTo({ url: "/pages/terms/index" });
+      }
+    },
+  });
 }
 
 function exitCustomerTestMode() {
+  if (exitingTestMode.value) return;
+  exitingTestMode.value = true;
+  customerTestModeActive.value = false;
+
   const restored = restoreAdminSessionFromCustomerTestMode();
+  resetRecipeDesignerEntry();
   if (!restored) {
     clearToken();
+    clearAllCustomerSessionStorage();
     clearUserSessionState();
     uni.showToast({ title: "请重新登录管理员账号", icon: "none" });
     setTimeout(() => {
+      exitingTestMode.value = false;
       uni.navigateTo({ url: "/pages/login/index" });
     }, 500);
     return;
   }
   uni.showToast({ title: "已恢复管理员身份", icon: "success" });
   setTimeout(() => {
+    exitingTestMode.value = false;
     uni.switchTab({ url: "/pages/home/index" });
   }, 500);
-}
-
-async function resetCustomerTestModeData() {
-  uni.showModal({
-    title: "重置测试数据",
-    content: "只会清理固定普通用户测试号的食谱设计数据，确定继续吗？",
-    confirmText: "重置",
-    confirmColor: "#d92d20",
-    success: async (modalResult) => {
-      if (!modalResult.confirm) return;
-      isLoading.value = true;
-      try {
-        const res = await request({
-          url: "/admin/test-identity/customer-mode/reset",
-          method: "POST",
-        });
-        if (res.code !== 0) {
-          throw new Error(res.message || "重置失败");
-        }
-        uni.showToast({ title: "已重置测试数据", icon: "success" });
-      } catch (error: any) {
-        uni.showToast({
-          title: error?.message || "重置失败",
-          icon: "none",
-        });
-      } finally {
-        isLoading.value = false;
-      }
-    },
-  });
-}
-
-// 更新用户信息
-async function updateUserInfo(data: { nickname?: string; phone?: string }) {
-  // 让正在飞的 /users/me 结果作废，避免旧资料覆盖刚改的昵称
-  profileRequestSeq += 1;
-  isLoading.value = true;
-  try {
-    const res = await request({
-      url: "/users/me",
-      method: "PUT",
-      data,
-    });
-
-    if (res.code === 0) {
-      // 使用后端返回的完整用户信息更新本地状态
-      userInfo.value = res.data;
-      isLoggedIn.value = true;
-      profileLoadFailed.value = false;
-
-      // 设置标志位，防止 onShow 触发的 loadUserInfo 覆盖刚更新的数据
-      isJustUpdated = true;
-
-      // 清除之前的定时器
-      if (updateTimer) {
-        clearTimeout(updateTimer);
-      }
-
-      // 2秒后重置标志位，允许正常加载
-      updateTimer = setTimeout(() => {
-        isJustUpdated = false;
-        updateTimer = null;
-      }, 2000);
-
-      uni.showToast({
-        title: "更新成功",
-        icon: "success",
-      });
-    } else {
-      uni.showToast({
-        title: res.message || "更新失败",
-        icon: "none",
-      });
-    }
-  } catch (error) {
-    console.error("更新用户信息失败:", error);
-    uni.showToast({
-      title: "网络错误",
-      icon: "none",
-    });
-  } finally {
-    isLoading.value = false;
-  }
-}
-
-// 退出登录
-function handleLogout() {
-  uni.showModal({
-    title: "提示",
-    content: "确定要退出登录吗？",
-    success: (res) => {
-      if (res.confirm) {
-        clearToken();
-        clearUserSessionState();
-        uni.showToast({
-          title: "已退出登录",
-          icon: "success",
-        });
-
-        // 退出登录后切换到首页tab
-        setTimeout(() => {
-          uni.switchTab({
-            url: "/pages/home/index",
-          });
-        }, 500);
-      }
-    },
-  });
 }
 
 const {
@@ -869,45 +1045,70 @@ const {
   resetRecipeDesignerEntry,
 } = useRecipeDesignerEntry();
 
-/**
- * 401 时 API 层已清 token；我的页要立刻切到未登录，不能等下一次 onShow。
- */
 function handleAuthExpired() {
   clearUserSessionState();
 }
 
 onMounted(() => {
   uni.$on(AUTH_EXPIRED_EVENT, handleAuthExpired);
+  void getCustomerServiceConfig().then((cfg) => {
+    customerServiceConfig.value = cfg;
+  });
 });
 
 onUnmounted(() => {
   uni.$off(AUTH_EXPIRED_EVENT, handleAuthExpired);
-  if (updateTimer) {
-    clearTimeout(updateTimer);
-    updateTimer = null;
-  }
-  if (testIdentityTapTimer) {
-    clearTimeout(testIdentityTapTimer);
-    testIdentityTapTimer = null;
-  }
 });
 
 onShow(() => {
   refreshCurrentTabBar();
   refreshCustomerTestModeState();
-  // 从消息页返回时红点要立刻变（失败静默给 0，不打扰顾客）
   void refreshUnreadMessages();
 
-  // 先看 token，再打受保护接口 —— 没有 token 时不发请求，避免无意义的 401
   const token = getToken();
   if (!token) {
     clearUserSessionState();
     return;
   }
 
+  const tokenChanged = Boolean(lastLoadedToken && lastLoadedToken !== token);
+  lastLoadedToken = token;
+  if (tokenChanged) {
+    resetAccountScopedData();
+    resetRecipeDesignerEntry();
+  }
+
+  isLoggedIn.value = true;
   void loadRecipeDesignerEntry();
-  loadUserInfo();
-  loadOrderSummary();
+  void loadUserInfo();
+  void loadOrderSummary();
+  void loadDogs();
+});
+
+onPullDownRefresh(async () => {
+  try {
+    refreshCustomerTestModeState();
+    const token = getToken();
+    if (!token) {
+      clearUserSessionState();
+      return;
+    }
+    const tokenChanged = Boolean(lastLoadedToken && lastLoadedToken !== token);
+    lastLoadedToken = token;
+    if (tokenChanged) {
+      resetAccountScopedData();
+      resetRecipeDesignerEntry();
+    }
+    await Promise.all([
+      loadUserInfo(),
+      loadOrderSummary(),
+      loadDogs(),
+      refreshUnreadMessages(),
+      loadRecipeDesignerEntry(true),
+    ]);
+  } finally {
+    uni.stopPullDownRefresh();
+  }
 });
 </script>
 
@@ -915,46 +1116,84 @@ onShow(() => {
 .me-container {
   min-height: 100vh;
   background: #f0f3e9;
-  padding-bottom: 120rpx; /* 避开底部导航栏 */
+  padding-bottom: calc(140rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
 }
 
-/* ===== 提示条（12rpx 徽章圆角档） ===== */
-.phone-bind-alert {
-  margin: 24rpx;
-  padding: 24rpx;
-  border-radius: 12rpx;
-  background: #f6efe0;
-  border: 1rpx solid rgba(176, 141, 79, 0.35);
+.tap-hover {
+  opacity: 0.78;
+}
+
+.row-hover {
+  background: #f2f5e8;
+}
+
+/* ===== 顶部深墨绿品牌区 ===== */
+.hero-header,
+.guest-hero {
+  background: linear-gradient(160deg, #2b5040 0%, #1e3a2f 70%, #183026 100%);
+  border-radius: 0 0 44rpx 44rpx;
+  box-shadow: 0 14rpx 36rpx rgba(20, 41, 31, 0.2);
+}
+
+.hero-header {
+  padding: 16rpx 32rpx 64rpx;
+}
+
+.guest-hero {
+  padding: 32rpx 40rpx 76rpx;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: 20rpx;
+  text-align: center;
 }
 
-.profile-refresh-error {
-  margin: 24rpx;
-  padding: 18rpx 24rpx;
-  border-radius: 12rpx;
-  background: #f6efe0;
-  border: 1rpx solid rgba(176, 141, 79, 0.4);
-  color: #8a6b33;
+.guest-avatar {
+  width: 128rpx;
+  height: 128rpx;
+  border-radius: 50%;
+  border: 3rpx solid rgba(216, 188, 133, 0.75);
+  background: #24493a;
+  box-shadow: 0 10rpx 24rpx rgba(12, 26, 20, 0.28);
+}
+
+.guest-title {
+  margin-top: 24rpx;
+  font-size: 36rpx;
+  font-weight: 700;
+  color: #f3eddd;
+}
+
+.guest-subtitle {
+  margin-top: 10rpx;
   font-size: 24rpx;
+  color: rgba(243, 237, 221, 0.74);
   line-height: 1.5;
 }
 
-.mall-summary-error {
-  display: block;
-  margin: -16rpx 0 18rpx;
-  color: #8a6b33;
-  font-size: 22rpx;
-  text-align: right;
+.guest-login-btn {
+  margin-top: 32rpx;
+  width: 460rpx;
+  height: 84rpx;
+  line-height: 84rpx;
+  border-radius: 999rpx;
+  background: linear-gradient(90deg, #e2c894 0%, #c6a25e 100%);
+  color: #1e3a2f;
+  font-size: 30rpx;
+  font-weight: 700;
+  box-shadow: 0 10rpx 24rpx rgba(12, 26, 20, 0.24);
 }
 
+.guest-login-btn::after {
+  border: none;
+}
+
+/* ===== 顶部已登录横向紧凑名片 ===== */
 .customer-test-banner {
-  margin: 24rpx;
-  padding: 22rpx 24rpx;
-  border-radius: 12rpx;
-  background: #f8e8e2;
+  margin-bottom: 24rpx;
+  padding: 18rpx 24rpx;
+  border-radius: 16rpx;
+  background: rgba(248, 232, 226, 0.96);
   border: 1rpx solid rgba(180, 85, 63, 0.35);
   display: flex;
   align-items: center;
@@ -964,7 +1203,7 @@ onShow(() => {
 
 .customer-test-title {
   color: #a04a35;
-  font-size: 28rpx;
+  font-size: 26rpx;
   font-weight: 700;
 }
 
@@ -975,107 +1214,31 @@ onShow(() => {
   font-weight: 700;
 }
 
-.phone-bind-title,
-.phone-bind-desc {
-  display: block;
-}
-
-.phone-bind-title {
-  color: #8a6b33;
-  font-size: 30rpx;
-  font-weight: 700;
-  margin-bottom: 8rpx;
-}
-
-.phone-bind-desc {
-  color: #8d7547;
-  font-size: 24rpx;
-  line-height: 1.5;
-}
-
-.phone-bind-action {
-  flex-shrink: 0;
-  color: #b08d4f;
-  font-size: 26rpx;
-  font-weight: 700;
-}
-
-/* ===== 未登录状态 ===== */
-.not-logged-in {
+.hero-profile-row {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  padding-top: 120rpx;
-}
-
-.login-avatar {
-  width: 160rpx;
-  height: 160rpx;
-  border-radius: 50%;
-  display: block;
-  margin-bottom: 32rpx;
-  box-shadow: 0 12rpx 28rpx rgba(30, 58, 47, 0.18);
-}
-
-.login-title {
-  font-size: 36rpx;
-  font-weight: bold;
-  color: #26261f;
-  margin-bottom: 48rpx;
-}
-
-.login-btn {
-  width: 600rpx;
-  height: 88rpx;
-  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
-  border: 1rpx solid rgba(216, 188, 133, 0.6);
-  color: #f3eddd;
-  border-radius: 44rpx;
-  font-size: 32rpx;
-  margin-bottom: 80rpx;
-}
-
-.benefits-section {
-  width: 600rpx;
-  background: #fbfcf7;
-  border: 1rpx solid #e5e8d4;
-  border-radius: 28rpx;
-  padding: 40rpx;
-}
-
-.benefits-title {
-  font-size: 28rpx;
-  color: #968f6d;
-  margin-bottom: 24rpx;
-  display: block;
-}
-
-.benefit-item {
-  font-size: 28rpx;
-  color: #26261f;
-  line-height: 48rpx;
-}
-
-/* ===== 已登录状态 ===== */
-.user-profile-section {
-  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
-  border: 1rpx solid rgba(216, 188, 133, 0.5);
-  border-radius: 28rpx;
-  margin: 24rpx;
-  padding: 44rpx 32rpx 38rpx;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  box-shadow: 0 14rpx 36rpx rgba(20, 41, 31, 0.24);
+  gap: 24rpx;
 }
 
 .user-avatar {
-  width: 160rpx;
-  height: 160rpx;
-  border-radius: 80rpx;
-  margin-bottom: 24rpx;
-  background-color: #24493a;
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #24493a;
   border: 3rpx solid rgba(216, 188, 133, 0.85);
+  box-shadow: 0 8rpx 20rpx rgba(12, 26, 20, 0.26);
+}
+
+.hero-identity {
+  flex: 1;
+  min-width: 0;
+}
+
+.nickname-row {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
 }
 
 .user-nickname {
@@ -1083,264 +1246,715 @@ onShow(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 32rpx;
-  font-weight: 500;
-  color: #f3eddd;
-  margin-bottom: 8rpx;
-}
-
-.edit-hint {
-  font-size: 24rpx;
-  color: rgba(243, 237, 221, 0.62);
-}
-
-/* ===== 卡片通用（微绿白 + 暖绿边，28rpx 圆角） ===== */
-.info-section,
-.function-list,
-.test-identity-panel {
-  background: #fbfcf7;
-  border: 1rpx solid #e5e8d4;
-  border-radius: 28rpx;
-  margin: 0 24rpx 24rpx;
-  box-shadow: 0 8rpx 28rpx rgba(30, 46, 36, 0.05);
-}
-
-.mall-section {
-  background: #fbfcf7;
-  border: 1rpx solid #e5e8d4;
-  border-radius: 28rpx;
-  margin: 0 24rpx 24rpx;
-  padding: 34rpx 24rpx 38rpx;
-  box-shadow: 0 8rpx 28rpx rgba(30, 46, 36, 0.05);
-}
-
-.mall-section-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 34rpx;
-}
-
-.mall-section-title {
-  font-size: 32rpx;
-  font-weight: 700;
-  color: #26261f;
-}
-
-.mall-section-link {
-  font-size: 24rpx;
-  color: #b08d4f;
-}
-
-.mall-shortcuts {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 8rpx;
-}
-
-.mall-shortcut {
-  position: relative;
-  min-height: 172rpx;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14rpx;
-}
-
-.shortcut-icon-shell {
-  width: 96rpx;
-  height: 96rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 28rpx;
-  background: linear-gradient(160deg, #2b5040 0%, #1e3a2f 100%);
-  border: 1rpx solid rgba(216, 188, 133, 0.5);
-  box-shadow: 0 10rpx 22rpx rgba(30, 58, 47, 0.2);
-}
-
-.shortcut-icon-image {
-  width: 88rpx;
-  height: 88rpx;
-  display: block;
-}
-
-.shortcut-text {
-  font-size: 25rpx;
+  font-size: 34rpx;
   font-weight: 600;
-  color: #26261f;
+  color: #f3eddd;
+}
+
+.nickname-arrow {
+  font-size: 30rpx;
+  color: rgba(216, 188, 133, 0.78);
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.user-phone {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: rgba(243, 237, 221, 0.72);
+}
+
+.phone-bind-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 12rpx;
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  background: rgba(216, 188, 133, 0.2);
+  border: 1rpx solid rgba(216, 188, 133, 0.55);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.phone-bind-pill__text {
+  font-size: 21rpx;
+  color: #f3eddd;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.shortcut-badge {
-  position: absolute;
-  top: 4rpx;
-  right: 4rpx;
-  min-width: 30rpx;
-  height: 30rpx;
-  padding: 0 8rpx;
-  border-radius: 18rpx;
-  background: #b4553f;
-  color: #fff;
-  font-size: 20rpx;
-  line-height: 30rpx;
-  text-align: center;
-}
-
-.section-header {
-  padding: 24rpx 32rpx;
-  font-size: 28rpx;
-  font-weight: bold;
-  color: #26261f;
-  border-bottom: 1rpx solid #ecefe0;
-}
-
-.info-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 24rpx 32rpx;
-  border-bottom: 1rpx solid #ecefe0;
-}
-
-.info-row:last-child {
-  border-bottom: none;
-}
-
-.info-label {
-  font-size: 28rpx;
-  color: #6b6653;
-}
-
-.info-value-wrapper {
+.hero-actions {
   display: flex;
   align-items: center;
+  gap: 16rpx;
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 6rpx;
 }
 
-.info-value {
-  font-size: 28rpx;
-  color: #26261f;
-  margin-right: 8rpx;
-}
-
-.info-id {
-  font-size: 24rpx;
-  color: #968f6d;
-}
-
-.arrow {
-  font-size: 32rpx;
-  color: #b08d4f;
-}
-
-.test-identity-body {
-  padding: 28rpx 32rpx 34rpx;
-}
-
-.test-identity-status {
-  display: block;
-  margin-bottom: 22rpx;
-  color: #6b6653;
-  font-size: 26rpx;
-}
-
-.test-identity-btn {
-  width: 100%;
-  height: 76rpx;
-  margin-top: 18rpx;
-  border-radius: 12rpx;
-  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
-  border: 1rpx solid rgba(216, 188, 133, 0.5);
-  color: #f3eddd;
-  font-size: 28rpx;
-  font-weight: 700;
-}
-
-.test-identity-btn.secondary {
-  background: #6b6653;
-  border: 1rpx solid #dde3cd;
-}
-
-.test-identity-btn.danger {
-  background: #fbfcf7;
-  color: #b4553f;
-  border: 1rpx solid rgba(180, 85, 63, 0.4);
-}
-
-.function-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 32rpx;
-  border-bottom: 1rpx solid #ecefe0;
-}
-
-.function-item:last-child {
-  border-bottom: none;
-}
-
-.function-text {
-  flex: 1;
-  font-size: 28rpx;
-  color: #26261f;
-}
-
-.function-count {
-  font-size: 24rpx;
-  color: #968f6d;
-}
-
-.function-action {
-  font-size: 24rpx;
-  color: #0f6b43;
-  font-weight: 600;
-}
-
-.logout-section {
-  padding: 8rpx 32rpx 40rpx;
-}
-
-.logout-btn {
-  width: 100%;
-  height: 88rpx;
-  background: #fbfcf7;
-  color: #b4553f;
-  border: 1rpx solid rgba(180, 85, 63, 0.5);
-  border-radius: 44rpx;
-  font-size: 32rpx;
-}
-
-.loading-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
+.hero-icon-btn {
+  position: relative;
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1rpx solid rgba(216, 188, 133, 0.34);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 999;
 }
 
-.loading-text {
-  color: #fff;
-  font-size: 28rpx;
+.hero-icon {
+  width: 38rpx;
+  height: 38rpx;
+  display: block;
 }
 
-/* 未读消息角标（2026-10-18） */
-.function-badge {
-  min-width: 34rpx;
-  height: 34rpx;
+.hero-bell-badge {
+  position: absolute;
+  top: -8rpx;
+  right: -8rpx;
+  min-width: 32rpx;
+  height: 32rpx;
+  padding: 0 8rpx;
   border-radius: 999rpx;
   background: #d93f3f;
   color: #fff;
   font-size: 20rpx;
   font-weight: 700;
+  line-height: 32rpx;
   text-align: center;
-  line-height: 34rpx;
+  border: 3rpx solid #1e3a2f;
+  box-sizing: border-box;
+}
+
+/* ===== 卡片主体容器 ===== */
+.page-cards {
+  padding: 0 24rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 24rpx;
+}
+
+.page-cards--overlap {
+  margin-top: -32rpx;
+}
+
+.profile-refresh-error {
+  padding: 18rpx 24rpx;
+  border-radius: 16rpx;
+  background: #f6efe0;
+  border: 1rpx solid rgba(176, 141, 79, 0.4);
+  color: #8a6b33;
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+
+.card {
+  background: #fbfcf7;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 28rpx;
+  box-shadow: 0 8rpx 28rpx rgba(30, 46, 36, 0.05);
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 22rpx;
+}
+
+.card-heading {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.section-accent {
+  width: 8rpx;
+  height: 30rpx;
+  border-radius: 999rpx;
+  background: linear-gradient(180deg, #d8bc85 0%, #b08d4f 100%);
+  flex-shrink: 0;
+}
+
+.card-title {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #26261f;
+}
+
+.dogs-count {
+  font-size: 22rpx;
+  color: #968f6d;
+}
+
+.card-link {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+}
+
+.card-link__text {
+  font-size: 24rpx;
+  color: #968f6d;
+}
+
+.arrow {
+  font-size: 30rpx;
+  color: #b08d4f;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+/* ===== 1. 我的订单卡片 ===== */
+.orders-card {
+  padding: 28rpx 24rpx 28rpx;
+}
+
+.order-type-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8rpx;
+  padding: 6rpx;
+  border-radius: 20rpx;
+  background: #f0f3e7;
+  border: 1rpx solid #e4e8d6;
+  margin-bottom: 26rpx;
+}
+
+.order-type-tab {
+  position: relative;
+  height: 54rpx;
+  border-radius: 14rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+}
+
+.order-type-tab--active {
+  background: #fbfcf7;
+  box-shadow: 0 2rpx 8rpx rgba(30, 46, 36, 0.08);
+}
+
+.order-type-tab__label {
+  font-size: 23rpx;
+  color: #6b6653;
+  font-weight: 500;
+}
+
+.order-type-tab--active .order-type-tab__label {
+  color: #1e3a2f;
+  font-weight: 700;
+}
+
+.order-type-tab__dot {
+  width: 10rpx;
+  height: 10rpx;
+  border-radius: 50%;
+  background: #d93f3f;
+}
+
+.orders-summary-error {
+  display: block;
+  margin: -10rpx 0 18rpx;
+  color: #8a6b33;
+  font-size: 22rpx;
+  text-align: right;
+}
+
+.order-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10rpx;
+}
+
+.order-shortcut {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12rpx;
+  padding: 4rpx 0;
+}
+
+.shortcut-icon-shell {
+  position: relative;
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 26rpx;
+  background: #f1f4e7;
+  border: 1rpx solid #e2e7d3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.shortcut-icon {
+  width: 44rpx;
+  height: 44rpx;
+  display: block;
+}
+
+.shortcut-badge {
+  position: absolute;
+  top: -10rpx;
+  right: -10rpx;
+  min-width: 32rpx;
+  height: 32rpx;
+  padding: 0 8rpx;
+  border-radius: 999rpx;
+  background: #d93f3f;
+  color: #fff;
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 32rpx;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.shortcut-label {
+  font-size: 23rpx;
+  color: #26261f;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.spotlight-bar {
+  margin-top: 24rpx;
+  padding-top: 20rpx;
+  border-top: 1rpx solid #ecefe0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.spotlight-left {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.spotlight-tag {
+  flex-shrink: 0;
+  padding: 4rpx 12rpx;
+  border-radius: 8rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+}
+
+.spotlight-tag--food {
+  background: #e6efe7;
+  color: #1e3a2f;
+}
+
+.spotlight-tag--supplement {
+  background: #eef2e4;
+  color: #2b5040;
+}
+
+.spotlight-tag--custom {
+  background: #f6efe0;
+  color: #8a6b33;
+}
+
+.spotlight-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 24rpx;
+  color: #26261f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spotlight-action {
+  flex-shrink: 0;
+  font-size: 23rpx;
+  color: #b08d4f;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ===== 2. 我的毛孩子卡片 ===== */
+.dogs-card {
+  padding: 28rpx 24rpx;
+}
+
+.dog-scroll {
+  width: 100%;
+  white-space: nowrap;
+}
+
+.dog-scroll-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 16rpx;
+  padding-right: 12rpx;
+}
+
+.dog-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 14rpx;
+  background: #eef2e4;
+  border: 1rpx solid #dbe2c6;
+  border-radius: 999rpx;
+  padding: 10rpx 26rpx 10rpx 10rpx;
+  flex-shrink: 0;
+}
+
+.dog-chip__avatar {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 50%;
+  border: 2rpx solid #d8c9a8;
+  background: #e6e6e6;
+  flex-shrink: 0;
+}
+
+.dog-chip__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.dog-chip__name {
+  max-width: 220rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #26261f;
+  line-height: 1.2;
+}
+
+.dog-chip__meta {
+  max-width: 220rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 21rpx;
+  color: #6b6653;
+  line-height: 1.2;
+}
+
+.dog-chip--add {
+  padding: 22rpx 28rpx;
+  background: #fbfcf7;
+  border: 1rpx dashed #c2c9a4;
+  gap: 8rpx;
+}
+
+.dog-chip__plus {
+  font-size: 30rpx;
+  color: #b08d4f;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.dog-chip__add-text {
+  font-size: 24rpx;
+  color: #6b6653;
+  font-weight: 500;
+}
+
+.empty-dog-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+  padding: 22rpx 24rpx;
+  border-radius: 20rpx;
+  background: #f3f6ea;
+  border: 1rpx solid #e2e7d3;
+}
+
+.empty-dog-left {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+}
+
+.empty-dog-icon-shell {
+  width: 76rpx;
+  height: 76rpx;
+  border-radius: 50%;
+  background: #f2ede0;
+  border: 2rpx solid #ddcfa8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.empty-dog-icon {
+  width: 40rpx;
+  height: 40rpx;
+}
+
+.empty-dog-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.empty-dog-title {
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #26261f;
+}
+
+.empty-dog-desc {
+  font-size: 22rpx;
+  color: #6b6653;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.empty-dog-btn {
+  flex-shrink: 0;
+  padding: 12rpx 26rpx;
+  border-radius: 999rpx;
+  background: #1e3a2f;
+  color: #f3eddd;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+/* ===== 3 & 4. 分组菜单卡片 ===== */
+.menu-card {
+  overflow: hidden;
+}
+
+.menu-group-header {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  padding: 24rpx 28rpx 10rpx;
+}
+
+.menu-group-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #6b6653;
+}
+
+.menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 26rpx 28rpx;
+  border-top: 1rpx solid #ecefe0;
+}
+
+.menu-row:first-child,
+.menu-group-header + .menu-row {
+  border-top: none;
+}
+
+.menu-left {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+}
+
+.menu-icon-shell {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 16rpx;
+  background: #f1f4e7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.menu-icon {
+  width: 34rpx;
+  height: 34rpx;
+  display: block;
+}
+
+.menu-label {
+  font-size: 28rpx;
+  color: #26261f;
+  font-weight: 500;
+}
+
+.menu-right {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.menu-meta {
+  font-size: 24rpx;
+  color: #968f6d;
+}
+
+.menu-meta--accent {
+  color: #b08d4f;
+  font-weight: 600;
+}
+
+.menu-badge {
+  min-width: 34rpx;
+  height: 34rpx;
   padding: 0 10rpx;
-  margin-left: 12rpx;
+  border-radius: 999rpx;
+  background: #d93f3f;
+  color: #fff;
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 34rpx;
+  text-align: center;
+}
+
+/* ===== 未登录利益卡片 ===== */
+.benefits-card {
+  padding: 30rpx 28rpx;
+}
+
+.benefit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 26rpx;
+}
+
+.benefit-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 22rpx;
+}
+
+.benefit-icon-shell {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 20rpx;
+  background: #f1f4e7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.benefit-icon {
+  width: 40rpx;
+  height: 40rpx;
+}
+
+.benefit-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.benefit-name {
+  font-size: 27rpx;
+  font-weight: 600;
+  color: #26261f;
+}
+
+.benefit-desc {
+  font-size: 23rpx;
+  color: #6b6653;
+  line-height: 1.45;
+}
+
+/* ===== 骨架屏 ===== */
+.hero-skeleton {
+  display: flex;
+  align-items: center;
+  gap: 24rpx;
+  padding: 8rpx 0;
+}
+
+.skel-avatar {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.skel-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+
+.skel-line {
+  height: 28rpx;
+  border-radius: 12rpx;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.skel-line--md {
+  width: 220rpx;
+}
+
+.skel-line--sm {
+  width: 280rpx;
+  height: 22rpx;
+}
+
+.skel-card {
+  padding: 28rpx 24rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 22rpx;
+}
+
+.skel-bar {
+  border-radius: 12rpx;
+  background: #e4e8d6;
+}
+
+.skel-bar--title {
+  width: 180rpx;
+  height: 30rpx;
+}
+
+.skel-bar--tabs {
+  width: 100%;
+  height: 54rpx;
+}
+
+.skel-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 14rpx;
+}
+
+.skel-box {
+  height: 108rpx;
+  border-radius: 20rpx;
+  background: #e4e8d6;
+}
+
+.skel-dog-row {
+  display: flex;
+  gap: 16rpx;
+}
+
+.skel-pill {
+  width: 220rpx;
+  height: 88rpx;
+  border-radius: 999rpx;
+  background: #e4e8d6;
 }
 </style>

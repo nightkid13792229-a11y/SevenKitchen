@@ -70,8 +70,21 @@ function goToRedirect() {
   // 优先用显式传入的 redirect；没有则续上之前"暂不登录"时记下的购买意图
   const target = redirectUrl.value || consumePendingLoginRedirect();
   if (target) {
+    const normalizedTarget = target.startsWith("/") ? target : `/${target}`;
+    const tabPages = [
+      "/pages/home/index",
+      "/pages/staff-workbench/index",
+      "/pages/me/index",
+    ];
+    const matchedTab = tabPages.find((page) =>
+      normalizedTarget.startsWith(page),
+    );
+    if (matchedTab) {
+      uni.switchTab({ url: matchedTab });
+      return;
+    }
     uni.redirectTo({
-      url: target,
+      url: normalizedTarget,
       fail: () => uni.switchTab({ url: "/pages/home/index" }),
     });
   } else {
@@ -98,7 +111,16 @@ const navigateToTerms = () => {
 // 若本次是从「买成品 / 自己做」引导过来的，把意图记下来，下次登录自动续上
 const skipLogin = () => {
   if (redirectUrl.value) {
-    setPendingLoginRedirect(redirectUrl.value);
+    const normalized = redirectUrl.value.startsWith("/")
+      ? redirectUrl.value
+      : `/${redirectUrl.value}`;
+    const isTabRoot =
+      normalized.startsWith("/pages/home/index") ||
+      normalized.startsWith("/pages/me/index") ||
+      normalized.startsWith("/pages/staff-workbench/index");
+    if (!isTabRoot) {
+      setPendingLoginRedirect(redirectUrl.value);
+    }
   }
   uni.switchTab({ url: "/pages/home/index" });
 };

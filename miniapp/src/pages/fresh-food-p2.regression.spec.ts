@@ -71,19 +71,23 @@ describe('fresh food purchase P2 visual polish and repurchase closed-loop', () =
   })
 
   it('reorders Me page order shortcuts chronologically to match Orders List', () => {
-    const source = readSrc('pages/me/index.vue')
-    const iPending = source.indexOf("goToOrders('PENDING_PAYMENT')")
-    const iInProgress = source.indexOf("goToOrders('IN_PROGRESS')")
-    const iWaitReceive = source.indexOf("goToOrders('WAIT_RECEIVE')")
-    const iCompleted = source.indexOf("goToOrders('COMPLETED')")
-    const iAftersale = source.indexOf("goToOrders('AFTERSALE')")
+    const meSource = readSrc('pages/me/index.vue')
+    const helperSource = readSrc('utils/me-orders.ts')
+    expect(meSource).toContain('activeOrderShortcuts')
+    expect(meSource).toContain('goToOrders(item.status, selectedOrderType)')
+
+    const iPending = helperSource.indexOf("status: 'PENDING_PAYMENT'")
+    const iInProgress = helperSource.indexOf("status: 'IN_PROGRESS'")
+    const iWaitReceive = helperSource.indexOf("status: 'WAIT_RECEIVE'")
+    const iCompleted = helperSource.indexOf("status: 'COMPLETED'")
+    const iAftersale = helperSource.indexOf("status: 'AFTERSALE'")
 
     expect(iPending).toBeGreaterThan(-1)
     expect(iInProgress).toBeGreaterThan(iPending)
     expect(iWaitReceive).toBeGreaterThan(iInProgress)
     expect(iCompleted).toBeGreaterThan(iWaitReceive)
     expect(iAftersale).toBeGreaterThan(iCompleted)
-    expect(source).toContain('>制作中<')
+    expect(helperSource).toContain("inProgressLabel: '制作中'")
   })
 
   it('preserves latest weight intake on repurchase and applies auto-config once', () => {

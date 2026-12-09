@@ -13,8 +13,9 @@ describe('食谱列表 · 管理员视角整体升级（2026-12-09）', () => {
     expect(indexSource).toContain('excludePrivateCustom')
   })
 
-  it('卡片最多 3 列，展示封面缩略图、归类标签和无截断阶段短名，并移除旧重复提示', () => {
-    expect(indexSource).toContain('grid-template-columns: repeat(3, minmax(0, 1fr))')
+  it('卡片宽屏每行 4 列，展示 16:9 封面缩略图、归类标签和无截断阶段短名，并移除旧重复提示', () => {
+    expect(indexSource).toContain('grid-template-columns: repeat(4, minmax(0, 1fr))')
+    expect(indexSource).toContain('aspect-ratio: 16 / 9')
     expect(indexSource).toContain('card.coverImageUrl')
     expect(indexSource).toContain('缺封面')
     expect(indexSource).toContain('getStageShortLabel')

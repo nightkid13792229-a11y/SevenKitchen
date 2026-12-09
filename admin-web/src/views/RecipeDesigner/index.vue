@@ -2106,19 +2106,24 @@ onBeforeUnmount(() => {
   color: #909399;
 }
 
-/* 卡片网格：大屏最多 3 列，确保每张卡片 5 阶段绝不截断 */
+/* 卡片网格：宽屏每行 4 列，中等屏幕 3 列，窄屏 2/1 列 */
 .series-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
   min-height: 120px;
 }
-@media (max-width: 1279px) {
+@media (max-width: 1439px) {
+  .series-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1099px) {
   .series-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 820px) {
+@media (max-width: 739px) {
   .series-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2128,10 +2133,10 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   border: 1px solid #e4e7ed;
   border-radius: 10px;
-  padding: 14px;
+  padding: 12px;
   background: #ffffff;
   transition: box-shadow 0.2s, border-color 0.2s;
 }
@@ -2143,11 +2148,12 @@ onBeforeUnmount(() => {
 .series-card__top {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 10px;
 }
+/* 缩略图与封面一致采用 16:9 比例（96×54），不裁剪左右主体 */
 .series-thumb {
-  width: 56px;
-  height: 56px;
+  width: 96px;
+  aspect-ratio: 16 / 9;
   border-radius: 8px;
   flex-shrink: 0;
   overflow: hidden;
@@ -2158,6 +2164,7 @@ onBeforeUnmount(() => {
 }
 .series-thumb--image {
   border: 1px solid #ebeef5;
+  background: #f5f7fa;
   cursor: pointer;
 }
 .series-thumb--image img {
@@ -2178,6 +2185,9 @@ onBeforeUnmount(() => {
   font-size: 15px;
 }
 .series-thumb--private {
+  width: 54px;
+  height: 54px;
+  aspect-ratio: 1 / 1;
   border: 1px solid #f3d19e;
   background: #fdf6ec;
   font-size: 22px;
@@ -2248,13 +2258,13 @@ onBeforeUnmount(() => {
 .stage-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 6px;
+  gap: 4px;
 }
 .stage-cell {
   position: relative;
   border: 1px solid #ebeef5;
   border-radius: 7px;
-  padding: 7px 3px;
+  padding: 6px 2px;
   text-align: center;
   background: #fafafa;
   min-width: 0;
@@ -2321,7 +2331,7 @@ onBeforeUnmount(() => {
 }
 
 .stage-label {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   line-height: 1.25;
   white-space: nowrap;
@@ -2410,9 +2420,11 @@ onBeforeUnmount(() => {
   gap: 10px;
   min-width: 0;
 }
+/* 表格缩略图同样按 16:9 封面比例展示（64×36） */
 .table-thumb {
-  width: 38px;
-  height: 38px;
+  width: 64px;
+  height: 36px;
+  aspect-ratio: 16 / 9;
   border-radius: 6px;
   flex-shrink: 0;
   display: flex;
@@ -2422,6 +2434,7 @@ onBeforeUnmount(() => {
 .table-thumb--img {
   object-fit: cover;
   border: 1px solid #ebeef5;
+  background: #f5f7fa;
   cursor: pointer;
 }
 .table-thumb--empty {
@@ -2432,6 +2445,9 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .table-thumb--private {
+  width: 36px;
+  height: 36px;
+  aspect-ratio: 1 / 1;
   border: 1px solid #f3d19e;
   background: #fdf6ec;
   font-size: 16px;

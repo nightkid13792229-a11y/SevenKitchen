@@ -1258,15 +1258,21 @@ export class StaffCustomerServiceController {
     @Body() body: any,
   ) {
     const recipientName = String(body?.recipientName || '').trim();
-    const phone = String(body?.phone || '').trim();
+    const phone = String(body?.phone || '').replace(/[\s-]/g, '').trim();
     const detail = String(body?.detail || '').trim();
     const region = body?.region || {};
 
     if (!recipientName || !phone || !detail) {
       return ApiResponseDto.error(400, '收货人、电话、详细地址都不能为空');
     }
-    if (!region.province || !region.city) {
-      return ApiResponseDto.error(400, '请选择省市区');
+    if (!/^1[3-9]\d{9}$/.test(phone)) {
+      return ApiResponseDto.error(400, '请填写正确的 11 位手机号');
+    }
+    const province = String(region.province || '').trim();
+    const city = String(region.city || '').trim();
+    const district = String(region.district || '').trim();
+    if (!province || !city || !district) {
+      return ApiResponseDto.error(400, '请选择完整的省市区');
     }
 
     const customer = await this.prisma.user.findUnique({
@@ -1277,28 +1283,108 @@ export class StaffCustomerServiceController {
       return ApiResponseDto.error(404, 'Customer not found');
     }
 
-    const address = await this.addressService.createAddress({
-      userId: customerId,
-      recipientName,
-      phone,
-      region: {
-        province: String(region.province),
-        city: String(region.city),
-        district: String(region.district || ''),
-      },
-      detail,
-      isDefault: Boolean(body?.isDefault),
-    } as any);
+    try {
+      const address = await this.addressService.createAddress({
+        userId: customerId,
+        recipientName,
+        phone,
+        region: {
+          province,
+          city,
+          district,
+        },
+        detail,
+        isDefault: Boolean(body?.isDefault),
+      } as any);
 
-    return ApiResponseDto.success({
-      id: (address as any).id,
-      userId: customerId,
-      recipientName,
-      phone,
-      region: (address as any).region,
-      detail,
-      isDefault: Boolean((address as any).isDefault),
+      return ApiResponseDto.success(normalizeAddressOption(address));
+    } catch (error: any) {
+      if (error instanceof NotFoundException) {
+        return ApiResponseDto.error(404, error.message);
+      }
+      if (
+        error instanceof BadRequestException ||
+        error?.name === 'ValidationError'
+      ) {
+        return ApiResponseDto.error(400, error.message || '地址信息校验失败');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * 管理员编辑指定顾客的已有收货地址（避免改门牌号或手机号时重复建新地址）。
+   */
+  @Put('customers/:customerId/addresses/:addressId')
+  @UseGuards(AdminGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Update an address for a customer (admin)' })
+  async updateCustomerAddress(
+    @Param('customerId') customerId: string,
+    @Param('addressId') addressId: string,
+    @Body() body: any,
+  ) {
+    const recipientName = String(body?.recipientName || '').trim();
+    const phone = String(body?.phone || '').replace(/[\s-]/g, '').trim();
+    const detail = String(body?.detail || '').trim();
+    const region = body?.region || {};
+    const province = String(region.province || '').trim();
+    const city = String(region.city || '').trim();
+    const district = String(region.district || '').trim();
+
+    if (!recipientName || !phone || !detail) {
+      return ApiResponseDto.error(400, '收货人、电话、详细地址都不能为空');
+    }
+    if (!/^1[3-9]\d{9}$/.test(phone)) {
+      return ApiResponseDto.error(400, '请填写正确的 11 位手机号');
+    }
+    if (!province || !city || !district) {
+      return ApiResponseDto.error(400, '请选择完整的省市区');
+    }
+
+    const customer = await this.prisma.user.findUnique({
+      where: { id: customerId },
+      select: { id: true, role: true },
     });
+    if (!customer || customer.role !== 'CUSTOMER') {
+      return ApiResponseDto.error(404, 'Customer not found');
+    }
+
+    const existing = await this.prisma.address.findUnique({
+      where: { id: addressId },
+      select: { id: true, userId: true },
+    });
+    if (!existing || existing.userId !== customerId) {
+      return ApiResponseDto.error(404, 'Address not found');
+    }
+
+    try {
+      const updated = await this.addressService.updateAddress(addressId, {
+        recipientName,
+        phone,
+        region: {
+          province,
+          city,
+          district,
+        },
+        detail,
+        isDefault:
+          body?.isDefault === undefined ? undefined : Boolean(body.isDefault),
+      });
+
+      return ApiResponseDto.success(normalizeAddressOption(updated));
+    } catch (error: any) {
+      if (error instanceof NotFoundException) {
+        return ApiResponseDto.error(404, error.message);
+      }
+      if (
+        error instanceof BadRequestException ||
+        error?.name === 'ValidationError'
+      ) {
+        return ApiResponseDto.error(400, error.message || '地址信息校验失败');
+      }
+      throw error;
+    }
   }
 
   /** 狗狗档案里的过敏原关键词（自由文本 + 过敏记录），统一小写去重 */

@@ -22,6 +22,7 @@ export interface UpdateAddressDto {
   phone?: string;
   region?: AddressRegion;
   detail?: string;
+  isDefault?: boolean;
 }
 
 export const ADDRESS_REPOSITORY = Symbol('AddressRepository');
@@ -78,6 +79,13 @@ export class AddressService {
     }
 
     address.update(dto);
+
+    if (dto.isDefault === true) {
+      await this.unsetOtherDefaults(address.userId, address.id);
+      address.setAsDefault();
+    } else if (dto.isDefault === false) {
+      address.unsetAsDefault();
+    }
 
     return this.addressRepository.save(address);
   }

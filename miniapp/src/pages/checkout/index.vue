@@ -12,7 +12,7 @@
           <view class="address-header">
             <text class="recipient"
               >{{ selectedAddress.recipientName }}
-              {{ selectedAddress.phone }}</text
+              {{ formatPhoneDisplay(selectedAddress.phone) }}</text
             >
             <text v-if="selectedAddress.isDefault" class="default-badge"
               >默认</text
@@ -320,36 +320,52 @@
     >
       <view class="address-selector" @tap.stop>
         <view class="selector-header">
-          <text class="selector-title">选择收货地址</text>
+          <view class="selector-title-wrap">
+            <text class="selector-title">选择收货地址</text>
+            <text class="selector-subtitle">顺丰冷链特快配送，请核对手机号与门牌</text>
+          </view>
           <text class="selector-close" @tap="closeAddressSelector">×</text>
         </view>
         <scroll-view class="address-list" scroll-y>
-          <view
-            v-for="addr in addressList"
-            :key="addr.id"
-            class="address-list-item"
-            :class="{ selected: selectedAddress?.id === addr.id }"
-            @tap="selectAddress(addr)"
-          >
-            <view class="list-address-info">
-              <view class="list-address-header">
-                <text class="list-recipient"
-                  >{{ addr.recipientName }} {{ addr.phone }}</text
-                >
-                <text v-if="addr.isDefault" class="default-badge">默认</text>
-              </view>
-              <text class="list-detail"
-                >{{ addr.regionText }} {{ addr.detailAddress }}</text
-              >
-            </view>
-            <view v-if="selectedAddress?.id === addr.id" class="check-icon"
-              >✓</view
+          <view class="address-list-inner">
+            <view
+              v-for="addr in addressList"
+              :key="addr.id"
+              class="address-list-item"
+              :class="{ selected: selectedAddress?.id === addr.id }"
+              @tap="selectAddress(addr)"
             >
+              <view
+                class="selector-radio"
+                :class="{ checked: selectedAddress?.id === addr.id }"
+              >
+                <text v-if="selectedAddress?.id === addr.id" class="selector-radio-tick">✓</text>
+              </view>
+              <view class="list-address-info">
+                <view class="list-address-header">
+                  <text class="list-recipient">{{ addr.recipientName }}</text>
+                  <text class="list-phone">{{ formatPhoneDisplay(addr.phone) }}</text>
+                  <text v-if="addr.isDefault" class="default-badge">默认</text>
+                </view>
+                <text class="list-detail"
+                  >{{ addr.regionText }} {{ addr.detailAddress }}</text
+                >
+              </view>
+              <text
+                class="list-edit-btn"
+                @tap.stop="goToEditAddress(addr.id)"
+              >
+                编辑
+              </text>
+            </view>
           </view>
         </scroll-view>
         <view class="selector-footer">
           <button class="btn-manage-address" @tap="goToAddressList">
             管理地址
+          </button>
+          <button class="btn-add-address-sheet" @tap="goToAddAddressFromSheet">
+            新增收货地址
           </button>
         </view>
       </view>
@@ -376,6 +392,11 @@ import {
   estimateFeedDays,
   getPackagePlanTotal,
 } from '../../utils/order-package-plan';
+import {
+  formatAddressRegionText,
+  formatPhoneDisplay,
+  sortAddressesDefaultFirst,
+} from '../../utils/address-smart-parse';
 
 interface CartItem {
   id: string;
@@ -901,7 +922,7 @@ async function openAddressSelector() {
     });
 
     if (res.code === 0 && res.data && res.data.length > 0) {
-      addressList.value = res.data.map((addr: any) => ({
+      addressList.value = sortAddressesDefaultFirst(res.data).map((addr: any) => ({
         id: addr.id,
         recipientName: addr.recipientName,
         phone: addr.phone,
@@ -942,6 +963,8 @@ function onProductionDateChange(e: any) {
 }
 
 // ========== 数据加载 ==========
+let hasCheckoutInitialized = false;
+
 onMounted(() => {
   const pages = getCurrentPages();
   const currentPage = pages[pages.length - 1] as any;
@@ -951,10 +974,11 @@ onMounted(() => {
 
   loadDirectBuyItem(options);
   loadDefaultAddress();
+  hasCheckoutInitialized = true;
   selectedProductionDate.value = currentMinProductionDate();
 });
 
-// onShow - 每次页面显示时重新加载地址
+// onShow - 每次页面显示时重新加载地址（单次请求，避免与 address-selected 重复拉取）
 onShow(async () => {
   // 从后台切回来时可能已经过了早上 6 点，先按最新规则收紧日期
   syncProductionDateFloor();
@@ -967,23 +991,22 @@ onShow(async () => {
     dogId: orderConfig.value.dogId,
   });
 
-  // 手机号不在这里拦：让顾客先看清订单内容（地址、日期、金额、保障），
-  // 真正需要它的是「提交订单」那一刻，见 submitOrder()。
-  // 只在已经加载过订单配置后才重新加载地址（避免首次加载时重复请求）
-  if (pricingSnapshotId.value) {
-    console.log('[Checkout] onShow - reloading default address');
+  // 首次进入由 onMounted 拉取；后续从地址列表/编辑页返回时统一在这里刷新一次
+  if (hasCheckoutInitialized) {
     loadDefaultAddress();
   }
 });
 
-// 监听地址选择事件（从地址列表返回时）
+let pendingSelectedAddressId = '';
+
+// 监听地址选择事件（从地址列表或直达的新增/编辑页返回时）
 onMounted(() => {
   const handleAddressSelected = (data: any) => {
     console.log('[Checkout] Address selected event:', data);
     showAddressSelector.value = false;
-    if (data && data.addressId) {
-      // 加载选中的地址
-      loadAddressById(data.addressId);
+    const nextId = typeof data === 'string' ? data : data?.addressId;
+    if (nextId) {
+      pendingSelectedAddressId = String(nextId);
     }
   };
 
@@ -994,36 +1017,6 @@ onMounted(() => {
     uni.$off('address-selected', handleAddressSelected);
   });
 });
-
-// 根据ID加载地址
-async function loadAddressById(addressId: string) {
-  try {
-    const res = await request({
-      url: '/addresses',
-      method: 'GET',
-    });
-
-    if (res.code === 0 && res.data && res.data.length > 0) {
-      const address = res.data.find((addr: any) => addr.id === addressId);
-      if (address) {
-        selectedAddress.value = {
-          id: address.id,
-          recipientName: address.recipientName,
-          phone: address.phone,
-          regionText: formatRegionText(address.region),
-          detailAddress: address.detailAddress || address.detail || '',
-          isDefault: address.isDefault,
-        };
-        uni.showToast({
-          title: '已选择地址',
-          icon: 'success',
-        });
-      }
-    }
-  } catch (error) {
-    console.error('Load address by ID error:', error);
-  }
-}
 
 function loadDirectBuyItem(options: any) {
   const rawStoredConfig = (uni.getStorageSync('direct_buy_order_config') ||
@@ -1088,10 +1081,15 @@ async function loadDefaultAddress() {
         return;
       }
 
-      // 优先保留顾客当前已选中的地址（且在服务端列表里仍存在），避免切页/选非默认地址被覆盖
-      const matchedSelected = selectedAddress.value?.id
-        ? res.data.find((addr: any) => addr.id === selectedAddress.value!.id)
+      // 优先保留刚刚选中/新增的地址，其次保留当前已选中的地址，避免切页/选非默认地址被覆盖
+      const fromSelection = Boolean(pendingSelectedAddressId);
+      const preferredId = pendingSelectedAddressId || selectedAddress.value?.id || '';
+      const matchedSelected = preferredId
+        ? res.data.find((addr: any) => addr.id === preferredId)
         : null;
+      if (fromSelection) {
+        pendingSelectedAddressId = '';
+      }
       const targetAddr =
         matchedSelected ||
         res.data.find((addr: any) => addr.isDefault) ||
@@ -1106,6 +1104,12 @@ async function loadDefaultAddress() {
           detailAddress: targetAddr.detailAddress || targetAddr.detail || '',
           isDefault: targetAddr.isDefault,
         };
+        if (fromSelection && matchedSelected) {
+          uni.showToast({
+            title: '已选择地址',
+            icon: 'success',
+          });
+        }
       }
     }
   } catch (error) {
@@ -1114,10 +1118,7 @@ async function loadDefaultAddress() {
 }
 
 function formatRegionText(region: any): string {
-  if (!region) return '';
-  if (typeof region === 'string') return region;
-  const parts = [region.province, region.city, region.district].filter(Boolean);
-  return parts.join('');
+  return formatAddressRegionText(region);
 }
 
 function getPrimaryPackageSpecG(plan: PackagePlanItem[]): number {
@@ -1488,14 +1489,31 @@ async function submitOrder(hasRefreshedSnapshot = false) {
 // ========== 页面跳转 ==========
 function goToAddressList() {
   showAddressSelector.value = false;
+  const selectedParam = selectedAddress.value?.id
+    ? `&selectedId=${encodeURIComponent(selectedAddress.value.id)}`
+    : '';
   uni.navigateTo({
-    url: '/pages/address-list/index?mode=select',
+    url: `/pages/address-list/index?mode=select${selectedParam}`,
   });
 }
 
 function goToAddAddress() {
   uni.navigateTo({
-    url: '/pages/address-edit/index',
+    url: '/pages/address-edit/index?directSelect=1',
+  });
+}
+
+function goToAddAddressFromSheet() {
+  showAddressSelector.value = false;
+  uni.navigateTo({
+    url: '/pages/address-edit/index?directSelect=1',
+  });
+}
+
+function goToEditAddress(addressId: string) {
+  showAddressSelector.value = false;
+  uni.navigateTo({
+    url: `/pages/address-edit/index?id=${encodeURIComponent(addressId)}&directSelect=1`,
   });
 }
 </script>
@@ -1689,9 +1707,15 @@ function goToAddAddress() {
 .selector-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  padding: 32rpx;
+  align-items: flex-start;
+  padding: 28rpx 32rpx 22rpx;
   border-bottom: 1rpx solid #eef1e2;
+}
+
+.selector-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
 }
 
 .selector-title {
@@ -1700,31 +1724,74 @@ function goToAddAddress() {
   color: #26261f;
 }
 
+.selector-subtitle {
+  font-size: 23rpx;
+  color: #6b6653;
+}
+
 .selector-close {
   font-size: 48rpx;
   color: #6b6653;
   line-height: 1;
+  padding: 0 4rpx;
 }
 
 .address-list {
   flex: 1;
+  max-height: 50vh;
   overflow-y: auto;
+}
+
+.address-list-inner {
+  padding: 20rpx 24rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
 }
 
 .address-list-item {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 24rpx 32rpx;
-  border-bottom: 1rpx solid #eef1e2;
+  gap: 18rpx;
+  padding: 24rpx;
+  border-radius: 20rpx;
+  background-color: #ffffff;
+  border: 2rpx solid #e5e8d4;
 }
 
 .address-list-item.selected {
-  background-color: #eef2e4;
+  background-color: #f4f8f1;
+  border-color: #1e3a2f;
+}
+
+.selector-radio {
+  width: 38rpx;
+  height: 38rpx;
+  border-radius: 50%;
+  border: 3rpx solid #c8d0b4;
+  background-color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.selector-radio.checked {
+  background-color: #1e3a2f;
+  border-color: #1e3a2f;
+}
+
+.selector-radio-tick {
+  font-size: 22rpx;
+  color: #f3eddd;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .list-address-info {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 8rpx;
@@ -1733,52 +1800,87 @@ function goToAddAddress() {
 .list-address-header {
   display: flex;
   align-items: center;
-  gap: 12rpx;
+  flex-wrap: wrap;
+  gap: 10rpx;
 }
 
 .list-recipient {
   font-size: 28rpx;
   color: #26261f;
-  font-weight: 500;
+  font-weight: 700;
+}
+
+.list-phone {
+  font-size: 25rpx;
+  color: #6b6653;
 }
 
 .list-detail {
-  font-size: 26rpx;
-  color: #26261f;
+  font-size: 25rpx;
+  color: #575343;
+  line-height: 1.45;
+  word-break: break-all;
 }
 
-.check-icon {
-  width: 40rpx;
-  height: 40rpx;
-  border-radius: 50%;
-  background-color: #1e3a2f;
-  color: #f3eddd;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.list-edit-btn {
+  padding: 10rpx 18rpx;
+  border-radius: 12rpx;
+  background-color: #eef2e4;
+  color: #1e3a2f;
   font-size: 24rpx;
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .selector-footer {
-  padding: 24rpx 32rpx;
+  padding: 20rpx 24rpx calc(20rpx + env(safe-area-inset-bottom));
   border-top: 1rpx solid #eef1e2;
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
 }
 
 .btn-manage-address {
-  width: 100%;
-  height: 88rpx;
+  height: 86rpx;
+  padding: 0 34rpx;
   line-height: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  background-color: #fbfcf7;
-  color: #b08d4f;
-  border: 2rpx solid #1e3a2f;
-  border-radius: 44rpx;
+  background-color: #eef2e4;
+  color: #1e3a2f;
+  border: 1rpx solid #cfd8b9;
+  border-radius: 999rpx;
+  font-size: 27rpx;
+  font-weight: 600;
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.btn-manage-address::after {
+  border: none;
+}
+
+.btn-add-address-sheet {
+  flex: 1;
+  height: 86rpx;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
+  border: 1rpx solid rgba(216, 188, 133, 0.5);
+  color: #f3eddd;
+  border-radius: 999rpx;
   font-size: 28rpx;
-  font-weight: bold;
-  text-align: center;
+  font-weight: 600;
+  margin: 0;
+}
+
+.btn-add-address-sheet::after {
+  border: none;
 }
 
 /* 制作日期选择 */

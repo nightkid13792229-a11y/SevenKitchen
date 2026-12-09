@@ -106,6 +106,11 @@ export interface CustomerAddressForAssist {
   id: string
   recipientName: string
   phone: string
+  region?: {
+    province?: string
+    city?: string
+    district?: string
+  } | null
   regionText: string
   detail: string
   isDefault: boolean
@@ -175,6 +180,25 @@ export function createCustomerAddress(
   return request<CustomerAddressForAssist>({
     url: `/staff/customer-service/customers/${customerId}/addresses`,
     method: 'POST',
+    data: payload,
+  })
+}
+
+/** 管理员编辑顾客已有收货地址（改门牌号/手机号时避免重复新建） */
+export function updateCustomerAddress(
+  customerId: string,
+  addressId: string,
+  payload: {
+    recipientName: string
+    phone: string
+    region: { province: string; city: string; district: string }
+    detail: string
+    isDefault?: boolean
+  },
+) {
+  return request<CustomerAddressForAssist>({
+    url: `/staff/customer-service/customers/${customerId}/addresses/${addressId}`,
+    method: 'PUT',
     data: payload,
   })
 }

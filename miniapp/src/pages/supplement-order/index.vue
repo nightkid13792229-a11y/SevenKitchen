@@ -805,7 +805,12 @@ async function onAddressSelected(payload: { addressId?: string } | string) {
 }
 
 function chooseAddress() {
-  uni.navigateTo({ url: '/pages/address-list/index?mode=select&from=supplement-order' })
+  const selectedParam = selectedAddress.value?.id
+    ? `&selectedId=${encodeURIComponent(selectedAddress.value.id)}`
+    : ''
+  uni.navigateTo({
+    url: `/pages/address-list/index?mode=select&from=supplement-order${selectedParam}`,
+  })
 }
 
 function goToDiySheetList() {

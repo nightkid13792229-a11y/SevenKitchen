@@ -62,14 +62,20 @@
           :class="{ on: selectedAddressId === address.id }"
           @tap="selectAddress(address.id)"
         >
-          <view class="address-main">
-            <text class="address-name">
-              {{ address.recipientName }} {{ address.phone }}
-              <text v-if="address.isDefault" class="default-tag">默认</text>
-            </text>
-            <text class="address-detail">{{ address.regionText }} {{ address.detail }}</text>
+          <view class="address-radio" :class="{ on: selectedAddressId === address.id }">
+            <text v-if="selectedAddressId === address.id" class="address-radio-tick">✓</text>
           </view>
-          <text v-if="selectedAddressId === address.id" class="check">✓</text>
+          <view class="address-main">
+            <view class="address-name-row">
+              <text class="address-name">{{ address.recipientName }}</text>
+              <text class="address-phone">{{ formatPhoneDisplay(address.phone) }}</text>
+              <text v-if="address.isDefault" class="default-tag">默认</text>
+            </view>
+            <text class="address-detail">
+              {{ formatRegionDisplay(address) }} {{ address.detail }}
+            </text>
+          </view>
+          <text class="address-edit-btn" @tap.stop="goEditAddress(address.id)">编辑</text>
         </view>
       </view>
 
@@ -175,6 +181,10 @@ import {
   needsAmountAdjustReason,
   resolveDaysUntilMinOrder,
 } from '../../utils/assistedOrder'
+import {
+  formatAddressRegionText,
+  formatPhoneDisplay,
+} from '../../utils/address-smart-parse'
 
 const customerId = ref('')
 const dogId = ref('')
@@ -367,11 +377,12 @@ async function loadPortion() {
 
 async function loadAddresses() {
   try {
+    const prevSelectedId = selectedAddressId.value
+    const fromCreatedOrEdited = Boolean(pendingAddressId.value)
     const response = await listStaffCustomerAddresses(customerId.value)
     addresses.value = Array.isArray(response.data) ? response.data : []
     if (pendingAddressId.value) {
-      // 刚从"新增地址"回来：一定选新建的那一条，别让员工以为已经换了、
-      // 实际还发去旧地址。
+      // 刚从"新增/编辑地址"回来：一定选这一条，别让员工以为已经换了、实际还发去旧地址。
       const found = addresses.value.find((item) => item.id === pendingAddressId.value)
       if (found) selectedAddressId.value = found.id
       pendingAddressId.value = ''
@@ -380,6 +391,13 @@ async function loadAddresses() {
       const preferred =
         addresses.value.find((item) => item.isDefault) || addresses.value[0]
       selectedAddressId.value = preferred?.id || ''
+    }
+    // 刚新增/编辑过地址或选中地址发生变化时，立即按新省市区重算冷链运费与总报价
+    if (
+      portion.value &&
+      (fromCreatedOrEdited || selectedAddressId.value !== prevSelectedId)
+    ) {
+      schedulePricing(0)
     }
   } catch (error: any) {
     uni.showToast({ title: error?.message || '地址加载失败', icon: 'none' })
@@ -391,7 +409,11 @@ function onActualAmountInput() {
 }
 
 function selectAddress(addressId: string) {
+  if (selectedAddressId.value === addressId) return
   selectedAddressId.value = addressId
+  if (portion.value) {
+    schedulePricing(0)
+  }
 }
 
 function onDateChange(event: any) {
@@ -481,9 +503,22 @@ async function runPricing() {
   }
 }
 
+function formatRegionDisplay(address: StaffCustomerAddressOption) {
+  if ((address as any)?.region) {
+    return formatAddressRegionText((address as any).region)
+  }
+  return address.regionText || ''
+}
+
 function goAddAddress() {
   uni.navigateTo({
     url: `/pages/staff-assisted-order/address?customerId=${encodeURIComponent(customerId.value)}`,
+  })
+}
+
+function goEditAddress(addressId: string) {
+  uni.navigateTo({
+    url: `/pages/staff-assisted-order/address?customerId=${encodeURIComponent(customerId.value)}&addressId=${encodeURIComponent(addressId)}`,
   })
 }
 
@@ -570,13 +605,18 @@ async function submit() {
 .field-input, .picker-box { width: 100%; height: 84rpx; padding: 0 20rpx; border: 1rpx solid #e5e8d4; border-radius: 8rpx; background: #fbfcf7; box-sizing: border-box; font-size: 28rpx; }
 .picker-box { line-height: 84rpx; }
 
-.address-row { display: flex; align-items: center; gap: 14rpx; padding: 18rpx; margin-top: 12rpx; border: 1rpx solid #eef1e2; border-radius: 10rpx; background: #fbfcf7; }
+.address-row { display: flex; align-items: center; gap: 16rpx; padding: 20rpx; margin-top: 12rpx; border: 2rpx solid #e8ecd8; border-radius: 14rpx; background: #fbfcf7; }
 .address-row.on { border-color: #1e3a2f; background: #f2f7f3; }
+.address-radio { width: 34rpx; height: 34rpx; border-radius: 50%; border: 2rpx solid #c8d0b4; background: #fff; display: flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; }
+.address-radio.on { border-color: #1e3a2f; background: #1e3a2f; }
+.address-radio-tick { font-size: 20rpx; color: #f3eddd; font-weight: 700; line-height: 1; }
 .address-main { flex: 1; min-width: 0; }
-.address-name { display: block; font-size: 27rpx; font-weight: 700; }
-.default-tag { margin-left: 10rpx; padding: 2rpx 10rpx; border-radius: 6rpx; background: #eef2e4; color: #1e3a2f; font-size: 20rpx; }
-.address-detail { display: block; margin-top: 6rpx; font-size: 22rpx; color: #6b6653; line-height: 1.5; }
-.check { flex: none; color: #1e3a2f; font-size: 28rpx; font-weight: 800; }
+.address-name-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10rpx; }
+.address-name { font-size: 27rpx; font-weight: 700; color: #26261f; }
+.address-phone { font-size: 24rpx; color: #6b6653; }
+.default-tag { padding: 2rpx 10rpx; border-radius: 999rpx; background: #f6efe0; border: 1rpx solid rgba(176, 141, 79, 0.4); color: #8a6b33; font-size: 20rpx; font-weight: 600; }
+.address-detail { display: block; margin-top: 6rpx; font-size: 23rpx; color: #575343; line-height: 1.5; }
+.address-edit-btn { flex: none; padding: 10rpx 18rpx; border-radius: 10rpx; background: #eef2e4; color: #1e3a2f; font-size: 23rpx; font-weight: 600; }
 
 .amount-row { display: flex; align-items: baseline; justify-content: space-between; padding: 12rpx 0; }
 .amount-label { font-size: 26rpx; color: #6b6653; }

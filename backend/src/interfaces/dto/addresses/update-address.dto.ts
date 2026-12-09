@@ -4,6 +4,7 @@
 
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsString,
   IsOptional,
   MinLength,
@@ -42,4 +43,12 @@ export class UpdateAddressDto {
   @IsString()
   @MinLength(1)
   detail?: string;
+
+  @ApiPropertyOptional({
+    description: 'Whether this address is the default address',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  isDefault?: boolean;
 }

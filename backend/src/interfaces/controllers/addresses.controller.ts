@@ -133,6 +133,7 @@ export class AddressesController {
         phone?: string;
         region?: AddressRegion;
         detail?: string;
+        isDefault?: boolean;
       } = {};
 
       if (updateAddressDto.recipientName !== undefined) {
@@ -146,6 +147,9 @@ export class AddressesController {
       }
       if (updateAddressDto.detail !== undefined) {
         updateData.detail = updateAddressDto.detail;
+      }
+      if (updateAddressDto.isDefault !== undefined) {
+        updateData.isDefault = updateAddressDto.isDefault;
       }
 
       const address = await this.addressService.updateAddress(id, updateData);

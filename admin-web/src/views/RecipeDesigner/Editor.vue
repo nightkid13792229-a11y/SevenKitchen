@@ -78,7 +78,7 @@
           :icon="MagicStick"
           :disabled="!draft"
           @click="agentDrawerVisible = !agentDrawerVisible"
-        >{{ agentDrawerVisible ? '收起 AI 对话' : 'AI 设计对话' }}</el-button>
+        >{{ agentDrawerVisible ? '收起 AI 对话' : 'AI 食谱设计' }}</el-button>
         <span class="save-status" :class="saveStatus">
           <el-icon v-if="saveStatus === 'saving'"><Loading /></el-icon>
           <el-icon v-else-if="saveStatus === 'error'"><WarningFilled /></el-icon>

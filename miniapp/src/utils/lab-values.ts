@@ -40,6 +40,81 @@ export interface LabBlock {
   total: number
 }
 
+export interface LabAbnormalItem {
+  blockTitle: string
+  name: string
+  shortName: string
+  value: string
+  flag: string
+}
+
+export interface LabHighlightSummary {
+  totalCount: number
+  abnormalCount: number
+  abnormalItems: LabAbnormalItem[]
+  previewText: string
+}
+
+export function isAbnormalLabFlag(flag: string | null | undefined): boolean {
+  const normalized = String(flag || '').trim()
+  return normalized === '偏高' || normalized === '偏低' || normalized === '高' || normalized === '低'
+}
+
+export function shortLabItemName(name: string): string {
+  const cleaned = String(name || '')
+    .replace(/^[\d\-.]+\.?\s*/, '')
+    .trim()
+  const parenMatch = cleaned.match(/[（(]([A-Za-z][A-Za-z0-9%/-]{1,12})[）)]/)
+  if (parenMatch) {
+    return parenMatch[1]
+  }
+  return cleaned
+}
+
+export function summarizeLabHighlights(text: string | null | undefined): LabHighlightSummary {
+  const blocks = parseLabBlocks(String(text || ''))
+  let totalCount = 0
+  const abnormalItems: LabAbnormalItem[] = []
+
+  for (const block of blocks) {
+    totalCount += block.total || block.rows.length
+    for (const row of block.rows) {
+      if (!isAbnormalLabFlag(row.flag)) continue
+      const displayValue = row.parts.length >= 2
+        ? row.parts
+            .map((part) => (part.label ? `${part.label}:${part.text}` : part.text))
+            .join(' ')
+        : row.value
+      abnormalItems.push({
+        blockTitle: block.title,
+        name: row.name,
+        shortName: shortLabItemName(row.name),
+        value: displayValue,
+        flag: row.flag,
+      })
+    }
+  }
+
+  let previewText = ''
+  if (abnormalItems.length > 0) {
+    const firstTwo = abnormalItems.slice(0, 2)
+    const parts = firstTwo.map((item) => {
+      const label = item.shortName || item.name || '指标'
+      return item.value ? `${label} ${item.value}（${item.flag}）` : `${label}（${item.flag}）`
+    })
+    const prefix = firstTwo[0].blockTitle ? `${firstTwo[0].blockTitle}：` : ''
+    const suffix = abnormalItems.length > 2 ? ` 等 ${abnormalItems.length} 项` : ''
+    previewText = `${prefix}${parts.join(' · ')}${suffix}`
+  }
+
+  return {
+    totalCount,
+    abnormalCount: abnormalItems.length,
+    abnormalItems,
+    previewText,
+  }
+}
+
 /**
  * 能在一行里当"数值标签"的词。
  *

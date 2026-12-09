@@ -1,17 +1,24 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   HEALTH_VISIT_KIND_FIELD,
   buildHealthVisitPayload,
   buildHealthVisitSummary,
   createHealthVisitDraft,
+  formatTimelineShortcutLatest,
+  getHealthTabEmptyHint,
   getHealthVisitFieldConfig,
   getHealthVisitValidationError,
+  getMedicalStatusBadge,
+  getSelectableMedicalStatusOptions,
+  isCheckupImagingOnly,
   resolveMedicalStatusToggle,
   mergeHealthVisitRecords,
   normalizeHealthVisitRecord,
   normalizeMedicationList,
+  previewHealthAttachment,
   resolveHealthVisitDate,
   resolveHealthVisitKind,
+  summarizeCheckupLabHighlights,
 } from './health-records'
 
 /**
@@ -362,5 +369,125 @@ describe('病例合并 · 用药与摘要', () => {
   it('日期取值跟着类型走', () => {
     expect(resolveHealthVisitDate({ [HEALTH_VISIT_KIND_FIELD]: 'medical', visitDate: '2026-05-01' })).toBe('2026-05-01')
     expect(resolveHealthVisitDate({ [HEALTH_VISIT_KIND_FIELD]: 'checkup', checkupDate: '2026-05-02' })).toBe('2026-05-02')
+  })
+})
+
+describe('阶段一新增纯函数 · 病情状态、体检异常摘要、影像留档、入口与多图预览', () => {
+  it('病情状态可选列表与角标映射：待确认不展示角标，三态精确映射', () => {
+    const options = getSelectableMedicalStatusOptions()
+    expect(options.map((o) => o.value)).toEqual(['TREATING', 'CHRONIC', 'RECOVERED'])
+    expect(options.map((o) => o.label)).toEqual(['治疗中', '慢性观察', '已康复'])
+
+    expect(getMedicalStatusBadge('TREATING')).toEqual({
+      value: 'TREATING',
+      label: '治疗中',
+      tone: 'treating',
+    })
+    expect(getMedicalStatusBadge('CHRONIC')).toEqual({
+      value: 'CHRONIC',
+      label: '慢性观察',
+      tone: 'chronic',
+    })
+    expect(getMedicalStatusBadge('RECOVERED')).toEqual({
+      value: 'RECOVERED',
+      label: '已康复',
+      tone: 'recovered',
+    })
+    expect(getMedicalStatusBadge('PENDING_CONFIRMATION')).toBeNull()
+    expect(getMedicalStatusBadge('')).toBeNull()
+  })
+
+  it('纯影像留档识别：只有附件、没有任何文字结论/化验/建议时判定为影像留档', () => {
+    expect(isCheckupImagingOnly({ attachments: ['https://img.example.com/xray.jpg'] })).toBe(true)
+    expect(isCheckupImagingOnly({ attachments: ['https://img.example.com/xray.jpg'], notes: '胸片正侧位' })).toBe(true)
+    expect(isCheckupImagingOnly({ attachments: ['xray.jpg'], findings: '肺野清晰' })).toBe(false)
+    expect(isCheckupImagingOnly({ attachments: ['xray.jpg'], labValues: 'ALT 40 U/L' })).toBe(false)
+    expect(isCheckupImagingOnly({ attachments: ['xray.jpg'], recommendations: '半年复查' })).toBe(false)
+    expect(isCheckupImagingOnly({ attachments: [] })).toBe(false)
+  })
+
+  it('体检化验异常摘要：精确统计异常项数、忽略正常、缩略缩写并限制最多两项预览', () => {
+    const summary = summarizeCheckupLabHighlights([
+      '生化检查',
+      '丙氨酸氨基转移酶(ALT) 144 U/L（偏高）',
+      '1.总胆红素(TBIL) 28 umol/L（高）',
+      '肌酐(CREA) 72 umol/L（正常）',
+      '白蛋白(ALB) 21 g/L（偏低）',
+    ].join('\n'))
+
+    expect(summary.totalCount).toBe(4)
+    expect(summary.abnormalCount).toBe(3)
+    expect(summary.abnormalItems.map((item) => item.shortName)).toEqual(['ALT', 'TBIL', 'ALB'])
+    expect(summary.previewText).toContain('ALT')
+    expect(summary.previewText).toContain('TBIL')
+    expect(summary.previewText).toContain('等 3 项')
+
+    const normalOnly = summarizeCheckupLabHighlights('生化检查\n肌酐(CREA) 72 umol/L（正常）')
+    expect(normalOnly.totalCount).toBe(1)
+    expect(normalOnly.abnormalCount).toBe(0)
+    expect(normalOnly.previewText).toBe('')
+  })
+
+  it('正常临床结论（超过 24 字但不含数字堆砌）保留作卡片标题，数字墙才回退', () => {
+    const clinical = buildHealthVisitSummary('checkup', {
+      findings: '血常规各项基本正常，轻度胆泥淤积建议低脂清淡饮食调理并两周后复查',
+      checkupType: 'ROUTINE',
+    })
+    expect(clinical.title).toContain('血常规各项基本正常')
+
+    const labDump = buildHealthVisitSummary('checkup', {
+      findings: '谷丙转氨酶 144 U/L 参考值 10-100 U/L 尿素氮 8.2 mmol/L',
+      checkupType: 'SENIOR_WELLNESS',
+    })
+    expect(labDump.title).toBe('老年健康检查')
+  })
+
+  it('健康记录入口最近一条摘要：当年省略年份，关闭疫苗开关时自动过滤疫苗事件', () => {
+    const events = [
+      { type: 'vaccine', date: '2026-12-09', title: '狂犬疫苗加强针' },
+      { type: 'checkup', date: '2026-12-01', title: '年度全项体检' },
+      { type: 'visit', date: '2025-11-20', title: '急性胃肠炎' },
+    ]
+
+    expect(formatTimelineShortcutLatest(events, { vaccineEnabled: true, currentYear: 2026 })).toBe(
+      '最近：12-09 疫苗 · 狂犬疫苗加强针',
+    )
+    expect(formatTimelineShortcutLatest(events, { vaccineEnabled: false, currentYear: 2026 })).toBe(
+      '最近：12-01 体检 · 年度全项体检',
+    )
+    expect(formatTimelineShortcutLatest([events[2]], { vaccineEnabled: true, currentYear: 2026 })).toBe(
+      '最近：2025-11-20 就诊 · 急性胃肠炎',
+    )
+    expect(formatTimelineShortcutLatest([], { vaccineEnabled: true })).toBe('')
+  })
+
+  it('空态引导文案按标签提供（就诊/体检有温暖引导，过敏为空）', () => {
+    expect(getHealthTabEmptyHint('medical')).toContain('上传病历 / 报告')
+    expect(getHealthTabEmptyHint('checkup')).toContain('上传体检报告')
+    expect(getHealthTabEmptyHint('allergy')).toBe('')
+  })
+
+  it('图片附件直览会过滤非图片地址并传入整组图片用于左右滑动对比', async () => {
+    const prevUni = (globalThis as any).uni
+    const previewSpy = vi.fn()
+    ;(globalThis as any).uni = {
+      previewImage: previewSpy,
+      showToast: vi.fn(),
+    }
+
+    try {
+      await previewHealthAttachment('https://img.example.com/2.jpg', [
+        'https://img.example.com/1.png',
+        'https://img.example.com/report.pdf',
+        'https://img.example.com/2.jpg',
+      ])
+
+      expect(previewSpy).toHaveBeenCalledWith({
+        urls: ['https://img.example.com/1.png', 'https://img.example.com/2.jpg'],
+        current: 'https://img.example.com/2.jpg',
+      })
+    } finally {
+      ;(globalThis as any).uni = prevUni
+    }
   })
 })

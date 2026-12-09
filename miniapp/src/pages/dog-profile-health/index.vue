@@ -86,11 +86,28 @@
              整块上色（不是只在左边一条边），点它进时间线。
              「健康分析」入口暂时隐藏（页面与接口都还在，只是不在健康管理页露出）。 -->
         <view class="health-entry health-entry--records" @tap="goHealthTimeline">
-          <view class="health-entry__copy">
-            <text class="health-entry__title">健康记录</text>
-            <text class="health-entry__hint">{{ visitShortcutHint }} · {{ visitShortcutSubtitle }}</text>
+          <view class="health-entry__icon">
+            <view class="health-entry__cal">
+              <view class="health-entry__cal-pins">
+                <view class="health-entry__cal-pin" />
+                <view class="health-entry__cal-pin" />
+              </view>
+              <view class="health-entry__cal-bar" />
+              <view class="health-entry__cal-dots">
+                <view class="health-entry__cal-dot" />
+                <view class="health-entry__cal-dot" />
+                <view class="health-entry__cal-dot" />
+              </view>
+            </view>
           </view>
-          <text class="health-entry__arrow">›</text>
+          <view class="health-entry__copy">
+            <view class="health-entry__head">
+              <text class="health-entry__title">健康记录</text>
+              <text class="health-entry__badge">{{ visitShortcutHint }}</text>
+            </view>
+            <text class="health-entry__hint">{{ visitShortcutSubtitle }}</text>
+          </view>
+          <text class="health-entry__arrow">时间线 ›</text>
         </view>
 
         <view class="health-panel" :class="`health-theme--${activeHealthTab}`">
@@ -106,6 +123,7 @@
               @tap="selectHealthTab(tab.key)"
             >
               <text class="health-tabs__label">{{ tab.label }}</text>
+              <text class="health-tabs__count">{{ tabRecordCount(tab.key) }}</text>
             </view>
           </view>
 
@@ -124,10 +142,12 @@
           :records="activeRecordList"
           :loading="activeRecordLoading"
           :saving-record-key="savingRecordKey"
+          :status-updating-id="statusUpdatingId"
           :last-save-result="lastSaveResult"
           :preferred-expanded-record-identity="preferredExpandedRecordIdentity"
           @change-type="activeRecordType = $event"
           @save-record="saveHealthRecord"
+          @update-status="updateMedicalRecordStatus"
           @delete-record="deleteHealthRecord"
           @dirty-change="hasUnsavedRecordDraft = $event"
         />
@@ -214,6 +234,7 @@
       :primary-theme="stickyAddTheme"
       :primary-disabled="isSecondaryActionDisabled"
       :secondary-text="stickyLeftText"
+      :secondary-theme="stickyAddTheme"
       @primary="onStickySecondary"
       @secondary="onStickyLeft"
     />
@@ -227,7 +248,7 @@
 // 连"超时兜底"也不会触发 ✗（老板看到的就是"一直停在正在读取狗狗档案"✗）。
 // 所以：这个页面的导入表要和使用情况**对齐** ✓，并有测试钉着 ✓。
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
+import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import HealthRecordsSection from '../../components/dog-profile/HealthRecordsSection.vue'
 import VaccineTab from '../../components/vaccine/VaccineTab.vue'
 import WeightManagementSection from '../../components/dog-profile/WeightManagementSection.vue'
@@ -244,6 +265,8 @@ import {
   normalizeHealthVisitRecord,
   buildCrudHealthRecordPayload,
   buildHealthRecordFocusIdentity,
+  formatTimelineShortcutLatest,
+  getMedicalStatusBadge,
   mergeHealthRecordListWithCachedAttachments,
   normalizeHealthRecordListResponse,
   normalizeSavedHealthRecordResponse,
@@ -538,25 +561,6 @@ function selectHealthTab(key: HealthTabKey) {
     return
   }
 
-  // 切走之前先把等待中的自动保存落库（2026-10-03：底部保存键已下线）
-  flushActiveTabAutoSaves()
-
-  /*
-   * 有"填不完、存不了"的疫苗记录时先拦一下（2026-10-05）。
-   *
-   * 切标签会把疫苗板块整个销毁，这些草稿跟着没 ——
-   * 老板就遇到过："录入的疫苗信息记录，在切换到其他标签，再切回疫苗标签时，
-   * 显示档案里还没有接种记录。"（那次的根因是保存被挡住，
-   * 但**没有提示就丢内容**本身就是个问题。）
-   * 现在把话说清楚，让顾客自己决定留下还是放弃。
-   */
-  /*
-   * 识别结果**还没逐条确认**时也要拦（2026-10-08）。
-   *
-   * ⚠️ 这是"逐条确认后才入库"带来的新情况：确认之前那几条只在内存里，
-   *    切标签会把板块整个销毁 —— 不拦就是静默丢 ✗
-   *    （以前识别完立刻自动保存，所以没有这个问题。）
-   */
   const unconfirmed =
     (vaccineSectionRef.value?.unconfirmedDraftCount?.() || 0) +
     (recordsSectionRef.value?.unconfirmedDraftCount?.() || 0)
@@ -575,12 +579,21 @@ function selectHealthTab(key: HealthTabKey) {
     return
   }
 
-  /*
-   * 疫苗录入器还开着（有内容没保存）也要拦（2026-10-15 重构后仍是这一条）。
-   *
-   * 新版录入器没有"延迟自动保存"：一条记录由家长点保存才落库，
-   * 所以切标签前必须问一句，不能让填了一半的内容静默消失。
-   */
+  if (isRecordTab.value && hasUnsavedRecordDraft.value) {
+    uni.showModal({
+      title: '还有记录没保存',
+      content: '当前录入卡里有内容还没点「保存这条记录」，现在切走就会丢掉。',
+      confirmText: '留下',
+      cancelText: '切走',
+      success: ({ confirm }) => {
+        if (!confirm) {
+          switchHealthTab(key)
+        }
+      },
+    })
+    return
+  }
+
   const unsaveable = vaccineSectionRef.value?.countUnsaveableDrafts?.() || 0
   if (activeHealthTab.value === 'vaccine' && unsaveable > 0) {
     uni.showModal({
@@ -635,6 +648,7 @@ const timelineExtraCounts = reactive({
   vaccine: 0,
   allergy: 0,
 })
+const timelineEvents = ref<Array<{ type?: string; date?: string; title?: string }>>([])
 
 const recordsByType = reactive<Record<HealthRecordType, Record<string, any>[]>>({
   medical: [],
@@ -647,6 +661,7 @@ const loadingByType = reactive<Record<HealthRecordType, boolean>>({
   allergy: false,
 })
 const savingRecordKey = ref('')
+const statusUpdatingId = ref('')
 /**
  * 最近一次保存的结果，回传给记录板块（2026-10-03 自动保存）。
  * 自动保存没有按钮可以点，失败必须落在卡片上看得见、点一下能重试 ——
@@ -833,19 +848,9 @@ onShow(() => {
   }
 })
 
-// 离开这个页面（切后台、返回、跳走）之前，把等待中的自动保存立刻发出去。
-// 自动保存有 1.2 秒延迟，不 flush 的话"改完马上返回"会丢掉最后几个字。
-onHide(() => {
-  flushActiveTabAutoSaves()
-})
-
 // 离开页面清掉看门狗的定时器
 onUnload(() => {
   clearStartupWatchdog()
-})
-
-onUnload(() => {
-  flushActiveTabAutoSaves()
 })
 
 async function loadDogs(preferredDogId = '') {
@@ -1027,6 +1032,8 @@ function resetHealthForm() {
   timelineExtraCounts.weight = 0
   timelineExtraCounts.vaccine = 0
   timelineExtraCounts.allergy = 0
+  timelineEvents.value = []
+  statusUpdatingId.value = ''
   for (const type of HEALTH_RECORD_TYPES) {
     recordsByType[type] = []
     loadingByType[type] = false
@@ -1229,6 +1236,7 @@ async function loadHealthTimelineSummary(targetDogId: string) {
     timelineExtraCounts.weight = 0
     timelineExtraCounts.vaccine = 0
     timelineExtraCounts.allergy = 0
+    timelineEvents.value = []
     return
   }
 
@@ -1239,6 +1247,7 @@ async function loadHealthTimelineSummary(targetDogId: string) {
     }
 
     const events = Array.isArray(res?.data?.events) ? res.data.events : []
+    timelineEvents.value = events
     timelineExtraCounts.weight = events.filter((item: any) => item?.type === 'weight').length
     timelineExtraCounts.vaccine = events.filter((item: any) => item?.type === 'vaccine').length
     timelineExtraCounts.allergy = events.filter((item: any) => item?.type === 'allergy').length
@@ -1318,7 +1327,7 @@ async function saveHealthRecord({
     healthRecordFocusIdentity[type] = buildHealthRecordFocusIdentity(type, nextRecord)
     lastVisitRecordType.value = type
     lastSaveResult.value = { key: nextSavingKey, ok: true, message: '', at: Date.now() }
-    // 自动保存成功不打扰（卡片上的"保存中…"消失就是反馈）
+    void loadHealthTimelineSummary(targetDogId)
     if (!auto) {
       uni.showToast({ title: '已保存', icon: 'success' })
     }
@@ -1329,6 +1338,44 @@ async function saveHealthRecord({
   } finally {
     if (savingRecordKey.value === nextSavingKey) {
       savingRecordKey.value = ''
+    }
+  }
+}
+
+async function updateMedicalRecordStatus({
+  record,
+  status,
+}: {
+  record: Record<string, any>
+  status: 'TREATING' | 'CHRONIC' | 'RECOVERED'
+}) {
+  if (!dogId.value || !record?.id || statusUpdatingId.value) {
+    return
+  }
+
+  const targetDogId = dogId.value
+  const recordId = String(record.id)
+  statusUpdatingId.value = recordId
+
+  try {
+    const res: any = await dogApi.healthRecords.medical.update(targetDogId, recordId, { status })
+    if (res.code !== 0 || !res.data) {
+      throw new Error(res.message || '状态更新失败')
+    }
+    if (targetDogId !== dogId.value) {
+      return
+    }
+    const nextRecord = normalizeHealthVisitRecord('medical', res.data)
+    writeHealthRecordAttachmentCache(targetDogId, 'medical', nextRecord)
+    recordsByType.medical = replaceHealthRecordInList(recordsByType.medical, nextRecord)
+    const label = getMedicalStatusBadge(status)?.label || '已更新'
+    uni.showToast({ title: `已更新状态为「${label}」`, icon: 'none' })
+    void loadHealthTimelineSummary(targetDogId)
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '状态更新失败', icon: 'none' })
+  } finally {
+    if (statusUpdatingId.value === recordId) {
+      statusUpdatingId.value = ''
     }
   }
 }
@@ -1361,6 +1408,7 @@ async function deleteHealthRecord({
 
     removeHealthRecordAttachmentCache(targetDogId, type, record)
     recordsByType[type] = removeHealthRecordFromList(recordsByType[type], recordId)
+    void loadHealthTimelineSummary(targetDogId)
     uni.showToast({ title: '已删除', icon: 'success' })
   } catch (error: any) {
     uni.showToast({ title: error?.message || '删除失败', icon: 'none' })
@@ -1371,20 +1419,12 @@ async function deleteHealthRecord({
   }
 }
 
-/**
- * 底部主按钮：**每个书签都保存它自己的那一块**（老板要求）。
- *
- * 文案是「保存 + 当前书签名」，动作调对应板块暴露出来的保存方法 ——
- * 各板块内部的保存按钮在内嵌模式下已隐藏，顾客只需要认底部这一个位置。
- */
 const recordsSectionRef = ref<{
-  /** 旧的二选一选择器（引导面板上线后不再由底部按钮调用） */
-  openAddRecordChooser?: () => void
-  /** 直接调起相册 + AI 识别（按当前标签那一类） */
   startScan?: () => void
   startDocumentScan?: () => void
-  /** 新建一条本类空白记录 */
+  unconfirmedDraftCount?: () => number
   addRecord?: () => void
+  hasUnsavedEditorDraft?: () => boolean
 } | null>(null)
 /**
  * 疫苗板块（2026-10-15 重构）。
@@ -1461,7 +1501,6 @@ function resetAddEntryFlags() {
  * 体重没有 AI 识别这条路，就直接落光标，不弹选择。
  */
 function onAddRecordTap() {
-  // 疫苗页两个按钮都是明面上的（上传疫苗本 / 记一条）→ 不弹选择面板
   if (activeHealthTab.value === 'vaccine') {
     onVaccineAddTap()
     return
@@ -1473,34 +1512,8 @@ function onAddRecordTap() {
     return
   }
 
-  /*
-   * 「选文档（PDF / Word）」（2026-10-08 老板定）：
-   * 就诊报告、体检报告、过敏报告常常是文档而不是照片 ——
-   * 微信只能从**聊天记录**里选文件，所以入口放在这里，并说明怎么用。
-   *
-   * ⚠️ 2026-10-16：这里**只剩就诊/体检**了。疫苗页在函数开头就短路
-   *    （底部两个明面按钮，不弹面板），而且老板明确"PDF/Word 疫苗本不用恢复"，
-   *    所以那个分支连同它的选项数组一并删掉。
-   */
-  const options = ['上传图片，AI 识别', '选 PDF / Word 文档（先发到微信里）', '手动填写']
-
-  uni.showActionSheet({
-    itemList: options,
-    success: ({ tapIndex }) => {
-      {
-        if (tapIndex === 0) {
-          recordsSectionRef.value?.startScan?.()
-        } else if (tapIndex === 1) {
-          recordsSectionRef.value?.startDocumentScan?.()
-        } else {
-          recordsSectionRef.value?.addRecord?.()
-        }
-        return
-      }
-
-      /* 疫苗页走不到这里：它在 onAddRecordTap 开头就短路了（底部两个明面按钮） */
-    },
-  })
+  // 就诊 / 体检与疫苗一致：右侧「记一条」直接打开独立录入卡
+  recordsSectionRef.value?.addRecord?.()
 }
 
 /**
@@ -1538,66 +1551,47 @@ const stickySecondaryText = computed(() => {
   if (!selectedDog.value) {
     return HEALTH_ENTRY_LABELS[entrySource.value]
   }
-  if (activeHealthTab.value === 'vaccine') {
-    return '记一条'
+  if (activeHealthTab.value === 'weight') {
+    return '新增记录'
   }
-
-  return '新增记录'
+  return '记一条'
 })
 
-/**
- * 底部固定栏**左侧**按钮的文案。
- *
- * 只有疫苗页有：`上传疫苗本`（把识别通道摆在明面上，不用先点开一个面板再选）。
- * ⚠️ 文字用"上传"不用"拍"：识别走的是 `sourceType: ['album']`，**只开相册、不调相机**
- *    （老板 2026-10-04："它其实进入的是相册，所以文案上应该要改一下"）。
- *    原型那一版按钮文案我写的是"拍…"，画错了，以本条为准。
- * 其它板块返回空串 → 那个按钮不渲染（布局自动变成整宽主按钮）。
- */
 const stickyLeftText = computed(() => {
   if (!selectedDog.value) return ''
-  /*
-   * 老板 2026-10-16 第 3 条：抗体检测的入口与"上传疫苗本"**合成一个按钮**。
-   *
-   * ⚠️ 2026-10-16（自检 V32）文案从「上传疫苗本 / 报告」缩成「上传疫苗本」：
-   *    按钮是 `white-space: nowrap` + `flex: .92`（见 StickyActionBar），
-   *    7 个中文字加斜杠在窄屏上会压字 ✗。选短的那个而不是「上传本子 / 报告」，
-   *    是因为「疫苗本」才是本模块统一的叫法（"本子"正是要收敛掉的叫法）；
-   *    抗体检测报告那条路**没有丢** —— 点开的选择单里第二项就是它 ✓。
-   */
-  /**
-   * 老板 2026-10-16："抗体检测……应该与上传疫苗本结合一下，做到一个按钮中。"
-   *
-   * ⚠️ 自检 V32 曾把它缩成「上传疫苗本」（担心窄屏压字），**已回退**：
-   *    老板 17:29 那张截图里「上传疫苗本 / 报告」渲染正常 —— 有证据；
-   *    缩短之后"报告"这条路在按钮上就看不见了，与他"合成一个按钮"的意图相悖。
-   *    窄屏风险留在观感层面（低），信息丢失是实打实的（中）。
-   */
-  return activeHealthTab.value === 'vaccine' ? '上传疫苗本 / 报告' : ''
+  if (activeHealthTab.value === 'medical') return '上传病历 / 报告'
+  if (activeHealthTab.value === 'checkup') return '上传体检报告'
+  if (activeHealthTab.value === 'vaccine') return '上传疫苗本 / 报告'
+  return ''
 })
 
-/**
- * 左侧按钮：疫苗页 = 上传疫苗本；其余板块没有这个按钮。
- *
- * 两种东西都要能传，所以点一下先问是哪种（老板 2026-10-16 第 3 条：
- * "抗体检测……应该与上传疫苗本结合一下，做到一个按钮中"）：
- *   · 疫苗本 → 传照片走 AI 识别，逐条确认（原来的路）
- *   · 抗体检测报告 → 传照片走 AI 识别，识别出来自动铺进抗体录入卡（家长可改）
- * 这两件事本来就是同一类动作（把纸质凭证收进来），合成一个入口更省地方。
- * （按钮文案只写"疫苗本"：一个字都不多占，两类文档由下面这张选择单说清。）
- */
 function onStickyLeft() {
-  if (activeHealthTab.value !== 'vaccine') return
-  uni.showActionSheet({
-    itemList: ['疫苗本（传照片识别）', '抗体检测报告（传报告识别）'],
-    success: ({ tapIndex }) => {
-      if (tapIndex === 0) {
-        vaccineSectionRef.value?.startScan?.()
-        return
-      }
-      vaccineSectionRef.value?.addAntibodyTest?.()
-    },
-  })
+  if (activeHealthTab.value === 'vaccine') {
+    uni.showActionSheet({
+      itemList: ['疫苗本（传照片识别）', '抗体检测报告（传报告识别）'],
+      success: ({ tapIndex }) => {
+        if (tapIndex === 0) {
+          vaccineSectionRef.value?.startScan?.()
+          return
+        }
+        vaccineSectionRef.value?.addAntibodyTest?.()
+      },
+    })
+    return
+  }
+
+  if (activeHealthTab.value === 'medical' || activeHealthTab.value === 'checkup') {
+    uni.showActionSheet({
+      itemList: ['上传图片，AI 识别', '选 PDF / Word 文档（先发到微信里）'],
+      success: ({ tapIndex }) => {
+        if (tapIndex === 0) {
+          recordsSectionRef.value?.startScan?.()
+          return
+        }
+        recordsSectionRef.value?.startDocumentScan?.()
+      },
+    })
+  }
 }
 
 /**
@@ -1612,27 +1606,8 @@ function onVaccineAddTap() {
   vaccineSectionRef.value?.addRecord?.()
 }
 
-/**
- * 底部左侧按钮：病历/检查板块 → 打开"新增记录"选择（手动填写 / 上传图片）；其它板块 → 返回。
- */
-/**
- * 把当前板块里等待中的自动保存立刻执行（2026-10-03）。
- *
- * 触发点：切标签、页面隐藏/卸载。自动保存本身有 1.2 秒延迟，
- * 这些边界必须立刻落库，否则"改完马上切走"会丢掉最后几个字。
- *
- * ⚠️ 2026-10-15 疫苗板块重构后**不在这条路上**：新版录入器没有延迟自动保存
- *    （保存是家长点的那一下），所以这里的 flush 交给两个还带自动保存的板块；
- *    录入器开着没保存的情况由 `selectHealthTab` 的守卫拦（它有更准的提示）。
- */
-function flushActiveTabAutoSaves() {
-  if (isRecordTab.value) {
-    recordsSectionRef.value?.flushAutoSaves?.()
-  }
-}
-
 function onStickySecondary() {
-  // 2026-10-03：不再弹"你要记什么"，直接按当前标签走那个通道
+  // 直接按当前标签打开新增录入卡（疫苗/就诊/体检/体重各有对应通道）
   if (selectedDog.value) {
     onAddRecordTap()
     return
@@ -1640,8 +1615,6 @@ function onStickySecondary() {
 
   goBack()
 }
-
-/* 疫苗页的底部主按钮见 onVaccineAddTap（直接开录入卡） */
 
 function goBack() {
   if (isHealthRecordSaving.value) {
@@ -1669,11 +1642,6 @@ function goBack() {
   })
 }
 
-/**
- * 「健康记录」入口（2026-10-01，第二期；原名"健康时间线"）。
- *
- * 页面在分包 pages/dog-health 里（重页面不进主包）。
- */
 function retryVaccineFeature() {
   void loadVaccineFeatureFlag(true)
 }
@@ -1687,22 +1655,39 @@ function goHealthTimeline() {
   })
 }
 
-/** 时间线入口上的小字：按当前可见全部板块精确汇总，避免漏掉疫苗和体重 */
-const visitShortcutHint = computed(() => {
-  const count =
-    (recordsByType.medical?.length || 0) +
-    (recordsByType.checkup?.length || 0) +
-    timelineExtraCounts.allergy +
-    timelineExtraCounts.weight +
-    (vaccineFeature.value.enabled ? timelineExtraCounts.vaccine : 0)
-  return count > 0 ? `已记 ${count} 条` : '还没有记录'
-})
+function tabRecordCount(key: HealthTabKey): number {
+  if (key === 'medical') return recordsByType.medical?.length || 0
+  if (key === 'checkup') return recordsByType.checkup?.length || 0
+  if (key === 'vaccine') return timelineExtraCounts.vaccine || 0
+  return timelineExtraCounts.weight || 0
+}
 
-const visitShortcutSubtitle = computed(() =>
-  vaccineFeature.value.enabled
+/** 时间线入口上的小字：按当前可见全部板块精确汇总，避免漏掉疫苗和体重 */
+const totalHealthRecordCount = computed(() => (
+  (recordsByType.medical?.length || 0) +
+  (recordsByType.checkup?.length || 0) +
+  timelineExtraCounts.allergy +
+  timelineExtraCounts.weight +
+  (vaccineFeature.value.enabled ? timelineExtraCounts.vaccine : 0)
+))
+
+const visitShortcutHint = computed(() => (
+  totalHealthRecordCount.value > 0 ? `${totalHealthRecordCount.value} 条` : '暂无记录'
+))
+
+const visitShortcutSubtitle = computed(() => {
+  if (totalHealthRecordCount.value > 0) {
+    const latestText = formatTimelineShortcutLatest(timelineEvents.value, {
+      vaccineEnabled: vaccineFeature.value.enabled,
+    })
+    if (latestText) {
+      return latestText
+    }
+  }
+  return vaccineFeature.value.enabled
     ? '就诊、体检、疫苗、体重都在这里'
-    : '就诊、体检、体重都在这里',
-)
+    : '就诊、体检、体重都在这里'
+})
 
 /**
  * AI 健康分析（2026-10-01，第七期）。
@@ -1957,12 +1942,12 @@ function goToDogCreate() {
   flex: 1 1 0;
   min-width: 0;
   padding: 16rpx 0 18rpx;
-  /* 书签里是纵向 flex。
-     color 留在这一层 —— 主题色是按 .health-tabs__item--active 给的，
+  /* color 留在这一层 —— 主题色是按 .health-tabs__item--active 给的，
      文字的子元素自己设 color 会把它盖掉。 */
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
+  justify-content: center;
   gap: 6rpx;
   font-size: 24rpx;
   color: #6b7566;
@@ -1975,6 +1960,12 @@ function goToDogCreate() {
 .health-tabs__label {
   font-size: 24rpx;
   text-align: center;
+}
+
+.health-tabs__count {
+  font-size: 21rpx;
+  font-weight: 500;
+  opacity: 0.72;
 }
 
 .health-tabs__item:last-child {
@@ -2026,41 +2017,126 @@ function goToDogCreate() {
  * 与五个板块分开：它们在板块卡**外面**，各自一张小卡、各自一个颜色，
  * 左侧一道粗色条，一眼能区分"这是入口"而不是"这是记录类型"。
  */
-/* 「健康记录」通栏 Banner：整块上色、白字，右边一个箭头表示可点进去 */
+/* 「健康记录」入口卡：暖白底 + 淡金描边，展示总条数与最近一条摘要，点它进时间线 */
 .health-entry {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 20rpx;
-  padding: 26rpx 28rpx;
-  border-radius: 24rpx;
-  background: linear-gradient(135deg, #2f6b52 0%, #3d8464 100%);
-  box-shadow: 0 12rpx 28rpx rgba(30, 46, 36, 0.16);
+  padding: 22rpx 24rpx;
+  border-radius: 22rpx;
+  background: #fbfcf7;
+  border: 2rpx solid rgba(176, 141, 79, 0.36);
+  box-shadow: 0 10rpx 28rpx rgba(30, 58, 47, 0.06);
+}
+
+.health-entry__icon {
+  flex: none;
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 18rpx;
+  background: #f5efe0;
+  border: 1rpx solid rgba(176, 141, 79, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.health-entry__cal {
+  position: relative;
+  width: 38rpx;
+  height: 36rpx;
+  padding: 5rpx 4rpx 4rpx;
+  box-sizing: border-box;
+  border-radius: 8rpx;
+  border: 3rpx solid #8c6a2f;
+  background: #fbfcf7;
+}
+
+.health-entry__cal-pins {
+  position: absolute;
+  top: -7rpx;
+  left: 6rpx;
+  right: 6rpx;
+  display: flex;
+  justify-content: space-between;
+}
+
+.health-entry__cal-pin {
+  width: 4rpx;
+  height: 8rpx;
+  border-radius: 2rpx;
+  background: #8c6a2f;
+}
+
+.health-entry__cal-bar {
+  height: 6rpx;
+  border-radius: 2rpx;
+  background: rgba(176, 141, 79, 0.35);
+}
+
+.health-entry__cal-dots {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6rpx;
+  padding: 0 2rpx;
+}
+
+.health-entry__cal-dot {
+  width: 6rpx;
+  height: 6rpx;
+  border-radius: 50%;
+  background: #8c6a2f;
+}
+
+.health-entry__cal-dot:last-child {
+  background: #0f6b43;
 }
 
 .health-entry__copy {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6rpx;
+}
+
+.health-entry__head {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
   min-width: 0;
 }
 
 .health-entry__title {
   font-size: 30rpx;
   font-weight: 700;
-  color: #f3eddd;
+  color: #1e2e24;
+}
+
+.health-entry__badge {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background: #f5efe0;
+  color: #7c5c22;
+  font-size: 21rpx;
+  font-weight: 600;
 }
 
 .health-entry__hint {
   font-size: 22rpx;
-  color: rgba(243, 237, 221, 0.78);
+  line-height: 1.4;
+  color: #5b6a5f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .health-entry__arrow {
   flex: none;
-  font-size: 40rpx;
-  line-height: 1;
-  color: rgba(243, 237, 221, 0.7);
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #8c6a2f;
+  white-space: nowrap;
 }
 
 /*

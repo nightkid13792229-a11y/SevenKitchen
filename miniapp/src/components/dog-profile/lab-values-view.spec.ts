@@ -61,7 +61,7 @@ describe('化验数据排版', () => {
     expect(readView()).toContain('lab__flag')
   })
 
-  it('确认卡片与表单都用它（一处排版，两处一致）', () => {
+  it('确认卡片与阅读态都用它（一处排版，两处一致）', () => {
     const scan = readFileSync(
       resolve(process.cwd(), 'src/components/dog-profile/HealthDocumentScan.vue'),
       'utf-8',
@@ -70,13 +70,16 @@ describe('化验数据排版', () => {
       resolve(process.cwd(), 'src/components/dog-profile/HealthRecordsSection.vue'),
       'utf-8',
     )
+    const editor = readFileSync(
+      resolve(process.cwd(), 'src/components/dog-profile/HealthVisitEditor.vue'),
+      'utf-8',
+    )
 
     expect(scan).toContain('<LabValuesView')
     expect(section).toContain('<LabValuesView')
-    // 表单里每个板块都是「默认只读 + 小编辑按钮」，化验那一格默认折叠
-    expect(section).toContain('toggleFieldEditing')
-    expect(section).toContain("isFieldEditing(record, index, row.key) ? '完成' : '编辑'")
+    // 阶段一改造：展开查看态保持纯阅读并用 collapsible 默认折叠化验数据，编辑独立在 HealthVisitEditor
     expect(section).toContain('collapsible')
+    expect(editor).toContain('form.labValues')
   })
 })
 

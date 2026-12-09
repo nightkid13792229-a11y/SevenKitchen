@@ -19,90 +19,63 @@ describe('实时保存 · 契约', () => {
 
   const page = () => read('src/pages/dog-profile-health/index.vue')
   const records = () => read('src/components/dog-profile/HealthRecordsSection.vue')
+  const editor = () => read('src/components/dog-profile/HealthVisitEditor.vue')
   const weight = () => read('src/components/dog-profile/WeightManagementSection.vue')
 
-  it('底部保存按钮已删除，只剩「记一条」', () => {
+  it('底部保存按钮已删除，四个板块统一由卡片内显式保存（右侧「记一条」/「新增记录」）', () => {
     const source = page()
 
     expect(source).not.toContain("computed(() => '保存')")
     expect(source).not.toContain('stickyPrimaryDisabled')
     expect(source).toContain(':primary-text="stickySecondaryText"')
-    // 组件在只有一个按钮时自动占满整行；颜色跟随当前标签（2026-10-03）
+    expect(source).toContain(':secondary-text="stickyLeftText"')
+    // 按钮主题跟随当前标签
     expect(source).toContain(':primary-theme="stickyAddTheme"')
+    expect(source).toContain(':secondary-theme="stickyAddTheme"')
   })
 
-  it('切标签 / 页面隐藏 / 卸载时立刻落库（自动保存的 1.2 秒延迟不能吃掉最后几个字）', () => {
+  it('切标签时统一拦截所有未保存或未确认内容（取消自动延迟保存，避免未填完被静默落库）', () => {
     const source = page()
 
-    expect(source).toContain('function flushActiveTabAutoSaves()')
-    expect(source).toContain('onHide(')
+    expect(source).not.toContain('function flushActiveTabAutoSaves()')
+    expect(source).not.toContain('recordsSectionRef.value?.flushAutoSaves?.()')
     expect(source).toContain('onUnload(')
-    // 切标签那一刻先 flush，再切
     const tabSwitch = source.slice(
       source.indexOf('function selectHealthTab('),
-      source.indexOf('function selectHealthTab(') + 400,
+      source.indexOf('function switchHealthTab('),
     )
-    expect(tabSwitch).toContain('flushActiveTabAutoSaves()')
-    /*
-     * 两个还带"延迟自动保存"的板块都要能被 flush。
-     *
-     * ⚠️ 疫苗板块 2026-10-15 起**不在这条路上**：新版录入器（components/vaccine/
-     *    RecordEditor.vue）没有延迟自动保存 —— 一条记录由家长点「保存」才落库，
-     *    所以没有"等 1.2 秒"这回事。它那边改由切标签守卫拦（见下面那条）。
-     */
-    expect(source).toContain('recordsSectionRef.value?.flushAutoSaves?.()')
-    // 体重不再在切标签/失焦时静默自动提交，改由未保存提醒弹窗保护、显式点「保存这条体重」提交
-    expect(source).toContain('还有体重没保存')
+    expect(tabSwitch).toContain('unconfirmedDraftCount?.()')
+    expect(tabSwitch).toContain('hasUnsavedRecordDraft.value')
+    expect(tabSwitch).toContain('还有记录没保存')
+    expect(tabSwitch).toContain('还有体重没保存')
     expect(source).not.toContain('weightSectionRef.value?.flushAutoSaves?.()')
     expect(source).not.toContain('vaccineSectionRef.value?.flushAutoSaves?.()')
   })
 
-  it('就诊/体检：改动 1.2 秒后落库，点「完成」/收起卡片立刻落库', () => {
-    const source = records()
+  it('就诊/体检（阶段一）：取消停顿自动保存，统一为独立录入/编辑卡显式点「保存这条记录」', () => {
+    const section = records()
+    const visitEditor = editor()
 
-    expect(source).toContain('const AUTO_SAVE_DELAY_MS = 1200')
-    expect(source).toContain('function scheduleAutoSave(')
-    expect(source).toContain('function flushAutoSaves()')
-    // 字段改动 → 排一次
-    expect(source).toContain('scheduleAutoSave(draftRecords.value[index], index)')
-    // 点「完成」→ 立刻
-    expect(source).toContain('scheduleAutoSave(record, index, { immediate: true })')
+    expect(section).not.toContain('const AUTO_SAVE_DELAY_MS')
+    expect(section).not.toContain('function scheduleAutoSave(')
+    expect(section).not.toContain('function flushAutoSaves(')
+    expect(visitEditor).not.toContain('AUTO_SAVE_DELAY_MS')
+    expect(visitEditor).toContain('保存这条记录')
+    // 校验仍使用统一规则，缺必填时只提示、不硬存
+    expect(visitEditor).toContain('getHealthVisitValidationError(props.kind, candidate)')
+    expect(visitEditor).toContain("emit('save', candidate, form.id)")
   })
 
-  it('缺信息的草稿不硬存，卡片上写清"还差什么"', () => {
-    const source = records()
-
-    // 缺信息 → 只写提示，不派发保存
-    const run = source.slice(
-      source.indexOf('async function runAutoSave('),
-      source.indexOf('async function runAutoSave(') + 1800,
-    )
-    expect(run).toContain('const validationError = recordValidationError(record, index)')
-    expect(run).toContain('setAutoSaveNotice(key, \'还差内容，填完自动保存\')')
-    // 校验用的是与手动保存同一套规则，不另起一套
-    expect(source).toContain('getHealthVisitValidationError(resolveHealthVisitKind(record), record)')
-    // 提示可以点：缺信息 → 展开滚过去并说清；失败 → 重试
-    expect(source).toContain('function onAutoSaveNoticeTap(')
-    expect(source).toContain('void runAutoSave(key)')
-  })
-
-  it('保存中也能接着改：存完自动再存最新内容（不再"保存中不许改"）', () => {
-    const source = records()
-
-    expect(source).toContain('autoSaveQueue')
-    expect(source).toContain('if (autoSaveQueue.size > 0)')
-    // 同步完列表后，还是脏的就再排一次
-    expect(source).toContain('if (isRecordDirty(record, index) && !isRecordSaving(record, index))')
-  })
-
-  it('AI 识别确认后直接落库（不用再点保存）', () => {
+  it('AI 识别确认后填入独立录入卡核对，核对后点保存', () => {
     const source = records()
 
     const scanned = source.slice(
       source.indexOf('function onScanned('),
-      source.indexOf('function onScanned(') + 3000,
+      source.indexOf('function onScanned(') + 2000,
     )
-    expect(scanned).toContain('scheduleAutoSave(record, index, { immediate: true })')
+    expect(scanned).toContain('editorVisible.value = true')
+    expect(scanned).toContain('scanDraftQueue.value = rest')
+    expect(scanned).toContain("title: '已填入录入卡，核对后点保存'")
   })
 
   /*
@@ -139,7 +112,7 @@ describe('实时保存 · 契约', () => {
   })
 
   it('删除附件要先确认（老板：不然很容易误删）', () => {
-    const source = records()
+    const source = editor()
 
     const remove = source.slice(
       source.indexOf('async function removeAttachment('),
@@ -150,10 +123,10 @@ describe('实时保存 · 契约', () => {
     expect(remove).toContain("confirmText: '删除'")
     expect(remove).toContain("cancelText: '先不删'")
     // 没确认就直接 return，绝不先删后问
-    expect(remove).toContain('if (!confirmed) {')
+    expect(remove).toContain('if (!confirmed) return')
   })
 
-  it('底部「新增记录」按标签换色，且动作跟着标签走（2026-10-03 老板提的）', () => {
+  it('底部双明面按钮按标签换色，且动作跟着标签走', () => {
     const source = page()
 
     expect(source).toContain('const stickyAddTheme = computed<')
@@ -161,32 +134,39 @@ describe('实时保存 · 契约', () => {
     expect(source).toContain("if (activeHealthTab.value === 'vaccine') return 'vaccine'")
     expect(source).toContain("if (activeHealthTab.value === 'weight') return 'weight'")
     expect(source).toContain(':primary-theme="stickyAddTheme"')
-    // 动作也按标签分派（体检要建体检记录、疫苗拍疫苗本、体重落光标）
+    expect(source).toContain(':secondary-theme="stickyAddTheme"')
+    // 动作也按标签分派
     expect(source).toContain('recordsSectionRef.value?.startScan?.()')
+    expect(source).toContain('recordsSectionRef.value?.addRecord?.()')
     expect(source).toContain('vaccineSectionRef.value?.startScan?.()')
     expect(source).toContain('weightSectionRef.value?.focusInput?.()')
-    // 体检那条通道用的是当前标签的类型
+    // 体检与就诊都按当前 visitKind 打开独立录入卡并传给扫描器
     const recordsSection = records()
-    expect(recordsSection).toContain("createHealthVisitDraft(props.visitKind || 'medical')")
+    const visitEditor = editor()
+    expect(recordsSection).toContain("editorKind.value = props.visitKind || 'medical'")
     expect(recordsSection).toContain(":entry-kind=\"props.visitKind || 'medical'\"")
+    expect(visitEditor).toContain("const isMedical = props.kind === 'medical'")
+    expect(visitEditor).toContain('HEALTH_VISIT_DEFAULT_CHECKUP_TYPE')
   })
 
-  it('「健康记录」是通栏 Banner（整块上色），「健康分析」入口暂时隐藏', () => {
+  it('「健康记录」减重为暖白淡金边动态卡，「健康分析」入口暂时隐藏', () => {
     const source = page()
 
     expect(source).toContain('class="health-entry health-entry--records"')
+    expect(source).toContain('class="health-entry__badge"')
     expect(source).not.toContain('health-entry--analysis')
     expect(source).not.toContain('class="health-entries"')
-    // 整块上色：底色渐变 + 白字，不再只靠左边一条色条
+    // 暖白底 + 淡金描边，不再使用重深绿整块铺底
     const styles = source.slice(source.indexOf('.health-entry {'))
-    expect(styles).toContain('background: linear-gradient(135deg, #2f6b52 0%, #3d8464 100%)')
-    expect(styles).not.toContain('border-left: 8rpx solid var(--entry-accent')
+    expect(styles).toContain('background: #fbfcf7;')
+    expect(styles).toContain('border: 2rpx solid rgba(176, 141, 79, 0.36);')
+    expect(styles).not.toContain('background: linear-gradient(135deg, #2f6b52 0%, #3d8464 100%)')
     // 页面/接口都还在，只是入口不露出
     expect(source).toContain('function goHealthAnalysis()')
   })
 
   it('附件上传一次能选多张（老板实测：原来只能一张一张传）', () => {
-    const source = records()
+    const source = editor()
 
     expect(source).toContain('const MAX_ATTACHMENT_PICK = 9')
     expect(source).toContain('function chooseImageFiles()')
@@ -194,7 +174,7 @@ describe('实时保存 · 契约', () => {
     // 两个选择器都用多选额度，不再写死 count: 1
     const pickers = source.slice(
       source.indexOf('function chooseImageFiles()'),
-      source.indexOf('function previewAttachment('),
+      source.indexOf('function onSaveTap('),
     )
     expect(pickers).not.toContain('count: 1,')
     expect(pickers).toContain('count: MAX_ATTACHMENT_PICK')

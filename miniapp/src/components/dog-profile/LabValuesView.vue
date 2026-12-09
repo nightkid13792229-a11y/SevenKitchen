@@ -57,6 +57,7 @@
 import { computed, ref } from 'vue'
 import { dedupeLabValues } from '../../utils/health-records'
 import {
+  isAbnormalLabFlag,
   isLabTitleLine,
   parseLabBlocks,
   type LabBlock,
@@ -118,7 +119,7 @@ function blockCount(block: LabBlock): number {
 
 /** 折叠时每份报告里"报告自己标了偏高/偏低"的行 */
 function flaggedRows(block: LabBlock): LabRow[] {
-  return block.rows.filter((row) => row.flag && !['正常', '高', '低'].includes(row.flag))
+  return block.rows.filter((row) => isAbnormalLabFlag(row.flag))
 }
 
 const totalRows = computed(() =>

@@ -102,10 +102,10 @@ describe('dog profile health page regressions', () => {
     expect(source).toContain('<template v-else-if="dogId">')
     expect(source).toContain('v-if="isProfileLoading"')
     // 2026-09-30：底部主按钮改为按书签自适应，禁用条件也跟着走
-    // 2026-10-03：底部保存键下线，改实时保存（这里锁"它真的没了 + 自动落库接上了"）
+    // 阶段一：取消停顿自动保存，统一为卡片内显式保存 + 切书签未保存拦截
     expect(source).not.toContain('stickyPrimaryDisabled')
     expect(source).not.toContain("const stickyPrimaryText = computed(() => '保存')")
-    expect(source).toContain('flushActiveTabAutoSaves')
+    expect(source).toContain('hasUnsavedRecordDraft')
   })
 
   it('切狗时统一拦截病历、体重和疫苗未保存/未确认草稿（饮食偏好已不在本页）', () => {
@@ -189,7 +189,7 @@ describe('dog profile health page regressions', () => {
     expect(functionSource(
       source,
       'async function deleteHealthRecord',
-      'function onAddRecordTap',
+      'const recordsSectionRef',
     )).not.toContain('uni.showModal')
     // 引导入口本身是纯派发（不碰保存状态），保存态由底部按钮的禁用逻辑把关
     expect(source).toContain('const isSecondaryActionDisabled = computed(() =>')
@@ -419,22 +419,21 @@ describe('dog-profile-health · 底部按钮与书签', () => {
   it('底部主按钮按书签自适应：六个板块都保存自己那一块', () => {
     const page = readPage()
 
-    // 2026-10-03 老板定：底部不再有保存键，六个板块全部实时保存；
-    // 底部只剩「记一条」，边界（切标签/隐藏/卸载）把等待中的保存立刻发出去
+    // 阶段一统一体验：取消停顿自动保存，切书签统一拦截未保存/未确认内容；
+    // 底部双明面按钮：就诊/体检/疫苗均为「上传…」+「记一条」，体重保留「新增记录」
     expect(page).not.toContain("computed(() => '保存')")
-    expect(page).toContain('flushActiveTabAutoSaves')
-    expect(page).toContain('recordsSectionRef.value?.flushAutoSaves?.()')
-    // 疫苗板块 2026-10-15 起没有延迟自动保存（保存是家长点的那一下）——
-    // 它那边由切标签守卫拦（见下一条断言）
+    expect(page).not.toContain('flushActiveTabAutoSaves')
+    expect(page).not.toContain('recordsSectionRef.value?.flushAutoSaves?.()')
+    expect(page).toContain('hasUnsavedRecordDraft.value')
+    expect(page).toContain('还有记录没保存')
     expect(page).toContain('vaccineSectionRef.value?.countUnsaveableDrafts?.()')
     expect(page).toContain('还有体重没保存')
     expect(page).not.toContain('weightSectionRef.value?.flushAutoSaves?.()')
-    expect(page).toContain('onHide(')
     expect(page).toContain('onUnload(')
-    // 主按钮：选了狗是「新增记录」，没选狗是返回
+    // 底部文案：没选狗返回，选狗后体重「新增记录」、就诊/体检/疫苗「记一条」
     expect(page).toContain("return HEALTH_ENTRY_LABELS[entrySource.value]")
     expect(page).toContain("return '新增记录'")
-    // 2026-10-02：新增统一走引导面板（不再直连记录板块的选择器）
+    expect(page).toContain("return '记一条'")
     expect(page).toContain('onAddRecordTap()')
   })
 
@@ -444,16 +443,14 @@ describe('dog-profile-health · 底部按钮与书签', () => {
       'utf-8',
     )
 
-    // 2026-10-01 老板要求：书签已经写着「病历/检查 / 过敏」，
-    // 板块里再顶一个同名标题 + 「N 条」是重复，还占一行。
     expect(section).toContain('v-if="!embedded" class="health-section__header"')
     expect(section).toContain('{{ savedRecordCount }} 条')
-    // 逐条保存按钮在内嵌模式下隐藏，改由底部统一保存；
-    // 记录入口（手动 / 拍照）也交给底部那一个按钮
-    // 2026-10-03：底部保存按钮下线，板块改为自动保存；对外仍暴露这几个入口
-    expect(section).toContain('openAddRecordChooser')
+    // 阶段一：对外暴露拍照识别、微信文档识别、直接开录入卡、未确认草稿计数
     expect(section).toContain('startScan')
-    expect(section).toContain('flushAutoSaves')
+    expect(section).toContain('startDocumentScan')
+    expect(section).toContain('addRecord')
+    expect(section).toContain('unconfirmedDraftCount')
+    expect(section).not.toContain('flushAutoSaves')
   })
 
   it('五个板块在内嵌时都不顶"标题 + 数量"（老板 2026-10-01 要求）', () => {
@@ -554,9 +551,10 @@ describe('dog-profile-health · 新增记录直接路由', () => {
       'utf-8',
     )
 
-  it('文案改成「新增记录」，引导面板彻底下线', () => {
+  it('文案与疫苗统一为双明面按钮（「上传…」+「记一条」），引导面板彻底下线', () => {
     const page = readPage()
 
+    expect(page).toContain("return '记一条'")
     expect(page).toContain("return '新增记录'")
     expect(page).not.toContain('addGuideVisible')
     expect(page).not.toContain('ADD_GUIDE_ITEMS')
@@ -564,61 +562,42 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     expect(page).not.toContain('class="add-guide"')
   })
 
-  it('点一下就走当前标签的通道（就诊/体检→AI 识别，疫苗→拍疫苗本，过敏→滚到添加卡，体重→落光标）', () => {
+  it('底部按钮与书签联动：左侧走识别选择，右侧直接开当前标签的录入入口', () => {
     const page = readPage()
 
     expect(page).toContain('function onAddRecordTap()')
-    // 就诊 / 体检：直接调起相册识别
+    expect(page).toContain('function onStickyLeft()')
+    // 就诊 / 体检：右侧「记一条」直接开独立录入卡，左侧打开图片/PDF-Word识别选择
+    expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
     expect(page).toContain('recordsSectionRef.value?.startScan?.()')
-    // 疫苗：打开新增块并直接拍疫苗本
+    expect(page).toContain('recordsSectionRef.value?.startDocumentScan?.()')
+    // 疫苗：右侧开录入卡，左侧打开疫苗本/抗体报告选择
+    expect(page).toContain('vaccineSectionRef.value?.addRecord?.()')
     expect(page).toContain('vaccineSectionRef.value?.startScan?.()')
+    expect(page).toContain('vaccineSectionRef.value?.addAntibodyTest?.()')
     // 过敏已不在这个页面
     expect(page).not.toContain("activeHealthTab.value === 'allergy'")
     // 体重：打开输入块 + 光标进输入框
     expect(page).toContain('weightSectionRef.value?.focusInput?.()')
-    // 不再有"先切标签再执行"那一步
     expect(page).not.toContain('selectHealthTab(key as HealthTabKey)')
   })
 
-  it('点下去先问一句：上传图片 AI 识别 / 自己手动填写（过敏除外）', () => {
+  it('底部左侧点击展开对应的识别渠道选择（就诊/体检=图片/文档，疫苗=疫苗本/抗体报告）', () => {
     const page = readPage()
 
     expect(page).toContain('uni.showActionSheet({')
-    // 2026-10-08 老板："就诊报告、体检报告、过敏检测报告，有可能是 PDF 或者是
-    // Word 文档，可能需要支持进入微信、选择文档上传。" → 菜单里多一项
-    expect(page).toContain("['上传图片，AI 识别', '选 PDF / Word 文档（先发到微信里）', '手动填写']")
-    // 2026-10-04 老板："它其实进入的是相册，所以文案上应该要改一下。
-    // 我们不需要调起相机功能实拍，只需要上传图片即可。"
-    // 查过 pickAndScan 用的就是 sourceType: ['album'] —— 确实只开相册，
-    // 所以文案不能写"拍"。疫苗这条跟着就诊/体检统一成"上传…图片"。
-    // （2026-10-08 又加了一行"选 PDF / Word 文档" —— 那是从微信聊天里选文件，
-    //   仍然不调相机 ✓）
-    /*
-     * ⚠️ 2026-10-16：疫苗页不再进这个选择面板（底部两个明面按钮），
-     *    而且老板明确"PDF / Word 疫苗本不用恢复" —— 所以这里只剩就诊/体检那一条。
-     */
+    expect(page).toContain("['上传图片，AI 识别', '选 PDF / Word 文档（先发到微信里）']")
     expect(page).not.toContain('上传疫苗本图片')
     expect(page).not.toContain('拍疫苗本')
     expect(page).not.toContain('拍照')
-    /*
-     * 2026-10-16：疫苗页底部改成两个**明面**按钮 —— `[上传疫苗本] [记一条]`，
-     * 不再弹选择面板（老板 2026-10-03 就要去掉这层弹窗）。
-     * 文案是"上传"不是"拍"：识别只开相册、不调相机（上面 2026-10-04 那条）。
-     */
-    // 2026-10-16 第 3 条：抗体检测与上传疫苗本**合成一个按钮**，
-    // 点一下先问是哪种凭证（疫苗本 / 抗体检测报告）
-    // 2026-10-16（自检 V32）：按钮文案从「上传疫苗本 / 报告」缩成「上传疫苗本」
-    // —— nowrap + flex .92 的按钮上，7 个中文字加斜杠在窄屏会压字；
-    // 两类凭证由下面这张选择单说清（所以第二项那句断言必须留着）。
+    expect(page).toContain("'上传病历 / 报告'")
+    expect(page).toContain("'上传体检报告'")
     expect(page).toContain("'上传疫苗本 / 报告'")
     expect(page).toContain("'疫苗本（传照片识别）'")
     expect(page).toContain("return '记一条'")
-    // 过敏已不在这个页面
     expect(page).not.toContain("['拍检测报告，AI 识别', '手动点选 / 手输']")
-    // 选完才把对应板块的录入块打开；标签页本身仍是"看结果 + 改已有"
     expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
     expect(page).toContain('vaccineSectionRef.value?.addRecord?.()')
-    // 体重没有 AI 这条路 → 不弹选择，直接落光标
     expect(page).toContain('weightSectionRef.value?.focusInput?.()')
   })
 
@@ -709,7 +688,7 @@ describe('dog-profile-health · 新增入口（2026-10-03 起：AI 走底部、�
     expect(scan).toContain('v-else-if="skipped.length > 0" class="allergy-scan__candidates"')
   })
 
-  it('记录板块自身的「新增记录」按钮已下线（只有引导能新建）', () => {
+  it('记录板块自身的「新增记录」按钮已下线（只能通过底部按钮新建）', () => {
     const section = readFileSync(
       resolve(process.cwd(), 'src/components/dog-profile/HealthRecordsSection.vue'),
       'utf-8',
@@ -717,11 +696,12 @@ describe('dog-profile-health · 新增入口（2026-10-03 起：AI 走底部、�
 
     // 按钮本身没了
     expect(section).not.toContain('{{ activeTypeMeta.addLabel }}')
-    // 但能力留着（引导入口要用）
-    // 2026-10-03：底部保存按钮下线，板块改为自动保存；对外仍暴露这几个入口
-    expect(section).toContain('openAddRecordChooser')
+    // 阶段一：对外暴露拍照识别、微信文档识别、直接开录入卡、未保存草稿状态
+    expect(section).toContain('addRecord')
     expect(section).toContain('startScan')
-    expect(section).toContain('flushAutoSaves')
+    expect(section).toContain('startDocumentScan')
+    expect(section).toContain('hasUnsavedEditorDraft')
+    expect(section).not.toContain('flushAutoSaves')
   })
 
   it('体重板块的新增部分仍挂在 showAddEntry 上（疫苗与过敏都已不在）', () => {

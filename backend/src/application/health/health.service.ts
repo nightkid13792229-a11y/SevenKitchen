@@ -654,11 +654,13 @@ export class HealthService {
     const updated = await this.checkupRecordRepo.update(id, {
       checkupType: dto.checkupType ?? undefined,
       checkupDate: dto.checkupDate ? new Date(dto.checkupDate) : undefined,
-      findings: dto.findings ?? null,
-      labValues: dto.labValues ?? null,
-      recommendations: dto.recommendations ?? null,
-      notes: dto.notes ?? null,
-      veterinarian: dto.veterinarian ?? null,
+      findings: dto.findings === undefined ? undefined : dto.findings,
+      labValues: dto.labValues === undefined ? undefined : dto.labValues,
+      recommendations:
+        dto.recommendations === undefined ? undefined : dto.recommendations,
+      notes: dto.notes === undefined ? undefined : dto.notes,
+      veterinarian:
+        dto.veterinarian === undefined ? undefined : dto.veterinarian,
       attachments: dto.attachments ?? undefined,
     });
 
@@ -754,14 +756,22 @@ export class HealthService {
       chiefComplaint: dto.chiefComplaint ?? undefined,
       diagnosis: dto.diagnosis ?? undefined,
       // 2026-10-02 修：原来漏了 labValues —— 家长在表单里改化验数据，保存后永远不变
-      labValues: dto.labValues ?? null,
-      treatment: dto.treatment ?? null,
-      exams: dto.exams ?? null,
-      vitals: dto.vitals ?? null,
+      // 2026-12-10 修：status 此前漏传导致无法更新；同时对未传的可选字段保留 undefined（避免局部更新把原有字段抹空）
+      labValues: dto.labValues === undefined ? undefined : dto.labValues,
+      treatment: dto.treatment === undefined ? undefined : dto.treatment,
+      exams: dto.exams === undefined ? undefined : dto.exams,
+      vitals: dto.vitals === undefined ? undefined : dto.vitals,
       medications: dto.medications ?? undefined,
-      followUpDate: dto.followUpDate ? new Date(dto.followUpDate) : null,
-      veterinarian: dto.veterinarian ?? null,
-      notes: dto.notes ?? null,
+      status: dto.status ?? undefined,
+      followUpDate:
+        dto.followUpDate === undefined
+          ? undefined
+          : dto.followUpDate
+            ? new Date(dto.followUpDate)
+            : null,
+      veterinarian:
+        dto.veterinarian === undefined ? undefined : dto.veterinarian,
+      notes: dto.notes === undefined ? undefined : dto.notes,
       attachments: dto.attachments ?? undefined,
     });
 

@@ -196,21 +196,25 @@ function readScanFile() {
 }
 
 describe('拍照录入 · 接线', () => {
-  it('病历与体检报告挂在「病历/检查」板块，入口合并成底部一个「新增记录」', () => {
+  it('病历与体检报告挂在记录板块，底部左侧触发拍照/文档识别，右侧「记一条」直接开录入卡', () => {
     const section = readFileSync(
       resolve(process.cwd(), 'src/components/dog-profile/HealthRecordsSection.vue'),
+      'utf-8',
+    )
+    const page = readFileSync(
+      resolve(process.cwd(), 'src/pages/dog-profile-health/index.vue'),
       'utf-8',
     )
 
     expect(section).toContain('<HealthDocumentScan')
     // 2026-10-02：扫描组件改成常驻挂载 + display:none 控制显隐
-    // （原来懒挂载 → 第一次点「从相册选择」时 ref 还是空的，点了没反应）
     expect(section).toContain('v-if="isVisitMode && dogId"')
     expect(section).toContain("'scan-entry--hidden': !scanActive")
-    // 2026-10-01 老板要求：三个入口并成一个，且**不再让顾客先选文档类型** ——
-    // 传 AUTO 由后端判断，两个选项就合并成了「从相册选择（自动识别）」
-    expect(section).toContain("itemList: ['手动填写', '从相册选择（自动识别检查报告）']")
-    expect(section).toContain('function openAddRecordChooser()')
+    // 阶段一改造：底部双明面按钮「上传病历/体检报告」+「记一条」
+    expect(page).toContain("'上传图片，AI 识别'")
+    expect(page).toContain("'选 PDF / Word 文档（先发到微信里）'")
+    expect(page).toContain('recordsSectionRef.value?.startScan?.()')
+    expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
     expect(section).toContain('function startScan()')
     expect(section).toContain('document-type="AUTO"')
     expect(section).toContain('hide-trigger')
@@ -427,15 +431,19 @@ describe('动物名提醒与化验数据', () => {
       resolve(process.cwd(), 'src/components/dog-profile/HealthRecordsSection.vue'),
       'utf-8',
     )
+    const editor = readFileSync(
+      resolve(process.cwd(), 'src/components/dog-profile/HealthVisitEditor.vue'),
+      'utf-8',
+    )
 
     // 确认卡片里单独一行
     expect(scan).toContain("push('化验数据', draft.labValues, 'lab')")
-    // 字段表里两类都有这一栏（2026-10-02 老板定：就诊里传的化验单，
-    // 数字就落在这条就诊记录里，不再另开一条体检记录）
+    // 字段表里两类都有这一栏
     expect((utils.match(/labValuesKey: 'labValues'/g) || []).length).toBe(2)
-    // 表单里有这一格（统一渲染器：标签 + 编辑按钮 + 值/输入框）
-    expect(section).toContain('config.labValuesLabel')
-    expect(section).toContain('function visitLabValuesKey')
+    // 阅读态与编辑卡里都有这一栏，且阅读态用 LabValuesView 渲染
+    expect(section).toContain("pushIfFilled('labValues', '化验数据', record?.labValues, 'lab')")
+    expect(section).toContain('<LabValuesView')
+    expect(editor).toContain('form.labValues')
     // 保存时要提交
     expect(utils).toContain('labValues: normalizeOptionalText(record?.labValues)')
   })

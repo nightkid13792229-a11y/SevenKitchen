@@ -57,10 +57,10 @@ describe('识别入口 · 都走同一条"提清晰度"的路', () => {
   })
 
   it('手填表单里的普通附件保持轻量上传（不为了识别把附件也放大）', () => {
-    const source = read('src/components/dog-profile/HealthRecordsSection.vue')
+    const editor = read('src/components/dog-profile/HealthVisitEditor.vue')
 
-    expect(source).toContain("sizeType: ['compressed']")
-    expect(source).not.toContain('prepareScanImages')
+    expect(editor).toContain("sizeType: ['compressed']")
+    expect(editor).not.toContain('prepareScanImages')
   })
 })
 

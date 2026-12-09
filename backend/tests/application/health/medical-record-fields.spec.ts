@@ -1,5 +1,9 @@
 import { plainToInstance } from 'class-transformer';
 import { HealthService } from '../../../src/application/health/health.service';
+import {
+  PrismaCheckupRecordRepository,
+  PrismaMedicalRecordRepository,
+} from '../../../src/infrastructure/repositories/prisma-health.repository';
 import { CreateMedicalRecordDto } from '../../../src/interfaces/dto/health/create-medical-record.dto';
 import { UpdateMedicalRecordDto } from '../../../src/interfaces/dto/health/update-medical-record.dto';
 
@@ -172,5 +176,117 @@ describe('就诊记录 · 医嘱/检查/体征三栏', () => {
     await service.updateMedicalRecord('medical-1', CUSTOMER_ID, dto);
 
     expect(medicalRepo.update.mock.calls[0][1].exams).toBe('');
+  });
+
+  it('只改病情状态时真的传给仓储，且不会把其它原有字段抹成 null', async () => {
+    const { service, medicalRepo } = createService();
+
+    const dto = plainToInstance(UpdateMedicalRecordDto, { status: 'RECOVERED' });
+    const result = await service.updateMedicalRecord('medical-1', CUSTOMER_ID, dto);
+
+    const patch = medicalRepo.update.mock.calls[0][1];
+    expect(patch.status).toBe('RECOVERED');
+    expect(patch.labValues).toBeUndefined();
+    expect(patch.treatment).toBeUndefined();
+    expect(patch.exams).toBeUndefined();
+    expect(patch.vitals).toBeUndefined();
+    expect(patch.notes).toBeUndefined();
+    expect(patch.followUpDate).toBeUndefined();
+    expect(patch.veterinarian).toBeUndefined();
+    expect(result.status).toBe('RECOVERED');
+    expect(result.treatment).toBe('回家后注意：清淡饮食，按时吃药，定期复查');
+    expect(result.labValues).toBe('生化\nALT 144 U/L（偏高）');
+  });
+
+  it('Prisma 仓储在新建和更新就诊记录时透传 status，在体检记录时透传 notes', async () => {
+    const medicalCreate = jest.fn(async ({ data }: any) => ({
+      id: 'm-1',
+      ...data,
+      createdAt: new Date('2026-12-10T00:00:00Z'),
+      updatedAt: new Date('2026-12-10T00:00:00Z'),
+    }));
+    const medicalUpdate = jest.fn(async ({ data }: any) => ({
+      id: 'm-1',
+      dogId: DOG_ID,
+      visitDate: new Date('2026-12-10T00:00:00Z'),
+      chiefComplaint: '呕吐',
+      diagnosis: '肠胃炎',
+      labValues: null,
+      treatment: null,
+      exams: null,
+      vitals: null,
+      medications: [],
+      followUpDate: null,
+      veterinarian: null,
+      notes: null,
+      attachments: [],
+      ...data,
+      createdAt: new Date('2026-12-10T00:00:00Z'),
+      updatedAt: new Date('2026-12-10T00:00:00Z'),
+    }));
+    const checkupCreate = jest.fn(async ({ data }: any) => ({
+      id: 'c-1',
+      ...data,
+      createdAt: new Date('2026-12-10T00:00:00Z'),
+      updatedAt: new Date('2026-12-10T00:00:00Z'),
+    }));
+    const checkupUpdate = jest.fn(async ({ data }: any) => ({
+      id: 'c-1',
+      dogId: DOG_ID,
+      checkupType: 'ROUTINE',
+      checkupDate: new Date('2026-12-10T00:00:00Z'),
+      findings: null,
+      labValues: null,
+      recommendations: null,
+      veterinarian: null,
+      attachments: [],
+      ...data,
+      createdAt: new Date('2026-12-10T00:00:00Z'),
+      updatedAt: new Date('2026-12-10T00:00:00Z'),
+    }));
+
+    const prismaMock = {
+      medicalRecord: { create: medicalCreate, update: medicalUpdate },
+      checkupRecord: { create: checkupCreate, update: checkupUpdate },
+    } as any;
+
+    const medicalRepo = new PrismaMedicalRecordRepository(prismaMock);
+    await medicalRepo.create({
+      dogId: DOG_ID,
+      visitDate: new Date('2026-12-10T00:00:00Z'),
+      chiefComplaint: '呕吐',
+      diagnosis: '肠胃炎',
+      labValues: null,
+      treatment: null,
+      exams: null,
+      vitals: null,
+      medications: [],
+      status: 'PENDING_CONFIRMATION',
+      followUpDate: null,
+      veterinarian: null,
+      notes: null,
+      attachments: [],
+    });
+    expect(medicalCreate.mock.calls[0][0].data.status).toBe('PENDING_CONFIRMATION');
+
+    await medicalRepo.update('m-1', { status: 'CHRONIC' });
+    expect(medicalUpdate.mock.calls[0][0].data.status).toBe('CHRONIC');
+
+    const checkupRepo = new PrismaCheckupRecordRepository(prismaMock);
+    await checkupRepo.create({
+      dogId: DOG_ID,
+      checkupType: 'ROUTINE',
+      checkupDate: new Date('2026-12-10T00:00:00Z'),
+      findings: null,
+      labValues: null,
+      recommendations: null,
+      notes: '骨盆正位',
+      veterinarian: null,
+      attachments: ['x.jpg'],
+    });
+    expect(checkupCreate.mock.calls[0][0].data.notes).toBe('骨盆正位');
+
+    await checkupRepo.update('c-1', { notes: '复查补充说明' });
+    expect(checkupUpdate.mock.calls[0][0].data.notes).toBe('复查补充说明');
   });
 });

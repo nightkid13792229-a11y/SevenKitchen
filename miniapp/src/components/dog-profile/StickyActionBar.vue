@@ -3,6 +3,7 @@
     <button
       v-if="secondaryText"
       class="sticky-bar__button sticky-bar__button--secondary"
+      :class="secondaryThemeClass"
       :disabled="secondaryDisabled"
       @tap="emit('secondary')"
     >
@@ -33,7 +34,9 @@
 </template>
 
 <script setup lang="ts">
-defineProps<{
+import { computed } from 'vue'
+
+const props = defineProps<{
   primaryText: string
   secondaryText?: string
   tertiaryText?: string
@@ -51,7 +54,13 @@ defineProps<{
    *    小程序的自定义组件默认样式隔离，父页面的样式进不来（实测撞到过）。
    */
   primaryTheme?: 'default' | 'visit' | 'checkup' | 'allergy' | 'vaccine' | 'weight'
+  secondaryTheme?: 'default' | 'visit' | 'checkup' | 'allergy' | 'vaccine' | 'weight'
 }>()
+
+const secondaryThemeClass = computed(() => {
+  const theme = props.secondaryTheme || props.primaryTheme
+  return theme && theme !== 'default' ? `sticky-bar__button--secondary--${theme}` : ''
+})
 
 const emit = defineEmits<{
   (event: 'primary'): void
@@ -95,10 +104,35 @@ const emit = defineEmits<{
 }
 
 .sticky-bar__button--secondary {
-  flex: 0.92;
+  flex: 1.06;
   color: #0f6b43;
   background: #fff;
-  border: 1rpx solid rgba(7, 193, 96, 0.2);
+  border: 2rpx solid rgba(15, 107, 67, 0.24);
+}
+
+.sticky-bar__button--secondary--visit {
+  color: #0f7b49;
+  border-color: rgba(15, 123, 73, 0.28);
+}
+
+.sticky-bar__button--secondary--checkup {
+  color: #216d9b;
+  border-color: rgba(33, 109, 155, 0.28);
+}
+
+.sticky-bar__button--secondary--vaccine {
+  color: #6b5b9b;
+  border-color: rgba(107, 91, 155, 0.28);
+}
+
+.sticky-bar__button--secondary--allergy {
+  color: #97501f;
+  border-color: rgba(151, 80, 31, 0.28);
+}
+
+.sticky-bar__button--secondary--weight {
+  color: #0e6f78;
+  border-color: rgba(14, 111, 120, 0.28);
 }
 
 .sticky-bar__button--tertiary {
@@ -108,7 +142,7 @@ const emit = defineEmits<{
 }
 
 .sticky-bar__button--primary {
-  flex: 1.18;
+  flex: 1;
   color: #fff;
   background: linear-gradient(135deg, #0f6b43 0%, #0c8a55 100%);
 }

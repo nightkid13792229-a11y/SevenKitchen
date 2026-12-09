@@ -15,15 +15,18 @@ describe('阶段性收尾 · 老板拍板的两条', () => {
   const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf-8')
 
   it('删除记录 = 一次确认弹窗，不要"输入删除才生效"那种二次门槛', () => {
+    const editor = read('src/components/dog-profile/HealthVisitEditor.vue')
     const section = read('src/components/dog-profile/HealthRecordsSection.vue')
 
-    expect(section).toContain("title: '删除记录'")
+    expect(editor).toContain("title: '删除记录'")
+    expect(editor).not.toContain('输入删除')
+    expect(editor).not.toContain('请键入')
+    expect(editor).not.toContain('editable: true')
     expect(section).not.toContain('输入删除')
-    expect(section).not.toContain('请键入')
     expect(section).not.toContain('editable: true')
 
-    // 附件删除同样只要一次确认
-    expect(section).toContain("title: '删除这份附件？'")
+    // 附件删除同样只要一次确认（收进独立录入/编辑卡）
+    expect(editor).toContain("title: '删除这份附件？'")
   })
 
   it('识别把握一个字都不给顾客看（连"低"的那句也不要）', () => {

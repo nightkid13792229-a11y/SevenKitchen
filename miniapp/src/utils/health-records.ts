@@ -1,3 +1,8 @@
+import {
+  summarizeLabHighlights,
+  type LabHighlightSummary,
+} from './lab-values'
+
 export type HealthRecordType = 'medical' | 'checkup' | 'allergy'
 
 /**
@@ -1054,12 +1059,18 @@ export function resolveHealthAttachmentPreviewType(
  *   · PDF  → 先下载再交给微信的文档查看器（可转发）
  *   · 其它 → 老实说"打不开"，不假装成功
  */
-export async function previewHealthAttachment(url: string): Promise<void> {
+export async function previewHealthAttachment(
+  url: string,
+  allUrls?: string[],
+): Promise<void> {
   const previewType = resolveHealthAttachmentPreviewType(url)
 
   if (previewType === 'image') {
+    const imageUrls = Array.isArray(allUrls)
+      ? allUrls.filter((item) => resolveHealthAttachmentPreviewType(item) === 'image')
+      : []
     uni.previewImage({
-      urls: [url],
+      urls: imageUrls.length > 0 ? imageUrls : [url],
       current: url,
     })
     return
@@ -1189,6 +1200,70 @@ export function getMedicalStatusOptions(): HealthCheckupTypeOption[] {
     { value: 'RECOVERED', label: '已康复' },
     { value: 'CHRONIC', label: '慢性' },
   ]
+}
+
+export type MedicalStatusTone = 'treating' | 'chronic' | 'recovered'
+
+export interface SelectableMedicalStatusOption {
+  value: 'TREATING' | 'CHRONIC' | 'RECOVERED'
+  label: string
+  tone: MedicalStatusTone
+}
+
+const SELECTABLE_MEDICAL_STATUS_OPTIONS: SelectableMedicalStatusOption[] = [
+  { value: 'TREATING', label: '治疗中', tone: 'treating' },
+  { value: 'CHRONIC', label: '慢性观察', tone: 'chronic' },
+  { value: 'RECOVERED', label: '已康复', tone: 'recovered' },
+]
+
+export function getSelectableMedicalStatusOptions(): SelectableMedicalStatusOption[] {
+  return SELECTABLE_MEDICAL_STATUS_OPTIONS.map((item) => ({ ...item }))
+}
+
+export function getMedicalStatusBadge(status: unknown): SelectableMedicalStatusOption | null {
+  const normalized = String(status || '').trim()
+  return SELECTABLE_MEDICAL_STATUS_OPTIONS.find((item) => item.value === normalized) || null
+}
+
+export function isCheckupImagingOnly(record: Record<string, any> | null | undefined): boolean {
+  if (!record) return false
+  const hasFindings = Boolean(String(record.findings || '').trim())
+  const hasLabValues = Boolean(String(record.labValues || '').trim())
+  const hasRecommendations = Boolean(String(record.recommendations || '').trim())
+  const hasAttachments = normalizeAttachments(record.attachments).length > 0
+  return !hasFindings && !hasLabValues && !hasRecommendations && hasAttachments
+}
+
+export function summarizeCheckupLabHighlights(text: string | null | undefined): LabHighlightSummary {
+  return summarizeLabHighlights(dedupeLabValues(String(text || '')))
+}
+
+const TIMELINE_EVENT_TYPE_LABELS: Record<string, string> = {
+  visit: '就诊',
+  checkup: '体检',
+  vaccine: '疫苗',
+  weight: '体重',
+  allergy: '过敏',
+}
+
+export function formatTimelineShortcutLatest(
+  events: Array<{ type?: string; date?: string; title?: string }> | null | undefined,
+  options: { vaccineEnabled: boolean; currentYear?: number },
+): string {
+  const list = Array.isArray(events) ? events : []
+  const visible = options.vaccineEnabled
+    ? list
+    : list.filter((item) => item?.type !== 'vaccine')
+  const latest = visible[0]
+  if (!latest) return ''
+
+  const rawDate = String(latest.date || '').trim()
+  const yearPrefix = `${options.currentYear ?? new Date().getFullYear()}-`
+  const dateText = rawDate.startsWith(yearPrefix) ? rawDate.slice(5) : rawDate
+  const typeLabel = TIMELINE_EVENT_TYPE_LABELS[String(latest.type || '')] || '记录'
+  const title = String(latest.title || '').trim() || '健康记录'
+  const head = [dateText, typeLabel].filter(Boolean).join(' ')
+  return head ? `最近：${head} · ${title}` : `最近：${title}`
 }
 
 export function formatMedicalStatusLabel(status: unknown): string {
@@ -2206,13 +2281,20 @@ export function buildHealthVisitSummary(
 
   // 标题：**就诊放医生诊断、体检放检查结论**（2026-10-02 老板第二次实测定的）。
   // 原来就诊的标题是"症状摘要"，家长一眼看到的是长长一句主诉，看不出这条是什么病；
-  // 体检的结论太长（识别把化验数值堆进旧记录的情况）不当标题，避免一堵数字墙。
+  // 体检的结论太长（识别把化验数值堆进旧记录的情况）不当标题，避免一堵数字墙；
+  // 正常的多字句临床结论（例如"血常规基本正常，ALT 偏高..."）保留并在卡片上用 2 行截断。
+  const labUnitRegex = /(U\/L|mmol\/L|umol\/L|g\/L|10\^|参考值)/i
+  const isLabDump = (value: string) =>
+    Boolean(value) && (
+      value.includes('\n') ||
+      (/\d/.test(value) && labUnitRegex.test(value) && value.length > 24)
+    )
   const primaryText = String(record?.[config.primaryKey] || '').trim()
-  const shortPrimary = primaryText && primaryText.length <= 24 ? primaryText : ''
+  const shortPrimary = primaryText && !isLabDump(primaryText) ? primaryText : ''
   const complaintText = config.complaintKey
     ? String(record?.[config.complaintKey] || '').trim()
     : ''
-  const shortComplaint = complaintText && complaintText.length <= 24 ? complaintText : ''
+  const shortComplaint = complaintText && !isLabDump(complaintText) ? complaintText : ''
 
   const candidates = kind === 'checkup'
     ? [shortPrimary, formatHealthCheckupTypeLabel(record?.checkupType)]
@@ -2270,4 +2352,14 @@ export function getHealthTabEmptyTitle(tabKind: HealthRecordType): string {
   if (tabKind === 'checkup') return '还没有体检记录'
   if (tabKind === 'allergy') return '还没有过敏记录'
   return '还没有就诊记录'
+}
+
+export function getHealthTabEmptyHint(tabKind: HealthRecordType): string {
+  if (tabKind === 'medical') {
+    return '点下方「上传病历 / 报告」可拍照或传微信 PDF / Word 自动整理；也可以点「记一条」手动记录。'
+  }
+  if (tabKind === 'checkup') {
+    return '点下方「上传体检报告」可拍照或传微信 PDF / Word 自动解析异常指标；也可点「记一条」手填或留档影像片。'
+  }
+  return ''
 }

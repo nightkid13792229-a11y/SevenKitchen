@@ -3,14 +3,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import CatalogSeriesInsightPanel from '@/views/RecipeDesigner/components/CatalogSeriesInsightPanel.vue'
+import PeerIngredientCompareDialog from '@/views/RecipeDesigner/components/PeerIngredientCompareDialog.vue'
 import RecipeAgentDrawer from '@/views/RecipeDesigner/components/RecipeAgentDrawer.vue'
+import TaxonomyClassifyDialog from '@/views/RecipeDesigner/components/TaxonomyClassifyDialog.vue'
+import catalogPanoramaSource from '@/views/RecipeDesigner/components/CatalogPanoramaView.vue?raw'
 import editorSource from '@/views/RecipeDesigner/Editor.vue?raw'
 import {
   analyzePeerProteinOverlap,
   buildStageCopyAiPrompt,
   countMissingReleaseItems,
   extractCurrentFoodNames,
-  formatShortLifeStageLabel
+  formatShortLifeStageLabel,
+  groupCurrentItemsForCompare
 } from '@/utils/recipeDesigner/catalogSeriesDisplay'
 
 const mockGetCatalogSeriesInsight = vi.fn()
@@ -37,11 +41,15 @@ vi.mock('@/api/recipeDesigner', async () => {
   }
 })
 
+const mockGetPanorama = vi.fn()
+const mockReplaceLinks = vi.fn(async (..._args: unknown[]) => ({ ok: true }))
+
 vi.mock('@/api/recipeTaxonomy', () => ({
   recipeTaxonomyApi: {
     getTree: vi.fn(async () => ({ kinds: [] })),
     getSeriesLinks: vi.fn(async () => ({ links: [] })),
-    replaceLinks: vi.fn(async () => ({ ok: true }))
+    getPanorama: (...args: unknown[]) => mockGetPanorama(...args),
+    replaceLinks: (...args: unknown[]) => mockReplaceLinks(...args)
   }
 }))
 
@@ -259,8 +267,9 @@ describe('系列与定位板块及 AI 协同体验优化回归验证', () => {
     expect(wrapper.findAll('[data-testid="stage-compliant-badge"]').length).toBeGreaterThanOrEqual(1)
     expect(wrapper.findAll('[data-testid="stage-plan-badge"]').length).toBe(1)
 
-    // 健康标签有去补充入口、底部发布资料展示缺项数
-    expect(wrapper.find('[data-testid="edit-health-tags-btn"]').text()).toContain('去补充')
+    // 健康标签已从「系列与定位」移除（收口至「产品线发布」弹窗），底部发布资料仍展示缺项数
+    expect(wrapper.find('[data-testid="edit-health-tags-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="peer-compare-dialog-btn"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="open-series-release-btn"]').text()).toContain('缺 2 项')
 
     // 参考爱犬折叠态标题直接显示喂食克数（610/1450*1000 ≈ 421）
@@ -401,5 +410,153 @@ describe('系列与定位板块及 AI 协同体验优化回归验证', () => {
     expect(editorSource).toContain('handleCatalogCopyAndAiAdjust')
     expect(editorSource).toContain('handleOpenTaxonomyFromAgent')
     expect(editorSource).toContain(':compact-context="!isOrderDesign"')
+  })
+
+  it('CatalogPanoramaView 与 TaxonomyClassifyDialog 共用同一份 TaxonomyCrossMatrix 组件，归类弹窗支持矩阵点选保存', async () => {
+    expect(catalogPanoramaSource).toContain('<TaxonomyCrossMatrix')
+    mockReplaceLinks.mockClear()
+    mockGetPanorama.mockResolvedValueOnce({
+      kinds: [
+        {
+          id: 'k-protein',
+          code: 'MAIN_PROTEIN',
+          name: '主蛋白',
+          sort: 1,
+          totalLeafCount: 1,
+          coveredLeafCount: 1,
+          nodes: [
+            { id: 'n-rabbit', parentId: null, name: '兔肉', definition: '', sort: 1, isLeaf: true, publishedCount: 2, draftCount: 0 }
+          ]
+        },
+        {
+          id: 'k-health',
+          code: 'HEALTH_NEED',
+          name: '健康需求',
+          sort: 2,
+          totalLeafCount: 1,
+          coveredLeafCount: 0,
+          nodes: [
+            { id: 'n-lowfat', parentId: null, name: '低脂护胰', definition: '', sort: 1, isLeaf: true, publishedCount: 0, draftCount: 0 }
+          ]
+        }
+      ],
+      summary: { publishedSeriesTotal: 2, draftSeriesTotal: 0, unclassifiedPublishedCount: 0, unclassifiedDraftCount: 0 },
+      series: []
+    })
+
+    const wrapper = mount(TaxonomyClassifyDialog, {
+      props: {
+        modelValue: true,
+        seriesIds: ['series-1'],
+        seriesName: '测试兔肉食谱',
+        kinds: [
+          { id: 'k-protein', code: 'MAIN_PROTEIN', name: '主蛋白', nodes: [{ id: 'n-rabbit', name: '兔肉', definition: '', children: [] }] },
+          { id: 'k-health', code: 'HEALTH_NEED', name: '健康需求', nodes: [{ id: 'n-lowfat', name: '低脂护胰', definition: '', children: [] }] }
+        ] as any,
+        initialNodeIds: []
+      },
+      global: {
+        plugins: [ElementPlus],
+        stubs: {
+          ElDialog: {
+            props: ['modelValue'],
+            template: '<div v-if="modelValue"><slot /><slot name="footer" /></div>'
+          }
+        }
+      }
+    })
+    await flushPromises()
+
+    const cell = wrapper.find('[data-matrix-cell="n-lowfat:n-rabbit"]')
+    expect(cell.exists()).toBe(true)
+    await cell.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="classify-selected-bar"]').text()).toContain('兔肉')
+    expect(wrapper.find('[data-testid="classify-selected-bar"]').text()).toContain('低脂护胰')
+
+    const saveBtn = wrapper.findAll('button').find((b) => b.text().includes('保存归类'))
+    expect(saveBtn).toBeDefined()
+    await saveBtn!.trigger('click')
+    await flushPromises()
+
+    expect(mockReplaceLinks).toHaveBeenCalledWith(
+      'series-1',
+      expect.arrayContaining(['n-rabbit', 'n-lowfat'])
+    )
+    wrapper.unmount()
+  })
+
+  it('PeerIngredientCompareDialog 展示当前设计与同分类参照食谱的 4 组原料占比，并高亮重复原料', async () => {
+    const curGroups = groupCurrentItemsForCompare([
+      { id: '1', ingredientName: '兔里脊', ingredientType: 'FOOD', weightG: 50 },
+      { id: '2', ingredientName: '鸡肝', ingredientType: 'FOOD', weightG: 5 },
+      { id: '3', ingredientName: '大米', ingredientType: 'FOOD', weightG: 25 },
+      { id: '4', ingredientName: '南瓜', ingredientType: 'FOOD', weightG: 20 }
+    ])
+    expect(curGroups.proteins.map((i) => i.name)).toEqual(['兔里脊'])
+    expect(curGroups.organsAndSeafood.map((i) => i.name)).toEqual(['鸡肝'])
+    expect(curGroups.carbs.map((i) => i.name)).toEqual(['大米'])
+    expect(curGroups.vegAndOthers.map((i) => i.name)).toEqual(['南瓜'])
+
+    const wrapper = mount(PeerIngredientCompareDialog, {
+      props: {
+        modelValue: true,
+        currentSeriesName: '温和兔肉餐',
+        currentStageLabel: '普通成年犬',
+        currentItems: [
+          { id: '1', ingredientName: '兔里脊', ingredientType: 'FOOD', weightG: 50 },
+          { id: '2', ingredientName: '大米', ingredientType: 'FOOD', weightG: 30 }
+        ],
+        peerGroups: [
+          {
+            nodeId: 'n-rabbit',
+            nodePath: '畜类 / 兔',
+            kindCode: 'MAIN_PROTEIN',
+            kindName: '主蛋白',
+            total: 1,
+            peers: [
+              {
+                seriesId: 'p-rabbit-1',
+                name: '兔里脊大米土豆',
+                lifeStages: [],
+                status: 'PUBLIC',
+                healthTags: [],
+                mainProteins: ['兔肉'],
+                mainCarbs: ['大米', '土豆'],
+                topIngredients: ['兔肉', '大米', '土豆'],
+                ingredientGroups: {
+                  proteins: [{ name: '兔里脊', ratioPercent: 48 }],
+                  organsAndSeafood: [{ name: '鸭肝', ratioPercent: 5 }],
+                  carbs: [{ name: '大米', ratioPercent: 25 }, { name: '土豆', ratioPercent: 15 }],
+                  vegAndOthers: [{ name: '西兰花', ratioPercent: 7 }]
+                }
+              }
+            ]
+          }
+        ],
+        clashedSeriesIds: new Set(['p-rabbit-1'])
+      },
+      global: {
+        plugins: [ElementPlus],
+        stubs: {
+          ElDialog: {
+            props: ['modelValue'],
+            template: '<div v-if="modelValue"><slot /><slot name="footer" /></div>'
+          }
+        }
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="peer-compare-current-row"]').text()).toContain('兔里脊')
+    const peerRows = wrapper.findAll('[data-testid="peer-compare-row"]')
+    expect(peerRows).toHaveLength(1)
+    expect(peerRows[0]!.text()).toContain('兔里脊 48%')
+    expect(peerRows[0]!.text()).toContain('鸭肝 5%')
+    const overlaps = peerRows[0]!.findAll('.ing-chip.is-overlap').map((el) => el.text())
+    expect(overlaps.some((t) => t.includes('兔里脊'))).toBe(true)
+    expect(overlaps.some((t) => t.includes('大米'))).toBe(true)
+    wrapper.unmount()
   })
 })

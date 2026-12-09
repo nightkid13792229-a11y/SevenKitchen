@@ -134,12 +134,12 @@ describe('收尾与交付抽屉 · 极简结构与交互', () => {
 describe('编辑器 · 收尾与交付入口', () => {
   const editor = clean(editorSource)
 
-  it('头部提供「收尾与交付 / 入仓检查」入口，产品线与本单设计都可用', () => {
+  it('头部提供「收尾与交付 / 产品线发布」单入口：定制走收尾抽屉，产品线直达发布抽屉', () => {
     expect(editor).toContain(
       "import LaunchReadinessDrawer from './components/LaunchReadinessDrawer.vue'"
     )
     expect(editor).toContain('@click="openLaunchReadiness"')
-    expect(editor).toContain("isOrderDesign ? '收尾与交付' : '入仓检查'")
+    expect(editor).toContain("isOrderDesign ? '收尾与交付' : '产品线发布'")
     expect(editor).toContain(':icon="CircleCheck"')
   })
 

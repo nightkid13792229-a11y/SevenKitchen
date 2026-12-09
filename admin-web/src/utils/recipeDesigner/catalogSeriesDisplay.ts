@@ -1,7 +1,9 @@
 import type {
   CatalogSeriesInsight,
   CatalogSeriesShelfPeer,
-  DesignerItem
+  DesignerItem,
+  PeerIngredientBrief,
+  PeerIngredientGroups
 } from '@/types/recipeDesigner'
 import {
   isSupplementDesignerItem,
@@ -35,7 +37,7 @@ function normalizeIngredientToken(raw: string): string {
     .replace(/\s+/g, '')
 }
 
-function tokensOverlap(a: string, b: string): boolean {
+export function ingredientNamesOverlap(a: string, b: string): boolean {
   const na = normalizeIngredientToken(a)
   const nb = normalizeIngredientToken(b)
   if (!na || !nb) return false
@@ -50,6 +52,87 @@ function tokensOverlap(a: string, b: string): boolean {
     return true
   }
   return false
+}
+
+const COMPARE_ORGAN_KW = ['肝', '心', '胗', '肾', '肚', '肺', '脾', '脑', '胰', '腰', '肠']
+const COMPARE_SHELLFISH_KW = ['生蚝', '牡蛎', '青口贝', '贻贝', '扇贝', '花蛤', '海虹', '蛤蜊', '蛏子']
+const COMPARE_PROTEIN_KW = [
+  '鸡', '鸭', '鹅', '火鸡', '牛', '猪', '羊', '兔', '鹿', '鸵鸟', '袋鼠', '马肉', '鹌鹑', '鸽',
+  '三文鱼', '鳕鱼', '青花鱼', '鲅鱼', '秋刀鱼', '沙丁鱼', '龙利鱼', '巴沙鱼', '鲈鱼', '多春鱼', '比目鱼', '带鱼', '黄鱼', '鲫鱼', '鲤鱼', '金枪鱼', '鱼', '虾', '蟹', '蛋'
+]
+const COMPARE_CARB_KW = ['米', '麦', '藜麦', '燕麦', '糙米', '小米', '大米', '玉米', '荞麦', '薏米', '红薯', '紫薯', '土豆', '马铃薯', '山药', '芋头', '莲藕']
+
+export function groupCurrentItemsForCompare(
+  items: DesignerItem[] | undefined,
+  fallbackTopFoods: string[] = []
+): PeerIngredientGroups {
+  const groups: PeerIngredientGroups = {
+    proteins: [],
+    organsAndSeafood: [],
+    carbs: [],
+    vegAndOthers: []
+  }
+  const foods = (items ?? [])
+    .filter((item) => item.includeInAssessment !== false && !isSupplementDesignerItem(item))
+    .map((item) => ({
+      name: (itemIngredientName(item) || item.name || item.nutritionFood?.displayNameZh || '').trim(),
+      weightG: Math.max(0, Number(item.weightG ?? 0)),
+      category: String(item.nutritionFood?.category ?? '').trim().toUpperCase()
+    }))
+    .filter((item) => item.name.length > 0 && item.name !== '水' && !item.name.includes('盐'))
+    .sort((a, b) => b.weightG - a.weightG)
+
+  if (foods.length === 0) {
+    for (const name of fallbackTopFoods) {
+      const clean = String(name ?? '').trim()
+      if (!clean) continue
+      classifyBriefIntoGroups(groups, { name: clean, ratioPercent: null }, '')
+    }
+    return groups
+  }
+
+  const totalWeight = foods.reduce((sum, item) => sum + item.weightG, 0)
+  const seen = new Set<string>()
+  for (const item of foods) {
+    if (seen.has(item.name)) continue
+    seen.add(item.name)
+    const ratioPercent = totalWeight > 0 ? Math.round((item.weightG / totalWeight) * 1000) / 10 : null
+    classifyBriefIntoGroups(groups, { name: item.name, ratioPercent }, item.category)
+  }
+  return groups
+}
+
+function classifyBriefIntoGroups(
+  groups: PeerIngredientGroups,
+  brief: PeerIngredientBrief,
+  category: string
+): void {
+  const name = brief.name
+  const isOrgan =
+    category === 'ORGAN' ||
+    (!name.includes('羊肚菌') && !name.includes('香肠') && COMPARE_ORGAN_KW.some((kw) => name.includes(kw)))
+  if (isOrgan) {
+    groups.organsAndSeafood.push(brief)
+    return
+  }
+  if (COMPARE_SHELLFISH_KW.some((kw) => name.includes(kw))) {
+    groups.organsAndSeafood.push(brief)
+    return
+  }
+  if (
+    category === 'PROTEIN' ||
+    category === 'AQUATIC' ||
+    category === 'EGG' ||
+    (!name.includes('羊肚菌') && !name.includes('牛油果') && !name.includes('油') && COMPARE_PROTEIN_KW.some((kw) => name.includes(kw)))
+  ) {
+    groups.proteins.push(brief)
+    return
+  }
+  if (category === 'CARB' || COMPARE_CARB_KW.some((kw) => name.includes(kw))) {
+    groups.carbs.push(brief)
+    return
+  }
+  groups.vegAndOthers.push(brief)
 }
 
 export function extractCurrentFoodNames(items: DesignerItem[] | undefined): string[] {
@@ -104,7 +187,7 @@ export function analyzePeerProteinOverlap(
       let found: PeerProteinClash | null = null
       for (const food of candidateFoods) {
         for (const protein of peerProteins) {
-          if (tokensOverlap(food, protein)) {
+          if (ingredientNamesOverlap(food, protein)) {
             found = {
               seriesId: peer.seriesId,
               peerName: peer.name,

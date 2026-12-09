@@ -193,7 +193,7 @@ const MEAT_SPECIES_FALLBACK_RULES: Array<{
     commonName: '羊肉',
   },
   {
-    keywords: ['兔腿', '兔背', '兔肉'],
+    keywords: ['兔里脊', '兔腿', '兔背', '兔排', '兔胸', '兔腰', '兔肉'],
     commonName: '兔肉',
   },
   { keywords: ['鹿肉', '鹿腿', '鹿里脊'], commonName: '鹿肉' },

@@ -1198,6 +1198,18 @@ export interface TaxonomySeriesItem {
   hasDraftTaxonomy: boolean
 }
 
+export interface PeerIngredientBrief {
+  name: string
+  ratioPercent: number | null
+}
+
+export interface PeerIngredientGroups {
+  proteins: PeerIngredientBrief[]
+  organsAndSeafood: PeerIngredientBrief[]
+  carbs: PeerIngredientBrief[]
+  vegAndOthers: PeerIngredientBrief[]
+}
+
 export interface CatalogSeriesShelfPeer {
   seriesId: string
   name: string
@@ -1207,6 +1219,7 @@ export interface CatalogSeriesShelfPeer {
   mainProteins: string[]
   mainCarbs: string[]
   topIngredients: string[]
+  ingredientGroups?: PeerIngredientGroups
 }
 
 export interface CatalogSeriesInsightStage {

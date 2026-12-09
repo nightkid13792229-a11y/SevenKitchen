@@ -66,34 +66,7 @@
           </div>
         </div>
 
-        <div class="health-tag-row">
-          <div class="health-tag-row__content">
-            <span class="shelf-meta-label">健康标签</span>
-            <div v-if="insight.series.healthTagNames.length" class="tag-wrap">
-              <el-tag
-                v-for="tag in insight.series.healthTagNames"
-                :key="tag"
-                size="small"
-                effect="plain"
-              >
-                {{ tag }}
-              </el-tag>
-            </div>
-            <span v-else class="empty-inline">暂未设置</span>
-          </div>
-          <el-button
-            size="small"
-            text
-            type="primary"
-            class="inline-action-btn"
-            data-testid="edit-health-tags-btn"
-            @click="emit('open-series-release')"
-          >
-            {{ insight.series.healthTagNames.length ? '编辑' : '去补充' }}
-          </el-button>
-        </div>
-
-        <!-- 同分类在架主蛋白自动防撞车（默认折叠 1 行结论，可展开查看全部） -->
+        <!-- 同分类防撞车（默认折叠 1 行结论，可展开看摘要，或弹窗横向对比原料项） -->
         <div
           v-if="peerNodesWithRecipes.length"
           class="peer-clash-box"
@@ -111,8 +84,20 @@
             @keydown.enter="peersExpanded = !peersExpanded"
           >
             <span class="peer-clash-summary__text">{{ peerOverlapHeadline }}</span>
-            <span class="peer-clash-summary__toggle">
-              {{ peersExpanded ? '收起 ▴' : '对照 ▾' }}
+            <span class="peer-clash-summary__actions">
+              <el-button
+                size="small"
+                text
+                type="primary"
+                class="peer-compare-btn"
+                data-testid="peer-compare-dialog-btn"
+                @click.stop="peerCompareDialogVisible = true"
+              >
+                原料对比
+              </el-button>
+              <span class="peer-clash-summary__toggle">
+                {{ peersExpanded ? '收起 ▴' : '对照 ▾' }}
+              </span>
             </span>
           </div>
 
@@ -152,6 +137,15 @@
                       class="peer-status-tag"
                     >
                       在架
+                    </el-tag>
+                    <el-tag
+                      v-else
+                      size="small"
+                      type="info"
+                      effect="plain"
+                      class="peer-status-tag"
+                    >
+                      草稿
                     </el-tag>
                   </div>
                   <div class="peer-row__ingredients">
@@ -490,7 +484,7 @@
           data-testid="open-series-release-btn"
           @click="emit('open-series-release')"
         >
-          <span class="series-release-entry__label">系列发布与上架资料</span>
+          <span class="series-release-entry__label">产品线发布与上架资料</span>
           <span
             class="series-release-entry__status"
             :class="missingRelease.count > 0 ? 'is-missing' : 'is-ready'"
@@ -623,7 +617,18 @@
       </template>
     </el-dialog>
 
-    <!-- 内联修改需求分类弹窗 -->
+    <!-- 同分类食谱原料对比弹窗 -->
+    <PeerIngredientCompareDialog
+      v-model="peerCompareDialogVisible"
+      :current-series-name="insight?.series?.name"
+      :current-stage-label="insight?.currentStage?.label"
+      :current-items="props.currentItems"
+      :current-fallback-top-foods="currentStageEntry?.topFoods ?? []"
+      :peer-groups="peerNodesWithRecipes"
+      :clashed-series-ids="clashedSeriesIdSet"
+    />
+
+    <!-- 内联修改需求分类弹窗（复用二维交叉矩阵） -->
     <TaxonomyClassifyDialog
       v-model="taxonomyDialogVisible"
       :series-ids="[seriesId]"
@@ -662,6 +667,7 @@ import {
   extractCurrentFoodNames,
   formatShortLifeStageLabel
 } from '@/utils/recipeDesigner/catalogSeriesDisplay'
+import PeerIngredientCompareDialog from './PeerIngredientCompareDialog.vue'
 import TaxonomyClassifyDialog from './TaxonomyClassifyDialog.vue'
 import type {
   CatalogSeriesInsight,
@@ -704,6 +710,7 @@ const insight = ref<CatalogSeriesInsight | null>(null)
 const copyingFromStage = ref<string | null>(null)
 const openOptionalSections = ref<string[]>([])
 const peersExpanded = ref(false)
+const peerCompareDialogVisible = ref(false)
 const expandedPeerGroups = reactive<Record<string, boolean>>({})
 const sessionWorkingTargets = ref<AgentPlanConstraint[]>([])
 const sessionCatalogMode = ref<'ROUTINE' | 'SPECIAL' | null>(null)
@@ -820,6 +827,18 @@ const peerOverlapHeadline = computed(() => {
   }
   if (primaryFoodLabel) {
     return `✅ 主蛋白「${primaryFoodLabel}」与同分类 ${totalUniquePeers} 款不撞车`
+  }
+  const uniqueMap = new Map<string, CatalogSeriesShelfPeer>()
+  for (const g of peerNodesWithRecipes.value) {
+    for (const p of g.peers) uniqueMap.set(p.seriesId, p)
+  }
+  const pubCount = Array.from(uniqueMap.values()).filter((p) => p.status === 'PUBLIC').length
+  const draftCount = uniqueMap.size - pubCount
+  if (draftCount > 0 && pubCount > 0) {
+    return `同分类 ${totalUniquePeers} 款食谱（在架 ${pubCount} · 草稿 ${draftCount}）`
+  }
+  if (draftCount > 0 && pubCount === 0) {
+    return `同分类设计中 ${draftCount} 款草稿（防主蛋白撞车）`
   }
   return `同分类在架 ${totalUniquePeers} 款食谱（防主蛋白撞车）`
 })
@@ -1236,29 +1255,6 @@ defineExpose({
   color: #606266;
 }
 
-.health-tag-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 6px;
-  border-top: 1px dashed #e4e7ed;
-}
-
-.health-tag-row__content {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-}
-
-.inline-action-btn {
-  padding: 0 2px;
-  flex-shrink: 0;
-}
-
 .peer-clash-box {
   border-radius: 6px;
   border: 1px solid #e4e7ed;
@@ -1292,6 +1288,19 @@ defineExpose({
   color: #303133;
   flex: 1;
   min-width: 0;
+}
+
+.peer-clash-summary__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.peer-compare-btn {
+  padding: 0 2px;
+  height: auto;
+  font-size: 11.5px;
 }
 
 .peer-clash-summary__toggle {

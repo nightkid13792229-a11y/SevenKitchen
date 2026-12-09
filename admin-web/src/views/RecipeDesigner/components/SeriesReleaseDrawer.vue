@@ -90,6 +90,162 @@
         </div>
       </section>
 
+      <!-- 各生命阶段核对（整合原「入仓检查」：逐阶段自动体检 + 内联制作步骤 + 发布时自动入库） -->
+      <section class="sr-sec sr-stages-sec" data-testid="sr-stage-checks-section">
+        <div class="sr-sec__head">
+          <div class="sr-sec__title-row">
+            <h3 class="sr-sec__title">各生命阶段核对</h3>
+            <span class="sr-sec__sub">
+              {{ stageCheckSummaryText }}
+            </span>
+          </div>
+          <el-button
+            size="small"
+            text
+            type="primary"
+            :loading="stageDraftLoading"
+            @click="loadStageDraftChecks"
+          >
+            重新核对
+          </el-button>
+        </div>
+
+        <div v-if="activeStageRows.length === 0" class="sr-stages-empty">
+          还没有已配料的生命阶段，请先在下方选择任意阶段完成配料后再上线。
+        </div>
+
+        <div v-else v-loading="stageDraftLoading" class="sr-stage-list">
+          <div
+            v-for="row in activeStageRows"
+            :key="row.stage.stageCode"
+            class="sr-stage-card"
+            :class="{
+              'is-blocked': row.hasDraftIssues,
+              'is-ready': row.canAutoStage || row.stage.actionable
+            }"
+            :data-testid="`sr-stage-card-${row.stage.stageCode}`"
+          >
+            <div class="sr-stage-card__top">
+              <div class="sr-stage-card__left">
+                <el-checkbox
+                  v-if="row.canAutoStage"
+                  :model-value="stageCheckSelectedMap[row.stage.stageCode] !== false"
+                  @update:model-value="(val: any) => setStageAutoInclude(row.stage.stageCode, Boolean(val))"
+                />
+                <span class="sr-stage-card__name">{{ row.stage.label }}</span>
+                <el-tag size="small" :type="row.pillType" effect="plain">
+                  {{ row.pillLabel }}
+                </el-tag>
+              </div>
+              <div class="sr-stage-card__actions">
+                <el-button
+                  v-if="row.stage.designDraftId"
+                  size="small"
+                  text
+                  :type="row.missingSteps ? 'danger' : 'primary'"
+                  @click="toggleStageSteps(row.stage.stageCode)"
+                >
+                  {{
+                    expandedStepsStageCode === row.stage.stageCode
+                      ? '收起步骤'
+                      : row.missingSteps
+                        ? '补齐制作步骤'
+                        : '制作步骤'
+                  }}
+                </el-button>
+                <el-button
+                  v-if="row.stage.designDraftId && row.draftReadiness?.summary.reportAvailable"
+                  size="small"
+                  text
+                  type="primary"
+                  @click="openStageNutritionReport(row.stage.designDraftId!, row.draftReadiness!)"
+                >
+                  营养报告
+                </el-button>
+                <el-button
+                  size="small"
+                  text
+                  @click="openStageDesigner(row.stage)"
+                >
+                  编辑配方
+                </el-button>
+              </div>
+            </div>
+
+            <!-- 未通过的阶段门槛 -->
+            <div v-if="row.draftReadiness && row.draftReadiness.blockers.length > 0" class="sr-stage-issues">
+              <div
+                v-for="(issue, idx) in row.draftReadiness.blockers"
+                :key="`${row.stage.stageCode}-b-${idx}`"
+                class="sr-stage-issue sr-stage-issue--error"
+              >
+                <span class="sr-stage-issue__text">✗ {{ issue.message }}</span>
+                <el-button
+                  v-if="issue.code === 'PRODUCTION_STEPS_REQUIRED'"
+                  size="small"
+                  link
+                  type="danger"
+                  @click="expandedStepsStageCode = row.stage.stageCode"
+                >
+                  立即填写 / AI 生成 →
+                </el-button>
+                <el-button
+                  v-else
+                  size="small"
+                  link
+                  type="danger"
+                  @click="openStageDesigner(row.stage)"
+                >
+                  去配方修改 →
+                </el-button>
+              </div>
+            </div>
+
+            <!-- 需关注的阶段提示 -->
+            <div v-if="row.draftReadiness && row.draftReadiness.warnings.length > 0" class="sr-stage-issues">
+              <div
+                v-for="(warn, idx) in row.draftReadiness.warnings"
+                :key="`${row.stage.stageCode}-w-${idx}`"
+                class="sr-stage-issue sr-stage-issue--warn"
+              >
+                <span class="sr-stage-issue__text">! {{ warn.message }}</span>
+              </div>
+            </div>
+
+            <!-- 未完全合规且计划发布时：内联填写人工审核备注 -->
+            <div
+              v-if="row.needsReviewNote && row.canAutoStage && stageCheckSelectedMap[row.stage.stageCode] !== false"
+              class="sr-stage-review"
+            >
+              <div class="sr-stage-review__label">
+                未完全合规 · 人工审核说明 <span class="sr-req">*</span>
+              </div>
+              <el-input
+                v-model="stageReviewNotes[row.stage.stageCode]"
+                type="textarea"
+                :rows="2"
+                maxlength="400"
+                show-word-limit
+                placeholder="请填写人工复核意见（填写后即可随发布自动入库）"
+              />
+            </div>
+
+            <!-- 内联制作步骤编辑区 -->
+            <div
+              v-if="row.stage.designDraftId && expandedStepsStageCode === row.stage.stageCode"
+              class="sr-stage-steps-box"
+            >
+              <ProductionStepsEditor
+                :draft-id="row.stage.designDraftId"
+                :show-config-gear="isAdmin"
+                @saved="reloadSingleStageReadiness(row.stage)"
+                @open-config="openReleaseAgentConfig('steps')"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- 顾客会看到的样子 -->
       <section class="sr-sec">
         <div class="sr-sec__head">
@@ -359,7 +515,7 @@
           <el-button v-if="canUnpublish && isAdmin" type="danger" text :loading="unpublishing" @click="handleUnpublish">
             下架整个系列
           </el-button>
-          <el-button v-if="showPublish && isAdmin" type="success" :loading="publishing" :disabled="!readiness.canRelease" @click="handleRelease">
+          <el-button v-if="showPublish && isAdmin" type="success" :loading="publishing" :disabled="!canTriggerRelease" @click="handleRelease">
             {{ hasLive ? '发布这一版' : '上线这条产品线' }}
           </el-button>
           <el-button v-else @click="visible = false">关闭</el-button>
@@ -471,6 +627,15 @@
       :show-regenerate="true"
       @saved-and-regenerate="handleCoverConfigSavedAndRegenerate"
     />
+
+    <!-- 阶段营养报告预览抽屉 -->
+    <NutritionReportDrawer
+      v-model="reportDrawerVisible"
+      :snapshot="reportSnapshot"
+      :loading="reportLoading"
+      :error="reportError"
+      @retry="retryStageNutritionReport"
+    />
   </el-drawer>
 </template>
 
@@ -498,15 +663,21 @@ import { isTemporarySeriesName } from '@/utils/recipeDesigner/seriesName'
 import { getApiErrorMessage } from '@/utils/apiError'
 import { useIsAdmin } from '@/composables/useAdminRole'
 import AiNameField from './AiNameField.vue'
+import NutritionReportDrawer from './NutritionReportDrawer.vue'
+import ProductionStepsEditor from './ProductionStepsEditor.vue'
 import QuickTaxonomyPicker from './QuickTaxonomyPicker.vue'
 import WrapupAgentConfigDrawer from './WrapupAgentConfigDrawer.vue'
 import RecipeCoverConfigDrawer from '@/views/AgentConfig/RecipeCoverConfigDrawer.vue'
+import { resolveNutritionReportAction } from '@/utils/recipeDesigner/nutritionReport'
 import type {
   AiCoverCandidate,
   CatalogReleaseWrapupField,
+  DraftLaunchReadiness,
+  DraftNutritionReportEnvelope,
   SeriesReleaseDraftField,
   SeriesReleaseReadiness,
-  SeriesReleaseResult
+  SeriesReleaseResult,
+  SeriesReleaseStageReadiness
 } from '@/types/recipeDesigner'
 
 const props = defineProps<{
@@ -538,6 +709,23 @@ const editing = ref(false)
 const uploading = ref(false)
 const publishing = ref(false)
 const unpublishing = ref(false)
+
+// 阶段核对（整合原「入仓检查」：加载各未入库草稿体检结果、制作步骤、营养报告与审核说明）
+const stageDraftLoading = ref(false)
+const stageDraftReadinessMap = reactive<Record<string, DraftLaunchReadiness>>({})
+const stageCheckSelectedMap = reactive<Record<string, boolean>>({})
+const stageReviewNotes = reactive<Record<string, string>>({})
+const expandedStepsStageCode = ref<string | null>(null)
+let stageCheckSeq = 0
+
+// 营养报告预览
+const reportDrawerVisible = ref(false)
+const reportSnapshot = ref<DraftNutritionReportEnvelope | null>(null)
+const reportLoading = ref(false)
+const reportError = ref('')
+let activeReportDraftId = ''
+let activeReportReadiness: DraftLaunchReadiness | null = null
+let reportRequestSeq = 0
 
 /**
  * 草稿保存队列（2026-11-08 审核修复）。
@@ -587,7 +775,7 @@ const copyRewriteInstruction = ref('')
 const releaseAgentConfigVisible = ref(false)
 const coverConfigDrawerVisible = ref(false)
 const releaseAgentConfigState = reactive<{
-  target: 'name' | 'copywriting'
+  target: 'name' | 'copywriting' | 'steps'
   promptPurpose: string
   providerPurpose: string
   title: string
@@ -663,7 +851,118 @@ const hasDraft = computed(() => readiness.value?.releaseDraft?.exists === true)
 const actionableCount = computed(
   () => readiness.value?.stages.filter((stage) => stage.actionable).length ?? 0
 )
-const hasPendingStages = computed(() => actionableCount.value > 0)
+
+interface ActiveStageCheckRow {
+  stage: SeriesReleaseStageReadiness
+  draftReadiness: DraftLaunchReadiness | null
+  hasUnstagedDraftItems: boolean
+  canAutoStage: boolean
+  hasDraftIssues: boolean
+  missingSteps: boolean
+  needsReviewNote: boolean
+  pillLabel: string
+  pillType: 'success' | 'warning' | 'primary' | 'danger' | 'info'
+}
+
+const activeStageRows = computed<ActiveStageCheckRow[]>(() => {
+  const stages = readiness.value?.stages ?? []
+  const rows: ActiveStageCheckRow[] = []
+  for (const stage of stages) {
+    const dr = stage.designDraftId ? stageDraftReadinessMap[stage.stageCode] ?? null : null
+    const hasUnstagedDraftItems = Boolean(
+      stage.designDraftId &&
+        (dr ? dr.summary.itemCount > 0 : stage.status === 'DRAFT')
+    )
+    const isActive =
+      stage.status === 'PUBLIC' ||
+      stage.status === 'READY' ||
+      hasUnstagedDraftItems
+    if (!isActive) continue
+
+    const hasDraftIssues = Boolean(hasUnstagedDraftItems && dr && !dr.ready)
+    const canAutoStage = Boolean(hasUnstagedDraftItems && dr && dr.ready)
+    const missingSteps = Boolean(
+      dr?.blockers.some((b) => b.code === 'PRODUCTION_STEPS_REQUIRED')
+    )
+    const needsReviewNote = Boolean(
+      dr?.warnings.some((w) => w.code === 'REVIEW_REQUIRED')
+    )
+
+    let pillLabel = '已上线'
+    let pillType: ActiveStageCheckRow['pillType'] = 'success'
+    if (hasDraftIssues) {
+      pillLabel = `待处理 ${dr?.blockers.length ?? 1} 项`
+      pillType = 'danger'
+    } else if (canAutoStage) {
+      pillLabel = stage.status === 'PUBLIC' ? '有改动 · 发布时自动更新' : '核对通过 · 自动入库'
+      pillType = 'success'
+    } else if (hasUnstagedDraftItems && !dr) {
+      pillLabel = '核对中…'
+      pillType = 'info'
+    } else if (stage.status === 'READY') {
+      pillLabel = `已入仓待发 v${stage.latestRecipeVersion ?? 1}`
+      pillType = 'primary'
+    } else if (stage.status === 'PUBLIC' && stage.hasPendingUpdate) {
+      pillLabel = `有新版本待发 v${stage.publishedRecipeVersion ?? '-'} → v${stage.latestRecipeVersion ?? '-'}`
+      pillType = 'warning'
+    } else if (stage.status === 'PUBLIC') {
+      pillLabel = `已上线 v${stage.publishedRecipeVersion ?? stage.latestRecipeVersion ?? 1}`
+      pillType = 'success'
+    }
+
+    rows.push({
+      stage,
+      draftReadiness: dr,
+      hasUnstagedDraftItems,
+      canAutoStage,
+      hasDraftIssues,
+      missingSteps,
+      needsReviewNote,
+      pillLabel,
+      pillType
+    })
+  }
+  return rows
+})
+
+const autoStageCandidates = computed(() =>
+  activeStageRows.value.filter(
+    (row) =>
+      row.canAutoStage &&
+      stageCheckSelectedMap[row.stage.stageCode] !== false
+  )
+)
+
+const missingReviewNoteStages = computed(() =>
+  autoStageCandidates.value.filter(
+    (row) =>
+      row.needsReviewNote &&
+      !String(stageReviewNotes[row.stage.stageCode] ?? '').trim()
+  )
+)
+
+const stageCheckSummaryText = computed(() => {
+  const activeCount = activeStageRows.value.length
+  if (activeCount === 0) return '暂无已配料阶段'
+  const readyAuto = autoStageCandidates.value.length
+  const blocked = activeStageRows.value.filter((r) => r.hasDraftIssues).length
+  const parts = [`已配料 ${activeCount}/5`]
+  if (readyAuto > 0) parts.push(`${readyAuto} 个发布时自动入库`)
+  if (blocked > 0) parts.push(`${blocked} 个有待处理项`)
+  return parts.join(' · ')
+})
+
+const hasPendingStages = computed(
+  () => actionableCount.value > 0 || autoStageCandidates.value.length > 0
+)
+
+const canTriggerRelease = computed(() => {
+  const value = readiness.value
+  if (!value || stageDraftLoading.value) return false
+  if (value.blockers.length > 0 || isTemporaryName.value) return false
+  if (missingReviewNoteStages.value.length > 0) return false
+  return value.canRelease || autoStageCandidates.value.length > 0
+})
 
 const effectiveName = computed(
   () => readiness.value?.name || props.seriesName || '未命名系列'
@@ -703,26 +1002,40 @@ const changeRows = computed(() => {
   const fieldText = fields.map((field) => DRAFT_FIELD_LABELS[field] ?? field).join(' · ')
   if (fieldText) rows.push({ label: '展示资料', text: fieldText })
 
-  const stages = value.stages.filter((stage) => stage.actionable)
-  if (stages.length > 0) {
-    const text = stages
-      .map((stage) => {
-        if (stage.status === 'READY') {
-          return `${stage.label} 新增 v${stage.latestRecipeVersion ?? 1}`
-        }
-        return `${stage.label} v${stage.publishedRecipeVersion ?? '-'} → v${stage.latestRecipeVersion ?? '-'}`
-      })
-      .join(' · ')
-    rows.push({ label: '配方版本', text })
+  const stageParts: string[] = []
+  const coveredCodes = new Set<string>()
+  for (const row of autoStageCandidates.value) {
+    coveredCodes.add(row.stage.stageCode)
+    stageParts.push(
+      row.stage.status === 'PUBLIC'
+        ? `${row.stage.label}（自动入库更新）`
+        : `${row.stage.label}（自动入库上线）`
+    )
+  }
+  const stages = value.stages.filter(
+    (stage) => stage.actionable && !coveredCodes.has(stage.stageCode)
+  )
+  for (const stage of stages) {
+    if (stage.status === 'READY') {
+      stageParts.push(`${stage.label} 新增 v${stage.latestRecipeVersion ?? 1}`)
+    } else {
+      stageParts.push(
+        `${stage.label} v${stage.publishedRecipeVersion ?? '-'} → v${stage.latestRecipeVersion ?? '-'}`
+      )
+    }
+  }
+  if (stageParts.length > 0) {
+    rows.push({ label: '配方版本', text: stageParts.join(' · ') })
   }
   return rows
 })
 
-const blankStages = computed(() =>
-  (readiness.value?.stages ?? []).filter(
-    (stage) => stage.status === 'EMPTY' || stage.status === 'DRAFT'
+const blankStages = computed(() => {
+  const activeSet = new Set(activeStageRows.value.map((r) => r.stage.stageCode))
+  return (readiness.value?.stages ?? []).filter(
+    (stage) => !activeSet.has(stage.stageCode)
   )
-)
+})
 
 const badgeText = computed(() => (readiness.value?.presentation.coverBadges ?? []).join(' · '))
 
@@ -733,8 +1046,14 @@ const blockerText = computed(() =>
 const footerTip = computed(() => {
   const value = readiness.value
   if (!value) return ''
-  if (value.blockers.length > 0) return '补齐后才能发布'
-  if (!hasLive.value) return '上线后顾客就能在货架上看到'
+  if (value.blockers.length > 0 || isTemporaryName.value) return '补齐上方系列资料后才能发布'
+  if (missingReviewNoteStages.value.length > 0) {
+    return `请先为「${missingReviewNoteStages.value.map((r) => r.stage.label).join('、')}」填写人工审核说明`
+  }
+  if (!hasLive.value && actionableCount.value === 0 && autoStageCandidates.value.length === 0) {
+    return '请先处理上方阶段待补项，至少有 1 个核对通过的阶段才能上线'
+  }
+  if (!hasLive.value) return '上线后将自动入库已勾选阶段并展示给顾客'
   if (hasDraft.value || hasPendingStages.value) return '发布后顾客立即可见'
   return '没有待发布的内容，顾客看到的就是最新版'
 })
@@ -808,11 +1127,99 @@ async function loadReadiness(): Promise<void> {
     tagDraft.value = Array.isArray(result.presentation.targetHealthTags)
       ? [...result.presentation.targetHealthTags]
       : []
+    await loadStageDraftChecks()
   } catch {
     error.value = '系列发布检查加载失败，请稍后重试'
   } finally {
     loading.value = false
   }
+}
+
+function setStageAutoInclude(stageCode: string, checked: boolean): void {
+  stageCheckSelectedMap[stageCode] = checked
+}
+
+function toggleStageSteps(stageCode: string): void {
+  expandedStepsStageCode.value =
+    expandedStepsStageCode.value === stageCode ? null : stageCode
+}
+
+async function loadStageDraftChecks(): Promise<void> {
+  const stages = (readiness.value?.stages ?? []).filter((s) => Boolean(s.designDraftId))
+  if (stages.length === 0) {
+    for (const k of Object.keys(stageDraftReadinessMap)) delete stageDraftReadinessMap[k]
+    return
+  }
+  const seq = ++stageCheckSeq
+  stageDraftLoading.value = true
+  try {
+    const results = await Promise.allSettled(
+      stages.map(async (stage) => ({
+        stageCode: stage.stageCode,
+        readiness: await recipeDesignerApi.getDraftLaunchReadiness(stage.designDraftId!)
+      }))
+    )
+    if (seq !== stageCheckSeq) return
+    for (const k of Object.keys(stageDraftReadinessMap)) delete stageDraftReadinessMap[k]
+    for (const res of results) {
+      if (res.status === 'fulfilled') {
+        stageDraftReadinessMap[res.value.stageCode] = res.value.readiness
+        if (stageCheckSelectedMap[res.value.stageCode] === undefined) {
+          stageCheckSelectedMap[res.value.stageCode] = true
+        }
+      }
+    }
+  } finally {
+    if (seq === stageCheckSeq) {
+      stageDraftLoading.value = false
+    }
+  }
+}
+
+async function reloadSingleStageReadiness(stage: SeriesReleaseStageReadiness): Promise<void> {
+  if (!stage.designDraftId) return
+  try {
+    const dr = await recipeDesignerApi.getDraftLaunchReadiness(stage.designDraftId)
+    stageDraftReadinessMap[stage.stageCode] = dr
+  } catch {
+    // 忽略局部刷新失败
+  }
+}
+
+async function openStageNutritionReport(
+  draftId: string,
+  dr: DraftLaunchReadiness
+): Promise<void> {
+  activeReportDraftId = draftId
+  activeReportReadiness = dr
+  const action = resolveNutritionReportAction(dr.summary)
+  const needsGenerate = action.kind !== 'view'
+  const seq = ++reportRequestSeq
+
+  reportSnapshot.value = null
+  reportError.value = ''
+  reportLoading.value = true
+  reportDrawerVisible.value = true
+
+  try {
+    const snapshot = needsGenerate
+      ? await recipeDesignerApi.generateDraftNutritionReport(draftId)
+      : await recipeDesignerApi.getDraftNutritionReport(draftId)
+    if (seq !== reportRequestSeq) return
+    reportSnapshot.value = snapshot
+  } catch (err) {
+    if (seq !== reportRequestSeq) return
+    reportError.value = getApiErrorMessage(err, '营养报告加载失败，请重试')
+  } finally {
+    if (seq === reportRequestSeq) {
+      reportLoading.value = false
+    }
+  }
+}
+
+async function retryStageNutritionReport(): Promise<void> {
+  if (!activeReportDraftId || !activeReportReadiness) return
+  await openStageNutritionReport(activeReportDraftId, activeReportReadiness)
 }
 
 /**
@@ -1150,12 +1557,16 @@ function openStageDesigner(stage: { stageCode: string }): void {
   emit('design-stage', stage.stageCode)
 }
 
-function openReleaseAgentConfig(target: 'name' | 'copywriting'): void {
+function openReleaseAgentConfig(target: 'name' | 'copywriting' | 'steps'): void {
   releaseAgentConfigState.target = target
   if (target === 'name') {
     releaseAgentConfigState.promptPurpose = 'RECIPE_NAMING_CATALOG'
     releaseAgentConfigState.providerPurpose = 'RECIPE_NAMING'
     releaseAgentConfigState.title = '产品线食谱命名配置'
+  } else if (target === 'steps') {
+    releaseAgentConfigState.promptPurpose = 'RECIPE_PRODUCTION_STEPS'
+    releaseAgentConfigState.providerPurpose = 'RECIPE_PRODUCTION_STEPS'
+    releaseAgentConfigState.title = '制作步骤生成配置'
   } else {
     releaseAgentConfigState.promptPurpose = 'RECIPE_COPYWRITING'
     releaseAgentConfigState.providerPurpose = 'RECIPE_COPYWRITING'
@@ -1167,7 +1578,7 @@ function openReleaseAgentConfig(target: 'name' | 'copywriting'): void {
 function handleReleaseAgentConfigSavedAndRegenerate(): void {
   if (releaseAgentConfigState.target === 'name') {
     aiNameFieldRef.value?.triggerGenerate?.()
-  } else {
+  } else if (releaseAgentConfigState.target === 'copywriting') {
     void runGenerateCopywriting()
   }
 }
@@ -1327,6 +1738,28 @@ async function handleRelease(): Promise<void> {
       ElMessage.error('还有草稿没保存成功，先按提示重试保存再发布')
       return
     }
+
+    // 自动把通过阶段体检的未入库草稿定稿写入系列仓库，省去单独「入仓检查」步骤
+    for (const row of autoStageCandidates.value) {
+      if (!row.stage.designDraftId) continue
+      const reviewNote = String(stageReviewNotes[row.stage.stageCode] ?? '').trim() || undefined
+      try {
+        await recipeDesignerApi.publishDraft(row.stage.designDraftId, {
+          name: effectiveName.value,
+          ...(reviewNote ? { reviewNote } : {})
+        })
+      } catch (stageErr) {
+        const msg = getApiErrorMessage(stageErr, `「${row.stage.label}」自动入库失败`)
+        // 若草稿相对已发布版本无任何实质改动，允许跳过直接走发布
+        if (msg.includes('没有改动') || msg.includes('没有变化')) {
+          continue
+        }
+        ElMessage.error(`「${row.stage.label}」入库失败：${msg}`)
+        await loadReadiness()
+        return
+      }
+    }
+
     const result = await recipeDesignerApi.releaseSeries(props.seriesId, {
       expectedDraftUpdatedAt: expectedUpdatedAt.value
     })
@@ -1433,6 +1866,9 @@ watch(
       expectedUpdatedAt.value = null
       loading.value = false
       error.value = ''
+      expandedStepsStageCode.value = null
+      for (const k of Object.keys(stageDraftReadinessMap)) delete stageDraftReadinessMap[k]
+      for (const k of Object.keys(stageCheckSelectedMap)) delete stageCheckSelectedMap[k]
       return
     }
     readiness.value = null
@@ -1441,6 +1877,9 @@ watch(
     draftSaveError.value = ''
     expectedUpdatedAt.value = null
     error.value = ''
+    expandedStepsStageCode.value = null
+    for (const k of Object.keys(stageDraftReadinessMap)) delete stageDraftReadinessMap[k]
+    for (const k of Object.keys(stageCheckSelectedMap)) delete stageCheckSelectedMap[k]
     void loadReadiness()
     if (isAdmin.value) void loadAiCoverAvailability()
   },
@@ -1561,6 +2000,39 @@ defineExpose({ loadReadiness })
 .series-release__ai-error {
   display: flex; align-items: center; gap: 10px; margin-top: 8px;
   font-size: 12px; color: #f56c6c;
+}
+.sr-sec__title-row { display: flex; align-items: baseline; gap: 10px; }
+.sr-sec__sub { font-size: 12px; color: #909399; }
+.sr-stages-empty {
+  padding: 12px; border-radius: 8px; background: #fafafa;
+  border: 1px dashed #dcdfe6; font-size: 12.5px; color: #909399;
+}
+.sr-stage-list { display: flex; flex-direction: column; gap: 8px; }
+.sr-stage-card {
+  padding: 10px 12px; border-radius: 8px; border: 1px solid #e4e7ed;
+  background: #fff; display: flex; flex-direction: column; gap: 8px;
+}
+.sr-stage-card.is-ready { border-color: #c2e7b0; background: #fafdf8; }
+.sr-stage-card.is-blocked { border-color: #fbc4c4; background: #fff9f9; }
+.sr-stage-card__top {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.sr-stage-card__left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sr-stage-card__name { font-size: 13px; font-weight: 600; color: #303133; }
+.sr-stage-card__actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.sr-stage-issues { display: flex; flex-direction: column; gap: 4px; }
+.sr-stage-issue {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 12px; line-height: 1.45; padding: 4px 8px; border-radius: 4px;
+}
+.sr-stage-issue--error { background: #fef0f0; color: #c45656; }
+.sr-stage-issue--warn { background: #fdf6ec; color: #b88230; }
+.sr-stage-issue__text { flex: 1; min-width: 0; }
+.sr-stage-review { display: flex; flex-direction: column; gap: 4px; }
+.sr-stage-review__label { font-size: 12px; font-weight: 500; color: #e6a23c; }
+.sr-req { color: #f56c6c; }
+.sr-stage-steps-box {
+  padding: 10px; border-radius: 6px; background: #f8fafc; border: 1px solid #e4e7ed;
 }
 .series-release__cover-preview-large { width: 100%; border-radius: 8px; display: block; }
 </style>

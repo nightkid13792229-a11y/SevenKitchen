@@ -12,6 +12,7 @@ import { join } from 'path';
 import {
   RecipeNamingService,
   buildRecipeNamingSystemPrompt,
+  groupOrderNamingIngredients,
 } from 'src/application/recipe-designer/recipe-naming.service';
 
 function createService() {
@@ -209,5 +210,18 @@ describe('系列取哪一份配方起名（契约）', () => {
     expect(source).toContain('pickCanonicalRecipe');
     // 不能再退回"随便取最近更新的一份"当唯一规则
     expect(source).not.toContain('const recipe = series.recipes[0];');
+  });
+});
+
+describe('主蛋白提取规则（防撞车与命名共用）', () => {
+  it('兔里脊正确归入主蛋白「兔肉」，不遗漏', () => {
+    const grouped = groupOrderNamingIngredients([
+      { name: '兔里脊', ratio: 0.48, category: null },
+      { name: '大米', ratio: 0.2, category: 'CARB' },
+      { name: '土豆', ratio: 0.15, category: 'CARB' },
+      { name: '鸡肝', ratio: 0.05, category: 'ORGAN' },
+    ]);
+    expect(grouped.mainProteins).toContain('兔肉');
+    expect(grouped.mainCarbs).toEqual(['大米', '土豆']);
   });
 });

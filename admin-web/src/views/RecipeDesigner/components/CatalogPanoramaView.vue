@@ -171,87 +171,15 @@
       </div>
     </div>
 
-    <!-- 视图 C：二维交叉矩阵 -->
-    <div v-else-if="subView === 'MATRIX'" v-loading="loading" class="panorama-matrix-wrap">
-      <div class="matrix-controls">
-        <div class="control-item">
-          <span class="control-label">纵轴维度：</span>
-          <el-radio-group v-model="matrixRowKind" size="small">
-            <el-radio-button value="HEALTH_NEED">健康需求</el-radio-button>
-            <el-radio-button value="SCENARIO">场景</el-radio-button>
-            <el-radio-button value="SEASON">季节</el-radio-button>
-          </el-radio-group>
-        </div>
-
-        <div v-if="matrixRowKind === 'HEALTH_NEED' && healthParentOptions.length > 0" class="control-item">
-          <span class="control-label">需求大类：</span>
-          <el-select v-model="matrixHealthParentId" size="small" clearable placeholder="全部健康需求" style="width: 160px">
-            <el-option
-              v-for="opt in healthParentOptions"
-              :key="opt.id"
-              :label="opt.name"
-              :value="opt.id"
-            />
-          </el-select>
-        </div>
-
-        <div v-if="proteinParentOptions.length > 0" class="control-item">
-          <span class="control-label">横轴主蛋白：</span>
-          <el-select v-model="matrixProteinParentId" size="small" clearable placeholder="全部主蛋白" style="width: 140px">
-            <el-option
-              v-for="opt in proteinParentOptions"
-              :key="opt.id"
-              :label="opt.name"
-              :value="opt.id"
-            />
-          </el-select>
-        </div>
-      </div>
-
-      <el-empty v-if="!loading && (matrixData.rows.length === 0 || matrixData.columns.length === 0)" description="暂无足够分类维度展示交叉矩阵" />
-
-      <div v-else class="matrix-scroll">
-        <table class="matrix-table">
-          <thead>
-            <tr>
-              <th class="matrix-corner">需求 / 场景 ╲ 主蛋白</th>
-              <th v-for="col in matrixData.columns" :key="col.id" class="matrix-col-head">
-                {{ col.name }}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in matrixData.rows" :key="`${row.kindCode}:${row.id}`">
-              <th class="matrix-row-head">
-                <span>{{ row.name }}</span>
-                <el-tag v-if="row.isPinnedDaily" size="small" effect="plain" type="info">置顶</el-tag>
-              </th>
-              <td
-                v-for="col in matrixData.columns"
-                :key="col.id"
-                :data-matrix-cell="`${row.id}:${col.id}`"
-                class="matrix-cell"
-                :class="{
-                  'is-blank': row.cells[col.id]?.isBlank,
-                  'has-draft': (row.cells[col.id]?.draftCount ?? 0) > 0
-                }"
-                @click="onMatrixCellClick(row, col, row.cells[col.id])"
-              >
-                <template v-if="(row.cells[col.id]?.publishedCount ?? 0) > 0">
-                  <span class="cell-pub-num">{{ row.cells[col.id]?.publishedCount ?? 0 }}</span>
-                </template>
-                <template v-else>
-                  <span class="cell-blank-plus">＋</span>
-                </template>
-                <span v-if="(row.cells[col.id]?.draftCount ?? 0) > 0" class="cell-draft-corner">
-                  草 {{ row.cells[col.id]?.draftCount ?? 0 }}
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <!-- 视图 C：二维交叉矩阵（与归类弹窗共用 TaxonomyCrossMatrix） -->
+    <TaxonomyCrossMatrix
+      v-else-if="subView === 'MATRIX'"
+      :panorama="panorama"
+      :loading="loading"
+      :selected-by-kind="selectedByKind"
+      @cell-click="onMatrixCellClick"
+      @filter-change="quickCreatePrompt = null"
+    />
 
     <!-- 视图 3：保留原树形维护与批量归类 -->
     <TaxonomyView v-else :design-mode="designMode" :status="status" />
@@ -312,7 +240,6 @@ import { ElMessage } from 'element-plus'
 import { recipeTaxonomyApi } from '@/api/recipeTaxonomy'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
 import {
-  buildCrossMatrix,
   buildInitialCatalogTempName,
   toggleSelectionByKind,
   type CrossMatrixCell,
@@ -325,6 +252,7 @@ import type {
   CatalogTaxonomyPanoramaSeries,
   FediafDogScenario
 } from '@/types/recipeDesigner'
+import TaxonomyCrossMatrix from './TaxonomyCrossMatrix.vue'
 import TaxonomyView from './TaxonomyView.vue'
 
 type PanoramaSubView = 'BOARD' | 'MATRIX' | 'TREE'
@@ -348,9 +276,6 @@ const selectedByKind = ref<Record<string, string>>({})
 const onlyBlank = ref(false)
 const keyword = ref('')
 
-const matrixRowKind = ref<'HEALTH_NEED' | 'SCENARIO' | 'SEASON'>('HEALTH_NEED')
-const matrixHealthParentId = ref<string | undefined>(undefined)
-const matrixProteinParentId = ref<string | undefined>(undefined)
 const quickCreatePrompt = ref<{ rowName: string; colName: string } | null>(null)
 
 const drawerVisible = ref(false)
@@ -370,10 +295,6 @@ watch(
   },
   { immediate: true }
 )
-
-watch([matrixRowKind, matrixHealthParentId, matrixProteinParentId], () => {
-  quickCreatePrompt.value = null
-})
 
 function pruneStaleSelections(): void {
   const next: Record<string, string> = {}
@@ -537,28 +458,6 @@ const visibleKinds = computed(() => {
       }
     })
     .filter((k) => k.groups.length > 0)
-})
-
-const healthParentOptions = computed(() => {
-  const kind = panorama.value?.kinds.find((k) => k.code === 'HEALTH_NEED')
-  return (kind?.nodes ?? []).filter((n) => !n.isLeaf)
-})
-
-const proteinParentOptions = computed(() => {
-  const kind = panorama.value?.kinds.find((k) => k.code === 'MAIN_PROTEIN')
-  return (kind?.nodes ?? []).filter((n) => !n.isLeaf)
-})
-
-const matrixData = computed(() => {
-  if (!panorama.value) {
-    return { columns: [], rows: [] }
-  }
-  return buildCrossMatrix(panorama.value, {
-    rowKindCode: matrixRowKind.value,
-    healthParentId: matrixHealthParentId.value,
-    proteinParentId: matrixProteinParentId.value,
-    includeDailyRow: true
-  })
 })
 
 function onMatrixCellClick(
@@ -891,96 +790,6 @@ onMounted(() => {
   justify-content: flex-end;
   gap: 4px;
   margin-top: auto;
-}
-
-.matrix-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 14px;
-  margin-bottom: 12px;
-}
-
-.control-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.control-label {
-  font-size: 12px;
-  color: #606266;
-}
-
-.matrix-scroll {
-  overflow-x: auto;
-  border: 1px solid #e4e7ed;
-  border-radius: 8px;
-}
-
-.matrix-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.matrix-table th,
-.matrix-table td {
-  border: 1px solid #ebeef5;
-  padding: 8px 10px;
-  text-align: center;
-}
-
-.matrix-corner,
-.matrix-row-head {
-  background: #fafafa;
-  text-align: left;
-  min-width: 130px;
-  white-space: nowrap;
-}
-
-.matrix-col-head {
-  background: #fafafa;
-  min-width: 78px;
-}
-
-.matrix-cell {
-  position: relative;
-  cursor: pointer;
-  min-width: 78px;
-  height: 44px;
-  background: #f0f9eb;
-}
-
-.matrix-cell.is-blank {
-  background: #fffbeb;
-}
-
-.matrix-cell:hover {
-  outline: 2px solid #409eff;
-  outline-offset: -2px;
-}
-
-.cell-pub-num {
-  font-weight: 700;
-  color: #16a34a;
-  font-size: 14px;
-}
-
-.cell-blank-plus {
-  color: #d97706;
-  font-weight: 600;
-}
-
-.cell-draft-corner {
-  position: absolute;
-  right: 3px;
-  bottom: 2px;
-  font-size: 10px;
-  color: #6b7280;
-  background: rgba(255, 255, 255, 0.9);
-  padding: 0 3px;
-  border-radius: 3px;
 }
 
 .drawer-section {

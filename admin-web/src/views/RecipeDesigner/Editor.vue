@@ -80,18 +80,19 @@
           </span>
         </el-tooltip>
         <!--
-          上线检查：产品线（CATALOG）与本单设计（ORDER）共用公共门槛，
-          并分别检查展示资料与各自的分支条件（产品线文案 / 订单信息）。
+          上线发布 / 交付入口：
+          · 定制订单（ORDER）：打开「收尾与交付」抽屉；
+          · 通用食谱（CATALOG）：入仓检查已整合进「产品线发布」抽屉，统一单入口完成阶段体检与发布。
         -->
         <el-button
           text
-          :type="launchReadinessVisible ? 'primary' : 'default'"
+          :type="(isOrderDesign ? launchReadinessVisible : seriesReleaseDrawerVisible) ? 'primary' : 'default'"
           :icon="CircleCheck"
           :disabled="!draft"
           :loading="launchCheckOpening"
-          :title="isOrderDesign ? '核对并交付当前定制食谱' : '核对当前阶段是否具备入仓条件'"
+          :title="isOrderDesign ? '核对并交付当前定制食谱' : '核对各阶段配方并发布产品线'"
           @click="openLaunchReadiness"
-        >{{ isOrderDesign ? '收尾与交付' : '入仓检查' }}</el-button>
+        >{{ isOrderDesign ? '收尾与交付' : '产品线发布' }}</el-button>
         <el-button
           text
           :type="agentDrawerVisible && (!isUnifiedRightTabs || rightActiveTab === 'ai') ? 'primary' : 'default'"
@@ -584,7 +585,7 @@
               @draft-changed="handleAgentDraftChanged"
               @running-changed="handleAgentRunningChanged"
               @session-updated="handleAgentSessionUpdated"
-              @open-launch-readiness="launchReadinessVisible = true"
+              @open-launch-readiness="openLaunchReadiness"
               @open-taxonomy="handleOpenTaxonomyFromAgent"
               @open-positioning="openPositioningFromAgent"
               @toggle-layout="setRightPaneLayout('tabs')"
@@ -2575,7 +2576,12 @@ async function openLaunchReadiness() {
       ElMessage.error('还有改动尚未保存成功，已停止本次上线检查；请等待保存完成后再试')
       return
     }
-    launchReadinessVisible.value = true
+    if (!isOrderDesign.value && seriesId) {
+      launchReadinessVisible.value = false
+      seriesReleaseDrawerVisible.value = true
+    } else {
+      launchReadinessVisible.value = true
+    }
   } finally {
     launchCheckOpening.value = false
   }
@@ -2644,8 +2650,18 @@ async function handleCatalogCopyAndAiAdjust(payload: {
   await agentDrawerRef.value?.startStageAdjustmentFromCopy(payload)
 }
 
-function openSeriesReleaseDrawerInEditor() {
+async function openSeriesReleaseDrawerInEditor() {
   launchReadinessVisible.value = false
+  if (draft.value) {
+    try {
+      await flushNow()
+      if (hasPending()) {
+        await waitForSaveIdle()
+      }
+    } catch {
+      // 保存异常不阻塞查看发布抽屉
+    }
+  }
   seriesReleaseDrawerVisible.value = true
 }
 

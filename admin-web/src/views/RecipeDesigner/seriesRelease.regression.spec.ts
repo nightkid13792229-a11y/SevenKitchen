@@ -44,10 +44,14 @@ describe('产品线发布 · 草稿化契约（2026-11-08）', () => {
     expect(drawerSource).not.toContain('selectedStageCodes')
   })
 
-  it('发布按钮只在 canRelease 为真时可用，已是最新时换成关闭', () => {
-    expect(drawerSource).toContain(':disabled="!readiness.canRelease"')
+  it('发布按钮只在满足发布条件（含自动入库阶段）时可用，已是最新时换成关闭', () => {
+    expect(drawerSource).toContain(':disabled="!canTriggerRelease"')
     expect(drawerSource).toContain('v-else @click="visible = false"')
     expect(drawerSource).toContain("hasLive ? '发布这一版' : '上线这条产品线'")
+    expect(drawerSource).toContain('各生命阶段核对')
+    expect(drawerSource).toContain('ProductionStepsEditor')
+    expect(drawerSource).toContain('getDraftLaunchReadiness')
+    expect(drawerSource).toContain('publishDraft')
   })
 
   it('草稿实时保存，所以关闭不拦截', () => {

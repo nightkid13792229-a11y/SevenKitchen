@@ -53,6 +53,18 @@ export interface TaxonomyMatchView {
   matches: Array<{ id: string; path: string }>;
 }
 
+export interface PeerIngredientBrief {
+  name: string;
+  ratioPercent: number | null;
+}
+
+export interface PeerIngredientGroups {
+  proteins: PeerIngredientBrief[];
+  organsAndSeafood: PeerIngredientBrief[];
+  carbs: PeerIngredientBrief[];
+  vegAndOthers: PeerIngredientBrief[];
+}
+
 export interface TaxonomyNodeSeriesEntry {
   seriesId: string;
   name: string;
@@ -62,6 +74,7 @@ export interface TaxonomyNodeSeriesEntry {
   mainProteins: string[];
   mainCarbs: string[];
   topIngredients: string[];
+  ingredientGroups?: PeerIngredientGroups;
 }
 
 export interface TaxonomyNodeView {
@@ -101,6 +114,7 @@ export type SeriesIngredientSummary = {
   mainProteins: string[];
   mainCarbs: string[];
   topIngredients: string[];
+  ingredientGroups: PeerIngredientGroups;
 };
 
 export interface CatalogIngredientStatsResult {
@@ -477,6 +491,7 @@ export class RecipeCatalogPort {
           mainProteins: ing?.mainProteins ?? [],
           mainCarbs: ing?.mainCarbs ?? [],
           topIngredients: ing?.topIngredients ?? [],
+          ingredientGroups: ing?.ingredientGroups,
         };
       }),
     };
@@ -640,6 +655,7 @@ export class RecipeCatalogPort {
         mainProteins: ing?.mainProteins ?? [],
         mainCarbs: ing?.mainCarbs ?? [],
         topIngredients: ing?.topIngredients ?? [],
+        ingredientGroups: ing?.ingredientGroups,
       });
       peersByNodeMap.set(peerLink.nodeId, list);
     }
@@ -1330,10 +1346,54 @@ export async function loadSeriesIngredientSummaries(
       }
       if (topIngredients.length >= 5) break;
     }
+
+    const SHELLFISH_KEYWORDS = ['生蚝', '牡蛎', '青口贝', '贻贝', '扇贝', '花蛤', '海虹', '蛤蜊', '蛏子'];
+    const ingredientGroups: PeerIngredientGroups = {
+      proteins: [],
+      organsAndSeafood: [],
+      carbs: [],
+      vegAndOthers: [],
+    };
+    const seenByBucket = {
+      proteins: new Set<string>(),
+      organsAndSeafood: new Set<string>(),
+      carbs: new Set<string>(),
+      vegAndOthers: new Set<string>(),
+    };
+    for (const item of weighted) {
+      if (isEdibleSaltName(item.name)) continue;
+      const ratioPercent =
+        totalWeight > 0 ? Math.round((item.weight / totalWeight) * 1000) / 10 : null;
+      const cat = classifyFoodCategory({
+        name: item.name,
+        nutritionCategory: item.category,
+        ingredientType: 'FOOD',
+      });
+      let bucket: keyof PeerIngredientGroups = 'vegAndOthers';
+      if (cat === 'ORGAN') {
+        bucket = 'organsAndSeafood';
+      } else if (cat === 'AQUATIC') {
+        bucket = SHELLFISH_KEYWORDS.some((kw) => item.name.includes(kw))
+          ? 'organsAndSeafood'
+          : 'proteins';
+      } else if (cat === 'PROTEIN' || cat === 'EGG') {
+        bucket = 'proteins';
+      } else if (cat === 'CARB') {
+        bucket = 'carbs';
+      } else {
+        bucket = 'vegAndOthers';
+      }
+      if (!seenByBucket[bucket].has(item.name)) {
+        seenByBucket[bucket].add(item.name);
+        ingredientGroups[bucket].push({ name: item.name, ratioPercent });
+      }
+    }
+
     return {
       mainProteins: grouped.mainProteins.slice(0, 2),
       mainCarbs: grouped.mainCarbs.slice(0, 2),
       topIngredients,
+      ingredientGroups,
     };
   };
 

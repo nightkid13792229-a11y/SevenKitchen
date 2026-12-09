@@ -860,13 +860,19 @@ const pageLoadError = ref('')
 
 const {
   dogs,
-  selectedId: selectedDogId,
+  selectedDogId,
   selectedDog,
-  loading: dogsLoading,
-  loadFailed: dogsLoadFailed,
-  state: dogPanelState,
   setDogs,
 } = useDogSelection<Dog>()
+
+const dogsLoading = ref(false)
+const dogsLoadFailed = ref(false)
+const dogPanelState = computed<'loading' | 'error' | 'empty' | 'ready'>(() => {
+  if (dogsLoadFailed.value) return 'error'
+  if (dogsLoading.value) return 'loading'
+  if (dogs.value.length === 0) return 'empty'
+  return 'ready'
+})
 
 const recipe = ref<Recipe>({
   id: '',
@@ -940,7 +946,6 @@ const {
   normalizedPackagePlan,
   totalPackages,
   totalGrams,
-  packagePlanInlineSummaryText,
   rebuildPackagePlan,
   getPrimaryPackageSpecG,
 } = usePackagePlan({

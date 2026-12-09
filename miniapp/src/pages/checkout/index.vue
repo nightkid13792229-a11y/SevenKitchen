@@ -1181,8 +1181,12 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
       pricingSnapshotId.value = res.data.snapshotId;
       directBuyPrice.value = {
         amountProduct: res.data.amountProduct,
+        originalAmountProduct: res.data.amountProduct,
         amountShipping: res.data.amountShipping,
         amountTotal: res.data.amountTotal,
+        originalAmountTotal: res.data.amountTotal,
+        discountRate: 1,
+        discountAmount: 0,
       };
 
       const storedConfig = (uni.getStorageSync('direct_buy_order_config') ||

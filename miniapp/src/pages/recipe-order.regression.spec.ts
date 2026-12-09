@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import ts from 'typescript'
 
 describe('recipe-order v4 redesign regression contract', () => {
   const source = readFileSync(
@@ -193,5 +194,55 @@ describe('recipe-order v4 redesign regression contract', () => {
     expect(checkoutSource).toContain(
       'cycleDays: orderConfig.value.cycleDays > 0 ? orderConfig.value.cycleDays : undefined',
     )
+  })
+
+  it('has zero TypeScript property-access mismatches in script setup (guards composable destructuring like useDogSelection)', () => {
+    const match = source.match(/<script setup[^>]*>([\s\S]*?)<\/script>/)
+    expect(match).not.toBeNull()
+    const virtualPath = resolve(process.cwd(), 'src/pages/recipe-order/index.__typecheck.ts')
+    const options: ts.CompilerOptions = {
+      target: ts.ScriptTarget.ES2020,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      baseUrl: process.cwd(),
+      paths: { '@/*': ['src/*'] },
+      noEmit: true,
+      skipLibCheck: true,
+      strict: false,
+      allowJs: true,
+    }
+    const host = ts.createCompilerHost(options)
+    const origGetSourceFile = host.getSourceFile.bind(host)
+    const origFileExists = host.fileExists.bind(host)
+    host.fileExists = (fileName) =>
+      resolve(fileName) === virtualPath || origFileExists(fileName)
+    host.getSourceFile = (fileName, languageVersion) => {
+      if (resolve(fileName) === virtualPath) {
+        return ts.createSourceFile(fileName, match![1], languageVersion, true)
+      }
+      return origGetSourceFile(fileName, languageVersion)
+    }
+
+    const program = ts.createProgram([virtualPath], options, host)
+    const sf = program.getSourceFile(virtualPath)!
+    const diagnostics = ts
+      .getPreEmitDiagnostics(program, sf)
+      .filter((d) => {
+        const msg = ts.flattenDiagnosticMessageText(d.messageText, ' ')
+        if (msg.includes('Cannot find module') && /\.vue/.test(msg)) return false
+        if (
+          msg.includes('Cannot find name') &&
+          /defineProps|defineEmits|withDefaults|uni|getCurrentPages|wx/.test(msg)
+        ) {
+          return false
+        }
+        return true
+      })
+      .map((d) => {
+        const pos = d.file!.getLineAndCharacterOfPosition(d.start!)
+        return `line ${pos.line + 1}: TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`
+      })
+
+    expect(diagnostics).toEqual([])
   })
 })

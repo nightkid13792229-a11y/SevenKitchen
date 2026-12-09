@@ -834,14 +834,18 @@ const GUEST_SIZE_OPTIONS: Array<{ key: GuestSizeKey; label: string }> = [
 
 const MIN_ORDER_WEIGHT_G = 1000
 const INGREDIENT_VISIBLE_COUNT = 5
-const DELIVERY_IMAGE_MAKING = '/static/delivery/making.jpg'
-const DELIVERY_IMAGE_COLD_CHAIN = '/static/delivery/cold-chain.jpg'
+const DELIVERY_IMAGE_MAKING =
+  'https://img.sevenkitchen.cloud/app-assets/delivery-making-20261210.jpg'
+const DELIVERY_IMAGE_COLD_CHAIN =
+  'https://img.sevenkitchen.cloud/app-assets/delivery-cold-chain-20261210.jpg'
 const DEFAULT_PACKAGE_EXAMPLE_IMAGE_URL =
-  'https://img.sevenkitchen.cloud/package-images/1769932497277-7bf4f880.jpg'
+  'https://img.sevenkitchen.cloud/app-assets/delivery-vacuum-pack-20261210.jpg'
 const STALE_PRODUCT_EXPLANATION_MEDIA_URLS = new Set(
   [
     normalizeImageUrl('http://img.sevenkitchen.cloud/package-images/1767527958742-149215e3.jpg'),
     normalizeImageUrl('https://img.sevenkitchen.cloud/package-images/1767527958742-149215e3.jpg'),
+    normalizeImageUrl('http://img.sevenkitchen.cloud/package-images/1769932497277-7bf4f880.jpg'),
+    normalizeImageUrl('https://img.sevenkitchen.cloud/package-images/1769932497277-7bf4f880.jpg'),
   ].filter(Boolean),
 )
 
@@ -3749,8 +3753,9 @@ onUnmounted(() => {
 
 .delivery-step-image {
   width: 100%;
-  height: 200rpx;
+  height: 346rpx;
   border-radius: 16rpx;
+  background-color: #e9ece0;
   display: block;
 }
 

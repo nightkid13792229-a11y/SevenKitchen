@@ -122,7 +122,7 @@ describe('recipe-order v4 redesign regression contract', () => {
     expect(templateSource).toContain('满 1000g 后自动核算本单精准原料用量')
     expect(templateSource).not.toContain('原料清单生成中，请稍后查看')
 
-    // 交付与保障
+    // 交付与保障（三张 16:9 实景高清图）
     expect(templateSource).toContain('① 预约现做')
     expect(templateSource).toContain('② 独立真空分装')
     expect(templateSource).toContain('包装示例 · 非本食谱实拍')
@@ -130,6 +130,10 @@ describe('recipe-order v4 redesign regression contract', () => {
     expect(templateSource).toContain('③ 冷链履约')
     expect(templateSource).toContain('破损、变质免寄回，全额退款')
     expect(templateSource).toContain('收货后 7 天内在订单详情申请即可')
+    expect(source).toContain('https://img.sevenkitchen.cloud/app-assets/delivery-making-20261210.jpg')
+    expect(source).toContain('https://img.sevenkitchen.cloud/app-assets/delivery-vacuum-pack-20261210.jpg')
+    expect(source).toContain('https://img.sevenkitchen.cloud/app-assets/delivery-cold-chain-20261210.jpg')
+    expect(source).toContain('height: 346rpx;')
 
     // 保存与烹饪指南
     expect(templateSource).toContain('>保存与烹饪指南</text>')

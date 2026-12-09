@@ -159,6 +159,66 @@ describe('useRecipeDesignerHistory（整表快照撤销/重做）', () => {
     const a2 = makeItem({ id: 'new-server-id', clientKey: 'ck-1', weightG: 200 })
     expect(computeItemsFingerprint([a1])).toBe(computeItemsFingerprint([a2]))
   })
+
+  it('applyServerIdMap 同时补齐服务端自动带出的预处理文案与补剂落库 targetValue', () => {
+    const history = useRecipeDesignerHistory()
+    const food = makeItem({
+      id: 'ck-food',
+      clientKey: 'ck-food',
+      nutritionFoodId: 'nf-food',
+      preparationMethod: undefined,
+      preparationMethodLabel: null
+    })
+    const supp = makeItem({
+      id: 'ck-supp',
+      clientKey: 'ck-supp',
+      nutritionFoodId: 'nf-supp',
+      preparationMethod: undefined,
+      supplementTargets: [
+        { fieldPath: 'minerals.iodine', label: '碘', unit: 'μg', targetValue: null }
+      ]
+    })
+
+    history.reset([])
+    history.commit([food, supp], { label: '添加原料与补剂' })
+
+    const enrichedMap = new Map<string, DesignerItem>([
+      [
+        'srv-food',
+        makeItem({
+          id: 'srv-food',
+          nutritionFoodId: 'nf-food',
+          preparationMethod: '去皮切丁',
+          preparationMethodLabel: '去皮切丁'
+        })
+      ],
+      [
+        'srv-supp',
+        makeItem({
+          id: 'srv-supp',
+          nutritionFoodId: 'nf-supp',
+          nutrientTargetKey: 'iodine',
+          nutrientTargetValue: 918,
+          supplementTargets: [
+            { fieldPath: 'minerals.iodine', label: '碘', unit: 'μg', targetValue: 918 }
+          ]
+        })
+      ]
+    ])
+
+    history.applyServerIdMap(
+      { 'ck-food': 'srv-food', 'ck-supp': 'srv-supp' },
+      enrichedMap
+    )
+
+    // 撤销再重做后，自动预处理与补剂落库 targetValue 必须完整保留
+    history.undo()
+    const redone = history.redo()
+    expect(redone?.items[0]?.id).toBe('srv-food')
+    expect(redone?.items[0]?.preparationMethod).toBe('去皮切丁')
+    expect(redone?.items[1]?.nutrientTargetValue).toBe(918)
+    expect(redone?.items[1]?.supplementTargets?.[0]?.targetValue).toBe(918)
+  })
 })
 
 describe('shouldHandleUndoShortcut（快捷键精准防误触）', () => {

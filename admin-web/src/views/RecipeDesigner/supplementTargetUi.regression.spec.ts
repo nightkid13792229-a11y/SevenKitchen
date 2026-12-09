@@ -197,7 +197,7 @@ describe('设计器 · 部位 / 状态 / 预处理可直接编辑（2026-10-26�
     expect(editor).not.toContain('<el-select')
   })
 
-  it('输入框直接显示原文字，回车 / 失焦都会提交', () => {
+  it('输入框直接显示原文字，回车 / 失焦都会提交，且外部撤销改值时强制回显', () => {
     expect(field).toContain('el-autocomplete')
     expect(field).toContain('v-model="text"')
     expect(field).toContain('select-when-unmatched')
@@ -205,6 +205,7 @@ describe('设计器 · 部位 / 状态 / 预处理可直接编辑（2026-10-26�
     expect(field).toContain('@change="handleChange"')
     expect(field).toContain('@blur="handleBlur"')
     expect(field).toContain('resolvePreparationMethodDisplayText')
+    expect(field).toContain('if (editing.value && nextValue === lastCommittedValue.value) return')
   })
 
   it('下拉建议来自该原料历史，最多 3 条，不再保存字典 id', () => {

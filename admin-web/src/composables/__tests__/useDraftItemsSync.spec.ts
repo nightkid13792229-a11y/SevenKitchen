@@ -252,5 +252,144 @@ describe('useDraftItemsSync（单飞最新态同步器）', () => {
     expect(sync.saveStatus.value).toBe('error')
     expect(sync.willAutoRetry.value).toBe(false)
     expect(onRejected).toHaveBeenCalledWith('已发布草稿不能编辑', 400)
+
+    // 4xx 后点击手动「重试」传 forceRetry=true 必须真正重新发出请求
+    syncMock.mockResolvedValueOnce({
+      contentRevision: 3,
+      ingredientsRevision: 3,
+      changed: true,
+      items: currentItems,
+      idMap: { 'ck-1': 'item-1' }
+    })
+    const retried = await sync.flushNow({ forceRetry: true })
+    expect(retried).toBe(true)
+    expect(sync.saveStatus.value).toBe('idle')
+  })
+
+  it('未先调 scheduleSync 直接调 flushNow 时，指纹变化兜底仍会发起同步（修复 P0-1）', async () => {
+    let currentItems = [makeItem({ weightG: 100 })]
+    syncMock.mockResolvedValueOnce({
+      contentRevision: 2,
+      ingredientsRevision: 2,
+      changed: true,
+      items: [makeItem({ weightG: 100 }), makeItem({ id: 'item-2', clientKey: 'ck-2', weightG: 50 })],
+      idMap: { 'ck-1': 'item-1', 'ck-2': 'item-2' }
+    })
+
+    const sync = useDraftItemsSync({
+      getDraftId: () => 'draft-1',
+      getItems: () => currentItems,
+      onSynced: vi.fn()
+    })
+    sync.reset('draft-1', 1, currentItems)
+
+    // 直接改列表并调用 flushNow()，不调 scheduleSync()
+    currentItems = [
+      makeItem({ weightG: 100 }),
+      makeItem({ id: 'ck-2', clientKey: 'ck-2', nutritionFoodId: 'nf-2', weightG: 50 })
+    ]
+    const ok = await sync.flushNow()
+    expect(ok).toBe(true)
+    expect(syncMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('失败回滚后 reconcileAfterRollback 取消 5xx 重试定时器并把状态恢复为 idle（修复 P0-2）', async () => {
+    vi.useFakeTimers()
+    const initial = [makeItem({ weightG: 100 })]
+    let currentItems = [...initial]
+    syncMock.mockRejectedValueOnce(new Error('Network Error'))
+
+    const sync = useDraftItemsSync({
+      getDraftId: () => 'draft-1',
+      getItems: () => currentItems,
+      onSynced: vi.fn()
+    })
+    sync.reset('draft-1', 1, currentItems)
+
+    currentItems = [makeItem({ weightG: 220 })]
+    sync.scheduleSync()
+    const ok = await sync.flushNow()
+    expect(ok).toBe(false)
+    expect(sync.saveStatus.value).toBe('error')
+    expect(sync.willAutoRetry.value).toBe(true)
+
+    // 回滚到本地初始态并调用自愈
+    currentItems = [...initial]
+    sync.reconcileAfterRollback()
+    expect(sync.saveStatus.value).toBe('idle')
+    expect(sync.willAutoRetry.value).toBe(false)
+
+    // 推进重试窗口，绝不再发出悬空重试请求
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(syncMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('同草稿 discardPending 递增 syncEpoch：丢弃旧在途请求的迟到响应与虚假 409（修复 P1-4）', async () => {
+    let currentItems = [makeItem({ weightG: 100 })]
+    const onSynced = vi.fn()
+    const onConflict = vi.fn()
+
+    let rejectInFlight!: (err: unknown) => void
+    syncMock.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectInFlight = reject
+        })
+    )
+
+    const sync = useDraftItemsSync({
+      getDraftId: () => 'draft-1',
+      getItems: () => currentItems,
+      onSynced,
+      onConflict
+    })
+    sync.reset('draft-1', 1, currentItems)
+
+    currentItems = [makeItem({ weightG: 150 })]
+    sync.scheduleSync()
+    const inFlight = sync.flushNow()
+
+    // 期间同草稿执行了跨阶段复制/恢复正式版 -> discardPending()
+    sync.discardPending()
+
+    // 旧在途请求迟到并报 409：必须被静默丢弃，不得弹冲突或污染状态
+    rejectInFlight({
+      response: { status: 409, data: { message: 'stale conflict' } }
+    })
+    await inFlight
+
+    expect(onConflict).not.toHaveBeenCalled()
+    expect(onSynced).not.toHaveBeenCalled()
+    expect(sync.saveStatus.value).toBe('idle')
+  })
+
+  it('onSynced 合入服务端自动预处理后才固化 lastSyncedFingerprint，避免指纹漂移（修复 P1-2）', async () => {
+    let currentItems = [makeItem({ id: 'ck-1', clientKey: 'ck-1', preparationMethod: undefined })]
+    syncMock.mockResolvedValueOnce({
+      contentRevision: 2,
+      ingredientsRevision: 2,
+      changed: true,
+      items: [makeItem({ id: 'server-1', clientKey: 'ck-1', preparationMethod: '去皮切丁' })],
+      idMap: { 'ck-1': 'server-1' }
+    })
+
+    const sync = useDraftItemsSync({
+      getDraftId: () => 'draft-1',
+      getItems: () => currentItems,
+      onSynced(result) {
+        currentItems[0]!.id = result.idMap['ck-1']!
+        currentItems[0]!.preparationMethod = result.items[0]!.preparationMethod
+      }
+    })
+    sync.reset('draft-1', 1, [])
+
+    const ok = await sync.flushNow()
+    expect(ok).toBe(true)
+    expect(currentItems[0]!.preparationMethod).toBe('去皮切丁')
+
+    // 紧接着再次 scheduleSync（内容未变）：应命中最新指纹直接短路
+    sync.scheduleSync()
+    expect(sync.saveStatus.value).toBe('idle')
+    expect(syncMock).toHaveBeenCalledTimes(1)
   })
 })

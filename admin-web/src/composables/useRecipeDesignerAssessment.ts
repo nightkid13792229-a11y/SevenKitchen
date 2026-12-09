@@ -113,13 +113,22 @@ function isCachedInputsUsable(
   if (cached.scenario !== scenario) return false
   if (!items) return true
 
-  const cachedItemIds = new Set(cached.items.map((item) => item.id))
-  const currentIncludedIds = items
-    .filter((item) => item.includeInAssessment !== false)
-    .map((item) => item.id)
+  const cachedFoodById = new Map(
+    cached.items.map((item) => [item.id, item.nutritionFoodId])
+  )
+  const currentIncluded = items.filter(
+    (item) => item.includeInAssessment !== false
+  )
 
-  if (currentIncludedIds.length !== cachedItemIds.size) return false
-  return currentIncludedIds.every((id) => cachedItemIds.has(id))
+  if (currentIncluded.length !== cachedFoodById.size) return false
+  return currentIncluded.every((item) => {
+    if (!cachedFoodById.has(item.id)) return false
+    const cachedFoodId = cachedFoodById.get(item.id)
+    if (cachedFoodId && item.nutritionFoodId && cachedFoodId !== item.nutritionFoodId) {
+      return false
+    }
+    return true
+  })
 }
 
 export function useRecipeDesignerAssessment() {
@@ -184,10 +193,17 @@ export function useRecipeDesignerAssessment() {
   function buildEngineItems(draftId: string, items: DesignerItem[]): LocalAssessmentEngineItem[] {
     const cached = inputsCache.get(draftId)
     const foodKeyMap = profileByFoodKeyCache.get(draftId)
-    const profileByItemId = new Map<string, NutritionProfile | null>()
+    const cachedItemById = new Map<
+      string,
+      { nutritionFoodId?: string; nutritionProfile: NutritionProfile | null }
+    >()
     if (cached) {
       for (const inputItem of cached.items) {
-        profileByItemId.set(inputItem.id, (inputItem.nutritionProfile as NutritionProfile | null) ?? null)
+        cachedItemById.set(inputItem.id, {
+          nutritionFoodId: inputItem.nutritionFoodId,
+          nutritionProfile:
+            (inputItem.nutritionProfile as NutritionProfile | null) ?? null
+        })
       }
     }
     return items
@@ -195,11 +211,21 @@ export function useRecipeDesignerAssessment() {
       .map((item) => {
         const foodId = String(item.nutritionFoodId ?? '').trim()
         const ingId = String(item.ingredientId ?? item.ingredient?.id ?? '').trim()
-        const resolvedProfile =
-          profileByItemId.get(item.id) ??
-          (foodId && foodKeyMap
+        // 优先按当前 nutritionFoodId 查增量缓存：原地切换生/熟档案后点「撤销」时
+        // item.id 不变但 nutritionFoodId 变了，绝不能命中被覆盖的旧 itemId 缓存。
+        const fromFoodKey =
+          foodId && foodKeyMap
             ? foodKeyMap.get(`${foodId}|${ingId}`) ?? foodKeyMap.get(foodId) ?? null
-            : null)
+            : null
+        const cachedEntry = cachedItemById.get(item.id)
+        const fromItemId =
+          cachedEntry &&
+          (!cachedEntry.nutritionFoodId ||
+            !foodId ||
+            cachedEntry.nutritionFoodId === foodId)
+            ? cachedEntry.nutritionProfile
+            : null
+        const resolvedProfile = fromFoodKey ?? fromItemId ?? null
         return {
           id: item.clientKey || item.id,
           name:

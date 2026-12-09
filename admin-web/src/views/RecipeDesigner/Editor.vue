@@ -1117,6 +1117,7 @@ const {
   reset: resetSync,
   markSynced,
   discardPending,
+  reconcileAfterRollback,
   scheduleSync,
   flushNow,
   hasPending
@@ -1130,53 +1131,67 @@ const {
     applyServerIdMap(result.idMap, enrichedById)
 
     // 按 idMap(clientKey -> serverId) 静默回填服务端主键；
-    // 仅在同步期间用户无新编辑时合入只读展示元数据（严禁按数组下标对齐、不跳变当前视觉顺序）。
-    items.value = items.value.map((localItem) => {
+    // 仅在有实际可见字段/元数据补齐时才更新行对象，避免普通改克数保存后多触发一次冗余评估。
+    for (const localItem of items.value) {
       const key = getItemClientKey(localItem)
       const mappedId = result.idMap[key]
       const nextId = mappedId || localItem.id
+      if (nextId !== localItem.id) {
+        localItem.id = nextId
+      }
       const enriched = enrichedById.get(nextId)
-      if (!enriched) {
-        return nextId !== localItem.id
-          ? { ...localItem, id: nextId, clientKey: key }
-          : localItem
+      if (!enriched) continue
+
+      if (!localItem.profiles && enriched.profiles) {
+        localItem.profiles = enriched.profiles
       }
-      if (!isLatest) {
-        return {
-          ...localItem,
-          id: nextId,
-          clientKey: key,
-          profiles: localItem.profiles ?? enriched.profiles,
-          profileMemorySource:
-            localItem.profileMemorySource ?? enriched.profileMemorySource,
-          ingredient: localItem.ingredient ?? enriched.ingredient
-        }
+      if (!localItem.profileMemorySource && enriched.profileMemorySource) {
+        localItem.profileMemorySource = enriched.profileMemorySource
       }
-      return {
-        ...localItem,
-        id: nextId,
-        clientKey: key,
-        profiles: enriched.profiles ?? localItem.profiles,
-        profileMemorySource:
-          enriched.profileMemorySource ?? localItem.profileMemorySource,
-        ingredient: enriched.ingredient ?? localItem.ingredient,
-        nutritionFood:
-          localItem.nutritionFoodId === enriched.nutritionFoodId
-            ? enriched.nutritionFood ?? localItem.nutritionFood
-            : localItem.nutritionFood,
-        preparationMethodLabel:
-          localItem.preparationMethod === enriched.preparationMethod
-            ? enriched.preparationMethodLabel ?? localItem.preparationMethodLabel
-            : localItem.preparationMethodLabel,
-        nutrientTargetKey: enriched.nutrientTargetKey ?? localItem.nutrientTargetKey,
-        nutrientTargetValue:
-          enriched.nutrientTargetValue ?? localItem.nutrientTargetValue,
-        supplementTargets:
-          enriched.supplementTargets ?? localItem.supplementTargets,
-        supplementAlternatives:
-          enriched.supplementAlternatives ?? localItem.supplementAlternatives
+      if (!localItem.ingredient && enriched.ingredient) {
+        localItem.ingredient = enriched.ingredient
       }
-    })
+      if (!isLatest) continue
+
+      if (enriched.profiles) {
+        localItem.profiles = enriched.profiles
+      }
+      if (enriched.profileMemorySource) {
+        localItem.profileMemorySource = enriched.profileMemorySource
+      }
+      if (enriched.ingredient) {
+        localItem.ingredient = enriched.ingredient
+      }
+      const sameFood = localItem.nutritionFoodId === enriched.nutritionFoodId
+      if (sameFood && enriched.nutritionFood) {
+        localItem.nutritionFood = enriched.nutritionFood
+      }
+      // 新增食材 / 切换生熟档案后，服务端会自动从历史带出预处理文案，必须回显到本地
+      if (
+        sameFood &&
+        localItem.preparationMethod === undefined &&
+        enriched.preparationMethod != null
+      ) {
+        localItem.preparationMethod = enriched.preparationMethod
+        localItem.preparationMethodLabel =
+          enriched.preparationMethodLabel ?? enriched.preparationMethod
+      } else if (localItem.preparationMethod === enriched.preparationMethod) {
+        localItem.preparationMethodLabel =
+          enriched.preparationMethodLabel ?? localItem.preparationMethodLabel
+      }
+      if (enriched.nutrientTargetKey !== undefined) {
+        localItem.nutrientTargetKey = enriched.nutrientTargetKey
+      }
+      if (enriched.nutrientTargetValue !== undefined) {
+        localItem.nutrientTargetValue = enriched.nutrientTargetValue
+      }
+      if (enriched.supplementTargets !== undefined) {
+        localItem.supplementTargets = enriched.supplementTargets
+      }
+      if (enriched.supplementAlternatives !== undefined) {
+        localItem.supplementAlternatives = enriched.supplementAlternatives
+      }
+    }
 
     if (draft.value) {
       draft.value.contentRevision = result.contentRevision
@@ -1616,7 +1631,7 @@ function redo() {
 }
 
 async function retryManualSave() {
-  const ok = await flushNow()
+  const ok = await flushNow({ forceRetry: true })
   if (ok) {
     ElMessage.success('已重新保存成功')
   }
@@ -1721,6 +1736,9 @@ async function onSwitchNutritionProfile(item: DesignerItem, nextNutritionFoodId:
     (profile) => profile.nutritionFoodId === nextNutritionFoodId
   )
   item.nutritionFoodId = nextNutritionFoodId
+  // 切换生/熟档案时清空旧档案预处理，让后端按新档案自动带出历史文案，避免把旧生熟文案写进新档案历史
+  item.preparationMethod = undefined
+  item.preparationMethodLabel = null
   if (targetProfile) {
     item.nutritionFoodName = targetProfile.name
     item.nutritionProfileDisplayName = targetProfile.name
@@ -1738,19 +1756,21 @@ async function onSwitchNutritionProfile(item: DesignerItem, nextNutritionFoodId:
     label: `切换 ${itemDisplayName(item)} 营养档案`,
     affectedKeys: [clientKey]
   })
+  scheduleSync()
   const ok = await flushNow()
-  if (!ok && saveStatus.value === 'error') {
-    const rolledBack = rollbackLastCommit()
-    if (rolledBack) {
-      items.value = rolledBack
-      itemsRevision.value += 1
+  if (!ok) {
+    if (saveStatus.value !== 'conflict') {
+      const rolledBack = rollbackLastCommit()
+      if (rolledBack) {
+        items.value = rolledBack
+        itemsRevision.value += 1
+      }
+      reconcileAfterRollback()
     }
     return
   }
-  if (ok) {
-    await refreshInputsKeepingScroll()
-    ElMessage.success('已切换生/熟营养档案')
-  }
+  await refreshInputsKeepingScroll()
+  ElMessage.success('已切换生/熟营养档案')
 }
 
 function formatProfileOptionLabel(profile: NonNullable<DesignerItem['profiles']>[number]): string {
@@ -1998,13 +2018,19 @@ async function confirmSupplementTargets(
         label: `添加 ${dialogState.ingredientName} ${formatWeightShort(newItem)}`,
         affectedKeys: [clientKey]
       })
+      scheduleSync()
       const ok = await flushNow()
       if (!ok) {
+        if (saveStatus.value === 'conflict') {
+          supplementTargetDialog.value = null
+          return
+        }
         const rolledBack = rollbackLastCommit()
         if (rolledBack) {
           items.value = rolledBack
           itemsRevision.value += 1
         }
+        reconcileAfterRollback()
         return
       }
       supplementTargetDialog.value = null
@@ -2038,13 +2064,19 @@ async function confirmSupplementTargets(
         label: `修改 ${itemDisplayName(item)} 补剂目标`,
         affectedKeys: [itemClientKey]
       })
+      scheduleSync()
       const ok = await flushNow()
       if (!ok) {
+        if (saveStatus.value === 'conflict') {
+          supplementTargetDialog.value = null
+          return
+        }
         const rolledBack = rollbackLastCommit()
         if (rolledBack) {
           items.value = rolledBack
           itemsRevision.value += 1
         }
+        reconcileAfterRollback()
         return
       }
       supplementTargetDialog.value = null
@@ -2104,7 +2136,10 @@ function isNonGramMeasured(item: DesignerItem): boolean {
   return unit !== '' && unit !== 'g' && unit !== '克' && unit !== 'ml' && unit !== '毫升'
 }
 
+let loadDraftSeq = 0
+
 async function loadDraft(targetDraftId?: string) {
+  const reqSeq = ++loadDraftSeq
   initialLoading.value = true
   const id = targetDraftId ?? draftId
   if (draft.value?.id !== id) {
@@ -2113,12 +2148,14 @@ async function loadDraft(targetDraftId?: string) {
   }
   try {
     let detail = await recipeDesignerApi.getDraft(id)
+    if (reqSeq !== loadDraftSeq) return
     // 已发布正式草稿不可直接编辑：自动创建可编辑修订版并跳转（与小程序行为一致）
     if (String(detail.status || '').toUpperCase() === 'PUBLISHED') {
       try {
         const revision = (await recipeDesignerApi.createRevisionDraft(
           detail.id
         )) as unknown as DesignRecipeDraftDetail
+        if (reqSeq !== loadDraftSeq) return
         const revisionId = revision?.id ?? detail.id
         if (revision?.id && revision.id !== detail.id) {
           ElMessage.info('已创建可编辑修订版本')
@@ -2132,7 +2169,9 @@ async function loadDraft(targetDraftId?: string) {
         }
         // 重新拉一次完整装饰后的草稿，确保 profiles 与 ingredientsRevision 完整无缺失
         detail = await recipeDesignerApi.getDraft(revisionId)
+        if (reqSeq !== loadDraftSeq) return
       } catch {
+        if (reqSeq !== loadDraftSeq) return
         ElMessage.error('正式版本无法直接编辑，进入修订版失败')
         initialLoading.value = false
         router.push('/recipe-designer')
@@ -2153,9 +2192,13 @@ async function loadDraft(targetDraftId?: string) {
     // 带上当前原料：跨阶段复制/切换阶段会换掉原料 id，缓存对不上时会自动重新拉取
     await loadInputs(detail.id, detail.fediafDogScenario, mappedItems)
   } catch {
-    ElMessage.error('草稿加载失败')
+    if (reqSeq === loadDraftSeq) {
+      ElMessage.error('草稿加载失败')
+    }
   } finally {
-    initialLoading.value = false
+    if (reqSeq === loadDraftSeq) {
+      initialLoading.value = false
+    }
   }
 }
 
@@ -2367,18 +2410,20 @@ async function handleAddOption(
     label: `添加 ${option.name} ${formatWeightShort(newItem)}`,
     affectedKeys: [clientKey]
   })
+  scheduleSync()
   const ok = await flushNow()
-  if (!ok && saveStatus.value === 'error') {
-    const rolledBack = rollbackLastCommit()
-    if (rolledBack) {
-      items.value = rolledBack
-      itemsRevision.value += 1
+  if (!ok) {
+    if (saveStatus.value !== 'conflict') {
+      const rolledBack = rollbackLastCommit()
+      if (rolledBack) {
+        items.value = rolledBack
+        itemsRevision.value += 1
+      }
+      reconcileAfterRollback()
     }
     return
   }
-  if (ok) {
-    await refreshInputsKeepingScroll()
-  }
+  await refreshInputsKeepingScroll()
 }
 
 function commitWeightChange(item: DesignerItem, weightG: number) {
@@ -2495,8 +2540,11 @@ function waitForSaveIdle(timeoutMs = 5000): Promise<void> {
         finish()
         return
       }
-      // 自动重试已经放弃时不再干等，打开后仍会提示结果可能不是最新
-      if (saveStatus.value === 'error' && !willAutoRetry.value) {
+      // 自动重试已经放弃或版本冲突时不再干等，立刻交由调用方阻断提示
+      if (
+        saveStatus.value === 'conflict' ||
+        (saveStatus.value === 'error' && !willAutoRetry.value)
+      ) {
         finish()
       }
     })
@@ -2661,15 +2709,16 @@ function goBack() {
 }
 
 let beforeUnloadRegistered = false
+const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (hasPending()) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
 function registerBeforeUnload() {
   if (beforeUnloadRegistered) return
   beforeUnloadRegistered = true
-  window.addEventListener('beforeunload', (event) => {
-    if (hasPending()) {
-      event.preventDefault()
-      event.returnValue = ''
-    }
-  })
+  window.addEventListener('beforeunload', handleBeforeUnload)
 }
 
 function handleKeydown(event: KeyboardEvent) {
@@ -2734,6 +2783,8 @@ watch(
   async (nextDraftId) => {
     const targetId = String(nextDraftId || '').trim()
     if (!targetId || targetId === currentDraftId.value) return
+    stopAgentSync()
+    agentLastEditId = null
     if (hasPending()) {
       await flushNow()
     }
@@ -2749,6 +2800,8 @@ onBeforeUnmount(() => {
     highlightTimer = null
   }
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+  beforeUnloadRegistered = false
   if (hasPending()) {
     void flushNow()
   }

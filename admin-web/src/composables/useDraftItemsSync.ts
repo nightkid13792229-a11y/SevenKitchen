@@ -151,6 +151,7 @@ export function useDraftItemsSync(options: UseDraftItemsSyncOptions) {
   let lastSyncedFingerprint = ''
   let dirtyVersion = 0
   let syncedVersion = 0
+  let syncEpoch = 0
   let retryCount = 0
   let timer: ReturnType<typeof setTimeout> | null = null
   let inFlightPromise: Promise<boolean> | null = null
@@ -169,6 +170,7 @@ export function useDraftItemsSync(options: UseDraftItemsSyncOptions) {
     initialItems: DesignerItem[]
   ) {
     clearTimer()
+    syncEpoch += 1
     activeDraftId = draftId
     serverRevision.value = revision
     lastSyncedFingerprint = computeItemsFingerprint(initialItems)
@@ -186,6 +188,7 @@ export function useDraftItemsSync(options: UseDraftItemsSyncOptions) {
     syncedItems: DesignerItem[]
   ) {
     clearTimer()
+    syncEpoch += 1
     if (revision !== undefined) {
       serverRevision.value = revision
     }
@@ -198,15 +201,37 @@ export function useDraftItemsSync(options: UseDraftItemsSyncOptions) {
     willAutoRetry.value = false
   }
 
-  /** 放弃待发出的本地防抖同步（用于跨阶段复制原料等显式覆盖前） */
+  /** 放弃待发出的本地防抖同步并作废同草稿在途请求（用于跨阶段复制原料 / 恢复正式版等显式覆盖前） */
   function discardPending() {
     clearTimer()
+    syncEpoch += 1
     syncedVersion = dirtyVersion
     retryCount = 0
     forceOverwriteOnce = false
     saveStatus.value = 'idle'
     saveError.value = null
     willAutoRetry.value = false
+  }
+
+  /**
+   * 同步失败并回滚本地快照后的状态自愈：
+   * - 取消可能已挂起的 5xx 自动重试定时器，防止悬空重试；
+   * - 若回滚后的本地明细已与上次落盘态一致，恢复 idle 状态（避免永久卡在 error 拦截入仓检查）；
+   * - 若回滚后仍有更早的未保存修改，重新排队同步。
+   */
+  function reconcileAfterRollback() {
+    clearTimer()
+    retryCount = 0
+    forceOverwriteOnce = false
+    willAutoRetry.value = false
+    const currentFingerprint = computeItemsFingerprint(options.getItems())
+    if (currentFingerprint === lastSyncedFingerprint) {
+      syncedVersion = dirtyVersion
+      saveStatus.value = 'idle'
+      saveError.value = null
+      return
+    }
+    scheduleSync()
   }
 
   function scheduleTimer(delayMs: number) {
@@ -255,6 +280,7 @@ export function useDraftItemsSync(options: UseDraftItemsSyncOptions) {
           return true
         }
         activeDraftId = requestDraftId
+        const requestEpoch = syncEpoch
 
         const targetVersion = dirtyVersion
         const currentItems = options.getItems()
@@ -285,8 +311,8 @@ export function useDraftItemsSync(options: UseDraftItemsSyncOptions) {
             items: payloadItems
           })
 
-          // 期间已切换到其他草稿：忽略旧草稿的迟到响应
-          if (activeDraftId !== requestDraftId) {
+          // 期间已切换草稿或显式重置/作废了待发任务：忽略迟到响应
+          if (activeDraftId !== requestDraftId || syncEpoch !== requestEpoch) {
             return true
           }
 
@@ -294,17 +320,21 @@ export function useDraftItemsSync(options: UseDraftItemsSyncOptions) {
           retryCount = 0
           saveError.value = null
           serverRevision.value = result.ingredientsRevision
-          lastSyncedFingerprint = targetFingerprint
           syncedVersion = targetVersion
 
           const isLatest = dirtyVersion === targetVersion
           options.onSynced(result, { draftId: requestDraftId, isLatest })
 
+          // 在 onSynced 合入服务端带出的预处理/补剂落库目标后再固化最新指纹
+          lastSyncedFingerprint = isLatest
+            ? computeItemsFingerprint(options.getItems())
+            : targetFingerprint
+
           if (isLatest) {
             saveStatus.value = 'idle'
           }
         } catch (error) {
-          if (activeDraftId !== requestDraftId) {
+          if (activeDraftId !== requestDraftId || syncEpoch !== requestEpoch) {
             return true
           }
 
@@ -364,22 +394,33 @@ export function useDraftItemsSync(options: UseDraftItemsSyncOptions) {
 
   /**
    * 立即同步并真正等待在途与所有新脏版本落盘完成。
+   * - 指纹兜底：即使调用方未先调 scheduleSync()，只要当前明细与上次落盘态不同也会自动触发同步；
+   * - forceOverwrite / forceRetry 在等待旧在飞请求结束后再置位，避免被旧请求的 catch 清掉。
    */
   async function flushNow(flushOptions?: {
     forceOverwrite?: boolean
+    forceRetry?: boolean
   }): Promise<boolean> {
     clearTimer()
-    if (flushOptions?.forceOverwrite) {
-      forceOverwriteOnce = true
-      if (syncedVersion >= dirtyVersion) {
-        dirtyVersion += 1
-      }
-    }
     if (inFlightPromise) {
       const prevOk = await inFlightPromise
-      if (!prevOk && syncedVersion < dirtyVersion) {
+      if (
+        !prevOk &&
+        !flushOptions?.forceOverwrite &&
+        !flushOptions?.forceRetry &&
+        syncedVersion < dirtyVersion
+      ) {
         return false
       }
+    }
+    if (flushOptions?.forceOverwrite) {
+      forceOverwriteOnce = true
+      dirtyVersion = Math.max(dirtyVersion, syncedVersion + 1)
+    } else if (
+      flushOptions?.forceRetry ||
+      computeItemsFingerprint(options.getItems()) !== lastSyncedFingerprint
+    ) {
+      dirtyVersion = Math.max(dirtyVersion, syncedVersion + 1)
     }
     if (syncedVersion < dirtyVersion) {
       return runSyncLoop()
@@ -403,6 +444,7 @@ export function useDraftItemsSync(options: UseDraftItemsSyncOptions) {
     reset,
     markSynced,
     discardPending,
+    reconcileAfterRollback,
     scheduleSync,
     flushNow,
     hasPending

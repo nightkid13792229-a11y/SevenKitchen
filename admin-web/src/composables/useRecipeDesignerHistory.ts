@@ -320,7 +320,7 @@ export function useRecipeDesignerHistory(options?: {
 
   /**
    * 服务端同步完成后，按 `idMap(clientKey -> serverId)` 静默回填所有历史快照中的服务端 id，
-   * 并在不改变可变编辑字段的前提下补齐缺失的展示元数据（profiles / nutritionFood / 补剂落库目标）。
+   * 并在不覆盖用户后续改动的前提下补齐服务端带出的元数据（profiles / nutritionFood / 自动预处理 / 补剂落库目标）。
    */
   function applyServerIdMap(
     idMap: Record<string, string>,
@@ -328,33 +328,75 @@ export function useRecipeDesignerHistory(options?: {
   ) {
     if (!idMap || Object.keys(idMap).length === 0) return
     for (const entry of entries.value) {
+      let entryContentEnriched = false
       for (let i = 0; i < entry.items.length; i += 1) {
         const item = entry.items[i]!
         const key = getItemClientKey(item)
         const mappedServerId = idMap[key]
         if (!mappedServerId) continue
         const enriched = enrichedById?.get(mappedServerId)
+        if (!enriched) {
+          entry.items[i] = { ...item, id: mappedServerId, clientKey: key }
+          continue
+        }
+        const sameFood = item.nutritionFoodId === enriched.nutritionFoodId
+        const shouldFillAutoPrep =
+          sameFood &&
+          item.preparationMethod === undefined &&
+          enriched.preparationMethod != null
+        const shouldFillSupplementTargets =
+          sameFood &&
+          Array.isArray(enriched.supplementTargets) &&
+          enriched.supplementTargets.length > 0 &&
+          Array.isArray(item.supplementTargets) &&
+          item.supplementTargets.length === enriched.supplementTargets.length &&
+          item.supplementTargets.every(
+            (t, idx) =>
+              t.fieldPath === enriched.supplementTargets![idx]?.fieldPath &&
+              (t.targetValue === undefined || t.targetValue === null)
+          )
+        if (shouldFillAutoPrep || shouldFillSupplementTargets) {
+          entryContentEnriched = true
+        }
         entry.items[i] = {
           ...item,
           id: mappedServerId,
           clientKey: key,
-          ...(enriched
+          profiles: item.profiles ?? enriched.profiles,
+          profileMemorySource:
+            item.profileMemorySource ?? enriched.profileMemorySource,
+          ingredient: item.ingredient ?? enriched.ingredient,
+          nutritionFood: sameFood
+            ? enriched.nutritionFood ?? item.nutritionFood
+            : item.nutritionFood,
+          ...(shouldFillAutoPrep
             ? {
-                profiles: item.profiles ?? enriched.profiles,
-                profileMemorySource:
-                  item.profileMemorySource ?? enriched.profileMemorySource,
-                ingredient: item.ingredient ?? enriched.ingredient,
-                nutritionFood:
-                  item.nutritionFoodId === enriched.nutritionFoodId
-                    ? enriched.nutritionFood ?? item.nutritionFood
-                    : item.nutritionFood,
+                preparationMethod: enriched.preparationMethod,
+                preparationMethodLabel:
+                  enriched.preparationMethodLabel ?? enriched.preparationMethod
+              }
+            : {
                 preparationMethodLabel:
                   item.preparationMethod === enriched.preparationMethod
-                    ? enriched.preparationMethodLabel ?? item.preparationMethodLabel
+                    ? enriched.preparationMethodLabel ??
+                      item.preparationMethodLabel
                     : item.preparationMethodLabel
+              }),
+          ...(shouldFillSupplementTargets
+            ? {
+                nutrientTargetKey:
+                  enriched.nutrientTargetKey ?? item.nutrientTargetKey,
+                nutrientTargetValue:
+                  enriched.nutrientTargetValue ?? item.nutrientTargetValue,
+                supplementTargets: enriched.supplementTargets!.map((t) => ({
+                  ...t
+                }))
               }
             : {})
         }
+      }
+      if (entryContentEnriched) {
+        entry.fingerprint = computeItemsFingerprint(entry.items)
       }
     }
   }

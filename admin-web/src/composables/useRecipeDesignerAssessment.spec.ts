@@ -338,4 +338,52 @@ describe('useRecipeDesignerAssessment 档案齐备性（撤销删除后）', () 
     expect(payload.items.map((i) => i.id)).toEqual(['ck-a', 'ck-b'])
     expect(payload.items[1]?.nutritionProfile).toEqual(profileB)
   })
+
+  it('★ 原地切换生/熟档案后点撤销（item.id 不变）：优先命中 foodKey 缓存里的原档案，不用旧 itemId 的熟档案（修复 P1-3）', async () => {
+    const draftId = 'draft-switch-profile-undo'
+    const rawProfile = { macros: { energyKcal: 110 } }
+    const cookedProfile = { macros: { energyKcal: 165 } }
+
+    mockedGetAssessmentInputs.mockResolvedValueOnce({
+      draftId,
+      name: '切换生熟测试',
+      scenario,
+      nutritionStandard: 'FEDIAF_2025',
+      targets: [],
+      items: [
+        { id: 'item-1', nutritionFoodId: 'nf-raw', ingredientId: 'ing-1', name: '鸡肉', weightG: 100, nutritionProfile: rawProfile }
+      ],
+      profilesByKey: { 'nf-raw|ing-1': rawProfile }
+    } as never)
+
+    const { loadInputs, refreshInputs, compute } = useRecipeDesignerAssessment()
+    await loadInputs(draftId, scenario, [
+      { id: 'item-1', clientKey: 'ck-1', nutritionFoodId: 'nf-raw', ingredientId: 'ing-1', weightG: 100 } as DesignerItem
+    ])
+
+    // 切到熟档案并刷新输入：inputsCache 中 item-1 被覆盖成 cookedProfile
+    mockedGetAssessmentInputs.mockResolvedValueOnce({
+      draftId,
+      name: '切换生熟测试',
+      scenario,
+      nutritionStandard: 'FEDIAF_2025',
+      targets: [],
+      items: [
+        { id: 'item-1', nutritionFoodId: 'nf-cooked', ingredientId: 'ing-1', name: '鸡肉', weightG: 100, nutritionProfile: cookedProfile }
+      ],
+      profilesByKey: { 'nf-cooked|ing-1': cookedProfile }
+    } as never)
+    await refreshInputs(draftId)
+
+    // 点撤销切回 nf-raw（item.id 依然是 item-1）：必须立刻用 rawProfile 评估！
+    await compute(scenario, draftId, [
+      { id: 'item-1', clientKey: 'ck-1', nutritionFoodId: 'nf-raw', ingredientId: 'ing-1', weightG: 100 } as DesignerItem
+    ])
+
+    expect(mockedAssessItems).toHaveBeenCalledTimes(1)
+    const payload = mockedAssessItems.mock.calls[0]![0] as {
+      items: Array<{ id: string; nutritionProfile?: unknown }>
+    }
+    expect(payload.items[0]?.nutritionProfile).toEqual(rawProfile)
+  })
 })

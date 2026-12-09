@@ -32,6 +32,7 @@
           <textarea
             class="hv-editor__textarea"
             auto-height
+            :maxlength="-1"
             :disabled="saving"
             :value="form.diagnosis"
             placeholder="例如：急性肠胃炎、胆汁淤积"
@@ -47,6 +48,7 @@
           <textarea
             class="hv-editor__textarea"
             auto-height
+            :maxlength="-1"
             :disabled="saving"
             :value="form.chiefComplaint"
             placeholder="例如：呕吐、拉稀、精神差"
@@ -79,6 +81,7 @@
           <textarea
             class="hv-editor__textarea"
             auto-height
+            :maxlength="-1"
             :disabled="saving"
             :value="form.treatment"
             placeholder="例如：清淡饮食，按时吃药，两周后复查"
@@ -94,6 +97,7 @@
           <textarea
             class="hv-editor__textarea"
             auto-height
+            :maxlength="-1"
             :disabled="saving"
             :value="form.medications"
             placeholder="多个用顿号隔开，例如：速诺 1片/次 每日2次、胃复安"
@@ -113,6 +117,7 @@
           <textarea
             class="hv-editor__textarea"
             auto-height
+            :maxlength="-1"
             :disabled="saving"
             :value="form.findings"
             placeholder="例如：血常规正常，ALT 轻度偏高"
@@ -128,6 +133,7 @@
           <textarea
             class="hv-editor__textarea"
             auto-height
+            :maxlength="-1"
             :disabled="saving"
             :value="form.recommendations"
             placeholder="例如：两周后复查，注意饮水"
@@ -150,6 +156,7 @@
             <textarea
               class="hv-editor__textarea"
               auto-height
+              :maxlength="-1"
               :disabled="saving"
               :value="form.exams"
               placeholder="例如：全腹部彩超、血常规、生化、CRP"
@@ -163,6 +170,7 @@
             <textarea
               class="hv-editor__textarea hv-editor__textarea--tall"
               auto-height
+              :maxlength="-1"
               :disabled="saving"
               :value="form.labValues"
               placeholder="化验单上的数值，一行一项，例如：肌酐 72.2 umol/L"
@@ -176,6 +184,7 @@
             <textarea
               class="hv-editor__textarea"
               auto-height
+              :maxlength="-1"
               :disabled="saving"
               :value="form.vitals"
               placeholder="例如：体温 38.4℃、体重 6.7kg、BCS 3"
@@ -189,6 +198,7 @@
             <textarea
               class="hv-editor__textarea"
               auto-height
+              :maxlength="-1"
               :disabled="saving"
               :value="form.notes"
               placeholder="报告上还有该记下来的？例如：样本存在异常：溶血+"
@@ -236,6 +246,7 @@
             <textarea
               class="hv-editor__textarea hv-editor__textarea--tall"
               auto-height
+              :maxlength="-1"
               :disabled="saving"
               :value="form.labValues"
               placeholder="化验单上的数值，一行一项，例如：肌酐 72.2 umol/L"
@@ -249,6 +260,7 @@
             <textarea
               class="hv-editor__textarea"
               auto-height
+              :maxlength="-1"
               :disabled="saving"
               :value="form.notes"
               placeholder="报告上还有该记下来的？例如：样本存在异常：溶血+、影像部位等"
@@ -395,12 +407,14 @@ const emit = defineEmits<{
   (event: 'remove', record: Record<string, any>): void
   (event: 'cancel'): void
   (event: 'dirty-change', dirty: boolean): void
+  (event: 'uploading-change', uploading: boolean): void
 }>()
 
 const extrasOpen = ref(false)
 const uploading = ref(false)
 const validationError = ref('')
 const initialSnapshot = ref('')
+const sessionUploadedUrls = ref<string[]>([])
 
 const form = reactive({
   id: '',
@@ -507,12 +521,22 @@ watch(
 )
 
 watch(
+  uploading,
+  (next) => {
+    emit('uploading-change', next)
+  },
+  { immediate: true },
+)
+
+watch(
   () => [props.visible, props.kind, props.record] as const,
   () => {
     if (!props.visible) {
       validationError.value = ''
+      sessionUploadedUrls.value = []
       return
     }
+    sessionUploadedUrls.value = []
 
     const source = props.record || {}
     const defaultDate = todayDateText()
@@ -703,6 +727,7 @@ async function chooseAttachment() {
         const uploaded = await dogApi.uploadHealthAttachment(props.uploadType, file.path)
         if (uploaded?.url) {
           form.attachments = [...form.attachments, uploaded.url]
+          sessionUploadedUrls.value = [...sessionUploadedUrls.value, uploaded.url]
           added += 1
         }
       } catch (error: any) {
@@ -838,10 +863,45 @@ async function onRemoveTap() {
   emit('remove', { ...(props.record || {}), id: form.id })
 }
 
-function onCancelTap() {
+function cleanupSessionUploads() {
+  const originalUrls = new Set(normalizeHealthAttachmentList(props.record?.attachments))
+  const leftovers = sessionUploadedUrls.value.filter((url) => !originalUrls.has(url))
+  sessionUploadedUrls.value = []
+  for (const url of leftovers) {
+    const key = extractHealthAttachmentKey(url)
+    if (key) {
+      void dogApi.deleteHealthAttachment(props.uploadType, key).catch(() => {})
+    }
+  }
+}
+
+async function onCancelTap() {
   if (props.saving) return
+  if (uploading.value) {
+    uni.showToast({ title: '附件上传中，请稍候', icon: 'none' })
+    return
+  }
+  if (isDirty.value) {
+    const confirmed = await new Promise<boolean>((resolve) => {
+      uni.showModal({
+        title: '放弃未保存的内容？',
+        content: '当前录入卡里有内容还没点「保存这条记录」，放弃后将不会保留。',
+        confirmText: '放弃',
+        cancelText: '继续编辑',
+        confirmColor: '#b42318',
+        success: (res: any) => resolve(Boolean(res.confirm)),
+        fail: () => resolve(false),
+      })
+    })
+    if (!confirmed) return
+  }
+  cleanupSessionUploads()
   emit('cancel')
 }
+
+defineExpose({
+  cleanupSessionUploads,
+})
 </script>
 
 <style scoped lang="scss">

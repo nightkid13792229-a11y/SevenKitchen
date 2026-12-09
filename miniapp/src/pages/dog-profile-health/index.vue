@@ -145,6 +145,7 @@
           :status-updating-id="statusUpdatingId"
           :last-save-result="lastSaveResult"
           :preferred-expanded-record-identity="preferredExpandedRecordIdentity"
+          :preferred-expanded-seq="healthRecordFocusSeq"
           @change-type="activeRecordType = $event"
           @save-record="saveHealthRecord"
           @update-status="updateMedicalRecordStatus"
@@ -235,6 +236,7 @@
       :primary-disabled="isSecondaryActionDisabled"
       :secondary-text="stickyLeftText"
       :secondary-theme="stickyAddTheme"
+      :secondary-disabled="isSecondaryActionDisabled"
       @primary="onStickySecondary"
       @secondary="onStickyLeft"
     />
@@ -561,6 +563,11 @@ function selectHealthTab(key: HealthTabKey) {
     return
   }
 
+  if (isRecordTab.value && recordsSectionRef.value?.isUploading?.()) {
+    uni.showToast({ title: '附件上传中，请稍候', icon: 'none' })
+    return
+  }
+
   const unconfirmed =
     (vaccineSectionRef.value?.unconfirmedDraftCount?.() || 0) +
     (recordsSectionRef.value?.unconfirmedDraftCount?.() || 0)
@@ -669,6 +676,7 @@ const statusUpdatingId = ref('')
  */
 const lastSaveResult = ref<{ key: string; ok: boolean; message: string; at: number } | null>(null)
 const hasUnsavedRecordDraft = ref(false)
+const healthRecordFocusSeq = ref(0)
 const healthRecordFocusIdentity = reactive<Record<HealthRecordType, string>>({
   medical: '',
   checkup: '',
@@ -848,9 +856,36 @@ onShow(() => {
   }
 })
 
-// 离开页面清掉看门狗的定时器
+function syncPageLeaveGuard() {
+  const api = uni as any
+  if (
+    hasUnsavedRecordDraft.value ||
+    (activeHealthTab.value === 'weight' && hasUnsavedSectionDraft.value)
+  ) {
+    api.enableAlertBeforeUnload?.({
+      message: '当前有未保存的记录，现在离开就会丢掉',
+    })
+    return
+  }
+  const unconfirmed =
+    (vaccineSectionRef.value?.unconfirmedDraftCount?.() || 0) +
+    (recordsSectionRef.value?.unconfirmedDraftCount?.() || 0)
+  if (unconfirmed === 0) {
+    api.disableAlertBeforeUnload?.()
+  }
+}
+
+watch(
+  [hasUnsavedRecordDraft, hasUnsavedSectionDraft, activeHealthTab],
+  () => {
+    syncPageLeaveGuard()
+  },
+)
+
+// 离开页面清掉看门狗与离开拦截
 onUnload(() => {
   clearStartupWatchdog()
+  ;(uni as any).disableAlertBeforeUnload?.()
 })
 
 async function loadDogs(preferredDogId = '') {
@@ -918,7 +953,16 @@ function onDogPickerChange(event: any) {
     return
   }
 
-  if (isSaving.value || isProfileLoading.value || isHealthRecordSaving.value || vaccineSectionRef.value?.isSaving?.()) {
+  if (
+    isSaving.value ||
+    isProfileLoading.value ||
+    isHealthRecordSaving.value ||
+    vaccineSectionRef.value?.isSaving?.() ||
+    recordsSectionRef.value?.isUploading?.()
+  ) {
+    if (recordsSectionRef.value?.isUploading?.()) {
+      uni.showToast({ title: '附件上传中，请稍候', icon: 'none' })
+    }
     selectedDogIndex.value = getCurrentDogIndex()
     return
   }
@@ -927,8 +971,11 @@ function onDogPickerChange(event: any) {
   const hasUnsavedVaccineDraft =
     (vaccineSectionRef.value?.unconfirmedDraftCount?.() || 0) > 0 ||
     (vaccineSectionRef.value?.countUnsaveableDrafts?.() || 0) > 0
+  const hasUnconfirmedRecordScan =
+    (recordsSectionRef.value?.unconfirmedDraftCount?.() || 0) > 0
   if (
     hasUnsavedRecordDraft.value ||
+    hasUnconfirmedRecordScan ||
     (activeHealthTab.value === 'weight' && hasUnsavedSectionDraft.value) ||
     hasUnsavedVaccineDraft
   ) {
@@ -950,6 +997,7 @@ async function selectDogByIndex(index: number) {
   dogId.value = ''
   latestRequestedDogId.value = requestedDogId
   isProfileLoading.value = true
+  recordsSectionRef.value?.resetTransientState?.()
   resetHealthForm()
   healthRecordFocusIdentity.medical = ''
   healthRecordFocusIdentity.checkup = ''
@@ -1247,10 +1295,20 @@ async function loadHealthTimelineSummary(targetDogId: string) {
     }
 
     const events = Array.isArray(res?.data?.events) ? res.data.events : []
+    const counts = res?.data?.counts && typeof res.data.counts === 'object' ? res.data.counts : null
     timelineEvents.value = events
-    timelineExtraCounts.weight = events.filter((item: any) => item?.type === 'weight').length
-    timelineExtraCounts.vaccine = events.filter((item: any) => item?.type === 'vaccine').length
-    timelineExtraCounts.allergy = events.filter((item: any) => item?.type === 'allergy').length
+    timelineExtraCounts.weight =
+      typeof counts?.weight === 'number'
+        ? counts.weight
+        : events.filter((item: any) => item?.type === 'weight').length
+    timelineExtraCounts.vaccine =
+      typeof counts?.vaccine === 'number'
+        ? counts.vaccine
+        : events.filter((item: any) => item?.type === 'vaccine').length
+    timelineExtraCounts.allergy =
+      typeof counts?.allergy === 'number'
+        ? counts.allergy
+        : events.filter((item: any) => item?.type === 'allergy').length
   } catch {
     // 时间线摘要拉取失败不影响各板块正文使用
   }
@@ -1325,6 +1383,7 @@ async function saveHealthRecord({
     writeHealthRecordAttachmentCache(targetDogId, type, nextRecord)
     recordsByType[type] = replaceHealthRecordInList(recordsByType[type], nextRecord)
     healthRecordFocusIdentity[type] = buildHealthRecordFocusIdentity(type, nextRecord)
+    healthRecordFocusSeq.value += 1
     lastVisitRecordType.value = type
     lastSaveResult.value = { key: nextSavingKey, ok: true, message: '', at: Date.now() }
     void loadHealthTimelineSummary(targetDogId)
@@ -1425,6 +1484,8 @@ const recordsSectionRef = ref<{
   unconfirmedDraftCount?: () => number
   addRecord?: () => void
   hasUnsavedEditorDraft?: () => boolean
+  isUploading?: () => boolean
+  resetTransientState?: () => void
 } | null>(null)
 /**
  * 疫苗板块（2026-10-15 重构）。

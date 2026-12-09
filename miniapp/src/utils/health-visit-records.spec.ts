@@ -425,7 +425,27 @@ describe('阶段一新增纯函数 · 病情状态、体检异常摘要、影像
     const normalOnly = summarizeCheckupLabHighlights('生化检查\n肌酐(CREA) 72 umol/L（正常）')
     expect(normalOnly.totalCount).toBe(1)
     expect(normalOnly.abnormalCount).toBe(0)
+    expect(normalOnly.explicitNormalCount).toBe(1)
     expect(normalOnly.previewText).toBe('')
+
+    // 无任何异常/正常标注的手填化验项：explicitNormalCount 为 0，不应误判成“均在参考范围”
+    const unflagged = summarizeCheckupLabHighlights('生化检查\n肌酐 380 umol/L\n尿素氮 18 mmol/L')
+    expect(unflagged.totalCount).toBe(2)
+    expect(unflagged.abnormalCount).toBe(0)
+    expect(unflagged.explicitNormalCount).toBe(0)
+
+    // 兼容报告自带的 ↑ / ↓ 异常箭头；跨报告块时不把第 2 项错归到第 1 个报告块名下
+    const crossBlock = summarizeCheckupLabHighlights([
+      '血常规',
+      '白细胞(WBC) 18.5 10^9/L ↑',
+      '生化检查',
+      '白蛋白(ALB) 20 g/L ↓',
+    ].join('\n'))
+    expect(crossBlock.abnormalCount).toBe(2)
+    expect(crossBlock.abnormalItems.map((item) => item.flag)).toEqual(['偏高', '偏低'])
+    expect(crossBlock.previewText).toContain('WBC')
+    expect(crossBlock.previewText).toContain('ALB')
+    expect(crossBlock.previewText).not.toContain('血常规：')
   })
 
   it('正常临床结论（超过 24 字但不含数字堆砌）保留作卡片标题，数字墙才回退', () => {
@@ -461,9 +481,13 @@ describe('阶段一新增纯函数 · 病情状态、体检异常摘要、影像
     expect(formatTimelineShortcutLatest([], { vaccineEnabled: true })).toBe('')
   })
 
-  it('空态引导文案按标签提供（就诊/体检有温暖引导，过敏为空）', () => {
+  it('空态引导文案按标签提供（就诊/体检有温暖引导且使用相册选图口径，过敏为空）', () => {
     expect(getHealthTabEmptyHint('medical')).toContain('上传病历 / 报告')
+    expect(getHealthTabEmptyHint('medical')).toContain('从相册选图')
+    expect(getHealthTabEmptyHint('medical')).not.toContain('拍照')
     expect(getHealthTabEmptyHint('checkup')).toContain('上传体检报告')
+    expect(getHealthTabEmptyHint('checkup')).toContain('从相册选图')
+    expect(getHealthTabEmptyHint('checkup')).not.toContain('拍照')
     expect(getHealthTabEmptyHint('allergy')).toBe('')
   })
 

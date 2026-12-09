@@ -48,9 +48,8 @@ describe('拍照录入 · 组件', () => {
     expect(scan).toContain('rowConfirmed')
     expect(scan).toContain('保存我确认的')
 
-    // 其余四类（只合成一条记录）：仍然是一次确认，按钮精简成「确认」
-    // （文案 2026-10-08 审计第 6 块改成"确认后就存进档案"——不在那儿填表单）
-    expect(scan).toContain('识别到以下内容，确认后就存进档案')
+    // 其余类别确认后填入独立录入卡核对再显式保存（与阶段一看改分离流程一致）
+    expect(scan).toContain('识别到以下内容，确认后填入录入卡')
     expect(scan).toContain('@tap="accept"')
     expect(scan).not.toContain('确认，填入表单')
   })
@@ -288,9 +287,11 @@ describe('拍照录入 · 接线', () => {
     expect(scan).toContain('uploadedUrls.value.push(uploadedUrl)')
     // 这张没读出内容 → 删
     expect(scan).toContain('await dropUploadedFile(uploadedUrl)')
-    // 「重新上传」＝整轮结果丢掉 → 传上去的都删
+    // 「重新上传」与静默重置＝整轮结果丢掉 → 传上去的都删
     const discardBlock = scan.match(/function discard\(\)[\s\S]*?\n\}/)?.[0] || ''
-    expect(discardBlock).toContain('leftovers.forEach')
+    const resetBlock = scan.match(/function resetScanState\(\)[\s\S]*?\n\}/)?.[0] || ''
+    expect(discardBlock).toContain('resetScanState()')
+    expect(resetBlock).toContain('leftovers.forEach')
     // 确认填入表单的图不能删（记录保存后还要用）
     const acceptBlock = scan.match(/function accept\(\)[\s\S]*?\n\}/)?.[0] || ''
     expect(acceptBlock).not.toContain('dropUploadedFile')

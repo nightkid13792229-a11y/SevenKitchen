@@ -40,7 +40,7 @@
         {{
           isVaccineBook
             ? '识别到以下内容 · 逐条确认后保存'
-            : '识别到以下内容，确认后就存进档案'
+            : '识别到以下内容，确认后填入录入卡'
         }}
       </text>
       <!-- 风险提示（2026-10-09 老板实测后定）：模型会**编细节** ——
@@ -441,6 +441,8 @@ defineExpose({
    * 开其中一个之前先收掉另一个的，免得两块同时挂在那（自检 V33）。
    */
   dismissFailure,
+  /** 静默重置当前待确认结果并回收未保存的 COS 图片（切标签时避免跨标签残留） */
+  reset: resetScanState,
 })
 
 const isBusy = ref(false)
@@ -1704,20 +1706,26 @@ function dismissFailure() {
   failureNotice.value = ''
 }
 
-/** 「重新上传」：直接再开一次相册（原来文案叫"重新拍"，但走的是相册，2026-10-02 改） */
-function discard() {
+/** 静默清空本轮扫描结果，不再重开相册（切标签 / 离开板块时调用） */
+function resetScanState() {
   showConfirm.value = false
   syncLeaveGuard()
   drafts.value = []
   failureNotice.value = ''
+  pageOutcomes.value = []
+  pageResultsCache = []
+  pageDraftCache = []
 
-  // 「重新上传」＝这一轮的结果都不要了：把传上去的图一起删掉，别留在 COS 里
   const leftovers = [...uploadedUrls.value]
   uploadedUrls.value = []
   leftovers.forEach((url) => {
     void dropUploadedFile(url)
   })
+}
 
+/** 「重新上传」：直接再开一次相册（原来文案叫"重新拍"，但走的是相册，2026-10-02 改） */
+function discard() {
+  resetScanState()
   pickAndScan()
 }
 </script>

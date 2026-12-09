@@ -383,7 +383,7 @@ export function normalizeHealthRecordResponse(
 
   const normalized = {
     ...source,
-    notes: source?.notes ?? source?.findings ?? '',
+    notes: source?.notes ?? '',
     attachments: normalizeAttachments(source?.attachments),
   }
 
@@ -398,8 +398,9 @@ export function normalizeHealthRecordResponse(
 export function normalizeSavedHealthRecordResponse(
   responseRecord: HealthRecordShape,
   submittedRecord: HealthRecordShape,
+  recordType?: HealthRecordType,
 ) {
-  const normalizedRecord = normalizeHealthRecordResponse(responseRecord)
+  const normalizedRecord = normalizeHealthRecordResponse(responseRecord, recordType)
   const submittedAttachments = normalizeAttachments(submittedRecord?.attachments)
 
   if (submittedAttachments.length === 0 || normalizedRecord.attachments.length > 0) {
@@ -2356,10 +2357,10 @@ export function getHealthTabEmptyTitle(tabKind: HealthRecordType): string {
 
 export function getHealthTabEmptyHint(tabKind: HealthRecordType): string {
   if (tabKind === 'medical') {
-    return '点下方「上传病历 / 报告」可拍照或传微信 PDF / Word 自动整理；也可以点「记一条」手动记录。'
+    return '点下方「上传病历 / 报告」可从相册选图或传微信 PDF / Word 自动整理；也可以点「记一条」手动记录。'
   }
   if (tabKind === 'checkup') {
-    return '点下方「上传体检报告」可拍照或传微信 PDF / Word 自动解析异常指标；也可点「记一条」手填或留档影像片。'
+    return '点下方「上传体检报告」可从相册选图或传微信 PDF / Word 自动解析异常指标；也可点「记一条」手填或留档影像片。'
   }
   return ''
 }

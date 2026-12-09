@@ -253,9 +253,61 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
     expect(source).toContain("'scan-entry--hidden': !scanActive")
     expect(source).toContain('.scan-entry--hidden {')
 
-    const fn = source.match(/function startScan\(\)[\s\S]*?\n}/)?.[0] || ''
+    const fn = source.match(/async function startScan\(\)[\s\S]*?\n}/)?.[0] || ''
     expect(fn).toContain('scanActive.value = true')
     expect(fn).toContain('if (scanRef.value) {')
     expect(fn).toContain('scanRef.value.startScan?.()')
+  })
+
+  it('真机与边界回归：长文本不截断、自定义组件滚动绑定、状态切换不跳卡、防丢与上传中拦截', () => {
+    const section = readSection()
+    const editor = readEditor()
+    const page = readFileSync(
+      resolve(process.cwd(), 'src/pages/dog-profile-health/index.vue'),
+      'utf-8',
+    )
+
+    // 1. 独立编辑卡内所有 <textarea> 都必须显式取消微信默认 140 字截断
+    const textareas = editor.match(/<textarea[\s\S]*?\/>/g) || []
+    expect(textareas.length).toBeGreaterThanOrEqual(10)
+    for (const tag of textareas) {
+      expect(tag).toContain(':maxlength="-1"')
+    }
+
+    // 2. 自定义组件内滚动查询必须绑定 .in(componentInstance)，且 scrollToRecord 走统一 scrollToAnchor
+    expect(section).toContain('const componentInstance = getCurrentInstance()?.proxy')
+    expect(section).toContain('uni.createSelectorQuery().in(componentInstance)')
+    expect(section).toContain('scrollToAnchor(recordAnchorId(record, index))')
+
+    // 3. 保存后自动展开使用一次性令牌 preferredExpandedSeq；一键切换病情状态不递增该令牌
+    expect(section).toContain('props.preferredExpandedSeq > lastConsumedFocusSeq.value')
+    expect(page).toContain(':preferred-expanded-seq="healthRecordFocusSeq"')
+    const statusUpdateBlock = page.slice(
+      page.indexOf('async function updateMedicalRecordStatus('),
+      page.indexOf('async function deleteHealthRecord('),
+    )
+    expect(statusUpdateBlock).not.toContain('healthRecordFocusSeq')
+    expect(statusUpdateBlock).not.toContain('healthRecordFocusIdentity')
+
+    // 4. 取消/切换编辑对象前拦截脏数据并回收新上传 COS 附件；切标签清空扫描确认卡与队列
+    expect(editor).toContain("title: '放弃未保存的内容？'")
+    expect(editor).toContain('cleanupSessionUploads')
+    expect(editor).toContain("emit('uploading-change', next)")
+    expect(section).toContain('confirmDiscardCurrentEditor')
+    expect(section).toContain('scanRef.value?.reset?.()')
+    expect(section).toContain('@uploading-change="onEditorUploadingChange"')
+    expect(section).toContain('editorUploading.value')
+
+    // 5. 未标注异常的化验项显示中性计数，不误导为"均在参考范围"；附件数文案无歧义
+    expect(section).toContain('explicitNormalCount === labHighlight(record).totalCount')
+    expect(section).toContain('已录 {{ labHighlight(record).totalCount }} 项化验')
+    expect(section).toContain('共 ${list.length} 份${noun}')
+    expect(section).toContain("'病历原件'")
+
+    // 6. 页面级防丢（切狗拦截病历扫描、离开页提醒）、左侧按钮禁用态、时间线优先读全量 counts
+    expect(page).toContain(':secondary-disabled="isSecondaryActionDisabled"')
+    expect(page).toContain('hasUnconfirmedRecordScan')
+    expect(page).toContain('enableAlertBeforeUnload')
+    expect(page).toContain('res?.data?.counts')
   })
 })

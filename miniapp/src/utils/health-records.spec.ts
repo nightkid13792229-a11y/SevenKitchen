@@ -231,11 +231,40 @@ describe('health-records', () => {
         id: 'checkup-1',
         checkupType: '年度体检',
         findings: '皮肤状态稳定',
-        notes: '皮肤状态稳定',
+        notes: '',
         attachments: [
           'https://cdn.test/checkup-records/a.pdf',
           'https://cdn.test/checkup-records/b.png',
         ],
+      },
+    ])
+
+    // 体检有独立 notes 时原样保留，绝不用 findings 覆盖或污染 notes
+    expect(
+      normalizeHealthRecordListResponse(
+        {
+          code: 0,
+          data: {
+            records: [
+              {
+                id: 'checkup-2',
+                checkupType: 'ROUTINE',
+                findings: '血常规基本正常',
+                notes: '样本轻度溶血',
+              },
+            ],
+          },
+        },
+        'checkup',
+      ),
+    ).toEqual([
+      {
+        id: 'checkup-2',
+        checkupType: 'ROUTINE',
+        findings: '血常规基本正常',
+        notes: '样本轻度溶血',
+        attachments: [],
+        __visitKind: 'checkup',
       },
     ])
 

@@ -40,6 +40,14 @@ export interface HealthTimelineResponse {
   dogId: string
   dogName: string
   total: number
+  /** 各板块全量条数（不受 100 条时间线切片限制，供健康管理页书签与总条数使用） */
+  counts: {
+    visit: number
+    checkup: number
+    allergy: number
+    vaccine: number
+    weight: number
+  }
   /** 按日期从新到旧 */
   events: HealthTimelineEvent[]
   generatedAt: string
@@ -229,6 +237,13 @@ export class HealthTimelineService {
       dogId: dog.id,
       dogName: dog.name,
       total: events.length,
+      counts: {
+        visit: medical.length,
+        checkup: checkups.length,
+        allergy: allergies.length,
+        vaccine: vaccines.length,
+        weight: weights.length,
+      },
       events: events.slice(0, TIMELINE_EVENT_LIMIT),
       generatedAt: new Date().toISOString(),
     }

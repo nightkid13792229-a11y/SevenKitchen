@@ -5,6 +5,7 @@ import {
   PrismaMedicalRecordRepository,
 } from '../../../src/infrastructure/repositories/prisma-health.repository';
 import { CreateMedicalRecordDto } from '../../../src/interfaces/dto/health/create-medical-record.dto';
+import { UpdateCheckupDto } from '../../../src/interfaces/dto/health/update-checkup.dto';
 import { UpdateMedicalRecordDto } from '../../../src/interfaces/dto/health/update-medical-record.dto';
 
 /**
@@ -85,9 +86,48 @@ describe('就诊记录 · 医嘱/检查/体征三栏', () => {
       }),
     };
 
+    const checkupRepo = {
+      update: jest.fn((_id: string, data: any) => {
+        const base: Record<string, any> = {
+          id: 'checkup-1',
+          dogId: DOG_ID,
+          checkupType: 'ROUTINE',
+          checkupDate: new Date('2026-03-10T00:00:00.000Z'),
+          findings: '血常规基本正常',
+          labValues: 'ALT 144 U/L（偏高）',
+          recommendations: '两周后复查',
+          notes: '原补充说明',
+          veterinarian: '李医生',
+          attachments: ['https://cdn.example.com/c1.jpg'],
+          createdAt: new Date('2026-03-10T00:00:00.000Z'),
+          updatedAt: new Date('2026-03-10T00:00:00.000Z'),
+        };
+        for (const [key, value] of Object.entries(data)) {
+          if (value !== undefined) {
+            base[key] = value;
+          }
+        }
+        return Promise.resolve(base);
+      }),
+      findById: jest.fn().mockResolvedValue({
+        id: 'checkup-1',
+        dogId: DOG_ID,
+        checkupType: 'ROUTINE',
+        checkupDate: new Date('2026-03-10T00:00:00.000Z'),
+        findings: '血常规基本正常',
+        labValues: 'ALT 144 U/L（偏高）',
+        recommendations: '两周后复查',
+        notes: '原补充说明',
+        veterinarian: '李医生',
+        attachments: ['https://cdn.example.com/c1.jpg'],
+        createdAt: new Date('2026-03-10T00:00:00.000Z'),
+        updatedAt: new Date('2026-03-10T00:00:00.000Z'),
+      }),
+    };
+
     const service = new HealthService(
       {} as any,
-      {} as any,
+      checkupRepo as any,
       medicalRepo as any,
       {} as any,
       {
@@ -105,7 +145,7 @@ describe('就诊记录 · 医嘱/检查/体征三栏', () => {
       } as any,
     );
 
-    return { service, medicalRepo };
+    return { service, medicalRepo, checkupRepo };
   }
 
   it('新建就诊记录：医嘱 / 这次做的检查 / 体征 都真的写进库', async () => {
@@ -288,5 +328,28 @@ describe('就诊记录 · 医嘱/检查/体征三栏', () => {
 
     await checkupRepo.update('c-1', { notes: '复查补充说明' });
     expect(checkupUpdate.mock.calls[0][0].data.notes).toBe('复查补充说明');
+  });
+
+  it('体检记录局部更新（只改 notes）不会抹掉原有 findings/labValues/recommendations，显式传 null 可清空', async () => {
+    const { service, checkupRepo } = createService();
+
+    const patchNotesDto = plainToInstance(UpdateCheckupDto, { notes: '胸片正侧位留档' });
+    const updated = await service.updateCheckupRecord('checkup-1', CUSTOMER_ID, patchNotesDto);
+
+    const patch1 = checkupRepo.update.mock.calls[0][1];
+    expect(patch1.notes).toBe('胸片正侧位留档');
+    expect(patch1.findings).toBeUndefined();
+    expect(patch1.labValues).toBeUndefined();
+    expect(patch1.recommendations).toBeUndefined();
+    expect(patch1.veterinarian).toBeUndefined();
+    expect(patch1.attachments).toBeUndefined();
+    expect(updated.findings).toBe('血常规基本正常');
+    expect(updated.labValues).toBe('ALT 144 U/L（偏高）');
+    expect(updated.notes).toBe('胸片正侧位留档');
+
+    const clearNotesDto = plainToInstance(UpdateCheckupDto, { notes: null });
+    const cleared = await service.updateCheckupRecord('checkup-1', CUSTOMER_ID, clearNotesDto);
+    expect(checkupRepo.update.mock.calls[1][1].notes).toBeNull();
+    expect(cleared.notes).toBeNull();
   });
 });

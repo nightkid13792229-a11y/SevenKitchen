@@ -49,6 +49,7 @@
     <!-- 就诊 / 体检统一独立录入/编辑卡（与疫苗板块同款：点编辑进表单 → 显式点保存 → 删除收在底部） -->
     <view v-if="isVisitMode && editorVisible" id="hr-anchor-editor">
       <HealthVisitEditor
+        ref="editorRef"
         :visible="editorVisible"
         :kind="editorKind"
         :record="editorRecord"
@@ -59,6 +60,7 @@
         @remove="onEditorRemove"
         @cancel="closeEditor"
         @dirty-change="onEditorDirtyChange"
+        @uploading-change="onEditorUploadingChange"
       />
     </view>
 
@@ -106,9 +108,13 @@
                 class="visit-card__badge visit-card__badge--alert"
               >{{ labHighlight(record).abnormalCount }} 项指标偏高/偏低</text>
               <text
-                v-else-if="labHighlight(record).totalCount > 0"
+                v-else-if="labHighlight(record).totalCount > 0 && labHighlight(record).explicitNormalCount === labHighlight(record).totalCount"
                 class="visit-card__badge visit-card__badge--normal"
               >指标均在参考范围</text>
+              <text
+                v-else-if="labHighlight(record).totalCount > 0"
+                class="visit-card__badge visit-card__badge--neutral"
+              >已录 {{ labHighlight(record).totalCount }} 项化验</text>
             </template>
           </view>
 
@@ -430,7 +436,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, ref, watch } from 'vue'
 import LabValuesView from './LabValuesView.vue'
 import HealthDocumentScan from './HealthDocumentScan.vue'
 import HealthVisitEditor from './HealthVisitEditor.vue'
@@ -489,6 +495,7 @@ const props = withDefaults(defineProps<{
   statusUpdatingId?: string
   lastSaveResult?: { key: string; ok: boolean; message: string; at: number } | null
   preferredExpandedRecordIdentity?: string
+  preferredExpandedSeq?: number
   modelValue?: Record<string, any>[]
   recordType?: HealthRecordType
   embedded?: boolean
@@ -505,6 +512,7 @@ const props = withDefaults(defineProps<{
   statusUpdatingId: '',
   lastSaveResult: null,
   preferredExpandedRecordIdentity: '',
+  preferredExpandedSeq: 0,
   modelValue: () => [],
   recordType: undefined,
   embedded: false,
@@ -526,26 +534,34 @@ const emit = defineEmits<{
   (event: 'record-saved', identity: string): void
 }>()
 
+const componentInstance = getCurrentInstance()?.proxy
 const draftRecords = ref<Record<string, any>[]>([])
 const savedSnapshots = ref<Record<string, Record<string, any>>>({})
 const uploadingKeys = ref<Record<string, boolean>>({})
 const expandedRecordKey = ref<string | null>(null)
 const lastSyncedType = ref<HealthRecordType | null>(null)
+const lastConsumedFocusSeq = ref(0)
 
 // ── 就诊 / 体检统一独立录入/编辑卡状态 ──────────────────────────────────────
 const editorVisible = ref(false)
 const editorRecord = ref<Record<string, any> | null>(null)
 const editorKind = ref<HealthVisitKind>('medical')
 const editorDirty = ref(false)
+const editorUploading = ref(false)
 const editorServerError = ref('')
 const pendingEditorSaveKey = ref('')
 const pendingDeleteId = ref('')
 const scanDraftQueue = ref<Array<{ kind: HealthVisitKind; record: Record<string, any> }>>([])
 
+const editorRef = ref<{
+  cleanupSessionUploads?: () => void
+} | null>(null)
+
 const scanRef = ref<{
   startScan?: () => void
   startDocumentScan?: () => void
   unconfirmedDraftCount?: () => number
+  reset?: () => void
 } | null>(null)
 const scanActive = ref(false)
 
@@ -579,7 +595,9 @@ const sourceRecords = computed(() => (
 ))
 const visibleRecords = computed(() => draftRecords.value)
 const savedRecordCount = computed(() => sourceRecords.value.length)
-const hasUploadingRecords = computed(() => Object.values(uploadingKeys.value).some(Boolean))
+const hasUploadingRecords = computed(() => (
+  editorUploading.value || Object.values(uploadingKeys.value).some(Boolean)
+))
 const hasSavingRecord = computed(() => Boolean(props.savingRecordKey))
 
 const hasDirtyRecords = computed(() => {
@@ -597,17 +615,21 @@ watch(
   { immediate: true },
 )
 
-// 切换就诊 ↔ 体检标签时关闭上一标签的编辑态并复位队列
+// 切换就诊 ↔ 体检标签时关闭上一标签的编辑态、清空扫描待确认与队列
 watch(
   () => [props.visitKind, activeTabKind.value] as const,
   () => {
+    editorRef.value?.cleanupSessionUploads?.()
     editorVisible.value = false
     editorRecord.value = null
     editorDirty.value = false
+    editorUploading.value = false
     editorServerError.value = ''
     pendingEditorSaveKey.value = ''
     pendingDeleteId.value = ''
     scanDraftQueue.value = []
+    scanActive.value = false
+    scanRef.value?.reset?.()
     expandedRecordKey.value = null
   },
 )
@@ -649,8 +671,12 @@ watch(
         return
       }
       closeEditor()
-      if (props.preferredExpandedRecordIdentity) {
+      if (
+        props.preferredExpandedRecordIdentity &&
+        props.preferredExpandedSeq > lastConsumedFocusSeq.value &&
         focusRecordByIdentity(props.preferredExpandedRecordIdentity)
+      ) {
+        lastConsumedFocusSeq.value = props.preferredExpandedSeq
       }
       return
     }
@@ -709,7 +735,13 @@ function syncDraftRecords(records: Record<string, any>[]) {
   savedSnapshots.value = nextSnapshots
   lastSyncedType.value = baseType.value
 
-  if (!editorVisible.value && focusRecordByIdentity(props.preferredExpandedRecordIdentity, nextDraftRecords)) {
+  if (
+    !editorVisible.value &&
+    Boolean(props.preferredExpandedRecordIdentity) &&
+    props.preferredExpandedSeq > lastConsumedFocusSeq.value &&
+    focusRecordByIdentity(props.preferredExpandedRecordIdentity, nextDraftRecords)
+  ) {
+    lastConsumedFocusSeq.value = props.preferredExpandedSeq
     return
   }
 
@@ -782,9 +814,8 @@ function imagingOnlyText(record: Record<string, any>): string {
 
 function attachmentStripLabel(record: Record<string, any>): string {
   const list = attachmentList(record)
-  const noun = recordKindOf(record) === 'checkup' ? '报告原件' : '病历照片'
-  const extra = list.length > 4 ? `（+${list.length - 4}）` : ''
-  return `${list.length} 份${noun}${extra}`
+  const noun = recordKindOf(record) === 'checkup' ? '报告原件' : '病历原件'
+  return list.length > 4 ? `共 ${list.length} 份${noun}` : `${list.length} 份${noun}`
 }
 
 function collapsedDetailText(record: Record<string, any>, index: number): string {
@@ -914,7 +945,9 @@ function onQuickStatusTap(record: Record<string, any>, status: 'TREATING' | 'CHR
 // ── 独立录入 / 编辑卡入口 ────────────────────────────────────────────────
 function scrollToAnchor(id: string, attempt = 0) {
   nextTick(() => {
-    const query = uni.createSelectorQuery()
+    const query = componentInstance
+      ? uni.createSelectorQuery().in(componentInstance)
+      : uni.createSelectorQuery()
     query.select(`#${id}`).boundingClientRect()
     query.selectViewport().scrollOffset()
     query.exec((res) => {
@@ -932,7 +965,31 @@ function scrollToAnchor(id: string, attempt = 0) {
   })
 }
 
-function addRecord() {
+async function confirmDiscardCurrentEditor(): Promise<boolean> {
+  if (!editorVisible.value) return true
+  if (hasUploadingRecords.value) {
+    uni.showToast({ title: '附件上传中，请稍候', icon: 'none' })
+    return false
+  }
+  if (!editorDirty.value) return true
+  const confirmed = await new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: '放弃未保存的内容？',
+      content: '当前录入卡里有内容还没点「保存这条记录」，继续操作会丢掉这些修改。',
+      confirmText: '放弃',
+      cancelText: '继续编辑',
+      confirmColor: '#b42318',
+      success: (res: any) => resolve(Boolean(res.confirm)),
+      fail: () => resolve(false),
+    })
+  })
+  if (confirmed) {
+    editorRef.value?.cleanupSessionUploads?.()
+  }
+  return confirmed
+}
+
+async function addRecord() {
   if (hasSavingRecord.value) {
     uni.showToast({ title: '记录保存中，请稍候', icon: 'none' })
     return
@@ -949,6 +1006,10 @@ function addRecord() {
     return
   }
 
+  if (!(await confirmDiscardCurrentEditor())) return
+
+  scanDraftQueue.value = []
+  pendingDeleteId.value = ''
   editorKind.value = props.visitKind || 'medical'
   editorRecord.value = null
   editorServerError.value = ''
@@ -957,11 +1018,23 @@ function addRecord() {
   scrollToAnchor('hr-anchor-editor')
 }
 
-function openEditRecord(record: Record<string, any>) {
+async function openEditRecord(record: Record<string, any>) {
   if (hasSavingRecord.value) {
     uni.showToast({ title: '记录保存中，请稍候', icon: 'none' })
     return
   }
+  if (hasUploadingRecords.value) {
+    uni.showToast({ title: '附件上传中，请稍候', icon: 'none' })
+    return
+  }
+  if (editorVisible.value && editorRecord.value?.id && editorRecord.value.id === record?.id) {
+    scrollToAnchor('hr-anchor-editor')
+    return
+  }
+  if (!(await confirmDiscardCurrentEditor())) return
+
+  scanDraftQueue.value = []
+  pendingDeleteId.value = ''
   editorKind.value = resolveHealthVisitKind(record)
   editorRecord.value = stripLocalFields(record)
   editorServerError.value = ''
@@ -974,12 +1047,19 @@ function closeEditor() {
   editorVisible.value = false
   editorRecord.value = null
   editorDirty.value = false
+  editorUploading.value = false
   editorServerError.value = ''
   pendingEditorSaveKey.value = ''
+  pendingDeleteId.value = ''
+  scanDraftQueue.value = []
 }
 
 function onEditorDirtyChange(dirty: boolean) {
   editorDirty.value = dirty
+}
+
+function onEditorUploadingChange(uploading: boolean) {
+  editorUploading.value = uploading
 }
 
 function onEditorSave(payload: Record<string, any>, recordId: string) {
@@ -1006,7 +1086,13 @@ function onEditorRemove(record: Record<string, any>) {
 }
 
 // ── 扫描 / 文档识别 ─────────────────────────────────────────────────────
-function startScan() {
+async function startScan() {
+  if (hasSavingRecord.value || hasUploadingRecords.value) {
+    uni.showToast({ title: hasUploadingRecords.value ? '附件上传中，请稍候' : '记录保存中，请稍候', icon: 'none' })
+    return
+  }
+  if (!(await confirmDiscardCurrentEditor())) return
+  if (editorVisible.value) closeEditor()
   scanActive.value = true
   if (scanRef.value) {
     scanRef.value.startScan?.()
@@ -1015,7 +1101,13 @@ function startScan() {
   nextTick(() => scanRef.value?.startScan?.())
 }
 
-function startDocumentScan() {
+async function startDocumentScan() {
+  if (hasSavingRecord.value || hasUploadingRecords.value) {
+    uni.showToast({ title: hasUploadingRecords.value ? '附件上传中，请稍候' : '记录保存中，请稍候', icon: 'none' })
+    return
+  }
+  if (!(await confirmDiscardCurrentEditor())) return
+  if (editorVisible.value) closeEditor()
   scanActive.value = true
   if (scanRef.value) {
     scanRef.value.startDocumentScan?.()
@@ -1093,17 +1185,7 @@ function isRecordSaving(record: Record<string, any>, index: number) {
 function scrollToRecord(index: number) {
   const record = visibleRecords.value[index]
   if (!record) return
-  const selector = `#${recordAnchorId(record, index)}`
-  nextTick(() => {
-    uni
-      .createSelectorQuery()
-      .select(selector)
-      .boundingClientRect((node) => {
-        if (!node) return
-        uni.pageScrollTo({ selector, duration: 240 })
-      })
-      .exec()
-  })
+  scrollToAnchor(recordAnchorId(record, index))
 }
 
 function focusRecordByIdentity(
@@ -1311,6 +1393,13 @@ defineExpose({
   unconfirmedDraftCount: () => scanRef.value?.unconfirmedDraftCount?.() ?? 0,
   addRecord,
   hasUnsavedEditorDraft: () => editorVisible.value && editorDirty.value,
+  isUploading: () => hasUploadingRecords.value,
+  resetTransientState: () => {
+    editorRef.value?.cleanupSessionUploads?.()
+    closeEditor()
+    scanActive.value = false
+    scanRef.value?.reset?.()
+  },
 })
 </script>
 
@@ -1402,6 +1491,11 @@ defineExpose({
 .visit-card__badge--normal {
   background: #e6f2ea;
   color: #0f7b49;
+}
+
+.visit-card__badge--neutral {
+  background: #edf3f8;
+  color: #3d5a6d;
 }
 
 .visit-card__badge--imaging {

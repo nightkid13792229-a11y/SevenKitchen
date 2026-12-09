@@ -204,6 +204,59 @@ describe('HealthTimelineService', () => {
 
       expect(result.events.some((event) => event.type === 'diet')).toBe(false)
     })
+
+    it('总记录超过 100 条时 events 切片为 100，但 counts 仍返回各板块全量准确条数', async () => {
+      const prisma = createPrisma()
+      prisma.weightRecord.findMany = jest.fn().mockResolvedValue(
+        Array.from({ length: 105 }, (_, i) => ({
+          id: `w-${i + 1}`,
+          recordDate: new Date(Date.UTC(2026, 0, 1 + i)),
+          weightKg: 10 + i * 0.01,
+          note: null,
+        })),
+      )
+      prisma.vaccineRecord.findMany = jest.fn().mockResolvedValue([
+        {
+          id: 'v-old',
+          vaccineName: '狂犬',
+          vaccinationDate: new Date('2024-01-01T00:00:00.000Z'),
+          notes: null,
+        },
+      ])
+      prisma.medicalRecord.findMany = jest.fn().mockResolvedValue([
+        {
+          id: 'm-1',
+          visitDate: new Date('2025-02-01T00:00:00.000Z'),
+          diagnosis: '肠胃炎',
+          chiefComplaint: null,
+          treatment: null,
+          veterinarian: null,
+          attachments: [],
+        },
+      ])
+      prisma.checkupRecord.findMany = jest.fn().mockResolvedValue([
+        {
+          id: 'c-1',
+          checkupDate: new Date('2025-03-01T00:00:00.000Z'),
+          checkupType: 'ROUTINE',
+          findings: '正常',
+          veterinarian: null,
+        },
+      ])
+
+      const service = new HealthTimelineService(prisma)
+      const result = await service.getTimeline(CUSTOMER_ID, DOG_ID)
+
+      expect(result.total).toBe(108)
+      expect(result.events).toHaveLength(100)
+      expect(result.counts).toEqual({
+        visit: 1,
+        checkup: 1,
+        allergy: 0,
+        vaccine: 1,
+        weight: 105,
+      })
+    })
   })
 
   describe('就诊前摘要', () => {

@@ -51,6 +51,7 @@ export interface LabAbnormalItem {
 export interface LabHighlightSummary {
   totalCount: number
   abnormalCount: number
+  explicitNormalCount: number
   abnormalItems: LabAbnormalItem[]
   previewText: string
 }
@@ -74,11 +75,16 @@ export function shortLabItemName(name: string): string {
 export function summarizeLabHighlights(text: string | null | undefined): LabHighlightSummary {
   const blocks = parseLabBlocks(String(text || ''))
   let totalCount = 0
+  let explicitNormalCount = 0
   const abnormalItems: LabAbnormalItem[] = []
 
   for (const block of blocks) {
     totalCount += block.total || block.rows.length
     for (const row of block.rows) {
+      if (String(row.flag || '').trim() === '正常') {
+        explicitNormalCount += 1
+        continue
+      }
       if (!isAbnormalLabFlag(row.flag)) continue
       const displayValue = row.parts.length >= 2
         ? row.parts
@@ -102,7 +108,9 @@ export function summarizeLabHighlights(text: string | null | undefined): LabHigh
       const label = item.shortName || item.name || '指标'
       return item.value ? `${label} ${item.value}（${item.flag}）` : `${label}（${item.flag}）`
     })
-    const prefix = firstTwo[0].blockTitle ? `${firstTwo[0].blockTitle}：` : ''
+    const blockTitles = new Set(firstTwo.map((item) => item.blockTitle).filter(Boolean))
+    const sameBlock = blockTitles.size === 1 && firstTwo.every((item) => Boolean(item.blockTitle))
+    const prefix = sameBlock ? `${firstTwo[0].blockTitle}：` : ''
     const suffix = abnormalItems.length > 2 ? ` 等 ${abnormalItems.length} 项` : ''
     previewText = `${prefix}${parts.join(' · ')}${suffix}`
   }
@@ -110,6 +118,7 @@ export function summarizeLabHighlights(text: string | null | undefined): LabHigh
   return {
     totalCount,
     abnormalCount: abnormalItems.length,
+    explicitNormalCount,
     abnormalItems,
     previewText,
   }
@@ -256,8 +265,15 @@ export function isLabTitleLine(line: string): boolean {
 export function parseLabRow(line: string): LabRow {
   const text = String(line || '').trim()
   const flagMatch = text.match(/[（(](偏高|偏低|高|低|正常)[）)]\s*$/)
-  const flag = flagMatch ? flagMatch[1] : ''
-  const body = flagMatch ? text.slice(0, flagMatch.index).trim() : text
+  let flag = flagMatch ? flagMatch[1] : ''
+  let body = flagMatch ? text.slice(0, flagMatch.index).trim() : text
+  if (!flag) {
+    const arrowMatch = body.match(/(?:\s*|[（(])([↑↓])[）)]?\s*$/)
+    if (arrowMatch && arrowMatch.index !== undefined) {
+      flag = arrowMatch[1] === '↑' ? '偏高' : '偏低'
+      body = body.slice(0, arrowMatch.index).trim()
+    }
+  }
 
   // ① 先按"数值标签"找项目名到哪结束
   const boundary = findLabNameBoundary(body)

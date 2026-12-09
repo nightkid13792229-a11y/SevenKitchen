@@ -241,7 +241,7 @@ describe('diy sheet layout regressions', () => {
 
     // 保存入口给出两个选项
     expect(source).toContain('function handleSaveMenu')
-    expect(source).toContain("itemList: ['保存为图片', '保存到收藏夹']")
+    expect(source).toContain("itemList: ['保存为图片', '保存到我的制作单']")
     expect(source).toContain('已保存到我的制作单')
 
     // 分享：不再用 ShareButton 组件，也没有中文，图标由 CSS 画出
@@ -472,7 +472,7 @@ describe('diy sheet layout regressions', () => {
       'utf-8',
     )
     const autoSaveSource = source.match(
-      /async function autoSaveDiySheet\(\)[\s\S]*?\n}\n\nasync function loadRecipe/,
+      /async function autoSaveDiySheet\(\)[\s\S]*?\n}\n\n\/\*\*\n \* 服务端补剂候选/,
     )?.[0] || ''
     const manualSaveSource = source.match(
       /async function handleSave\(\)[\s\S]*?\n}\n\n\/\/ 分享配置/,
@@ -480,6 +480,32 @@ describe('diy sheet layout regressions', () => {
 
     expect(autoSaveSource).toContain('packagePlan: packagePlan.value')
     expect(manualSaveSource).toContain('packagePlan: packagePlan.value')
+  })
+
+  it('仅在点击保存或购买预分装补剂时保存制作单，不在页面加载时自动保存', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/pages/diy-sheet/index.vue'),
+      'utf-8',
+    )
+    const loadDataBody = source.match(
+      /async function loadData\(\) \{[\s\S]*?\n\}\n\nfunction buildSupplementSelectionsPayload/,
+    )?.[0] || ''
+    const saveMenuBody = source.match(
+      /function handleSaveMenu\(\) \{[\s\S]*?\n\}\n\nasync function handleSave/,
+    )?.[0] || ''
+    const buyBody = source.match(
+      /async function handleBuySupplements\(\) \{[\s\S]*?\n\}\n\nonMounted/,
+    )?.[0] || ''
+
+    expect(loadDataBody).toBeTruthy()
+    expect(loadDataBody).not.toContain('autoSaveDiySheet')
+    expect(saveMenuBody).toContain('autoSaveDiySheet()')
+    expect(saveMenuBody).toContain('handleSave()')
+    expect(buyBody).toContain('autoSaveDiySheet()')
+    // 已删除制作单的 sheetId 必须清理，避免补剂候选永久失败或下单带失效 ID
+    expect(source).toContain('isMissingDiySheetError')
+    expect(source).toContain("currentDiySheetId.value = ''")
+    expect(source).toContain('pendingSavePromise')
   })
 
   /**

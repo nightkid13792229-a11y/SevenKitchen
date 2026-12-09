@@ -13,6 +13,7 @@ import {
   CreateDIYSheetDto,
   DIYSheetResponseDto,
 } from '../../interfaces/dto/diy-sheets.dto';
+import { resolveMergedRecipeId } from '../../domain/recipe/merged-recipe-id-alias';
 import { computeSheetTotalWeightG } from '../supplement-shop/supplement-sheet-weight.util';
 
 @Injectable()
@@ -36,11 +37,16 @@ export class DIYSheetStorageService {
      */
     const recipe = await this.prisma.recipe.findFirst({
       where: { recipeId: dto.recipeId },
-      select: { recipeId: true },
+      select: { recipeId: true, coverImageUrl: true },
+      orderBy: { version: 'desc' },
     });
     if (!recipe) {
       throw new BadRequestException('食谱不存在或已下架');
     }
+    const coverMap = await this.loadRecipeCoverMap([dto.recipeId]);
+    const recipeCoverImageUrl =
+      coverMap.get(dto.recipeId) ??
+      this.normalizeCoverUrl(recipe.coverImageUrl);
 
     // 验证狗狗是否存在
     const dog = await this.prisma.user.findUnique({
@@ -92,9 +98,9 @@ export class DIYSheetStorageService {
                 supplementSelections: dto.supplementSelections as any,
               },
             });
-            return this.toResponseDto(updated);
+            return this.toResponseDto(updated, recipeCoverImageUrl);
           }
-          return this.toResponseDto(existing);
+          return this.toResponseDto(existing, recipeCoverImageUrl);
         }
       } else {
         const updated = await this.prisma.dIYSheet.update({
@@ -116,7 +122,7 @@ export class DIYSheetStorageService {
             }),
           },
         });
-        return this.toResponseDto(updated);
+        return this.toResponseDto(updated, recipeCoverImageUrl);
       }
     }
 
@@ -141,7 +147,7 @@ export class DIYSheetStorageService {
       },
     });
 
-    return this.toResponseDto(sheet);
+    return this.toResponseDto(sheet, recipeCoverImageUrl);
   }
 
   /**
@@ -197,6 +203,9 @@ export class DIYSheetStorageService {
       ratio,
     );
 
+    const coverMap = await this.loadRecipeCoverMap([sheet.recipeId]);
+    const recipeCoverImageUrl = coverMap.get(sheet.recipeId) ?? null;
+
     if (sheet.snapshot) {
       const created = await this.prisma.dIYSheet.create({
         data: {
@@ -218,7 +227,7 @@ export class DIYSheetStorageService {
               | undefined,
         } as never,
       });
-      return this.toResponseDto(created);
+      return this.toResponseDto(created, recipeCoverImageUrl);
     }
 
     const updated = await this.prisma.dIYSheet.update({
@@ -229,7 +238,7 @@ export class DIYSheetStorageService {
         purchaseList: purchaseList as unknown as object,
       },
     });
-    return this.toResponseDto(updated);
+    return this.toResponseDto(updated, recipeCoverImageUrl);
   }
 
   /**
@@ -290,7 +299,13 @@ export class DIYSheetStorageService {
       orderBy: { createdAt: 'desc' },
     });
 
-    return sheets.map((sheet) => this.toResponseDto(sheet));
+    const coverMap = await this.loadRecipeCoverMap(
+      sheets.map((sheet) => sheet.recipeId),
+    );
+
+    return sheets.map((sheet) =>
+      this.toResponseDto(sheet, coverMap.get(sheet.recipeId) ?? null),
+    );
   }
 
   /**
@@ -305,7 +320,95 @@ export class DIYSheetStorageService {
       throw new NotFoundException('制作单不存在');
     }
 
-    return this.toResponseDto(sheet);
+    const coverMap = await this.loadRecipeCoverMap([sheet.recipeId]);
+    return this.toResponseDto(sheet, coverMap.get(sheet.recipeId) ?? null);
+  }
+
+  /**
+   * 批量读取食谱封面图（16:9 横图），供「我的制作单」卡片展示。
+   *
+   * 规则：
+   * 1. 先按合并别名解析旧食谱编号，避免历史旧单查不到封面；
+   * 2. 优先取最新 PUBLIC 且封面非空的版本，避免未发布草稿覆盖或置空已上线封面；
+   * 3. 统一将 http:// 转为 https://，满足微信小程序真机图片域名要求。
+   */
+  private async loadRecipeCoverMap(
+    recipeIds: string[],
+  ): Promise<Map<string, string | null>> {
+    const coverMap = new Map<string, string | null>();
+    const rawUniqueIds = Array.from(
+      new Set(recipeIds.filter((id): id is string => Boolean(id))),
+    );
+    if (
+      rawUniqueIds.length === 0 ||
+      typeof this.prisma.recipe?.findMany !== 'function'
+    ) {
+      return coverMap;
+    }
+
+    const canonicalByRaw = new Map<string, string>();
+    const queryIdSet = new Set<string>();
+    for (const rawId of rawUniqueIds) {
+      const canonicalId = resolveMergedRecipeId(rawId);
+      canonicalByRaw.set(rawId, canonicalId);
+      queryIdSet.add(rawId);
+      if (canonicalId) {
+        queryIdSet.add(canonicalId);
+      }
+    }
+
+    const recipes = await this.prisma.recipe.findMany({
+      where: { recipeId: { in: Array.from(queryIdSet) } },
+      select: {
+        recipeId: true,
+        coverImageUrl: true,
+        version: true,
+        status: true,
+      },
+      orderBy: [{ recipeId: 'asc' }, { version: 'desc' }],
+    });
+
+    const grouped = new Map<
+      string,
+      Array<{ coverImageUrl: string | null; status?: string | null }>
+    >();
+    for (const recipe of recipes) {
+      const list = grouped.get(recipe.recipeId) ?? [];
+      list.push({
+        coverImageUrl: this.normalizeCoverUrl(recipe.coverImageUrl),
+        status: (recipe as { status?: string | null }).status ?? null,
+      });
+      grouped.set(recipe.recipeId, list);
+    }
+
+    const pickCover = (id: string): string | null => {
+      const rows = grouped.get(id);
+      if (!rows || rows.length === 0) return null;
+      const publicWithCover = rows.find(
+        (row) => row.status === 'PUBLIC' && Boolean(row.coverImageUrl),
+      );
+      if (publicWithCover) return publicWithCover.coverImageUrl;
+      const nonDraftWithCover = rows.find(
+        (row) => row.status !== 'DRAFT' && Boolean(row.coverImageUrl),
+      );
+      if (nonDraftWithCover) return nonDraftWithCover.coverImageUrl;
+      const anyWithCover = rows.find((row) => Boolean(row.coverImageUrl));
+      return anyWithCover ? anyWithCover.coverImageUrl : null;
+    };
+
+    for (const rawId of rawUniqueIds) {
+      const canonicalId = canonicalByRaw.get(rawId) ?? rawId;
+      const resolved = pickCover(canonicalId) ?? pickCover(rawId);
+      coverMap.set(rawId, resolved);
+    }
+
+    return coverMap;
+  }
+
+  private normalizeCoverUrl(url?: string | null): string | null {
+    const trimmed = String(url ?? '').trim();
+    if (!trimmed) return null;
+    return trimmed.replace(/^http:\/\//i, 'https://');
   }
 
   /**
@@ -367,11 +470,15 @@ export class DIYSheetStorageService {
     return stableStringify(left) === stableStringify(right);
   }
 
-  private toResponseDto(sheet: any): DIYSheetResponseDto {
+  private toResponseDto(
+    sheet: any,
+    recipeCoverImageUrl: string | null = null,
+  ): DIYSheetResponseDto {
     return {
       id: sheet.id,
       recipeId: sheet.recipeId,
       recipeName: sheet.recipeName,
+      recipeCoverImageUrl,
       dogId: sheet.dogId,
       dogName: sheet.dogName,
       cycleDays: sheet.cycleDays ?? null,

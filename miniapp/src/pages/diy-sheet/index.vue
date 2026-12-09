@@ -638,6 +638,7 @@
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
+import { fetchDiySheetById } from '../../api/diy-sheets'
 import {
   fetchSupplementShopStatus,
   saveSupplementPurchaseDraft
@@ -1273,7 +1274,12 @@ function goFinishedFood() {
  * 购买预分装补剂：把制作单上的补剂清单交给下单页。
  * 补剂行带用量，塞不进 URL，因此走本地存储传递。
  */
+let pendingSavePromise: Promise<string> | null = null
+let isBuyingSupplements = false
+let isManualSaving = false
+
 async function handleBuySupplements() {
+  if (isBuyingSupplements) return
   // 只带“选了哪个原料”，用量由后端按配方重算（2026-10-26）
   // 预分装清单由服务端口径决定，与制作单上顾客自购的选择无关
   const lines = buildSupplementPurchaseLines(supplementPlan.value)
@@ -1283,29 +1289,34 @@ async function handleBuySupplements() {
     return
   }
 
-  // 首次买补剂必须让后端有制作单可冻结；没有 id 时先保存一次
-  const diySheetId =
-    currentDiySheetId.value || (await autoSaveDiySheet())
-  if (!diySheetId) {
-    uni.showToast({ title: '制作单保存失败，请重试', icon: 'none' })
-    return
+  isBuyingSupplements = true
+  try {
+    // 首次买补剂必须让后端有制作单可冻结；没有 id 时先保存一次
+    const diySheetId =
+      currentDiySheetId.value || (await autoSaveDiySheet())
+    if (!diySheetId) {
+      uni.showToast({ title: '制作单保存失败，请重试', icon: 'none' })
+      return
+    }
+
+    saveSupplementPurchaseDraft({
+      lines,
+      recipeId: effectiveRecipeId.value,
+      recipeName: recipe.value && recipe.value.name,
+      dogId: dogId.value,
+      dogName: dog.value && dog.value.name,
+      // 制作单不存天数，但「当初选的是哪一档 / 是不是自定义」要在下单页原样亮出来。
+      // 不知道时不传（undefined），让下单页按分装反推，别谎报一个 7 天。
+      packagePlanIsCustom: isCustomPlan.value === null ? undefined : isCustomPlan.value,
+      packageCycleDays:
+        isCustomPlan.value === false ? cycleDays.value : null,
+      diySheetId
+    })
+
+    uni.navigateTo({ url: '/pages/supplement-order/index' })
+  } finally {
+    isBuyingSupplements = false
   }
-
-  saveSupplementPurchaseDraft({
-    lines,
-    recipeId: effectiveRecipeId.value,
-    recipeName: recipe.value && recipe.value.name,
-    dogId: dogId.value,
-    dogName: dog.value && dog.value.name,
-    // 制作单不存天数，但「当初选的是哪一档 / 是不是自定义」要在下单页原样亮出来。
-    // 不知道时不传（undefined），让下单页按分装反推，别谎报一个 7 天。
-    packagePlanIsCustom: isCustomPlan.value === null ? undefined : isCustomPlan.value,
-    packageCycleDays:
-      isCustomPlan.value === false ? cycleDays.value : null,
-    diySheetId
-  })
-
-  uni.navigateTo({ url: '/pages/supplement-order/index' })
 }
 
 onMounted(() => {
@@ -1319,6 +1330,9 @@ onMounted(() => {
   orderId.value = options.orderId || ''
   shareToken.value = options.shareToken || ''
   dogId.value = options.dogId || ''
+  if (options.sheetId) {
+    currentDiySheetId.value = decodeURIComponent(String(options.sheetId))
+  }
   cycleDays.value = parseInt(options.cycleDays || '7')
   // '1' / '0' 是 DIY 配置页明确告诉我们的；没有这个参数（例如从"我的制作单"打开）
   // 就是"不知道"，交给补剂下单页按分装反推，不要瞎猜成 7 天
@@ -1365,11 +1379,13 @@ async function loadData() {
     // 价格预览加载完成后，加载推荐产品（需要 ingredientIds）
     await loadRecommendedProducts()
 
-    // 先拿到制作单 id（算量/版本锚定/冻结快照都靠它），再取服务端补剂候选
-    const sheetId = await autoSaveDiySheet()
-    await loadSupplementCandidates(sheetId)
-    // 候选/选择就绪后再存一次，把默认选择写进制作单（已冻结则后端不会覆盖）
-    await autoSaveDiySheet()
+    // 2026-12-10：仅浏览制作单不再自动保存到「我的制作单」；
+    // 若是从「我的制作单」带 sheetId 打开，先还原已存的补剂选择，再按该单拉取候选；
+    // 新建浏览时直接按总重拉取候选，等用户主动点击「保存」或「购买预分装补剂」时再落库。
+    if (currentDiySheetId.value) {
+      await loadSavedSheetSelections(currentDiySheetId.value)
+    }
+    await loadSupplementCandidates(currentDiySheetId.value || undefined)
   } catch (error) {
     console.error('[DIYSheet] Load data error:', error)
   } finally {
@@ -1377,9 +1393,51 @@ async function loadData() {
   }
 }
 
+function buildSupplementSelectionsPayload() {
+  return supplementItemsDetailed.value.length > 0
+    ? supplementItemsDetailed.value.map((row: any) => ({
+        recipeItemId: row.recipeItemId,
+        ingredientId: row.ingredientId,
+        amount: row.amount,
+        unit: row.displayUnit
+      }))
+    : undefined
+}
+
+function isMissingDiySheetError(error: unknown): boolean {
+  const err = error as { statusCode?: number; status?: number; message?: string } | null
+  if (!err) return false
+  if (err.statusCode === 404 || err.status === 404) return true
+  const msg = String(err.message || '')
+  return msg.includes('制作单不存在') || msg.includes('不存在')
+}
+
+async function loadSavedSheetSelections(sheetId: string) {
+  if (!sheetId) return
+  try {
+    const res: any = await fetchDiySheetById(sheetId)
+    if (res?.code === 0 && res.data) {
+      if (Array.isArray(res.data.supplementSelections)) {
+        savedSupplementSelections.value = selectionsFromSaved(
+          res.data.supplementSelections
+        )
+        restoreSupplementSelections()
+      }
+    } else {
+      // 查无此单时清空失效 sheetId，避免后续拉补剂候选或下单继续带着失效 ID
+      currentDiySheetId.value = ''
+    }
+  } catch (error) {
+    if (isMissingDiySheetError(error)) {
+      currentDiySheetId.value = ''
+    }
+    // 静默降级：取不到时走默认推荐补剂，不阻塞制作单展示
+  }
+}
+
 /**
- * 自动保存制作单到数据库（用于评价权限验证）
- * 幂等操作：后端会检查是否已存在相同的 user+recipe+dog 组合
+ * 静默保存制作单到「我的制作单」（供保存为图片、购买预分装补剂及已保存单换选补剂时调用）
+ * 幂等操作 + 单飞去重：避免并发保存产生重复制作单
  */
 async function autoSaveDiySheet(): Promise<string> {
   /**
@@ -1390,61 +1448,67 @@ async function autoSaveDiySheet(): Promise<string> {
    * 后端也会挡（食谱必须存在），这里先挡一道，省一次必然失败的请求。
    */
   if (!recipe.value?.id) return ''
+  if (pendingSavePromise) return pendingSavePromise
 
-  try {
-    const selections =
-      supplementItemsDetailed.value.length > 0
-        ? supplementItemsDetailed.value.map((row: any) => ({
-            recipeItemId: row.recipeItemId,
-            ingredientId: row.ingredientId,
-            amount: row.amount,
-            unit: row.displayUnit
-          }))
-        : undefined
-    const res: any = await request({
-      url: '/user/diy-sheets',
-      method: 'POST',
-      // 自动保存是后台动作，失败不要弹 toast（旧编号/网络抖动时顾客会莫名看到红字）
-      suppressErrorToast: true,
-      data: {
-        recipeId: effectiveRecipeId.value,
-        recipeName: recipe.value.name,
-        dogId: dogId.value,
-        perMealG: perMealG.value,
-        dailyIntakeG: dailyIntakeG.value,
-        packagePlan: packagePlan.value,
-        purchaseList: purchaseListData.value,
-        productionSteps: recipe.value.productionSteps,
-        recipeVersion: recipe.value.version || undefined,
-        ...(selections ? { supplementSelections: selections } : {})
+  const task = (async (): Promise<string> => {
+    try {
+      const selections = buildSupplementSelectionsPayload()
+      const res: any = await request({
+        url: '/user/diy-sheets',
+        method: 'POST',
+        // 后台保存失败不弹红字 toast（避免阻塞图片生成或引发误解）
+        suppressErrorToast: true,
+        data: {
+          recipeId: effectiveRecipeId.value,
+          recipeName: recipe.value.name,
+          dogId: dogId.value,
+          perMealG: perMealG.value,
+          dailyIntakeG: dailyIntakeG.value,
+          packagePlan: packagePlan.value,
+          purchaseList: purchaseListData.value,
+          productionSteps: recipe.value.productionSteps,
+          recipeVersion: recipe.value.version || undefined,
+          ...(selections ? { supplementSelections: selections } : {})
+        }
+      })
+      if (res.code === 0 && res.data?.id) {
+        currentDiySheetId.value = res.data.id
+        if (Array.isArray(res.data.supplementSelections)) {
+          savedSupplementSelections.value = selectionsFromSaved(
+            res.data.supplementSelections
+          )
+          restoreSupplementSelections()
+        }
+        return res.data.id
       }
-    })
-    if (res.code === 0 && res.data?.id) {
-      currentDiySheetId.value = res.data.id
-      if (Array.isArray(res.data.supplementSelections)) {
-        savedSupplementSelections.value = selectionsFromSaved(
-          res.data.supplementSelections
-        )
-        restoreSupplementSelections()
+    } catch {
+      // 静默失败；购买时会再尝试一次
+    } finally {
+      if (pendingSavePromise === task) {
+        pendingSavePromise = null
       }
-      return res.data.id
     }
-  } catch {
-    // 静默失败；购买时会再尝试一次
-  }
-  return ''
+    return ''
+  })()
+
+  pendingSavePromise = task
+  return task
 }
 
 /**
  * 服务端补剂候选（2026-10-26）。
  * 候选、换算用量都在后端算；失败时降级为“只有原原料”，不阻塞制作单。
  */
-async function loadSupplementCandidates(sheetId?: string) {
+async function loadSupplementCandidates(
+  sheetId?: string,
+  allowFallbackWithoutSheet = true
+) {
   if (!effectiveRecipeId.value) return
   try {
     const res: any = await request({
       url: `/recipes/${effectiveRecipeId.value}/supplement-plan`,
       method: 'GET',
+      suppressErrorToast: Boolean(sheetId && allowFallbackWithoutSheet),
       data: {
         ...(sheetId ? { diySheetId: sheetId } : {}),
         ...(supplementNutrientBaseWeightG.value > 0
@@ -1461,6 +1525,12 @@ async function loadSupplementCandidates(sheetId?: string) {
       supplementCandidateError.value = true
     }
   } catch (error) {
+    if (sheetId && allowFallbackWithoutSheet && isMissingDiySheetError(error)) {
+      // 传入的制作单已被删除：清空失效 sheetId 并降级为按总重拉取候选
+      currentDiySheetId.value = ''
+      await loadSupplementCandidates(undefined, false)
+      return
+    }
     console.error('[DIYSheet] Load supplement candidates error:', error)
     supplementCandidateError.value = true
   }
@@ -1940,10 +2010,18 @@ function handleSaveMenu() {
   if (!isPageDataLoaded.value || isGeneratingImage.value) return
 
   uni.showActionSheet({
-    itemList: ['保存为图片', '保存到收藏夹'],
+    itemList: ['保存为图片', '保存到我的制作单'],
     success: (res) => {
       if (res.tapIndex === 0) {
-        // 生成制作单图片，走图片预览弹窗，再由顾客保存到相册
+        if (!recipe.value.name || !dog.value) {
+          uni.showToast({
+            title: '制作单加载中',
+            icon: 'none'
+          })
+          return
+        }
+        // 生成制作单图片的同时同步保存到「我的制作单」
+        void autoSaveDiySheet()
         void handlePrint()
         return
       }
@@ -1958,14 +2036,21 @@ function handleSaveMenu() {
 }
 
 async function handleSave() {
+  if (isManualSaving) return
   if (!recipe.value?.id) {
     uni.showToast({ title: '食谱没加载出来，请从食谱列表重新打开', icon: 'none' })
     return
   }
 
+  isManualSaving = true
   uni.showLoading({ title: '保存中...' })
 
   try {
+    if (pendingSavePromise) {
+      await pendingSavePromise
+    }
+
+    const selections = buildSupplementSelectionsPayload()
     // 收集数据
     const sheetData = {
       recipeId: effectiveRecipeId.value,
@@ -1975,20 +2060,29 @@ async function handleSave() {
       dailyIntakeG: dailyIntakeG.value,
       packagePlan: packagePlan.value,
       purchaseList: purchaseListData.value,
-      productionSteps: recipe.value.productionSteps
+      productionSteps: recipe.value.productionSteps,
+      recipeVersion: recipe.value.version || undefined,
+      ...(selections ? { supplementSelections: selections } : {})
     }
 
-    // 调用保存API
-    const res = await request({
+    // 调用保存API（关闭网络层自动 toast，避免与 hideLoading 冲突）
+    const res: any = await request({
       url: '/user/diy-sheets',
       method: 'POST',
+      suppressErrorToast: true,
       data: sheetData
     })
 
-    uni.hideLoading()
+    safeHideLoading()
 
     if (res.code === 0) {
       if (res.data?.id) currentDiySheetId.value = res.data.id
+      if (Array.isArray(res.data?.supplementSelections)) {
+        savedSupplementSelections.value = selectionsFromSaved(
+          res.data.supplementSelections
+        )
+        restoreSupplementSelections()
+      }
       // 告诉顾客去哪儿找：我的 → 我的制作单
       uni.showToast({
         title: '已保存到我的制作单',
@@ -2002,11 +2096,13 @@ async function handleSave() {
     }
   } catch (error) {
     console.error('[DIYSheet] Save error:', error)
-    uni.hideLoading()
+    safeHideLoading()
     uni.showToast({
-      title: '保存失败',
+      title: (error as Error)?.message || '保存失败',
       icon: 'none'
     })
+  } finally {
+    isManualSaving = false
   }
 }
 
@@ -2160,7 +2256,10 @@ function confirmRecommendedProductSelection() {
       ...savedSupplementSelections.value,
       [key]: option.ingredientId
     }
-    void autoSaveDiySheet()
+    // 仅对已保存过的制作单同步写回；尚未保存的浏览单先记在页面内，点「保存」或「购买预分装补剂」时一并落库
+    if (currentDiySheetId.value) {
+      void autoSaveDiySheet()
+    }
     // 换完给一句明确的回执：这张卡点下去确实生效了，不是只打了个勾。
     // 单候选时没有"换"这回事，只说已确认，别骗顾客。
     const optionLabel = formatSelectedProductDisplayText(

@@ -97,6 +97,28 @@ export class DIYSheetsController {
     return ApiResponseDto.success(sheets);
   }
 
+  @Get(':id')
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: '根据ID获取当前用户的单张制作单' })
+  @ApiSecurity('X-Customer-Id')
+  @ApiParam({ name: 'id', description: '制作单ID', example: 'uuid' })
+  @ApiResponse({
+    status: 200,
+    description: '制作单详情获取成功',
+    type: DIYSheetResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: '制作单不存在',
+  })
+  async findOne(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+  ): Promise<ApiResponseDto<DIYSheetResponseDto>> {
+    const sheet = await this.diySheetService.findOne(id, user.customerId);
+    return ApiResponseDto.success(sheet);
+  }
+
   @Patch(':id/plan')
   @UseGuards(AuthGuard)
   @ApiOperation({

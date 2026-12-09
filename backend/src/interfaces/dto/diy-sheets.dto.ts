@@ -174,6 +174,9 @@ export class DIYSheetResponseDto {
   @ApiProperty({ description: '食谱名称' })
   recipeName!: string;
 
+  @ApiPropertyOptional({ description: '食谱封面图 URL（16:9 横图）' })
+  recipeCoverImageUrl?: string | null;
+
   @ApiProperty({ description: '狗狗ID' })
   dogId!: string;
 

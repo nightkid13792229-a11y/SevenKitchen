@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import indexSource from '@/views/RecipeDesigner/index.vue?raw'
+import menuSource from '@/constants/adminMenu.ts?raw'
+import routerSource from '@/router/index.ts?raw'
 
 describe('食谱列表 · 管理员视角整体升级（2026-12-09）', () => {
   it('顶部提供带数字的管理员待办汇总栏与三类业务分流页签', () => {
@@ -40,5 +42,11 @@ describe('食谱列表 · 管理员视角整体升级（2026-12-09）', () => {
   it('发布抽屉跨页点击空白阶段可直接创建并进入编辑器，不再报不在当前列表页', () => {
     expect(indexSource).toContain('LIFE_STAGE_TO_SCENARIO')
     expect(indexSource).not.toContain('这条产品线不在当前列表页')
+  })
+
+  it('左侧导航、路由标题与列表主标题统一显示为「食谱&设计」', () => {
+    expect(menuSource).toContain("label: '食谱&设计'")
+    expect(routerSource).toContain('title: "食谱&设计"')
+    expect(indexSource).toContain('<h2>食谱&amp;设计</h2>')
   })
 })

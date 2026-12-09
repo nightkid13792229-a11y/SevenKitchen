@@ -183,10 +183,10 @@ export const adminMenuGroups: AdminMenuGroup[] = [
     items: [
       {
         key: 'recipe-designer',
-        label: '食谱设计',
+        label: '食谱&设计',
         path: '/recipe-designer',
         icon: Food,
-        keywords: ['食谱', '配方', '设计器', '食谱列表', '新建食谱'],
+        keywords: ['食谱', '食谱设计', '食谱&设计', '配方', '设计器', '食谱列表', '新建食谱'],
         aliases: ['/recipe-designer/', '/order-design/', '/recipes'],
       },
       {

@@ -2,7 +2,7 @@
   <div class="recipe-designer-list">
     <div class="page-header">
       <div>
-        <h2>食谱列表 &amp; 设计</h2>
+        <h2>食谱&amp;设计</h2>
         <p class="subtitle">管理产品线食谱与订单定制配方，一站掌握阶段完成度、资料缺项与上线状态</p>
       </div>
       <div class="header-actions">

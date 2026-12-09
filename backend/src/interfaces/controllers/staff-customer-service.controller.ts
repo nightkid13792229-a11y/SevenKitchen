@@ -1359,18 +1359,22 @@ export class StaffCustomerServiceController {
     }
 
     try {
-      const updated = await this.addressService.updateAddress(addressId, {
-        recipientName,
-        phone,
-        region: {
-          province,
-          city,
-          district,
+      const updated = await this.addressService.updateAddress(
+        addressId,
+        {
+          recipientName,
+          phone,
+          region: {
+            province,
+            city,
+            district,
+          },
+          detail,
+          isDefault:
+            body?.isDefault === undefined ? undefined : Boolean(body.isDefault),
         },
-        detail,
-        isDefault:
-          body?.isDefault === undefined ? undefined : Boolean(body.isDefault),
-      });
+        customerId,
+      );
 
       return ApiResponseDto.success(normalizeAddressOption(updated));
     } catch (error: any) {

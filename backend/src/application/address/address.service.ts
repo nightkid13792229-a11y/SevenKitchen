@@ -68,13 +68,15 @@ export class AddressService {
 
   /**
    * Update an existing address
+   * When expectedUserId is provided, enforces that the address belongs to that user.
    */
   async updateAddress(
     addressId: string,
     dto: UpdateAddressDto,
+    expectedUserId?: string,
   ): Promise<Address> {
     const address = await this.addressRepository.findById(addressId);
-    if (!address) {
+    if (!address || (expectedUserId && address.userId !== expectedUserId)) {
       throw new NotFoundException(`Address not found: ${addressId}`);
     }
 
@@ -94,9 +96,12 @@ export class AddressService {
    * Set an address as default
    * Ensures only one default address per user
    */
-  async setDefaultAddress(addressId: string): Promise<Address> {
+  async setDefaultAddress(
+    addressId: string,
+    expectedUserId?: string,
+  ): Promise<Address> {
     const address = await this.addressRepository.findById(addressId);
-    if (!address) {
+    if (!address || (expectedUserId && address.userId !== expectedUserId)) {
       throw new NotFoundException(`Address not found: ${addressId}`);
     }
 
@@ -112,9 +117,12 @@ export class AddressService {
   /**
    * Delete an address
    */
-  async deleteAddress(addressId: string): Promise<void> {
+  async deleteAddress(
+    addressId: string,
+    expectedUserId?: string,
+  ): Promise<void> {
     const address = await this.addressRepository.findById(addressId);
-    if (!address) {
+    if (!address || (expectedUserId && address.userId !== expectedUserId)) {
       throw new NotFoundException(`Address not found: ${addressId}`);
     }
 

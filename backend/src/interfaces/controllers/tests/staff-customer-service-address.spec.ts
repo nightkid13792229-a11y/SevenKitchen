@@ -113,13 +113,17 @@ describe('StaffCustomerServiceController customer address endpoints', () => {
     });
     expect(ok.code).toBe(0);
     expect(ok.data?.regionText).toBe('上海市 上海市 浦东新区');
-    expect(addressService.updateAddress).toHaveBeenCalledWith('addr-1', {
-      recipientName: '陈小满',
-      phone: '13800138000',
-      region: { province: '上海市', city: '上海市', district: '浦东新区' },
-      detail: '张杨路99号',
-      isDefault: true,
-    });
+    expect(addressService.updateAddress).toHaveBeenCalledWith(
+      'addr-1',
+      {
+        recipientName: '陈小满',
+        phone: '13800138000',
+        region: { province: '上海市', city: '上海市', district: '浦东新区' },
+        detail: '张杨路99号',
+        isDefault: true,
+      },
+      'cust-1',
+    );
   });
 
   it('updateCustomerAddress 捕获并发删除引发的 NotFoundException 并返回统一 404 JSON', async () => {

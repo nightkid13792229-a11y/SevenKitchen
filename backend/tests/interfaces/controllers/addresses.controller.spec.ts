@@ -271,6 +271,15 @@ describe('AddressesController (e2e)', () => {
       expect(response.body.data).toHaveProperty('phone', '13800138000'); // Unchanged
     });
 
+    it('should return 401 when X-Customer-Id header is missing', async () => {
+      const response = await request(app.getHttpServer())
+        .put('/api/v1/addresses/addr-any')
+        .send({ recipientName: '新名称' })
+        .expect(200);
+
+      expect(response.body).toHaveProperty('code', 401);
+    });
+
     it('should return 404 for non-existent address', async () => {
       const updatePayload = {
         recipientName: '新名称',
@@ -278,12 +287,37 @@ describe('AddressesController (e2e)', () => {
 
       const response = await request(app.getHttpServer())
         .put('/api/v1/addresses/non-existent-id')
+        .set('X-Customer-Id', 'test-user-id')
         .send(updatePayload)
         .expect(200); // Controller returns 200 with error code in body
 
       expect(response.body).toHaveProperty('code', 404);
       expect(response.body).toHaveProperty('message');
       expect(response.body.data).toBeNull();
+    });
+
+    it('should reject cross-customer update without modifying target address', async () => {
+      const address = new Address(
+        'addr-owner-a',
+        'customer-a',
+        '原主人',
+        '13800138000',
+        { province: '广东省', city: '深圳市', district: '南山区' },
+        '原地址',
+        true,
+      );
+      await addressRepository.save(address);
+
+      const response = await request(app.getHttpServer())
+        .put(`/api/v1/addresses/${address.id}`)
+        .set('X-Customer-Id', 'customer-b')
+        .send({ recipientName: '恶意篡改', isDefault: false })
+        .expect(200);
+
+      expect(response.body).toHaveProperty('code', 404);
+      const stillOriginal = await addressRepository.findById(address.id);
+      expect(stillOriginal?.recipientName).toBe('原主人');
+      expect(stillOriginal?.isDefault).toBe(true);
     });
   });
 
@@ -331,14 +365,83 @@ describe('AddressesController (e2e)', () => {
       expect(updatedAddress2?.isDefault).toBe(true);
     });
 
+    it('should return 401 when X-Customer-Id header is missing', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/api/v1/addresses/addr-any/set-default')
+        .expect(200);
+
+      expect(response.body).toHaveProperty('code', 401);
+    });
+
     it('should return 404 for non-existent address', async () => {
       const response = await request(app.getHttpServer())
         .post('/api/v1/addresses/non-existent-id/set-default')
+        .set('X-Customer-Id', 'test-user-id')
         .expect(200); // Controller returns 200 with error code in body
 
       expect(response.body).toHaveProperty('code', 404);
       expect(response.body).toHaveProperty('message');
       expect(response.body.data).toBeNull();
+    });
+
+    it('should reject cross-customer set-default without changing default flag', async () => {
+      const address = new Address(
+        'addr-default-a',
+        'customer-a',
+        '主人A',
+        '13800138000',
+        { province: '广东省', city: '深圳市', district: '南山区' },
+        '地址A',
+        false,
+      );
+      await addressRepository.save(address);
+
+      const response = await request(app.getHttpServer())
+        .post(`/api/v1/addresses/${address.id}/set-default`)
+        .set('X-Customer-Id', 'customer-b')
+        .expect(200);
+
+      expect(response.body).toHaveProperty('code', 404);
+      expect((await addressRepository.findById(address.id))?.isDefault).toBe(
+        false,
+      );
+    });
+  });
+
+  describe('DELETE /api/v1/addresses/:id', () => {
+    it('should return 401 when X-Customer-Id header is missing', async () => {
+      const response = await request(app.getHttpServer())
+        .delete('/api/v1/addresses/addr-any')
+        .expect(200);
+
+      expect(response.body).toHaveProperty('code', 401);
+    });
+
+    it('should allow owner to delete own address and block cross-customer delete', async () => {
+      const address = new Address(
+        'addr-del-a',
+        'customer-a',
+        '主人A',
+        '13800138000',
+        { province: '广东省', city: '深圳市', district: '南山区' },
+        '地址A',
+        false,
+      );
+      await addressRepository.save(address);
+
+      // Customer B cannot delete customer A's address
+      await request(app.getHttpServer())
+        .delete(`/api/v1/addresses/${address.id}`)
+        .set('X-Customer-Id', 'customer-b')
+        .expect(404);
+      expect(await addressRepository.findById(address.id)).not.toBeNull();
+
+      // Customer A can delete own address
+      await request(app.getHttpServer())
+        .delete(`/api/v1/addresses/${address.id}`)
+        .set('X-Customer-Id', 'customer-a')
+        .expect(204);
+      expect(await addressRepository.findById(address.id)).toBeNull();
     });
   });
 

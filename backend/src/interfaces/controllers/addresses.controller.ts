@@ -113,7 +113,9 @@ export class AddressesController {
   }
 
   @Put(':id')
+  @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'Update an address' })
+  @ApiSecurity('X-Customer-Id')
   @ApiParam({ name: 'id', description: 'Address ID' })
   @ApiBody({ type: UpdateAddressDto })
   @ApiResponse({
@@ -121,11 +123,13 @@ export class AddressesController {
     description: 'Address updated successfully',
     type: AddressDto,
   })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
   @ApiResponse({ status: 404, description: 'Address not found' })
   @ApiResponse({ status: 400, description: 'Invalid input' })
   async updateAddress(
     @Param('id') id: string,
     @Body() updateAddressDto: UpdateAddressDto,
+    @CurrentUser() user: RequestUser,
   ): Promise<ApiResponseDto<AddressDto> | ApiResponseDto<null>> {
     try {
       const updateData: {
@@ -152,7 +156,11 @@ export class AddressesController {
         updateData.isDefault = updateAddressDto.isDefault;
       }
 
-      const address = await this.addressService.updateAddress(id, updateData);
+      const address = await this.addressService.updateAddress(
+        id,
+        updateData,
+        user.customerId,
+      );
 
       return ApiResponseDto.success(this.mapAddressToDto(address));
     } catch (error) {
@@ -164,20 +172,27 @@ export class AddressesController {
   }
 
   @Post(':id/set-default')
+  @UseGuards(AuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Set an address as default' })
+  @ApiSecurity('X-Customer-Id')
   @ApiParam({ name: 'id', description: 'Address ID' })
   @ApiResponse({
     status: 200,
     description: 'Address set as default successfully',
     type: AddressDto,
   })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
   @ApiResponse({ status: 404, description: 'Address not found' })
   async setDefaultAddress(
     @Param('id') id: string,
+    @CurrentUser() user: RequestUser,
   ): Promise<ApiResponseDto<AddressDto> | ApiResponseDto<null>> {
     try {
-      const address = await this.addressService.setDefaultAddress(id);
+      const address = await this.addressService.setDefaultAddress(
+        id,
+        user.customerId,
+      );
 
       return ApiResponseDto.success(this.mapAddressToDto(address));
     } catch (error) {
@@ -189,16 +204,22 @@ export class AddressesController {
   }
 
   @Delete(':id')
+  @UseGuards(AuthGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete an address' })
+  @ApiSecurity('X-Customer-Id')
   @ApiParam({ name: 'id', description: 'Address ID' })
   @ApiResponse({
     status: 204,
     description: 'Address deleted successfully',
   })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
   @ApiResponse({ status: 404, description: 'Address not found' })
-  async deleteAddress(@Param('id') id: string): Promise<void> {
-    return this.addressService.deleteAddress(id);
+  async deleteAddress(
+    @Param('id') id: string,
+    @CurrentUser() user: RequestUser,
+  ): Promise<void> {
+    return this.addressService.deleteAddress(id, user.customerId);
   }
 
   private mapAddressToDto(address: Address): AddressDto {

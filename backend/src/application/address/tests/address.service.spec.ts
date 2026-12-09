@@ -104,4 +104,32 @@ describe('AddressService', () => {
       service.updateAddress('missing-id', { recipientName: '测试' }),
     ).rejects.toThrow(NotFoundException);
   });
+
+  it('传入 expectedUserId 时拦截跨用户的修改、设默认与删除', async () => {
+    const addr = new Address(
+      'addr-a',
+      'user-a',
+      '原主人',
+      '13800138000',
+      region,
+      '张杨路88号',
+      false,
+    );
+    const repo = makeInMemoryRepo([addr]);
+    const service = new AddressService(repo);
+
+    await expect(
+      service.updateAddress('addr-a', { recipientName: '篡改' }, 'user-b'),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      service.setDefaultAddress('addr-a', 'user-b'),
+    ).rejects.toThrow(NotFoundException);
+    await expect(service.deleteAddress('addr-a', 'user-b')).rejects.toThrow(
+      NotFoundException,
+    );
+
+    const untouched = await repo.findById('addr-a');
+    expect(untouched?.recipientName).toBe('原主人');
+    expect(untouched?.isDefault).toBe(false);
+  });
 });

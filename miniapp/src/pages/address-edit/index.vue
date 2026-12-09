@@ -1,7 +1,7 @@
 <template>
   <view class="container">
-    <!-- 顶部快捷填表区：微信导入 + 智能粘贴识别 -->
-    <view class="quick-card">
+    <!-- 顶部快捷填表区：仅新增收货地址时显示（微信导入 + 智能粘贴识别） -->
+    <view v-if="pageInitialized && !addressId" class="quick-card">
       <button class="btn-wechat-import" @tap="importWechatAddress">
         <view class="wechat-import-left">
           <view class="wechat-badge">微</view>
@@ -10,17 +10,7 @@
         <text class="wechat-import-arrow">导入 ›</text>
       </button>
 
-      <!-- 编辑旧地址时默认折叠，新增地址时默认展开 -->
-      <view
-        v-if="addressId && !smartExpanded"
-        class="smart-collapsed-row"
-        @tap="smartExpanded = true"
-      >
-        <text class="smart-collapsed-text">粘贴新地址文字，一键识别覆盖</text>
-        <text class="smart-collapsed-toggle">展开 ▾</text>
-      </view>
-
-      <view v-else class="smart-panel">
+      <view class="smart-panel">
         <view class="smart-panel-head">
           <text class="smart-panel-title">智能识别地址</text>
           <view class="smart-panel-links">
@@ -32,7 +22,6 @@
               撤回
             </text>
             <text v-if="smartText" class="smart-link" @tap="clearSmartText">清空</text>
-            <text v-if="addressId" class="smart-link" @tap="smartExpanded = false">收起 ▴</text>
           </view>
         </view>
 
@@ -196,7 +185,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
 import {
   formatAddressRegionText,
@@ -228,6 +218,7 @@ const formData = ref<FormData>({
 })
 
 const addressId = ref<string | null>(null)
+const pageInitialized = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
 
@@ -241,7 +232,6 @@ const regionValue = ref<string[]>([])
 const regionText = ref('')
 
 // 智能识别相关状态
-const smartExpanded = ref(true)
 const smartText = ref('')
 const smartFeedback = reactive<{ type: 'idle' | 'ok' | 'warn'; message: string }>({
   type: 'idle',
@@ -342,23 +332,25 @@ function consumePrefillIfAny() {
   }
 }
 
-onMounted(() => {
+onLoad((options: any = {}) => {
   const pages = getCurrentPages()
   const currentPage = pages[pages.length - 1] as any
-  addressId.value = currentPage.options?.id || null
+  const resolvedOptions =
+    options && Object.keys(options).length > 0 ? options : currentPage?.options || {}
 
-  pageDirectSelect = currentPage.options?.directSelect || ''
-  pageFromListSelect = currentPage.options?.fromListSelect || ''
+  addressId.value = resolvedOptions?.id || null
+  pageInitialized.value = true
+
+  pageDirectSelect = resolvedOptions?.directSelect || ''
+  pageFromListSelect = resolvedOptions?.fromListSelect || ''
 
   uni.setNavigationBarTitle({
     title: addressId.value ? '编辑收货地址' : '新增收货地址',
   })
 
   if (addressId.value) {
-    smartExpanded.value = false
     loadAddress()
   } else {
-    smartExpanded.value = true
     initFirstAddressDefault()
     consumePrefillIfAny()
   }
@@ -800,28 +792,6 @@ async function save() {
   font-size: 24rpx;
   color: #1e3a2f;
   font-weight: 600;
-}
-
-.smart-collapsed-row {
-  margin-top: 16rpx;
-  padding: 18rpx 22rpx;
-  border-radius: 16rpx;
-  background-color: #f4f6ec;
-  border: 1rpx dashed #c6d0b1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.smart-collapsed-text {
-  font-size: 25rpx;
-  color: #575343;
-}
-
-.smart-collapsed-toggle {
-  font-size: 24rpx;
-  font-weight: 600;
-  color: #1e3a2f;
 }
 
 .smart-panel {

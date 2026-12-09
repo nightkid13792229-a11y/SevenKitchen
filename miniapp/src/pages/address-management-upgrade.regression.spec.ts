@@ -24,10 +24,12 @@ describe('地址管理板块整体升级回归保护', () => {
     expect(src).toContain('z-index: 20;')
   })
 
-  it('顾客端地址编辑页支持动态标题、方案一智能粘贴识别、撤回、底部删除与严格事件边界', () => {
+  it('顾客端地址编辑页支持动态标题、仅新增态显示快捷导入区、智能粘贴识别、撤回、底部删除与严格事件边界', () => {
     const src = readSrc('pages/address-edit/index.vue')
     expect(src).toContain('新增收货地址')
     expect(src).toContain('编辑收货地址')
+    expect(src).toContain('v-if="pageInitialized && !addressId" class="quick-card"')
+    expect(src).not.toContain('smart-collapsed-row')
     expect(src).toContain('parseSmartAddress')
     expect(src).toContain('pasteAndParse')
     expect(src).toContain('undoSmartFill')

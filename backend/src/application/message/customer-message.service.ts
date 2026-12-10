@@ -38,7 +38,14 @@ export class CustomerMessageService {
     category: 'DELIVERY' | 'AFTERSALE' | 'SHIPPING' | 'SYSTEM' | 'HEALTH';
     title: string;
     body: string;
-    linkType?: 'DELIVERY' | 'AFTERSALE' | 'ORDER' | 'SHIPPING' | 'VACCINE' | null;
+    linkType?:
+      | 'DELIVERY'
+      | 'AFTERSALE'
+      | 'ORDER'
+      | 'SHIPPING'
+      | 'VACCINE'
+      | 'WEIGHT'
+      | null;
     linkId?: string | null;
   }): Promise<boolean> {
     try {

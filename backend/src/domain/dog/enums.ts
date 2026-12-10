@@ -83,6 +83,12 @@ export enum WeightGoalAdjustmentReason {
   GOAL_REACHED = 'GOAL_REACHED',
   /** 维持期仍继续掉重 → 再加 10% */
   MAINTENANCE_UNDERSHOOT = 'MAINTENANCE_UNDERSHOOT',
+  /** 维持期体重明显回升 → 温和下调防反弹 */
+  MAINTENANCE_REBOUND = 'MAINTENANCE_REBOUND',
+  /** 顾客手选档位或 ±5% 微调 */
+  MANUAL_FINETUNE = 'MANUAL_FINETUNE',
+  /** 恢复暂停计划或重新启用热量覆盖 */
+  RESUMED = 'RESUMED',
   /** 撞到安全下限，不再继续加力度 */
   FLOOR_REACHED = 'FLOOR_REACHED',
 }

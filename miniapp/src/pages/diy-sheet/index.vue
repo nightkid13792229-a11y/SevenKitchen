@@ -1,5 +1,20 @@
 <template>
   <view class="diy-sheet-page">
+    <!-- 体重管理热量协同轻提示条（第 8.6 条：新建与打开历史制作单均生效） -->
+    <WeightSynergyBanner
+      :visible="weightBannerVisible"
+      :recalled="recalledWeightPlan"
+      :direction="weightBannerDirection"
+      :plan-kcal="weightBannerPlanKcal"
+      :applied-daily-g="weightBannerAppliedDailyG"
+      :baseline-daily-g="weightBannerBaselineDailyG"
+      :undo-label="isOpenedSavedSheet ? '撤回旧单' : '撤回'"
+      :baseline-hint="isOpenedSavedSheet ? '历史旧单热量' : '原档案热量'"
+      restore-label="恢复计划"
+      @undo="recallSheetWeightPlan"
+      @restore="restoreSheetWeightPlan"
+    />
+
     <!-- 1. 食谱信息卡片 -->
     <view class="section recipe-info-section">
       <view class="recipe-cover-wrapper">
@@ -650,6 +665,7 @@ import {
 } from '../../utils/life-stage-match'
 import ImagePreviewModal from '../../components/ImagePreviewModal.vue'
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
+import WeightSynergyBanner from '../../components/common/WeightSynergyBanner.vue'
 import { buildFinishedFoodOrderUrl } from '../../utils/custom-recipe-delivery'
 import { normalizeImageUrl, getOptimizedProductImageUrl } from '../../utils/config'
 import { formatSupplementAmountWithDisplayUnit } from '../../utils/diy-sheet-format'
@@ -769,6 +785,23 @@ const equipmentRecommendations = ref<any[]>([])
 const diySheetHeaderBgImageUrl = ref('')
 /** 当前制作单 id：首次买补剂时要带给后端冻结快照 */
 const currentDiySheetId = ref('')
+const isOpenedSavedSheet = ref(false)
+const savedSheetHasFrozenSnapshot = ref(false)
+const recalledWeightPlan = ref(false)
+const weightBannerVisible = ref(false)
+const weightBannerDirection = ref<string | null>(null)
+const weightBannerPlanKcal = ref<number | null>(null)
+const weightBannerAppliedDailyG = ref<number | null>(null)
+const weightBannerBaselineDailyG = ref<number | null>(null)
+const oldSheetSnapshot = ref<{
+  dailyIntakeG: number
+  perMealG: number
+  packagePlan: PackagePlanItem[]
+} | null>(null)
+const planSheetSnapshot = ref<{
+  dailyIntakeG: number
+  perMealG: number
+} | null>(null)
 const showEquipmentList = ref(false)
 const currentEquipmentDetail = ref<any>(null)
 
@@ -1340,6 +1373,32 @@ onMounted(() => {
   isCustomPlan.value = options.custom === '1' ? true : options.custom === '0' ? false : null
   perMealG.value = parseFloat(options.perMealG || '0')
   dailyIntakeG.value = parseFloat(options.dailyIntakeG || '0')
+  isOpenedSavedSheet.value = Boolean(options.sheetId)
+  if (options.energySource === 'PLAN') {
+    weightBannerVisible.value = true
+    weightBannerDirection.value = options.planDirection || null
+    weightBannerPlanKcal.value = options.planKcal ? Number(options.planKcal) : null
+    weightBannerBaselineDailyG.value = options.baselineDailyIntakeG
+      ? Number(options.baselineDailyIntakeG)
+      : null
+    recalledWeightPlan.value = options.planRecalled === '1'
+    if (recalledWeightPlan.value) {
+      weightBannerAppliedDailyG.value = weightBannerBaselineDailyG.value
+    } else {
+      weightBannerAppliedDailyG.value = dailyIntakeG.value
+    }
+    if (weightBannerBaselineDailyG.value && dailyIntakeG.value) {
+      oldSheetSnapshot.value = {
+        dailyIntakeG: weightBannerBaselineDailyG.value,
+        perMealG: Math.max(1, Math.round(weightBannerBaselineDailyG.value / Math.max(1, Math.round(dailyIntakeG.value / Math.max(perMealG.value, 1))))),
+        packagePlan: [],
+      }
+      planSheetSnapshot.value = {
+        dailyIntakeG: dailyIntakeG.value,
+        perMealG: perMealG.value,
+      }
+    }
+  }
   packagePlan.value = parsePackagePlanParam(options.packagePlan)
   if (packagePlan.value.length === 0) {
     packagePlan.value = buildLegacyPackagePlan()
@@ -1386,6 +1445,7 @@ async function loadData() {
     if (currentDiySheetId.value) {
       await loadSavedSheetSelections(currentDiySheetId.value)
     }
+    await applyLivePlanOnSheetLoad()
     await loadSupplementCandidates(currentDiySheetId.value || undefined)
   } catch (error) {
     console.error('[DIYSheet] Load data error:', error)
@@ -1418,6 +1478,16 @@ async function loadSavedSheetSelections(sheetId: string) {
   try {
     const res: any = await fetchDiySheetById(sheetId)
     if (res?.code === 0 && res.data) {
+      savedSheetHasFrozenSnapshot.value = Boolean(res.data.snapshot)
+      if (!oldSheetSnapshot.value) {
+        oldSheetSnapshot.value = {
+          dailyIntakeG: Number(res.data.dailyIntakeG) || dailyIntakeG.value,
+          perMealG: Number(res.data.perMealG) || perMealG.value,
+          packagePlan: Array.isArray(res.data.packagePlan)
+            ? res.data.packagePlan.map((row: any) => ({ ...row }))
+            : packagePlan.value.map((row) => ({ ...row })),
+        }
+      }
       if (Array.isArray(res.data.supplementSelections)) {
         savedSupplementSelections.value = selectionsFromSaved(
           res.data.supplementSelections
@@ -1433,6 +1503,134 @@ async function loadSavedSheetSelections(sheetId: string) {
       currentDiySheetId.value = ''
     }
     // 静默降级：取不到时走默认推荐补剂，不阻塞制作单展示
+  }
+}
+
+function rescaleSheetForDailyIntake(targetDailyG: number, targetPerMealG: number) {
+  if (targetDailyG <= 0 || targetPerMealG <= 0) return
+  const prevPerMeal = perMealG.value || 1
+  dailyIntakeG.value = Math.round(targetDailyG)
+  perMealG.value = Math.round(targetPerMealG)
+  if (packagePlan.value.length > 0 && prevPerMeal > 0) {
+    const ratio = targetPerMealG / prevPerMeal
+    packagePlan.value = packagePlan.value.map((row) => ({
+      packageSpecG: Math.max(10, Math.round(row.packageSpecG * ratio)),
+      packageCount: row.packageCount,
+    }))
+  } else {
+    packagePlan.value = buildLegacyPackagePlan()
+  }
+}
+
+async function applyLivePlanOnSheetLoad() {
+  if (!dogId.value || !effectiveRecipeId.value) return
+  // 已下单补剂的冻结单不再改写历史克重
+  if (savedSheetHasFrozenSnapshot.value) return
+
+  try {
+    const res: any = await request({
+      url: `/dogs/${dogId.value}/calc-for-recipe`,
+      method: 'POST',
+      data: { recipeId: effectiveRecipeId.value },
+      quiet: true,
+      suppressErrorToast: true,
+    })
+    if (res?.code !== 0 || !res.data) return
+    const calc = res.data
+    if (calc.energySource !== 'PLAN' || !(calc.dailyIntakeG > 0)) return
+
+    weightBannerDirection.value = calc.planDirection || null
+    weightBannerPlanKcal.value = calc.planKcal ?? null
+
+    if (isOpenedSavedSheet.value) {
+      const oldG = oldSheetSnapshot.value?.dailyIntakeG || dailyIntakeG.value
+      const oldMealG = oldSheetSnapshot.value?.perMealG || perMealG.value
+      if (!oldSheetSnapshot.value) {
+        oldSheetSnapshot.value = {
+          dailyIntakeG: oldG,
+          perMealG: oldMealG,
+          packagePlan: packagePlan.value.map((row) => ({ ...row })),
+        }
+      }
+      planSheetSnapshot.value = {
+        dailyIntakeG: Math.round(calc.dailyIntakeG),
+        perMealG: Math.max(1, Math.round(calc.perMealIntakeG || calc.dailyIntakeG / Math.max(1, dog.value?.mealsPerDay || 2))),
+      }
+      weightBannerBaselineDailyG.value = oldG
+      weightBannerAppliedDailyG.value = planSheetSnapshot.value.dailyIntakeG
+      if (Math.abs(planSheetSnapshot.value.dailyIntakeG - oldG) >= 2) {
+        weightBannerVisible.value = true
+        recalledWeightPlan.value = false
+        rescaleSheetForDailyIntake(
+          planSheetSnapshot.value.dailyIntakeG,
+          planSheetSnapshot.value.perMealG,
+        )
+        await loadPricePreview()
+      }
+    } else {
+      // 从配置页新进时同步一份基准供撤回/恢复使用
+      const baseG = Math.round(calc.baselineDailyIntakeG || dailyIntakeG.value)
+      const meals = Math.max(1, Number(calc.mealsPerDay || dog.value?.mealsPerDay || 2))
+      if (!oldSheetSnapshot.value) {
+        oldSheetSnapshot.value = {
+          dailyIntakeG: baseG,
+          perMealG: Math.max(1, Math.round(baseG / meals)),
+          packagePlan: packagePlan.value.map((row) => ({ ...row })),
+        }
+      }
+      planSheetSnapshot.value = {
+        dailyIntakeG: Math.round(calc.dailyIntakeG),
+        perMealG: Math.max(1, Math.round(calc.perMealIntakeG || calc.dailyIntakeG / meals)),
+      }
+      weightBannerVisible.value = true
+      weightBannerAppliedDailyG.value = planSheetSnapshot.value.dailyIntakeG
+      weightBannerBaselineDailyG.value = baseG
+    }
+  } catch {
+    // ignore background plan check errors
+  }
+}
+
+async function recallSheetWeightPlan() {
+  if (!oldSheetSnapshot.value) return
+  recalledWeightPlan.value = true
+  if (oldSheetSnapshot.value.packagePlan.length > 0) {
+    dailyIntakeG.value = oldSheetSnapshot.value.dailyIntakeG
+    perMealG.value = oldSheetSnapshot.value.perMealG
+    packagePlan.value = oldSheetSnapshot.value.packagePlan.map((row) => ({ ...row }))
+  } else {
+    rescaleSheetForDailyIntake(
+      oldSheetSnapshot.value.dailyIntakeG,
+      oldSheetSnapshot.value.perMealG,
+    )
+  }
+  await Promise.all([
+    loadPricePreview(),
+    loadSupplementCandidates(currentDiySheetId.value || undefined),
+  ])
+}
+
+async function restoreSheetWeightPlan() {
+  if (!planSheetSnapshot.value) return
+  recalledWeightPlan.value = false
+  rescaleSheetForDailyIntake(
+    planSheetSnapshot.value.dailyIntakeG,
+    planSheetSnapshot.value.perMealG,
+  )
+  await Promise.all([
+    loadPricePreview(),
+    loadSupplementCandidates(currentDiySheetId.value || undefined),
+  ])
+}
+
+function buildPlanMetaPayload() {
+  if (!weightBannerVisible.value) return undefined
+  return {
+    energySource: recalledWeightPlan.value ? 'ALGORITHM' : 'PLAN',
+    planDirection: weightBannerDirection.value,
+    planKcal: weightBannerPlanKcal.value,
+    appliedDailyIntakeG: dailyIntakeG.value,
+    baselineDailyIntakeG: weightBannerBaselineDailyG.value,
   }
 }
 
@@ -1469,7 +1667,8 @@ async function autoSaveDiySheet(): Promise<string> {
           purchaseList: purchaseListData.value,
           productionSteps: recipe.value.productionSteps,
           recipeVersion: recipe.value.version || undefined,
-          ...(selections ? { supplementSelections: selections } : {})
+          ...(selections ? { supplementSelections: selections } : {}),
+          ...(buildPlanMetaPayload() ? { planMeta: buildPlanMetaPayload() } : {})
         }
       })
       if (res.code === 0 && res.data?.id) {
@@ -2065,7 +2264,8 @@ async function handleSave() {
       purchaseList: purchaseListData.value,
       productionSteps: recipe.value.productionSteps,
       recipeVersion: recipe.value.version || undefined,
-      ...(selections ? { supplementSelections: selections } : {})
+      ...(selections ? { supplementSelections: selections } : {}),
+      ...(buildPlanMetaPayload() ? { planMeta: buildPlanMetaPayload() } : {})
     }
 
     // 调用保存API（关闭网络层自动 toast，避免与 hideLoading 冲突）

@@ -194,6 +194,11 @@ export interface DeliveryContent {
     mealsPerDay: number | null;
     perMealG: number | null;
     cycleDays: number | null;
+    energySource?: 'PLAN' | 'ALGORITHM' | null;
+    planKcal?: number | null;
+    baselineDailyIntakeG?: number | null;
+    planDirection?: string | null;
+    planStatus?: string | null;
   };
   nutrition: {
     standard: string | null;

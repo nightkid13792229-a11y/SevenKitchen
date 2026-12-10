@@ -145,3 +145,61 @@ export function getWeightChartDateTickIndexes(total: number) {
 
   return [0, Math.floor((total - 1) / 3), Math.floor(((total - 1) * 2) / 3), total - 1]
 }
+
+export type WeightDeltaTone = 'good' | 'warn' | 'alert' | 'neutral'
+
+/**
+ * 方向感知的体重变动徽标：
+ * - 减重计划：下降为绿（good），上升为橙（warn）
+ * - 增重计划：上升为绿（good），下降为红（alert）
+ * - 无计划或持平：中性灰（neutral）
+ */
+export function getWeightDeltaBadge(
+  currentWeightKg: number,
+  previousWeightKg: number,
+  direction?: 'LOSS' | 'GAIN' | null,
+): { text: string; tone: WeightDeltaTone } {
+  const text = formatWeightChangeText(currentWeightKg, previousWeightKg)
+  if (text === '→' || !direction) {
+    return { text, tone: 'neutral' }
+  }
+  const diff = currentWeightKg - previousWeightKg
+  if (direction === 'LOSS') {
+    return { text, tone: diff < 0 ? 'good' : 'warn' }
+  }
+  return { text, tone: diff > 0 ? 'good' : 'alert' }
+}
+
+function roundTrim(value: number, digits = 2): string {
+  const factor = 10 ** digits
+  const rounded = Math.round(value * factor) / factor
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded)
+}
+
+export function formatKgAndJinPair(weightKg: number): {
+  kgText: string
+  jinText: string
+  pairText: string
+} {
+  if (!isValidWeight(weightKg)) {
+    return { kgText: '-- kg', jinText: '-- 斤', pairText: '-- kg · -- 斤' }
+  }
+  const kgText = `${roundTrim(weightKg)} kg`
+  const jinText = `${roundTrim(weightKg * 2)} 斤`
+  return {
+    kgText,
+    jinText,
+    pairText: `${kgText} · ${jinText}`,
+  }
+}
+
+export function formatWeightTrendRange(weightsKg: number[]): string {
+  const valid = (weightsKg || []).filter((value) => isValidWeight(value))
+  if (valid.length === 0) {
+    return ''
+  }
+  const recent = valid.slice(-10)
+  const minKg = roundTrim(Math.min(...recent))
+  const maxKg = roundTrim(Math.max(...recent))
+  return `近 ${recent.length} 次 · ${minKg} ~ ${maxKg} kg`
+}

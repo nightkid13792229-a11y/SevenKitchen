@@ -24,6 +24,9 @@ export class WeightRecordResponseDto {
 
   @Expose()
   createdAt!: string;
+
+  @Expose()
+  planFeedback?: Record<string, any> | null;
 }
 
 export class WeightRecordListResponseDto {

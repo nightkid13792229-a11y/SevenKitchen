@@ -43,9 +43,9 @@ describe('F7 / V13 · 已完成行显示实际接种日', () => {
 })
 
 describe('F3 / F8 · 补记入口与计划行记录', () => {
-  it('记录区有补记老针入口', () => {
+  it('记录区有补记老针入口（软紫胶囊「＋ 补记以前打过的针」）', () => {
     const source = read('../../components/vaccine/RecordList.vue')
-    expect(source).toContain('补记老针')
+    expect(source).toContain('补记以前打过的针')
     expect(source).toContain("(event: 'add-record')")
   })
 

@@ -159,6 +159,12 @@ export class CreateDIYSheetDto {
   @IsOptional()
   @IsArray()
   supplementSelections?: Array<Record<string, unknown>>;
+
+  @ApiPropertyOptional({
+    description: '体重管理热量口径元数据（energySource / planKcal / baselineDailyIntakeG 等）',
+  })
+  @IsOptional()
+  planMeta?: Record<string, unknown> | null;
 }
 
 /**
@@ -215,6 +221,9 @@ export class DIYSheetResponseDto {
 
   @ApiPropertyOptional({ description: '顾客选中的补剂原料' })
   supplementSelections?: Array<Record<string, unknown>> | null;
+
+  @ApiPropertyOptional({ description: '体重管理热量口径元数据' })
+  planMeta?: Record<string, unknown> | null;
 
   @ApiProperty({ description: '创建时间' })
   createdAt!: string;

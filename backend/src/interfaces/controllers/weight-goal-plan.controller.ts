@@ -26,7 +26,12 @@ import { ApiResponseDto } from '../dto/common/response.dto';
 // emitDecoratorMetadata 时，值导入会被要求提供运行时元数据，而这些是纯接口。
 import type {
   CreateWeightGoalPlanDto,
+  RecordWeightReminderSubscribeDto,
+  ResolveWeighInDecisionDto,
+  UpdateWeightGoalAppliedDto,
   UpdateWeightGoalIntensityDto,
+  UpdateWeightGoalKcalDto,
+  UpdateWeightGoalReminderDto,
   UpdateWeightGoalTargetDto,
 } from '../dto/weight-goal-plan/weight-goal-plan.dto';
 import { WeightGoalDirection } from '../../domain/dog/enums';
@@ -144,7 +149,7 @@ export class WeightGoalPlanController {
   }
 
   @Put('intensity')
-  @ApiOperation({ summary: '改力度（只能往更温和方向调）' })
+  @ApiOperation({ summary: '改力度（安全范围内自由切换档位）' })
   @ApiParam({ name: 'dogId', description: 'Dog ID' })
   async updateIntensity(
     @Param('dogId') dogId: string,
@@ -152,6 +157,86 @@ export class WeightGoalPlanController {
     @CurrentUser() user: RequestUser,
   ) {
     const plan = await this.planService.updateIntensity(
+      user.customerId,
+      dogId,
+      dto,
+    );
+    return ApiResponseDto.success(plan);
+  }
+
+  @Put('applied')
+  @ApiOperation({ summary: '总开关：开启或暂停计划热量全站覆盖（第 8.2 条）' })
+  @ApiParam({ name: 'dogId', description: 'Dog ID' })
+  async setApplied(
+    @Param('dogId') dogId: string,
+    @Body() dto: UpdateWeightGoalAppliedDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    const plan = await this.planService.setApplied(
+      user.customerId,
+      dogId,
+      Boolean(dto?.applied),
+    );
+    return ApiResponseDto.success(plan);
+  }
+
+  @Put('kcal')
+  @ApiOperation({ summary: '调整档位或 ±5% 微调目标热量（第 8.3 条）' })
+  @ApiParam({ name: 'dogId', description: 'Dog ID' })
+  async updateCustomKcal(
+    @Param('dogId') dogId: string,
+    @Body() dto: UpdateWeightGoalKcalDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    const plan = await this.planService.updateCustomKcal(
+      user.customerId,
+      dogId,
+      dto,
+    );
+    return ApiResponseDto.success(plan);
+  }
+
+  @Post('weigh-in-decision')
+  @ApiOperation({ summary: '称重后确认热量调整建议（采用 / 自选 / 保持原值，第 8.4 条）' })
+  @ApiParam({ name: 'dogId', description: 'Dog ID' })
+  async resolveWeighInDecision(
+    @Param('dogId') dogId: string,
+    @Body() dto: ResolveWeighInDecisionDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    const plan = await this.planService.resolveWeighInDecision(
+      user.customerId,
+      dogId,
+      dto,
+    );
+    return ApiResponseDto.success(plan);
+  }
+
+  @Put('reminder')
+  @ApiOperation({ summary: '设置周期称重提醒开关与整点小时（第 8.7 条）' })
+  @ApiParam({ name: 'dogId', description: 'Dog ID' })
+  async updateReminder(
+    @Param('dogId') dogId: string,
+    @Body() dto: UpdateWeightGoalReminderDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    const plan = await this.planService.updateReminderSettings(
+      user.customerId,
+      dogId,
+      dto,
+    );
+    return ApiResponseDto.success(plan);
+  }
+
+  @Post('reminder/subscribe')
+  @ApiOperation({ summary: '记录称重微信订阅消息一次授权结果' })
+  @ApiParam({ name: 'dogId', description: 'Dog ID' })
+  async recordWechatSubscribe(
+    @Param('dogId') dogId: string,
+    @Body() dto: RecordWeightReminderSubscribeDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    const plan = await this.planService.recordWechatSubscribe(
       user.customerId,
       dogId,
       dto,

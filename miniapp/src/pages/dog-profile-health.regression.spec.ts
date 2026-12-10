@@ -420,8 +420,8 @@ describe('dog-profile-health · 底部按钮与书签', () => {
   it('底部主按钮按书签自适应：六个板块都保存自己那一块', () => {
     const page = readPage()
 
-    // 阶段一统一体验：取消停顿自动保存，切书签统一拦截未保存/未确认内容；
-    // 底部双明面按钮：就诊/体检/疫苗均为「上传…」+「记一条」，体重保留「新增记录」
+    // 阶段一/二：取消停顿自动保存，切书签统一拦截未保存/未确认内容；
+    // 底部双明面按钮：就诊/体检/疫苗均为「上传…」+「记一条」，体重为「记一条体重」
     expect(page).not.toContain("computed(() => '保存')")
     expect(page).not.toContain('flushActiveTabAutoSaves')
     expect(page).not.toContain('recordsSectionRef.value?.flushAutoSaves?.()')
@@ -431,9 +431,9 @@ describe('dog-profile-health · 底部按钮与书签', () => {
     expect(page).toContain('还有体重没保存')
     expect(page).not.toContain('weightSectionRef.value?.flushAutoSaves?.()')
     expect(page).toContain('onUnload(')
-    // 底部文案：没选狗返回，选狗后体重「新增记录」、就诊/体检/疫苗左次「手动记一条」+右主「AI 识别…」
+    // 底部文案：没选狗返回，选狗后体重「记一条体重」、就诊/体检/疫苗左次「手动记一条」+右主「AI 识别…」
     expect(page).toContain("return HEALTH_ENTRY_LABELS[entrySource.value]")
-    expect(page).toContain("return '新增记录'")
+    expect(page).toContain("return '记一条体重'")
     expect(page).toContain("return '手动记一条'")
     expect(page).toContain('onAddRecordTap()')
   })
@@ -465,8 +465,8 @@ describe('dog-profile-health · 底部按钮与书签', () => {
     expect(
       readFileSync(resolve(process.cwd(), 'src/components/vaccine/VaccineTab.vue'), 'utf-8'),
     ).not.toContain('health-section__header')
-    // 体重（首卡那行标题与说明）
-    expect(read('WeightManagementSection')).toContain('<template v-if="!embedded">')
+    // 体重（新版卡片式布局，内嵌时不显示多余外层板块头）
+    expect(read('WeightManagementSection')).not.toContain('health-section__header')
     // 饮食：两列清单的数量去掉，"爱吃的 / 不吃的"名字保留（否则两列分不清）
     const diet = read('DietPreferenceSection')
     expect(diet).toContain('v-if="!embedded" class="health-section__count"')
@@ -561,7 +561,7 @@ describe('dog-profile-health · 新增记录直接路由', () => {
 
     expect(page).toContain("return '手动记一条'")
     expect(page).toContain("return '记一针 / 补老针'")
-    expect(page).toContain("return '新增记录'")
+    expect(page).toContain("return '记一条体重'")
     expect(page).toContain("'AI 识别病历'")
     expect(page).toContain("'AI 识别报告'")
     expect(page).toContain("'识别疫苗本 / 报告'")
@@ -700,8 +700,8 @@ describe('dog-profile-health · 新增入口（2026-10-03 起：AI 走底部、�
       'utf-8',
     )
 
-    // 体重：内嵌 + 新增块关闭 → 整张卡片不渲染（否则留下一个空的白卡片）
-    expect(weight).toContain('v-if="!embedded || showAddEntry" class="health-card weight-record-card"')
+    // 体重：内嵌 + 编辑/新增入口关闭 → 整张录入卡片不渲染
+    expect(weight).toContain('v-if="editorVisible" class="wm-card wm-editor-card"')
     // 过敏扫描块：没有待确认候选时不显示候选区（只留入口本身）
     // 2026-10-05：候选区改成只列**食物类**（foodCandidates），环境类那一段
     // 单独判 skipped —— 两条都不成立时仍然不会留下空卡片
@@ -739,8 +739,8 @@ describe('dog-profile-health · 新增入口（2026-10-03 起：AI 走底部、�
     //（AI 走底部「新增记录」，录入走「下一针」卡与底部「记一条」）。
     expect(vaccine).not.toContain('health-section__action')
     expect(vaccine).toContain('hide-trigger')
-    // 体重板块不变：它的输入块仍由这个开关控制
-    expect(weight).toContain('<view v-if="showAddEntry" class="input-card">')
+    // 体重板块：输入卡统一挂在 editorVisible 上（含新增和修改记录两种状态）
+    expect(weight).toContain('<view v-if="editorVisible" class="wm-card wm-editor-card">')
   })
 })
 

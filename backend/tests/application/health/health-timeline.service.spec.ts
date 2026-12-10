@@ -198,6 +198,63 @@ describe('HealthTimelineService', () => {
       expect(result.events.map((event) => event.id)).not.toContain('d1')
     })
 
+    it('体重计划开启与热量调整事件会以 weight 类型进入健康时间线', async () => {
+      const prisma = createPrisma()
+      prisma.weightGoalPlan = {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'plan-1',
+            direction: 'LOSE',
+            status: 'MAINTENANCE',
+            startWeightKg: 14.2,
+            targetWeightKg: 12.0,
+            initialKcal: 480,
+            currentKcal: 530,
+            startDate: new Date('2026-08-01T00:00:00.000Z'),
+            maintenanceStartedAt: new Date('2026-09-15T00:00:00.000Z'),
+            pausedAt: null,
+            completedAt: null,
+            cancelledAt: null,
+            createdAt: new Date('2026-08-01T00:00:00.000Z'),
+            adjustments: [
+              {
+                id: 'adj-1',
+                reason: 'MANUAL_FINETUNE',
+                energyBefore: 480,
+                energyAfter: 456,
+                weightKg: 13.6,
+                note: '顾客手选微调 -5%',
+                createdAt: new Date('2026-08-15T00:00:00.000Z'),
+              },
+              {
+                id: 'adj-2',
+                reason: 'GOAL_REACHED',
+                energyBefore: 456,
+                energyAfter: 530,
+                weightKg: 12.0,
+                note: '达到目标体重',
+                createdAt: new Date('2026-09-15T00:00:00.000Z'),
+              },
+            ],
+          },
+        ]),
+      }
+
+      const service = new HealthTimelineService(prisma)
+      const result = await service.getTimeline(CUSTOMER_ID, DOG_ID)
+
+      const weightEvents = result.events.filter((e) => e.type === 'weight')
+      expect(weightEvents.map((e) => e.date)).toEqual([
+        '2026-09-15',
+        '2026-08-15',
+        '2026-08-01',
+      ])
+      expect(weightEvents[0].title).toContain('维持期')
+      expect(weightEvents[1].title).toContain('456 千卡')
+      expect(weightEvents[2].title).toContain('开启减重计划')
+      expect(result.counts.weight).toBe(0)
+    })
+
     it('没有饮食变更时时间线里也没有饮食事件', async () => {
       const service = new HealthTimelineService(createPrisma())
       const result = await service.getTimeline(CUSTOMER_ID, DOG_ID)

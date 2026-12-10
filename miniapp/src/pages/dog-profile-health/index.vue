@@ -203,6 +203,7 @@
           :dog-profile="weightSectionDogProfile"
           @dirty-change="hasUnsavedSectionDraft = $event"
           @records-changed="onWeightRecordsChanged"
+          @cancel-entry="weightAddEntryVisible = false"
         />
           </view>
         </view>
@@ -745,11 +746,10 @@ const selectedDog = computed(() => (
 
 // 体重管理区块需要的档案信息
 const weightSectionDogProfile = computed(() => ({
+  dogName: form.name || '',
   currentWeightKg: form.currentWeightKg
     ? Number(form.currentWeightKg)
     : null,
-  // 阶段 B2-7：体况分决定要不要给「制定计划」入口 ——
-  // BCS 4-5 是理想区间，本来就不需要增减重计划，不该在页面上推销
   bcsScore: form.bcsScore ? Number(form.bcsScore) : null,
 }))
 /**
@@ -1662,7 +1662,7 @@ const stickyPrimaryText = computed(() => {
   if (activeHealthTab.value === 'medical') return 'AI 识别病历'
   if (activeHealthTab.value === 'checkup') return 'AI 识别报告'
   if (activeHealthTab.value === 'vaccine') return '识别疫苗本 / 报告'
-  return '新增记录'
+  return '记一条体重'
 })
 
 /**

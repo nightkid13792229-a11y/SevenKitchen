@@ -100,6 +100,14 @@
       <!-- 喂食建议：顾客每天要照着喂的三个数 -->
       <view v-if="hasFeeding" class="section">
         <view class="section-title">喂食建议</view>
+        <view
+          v-if="content.feeding.energySource === 'PLAN'"
+          class="feeding-plan-pill"
+        >
+          <text class="feeding-plan-pill__text">
+            已按{{ content.feeding.planDirection === 'GAIN' ? '增重' : '减重' }}计划<template v-if="content.feeding.planKcal">（{{ content.feeding.planKcal }} kcal/天）</template>折算喂食克重<template v-if="content.feeding.baselineDailyIntakeG"> · 原日常维持约 {{ formatFeedingGrams(content.feeding.baselineDailyIntakeG) }}克</template>
+          </text>
+        </view>
         <view class="feeding-grid">
           <view v-if="content.feeding.dailyIntakeG" class="feeding-cell">
             <text class="feeding-value">{{ formatFeedingGrams(content.feeding.dailyIntakeG) }}</text>
@@ -975,6 +983,20 @@ onPullDownRefresh(async () => {
   line-height: 1.75;
   color: #3f3222;
   white-space: pre-wrap;
+}
+
+.feeding-plan-pill {
+  margin-bottom: 16rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  background: #eaf2ee;
+  border: 1rpx solid #c8dacd;
+}
+
+.feeding-plan-pill__text {
+  font-size: 22rpx;
+  line-height: 1.45;
+  color: #1e3a2f;
 }
 
 </style>

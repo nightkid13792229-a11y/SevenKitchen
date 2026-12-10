@@ -541,6 +541,9 @@
         >
           <text class="energy-summary-bar__main">
             每日主食参考约 <text class="energy-summary-bar__kcal">{{ collapsedMainFoodKcalText }}</text>
+            <text v-if="calcResult?.energySource === 'PLAN'" class="energy-plan-tag">
+              {{ calcResult?.planDirection === 'GAIN' ? '增重计划' : '减重计划' }}
+            </text>
           </text>
           <text class="energy-summary-bar__link">点展开看明细 ›</text>
         </view>
@@ -3236,6 +3239,16 @@ function goToWeightTrend() {
 .energy-summary-bar__kcal {
   font-weight: 800;
   color: #1e3a2f;
+}
+
+.energy-plan-tag {
+  margin-left: 10rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: #eaf2ee;
+  color: #1e3a2f;
+  font-size: 20rpx;
+  font-weight: 600;
 }
 
 .energy-summary-bar__link {

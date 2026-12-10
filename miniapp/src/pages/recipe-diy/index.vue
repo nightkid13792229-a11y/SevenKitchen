@@ -56,6 +56,20 @@
       </view>
     </view>
 
+    <!-- 体重管理热量协同轻提示条（第 8.6 条） -->
+    <WeightSynergyBanner
+      :visible="weightBannerVisible"
+      :recalled="recalledWeightPlan"
+      :direction="dogCalcResult?.planDirection"
+      :plan-kcal="dogCalcResult?.planKcal"
+      :applied-daily-g="dogCalcResult?.dailyIntakeG"
+      :baseline-daily-g="dogCalcResult?.baselineDailyIntakeG"
+      undo-label="撤回"
+      restore-label="恢复计划"
+      @undo="recallWeightPlan"
+      @restore="restoreWeightPlan"
+    />
+
     <!-- 选择爱犬（档案 + 喂食参数合并，对齐成品订购页） -->
     <view class="section dog-section">
       <view class="section-title">
@@ -223,6 +237,7 @@ import DogContextPanel from '@/components/dog/DogContextPanel.vue'
 import LifeStageVersionSheet from '@/components/recipe/LifeStageVersionSheet.vue'
 import CustomerServiceInlineButton from '@/components/CustomerServiceInlineButton.vue'
 import QuickCyclePackagePlan from '@/components/package-plan/QuickCyclePackagePlan.vue'
+import WeightSynergyBanner from '@/components/common/WeightSynergyBanner.vue'
 import { useDogSelection } from '@/composables/useDogSelection'
 import { usePackagePlan } from '@/composables/usePackagePlan'
 import { useLifeStageVersion } from '@/composables/useLifeStageVersion'
@@ -455,6 +470,12 @@ const generateBlockReason = computed(() => {
 
 // 饭量相关
 const dogCalcResult = ref<any>(null)
+const recalledWeightPlan = ref(false)
+const weightBannerVisible = computed(
+  () =>
+    dogCalcResult.value?.energySource === 'PLAN' &&
+    Number(dogCalcResult.value?.dailyIntakeG) > 0,
+)
 const displayDailyIntakeG = ref(0)
 const perMealG = ref(0)
 const isPerMealModified = ref(false)
@@ -777,6 +798,7 @@ async function loadDogCalc(dogId: string) {
     }
     if (res.code === 0 && res.data) {
       dogCalcResult.value = res.data
+      recalledWeightPlan.value = false
       displayDailyIntakeG.value = res.data.dailyIntakeG
       perMealG.value = res.data.perMealIntakeG
       isPerMealModified.value = false
@@ -825,12 +847,35 @@ function retryDogCalc() {
 
 function resetDiyLifeStageDependentState() {
   dogCalcResult.value = null
+  recalledWeightPlan.value = false
   displayDailyIntakeG.value = 0
   perMealG.value = 0
   isPerMealModified.value = false
   isEditingPerMeal.value = false
   packagePlan.value = []
   packagePlanDogId.value = null
+}
+
+function recallWeightPlan() {
+  if (!dogCalcResult.value) return
+  recalledWeightPlan.value = true
+  const baseG = Math.round(
+    Number(dogCalcResult.value.baselineDailyIntakeG || dogCalcResult.value.dailyIntakeG) || 0,
+  )
+  const meals = Math.max(1, Number(selectedDog.value?.mealsPerDay) || 2)
+  displayDailyIntakeG.value = baseG
+  perMealG.value = Math.max(1, Math.round(baseG / meals))
+  isPerMealModified.value = false
+  rebuildPackagePlan()
+}
+
+function restoreWeightPlan() {
+  if (!dogCalcResult.value) return
+  recalledWeightPlan.value = false
+  displayDailyIntakeG.value = Math.round(Number(dogCalcResult.value.dailyIntakeG) || 0)
+  perMealG.value = Math.round(Number(dogCalcResult.value.perMealIntakeG) || 0)
+  isPerMealModified.value = false
+  rebuildPackagePlan()
 }
 
 async function switchLifeStageVersion(lifeStage: string) {
@@ -1016,7 +1061,16 @@ function navigateToSheet() {
       ? { custom: '1' }
       : { custom: '0', cycleDays: String(selectedCycleDays.value ?? '') }),
     ...(orderId.value ? { orderId: orderId.value } : {}),
-    ...(shareToken.value ? { shareToken: shareToken.value } : {})
+    ...(shareToken.value ? { shareToken: shareToken.value } : {}),
+    ...(dogCalcResult.value?.energySource === 'PLAN'
+      ? {
+          energySource: 'PLAN',
+          planDirection: dogCalcResult.value.planDirection || '',
+          planKcal: String(dogCalcResult.value.planKcal || ''),
+          baselineDailyIntakeG: String(dogCalcResult.value.baselineDailyIntakeG || ''),
+          planRecalled: recalledWeightPlan.value ? '1' : '0',
+        }
+      : {})
   }
 
   const queryString = Object.entries(params)

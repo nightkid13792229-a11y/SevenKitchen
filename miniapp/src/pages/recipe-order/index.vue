@@ -8,6 +8,20 @@
     </view>
 
     <block v-else>
+      <!-- 体重管理热量协同轻提示条（第 8.6 条：正常下单 & 复购均支持一键撤回/恢复） -->
+      <WeightSynergyBanner
+        :visible="weightPlanBanner.visible"
+        :recalled="recalledWeightPlan"
+        :direction="weightPlanBanner.direction"
+        :plan-kcal="weightPlanBanner.planKcal"
+        :applied-daily-g="weightPlanBanner.appliedDailyG"
+        :baseline-daily-g="weightPlanBanner.baselineDailyG"
+        :undo-label="isBuyAgainEntry ? '撤回上次' : '撤回'"
+        restore-label="恢复计划"
+        @undo="toggleOrderWeightPlan(true)"
+        @restore="toggleOrderWeightPlan(false)"
+      />
+
       <!-- 1. 顶部食谱卡片：横版封面（不裁切不弹窗）、标题 + 营养标准、同位生命阶段条、三大纯文字利益点 -->
       <view class="recipe-info-section card-surface">
         <view class="recipe-compact-head">
@@ -728,6 +742,7 @@ import {
 } from '../../api/orders'
 import { fetchTastingPacks } from '../../api/tastingPack'
 import { computeOrderEtaInfo } from '../../utils/recipe-order-eta'
+import WeightSynergyBanner from '../../components/common/WeightSynergyBanner.vue'
 
 interface Dog {
   id: string
@@ -897,6 +912,20 @@ const orderEta = ref(computeOrderEtaInfo())
 // 三档标准周期报价 & 超小型犬凑单方案
 const cycleTiers = ref<CycleTierPreviewItem[]>([])
 const cycleTiersLoading = ref(false)
+const recalledWeightPlan = ref(false)
+const weightPlanBanner = ref<{
+  visible: boolean
+  direction: string | null
+  planKcal: number | null
+  appliedDailyG: number | null
+  baselineDailyG: number | null
+}>({
+  visible: false,
+  direction: null,
+  planKcal: null,
+  appliedDailyG: null,
+  baselineDailyG: null,
+})
 const boostPlan = ref<UltraSmallDogBoostPlan | null>(null)
 const boostApplied = ref(false)
 const boostUndoSnapshot = ref<{
@@ -1879,6 +1908,14 @@ async function selectDog(dogId: string) {
   showPackageEditor.value = false
   boostApplied.value = false
   boostUndoSnapshot.value = null
+  recalledWeightPlan.value = false
+  weightPlanBanner.value = {
+    visible: false,
+    direction: null,
+    planKcal: null,
+    appliedDailyG: null,
+    baselineDailyG: null,
+  }
   selectedCycleDays.value = selectedCycleDays.value || 15
   packagePlan.value = []
   displayDailyIntakeG.value = 0
@@ -1949,6 +1986,7 @@ async function loadDogCalcAndCycles(dogId: string) {
     const res = await previewStandardCycleTiers({
       dogId,
       recipeId: recipeId.value,
+      useBaselineEnergy: recalledWeightPlan.value,
     })
 
     if (
@@ -1965,6 +2003,20 @@ async function loadDogCalcAndCycles(dogId: string) {
       boostPlan.value = res.data.boostPlan || null
       dogCalcFailed.value = false
 
+      if (res.data.energySource === 'PLAN') {
+        weightPlanBanner.value = {
+          visible: true,
+          direction: res.data.planDirection ?? null,
+          planKcal: res.data.planKcal ?? null,
+          appliedDailyG: recalledWeightPlan.value
+            ? weightPlanBanner.value.appliedDailyG ?? res.data.dailyIntakeG
+            : res.data.dailyIntakeG,
+          baselineDailyG: res.data.baselineDailyIntakeG ?? res.data.dailyIntakeG,
+        }
+      } else {
+        weightPlanBanner.value.visible = false
+      }
+
       const appliedRepurchase = applyAutoConfig()
       if (!appliedRepurchase && !isCustomPackagePlan.value) {
         const preferred =
@@ -1980,6 +2032,8 @@ async function loadDogCalcAndCycles(dogId: string) {
         })
         selectedCycleDays.value = recommended.days
         lastSelectedCycleDays.value = recommended.days
+        rebuildPackagePlan()
+      } else if (!appliedRepurchase && isCustomPackagePlan.value) {
         rebuildPackagePlan()
       }
 
@@ -2003,6 +2057,12 @@ async function loadDogCalcAndCycles(dogId: string) {
 
 function retryDogCalc() {
   if (!selectedDogId.value) return
+  void loadDogCalcAndCycles(selectedDogId.value)
+}
+
+function toggleOrderWeightPlan(recalled: boolean) {
+  if (!selectedDogId.value) return
+  recalledWeightPlan.value = recalled
   void loadDogCalcAndCycles(selectedDogId.value)
 }
 

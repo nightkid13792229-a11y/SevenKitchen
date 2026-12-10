@@ -113,6 +113,7 @@ export interface CalcPreviewResult {
   rer: number;
   totalDer: number;
   finalFoodKcal: number;
+  baselineFinalFoodKcal?: number;
   treatDeduction: number;
   isTreatCapped: boolean;
   dailyIntakeG?: number;
@@ -120,6 +121,8 @@ export interface CalcPreviewResult {
   energySource?: 'PLAN' | 'ALGORITHM';
   /** 计划值（仅 energySource === 'PLAN' 时有） */
   planKcal?: number | null;
+  planDirection?: string | null;
+  planStatus?: string | null;
   /**
    * 没有食谱时用于估算克数的能量密度（已上架食谱的中位数）。
    * 只作展示，不参与计价或制作单。
@@ -134,11 +137,17 @@ export interface CalcForRecipeResult {
   rer: number;
   totalDer: number;
   finalFoodKcal: number;
+  baselineFinalFoodKcal?: number;
   treatDeduction: number;
   isTreatCapped: boolean;
   dailyIntakeG: number;
+  baselineDailyIntakeG?: number;
   perMealIntakeG: number;
   mealsPerDay: number;
+  energySource?: 'PLAN' | 'ALGORITHM';
+  planKcal?: number | null;
+  planDirection?: string | null;
+  planStatus?: string | null;
 }
 
 /**
@@ -653,11 +662,14 @@ export class DogService {
       rer: calcResult.rer,
       totalDer: override.grossKcal,
       finalFoodKcal,
+      baselineFinalFoodKcal: calcResult.finalFoodKcal,
       treatDeduction: calcResult.treatDeduction,
       isTreatCapped: calcResult.isTreatCapped,
       dailyIntakeG,
       energySource: override.source,
       planKcal: override.planKcal,
+      planDirection: override.direction ?? null,
+      planStatus: override.status ?? null,
       estimatedEnergyDensityKcalPerKg: estimatedDensity ?? undefined,
       estimatedDailyIntakeG,
       calcDetails: calcResult.calcDetails,
@@ -741,78 +753,36 @@ export class DogService {
       true,
     );
 
-    // ========== 详细计算日志 ==========
-    console.log('========== calcForRecipe 详细计算日志 ==========');
-    console.log('[输入] dogId:', dogId);
-    console.log('[输入] recipeId:', recipeId);
-    console.log('[狗狗数据]', {
-      id: dog.id,
-      name: dog.name,
-      weightKg: dog.currentWeightKg,
-      mealsPerDay: dog.mealsPerDay,
-      bcsScore: dog.bcsScore,
-      activityLevel: dog.activityLevel,
-      isNeutered: dog.isNeutered,
-      lifeStageOverride: dog.lifeStageOverride,
-      sizeClassOverride: dog.sizeClassOverride,
-      treatInputMode: dog.treatInputMode,
-      treatLevel: dog.treatLevel,
-      manualTreatKcal: dog.manualTreatKcal,
-      breedId: dog.breedId,
-    });
-    console.log('[食谱数据]', {
-      id: recipe.id,
-      name: recipe.name,
-      energyDensityKcalPerKg: recipe.energyDensityKcalPerKg,
-      productionLossRate: recipe.productionLossRate,
-    });
-    console.log(
-      '[品种数据]',
-      breed
-        ? {
-            id: breed.id,
-            name: breed.name,
-            sizeCategory: breed.sizeCategory,
-            growthCurveType: breed.growthCurveType,
-            adultAgeMonths: breed.adultAgeMonths,
-            seniorAgeYears: breed.seniorAgeYears,
-            averageAdultWeightKg: breed.averageAdultWeightKg,
-          }
-        : 'breed is null',
+    const override = await this.weightGoalPlanService.applyActivePlanOverride(
+      dogId,
+      calcResult.finalFoodKcal + calcResult.treatDeduction,
+      calcResult.treatDeduction,
     );
-    console.log('[能量计算结果]', {
-      rer: calcResult.rer,
-      der: calcResult.der,
-      finalFoodKcal: calcResult.finalFoodKcal,
-      treatDeduction: calcResult.treatDeduction,
-      isTreatCapped: calcResult.isTreatCapped,
-      dailyIntakeG: calcResult.dailyIntakeG,
-      calcDetails: calcResult.calcDetails,
-    });
-    const perMealG = calcResult.dailyIntakeG
-      ? Math.round(calcResult.dailyIntakeG / dog.mealsPerDay)
+    const finalFoodKcal = override.finalFoodKcal;
+    const baselineDailyIntakeG = Math.round(calcResult.dailyIntakeG || 0);
+    const dailyIntakeG =
+      recipe.energyDensityKcalPerKg > 0
+        ? Math.round((finalFoodKcal / recipe.energyDensityKcalPerKg) * 1000)
+        : baselineDailyIntakeG;
+    const perMealG = dailyIntakeG
+      ? Math.round(dailyIntakeG / dog.mealsPerDay)
       : 0;
-    console.log('[最终返回值]', {
-      rer: calcResult.rer,
-      totalDer: calcResult.der,
-      finalFoodKcal: calcResult.finalFoodKcal,
-      treatDeduction: calcResult.treatDeduction,
-      isTreatCapped: calcResult.isTreatCapped,
-      dailyIntakeG: calcResult.dailyIntakeG || 0,
-      perMealIntakeG: perMealG,
-      mealsPerDay: dog.mealsPerDay,
-    });
-    console.log('===========================================');
 
     return {
       rer: calcResult.rer,
-      totalDer: calcResult.der,
-      finalFoodKcal: calcResult.finalFoodKcal,
+      totalDer: override.grossKcal,
+      finalFoodKcal,
+      baselineFinalFoodKcal: Math.round(calcResult.finalFoodKcal),
       treatDeduction: calcResult.treatDeduction,
       isTreatCapped: calcResult.isTreatCapped,
-      dailyIntakeG: calcResult.dailyIntakeG || 0,
+      dailyIntakeG,
+      baselineDailyIntakeG,
       perMealIntakeG: perMealG,
       mealsPerDay: dog.mealsPerDay,
+      energySource: override.source,
+      planKcal: override.planKcal,
+      planDirection: override.direction ?? null,
+      planStatus: override.status ?? null,
     };
   }
 

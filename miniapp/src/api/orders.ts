@@ -729,8 +729,20 @@ export function previewStandardCycleTiers(params: {
   dogId: string;
   recipeId: string;
   addressId?: string;
+  useBaselineEnergy?: boolean;
 }) {
-  return request<CyclesPricingPreviewResponse>({
+  return request<
+    CyclesPricingPreviewResponse & {
+      baselineDailyIntakeG?: number;
+      baselinePerMealG?: number;
+      finalFoodKcal?: number | null;
+      baselineFinalFoodKcal?: number | null;
+      energySource?: 'PLAN' | 'ALGORITHM';
+      planKcal?: number | null;
+      planDirection?: 'LOSS' | 'GAIN' | null;
+      planStatus?: string | null;
+    }
+  >({
     url: '/orders/pricing/cycles-preview',
     method: 'POST',
     data: params,

@@ -15,7 +15,17 @@ import { CustomRecipeConfigService } from './custom-recipe-config.service';
 import { Optional } from '@nestjs/common';
 import { CustomerMessageService } from '../message/customer-message.service';
 import { WechatShippingUploadService } from '../shipping/wechat-shipping-upload.service';
-import { calculateDailyIntakeG } from '../../domain/dog/dog-calc.service';
+import { WeightGoalPlanService } from '../weight-goal-plan/weight-goal-plan.service';
+import {
+  calculateDailyIntakeG,
+  calculateDogEnergy,
+} from '../../domain/dog/dog-calc.service';
+import {
+  DogSizeCategory,
+  GrowthCurveType,
+} from '../../domain/dog/enums';
+import { Dog } from '../../domain/dog/dog.entity';
+import { DogBreed } from '../../domain/dog/dog-breed.entity';
 import {
   assertTransition,
   timestampFieldFor,
@@ -84,6 +94,12 @@ export class CustomRecipeDeliveryService {
      */
     @Optional()
     private readonly wechatShipping?: WechatShippingUploadService,
+    /**
+     * 体重管理计划（2026-12-10 全站热量协同）。
+     * 放参数表最后并 @Optional，避免既有测试按位置构造时错位。
+     */
+    @Optional()
+    private readonly weightGoalPlanService?: WeightGoalPlanService,
   ) {}
 
   /**
@@ -1652,6 +1668,11 @@ export class CustomRecipeDeliveryService {
     mealsPerDay: number | null;
     perMealG: number | null;
     cycleDays: number | null;
+    energySource?: 'PLAN' | 'ALGORITHM' | null;
+    planKcal?: number | null;
+    baselineDailyIntakeG?: number | null;
+    planDirection?: string | null;
+    planStatus?: string | null;
   }> {
     const empty = {
       dailyIntakeG: null,
@@ -1670,20 +1691,133 @@ export class CustomRecipeDeliveryService {
     try {
       const dog = await this.prisma.dog.findUnique({
         where: { id: input.dogId },
-        select: { cachedTargetFoodKcal: true, mealsPerDay: true },
       });
       const cycleDays = positiveOrNull(input.cycleDays) ?? DEFAULT_CYCLE_DAYS;
       if (!dog) return { ...empty, cycleDays };
 
-      const finalKcal =
-        dog.cachedTargetFoodKcal === null ||
-        dog.cachedTargetFoodKcal === undefined
-          ? null
-          : Number(dog.cachedTargetFoodKcal);
+      const mealsPerDay = dog.mealsPerDay ?? null;
+
+      // 优先使用完整狗狗实体现场重算基础能量 + 覆盖体重管理计划热量
+      let baselineFinalKcal: number | null = null;
+      let finalKcal: number | null = null;
+      let energySource: 'PLAN' | 'ALGORITHM' = 'ALGORITHM';
+      let planKcal: number | null = null;
+      let planDirection: string | null = null;
+      let planStatus: string | null = null;
+
+      if (
+        dog.birthday &&
+        typeof dog.currentWeightKg === 'number' &&
+        dog.currentWeightKg > 0 &&
+        typeof dog.bcsScore === 'number'
+      ) {
+        const breedRow = dog.breedId
+          ? await this.prisma.dogBreed?.findUnique({
+              where: { id: dog.breedId },
+            })
+          : null;
+        const breed = breedRow
+          ? new DogBreed(
+              breedRow.id,
+              breedRow.name,
+              Array.isArray(breedRow.aliases) ? breedRow.aliases : [],
+              (breedRow.sizeCategory as DogSizeCategory) ??
+                DogSizeCategory.MEDIUM,
+              (breedRow.growthCurveType as GrowthCurveType) ??
+                GrowthCurveType.STANDARD,
+              breedRow.adultAgeMonths ?? 12,
+              breedRow.seniorAgeYears ?? 7,
+              breedRow.averageAdultWeightKg ?? null,
+              Boolean(breedRow.isCommon),
+              Array.isArray(breedRow.bcsScoreMap) ? breedRow.bcsScoreMap : [],
+            )
+          : null;
+        const dogEntity = new Dog(
+          dog.id,
+          dog.ownerId,
+          dog.name,
+          dog.breedId,
+          dog.customBreedName ?? null,
+          new Date(dog.birthday),
+          dog.gender as any,
+          dog.isNeutered,
+          dog.currentWeightKg,
+          dog.bcsScore,
+          dog.activityLevel as any,
+          dog.lifeStageOverride as any,
+          (dog.sizeClassOverride as any) ?? null,
+          dog.mealsPerDay || 2,
+          dog.treatInputMode as any,
+          dog.treatLevel as any,
+          dog.manualTreatKcal ?? null,
+          dog.medicalHistory ?? null,
+          dog.allergyFoods ?? null,
+          dog.pickyFoods ?? null,
+          dog.cachedTargetFoodKcal ?? 0,
+          dog.avatarUrl ?? null,
+          dog.weightUpdatedAt ?? null,
+          dog.bcsScoreConfirmedAt ?? null,
+          dog.bcsConfirmedWeightKg ?? null,
+          dog.activityLevelConfirmedAt ?? null,
+          dog.mealsPerDayConfirmedAt ?? null,
+          dog.preferredFoods ?? null,
+          dog.matingDate ?? null,
+          dog.expectedDueDate ?? null,
+          dog.deliveryDate ?? null,
+          dog.litterSize ?? null,
+        );
+        const calcResult = calculateDogEnergy(
+          dogEntity,
+          input.energyDensityKcalPerKg,
+          breed,
+        );
+        baselineFinalKcal = calcResult.finalFoodKcal;
+        if (this.weightGoalPlanService) {
+          const override =
+            await this.weightGoalPlanService.applyActivePlanOverride(
+              input.dogId,
+              calcResult.finalFoodKcal + calcResult.treatDeduction,
+              calcResult.treatDeduction,
+            );
+          finalKcal = override.finalFoodKcal;
+          energySource = override.source;
+          planKcal = override.planKcal;
+          planDirection = override.direction ?? null;
+          planStatus = override.status ?? null;
+        } else {
+          finalKcal = calcResult.finalFoodKcal;
+        }
+      } else {
+        // 兼容老测试 mock（仅传入 cachedTargetFoodKcal 时）
+        const cached =
+          dog.cachedTargetFoodKcal === null ||
+          dog.cachedTargetFoodKcal === undefined
+            ? null
+            : Number(dog.cachedTargetFoodKcal);
+        if (cached !== null && Number.isFinite(cached) && cached > 0) {
+          baselineFinalKcal = cached;
+          if (this.weightGoalPlanService) {
+            const override =
+              await this.weightGoalPlanService.applyActivePlanOverride(
+                input.dogId,
+                cached,
+                0,
+              );
+            finalKcal = override.finalFoodKcal;
+            energySource = override.source;
+            planKcal = override.planKcal;
+            planDirection = override.direction ?? null;
+            planStatus = override.status ?? null;
+          } else {
+            finalKcal = cached;
+          }
+        }
+      }
+
       if (finalKcal === null || !Number.isFinite(finalKcal) || finalKcal <= 0) {
         return {
           ...empty,
-          mealsPerDay: dog.mealsPerDay ?? null,
+          mealsPerDay,
           cycleDays,
         };
       }
@@ -1692,7 +1826,15 @@ export class CustomRecipeDeliveryService {
         finalKcal,
         input.energyDensityKcalPerKg,
       );
-      const mealsPerDay = dog.mealsPerDay ?? null;
+      const baselineDailyIntakeG =
+        baselineFinalKcal && baselineFinalKcal > 0
+          ? round1(
+              calculateDailyIntakeG(
+                baselineFinalKcal,
+                input.energyDensityKcalPerKg,
+              ),
+            )
+          : null;
 
       return {
         dailyIntakeG: round1(dailyIntakeG),
@@ -1702,8 +1844,18 @@ export class CustomRecipeDeliveryService {
             ? round1(dailyIntakeG / mealsPerDay)
             : null,
         cycleDays,
+        energySource,
+        planKcal,
+        baselineDailyIntakeG,
+        planDirection,
+        planStatus,
       };
-    } catch {
+    } catch (error) {
+      this.logger.warn(
+        `[CustomRecipeDelivery] computeFeeding 失败（dogId=${input.dogId}）：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
       return empty;
     }
   }

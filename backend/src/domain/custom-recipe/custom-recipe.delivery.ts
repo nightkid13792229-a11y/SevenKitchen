@@ -111,6 +111,11 @@ export interface SnapshotFeeding {
   mealsPerDay: number | null;
   perMealG: number | null;
   cycleDays: number | null;
+  energySource?: 'PLAN' | 'ALGORITHM' | null;
+  planKcal?: number | null;
+  baselineDailyIntakeG?: number | null;
+  planDirection?: string | null;
+  planStatus?: string | null;
 }
 
 export interface SnapshotNutrition {
@@ -377,6 +382,19 @@ export function buildDeliverySnapshot(
       mealsPerDay: nullableNumber(feeding.mealsPerDay),
       perMealG: nullableNumber(feeding.perMealG),
       cycleDays: nullableNumber(feeding.cycleDays),
+      ...(feeding.energySource ? { energySource: feeding.energySource } : {}),
+      ...(feeding.planKcal !== undefined
+        ? { planKcal: nullableNumber(feeding.planKcal) }
+        : {}),
+      ...(feeding.baselineDailyIntakeG !== undefined
+        ? { baselineDailyIntakeG: nullableNumber(feeding.baselineDailyIntakeG) }
+        : {}),
+      ...(feeding.planDirection !== undefined
+        ? { planDirection: feeding.planDirection ?? null }
+        : {}),
+      ...(feeding.planStatus !== undefined
+        ? { planStatus: feeding.planStatus ?? null }
+        : {}),
     },
     nutrition: {
       standard: nutrition.standard ?? null,

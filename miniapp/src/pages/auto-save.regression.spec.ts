@@ -201,10 +201,10 @@ describe('实时保存 · 契约', () => {
     expect(source).toContain('已记下 {{ lastSavedText }}，见下方「历史记录」')
   })
 
-  it('体重：新增块关闭时不渲染空卡片', () => {
+  it('体重：新增与编辑共用独立可取消卡片，关闭时不渲染空卡片', () => {
     const source = weight()
 
-    expect(source).toContain('v-if="!embedded || showAddEntry" class="health-card weight-record-card"')
+    expect(source).toContain('v-if="editorVisible" class="wm-card wm-editor-card"')
   })
 
   it('体重：去掉失焦静默提交，改为卡片内显式「保存这条体重」按钮', () => {

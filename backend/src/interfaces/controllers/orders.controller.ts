@@ -1097,6 +1097,7 @@ export class OrdersController {
         dogId: requestDto.dogId,
         recipeId: requestDto.recipeId,
         addressId: requestDto.addressId,
+        useBaselineEnergy: requestDto.useBaselineEnergy,
       });
       return ApiResponseDto.success(result);
     } catch (error) {

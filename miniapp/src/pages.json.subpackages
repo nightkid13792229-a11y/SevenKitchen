@@ -64,7 +64,7 @@
     {
       "path": "pages/calculate-portion/index",
       "style": {
-        "navigationBarTitleText": "饭量计算"
+        "navigationBarTitleText": "控重喂食规划"
       }
     },
     {

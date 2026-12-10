@@ -1,406 +1,449 @@
 <template>
-  <view class="container">
-    <!-- 步骤1：选择狗狗 -->
-    <view class="section">
-      <view class="section-header">
-        <view class="step-badge">1</view>
-        <text class="section-title">选择狗狗</text>
-      </view>
-
-      <!-- 未登录温和引导卡（不弹窗拦截） -->
-      <view v-if="!isLoggedIn" class="guide-box">
-        <text class="guide-title">登录后按狗狗档案精准计算</text>
-        <text class="guide-desc">
-          关联狗狗体重、年龄与活动量，自动算出每日所需热量和鲜食克重。
-        </text>
-        <button class="guide-btn" @tap="goToLogin">立即登录</button>
-      </view>
-
-      <!-- 加载狗狗中 -->
-      <view v-else-if="dogsLoading && dogs.length === 0" class="inline-state">
-        <text class="inline-state-text">正在加载狗狗档案...</text>
-      </view>
-
-      <!-- 已登录但无档案 -->
-      <view v-else-if="dogs.length === 0" class="guide-box">
-        <text class="guide-title">还没有狗狗档案</text>
-        <text class="guide-desc">建档后就能按最新体重算出每天该喂多少。</text>
-        <button class="guide-btn" @tap="goToCreateDog">创建狗狗档案</button>
-      </view>
-
-      <!-- 已有狗狗：选择器 + 档案摘要卡 -->
-      <template v-else>
-        <picker
-          mode="selector"
-          :range="dogs"
-          range-key="name"
-          :value="selectedDogIndex >= 0 ? selectedDogIndex : 0"
-          @change="onDogPickerChange"
-        >
-          <view class="dog-selector">
-            <view class="selector-button">
-              <text class="selector-text">
-                {{ selectedDog ? selectedDog.name : '请选择狗狗' }}
-              </text>
-              <text class="selector-arrow">切换 ▾</text>
-            </view>
-          </view>
-        </picker>
-
-        <view v-if="selectedDog" class="dog-info-card">
-          <view class="dog-name-row">
-            <text class="dog-name">{{ selectedDog.name }}</text>
-            <text
-              v-if="selectedDog.gender"
-              class="dog-gender"
-              :class="selectedDog.gender === 'MALE' ? 'male' : 'female'"
-            >
-              {{ selectedDog.gender === 'MALE' ? '♂' : '♀' }}
-            </text>
-          </view>
-          <text class="dog-breed">{{ selectedDog.breedName || '爱犬档案' }}</text>
-          <view class="dog-stats">
-            <text class="stat-text">{{ selectedDog.currentWeightKg || 0 }}kg</text>
-            <text class="stat-dot">·</text>
-            <text class="stat-text">{{ calculateAge(selectedDog.birthday) }}</text>
-            <text class="stat-dot">·</text>
-            <text class="stat-text">{{ selectedDog.isNeutered ? '已绝育' : '未绝育' }}</text>
-            <template v-if="selectedDog.mealsPerDay">
-              <text class="stat-dot">·</text>
-              <text class="stat-text">每天{{ selectedDog.mealsPerDay }}顿</text>
-            </template>
-          </view>
-          <view class="daily-energy">
-            <text class="energy-label">每日热量需求</text>
-            <text class="energy-value">{{ Math.round(calculateDER()) }} kcal</text>
-          </view>
-        </view>
-      </template>
+  <view class="planner-page">
+    <!-- ==================== 未登录 / 无档案温和引导 ==================== -->
+    <view v-if="!isLoggedIn" class="pl-card pl-guide">
+      <SynergyIcon name="scale" color="#1E3A2F" :size="36" />
+      <text class="pl-guide__title">登录后按狗狗档案精准计算</text>
+      <text class="pl-guide__desc">
+        关联狗狗体重、体况与正在执行的体重管理计划，算出每天鲜食、狗粮与零食怎么配。
+      </text>
+      <button class="pl-btn pl-btn--pine" @tap="goToLogin">立即登录</button>
     </view>
 
-    <!-- 步骤2：选择口粮（默认赛文鲜食，支持切换其他狗粮） -->
-    <view class="section">
-      <view class="section-header">
-        <view class="step-badge">2</view>
-        <text class="section-title">选择计算口粮</text>
-      </view>
+    <view v-else-if="dogsLoading && dogs.length === 0" class="pl-card pl-state">
+      <text class="pl-state__text">正在加载狗狗档案...</text>
+    </view>
 
-      <view class="source-tabs">
-        <view
-          :class="['source-tab', { active: foodSource === 'fresh' }]"
-          @tap="switchFoodSource('fresh')"
-        >
-          赛文鲜食
+    <view v-else-if="dogs.length === 0" class="pl-card pl-guide">
+      <SynergyIcon name="scale" color="#1E3A2F" :size="36" />
+      <text class="pl-guide__title">还没有狗狗档案</text>
+      <text class="pl-guide__desc">建档后就能按最新体重和体重计划算出每天该喂多少。</text>
+      <button class="pl-btn pl-btn--pine" @tap="goToCreateDog">创建狗狗档案</button>
+    </view>
+
+    <template v-else>
+      <!-- ==================== 1. 顶部深松绿能量总览卡（第 8.5 条） ==================== -->
+      <view class="pl-hero">
+        <view class="pl-hero__top">
+          <picker
+            mode="selector"
+            :range="dogs"
+            range-key="name"
+            :value="selectedDogIndex >= 0 ? selectedDogIndex : 0"
+            @change="onDogPickerChange"
+          >
+            <view class="pl-dog-pill">
+              <text class="pl-dog-pill__name">{{ selectedDog ? selectedDog.name : '选择狗狗' }}</text>
+              <text v-if="selectedDog?.currentWeightKg" class="pl-dog-pill__wt">
+                {{ selectedDog.currentWeightKg }}kg
+              </text>
+              <SynergyIcon name="chevron" color="#D5E4DA" :size="20" />
+            </view>
+          </picker>
+
+          <view class="pl-plan-badge" :class="{ 'pl-plan-badge--active': isPlanApplied }">
+            <SynergyIcon
+              :name="isPlanApplied ? 'check' : 'flame'"
+              :color="isPlanApplied ? '#FBF5E8' : '#D5E4DA'"
+              :size="20"
+            />
+            <text class="pl-plan-badge__text">{{ planHeroBadgeText }}</text>
+          </view>
         </view>
-        <view
-          :class="['source-tab', { active: foodSource === 'other' }]"
-          @tap="switchFoodSource('other')"
-        >
-          其他狗粮
-        </view>
-      </view>
 
-      <!-- 模式A：直接选择本店鲜食 -->
-      <view v-if="foodSource === 'fresh'" class="fresh-mode-panel">
-        <text class="panel-hint">
-          选一道本店鲜食，自动匹配狗狗生命阶段版本并算出每日鲜食克重。
-        </text>
-
-        <view v-if="storeRecipesLoading && storeRecipes.length === 0" class="inline-state">
-          <text class="inline-state-text">正在加载本店鲜食食谱...</text>
-        </view>
-
-        <view v-else-if="storeRecipesError && storeRecipes.length === 0" class="inline-error">
-          <text class="inline-error-text">{{ storeRecipesError }}</text>
-          <button class="retry-pill-btn" @tap="loadStoreRecipes">重新加载</button>
-        </view>
-
-        <view v-else-if="storeRecipes.length === 0" class="inline-state">
-          <text class="inline-state-text">暂无可选的鲜食食谱</text>
-        </view>
-
-        <scroll-view v-else class="store-recipe-scroll" scroll-y>
-          <view class="store-recipe-list">
-            <view
-              v-for="recipe in storeRecipes"
-              :key="recipe.id"
-              :class="['store-recipe-item', { selected: selectedStoreRecipeId === recipe.id }]"
-              @tap="selectStoreRecipe(recipe)"
-            >
-              <image
-                v-if="recipe.coverImageUrl"
-                class="store-recipe-thumb"
-                :src="normalizeImageUrl(recipe.coverImageUrl)"
-                mode="aspectFill"
-              />
-              <view v-else class="store-recipe-thumb-placeholder">
-                <text class="thumb-initial">{{ getRecipeInitial(recipe.name) }}</text>
-              </view>
-
-              <view class="store-recipe-meta">
-                <text class="store-recipe-name">{{ recipe.name }}</text>
-                <text class="store-recipe-energy">
-                  约 {{ formatEnergyPer100g(recipe.energyDensityKcalPerKg) }} kcal/100g
-                </text>
-              </view>
-
-              <view
-                :class="['store-recipe-check', { active: selectedStoreRecipeId === recipe.id }]"
-              >
-                <text class="store-recipe-check-text">
-                  {{ selectedStoreRecipeId === recipe.id ? '已选' : '选择' }}
-                </text>
-              </view>
+        <view class="pl-hero__kcal-row">
+          <view>
+            <text class="pl-hero__label">今日目标总热量</text>
+            <view class="pl-hero__num-wrap">
+              <text class="pl-hero__num">{{ Math.round(grossTargetKcal) }}</text>
+              <text class="pl-hero__unit">kcal/天</text>
             </view>
           </view>
-        </scroll-view>
-      </view>
 
-      <!-- 模式B：其他狗粮手动计算 -->
-      <view v-else class="other-mode-panel">
-        <view class="mode-tabs">
-          <view
-            :class="['tab', { active: inputMode === 'direct' }]"
-            @tap="switchMode('direct')"
-          >
-            直接输入热量密度
+          <view v-if="isPlanApplied && baselineDiffText" class="pl-hero__diff">
+            <text class="pl-hero__diff-text">{{ baselineDiffText }}</text>
+            <text class="pl-hero__meals">每日 {{ safeMealsPerDay }} 顿</text>
           </view>
-          <view
-            :class="['tab', { active: inputMode === 'atwater' }]"
-            @tap="switchMode('atwater')"
-          >
-            通过营养成分计算
+          <view v-else class="pl-hero__diff">
+            <text class="pl-hero__meals">每日 {{ safeMealsPerDay }} 顿</text>
           </view>
         </view>
 
-        <!-- 直接输入热量密度模式 -->
-        <view v-if="inputMode === 'direct'" class="input-group">
-          <view class="input-card">
-            <view class="input-item">
-              <text class="input-label">热量密度值</text>
+        <!-- 三色能量比例条（鲜食 / 狗粮 / 零食） -->
+        <view class="pl-bar-wrap">
+          <view class="pl-bar">
+            <view
+              v-if="freshSharePercent > 0"
+              class="pl-bar__seg pl-bar__seg--fresh"
+              :style="{ width: `${freshSharePercent}%` }"
+            />
+            <view
+              v-if="kibbleSharePercent > 0"
+              class="pl-bar__seg pl-bar__seg--kibble"
+              :style="{ width: `${kibbleSharePercent}%` }"
+            />
+            <view
+              v-if="treatSharePercent > 0"
+              class="pl-bar__seg pl-bar__seg--treat"
+              :style="{ width: `${treatSharePercent}%` }"
+            />
+          </view>
+          <view class="pl-legend">
+            <view v-if="freshSharePercent > 0" class="pl-legend__item">
+              <view class="pl-legend__dot pl-legend__dot--fresh" />
+              <text class="pl-legend__text">鲜食 {{ freshSharePercent }}%</text>
+            </view>
+            <view v-if="kibbleSharePercent > 0" class="pl-legend__item">
+              <view class="pl-legend__dot pl-legend__dot--kibble" />
+              <text class="pl-legend__text">狗粮 {{ kibbleSharePercent }}%</text>
+            </view>
+            <view class="pl-legend__item">
+              <view class="pl-legend__dot pl-legend__dot--treat" />
+              <text class="pl-legend__text">零食 {{ treatSharePercent }}%（{{ Math.round(effectiveTreatKcal) }} kcal）</text>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- ==================== 2. 零食热量预扣 ==================== -->
+      <view class="pl-card">
+        <view class="pl-card__head">
+          <view class="pl-card__title-wrap">
+            <SynergyIcon name="treat" color="#A88342" :size="26" />
+            <text class="pl-card__title">今日零食预留</text>
+          </view>
+          <text class="pl-card__sub">正餐可用 {{ Math.round(netFoodKcal) }} kcal</text>
+        </view>
+
+        <view class="pl-treat-tabs">
+          <view
+            v-for="opt in treatPresetOptions"
+            :key="opt.key"
+            class="pl-treat-tab"
+            :class="{ active: treatMode === opt.key }"
+            @tap="selectTreatPreset(opt.key)"
+          >
+            <text class="pl-treat-tab__text">{{ opt.label }}</text>
+          </view>
+        </view>
+
+        <view v-if="treatMode === 'MANUAL'" class="pl-treat-manual">
+          <text class="pl-treat-manual__label">今日零食大约（kcal）</text>
+          <input
+            class="pl-treat-manual__input"
+            type="digit"
+            :value="manualTreatText"
+            placeholder="例如 40"
+            @input="onManualTreatInput"
+          />
+        </view>
+
+        <view v-if="isTreatOverCap" class="pl-warn-box">
+          <SynergyIcon name="alert" color="#B0651A" :size="24" />
+          <text class="pl-warn-box__text">
+            零食已超过每日总需求的 10%（当前约 {{ treatSharePercent }}%），长期如此容易影响控重速度与正餐营养均衡。
+          </text>
+        </view>
+      </view>
+
+      <!-- ==================== 3. 三模式切换（混合喂养 / 自有狗粮 / 赛文鲜食） ==================== -->
+      <view class="pl-card">
+        <view class="pl-mode-tabs">
+          <view
+            class="pl-mode-tab"
+            :class="{ active: feedingMode === 'mixed' }"
+            @tap="switchFeedingMode('mixed')"
+          >
+            <SynergyIcon
+              name="mix"
+              :color="feedingMode === 'mixed' ? '#FFFFFF' : '#74796B'"
+              :size="24"
+            />
+            <text class="pl-mode-tab__text">混合喂养</text>
+          </view>
+          <view
+            class="pl-mode-tab"
+            :class="{ active: feedingMode === 'kibble' }"
+            @tap="switchFeedingMode('kibble')"
+          >
+            <SynergyIcon
+              name="bolt"
+              :color="feedingMode === 'kibble' ? '#FFFFFF' : '#74796B'"
+              :size="24"
+            />
+            <text class="pl-mode-tab__text">自有狗粮</text>
+          </view>
+          <view
+            class="pl-mode-tab"
+            :class="{ active: feedingMode === 'fresh' }"
+            @tap="switchFeedingMode('fresh')"
+          >
+            <SynergyIcon
+              name="chef"
+              :color="feedingMode === 'fresh' ? '#FFFFFF' : '#74796B'"
+              :size="24"
+            />
+            <text class="pl-mode-tab__text">赛文鲜食</text>
+          </view>
+        </view>
+
+        <!-- 混合喂养：鲜食 / 狗粮热量比例滑块 -->
+        <view v-if="feedingMode === 'mixed'" class="pl-split-box">
+          <view class="pl-split-box__head">
+            <text class="pl-split-box__title">正餐搭配比例</text>
+            <text class="pl-split-box__val">
+              鲜食 {{ mixedFreshPct }}% · 狗粮 {{ 100 - mixedFreshPct }}%
+            </text>
+          </view>
+          <slider
+            :value="mixedFreshPct"
+            min="10"
+            max="90"
+            step="5"
+            activeColor="#1E3A2F"
+            backgroundColor="#E3E7DC"
+            block-size="20"
+            @change="onMixedSliderChange"
+            @changing="onMixedSliderChange"
+          />
+          <view class="pl-split-box__sub">
+            <text>鲜食分配 {{ Math.round(freshFoodKcalBudget) }} kcal</text>
+            <text>狗粮分配 {{ Math.round(kibbleKcalBudget) }} kcal</text>
+          </view>
+        </view>
+
+        <!-- 赛文鲜食区块（混合 & 纯鲜食均展示） -->
+        <view v-if="feedingMode === 'fresh' || feedingMode === 'mixed'" class="pl-subblock">
+          <text class="pl-subblock__title">选择搭配的赛文鲜食</text>
+          <view v-if="storeRecipesLoading && storeRecipes.length === 0" class="pl-state">
+            <text class="pl-state__text">正在加载本店鲜食食谱...</text>
+          </view>
+          <view v-else-if="storeRecipesError && storeRecipes.length === 0" class="pl-state">
+            <text class="pl-state__text">{{ storeRecipesError }}</text>
+            <button class="pl-retry-btn" @tap="loadStoreRecipes">重新加载</button>
+          </view>
+          <scroll-view v-else class="pl-recipe-scroll" scroll-y>
+            <view class="pl-recipe-list">
+              <view
+                v-for="recipe in storeRecipes"
+                :key="recipe.id"
+                class="pl-recipe-item"
+                :class="{ selected: selectedStoreRecipeId === recipe.id }"
+                @tap="selectStoreRecipe(recipe)"
+              >
+                <image
+                  v-if="recipe.coverImageUrl"
+                  class="pl-recipe-item__img"
+                  :src="normalizeImageUrl(recipe.coverImageUrl)"
+                  mode="aspectFill"
+                />
+                <view v-else class="pl-recipe-item__placeholder">
+                  <text>{{ getRecipeInitial(recipe.name) }}</text>
+                </view>
+                <view class="pl-recipe-item__meta">
+                  <text class="pl-recipe-item__name">{{ recipe.name }}</text>
+                  <text class="pl-recipe-item__kcal">
+                    约 {{ formatEnergyPer100g(recipe.energyDensityKcalPerKg) }} kcal/100g
+                  </text>
+                </view>
+                <view
+                  class="pl-recipe-item__tag"
+                  :class="{ active: selectedStoreRecipeId === recipe.id }"
+                >
+                  <text>{{ selectedStoreRecipeId === recipe.id ? '已选' : '选择' }}</text>
+                </view>
+              </view>
+            </view>
+          </scroll-view>
+        </view>
+
+        <!-- 自有狗粮输入区块（混合 & 自有狗粮均展示） -->
+        <view v-if="feedingMode === 'kibble' || feedingMode === 'mixed'" class="pl-subblock">
+          <view class="pl-subblock__head">
+            <text class="pl-subblock__title">自有狗粮热量密度</text>
+            <view class="pl-sub-tabs">
+              <text
+                class="pl-sub-tab"
+                :class="{ active: inputMode === 'direct' }"
+                @tap="switchKibbleInputMode('direct')"
+              >直接填热量</text>
+              <text
+                class="pl-sub-tab"
+                :class="{ active: inputMode === 'atwater' }"
+                @tap="switchKibbleInputMode('atwater')"
+              >营养成分表估算</text>
+            </view>
+          </view>
+
+          <view v-if="inputMode === 'direct'" class="pl-kibble-inputs">
+            <view class="pl-input-row">
               <input
-                class="input-field"
+                class="pl-input"
                 type="digit"
                 v-model="foodInfo.energyDensity"
-                placeholder="请输入热量密度值"
+                placeholder="包装袋标示代谢能（例如 360）"
               />
-            </view>
-
-            <view class="input-item">
-              <text class="input-label">单位</text>
               <picker
                 :range="energyUnits"
                 :value="energyUnitIndex"
                 @change="onEnergyUnitChange"
               >
-                <view class="picker-button">
+                <view class="pl-unit-picker">
                   <text>{{ energyUnits[energyUnitIndex] }}</text>
-                  <text class="picker-arrow">▾</text>
+                  <SynergyIcon name="chevron" color="#74796B" :size="20" />
                 </view>
               </picker>
             </view>
           </view>
-        </view>
 
-        <!-- 阿特沃特公式模式 -->
-        <view v-if="inputMode === 'atwater'" class="input-group">
-          <view class="input-card">
-            <view class="input-item">
-              <text class="input-label">蛋白质占比 (%)</text>
-              <input
-                class="input-field"
-                type="digit"
-                v-model="foodInfo.protein"
-                placeholder="0"
-                @input="calculateAtwater"
-              />
+          <view v-else class="pl-atwater-grid">
+            <view class="pl-atwater-row">
+              <text class="pl-atwater-row__label">粗蛋白 (%)</text>
+              <input class="pl-atwater-row__input" type="digit" v-model="foodInfo.protein" placeholder="28" @input="calculateAtwater" />
             </view>
-
-            <view class="input-item">
-              <text class="input-label">脂肪占比 (%)</text>
-              <input
-                class="input-field"
-                type="digit"
-                v-model="foodInfo.fat"
-                placeholder="0"
-                @input="calculateAtwater"
-              />
+            <view class="pl-atwater-row">
+              <text class="pl-atwater-row__label">粗脂肪 (%)</text>
+              <input class="pl-atwater-row__input" type="digit" v-model="foodInfo.fat" placeholder="14" @input="calculateAtwater" />
             </view>
-
-            <view class="input-item">
-              <text class="input-label">水分 (%)</text>
-              <input
-                class="input-field"
-                type="digit"
-                v-model="foodInfo.moisture"
-                placeholder="0"
-                @input="calculateAtwater"
-              />
+            <view class="pl-atwater-row">
+              <text class="pl-atwater-row__label">水分 (%)</text>
+              <input class="pl-atwater-row__input" type="digit" v-model="foodInfo.moisture" placeholder="10" @input="calculateAtwater" />
             </view>
-
-            <view class="input-item">
-              <text class="input-label">灰分 (%)</text>
-              <input
-                class="input-field"
-                type="digit"
-                v-model="foodInfo.ash"
-                placeholder="0"
-                @input="calculateAtwater"
-              />
+            <view class="pl-atwater-row">
+              <text class="pl-atwater-row__label">粗灰分 (%)</text>
+              <input class="pl-atwater-row__input" type="digit" v-model="foodInfo.ash" placeholder="7" @input="calculateAtwater" />
             </view>
-
-            <view class="input-item">
-              <text class="input-label">纤维 (%)</text>
-              <input
-                class="input-field"
-                type="digit"
-                v-model="foodInfo.fiber"
-                placeholder="0"
-                @input="calculateAtwater"
-              />
+            <view class="pl-atwater-row">
+              <text class="pl-atwater-row__label">粗纤维 (%)</text>
+              <input class="pl-atwater-row__input" type="digit" v-model="foodInfo.fiber" placeholder="4" @input="calculateAtwater" />
             </view>
-
-            <view class="input-item readonly">
-              <text class="input-label">碳水化合物（自动）</text>
-              <input
-                class="input-field readonly"
-                type="digit"
-                :value="calculatedCarbs.toFixed(1)"
-                disabled
-              />
-            </view>
-
-            <view class="input-item readonly">
-              <text class="input-label">热量密度（自动）</text>
-              <input
-                class="input-field readonly"
-                type="digit"
-                :value="calculatedEnergy.toFixed(0)"
-                disabled
-              />
-              <text class="unit-text">kcal/100g</text>
+            <view class="pl-atwater-summary">
+              <text>推算热量密度：{{ calculatedEnergy > 0 ? Math.round(calculatedEnergy) : '--' }} kcal/100g</text>
             </view>
           </view>
-        </view>
 
-        <!-- 喂食设置 -->
-        <view class="input-group">
-          <view class="input-card">
-            <view class="input-item">
-              <text class="input-label">每天喂食次数</text>
+          <view class="pl-meals-row">
+            <text class="pl-meals-row__label">每天喂食次数</text>
+            <view class="pl-meals-row__right">
               <input
-                class="input-field"
+                class="pl-meals-input"
                 type="number"
                 v-model="foodInfo.mealsPerDay"
-                placeholder="默认2次"
+                placeholder="2"
               />
-              <text class="unit-text">次/天</text>
+              <text class="pl-meals-row__unit">顿/天</text>
             </view>
           </view>
+
+          <button class="pl-btn pl-btn--pine pl-calc-btn" @tap="validateKibbleInputs">
+            刷新喂食克数
+          </button>
         </view>
-
-        <button class="calculate-btn" @tap="calculate">开始计算</button>
-      </view>
-    </view>
-
-    <!-- 赛文鲜食计算结果与一键订购 -->
-    <view v-if="foodSource === 'fresh' && selectedDog && selectedStoreRecipe" class="section">
-      <view class="section-header">
-        <view class="step-badge step-badge--gold">3</view>
-        <text class="section-title">推荐鲜食方案</text>
       </view>
 
-      <view v-if="freshCalcLoading" class="inline-state">
-        <text class="inline-state-text">正在为 {{ selectedDog.name }} 计算每日鲜食克重...</text>
-      </view>
-
-      <view v-else-if="freshCalcError" class="inline-error">
-        <text class="inline-error-text">{{ freshCalcError }}</text>
-        <button class="retry-pill-btn" @tap="retryFreshFoodCalculation">重新计算</button>
-      </view>
-
-      <view v-else-if="freshFoodCalc" class="result-card">
-        <view class="result-top-row">
-          <text class="result-recipe-name">{{ freshFoodCalc.recipeName }}</text>
-          <text v-if="freshFoodCalc.lifeStageLabel" class="result-stage-tag">
+      <!-- ==================== 4. 喂食结果输出卡片 ==================== -->
+      <view v-if="selectedDog" class="pl-card pl-result-card">
+        <view class="pl-card__head">
+          <view class="pl-card__title-wrap">
+            <SynergyIcon name="bowl" color="#1E3A2F" :size="28" />
+            <text class="pl-card__title">今日喂食清单</text>
+          </view>
+          <text v-if="freshFoodCalc?.lifeStageLabel" class="pl-stage-tag">
             {{ freshFoodCalc.lifeStageMatched ? `已匹配 ${freshFoodCalc.lifeStageLabel}` : `${freshFoodCalc.lifeStageLabel}版` }}
           </text>
         </view>
 
-        <view class="result-item">
-          <text class="result-label">每日推荐鲜食</text>
-          <text class="result-value highlight">{{ freshFoodCalc.dailyIntakeG }} g</text>
+        <view v-if="freshCalcLoading" class="pl-state">
+          <text class="pl-state__text">正在为 {{ selectedDog.name }} 计算鲜食克重...</text>
         </view>
 
-        <view class="result-item">
-          <text class="result-label">每顿喂食重量</text>
-          <view class="result-value-group">
-            <text class="result-value highlight">{{ freshFoodCalc.perMealIntakeG }} g</text>
-            <text class="result-inline-note">每天 {{ freshFoodCalc.mealsPerDay }} 顿</text>
+        <view v-else-if="freshCalcError && feedingMode !== 'kibble'" class="pl-state">
+          <text class="pl-state__text">{{ freshCalcError }}</text>
+          <button class="pl-retry-btn" @tap="retryFreshFoodCalculation">重新计算</button>
+        </view>
+
+        <view v-else class="pl-result-rows">
+          <view
+            v-if="feedingMode === 'fresh' || feedingMode === 'mixed'"
+            class="pl-result-row pl-result-row--fresh"
+          >
+            <view class="pl-result-row__left">
+              <text class="pl-result-row__title">
+                赛文鲜食{{ selectedStoreRecipe ? `（${selectedStoreRecipe.name}）` : '' }}
+              </text>
+              <text class="pl-result-row__sub">
+                分配 {{ Math.round(freshFoodKcalBudget) }} kcal · 每天 {{ safeMealsPerDay }} 顿
+              </text>
+            </view>
+            <view class="pl-result-row__right">
+              <text class="pl-result-row__grams">{{ plannedFreshDailyG }} g/天</text>
+              <text class="pl-result-row__meal">约 {{ plannedFreshPerMealG }} g/顿</text>
+            </view>
+          </view>
+
+          <view
+            v-if="feedingMode === 'kibble' || feedingMode === 'mixed'"
+            class="pl-result-row pl-result-row--kibble"
+          >
+            <view class="pl-result-row__left">
+              <text class="pl-result-row__title">自有狗粮</text>
+              <text class="pl-result-row__sub">
+                {{
+                  kibbleKcalPer100g > 0
+                    ? `分配 ${Math.round(kibbleKcalBudget)} kcal · ${Math.round(kibbleKcalPer100g)} kcal/100g`
+                    : '填写上面狗粮热量后立刻算出克数'
+                }}
+              </text>
+            </view>
+            <view class="pl-result-row__right">
+              <text class="pl-result-row__grams">
+                {{ kibbleDailyG > 0 ? `${kibbleDailyG} g/天` : '-- g' }}
+              </text>
+              <text class="pl-result-row__meal">
+                {{ kibblePerMealG > 0 ? `约 ${kibblePerMealG} g/顿` : '待填入狗粮热量' }}
+              </text>
+            </view>
+          </view>
+
+          <view class="pl-result-row pl-result-row--treat">
+            <view class="pl-result-row__left">
+              <text class="pl-result-row__title">每日零食预算</text>
+              <text class="pl-result-row__sub">已从正餐中预扣，避免额外吃多</text>
+            </view>
+            <view class="pl-result-row__right">
+              <text class="pl-result-row__grams">{{ Math.round(effectiveTreatKcal) }} kcal</text>
+              <text class="pl-result-row__meal">约占 {{ treatSharePercent }}%</text>
+            </view>
           </view>
         </view>
 
-        <view class="result-item result-item--last">
-          <text class="result-label">每日食物热量</text>
-          <text class="result-value">{{ freshFoodCalc.dailyKcal }} kcal</text>
+        <view class="pl-result-foot">
+          <text class="pl-result-foot__text">
+            按 {{ selectedDog.name }} 当前档案与{{ isPlanApplied ? '体重管理计划' : '日常维持热量' }}推算，建议配合电子秤称量。
+          </text>
         </view>
 
-        <view v-if="freshFoodCalc.treatDeduction > 0" class="result-subnote">
-          每日总需求 {{ freshFoodCalc.totalDer }} kcal，已扣除零食 {{ freshFoodCalc.treatDeduction }} kcal
-        </view>
-
-        <view class="result-tip">
-          按 {{ selectedDog.name }} 当前体重档案与所选食谱热量密度自动换算，建议配合电子秤称量。
-        </view>
-
-        <view class="result-actions">
-          <button class="btn-order-primary" @tap="goOrderWithFreshPlan">
+        <!-- 仅从首页算饭量进入、且处于赛文鲜食模式时保留轻入口；体重 tab 进入不放订购推送 -->
+        <view
+          v-if="entryFrom !== 'weight' && feedingMode === 'fresh' && freshFoodCalc"
+          class="pl-result-actions"
+        >
+          <button class="pl-btn pl-btn--pine" @tap="goOrderWithFreshPlan">
             按此方案去订购
           </button>
-          <button class="btn-detail-secondary" @tap="goDetailWithFreshPlan">
+          <button class="pl-btn pl-btn--outline" @tap="goDetailWithFreshPlan">
             查看食谱详情
           </button>
         </view>
       </view>
-    </view>
-
-    <!-- 其他狗粮计算结果 -->
-    <view v-if="foodSource === 'other' && result" class="section">
-      <view class="section-header">
-        <view class="step-badge step-badge--gold">3</view>
-        <text class="section-title">计算结果</text>
-      </view>
-
-      <view class="result-card">
-        <view class="result-item">
-          <text class="result-label">每日热量需求</text>
-          <text class="result-value">{{ Math.round(result.dailyEnergyNeed) }} kcal</text>
-        </view>
-
-        <view class="result-item">
-          <text class="result-label">每日狗粮重量</text>
-          <text class="result-value highlight">{{ result.dailyFoodWeight.toFixed(0) }} g</text>
-        </view>
-
-        <view class="result-item result-item--last">
-          <text class="result-label">每顿狗粮重量</text>
-          <view class="result-value-group">
-            <text class="result-value highlight">{{ result.perMealFoodWeight.toFixed(0) }} g</text>
-            <text class="result-inline-note">每天 {{ foodInfo.mealsPerDay || 2 }} 顿</text>
-          </view>
-        </view>
-
-        <view class="result-tip">
-          建议使用电子秤准确称量，换粮或体重变化时请及时重新计算。
-        </view>
-      </view>
-    </view>
+    </template>
   </view>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { onLoad, onShow } from '@dcloudio/uni-app'
+import SynergyIcon from '../../components/common/SynergyIcon.vue'
 import { request, getToken } from '../../utils/api'
 import { normalizeImageUrl } from '../../utils/config'
 import { navigateToDogCreate } from '../../utils/dog-profile-entry'
@@ -422,21 +465,13 @@ interface EnergyCalculation {
   rer: number
   der: number
   finalFoodKcal: number
+  baselineFinalFoodKcal?: number
+  energySource?: 'PLAN' | 'ALGORITHM'
+  planKcal?: number | null
+  planDirection?: 'LOSS' | 'GAIN' | null
+  planStatus?: string | null
   treatDeduction: number
   isTreatCapped: boolean
-  calcDetails?: {
-    weightKg: number
-    ageMonths: number
-    sizeClass: string
-    lifeStage: string
-    stageFactor: number
-    bcsMultiplier: number
-    isNeutered: boolean
-    activityLevel: string
-    treatMode: string
-    treatLevel?: string
-    treatPercentage?: number
-  }
 }
 
 interface StoreRecipeSummary {
@@ -452,6 +487,7 @@ interface FreshFoodCalcResult {
   recipeName: string
   lifeStageLabel: string
   lifeStageMatched: boolean
+  energyDensityKcalPerKg: number
   dailyKcal: number
   totalDer: number
   treatDeduction: number
@@ -461,7 +497,6 @@ interface FreshFoodCalcResult {
 }
 
 interface FoodInfo {
-  inputMode: 'direct' | 'atwater'
   energyDensity?: number
   energyUnit?: string
   protein?: number
@@ -472,14 +507,10 @@ interface FoodInfo {
   mealsPerDay?: number
 }
 
-interface CalculationResult {
-  dailyEnergyNeed: number
-  dailyFoodWeight: number
-  perMealFoodWeight: number
-  foodCalories: number
-}
-
 const CALCULATE_PORTION_PATH = '/pages/calculate-portion/index'
+
+const entryFrom = ref<'weight' | 'home' | ''>('')
+const requestedDogId = ref('')
 
 const isLoggedIn = ref(Boolean(getToken()))
 const dogs = ref<DogProfile[]>([])
@@ -487,8 +518,18 @@ const dogsLoading = ref(false)
 const selectedDog = ref<DogProfile | null>(null)
 const selectedDogIndex = ref<number>(-1)
 
-const foodSource = ref<'fresh' | 'other'>('fresh')
+const feedingMode = ref<'mixed' | 'kibble' | 'fresh'>('fresh')
 const inputMode = ref<'direct' | 'atwater'>('direct')
+const mixedFreshPct = ref(50)
+
+const treatMode = ref<'NONE' | 'PCT5' | 'PCT10' | 'MANUAL'>('PCT5')
+const manualTreatText = ref('30')
+const treatPresetOptions: Array<{ key: 'NONE' | 'PCT5' | 'PCT10' | 'MANUAL'; label: string }> = [
+  { key: 'NONE', label: '不喂 0%' },
+  { key: 'PCT5', label: '少量 5%' },
+  { key: 'PCT10', label: '上限 10%' },
+  { key: 'MANUAL', label: '手填' },
+]
 
 const storeRecipes = ref<StoreRecipeSummary[]>([])
 const storeRecipesLoading = ref(false)
@@ -502,8 +543,7 @@ let freshCalcRequestSeq = 0
 let hasInitialized = false
 
 const foodInfo = ref<FoodInfo>({
-  inputMode: 'direct',
-  energyDensity: undefined,
+  energyDensity: 360,
   energyUnit: 'kcal/100g',
   protein: undefined,
   fat: undefined,
@@ -513,27 +553,137 @@ const foodInfo = ref<FoodInfo>({
   mealsPerDay: 2,
 })
 
-const energyUnits = [
-  'kcal/100g',
-  'kJ/100g',
-  'kcal/kg',
-  'kJ/kg',
-  'kcal/cup',
-]
+const energyUnits = ['kcal/100g', 'kJ/100g', 'kcal/kg', 'kJ/kg']
 const energyUnitIndex = ref<number>(0)
-
-const result = ref<CalculationResult | null>(null)
 const energyCalculation = ref<EnergyCalculation | null>(null)
-
-const calculatedCarbs = ref<number>(0)
 const calculatedEnergy = ref<number>(0)
 
 const selectedStoreRecipe = computed<StoreRecipeSummary | null>(() => {
   if (!selectedStoreRecipeId.value) return null
-  return (
-    storeRecipes.value.find((item) => item.id === selectedStoreRecipeId.value) ||
-    null
-  )
+  return storeRecipes.value.find((item) => item.id === selectedStoreRecipeId.value) || null
+})
+
+const isPlanApplied = computed(() => energyCalculation.value?.energySource === 'PLAN')
+
+const planHeroBadgeText = computed(() => {
+  if (!energyCalculation.value) return '档案热量'
+  if (energyCalculation.value.energySource === 'PLAN') {
+    if (energyCalculation.value.planStatus === 'MAINTENANCE') return '维持计划生效'
+    return energyCalculation.value.planDirection === 'GAIN' ? '增重计划生效' : '减重计划生效'
+  }
+  return '档案原热量'
+})
+
+const grossTargetKcal = computed(() => calculateDER())
+
+const baselineDiffText = computed(() => {
+  const ec = energyCalculation.value
+  if (!ec || ec.energySource !== 'PLAN' || typeof ec.baselineFinalFoodKcal !== 'number') {
+    return ''
+  }
+  const baselineGross = ec.baselineFinalFoodKcal + (ec.treatDeduction || 0)
+  const diff = Math.round((ec.der || 0) - baselineGross)
+  if (diff === 0) return '与原维持量持平'
+  return `较原维持 ${diff > 0 ? `+${diff}` : diff} kcal`
+})
+
+const effectiveTreatKcal = computed(() => {
+  const total = grossTargetKcal.value
+  if (total <= 0) return 0
+  if (treatMode.value === 'NONE') return 0
+  if (treatMode.value === 'PCT5') return Math.round(total * 0.05)
+  if (treatMode.value === 'PCT10') return Math.round(total * 0.1)
+  const manual = Number(manualTreatText.value)
+  if (!Number.isFinite(manual) || manual <= 0) return 0
+  return Math.min(manual, total)
+})
+
+const treatSharePercent = computed(() => {
+  const total = grossTargetKcal.value
+  if (total <= 0) return 0
+  return Math.min(100, Math.round((effectiveTreatKcal.value / total) * 100))
+})
+
+const isTreatOverCap = computed(() => treatSharePercent.value > 10)
+
+const netFoodKcal = computed(() => Math.max(0, grossTargetKcal.value - effectiveTreatKcal.value))
+
+const freshFoodKcalBudget = computed(() => {
+  if (feedingMode.value === 'fresh') return netFoodKcal.value
+  if (feedingMode.value === 'kibble') return 0
+  return (netFoodKcal.value * mixedFreshPct.value) / 100
+})
+
+const kibbleKcalBudget = computed(() => {
+  if (feedingMode.value === 'kibble') return netFoodKcal.value
+  if (feedingMode.value === 'fresh') return 0
+  return (netFoodKcal.value * (100 - mixedFreshPct.value)) / 100
+})
+
+const freshSharePercent = computed(() => {
+  const total = grossTargetKcal.value
+  if (total <= 0 || feedingMode.value === 'kibble') return 0
+  return Math.round((freshFoodKcalBudget.value / total) * 100)
+})
+
+const kibbleSharePercent = computed(() => {
+  if (feedingMode.value === 'fresh') return 0
+  return Math.max(0, 100 - freshSharePercent.value - treatSharePercent.value)
+})
+
+const safeMealsPerDay = computed(() => {
+  const raw = Number(foodInfo.value.mealsPerDay)
+  if (Number.isFinite(raw) && raw >= 1) return Math.round(raw)
+  return selectedDog.value?.mealsPerDay || 2
+})
+
+const kibbleKcalPer100g = computed(() => {
+  if (inputMode.value === 'direct') {
+    const val = Number(foodInfo.value.energyDensity)
+    if (!Number.isFinite(val) || val <= 0) return 0
+    return normalizeEnergyDensity(val, foodInfo.value.energyUnit || 'kcal/100g')
+  }
+  return calculatedEnergy.value > 0 ? calculatedEnergy.value : 0
+})
+
+const kibbleDailyG = computed(() => {
+  if (kibbleKcalPer100g.value <= 0 || kibbleKcalBudget.value <= 0) return 0
+  return Math.round((kibbleKcalBudget.value / kibbleKcalPer100g.value) * 100)
+})
+
+const kibblePerMealG = computed(() =>
+  kibbleDailyG.value > 0 ? Math.round(kibbleDailyG.value / safeMealsPerDay.value) : 0,
+)
+
+const plannedFreshDailyG = computed(() => {
+  const calc = freshFoodCalc.value
+  if (!calc || freshFoodKcalBudget.value <= 0) return 0
+  if (calc.energyDensityKcalPerKg > 0) {
+    return Math.round((freshFoodKcalBudget.value / calc.energyDensityKcalPerKg) * 1000)
+  }
+  if (calc.dailyKcal > 0 && calc.dailyIntakeG > 0) {
+    return Math.round((freshFoodKcalBudget.value / calc.dailyKcal) * calc.dailyIntakeG)
+  }
+  return calc.dailyIntakeG
+})
+
+const plannedFreshPerMealG = computed(() =>
+  plannedFreshDailyG.value > 0
+    ? Math.round(plannedFreshDailyG.value / safeMealsPerDay.value)
+    : 0,
+)
+
+onLoad((options: any) => {
+  const dogParam = Array.isArray(options?.dogId) ? options.dogId[0] : options?.dogId
+  const fromParam = Array.isArray(options?.from) ? options.from[0] : options?.from
+  if (typeof dogParam === 'string' && dogParam) {
+    requestedDogId.value = dogParam
+  }
+  entryFrom.value = fromParam === 'weight' ? 'weight' : fromParam === 'home' ? 'home' : ''
+  if (entryFrom.value === 'weight') {
+    feedingMode.value = 'mixed'
+  }
+  uni.setNavigationBarTitle({ title: '控重喂食规划' })
 })
 
 onMounted(async () => {
@@ -546,9 +696,6 @@ onMounted(async () => {
   await Promise.all(tasks)
 })
 
-/**
- * 从登录页或建档页返回时同步最新登录状态与狗狗档案
- */
 onShow(() => {
   const loggedInNow = Boolean(getToken())
   if (!loggedInNow) {
@@ -563,9 +710,7 @@ onShow(() => {
 
   const wasLoggedOut = !isLoggedIn.value
   isLoggedIn.value = true
-
   if (!hasInitialized) return
-
   if (wasLoggedOut || dogs.value.length === 0 || hasInitialized) {
     void loadDogs()
   }
@@ -589,20 +734,16 @@ async function loadDogs(): Promise<void> {
   if (!getToken()) return
   dogsLoading.value = true
   try {
-    const res = await request({
-      url: '/dogs',
-      method: 'GET',
-      quiet: true,
-    })
-
+    const res = await request({ url: '/dogs', method: 'GET', quiet: true })
     if (res.code === 0 && res.data) {
       const list: DogProfile[] = Array.isArray(res.data) ? res.data : []
       dogs.value = list
-
       if (list.length > 0) {
-        const cachedDogId = String(uni.getStorageSync('dogId') || '')
-        const currentSelectedId = selectedDog.value?.id || cachedDogId
-        const matchIndex = list.findIndex((dog) => dog.id === currentSelectedId)
+        const preferred =
+          requestedDogId.value ||
+          selectedDog.value?.id ||
+          String(uni.getStorageSync('dogId') || '')
+        const matchIndex = list.findIndex((dog) => dog.id === preferred)
         await selectDog(matchIndex >= 0 ? matchIndex : 0)
       } else {
         selectedDog.value = null
@@ -617,10 +758,7 @@ async function loadDogs(): Promise<void> {
       isLoggedIn.value = false
       return
     }
-    uni.showToast({
-      title: '加载狗狗档案失败',
-      icon: 'none',
-    })
+    uni.showToast({ title: '加载狗狗档案失败', icon: 'none' })
   } finally {
     dogsLoading.value = false
   }
@@ -637,7 +775,6 @@ async function loadStoreRecipes(): Promise<void> {
       quiet: true,
       suppressErrorToast: true,
     })
-
     if (res.code === 0 && res.data) {
       const rawList = Array.isArray(res.data.data)
         ? res.data.data
@@ -654,62 +791,44 @@ async function loadStoreRecipes(): Promise<void> {
           seriesId: item.seriesId || undefined,
         }))
 
-      if (storeRecipes.value.length > 0) {
-        const stillExists = storeRecipes.value.some(
-          (item) => item.id === selectedStoreRecipeId.value,
-        )
-        if (!stillExists) {
-          selectedStoreRecipeId.value = storeRecipes.value[0].id
-        }
-        if (foodSource.value === 'fresh' && selectedDog.value) {
-          void calculateFreshFoodPortion()
-        }
+      if (!selectedStoreRecipeId.value && storeRecipes.value.length > 0) {
+        selectedStoreRecipeId.value = storeRecipes.value[0].id
+      }
+      if (selectedDog.value && selectedStoreRecipe.value && !freshFoodCalc.value) {
+        void calculateFreshFoodPortion()
       }
     } else {
-      storeRecipesError.value = '加载本店鲜食失败，请稍后重试'
+      storeRecipesError.value = '鲜食列表加载失败'
     }
-  } catch (err) {
-    console.error('[CalculatePortion] Failed to load store recipes:', err)
-    storeRecipesError.value = '网络不太顺畅，暂时无法加载鲜食列表'
+  } catch {
+    storeRecipesError.value = '鲜食列表加载失败'
   } finally {
     storeRecipesLoading.value = false
   }
 }
 
-function onDogPickerChange(e: any): void {
-  if (dogs.value.length === 0) {
-    goToCreateDog()
-    return
-  }
-
-  const index = Number(e.detail.value)
-  if (Number.isFinite(index) && index >= 0 && index < dogs.value.length) {
-    void selectDog(index)
-  }
+async function onDogPickerChange(e: any): Promise<void> {
+  const index = Number(e?.detail?.value)
+  if (!Number.isFinite(index) || index < 0 || index >= dogs.value.length) return
+  await selectDog(index)
 }
 
 async function selectDog(index: number): Promise<void> {
   const dog = dogs.value[index]
   if (!dog) return
-
   selectedDogIndex.value = index
   selectedDog.value = dog
-  result.value = null
-  energyCalculation.value = null
-
   if (dog.mealsPerDay && dog.mealsPerDay > 0) {
     foodInfo.value.mealsPerDay = dog.mealsPerDay
   }
-
   try {
     uni.setStorageSync('dogId', dog.id)
-  } catch (err) {
+  } catch {
     // ignore storage errors
   }
 
   await loadEnergyCalculation()
-
-  if (foodSource.value === 'fresh' && selectedStoreRecipe.value) {
+  if (selectedStoreRecipe.value) {
     await calculateFreshFoodPortion()
   }
 }
@@ -717,7 +836,6 @@ async function selectDog(index: number): Promise<void> {
 async function loadEnergyCalculation(): Promise<void> {
   if (!selectedDog.value) return
   const dogId = selectedDog.value.id
-
   try {
     const res = await request({
       url: `/dogs/${dogId}/energy-calculation`,
@@ -725,7 +843,6 @@ async function loadEnergyCalculation(): Promise<void> {
       quiet: true,
       suppressErrorToast: true,
     })
-
     if (res.code === 0 && res.data && selectedDog.value?.id === dogId) {
       energyCalculation.value = res.data
     }
@@ -734,16 +851,32 @@ async function loadEnergyCalculation(): Promise<void> {
   }
 }
 
-function switchFoodSource(source: 'fresh' | 'other'): void {
-  if (foodSource.value === source) return
-  foodSource.value = source
+function selectTreatPreset(key: 'NONE' | 'PCT5' | 'PCT10' | 'MANUAL'): void {
+  treatMode.value = key
+}
 
-  if (source === 'fresh') {
-    if (storeRecipes.value.length === 0 && !storeRecipesLoading.value) {
-      void loadStoreRecipes()
-    } else if (selectedDog.value && selectedStoreRecipe.value && !freshFoodCalc.value) {
-      void calculateFreshFoodPortion()
-    }
+function onManualTreatInput(e: any): void {
+  manualTreatText.value = String(e?.detail?.value ?? '')
+}
+
+function switchFeedingMode(mode: 'mixed' | 'kibble' | 'fresh'): void {
+  feedingMode.value = mode
+  if ((mode === 'fresh' || mode === 'mixed') && storeRecipes.value.length === 0) {
+    void loadStoreRecipes()
+  } else if (
+    (mode === 'fresh' || mode === 'mixed') &&
+    selectedDog.value &&
+    selectedStoreRecipe.value &&
+    !freshFoodCalc.value
+  ) {
+    void calculateFreshFoodPortion()
+  }
+}
+
+function onMixedSliderChange(e: any): void {
+  const val = Number(e?.detail?.value)
+  if (Number.isFinite(val)) {
+    mixedFreshPct.value = Math.min(90, Math.max(10, Math.round(val)))
   }
 }
 
@@ -768,6 +901,7 @@ async function calculateFreshFoodPortion(): Promise<void> {
     let recipeName = recipe.name
     let lifeStageLabel = ''
     let lifeStageMatched = false
+    let energyDensityKcalPerKg = Number(recipe.energyDensityKcalPerKg) || 0
 
     try {
       const detailRes: any = await request({
@@ -777,13 +911,12 @@ async function calculateFreshFoodPortion(): Promise<void> {
         quiet: true,
         suppressErrorToast: true,
       })
-
       if (requestSeq !== freshCalcRequestSeq) return
-
       if (detailRes?.code === 0 && detailRes.data) {
-        matchedRecipeId =
-          String(detailRes.data.selectedRecipeId || detailRes.data.id || recipe.id)
+        matchedRecipeId = String(detailRes.data.selectedRecipeId || detailRes.data.id || recipe.id)
         recipeName = String(detailRes.data.name || recipe.name)
+        energyDensityKcalPerKg =
+          Number(detailRes.data.energyDensityKcalPerKg) || energyDensityKcalPerKg
         lifeStageLabel = String(detailRes.data.selectedLifeStageLabel || '')
         const matchInfo = detailRes.data.lifeStageMatch
         const matchType = String(matchInfo?.matchType || '').toUpperCase()
@@ -796,8 +929,8 @@ async function calculateFreshFoodPortion(): Promise<void> {
             matchType !== 'LEGACY',
         )
       }
-    } catch (detailErr) {
-      console.warn('[CalculatePortion] Recipe life-stage match fallback:', detailErr)
+    } catch {
+      // ignore life stage lookup error
     }
 
     const calcRes: any = await request({
@@ -807,7 +940,6 @@ async function calculateFreshFoodPortion(): Promise<void> {
       quiet: true,
       suppressErrorToast: true,
     })
-
     if (requestSeq !== freshCalcRequestSeq) return
 
     if (calcRes?.code === 0 && calcRes.data) {
@@ -816,13 +948,18 @@ async function calculateFreshFoodPortion(): Promise<void> {
       const perMealIntakeG = Math.round(Number(data.perMealIntakeG) || 0)
       const dailyIntakeG =
         Math.round(Number(data.dailyIntakeG) || 0) || perMealIntakeG * mealsPerDay
+      const dailyKcal = Math.round(Number(data.finalFoodKcal || data.totalDer) || calculateDER())
+      if (energyDensityKcalPerKg <= 0 && dailyIntakeG > 0 && dailyKcal > 0) {
+        energyDensityKcalPerKg = Math.round((dailyKcal / dailyIntakeG) * 1000)
+      }
 
       freshFoodCalc.value = {
         matchedRecipeId,
         recipeName,
         lifeStageLabel,
         lifeStageMatched,
-        dailyKcal: Math.round(Number(data.finalFoodKcal || data.totalDer) || calculateDER()),
+        energyDensityKcalPerKg,
+        dailyKcal,
         totalDer: Math.round(Number(data.totalDer) || calculateDER()),
         treatDeduction: Math.round(Number(data.treatDeduction) || 0),
         dailyIntakeG,
@@ -833,9 +970,8 @@ async function calculateFreshFoodPortion(): Promise<void> {
       freshFoodCalc.value = null
       freshCalcError.value = '饭量计算失败，请稍后重试'
     }
-  } catch (err) {
+  } catch {
     if (requestSeq !== freshCalcRequestSeq) return
-    console.error('[CalculatePortion] Failed to calc fresh food portion:', err)
     freshFoodCalc.value = null
     if (!getToken()) {
       isLoggedIn.value = false
@@ -881,16 +1017,13 @@ function getRecipeInitial(name?: string): string {
   return trimmed ? trimmed.slice(0, 1) : '鲜'
 }
 
-// 切换其他狗粮输入模式
-function switchMode(mode: 'direct' | 'atwater'): void {
+function switchKibbleInputMode(mode: 'direct' | 'atwater'): void {
   inputMode.value = mode
-  foodInfo.value.inputMode = mode
-  result.value = null
 }
 
 function onEnergyUnitChange(e: any): void {
-  energyUnitIndex.value = e.detail.value
-  foodInfo.value.energyUnit = energyUnits[e.detail.value]
+  energyUnitIndex.value = Number(e?.detail?.value) || 0
+  foodInfo.value.energyUnit = energyUnits[energyUnitIndex.value]
 }
 
 function calculateAtwater(): void {
@@ -899,16 +1032,8 @@ function calculateAtwater(): void {
   const moisture = Number(foodInfo.value.moisture) || 0
   const ash = Number(foodInfo.value.ash) || 0
   const fiber = Number(foodInfo.value.fiber) || 0
-
-  calculatedCarbs.value = Math.max(0, 100 - protein - fat - moisture - ash - fiber)
-
-  const energyPer100g =
-    protein * 4 +
-    fat * 9 +
-    calculatedCarbs.value * 4 +
-    fiber * 0
-
-  calculatedEnergy.value = energyPer100g
+  const carbs = Math.max(0, 100 - protein - fat - moisture - ash - fiber)
+  calculatedEnergy.value = protein * 4 + fat * 9 + carbs * 4
 }
 
 function normalizeEnergyDensity(value: number, unit: string): number {
@@ -917,764 +1042,770 @@ function normalizeEnergyDensity(value: number, unit: string): number {
     'kJ/100g': 1 / 4.184,
     'kcal/kg': 1 / 10,
     'kJ/kg': 1 / 41.84,
-    'kcal/cup': 1 / 10,
   }
-
-  const factor = conversions[unit] || 1
-  return value * factor
+  return value * (conversions[unit] || 1)
 }
 
 function calculateDER(): number {
   if (!selectedDog.value) return 0
-
-  if (energyCalculation.value) {
-    return energyCalculation.value.der
-  }
-
-  if (selectedDog.value.der) {
-    return selectedDog.value.der
-  }
-
+  if (energyCalculation.value) return energyCalculation.value.der
+  if (selectedDog.value.der) return selectedDog.value.der
   const weight = selectedDog.value.currentWeightKg || 0
   if (weight <= 0) return 0
-
   const rer = 70 * Math.pow(weight, 0.75)
   const multiplier = selectedDog.value.isNeutered ? 1.6 : 1.8
   return Math.round(rer * multiplier)
 }
 
-function calculateAge(birthday?: string): string {
-  if (!birthday) return '年龄未填'
-  const birth = new Date(birthday)
-  if (Number.isNaN(birth.getTime())) return '年龄未填'
-
-  const now = new Date()
-  const months = Math.max(
-    0,
-    Math.floor((now.getTime() - birth.getTime()) / (1000 * 60 * 60 * 24 * 30)),
-  )
-
-  if (months < 12) {
-    return `${months}个月`
-  }
-  const years = Math.floor(months / 12)
-  return `${years}岁`
-}
-
-function calculate(): void {
+function validateKibbleInputs(): void {
   if (!isLoggedIn.value) {
     goToLogin()
     return
   }
-
   if (!selectedDog.value) {
-    uni.showToast({
-      title: '请先选择狗狗',
-      icon: 'none',
-    })
+    uni.showToast({ title: '请先选择狗狗', icon: 'none' })
     return
   }
-
+  const weight = selectedDog.value.currentWeightKg || 0
+  if (!Number.isFinite(weight) || weight <= 0) {
+    uni.showToast({ title: '当前体重数据异常，请先完善狗狗档案', icon: 'none' })
+    return
+  }
+  const rawMeals = foodInfo.value.mealsPerDay
+  const parsedMeals =
+    rawMeals === undefined || rawMeals === null || String(rawMeals).trim() === ''
+      ? 2
+      : Number(rawMeals)
+  if (!Number.isFinite(parsedMeals) || parsedMeals < 1) {
+    uni.showToast({ title: '请输入每天喂食次数（至少1次）', icon: 'none' })
+    return
+  }
   if (inputMode.value === 'direct') {
-    if (!foodInfo.value.energyDensity || foodInfo.value.energyDensity <= 0) {
-      uni.showToast({
-        title: '请输入有效的热量密度',
-        icon: 'none',
-      })
+    if (!foodInfo.value.energyDensity || Number(foodInfo.value.energyDensity) <= 0) {
+      uni.showToast({ title: '请输入有效的狗粮热量密度', icon: 'none' })
       return
     }
   } else {
     calculateAtwater()
-
-    const protein = Number(foodInfo.value.protein) || 0
-    const fat = Number(foodInfo.value.fat) || 0
-    const moisture = Number(foodInfo.value.moisture) || 0
-    const ash = Number(foodInfo.value.ash) || 0
-    const fiber = Number(foodInfo.value.fiber) || 0
-
-    const total = protein + fat + moisture + ash + fiber
-
-    if (total > 100) {
-      uni.showToast({
-        title: '营养成分总和不能超过100%',
-        icon: 'none',
-      })
-      return
-    }
-
-    const hasValidInput = protein > 0 || fat > 0 || moisture > 0 || ash > 0 || fiber > 0
-
-    if (!hasValidInput) {
-      uni.showToast({
-        title: '请至少填写一项营养成分',
-        icon: 'none',
-      })
-      return
-    }
-
-    if (calculatedEnergy.value <= 0) {
-      uni.showToast({
-        title: '营养成分数据无效，请检查输入',
-        icon: 'none',
-      })
+    const total =
+      (Number(foodInfo.value.protein) || 0) +
+      (Number(foodInfo.value.fat) || 0) +
+      (Number(foodInfo.value.moisture) || 0) +
+      (Number(foodInfo.value.ash) || 0) +
+      (Number(foodInfo.value.fiber) || 0)
+    if (total > 100 || calculatedEnergy.value <= 0) {
+      uni.showToast({ title: '请核对营养成分占比，总和不能超过 100%', icon: 'none' })
       return
     }
   }
-
-  const dailyEnergyNeed = calculateDER()
-  if (!Number.isFinite(dailyEnergyNeed) || dailyEnergyNeed <= 0) {
-    uni.showToast({
-      title: '当前体重数据异常，请先完善狗狗档案',
-      icon: 'none',
-    })
-    return
-  }
-
-  const rawMealsInput = foodInfo.value.mealsPerDay
-  const parsedMeals =
-    rawMealsInput === undefined ||
-    rawMealsInput === null ||
-    String(rawMealsInput).trim() === ''
-      ? 2
-      : Number(rawMealsInput)
-  if (!Number.isFinite(parsedMeals) || parsedMeals < 1) {
-    uni.showToast({
-      title: '请输入每天喂食次数（至少1次）',
-      icon: 'none',
-    })
-    return
-  }
-  const mealsPerDay = Math.round(parsedMeals)
-
-  let foodCalories: number
-  if (inputMode.value === 'direct') {
-    foodCalories = normalizeEnergyDensity(
-      foodInfo.value.energyDensity!,
-      foodInfo.value.energyUnit!,
-    )
-  } else {
-    foodCalories = calculatedEnergy.value
-  }
-
-  const dailyFoodWeight = (dailyEnergyNeed / foodCalories) * 100
-  const perMealFoodWeight = dailyFoodWeight / mealsPerDay
-
-  result.value = {
-    dailyEnergyNeed,
-    dailyFoodWeight,
-    perMealFoodWeight,
-    foodCalories,
-  }
+  uni.showToast({ title: '已按最新配比更新喂食克数', icon: 'none' })
 }
 </script>
 
-<style scoped>
-.container {
+<style scoped lang="scss">
+.planner-page {
   min-height: 100vh;
-  background-color: #f0f3e9;
-  padding: 24rpx;
-  padding-bottom: calc(56rpx + env(safe-area-inset-bottom));
+  background: #f0f3e9;
+  padding: 24rpx 24rpx calc(56rpx + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 20rpx;
   box-sizing: border-box;
 }
 
-.section {
-  background: #fbfcf7;
-  border: 1rpx solid #e5e8d4;
-  border-radius: 24rpx;
-  padding: 28rpx 26rpx;
-  margin-bottom: 24rpx;
-  box-shadow: 0 8rpx 28rpx rgba(30, 46, 36, 0.05);
+.pl-card {
+  background: #ffffff;
+  border-radius: 26rpx;
+  padding: 26rpx 24rpx;
+  border: 1rpx solid #e3e7dc;
 }
 
-.section-header {
-  display: flex;
-  align-items: center;
-  gap: 14rpx;
-  margin-bottom: 22rpx;
-}
-
-.step-badge {
-  width: 40rpx;
-  height: 40rpx;
-  border-radius: 20rpx;
-  background: #1e3a2f;
-  color: #f3eddd;
-  font-size: 24rpx;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.step-badge--gold {
-  background: #f6efe0;
-  border: 1rpx solid #e2cfa6;
-  color: #8a6b33;
-}
-
-.section-title {
-  font-size: 30rpx;
-  font-weight: 700;
-  color: #26261f;
-}
-
-/* 温和引导卡（未登录 / 无档案） */
-.guide-box {
+.pl-guide {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12rpx;
-  padding: 36rpx 24rpx;
-  background: #f2f4ea;
-  border: 1rpx solid #dde3cd;
-  border-radius: 20rpx;
-}
-
-.guide-title {
-  font-size: 30rpx;
-  font-weight: 700;
-  color: #26261f;
-}
-
-.guide-desc {
-  font-size: 24rpx;
-  color: #6b6653;
   text-align: center;
-  line-height: 1.6;
+  padding: 48rpx 32rpx;
+  gap: 14rpx;
 }
 
-.guide-btn {
-  margin-top: 12rpx;
-  padding: 0 44rpx;
-  height: 76rpx;
-  line-height: 76rpx;
-  font-size: 28rpx;
-  font-weight: 600;
-  color: #f3eddd;
-  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
-  border: 1rpx solid rgba(216, 188, 133, 0.55);
-  border-radius: 999rpx;
-}
-
-.guide-btn::after {
-  border: none;
-}
-
-/* 狗狗选择器 */
-.dog-selector {
-  margin-bottom: 20rpx;
-}
-
-.selector-button {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  background: #f2f4ea;
-  border: 1rpx solid #dde3cd;
-  border-radius: 16rpx;
-  padding: 22rpx 24rpx;
-}
-
-.selector-text {
-  font-size: 28rpx;
-  font-weight: 600;
-  color: #26261f;
-}
-
-.selector-arrow {
-  font-size: 24rpx;
-  color: #6b6653;
-}
-
-/* 狗狗信息卡片 */
-.dog-info-card {
-  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
-  border: 1rpx solid rgba(216, 188, 133, 0.35);
-  border-radius: 20rpx;
-  padding: 26rpx;
-  color: #f3eddd;
-}
-
-.dog-name-row {
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-  margin-bottom: 8rpx;
-}
-
-.dog-name {
+.pl-guide__title {
   font-size: 32rpx;
   font-weight: 700;
-  color: #f3eddd;
+  color: #22241e;
 }
 
-.dog-gender {
-  font-size: 28rpx;
-  font-weight: 700;
+.pl-guide__desc {
+  font-size: 25rpx;
+  line-height: 1.55;
+  color: #74796b;
 }
 
-.dog-gender.male {
-  color: #d8bc85;
+.pl-state {
+  padding: 28rpx 16rpx;
+  text-align: center;
 }
 
-.dog-gender.female {
-  color: #e4b59f;
+.pl-state__text {
+  font-size: 25rpx;
+  color: #74796b;
 }
 
-.dog-breed {
-  font-size: 24rpx;
-  color: rgba(243, 237, 221, 0.82);
-  margin-bottom: 12rpx;
-  display: block;
+/* 顶部深松绿能量卡 */
+.pl-hero {
+  background: linear-gradient(155deg, #1e3a2f 0%, #2b5243 100%);
+  border-radius: 28rpx;
+  padding: 28rpx 26rpx;
+  color: #ffffff;
 }
 
-.dog-stats {
+.pl-hero__top {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 10rpx;
-}
-
-.stat-text,
-.stat-dot {
-  font-size: 24rpx;
-  color: rgba(243, 237, 221, 0.88);
-}
-
-.daily-energy {
-  display: flex;
-  align-items: baseline;
   justify-content: space-between;
-  margin-top: 18rpx;
-  padding-top: 18rpx;
-  border-top: 1rpx solid rgba(216, 188, 133, 0.28);
+  gap: 12rpx;
 }
 
-.energy-label {
-  font-size: 24rpx;
-  color: rgba(243, 237, 221, 0.86);
-}
-
-.energy-value {
-  font-size: 34rpx;
-  font-weight: 700;
-  color: #f1dfb6;
-}
-
-/* 顶层口粮切换（赛文鲜食 / 其他狗粮） */
-.source-tabs {
-  display: flex;
-  background: #eef2e4;
-  border: 1rpx solid #dde3cd;
-  border-radius: 999rpx;
-  padding: 6rpx;
-  margin-bottom: 22rpx;
-}
-
-.source-tab {
-  flex: 1;
-  text-align: center;
-  padding: 16rpx 12rpx;
-  font-size: 28rpx;
-  font-weight: 600;
-  color: #6b6653;
-  border-radius: 999rpx;
-}
-
-.source-tab.active {
-  background: #1e3a2f;
-  color: #f3eddd;
-  box-shadow: 0 4rpx 12rpx rgba(30, 58, 47, 0.16);
-}
-
-/* 赛文鲜食选择面板 */
-.panel-hint {
-  display: block;
-  font-size: 24rpx;
-  color: #6b6653;
-  line-height: 1.5;
-  margin-bottom: 18rpx;
-}
-
-.inline-state {
-  padding: 36rpx 20rpx;
-  text-align: center;
-}
-
-.inline-state-text {
-  font-size: 26rpx;
-  color: #6b6653;
-}
-
-.inline-error {
-  padding: 28rpx 20rpx;
-  background: #fdf2ef;
-  border: 1rpx solid #efd3cb;
-  border-radius: 18rpx;
-  display: flex;
-  flex-direction: column;
+.pl-dog-pill {
+  display: inline-flex;
   align-items: center;
+  gap: 8rpx;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.pl-dog-pill__name {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.pl-dog-pill__wt {
+  font-size: 22rpx;
+  color: #d5e4da;
+}
+
+.pl-plan-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.pl-plan-badge--active {
+  background: #a88342;
+}
+
+.pl-plan-badge__text {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.pl-hero__kcal-row {
+  margin-top: 22rpx;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
   gap: 16rpx;
 }
 
-.inline-error-text {
-  font-size: 26rpx;
-  color: #b4553f;
-  text-align: center;
+.pl-hero__label {
+  display: block;
+  font-size: 23rpx;
+  color: #c8dacd;
 }
 
-.retry-pill-btn {
-  height: 64rpx;
-  line-height: 64rpx;
-  padding: 0 36rpx;
-  border-radius: 999rpx;
-  background: #1e3a2f;
-  color: #f3eddd;
-  font-size: 24rpx;
-  font-weight: 600;
-}
-
-.retry-pill-btn::after {
-  border: none;
-}
-
-.store-recipe-scroll {
-  max-height: 520rpx;
-}
-
-.store-recipe-list {
-  display: flex;
-  flex-direction: column;
-  gap: 14rpx;
-}
-
-.store-recipe-item {
-  display: flex;
-  align-items: center;
-  gap: 18rpx;
-  padding: 16rpx 18rpx;
-  background: #f2f4ea;
-  border: 2rpx solid #dde3cd;
-  border-radius: 18rpx;
-}
-
-.store-recipe-item.selected {
-  background: #eef4ec;
-  border-color: #1e3a2f;
-}
-
-.store-recipe-thumb {
-  width: 84rpx;
-  height: 84rpx;
-  border-radius: 14rpx;
-  background: #e5e8d4;
-  flex-shrink: 0;
-}
-
-.store-recipe-thumb-placeholder {
-  width: 84rpx;
-  height: 84rpx;
-  border-radius: 14rpx;
-  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.thumb-initial {
-  font-size: 32rpx;
-  font-weight: 700;
-  color: #f3eddd;
-}
-
-.store-recipe-meta {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6rpx;
-}
-
-.store-recipe-name {
-  font-size: 28rpx;
-  font-weight: 600;
-  color: #26261f;
-  line-height: 1.35;
-}
-
-.store-recipe-energy {
-  font-size: 22rpx;
-  color: #6b6653;
-}
-
-.store-recipe-check {
-  padding: 8rpx 20rpx;
-  border-radius: 999rpx;
-  background: #fbfcf7;
-  border: 1rpx solid #dde3cd;
-  flex-shrink: 0;
-}
-
-.store-recipe-check.active {
-  background: #1e3a2f;
-  border-color: #1e3a2f;
-}
-
-.store-recipe-check-text {
-  font-size: 22rpx;
-  font-weight: 600;
-  color: #6b6653;
-}
-
-.store-recipe-check.active .store-recipe-check-text {
-  color: #f3eddd;
-}
-
-/* 其他狗粮子模式切换 */
-.mode-tabs {
-  display: flex;
-  background: #f2f4ea;
-  border: 1rpx solid #dde3cd;
-  border-radius: 14rpx;
-  padding: 6rpx;
-  margin-bottom: 20rpx;
-}
-
-.tab {
-  flex: 1;
-  text-align: center;
-  padding: 14rpx 12rpx;
-  font-size: 24rpx;
-  color: #6b6653;
-  border-radius: 10rpx;
-}
-
-.tab.active {
-  background: #fbfcf7;
-  color: #1e3a2f;
-  font-weight: 700;
-  box-shadow: 0 2rpx 8rpx rgba(30, 46, 36, 0.08);
-}
-
-/* 输入组 */
-.input-group {
-  margin-bottom: 20rpx;
-}
-
-.input-card {
-  background: #f2f4ea;
-  border: 1rpx solid #dde3cd;
-  border-radius: 18rpx;
-  padding: 20rpx;
-}
-
-.input-item {
-  display: flex;
-  align-items: center;
-  margin-bottom: 18rpx;
-}
-
-.input-item:last-child {
-  margin-bottom: 0;
-}
-
-.input-label {
-  font-size: 26rpx;
-  color: #6b6653;
-  width: 230rpx;
-  flex-shrink: 0;
-}
-
-.input-field {
-  flex: 1;
-  background: #fbfcf7;
-  border: 1rpx solid #dde3cd;
-  border-radius: 12rpx;
-  padding: 16rpx 20rpx;
-  font-size: 28rpx;
-  color: #26261f;
-}
-
-.input-field.readonly {
-  background: #e9ede0;
-  color: #6b6653;
-}
-
-.picker-button {
-  flex: 1;
-  background: #fbfcf7;
-  border: 1rpx solid #dde3cd;
-  border-radius: 12rpx;
-  padding: 16rpx 20rpx;
-  font-size: 28rpx;
-  color: #26261f;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.picker-arrow {
-  font-size: 24rpx;
-  color: #8c8670;
-}
-
-.unit-text {
-  font-size: 24rpx;
-  color: #8c8670;
-  margin-left: 12rpx;
-}
-
-/* 计算按钮 */
-.calculate-btn {
-  width: 100%;
-  height: 88rpx;
-  line-height: 88rpx;
-  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
-  border: 1rpx solid rgba(216, 188, 133, 0.55);
-  color: #f3eddd;
-  border-radius: 999rpx;
-  font-size: 30rpx;
-  font-weight: 700;
-  margin-top: 8rpx;
-}
-
-.calculate-btn::after {
-  border: none;
-}
-
-/* 结果卡片（柔和香槟金底，高对比度易读） */
-.result-card {
-  background: linear-gradient(160deg, #fdf8ee 0%, #f6efe0 100%);
-  border: 1rpx solid #e2cfa6;
-  border-radius: 20rpx;
-  padding: 28rpx 26rpx;
-}
-
-.result-top-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12rpx;
-  padding-bottom: 20rpx;
-  margin-bottom: 20rpx;
-  border-bottom: 1rpx solid rgba(176, 141, 79, 0.25);
-}
-
-.result-recipe-name {
-  font-size: 30rpx;
-  font-weight: 700;
-  color: #26261f;
-}
-
-.result-stage-tag {
-  font-size: 22rpx;
-  font-weight: 600;
-  color: #8a6b33;
-  background: #fbfcf7;
-  border: 1rpx solid #e2cfa6;
-  padding: 6rpx 16rpx;
-  border-radius: 999rpx;
-}
-
-.result-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20rpx;
-  padding-bottom: 20rpx;
-  border-bottom: 1rpx solid rgba(176, 141, 79, 0.2);
-}
-
-.result-item--last {
-  margin-bottom: 0;
-  padding-bottom: 0;
-  border-bottom: none;
-}
-
-.result-label {
-  font-size: 26rpx;
-  color: #5b5645;
-}
-
-.result-value-group {
+.pl-hero__num-wrap {
   display: flex;
   align-items: baseline;
+  gap: 8rpx;
+  margin-top: 4rpx;
+}
+
+.pl-hero__num {
+  font-size: 56rpx;
+  font-weight: 700;
+  line-height: 1;
+  color: #ffffff;
+}
+
+.pl-hero__unit {
+  font-size: 24rpx;
+  color: #d5e4da;
+}
+
+.pl-hero__diff {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.pl-hero__diff-text {
+  font-size: 23rpx;
+  color: #fbf5e8;
+}
+
+.pl-hero__meals {
+  font-size: 22rpx;
+  color: #c8dacd;
+}
+
+/* 三色能量条 */
+.pl-bar-wrap {
+  margin-top: 22rpx;
+}
+
+.pl-bar {
+  height: 16rpx;
+  border-radius: 999rpx;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.16);
+  display: flex;
+}
+
+.pl-bar__seg {
+  height: 100%;
+  transition: width 0.2s ease;
+}
+
+.pl-bar__seg--fresh {
+  background: #6cc28e;
+}
+
+.pl-bar__seg--kibble {
+  background: #d8b36a;
+}
+
+.pl-bar__seg--treat {
+  background: #ee964b;
+}
+
+.pl-legend {
+  margin-top: 12rpx;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18rpx;
+}
+
+.pl-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.pl-legend__dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+}
+
+.pl-legend__dot--fresh {
+  background: #6cc28e;
+}
+
+.pl-legend__dot--kibble {
+  background: #d8b36a;
+}
+
+.pl-legend__dot--treat {
+  background: #ee964b;
+}
+
+.pl-legend__text {
+  font-size: 22rpx;
+  color: #e4ede7;
+}
+
+/* 卡片头 */
+.pl-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16rpx;
+}
+
+.pl-card__title-wrap {
+  display: flex;
+  align-items: center;
   gap: 10rpx;
 }
 
-.result-value {
-  font-size: 32rpx;
+.pl-card__title {
+  font-size: 29rpx;
   font-weight: 700;
-  color: #26261f;
+  color: #22241e;
 }
 
-.result-value.highlight {
-  font-size: 40rpx;
-  color: #b4553f;
-}
-
-.result-inline-note {
-  font-size: 22rpx;
-  color: #8a6b33;
-}
-
-.result-subnote {
-  margin-top: 16rpx;
-  font-size: 22rpx;
-  color: #8a6b33;
-  line-height: 1.5;
-}
-
-.result-tip {
-  font-size: 24rpx;
-  color: #6b6653;
-  line-height: 1.6;
-  margin-top: 20rpx;
-  padding: 16rpx 18rpx;
-  background: rgba(251, 252, 247, 0.82);
-  border: 1rpx solid rgba(226, 207, 166, 0.7);
-  border-radius: 14rpx;
-}
-
-.result-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 14rpx;
-  margin-top: 24rpx;
-}
-
-.btn-order-primary {
-  width: 100%;
-  height: 88rpx;
-  line-height: 88rpx;
-  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
-  border: 1rpx solid rgba(216, 188, 133, 0.6);
-  color: #f3eddd;
-  border-radius: 999rpx;
-  font-size: 30rpx;
-  font-weight: 700;
-}
-
-.btn-order-primary::after {
-  border: none;
-}
-
-.btn-detail-secondary {
-  width: 100%;
-  height: 78rpx;
-  line-height: 78rpx;
-  background: #fbfcf7;
-  border: 1rpx solid #dde3cd;
+.pl-card__sub {
+  font-size: 23rpx;
+  font-weight: 600;
   color: #1e3a2f;
-  border-radius: 999rpx;
+}
+
+.pl-treat-tabs {
+  display: flex;
+  gap: 10rpx;
+}
+
+.pl-treat-tab {
+  flex: 1;
+  text-align: center;
+  padding: 14rpx 6rpx;
+  border-radius: 16rpx;
+  background: #f3f5ee;
+  border: 1rpx solid transparent;
+}
+
+.pl-treat-tab.active {
+  background: #fbf5e8;
+  border-color: #a88342;
+}
+
+.pl-treat-tab__text {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #22241e;
+}
+
+.pl-treat-manual {
+  margin-top: 16rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 16rpx;
+  background: #f3f5ee;
+}
+
+.pl-treat-manual__label {
+  font-size: 24rpx;
+  color: #4f5448;
+}
+
+.pl-treat-manual__input {
+  width: 180rpx;
+  text-align: right;
   font-size: 28rpx;
+  font-weight: 700;
+  color: #22241e;
+}
+
+.pl-warn-box {
+  margin-top: 14rpx;
+  padding: 14rpx 16rpx;
+  border-radius: 16rpx;
+  background: #fef5ea;
+  display: flex;
+  align-items: flex-start;
+  gap: 10rpx;
+}
+
+.pl-warn-box__text {
+  flex: 1;
+  font-size: 23rpx;
+  line-height: 1.5;
+  color: #b0651a;
+}
+
+/* 模式 tabs */
+.pl-mode-tabs {
+  display: flex;
+  padding: 6rpx;
+  border-radius: 999rpx;
+  background: #ecefe6;
+  gap: 6rpx;
+}
+
+.pl-mode-tab {
+  flex: 1;
+  height: 70rpx;
+  border-radius: 999rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+}
+
+.pl-mode-tab.active {
+  background: #1e3a2f;
+}
+
+.pl-mode-tab__text {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #74796b;
+}
+
+.pl-mode-tab.active .pl-mode-tab__text {
+  color: #ffffff;
+}
+
+.pl-split-box {
+  margin-top: 20rpx;
+  padding: 18rpx 18rpx;
+  border-radius: 20rpx;
+  background: #f3f5ee;
+}
+
+.pl-split-box__head,
+.pl-split-box__sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 23rpx;
+  color: #4f5448;
+}
+
+.pl-split-box__val {
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.pl-subblock {
+  margin-top: 22rpx;
+}
+
+.pl-subblock__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12rpx;
+}
+
+.pl-subblock__title {
+  display: block;
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #22241e;
+  margin-bottom: 10rpx;
+}
+
+.pl-sub-tabs {
+  display: flex;
+  gap: 12rpx;
+}
+
+.pl-sub-tab {
+  font-size: 23rpx;
+  color: #74796b;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background: #f3f5ee;
+}
+
+.pl-sub-tab.active {
+  color: #1e3a2f;
+  background: #eaf2ee;
   font-weight: 600;
 }
 
-.btn-detail-secondary::after {
+.pl-recipe-scroll {
+  max-height: 360rpx;
+}
+
+.pl-recipe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.pl-recipe-item {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  padding: 14rpx 16rpx;
+  border-radius: 18rpx;
+  background: #f8faf6;
+  border: 1rpx solid transparent;
+}
+
+.pl-recipe-item.selected {
+  background: #eaf2ee;
+  border-color: #1e3a2f;
+}
+
+.pl-recipe-item__img,
+.pl-recipe-item__placeholder {
+  width: 76rpx;
+  height: 76rpx;
+  border-radius: 14rpx;
+  flex-shrink: 0;
+}
+
+.pl-recipe-item__placeholder {
+  background: #dde5dc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.pl-recipe-item__meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.pl-recipe-item__name {
+  display: block;
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #22241e;
+}
+
+.pl-recipe-item__kcal {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #74796b;
+}
+
+.pl-recipe-item__tag {
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: #ffffff;
+  font-size: 22rpx;
+  color: #74796b;
+}
+
+.pl-recipe-item__tag.active {
+  background: #1e3a2f;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.pl-input-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.pl-input {
+  flex: 1;
+  background: #f3f5ee;
+  border-radius: 16rpx;
+  padding: 16rpx 20rpx;
+  font-size: 27rpx;
+  color: #22241e;
+}
+
+.pl-unit-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 16rpx;
+  background: #f3f5ee;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.pl-atwater-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.pl-atwater-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  background: #f3f5ee;
+}
+
+.pl-atwater-row__label {
+  font-size: 24rpx;
+  color: #4f5448;
+}
+
+.pl-atwater-row__input {
+  width: 160rpx;
+  text-align: right;
+  font-size: 26rpx;
+  color: #22241e;
+}
+
+.pl-atwater-summary {
+  padding: 10rpx 16rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.pl-meals-row {
+  margin-top: 14rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 16rpx;
+  background: #f3f5ee;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pl-meals-row__label {
+  font-size: 25rpx;
+  color: #4f5448;
+}
+
+.pl-meals-row__right {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.pl-meals-input {
+  width: 90rpx;
+  text-align: right;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.pl-meals-row__unit {
+  font-size: 24rpx;
+  color: #74796b;
+}
+
+.pl-calc-btn {
+  margin-top: 16rpx;
+  width: 100%;
+}
+
+/* 结果卡 */
+.pl-stage-tag {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #2c6e49;
+  background: #eaf5ee;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+}
+
+.pl-result-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.pl-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 18rpx 18rpx;
+  border-radius: 18rpx;
+  background: #f3f5ee;
+}
+
+.pl-result-row--fresh {
+  background: #eaf2ee;
+}
+
+.pl-result-row--kibble {
+  background: #fbf5e8;
+}
+
+.pl-result-row__left {
+  flex: 1;
+  min-width: 0;
+}
+
+.pl-result-row__title {
+  display: block;
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #22241e;
+}
+
+.pl-result-row__sub {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #74796b;
+}
+
+.pl-result-row__right {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.pl-result-row__grams {
+  display: block;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.pl-result-row__meal {
+  display: block;
+  margin-top: 2rpx;
+  font-size: 22rpx;
+  color: #74796b;
+}
+
+.pl-result-foot {
+  margin-top: 14rpx;
+}
+
+.pl-result-foot__text {
+  font-size: 22rpx;
+  line-height: 1.5;
+  color: #74796b;
+}
+
+.pl-result-actions {
+  margin-top: 18rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.pl-btn {
+  width: 100%;
+  height: 82rpx;
+  line-height: 82rpx;
+  border-radius: 999rpx;
+  font-size: 27rpx;
+  font-weight: 600;
+  text-align: center;
+  border: none;
+}
+
+.pl-btn::after {
+  border: none;
+}
+
+.pl-btn--pine {
+  background: #1e3a2f;
+  color: #ffffff;
+}
+
+.pl-btn--outline {
+  background: #ffffff;
+  color: #1e3a2f;
+  border: 1rpx solid #cbd5cc;
+}
+
+.pl-retry-btn {
+  margin-top: 12rpx;
+  display: inline-flex;
+  padding: 0 24rpx;
+  height: 60rpx;
+  line-height: 60rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  background: #eaf2ee;
+  color: #1e3a2f;
   border: none;
 }
 </style>

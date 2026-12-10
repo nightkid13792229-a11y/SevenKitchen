@@ -80,6 +80,7 @@ import { WeightRecordService } from '../../application/weight-record/weight-reco
 import { WeightGoalPlanService } from '../../application/weight-goal-plan/weight-goal-plan.service';
 import { OrderService } from '../../application/order/order.service';
 import { CreateWeightRecordDto } from '../dto/weight-record/create-weight-record.dto';
+import { UpdateWeightRecordDto } from '../dto/weight-record/update-weight-record.dto';
 import {
   WeightRecordResponseDto,
   WeightRecordListResponseDto,
@@ -1076,7 +1077,45 @@ export class DogsController {
       dogId,
     });
 
-    return ApiResponseDto.success(this.mapWeightRecordToDto(record));
+    const planFeedback = await this.tryLoadLatestWeightFeedback(
+      user.customerId,
+      dogId,
+    );
+
+    return ApiResponseDto.success(
+      this.mapWeightRecordToDto(record, planFeedback),
+    );
+  }
+
+  @Put('weight-records/:recordId')
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Update a weight record' })
+  @ApiSecurity('X-Customer-Id')
+  @ApiParam({ name: 'recordId', description: 'Weight record ID' })
+  @ApiBody({ type: UpdateWeightRecordDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Weight record updated successfully',
+    type: WeightRecordResponseDto,
+  })
+  async updateWeightRecord(
+    @Param('recordId') recordId: string,
+    @Body() dto: UpdateWeightRecordDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<WeightRecordResponseDto>> {
+    const record = await this.weightRecordService.update(
+      user.customerId,
+      recordId,
+      dto,
+    );
+    const planFeedback = await this.tryLoadLatestWeightFeedback(
+      user.customerId,
+      record.dogId,
+    );
+
+    return ApiResponseDto.success(
+      this.mapWeightRecordToDto(record, planFeedback),
+    );
   }
 
   @Get(':dogId/weight-records')
@@ -1155,7 +1194,25 @@ export class DogsController {
     return ApiResponseDto.success(this.mapWeightRecordToDto(record));
   }
 
-  private mapWeightRecordToDto(record: any): WeightRecordResponseDto {
+  private async tryLoadLatestWeightFeedback(
+    customerId: string,
+    dogId: string,
+  ): Promise<Record<string, any> | null> {
+    try {
+      const plan = await this.weightGoalPlanService.getCurrentPlan(
+        customerId,
+        dogId,
+      );
+      return plan?.lastWeighInFeedback ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private mapWeightRecordToDto(
+    record: any,
+    planFeedback: Record<string, any> | null = null,
+  ): WeightRecordResponseDto {
     return {
       id: record.id,
       dogId: record.dogId,
@@ -1164,6 +1221,7 @@ export class DogsController {
       note: record.note,
       syncedToProfile: record.syncedToProfile,
       createdAt: record.createdAt.toISOString(),
+      ...(planFeedback ? { planFeedback } : {}),
     };
   }
 
@@ -1445,18 +1503,35 @@ export class DogsController {
       true, // includeDetails
     );
 
+    const override = await this.weightGoalPlanService.applyActivePlanOverride(
+      dogId,
+      calcResult.finalFoodKcal + calcResult.treatDeduction,
+      calcResult.treatDeduction,
+    );
+    const baselineDailyIntakeG = Math.round(calcResult.dailyIntakeG || 0);
+    const dailyIntakeG =
+      recipe.energyDensityKcalPerKg > 0
+        ? Math.round((override.finalFoodKcal / recipe.energyDensityKcalPerKg) * 1000)
+        : baselineDailyIntakeG;
+
     // 5. Build response
     const response = {
       rer: calcResult.rer,
-      totalDer: calcResult.der,
-      finalFoodKcal: calcResult.finalFoodKcal,
+      totalDer: override.grossKcal,
+      finalFoodKcal: override.finalFoodKcal,
+      baselineFinalFoodKcal: Math.round(calcResult.finalFoodKcal),
       treatDeduction: calcResult.treatDeduction,
       isTreatCapped: calcResult.isTreatCapped,
-      dailyIntakeG: calcResult.dailyIntakeG || 0,
-      perMealIntakeG: calcResult.dailyIntakeG
-        ? Math.round(calcResult.dailyIntakeG / dog.mealsPerDay)
+      dailyIntakeG,
+      baselineDailyIntakeG,
+      perMealIntakeG: dailyIntakeG
+        ? Math.round(dailyIntakeG / dog.mealsPerDay)
         : 0,
       mealsPerDay: dog.mealsPerDay,
+      energySource: override.source,
+      planKcal: override.planKcal,
+      planDirection: override.direction ?? null,
+      planStatus: override.status ?? null,
       calcDetails: calcResult.calcDetails || {},
     };
 
@@ -1571,9 +1646,12 @@ export class DogsController {
       rer: calcResult.rer,
       der: override.grossKcal,
       finalFoodKcal: override.finalFoodKcal,
+      baselineFinalFoodKcal: calcResult.finalFoodKcal,
       // 告诉前端这个数字是哪来的，页面才能显示「按减重计划」
       energySource: override.source,
       planKcal: override.planKcal,
+      planDirection: override.direction ?? null,
+      planStatus: override.status ?? null,
       treatDeduction: calcResult.treatDeduction,
       isTreatCapped: calcResult.isTreatCapped,
       calcDetails: calcResult.calcDetails || {},

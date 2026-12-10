@@ -14,6 +14,7 @@ import {
   Min,
   IsString,
   MaxLength,
+  IsBoolean,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { OrderType } from '../../../domain';
@@ -624,6 +625,11 @@ export class CyclesPricingPreviewRequestDto {
   @IsOptional()
   @IsUUID()
   addressId?: string;
+
+  @ApiPropertyOptional({ description: '是否暂按原档案维持热量试算（撤回本次体重计划覆盖）' })
+  @IsOptional()
+  @IsBoolean()
+  useBaselineEnergy?: boolean;
 }
 
 const GUEST_SIZE_CODES = ['SMALL', 'MEDIUM', 'LARGE'] as const;

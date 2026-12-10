@@ -2723,6 +2723,7 @@ export class OrderService {
     dogId: string;
     recipeId: string;
     addressId?: string | null;
+    useBaselineEnergy?: boolean;
   }) {
     const dog = await this.dogRepository.findById(dto.dogId);
     if (!dog) {
@@ -2744,13 +2745,22 @@ export class OrderService {
       throw new BadRequestException('食谱缺少能量密度，无法计算报价');
     }
 
-    const dailyIntakeG = await this.computeDogDailyIntakeForRecipe(dog, recipe);
+    const intakeDetail = await this.computeDogDailyIntakeDetailForRecipe(
+      dog,
+      recipe,
+      dto.useBaselineEnergy === true,
+    );
+    const dailyIntakeG = intakeDetail?.dailyIntakeG ?? null;
     if (!dailyIntakeG || dailyIntakeG <= 0) {
       throw new BadRequestException('无法计算狗狗每日喂食量，请检查狗狗档案');
     }
 
     const mealsPerDay = Math.max(1, Math.floor(Number(dog.mealsPerDay) || 2));
     const perMealG = Math.max(30, Math.round(dailyIntakeG / mealsPerDay));
+    const baselinePerMealG =
+      intakeDetail?.baselineDailyIntakeG && intakeDetail.baselineDailyIntakeG > 0
+        ? Math.max(30, Math.round(intakeDetail.baselineDailyIntakeG / mealsPerDay))
+        : perMealG;
     const minOrderWeightG = Number(globalConfig.minOrderWeightG || 1000);
 
     const cycles = await Promise.all(
@@ -2787,6 +2797,14 @@ export class OrderService {
       dailyIntakeG: perMealG * mealsPerDay,
       rawDailyIntakeG: dailyIntakeG,
       perMealG,
+      baselineDailyIntakeG: baselinePerMealG * mealsPerDay,
+      baselinePerMealG,
+      finalFoodKcal: intakeDetail?.finalFoodKcal ?? null,
+      baselineFinalFoodKcal: intakeDetail?.baselineFinalFoodKcal ?? null,
+      energySource: intakeDetail?.energySource ?? 'ALGORITHM',
+      planKcal: intakeDetail?.planKcal ?? null,
+      planDirection: intakeDetail?.planDirection ?? null,
+      planStatus: intakeDetail?.planStatus ?? null,
       mealsPerDay,
       minOrderWeightG,
       cycle15DiscountRate: normalizeCycleDiscountRate(
@@ -3004,10 +3022,20 @@ export class OrderService {
     return { globalConfig, pricingRecipeItems };
   }
 
-  private async computeDogDailyIntakeForRecipe(
+  private async computeDogDailyIntakeDetailForRecipe(
     dog: Dog,
     recipe: { energyDensityKcalPerKg?: number | null },
-  ): Promise<number | null> {
+    useBaselineEnergy = false,
+  ): Promise<{
+    dailyIntakeG: number;
+    baselineDailyIntakeG: number;
+    finalFoodKcal: number;
+    baselineFinalFoodKcal: number;
+    energySource: 'PLAN' | 'ALGORITHM';
+    planKcal: number | null;
+    planDirection: string | null;
+    planStatus: string | null;
+  } | null> {
     const weightKg = Number((dog as any)?.currentWeightKg);
     if (
       !dog ||
@@ -3027,17 +3055,59 @@ export class OrderService {
         recipe.energyDensityKcalPerKg,
         await this.loadDogBreed(dog.breedId),
       );
-      const finalKcal = await this.resolvePlanAwareFinalKcal(
-        dog.id,
-        dogCalcResult,
-      );
-      return calculateDailyIntakeG(
-        finalKcal,
+      const baselineFinalFoodKcal = dogCalcResult.finalFoodKcal;
+      const baselineDailyIntakeG = calculateDailyIntakeG(
+        baselineFinalFoodKcal,
         recipe.energyDensityKcalPerKg,
       );
+
+      if (!this.weightGoalPlanService) {
+        return {
+          dailyIntakeG: baselineDailyIntakeG,
+          baselineDailyIntakeG,
+          finalFoodKcal: Math.round(baselineFinalFoodKcal),
+          baselineFinalFoodKcal: Math.round(baselineFinalFoodKcal),
+          energySource: 'ALGORITHM',
+          planKcal: null,
+          planDirection: null,
+          planStatus: null,
+        };
+      }
+
+      const override = await this.weightGoalPlanService.applyActivePlanOverride(
+        dog.id,
+        baselineFinalFoodKcal + dogCalcResult.treatDeduction,
+        dogCalcResult.treatDeduction,
+      );
+      const activeFinalFoodKcal = useBaselineEnergy
+        ? baselineFinalFoodKcal
+        : override.finalFoodKcal;
+      const dailyIntakeG = calculateDailyIntakeG(
+        activeFinalFoodKcal,
+        recipe.energyDensityKcalPerKg,
+      );
+
+      return {
+        dailyIntakeG,
+        baselineDailyIntakeG,
+        finalFoodKcal: Math.round(activeFinalFoodKcal),
+        baselineFinalFoodKcal: Math.round(baselineFinalFoodKcal),
+        energySource: override.source,
+        planKcal: override.planKcal,
+        planDirection: override.direction ?? null,
+        planStatus: override.status ?? null,
+      };
     } catch {
       return null;
     }
+  }
+
+  private async computeDogDailyIntakeForRecipe(
+    dog: Dog,
+    recipe: { energyDensityKcalPerKg?: number | null },
+  ): Promise<number | null> {
+    const detail = await this.computeDogDailyIntakeDetailForRecipe(dog, recipe, false);
+    return detail ? detail.dailyIntakeG : null;
   }
 
   private buildDiscountedPricingResult(

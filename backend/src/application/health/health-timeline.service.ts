@@ -161,16 +161,29 @@ export class HealthTimelineService {
   ): Promise<HealthTimelineResponse> {
     const dog = await this.requireOwnedDog(customerId, dogId);
 
-    const [medical, checkups, vaccines, antibodyTests, weights] =
-      await Promise.all([
-        this.prisma.medicalRecord.findMany({ where: { dogId } }),
-        this.prisma.checkupRecord.findMany({ where: { dogId } }),
-        this.prisma.vaccineRecord.findMany({ where: { dogId } }),
-        this.prisma.antibodyTestRecord?.findMany
-          ? this.prisma.antibodyTestRecord.findMany({ where: { dogId } })
-          : Promise.resolve([]),
-        this.prisma.weightRecord.findMany({ where: { dogId } }),
-      ]);
+    const [
+      medical,
+      checkups,
+      vaccines,
+      antibodyTests,
+      weights,
+      weightGoalPlans,
+    ] = await Promise.all([
+      this.prisma.medicalRecord.findMany({ where: { dogId } }),
+      this.prisma.checkupRecord.findMany({ where: { dogId } }),
+      this.prisma.vaccineRecord.findMany({ where: { dogId } }),
+      this.prisma.antibodyTestRecord?.findMany
+        ? this.prisma.antibodyTestRecord.findMany({ where: { dogId } })
+        : Promise.resolve([]),
+      this.prisma.weightRecord.findMany({ where: { dogId } }),
+      this.prisma.weightGoalPlan?.findMany
+        ? this.prisma.weightGoalPlan.findMany({
+            where: { dogId },
+            include: { adjustments: { orderBy: { createdAt: 'desc' } } },
+            orderBy: { startDate: 'desc' },
+          })
+        : Promise.resolve([]),
+    ]);
 
     const events: HealthTimelineEvent[] = [
       ...medical.map((record) => ({
@@ -225,6 +238,7 @@ export class HealthTimelineService {
         title: `${record.weightKg} kg`,
         detail: record.note || '',
       })),
+      ...buildWeightPlanTimelineEvents(weightGoalPlans),
     ]
 
     // 2026-10-02：**饮食偏好的变更不再进时间线**。
@@ -644,4 +658,122 @@ export function formatAntibodyResultLabel(result?: string | null): string {
   if (result === 'PASS') return '合格';
   if (result === 'FAIL') return '不合格';
   return '待兽医判读';
+}
+
+function formatWeightAdjustmentTitle(
+  reason: string,
+  dirLabel: string,
+  energyAfter: number,
+): string {
+  switch (reason) {
+    case 'RATE_TOO_SLOW':
+      return `调整${dirLabel}热量至 ${energyAfter} 千卡`;
+    case 'RATE_TOO_FAST':
+      return `放缓${dirLabel}热量至 ${energyAfter} 千卡`;
+    case 'GOAL_REACHED':
+      return `达成目标体重，转入维持期（${energyAfter} 千卡）`;
+    case 'MAINTENANCE_UNDERSHOOT':
+      return `维持期继续掉重，上调热量至 ${energyAfter} 千卡`;
+    case 'MAINTENANCE_REBOUND':
+      return `维持期体重回升，微调至 ${energyAfter} 千卡`;
+    case 'MANUAL_FINETUNE':
+      return `微调每日热量至 ${energyAfter} 千卡`;
+    case 'MANUAL':
+      return `手动调整${dirLabel}热量至 ${energyAfter} 千卡`;
+    case 'RESUMED':
+      return `恢复${dirLabel}热量覆盖（${energyAfter} 千卡）`;
+    case 'FLOOR_REACHED':
+      return `接近安全热量底线，保持 ${energyAfter} 千卡`;
+    default:
+      return `${dirLabel}计划热量调整至 ${energyAfter} 千卡`;
+  }
+}
+
+export function buildWeightPlanTimelineEvents(plans: any[]): HealthTimelineEvent[] {
+  const events: HealthTimelineEvent[] = [];
+  for (const plan of plans || []) {
+    if (!plan) continue;
+    const dirLabel = plan.direction === 'GAIN' ? '增重' : '减重';
+    const startDateText = toDateText(plan.startDate || plan.createdAt);
+    if (startDateText) {
+      const oldestAdj = plan.adjustments?.length
+        ? plan.adjustments[plan.adjustments.length - 1]
+        : null;
+      const startKcal = oldestAdj?.energyBefore ?? plan.currentKcal;
+      events.push({
+        id: `wgp-start-${plan.id}`,
+        type: 'weight',
+        date: startDateText,
+        title: `开启${dirLabel}计划（目标 ${plan.targetWeightKg} kg）`,
+        detail: [
+          plan.startWeightKg != null ? `起始 ${plan.startWeightKg} kg` : '',
+          startKcal != null ? `日热量 ${startKcal} 千卡` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      });
+    }
+
+    for (const adj of plan.adjustments || []) {
+      const adjDateText = toDateText(adj.createdAt);
+      if (!adjDateText) continue;
+      const kcalDetail =
+        adj.energyBefore != null && adj.energyBefore !== adj.energyAfter
+          ? `${adj.energyBefore} → ${adj.energyAfter} 千卡`
+          : '';
+      events.push({
+        id: `wgp-adj-${adj.id}`,
+        type: 'weight',
+        date: adjDateText,
+        title: formatWeightAdjustmentTitle(adj.reason, dirLabel, adj.energyAfter),
+        detail: [
+          kcalDetail,
+          adj.weightKg != null ? `体重 ${adj.weightKg} kg` : '',
+          adj.note || '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      });
+    }
+
+    if (plan.status === 'PAUSED' && plan.pausedAt) {
+      const pausedText = toDateText(plan.pausedAt);
+      if (pausedText) {
+        events.push({
+          id: `wgp-pause-${plan.id}`,
+          type: 'weight',
+          date: pausedText,
+          title: `${dirLabel}计划已暂停`,
+          detail: plan.pausedReason || '暂按基础维持热量估算',
+        });
+      }
+    }
+
+    if (plan.status === 'COMPLETED' && plan.completedAt) {
+      const completedText = toDateText(plan.completedAt);
+      if (completedText) {
+        events.push({
+          id: `wgp-complete-${plan.id}`,
+          type: 'weight',
+          date: completedText,
+          title: `${dirLabel}与维持计划已圆满结项`,
+          detail: `目标体重 ${plan.targetWeightKg} kg`,
+        });
+      }
+    }
+
+    if (plan.status === 'CANCELLED' && plan.cancelledAt) {
+      const cancelledText = toDateText(plan.cancelledAt);
+      if (cancelledText) {
+        events.push({
+          id: `wgp-cancel-${plan.id}`,
+          type: 'weight',
+          date: cancelledText,
+          title: `已结束${dirLabel}计划`,
+          detail: '后续按基础每日需要量估算喂食',
+        });
+      }
+    }
+  }
+  return events;
 }

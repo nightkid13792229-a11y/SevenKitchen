@@ -18,13 +18,49 @@ export type WeightGoalPlanStatus =
   | 'COMPLETED'
   | 'CANCELLED'
 
-export type WeightGoalIntensityKey = 'STANDARD' | 'GENTLE' | 'GENTLER'
+export type WeightGoalIntensityKey = 'STANDARD' | 'GENTLE' | 'GENTLER' | 'CUSTOM'
+
+export interface WeighInFeedbackView {
+  assessmentType:
+    | 'first_record'
+    | 'good'
+    | 'loss_slow'
+    | 'loss_fast'
+    | 'gain_slow'
+    | 'gain_fast'
+    | 'limit_reached'
+    | 'goal_reached'
+    | 'maintenance_undershoot'
+    | 'maintenance_rebound'
+  tag: string
+  title: string
+  summary: string
+  currentKcal: number
+  suggestedKcal: number
+  suggestedStatus: 'ACTIVE' | 'MAINTENANCE'
+  reason: string | null
+  ratePercentPerWeek: number | null
+  requiresDecision: boolean
+  onTrack: boolean
+  status: 'pending' | 'resolved_info'
+  weighInDate?: string
+  weightKg?: number
+}
 
 export interface WeightGoalPlanView {
   id: string
   dogId: string
   direction: WeightGoalDirection
   status: WeightGoalPlanStatus
+  isApplied: boolean
+  intensityKey: WeightGoalIntensityKey
+  maintenanceKcal: number
+  pendingAdjustment: WeighInFeedbackView | null
+  lastWeighInFeedback: WeighInFeedbackView | null
+  remindEnabled: boolean
+  remindHour: number
+  remindWechatQuota: number
+  weighInCycleDays: number
 
   startWeightKg: number
   startBcsScore: number
@@ -128,13 +164,68 @@ export const weightGoalPlanApi = {
   create: (
     dogId: string,
     data: {
+      direction?: 'LOSS' | 'GAIN'
       targetWeightKg?: number
       intensity?: WeightGoalIntensityKey
+      isApplied?: boolean
       screening?: Record<string, boolean>
     },
   ) =>
     request<WeightGoalPlanView>({
       url: `/dogs/${dogId}/weight-goal-plan`,
+      method: 'POST',
+      data,
+    }),
+
+  setApplied: (dogId: string, applied: boolean) =>
+    request<WeightGoalPlanView>({
+      url: `/dogs/${dogId}/weight-goal-plan/applied`,
+      method: 'PUT',
+      data: { applied },
+    }),
+
+  updateCustomKcal: (
+    dogId: string,
+    data: {
+      intensity?: WeightGoalIntensityKey
+      stepDeltaPct?: number
+      targetKcal?: number
+    },
+  ) =>
+    request<WeightGoalPlanView>({
+      url: `/dogs/${dogId}/weight-goal-plan/kcal`,
+      method: 'PUT',
+      data,
+    }),
+
+  resolveWeighInDecision: (
+    dogId: string,
+    data: {
+      decision: 'ACCEPT' | 'KEEP' | 'FINETUNE'
+      intensity?: WeightGoalIntensityKey
+      stepDeltaPct?: number
+      targetKcal?: number
+    },
+  ) =>
+    request<WeightGoalPlanView>({
+      url: `/dogs/${dogId}/weight-goal-plan/weigh-in-decision`,
+      method: 'POST',
+      data,
+    }),
+
+  updateReminder: (
+    dogId: string,
+    data: { enabled: boolean; hour?: number },
+  ) =>
+    request<WeightGoalPlanView>({
+      url: `/dogs/${dogId}/weight-goal-plan/reminder`,
+      method: 'PUT',
+      data,
+    }),
+
+  subscribeReminder: (dogId: string, data: { accepted: boolean }) =>
+    request<WeightGoalPlanView>({
+      url: `/dogs/${dogId}/weight-goal-plan/reminder/subscribe`,
       method: 'POST',
       data,
     }),

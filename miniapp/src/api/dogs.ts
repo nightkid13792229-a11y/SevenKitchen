@@ -556,4 +556,6 @@ export const dogApi = {
     }),
   createWeightRecord: (dogId: string, data: Record<string, any>) =>
     request({ url: `/dogs/${dogId}/weight-records`, method: 'POST', data }),
+  updateWeightRecord: (recordId: string, data: Record<string, any>) =>
+    request({ url: `/dogs/weight-records/${recordId}`, method: 'PUT', data }),
 }

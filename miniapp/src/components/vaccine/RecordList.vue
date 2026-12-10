@@ -5,7 +5,9 @@
       <view class="vk-records__bar" />
       <text class="vk-records__title">接种记录</text>
       <text v-if="entries.length > 0" class="vk-records__meta">{{ entries.length }} 条</text>
-      <text class="vk-records__backfill" @tap="onBackfill">补记老针 ›</text>
+      <view class="vk-records__backfill" @tap="onBackfill">
+        <text class="vk-records__backfill-text">＋ 补记以前打过的针</text>
+      </view>
     </view>
 
     <!-- 待核对轻提示 -->
@@ -348,9 +350,19 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
 
 .vk-records__backfill {
   margin-left: auto;
-  font-size: $vk-font-sub;
+  display: inline-flex;
+  align-items: center;
+  padding: 8rpx 20rpx;
+  border-radius: 999rpx;
+  background: $vk-backfill-bg;
+  border: 1px solid $vk-backfill-border;
+}
+
+.vk-records__backfill-text {
+  font-size: 24rpx;
   font-weight: 600;
-  color: $vk-brand;
+  color: $vk-backfill-fg;
+  line-height: 1.3;
 }
 
 .vk-records__card {

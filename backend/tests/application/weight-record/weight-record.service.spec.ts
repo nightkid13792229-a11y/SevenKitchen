@@ -38,6 +38,7 @@ describe('WeightRecordService', () => {
   const createMocks = () => ({
     weightRecordRepo: {
       create: jest.fn(),
+      update: jest.fn(),
       findById: jest.fn(),
       findByDogId: jest.fn(),
       delete: jest.fn(),
@@ -58,6 +59,7 @@ describe('WeightRecordService', () => {
     // 阶段 B1-5：称重后要触发计划的自动校正
     weightGoalPlanService: {
       applyWeighIn: jest.fn().mockResolvedValue(undefined),
+      recalibrateAfterWeightMutation: jest.fn().mockResolvedValue(undefined),
     },
   });
 
@@ -280,5 +282,73 @@ describe('WeightRecordService', () => {
         weightKg: 6.5,
       }),
     ).resolves.toEqual(record);
+  });
+
+  it('编辑体重记录会更新数据、按需同步档案体重并重算体重管理计划', async () => {
+    const mocks = createMocks();
+    const dog = createDog();
+    const existing = {
+      id: 'record-1',
+      dogId: dog.id,
+      recordDate: new Date('2026-04-06'),
+      weightKg: 6.5,
+      note: null,
+      syncedToProfile: false,
+      createdAt: new Date('2026-04-06T12:00:00.000Z'),
+    };
+    const updated = {
+      ...existing,
+      weightKg: 6.2,
+      note: '早起空腹',
+      syncedToProfile: true,
+    };
+
+    mocks.weightRecordRepo.findById.mockResolvedValue(existing);
+    mocks.dogRepo.findById.mockResolvedValue(dog);
+    mocks.weightRecordRepo.update.mockResolvedValue(updated);
+
+    const service = new WeightRecordService(
+      mocks.weightRecordRepo as any,
+      mocks.dogRepo as any,
+      mocks.prismaDogRepo as any,
+      mocks.weightGoalPlanService as any,
+    );
+
+    const result = await service.update('customer-1', 'record-1', {
+      weightKg: 6.2,
+      note: '早起空腹',
+      syncedToProfile: true,
+    });
+
+    expect(result.weightKg).toBe(6.2);
+    expect(mocks.dogRepo.save).toHaveBeenCalled();
+    expect(mocks.weightGoalPlanService.recalibrateAfterWeightMutation).toHaveBeenCalledWith(dog.id);
+  });
+
+  it('删除体重记录后会触发体重管理计划重算', async () => {
+    const mocks = createMocks();
+    const dog = createDog();
+    mocks.weightRecordRepo.findById.mockResolvedValue({
+      id: 'record-1',
+      dogId: dog.id,
+      recordDate: new Date('2026-04-06'),
+      weightKg: 6.5,
+      note: null,
+      syncedToProfile: false,
+      createdAt: new Date('2026-04-06T12:00:00.000Z'),
+    });
+    mocks.dogRepo.findById.mockResolvedValue(dog);
+
+    const service = new WeightRecordService(
+      mocks.weightRecordRepo as any,
+      mocks.dogRepo as any,
+      mocks.prismaDogRepo as any,
+      mocks.weightGoalPlanService as any,
+    );
+
+    await service.delete('customer-1', 'record-1');
+
+    expect(mocks.weightRecordRepo.delete).toHaveBeenCalledWith('record-1');
+    expect(mocks.weightGoalPlanService.recalibrateAfterWeightMutation).toHaveBeenCalledWith(dog.id);
   });
 });

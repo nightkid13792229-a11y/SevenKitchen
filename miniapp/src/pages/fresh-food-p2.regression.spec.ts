@@ -110,11 +110,12 @@ describe('fresh food purchase P2 visual polish and repurchase closed-loop', () =
     expect(source).toContain("const HOME_RECIPE_STATS_DIRTY_KEY = 'home_recipe_stats_dirty'")
   })
 
-  it('defaults portion calculator to store fresh food with one-tap ordering and gentle login', () => {
+  it('defaults unified feeding planner to store fresh food with one-tap ordering and gentle login', () => {
     const source = readSrc('pages/calculate-portion/index.vue')
-    expect(source).toContain("foodSource = ref<'fresh' | 'other'>('fresh')")
+    expect(source).toContain("feedingMode = ref<'mixed' | 'kibble' | 'fresh'>('fresh')")
+    expect(source).toContain('混合喂养')
+    expect(source).toContain('自有狗粮')
     expect(source).toContain('赛文鲜食')
-    expect(source).toContain('其他狗粮')
     expect(source).toContain('/calc-for-recipe')
     expect(source).toContain('/pages/recipe-order/index?recipeId=')
     expect(source).toContain('setPendingLoginRedirect')

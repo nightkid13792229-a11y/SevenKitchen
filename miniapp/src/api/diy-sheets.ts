@@ -38,6 +38,7 @@ export interface DIYSheetSummary {
   snapshot?: Record<string, unknown> | null
   snapshotAt?: string | null
   supplementSelections?: Array<Record<string, unknown>> | null
+  planMeta?: Record<string, unknown> | null
   createdAt?: string
   updatedAt?: string
 }

@@ -591,6 +591,12 @@ enum WeightGoalAdjustmentReason {
   GOAL_REACHED
   /// 维持期仍继续掉重 → 再加 10%
   MAINTENANCE_UNDERSHOOT
+  /// 维持期体重明显回升 → 温和下调防反弹
+  MAINTENANCE_REBOUND
+  /// 顾客手选档位微调（±5% 或自由选档）
+  MANUAL_FINETUNE
+  /// 恢复暂停计划或重新启用热量覆盖
+  RESUMED
   /// 撞到安全下限，不再继续加力度
   FLOOR_REACHED
 }
@@ -649,14 +655,53 @@ model WeightGoalPlan {
   createdAt                DateTime             @default(now()) @map("created_at")
   updatedAt                DateTime             @updatedAt @map("updated_at")
 
+  /// ===== 体重协同与提醒设置（2026-12-10）=====
+  /// 全站热量覆盖总开关：true = 已覆盖档案（全站默认采用计划热量）；false = 待执行 / 暂停覆盖
+  isApplied                Boolean              @default(true) @map("is_applied")
+  /// 当前档位标识：STANDARD / GENTLE / GENTLER / CUSTOM
+  intensityKey             String               @default("STANDARD") @db.VarChar(24) @map("intensity_key")
+  /// 称重后待顾客确认的调整建议 JSON（status: pending / accepted / rejected 等）
+  pendingAdjustment        Json?                @map("pending_adjustment")
+  /// 周期称重提醒总开关
+  remindEnabled            Boolean              @default(false) @map("remind_enabled")
+  /// 称重提醒发送小时（北京时间 0-23）
+  remindHour               Int                  @default(9) @map("remind_hour")
+  /// 微信一次性订阅消息剩余配额（每次点允许 +1，发送后 -1）
+  remindWechatQuota        Int                  @default(0) @map("remind_wechat_quota")
+  /// 最近一次发送定期称重提醒时间
+  lastReminderSentAt       DateTime?            @map("last_reminder_sent_at")
+  /// 第 7 周未称重预警发送时间（避免重复发送）
+  prePauseWarnedAt         DateTime?            @map("pre_pause_warned_at")
+
   dog                      Dog                          @relation(fields: [dogId], references: [id], onDelete: Cascade)
   adjustments              WeightGoalPlanAdjustment[]
+  reminderLogs             WeightGoalReminderLog[]
 
   /// 「一只狗同时只能有一个未结束的计划」用**部分唯一索引**兜底，
   /// 见 migration.sql —— Prisma schema 表达不了 WHERE 条件。
   @@index([dogId, status])
   @@index([status, nextReviewDate])
   @@map("weight_goal_plan")
+}
+
+/// 体重管理周期称重提醒触达日志（2026-12-10）。
+model WeightGoalReminderLog {
+  id          String         @id @default(uuid()) @map("id")
+  customerId  String         @map("customer_id")
+  dogId       String         @map("dog_id")
+  planId      String         @map("plan_id")
+  triggerType String         @map("trigger_type") @db.VarChar(24)
+  triggerKey  String         @map("trigger_key") @db.VarChar(16)
+  inAppSent   Boolean        @default(false) @map("in_app_sent")
+  wechatSent  Boolean        @default(false) @map("wechat_sent")
+  wechatError String?        @map("wechat_error") @db.VarChar(240)
+  sentAt      DateTime       @default(now()) @map("sent_at")
+  plan        WeightGoalPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@unique([planId, triggerType, triggerKey])
+  @@index([customerId, sentAt])
+  @@index([dogId, sentAt])
+  @@map("weight_goal_reminder_log")
 }
 
 /// 计划调整历史。每次自动/手动调整都记一条，客服与营养师在后台可见。
@@ -2366,6 +2411,8 @@ model GlobalConfig {
   vaccineFeatureNotice                String?  @map("vaccine_feature_notice") @db.VarChar(200)
   /// 疫苗到期微信订阅消息模板 ID（可空：空时依次回退环境变量与养宠日历模板）
   wechatTemplateVaccineReminder       String?  @map("wechat_template_vaccine_reminder") @db.VarChar(120)
+  /// 体重管理称重提醒微信订阅消息模板 ID（可空：空时依次回退环境变量与默认值）
+  wechatTemplateWeightReminder        String?  @map("wechat_template_weight_reminder") @db.VarChar(120)
   /// 健康报告识别（疫苗本 / 体检 / 病历 / 过敏报告）的**全局每日上限**（B5）。
   /// 0 = 不限量。判断发生在调模型**之前**：超了直接拒绝，一分钱不花 ✓。
   healthExtractionDailyLimit           Int      @default(500) @map("health_extraction_daily_limit")
@@ -2504,6 +2551,8 @@ model DIYSheet {
   recipeVersion   Int?     @map("recipe_version")
   snapshot        Json?    @map("snapshot")
   snapshotAt      DateTime? @map("snapshot_at")
+  /// 生成或最近同步制作单时的体重计划热量口径快照（2026-12-10）
+  planMeta        Json?    @map("plan_meta")
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
   user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)

@@ -72,6 +72,29 @@ export class PrismaWeightRecordRepository {
     });
   }
 
+  async update(
+    id: string,
+    data: {
+      recordDate?: Date;
+      weightKg?: number;
+      note?: string | null;
+      syncedToProfile?: boolean;
+    },
+  ): Promise<WeightRecordData> {
+    const record = await this.prisma.weightRecord.update({
+      where: { id },
+      data: {
+        ...(data.recordDate !== undefined ? { recordDate: data.recordDate } : {}),
+        ...(data.weightKg !== undefined ? { weightKg: data.weightKg } : {}),
+        ...(data.note !== undefined ? { note: data.note } : {}),
+        ...(data.syncedToProfile !== undefined
+          ? { syncedToProfile: data.syncedToProfile }
+          : {}),
+      },
+    });
+    return this.mapFromPrisma(record);
+  }
+
   async updateSyncedToProfile(
     id: string,
     synced: boolean,

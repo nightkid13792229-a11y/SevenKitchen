@@ -94,6 +94,14 @@ const basePlan = {
   dogId: 'dog-1',
   direction: WeightGoalDirection.LOSS,
   status: WeightGoalPlanStatus.ACTIVE,
+  isApplied: true,
+  intensityKey: 'STANDARD',
+  pendingAdjustment: null,
+  remindEnabled: false,
+  remindHour: 9,
+  remindWechatQuota: 0,
+  lastReminderSentAt: null,
+  prePauseWarnedAt: null,
   startWeightKg: 20,
   startBcsScore: 7,
   targetWeightKg: 16,
@@ -167,15 +175,30 @@ describe('WeightGoalPlanService · 归属与前置校验', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('体况在理想区间时不给增减重建议', async () => {
+  it('体况在理想区间时默认不推计划，但顾客选择 LOSS/GAIN 后可以直接开计划（第 8.1 条）', async () => {
     const mocks = createMocks();
     mocks.dogRepository.findById.mockResolvedValue(makeDog({ bcsScore: 5 }));
     mocks.dogBreedRepository.findById.mockResolvedValue(BREED);
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue(null);
+    mocks.prisma.weightGoalPlan.create.mockImplementation(async ({ data }: any) => ({
+      ...basePlan,
+      ...data,
+    }));
 
     expect(await build(mocks).getSuggestion('customer-1', 'dog-1')).toBeNull();
+    expect(
+      (await build(mocks).getSuggestion('customer-1', 'dog-1', WeightGoalDirection.LOSS))?.direction,
+    ).toBe(WeightGoalDirection.LOSS);
     await expect(
       build(mocks).createPlan('customer-1', 'dog-1', {}),
     ).rejects.toBeInstanceOf(BadRequestException);
+
+    const created = await build(mocks).createPlan('customer-1', 'dog-1', {
+      direction: 'LOSS',
+      isApplied: false,
+    });
+    expect(created.direction).toBe(WeightGoalDirection.LOSS);
+    expect(created.isApplied).toBe(false);
   });
 
   it('增重方向：排查出现危险信号时先就医，不建计划', async () => {
@@ -316,22 +339,43 @@ describe('WeightGoalPlanService · 改力度', () => {
     expect(plan.currentKcal).toBe(616);
   });
 
-  it('不允许往更激进方向调（那是自动校正的职责）', async () => {
+  it('三档可双向自由切换，并支持 ±5% 微调与自定义热量护栏（第 8.3 条）', async () => {
     const mocks = createMocks();
-    // 当前能量已经被自动校正降到了 476，此时选标准档（560）反而更温和，允许；
-    // 但选一个比 476 还低的档位就该被拒 —— 档位里最低就是标准档，
-    // 所以这里构造一个「当前已经是温和档」的场景
     setupPlan(mocks);
     mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue({
       ...basePlan,
       currentKcal: 616,
     });
 
-    await expect(
-      build(mocks).updateIntensity('customer-1', 'dog-1', {
-        intensity: 'STANDARD',
-      }),
-    ).rejects.toThrow(/只能往更温和/);
+    const down = await build(mocks).updateIntensity('customer-1', 'dog-1', {
+      intensity: 'STANDARD',
+    });
+    expect(down.currentKcal).toBe(560);
+
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue({
+      ...basePlan,
+      currentKcal: 560,
+    });
+    const nudged = await build(mocks).updateCustomKcal('customer-1', 'dog-1', {
+      stepDeltaPct: -5,
+    });
+    expect(nudged.currentKcal).toBe(532);
+    expect(nudged.intensityKey).toBe('CUSTOM');
+  });
+
+  it('全站热量总开关：待执行/暂停覆盖时回落算法维持量，开启覆盖后才使用计划热量（第 8.2 条）', async () => {
+    const mocks = createMocks();
+    setupPlan(mocks);
+
+    const pausedCoverage = await build(mocks).setApplied('customer-1', 'dog-1', false);
+    expect(pausedCoverage.isApplied).toBe(false);
+    expect(pausedCoverage.maintenanceKcal).toBeGreaterThan(0);
+
+    const where = mocks.prisma.weightGoalPlan.findFirst;
+    where.mockResolvedValue(null); // 当 isApplied: true 过滤条件生效时，未开启覆盖的计划不会覆盖全站
+    const overrideOff = await build(mocks).applyActivePlanOverride('dog-1', 800, 24);
+    expect(overrideOff.source).toBe('ALGORITHM');
+    expect(where.mock.calls.at(-1)?.[0]?.where?.isApplied).toBe(true);
   });
 });
 
@@ -381,7 +425,10 @@ describe('WeightGoalPlanService · 称重后自动校正（B1-5）', () => {
     mocks: ReturnType<typeof createMocks>,
     planOverrides: Record<string, any> = {},
     previousWeight = 20,
+    prevRecordDate = new Date('2026-09-01T00:00:00Z'),
   ) {
+    mocks.dogRepository.findById.mockResolvedValue(makeDog());
+    mocks.dogBreedRepository.findById.mockResolvedValue(BREED);
     mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue({
       ...basePlan,
       ...planOverrides,
@@ -389,17 +436,17 @@ describe('WeightGoalPlanService · 称重后自动校正（B1-5）', () => {
     mocks.prisma.weightRecord.findFirst.mockResolvedValue({
       id: 'rec-0',
       weightKg: previousWeight,
-      recordDate: new Date('2026-09-01T00:00:00Z'),
+      recordDate: prevRecordDate,
     });
     mocks.prisma.weightGoalPlan.update.mockImplementation(async ({ data }: any) => ({
       ...basePlan,
+      ...planOverrides,
       ...data,
     }));
   }
 
-  it('推进太慢 → 降能量并写一条调整历史', async () => {
+  it('推进太慢 → 不静默改热量，而是写入待确认建议供顾客拍板（第 8.4 条）', async () => {
     const mocks = createMocks();
-    // 两周只掉 0.2%（20 → 19.96）→ 0.1%/周，远低于 0.5%
     setupWeighIn(mocks);
 
     await build(mocks).applyWeighIn(
@@ -409,13 +456,53 @@ describe('WeightGoalPlanService · 称重后自动校正（B1-5）', () => {
     );
 
     const data = mocks.prisma.weightGoalPlan.update.mock.calls[0][0].data;
-    expect(data.currentKcal).toBe(476); // 560 × 0.85
-    expect(data.lastRatePercentPerWeek).toBeCloseTo(-0.1, 2);
+    // 当前热量不静默覆写
+    expect(data.currentKcal).toBeUndefined();
+    expect(data.pendingAdjustment).toMatchObject({
+      status: 'pending',
+      assessmentType: 'loss_slow',
+      tag: '体重下降偏慢',
+      suggestedKcal: 476,
+    });
+
+    // 顾客点【采用建议值】后才生效并记录历史
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue({
+      ...basePlan,
+      pendingAdjustment: data.pendingAdjustment,
+    });
+    const resolved = await build(mocks).resolveWeighInDecision('customer-1', 'dog-1', {
+      decision: 'ACCEPT',
+    });
+    expect(resolved.currentKcal).toBe(476);
+    expect(resolved.pendingAdjustment).toBeNull();
   });
 
-  it('速率在目标区间内 → 能量不动，复查间隔放宽到 5 周', async () => {
+  it('顾客点【保持原值】时保留原热量并清空待确认弹窗（第 8.4 条）', async () => {
     const mocks = createMocks();
-    // 两周掉 2%（20 → 19.6）→ 1%/周，正中区间
+    setupWeighIn(mocks, {
+      pendingAdjustment: {
+        status: 'pending',
+        assessmentType: 'loss_slow',
+        tag: '体重下降偏慢',
+        currentKcal: 560,
+        suggestedKcal: 476,
+        suggestedStatus: 'ACTIVE',
+        reason: WeightGoalAdjustmentReason.RATE_TOO_SLOW,
+        ratePercentPerWeek: -0.1,
+        requiresDecision: true,
+        onTrack: false,
+      },
+    });
+
+    const resolved = await build(mocks).resolveWeighInDecision('customer-1', 'dog-1', {
+      decision: 'KEEP',
+    });
+    expect(resolved.currentKcal).toBe(560);
+    expect(resolved.pendingAdjustment).toBeNull();
+  });
+
+  it('速率在目标区间内 → 能量不动，复查间隔放宽到 5 周，并写入正向反馈', async () => {
+    const mocks = createMocks();
     setupWeighIn(mocks);
     const before = Date.now();
 
@@ -426,16 +513,19 @@ describe('WeightGoalPlanService · 称重后自动校正（B1-5）', () => {
     );
 
     const data = mocks.prisma.weightGoalPlan.update.mock.calls[0][0].data;
-    expect(data.currentKcal).toBe(560);
+    expect(data.currentKcal).toBeUndefined();
+    expect(data.pendingAdjustment).toMatchObject({
+      status: 'resolved_info',
+      assessmentType: 'good',
+      tag: '体重下降节奏理想',
+    });
 
-    // ⚠️ 复查日以**处理时刻**为基准，不是以记录日期 ——
-    // 顾客可能补录过去的体重，用记录日期会算出已经过期的提醒。
     const days = (data.nextReviewDate.getTime() - before) / DAY;
     expect(days).toBeGreaterThan(34);
     expect(days).toBeLessThan(36);
   });
 
-  it('达到目标体重 → 转维持期并上浮 10%', async () => {
+  it('减重达到目标体重 → 生成转维持期(+10%)待确认建议；采用后进入维持期', async () => {
     const mocks = createMocks();
     setupWeighIn(mocks);
 
@@ -446,12 +536,65 @@ describe('WeightGoalPlanService · 称重后自动校正（B1-5）', () => {
     );
 
     const data = mocks.prisma.weightGoalPlan.update.mock.calls[0][0].data;
-    expect(data.status).toBe(WeightGoalPlanStatus.MAINTENANCE);
-    expect(data.currentKcal).toBe(616); // 560 × 1.1
-    expect(data.maintenanceStartedAt).toBeInstanceOf(Date);
+    expect(data.pendingAdjustment).toMatchObject({
+      status: 'pending',
+      assessmentType: 'goal_reached',
+      suggestedStatus: 'MAINTENANCE',
+      suggestedKcal: 616,
+    });
+
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue({
+      ...basePlan,
+      pendingAdjustment: data.pendingAdjustment,
+    });
+    const adopted = await build(mocks).resolveWeighInDecision('customer-1', 'dog-1', {
+      decision: 'ACCEPT',
+    });
+    expect(adopted.status).toBe(WeightGoalPlanStatus.MAINTENANCE);
+    expect(adopted.currentKcal).toBe(616);
+    expect(adopted.maintenanceStartedAt).not.toBeNull();
   });
 
-  it('连续 8 周未称重 → 转暂停，且不调热量', async () => {
+  it('增重达到目标体重 → 建议回落至新体重正常维持热量，不再错误 ×1.1（第 8.7 条）', async () => {
+    const mocks = createMocks();
+    const thinDog = makeDog({ bcsScore: 3, currentWeightKg: 14 });
+    mocks.dogRepository.findById.mockResolvedValue(thinDog);
+    mocks.dogBreedRepository.findById.mockResolvedValue(BREED);
+    const gainPlan = {
+      ...basePlan,
+      direction: WeightGoalDirection.GAIN,
+      startWeightKg: 14,
+      targetWeightKg: 16,
+      suggestedTargetWeightKg: 16,
+      currentKcal: 960,
+      floorKcal: 800,
+      ceilingKcal: 1120,
+    };
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue(gainPlan);
+    mocks.prisma.weightRecord.findFirst.mockResolvedValue({
+      id: 'rec-0',
+      weightKg: 15.6,
+      recordDate: new Date('2026-09-01T00:00:00Z'),
+    });
+    mocks.prisma.weightGoalPlan.update.mockImplementation(async ({ data }: any) => ({
+      ...gainPlan,
+      ...data,
+    }));
+
+    await build(mocks).applyWeighIn(
+      'dog-1',
+      16,
+      new Date('2026-09-15T00:00:00Z'),
+    );
+
+    const data = mocks.prisma.weightGoalPlan.update.mock.calls[0][0].data;
+    expect(data.pendingAdjustment.suggestedStatus).toBe('MAINTENANCE');
+    // 新体重 16kg 的正常维持热量（915）低于增重期 960（绝不再错误计算 960 × 1.1 = 1056）
+    expect(data.pendingAdjustment.suggestedKcal).toBe(915);
+    expect(data.pendingAdjustment.suggestedKcal).toBeLessThan(960);
+  });
+
+  it('连续 8 周未称重 → 转暂停，并关闭全站覆盖', async () => {
     const mocks = createMocks();
     setupWeighIn(mocks, {
       lastWeighInDate: new Date('2026-06-01T00:00:00Z'),
@@ -465,6 +608,7 @@ describe('WeightGoalPlanService · 称重后自动校正（B1-5）', () => {
 
     const data = mocks.prisma.weightGoalPlan.update.mock.calls[0][0].data;
     expect(data.status).toBe(WeightGoalPlanStatus.PAUSED);
+    expect(data.isApplied).toBe(false);
     expect(data.pausedReason).toContain('8 周');
     expect(data.currentKcal).toBeUndefined();
   });
@@ -473,43 +617,53 @@ describe('WeightGoalPlanService · 称重后自动校正（B1-5）', () => {
     const mocks = createMocks();
     setupWeighIn(mocks, {
       status: WeightGoalPlanStatus.MAINTENANCE,
-      maintenanceStartedAt: new Date('2026-05-01T00:00:00Z'),
+      maintenanceStartedAt: new Date(Date.now() - 100 * DAY),
     });
 
-    await build(mocks).applyWeighIn(
-      'dog-1',
-      16,
-      new Date('2026-09-15T00:00:00Z'),
-    );
+    await build(mocks).applyWeighIn('dog-1', 16, new Date());
 
     const data = mocks.prisma.weightGoalPlan.update.mock.calls[0][0].data;
     expect(data.status).toBe(WeightGoalPlanStatus.COMPLETED);
+    expect(data.isApplied).toBe(false);
   });
 
-  it('维持期还在继续掉重 → 再加 10%', async () => {
+  it('维持期还在继续掉重 → 生成再加 10% 待确认建议', async () => {
     const mocks = createMocks();
+    const twoWeeksAgo = new Date(Date.now() - 14 * DAY);
     setupWeighIn(
       mocks,
       {
         status: WeightGoalPlanStatus.MAINTENANCE,
-        maintenanceStartedAt: new Date('2026-09-01T00:00:00Z'),
+        maintenanceStartedAt: new Date(Date.now() - 20 * DAY),
       },
       16,
+      twoWeeksAgo,
     );
 
-    await build(mocks).applyWeighIn(
-      'dog-1',
-      15.7,
-      new Date('2026-09-15T00:00:00Z'),
-    );
+    await build(mocks).applyWeighIn('dog-1', 15.7, new Date());
 
     const data = mocks.prisma.weightGoalPlan.update.mock.calls[0][0].data;
-    expect(data.currentKcal).toBe(616); // 560 × 1.1
-    const adjustment =
-      mocks.prisma.weightGoalPlanAdjustment.create.mock.calls[0][0].data;
-    expect(adjustment.reason).toBe(
-      WeightGoalAdjustmentReason.MAINTENANCE_UNDERSHOOT,
-    );
+    expect(data.pendingAdjustment).toMatchObject({
+      status: 'pending',
+      assessmentType: 'maintenance_undershoot',
+      suggestedKcal: 616,
+    });
+  });
+
+  it('称重提醒设置与微信订阅计数保存正确', async () => {
+    const mocks = createMocks();
+    setupWeighIn(mocks);
+    const updated = await build(mocks).updateReminderSettings('customer-1', 'dog-1', {
+      enabled: true,
+      hour: 20,
+    });
+    expect(updated.remindEnabled).toBe(true);
+    expect(updated.remindHour).toBe(20);
+
+    const subscribed = await build(mocks).recordWechatSubscribe('customer-1', 'dog-1', {
+      accepted: true,
+    });
+    expect(subscribed.remindWechatQuota).toBe(1);
   });
 
   it('第一次称重没有上一条可比 → 只更新称重日，不调热量', async () => {

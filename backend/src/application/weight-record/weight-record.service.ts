@@ -11,6 +11,7 @@ import {
 } from '../../infrastructure/repositories/prisma-weight-record.repository';
 import { PrismaDogRepository } from '../../infrastructure/repositories/prisma-dog.repository';
 import { CreateWeightRecordDto } from '../../interfaces/dto/weight-record/create-weight-record.dto';
+import { UpdateWeightRecordDto } from '../../interfaces/dto/weight-record/update-weight-record.dto';
 import { DOG_REPOSITORY } from '../dog/dog.service';
 import type { DogRepository } from '../../domain/dog/dog.repository';
 import type { Dog } from '../../domain/dog/dog.entity';
@@ -54,6 +55,14 @@ export class WeightRecordService {
       syncedToProfile: dto.syncedToProfile ?? false,
     });
 
+    if (dto.syncedToProfile) {
+      dog.updateProfile({
+        currentWeightKg: dto.weightKg,
+        weightUpdatedAt: new Date(dto.recordDate),
+      });
+      await this.dogRepo.save(dog);
+    }
+
     /**
      * 计划生效时，按这次称重自动校正力度（阶段 B1-5）。
      *
@@ -96,6 +105,55 @@ export class WeightRecordService {
     return this.weightRecordRepo.findByDogId(dogId, { limit, offset });
   }
 
+  async update(
+    customerId: string,
+    recordId: string,
+    dto: UpdateWeightRecordDto,
+  ): Promise<WeightRecordData> {
+    const record = await this.weightRecordRepo.findById(recordId);
+    if (!record) {
+      throw new NotFoundException('Weight record not found');
+    }
+
+    const dog = await this.dogRepo.findById(record.dogId);
+    if (!dog || dog.ownerId !== customerId) {
+      throw new ForbiddenException('Access denied');
+    }
+
+    const updated = await this.weightRecordRepo.update(recordId, {
+      ...(dto.recordDate !== undefined
+        ? { recordDate: new Date(dto.recordDate) }
+        : {}),
+      ...(dto.weightKg !== undefined ? { weightKg: dto.weightKg } : {}),
+      ...(dto.note !== undefined ? { note: dto.note } : {}),
+      ...(dto.syncedToProfile !== undefined
+        ? { syncedToProfile: dto.syncedToProfile }
+        : {}),
+    });
+
+    if (dto.syncedToProfile) {
+      dog.updateProfile({
+        currentWeightKg: updated.weightKg,
+        weightUpdatedAt: updated.recordDate,
+      });
+      await this.dogRepo.save(dog);
+    }
+
+    try {
+      await this.weightGoalPlanService.recalibrateAfterWeightMutation(
+        record.dogId,
+      );
+    } catch (error) {
+      this.logger.error(
+        `编辑体重后重算计划失败（dogId=${record.dogId}）：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+
+    return updated;
+  }
+
   async delete(customerId: string, recordId: string): Promise<void> {
     // Verify record exists and belongs to customer's dog
     const record = await this.weightRecordRepo.findById(recordId);
@@ -109,6 +167,18 @@ export class WeightRecordService {
     }
 
     await this.weightRecordRepo.delete(recordId);
+
+    try {
+      await this.weightGoalPlanService.recalibrateAfterWeightMutation(
+        record.dogId,
+      );
+    } catch (error) {
+      this.logger.error(
+        `删除体重后重算计划失败（dogId=${record.dogId}）：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   async updateSyncedToProfile(

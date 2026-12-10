@@ -115,6 +115,11 @@ export interface DogOverviewCalcResult {
   rer?: number | null
   totalDer?: number | null
   finalFoodKcal?: number | null
+  baselineFinalFoodKcal?: number | null
+  energySource?: 'PLAN' | 'ALGORITHM' | null
+  planKcal?: number | null
+  planDirection?: 'LOSS' | 'GAIN' | string | null
+  planStatus?: string | null
   treatDeduction?: number | null
   isTreatCapped?: boolean
   calcDetails?: DogOverviewCalcDetails | null
@@ -592,14 +597,35 @@ export function buildDogOverviewEnergySection(
       : null,
   })
 
+  const badges = calcResult.isTreatCapped ? ['零食已封顶'] : []
+  if (calcResult.energySource === 'PLAN') {
+    const dir = calcResult.planDirection === 'GAIN' ? '增重' : '减重'
+    badges.unshift(`${dir}计划生效中`)
+  }
+
+  const metrics = summary.cards.map(card => ({
+    label: card.label,
+    value: card.value,
+    hint: card.summary,
+    emphasis: card.emphasis,
+  }))
+
+  if (
+    calcResult.energySource === 'PLAN' &&
+    typeof calcResult.baselineFinalFoodKcal === 'number' &&
+    typeof calcResult.finalFoodKcal === 'number'
+  ) {
+    metrics.push({
+      label: '原档案日常维持',
+      value: `${Math.round(calcResult.baselineFinalFoodKcal)} 千卡/天`,
+      hint: `当前已按体重管理计划调整为 ${Math.round(calcResult.finalFoodKcal)} 千卡/天，如需暂停可在健康档案体重页操作。`,
+      emphasis: 'default',
+    })
+  }
+
   return {
-    badges: calcResult.isTreatCapped ? ['零食已封顶'] : [],
-    metrics: summary.cards.map(card => ({
-      label: card.label,
-      value: card.value,
-      hint: card.summary,
-      emphasis: card.emphasis,
-    })),
+    badges,
+    metrics,
     note: summary.note,
   }
 }

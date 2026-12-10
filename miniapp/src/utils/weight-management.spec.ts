@@ -4,6 +4,9 @@ import {
   buildProfileWeightRecordPayload,
   formatWeightChangeText,
   formatWeightRecordDateTick,
+  formatWeightTrendRange,
+  formatKgAndJinPair,
+  getWeightDeltaBadge,
   findPreferredDogIndex,
   getWeightSyncSignalKey,
   getWeightSyncValueKey,
@@ -124,5 +127,38 @@ describe('weight-management', () => {
     expect(getWeightChartDateTickIndexes(1)).toEqual([0])
     expect(getWeightChartDateTickIndexes(4)).toEqual([0, 1, 2, 3])
     expect(getWeightChartDateTickIndexes(10)).toEqual([0, 3, 6, 9])
+  })
+
+  it('gives directional semantic tones for LOSS / GAIN / neutral weight changes', () => {
+    expect(getWeightDeltaBadge(15.5, 16, 'LOSS')).toEqual({
+      text: '↓3.1%',
+      tone: 'good',
+    })
+    expect(getWeightDeltaBadge(16.5, 16, 'LOSS')).toEqual({
+      text: '↑3.1%',
+      tone: 'warn',
+    })
+    expect(getWeightDeltaBadge(10.5, 10, 'GAIN')).toEqual({
+      text: '↑5%',
+      tone: 'good',
+    })
+    expect(getWeightDeltaBadge(9.5, 10, 'GAIN')).toEqual({
+      text: '↓5%',
+      tone: 'alert',
+    })
+    expect(getWeightDeltaBadge(10, 10, 'LOSS')).toEqual({
+      text: '→',
+      tone: 'neutral',
+    })
+  })
+
+  it('formats kg/jin pairs and trend range summary cleanly', () => {
+    expect(formatKgAndJinPair(12.5)).toEqual({
+      kgText: '12.5 kg',
+      jinText: '25 斤',
+      pairText: '12.5 kg · 25 斤',
+    })
+    expect(formatWeightTrendRange([16.5, 15.8, 14.2])).toBe('近 3 次 · 14.2 ~ 16.5 kg')
+    expect(formatWeightTrendRange([])).toBe('')
   })
 })

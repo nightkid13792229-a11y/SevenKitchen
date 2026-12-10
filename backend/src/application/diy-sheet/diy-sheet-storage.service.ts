@@ -120,6 +120,9 @@ export class DIYSheetStorageService {
             ...(dto.supplementSelections !== undefined && {
               supplementSelections: dto.supplementSelections as any,
             }),
+            ...(dto.planMeta !== undefined && {
+              planMeta: dto.planMeta as any,
+            }),
           },
         });
         return this.toResponseDto(updated, recipeCoverImageUrl);
@@ -143,6 +146,9 @@ export class DIYSheetStorageService {
         recipeVersion: dto.recipeVersion ?? null,
         ...(dto.supplementSelections !== undefined && {
           supplementSelections: dto.supplementSelections as any,
+        }),
+        ...(dto.planMeta !== undefined && {
+          planMeta: dto.planMeta as any,
         }),
       },
     });
@@ -493,6 +499,7 @@ export class DIYSheetStorageService {
         ? sheet.snapshotAt.toISOString()
         : null,
       supplementSelections: sheet.supplementSelections ?? null,
+      planMeta: (sheet.planMeta ?? null) as Record<string, unknown> | null,
       createdAt: sheet.createdAt.toISOString(),
       updatedAt: sheet.updatedAt.toISOString(),
     };

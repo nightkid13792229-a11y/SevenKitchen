@@ -86,11 +86,16 @@ describe('体重管理计划 · 前端不重复实现算法', () => {
 })
 
 describe('体重管理计划 · 老板定的护栏', () => {
-  it('BCS 4-5 是理想区间 → 不在页面上推销计划', () => {
+  it('BCS 4-5 理想体况展示减重/增重双卡入口（第 8.1 条），且偏胖/偏瘦仍自动建议对应方向', () => {
     const card = read(CARD)
+    const page = read(PAGE)
     const canOffer = card.match(/const canOfferPlan = computed[\s\S]*?\n\}\)/)?.[0] || ''
     expect(canOffer).not.toBe('')
     expect(canOffer).toContain('bcs >= 6 || bcs <= 3')
+    expect(card).toContain('isIdealBcs')
+    expect(card).toContain('开启减重计划')
+    expect(card).toContain('开启增重计划')
+    expect(page).toContain('requestedDirection')
   })
 
   it('缺体重或体况分时先说清楚缺什么，而不是直接报错', () => {
@@ -111,10 +116,12 @@ describe('体重管理计划 · 老板定的护栏', () => {
     expect(page).toContain('screeningResult.value.needsVet')
   })
 
-  it('力度只能往更温和方向调', () => {
+  it('档位与热量支持安全区间内双向切换与 ±5% 微调（第 8.3 条）', () => {
     const page = read(PAGE)
     expect(page).toContain('selectAdjustIntensity')
-    expect(page).toContain('只能往更温和方向调')
+    expect(page).toContain('nudgePlanKcal')
+    expect(page).toContain('updateCustomKcal')
+    expect(page).toContain('该档位超出安全热量范围，请选其它档位或用 ±5% 微调')
     // 不可选的档位点了给提示，不静默失败
     expect(page).toContain('level.allowed')
   })
@@ -137,7 +144,7 @@ describe('体重管理计划 · 老板定的护栏', () => {
     const page = read(PAGE)
     expect(page).toContain('isLossDirection')
     expect(page).toContain('档位越高，长肉越快')
-    expect(page).toContain('只能往更保守方向调')
+    expect(page).toContain('三个增重档位可随时自由切换，也可以按每次 ±5% 微调')
   })
 
   it('目标体重完全自由，偏离 >30% 只提示不拦', () => {
@@ -185,9 +192,9 @@ describe('体重管理计划 · 体重单位与文案细节优化', () => {
     expect(page).not.toContain('.btn--primary[disabled]')
     expect(page).toContain('btn--disabled')
     expect(page).toContain('增得偏慢，系统提高每日热量')
-    expect(page).toContain('只能往更保守方向调，想更快请等系统自动调整')
+    expect(page).toContain('所有调整都在安全边界内')
 
-    expect(card).toContain('调整计划与记录')
+    expect(card).toContain('改目标与记录')
     expect(card).not.toContain('查看调整记录')
     expect(card).not.toContain('**这不是结束**')
     expect(card).toContain('请先在爱犬概览确认体况评分')

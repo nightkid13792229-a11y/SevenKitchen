@@ -19,6 +19,12 @@ import {
   evaluateWeightGainScreening,
   isGoalReached,
   resolveAdjustableIntensities,
+  resolveCustomFinetuneKcal,
+  detectIntensityKey,
+  resolveGoalReachedMaintenanceKcal,
+  evaluateWeighInOutcome,
+  shouldWarnPrePause,
+  resolveWeighInCycleDays,
   resolveCorrection,
   resolveEstimatedGoalDate,
   resolveIntensityLevels,
@@ -563,61 +569,229 @@ describe('体重管理计划 · 力度档位命名', () => {
   });
 });
 
-/**
- * 可调力度档位的"只能往更安全方向调"规则（2026-10-04 修正）。
- *
- * 原先两种情况都判 `kcal ≥ 当前`，增重计划里"允许"的恰好是更激进的档位 ——
- * 与"更激进留给系统自动校正"的原则相反。这里把两个方向都钉住。
- */
-describe('体重管理计划 · 可调力度档位', () => {
+describe('体重管理计划 · 档位选择与 ±5% 微调（第 8.3 条定稿）', () => {
   const levelsFor = (direction: 'LOSS' | 'GAIN') =>
     resolveIntensityLevels(direction as WeightGoalDirection).map((level) => ({
       level,
-      // 减重：系数越大热量越多；增重同理（都相对各自的基准）
-      kcal: Math.round(1000 * level.factor),
+      kcal: Math.round(1000 * level.factor), // 1000/1100/1200 or 1100/1200/1300
     }));
 
-  it('减重：只能往更温和调（热量不低于当前值）', () => {
-    const { available, currentLevel } = resolveAdjustableIntensities({
-      direction: 'LOSS' as WeightGoalDirection,
-      levelKcal: levelsFor('LOSS'),
-      currentKcal: 1000,
-    });
-
-    expect(available.map((l) => l.allowed)).toEqual([true, true, true]);
-    expect(currentLevel.key).toBe('STANDARD');
-
+  it('减重：三档可双向自由切换，不再禁止更积极档位', () => {
     const higher = resolveAdjustableIntensities({
       direction: 'LOSS' as WeightGoalDirection,
       levelKcal: levelsFor('LOSS'),
       currentKcal: 1100,
     });
-    // 当前已在 ×1.1：只有不更激进的档位（≥1100）可选
-    expect(higher.available.map((l) => l.allowed)).toEqual([false, true, true]);
+    expect(higher.available.map((l) => l.allowed)).toEqual([true, true, true]);
     expect(higher.currentLevel.key).toBe('GENTLE');
   });
 
-  it('⚠️ 增重：只能往更保守调（热量不高于当前值）—— 这是被修掉的反向 bug', () => {
+  it('增重：三档可双向自由切换', () => {
     const { available, currentLevel } = resolveAdjustableIntensities({
       direction: 'GAIN' as WeightGoalDirection,
       levelKcal: levelsFor('GAIN'),
       currentKcal: 1200,
     });
-
-    // 当前是 ×1.2：只能选 ≤1200 的档位（标准 1.1），不能选更快的 ×1.3
-    expect(available.map((l) => l.allowed)).toEqual([true, true, false]);
+    expect(available.map((l) => l.allowed)).toEqual([true, true, true]);
     expect(currentLevel.key).toBe('GENTLE');
   });
 
-  it('增重：当前已在最低档时，更快的那两档都不可选', () => {
-    const { available, currentLevel } = resolveAdjustableIntensities({
-      direction: 'GAIN' as WeightGoalDirection,
-      levelKcal: levelsFor('GAIN'),
-      currentKcal: 1100,
+  it('档位超出安全上下限时自动标记不可选或钳位', () => {
+    const { available } = resolveAdjustableIntensities({
+      direction: 'LOSS' as WeightGoalDirection,
+      levelKcal: [
+        { level: { key: 'STANDARD', label: '标准', factor: 1.0 }, kcal: 420 },
+        { level: { key: 'GENTLE', label: '温和', factor: 1.1 }, kcal: 500 },
+        { level: { key: 'GENTLER', label: '更温和', factor: 1.2 }, kcal: 560 },
+      ],
+      currentKcal: 500,
+      floorKcal: 450,
+      ceilingKcal: 600,
     });
+    expect(available.map((l) => l.allowed)).toEqual([false, true, true]);
+  });
 
-    expect(available.map((l) => l.allowed)).toEqual([true, false, false]);
-    expect(currentLevel.key).toBe('STANDARD');
+  it('±5% 微调在 [floorKcal, ceilingKcal] 内精确步进且越界夹紧', () => {
+    const down = resolveCustomFinetuneKcal({
+      currentKcal: 600,
+      stepDeltaPct: -5,
+      floorKcal: 420,
+      ceilingKcal: 800,
+    });
+    expect(down.nextKcal).toBe(570);
+    expect(down.hitFloor).toBe(false);
+
+    const floorHit = resolveCustomFinetuneKcal({
+      currentKcal: 430,
+      stepDeltaPct: -5,
+      floorKcal: 420,
+      ceilingKcal: 800,
+    });
+    expect(floorHit.nextKcal).toBe(420);
+    expect(floorHit.hitFloor).toBe(true);
+
+    const ceilingHit = resolveCustomFinetuneKcal({
+      currentKcal: 790,
+      stepDeltaPct: 5,
+      floorKcal: 420,
+      ceilingKcal: 800,
+    });
+    expect(ceilingHit.nextKcal).toBe(800);
+    expect(ceilingHit.hitCeiling).toBe(true);
+  });
+
+  it('能识别当前热量属于 preset 档位还是自定义 CUSTOM', () => {
+    const levels = levelsFor('LOSS');
+    expect(detectIntensityKey({ currentKcal: 1100, levelKcal: levels })).toBe('GENTLE');
+    expect(detectIntensityKey({ currentKcal: 1050, levelKcal: levels })).toBe('CUSTOM');
+  });
+});
+
+describe('体重管理计划 · 达标维持、反弹监控与称重确认结论（第 8.4 / 8.7 条）', () => {
+  it('GAIN 增重达标转维持期时，热量必须回落至新体重的正常维持热量，而不是继续 ×1.1', () => {
+    const kcal = resolveGoalReachedMaintenanceKcal({
+      direction: WeightGoalDirection.GAIN,
+      currentKcal: 720,
+      ceilingKcal: 800,
+      floorKcal: 600,
+      targetWeightMaintenanceKcal: 640,
+    });
+    expect(kcal).toBe(640);
+  });
+
+  it('LOSS 减重达标转维持期时，热量按 currentKcal × 1.1 上浮且不超过上限', () => {
+    const kcal = resolveGoalReachedMaintenanceKcal({
+      direction: WeightGoalDirection.LOSS,
+      currentKcal: 560,
+      ceilingKcal: 800,
+      floorKcal: 400,
+      targetWeightMaintenanceKcal: 680,
+    });
+    expect(kcal).toBe(616);
+  });
+
+  it('evaluateWeighInOutcome · 减重偏慢 / 偏快 / 增重偏慢 / 偏快返回准确方向文案与待确认建议', () => {
+    const lossSlow = evaluateWeighInOutcome({
+      direction: WeightGoalDirection.LOSS,
+      status: 'ACTIVE',
+      currentKcal: 560,
+      floorKcal: 400,
+      ceilingKcal: 800,
+      targetWeightKg: 16,
+      weightKg: 19.96,
+      ratePercentPerWeek: -0.1,
+      targetWeightMaintenanceKcal: 680,
+    });
+    expect(lossSlow.assessmentType).toBe('loss_slow');
+    expect(lossSlow.tag).toBe('体重下降偏慢');
+    expect(lossSlow.suggestedKcal).toBe(476);
+    expect(lossSlow.requiresDecision).toBe(true);
+
+    const lossFast = evaluateWeighInOutcome({
+      direction: WeightGoalDirection.LOSS,
+      status: 'ACTIVE',
+      currentKcal: 560,
+      floorKcal: 400,
+      ceilingKcal: 800,
+      targetWeightKg: 16,
+      weightKg: 18.8,
+      ratePercentPerWeek: -3.0,
+      targetWeightMaintenanceKcal: 680,
+    });
+    expect(lossFast.assessmentType).toBe('loss_fast');
+    expect(lossFast.tag).toBe('体重下降偏快');
+    expect(lossFast.suggestedKcal).toBe(616);
+    expect(lossFast.requiresDecision).toBe(true);
+
+    const gainSlow = evaluateWeighInOutcome({
+      direction: WeightGoalDirection.GAIN,
+      status: 'ACTIVE',
+      currentKcal: 550,
+      floorKcal: 500,
+      ceilingKcal: 700,
+      targetWeightKg: 10,
+      weightKg: 8.02,
+      ratePercentPerWeek: 0.1,
+      targetWeightMaintenanceKcal: 560,
+    });
+    expect(gainSlow.assessmentType).toBe('gain_slow');
+    expect(gainSlow.tag).toBe('体重上升偏慢');
+    expect(gainSlow.suggestedKcal).toBe(633);
+
+    const gainFast = evaluateWeighInOutcome({
+      direction: WeightGoalDirection.GAIN,
+      status: 'ACTIVE',
+      currentKcal: 650,
+      floorKcal: 500,
+      ceilingKcal: 700,
+      targetWeightKg: 10,
+      weightKg: 8.6,
+      ratePercentPerWeek: 3.1,
+      targetWeightMaintenanceKcal: 560,
+    });
+    expect(gainFast.assessmentType).toBe('gain_fast');
+    expect(gainFast.tag).toBe('体重上升偏快');
+    expect(gainFast.suggestedKcal).toBe(585);
+  });
+
+  it('维持期监控：减重维持期仍在掉重建议上调 10%；明显回升建议温和下调防反弹', () => {
+    const undershoot = evaluateWeighInOutcome({
+      direction: WeightGoalDirection.LOSS,
+      status: 'MAINTENANCE',
+      currentKcal: 560,
+      floorKcal: 400,
+      ceilingKcal: 800,
+      targetWeightKg: 16,
+      weightKg: 15.7,
+      ratePercentPerWeek: -0.9,
+      targetWeightMaintenanceKcal: 680,
+    });
+    expect(undershoot.assessmentType).toBe('maintenance_undershoot');
+    expect(undershoot.suggestedKcal).toBe(616);
+    expect(undershoot.requiresDecision).toBe(true);
+
+    const rebound = evaluateWeighInOutcome({
+      direction: WeightGoalDirection.LOSS,
+      status: 'MAINTENANCE',
+      currentKcal: 616,
+      floorKcal: 400,
+      ceilingKcal: 800,
+      targetWeightKg: 16,
+      weightKg: 16.6,
+      ratePercentPerWeek: 0.9,
+      targetWeightMaintenanceKcal: 680,
+    });
+    expect(rebound.assessmentType).toBe('maintenance_rebound');
+    expect(rebound.suggestedKcal).toBe(554); // Math.round(616 * 0.9)
+    expect(rebound.requiresDecision).toBe(true);
+  });
+
+  it('周期提醒天数与停更前第 7 周预警判定正确', () => {
+    expect(resolveWeighInCycleDays('ACTIVE')).toBe(7);
+    expect(resolveWeighInCycleDays('MAINTENANCE')).toBe(15);
+
+    const base = new Date('2026-10-01T00:00:00Z');
+    expect(
+      shouldWarnPrePause({
+        lastWeighInDate: base,
+        prePauseWarnedAt: null,
+        asOf: new Date('2026-11-18T00:00:00Z'), // 48 天 < 7 周
+      }),
+    ).toBe(false);
+    expect(
+      shouldWarnPrePause({
+        lastWeighInDate: base,
+        prePauseWarnedAt: null,
+        asOf: new Date('2026-11-20T00:00:00Z'), // 50 天 >= 7 周且 < 8 周
+      }),
+    ).toBe(true);
+    expect(
+      shouldWarnPrePause({
+        lastWeighInDate: base,
+        prePauseWarnedAt: new Date('2026-11-19T10:00:00Z'),
+        asOf: new Date('2026-11-20T00:00:00Z'),
+      }),
+    ).toBe(false);
   });
 });
 

@@ -211,11 +211,11 @@
         </view>
 
         <view class="card">
-          <text class="card__title">力度</text>
+          <text class="card__title">力度与热量</text>
           <text class="card__desc">{{
             plan.direction === 'LOSS'
-              ? '只能往更温和方向调。想更激进的话，等系统按实际减重速度自动调整。'
-              : '只能往更保守方向调。想更快的话，等系统按实际增重速度自动调整。'
+              ? '三个预设档位可随时自由切换，也可以按每次 ±5% 微调；所有调整都在安全边界内。'
+              : '三个增重档位可随时自由切换，也可以按每次 ±5% 微调；所有调整都在安全边界内。'
           }}</text>
 
           <view class="intensity-options">
@@ -231,7 +231,17 @@
             >
               <text class="intensity-option__label">{{ level.label }}</text>
               <text class="intensity-option__kcal">{{ level.kcal }} kcal</text>
-              <text v-if="!level.allowed" class="intensity-option__lock">不可选</text>
+              <text v-if="!level.allowed" class="intensity-option__lock">超边界</text>
+            </view>
+          </view>
+
+          <view class="finetune-bar">
+            <view class="finetune-btn" @tap="nudgePlanKcal(-5)">
+              <text class="finetune-btn__text">-5%</text>
+            </view>
+            <text class="finetune-current">当前 {{ plan.currentKcal }} kcal/天</text>
+            <view class="finetune-btn" @tap="nudgePlanKcal(5)">
+              <text class="finetune-btn__text">+5%</text>
             </view>
           </view>
         </view>
@@ -520,16 +530,28 @@ function switchUnit(next: WeightUnit) {
 
 function selectAdjustIntensity(level: { key: string; allowed: boolean }) {
   if (!level.allowed) {
-    const isGain = plan.value?.direction === 'GAIN'
     uni.showToast({
-      title: isGain
-        ? '只能往更保守方向调，想更快请等系统自动调整'
-        : '只能往更温和方向调，想更激进请等系统自动调整',
+      title: '该档位超出安全热量范围，请选其它档位或用 ±5% 微调',
       icon: 'none',
     })
     return
   }
   void submitIntensity(level.key as WeightGoalIntensityKey)
+}
+
+async function nudgePlanKcal(stepDeltaPct: number) {
+  try {
+    const res = await weightGoalPlanApi.updateCustomKcal(dogId.value, { stepDeltaPct })
+    if (res.code === 0 && res.data) {
+      plan.value = res.data
+      uni.showToast({ title: `已微调至 ${res.data.currentKcal} kcal`, icon: 'none' })
+      await loadAdjustments()
+    } else {
+      uni.showToast({ title: res.message || '微调失败', icon: 'none' })
+    }
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '微调失败', icon: 'none' })
+  }
 }
 
 // ==================== 提交 ====================
@@ -559,6 +581,10 @@ async function submitCreate() {
   submitting.value = true
   try {
     const res = await weightGoalPlanApi.create(dogId.value, {
+      direction:
+        requestedDirection.value ||
+        suggestion.value?.direction ||
+        undefined,
       targetWeightKg: targetWeightKg.value,
       intensity: intensity.value,
       screening: screeningAnswers.value,
@@ -647,8 +673,11 @@ function reasonLabel(reason: string) {
     RATE_TOO_SLOW: isGain ? '增得偏慢，系统提高每日热量' : '减得偏慢，系统加大力度',
     RATE_TOO_FAST: isGain ? '增得偏快，系统放缓热量增量' : '减得偏快，系统放缓力度',
     MANUAL: '你手动调整',
+    MANUAL_FINETUNE: '你微调了每日热量',
+    RESUMED: '恢复或开启计划覆盖',
     GOAL_REACHED: '达标，转入维持期',
     MAINTENANCE_UNDERSHOOT: isGain ? '维持期体重偏低，热量上调' : '维持期仍在掉重，热量上调',
+    MAINTENANCE_REBOUND: isGain ? '维持期体重略有回落，热量回调' : '维持期体重略有回升，温和下调防反弹',
     FLOOR_REACHED: '已到安全边界，不再调整',
   }
   return map[reason] || reason
@@ -872,6 +901,36 @@ function reasonLabel(reason: string) {
   margin-top: 6rpx;
   font-size: 20rpx;
   color: #c0392b;
+}
+
+.finetune-bar {
+  margin-top: 18rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 16rpx;
+  background: #f3f5ee;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.finetune-btn {
+  padding: 8rpx 22rpx;
+  border-radius: 999rpx;
+  background: #ffffff;
+  border: 1rpx solid #cbd5cc;
+}
+
+.finetune-btn__text {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.finetune-current {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #1e3a2f;
 }
 
 .screen-row {

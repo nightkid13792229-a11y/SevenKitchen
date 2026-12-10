@@ -82,10 +82,10 @@ export const GAIN_INTENSITY_LEVELS = [
   { key: 'GENTLER', label: '更快', factor: 1.3 },
 ] as const;
 
-export type WeightGoalIntensityKey = 'STANDARD' | 'GENTLE' | 'GENTLER';
+export type WeightGoalIntensityKey = 'STANDARD' | 'GENTLE' | 'GENTLER' | 'CUSTOM';
 
 export interface WeightGoalIntensityLevel {
-  key: WeightGoalIntensityKey;
+  key: 'STANDARD' | 'GENTLE' | 'GENTLER';
   label: string;
   factor: number;
 }
@@ -115,6 +115,8 @@ export function resolveAdjustableIntensities(input: {
   levelKcal: ReadonlyArray<{ level: WeightGoalIntensityLevel; kcal: number }>;
   /** 计划当前的能量 */
   currentKcal: number;
+  floorKcal?: number;
+  ceilingKcal?: number;
 }): {
   available: Array<{
     key: string;
@@ -122,27 +124,63 @@ export function resolveAdjustableIntensities(input: {
     kcal: number;
     allowed: boolean;
   }>;
-  /** 展示用的"当前档位"：取不更激进的一档里，离当前值最近的那个 */
+  /** 展示用的"当前档位"：取离当前值最近的那个档位 */
   currentLevel: WeightGoalIntensityLevel;
 } {
-  const isLoss = input.direction === WeightGoalDirection.LOSS;
-  const isAllowed = (kcal: number) =>
-    isLoss ? kcal >= input.currentKcal : kcal <= input.currentKcal;
+  const { floorKcal, ceilingKcal, levelKcal, currentKcal } = input;
+  const isAllowed = (kcal: number) => {
+    if (typeof floorKcal === 'number' && Number.isFinite(floorKcal) && kcal < floorKcal) {
+      return false;
+    }
+    if (typeof ceilingKcal === 'number' && Number.isFinite(ceilingKcal) && kcal > ceilingKcal) {
+      return false;
+    }
+    return true;
+  };
 
-  const available = input.levelKcal.map(({ level, kcal }) => ({
+  const available = levelKcal.map(({ level, kcal }) => ({
     key: level.key,
     label: level.label,
     kcal,
     allowed: isAllowed(kcal),
   }));
 
-  const within = input.levelKcal.filter((item) => isAllowed(item.kcal));
-  const picked = isLoss
-    ? (within[0] ?? input.levelKcal[0])
-    : (within[within.length - 1] ??
-      input.levelKcal[input.levelKcal.length - 1]);
+  let picked = levelKcal[0];
+  let bestDiff = Math.abs(picked.kcal - currentKcal);
+  for (const item of levelKcal) {
+    const diff = Math.abs(item.kcal - currentKcal);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      picked = item;
+    }
+  }
 
   return { available, currentLevel: picked.level };
+}
+
+export function detectIntensityKey(input: {
+  currentKcal: number;
+  levelKcal: ReadonlyArray<{ level: WeightGoalIntensityLevel; kcal: number }>;
+}): WeightGoalIntensityKey {
+  for (const item of input.levelKcal) {
+    if (Math.abs(item.kcal - input.currentKcal) <= 2) {
+      return item.level.key;
+    }
+  }
+  return 'CUSTOM';
+}
+
+export function resolveCustomFinetuneKcal(input: {
+  currentKcal: number;
+  stepDeltaPct: number;
+  floorKcal: number;
+  ceilingKcal: number;
+}): { nextKcal: number; hitFloor: boolean; hitCeiling: boolean } {
+  const raw = Math.round(input.currentKcal * (1 + input.stepDeltaPct / 100));
+  const hitFloor = raw <= input.floorKcal;
+  const hitCeiling = raw >= input.ceilingKcal;
+  const nextKcal = Math.min(Math.max(raw, input.floorKcal), input.ceilingKcal);
+  return { nextKcal, hitFloor, hitCeiling };
 }
 
 /** 按档位算能量。未知档位按 STANDARD 保守处理。 */
@@ -185,8 +223,13 @@ export const TARGET_DEVIATION_WARN_RATIO = 0.3;
  */
 export const SUGGESTED_TARGET_WARN_RATIO = 0.1;
 
+/** 连续未称重多久发送暂停前预警 */
+export const INACTIVITY_WARNING_WEEKS = 7;
 /** 连续未称重多久转暂停 */
 export const INACTIVITY_PAUSE_WEEKS = 8;
+/** 定期称重周期（天）：进行中 7 天 / 维持期 15 天 */
+export const ACTIVE_WEIGHIN_CYCLE_DAYS = 7;
+export const MAINTENANCE_WEIGHIN_CYCLE_DAYS = 15;
 /** 维持期持续多久自动结束 */
 export const MAINTENANCE_DURATION_MONTHS = 3;
 /** 复查间隔（称重提醒频率） */
@@ -690,6 +733,296 @@ export function isGoalReached(input: {
   return direction === WeightGoalDirection.LOSS
     ? currentWeightKg <= targetWeightKg
     : currentWeightKg >= targetWeightKg;
+}
+
+/** 连续 7 周未称重但尚未满 8 周 → 发送一次停更提醒 */
+export function shouldWarnPrePause(input: {
+  lastWeighInDate: Date | null | undefined;
+  prePauseWarnedAt: Date | null | undefined;
+  asOf?: Date;
+}): boolean {
+  if (input.prePauseWarnedAt instanceof Date) {
+    return false;
+  }
+  const asOf = input.asOf ?? new Date();
+  const last = input.lastWeighInDate;
+  if (!(last instanceof Date) || Number.isNaN(last.getTime())) {
+    return false;
+  }
+  const weeks = (asOf.getTime() - last.getTime()) / (MS_PER_DAY * 7);
+  return weeks >= INACTIVITY_WARNING_WEEKS && weeks < INACTIVITY_PAUSE_WEEKS;
+}
+
+export function resolveWeighInCycleDays(status: string): number {
+  return status === 'MAINTENANCE'
+    ? MAINTENANCE_WEIGHIN_CYCLE_DAYS
+    : ACTIVE_WEIGHIN_CYCLE_DAYS;
+}
+
+/**
+ * 达标转维持期的热量口径（2026-12-10 第 8.7 条修复）：
+ *   · 减重达标：按当前热量上浮 10%（AAHA），且不超过安全上限
+ *   · 增重达标：回落至新体重的正常维持热量（不能在增重高热量基础上再 +10%）
+ */
+export function resolveGoalReachedMaintenanceKcal(input: {
+  direction: WeightGoalDirection;
+  currentKcal: number;
+  floorKcal: number;
+  ceilingKcal: number;
+  targetWeightMaintenanceKcal?: number | null;
+}): number {
+  if (input.direction === WeightGoalDirection.GAIN) {
+    if (
+      typeof input.targetWeightMaintenanceKcal === 'number' &&
+      Number.isFinite(input.targetWeightMaintenanceKcal) &&
+      input.targetWeightMaintenanceKcal > 0
+    ) {
+      return Math.round(input.targetWeightMaintenanceKcal);
+    }
+    return Math.round(input.floorKcal);
+  }
+  const ceiling = Math.max(
+    input.ceilingKcal,
+    typeof input.targetWeightMaintenanceKcal === 'number' &&
+      Number.isFinite(input.targetWeightMaintenanceKcal)
+      ? Math.round(input.targetWeightMaintenanceKcal)
+      : input.ceilingKcal,
+  );
+  return Math.min(Math.round(input.currentKcal * MAINTENANCE_UPLIFT_FACTOR), ceiling);
+}
+
+export type WeighInAssessmentType =
+  | 'first_record'
+  | 'good'
+  | 'loss_slow'
+  | 'loss_fast'
+  | 'gain_slow'
+  | 'gain_fast'
+  | 'limit_reached'
+  | 'goal_reached'
+  | 'maintenance_undershoot'
+  | 'maintenance_rebound';
+
+export interface WeighInOutcome {
+  assessmentType: WeighInAssessmentType;
+  tag: string;
+  title: string;
+  summary: string;
+  currentKcal: number;
+  suggestedKcal: number;
+  suggestedStatus: 'ACTIVE' | 'MAINTENANCE';
+  reason: WeightGoalAdjustmentReason | null;
+  ratePercentPerWeek: number | null;
+  requiresDecision: boolean;
+  onTrack: boolean;
+}
+
+/** 称重后生成评估结论与待确认建议（第 8.4 / 8.7 条，绝不静默改动当前热量） */
+export function evaluateWeighInOutcome(input: {
+  direction: WeightGoalDirection;
+  status: 'ACTIVE' | 'MAINTENANCE';
+  currentKcal: number;
+  floorKcal: number;
+  ceilingKcal: number;
+  targetWeightKg: number;
+  weightKg: number;
+  ratePercentPerWeek: number | null;
+  targetWeightMaintenanceKcal: number;
+}): WeighInOutcome {
+  const {
+    direction,
+    status,
+    currentKcal,
+    floorKcal,
+    ceilingKcal,
+    targetWeightKg,
+    weightKg,
+    ratePercentPerWeek: rate,
+    targetWeightMaintenanceKcal,
+  } = input;
+  const isLoss = direction === WeightGoalDirection.LOSS;
+
+  if (
+    status === 'ACTIVE' &&
+    isGoalReached({ direction, currentWeightKg: weightKg, targetWeightKg })
+  ) {
+    const suggestedKcal = resolveGoalReachedMaintenanceKcal({
+      direction,
+      currentKcal,
+      floorKcal,
+      ceilingKcal,
+      targetWeightMaintenanceKcal,
+    });
+    return {
+      assessmentType: 'goal_reached',
+      tag: isLoss ? '已达目标体重，建议转入维持期' : '已达目标体重，建议回落至正常维持热量',
+      title: '已达成目标体重',
+      summary: isLoss
+        ? `当前体重 ${round(weightKg, 2)} kg 已达到目标，建议将每日热量温和上调至 ${suggestedKcal} kcal/天，开启 3 个月维持巩固期。`
+        : `当前体重 ${round(weightKg, 2)} kg 已达到目标，建议回落至新体重的正常维持热量 ${suggestedKcal} kcal/天，开启 3 个月维持期。`,
+      currentKcal,
+      suggestedKcal,
+      suggestedStatus: 'MAINTENANCE',
+      reason: WeightGoalAdjustmentReason.GOAL_REACHED,
+      ratePercentPerWeek: rate,
+      requiresDecision: true,
+      onTrack: true,
+    };
+  }
+
+  if (status === 'MAINTENANCE') {
+    if (isLoss && rate !== null && rate < -0.1) {
+      const upper = Math.max(ceilingKcal, Math.round(targetWeightMaintenanceKcal * 1.15));
+      const suggestedKcal = Math.min(Math.round(currentKcal * MAINTENANCE_UPLIFT_FACTOR), upper);
+      return {
+        assessmentType: 'maintenance_undershoot',
+        tag: '维持期体重仍在下降',
+        title: '维持期仍在掉重',
+        summary: `已达标进入维持期，但近期体重仍在轻度下降，建议每日热量上调至 ${suggestedKcal} kcal/天，避免过度消瘦或掉肌肉。`,
+        currentKcal,
+        suggestedKcal,
+        suggestedStatus: 'MAINTENANCE',
+        reason: WeightGoalAdjustmentReason.MAINTENANCE_UNDERSHOOT,
+        ratePercentPerWeek: rate,
+        requiresDecision: suggestedKcal !== currentKcal,
+        onTrack: true,
+      };
+    }
+
+    const isRebound =
+      (isLoss && ((rate !== null && rate > 0.35) || weightKg > targetWeightKg * 1.03)) ||
+      (!isLoss && rate !== null && rate < -0.35);
+    if (isRebound) {
+      const suggestedKcal = isLoss
+        ? Math.max(Math.round(currentKcal * 0.9), floorKcal)
+        : Math.min(
+            Math.round(currentKcal * MAINTENANCE_UPLIFT_FACTOR),
+            Math.max(ceilingKcal, Math.round(targetWeightMaintenanceKcal * 1.2)),
+          );
+      return {
+        assessmentType: 'maintenance_rebound',
+        tag: isLoss ? '维持期体重略有回升' : '维持期体重略有回落',
+        title: isLoss ? '注意防止体重反弹' : '注意稳住已增体重',
+        summary: isLoss
+          ? `维持期内体重较目标略有回升，建议每日热量温和下调至 ${suggestedKcal} kcal/天，稳住当前体型。`
+          : `维持期内体重出现回落，建议将每日热量回升至 ${suggestedKcal} kcal/天，巩固增重效果。`,
+        currentKcal,
+        suggestedKcal,
+        suggestedStatus: 'MAINTENANCE',
+        reason: WeightGoalAdjustmentReason.MAINTENANCE_REBOUND,
+        ratePercentPerWeek: rate,
+        requiresDecision: suggestedKcal !== currentKcal,
+        onTrack: false,
+      };
+    }
+
+    return {
+      assessmentType: 'good',
+      tag: '维持体重稳定',
+      title: '维持状态平稳',
+      summary: '当前体重稳定保持在目标范围附近，继续按现热量喂食即可。',
+      currentKcal,
+      suggestedKcal: currentKcal,
+      suggestedStatus: 'MAINTENANCE',
+      reason: null,
+      ratePercentPerWeek: rate,
+      requiresDecision: false,
+      onTrack: true,
+    };
+  }
+
+  if (rate === null) {
+    return {
+      assessmentType: 'first_record',
+      tag: '已记录当前体重',
+      title: '已记录本次体重',
+      summary: '再多记一条不同日期的体重，就能帮你判断最近减重/增重节奏是否合适。',
+      currentKcal,
+      suggestedKcal: currentKcal,
+      suggestedStatus: 'ACTIVE',
+      reason: null,
+      ratePercentPerWeek: null,
+      requiresDecision: false,
+      onTrack: true,
+    };
+  }
+
+  const progress = resolveProgressRate(direction, rate);
+  const correction = resolveCorrection({
+    direction,
+    progressRatePercentPerWeek: progress,
+    currentKcal,
+    floorKcal,
+    ceilingKcal,
+  });
+
+  if (correction.action === 'HOLD') {
+    return {
+      assessmentType: 'good',
+      tag: isLoss ? '体重下降节奏理想' : '体重上升节奏理想',
+      title: isLoss ? '减重节奏理想' : '增重节奏理想',
+      summary: `近期每周变化约 ${round(Math.abs(rate), 1)}%，正好落在理想区间内，保持当前 ${currentKcal} kcal/天 继续喂食即可。`,
+      currentKcal,
+      suggestedKcal: currentKcal,
+      suggestedStatus: 'ACTIVE',
+      reason: null,
+      ratePercentPerWeek: rate,
+      requiresDecision: false,
+      onTrack: true,
+    };
+  }
+
+  if (correction.action === 'BLOCKED') {
+    return {
+      assessmentType: 'limit_reached',
+      tag: isLoss ? '体重下降偏慢（已近安全下限）' : '体重上升偏慢（已达安全上限）',
+      title: '已触及安全热量边界',
+      summary: isLoss
+        ? `当前热量已在安全下限 ${floorKcal} kcal/天 附近，暂不继续下调，建议检查是否额外喂了零食。`
+        : `当前热量已到安全上限 ${ceilingKcal} kcal/天，暂不继续上调，建议关注消化吸收状况。`,
+      currentKcal,
+      suggestedKcal: currentKcal,
+      suggestedStatus: 'ACTIVE',
+      reason: WeightGoalAdjustmentReason.FLOOR_REACHED,
+      ratePercentPerWeek: rate,
+      requiresDecision: false,
+      onTrack: false,
+    };
+  }
+
+  if (correction.action === 'MORE_AGGRESSIVE') {
+    return {
+      assessmentType: isLoss ? 'loss_slow' : 'gain_slow',
+      tag: isLoss ? '体重下降偏慢' : '体重上升偏慢',
+      title: isLoss ? '最近减得偏慢，是否下调热量？' : '最近长得偏慢，是否加一点热量？',
+      summary: isLoss
+        ? `近期下降节奏偏缓，系统建议把每日热量从 ${currentKcal} 调至 ${correction.nextKcal} kcal/天；你也可以自选档位或先保持原值。`
+        : `近期增重节奏偏缓，系统建议把每日热量从 ${currentKcal} 调至 ${correction.nextKcal} kcal/天；你也可以自选档位或先保持原值。`,
+      currentKcal,
+      suggestedKcal: correction.nextKcal,
+      suggestedStatus: 'ACTIVE',
+      reason: correction.reason,
+      ratePercentPerWeek: rate,
+      requiresDecision: correction.nextKcal !== currentKcal,
+      onTrack: false,
+    };
+  }
+
+  return {
+    assessmentType: isLoss ? 'loss_fast' : 'gain_fast',
+    tag: isLoss ? '体重下降偏快' : '体重上升偏快',
+    title: isLoss ? '减得有些快，是否回调一点热量？' : '增重有些快，是否回调一点热量？',
+    summary: isLoss
+      ? `近期下降偏快，掉太快容易消耗肌肉，系统建议将每日热量回调至 ${correction.nextKcal} kcal/天。`
+      : `近期增重速度偏快，容易过多长脂肪，系统建议将每日热量回调至 ${correction.nextKcal} kcal/天。`,
+    currentKcal,
+    suggestedKcal: correction.nextKcal,
+    suggestedStatus: 'ACTIVE',
+    reason: correction.reason,
+    ratePercentPerWeek: rate,
+    requiresDecision: correction.nextKcal !== currentKcal,
+    onTrack: false,
+  };
 }
 
 /** 连续 8 周没称重 → 该转暂停了 */

@@ -24,6 +24,11 @@ const DESIGN_STAGE_SKILLS: Record<AgentDesignStage, string[]> = {
 
 const cache = new Map<string, string>();
 
+/** 清除内存 Skill 缓存（供单元测试热重载或调试）。 */
+export function clearSkillCache(): void {
+  cache.clear();
+}
+
 /** 读阶段 Skill；ORDER 与 CATALOG 在 DESIGN 阶段统一按 FOOD / SUPPLEMENT 两段式加载。 */
 export function loadSkillsForPhase(
   phase: AgentPhase,
@@ -33,8 +38,8 @@ export function loadSkillsForPhase(
   const names =
     phase === 'DESIGN'
       ? (DESIGN_STAGE_SKILLS[designStage ?? 'FOOD'] ?? PHASE_SKILLS.DESIGN)
-      : phase === 'SELECT' && flow === 'CATALOG'
-        ? ['recipe-catalog-starter']
+      : flow === 'CATALOG' && (phase === 'PLAN' || phase === 'SELECT')
+        ? ['recipe-plan', 'recipe-catalog-planning']
         : (PHASE_SKILLS[phase] ?? []);
   return names
     .map((name) => loadSkill(name))

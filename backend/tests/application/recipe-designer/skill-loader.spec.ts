@@ -38,6 +38,34 @@ describe('recipe agent skills', () => {
     expect(select).toContain('propose_selection');
   });
 
+  it('loads both recipe-plan and recipe-catalog-planning for CATALOG PLAN phase', () => {
+    const text = loadSkillsForPhase('PLAN', 'CATALOG');
+    expect(text).toContain('# recipe-plan');
+    expect(text).toContain('# recipe-catalog-planning');
+    expect(text).toContain('read_catalog_gap_analysis');
+    expect(text).toContain('set_series_taxonomy');
+    expect(text).toContain('start_routine_catalog_design');
+    expect(text).toContain('PER_KG_DM');
+  });
+
+  it('does not load removed recipe-catalog-starter skill or propose_catalog_starter', () => {
+    const planCatalog = loadSkillsForPhase('PLAN', 'CATALOG');
+    const selectCatalog = loadSkillsForPhase('SELECT', 'CATALOG');
+    expect(planCatalog).not.toContain('propose_catalog_starter');
+    expect(selectCatalog).not.toContain('propose_catalog_starter');
+    expect(selectCatalog).not.toContain('recipe-catalog-starter');
+  });
+
+  it('includes structured finish guidance in SUPPLEMENT stage and differentiation profile check in FOOD stage', () => {
+    const foodCatalog = loadSkillsForPhase('DESIGN', 'CATALOG', 'FOOD');
+    expect(foodCatalog).toContain('read_catalog_ingredient_stats');
+    expect(foodCatalog).toContain('read_nutrition_profile');
+
+    const suppCatalog = loadSkillsForPhase('DESIGN', 'CATALOG', 'SUPPLEMENT');
+    expect(suppCatalog).toContain('选材思路与差异化说明');
+    expect(suppCatalog).toContain('补剂配齐与全项评估结果');
+  });
+
   it('方案阶段不再让模型调用不可用的 reopen_selection', () => {
     const plan = loadSkillsForPhase('PLAN');
     expect(plan).not.toContain('用户同意后调用 `reopen_selection`');

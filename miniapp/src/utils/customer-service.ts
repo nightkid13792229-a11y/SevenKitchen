@@ -44,6 +44,13 @@ export interface CustomerServiceContext {
   imageUrl?: string
 }
 
+/**
+ * 全站企微客服消息卡片统一封面（2026-12-11 老板定：图 B 品牌墨绿 + 品牌 Logo，5:4）
+ * 统一用这一张公网 HTTPS 图，不再按页面混传零散商品图或本地路径，聊天记录整齐如工单。
+ */
+export const UNIFIED_CUSTOMER_SERVICE_CARD_IMAGE_URL =
+  'https://img.sevenkitchen.cloud/customer-service/card-cover-dark-v1.jpg'
+
 export const defaultCustomerServiceConfig: CustomerServiceConfig = {
   enabled: false,
   provider: 'WECHAT_CUSTOMER_SERVICE',
@@ -276,7 +283,7 @@ export function buildCustomerServiceCard(
     return {
       title: customTitle,
       path: customPath,
-      imageUrl: context.imageUrl,
+      imageUrl: UNIFIED_CUSTOMER_SERVICE_CARD_IMAGE_URL,
     }
   }
 
@@ -291,7 +298,7 @@ export function buildCustomerServiceCard(
     return {
       title: customTitle || applyTemplate(config.orderCardTitleTemplate, values),
       path: customPath || applyTemplate(config.orderCardPathTemplate, values),
-      imageUrl: context.imageUrl,
+      imageUrl: UNIFIED_CUSTOMER_SERVICE_CARD_IMAGE_URL,
     }
   }
 
@@ -299,14 +306,14 @@ export function buildCustomerServiceCard(
     return {
       title: customTitle || applyTemplate(config.productCardTitleTemplate, values),
       path: customPath || applyTemplate(config.productCardPathTemplate, values),
-      imageUrl: context.imageUrl,
+      imageUrl: UNIFIED_CUSTOMER_SERVICE_CARD_IMAGE_URL,
     }
   }
 
   return {
     title: customTitle || applyTemplate(config.defaultCardTitleTemplate, values),
     path: customPath || applyTemplate(config.defaultCardPathTemplate || getCurrentPagePath(), values),
-    imageUrl: context.imageUrl,
+    imageUrl: UNIFIED_CUSTOMER_SERVICE_CARD_IMAGE_URL,
   }
 }
 
@@ -365,9 +372,7 @@ export function openCustomerServiceChat(
       },
     }
 
-    if (card.imageUrl) {
-      chatOptions.sendMessageImg = card.imageUrl
-    }
+    chatOptions.sendMessageImg = card.imageUrl || UNIFIED_CUSTOMER_SERVICE_CARD_IMAGE_URL
 
     wx.openCustomerServiceChat(chatOptions)
     return

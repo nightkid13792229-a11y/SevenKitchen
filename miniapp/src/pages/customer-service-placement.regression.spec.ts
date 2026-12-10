@@ -88,6 +88,7 @@ describe('customer service page placement regressions', () => {
     const staffCustomOrder = readPage('src/pages/staff-customer-service/custom-order.vue')
 
     expect(csUtil).toContain('pages/staff-customer-service/custom-order?orderId=')
+    expect(csUtil).toContain('https://img.sevenkitchen.cloud/customer-service/card-cover-dark-v1.jpg')
     expect(pagesJson).toContain('"path": "custom-order"')
     expect(staffCustomOrder).toContain('/admin/custom-recipe/orders/')
   })

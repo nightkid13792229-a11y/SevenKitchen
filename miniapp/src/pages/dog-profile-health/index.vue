@@ -124,6 +124,10 @@
             >
               <text class="health-tabs__label">{{ tab.label }}</text>
               <text class="health-tabs__count">{{ tabRecordCount(tab.key) }}</text>
+              <view
+                v-if="tab.key === 'vaccine' && currentDogVaccineNeedsAttention"
+                class="health-tabs__dot"
+              />
             </view>
           </view>
 
@@ -183,6 +187,8 @@
             ref="vaccineSectionRef"
             :dog-id="dogId"
             :dog-name="form.name"
+            :reminder-template-id="vaccineReminderTemplateId"
+            :initial-reminder-quota="currentDogVaccineQuota"
             @records-changed="onVaccineRecordsChanged"
           />
         </template>
@@ -282,6 +288,11 @@ import {
   shouldMountVaccineSection,
   type VaccineFeatureFlag,
 } from '../../utils/vaccine-feature'
+import {
+  fetchVaccineReminderSummaryIfEnabled,
+  findDogVaccineReminder,
+} from '../../utils/vaccine-reminder'
+import type { VaccineReminderSummaryResponse } from '../../domain/vaccine/types'
 
 interface DogProfileSummary {
   id: string
@@ -1322,16 +1333,36 @@ async function loadHealthTimelineSummary(targetDogId: string) {
   }
 }
 
+const vaccineReminderSummary = ref<VaccineReminderSummaryResponse | null>(null)
+const vaccineReminderTemplateId = computed(() => vaccineReminderSummary.value?.templateId || null)
+const currentDogVaccineReminder = computed(() =>
+  findDogVaccineReminder(vaccineReminderSummary.value, dogId.value),
+)
+const currentDogVaccineNeedsAttention = computed(() =>
+  Boolean(currentDogVaccineReminder.value?.needsAttention),
+)
+const currentDogVaccineQuota = computed(() =>
+  currentDogVaccineReminder.value?.remainingQuota || 0,
+)
+
+async function refreshVaccineReminderBadge() {
+  vaccineReminderSummary.value = await fetchVaccineReminderSummaryIfEnabled(
+    vaccineFeature.value.enabled,
+  )
+}
+
 async function loadAllHealthRecordLists(targetDogId: string) {
   await Promise.all([
     ...HEALTH_PAGE_RECORD_TYPES.map(type => loadHealthRecordList(type, targetDogId)),
     loadHealthTimelineSummary(targetDogId),
+    refreshVaccineReminderBadge(),
   ])
 }
 
 function onVaccineRecordsChanged() {
   if (dogId.value) {
     void loadHealthTimelineSummary(dogId.value)
+    void refreshVaccineReminderBadge()
   }
 }
 
@@ -2044,6 +2075,15 @@ function goToDogCreate() {
   font-size: 21rpx;
   font-weight: 500;
   opacity: 0.72;
+}
+
+.health-tabs__dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background: #d94136;
+  margin-left: 2rpx;
+  flex-shrink: 0;
 }
 
 .health-tabs__item:last-child {

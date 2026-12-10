@@ -91,18 +91,21 @@ export function stepStatusTone(step: VaccineStep): VaccineStatusTone {
  *
  * ⚠️ 「下一针」卡片仍然用长名 + 步�骤名（那里有整行空间，家长最关心"这一针防什么"）。
  */
+/**
+ * 计划行标题（2026-12-10 老板确认恢复针次序号）：
+ * 使用短名 + 步骤名（如「核心疫苗 · 第 1 针」「核心疫苗 · 第 2 针」「狂犬疫苗 · 每年一次」），
+ * 避免幼犬首免出现 3 行完全一样的「核心疫苗」。
+ */
 export function stepPlanTitle(step: VaccineStep): string {
   const kind = String(step?.kindShort || step?.kindLabel || '').trim()
   const label = titerLabel(step)
   if (!kind) return label
   if (!label) return kind
-  // "第 1 针 / 第 2 针…" 是序号，不是信息
-  if (/^第\s*\d+\s*针$/.test(label)) return kind
   return `${kind} · ${label}`
 }
 
 export function stepLayerLabel(layer: VaccineLayer): string {
-  return layer === 'SUGGEST' ? '强烈建议' : '必打'
+  return layer === 'SUGGEST' ? '按风险选打' : '必打'
 }
 
 export function stepLayerTone(layer: VaccineLayer): VaccineLayerTone {
@@ -368,6 +371,88 @@ const ANTIBODY_RESULT_NAMES: Record<AntibodyResult, string> = {
   PASS: '合格',
   FAIL: '不合格',
   UNKNOWN: '未判读',
+}
+
+/** 两个 YYYY-MM-DD 日历日之差（a - b 的整天数，纯日期数字计算不碰本地时区） */
+export function diffCalendarDays(dateA: string | null | undefined, dateB: string | null | undefined): number | null {
+  const a = dateParts(dateA)
+  const b = dateParts(dateB)
+  if (!a.y || !b.y) return null
+  const ta = Date.UTC(Number(a.y), Number(a.m) - 1, Number(a.d))
+  const tb = Date.UTC(Number(b.y), Number(b.m) - 1, Number(b.d))
+  return Math.round((ta - tb) / 86400000)
+}
+
+/**
+ * 下一针卡片的人话倒计时胶囊（只做展示翻译，不改变后端状态）。
+ * 例：「本周可打 · 还剩 5 天」「已过建议期 · 建议尽快补打」「离下次接种还有 8 个月」
+ */
+export function stepCountdownText(step: VaccineStep | null | undefined, todayText: string): string {
+  if (!step || !todayText) return ''
+  if (step.titer) {
+    if (step.status === 'OVERDUE') return '已过建议复查期 · 建议尽快复查'
+    const days = diffCalendarDays(step.titer.nextReviewAt, todayText)
+    if (days !== null && days > 45) {
+      return `距下次抗体复查还有约 ${Math.round(days / 30)} 个月`
+    }
+    if (days !== null && days > 0) return `距抗体复查还有 ${days} 天`
+    return '已到抗体复查期'
+  }
+  if (step.status === 'OVERDUE') {
+    const end = step.missedWindowEnd || step.windowEnd
+    const past = diffCalendarDays(todayText, end)
+    if (past !== null && past >= 1) {
+      return past > 60 ? '已过建议期 · 建议尽快补打或补录' : `已过建议期 ${past} 天 · 建议本周补打`
+    }
+    return '已过建议期 · 建议尽快安排'
+  }
+  if (step.status === 'DUE') {
+    const left = diffCalendarDays(step.windowEnd, todayText)
+    if (left !== null && left >= 0 && left <= 14) {
+      return left === 0 ? '今天是建议期最后一天' : `本周可打 · 距窗口结束还剩 ${left} 天`
+    }
+    return '现在就在建议接种期内'
+  }
+  if (step.status === 'UPCOMING') {
+    const wait = diffCalendarDays(step.windowStart, todayText)
+    if (wait === null) return ''
+    if (wait <= 7) return `还有 ${Math.max(wait, 1)} 天可打 · 可提前约医院`
+    if (wait <= 60) return `还有 ${wait} 天进入建议期`
+    const months = Math.max(2, Math.round(wait / 30))
+    return `离下次接种还有约 ${months} 个月`
+  }
+  return ''
+}
+
+/** 是否属于近期安排（逾期 / 可打 / 60 天内即将到期），用于免疫计划默认首屏瘦身 */
+export function isStepNearWindow(step: VaccineStep, todayText: string, horizonDays = 60): boolean {
+  if (!step) return false
+  if (step.status === 'OVERDUE' || step.status === 'DUE') return true
+  if (step.status === 'DONE') return false
+  const wait = diffCalendarDays(step.windowStart, todayText)
+  return wait !== null && wait <= horizonDays
+}
+
+/** 是否距离下一针超过半年（采用柔和浅绿安心卡，不再用深绿高压卡片） */
+export function isStepCalmFar(step: VaccineStep | null | undefined, todayText: string): boolean {
+  if (!step) return true
+  if (step.status === 'OVERDUE' || step.status === 'DUE') return false
+  const target = step.titer?.nextReviewAt || step.windowStart
+  const wait = diffCalendarDays(target, todayText)
+  return wait !== null && wait > 180
+}
+
+/** 记录行精简标签（不把 6 个专业病种塞进列表标题） */
+export function recordShortTag(record: VaccineRecord): string {
+  const kinds = Array.isArray(record?.kinds) ? record.kinds : []
+  const hasCore = kinds.includes('core') || kinds.includes('core_early')
+  const hasLepto = kinds.includes('lepto')
+  const hasRabies = kinds.includes('rabies')
+  if (hasCore && hasLepto) return '核心+钩端'
+  if (hasCore) return '核心疫苗'
+  if (hasRabies) return '狂犬疫苗'
+  if (hasLepto) return '钩端疫苗'
+  return ''
 }
 
 /** 记录区那一行的名字：`抗体检测 · 核心三项（合格）`（原型 F 屏的原话） */

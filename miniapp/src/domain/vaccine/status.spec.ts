@@ -63,9 +63,9 @@ describe('疫苗 · 状态角标（后端算了算，页面只写字）', () => 
     );
   });
 
-  it('两个层级标识：必打 / 强烈建议（R4：每个待办项都要带）', () => {
+  it('两个层级标识：必打 / 按风险选打（2026-12-10 大白话口径）', () => {
     expect(stepLayerLabel('MUST')).toBe('必打');
-    expect(stepLayerLabel('SUGGEST')).toBe('强烈建议');
+    expect(stepLayerLabel('SUGGEST')).toBe('按风险选打');
     expect(stepLayerTone('MUST')).toBe('must');
     expect(stepLayerTone('SUGGEST')).toBe('suggest');
   });

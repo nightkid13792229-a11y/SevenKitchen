@@ -267,7 +267,7 @@ export class HealthShareService {
    * 记录被删掉时附件也就没了 —— 这是对的，顾客删记录就是不想留。
    */
   private async collectAttachments(dogId: string): Promise<HealthShareAttachment[]> {
-    const [medical, checkups] = await Promise.all([
+    const [medical, checkups, vaccines, antibodyTests] = await Promise.all([
       this.prisma.medicalRecord.findMany({
         where: { dogId },
         orderBy: { visitDate: 'desc' },
@@ -276,6 +276,18 @@ export class HealthShareService {
         where: { dogId },
         orderBy: { checkupDate: 'desc' },
       }),
+      this.prisma.vaccineRecord?.findMany
+        ? this.prisma.vaccineRecord.findMany({
+            where: { dogId },
+            orderBy: { vaccinationDate: 'desc' },
+          })
+        : Promise.resolve([]),
+      this.prisma.antibodyTestRecord?.findMany
+        ? this.prisma.antibodyTestRecord.findMany({
+            where: { dogId },
+            orderBy: { testedAt: 'desc' },
+          })
+        : Promise.resolve([]),
     ]);
 
     const out: HealthShareAttachment[] = [];
@@ -295,6 +307,33 @@ export class HealthShareService {
         out.push({
           label: `体检 ${toDateText(record.checkupDate)} · ${record.checkupType || '体检'}`,
           name: `报告 ${index + 1}`,
+          sourceUrl: url,
+        });
+      });
+    }
+
+    for (const record of vaccines as any[]) {
+      (record.attachments || []).forEach((url: string, index: number) => {
+        out.push({
+          label: `疫苗 ${toDateText(record.vaccinationDate)} · ${record.vaccineName || '疫苗记录'}`,
+          name: `疫苗本 ${index + 1}`,
+          sourceUrl: url,
+        });
+      });
+    }
+
+    for (const record of antibodyTests as any[]) {
+      const targets = Array.isArray(record.targets) ? record.targets : [];
+      const targetText =
+        targets.includes('CORE') && targets.includes('RABIES')
+          ? '核心 + 狂犬'
+          : targets.includes('RABIES')
+            ? '狂犬抗体'
+            : '核心三项';
+      (record.attachments || []).forEach((url: string, index: number) => {
+        out.push({
+          label: `抗体检测 ${toDateText(record.testedAt)} · ${targetText}`,
+          name: `检测报告 ${index + 1}`,
           sourceUrl: url,
         });
       });

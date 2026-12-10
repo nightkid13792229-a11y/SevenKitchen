@@ -1789,6 +1789,82 @@ export const VACCINE_FIELD_ORDER = [
   'notes',
 ] as const;
 
+/**
+ * 常用俗称大白话分流预设（2026-12-10 老板拍板）：
+ * 当家长手填「四联 / 五联 / 六联 / 八联」或 AI 识别到未标注品牌的联苗俗称时，
+ * 不直接甩出 9 个专业病种复选框，先给 1 秒点选的大白话分支。
+ */
+export interface VaccineDisambiguationPreset {
+  id: string;
+  title: string;
+  subtitle: string;
+  components: VaccineComponent[];
+}
+
+export const VACCINE_DISAMBIGUATION_PRESETS: VaccineDisambiguationPreset[] = [
+  {
+    id: 'core-standard',
+    title: '普通四联 / 五联（不含钩端）',
+    subtitle: '常见如卫佳伍、宠必威优免康（英特威四联）',
+    components: ['cdv', 'cpv', 'cav', 'cpi'],
+  },
+  {
+    id: 'core-with-lepto',
+    title: '含钩端多联（八联 / 部分六联）',
+    subtitle: '常见如卫佳捌、海博莱四联加钩端，可一针同时防钩端',
+    components: ['cdv', 'cpv', 'cav', 'cpi', 'lepto'],
+  },
+  {
+    id: 'rabies-single',
+    title: '单支狂犬疫苗',
+    subtitle: '常见如瑞比克、宠必威锐必威',
+    components: ['rabies'],
+  },
+  {
+    id: 'lepto-single',
+    title: '单支钩端螺旋体疫苗',
+    subtitle: '常见如宠必威乐必威、宠必威钩端四价',
+    components: ['lepto'],
+  },
+];
+
+const POPULAR_PRODUCT_NAMES = new Set([
+  '卫佳伍',
+  '卫佳捌',
+  '宠必威优免康',
+  '瑞比克',
+  '宠必威锐必威',
+  '宠必威乐必威',
+  '宠必威钩端四价',
+]);
+
+function deriveProductCategoryGroup(
+  product: VaccineProduct,
+): 'combo' | 'rabies' | 'lepto' | 'other' {
+  const hasCore = CORE_COMPONENTS.every((c) => product.components.includes(c));
+  if (hasCore) return 'combo';
+  if (product.components.includes('rabies')) return 'rabies';
+  if (product.components.includes('lepto')) return 'lepto';
+  return 'other';
+}
+
+function deriveProductDisplayHint(product: VaccineProduct): string {
+  const hasCore = CORE_COMPONENTS.every((c) => product.components.includes(c));
+  const hasLepto = product.components.includes('lepto');
+  const hasRabies = product.components.includes('rabies');
+  if (product.earlySeries) return '幼犬早期二联（4周起）';
+  if (hasCore && hasLepto) return '核心+钩端（常叫八联/含钩端）';
+  if (hasCore) {
+    const aliasTag = (product.aliases || []).find((a) =>
+      /(四联|五联|六联|二联|英特威|硕腾|妙三多)/.test(a),
+    );
+    return aliasTag ? `核心联苗 · 常叫${aliasTag}` : '核心联苗（不含钩端）';
+  }
+  if (hasRabies) return '狂犬单苗';
+  if (hasLepto) return '钩端单苗';
+  return '其他单苗';
+}
+
 export function buildVaccineCatalog() {
   const presets: VaccineCatalogPreset[] = PRESET_NAMES.map((name) => ({
     name,
@@ -1823,20 +1899,23 @@ export function buildVaccineCatalog() {
 
     presets,
 
+    /** 联苗俗称的大白话一键分流选项（老板 2026-12-10 确认） */
+    disambiguationPresets: VACCINE_DISAMBIGUATION_PRESETS,
+
     /**
      * 产品库：进口在前（按批签发批数），国产在后。
-     *
-     * ⚠️ 只下发**对外字段**（技术方案 1.3）。`aliases` / `brand` /
-     *    `minWeeks` / `registration` / `booster` / `note` / `earlySeries`
-     *    是内部字段：匹配与排期只在后端做。
-     *
-     * ⚠️ `recommendable` 只影响"常见的有…"那一行，**不影响能不能选**。
+     * 补充面向家长的大白话提示（displayHint）、高频推荐标记（popular）、
+     * 分类组（categoryGroup）与搜索别名（searchAliases），方便选苗 1 秒搜到。
      */
     products: VACCINE_PRODUCTS.map((product) => ({
       components: [...product.components],
       name: product.name,
       manufacturer: product.manufacturer,
       recommendable: product.recommendable !== false,
+      popular: POPULAR_PRODUCT_NAMES.has(product.name),
+      categoryGroup: deriveProductCategoryGroup(product),
+      displayHint: deriveProductDisplayHint(product),
+      searchAliases: product.aliases ? [...product.aliases] : [],
     })),
 
     /** 界面上的字段标题与顺序（冲突 B8：由后端下发，前端只用） */
@@ -1845,6 +1924,6 @@ export function buildVaccineCatalog() {
 
     /** 手填兜底时给顾客看的一句说明 */
     manualHint:
-      '产品库里没有的（新品牌、老本子上的写法），可以自己写名字；归类请照本子上的疫苗名称选一个。',
+      '产品库里没有的（新品牌、老本子上的写法），可以直接输入名称，再按大白话选项点一下即可。',
   };
 }

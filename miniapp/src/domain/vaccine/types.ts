@@ -228,6 +228,22 @@ export interface VaccineCatalogProduct {
   manufacturer?: string
   /** 是否参与推荐 */
   recommendable?: boolean
+  /** 高频进口苗标记 */
+  popular?: boolean
+  /** 分类组：联苗 / 狂犬 / 钩端 / 其他 */
+  categoryGroup?: 'combo' | 'rabies' | 'lepto' | 'other'
+  /** 面向家长的大白话副标 */
+  displayHint?: string
+  /** 搜索别名（如 英特威四联 / 八联） */
+  searchAliases?: string[]
+}
+
+/** 常用俗称大白话分流选项 */
+export interface VaccineDisambiguationPreset {
+  id: string
+  title: string
+  subtitle: string
+  components: string[]
 }
 
 /** 病种 / 类别的下拉词表（`catalog` 接口下发的那一份） */
@@ -244,6 +260,46 @@ export interface VaccineCatalogResponse {
   kinds?: VaccineCatalogOption[]
   /** 产品库 */
   products?: VaccineCatalogProduct[]
+  /** 俗称大白话分流预设 */
+  disambiguationPresets?: VaccineDisambiguationPreset[]
+}
+
+/** 疫苗提醒摘要（首页横幅、狗狗概览、疫苗 tab 红点、预取订阅模板 ID） */
+export interface DogVaccineReminderSummary {
+  dogId: string
+  dogName: string
+  urgency: 'OVERDUE' | 'DUE' | 'UPCOMING_7D' | 'UPCOMING' | 'CALM'
+  needsAttention: boolean
+  daysUntilWindow: number | null
+  daysPastEnd: number | null
+  next: VaccineStep | null
+  bannerTitle: string | null
+  bannerDetail: string | null
+  remainingQuota: number
+  hasRecords: boolean
+}
+
+export interface VaccineReminderSummaryResponse {
+  enabled: boolean
+  templateId: string | null
+  urgentCount: number
+  dogs: DogVaccineReminderSummary[]
+}
+
+export interface VaccineScanPageOutcome {
+  index: number
+  path: string
+  status: 'ok' | 'empty' | 'error'
+  recordCount: number
+  warnings?: string[]
+  speciesHint?: 'dog' | 'cat' | 'unknown'
+}
+
+export interface VaccineScanMeta {
+  pageOutcomes: VaccineScanPageOutcome[]
+  catBookNotice: boolean
+  patientNameMismatch: string
+  warnings: string[]
 }
 
 /** 顾客对某一步的决定（忽略 = SKIP + 原因） */
@@ -285,6 +341,10 @@ export interface VaccineScanRow {
   reason: string
   /** 家长已经点过「我已对照本子核对」 */
   verified: boolean
+  /** 在确认抽屉里通过大白话选项或选苗补齐的病种（免跳出再重填） */
+  components?: string[]
+  /** 识别草稿附带备注（如字迹潦草 / 只有月份） */
+  notes?: string
   /** 这一批照片原件（跟着记录一起保存；不显示在这一页） */
   attachments?: string[]
   /**

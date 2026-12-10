@@ -106,7 +106,7 @@ describe('实时保存 · 契约', () => {
      *    确实不知道就问一下医生。"是**提示与报错一字不差**地说两遍，而且"医生"应为兽医。
      *    现在提示留在勾选块里（改成兽医），报错只说缺什么、下一步做什么。
      */
-    expect(source).toContain("errorText.value = '先勾一下它含哪些疫苗，再保存。'")
+    expect(source).toContain("errorText.value = '先在上方点选一下它属于哪一种疫苗，再保存。'")
     // 保存键就是那一个
     expect(source).toContain("{{ saving ? '保存中…' : '保存' }}")
   })

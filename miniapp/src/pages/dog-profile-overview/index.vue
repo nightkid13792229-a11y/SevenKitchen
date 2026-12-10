@@ -356,6 +356,19 @@
         <text class="overview-alert-banner__action">去更新 ›</text>
       </view>
 
+      <view
+        v-if="activeEditSection === '' && dogVaccineAlert"
+        class="overview-alert-banner"
+        :class="{ 'overview-alert-banner--warning': dogVaccineAlert.urgency === 'OVERDUE' }"
+        @tap="goToVaccineProfile"
+      >
+        <view class="overview-alert-banner__copy">
+          <text class="overview-alert-banner__title">{{ dogVaccineAlert.bannerTitle }}</text>
+          <text class="overview-alert-banner__desc">{{ dogVaccineAlert.bannerDetail }}</text>
+        </view>
+        <text class="overview-alert-banner__action">去看看 ›</text>
+      </view>
+
       <view id="overview-section-feeding" class="section-card">
         <view class="section-card__header">
           <view>
@@ -675,6 +688,11 @@ import {
   type WeightUnit,
   formatWeightEcho,
 } from '../../utils/weight-unit'
+import {
+  fetchVaccineReminderSummaryIfEnabled,
+  findDogVaccineReminder,
+} from '../../utils/vaccine-reminder'
+import type { DogVaccineReminderSummary } from '../../domain/vaccine/types'
 
 type EditableSection = '' | 'basic' | 'feeding'
 
@@ -794,6 +812,7 @@ const pendingRouteAction = ref<{ edit?: Exclude<EditableSection, ''>; focus?: st
 const breedSearchKeyword = ref('')
 const showManualBreedEntry = ref(false)
 const showSizeOverrideEditor = ref(false)
+const dogVaccineAlert = ref<DogVaccineReminderSummary | null>(null)
 const loadedFields = reactive({
   pickyFoods: true,
 })
@@ -1551,6 +1570,7 @@ async function loadDogProfile() {
     if (res.code === 0 && res.data?.profile) {
       applyServerState(res.data.profile, res.data.calcResult || null)
       hasLoadedOnce.value = true
+      void loadDogVaccineAlert(dogId.value)
       await applyPendingRouteAction()
       return
     }
@@ -2214,6 +2234,21 @@ function goToHealthProfile() {
 
   uni.navigateTo({
     url: `/pages/dog-profile-health/index?dogId=${encodeURIComponent(dogId.value)}&from=overview`,
+  })
+}
+
+async function loadDogVaccineAlert(targetDogId: string) {
+  const summary = await fetchVaccineReminderSummaryIfEnabled(true)
+  const item = findDogVaccineReminder(summary, targetDogId)
+  dogVaccineAlert.value = item?.needsAttention ? item : null
+}
+
+function goToVaccineProfile() {
+  if (!dogId.value) {
+    return
+  }
+  uni.navigateTo({
+    url: `/pages/dog-profile-health/index?dogId=${encodeURIComponent(dogId.value)}&from=overview&tab=vaccine`,
   })
 }
 

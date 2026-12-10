@@ -275,8 +275,9 @@ model User {
   feedbackReplies         FeedbackReply[]
   wechatIdentities        UserWechatIdentity[]
   supplementOrders        SupplementOrder[]
-  procurementSkusCreated  ProcurementSku[]     @relation("ProcurementSkuCreator")
-  ingredientCostChanges   IngredientPriceHistory[] @relation("IngredientCostOperator")
+  procurementSkusCreated       ProcurementSku[]              @relation("ProcurementSkuCreator")
+  ingredientCostChanges        IngredientPriceHistory[]      @relation("IngredientCostOperator")
+  vaccineReminderSubscriptions VaccineReminderSubscription[]
 
   @@index([wechatOpenid])
   @@index([phone])
@@ -529,8 +530,10 @@ model Dog {
   owner                User                @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   medicalRecords       MedicalRecord[]
   orders               Order[]
-  vaccineRecords       VaccineRecord[]
-  weightRecords        WeightRecord[]
+  vaccineRecords               VaccineRecord[]
+  vaccineReminderSubscriptions VaccineReminderSubscription[]
+  vaccineReminderLogs          VaccineReminderLog[]
+  weightRecords                WeightRecord[]
   weightGoalPlans      WeightGoalPlan[]
 
   @@index([ownerId])
@@ -1704,6 +1707,57 @@ enum AntibodyTestResult {
   UNKNOWN
 }
 
+/// 疫苗到期微信订阅消息授权配额（2026-12-10 疫苗专项优化）。
+///
+/// 微信一次性订阅消息每点一次「允许」获得 1 次发送配额；
+/// 这里按「顾客 + 狗狗」累计剩余配额，定时提醒成功发出后扣减 1 次，
+/// 微信返回拒收（43101）时清零，避免重复打扰与盲发。
+model VaccineReminderSubscription {
+  id               String    @id @default(uuid()) @map("id")
+  customerId       String    @map("customer_id")
+  dogId            String    @map("dog_id")
+  templateId       String?   @map("template_id") @db.VarChar(120)
+  remainingQuota   Int       @default(0) @map("remaining_quota")
+  totalAccepted    Int       @default(0) @map("total_accepted")
+  lastSubscribedAt DateTime? @map("last_subscribed_at")
+  lastSentAt       DateTime? @map("last_sent_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  customer         User      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  dog              Dog       @relation(fields: [dogId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, dogId])
+  @@index([dogId])
+  @@map("vaccine_reminder_subscription")
+}
+
+/// 疫苗到期提醒触达日志（2026-12-10 疫苗专项优化）。
+///
+/// 老板确认的三次提醒节奏：
+///   - BEFORE_7D  ：到期前 7 天
+///   - DUE_DAY    ：窗口当天
+///   - OVERDUE_3D ：逾期第 3 天
+/// 通过 `(dogId, kind, windowStart, triggerType)` 唯一约束保证每个节点绝不重复发送。
+model VaccineReminderLog {
+  id          String   @id @default(uuid()) @map("id")
+  customerId  String   @map("customer_id")
+  dogId       String   @map("dog_id")
+  kind        String   @map("kind") @db.VarChar(32)
+  stepKey     String   @map("step_key") @db.VarChar(64)
+  windowStart String   @map("window_start") @db.VarChar(16)
+  triggerType String   @map("trigger_type") @db.VarChar(24)
+  inAppSent   Boolean  @default(false) @map("in_app_sent")
+  wechatSent  Boolean  @default(false) @map("wechat_sent")
+  wechatError String?  @map("wechat_error") @db.VarChar(240)
+  sentAt      DateTime @default(now()) @map("sent_at")
+  dog         Dog      @relation(fields: [dogId], references: [id], onDelete: Cascade)
+
+  @@unique([dogId, kind, windowStart, triggerType])
+  @@index([customerId, sentAt])
+  @@index([dogId, sentAt])
+  @@map("vaccine_reminder_log")
+}
+
 /// 结构化的饮食偏好（2026-10-01，第五期）。
 ///
 /// ── 为什么要结构化 ────────────────────────────────────────
@@ -2310,6 +2364,8 @@ model GlobalConfig {
   vaccineFeatureEnabled               Boolean  @default(true) @map("vaccine_feature_enabled")
   /// 关掉疫苗板块时给顾客看的一句话（可空：空 = 不解释，板块直接不出现）
   vaccineFeatureNotice                String?  @map("vaccine_feature_notice") @db.VarChar(200)
+  /// 疫苗到期微信订阅消息模板 ID（可空：空时依次回退环境变量与养宠日历模板）
+  wechatTemplateVaccineReminder       String?  @map("wechat_template_vaccine_reminder") @db.VarChar(120)
   /// 健康报告识别（疫苗本 / 体检 / 病历 / 过敏报告）的**全局每日上限**（B5）。
   /// 0 = 不限量。判断发生在调模型**之前**：超了直接拒绝，一分钱不花 ✓。
   healthExtractionDailyLimit           Int      @default(500) @map("health_extraction_daily_limit")

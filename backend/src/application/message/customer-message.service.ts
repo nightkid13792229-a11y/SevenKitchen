@@ -35,10 +35,10 @@ export class CustomerMessageService {
    */
   async send(input: {
     customerId: string;
-    category: 'DELIVERY' | 'AFTERSALE' | 'SHIPPING' | 'SYSTEM';
+    category: 'DELIVERY' | 'AFTERSALE' | 'SHIPPING' | 'SYSTEM' | 'HEALTH';
     title: string;
     body: string;
-    linkType?: 'DELIVERY' | 'AFTERSALE' | 'ORDER' | 'SHIPPING' | null;
+    linkType?: 'DELIVERY' | 'AFTERSALE' | 'ORDER' | 'SHIPPING' | 'VACCINE' | null;
     linkId?: string | null;
   }): Promise<boolean> {
     try {

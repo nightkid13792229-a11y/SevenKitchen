@@ -22,6 +22,7 @@ import type {
   VaccineCatalogOption,
   VaccineCatalogProduct,
   VaccineCatalogResponse,
+  VaccineDisambiguationPreset,
 } from './types'
 
 /** 病种选项（值 + 中文名） */
@@ -121,7 +122,7 @@ function readOption(item: unknown): VaccineCatalogOption | null {
   return { value, label }
 }
 
-/** 产品库（只读对外字段；匹配与别名在后端做，前端不做） */
+/** 产品库（只读对外字段；保留向后兼容形状，扩展字段仅在后端下发时附带） */
 export function readCatalogProducts(
   source: VaccineCatalogResponse | null | undefined,
 ): VaccineCatalogProduct[] {
@@ -135,14 +136,75 @@ export function readCatalogProducts(
     const name = String(record.name || '').trim()
     if (!name) continue
     const components = Array.isArray(record.components) ? record.components : []
-    products.push({
+    const entry: VaccineCatalogProduct = {
       name,
       components: components.map((value) => String(value)),
       manufacturer: record.manufacturer ? String(record.manufacturer) : undefined,
       recommendable: record.recommendable === undefined ? undefined : Boolean(record.recommendable),
-    })
+    }
+    if (record.popular !== undefined) entry.popular = Boolean(record.popular)
+    if (typeof record.categoryGroup === 'string') {
+      entry.categoryGroup = record.categoryGroup as VaccineCatalogProduct['categoryGroup']
+    }
+    if (typeof record.displayHint === 'string' && record.displayHint) {
+      entry.displayHint = record.displayHint
+    }
+    if (Array.isArray(record.searchAliases) && record.searchAliases.length > 0) {
+      entry.searchAliases = record.searchAliases.map((v) => String(v))
+    }
+    products.push(entry)
   }
   return products
+}
+
+/** 常用俗称大白话分流兜底（优先使用后端下发） */
+export const VACCINE_DISAMBIGUATION_FALLBACK: VaccineDisambiguationPreset[] = [
+  {
+    id: 'core-standard',
+    title: '普通四联 / 五联（不含钩端）',
+    subtitle: '常见如卫佳伍、宠必威优免康（英特威四联）',
+    components: ['cdv', 'cpv', 'cav', 'cpi'],
+  },
+  {
+    id: 'core-with-lepto',
+    title: '含钩端多联（八联 / 部分六联）',
+    subtitle: '常见如卫佳捌、海博莱四联加钩端，可一针同时防钩端',
+    components: ['cdv', 'cpv', 'cav', 'cpi', 'lepto'],
+  },
+  {
+    id: 'rabies-single',
+    title: '单支狂犬疫苗',
+    subtitle: '常见如瑞比克、宠必威锐必威',
+    components: ['rabies'],
+  },
+  {
+    id: 'lepto-single',
+    title: '单支钩端螺旋体疫苗',
+    subtitle: '常见如宠必威乐必威、宠必威钩端四价',
+    components: ['lepto'],
+  },
+]
+
+export function readDisambiguationPresets(
+  source: VaccineCatalogResponse | null | undefined,
+): VaccineDisambiguationPreset[] {
+  const raw = (source || {}).disambiguationPresets
+  if (!Array.isArray(raw) || raw.length === 0) return VACCINE_DISAMBIGUATION_FALLBACK
+  return raw
+    .filter((item) => item && typeof item === 'object' && item.title && Array.isArray(item.components))
+    .map((item) => ({
+      id: String(item.id || item.title),
+      title: String(item.title),
+      subtitle: String(item.subtitle || ''),
+      components: item.components.map(String),
+    }))
+}
+
+/** 是否是常见但需要区分是否含钩端的俗称（如四联/五联/六联/八联） */
+export function isGenericComboAlias(name: string): boolean {
+  const text = String(name || '').trim()
+  if (!text) return false
+  return /(二联|四联|五联|六联|七联|八联|多联|联苗)/.test(text)
 }
 
 /* ══ 产品名归一化（与后端 `normalizeProductText` 逐条一致）══════════════════
@@ -172,7 +234,7 @@ export function findCatalogProduct(
   return products.find((item) => normalizeProductName(item.name) === key) || null
 }
 
-/** 名字按前缀命中的候选（"从产品库选"面板里边打字边筛） */
+/** 名字/别名/厂商按关键词命中的候选（"从常见疫苗选"面板里边打字边筛） */
 export function filterCatalogProducts(
   products: readonly VaccineCatalogProduct[],
   keyword: string,
@@ -180,7 +242,15 @@ export function filterCatalogProducts(
   const key = normalizeProductName(keyword)
   if (!key) return products.slice(0, 50)
   return products
-    .filter((item) => normalizeProductName(item.name).includes(key))
+    .filter((item) => {
+      if (normalizeProductName(item.name).includes(key)) return true
+      if (item.manufacturer && normalizeProductName(item.manufacturer).includes(key)) return true
+      if (item.displayHint && normalizeProductName(item.displayHint).includes(key)) return true
+      if (Array.isArray(item.searchAliases)) {
+        return item.searchAliases.some((alias) => normalizeProductName(alias).includes(key))
+      }
+      return false
+    })
     .slice(0, 50)
 }
 

@@ -753,7 +753,7 @@ describe('dog-profile-health · 新增入口（2026-10-03 起：AI 走底部、�
  *    提醒本身没有消失：疫苗该不该打、下一针是什么，都在疫苗书签里的
  *    疫苗板块说清楚（2026-10-15 起是 `components/vaccine/VaccineTab.vue`）。
  */
-describe('健康管理 · 疫苗书签不带任何角标/红点（2026-10-15 红点下线）', () => {
+describe('健康管理 · 疫苗书签红点提醒（2026-12-10 老板确认接入到期提醒闭环）', () => {
   function readPage() {
     return readFileSync(
       resolve(process.cwd(), 'src/pages/dog-profile-health/index.vue'),
@@ -761,23 +761,13 @@ describe('健康管理 · 疫苗书签不带任何角标/红点（2026-10-15 红
     )
   }
 
-  it('页面里不再有红点：模板、样式、状态、取数四样都不留', () => {
+  it('仅在有逾期/可打/7天内临期疫苗且总开关开启时展示轻红点，不塞文字角标', () => {
     const page = readPage()
 
-    // ① 模板：不再有那个圆点节点
-    expect(page).not.toContain('health-tabs__dot')
-    expect(page).not.toContain("tab.key === 'vaccine' && vaccineHasDue")
-    // ② 状态：页面不再持有"有没有针该打"这个开关
-    expect(page).not.toContain('vaccineHasDue')
-    // ③ 取数：页面不再为红点单独调一次疫苗计划
-    expect(page).not.toContain('loadVaccineDot')
-    // ④ 样式：定位上下文是当年为红点加的，跟着一起撤
-    const itemBlock = page.slice(
-      page.indexOf('.health-tabs__item {'),
-      page.indexOf('.health-tabs__label {'),
-    )
-    expect(itemBlock).not.toContain('position: relative;')
-    // 带文案的角标更不许回来（2026-10-04 那版）
+    expect(page).toContain('health-tabs__dot')
+    expect(page).toContain("tab.key === 'vaccine' && currentDogVaccineNeedsAttention")
+    expect(page).toContain('fetchVaccineReminderSummaryIfEnabled(')
+    // 不回退到塞文案角标的旧方案
     expect(page).not.toContain('.health-tabs__badge')
     expect(page).not.toContain('vaccineBadgeText')
     expect(page).not.toContain('待补记录')

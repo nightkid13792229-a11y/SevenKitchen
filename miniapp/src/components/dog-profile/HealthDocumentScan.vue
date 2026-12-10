@@ -1420,6 +1420,10 @@ function accept() {
   emit('scanned', {
     drafts: drafts.value,
     documentType: resolvedDocumentType.value || props.documentType,
+    pageOutcomes: pageOutcomes.value.map((page) => ({ ...page })),
+    catBookNotice: catBookNotice.value,
+    patientNameMismatch: patientNameMismatch.value,
+    warnings: pageOutcomes.value.flatMap((page) => page.warnings || []),
   })
   showConfirm.value = false
   drafts.value = []

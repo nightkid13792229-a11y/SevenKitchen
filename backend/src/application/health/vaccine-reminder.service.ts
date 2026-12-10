@@ -1,0 +1,749 @@
+import {
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import { PrismaService } from '../../infrastructure/prisma.service';
+import { WechatService } from '../../infrastructure/wechat/wechat.service';
+import { CustomerMessageService } from '../message/customer-message.service';
+import {
+  buildPlanView,
+  parseDateText,
+  toDateText,
+  type VaccineDecisionLike,
+  type VaccinePlanView,
+} from '../../domain/health/vaccine/engine';
+import type { PlanStepDto } from '../../domain/health/vaccine/plan-view';
+import type { VaccineKind } from '../../domain/health/vaccine/schedule-table';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 老板确认的三次提醒节奏（2026-12-10）：
+ * - BEFORE_7D  ：到期前 7 天
+ * - DUE_DAY    ：窗口当天
+ * - OVERDUE_3D ：逾期第 3 天
+ */
+export type VaccineReminderTriggerType = 'BEFORE_7D' | 'DUE_DAY' | 'OVERDUE_3D';
+
+export type DogVaccineUrgency =
+  | 'OVERDUE'
+  | 'DUE'
+  | 'UPCOMING_7D'
+  | 'UPCOMING'
+  | 'CALM';
+
+export interface DogVaccineReminderSummaryItem {
+  dogId: string;
+  dogName: string;
+  urgency: DogVaccineUrgency;
+  needsAttention: boolean;
+  daysUntilWindow: number | null;
+  daysPastEnd: number | null;
+  next: PlanStepDto | null;
+  bannerTitle: string | null;
+  bannerDetail: string | null;
+  remainingQuota: number;
+  hasRecords: boolean;
+}
+
+export interface CustomerVaccineReminderSummary {
+  enabled: boolean;
+  templateId: string | null;
+  urgentCount: number;
+  dogs: DogVaccineReminderSummaryItem[];
+}
+
+export interface EvaluatedStepTrigger {
+  step: PlanStepDto;
+  triggerType: VaccineReminderTriggerType;
+  /** 稳定的去重锚点日期（原窗口起始日，防止挪到今天的逾期步骤每天重复触发） */
+  anchorWindowStart: string;
+  daysUntilWindow: number;
+  daysPastEnd: number;
+}
+
+/** 计算 dateA - dateB 的整天数（按 UTC 日期，避免时区漂移） */
+export function diffDateTextDays(dateA: string, dateB: string): number {
+  const a = parseDateText(dateA);
+  const b = parseDateText(dateB);
+  if (!a || !b) return 0;
+  return Math.round((a.getTime() - b.getTime()) / DAY_MS);
+}
+
+/** 转为东八区（北京时间）当天日期 YYYY-MM-DD */
+export function toBeijingDateText(now: Date = new Date()): string {
+  const bj = new Date(now.getTime() + 8 * 60 * 60 * 1000);
+  return toDateText(bj);
+}
+
+/**
+ * 判断某一步在 today 是否命中三次提醒节奏之一。
+ *
+ * 纯函数，便于穷举单元测试：
+ * - BEFORE_7D  ：距离起针日还有 1~7 天（窗口未开）
+ * - DUE_DAY    ：已进入可打窗口（今天在 windowStart ~ windowEnd 之间，且不是已过原窗口被挪到今天的补针）
+ * - OVERDUE_3D ：超过建议期（原窗口或当前窗口结束日）>= 3 天
+ */
+export function evaluateStepReminderTrigger(
+  step: PlanStepDto,
+  todayText: string,
+): EvaluatedStepTrigger | null {
+  if (!step || step.status === 'DONE' || step.titer) {
+    return null;
+  }
+
+  const anchorWindowStart = step.missedWindowStart || step.windowStart;
+  const effectiveWindowEnd = step.missedWindowEnd || step.windowEnd;
+  const daysUntilWindow = diffDateTextDays(anchorWindowStart, todayText);
+  const daysPastEnd = diffDateTextDays(todayText, effectiveWindowEnd);
+
+  // 原窗口已过（被挪到今天或标为 OVERDUE）
+  if (step.missedWindowEnd || step.status === 'OVERDUE') {
+    if (daysPastEnd >= 3) {
+      return {
+        step,
+        triggerType: 'OVERDUE_3D',
+        anchorWindowStart,
+        daysUntilWindow,
+        daysPastEnd,
+      };
+    }
+    return null;
+  }
+
+  // 正常排期步骤：前 7 天 → 当天窗口期 → 逾期第 3 天
+  if (daysUntilWindow >= 1 && daysUntilWindow <= 7) {
+    return {
+      step,
+      triggerType: 'BEFORE_7D',
+      anchorWindowStart,
+      daysUntilWindow,
+      daysPastEnd,
+    };
+  }
+
+  if (daysUntilWindow <= 0 && daysPastEnd <= 0) {
+    return {
+      step,
+      triggerType: 'DUE_DAY',
+      anchorWindowStart,
+      daysUntilWindow,
+      daysPastEnd,
+    };
+  }
+
+  if (daysPastEnd >= 3) {
+    return {
+      step,
+      triggerType: 'OVERDUE_3D',
+      anchorWindowStart,
+      daysUntilWindow,
+      daysPastEnd,
+    };
+  }
+
+  return null;
+}
+
+/** 把步骤评估为用于首页/概览/红点的紧急度与大白话横幅 */
+export function buildDogUrgencySummary(input: {
+  dogId: string;
+  dogName: string;
+  plan: VaccinePlanView;
+  todayText: string;
+  remainingQuota: number;
+  hasRecords: boolean;
+}): DogVaccineReminderSummaryItem {
+  const { dogId, dogName, plan, todayText, remainingQuota, hasRecords } = input;
+  const next = plan.next;
+
+  if (!next || next.status === 'DONE') {
+    return {
+      dogId,
+      dogName,
+      urgency: 'CALM',
+      needsAttention: false,
+      daysUntilWindow: null,
+      daysPastEnd: null,
+      next: null,
+      bannerTitle: null,
+      bannerDetail: null,
+      remainingQuota,
+      hasRecords,
+    };
+  }
+
+  const kindName = next.kindShort || next.kindLabel || '疫苗';
+  const anchorStart = next.missedWindowStart || next.windowStart;
+  const effectiveEnd = next.missedWindowEnd || next.windowEnd;
+  const daysUntilWindow = diffDateTextDays(anchorStart, todayText);
+  const daysPastEnd = diffDateTextDays(todayText, effectiveEnd);
+
+  // 已过建议期（含被挪到今天的补打）
+  if (next.status === 'OVERDUE' || Boolean(next.missedWindowEnd)) {
+    const overdueDays = Math.max(daysPastEnd, 1);
+    const bannerTitle = !hasRecords
+      ? `${dogName}的${kindName}待补录或接种`
+      : `${dogName}的${kindName}已过建议期`;
+    const bannerDetail = !hasRecords
+      ? '如果以前打过可拍照补录；若尚未接种建议尽快安排'
+      : `已过建议期 ${overdueDays} 天，建议尽快带去补打`;
+    return {
+      dogId,
+      dogName,
+      urgency: 'OVERDUE',
+      needsAttention: true,
+      daysUntilWindow,
+      daysPastEnd: overdueDays,
+      next,
+      bannerTitle,
+      bannerDetail,
+      remainingQuota,
+      hasRecords,
+    };
+  }
+
+  // 当前就在可打窗口内
+  if (next.status === 'DUE' || (daysUntilWindow <= 0 && daysPastEnd <= 0)) {
+    const daysLeft = Math.max(diffDateTextDays(next.windowEnd, todayText), 0);
+    const detail =
+      daysLeft <= 1
+        ? `建议今天或明天带去接种`
+        : daysLeft <= 7
+          ? `本周可打，距建议期结束还剩 ${daysLeft} 天`
+          : `建议在 ${next.windowEnd.slice(5)} 前完成接种`;
+    return {
+      dogId,
+      dogName,
+      urgency: 'DUE',
+      needsAttention: true,
+      daysUntilWindow,
+      daysPastEnd,
+      next,
+      bannerTitle: `${dogName}的${kindName}已到可打时间`,
+      bannerDetail: detail,
+      remainingQuota,
+      hasRecords,
+    };
+  }
+
+  // 7 天内即将到期
+  if (daysUntilWindow >= 1 && daysUntilWindow <= 7) {
+    return {
+      dogId,
+      dogName,
+      urgency: 'UPCOMING_7D',
+      needsAttention: true,
+      daysUntilWindow,
+      daysPastEnd,
+      next,
+      bannerTitle: `${dogName}还有 ${daysUntilWindow} 天该打${kindName}`,
+      bannerDetail: `建议接种时间 ${next.windowStart.slice(5)} 起，可提前安排医院`,
+      remainingQuota,
+      hasRecords,
+    };
+  }
+
+  // 远期
+  return {
+    dogId,
+    dogName,
+    urgency: daysUntilWindow > 180 ? 'CALM' : 'UPCOMING',
+    needsAttention: false,
+    daysUntilWindow,
+    daysPastEnd,
+    next,
+    bannerTitle: null,
+    bannerDetail: null,
+    remainingQuota,
+    hasRecords,
+  };
+}
+
+/** 构造站内消息与微信订阅消息的纯大白话内容 */
+export function buildReminderCopy(input: {
+  dogName: string;
+  trigger: EvaluatedStepTrigger;
+  hasRecords: boolean;
+}): {
+  title: string;
+  body: string;
+  wechatType: string;
+  wechatTime: string;
+  wechatNote: string;
+} {
+  const { dogName, trigger, hasRecords } = input;
+  const kindName = trigger.step.kindShort || trigger.step.kindLabel || '疫苗';
+  const stepText = trigger.step.label ? `${kindName}（${trigger.step.label}）` : kindName;
+  const targetDate = trigger.step.windowStart;
+
+  if (trigger.triggerType === 'BEFORE_7D') {
+    const days = Math.max(trigger.daysUntilWindow, 1);
+    return {
+      title: `【${dogName}】还有 ${days} 天该打${kindName}了`,
+      body: `${dogName}的${stepText}建议从 ${targetDate} 起接种，可以提前预约医院或准备疫苗本。`,
+      wechatType: `${kindName}到期提醒`.slice(0, 20),
+      wechatTime: `${targetDate} 09:00:00`,
+      wechatNote: `还有${days}天可打，建议提前预约`.slice(0, 20),
+    };
+  }
+
+  if (trigger.triggerType === 'DUE_DAY') {
+    const comboTip = trigger.step.combo
+      ? `（可和${trigger.step.combo.withLabel}一针合打）`
+      : '';
+    return {
+      title: `【${dogName}】今天起可以打${kindName}了`,
+      body: `${dogName}的${stepText}已进入建议接种期（${trigger.step.windowStart} ~ ${trigger.step.windowEnd}）${comboTip}，打完记得来记一笔。`,
+      wechatType: `${kindName}接种提醒`.slice(0, 20),
+      wechatTime: `${targetDate} 09:00:00`,
+      wechatNote: `已到可打窗口，请安排接种`.slice(0, 20),
+    };
+  }
+
+  // OVERDUE_3D
+  if (!hasRecords) {
+    return {
+      title: `【${dogName}】疫苗记录还是空的，顺手补一下吧`,
+      body: `系统按年龄推算${dogName}的${kindName}已过常规时间。如果以前已经打过，可以拍照一键补录；若还没打，建议尽快带去医院安排。`,
+      wechatType: `${kindName}补录提醒`.slice(0, 20),
+      wechatTime: `${targetDate} 09:00:00`,
+      wechatNote: `如已接种可拍照补录记录`.slice(0, 20),
+    };
+  }
+
+  return {
+    title: `【${dogName}】${kindName}已过建议期，记得安排补打`,
+    body: `${dogName}的${stepText}建议期已过，近期方便的话建议尽快带去补打；如果这次暂不打算打，也可以点进去推迟或关闭提醒。`,
+    wechatType: `${kindName}逾期提醒`.slice(0, 20),
+    wechatTime: `${targetDate} 09:00:00`,
+    wechatNote: `已过建议期，建议尽快安排`.slice(0, 20),
+  };
+}
+
+@Injectable()
+export class VaccineReminderService {
+  private readonly logger = new Logger(VaccineReminderService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly customerMessageService: CustomerMessageService,
+    @Optional() private readonly wechatService?: WechatService,
+  ) {}
+
+  /** 解析疫苗提醒使用的微信订阅消息模板 ID（支持复用已配置的「养宠日历提醒」模板） */
+  async resolveTemplateId(): Promise<string | null> {
+    const [globalConfig, shopConfig] = await Promise.all([
+      this.prisma.globalConfig
+        ?.findUnique({
+          where: { id: 'singleton' },
+          select: { wechatTemplateVaccineReminder: true },
+        })
+        .catch(() => null),
+      this.prisma.supplementShopConfig
+        ?.findUnique({
+          where: { id: 'singleton' },
+          select: { wechatTemplateScheduled: true },
+        })
+        .catch(() => null),
+    ]);
+
+    const candidates = [
+      globalConfig?.wechatTemplateVaccineReminder,
+      process.env.WECHAT_TEMPLATE_VACCINE_REMINDER,
+      shopConfig?.wechatTemplateScheduled,
+    ];
+    for (const raw of candidates) {
+      const trimmed = String(raw || '').trim();
+      if (trimmed) return trimmed;
+    }
+    return null;
+  }
+
+  private async isVaccineFeatureEnabled(): Promise<boolean> {
+    const config = await this.prisma.globalConfig
+      ?.findUnique({
+        where: { id: 'singleton' },
+        select: { vaccineFeatureEnabled: true },
+      })
+      .catch(() => null);
+    return config?.vaccineFeatureEnabled !== false;
+  }
+
+  /**
+   * 顾客端所有狗狗的疫苗提醒摘要（首页横幅、狗狗概览、疫苗 tab 红点、预取订阅模板 ID）。
+   */
+  async getCustomerReminderSummary(
+    customerId: string,
+    now: Date = new Date(),
+  ): Promise<CustomerVaccineReminderSummary> {
+    const enabled = await this.isVaccineFeatureEnabled();
+    if (!enabled) {
+      return { enabled: false, templateId: null, urgentCount: 0, dogs: [] };
+    }
+
+    const [templateId, dogs] = await Promise.all([
+      this.resolveTemplateId(),
+      this.prisma.dog.findMany({
+        where: { ownerId: customerId },
+        orderBy: { createdAt: 'asc' },
+        include: {
+          vaccineRecords: { orderBy: { vaccinationDate: 'desc' } },
+          vaccineDecisions: true,
+          antibodyTests: { orderBy: { testedAt: 'desc' } },
+          vaccineReminderSubscriptions: {
+            where: { customerId },
+            take: 1,
+          },
+        },
+      }),
+    ]);
+
+    const todayText = toBeijingDateText(now);
+    const todayDate = parseDateText(todayText) ?? undefined;
+
+    const summaries: DogVaccineReminderSummaryItem[] = dogs.map((dog) => {
+      const plan = buildPlanView({
+        dogId: dog.id,
+        birthday: toDateText(dog.birthday),
+        records: (dog.vaccineRecords || []).map((r) => ({
+          id: r.id,
+          vaccineName: r.vaccineName,
+          vaccinationDate: toDateText(r.vaccinationDate),
+          kinds: r.kinds || [],
+          components: r.components || [],
+          createdAt: r.createdAt,
+        })),
+        decisions: this.toDecisionMap(dog.vaccineDecisions || []),
+        antibodyTests: (dog.antibodyTests || []).map((t) => ({
+          id: t.id,
+          testedAt: toDateText(t.testedAt),
+          targets: t.targets || [],
+          result: t.result,
+          nextReviewAt: t.nextReviewAt ? toDateText(t.nextReviewAt) : null,
+        })),
+        today: todayDate,
+      });
+
+      const sub = dog.vaccineReminderSubscriptions?.[0];
+      return buildDogUrgencySummary({
+        dogId: dog.id,
+        dogName: dog.name,
+        plan,
+        todayText,
+        remainingQuota: sub?.remainingQuota ?? 0,
+        hasRecords: (dog.vaccineRecords || []).length > 0,
+      });
+    });
+
+    const priorityRank: Record<DogVaccineUrgency, number> = {
+      OVERDUE: 0,
+      DUE: 1,
+      UPCOMING_7D: 2,
+      UPCOMING: 3,
+      CALM: 4,
+    };
+    summaries.sort((a, b) => priorityRank[a.urgency] - priorityRank[b.urgency]);
+
+    return {
+      enabled: true,
+      templateId,
+      urgentCount: summaries.filter((d) => d.needsAttention).length,
+      dogs: summaries,
+    };
+  }
+
+  /**
+   * 记录顾客在小程序里点击「允许」微信订阅消息（每次授权配额 +1）。
+   */
+  async recordSubscription(
+    customerId: string,
+    dogId: string,
+    input?: { templateId?: string; accepted?: boolean },
+  ): Promise<{
+    subscribed: boolean;
+    subscribedCount: number;
+    remainingQuota: number;
+    totalAccepted: number;
+    templateId: string | null;
+  }> {
+    const dog = await this.prisma.dog.findUnique({ where: { id: dogId } });
+    if (!dog) throw new NotFoundException('Dog not found');
+    if (dog.ownerId !== customerId) throw new ForbiddenException('Access denied');
+
+    const resolvedTemplateId =
+      String(input?.templateId || '').trim() || (await this.resolveTemplateId());
+
+    if (input?.accepted === false) {
+      const existing = await this.prisma.vaccineReminderSubscription.findUnique({
+        where: { customerId_dogId: { customerId, dogId } },
+      });
+      return {
+        subscribed: false,
+        subscribedCount: existing?.remainingQuota ?? 0,
+        remainingQuota: existing?.remainingQuota ?? 0,
+        totalAccepted: existing?.totalAccepted ?? 0,
+        templateId: resolvedTemplateId,
+      };
+    }
+
+    const now = new Date();
+    const record = await this.prisma.vaccineReminderSubscription.upsert({
+      where: { customerId_dogId: { customerId, dogId } },
+      create: {
+        customerId,
+        dogId,
+        templateId: resolvedTemplateId,
+        remainingQuota: 1,
+        totalAccepted: 1,
+        lastSubscribedAt: now,
+      },
+      update: {
+        templateId: resolvedTemplateId,
+        remainingQuota: { increment: 1 },
+        totalAccepted: { increment: 1 },
+        lastSubscribedAt: now,
+      },
+    });
+
+    return {
+      subscribed: true,
+      subscribedCount: record.remainingQuota,
+      remainingQuota: record.remainingQuota,
+      totalAccepted: record.totalAccepted,
+      templateId: resolvedTemplateId,
+    };
+  }
+
+  /**
+   * 每日扫描并触达疫苗提醒（站内消息必达 + 微信订阅消息按配额推送，按唯一键严格去重）。
+   */
+  async runDailyReminders(options?: {
+    now?: Date;
+    dogId?: string;
+    customerId?: string;
+  }): Promise<{
+    scanned: number;
+    triggered: number;
+    sentInApp: number;
+    sentWechat: number;
+    deduped: number;
+    failed: number;
+  }> {
+    const enabled = await this.isVaccineFeatureEnabled();
+    if (!enabled) {
+      return {
+        scanned: 0,
+        triggered: 0,
+        sentInApp: 0,
+        sentWechat: 0,
+        deduped: 0,
+        failed: 0,
+      };
+    }
+
+    const now = options?.now ?? new Date();
+    const todayText = toBeijingDateText(now);
+    const todayDate = parseDateText(todayText) ?? undefined;
+    const templateId = await this.resolveTemplateId();
+
+    const dogs = await this.prisma.dog.findMany({
+      where: {
+        ...(options?.dogId ? { id: options.dogId } : {}),
+        ...(options?.customerId ? { ownerId: options.customerId } : {}),
+      },
+      include: {
+        owner: { select: { id: true, wechatOpenid: true } },
+        vaccineRecords: { orderBy: { vaccinationDate: 'desc' } },
+        vaccineDecisions: true,
+        antibodyTests: { orderBy: { testedAt: 'desc' } },
+        vaccineReminderSubscriptions: true,
+      },
+    });
+
+    let triggered = 0;
+    let sentInApp = 0;
+    let sentWechat = 0;
+    let deduped = 0;
+    let failed = 0;
+
+    for (const dog of dogs) {
+      try {
+        const plan = buildPlanView({
+          dogId: dog.id,
+          birthday: toDateText(dog.birthday),
+          records: (dog.vaccineRecords || []).map((r) => ({
+            id: r.id,
+            vaccineName: r.vaccineName,
+            vaccinationDate: toDateText(r.vaccinationDate),
+            kinds: r.kinds || [],
+            components: r.components || [],
+            createdAt: r.createdAt,
+          })),
+          decisions: this.toDecisionMap(dog.vaccineDecisions || []),
+          antibodyTests: (dog.antibodyTests || []).map((t) => ({
+            id: t.id,
+            testedAt: toDateText(t.testedAt),
+            targets: t.targets || [],
+            result: t.result,
+            nextReviewAt: t.nextReviewAt ? toDateText(t.nextReviewAt) : null,
+          })),
+          today: todayDate,
+        });
+
+        // 从计划中每类只看最前面的一步（避免幼犬四针一次推多条）
+        const seenKind = new Set<string>();
+        const candidateSteps: PlanStepDto[] = [];
+        for (const step of plan.plan) {
+          if (step.status === 'DONE' || seenKind.has(step.kind)) continue;
+          seenKind.add(step.kind);
+          candidateSteps.push(step);
+        }
+
+        const sub = (dog.vaccineReminderSubscriptions || []).find(
+          (item) => item.customerId === dog.ownerId,
+        );
+        let remainingQuota = sub?.remainingQuota ?? 0;
+
+        for (const step of candidateSteps) {
+          const hit = evaluateStepReminderTrigger(step, todayText);
+          if (!hit) continue;
+          triggered += 1;
+
+          const existingLog = await this.prisma.vaccineReminderLog.findUnique({
+            where: {
+              dogId_kind_windowStart_triggerType: {
+                dogId: dog.id,
+                kind: step.kind,
+                windowStart: hit.anchorWindowStart,
+                triggerType: hit.triggerType,
+              },
+            },
+          });
+          if (existingLog) {
+            deduped += 1;
+            continue;
+          }
+
+          const copy = buildReminderCopy({
+            dogName: dog.name,
+            trigger: hit,
+            hasRecords: (dog.vaccineRecords || []).length > 0,
+          });
+
+          // 1. 站内消息必达
+          const inAppOk = await this.customerMessageService.send({
+            customerId: dog.ownerId,
+            category: 'HEALTH',
+            title: copy.title,
+            body: copy.body,
+            linkType: 'VACCINE',
+            linkId: dog.id,
+          });
+          if (inAppOk) sentInApp += 1;
+
+          // 2. 微信订阅消息（有模板 + 有 openid + 有剩余授权配额才发）
+          let wechatOk = false;
+          let wechatError: string | null = null;
+          const activeTemplateId = sub?.templateId || templateId;
+          if (
+            this.wechatService &&
+            activeTemplateId &&
+            dog.owner?.wechatOpenid &&
+            remainingQuota > 0
+          ) {
+            try {
+              await this.wechatService.sendSubscriptionMessage({
+                touser: dog.owner.wechatOpenid,
+                template_id: activeTemplateId,
+                page: `pages/dog-profile-health/index?dogId=${dog.id}&tab=vaccine`,
+                data: {
+                  thing1: { value: dog.name.slice(0, 20) || '宝贝' },
+                  thing2: { value: copy.wechatType },
+                  time3: { value: copy.wechatTime },
+                  thing4: { value: copy.wechatNote },
+                },
+              });
+              wechatOk = true;
+              sentWechat += 1;
+              remainingQuota = Math.max(0, remainingQuota - 1);
+              if (sub) {
+                await this.prisma.vaccineReminderSubscription.update({
+                  where: { id: sub.id },
+                  data: {
+                    remainingQuota,
+                    lastSentAt: now,
+                  },
+                });
+              }
+            } catch (err) {
+              const msg = String((err as Error)?.message || err || 'unknown');
+              wechatError = msg.slice(0, 240);
+              // 43101 表示用户拒绝或一次性配额已耗尽，清零避免下次盲发
+              if (msg.includes('43101') && sub) {
+                remainingQuota = 0;
+                await this.prisma.vaccineReminderSubscription
+                  .update({
+                    where: { id: sub.id },
+                    data: { remainingQuota: 0 },
+                  })
+                  .catch(() => undefined);
+              }
+            }
+          }
+
+          await this.prisma.vaccineReminderLog.create({
+            data: {
+              customerId: dog.ownerId,
+              dogId: dog.id,
+              kind: step.kind,
+              stepKey: step.key,
+              windowStart: hit.anchorWindowStart,
+              triggerType: hit.triggerType,
+              inAppSent: inAppOk,
+              wechatSent: wechatOk,
+              wechatError,
+              sentAt: now,
+            },
+          });
+        }
+      } catch (error) {
+        failed += 1;
+        this.logger.warn(
+          `[VaccineReminder] 处理狗狗 ${dog.id} 失败: ${(error as Error).message}`,
+        );
+      }
+    }
+
+    return {
+      scanned: dogs.length,
+      triggered,
+      sentInApp,
+      sentWechat,
+      deduped,
+      failed,
+    };
+  }
+
+  private toDecisionMap(
+    rows: Array<{
+      kind: string;
+      decision: string;
+      reason: string | null;
+      snoozeUntil: Date | null;
+    }>,
+  ): Partial<Record<VaccineKind, VaccineDecisionLike>> {
+    const out: Partial<Record<VaccineKind, VaccineDecisionLike>> = {};
+    for (const row of rows) {
+      out[row.kind as VaccineKind] = {
+        decision: row.decision as VaccineDecisionLike['decision'],
+        reason: (row.reason as VaccineDecisionLike['reason']) ?? null,
+        snoozeUntil: row.snoozeUntil ? toDateText(row.snoozeUntil) : null,
+      };
+    }
+    return out;
+  }
+}

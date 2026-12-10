@@ -158,18 +158,13 @@ describe('疫苗 · 下一针（NextCard，原型 A/B/C/F/I/K/G）', () => {
     expect(card).toContain("const basisText = computed(() => String(props.next?.basis || '').trim())")
   })
 
-  it('详情里有：常见产品 / 依据 / 抗体检测入口 / 忽略 / 两针一起打', () => {
+  it('详情里有：常见产品 / 依据 / 抗体检测引导入口 / 忽略 / 两针一起打', () => {
     const detail = card.slice(card.indexOf('vk-next__detail'))
-    /*
-     * ⚠️ 2026-10-16 去掉「免疫流程」那一格：它当时显示的其实是"接种窗口 + 状态"，
-     *    和卡片第二行一字不差地重复；后端也没下发"免疫流程"这句话，
-     *    前端不该自己编。这一格将来要回来，得先让后端给字段。
-     */
     expect(detail).not.toContain('免疫流程')
     expect(detail).toContain('record-combo')
     expect(detail).toContain('常见产品')
     expect(detail).toContain('依据')
-    expect(detail).toContain('@tap="onAntibody"')
+    expect(detail).toContain('@tap="openTiterGuide"')
     expect(detail).toContain('@tap="onIgnore"')
     expect(detail).toContain('next.combo')
     expect(detail).toContain('这一针可以和')
@@ -180,14 +175,13 @@ describe('疫苗 · 下一针（NextCard，原型 A/B/C/F/I/K/G）', () => {
     expect(card).toContain('titerable')
   })
 
-  it('K 屏：没有待办时写"暂无需要接种的项目"，并给"查看已忽略的 N 项"', () => {
+  it('K 屏：没有待办时写"暂无需要接种的项目"，已忽略管理迁至免疫计划头部并支持一键恢复', () => {
     const template = templateOf(card)
+    const timeline = read('PlanTimeline.vue')
     expect(template).toContain('暂无需要接种的项目')
-    expect(template).toContain('查看已忽略的')
-    expect(template).toContain('@tap="toggleIgnored"')
-    // 恢复入口就在家长眼皮底下（R5：一键恢复）
-    expect(card).toContain('@tap="onRestore(item.key)"')
-    expect(card).toContain('恢复')
+    expect(timeline).toContain('已忽略 {{ ignoredCount }} 项')
+    expect(timeline).toContain('@tap="onRestore(item.key)"')
+    expect(timeline).toContain('恢复提醒')
   })
 
   it('这张卡只有「记录这一针」一个动作（老板 2026-10-16 定）', () => {
@@ -393,8 +387,8 @@ describe('疫苗 · 附件区与首行横线（老板 2026-10-16）', () => {
     expect(list).not.toContain('查看疫苗本')
   })
 
-  it('附件区可展开、按来源分区、每张有上传时间、每张可删', () => {
-    expect(list).toContain('toggleAttachments')
+  it('附件区并入卡片底栏入口，点开抽屉按来源分区、每张有上传时间、每张可删', () => {
+    expect(list).toContain('attachDrawerOpen')
     // 两个分区：疫苗本 / 抗体检测报告
     expect(list).toContain("groupOf('record', '疫苗本'")
     expect(list).toContain("groupOf('test', '抗体检测报告'")
@@ -468,12 +462,12 @@ describe('疫苗 · 抗体检测接入 AI 识别（老板 2026-10-16 第 2 条�
     expect(editor).not.toContain('unitText')
   })
 
-  it('报告照片：能预览、能删、能再加（缩略图格子）', () => {
+  it('报告照片与疫苗本照片：能预览、能删、能再加（缩略图格子）', () => {
     const editor = read('RecordEditor.vue')
     expect(editor).toContain('vk-editor__photos')
-    expect(editor).toContain('previewReportPhoto')
+    expect(editor).toContain('previewPhotos')
     expect(editor).toContain('uni.previewImage')
-    expect(editor).toContain('removeReportPhoto')
+    expect(editor).toContain('removePhoto')
     expect(editor).toContain('vk-editor__photo-add')
     expect(editor).toContain('vk-editor__photo-del')
   })
@@ -497,13 +491,10 @@ describe('疫苗 · 多条识别结果里"是哪一条错了"（老板 2026-10-1
     expect(tab).toContain('还有 ${failedRows.length} 条要处理')
   })
 
-  it('"去补全"走录入器（那里能勾"含哪些疫苗"），补完把那一条从列表里拿掉', () => {
-    expect(tab).toContain('function onScanFixRow(row: VaccineScanRow, index: number)')
+  it('"去补全"走录入器（并保留疫苗本附件），补完把那一条从列表里拿掉', () => {
+    expect(tab).toContain('function onScanFixRow(row: VaccineScanRow, _index: number)')
     expect(tab).toContain("editorHeading.value = '补全这一条'")
-    /*
-     * ⚠️ 2026-10-16 自检 V6 修：原来按**行号**删，行号会因家长中途删/加行而错位，
-     *    补完存好拿掉的可能是另一条 ✗。现在按行的唯一标识（key）删。
-     */
+    expect(tab).toContain('editorPresetAttachments.value =')
     expect(tab).toContain('scanRows.value = scanRows.value.filter((row) => row.key !== editorFixKey.value)')
   })
 
@@ -518,16 +509,10 @@ describe('疫苗 · 多条识别结果里"是哪一条错了"（老板 2026-10-1
 describe('疫苗 · 识别结果页（老板 2026-10-16 的三个问题）', () => {
   const scan = read('ScanConfirm.vue')
 
-  it('哪些要核对：四种情形写在页面上，不是只在代码里；狂犬单拎一句', () => {
-    /*
-     * ⚠️ 2026-10-16 自检 V20：这句原来钉的是"名字没读出来、是狂犬、产品库里没有这个名字、
-     *    日期可疑"——把狂犬混在"我们没十足把握的"里说，等于说我们只是"可能读错"。
-     *    狂犬不是没把握、是必须核（漏了/错了会漏打一针必须打的），所以现在分两句说：
-     *    前三种说"没十足把握"，狂犬单拎一句说"必须核"。
-     *    顺带按 V14 的方向把"产品库"（内部叫法）说成"常见疫苗"。
-     */
-    expect(scan).toContain('名字没读出来、名字不在常见疫苗里、日期看着可疑的')
-    expect(scan).toContain('狂犬这一针不是没把握，是必须核')
+  it('哪些要核对：在页面明说狂犬必须核对，并提供行内大白话分流与原件照片对照', () => {
+    expect(scan).toContain('狂犬疫苗必须核对')
+    expect(scan).toContain('上传的疫苗本（点图放大对照）')
+    expect(scan).toContain('needsInlineDisambiguation')
   })
 
   it('🔴 名称与日期必须**看起来就能改**：给它们输入框（有框 = 能改）', () => {
@@ -632,10 +617,10 @@ describe('疫苗 · 「下一针」卡的展开态（老板 2026-10-16 第 2、3
   })
 });
 
-describe('疫苗 · 计划行的排版（老板 2026-10-16："标题长的排版非常混乱"）', () => {
-  it('短名进计划行，长名留给卡片；"第 N 针"这种序号不进计划行', () => {
+describe('疫苗 · 计划行的排版（2026-12-10 老板拍板：短名 + 恢复针次序号）', () => {
+  it('短名进计划行并保留第 N 针序号，避免幼犬首免出现多行同名', () => {
     const long = step({ kindShort: '核心疫苗', label: '第 2 针' });
-    expect(stepPlanTitle(long)).toBe('核心疫苗');
+    expect(stepPlanTitle(long)).toBe('核心疫苗 · 第 2 针');
     expect(stepPlanTitle(step({ kindShort: '核心疫苗', label: '每年一次' }))).toBe(
       '核心疫苗 · 每年一次',
     );
@@ -767,9 +752,9 @@ describe('疫苗 · 免疫计划（PlanTimeline，原型 A/B/C/F/I/K）', () => 
     expect(timeline).toContain("step.status === 'UPCOMING'")
   })
 
-  it('🔴 按后端给的顺序画，不重排；"现在"那一行由后端的 nextKey 决定', () => {
-    // 2026-10-16：加了 index（第一行不画顶部横线要用它）
-    expect(timeline).toContain('v-for="(step, index) in plan"')
+  it('🔴 按后端给的顺序画，不重排；首屏折叠远期并由后端 nextKey 决定当前行', () => {
+    expect(timeline).toContain('v-for="(step, index) in visibleSteps"')
+    expect(timeline).toContain('展开完整免疫时间表')
     expect(timeline).toContain("step.key === nextKey")
     expect(timeline).not.toContain('.sort(')
   })
@@ -832,16 +817,11 @@ describe('疫苗 · 唯一录入器（RecordEditor，原型 D/H）', () => {
     expect(editor).toContain('payload.components = [...components.value]')
   })
 
-  it('归不了类时引导勾"含哪些疫苗"；确实不知道就不硬存（R6）', () => {
-    expect(editor).toContain('含哪些疫苗')
+  it('归不了类时先给大白话一键分流，详细病种可展开勾选，确实未选不硬存（2026-12-10 决策 #1）', () => {
+    expect(editor).toContain('这一针属于哪一种？（点一下即可）')
+    expect(editor).toContain('applyDisambiguation')
     expect(editor).toContain('function toggleComponent(')
-    /*
-     * ⚠️ 2026-10-16 自检 V24：这条原来钉的是**提示与报错一字不差的那一句** ——
-     *    同一张卡上把同一句话说两遍 ✗，而且"问一下医生"应说**兽医**。
-     *    现在：提示留在勾选块里（说清为什么），报错只说缺什么、下一步做什么。
-     */
-    expect(editor).toContain('这个名字看不出含什么疫苗。勾一下它含哪些；确实不知道就问一下兽医。')
-    expect(editor).toContain("errorText.value = '先勾一下它含哪些疫苗，再保存。'")
+    expect(editor).toContain("errorText.value = '先在上方点选一下它属于哪一种疫苗，再保存。'")
   })
 
   it('日期不能填未来（R13）', () => {
@@ -893,17 +873,9 @@ describe('疫苗 · 识别结果逐条核对（ScanConfirm，原型 E）', () =>
   it('"待核对"的行给核对动作，并说清该做什么', () => {
     expect(scan).toContain('待核对')
     expect(scan).toContain('@tap="verifyRow(index)"')
-    /*
-     * ⚠️ 2026-10-16 修：这里原来钉的是"没确认的不会保存" —— 与事实相反：
-     *    待核对的行**会先存下来**（只是不参与计划）。当时那条守卫能过，
-     *    是因为**注释里**还留着那句话 ✗（这个文件现在也统一先剥注释了）。
-     *
-     * ⚠️ 2026-10-16 自检 V9/V18：这句原来钉的是"暂时不参与提醒" —— 那是**系统话**
-     *    （家长不关心我们的提醒怎么算）。现在只说该做什么：对着疫苗本核一下。
-     */
     expect(scan).not.toContain('没确认的不会保存')
     expect(scan).not.toContain('暂时不参与提醒')
-    expect(scan).toContain('请对着疫苗本核一下')
+    expect(scan).toContain('对着本子看一眼')
   })
 
   it('底部两个键：全部不要 / 核对好了，保存（自检 V19：全页统一用「核对」）', () => {
@@ -990,5 +962,37 @@ describe('疫苗 · 2026-10-31 验收修复', () => {
     expect(page).toContain('疫苗板块暂时没打开')
     expect(page).toContain('retryVaccineFeature')
     expect(page).toContain('vaccineFeature.failed')
+  })
+})
+
+describe('疫苗 · 2026-12-10 老板拍板五项优化守卫', () => {
+  it('① 俗称大白话分流 + ② 记录这一针改为顶部快捷点选不自动代填八联', () => {
+    const tab = read('VaccineTab.vue')
+    const editor = read('RecordEditor.vue')
+    expect(tab).toContain("editorPresetName.value = ''")
+    expect(tab).toContain('editorQuickProducts.value')
+    expect(editor).toContain('quickPickChoices')
+    expect(editor).toContain('disambiguationList')
+  })
+
+  it('③ 页面瘦身（首屏折叠远期）+ ⑤ 顶部模式切换随时录抗体 + 3 句引导抽屉', () => {
+    const card = read('NextCard.vue')
+    const editor = read('RecordEditor.vue')
+    expect(card).toContain('满 20 周龄可先测抗体，达标不用打')
+    expect(card).toContain('我已测完，去记报告')
+    expect(editor).toContain('打了一针疫苗')
+    expect(editor).toContain('做了一次抗体检测')
+  })
+
+  it('④ 首页/概览/消息中心/日历/微信提醒全链路接通', () => {
+    const home = readFileSync(resolve(process.cwd(), 'src/pages/home/index.vue'), 'utf-8')
+    const overview = readFileSync(resolve(process.cwd(), 'src/pages/dog-profile-overview/index.vue'), 'utf-8')
+    const messages = readFileSync(resolve(process.cwd(), 'src/pages/messages/index.vue'), 'utf-8')
+    const card = read('NextCard.vue')
+    expect(home).toContain('vaccine-home-banner')
+    expect(overview).toContain('dogVaccineAlert')
+    expect(messages).toContain("case 'VACCINE':")
+    expect(card).toContain('加进手机日历')
+    expect(card).toContain('微信到期提醒')
   })
 })

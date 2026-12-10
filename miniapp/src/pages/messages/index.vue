@@ -142,6 +142,8 @@ function iconKey(category: string): string {
       return 'aftersale';
     case 'SHIPPING':
       return 'shipping';
+    case 'HEALTH':
+      return 'health';
     default:
       return 'system';
   }
@@ -155,6 +157,8 @@ function iconText(category: string): string {
       return '🔧';
     case 'SHIPPING':
       return '📦';
+    case 'HEALTH':
+      return '💉';
     default:
       return '🔔';
   }
@@ -305,6 +309,17 @@ async function openMessage(item: CustomerMessage) {
       if (id) {
         uni.navigateTo({
           url: `/pages/supplement-order-detail/index?orderId=${id}`,
+        });
+      }
+      return;
+    case 'VACCINE':
+      if (id) {
+        uni.navigateTo({
+          url: `/pages/dog-profile-health/index?dogId=${id}&tab=vaccine`,
+        });
+      } else {
+        uni.navigateTo({
+          url: '/pages/dog-profile-health/index?tab=vaccine',
         });
       }
       return;
@@ -505,6 +520,10 @@ onPullDownRefresh(async () => {
 
 .message-icon--shipping {
   background: #e8eefb;
+}
+
+.message-icon--health {
+  background: #e7f5ec;
 }
 
 .message-icon--system {

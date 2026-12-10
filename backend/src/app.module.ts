@@ -79,6 +79,8 @@ import { FinanceCategoryService } from './application/finance/finance-category.s
 import { FinanceSchedulerService } from './application/scheduler/finance-scheduler.service';
 import { OrderSchedulerService } from './application/scheduler/order-scheduler.service';
 import { SupplementSchedulerService } from './application/scheduler/supplement-scheduler.service';
+import { VaccineReminderSchedulerService } from './application/scheduler/vaccine-reminder-scheduler.service';
+import { VaccineReminderService } from './application/health/vaccine-reminder.service';
 import { LabelModule } from './label/label.module';
 import {
   DogService,
@@ -839,6 +841,7 @@ validatePrismaConfig();
     HealthTimelineService,
     HealthShareService,
     VaccinePlanService,
+    VaccineReminderService,
     DietPreferenceService,
     AllergenVocabularyService,
     AllergyReportService,
@@ -1064,6 +1067,7 @@ validatePrismaConfig();
     SupplementDashboardService,
     SupplementSchedulingService,
     SupplementSchedulerService,
+    VaccineReminderSchedulerService,
     SupplementOrderService,
     NutrientMappingAuditService,
     IngredientReadinessService,

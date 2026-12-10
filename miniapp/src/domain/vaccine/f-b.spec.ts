@@ -43,15 +43,15 @@ describe('F7 / V13 · 已完成行显示实际接种日', () => {
 })
 
 describe('F3 / F8 · 补记入口与计划行记录', () => {
-  it('记录区有“补记以前打过的针”入口', () => {
+  it('记录区有补记老针入口', () => {
     const source = read('../../components/vaccine/RecordList.vue')
-    expect(source).toContain('补记以前打过的针')
+    expect(source).toContain('补记老针')
     expect(source).toContain("(event: 'add-record')")
   })
 
-  it('计划当前行能直接“记录这一针”（不展开详情）', () => {
+  it('计划每一条待办行都能直接去记（不展开详情）', () => {
     const source = read('../../components/vaccine/PlanTimeline.vue')
-    expect(source).toContain('记录这一针')
+    expect(source).toContain('去记')
     expect(source).toContain('@tap.stop="onRecord(step)"')
     expect(source).toContain("(event: 'record', step: VaccineStep)")
   })

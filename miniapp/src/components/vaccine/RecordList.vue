@@ -1,32 +1,25 @@
 <template>
-  <!-- ══ 接种记录 + 抗体检测（合并成一个列表，需求 R10 / 原型 C、F、K 屏）══════
-       ⚠️ 两类记录在顾客眼里是同一件事："我给这只狗做过什么"。
-          所以一个列表、按日期倒序；来源不同才在名字里说清（抗体检测 · …）。
-       ⚠️ 疫苗本（原件照片）**整本只展示一次**（R10）：一条虚线行，点开能预览。 -->
+  <!-- ══ 接种记录 + 抗体检测（2026-12-10 瘦身：列表极简≤2行 + 附件并入卡片底栏抽屉）══ -->
   <view class="vk-records">
     <view class="vk-records__head">
       <view class="vk-records__bar" />
       <text class="vk-records__title">接种记录</text>
       <text v-if="entries.length > 0" class="vk-records__meta">{{ entries.length }} 条</text>
-      <!-- 2026-10-30（F3/V5）：补记以前打过的针（老疫苗本） -->
-      <text class="vk-records__backfill" @tap="onBackfill">补记以前打过的针</text>
-      <!-- 2026-10-16 撤掉了记录区那条抗体检测的常驻入口：
-           它等于每次打开都在招呼家长"要不要测一个"，与"不主动提示"冲突（需求 R9）。
-           现在只从**家长主动打开的**「记一条」里进（卡里有类型切换），
-           以及核心疫苗该不该打那一处（「下一针」展开里的「先做抗体检测」）。 -->
+      <text class="vk-records__backfill" @tap="onBackfill">补记老针 ›</text>
     </view>
 
-    <!-- 待核对（需求 R7）：不催、不弹窗，只在记录区顶部一行 -->
+    <!-- 待核对轻提示 -->
     <view v-if="pendingReviewCount > 0" class="vk-records__notice">
-      <text class="vk-records__notice-text">有 {{ pendingReviewCount }} 条记录待你对照疫苗本核对（点那一条就能核对）</text>
+      <text class="vk-records__notice-text">
+        有 {{ pendingReviewCount }} 条记录待你对照疫苗本核对（点那一条就能核对）
+      </text>
     </view>
 
     <view class="vk-records__card">
       <text v-if="loading && entries.length === 0" class="vk-records__empty">正在读取…</text>
-      <!-- 空态：一句话 + 一条能走下去的路（2026-10-16 自检 V23）——
-           原来只有"还没有接种记录"，读起来像给狗狗下结论（"你什么都没打"），
-           而且没说下一步该干什么。 -->
-      <text v-else-if="entries.length === 0" class="vk-records__empty">我们还没有你的接种记录 —— 点下面的「AI 识别疫苗本」把照片传上来，我们帮你读出来；也可以点「手动记一条」自己填。</text>
+      <text v-else-if="entries.length === 0" class="vk-records__empty">
+        我们还没有你的接种记录 —— 点下面「AI 识别疫苗本」一键导入，或点「手动记一条」手填。
+      </text>
 
       <view
         v-for="(entry, index) in visibleEntries"
@@ -36,19 +29,16 @@
         @tap="onEntryTap(entry)"
       >
         <view class="vk-records__body">
-          <text class="vk-records__name">{{ entryTitle(entry) }}</text>
-          <text v-if="entryNote(entry)" class="vk-records__note">{{ entryNote(entry) }}</text>
-          <!-- 2026-10-30（F6/#3）：只含部分核心病种 → 明说不能顶核心一针 -->
-          <text v-if="coverageNote(entry)" class="vk-records__warn">{{ coverageNote(entry) }}</text>
-          <!-- 这一条为什么要改（后端算好的，以前只在后端算、界面不显示） -->
-          <text v-if="conflictOf(entry)" class="vk-records__warn">
-            {{ conflictOf(entry)!.reason }}
+          <view class="vk-records__title-line">
+            <text class="vk-records__name">{{ entryTitle(entry) }}</text>
+            <text v-if="entryTag(entry)" class="vk-records__tag">{{ entryTag(entry) }}</text>
+          </view>
+          <text v-if="entrySubLine(entry)" class="vk-records__note" :class="{ 'vk-records__warn': hasRowAlert(entry) }">
+            {{ entrySubLine(entry) }}
           </text>
         </view>
         <text v-if="isPending(entry)" class="vk-records__check">待核对</text>
         <text class="vk-records__date">{{ formatFullDate(entry.date) }}</text>
-        <!-- 点一行能改、能删 —— 得让人**看得出**这里能点（原型只画了名字+日期，
-             家长不知道可以点，会以为记录只能看不能改） -->
         <text class="vk-records__edit">编辑</text>
       </view>
 
@@ -58,36 +48,46 @@
       <view v-else-if="expanded && entries.length > RECENT_COUNT" class="vk-records__more" @tap="toggleExpanded">
         <text>收起</text>
       </view>
+
+      <!-- 附件区合并为卡片底部单行入口，点开抽屉看疫苗本/抗体报告原件 -->
+      <view
+        v-if="attachmentGroups.length > 0"
+        class="vk-attach-bar"
+        @tap="attachDrawerOpen = true"
+      >
+        <text class="vk-attach-bar__title">📎 疫苗本 / 抗体检测附件</text>
+        <text class="vk-attach-bar__meta">已存 {{ attachmentTotal }} 张 · 查看与管理 ›</text>
+      </view>
     </view>
 
-    <!-- 附件区（2026-10-16 老板：不再只叫"疫苗本" —— 这里既有疫苗本照片，
-         也有抗体检测报告照片）：
-           · 可展开；展开后**按来源分区**（疫苗本 / 抗体检测报告）
-           · 每一张显示**上传时间**
-           · 每一张都能**删除** -->
-    <view v-if="attachmentGroups.length > 0" class="vk-attach">
-      <view class="vk-attach__head" @tap="toggleAttachments">
-        <text class="vk-attach__title">疫苗本 / 抗体检测附件</text>
-        <text class="vk-attach__count">{{ attachmentTotal }} 张</text>
-        <text class="vk-attach__toggle">{{ attachOpen ? '收起' : '展开 ›' }}</text>
-      </view>
-
-      <view v-if="attachOpen" class="vk-attach__body">
-        <view v-for="group in attachmentGroups" :key="group.kind" class="vk-attach__group">
-          <text class="vk-attach__group-title">{{ group.label }}（{{ group.items.length }} 张）</text>
-          <view class="vk-attach__grid">
-            <view v-for="item in group.items" :key="item.url" class="vk-attach__item">
-              <image
-                class="vk-attach__img"
-                :src="item.url"
-                mode="aspectFill"
-                @tap="previewOne(item.url)"
-              />
-              <text class="vk-attach__time">{{ item.uploadedAt }}</text>
-              <text class="vk-attach__del" @tap.stop="onRemoveAttachment(group.kind, item)">删除</text>
+    <!-- 附件管理底部抽屉（按来源分区 / 每张带上传时间 / 可放大预览与删除） -->
+    <view
+      v-if="attachDrawerOpen && attachmentGroups.length > 0"
+      class="vk-attach-mask"
+      @tap="attachDrawerOpen = false"
+    >
+      <view class="vk-attach-sheet" @tap.stop>
+        <view class="vk-attach-sheet__head">
+          <text class="vk-attach-sheet__title">疫苗本 / 抗体检测附件（{{ attachmentTotal }} 张）</text>
+          <text class="vk-attach-sheet__close" @tap="attachDrawerOpen = false">关闭</text>
+        </view>
+        <scroll-view class="vk-attach-sheet__scroll" scroll-y>
+          <view v-for="group in attachmentGroups" :key="group.kind" class="vk-attach__group">
+            <text class="vk-attach__group-title">{{ group.label }}（{{ group.items.length }} 张）</text>
+            <view class="vk-attach__grid">
+              <view v-for="item in group.items" :key="item.url" class="vk-attach__item">
+                <image
+                  class="vk-attach__img"
+                  :src="item.url"
+                  mode="aspectFill"
+                  @tap="previewOne(item.url)"
+                />
+                <text class="vk-attach__time">{{ item.uploadedAt }}</text>
+                <text class="vk-attach__del" @tap.stop="onRemoveAttachment(group.kind, item)">删除</text>
+              </view>
             </view>
           </view>
-        </view>
+        </scroll-view>
       </view>
     </view>
   </view>
@@ -106,6 +106,7 @@ import {
   antibodyEntryTitle,
   formatFullDate,
   partialCoreNote,
+  recordShortTag,
 } from '../../domain/vaccine/status'
 
 const props = withDefaults(defineProps<{
@@ -130,20 +131,14 @@ const emit = defineEmits<{
   (event: 'edit-test', test: AntibodyTest): void
   (event: 'verify-record', record: VaccineRecord): void
   (event: 'preview', urls: string[]): void
-  /** 删掉某一条记录 / 检测上的某一张附件 */
   (event: 'remove-attachment', payload: { kind: 'record' | 'test'; ownerIds: string[]; url: string }): void
 }>()
 
-/** 没展开时只给最近几条（原型 C 屏：两行 + 查看全部 6 条） */
-const RECENT_COUNT = 2
-
+const RECENT_COUNT = 3
 const expanded = ref(false)
+const attachDrawerOpen = ref(false)
 
-/**
- * 两类合并成一条时间线（**只是摆进同一个列表**，与免疫计划无关）。
- *
- * 排序按日期倒序 —— 同一天的，接种记录排在抗体检测前面（先打了针才去测抗体）。
- */
+/** 两类合并成一条时间线，按日期倒序 */
 const entries = computed<VaccineTimelineEntry[]>(() => {
   const list: VaccineTimelineEntry[] = []
   for (const record of props.records || []) {
@@ -174,13 +169,7 @@ const visibleEntries = computed(() => (
   expanded.value ? entries.value : entries.value.slice(0, RECENT_COUNT)
 ))
 
-/**
- * 附件区分组（2026-10-16 老板提的）：
- * 按来源分成"疫苗本"与"抗体检测报告"两区，每张带上传时间，每张可删。
- *
- * 「上传时间」用记录自己的 `createdAt` —— 那是这张照片真正被传上来的时刻；
- * 记录上的日期（接种日 / 检测日）是**报告上印的**日子，两者常常不是同一天。
- */
+/** 附件区分组：同一张照片只展示一次，但删除会连带从所有关联记录上摘除 */
 const attachmentGroups = computed(() => {
   const groupOf = (
     kind: 'record' | 'test',
@@ -188,16 +177,6 @@ const attachmentGroups = computed(() => {
     list: { id: string; attachments?: string[]; createdAt?: string }[],
   ) => {
     const items: { url: string; uploadedAt: string; ownerIds: string[] }[] = []
-    /**
-     * ⚠️ **同一张照片只展示一次**（2026-10-16 老板发现的 bug）。
-     *
-     * 一次识别读出 3 条记录时，那张疫苗本照片会挂在**这 3 条记录上**（设计如此：
-     * 每条记录都带着它的来源原件）。按记录逐条列，同一张图就会显示 3 遍 ✗。
-     * 家长看到的应该是"这本子有 1 页照片"，不是"3 张一模一样的照片"。
-     *
-     * 但**删除要连坐**：既然它挂在 3 条记录上，删的时候得从 3 条上一起删掉 ——
-     * 所以这里记下所有 owner，而不是只留一个。
-     */
     const seen = new Map<string, { url: string; uploadedAt: string; ownerIds: string[] }>()
     for (const owner of list || []) {
       for (const raw of owner?.attachments || []) {
@@ -229,13 +208,6 @@ const attachmentTotal = computed(() =>
   attachmentGroups.value.reduce((sum, group) => sum + group.items.length, 0),
 )
 
-const attachOpen = ref(false)
-
-function toggleAttachments() {
-  attachOpen.value = !attachOpen.value
-}
-
-/** 点一张看大图（分区之后按张看，比"整本一起看"更清楚） */
 function previewOne(url: string) {
   const urls = attachmentGroups.value.flatMap((group) => group.items.map((item) => item.url))
   uni.previewImage({ urls, current: url })
@@ -245,51 +217,20 @@ function onRemoveAttachment(
   kind: 'record' | 'test',
   item: { url: string; ownerIds: string[] },
 ) {
-  // 一张图可能挂在好几条记录上 → 一起交给上层，一次全删掉（否则删完刷新它又出现）
   emit('remove-attachment', { kind, ownerIds: [...item.ownerIds], url: item.url })
 }
 
-/**
- * 这一行叫什么。
- *
- * 括号里是**这一针含哪些病种**（需求 6.1：病种是顾客看得见的东西）。
- * 不再截断加"…"—— 病种本来就只有 2~4 个，截断之后"卫佳伍（犬瘟热、犬细小病毒…）"
- * 反而看不出到底防了什么。
- */
+/** 列表行精简名称：不再把 6 个病种长括号堆在列表里 */
 function entryTitle(entry: VaccineTimelineEntry): string {
   if (entry.type === 'test') return antibodyEntryTitle(entry.test)
-  const record = entry.record
-  const labels = record.componentLabels || []
-  if (labels.length === 0) return record.vaccineName
-  return `${record.vaccineName}（${labels.join('、')}）`
+  return entry.record.vaccineName
 }
 
-/** 这一行的补充说明（备注 / 抗体检测的下次评估） */
-function entryNote(entry: VaccineTimelineEntry): string {
-  if (entry.type === 'test') {
-    const nextReview = String(entry.test.nextReviewAt || '').slice(0, 10)
-    return nextReview ? `下次评估 ${formatFullDate(nextReview)}` : ''
-  }
-  return String(entry.record.notes || '')
+function entryTag(entry: VaccineTimelineEntry): string {
+  if (entry.type === 'test') return ''
+  return recordShortTag(entry.record)
 }
 
-/** 2026-10-30（F6/#3）：单苗/二联只防一部分核心病种，提示不能顶核心一针 */
-function coverageNote(entry: VaccineTimelineEntry): string {
-  if (entry.type !== 'record') return ''
-  return partialCoreNote(entry.record)
-}
-
-/** 2026-10-30（F3）：补记入口交给上层打开同一个录入器 */
-function onBackfill() {
-  emit('add-record')
-}
-
-/**
- * 这一条对应的"为什么要改"。
- *
- * 后端把冲突挂在记录的 id 上（`recordId`）；行里的 id 带了 `record-` / `test-` 前缀，
- * 所以两边都试一下。
- */
 function conflictOf(entry: VaccineTimelineEntry): VaccineConflict | null {
   const list = props.conflicts || []
   if (list.length === 0) return null
@@ -297,7 +238,31 @@ function conflictOf(entry: VaccineTimelineEntry): VaccineConflict | null {
   return list.find((item) => String(item.recordId || '') === rawId) || null
 }
 
-/** 待核对（R7）：识别出来还没对照疫苗本确认的那几条 */
+function coverageNote(entry: VaccineTimelineEntry): string {
+  if (entry.type !== 'record') return ''
+  return partialCoreNote(entry.record)
+}
+
+function hasRowAlert(entry: VaccineTimelineEntry): boolean {
+  return Boolean(conflictOf(entry) || coverageNote(entry))
+}
+
+function entrySubLine(entry: VaccineTimelineEntry): string {
+  const conflict = conflictOf(entry)
+  if (conflict?.reason) return conflict.reason
+  const coverage = coverageNote(entry)
+  if (coverage) return coverage
+  if (entry.type === 'test') {
+    const nextReview = String(entry.test.nextReviewAt || '').slice(0, 10)
+    return nextReview ? `下次复查 ${formatFullDate(nextReview)}` : ''
+  }
+  return String(entry.record.notes || '')
+}
+
+function onBackfill() {
+  emit('add-record')
+}
+
 function isPending(entry: VaccineTimelineEntry): boolean {
   return entry.type === 'record' && entry.record.productVerified === false
 }
@@ -306,12 +271,7 @@ function toggleExpanded() {
   expanded.value = !expanded.value
 }
 
-/**
- * 点一行：有冲突的**先去改**（冲突说明这条记录本身有问题，核对了也没意义），
- * 待核对且没有冲突的给核对动作，其余进编辑。
- */
 async function onEntryTap(entry: VaccineTimelineEntry) {
-  // 有冲突的行：先把"为什么、该怎么办"讲清楚 —— 这是他现在最需要知道的
   const conflict = conflictOf(entry)
   if (conflict) {
     const confirmed = await new Promise<boolean>((resolve) => {
@@ -325,11 +285,6 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
       })
     })
     if (!confirmed) return
-    /*
-     * ⚠️ 2026-10-16 自检 V5：确认键写的是「去修改」，原来这里却**继续往下走核对流程**
-     *    （`isPending` 那一支），于是"既待核对、又有冲突"的那一条永远到不了编辑 ✗。
-     *    现在有冲突 → 直接进编辑；核对留给"待核对、但没有冲突"的那些行。
-     */
     if (entry.type === 'test') {
       emit('edit-test', entry.test)
       return
@@ -348,18 +303,16 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
   }
   emit('edit-record', entry.record)
 }
-
 </script>
 
 <style scoped lang="scss">
 @import '../../styles/vaccine-tokens.scss';
 
-
 .vk-records__notice {
   background: $vk-check-bg;
   border-radius: 20rpx;
-  padding: 16rpx 20rpx;
-  margin-bottom: 14rpx;
+  padding: 14rpx 20rpx;
+  margin-bottom: 12rpx;
 }
 
 .vk-records__notice-text {
@@ -388,6 +341,11 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
   color: $vk-record-title;
 }
 
+.vk-records__meta {
+  font-size: $vk-font-sub;
+  color: $vk-text-faint;
+}
+
 .vk-records__backfill {
   margin-left: auto;
   font-size: $vk-font-sub;
@@ -395,27 +353,21 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
   color: $vk-brand;
 }
 
-.vk-records__meta {
-  margin-left: auto;
-  font-size: $vk-font-sub;
-  color: $vk-text-faint;
-}
-
 .vk-records__card {
   background: linear-gradient(180deg, $vk-record-bg-from, $vk-record-bg-to);
   border: 1px solid $vk-record-border;
   border-radius: $vk-card-radius;
-  padding: 8rpx 24rpx 16rpx;
+  padding: 8rpx 24rpx 10rpx;
 }
 
 .vk-records__empty {
   display: block;
   font-size: $vk-font-body;
   color: $vk-text-faint;
-  padding: 16rpx 4rpx 8rpx;
+  padding: 18rpx 4rpx 14rpx;
+  line-height: 1.55;
 }
 
-/* 第一行不画顶部横线（老板 2026-10-16） */
 .vk-records__row--first {
   border-top: none;
 }
@@ -423,7 +375,7 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
 .vk-records__row {
   display: flex;
   align-items: center;
-  gap: 14rpx;
+  gap: 12rpx;
   padding: 18rpx 4rpx;
   border-top: 1px solid $vk-line-soft;
 }
@@ -433,18 +385,22 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
   min-width: 0;
 }
 
+.vk-records__title-line {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex-wrap: wrap;
+}
+
 .vk-records__name {
   font-size: $vk-font-body;
   font-weight: 600;
   color: $vk-text;
 }
 
-.vk-records__warn {
-  display: block;
-  margin-top: 4rpx;
-  font-size: $vk-font-sub;
-  color: $vk-warning;
-  line-height: 1.45;
+.vk-records__tag {
+  @include vk-badge($vk-must-bg, $vk-must-fg);
+  padding: 2rpx 10rpx;
 }
 
 .vk-records__note {
@@ -452,6 +408,11 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
   font-size: $vk-font-badge;
   color: $vk-text-faint;
   margin-top: 4rpx;
+  line-height: 1.45;
+}
+
+.vk-records__warn {
+  color: $vk-warning;
 }
 
 .vk-records__check {
@@ -462,60 +423,96 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
   flex-shrink: 0;
   font-size: $vk-font-sub;
   color: $vk-brand;
-  padding-left: 6rpx;
+  padding-left: 4rpx;
 }
 
 .vk-records__date {
+  flex-shrink: 0;
   font-size: $vk-font-sub;
   color: $vk-text-faint;
 }
 
-/* ── 附件区（疫苗本 / 抗体检测报告）────────────────────────────────── */
-.vk-attach {
-  margin-top: 14rpx;
-  background: $vk-card-bg;
-  border: 1px solid $vk-card-border;
-  border-radius: $vk-card-radius;
-  padding: 0 24rpx;
-}
-
-.vk-attach__head {
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-  padding: 22rpx 0;
-}
-
-.vk-attach__title {
-  font-size: $vk-font-body;
+.vk-records__more {
+  text-align: center;
+  padding: 16rpx 0;
+  border-top: 1px solid $vk-line-soft;
+  font-size: $vk-font-sub;
   font-weight: 600;
-  color: $vk-text-strong;
-}
-
-.vk-attach__count {
-  font-size: $vk-font-sub;
-  color: $vk-text-faint;
-}
-
-.vk-attach__toggle {
-  margin-left: auto;
-  font-size: $vk-font-sub;
   color: $vk-brand;
 }
 
-.vk-attach__body {
-  padding-bottom: 18rpx;
+/* ── 卡片底部单行附件入口 ──────────────────────────────────────────────── */
+.vk-attach-bar {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  padding: 18rpx 4rpx 12rpx;
+  border-top: 1px solid $vk-line-soft;
 }
 
-.vk-attach__group + .vk-attach__group {
-  margin-top: 18rpx;
-  padding-top: 18rpx;
-  border-top: 1px solid $vk-line-soft;
+.vk-attach-bar__title {
+  font-size: $vk-font-sub;
+  font-weight: 600;
+  color: $vk-text-body;
+}
+
+.vk-attach-bar__meta {
+  margin-left: auto;
+  font-size: $vk-font-badge;
+  color: $vk-brand;
+  font-weight: 600;
+}
+
+/* ── 附件管理抽屉 ──────────────────────────────────────────────────────── */
+.vk-attach-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 940;
+  background: $vk-drawer-mask;
+  display: flex;
+  align-items: flex-end;
+}
+
+.vk-attach-sheet {
+  width: 100%;
+  max-height: 80vh;
+  background: $vk-card-bg;
+  border-radius: 32rpx 32rpx 0 0;
+  padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+}
+
+.vk-attach-sheet__head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 16rpx;
+}
+
+.vk-attach-sheet__title {
+  font-size: $vk-font-card-title;
+  font-weight: 700;
+  color: $vk-text-strong;
+}
+
+.vk-attach-sheet__close {
+  margin-left: auto;
+  font-size: $vk-font-sub;
+  color: $vk-text-faint;
+}
+
+.vk-attach-sheet__scroll {
+  max-height: 62vh;
+}
+
+.vk-attach__group {
+  margin-bottom: 22rpx;
 }
 
 .vk-attach__group-title {
   display: block;
   font-size: $vk-font-sub;
+  font-weight: 600;
   color: $vk-text-muted;
   margin-bottom: 12rpx;
 }
@@ -527,52 +524,27 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
 }
 
 .vk-attach__item {
-  width: 176rpx;
+  width: 180rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
 }
 
 .vk-attach__img {
-  width: 176rpx;
-  height: 176rpx;
-  border-radius: 14rpx;
+  width: 180rpx;
+  height: 180rpx;
+  border-radius: 16rpx;
   background: $vk-page-bg;
 }
 
 .vk-attach__time {
-  display: block;
-  margin-top: 6rpx;
   font-size: $vk-font-badge;
   color: $vk-text-faint;
 }
 
 .vk-attach__del {
-  display: block;
-  margin-top: 2rpx;
-  font-size: $vk-font-sub;
+  font-size: $vk-font-badge;
   color: $vk-danger;
-}
-
-.vk-records__more {
-  text-align: center;
-  font-size: $vk-font-sub;
-  color: $vk-record-accent;
   font-weight: 600;
-  padding: 18rpx 0 6rpx;
 }
-
-.vk-records__add {
-  margin-top: 14rpx;
-  border: 1px dashed $vk-field-border;
-  border-radius: 22rpx;
-  padding: 20rpx 24rpx;
-  background: $vk-card-bg;
-}
-
-.vk-records__add-text {
-  font-size: $vk-font-body;
-  font-weight: 600;
-  color: $vk-text-muted;
-}
-
-
-
 </style>

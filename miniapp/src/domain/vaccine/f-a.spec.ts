@@ -96,10 +96,12 @@ describe('F-A · 文案源检查', () => {
     expect(source).not.toContain('两个选项**行为一致**')
   })
 
-  it('下一针卡片给“先测抗体”，并显示 30 天后的日期', () => {
-    const source = read('NextCard.vue')
-    expect(source).toContain('先测抗体')
-    expect(source).toContain('snoozeUntil')
+  it('下一针卡片给“先测抗体”温和引导抽屉，已忽略管理迁至免疫计划并显示 30 天后的日期', () => {
+    const nextCard = read('NextCard.vue')
+    const timeline = read('PlanTimeline.vue')
+    expect(nextCard).toContain('先测抗体')
+    expect(nextCard).toContain('titerGuideOpen')
+    expect(timeline).toContain('snoozeUntil')
   })
 
   it('记录区用 partialCoreNote 显示单病种提示', () => {

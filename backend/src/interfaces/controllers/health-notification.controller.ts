@@ -1,6 +1,6 @@
 /**
  * Health Notification Controller
- * Handles subscription message notifications for health reminders
+ * Handles subscription message notifications and reminder summary for health reminders
  */
 
 import {
@@ -23,6 +23,7 @@ import {
   ApiHeader,
 } from '@nestjs/swagger';
 import { HealthService } from '../../application/health/health.service';
+import { VaccineReminderService } from '../../application/health/vaccine-reminder.service';
 import { ApiResponseDto } from '../dto/common/response.dto';
 import { AuthGuard, CurrentUser } from '../auth';
 import type { RequestUser } from '../auth';
@@ -31,7 +32,36 @@ import type { RequestUser } from '../auth';
 @Controller('api/v1/dogs')
 @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
 export class HealthNotificationController {
-  constructor(private readonly healthService: HealthService) {}
+  constructor(
+    private readonly healthService: HealthService,
+    private readonly vaccineReminderService: VaccineReminderService,
+  ) {}
+
+  /**
+   * 顾客名下所有狗狗的疫苗提醒摘要（首页横幅、狗狗概览、健康页疫苗红点 + 微信订阅模板 ID）。
+   * 注意：静态路由放在 :dogId 路由前面，确保优先匹配。
+   */
+  @Get('vaccines/reminder-summary')
+  @UseGuards(AuthGuard)
+  @ApiOperation({
+    summary: 'Get vaccine reminder summary across all dogs of the customer',
+  })
+  @ApiSecurity('X-Customer-Id')
+  @ApiHeader({
+    name: 'X-Customer-Id',
+    description: 'Customer ID for authentication',
+    required: true,
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Vaccine reminder summary retrieved successfully',
+  })
+  async getVaccineReminderSummary(@CurrentUser() user: RequestUser) {
+    const data = await this.vaccineReminderService.getCustomerReminderSummary(
+      user.customerId,
+    );
+    return ApiResponseDto.success(data);
+  }
 
   @Post(':dogId/vaccines/subscribe-reminder')
   @UseGuards(AuthGuard)
@@ -47,14 +77,23 @@ export class HealthNotificationController {
     schema: {
       type: 'object',
       properties: {
+        templateId: {
+          type: 'string',
+          description: 'WeChat subscription template ID accepted by user',
+        },
+        accepted: {
+          type: 'boolean',
+          description: 'Whether user accepted the subscription prompt',
+          default: true,
+        },
         vaccineIds: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Vaccine record IDs to subscribe for reminders',
+          description: 'Legacy optional vaccine IDs',
         },
         daysBefore: {
           type: 'number',
-          description: 'Days before expiration to send reminder (default: 7)',
+          description: 'Legacy optional daysBefore',
           default: 7,
         },
       },
@@ -63,41 +102,33 @@ export class HealthNotificationController {
   @ApiResponse({
     status: 200,
     description: 'Successfully subscribed to vaccine reminders',
-    schema: {
-      type: 'object',
-      properties: {
-        code: { type: 'number', example: 0 },
-        message: { type: 'string', example: 'Subscription successful' },
-        data: {
-          type: 'object',
-          properties: {
-            subscribedCount: { type: 'number' },
-          },
-        },
-      },
-    },
   })
   async subscribeVaccineReminder(
     @Param('dogId') dogId: string,
     @CurrentUser() user: RequestUser,
-    @Body('vaccineIds') vaccineIds: string[],
-    @Body('daysBefore') daysBefore?: number,
-  ): Promise<ApiResponseDto<{ subscribedCount: number }>> {
-    // TODO: Implement WeChat subscription message logic
-    // 1. Validate vaccine IDs belong to this dog
-    // 2. Request subscription message permission from user
-    // 3. Store subscription preferences
-    // 4. Schedule background job to check and send reminders
-
-    return ApiResponseDto.success({
-      subscribedCount: vaccineIds?.length || 0,
-    });
+    @Body()
+    body?: {
+      templateId?: string;
+      accepted?: boolean;
+      vaccineIds?: string[];
+      daysBefore?: number;
+    },
+  ) {
+    const result = await this.vaccineReminderService.recordSubscription(
+      user.customerId,
+      dogId,
+      {
+        templateId: body?.templateId,
+        accepted: body?.accepted,
+      },
+    );
+    return ApiResponseDto.success(result);
   }
 
   @Get(':dogId/vaccines/upcoming/notify')
   @UseGuards(AuthGuard)
   @ApiOperation({
-    summary: 'Get upcoming vaccines and send subscription message',
+    summary: 'Evaluate upcoming vaccines for this dog and send due reminders',
   })
   @ApiSecurity('X-Customer-Id')
   @ApiHeader({
@@ -108,38 +139,29 @@ export class HealthNotificationController {
   @ApiParam({ name: 'dogId', description: 'Dog ID' })
   @ApiResponse({
     status: 200,
-    description: 'Subscription messages sent successfully',
+    description: 'Reminder evaluation completed',
   })
   async notifyUpcomingVaccines(
     @Param('dogId') dogId: string,
     @CurrentUser() user: RequestUser,
-  ): Promise<ApiResponseDto<{ notifiedCount: number }>> {
-    // TODO: Implement WeChat subscription message sending
-    // 1. Get upcoming vaccines within specified days
-    // 2. Send subscription message to user
-    // 3. Return count of notifications sent
-
-    const records = await this.healthService.getUpcomingVaccines(
+  ): Promise<
+    ApiResponseDto<{
+      notifiedCount: number;
+      sentInApp: number;
+      sentWechat: number;
+      deduped: number;
+    }>
+  > {
+    const result = await this.vaccineReminderService.runDailyReminders({
+      customerId: user.customerId,
       dogId,
-      user.customerId,
-      30,
-    );
-
-    // TODO: Send WeChat subscription messages
-    // const notificationPromises = records.data.records.map(vaccine =>
-    //   this.wechatService.sendSubscriptionMessage({
-    //     touser: user.wechatOpenid,
-    //     template_id: 'VACCINE_REMINDER_TEMPLATE_ID',
-    //     page: `pages/health-management/vaccines/detail?id=${vaccine.id}`,
-    //     data: {
-    //       thing1: { value: vaccine.vaccineName },
-    //       thing3: { value: '请及时接种' },
-    //     },
-    //   })
-    // )
+    });
 
     return ApiResponseDto.success({
-      notifiedCount: records.total,
+      notifiedCount: result.sentInApp,
+      sentInApp: result.sentInApp,
+      sentWechat: result.sentWechat,
+      deduped: result.deduped,
     });
   }
 
@@ -161,7 +183,6 @@ export class HealthNotificationController {
     @Param('dogId') dogId: string,
     @CurrentUser() user: RequestUser,
   ): Promise<ApiResponseDto<any>> {
-    // Fetch all health records
     const [vaccinesRes, checkupsRes, medicalRecordsRes, allergiesRes] =
       await Promise.all([
         this.healthService.getVaccineRecords(dogId, user.customerId),
@@ -170,7 +191,6 @@ export class HealthNotificationController {
         this.healthService.getAllergyRecords(dogId, user.customerId),
       ]);
 
-    // Return comprehensive health data
     return ApiResponseDto.success({
       vaccines: vaccinesRes.records,
       checkups: checkupsRes.records,

@@ -30,6 +30,23 @@
       </view>
     </view>
 
+    <!-- 疫苗临期/逾期轻提醒条（仅在已登录且有狗7天内到期/可打/逾期时出现，不打扰日常逛食谱） -->
+    <view
+      v-if="isLoggedIn && urgentVaccineBanner"
+      class="vaccine-home-banner"
+      :class="{ 'vaccine-home-banner--overdue': urgentVaccineBanner.urgency === 'OVERDUE' }"
+      @tap="goToVaccineFromBanner"
+    >
+      <text class="vaccine-home-banner__icon">💉</text>
+      <view class="vaccine-home-banner__body">
+        <text class="vaccine-home-banner__title">{{ urgentVaccineBanner.bannerTitle }}</text>
+        <text v-if="urgentVaccineBanner.bannerDetail" class="vaccine-home-banner__desc">
+          {{ urgentVaccineBanner.bannerDetail }}
+        </text>
+      </view>
+      <text class="vaccine-home-banner__cta">去看看 ›</text>
+    </view>
+
     <!-- 试吃装入口（现货）：只在开放且确实有货时展示，
          避免顾客点进去发现是空的 -->
     <view
@@ -517,6 +534,8 @@ import { trackFunnelEvent } from '../../utils/funnel'
 import { navigateToDogCreate } from '../../utils/dog-profile-entry'
 import { resolveCoverBadgeText } from '../../utils/cover-badge'
 import { dogApi } from '../../api/dogs'
+import { fetchVaccineReminderSummaryIfEnabled } from '../../utils/vaccine-reminder'
+import type { DogVaccineReminderSummary } from '../../domain/vaccine/types'
 import { getLifeStageLabel } from '../../utils/label-mapping'
 import {
   matchAllergenAvoidTagIds,
@@ -1353,6 +1372,29 @@ const headerSectionStyle = computed(() => {
  * 未读消息数（2026-10-18）。
  * 失败静默给 0 —— 红点拿不到不该打扰顾客。
  */
+const urgentVaccineBanner = ref<DogVaccineReminderSummary | null>(null)
+
+async function refreshVaccineReminderBanner() {
+  if (!getToken()) {
+    urgentVaccineBanner.value = null
+    return
+  }
+  const summary = await fetchVaccineReminderSummaryIfEnabled(true)
+  const firstUrgent = (summary?.dogs || []).find((dog) => dog.needsAttention) || null
+  urgentVaccineBanner.value = firstUrgent
+}
+
+function goToVaccineFromBanner() {
+  const dogId = urgentVaccineBanner.value?.dogId
+  if (!dogId) {
+    goToHealthRecords()
+    return
+  }
+  uni.navigateTo({
+    url: `/pages/dog-profile-health/index?dogId=${encodeURIComponent(dogId)}&tab=vaccine&from=home`,
+  })
+}
+
 async function refreshUnreadMessages() {
   if (!getToken()) {
     storeUnreadMessageCount(0)
@@ -1385,6 +1427,7 @@ function handleAuthExpired() {
   }
   allergenSuggestionSeq += 1
   allergenSuggestion.value = null
+  urgentVaccineBanner.value = null
   refreshCurrentTabBar()
 }
 
@@ -1485,6 +1528,7 @@ onShow(() => {
   shelfOpenSheet.value = null
   // 从未读页返回时铃铛红点要立刻变（失败静默给 0）
   void refreshUnreadMessages();
+  void refreshVaccineReminderBanner();
   refreshCurrentTabBar()
   checkLoginStatus()
 
@@ -2598,6 +2642,67 @@ defineOptions({
   min-height: 100vh;
   background-color: #f0f3e9;
   padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
+}
+
+/* ---------- 首页疫苗临期轻提醒条 ---------- */
+.vaccine-home-banner {
+  margin: 0 24rpx 18rpx;
+  padding: 18rpx 22rpx;
+  border-radius: 22rpx;
+  background: #edf7f1;
+  border: 1rpx solid #cbe4d5;
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.vaccine-home-banner--overdue {
+  background: #fff6f2;
+  border-color: #f3d2c6;
+}
+
+.vaccine-home-banner__icon {
+  font-size: 32rpx;
+  flex-shrink: 0;
+}
+
+.vaccine-home-banner__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.vaccine-home-banner__title {
+  display: block;
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #164f38;
+}
+
+.vaccine-home-banner--overdue .vaccine-home-banner__title {
+  color: #9e392b;
+}
+
+.vaccine-home-banner__desc {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #5b7265;
+  line-height: 1.4;
+}
+
+.vaccine-home-banner--overdue .vaccine-home-banner__desc {
+  color: #8f5c52;
+}
+
+.vaccine-home-banner__cta {
+  flex-shrink: 0;
+  font-size: 23rpx;
+  font-weight: 700;
+  color: #0f7b49;
+}
+
+.vaccine-home-banner--overdue .vaccine-home-banner__cta {
+  color: #b4453a;
 }
 
 /* ---------- 登录引导Banner ---------- */

@@ -114,6 +114,14 @@ export interface HealthVisitSummaryResponse {
   }[]
   vaccines: {
     latest: { id: string; name: string; date: string }[]
+    /** 近期抗体检测记录（2026-12-10 同步纳入摘要与时间线） */
+    antibodyTests?: {
+      id: string
+      date: string
+      targetsLabel: string
+      resultLabel: string
+      valueText: string
+    }[]
     /** 已逾期或 60 天内到期 */
     upcoming: { id: string; name: string; nextDueDate: string; overdue: boolean }[]
   }
@@ -154,19 +162,23 @@ export class HealthTimelineService {
   ): Promise<HealthTimelineResponse> {
     const dog = await this.requireOwnedDog(customerId, dogId);
 
-    const [medical, checkups, allergies, vaccines, weights] = await Promise.all([
-      this.prisma.medicalRecord.findMany({ where: { dogId } }),
-      this.prisma.checkupRecord.findMany({ where: { dogId } }),
-      this.prisma.allergyRecord.findMany({
-        where: { dogId },
-        // 2026-10-04 第二期：报告要带上，才能用**检测日期**排序，
-        // 而不是拿"录入时间"冒充（一份 2023 年的报告今天录进去
-        // 会被排成"今天"，时间线就失去意义了）。
-        include: { report: { select: { testDate: true, testMethod: true } } },
-      }),
-      this.prisma.vaccineRecord.findMany({ where: { dogId } }),
-      this.prisma.weightRecord.findMany({ where: { dogId } }),
-    ]);
+    const [medical, checkups, allergies, vaccines, antibodyTests, weights] =
+      await Promise.all([
+        this.prisma.medicalRecord.findMany({ where: { dogId } }),
+        this.prisma.checkupRecord.findMany({ where: { dogId } }),
+        this.prisma.allergyRecord.findMany({
+          where: { dogId },
+          // 2026-10-04 第二期：报告要带上，才能用**检测日期**排序，
+          // 而不是拿"录入时间"冒充（一份 2023 年的报告今天录进去
+          // 会被排成"今天"，时间线就失去意义了）。
+          include: { report: { select: { testDate: true, testMethod: true } } },
+        }),
+        this.prisma.vaccineRecord.findMany({ where: { dogId } }),
+        this.prisma.antibodyTestRecord?.findMany
+          ? this.prisma.antibodyTestRecord.findMany({ where: { dogId } })
+          : Promise.resolve([]),
+        this.prisma.weightRecord.findMany({ where: { dogId } }),
+      ]);
 
     const events: HealthTimelineEvent[] = [
       ...medical.map((record) => ({
@@ -214,6 +226,18 @@ export class HealthTimelineService {
         title: `接种 ${record.vaccineName}`,
         detail: record.notes || '',
       })),
+      ...antibodyTests.map((record: any) => ({
+        id: record.id,
+        type: 'vaccine' as const,
+        date: toDateText(record.testedAt),
+        title: `抗体检测 · ${formatAntibodyTargetsLabel(record.targets)}（${formatAntibodyResultLabel(record.result)}）`,
+        detail: [
+          record.value ? `${record.value}${record.unit ? ` ${record.unit}` : ''}` : '',
+          record.notes || '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      })),
       ...weights.map((record) => ({
         id: record.id,
         type: 'weight' as const,
@@ -241,7 +265,7 @@ export class HealthTimelineService {
         visit: medical.length,
         checkup: checkups.length,
         allergy: allergies.length,
-        vaccine: vaccines.length,
+        vaccine: vaccines.length + antibodyTests.length,
         weight: weights.length,
       },
       events: events.slice(0, TIMELINE_EVENT_LIMIT),
@@ -261,7 +285,7 @@ export class HealthTimelineService {
   ): Promise<HealthVisitSummaryResponse> {
     const dog = await this.requireOwnedDog(customerId, dogId);
 
-    const [medical, checkups, allergies, vaccines, weights, breed] =
+    const [medical, checkups, allergies, vaccines, antibodyTests, weights, breed] =
       await Promise.all([
         this.prisma.medicalRecord.findMany({
           where: { dogId },
@@ -282,6 +306,12 @@ export class HealthTimelineService {
           where: { dogId },
           orderBy: { vaccinationDate: 'desc' },
         }),
+        this.prisma.antibodyTestRecord?.findMany
+          ? this.prisma.antibodyTestRecord.findMany({
+              where: { dogId },
+              orderBy: { testedAt: 'desc' },
+            })
+          : Promise.resolve([]),
         this.prisma.weightRecord.findMany({
           where: { dogId },
           orderBy: { recordDate: 'desc' },
@@ -395,6 +425,15 @@ export class HealthTimelineService {
           name: record.vaccineName,
           date: toDateText(record.vaccinationDate),
         })),
+        antibodyTests: antibodyTests.slice(0, SUMMARY_RECENT_LIMIT).map((record: any) => ({
+          id: record.id,
+          date: toDateText(record.testedAt),
+          targetsLabel: formatAntibodyTargetsLabel(record.targets),
+          resultLabel: formatAntibodyResultLabel(record.result),
+          valueText: record.value
+            ? `${record.value}${record.unit ? ` ${record.unit}` : ''}`
+            : '',
+        })),
         // 「即将到期」整块撤掉：它原来是按人工填的到期日算的，
         // 现在这个字段不用了；疫苗的"下一次"只由免疫计划回答。
         upcoming: [],
@@ -415,7 +454,7 @@ export class HealthTimelineService {
         visits: medical.length,
         checkups: checkups.length,
         allergies: allergies.length,
-        vaccines: vaccines.length,
+        vaccines: vaccines.length + antibodyTests.length,
         weights: weights.length,
       },
       medicalHistory: dog.medicalHistory || '',
@@ -607,4 +646,19 @@ export function resolveAllergyDate(record: {
     return toDateText(record.observedAt);
   }
   return toDateText(record.createdAt);
+}
+
+export function formatAntibodyTargetsLabel(targets?: string[] | null): string {
+  const list = Array.isArray(targets) ? targets : [];
+  const hasCore = list.includes('CORE');
+  const hasRabies = list.includes('RABIES');
+  if (hasCore && hasRabies) return '核心三项 + 狂犬';
+  if (hasRabies) return '狂犬';
+  return '核心三项';
+}
+
+export function formatAntibodyResultLabel(result?: string | null): string {
+  if (result === 'PASS') return '合格';
+  if (result === 'FAIL') return '不合格';
+  return '待兽医判读';
 }

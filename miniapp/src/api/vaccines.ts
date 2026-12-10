@@ -24,6 +24,7 @@ import type {
   VaccinePlanResponse,
   VaccineRecord,
   VaccineRecordPayload,
+  VaccineReminderSummaryResponse,
 } from '../domain/vaccine/types'
 
 /**
@@ -155,5 +156,31 @@ export const vaccineApi = {
     request<unknown>({
       url: `/dogs/${dogId}/vaccine-plan/decisions/${encodeURIComponent(stepKey)}`,
       method: 'DELETE',
+    }),
+
+  /** 顾客名下所有狗狗的疫苗提醒摘要（首页横幅、概览提示、红点与订阅模板 ID） */
+  reminderSummary: () =>
+    request<VaccineReminderSummaryResponse>({
+      url: '/dogs/vaccines/reminder-summary',
+      method: 'GET',
+      suppressErrorToast: true,
+    }),
+
+  /** 记录顾客授权的微信订阅消息（每次点允许配额 +1） */
+  subscribeReminder: (
+    dogId: string,
+    payload: { templateId?: string; accepted?: boolean } = { accepted: true },
+  ) =>
+    request<{
+      subscribed: boolean
+      subscribedCount: number
+      remainingQuota: number
+      totalAccepted: number
+      templateId: string | null
+    }>({
+      url: `/dogs/${dogId}/vaccines/subscribe-reminder`,
+      method: 'POST',
+      data: payload,
+      suppressErrorToast: true,
     }),
 }

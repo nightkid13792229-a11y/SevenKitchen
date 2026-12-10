@@ -633,6 +633,7 @@ function clearAssessmentMaximum(entry: AssessmentEntry): AssessmentEntry {
     maxValueNote: _maxValueNote,
     rangeConflict: _rangeConflict,
     rangeConflictNote: _rangeConflictNote,
+    dmLegalMaxPer100g: _dmLegalMaxPer100g,
     ...entryWithoutMaximumMetadata
   } = entry;
 
@@ -657,14 +658,20 @@ function applyDryMatterLegalMaxConversion(
     return entries;
   }
 
-  const dryMatterLegalMaxByNutrient = new Map<string, AssessmentEntry>();
+  const dryMatterLegalMaxByNutrient = new Map<string, number>();
   for (const entry of entries) {
     if (
       isDryMatterLegalMaxNutrient(entry.nutrientKey) &&
       entry.expressionBasis === 'PER_100G_DRY_MATTER' &&
       entry.maxValue !== null
     ) {
-      dryMatterLegalMaxByNutrient.set(entry.nutrientKey, entry);
+      dryMatterLegalMaxByNutrient.set(entry.nutrientKey, entry.maxValue);
+    } else if (
+      entry.expressionBasis === 'PER_1000_KCAL_ME' &&
+      entry.dmLegalMaxPer100g != null &&
+      Number.isFinite(entry.dmLegalMaxPer100g)
+    ) {
+      dryMatterLegalMaxByNutrient.set(entry.nutrientKey, entry.dmLegalMaxPer100g);
     }
   }
 
@@ -674,28 +681,38 @@ function applyDryMatterLegalMaxConversion(
 
   return entries.map((entry) => {
     if (
-      !isDryMatterLegalMaxNutrient(entry.nutrientKey) ||
+      (!isDryMatterLegalMaxNutrient(entry.nutrientKey) &&
+        entry.dmLegalMaxPer100g == null) ||
       entry.expressionBasis !== 'PER_1000_KCAL_ME'
     ) {
       return entry;
     }
 
-    const dryMatterLegalMax = dryMatterLegalMaxByNutrient.get(
-      entry.nutrientKey,
-    );
-    if (!dryMatterLegalMax || dryMatterLegalMax.maxValue === null) {
+    const dmLegalMaxValue =
+      entry.dmLegalMaxPer100g ??
+      dryMatterLegalMaxByNutrient.get(entry.nutrientKey) ??
+      null;
+    if (dmLegalMaxValue === null || !Number.isFinite(dmLegalMaxValue)) {
       return entry;
     }
 
     const convertedMax = finiteOrNull(
-      (dryMatterLegalMax.maxValue * 1000) / dryMatterEnergyKcalPer100g,
+      (dmLegalMaxValue * 1000) / dryMatterEnergyKcalPer100g,
     );
     if (convertedMax === null) {
       return entry;
     }
 
+    // 永远用 Math.min 守住欧盟法定上限，且绝不把更严的临床上限（如肝病控铜 ≤ 6 mg/kg DM）反向放宽回法定上限。
+    const effectiveMax =
+      entry.maxValue !== null
+        ? Math.min(entry.maxValue, convertedMax)
+        : convertedMax;
+    const legalMaxIsBinding =
+      entry.maxValue === null || convertedMax <= entry.maxValue + 1e-9;
+
     const rangeConflict =
-      entry.minValue !== null && convertedMax < entry.minValue;
+      entry.minValue !== null && effectiveMax < entry.minValue;
     const {
       excludeFromAttention: _excludeFromAttention,
       ...entryForAssessment
@@ -703,12 +720,16 @@ function applyDryMatterLegalMaxConversion(
 
     return {
       ...entryForAssessment,
-      maxValue: convertedMax,
-      maxValueLabel: '欧盟法定上限',
-      maxValueNote: appendAssessmentNote(
-        entry.maxValueNote,
-        formatDryMatterLegalMaxNote(entry),
-      ),
+      maxValue: effectiveMax,
+      ...(legalMaxIsBinding
+        ? {
+            maxValueLabel: '欧盟法定上限',
+            maxValueNote: appendAssessmentNote(
+              entry.maxValueNote,
+              formatDryMatterLegalMaxNote(entry),
+            ),
+          }
+        : {}),
       ...(rangeConflict
         ? {
             rangeConflict: true,
@@ -717,7 +738,7 @@ function applyDryMatterLegalMaxConversion(
         : {}),
       status: getEntryStatus(entry.currentValue, {
         minValue: entry.minValue,
-        maxValue: convertedMax,
+        maxValue: effectiveMax,
       }),
     };
   });
@@ -870,6 +891,10 @@ function assessTarget(
     unit: target.unit,
     minValue: bounds.minValue,
     maxValue: bounds.maxValue,
+    ...(target.maxType ? { maxType: target.maxType } : {}),
+    ...(target.dmLegalMaxPer100g != null
+      ? { dmLegalMaxPer100g: target.dmLegalMaxPer100g }
+      : {}),
     ...(target.minValueNote ? { minValueNote: target.minValueNote } : {}),
     ...(target.maxValueNote ? { maxValueNote: target.maxValueNote } : {}),
     ...(target.maxValueLabel ? { maxValueLabel: target.maxValueLabel } : {}),
@@ -906,11 +931,17 @@ function resolvePlanDryMatterTarget(
     dryMatterEnergyKcalPer100g === null ||
     !isPositiveFiniteNumber(dryMatterEnergyKcalPer100g)
   ) {
+    const fallbackMax =
+      dmOverride.fallbackMaxValue !== null
+        ? target.dmLegalMaxPer100g != null
+          ? Math.min(dmOverride.fallbackMaxValue, target.dmLegalMaxPer100g)
+          : dmOverride.fallbackMaxValue
+        : (target.dmLegalMaxPer100g ?? null);
     return {
       ...target,
       expressionBasis: 'PER_100G_DRY_MATTER',
       minValue: dmOverride.fallbackMinValue,
-      maxValue: dmOverride.fallbackMaxValue,
+      maxValue: fallbackMax,
     };
   }
 

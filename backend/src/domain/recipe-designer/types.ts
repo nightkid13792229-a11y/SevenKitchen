@@ -28,6 +28,12 @@ export type NutrientCalculation = 'SUM' | 'RATIO';
 
 export type AssessmentOverrideSource = 'PLAN' | 'WORKING_TARGET';
 
+export type AssessmentMaxType =
+  | 'LEGAL_MAX'
+  | 'NUTRITIONAL_MAX'
+  | 'REFERENCE_MAX'
+  | 'UNSPECIFIED';
+
 export interface FediafAssessmentTarget {
   nutrientKey: string;
   label: string;
@@ -36,6 +42,9 @@ export interface FediafAssessmentTarget {
   unit: string;
   minValue: number | null;
   maxValue: number | null;
+  maxType?: AssessmentMaxType;
+  /** 仅干物质口径设欧盟法定上限的微量元素，用于在覆盖后保留每 100g DM 欧盟上限供实际热密换算。 */
+  dmLegalMaxPer100g?: number | null;
   minValueNote?: string | null;
   maxValueNote?: string | null;
   maxValueLabel?: string | null;
@@ -121,6 +130,8 @@ export interface AssessmentEntry {
   unit: string;
   minValue: number | null;
   maxValue: number | null;
+  maxType?: AssessmentMaxType;
+  dmLegalMaxPer100g?: number | null;
   minValueNote?: string | null;
   maxValueNote?: string | null;
   maxValueLabel?: string | null;

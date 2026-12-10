@@ -8,6 +8,7 @@ import { findNutritionField } from '../../domain/ingredient/nutrition-field-cata
 import type {
   AssessmentCategory,
   AssessmentExpressionBasis,
+  AssessmentMaxType,
   FediafAssessmentTarget,
   FediafDogScenarioCode,
   NutrientCalculation,
@@ -99,6 +100,7 @@ type StandardEntryLike = {
   unit: string;
   minValue: number | null;
   maxValue: number | null;
+  maxType?: string | null;
   recommendedValue?: number | null;
   nutrient: {
     code: string;
@@ -225,6 +227,7 @@ export class PrismaFediafTargetProvider implements FediafTargetProvider {
     const targetUnit = entry.unit;
     const minValue = this.resolveMinValue(entry, scenario, category, targetUnit);
     const maxValue = this.resolveMaxValue(entry, scenario, category, targetUnit);
+    const maxType = this.resolveMaxType(entry, maxValue);
     const minValueNote = this.resolveMinValueNote(entry, scenario);
     const maxValueNote = this.resolveMaxValueNote(entry, scenario);
     const maxValueLabel = this.resolveMaxValueLabel(entry, scenario);
@@ -238,6 +241,7 @@ export class PrismaFediafTargetProvider implements FediafTargetProvider {
       unit: targetUnit,
       minValue,
       maxValue,
+      maxType,
       ...(minValueNote ? { minValueNote } : {}),
       ...(maxValueNote ? { maxValueNote } : {}),
       ...(maxValueLabel ? { maxValueLabel } : {}),
@@ -298,6 +302,29 @@ export class PrismaFediafTargetProvider implements FediafTargetProvider {
     }
 
     return this.convertBound(entry.maxValue, entry.unit, targetUnit, category);
+  }
+
+  private resolveMaxType(
+    entry: StandardEntryLike,
+    resolvedMaxValue: number | null,
+  ): AssessmentMaxType {
+    if (resolvedMaxValue === null) {
+      return 'UNSPECIFIED';
+    }
+    if (this.resolveFootnoteCReferenceMax(entry) !== null) {
+      return 'REFERENCE_MAX';
+    }
+    if (this.isVitaminDPerEnergyLegalMax(entry)) {
+      return 'LEGAL_MAX';
+    }
+    if (
+      entry.maxType === 'LEGAL_MAX' ||
+      entry.maxType === 'NUTRITIONAL_MAX' ||
+      entry.maxType === 'REFERENCE_MAX'
+    ) {
+      return entry.maxType;
+    }
+    return 'UNSPECIFIED';
   }
 
   private resolveMaxValueNote(

@@ -157,6 +157,12 @@ export interface AgentPlanConstraint {
   sourceQuote?: string;
   /** 知识库原文的中文直译（若原文已是中文可留空） */
   sourceQuoteZh?: string;
+  /** 来源类型：本地知识库 / 学术联网 / 营养师指定 */
+  sourceType?: 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED';
+  /** 学术联网来源的可点击原始链接 */
+  sourceUrl?: string;
+  /** 下限低于 FEDIAF 常规维持基准时的临床确认提示 */
+  safetyWarning?: string;
   hard: boolean;
 }
 
@@ -176,6 +182,10 @@ export interface AgentPlanNonNutrientConstraint {
   sourceQuote?: string;
   /** 知识库原文的中文直译（若原文已是中文可留空） */
   sourceQuoteZh?: string;
+  /** 来源类型：本地知识库 / 学术联网 / 营养师指定 */
+  sourceType?: 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED';
+  /** 学术联网来源的可点击原始链接 */
+  sourceUrl?: string;
   hard: boolean;
 }
 
@@ -283,6 +293,17 @@ export const PROPOSE_PLAN_TOOL: DeepSeekToolDefinition = {
                   '该营养素在评估标准中的计量单位，如 g / mg / ug / IU；不填按目标单位',
               },
               source: { type: 'string', description: '如 FEDIAF 2025 / SACN5' },
+              sourceType: {
+                type: 'string',
+                enum: ['KB', 'ACADEMIC_WEB', 'USER_SPECIFIED'],
+                description:
+                  'KB=本地知识库；ACADEMIC_WEB=本次学术联网检索；USER_SPECIFIED=营养师/订单明确指定（不可突破欧盟法定上限）',
+              },
+              sourceUrl: {
+                type: 'string',
+                description:
+                  'sourceType=ACADEMIC_WEB 时必填：必须原封不动填写本次 academic_web_search / academic_web_read 返回的可点击真实 URL，严禁凭记忆编造',
+              },
               citationId: {
                 type: 'string',
                 description:
@@ -336,6 +357,17 @@ export const PROPOSE_PLAN_TOOL: DeepSeekToolDefinition = {
               value: { type: 'string' },
               unit: { type: 'string' },
               note: { type: 'string' },
+              sourceType: {
+                type: 'string',
+                enum: ['KB', 'ACADEMIC_WEB', 'USER_SPECIFIED'],
+                description:
+                  'KB=本地知识库；ACADEMIC_WEB=本次学术联网检索；USER_SPECIFIED=营养师/订单明确指定',
+              },
+              sourceUrl: {
+                type: 'string',
+                description:
+                  'sourceType=ACADEMIC_WEB 时必填：必须原封不动填写本次 academic_web_search / academic_web_read 返回的可点击真实 URL',
+              },
               establishmentBasis: {
                 type: 'string',
                 maxLength: 600,
@@ -549,6 +581,13 @@ export function summarizePlan(plan: AgentNutritionPlan): string {
   lines.push(
     `数值约束 ${plan.constraints.length} 条，见上方方案卡表格（仅列疾病特异性/比默认评估更严的项；通用项以营养评估为准）。`,
   );
+  const warnings = plan.constraints.filter((c) => c.safetyWarning);
+  if (warnings.length > 0) {
+    lines.push('临床复核提示：');
+    for (const item of warnings) {
+      lines.push(`- ${item.label}：${item.safetyWarning}`);
+    }
+  }
   if (plan.nonNutrient.length > 0) {
     lines.push('非数值约束：');
     for (const item of plan.nonNutrient) {
@@ -584,6 +623,8 @@ function normalizeConstraint(
   const basis = readOptionalText(input.basis, 200) ?? '';
   const min = readNullableNumber(input.min, `constraints[${index}].min`);
   const max = readNullableNumber(input.max, `constraints[${index}].max`);
+  const sourceType = normalizeSourceType(input.sourceType);
+  const sourceUrl = readOptionalUrl(input.sourceUrl);
   return {
     key,
     label,
@@ -621,6 +662,8 @@ function normalizeConstraint(
     ...(readOptionalText(input.sourceQuoteZh, 1200)
       ? { sourceQuoteZh: readOptionalText(input.sourceQuoteZh, 1200)! }
       : {}),
+    ...(sourceType ? { sourceType } : {}),
+    ...(sourceUrl ? { sourceUrl } : {}),
     hard: input.hard !== false,
   };
 }
@@ -630,6 +673,8 @@ function normalizeNonNutrient(
   index: number,
 ): AgentPlanNonNutrientConstraint {
   const input = isRecord(entry) ? entry : {};
+  const sourceType = normalizeSourceType(input.sourceType);
+  const sourceUrl = readOptionalUrl(input.sourceUrl);
   return {
     key: readText(input.key, `nonNutrient[${index}].key`, 80),
     label: readText(input.label, `nonNutrient[${index}].label`, 120),
@@ -663,6 +708,8 @@ function normalizeNonNutrient(
     ...(readOptionalText(input.sourceQuoteZh, 1200)
       ? { sourceQuoteZh: readOptionalText(input.sourceQuoteZh, 1200)! }
       : {}),
+    ...(sourceType ? { sourceType } : {}),
+    ...(sourceUrl ? { sourceUrl } : {}),
     hard: input.hard !== false,
   };
 }
@@ -747,4 +794,22 @@ function dataStatusLabel(status: AgentSelectionItem['dataStatus']): string {
 
 function isRecord(value: unknown): value is Record<string, any> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeSourceType(
+  value: unknown,
+): 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED' | undefined {
+  const raw = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  if (raw === 'KB' || raw === 'ACADEMIC_WEB' || raw === 'USER_SPECIFIED') {
+    return raw;
+  }
+  return undefined;
+}
+
+function readOptionalUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (!/^https?:\/\//i.test(trimmed)) return undefined;
+  return trimmed.slice(0, 1000);
 }

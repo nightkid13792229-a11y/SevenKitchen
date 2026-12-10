@@ -2383,4 +2383,158 @@ describe('recipe designer assessment', () => {
     });
     expect(result.nutrients.crudeProtein.per1000Kcal).toBeNull();
   });
+
+  it('clamps legacy excessive copper plan override to EU LEGAL_MAX without loosening stricter hepatic copper cap', () => {
+    const {
+      RecipeDesignerService,
+    } = require('../../../src/application/recipe-designer/recipe-designer.service');
+    const {
+      buildPlanTargetOverrides,
+    } = require('../../../src/application/recipe-designer/agent/plan-target-overrides');
+    const service = Object.create(RecipeDesignerService.prototype) as any;
+
+    const baseTargets: any[] = [
+      {
+        nutrientKey: 'copper',
+        label: '铜',
+        category: 'MINERAL',
+        expressionBasis: 'PER_1000_KCAL_ME',
+        unit: 'mg',
+        minValue: 1.8,
+        maxValue: null,
+        maxType: 'UNSPECIFIED',
+        fieldPaths: ['minerals.copper'],
+      },
+      {
+        nutrientKey: 'copper',
+        label: '铜',
+        category: 'MINERAL',
+        expressionBasis: 'PER_100G_DRY_MATTER',
+        unit: 'mg',
+        minValue: 0.72,
+        maxValue: 2.8,
+        maxType: 'LEGAL_MAX',
+        fieldPaths: ['minerals.copper'],
+      },
+    ];
+
+    const recipeItems: any[] = [
+      {
+        id: 'item-1',
+        name: '鸡肉测试',
+        weightG: 100,
+        nutritionProfile: {
+          meta: { rawBasisType: 'PER_100_G' },
+          macros: completeAtwaterMacros({
+            energyKcal: 200,
+            moisture: 50, // 50g DM -> 400 kcal / 100g DM
+          }),
+          minerals: { copper: 0.5 }, // 2.5 mg/1000kcal
+          vitamins: {},
+          fattyAcids: {},
+          aminoAcids: {},
+          customItems: [],
+        },
+      },
+    ];
+
+    // 1. Legacy plan with copper max = 200 mg/kg DM (20 mg/100g DM) -> clamped to EU LEGAL_MAX 2.8 mg/100g DM = 7.0 mg/1000kcal
+    const legacyOverrides = buildPlanTargetOverrides(
+      {
+        summary: 'legacy',
+        constraints: [
+          {
+            key: 'copper',
+            label: '铜',
+            min: null,
+            max: 200,
+            unit: 'PER_KG_DM',
+            nutrientUnit: 'mg',
+            basis: '',
+            source: 'SACN5',
+            hard: true,
+          },
+        ],
+        nonNutrient: [],
+      },
+      baseTargets,
+    ).overrides;
+    const legacyTargets = service.applyAssessmentTargetOverrides(
+      baseTargets,
+      legacyOverrides,
+    );
+    const legacyAssess = assessRecipeDraft({
+      scenario: 'ADULT_MER_110',
+      targets: legacyTargets,
+      items: recipeItems,
+    });
+    expect(legacyAssess.entries[0].maxValue).toBeCloseTo(7.0, 2);
+    expect(legacyAssess.entries[0].maxValueLabel).toBe('欧盟法定上限');
+
+    // 2. Energy-basis override max = 50 mg/1000kcal -> still clamped to EU LEGAL_MAX 7.0 mg/1000kcal
+    const energyOverrides = buildPlanTargetOverrides(
+      {
+        summary: 'energy',
+        constraints: [
+          {
+            key: 'copper',
+            label: '铜',
+            min: null,
+            max: 50,
+            unit: 'PER_1000_KCAL',
+            nutrientUnit: 'mg',
+            basis: '',
+            source: 'SACN5',
+            hard: true,
+          },
+        ],
+        nonNutrient: [],
+      },
+      baseTargets,
+    ).overrides;
+    const energyTargets = service.applyAssessmentTargetOverrides(
+      baseTargets,
+      energyOverrides,
+    );
+    const energyAssess = assessRecipeDraft({
+      scenario: 'ADULT_MER_110',
+      targets: energyTargets,
+      items: recipeItems,
+    });
+    expect(energyAssess.entries[0].maxValue).toBeCloseTo(7.0, 2);
+
+    // 3. Stricter hepatic clinical copper cap: 6 mg/kg DM (0.6 mg/100g DM = 1.5 mg/1000kcal) MUST NOT be loosened to 7.0
+    const hepaticOverrides = buildPlanTargetOverrides(
+      {
+        summary: 'hepatic',
+        constraints: [
+          {
+            key: 'copper',
+            label: '铜',
+            min: 3,
+            max: 6,
+            unit: 'PER_KG_DM',
+            nutrientUnit: 'mg',
+            basis: '肝病控铜',
+            source: 'SACN5',
+            hard: true,
+          },
+        ],
+        nonNutrient: [],
+      },
+      baseTargets,
+    ).overrides;
+    const hepaticTargets = service.applyAssessmentTargetOverrides(
+      baseTargets,
+      hepaticOverrides,
+    );
+    const hepaticAssess = assessRecipeDraft({
+      scenario: 'ADULT_MER_110',
+      targets: hepaticTargets,
+      items: recipeItems,
+    });
+    expect(hepaticAssess.entries[0].minValue).toBeCloseTo(0.75, 2);
+    expect(hepaticAssess.entries[0].maxValue).toBeCloseTo(1.5, 2);
+    expect(hepaticAssess.entries[0].status).toBe('EXCESS');
+  });
 });

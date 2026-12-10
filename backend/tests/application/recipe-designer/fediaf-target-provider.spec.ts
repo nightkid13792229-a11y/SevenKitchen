@@ -714,4 +714,77 @@ describe('PrismaFediafTargetProvider', () => {
       NotFoundException,
     );
   });
+
+  it('exposes tiered maxType (LEGAL_MAX, NUTRITIONAL_MAX, REFERENCE_MAX, UNSPECIFIED)', async () => {
+    prisma.nutritionStandardEntry.findMany.mockResolvedValue([
+      entry({
+        id: 'e-cu-dm',
+        basis: 'PER_100G_DRY_MATTER',
+        unit: 'mg',
+        minValue: 0.72,
+        maxValue: 2.8,
+        maxType: 'LEGAL_MAX',
+        nutrient: {
+          code: 'copper',
+          name: '铜',
+          category: 'TRACE_ELEMENT',
+          fieldPath: 'minerals.copper',
+          expression: null,
+        },
+      }),
+      entry({
+        id: 'e-ca',
+        basis: 'PER_1000_KCAL_ME',
+        unit: 'g',
+        minValue: 1.25,
+        maxValue: 6.25,
+        maxType: 'NUTRITIONAL_MAX',
+        nutrient: {
+          code: 'calcium',
+          name: '钙',
+          category: 'MINERAL',
+          fieldPath: 'minerals.calcium',
+          expression: null,
+        },
+      }),
+      entry({
+        id: 'e-na',
+        basis: 'PER_1000_KCAL_ME',
+        unit: 'g',
+        minValue: 0.25,
+        maxValue: null,
+        maxType: 'UNSPECIFIED',
+        nutrient: {
+          code: 'sodium',
+          name: '钠',
+          category: 'MINERAL',
+          fieldPath: 'minerals.sodium',
+          expression: null,
+        },
+      }),
+      entry({
+        id: 'e-vd',
+        basis: 'PER_1000_KCAL_ME',
+        unit: 'IU',
+        minValue: 138,
+        maxValue: 568,
+        maxType: 'LEGAL_MAX',
+        nutrient: {
+          code: 'vitaminD',
+          name: '维生素 D',
+          category: 'VITAMIN',
+          fieldPath: 'vitamins.vitaminD',
+          expression: null,
+        },
+      }),
+    ]);
+
+    const provider = new PrismaFediafTargetProvider(prisma);
+    const targets = await provider.getTargets('ADULT_MER_110');
+    const byKey = new Map(targets.map((t) => [t.nutrientKey, t]));
+    expect(byKey.get('copper')?.maxType).toBe('LEGAL_MAX');
+    expect(byKey.get('calcium')?.maxType).toBe('NUTRITIONAL_MAX');
+    expect(byKey.get('sodium')?.maxType).toBe('REFERENCE_MAX');
+    expect(byKey.get('vitaminD')?.maxType).toBe('LEGAL_MAX');
+  });
 });

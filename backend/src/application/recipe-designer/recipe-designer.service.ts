@@ -9818,8 +9818,32 @@ export class RecipeDesignerService {
   private applyAssessmentTargetOverrides(
     targets: FediafAssessmentTarget[],
     overrides?: AssessmentTargetOverride[],
+    options?: { flow?: 'ORDER' | 'CATALOG' },
   ): FediafAssessmentTarget[] {
     if (!overrides || overrides.length === 0) return targets;
+    const DRY_MATTER_LEGAL_MAX_KEYS = new Set([
+      'copper',
+      'iodine',
+      'iron',
+      'manganese',
+      'zinc',
+      'selenium',
+      'seleniumWetDiet',
+      'seleniumDryDiet',
+    ]);
+    const isDmLegalTarget = (t: FediafAssessmentTarget): boolean =>
+      t.expressionBasis === 'PER_100G_DRY_MATTER' &&
+      t.maxValue !== null &&
+      (t.maxType === 'LEGAL_MAX' || DRY_MATTER_LEGAL_MAX_KEYS.has(t.nutrientKey));
+    const clampWithCap = (
+      val: number | null,
+      cap: number | null,
+      enforce: boolean,
+    ): number | null => {
+      if (!enforce || cap === null) return val;
+      return val !== null ? Math.min(cap, val) : cap;
+    };
+
     const overriddenKeys = new Set(
       overrides.map((override) => override.nutrientKey),
     );
@@ -9841,8 +9865,27 @@ export class RecipeDesignerService {
       const base =
         candidates.find((target) => target.expressionBasis === desiredBasis) ??
         candidates[0];
+      const dmBase = candidates.find(
+        (target) => target.expressionBasis === 'PER_100G_DRY_MATTER',
+      );
+      const dmLegalTarget = candidates.find(isDmLegalTarget);
       const targetUnit = String(base.unit ?? '').trim();
       const fromUnit = String(override.unit ?? targetUnit).trim();
+      const convertBetweenUnits = (
+        value: number | null,
+        srcUnit: string,
+        dstUnit: string,
+      ): number | null => {
+        if (value === null) return null;
+        if (
+          !srcUnit ||
+          !dstUnit ||
+          srcUnit.toLowerCase() === dstUnit.toLowerCase()
+        ) {
+          return value;
+        }
+        return convertNutrientValue(value, srcUnit, dstUnit);
+      };
       const toTargetUnit = (value: number | null): number | null => {
         if (value === null) return null;
         if (
@@ -9897,22 +9940,46 @@ export class RecipeDesignerService {
           : undefined;
       if (kcalBase) {
         const kcalUnit = String(kcalBase.unit ?? '').trim();
-        const convertToKcalUnit = (value: number | null): number | null => {
-          if (value === null) return null;
-          if (
-            !fromUnit ||
-            !kcalUnit ||
-            fromUnit.toLowerCase() === kcalUnit.toLowerCase()
-          ) {
-            return value;
-          }
-          const converted = convertNutrientValue(value, fromUnit, kcalUnit);
-          return converted === null ? null : converted;
-        };
+        const convertToKcalUnit = (value: number | null): number | null =>
+          convertBetweenUnits(value, fromUnit, kcalUnit);
         const explicitDmMin =
           override.explicitMin === false ? null : convertToKcalUnit(override.minValue);
-        const explicitDmMax =
+        let explicitDmMax =
           override.explicitMax === false ? null : convertToKcalUnit(override.maxValue);
+        const dmLegalMaxInKcalUnit = dmLegalTarget
+          ? convertBetweenUnits(
+              dmLegalTarget.maxValue,
+              String(dmLegalTarget.unit ?? '').trim(),
+              kcalUnit || targetUnit,
+            )
+          : null;
+        const enforceDmCapOnOverride =
+          dmBase != null &&
+          dmBase.maxValue !== null &&
+          (isDmLegalTarget(dmBase) ||
+            dmBase.maxType === 'LEGAL_MAX' ||
+            (options?.flow === 'CATALOG' && dmBase.maxType === 'NUTRITIONAL_MAX'));
+        const dmBaseCapInKcalUnit =
+          enforceDmCapOnOverride && dmBase
+            ? convertBetweenUnits(
+                dmBase.maxValue,
+                String(dmBase.unit ?? '').trim(),
+                kcalUnit || targetUnit,
+              )
+            : null;
+        if (explicitDmMax !== null && dmBaseCapInKcalUnit !== null) {
+          explicitDmMax = Math.min(dmBaseCapInKcalUnit, explicitDmMax);
+        }
+        const clampedFallbackMax = clampWithCap(
+          maxValue,
+          dmBase?.maxValue ?? null,
+          enforceDmCapOnOverride,
+        );
+        const clampedKcalBaseMax = clampWithCap(
+          kcalBase.maxValue,
+          kcalBase.maxValue,
+          false,
+        );
         const hasValidKcalSides =
           (override.explicitMin === false || explicitDmMin !== null) &&
           (override.explicitMax === false || explicitDmMax !== null);
@@ -9922,7 +9989,12 @@ export class RecipeDesignerService {
             expressionBasis: 'PER_1000_KCAL_ME',
             unit: kcalUnit || targetUnit,
             minValue: kcalBase.minValue,
-            maxValue: kcalBase.maxValue,
+            maxValue: clampedKcalBaseMax,
+            ...(dmLegalMaxInKcalUnit != null
+              ? { dmLegalMaxPer100g: dmLegalMaxInKcalUnit, maxType: 'LEGAL_MAX' as const }
+              : kcalBase.maxType
+                ? { maxType: kcalBase.maxType }
+                : {}),
             overriddenByPlan: true,
             ...(override.overrideSource
               ? { overrideSource: override.overrideSource }
@@ -9936,7 +10008,7 @@ export class RecipeDesignerService {
               maxValue: explicitDmMax,
               unit: kcalUnit || targetUnit,
               fallbackMinValue: minValue,
-              fallbackMaxValue: maxValue,
+              fallbackMaxValue: clampedFallbackMax,
               ...(override.rawDryMatterLabel
                 ? { rawLabel: override.rawDryMatterLabel }
                 : {}),
@@ -9946,12 +10018,35 @@ export class RecipeDesignerService {
         }
       }
 
+      const enforceDirectCap =
+        base.maxValue !== null &&
+        (base.maxType === 'LEGAL_MAX' ||
+          isDmLegalTarget(base) ||
+          (options?.flow === 'CATALOG' && base.maxType === 'NUTRITIONAL_MAX'));
+      const clampedDirectMax =
+        override.explicitMax === false && base.maxType !== 'LEGAL_MAX' && !isDmLegalTarget(base)
+          ? maxValue
+          : clampWithCap(maxValue, base.maxValue, enforceDirectCap);
+      const dmLegalMaxInTargetUnit =
+        desiredBasis === 'PER_1000_KCAL_ME' && dmLegalTarget
+          ? convertBetweenUnits(
+              dmLegalTarget.maxValue,
+              String(dmLegalTarget.unit ?? '').trim(),
+              targetUnit,
+            )
+          : null;
+
       result.push({
         ...base,
         expressionBasis: desiredBasis,
         unit: targetUnit,
         minValue,
-        maxValue,
+        maxValue: clampedDirectMax,
+        ...(dmLegalMaxInTargetUnit != null
+          ? { dmLegalMaxPer100g: dmLegalMaxInTargetUnit, maxType: 'LEGAL_MAX' as const }
+          : base.maxType
+            ? { maxType: base.maxType }
+            : {}),
         overriddenByPlan: true,
         ...(override.overrideSource
           ? { overrideSource: override.overrideSource }
@@ -9990,11 +10085,23 @@ export class RecipeDesignerService {
           planConfirmedAt: true,
           phase: true,
           workingTargets: true,
+          designRecipe: {
+            select: {
+              series: {
+                select: { designMode: true },
+              },
+            },
+          },
         },
       });
       if (!session) {
         return baseTargets;
       }
+      const designMode = (session as any)?.designRecipe?.series?.designMode;
+      const flow: 'ORDER' | 'CATALOG' | undefined =
+        designMode === 'ORDER' || designMode === 'CATALOG'
+          ? designMode
+          : undefined;
 
       const plan = session.plan as unknown as AgentNutritionPlan | null;
       const combinedOverrides = mergePlanAndWorkingTargetOverrides({
@@ -10024,6 +10131,7 @@ export class RecipeDesignerService {
       return this.applyAssessmentTargetOverrides(
         baseTargets,
         combinedOverrides,
+        { flow },
       );
     } catch (error) {
       this.logger.warn(

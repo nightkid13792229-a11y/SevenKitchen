@@ -26,6 +26,27 @@ const KEY_ALIASES: Record<string, string[]> = {
   epaDha: ['epaDha', 'epa_dha', 'omega3', 'omega_3'],
 };
 
+export function findMatchingFediafTargets(
+  key: string,
+  targets: FediafAssessmentTarget[],
+): FediafAssessmentTarget[] {
+  const canonKey = canonicalNutrientKey(key);
+  const aliases = KEY_ALIASES[canonKey] ?? [canonKey, key];
+  const directMatches = targets.filter(
+    (target) =>
+      aliases.includes(target.nutrientKey) ||
+      canonicalNutrientKey(target.nutrientKey) === canonKey,
+  );
+  if (directMatches.length > 0 || canonKey !== 'selenium') {
+    return directMatches;
+  }
+  return targets.filter(
+    (target) =>
+      target.nutrientKey === 'seleniumWetDiet' ||
+      target.nutrientKey === 'seleniumDryDiet',
+  );
+}
+
 export interface PlanTargetResolution {
   overrides: AssessmentTargetOverride[];
   unsupported: Array<{ key: string; reason: string }>;
@@ -166,13 +187,7 @@ function buildConstraintTargetOverrides(
       continue;
     }
 
-    const canonKey = canonicalNutrientKey(constraint.key);
-    const aliases = KEY_ALIASES[canonKey] ?? [canonKey, constraint.key];
-    const candidates = targets.filter(
-      (target) =>
-        aliases.includes(target.nutrientKey) ||
-        canonicalNutrientKey(target.nutrientKey) === canonKey,
-    );
+    const candidates = findMatchingFediafTargets(constraint.key, targets);
     if (candidates.length === 0) {
       unsupported.push({
         key: constraint.key,

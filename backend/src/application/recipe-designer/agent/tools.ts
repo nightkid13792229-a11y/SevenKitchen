@@ -10,6 +10,10 @@
  */
 import type { DeepSeekToolDefinition } from '../deepseek-tools-chat';
 import type { DraftLaunchReadiness } from '../../../domain/recipe-designer/launch-readiness';
+import type {
+  FediafAssessmentTarget,
+  FediafDogScenarioCode,
+} from '../../../domain/recipe-designer/types';
 import { KnowledgeGatewayService } from '../../knowledge-v3/knowledge-gateway.service';
 import {
   KNOWLEDGE_TOOL_DEFINITIONS,
@@ -19,6 +23,7 @@ import { RecipeDraftPort, type MacroPreviewSummary } from './draft-port';
 import { RecipeCatalogPort } from './catalog-port';
 import { summarizeKnowledgeOutcome } from './knowledge-tool-bridge';
 import { summarizeDesignContext } from './design-context';
+import { validatePlanConstraintsAgainstFediaf } from './plan-safety-validator';
 import {
   normalizeAskArgs,
   type AgentAskPayload,
@@ -29,6 +34,7 @@ import {
   REVISE_PLAN_TOOL,
   REOPEN_SELECTION_TOOL,
   assertNoGenericNrcOverride,
+  canonicalNutrientKey,
   normalizePlan,
   normalizeSelection,
   summarizePlan,
@@ -669,6 +675,12 @@ export interface ToolExecutionContext {
   designStage?: 'FOOD' | 'SUPPLEMENT' | null;
   /** 产品线系列 ID（供 read_catalog_ingredient_stats 查询同分类在架竞品）。 */
   seriesId?: string | null;
+  /** 当前业务流（ORDER / CATALOG） */
+  flow?: 'ORDER' | 'CATALOG';
+  /** 当前草稿生命阶段（可选覆盖，未传时由 port.getDraftScenario 读取） */
+  scenario?: FediafDogScenarioCode;
+  /** FEDIAF 基准目标（可选覆盖，未传时由 port.getAssessmentTargets 读取） */
+  baseTargets?: FediafAssessmentTarget[];
 }
 
 export async function executeTool(
@@ -716,6 +728,34 @@ export async function executeTool(
       case 'revise_plan': {
         const plan = normalizePlan(args);
         assertNoGenericNrcOverride(plan);
+        const safetyTargets =
+          context.baseTargets ??
+          (typeof context.port?.getAssessmentTargets === 'function'
+            ? await context.port.getAssessmentTargets()
+            : []);
+        if (safetyTargets.length > 0 && plan.constraints.length > 0) {
+          const scenario =
+            context.scenario ??
+            (typeof context.port?.getDraftScenario === 'function'
+              ? await context.port.getDraftScenario()
+              : undefined);
+          const flow = context.flow ?? context.port?.designMode ?? 'CATALOG';
+          const { warnings } = validatePlanConstraintsAgainstFediaf({
+            constraints: plan.constraints,
+            baseTargets: safetyTargets,
+            flow,
+            scenario,
+          });
+          if (warnings.length > 0) {
+            const warningByKey = new Map(
+              warnings.map((w) => [canonicalNutrientKey(w.key), w.message]),
+            );
+            plan.constraints = plan.constraints.map((c) => {
+              const msg = warningByKey.get(canonicalNutrientKey(c.key));
+              return msg ? { ...c, safetyWarning: msg } : c;
+            });
+          }
+        }
         return ok(plan, summarizePlan(plan));
       }
 
@@ -749,6 +789,24 @@ export async function executeTool(
             : null,
           existingWorkingTargets: context.workingTargets ?? null,
         });
+        const safetyTargets =
+          context.baseTargets ??
+          (typeof context.port?.getAssessmentTargets === 'function'
+            ? await context.port.getAssessmentTargets()
+            : []);
+        if (safetyTargets.length > 0 && workingTargets.length > 0) {
+          const scenario =
+            context.scenario ??
+            (typeof context.port?.getDraftScenario === 'function'
+              ? await context.port.getDraftScenario()
+              : undefined);
+          validatePlanConstraintsAgainstFediaf({
+            constraints: workingTargets,
+            baseTargets: safetyTargets,
+            flow: context.flow ?? context.port?.designMode ?? 'CATALOG',
+            scenario,
+          });
+        }
         return ok(
           { workingTargets },
           `已记录 ${workingTargets.length} 条设计期内部调整目标（仅用于本次配比校验，不写入正式营养方案或 C 端报告）。`,

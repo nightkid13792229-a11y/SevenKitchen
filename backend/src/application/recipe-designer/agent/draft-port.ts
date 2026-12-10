@@ -16,6 +16,7 @@ import type {
   AssessmentOverrideSource,
   AssessmentTargetOverride,
   FediafAssessmentTarget,
+  FediafDogScenarioCode,
 } from '../../../domain/recipe-designer/types';
 import type { AgentDesignContext } from './design-context.types';
 import type { AgentDogRecipeHistoryContext } from './dog-history';
@@ -1285,6 +1286,15 @@ export class RecipeDraftPort {
 
   async getAssessmentTargets(): Promise<FediafAssessmentTarget[]> {
     return this.designer.getDraftAssessmentTargets(this.draftId, this.access);
+  }
+
+  async getDraftScenario(): Promise<FediafDogScenarioCode | undefined> {
+    const draft = (await this.designer.getDraft(
+      this.draftId,
+      this.access,
+    )) as any;
+    const scenario = String(draft?.fediafDogScenario ?? '').trim();
+    return scenario ? (scenario as FediafDogScenarioCode) : undefined;
   }
 
   /**

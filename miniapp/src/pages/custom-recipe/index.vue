@@ -762,8 +762,14 @@
     -->
     <cover-view v-if="hasSelectedDog" class="submit-section">
       <cover-view v-if="validationMessage" class="form-error">{{ validationMessage }}</cover-view>
-      <cover-view class="submit-btn" @tap="goToOrderConfirm">
-        {{ navigatingToConfirm ? '正在进入…' : '确认订单' }}
+      <cover-view class="submit-row">
+        <cover-view class="cs-cover-btn" @tap="openCustomRecipeService">
+          <cover-image class="cs-cover-icon" src="/static/ui-icons/service-chat.png" />
+          <cover-view class="cs-cover-label">客服</cover-view>
+        </cover-view>
+        <cover-view class="submit-btn" @tap="goToOrderConfirm">
+          {{ navigatingToConfirm ? '正在进入…' : '确认订单' }}
+        </cover-view>
       </cover-view>
     </cover-view>
   </view>
@@ -806,6 +812,10 @@ import {
 import { refreshCustomRecipeDraftMedia } from '@/utils/custom-recipe-media';
 import { resolveDogAvatarSrc } from '@/utils/dog-avatar';
 import {
+  getCustomerServiceConfig,
+  openCustomerServiceChat,
+} from '@/utils/customer-service';
+import {
   calculateDogAgeText,
   resolveDogBreedName,
 } from '@/utils/dog-profile-overview';
@@ -820,6 +830,28 @@ import {
   applyBcsScoreMap,
   resolveBcsFromAnswers,
 } from '@/utils/bcs-questionnaire';
+
+async function openCustomRecipeService() {
+  const cfg = await getCustomerServiceConfig();
+  const dog = selectedDog.value;
+  const dogId = String(dog?.id || '').trim();
+  const dogName = String(dog?.name || '').trim();
+  const weightText =
+    dog?.currentWeightKg != null && Number(dog.currentWeightKg) > 0
+      ? `（${dog.currentWeightKg}kg）`
+      : '';
+  const title = dogName
+    ? `【食谱定制售前】狗狗：${dogName}${weightText}`
+    : '【食谱定制售前】Setar 赛文的食堂';
+  openCustomerServiceChat(cfg, {
+    sourceType: 'GENERAL',
+    title,
+    path: '/pages/custom-recipe/index',
+    staffTarget: dogId
+      ? `pages/staff-dog-profile/index?dogId=${encodeURIComponent(dogId)}`
+      : 'pages/custom-recipe/index',
+  });
+}
 
 // 状态定义
 const dogOptions = ref<any[]>([]);
@@ -4158,9 +4190,38 @@ const getBCSText = (bcsScore: number) => {
   box-shadow: 0 -2rpx 16rpx rgba(30, 46, 36, 0.06);
 }
 
+.submit-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.cs-cover-btn {
+  width: 84rpx;
+  height: 84rpx;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.cs-cover-icon {
+  width: 42rpx;
+  height: 42rpx;
+  margin-bottom: 6rpx;
+}
+
+.cs-cover-label {
+  font-size: 20rpx;
+  font-weight: 600;
+  line-height: 1;
+  color: #8a6b33;
+  text-align: center;
+}
+
 .submit-btn {
-  display: block;
-  width: 100%;
+  flex: 1;
   height: 88rpx;
   line-height: 86rpx;
   padding: 0;

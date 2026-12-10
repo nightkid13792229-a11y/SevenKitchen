@@ -72,6 +72,17 @@
       </view>
 
       <view class="actions">
+        <CustomerServiceInlineButton
+          class="cs-action-btn"
+          label="找Seven爸"
+          source-type="ORDER"
+          :order-id="order.id"
+          :order-no="order.orderNo"
+          :title="`【补剂订单】${order.orderNo} · ${statusLabel(order.status)}`"
+          :path="servicePath"
+          :staff-target="serviceStaffTarget"
+          image-url="/static/mall/prepack-explainer.jpg"
+        />
         <button v-if="order.status === 'PENDING_PAYMENT'" class="primary-btn" :disabled="paying" @tap="pay">
           {{ paying ? '支付中…' : '去支付' }}
         </button>
@@ -96,6 +107,7 @@ import {
   type SupplementOrder,
 } from '../../api/supplements'
 import { runSupplementPayment } from '../../utils/supplement-payment'
+import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
 
 const orderId = ref('')
 const order = ref<SupplementOrder | null>(null)
@@ -106,6 +118,12 @@ const pendingAddress = ref(false)
 
 const canChangeAddress = computed(() =>
   order.value ? ['PENDING_PAYMENT', 'PAID', 'PACKED'].includes(order.value.status) : false,
+)
+const servicePath = computed(() =>
+  order.value?.id ? `/pages/supplement-order-detail/index?orderId=${encodeURIComponent(order.value.id)}` : '/pages/orders-list/index',
+)
+const serviceStaffTarget = computed(() =>
+  order.value?.id ? `pages/staff-supplement-orders/detail?id=${encodeURIComponent(order.value.id)}` : 'pages/staff-supplement-orders/index',
 )
 const canCancel = computed(() =>
   order.value ? ['PENDING_PAYMENT', 'PAID'].includes(order.value.status) : false,
@@ -325,6 +343,7 @@ onUnload(() => uni.$off('address-selected', onAddressSelected))
 .aftersale-photo { width: 92rpx; height: 92rpx; border-radius: 8rpx; }
 .aftersale-amount { font-size: 26rpx; color: #b88230; }
 .actions { display: flex; flex-direction: column; gap: 16rpx; margin-top: 10rpx; }
+.cs-action-btn { width: 100%; }
 .primary-btn, .ghost-btn { width: 100%; border-radius: 44rpx; font-size: 28rpx; }
 .primary-btn { background: #409eff; color: #fff; }
 .ghost-btn { background: #ecf5ff; color: #409eff; }

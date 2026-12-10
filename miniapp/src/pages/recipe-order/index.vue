@@ -604,17 +604,16 @@
         @select="switchLifeStageVersion"
       />
 
-      <!-- 7. 底部固定操作栏（无重复售后横幅；左侧纯圆耳机客服图标；价格含省¥与均价/袋；主按钮去结算/建档后下单） -->
+      <!-- 7. 底部固定操作栏（左侧图标+「客服」两字；价格含省¥与均价/袋；主按钮去结算/建档后下单） -->
       <view class="bottom-bar">
         <CustomerServiceInlineButton
           class="customer-service-bottom-action"
-          :icon-only="true"
-          icon-kind="headset"
+          bar-icon
           source-type="PRODUCT"
           :product-id="recipeId"
           :product-name="recipe.name"
           :image-url="normalizeImageUrl(recipe.coverImageUrl || '')"
-          title="下单配置咨询"
+          :title="`【成品下单咨询】${recipe.name || '食谱'}${selectedCycleDays ? ` · ${selectedCycleDays}天周期` : ''}`"
         />
 
         <view class="bottom-price">

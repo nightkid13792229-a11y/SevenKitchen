@@ -246,6 +246,14 @@
       <view class="bottom-space" />
 
       <view class="bottom-bar">
+        <CustomerServiceInlineButton
+          class="customer-service-bottom-action"
+          bar-icon
+          source-type="GENERAL"
+          :title="customConfirmServiceTitle"
+          path="/pages/custom-recipe/confirm"
+          :staff-target="customConfirmServiceStaffTarget"
+        />
         <view class="bottom-main">
           <view v-if="optionLoadingText" class="option-wait-note">
             <text class="option-wait-text">{{ optionLoadingText }}</text>
@@ -299,6 +307,7 @@ import {
 import { useOptionSet } from '@/utils/option-set';
 import { getStoredUser } from '@/utils/account';
 import { resolveDogAvatarSrc } from '@/utils/dog-avatar';
+import CustomerServiceInlineButton from '@/components/CustomerServiceInlineButton.vue';
 import {
   clearCustomRecipeSubmitKey,
   getOrCreateCustomRecipeSubmitKey,
@@ -397,6 +406,19 @@ function getDraftCustomerId(): string {
 }
 
 const dogName = computed(() => String(dog.value?.name || '狗狗'));
+
+const customConfirmServiceTitle = computed(() => {
+  const qty = currentQuote.value?.quantity ? `${currentQuote.value.quantity}份定制` : '定制支付';
+  const price = payableText.value && payableText.value !== '—' ? `（¥${payableText.value}）` : '';
+  return `【定制支付咨询】${dogName.value} · ${qty}${price}`;
+});
+
+const customConfirmServiceStaffTarget = computed(() => {
+  const dogId = String(dog.value?.id || '').trim();
+  return dogId
+    ? `pages/staff-dog-profile/index?dogId=${encodeURIComponent(dogId)}`
+    : 'pages/custom-recipe/index';
+});
 const dogLine = computed(() => {
   const parts = [
     dog.value?.breedName || dog.value?.breed,
@@ -1650,6 +1672,7 @@ onUnmounted(() => {
   bottom: 0;
   display: flex;
   align-items: center;
+  gap: 16rpx;
   padding: 18rpx 24rpx calc(18rpx + env(safe-area-inset-bottom));
   background: #fbfcf7;
   border-top: 1rpx solid #e3e6d4;

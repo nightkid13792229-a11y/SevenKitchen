@@ -403,12 +403,12 @@
 
         <CustomerServiceInlineButton
           class="detail-service-btn"
-          :compact="true"
+          bar-icon
           source-type="PRODUCT"
           :product-id="selectedRecipeIdForActions"
           :product-name="recipe.name"
           :image-url="normalizeImageUrl(recipe.coverImageUrl || '')"
-          title="食谱咨询"
+          :title="`【食谱咨询】${recipe.name || '食谱'}`"
           :path="detailSharePath"
         />
 

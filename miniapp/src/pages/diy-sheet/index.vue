@@ -324,16 +324,17 @@
       · 购买预分装补剂的入口从清单里挪到这里，任何滚动位置都能点到。
     -->
     <view class="bottom-actions">
-      <!-- 客服：圆形图标，放最左侧（2026-10-24） -->
+      <!-- 客服：底栏图标 + 「客服」两字，放最左侧（2026-12-10 方案三统一） -->
       <CustomerServiceInlineButton
         v-if="recipeId"
         class="bottom-service"
-        icon-only
-        :source-type="orderId ? 'ORDER' : 'GENERAL'"
+        bar-icon
+        source-type="GENERAL"
         :order-id="orderId"
         :order-no="orderId"
-        :title="orderId ? `定制订单 ${orderId}` : 'DIY 制作咨询'"
+        :title="customerServiceCardTitle"
         :path="customerServiceCardPath"
+        :image-url="normalizeImageUrl(recipe.coverImageUrl || '')"
       />
 
       <button
@@ -2127,6 +2128,19 @@ const sharePath = computed(() => {
  * 顾客聊完事回来还能回到同一份制作单，客服那边则由员工只读页接住。
  */
 const customerServiceCardPath = computed(() => sharePath.value)
+
+const customerServiceCardTitle = computed(() => {
+  const recName = recipe.value?.name || 'DIY 制作单'
+  const dogName = dog.value?.name ? ` · ${dog.value.name}` : ''
+  const dailyText =
+    Number(dailyIntakeG.value) > 0
+      ? `（每日${Math.round(Number(dailyIntakeG.value))}g）`
+      : ''
+  if (orderId.value) {
+    return `【DIY 制作单】${recName}${dogName}（${orderId.value}）`
+  }
+  return `【DIY 制作单】${recName}${dogName}${dailyText}`
+})
 
 const shareTitle = computed(() => {
   return `【DIY制作单】${recipe.value.name} - ${dog.value?.name || '宠物'}专属`

@@ -105,7 +105,7 @@ describe('交付页 · 内容与交互（P1）', () => {
   it('★ 客服入口带订单号（客服一进来就知道是哪单）', () => {
     expect(template).toContain(':order-id="orderId"');
     expect(template).toContain('source-type="ORDER"');
-    expect(template).toContain('label="Seven爸爸"');
+    expect(template).toContain('bar-icon');
   });
 
   it('★ 添加浓度用“每公斤食材添加 X 单位”，喂食说明只留头尾', () => {

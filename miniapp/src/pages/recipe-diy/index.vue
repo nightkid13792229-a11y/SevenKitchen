@@ -184,11 +184,14 @@
       <view class="bottom-bar-actions">
         <CustomerServiceInlineButton
           compact
-          label="Seven爸爸"
-          :source-type="orderId ? 'ORDER' : 'GENERAL'"
+          label="找Seven爸"
+          :source-type="orderId ? 'ORDER' : 'PRODUCT'"
           :order-id="orderId"
           :order-no="orderId"
-          :title="orderId ? `定制订单 ${orderId}` : 'DIY 制作咨询'"
+          :product-id="recipeId"
+          :product-name="recipe.name"
+          :image-url="normalizeImageUrl(recipe.coverImageUrl || '')"
+          :title="orderId ? `【DIY 配置咨询】定制订单 ${orderId}` : `【DIY 配置咨询】${recipe.name || '食谱'}${selectedDog?.name ? ` · ${selectedDog.name}` : ''}`"
           path="/pages/recipe-diy/index"
         />
         <button

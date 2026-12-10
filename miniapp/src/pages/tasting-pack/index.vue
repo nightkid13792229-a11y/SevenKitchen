@@ -122,6 +122,15 @@
       <view class="footer-space" />
 
       <view class="footer">
+        <CustomerServiceInlineButton
+          class="customer-service-bottom-action"
+          bar-icon
+          source-type="GENERAL"
+          :title="`【试吃装咨询】${pack.name}（¥${unitPrice}）`"
+          :path="tastingPackServicePath"
+          :staff-target="tastingPackStaffTarget"
+          :image-url="pack.coverImageUrl || ''"
+        />
         <view class="footer-price">
           <text class="footer-amount">¥{{ amountTotal }}</text>
           <text class="footer-sub">{{ sets }} 套 · {{ quote ? '含运费' : '运费结算时计算' }}</text>
@@ -146,6 +155,7 @@ import {
   quoteTastingPack,
   type TastingPack,
 } from '../../api/tastingPack';
+import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 
 const loading = ref(true);
 const submitting = ref(false);
@@ -185,6 +195,12 @@ const shippingText = computed(() => {
     : '包邮';
 });
 const canBuy = computed(() => !!pack.value && !pack.value.soldOut && pack.value.availableSets >= sets.value);
+const tastingPackServicePath = computed(() =>
+  pack.value?.code ? `/pages/tasting-pack/index?packId=${encodeURIComponent(pack.value.code)}` : '/pages/tasting-pack/list',
+);
+const tastingPackStaffTarget = computed(() =>
+  pack.value?.code ? `pages/tasting-pack/index?packId=${encodeURIComponent(pack.value.code)}` : 'pages/tasting-pack/list',
+);
 const submitText = computed(() => {
   if (submitting.value) return '处理中…';
   if (!pack.value) return '立即购买';
@@ -566,14 +582,16 @@ onShareAppMessage(() => ({
   right: 0;
   bottom: 0;
   background: #ffffff;
-  padding: 20rpx 24rpx calc(20rpx + env(safe-area-inset-bottom));
+  padding: 16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 16rpx;
   box-shadow: 0 -4rpx 16rpx rgba(30, 58, 47, 0.06);
 }
 
 .footer-price {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }

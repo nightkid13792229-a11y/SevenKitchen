@@ -169,12 +169,13 @@
           <view class="bottom-bar__row">
             <CustomerServiceInlineButton
               compact
-              label="Seven爸爸"
-              source-type="ORDER"
+              label="找Seven爸"
+              source-type="REFUND"
               :order-id="orderId"
               :order-no="orderId"
-              :title="`定制订单退款 ${orderId}`"
-              path="/pages/custom-recipe/order-detail"
+              :title="`【定制退款】${orderId}`"
+              :path="servicePath"
+              :staff-target="serviceStaffTarget"
             />
             <button class="btn btn--gold bottom-bar__main" :loading="submitting" :disabled="!canSubmitB" @tap="submitRequest">
               提交退款申请
@@ -221,12 +222,13 @@
           <view class="bottom-bar__row">
             <CustomerServiceInlineButton
               compact
-              label="Seven爸爸"
-              source-type="ORDER"
+              label="找Seven爸"
+              source-type="REFUND"
               :order-id="orderId"
               :order-no="orderId"
-              :title="`定制订单退款 ${orderId}`"
-              path="/pages/custom-recipe/order-detail"
+              :title="`【定制退款】${orderId}`"
+              :path="servicePath"
+              :staff-target="serviceStaffTarget"
             />
             <button class="btn btn--secondary bottom-bar__main" @tap="goOrder">查看订单</button>
           </view>
@@ -257,6 +259,12 @@ import CustomerServiceInlineButton from '@/components/CustomerServiceInlineButto
 type Screen = 'A' | 'B' | 'C' | 'BLOCKED';
 
 const orderId = ref('');
+const servicePath = computed(() =>
+  orderId.value ? `/pages/custom-recipe/order-detail?orderId=${encodeURIComponent(orderId.value)}` : '/pages/orders-list/index',
+);
+const serviceStaffTarget = computed(() =>
+  orderId.value ? `pages/staff-customer-service/custom-order?orderId=${encodeURIComponent(orderId.value)}&scene=REFUND` : 'pages/staff-order-center/index',
+);
 const order = ref<CustomRecipeOrderDetail>({});
 const refundRequest = ref<CustomRecipeRefundRequestView | null>(null);
 const loading = ref(true);

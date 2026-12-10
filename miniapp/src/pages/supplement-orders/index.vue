@@ -95,9 +95,12 @@
     <view class="customer-service-bottom-bar">
       <CustomerServiceInlineButton
         class="customer-service-bottom-action"
+        text-link
+        label="没找到对应订单？找Seven爸 ›"
         source-type="GENERAL"
-        title="补剂订单咨询"
+        title="【补剂订单查询】我的补剂订单"
         path="/pages/supplement-orders/index"
+        staff-target="pages/staff-supplement-orders/index"
       />
     </view>
   </view>

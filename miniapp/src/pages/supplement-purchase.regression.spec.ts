@@ -370,7 +370,7 @@ describe('supplement order page redesign (2026-11-01)', () => {
 
   it('带客服入口', () => {
     expect(source).toContain('CustomerServiceInlineButton')
-    expect(template).toContain('补剂下单咨询')
+    expect(template).toContain('【预分装补剂咨询】')
   })
 })
 

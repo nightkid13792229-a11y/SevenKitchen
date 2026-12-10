@@ -95,7 +95,7 @@
                   mode="aspectFit"
                 />
               </view>
-              <text class="menu-label">联系 Seven爸爸</text>
+              <text class="menu-label">联系 Seven爸</text>
             </view>
             <view class="menu-right">
               <text class="menu-meta menu-meta--accent">售前咨询</text>
@@ -556,7 +556,7 @@
                     mode="aspectFit"
                   />
                 </view>
-                <text class="menu-label">联系 Seven爸爸</text>
+                <text class="menu-label">联系 Seven爸</text>
               </view>
               <view class="menu-right">
                 <text class="menu-meta menu-meta--accent">在线咨询</text>
@@ -995,9 +995,17 @@ function goToFeedback() {
 async function handleContactService() {
   const cfg = await getCustomerServiceConfig();
   customerServiceConfig.value = cfg;
+  const nickname = String(userInfo.value?.nickname || "").trim();
+  const title = isLoggedIn.value
+    ? nickname
+      ? `【在线咨询】顾客：${nickname}`
+      : "【在线咨询】Setar 赛文的食堂"
+    : "【售前咨询】Setar 赛文的食堂";
   openCustomerServiceChat(cfg, {
     sourceType: "GENERAL",
+    title,
     path: "/pages/me/index",
+    staffTarget: "pages/staff-customer-service/customers",
   });
 }
 

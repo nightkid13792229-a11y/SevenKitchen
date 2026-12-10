@@ -79,10 +79,12 @@
     <view class="submit-section">
       <CustomerServiceInlineButton
         class="customer-service-bottom-action"
+        compact
+        label="找Seven爸"
         source-type="AFTERSALE"
         :order-id="orderId"
         :order-no="orderInfo?.orderNo || formatOrderId(orderId)"
-        title="售后申请咨询"
+        :title="`【鲜食售后咨询】订单 #${orderInfo?.orderNo || formatOrderId(orderId)}`"
       />
       <button
         class="btn-submit"

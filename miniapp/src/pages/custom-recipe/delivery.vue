@@ -163,13 +163,13 @@
         </view>
         <view class="bottom-bar__actions">
           <CustomerServiceInlineButton
-            compact
-            label="Seven爸爸"
+            bar-icon
             source-type="ORDER"
             :order-id="orderId"
             :order-no="orderId"
-            :title="`定制订单 ${orderId}`"
-            path="/pages/orders-list/index"
+            :title="`【定制交付咨询】${orderId}${resolved?.recipeName ? ` · ${resolved.recipeName}` : ''}`"
+            :path="servicePath"
+            :staff-target="serviceStaffTarget"
           />
           <button
             class="bottom-bar__btn bottom-bar__btn--secondary"
@@ -232,6 +232,18 @@ import { splitDesignRationale } from '@/utils/design-rationale';
  */
 
 const orderId = ref('');
+const servicePath = computed(() =>
+  orderId.value ? `/pages/custom-recipe/order-detail?orderId=${encodeURIComponent(orderId.value)}` : '/pages/orders-list/index',
+);
+const serviceStaffTarget = computed(() => {
+  const recId = resolved.value?.recipeId;
+  if (recId) {
+    return `pages/recipe-detail/index?id=${encodeURIComponent(recId)}&orderId=${encodeURIComponent(orderId.value)}`;
+  }
+  return orderId.value
+    ? `pages/staff-customer-service/custom-order?orderId=${encodeURIComponent(orderId.value)}&scene=ORDER`
+    : 'pages/staff-order-center/index';
+});
 const recipeId = ref('');
 const loading = ref(true);
 const delivery = ref<CustomRecipeDeliveryResponse | null>(null);

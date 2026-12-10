@@ -37,6 +37,8 @@ export interface CustomerServiceContext {
   orderNo?: string
   productId?: string
   productName?: string
+  /** 员工/老板在企业微信点开卡片时的直达页面路径（优先级最高） */
+  staffTarget?: string
   title?: string
   path?: string
   imageUrl?: string
@@ -59,7 +61,7 @@ export const defaultCustomerServiceConfig: CustomerServiceConfig = {
   orderDetailAftersaleNote: null,
   orderDetailMerchantNote: null,
   floatingButtonEnabled: true,
-  floatingButtonText: '问Seven爸',
+  floatingButtonText: '找Seven爸',
   floatingButtonIconUrl: null,
   floatingButtonSize: 56,
   floatingButtonPosition: 'RIGHT_BOTTOM',
@@ -101,13 +103,19 @@ function normalizeCustomerServiceCardPath(path?: string) {
 function buildCustomerServiceEntryPath(context: CustomerServiceContext) {
   const sourceType = context.sourceType || 'GENERAL'
   let target = ''
-  if (sourceType === 'PRODUCT' && context.productId) {
+  if (context.staffTarget) {
+    target = normalizeCustomerServiceCardPath(context.staffTarget)
+  } else if (sourceType === 'PRODUCT' && context.productId) {
     target = `pages/staff-customer-service/product?productId=${context.productId}`
   } else if (
     (sourceType === 'ORDER' || sourceType === 'AFTERSALE' || sourceType === 'REFUND') &&
     context.orderId
   ) {
-    target = `pages/staff-customer-service/order?orderId=${context.orderId}&scene=${sourceType}`
+    if (String(context.orderId).startsWith('CR')) {
+      target = `pages/staff-customer-service/custom-order?orderId=${encodeURIComponent(context.orderId)}&scene=${sourceType}`
+    } else {
+      target = `pages/staff-customer-service/order?orderId=${encodeURIComponent(context.orderId)}&scene=${sourceType}`
+    }
   } else if (context.path) {
     /**
      * DIY 制作单不能直接把顾客页面丢给客服（2026-12-03）：
@@ -135,6 +143,15 @@ function buildCustomerServiceEntryPath(context: CustomerServiceContext) {
 }
 
 function buildCustomerServiceTargetUrl(context: CustomerServiceContext, fallbackPath: string) {
+  if (
+    fallbackPath &&
+    (fallbackPath.startsWith('pages/supplement-order-detail') ||
+      fallbackPath.startsWith('pages/supplement-aftersale') ||
+      fallbackPath.startsWith('pages/tasting-pack'))
+  ) {
+    return `/${fallbackPath}`
+  }
+
   if (context.sourceType === 'PRODUCT' && context.productId) {
     return `/pages/recipe-detail/index?recipeId=${encodeURIComponent(context.productId)}`
   }
@@ -253,10 +270,12 @@ export function buildCustomerServiceCard(
   config: CustomerServiceConfig,
   context: CustomerServiceContext,
 ) {
-  if (context.title && context.path) {
+  const customTitle = String(context.title || '').trim()
+  const customPath = String(context.path || '').trim()
+  if (customTitle && customPath) {
     return {
-      title: context.title,
-      path: context.path,
+      title: customTitle,
+      path: customPath,
       imageUrl: context.imageUrl,
     }
   }
@@ -270,23 +289,23 @@ export function buildCustomerServiceCard(
 
   if (context.sourceType === 'ORDER' || context.sourceType === 'AFTERSALE' || context.sourceType === 'REFUND') {
     return {
-      title: applyTemplate(config.orderCardTitleTemplate, values),
-      path: applyTemplate(config.orderCardPathTemplate, values),
+      title: customTitle || applyTemplate(config.orderCardTitleTemplate, values),
+      path: customPath || applyTemplate(config.orderCardPathTemplate, values),
       imageUrl: context.imageUrl,
     }
   }
 
   if (context.sourceType === 'PRODUCT') {
     return {
-      title: applyTemplate(config.productCardTitleTemplate, values),
-      path: applyTemplate(config.productCardPathTemplate, values),
+      title: customTitle || applyTemplate(config.productCardTitleTemplate, values),
+      path: customPath || applyTemplate(config.productCardPathTemplate, values),
       imageUrl: context.imageUrl,
     }
   }
 
   return {
-    title: applyTemplate(config.defaultCardTitleTemplate, values),
-    path: applyTemplate(config.defaultCardPathTemplate || getCurrentPagePath(), values),
+    title: customTitle || applyTemplate(config.defaultCardTitleTemplate, values),
+    path: customPath || applyTemplate(config.defaultCardPathTemplate || getCurrentPagePath(), values),
     imageUrl: context.imageUrl,
   }
 }

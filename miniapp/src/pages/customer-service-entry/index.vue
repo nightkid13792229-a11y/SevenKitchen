@@ -58,6 +58,9 @@ function resolveTargetPath() {
     (entryType.value === 'ORDER' || entryType.value === 'AFTERSALE' || entryType.value === 'REFUND') &&
     orderId.value
   ) {
+    if (String(orderId.value).startsWith('CR')) {
+      return `/pages/staff-customer-service/custom-order?orderId=${encodeURIComponent(orderId.value)}`
+    }
     return `/pages/order-detail/index?id=${encodeURIComponent(orderId.value)}`
   }
 

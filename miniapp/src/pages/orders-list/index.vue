@@ -400,12 +400,14 @@
       </view>
     </view>
 
-    <view v-if="!needLogin" class="customer-service-bottom-bar">
+    <view v-if="!needLogin" class="orders-service-footer">
       <CustomerServiceInlineButton
-        class="customer-service-bottom-action"
+        text-link
+        label="没找到对应订单？找Seven爸 ›"
         source-type="GENERAL"
-        title="订单列表咨询"
+        :title="orderListServiceTitle"
         path="/pages/orders-list/index"
+        staff-target="pages/staff-order-center/index"
       />
     </view>
   </view>
@@ -459,6 +461,7 @@ import {
   getCustomerServiceConfig,
   openCustomerServiceChat,
 } from '../../utils/customer-service';
+import { normalizeImageUrl } from '../../utils/config';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import OrderProgressSteps from '../../components/OrderProgressSteps.vue';
 import { buildBuyAgainQueryPairs as buildRepurchaseQueryPairs } from '../../utils/repurchase-config';
@@ -1536,15 +1539,29 @@ function isRefundProcessing(order: Order): boolean {
   return ['PROCESSING', 'PENDING'].includes(String(rs.status || ''));
 }
 
+const orderListServiceTitle = computed(() => {
+  try {
+    const user = uni.getStorageSync('userInfo') || uni.getStorageSync('user');
+    const nickname = String(user?.nickname || '').trim();
+    return nickname ? `【订单查询咨询】顾客：${nickname}` : '【订单查询咨询】我的订单';
+  } catch {
+    return '【订单查询咨询】我的订单';
+  }
+});
+
 async function contactServiceForOrder(order: Order): Promise<void> {
   try {
     const config = await getCustomerServiceConfig();
+    const orderCode = order.orderNo || order.id;
+    const firstItem = Array.isArray((order as any).items) ? (order as any).items[0] : null;
+    const coverImage = firstItem?.recipeSnapshot?.coverImageUrl || '';
     openCustomerServiceChat(config, {
       sourceType: 'ORDER',
       orderId: order.id,
-      orderNo: order.orderNo || order.id,
-      title: `订单 ${order.orderNo || order.id}`,
+      orderNo: orderCode,
+      title: `【生产锁定期咨询】鲜食订单 #${orderCode}`,
       path: `/pages/order-detail/index?id=${order.id}`,
+      imageUrl: coverImage ? normalizeImageUrl(coverImage) : '',
     });
   } catch (error) {
     uni.navigateTo({ url: `/pages/order-detail/index?id=${order.id}` });
@@ -2228,7 +2245,7 @@ onUnmounted(() => {
 .container {
   padding: 20rpx;
   padding-top: 0;
-  padding-bottom: 136rpx;
+  padding-bottom: 48rpx;
 }
 
 /* 状态筛选：文字 Tab + 下划线，与上面的分段式类型筛选同一套节奏 */
@@ -2614,22 +2631,13 @@ onUnmounted(() => {
   box-sizing: border-box;
 }
 
-.customer-service-bottom-bar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 30;
-  padding: 8rpx 28rpx calc(8rpx + env(safe-area-inset-bottom));
-  background-color: #fbfcf7;
-  box-shadow: 0 -8rpx 28rpx rgba(30, 46, 36, 0.08);
-  box-sizing: border-box;
-}
-
-.customer-service-bottom-action {
-  width: 100%;
-  height: 68rpx;
-  min-height: 68rpx;
+/* 2026-12-10：去掉独占固定底栏，改为列表末尾轻量入口 */
+.orders-service-footer {
+  margin-top: 12rpx;
+  padding: 16rpx 0 calc(20rpx + env(safe-area-inset-bottom));
+  display: flex;
+  justify-content: center;
+  align-items: center;
 }
 
 /* ===== 定制单（2026-10-18 并入三单合一）===== */

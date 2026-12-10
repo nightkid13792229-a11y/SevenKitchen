@@ -36,11 +36,13 @@
       <button class="empty-action" @tap="goToDiySheetList">返回我的制作单</button>
       <CustomerServiceInlineButton
         class="empty-service"
+        label="找Seven爸"
         source-type="PRODUCT"
         :product-id="draft.recipeId"
         :product-name="draft.recipeName"
-        title="补剂下单咨询"
+        :title="`【预分装补剂咨询】来源：${draft.recipeName || '制作单'}`"
         path="/pages/supplement-order/index"
+        image-url="/static/mall/prepack-explainer.jpg"
       />
     </view>
 
@@ -258,11 +260,13 @@
       <view class="footer">
         <CustomerServiceInlineButton
           class="customer-service-bottom-action"
+          bar-icon
           source-type="PRODUCT"
           :product-id="draft.recipeId"
           :product-name="draft.recipeName"
-          title="补剂下单咨询"
+          :title="`【预分装补剂咨询】来源：${draft.recipeName || '制作单'}`"
           path="/pages/supplement-order/index"
+          image-url="/static/mall/prepack-explainer.jpg"
         />
         <view class="footer-main">
           <view class="footer-total">

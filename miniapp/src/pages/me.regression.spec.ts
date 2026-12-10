@@ -91,12 +91,12 @@ describe('me page regressions', () => {
     expect(homeSource).not.toContain('loadRecipeDesignerAccess')
   })
 
-  it('provides Seven爸爸 customer service, dogs preview, and login return-to-me', () => {
+  it('provides Seven爸 customer service, dogs preview, and login return-to-me', () => {
     const meSource = readFileSync(
       resolve(process.cwd(), 'src/pages/me/index.vue'),
       'utf-8',
     )
-    expect(meSource).toContain('联系 Seven爸爸')
+    expect(meSource).toContain('联系 Seven爸')
     expect(meSource).toContain('我的毛孩子')
     expect(meSource).toContain('/pages/login/index?redirect=%2Fpages%2Fme%2Findex')
     expect(meSource).toContain('onPullDownRefresh')

@@ -793,9 +793,9 @@ describe('DIY制作单 · 2026-10-24 改版', () => {
     expect(source).not.toContain('sum + item.theoreticalAmount')
   })
 
-  it('客服是底栏最左侧的圆形图标，不再放在内容末尾', () => {
+  it('客服是底栏最左侧的图标入口，不再放在内容末尾', () => {
     expect(template).toContain('class="bottom-actions"')
-    expect(template).toContain('icon-only')
+    expect(template).toContain('bar-icon')
     expect(template).not.toContain('sheet-service')
   })
 })

@@ -63,9 +63,23 @@
         <text class="hint">可部分退款；累计不能超过实付。</text>
       </view>
 
-      <button class="submit" :disabled="submitting" @tap="submit">
-        {{ submitting ? '提交中…' : '提交申请' }}
-      </button>
+      <view class="submit-row">
+        <CustomerServiceInlineButton
+          class="customer-service-bottom-action"
+          compact
+          label="找Seven爸"
+          source-type="AFTERSALE"
+          :order-id="order.id"
+          :order-no="order.orderNo"
+          :title="`【补剂售后咨询】订单 ${order.orderNo}`"
+          :path="servicePath"
+          :staff-target="serviceStaffTarget"
+          image-url="/static/mall/prepack-explainer.jpg"
+        />
+        <button class="submit" :disabled="submitting" @tap="submit">
+          {{ submitting ? '提交中…' : '提交申请' }}
+        </button>
+      </view>
     </template>
   </view>
 </template>
@@ -83,6 +97,7 @@ import {
   fetchSupplementPolicy,
   type SupplementOrder,
 } from '../../api/supplements'
+import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
 
 const orderId = ref('')
 const order = ref<SupplementOrder | null>(null)
@@ -93,6 +108,12 @@ const reason = ref('')
 const amountText = ref('')
 const policyText = ref('')
 const photos = ref<string[]>([])
+const servicePath = computed(() =>
+  order.value?.id ? `/pages/supplement-aftersale/index?orderId=${encodeURIComponent(order.value.id)}` : '/pages/orders-list/index',
+)
+const serviceStaffTarget = computed(() =>
+  order.value?.id ? `pages/staff-supplement-orders/detail?id=${encodeURIComponent(order.value.id)}` : 'pages/staff-supplement-orders/index',
+)
 
 const types = computed(() => {
   const status = order.value?.status || ''
@@ -247,6 +268,8 @@ onLoad((options: any) => {
 .photo { width: 100%; height: 100%; }
 .photo-remove { position: absolute; top: 0; right: 0; width: 40rpx; height: 40rpx; line-height: 36rpx; text-align: center; background: rgba(0,0,0,0.55); color: #fff; font-size: 30rpx; }
 .photo-add { width: 150rpx; height: 150rpx; border: 2rpx dashed #c0c4cc; border-radius: 10rpx; display: flex; align-items: center; justify-content: center; color: #909399; font-size: 46rpx; }
-.submit { margin-top: 30rpx; background: #409eff; color: #fff; border-radius: 44rpx; font-size: 30rpx; }
+.submit-row { margin-top: 30rpx; display: flex; align-items: center; gap: 16rpx; }
+.customer-service-bottom-action { flex: 0 0 auto; }
+.submit { flex: 1; margin: 0; background: #409eff; color: #fff; border-radius: 44rpx; font-size: 30rpx; height: 80rpx; line-height: 80rpx; }
 .submit[disabled] { opacity: 0.6; }
 </style>

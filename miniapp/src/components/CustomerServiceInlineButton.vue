@@ -3,24 +3,19 @@
     v-if="visible"
     class="customer-service-inline-button"
     :class="{
-      'customer-service-inline-button--compact': compact,
-      'customer-service-inline-button--icon-only': iconOnly,
+      'customer-service-inline-button--compact': compact && !isBarIcon && !textLink,
+      'customer-service-inline-button--bar-icon': isBarIcon,
+      'customer-service-inline-button--text-link': textLink,
     }"
     @tap="handleCustomerServiceTap"
   >
     <image
-      v-if="iconKind === 'headset'"
-      class="customer-service-inline-icon"
-      src="/static/ui-icons/service-headset.png"
-      mode="aspectFit"
-    />
-    <image
-      v-else
       class="customer-service-inline-icon"
       src="/static/ui-icons/service-chat.png"
       mode="aspectFit"
     />
-    <text v-if="!iconOnly" class="customer-service-inline-text">{{ label }}</text>
+    <text v-if="isBarIcon" class="customer-service-inline-bar-label">{{ barLabel }}</text>
+    <text v-else class="customer-service-inline-text">{{ label }}</text>
   </button>
 </template>
 
@@ -42,16 +37,24 @@ const props = withDefaults(
     orderNo?: string
     productId?: string
     productName?: string
+    /** 员工/老板在企业微信点开卡片时的直达页面路径 */
+    staffTarget?: string
     title?: string
     path?: string
     imageUrl?: string
-    /** 按钮文案（2026-10-24 统一为 Seven爸爸） */
+    /** 按钮文案（2026-12-10 精简统一为 找Seven爸） */
     label?: string
-    /** 紧凑版：固定底栏里三颗按钮并列时用 */
+    /** 底栏图标下方短字（2026-12-10 老板定：图标 + 底部「客服」两字） */
+    barLabel?: string
+    /** 紧凑胶囊版：与主按钮并排时使用 */
     compact?: boolean
-    /** 只要一个圆形图标，不显示文字（2026-10-24 制作单底栏用） */
+    /** 底栏紧凑图标型：上图标 + 下「客服」两字（交易底栏统一用） */
+    barIcon?: boolean
+    /** 兼容旧属性：统一走底栏「上图标 + 下客服」样式 */
     iconOnly?: boolean
-    /** 图标样式：chat（气泡，默认）或 headset（耳机，订购页圆钮） */
+    /** 轻量文字行入口：用于订单列表末尾等非固定栏场景 */
+    textLink?: boolean
+    /** 兼容旧属性，现已全站统一为方案 3 极简微笑耳麦 */
     iconKind?: 'chat' | 'headset'
   }>(),
   {
@@ -60,18 +63,24 @@ const props = withDefaults(
     orderNo: '',
     productId: '',
     productName: '',
+    staffTarget: '',
     title: '',
     path: '',
     imageUrl: '',
-    label: '找 Seven爸爸',
+    label: '找Seven爸',
+    barLabel: '客服',
     compact: false,
+    barIcon: false,
     iconOnly: false,
+    textLink: false,
     iconKind: 'chat',
   },
 )
 
 const config = ref<CustomerServiceConfig>({ ...defaultCustomerServiceConfig })
 const loading = ref(true)
+
+const isBarIcon = computed(() => Boolean(props.barIcon || props.iconOnly))
 
 const visible = computed(() => {
   return !loading.value && Boolean(config.value.floatingButtonEnabled)
@@ -84,6 +93,7 @@ const messageCard = computed(() => {
     orderNo: props.orderNo,
     productId: props.productId,
     productName: props.productName,
+    staffTarget: props.staffTarget,
     title: props.title,
     path: props.path,
     imageUrl: props.imageUrl,
@@ -97,6 +107,7 @@ function handleCustomerServiceTap() {
     orderNo: props.orderNo,
     productId: props.productId,
     productName: props.productName,
+    staffTarget: props.staffTarget,
     title: props.title || messageCard.value.title,
     path: props.path || messageCard.value.path,
     imageUrl: props.imageUrl,
@@ -113,7 +124,7 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-/* 客服入口：金色次级样式 —— 醒目但不与主按钮（墨绿实心「确认订单」）抢主次 */
+/* 档位 2：标准金色次级胶囊 —— 醒目但不与墨绿实心主按钮抢主次 */
 .customer-service-inline-button {
   height: 80rpx;
   min-width: 192rpx;
@@ -159,41 +170,77 @@ onMounted(async () => {
   white-space: nowrap;
 }
 
-/* 紧凑版：与「自己做」「订购成品」并列在固定底栏里（2026-10-24） */
+/* 紧凑胶囊版：与主按钮并排在固定底栏里 */
 .customer-service-inline-button--compact {
   height: 76rpx;
   min-width: 0;
-  flex: 0 0 176rpx;
-  padding: 0 12rpx;
+  flex: 0 0 184rpx;
+  padding: 0 16rpx;
   margin: 0;
   box-shadow: none;
 }
 
 .customer-service-inline-button--compact .customer-service-inline-icon {
-  width: 28rpx;
-  height: 28rpx;
+  width: 30rpx;
+  height: 30rpx;
   margin-right: 6rpx;
 }
 
 .customer-service-inline-button--compact .customer-service-inline-text {
-  font-size: 22rpx;
+  font-size: 24rpx;
   font-weight: 600;
 }
 
-/* 圆形图标版：只留头像/图标，不占文字宽度 */
-.customer-service-inline-button--icon-only {
-  width: 76rpx;
-  height: 76rpx;
-  min-width: 0;
-  flex: 0 0 76rpx;
+/* 档位 1：交易底栏图标型 —— 上图标 + 下「客服」两字，与「收藏」对称且极省空间 */
+.customer-service-inline-button--bar-icon {
+  width: 84rpx;
+  height: 84rpx;
+  min-width: 84rpx;
+  flex: 0 0 84rpx;
   padding: 0;
-  border-radius: 50%;
+  border-radius: 16rpx;
+  border: none;
+  background: transparent;
   box-shadow: none;
+  flex-direction: column;
+  gap: 6rpx;
 }
 
-.customer-service-inline-button--icon-only .customer-service-inline-icon {
-  width: 38rpx;
-  height: 38rpx;
+.customer-service-inline-button--bar-icon .customer-service-inline-icon {
+  width: 42rpx;
+  height: 42rpx;
   margin-right: 0;
+}
+
+.customer-service-inline-bar-label {
+  display: block;
+  font-size: 20rpx;
+  font-weight: 600;
+  line-height: 1;
+  color: #8a6b33;
+  white-space: nowrap;
+}
+
+/* 轻量文字行入口：用于订单列表末尾 */
+.customer-service-inline-button--text-link {
+  height: auto;
+  min-width: 0;
+  padding: 16rpx 24rpx;
+  border: none;
+  border-radius: 999rpx;
+  background: transparent;
+  box-shadow: none;
+  color: #8a6b33;
+}
+
+.customer-service-inline-button--text-link .customer-service-inline-icon {
+  width: 30rpx;
+  height: 30rpx;
+  margin-right: 8rpx;
+}
+
+.customer-service-inline-button--text-link .customer-service-inline-text {
+  font-size: 24rpx;
+  font-weight: 600;
 }
 </style>

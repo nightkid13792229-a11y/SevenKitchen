@@ -430,6 +430,13 @@
           }
         },
         {
+          "path": "custom-order",
+          "style": {
+            "navigationBarTitleText": "客服查看定制单",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
           "path": "customers",
           "style": {
             "navigationBarTitleText": "客户与狗狗",

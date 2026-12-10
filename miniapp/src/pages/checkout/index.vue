@@ -288,11 +288,12 @@
     <view class="bottom-bar">
       <CustomerServiceInlineButton
         class="customer-service-bottom-action"
+        bar-icon
         source-type="PRODUCT"
         :product-id="orderConfig.recipeId"
         :product-name="orderConfig.recipeName"
         :image-url="orderConfig.recipeCoverImage"
-        title="确认订单咨询"
+        :title="`【鲜食结算咨询】${orderConfig.recipeName || '鲜食'}${bottomPriceTitle ? `（${bottomPriceTitle}）` : ''}`"
         path="/pages/checkout/index"
       />
       <view class="bottom-price">

@@ -14,12 +14,13 @@
           </text>
         </view>
         <CustomerServiceInlineButton
-          source-type="ORDER"
+          source-type="REFUND"
           :order-id="orderId"
           :order-no="orderId"
-          :title="`定制订单 ${orderId}`"
-          path="/pages/custom-recipe/aftersale"
-          label="找 Seven爸爸"
+          :title="`【定制退款】${orderId}`"
+          :path="serviceOrderPath"
+          :staff-target="serviceRefundStaffTarget"
+          label="找Seven爸"
         />
       </view>
 
@@ -231,13 +232,14 @@
     <view v-if="!isRefundScene" class="bottom-bar">
       <view class="service-slot">
         <CustomerServiceInlineButton
-          source-type="ORDER"
+          source-type="AFTERSALE"
           :order-id="orderId"
           :order-no="orderId"
-          :title="`定制订单 ${orderId}`"
-          path="/pages/custom-recipe/aftersale"
+          :title="`【定制食谱调整】${orderId}`"
+          :path="serviceAftersalePath"
+          :staff-target="serviceAftersaleStaffTarget"
           compact
-          label="Seven爸爸"
+          label="找Seven爸"
         />
       </view>
       <button
@@ -309,6 +311,18 @@ interface AdjustItem {
 const MAX_ATTACH = 9;
 
 const orderId = ref('');
+const serviceOrderPath = computed(() =>
+  orderId.value ? `/pages/custom-recipe/order-detail?orderId=${encodeURIComponent(orderId.value)}` : '/pages/orders-list/index',
+);
+const serviceAftersalePath = computed(() =>
+  orderId.value ? `/pages/custom-recipe/aftersale?orderId=${encodeURIComponent(orderId.value)}` : '/pages/custom-recipe/aftersale',
+);
+const serviceRefundStaffTarget = computed(() =>
+  orderId.value ? `pages/staff-customer-service/custom-order?orderId=${encodeURIComponent(orderId.value)}&scene=REFUND` : 'pages/staff-order-center/index',
+);
+const serviceAftersaleStaffTarget = computed(() =>
+  orderId.value ? `pages/staff-customer-service/custom-order?orderId=${encodeURIComponent(orderId.value)}&scene=AFTERSALE` : 'pages/staff-order-center/index',
+);
 const recipeId = ref('');
 const isRefundScene = ref(false);
 const loading = ref(true);

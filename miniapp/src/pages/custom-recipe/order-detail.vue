@@ -393,12 +393,13 @@
         <CustomerServiceInlineButton
           class="order-service"
           compact
-          label="Seven爸爸"
+          label="找Seven爸"
           source-type="ORDER"
           :order-id="orderId"
           :order-no="orderId"
-          :title="`定制订单 ${orderId}`"
-          path="/pages/orders-list/index"
+          :title="`【定制订单】${orderId}${order?.dogName ? ` · ${order.dogName}` : ''}${statusText ? `（${statusText}）` : ''}`"
+          :path="servicePath"
+          :staff-target="serviceStaffTarget"
         />
       </view>
     </template>
@@ -489,6 +490,12 @@ interface CustomRecipeOrderDetail {
 }
 
 const orderId = ref('');
+const servicePath = computed(() =>
+  orderId.value ? `/pages/custom-recipe/order-detail?orderId=${encodeURIComponent(orderId.value)}` : '/pages/orders-list/index',
+);
+const serviceStaffTarget = computed(() =>
+  orderId.value ? `pages/staff-customer-service/custom-order?orderId=${encodeURIComponent(orderId.value)}&scene=ORDER` : 'pages/staff-order-center/index',
+);
 const loading = ref(true);
 const loadFailed = ref(false);
 const paying = ref(false);

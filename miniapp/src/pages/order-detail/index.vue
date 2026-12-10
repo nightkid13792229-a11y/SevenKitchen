@@ -736,9 +736,16 @@
           >
             <text class="btn-text">申请重做</text>
           </button>
-          <button class="btn-aftersale btn-contact" @tap="contactService">
-            <text class="btn-text">联系客服</text>
-          </button>
+          <CustomerServiceInlineButton
+            class="btn-contact"
+            label="找Seven爸"
+            source-type="ORDER"
+            :order-id="orderId"
+            :order-no="order.orderNo || order.id"
+            :title="customerServiceOrderTitle"
+            :path="customerServiceOrderPath"
+            :image-url="orderCenterCover"
+          />
         </view>
       </view>
 
@@ -1058,6 +1065,7 @@ import {
 import { getNutritionStandardLabel } from '../../utils/label-mapping';
 import { requestWechatOrderPayment } from '../../utils/wechat-payment';
 import { openCustomerServiceChat } from '../../utils/customer-service';
+import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import { buildBuyAgainQueryPairs } from '../../utils/repurchase-config';
 import { confirmWechatReceiptBeforeInternalComplete } from '../../utils/wechat-confirm-receipt';
 import {
@@ -1386,11 +1394,8 @@ const paymentCountdownText = computed(() => {
 
 const customerServiceOrderTitle = computed(() => {
   const orderNo = order.value?.orderNo || (order.value?.id ? formatOrderId(order.value.id) : '');
-  return customerServiceConfig.value.orderCardTitleTemplate
-    .split('{orderNo}')
-    .join(orderNo)
-    .split('{orderId}')
-    .join(order.value?.id || '');
+  const status = order.value ? getStatusText(order.value) : '';
+  return `【鲜食订单】#${orderNo}${status ? ` · ${status}` : ''}`;
 });
 
 const customerServiceOrderPath = computed(() => {
@@ -5479,6 +5484,7 @@ async function applyRefund() {
 
 .btn-contact {
   grid-column: 1 / -1;
+  width: 100%;
 }
 
 /* ===== 商品卡对齐原型（2026-11-03） ===== */

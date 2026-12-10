@@ -392,4 +392,60 @@ describe('plan-safety-validator', () => {
     expect(workingBlocked.ok).toBe(false);
     expect(workingBlocked.error?.message).toMatch(/最低/);
   });
+
+  it('validates real PrismaFediafTargetProvider calciumPhosphorusRatio targets (calculation=RATIO, expressionBasis=PER_100G_DRY_MATTER)', () => {
+    const realRatioTarget = {
+      nutrientKey: 'calciumPhosphorusRatio',
+      label: '钙磷比',
+      category: 'MINERAL' as const,
+      unit: 'ratio',
+      expressionBasis: 'PER_100G_DRY_MATTER' as const,
+      calculation: 'RATIO' as const,
+      minValue: 1,
+      maxValue: 2,
+      maxType: 'NUTRITIONAL_MAX' as const,
+      fieldPaths: ['minerals.calcium', 'minerals.phosphorus'],
+    };
+
+    expect(() =>
+      validatePlanConstraintsAgainstFediaf({
+        constraints: [
+          {
+            key: 'ca_p_ratio',
+            label: '钙磷比',
+            min: 1.0,
+            max: 3.0,
+            unit: 'OTHER',
+            source: 'Custom',
+            basis: '放宽测试',
+            hard: true,
+          },
+        ],
+        baseTargets: [realRatioTarget as any],
+        flow: 'CATALOG',
+        scenario: 'ADULT_MER_110',
+      }),
+    ).toThrow(/FEDIAF 正式营养上限/);
+
+    expect(() =>
+      validatePlanConstraintsAgainstFediaf({
+        constraints: [
+          {
+            key: 'ca_p_ratio',
+            label: '钙磷比',
+            min: 1.0,
+            max: 1.5,
+            unit: 'PERCENT_DM',
+            nutrientUnit: ':1',
+            source: 'FEDIAF 2025',
+            basis: '正常范围',
+            hard: true,
+          },
+        ],
+        baseTargets: [realRatioTarget as any],
+        flow: 'CATALOG',
+        scenario: 'ADULT_MER_110',
+      }),
+    ).not.toThrow();
+  });
 });

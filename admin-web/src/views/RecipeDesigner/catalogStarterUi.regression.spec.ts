@@ -1249,8 +1249,16 @@ describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => 
           createdAt: '2026-12-10T01:00:00.000Z'
         },
         {
-          id: 'm-tool-2',
+          id: 'm-old-tax',
           seq: 2,
+          role: 'TOOL',
+          toolName: 'set_series_taxonomy',
+          content: '{"ok":true,"summary":"历史挂接分类"}',
+          createdAt: '2026-12-10T00:59:00.000Z'
+        },
+        {
+          id: 'm-tool-2',
+          seq: 3,
           role: 'TOOL',
           toolName: 'propose_plan',
           content: '{"ok":true}',
@@ -1281,6 +1289,9 @@ describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => 
     expect(planCard.text()).toContain('学术联网')
     expect(planCard.text()).toContain('下限低于常规维持基准，请确认临床适应症')
     expect(planWrapper.find('.agent-tool-log').text()).toContain('学术联网检索')
+
+    // Opening a historical session with an old set_series_taxonomy record must NOT spuriously emit taxonomy-changed
+    expect(planWrapper.emitted('taxonomy-changed')).toBeUndefined()
 
     // Click non-nutrient basis button -> opens dialog with clickable sourceUrl
     const nonNutBtn = planWrapper.find('[data-testid="plan-non-nutrient-basis-btn"]')

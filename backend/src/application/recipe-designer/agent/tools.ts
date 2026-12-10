@@ -787,6 +787,8 @@ export interface ToolExecutionContext {
   designStage?: 'FOOD' | 'SUPPLEMENT' | null;
   /** 产品线系列 ID（供 read_catalog_ingredient_stats / set_series_taxonomy 查询或挂接）。 */
   seriesId?: string | null;
+  /** 产品线五场景路由号（用于服务端兜底拦截场景 5 跨生命阶段门禁禁止动作）。 */
+  catalogScenario?: 1 | 2 | 3 | 4 | 5 | null;
   /** 当前操作人 ID（供 set_series_taxonomy 记录操作归属）。 */
   actorId?: string | null;
   /** set_series_taxonomy 成功后回调通知（可选）。 */
@@ -963,6 +965,12 @@ export async function executeTool(
         if (context.port?.designMode === 'ORDER') {
           return fail('WRONG_FLOW', '定制食谱不支持挂接货架分类');
         }
+        if (context.catalogScenario === 5) {
+          return fail(
+            'SCENARIO5_CROSS_FAMILY_BLOCKED',
+            '当前处于跨生命阶段家族安全门禁（成年犬 ↔ 幼犬/繁殖期），严禁擅自改挂需求分类，请先结合目标阶段 FEDIAF 下限用 propose_plan 提交适配方案等待人工确认。',
+          );
+        }
         const seriesId = context.seriesId?.trim();
         if (!seriesId) {
           return fail('INVALID_ARGUMENT', '缺少产品线系列 ID，无法挂接分类');
@@ -996,6 +1004,12 @@ export async function executeTool(
       case 'start_routine_catalog_design': {
         if (context.port?.designMode === 'ORDER') {
           return fail('WRONG_FLOW', '定制食谱请按方案确认流程推进');
+        }
+        if (context.catalogScenario === 5) {
+          return fail(
+            'SCENARIO5_CROSS_FAMILY_BLOCKED',
+            '当前处于跨生命阶段家族安全门禁（成年犬 ↔ 幼犬/繁殖期），严禁直接按常规标准跳过方案开配，请先结合目标阶段 FEDIAF 下限用 propose_plan 提交适配方案等待人工确认。',
+          );
         }
         const seriesId = context.seriesId?.trim();
         if (!seriesId) {

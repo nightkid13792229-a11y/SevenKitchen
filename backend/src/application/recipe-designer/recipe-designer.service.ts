@@ -9976,11 +9976,7 @@ export class RecipeDesignerService {
           dmBase?.maxValue ?? null,
           enforceDmCapOnOverride,
         );
-        const clampedKcalBaseMax = clampWithCap(
-          kcalBase.maxValue,
-          kcalBase.maxValue,
-          false,
-        );
+        const clampedKcalBaseMax = kcalBase.maxValue;
         const hasValidKcalSides =
           (override.explicitMin === false || explicitDmMin !== null) &&
           (override.explicitMax === false || explicitDmMax !== null);
@@ -10169,6 +10165,27 @@ export class RecipeDesignerService {
     return text?.trim() || null;
   }
 
+  private async resolveAgentAssessmentTargets(
+    draft: {
+      id: string;
+      fediafDogScenario: FediafDogScenarioCode;
+      series?: { designMode?: string | null } | null;
+    },
+    targetOverrides?: AssessmentTargetOverride[],
+  ): Promise<FediafAssessmentTarget[]> {
+    const baseTargets = await this.targetProvider.getTargets(
+      draft.fediafDogScenario,
+    );
+    if (!targetOverrides?.length) {
+      return this.resolveEffectiveTargetsForDraft(draft.id, baseTargets);
+    }
+    const flow: 'ORDER' | 'CATALOG' =
+      draft.series?.designMode === 'ORDER' ? 'ORDER' : 'CATALOG';
+    return this.applyAssessmentTargetOverrides(baseTargets, targetOverrides, {
+      flow,
+    });
+  }
+
   /**
    * 方案专属评估预览：用方案覆盖后的目标跑一遍，但**不写回草稿**，
    * 保证食谱编辑器的可视化仍然显示通用标准。
@@ -10186,12 +10203,10 @@ export class RecipeDesignerService {
     if (this.isPublishedDraft(draft)) {
       throw new BadRequestException('已发布草稿不能由 Agent 重新评估');
     }
-    const baseTargets = await this.targetProvider.getTargets(
-      draft.fediafDogScenario,
+    const targets = await this.resolveAgentAssessmentTargets(
+      draft,
+      targetOverrides,
     );
-    const targets = targetOverrides?.length
-      ? this.applyAssessmentTargetOverrides(baseTargets, targetOverrides)
-      : await this.resolveEffectiveTargetsForDraft(id, baseTargets);
     const result = await this.assessLoadedDraft(draft, targets);
     const allergenWarnings = await this.buildDraftAllergenWarnings(draft);
     return {
@@ -10214,12 +10229,10 @@ export class RecipeDesignerService {
     if (this.isPublishedDraft(draft)) {
       throw new BadRequestException('已发布草稿不能由 Agent 重新评估');
     }
-    const baseTargets = await this.targetProvider.getTargets(
-      draft.fediafDogScenario,
+    const targets = await this.resolveAgentAssessmentTargets(
+      draft,
+      targetOverrides,
     );
-    const targets = targetOverrides?.length
-      ? this.applyAssessmentTargetOverrides(baseTargets, targetOverrides)
-      : await this.resolveEffectiveTargetsForDraft(id, baseTargets);
     const result = await this.assessLoadedDraft(draft, targets);
     const allergenWarnings = await this.buildDraftAllergenWarnings(draft);
     const { count } = await this.prisma.designRecipe.updateMany({
@@ -10538,12 +10551,10 @@ export class RecipeDesignerService {
         '草稿还没有营养阶段（FEDIAF 场景），无法试算',
       );
     }
-    const baseTargets = await this.targetProvider.getTargets(
-      draft.fediafDogScenario,
+    const targets = await this.resolveAgentAssessmentTargets(
+      draft,
+      targetOverrides,
     );
-    const targets = targetOverrides?.length
-      ? this.applyAssessmentTargetOverrides(baseTargets, targetOverrides)
-      : await this.resolveEffectiveTargetsForDraft(id, baseTargets);
     const assessment = assessRecipeDraft({
       scenario: draft.fediafDogScenario,
       items: assessmentItems,

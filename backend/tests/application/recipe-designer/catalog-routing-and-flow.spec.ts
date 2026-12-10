@@ -1759,6 +1759,38 @@ describe('Task 5: CATALOG 5-Scenario Routing, Cross-Family Gate & FOOD -> SUPPLE
         }),
       );
     });
+
+    it('executeTool deterministically blocks set_series_taxonomy and start_routine_catalog_design when catalogScenario === 5', async () => {
+      const taxOutcome = await executeTool(
+        'set_series_taxonomy',
+        { nodeIds: ['mp-duck'], reason: '绕过门禁测试' },
+        {
+          port: { designMode: 'CATALOG' } as any,
+          catalog: { setSeriesTaxonomy: jest.fn() } as any,
+          knowledge: {} as any,
+          seriesId: 'series-1',
+          catalogScenario: 5,
+          onAsk: jest.fn(),
+        },
+      );
+      expect(taxOutcome.ok).toBe(false);
+      expect(taxOutcome.error?.code).toBe('SCENARIO5_CROSS_FAMILY_BLOCKED');
+
+      const routineOutcome = await executeTool(
+        'start_routine_catalog_design',
+        { reason: '绕过门禁测试' },
+        {
+          port: { designMode: 'CATALOG' } as any,
+          catalog: { getSeriesShelfContext: jest.fn() } as any,
+          knowledge: {} as any,
+          seriesId: 'series-1',
+          catalogScenario: 5,
+          onAsk: jest.fn(),
+        },
+      );
+      expect(routineOutcome.ok).toBe(false);
+      expect(routineOutcome.error?.code).toBe('SCENARIO5_CROSS_FAMILY_BLOCKED');
+    });
   });
 
   describe('ORDER regression guard', () => {

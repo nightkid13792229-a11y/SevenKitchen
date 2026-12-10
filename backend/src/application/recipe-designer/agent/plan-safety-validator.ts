@@ -138,12 +138,25 @@ export function validatePlanConstraintsAgainstFediaf(input: {
     const candidates = findMatchingFediafTargets(constraint.key, baseTargets);
     if (candidates.length === 0) continue;
 
-    // 比例指标（如钙磷比）在 FEDIAF 中以 expressionBasis === 'RATIO' 存在，模型常填 OTHER
-    const ratioTarget = candidates.find((t) => t.expressionBasis === 'RATIO');
+    // 比例指标（如钙磷比）在 PrismaFediafTargetProvider 中可能是 expressionBasis === 'RATIO'，
+    // 或 calculation === 'RATIO' / unit === 'ratio'（其 expressionBasis 常标为 PER_100G_DRY_MATTER）
+    const isRatioTarget = (t: FediafAssessmentTarget): boolean =>
+      t.expressionBasis === 'RATIO' ||
+      t.calculation === 'RATIO' ||
+      String(t.unit ?? '').trim().toLowerCase() === 'ratio';
+    const ratioTarget = candidates.find(isRatioTarget);
     let desiredBasis: 'PER_100G_DRY_MATTER' | 'PER_1000_KCAL_ME' | 'RATIO';
     let factor = 1;
-    if (unit === 'PERCENT_DM') {
-      desiredBasis = ratioTarget ? 'RATIO' : 'PER_100G_DRY_MATTER';
+    if (
+      ratioTarget &&
+      (unit === 'OTHER' ||
+        unit === 'PERCENT_DM' ||
+        unit === 'PER_1000_KCAL' ||
+        unit === 'PER_MJ')
+    ) {
+      desiredBasis = 'RATIO';
+    } else if (unit === 'PERCENT_DM') {
+      desiredBasis = 'PER_100G_DRY_MATTER';
     } else if (unit === 'PER_KG_DM') {
       desiredBasis = 'PER_100G_DRY_MATTER';
       factor = 0.1;
@@ -152,19 +165,19 @@ export function validatePlanConstraintsAgainstFediaf(input: {
     } else if (unit === 'PER_MJ') {
       desiredBasis = 'PER_1000_KCAL_ME';
       factor = 4.1839;
-    } else if (unit === 'OTHER' && ratioTarget) {
-      desiredBasis = 'RATIO';
     } else {
       continue;
     }
 
     const base =
-      candidates.find((t) => t.expressionBasis === desiredBasis) ?? candidates[0];
-    if (base.expressionBasis !== desiredBasis) {
+      desiredBasis === 'RATIO'
+        ? (ratioTarget ?? candidates[0])
+        : (candidates.find((t) => t.expressionBasis === desiredBasis) ??
+          candidates[0]);
+    const isRatio = desiredBasis === 'RATIO' || isRatioTarget(base);
+    if (!isRatio && base.expressionBasis !== desiredBasis) {
       continue;
     }
-
-    const isRatio = base.expressionBasis === 'RATIO';
     const planUnit = constraint.nutrientUnit?.trim() || base.unit;
 
     // 1. 上限校验（直接匹配口径）

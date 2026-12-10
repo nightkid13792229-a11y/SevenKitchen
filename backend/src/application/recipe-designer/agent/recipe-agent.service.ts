@@ -2904,7 +2904,12 @@ export class RecipeAgentService implements OnModuleInit {
         let images: KnowledgePageImage[] = [];
         let contextImages: DesignContextImage[] = [];
 
-        if (
+        if (!tools.some((tool) => tool.function.name === call.function.name)) {
+          outcome = fail(
+            'TOOL_NOT_ALLOWED',
+            `当前阶段或场景不允许调用工具 ${call.function.name}，请仅使用当前开放的工具继续执行。`,
+          );
+        } else if (
           shouldRejectEmptyDraftPreview({
             phase: activePhase,
             toolName: call.function.name,
@@ -2964,6 +2969,7 @@ export class RecipeAgentService implements OnModuleInit {
             currentWorkingTargets,
             verifiedAcademicUrls,
             actor.userId,
+            activeCatalogRouting?.scenario ?? null,
           );
           outcome = result.outcome;
           images = result.images;
@@ -3864,6 +3870,7 @@ export class RecipeAgentService implements OnModuleInit {
     workingTargets: AgentPlanConstraint[] | null = null,
     verifiedAcademicUrls?: Set<string>,
     actorId?: string | null,
+    catalogScenario: 1 | 2 | 3 | 4 | 5 | null = null,
   ): Promise<{
     outcome: ToolOutcome;
     images: KnowledgePageImage[];
@@ -3882,6 +3889,7 @@ export class RecipeAgentService implements OnModuleInit {
       academicSearch: this.resolveAcademicSearch(),
       verifiedAcademicUrls,
       actorId: actorId ?? null,
+      catalogScenario: catalogScenario ?? undefined,
       plan,
       hasConfirmedPlan,
       workingTargets,

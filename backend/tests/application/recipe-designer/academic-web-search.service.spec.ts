@@ -10,6 +10,11 @@ describe('AcademicWebSearchService', () => {
     expect(isAllowedAcademicHost('www.msdvetmanual.com')).toBe(true);
     expect(isAllowedAcademicHost('vetnutrition.tufts.edu')).toBe(true);
     expect(isAllowedAcademicHost('journals.plos.org')).toBe(true);
+    expect(isAllowedAcademicHost('europepmc.org')).toBe(true);
+    expect(isAllowedAcademicHost('doi.org')).toBe(true);
+    expect(isAllowedAcademicHost('vet.osu.edu')).toBe(true);
+    expect(isAllowedAcademicHost('www.rvc.ac.uk')).toBe(true);
+    expect(isAllowedAcademicHost('vet.sydney.edu.au')).toBe(true);
 
     expect(isAllowedAcademicHost('www.zhihu.com')).toBe(false);
     expect(isAllowedAcademicHost('www.xiaohongshu.com')).toBe(false);

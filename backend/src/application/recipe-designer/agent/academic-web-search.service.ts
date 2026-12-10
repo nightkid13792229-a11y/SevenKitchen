@@ -41,6 +41,7 @@ export type AcademicPageFetcher = (
 export const ACADEMIC_WEB_ALLOWED_HOSTS = [
   'pubmed.ncbi.nlm.nih.gov',
   'pmc.ncbi.nlm.nih.gov',
+  'europepmc.org',
   'ncbi.nlm.nih.gov',
   'merckvetmanual.com',
   'msdvetmanual.com',
@@ -53,6 +54,8 @@ export const ACADEMIC_WEB_ALLOWED_HOSTS = [
   'europeanpetfood.org',
   'aafco.org',
   'avma.org',
+  'acvim.org',
+  'aaha.org',
   'onlinelibrary.wiley.com',
   'sciencedirect.com',
   'springer.com',
@@ -63,9 +66,13 @@ export const ACADEMIC_WEB_ALLOWED_HOSTS = [
   'academic.oup.com',
   'journals.plos.org',
   'cambridge.org',
+  'tandfonline.com',
+  'cabidigitallibrary.org',
   'bmj.com',
   'vetrecord.bmj.com',
   'jvdi.org',
+  'semanticscholar.org',
+  'doi.org',
 ] as const;
 
 const BLOCKED_MARKETING_HOSTS = [
@@ -177,8 +184,18 @@ export function isAllowedAcademicHost(rawHost: string): boolean {
   ) {
     return false;
   }
-  return ACADEMIC_WEB_ALLOWED_HOSTS.some(
-    (allowed) => bare === allowed || bare.endsWith(`.${allowed}`),
+  if (
+    ACADEMIC_WEB_ALLOWED_HOSTS.some(
+      (allowed) => bare === allowed || bare.endsWith(`.${allowed}`),
+    )
+  ) {
+    return true;
+  }
+  // 兽医学院等高等教育学术域名后缀（已前置屏蔽私有网段与营销站点）
+  return (
+    bare.endsWith('.edu') ||
+    bare.endsWith('.ac.uk') ||
+    /\.edu\.[a-z]{2}$/u.test(bare)
   );
 }
 

@@ -2358,15 +2358,15 @@ async function loadSession() {
   const hasNewSetTax = Boolean(
     lastSetTaxMsg && lastSetTaxMsg.id !== lastSetTaxonomyMessageId,
   );
+  const isInitialTaxonomyLoad = lastTaxonomySignature === null;
   const taxonomyUpdatedAfterLoad =
-    lastTaxonomySignature !== null &&
-    nextTaxonomySignature !== lastTaxonomySignature;
+    !isInitialTaxonomyLoad && nextTaxonomySignature !== lastTaxonomySignature;
   if (lastSetTaxMsg) {
     lastSetTaxonomyMessageId = lastSetTaxMsg.id;
   }
   lastTaxonomySignature = nextTaxonomySignature;
   effectiveTaxonomyLinks.value = nextTaxonomyLinks;
-  if (hasNewSetTax || taxonomyUpdatedAfterLoad) {
+  if (taxonomyUpdatedAfterLoad || (!isInitialTaxonomyLoad && hasNewSetTax)) {
     emit("taxonomy-changed");
   }
   crossFamilyPlanNotice.value = result?.crossFamilyPlanNotice ?? null;

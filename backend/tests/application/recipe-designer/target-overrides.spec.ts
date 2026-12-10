@@ -185,4 +185,61 @@ describe('RecipeDesignerService · 目标覆盖', () => {
       ]),
     ).toThrow(BadRequestException);
   });
+
+  it('passes flow=CATALOG into applyAssessmentTargetOverrides from assessDraftForAgentPreview / assessDraftForAgent / assessNutritionItemsForAgent', async () => {
+    const svc = service() as any;
+    const baseTargets = [
+      {
+        nutrientKey: 'fat',
+        label: '粗脂肪',
+        category: 'MACROS',
+        unit: 'g',
+        expressionBasis: 'PER_100G_DRY_MATTER',
+        minValue: 5.5,
+        maxValue: 40,
+        maxType: 'NUTRITIONAL_MAX',
+        fieldPaths: ['macros.crudeFat'],
+      },
+    ];
+    svc.targetProvider = { getTargets: jest.fn().mockResolvedValue(baseTargets) };
+    svc.getDraft = jest.fn().mockResolvedValue({
+      id: 'draft-cat',
+      fediafDogScenario: 'ADULT_MER_110',
+      contentRevision: 1,
+      status: 'DRAFT',
+      series: { id: 's-1', designMode: 'CATALOG' },
+      items: [],
+    });
+    svc.isPublishedDraft = jest.fn().mockReturnValue(false);
+    svc.assessLoadedDraft = jest.fn().mockResolvedValue({ isCompliant: true });
+    svc.buildDraftAllergenWarnings = jest.fn().mockResolvedValue([]);
+    svc.buildAssessmentUpdateData = jest.fn().mockReturnValue({});
+    svc.prisma = {
+      designRecipe: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      nutritionFood: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'nf-1', name: '鸭胸', displayNameZh: '鸭胸', category: 'MEAT', nutritionData: {} },
+        ]),
+      },
+    };
+    const spy = jest.spyOn(svc, 'applyAssessmentTargetOverrides');
+
+    await svc.assessDraftForAgentPreview('draft-cat', { userId: 'u1' }, [
+      { nutrientKey: 'fat', basis: 'PER_100G_DRY_MATTER', minValue: null, maxValue: 50 },
+    ]);
+    await svc.assessDraftForAgent('draft-cat', { userId: 'u1' }, [
+      { nutrientKey: 'fat', basis: 'PER_100G_DRY_MATTER', minValue: null, maxValue: 50 },
+    ]);
+    await svc.assessNutritionItemsForAgent(
+      'draft-cat',
+      { userId: 'u1' },
+      [{ nutritionFoodId: 'nf-1', weightG: 100 }],
+      [{ nutrientKey: 'fat', basis: 'PER_100G_DRY_MATTER', minValue: null, maxValue: 50 }],
+    );
+
+    expect(spy).toHaveBeenCalledTimes(3);
+    for (const call of spy.mock.calls) {
+      expect(call[2]).toEqual({ flow: 'CATALOG' });
+    }
+  });
 });

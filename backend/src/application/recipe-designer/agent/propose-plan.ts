@@ -82,7 +82,6 @@ const TRACE_OR_VITAMIN_CANONICAL_KEYS = new Set([
   'seleniumDryDiet',
   'iodine',
   'choline',
-  'taurine',
   'vitaminA',
   'vitaminD',
   'vitaminE',

@@ -97,6 +97,44 @@ describe('propose_plan normalization', () => {
         ],
       }),
     ).toThrow(/PER_KG_DM/);
+
+    // Taurine (amino acid in g/100g DM = % DM) is allowed when nutrientUnit is g/unspecified,
+    // while mg unit still triggers PER_KG_DM rejection.
+    expect(() =>
+      normalizePlan({
+        summary: '扩张型心肌病护心方案',
+        constraints: [
+          {
+            key: 'taurine',
+            label: '牛磺酸',
+            min: 0.1,
+            max: null,
+            unit: 'PERCENT_DM',
+            nutrientUnit: 'g',
+            source: 'SACN5',
+            hard: true,
+          },
+        ],
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      normalizePlan({
+        summary: '牛磺酸错单位',
+        constraints: [
+          {
+            key: 'taurine',
+            label: '牛磺酸',
+            min: 1000,
+            max: null,
+            unit: 'PERCENT_DM',
+            nutrientUnit: 'mg',
+            source: 'SACN5',
+            hard: true,
+          },
+        ],
+      }),
+    ).toThrow(/PER_KG_DM/);
   });
 
   it('accepts PER_KG_DM for trace minerals and rejects duplicate canonical nutrient keys', () => {

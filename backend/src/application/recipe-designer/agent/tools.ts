@@ -367,7 +367,11 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
                   description:
                     '从 profiles 里选与制作步骤/克数口径一致的档案；需预煮的谷物/豆类/淀粉类/高草酸蔬菜选熟档案并按熟重。',
                 },
-                ingredientId: { type: 'string' },
+                ingredientId: {
+                  type: 'string',
+                  description:
+                    '原料 id（来自 find_food / match_food_name）；多个原料共用同一营养档案时必须传以确认具体原料。',
+                },
                 itemId: { type: 'string' },
                 weightG: { type: 'number', minimum: 0 },
                 supplementTargets: {

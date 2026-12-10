@@ -1183,21 +1183,19 @@ export class RecipeCatalogPort {
       const matchedByIngId = item.ingredientId
         ? byIngId.get(item.ingredientId)
         : undefined;
+      if (item.ingredientId && !matchedByIngId) {
+        invalidItems.push(item.name);
+        continue;
+      }
       const matchedByNfId = item.nutritionFoodId
         ? byNfId.get(item.nutritionFoodId)
         : undefined;
-      if (
-        matchedByIngId &&
-        matchedByNfId &&
-        matchedByIngId.id !== matchedByNfId.id
-      ) {
-        invalidItems.push(`${item.name}（ingredientId 与 nutritionFoodId 不匹配）`);
-        continue;
-      }
+      // 多个原料可合法共享同一份 VERIFIED 营养档案（如上海青与小白菜）：
+      // 当给出 ingredientId 时以该原料自身的 nutritionFoodMappings 核验归属，不拿单值反向 Map 误判冲突。
       const matchedIng =
         matchedByIngId ??
-        matchedByNfId ??
         byName.get(normName) ??
+        matchedByNfId ??
         byFoodName.get(normName);
 
       if (!matchedIng) {

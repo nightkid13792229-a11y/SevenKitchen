@@ -61,6 +61,88 @@ describe('propose_plan normalization', () => {
       }),
     ).toThrow('下限不能大于上限');
   });
+
+  it('rejects PERCENT_DM with mg/ug/IU or trace mineral keys and tells model to use PER_KG_DM', () => {
+    expect(() =>
+      normalizePlan({
+        summary: '皮肤护理',
+        constraints: [
+          {
+            key: 'zinc',
+            label: '锌',
+            min: 100,
+            max: 200,
+            unit: 'PERCENT_DM',
+            nutrientUnit: 'mg',
+            source: 'SACN5',
+            hard: true,
+          },
+        ],
+      }),
+    ).toThrow(/PER_KG_DM/);
+
+    expect(() =>
+      normalizePlan({
+        summary: '维生素E',
+        constraints: [
+          {
+            key: 'vitamin_e',
+            label: '维生素E',
+            min: 400,
+            max: null,
+            unit: 'PERCENT_DM',
+            source: 'SACN5',
+            hard: true,
+          },
+        ],
+      }),
+    ).toThrow(/PER_KG_DM/);
+  });
+
+  it('accepts PER_KG_DM for trace minerals and rejects duplicate canonical nutrient keys', () => {
+    const normalized = normalizePlan({
+      summary: '皮肤护理',
+      constraints: [
+        {
+          key: 'zinc',
+          label: '锌',
+          min: 100,
+          max: 200,
+          unit: 'PER_KG_DM',
+          nutrientUnit: 'mg',
+          source: 'SACN5',
+          hard: true,
+        },
+      ],
+    });
+    expect(normalized.constraints[0].unit).toBe('PER_KG_DM');
+
+    expect(() =>
+      normalizePlan({
+        summary: '重复营养素',
+        constraints: [
+          {
+            key: 'linoleicAcid',
+            label: '亚油酸',
+            min: 1.5,
+            max: null,
+            unit: 'PERCENT_DM',
+            source: 'SACN5',
+            hard: true,
+          },
+          {
+            key: 'linoleic_acid',
+            label: '亚油酸',
+            min: 2.0,
+            max: null,
+            unit: 'PERCENT_DM',
+            source: 'SACN5',
+            hard: true,
+          },
+        ],
+      }),
+    ).toThrow(/重复/);
+  });
 });
 
 describe('propose_selection normalization', () => {

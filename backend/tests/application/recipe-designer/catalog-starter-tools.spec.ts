@@ -331,6 +331,81 @@ describe('Task 4: Life-Stage Family, propose_catalog_starter, record_working_tar
       expect(dedupOutcome.ok).toBe(true);
       expect((dedupOutcome.data as any).selection.items).toHaveLength(1);
     });
+
+    it('allows two different ingredients sharing the same VERIFIED nutritionFood profile (e.g. 上海青 & 小白菜)', async () => {
+      const prisma: any = {
+        ingredient: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'ing-xiaobaicai',
+              name: '小白菜',
+              type: 'FOOD',
+              currentPricePerPurchaseUnit: 0.01,
+              purchaseToBaseRatio: 1,
+              nutritionFoodMappings: [
+                {
+                  isPrimary: true,
+                  nutritionFoodId: 'nf-bokchoy',
+                  nutritionFood: {
+                    id: 'nf-bokchoy',
+                    name: '小白菜（生）',
+                    status: 'VERIFIED',
+                    preparationState: 'RAW',
+                  },
+                },
+              ],
+            },
+            {
+              id: 'ing-shanghaiqing',
+              name: '上海青',
+              type: 'FOOD',
+              currentPricePerPurchaseUnit: 0.01,
+              purchaseToBaseRatio: 1,
+              nutritionFoodMappings: [
+                {
+                  isPrimary: true,
+                  nutritionFoodId: 'nf-bokchoy',
+                  nutritionFood: {
+                    id: 'nf-bokchoy',
+                    name: '小白菜（生）',
+                    status: 'VERIFIED',
+                    preparationState: 'RAW',
+                  },
+                },
+              ],
+            },
+          ]),
+        },
+      };
+      const catalog = new RecipeCatalogPort(prisma);
+      const outcome = await executeTool(
+        'propose_catalog_starter',
+        {
+          catalogMode: 'ROUTINE',
+          summary: '共享档案叶菜测试',
+          items: [
+            {
+              name: '上海青',
+              ingredientId: 'ing-shanghaiqing',
+              nutritionFoodId: 'nf-bokchoy',
+              category11: '抗炎抗氧化蔬果',
+              reason: '共用小白菜档案',
+            },
+          ],
+        },
+        {
+          port: {} as any,
+          catalog,
+          knowledge: {} as any,
+          onAsk: jest.fn(),
+        },
+      );
+      expect(outcome.ok).toBe(true);
+      expect((outcome.data as any).selection.items[0]).toMatchObject({
+        ingredientId: 'ing-shanghaiqing',
+        nutritionFoodId: 'nf-bokchoy',
+      });
+    });
   });
 
   describe('confirmCatalogStarter', () => {
@@ -878,6 +953,68 @@ describe('Task 4: Life-Stage Family, propose_catalog_starter, record_working_tar
       expect(tightenOutcome.ok).toBe(false);
       expect(tightenOutcome.error?.code).toBe('CONFLICTS_WITH_CONFIRMED_PLAN');
       expect(tightenOutcome.error?.message).toContain('revise_plan');
+    });
+
+    it('rejects PERCENT_DM with mg/ug/IU or trace mineral in record_working_targets and accepts PER_KG_DM', async () => {
+      const badOutcome = await executeTool(
+        'record_working_targets',
+        {
+          targets: [
+            {
+              key: 'zinc',
+              label: '锌',
+              min: 100,
+              max: 200,
+              unit: 'PERCENT_DM',
+              nutrientUnit: 'mg',
+              basis: '皮肤支持',
+            },
+          ],
+        },
+        {
+          port: {} as any,
+          catalog: {} as any,
+          knowledge: {} as any,
+          onAsk: jest.fn(),
+          hasConfirmedPlan: false,
+          plan: null,
+          workingTargets: [],
+        } as any,
+      );
+      expect(badOutcome.ok).toBe(false);
+      expect(badOutcome.error?.message).toMatch(/PER_KG_DM/);
+
+      const goodOutcome = await executeTool(
+        'record_working_targets',
+        {
+          targets: [
+            {
+              key: 'zinc',
+              label: '锌',
+              min: 100,
+              max: 200,
+              unit: 'PER_KG_DM',
+              nutrientUnit: 'mg',
+              basis: '皮肤支持',
+            },
+          ],
+        },
+        {
+          port: {} as any,
+          catalog: {} as any,
+          knowledge: {} as any,
+          onAsk: jest.fn(),
+          hasConfirmedPlan: false,
+          plan: null,
+          workingTargets: [],
+        } as any,
+      );
+      expect(goodOutcome.ok).toBe(true);
+      expect((goodOutcome.data as any).workingTargets[0]).toMatchObject({
+        key: 'zinc',
+        unit: 'PER_KG_DM',
+        nutrientUnit: 'mg',
+      });
     });
   });
 

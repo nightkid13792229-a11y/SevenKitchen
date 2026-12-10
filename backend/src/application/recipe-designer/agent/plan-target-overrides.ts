@@ -3,18 +3,21 @@ import type {
   AssessmentTargetOverride,
   FediafAssessmentTarget,
 } from '../../../domain/recipe-designer/types';
-import { convertNutrientValue } from '../../../domain/recipe-designer/unit-conversion';
-import type { AgentNutritionPlan, AgentPlanConstraint } from './propose-plan';
+import {
+  convertNutrientValue,
+  normalizeNutrientUnit,
+} from '../../../domain/recipe-designer/unit-conversion';
+import {
+  canonicalNutrientKey,
+  type AgentNutritionPlan,
+  type AgentPlanConstraint,
+} from './propose-plan';
 
 const KEY_ALIASES: Record<string, string[]> = {
   fat: ['fat', 'crudeFat'],
-  crudeFat: ['fat', 'crudeFat'],
   protein: ['protein', 'crudeProtein'],
-  crudeProtein: ['protein', 'crudeProtein'],
   fiber: ['fiber', 'crudeFiber'],
-  crudeFiber: ['fiber', 'crudeFiber'],
   carbohydrate: ['carbohydrate', 'nfe'],
-  nfe: ['carbohydrate', 'nfe'],
   sodium: ['sodium'],
   calcium: ['calcium'],
   phosphorus: ['phosphorus'],
@@ -143,7 +146,12 @@ function buildConstraintTargetOverrides(
     let basis: 'DM' | 'PER_1000_KCAL';
     let factor = 1;
     if (unit === 'PERCENT_DM') {
+      // 读时保持向后兼容：历史持久化的 PERCENT_DM + mg/ug/IU 按原每 100g DM 口径读取不抛异常。
       basis = 'DM';
+    } else if (unit === 'PER_KG_DM') {
+      basis = 'DM';
+      // 每千克干物质 -> 评估引擎每 100g 干物质精确乘以 0.1
+      factor = 0.1;
     } else if (unit === 'PER_1000_KCAL') {
       basis = 'PER_1000_KCAL';
     } else if (unit === 'PER_MJ') {
@@ -158,9 +166,12 @@ function buildConstraintTargetOverrides(
       continue;
     }
 
-    const aliases = KEY_ALIASES[constraint.key] ?? [constraint.key];
-    const candidates = targets.filter((target) =>
-      aliases.includes(target.nutrientKey),
+    const canonKey = canonicalNutrientKey(constraint.key);
+    const aliases = KEY_ALIASES[canonKey] ?? [canonKey, constraint.key];
+    const candidates = targets.filter(
+      (target) =>
+        aliases.includes(target.nutrientKey) ||
+        canonicalNutrientKey(target.nutrientKey) === canonKey,
     );
     if (candidates.length === 0) {
       unsupported.push({
@@ -214,15 +225,24 @@ function buildConstraintTargetOverrides(
       continue;
     }
 
+    const rawRangeText =
+      rawMin !== null && rawMax !== null
+        ? `${rawMin}–${rawMax}`
+        : rawMin !== null
+          ? `≥ ${rawMin}`
+          : rawMax !== null
+            ? `≤ ${rawMax}`
+            : undefined;
+    const normPlanUnit = normalizeNutrientUnit(planUnit);
+    const isMicroPlanUnit =
+      normPlanUnit === 'mg' || normPlanUnit === 'ug' || normPlanUnit === 'iu';
     const rawDryMatterLabel =
-      basis === 'DM'
-        ? rawMin !== null && rawMax !== null
-          ? `${rawMin}–${rawMax}% DM`
-          : rawMin !== null
-            ? `≥ ${rawMin}% DM`
-            : rawMax !== null
-              ? `≤ ${rawMax}% DM`
-              : undefined
+      basis === 'DM' && rawRangeText
+        ? unit === 'PER_KG_DM'
+          ? `${rawRangeText} ${planUnit}/kg DM`
+          : isMicroPlanUnit
+            ? `${rawRangeText} ${planUnit}/100g DM`
+            : `${rawRangeText}% DM`
         : undefined;
 
     const resolvedSource =

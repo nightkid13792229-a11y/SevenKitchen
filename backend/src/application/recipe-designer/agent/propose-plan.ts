@@ -10,16 +10,131 @@
  * 这里只做形状校验与归一化，不判断营养学对错。
  */
 import type { DeepSeekToolDefinition } from '../deepseek-tools-chat';
+import { normalizeNutrientUnit } from '../../../domain/recipe-designer/unit-conversion';
 import { AgentToolError } from './agent-types';
 import { stripEmptyPendingSectionFromRationale } from './ask-questions';
 import { isMedicationItem, stripMedicationSentences } from './medication';
+
+const CANONICAL_NUTRIENT_KEYS: Record<string, string> = {
+  fat: 'fat',
+  crudefat: 'fat',
+  protein: 'protein',
+  crudeprotein: 'protein',
+  fiber: 'fiber',
+  crudefiber: 'fiber',
+  solublefiber: 'solubleFiber',
+  insolublefiber: 'insolubleFiber',
+  carbohydrate: 'carbohydrate',
+  carbohydrates: 'carbohydrate',
+  nfe: 'carbohydrate',
+  calcium: 'calcium',
+  phosphorus: 'phosphorus',
+  sodium: 'sodium',
+  potassium: 'potassium',
+  magnesium: 'magnesium',
+  chloride: 'chloride',
+  iron: 'iron',
+  copper: 'copper',
+  zinc: 'zinc',
+  manganese: 'manganese',
+  selenium: 'selenium',
+  seleniumwetdiet: 'seleniumWetDiet',
+  seleniumdrydiet: 'seleniumDryDiet',
+  iodine: 'iodine',
+  vitamina: 'vitaminA',
+  vitamind: 'vitaminD',
+  vitamind3: 'vitaminD',
+  vitd: 'vitaminD',
+  vitd3: 'vitaminD',
+  vitamine: 'vitaminE',
+  vite: 'vitaminE',
+  vitamink: 'vitaminK',
+  vitaminc: 'vitaminC',
+  vitaminb1: 'vitaminB1',
+  vitaminb2: 'vitaminB2',
+  vitaminb3: 'vitaminB3',
+  vitaminb5: 'vitaminB5',
+  vitaminb6: 'vitaminB6',
+  vitaminb7: 'vitaminB7',
+  vitaminb9: 'vitaminB9',
+  vitaminb12: 'vitaminB12',
+  choline: 'choline',
+  taurine: 'taurine',
+  capratio: 'caPRatio',
+  calciumphosphorusratio: 'caPRatio',
+  linoleicacid: 'linoleicAcid',
+  alphalinolenicacid: 'alphaLinolenicAcid',
+  arachidonicacid: 'arachidonicAcid',
+  epadha: 'epaDha',
+  omega3: 'epaDha',
+  omega6omega3ratio: 'omega6Omega3Ratio',
+  methioninecystine: 'methionineCystine',
+  phenylalaninetyrosine: 'phenylalanineTyrosine',
+};
+
+const TRACE_OR_VITAMIN_CANONICAL_KEYS = new Set([
+  'zinc',
+  'copper',
+  'iron',
+  'manganese',
+  'selenium',
+  'seleniumWetDiet',
+  'seleniumDryDiet',
+  'iodine',
+  'choline',
+  'taurine',
+  'vitaminA',
+  'vitaminD',
+  'vitaminE',
+  'vitaminK',
+  'vitaminC',
+  'vitaminB1',
+  'vitaminB2',
+  'vitaminB3',
+  'vitaminB5',
+  'vitaminB6',
+  'vitaminB7',
+  'vitaminB9',
+  'vitaminB12',
+]);
+
+export function canonicalNutrientKey(key: string): string {
+  const raw = String(key ?? '').trim();
+  const compact = raw.toLowerCase().replace(/[\s_-]+/g, '');
+  return CANONICAL_NUTRIENT_KEYS[compact] ?? (compact || raw);
+}
+
+export function assertNoMisusedPercentDm(constraint: {
+  key: string;
+  label: string;
+  unit: string;
+  nutrientUnit?: string;
+}): void {
+  if (String(constraint.unit ?? '').trim().toUpperCase() !== 'PERCENT_DM') {
+    return;
+  }
+  const normNutrientUnit = normalizeNutrientUnit(constraint.nutrientUnit);
+  const canon = canonicalNutrientKey(constraint.key);
+  const isMicronutrientUnit =
+    normNutrientUnit === 'mg' ||
+    normNutrientUnit === 'ug' ||
+    normNutrientUnit === 'iu';
+  const isTraceOrVitamin =
+    TRACE_OR_VITAMIN_CANONICAL_KEYS.has(canon) || /^vitamin/i.test(canon);
+  if (isMicronutrientUnit || isTraceOrVitamin) {
+    throw new AgentToolError(
+      'INVALID_ARGUMENT',
+      `「${constraint.label}（${constraint.key}）」属于微量矿物质/维生素或以 ${constraint.nutrientUnit || 'mg/ug/IU'} 计量，严禁使用 PERCENT_DM（% DM 会把每千克数值错放成每百克 10 倍）；请改用 PER_KG_DM（每千克干物质，如 mg/kg DM）或 PER_1000_KCAL。`,
+    );
+  }
+}
 
 export interface AgentPlanConstraint {
   key: string;
   label: string;
   min: number | null;
   max: number | null;
-  /** PERCENT_DM / PER_1000_KCAL / PER_MJ / G_PER_DAY / OTHER */
+  /** PERCENT_DM / PER_KG_DM / PER_1000_KCAL / PER_MJ / G_PER_DAY / OTHER */
   unit: string;
   /**
    * 约束值的计量单位（g / mg / ug / IU）。
@@ -149,11 +264,14 @@ export const PROPOSE_PLAN_TOOL: DeepSeekToolDefinition = {
                 type: 'string',
                 enum: [
                   'PERCENT_DM',
+                  'PER_KG_DM',
                   'PER_1000_KCAL',
                   'PER_MJ',
                   'G_PER_DAY',
                   'OTHER',
                 ],
+                description:
+                  'PERCENT_DM=占干物质百分比(%/100g DM，仅宏量/常量矿物质/脂肪酸)；PER_KG_DM=每千克干物质(微量元素与维生素 mg/ug/IU per kg DM 必须用此项)；PER_1000_KCAL=每1000kcal ME；PER_MJ=每MJ ME',
               },
               basis: {
                 type: 'string',
@@ -359,7 +477,17 @@ export function normalizePlan(raw: unknown): AgentNutritionPlan {
   const constraints = rawConstraints.map((entry, index) =>
     normalizeConstraint(entry, index),
   );
+  const seenKeys = new Set<string>();
   for (const constraint of constraints) {
+    assertNoMisusedPercentDm(constraint);
+    const canon = canonicalNutrientKey(constraint.key);
+    if (seenKeys.has(canon)) {
+      throw new AgentToolError(
+        'INVALID_ARGUMENT',
+        `营养素「${constraint.label}（${constraint.key}）」在 constraints 中重复设置，请合并为一条约束`,
+      );
+    }
+    seenKeys.add(canon);
     if (
       constraint.min !== null &&
       constraint.max !== null &&

@@ -12,6 +12,8 @@ import { AgentToolError } from './agent-types';
 import {
   PROPOSE_PLAN_TOOL,
   assertNoGenericNrcOverride,
+  assertNoMisusedPercentDm,
+  canonicalNutrientKey,
   normalizePlan,
   type AgentNutritionPlan,
   type AgentPlanConstraint,
@@ -39,52 +41,6 @@ export interface CatalogStarterProposal extends AgentSelection {
     usedCount: number;
   }>;
   items: CatalogStarterProposalItem[];
-}
-
-const CANONICAL_NUTRIENT_KEYS: Record<string, string> = {
-  fat: 'fat',
-  crudefat: 'fat',
-  crude_fat: 'fat',
-  protein: 'protein',
-  crudeprotein: 'protein',
-  crude_protein: 'protein',
-  fiber: 'fiber',
-  crudefiber: 'fiber',
-  crude_fiber: 'fiber',
-  carbohydrate: 'carbohydrate',
-  carbohydrates: 'carbohydrate',
-  nfe: 'carbohydrate',
-  calcium: 'calcium',
-  phosphorus: 'phosphorus',
-  sodium: 'sodium',
-  potassium: 'potassium',
-  magnesium: 'magnesium',
-  iron: 'iron',
-  copper: 'copper',
-  zinc: 'zinc',
-  manganese: 'manganese',
-  selenium: 'selenium',
-  iodine: 'iodine',
-  vitamina: 'vitaminA',
-  vitamin_a: 'vitaminA',
-  vitamind: 'vitaminD',
-  vitamin_d: 'vitaminD',
-  vitamine: 'vitaminE',
-  vitamin_e: 'vitaminE',
-  capratio: 'caPRatio',
-  calciumphosphorusratio: 'caPRatio',
-  ca_p_ratio: 'caPRatio',
-  linoleicacid: 'linoleicAcid',
-  linoleic_acid: 'linoleicAcid',
-  epadha: 'epaDha',
-  epa_dha: 'epaDha',
-  omega3: 'epaDha',
-  omega_3: 'epaDha',
-};
-
-function canonicalNutrientKey(key: string): string {
-  const cleaned = String(key ?? '').trim().toLowerCase();
-  return CANONICAL_NUTRIENT_KEYS[cleaned] ?? cleaned;
 }
 
 function isRecord(value: unknown): value is Record<string, any> {
@@ -225,7 +181,14 @@ export const RECORD_WORKING_TARGETS_TOOL: DeepSeekToolDefinition = {
               max: { type: ['number', 'null'] },
               unit: {
                 type: 'string',
-                enum: ['PERCENT_DM', 'PER_1000_KCAL', 'PER_MJ', 'G_PER_DAY', 'OTHER'],
+                enum: [
+                  'PERCENT_DM',
+                  'PER_KG_DM',
+                  'PER_1000_KCAL',
+                  'PER_MJ',
+                  'G_PER_DAY',
+                  'OTHER',
+                ],
               },
               nutrientUnit: { type: 'string' },
               basis: { type: 'string', description: '说明营养师本次调整意图' },
@@ -399,9 +362,14 @@ export function normalizeWorkingTargetsInput(
       const label = readText(row.label, `targets[${index}].label`, 120);
       const unit = readText(row.unit, `targets[${index}].unit`, 40).toUpperCase();
       if (
-        !['PERCENT_DM', 'PER_1000_KCAL', 'PER_MJ', 'G_PER_DAY', 'OTHER'].includes(
-          unit,
-        )
+        ![
+          'PERCENT_DM',
+          'PER_KG_DM',
+          'PER_1000_KCAL',
+          'PER_MJ',
+          'G_PER_DAY',
+          'OTHER',
+        ].includes(unit)
       ) {
         throw new AgentToolError(
           'INVALID_ARGUMENT',
@@ -423,6 +391,7 @@ export function normalizeWorkingTargetsInput(
         );
       }
       const nutrientUnit = readOptionalText(row.nutrientUnit, 20);
+      assertNoMisusedPercentDm({ key, label, unit, nutrientUnit });
       const basis =
         readOptionalText(row.basis, 200) ?? '营养师本次设计期内部微调指定';
       return {
@@ -438,6 +407,18 @@ export function normalizeWorkingTargetsInput(
       };
     },
   );
+
+  const seenIncomingKeys = new Set<string>();
+  for (const incoming of normalizedIncoming) {
+    const canon = canonicalNutrientKey(incoming.key);
+    if (seenIncomingKeys.has(canon)) {
+      throw new AgentToolError(
+        'INVALID_ARGUMENT',
+        `营养素「${incoming.label}（${incoming.key}）」在 targets 中重复设置，请合并为一条`,
+      );
+    }
+    seenIncomingKeys.add(canon);
+  }
 
   const formalConstraints = options?.confirmedFormalPlan?.constraints ?? [];
   if (formalConstraints.length > 0) {

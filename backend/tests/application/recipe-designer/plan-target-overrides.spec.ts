@@ -163,4 +163,132 @@ describe('plan target overrides', () => {
     expect(result.overrides).toHaveLength(0);
     expect(result.unsupported[0]?.reason).toContain('不能换算');
   });
+
+  it('converts PER_KG_DM to PER_100G_DRY_MATTER with 0.1 factor (100-200 mg/kg DM -> 10-20 mg/100g DM)', () => {
+    const res = buildPlanTargetOverrides(
+      plan([
+        {
+          key: 'zinc',
+          label: '锌',
+          min: 100,
+          max: 200,
+          unit: 'PER_KG_DM',
+          nutrientUnit: 'mg',
+          basis: '',
+          source: 'SACN5',
+          hard: true,
+        },
+      ]),
+      [
+        {
+          nutrientKey: 'zinc',
+          label: '锌',
+          category: 'MINERAL',
+          expressionBasis: 'PER_100G_DRY_MATTER',
+          unit: 'mg',
+          minValue: 7.2,
+          maxValue: 22.7,
+          fieldPaths: ['minerals.zinc'],
+        },
+      ],
+    );
+    expect(res.overrides[0]).toMatchObject({
+      nutrientKey: 'zinc',
+      basis: 'DM',
+      minValue: 10,
+      maxValue: 20,
+      unit: 'mg',
+      rawDryMatterLabel: '100–200 mg/kg DM',
+    });
+  });
+
+  it('keeps read-time backwards compatibility for legacy persisted PERCENT_DM + mg rows without throwing', () => {
+    const res = buildPlanTargetOverrides(
+      plan([
+        {
+          key: 'copper',
+          label: '铜',
+          min: null,
+          max: 0.6,
+          unit: 'PERCENT_DM',
+          nutrientUnit: 'mg',
+          basis: '',
+          source: 'SACN5',
+          hard: true,
+        },
+      ]),
+      [
+        {
+          nutrientKey: 'copper',
+          label: '铜',
+          category: 'MINERAL',
+          expressionBasis: 'PER_100G_DRY_MATTER',
+          unit: 'mg',
+          minValue: 0.72,
+          maxValue: 2.8,
+          fieldPaths: ['minerals.copper'],
+        },
+      ],
+    );
+    expect(res.overrides[0]).toMatchObject({
+      nutrientKey: 'copper',
+      basis: 'DM',
+      maxValue: 0.6,
+      unit: 'mg',
+    });
+  });
+
+  it('matches underscore and camelCase nutrient keys like linoleic_acid and crude_protein', () => {
+    const res = buildPlanTargetOverrides(
+      plan([
+        {
+          key: 'linoleic_acid',
+          label: '亚油酸',
+          min: 1.5,
+          max: null,
+          unit: 'PERCENT_DM',
+          nutrientUnit: 'g',
+          basis: '',
+          source: 'FEDIAF',
+          hard: true,
+        },
+        {
+          key: 'crude_protein',
+          label: '粗蛋白',
+          min: 22,
+          max: null,
+          unit: 'PERCENT_DM',
+          nutrientUnit: 'g',
+          basis: '',
+          source: 'FEDIAF',
+          hard: true,
+        },
+      ]),
+      [
+        {
+          nutrientKey: 'linoleicAcid',
+          label: '亚油酸',
+          category: 'FATTY_ACID',
+          expressionBasis: 'PER_100G_DRY_MATTER',
+          unit: 'g',
+          minValue: 1.32,
+          maxValue: null,
+          fieldPaths: ['fattyAcids.linoleicAcid'],
+        },
+        {
+          nutrientKey: 'crudeProtein',
+          label: '粗蛋白',
+          category: 'MACRO',
+          expressionBasis: 'PER_100G_DRY_MATTER',
+          unit: 'g',
+          minValue: 18,
+          maxValue: null,
+          fieldPaths: ['macros.crudeProtein'],
+        },
+      ],
+    );
+    expect(res.overrides).toHaveLength(2);
+    expect(res.overrides[0]).toMatchObject({ nutrientKey: 'linoleicAcid', minValue: 1.5 });
+    expect(res.overrides[1]).toMatchObject({ nutrientKey: 'crudeProtein', minValue: 22 });
+  });
 });

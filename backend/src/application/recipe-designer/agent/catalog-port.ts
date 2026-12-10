@@ -46,11 +46,16 @@ export interface TaxonomyOverview {
 export interface TaxonomyKindView {
   kind: { code: string; name: string };
   total: number;
-  nodes: Array<{ id: string; path: string; seriesCount: number }>;
+  nodes: Array<{
+    id: string;
+    path: string;
+    definition: string;
+    seriesCount: number;
+  }>;
 }
 
 export interface TaxonomyMatchView {
-  matches: Array<{ id: string; path: string }>;
+  matches: Array<{ id: string; path: string; definition: string }>;
 }
 
 export interface PeerIngredientBrief {
@@ -78,19 +83,22 @@ export interface TaxonomyNodeSeriesEntry {
 }
 
 export interface TaxonomyNodeView {
-  node: { id: string; path: string };
+  node: { id: string; path: string; definition: string };
   total: number;
   series: TaxonomyNodeSeriesEntry[];
 }
 
+export interface EffectiveSeriesTaxonomyLink {
+  kindId: string;
+  kindCode: string;
+  kindName: string;
+  nodeId: string;
+  nodePath: string;
+  definition: string;
+}
+
 export interface SeriesShelfContext {
-  links: Array<{
-    kindId: string;
-    kindCode: string;
-    kindName: string;
-    nodeId: string;
-    nodePath: string;
-  }>;
+  links: EffectiveSeriesTaxonomyLink[];
   hasHealthNeed: boolean;
   peersByNode: Array<{
     nodeId: string;
@@ -147,6 +155,7 @@ export interface CatalogIngredientStatsResult {
     }>;
   }>;
   peerSeriesInSameNodes: SeriesShelfContext['peersByNode'];
+  excludedFoundationItems?: string[];
 }
 
 const STAGE_RANK = (stage: string | null | undefined): number => {
@@ -371,6 +380,7 @@ export class RecipeCatalogPort {
       select: {
         id: true,
         name: true,
+        definition: true,
         parent: { select: { name: true } },
       },
     });
@@ -387,6 +397,7 @@ export class RecipeCatalogPort {
       matches: nodes.map((node) => ({
         id: node.id,
         path: node.parent ? `${node.parent.name} / ${node.name}` : node.name,
+        definition: node.definition ?? '',
       })),
     };
   }
@@ -404,7 +415,7 @@ export class RecipeCatalogPort {
       this.prisma.recipeTaxonomyNode.findMany({
         where: { kindId: kind.id, status: 'ACTIVE' },
         orderBy: [{ parentId: 'asc' }, { sort: 'asc' }],
-        select: { id: true, name: true, parentId: true },
+        select: { id: true, name: true, definition: true, parentId: true },
         take: NODE_LIMIT,
       }),
       this.prisma.recipeSeriesTaxonomy.groupBy({
@@ -431,6 +442,7 @@ export class RecipeCatalogPort {
       nodes: nodes.map((node) => ({
         id: node.id,
         path: pathOf(node.id, node.parentId),
+        definition: node.definition ?? '',
         seriesCount: countByNode.get(node.id) ?? 0,
       })),
     };
@@ -442,6 +454,7 @@ export class RecipeCatalogPort {
       select: {
         id: true,
         name: true,
+        definition: true,
         parent: { select: { name: true } },
       },
     });
@@ -477,6 +490,7 @@ export class RecipeCatalogPort {
       node: {
         id: node.id,
         path: node.parent ? `${node.parent.name} / ${node.name}` : node.name,
+        definition: node.definition ?? '',
       },
       total,
       series: links.map((link) => {
@@ -507,98 +521,11 @@ export class RecipeCatalogPort {
     options?: { useEffectiveTaxonomy?: boolean },
   ): Promise<SeriesShelfContext> {
     const sid = String(seriesId ?? '').trim();
-    if (
-      !sid ||
-      typeof this.prisma.recipeSeriesTaxonomy?.findMany !== 'function'
-    ) {
-      return { links: [], peersByNode: [], hasHealthNeed: false };
-    }
-
-    const ownLinks = await this.prisma.recipeSeriesTaxonomy.findMany({
-      where: { seriesId: sid },
-      include: {
-        node: {
-          select: {
-            id: true,
-            name: true,
-            parent: { select: { name: true } },
-            kind: { select: { id: true, code: true, name: true } },
-          },
-        },
-      },
-    });
-
-    let links = ownLinks
-      .filter((link) => Boolean(link.node && link.node.kind))
-      .map((link) => ({
-        kindId: link.node.kind.id,
-        kindCode: link.node.kind.code,
-        kindName: link.node.kind.name,
-        nodeId: link.node.id,
-        nodePath: link.node.parent
-          ? `${link.node.parent.name} / ${link.node.name}`
-          : link.node.name,
-      }));
-
-    if (
-      options?.useEffectiveTaxonomy &&
-      typeof this.prisma.recipeSeries?.findUnique === 'function'
-    ) {
-      const seriesRow = await this.prisma.recipeSeries.findUnique({
-        where: { id: sid },
-        select: { businessStatus: true, releaseDraft: true },
-      });
-      if (seriesRow?.businessStatus === 'PUBLIC' && seriesRow.releaseDraft) {
-        const parsedDraft = parseSeriesReleaseDraft(seriesRow.releaseDraft);
-        const liveDraftLinks = links.map((link) => ({
-          kindId: link.kindId,
-          nodeId: link.nodeId,
-        }));
-        const resolved = resolveSeriesReleaseDraftApplied(
-          parsedDraft,
-          buildSeriesReleaseLiveValues({ taxonomy: liveDraftLinks }),
-        );
-        if (resolved.fields.includes('taxonomy')) {
-          const effectiveNodeIds = resolved.applied.taxonomy.map(
-            (item) => item.nodeId,
-          );
-          if (effectiveNodeIds.length === 0) {
-            links = [];
-          } else if (
-            typeof this.prisma.recipeTaxonomyNode?.findMany === 'function'
-          ) {
-            const effectiveNodes =
-              await this.prisma.recipeTaxonomyNode.findMany({
-                where: { id: { in: effectiveNodeIds } },
-                select: {
-                  id: true,
-                  name: true,
-                  parent: { select: { name: true } },
-                  kind: { select: { id: true, code: true, name: true } },
-                },
-              });
-            const nodeById = new Map(
-              effectiveNodes.map((node) => [node.id, node]),
-            );
-            links = resolved.applied.taxonomy
-              .map((item) => nodeById.get(item.nodeId))
-              .filter((node): node is NonNullable<typeof node> =>
-                Boolean(node && node.kind),
-              )
-              .map((node) => ({
-                kindId: node.kind.id,
-                kindCode: node.kind.code,
-                kindName: node.kind.name,
-                nodeId: node.id,
-                nodePath: node.parent
-                  ? `${node.parent.name} / ${node.name}`
-                  : node.name,
-              }));
-          }
-        }
-      }
-    }
-
+    const links = await loadEffectiveSeriesTaxonomyLinks(
+      this.prisma,
+      sid,
+      options,
+    );
     const hasHealthNeed = links.some((item) => item.kindCode === 'HEALTH_NEED');
 
     if (links.length === 0) {
@@ -1005,7 +932,7 @@ export class RecipeCatalogPort {
     }
 
     const overusedAlerts = [...usageMap.values()]
-      .filter((entry) => entry.usedCount > 0)
+      .filter((entry) => entry.usedCount > 0 && !isEdibleSaltName(entry.name))
       .sort(
         (a, b) =>
           b.usedCount - a.usedCount ||
@@ -1094,6 +1021,9 @@ export class RecipeCatalogPort {
       overusedAlerts,
       byCategory,
       peerSeriesInSameNodes,
+      excludedFoundationItems: [
+        '食用盐（基础钠氯来源，不作为差异化避坑项）',
+      ],
     };
   }
 
@@ -1491,4 +1421,107 @@ export async function loadSeriesIngredientSummaries(
   }
 
   return result;
+}
+
+/**
+ * 读取系列当前生效需求分类（含节点业务定义 definition）；
+ * 若已上架系列在 releaseDraft.taxonomy 有未发布调整且 useEffectiveTaxonomy=true，优先返回草稿生效分类。
+ */
+export async function loadEffectiveSeriesTaxonomyLinks(
+  prisma: PrismaService,
+  seriesId: string,
+  options?: { useEffectiveTaxonomy?: boolean },
+): Promise<EffectiveSeriesTaxonomyLink[]> {
+  const sid = String(seriesId ?? '').trim();
+  if (!sid || typeof prisma.recipeSeriesTaxonomy?.findMany !== 'function') {
+    return [];
+  }
+
+  const ownLinks = await prisma.recipeSeriesTaxonomy.findMany({
+    where: { seriesId: sid },
+    include: {
+      node: {
+        select: {
+          id: true,
+          name: true,
+          definition: true,
+          parent: { select: { name: true } },
+          kind: { select: { id: true, code: true, name: true } },
+        },
+      },
+    },
+  });
+
+  let links: EffectiveSeriesTaxonomyLink[] = ownLinks
+    .filter((link) => Boolean(link.node && link.node.kind))
+    .map((link) => ({
+      kindId: link.node.kind.id,
+      kindCode: link.node.kind.code,
+      kindName: link.node.kind.name,
+      nodeId: link.node.id,
+      nodePath: link.node.parent
+        ? `${link.node.parent.name} / ${link.node.name}`
+        : link.node.name,
+      definition: link.node.definition ?? '',
+    }));
+
+  if (
+    options?.useEffectiveTaxonomy &&
+    typeof prisma.recipeSeries?.findUnique === 'function'
+  ) {
+    const seriesRow = await prisma.recipeSeries.findUnique({
+      where: { id: sid },
+      select: { businessStatus: true, releaseDraft: true },
+    });
+    if (seriesRow?.businessStatus === 'PUBLIC' && seriesRow.releaseDraft) {
+      const parsedDraft = parseSeriesReleaseDraft(seriesRow.releaseDraft);
+      const liveDraftLinks = links.map((link) => ({
+        kindId: link.kindId,
+        nodeId: link.nodeId,
+      }));
+      const resolved = resolveSeriesReleaseDraftApplied(
+        parsedDraft,
+        buildSeriesReleaseLiveValues({ taxonomy: liveDraftLinks }),
+      );
+      if (resolved.fields.includes('taxonomy')) {
+        const effectiveNodeIds = resolved.applied.taxonomy.map(
+          (item) => item.nodeId,
+        );
+        if (effectiveNodeIds.length === 0) {
+          links = [];
+        } else if (typeof prisma.recipeTaxonomyNode?.findMany === 'function') {
+          const effectiveNodes = await prisma.recipeTaxonomyNode.findMany({
+            where: { id: { in: effectiveNodeIds } },
+            select: {
+              id: true,
+              name: true,
+              definition: true,
+              parent: { select: { name: true } },
+              kind: { select: { id: true, code: true, name: true } },
+            },
+          });
+          const nodeById = new Map(
+            effectiveNodes.map((node) => [node.id, node]),
+          );
+          links = resolved.applied.taxonomy
+            .map((item) => nodeById.get(item.nodeId))
+            .filter((node): node is NonNullable<typeof node> =>
+              Boolean(node && node.kind),
+            )
+            .map((node) => ({
+              kindId: node.kind.id,
+              kindCode: node.kind.code,
+              kindName: node.kind.name,
+              nodeId: node.id,
+              nodePath: node.parent
+                ? `${node.parent.name} / ${node.name}`
+                : node.name,
+              definition: node.definition ?? '',
+            }));
+        }
+      }
+    }
+  }
+
+  return links;
 }

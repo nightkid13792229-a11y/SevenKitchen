@@ -4,6 +4,7 @@ import {
   RECIPE_ITEM_CATEGORY_DISPLAY_ORDER,
   SUGGESTED_FOOD_CATEGORIES,
   classifyFoodCategory,
+  classifyOrderDiversityCategory,
   sortRecipeItemsByDisplayOrder,
   summarizeFoodCategoryCoverage,
   type FoodCategoryInput,
@@ -281,5 +282,11 @@ describe('summarizeFoodCategoryCoverage', () => {
       { category: 'SUPPLEMENT' },
     ]);
     expect(coverage.supplementCount).toBe(2);
+  });
+
+  it('classifies edible salt into 食用盐 but does not put spices like 姜黄粉 into 食用盐', () => {
+    expect(classifyOrderDiversityCategory({ name: '食用盐', category: 'SEASONING' })).toBe('食用盐');
+    expect(classifyOrderDiversityCategory({ name: '姜黄粉', category: 'SEASONING' })).toBeNull();
+    expect(classifyOrderDiversityCategory({ name: '肉桂粉', category: 'SEASONING' })).toBeNull();
   });
 });

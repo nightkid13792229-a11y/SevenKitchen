@@ -212,8 +212,17 @@ export interface LastConfirmedOrderPlanContext {
   semanticReviewed?: boolean;
 }
 
+export interface AgentDesignContextCatalogTaxonomyItem {
+  kindCode: string;
+  kindName: string;
+  nodeId: string;
+  nodePath: string;
+  definition: string;
+}
+
 export interface AgentDesignContext {
   mode: AgentDesignContextMode;
+  catalogTaxonomy?: AgentDesignContextCatalogTaxonomyItem[];
   order: AgentDesignContextOrder | null;
   dog: AgentDesignContextDog | null;
   medicalRecords: AgentDesignContextMedicalRecord[];

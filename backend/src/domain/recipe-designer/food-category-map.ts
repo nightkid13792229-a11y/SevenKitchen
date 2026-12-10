@@ -326,8 +326,12 @@ export function classifyOrderDiversityCategory(input: {
   category: FoodCategory;
 }): OrderDiversityCategory | null {
   if (input.category === 'SUPPLEMENT') return null;
-  if (isEdibleSaltName(input.name) || input.category === 'SEASONING') {
+  if (isEdibleSaltName(input.name)) {
     return '食用盐';
+  }
+  if (input.category === 'SEASONING') {
+    // 姜黄粉、肉桂粉、咖喱粉等香辛料/调味粉不混入「食用盐」类别
+    return null;
   }
   switch (input.category) {
     case 'PROTEIN':

@@ -148,4 +148,43 @@ describe('RecipeDesignerService.getAgentDesignContext', () => {
 
     expect(context.unavailableReason).toContain('订单不存在或已删除');
   });
+
+  it('populates catalogTaxonomy with node definition in CATALOG mode', async () => {
+    const prisma = {
+      ...basePrisma(),
+      recipeSeriesTaxonomy: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            kindId: 'k-health',
+            nodeId: 'n-tear',
+            node: {
+              id: 'n-tear',
+              name: '泪痕/红胡子',
+              definition: '毛发氧化友好，卟啉分泌友好。',
+              parent: { name: '皮肤毛发' },
+              kind: { id: 'k-health', code: 'HEALTH_NEED', name: '健康需求' },
+            },
+          },
+        ]),
+      },
+      recipeSeries: { findUnique: jest.fn().mockResolvedValue(null) },
+    };
+    const draft = {
+      id: 'draft-2',
+      customerDogId: null,
+      series: { id: 'series-2', designMode: 'CATALOG', orderId: null },
+    };
+
+    const service = createService(prisma, draft);
+    const context = await service.getAgentDesignContext('draft-2', {} as any);
+    expect(context.catalogTaxonomy).toEqual([
+      {
+        kindCode: 'HEALTH_NEED',
+        kindName: '健康需求',
+        nodeId: 'n-tear',
+        nodePath: '皮肤毛发 / 泪痕/红胡子',
+        definition: '毛发氧化友好，卟啉分泌友好。',
+      },
+    ]);
+  });
 });

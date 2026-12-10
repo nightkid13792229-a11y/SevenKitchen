@@ -473,4 +473,168 @@ describe('RecipeCatalogPort.getCatalogIngredientStats & read_catalog_ingredient_
     });
     expect(outcome.summary).toContain('1');
   });
+
+  it('excludes 食用盐 from overusedAlerts and excludes 姜黄粉 from 食用盐 underusedCandidates', async () => {
+    const ingSalt = {
+      id: 'ing-salt',
+      name: '食用盐',
+      type: 'FOOD',
+      procurementEnabled: false,
+      currentPricePerPurchaseUnit: 0.01,
+      purchaseToBaseRatio: 1,
+      properties: { cfct_class: '调味品类' },
+      nutritionFoodMappings: [
+        {
+          isPrimary: true,
+          nutritionFoodId: 'nf-salt',
+          nutritionFood: {
+            id: 'nf-salt',
+            name: '食用盐',
+            displayNameZh: '食用盐',
+            category: 'OTHER',
+            preparationState: 'RAW',
+            status: 'VERIFIED',
+          },
+        },
+      ],
+    };
+    const ingTurmeric = {
+      id: 'ing-turmeric',
+      name: '姜黄粉',
+      type: 'FOOD',
+      procurementEnabled: false,
+      currentPricePerPurchaseUnit: 0.02,
+      purchaseToBaseRatio: 1,
+      properties: { cfct_class: '调味品类' },
+      nutritionFoodMappings: [
+        {
+          isPrimary: true,
+          nutritionFoodId: 'nf-turmeric',
+          nutritionFood: {
+            id: 'nf-turmeric',
+            name: '姜黄粉',
+            displayNameZh: '姜黄粉',
+            category: 'OTHER',
+            preparationState: 'RAW',
+            status: 'VERIFIED',
+          },
+        },
+      ],
+    };
+
+    const prisma = makePrisma({
+      seriesFindMany: Array.from({ length: 25 }, (_, i) => ({
+        id: `s-pub-${i}`,
+        businessStatus: 'PUBLIC',
+      })),
+      recipeFindMany: Array.from({ length: 25 }, (_, i) => ({
+        seriesId: `s-pub-${i}`,
+        seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+        updatedAt: new Date('2026-12-01T00:00:00Z'),
+        items: [
+          {
+            ingredientId: 'ing-salt',
+            ingredient: {
+              id: 'ing-salt',
+              name: '食用盐',
+              type: 'FOOD',
+              properties: { cfct_class: '调味品类' },
+            },
+            nutritionFood: {
+              category: 'OTHER',
+              name: '食用盐',
+              displayNameZh: '食用盐',
+            },
+          },
+          {
+            ingredientId: 'ing-carrot',
+            ingredient: {
+              id: 'ing-carrot',
+              name: '胡萝卜',
+              type: 'FOOD',
+              properties: { cfct_class: '蔬菜类及制品' },
+            },
+            nutritionFood: {
+              category: 'VEGETABLE',
+              name: '胡萝卜',
+              displayNameZh: '胡萝卜',
+            },
+          },
+        ],
+      })),
+      designRecipeFindMany: [],
+    });
+    prisma.ingredient.findMany.mockResolvedValue([ingSalt, ingTurmeric, ingCarrot]);
+
+    const port = new RecipeCatalogPort(prisma);
+    const stats = await port.getCatalogIngredientStats();
+    expect(stats.overusedAlerts.some((item) => item.name === '食用盐')).toBe(false);
+    expect(stats.excludedFoundationItems).toEqual([
+      '食用盐（基础钠氯来源，不作为差异化避坑项）',
+    ]);
+    const saltGroup = stats.byCategory.find((g) => g.category11 === '食用盐');
+    expect(saltGroup?.underusedCandidates.some((c) => c.name === '姜黄粉')).toBe(false);
+  });
+
+  it('includes RecipeTaxonomyNode.definition in getSeriesShelfContext and readNode/readKind/readByName', async () => {
+    const prisma = {
+      recipeSeriesTaxonomy: {
+        count: jest.fn().mockResolvedValue(0),
+        findMany: jest.fn(async ({ where }: any) => {
+          if (where?.seriesId === 'series-1') {
+            return [
+              {
+                kindId: 'k-health',
+                nodeId: 'n-tear',
+                node: {
+                  id: 'n-tear',
+                  name: '泪痕/红胡子',
+                  definition: '毛发氧化友好，卟啉分泌友好。',
+                  parent: { name: '皮肤毛发' },
+                  kind: { id: 'k-health', code: 'HEALTH_NEED', name: '健康需求' },
+                },
+              },
+            ];
+          }
+          return [];
+        }),
+      },
+      recipeTaxonomyNode: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'n-tear',
+          name: '泪痕/红胡子',
+          definition: '毛发氧化友好，卟啉分泌友好。',
+          parent: { name: '皮肤毛发' },
+        }),
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'n-tear',
+            name: '泪痕/红胡子',
+            definition: '毛发氧化友好，卟啉分泌友好。',
+            parentId: 'n-skin',
+            parent: { name: '皮肤毛发' },
+          },
+        ]),
+      },
+      recipeTaxonomyKind: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'k-health',
+          code: 'HEALTH_NEED',
+          name: '健康需求',
+        }),
+      },
+      recipeSeries: { findUnique: jest.fn().mockResolvedValue(null) },
+    } as any;
+    prisma.recipeSeriesTaxonomy.groupBy = jest.fn().mockResolvedValue([]);
+
+    const port = new RecipeCatalogPort(prisma);
+    const ctx = await port.getSeriesShelfContext('series-1');
+    expect(ctx.links[0].definition).toBe('毛发氧化友好，卟啉分泌友好。');
+
+    const nodeView = await port.read({ nodeId: 'n-tear' });
+    expect((nodeView as any).node.definition).toBe('毛发氧化友好，卟啉分泌友好。');
+
+    const kindView = await port.read({ kind: 'HEALTH_NEED' });
+    expect((kindView as any).nodes[0].definition).toBe('毛发氧化友好，卟啉分泌友好。');
+  });
 });

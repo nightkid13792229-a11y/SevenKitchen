@@ -497,6 +497,11 @@ export function summarizeDesignContext(context: AgentDesignContext): string {
     parts.push(`订单定制 ${orderNo}，狗狗 ${dogName}`);
   } else {
     parts.push('产品线设计（不绑定订单/狗狗）');
+    if (context.catalogTaxonomy?.length) {
+      parts.push(
+        `定位分类：${context.catalogTaxonomy.map((t) => `${t.kindName}=${t.nodePath}`).join('、')}`,
+      );
+    }
   }
 
   if (context.unavailableReason) {

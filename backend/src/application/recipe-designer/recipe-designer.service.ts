@@ -1,4 +1,5 @@
 import { CoverTrashService } from './cover-trash.service';
+import { loadEffectiveSeriesTaxonomyLinks } from './agent/catalog-port';
 import {
   BadRequestException,
   ConflictException,
@@ -15847,8 +15848,26 @@ export class RecipeDesignerService {
       });
     }
 
+    const catalogTaxonomy =
+      mode === 'CATALOG' && series?.id
+        ? (
+            await loadEffectiveSeriesTaxonomyLinks(
+              this.prisma,
+              String(series.id),
+              { useEffectiveTaxonomy: true },
+            )
+          ).map((item) => ({
+            kindCode: item.kindCode,
+            kindName: item.kindName,
+            nodeId: item.nodeId,
+            nodePath: item.nodePath,
+            definition: item.definition,
+          }))
+        : undefined;
+
     return {
       mode,
+      ...(catalogTaxonomy ? { catalogTaxonomy } : {}),
       order,
       dog,
       medicalRecords,

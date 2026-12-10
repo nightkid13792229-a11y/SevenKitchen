@@ -50,7 +50,7 @@ const props = withDefaults(
   },
 )
 
-const PATHS: Record<SynergyIconName, string> = {
+const STATIC_PATHS: Record<Exclude<SynergyIconName, 'alert'>, string> = {
   scale:
     '<rect x="3" y="4" width="18" height="17" rx="3.5"/><path d="M 8 10.5 a 4 4 0 0 1 8 0"/><path d="m 12 11 l 2 -2.2"/><path d="M 8 17 h 8"/>',
   flame:
@@ -85,12 +85,17 @@ const PATHS: Record<SynergyIconName, string> = {
   undo:
     '<path d="M 9 14 L 4 9 l 5 -5"/><path d="M 4 9 h 10.5 a 5.5 5.5 0 0 1 0 11 H 11"/>',
   chevron: '<path d="M 9 6 l 6 6 l -6 6"/>',
-  alert:
-    '<circle cx="12" cy="12" r="9"/><path d="M 12 7.5 v 5.5"/><circle cx="12" cy="16.5" r="0.6" fill="currentColor"/>',
   target:
     '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.2"/>',
   pause: '<path d="M 9 6.5 v 11 M 15 6.5 v 11"/>',
   play: '<path d="M 7.5 5.5 l 10 6.5 l -10 6.5 V 5.5 z"/>',
+}
+
+function resolveIconBody(name: SynergyIconName, color: string): string {
+  if (name === 'alert') {
+    return `<circle cx="12" cy="12" r="9"/><path d="M 12 7.5 v 5.5"/><circle cx="12" cy="16.5" r="0.6" fill="${color}"/>`
+  }
+  return STATIC_PATHS[name] || ''
 }
 
 const sizeStyle = computed(() =>
@@ -98,10 +103,10 @@ const sizeStyle = computed(() =>
 )
 
 const src = computed(() => {
-  const body = PATHS[props.name]
+  const body = resolveIconBody(props.name, props.color)
   if (!body) return ''
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${props.color}" stroke-width="${props.strokeWidth}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`
-  return `data:image/svg+xml,${encodeURIComponent(svg)}`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${props.color}" stroke-width="${props.strokeWidth}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 })
 </script>
 

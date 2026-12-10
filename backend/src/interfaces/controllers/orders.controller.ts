@@ -1056,6 +1056,8 @@ export class OrdersController {
         targetProductionDate: null,
         items: requestDto.items,
         addressId: requestDto.addressId,
+        useBaselineEnergy: requestDto.useBaselineEnergy,
+        repurchaseOrderId: requestDto.repurchaseOrderId,
       });
 
       console.log(`[${correlationId}] Pricing preview success`, {

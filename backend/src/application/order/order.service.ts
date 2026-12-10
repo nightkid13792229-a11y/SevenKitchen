@@ -189,6 +189,10 @@ export interface CreateOrderDraftDto {
    * 所以必须在下单请求里单独带进来。
    */
   customerNote?: string | null;
+  /** 是否暂按原档案维持热量试算（撤回本次体重计划覆盖 / 复购撤回上次） */
+  useBaselineEnergy?: boolean;
+  /** 复购来源订单 ID（用于「撤回上次」按原单克重核算周期折扣） */
+  repurchaseOrderId?: string;
 }
 
 export interface CreateOrderItemDto {
@@ -2045,11 +2049,10 @@ export class OrderService {
         await this.loadDogBreed(dog.breedId),
       );
 
-      // 计划生效时按计划能量换算（阶段 D3）
-      const finalKcal = await this.resolvePlanAwareFinalKcal(
-        dog.id,
-        dogCalcResult,
-      );
+      // 计划生效时按计划能量换算（阶段 D3）；撤回覆盖时按原算法维持能量
+      const finalKcal = dto.useBaselineEnergy
+        ? dogCalcResult.finalFoodKcal
+        : await this.resolvePlanAwareFinalKcal(dog.id, dogCalcResult);
 
       // Calculate dailyIntakeG = finalFoodKcal / (energyDensityKcalPerKg / 1000)
       // Formula: dailyIntakeG = (finalFoodKcal / energyDensityKcalPerKg) * 1000
@@ -2585,7 +2588,8 @@ export class OrderService {
     // Use frontend-provided cycleDays and dailyIntakeG if available
     const days = itemDto.cycleDays ?? packageInput.packageCount;
     const dailyG = itemDto.dailyIntakeG ?? packageInput.quantityG / days;
-    const expectedDailyIntakeG = await this.computeDogDailyIntakeForRecipe(
+    const expectedDailyIntakeG = await this.resolveExpectedDailyIntakeForPricing(
+      dto,
       dog,
       recipe,
     );
@@ -3103,11 +3107,49 @@ export class OrderService {
     }
   }
 
+  private async resolveExpectedDailyIntakeForPricing(
+    dto: CreateOrderDraftDto,
+    dog: Dog,
+    recipe: { id?: string; energyDensityKcalPerKg?: number | null },
+  ): Promise<number | null> {
+    if (dto.useBaselineEnergy === true && dto.repurchaseOrderId) {
+      const sourceOrder = await this.orderRepository
+        .findById(dto.repurchaseOrderId)
+        .catch(() => null);
+      if (sourceOrder && sourceOrder.customerId === dto.customerId) {
+        const matchedItem =
+          sourceOrder.items?.find(
+            (item) =>
+              item.dogId === dog.id &&
+              (!recipe.id || item.recipeSnapshot?.id === recipe.id),
+          ) ??
+          sourceOrder.items?.find(
+            (item) => !recipe.id || item.recipeSnapshot?.id === recipe.id,
+          ) ??
+          sourceOrder.items?.[0];
+        const prevDaily = Number(matchedItem?.dailyIntakeG);
+        if (Number.isFinite(prevDaily) && prevDaily > 0) {
+          return prevDaily;
+        }
+      }
+    }
+    return this.computeDogDailyIntakeForRecipe(
+      dog,
+      recipe,
+      dto.useBaselineEnergy === true,
+    );
+  }
+
   private async computeDogDailyIntakeForRecipe(
     dog: Dog,
     recipe: { energyDensityKcalPerKg?: number | null },
+    useBaselineEnergy = false,
   ): Promise<number | null> {
-    const detail = await this.computeDogDailyIntakeDetailForRecipe(dog, recipe, false);
+    const detail = await this.computeDogDailyIntakeDetailForRecipe(
+      dog,
+      recipe,
+      useBaselineEnergy,
+    );
     return detail ? detail.dailyIntakeG : null;
   }
 

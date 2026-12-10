@@ -18,7 +18,42 @@ export type WeightGoalReminderTriggerType =
   | 'ACTIVE_7D'
   | 'MAINTENANCE_15D'
   | 'PRE_PAUSE_7W'
-  | 'AUTO_PAUSED_8W';
+  | 'AUTO_PAUSED_8W'
+  | 'MAINTENANCE_COMPLETED';
+
+export async function resolveWeightGoalTemplateId(
+  prisma: Pick<PrismaService, 'globalConfig' | 'supplementShopConfig'>,
+): Promise<string | null> {
+  const [globalConfig, shopConfig] = await Promise.all([
+    prisma.globalConfig
+      ?.findUnique?.({
+        where: { id: 'singleton' },
+        select: {
+          wechatTemplateWeightReminder: true,
+          wechatTemplateVaccineReminder: true,
+        },
+      })
+      ?.catch(() => null) ?? Promise.resolve(null),
+    prisma.supplementShopConfig
+      ?.findUnique?.({
+        where: { id: 'singleton' },
+        select: { wechatTemplateScheduled: true },
+      })
+      ?.catch(() => null) ?? Promise.resolve(null),
+  ]);
+
+  const candidates = [
+    globalConfig?.wechatTemplateWeightReminder,
+    process.env.WECHAT_TEMPLATE_WEIGHT_REMINDER,
+    globalConfig?.wechatTemplateVaccineReminder,
+    shopConfig?.wechatTemplateScheduled,
+  ];
+  for (const raw of candidates) {
+    const trimmed = String(raw || '').trim();
+    if (trimmed) return trimmed;
+  }
+  return null;
+}
 
 export function getBeijingDateAndHour(now: Date): {
   dateText: string;
@@ -92,35 +127,7 @@ export class WeightGoalReminderService {
   ) {}
 
   async resolveTemplateId(): Promise<string | null> {
-    const [globalConfig, shopConfig] = await Promise.all([
-      this.prisma.globalConfig
-        ?.findUnique({
-          where: { id: 'singleton' },
-          select: {
-            wechatTemplateWeightReminder: true,
-            wechatTemplateVaccineReminder: true,
-          },
-        })
-        .catch(() => null),
-      this.prisma.supplementShopConfig
-        ?.findUnique({
-          where: { id: 'singleton' },
-          select: { wechatTemplateScheduled: true },
-        })
-        .catch(() => null),
-    ]);
-
-    const candidates = [
-      globalConfig?.wechatTemplateWeightReminder,
-      process.env.WECHAT_TEMPLATE_WEIGHT_REMINDER,
-      globalConfig?.wechatTemplateVaccineReminder,
-      shopConfig?.wechatTemplateScheduled,
-    ];
-    for (const raw of candidates) {
-      const trimmed = String(raw || '').trim();
-      if (trimmed) return trimmed;
-    }
-    return null;
+    return resolveWeightGoalTemplateId(this.prisma);
   }
 
   async runHourlyChecks(options?: {
@@ -179,7 +186,7 @@ export class WeightGoalReminderService {
         const anchorDate = plan.lastWeighInDate ?? plan.startDate;
         const cycleDays = resolveWeighInCycleDays(plan.status);
 
-        // 1. 维持期满 3 个月 -> 自动结束
+        // 1. 维持期满 3 个月 -> 自动结束，并发送祝贺站内信与写结项记录
         if (
           plan.status === WeightGoalPlanStatus.MAINTENANCE &&
           shouldCompleteMaintenance({
@@ -197,6 +204,13 @@ export class WeightGoalReminderService {
             },
           });
           completedMaintenance += 1;
+          const completionSent = await this.recordMaintenanceCompletion({
+            plan,
+            dog,
+            dateText,
+            now,
+          }).catch(() => false);
+          if (completionSent) sentInApp += 1;
           continue;
         }
 
@@ -219,7 +233,7 @@ export class WeightGoalReminderService {
             },
           });
           autoPaused += 1;
-          await this.dispatchReminder({
+          const dispatch = await this.dispatchReminder({
             plan,
             dog,
             triggerType: 'AUTO_PAUSED_8W',
@@ -228,7 +242,17 @@ export class WeightGoalReminderService {
             templateId,
             dateText,
             now,
-          }).catch(() => undefined);
+          }).catch(() => null);
+          if (dispatch && !dispatch.deduped) {
+            if (dispatch.inAppOk) sentInApp += 1;
+            if (dispatch.wechatOk) sentWechat += 1;
+            if (dispatch.nextWechatQuota !== Number(plan.remindWechatQuota ?? 0)) {
+              await this.prisma.weightGoalPlan.update({
+                where: { id: plan.id },
+                data: { remindWechatQuota: dispatch.nextWechatQuota },
+              });
+            }
+          }
           continue;
         }
 
@@ -346,6 +370,60 @@ export class WeightGoalReminderService {
     };
   }
 
+  private async recordMaintenanceCompletion(params: {
+    plan: any;
+    dog: {
+      id: string;
+      name: string;
+      ownerId: string;
+    };
+    dateText: string;
+    now: Date;
+  }): Promise<boolean> {
+    const { plan, dog, dateText, now } = params;
+    const existing = await this.prisma.weightGoalReminderLog
+      .findUnique({
+        where: {
+          planId_triggerType_triggerKey: {
+            planId: plan.id,
+            triggerType: 'MAINTENANCE_COMPLETED',
+            triggerKey: dateText,
+          },
+        },
+      })
+      .catch(() => null);
+    if (existing) {
+      return false;
+    }
+
+    const dogName = dog.name?.trim() || '宝贝';
+    const dirLabel = plan.direction === 'GAIN' ? '增重' : '减重';
+    const inAppOk = await this.customerMessageService.send({
+      customerId: dog.ownerId,
+      category: 'HEALTH',
+      title: `【${dogName}】恭喜顺利完成 3 个月维持期，计划已圆满结项`,
+      body: `${dogName}已完成${dirLabel}目标并顺利度过 3 个月维持巩固期（目标体重 ${plan.targetWeightKg} kg），系统已自动结项并恢复日常维持热量。今后也欢迎继续记录体重追踪体态。`,
+      linkType: 'WEIGHT',
+      linkId: dog.id,
+    });
+
+    await this.prisma.weightGoalReminderLog.create({
+      data: {
+        customerId: dog.ownerId,
+        dogId: dog.id,
+        planId: plan.id,
+        triggerType: 'MAINTENANCE_COMPLETED',
+        triggerKey: dateText,
+        inAppSent: inAppOk,
+        wechatSent: false,
+        wechatError: null,
+        sentAt: now,
+      },
+    });
+
+    return inAppOk;
+  }
+
   private async dispatchReminder(params: {
     plan: any;
     dog: {
@@ -424,34 +502,37 @@ export class WeightGoalReminderService {
       nextWechatQuota > 0
     ) {
       try {
-        const hourStr = String(
-          typeof plan.remindHour === 'number' ? plan.remindHour : 9,
-        ).padStart(2, '0');
+        const rawHour =
+          typeof plan.remindHour === 'number' && Number.isFinite(plan.remindHour)
+            ? Math.round(plan.remindHour)
+            : 9;
+        const safeHour = Math.min(23, Math.max(0, rawHour));
+        const hourStr = String(safeHour).padStart(2, '0');
         const result = await this.wechatService.sendSubscriptionMessage({
           touser: dog.owner.wechatOpenid,
           template_id: templateId,
           page: `pages/dog-profile-health/index?dogId=${dog.id}&tab=weight`,
           data: {
-            thing1: { value: (dog.name || '宝贝').slice(0, 20) },
+            thing1: { value: (dog.name?.trim() || '宝贝').slice(0, 20) },
             thing2: { value: copy.wechatType },
             time3: { value: `${dateText} ${hourStr}:00:00` },
             thing4: { value: copy.wechatNote },
           },
         });
-        if (result && result.success === false) {
-          const msg = String(result.error || 'wechat subscribe send failed');
-          wechatError = msg.slice(0, 240);
-          if (msg.includes('43101')) {
-            nextWechatQuota = 0;
-          }
-        } else {
+        if (result?.success === true) {
           wechatOk = true;
           nextWechatQuota = Math.max(0, nextWechatQuota - 1);
+        } else {
+          const msg = String(result?.error || 'wechat subscribe send failed');
+          wechatError = msg.slice(0, 240);
+          if (/43101|refuse/i.test(msg)) {
+            nextWechatQuota = 0;
+          }
         }
       } catch (err) {
         const msg = String((err as Error)?.message || err || 'unknown');
         wechatError = msg.slice(0, 240);
-        if (msg.includes('43101')) {
+        if (/43101|refuse/i.test(msg)) {
           nextWechatQuota = 0;
         }
       }

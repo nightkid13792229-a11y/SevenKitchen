@@ -1699,6 +1699,7 @@ function buildBuyAgainQueryPairs(
   return buildRepurchaseQueryPairs({
     recipeId,
     dogId: firstItem?.dogId || firstItem?.dog?.id || '',
+    sourceOrderId: order.id,
     packageCount: getRepurchasePackageCount(firstItem),
     packageSpecG: getRepurchasePackageSpecG(firstItem),
     packagePlan: firstItem?.packagePlan,

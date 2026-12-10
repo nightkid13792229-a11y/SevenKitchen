@@ -4,13 +4,16 @@
     <WeightSynergyBanner
       :visible="weightBannerVisible"
       :recalled="recalledWeightPlan"
+      :mode="weightBannerMode"
       :direction="weightBannerDirection"
       :plan-kcal="weightBannerPlanKcal"
       :applied-daily-g="weightBannerAppliedDailyG"
       :baseline-daily-g="weightBannerBaselineDailyG"
       :undo-label="isOpenedSavedSheet ? '撤回旧单' : '撤回'"
       :baseline-hint="isOpenedSavedSheet ? '历史旧单热量' : '原档案热量'"
-      restore-label="恢复计划"
+      :baseline-compare-label="isOpenedSavedSheet ? '历史旧单' : '原参考'"
+      :show-plan-on-recalled="isOpenedSavedSheet"
+      :restore-label="weightBannerMode === 'RESTORED_ALGORITHM' ? '恢复日常热量' : '恢复计划'"
       @undo="recallSheetWeightPlan"
       @restore="restoreSheetWeightPlan"
     />
@@ -787,8 +790,10 @@ const diySheetHeaderBgImageUrl = ref('')
 const currentDiySheetId = ref('')
 const isOpenedSavedSheet = ref(false)
 const savedSheetHasFrozenSnapshot = ref(false)
+const savedSheetPlanMeta = ref<Record<string, any> | null>(null)
 const recalledWeightPlan = ref(false)
 const weightBannerVisible = ref(false)
+const weightBannerMode = ref<'PLAN' | 'RESTORED_ALGORITHM'>('PLAN')
 const weightBannerDirection = ref<string | null>(null)
 const weightBannerPlanKcal = ref<number | null>(null)
 const weightBannerAppliedDailyG = ref<number | null>(null)
@@ -1479,6 +1484,10 @@ async function loadSavedSheetSelections(sheetId: string) {
     const res: any = await fetchDiySheetById(sheetId)
     if (res?.code === 0 && res.data) {
       savedSheetHasFrozenSnapshot.value = Boolean(res.data.snapshot)
+      savedSheetPlanMeta.value =
+        res.data.planMeta && typeof res.data.planMeta === 'object'
+          ? (res.data.planMeta as Record<string, any>)
+          : null
       if (!oldSheetSnapshot.value) {
         oldSheetSnapshot.value = {
           dailyIntakeG: Number(res.data.dailyIntakeG) || dailyIntakeG.value,
@@ -1537,8 +1546,50 @@ async function applyLivePlanOnSheetLoad() {
     })
     if (res?.code !== 0 || !res.data) return
     const calc = res.data
-    if (calc.energySource !== 'PLAN' || !(calc.dailyIntakeG > 0)) return
+    if (!(calc.dailyIntakeG > 0)) return
 
+    if (calc.energySource !== 'PLAN') {
+      // P2-2：历史未冻结旧单在计划期保存（planMeta.energySource === 'PLAN'），而计划已暂停/结束恢复为日常维持热量（ALGORITHM）
+      if (
+        !isOpenedSavedSheet.value ||
+        savedSheetPlanMeta.value?.energySource !== 'PLAN'
+      ) {
+        return
+      }
+      const oldG = oldSheetSnapshot.value?.dailyIntakeG || dailyIntakeG.value
+      const oldMealG = oldSheetSnapshot.value?.perMealG || perMealG.value
+      if (!oldSheetSnapshot.value) {
+        oldSheetSnapshot.value = {
+          dailyIntakeG: oldG,
+          perMealG: oldMealG,
+          packagePlan: packagePlan.value.map((row) => ({ ...row })),
+        }
+      }
+      const meals = Math.max(1, Number(calc.mealsPerDay || dog.value?.mealsPerDay || 2))
+      const liveDailyG = Math.round(calc.dailyIntakeG)
+      if (Math.abs(liveDailyG - oldG) < 2) return
+
+      planSheetSnapshot.value = {
+        dailyIntakeG: liveDailyG,
+        perMealG: Math.max(1, Math.round(calc.perMealIntakeG || liveDailyG / meals)),
+      }
+      weightBannerMode.value = 'RESTORED_ALGORITHM'
+      weightBannerDirection.value = savedSheetPlanMeta.value?.planDirection || null
+      weightBannerPlanKcal.value =
+        Math.round(Number(calc.totalDer || calc.finalFoodKcal || 0)) || null
+      weightBannerBaselineDailyG.value = oldG
+      weightBannerAppliedDailyG.value = planSheetSnapshot.value.dailyIntakeG
+      weightBannerVisible.value = true
+      recalledWeightPlan.value = false
+      rescaleSheetForDailyIntake(
+        planSheetSnapshot.value.dailyIntakeG,
+        planSheetSnapshot.value.perMealG,
+      )
+      await loadPricePreview()
+      return
+    }
+
+    weightBannerMode.value = 'PLAN'
     weightBannerDirection.value = calc.planDirection || null
     weightBannerPlanKcal.value = calc.planKcal ?? null
 
@@ -1625,8 +1676,16 @@ async function restoreSheetWeightPlan() {
 
 function buildPlanMetaPayload() {
   if (!weightBannerVisible.value) return undefined
+  const energySource =
+    weightBannerMode.value === 'RESTORED_ALGORITHM'
+      ? recalledWeightPlan.value
+        ? 'PLAN'
+        : 'ALGORITHM'
+      : recalledWeightPlan.value
+        ? 'ALGORITHM'
+        : 'PLAN'
   return {
-    energySource: recalledWeightPlan.value ? 'ALGORITHM' : 'PLAN',
+    energySource,
     planDirection: weightBannerDirection.value,
     planKcal: weightBannerPlanKcal.value,
     appliedDailyIntakeG: dailyIntakeG.value,

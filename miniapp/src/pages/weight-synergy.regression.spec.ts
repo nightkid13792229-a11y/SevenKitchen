@@ -91,4 +91,59 @@ describe('体重管理与饮食协同（全 9 条定稿规则 + 阶段二优化�
     expect(messages).toContain("case 'WEIGHT':")
     expect(messages).toContain('tab=weight')
   })
+
+  it('QA 审核 8 项修复守卫：模板预取同步授权、iOS SVG 兼容与无 currentColor、维持期日历/说明/文案、复购撤回与旧单恢复日常热量', () => {
+    // P0-1: 预取 remindTemplateId、同步传参、在 save/apply/resume 首个 await 前顺手续约
+    const section = readSrc('components/dog-profile/WeightManagementSection.vue')
+    expect(section).toContain('templateId: plan.value?.remindTemplateId')
+    expect(section).toContain('renewWechatSubscribeIfEnabled')
+    const triggerFn =
+      section.match(/function triggerWechatRemindSubscribe[\s\S]*?\n\}/)?.[0] || ''
+    const requestIdx = triggerFn.indexOf('requestWeightWechatSubscribe')
+    expect(requestIdx).toBeGreaterThan(-1)
+    // 调起订阅前不得存在任何 await 语句（仅允许 await 本次同步调起返回的 Promise）
+    const beforeCall = triggerFn.slice(0, requestIdx).replace(/\bawait\s*$/, '')
+    expect(beforeCall).not.toContain('await')
+
+    // P0-2: iOS SVG Data URI + width/height + 零 currentColor
+    const icon = readSrc('components/common/SynergyIcon.vue')
+    expect(icon).toContain('data:image/svg+xml;charset=utf-8,')
+    expect(icon).toContain('width="24" height="24"')
+    expect(icon).not.toContain('currentColor')
+
+    // P1-1: 维持期单次日历与文案
+    const reminder = readSrc('utils/weight-reminder.ts')
+    expect(reminder).toContain('cycleDays === 7')
+    expect(reminder).toContain('已加入手机日历（15 天后单次复称提醒）')
+
+    // P1-2: 复购「撤回上次」真实恢复上一单分袋与克重，并透传 useBaselineEnergy & repurchaseOrderId
+    const order = readSrc('pages/recipe-order/index.vue')
+    const checkout = readSrc('pages/checkout/index.vue')
+    expect(order).toContain('resolveRecallBuyAgainState')
+    expect(order).toContain('hasBuyAgainPreviousData')
+    expect(order).toContain('repurchaseOrderId')
+    expect(checkout).toContain('useBaselineEnergy')
+    expect(checkout).toContain('repurchaseOrderId')
+
+    // P1-3: 维持期专属热量说明（3 个月、上浮 10%/回归正常维持、15 天复称）
+    expect(section).toContain("plan.status === 'MAINTENANCE'")
+    expect(section).toContain('为什么需要维持 3 个月')
+    expect(section).toContain('维持期热量如何确定')
+    expect(section).toContain('每 15 天复称防反弹')
+
+    // P2-1: 去掉「轻度」与「近两周」，改为「近期节奏」
+    const api = readSrc('api/weight-goal-plan.ts')
+    expect(section).not.toContain('轻度体形管理')
+    expect(section).not.toContain('近两周')
+    expect(section).toContain('近期节奏')
+    expect(api).not.toContain('近两周')
+    expect(api).toContain('近期节奏')
+
+    // P2-2: 历史未冻结旧制作单在计划暂停/结束后支持自动同步日常热量与撤回旧单
+    const sheet = readSrc('pages/diy-sheet/index.vue')
+    expect(sheet).toContain('savedSheetPlanMeta')
+    expect(sheet).toContain("weightBannerMode = ref<'PLAN' | 'RESTORED_ALGORITHM'>('PLAN')")
+    expect(sheet).toContain("calc.energySource !== 'PLAN'")
+    expect(sheet).toContain("savedSheetPlanMeta.value?.energySource !== 'PLAN'")
+  })
 })

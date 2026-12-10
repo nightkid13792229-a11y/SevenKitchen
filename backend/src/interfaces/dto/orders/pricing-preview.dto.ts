@@ -143,6 +143,21 @@ export class PricingPreviewRequestDto {
   @IsOptional()
   @IsEnum(PRICING_PURPOSE_CODES)
   pricingPurpose?: 'ORDER' | 'DIY_SHEET' | 'STAFF_PREVIEW';
+
+  @ApiPropertyOptional({
+    description: '是否暂按原档案维持热量试算（撤回本次体重计划覆盖）',
+  })
+  @IsOptional()
+  @IsBoolean()
+  useBaselineEnergy?: boolean;
+
+  @ApiPropertyOptional({
+    description: '复购来源订单 ID（用于「撤回上次」时按原单克重核算周期折扣）',
+    example: 'uuid',
+  })
+  @IsOptional()
+  @IsUUID()
+  repurchaseOrderId?: string;
 }
 
 /**

@@ -3469,6 +3469,7 @@ async function buyAgain() {
       const queryPairs = buildBuyAgainQueryPairs({
         recipeId,
         dogId,
+        sourceOrderId: order.value?.id,
         packageCount: firstItem.packageCount,
         packageSpecG: firstItem.packageSpecG,
         packagePlan: firstItem.packagePlan,

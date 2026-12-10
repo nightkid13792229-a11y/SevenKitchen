@@ -6,9 +6,14 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
+import {
+  WeightGoalReminderService,
+  resolveWeightGoalTemplateId,
+} from '../health/weight-goal-reminder.service';
 import {
   DOG_BREED_REPOSITORY,
   DOG_REPOSITORY,
@@ -91,6 +96,7 @@ export interface WeightGoalPlanView {
   remindEnabled: boolean;
   remindHour: number;
   remindWechatQuota: number;
+  remindTemplateId: string | null;
   weighInCycleDays: number;
   startWeightKg: number;
   startBcsScore: number;
@@ -210,7 +216,16 @@ export class WeightGoalPlanService {
     private readonly dogRepository: DogRepository,
     @Inject(DOG_BREED_REPOSITORY)
     private readonly dogBreedRepository: DogBreedRepository,
+    @Optional()
+    private readonly reminderService?: WeightGoalReminderService,
   ) {}
+
+  private async resolveRemindTemplateId(): Promise<string | null> {
+    if (this.reminderService?.resolveTemplateId) {
+      return this.reminderService.resolveTemplateId().catch(() => null);
+    }
+    return resolveWeightGoalTemplateId(this.prisma).catch(() => null);
+  }
 
   // ==================== 数据准备 ====================
 
@@ -1635,12 +1650,12 @@ export class WeightGoalPlanService {
     }
   }
 
-  private toView(
+  private async toView(
     plan: any,
     currentWeightKg: number,
     notes: string[],
     dogMaintenanceKcal?: number,
-  ): WeightGoalPlanView {
+  ): Promise<WeightGoalPlanView> {
     const direction = plan.direction as WeightGoalDirection;
     const isLoss = direction === WeightGoalDirection.LOSS;
 
@@ -1690,6 +1705,7 @@ export class WeightGoalPlanService {
     const rawFeedback = this.parseFeedback(plan.pendingAdjustment);
     const pendingAdjustment =
       rawFeedback && rawFeedback.status === 'pending' ? rawFeedback : null;
+    const remindTemplateId = await this.resolveRemindTemplateId();
 
     return {
       id: plan.id,
@@ -1710,6 +1726,7 @@ export class WeightGoalPlanService {
       remindHour:
         typeof plan.remindHour === 'number' ? plan.remindHour : 9,
       remindWechatQuota: Number(plan.remindWechatQuota ?? 0),
+      remindTemplateId,
       weighInCycleDays: resolveWeighInCycleDays(plan.status),
       startWeightKg: plan.startWeightKg,
       startBcsScore: plan.startBcsScore,

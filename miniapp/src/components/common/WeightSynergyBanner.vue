@@ -11,12 +11,22 @@
         :size="24"
       />
       <view class="synergy-banner__copy">
-        <text v-if="!recalled" class="synergy-banner__text">
-          已按{{ dirText }}计划<template v-if="planKcal">（{{ planKcal }} kcal/天）</template>：每日 {{ Math.round(appliedDailyG || 0) }}g<template v-if="baselineDailyG && Math.round(baselineDailyG) !== Math.round(appliedDailyG || 0)"> · 原参考 {{ Math.round(baselineDailyG) }}g</template>
-        </text>
-        <text v-else class="synergy-banner__text">
-          已暂按{{ baselineHint }}（每日 {{ Math.round(baselineDailyG || 0) }}g）计算，未应用体重计划
-        </text>
+        <template v-if="mode === 'RESTORED_ALGORITHM'">
+          <text v-if="!recalled" class="synergy-banner__text">
+            计划已暂停/结束，已恢复日常维持热量<template v-if="planKcal">（{{ planKcal }} kcal/天）</template>：每日 {{ Math.round(appliedDailyG || 0) }}g<template v-if="baselineDailyG && Math.round(baselineDailyG) !== Math.round(appliedDailyG || 0)"> · {{ baselineCompareLabel }} {{ Math.round(baselineDailyG) }}g</template>
+          </text>
+          <text v-else class="synergy-banner__text">
+            已暂按{{ baselineHint }}（每日 {{ Math.round(baselineDailyG || 0) }}g）计算<template v-if="showPlanOnRecalled && appliedDailyG && Math.round(appliedDailyG) !== Math.round(baselineDailyG || 0)"> · 当前日常 {{ Math.round(appliedDailyG) }}g</template>
+          </text>
+        </template>
+        <template v-else>
+          <text v-if="!recalled" class="synergy-banner__text">
+            已按{{ dirText }}计划<template v-if="planKcal">（{{ planKcal }} kcal/天）</template>：每日 {{ Math.round(appliedDailyG || 0) }}g<template v-if="baselineDailyG && Math.round(baselineDailyG) !== Math.round(appliedDailyG || 0)"> · {{ baselineCompareLabel }} {{ Math.round(baselineDailyG) }}g</template>
+          </text>
+          <text v-else class="synergy-banner__text">
+            已暂按{{ baselineHint }}（每日 {{ Math.round(baselineDailyG || 0) }}g）计算，未应用体重计划<template v-if="showPlanOnRecalled && appliedDailyG && Math.round(appliedDailyG) !== Math.round(baselineDailyG || 0)">（当前计划 {{ Math.round(appliedDailyG) }}g）</template>
+          </text>
+        </template>
       </view>
     </view>
 
@@ -47,6 +57,7 @@ const props = withDefaults(
   defineProps<{
     visible: boolean
     recalled: boolean
+    mode?: 'PLAN' | 'RESTORED_ALGORITHM'
     direction?: string | null
     planKcal?: number | null
     appliedDailyG?: number | null
@@ -54,11 +65,16 @@ const props = withDefaults(
     undoLabel?: string
     restoreLabel?: string
     baselineHint?: string
+    baselineCompareLabel?: string
+    showPlanOnRecalled?: boolean
   }>(),
   {
+    mode: 'PLAN',
     undoLabel: '撤回',
     restoreLabel: '恢复计划',
     baselineHint: '原档案热量',
+    baselineCompareLabel: '原参考',
+    showPlanOnRecalled: false,
   },
 )
 

@@ -60,6 +60,7 @@ export interface WeightGoalPlanView {
   remindEnabled: boolean
   remindHour: number
   remindWechatQuota: number
+  remindTemplateId?: string | null
   weighInCycleDays: number
 
   startWeightKg: number
@@ -289,7 +290,7 @@ export function formatRate(rate: number | null): string {
   if (Math.abs(rate) < 0.05) {
     return '基本持平'
   }
-  return rate < 0 ? `近两周 −${abs}%/周` : `近两周 +${abs}%/周`
+  return rate < 0 ? `近期节奏 −${abs}%/周` : `近期节奏 +${abs}%/周`
 }
 
 /**

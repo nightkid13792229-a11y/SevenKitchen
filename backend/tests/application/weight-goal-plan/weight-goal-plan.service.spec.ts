@@ -988,3 +988,39 @@ describe('WeightGoalPlanService · 结束与取消', () => {
     ).rejects.toThrow('还没有体重管理计划');
   });
 });
+
+describe('WeightGoalPlanService · 微信订阅模板 ID 预取（P0-1）', () => {
+  it('getCurrentPlan 下发实际生效的 remindTemplateId（优先使用注入的 reminderService，并兼容回退模板）', async () => {
+    const mocks = createMocks();
+    mocks.dogRepository.findById.mockResolvedValue(makeDog());
+    mocks.dogBreedRepository.findById.mockResolvedValue(BREED);
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue(basePlan);
+
+    const mockReminderService = {
+      resolveTemplateId: jest.fn().mockResolvedValue('tpl-weight-from-service'),
+    } as any;
+
+    const svcWithReminder = new WeightGoalPlanService(
+      mocks.prisma as any,
+      mocks.dogRepository as any,
+      mocks.dogBreedRepository as any,
+      mockReminderService,
+    );
+    const view1 = await svcWithReminder.getCurrentPlan('customer-1', 'dog-1');
+    expect(mockReminderService.resolveTemplateId).toHaveBeenCalled();
+    expect(view1?.remindTemplateId).toBe('tpl-weight-from-service');
+
+    // 未注入 reminderService 时直接读 prisma 回退配置链（如 vaccine / supplement scheduled 模板）
+    mocks.prisma.globalConfig = {
+      findUnique: jest.fn().mockResolvedValue({
+        wechatTemplateWeightReminder: null,
+        wechatTemplateVaccineReminder: 'tpl-vaccine-fallback',
+      }),
+    };
+    mocks.prisma.supplementShopConfig = {
+      findUnique: jest.fn().mockResolvedValue(null),
+    };
+    const view2 = await build(mocks).getCurrentPlan('customer-1', 'dog-1');
+    expect(view2?.remindTemplateId).toBe('tpl-vaccine-fallback');
+  });
+});

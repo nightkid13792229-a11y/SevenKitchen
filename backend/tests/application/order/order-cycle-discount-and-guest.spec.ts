@@ -63,6 +63,8 @@ describe('OrderService · 周期阶梯折扣快照与新客按体型估价', () 
     recipe?: any;
     cycle15DiscountRate?: number;
     cycle30DiscountRate?: number;
+    weightGoalPlanService?: any;
+    existingOrder?: any;
   }) {
     const dog = options?.dog ?? createAdultDog();
     const recipe = options?.recipe ?? createRecipe();
@@ -155,6 +157,7 @@ describe('OrderService · 周期阶梯折扣快照与新客按体型估价', () 
 
     const orderRepository = {
       save: jest.fn().mockImplementation(async (order: any) => order),
+      findById: jest.fn().mockResolvedValue(options?.existingOrder ?? null),
     };
 
     const prisma = {
@@ -182,6 +185,11 @@ describe('OrderService · 周期阶梯折扣快照与新客按体型估价', () 
       { findById: jest.fn() } as any,
       pricingSnapshotRepository as any,
       prisma as any,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      options?.weightGoalPlanService,
     );
 
     return {
@@ -353,5 +361,151 @@ describe('OrderService · 周期阶梯折扣快照与新客按体型估价', () 
     await expect(
       service.previewGuestEstimate({ recipeId: 'recipe-1' }),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('撤回体重计划（useBaselineEnergy=true）时按原档案维持热量校验 15/30 天周期折扣（P1-2）', async () => {
+    const dog = createAdultDog();
+    const recipe = createRecipe();
+    const dogCalc = calculateDogEnergy(dog, recipe.energyDensityKcalPerKg, null);
+    const baselineDailyG = calculateDailyIntakeG(
+      dogCalc.finalFoodKcal,
+      recipe.energyDensityKcalPerKg,
+    );
+    const planDailyG = Math.round(baselineDailyG * 0.72);
+    const weightGoalPlanService = {
+      applyActivePlanOverride: jest.fn().mockResolvedValue({
+        finalFoodKcal: Math.round(dogCalc.finalFoodKcal * 0.72),
+        grossKcal: Math.round(dogCalc.finalFoodKcal * 0.72),
+        source: 'PLAN',
+        planKcal: Math.round(dogCalc.finalFoodKcal * 0.72),
+        direction: 'LOSS',
+        status: 'ACTIVE',
+      }),
+    };
+    const { service } = buildHarness({
+      dog,
+      recipe,
+      cycle15DiscountRate: 0.98,
+      weightGoalPlanService,
+    });
+
+    const baselineSpecG = Math.max(30, Math.round(baselineDailyG / dog.mealsPerDay));
+    const packageCount = dog.mealsPerDay * 15;
+
+    // 未传 useBaselineEnergy 时仍按计划克重校验，克重不符会失去周期折扣
+    const withoutBaseline = await service.previewPricing({
+      customerId: 'customer-1',
+      dogId: dog.id,
+      type: OrderType.FRESH_FOOD,
+      items: [
+        {
+          recipeId: recipe.id,
+          quantityG: baselineSpecG * packageCount,
+          packageCount,
+          packageSpecG: baselineSpecG,
+          cycleDays: 15,
+          dailyIntakeG: baselineDailyG,
+        },
+      ],
+    });
+    expect(withoutBaseline.discountRate).toBe(1.0);
+    expect(planDailyG).toBeLessThan(baselineDailyG);
+
+    // 传入 useBaselineEnergy=true 时按原档案维持克重校验，恢复 15 天 98 折
+    const withBaseline = await service.previewPricing({
+      customerId: 'customer-1',
+      dogId: dog.id,
+      type: OrderType.FRESH_FOOD,
+      useBaselineEnergy: true,
+      items: [
+        {
+          recipeId: recipe.id,
+          quantityG: baselineSpecG * packageCount,
+          packageCount,
+          packageSpecG: baselineSpecG,
+          cycleDays: 15,
+          dailyIntakeG: baselineDailyG,
+        },
+      ],
+    });
+    expect(withBaseline.discountRate).toBe(0.98);
+    expect(withBaseline.discountTag).toBe('98折');
+  });
+
+  it('老客复购点「撤回上次」并携带本人 repurchaseOrderId 时，按上一单实际克重核算周期折扣并防越权（P1-2）', async () => {
+    const dog = createAdultDog();
+    const recipe = createRecipe();
+    const prevDailyG = 640; // 与当前档案和体重计划都不同的上一单实际克重
+    const prevSpecG = 320;
+    const prevCount = 30; // 15天 × 2餐
+    const existingOrder = {
+      id: 'order-prev-1',
+      customerId: 'customer-1',
+      items: [
+        {
+          dogId: dog.id,
+          recipeSnapshot: { id: recipe.id },
+          dailyIntakeG: prevDailyG,
+        },
+      ],
+    };
+    const weightGoalPlanService = {
+      applyActivePlanOverride: jest.fn().mockResolvedValue({
+        finalFoodKcal: 530,
+        grossKcal: 530,
+        source: 'PLAN',
+        planKcal: 530,
+        direction: 'LOSS',
+        status: 'ACTIVE',
+      }),
+    };
+    const { service } = buildHarness({
+      dog,
+      recipe,
+      cycle15DiscountRate: 0.98,
+      weightGoalPlanService,
+      existingOrder,
+    });
+
+    // 本人历史订单：按上一单克重享受 15 天 98 折
+    const validRecall = await service.previewPricing({
+      customerId: 'customer-1',
+      dogId: dog.id,
+      type: OrderType.FRESH_FOOD,
+      useBaselineEnergy: true,
+      repurchaseOrderId: 'order-prev-1',
+      items: [
+        {
+          recipeId: recipe.id,
+          quantityG: prevSpecG * prevCount,
+          packageCount: prevCount,
+          packageSpecG: prevSpecG,
+          cycleDays: 15,
+          dailyIntakeG: prevDailyG,
+        },
+      ],
+    });
+    expect(validRecall.discountRate).toBe(0.98);
+    expect(validRecall.discountTag).toBe('98折');
+
+    // 传入他人的订单 ID 时绝不采信对方克重
+    const spoofedRecall = await service.previewPricing({
+      customerId: 'other-customer',
+      dogId: dog.id,
+      type: OrderType.FRESH_FOOD,
+      useBaselineEnergy: true,
+      repurchaseOrderId: 'order-prev-1',
+      items: [
+        {
+          recipeId: recipe.id,
+          quantityG: prevSpecG * prevCount,
+          packageCount: prevCount,
+          packageSpecG: prevSpecG,
+          cycleDays: 15,
+          dailyIntakeG: prevDailyG,
+        },
+      ],
+    });
+    expect(spoofedRecall.discountRate).toBe(1.0);
   });
 });

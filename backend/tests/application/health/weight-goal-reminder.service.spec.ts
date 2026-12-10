@@ -219,17 +219,21 @@ describe('WeightGoalReminderService', () => {
     });
   });
 
-  it('进行中计划连续 8 周未称重 → 自动转 PAUSED 且关闭全站热量覆盖（isApplied = false）', async () => {
+  it('进行中计划连续 8 周未称重 → 自动转 PAUSED 且关闭全站热量覆盖（isApplied = false），并写回扣减后的微信配额', async () => {
     const plan = makePlan({
       status: 'ACTIVE',
       isApplied: true,
+      remindWechatQuota: 2,
       lastWeighInDate: new Date(BEIJING_9AM.getTime() - 57 * DAY), // > 8 周
     });
-    const { prisma, customerMessageService, service } = createHarness([plan]);
+    const { prisma, customerMessageService, wechatService, service } =
+      createHarness([plan]);
 
     const res = await service.runHourlyChecks({ now: BEIJING_9AM });
 
     expect(res.autoPaused).toBe(1);
+    expect(res.sentInApp).toBe(1);
+    expect(res.sentWechat).toBe(1);
     expect(prisma.weightGoalPlan.update).toHaveBeenCalledWith({
       where: { id: 'plan-1' },
       data: expect.objectContaining({
@@ -239,10 +243,96 @@ describe('WeightGoalReminderService', () => {
         pausedReason: '连续 8 周没有称重',
       }),
     });
+    expect(wechatService.sendSubscriptionMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        template_id: 'tpl-weight-1',
+        data: {
+          thing1: { value: '面包' },
+          thing2: { value: '体重计划已自动暂停' },
+          time3: { value: '2026-12-11 09:00:00' },
+          thing4: { value: '记录新体重可随时恢复计划' },
+        },
+      }),
+    );
+    expect(prisma.weightGoalPlan.update).toHaveBeenCalledWith({
+      where: { id: 'plan-1' },
+      data: { remindWechatQuota: 1 },
+    });
     expect(customerMessageService.send).toHaveBeenCalledWith(
       expect.objectContaining({
         title: expect.stringContaining('自动暂停'),
       }),
     );
+  });
+
+  it('第 8 周自动暂停遇到微信拒收 43101 时将 remindWechatQuota 清零写回', async () => {
+    const plan = makePlan({
+      status: 'ACTIVE',
+      isApplied: true,
+      remindWechatQuota: 3,
+      lastWeighInDate: new Date(BEIJING_9AM.getTime() - 57 * DAY),
+    });
+    const { prisma, service } = createHarness([plan], {
+      wechatResult: { success: false, error: '43101 - user refuse to accept' },
+    });
+
+    await service.runHourlyChecks({ now: BEIJING_9AM });
+
+    expect(prisma.weightGoalPlan.update).toHaveBeenCalledWith({
+      where: { id: 'plan-1' },
+      data: { remindWechatQuota: 0 },
+    });
+  });
+
+  it('维持期满 3 个月自动结项（COMPLETED）→ 发送站内祝贺消息（HEALTH / WEIGHT）并写入结项记录（防重复）', async () => {
+    const plan = makePlan({
+      status: 'MAINTENANCE',
+      isApplied: true,
+      targetWeightKg: 12,
+      maintenanceStartedAt: new Date(BEIJING_9AM.getTime() - 95 * DAY),
+    });
+    const { prisma, customerMessageService, wechatService, service } =
+      createHarness([plan]);
+
+    const res = await service.runHourlyChecks({ now: BEIJING_9AM });
+
+    expect(res.completedMaintenance).toBe(1);
+    expect(res.sentInApp).toBe(1);
+    expect(prisma.weightGoalPlan.update).toHaveBeenCalledWith({
+      where: { id: 'plan-1' },
+      data: expect.objectContaining({
+        status: 'COMPLETED',
+        isApplied: false,
+        completedAt: BEIJING_9AM,
+      }),
+    });
+    expect(customerMessageService.send).toHaveBeenCalledWith({
+      customerId: 'cust-1',
+      category: 'HEALTH',
+      title: expect.stringContaining('维持期'),
+      body: expect.stringContaining('恢复日常维持热量'),
+      linkType: 'WEIGHT',
+      linkId: 'dog-1',
+    });
+    expect(prisma.weightGoalReminderLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        customerId: 'cust-1',
+        dogId: 'dog-1',
+        planId: 'plan-1',
+        triggerType: 'MAINTENANCE_COMPLETED',
+        triggerKey: '2026-12-11',
+        inAppSent: true,
+        wechatSent: false,
+      }),
+    });
+    expect(wechatService.sendSubscriptionMessage).not.toHaveBeenCalled();
+
+    // 同一天已有结项日志时不再重复发站内信
+    prisma.weightGoalReminderLog.findUnique.mockResolvedValueOnce({ id: 'done-1' });
+    customerMessageService.send.mockClear();
+    prisma.weightGoalReminderLog.create.mockClear();
+    await service.runHourlyChecks({ now: BEIJING_9AM });
+    expect(customerMessageService.send).not.toHaveBeenCalled();
+    expect(prisma.weightGoalReminderLog.create).not.toHaveBeenCalled();
   });
 });

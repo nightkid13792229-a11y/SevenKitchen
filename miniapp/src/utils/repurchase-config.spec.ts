@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildBuyAgainQueryPairs,
   parsePackagePlanQuery,
+  resolveRecallBuyAgainState,
   resolveRepurchasePackagePlan,
   serializePackagePlanQuery,
 } from './repurchase-config'
@@ -23,6 +24,7 @@ describe('repurchase-config', () => {
     const pairs = buildBuyAgainQueryPairs({
       recipeId: 'r-1',
       dogId: 'dog-1',
+      sourceOrderId: 'ord-1',
       packageCount: 20,
       packageSpecG: 110,
       packagePlan: [{ packageSpecG: 110, packageCount: 20 }],
@@ -33,6 +35,7 @@ describe('repurchase-config', () => {
     expect(query).toContain('recipeId=r-1')
     expect(query).toContain('autoConfig=true')
     expect(query).toContain('dogId=dog-1')
+    expect(query).toContain('sourceOrderId=ord-1')
     expect(query).toContain('packagePlan=110x20')
     expect(query).toContain('packageCount=20')
     expect(query).toContain('packageSpecG=110')
@@ -102,5 +105,51 @@ describe('repurchase-config', () => {
     if (customWeight.mode === 'custom_plan') {
       expect(customWeight.packagePlan).toEqual([{ packageSpecG: 200, packageCount: 14 }])
     }
+  })
+
+  it('resolves recall state for buy-again 「撤回上次」 back to actual previous order intake and bag plan (P1-2)', () => {
+    expect(
+      resolveRecallBuyAgainState({
+        mealsPerDay: 2,
+        previousPackagePlan: [{ packageSpecG: 320, packageCount: 30 }],
+        previousDailyIntakeG: 640,
+      }),
+    ).toEqual({
+      mode: 'standard_cycle',
+      cycleDays: 15,
+      packagePlan: [{ packageSpecG: 320, packageCount: 30 }],
+      dailyIntakeG: 640,
+    })
+
+    expect(
+      resolveRecallBuyAgainState({
+        mealsPerDay: 2,
+        previousPackagePlan: [
+          { packageSpecG: 120, packageCount: 10 },
+          { packageSpecG: 180, packageCount: 6 },
+        ],
+        previousDailyIntakeG: 300,
+      }),
+    ).toEqual({
+      mode: 'custom_plan',
+      cycleDays: null,
+      packagePlan: [
+        { packageSpecG: 120, packageCount: 10 },
+        { packageSpecG: 180, packageCount: 6 },
+      ],
+      dailyIntakeG: 300,
+    })
+
+    expect(
+      resolveRecallBuyAgainState({
+        mealsPerDay: 2,
+        previousDailyIntakeG: 500,
+      }),
+    ).toEqual({
+      mode: 'daily_only',
+      dailyIntakeG: 500,
+    })
+
+    expect(resolveRecallBuyAgainState({ mealsPerDay: 2 })).toBeNull()
   })
 })

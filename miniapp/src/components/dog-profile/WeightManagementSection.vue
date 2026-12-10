@@ -72,7 +72,7 @@
             <text class="wm-tier-chip">{{ plan.intensity.label }}</text>
           </view>
           <text class="wm-kcal-box__sub">
-            {{ plan.isApplied ? '全站喂食规划、DIY 与鲜食下单已按计划热量执行' : '当前为待执行状态，下游暂按档案原热量计算' }}
+            {{ plan.isApplied ? '喂食规划 · DIY · 下单已同步此热量' : '暂未启用覆盖 · 仍按档案原热量计算' }}
           </text>
         </view>
         <view class="wm-explain-btn" @tap="showExplainModal = true">
@@ -89,10 +89,9 @@
             <text class="wm-pending-card__tag-text">{{ pendingFeedback.tag }}</text>
           </view>
           <text v-if="pendingFeedback.ratePercentPerWeek !== null" class="wm-pending-card__rate">
-            近两周 {{ pendingFeedback.ratePercentPerWeek > 0 ? '+' : '' }}{{ pendingFeedback.ratePercentPerWeek }}%/周
+            近期节奏 {{ pendingFeedback.ratePercentPerWeek > 0 ? '+' : '' }}{{ pendingFeedback.ratePercentPerWeek }}%/周
           </text>
         </view>
-        <text class="wm-pending-card__title">{{ pendingFeedback.title }}</text>
         <text class="wm-pending-card__summary">{{ pendingFeedback.summary }}</text>
         <view class="wm-pending-card__actions">
           <button
@@ -136,7 +135,7 @@
       </view>
       <view v-else-if="plan.status === 'MAINTENANCE'" class="wm-notice wm-notice--maintenance">
         <text class="wm-notice__text">
-          已达标，现在进入维持期 —— <text class="wm-notice__strong">这不是结束</text>。每 15 天称重一次稳住体型；维持满 3 个月计划会自动结束。
+          已达标，现在进入维持期 —— <text class="wm-notice__strong">这不是结束</text>。每 15 天复称防反弹，满 3 个月自动结项。
         </text>
       </view>
 
@@ -223,20 +222,20 @@
         <SynergyIcon name="sparkles" color="#2C6E49" :size="30" />
         <view class="wm-entry-head__copy">
           <text class="wm-card__title">当前体况处于理想区间（{{ dogProfile?.bcsScore }}/9）</text>
-          <text class="wm-card__desc">如果不打算维持现状、想做轻度体形管理，也可以直接开启计划：</text>
+          <text class="wm-card__desc">可根据需求自主选择减重或增重计划：</text>
         </view>
       </view>
       <view class="wm-dual-grid">
         <view class="wm-dual-box" @tap="goToCreatePlan('LOSS')">
           <text class="wm-dual-box__title">减重计划</text>
-          <text class="wm-dual-box__desc">温和下调每日热量，稳步减脂不伤肌肉</text>
+          <text class="wm-dual-box__desc">下调每日热量，稳步减脂护肌肉</text>
           <view class="wm-dual-box__cta">
             <text class="wm-dual-box__cta-text">开启减重计划</text>
           </view>
         </view>
         <view class="wm-dual-box" @tap="goToCreatePlan('GAIN')">
           <text class="wm-dual-box__title">增重计划</text>
-          <text class="wm-dual-box__desc">先做站内健康排查，再逐步增加热量</text>
+          <text class="wm-dual-box__desc">先做健康排查，再逐步加餐增重</text>
           <view class="wm-dual-box__cta wm-dual-box__cta--oat">
             <text class="wm-dual-box__cta-text wm-dual-box__cta-text--oat">开启增重计划</text>
           </view>
@@ -447,11 +446,34 @@
         <view class="wm-modal__head">
           <view class="wm-modal__title-wrap">
             <SynergyIcon name="book" color="#1E3A2F" :size="28" />
-            <text class="wm-modal__title">热量怎么算出来的</text>
+            <text class="wm-modal__title">{{ plan.status === 'MAINTENANCE' ? '维持期热量说明' : '热量怎么算出来的' }}</text>
           </view>
           <text class="wm-modal__close" @tap="showExplainModal = false">关闭</text>
         </view>
-        <view class="wm-explain-rows">
+        <view v-if="plan.status === 'MAINTENANCE'" class="wm-explain-rows">
+          <view class="wm-explain-row">
+            <text class="wm-explain-row__label">为什么需要维持 3 个月</text>
+            <text class="wm-explain-row__val wm-explain-row__val--pine">巩固稳重窗口 · 3 个月</text>
+            <text class="wm-explain-row__desc">刚达到目标体重时身体代谢与食欲还在适应，需用 3 个月稳定新体态，满期后计划会自动结项并恢复日常维持热量。</text>
+          </view>
+          <view class="wm-explain-row">
+            <text class="wm-explain-row__label">维持期热量如何确定</text>
+            <text class="wm-explain-row__val wm-explain-row__val--pine">{{ plan.currentKcal }} kcal/天</text>
+            <text class="wm-explain-row__desc">
+              {{
+                plan.direction === 'LOSS'
+                  ? `减重达标后在达标热量基础上温和上浮 10% 阶梯稳重；若维持期继续掉重，会提示再上浮 10% 直至稳住（当前目标体重维持基准）。`
+                  : `增重达标后不再继续加餐，而是温和回归新体重 ${plan.targetWeightKg} kg 的正常维持热量，稳住肌肉与体脂。`
+              }}
+            </text>
+          </view>
+          <view class="wm-explain-row">
+            <text class="wm-explain-row__label">每 15 天复称防反弹</text>
+            <text class="wm-explain-row__val">安全护栏 {{ plan.floorKcal }} ~ {{ plan.ceilingKcal }} kcal/天</text>
+            <text class="wm-explain-row__desc">维持期每 15 天复称一次：若出现反弹或继续掉重会弹出待确认建议，每次微调都守住安全边界。</text>
+          </view>
+        </view>
+        <view v-else class="wm-explain-rows">
           <view class="wm-explain-row">
             <text class="wm-explain-row__label">档案日常维持热量</text>
             <text class="wm-explain-row__val">{{ plan.maintenanceKcal }} kcal/天</text>
@@ -610,7 +632,13 @@
             @tap="syncReminderToPhoneCalendar"
           >
             <SynergyIcon name="calendar" color="#1E3A2F" :size="26" />
-            <text class="wm-btn__text-pine">写入手机系统日历（循环提醒）</text>
+            <text class="wm-btn__text-pine">
+              {{
+                (plan.weighInCycleDays || 7) === 7
+                  ? '写入手机系统日历（每周循环）'
+                  : `写入手机系统日历（${plan.weighInCycleDays} 天后单次提醒）`
+              }}
+            </text>
           </button>
         </view>
       </view>
@@ -852,13 +880,42 @@ async function loadPlan() {
   }
 }
 
+function renewWechatSubscribeIfEnabled() {
+  if (!props.dogId || !plan.value?.remindEnabled || !plan.value?.remindTemplateId) {
+    return null
+  }
+  return requestWeightWechatSubscribe({
+    dogId: props.dogId,
+    templateId: plan.value.remindTemplateId,
+    silent: true,
+  }).catch(() => ({ accepted: false as const, remainingQuota: undefined }))
+}
+
+function applyRenewedQuotaAfterPlanLoad(
+  renewTask: Promise<{ accepted: boolean; remainingQuota?: number }> | null,
+) {
+  if (!renewTask) return
+  void renewTask.then((res) => {
+    if (res?.accepted && plan.value) {
+      if (typeof res.remainingQuota === 'number') {
+        plan.value = { ...plan.value, remindWechatQuota: res.remainingQuota }
+      } else {
+        void loadPlan()
+      }
+    }
+  })
+}
+
 async function togglePlanApplied(applied: boolean) {
   if (!props.dogId || togglingApplied.value) return
+  // 微信硬规则：点击回调内先同步调起订阅授权（不能放在 await 之后）
+  const renewTask = applied ? renewWechatSubscribeIfEnabled() : null
   togglingApplied.value = true
   try {
     const res = await weightGoalPlanApi.setApplied(props.dogId, applied)
     if (res.code === 0 && res.data) {
       plan.value = res.data
+      applyRenewedQuotaAfterPlanLoad(renewTask)
       uni.showToast({
         title: applied ? '已启用计划热量覆盖全站' : '已暂停覆盖，暂按原热量喂养',
         icon: 'none',
@@ -1002,8 +1059,13 @@ async function saveReminderSettings() {
 
 async function triggerWechatRemindSubscribe() {
   if (!props.dogId) return
-  await requestWeightWechatSubscribe({ dogId: props.dogId })
-  await loadPlan()
+  const res = await requestWeightWechatSubscribe({
+    dogId: props.dogId,
+    templateId: plan.value?.remindTemplateId,
+  })
+  if (res.accepted) {
+    await loadPlan()
+  }
 }
 
 async function syncReminderToPhoneCalendar() {
@@ -1041,11 +1103,13 @@ function confirmEndPlan() {
 }
 
 async function resumePlan() {
+  const renewTask = renewWechatSubscribeIfEnabled()
   try {
     const result = await weightGoalPlanApi.resume(props.dogId)
     if (result.code === 0) {
       uni.showToast({ title: '计划已恢复', icon: 'none' })
       plan.value = result.data ?? null
+      applyRenewedQuotaAfterPlanLoad(renewTask)
     } else {
       uni.showToast({ title: result.message || '操作失败', icon: 'none' })
     }
@@ -1290,6 +1354,8 @@ async function saveRecord() {
 
   const newWeight = parsedWeight
   const syncRequested = syncToProfile.value
+  // 在首个 await 前同步续约一次微信订阅消息配额（静默失败不阻断保存）
+  const renewTask = renewWechatSubscribeIfEnabled()
   isSavingRecord.value = true
   try {
     const res: any = editingRecordId.value
@@ -1315,6 +1381,7 @@ async function saveRecord() {
       const savedRecordDate = formData.value.recordDate
       const wasEdit = Boolean(editingRecordId.value)
       await Promise.all([loadRecords(), loadPlan()])
+      applyRenewedQuotaAfterPlanLoad(renewTask)
       cancelEditor()
       lastSavedText.value = `${newWeight} kg · ${savedRecordDate}`
       emit('records-changed', { syncedWeightKg: syncRequested ? newWeight : null })

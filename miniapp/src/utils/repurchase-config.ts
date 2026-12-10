@@ -7,6 +7,7 @@ import {
 export interface BuyAgainQueryInput {
   recipeId: string
   dogId?: string | null
+  sourceOrderId?: string | null
   packageCount?: number | null
   packageSpecG?: number | null
   packagePlan?: Array<{ packageSpecG?: number | null; packageCount?: number | null }> | null
@@ -94,6 +95,11 @@ export function buildBuyAgainQueryPairs(input: BuyAgainQueryInput): string[] {
   const dogId = String(input.dogId || '').trim()
   if (dogId) {
     queryPairs.push(`dogId=${encodeURIComponent(dogId)}`)
+  }
+
+  const sourceOrderId = String(input.sourceOrderId || '').trim()
+  if (sourceOrderId) {
+    queryPairs.push(`sourceOrderId=${encodeURIComponent(sourceOrderId)}`)
   }
 
   const normalizedPlan = normalizeRepurchasePackagePlan(input.packagePlan)
@@ -194,5 +200,93 @@ export function resolveRepurchasePackagePlan(
     mode: 'custom_plan',
     packagePlan: rows,
     notice: `已恢复上次自定义分装方案；上方展示按${dogLabel}最新档案计算的建议饭量`,
+  }
+}
+
+export type RecallBuyAgainResolution =
+  | {
+      mode: 'standard_cycle'
+      cycleDays: number
+      packagePlan: PackagePlanItem[]
+      dailyIntakeG: number
+    }
+  | {
+      mode: 'custom_plan'
+      cycleDays: null
+      packagePlan: PackagePlanItem[]
+      dailyIntakeG: number
+    }
+  | {
+      mode: 'daily_only'
+      dailyIntakeG: number
+    }
+
+/**
+ * 复购点击「撤回上次」时还原上一单的实际克重与分袋方案。
+ */
+export function resolveRecallBuyAgainState(input: {
+  mealsPerDay?: number | null
+  previousPackagePlan?: PackagePlanItem[] | null
+  previousPackageCount?: number | null
+  previousPackageSpecG?: number | null
+  previousDailyIntakeG?: number | null
+}): RecallBuyAgainResolution | null {
+  const fromPlan = normalizeRepurchasePackagePlan(input.previousPackagePlan)
+  const fallbackCount = Math.round(Number(input.previousPackageCount || 0))
+  const fallbackSpec = Math.round(Number(input.previousPackageSpecG || 0))
+  const rows: PackagePlanItem[] =
+    fromPlan.length > 0
+      ? fromPlan
+      : fallbackCount > 0 && fallbackSpec > 0
+        ? [{ packageSpecG: fallbackSpec, packageCount: fallbackCount }]
+        : []
+
+  const safeMealsPerDay = Math.max(1, Math.round(Number(input.mealsPerDay) || 2))
+  const rawPrevDaily = Number(input.previousDailyIntakeG)
+  const hasExplicitDaily = Number.isFinite(rawPrevDaily) && rawPrevDaily > 0
+  const fallbackDaily =
+    rows.length === 1 ? rows[0].packageSpecG * safeMealsPerDay : 0
+  const dailyIntakeG = hasExplicitDaily ? Math.round(rawPrevDaily) : fallbackDaily
+
+  if (rows.length === 0 && dailyIntakeG <= 0) {
+    return null
+  }
+
+  if (rows.length === 0) {
+    return {
+      mode: 'daily_only',
+      dailyIntakeG,
+    }
+  }
+
+  if (rows.length === 1) {
+    const row = rows[0]
+    const exactDays = row.packageCount / safeMealsPerDay
+    const isStandardCycleDay =
+      Number.isInteger(exactDays) &&
+      (ORDER_CYCLE_OPTIONS as readonly number[]).includes(exactDays)
+    const specMatchesDaily =
+      dailyIntakeG > 0
+        ? Math.abs(
+            row.packageSpecG -
+              Math.max(MIN_PACKAGE_SPEC_G, Math.round(dailyIntakeG / safeMealsPerDay)),
+          ) <= STANDARD_SPEC_TOLERANCE_G
+        : true
+
+    if (isStandardCycleDay && specMatchesDaily) {
+      return {
+        mode: 'standard_cycle',
+        cycleDays: exactDays,
+        packagePlan: rows,
+        dailyIntakeG: dailyIntakeG || row.packageSpecG * safeMealsPerDay,
+      }
+    }
+  }
+
+  return {
+    mode: 'custom_plan',
+    cycleDays: null,
+    packagePlan: rows,
+    dailyIntakeG,
   }
 }

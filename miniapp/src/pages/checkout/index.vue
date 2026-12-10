@@ -458,6 +458,10 @@ interface OrderConfig {
   sets?: number;
   /** 试吃装面客编号（现货刷新价格要用） */
   tastingPackCode?: string;
+  /** 是否撤回了体重计划覆盖 */
+  useBaselineEnergy?: boolean;
+  /** 复购撤回上次时的原单 ID */
+  repurchaseOrderId?: string;
 }
 
 const cartItems = ref<CartItem[]>([]);
@@ -906,6 +910,8 @@ function buildDirectBuyOrderConfig(
       storedConfig.tastingPackCode,
       options.tastingPackCode,
     ),
+    useBaselineEnergy: Boolean(storedConfig.useBaselineEnergy),
+    repurchaseOrderId: readTextValue(storedConfig.repurchaseOrderId) || undefined,
   };
 }
 
@@ -1242,6 +1248,12 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
         dogId: orderConfig.value.dogId,
         type: 'FRESH_FOOD',
         addressId: selectedAddress.value?.id,
+        ...(orderConfig.value.useBaselineEnergy
+          ? { useBaselineEnergy: true }
+          : {}),
+        ...(orderConfig.value.useBaselineEnergy && orderConfig.value.repurchaseOrderId
+          ? { repurchaseOrderId: orderConfig.value.repurchaseOrderId }
+          : {}),
         items: [buildPricingPreviewItemFromOrderConfig()],
       },
     });

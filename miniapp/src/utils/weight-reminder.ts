@@ -6,24 +6,35 @@ function resolveTargetTimestamp(nextReviewDate: string | null | undefined, cycle
   dateStr: string
 } {
   const now = new Date()
-  let target = nextReviewDate ? new Date(nextReviewDate) : new Date(now.getTime() + cycleDays * 24 * 3600 * 1000)
+  const safeDays = Math.max(1, Math.round(cycleDays || 7))
+  let target = nextReviewDate ? new Date(nextReviewDate) : new Date(now.getTime() + safeDays * 24 * 3600 * 1000)
   if (Number.isNaN(target.getTime()) || target.getTime() <= now.getTime()) {
-    target = new Date(now.getTime() + cycleDays * 24 * 3600 * 1000)
+    target = new Date(now.getTime() + safeDays * 24 * 3600 * 1000)
   }
 
   const safeHour = Math.min(23, Math.max(0, Math.round(hour)))
-  const y = target.getFullYear()
-  const m = target.getMonth()
-  const d = target.getDate()
   // 转 UTC（北京时间 = UTC+8）
-  const startMs = Date.UTC(y, m, d, safeHour - 8, 0, 0)
+  const beijingTarget = new Date(target.getTime() + 8 * 3600 * 1000)
+  let y = beijingTarget.getUTCFullYear()
+  let m = beijingTarget.getUTCMonth()
+  let d = beijingTarget.getUTCDate()
+  let startMs = Date.UTC(y, m, d, safeHour - 8, 0, 0)
+  if (startMs <= now.getTime()) {
+    const bumped = new Date(target.getTime() + safeDays * 24 * 3600 * 1000 + 8 * 3600 * 1000)
+    y = bumped.getUTCFullYear()
+    m = bumped.getUTCMonth()
+    d = bumped.getUTCDate()
+    startMs = Date.UTC(y, m, d, safeHour - 8, 0, 0)
+  }
   const startTime = Math.floor(startMs / 1000)
   const dateStr = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
   return { startTime, endTime: startTime + 1800, dateStr }
 }
 
 /**
- * 把周期称重提醒写进手机系统日历（优先循环日历，不支持时退回单次日历提醒）。
+ * 把周期称重提醒写进手机系统日历：
+ * - 控重期（7 天）优先写入每周循环提醒（repeatInterval: 'week'），不支持时降级单次；
+ * - 维持期（15 天）改走单次 addPhoneCalendar 写入 15 天后对应整点提醒。
  */
 export function addWeightCycleToPhoneCalendar(input: {
   dogName: string
@@ -34,20 +45,33 @@ export function addWeightCycleToPhoneCalendar(input: {
 }): Promise<boolean> {
   return new Promise((resolve) => {
     const wxApi = (globalThis as any).wx || (uni as any)
+    const cycleDays = Math.max(1, Math.round(input.cycleDays || 7))
+    const safeHour = Math.min(23, Math.max(0, Math.round(input.hour ?? 9)))
+    const hourText = `${String(safeHour).padStart(2, '0')}:00`
     const { startTime, endTime, dateStr } = resolveTargetTimestamp(
       input.nextReviewDate,
-      input.cycleDays || 7,
-      input.hour ?? 9,
+      cycleDays,
+      safeHour,
     )
     const petName = input.dogName?.trim() || '狗狗'
-    const title = `给${petName}称重（每 ${input.cycleDays} 天 · ${input.directionLabel}）`
-    const description = [
-      `本次提醒周期：每 ${input.cycleDays} 天一次（建议固定在同一时段称重）`,
-      `建议下次日期：${dateStr} ${String(input.hour).padStart(2, '0')}:00`,
-      '来自七号厨房体重管理计划',
-    ].join('\n')
+    const title =
+      cycleDays === 7
+        ? `给${petName}称重（每 7 天 · ${input.directionLabel}）`
+        : `给${petName}复称体重（维持期每 ${cycleDays} 天）`
+    const description =
+      cycleDays === 7
+        ? [
+            `本次提醒周期：每 ${cycleDays} 天一次（建议固定在同一时段称重）`,
+            `建议下次日期：${dateStr} ${hourText}`,
+            '来自七号厨房体重管理计划',
+          ].join('\n')
+        : [
+            `维持期每 ${cycleDays} 天复称一次（系统日历已预约下次单次复称提醒）`,
+            `建议复称时间：${dateStr} ${hourText}`,
+            '来自七号厨房体重管理计划',
+          ].join('\n')
 
-    if (typeof wxApi?.addPhoneRepeatCalendar === 'function') {
+    if (cycleDays === 7 && typeof wxApi?.addPhoneRepeatCalendar === 'function') {
       wxApi.addPhoneRepeatCalendar({
         title,
         startTime,
@@ -59,7 +83,7 @@ export function addWeightCycleToPhoneCalendar(input: {
         repeatEndTime: startTime + 180 * 24 * 3600,
         success: () => {
           uni.showToast({
-            title: `已加入手机日历（每周循环 · ${String(input.hour).padStart(2, '0')}:00）`,
+            title: `已加入手机日历（每周循环 · ${hourText}）`,
             icon: 'none',
           })
           resolve(true)
@@ -73,7 +97,16 @@ export function addWeightCycleToPhoneCalendar(input: {
     }
 
     if (typeof wxApi?.addPhoneCalendar === 'function') {
-      fallbackSingleCalendar(wxApi, { title, startTime, endTime, description }, resolve)
+      const singleToast =
+        cycleDays === 15
+          ? '已加入手机日历（15 天后单次复称提醒）'
+          : '已加入手机日历，到点会提前提醒你'
+      fallbackSingleCalendar(
+        wxApi,
+        { title, startTime, endTime, description },
+        resolve,
+        singleToast,
+      )
       return
     }
 
@@ -89,13 +122,14 @@ function fallbackSingleCalendar(
   wxApi: any,
   payload: { title: string; startTime: number; endTime: number; description: string },
   resolve: (ok: boolean) => void,
+  toastTitle = '已加入手机日历，到点会提前提醒你',
 ) {
   wxApi.addPhoneCalendar({
     ...payload,
     alarm: true,
     alarmOffset: 0,
     success: () => {
-      uni.showToast({ title: '已加入手机日历，到点会提前提醒你', icon: 'none' })
+      uni.showToast({ title: toastTitle, icon: 'none' })
       resolve(true)
     },
     fail: (err: any) => {
@@ -111,41 +145,79 @@ function fallbackSingleCalendar(
 }
 
 /**
- * 发起体重称重微信订阅消息授权（必须在用户点击事件里直接触发）。
+ * 发起体重称重微信订阅消息授权（必须在用户点击事件里直接同步触发，不可先 await）。
  */
 export function requestWeightWechatSubscribe(input: {
   dogId: string
   templateId?: string | null
-}): Promise<{ accepted: boolean }> {
+  silent?: boolean
+}): Promise<{ accepted: boolean; remainingQuota?: number }> {
   return new Promise((resolve) => {
-    const requestSubscribe = (uni as any).requestSubscribeMessage
+    const requestSubscribe =
+      (uni as any)?.requestSubscribeMessage ||
+      (globalThis as any)?.wx?.requestSubscribeMessage
     const tmplId = String(input.templateId || '').trim()
-    if (!tmplId || typeof requestSubscribe !== 'function') {
-      uni.showToast({
-        title: '站内定期称重提醒已开启',
-        icon: 'none',
-      })
+    if (!tmplId || !input.dogId || typeof requestSubscribe !== 'function') {
+      if (!input.silent) {
+        uni.showToast({
+          title: '暂未开通微信推送，站内定期称重提醒已开启',
+          icon: 'none',
+        })
+      }
       resolve({ accepted: false })
       return
     }
 
-    requestSubscribe({
-      tmplIds: [tmplId],
-      success: async (res: Record<string, string>) => {
-        const accepted = res?.[tmplId] === 'accept'
-        try {
-          await weightGoalPlanApi.subscribeReminder(input.dogId, { accepted })
-        } catch {
-          // ignore
-        }
-        if (accepted) {
-          uni.showToast({ title: '微信称重提醒授权成功', icon: 'none' })
-        }
-        resolve({ accepted })
-      },
-      fail: () => {
-        resolve({ accepted: false })
-      },
-    })
+    let settled = false
+    const finish = (res: { accepted: boolean; remainingQuota?: number }) => {
+      if (settled) return
+      settled = true
+      resolve(res)
+    }
+
+    try {
+      requestSubscribe({
+        tmplIds: [tmplId],
+        success: async (res: Record<string, string>) => {
+          const accepted = res?.[tmplId] === 'accept'
+          let remainingQuota: number | undefined
+          try {
+            const saved = await weightGoalPlanApi.subscribeReminder(input.dogId, {
+              accepted,
+            })
+            if (typeof saved?.data?.remindWechatQuota === 'number') {
+              remainingQuota = saved.data.remindWechatQuota
+            }
+          } catch {
+            // ignore
+          }
+          if (!input.silent) {
+            if (accepted) {
+              uni.showToast({ title: '微信称重提醒授权成功', icon: 'none' })
+            } else {
+              uni.showToast({
+                title: '未开启微信推送，站内定期称重提醒仍会按时发送',
+                icon: 'none',
+              })
+            }
+          }
+          finish({ accepted, remainingQuota })
+        },
+        fail: () => {
+          if (!input.silent) {
+            uni.showToast({
+              title: '未开启微信推送，站内定期称重提醒仍会按时发送',
+              icon: 'none',
+            })
+          }
+          finish({ accepted: false })
+        },
+        complete: () => {
+          setTimeout(() => finish({ accepted: false }), 500)
+        },
+      })
+    } catch {
+      finish({ accepted: false })
+    }
   })
 }

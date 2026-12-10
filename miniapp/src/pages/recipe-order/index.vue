@@ -16,7 +16,10 @@
         :plan-kcal="weightPlanBanner.planKcal"
         :applied-daily-g="weightPlanBanner.appliedDailyG"
         :baseline-daily-g="weightPlanBanner.baselineDailyG"
-        :undo-label="isBuyAgainEntry ? '撤回上次' : '撤回'"
+        :undo-label="hasBuyAgainPreviousData ? '撤回上次' : '撤回'"
+        :baseline-hint="hasBuyAgainPreviousData ? '上次订购克重' : '原档案热量'"
+        :baseline-compare-label="hasBuyAgainPreviousData ? '上次订购' : '原参考'"
+        :show-plan-on-recalled="hasBuyAgainPreviousData"
         restore-label="恢复计划"
         @undo="toggleOrderWeightPlan(true)"
         @restore="toggleOrderWeightPlan(false)"
@@ -742,6 +745,7 @@ import {
 } from '../../utils/dog-allergy-match'
 import {
   parsePackagePlanQuery,
+  resolveRecallBuyAgainState,
   resolveRepurchasePackagePlan,
 } from '../../utils/repurchase-config'
 import {
@@ -1234,11 +1238,21 @@ const selectedReadyCycleTier = computed<CycleTierPreviewItem | null>(() => {
   if (customState.value === 'confirmed' || isCustomPackagePlan.value || boostApplied.value) {
     return null
   }
-  return (
+  const tier =
     activeDisplayCycleTiers.value.find(
       (t) => t.days === selectedCycleDays.value,
     ) || null
-  )
+  if (!tier) return null
+  if (
+    recalledWeightPlan.value &&
+    hasBuyAgainPreviousData.value &&
+    normalizedPackagePlan.value.length > 0 &&
+    (tier.packageSpecG !== normalizedPackagePlan.value[0]?.packageSpecG ||
+      tier.packageCount !== totalPackages.value)
+  ) {
+    return null
+  }
+  return tier
 })
 
 const readySummaryText = computed(() => {
@@ -1908,6 +1922,7 @@ async function loadDogs(options: { silentSelection?: boolean } = {}) {
 // 自动配置参数（从订单列表/订单详情页"再次购买"传递）
 const autoConfigParams = ref<{
   dogId?: string
+  sourceOrderId?: string
   packageCount?: number
   packageSpecG?: number
   packagePlan?: PackagePlanItem[]
@@ -1916,6 +1931,26 @@ const autoConfigParams = ref<{
 const detailHandoffDogId = ref('')
 const isBuyAgainEntry = ref(false)
 const hasAppliedAutoConfig = ref(false)
+
+const isBuyAgainForSelectedDog = computed(
+  () =>
+    isBuyAgainEntry.value &&
+    (!autoConfigParams.value.dogId ||
+      autoConfigParams.value.dogId === selectedDogId.value),
+)
+
+const buyAgainPreviousState = computed(() => {
+  if (!isBuyAgainForSelectedDog.value) return null
+  return resolveRecallBuyAgainState({
+    mealsPerDay: selectedDog.value?.mealsPerDay || 2,
+    previousPackagePlan: autoConfigParams.value.packagePlan,
+    previousPackageCount: autoConfigParams.value.packageCount,
+    previousPackageSpecG: autoConfigParams.value.packageSpecG,
+    previousDailyIntakeG: autoConfigParams.value.previousDailyIntakeG,
+  })
+})
+
+const hasBuyAgainPreviousData = computed(() => Boolean(buyAgainPreviousState.value))
 
 function applyAutoConfig(): boolean {
   if (!isBuyAgainEntry.value || hasAppliedAutoConfig.value) {
@@ -2070,6 +2105,10 @@ async function loadDogCalcAndCycles(dogId: string) {
       dogCalcFailed.value = false
 
       if (res.data.energySource === 'PLAN') {
+        const baselineDailyG =
+          hasBuyAgainPreviousData.value && buyAgainPreviousState.value?.dailyIntakeG
+            ? buyAgainPreviousState.value.dailyIntakeG
+            : res.data.baselineDailyIntakeG ?? res.data.dailyIntakeG
         weightPlanBanner.value = {
           visible: true,
           direction: res.data.planDirection ?? null,
@@ -2077,7 +2116,7 @@ async function loadDogCalcAndCycles(dogId: string) {
           appliedDailyG: recalledWeightPlan.value
             ? weightPlanBanner.value.appliedDailyG ?? res.data.dailyIntakeG
             : res.data.dailyIntakeG,
-          baselineDailyG: res.data.baselineDailyIntakeG ?? res.data.dailyIntakeG,
+          baselineDailyG,
         }
       } else {
         weightPlanBanner.value.visible = false
@@ -2129,6 +2168,52 @@ function retryDogCalc() {
 function toggleOrderWeightPlan(recalled: boolean) {
   if (!selectedDogId.value) return
   recalledWeightPlan.value = recalled
+  if (recalled && hasBuyAgainPreviousData.value && buyAgainPreviousState.value) {
+    const prev = buyAgainPreviousState.value
+    if (prev.dailyIntakeG > 0) {
+      displayDailyIntakeG.value = prev.dailyIntakeG
+      weightPlanBanner.value = {
+        ...weightPlanBanner.value,
+        baselineDailyG: prev.dailyIntakeG,
+      }
+    }
+    if (prev.mode === 'standard_cycle') {
+      isCustomPackagePlan.value = false
+      customState.value = 'idle'
+      showPackageEditor.value = false
+      customEditorError.value = ''
+      boostApplied.value = false
+      boostUndoSnapshot.value = null
+      selectedCycleDays.value = prev.cycleDays
+      lastSelectedCycleDays.value = prev.cycleDays
+      packagePlan.value = prev.packagePlan.map((row) => ({ ...row }))
+      packagePlanDogId.value = selectedDogId.value || null
+    } else if (prev.mode === 'custom_plan') {
+      isCustomPackagePlan.value = true
+      customState.value = 'confirmed'
+      showPackageEditor.value = false
+      customEditorError.value = ''
+      boostApplied.value = false
+      boostUndoSnapshot.value = null
+      selectedCycleDays.value = null
+      packagePlan.value = prev.packagePlan.map((row) => ({ ...row }))
+      packagePlanDogId.value = selectedDogId.value || null
+    } else {
+      isCustomPackagePlan.value = false
+      customState.value = 'idle'
+      showPackageEditor.value = false
+      customEditorError.value = ''
+      boostApplied.value = false
+      boostUndoSnapshot.value = null
+      rebuildPackagePlan()
+    }
+    invalidatePackagePlanPricingPreview()
+    void loadPricePreview()
+    return
+  }
+  if (!recalled && hasBuyAgainPreviousData.value) {
+    hasAppliedAutoConfig.value = false
+  }
   void loadDogCalcAndCycles(selectedDogId.value)
 }
 
@@ -2207,6 +2292,12 @@ async function requestPricingPreview() {
     data: {
       dogId: selectedDogId.value,
       type: 'FRESH_FOOD',
+      useBaselineEnergy: recalledWeightPlan.value,
+      ...(recalledWeightPlan.value &&
+      isBuyAgainForSelectedDog.value &&
+      autoConfigParams.value.sourceOrderId
+        ? { repurchaseOrderId: autoConfigParams.value.sourceOrderId }
+        : {}),
       items: [buildPricingPreviewItem()],
     },
   })
@@ -2386,6 +2477,11 @@ async function continueBuyNow() {
     originalAmountTotal: pricePreview.value?.originalAmountTotal,
     discountRate: pricePreview.value?.discountRate,
     discountAmount: pricePreview.value?.discountAmount,
+    useBaselineEnergy: recalledWeightPlan.value,
+    repurchaseOrderId:
+      recalledWeightPlan.value && isBuyAgainForSelectedDog.value
+        ? autoConfigParams.value.sourceOrderId || undefined
+        : undefined,
   }
 
   acknowledgedForOrder.value = false
@@ -2443,6 +2539,7 @@ onMounted(async () => {
         : undefined
     autoConfigParams.value = {
       dogId: currentPage.options?.dogId,
+      sourceOrderId: currentPage.options?.sourceOrderId || undefined,
       packageCount: currentPage.options?.packageCount
         ? Number(currentPage.options.packageCount)
         : undefined,

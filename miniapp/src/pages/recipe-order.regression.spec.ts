@@ -28,7 +28,7 @@ describe('recipe-order v4 redesign regression contract', () => {
   )
 
   it('presents the v4 top recipe card: landscape cover, no sellingPoint,同位生命阶段条, plain-text 3 benefits', () => {
-    expect(pagesJsonSource).toContain('"navigationBarTitleText": "订购成品"')
+    expect(pagesJsonSource).toContain('"navigationBarTitleText": "鲜食预定"')
 
     // 严格 16:9 横版缩略图且不弹窗放大、不裁切，去掉 sellingPoint 和顶部熟透提示
     expect(source).toContain('width: 208rpx;')

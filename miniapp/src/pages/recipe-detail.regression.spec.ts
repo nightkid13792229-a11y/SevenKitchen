@@ -212,9 +212,12 @@ describe('recipe detail nutrition report regressions', () => {
       resolve(process.cwd(), 'src/pages/recipe-detail/index.vue'),
       'utf-8',
     )
+    const template = source.slice(0, source.indexOf('<script'))
+    const bottomActions = template.slice(template.indexOf('class="bottom-actions"'))
 
-    expect(source).toContain('自己做')
-    expect(source).toContain('买成品')
+    expect(bottomActions).toContain('自己做')
+    expect(bottomActions).toContain('预定鲜食')
+    expect(bottomActions).not.toContain('买成品')
     expect(source).not.toContain('现做成品')
     expect(source).not.toContain('/static/icons/cart-orange.png')
     expect(source).not.toContain('handleCartTap')
@@ -541,25 +544,19 @@ describe('recipe detail nutrition report regressions', () => {
 })
 
 describe('recipe detail reference price copy', () => {
-  it('详情页参考价不再带"起"，并写清最终价以下单页为准', () => {
+  it('食谱详情页不再展示每100克金额预估板块', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/recipe-detail/index.vue'),
       'utf-8',
     );
-    const template = source.slice(0, source.indexOf('<script setup'));
+    const template = source.slice(0, source.indexOf('<script'));
 
-    expect(template).toContain('约¥');
-    expect(template).not.toContain('/100g起');
-    expect(template).not.toContain("? '起'");
-    // 两个分支（有/无狗狗档案）都要写清最终价以下单页为准
-    // 价格按 1kg 起订量估算，且写清最终价以下单页为准
-    expect(template).toContain(
-      '按起订量估算 · 已含冷链配送 · 最终价格以下单页为准',
-    );
-    // 不能买成品（顾客自建食谱）时不展示价格条
-    expect(template).toContain(
-      'v-if="displayReferencePrice && canBuyFinishedFood"',
-    );
+    expect(template).not.toContain('reference-price-strip');
+    expect(template).not.toContain('约¥');
+    expect(template).not.toContain('/100g');
+    expect(template).not.toContain('按起订量估算');
+    expect(template).not.toContain('price-hint');
+    expect(source).not.toContain('/reference-price');
   });
 });
 describe('recipe detail · pinRecipe 锁版入口（2026-11-15）', () => {

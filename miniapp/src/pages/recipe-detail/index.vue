@@ -1,5 +1,5 @@
 <template>
-  <view class="recipe-detail-page" :class="{ 'has-reference-price': !!displayReferencePrice && canBuyFinishedFood }">
+  <view class="recipe-detail-page">
     <!-- 首次加载骨架屏 -->
     <view v-if="showDetailSkeleton" class="detail-skeleton">
       <view class="skeleton-cover"></view>
@@ -56,11 +56,6 @@
       <!-- 一句话卖点（AI 生成 + 人工确认的合规文案） -->
       <view v-if="recipe.sellingPoint" class="recipe-selling-point">
         <text class="recipe-selling-point-text">{{ recipe.sellingPoint }}</text>
-      </view>
-
-      <!-- 参考价统一只在底部固定栏展示；此处仅在拿不到价格时说明价格如何获得，避免信息真空 -->
-      <view v-if="showPriceFallbackCopy" class="price-hint">
-        <text class="price-hint-text">价格按狗狗体重计算，进入订购可见</text>
       </view>
 
       <!--
@@ -373,18 +368,6 @@
 
     <!-- 底部操作按钮 -->
     <view class="bottom-actions">
-      <!-- 参考价条（接口未就绪时不展示） -->
-      <view v-if="displayReferencePrice && canBuyFinishedFood" class="reference-price-strip">
-        <view class="reference-price-copy">
-          <text class="reference-price-value">
-            约¥{{ formatReferencePrice(displayReferencePrice.amount) }}/100g
-          </text>
-          <text class="reference-price-note">
-            按起订量估算 · 已含冷链配送 · 最终价格以下单页为准
-          </text>
-        </view>
-      </view>
-
       <view class="bottom-actions-row">
         <view class="quick-actions">
           <button
@@ -417,13 +400,13 @@
             自己做
           </button>
 
-          <!-- W3：客户自己设计的食谱不显示「买成品」（想要成品要走定制流程） -->
+          <!-- W3：客户自己设计的食谱不显示「预定鲜食」（想要成品要走定制流程） -->
           <button
             v-if="canBuyFinishedFood"
             class="btn-order"
             @tap="goToOrder"
           >
-            买成品
+            预定鲜食
           </button>
         </view>
       </view>
@@ -706,19 +689,6 @@ const detailLoadFailed = ref(false)
 const HOME_RECIPE_STATS_DIRTY_KEY = 'home_recipe_stats_dirty'
 let recipeDetailRequestSeq = 0
 
-// 参考价（每100g、已含运费）：由后端参考价接口自动计算，接口未就绪时留空不展示
-interface RecipeReferencePriceEntry {
-  recipeId: string
-  lifeStage: string
-  pricePer100g: number
-}
-interface RecipeReferencePriceData {
-  lifeStagePrices: RecipeReferencePriceEntry[]
-  minPricePer100g: number
-}
-const referencePriceData = ref<RecipeReferencePriceData | null>(null)
-const referencePriceLoading = ref(true)
-
 // 原料排序（按sortOrder升序）
 const sortedItems = computed(() => {
   return [...recipe.value.items].sort((a, b) => a.sortOrder - b.sortOrder)
@@ -783,11 +753,6 @@ const isNonPublicRecipe = computed(() => {
   return Boolean(status) && status !== 'PUBLIC'
 })
 
-// 参考价区域：加载中不展示兜底文案，避免闪现；无数据时降级为说明文案
-const showPriceFallbackCopy = computed(
-  () => Boolean(recipe.value.id) && !referencePriceLoading.value && !displayReferencePrice.value,
-)
-
 // 未建档时在详情页提前预告，避免进入订购配置页才被拦下。
 // 2026-09-21：未登录也展示（新用户此前完全看不到任何预告），文案不变。
 /**
@@ -810,92 +775,6 @@ function retryDogsLoad() {
   dogsLoadFailed.value = false
   dogsLoaded.value = false
   void loadDogsForDetail()
-}
-
-// 当前生效的生命阶段版本（对应食谱ID）
-const activeLifeStageVersionRecipeId = computed(() => {
-  const selectedStage = recipe.value.selectedLifeStage
-  if (!selectedStage) return ''
-  const version = recipe.value.availableLifeStageVersions?.find(
-    (v) => v.lifeStage === selectedStage,
-  )
-  return version?.recipeId || ''
-})
-
-// 展示参考价：有生效版本价则展示该价；否则展示全阶段最低价（文案统一用「约」）
-const displayReferencePrice = computed(() => {
-  const data = referencePriceData.value
-  if (!data) return null
-
-  const activeRecipeId = activeLifeStageVersionRecipeId.value
-  if (activeRecipeId) {
-    const entry = data.lifeStagePrices.find((item) => item.recipeId === activeRecipeId)
-    if (entry && Number.isFinite(entry.pricePer100g)) {
-      return { amount: entry.pricePer100g, isMin: false }
-    }
-  }
-
-  if (Number.isFinite(data.minPricePer100g)) {
-    return { amount: data.minPricePer100g, isMin: true }
-  }
-
-  return null
-})
-
-function getVersionReferencePrice(version: { recipeId?: string; lifeStage: string }): number | null {
-  const data = referencePriceData.value
-  if (!data) return null
-
-  const entry = data.lifeStagePrices.find(
-    (item) => item.recipeId === version.recipeId || (!version.recipeId && item.lifeStage === version.lifeStage),
-  )
-  if (entry && Number.isFinite(entry.pricePer100g)) {
-    return entry.pricePer100g
-  }
-
-  return null
-}
-
-function formatReferencePrice(amount: number): string {
-  return Number(amount).toFixed(2)
-}
-
-// 拉取食谱参考价（每100g、已含运费），失败时静默降级
-async function loadRecipeReferencePrice() {
-  if (!recipeId.value) return
-
-  referencePriceLoading.value = true
-
-  try {
-    const res: any = await request({
-      url: `/recipes/${recipeId.value}/reference-price`,
-      method: 'GET',
-      quiet: true,
-      suppressErrorToast: true,
-    })
-
-    if (res?.code !== 0 || !res?.data) return
-
-    const lifeStagePrices = Array.isArray(res.data.lifeStagePrices)
-      ? res.data.lifeStagePrices
-          .map((item: any) => ({
-            recipeId: String(item?.recipeId || ''),
-            lifeStage: String(item?.lifeStage || ''),
-            pricePer100g: Number(item?.pricePer100g),
-          }))
-          .filter((item: RecipeReferencePriceEntry) =>
-            Number.isFinite(item.pricePer100g))
-      : []
-
-    const minPricePer100g = Number(res.data.minPricePer100g)
-    if (lifeStagePrices.length === 0 && !Number.isFinite(minPricePer100g)) return
-
-    referencePriceData.value = { lifeStagePrices, minPricePer100g }
-  } catch (error) {
-    console.warn('[RecipeDetail] Load reference price failed:', error)
-  } finally {
-    referencePriceLoading.value = false
-  }
 }
 
 const selectedRecipeIdForActions = computed(() => {
@@ -934,15 +813,11 @@ const suggestedVersionLabel = computed(() => {
 })
 const suggestedVersionStage = computed(() => suggestedVersion.value?.lifeStage || '')
 const lifeStageVersionOptions = computed(() =>
-  (recipe.value.availableLifeStageVersions || []).map((version) => {
-    const price = getVersionReferencePrice(version)
-    return {
-      lifeStage: version.lifeStage,
-      label: getLifeStageLabel(version.lifeStage),
-      recipeId: version.recipeId,
-      note: price ? `约¥${formatReferencePrice(price)}/100g` : '',
-    }
-  }),
+  (recipe.value.availableLifeStageVersions || []).map((version) => ({
+    lifeStage: version.lifeStage,
+    label: getLifeStageLabel(version.lifeStage),
+    recipeId: version.recipeId,
+  })),
 )
 
 const hasResolvedLifeStageMatch = computed(() => {
@@ -1111,8 +986,6 @@ function loadRecipeDetail() {
         id: res.data.selectedRecipeId || res.data.id,
         availableLifeStageVersions: res.data.availableLifeStageVersions || [],
       }
-      // 拉取参考价（接口未就绪时静默降级，不展示价格）
-      loadRecipeReferencePrice()
       const matchedDogId = res.data.lifeStageMatch?.dogId || res.data.lifeStageMatch?.matchedDogId
       syncSelectedDogFromMatch(matchedDogId)
       uni.setStorageSync(HOME_RECIPE_STATS_DIRTY_KEY, '1')
@@ -1722,13 +1595,8 @@ function onReviewSubmitted() {
 .recipe-detail-page {
   min-height: 100vh;
   background-color: #f0f3e9;
-  padding-bottom: 190rpx;
-}
-
-/* 底部展示参考价条时，为加高的固定底栏预留空间，避免遮挡"写评价"按钮 */
-.recipe-detail-page.has-reference-price {
-  padding-bottom: calc(232rpx + constant(safe-area-inset-bottom));
-  padding-bottom: calc(232rpx + env(safe-area-inset-bottom));
+  padding-bottom: calc(150rpx + constant(safe-area-inset-bottom));
+  padding-bottom: calc(150rpx + env(safe-area-inset-bottom));
 }
 
 /* 封面图区 */
@@ -2290,20 +2158,6 @@ function onReviewSubmitted() {
   gap: 16rpx;
 }
 
-/* 无参考价时的价格说明（有价时价格只在底部固定栏展示，避免重复） */
-.price-hint {
-  margin-top: 16rpx;
-  padding: 14rpx 24rpx;
-  background-color: #f2f4ea;
-  border: 1rpx solid #e5e8d4;
-  border-radius: 12rpx;
-}
-
-.price-hint-text {
-  font-size: 22rpx;
-  color: #968f6d;
-}
-
 /* 非公开食谱（内部预览）提示 */
 .internal-preview-bar {
   margin-bottom: 16rpx;
@@ -2316,35 +2170,6 @@ function onReviewSubmitted() {
 .internal-preview-text {
   font-size: 22rpx;
   color: #968f6d;
-}
-
-.reference-price-strip {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  border-radius: 16rpx;
-  padding: 12rpx 20rpx;
-  background: #f6efe0;
-  border: 1rpx solid rgba(176, 141, 79, 0.35);
-}
-
-.reference-price-copy {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  text-align: right;
-  gap: 2rpx;
-}
-
-.reference-price-value {
-  font-size: 30rpx;
-  font-weight: 800;
-  color: #b4553f;
-}
-
-.reference-price-note {
-  font-size: 20rpx;
-  color: #6b6653;
 }
 
 .quick-actions {
@@ -2427,7 +2252,7 @@ function onReviewSubmitted() {
   border-right: 1rpx solid #dde3cd;
 }
 
-/* 主转化路径：买成品（墨绿渐变 + 米白字 + 金描边，对比度最高） */
+/* 主转化路径：预定鲜食（墨绿渐变 + 米白字 + 金描边，对比度最高） */
 .btn-order {
   flex: 1;
   border-radius: 0 42rpx 42rpx 0;

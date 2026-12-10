@@ -3174,32 +3174,11 @@ export class CustomRecipeService implements ICustomRecipeRepository {
     }
 
     /**
-     * 同步疾病史 → 结构化疾病记录。
-     *
-     * 2026-09-28 修复（老板拍板的决策 5）：这里原先写死 `status: 'CHRONIC'`，
-     * 也就是**系统替顾客/兽医断言"这是慢性病"**。生产上已经真实发生过
-     * （一条"肠胃敏感"被标成慢性）。而"肠胃敏感是不是慢性病"只有兽医能判断。
-     *
-     * 现在一律标为 PENDING_CONFIRMATION（待确认），
-     * 来源写进 chiefComplaint 留痕，由顾客/客服在「健康管理」页确认成实际情况。
+     * 疾病填写（2026-12-11 看病/体检合并升级）：
+     * 不再向 medical_record 插入「定制食谱时提供」的占位假病历，避免污染顾客的看病记录与时间线。
+     * 下单时选填的 medicalConditions 已完整保存在 custom_recipe_order 上，供营养师与 AI 直接读取。
      */
-    for (const condition of medicalConditions) {
-      const existing = await tx.medicalRecord.findFirst({
-        where: { dogId, diagnosis: condition },
-      });
-
-      if (!existing) {
-        await tx.medicalRecord.create({
-          data: {
-            dogId,
-            visitDate: new Date(),
-            chiefComplaint: '定制食谱时提供',
-            diagnosis: condition,
-            status: 'PENDING_CONFIRMATION',
-          },
-        });
-      }
-    }
+    void medicalConditions;
 
     /**
      * 同步饮食偏好 → 档案（2026-10-02 补）。
@@ -3491,17 +3470,23 @@ export class CustomRecipeService implements ICustomRecipeRepository {
         }),
       ]);
 
+    const customerMedicalRecords = medicalRecords.filter(
+      (m) => String(m.chiefComplaint || '').trim() !== '定制食谱时提供',
+    );
+
     return {
       allergies: allergies.map((a) => a.allergen),
-      medicalConditions: medicalRecords.map((m) => m.diagnosis),
-      /**
-       * 需求 2.3.3「健康档案」只读块：最近就诊要显示「日期 + 诊断」。
-       * 原来的 medicalConditions 只有诊断名，页面无法显示日期（2026-10-19）。
-       */
-      recentVisits: medicalRecords.map((m) => ({
+      medicalConditions: customerMedicalRecords.map((m) => m.diagnosis),
+      recentVisits: customerMedicalRecords.map((m: any) => ({
         id: m.id,
         visitDate: m.visitDate,
         diagnosis: m.diagnosis,
+        chiefComplaint: m.chiefComplaint ?? '',
+        status: m.status,
+        labValues: m.labValues ?? null,
+        labItems: m.labItems ?? null,
+        medications: m.medications ?? [],
+        hospitalName: m.hospitalName ?? null,
       })),
       recentCheckups: checkups,
       weightTrend: weightRecords,

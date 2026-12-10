@@ -4,15 +4,19 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { StructuredLabItemDto } from './structured-lab-item.dto';
 
 export class CreateCheckupDto {
   @IsOptional()
   @IsUUID()
   dogId?: string; // Optional since it comes from URL parameter :dogId
 
+  @IsOptional()
   @IsString()
-  checkupType!: string;
+  checkupType?: string;
 
   @IsDateString()
   checkupDate!: string;
@@ -28,6 +32,12 @@ export class CreateCheckupDto {
   labValues?: string;
 
   @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StructuredLabItemDto)
+  labItems?: StructuredLabItemDto[];
+
+  @IsOptional()
   @IsString()
   recommendations?: string;
 
@@ -37,6 +47,10 @@ export class CreateCheckupDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  hospitalName?: string;
 
   @IsOptional()
   @IsString()

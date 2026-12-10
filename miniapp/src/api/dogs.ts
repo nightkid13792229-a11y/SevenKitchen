@@ -50,31 +50,9 @@ type MedicalRecordStatus = 'TREATING' | 'RECOVERED' | 'CHRONIC'
  * "按类型分派保存"那段就会报类型错，而运行时其实是对的 —— 两份定义本身就是隐患。
  */
 type MedicalRecordCreatePayload = MedicalRecordPayload
-type CheckupRecordCreatePayload = CheckupRecordPayload
 type AllergyRecordCreatePayload = AllergyRecordPayload
 
-type CheckupRecordCreatePayload = {
-  checkupType: string
-  checkupDate: string
-  findings?: string | null
-  recommendations?: string | null
-  veterinarian?: string | null
-  attachments?: string[]
-}
-
-type AllergyRecordCreatePayload = {
-  allergen: string
-  notes?: string | null
-  attachments?: string[]
-  /**
-   * 可信度（2026-10-04 第一期）：
-   * CONFIRMED 确诊 / SUSPECTED 可疑 / TO_VERIFY 待排查 / RULED_OUT 已排除。
-   * 确诊的会让含它的食谱**彻底不进推荐**。
-   */
-  certainty?: 'CONFIRMED' | 'SUSPECTED' | 'TO_VERIFY' | 'RULED_OUT'
-  /** 来源：REPORT / OWNER / STAFF / ORDER / PLAN */
-  source?: string
-}
+type CheckupRecordCreatePayload = CheckupRecordPayload
 
 /**
  * 过敏检测报告（2026-10-04，第二期）。
@@ -134,6 +112,14 @@ export const dogApi = {
    */
   healthTimeline: (dogId: string) =>
     request({ url: `/dogs/${dogId}/health/timeline`, method: 'GET' }),
+  /** 分享页实时读取各分区的原件数量与概要 */
+  healthShareOverview: (dogId: string) =>
+    request({
+      url: `/dogs/${dogId}/health/visit-summary`,
+      method: 'GET',
+      quiet: true,
+      suppressErrorToast: true,
+    }),
   /**
    * 过敏档案（2026-10-04，过敏重构第一期）。
    *
@@ -476,16 +462,26 @@ export const dogApi = {
       | 'ALLERGY_REPORT'
       | 'CHECKUP_REPORT'
       | 'VACCINE_BOOK'
+      | 'ANTIBODY_REPORT'
       | 'MEDICAL_RECORD'
   }) => request<{
     /** 本次识别的是哪类文档（传 AUTO 时这里是后端判定出来的类型） */
-    documentType: 'ALLERGY_REPORT' | 'CHECKUP_REPORT' | 'VACCINE_BOOK' | 'MEDICAL_RECORD'
+    documentType:
+      | 'ALLERGY_REPORT'
+      | 'CHECKUP_REPORT'
+      | 'VACCINE_BOOK'
+      | 'ANTIBODY_REPORT'
+      | 'MEDICAL_RECORD'
+      | 'IMAGING'
+      | 'NOT_MEDICAL'
     /** 可直接填表的草稿；疫苗本可能多条，其余类型一条 */
     drafts: Record<string, any>[]
     allergies: string[]
     medicalConditions: string[]
     ocrText: string
     warnings: string[]
+    doubtWarnings?: string[]
+    pageCount?: number
   }>({
     url: '/health/extract-report',
     method: 'POST',
@@ -494,6 +490,75 @@ export const dogApi = {
     timeout: 60000,
     suppressErrorToast: true,
   }),
+  /** 从粘贴的医生微信沟通/诊断文字中提取结构化记录 */
+  extractHealthText: (data: {
+    text: string
+    documentType?: 'AUTO' | 'MEDICAL_RECORD' | 'CHECKUP_REPORT'
+  }) =>
+    request<{
+      documentType:
+        | 'MEDICAL_RECORD'
+        | 'CHECKUP_REPORT'
+        | 'ALLERGY_REPORT'
+        | 'VACCINE_BOOK'
+        | 'ANTIBODY_REPORT'
+      drafts: Record<string, any>[]
+      warnings: string[]
+      doubtWarnings?: string[]
+    }>({
+      url: '/health/extract-text',
+      method: 'POST',
+      data,
+      timeout: 45000,
+      suppressErrorToast: true,
+    }),
+  /** 放弃 AI 识别结果或关闭未保存编辑器时，清理云端临时原件 */
+  cleanupTempHealthAttachments: (keys: string[]) =>
+    request<{ deletedCount: number }>({
+      url: '/dogs/health/temp-attachments/cleanup',
+      method: 'POST',
+      data: { keys },
+      quiet: true,
+      suppressErrorToast: true,
+    }),
+  /** 近期复诊与用药提醒汇总 */
+  getFollowUpReminderSummary: () =>
+    request<{
+      templateId: string | null
+      items: Array<{
+        medicalRecordId: string
+        recordId?: string
+        dogId: string
+        dogName: string
+        diagnosis: string
+        followUpDate: string
+        medications: string[]
+        hospitalName: string
+        daysUntil: number
+        urgency?: 'OVERDUE' | 'TODAY' | 'TOMORROW' | 'UPCOMING'
+        remainingQuota: number
+      }>
+    }>({
+      url: '/dogs/followups/reminder-summary',
+      method: 'GET',
+      quiet: true,
+      suppressErrorToast: true,
+    }),
+  /** 上报一次复诊订阅消息授权额度 */
+  subscribeFollowUpReminder: (
+    dogId: string,
+    payload: { templateId?: string; accepted?: boolean } = { accepted: true },
+  ) =>
+    request<{
+      subscribed: boolean
+      remainingQuota: number
+      templateId: string | null
+    }>({
+      url: `/dogs/${dogId}/followups/subscribe-reminder`,
+      method: 'POST',
+      data: payload,
+      suppressErrorToast: true,
+    }),
   uploadHealthAttachment: (
     type: HealthAttachmentUploadType,
     filePath: string,

@@ -413,6 +413,17 @@
           <span class="form-tip">微信公众平台申请的疫苗/养宠日历订阅消息模板编号（保存即生效）</span>
         </el-form-item>
 
+        <el-form-item label="复诊提醒微信模板编号" prop="wechatTemplateFollowUpReminder">
+          <el-input
+            v-model="form.wechatTemplateFollowUpReminder"
+            maxlength="120"
+            clearable
+            placeholder="留空则默认沿用疫苗或鲜食排期提醒模板"
+            style="width: 420px"
+          />
+          <span class="form-tip">复诊前一天定时推送给家长的微信订阅消息模板编号（保存即生效）</span>
+        </el-form-item>
+
         <el-form-item>
           <el-button type="primary" @click="handleSubmit" :loading="saving">
             保存配置
@@ -685,6 +696,7 @@ const form = ref<GlobalConfig>({
   vaccineFeatureEnabled: true,
   vaccineFeatureNotice: null,
   wechatTemplateVaccineReminder: null,
+  wechatTemplateFollowUpReminder: null,
 })
 
 const rules: FormRules = {
@@ -753,6 +765,7 @@ const loadConfig = async () => {
       vaccineFeatureEnabled: data?.vaccineFeatureEnabled !== false,
       vaccineFeatureNotice: data?.vaccineFeatureNotice ?? null,
       wechatTemplateVaccineReminder: data?.wechatTemplateVaccineReminder ?? null,
+      wechatTemplateFollowUpReminder: data?.wechatTemplateFollowUpReminder ?? null,
     }
   } catch (error) {
     ElMessage.error('加载配置失败')

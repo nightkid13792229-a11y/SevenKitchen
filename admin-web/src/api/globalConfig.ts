@@ -49,6 +49,8 @@ export interface GlobalConfig {
   vaccineFeatureNotice?: string | null;
   /** 疫苗到期微信订阅消息模板编号（留空时回退环境变量或鲜食排期模板） */
   wechatTemplateVaccineReminder?: string | null;
+  /** 复诊提醒微信订阅消息模板编号（留空时回退疫苗提醒或鲜食排期模板） */
+  wechatTemplateFollowUpReminder?: string | null;
 }
 
 export interface EquipmentRecommendation {

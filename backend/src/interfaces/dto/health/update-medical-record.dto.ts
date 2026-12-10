@@ -5,8 +5,11 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { MedicalStatus } from './create-medical-record.dto';
+import { StructuredLabItemDto } from './structured-lab-item.dto';
 
 export class UpdateMedicalRecordDto {
   @IsOptional()
@@ -29,6 +32,12 @@ export class UpdateMedicalRecordDto {
   @IsOptional()
   @IsString()
   labValues?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StructuredLabItemDto)
+  labItems?: StructuredLabItemDto[] | null;
 
   /// 医嘱 / 回家注意（2026-10-02 起语义收窄）
   @IsOptional()
@@ -56,7 +65,11 @@ export class UpdateMedicalRecordDto {
 
   @IsOptional()
   @IsDateString()
-  followUpDate?: string;
+  followUpDate?: string | null;
+
+  @IsOptional()
+  @IsString()
+  hospitalName?: string;
 
   @IsOptional()
   @IsString()

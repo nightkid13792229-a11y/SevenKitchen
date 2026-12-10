@@ -136,23 +136,24 @@ describe('实时保存 · 契约', () => {
     expect(source).toContain(':primary-theme="stickyAddTheme"')
     expect(source).toContain(':secondary-theme="stickyAddTheme"')
     // 动作也按标签分派
-    expect(source).toContain('recordsSectionRef.value?.startScan?.()')
-    expect(source).toContain('recordsSectionRef.value?.addRecord?.()')
+    expect(source).toContain('recordsSectionRef.value?.openScanMenu?.()')
+    expect(source).toContain('recordsSectionRef.value?.openManualMenu?.()')
     expect(source).toContain('vaccineSectionRef.value?.startScan?.()')
     expect(source).toContain('weightSectionRef.value?.focusInput?.()')
-    // 体检与就诊都按当前 visitKind 打开独立录入卡并传给扫描器
+    // 体检与看病在统一板块内按锁定的 kind 打开对应编辑表单（不含跨类切换与体检类型栏位）
     const recordsSection = records()
     const visitEditor = editor()
-    expect(recordsSection).toContain("editorKind.value = props.visitKind || 'medical'")
-    expect(recordsSection).toContain(":entry-kind=\"props.visitKind || 'medical'\"")
+    expect(recordsSection).toContain('editorKind.value = lockedKind ||')
+    expect(recordsSection).toContain(':kind="editorKind"')
     expect(visitEditor).toContain("const isMedical = props.kind === 'medical'")
-    expect(visitEditor).toContain('HEALTH_VISIT_DEFAULT_CHECKUP_TYPE')
   })
 
-  it('「健康记录」减重为暖白淡金边动态卡，「健康分析」入口暂时隐藏', () => {
+  it('「健康时间线」+「分享给医生」轻量并排，「健康分析」入口保持隐藏', () => {
     const source = page()
 
-    expect(source).toContain('class="health-entry health-entry--records"')
+    expect(source).toContain('class="health-shortcuts-row"')
+    expect(source).toContain('class="health-entry health-entry--records health-entry--compact"')
+    expect(source).toContain('class="health-entry health-entry--share"')
     expect(source).toContain('class="health-entry__badge"')
     expect(source).not.toContain('health-entry--analysis')
     expect(source).not.toContain('class="health-entries"')
@@ -266,8 +267,8 @@ describe('识别结果可追溯 · 契约', () => {
 
     expect(prompt).toContain('必须点名到具体项目/行与位置')
     expect(prompt).toContain('不许写"有部分项目名称被遮挡"这种笼统说法')
-    // 漏行也要防（老板这次那张血涂片就漏了一行）
+    // 漏行也要防（定性结果也要逐行抄出，不许漏行）
     expect(prompt).toContain('逐行读完，不许漏行')
-    expect(prompt).toContain('正常色素性红细胞')
+    expect(prompt).toContain('定性结果（阳性/阴性/+++）也要逐行抄出')
   })
 })

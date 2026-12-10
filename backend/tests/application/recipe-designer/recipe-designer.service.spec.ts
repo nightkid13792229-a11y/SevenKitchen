@@ -10907,7 +10907,7 @@ describe('RecipeDesignerService', () => {
         attachments: [],
       });
 
-      // 按日期倒序取近 5 条，且不查化验原始数值
+      // 按日期倒序取近 5 条，查结构化异常化验、备注与体检医生建议（供 AI 与营养师使用）
       expect(prisma.medicalRecord.findMany).toHaveBeenCalledWith({
         where: { dogId: 'dog-1' },
         orderBy: { visitDate: 'desc' },
@@ -10918,6 +10918,12 @@ describe('RecipeDesignerService', () => {
           status: true,
           chiefComplaint: true,
           exams: true,
+          treatment: true,
+          medications: true,
+          notes: true,
+          hospitalName: true,
+          labValues: true,
+          labItems: true,
           attachments: true,
         },
       });
@@ -10929,6 +10935,11 @@ describe('RecipeDesignerService', () => {
           checkupDate: true,
           checkupType: true,
           findings: true,
+          recommendations: true,
+          notes: true,
+          hospitalName: true,
+          labValues: true,
+          labItems: true,
           attachments: true,
         },
       });
@@ -11045,12 +11056,12 @@ describe('RecipeDesignerService', () => {
           select: expect.objectContaining({ attachments: true }),
         }),
       );
-      // 没有把化验原始数值带出来
+      // 不直接暴露整段未处理 labValues，无异常指标时不输出 abnormalLabSummary
       expect(result.latestMedicalRecord).not.toHaveProperty('labValues');
       expect(result.latestMedicalRecord).not.toHaveProperty('vitals');
       expect(result.latestCheckupRecord).not.toHaveProperty('labValues');
-      expect(JSON.stringify(result.latestMedicalRecord)).not.toContain('CREA');
-      expect(JSON.stringify(result.latestCheckupRecord)).not.toContain('ALT');
+      expect(result.latestMedicalRecord?.abnormalLabSummary).toBeUndefined();
+      expect(result.latestCheckupRecord?.abnormalLabSummary).toBeUndefined();
     });
 
     it('keeps original attachment values when COS is unavailable', async () => {

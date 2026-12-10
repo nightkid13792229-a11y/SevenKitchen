@@ -837,18 +837,23 @@ export interface DogLatestMedicalRecord {
   status: string
   chiefComplaint?: string
   exams?: string
+  treatment?: string
+  medications?: string[]
+  notes?: string
+  hospitalName?: string
+  abnormalLabSummary?: string
   attachments: string[]
 }
 
-/**
- * 最近一次体检（GET /recipe-designer/dogs/:dogId/design-insight）。
- * 同样只有结论字段，不包含原始化验数值。
- */
 export interface DogLatestCheckupRecord {
   /** ISO 时间字符串 */
   checkupDate: string
   checkupType: string
   findings?: string
+  recommendations?: string
+  notes?: string
+  hospitalName?: string
+  abnormalLabSummary?: string
   attachments: string[]
 }
 

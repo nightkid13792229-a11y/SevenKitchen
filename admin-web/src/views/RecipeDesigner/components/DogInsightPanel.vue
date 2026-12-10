@@ -200,6 +200,9 @@
                   <span v-if="rec.status" class="record-status">{{ rec.status }}</span>
                 </div>
                 <div class="record-line">诊断：{{ rec.diagnosis || '无明确诊断' }}</div>
+                <div v-if="rec.abnormalLabSummary" class="record-line">异常指标：{{ rec.abnormalLabSummary }}</div>
+                <div v-if="rec.treatment" class="record-line">医嘱：{{ rec.treatment }}</div>
+                <div v-if="rec.notes" class="record-line">补充/样本：{{ rec.notes }}</div>
                 <div v-if="rec.attachments?.length" class="attachment-links">
                   <button
                     v-for="(url, index) in rec.attachments"
@@ -224,8 +227,12 @@
               >
                 <div class="record-meta-line">
                   <span class="record-date">{{ formatInsightDate(rec.checkupDate) || '未知日期' }}</span>
+                  <span v-if="rec.hospitalName" class="record-status">{{ rec.hospitalName }}</span>
                 </div>
                 <div class="record-line">结论：{{ rec.findings || '未见异常或无结论记录' }}</div>
+                <div v-if="rec.abnormalLabSummary" class="record-line">异常指标：{{ rec.abnormalLabSummary }}</div>
+                <div v-if="rec.recommendations" class="record-line">医生建议：{{ rec.recommendations }}</div>
+                <div v-if="rec.notes" class="record-line">补充/样本：{{ rec.notes }}</div>
                 <div v-if="rec.attachments?.length" class="attachment-links">
                   <button
                     v-for="(url, index) in rec.attachments"

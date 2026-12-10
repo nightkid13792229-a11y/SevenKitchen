@@ -44,8 +44,16 @@
           <text class="section__title">还没结束的问题</text>
           <view v-if="summary.ongoingConditions.length === 0" class="section__empty">没有进行中的病史</view>
           <view v-for="item in summary.ongoingConditions" :key="item.id" class="row">
-            <text class="row__head">{{ item.date }} · {{ item.status }}</text>
+            <text class="row__head">{{ item.date }} · {{ item.status }}{{ item.hospitalName ? ` · ${item.hospitalName}` : '' }}</text>
             <text class="row__title">{{ item.diagnosis }}</text>
+            <text v-if="item.chiefComplaint" class="row__detail">症状：{{ item.chiefComplaint }}</text>
+            <text v-if="item.vitals" class="row__detail">体征：{{ item.vitals }}</text>
+            <text v-if="item.medications && item.medications.length" class="row__detail">用药：{{ item.medications.join('、') }}</text>
+            <text
+              v-if="item.labSummary && item.labSummary.previewText"
+              class="row__detail"
+              :class="{ 'row__detail--alert': item.labSummary.abnormalCount > 0 }"
+            >{{ item.labSummary.abnormalCount > 0 ? '异常化验：' : '化验：' }}{{ item.labSummary.previewText }}</text>
             <text v-if="item.treatment" class="row__detail">处理：{{ item.treatment }}</text>
             <text v-if="item.followUpDate" class="row__detail">复查日期：{{ item.followUpDate }}</text>
           </view>
@@ -55,10 +63,17 @@
           <text class="section__title">最近就诊</text>
           <view v-if="summary.recentVisits.length === 0" class="section__empty">没有就诊记录</view>
           <view v-for="item in summary.recentVisits" :key="item.id" class="row">
-            <text class="row__head">{{ item.date }}</text>
+            <text class="row__head">{{ item.date }}{{ item.status ? ` · ${item.status}` : '' }}{{ item.hospitalName ? ` · ${item.hospitalName}` : '' }}</text>
             <text class="row__title">{{ item.diagnosis }}</text>
+            <text v-if="item.chiefComplaint" class="row__detail">症状：{{ item.chiefComplaint }}</text>
+            <text v-if="item.vitals" class="row__detail">体征：{{ item.vitals }}</text>
+            <text v-if="item.medications && item.medications.length" class="row__detail">用药：{{ item.medications.join('、') }}</text>
+            <text
+              v-if="item.labSummary && item.labSummary.previewText"
+              class="row__detail"
+              :class="{ 'row__detail--alert': item.labSummary.abnormalCount > 0 }"
+            >{{ item.labSummary.abnormalCount > 0 ? '异常化验：' : '化验：' }}{{ item.labSummary.previewText }}</text>
             <text v-if="item.treatment" class="row__detail">处理：{{ item.treatment }}</text>
-            <text v-if="item.veterinarian" class="row__detail">兽医：{{ item.veterinarian }}</text>
           </view>
         </view>
 
@@ -66,8 +81,13 @@
           <text class="section__title">最近体检</text>
           <view v-if="summary.recentCheckups.length === 0" class="section__empty">没有体检记录</view>
           <view v-for="item in summary.recentCheckups" :key="item.id" class="row">
-            <text class="row__head">{{ item.date }} · {{ item.checkupType }}</text>
+            <text class="row__head">{{ item.date }}{{ item.hospitalName ? ` · ${item.hospitalName}` : '' }}</text>
             <text class="row__title">{{ item.findings || '未填写检查结论' }}</text>
+            <text
+              v-if="item.labSummary && item.labSummary.previewText"
+              class="row__detail"
+              :class="{ 'row__detail--alert': item.labSummary.abnormalCount > 0 }"
+            >{{ item.labSummary.abnormalCount > 0 ? '异常化验：' : '化验：' }}{{ item.labSummary.previewText }}</text>
             <text v-if="item.recommendations" class="row__detail">建议：{{ item.recommendations }}</text>
           </view>
         </view>
@@ -164,6 +184,7 @@ interface SharedAttachment {
   label: string
   name: string
   url: string
+  fileType?: 'pdf' | 'image'
 }
 
 const token = ref('')
@@ -240,7 +261,7 @@ async function load() {
   }
 }
 
-function previewAttachment(index: number) {
+async function previewAttachment(index: number) {
   const item = attachments.value[index]
   if (!item) {
     return
@@ -248,10 +269,35 @@ function previewAttachment(index: number) {
 
   const url = `${getBaseUrl().replace(/\/+$/, '')}${item.url.replace(/^\/api\/v1/, '')}`
   const lower = String(item.name || '').toLowerCase()
-  const isPdf = lower.endsWith('.pdf')
+  const isPdf = item.fileType === 'pdf' || lower.endsWith('.pdf')
 
   if (isPdf) {
-    uni.showToast({ title: 'PDF 请用浏览器打开', icon: 'none' })
+    try {
+      uni.showLoading({ title: '正在打开 PDF 文件' })
+      const downloadRes: any = await new Promise((resolve, reject) => {
+        uni.downloadFile({
+          url,
+          success: resolve,
+          fail: reject,
+        })
+      })
+      if (downloadRes?.statusCode !== 200 || !downloadRes?.tempFilePath) {
+        throw new Error('PDF 下载失败')
+      }
+      await new Promise((resolve, reject) => {
+        uni.openDocument({
+          filePath: downloadRes.tempFilePath,
+          fileType: 'pdf',
+          showMenu: true,
+          success: resolve,
+          fail: reject,
+        })
+      })
+    } catch (error: any) {
+      uni.showToast({ title: error?.message || 'PDF 打开失败，请稍后重试', icon: 'none' })
+    } finally {
+      uni.hideLoading()
+    }
     return
   }
 
@@ -421,6 +467,11 @@ function previewAttachment(index: number) {
   color: #a5311f;
   background: #fbe9e5;
   border-color: #f0c4ba;
+}
+
+.row__detail--alert {
+  color: #b45309;
+  font-weight: 600;
 }
 
 .weight {

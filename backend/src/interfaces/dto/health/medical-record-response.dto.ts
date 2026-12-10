@@ -1,5 +1,6 @@
 import { Expose, Transform } from 'class-transformer';
 import { TimezoneUtil } from '../../../utils/timezone.util';
+import type { StructuredLabItem } from '../../../domain/health/structured-lab';
 
 export class MedicalRecordResponseDto {
   @Expose()
@@ -25,6 +26,9 @@ export class MedicalRecordResponseDto {
   @Expose()
   labValues!: string | null;
 
+  @Expose()
+  labItems!: StructuredLabItem[] | null;
+
   /// 医嘱 / 回家注意
   @Expose()
   treatment!: string | null;
@@ -49,6 +53,9 @@ export class MedicalRecordResponseDto {
     return value ? TimezoneUtil.toShanghaiDateString(value) : null;
   })
   followUpDate!: string | null;
+
+  @Expose()
+  hospitalName!: string | null;
 
   @Expose()
   veterinarian!: string | null;

@@ -1,5 +1,6 @@
 import { CoverTrashService } from './cover-trash.service';
 import { loadEffectiveSeriesTaxonomyLinks } from './agent/catalog-port';
+import { isCustomOrderPlaceholderMedicalRecord } from '../../domain/health/structured-lab';
 import {
   BadRequestException,
   ConflictException,
@@ -9008,17 +9009,29 @@ export class RecipeDesignerService {
           },
         })
       : null;
-    const latestMedical = await this.prisma.medicalRecord.findFirst({
-      where: { dogId },
-      orderBy: { visitDate: 'desc' },
-      select: { treatment: true },
-    });
+    const [latestMedical, latestCheckup] = await Promise.all([
+      this.prisma.medicalRecord.findFirst({
+        where: { dogId },
+        orderBy: { visitDate: 'desc' },
+        select: { treatment: true, notes: true },
+      }),
+      this.prisma.checkupRecord?.findFirst
+        ? this.prisma.checkupRecord.findFirst({
+            where: { dogId },
+            orderBy: { checkupDate: 'desc' },
+            select: { recommendations: true, notes: true },
+          })
+        : Promise.resolve(null),
+    ]);
     const avoidTerms = extractAvoidTerms([
       order?.allergyText,
       order?.additionalNotes,
       ...(order?.dislikedIngredients ?? []),
       ...(order?.allergies ?? []),
       latestMedical?.treatment,
+      latestMedical?.notes,
+      latestCheckup?.recommendations,
+      latestCheckup?.notes,
     ]);
 
     return { blockingTerms, warningTerms, avoidTerms };
@@ -15153,18 +15166,23 @@ export class RecipeDesignerService {
      * 只取一条、只选结论字段：设计器不需要全部记录，更不该把
      * `lab_values` 这类原始化验数值带到前端。按日期倒序取第一条即最新。
      */
-    const [medicalRecords, checkupRecords] = await Promise.all([
+    const [rawMedicalRecords, checkupRecords] = await Promise.all([
       this.prisma.medicalRecord.findMany({
         where: { dogId },
         orderBy: { visitDate: 'desc' },
-        take: 5,
+        take: 20,
         select: {
           visitDate: true,
           diagnosis: true,
           status: true,
           chiefComplaint: true,
           exams: true,
-          /** 附件（2026-10-22）：取最新几条记录的附件，化验原始数值仍不查询 */
+          treatment: true,
+          medications: true,
+          notes: true,
+          hospitalName: true,
+          labValues: true,
+          labItems: true,
           attachments: true,
         },
       }),
@@ -15176,11 +15194,18 @@ export class RecipeDesignerService {
           checkupDate: true,
           checkupType: true,
           findings: true,
-          /** 附件（2026-10-22）：取最新几条记录的附件，labValues 仍不查询 */
+          recommendations: true,
+          notes: true,
+          hospitalName: true,
+          labValues: true,
+          labItems: true,
           attachments: true,
         },
       }),
     ]);
+    const medicalRecords = rawMedicalRecords
+      .filter((record) => !isCustomOrderPlaceholderMedicalRecord(record))
+      .slice(0, 5);
 
     /**
      * 本单其他食谱（2026-10-22）。
@@ -15621,18 +15646,22 @@ export class RecipeDesignerService {
               diagnosis: true,
               status: true,
               labValues: true,
+              labItems: true,
               treatment: true,
               exams: true,
               vitals: true,
               medications: true,
               followUpDate: true,
+              hospitalName: true,
               notes: true,
               attachments: true,
             },
           })
         : [];
     const medicalRecords: AgentDesignContext['medicalRecords'] =
-      medicalRows.map((row: any) => {
+      medicalRows
+        .filter((row: any) => !isCustomOrderPlaceholderMedicalRecord(row))
+        .map((row: any) => {
         const visitDate = toIsoDateText(row.visitDate);
         return {
           id: row.id,
@@ -15641,6 +15670,7 @@ export class RecipeDesignerService {
           diagnosis: row.diagnosis ?? '',
           status: String(row.status ?? ''),
           labValues: row.labValues ?? null,
+          labItems: Array.isArray(row.labItems) ? row.labItems : null,
           treatment: row.treatment ?? null,
           exams: row.exams ?? null,
           vitals: row.vitals ?? null,
@@ -15648,6 +15678,7 @@ export class RecipeDesignerService {
             String(value),
           ),
           followUpDate: toIsoDateText(row.followUpDate),
+          hospitalName: row.hospitalName ?? null,
           notes: row.notes ?? null,
           attachmentIds: takeAttachments(
             'MEDICAL',
@@ -15669,7 +15700,9 @@ export class RecipeDesignerService {
               checkupType: true,
               findings: true,
               labValues: true,
+              labItems: true,
               recommendations: true,
+              hospitalName: true,
               notes: true,
               attachments: true,
             },
@@ -15684,7 +15717,9 @@ export class RecipeDesignerService {
           checkupType: row.checkupType ?? '',
           findings: row.findings ?? null,
           labValues: row.labValues ?? null,
+          labItems: Array.isArray(row.labItems) ? row.labItems : null,
           recommendations: row.recommendations ?? null,
+          hospitalName: row.hospitalName ?? null,
           notes: row.notes ?? null,
           attachmentIds: takeAttachments(
             'CHECKUP',
@@ -17057,12 +17092,12 @@ export function deriveKnowledgeTags(profile: {
   const historyText = [
     profile.medicalHistory ?? '',
     ...profile.checkups.map(
-      (item) =>
-        `${item.findings ?? ''} ${item.labValues ?? ''} ${item.recommendations ?? ''}`,
+      (item: any) =>
+        `${item.findings ?? ''} ${item.labValues ?? ''} ${item.recommendations ?? ''} ${item.notes ?? ''}`,
     ),
     ...profile.medicalRecords.map(
-      (item) =>
-        `${item.diagnosis ?? ''} ${item.chiefComplaint ?? ''} ${item.labValues ?? ''}`,
+      (item: any) =>
+        `${item.diagnosis ?? ''} ${item.chiefComplaint ?? ''} ${item.labValues ?? ''} ${item.treatment ?? ''} ${item.notes ?? ''}`,
     ),
   ].join(' ');
 

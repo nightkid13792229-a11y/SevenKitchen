@@ -55,9 +55,12 @@ export interface CheckupRecord {
   findings: string | null;
   /** 化验数据原文（逐项一行），2026-10-02 新增 */
   labValues: string | null;
+  /** 结构化化验指标数组（2026-12-11 新增） */
+  labItems?: unknown;
   recommendations: string | null;
   /// 备注；2026-10-01 第五期新增（此前只有病史表有 notes）
   notes: string | null;
+  hospitalName?: string | null;
   veterinarian: string | null;
   attachments: string[];
   createdAt: Date;
@@ -88,6 +91,8 @@ export interface MedicalRecord {
   diagnosis: string;
   /** 化验数据原文（这次就诊做的化验），2026-10-02 新增 */
   labValues: string | null;
+  /** 结构化化验指标数组（2026-12-11 新增） */
+  labItems?: unknown;
   treatment: string | null;
   /** 这次做的检查（2026-10-02） */
   exams: string | null;
@@ -104,6 +109,7 @@ export interface MedicalRecord {
    */
   status: 'PENDING_CONFIRMATION' | 'TREATING' | 'RECOVERED' | 'CHRONIC';
   followUpDate: Date | null;
+  hospitalName?: string | null;
   veterinarian: string | null;
   notes: string | null;
   attachments: string[];

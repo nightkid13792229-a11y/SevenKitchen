@@ -354,8 +354,7 @@ describe('CustomRecipeService · 档案同步时点', () => {
         ),
       }),
     );
-    expect(medicalCreate).toHaveBeenCalledTimes(1);
-    expect(medicalCreate.mock.calls[0][0].data.diagnosis).toBe('肠胃敏感');
+    expect(medicalCreate).not.toHaveBeenCalled();
     // 饮食偏好照旧写入；但不再把订单文本写进旧字段 allergyFoods
     expect(mockPrismaService.dog.update).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -577,17 +576,12 @@ describe('CustomRecipeService · 档案同步时点', () => {
     expect(data.reportId).toBe('report-1');
   });
 
-  it('⚠️ 疾病记录只写模型里真实存在的字段', async () => {
+  it('⚠️ 下单问卷疾病保留在订单快照中，不再向看病记录表写入"定制食谱时提供"占位假病历', async () => {
     const order = paidOrder({ medicalConditions: ['肠胃敏感'] });
     prepareSync(order);
 
     await service.syncPaidOrderToHealthProfile('CR1');
 
-    const data = medicalCreate.mock.calls[0][0].data;
-    const unknown = Object.keys(data).filter(
-      (key) => !MEDICAL_RECORD_FIELDS.has(key),
-    );
-    expect(unknown).toEqual([]);
-    expect(data.diagnosis).toBe('肠胃敏感');
+    expect(medicalCreate).not.toHaveBeenCalled();
   });
 });

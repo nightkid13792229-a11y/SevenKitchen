@@ -129,8 +129,7 @@ describe('health-records', () => {
       chiefComplaint: '胃炎',
       visitDate: '2026-04-07',
       diagnosis: '轻度胃炎',
-      // 2026-09-28：疾病状态缺省是「待确认」——系统不替兽医断言是不是慢性病
-      status: 'PENDING_CONFIRMATION',
+      status: 'TREATING',
       notes: '需要复查',
       attachments: ['https://cdn.test/medical-records/a.png'],
     })
@@ -452,7 +451,7 @@ describe('health-records', () => {
    * 只有兽医能判断 —— 系统不该替他们下结论。
    */
   describe('疾病状态', () => {
-    it('缺省是「待确认」，而不是默认的「治疗中」', () => {
+    it('缺省统一为「治疗中」', () => {
       const payload = buildHealthRecordPayload('medical', {
         chiefComplaint: '肠胃敏感',
         visitDate: '2026-09-01',
@@ -461,7 +460,7 @@ describe('health-records', () => {
         attachments: [],
       })
 
-      expect(payload.status).toBe('PENDING_CONFIRMATION')
+      expect(payload.status).toBe('TREATING')
     })
 
     it('顾客自己选过的状态会原样提交', () => {
@@ -479,7 +478,7 @@ describe('health-records', () => {
       }
     })
 
-    it('非法状态回落到「待确认」，不会把脏值写给后端', () => {
+    it('非法状态回落到「治疗中」，不会把脏值写给后端', () => {
       const payload = buildHealthRecordPayload('medical', {
         chiefComplaint: '胃炎',
         visitDate: '2026-09-01',
@@ -489,7 +488,7 @@ describe('health-records', () => {
         status: 'SOMETHING_ELSE',
       })
 
-      expect(payload.status).toBe('PENDING_CONFIRMATION')
+      expect(payload.status).toBe('TREATING')
     })
 
     it('新建病史草稿默认「待确认」', () => {
@@ -570,7 +569,7 @@ describe('health-records', () => {
     ).toEqual({
       medicalRecords: [
         {
-          status: 'PENDING_CONFIRMATION',
+          status: 'TREATING',
           chiefComplaint: '胃炎',
           visitDate: '2026-04-07',
           diagnosis: '轻度胃炎',

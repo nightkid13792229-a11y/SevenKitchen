@@ -3,7 +3,10 @@ import {
   IsDateString,
   IsOptional,
   IsString,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { StructuredLabItemDto } from './structured-lab-item.dto';
 
 export class UpdateCheckupDto {
   @IsOptional()
@@ -24,6 +27,12 @@ export class UpdateCheckupDto {
   labValues?: string;
 
   @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StructuredLabItemDto)
+  labItems?: StructuredLabItemDto[] | null;
+
+  @IsOptional()
   @IsString()
   recommendations?: string;
 
@@ -33,6 +42,10 @@ export class UpdateCheckupDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  hospitalName?: string;
 
   @IsOptional()
   @IsString()

@@ -257,7 +257,17 @@
         <el-empty v-if="!overview?.recentVisits?.length" description="无" :image-size="40" />
         <div v-for="item in overview?.recentVisits || []" :key="item.id" class="record-row">
           <span class="record-row__date">{{ item.date }}</span>
-          <span class="record-row__main">{{ item.diagnosis }}</span>
+          <div class="record-row__body">
+            <div class="record-row__main">
+              {{ item.diagnosis }}
+              <span v-if="item.hospitalName" class="record-row__flag"> · {{ item.hospitalName }}</span>
+            </div>
+            <div v-if="item.labSummary?.previewText" class="record-row__sub">
+              化验：{{ item.labSummary.previewText }}
+            </div>
+            <div v-if="item.treatment" class="record-row__sub">医嘱：{{ item.treatment }}</div>
+            <div v-if="item.notes" class="record-row__sub">补充/样本：{{ item.notes }}</div>
+          </div>
           <span v-if="item.attachmentCount" class="record-row__flag">{{ item.attachmentCount }} 个附件</span>
         </div>
       </div>
@@ -267,7 +277,19 @@
         <el-empty v-if="!overview?.recentCheckups?.length" description="无" :image-size="40" />
         <div v-for="item in overview?.recentCheckups || []" :key="item.id" class="record-row">
           <span class="record-row__date">{{ item.date }}</span>
-          <span class="record-row__main">{{ item.findings || "未填写检查结论" }}</span>
+          <div class="record-row__body">
+            <div class="record-row__main">
+              {{ item.findings || "未填写检查结论" }}
+              <span v-if="item.hospitalName" class="record-row__flag"> · {{ item.hospitalName }}</span>
+            </div>
+            <div v-if="item.labSummary?.previewText" class="record-row__sub">
+              化验：{{ item.labSummary.previewText }}
+            </div>
+            <div v-if="item.recommendations" class="record-row__sub">
+              医生建议：{{ item.recommendations }}
+            </div>
+            <div v-if="item.notes" class="record-row__sub">补充/样本：{{ item.notes }}</div>
+          </div>
           <span v-if="item.attachmentCount" class="record-row__flag">{{ item.attachmentCount }} 个附件</span>
         </div>
       </div>

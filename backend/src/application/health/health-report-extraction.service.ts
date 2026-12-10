@@ -47,6 +47,15 @@ import {
   HealthExtractionDailyUsage,
   HealthExtractionQuotaService,
 } from './health-extraction-quota.service';
+import {
+  StructuredLabItem,
+  dedupeStructuredLabItems,
+  evaluateCrossPageEntityConsistency,
+  evaluateLabDoubts,
+  formatStructuredLabItemsToText,
+  normalizeStructuredLabItems,
+} from '../../domain/health/structured-lab';
+import { renderPdfBufferToImages } from './pdf-page-renderer';
 
 /** OCR 能力来源。绑定到与补剂包装识别同一个腾讯云实现（它就是一次通用文字识别）。 */
 export const HEALTH_REPORT_OCR_PROVIDER = Symbol(
@@ -243,6 +252,10 @@ export interface HealthReportExtractionResult {
   ocrText: string;
   /** 需要顾客/客服留意的地方（例如"未能确认是否食物过敏"） */
   warnings: string[];
+  /** 跨页自检或疑似错栏等结构化疑点提示 */
+  doubtWarnings?: string[];
+  /** 多页文档（如扫描 PDF）的页数 */
+  pageCount?: number;
   /** 这本看起来是谁的（'cat' = 猫的疫苗本，空串 = 不是猫/判不出来） */
   speciesHint?: string;
   /**
@@ -502,30 +515,33 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
 
   CHECKUP_REPORT: [
     '本类型的额外规则（每个字段只放它自己那一类内容，**不要互相重复**）：',
+    '· hospitalName 照抄报告抬头或落款上的**宠物医院/诊所全称**（例如「瑞鹏宠物医院（望京分院）」）；没写就留空。',
     '· findings 写**医生给出的检查结论**（照抄结论段；这张报告没写结论就留空）。',
     '· labValues 写**化验数据**：逐项一行「项目 数值 单位」，**不要**把几十项用分号串成一行；',
     '  第一行先写报告名（例如"尿常规""血生化""血常规"）。一张图里有多份报告就分段写，',
     '  每段以报告名开头。这份报告没有化验数值（例如只有一段结论的超声/影像报告）就留空。',
+    '· labItems 同步输出结构化化验数组：每项含 { group, name, value, unit, refRange, flag }；',
+    '  项目名如带括号限定（如「总钙(Ca)」「离子钙(iCa)」「ALT(37℃)」）必须完整保留括号，不要删掉。',
     '  ⚠️ **一行里几组数值就抄几组，一个都不许落下**：形态学/分类这类报告，一行常并排三组',
     '  「个数 / 浓度 / 百分比」（例如「中性杆状核粒细胞 个数:10个/377张 浓度:0.25 x 10^9/L 百分比:2.84」），',
     '  **标签也要照抄**，让家长看得出哪个数是哪个。实测踩过：白细胞分类那页只抄了中间的「浓度」，',
     '  「个数」和「百分比」两列整列丢掉 —— 这三组数是同一行的，只抄一组等于漏了三分之二。',
     '  ⚠️ **逐行读完，不许漏行**：一张报告常见"左右两栏并列"的排版（左边一栏、右边一栏），',
     '  两栏都要按从上到下的顺序抄完；抄完自己数一遍"表里有几行、我抄了几行"。',
-    '  实测踩过：右栏第一行（正常色素性红细胞）被整行漏掉 —— 漏一行比抄错一个数更难被发现。',
+    '  ⚠️ **定性结果也要按行抄出来**：如「尿蛋白(PRO) 阴性」「犬胰腺炎试纸(cPL) 阳性」「潜血 +++」都算一条化验指标。',
     '  ⚠️ **看不清宁可整行不写，绝对不许猜**：化验表通常有好几栏（项目 / 单位 / **参考范围** / 检测结果），',
     '  照片糊的时候最容易把"参考范围"那一栏当成结果抄过来。分辨不出是哪一栏、或者数字看不清时，',
     '  这一行就不要输出，并在 warnings 里说清是哪一行的哪一栏看不清；',
     '  **一个"看起来合理"的编造数值比缺一行危险得多** —— 家长会当成真的拿去问医生。',
-    '  **报告自己标了异常（箭头 ↑↓、标红、"偏高/偏低"）的，就在该行末尾照抄这个标记**，',
+    '  **报告自己标了异常（箭头 ↑↓、H/L、HIGH/LOW、+/++/+++、"偏高/偏低/阳性"）的，就在该行末尾或 flag 照抄这个标记**，',
     '  例如「丙氨酸氨基转移酶(ALT) 144 U/L（偏高）」；**报告没标的一律不要自己判断**。',
     '· patientName 照抄报告上写的**动物名字**；没写就留空。',
     '· recommendations 写报告里医生给出的建议；没有就留空。',
     '· notes 写**补充说明**：报告上有、但上面字段装不下、**而且家长真的需要知道**的原文要点',
-    '  （例如"样本存在异常：溶血+"、医生额外叮嘱的话）；',
-    '  ⚠️ **一律不要抄这几类"抬头信息"**（老板 2026-10-04 说这些是"无意义的信息"）：',
+    '  （例如"样本存在异常：溶血+"、"严重脂血"、医生额外叮嘱的话）；',
+    '  ⚠️ **一律不要抄这几类"无意义流水抬头"**（除上面明确放进 hospitalName 的医院名之外）：',
     '  标本编号 / 流水号 / 报告编号 / 检测仪器 / 检测方法 / 样本类型 / 报告时间 / 检测时间 /',
-    '  医生姓名 / 主人姓名 / 物种 / 品种 / 性别 / 年龄 / 体重 / 医院名 / 页码 —— ',
+    '  医生姓名 / 主人姓名 / 物种 / 品种 / 性别 / 年龄 / 体重 / 页码 —— ',
     '  这些每张单子上都有、对家长看报告没有任何帮助，抄进来只会把真正有用的信息淹掉。',
     '  **已经填进上面字段的内容不许在这里再写一遍**；没有就留空。',
     '· checkupType 从这几个里选最贴近的：ROUTINE 常规体检 / PRE_PURCHASE 购前体检 /',
@@ -535,9 +551,10 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
     '输出 JSON 结构：',
     '{',
     '  "drafts": [',
-    '    { "checkupDate": "2026-08-30", "checkupType": "ROUTINE",',
+    '    { "checkupDate": "2026-08-30", "checkupType": "ROUTINE", "hospitalName": "瑞鹏宠物医院",',
     '      "findings": "血常规与生化未见明显异常",',
     '      "labValues": "血常规\\nWBC 10.2 x 10^9/L\\nRBC 7.99 x 10^12/L",',
+    '      "labItems": [{"group": "血常规", "name": "WBC", "value": "10.2", "unit": "x 10^9/L", "refRange": "5.5-16.9", "flag": ""}],',
     '      "patientName": "面包", "recommendations": "半年后复查", "notes": "" }',
     '  ],',
     '  "warnings": []',
@@ -546,39 +563,41 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
 
   MEDICAL_RECORD: [
     '本类型的额外规则（每个字段只放它自己那一类内容，**不要互相重复**）：',
+    '· hospitalName 照抄病历或处方笺抬头的**宠物医院/诊所全称**；没写就留空。',
     '· chiefComplaint 写主人描述的或医生记录的症状（主诉）。',
     '· diagnosis 照抄病历上写的诊断结果（诊断栏）；没写就留空。',
-    '· treatment 写**医嘱/回家注意**：医生交代回家要做的（怎么吃药、饮食、护理、',
-    '  什么时候复查、要观察什么），照抄"医嘱/处置/回家后注意"那几段。',
+    '· followUpDate 如果病历或医嘱里**明确写出了复诊的具体日期**（例如「2026-12-20 复诊」），输出 YYYY-MM-DD；只写了"3天后"或没写复诊日期时留空字符串 ""（具体天数照抄进 treatment）。',
+    '· treatment 写**医嘱/回家注意**：医生交代回家要做的（饮食、护理、什么时候复查、要观察什么），照抄"医嘱/处置/回家后注意"那几段。',
     '  **不要把检查项目清单写进来**（那是 exams），也不要写"无"。',
     '· exams 写**这次做的检查项目**，从处置处方/检查单照抄，用"、"分隔，',
     '  例如"全腹部彩超、血常规、斯玛特16项生化、CRP C反应蛋白、DR×2"；没有就留空。',
-    '· medications 是**处方明细数组**：照抄药名 + 处方上写的用法用量',
-    '  （单次用量、每日几次、共几天），例如 ["乐妥 1片/次 每日2次 共3天", "肝必康胶囊 1粒/次 每日1次"]；',
-    '  **只照抄处方上写了的，不要自己推算、不要补充说明书内容**；处方只写了药名就只写药名。',
+    '· medications 是**用药名称数组**（只轻量记录药名即可，例如 ["速诺", "莫沙必利"]；如药袋写法紧密可简记药名，不需要编造每天喂几次几粒）；',
+    '  **只照抄处方上写了的，不要自己推算、不要补充说明书内容**。',
     '· vitals 写**体征**：体温、体重、BCS 等（照抄检查结果栏），例如"体温 38.4℃、体重 6.70kg、BCS 3"。',
     '· labValues 写**化验数据**（这次就诊做的化验）：逐项一行「项目 数值 单位」，',
     '  **不要**把几十项用分号串成一行；第一行先写报告名（例如"血常规""生化""尿常规"）。',
-    '  ⚠️ **逐行读完，不许漏行**（左右两栏的排版要把两栏都抄完）。',
-    '  **报告自己标了异常（箭头 ↑↓、标红、"偏高/偏低"）的，就在该行末尾照抄这个标记**，',
-    '  例如「丙氨酸氨基转移酶(ALT) 144 U/L（偏高）」；**报告没标的一律不要自己判断**。',
+    '· labItems 同步输出结构化化验数组：每项含 { group, name, value, unit, refRange, flag }，',
+    '  项目名如带括号限定（如「总钙(Ca)」「离子钙(iCa)」）必须完整保留括号。',
+    '  ⚠️ **一行里几组数值就抄几组，一个都不许落下**：形态学/分类报告一行常并排三组「个数 / 浓度 / 百分比」，三组全抄。',
+    '  ⚠️ **逐行读完，不许漏行**（左右两栏并列的排版要把两栏都抄完）；定性结果（阳性/阴性/+++）也要逐行抄出。',
+    '  ⚠️ **看不清宁可整行不写，绝对不许猜，也绝不能把参考范围当成结果抄进来**；看不清的在 warnings 点名。',
+    '  **报告自己标了异常（箭头 ↑↓、H/L、HIGH/LOW、+/++/+++、"偏高/偏低/阳性"）的，就在该行末尾或 flag 照抄这个标记**；**报告没标的一律不要自己判断**。',
     '  这张图不是化验单（例如只有病历文字、处方笺、影像片）就留空；',
     '  影像片不要解读，只在 notes 里写检查部位（如"骨盆正位"）。',
     '· notes 写**补充说明**：报告上有、但上面这些字段都装不下、**而且家长真的需要知道**的原文要点',
     '  （例如"样本存在异常：溶血+"、"DR 检查 2 次"）；',
-    '  ⚠️ **一律不要抄抬头信息**（老板 2026-10-04 说这些是"无意义的信息"）：',
-    '  标本编号 / 流水号 / 报告编号 / 检测仪器 / 检测方法 / 样本类型 / 报告时间 / 检测时间 /',
-    '  医生姓名 / 主人姓名 / 物种 / 品种 / 性别 / 年龄 / 体重 / 医院名 / 页码。',
+    '  ⚠️ **一律不要抄无意义流水抬头**：标本编号 / 流水号 / 报告编号 / 检测仪器 / 检测方法 / 样本类型 / 报告时间 / 检测时间 / 医生姓名 / 主人姓名 / 物种 / 品种 / 性别 / 年龄 / 体重 / 页码。',
     '  **已经填进上面字段的内容不许在这里再写一遍**；没有就留空。',
     '· patientName 照抄报告上写的**动物名字**；没写就留空。',
     '',
     '输出 JSON 结构：',
     '{',
     '  "drafts": [',
-    '    { "visitDate": "2026-09-12", "chiefComplaint": "呕吐两次", "diagnosis": "急性胃炎",',
-    '      "treatment": "回家后少量多餐，7 天后复查", "medications": ["速诺 1片/次 每日2次 共5天"],',
+    '    { "visitDate": "2026-09-12", "hospitalName": "瑞鹏宠物医院", "chiefComplaint": "呕吐两次", "diagnosis": "急性胃炎",',
+    '      "treatment": "回家后少量多餐，7 天后复查", "followUpDate": "2026-09-19", "medications": ["速诺"],',
     '      "exams": "血常规、生化、腹部彩超", "vitals": "体温 38.4℃、体重 6.70kg、BCS 3",',
     '      "labValues": "血常规\\nWBC 10.2 x 10^9/L\\nRBC 7.99 x 10^12/L",',
+    '      "labItems": [{"group": "血常规", "name": "WBC", "value": "10.2", "unit": "x 10^9/L", "refRange": "5.5-16.9", "flag": ""}],',
     '      "patientName": "面包", "notes": "" }',
     '  ],',
     '  "warnings": []',
@@ -1344,67 +1363,113 @@ export function normalizeDrafts(
   }
 
   if (documentType === 'CHECKUP_REPORT') {
+    const warnings = normalizeWarnings(parsed?.warnings);
     return raw
       .map((item: any) => {
         const type = String(item?.checkupType || '').trim().toUpperCase();
+        const rawLabText = normalizeDraftText(item?.labValues, 24000);
+        const labItems = evaluateLabDoubts(
+          dedupeStructuredLabItems(
+            normalizeStructuredLabItems(item?.labItems, rawLabText),
+          ),
+          warnings,
+        );
+        const labValues =
+          rawLabText || formatStructuredLabItemsToText(labItems);
+        const notes = normalizeDraftText(item?.notes, 2000);
         return {
           checkupDate: normalizeDraftDate(item?.checkupDate),
           checkupType: CHECKUP_TYPES.has(type) ? type : '',
-          findings: normalizeDraftText(item?.findings),
-          // 化验数据与动物名（2026-10-02）：数值单独一栏，名字只用于核对提醒
-          labValues: normalizeDraftText(item?.labValues, 4000),
+          findings: normalizeDraftText(item?.findings, 2000),
+          labValues: normalizeDraftText(labValues, 24000),
+          labItems,
+          hospitalName: normalizeDraftText(item?.hospitalName, 120),
           patientName: normalizeDraftText(item?.patientName, 40),
-          recommendations: normalizeDraftText(item?.recommendations),
-          // 2026-10-02：表单删掉了「兽医」，识别也就不再产出这一栏 ——
-          // 留着一个顾客看不到、改不了的字段只会让人困惑（老板提的）
-          notes: normalizeDraftText(item?.notes),
+          recommendations: normalizeDraftText(item?.recommendations, 2000),
+          notes,
           attachments: [],
         };
       })
-      // 认内容、不认"只有落款"：日期 / 检查结论 / 医生建议 任一有值就算一条。
-      // 2026-10-01 第九期补上 recommendations —— 多页报告合成一条之后，
-      // 尾页常常只有"医生建议"，按老规则（只要日期或结论）会被整页丢掉。
-      .filter((draft) => draft.checkupDate || draft.findings || draft.recommendations)
+      // 零漏页：不设日期的纯化验页 / 影像说明 / 样本异常说明均可保留（排除纯占位词）
+      .filter((draft) => {
+        const hasRealNote =
+          Boolean(draft.notes) &&
+          !/^(?:看不清|模糊|无|不详|未见)$/.test(draft.notes.trim());
+        return Boolean(
+          draft.checkupDate ||
+            draft.findings ||
+            draft.recommendations ||
+            draft.labValues ||
+            draft.labItems.length > 0 ||
+            draft.hospitalName ||
+            hasRealNote,
+        );
+      })
       .slice(0, 1);
   }
 
   if (documentType === 'MEDICAL_RECORD') {
+    const warnings = normalizeWarnings(parsed?.warnings);
     return raw
-      .map((item: any) => ({
-        visitDate: normalizeDraftDate(item?.visitDate),
-        chiefComplaint: normalizeDraftText(item?.chiefComplaint),
-        diagnosis: normalizeDraftText(item?.diagnosis),
-        // treatment = 医嘱/回家注意（2026-10-02 语义收窄）；
-        // exams = 这次做的检查；vitals = 体征（体温/体重/BCS）
-        treatment: normalizeDraftText(item?.treatment),
-        exams: normalizeDraftText(item?.exams, 600),
-        vitals: normalizeDraftText(item?.vitals, 300),
-        medications: Array.isArray(item?.medications)
-          ? item.medications
-              .map((name: unknown) => normalizeDraftText(name, 60))
-              .filter(Boolean)
-              .slice(0, 20)
-          : [],
-        // 2026-10-02：就诊里传的化验单，数字落在这条就诊记录里（老板定的口径），
-        // 所以病历草稿也要有 labValues —— 之前白名单里没有，模型抄了也会被丢掉。
-        labValues: normalizeDraftText(item?.labValues, 4000),
-        notes: normalizeDraftText(item?.notes),
-        patientName: normalizeDraftText(item?.patientName, 40),
-        status: 'PENDING_CONFIRMATION',
-        attachments: [],
-      }))
-      // 同理（2026-10-01 第九期）：处理方式 / 用药 也算内容 ——
-      // 一份病历的第二页可能只有处置与药单，那一页不该整页消失。
-      .filter(
-        (draft) =>
+      .map((item: any) => {
+        const rawLabText = normalizeDraftText(item?.labValues, 24000);
+        const labItems = evaluateLabDoubts(
+          dedupeStructuredLabItems(
+            normalizeStructuredLabItems(item?.labItems, rawLabText),
+          ),
+          warnings,
+        );
+        const labValues =
+          rawLabText || formatStructuredLabItemsToText(labItems);
+        const notes = normalizeDraftText(item?.notes, 2000);
+        const rawStatus = String(item?.status || '').trim().toUpperCase();
+        const status =
+          rawStatus === 'CHRONIC' || rawStatus === 'RECOVERED'
+            ? rawStatus
+            : 'TREATING';
+        return {
+          visitDate: normalizeDraftDate(item?.visitDate),
+          chiefComplaint: normalizeDraftText(item?.chiefComplaint, 1500),
+          diagnosis: normalizeDraftText(item?.diagnosis, 1500),
+          treatment: normalizeDraftText(item?.treatment, 2500),
+          exams: normalizeDraftText(item?.exams, 2000),
+          vitals: normalizeDraftText(item?.vitals, 1000),
+          medications: Array.isArray(item?.medications)
+            ? item.medications
+                .map((name: unknown) => normalizeDraftText(name, 80))
+                .filter(Boolean)
+                .slice(0, 20)
+            : [],
+          labValues: normalizeDraftText(labValues, 24000),
+          labItems,
+          followUpDate: normalizeDraftDate(item?.followUpDate),
+          hospitalName: normalizeDraftText(item?.hospitalName, 120),
+          notes,
+          patientName: normalizeDraftText(item?.patientName, 40),
+          status,
+          attachments: [],
+        };
+      })
+      // 零漏页：纯化验单页 / 影像检查页 / 处置页均保留（仅过滤纯粹"看不清"的空壳）
+      .filter((draft) => {
+        const hasRealNote =
+          Boolean(draft.notes) &&
+          !/^(?:看不清|模糊|无|不详|未见)$/.test(draft.notes.trim());
+        return Boolean(
           draft.visitDate ||
-          draft.diagnosis ||
-          draft.chiefComplaint ||
-          draft.treatment ||
-          draft.exams ||
-          draft.vitals ||
-          draft.medications.length > 0,
-      )
+            draft.diagnosis ||
+            draft.chiefComplaint ||
+            draft.treatment ||
+            draft.exams ||
+            draft.vitals ||
+            draft.medications.length > 0 ||
+            draft.labValues ||
+            draft.labItems.length > 0 ||
+            draft.hospitalName ||
+            draft.followUpDate ||
+            hasRealNote,
+        );
+      })
       .slice(0, 1);
   }
 
@@ -1704,12 +1769,16 @@ export function filterContradictoryWarnings(
 ): string[] {
   if (!draft) return warnings;
 
-  return warnings.filter(
-    (warning) =>
-      !CONTRADICTION_RULES.some(
-        (rule) => rule.match.test(warning) && rule.hasValue(draft),
-      ),
-  );
+  return warnings.filter((warning) => {
+    const isOcclusionWarning =
+      /(被遮挡|挡住|印章|压住|模糊|看不清|只认出|部分|第\s*\d+\s*行)/.test(
+        warning,
+      );
+    if (isOcclusionWarning) return true;
+    return !CONTRADICTION_RULES.some(
+      (rule) => rule.match.test(warning) && rule.hasValue(draft),
+    );
+  });
 }
 
 /**
@@ -1850,10 +1919,15 @@ export class HealthReportExtractionService {
    *    但**某些生成器产出的 PDF 会报 "bad XRef entry"** ✗ ——
    *    这种情况返回空，由调用方给顾客一句"请改用拍照上传"。
    */
-  private async extractDocumentText(
+  private async extractDocumentContent(
     url: string,
     kind: 'pdf' | 'docx' | 'doc',
-  ): Promise<string> {
+  ): Promise<{
+    text: string;
+    pageImages: string[];
+    totalPages: number;
+    readError?: boolean;
+  }> {
     try {
       const response = await fetch(url);
       if (!response.ok) {
@@ -1862,28 +1936,166 @@ export class HealthReportExtractionService {
       const buffer = Buffer.from(await response.arrayBuffer());
 
       if (kind === 'pdf') {
-        const pdfParse = (await import('pdf-parse')).default;
-        const result = await pdfParse(buffer);
-        return normalizeKeyword(String(result?.text || ''));
+        let extractedText = '';
+        let pdfPageCount = 1;
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-var-requires
+          const pdfParse = require('pdf-parse') as (
+            data: Buffer | Uint8Array,
+          ) => Promise<{ text: string; numpages?: number }>;
+          const result = await pdfParse(buffer);
+          extractedText = normalizeKeyword(String(result?.text || ''));
+          pdfPageCount = Math.max(1, Number(result?.numpages || 1));
+        } catch (err) {
+          this.logger.warn(
+            `PDF 文本抽取失败，尝试转图渲染：${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+
+        // 纯扫描件、极短水印页（有效字 < 15），或多页 PDF 平均每页有效字 < 60（首封文字+后续扫描页）走视觉转图
+        const compactLength = extractedText.replace(/\s+/g, '').length;
+        if (
+          compactLength >= 15 &&
+          (pdfPageCount <= 1 || compactLength / pdfPageCount >= 60)
+        ) {
+          return { text: extractedText, pageImages: [], totalPages: pdfPageCount };
+        }
+
+        const rendered = await renderPdfBufferToImages(buffer, { maxPages: 6 });
+        return {
+          text: '',
+          pageImages: rendered.pages.map((p) => p.dataUrl),
+          totalPages: rendered.totalPages || rendered.pages.length,
+        };
       }
 
       if (kind === 'doc') {
-        const WordExtractor = (await import('word-extractor')).default;
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const WordExtractor = require('word-extractor') as {
+          new (): { extract(input: Buffer): Promise<{ getBody(): string }> };
+        };
         const extractor = new WordExtractor();
         const document = await extractor.extract(buffer);
-        return normalizeKeyword(String(document?.getBody() || ''));
+        return {
+          text: normalizeKeyword(String(document?.getBody() || '')),
+          pageImages: [],
+          totalPages: 1,
+        };
       }
 
-      const mammoth = await import('mammoth');
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const mammoth = require('mammoth') as {
+        extractRawText(input: { buffer: Buffer }): Promise<{ value: string }>;
+      };
       const result = await mammoth.extractRawText({ buffer });
-      return normalizeKeyword(String(result?.value || ''));
+      return {
+        text: normalizeKeyword(String(result?.value || '')),
+        pageImages: [],
+        totalPages: 1,
+      };
     } catch (error) {
       this.logger.warn(
         `文档抽文字失败（${kind}）：${
           error instanceof Error ? error.message : String(error)
         }`,
       );
-      return '';
+      return { text: '', pageImages: [], totalPages: 0, readError: true };
+    }
+  }
+
+  /**
+   * 微信医生沟通文本转结构化病历/体检草稿（不按图片计费流程，前置空内容校验不扣额度）。
+   */
+  async extractFromText(input: {
+    text: string;
+    documentType?: string;
+  }): Promise<HealthReportExtractionResult> {
+    const rawText = String(input?.text || '').trim();
+    if (rawText.length < 2) {
+      throw new BadRequestException('请先粘贴医生回复或沟通文字再识别');
+    }
+
+    const requestedDocumentType =
+      input?.documentType && input.documentType !== 'AUTO'
+        ? normalizeDocumentType(input.documentType)
+        : 'AUTO';
+    const startedAt = Date.now();
+    const trace: HealthExtractionTrace = {
+      phase: 'text',
+      model: '',
+      modelCalls: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+    };
+
+    try {
+      const config =
+        await this.agentProviderConfigService.getEnabledDeepSeekRuntimeConfig({
+          purpose: HEALTH_REPORT_EXTRACTION_PURPOSE,
+          fallbackToDefault: true,
+        });
+
+      trace.quota = await this.healthExtractionQuota.assertWithinDailyLimit();
+      trace.model = config.model;
+      trace.modelCalls += 1;
+
+      const parsed = await callDeepSeekJson({
+        baseUrl: config.baseUrl,
+        model: config.model,
+        extraBody: EXTRACTION_NO_THINKING,
+        apiKey: config.apiKey,
+        requestTimeoutMs: config.requestTimeoutMs,
+        systemPrompt: [
+          buildSystemPrompt(requestedDocumentType),
+          '',
+          '补充上下文：下面输入是主人从微信里复制的一段医生沟通文字、检验文字或医嘱总结（非纸质拍图），请准确提取其中涉及的症状、诊断、医院、复诊日期、药名及化验项。',
+        ].join('\n'),
+        userPayload: {
+          task: 'extract_dog_health_wechat_text',
+          documentType: requestedDocumentType,
+          ocrText: rawText,
+        },
+        temperature: 0,
+        onUsage: (usage) => accumulateExtractionUsage(trace, usage),
+      });
+
+      const result = this.finalizeParsedExtraction({
+        parsed: parsed as Record<string, unknown>,
+        requestedDocumentType,
+        ocrText: rawText,
+      });
+
+      this.logExtractionCost({
+        ok: true,
+        documentType: result.documentType,
+        requestedDocumentType,
+        drafts: result.drafts.length,
+        warnings: result.warnings,
+        imageUrl: 'wechat-text',
+        trace,
+        durationMs: Date.now() - startedAt,
+      });
+
+      return result;
+    } catch (error) {
+      if (!trace.quota && (error as { quota?: HealthExtractionDailyUsage })?.quota) {
+        trace.quota = (error as { quota?: HealthExtractionDailyUsage }).quota;
+      }
+      this.logExtractionCost({
+        ok: false,
+        documentType:
+          requestedDocumentType === 'AUTO' ? 'AUTO' : requestedDocumentType,
+        requestedDocumentType,
+        drafts: 0,
+        warnings: [],
+        imageUrl: 'wechat-text',
+        trace,
+        durationMs: Date.now() - startedAt,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
     }
   }
 
@@ -1987,77 +2199,118 @@ export class HealthReportExtractionService {
     const config =
       await this.agentProviderConfigService.getEnabledDeepSeekRuntimeConfig({
         purpose: HEALTH_REPORT_EXTRACTION_PURPOSE,
-        // 生产目前只为配方设计与文案单独配置过，这里复用全局默认（已启用）
         fallbackToDefault: true,
       });
 
-    /**
-     * ① 先试"视觉模型直接看图"（2026-10-01）。
-     *
-     * 图片地址是公开可读的（顾客报告存在自有 COS 域名下），所以直接把 URL 交给模型，
-     * 不用先下载再转 base64 —— 省一次流量、也少一个环节。
-     */
-    let parsed: Record<string, unknown> | null = null;
-    let ocrText = '';
-
-    /*
-     * ⓞ 先看这一个是图片还是**文档**（2026-10-08 老板要的 PDF / Word 上传）。
-     *
-     * 文档不能交给视觉模型（它不是图）——先把文字抽出来，再用**同一套提示词**
-     * 交给文本模型。抽不出文字的情况（扫描件、图片型 PDF）给一句能行动的话：
-     * 让顾客改用拍照上传，而不是丢一个技术错误给他。
-     */
     const fileKind = resolveHealthDocumentFileKind(
       input.imageUrl,
       input.originalFilename,
     );
 
-    /**
-     * ⚠️⚠️ 每日上限的**判定点**（2026-10-16 B5）—— 这是整个文件里最关键的一行。
-     *
-     * 位置是精心挑的：在它**上面**全是"不花钱"的检查
-     * （缺图片地址、老版 .doc —— 这两类连模型都不用调，所以不该占额度）；
-     * 在它**下面**就是第一次调模型了。
-     *
-     * 所以从这一行往下，每一条路都已经"买过票"：
-     * 超限的请求在这里被拦住，**一个 token 都不花** ✓（测试钉着这条）。
-     *
-     * 一个已知的、故意接受的偏差：PDF/DOCX 抽不出文字时（顾客传了扫描件）
-     * 会白占一次额度 —— 那种情况确实没调模型。宁可多算一次，也不要漏算
-     * （漏算 = 没拦住 = 白花钱 ✗）；而 PDF 抽不出字是少数情况，且当天额度
-     * 用完了第二天自然恢复 ✓
-     */
-    trace.quota = await this.healthExtractionQuota.assertWithinDailyLimit();
-
     if (fileKind === 'pdf' || fileKind === 'docx' || fileKind === 'doc') {
-      trace.phase = 'document';
-      trace.model = config.model;
-      trace.modelCalls += 1;
-      ocrText = await this.extractDocumentText(input.imageUrl, fileKind);
-      if (!ocrText) {
+      // 先在本地解析文档文本；若是纯扫描/图片 PDF，转成高清图片再识别（前置失败不扣每日额度）
+      const docContent = await this.extractDocumentContent(
+        input.imageUrl,
+        fileKind,
+      );
+
+      if (docContent.text) {
+        trace.quota = await this.healthExtractionQuota.assertWithinDailyLimit();
+        trace.phase = 'document';
+        trace.model = config.model;
+        trace.modelCalls += 1;
+
+        const parsed = await callDeepSeekJson({
+          baseUrl: config.baseUrl,
+          model: config.model,
+          extraBody: EXTRACTION_NO_THINKING,
+          apiKey: config.apiKey,
+          requestTimeoutMs: config.requestTimeoutMs,
+          systemPrompt: buildSystemPrompt(requestedDocumentType),
+          userPayload: {
+            task: 'extract_dog_health_document',
+            documentType: requestedDocumentType,
+            ocrText: docContent.text,
+          },
+          temperature: 0,
+          onUsage: (usage) => accumulateExtractionUsage(trace, usage),
+        });
+
+        const result = this.finalizeParsedExtraction({
+          parsed: parsed as Record<string, unknown>,
+          requestedDocumentType,
+          ocrText: docContent.text,
+        });
+        result.pageCount = docContent.totalPages || 1;
+        return result;
+      }
+
+      if (docContent.pageImages.length === 0) {
         throw new BadRequestException(
-          '这份文档里读不到文字（可能是扫描件或图片型 PDF），请改用拍照上传',
+          '这份文档里读不到文字且无法转图识别（可能是加密或损坏 PDF），请改用拍照上传',
         );
       }
 
-      parsed = await callDeepSeekJson({
-        baseUrl: config.baseUrl,
-        model: config.model,
-        extraBody: EXTRACTION_NO_THINKING,
-        apiKey: config.apiKey,
-        requestTimeoutMs: config.requestTimeoutMs,
-        systemPrompt: buildSystemPrompt(requestedDocumentType),
-        userPayload: {
-          task: 'extract_dog_health_document',
-          documentType: requestedDocumentType,
-          ocrText,
-        },
-        temperature: 0,
-        onUsage: (usage) => accumulateExtractionUsage(trace, usage),
-      });
+      // 扫描件 PDF 成功渲染出页图：占 1 次请求额度后并发识别各页并合并结果
+      trace.quota = await this.healthExtractionQuota.assertWithinDailyLimit();
+      const pageResults: Array<{
+        pageNumber: number;
+        result: HealthReportExtractionResult;
+      }> = [];
+      const concurrency = 3;
+      for (let i = 0; i < docContent.pageImages.length; i += concurrency) {
+        const chunk = docContent.pageImages.slice(i, i + concurrency);
+        const settled = await Promise.all(
+          chunk.map(async (dataUrl, idx) => {
+            const pageNumber = i + idx + 1;
+            const single = await this.recognizeImageWithVisionOrOcr({
+              imageUrl: dataUrl,
+              originalFilename: `${input.originalFilename || 'scanned'}-p${pageNumber}.jpg`,
+              requestedDocumentType,
+              config,
+              trace,
+            });
+            return { pageNumber, result: single };
+          }),
+        );
+        pageResults.push(...settled);
+      }
+
+      return this.mergeMultiPageExtractionResults(
+        pageResults,
+        docContent.totalPages || docContent.pageImages.length,
+        requestedDocumentType,
+      );
     }
 
-    if (!parsed && isHealthReportVisionEnabled()) {
+    // 图片路径：前置校验全部通过，紧贴调模型/OCR 之前占额度
+    trace.quota = await this.healthExtractionQuota.assertWithinDailyLimit();
+    return this.recognizeImageWithVisionOrOcr({
+      imageUrl: input.imageUrl,
+      originalFilename: input.originalFilename,
+      requestedDocumentType,
+      config,
+      trace,
+    });
+  }
+
+  private async recognizeImageWithVisionOrOcr(input: {
+    imageUrl: string;
+    originalFilename?: string;
+    requestedDocumentType: HealthDocumentTypeRequest;
+    config: {
+      baseUrl: string;
+      model: string;
+      apiKey: string;
+      requestTimeoutMs: number;
+    };
+    trace: HealthExtractionTrace;
+  }): Promise<HealthReportExtractionResult> {
+    const { config, trace, requestedDocumentType } = input;
+    let parsed: Record<string, unknown> | null = null;
+    let ocrText = '';
+
+    if (isHealthReportVisionEnabled()) {
       const configuredModel =
         await this.agentProviderConfigService.getConfiguredPurposeModel(
           HEALTH_REPORT_EXTRACTION_PURPOSE,
@@ -2066,22 +2319,17 @@ export class HealthReportExtractionService {
         process.env,
         configuredModel,
       );
-
-      /**
-       * 后台那条配置是**手填**的模型名，写错（多一个字母/少一个点）就会 400。
-       * 所以多留一次机会：后台填的模型失败后，再用内置默认（已实测可读中文报告）
-       * 试一次 —— 而不是直接掉到 OCR（OCR 可能根本没开通）。
-       */
-      const candidateModels = preferredModel === DEFAULT_VISION_MODEL
-        ? [preferredModel]
-        : [preferredModel, DEFAULT_VISION_MODEL];
+      const candidateModels =
+        preferredModel === DEFAULT_VISION_MODEL
+          ? [preferredModel]
+          : [preferredModel, DEFAULT_VISION_MODEL];
 
       for (const model of candidateModels) {
         try {
           trace.phase = 'vision';
           trace.model = model;
           trace.modelCalls += 1;
-          parsed = await callDeepSeekJson({
+          parsed = (await callDeepSeekJson({
             baseUrl: config.baseUrl,
             model,
             extraBody: EXTRACTION_NO_THINKING,
@@ -2097,10 +2345,9 @@ export class HealthReportExtractionService {
             ],
             temperature: 0,
             onUsage: (usage) => accumulateExtractionUsage(trace, usage),
-          });
+          })) as Record<string, unknown>;
           break;
         } catch (error) {
-          // 视觉这条路失败不影响顾客：先试下一个模型，最后再回退 OCR，并留日志
           this.logger.warn(
             `视觉识别失败（模型 ${model}）：${
               error instanceof Error ? error.message : String(error)
@@ -2111,7 +2358,6 @@ export class HealthReportExtractionService {
       }
     }
 
-    // ② 回退路径：OCR 认字 → 文本模型整理（与改造前完全一致）
     if (!parsed) {
       trace.phase = 'ocr';
       trace.model = config.model;
@@ -2125,7 +2371,7 @@ export class HealthReportExtractionService {
         throw new BadRequestException('未能识别到报告文字，请换一张更清晰的图片');
       }
 
-      parsed = await callDeepSeekJson({
+      parsed = (await callDeepSeekJson({
         baseUrl: config.baseUrl,
         model: config.model,
         extraBody: EXTRACTION_NO_THINKING,
@@ -2139,26 +2385,24 @@ export class HealthReportExtractionService {
         },
         temperature: 0,
         onUsage: (usage) => accumulateExtractionUsage(trace, usage),
-      });
+      })) as Record<string, unknown>;
     }
 
-    /**
-     * ⚠️ 这里**不改 phase**：它记的是"模型是在哪条路上被调用的"
-     * （document / vision / ocr）—— 成本排查要看的是那个，不是"在整理结果"。
-     */
-    const parsedRecord = parsed as Record<string, unknown>;
+    return this.finalizeParsedExtraction({
+      parsed: parsed || {},
+      requestedDocumentType,
+      ocrText,
+    });
+  }
 
-    /**
-     * AUTO 时必须**先**从响应里解析出真实类型，再据此归一化 drafts ——
-     * 字段结构是按类型定的，顺序反了就会用错白名单把字段全丢掉。
-     *
-     * ── 2026-10-19：抗体检测报告这条路**也认**模型回的 NOT_MEDICAL ──────────
-     * 为什么只对它放开：抗体检测入口是"上传一张报告 → 自动填一条记录"，
-     * 家长很可能拿错图（传成疫苗本内页、别的化验单）。这时按老规矩
-     * （显式指定类型时忽略模型回的 documentType）会走成"未识别到可用内容，
-     * 请换一张更清晰的图片"—— 照片其实很清楚，只是不是抗体报告，
-     * 这句话会让人反复重拍。其余四类一个字没动，行为与线上完全一致。
-     */
+  private finalizeParsedExtraction(input: {
+    parsed: Record<string, unknown>;
+    requestedDocumentType: HealthDocumentTypeRequest;
+    ocrText: string;
+  }): HealthReportExtractionResult {
+    const parsedRecord = input.parsed;
+    const { requestedDocumentType, ocrText } = input;
+
     const modelSaysNotMedical =
       String(parsedRecord.documentType || '').trim().toUpperCase() ===
       'NOT_MEDICAL';
@@ -2170,8 +2414,6 @@ export class HealthReportExtractionService {
           ? 'NOT_MEDICAL'
           : requestedDocumentType;
 
-    // 模型明说"这不是宠物医疗资料"：一条草稿都不产出，
-    // 只回一句准确的话（原来会硬塞成病历再报"未识别到内容"，让顾客以为是照片不清楚）
     if (resolvedType === 'NOT_MEDICAL') {
       return {
         documentType: 'NOT_MEDICAL',
@@ -2183,10 +2425,28 @@ export class HealthReportExtractionService {
       };
     }
 
-    // 影像片（X 光/超声）：只把日期、动物名、检查部位抄下来 ——
-    // **不解读片子内容**（那是兽医的事），原件由前端作为附件存进档案。
     if (resolvedType === 'IMAGING') {
-      const imageDrafts = normalizeDrafts('CHECKUP_REPORT', parsedRecord);
+      let imageDrafts = normalizeDrafts('CHECKUP_REPORT', parsedRecord);
+      // 影像片零漏页兜底：即使片子上没有打印日期和说明，也保留一条档案留档草稿
+      if (imageDrafts.length === 0) {
+        const rawFirst = Array.isArray(parsedRecord?.drafts)
+          ? (parsedRecord.drafts[0] as Record<string, unknown> | undefined)
+          : undefined;
+        imageDrafts = [
+          {
+            checkupDate: '',
+            checkupType: '',
+            findings: '',
+            labValues: '',
+            labItems: [],
+            hospitalName: normalizeDraftText(rawFirst?.hospitalName, 120),
+            patientName: normalizeDraftText(rawFirst?.patientName, 40),
+            recommendations: '',
+            notes: normalizeDraftText(rawFirst?.notes, 2000) || '影像资料原件留档',
+            attachments: [],
+          },
+        ];
+      }
 
       return {
         documentType: 'IMAGING',
@@ -2205,10 +2465,6 @@ export class HealthReportExtractionService {
     }
 
     const documentType = resolvedType;
-    /*
-     * 同一页里"同一支苗 + 同一个日期"只留一条（2026-10-09 老板实测）：
-     * 一支标签只能对应一条接种记录，重复那条会把"打了几针"算多 ✗。
-     */
     const deduped = dedupeDrafts(normalizeDrafts(documentType, parsedRecord));
     const cleaned = dropBrokenNameDrafts(deduped.drafts, documentType);
     const drafts = cleaned.drafts;
@@ -2218,36 +2474,23 @@ export class HealthReportExtractionService {
       );
     }
     if (cleaned.removed > 0) {
-      // 不静默丢弃：告诉顾客"有一行没读清" ✓
       parsedRecord.__brokenNameRows = cleaned.removed;
       this.logger.log(`疫苗本：丢掉名字没读清的 ${cleaned.removed} 行`);
     }
 
-    /*
-     * ⚠️ 原来这里还有一次"让模型再看一眼图、核对产品名"的复核调用（2026-10-09）。
-     *    2026-10-15 连同品牌 / 批号 / 下次到期日一起删掉了 —— 技术方案 3.3：
-     *    「待核对」的判据收敛成三条（狂犬一律要核对 / 名称认不出 / 日期可疑），
-     *    不再靠"品牌对不上"和"复核读到不一样的字"这两条（那两条随字段一起没了）。
-     *    现在的 `productVerified` 由 `resolveVaccineVerification` 纯代码判定。
-     */
-    // 抗体检测报告没有"既往病症"这一栏（对外契约里就是空数组，理由同下面的 allergies）
     const medicalConditions =
       documentType === 'ANTIBODY_REPORT'
         ? []
         : normalizeKeywordList(parsedRecord.medicalConditions);
-    // 与已提取内容矛盾的提示直接丢掉（见 filterContradictoryWarnings）
     const warnings = filterContradictoryWarnings(
       normalizeWarnings(parsedRecord.warnings),
       drafts[0],
     );
 
-    // 过敏流程沿用旧字段（线上已经在跑），其余类型用 drafts
     const allergies =
       documentType === 'ALLERGY_REPORT'
         ? drafts.map((draft) => String(draft.allergen || '')).filter(Boolean)
-        : // 抗体检测报告的对外契约里这两栏**就是空数组**（它没有过敏原/病史这两栏）：
-          // 模型串字段回来也不放进契约，免得前端拿到意料之外的内容
-          documentType === 'ANTIBODY_REPORT'
+        : documentType === 'ANTIBODY_REPORT'
           ? []
           : normalizeKeywordList(parsedRecord.allergies);
 
@@ -2255,26 +2498,7 @@ export class HealthReportExtractionService {
       warnings.push('有一行的疫苗名没看清（只读出半个名字），请照本子手工补上');
     }
 
-    /*
-     * 抗体检测报告的**出口兜底**（2026-10-19），一共两条，都只作用于这一类：
-     *   ⓐ **结论必须来自报告** —— 报告没写结论时不许被"顺推"成 PASS / FAIL；
-     *   ⓑ 一张纸上核心与狂犬**两项都有**时补一句提示，让家长知道另一项要单独再传。
-     *
-     * 两条都是同一个道理：**提示词不等于保证**，而这两件事都关系到"家长会不会
-     * 以为狗已经有保护力"，判错的代价比多提醒一次大得多，所以出口必须再拦一道。
-     */
     if (documentType === 'ANTIBODY_REPORT') {
-      /*
-       * ⓐ **结论必须来自报告**这道出口兜底（2026-10-19 老板拿真报告实测之后加的）。
-       *
-       * 老板用一张真实的《荧光免疫检测报告单》测了两次：纸上只有数值 + 一条分级条
-       * （S1~S6），一个结论字都没有，模型两次都把 result 填成 PASS ✗。
-       * 提示词里已经把这张纸写成明确的反例，但**提示词不等于保证** ——
-       * 这里按"模型回的原始草稿 + OCR 原文里有没有结论字眼"再判一次：
-       * 找不到就强制降级 UNKNOWN，并给家长一句能懂的话（我们不替兽医判读）。
-       *
-       * ⚠️ 只对这一条路生效，其余四类一个字都不动。
-       */
       const rawDraft = Array.isArray(parsedRecord.drafts)
         ? (parsedRecord.drafts as unknown[])[0]
         : undefined;
@@ -2292,17 +2516,10 @@ export class HealthReportExtractionService {
         warnings.push(ANTIBODY_NO_VERDICT_WARNING);
       }
 
-      /*
-       * ⓑ 一张纸上两项都有时补一句提示。
-       * 提示词已经让模型自己说这句话了，但"这张纸测了两项、我们只录了一项"是
-       * 家长必须知道的事（否则他会以为狂犬抗体也一起录好了）。模型说过的就不重复。
-       */
       const { ambiguous } = resolveAntibodyTargets(
         readAntibodyTargetsSource(parsedRecord),
       );
       const alreadySaid = warnings.some(
-        // ⚠️ 只提"狂犬"不算说过（那可能是一句"狂犬那一行看不清"的提示）：
-        //    必须同时提到核心/两项/单独再传，才算真的说了"这张纸测了两项"
         (warning) =>
           warning.includes('狂犬') && /核心|两项|单独|再传|另一项/.test(warning),
       );
@@ -2314,26 +2531,12 @@ export class HealthReportExtractionService {
     }
 
     if (drafts.length === 0 && warnings.length === 0) {
-      // 明确告诉顾客"没识别到"，让他改用手工填写，而不是给一个空结果让人以为成功了。
-      // 过敏流程沿用顾客已经熟悉的那句（线上一直在跑），其余类型给更贴合的措辞。
       warnings.push(
         documentType === 'ALLERGY_REPORT'
           ? '未识别到过敏原或病史，请改用下面的选项手工补充'
           : '未识别到可用内容，请换一张更清晰的图片，或改用手工填写',
       );
     }
-
-    /**
-     * ⚠️ 这行日志（`[Extraction] …`）**2026-10-16 搬到 `logExtractionCost` 里了**，
-     * 由 `extractFromReport` 那个壳在成功/失败两条路上都打一行。
-     *
-     * 为什么搬家：
-     *   · 原来只有成功才有一行，"识别失败"在日志里一片空白（老板报过这个问题）✗；
-     *   · 耗时、模型、token 这些成本信息只有外层知道（内层已经在跑了）；
-     *   · 一行 = 一次尝试，`backend/scripts/scan-failure-report.sh` 的统计口径不变 ✓
-     *
-     * 有意保留的语义（不要改）：`[Extraction][EMPTY]` = 调了模型但一条都没读出来。
-     */
 
     return {
       documentType,
@@ -2342,51 +2545,244 @@ export class HealthReportExtractionService {
       medicalConditions,
       ocrText,
       warnings,
-      /**
-       * 这本看起来是谁的（2026-10-09 老板定）。
-       *
-       * 老板："猫的疫苗本可以给提醒" —— 我们只做狗 ✓，但如果本子是猫的，
-       * 模型很容易把猫苗**换成它更熟悉的狗苗名**（实测：猫三联「妙三多」
-       * 被读成狗苗「卫佳伍」，甚至编出库里没有的「卫佳玖」✗）。
-       * 所以让它自己先说一句"这本是猫的"，界面再提醒顾客确认 ✓
-       * 文案用老板给的那句：「看起来是猫的疫苗本，请您再确认一下。」
-       */
       speciesHint:
         documentType === 'VACCINE_BOOK' &&
         String(parsedRecord?.speciesHint || '').trim().toLowerCase() === 'cat'
           ? 'cat'
           : '',
-      /**
-       * 报告层面的信息（2026-10-04 第五期）。
-       *
-       * 只对过敏报告有意义 —— 它们要落成一份 AllergyReport，
-       * 而不是散成十几条互不相干的过敏原。
-       * 检测方式与日期都是**照抄报告上写的**，系统不做任何可信度判断。
-       */
       reportMeta:
         documentType === 'ALLERGY_REPORT'
           ? {
               testMethod: normalizeAllergyTestMethod(
-                (parsed as Record<string, unknown>).testMethod,
+                parsedRecord.testMethod,
               ),
-              testDate: normalizeDraftDate(
-                (parsed as Record<string, unknown>).testDate,
-              ),
-              institution: normalizeDraftText(
-                (parsed as Record<string, unknown>).institution,
-                120,
-              ),
-              /**
-               * 这张图上有没有「结果判定 / 结论」那一段（2026-10-05 第十一期）。
-               *
-               * 为什么必须回传：多页报告常常只在最后一页写判定。前端把多页的
-               * 结果合起来时，得知道**哪一页的等级是报告写的、哪一页是模型猜的**
-               * —— 生产实测：前面几页只有颜色条，模型照颜色猜成"阳性"，
-               * 而真正的判定页写的是"弱阳性"，两份打架时必须以判定页为准。
-               */
-              hasVerdict: (parsed as Record<string, unknown>).hasVerdict === true,
+              testDate: normalizeDraftDate(parsedRecord.testDate),
+              institution: normalizeDraftText(parsedRecord.institution, 120),
+              hasVerdict: parsedRecord.hasVerdict === true,
             }
           : null,
+    };
+  }
+
+  private mergeMultiPageExtractionResults(
+    pageResults: Array<{
+      pageNumber: number;
+      result: HealthReportExtractionResult;
+    }>,
+    totalPages: number,
+    requestedDocumentType: HealthDocumentTypeRequest,
+  ): HealthReportExtractionResult {
+    const validPages = pageResults.filter(
+      (p) => p.result.documentType !== 'NOT_MEDICAL' && p.result.drafts.length > 0,
+    );
+    if (validPages.length === 0) {
+      return {
+        documentType: 'NOT_MEDICAL',
+        drafts: [],
+        allergies: [],
+        medicalConditions: [],
+        ocrText: '',
+        pageCount: totalPages,
+        warnings: [buildNotMedicalWarning(requestedDocumentType)],
+      };
+    }
+
+    // 疫苗/过敏原/抗体报告保留全部分页草稿；看病/体检/影像合并为单一就诊或体检单
+    const primaryType = validPages.some(
+      (p) => p.result.documentType === 'MEDICAL_RECORD',
+    )
+      ? 'MEDICAL_RECORD'
+      : validPages[0].result.documentType;
+
+    if (
+      primaryType === 'VACCINE_BOOK' ||
+      primaryType === 'ALLERGY_REPORT' ||
+      primaryType === 'ANTIBODY_REPORT'
+    ) {
+      const mergedDrafts = dedupeDrafts(
+        validPages.flatMap((p) => p.result.drafts),
+      ).drafts;
+      const warnings = Array.from(
+        new Set(validPages.flatMap((p) => p.result.warnings)),
+      );
+      return {
+        documentType: primaryType,
+        drafts: mergedDrafts,
+        allergies: Array.from(
+          new Set(validPages.flatMap((p) => p.result.allergies)),
+        ),
+        medicalConditions: Array.from(
+          new Set(validPages.flatMap((p) => p.result.medicalConditions)),
+        ),
+        ocrText: validPages
+          .map((p) => p.result.ocrText)
+          .filter(Boolean)
+          .join('\n'),
+        warnings,
+        pageCount: totalPages,
+        speciesHint:
+          validPages.find((p) => p.result.speciesHint)?.result.speciesHint || '',
+        reportMeta:
+          validPages.find((p) => p.result.reportMeta)?.result.reportMeta || null,
+      };
+    }
+
+    const joinUniqueLines = (vals: Array<string | undefined>): string => {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const raw of vals) {
+        const text = String(raw || '').trim();
+        if (!text) continue;
+        for (const line of text.split(/\r?\n/)) {
+          const clean = line.trim();
+          if (!clean || seen.has(clean)) continue;
+          seen.add(clean);
+          out.push(clean);
+        }
+      }
+      return out.join('\n');
+    };
+
+    const pageDraftPairs = validPages.map((p) => ({
+      page: p.pageNumber,
+      type: p.result.documentType,
+      draft: p.result.drafts[0],
+      warnings: p.result.warnings,
+    }));
+
+    const allLabItems: StructuredLabItem[] = [];
+    for (const entry of pageDraftPairs) {
+      const items = normalizeStructuredLabItems(
+        entry.draft?.labItems,
+        entry.draft?.labValues,
+        entry.page,
+      );
+      allLabItems.push(...items);
+    }
+
+    const allWarnings = Array.from(
+      new Set(validPages.flatMap((p) => p.result.warnings)),
+    );
+    const dedupedLabItems = evaluateLabDoubts(
+      dedupeStructuredLabItems(allLabItems),
+      allWarnings,
+    );
+    const mergedLabValues =
+      formatStructuredLabItemsToText(dedupedLabItems) ||
+      joinUniqueLines(pageDraftPairs.map((p) => p.draft?.labValues));
+
+    const crossPageWarnings = evaluateCrossPageEntityConsistency({
+      pages: pageDraftPairs.map((p) => ({
+        page: p.page,
+        patientName: p.draft?.patientName,
+        date: p.draft?.visitDate || p.draft?.checkupDate,
+      })),
+    });
+
+    const firstDate =
+      pageDraftPairs
+        .map((p) => p.draft?.visitDate || p.draft?.checkupDate)
+        .find((d) => Boolean(d)) || '';
+    const firstHospital =
+      pageDraftPairs
+        .map((p) => p.draft?.hospitalName)
+        .find((h) => Boolean(h)) || '';
+    const firstPatient =
+      pageDraftPairs
+        .map((p) => p.draft?.patientName)
+        .find((n) => Boolean(n)) || '';
+    const notes = joinUniqueLines(pageDraftPairs.map((p) => p.draft?.notes));
+
+    const mergedDraft =
+      primaryType === 'MEDICAL_RECORD'
+        ? {
+            visitDate: firstDate,
+            chiefComplaint: joinUniqueLines(
+              pageDraftPairs.map((p) => p.draft?.chiefComplaint),
+            ),
+            diagnosis: joinUniqueLines(
+              pageDraftPairs.map((p) => p.draft?.diagnosis || p.draft?.findings),
+            ),
+            treatment: joinUniqueLines(
+              pageDraftPairs.map(
+                (p) => p.draft?.treatment || p.draft?.recommendations,
+              ),
+            ),
+            exams: joinUniqueLines(pageDraftPairs.map((p) => p.draft?.exams)),
+            vitals: joinUniqueLines(pageDraftPairs.map((p) => p.draft?.vitals)),
+            medications: Array.from(
+              new Set(
+                pageDraftPairs.flatMap((p) =>
+                  Array.isArray(p.draft?.medications)
+                    ? p.draft.medications
+                    : [],
+                ),
+              ),
+            ),
+            labValues: mergedLabValues,
+            labItems: dedupedLabItems,
+            followUpDate:
+              pageDraftPairs
+                .map((p) => p.draft?.followUpDate)
+                .find((d) => Boolean(d)) || '',
+            hospitalName: firstHospital,
+            notes,
+            patientName: firstPatient,
+            status:
+              pageDraftPairs.find((p) => p.draft?.status === 'CHRONIC')?.draft
+                ?.status ||
+              pageDraftPairs.find((p) => p.draft?.status === 'RECOVERED')?.draft
+                ?.status ||
+              'TREATING',
+            attachments: [],
+          }
+        : {
+            checkupDate: firstDate,
+            checkupType:
+              pageDraftPairs
+                .map((p) => p.draft?.checkupType)
+                .find((t) => Boolean(t)) || '',
+            findings: joinUniqueLines(
+              pageDraftPairs.map((p) => p.draft?.findings || p.draft?.diagnosis),
+            ),
+            labValues: mergedLabValues,
+            labItems: dedupedLabItems,
+            hospitalName: firstHospital,
+            patientName: firstPatient,
+            recommendations: joinUniqueLines(
+              pageDraftPairs.map(
+                (p) => p.draft?.recommendations || p.draft?.treatment,
+              ),
+            ),
+            notes,
+            attachments: [],
+          };
+
+    const doubtMessages = crossPageWarnings.map((w) => w.message);
+    if (totalPages > validPages.length && totalPages > 6) {
+      allWarnings.push(
+        `这份 PDF 共 ${totalPages} 页，本次自动识别了前 6 页（原件已完整保留）`,
+      );
+    }
+
+    return {
+      documentType: primaryType,
+      drafts: [mergedDraft],
+      allergies: Array.from(
+        new Set(validPages.flatMap((p) => p.result.allergies)),
+      ),
+      medicalConditions: Array.from(
+        new Set(validPages.flatMap((p) => p.result.medicalConditions)),
+      ),
+      ocrText: validPages
+        .map((p) => p.result.ocrText)
+        .filter(Boolean)
+        .join('\n'),
+      warnings: Array.from(new Set([...allWarnings, ...doubtMessages])),
+      doubtWarnings: doubtMessages,
+      pageCount: totalPages,
+      speciesHint: '',
+      reportMeta: null,
     };
   }
 

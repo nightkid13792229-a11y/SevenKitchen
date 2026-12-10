@@ -71,6 +71,8 @@ export interface GlobalConfig {
   vaccineFeatureNotice?: string | null;
   /** 疫苗到期微信订阅消息模板编号（可空） */
   wechatTemplateVaccineReminder?: string | null;
+  /** 复诊提醒微信订阅消息模板编号（可空） */
+  wechatTemplateFollowUpReminder?: string | null;
   /** 健康报告识别的全局每日上限（B5）；0 = 不限量 */
   healthExtractionDailyLimit?: number;
   /** 15 天装标准备餐周期折扣率（0.50–1.00，默认 0.98） */

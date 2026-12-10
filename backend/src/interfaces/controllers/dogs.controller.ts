@@ -21,6 +21,7 @@ import {
   UploadedFile,
   BadRequestException,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -47,6 +48,7 @@ import {
   MEDICAL_RECORD_REPOSITORY,
   CHECKUP_RECORD_REPOSITORY,
   ALLERGY_RECORD_REPOSITORY,
+  HealthService,
 } from '../../application/health/health.service';
 import type { MedicalRecordRepository } from '../../domain/health/health.repository';
 import type { CheckupRecordRepository } from '../../domain/health/health.repository';
@@ -149,6 +151,7 @@ export class DogsController {
     private readonly prisma: PrismaService,
     private readonly cosService: TencentCosService,
     private readonly orderService?: OrderService,
+    @Optional() private readonly healthService?: HealthService,
   ) {}
 
   @Post()
@@ -1926,6 +1929,13 @@ export class DogsController {
     console.log('[DogsController] Deleting medical attachment:', dto.key);
 
     try {
+      if (this.healthService) {
+        const res = await this.healthService.cleanupUnreferencedHealthAttachments(
+          [dto.key],
+          ['medical-reports/'],
+        );
+        return ApiResponseDto.success(res, '删除成功');
+      }
       await this.cosService.deleteImage(dto.key);
       return ApiResponseDto.success(null, '删除成功');
     } catch (error) {
@@ -1973,6 +1983,13 @@ export class DogsController {
     console.log('[DogsController] Deleting checkup attachment:', dto.key);
 
     try {
+      if (this.healthService) {
+        const res = await this.healthService.cleanupUnreferencedHealthAttachments(
+          [dto.key],
+          ['checkup-reports/'],
+        );
+        return ApiResponseDto.success(res, '删除成功');
+      }
       await this.cosService.deleteImage(dto.key);
       return ApiResponseDto.success(null, '删除成功');
     } catch (error) {
@@ -1982,5 +1999,29 @@ export class DogsController {
       );
       throw new BadRequestException('删除失败，请重试');
     }
+  }
+
+  @Post('health/temp-attachments/cleanup')
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: '批量清理取消识别或放弃编辑的健康档案临时附件' })
+  @ApiSecurity('X-Customer-Id')
+  async cleanupTempHealthAttachments(
+    @Body() dto: { keys?: string[] },
+  ): Promise<ApiResponseDto<{ deletedCount: number }>> {
+    const keys = Array.isArray(dto?.keys) ? dto.keys : [];
+    if (!this.healthService || keys.length === 0) {
+      return ApiResponseDto.success({ deletedCount: 0 });
+    }
+    const result =
+      await this.healthService.cleanupUnreferencedHealthAttachments(
+        keys.slice(0, 20),
+        [
+          'medical-reports/temp/',
+          'checkup-reports/temp/',
+          'allergy-records/',
+          'vaccine-books/',
+        ],
+      );
+    return ApiResponseDto.success(result);
   }
 }

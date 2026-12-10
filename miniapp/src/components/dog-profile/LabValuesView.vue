@@ -20,7 +20,14 @@
              塞进「左名右值」两栏会被挤成两行、还会把「1.47 x 10^12/L」拆开
              （2026-10-04 老板提的排版问题）。 -->
         <template v-if="row.parts.length >= 2">
-          <text class="lab__name lab__name--wide">{{ row.name }}</text>
+          <view class="lab__stacked-head">
+            <text class="lab__name lab__name--wide">{{ row.name }}</text>
+            <text
+              v-if="row.flag"
+              class="lab__flag lab__flag--inline"
+              :class="{ 'lab__flag--alert': isAbnormalLabFlag(row.flag) }"
+            >（{{ row.flag }}）</text>
+          </view>
           <view class="lab__parts">
             <text v-for="(part, partIndex) in row.parts" :key="`${part.label}-${partIndex}`" class="lab__part">
               <text class="lab__part-label">{{ part.label }}</text>
@@ -35,7 +42,7 @@
             }}<text
               v-if="row.flag"
               class="lab__flag"
-              :class="{ 'lab__flag--alert': row.flag === '偏高' || row.flag === '偏低' || row.flag === '高' || row.flag === '低' }"
+              :class="{ 'lab__flag--alert': isAbnormalLabFlag(row.flag) }"
             >（{{ row.flag }}）</text>
           </text>
         </template>
@@ -203,6 +210,19 @@ const flaggedCount = computed(() =>
   font-size: 24rpx;
   line-height: 1.5;
   color: #6b6653;
+}
+
+.lab__stacked-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.lab__flag--inline {
+  font-size: 23rpx;
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .lab__name--wide {

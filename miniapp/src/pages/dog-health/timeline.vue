@@ -63,12 +63,15 @@
             <text class="timeline__badge" :class="`timeline__badge--${event.type}`">
               {{ TYPE_LABELS[event.type] }}
             </text>
+            <text v-if="event.statusLabel" class="timeline__status">{{ event.statusLabel }}</text>
+            <text v-if="event.hospitalName" class="timeline__hospital">{{ event.hospitalName }}</text>
             <text v-if="event.flag" class="timeline__flag" :class="`timeline__flag--${event.flag}`">
               {{ event.flag === 'overdue' ? '已逾期' : '即将到期' }}
             </text>
             <text class="timeline__more">查看 ›</text>
           </view>
           <text class="timeline__title">{{ event.title }}</text>
+          <text v-if="event.abnormalLabSummary" class="timeline__abnormal">异常化验：{{ event.abnormalLabSummary }}</text>
           <text v-if="event.detail" class="timeline__detail">{{ event.detail }}</text>
         </view>
       </view>
@@ -105,6 +108,9 @@ interface HealthEvent {
   date: string
   title: string
   detail: string
+  statusLabel?: string
+  abnormalLabSummary?: string
+  hospitalName?: string
   flag?: 'overdue' | 'due-soon'
 }
 
@@ -191,20 +197,27 @@ async function load() {
   }
 }
 
-function goHealth(tab?: 'medical' | 'checkup' | 'vaccine' | 'weight') {
+function goHealth(tab?: 'medical' | 'checkup' | 'vaccine' | 'weight', recordId?: string) {
+  const normalizedTab = tab === 'checkup' ? 'medical' : tab
   const pages = getCurrentPages()
   const prevRoute = pages.length > 1 ? String((pages[pages.length - 2] as any)?.route || '') : ''
-  if (pages.length > 1 && (!tab || prevRoute === 'pages/dog-profile-health/index')) {
-    if (tab) {
-      uni.setStorageSync('dog_profile_health_pending_tab', tab)
+  if (pages.length > 1 && (!normalizedTab || prevRoute === 'pages/dog-profile-health/index')) {
+    if (normalizedTab) {
+      uni.setStorageSync('dog_profile_health_pending_tab', normalizedTab)
+    }
+    if (recordId) {
+      uni.setStorageSync('dog_profile_health_pending_record_id', recordId)
     }
     uni.navigateBack()
     return
   }
 
   const query = [`dogId=${encodeURIComponent(dogId.value)}`]
-  if (tab) {
-    query.push(`tab=${encodeURIComponent(tab)}`)
+  if (normalizedTab) {
+    query.push(`tab=${encodeURIComponent(normalizedTab)}`)
+  }
+  if (recordId) {
+    query.push(`recordId=${encodeURIComponent(recordId)}`)
   }
   uni.redirectTo({
     url: `/pages/dog-profile-health/index?${query.join('&')}`,
@@ -213,7 +226,7 @@ function goHealth(tab?: 'medical' | 'checkup' | 'vaccine' | 'weight') {
 
 function resolveHealthTabForEvent(type: HealthEventType): 'medical' | 'checkup' | 'vaccine' | 'weight' | null {
   if (type === 'visit') return 'medical'
-  if (type === 'checkup') return 'checkup'
+  if (type === 'checkup') return 'medical'
   if (type === 'vaccine') return 'vaccine'
   if (type === 'weight') return 'weight'
   return null
@@ -222,6 +235,10 @@ function resolveHealthTabForEvent(type: HealthEventType): 'medical' | 'checkup' 
 function openEventDetail(event: HealthEvent) {
   if (!dogId.value) return
   const targetTab = resolveHealthTabForEvent(event.type)
+  if (event.type === 'visit' || event.type === 'checkup') {
+    goHealth(targetTab || 'medical', event.id)
+    return
+  }
   const contentParts = [event.date, event.title, event.detail].filter(Boolean)
   uni.showModal({
     title: TYPE_LABELS[event.type] || '健康记录',
@@ -463,6 +480,31 @@ function formatYear(date: string) {
   font-weight: 600;
   color: #26261f;
   line-height: 1.4;
+}
+
+.timeline__status {
+  font-size: 20rpx;
+  padding: 6rpx 12rpx;
+  border-radius: 999rpx;
+  background: #edf5ef;
+  color: #1f6b43;
+  font-weight: 600;
+}
+
+.timeline__hospital {
+  font-size: 20rpx;
+  color: #708076;
+}
+
+.timeline__abnormal {
+  display: block;
+  margin-top: 8rpx;
+  padding: 6rpx 12rpx;
+  border-radius: 10rpx;
+  background: #fff6ed;
+  color: #b45309;
+  font-size: 22rpx;
+  font-weight: 600;
 }
 
 .timeline__detail {

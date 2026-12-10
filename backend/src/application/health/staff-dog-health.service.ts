@@ -8,6 +8,7 @@ import { PrismaService } from '../../infrastructure/prisma.service';
 import { HealthTimelineService } from './health-timeline.service';
 import { HealthAnalysisService } from './health-analysis.service';
 import { AllergyReportService } from './allergy-report.service';
+import { isCustomOrderPlaceholderMedicalRecord } from './health.service';
 import {
   deriveKnowledgeTags,
   parseHealthTagOverrides,
@@ -121,6 +122,8 @@ export interface StaffHealthOverview {
   attachments: StaffAttachmentItem[];
   /** 顾客上传的过敏检测报告（含报告本体信息与原件） */
   allergyReports: StaffAllergyReportItem[];
+  /** 定制食谱订单问卷里填写的疾病名称（供营养师与 AI 读取，不污染日常病历流） */
+  customOrderMedicalConditions?: string[];
   /** 系统从病历里派生的领域标签 */
   derivedTags: string[];
   /** 人工修正 */
@@ -239,7 +242,7 @@ export class StaffDogHealthService {
           source: 'checkup',
           recordId: record.id,
           recordDate: toDateText(record.checkupDate),
-          recordLabel: record.checkupType || '体检',
+          recordLabel: record.findings || record.checkupType || '体检',
           url,
         });
       }
@@ -311,6 +314,36 @@ export class StaffDogHealthService {
     const tagOverrides = parseHealthTagOverrides(dog.healthTagOverrides);
     const effectiveTags = applyOverrides(derivedTags, tagOverrides);
 
+    // 营养师端也读取近期定制单问卷填写的疾病（不再造假病历，改为直读订单问卷 + 兼容历史占位条）
+    const customOrders = (this.prisma as any).customRecipeOrder?.findMany
+      ? await (this.prisma as any).customRecipeOrder.findMany({
+          where: { dogId, status: { in: ['PAID', 'IN_PROGRESS', 'COMPLETED'] } },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+          select: { medicalConditions: true },
+        })
+      : [];
+    const customOrderMedicalConditions: string[] = Array.from(
+      new Set([
+        ...dog.medicalRecords
+          .filter((r: any) => isCustomOrderPlaceholderMedicalRecord(r))
+          .map((r: any) => String(r.diagnosis || '').trim())
+          .filter(Boolean),
+        ...customOrders.flatMap((o: any) =>
+          Array.isArray(o.medicalConditions)
+            ? o.medicalConditions.map((s: any) => String(s || '').trim()).filter(Boolean)
+            : [],
+        ),
+      ]),
+    );
+
+    const visibleVisits = (summary.recentVisits || []).map((visit) => ({
+      ...visit,
+      chiefComplaint: isCustomOrderPlaceholderMedicalRecord(visit)
+        ? '下单问卷提供'
+        : visit.chiefComplaint,
+    }));
+
     return {
       dog: {
         id: dog.id,
@@ -340,8 +373,9 @@ export class StaffDogHealthService {
       },
       allergies: summary.allergies,
       ongoingConditions: summary.ongoingConditions,
-      recentVisits: summary.recentVisits,
+      recentVisits: visibleVisits,
       recentCheckups: summary.recentCheckups,
+      customOrderMedicalConditions,
       vaccines: summary.vaccines,
       weight: summary.weight,
       diet: summary.diet,

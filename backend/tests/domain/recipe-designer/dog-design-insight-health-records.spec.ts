@@ -94,7 +94,7 @@ describe('DogDesignInsight · 最近就诊与体检', () => {
     expect(emptyArrays.latestCheckupRecord).toBeNull();
   });
 
-  it('不输出化验原始数值（labValues）等与设计无关的字段', () => {
+  it('不暴露原始大段化验文本或体征字段，但保留体检建议（recommendations）与异常指标摘要', () => {
     const insight = build({
       medicalRecords: [
         {
@@ -103,8 +103,8 @@ describe('DogDesignInsight · 最近就诊与体检', () => {
           status: 'TREATING',
           chiefComplaint: '腹痛',
           exams: '血常规',
-          // 即使调用方多传了原始数值，也不能出现在洞察里
-          labValues: 'CREA 2.1 mg/dL',
+          labValues: 'CREA 2.1 mg/dL\nALT 180 U/L（偏高）',
+          notes: '样本存在异常：严重脂血',
           vitals: '体温 39.1℃',
         } as any,
       ],
@@ -113,19 +113,22 @@ describe('DogDesignInsight · 最近就诊与体检', () => {
           checkupDate: '2026-07-15T00:00:00.000Z',
           checkupType: '年度体检',
           findings: '轻度贫血',
-          labValues: 'ALT 80 U/L',
-          recommendations: '三个月后复查',
+          labValues: 'ALB 20 g/L（偏低）',
+          recommendations: '三个月后复查，低脂饮食',
         } as any,
       ],
     });
 
     expect(insight.latestMedicalRecord).not.toHaveProperty('labValues');
     expect(insight.latestMedicalRecord).not.toHaveProperty('vitals');
-    expect(JSON.stringify(insight.latestMedicalRecord)).not.toContain('CREA');
+    expect(insight.latestMedicalRecord?.abnormalLabSummary).toContain('ALT');
+    expect(insight.latestMedicalRecord?.notes).toContain('严重脂血');
 
     expect(insight.latestCheckupRecord).not.toHaveProperty('labValues');
-    expect(insight.latestCheckupRecord).not.toHaveProperty('recommendations');
-    expect(JSON.stringify(insight.latestCheckupRecord)).not.toContain('ALT');
+    expect(insight.latestCheckupRecord?.recommendations).toBe(
+      '三个月后复查，低脂饮食',
+    );
+    expect(insight.latestCheckupRecord?.abnormalLabSummary).toContain('ALB');
   });
 
   it('可选结论字段为空时不输出空字符串', () => {
@@ -223,5 +226,31 @@ describe('DogDesignInsight · 最近就诊与体检', () => {
 
     expect(insight.latestMedicalRecord?.attachments).toEqual([]);
     expect(insight.latestCheckupRecord?.attachments).toEqual([]);
+  });
+
+  it('过滤定制下单占位病历，避免遮盖真实就诊记录，同时保留定制单说明', () => {
+    const insight = build({
+      medicalRecords: [
+        {
+          visitDate: '2026-08-01T00:00:00.000Z',
+          diagnosis: '皮肤过敏',
+          status: 'TREATING',
+          chiefComplaint: '全身瘙痒',
+        },
+        {
+          visitDate: '2026-09-10T00:00:00.000Z',
+          diagnosis: '既往胆囊炎',
+          status: 'CHRONIC',
+          chiefComplaint: '定制食谱时提供',
+        },
+      ],
+      customRecipeOrder: {
+        medicalConditions: '既往胆囊炎，需要低脂',
+      } as any,
+    });
+
+    expect(insight.latestMedicalRecord?.diagnosis).toBe('皮肤过敏');
+    expect(insight.medicalRecords).toHaveLength(1);
+    expect(insight.customRecipeOrder?.medicalConditions).toContain('胆囊炎');
   });
 });

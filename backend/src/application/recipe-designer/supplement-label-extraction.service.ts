@@ -178,7 +178,11 @@ export class TencentCloudSupplementLabelOcrProvider
       process.env.TENCENT_OCR_REGION ||
       process.env.COS_REGION ||
       DEFAULT_TENCENT_OCR_REGION;
-    const payload = JSON.stringify({ ImageUrl: input.imageUrl });
+    const trimmedUrl = String(input.imageUrl || '').trim();
+    const dataUriMatch = trimmedUrl.match(/^data:[^;]+;base64,(.+)$/i);
+    const payload = dataUriMatch
+      ? JSON.stringify({ ImageBase64: dataUriMatch[1] })
+      : JSON.stringify({ ImageUrl: trimmedUrl });
     const timestamp = Math.floor(Date.now() / 1000);
     const authorization = buildTencentCloudAuthorization({
       secretId,

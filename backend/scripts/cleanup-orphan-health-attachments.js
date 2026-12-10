@@ -89,6 +89,9 @@ async function collectReferencedKeys() {
     union all select attachments from checkup_record
     union all select attachments from allergy_record
     union all select attachments from vaccine_record
+    union all select attachments from antibody_test_record
+    union all select attachments from allergy_report
+    union all select attachment_urls as attachments from custom_recipe_order
     union all
     select array_agg(item->>'sourceUrl')
     from dog_health_share_token t,

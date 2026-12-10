@@ -1,4 +1,8 @@
 import { collectAllergyKeywords } from '../dog/allergy-keywords';
+import {
+  isCustomOrderPlaceholderMedicalRecord,
+  summarizeStructuredLabItems,
+} from '../health/structured-lab';
 
 export interface DogDesignHistoryIngredientRow {
   name: string;
@@ -83,25 +87,28 @@ export interface DogLatestMedicalRecord {
   status: string;
   chiefComplaint?: string;
   exams?: string;
+  treatment?: string;
+  medications?: string[];
+  notes?: string;
+  hospitalName?: string;
+  /** 仅汇总异常化验指标与样本异常提示（避免大段原始数值干扰面板阅读） */
+  abnormalLabSummary?: string;
   /**
    * 这次就诊的附件（2026-10-22）。
-   *
-   * 化验单/检查报告常以图片或 PDF 存在记录里，营养师要能点开看原件。
-   * 这里给的是**最新一条**记录的附件原始值（COS key / URL），
-   * 由服务层换成短时签名 URL；无附件时为 `[]`。
    */
   attachments: string[];
 }
 
-/**
- * 最近一次体检（2026-10-21）。
- * 同样只给结论，`labValues` 等原始化验数值不进入设计洞察。
- */
 export interface DogLatestCheckupRecord {
   /** ISO 时间字符串 */
   checkupDate: string;
   checkupType: string;
   findings?: string;
+  recommendations?: string;
+  notes?: string;
+  hospitalName?: string;
+  /** 仅汇总异常化验指标（有异常才产出） */
+  abnormalLabSummary?: string;
   /** 这次体检的附件（2026-10-22）：仅最新一条，服务层换签名 URL。 */
   attachments: string[];
 }
@@ -401,19 +408,24 @@ interface InsightMedicalRecordLike {
   status?: string | null;
   chiefComplaint?: string | null;
   exams?: string | null;
-  /** 附件原文（COS key / URL）；即使多传也不会带出 labValues / vitals */
+  treatment?: string | null;
+  medications?: string[] | null;
+  notes?: string | null;
+  hospitalName?: string | null;
+  labValues?: string | null;
+  labItems?: unknown;
   attachments?: string[] | null;
 }
 
-/**
- * 体检记录（只取设计需要的结论字段）。
- * `labValues` 等原始化验数值不会进入洞察结果。
- */
 interface InsightCheckupRecordLike {
   checkupDate?: string | Date | null;
   checkupType?: string | null;
   findings?: string | null;
-  /** 附件原文（COS key / URL）；即使多传也不会带出 labValues */
+  recommendations?: string | null;
+  notes?: string | null;
+  hospitalName?: string | null;
+  labValues?: string | null;
+  labItems?: unknown;
   attachments?: string[] | null;
 }
 
@@ -486,18 +498,32 @@ function pickLatestByDate<T>(
 function buildLatestMedicalRecord(
   record: InsightMedicalRecordLike | null,
 ): DogLatestMedicalRecord | null {
-  if (!record) return null;
+  if (!record || isCustomOrderPlaceholderMedicalRecord(record)) return null;
   const visitDate = toIsoString(record.visitDate);
   // 没有有效日期的记录无法判断"最近"，也不该出现在洞察里
   if (!visitDate) return null;
   const chiefComplaint = firstString(record.chiefComplaint);
   const exams = firstString(record.exams);
+  const treatment = firstString(record.treatment);
+  const notes = firstString(record.notes);
+  const hospitalName = firstString(record.hospitalName);
+  const medications = Array.isArray(record.medications)
+    ? record.medications.map((m) => String(m || '').trim()).filter(Boolean)
+    : [];
+  const labSummary = summarizeStructuredLabItems(record.labItems, record.labValues);
+  const abnormalLabSummary =
+    labSummary.abnormalCount > 0 ? labSummary.previewText : '';
   return {
     visitDate,
     diagnosis: firstString(record.diagnosis),
     status: firstString(record.status),
     ...(chiefComplaint ? { chiefComplaint } : {}),
     ...(exams ? { exams } : {}),
+    ...(treatment ? { treatment } : {}),
+    ...(medications.length > 0 ? { medications } : {}),
+    ...(notes ? { notes } : {}),
+    ...(hospitalName ? { hospitalName } : {}),
+    ...(abnormalLabSummary ? { abnormalLabSummary } : {}),
     attachments: normalizeInsightAttachments(record.attachments),
   };
 }
@@ -509,10 +535,20 @@ function buildLatestCheckupRecord(
   const checkupDate = toIsoString(record.checkupDate);
   if (!checkupDate) return null;
   const findings = firstString(record.findings);
+  const recommendations = firstString(record.recommendations);
+  const notes = firstString(record.notes);
+  const hospitalName = firstString(record.hospitalName);
+  const labSummary = summarizeStructuredLabItems(record.labItems, record.labValues);
+  const abnormalLabSummary =
+    labSummary.abnormalCount > 0 ? labSummary.previewText : '';
   return {
     checkupDate,
     checkupType: firstString(record.checkupType),
     ...(findings ? { findings } : {}),
+    ...(recommendations ? { recommendations } : {}),
+    ...(notes ? { notes } : {}),
+    ...(hospitalName ? { hospitalName } : {}),
+    ...(abnormalLabSummary ? { abnormalLabSummary } : {}),
     attachments: normalizeInsightAttachments(record.attachments),
   };
 }

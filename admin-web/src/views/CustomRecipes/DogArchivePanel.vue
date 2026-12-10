@@ -205,13 +205,32 @@
                   {{ item.attachmentCount }} 个附件
                 </span>
               </div>
-              <div class="archive-record-card__main">{{ item.diagnosis || '就诊记录' }}</div>
+              <div class="archive-record-card__main">
+                {{ item.diagnosis || '就诊记录' }}
+                <span v-if="item.hospitalName" class="archive-record-card__flag"> · {{ item.hospitalName }}</span>
+              </div>
+              <div v-if="item.labSummary?.previewText" class="archive-record-card__treatment">
+                化验：{{ item.labSummary.previewText }}
+              </div>
               <div v-if="item.treatment" class="archive-record-card__treatment">
                 医嘱：{{ item.treatment }}
+              </div>
+              <div v-if="item.notes" class="archive-record-card__treatment">
+                补充/样本：{{ item.notes }}
               </div>
             </div>
           </div>
           <div v-else class="archive-empty">没有就诊记录</div>
+
+          <div
+            v-if="(overview.customOrderMedicalConditions || []).length"
+            class="archive-record-card"
+            style="margin-top: 8px"
+          >
+            <div class="archive-record-card__main">
+              下单问卷提及情况：{{ (overview.customOrderMedicalConditions || []).join('、') }}
+            </div>
+          </div>
 
           <div class="archive-sub-title">最近体检</div>
           <div v-if="(overview.recentCheckups || []).length" class="archive-record-list">
@@ -228,6 +247,16 @@
               </div>
               <div class="archive-record-card__main">
                 {{ item.findings || '未填写检查结论' }}
+                <span v-if="item.hospitalName" class="archive-record-card__flag"> · {{ item.hospitalName }}</span>
+              </div>
+              <div v-if="item.labSummary?.previewText" class="archive-record-card__treatment">
+                化验：{{ item.labSummary.previewText }}
+              </div>
+              <div v-if="item.recommendations" class="archive-record-card__treatment">
+                医生建议：{{ item.recommendations }}
+              </div>
+              <div v-if="item.notes" class="archive-record-card__treatment">
+                补充/样本：{{ item.notes }}
               </div>
             </div>
           </div>

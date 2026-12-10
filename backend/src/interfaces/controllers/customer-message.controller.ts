@@ -51,8 +51,8 @@ export class CustomerMessageController {
     const customerId = this.customerId(req);
     const data = await this.messages.list({
       customerId,
-      // 只接受四种已知分类；其它值一律当"全部"，不猜
-      category: ['DELIVERY', 'AFTERSALE', 'SHIPPING', 'SYSTEM'].includes(
+      // 支持五种已知分类（含健康复诊/疫苗提醒）；其它值一律当"全部"，不猜
+      category: ['DELIVERY', 'AFTERSALE', 'SHIPPING', 'SYSTEM', 'HEALTH'].includes(
         String(category || ''),
       )
         ? String(category)

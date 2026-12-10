@@ -45,7 +45,12 @@
           <text v-if="isSelected(section.key)" class="check-box__tick">✓</text>
         </view>
         <view class="check-row__text">
-          <text class="check-row__label">{{ section.label }}</text>
+          <view class="check-row__head">
+            <text class="check-row__label">{{ section.label }}</text>
+            <text v-if="sectionAttachmentHint(section.key)" class="check-row__att-tag">
+              {{ sectionAttachmentHint(section.key) }}
+            </text>
+          </view>
           <text class="check-row__desc">{{ section.desc }}</text>
         </view>
       </view>
@@ -62,7 +67,7 @@
         {{ isBusy ? '生成中…' : '生成分享' }}
       </button>
       <text class="tip">
-        生成后点右上角「···」发给医生。不需要有效期，随时可以在这里停止分享。
+        {{ contentMode === 'SUMMARY' ? '当前仅分享文字摘要，不附带原件图片/PDF。' : `当前勾选预计包含 ${selectedAttachmentTotal} 份报告原件（严格按勾选内容隔离）。` }}生成后点右上角「···」发给医生。
       </text>
     </view>
 
@@ -138,6 +143,42 @@ const shares = ref<{ token: string; contentMode: string; createdAt: string; atta
 const isBusy = ref(false)
 /** 刚生成的那一条 —— 用来拼分享卡片路径 */
 const latestToken = ref('')
+const attachmentCounts = ref<{
+  visits: number
+  checkups: number
+  vaccines: number
+  allergies: number
+}>({
+  visits: 0,
+  checkups: 0,
+  vaccines: 0,
+  allergies: 0,
+})
+
+const SECTION_ATTACHMENT_KEYS: Partial<Record<SectionKey, 'visits' | 'checkups' | 'vaccines' | 'allergies'>> = {
+  ongoing: 'visits',
+  visits: 'visits',
+  checkups: 'checkups',
+  vaccines: 'vaccines',
+  allergies: 'allergies',
+}
+
+function sectionAttachmentHint(key: SectionKey): string {
+  const bucket = SECTION_ATTACHMENT_KEYS[key]
+  if (!bucket) return ''
+  const count = Number(attachmentCounts.value[bucket] || 0)
+  return count > 0 ? `含 ${count} 份原件` : ''
+}
+
+const selectedAttachmentTotal = computed(() => {
+  if (contentMode.value === 'SUMMARY') return 0
+  let sum = 0
+  if (isSelected('visits') || isSelected('ongoing')) sum += attachmentCounts.value.visits || 0
+  if (isSelected('checkups')) sum += attachmentCounts.value.checkups || 0
+  if (isSelected('vaccines')) sum += attachmentCounts.value.vaccines || 0
+  if (isSelected('allergies')) sum += attachmentCounts.value.allergies || 0
+  return sum
+})
 
 const allSelected = computed(() => selectedSections.value.length === SECTIONS.length)
 
@@ -148,7 +189,26 @@ onLoad((options: any) => {
   dogName.value = typeof name === 'string' ? decodeURIComponent(name) : ''
   uni.setNavigationBarTitle({ title: '分享健康信息' })
   void loadShares()
+  void loadAttachmentCounts()
 })
+
+async function loadAttachmentCounts() {
+  if (!dogId.value) return
+  try {
+    const res: any = await dogApi.healthShareOverview(dogId.value)
+    const counts = res?.data?.attachmentCounts
+    if (res?.code === 0 && counts) {
+      attachmentCounts.value = {
+        visits: Number(counts.visits) || 0,
+        checkups: Number(counts.checkups) || 0,
+        vaccines: Number(counts.vaccines) || 0,
+        allergies: Number(counts.allergies) || 0,
+      }
+    }
+  } catch {
+    // 静默兜底
+  }
+}
 
 /**
  * 分享卡片（老板第 3 条：形式只要小程序分享卡片）。
@@ -410,10 +470,25 @@ async function stopShare(item: { token: string; contentMode: string }) {
   min-width: 0;
 }
 
+.check-row__head {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
 .check-row__label {
   display: block;
   font-size: 27rpx;
   color: #26261f;
+}
+
+.check-row__att-tag {
+  font-size: 20rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: #e9f3ed;
+  color: #1f6b43;
+  font-weight: 600;
 }
 
 .check-row__desc {

@@ -6,7 +6,11 @@
         <text class="hv-editor__close" @tap="onCancelTap">取消</text>
       </view>
 
-      <!-- 核心字段：日期 + 诊断/结论 +（就诊）症状/状态/医嘱/用药 /（体检）建议 -->
+      <view v-if="followUpHint" class="hv-editor__followup-banner">
+        <text class="hv-editor__followup-text">承接复诊自：{{ followUpHint }}</text>
+      </view>
+
+      <!-- 核心字段：日期 + 医院 + 诊断/结论 +（看病）症状/状态/用药/复诊/医嘱 /（体检）建议/化验数据 -->
       <view class="hv-editor__block">
         <view class="hv-editor__label-row">
           <text class="hv-editor__label">{{ dateLabel }}</text>
@@ -20,6 +24,19 @@
             <text class="hv-editor__arrow">选择 ›</text>
           </view>
         </picker>
+      </view>
+
+      <view class="hv-editor__block">
+        <text class="hv-editor__label">{{ kind === 'checkup' ? '体检机构 / 医院' : '就诊医院' }}</text>
+        <input
+          class="hv-editor__input"
+          type="text"
+          :disabled="saving"
+          :value="form.hospitalName"
+          placeholder="选填：如 芭比堂动物医院"
+          placeholder-class="hv-editor__ph"
+          @input="onFieldInput('hospitalName', $event)"
+        />
       </view>
 
       <template v-if="kind === 'medical'">
@@ -59,7 +76,7 @@
 
         <view class="hv-editor__block">
           <view class="hv-editor__label-row">
-            <text class="hv-editor__label">当前状态（选填）</text>
+            <text class="hv-editor__label">当前状态</text>
           </view>
           <view class="hv-editor__chips">
             <text
@@ -72,6 +89,41 @@
               @tap="toggleStatus(option.value)"
             >{{ option.label }}</text>
           </view>
+        </view>
+
+        <view class="hv-editor__block">
+          <view class="hv-editor__label-row">
+            <text class="hv-editor__label">用药（只记药名）</text>
+          </view>
+          <textarea
+            class="hv-editor__textarea"
+            auto-height
+            :maxlength="-1"
+            :disabled="saving"
+            :value="form.medications"
+            placeholder="多个用顿号隔开，例如：速诺、胃复安（用量看药袋即可）"
+            placeholder-class="hv-editor__ph"
+            @input="onFieldInput('medications', $event)"
+          />
+        </view>
+
+        <view class="hv-editor__block">
+          <view class="hv-editor__label-row">
+            <text class="hv-editor__label">复诊日期</text>
+            <text
+              v-if="form.followUpDate"
+              class="hv-editor__clear"
+              @tap="clearFollowUpDate"
+            >清空</text>
+          </view>
+          <picker mode="date" :disabled="saving" :value="form.followUpDate" @change="onFollowUpDateChange">
+            <view class="hv-editor__field hv-editor__field--picker">
+              <text :class="form.followUpDate ? 'hv-editor__date' : 'hv-editor__ph'">
+                {{ form.followUpDate || '选填：需要复诊时选择日期，方便提醒' }}
+              </text>
+              <text class="hv-editor__arrow">选择 ›</text>
+            </view>
+          </picker>
         </view>
 
         <view class="hv-editor__block">
@@ -89,22 +141,6 @@
             @input="onFieldInput('treatment', $event)"
           />
         </view>
-
-        <view class="hv-editor__block">
-          <view class="hv-editor__label-row">
-            <text class="hv-editor__label">用药</text>
-          </view>
-          <textarea
-            class="hv-editor__textarea"
-            auto-height
-            :maxlength="-1"
-            :disabled="saving"
-            :value="form.medications"
-            placeholder="多个用顿号隔开，例如：速诺 1片/次 每日2次、胃复安"
-            placeholder-class="hv-editor__ph"
-            @input="onFieldInput('medications', $event)"
-          />
-        </view>
       </template>
 
       <template v-else>
@@ -112,7 +148,7 @@
           <view class="hv-editor__label-row">
             <text class="hv-editor__label">检查结论</text>
             <text class="hv-editor__req">*</text>
-            <text class="hv-editor__label-tip">检查结论或医生建议至少填一项（或留档原件）</text>
+            <text class="hv-editor__label-tip">检查结论、医生建议至少填一项（或上传原件留档）</text>
           </view>
           <textarea
             class="hv-editor__textarea"
@@ -141,9 +177,23 @@
             @input="onFieldInput('recommendations', $event)"
           />
         </view>
+
+        <view class="hv-editor__block">
+          <text class="hv-editor__label">化验数据</text>
+          <textarea
+            class="hv-editor__textarea hv-editor__textarea--tall"
+            auto-height
+            :maxlength="-1"
+            :disabled="saving"
+            :value="form.labValues"
+            placeholder="化验单上的数值，一行一项，例如：肌酐 72.2 umol/L"
+            placeholder-class="hv-editor__ph"
+            @input="onFieldInput('labValues', $event)"
+          />
+        </view>
       </template>
 
-      <!-- 更多选填（手动新建时折叠不吓人；编辑或 AI 识别有内容时自动展开方便核对） -->
+      <!-- 更多选填（手动新建时折叠；看病与体检各自只留真实有用的补充项，去掉独立体检类型与兽医） -->
       <view class="hv-editor__extras-toggle" @tap="extrasOpen = !extrasOpen">
         <text class="hv-editor__extras-text">{{ extrasToggleLabel }}</text>
         <text class="hv-editor__extras-icon">{{ extrasOpen ? '▴' : '▾' }}</text>
@@ -206,55 +256,9 @@
               @input="onFieldInput('notes', $event)"
             />
           </view>
-
-          <view class="hv-editor__block">
-            <view class="hv-editor__label-row">
-              <text class="hv-editor__label">复查日期</text>
-              <text
-                v-if="form.followUpDate"
-                class="hv-editor__clear"
-                @tap="clearFollowUpDate"
-              >清空</text>
-            </view>
-            <picker mode="date" :disabled="saving" :value="form.followUpDate" @change="onFollowUpDateChange">
-              <view class="hv-editor__field hv-editor__field--picker">
-                <text :class="form.followUpDate ? 'hv-editor__date' : 'hv-editor__ph'">
-                  {{ form.followUpDate || '选填：需要复查时选择日期' }}
-                </text>
-                <text class="hv-editor__arrow">选择 ›</text>
-              </view>
-            </picker>
-          </view>
-
-          <view class="hv-editor__block">
-            <text class="hv-editor__label">接诊兽医</text>
-            <input
-              class="hv-editor__input"
-              type="text"
-              :disabled="saving"
-              :value="form.veterinarian"
-              placeholder="选填：医生姓名"
-              placeholder-class="hv-editor__ph"
-              @input="onFieldInput('veterinarian', $event)"
-            />
-          </view>
         </template>
 
         <template v-else>
-          <view class="hv-editor__block">
-            <text class="hv-editor__label">化验数据</text>
-            <textarea
-              class="hv-editor__textarea hv-editor__textarea--tall"
-              auto-height
-              :maxlength="-1"
-              :disabled="saving"
-              :value="form.labValues"
-              placeholder="化验单上的数值，一行一项，例如：肌酐 72.2 umol/L"
-              placeholder-class="hv-editor__ph"
-              @input="onFieldInput('labValues', $event)"
-            />
-          </view>
-
           <view class="hv-editor__block">
             <text class="hv-editor__label">补充说明</text>
             <textarea
@@ -263,38 +267,9 @@
               :maxlength="-1"
               :disabled="saving"
               :value="form.notes"
-              placeholder="报告上还有该记下来的？例如：样本存在异常：溶血+、影像部位等"
+              placeholder="例如：样本溶血、X光拍片部位等"
               placeholder-class="hv-editor__ph"
               @input="onFieldInput('notes', $event)"
-            />
-          </view>
-
-          <view class="hv-editor__block">
-            <text class="hv-editor__label">体检类型</text>
-            <picker
-              mode="selector"
-              :disabled="saving"
-              :range="checkupTypeLabels"
-              :value="checkupTypeIndex"
-              @change="onCheckupTypeChange"
-            >
-              <view class="hv-editor__field hv-editor__field--picker">
-                <text class="hv-editor__date">{{ checkupTypeDisplayLabel }}</text>
-                <text class="hv-editor__arrow">选择 ›</text>
-              </view>
-            </picker>
-          </view>
-
-          <view class="hv-editor__block">
-            <text class="hv-editor__label">接诊兽医</text>
-            <input
-              class="hv-editor__input"
-              type="text"
-              :disabled="saving"
-              :value="form.veterinarian"
-              placeholder="选填：医生姓名"
-              placeholder-class="hv-editor__ph"
-              @input="onFieldInput('veterinarian', $event)"
             />
           </view>
         </template>
@@ -414,6 +389,7 @@ const extrasOpen = ref(false)
 const uploading = ref(false)
 const validationError = ref('')
 const initialSnapshot = ref('')
+const initialLabValues = ref('')
 const sessionUploadedUrls = ref<string[]>([])
 
 const form = reactive({
@@ -421,9 +397,10 @@ const form = reactive({
   visitDate: '',
   checkupDate: '',
   checkupType: HEALTH_VISIT_DEFAULT_CHECKUP_TYPE,
+  hospitalName: '',
   diagnosis: '',
   chiefComplaint: '',
-  status: 'PENDING_CONFIRMATION',
+  status: 'TREATING',
   treatment: '',
   medications: '',
   exams: '',
@@ -438,20 +415,20 @@ const form = reactive({
 })
 
 const statusOptions = getSelectableMedicalStatusOptions()
-const checkupTypeOptions = getHealthCheckupTypeOptions()
-const checkupTypeLabels = computed(() => checkupTypeOptions.map((item) => item.label))
-const checkupTypeIndex = computed(() => {
-  const index = checkupTypeOptions.findIndex((item) => item.value === form.checkupType)
-  return index >= 0 ? index : 0
-})
-const checkupTypeDisplayLabel = computed(() =>
-  formatHealthCheckupTypeLabel(form.checkupType) || '常规体检',
-)
+const effectiveUploadType = computed<'medical' | 'checkup' | 'allergy'>(() => (
+  props.kind === 'checkup' ? 'checkup' : (props.uploadType === 'allergy' ? 'medical' : (props.uploadType || 'medical'))
+))
 
 const isEditingSavedRecord = computed(() => Boolean(form.id))
+const followUpHint = computed(() => String((props.record as any)?.__followUpFromLabel || '').trim())
 const editorTitle = computed(() => {
-  const action = isEditingSavedRecord.value ? '编辑' : '新增'
-  return props.kind === 'checkup' ? `${action}体检记录` : `${action}就诊记录`
+  if (isEditingSavedRecord.value) {
+    return props.kind === 'checkup' ? '编辑体检记录' : '编辑看病记录'
+  }
+  if (followUpHint.value) {
+    return '记一次复诊'
+  }
+  return props.kind === 'checkup' ? '手动记体检' : '手动记看病'
 })
 const dateLabel = computed(() => (props.kind === 'checkup' ? '体检日期' : '就诊日期'))
 const draftDate = computed(() => (props.kind === 'checkup' ? form.checkupDate : form.visitDate))
@@ -461,7 +438,7 @@ const attachmentsLabel = computed(() =>
 const extrasToggleLabel = computed(() => {
   const prefix = extrasOpen.value ? '收起更多选填' : '展开更多选填'
   return props.kind === 'checkup'
-    ? `${prefix}（化验数据 / 补充说明 / 体检类型 / 兽医）`
+    ? `${prefix}（补充说明 / 影像部位）`
     : `${prefix}（检查项目 / 化验数据 / 体征 / 补充说明）`
 })
 const displayError = computed(() => validationError.value || props.serverError || '')
@@ -471,6 +448,7 @@ function snapshotForm(): string {
     visitDate: form.visitDate,
     checkupDate: form.checkupDate,
     checkupType: form.checkupType,
+    hospitalName: form.hospitalName,
     diagnosis: form.diagnosis,
     chiefComplaint: form.chiefComplaint,
     status: form.status,
@@ -491,6 +469,7 @@ function snapshotForm(): string {
 const hasNewRecordContent = computed(() => {
   if (form.id) return false
   return Boolean(
+    form.hospitalName.trim() ||
     form.diagnosis.trim() ||
     form.chiefComplaint.trim() ||
     form.treatment.trim() ||
@@ -502,7 +481,6 @@ const hasNewRecordContent = computed(() => {
     form.recommendations.trim() ||
     form.notes.trim() ||
     form.followUpDate.trim() ||
-    form.veterinarian.trim() ||
     form.attachments.length > 0,
   )
 })
@@ -550,9 +528,10 @@ watch(
       ? String(source.checkupDate || (!source.id ? defaultDate : '')).slice(0, 10)
       : ''
     form.checkupType = resolveHealthCheckupTypeValue(source.checkupType) || HEALTH_VISIT_DEFAULT_CHECKUP_TYPE
+    form.hospitalName = String(source.hospitalName || '')
     form.diagnosis = String(source.diagnosis || '')
     form.chiefComplaint = String(source.chiefComplaint || '')
-    form.status = String(source.status || 'PENDING_CONFIRMATION').trim() || 'PENDING_CONFIRMATION'
+    form.status = String(source.status || 'TREATING').trim() || 'TREATING'
     form.treatment = String(source.treatment || '')
     form.medications = Array.isArray(source.medications)
       ? source.medications.map((item: unknown) => String(item || '').trim()).filter(Boolean).join('、')
@@ -567,24 +546,17 @@ watch(
     form.veterinarian = String(source.veterinarian || '')
     form.attachments = normalizeHealthAttachmentList(source.attachments)
 
-    // 有选填字段已有内容（例如编辑旧记录、或 AI 识别刚填进来的），自动展开方便核对
     const hasExtraContent = isMedical
       ? Boolean(
           form.exams.trim() ||
           form.labValues.trim() ||
           form.vitals.trim() ||
-          form.notes.trim() ||
-          form.followUpDate.trim() ||
-          form.veterinarian.trim(),
+          form.notes.trim(),
         )
-      : Boolean(
-          form.labValues.trim() ||
-          form.notes.trim() ||
-          form.veterinarian.trim() ||
-          (form.checkupType && form.checkupType !== HEALTH_VISIT_DEFAULT_CHECKUP_TYPE),
-        )
+      : Boolean(form.notes.trim())
     extrasOpen.value = hasExtraContent
     validationError.value = ''
+    initialLabValues.value = form.labValues
     initialSnapshot.value = snapshotForm()
   },
   { immediate: true },
@@ -609,15 +581,8 @@ function clearFollowUpDate() {
   form.followUpDate = ''
 }
 
-function onCheckupTypeChange(event: any) {
-  const index = Number(event?.detail?.value)
-  const option = Number.isInteger(index) ? checkupTypeOptions[index] : null
-  if (option) {
-    form.checkupType = option.value
-  }
-}
-
 type TextFieldKey =
+  | 'hospitalName'
   | 'diagnosis'
   | 'chiefComplaint'
   | 'treatment'
@@ -628,7 +593,6 @@ type TextFieldKey =
   | 'findings'
   | 'recommendations'
   | 'notes'
-  | 'veterinarian'
 
 function onFieldInput(key: TextFieldKey, event: any) {
   form[key] = String(event?.detail?.value ?? '')
@@ -637,7 +601,7 @@ function onFieldInput(key: TextFieldKey, event: any) {
 
 function toggleStatus(value: 'TREATING' | 'CHRONIC' | 'RECOVERED') {
   if (props.saving) return
-  form.status = form.status === value ? 'PENDING_CONFIRMATION' : value
+  form.status = value
 }
 
 function isImageAttachment(url: string): boolean {
@@ -676,7 +640,10 @@ async function removeAttachment(index: number) {
   const originalUrls = new Set(normalizeHealthAttachmentList(props.record?.attachments))
   const removedKey = extractHealthAttachmentKey(removedUrl)
   if (removedKey && !originalUrls.has(removedUrl)) {
-    void dogApi.deleteHealthAttachment(props.uploadType, removedKey).catch(() => {})
+    sessionUploadedUrls.value = sessionUploadedUrls.value.filter((url) => url !== removedUrl)
+    void dogApi.cleanupTempHealthAttachments([removedKey]).catch(() => {
+      void dogApi.deleteHealthAttachment(effectiveUploadType.value, removedKey).catch(() => {})
+    })
   }
 }
 
@@ -724,7 +691,7 @@ async function chooseAttachment() {
         mask: true,
       })
       try {
-        const uploaded = await dogApi.uploadHealthAttachment(props.uploadType, file.path)
+        const uploaded = await dogApi.uploadHealthAttachment(effectiveUploadType.value, file.path)
         if (uploaded?.url) {
           form.attachments = [...form.attachments, uploaded.url]
           sessionUploadedUrls.value = [...sessionUploadedUrls.value, uploaded.url]
@@ -815,19 +782,28 @@ function onSaveTap() {
     return
   }
 
+  const labTextChanged = form.labValues.trim() !== initialLabValues.value.trim()
+  const resolvedLabItems = !form.labValues.trim()
+    ? []
+    : labTextChanged
+      ? undefined
+      : props.record?.labItems
+
   const candidate: Record<string, any> = {
     ...(props.record || {}),
     id: form.id || undefined,
     visitDate: form.visitDate,
     checkupDate: form.checkupDate,
     checkupType: form.checkupType,
+    hospitalName: form.hospitalName,
     diagnosis: form.diagnosis,
     chiefComplaint: form.chiefComplaint,
-    status: form.status,
+    status: form.status || 'TREATING',
     treatment: form.treatment,
     medications: form.medications,
     exams: form.exams,
     labValues: form.labValues,
+    labItems: resolvedLabItems,
     vitals: form.vitals,
     findings: form.findings,
     recommendations: form.recommendations,
@@ -871,11 +847,13 @@ function cleanupSessionUploads() {
   const originalUrls = new Set(normalizeHealthAttachmentList(props.record?.attachments))
   const leftovers = sessionUploadedUrls.value.filter((url) => !originalUrls.has(url))
   sessionUploadedUrls.value = []
-  for (const url of leftovers) {
-    const key = extractHealthAttachmentKey(url)
-    if (key) {
-      void dogApi.deleteHealthAttachment(props.uploadType, key).catch(() => {})
-    }
+  const keys = leftovers.map((url) => extractHealthAttachmentKey(url)).filter((k): k is string => Boolean(k))
+  if (keys.length > 0) {
+    void dogApi.cleanupTempHealthAttachments(keys).catch(() => {
+      for (const key of keys) {
+        void dogApi.deleteHealthAttachment(effectiveUploadType.value, key).catch(() => {})
+      }
+    })
   }
 }
 
@@ -1273,5 +1251,19 @@ defineExpose({
   font-size: 25rpx;
   font-weight: 600;
   color: #b4453a;
+}
+
+.hv-editor__followup-banner {
+  margin-bottom: 16rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  background: #edf6f0;
+  border: 1rpx solid #cbe2d3;
+}
+
+.hv-editor__followup-text {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #1f6b43;
 }
 </style>

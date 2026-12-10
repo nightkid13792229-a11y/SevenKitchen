@@ -53,13 +53,19 @@
         <view v-if="recentVisits.length === 0" class="empty">没有就诊记录</view>
         <view v-for="(item, index) in recentVisits" :key="index" class="record">
           <view class="record-head">
-            <text class="record-title">{{ item.diagnosis || '就诊' }}</text>
+            <text class="record-title">{{ item.diagnosis || '看病' }}</text>
             <text class="record-date">{{ item.date || '' }}</text>
           </view>
+          <text v-if="item.hospitalName" class="record-body">医院：{{ item.hospitalName }}</text>
           <text v-if="item.chiefComplaint" class="record-body">{{ item.chiefComplaint }}</text>
+          <text v-if="item.medications && item.medications.length" class="record-body">用药：{{ item.medications.join('、') }}</text>
+          <text
+            v-if="item.labSummary && item.labSummary.previewText"
+            class="record-body"
+            :class="{ 'record-body--alert': item.labSummary.abnormalCount > 0 }"
+          >{{ item.labSummary.abnormalCount > 0 ? '异常化验：' : '化验：' }}{{ item.labSummary.previewText }}</text>
           <text v-if="item.treatment" class="record-body">医嘱：{{ item.treatment }}</text>
-          <!-- 还没好的（治疗中/慢性）必须在记录上标出来：老板去掉了原来那块
-               「进行中」卡片，这条信号不能跟着一起消失 -->
+          <!-- 还没好的（治疗中/慢性）必须在记录上标出来 -->
           <text v-if="isOngoingStatus(item.status)" class="record-tag">{{ item.status }}</text>
         </view>
       </view>
@@ -73,10 +79,16 @@
         <view v-if="recentCheckups.length === 0" class="empty">没有体检记录</view>
         <view v-for="(item, index) in recentCheckups" :key="index" class="record">
           <view class="record-head">
-            <text class="record-title">{{ item.checkupType || '体检' }}</text>
+            <text class="record-title">{{ item.findings || '体检记录' }}</text>
             <text class="record-date">{{ item.date || '' }}</text>
           </view>
-          <text v-if="item.findings" class="record-body">{{ item.findings }}</text>
+          <text v-if="item.hospitalName" class="record-body">机构：{{ item.hospitalName }}</text>
+          <text
+            v-if="item.labSummary && item.labSummary.previewText"
+            class="record-body"
+            :class="{ 'record-body--alert': item.labSummary.abnormalCount > 0 }"
+          >{{ item.labSummary.abnormalCount > 0 ? '异常化验：' : '化验：' }}{{ item.labSummary.previewText }}</text>
+          <text v-if="item.recommendations" class="record-body">医生建议：{{ item.recommendations }}</text>
         </view>
       </view>
 
@@ -208,6 +220,7 @@ onLoad((options: any) => {
 .record-title { flex: 1; font-size: 26rpx; color: #303133; }
 .record-date { margin-left: 16rpx; color: #909399; font-size: 21rpx; }
 .record-body { display: block; margin-top: 8rpx; color: #606266; font-size: 23rpx; line-height: 1.6; }
+.record-body--alert { color: #b45309; font-weight: 600; }
 .record-tag { display: inline-block; margin-top: 10rpx; padding: 4rpx 12rpx; border-radius: 6rpx; background: #fdf6ec; color: #b88230; font-size: 20rpx; }
 
 

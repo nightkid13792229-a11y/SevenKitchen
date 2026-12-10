@@ -80,9 +80,11 @@ import { FinanceSchedulerService } from './application/scheduler/finance-schedul
 import { OrderSchedulerService } from './application/scheduler/order-scheduler.service';
 import { SupplementSchedulerService } from './application/scheduler/supplement-scheduler.service';
 import { VaccineReminderSchedulerService } from './application/scheduler/vaccine-reminder-scheduler.service';
+import { FollowUpReminderSchedulerService } from './application/scheduler/followup-reminder-scheduler.service';
 import { VaccineReminderService } from './application/health/vaccine-reminder.service';
 import { WeightGoalReminderSchedulerService } from './application/scheduler/weight-goal-reminder-scheduler.service';
 import { WeightGoalReminderService } from './application/health/weight-goal-reminder.service';
+import { FollowUpReminderService } from './application/health/followup-reminder.service';
 import { LabelModule } from './label/label.module';
 import {
   DogService,
@@ -846,6 +848,7 @@ validatePrismaConfig();
     VaccinePlanService,
     VaccineReminderService,
     WeightGoalReminderService,
+    FollowUpReminderService,
     DietPreferenceService,
     AllergenVocabularyService,
     AllergyReportService,
@@ -1073,6 +1076,7 @@ validatePrismaConfig();
     SupplementSchedulerService,
     VaccineReminderSchedulerService,
     WeightGoalReminderSchedulerService,
+    FollowUpReminderSchedulerService,
     SupplementOrderService,
     NutrientMappingAuditService,
     IngredientReadinessService,

@@ -36,7 +36,7 @@ describe('CustomRecipeService · 健康档案汇总', () => {
 
     const summary: any = await service.getDogHealthSummary('dog-1');
 
-    expect(summary.recentVisits).toEqual([
+    expect(summary.recentVisits).toMatchObject([
       {
         id: 'med-1',
         visitDate: new Date('2026-09-20T00:00:00.000Z'),

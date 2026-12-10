@@ -5,7 +5,10 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { StructuredLabItemDto } from './structured-lab-item.dto';
 
 /**
  * 病史状态。
@@ -30,8 +33,9 @@ export class CreateMedicalRecordDto {
   @IsDateString()
   visitDate!: string;
 
+  @IsOptional()
   @IsString()
-  chiefComplaint!: string;
+  chiefComplaint?: string;
 
   @IsString()
   diagnosis!: string;
@@ -40,6 +44,12 @@ export class CreateMedicalRecordDto {
   @IsOptional()
   @IsString()
   labValues?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StructuredLabItemDto)
+  labItems?: StructuredLabItemDto[];
 
   /// 医嘱（2026-10-02 起语义收窄：医生交代回家要做的；表单标签就叫「医嘱」）
   @IsOptional()
@@ -67,7 +77,11 @@ export class CreateMedicalRecordDto {
 
   @IsOptional()
   @IsDateString()
-  followUpDate?: string;
+  followUpDate?: string | null;
+
+  @IsOptional()
+  @IsString()
+  hospitalName?: string;
 
   @IsOptional()
   @IsString()

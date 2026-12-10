@@ -8,6 +8,7 @@ import {
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { HealthTimelineService, toDateText } from './health-timeline.service';
+import { isCustomOrderPlaceholderMedicalRecord } from './health.service';
 
 /**
  * 健康信息分享（2026-10-01，第三期）。
@@ -65,12 +66,23 @@ export const HEALTH_SHARE_SECTION_LABELS: Record<HealthShareSection, string> = {
 };
 
 export interface HealthShareAttachment {
+  /** 所属分区（用于严格隔离不该泄露的附件） */
+  section?: HealthShareSection
   /** 展示用：来自哪条记录 */
   label: string
   /** 展示用：文件名/序号 */
   name: string
+  /** 文件类型（image | pdf），医生端用来决定 previewImage 还是微信直开 PDF */
+  fileType?: 'pdf' | 'image'
   /** ⚠️ 真实地址**不下发给前端**，由 attachment 接口按令牌转发 */
   sourceUrl: string
+}
+
+export function resolveShareAttachmentFileType(
+  url: string,
+): 'pdf' | 'image' {
+  const clean = String(url || '').split('?')[0].toLowerCase();
+  return /\.pdf$/i.test(clean) ? 'pdf' : 'image';
 }
 
 export interface HealthShareSnapshot {
@@ -120,10 +132,10 @@ export class HealthShareService {
       dogId,
     );
 
-    // 报告原件要单独查：摘要接口只给了"有几个附件"，拿不到地址
+    // 报告原件严格按勾选的 sections 过滤：未勾选的板块原件绝不写入分享快照（隔离医疗隐私）
     const attachments =
       contentMode === 'FILES' || contentMode === 'BOTH'
-        ? await this.collectAttachments(dogId)
+        ? await this.collectAttachments(dogId, sections)
         : [];
 
     const snapshot = buildSnapshot({
@@ -216,8 +228,12 @@ export class HealthShareService {
         ? snapshot.attachments
         : []
       ).map((attachment, index) => ({
+        section: attachment.section,
         label: attachment.label,
         name: attachment.name,
+        fileType:
+          attachment.fileType ||
+          resolveShareAttachmentFileType(attachment.sourceUrl),
         // 走令牌校验的转发地址，而不是 COS 直链 ——
         // 这样"停止分享"才真的能撤掉已经发出去的图片
         url: `/api/v1/shared-health/${token}/attachment/${index}`,
@@ -266,47 +282,86 @@ export class HealthShareService {
    * 按上传时间从新到旧排，医生最想看的是最近那几张。
    * 记录被删掉时附件也就没了 —— 这是对的，顾客删记录就是不想留。
    */
-  private async collectAttachments(dogId: string): Promise<HealthShareAttachment[]> {
-    const [medical, checkups, vaccines, antibodyTests] = await Promise.all([
-      this.prisma.medicalRecord.findMany({
-        where: { dogId },
-        orderBy: { visitDate: 'desc' },
-      }),
-      this.prisma.checkupRecord.findMany({
-        where: { dogId },
-        orderBy: { checkupDate: 'desc' },
-      }),
-      this.prisma.vaccineRecord?.findMany
-        ? this.prisma.vaccineRecord.findMany({
-            where: { dogId },
-            orderBy: { vaccinationDate: 'desc' },
-          })
-        : Promise.resolve([]),
-      this.prisma.antibodyTestRecord?.findMany
-        ? this.prisma.antibodyTestRecord.findMany({
-            where: { dogId },
-            orderBy: { testedAt: 'desc' },
-          })
-        : Promise.resolve([]),
-    ]);
+  private async collectAttachments(
+    dogId: string,
+    sections: HealthShareSection[] = [...HEALTH_SHARE_SECTIONS],
+  ): Promise<HealthShareAttachment[]> {
+    const picked = new Set<HealthShareSection>(sections);
+    const needVisits = picked.has('visits');
+    const needCheckups = picked.has('checkups');
+    const needVaccines = picked.has('vaccines');
+    const needAllergies = picked.has('allergies');
+
+    const [medical, checkups, vaccines, antibodyTests, allergyRecords, allergyReports] =
+      await Promise.all([
+        needVisits
+          ? this.prisma.medicalRecord.findMany({
+              where: { dogId },
+              orderBy: { visitDate: 'desc' },
+            })
+          : Promise.resolve([]),
+        needCheckups
+          ? this.prisma.checkupRecord.findMany({
+              where: { dogId },
+              orderBy: { checkupDate: 'desc' },
+            })
+          : Promise.resolve([]),
+        needVaccines && this.prisma.vaccineRecord?.findMany
+          ? this.prisma.vaccineRecord.findMany({
+              where: { dogId },
+              orderBy: { vaccinationDate: 'desc' },
+            })
+          : Promise.resolve([]),
+        needVaccines && this.prisma.antibodyTestRecord?.findMany
+          ? this.prisma.antibodyTestRecord.findMany({
+              where: { dogId },
+              orderBy: { testedAt: 'desc' },
+            })
+          : Promise.resolve([]),
+        needAllergies && this.prisma.allergyRecord?.findMany
+          ? this.prisma.allergyRecord.findMany({
+              where: { dogId },
+              orderBy: { createdAt: 'desc' },
+            })
+          : Promise.resolve([]),
+        needAllergies && (this.prisma as any).allergyReport?.findMany
+          ? (this.prisma as any).allergyReport.findMany({
+              where: { dogId },
+              orderBy: [{ testDate: 'desc' }, { createdAt: 'desc' }],
+            })
+          : Promise.resolve([]),
+      ]);
 
     const out: HealthShareAttachment[] = [];
 
     for (const record of medical) {
-      record.attachments.forEach((url, index) => {
+      if (isCustomOrderPlaceholderMedicalRecord(record)) continue;
+      (record.attachments || []).forEach((url, index) => {
+        const fileType = resolveShareAttachmentFileType(url);
         out.push({
-          label: `就诊 ${toDateText(record.visitDate)} · ${record.diagnosis || '未填写诊断'}`,
-          name: `报告 ${index + 1}`,
+          section: 'visits',
+          label: `看病 ${toDateText(record.visitDate)} · ${record.diagnosis || '未填写诊断'}`,
+          name:
+            fileType === 'pdf'
+              ? `病历报告 ${index + 1}.pdf`
+              : `病历报告 ${index + 1}`,
+          fileType,
           sourceUrl: url,
         });
       });
     }
 
     for (const record of checkups) {
-      record.attachments.forEach((url, index) => {
+      (record.attachments || []).forEach((url, index) => {
+        const fileType = resolveShareAttachmentFileType(url);
         out.push({
-          label: `体检 ${toDateText(record.checkupDate)} · ${record.checkupType || '体检'}`,
-          name: `报告 ${index + 1}`,
+          section: 'checkups',
+          label: `体检 ${toDateText(record.checkupDate)} · ${record.findings || '体检留档'}`,
+          name:
+            fileType === 'pdf'
+              ? `体检报告 ${index + 1}.pdf`
+              : `体检报告 ${index + 1}`,
+          fileType,
           sourceUrl: url,
         });
       });
@@ -314,9 +369,12 @@ export class HealthShareService {
 
     for (const record of vaccines as any[]) {
       (record.attachments || []).forEach((url: string, index: number) => {
+        const fileType = resolveShareAttachmentFileType(url);
         out.push({
+          section: 'vaccines',
           label: `疫苗 ${toDateText(record.vaccinationDate)} · ${record.vaccineName || '疫苗记录'}`,
           name: `疫苗本 ${index + 1}`,
+          fileType,
           sourceUrl: url,
         });
       });
@@ -331,9 +389,51 @@ export class HealthShareService {
             ? '狂犬抗体'
             : '核心三项';
       (record.attachments || []).forEach((url: string, index: number) => {
+        const fileType = resolveShareAttachmentFileType(url);
         out.push({
+          section: 'vaccines',
           label: `抗体检测 ${toDateText(record.testedAt)} · ${targetText}`,
-          name: `检测报告 ${index + 1}`,
+          name:
+            fileType === 'pdf'
+              ? `检测报告 ${index + 1}.pdf`
+              : `检测报告 ${index + 1}`,
+          fileType,
+          sourceUrl: url,
+        });
+      });
+    }
+
+    const seenAllergyUrls = new Set<string>();
+    for (const report of allergyReports as any[]) {
+      (report.attachments || []).forEach((url: string, index: number) => {
+        if (!url || seenAllergyUrls.has(url)) return;
+        seenAllergyUrls.add(url);
+        const fileType = resolveShareAttachmentFileType(url);
+        out.push({
+          section: 'allergies',
+          label: `过敏检测 ${report.testDate ? toDateText(report.testDate) : ''} · ${report.institution || report.summary || '过敏报告'}`.trim(),
+          name:
+            fileType === 'pdf'
+              ? `过敏报告 ${index + 1}.pdf`
+              : `过敏报告 ${index + 1}`,
+          fileType,
+          sourceUrl: url,
+        });
+      });
+    }
+    for (const record of allergyRecords as any[]) {
+      (record.attachments || []).forEach((url: string, index: number) => {
+        if (!url || seenAllergyUrls.has(url)) return;
+        seenAllergyUrls.add(url);
+        const fileType = resolveShareAttachmentFileType(url);
+        out.push({
+          section: 'allergies',
+          label: `过敏 ${record.allergen || '记录'}`,
+          name:
+            fileType === 'pdf'
+              ? `过敏原件 ${index + 1}.pdf`
+              : `过敏原件 ${index + 1}`,
+          fileType,
           sourceUrl: url,
         });
       });

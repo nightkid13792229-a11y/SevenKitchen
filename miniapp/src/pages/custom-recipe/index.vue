@@ -532,7 +532,7 @@
           <view v-if="recentCheckup" class="health-archive__row">
             <text class="health-archive__label">最近体检</text>
             <text class="health-archive__text">
-              {{ formatHealthRecordDate(recentCheckup.checkupDate) }} {{ recentCheckup.checkupType }}
+              {{ formatHealthRecordDate(recentCheckup.checkupDate) }} {{ recentCheckup.findings || recentCheckup.recommendations || '体检记录' }}
             </text>
             <text class="health-archive__arrow">›</text>
           </view>

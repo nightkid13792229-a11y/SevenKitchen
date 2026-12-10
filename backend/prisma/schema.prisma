@@ -277,7 +277,8 @@ model User {
   supplementOrders        SupplementOrder[]
   procurementSkusCreated       ProcurementSku[]              @relation("ProcurementSkuCreator")
   ingredientCostChanges        IngredientPriceHistory[]      @relation("IngredientCostOperator")
-  vaccineReminderSubscriptions VaccineReminderSubscription[]
+  vaccineReminderSubscriptions  VaccineReminderSubscription[]
+  followUpReminderSubscriptions FollowUpReminderSubscription[]
 
   @@index([wechatOpenid])
   @@index([phone])
@@ -531,9 +532,11 @@ model Dog {
   medicalRecords       MedicalRecord[]
   orders               Order[]
   vaccineRecords               VaccineRecord[]
-  vaccineReminderSubscriptions VaccineReminderSubscription[]
-  vaccineReminderLogs          VaccineReminderLog[]
-  weightRecords                WeightRecord[]
+  vaccineReminderSubscriptions  VaccineReminderSubscription[]
+  vaccineReminderLogs           VaccineReminderLog[]
+  followUpReminderSubscriptions FollowUpReminderSubscription[]
+  followUpReminderLogs          FollowUpReminderLog[]
+  weightRecords                 WeightRecord[]
   weightGoalPlans      WeightGoalPlan[]
 
   @@index([ownerId])
@@ -1803,6 +1806,54 @@ model VaccineReminderLog {
   @@map("vaccine_reminder_log")
 }
 
+/// 复诊微信订阅消息授权配额（2026-12-11 看病/体检合并升级）。
+///
+/// 按「顾客 + 狗狗」累计一次性订阅配额，复诊前一天 / 当天发送后扣减，
+/// 微信返回 43101（拒收）时清零，与站内提醒 / 手机日历互补。
+model FollowUpReminderSubscription {
+  id               String    @id @default(uuid()) @map("id")
+  customerId       String    @map("customer_id")
+  dogId            String    @map("dog_id")
+  templateId       String?   @map("template_id") @db.VarChar(120)
+  remainingQuota   Int       @default(0) @map("remaining_quota")
+  totalAccepted    Int       @default(0) @map("total_accepted")
+  lastSubscribedAt DateTime? @map("last_subscribed_at")
+  lastSentAt       DateTime? @map("last_sent_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  customer         User      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  dog              Dog       @relation(fields: [dogId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, dogId])
+  @@index([dogId])
+  @@map("follow_up_reminder_subscription")
+}
+
+/// 复诊提醒触达日志（2026-12-11 看病/体检合并升级）。
+///
+/// 触达节奏：复诊前 1 天（BEFORE_1D）、复诊当天（DUE_DAY）。
+/// 按 `(medicalRecordId, followUpDate, triggerType)` 唯一防重；
+/// 若家长改了复诊日期，新的 followUpDate 会重新进入提醒。
+model FollowUpReminderLog {
+  id              String        @id @default(uuid()) @map("id")
+  customerId      String        @map("customer_id")
+  dogId           String        @map("dog_id")
+  medicalRecordId String        @map("medical_record_id")
+  followUpDate    String        @map("follow_up_date") @db.VarChar(16)
+  triggerType     String        @map("trigger_type") @db.VarChar(24)
+  inAppSent       Boolean       @default(false) @map("in_app_sent")
+  wechatSent      Boolean       @default(false) @map("wechat_sent")
+  wechatError     String?       @map("wechat_error") @db.VarChar(240)
+  sentAt          DateTime      @default(now()) @map("sent_at")
+  dog             Dog           @relation(fields: [dogId], references: [id], onDelete: Cascade)
+  medicalRecord   MedicalRecord @relation(fields: [medicalRecordId], references: [id], onDelete: Cascade)
+
+  @@unique([medicalRecordId, followUpDate, triggerType])
+  @@index([customerId, sentAt])
+  @@index([dogId, followUpDate])
+  @@map("follow_up_reminder_log")
+}
+
 /// 结构化的饮食偏好（2026-10-01，第五期）。
 ///
 /// ── 为什么要结构化 ────────────────────────────────────────
@@ -1953,11 +2004,15 @@ model CheckupRecord {
   ///   findings  = 医生写的结论段
   ///   labValues = 逐项一行的化验数据（项目 数值 单位）
   labValues       String?  @map("lab_values")
+  /// 结构化化验指标数组（2026-12-11 新增）：保留组名/项目含括号后缀/数值/单位/参考范围/异常标记/页码/存疑提示，
+  /// 与 lab_values 纯文本双向兼容，支撑「看病/体检」异常折叠面板、医生分享与 AI 食谱设计读取。
+  labItems        Json?    @map("lab_items")
   recommendations String?  @map("recommendations")
   /// 备注（2026-10-01 第五期新增）。
   /// 此前「病例」合并表单里体检记录没有备注可填 —— 病史表有 notes、体检表没有，
   /// 合并之后家长看到的是"就诊能写备注、体检不能"，说不通。
   notes           String?  @map("notes")
+  hospitalName    String?  @map("hospital_name")
   veterinarian    String?  @map("veterinarian")
   attachments     String[] @default([]) @map("attachments")
   createdAt       DateTime @default(now()) @map("created_at")
@@ -1979,7 +2034,10 @@ model MedicalRecord {
   /// 一次就诊往往包含化验单/检查报告 —— 数字落在**这次就诊**里（老板定的口径：
   /// 就诊传的报告归就诊类、体检的数字归体检类），不再因此另开一条体检记录。
   /// 与 checkup_record.lab_values 同名同义：逐项一行的化验数据。
-  labValues      String?       @map("lab_values")
+  labValues            String?               @map("lab_values")
+  /// 结构化化验指标数组（2026-12-11 新增）：与 checkup_record.lab_items 同构，
+  /// 保留每项的数值/单位/参考范围/异常标记/页码/存疑说明，与 lab_values 兼容共生。
+  labItems             Json?                 @map("lab_items")
   /// 医嘱 / 回家注意（2026-10-02 语义收窄）。
   /// 这一栏原来叫"处理方式"，实际被塞进了治疗意见 + 处置处方 + 医嘱三样东西，
   /// 家长在卡片上看到的是"无"后面跟着一长串检查项目 —— 一团糊。
@@ -1994,14 +2052,16 @@ model MedicalRecord {
   /// 体征（2026-10-02 新增）：体温、体重、BCS 等，照抄报告
   vitals         String?       @map("vitals")
   medications    String[]      @default([]) @map("medications")
-  status         MedicalStatus @default(TREATING) @map("status")
-  followUpDate   DateTime?     @map("follow_up_date") @db.Date
-  veterinarian   String?       @map("veterinarian")
-  notes          String?       @map("notes")
-  createdAt      DateTime      @default(now()) @map("created_at")
-  updatedAt      DateTime      @updatedAt @map("updated_at")
-  attachments    String[]      @default([]) @map("attachments")
-  dog            Dog           @relation(fields: [dogId], references: [id], onDelete: Cascade)
+  status               MedicalStatus         @default(TREATING) @map("status")
+  followUpDate         DateTime?             @map("follow_up_date") @db.Date
+  hospitalName         String?               @map("hospital_name")
+  veterinarian         String?               @map("veterinarian")
+  notes                String?               @map("notes")
+  createdAt            DateTime              @default(now()) @map("created_at")
+  updatedAt            DateTime              @updatedAt @map("updated_at")
+  attachments          String[]              @default([]) @map("attachments")
+  dog                  Dog                   @relation(fields: [dogId], references: [id], onDelete: Cascade)
+  followUpReminderLogs FollowUpReminderLog[]
 
   @@index([dogId])
   @@index([dogId, visitDate])
@@ -2413,6 +2473,8 @@ model GlobalConfig {
   wechatTemplateVaccineReminder       String?  @map("wechat_template_vaccine_reminder") @db.VarChar(120)
   /// 体重管理称重提醒微信订阅消息模板 ID（可空：空时依次回退环境变量与默认值）
   wechatTemplateWeightReminder        String?  @map("wechat_template_weight_reminder") @db.VarChar(120)
+  /// 复诊提醒微信订阅消息模板 ID（可空：空时依次回退环境变量、疫苗模板与养宠日历模板）
+  wechatTemplateFollowUpReminder      String?  @map("wechat_template_follow_up_reminder") @db.VarChar(120)
   /// 健康报告识别（疫苗本 / 体检 / 病历 / 过敏报告）的**全局每日上限**（B5）。
   /// 0 = 不限量。判断发生在调模型**之前**：超了直接拒绝，一分钱不花 ✓。
   healthExtractionDailyLimit           Int      @default(500) @map("health_extraction_daily_limit")

@@ -13,6 +13,7 @@ import {
 import { VACCINE_KIND_LABELS } from '../../domain/health/vaccine/schedule-table';
 import { HealthReportExtractionService } from '../../application/health/health-report-extraction.service';
 import {
+  BadRequestException,
   Controller,
   Post,
   Get,
@@ -736,10 +737,19 @@ export class HealthRecordsController {
     @Query('status') status?: string,
     @CurrentUser() user?: RequestUser,
   ): Promise<ApiResponseDto<MedicalRecordListResponseDto>> {
+    const normalizedStatus = status ? String(status).trim().toUpperCase() : undefined;
+    if (
+      normalizedStatus &&
+      !['PENDING_CONFIRMATION', 'TREATING', 'RECOVERED', 'CHRONIC'].includes(
+        normalizedStatus,
+      )
+    ) {
+      throw new BadRequestException('无效的就诊状态筛选值');
+    }
     const records = await this.healthService.getMedicalRecords(
       dogId,
       user!.customerId,
-      status,
+      normalizedStatus,
     );
     return ApiResponseDto.success(records);
   }

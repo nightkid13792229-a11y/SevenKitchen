@@ -85,29 +85,25 @@
              原来两个入口并排、各自左边一道色条；现在只留「健康记录」一条，
              整块上色（不是只在左边一条边），点它进时间线。
              「健康分析」入口暂时隐藏（页面与接口都还在，只是不在健康管理页露出）。 -->
-        <view class="health-entry health-entry--records" @tap="goHealthTimeline">
-          <view class="health-entry__icon">
-            <view class="health-entry__cal">
-              <view class="health-entry__cal-pins">
-                <view class="health-entry__cal-pin" />
-                <view class="health-entry__cal-pin" />
+        <view class="health-shortcuts-row">
+          <view class="health-entry health-entry--records health-entry--compact" @tap="goHealthTimeline">
+            <view class="health-entry__copy">
+              <view class="health-entry__head">
+                <text class="health-entry__title">健康时间线</text>
+                <text class="health-entry__badge">{{ visitShortcutHint }}</text>
               </view>
-              <view class="health-entry__cal-bar" />
-              <view class="health-entry__cal-dots">
-                <view class="health-entry__cal-dot" />
-                <view class="health-entry__cal-dot" />
-                <view class="health-entry__cal-dot" />
-              </view>
+              <text class="health-entry__hint">{{ visitShortcutSubtitle }}</text>
             </view>
+            <text class="health-entry__arrow">查看 ›</text>
           </view>
-          <view class="health-entry__copy">
-            <view class="health-entry__head">
-              <text class="health-entry__title">健康记录</text>
-              <text class="health-entry__badge">{{ visitShortcutHint }}</text>
+
+          <view class="health-entry health-entry--share" @tap="goHealthShare">
+            <view class="health-entry__copy">
+              <text class="health-entry__title health-entry__title--share">分享给医生</text>
+              <text class="health-entry__hint">病历与原件</text>
             </view>
-            <text class="health-entry__hint">{{ visitShortcutSubtitle }}</text>
+            <text class="health-entry__arrow health-entry__arrow--share">›</text>
           </view>
-          <text class="health-entry__arrow">时间线 ›</text>
         </view>
 
         <view class="health-panel" :class="`health-theme--${activeHealthTab}`">
@@ -140,6 +136,7 @@
           :dog-id="dogId"
           :dog-name="form.name"
           :visit-kind="activeVisitKind"
+          :initial-visit-filter="initialVisitFilter"
           :tab-kind="activeHealthTab"
           embedded
           :active-type="activeRecordType"
@@ -150,11 +147,13 @@
           :last-save-result="lastSaveResult"
           :preferred-expanded-record-identity="preferredExpandedRecordIdentity"
           :preferred-expanded-seq="healthRecordFocusSeq"
+          :follow-up-summary="followUpReminderSummary"
           @change-type="activeRecordType = $event"
           @save-record="saveHealthRecord"
           @update-status="updateMedicalRecordStatus"
           @delete-record="deleteHealthRecord"
           @dirty-change="hasUnsavedRecordDraft = $event"
+          @refresh-reminders="refreshFollowUpReminders"
         />
 
         <!-- 疫苗（2026-10-15 板块整体重构）：整块交给 VaccineTab
@@ -264,6 +263,7 @@ import {
   HEALTH_RECORD_TYPES,
   type HealthRecordType,
   buildHealthVisitPayload,
+  mergeHealthVisitRecords,
   normalizeHealthVisitRecord,
   buildCrudHealthRecordPayload,
   buildHealthRecordFocusIdentity,
@@ -280,6 +280,10 @@ import {
   shouldDiscardDogHealthProfileResponse,
   writeHealthRecordAttachmentCache,
 } from '../../utils/health-records'
+import {
+  fetchFollowUpReminderSummary,
+  type FollowUpReminderSummary,
+} from '../../utils/followup-reminder'
 import { navigateToDogCreate } from '../../utils/dog-profile-entry'
 import { scrollPageToSelector } from '../../utils/page-scroll'
 import {
@@ -394,25 +398,19 @@ const latestRequestedDogId = ref('')
  * 拆开之后：每个标签只显示本类记录、只渲染本类字段，**表单里不再需要切换**；
  * 这次就诊里传的化验单，数字也直接落在这条就诊记录里，不再另开一条体检记录。
  */
-type HealthTabKey = 'medical' | 'checkup' | 'vaccine' | 'weight'
+type HealthTabKey = 'medical' | 'vaccine' | 'weight'
 
 /**
- * 健康管理的书签。
- *
- * 2026-10-04 老板："把过敏标签及相关的板块内容，从健康管理中全部删除掉，
- * 我们不做过敏计划，也将过敏源的记录放到定制食谱流程中。"
- * → 「过敏」不再是一个书签；过敏录入搬去定制食谱（点选 / 手输 / 拍报告识别），
- *   想回看已记的过敏原，爱犬概览里有。
+ * 健康管理的 3 个温和合并页签（看病 / 体检 | 疫苗 | 体重）。
  */
 const HEALTH_TABS: { key: HealthTabKey; label: string }[] = [
-  { key: 'medical', label: '就诊' },
-  { key: 'checkup', label: '体检' },
+  { key: 'medical', label: '看病 / 体检' },
   { key: 'vaccine', label: '疫苗' },
   { key: 'weight', label: '体重' },
 ]
 
-/** 走 HealthRecordsSection 的板块：只有就诊与体检 */
-const RECORD_TAB_KEYS: string[] = ['medical', 'checkup']
+/** 走 HealthRecordsSection 合并列表的板块 */
+const RECORD_TAB_KEYS: string[] = ['medical']
 
 type HealthEntrySource = 'home' | 'overview' | 'messages' | 'unknown'
 const entrySource = ref<HealthEntrySource>('unknown')
@@ -425,11 +423,17 @@ const HEALTH_ENTRY_LABELS: Record<HealthEntrySource, string> = {
 }
 
 const activeHealthTab = ref<HealthTabKey>('medical')
+const initialVisitFilter = ref<'all' | 'medical' | 'checkup'>('all')
+const pendingDeepLinkRecordId = ref('')
 const pendingInitialTab = ref<HealthTabKey | null>(null)
-const HEALTH_TAB_KEYS: readonly HealthTabKey[] = ['medical', 'checkup', 'vaccine', 'weight']
+const HEALTH_TAB_KEYS: readonly HealthTabKey[] = ['medical', 'vaccine', 'weight']
 
 function resolveRequestedHealthTab(rawTab: unknown): HealthTabKey | null {
   const value = String(Array.isArray(rawTab) ? rawTab[0] : rawTab || '').trim()
+  if (value === 'checkup') {
+    initialVisitFilter.value = 'checkup'
+    return 'medical'
+  }
   return HEALTH_TAB_KEYS.includes(value as HealthTabKey)
     ? (value as HealthTabKey)
     : null
@@ -563,12 +567,12 @@ const activeRecordType = computed<HealthRecordType | 'visit'>(() =>
   resolveHealthTabRecordType(activeHealthTab.value),
 )
 
-/** 当前标签要展示的记录与加载态（就诊/体检各看各的） */
+/** 传给记录组件的合并列表与加载态（看病 + 体检按日期合并排序） */
 const activeRecordList = computed(() => (
-  activeHealthTab.value === 'medical' ? recordsByType.medical : recordsByType.checkup
+  mergeHealthVisitRecords(recordsByType.medical, recordsByType.checkup)
 ))
 const activeRecordLoading = computed(() => (
-  activeHealthTab.value === 'medical' ? loadingByType.medical : loadingByType.checkup
+  loadingByType.medical || loadingByType.checkup
 ))
 
 function selectHealthTab(key: HealthTabKey) {
@@ -698,7 +702,14 @@ const statusUpdatingId = ref('')
  * 自动保存没有按钮可以点，失败必须落在卡片上看得见、点一下能重试 ——
  * 光靠一句两秒就消失的 toast 等于没提示。
  */
-const lastSaveResult = ref<{ key: string; ok: boolean; message: string; at: number } | null>(null)
+const lastSaveResult = ref<{
+  key: string
+  ok: boolean
+  message: string
+  at: number
+  savedRecord?: Record<string, any>
+  savedType?: HealthRecordType
+} | null>(null)
 const hasUnsavedRecordDraft = ref(false)
 const healthRecordFocusSeq = ref(0)
 const healthRecordFocusIdentity = reactive<Record<HealthRecordType, string>>({
@@ -793,6 +804,14 @@ const form = reactive<Record<string, any>>({
 onLoad((options: any) => {
   const value = Array.isArray(options?.dogId) ? options.dogId[0] : options?.dogId
   const from = Array.isArray(options?.from) ? options.from[0] : options?.from
+  const recId = Array.isArray(options?.recordId) ? options.recordId[0] : options?.recordId
+  const filterParam = Array.isArray(options?.filter) ? options.filter[0] : options?.filter
+  if (typeof recId === 'string' && recId.trim()) {
+    pendingDeepLinkRecordId.value = recId.trim()
+  }
+  if (filterParam === 'medical' || filterParam === 'checkup' || filterParam === 'all') {
+    initialVisitFilter.value = filterParam
+  }
   const requestedTab = resolveRequestedHealthTab(options?.tab)
   if (requestedTab === 'vaccine') {
     pendingInitialTab.value = 'vaccine'
@@ -858,6 +877,13 @@ onShow(() => {
     } else if (nextTab) {
       switchHealthTab(nextTab)
     }
+  }
+
+  const pendingRecRaw = uni.getStorageSync('dog_profile_health_pending_record_id')
+  if (pendingRecRaw) {
+    uni.removeStorageSync('dog_profile_health_pending_record_id')
+    pendingDeepLinkRecordId.value = String(pendingRecRaw).trim()
+    tryConsumeDeepLinkRecordFocus()
   }
 
   if (!dogs.value.length) {
@@ -1357,12 +1383,37 @@ async function refreshVaccineReminderBadge() {
   )
 }
 
+function tryConsumeDeepLinkRecordFocus() {
+  const targetId = pendingDeepLinkRecordId.value
+  if (!targetId) return
+  const medicalHit = recordsByType.medical.find((r) => String(r?.id || '') === targetId)
+  const checkupHit = recordsByType.checkup.find((r) => String(r?.id || '') === targetId)
+  const found = medicalHit || checkupHit
+  if (!found) return
+  const kind: HealthRecordType = medicalHit ? 'medical' : 'checkup'
+  pendingDeepLinkRecordId.value = ''
+  if (activeHealthTab.value !== 'medical') {
+    switchHealthTab('medical')
+  }
+  healthRecordFocusIdentity[kind] = buildHealthRecordFocusIdentity(kind, found)
+  lastVisitRecordType.value = kind
+  healthRecordFocusSeq.value += 1
+}
+
+const followUpReminderSummary = ref<FollowUpReminderSummary | null>(null)
+
+async function refreshFollowUpReminders() {
+  followUpReminderSummary.value = await fetchFollowUpReminderSummary()
+}
+
 async function loadAllHealthRecordLists(targetDogId: string) {
   await Promise.all([
     ...HEALTH_PAGE_RECORD_TYPES.map(type => loadHealthRecordList(type, targetDogId)),
     loadHealthTimelineSummary(targetDogId),
     refreshVaccineReminderBadge(),
+    refreshFollowUpReminders(),
   ])
+  tryConsumeDeepLinkRecordFocus()
 }
 
 function onVaccineRecordsChanged() {
@@ -1430,8 +1481,18 @@ async function saveHealthRecord({
     healthRecordFocusIdentity[type] = buildHealthRecordFocusIdentity(type, nextRecord)
     healthRecordFocusSeq.value += 1
     lastVisitRecordType.value = type
-    lastSaveResult.value = { key: nextSavingKey, ok: true, message: '', at: Date.now() }
+    lastSaveResult.value = {
+      key: nextSavingKey,
+      ok: true,
+      message: '',
+      at: Date.now(),
+      savedRecord: nextRecord,
+      savedType: type,
+    }
     void loadHealthTimelineSummary(targetDogId)
+    if (type === 'medical') {
+      void refreshFollowUpReminders()
+    }
     if (!auto) {
       uni.showToast({ title: '已保存', icon: 'success' })
     }
@@ -1475,6 +1536,7 @@ async function updateMedicalRecordStatus({
     const label = getMedicalStatusBadge(status)?.label || '已更新'
     uni.showToast({ title: `已更新状态为「${label}」`, icon: 'none' })
     void loadHealthTimelineSummary(targetDogId)
+    void refreshFollowUpReminders()
   } catch (error: any) {
     uni.showToast({ title: error?.message || '状态更新失败', icon: 'none' })
   } finally {
@@ -1513,6 +1575,9 @@ async function deleteHealthRecord({
     removeHealthRecordAttachmentCache(targetDogId, type, record)
     recordsByType[type] = removeHealthRecordFromList(recordsByType[type], recordId)
     void loadHealthTimelineSummary(targetDogId)
+    if (type === 'medical') {
+      void refreshFollowUpReminders()
+    }
     uni.showToast({ title: '已删除', icon: 'success' })
   } catch (error: any) {
     uni.showToast({ title: error?.message || '删除失败', icon: 'none' })
@@ -1526,6 +1591,9 @@ async function deleteHealthRecord({
 const recordsSectionRef = ref<{
   startScan?: () => void
   startDocumentScan?: () => void
+  openScanMenu?: () => void
+  openManualMenu?: () => void
+  openReminderManager?: () => void
   unconfirmedDraftCount?: () => number
   addRecord?: () => void
   hasUnsavedEditorDraft?: () => boolean
@@ -1553,7 +1621,7 @@ const vaccineSectionRef = ref<{
   reload?: () => void
   /** 底部选到"抗体检测报告照片"时 → 走 AI 识别抗体报告照片 */
   addAntibodyTest?: () => void
-  /** 底部选到"微信聊天 PDF / Word 抗体报告"时 → 走文档识别 */
+  /** 底部选到"微信聊天 PDF 抗体报告"时 → 走文档识别 */
   startAntibodyDocumentScan?: () => void
   addRecord?: () => void
   countUnsaveableDrafts?: () => number
@@ -1620,8 +1688,8 @@ function onAddRecordTap() {
     return
   }
 
-  // 就诊 / 体检与疫苗一致：左侧「手动记一条」直接打开独立录入卡
-  recordsSectionRef.value?.addRecord?.()
+  // 看病 / 体检合并页：点左侧「手动记一条」先弹三选一轻菜单
+  recordsSectionRef.value?.openManualMenu?.()
 }
 
 /**
@@ -1659,18 +1727,11 @@ const stickyPrimaryText = computed(() => {
   if (!selectedDog.value) {
     return HEALTH_ENTRY_LABELS[entrySource.value]
   }
-  if (activeHealthTab.value === 'medical') return 'AI 识别病历'
-  if (activeHealthTab.value === 'checkup') return 'AI 识别报告'
+  if (activeHealthTab.value === 'medical') return '拍照 / 传报告识别'
   if (activeHealthTab.value === 'vaccine') return '识别疫苗本 / 报告'
   return '记一条体重'
 })
 
-/**
- * 底部固定栏次按钮（左侧 · 白底浅框）：
- *   · 没选狗 / 体重 → 不显示（右侧独占整行）
- *   · 就诊 / 体检 → 「手动记一条」
- *   · 疫苗 → 「记一针 / 补老针」
- */
 const stickySecondaryText = computed(() => {
   if (!selectedDog.value || activeHealthTab.value === 'weight') {
     return ''
@@ -1697,7 +1758,7 @@ function onStickyPrimary() {
       itemList: [
         '疫苗本照片（AI 识别）',
         '抗体检测报告照片（AI 识别）',
-        '微信聊天 PDF / Word 抗体报告（AI 识别）',
+        '微信聊天 PDF 抗体报告（AI 识别）',
       ],
       success: ({ tapIndex }) => {
         if (tapIndex === 0) {
@@ -1714,18 +1775,7 @@ function onStickyPrimary() {
     return
   }
 
-  if (activeHealthTab.value === 'medical' || activeHealthTab.value === 'checkup') {
-    uni.showActionSheet({
-      itemList: ['从相册选照片（AI 识别）', '从微信聊天选 PDF / Word 文档（AI 识别）'],
-      success: ({ tapIndex }) => {
-        if (tapIndex === 0) {
-          recordsSectionRef.value?.startScan?.()
-          return
-        }
-        recordsSectionRef.value?.startDocumentScan?.()
-      },
-    })
-  }
+  recordsSectionRef.value?.openScanMenu?.()
 }
 
 /**
@@ -1789,9 +1839,20 @@ function goHealthTimeline() {
   })
 }
 
+function goHealthShare() {
+  if (!dogId.value) {
+    return
+  }
+  const dogNameParam = encodeURIComponent(form.name || '')
+  uni.navigateTo({
+    url: `/pages/dog-health/share?dogId=${encodeURIComponent(dogId.value)}&name=${dogNameParam}`,
+  })
+}
+
 function tabRecordCount(key: HealthTabKey): number {
-  if (key === 'medical') return recordsByType.medical?.length || 0
-  if (key === 'checkup') return recordsByType.checkup?.length || 0
+  if (key === 'medical') {
+    return (recordsByType.medical?.length || 0) + (recordsByType.checkup?.length || 0)
+  }
   if (key === 'vaccine') return timelineExtraCounts.vaccine || 0
   return timelineExtraCounts.weight || 0
 }
@@ -2355,6 +2416,39 @@ function goToDogCreate() {
   font-weight: 600;
   color: #c0392b;
 }
+.health-shortcuts-row {
+  display: flex;
+  align-items: stretch;
+  gap: 14rpx;
+}
+
+.health-entry--compact {
+  flex: 1.45;
+  min-width: 0;
+}
+
+.health-entry--share {
+  flex: 1;
+  min-width: 0;
+  padding: 20rpx 22rpx;
+  border-radius: 26rpx;
+  background: #edf5ef;
+  border: 2rpx solid #cfe2d5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+}
+
+.health-entry__title--share {
+  font-size: 26rpx;
+  color: #1c643f;
+}
+
+.health-entry__arrow--share {
+  color: #1c643f;
+}
+
 .section-error__detail {
   display: block;
   margin-top: 6rpx;

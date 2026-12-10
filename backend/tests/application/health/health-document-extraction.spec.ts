@@ -150,8 +150,8 @@ describe('AI 录入扩展', () => {
 
       expect(drafts).toHaveLength(1)
       expect(drafts[0].medications).toEqual(['速诺', '胃复安'])
-      // 新记录默认「待确认」——系统不替兽医下判断
-      expect(drafts[0].status).toBe('PENDING_CONFIRMATION')
+      // 2026-12-11：新确认/保存的就诊默认进入「治疗中」，不再无故标成待确认
+      expect(drafts[0].status).toBe('TREATING')
     })
 
     it('什么都没读出来的病历草稿丢掉', () => {
@@ -209,13 +209,15 @@ describe('AI 录入扩展', () => {
       })
 
       expect(Object.keys(drafts[0]).sort()).toEqual(
-        // 2026-10-02：表单删掉了「兽医」，识别也不再产出这一栏；
-        // 同一天新增 labValues（化验数据单独一栏）与 patientName（只用于核对动物名）
+        // 2026-10-02：表单删掉了「兽医」，新增 labValues 与 patientName；
+        // 2026-12-11：新增结构化 labItems 与医院名 hospitalName
         [
           'attachments',
           'checkupDate',
           'checkupType',
           'findings',
+          'hospitalName',
+          'labItems',
           'labValues',
           'notes',
           'patientName',
@@ -224,11 +226,12 @@ describe('AI 录入扩展', () => {
       )
     })
 
-    it('超长文本会被截断', () => {
+    it('超长文本会在放宽后的安全上限处截断（避免长报告被 500 字截断）', () => {
       const drafts = normalizeDrafts('CHECKUP_REPORT', {
-        drafts: [{ checkupDate: '2026-08-30', findings: '很'.repeat(2000) }],
+        drafts: [{ checkupDate: '2026-08-30', findings: '很'.repeat(3000) }],
       })
-      expect(drafts[0].findings.length).toBeLessThanOrEqual(500)
+      expect(drafts[0].findings.length).toBeLessThanOrEqual(2000)
+      expect(drafts[0].findings.length).toBeGreaterThan(500)
     })
 
     it('drafts 不是数组时返回空数组，不炸', () => {

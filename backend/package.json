@@ -128,6 +128,7 @@
     "audit:food-cost-basis": "DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@localhost:5432/sevenkitchen} ts-node -r tsconfig-paths/register scripts/audit-food-cost-basis.ts"
   },
   "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.2",
     "@nestjs/core": "^11.0.1",
@@ -150,6 +151,7 @@
     "jsonwebtoken": "^9.0.3",
     "mammoth": "^1.8.0",
     "pdf-parse": "^1.1.1",
+    "pdfjs-dist": "3.11.174",
     "pdfkit": "^0.17.2",
     "prisma": "^6.1.0",
     "reflect-metadata": "^0.2.2",

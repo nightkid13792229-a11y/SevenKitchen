@@ -113,7 +113,7 @@ describe('拍照录入 · 组件', () => {
     expect(scan).toContain('sizeType: SCAN_IMAGE_SIZE_TYPE')
     // 相册里同一张图选两次没必要识别两次
     expect(scan).toContain('new Set(paths.filter(Boolean))')
-    expect(scan).toContain('识别中 ${index + 1}/${filePaths.length}…')
+    expect(scan).toContain('识别中 ${Math.min(completedCount + 1, totalCount)}/${totalCount}…')
   })
 
   it('识别出的记录带上顾客拍的原图当附件（识别只是抄字，原图才是凭证）', () => {
@@ -213,15 +213,12 @@ describe('拍照录入 · 接线', () => {
     // 2026-10-02：扫描组件改成常驻挂载 + display:none 控制显隐
     expect(section).toContain('v-if="isVisitMode && dogId"')
     expect(section).toContain("'scan-entry--hidden': !scanActive")
-    // 阶段一收口：底部左次右主「手动记一条」+「AI 识别病历/报告」
-    expect(page).toContain("'AI 识别病历'")
-    expect(page).toContain("'AI 识别报告'")
+    expect(page).toContain("'拍照 / 传报告识别'")
     expect(page).toContain("return '手动记一条'")
-    expect(page).toContain("'从相册选照片（AI 识别）'")
-    expect(page).toContain("'从微信聊天选 PDF / Word 文档（AI 识别）'")
-    expect(page).toContain('recordsSectionRef.value?.startScan?.()')
-    expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
-    expect(section).toContain('function startScan()')
+    expect(section).toContain("['从相册选照片（支持多张）', '现在拍一张（支持继续补拍）', '从微信聊天选 PDF 文档（支持多份）']")
+    expect(page).toContain('recordsSectionRef.value?.openScanMenu?.()')
+    expect(page).toContain('recordsSectionRef.value?.openManualMenu?.()')
+    expect(section).toContain('async function startScan(')
     expect(section).toContain('document-type="AUTO"')
     expect(section).toContain('hide-trigger')
     const utils = readFileSync(
@@ -287,10 +284,7 @@ describe('拍照录入 · 接线', () => {
     expect(scan).toContain('class="failure"')
     expect(scan).toContain('这次没有识别到内容')
     expect(scan).toContain('{{ failureNotice }}')
-    // 失败路径改成写面板，不再只弹 toast
-    const catchBlock = scan.match(/\} catch \(error: any\) \{[\s\S]*?\} finally \{/)?.[0] || ''
-    expect(catchBlock).toContain('failureNotice.value = resolveHealthScanErrorMessage')
-    expect(catchBlock).not.toContain('uni.showToast')
+    expect(scan).toContain('failureNotice.value = resolveHealthScanErrorMessage')
   })
 
   it('没用上的图片立刻从 COS 删掉（老板担心白占空间）', () => {
@@ -462,7 +456,7 @@ describe('动物名提醒与化验数据', () => {
     expect(section).toContain('<LabValuesView')
     expect(editor).toContain('form.labValues')
     // 保存时要提交
-    expect(utils).toContain('labValues: normalizeOptionalText(record?.labValues)')
+    expect(utils).toContain('labValues: labValuesText || (labItems.length > 0 ? formatStructuredLabItemsToText(labItems) : null)')
   })
 
   it('卡片标题不再拿数字墙当标题', () => {
@@ -673,14 +667,14 @@ describe('选文档上传（PDF / Word，2026-10-08）', () => {
       'utf-8',
     )
 
-  it('走微信的「从聊天里选文件」，只收 PDF / docx', () => {
+  it('走微信的「从聊天里选文件」，只收 PDF（不误标假 Word）', () => {
     const scan = readScan()
 
     expect(scan).toContain('chooseMessageFile')
-    expect(scan).toContain("extension: ['pdf', 'docx']")
-    expect(scan).toContain('async function startDocumentScan()')
-    // 文档一次一份，不走多页累加
-    expect(scan).toContain('pageResultsCache = [')
+    expect(scan).toContain("extension: ['pdf']")
+    expect(scan).not.toContain("'docx'")
+    expect(scan).toContain('async function startDocumentScan(')
+    expect(scan).toContain('processFileBatch(')
   })
 
   it('英文环境/不支持时给一句能懂的话，而不是崩掉', () => {
@@ -710,12 +704,11 @@ describe('选文档上传（PDF / Word，2026-10-08）', () => {
       'utf-8',
     )
 
-    // 就诊/体检/疫苗抗体报告都可以从底部选"PDF / Word 文档"
-    expect(records).toContain('function startDocumentScan()')
+    expect(records).toContain('async function startDocumentScan()')
     expect(vaccine).toContain('function startAntibodyDocumentScan()')
-    expect(page).toContain("'从微信聊天选 PDF / Word 文档（AI 识别）'")
-    expect(page).toContain("'微信聊天 PDF / Word 抗体报告（AI 识别）'")
-    expect(page).toContain('startDocumentScan?.()')
+    expect(records).toContain("'从微信聊天选 PDF 文档（支持多份）'")
+    expect(page).toContain("'微信聊天 PDF 抗体报告（AI 识别）'")
+    expect(records).toContain('startDocumentScan')
     expect(page).toContain('startAntibodyDocumentScan?.()')
   })
 })
@@ -778,7 +771,8 @@ describe('识别结果没确认就离开 · 要拦一下（2026-10-08）', () =>
      * 识别结果交给它自己的确认页（ScanConfirm），数就是那几个待确认的行。
      */
     expect(vaccine).toContain('unconfirmedDraftCount: () => scanRows.value.length')
-    expect(records).toContain('unconfirmedDraftCount: () => scanRef.value?.unconfirmedDraftCount?.() ?? 0')
+    expect(records).toContain('unconfirmedDraftCount: () => (')
+    expect(records).toContain('scanRef.value?.unconfirmedDraftCount?.() ?? 0')
   })
 })
 

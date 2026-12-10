@@ -644,7 +644,7 @@ describe('疫苗 · 抗体检测的入口位置（需求 R9：能记录、不主
     expect(list).not.toContain('add-test')
   })
 
-  it('底部入口统一为「识别疫苗本 / 报告」与「记一针 / 补老针」，并打通微信 PDF/Word 抗体报告', () => {
+  it('底部入口统一为「识别疫苗本 / 报告」与「记一针 / 补老针」，并打通微信 PDF 抗体报告', () => {
     const page = readFileSync(
       resolve(process.cwd(), 'src/pages/dog-profile-health/index.vue'),
       'utf-8',
@@ -653,7 +653,8 @@ describe('疫苗 · 抗体检测的入口位置（需求 R9：能记录、不主
     expect(page).toContain("'记一针 / 补老针'")
     expect(page).toContain("'疫苗本照片（AI 识别）'")
     expect(page).toContain("'抗体检测报告照片（AI 识别）'")
-    expect(page).toContain("'微信聊天 PDF / Word 抗体报告（AI 识别）'")
+    expect(page).toContain("'微信聊天 PDF 抗体报告（AI 识别）'")
+    expect(page).not.toContain('PDF / Word')
     expect(page).toContain('vaccineSectionRef.value?.addAntibodyTest?.()')
     expect(page).toContain('vaccineSectionRef.value?.startAntibodyDocumentScan?.()')
     // 疫苗空态提示与底部按钮名称 100% 对齐

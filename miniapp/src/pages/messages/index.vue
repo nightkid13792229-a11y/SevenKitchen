@@ -158,6 +158,7 @@ function iconText(category: string): string {
     case 'SHIPPING':
       return '📦';
     case 'HEALTH':
+      return '🩺';
       return '💉';
     default:
       return '🔔';
@@ -334,6 +335,22 @@ async function openMessage(item: CustomerMessage) {
         });
       }
       return;
+    case 'MEDICAL_FOLLOWUP': {
+      const raw = String(item.linkId || '').trim();
+      const [rawDogId, rawRecordId] = raw.split(':');
+      if (rawDogId) {
+        const q = [
+          `dogId=${encodeURIComponent(rawDogId)}`,
+          'tab=medical',
+          ...(rawRecordId ? [`recordId=${encodeURIComponent(rawRecordId)}`] : []),
+          'from=messages',
+        ];
+        uni.navigateTo({ url: `/pages/dog-profile-health/index?${q.join('&')}` });
+      } else {
+        uni.navigateTo({ url: '/pages/dog-profile-health/index?tab=medical&from=messages' });
+      }
+      return;
+    }
     default:
       // 未知类型：只标已读，不跳 —— 宁可不动，也不要跳到错误页面
       return;

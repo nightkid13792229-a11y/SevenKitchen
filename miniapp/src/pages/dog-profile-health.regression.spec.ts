@@ -62,12 +62,11 @@ describe('dog profile health page regressions', () => {
     //     五个板块那张卡**之外**，并用颜色区分、小字换行在标题下方
     expect(source).not.toContain('就诊前摘要')
     expect(source).not.toContain('goVisitSummary')
-    expect(source).not.toContain('health-shortcuts')
-    // 2026-10-03：只留一条通栏 Banner「健康记录」，整块上色；
-    // 「健康分析」入口暂时隐藏（页面/接口仍在）
-    expect(source).toContain('health-entry--records')
     expect(source).not.toContain('health-entry--analysis')
-    expect(source).toContain('class="health-entry__title">健康记录<')
+    expect(source).toContain('health-entry--records')
+    expect(source).toContain('health-entry--share')
+    expect(source).toContain('class="health-entry__title">健康时间线<')
+    expect(source).toContain('分享给医生')
     expect(source).not.toContain('class="health-entry__title">健康分析<')
     expect(source).toContain('{{ visitShortcutHint }}')
     // 「健康分析」入口暂时隐藏（2026-10-03）
@@ -324,26 +323,23 @@ describe('dog-profile-health · 板块书签', () => {
   const readPage = () =>
     readFileSync(resolve(process.cwd(), 'src/pages/dog-profile-health/index.vue'), 'utf-8')
 
-  it('四个书签，顺序与老板给的一致（2026-10-04 起「过敏」已移出健康管理）', () => {
+  it('三个书签，温和合并看病/体检（2026-12-11）', () => {
     const page = readPage()
 
-    // 2026-10-02：就诊与体检拆开；饮食偏好标签下线（只在定制食谱里填）
-    // 2026-10-04 老板："把过敏标签及相关的板块内容，从健康管理中全部删除掉"
-    expect(page).toContain("type HealthTabKey = 'medical' | 'checkup' | 'vaccine' | 'weight'")
-    expect(page).toContain("{ key: 'medical', label: '就诊' }")
-    expect(page).toContain("{ key: 'checkup', label: '体检' }")
+    expect(page).toContain("type HealthTabKey = 'medical' | 'vaccine' | 'weight'")
+    expect(page).toContain("{ key: 'medical', label: '看病 / 体检' }")
     expect(page).toContain("{ key: 'vaccine', label: '疫苗' }")
     expect(page).toContain("{ key: 'weight', label: '体重' }")
     expect(page).not.toContain("{ key: 'diet'")
-    // 过敏不再是书签
     expect(page).not.toContain("{ key: 'allergy'")
+    expect(page).not.toContain("{ key: 'checkup'")
 
     const medicalAt = page.indexOf("{ key: 'medical'")
-    const checkupAt = page.indexOf("{ key: 'checkup'")
     const vaccineAt = page.indexOf("{ key: 'vaccine'")
+    const weightAt = page.indexOf("{ key: 'weight'")
     expect(medicalAt).toBeGreaterThan(-1)
-    expect(checkupAt).toBeGreaterThan(medicalAt)
-    expect(vaccineAt).toBeGreaterThan(checkupAt)
+    expect(vaccineAt).toBeGreaterThan(medicalAt)
+    expect(weightAt).toBeGreaterThan(vaccineAt)
   })
 
   it('一次只显示一个板块：每个板块都挂在书签条件上', () => {
@@ -368,14 +364,12 @@ describe('dog-profile-health · 板块书签', () => {
       'utf-8',
     )
 
-    // 就诊 / 体检 两者共用同一个组件（记录类）
-    expect(page).toContain("const RECORD_TAB_KEYS: string[] = ['medical', 'checkup']")
-    // 每个标签只取自己那一类的记录，不在页面里合并两类
-    expect(page).toContain("activeHealthTab.value === 'medical' ? recordsByType.medical : recordsByType.checkup")
+    // 看病 / 体检在页内温和合并成同一列表，各自保留子筛选
+    expect(page).toContain("const RECORD_TAB_KEYS: string[] = ['medical']")
+    expect(page).toContain('mergeHealthVisitRecords(recordsByType.medical, recordsByType.checkup)')
     expect(page).toContain('recordsByType.medical')
     expect(page).toContain('recordsByType.checkup')
-    // 类别由标签传给组件（表单里不再有"类型"切换）
-    expect(page).toContain(':visit-kind="activeVisitKind"')
+    expect(page).toContain(':initial-visit-filter="initialVisitFilter"')
     // 上级已有书签，组件内那套一模一样的标签要关掉，否则重复
     expect(page).toContain('embedded')
     expect(section).toContain('v-if="!embedded" class="record-type-tabs"')
@@ -562,8 +556,7 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     expect(page).toContain("return '手动记一条'")
     expect(page).toContain("return '记一针 / 补老针'")
     expect(page).toContain("return '记一条体重'")
-    expect(page).toContain("'AI 识别病历'")
-    expect(page).toContain("'AI 识别报告'")
+    expect(page).toContain("return '拍照 / 传报告识别'")
     expect(page).toContain("'识别疫苗本 / 报告'")
     expect(page).not.toContain('addGuideVisible')
     expect(page).not.toContain('ADD_GUIDE_ITEMS')
@@ -584,11 +577,10 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     expect(page).toContain('function onAddRecordTap()')
     expect(page).toContain('function onStickyPrimary()')
     expect(page).toContain('function onStickySecondary()')
-    // 就诊 / 体检：左侧「手动记一条」直接开独立录入卡，右侧打开图片/PDF-Word识别选择
-    expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
-    expect(page).toContain('recordsSectionRef.value?.startScan?.()')
-    expect(page).toContain('recordsSectionRef.value?.startDocumentScan?.()')
-    // 疫苗：左侧开录入卡，右侧打开疫苗本/抗体报告/PDF-Word选择
+    // 看病 / 体检：左侧「手动记一条」弹三选一菜单，右侧打开拍照/相册/PDF 识别
+    expect(page).toContain('recordsSectionRef.value?.openManualMenu?.()')
+    expect(page).toContain('recordsSectionRef.value?.openScanMenu?.()')
+    // 疫苗：左侧开录入卡，右侧打开疫苗本/抗体报告/PDF选择
     expect(page).toContain('vaccineSectionRef.value?.addRecord?.()')
     expect(page).toContain('vaccineSectionRef.value?.startScan?.()')
     expect(page).toContain('vaccineSectionRef.value?.addAntibodyTest?.()')
@@ -600,38 +592,37 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     expect(page).not.toContain('selectHealthTab(key as HealthTabKey)')
   })
 
-  it('底部右侧点击展开对应的 AI 识别渠道选择（就诊/体检=照片/文档，疫苗=疫苗本/抗体报告）', () => {
+  it('底部右侧点击展开对应的 AI 识别渠道选择（看病体检=相册/拍照/PDF，疫苗=疫苗本/抗体报告/PDF）', () => {
     const page = readPage()
+    const section = readFileSync(
+      resolve(process.cwd(), 'src/components/dog-profile/HealthRecordsSection.vue'),
+      'utf-8',
+    )
 
-    expect(page).toContain('uni.showActionSheet({')
-    expect(page).toContain("['从相册选照片（AI 识别）', '从微信聊天选 PDF / Word 文档（AI 识别）']")
+    expect(section).toContain('uni.showActionSheet({')
+    expect(section).toContain("['从相册选照片（支持多张）', '现在拍一张（支持继续补拍）', '从微信聊天选 PDF 文档（支持多份）']")
     expect(page).toContain("'疫苗本照片（AI 识别）'")
     expect(page).toContain("'抗体检测报告照片（AI 识别）'")
-    expect(page).toContain("'微信聊天 PDF / Word 抗体报告（AI 识别）'")
+    expect(page).toContain("'微信聊天 PDF 抗体报告（AI 识别）'")
     expect(page).not.toContain('上传疫苗本图片')
     expect(page).not.toContain('拍疫苗本')
-    expect(page).not.toContain('拍照')
-    expect(page).toContain("'AI 识别病历'")
-    expect(page).toContain("'AI 识别报告'")
+    expect(page).toContain("return '拍照 / 传报告识别'")
     expect(page).toContain("'识别疫苗本 / 报告'")
     expect(page).toContain("return '记一针 / 补老针'")
     expect(page).toContain("return '手动记一条'")
     expect(page).not.toContain("['拍检测报告，AI 识别', '手动点选 / 手输']")
-    expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
+    expect(page).toContain('recordsSectionRef.value?.openManualMenu?.()')
     expect(page).toContain('vaccineSectionRef.value?.addRecord?.()')
     expect(page).toContain('weightSectionRef.value?.focusInput?.()')
   })
 
-  it('识别走的是相册，不调相机（文案说"上传"就是这个原因）', () => {
+  it('扫描支持相册选图，并支持拍照入口按需传参', () => {
     const scan = readFileSync(
       resolve(process.cwd(), 'src/components/dog-profile/HealthDocumentScan.vue'),
       'utf-8',
     )
 
-    // sourceType 只有 album。老板 2026-10-04 明确：不要相机实拍，只上传图片。
-    expect(scan).toContain("sourceType: ['album']")
-    expect(scan).not.toContain("'camera'")
-    // 默认文案也不能再写"拍照"
+    expect(scan).toContain("sourceType: ('album' | 'camera')[] = ['album']")
     expect(scan).toContain("buttonText: '上传图片'")
   })
 

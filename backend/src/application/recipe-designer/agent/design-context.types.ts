@@ -87,11 +87,13 @@ export interface AgentDesignContextMedicalRecord {
   diagnosis: string;
   status: string;
   labValues: string | null;
+  labItems?: unknown[] | null;
   treatment: string | null;
   exams: string | null;
   vitals: string | null;
   medications: string[];
   followUpDate: string | null;
+  hospitalName?: string | null;
   notes: string | null;
   attachmentIds: string[];
 }
@@ -102,7 +104,9 @@ export interface AgentDesignContextCheckupRecord {
   checkupType: string;
   findings: string | null;
   labValues: string | null;
+  labItems?: unknown[] | null;
   recommendations: string | null;
+  hospitalName?: string | null;
   notes: string | null;
   attachmentIds: string[];
 }

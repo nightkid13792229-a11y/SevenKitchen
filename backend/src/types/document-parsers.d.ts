@@ -34,3 +34,16 @@ declare module 'word-extractor' {
   }
   export default WordExtractor;
 }
+
+declare module 'pdfjs-dist/legacy/build/pdf.js' {
+  export function getDocument(src: Record<string, unknown>): {
+    promise: Promise<{
+      numPages: number;
+      getPage(pageNumber: number): Promise<{
+        getViewport(params: { scale: number }): { width: number; height: number };
+        render(params: Record<string, unknown>): { promise: Promise<void> };
+      }>;
+      destroy(): Promise<void>;
+    }>;
+  };
+}

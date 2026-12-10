@@ -12,6 +12,7 @@ import {
   UseInterceptors,
   UploadedFile,
   BadRequestException,
+  Optional,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
@@ -26,6 +27,7 @@ import { TencentCosService } from '../../infrastructure/services/tencent-cos.ser
 import {
   HealthReportExtractionService,
 } from '../../application/health/health-report-extraction.service';
+import { HealthService } from '../../application/health/health.service';
 import { ApiResponseDto } from '../dto/common/response.dto';
 import { AuthGuard } from '../auth';
 import { resolveHealthUploadErrorMessage } from './health-upload-error';
@@ -75,6 +77,7 @@ export class HealthUploadController {
   constructor(
     private readonly cosService: TencentCosService,
     private readonly healthReportExtractionService: HealthReportExtractionService,
+    @Optional() private readonly healthService?: HealthService,
   ) {}
 
   @Post('upload-image')
@@ -163,6 +166,14 @@ export class HealthUploadController {
     console.log('[HealthUpload] Deleting allergy attachment:', dto.key);
 
     try {
+      if (this.healthService) {
+        const res =
+          await this.healthService.cleanupUnreferencedHealthAttachments(
+            [dto.key],
+            ['allergy-records/', 'vaccine-books/'],
+          );
+        return ApiResponseDto.success(res, '删除成功');
+      }
       await this.cosService.deleteImage(dto.key);
       return ApiResponseDto.success(null, '删除成功');
     } catch (error) {
@@ -228,6 +239,36 @@ export class HealthUploadController {
       documentType: dto?.documentType,
     });
 
+    return ApiResponseDto.success(result);
+  }
+
+  @Post('extract-text')
+  @ApiOperation({ summary: '从微信聊天文字中提取病历或体检草稿' })
+  @ApiSecurity('X-Customer-Id')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: '复制的医生沟通或检查结果文字' },
+        documentType: {
+          type: 'string',
+          enum: ['AUTO', 'MEDICAL_RECORD', 'CHECKUP_REPORT'],
+        },
+      },
+      required: ['text'],
+    },
+  })
+  async extractHealthText(
+    @Body()
+    dto: {
+      text: string;
+      documentType?: string;
+    },
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.healthReportExtractionService.extractFromText({
+      text: dto?.text,
+      documentType: dto?.documentType,
+    });
     return ApiResponseDto.success(result);
   }
 }

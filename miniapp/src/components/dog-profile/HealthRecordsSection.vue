@@ -37,16 +37,38 @@
       <HealthDocumentScan
         ref="scanRef"
         hide-trigger
+        use-light-workbench
         :dog-id="dogId"
         :dog-name="dogName"
         document-type="AUTO"
-        upload-type="medical"
-        :entry-kind="props.visitKind || 'medical'"
+        :upload-type="scanUploadType"
+        :entry-kind="scanEntryKind"
         @scanned="onScanned"
+        @workbench-ready="onWorkbenchReady"
       />
     </view>
 
-    <!-- 就诊 / 体检统一独立录入/编辑卡（与疫苗板块同款：点编辑进表单 → 显式点保存 → 删除收在底部） -->
+    <!-- AI 轻核对台（拍照 / PDF / 粘贴微信文字统一进入这里轻量核对与直接保存） -->
+    <view v-if="isVisitMode && workbenchVisible" id="hr-anchor-workbench">
+      <HealthScanWorkbench
+        :visible="workbenchVisible"
+        :dog-name="dogName"
+        :source-kind="workbenchSourceKind"
+        :raw-groups="workbenchGroups"
+        :initial-target-type="workbenchInitialType"
+        :page-outcomes="workbenchPageOutcomes"
+        :patient-name-mismatch="workbenchNameMismatch"
+        :doubt-warnings="workbenchDoubtWarnings"
+        :ignored-pages-note="workbenchIgnoredNote"
+        :saving="hasSavingRecord"
+        :server-error="editorServerError"
+        @save="onWorkbenchSave"
+        @discard="onWorkbenchDiscard"
+        @append-scan="onWorkbenchAppendScan"
+      />
+    </view>
+
+    <!-- 就诊 / 体检统一独立录入/编辑卡（锁定类型，无跨类切换/无粘贴，底部带二次确认删除） -->
     <view v-if="isVisitMode && editorVisible" id="hr-anchor-editor">
       <HealthVisitEditor
         ref="editorRef"
@@ -55,7 +77,7 @@
         :record="editorRecord"
         :saving="hasSavingRecord"
         :server-error="editorServerError"
-        :upload-type="attachmentApiType"
+        :upload-type="editorUploadType"
         @save="onEditorSave"
         @remove="onEditorRemove"
         @cancel="closeEditor"
@@ -64,40 +86,64 @@
       />
     </view>
 
+    <!-- 看病 / 体检合并列表顶部：子筛选胶囊 + 右侧复诊/吃药提醒轻量胶囊 -->
+    <view v-if="isVisitMode" class="visit-toolbar">
+      <view class="visit-toolbar__pills">
+        <text
+          v-for="pill in visitFilterPills"
+          :key="pill.key"
+          class="visit-toolbar__pill"
+          :class="{ 'visit-toolbar__pill--active': activeVisitFilter === pill.key }"
+          @tap="setVisitFilter(pill.key)"
+        >{{ pill.label }}</text>
+      </view>
+      <view class="visit-toolbar__reminder" @tap="openReminderManager(null)">
+        <text class="visit-toolbar__reminder-text">{{ reminderCapsuleLabel }}</text>
+      </view>
+    </view>
+
     <view
-      v-if="visibleRecords.length === 0 && !hideEmptyState && (!isVisitMode || !editorVisible)"
+      v-if="displayedRecords.length === 0 && !hideEmptyState && (!isVisitMode || (!editorVisible && !workbenchVisible))"
       class="health-section__empty"
     >
       <text class="health-section__empty-title">
-        {{ loading ? '记录加载中' : getHealthTabEmptyTitle(activeTabKind) }}
+        {{ loading ? '记录加载中' : emptyStateTitle }}
       </text>
       <text
-        v-if="!loading && getHealthTabEmptyHint(activeTabKind)"
+        v-if="!loading && emptyStateHint"
         class="health-section__empty-desc"
       >
-        {{ getHealthTabEmptyHint(activeTabKind) }}
+        {{ emptyStateHint }}
       </text>
     </view>
 
-    <!-- 就诊 / 体检新版卡片：看/改彻底分离，列表态清爽、展开态只读、状态一键切换 -->
+    <!-- 看病 / 体检温和双色轻盈卡片：顶层 2 层、卡片 3 层；点任意处看详情 -->
     <template v-if="isVisitMode">
       <view
-        v-for="(record, index) in visibleRecords"
+        v-for="(record, index) in displayedRecords"
         :key="recordKey(record, index)"
         :id="recordAnchorId(record, index)"
         class="visit-card"
         :class="visitCardClasses(record)"
+        @tap="openRecordDetail(record, index)"
       >
+        <!-- 第 1 层：温和轻标（看病绿 / 体检蓝） + 日期 + 医院 + 状态/异常轻标 -->
         <view class="visit-card__head">
-          <view class="visit-card__meta" @tap="toggleRecordExpanded(index)">
+          <view class="visit-card__meta">
+            <text
+              class="visit-card__kind-tag"
+              :class="recordKindOf(record) === 'checkup' ? 'visit-card__kind-tag--checkup' : 'visit-card__kind-tag--medical'"
+            >{{ recordKindOf(record) === 'checkup' ? '体检' : '看病' }}</text>
             <text class="visit-card__date">{{ recordDateText(record, index) }}</text>
+            <text v-if="record.hospitalName" class="visit-card__hospital">{{ record.hospitalName }}</text>
+          </view>
 
+          <view class="visit-card__right-meta">
             <text
               v-if="recordKindOf(record) === 'medical' && medicalStatusBadge(record)"
               class="visit-card__badge"
               :class="`visit-card__badge--${medicalStatusBadge(record)?.tone || 'treating'}`"
             >{{ medicalStatusBadge(record)?.label }}</text>
-
             <template v-else-if="recordKindOf(record) === 'checkup'">
               <text
                 v-if="isImagingOnly(record)"
@@ -106,37 +152,20 @@
               <text
                 v-else-if="labHighlight(record).abnormalCount > 0"
                 class="visit-card__badge visit-card__badge--alert"
-              >{{ labHighlight(record).abnormalCount }} 项指标偏高/偏低</text>
-              <text
-                v-else-if="labHighlight(record).totalCount > 0 && labHighlight(record).explicitNormalCount === labHighlight(record).totalCount"
-                class="visit-card__badge visit-card__badge--normal"
-              >指标均在参考范围</text>
+              >{{ labHighlight(record).abnormalCount }} 项偏高/偏低</text>
               <text
                 v-else-if="labHighlight(record).totalCount > 0"
-                class="visit-card__badge visit-card__badge--neutral"
-              >已录 {{ labHighlight(record).totalCount }} 项化验</text>
+                class="visit-card__badge visit-card__badge--normal"
+              >指标均在参考范围</text>
             </template>
-          </view>
-
-          <view class="visit-card__actions">
-            <text
-              class="visit-card__edit"
-              @tap.stop="openEditRecord(record)"
-            >编辑</text>
-            <text
-              class="visit-card__toggle"
-              @tap.stop="toggleRecordExpanded(index)"
-            >{{ isRecordExpanded(record, index) ? '收起 ▴' : '查看 ›' }}</text>
           </view>
         </view>
 
-        <!-- 收起态 -->
-        <template v-if="!isRecordExpanded(record, index)">
-          <!-- 纯影像留档体检记录 -->
+        <!-- 第 2 层：核心标题 + 异常化验条 + 建议/用药简述（不互斥不遗漏） -->
+        <view class="visit-card__body">
           <view
             v-if="recordKindOf(record) === 'checkup' && isImagingOnly(record)"
             class="visit-card__imaging"
-            @tap="toggleRecordExpanded(index)"
           >
             <image
               v-if="firstImageAttachment(record)"
@@ -156,65 +185,92 @@
             <text class="visit-card__imaging-desc">{{ imagingOnlyText(record) }}</text>
           </view>
 
-          <!-- 常规就诊 / 体检收起态 -->
-          <view v-else class="visit-card__collapsed" @tap="toggleRecordExpanded(index)">
+          <template v-else>
             <text class="visit-card__title visit-card__title--clamp">
               {{ recordSummary(record, index).title }}
             </text>
 
             <view
-              v-if="recordKindOf(record) === 'checkup' && labHighlight(record).previewText"
+              v-if="labHighlight(record).previewText"
               class="visit-card__abnormal-bar"
             >
               <text class="visit-card__abnormal-text">{{ labHighlight(record).previewText }}</text>
             </view>
 
             <text
-              v-else-if="collapsedDetailText(record, index)"
+              v-if="cardSecondaryLine(record, index)"
               class="visit-card__summary visit-card__summary--clamp"
-            >{{ collapsedDetailText(record, index) }}</text>
+            >{{ cardSecondaryLine(record, index) }}</text>
+          </template>
+        </view>
 
-            <view
-              v-if="attachmentList(record).length > 0"
-              class="visit-card__thumbs-row"
-            >
-              <view class="visit-card__thumbs">
-                <template
-                  v-for="(att, attIndex) in attachmentList(record).slice(0, 4)"
-                  :key="`${recordKey(record, index)}-mini-${att}-${attIndex}`"
+        <!-- 第 3 层：原件条 / 复诊标记 / 活跃看病卡片直开「+ 记复诊」 -->
+        <view
+          v-if="attachmentList(record).length > 0 || (recordKindOf(record) === 'medical' && (record.followUpDate || canFollowUpRecord(record)))"
+          class="visit-card__foot"
+        >
+          <view class="visit-card__foot-left">
+            <view v-if="attachmentList(record).length > 0" class="visit-card__thumbs-inline">
+              <template
+                v-for="(att, attIndex) in attachmentList(record).slice(0, 3)"
+                :key="`${recordKey(record, index)}-mini-${att}-${attIndex}`"
+              >
+                <image
+                  v-if="isImageAttachment(att)"
+                  class="visit-card__mini-thumb"
+                  :src="att"
+                  mode="aspectFill"
+                  @tap.stop="previewRecordAttachment(record, att)"
+                />
+                <view
+                  v-else
+                  class="visit-card__mini-file"
+                  @tap.stop="previewRecordAttachment(record, att)"
                 >
-                  <image
-                    v-if="isImageAttachment(att)"
-                    class="visit-card__mini-thumb"
-                    :src="att"
-                    mode="aspectFill"
-                    @tap.stop="previewRecordAttachment(record, att)"
-                  />
-                  <view
-                    v-else
-                    class="visit-card__mini-file"
-                    @tap.stop="previewRecordAttachment(record, att)"
-                  >
-                    <text class="visit-card__mini-file-text">📄</text>
-                  </view>
-                </template>
-              </view>
-              <text class="visit-card__thumbs-label">
-                {{ attachmentStripLabel(record) }}
-              </text>
+                  <text class="visit-card__mini-file-text">📄</text>
+                </view>
+              </template>
+              <text class="visit-card__thumbs-label">{{ attachmentStripLabel(record) }}</text>
             </view>
+            <text
+              v-if="recordKindOf(record) === 'medical' && record.followUpDate"
+              class="visit-card__followup-pill"
+            >复诊 {{ String(record.followUpDate).slice(5, 10) }}</text>
           </view>
-        </template>
 
-        <!-- 展开阅读态（只显示有内容的栏目，彻底消灭空白输入框） -->
-        <view v-else class="visit-card__expanded">
-          <text class="visit-card__title">
-            {{ recordExpandedTitle(record, index) }}
-          </text>
+          <text
+            v-if="recordKindOf(record) === 'medical' && canFollowUpRecord(record)"
+            class="visit-card__followup-btn"
+            @tap.stop="openFollowUpFromRecord(record)"
+          >+ 记复诊</text>
+        </view>
+      </view>
+    </template>
 
-          <view v-if="readOnlyRows(record, index).length > 0" class="visit-card__detail-box">
+    <!-- 记录详情弹窗（点卡片任意位置展开：状态切换、附件预览、+ 记复诊、右上角直开编辑） -->
+    <view v-if="isVisitMode && detailRecord" class="hs-modal-mask" @tap="closeDetailDrawer">
+      <view class="hs-sheet hs-sheet--detail" @tap.stop="">
+        <view class="hs-sheet__head">
+          <view class="hs-sheet__title-wrap">
+            <text
+              class="visit-card__kind-tag"
+              :class="detailKind === 'checkup' ? 'visit-card__kind-tag--checkup' : 'visit-card__kind-tag--medical'"
+            >{{ detailKind === 'checkup' ? '体检' : '看病' }}</text>
+            <text class="hs-sheet__title">{{ detailKind === 'checkup' ? '体检详情' : '看病详情' }}</text>
+            <text class="hs-sheet__date">{{ recordDateText(detailRecord, detailIndex) }}</text>
+          </view>
+          <view class="hs-sheet__head-actions">
+            <text class="hs-sheet__edit-btn" @tap="openEditFromDetail">编辑</text>
+            <text class="hs-sheet__close" @tap="closeDetailDrawer">×</text>
+          </view>
+        </view>
+
+        <scroll-view scroll-y class="hs-sheet__scroll">
+          <text class="visit-card__title">{{ recordExpandedTitle(detailRecord, detailIndex) }}</text>
+
+          <view v-if="readOnlyRows(detailRecord, detailIndex).length > 0" class="visit-card__detail-box">
             <view
-              v-for="row in readOnlyRows(record, index)"
+              v-for="row in readOnlyRows(detailRecord, detailIndex)"
               :key="row.key"
               class="visit-card__detail-row"
               :class="{ 'visit-card__detail-row--block': row.rich === 'lab' }"
@@ -231,26 +287,23 @@
             </view>
           </view>
 
-          <view
-            v-if="attachmentList(record).length > 0"
-            class="visit-card__attachments"
-          >
+          <view v-if="attachmentList(detailRecord).length > 0" class="visit-card__attachments">
             <view class="visit-card__thumbs visit-card__thumbs--lg">
               <template
-                v-for="(att, attIndex) in attachmentList(record)"
-                :key="`${recordKey(record, index)}-exp-${att}-${attIndex}`"
+                v-for="(att, attIndex) in attachmentList(detailRecord)"
+                :key="`detail-att-${att}-${attIndex}`"
               >
                 <image
                   v-if="isImageAttachment(att)"
                   class="visit-card__thumb-lg"
                   :src="att"
                   mode="aspectFill"
-                  @tap.stop="previewRecordAttachment(record, att)"
+                  @tap.stop="previewRecordAttachment(detailRecord, att)"
                 />
                 <view
                   v-else
                   class="visit-card__file-lg"
-                  @tap.stop="previewRecordAttachment(record, att)"
+                  @tap.stop="previewRecordAttachment(detailRecord, att)"
                 >
                   <text class="visit-card__file-lg-icon">📄</text>
                   <text class="visit-card__file-lg-name">{{ attachmentDisplay(att, attIndex).title }}</text>
@@ -258,35 +311,161 @@
               </template>
             </view>
             <text class="visit-card__thumbs-hint">
-              {{ attachmentList(record).length }} 份原件 · 点图可放大查看
+              {{ attachmentList(detailRecord).length }} 份原件 · 点图放大，PDF 可直接打开
             </text>
           </view>
 
-          <!-- 就诊查看态底部：一键切换病情状态（点一下即更新并落库） -->
-          <view
-            v-if="recordKindOf(record) === 'medical' && record.id"
-            class="visit-card__status-bar"
-          >
-            <text class="visit-card__status-label">
-              {{ isEditingRecord(record) ? '当前状态（编辑中）' : '当前状态' }}
-            </text>
+          <view v-if="detailKind === 'medical' && detailRecord.id" class="visit-card__status-bar">
+            <text class="visit-card__status-label">当前状态（点按即可切换）</text>
             <view class="visit-card__status-chips">
               <text
                 v-for="option in medicalStatusOptions"
                 :key="option.value"
                 class="visit-card__status-chip"
                 :class="[
-                  record.status === option.value ? `visit-card__status-chip--on-${option.tone}` : '',
-                  statusUpdatingId === record.id ? 'visit-card__status-chip--busy' : '',
-                  isEditingRecord(record) ? 'visit-card__status-chip--disabled' : '',
+                  detailRecord.status === option.value ? `visit-card__status-chip--on-${option.tone}` : '',
+                  statusUpdatingId === detailRecord.id ? 'visit-card__status-chip--busy' : '',
                 ]"
-                @tap.stop="onQuickStatusTap(record, option.value)"
+                @tap.stop="onQuickStatusTap(detailRecord, option.value)"
               >{{ option.label }}</text>
             </view>
           </view>
+        </scroll-view>
+
+        <view v-if="detailKind === 'medical'" class="hs-sheet__footer">
+          <view
+            v-if="detailRecord.followUpDate || detailMedications(detailRecord).length > 0"
+            class="hs-sheet__btn hs-sheet__btn--ghost"
+            @tap="openReminderFromDetail"
+          >
+            <text>加入日历提醒</text>
+          </view>
+          <view class="hs-sheet__btn hs-sheet__btn--primary" @tap="followUpFromDetail">
+            <text>+ 基于本次病历记复诊</text>
+          </view>
         </view>
       </view>
-    </template>
+    </view>
+
+    <!-- 手动记一条 · 三选一轻菜单 -->
+    <view v-if="isVisitMode && manualMenuVisible" class="hs-modal-mask" @tap="manualMenuVisible = false">
+      <view class="hs-sheet hs-sheet--menu" @tap.stop="">
+        <view class="hs-sheet__head">
+          <text class="hs-sheet__title">选择记录方式</text>
+          <text class="hs-sheet__close" @tap="manualMenuVisible = false">×</text>
+        </view>
+        <view class="hs-menu-list">
+          <view class="hs-menu-item hs-menu-item--highlight" @tap="openWechatPasteModal">
+            <text class="hs-menu-item__icon">💬</text>
+            <view class="hs-menu-item__copy">
+              <text class="hs-menu-item__title">粘贴医生微信文字</text>
+              <text class="hs-menu-item__desc">复制聊天里的医嘱/结论，AI 自动拆成记录去核对</text>
+            </view>
+            <text class="hs-menu-item__arrow">›</text>
+          </view>
+          <view class="hs-menu-item" @tap="startManualKind('medical')">
+            <text class="hs-menu-item__icon">🩺</text>
+            <view class="hs-menu-item__copy">
+              <text class="hs-menu-item__title">手动记看病</text>
+              <text class="hs-menu-item__desc">记录症状、诊断、医嘱、药名及复诊时间</text>
+            </view>
+            <text class="hs-menu-item__arrow">›</text>
+          </view>
+          <view class="hs-menu-item" @tap="startManualKind('checkup')">
+            <text class="hs-menu-item__icon">📋</text>
+            <view class="hs-menu-item__copy">
+              <text class="hs-menu-item__title">手动记体检 / 纯拍片</text>
+              <text class="hs-menu-item__desc">记录体检结论、医生建议或只上传影像片留档</text>
+            </view>
+            <text class="hs-menu-item__arrow">›</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 粘贴医生微信文字提取弹窗 -->
+    <view v-if="isVisitMode && pasteModalVisible" class="hs-modal-mask" @tap="closeWechatPasteModal">
+      <view class="hs-sheet hs-sheet--paste" @tap.stop="">
+        <view class="hs-sheet__head">
+          <text class="hs-sheet__title">粘贴医生微信文字</text>
+          <text class="hs-sheet__close" @tap="closeWechatPasteModal">×</text>
+        </view>
+        <text class="hs-paste__hint">把微信聊天里医生交代的病情、检查结论、药名或复诊时间整段粘过来，AI 会自动帮你填入轻核对台。</text>
+        <textarea
+          class="hs-paste__textarea"
+          :maxlength="-1"
+          :value="pasteText"
+          placeholder="长按粘贴医生消息内容，例如：今天复查 ALT 132 偏高，吃速诺和丹诺仕，两周后记得来复查..."
+          @input="onPasteInput"
+        />
+        <view class="hs-sheet__footer">
+          <view class="hs-sheet__btn hs-sheet__btn--ghost" @tap="closeWechatPasteModal">
+            <text>取消</text>
+          </view>
+          <view
+            class="hs-sheet__btn hs-sheet__btn--primary"
+            :class="{ 'hs-sheet__btn--disabled': extractingText }"
+            @tap="submitWechatText"
+          >
+            <text>{{ extractingText ? 'AI 提取中…' : 'AI 提取并核对' }}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 近期复诊与吃药提醒管理抽屉 -->
+    <view v-if="isVisitMode && reminderDrawerVisible" class="hs-modal-mask" @tap="reminderDrawerVisible = false">
+      <view class="hs-sheet hs-sheet--reminder" @tap.stop="">
+        <view class="hs-sheet__head">
+          <text class="hs-sheet__title">{{ reminderDrawerTitle }}</text>
+          <text class="hs-sheet__close" @tap="reminderDrawerVisible = false">×</text>
+        </view>
+
+        <scroll-view scroll-y class="hs-sheet__scroll">
+          <view v-if="reminderFollowUpItems.length === 0 && reminderMedicationNames.length === 0" class="hs-reminder-empty">
+            <text class="hs-reminder-empty__text">当前暂无需要提醒的复诊日期或用药记录，可在看病记录里填写复诊日或药名后一键开启提醒。</text>
+          </view>
+
+          <view v-if="reminderFollowUpItems.length > 0" class="hs-reminder-group">
+            <text class="hs-reminder-group__title">复诊日程</text>
+            <view
+              v-for="fu in reminderFollowUpItems"
+              :key="`fu-${fu.recordId}`"
+              class="hs-reminder-card"
+            >
+              <view class="hs-reminder-card__top">
+                <text class="hs-reminder-card__date">{{ fu.followUpDate }}</text>
+                <text class="hs-reminder-card__badge">{{ fu.urgencyText }}</text>
+              </view>
+              <text class="hs-reminder-card__desc">{{ fu.diagnosis || '看病复诊' }}{{ fu.hospitalName ? ` · ${fu.hospitalName}` : '' }}</text>
+              <view class="hs-reminder-card__actions">
+                <view class="hs-reminder-btn" @tap="onAddFollowUpCalendar(fu)">
+                  <text>📅 写入手机日历</text>
+                </view>
+                <view class="hs-reminder-btn hs-reminder-btn--wx" @tap="onSubscribeFollowUp">
+                  <text>🔔 复诊前1天微信提醒</text>
+                </view>
+              </view>
+            </view>
+          </view>
+
+          <view v-if="reminderMedicationNames.length > 0" class="hs-reminder-group">
+            <text class="hs-reminder-group__title">当前用药（仅按药名设为日历闹钟）</text>
+            <view
+              v-for="med in reminderMedicationNames"
+              :key="`med-${med}`"
+              class="hs-reminder-med"
+            >
+              <text class="hs-reminder-med__name">💊 {{ med }}</text>
+              <view class="hs-reminder-med__btns">
+                <text class="hs-reminder-btn-sm" @tap="onAddMedicationCalendar(med, 9)">早 9:00 闹钟</text>
+                <text class="hs-reminder-btn-sm" @tap="onAddMedicationCalendar(med, 20)">晚 8:00 闹钟</text>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+      </view>
+    </view>
 
     <!-- 通用分支（保留过敏模板兼容） -->
     <template v-else>
@@ -440,9 +619,20 @@
 
 <script setup lang="ts">
 import { computed, getCurrentInstance, nextTick, ref, watch } from 'vue'
+import { dogApi } from '../../api/dogs'
+import { todayDateText } from '../../utils/date'
 import LabValuesView from './LabValuesView.vue'
 import HealthDocumentScan from './HealthDocumentScan.vue'
+import HealthScanWorkbench from './HealthScanWorkbench.vue'
 import HealthVisitEditor from './HealthVisitEditor.vue'
+import {
+  addFollowUpPhoneCalendar,
+  addMedicationPhoneCalendar,
+} from '../../utils/phone-calendar'
+import {
+  requestFollowUpSubscribe,
+  type FollowUpReminderSummary,
+} from '../../utils/followup-reminder'
 import {
   HEALTH_RECORD_TYPES,
   HEALTH_VISIT_KIND_FIELD,
@@ -454,6 +644,7 @@ import {
   buildHealthRecordSummary,
   buildHealthVisitSummary,
   createHealthRecordDraft,
+  extractHealthAttachmentKey,
   findHealthRecordFocusIndex,
   formatHealthCheckupTypeLabel,
   getHealthCheckupTypeOptions,
@@ -489,6 +680,7 @@ type FieldConfig = {
 const props = withDefaults(defineProps<{
   dogId: string
   visitKind?: 'medical' | 'checkup'
+  initialVisitFilter?: 'all' | 'medical' | 'checkup'
   dogName?: string
   activeType?: HealthRecordType | 'visit'
   tabKind?: HealthRecordType
@@ -496,9 +688,17 @@ const props = withDefaults(defineProps<{
   loading?: boolean
   savingRecordKey?: string
   statusUpdatingId?: string
-  lastSaveResult?: { key: string; ok: boolean; message: string; at: number } | null
+  lastSaveResult?: {
+    key: string
+    ok: boolean
+    message: string
+    at: number
+    savedRecord?: Record<string, any>
+    savedType?: HealthRecordType
+  } | null
   preferredExpandedRecordIdentity?: string
   preferredExpandedSeq?: number
+  followUpSummary?: FollowUpReminderSummary | null
   modelValue?: Record<string, any>[]
   recordType?: HealthRecordType
   embedded?: boolean
@@ -507,6 +707,8 @@ const props = withDefaults(defineProps<{
 }>(), {
   activeType: undefined,
   tabKind: undefined,
+  initialVisitFilter: 'all',
+  followUpSummary: null,
   showTypeExtra: true,
   hideEmptyState: false,
   records: () => [],
@@ -535,6 +737,7 @@ const emit = defineEmits<{
   (event: 'delete-record', value: { type: HealthRecordType; record: Record<string, any> }): void
   (event: 'dirty-change', value: boolean): void
   (event: 'record-saved', identity: string): void
+  (event: 'refresh-reminders'): void
 }>()
 
 const componentInstance = getCurrentInstance()?.proxy
@@ -562,12 +765,37 @@ const editorRef = ref<{
 } | null>(null)
 
 const scanRef = ref<{
-  startScan?: () => void
+  startScan?: (sourceType?: ('album' | 'camera')[]) => void
   startDocumentScan?: () => void
+  startMixedAppend?: (source: 'album' | 'camera' | 'pdf') => void
   unconfirmedDraftCount?: () => number
   reset?: () => void
+  consumeSession?: () => void
 } | null>(null)
 const scanActive = ref(false)
+
+// ── 看病 / 体检合并界面状态（子筛选、详情页、三选一菜单、微信提取、轻核对台、提醒抽屉） ─
+type VisitFilterKey = 'all' | 'medical' | 'checkup'
+const activeVisitFilter = ref<VisitFilterKey>(props.initialVisitFilter || 'all')
+const detailRecordKey = ref<string | null>(null)
+const manualMenuVisible = ref(false)
+const pasteModalVisible = ref(false)
+const pasteText = ref('')
+const extractingText = ref(false)
+
+const workbenchVisible = ref(false)
+const workbenchSourceKind = ref<'scan' | 'wechat'>('scan')
+const workbenchGroups = ref<{ type: string; drafts: Record<string, any>[] }[]>([])
+const workbenchInitialType = ref<'MEDICAL_RECORD' | 'CHECKUP_REPORT'>('MEDICAL_RECORD')
+const workbenchPageOutcomes = ref<any[]>([])
+const workbenchNameMismatch = ref('')
+const workbenchDoubtWarnings = ref<{ kind: string; pages: number[]; message: string }[]>([])
+const workbenchIgnoredNote = ref('')
+const workbenchUploadedUrls = ref<string[]>([])
+const pendingWorkbenchSaveKey = ref('')
+
+const reminderDrawerVisible = ref(false)
+const reminderFocusRecord = ref<Record<string, any> | null>(null)
 
 const medicalStatusOptions = getSelectableMedicalStatusOptions()
 
@@ -581,8 +809,14 @@ const isVisitMode = computed(() => (props.activeType as string) === 'visit')
 const activeTabKind = computed<HealthRecordType>(
   () => props.tabKind || baseType.value,
 )
-const attachmentApiType = computed<HealthRecordType>(() => (
-  currentType.value === 'visit' ? 'allergy' : currentType.value
+const editorUploadType = computed<HealthRecordType>(() => (
+  editorKind.value === 'checkup' ? 'checkup' : 'medical'
+))
+const scanEntryKind = computed<'medical' | 'checkup'>(() => (
+  activeVisitFilter.value === 'checkup' ? 'checkup' : (props.visitKind || 'medical')
+))
+const scanUploadType = computed<'medical' | 'checkup'>(() => (
+  scanEntryKind.value === 'checkup' ? 'checkup' : 'medical'
 ))
 
 function recordKindOf(record: Record<string, any>): HealthRecordType {
@@ -598,6 +832,46 @@ const sourceRecords = computed(() => (
   props.records.length > 0 || !props.modelValue.length ? props.records : props.modelValue
 ))
 const visibleRecords = computed(() => draftRecords.value)
+const medicalVisitCount = computed(() =>
+  draftRecords.value.filter((record) => recordKindOf(record) === 'medical').length,
+)
+const checkupVisitCount = computed(() =>
+  draftRecords.value.filter((record) => recordKindOf(record) === 'checkup').length,
+)
+const visitFilterPills = computed(() => [
+  { key: 'all' as const, label: `全部 (${draftRecords.value.length})` },
+  { key: 'medical' as const, label: `看病 (${medicalVisitCount.value})` },
+  { key: 'checkup' as const, label: `体检 (${checkupVisitCount.value})` },
+])
+const displayedRecords = computed(() => {
+  if (!isVisitMode.value || activeVisitFilter.value === 'all') {
+    return draftRecords.value
+  }
+  return draftRecords.value.filter((record) => recordKindOf(record) === activeVisitFilter.value)
+})
+const emptyStateTitle = computed(() => {
+  if (!isVisitMode.value) return getHealthTabEmptyTitle(activeTabKind.value)
+  if (activeVisitFilter.value === 'medical') return '还没有看病记录'
+  if (activeVisitFilter.value === 'checkup') return '还没有体检记录'
+  return '还没有看病或体检记录'
+})
+const emptyStateHint = computed(() => {
+  if (!isVisitMode.value) return getHealthTabEmptyHint(activeTabKind.value)
+  if (activeVisitFilter.value === 'checkup') return getHealthTabEmptyHint('checkup')
+  return getHealthTabEmptyHint('medical')
+})
+
+const detailIndex = computed(() => {
+  if (!detailRecordKey.value) return -1
+  return draftRecords.value.findIndex((record, idx) => recordKey(record, idx) === detailRecordKey.value)
+})
+const detailRecord = computed(() => (
+  detailIndex.value >= 0 ? draftRecords.value[detailIndex.value] || null : null
+))
+const detailKind = computed<HealthRecordType>(() => (
+  detailRecord.value ? recordKindOf(detailRecord.value) : 'medical'
+))
+
 const savedRecordCount = computed(() => sourceRecords.value.length)
 const hasUploadingRecords = computed(() => (
   editorUploading.value || Object.values(uploadingKeys.value).some(Boolean)
@@ -606,7 +880,7 @@ const hasSavingRecord = computed(() => Boolean(props.savingRecordKey))
 
 const hasDirtyRecords = computed(() => {
   if (isVisitMode.value) {
-    return editorVisible.value && editorDirty.value
+    return (editorVisible.value && editorDirty.value) || workbenchVisible.value
   }
   return draftRecords.value.some((record, index) => isRecordDirty(record, index))
 })
@@ -619,7 +893,17 @@ watch(
   { immediate: true },
 )
 
-// 切换就诊 ↔ 体检标签时关闭上一标签的编辑态、清空扫描待确认与队列
+// 同步外部指定子筛选（例如 ?tab=checkup 兼容跳转）
+watch(
+  () => props.initialVisitFilter,
+  (next) => {
+    if (next === 'all' || next === 'medical' || next === 'checkup') {
+      activeVisitFilter.value = next
+    }
+  },
+)
+
+// 切换外层页签时关闭临时浮层与清理未提交扫描附件
 watch(
   () => [props.visitKind, activeTabKind.value] as const,
   () => {
@@ -630,9 +914,15 @@ watch(
     editorUploading.value = false
     editorServerError.value = ''
     pendingEditorSaveKey.value = ''
+    pendingWorkbenchSaveKey.value = ''
     pendingDeleteId.value = ''
     scanDraftQueue.value = []
     scanActive.value = false
+    workbenchVisible.value = false
+    detailRecordKey.value = null
+    manualMenuVisible.value = false
+    pasteModalVisible.value = false
+    reminderDrawerVisible.value = false
     scanRef.value?.reset?.()
     expandedRecordKey.value = null
   },
@@ -657,6 +947,23 @@ watch(
   () => props.lastSaveResult,
   (result) => {
     if (!result?.key) return
+
+    if (workbenchVisible.value && (!pendingWorkbenchSaveKey.value || result.key === pendingWorkbenchSaveKey.value)) {
+      if (result.ok) {
+        pendingWorkbenchSaveKey.value = ''
+        editorServerError.value = ''
+        workbenchVisible.value = false
+        workbenchGroups.value = []
+        workbenchUploadedUrls.value = []
+        scanRef.value?.consumeSession?.()
+        maybeOpenSmartPostSaveReminder(result.savedRecord, result.savedType)
+      } else {
+        pendingWorkbenchSaveKey.value = ''
+        editorServerError.value = result.message || '保存失败，请再试一次'
+      }
+      return
+    }
+
     if (pendingEditorSaveKey.value && result.key !== pendingEditorSaveKey.value) {
       return
     }
@@ -683,6 +990,7 @@ watch(
       ) {
         lastConsumedFocusSeq.value = props.preferredExpandedSeq
       }
+      maybeOpenSmartPostSaveReminder(result.savedRecord, result.savedType)
       return
     }
 
@@ -692,12 +1000,34 @@ watch(
 )
 
 watch(
-  () => props.preferredExpandedRecordIdentity,
-  (nextIdentity) => {
-    if (!nextIdentity || editorVisible.value) return
+  [() => props.preferredExpandedRecordIdentity, () => props.preferredExpandedSeq],
+  ([nextIdentity]) => {
+    if (!nextIdentity || editorVisible.value || workbenchVisible.value) return
     focusRecordByIdentity(nextIdentity)
   },
 )
+
+function focusRecordByIdentity(
+  targetIdentity: string,
+  records: Record<string, any>[] = draftRecords.value,
+): boolean {
+  const index = findHealthRecordFocusIndex(baseType.value, records, targetIdentity)
+  if (index < 0) return false
+  const target = records[index]
+  const key = recordKey(target, index)
+  if (isVisitMode.value) {
+    // 兼容：回到某条记录时自动保证它在当前子筛选内可见并展开详情
+    const kind = recordKindOf(target)
+    if (activeVisitFilter.value !== 'all' && activeVisitFilter.value !== kind) {
+      activeVisitFilter.value = 'all'
+    }
+    detailRecordKey.value = key
+  } else {
+    expandedRecordKey.value = key
+  }
+  scrollToRecord(index)
+  return true
+}
 
 function cloneRecord<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -795,7 +1125,173 @@ function medicalStatusBadge(record: Record<string, any>) {
 }
 
 function labHighlight(record: Record<string, any>): LabHighlightSummary {
-  return summarizeCheckupLabHighlights(record?.labValues)
+  return summarizeCheckupLabHighlights(record?.labValues, record?.labItems)
+}
+
+function setVisitFilter(key: VisitFilterKey) {
+  activeVisitFilter.value = key
+}
+
+function canFollowUpRecord(record: Record<string, any>): boolean {
+  return recordKindOf(record) === 'medical' && record?.status !== 'RECOVERED'
+}
+
+function detailMedications(record: Record<string, any>): string[] {
+  if (Array.isArray(record?.medications)) {
+    return record.medications.map((m: unknown) => String(m || '').trim()).filter(Boolean)
+  }
+  return String(record?.medications || '')
+    .split(/[、,，\n]/)
+    .map((m) => m.trim())
+    .filter(Boolean)
+}
+
+function cardSecondaryLine(record: Record<string, any>, index: number): string {
+  const kind = recordKindOf(record)
+  const title = recordSummary(record, index).title
+  if (kind === 'medical') {
+    const meds = detailMedications(record)
+    if (meds.length > 0) return `用药：${meds.join('、')}`
+    const complaint = String(record?.chiefComplaint || '').trim()
+    if (complaint && complaint !== title) return complaint
+    const treatment = String(record?.treatment || '').trim()
+    if (treatment) return treatment
+    return String(record?.notes || '').trim()
+  }
+
+  const recText = String(record?.recommendations || '').trim()
+  if (recText) return `建议：${recText}`
+  return String(record?.notes || '').trim()
+}
+
+// ── 复诊与用药提醒管理器（闭环 4 & 智能保存分流） ──────────────────────
+const reminderFollowUpItems = computed(() => {
+  const today = todayDateText()
+  const list: Array<{
+    recordId: string
+    followUpDate: string
+    diagnosis: string
+    hospitalName: string
+    urgencyText: string
+  }> = []
+
+  for (const r of draftRecords.value) {
+    if (recordKindOf(r) !== 'medical' || r?.status === 'RECOVERED') continue
+    const fDate = String(r?.followUpDate || '').slice(0, 10)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fDate)) continue
+    let urgencyText = '待复诊'
+    if (fDate < today) urgencyText = '已到复诊日'
+    else if (fDate === today) urgencyText = '今天复诊'
+    list.push({
+      recordId: String(r?.id || r?.__localId || ''),
+      followUpDate: fDate,
+      diagnosis: String(r?.diagnosis || r?.chiefComplaint || '复诊').trim(),
+      hospitalName: String(r?.hospitalName || '').trim(),
+      urgencyText,
+    })
+  }
+
+  // 如果刚保存/指定查看了特定记录且尚未在列表中，补上
+  const focus = reminderFocusRecord.value
+  if (focus) {
+    const fDate = String(focus?.followUpDate || '').slice(0, 10)
+    const fid = String(focus?.id || '')
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fDate) && !list.some((x) => x.recordId === fid && x.followUpDate === fDate)) {
+      list.unshift({
+        recordId: fid || 'focus',
+        followUpDate: fDate,
+        diagnosis: String(focus?.diagnosis || focus?.chiefComplaint || '复诊').trim(),
+        hospitalName: String(focus?.hospitalName || '').trim(),
+        urgencyText: fDate <= today ? '近期复诊' : '待复诊',
+      })
+    }
+  }
+
+  return list.sort((a, b) => a.followUpDate.localeCompare(b.followUpDate))
+})
+
+const reminderMedicationNames = computed(() => {
+  const names: string[] = []
+  const seen = new Set<string>()
+  const pushMeds = (rec: Record<string, any> | null | undefined) => {
+    for (const m of detailMedications(rec || {})) {
+      if (!seen.has(m)) {
+        seen.add(m)
+        names.push(m)
+      }
+    }
+  }
+  if (reminderFocusRecord.value) {
+    pushMeds(reminderFocusRecord.value)
+  } else {
+    for (const r of draftRecords.value) {
+      if (recordKindOf(r) === 'medical' && r?.status !== 'RECOVERED') {
+        pushMeds(r)
+      }
+    }
+  }
+  return names
+})
+
+const reminderCapsuleLabel = computed(() => {
+  const nearest = reminderFollowUpItems.value[0]
+  if (nearest) {
+    return `${nearest.followUpDate.slice(5)} 复诊 ›`
+  }
+  if (reminderMedicationNames.value.length > 0) {
+    return '用药与复诊提醒 ›'
+  }
+  return '复诊提醒 ›'
+})
+
+const reminderDrawerTitle = computed(() => (
+  reminderFocusRecord.value ? '本次用药与复诊提醒' : '近期复诊与用药提醒'
+))
+
+function openReminderManager(record: Record<string, any> | null) {
+  reminderFocusRecord.value = record
+  reminderDrawerVisible.value = true
+}
+
+function maybeOpenSmartPostSaveReminder(
+  savedRecord?: Record<string, any>,
+  savedType?: HealthRecordType,
+) {
+  if (!savedRecord || savedType !== 'medical') return
+  const meds = detailMedications(savedRecord)
+  const followUp = String(savedRecord?.followUpDate || '').trim()
+  if (meds.length > 0 || followUp) {
+    openReminderManager(savedRecord)
+  }
+}
+
+function onAddFollowUpCalendar(fu: { followUpDate: string; diagnosis: string; hospitalName: string }) {
+  void addFollowUpPhoneCalendar({
+    dogName: props.dogName,
+    followUpDate: fu.followUpDate,
+    diagnosis: fu.diagnosis,
+    hospitalName: fu.hospitalName,
+  })
+}
+
+function onAddMedicationCalendar(medName: string, hour: number) {
+  void addMedicationPhoneCalendar({
+    dogName: props.dogName,
+    medicationName: medName,
+    startHour: hour,
+  })
+}
+
+function onSubscribeFollowUp() {
+  if (!props.dogId) return
+  void requestFollowUpSubscribe({
+    dogId: props.dogId,
+    templateId: props.followUpSummary?.templateId || null,
+  }).then((res) => {
+    if (res?.accepted) {
+      emit('refresh-reminders')
+    }
+  })
 }
 
 function visitCardClasses(record: Record<string, any>): string[] {
@@ -823,24 +1319,41 @@ function attachmentStripLabel(record: Record<string, any>): string {
   return list.length > 4 ? `共 ${list.length} 份${noun}` : `${list.length} 份${noun}`
 }
 
-function collapsedDetailText(record: Record<string, any>, index: number): string {
-  const kind = recordKindOf(record)
-  const title = recordSummary(record, index).title
-  if (kind === 'medical') {
-    const complaint = String(record?.chiefComplaint || '').trim()
-    if (complaint && complaint !== title) return complaint
-    const treatment = String(record?.treatment || '').trim()
-    if (treatment) return treatment
-    const meds = Array.isArray(record?.medications)
-      ? record.medications.map((m: unknown) => String(m || '').trim()).filter(Boolean).join('、')
-      : String(record?.medications || '').trim()
-    if (meds) return `用药：${meds}`
-    return String(record?.notes || '').trim()
+function openRecordDetail(record: Record<string, any>, index: number) {
+  if (!isVisitMode.value) {
+    toggleRecordExpanded(index)
+    return
   }
+  detailRecordKey.value = recordKey(record, index)
+}
 
-  const recText = String(record?.recommendations || '').trim()
-  if (recText) return recText
-  return String(record?.notes || '').trim()
+function closeDetailDrawer() {
+  detailRecordKey.value = null
+}
+
+function openEditFromDetail() {
+  if (!detailRecord.value) return
+  const target = detailRecord.value
+  closeDetailDrawer()
+  void openEditRecord(target)
+}
+
+function openReminderFromDetail() {
+  if (!detailRecord.value) return
+  const target = detailRecord.value
+  closeDetailDrawer()
+  openReminderManager(target)
+}
+
+function followUpFromDetail() {
+  if (!detailRecord.value) return
+  const target = detailRecord.value
+  closeDetailDrawer()
+  void openFollowUpFromRecord(target)
+}
+
+function collapsedDetailText(record: Record<string, any>, index: number): string {
+  return cardSecondaryLine(record, index)
 }
 
 function recordExpandedTitle(record: Record<string, any>, index: number): string {
@@ -867,6 +1380,7 @@ function readOnlyRows(
   }
 
   if (kind === 'medical') {
+    pushIfFilled('hospitalName', '就诊医院', record?.hospitalName)
     const diag = String(record?.diagnosis || '').trim()
     if (diag && diag !== title) {
       pushIfFilled('diagnosis', '医生诊断', diag)
@@ -882,14 +1396,10 @@ function readOnlyRows(
     pushIfFilled('labValues', '化验数据', record?.labValues, 'lab')
     pushIfFilled('notes', '补充说明', record?.notes)
     pushIfFilled('followUpDate', '复查日期', String(record?.followUpDate || '').slice(0, 10))
-    pushIfFilled('veterinarian', '兽医', record?.veterinarian)
     return rows
   }
 
-  const checkupTypeLabel = formatHealthCheckupTypeLabel(record?.checkupType)
-  if (checkupTypeLabel && checkupTypeLabel !== title && record?.checkupType !== 'ROUTINE') {
-    pushIfFilled('checkupType', '体检类型', checkupTypeLabel)
-  }
+  pushIfFilled('hospitalName', '体检机构 / 医院', record?.hospitalName)
   const findings = String(record?.findings || '').trim()
   if (findings && findings !== title) {
     pushIfFilled('findings', '检查结论', findings)
@@ -897,7 +1407,7 @@ function readOnlyRows(
   pushIfFilled('recommendations', '医生建议', record?.recommendations)
   pushIfFilled('labValues', '化验数据', record?.labValues, 'lab')
   pushIfFilled('notes', '补充说明', record?.notes)
-  pushIfFilled('veterinarian', '兽医', record?.veterinarian)
+  void formatHealthCheckupTypeLabel
   return rows
 }
 
@@ -1011,7 +1521,65 @@ async function confirmDiscardCurrentEditor(): Promise<boolean> {
   return confirmed
 }
 
-async function addRecord() {
+async function confirmDiscardWorkbench(): Promise<boolean> {
+  if (!workbenchVisible.value) return true
+  const confirmed = await new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: '放弃当前核对中的识别结果？',
+      content: '当前识别结果尚未保存，继续操作将关闭核对台并清理临时原件。',
+      confirmText: '确认放弃',
+      cancelText: '继续核对',
+      confirmColor: '#b42318',
+      success: (res: any) => resolve(Boolean(res.confirm)),
+      fail: () => resolve(false),
+    })
+  })
+  if (confirmed) {
+    onWorkbenchDiscard()
+  }
+  return confirmed
+}
+
+async function confirmDiscardTransientWork(): Promise<boolean> {
+  if (!(await confirmDiscardCurrentEditor())) return false
+  if (!(await confirmDiscardWorkbench())) return false
+  return true
+}
+
+async function openFollowUpFromRecord(sourceRecord: Record<string, any>) {
+  if (hasSavingRecord.value || hasUploadingRecords.value) {
+    uni.showToast({ title: hasUploadingRecords.value ? '附件上传中，请稍候' : '记录保存中，请稍候', icon: 'none' })
+    return
+  }
+  if (!(await confirmDiscardTransientWork())) return
+
+  const originDate = String(sourceRecord?.visitDate || '').slice(0, 10)
+  const originDiag = String(sourceRecord?.diagnosis || sourceRecord?.chiefComplaint || '').trim()
+  const label = [originDate, originDiag].filter(Boolean).join(' · ') || '上次看病记录'
+
+  scanDraftQueue.value = []
+  pendingDeleteId.value = ''
+  editorKind.value = 'medical'
+  editorRecord.value = {
+    visitDate: todayDateText(),
+    hospitalName: sourceRecord?.hospitalName || '',
+    diagnosis: originDiag,
+    chiefComplaint: sourceRecord?.chiefComplaint || '',
+    medications: Array.isArray(sourceRecord?.medications)
+      ? sourceRecord.medications.join('、')
+      : (sourceRecord?.medications || ''),
+    status: 'TREATING',
+    followUpDate: '',
+    attachments: [],
+    __followUpFromLabel: label,
+  }
+  editorServerError.value = ''
+  pendingEditorSaveKey.value = ''
+  editorVisible.value = true
+  scrollToAnchor('hr-anchor-editor')
+}
+
+async function addRecord(lockedKind?: 'medical' | 'checkup') {
   if (hasSavingRecord.value) {
     uni.showToast({ title: '记录保存中，请稍候', icon: 'none' })
     return
@@ -1028,16 +1596,114 @@ async function addRecord() {
     return
   }
 
-  if (!(await confirmDiscardCurrentEditor())) return
+  if (!(await confirmDiscardTransientWork())) return
 
   scanDraftQueue.value = []
   pendingDeleteId.value = ''
-  editorKind.value = props.visitKind || 'medical'
+  editorKind.value = lockedKind || (activeVisitFilter.value === 'checkup' ? 'checkup' : (props.visitKind || 'medical'))
   editorRecord.value = null
   editorServerError.value = ''
   pendingEditorSaveKey.value = ''
   editorVisible.value = true
   scrollToAnchor('hr-anchor-editor')
+}
+
+async function openManualMenu() {
+  if (hasSavingRecord.value || hasUploadingRecords.value) {
+    uni.showToast({ title: hasUploadingRecords.value ? '附件上传中，请稍候' : '记录保存中，请稍候', icon: 'none' })
+    return
+  }
+  if (!(await confirmDiscardTransientWork())) return
+  manualMenuVisible.value = true
+}
+
+function startManualKind(kind: 'medical' | 'checkup') {
+  manualMenuVisible.value = false
+  void addRecord(kind)
+}
+
+function openWechatPasteModal() {
+  manualMenuVisible.value = false
+  pasteText.value = ''
+  pasteModalVisible.value = true
+}
+
+function closeWechatPasteModal() {
+  if (extractingText.value) return
+  pasteModalVisible.value = false
+}
+
+function onPasteInput(event: any) {
+  pasteText.value = String(event?.detail?.value ?? '')
+}
+
+async function submitWechatText() {
+  if (extractingText.value) return
+  const text = pasteText.value.trim()
+  if (text.length < 4) {
+    uni.showToast({ title: '请先粘贴医生微信文字内容', icon: 'none' })
+    return
+  }
+
+  extractingText.value = true
+  uni.showLoading({ title: 'AI 提取中…', mask: true })
+  try {
+    const res: any = await dogApi.extractHealthText({ text, documentType: 'AUTO' })
+    if (res.code !== 0 || !res.data) {
+      throw new Error(res.message || '文字提取失败')
+    }
+    const docType = String(res.data.documentType || '').toUpperCase()
+    if (docType === 'VACCINE_BOOK' || docType === 'ANTIBODY_REPORT') {
+      throw new Error('这段文字看起来像疫苗/抗体记录，请去「疫苗」板块记录')
+    }
+    if (docType === 'ALLERGY_REPORT') {
+      throw new Error('这段文字看起来像过敏检测信息，请在定制食谱流程中填写')
+    }
+    const list = Array.isArray(res.data.drafts) ? res.data.drafts : []
+    if (list.length === 0) {
+      throw new Error('未从文字中识别到有效看病或体检信息，可改用手动填写')
+    }
+
+    pasteModalVisible.value = false
+    pasteText.value = ''
+    const resolved: 'MEDICAL_RECORD' | 'CHECKUP_REPORT' =
+      docType === 'CHECKUP_REPORT' ? 'CHECKUP_REPORT' : 'MEDICAL_RECORD'
+    workbenchSourceKind.value = 'wechat'
+    workbenchGroups.value = [{ type: resolved, drafts: list }]
+    workbenchInitialType.value = resolved
+    workbenchPageOutcomes.value = []
+    workbenchNameMismatch.value = ''
+    workbenchDoubtWarnings.value = []
+    workbenchIgnoredNote.value = ''
+    workbenchUploadedUrls.value = []
+    editorServerError.value = ''
+    workbenchVisible.value = true
+    scrollToAnchor('hr-anchor-workbench')
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '提取失败', icon: 'none', duration: 2800 })
+  } finally {
+    extractingText.value = false
+    uni.hideLoading()
+  }
+}
+
+function openScanMenu() {
+  if (hasSavingRecord.value || hasUploadingRecords.value) {
+    uni.showToast({ title: hasUploadingRecords.value ? '附件上传中，请稍候' : '记录保存中，请稍候', icon: 'none' })
+    return
+  }
+  uni.showActionSheet({
+    itemList: ['从相册选照片（支持多张）', '现在拍一张（支持继续补拍）', '从微信聊天选 PDF 文档（支持多份）'],
+    success: ({ tapIndex }) => {
+      if (tapIndex === 0) {
+        void startScan(['album'])
+      } else if (tapIndex === 1) {
+        void startScan(['camera'])
+      } else if (tapIndex === 2) {
+        void startDocumentScan()
+      }
+    },
+  })
 }
 
 async function openEditRecord(record: Record<string, any>) {
@@ -1057,7 +1723,7 @@ async function openEditRecord(record: Record<string, any>) {
     scrollToAnchor('hr-anchor-editor')
     return
   }
-  if (!(await confirmDiscardCurrentEditor())) return
+  if (!(await confirmDiscardTransientWork())) return
 
   scanDraftQueue.value = []
   pendingDeleteId.value = ''
@@ -1112,19 +1778,19 @@ function onEditorRemove(record: Record<string, any>) {
 }
 
 // ── 扫描 / 文档识别 ─────────────────────────────────────────────────────
-async function startScan() {
+async function startScan(sourceType: ('album' | 'camera')[] = ['album']) {
   if (hasSavingRecord.value || hasUploadingRecords.value) {
     uni.showToast({ title: hasUploadingRecords.value ? '附件上传中，请稍候' : '记录保存中，请稍候', icon: 'none' })
     return
   }
-  if (!(await confirmDiscardCurrentEditor())) return
+  if (!(await confirmDiscardTransientWork())) return
   if (editorVisible.value) closeEditor()
   scanActive.value = true
   if (scanRef.value) {
-    scanRef.value.startScan?.()
+    scanRef.value.startScan?.(sourceType)
     return
   }
-  nextTick(() => scanRef.value?.startScan?.())
+  nextTick(() => scanRef.value?.startScan?.(sourceType))
 }
 
 async function startDocumentScan() {
@@ -1132,7 +1798,7 @@ async function startDocumentScan() {
     uni.showToast({ title: hasUploadingRecords.value ? '附件上传中，请稍候' : '记录保存中，请稍候', icon: 'none' })
     return
   }
-  if (!(await confirmDiscardCurrentEditor())) return
+  if (!(await confirmDiscardTransientWork())) return
   if (editorVisible.value) closeEditor()
   scanActive.value = true
   if (scanRef.value) {
@@ -1140,6 +1806,60 @@ async function startDocumentScan() {
     return
   }
   nextTick(() => scanRef.value?.startDocumentScan?.())
+}
+
+function onWorkbenchReady(payload: {
+  groups: { type: string; drafts: Record<string, any>[] }[]
+  resolvedDocumentType: string
+  pageOutcomes: any[]
+  patientNameMismatch: string
+  doubtWarnings: { kind: string; pages: number[]; message: string }[]
+  ignoredPagesNote: string
+  uploadedUrls: string[]
+}) {
+  scanActive.value = false
+  workbenchSourceKind.value = 'scan'
+  workbenchGroups.value = payload.groups
+  workbenchInitialType.value =
+    payload.resolvedDocumentType === 'CHECKUP_REPORT' || payload.resolvedDocumentType === 'IMAGING'
+      ? 'CHECKUP_REPORT'
+      : 'MEDICAL_RECORD'
+  workbenchPageOutcomes.value = payload.pageOutcomes
+  workbenchNameMismatch.value = payload.patientNameMismatch
+  workbenchDoubtWarnings.value = payload.doubtWarnings
+  workbenchIgnoredNote.value = payload.ignoredPagesNote
+  workbenchUploadedUrls.value = payload.uploadedUrls
+  editorServerError.value = ''
+  workbenchVisible.value = true
+  scrollToAnchor('hr-anchor-workbench')
+}
+
+function onWorkbenchSave(payload: { kind: 'medical' | 'checkup'; record: Record<string, any> }) {
+  const key = buildHealthRecordFocusIdentity(payload.kind, payload.record) || `wb-${Date.now()}`
+  pendingWorkbenchSaveKey.value = key
+  editorServerError.value = ''
+  emit('save-record', {
+    type: payload.kind,
+    record: stripLocalFields(payload.record),
+    recordKey: key,
+  })
+}
+
+function onWorkbenchDiscard() {
+  const keys = workbenchUploadedUrls.value
+    .map((u) => extractHealthAttachmentKey(u))
+    .filter((k): k is string => Boolean(k))
+  if (keys.length > 0) {
+    void dogApi.cleanupTempHealthAttachments(keys).catch(() => {})
+  }
+  workbenchVisible.value = false
+  workbenchGroups.value = []
+  workbenchUploadedUrls.value = []
+  scanRef.value?.reset?.()
+}
+
+function onWorkbenchAppendScan(source: 'album' | 'camera' | 'pdf') {
+  scanRef.value?.startMixedAppend?.(source)
 }
 
 function onScanned(payload: { drafts: Record<string, any>[]; documentType: string }) {
@@ -1212,21 +1932,6 @@ function scrollToRecord(index: number) {
   const record = visibleRecords.value[index]
   if (!record) return
   scrollToAnchor(recordAnchorId(record, index))
-}
-
-function focusRecordByIdentity(
-  identity: string | null | undefined,
-  records: Record<string, any>[] = draftRecords.value,
-) {
-  const index = findHealthRecordFocusIndex(
-    isVisitMode.value ? (props.visitKind || 'medical') : baseType.value,
-    records,
-    identity,
-  )
-  if (index < 0) return false
-  expandedRecordKey.value = recordKey(records[index], index)
-  scrollToRecord(index)
-  return true
 }
 
 function getFieldConfig(type: HealthRecordType): FieldConfig {
@@ -1416,16 +2121,28 @@ async function removeRecord(index: number) {
 defineExpose({
   startScan,
   startDocumentScan,
-  unconfirmedDraftCount: () => scanRef.value?.unconfirmedDraftCount?.() ?? 0,
+  openScanMenu,
+  openManualMenu,
+  openReminderManager: () => openReminderManager(null),
+  unconfirmedDraftCount: () => (
+    (workbenchVisible.value ? 1 : 0) + (scanRef.value?.unconfirmedDraftCount?.() ?? 0)
+  ),
   addRecord,
-  hasUnsavedEditorDraft: () => editorVisible.value && editorDirty.value,
+  hasUnsavedEditorDraft: () => (editorVisible.value && editorDirty.value) || workbenchVisible.value,
   isUploading: () => hasUploadingRecords.value,
   resetTransientState: () => {
     editorRef.value?.cleanupSessionUploads?.()
     closeEditor()
+    if (workbenchVisible.value) {
+      onWorkbenchDiscard()
+    }
     scanActive.value = false
     scanRef.value?.reset?.()
     expandedRecordKey.value = null
+    detailRecordKey.value = null
+    manualMenuVisible.value = false
+    pasteModalVisible.value = false
+    reminderDrawerVisible.value = false
   },
 })
 </script>
@@ -1437,27 +2154,29 @@ defineExpose({
   display: none;
 }
 
-/* ── 新版就诊 / 体检卡片 ────────────────────────────────────────────────── */
+/* ── 温和双色轻盈卡片（看病：温润纯白 + 浅绿轻标；体检：极淡天青冷白 + 浅蓝轻标） ── */
 .visit-card {
   background: #ffffff;
-  border: 2rpx solid #dce8e0;
-  border-left: 7rpx solid #0f7b49;
-  border-radius: 28rpx;
+  border: 2rpx solid #dfe9e2;
+  border-radius: 26rpx;
   padding: 24rpx;
-  box-shadow: 0 4rpx 16rpx rgba(30, 58, 47, 0.04);
+  box-shadow: 0 4rpx 16rpx rgba(26, 71, 49, 0.04);
 }
 
 .visit-card--recovered {
-  border-left-color: #95ab9d;
+  background: #fbfcfa;
+  border-color: #e6ebe7;
 }
 
 .visit-card--checkup {
-  border-color: #d6e4f0;
-  border-left-color: #216d9b;
+  background: #f7fbfe;
+  border-color: #d6e6f4;
+  box-shadow: 0 4rpx 16rpx rgba(28, 100, 156, 0.04);
 }
 
 .visit-card--imaging {
-  border-left-color: #5c8db0;
+  background: #f7fbfe;
+  border-color: #cfe0ee;
 }
 
 .visit-card__head {
@@ -2127,5 +2846,426 @@ defineExpose({
 
 .record-card__action--disabled {
   opacity: 0.6;
+}
+
+/* ── 合并列表顶部筛选胶囊与复诊轻胶囊 ───────────────────────────────────── */
+.visit-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 18rpx;
+}
+
+.visit-toolbar__pills {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex-wrap: wrap;
+}
+
+.visit-toolbar__pill {
+  padding: 8rpx 20rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #56685d;
+  background: #edf2ee;
+}
+
+.visit-toolbar__pill--active {
+  background: #1f6b43;
+  color: #ffffff;
+}
+
+.visit-toolbar__reminder {
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  background: #fff6e8;
+  border: 1rpx solid #f3d7aa;
+  flex-shrink: 0;
+}
+
+.visit-toolbar__reminder-text {
+  font-size: 21rpx;
+  font-weight: 700;
+  color: #b45309;
+}
+
+/* ── 卡片内部 3 层轻量布局补丁 ──────────────────────────────────────────── */
+.visit-card__kind-tag {
+  padding: 3rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.visit-card__kind-tag--medical {
+  background: #eaf4ee;
+  color: #1f6b43;
+}
+
+.visit-card__kind-tag--checkup {
+  background: #e7f2fb;
+  color: #1c649c;
+}
+
+.visit-card__hospital {
+  font-size: 21rpx;
+  color: #708176;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240rpx;
+}
+
+.visit-card__right-meta {
+  flex-shrink: 0;
+}
+
+.visit-card__body {
+  margin-top: 12rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.visit-card__foot {
+  margin-top: 14rpx;
+  padding-top: 12rpx;
+  border-top: 1rpx solid #edf2ed;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.visit-card--checkup .visit-card__foot {
+  border-top-color: #e6f0f8;
+}
+
+.visit-card__foot-left {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  flex-wrap: wrap;
+}
+
+.visit-card__thumbs-inline {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.visit-card__followup-pill {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background: #fff7e6;
+  color: #a65c12;
+  font-size: 20rpx;
+  font-weight: 600;
+}
+
+.visit-card__followup-btn {
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  background: #eaf5ee;
+  color: #1b653f;
+  font-size: 22rpx;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* ── 底部抽屉与轻菜单弹窗 ───────────────────────────────────────────────── */
+.hs-modal-mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 60;
+  background: rgba(15, 28, 22, 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.hs-sheet {
+  width: 100%;
+  max-height: 82vh;
+  background: #ffffff;
+  border-radius: 32rpx 32rpx 0 0;
+  padding: 28rpx 26rpx calc(32rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+}
+
+.hs-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding-bottom: 14rpx;
+  border-bottom: 1rpx solid #edf2ed;
+}
+
+.hs-sheet__title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.hs-sheet__title {
+  font-size: 31rpx;
+  font-weight: 800;
+  color: #1d352a;
+}
+
+.hs-sheet__date {
+  font-size: 23rpx;
+  color: #6b7d72;
+}
+
+.hs-sheet__head-actions {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.hs-sheet__edit-btn {
+  padding: 8rpx 22rpx;
+  border-radius: 999rpx;
+  background: #edf5ef;
+  color: #1f6b43;
+  font-size: 24rpx;
+  font-weight: 700;
+}
+
+.hs-sheet__close {
+  font-size: 40rpx;
+  line-height: 1;
+  color: #7e8a82;
+  padding: 4rpx 8rpx;
+}
+
+.hs-sheet__scroll {
+  max-height: 58vh;
+}
+
+.hs-sheet__footer {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  padding-top: 8rpx;
+}
+
+.hs-sheet__btn {
+  flex: 1;
+  height: 82rpx;
+  border-radius: 22rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26rpx;
+  font-weight: 700;
+}
+
+.hs-sheet__btn--primary {
+  background: #1f6b43;
+  color: #ffffff;
+}
+
+.hs-sheet__btn--ghost {
+  background: #eff4f0;
+  color: #365242;
+}
+
+.hs-sheet__btn--disabled {
+  opacity: 0.6;
+}
+
+.hs-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+}
+
+.hs-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 22rpx 20rpx;
+  border-radius: 22rpx;
+  background: #f7faf8;
+  border: 1rpx solid #e1ebe4;
+}
+
+.hs-menu-item--highlight {
+  background: #eff8f2;
+  border-color: #c5e2cf;
+}
+
+.hs-menu-item__icon {
+  font-size: 38rpx;
+}
+
+.hs-menu-item__copy {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.hs-menu-item__title {
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #1d352a;
+}
+
+.hs-menu-item__desc {
+  font-size: 22rpx;
+  color: #6b7d72;
+}
+
+.hs-menu-item__arrow {
+  font-size: 30rpx;
+  color: #7c8d82;
+}
+
+.hs-paste__hint {
+  font-size: 23rpx;
+  line-height: 1.5;
+  color: #5c6e63;
+}
+
+.hs-paste__textarea {
+  width: 100%;
+  min-height: 240rpx;
+  box-sizing: border-box;
+  padding: 20rpx;
+  border-radius: 20rpx;
+  background: #f6f9f7;
+  border: 1rpx solid #dbe5de;
+  font-size: 26rpx;
+  line-height: 1.6;
+  color: #1c2e24;
+}
+
+.hs-reminder-empty {
+  padding: 36rpx 16rpx;
+  text-align: center;
+}
+
+.hs-reminder-empty__text {
+  font-size: 24rpx;
+  line-height: 1.6;
+  color: #6c7c72;
+}
+
+.hs-reminder-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+  margin-bottom: 22rpx;
+}
+
+.hs-reminder-group__title {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #365041;
+}
+
+.hs-reminder-card {
+  padding: 18rpx 20rpx;
+  border-radius: 20rpx;
+  background: #fffaf0;
+  border: 1rpx solid #f3dcaf;
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.hs-reminder-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.hs-reminder-card__date {
+  font-size: 27rpx;
+  font-weight: 800;
+  color: #8b4c09;
+}
+
+.hs-reminder-card__badge {
+  font-size: 21rpx;
+  font-weight: 700;
+  color: #b45309;
+  background: #fdecc8;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+}
+
+.hs-reminder-card__desc {
+  font-size: 24rpx;
+  color: #4f4634;
+}
+
+.hs-reminder-card__actions {
+  display: flex;
+  gap: 12rpx;
+  margin-top: 4rpx;
+}
+
+.hs-reminder-btn {
+  flex: 1;
+  padding: 14rpx 12rpx;
+  border-radius: 16rpx;
+  background: #ffffff;
+  border: 1rpx solid #e6cf9e;
+  text-align: center;
+  font-size: 22rpx;
+  font-weight: 700;
+  color: #7c470b;
+}
+
+.hs-reminder-btn--wx {
+  background: #eaf5ee;
+  border-color: #c2e0cc;
+  color: #1f6b43;
+}
+
+.hs-reminder-med {
+  padding: 16rpx 18rpx;
+  border-radius: 18rpx;
+  background: #f6f9f7;
+  border: 1rpx solid #dce7df;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.hs-reminder-med__name {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #1f392c;
+}
+
+.hs-reminder-med__btns {
+  display: flex;
+  gap: 10rpx;
+}
+
+.hs-reminder-btn-sm {
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  background: #eaf5ee;
+  color: #1f6b43;
+  font-size: 21rpx;
+  font-weight: 700;
 }
 </style>

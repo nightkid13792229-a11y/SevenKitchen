@@ -187,8 +187,8 @@ describe('病例合并 · 校验', () => {
       .toContain('或上传报告原件')
   })
 
-  it('新建的就诊草稿带上「待确认」状态', () => {
-    expect(createHealthVisitDraft('medical').status).toBe('PENDING_CONFIRMATION')
+  it('新建的就诊草稿默认「治疗中」状态', () => {
+    expect(createHealthVisitDraft('medical').status).toBe('TREATING')
   })
 
   it('新建的体检草稿默认「常规体检」，收进更多也不会卡住保存', () => {
@@ -253,13 +253,13 @@ describe('病例合并 · 保存载荷', () => {
     expect(payload.checkupType).toBe('ROUTINE')
   })
 
-  it('非法状态回落到「待确认」，不会把脏值发给后端', () => {
+  it('非法状态回落到「治疗中」，不会把脏值发给后端', () => {
     const payload = buildHealthVisitPayload('medical', {
       visitDate: '2026-05-01',
       diagnosis: '胃炎',
       status: '乱填的',
     })
-    expect(payload.status).toBe('PENDING_CONFIRMATION')
+    expect(payload.status).toBe('TREATING')
   })
 })
 
@@ -484,19 +484,15 @@ describe('阶段一新增纯函数 · 病情状态、体检异常摘要、影像
     expect(formatTimelineShortcutLatest([], { vaccineEnabled: true })).toBe('')
   })
 
-  it('空态引导文案按标签提供（就诊/体检对齐底部「AI 识别…」与「手动记一条」且使用相册选图口径，过敏为空）', () => {
-    expect(getHealthTabEmptyHint('medical')).toContain('AI 识别病历')
+  it('空态引导文案对齐合并后的「拍照 / 传报告识别」与「手动记一条」，且去掉假 Word 提示', () => {
+    expect(getHealthTabEmptyHint('medical')).toContain('拍照 / 传报告识别')
     expect(getHealthTabEmptyHint('medical')).toContain('手动记一条')
-    expect(getHealthTabEmptyHint('medical')).toContain('从相册选图')
-    expect(getHealthTabEmptyHint('medical')).not.toContain('上传病历 / 报告')
-    expect(getHealthTabEmptyHint('medical')).not.toContain('「记一条」')
-    expect(getHealthTabEmptyHint('medical')).not.toContain('拍照')
-    expect(getHealthTabEmptyHint('checkup')).toContain('AI 识别报告')
+    expect(getHealthTabEmptyHint('medical')).toContain('PDF')
+    expect(getHealthTabEmptyHint('medical')).not.toContain('Word')
+    expect(getHealthTabEmptyHint('checkup')).toContain('拍照 / 传报告识别')
     expect(getHealthTabEmptyHint('checkup')).toContain('手动记一条')
-    expect(getHealthTabEmptyHint('checkup')).toContain('从相册选图')
-    expect(getHealthTabEmptyHint('checkup')).not.toContain('上传体检报告')
-    expect(getHealthTabEmptyHint('checkup')).not.toContain('「记一条」')
-    expect(getHealthTabEmptyHint('checkup')).not.toContain('拍照')
+    expect(getHealthTabEmptyHint('checkup')).toContain('PDF')
+    expect(getHealthTabEmptyHint('checkup')).not.toContain('Word')
     expect(getHealthTabEmptyHint('allergy')).toBe('')
   })
 

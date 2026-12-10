@@ -1,6 +1,12 @@
 import {
+  dedupeStructuredLabItems,
+  formatStructuredLabItemsToText,
+  isLabTitleLine,
+  normalizeLabItemKey,
+  normalizeStructuredLabItems,
   summarizeLabHighlights,
   type LabHighlightSummary,
+  type StructuredLabItem,
 } from './lab-values'
 
 export type HealthRecordType = 'medical' | 'checkup' | 'allergy'
@@ -272,6 +278,10 @@ export interface MedicalRecordPayload {
   attachments?: string[]
   /** 这次就诊做的化验数据（2026-10-02 新增） */
   labValues?: string | null
+  /** 结构化化验指标（2026-12-11 看病/体检合并升级） */
+  labItems?: StructuredLabItem[]
+  /** 就诊医院 */
+  hospitalName?: string | null
   /** 这次做的检查（2026-10-02 新增） */
   exams?: string | null
   /** 体征：体温、体重、BCS（2026-10-02 新增） */
@@ -284,6 +294,10 @@ export interface CheckupRecordPayload {
   findings?: string | null
   /** 化验数据原文（2026-10-02 从 findings 里拆出来的一栏） */
   labValues?: string | null
+  /** 结构化化验指标（2026-12-11 看病/体检合并升级） */
+  labItems?: StructuredLabItem[]
+  /** 体检机构/医院 */
+  hospitalName?: string | null
   recommendations?: string | null
   veterinarian?: string | null
   attachments?: string[]
@@ -316,11 +330,9 @@ export function buildHealthRecordPayload(
       chiefComplaint: normalizeOptionalText(record.chiefComplaint) || '',
       visitDate: normalizeOptionalText(record.visitDate) || '',
       diagnosis: normalizeOptionalText(record.diagnosis) || '',
-      // 缺省是"待确认"，不是后端的默认值"治疗中"
-      // 上面已按白名单校验过，这里只是把类型收紧到后端枚举
       status: (getMedicalStatusOptions().some(option => option.value === status)
         ? status
-        : 'PENDING_CONFIRMATION') as MedicalStatusValue,
+        : 'TREATING') as MedicalStatusValue,
       notes: normalizeOptionalText(record.notes),
       attachments: normalizeAttachments(record.attachments),
     }
@@ -1235,8 +1247,17 @@ export function isCheckupImagingOnly(record: Record<string, any> | null | undefi
   return !hasFindings && !hasLabValues && !hasRecommendations && hasAttachments
 }
 
-export function summarizeCheckupLabHighlights(text: string | null | undefined): LabHighlightSummary {
-  return summarizeLabHighlights(dedupeLabValues(String(text || '')))
+export function summarizeCheckupLabHighlights(
+  text: string | null | undefined,
+  labItems?: unknown,
+): LabHighlightSummary {
+  const rawText = String(text || '')
+  if (Array.isArray(labItems) && labItems.length > 0) {
+    const normalizedItems = normalizeStructuredLabItems(labItems, rawText)
+    const generated = formatStructuredLabItemsToText(normalizedItems)
+    return summarizeLabHighlights(dedupeLabValues(generated || rawText))
+  }
+  return summarizeLabHighlights(dedupeLabValues(rawText))
 }
 
 const TIMELINE_EVENT_TYPE_LABELS: Record<string, string> = {
@@ -1609,13 +1630,16 @@ export function createHealthVisitDraft(kind: HealthVisitKind): HealthRecordShape
   return {
     ...base,
     visitDate: '',
+    hospitalName: '',
     diagnosis: '',
     treatment: '',
     veterinarian: '',
     chiefComplaint: '',
     medications: '',
-    status: 'PENDING_CONFIRMATION',
+    status: 'TREATING',
     followUpDate: '',
+    labValues: '',
+    labItems: [],
     notes: '',
   }
 }
@@ -1633,7 +1657,11 @@ export function normalizeHealthVisitRecord(
     ...source,
     [HEALTH_VISIT_KIND_FIELD]: kind,
     attachments: normalizeAttachments(source.attachments),
+    hospitalName: source.hospitalName ?? '',
     veterinarian: source.veterinarian ?? '',
+    labItems: Array.isArray(source.labItems)
+      ? normalizeStructuredLabItems(source.labItems, source.labValues)
+      : [],
   }
 
   if (kind === 'checkup') {
@@ -1642,6 +1670,7 @@ export function normalizeHealthVisitRecord(
       checkupType: resolveHealthCheckupTypeValue(source.checkupType) || HEALTH_VISIT_DEFAULT_CHECKUP_TYPE,
       checkupDate: source.checkupDate ?? '',
       findings: source.findings ?? '',
+      labValues: source.labValues ?? '',
       recommendations: source.recommendations ?? '',
       notes: source.notes ?? '',
     }
@@ -1655,8 +1684,9 @@ export function normalizeHealthVisitRecord(
     chiefComplaint: source.chiefComplaint ?? '',
     // 用药在接口里是数组，表单里按顿号串成一行更好填
     medications: Array.isArray(source.medications) ? source.medications.join('、') : (source.medications ?? ''),
-    status: source.status || 'PENDING_CONFIRMATION',
+    status: source.status || 'TREATING',
     followUpDate: source.followUpDate ?? '',
+    labValues: source.labValues ?? '',
     notes: source.notes ?? '',
   }
 }
@@ -1696,6 +1726,8 @@ const MULTILINE_DRAFT_KEYS = new Set([
   'labValues',
   /** 这次做的检查同理：处置单可能分两页写 */
   'exams',
+  /** 体征可能分散在多页病历中 */
+  'vitals',
 ])
 
 function isFilledDraftValue(value: unknown) {
@@ -1793,21 +1825,23 @@ export function filterWarningsAgainstRecord(
  */
 export function dedupeLabValues(text: string): string {
   const lines = String(text || '').split('\n')
-  const normalizeName = (value: string) => String(value || '')
-    .replace(/^[\d\-.]+\.?\s*/, '')          // 去掉 "1-2." 这类编号
-    .replace(/[（(][^）)]*[）)]/g, '')            // 去掉括号（多为英文缩写）
-    .replace(/\s+/g, '')
-    .toLowerCase()
+  const normalizeName = (value: string) => normalizeLabItemKey(value)
   const normalizeValue = (value: string) => String(value || '')
     .replace(/\s+/g, '')
     .toLowerCase()
-    .replace(/（(偏高|偏低|正常)）/g, '')
+    .replace(/[（(](偏高|偏低|高|低|正常|阴性|阳性|强阳性|弱阳性|异常|H|L|HIGH|LOW)[）)]/gi, '')
 
   /** 把一行拆成 项目名 / 数值+单位 */
   const splitRow = (line: string): { name: string; value: string } | null => {
     const match = line.match(/\s(?=[<>≤≥]?[-+]?[\d.])/)
     if (!match || match.index === undefined) {
-      return null
+      const qualMatch = line.match(
+        /^(.+?)\s+(强阳性|弱阳性|阳性|阴性|未见异常|未检出|正常|微量|少量|中量|大量|[+\-±]{1,4}|NEG|NEGATIVE|POS|POSITIVE|TRACE)(?:\s+.*)?$/i,
+      )
+      if (!qualMatch) {
+        return null
+      }
+      return { name: qualMatch[1].trim(), value: line.slice(qualMatch[1].length).trim() }
     }
     const name = line.slice(0, match.index).trim()
     const value = line.slice(match.index).trim()
@@ -1828,8 +1862,8 @@ export function dedupeLabValues(text: string): string {
       continue
     }
 
-    // 报告名那一行（没有数字、也不长）→ 换段
-    const isTitle = !/\d/.test(line) && line.length <= 24
+    // 报告名那一行 → 换段（使用 isLabTitleLine 确保定性结果行不会错判为标题）
+    const isTitle = isLabTitleLine(line)
     if (isTitle) {
       if (line === lastTitle) {
         // 同一份报告拍了两张：不再重复写报告名，按"接着上一段"处理
@@ -1898,7 +1932,7 @@ export function buildSingleScannedRecord(
   const imagingDrafts = byType.get('IMAGING') || []
 
   const ignored: { type: string; count: number }[] = []
-  for (const type of ['VACCINE_BOOK', 'ALLERGY_REPORT', 'NOT_MEDICAL']) {
+  for (const type of ['VACCINE_BOOK', 'ANTIBODY_REPORT', 'ALLERGY_REPORT', 'NOT_MEDICAL']) {
     const list = byType.get(type) || []
     if (list.length > 0) ignored.push({ type, count: list.length })
   }
@@ -1913,6 +1947,7 @@ export function buildSingleScannedRecord(
     if (!text) return
     const line = `${prefix}${text}`
     const current = String(draft[key] ?? '').trim()
+    if (current && current.includes(line)) return
     draft[key] = current ? `${current}\n${line}` : line
   }
 
@@ -1921,14 +1956,22 @@ export function buildSingleScannedRecord(
     if (!draft.visitDate && !draft.checkupDate && foldedDate) {
       draft[targetType === 'MEDICAL_RECORD' ? 'visitDate' : 'checkupDate'] = foldedDate
     }
+    if (!draft.hospitalName && folded.hospitalName) {
+      draft.hospitalName = folded.hospitalName
+    }
+    if (!draft.followUpDate && folded.followUpDate) {
+      draft.followUpDate = folded.followUpDate
+    }
 
     if (targetType === 'MEDICAL_RECORD') {
       // 化验页的数字进「化验数据」；结论/建议没有对应栏目 → 补充说明（标明来源，不丢）
       appendText('labValues', folded.labValues)
       appendText('notes', folded.findings, '检查结论：')
       appendText('notes', folded.recommendations, '医生建议：')
+      appendText('notes', folded.notes)
     } else {
       appendText('labValues', folded.labValues)
+      appendText('recommendations', folded.recommendations)
       appendText('notes', folded.diagnosis, '医生诊断：')
       appendText('notes', folded.treatment, '医嘱：')
       appendText(
@@ -1936,7 +1979,9 @@ export function buildSingleScannedRecord(
         Array.isArray(folded.medications) ? folded.medications.join('、') : folded.medications,
         '用药：',
       )
-      appendText('notes', folded.chiefComplaint, '症状：')
+      appendText('notes', folded.chiefComplaint || folded.symptoms, '症状：')
+      appendText('notes', folded.vitals, '体征：')
+      appendText('notes', folded.notes)
     }
 
     if (!draft.patientName && folded.patientName) {
@@ -1951,14 +1996,28 @@ export function buildSingleScannedRecord(
     } else {
       appendText('notes', imaging.notes)
     }
+    if (!draft.hospitalName && imaging.hospitalName) {
+      draft.hospitalName = imaging.hospitalName
+    }
     if (!draft.patientName && imaging.patientName) {
       draft.patientName = imaging.patientName
     }
   }
 
+  const combinedLabItems = dedupeStructuredLabItems([
+    ...normalizeStructuredLabItems(base?.labItems, base?.labValues),
+    ...normalizeStructuredLabItems(folded?.labItems, folded?.labValues),
+    ...normalizeStructuredLabItems(imaging?.labItems, imaging?.labValues),
+  ])
+  if (combinedLabItems.length > 0) {
+    draft.labItems = combinedLabItems
+  }
+
   // 多页合并出来的化验数据去重（同一份报告拍两张、两份报告测同一项目）
   if (draft.labValues) {
     draft.labValues = dedupeLabValues(String(draft.labValues))
+  } else if (combinedLabItems.length > 0) {
+    draft.labValues = formatStructuredLabItemsToText(combinedLabItems)
   }
 
   const attachments = [base, folded, imaging]
@@ -2007,6 +2066,14 @@ export function mergeScannedReportDrafts(
       // 前面几页没读到的字段，用后面这几页补上
       if (!isFilledDraftValue(current)) {
         merged[key] = value
+        continue
+      }
+
+      if (key === 'labItems' && Array.isArray(current) && Array.isArray(value)) {
+        merged.labItems = dedupeStructuredLabItems([
+          ...normalizeStructuredLabItems(current),
+          ...normalizeStructuredLabItems(value),
+        ])
         continue
       }
 
@@ -2161,14 +2228,37 @@ export function mergeHealthVisitRecords(
  *
  * 用药、医嘱、这次做的检查、体征、补充说明、复查日期、兽医一律不拦着保存。
  */
+export function getBeijingTodayDateString(nowMs: number = Date.now()): string {
+  const bj = new Date(nowMs + 8 * 3600 * 1000)
+  const y = bj.getUTCFullYear()
+  const m = String(bj.getUTCMonth() + 1).padStart(2, '0')
+  const d = String(bj.getUTCDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
 export function getHealthVisitValidationError(
   kind: HealthVisitKind,
   record: Record<string, any>,
+  nowMs: number = Date.now(),
 ): string | null {
   const config = getHealthVisitFieldConfig(kind)
+  const dateText = normalizeOptionalText(record?.[config.dateKey])
 
-  if (!normalizeOptionalText(record?.[config.dateKey])) {
+  if (!dateText) {
     return `请选择${config.dateLabel}`
+  }
+
+  const today = getBeijingTodayDateString(nowMs)
+  const dateDay = dateText.slice(0, 10)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateDay) && dateDay > today) {
+    return `${config.dateLabel}不能晚于今天`
+  }
+
+  if (kind === 'medical') {
+    const followUpText = normalizeOptionalText(record?.followUpDate)
+    if (followUpText && /^\d{4}-\d{2}-\d{2}$/.test(followUpText.slice(0, 10)) && followUpText.slice(0, 10) < dateDay) {
+      return '复查日期不能早于就诊日期'
+    }
   }
 
   // 内容必填：**两个字段填一个就行**（2026-10-02 复审后统一成同一套规则）
@@ -2208,11 +2298,20 @@ export function buildHealthVisitPayload(
   const notes = config.notesKey ? normalizeOptionalText(record?.[config.notesKey]) : null
 
   if (kind === 'checkup') {
+    const labValuesText = normalizeOptionalText(record?.labValues)
+    const rawLabItems = Array.isArray(record?.labItems) ? record.labItems : []
+    const labItems = rawLabItems.length > 0
+      ? normalizeStructuredLabItems(rawLabItems, labValuesText)
+      : labValuesText
+        ? normalizeStructuredLabItems([], labValuesText)
+        : []
     return {
       checkupType: resolveHealthCheckupTypeValue(record?.checkupType) || HEALTH_VISIT_DEFAULT_CHECKUP_TYPE,
       checkupDate: normalizeOptionalText(record?.checkupDate) || '',
       findings: normalizeOptionalText(record?.findings),
-      labValues: normalizeOptionalText(record?.labValues),
+      labValues: labValuesText || (labItems.length > 0 ? formatStructuredLabItemsToText(labItems) : null),
+      labItems: labItems.length > 0 ? labItems : undefined,
+      hospitalName: normalizeOptionalText(record?.hospitalName),
       recommendations: normalizeOptionalText(record?.recommendations),
       // 备注：体检表 2026-10-01（第五期）才加这一列，此前合并表单里
       // "就诊能写备注、体检不能"说不通，现在补齐。
@@ -2223,6 +2322,13 @@ export function buildHealthVisitPayload(
   }
 
   const status = String(record?.status || '').trim()
+  const labValuesText = normalizeOptionalText(record?.labValues)
+  const rawLabItems = Array.isArray(record?.labItems) ? record.labItems : []
+  const labItems = rawLabItems.length > 0
+    ? normalizeStructuredLabItems(rawLabItems, labValuesText)
+    : labValuesText
+      ? normalizeStructuredLabItems([], labValuesText)
+      : []
 
   return {
     visitDate: normalizeOptionalText(record?.visitDate) || '',
@@ -2230,17 +2336,18 @@ export function buildHealthVisitPayload(
     // 家长可能只填了诊断结果，后端本来就允许这一栏是空串。
     chiefComplaint: normalizeOptionalText(record?.chiefComplaint) || '',
     diagnosis: normalizeOptionalText(record?.diagnosis) || '',
-    labValues: normalizeOptionalText(record?.labValues),
+    labValues: labValuesText || (labItems.length > 0 ? formatStructuredLabItemsToText(labItems) : null),
+    labItems: labItems.length > 0 ? labItems : undefined,
+    hospitalName: normalizeOptionalText(record?.hospitalName),
     // treatment = 医嘱/回家注意；exams = 这次做的检查；vitals = 体征（2026-10-02）
     treatment: normalizeOptionalText(record?.treatment),
     exams: normalizeOptionalText(record?.exams),
     vitals: normalizeOptionalText(record?.vitals),
     medications: normalizeMedicationList(record?.medications),
-    // 缺省是"待确认"，不是后端的默认值"治疗中"
-    // （下面已按白名单校验，这里把类型收紧到后端枚举）
+    // 默认统一为"治疗中"（2026-12-11 看病/体检合并升级定稿）
     status: (getMedicalStatusOptions().some((option) => option.value === status)
       ? status
-      : 'PENDING_CONFIRMATION') as MedicalStatusValue,
+      : 'TREATING') as MedicalStatusValue,
     followUpDate: normalizeOptionalText(record?.followUpDate),
     veterinarian: normalizeOptionalText(record?.veterinarian),
     notes,
@@ -2372,11 +2479,15 @@ export function formatIgnoredScanPagesNote(
 
   const parts: string[] = []
   const vaccineCount = countOf('VACCINE_BOOK')
+  const antibodyCount = countOf('ANTIBODY_REPORT')
   const allergyCount = countOf('ALLERGY_REPORT')
   const notMedicalCount = countOf('NOT_MEDICAL')
 
   if (vaccineCount > 0) {
     parts.push(`${vaccineCount} 张看起来是疫苗本，请到「疫苗」板块上传`)
+  }
+  if (antibodyCount > 0) {
+    parts.push(`${antibodyCount} 张看起来是抗体检测报告，请到「疫苗」板块上传`)
   }
   if (allergyCount > 0) {
     parts.push(`${allergyCount} 张看起来是过敏原检测报告，请在定制食谱流程中上传`)
@@ -2390,10 +2501,10 @@ export function formatIgnoredScanPagesNote(
 
 export function getHealthTabEmptyHint(tabKind: HealthRecordType): string {
   if (tabKind === 'medical') {
-    return '点下方「AI 识别病历」可从相册选图或传微信 PDF / Word 自动整理；也可以点「手动记一条」手动记录。'
+    return '点下方「拍照 / 传报告识别」可从相册选图或从微信选 PDF 自动整理；也可点「手动记一条」手动记病历或粘贴医生微信文字。'
   }
   if (tabKind === 'checkup') {
-    return '点下方「AI 识别报告」可从相册选图或传微信 PDF / Word 自动解析异常指标；也可点「手动记一条」手填或留档影像片。'
+    return '点下方「拍照 / 传报告识别」可从相册选图或从微信选 PDF 自动解析异常指标；也可点「手动记一条」手填或留档影像片。'
   }
   return ''
 }

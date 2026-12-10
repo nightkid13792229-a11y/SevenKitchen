@@ -300,9 +300,11 @@ import {
   filterWarningsAgainstRecord,
   formatIgnoredScanPagesNote,
   mergeScannedReportDrafts,
+  resolveHealthAttachmentSelectionError,
   resolveHealthScanErrorMessage,
   resolveScannedDocumentType,
 } from '../../utils/health-records'
+import { evaluateCrossPageEntityConsistency } from '../../utils/lab-values'
 import {
   SCAN_IMAGE_SIZE_TYPE,
   confirmBlurryScanImages,
@@ -382,17 +384,49 @@ const props = withDefaults(defineProps<{
    * ⚠️ 缺省 false = 老行为（内置逐条确认），病历 / 体检 / 过敏三类**一个字没变**。
    * ⚠️ 只在 documentType 判成疫苗本时生效。
    */
+  /**
+   * 识别完**直接交出草稿**，不走组件内置的那张确认页（2026-10-15）。
+   */
   deferConfirm?: boolean
+  /**
+   * 识别完直接打开「轻核对台」（看病/体检合并升级用）。
+   */
+  useLightWorkbench?: boolean
 }>(), {
   buttonText: '上传图片',
-  hintText: '上传报告或疫苗本的照片，自动填表；也可以直接手填',
+  hintText: '支持拍照、相册选图或微信选 PDF，自动填表；也可以直接手填',
   hideTrigger: false,
   entryKind: 'medical',
   deferConfirm: false,
+  useLightWorkbench: false,
 })
 
 const emit = defineEmits<{
-  (event: 'scanned', payload: { drafts: Record<string, any>[]; documentType: DocumentType }): void
+  (event: 'scanned', payload: {
+    drafts: Record<string, any>[]
+    documentType: DocumentType
+    pageOutcomes?: any[]
+    catBookNotice?: boolean
+    patientNameMismatch?: string
+    warnings?: string[]
+    remaining?: number
+  }): void
+  (event: 'workbench-ready', payload: {
+    groups: { type: string; drafts: Record<string, any>[] }[]
+    resolvedDocumentType: DocumentType
+    pageOutcomes: {
+      index: number
+      path: string
+      fileName?: string
+      status: 'ok' | 'empty' | 'failed'
+      label: string
+      warnings: string[]
+    }[]
+    patientNameMismatch: string
+    doubtWarnings: { kind: string; pages: number[]; message: string }[]
+    ignoredPagesNote: string
+    uploadedUrls: string[]
+  }): void
 }>()
 
 /**
@@ -434,17 +468,12 @@ function syncLeaveGuard() {
 defineExpose({
   startScan: pickAndScan,
   startDocumentScan,
+  startMixedAppend,
   rescanPage,
   unconfirmedDraftCount,
-  /**
-   * 收掉"没识别到内容"那块提示。
-   *
-   * 疫苗板块挂了两个识别实例（疫苗本 / 抗体报告），各自记着自己的失败提示 ——
-   * 开其中一个之前先收掉另一个的，免得两块同时挂在那（自检 V33）。
-   */
   dismissFailure,
-  /** 静默重置当前待确认结果并回收未保存的 COS 图片（切标签时避免跨标签残留） */
   reset: resetScanState,
+  consumeSession: consumeScanSession,
 })
 
 const isBusy = ref(false)
@@ -468,7 +497,10 @@ type ScanPageResult = {
   speciesHint?: string
   label: string
   warnings: string[]
-  /** 文档（PDF / Word）没有缩略图，就显示文件名（2026-10-08） */
+  /** 这一页原始识别出的动物名与报告日期（用于跨页自检） */
+  patientName?: string
+  reportDate?: string
+  /** PDF 没有缩略图，显示文件名 */
   fileName?: string
 }
 let pageResultsCache: ScanPageResult[] = []
@@ -540,6 +572,11 @@ function renderMergedResult() {
   drafts.value = merged
   ignoredPagesNote.value = ignoredNote
   resolvedDocumentType.value = resolvedType
+  if (merged.length === 0) {
+    pageOutcomes.value = pageResultsCache.map((page) => ({ ...page }))
+    return
+  }
+
   // 只要有一页被认成"猫的疫苗本"，就提醒一句（老板给的文案 ✓）
   catBookNotice.value = pageResultsCache.some((page) => page.speciesHint === 'cat')
   pageOutcomes.value = pageResultsCache.map((page) => ({
@@ -618,7 +655,7 @@ const isVaccineBook = computed(
  */
 const componentChoices = computed(() => componentOptionsOf(props.componentOptions))
 
-/** 这一批里有没有"文档"页（PDF / Word 没有缩略图，也就没有「重传这一张」） */
+/** 这一批里有没有"文档"页（PDF 没有缩略图，也就没有「重传这一张」） */
 const hasDocumentPage = computed(() =>
   pageOutcomes.value.some((page) => !page.path),
 )
@@ -929,6 +966,8 @@ const scannedImageCount = ref(0)
  * 因为只弹了一句很快就消失的提示，他的感受是"点了根本没有任何反应"。
  */
 const failureNotice = ref('')
+/** 整批里部分图片/文档识别失败时保留给轻核对台的局部警告 */
+const partialBatchWarnings = ref<string[]>([])
 /**
  * 这一轮传上去、还没被确认使用的图片地址。
  * 失败或"重新上传"时把它们从 COS 删掉，别白占空间（老板专门问过这件事）。
@@ -1128,7 +1167,7 @@ function describeDraft(
  *     逐张识别后**合成一条记录**（2026-10-01 第九期老板定的），原图都留作附件；
  *     疫苗本不合并 —— 一张本子读出的是多条各自的接种记录。
  */
-function pickAndScan() {
+function pickAndScan(sourceType: ('album' | 'camera')[] = ['album']) {
   if (isBusy.value) {
     return
   }
@@ -1137,7 +1176,7 @@ function pickAndScan() {
     count: 9,
     // 拿原图：识别准不准取决于给模型多少像素（见 utils/scan-image.ts）
     sizeType: SCAN_IMAGE_SIZE_TYPE,
-    sourceType: ['album'],
+    sourceType,
     success: (res: any) => {
       const paths: string[] = Array.isArray(res?.tempFilePaths) ? res.tempFilePaths : []
       // 同一张图选两次没必要识别两次
@@ -1149,9 +1188,216 @@ function pickAndScan() {
   })
 }
 
+async function processFileBatch(
+  entries: Array<{ path: string; originalFilename?: string; isDocument?: boolean }>,
+  options: { append?: boolean } = {},
+) {
+  const append = Boolean(options.append)
+  if (!append) {
+    showConfirm.value = false
+    scannedImageCount.value = 0
+    requestedImageCount.value = entries.length
+    failureNotice.value = ''
+    partialBatchWarnings.value = []
+    uploadedUrls.value = []
+    ignoredPagesNote.value = ''
+    pageOutcomes.value = []
+    pageResultsCache = []
+    pageDraftCache = []
+  } else {
+    requestedImageCount.value += entries.length
+    failureNotice.value = ''
+  }
+
+  const baseOffset = pageDraftCache.length
+  const totalCount = entries.length
+  let completedCount = 0
+  let failed = 0
+  const collectedWarnings: string[] = []
+  let firstReadableWarning = ''
+  const nextPageDrafts: { type: string; drafts: Record<string, any>[] }[] = Array.from(
+    { length: totalCount },
+    () => ({ type: String(props.documentType || 'MEDICAL_RECORD').toUpperCase(), drafts: [] }),
+  )
+  const nextPageResults: ScanPageResult[] = Array.from({ length: totalCount }, (_, i) => ({
+    index: baseOffset + i + 1,
+    path: entries[i]?.isDocument ? '' : entries[i]?.path || '',
+    fileName: entries[i]?.originalFilename,
+    status: 'empty',
+    label: '',
+    warnings: [],
+  }))
+
+  const CONCURRENCY = 3
+  let cursor = 0
+  const updateProgress = () => {
+    uni.showLoading({
+      title: totalCount > 1
+        ? `识别中 ${Math.min(completedCount + 1, totalCount)}/${totalCount}…`
+        : '识别中…',
+      mask: true,
+    })
+  }
+
+  isBusy.value = true
+  try {
+    updateProgress()
+
+    const worker = async () => {
+      while (cursor < totalCount) {
+        const index = cursor
+        cursor += 1
+        const entry = entries[index]
+        let uploadedUrl = ''
+        try {
+          const uploaded = await dogApi.uploadHealthAttachment(props.uploadType, entry.path)
+          if (!uploaded?.url) {
+            throw new Error(entry.isDocument ? '文件上传失败' : '图片上传失败')
+          }
+          uploadedUrl = String(uploaded.url)
+          uploadedUrls.value.push(uploadedUrl)
+
+          const res: any = await dogApi.extractHealthReport({
+            imageUrl: uploaded.url,
+            ...(entry.originalFilename ? { originalFilename: entry.originalFilename } : {}),
+            documentType: props.documentType,
+          })
+          if (res.code !== 0 || !res.data) {
+            throw new Error(res.message || '识别失败')
+          }
+
+          const list = Array.isArray(res.data.drafts) ? res.data.drafts : []
+          const type = String(res.data.documentType || '').toUpperCase()
+          const imageType = type && type !== 'AUTO' && type !== 'NOT_MEDICAL'
+            ? type
+            : String(props.documentType || 'MEDICAL_RECORD').toUpperCase()
+          const firstDraft = list[0] || {}
+          const pageWarnings = Array.isArray(res.data.warnings)
+            ? res.data.warnings.map((item: unknown) => String(item || '').trim()).filter(Boolean)
+            : []
+
+          if (list.length > 0 && type !== 'NOT_MEDICAL') {
+            nextPageDrafts[index] = {
+              type: imageType,
+              drafts: list.map((draft: Record<string, any>) => ({
+                ...draft,
+                attachments: [uploaded.url],
+              })),
+            }
+            scannedImageCount.value += 1
+            nextPageResults[index] = {
+              index: baseOffset + index + 1,
+              path: entry.isDocument ? '' : entry.path,
+              fileName: entry.originalFilename,
+              status: 'ok',
+              label: TYPE_LABELS[imageType as ExplicitDocumentType] || entry.originalFilename || '资料',
+              warnings: pageWarnings,
+              speciesHint: String((res.data as { speciesHint?: string }).speciesHint || ''),
+              patientName: String(firstDraft?.patientName || '').trim() || undefined,
+              reportDate: String(firstDraft?.visitDate || firstDraft?.checkupDate || '').slice(0, 10) || undefined,
+            }
+          } else {
+            nextPageDrafts[index] = { type: imageType, drafts: [] }
+            await dropUploadedFile(uploadedUrl)
+            failed += 1
+            nextPageResults[index] = {
+              index: baseOffset + index + 1,
+              path: entry.isDocument ? '' : entry.path,
+              fileName: entry.originalFilename,
+              status: 'empty',
+              label: '',
+              warnings: pageWarnings,
+            }
+          }
+
+          if (!firstReadableWarning && pageWarnings.length > 0) {
+            firstReadableWarning = pageWarnings[0]
+          }
+        } catch (error: any) {
+          nextPageDrafts[index] = {
+            type: String(props.documentType || 'MEDICAL_RECORD').toUpperCase(),
+            drafts: [],
+          }
+          if (uploadedUrl) {
+            await dropUploadedFile(uploadedUrl)
+          }
+          failed += 1
+          const reason = error?.message || '没能识别'
+          nextPageResults[index] = {
+            index: baseOffset + index + 1,
+            path: entry.isDocument ? '' : entry.path,
+            fileName: entry.originalFilename,
+            status: 'failed',
+            label: '',
+            warnings: [reason],
+          }
+          if (!firstReadableWarning) {
+            firstReadableWarning = reason
+          }
+        } finally {
+          completedCount += 1
+          if (completedCount < totalCount) {
+            updateProgress()
+          }
+        }
+      }
+    }
+
+    await Promise.all(
+      Array.from({ length: Math.min(CONCURRENCY, totalCount) }, () => worker()),
+    )
+
+    if (append) {
+      pageDraftCache = [...pageDraftCache, ...nextPageDrafts]
+      pageResultsCache = [...pageResultsCache, ...nextPageResults]
+    } else {
+      pageDraftCache = nextPageDrafts
+      pageResultsCache = nextPageResults
+    }
+
+    const draftsByType = collectDraftsByType()
+    const collectedCount = [...draftsByType.values()]
+      .reduce((sum, list) => sum + list.length, 0)
+    if (collectedCount === 0) {
+      const reason =
+        collectedWarnings[0] ||
+        firstReadableWarning ||
+        '没识别到内容，请换一张更清晰的图或改用手动填写'
+      throw new Error(reason)
+    }
+
+    if (failed > 0) {
+      const failedIndexes = nextPageResults
+        .filter((item) => item.status !== 'ok')
+        .map((item) => `第 ${item.index} 份`)
+        .join('、')
+      const msg = `${failedIndexes} 没能识别（共 ${failed} 份），可忽略或补充重传`
+      collectedWarnings.push(msg)
+      partialBatchWarnings.value = [...partialBatchWarnings.value, msg]
+    }
+
+    finishScan()
+  } catch (error: any) {
+    failureNotice.value = resolveHealthScanErrorMessage(error?.message)
+    if (!append) {
+      const leftovers = [...uploadedUrls.value]
+      uploadedUrls.value = []
+      const keys = leftovers.map(extractHealthAttachmentKey).filter((k): k is string => Boolean(k))
+      if (keys.length > 0) {
+        void dogApi.cleanupTempHealthAttachments(keys).catch(() => {
+          leftovers.forEach((u) => { void dropUploadedFile(u) })
+        })
+      }
+    }
+  } finally {
+    isBusy.value = false
+    uni.hideLoading()
+  }
+}
+
 
 /** 多张一起识别：逐张上传 + 识别，最后合并成一份待确认结果 */
-async function scanAll(filePaths: string[]) {
+async function scanAll(filePaths: string[], append = false) {
   /**
    * ⚠️ 2026-10-16 修（老板："上传疫苗本两次都识别失败"）：
    *    `isBusy` 原来在函数**第一行**就置真，而复位它的 `finally` 在下面那个大 try 上 ——
@@ -1162,16 +1408,22 @@ async function scanAll(filePaths: string[]) {
    *
    *    现在整段（含准备阶段）都在同一个 try 里，任何路径都会复位。
    */
-  showConfirm.value = false
-  scannedImageCount.value = 0
-  requestedImageCount.value = filePaths.length
-  failureNotice.value = ''
-  uploadedUrls.value = []
-  ignoredPagesNote.value = ''
-  pageOutcomes.value = []
-  // 这一轮的按页缓存（重传一页时要在它上面替换）
-  pageResultsCache = []
-  pageDraftCache = []
+  if (!append) {
+    showConfirm.value = false
+    scannedImageCount.value = 0
+    requestedImageCount.value = filePaths.length
+    failureNotice.value = ''
+    partialBatchWarnings.value = []
+    uploadedUrls.value = []
+    ignoredPagesNote.value = ''
+    pageOutcomes.value = []
+    // 这一轮的按页缓存（重传一页时要在它上面替换）
+    pageResultsCache = []
+    pageDraftCache = []
+  } else {
+    requestedImageCount.value += filePaths.length
+    failureNotice.value = ''
+  }
 
   /**
    * 先把原图压成"识别用"的尺寸（2026-10-03）。
@@ -1229,136 +1481,149 @@ async function scanAll(filePaths: string[]) {
   const collectedWarnings: string[] = []
   /** 一张都没读出来时报错要用：第一句能说清原因的话 */
   let firstReadableWarning = ''
-  /**
-   * 逐张的识别结果（2026-10-03 老板问"能搞清楚具体是哪一张没被识别吗"）。
-   * 每张记：第几张、本地缩略图（可点开看原图）、结果、判定类型、这页自己的提示。
-   * 结果 = ok（读出内容）/ empty（读了但没内容）/ failed（这一步就失败了）。
-   */
-  const pageResults = pageResultsCache
-  /**
-   * 按"这张图被判成什么"分组收草稿（2026-10-02 修的一个**数据丢失** bug）。
-   *
-   * 原来所有页的草稿都堆在一起、按多数票算成一种类型再合并成一条：
-   * 顾客一次传了「化验单 ×4 + 门诊病历 ×2」，多数票算成体检 →
-   * 保存时只提交体检字段，**病历里的诊断、医嘱、用药被整段丢掉**
-   * （实测：面包那次的"膀胱结石、膀胱炎 + 泌尿系统处方粮"就是这么丢的）。
-   * 现在按类型分组、各组各自合并 → 化验单成一条体检记录，
-   * 门诊病历成一条病历记录，谁也不吃掉谁。
-   */
+  const baseOffset = append ? pageDraftCache.length : 0
+  const totalCount = filePaths.length
+  const pageResults: ScanPageResult[] = Array.from({ length: totalCount }, (_, i) => ({
+    index: baseOffset + i + 1,
+    path: filePaths[i],
+    status: 'empty',
+    label: '',
+    warnings: [],
+  }))
+  const nextPageDrafts: { type: string; drafts: Record<string, any>[] }[] = Array.from(
+    { length: totalCount },
+    () => ({ type: String(props.documentType || 'MEDICAL_RECORD').toUpperCase(), drafts: [] }),
+  )
   let failed = 0
+  let completedCount = 0
+  const CONCURRENCY = 3
+  let cursor = 0
+  const updateProgress = () => {
+    uni.showLoading({
+      title: totalCount > 1
+        ? `识别中 ${Math.min(completedCount + 1, totalCount)}/${totalCount}…`
+        : '识别中…',
+      mask: true,
+    })
+  }
 
   isBusy.value = true
   try {
-    for (let index = 0; index < filePaths.length; index += 1) {
-      uni.showLoading({
-        title: filePaths.length > 1
-          ? `识别中 ${index + 1}/${filePaths.length}…`
-          : '识别中…',
-        mask: true,
-      })
+    updateProgress()
 
-      // 这一张传上去的地址：失败时要把它删掉（见下面的 catch）
-      let uploadedUrl = ''
+    const worker = async () => {
+      while (cursor < totalCount) {
+        const index = cursor
+        cursor += 1
+        // 这一张传上去的地址：失败时要把它删掉（见下面的 catch）
+        let uploadedUrl = ''
 
-      try {
-        // ① 先传到 COS（与手工上传附件同一条路）
-        const uploaded = await dogApi.uploadHealthAttachment(props.uploadType, filePaths[index])
-        if (!uploaded?.url) {
-          throw new Error('图片上传失败')
-        }
-        uploadedUrl = String(uploaded.url)
-        uploadedUrls.value.push(uploadedUrl)
-
-        // ② 再交给 AI 识别（传 AUTO 时由后端判定这是哪一类文档）
-        const res: any = await dogApi.extractHealthReport({
-          imageUrl: uploaded.url,
-          documentType: props.documentType,
-        })
-        if (res.code !== 0 || !res.data) {
-          throw new Error(res.message || '识别失败')
-        }
-
-        const list = Array.isArray(res.data.drafts) ? res.data.drafts : []
-        const type = String(res.data.documentType || '').toUpperCase()
-        // NOT_MEDICAL / AUTO 都不算一种表单类型
-        const imageType = type && type !== 'AUTO' && type !== 'NOT_MEDICAL'
-          ? type
-          : String(props.documentType || 'MEDICAL_RECORD').toUpperCase()
-
-        if (list.length > 0) {
-          // 2026-10-01：把顾客拍的这张原图挂到"这张图识别出来的草稿"上。
-          // 识别结果只是从报告上抄下来的字，报告原件才是凭证（顾客要回看、医生要看原件）。
-          // 后端返回的 drafts 里 attachments 是空数组，图片地址只有这里知道。
-          // 2026-10-08：按**页**存（重传一页时要整页替换，不能叠加）
-          pageDraftCache[index] = {
-            type: imageType,
-            drafts: list.map((draft: Record<string, any>) => ({
-              ...draft,
-              attachments: [uploaded.url],
-            })),
+        try {
+          // ① 先传到 COS（与手工上传附件同一条路）
+          const uploaded = await dogApi.uploadHealthAttachment(props.uploadType, filePaths[index])
+          if (!uploaded?.url) {
+            throw new Error('图片上传失败')
           }
-          scannedImageCount.value += 1
-          pageResults.push({
-            index: index + 1,
-            path: filePaths[index],
-            status: 'ok',
-            label: TYPE_LABELS[imageType as ExplicitDocumentType] || '资料',
-            warnings: [],
-            speciesHint: String((res.data as { speciesHint?: string }).speciesHint || ''),
-          })
-        } else {
-          /**
-           * 这张啥也没读出来 → 传上去的图没用了，立刻删掉，别占 COS 空间。
-           *
-           * ⚠️ 2026-10-16 有一段**临时**改成"先留着这张图"（排查老板那两次"没识别到内容"）。
-           *    排查结束（根因是循环头被改坏 + 抗体结论判错，都已修），
-           *    这里恢复成"立刻删" —— 后端的 `[Extraction]` 日志里仍留着这次识别的概览，
-           *    以后要查有据可依。
-           */
-          pageDraftCache[index] = { type: imageType, drafts: [] }
-          await dropUploadedFile(uploadedUrl)
-          failed += 1
-          pageResults.push({
-            index: index + 1,
-            path: filePaths[index],
-            status: 'empty',
-            label: '',
-            warnings: [],
-          })
-        }
+          uploadedUrl = String(uploaded.url)
+          uploadedUrls.value.push(uploadedUrl)
 
-        // 这页自己的提示带上"第几张"，家长才知道该去核对哪一张
-        if (Array.isArray(res.data.warnings) && res.data.warnings.length > 0) {
-          const pageWarnings = res.data.warnings.map((item: unknown) => String(item || '').trim()).filter(Boolean)
-          const last = pageResults[pageResults.length - 1]
-          if (last && last.index === index + 1) {
-            last.warnings = pageWarnings
+          // ② 再交给 AI 识别（传 AUTO 时由后端判定这是哪一类文档）
+          const res: any = await dogApi.extractHealthReport({
+            imageUrl: uploaded.url,
+            documentType: props.documentType,
+          })
+          if (res.code !== 0 || !res.data) {
+            throw new Error(res.message || '识别失败')
           }
+
+          const list = Array.isArray(res.data.drafts) ? res.data.drafts : []
+          const type = String(res.data.documentType || '').toUpperCase()
+          // NOT_MEDICAL / AUTO 都不算一种表单类型
+          const imageType = type && type !== 'AUTO' && type !== 'NOT_MEDICAL'
+            ? type
+            : String(props.documentType || 'MEDICAL_RECORD').toUpperCase()
+          const firstDraft = list[0] || {}
+          const pageWarnings = Array.isArray(res.data.warnings)
+            ? res.data.warnings.map((item: unknown) => String(item || '').trim()).filter(Boolean)
+            : []
+
+          if (list.length > 0 && type !== 'NOT_MEDICAL') {
+            nextPageDrafts[index] = {
+              type: imageType,
+              drafts: list.map((draft: Record<string, any>) => ({
+                ...draft,
+                attachments: [uploaded.url],
+              })),
+            }
+            scannedImageCount.value += 1
+            pageResults[index] = {
+              index: baseOffset + index + 1,
+              path: filePaths[index],
+              status: 'ok',
+              label: TYPE_LABELS[imageType as ExplicitDocumentType] || '资料',
+              warnings: pageWarnings,
+              speciesHint: String((res.data as { speciesHint?: string }).speciesHint || ''),
+              patientName: String(firstDraft?.patientName || '').trim() || undefined,
+              reportDate: String(firstDraft?.visitDate || firstDraft?.checkupDate || '').slice(0, 10) || undefined,
+            }
+          } else {
+            nextPageDrafts[index] = { type: imageType, drafts: [] }
+            await dropUploadedFile(uploadedUrl)
+            failed += 1
+            pageResults[index] = {
+              index: baseOffset + index + 1,
+              path: filePaths[index],
+              status: 'empty',
+              label: '',
+              warnings: pageWarnings,
+            }
+          }
+
           if (!firstReadableWarning && pageWarnings.length > 0) {
             firstReadableWarning = pageWarnings[0]
           }
-        }
-
-      } catch (error: any) {
-        // 多张里有一张失败不推翻其它的：先记下来，最后一起告诉顾客
-        pageDraftCache[index] = {
-          type: String(props.documentType || 'MEDICAL_RECORD').toUpperCase(),
-          drafts: [],
-        }
-        await dropUploadedFile(uploadedUrl)
-        failed += 1
-        const reason = error?.message || '没能识别'
-        pageResults.push({
-          index: index + 1,
-          path: filePaths[index],
-          status: 'failed',
-          label: '',
-          warnings: [reason],
-        })
-        if (!firstReadableWarning) {
-          firstReadableWarning = reason
+        } catch (error: any) {
+          // 多张里有一张失败不推翻其它的：先记下来，最后一起告诉顾客
+          nextPageDrafts[index] = {
+            type: String(props.documentType || 'MEDICAL_RECORD').toUpperCase(),
+            drafts: [],
+          }
+          if (uploadedUrl) {
+            await dropUploadedFile(uploadedUrl)
+          }
+          failed += 1
+          const reason = error?.message || '没能识别'
+          pageResults[index] = {
+            index: baseOffset + index + 1,
+            path: filePaths[index],
+            status: 'failed',
+            label: '',
+            warnings: [reason],
+          }
+          if (!firstReadableWarning) {
+            firstReadableWarning = reason
+          }
+        } finally {
+          completedCount += 1
+          if (completedCount < totalCount) {
+            updateProgress()
+          }
         }
       }
+    }
+
+    await Promise.all(
+      Array.from({ length: Math.min(CONCURRENCY, totalCount) }, () => worker()),
+    )
+
+    if (append) {
+      pageDraftCache = [...pageDraftCache, ...nextPageDrafts]
+      pageResultsCache = [...pageResultsCache, ...pageResults]
+      pageOutcomes.value = pageResultsCache
+    } else {
+      pageDraftCache = nextPageDrafts
+      pageResultsCache = pageResults
+      pageOutcomes.value = pageResults
     }
 
     const draftsByType = collectDraftsByType()
@@ -1383,9 +1648,9 @@ async function scanAll(filePaths: string[]) {
         .filter((item) => item.status !== 'ok')
         .map((item) => `第 ${item.index} 张`)
         .join('、')
-      collectedWarnings.push(
-        `${failedIndexes} 没能识别（共 ${failed} 张），可以单独再试或手工补充`,
-      )
+      const msg = `${failedIndexes} 没能识别（共 ${failed} 张），可以单独再试或手工补充`
+      collectedWarnings.push(msg)
+      partialBatchWarnings.value = [...partialBatchWarnings.value, msg]
     }
 
     /*
@@ -1406,11 +1671,13 @@ async function scanAll(filePaths: string[]) {
      * 走到这里说明整批没合成任何记录 —— 家长要么重传、要么手填，这些图永远不会
      * 被任何记录引用。从前只有点「重新上传」才删，点了「知道了」就留在云上占空间。
      */
-    const leftovers = [...uploadedUrls.value]
-    uploadedUrls.value = []
-    leftovers.forEach((url) => {
-      void dropUploadedFile(url)
-    })
+    if (!append) {
+      const leftovers = [...uploadedUrls.value]
+      uploadedUrls.value = []
+      leftovers.forEach((url) => {
+        void dropUploadedFile(url)
+      })
+    }
   } finally {
     isBusy.value = false
     uni.hideLoading()
@@ -1443,130 +1710,152 @@ function accept() {
  */
 function finishScan() {
   renderMergedResult()
-  /**
-   * `deferConfirm` = 这个实例只当"识别服务"用，识别结果交给上层自己的界面去确认。
-   *
-   * ⚠️ 2026-10-16：原来只对疫苗本（VACCINE_BOOK）生效；抗体检测报告（ANTIBODY_REPORT）
-   *    也走疫苗侧自己的录入卡，所以这里不再限定类型（这个 prop 只有疫苗板块在用）。
-   */
+
+  if (drafts.value.length === 0) {
+    showConfirm.value = false
+    const blockers = ignoredPagesNote.value
+    const message = blockers || '未识别到可用的看病或体检记录，请换更清晰的报告或改用手动填写'
+    failureNotice.value = message
+    const keys = uploadedUrls.value.map(extractHealthAttachmentKey).filter((k): k is string => Boolean(k))
+    uploadedUrls.value = []
+    if (keys.length > 0) {
+      void dogApi.cleanupTempHealthAttachments(keys).catch(() => {})
+    }
+    uni.showToast({ title: message, icon: 'none', duration: 3000 })
+    return
+  }
+
   if (props.deferConfirm) {
     accept()
     return
   }
+
+  if (props.useLightWorkbench && props.documentType === 'AUTO') {
+    const entityWarnings = evaluateCrossPageEntityConsistency({
+      dogName: props.dogName,
+      pages: pageOutcomes.value
+        .filter((page) => page.status === 'ok')
+        .map((page) => ({
+          page: page.index,
+          patientName: page.patientName,
+          date: page.reportDate,
+        })),
+    })
+    const failedPages = pageOutcomes.value
+      .filter((page) => page.status !== 'ok')
+      .map((page) => page.index)
+    const doubtWarnings = [
+      ...entityWarnings,
+      ...partialBatchWarnings.value.map((message) => ({
+        kind: 'partial_failure',
+        pages: failedPages,
+        message,
+      })),
+    ]
+    const draftsByType = collectDraftsByType()
+    const groups = [...draftsByType.entries()].map(([type, list]) => ({
+      type,
+      drafts: list.map((d) => ({ ...d })),
+    }))
+    emit('workbench-ready', {
+      groups,
+      resolvedDocumentType: resolvedDocumentType.value,
+      pageOutcomes: pageOutcomes.value.map((page) => ({ ...page })),
+      patientNameMismatch: patientNameMismatch.value,
+      doubtWarnings,
+      ignoredPagesNote: ignoredPagesNote.value,
+      uploadedUrls: [...uploadedUrls.value],
+    })
+    return
+  }
+
   showConfirm.value = true
   syncLeaveGuard()
 }
 
-/**
- * 「选文档（PDF / Word）」（2026-10-08 老板定）。
- *
- * 老板："就诊报告、体检报告、过敏检测报告，有时是 PDF 或者 Word 文档，
- *        需要支持进入微信、选择文档上传。"
- *
- * 微信只允许从**聊天记录**里选文件（`chooseMessageFile`）——
- * 所以引导语要说清"先把文件发到微信里（发给文件传输助手也行），再从聊天里选"。
- */
-function pickOneDocument(): Promise<{ path: string; name: string }> {
+function pickDocumentFiles(): Promise<{ path: string; name: string }[]> {
   return new Promise((resolve) => {
     const choose = (uni as unknown as { chooseMessageFile?: (options: any) => void })
       .chooseMessageFile
     if (typeof choose !== 'function') {
       uni.showToast({ title: '当前环境不支持选文档，请在手机微信里打开', icon: 'none' })
-      resolve({ path: '', name: '' })
+      resolve([])
       return
     }
     choose({
-      count: 1,
+      count: 5,
       type: 'file',
-      extension: ['pdf', 'docx'],
+      extension: ['pdf'],
       success: (res: any) => {
-        const file = (res?.tempFiles || [])[0] || {}
-        resolve({ path: String(file.path || ''), name: String(file.name || '文档') })
+        const list = Array.isArray(res?.tempFiles) ? res.tempFiles : []
+        const picked = list
+          .filter((file: any) => Boolean(file?.path))
+          .map((file: any) => ({
+            path: String(file.path || ''),
+            name: String(file.name || 'report.pdf'),
+          }))
+        const valid = picked.filter((f: { path: string; name: string }) => {
+          const err = resolveHealthAttachmentSelectionError('pdf', f.name)
+          if (err) {
+            uni.showToast({ title: '仅支持拍照、相册选图或微信选 PDF 文档', icon: 'none' })
+            return false
+          }
+          return true
+        })
+        resolve(valid)
       },
-      fail: () => resolve({ path: '', name: '' }),
+      fail: () => resolve([]),
     })
   })
 }
 
-/** 选一份文档 → 上传 → 识别 → 进确认页（文档一次一份，不走多页累加） */
-async function startDocumentScan() {
+async function startDocumentScan(append = false) {
   if (isBusy.value) {
     return
   }
 
-  const picked = await pickOneDocument()
-  if (!picked.path) {
+  const pickedList = await pickDocumentFiles()
+  if (pickedList.length === 0) {
     return
   }
 
-  isBusy.value = true
-  showConfirm.value = false
-  uni.showLoading({ title: '识别文档中…', mask: true })
-  let uploadedUrl = ''
-  try {
-    const uploaded = await dogApi.uploadHealthAttachment(props.uploadType, picked.path)
-    if (!uploaded?.url) {
-      throw new Error('文件上传失败')
-    }
-    const url = String(uploaded.url)
-    uploadedUrl = url
+  await processFileBatch(
+    pickedList.map((f) => ({ path: f.path, originalFilename: f.name, isDocument: true })),
+    { append },
+  )
+}
 
-    const res: any = await dogApi.extractHealthReport({
-      imageUrl: url,
-      originalFilename: picked.name,
-      documentType: props.documentType,
-    })
-    if (res.code !== 0 || !res.data) {
-      throw new Error(res.message || '识别失败')
-    }
-
-    const list = Array.isArray(res.data.drafts) ? res.data.drafts : []
-    if (list.length === 0) {
-      throw new Error('这份文档里没读到内容，可以试试拍照上传')
-    }
-
-    const type = String(res.data.documentType || '').toUpperCase()
-    const imageType = type && type !== 'AUTO' && type !== 'NOT_MEDICAL'
-      ? type
-      : String(props.documentType || 'MEDICAL_RECORD').toUpperCase()
-
-    pageResultsCache = [
-      {
-        index: 1,
-        path: '',
-        status: 'ok',
-        label: picked.name,
-        warnings: [],
-        fileName: picked.name,
-      },
-    ]
-    pageDraftCache = [
-      {
-        type: imageType,
-        drafts: list.map((draft: Record<string, any>) => ({
-          ...draft,
-          attachments: [url],
-        })),
-      },
-    ]
-    uploadedUrls.value = [url]
-    uploadedUrl = ''
-    requestedImageCount.value = 1
-    scannedImageCount.value = 1
-    ignoredPagesNote.value = ''
-    failureNotice.value = ''
-
-    renderMergedResult()
-    finishScan()
-  } catch (error: any) {
-    if (uploadedUrl) {
-      void dropUploadedFile(uploadedUrl)
-    }
-    failureNotice.value = resolveHealthScanErrorMessage(error?.message)
-  } finally {
-    isBusy.value = false
-    uni.hideLoading()
+async function startMixedAppend(source: 'album' | 'camera' | 'pdf') {
+  if (isBusy.value) return
+  if (source === 'pdf') {
+    await startDocumentScan(true)
+    return
   }
+  uni.chooseImage({
+    count: 9,
+    sizeType: SCAN_IMAGE_SIZE_TYPE,
+    sourceType: [source],
+    success: (res: any) => {
+      const paths: string[] = Array.isArray(res?.tempFilePaths) ? res.tempFilePaths : []
+      const unique = [...new Set(paths.filter(Boolean))]
+      if (unique.length > 0) {
+        void scanAll(unique, true)
+      }
+    },
+  })
+}
+
+function consumeScanSession() {
+  showConfirm.value = false
+  drafts.value = []
+  failureNotice.value = ''
+  partialBatchWarnings.value = []
+  ignoredPagesNote.value = ''
+  pageOutcomes.value = []
+  pageResultsCache = []
+  pageDraftCache = []
+  uploadedUrls.value = []
+  syncLeaveGuard()
 }
 
 /** 只选一张图（重传某一页用） */
@@ -1718,15 +2007,19 @@ function resetScanState() {
   syncLeaveGuard()
   drafts.value = []
   failureNotice.value = ''
+  partialBatchWarnings.value = []
   pageOutcomes.value = []
   pageResultsCache = []
   pageDraftCache = []
 
   const leftovers = [...uploadedUrls.value]
   uploadedUrls.value = []
-  leftovers.forEach((url) => {
-    void dropUploadedFile(url)
-  })
+  const keys = leftovers.map(extractHealthAttachmentKey).filter((k): k is string => Boolean(k))
+  if (keys.length > 0) {
+    void dogApi.cleanupTempHealthAttachments(keys).catch(() => {
+      leftovers.forEach((url) => { void dropUploadedFile(url) })
+    })
+  }
 }
 
 /** 「重新上传」：直接再开一次相册（原来文案叫"重新拍"，但走的是相册，2026-10-02 改） */

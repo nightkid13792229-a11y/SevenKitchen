@@ -45,6 +45,7 @@ export class CustomerMessageService {
       | 'SHIPPING'
       | 'VACCINE'
       | 'WEIGHT'
+      | 'MEDICAL_FOLLOWUP'
       | null;
     linkId?: string | null;
   }): Promise<boolean> {

@@ -91,27 +91,28 @@ describe('两个页面的注册与入口', () => {
     )
 
     expect(page).toContain('goHealthTimeline')
+    expect(page).toContain('goHealthShare')
     expect(page).toContain('goHealthAnalysis')
-    // 2026-10-03：入口收成一条通栏 Banner「健康记录」（不再并排两块）
+    // 顶部保留紧凑快捷栏（时间线 + 分享给医生）
     expect(page).toContain('health-entry--records')
+    expect(page).toContain('health-entry--share')
     expect(page).not.toContain('goVisitSummary')
 
-    // 老板明确：时间线不以新的板块标签形式存在
-    // （2026-10-04：饮食下线、过敏移出健康管理 → 4 个书签）
+    // 看病/体检合并后为 3 个页签（看病 / 体检 | 疫苗 | 体重）
     const tabsBlock = page.slice(
       page.indexOf('const HEALTH_TABS'),
       page.indexOf('const RECORD_TAB_KEYS'),
     )
-    expect((tabsBlock.match(/key: '/g) || []).length).toBe(4)
+    expect((tabsBlock.match(/key: '/g) || []).length).toBe(3)
     expect(tabsBlock).not.toContain('timeline')
   })
 
-  it('API 层保留时间线聚合接口，摘要接口随页面一起删掉', () => {
+  it('API 层保留时间线聚合接口与分享原件统计接口', () => {
     const api = readFileSync(resolve(process.cwd(), 'src/api/dogs.ts'), 'utf-8')
 
     expect(api).toContain('/dogs/${dogId}/health/timeline')
-    expect(api).not.toContain('healthVisitSummary')
-    expect(api).not.toContain('/dogs/${dogId}/health/visit-summary')
+    expect(api).toContain('healthShareOverview')
+    expect(api).toContain('/dogs/${dogId}/health/visit-summary')
   })
 })
 

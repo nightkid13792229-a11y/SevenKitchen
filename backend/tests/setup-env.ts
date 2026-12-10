@@ -1,3 +1,5 @@
+import 'reflect-metadata';
+
 /**
  * Jest 全局环境准备
  *

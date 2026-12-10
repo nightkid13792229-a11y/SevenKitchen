@@ -1,5 +1,11 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
+import {
+  summarizeStructuredLabItems,
+  type LabSummaryResult,
+  type StructuredLabItem,
+} from '../../domain/health/structured-lab';
+import { isCustomOrderPlaceholderMedicalRecord } from './health.service';
 
 /**
  * 健康时间线与就诊前摘要（2026-10-01，第二期）。
@@ -32,6 +38,10 @@ export interface HealthTimelineEvent {
   title: string
   /** 补充说明 */
   detail: string
+  /** 结构化异常指标汇总或状态，供时间线卡片直接展示 */
+  statusLabel?: string
+  abnormalLabSummary?: string
+  hospitalName?: string
   /** 需要顾客注意的标记：逾期 / 即将到期 */
   flag?: 'overdue' | 'due-soon'
 }
@@ -73,6 +83,7 @@ export interface HealthVisitSummaryResponse {
     id: string
     date: string
     diagnosis: string
+    chiefComplaint: string
     status: string
     /** 医嘱 / 回家注意 */
     treatment: string
@@ -80,18 +91,33 @@ export interface HealthVisitSummaryResponse {
     exams: string
     /** 体征 */
     vitals: string
+    labValues: string
+    labItems?: StructuredLabItem[]
+    labSummary?: LabSummaryResult
+    medications: string[]
+    notes: string
+    hospitalName?: string
     followUpDate: string | null
+    attachmentCount?: number
   }[]
   recentVisits: {
     id: string
     date: string
     diagnosis: string
+    chiefComplaint: string
     /** 医嘱 / 回家注意（2026-10-02 起语义收窄） */
     treatment: string
     /** 这次做的检查（2026-10-02 新增） */
     exams: string
     /** 体征：体温、体重、BCS（2026-10-02 新增） */
     vitals: string
+    labValues: string
+    labItems?: StructuredLabItem[]
+    labSummary?: LabSummaryResult
+    medications: string[]
+    notes: string
+    hospitalName?: string
+    followUpDate?: string | null
     /**
      * 这条病历的结局：治疗中 / 慢性 / 已康复 / 未标注结果（2026-10-30 新增）。
      *
@@ -108,8 +134,14 @@ export interface HealthVisitSummaryResponse {
     date: string
     checkupType: string
     findings: string
+    labValues: string
+    labItems?: StructuredLabItem[]
+    labSummary?: LabSummaryResult
     recommendations: string
+    notes: string
+    hospitalName?: string
     attachmentCount: number
+    attachmentOnly?: boolean
   }[]
   vaccines: {
     latest: { id: string; name: string; date: string }[]
@@ -138,6 +170,12 @@ export interface HealthVisitSummaryResponse {
     vaccines: number
     weights: number
   }
+  attachmentCounts?: {
+    visits: number
+    checkups: number
+    vaccines: number
+    allergies: number
+  }
   /** 档案里填过的自由文本病史 —— 医生最常问的"以前得过什么" */
   medicalHistory: string
   generatedAt: string
@@ -162,7 +200,7 @@ export class HealthTimelineService {
     const dog = await this.requireOwnedDog(customerId, dogId);
 
     const [
-      medical,
+      rawMedical,
       checkups,
       vaccines,
       antibodyTests,
@@ -185,25 +223,77 @@ export class HealthTimelineService {
         : Promise.resolve([]),
     ]);
 
+    const medical = rawMedical.filter(
+      (record) => !isCustomOrderPlaceholderMedicalRecord(record),
+    );
+
     const events: HealthTimelineEvent[] = [
-      ...medical.map((record) => ({
-        id: record.id,
-        type: 'visit' as const,
-        date: toDateText(record.visitDate),
-        title: record.diagnosis || '就诊记录',
-        detail: [record.chiefComplaint, record.treatment, record.veterinarian]
-          .filter(Boolean)
-          .join(' · '),
-      })),
-      ...checkups.map((record) => ({
-        id: record.id,
-        type: 'checkup' as const,
-        date: toDateText(record.checkupDate),
-        title: record.findings || '体检记录',
-        detail: [formatCheckupType(record.checkupType), record.veterinarian]
-          .filter(Boolean)
-          .join(' · '),
-      })),
+      ...medical.map((record: any) => {
+        const labSummary = summarizeStructuredLabItems(
+          record.labItems,
+          record.labValues,
+        );
+        const statusLabel = record.status
+          ? formatMedicalStatus(record.status)
+          : '';
+        const abnormalText =
+          labSummary.abnormalCount > 0 ? labSummary.previewText : '';
+        return {
+          id: record.id,
+          type: 'visit' as const,
+          date: toDateText(record.visitDate),
+          title: record.diagnosis || '就诊记录',
+          detail: [
+            statusLabel,
+            abnormalText ? `异常化验：${abnormalText}` : '',
+            record.chiefComplaint,
+            Array.isArray(record.medications) && record.medications.length > 0
+              ? `用药：${record.medications.join('、')}`
+              : '',
+            record.treatment,
+            record.hospitalName,
+            record.veterinarian,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          ...(statusLabel ? { statusLabel } : {}),
+          ...(abnormalText ? { abnormalLabSummary: abnormalText } : {}),
+          ...(record.hospitalName ? { hospitalName: record.hospitalName } : {}),
+        };
+      }),
+      ...checkups.map((record: any) => {
+        const labSummary = summarizeStructuredLabItems(
+          record.labItems,
+          record.labValues,
+        );
+        const abnormalText =
+          labSummary.abnormalCount > 0 ? labSummary.previewText : '';
+        const recText = String(record.recommendations || '').trim();
+        const richParts = [
+          abnormalText ? `异常化验：${abnormalText}` : labSummary.totalCount > 0 ? labSummary.previewText : '',
+          recText ? `医生建议：${recText}` : '',
+          record.notes ? String(record.notes).trim() : '',
+          record.hospitalName,
+        ].filter(Boolean);
+        return {
+          id: record.id,
+          type: 'checkup' as const,
+          date: toDateText(record.checkupDate),
+          title:
+            record.findings ||
+            (!record.labValues && (record.attachments?.length || 0) > 0
+              ? '影像资料留档'
+              : '体检记录'),
+          detail:
+            richParts.length > 0
+              ? richParts.join(' · ')
+              : [formatCheckupType(record.checkupType), record.veterinarian]
+                  .filter(Boolean)
+                  .join(' · '),
+          ...(abnormalText ? { abnormalLabSummary: abnormalText } : {}),
+          ...(record.hospitalName ? { hospitalName: record.hospitalName } : {}),
+        };
+      }),
       ...vaccines.map((record) => ({
         /*
          * 2026-10-15：疫苗事件**不再带 overdue / due-soon 角标**。
@@ -280,10 +370,11 @@ export class HealthTimelineService {
   async getVisitSummary(
     customerId: string,
     dogId: string,
+    options: { includeOrderPlaceholders?: boolean } = {},
   ): Promise<HealthVisitSummaryResponse> {
     const dog = await this.requireOwnedDog(customerId, dogId);
 
-    const [medical, checkups, allergies, vaccines, antibodyTests, weights, breed] =
+    const [rawMedical, checkups, allergies, vaccines, antibodyTests, weights, breed] =
       await Promise.all([
         this.prisma.medicalRecord.findMany({
           where: { dogId },
@@ -320,33 +411,43 @@ export class HealthTimelineService {
           : Promise.resolve(null),
       ]);
 
+    const medical = options.includeOrderPlaceholders
+      ? rawMedical
+      : rawMedical.filter(
+          (record) => !isCustomOrderPlaceholderMedicalRecord(record),
+        );
+
     // 「还没结束的问题」= 没标注结局的 + 治疗中 + 慢性。
     // 注意 PENDING_CONFIRMATION 只是"家长没标注"，不代表还在生病（见 MEDICAL_STATUS_LABELS）。
     const ongoingStatuses = ['PENDING_CONFIRMATION', 'TREATING', 'CHRONIC']
     const ongoingConditions = medical
       .filter((record) => ongoingStatuses.includes(String(record.status)))
-      .map((record) => ({
-        id: record.id,
-        date: toDateText(record.visitDate),
-        diagnosis: record.diagnosis,
-        // 2026-10-02 起把这三项也交给 AI：
-        //   · chiefComplaint（主要问题）—— 家长最常填的一项，也是饮食标签派生的输入；
-        //     此前只有标签派生读它，AI 七项分析看不到，同一份数据两套口径
-        //   · medications（用药）—— 知识库自己把"在服药物"列为必须做进阶评估的项目，
-        //     顾客一直在填、系统一直在存，但 AI 从来没拿到过
-        //   · notes（其它想说的）—— 原来叫"备注"，2026-10-02 改名并接进这里
-        chiefComplaint: record.chiefComplaint || '',
-        // 这次就诊做的化验（2026-10-02 起病历表也有这一栏）
-        labValues: record.labValues || '',
-        medications: record.medications || [],
-        notes: record.notes || '',
-        status: formatMedicalStatus(record.status),
-        // treatment = 医嘱/回家注意；exams = 这次做的检查；vitals = 体征（2026-10-02）
-        treatment: record.treatment || '',
-        exams: record.exams || '',
-        vitals: record.vitals || '',
-        followUpDate: record.followUpDate ? toDateText(record.followUpDate) : null,
-      }))
+      .map((record: any) => {
+        const labSummary = summarizeStructuredLabItems(
+          record.labItems,
+          record.labValues,
+        );
+        return {
+          id: record.id,
+          date: toDateText(record.visitDate),
+          diagnosis: record.diagnosis,
+          chiefComplaint: record.chiefComplaint || '',
+          labValues: record.labValues || '',
+          labItems: Array.isArray(record.labItems) ? record.labItems : undefined,
+          labSummary,
+          medications: record.medications || [],
+          notes: record.notes || '',
+          status: formatMedicalStatus(record.status),
+          treatment: record.treatment || '',
+          exams: record.exams || '',
+          vitals: record.vitals || '',
+          hospitalName: record.hospitalName || undefined,
+          followUpDate: record.followUpDate ? toDateText(record.followUpDate) : null,
+          attachmentCount: Array.isArray(record.attachments)
+            ? record.attachments.length
+            : 0,
+        };
+      })
 
     const weightRecords = weights.map((record) => ({
       date: toDateText(record.recordDate),
@@ -376,7 +477,7 @@ export class HealthTimelineService {
         certainty: record.certainty,
       })),
       ongoingConditions,
-      recentVisits: medical.slice(0, SUMMARY_RECENT_LIMIT).map((record) => ({
+      recentVisits: medical.slice(0, SUMMARY_RECENT_LIMIT).map((record: any) => ({
         id: record.id,
         date: toDateText(record.visitDate),
         diagnosis: record.diagnosis,
@@ -385,21 +486,26 @@ export class HealthTimelineService {
         exams: record.exams || '',
         vitals: record.vitals || '',
         labValues: record.labValues || '',
+        labItems: Array.isArray(record.labItems) ? record.labItems : undefined,
+        labSummary: summarizeStructuredLabItems(record.labItems, record.labValues),
         medications: record.medications || [],
         notes: record.notes || '',
-        veterinarian: record.veterinarian || '',
+        hospitalName: record.hospitalName || undefined,
+        followUpDate: record.followUpDate ? toDateText(record.followUpDate) : null,
         /** 结局（治疗中/慢性/已康复/未标注），员工端就靠它标"还没好" */
         status: formatMedicalStatus(record.status),
+        veterinarian: record.veterinarian || '',
         attachmentCount: record.attachments.length,
       })),
-      recentCheckups: checkups.slice(0, SUMMARY_RECENT_LIMIT).map((record) => {
-        // 「只有原件、没有任何文字结论」的记录（典型是 X 光/超声片）：
-        // 2026-10-02 打上 attachmentOnly，并且**不再显示成"常规体检"** ——
-        // 否则 AI 会读成"做过一次常规体检、结论为空"，甚至顺手把片子"解读"了。
+      recentCheckups: checkups.slice(0, SUMMARY_RECENT_LIMIT).map((record: any) => {
         const attachmentOnly =
           !String(record.findings || '').trim() &&
           !String(record.labValues || '').trim() &&
           record.attachments.length > 0
+        const labSummary = summarizeStructuredLabItems(
+          record.labItems,
+          record.labValues,
+        );
 
         return {
           id: record.id,
@@ -408,11 +514,12 @@ export class HealthTimelineService {
             ? '影像/资料留档（原件未解读）'
             : formatCheckupType(record.checkupType),
           findings: record.findings || '',
-          // 化验数值单独一栏（2026-10-02）：AI 分析要能用上肌酐、蛋白尿这类数字
           labValues: record.labValues || '',
+          labItems: Array.isArray(record.labItems) ? record.labItems : undefined,
+          labSummary,
           recommendations: record.recommendations || '',
-          // 体检记录里的「其它想说的」（notes，2026-10-02 起接进 AI）
           notes: record.notes || '',
+          hospitalName: record.hospitalName || undefined,
           attachmentCount: record.attachments.length,
           attachmentOnly,
         }
@@ -455,6 +562,29 @@ export class HealthTimelineService {
         vaccines: vaccines.length + antibodyTests.length,
         weights: weights.length,
       },
+      attachmentCounts: {
+        visits: medical.reduce(
+          (sum, r: any) => sum + (Array.isArray(r.attachments) ? r.attachments.length : 0),
+          0,
+        ),
+        checkups: checkups.reduce(
+          (sum, r: any) => sum + (Array.isArray(r.attachments) ? r.attachments.length : 0),
+          0,
+        ),
+        vaccines:
+          vaccines.reduce(
+            (sum, r: any) => sum + (Array.isArray(r.attachments) ? r.attachments.length : 0),
+            0,
+          ) +
+          antibodyTests.reduce(
+            (sum, r: any) => sum + (Array.isArray(r.attachments) ? r.attachments.length : 0),
+            0,
+          ),
+        allergies: allergies.reduce(
+          (sum, r: any) => sum + (Array.isArray(r.attachments) ? r.attachments.length : 0),
+          0,
+        ),
+      },
       medicalHistory: dog.medicalHistory || '',
       generatedAt: new Date().toISOString(),
     }
@@ -471,7 +601,9 @@ export class HealthTimelineService {
     if (!dog) {
       throw new NotFoundException('爱犬不存在');
     }
-    return this.getVisitSummary(dog.ownerId, dogId);
+    return this.getVisitSummary(dog.ownerId, dogId, {
+      includeOrderPlaceholders: true,
+    });
   }
 
   /** 顾客只能看自己狗的档案 */

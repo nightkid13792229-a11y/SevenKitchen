@@ -128,8 +128,15 @@ export class PrismaCheckupRecordRepository implements CheckupRecordRepository {
         checkupDate: data.checkupDate,
         findings: data.findings,
         labValues: data.labValues,
+        labItems:
+          data.labItems === undefined
+            ? undefined
+            : data.labItems === null
+              ? Prisma.JsonNull
+              : (data.labItems as Prisma.InputJsonValue),
         recommendations: data.recommendations,
         notes: data.notes,
+        hospitalName: data.hospitalName ?? null,
         veterinarian: data.veterinarian,
         attachments: data.attachments,
       },
@@ -150,8 +157,15 @@ export class PrismaCheckupRecordRepository implements CheckupRecordRepository {
         checkupDate: data.checkupDate,
         findings: data.findings,
         labValues: data.labValues,
+        labItems:
+          data.labItems === undefined
+            ? undefined
+            : data.labItems === null
+              ? Prisma.JsonNull
+              : (data.labItems as Prisma.InputJsonValue),
         recommendations: data.recommendations,
         notes: data.notes,
+        hospitalName: data.hospitalName,
         veterinarian: data.veterinarian,
         attachments: data.attachments,
       },
@@ -175,8 +189,10 @@ export class PrismaCheckupRecordRepository implements CheckupRecordRepository {
       checkupDate: record.checkupDate,
       findings: record.findings,
       labValues: record.labValues,
+      labItems: (record as { labItems?: unknown }).labItems ?? null,
       recommendations: record.recommendations,
       notes: record.notes,
+      hospitalName: (record as { hospitalName?: string | null }).hospitalName ?? null,
       veterinarian: record.veterinarian,
       attachments: record.attachments,
       createdAt: record.createdAt,
@@ -225,12 +241,19 @@ export class PrismaMedicalRecordRepository implements MedicalRecordRepository {
         chiefComplaint: data.chiefComplaint,
         diagnosis: data.diagnosis,
         labValues: data.labValues,
+        labItems:
+          data.labItems === undefined
+            ? undefined
+            : data.labItems === null
+              ? Prisma.JsonNull
+              : (data.labItems as Prisma.InputJsonValue),
         treatment: data.treatment,
         exams: data.exams,
         vitals: data.vitals,
         medications: data.medications,
         status: data.status,
         followUpDate: data.followUpDate,
+        hospitalName: data.hospitalName ?? null,
         veterinarian: data.veterinarian,
         notes: data.notes,
         attachments: data.attachments || [],
@@ -252,12 +275,19 @@ export class PrismaMedicalRecordRepository implements MedicalRecordRepository {
         chiefComplaint: data.chiefComplaint,
         diagnosis: data.diagnosis,
         labValues: data.labValues,
+        labItems:
+          data.labItems === undefined
+            ? undefined
+            : data.labItems === null
+              ? Prisma.JsonNull
+              : (data.labItems as Prisma.InputJsonValue),
         treatment: data.treatment,
         exams: data.exams,
         vitals: data.vitals,
         medications: data.medications,
         status: data.status,
         followUpDate: data.followUpDate,
+        hospitalName: data.hospitalName,
         veterinarian: data.veterinarian,
         notes: data.notes,
         attachments: data.attachments,
@@ -282,12 +312,14 @@ export class PrismaMedicalRecordRepository implements MedicalRecordRepository {
       chiefComplaint: record.chiefComplaint,
       diagnosis: record.diagnosis,
       labValues: record.labValues,
+      labItems: (record as { labItems?: unknown }).labItems ?? null,
       status: record.status as any,
       treatment: record.treatment,
       exams: record.exams,
       vitals: record.vitals,
       medications: record.medications,
       followUpDate: record.followUpDate,
+      hospitalName: (record as { hospitalName?: string | null }).hospitalName ?? null,
       veterinarian: record.veterinarian,
       notes: record.notes,
       attachments: record.attachments || [],

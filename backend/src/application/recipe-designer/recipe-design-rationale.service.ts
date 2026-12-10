@@ -844,6 +844,22 @@ export class RecipeDesignRationaleService {
                 insight.latestMedicalRecord.chiefComplaint,
                 DESIGN_RATIONALE_PAYLOAD_LIMITS.medicalRecordText,
               ),
+              ...(insight.latestMedicalRecord.abnormalLabSummary
+                ? {
+                    abnormalLabSummary: truncatePayloadText(
+                      insight.latestMedicalRecord.abnormalLabSummary,
+                      DESIGN_RATIONALE_PAYLOAD_LIMITS.medicalRecordText,
+                    ),
+                  }
+                : {}),
+              ...(insight.latestMedicalRecord.notes
+                ? {
+                    notes: truncatePayloadText(
+                      insight.latestMedicalRecord.notes,
+                      DESIGN_RATIONALE_PAYLOAD_LIMITS.medicalRecordText,
+                    ),
+                  }
+                : {}),
             }
           : null,
         latestCheckupRecord: insight.latestCheckupRecord
@@ -854,6 +870,30 @@ export class RecipeDesignRationaleService {
                 insight.latestCheckupRecord.findings,
                 DESIGN_RATIONALE_PAYLOAD_LIMITS.checkupFindings,
               ),
+              ...(insight.latestCheckupRecord.recommendations
+                ? {
+                    recommendations: truncatePayloadText(
+                      insight.latestCheckupRecord.recommendations,
+                      DESIGN_RATIONALE_PAYLOAD_LIMITS.checkupFindings,
+                    ),
+                  }
+                : {}),
+              ...(insight.latestCheckupRecord.abnormalLabSummary
+                ? {
+                    abnormalLabSummary: truncatePayloadText(
+                      insight.latestCheckupRecord.abnormalLabSummary,
+                      DESIGN_RATIONALE_PAYLOAD_LIMITS.medicalRecordText,
+                    ),
+                  }
+                : {}),
+              ...(insight.latestCheckupRecord.notes
+                ? {
+                    notes: truncatePayloadText(
+                      insight.latestCheckupRecord.notes,
+                      DESIGN_RATIONALE_PAYLOAD_LIMITS.medicalRecordText,
+                    ),
+                  }
+                : {}),
             }
           : null,
       };

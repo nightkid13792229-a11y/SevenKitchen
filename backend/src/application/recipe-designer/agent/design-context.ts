@@ -7,6 +7,7 @@ import type {
   LegacyOrderComparisonFallback,
   PlanChangeSemanticCandidate,
 } from './design-context.types';
+import { summarizeStructuredLabItems } from '../../../domain/health/structured-lab';
 
 /**
  * 本单设计上下文的纯函数部分（2026-11-19）。
@@ -106,11 +107,17 @@ function formatMedicalSummary(
   rec: AgentDesignContext['medicalRecords'][number] | null | undefined,
 ): string | null {
   if (!rec) return null;
+  const labSummary = summarizeStructuredLabItems(rec.labItems, rec.labValues);
+  const abnormalText =
+    labSummary.abnormalCount > 0 ? labSummary.previewText : '';
   const parts = [
     rec.visitDate ? `日期：${rec.visitDate}` : null,
     rec.status ? `状态：${rec.status}` : null,
     rec.diagnosis ? `诊断：${rec.diagnosis}` : null,
     rec.chiefComplaint ? `主诉：${rec.chiefComplaint}` : null,
+    rec.treatment ? `医嘱：${rec.treatment}` : null,
+    abnormalText ? `异常化验：${abnormalText}` : null,
+    rec.hospitalName ? `医院：${rec.hospitalName}` : null,
     rec.notes ? `备注：${rec.notes}` : null,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join('；') : null;
@@ -120,11 +127,16 @@ function formatCheckupSummary(
   rec: AgentDesignContext['checkupRecords'][number] | null | undefined,
 ): string | null {
   if (!rec) return null;
+  const labSummary = summarizeStructuredLabItems(rec.labItems, rec.labValues);
+  const abnormalText =
+    labSummary.abnormalCount > 0 ? labSummary.previewText : '';
   const parts = [
     rec.checkupDate ? `日期：${rec.checkupDate}` : null,
     rec.checkupType ? `类型：${rec.checkupType}` : null,
     rec.findings ? `结论：${rec.findings}` : null,
+    abnormalText ? `异常化验：${abnormalText}` : null,
     rec.recommendations ? `建议：${rec.recommendations}` : null,
+    rec.hospitalName ? `医院：${rec.hospitalName}` : null,
     rec.notes ? `备注：${rec.notes}` : null,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join('；') : null;

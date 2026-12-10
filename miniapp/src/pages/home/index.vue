@@ -2646,7 +2646,7 @@ defineOptions({
 
 /* ---------- 首页疫苗临期轻提醒条 ---------- */
 .vaccine-home-banner {
-  margin: 0 24rpx 18rpx;
+  margin: 24rpx;
   padding: 18rpx 22rpx;
   border-radius: 22rpx;
   background: #edf7f1;

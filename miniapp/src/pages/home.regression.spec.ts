@@ -549,3 +549,20 @@ describe('home reference price freshness', () => {
     expect(source).toContain('requestSeq !== referencePriceRequestSeq')
   });
 });
+
+describe('home vaccine reminder banner spacing', () => {
+  it('首页疫苗提醒栏顶部和底部都保留与全页一致的 24rpx 标准间距，不紧贴快捷入口卡片', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/pages/home/index.vue'),
+      'utf-8',
+    )
+    const bannerStyleMatch = source.match(/\.vaccine-home-banner\s*\{([^}]*)\}/)
+    expect(bannerStyleMatch).not.toBeNull()
+    const bannerStyle = bannerStyleMatch![1]
+
+    // 上方 .quick-actions 底部 margin 为 0 且带向下阴影，提醒栏自身必须带 24rpx 顶部间距
+    // 且底部与下方板块（试吃装 / 我的狗狗）保持对称 24rpx 节奏
+    expect(bannerStyle).not.toMatch(/margin:\s*0\s+/)
+    expect(bannerStyle).toMatch(/margin:\s*24rpx(?:\s+24rpx(?:\s+24rpx)?)?;/)
+  })
+})

@@ -9,8 +9,12 @@
  *   2. 给 kind：这个分类下的节点，各自挂了几道
  *   3. 给 nodeId：这个节点下的食谱，最多 20 条
  */
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/prisma.service';
+import type {
+  CatalogTaxonomyPanoramaResult,
+  RecipeTaxonomyService,
+} from '../../recipe-taxonomy/recipe-taxonomy.service';
 import {
   buildSeriesReleaseLiveValues,
   parseSeriesReleaseDraft,
@@ -292,9 +296,59 @@ function hasIngredientPurchasePrice(ing: {
 const NODE_LIMIT = 60;
 const SERIES_LIMIT = 20;
 
+export interface CatalogTaxonomyDelegate {
+  getPanorama(): Promise<CatalogTaxonomyPanoramaResult>;
+  replaceSeriesLinks(
+    seriesId: string,
+    nodeIds: string[],
+    actorId: string | null,
+  ): Promise<void>;
+}
+
+export interface CatalogGapAnalysisResult {
+  dimensions: Array<{
+    code: string;
+    name: string;
+    totalLeafCount: number;
+    coveredLeafCount: number;
+    gapLeafCount: number;
+    coveragePercent: number;
+  }>;
+  zeroPublishedLeaves: Array<{
+    id: string;
+    kindCode: string;
+    kindName: string;
+    path: string;
+    definition: string;
+    publishedCount: number;
+    draftCount: number;
+  }>;
+  activeDraftCollisions: Array<{
+    id: string;
+    kindCode: string;
+    path: string;
+    draftCount: number;
+  }>;
+  emptyCrossPairs: Array<{
+    mainProteinId: string;
+    mainProteinName: string;
+    targetKindCode: 'SCENARIO' | 'HEALTH_NEED';
+    targetNodeId: string;
+    targetNodePath: string;
+    targetDefinition: string;
+    publishedPairCount: number;
+    draftPairCount: number;
+  }>;
+  summary: CatalogTaxonomyPanoramaResult['summary'];
+}
+
 @Injectable()
 export class RecipeCatalogPort {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional()
+    private readonly taxonomyService?: CatalogTaxonomyDelegate | RecipeTaxonomyService,
+  ) {}
 
   async read(input: {
     kind?: string;
@@ -1186,6 +1240,194 @@ export class RecipeCatalogPort {
     return {
       ...proposal,
       items: verifiedItems,
+    };
+  }
+
+  /**
+   * 扫描产品线 4 个启用维度的货架覆盖空白、未上架叶子节点（含业务定义）与主蛋白×需求空白交叉组合。
+   */
+  async readCatalogGapAnalysis(): Promise<CatalogGapAnalysisResult> {
+    if (!this.taxonomyService) {
+      throw new AgentToolError(
+        'TOOL_UNAVAILABLE',
+        '当前未注入分类全景服务，无法执行货架空白分析',
+      );
+    }
+    const panorama = await this.taxonomyService.getPanorama();
+    const ACTIVE_CODES = new Set([
+      'MAIN_PROTEIN',
+      'HEALTH_NEED',
+      'SCENARIO',
+      'SEASON',
+    ]);
+    const activeKinds = (panorama.kinds ?? []).filter((k) =>
+      ACTIVE_CODES.has(k.code),
+    );
+
+    const dimensions = activeKinds.map((kind) => {
+      const gapLeafCount = Math.max(0, kind.totalLeafCount - kind.coveredLeafCount);
+      const coveragePercent =
+        kind.totalLeafCount > 0
+          ? Math.round((kind.coveredLeafCount / kind.totalLeafCount) * 100)
+          : 0;
+      return {
+        code: kind.code,
+        name: kind.name,
+        totalLeafCount: kind.totalLeafCount,
+        coveredLeafCount: kind.coveredLeafCount,
+        gapLeafCount,
+        coveragePercent,
+      };
+    });
+
+    const nodePathMap = new Map<string, string>();
+    for (const kind of activeKinds) {
+      const byId = new Map(kind.nodes.map((n) => [n.id, n]));
+      for (const node of kind.nodes) {
+        const parent = node.parentId ? byId.get(node.parentId) : null;
+        nodePathMap.set(
+          node.id,
+          parent ? `${parent.name} / ${node.name}` : node.name,
+        );
+      }
+    }
+
+    const PRIORITY_ORDER: Record<string, number> = {
+      MAIN_PROTEIN: 0,
+      SCENARIO: 1,
+      HEALTH_NEED: 2,
+      SEASON: 3,
+    };
+
+    const leafRows = activeKinds.flatMap((kind) =>
+      kind.nodes
+        .filter((node) => node.isLeaf)
+        .map((node) => ({
+          id: node.id,
+          kindCode: kind.code,
+          kindName: kind.name,
+          name: node.name,
+          path: nodePathMap.get(node.id) ?? node.name,
+          definition: node.definition ?? '',
+          publishedCount: node.publishedCount,
+          draftCount: node.draftCount,
+        })),
+    );
+
+    const zeroPublishedLeaves = leafRows
+      .filter((leaf) => leaf.publishedCount === 0)
+      .sort((a, b) => {
+        const pDiff =
+          (PRIORITY_ORDER[a.kindCode] ?? 9) - (PRIORITY_ORDER[b.kindCode] ?? 9);
+        if (pDiff !== 0) return pDiff;
+        return a.draftCount - b.draftCount;
+      })
+      .slice(0, 30)
+      .map(({ name: _ignored, ...rest }) => rest);
+
+    const activeDraftCollisions = leafRows
+      .filter((leaf) => leaf.draftCount > 0)
+      .sort((a, b) => b.draftCount - a.draftCount)
+      .slice(0, 15)
+      .map((leaf) => ({
+        id: leaf.id,
+        kindCode: leaf.kindCode,
+        path: leaf.path,
+        draftCount: leaf.draftCount,
+      }));
+
+    const proteinLeaves = leafRows
+      .filter((leaf) => leaf.kindCode === 'MAIN_PROTEIN')
+      .slice(0, 8);
+    const targetLeaves = leafRows
+      .filter(
+        (leaf) =>
+          leaf.kindCode === 'SCENARIO' || leaf.kindCode === 'HEALTH_NEED',
+      )
+      .sort((a, b) => a.publishedCount - b.publishedCount)
+      .slice(0, 10);
+
+    const emptyCrossPairs: CatalogGapAnalysisResult['emptyCrossPairs'] = [];
+    for (const target of targetLeaves) {
+      for (const protein of proteinLeaves) {
+        let publishedPairCount = 0;
+        let draftPairCount = 0;
+        for (const row of panorama.series ?? []) {
+          if (
+            row.nodeIdsByKind?.MAIN_PROTEIN === protein.id &&
+            row.nodeIdsByKind?.[target.kindCode] === target.id
+          ) {
+            if (row.businessStatus === 'PUBLIC') publishedPairCount += 1;
+            else draftPairCount += 1;
+          }
+        }
+        if (publishedPairCount === 0) {
+          emptyCrossPairs.push({
+            mainProteinId: protein.id,
+            mainProteinName: protein.name,
+            targetKindCode: target.kindCode as 'SCENARIO' | 'HEALTH_NEED',
+            targetNodeId: target.id,
+            targetNodePath: target.path,
+            targetDefinition: target.definition,
+            publishedPairCount,
+            draftPairCount,
+          });
+        }
+        if (emptyCrossPairs.length >= 16) break;
+      }
+      if (emptyCrossPairs.length >= 16) break;
+    }
+
+    return {
+      dimensions,
+      zeroPublishedLeaves,
+      activeDraftCollisions,
+      emptyCrossPairs,
+      summary: panorama.summary,
+    };
+  }
+
+  /**
+   * 代理修改或挂接当前产品线系列的需求分类（强制复用校验并立刻返回最新生效分类与定义）。
+   */
+  async setSeriesTaxonomy(input: {
+    seriesId: string;
+    nodeIds: string[];
+    reason?: string;
+    actorId?: string | null;
+  }): Promise<{ reason: string; shelfContext: SeriesShelfContext }> {
+    if (!this.taxonomyService) {
+      throw new AgentToolError(
+        'TOOL_UNAVAILABLE',
+        '当前未注入分类写入服务，无法修改需求分类',
+      );
+    }
+    const seriesId = String(input.seriesId ?? '').trim();
+    const nodeIds = [...new Set(input.nodeIds.map((id) => id.trim()).filter(Boolean))];
+    if (!seriesId || nodeIds.length === 0) {
+      throw new AgentToolError(
+        'INVALID_ARGUMENT',
+        'seriesId 与 nodeIds 不能为空',
+      );
+    }
+    try {
+      await this.taxonomyService.replaceSeriesLinks(
+        seriesId,
+        nodeIds,
+        input.actorId ?? null,
+      );
+    } catch (error) {
+      throw new AgentToolError(
+        'INVALID_TAXONOMY_NODES',
+        error instanceof Error ? error.message : '挂接需求分类失败',
+      );
+    }
+    const shelfContext = await this.getSeriesShelfContext(seriesId, {
+      useEffectiveTaxonomy: true,
+    });
+    return {
+      reason: input.reason?.trim() || '按确认方向更新需求分类',
+      shelfContext,
     };
   }
 

@@ -12,8 +12,10 @@
  *    当前草稿已有原料（`itemsCount > 0`），直接进入 `DESIGN / FOOD` 跳过方案与重新选材卡；
  * 4. 场景 3/4（同系列空白阶段复用现有主食骨架）：
  *    同家族有已配阶段 → 场景 3；跨家族仅常规配方（无正式特殊方案）→ 场景 4；均直达 `DESIGN / FOOD`；
- * 5. 场景 1（全新空白通用系列）：
- *    进入 `SELECT`（通用起手提案阶段），按系列是否挂接健康需求节点自动判定 `SPECIAL` / `ROUTINE`。
+ * 5. 场景 1（全新空白通用系列，含 1A 未定分类 / 1B 已带分类）：
+ *    统一进入 `PLAN`（不再进入旧版 `SELECT` 选材卡）：1A 先做货架空白分析并请老板确认后代挂分类，
+ *    1B 先做「主蛋白 × 功能定位 × 货架现状」冲突体检；常规无冲突可直推 `DESIGN / FOOD`，
+ *    特殊需求出方案卡待确认后推进 `DESIGN / FOOD`。
  */
 import {
   getSeriesLifeStageLabel,
@@ -40,12 +42,14 @@ export interface CatalogRoutingInput {
   currentDraftPlanConfirmedAt?: Date | string | null;
   siblingStages: CatalogSeriesSiblingStage[];
   hasHealthNeedTaxonomy?: boolean;
+  hasAnyTaxonomy?: boolean;
 }
 
 export interface CatalogRoutingDecision {
   phase: AgentPhase;
   designStage: AgentDesignStage;
   scenario: 1 | 2 | 3 | 4 | 5;
+  subScenario?: '1A_EMPTY_TAXONOMY' | '1B_HAS_TAXONOMY';
   catalogMode: 'ROUTINE' | 'SPECIAL';
   inheritedPlan: {
     plan: AgentNutritionPlan;
@@ -224,16 +228,25 @@ export function resolveCatalogInitialSessionState(
     };
   }
 
-  // 场景 1：全新空白系列，进入 SELECT 通用起手差异化提案阶段
+  // 场景 1：全新空白系列（1A 未定分类 / 1B 已带分类），统一进入 PLAN 阶段协作
+  const hasAnyTaxonomy = Boolean(
+    input.hasAnyTaxonomy ?? input.hasHealthNeedTaxonomy,
+  );
+  const subScenario: '1A_EMPTY_TAXONOMY' | '1B_HAS_TAXONOMY' = hasAnyTaxonomy
+    ? '1B_HAS_TAXONOMY'
+    : '1A_EMPTY_TAXONOMY';
   return {
-    phase: 'SELECT',
+    phase: 'PLAN',
     designStage: 'FOOD',
     scenario: 1,
+    subScenario,
     catalogMode: input.hasHealthNeedTaxonomy ? 'SPECIAL' : 'ROUTINE',
     inheritedPlan: null,
     crossFamilyPlanSource: null,
-    reason: input.hasHealthNeedTaxonomy
-      ? '全新空白特殊健康需求系列：一次提交「特殊营养约束 + 11 大类差异化食材」合并起手提案'
-      : '全新空白常规通用系列：采用 FEDIAF 通用标准，直接提交「11 大类差异化食材」起手提案',
+    reason: !hasAnyTaxonomy
+      ? '全新空白系列（尚未配置需求分类）：先扫描货架空白推荐 2–3 个立项建议，确认后自动挂接分类并推进设计'
+      : input.hasHealthNeedTaxonomy
+        ? '全新空白特殊健康需求系列：先做主蛋白 × 功能定位冲突体检与专题证据核查，提交营养方案卡待人工确认'
+        : '全新空白常规通用系列（已带分类）：先做主蛋白 × 功能定位冲突体检，无冲突按 FEDIAF 通用标准直接进入配比',
   };
 }

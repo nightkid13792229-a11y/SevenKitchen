@@ -1285,10 +1285,16 @@ export class RecipeDraftPort {
   }
 
   async getAssessmentTargets(): Promise<FediafAssessmentTarget[]> {
+    if (typeof this.designer?.getDraftAssessmentTargets !== 'function') {
+      return [];
+    }
     return this.designer.getDraftAssessmentTargets(this.draftId, this.access);
   }
 
   async getDraftScenario(): Promise<FediafDogScenarioCode | undefined> {
+    if (typeof this.designer?.getDraft !== 'function') {
+      return undefined;
+    }
     const draft = (await this.designer.getDraft(
       this.draftId,
       this.access,

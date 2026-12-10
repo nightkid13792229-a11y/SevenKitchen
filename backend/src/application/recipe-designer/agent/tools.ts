@@ -20,7 +20,7 @@ import {
   executeKnowledgeTool,
 } from '../../knowledge-v3/knowledge-v3.tools';
 import { RecipeDraftPort, type MacroPreviewSummary } from './draft-port';
-import { RecipeCatalogPort } from './catalog-port';
+import { RecipeCatalogPort, type SeriesShelfContext } from './catalog-port';
 import { summarizeKnowledgeOutcome } from './knowledge-tool-bridge';
 import { summarizeDesignContext } from './design-context';
 import { validatePlanConstraintsAgainstFediaf } from './plan-safety-validator';
@@ -188,6 +188,62 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
           },
         },
         required: [],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_catalog_gap_analysis',
+      description:
+        '仅产品线通用食谱使用：扫描全产品线当前启用的 4 个需求分类维度（主蛋白、健康需求、场景、季节）的货架覆盖率、未上架空白叶子节点（含业务定义 definition 与在研草稿防撞数 draftCount）以及空白交叉组合，辅助空白系列立项选品，避开「主蛋白 × 功能定位」冲突。',
+      parameters: NO_ARGS,
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_series_taxonomy',
+      description:
+        '仅产品线通用食谱在常规立项阶段（场景 1A/1B）可用：自动将已确认的 4 维度需求分类叶子节点挂接到当前产品线系列。仅在用户已明确方向或通过 ask 确认后调用，严禁用于绕过跨生命阶段安全门禁。',
+      parameters: {
+        type: 'object',
+        properties: {
+          nodeIds: {
+            type: 'array',
+            items: { type: 'string' },
+            minItems: 1,
+            description:
+              '要挂接到本系列的叶子需求分类节点 ID 列表（每个维度最多 1 个叶子节点，覆盖式生效）',
+          },
+          reason: {
+            type: 'string',
+            maxLength: 500,
+            description: '本次立项定位与分类选择理由',
+          },
+        },
+        required: ['nodeIds', 'reason'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'start_routine_catalog_design',
+      description:
+        '仅产品线（CATALOG）在场景 1A/1B 确认无定位冲突且确认为按 FEDIAF 通用标准配制的常规日常主食时调用（服务端会确定性核验当前系列未挂接 HEALTH_NEED 健康需求分类）。调用后立即推进至 FOOD → SUPPLEMENT 配比并一口气完成整份食谱，不卡方案卡。',
+      parameters: {
+        type: 'object',
+        properties: {
+          reason: {
+            type: 'string',
+            maxLength: 500,
+            description: '说明为何判定为按 FEDIAF 通用标准直接开配的常规主食',
+          },
+        },
+        required: ['reason'],
         additionalProperties: false,
       },
     },
@@ -653,7 +709,6 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
   PROPOSE_PLAN_TOOL,
   PROPOSE_SELECTION_TOOL,
   PROPOSE_SUPPLEMENT_TOOL,
-  PROPOSE_CATALOG_STARTER_TOOL,
   RECORD_WORKING_TARGETS_TOOL,
   REVISE_PLAN_TOOL,
   REOPEN_SELECTION_TOOL,
@@ -730,8 +785,12 @@ export interface ToolExecutionContext {
   workingTargets?: AgentPlanConstraint[] | null;
   /** 当前所处设计阶段（ORDER 模式下区分 FOOD / SUPPLEMENT）。 */
   designStage?: 'FOOD' | 'SUPPLEMENT' | null;
-  /** 产品线系列 ID（供 read_catalog_ingredient_stats 查询同分类在架竞品）。 */
+  /** 产品线系列 ID（供 read_catalog_ingredient_stats / set_series_taxonomy 查询或挂接）。 */
   seriesId?: string | null;
+  /** 当前操作人 ID（供 set_series_taxonomy 记录操作归属）。 */
+  actorId?: string | null;
+  /** set_series_taxonomy 成功后回调通知（可选）。 */
+  onTaxonomyChanged?: (links: SeriesShelfContext['links']) => void;
   /** 当前业务流（ORDER / CATALOG） */
   flow?: 'ORDER' | 'CATALOG';
   /** 当前草稿生命阶段（可选覆盖，未传时由 port.getDraftScenario 读取） */
@@ -881,6 +940,86 @@ export async function executeTool(
       case 'read_draft': {
         const summary = await context.port.readDraft();
         return ok(summary, summarizeDraft(summary));
+      }
+
+      case 'read_catalog_gap_analysis': {
+        if (context.port?.designMode && context.port.designMode !== 'CATALOG') {
+          return fail('WRONG_FLOW', '仅产品线通用食谱可使用货架空白分析');
+        }
+        const gap = await context.catalog.readCatalogGapAnalysis();
+        const dimSummary = gap.dimensions
+          .map(
+            (d) =>
+              `${d.name}(${d.coveredLeafCount}/${d.totalLeafCount}, 缺口${d.gapLeafCount})`,
+          )
+          .join('、');
+        return ok(
+          gap,
+          `4 维度覆盖率：${dimSummary}；未上架空白叶子 ${gap.zeroPublishedLeaves.length} 个、空白交叉组合 ${gap.emptyCrossPairs.length} 组`,
+        );
+      }
+
+      case 'set_series_taxonomy': {
+        if (context.port?.designMode === 'ORDER') {
+          return fail('WRONG_FLOW', '定制食谱不支持挂接货架分类');
+        }
+        const seriesId = context.seriesId?.trim();
+        if (!seriesId) {
+          return fail('INVALID_ARGUMENT', '缺少产品线系列 ID，无法挂接分类');
+        }
+        const rawNodeIds = Array.isArray(args.nodeIds)
+          ? args.nodeIds
+              .filter((id): id is string => typeof id === 'string')
+              .map((id) => id.trim())
+              .filter(Boolean)
+          : [];
+        if (rawNodeIds.length === 0) {
+          return fail('INVALID_ARGUMENT', 'nodeIds 至少提供 1 个需求分类叶子节点 ID');
+        }
+        const reason = readText(args.reason) ?? '按确认方向挂接需求分类';
+        const result = await context.catalog.setSeriesTaxonomy({
+          seriesId,
+          nodeIds: rawNodeIds,
+          reason,
+          actorId: context.actorId ?? null,
+        });
+        context.onTaxonomyChanged?.(result.shelfContext.links);
+        const linkText = result.shelfContext.links
+          .map((l) => `${l.kindName}=${l.nodePath}`)
+          .join('；');
+        return ok(
+          result,
+          `已自动挂接 ${result.shelfContext.links.length} 个需求分类：${linkText || '（空）'}`,
+        );
+      }
+
+      case 'start_routine_catalog_design': {
+        if (context.port?.designMode === 'ORDER') {
+          return fail('WRONG_FLOW', '定制食谱请按方案确认流程推进');
+        }
+        const seriesId = context.seriesId?.trim();
+        if (!seriesId) {
+          return fail('INVALID_ARGUMENT', '缺少产品线系列 ID，无法核验需求分类');
+        }
+        const shelfContext = await context.catalog.getSeriesShelfContext(
+          seriesId,
+          { useEffectiveTaxonomy: true },
+        );
+        if (shelfContext.hasHealthNeed) {
+          return fail(
+            'HEALTH_NEED_REQUIRES_PLAN',
+            '当前系列仍挂接了 HEALTH_NEED（健康需求）分类，不能跳过方案直接开配。如果确实要按 FEDIAF 通用标准配，请先用 set_series_taxonomy 调整或移除健康需求标签，或用 propose_plan 提交含 0 条数值约束与非数值指引的轻量方案卡待确认。',
+          );
+        }
+        const reason = readText(args.reason) ?? '按 FEDIAF 通用标准直接开配常规主食';
+        return ok(
+          {
+            started: true,
+            reason,
+            effectiveTaxonomyLinks: shelfContext.links,
+          },
+          `已核验无健康需求冲突（${reason}），立即按 FEDIAF 通用标准进入产品线配比（FOOD → SUPPLEMENT）并一口气完成。`,
+        );
       }
 
       case 'read_taxonomy': {

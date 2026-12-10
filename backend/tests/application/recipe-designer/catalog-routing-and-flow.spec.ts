@@ -7,6 +7,8 @@ import {
 } from '../../../src/application/recipe-designer/agent/phase-policy';
 import { loadSkillsForPhase } from '../../../src/application/recipe-designer/agent/skill-loader';
 import { buildSessionStateMessages } from '../../../src/application/recipe-designer/agent/session-state';
+import { RecipeCatalogPort } from '../../../src/application/recipe-designer/agent/catalog-port';
+import { executeTool } from '../../../src/application/recipe-designer/agent/tools';
 import { RecipeAgentService } from '../../../src/application/recipe-designer/agent/recipe-agent.service';
 import * as deepseekChat from '../../../src/application/recipe-designer/deepseek-tools-chat';
 
@@ -34,8 +36,8 @@ describe('Task 5: CATALOG 5-Scenario Routing, Cross-Family Gate & FOOD -> SUPPLE
   });
 
   describe('resolveCatalogInitialSessionState (pure router · Scenarios 1-5)', () => {
-    it('Scenario 1: blank series routes to SELECT starter proposal with catalogs tools & recipe-catalog-starter skill', () => {
-      const decision = resolveCatalogInitialSessionState({
+    it('Scenario 1A & 1B: routes blank catalog series (with or without taxonomy) to PLAN instead of SELECT, exposing gap/taxonomy/routine tools without propose_catalog_starter', () => {
+      const noTax = resolveCatalogInitialSessionState({
         currentDraftId: 'draft-adult',
         currentLifeStage: 'HIGH_ACTIVITY_ADULT',
         currentDraftItemsCount: 0,
@@ -49,44 +51,55 @@ describe('Task 5: CATALOG 5-Scenario Routing, Cross-Family Gate & FOOD -> SUPPLE
           },
         ],
         hasHealthNeedTaxonomy: false,
+        hasAnyTaxonomy: false,
       });
 
-      expect(decision.scenario).toBe(1);
-      expect(decision.phase).toBe('SELECT');
-      expect(decision.designStage).toBe('FOOD');
-      expect(decision.catalogMode).toBe('ROUTINE');
-      expect(decision.inheritedPlan).toBeNull();
-      expect(decision.crossFamilyPlanSource).toBeNull();
+      expect(noTax.scenario).toBe(1);
+      expect(noTax.subScenario).toBe('1A_EMPTY_TAXONOMY');
+      expect(noTax.phase).toBe('PLAN');
+      expect(noTax.designStage).toBe('FOOD');
+      expect(noTax.catalogMode).toBe('ROUTINE');
+      expect(noTax.inheritedPlan).toBeNull();
+      expect(noTax.crossFamilyPlanSource).toBeNull();
 
-      const starterTools = toolsForPhase('SELECT', 'CATALOG').map(
-        (t) => t.function.name,
-      );
-      expect(starterTools).toContain('read_catalog_ingredient_stats');
-      expect(starterTools).toContain('propose_catalog_starter');
-      expect(starterTools).toContain('find_food');
-      expect(starterTools).toContain('kb_find');
-      expect(starterTools).toContain('kb_read');
-      expect(starterTools).not.toContain('edit_recipe');
-      expect(starterTools).not.toContain('propose_plan');
-      expect(starterTools).not.toContain('propose_selection');
-
-      const starterSkill = loadSkillsForPhase('SELECT', 'CATALOG');
-      expect(starterSkill).toContain('recipe-catalog-starter');
-      expect(starterSkill).not.toContain('# recipe-selection');
-    });
-
-    it('Scenario 1 SPECIAL: blank series with HEALTH_NEED taxonomy marks catalogMode=SPECIAL while keeping SELECT starter stage', () => {
-      const decision = resolveCatalogInitialSessionState({
+      const withTax = resolveCatalogInitialSessionState({
         currentDraftId: 'draft-adult',
         currentLifeStage: 'HIGH_ACTIVITY_ADULT',
         currentDraftItemsCount: 0,
         siblingStages: [],
         hasHealthNeedTaxonomy: true,
+        hasAnyTaxonomy: true,
       });
 
-      expect(decision.scenario).toBe(1);
-      expect(decision.phase).toBe('SELECT');
-      expect(decision.catalogMode).toBe('SPECIAL');
+      expect(withTax.scenario).toBe(1);
+      expect(withTax.subScenario).toBe('1B_HAS_TAXONOMY');
+      expect(withTax.phase).toBe('PLAN');
+      expect(withTax.catalogMode).toBe('SPECIAL');
+
+      const planTools = toolsForPhase('PLAN', 'CATALOG', 'FOOD', {
+        catalogScenario: 1,
+      }).map((t) => t.function.name);
+      expect(planTools).toContain('read_catalog_gap_analysis');
+      expect(planTools).toContain('set_series_taxonomy');
+      expect(planTools).toContain('start_routine_catalog_design');
+      expect(planTools).toContain('academic_web_search');
+      expect(planTools).toContain('academic_web_read');
+      expect(planTools).toContain('read_catalog_ingredient_stats');
+      expect(planTools).toContain('propose_plan');
+      expect(planTools).toContain('kb_find');
+      expect(planTools).not.toContain('propose_catalog_starter');
+      expect(planTools).not.toContain('edit_recipe');
+    });
+
+    it('hard-excludes set_series_taxonomy and start_routine_catalog_design during Scenario 5 cross-family gate', () => {
+      const names = toolsForPhase('PLAN', 'CATALOG', 'FOOD', {
+        catalogScenario: 5,
+      }).map((t) => t.function.name);
+      expect(names).not.toContain('set_series_taxonomy');
+      expect(names).not.toContain('start_routine_catalog_design');
+      expect(names).toContain('propose_plan');
+      expect(names).toContain('read_series_stages');
+      expect(names).toContain('academic_web_search');
     });
 
     it('Scenario 2 (Review Focus #1): existing recipe with 16 items & no special plan skips PLAN/SELECT into DESIGN/FOOD with record_working_targets', () => {
@@ -626,6 +639,22 @@ describe('Task 5: CATALOG 5-Scenario Routing, Cross-Family Gate & FOOD -> SUPPLE
           },
         ]),
         updateDraftItem: jest.fn().mockResolvedValue({}),
+        assessNutritionItemsForAgent: jest.fn().mockResolvedValue({
+          contentRevision: 1,
+          totalWeightG: 300,
+          assessment: {
+            totalEnergyKcal: 500,
+            totalDryMatterG: 90,
+            macroMetrics: {
+              crudeProtein: { total: 35, dryMatterPercent: 35 },
+              fat: { total: 18, dryMatterPercent: 18 },
+              fiber: { total: 3, dryMatterPercent: 3 },
+              carbohydrate: { total: 20, dryMatterPercent: 20 },
+            },
+            groupedEntries: [],
+          },
+        }),
+        getDraftAssessmentTargets: jest.fn().mockResolvedValue([]),
         assessDraftForAgent: jest.fn().mockResolvedValue({
           contentRevision: 6,
           allergenWarnings: [],
@@ -1244,6 +1273,490 @@ describe('Task 5: CATALOG 5-Scenario Routing, Cross-Family Gate & FOOD -> SUPPLE
         'PLAN',
         'FOOD',
         null,
+      );
+    });
+  });
+
+  describe('Task 6: read_catalog_gap_analysis, set_series_taxonomy, start_routine_catalog_design & 0-constraint propose_plan', () => {
+    it('readCatalogGapAnalysis aggregates 4 active dimensions, zero-published leaves with definition, and empty cross-pairs', async () => {
+      const taxonomyService = {
+        getPanorama: jest.fn().mockResolvedValue({
+          kinds: [
+            {
+              id: 'k-mp',
+              code: 'MAIN_PROTEIN',
+              name: '主蛋白',
+              sort: 1,
+              totalLeafCount: 2,
+              coveredLeafCount: 1,
+              nodes: [
+                { id: 'mp-duck', parentId: null, name: '鸭肉', definition: '凉性低敏禽肉', sort: 1, isLeaf: true, publishedCount: 1, draftCount: 0 },
+                { id: 'mp-venison', parentId: null, name: '鹿肉', definition: '新奇红肉', sort: 2, isLeaf: true, publishedCount: 0, draftCount: 1 },
+              ],
+            },
+            {
+              id: 'k-hn',
+              code: 'HEALTH_NEED',
+              name: '健康需求',
+              sort: 2,
+              totalLeafCount: 2,
+              coveredLeafCount: 1,
+              nodes: [
+                { id: 'hn-parent', parentId: null, name: '皮肤毛发', definition: '', sort: 1, isLeaf: false, publishedCount: 1, draftCount: 0 },
+                { id: 'hn-tear', parentId: 'hn-parent', name: '泪痕/红胡子', definition: '毛发氧化友好，卟啉分泌友好', sort: 2, isLeaf: true, publishedCount: 0, draftCount: 0 },
+                { id: 'hn-wt', parentId: null, name: '肥胖减重', definition: '低脂高饱腹', sort: 3, isLeaf: true, publishedCount: 1, draftCount: 0 },
+              ],
+            },
+            {
+              id: 'k-sc',
+              code: 'SCENARIO',
+              name: '场景',
+              sort: 3,
+              totalLeafCount: 1,
+              coveredLeafCount: 1,
+              nodes: [
+                { id: 'sc-daily', parentId: null, name: '日常主食', definition: '日常全价维持', sort: 1, isLeaf: true, publishedCount: 1, draftCount: 0 },
+              ],
+            },
+            {
+              id: 'k-sn',
+              code: 'SEASON',
+              name: '季节',
+              sort: 4,
+              totalLeafCount: 1,
+              coveredLeafCount: 0,
+              nodes: [
+                { id: 'sn-all', parentId: null, name: '四季通用', definition: '全年适口稳定', sort: 1, isLeaf: true, publishedCount: 0, draftCount: 0 },
+              ],
+            },
+            {
+              id: 'k-retired',
+              code: 'CRAFT',
+              name: '工艺',
+              sort: 99,
+              totalLeafCount: 1,
+              coveredLeafCount: 0,
+              nodes: [
+                { id: 'c-1', parentId: null, name: '低温慢煮', definition: '', sort: 1, isLeaf: true, publishedCount: 0, draftCount: 0 },
+              ],
+            },
+          ],
+          summary: {
+            publishedSeriesTotal: 1,
+            draftSeriesTotal: 1,
+            unclassifiedPublishedCount: 0,
+            unclassifiedDraftCount: 0,
+          },
+          series: [
+            {
+              seriesId: 's-pub',
+              name: '鸭肉减重',
+              businessStatus: 'PUBLIC',
+              nodeIdsByKind: { MAIN_PROTEIN: 'mp-duck', HEALTH_NEED: 'hn-wt', SCENARIO: 'sc-daily' },
+              mainProteins: ['鸭肉'],
+              mainCarbs: ['藜麦'],
+              hasDraftTaxonomy: false,
+            },
+          ],
+        }),
+        replaceSeriesLinks: jest.fn(),
+      };
+
+      const port = new RecipeCatalogPort({} as any, taxonomyService as any);
+      const outcome = await executeTool(
+        'read_catalog_gap_analysis',
+        {},
+        {
+          port: { designMode: 'CATALOG' } as any,
+          catalog: port,
+          knowledge: {} as any,
+          onAsk: jest.fn(),
+        },
+      );
+
+      expect(outcome.ok).toBe(true);
+      const data = outcome.data as any;
+      expect(data.dimensions.map((d: any) => d.code)).toEqual([
+        'MAIN_PROTEIN',
+        'HEALTH_NEED',
+        'SCENARIO',
+        'SEASON',
+      ]);
+      expect(data.zeroPublishedLeaves).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'hn-tear',
+            path: '皮肤毛发 / 泪痕/红胡子',
+            definition: '毛发氧化友好，卟啉分泌友好',
+          }),
+          expect.objectContaining({
+            id: 'mp-venison',
+            draftCount: 1,
+          }),
+        ]),
+      );
+      expect(data.emptyCrossPairs).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            mainProteinId: 'mp-duck',
+            targetNodeId: 'hn-tear',
+          }),
+        ]),
+      );
+    });
+
+    it('set_series_taxonomy delegates to replaceSeriesLinks, returns refreshed shelfContext, and revertRun leaves series taxonomy untouched', async () => {
+      const replaceSeriesLinks = jest.fn().mockResolvedValue(undefined);
+      const taxonomyService = {
+        getPanorama: jest.fn(),
+        replaceSeriesLinks,
+      };
+      const prismaMock: any = {
+        recipeSeriesTaxonomy: {
+          findMany: jest
+            .fn()
+            .mockResolvedValueOnce([
+              {
+                node: {
+                  id: 'mp-duck',
+                  name: '鸭肉',
+                  definition: '凉性禽肉',
+                  parent: null,
+                  kind: { id: 'k-mp', code: 'MAIN_PROTEIN', name: '主蛋白' },
+                },
+              },
+            ])
+            .mockResolvedValueOnce([]),
+        },
+        recipeSeries: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'series-1',
+            businessStatus: 'DRAFT',
+            releaseDraft: null,
+          }),
+        },
+      };
+      const port = new RecipeCatalogPort(prismaMock, taxonomyService as any);
+      const onTaxonomyChanged = jest.fn();
+      const outcome = await executeTool(
+        'set_series_taxonomy',
+        { nodeIds: ['mp-duck'], reason: '按老板确认方向挂接主蛋白鸭肉' },
+        {
+          port: { designMode: 'CATALOG' } as any,
+          catalog: port,
+          knowledge: {} as any,
+          seriesId: 'series-1',
+          actorId: 'staff-1',
+          onTaxonomyChanged,
+          onAsk: jest.fn(),
+        },
+      );
+
+      expect(outcome.ok).toBe(true);
+      expect(replaceSeriesLinks).toHaveBeenCalledWith(
+        'series-1',
+        ['mp-duck'],
+        'staff-1',
+      );
+      expect(onTaxonomyChanged).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ nodeId: 'mp-duck', definition: '凉性禽肉' }),
+        ]),
+      );
+
+      // Verify revertRun ONLY restores draft snapshot and never calls replaceSeriesLinks
+      const agent = Object.create(RecipeAgentService.prototype) as any;
+      agent.taxonomyService = taxonomyService;
+      agent.designer = {
+        getDraft: jest.fn().mockResolvedValue({ id: 'draft-1', contentRevision: 5 }),
+        restoreFromAgentSnapshot: jest.fn().mockResolvedValue({ contentRevision: 6 }),
+      };
+      agent.prisma = {
+        recipeDesignAgentSession: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'sess-1',
+            designRecipeId: 'draft-1',
+            status: 'WAITING_USER',
+          }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        recipeDesignAgentSnapshot: {
+          findFirst: jest.fn().mockResolvedValue({
+            snapshot: {
+              runStartRevision: 4,
+              runEndRevision: 5,
+              draft: { id: 'draft-1', items: [] },
+            },
+          }),
+        },
+        recipeDesignAgentMessage: {
+          count: jest.fn().mockResolvedValue(1),
+          create: jest.fn().mockResolvedValue({ id: 'm-rev' }),
+        },
+      };
+      await agent.revertRun('sess-1', { userId: 'staff-1', role: 'STAFF' });
+      expect(replaceSeriesLinks).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects start_routine_catalog_design when HEALTH_NEED taxonomy is still linked', async () => {
+      const outcome = await executeTool(
+        'start_routine_catalog_design',
+        { reason: '直接按常规配' },
+        {
+          port: { designMode: 'CATALOG' } as any,
+          catalog: {
+            getSeriesShelfContext: jest.fn().mockResolvedValue({
+              hasHealthNeed: true,
+              links: [{ kindCode: 'HEALTH_NEED', nodeId: 'hn-1', nodePath: '挑食' }],
+              peersByNode: [],
+            }),
+          } as any,
+          knowledge: {} as any,
+          seriesId: 'series-1',
+          onAsk: jest.fn(),
+        },
+      );
+      expect(outcome.ok).toBe(false);
+      expect(outcome.error?.code).toBe('HEALTH_NEED_REQUIRES_PLAN');
+    });
+
+    it('allows propose_plan with empty constraints[] + nonNutrient[] for zero-numeric functional needs (Review Focus #5)', async () => {
+      const outcome = await executeTool(
+        'propose_plan',
+        {
+          summary: '泪痕与红胡子护理常规方案（按 FEDIAF 通用标准）',
+          rationale: '核心判断：减少外源致染色香料。\n\n关键取舍：维持全价常规营养标准。',
+          constraints: [],
+          nonNutrient: [
+            {
+              key: 'stainAvoidance',
+              label: '减少致染色成分',
+              value: '避开姜黄粉与甜菜色素等外源染色食材',
+              sourceType: 'ACADEMIC_WEB',
+              sourceUrl: 'https://pubmed.ncbi.nlm.nih.gov/12345678/',
+              hard: true,
+            },
+          ],
+        },
+        {
+          port: {
+            designMode: 'CATALOG',
+            getAssessmentTargets: jest.fn().mockResolvedValue([]),
+          } as any,
+          catalog: {} as any,
+          knowledge: {} as any,
+          verifiedAcademicUrls: new Set(['https://pubmed.ncbi.nlm.nih.gov/12345678/']),
+          onAsk: jest.fn(),
+        },
+      );
+      expect(outcome.ok).toBe(true);
+      expect((outcome.data as any).constraints).toEqual([]);
+      expect((outcome.data as any).nonNutrient).toHaveLength(1);
+    });
+
+    it('transitions PLAN -> DESIGN/FOOD inside the SAME run() loop when start_routine_catalog_design succeeds', async () => {
+      const service = Object.create(RecipeAgentService.prototype) as any;
+      service.active = new Set(['draft-1']);
+      service.stopped = new Set();
+      service.logger = { warn: jest.fn(), log: jest.fn() };
+      service.providerConfig = {
+        getEnabledDeepSeekRuntimeConfig: jest.fn().mockResolvedValue({
+          baseUrl: 'https://mock',
+          model: 'deepseek-chat',
+          apiKey: 'sk-test',
+          requestTimeoutMs: 5000,
+        }),
+      };
+      service.designer = {
+        getDraft: jest.fn().mockResolvedValue({
+          id: 'draft-1',
+          name: '空白日常系列',
+          fediafDogScenario: 'ADULT_MER_110',
+          contentRevision: 1,
+          seriesId: 'series-1',
+          series: { id: 'series-1', designMode: 'CATALOG' },
+          items: [{ id: 'i-1', name: '鸭胸肉', type: 'FOOD', weightG: 300, nutritionFoodId: 'nf-1', supplementTargets: [] }],
+        }),
+        getAgentDesignContext: jest.fn().mockResolvedValue({
+          mode: 'CATALOG',
+          series: { id: 'series-1', name: '鸭肉日常' },
+          fediafDogScenario: 'ADULT_MER_110',
+          counts: { medicalRecords: 0, checkupRecords: 0, allergyRecords: 0, allergyReports: 0, weightRecords: 0, attachments: 0, images: 0 },
+          attachments: [],
+          missing: [],
+          lastConfirmedOrderPlan: null,
+        }),
+        updateDraftItem: jest.fn().mockResolvedValue({}),
+        assessNutritionItemsForAgent: jest.fn().mockResolvedValue({
+          contentRevision: 1,
+          totalWeightG: 300,
+          assessment: {
+            totalEnergyKcal: 500,
+            totalDryMatterG: 90,
+            macroMetrics: {
+              crudeProtein: { total: 35, dryMatterPercent: 35 },
+              fat: { total: 18, dryMatterPercent: 18 },
+              fiber: { total: 3, dryMatterPercent: 3 },
+              carbohydrate: { total: 20, dryMatterPercent: 20 },
+            },
+            groupedEntries: [],
+          },
+        }),
+        getDraftAssessmentTargets: jest.fn().mockResolvedValue([]),
+        assessDraftForAgent: jest.fn().mockResolvedValue({
+          contentRevision: 2,
+          allergenWarnings: [],
+          assessment: { isCompliant: true, summary: { compliantCount: 30, deficientCount: 0, excessCount: 0, missingDataCount: 0 }, groupedEntries: [] },
+        }),
+        getDraftLaunchReadiness: jest.fn().mockResolvedValue({ canPublish: true, blockers: [], warnings: [] }),
+        invalidateNutritionReport: jest.fn(),
+      };
+      const sessionRow: any = {
+        id: 'sess-1',
+        status: 'RUNNING',
+        phase: 'PLAN',
+        designStage: 'FOOD',
+        plan: null,
+        planConfirmedAt: null,
+        selection: null,
+        selectionConfirmedAt: null,
+        supplementProposal: null,
+        workingTargets: [],
+      };
+      service.prisma = {
+        recipeDesignAgentSession: {
+          findUnique: jest.fn().mockResolvedValue(sessionRow),
+          update: jest.fn().mockImplementation(async ({ data }: any) => {
+            Object.assign(sessionRow, data);
+            return sessionRow;
+          }),
+        },
+        recipeDesignAgentMessage: {
+          findMany: jest.fn().mockResolvedValue([]),
+          count: jest.fn().mockResolvedValue(0),
+          create: jest.fn().mockResolvedValue({ id: 'm-1' }),
+        },
+        designRecipe: {
+          findUnique: jest.fn().mockResolvedValue({ seriesId: 'series-1' }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+        recipeSeriesTaxonomy: { findMany: jest.fn().mockResolvedValue([]) },
+        recipeSeries: { findUnique: jest.fn().mockResolvedValue({ businessStatus: 'DRAFT', releaseDraft: null }) },
+      };
+
+      const seenToolsPerTurn: string[][] = [];
+      let turn = 0;
+      jest
+        .spyOn(deepseekChat, 'callDeepSeekTools')
+        .mockImplementation(async (req: any) => {
+          turn += 1;
+          seenToolsPerTurn.push((req.tools ?? []).map((t: any) => t.function.name));
+          if (turn === 1) {
+            return {
+              content: '',
+              toolCalls: [{ id: 'c1', type: 'function', function: { name: 'read_design_context', arguments: '{}' } }],
+              usage: { promptTokens: 10, completionTokens: 5 },
+            };
+          }
+          if (turn === 2) {
+            return {
+              content: '',
+              toolCalls: [{ id: 'c2', type: 'function', function: { name: 'start_routine_catalog_design', arguments: '{"reason":"日常鸭肉主食无健康需求冲突"}' } }],
+              usage: { promptTokens: 10, completionTokens: 5 },
+            };
+          }
+          if (turn === 3) {
+            expect(seenToolsPerTurn[2]).toContain('edit_recipe');
+            expect(seenToolsPerTurn[2]).toContain('finish_food_stage');
+            return {
+              content: '',
+              toolCalls: [{ id: 'c3', type: 'function', function: { name: 'finish_food_stage', arguments: '{"summary":"主食材宏量已达标"}' } }],
+              usage: { promptTokens: 10, completionTokens: 5 },
+            };
+          }
+          if (turn === 4) {
+            expect(seenToolsPerTurn[3]).toContain('assess');
+            expect(seenToolsPerTurn[3]).toContain('finish');
+            return {
+              content: '',
+              toolCalls: [{ id: 'c4', type: 'function', function: { name: 'finish', arguments: '{"summary":"常规鸭肉主食已完成配比与补剂闭环"}' } }],
+              usage: { promptTokens: 10, completionTokens: 5 },
+            };
+          }
+          return { content: 'done', toolCalls: [], usage: { promptTokens: 1, completionTokens: 1 } };
+        });
+
+      await service.run(
+        'sess-1',
+        'draft-1',
+        { userId: 'staff-1', role: 'STAFF' },
+        '做一款鸭肉日常主食',
+        'CATALOG',
+        'PLAN',
+        'FOOD',
+        {
+          phase: 'PLAN',
+          designStage: 'FOOD',
+          scenario: 1,
+          subScenario: '1B_HAS_TAXONOMY',
+          catalogMode: 'ROUTINE',
+          inheritedPlan: null,
+          crossFamilyPlanSource: null,
+          reason: 'routine',
+        },
+      );
+
+      expect(turn).toBe(4);
+      expect(seenToolsPerTurn[1]).toContain('start_routine_catalog_design');
+      expect(seenToolsPerTurn[2]).toContain('edit_recipe');
+      expect(seenToolsPerTurn[3]).toContain('assess');
+      expect(sessionRow.phase).toBe('DESIGN');
+      expect(sessionRow.status).toBe('COMPLETED');
+    });
+
+    it('confirmPlan in CATALOG PLAN mode transitions to DESIGN/FOOD and prompts continuous FOOD -> SUPPLEMENT -> finish pass', async () => {
+      const service = Object.create(RecipeAgentService.prototype) as any;
+      service.active = new Set();
+      service.designer = {
+        getDraft: jest.fn().mockResolvedValue({
+          id: 'draft-1',
+          seriesId: 'series-1',
+          series: { id: 'series-1', designMode: 'CATALOG' },
+          items: [],
+        }),
+      };
+      service.prisma = {
+        recipeDesignAgentSession: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'sess-1',
+            phase: 'PLAN',
+            status: 'WAITING_USER',
+            plan: { summary: '低敏方案', constraints: [], nonNutrient: [] },
+            planConfirmedAt: null,
+          }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        recipeDesignAgentMessage: {
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+      };
+      service.invalidateDraftNutritionReport = jest.fn().mockResolvedValue(undefined);
+      service.recordUserActionMessage = jest.fn().mockResolvedValue(undefined);
+      service.startOrQueue = jest.fn().mockResolvedValue(undefined);
+
+      const res = await service.confirmPlan(
+        'draft-1',
+        { userId: 'staff-1', role: 'STAFF' },
+        'APPROVE',
+      );
+
+      expect(res).toEqual({ phase: 'DESIGN' });
+      expect(service.startOrQueue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          draftId: 'draft-1',
+          silent: true,
+          message: expect.stringMatching(/read_catalog_ingredient_stats.*finish_food_stage.*solve_supplements.*finish/s),
+        }),
       );
     });
   });

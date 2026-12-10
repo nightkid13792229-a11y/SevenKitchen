@@ -37,6 +37,7 @@ export interface SessionStateContextOptions {
   phase?: AgentPhase;
   designStage?: AgentDesignStage | null;
   catalogMode?: 'ROUTINE' | 'SPECIAL';
+  subScenario?: '1A_EMPTY_TAXONOMY' | '1B_HAS_TAXONOMY';
   crossFamilyPlanSource?: {
     draftId: string;
     stage: string;
@@ -130,7 +131,29 @@ export function buildSessionStateMessages(
     const src = options.crossFamilyPlanSource;
     messages.push({
       role: 'system',
-      content: `【跨生命阶段安全门禁提醒】检测到同系列「${src.stageLabel}」存在已确认的特殊健康需求方案（JSON：\n${stringifyState(src.plan)}）。由于当前目标草稿跨越了「成年犬 ↔ 幼犬/繁殖期」家族边界，严禁静默套用成年犬限蛋白/限磷/限脂临床上限；请先结合当前生命阶段 FEDIAF 下限逐条核查冲突，再用 propose_plan 提交适配当前阶段的营养方案等待人工确认。`,
+      content: `【跨生命阶段安全门禁提醒】检测到同系列「${src.stageLabel}」存在已确认的特殊健康需求方案（JSON：\n${stringifyState(src.plan)}）。由于当前目标草稿跨越了「成年犬 ↔ 幼犬/繁殖期」家族边界，严禁静默套用成年犬限蛋白/限磷/限脂临床上限，也禁止改挂需求分类或跳过确认直推开配；请先结合当前生命阶段 FEDIAF 下限逐条核查冲突，再用 propose_plan 提交适配当前阶段的营养方案等待人工确认。`,
+    });
+  } else if (
+    options?.flow === 'CATALOG' &&
+    options?.phase === 'PLAN' &&
+    !state.plan &&
+    options?.subScenario === '1A_EMPTY_TAXONOMY'
+  ) {
+    messages.push({
+      role: 'system',
+      content:
+        '当前产品线处于场景 1A（全新空白系列，尚未设置任何需求分类）。请先调用 read_catalog_gap_analysis 扫描 4 个启用维度的货架空白与在研草稿防撞信息，结合避开「主蛋白 × 功能定位」冲突的原则给出 2–3 个优先立项建议并通过 ask 请老板选择确认，再调用 set_series_taxonomy 自动挂接分类（若老板首句已明确完整定位可直接确认/挂接）。',
+    });
+  } else if (
+    options?.flow === 'CATALOG' &&
+    options?.phase === 'PLAN' &&
+    !state.plan &&
+    options?.subScenario === '1B_HAS_TAXONOMY'
+  ) {
+    messages.push({
+      role: 'system',
+      content:
+        '当前产品线处于场景 1B（全新空白系列，已带需求分类）。请先阅读本系列已生效分类（含节点业务定义 definition）并做「主蛋白 × 功能定位 × 货架现状」冲突体检：若存在冲突先用 ask 沟通并可代为调用 set_series_taxonomy 修改；无冲突且属于常规日常主食（未挂健康需求且无特殊约束）请调 start_routine_catalog_design 一口气进入配比；若有特殊健康/功能需求则先查本地知识库（必要时学术联网兜底）后调用 propose_plan 提交营养方案。',
     });
   }
 

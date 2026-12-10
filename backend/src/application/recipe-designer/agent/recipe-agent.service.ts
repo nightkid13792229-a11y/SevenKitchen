@@ -123,6 +123,7 @@ import {
   collectKnowledgeCitationIds,
   collectVerifiedAcademicUrls,
 } from './citation-audit';
+import { RecipeTaxonomyService } from '../../recipe-taxonomy/recipe-taxonomy.service';
 import { AcademicWebSearchService } from './academic-web-search.service';
 import { loadSkillsForPhase } from './skill-loader';
 import {
@@ -207,7 +208,20 @@ export class RecipeAgentService implements OnModuleInit {
     private readonly productionStepsService?: RecipeProductionStepsService,
     @Optional()
     private readonly academicSearch?: AcademicWebSearchService,
+    @Optional()
+    private readonly taxonomyService?: RecipeTaxonomyService,
   ) {}
+
+  private resolveTaxonomyService(): RecipeTaxonomyService | undefined {
+    if (this.taxonomyService) return this.taxonomyService;
+    if (
+      typeof this.prisma?.recipeTaxonomyKind?.findMany === 'function' &&
+      typeof this.prisma?.recipeTaxonomyNode?.findMany === 'function'
+    ) {
+      return new RecipeTaxonomyService(this.prisma);
+    }
+    return undefined;
+  }
 
   private resolveAcademicSearch(): AcademicWebSearchService {
     if (this.academicSearch) return this.academicSearch;
@@ -279,15 +293,25 @@ export class RecipeAgentService implements OnModuleInit {
           existing.phase === 'SELECT')
           ? await this.resolveCatalogContextForDraft(draft, existing ?? null)
           : null;
-      const initialRouting = !existing ? catalogContext?.routing ?? null : null;
+      const initialRouting =
+        flow === 'CATALOG' ? (catalogContext?.routing ?? null) : null;
       let sessionId: string;
-      const phase: AgentPhase = (existing?.phase ??
+      let phase: AgentPhase = (existing?.phase ??
         initialRouting?.phase ??
         'PLAN') as AgentPhase;
-      const designStage: AgentDesignStage = existing
+      let designStage: AgentDesignStage = existing
         ? (((existing as any)?.designStage as AgentDesignStage | null) ?? 'FOOD')
         : (initialRouting?.designStage ?? 'FOOD');
       if (existing) {
+        // 存量旧版 CATALOG SELECT 未确认选材会话在续聊时平滑引导回新流程 PLAN 阶段。
+        const shouldMigrateLegacySelect =
+          flow === 'CATALOG' &&
+          phase === 'SELECT' &&
+          !(existing as any).selectionConfirmedAt;
+        if (shouldMigrateLegacySelect) {
+          phase = 'PLAN';
+          designStage = 'FOOD';
+        }
         // 不因为库里写着 RUNNING 就拒绝：真正的并发由前面的 active 锁保证。
         // 库里残留的 RUNNING 是上次进程被重启留下的，必须能接着用。
         await this.prisma.recipeDesignAgentSession.update({
@@ -296,6 +320,13 @@ export class RecipeAgentService implements OnModuleInit {
             status: 'RUNNING',
             lastError: null,
             endedAt: null,
+            ...(shouldMigrateLegacySelect
+              ? {
+                  phase: 'PLAN',
+                  designStage: 'FOOD',
+                  selection: Prisma.DbNull,
+                }
+              : {}),
             ...(!(existing as any)?.designStage ? { designStage: 'FOOD' } : {}),
           },
         });
@@ -490,6 +521,8 @@ export class RecipeAgentService implements OnModuleInit {
           designStage: 'FOOD',
           workingTargets: [],
           catalogMode: resolvedCatalogMode ?? 'ROUTINE',
+          catalogScenario: catalogContext?.routing?.scenario ?? null,
+          subScenario: catalogContext?.routing?.subScenario ?? null,
           effectiveTaxonomyLinks: catalogContext?.effectiveTaxonomyLinks ?? [],
           crossFamilyPlanNotice,
           lastConfirmedOrderPlan: null,
@@ -541,6 +574,8 @@ export class RecipeAgentService implements OnModuleInit {
       ...(!isOrder
         ? {
             catalogMode: resolvedCatalogMode ?? 'ROUTINE',
+            catalogScenario: catalogContext?.routing?.scenario ?? null,
+            subScenario: catalogContext?.routing?.subScenario ?? null,
             effectiveTaxonomyLinks:
               catalogContext?.effectiveTaxonomyLinks ?? [],
             crossFamilyPlanNotice,
@@ -1465,6 +1500,7 @@ export class RecipeAgentService implements OnModuleInit {
       if (typeof this.prisma.recipeSeriesTaxonomy?.findMany === 'function') {
         shelfContext = await new RecipeCatalogPort(
           this.prisma,
+          this.resolveTaxonomyService(),
         ).getSeriesShelfContext(seriesId, { useEffectiveTaxonomy: true });
       }
     } catch {
@@ -1568,6 +1604,7 @@ export class RecipeAgentService implements OnModuleInit {
       currentDraftPlanConfirmedAt: currentSession?.planConfirmedAt ?? null,
       siblingStages,
       hasHealthNeedTaxonomy: Boolean(shelfContext?.hasHealthNeed),
+      hasAnyTaxonomy: Boolean((shelfContext?.links?.length ?? 0) > 0),
     });
 
     return {
@@ -2127,8 +2164,8 @@ export class RecipeAgentService implements OnModuleInit {
         current !== 'PLAN'
           ? '方案已确认。请按新方案核对当前配方与热密/宏量，必要时用 edit_recipe 调整；不要重造方案。'
           : hasDraftItems
-            ? '方案已确认，直接进入产品线食材与宏量阶段（FOOD）。检测到当前草稿已有配方原料（如从推荐样板阶段复制而来），请先读 read_draft 与 read_series_stages，尽量保持同系列主食材骨架一致、改动最少，优先微调克数或局部替换来满足本阶段热密与宏量目标；只使用 preview_macros 和 edit_recipe，达标后调用 finish_food_stage。'
-            : '方案已确认，直接进入产品线食材与宏量阶段（FOOD）。当前草稿为空，请先调用 read_series_stages 检查同系列推荐样板阶段（普通成年犬→低能量/老年犬；14周以上幼犬→小于14周幼犬/繁殖期）并核对货架差异化；若为首个主阶段则按 11 大食材类别多样性框架选择常规易采购食材，先用 preview_macros（最多连续 2 次）核算热量与宏量后用 edit_recipe 写入草稿，达标后调用 finish_food_stage 解锁补剂阶段。';
+            ? '方案已确认，直接进入产品线食材与宏量阶段（FOOD）。检测到当前草稿已有配方原料（如从推荐样板阶段复制而来），请先读 read_draft 与 read_series_stages，尽量保持同系列主食材骨架一致、改动最少，优先微调克数或局部替换来满足本阶段热密与宏量目标；达标后同一轮立即调用 finish_food_stage 进入 SUPPLEMENT，使用 solve_supplements 求解补剂并 assess 全项达标后 finish（结构化说明选材思路、差异化取舍与补剂评估）。'
+            : '方案已确认，直接进入产品线食材与宏量阶段（FOOD）。当前草稿为空，请先调用 read_series_stages 与 read_catalog_ingredient_stats 查看同系列推荐样板阶段与全产品线 11 大类差异化候选（结合 find_food / read_nutrition_profile 核对关键食材档案），直接用 edit_recipe 写入左侧配方表并用 preview_macros 调平宏量；达标后同一轮立即调用 finish_food_stage 进入 SUPPLEMENT，优先用 solve_supplements 求解补剂并 assess 全项达标后调用 finish（在总结中结构化说明选材思路、货架差异化避坑与补剂评估结果）。';
       await this.startOrQueue({
         draftId,
         actor,
@@ -2416,7 +2453,10 @@ export class RecipeAgentService implements OnModuleInit {
       flow,
       this.productionStepsService,
     );
-    const catalog = new RecipeCatalogPort(this.prisma);
+    const catalog = new RecipeCatalogPort(
+      this.prisma,
+      this.resolveTaxonomyService(),
+    );
     const draftMeta =
       flow === 'CATALOG' &&
       typeof this.prisma.designRecipe?.findUnique === 'function'
@@ -2427,9 +2467,13 @@ export class RecipeAgentService implements OnModuleInit {
         : null;
     const seriesId = draftMeta?.seriesId ?? null;
     // 阶段白名单：ORDER 与 CATALOG 在 DESIGN 阶段统一按 designStage (FOOD / SUPPLEMENT) 动态切换工具。
+    let activePhase: AgentPhase = phase;
+    let activeCatalogRouting: CatalogRoutingDecision | null = catalogRouting;
     let activeDesignStage: AgentDesignStage | undefined =
-      phase === 'DESIGN' ? (designStage ?? 'FOOD') : undefined;
-    let tools = toolsForPhase(phase, flow, activeDesignStage);
+      activePhase === 'DESIGN' ? (designStage ?? 'FOOD') : undefined;
+    let tools = toolsForPhase(activePhase, flow, activeDesignStage, {
+      catalogScenario: activeCatalogRouting?.scenario,
+    });
 
     /**
      * 本段草稿里是否已经有食材。
@@ -2553,8 +2597,8 @@ export class RecipeAgentService implements OnModuleInit {
       : [];
     const maxRunMsForFlow = MAX_RUN_MS_ORDER;
     const maxToolCallsForFlow = MAX_TOOL_CALLS_ORDER;
-    const phaseMaxToolCalls =
-      phase === 'DESIGN' ? maxToolCallsForFlow : PHASE_TOOL_BUDGET[phase];
+    let phaseMaxToolCalls =
+      activePhase === 'DESIGN' ? maxToolCallsForFlow : PHASE_TOOL_BUDGET[activePhase];
     /** 健康档案附件只在本次运行注入一次，避免模型重读时重复计费。 */
     let designContextImagesInjected = false;
 
@@ -2584,7 +2628,7 @@ export class RecipeAgentService implements OnModuleInit {
       // 防止盲改：连续改配方 20 次还没评估，先强制跑一次（FOOD 阶段不可调用 assess）。
       if (
         !forcedTool &&
-        phase === 'DESIGN' &&
+        activePhase === 'DESIGN' &&
         activeDesignStage !== 'FOOD' &&
         editsSinceAssess >= MAX_EDITS_BETWEEN_ASSESS
       ) {
@@ -2596,7 +2640,7 @@ export class RecipeAgentService implements OnModuleInit {
         !thinkingFallbackDisabled &&
         !forcedTool &&
         shouldEnableThinking(
-          phase,
+          activePhase,
           toolCalls,
           lastAssessHadGaps,
           editsSinceAssess,
@@ -2673,7 +2717,7 @@ export class RecipeAgentService implements OnModuleInit {
               const fallback = await this.callPlanSynthesis({
                 sessionId,
                 config,
-                phase,
+                phase: activePhase,
                 userMessage: message,
                 designContextJson,
                 messages,
@@ -2744,7 +2788,7 @@ export class RecipeAgentService implements OnModuleInit {
               const fallback = await this.callSelectionSynthesis({
                 sessionId,
                 config,
-                phase,
+                phase: activePhase,
                 userMessage: message,
                 designContextJson,
                 messages,
@@ -2837,7 +2881,7 @@ export class RecipeAgentService implements OnModuleInit {
         if (toolCalls >= phaseMaxToolCalls) {
           await this.fail(
             sessionId,
-            `超过${phase === 'PLAN' ? '方案' : phase === 'SELECT' ? '选材' : '设计'}阶段工具调用上限（${phaseMaxToolCalls}）`,
+            `超过${activePhase === 'PLAN' ? '方案' : activePhase === 'SELECT' ? '选材' : '设计'}阶段工具调用上限（${phaseMaxToolCalls}）`,
           );
           return;
         }
@@ -2862,7 +2906,7 @@ export class RecipeAgentService implements OnModuleInit {
 
         if (
           shouldRejectEmptyDraftPreview({
-            phase,
+            phase: activePhase,
             toolName: call.function.name,
             itemsInDraft,
           })
@@ -2915,9 +2959,11 @@ export class RecipeAgentService implements OnModuleInit {
             },
             activeDesignStage ?? null,
             seriesId,
-            hasConfirmedPlan || (phase === 'DESIGN' && Boolean(currentPlan)),
+            hasConfirmedPlan ||
+              (activePhase === 'DESIGN' && Boolean(currentPlan)),
             currentWorkingTargets,
             verifiedAcademicUrls,
+            actor.userId,
           );
           outcome = result.outcome;
           images = result.images;
@@ -2928,8 +2974,8 @@ export class RecipeAgentService implements OnModuleInit {
             !forcedTool &&
             outcome.ok &&
             planPendingQuestionRepairs < 1 &&
-            ((phase === 'PLAN' && call.function.name === 'propose_plan') ||
-              (phase === 'SELECT' &&
+            ((activePhase === 'PLAN' && call.function.name === 'propose_plan') ||
+              (activePhase === 'SELECT' &&
                 call.function.name === 'propose_catalog_starter'))
           ) {
             const proposed =
@@ -3010,14 +3056,14 @@ export class RecipeAgentService implements OnModuleInit {
           }
 
           if (
-            phase === 'DESIGN' &&
+            activePhase === 'DESIGN' &&
             (call.function.name === 'preview_assessment' ||
               call.function.name === 'preview_macros')
           ) {
             previewsSinceEdit += 1;
             if (
               shouldForceEditAfterPreview({
-                phase,
+                phase: activePhase,
                 toolName: call.function.name,
                 previewsSinceEdit,
                 maxPreviews: 2,
@@ -3066,7 +3112,7 @@ export class RecipeAgentService implements OnModuleInit {
 
         if (consecutiveReadOnlySearches === 12 || consecutiveReadOnlySearches === 18) {
           pendingZeroHitNudge =
-            phase === 'DESIGN' && activeDesignStage === 'SUPPLEMENT'
+            activePhase === 'DESIGN' && activeDesignStage === 'SUPPLEMENT'
               ? '你已经连续检索超过 12 次却没有调整配方，请立刻行动：需要改蛋白/脂肪或替换主食材请马上调用 reopen_food_stage；新增或调整补剂请直接用 edit_recipe（新增须附带 supplementTargets），随后调用 assess 复核。'
               : '你已经连续检索超过 12 次却没有实质推进，请立刻基于已有信息修改配方、提交方案或向用户说明情况。';
         } else if (consecutiveReadOnlySearches >= 24) {
@@ -3167,10 +3213,86 @@ export class RecipeAgentService implements OnModuleInit {
           return;
         }
 
+        // 产品线自动挂接需求分类：刷新内存子场景与模式标记
+        if (call.function.name === 'set_series_taxonomy' && outcome.ok) {
+          const taxData = outcome.data as {
+            shelfContext?: SeriesShelfContext;
+          };
+          if (taxData?.shelfContext && activeCatalogRouting) {
+            activeCatalogRouting = {
+              ...activeCatalogRouting,
+              subScenario:
+                taxData.shelfContext.links.length > 0
+                  ? '1B_HAS_TAXONOMY'
+                  : '1A_EMPTY_TAXONOMY',
+              catalogMode: taxData.shelfContext.hasHealthNeed
+                ? 'SPECIAL'
+                : 'ROUTINE',
+            };
+          }
+          tools = toolsForPhase(activePhase, flow, activeDesignStage, {
+            catalogScenario: activeCatalogRouting?.scenario,
+          });
+        }
+
+        // 产品线常规主食确认定位：在同一次 run() 循环内无缝从 PLAN 切入 DESIGN / FOOD 一口气跑完。
+        if (
+          call.function.name === 'start_routine_catalog_design' &&
+          outcome.ok
+        ) {
+          activePhase = 'DESIGN';
+          activeDesignStage = 'FOOD';
+          phaseMaxToolCalls = maxToolCallsForFlow;
+          currentPlan = null;
+          hasConfirmedPlan = false;
+          if (activeCatalogRouting) {
+            activeCatalogRouting = {
+              ...activeCatalogRouting,
+              phase: 'DESIGN',
+              designStage: 'FOOD',
+              catalogMode: 'ROUTINE',
+            };
+          }
+          tools = toolsForPhase(activePhase, flow, activeDesignStage, {
+            catalogScenario: activeCatalogRouting?.scenario,
+          });
+          previewsSinceEdit = 0;
+          forceEditRecipe = false;
+          forceProposeTool = null;
+          findFoodCounts.clear();
+          await this.prisma.recipeDesignAgentSession.update({
+            where: { id: sessionId },
+            data: {
+              phase: 'DESIGN',
+              designStage: 'FOOD',
+              plan: Prisma.DbNull,
+              planConfirmedAt: null,
+              planSourceDraftId: null,
+              citationAudit: Prisma.DbNull,
+              status: 'RUNNING',
+            },
+          });
+          await this.invalidateDraftNutritionReport(draftId);
+          await this.appendMessage(
+            sessionId,
+            'ASSISTANT',
+            '已核验无健康需求冲突，按 FEDIAF 通用标准为您直接进入配方设计并配齐补剂。',
+          );
+          pendingStageTransitionPrompt = [
+            phaseSystemLine(activePhase, flow, activeDesignStage),
+            loadSkillsForPhase(activePhase, flow, activeDesignStage),
+            '现在已进入产品线配比阶段（FOOD）。请立即调用 read_catalog_ingredient_stats 查看全盘差异化候选与高频避坑榜（及同系列阶段信息），用 find_food / read_nutrition_profile 核对真实食材后直接用 edit_recipe 写入左侧配方表并调平宏量；宏量达标后同一轮立即调用 finish_food_stage 进入 SUPPLEMENT 配齐补剂、assess 全项达标后 finish（并在总结中结构化说明选材思路、货架差异化避坑与补剂评估结果）。',
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+        }
+
         // 定制两段式：食材与宏量阶段通过 -> 切换至补剂与全项评估阶段，本轮继续执行。
         if (call.function.name === 'finish_food_stage' && outcome.ok) {
           activeDesignStage = 'SUPPLEMENT';
-          tools = toolsForPhase(phase, flow, activeDesignStage);
+          tools = toolsForPhase(activePhase, flow, activeDesignStage, {
+            catalogScenario: activeCatalogRouting?.scenario,
+          });
           previewsSinceEdit = 0;
           forceEditRecipe = false;
           findFoodCounts.clear();
@@ -3184,8 +3306,8 @@ export class RecipeAgentService implements OnModuleInit {
             '食材与宏量阶段已达标，已进入补剂与完整评估阶段，正在运行全项营养评估。',
           );
           pendingStageTransitionPrompt = [
-            phaseSystemLine(phase, flow, activeDesignStage),
-            loadSkillsForPhase(phase, flow, activeDesignStage),
+            phaseSystemLine(activePhase, flow, activeDesignStage),
+            loadSkillsForPhase(activePhase, flow, activeDesignStage),
           ]
             .filter(Boolean)
             .join('\n\n');
@@ -3195,7 +3317,9 @@ export class RecipeAgentService implements OnModuleInit {
         if (call.function.name === 'reopen_food_stage' && outcome.ok) {
           reopenFoodStageCount += 1;
           activeDesignStage = 'FOOD';
-          tools = toolsForPhase(phase, flow, activeDesignStage);
+          tools = toolsForPhase(activePhase, flow, activeDesignStage, {
+            catalogScenario: activeCatalogRouting?.scenario,
+          });
           editsSinceAssess = 0;
           lastAssessHadGaps = false;
           findFoodCounts.clear();
@@ -3209,8 +3333,8 @@ export class RecipeAgentService implements OnModuleInit {
             '已切回食材与宏量阶段（FOOD），继续微调主食材结构。',
           );
           pendingStageTransitionPrompt = [
-            phaseSystemLine(phase, flow, activeDesignStage),
-            loadSkillsForPhase(phase, flow, activeDesignStage),
+            phaseSystemLine(activePhase, flow, activeDesignStage),
+            loadSkillsForPhase(activePhase, flow, activeDesignStage),
           ]
             .filter(Boolean)
             .join('\n\n');
@@ -3227,7 +3351,7 @@ export class RecipeAgentService implements OnModuleInit {
             verifiedCitationIds,
           );
           if (
-            phase === 'DESIGN' &&
+            activePhase === 'DESIGN' &&
             ((currentPlan && hasConfirmedPlan) || flow === 'CATALOG')
           ) {
             const isSentinelStart = Boolean(
@@ -3259,7 +3383,7 @@ export class RecipeAgentService implements OnModuleInit {
                 : '已生成营养方案修订建议（尚未覆盖当前已确认方案）。请查看上方改动对比，点击「确认覆盖更新」使其生效，或点击「取消，保留原方案」。',
             );
             return;
-          } else if (phase === 'DESIGN') {
+          } else if (activePhase === 'DESIGN') {
             currentPlan = proposedPlan;
             hasConfirmedPlan = true;
             await this.prisma.recipeDesignAgentSession.update({
@@ -3544,7 +3668,7 @@ export class RecipeAgentService implements OnModuleInit {
         }
         if (
           consecutiveZeroHits >= 5 &&
-          (phase === 'PLAN' || phase === 'SELECT')
+          (activePhase === 'PLAN' || activePhase === 'SELECT')
         ) {
           pendingZeroHitNudge =
             '连续 5 次检索 0 命中：请把已经查到的内容和缺口告诉用户，并询问下一步；不要编造。';
@@ -3552,7 +3676,7 @@ export class RecipeAgentService implements OnModuleInit {
           consecutiveZeroHits = 0;
         }
 
-        const nextForce = forceProposeToolFor(phase, toolCalls, flow);
+        const nextForce = forceProposeToolFor(activePhase, toolCalls, flow);
         if (nextForce) {
           forceProposeTool = nextForce;
         }
@@ -3739,6 +3863,7 @@ export class RecipeAgentService implements OnModuleInit {
     hasConfirmedPlan = false,
     workingTargets: AgentPlanConstraint[] | null = null,
     verifiedAcademicUrls?: Set<string>,
+    actorId?: string | null,
   ): Promise<{
     outcome: ToolOutcome;
     images: KnowledgePageImage[];
@@ -3756,6 +3881,7 @@ export class RecipeAgentService implements OnModuleInit {
       knowledge,
       academicSearch: this.resolveAcademicSearch(),
       verifiedAcademicUrls,
+      actorId: actorId ?? null,
       plan,
       hasConfirmedPlan,
       workingTargets,
@@ -3869,6 +3995,7 @@ export class RecipeAgentService implements OnModuleInit {
           phase,
           designStage: effectiveDesignStage,
           catalogMode: effectiveCatalogMode,
+          subScenario: catalogRouting?.subScenario,
           crossFamilyPlanSource: catalogRouting?.crossFamilyPlanSource ?? null,
         },
       ),

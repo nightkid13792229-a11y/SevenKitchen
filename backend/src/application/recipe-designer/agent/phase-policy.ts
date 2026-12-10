@@ -18,6 +18,7 @@ const READ_TOOLS = new Set([
   'read_design_context',
   'read_draft',
   'read_taxonomy',
+  'read_catalog_gap_analysis',
   'read_series_stages',
   'read_catalog_ingredient_stats',
   'read_nutrition_profile',
@@ -36,10 +37,18 @@ const ORDER_ONLY_TOOLS = new Set([
 ]);
 const CATALOG_ONLY_TOOLS = new Set([
   'read_taxonomy',
+  'read_catalog_gap_analysis',
+  'set_series_taxonomy',
+  'start_routine_catalog_design',
   'read_series_stages',
   'read_catalog_ingredient_stats',
-  'propose_catalog_starter',
   'record_working_targets',
+]);
+
+/** 场景 5（跨生命阶段家族安全门禁）下严禁暴露的自动改分类与跳方案直推工具。 */
+const SCENARIO5_EXCLUDED_TOOLS = new Set([
+  'set_series_taxonomy',
+  'start_routine_catalog_design',
 ]);
 
 /** 方案/选材阶段的工具预算；必须大于下面的强制提交阈值。 */
@@ -51,12 +60,13 @@ export const PHASE_TOOL_BUDGET = {
 const PROPOSE_TOOLS = new Set([
   'propose_plan',
   'propose_selection',
-  'propose_catalog_starter',
 ]);
 // 选材专用的“名字对库”工具：DESIGN 不再需要。
 const SELECT_ONLY_TOOLS = new Set(['match_food_name']);
 const PLAN_TOOLS = new Set([
   ...READ_TOOLS,
+  'set_series_taxonomy',
+  'start_routine_catalog_design',
   'academic_web_search',
   'academic_web_read',
   'propose_plan',
@@ -74,22 +84,8 @@ const SELECT_TOOLS = new Set([
   'revise_plan',
 ]);
 
-// 产品线（CATALOG）场景 1 起手差异化规划工具：支持查全盘 11 大类频次与低频候选池、查档案并一次提交起手卡（禁止直接写草稿）。
-const CATALOG_STARTER_TOOLS = new Set([
-  'read_design_context',
-  'read_draft',
-  'read_taxonomy',
-  'read_series_stages',
-  'read_catalog_ingredient_stats',
-  'find_food',
-  'match_food_name',
-  'read_nutrition_profile',
-  'kb_catalog',
-  'kb_find',
-  'kb_read',
-  'propose_catalog_starter',
-  'ask',
-]);
+// 产品线历史旧会话若残留 SELECT 阶段，也仅暴露与 PLAN 一致的安全工具，不再使用起手卡。
+const LEGACY_CATALOG_SELECT_TOOLS = PLAN_TOOLS;
 
 /**
  * 强制某个工具时收窄工具表。
@@ -186,6 +182,7 @@ export function toolsForPhase(
   phase: AgentPhase,
   flow: 'ORDER' | 'CATALOG',
   designStage?: AgentDesignStage,
+  options?: { catalogScenario?: 1 | 2 | 3 | 4 | 5 },
 ): DeepSeekToolDefinition[] {
   const effectiveStage: AgentDesignStage | undefined =
     phase === 'DESIGN' ? (designStage ?? 'FOOD') : undefined;
@@ -201,6 +198,14 @@ export function toolsForPhase(
     if (WRAPUP_ONLY_TOOLS.has(name)) {
       return false;
     }
+    // 场景 5（跨生命阶段安全门禁）：严禁通过改挂分类或常规直推绕过人工核查方案
+    if (
+      flow === 'CATALOG' &&
+      options?.catalogScenario === 5 &&
+      SCENARIO5_EXCLUDED_TOOLS.has(name)
+    ) {
+      return false;
+    }
     if (phase === 'DESIGN') {
       if (effectiveStage === 'FOOD') {
         return DESIGN_FOOD_STAGE_TOOLS.has(name);
@@ -211,7 +216,7 @@ export function toolsForPhase(
       return !PROPOSE_TOOLS.has(name) && !SELECT_ONLY_TOOLS.has(name);
     }
     if (phase === 'PLAN') return PLAN_TOOLS.has(name);
-    if (flow === 'CATALOG') return CATALOG_STARTER_TOOLS.has(name);
+    if (flow === 'CATALOG') return LEGACY_CATALOG_SELECT_TOOLS.has(name);
     return SELECT_TOOLS.has(name);
   });
   // 订单定制不写卖点：工具参数里就不给，避免旧提示词继续让它写。
@@ -264,13 +269,13 @@ export function forceProposeToolFor(
   phase: AgentPhase,
   toolCalls: number,
   flow?: 'ORDER' | 'CATALOG',
-): 'propose_plan' | 'propose_selection' | 'propose_catalog_starter' | null {
+): 'propose_plan' | 'propose_selection' | null {
   // 只在资源预算快用尽时兜底，不用来替代“证据够不够”的判断。
   if (phase === 'DESIGN') return null;
   const forceAt = PHASE_TOOL_BUDGET[phase] - 12;
   if (toolCalls < forceAt) return null;
   if (phase === 'PLAN') return 'propose_plan';
-  return flow === 'CATALOG' ? 'propose_catalog_starter' : 'propose_selection';
+  return flow === 'CATALOG' ? null : 'propose_selection';
 }
 
 /**
@@ -284,13 +289,13 @@ export function phaseSystemLine(
 ): string {
   if (phase === 'PLAN') {
     if (flow === 'CATALOG') {
-      return '当前阶段：产品定位与跨生命阶段特殊营养方案确认（PLAN）。按 recipe-plan Skill 执行；严禁将成年犬临床上限直接静默套用到幼犬或繁殖期，先用 read_series_stages 看同系列方案并结合目标阶段 FEDIAF 下限核查冲突、用 read_taxonomy 核对同分类定位差异化，提交适配当前阶段的完整方案等待人工确认；不要改配方；0 命中就换词或换文档。';
+      return '当前阶段：产品线定位规划与营养方案定型（PLAN）。按 recipe-plan 与 recipe-catalog-planning Skill 执行；空白未定分类先调 read_catalog_gap_analysis 提 2–3 个建议待确认后调 set_series_taxonomy；已带分类先做「主蛋白 × 功能定位」冲突体检；常规日常主食无冲突调 start_routine_catalog_design 直接一口气跑完配比；特殊健康/功能需求先查本地知识库（必要时调 academic_web_search/read 学术兜底）后用 propose_plan 提交方案；跨生命阶段安全门禁期严禁套用成年犬临床上限或擅自改分类。不要改配方。';
     }
     return '当前阶段：方案确认。按 recipe-plan Skill 执行；不要改配方；0 命中就换词或换文档。';
   }
   if (phase === 'SELECT') {
     if (flow === 'CATALOG') {
-      return '当前阶段：产品线起手差异化规划（SELECT）。按 recipe-catalog-starter Skill 执行；调用 read_taxonomy、read_series_stages 与 read_catalog_ingredient_stats 选择 11 大类低频差异化真实食材，并用 propose_catalog_starter 一次提交起手提案（常规主食跳过营养方案；仅存在健康需求时附带比 FEDIAF 更严的特殊约束）；不要改配方。';
+      return '当前阶段：产品线定位与营养方案规划（由旧版会话转入）。按 recipe-plan 与 recipe-catalog-planning Skill 执行，用 start_routine_catalog_design 或 propose_plan 推进至配比；不要改配方。';
     }
     return '当前阶段：选材。按 recipe-selection Skill 执行；不要改配方。';
   }

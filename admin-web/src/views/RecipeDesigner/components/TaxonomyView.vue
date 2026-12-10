@@ -25,6 +25,26 @@
             <span v-if="data.count > 0" class="tree-count">{{ data.count }}</span>
             <span v-if="isAdmin" class="tree-actions">
               <el-button
+                v-if="data.level > 0"
+                size="small"
+                text
+                title="上移"
+                :disabled="reordering || !canMoveNode(data, -1)"
+                @click.stop="moveNode(data, -1)"
+              >
+                ↑
+              </el-button>
+              <el-button
+                v-if="data.level > 0"
+                size="small"
+                text
+                title="下移"
+                :disabled="reordering || !canMoveNode(data, 1)"
+                @click.stop="moveNode(data, 1)"
+              >
+                ↓
+              </el-button>
+              <el-button
                 v-if="data.level < 2"
                 size="small"
                 text
@@ -185,6 +205,7 @@ const selectedIds = ref<string[]>([])
 const unclassifiedTotal = ref(0)
 
 const isAdmin = useIsAdmin()
+const reordering = ref(false)
 const nodeDialogVisible = ref(false)
 const nodeForm = ref<{
   kindId: string
@@ -309,6 +330,51 @@ function loadMore() {
 
 async function refresh() {
   await Promise.all([loadTree(), loadUnclassifiedTotal(), loadList()])
+}
+
+function findSiblingNodes(data: TreeNodeData): TaxonomyNodeView[] {
+  const kind = kinds.value.find((k) => k.id === data.kindId)
+  if (!kind || !data.node) return []
+  if (!data.node.parentId) return kind.nodes
+  const parent = kind.nodes.find((n) => n.id === data.node?.parentId)
+  return parent?.children ?? []
+}
+
+function canMoveNode(data: TreeNodeData, delta: -1 | 1): boolean {
+  if (!data.node) return false
+  const siblings = findSiblingNodes(data)
+  const idx = siblings.findIndex((s) => s.id === data.node?.id)
+  if (idx === -1) return false
+  const nextIdx = idx + delta
+  return nextIdx >= 0 && nextIdx < siblings.length
+}
+
+async function moveNode(data: TreeNodeData, delta: -1 | 1) {
+  if (reordering.value || !data.node) return
+  const siblings = findSiblingNodes(data)
+  const idx = siblings.findIndex((s) => s.id === data.node?.id)
+  const targetIdx = idx + delta
+  if (idx === -1 || targetIdx < 0 || targetIdx >= siblings.length) return
+
+  const reordered = [...siblings]
+  const [moved] = reordered.splice(idx, 1)
+  if (!moved) return
+  reordered.splice(targetIdx, 0, moved)
+
+  reordering.value = true
+  try {
+    const updates = reordered
+      .map((item, position) => ({ item, nextSort: (position + 1) * 10 }))
+      .filter(({ item, nextSort }) => item.sort !== nextSort)
+    await Promise.all(
+      updates.map(({ item, nextSort }) =>
+        recipeTaxonomyApi.updateNode(item.id, { sort: nextSort })
+      )
+    )
+    await loadTree()
+  } finally {
+    reordering.value = false
+  }
 }
 
 function openCreateNode(data: TreeNodeData) {

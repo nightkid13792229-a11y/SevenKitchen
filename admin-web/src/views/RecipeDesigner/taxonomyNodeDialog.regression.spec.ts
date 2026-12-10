@@ -23,4 +23,12 @@ describe('节点结构维护', () => {
     expect(viewSource).toContain('useIsAdmin')
     expect(viewSource).toContain('v-if="isAdmin"')
   })
+
+  it('节点弹窗不再需要人工填写排序数字，改为树形列表上移/下移自动排序', () => {
+    expect(dialogSource).not.toContain('el-input-number')
+    expect(dialogSource).not.toContain('数字小的排前面')
+    expect(viewSource).toContain('moveNode')
+    expect(viewSource).toContain('title="上移"')
+    expect(viewSource).toContain('title="下移"')
+  })
 })

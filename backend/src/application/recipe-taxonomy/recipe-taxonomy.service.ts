@@ -864,13 +864,27 @@ export class RecipeTaxonomyService {
       throw new NotFoundException('分类不存在');
     }
 
+    const parentId = input.parentId ?? null;
+    let sort = input.sort;
+    if (typeof sort !== 'number' || !Number.isFinite(sort)) {
+      const lastSibling =
+        typeof this.prisma.recipeTaxonomyNode.findFirst === 'function'
+          ? await this.prisma.recipeTaxonomyNode.findFirst({
+              where: { kindId: input.kindId, parentId },
+              orderBy: { sort: 'desc' },
+              select: { sort: true },
+            })
+          : null;
+      sort = (lastSibling?.sort ?? 0) + 10;
+    }
+
     return this.prisma.recipeTaxonomyNode.create({
       data: {
         kindId: input.kindId,
-        parentId: input.parentId ?? null,
+        parentId,
         name: input.name.trim(),
         definition,
-        sort: input.sort ?? 0,
+        sort,
       },
     });
   }

@@ -29,11 +29,6 @@
         </div>
       </el-form-item>
 
-      <el-form-item label="排序">
-        <el-input-number v-model="form.sort" :min="0" :step="10" />
-        <span class="field-hint inline">数字小的排前面</span>
-      </el-form-item>
-
       <el-form-item v-if="isEdit" label="状态">
         <el-switch v-model="isActive" active-text="启用" inactive-text="停用" />
         <span class="field-hint inline">停用后不再接受新归类，已有归属保留</span>
@@ -71,7 +66,7 @@ const emit = defineEmits<{
 
 const saving = ref(false)
 const deleting = ref(false)
-const form = ref({ name: '', definition: '', sort: 0 })
+const form = ref({ name: '', definition: '' })
 const isActive = ref(true)
 
 const isEdit = computed(() => Boolean(props.node))
@@ -82,8 +77,7 @@ watch(
     if (!props.modelValue) return
     form.value = {
       name: props.node?.name ?? '',
-      definition: props.node?.definition ?? '',
-      sort: props.node?.sort ?? 0
+      definition: props.node?.definition ?? ''
     }
     isActive.value = props.node ? props.node.status === 'ACTIVE' : true
   },
@@ -106,7 +100,6 @@ async function save() {
       await recipeTaxonomyApi.updateNode(props.node.id, {
         name: form.value.name.trim(),
         definition: form.value.definition.trim(),
-        sort: form.value.sort,
         status: isActive.value ? 'ACTIVE' : 'DISABLED'
       })
     } else {
@@ -114,8 +107,7 @@ async function save() {
         kindId: props.kindId,
         parentId: props.parentId,
         name: form.value.name.trim(),
-        definition: form.value.definition.trim(),
-        sort: form.value.sort
+        definition: form.value.definition.trim()
       })
     }
     ElMessage.success('已保存')

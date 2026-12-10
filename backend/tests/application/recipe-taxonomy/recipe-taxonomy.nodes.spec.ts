@@ -6,6 +6,7 @@ function createService(options: {
   node?: Record<string, unknown> | null;
   childCount?: number;
   linkCount?: number;
+  lastSiblingSort?: number | null;
 }) {
   const prisma = {
     recipeTaxonomyKind: {
@@ -18,6 +19,13 @@ function createService(options: {
         ),
     },
     recipeTaxonomyNode: {
+      findFirst: jest
+        .fn()
+        .mockResolvedValue(
+          typeof options.lastSiblingSort === 'number'
+            ? { sort: options.lastSiblingSort }
+            : null,
+        ),
       findUnique: jest
         .fn()
         .mockResolvedValue(
@@ -70,8 +78,8 @@ describe('RecipeTaxonomyService.createNode', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('正常创建时 trim 名称与定义', async () => {
-    const { prisma, service } = createService({});
+  it('正常创建时 trim 名称与定义，未传排序时自动排在同级最后', async () => {
+    const { prisma, service } = createService({ lastSiblingSort: 30 });
     await service.createNode({
       kindId: 'k1',
       name: '  鱼类  ',
@@ -83,8 +91,31 @@ describe('RecipeTaxonomyService.createNode', () => {
         parentId: null,
         name: '鱼类',
         definition: '占比第一的动物蛋白来自鱼',
-        sort: 0,
+        sort: 40,
       },
+    });
+  });
+
+  it('同级尚无节点时自动从 10 开始排序；显式传入排序时保留指定值', async () => {
+    const first = createService({});
+    await first.service.createNode({
+      kindId: 'k1',
+      name: '日常主食',
+      definition: '常规全价主食',
+    });
+    expect(first.prisma.recipeTaxonomyNode.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ sort: 10 }),
+    });
+
+    const explicit = createService({ lastSiblingSort: 30 });
+    await explicit.service.createNode({
+      kindId: 'k1',
+      name: '插队项',
+      definition: '指定顺序',
+      sort: 15,
+    });
+    expect(explicit.prisma.recipeTaxonomyNode.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ sort: 15 }),
     });
   });
 });

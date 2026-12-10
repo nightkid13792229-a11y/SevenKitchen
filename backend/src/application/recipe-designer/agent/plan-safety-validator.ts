@@ -179,40 +179,43 @@ export function validatePlanConstraintsAgainstFediaf(input: {
       continue;
     }
     const planUnit = constraint.nutrientUnit?.trim() || base.unit;
+    const maxType = resolveEffectiveMaxType(base);
 
-    // 1. 上限校验（直接匹配口径）
-    if (constraint.max !== null) {
-      const effectiveMax = convertToTargetUnit(
-        constraint.max * factor,
+    const assertValueWithinUpperBounds = (
+      rawValue: number,
+      boundLabel: '上限' | '下限',
+    ): void => {
+      const effectiveValue = convertToTargetUnit(
+        rawValue * factor,
         planUnit,
         base.unit,
         isRatio,
         constraint.label,
       );
-      const maxType = resolveEffectiveMaxType(base);
       if (base.maxValue !== null && maxType === 'LEGAL_MAX') {
-        if (effectiveMax > base.maxValue + EPSILON) {
+        if (effectiveValue > base.maxValue + EPSILON) {
           const limitDesc =
             base.expressionBasis === 'PER_100G_DRY_MATTER'
               ? formatDmLimitForError(
                   base.maxValue,
                   base.unit,
-                  unit === 'PER_KG_DM' || DRY_MATTER_LEGAL_MAX_KEYS.has(base.nutrientKey),
+                  unit === 'PER_KG_DM' ||
+                    DRY_MATTER_LEGAL_MAX_KEYS.has(base.nutrientKey),
                 )
               : `${base.maxValue} ${base.unit}/1000kcal`;
           throw new AgentToolError(
             'INVALID_ARGUMENT',
-            `「${constraint.label}」上限超过当前生命阶段欧盟法定上限（${limitDesc}），任何方案均不可突破该硬红线。`,
+            `「${constraint.label}」${boundLabel}超过当前生命阶段欧盟法定上限（${limitDesc}），任何方案均不可突破该硬红线。`,
           );
         }
       } else if (base.maxValue !== null && maxType === 'NUTRITIONAL_MAX') {
-        if (effectiveMax > base.maxValue + EPSILON) {
+        if (effectiveValue > base.maxValue + EPSILON) {
           const exempt =
             isLateGrowthSmallBreedCaPRatioExempt({
               flow: input.flow,
               scenario: input.scenario,
               canonKey,
-              effectiveMax,
+              effectiveMax: effectiveValue,
             }) ||
             (input.flow === 'ORDER' &&
               constraint.sourceType === 'USER_SPECIFIED');
@@ -220,8 +223,8 @@ export function validatePlanConstraintsAgainstFediaf(input: {
             throw new AgentToolError(
               'INVALID_ARGUMENT',
               input.flow === 'CATALOG'
-                ? `「${constraint.label}」上限不能放宽超过 FEDIAF 正式营养上限（${base.maxValue} ${base.unit}）。`
-                : `「${constraint.label}」上限超过 FEDIAF 正式营养上限（${base.maxValue} ${base.unit}）；如确需按临床医嘱突破该营养上限，请在确认风险后将 sourceType 标为 USER_SPECIFIED。`,
+                ? `「${constraint.label}」${boundLabel}不能放宽超过 FEDIAF 正式营养上限（${base.maxValue} ${base.unit}）。`
+                : `「${constraint.label}」${boundLabel}超过 FEDIAF 正式营养上限（${base.maxValue} ${base.unit}）；如确需按临床医嘱突破该营养上限，请在确认风险后将 sourceType 标为 USER_SPECIFIED。`,
             );
           }
         }
@@ -236,15 +239,15 @@ export function validatePlanConstraintsAgainstFediaf(input: {
             resolveEffectiveMaxType(t) === 'LEGAL_MAX',
         );
         if (dmLegalTarget && dmLegalTarget.maxValue !== null) {
-          const maxInDmUnit = convertToTargetUnit(
-            constraint.max * factor,
+          const valueInDmUnit = convertToTargetUnit(
+            rawValue * factor,
             planUnit,
             dmLegalTarget.unit,
             false,
             constraint.label,
           );
           const estimatedPer100gDm =
-            maxInDmUnit * (FEDIAF_DEFAULT_DM_ENERGY_KCAL_PER_100G / 1000);
+            valueInDmUnit * (FEDIAF_DEFAULT_DM_ENERGY_KCAL_PER_100G / 1000);
           if (estimatedPer100gDm > dmLegalTarget.maxValue + EPSILON) {
             const limitPer1000Kcal =
               Math.round(
@@ -254,14 +257,22 @@ export function validatePlanConstraintsAgainstFediaf(input: {
               ) / 100;
             throw new AgentToolError(
               'INVALID_ARGUMENT',
-              `「${constraint.label}」能量口径上限按 FEDIAF 默认 400 kcal/100g DM 折算已超过欧盟法定上限（${formatDmLimitForError(dmLegalTarget.maxValue, dmLegalTarget.unit, true)}，约 ${limitPer1000Kcal} ${dmLegalTarget.unit}/1000kcal）。`,
+              `「${constraint.label}」能量口径${boundLabel}按 FEDIAF 默认 400 kcal/100g DM 折算已超过欧盟法定上限（${formatDmLimitForError(dmLegalTarget.maxValue, dmLegalTarget.unit, true)}，约 ${limitPer1000Kcal} ${dmLegalTarget.unit}/1000kcal）。`,
             );
           }
         }
       }
+    };
+
+    // 1. 上限校验（直接匹配口径 + DM-only 欧盟上限折算）
+    if (constraint.max !== null) {
+      assertValueWithinUpperBounds(constraint.max, '上限');
     }
 
-    // 2. 下限倒退校验（保护有明确上限的临床限制区间，硬拦截无上限的纯放宽倒退）
+    // 2. 下限安全校验：既防单侧超高下限突破法定/营养上限，也防无上限纯放宽倒退
+    if (constraint.min !== null) {
+      assertValueWithinUpperBounds(constraint.min, '下限');
+    }
     if (constraint.min !== null && base.minValue !== null) {
       const effectiveMin = convertToTargetUnit(
         constraint.min * factor,

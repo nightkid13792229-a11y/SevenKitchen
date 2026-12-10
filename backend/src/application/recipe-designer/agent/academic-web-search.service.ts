@@ -131,17 +131,39 @@ function isPrivateIpAddress(address: string): boolean {
     return isPrivateIpv4(clean);
   }
   if (ipVersion === 6) {
-    if (clean === '::1' || clean === '::') return true;
-    const mappedV4 = clean.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/u);
+    if (
+      clean === '::1' ||
+      clean === '::' ||
+      /^0*:0*:0*:0*:0*:0*:0*:[01]$/u.test(clean)
+    ) {
+      return true;
+    }
+    const mappedV4 = clean.match(
+      /^(?:::ffff:|0*:0*:0*:0*:0*:ffff:)(\d+\.\d+\.\d+\.\d+)$/u,
+    );
     if (mappedV4) {
       return isPrivateIpv4(mappedV4[1]);
     }
-    if (
-      clean.startsWith('fe80:') ||
-      clean.startsWith('fc') ||
-      clean.startsWith('fd')
-    ) {
-      return true;
+    const mappedHexV4 = clean.match(
+      /^(?:::ffff:|0*:0*:0*:0*:0*:ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u,
+    );
+    if (mappedHexV4) {
+      const hi = parseInt(mappedHexV4[1], 16);
+      const lo = parseInt(mappedHexV4[2], 16);
+      const dotted = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+      return isPrivateIpv4(dotted);
+    }
+    const firstHextetMatch = clean.match(/^([0-9a-f]{1,4}):/u);
+    if (firstHextetMatch) {
+      const first = parseInt(firstHextetMatch[1], 16);
+      // fe80::/10 link-local, fc00::/7 ULA, ff00::/8 multicast
+      if (
+        (first & 0xffc0) === 0xfe80 ||
+        (first & 0xfe00) === 0xfc00 ||
+        (first & 0xff00) === 0xff00
+      ) {
+        return true;
+      }
     }
   }
   return false;
@@ -681,7 +703,10 @@ export class AcademicWebSearchService {
         const text = await response.text();
         return text.slice(0, MAX_FETCH_BYTES);
       } catch (error) {
-        if (error instanceof Error && /不允许访问|非可信学术来源/.test(error.message)) {
+        if (
+          error instanceof Error &&
+          /不允许访问|非可信学术来源|不允许重定向/.test(error.message)
+        ) {
           throw error;
         }
         return null;

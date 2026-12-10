@@ -73,18 +73,27 @@ export class KnowledgeGatewayService {
     if (documentId !== undefined) {
       return this.catalogService.get(documentId);
     }
-    if (collection !== undefined || listAll === true) {
+    if (listAll === true && topic === undefined) {
+      return { sources: await this.catalogService.list(collection) };
+    }
+    if (collection !== undefined && topic === undefined) {
       return { sources: await this.catalogService.list(collection) };
     }
 
-    const allSources = await this.catalogService.list(undefined);
-    const archiveSources =
-      typeof (this.catalogService as any).listArchiveIndex === 'function'
-        ? await (this.catalogService as any).listArchiveIndex()
-        : allSources;
+    const archiveSources: Array<{
+      id: string;
+      collection: string;
+      title: string;
+      archivePath?: string;
+    }> =
+      collection !== undefined
+        ? await this.catalogService.list(collection)
+        : typeof (this.catalogService as any).listArchiveIndex === 'function'
+          ? await (this.catalogService as any).listArchiveIndex()
+          : await this.catalogService.list(undefined);
 
     const countsByCollection = new Map<string, number>();
-    for (const item of allSources) {
+    for (const item of archiveSources) {
       countsByCollection.set(
         item.collection,
         (countsByCollection.get(item.collection) ?? 0) + 1,
@@ -98,17 +107,24 @@ export class KnowledgeGatewayService {
       loadKnowledgeTopicMap(),
       topic,
     );
-    const topicRoutes: KbTopicRoute[] = matchedRows.map((row) => ({
-      tag: row.tag,
-      sourceId: row.sourceId,
-      documentId: resolveTopicDocumentId(row, archiveSources),
-      location: row.location,
-      purpose: row.purpose,
-      priority: row.priority,
-    }));
+    const normalizedCollection = collection?.trim().toUpperCase();
+    const topicRoutes: KbTopicRoute[] = matchedRows
+      .map((row) => ({
+        tag: row.tag,
+        sourceId: row.sourceId,
+        documentId: resolveTopicDocumentId(row, archiveSources),
+        location: row.location,
+        purpose: row.purpose,
+        priority: row.priority,
+      }))
+      .filter((route) => {
+        if (!normalizedCollection) return true;
+        if (route.documentId) return true;
+        return route.sourceId.toUpperCase().startsWith(normalizedCollection);
+      });
 
     return {
-      sources: [],
+      sources: collection !== undefined ? (archiveSources as any) : [],
       collections,
       topicRoutes,
     };

@@ -1336,4 +1336,71 @@ describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => 
     expect(editorSource).toContain('@taxonomy-changed="handleAgentTaxonomyChanged"')
     planWrapper.unmount()
   })
+
+  it('Audit Minor #3: does not label legacy ORDER clauses without sourceType or KB references as 本地知识库', async () => {
+    mockGetAgentSession.mockResolvedValueOnce({
+      session: {
+        id: 'sess-legacy-order',
+        status: 'WAITING',
+        phase: 'PLAN',
+        planConfirmedAt: null,
+        selectionConfirmedAt: null,
+        plan: {
+          summary: '历史定制单：避开牛肉',
+          constraints: [
+            {
+              key: 'phosphorus',
+              label: '磷',
+              min: 0.25,
+              max: 0.5,
+              unit: 'PERCENT_DM',
+              nutrientUnit: 'g',
+              source: 'SACN5-37 p12',
+              sourceReference: 'SACN5-37 p12',
+              basis: '肾病限磷',
+              hard: true
+            }
+          ],
+          nonNutrient: [
+            {
+              key: 'avoid_beef',
+              label: '禁用食材',
+              value: '牛肉',
+              note: '顾客档案标明对牛肉过敏'
+            }
+          ]
+        }
+      },
+      messages: [],
+      catalogMode: 'ROUTINE',
+      workingTargets: [],
+      effectiveTaxonomyLinks: []
+    })
+
+    const wrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-order-legacy',
+        docked: true,
+        designMode: 'ORDER',
+        currentItemCount: 0
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+
+    const constraintBtn = wrapper.find('[data-testid="plan-constraint-basis-btn"]')
+    expect(constraintBtn.text()).toContain('本地知识库')
+
+    const nonNutBtn = wrapper.find('[data-testid="plan-non-nutrient-basis-btn"]')
+    expect(nonNutBtn.exists()).toBe(true)
+    expect(nonNutBtn.text()).not.toContain('本地知识库')
+
+    await nonNutBtn.trigger('click')
+    await flushPromises()
+    const dialogTag = document.body.querySelector('.constraint-detail-row .el-tag')
+    expect(dialogTag).toBeNull()
+
+    wrapper.unmount()
+  })
 })

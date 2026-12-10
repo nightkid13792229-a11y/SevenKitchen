@@ -1,6 +1,12 @@
+jest.mock('node:dns/promises', () => ({
+  lookup: jest.fn(),
+}));
+
+import * as dns from 'node:dns/promises';
 import {
   AcademicWebSearchService,
   isAllowedAcademicHost,
+  isPrivateOrLoopbackHost,
 } from '../../../src/application/recipe-designer/agent/academic-web-search.service';
 
 describe('AcademicWebSearchService', () => {
@@ -100,5 +106,75 @@ describe('AcademicWebSearchService', () => {
     expect(res.host).toBe('pubmed.ncbi.nlm.nih.gov');
     expect(res.content).toHaveLength(600);
     expect(res.truncated).toBe(true);
+  });
+
+  it('blocks IPv6 hex-mapped loopback, full fe80::/10 link-local, and ff00::/8 multicast addresses', () => {
+    expect(isPrivateOrLoopbackHost('::ffff:7f00:1')).toBe(true);
+    expect(isPrivateOrLoopbackHost('::ffff:a00:1')).toBe(true);
+    expect(isPrivateOrLoopbackHost('fe90::1')).toBe(true);
+    expect(isPrivateOrLoopbackHost('febf::1')).toBe(true);
+    expect(isPrivateOrLoopbackHost('ff02::1')).toBe(true);
+    expect(isPrivateOrLoopbackHost('2606:4700:4700::1111')).toBe(false);
+  });
+
+  it('rejects unsafe 3xx redirects (non-academic host, non-http scheme, private IP) and private DNS rebinding without falling back to r.jina.ai', async () => {
+    const lookupMock = dns.lookup as unknown as jest.Mock;
+    lookupMock.mockResolvedValue([{ address: '130.14.29.110', family: 4 }]);
+    const originalFetch = global.fetch;
+
+    try {
+      const fetchMock = jest.fn();
+      global.fetch = fetchMock as any;
+      const service = new AcademicWebSearchService(undefined);
+
+      // 1. Redirect to non-academic marketing/community host
+      fetchMock.mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: 'https://www.zhihu.com/question/999' },
+        }),
+      );
+      await expect(
+        service.read({ url: 'https://pubmed.ncbi.nlm.nih.gov/12345678/' }),
+      ).rejects.toThrow(/非可信学术来源/);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // 2. Redirect to non-http/https scheme (must NOT swallow error & retry r.jina.ai)
+      fetchMock.mockClear();
+      fetchMock.mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: 'file:///etc/passwd' },
+        }),
+      );
+      await expect(
+        service.read({ url: 'https://pubmed.ncbi.nlm.nih.gov/12345678/' }),
+      ).rejects.toThrow(/不允许重定向/);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // 3. Redirect to private loopback IP
+      fetchMock.mockClear();
+      fetchMock.mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: 'http://127.0.0.1:3011/internal' },
+        }),
+      );
+      await expect(
+        service.read({ url: 'https://pubmed.ncbi.nlm.nih.gov/12345678/' }),
+      ).rejects.toThrow(/不允许访问/);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // 4. DNS rebinding returning IPv6 hex-mapped loopback (::ffff:7f00:1)
+      fetchMock.mockClear();
+      lookupMock.mockResolvedValueOnce([{ address: '::ffff:7f00:1', family: 6 }]);
+      await expect(
+        service.read({ url: 'https://pubmed.ncbi.nlm.nih.gov/12345678/' }),
+      ).rejects.toThrow(/已拦截访问|不允许访问/);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = originalFetch;
+      lookupMock.mockReset();
+    }
   });
 });

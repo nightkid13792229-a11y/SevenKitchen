@@ -43,6 +43,8 @@ export interface FediafAssessmentTarget {
   minValue: number | null;
   maxValue: number | null;
   maxType?: AssessmentMaxType;
+  /** 禁止在单侧下限覆盖冲突时清空上限（LEGAL_MAX 与产品线 NUTRITIONAL_MAX 生效）。 */
+  lockMaxCap?: boolean;
   /** 仅干物质口径设欧盟法定上限的微量元素，用于在覆盖后保留每 100g DM 欧盟上限供实际热密换算。 */
   dmLegalMaxPer100g?: number | null;
   minValueNote?: string | null;

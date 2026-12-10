@@ -448,4 +448,118 @@ describe('plan-safety-validator', () => {
       }),
     ).not.toThrow();
   });
+
+  it('rejects single-sided high min (max=null) exceeding LEGAL_MAX, DM-only 400 kcal LEGAL_MAX, or CATALOG NUTRITIONAL_MAX', () => {
+    // 1. DM LEGAL_MAX: copper min=100 mg/kg DM (> 28 mg/kg DM) with max=null
+    expect(() =>
+      validatePlanConstraintsAgainstFediaf({
+        constraints: [
+          {
+            key: 'copper',
+            label: '铜',
+            min: 100,
+            max: null,
+            unit: 'PER_KG_DM',
+            nutrientUnit: 'mg',
+            source: 'Custom',
+            basis: '单侧超高下限',
+            hard: true,
+          },
+        ],
+        baseTargets: [
+          {
+            nutrientKey: 'copper',
+            label: '铜',
+            category: 'MINERAL',
+            unit: 'mg',
+            expressionBasis: 'PER_100G_DRY_MATTER',
+            minValue: 0.72,
+            maxValue: 2.8,
+            maxType: 'LEGAL_MAX',
+            fieldPaths: ['minerals.copper'],
+          },
+        ],
+        flow: 'CATALOG',
+        scenario: 'ADULT_MER_110',
+      }),
+    ).toThrow(/欧盟法定上限/);
+
+    // 2. Energy basis against DM-only LEGAL_MAX (400 kcal/100g DM -> 20 mg/1000kcal = 8 mg/100g DM > 2.8)
+    expect(() =>
+      validatePlanConstraintsAgainstFediaf({
+        constraints: [
+          {
+            key: 'copper',
+            label: '铜',
+            min: 20,
+            max: null,
+            unit: 'PER_1000_KCAL',
+            nutrientUnit: 'mg',
+            source: 'Custom',
+            basis: '能量口径单侧超高下限',
+            hard: true,
+          },
+        ],
+        baseTargets: [
+          {
+            nutrientKey: 'copper',
+            label: '铜',
+            category: 'MINERAL',
+            unit: 'mg',
+            expressionBasis: 'PER_100G_DRY_MATTER',
+            minValue: 0.72,
+            maxValue: 2.8,
+            maxType: 'LEGAL_MAX',
+            fieldPaths: ['minerals.copper'],
+          },
+          {
+            nutrientKey: 'copper',
+            label: '铜',
+            category: 'MINERAL',
+            unit: 'mg',
+            expressionBasis: 'PER_1000_KCAL_ME',
+            minValue: 1.8,
+            maxValue: null,
+            fieldPaths: ['minerals.copper'],
+          },
+        ],
+        flow: 'CATALOG',
+        scenario: 'ADULT_MER_110',
+      }),
+    ).toThrow(/欧盟法定上限/);
+
+    // 3. CATALOG NUTRITIONAL_MAX: calcium min=3.0% DM (> 2.5% DM) with max=null
+    expect(() =>
+      validatePlanConstraintsAgainstFediaf({
+        constraints: [
+          {
+            key: 'calcium',
+            label: '钙',
+            min: 3.0,
+            max: null,
+            unit: 'PERCENT_DM',
+            nutrientUnit: 'g',
+            source: 'Custom',
+            basis: '单侧超高钙下限',
+            hard: true,
+          },
+        ],
+        baseTargets: [
+          {
+            nutrientKey: 'calcium',
+            label: '钙',
+            category: 'MINERAL',
+            unit: 'g',
+            expressionBasis: 'PER_100G_DRY_MATTER',
+            minValue: 0.5,
+            maxValue: 2.5,
+            maxType: 'NUTRITIONAL_MAX',
+            fieldPaths: ['minerals.calcium'],
+          },
+        ],
+        flow: 'CATALOG',
+        scenario: 'ADULT_MER_110',
+      }),
+    ).toThrow(/FEDIAF 正式营养上限/);
+  });
 });

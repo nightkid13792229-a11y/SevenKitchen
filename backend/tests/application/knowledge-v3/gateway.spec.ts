@@ -396,4 +396,51 @@ describe('knowledge v3 gateway', () => {
       );
     });
   });
+
+  describe('kb_catalog single-query & collection+topic filtering', () => {
+    it('queries listArchiveIndex once without calling list on bare kb_catalog({}) and filters topicRoutes when collection+topic are both given', async () => {
+      const listArchiveIndex = jest.fn().mockResolvedValue([
+        {
+          id: 'doc-sacn5-ckd',
+          collection: 'SACN5',
+          title: 'SACN5 CKD',
+          archivePath: 'SACN5-37_ckd.pdf',
+        },
+        {
+          id: 'doc-fediaf',
+          collection: 'FEDIAF',
+          title: 'FEDIAF 2025',
+          archivePath: 'FEDIAF-2025.pdf',
+        },
+      ]);
+      const gw = new KnowledgeGatewayService(
+        { list, listArchiveIndex, get } as unknown as KnowledgeCatalogService,
+        { find } as unknown as KnowledgeFindService,
+        { read } as unknown as KnowledgeReadService,
+        logger as unknown as Logger,
+      );
+
+      const bare = await gw.execute('kb_catalog', {});
+      expect(bare.ok).toBe(true);
+      expect(listArchiveIndex).toHaveBeenCalledTimes(1);
+      expect(list).not.toHaveBeenCalled();
+      if (bare.ok) {
+        expect((bare.data as any).collections).toEqual([
+          { collection: 'SACN5', documentCount: 1 },
+          { collection: 'FEDIAF', documentCount: 1 },
+        ]);
+      }
+
+      list.mockResolvedValueOnce([sourceSummary]);
+      const combined = await gw.execute('kb_catalog', {
+        collection: 'SACN5',
+        topic: '肾病',
+      });
+      expect(combined.ok).toBe(true);
+      if (combined.ok) {
+        expect(Array.isArray((combined.data as any).topicRoutes)).toBe(true);
+        expect((combined.data as any).topicRoutes.length).toBeGreaterThan(0);
+      }
+    });
+  });
 });

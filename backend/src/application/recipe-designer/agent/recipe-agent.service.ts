@@ -2718,6 +2718,7 @@ export class RecipeAgentService implements OnModuleInit {
                 sessionId,
                 config,
                 phase: activePhase,
+                flow,
                 userMessage: message,
                 designContextJson,
                 messages,
@@ -3746,6 +3747,7 @@ export class RecipeAgentService implements OnModuleInit {
       requestTimeoutMs: number;
     };
     phase: AgentPhase;
+    flow: RecipeDesignFlow;
     userMessage: string;
     designContextJson: string | null;
     messages: DeepSeekToolsMessage[];
@@ -3758,7 +3760,7 @@ export class RecipeAgentService implements OnModuleInit {
         requestTimeoutMs: input.config.requestTimeoutMs,
         messages: buildPlanSynthesisMessages({
           systemPrompt: buildSystemPrompt(),
-          phaseLine: phaseSystemLine(input.phase),
+          phaseLine: phaseSystemLine(input.phase, input.flow),
           userMessage: input.userMessage,
           designContextJson: input.designContextJson,
           evidenceDigest: buildEvidenceDigest(input.messages),
@@ -4021,7 +4023,11 @@ export class RecipeAgentService implements OnModuleInit {
         messages.push({
           role: 'system',
           content:
-            '本会话在方案阶段已经通过 ask 完成了关键问题确认并收到用户回复。请直接结合用户回答调用 propose_plan 提交最终可确认的营养方案；除非用户本轮新回复引入了此前完全未出现的硬性矛盾，否则不要再次调用 ask，也不要在 rationale 末尾再写「待确认」或继续提问。',
+            flow === 'CATALOG'
+              ? catalogRouting?.scenario === 5
+                ? '本会话在跨生命阶段安全门禁阶段已经通过 ask 完成了关键问题确认并收到用户回复。请严格基于当前目标生命阶段的 FEDIAF 基准调用 propose_plan 提交适配营养方案等待确认（严禁调用 set_series_taxonomy 或 start_routine_catalog_design），不要重复追问。'
+                : '本会话在产品线规划阶段已经通过 ask 完成了关键方向或冲突确认并收到用户回复。请按老板确认的结果直接推进，不要重复追问：如需立项挂类或调整分类，先调用 set_series_taxonomy 同步系列分类；随后若为无健康需求冲突的常规日常主食，直接调用 start_routine_catalog_design 按 FEDIAF 通用标准一口气完成配比（不要弹 propose_plan 方案卡）；若含健康/功能需求或明确营养目标，先完成必要的知识库/学术检索核证后再调用 propose_plan 提交方案卡。'
+              : '本会话在方案阶段已经通过 ask 完成了关键问题确认并收到用户回复。请直接结合用户回答调用 propose_plan 提交最终可确认的营养方案；除非用户本轮新回复引入了此前完全未出现的硬性矛盾，否则不要再次调用 ask，也不要在 rationale 末尾再写「待确认」或继续提问。',
         });
       }
     }

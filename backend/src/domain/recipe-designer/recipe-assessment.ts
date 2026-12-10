@@ -972,7 +972,16 @@ function resolvePlanDryMatterTarget(
     nextMax !== null &&
     nextMax < nextMin
   ) {
-    nextMax = null;
+    const keepUpperCap =
+      target.lockMaxCap === true ||
+      target.maxType === 'LEGAL_MAX' ||
+      target.dmLegalMaxPer100g != null;
+    if (keepUpperCap) {
+      // 不可突破的法定/产品线营养上限严禁清空，把单侧越界下限压回上限，保证正常计算并报超标
+      nextMin = nextMax;
+    } else {
+      nextMax = null;
+    }
   }
 
   const energyDensityKcalPerKg = Math.round(dryMatterEnergyKcalPer100g * 10);

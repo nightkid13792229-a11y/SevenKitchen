@@ -51,12 +51,13 @@
               @click="openConstraintBasisDetail(item)"
             >
               <el-tag
+                v-if="resolveSourceTypeLabel(item)"
                 size="small"
                 :type="sourceTypeTagType(item.sourceType)"
                 effect="plain"
                 class="agent-source-tag"
               >
-                {{ sourceTypeLabel(item.sourceType) }}
+                {{ resolveSourceTypeLabel(item) }}
               </el-tag>
               <span>{{
                 item.source || item.sourceReference || "查看依据"
@@ -96,12 +97,13 @@
                 @click="openNonNutrientBasisDetail(item)"
               >
                 <el-tag
+                  v-if="resolveSourceTypeLabel(item)"
                   size="small"
                   :type="sourceTypeTagType(item.sourceType)"
                   effect="plain"
                   class="agent-source-tag"
                 >
-                  {{ sourceTypeLabel(item.sourceType) }}
+                  {{ resolveSourceTypeLabel(item) }}
                 </el-tag>
                 <span>{{
                   item.note || item.sourceReference || "查看依据"
@@ -1468,11 +1470,12 @@
           <span class="constraint-detail-label">当前目标</span>
           <span class="constraint-detail-value">{{ constraintDetail.targetText }}</span>
           <el-tag
+            v-if="resolveSourceTypeLabel(constraintDetail)"
             size="small"
             :type="sourceTypeTagType(constraintDetail.sourceType)"
             effect="plain"
           >
-            {{ sourceTypeLabel(constraintDetail.sourceType) }}
+            {{ resolveSourceTypeLabel(constraintDetail) }}
           </el-tag>
         </div>
         <div
@@ -2752,10 +2755,25 @@ function formatToolStepSummary(message: AgentMessage): string {
   return "";
 }
 
-function sourceTypeLabel(sourceType?: "KB" | "ACADEMIC_WEB" | "USER_SPECIFIED"): string {
-  if (sourceType === "ACADEMIC_WEB") return "学术联网";
-  if (sourceType === "USER_SPECIFIED") return "人工指定";
-  return "本地知识库";
+function resolveSourceTypeLabel(item?: {
+  sourceType?: "KB" | "ACADEMIC_WEB" | "USER_SPECIFIED";
+  citationId?: string | null;
+  sourceReference?: string | null;
+  sourceQuote?: string | null;
+} | null): string {
+  if (!item) return "";
+  if (item.sourceType === "ACADEMIC_WEB") return "学术联网";
+  if (item.sourceType === "USER_SPECIFIED") return "人工指定";
+  if (item.sourceType === "KB") return "本地知识库";
+  // 历史未标记 sourceType 的条款：仅在带有知识库引用字段时展示「本地知识库」，避免误标旧定制单狗狗档案忌口
+  if (
+    String(item.citationId ?? "").trim() ||
+    String(item.sourceReference ?? "").trim() ||
+    String(item.sourceQuote ?? "").trim()
+  ) {
+    return "本地知识库";
+  }
+  return "";
 }
 
 function sourceTypeTagType(

@@ -9929,7 +9929,13 @@ export class RecipeDesignerService {
           `目标覆盖 ${override.nutrientKey} 的上下限必须是数字或 null`,
         );
       }
-      // 临床单侧加严（未显式写另一侧）可能比 FEDIAF 默认另一侧更严：放开未声明的一侧，仅双方显式冲突才拦截
+      const enforceDirectCap =
+        base.maxValue !== null &&
+        (base.maxType === 'LEGAL_MAX' ||
+          isDmLegalTarget(base) ||
+          (options?.flow === 'CATALOG' && base.maxType === 'NUTRITIONAL_MAX'));
+      // 临床单侧加严（未显式写另一侧）可能比 FEDIAF 默认另一侧更严：放开未声明的一侧，
+      // 但 LEGAL_MAX 与产品线（CATALOG）的 NUTRITIONAL_MAX 严禁被单侧高下限清空。
       if (minValue !== null && maxValue !== null && minValue > maxValue) {
         if (override.explicitMin === false && override.explicitMax !== false) {
           minValue = null;
@@ -9937,7 +9943,12 @@ export class RecipeDesignerService {
           override.explicitMax === false &&
           override.explicitMin !== false
         ) {
-          maxValue = null;
+          if (enforceDirectCap) {
+            // 不可突破的法定/营养上限严禁清空，把越界的单侧下限压回上限，确保评估正常生效且能报超标
+            minValue = maxValue;
+          } else {
+            maxValue = null;
+          }
         } else {
           throw new BadRequestException(
             `目标覆盖 ${override.nutrientKey} 的下限不能大于上限`,
@@ -10005,6 +10016,7 @@ export class RecipeDesignerService {
               : kcalBase.maxType
                 ? { maxType: kcalBase.maxType }
                 : {}),
+            ...(enforceDmCapOnOverride ? { lockMaxCap: true } : {}),
             overriddenByPlan: true,
             ...(override.overrideSource
               ? { overrideSource: override.overrideSource }
@@ -10028,13 +10040,8 @@ export class RecipeDesignerService {
         }
       }
 
-      const enforceDirectCap =
-        base.maxValue !== null &&
-        (base.maxType === 'LEGAL_MAX' ||
-          isDmLegalTarget(base) ||
-          (options?.flow === 'CATALOG' && base.maxType === 'NUTRITIONAL_MAX'));
       const clampedDirectMax =
-        override.explicitMax === false && base.maxType !== 'LEGAL_MAX' && !isDmLegalTarget(base)
+        override.explicitMax === false && !enforceDirectCap
           ? maxValue
           : clampWithCap(maxValue, base.maxValue, enforceDirectCap);
       const dmLegalMaxInTargetUnit =
@@ -10057,6 +10064,7 @@ export class RecipeDesignerService {
           : base.maxType
             ? { maxType: base.maxType }
             : {}),
+        ...(enforceDirectCap ? { lockMaxCap: true } : {}),
         overriddenByPlan: true,
         ...(override.overrideSource
           ? { overrideSource: override.overrideSource }

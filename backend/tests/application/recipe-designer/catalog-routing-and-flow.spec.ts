@@ -7,6 +7,7 @@ import {
 } from '../../../src/application/recipe-designer/agent/phase-policy';
 import { loadSkillsForPhase } from '../../../src/application/recipe-designer/agent/skill-loader';
 import { buildSessionStateMessages } from '../../../src/application/recipe-designer/agent/session-state';
+import { flowSystemLine } from '../../../src/application/recipe-designer/agent/prompt';
 import { RecipeCatalogPort } from '../../../src/application/recipe-designer/agent/catalog-port';
 import { executeTool } from '../../../src/application/recipe-designer/agent/tools';
 import { RecipeAgentService } from '../../../src/application/recipe-designer/agent/recipe-agent.service';
@@ -1819,6 +1820,128 @@ describe('Task 5: CATALOG 5-Scenario Routing, Cross-Family Gate & FOOD -> SUPPLE
       expect(phaseSystemLine('DESIGN', 'ORDER', 'FOOD')).toContain(
         'read_dog_recipe_history',
       );
+    });
+  });
+
+  describe('Audit fixes: post-ask CATALOG prompt routing & legacy copy cleanup', () => {
+    it('does not inject ORDER-only "直接调用 propose_plan" after answered ask in CATALOG Scenario 1A/1B, and keeps Scenario 5 & ORDER distinct', async () => {
+      const makeAgentService = () =>
+        new RecipeAgentService(
+          {
+            recipeDesignAgentMessage: {
+              findMany: jest
+                .fn()
+                .mockResolvedValueOnce([
+                  { role: 'USER', content: '请帮我分析产品线空白' },
+                  { role: 'ASSISTANT', content: '我推荐了 3 个方向，请选一个' },
+                ])
+                .mockResolvedValueOnce([
+                  { role: 'TOOL', toolName: 'ask' },
+                  { role: 'USER', content: '选第一个：常规日常主食鸭肉低敏' },
+                ]),
+            },
+            recipeDesignAgentSession: {
+              findUnique: jest.fn().mockResolvedValue({
+                plan: null,
+                planConfirmedAt: null,
+                selection: null,
+                selectionConfirmedAt: null,
+                workingTargets: null,
+                designStage: null,
+              }),
+            },
+          } as any,
+          {} as any,
+          {} as any,
+          {} as any,
+          {} as any,
+          {} as any,
+        ) as any;
+
+      // 1. CATALOG Scenario 1A after answered ask -> guides set_series_taxonomy & start_routine_catalog_design, NOT ORDER's propose_plan force
+      const cat1ASvc = makeAgentService();
+      const cat1AMessages = await cat1ASvc.buildMessages(
+        'sess-cat-1a',
+        '选第一个：常规日常主食鸭肉低敏',
+        'PLAN',
+        'CATALOG',
+        undefined,
+        {
+          scenario: 1,
+          subScenario: '1A_EMPTY_TAXONOMY',
+          catalogMode: 'ROUTINE',
+          initialPhase: 'PLAN',
+          requiresReconfirmation: false,
+          crossFamilyPlanNotice: null,
+          crossFamilyPlanSource: null,
+        },
+      );
+      const cat1ASystemText = cat1AMessages
+        .filter((m: any) => m.role === 'system')
+        .map((m: any) => String(m.content))
+        .join('\n');
+      expect(cat1ASystemText).not.toContain('请直接结合用户回答调用 propose_plan');
+      expect(cat1ASystemText).toContain('set_series_taxonomy');
+      expect(cat1ASystemText).toContain('start_routine_catalog_design');
+
+      // 2. CATALOG Scenario 5 after answered ask -> strictly keeps propose_plan and forbids set_series_taxonomy/start_routine_catalog_design
+      const cat5Svc = makeAgentService();
+      const cat5Messages = await cat5Svc.buildMessages(
+        'sess-cat-5',
+        '按幼犬下限调整',
+        'PLAN',
+        'CATALOG',
+        undefined,
+        {
+          scenario: 5,
+          catalogMode: 'SPECIAL',
+          initialPhase: 'PLAN',
+          requiresReconfirmation: true,
+          crossFamilyPlanNotice: '跨家族门禁',
+          crossFamilyPlanSource: null,
+        },
+      );
+      const cat5SystemText = cat5Messages
+        .filter((m: any) => m.role === 'system')
+        .map((m: any) => String(m.content))
+        .join('\n');
+      expect(cat5SystemText).toContain('严禁调用 set_series_taxonomy 或 start_routine_catalog_design');
+      expect(cat5SystemText).toContain('propose_plan');
+
+      // 3. ORDER after answered ask -> keeps original direct propose_plan reminder
+      const orderSvc = makeAgentService();
+      const orderMessages = await orderSvc.buildMessages(
+        'sess-order',
+        '按 1.2g/1000kcal 控磷',
+        'PLAN',
+        'ORDER',
+      );
+      const orderSystemText = orderMessages
+        .filter((m: any) => m.role === 'system')
+        .map((m: any) => String(m.content))
+        .join('\n');
+      expect(orderSystemText).toContain('请直接结合用户回答调用 propose_plan');
+    });
+
+    it('removes contradictory manual-only 需求分类 wording from flowSystemLine and removes propose_catalog_starter from session-state', () => {
+      const catalogFlowLine = flowSystemLine('CATALOG') ?? '';
+      expect(catalogFlowLine).not.toContain('健康标签、需求分类、制作步骤');
+
+      const selectStateMsgs = buildSessionStateMessages(
+        {
+          plan: null,
+          planConfirmedAt: null,
+          selection: null,
+          selectionConfirmedAt: null,
+        },
+        {
+          flow: 'CATALOG',
+          phase: 'SELECT',
+          catalogMode: 'ROUTINE',
+        },
+      );
+      const joined = selectStateMsgs.map((m) => String(m.content)).join('\n');
+      expect(joined).not.toContain('propose_catalog_starter');
     });
   });
 });

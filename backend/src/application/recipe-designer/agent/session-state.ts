@@ -117,8 +117,8 @@ export function buildSessionStateMessages(
       role: 'system',
       content:
         options.catalogMode === 'SPECIAL'
-          ? '当前产品线起手定位模式：SPECIAL（已挂接健康需求分类，需结合知识库提炼比 FEDIAF 更严的特殊约束，并与 11 大类差异化食材通过 propose_catalog_starter 一次提交）。'
-          : '当前产品线起手定位模式：ROUTINE（未挂接健康需求分类，采用 FEDIAF 通用标准；跳过营养方案和翻书，仅需调用 read_catalog_ingredient_stats 与 find_food 规划 11 大类差异化食材并提交 propose_catalog_starter）。',
+          ? '当前为历史产品线选材阶段（SPECIAL），请按新版统一规划流程推进：如需补充或确认特殊营养目标请使用 propose_plan，避免调用已废弃的旧起手卡工具。'
+          : '当前为历史产品线选材阶段（ROUTINE），请按新版统一规划流程推进：核验无健康需求冲突后直接按 FEDIAF 通用标准进入配比，避免调用已废弃的旧起手卡工具。',
     });
   }
 

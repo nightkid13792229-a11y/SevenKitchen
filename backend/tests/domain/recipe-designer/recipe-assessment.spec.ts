@@ -2537,4 +2537,99 @@ describe('recipe designer assessment', () => {
     expect(hepaticAssess.entries[0].maxValue).toBeCloseTo(1.5, 2);
     expect(hepaticAssess.entries[0].status).toBe('EXCESS');
   });
+
+  it('never clears CATALOG NUTRITIONAL_MAX or LEGAL_MAX to null when a single-sided min override exceeds base max', () => {
+    const {
+      RecipeDesignerService,
+    } = require('../../../src/application/recipe-designer/recipe-designer.service');
+    const service = new RecipeDesignerService(
+      {} as any,
+      {} as any,
+      {} as any,
+    ) as any;
+
+    const baseTargets: FediafAssessmentTarget[] = [
+      {
+        nutrientKey: 'calcium',
+        label: '钙',
+        category: 'MINERAL',
+        expressionBasis: 'PER_100G_DRY_MATTER',
+        unit: 'g',
+        minValue: 0.5,
+        maxValue: 2.5,
+        maxType: 'NUTRITIONAL_MAX',
+        fieldPaths: ['minerals.calcium'],
+      },
+      {
+        nutrientKey: 'calcium',
+        label: '钙',
+        category: 'MINERAL',
+        expressionBasis: 'PER_1000_KCAL_ME',
+        unit: 'g',
+        minValue: 1.25,
+        maxValue: 6.25,
+        maxType: 'NUTRITIONAL_MAX',
+        fieldPaths: ['minerals.calcium'],
+      },
+    ];
+
+    // DM override with explicitMin=true, explicitMax=false (e.g., min=3.0g/100g DM > 2.5g/100g DM)
+    const dmTargets = service.applyAssessmentTargetOverrides(
+      baseTargets,
+      [
+        {
+          nutrientKey: 'calcium',
+          basis: 'DM',
+          minValue: 3.0,
+          maxValue: 2.5,
+          unit: 'g',
+          citationId: 'K1',
+          explicitMin: true,
+          explicitMax: false,
+        },
+      ],
+      { flow: 'CATALOG' },
+    );
+    const dmAssess = assessRecipeDraft({
+      scenario: 'ADULT_MER_110',
+      targets: dmTargets,
+      items: [
+        {
+          id: 'item-ca',
+          name: '高钙餐',
+          weightG: 100,
+          nutritionProfile: {
+            meta: { rawBasisType: 'PER_100_G' },
+            macros: completeAtwaterMacros({ energyKcal: 200, moisture: 50 }),
+            minerals: { calcium: 1400 },
+            vitamins: {},
+            fattyAcids: {},
+            aminoAcids: {},
+            customItems: [],
+          } as any,
+        },
+      ],
+    });
+    expect(dmAssess.entries[0].maxValue).toBeCloseTo(6.25, 2);
+    expect(dmAssess.entries[0].status).toBe('EXCESS');
+
+    // Direct PER_1000_KCAL override with explicitMin=true, explicitMax=false exceeding CATALOG NUTRITIONAL_MAX
+    const directTargets = service.applyAssessmentTargetOverrides(
+      baseTargets,
+      [
+        {
+          nutrientKey: 'calcium',
+          basis: 'PER_1000_KCAL',
+          minValue: 7.0,
+          maxValue: 6.25,
+          unit: 'g',
+          citationId: 'K1',
+          explicitMin: true,
+          explicitMax: false,
+        },
+      ],
+      { flow: 'CATALOG' },
+    );
+    expect(directTargets[0].maxValue).toBeCloseTo(6.25, 2);
+  });
 });

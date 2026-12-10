@@ -94,9 +94,9 @@
       <view class="custom-recipe-body">
         <view class="custom-recipe-heading">
           <view class="section-accent" aria-hidden="true"></view>
-          <text class="custom-recipe-title">食谱定制</text>
+          <text class="custom-recipe-title">定制食谱</text>
         </view>
-        <text class="custom-recipe-desc">为毛孩子定制个性化专属食谱</text>
+        <text class="custom-recipe-desc">身体调理、临床过渡、过敏挑食，专属配方设计（非成品鲜食）</text>
       </view>
       <view class="custom-recipe-action">
         <view class="custom-recipe-action-copy">
@@ -2567,7 +2567,7 @@ defineOptions({
   onShareAppMessage() {
     console.log('[Home Share] ========== 转发给朋友分享函数被调用 ==========')
     const config = {
-      title: 'Setar 赛文的食堂 - 为您的爱犬定制健康食谱',
+      title: 'Setar 赛文的食堂 - 鲜食制作&健康管理',
       imageUrl: CURRENT_SHARE_CONFIG.homeImageUrl,
       path: '/pages/home/index'
     }
@@ -2578,7 +2578,7 @@ defineOptions({
   onShareTimeline() {
     console.log('[Home Share] ========== 分享到朋友圈函数被调用 ==========')
     const config = {
-      title: 'Setar 赛文的食堂 - 为您的爱犬定制健康食谱',
+      title: 'Setar 赛文的食堂 - 鲜食制作&健康管理',
       imageUrl: CURRENT_SHARE_CONFIG.homeImageUrl
     }
     console.log('[Home Share] 朋友圈配置:', JSON.stringify(config, null, 2))

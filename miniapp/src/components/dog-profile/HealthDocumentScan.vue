@@ -298,6 +298,7 @@ import {
   buildSingleScannedRecord,
   extractHealthAttachmentKey,
   filterWarningsAgainstRecord,
+  formatIgnoredScanPagesNote,
   mergeScannedReportDrafts,
   resolveHealthScanErrorMessage,
   resolveScannedDocumentType,
@@ -510,20 +511,7 @@ function mergePageDrafts(pages: { type: string; drafts: Record<string, any>[] }[
     if (single.draft) {
       merged = [single.draft]
     }
-    const vaccineCount = single.ignored.find((item) => item.type === 'VACCINE_BOOK')?.count || 0
-    const allergyCount = single.ignored.find((item) => item.type === 'ALLERGY_REPORT')?.count || 0
-    const notMedicalCount = single.ignored.find((item) => item.type === 'NOT_MEDICAL')?.count || 0
-    const ignoredParts: string[] = []
-    if (vaccineCount > 0) {
-      ignoredParts.push(`${vaccineCount} 张看起来是疫苗本，请到「疫苗」板块上传`)
-    }
-    if (allergyCount > 0) {
-      ignoredParts.push(`${allergyCount} 张看起来是过敏原检测报告，请在定制食谱流程中上传`)
-    }
-    if (notMedicalCount > 0) {
-      ignoredParts.push(`${notMedicalCount} 张看起来不是宠物医疗资料，已跳过`)
-    }
-    ignoredNote = ignoredParts.length > 0 ? `有 ${ignoredParts.join('；')}` : ''
+    ignoredNote = formatIgnoredScanPagesNote(single.ignored)
   } else {
     // 疫苗 / 过敏入口：同类型的页合并成一条，**疫苗本不合并**
     for (const [type, list] of draftsByType.entries()) {

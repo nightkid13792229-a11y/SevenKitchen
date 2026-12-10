@@ -224,12 +224,18 @@ describe('拍照录入 · 接线', () => {
     expect(section).toContain('function startScan()')
     expect(section).toContain('document-type="AUTO"')
     expect(section).toContain('hide-trigger')
+    const utils = readFileSync(
+      resolve(process.cwd(), 'src/utils/health-records.ts'),
+      'utf-8',
+    )
+
     // 判成别的资料（过敏报告 / 疫苗本）时不硬填成病历，且过敏提示指向定制食谱流程（不再提「过敏」板块）
     expect(section).toContain('这看起来是过敏原检测报告，请在定制食谱流程中上传')
     expect(section).not.toContain('请到「过敏」板块上传')
     expect(section).toContain('这看起来是疫苗本，请到「疫苗」板块上传')
-    expect(scan).toContain('请在定制食谱流程中上传')
+    expect(scan).toContain('formatIgnoredScanPagesNote(single.ignored)')
     expect(scan).not.toContain('那些请到对应的板块上传')
+    expect(utils).toContain('请在定制食谱流程中上传')
   })
 
   const readScanFile = () =>

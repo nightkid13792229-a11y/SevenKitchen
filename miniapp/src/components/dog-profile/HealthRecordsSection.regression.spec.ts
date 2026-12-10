@@ -320,12 +320,17 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
       resolve(process.cwd(), 'src/components/dog-profile/HealthDocumentScan.vue'),
       'utf-8',
     )
+    const utils = readFileSync(
+      resolve(process.cwd(), 'src/utils/health-records.ts'),
+      'utf-8',
+    )
 
     // 瑕疵 1：不再提示「过敏」板块，统一引导去定制食谱流程上传
     expect(section).toContain('这看起来是过敏原检测报告，请在定制食谱流程中上传')
     expect(section).not.toContain('请到「过敏」板块上传')
-    expect(scan).toContain('请在定制食谱流程中上传')
+    expect(scan).toContain('formatIgnoredScanPagesNote(single.ignored)')
     expect(scan).not.toContain('那些请到对应的板块上传')
+    expect(utils).toContain('请在定制食谱流程中上传')
 
     // 瑕疵 2：正在编辑某条已保存记录时禁用该条卡片的快捷状态点击，且状态更新/保存中互不竞态
     expect(section).toContain('function isEditingRecord(record: Record<string, any>): boolean')

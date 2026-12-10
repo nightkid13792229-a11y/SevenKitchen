@@ -2355,6 +2355,37 @@ export function getHealthTabEmptyTitle(tabKind: HealthRecordType): string {
   return '还没有就诊记录'
 }
 
+/** 把就诊/体检扫描中被跳过的页（疫苗本 / 过敏报告 / 非医疗资料）转成准确的提示文案 */
+export function formatIgnoredScanPagesNote(
+  ignored: { type: string; count: number }[],
+): string {
+  if (!Array.isArray(ignored) || ignored.length === 0) {
+    return ''
+  }
+
+  const countOf = (type: string) =>
+    ignored
+      .filter((item) => String(item?.type || '').toUpperCase() === type)
+      .reduce((sum, item) => sum + (Number(item?.count) || 0), 0)
+
+  const parts: string[] = []
+  const vaccineCount = countOf('VACCINE_BOOK')
+  const allergyCount = countOf('ALLERGY_REPORT')
+  const notMedicalCount = countOf('NOT_MEDICAL')
+
+  if (vaccineCount > 0) {
+    parts.push(`${vaccineCount} 张看起来是疫苗本，请到「疫苗」板块上传`)
+  }
+  if (allergyCount > 0) {
+    parts.push(`${allergyCount} 张看起来是过敏原检测报告，请在定制食谱流程中上传`)
+  }
+  if (notMedicalCount > 0) {
+    parts.push(`${notMedicalCount} 张看起来不是宠物医疗资料，已跳过`)
+  }
+
+  return parts.length > 0 ? `有 ${parts.join('；')}` : ''
+}
+
 export function getHealthTabEmptyHint(tabKind: HealthRecordType): string {
   if (tabKind === 'medical') {
     return '点下方「AI 识别病历」可从相册选图或传微信 PDF / Word 自动整理；也可以点「手动记一条」手动记录。'

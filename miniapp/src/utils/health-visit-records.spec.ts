@@ -4,6 +4,7 @@ import {
   buildHealthVisitPayload,
   buildHealthVisitSummary,
   createHealthVisitDraft,
+  formatIgnoredScanPagesNote,
   formatTimelineShortcutLatest,
   getHealthTabEmptyHint,
   getHealthVisitFieldConfig,
@@ -495,6 +496,23 @@ describe('阶段一新增纯函数 · 病情状态、体检异常摘要、影像
     expect(getHealthTabEmptyHint('checkup')).not.toContain('「记一条」')
     expect(getHealthTabEmptyHint('checkup')).not.toContain('拍照')
     expect(getHealthTabEmptyHint('allergy')).toBe('')
+  })
+
+  it('扫描被跳过页提示文案准确区分疫苗本、过敏原检测报告与非医疗资料（不再提「过敏」板块）', () => {
+    expect(formatIgnoredScanPagesNote([])).toBe('')
+    expect(formatIgnoredScanPagesNote([{ type: 'ALLERGY_REPORT', count: 2 }]))
+      .toBe('有 2 张看起来是过敏原检测报告，请在定制食谱流程中上传')
+    expect(formatIgnoredScanPagesNote([{ type: 'VACCINE_BOOK', count: 1 }]))
+      .toBe('有 1 张看起来是疫苗本，请到「疫苗」板块上传')
+    expect(formatIgnoredScanPagesNote([{ type: 'NOT_MEDICAL', count: 1 }]))
+      .toBe('有 1 张看起来不是宠物医疗资料，已跳过')
+    expect(
+      formatIgnoredScanPagesNote([
+        { type: 'VACCINE_BOOK', count: 1 },
+        { type: 'ALLERGY_REPORT', count: 1 },
+        { type: 'NOT_MEDICAL', count: 2 },
+      ]),
+    ).toBe('有 1 张看起来是疫苗本，请到「疫苗」板块上传；1 张看起来是过敏原检测报告，请在定制食谱流程中上传；2 张看起来不是宠物医疗资料，已跳过')
   })
 
   it('图片附件直览会过滤非图片地址并传入整组图片用于左右滑动对比', async () => {

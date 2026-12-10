@@ -889,6 +889,14 @@ describe('狗狗名字过长不许压住右侧信息（2026-10-09）', () => {
   it('跨标签切走与页面卸载时回收未保存临时附件与待确认扫描态（不误删已保存或保存中记录）', () => {
     const page = readPage('src/pages/dog-profile-health/index.vue')
 
+    const selectBlock = page.slice(
+      page.indexOf('function selectHealthTab('),
+      page.indexOf('function switchHealthTab('),
+    )
+    expect(selectBlock).toContain('isHealthRecordSaving.value')
+    expect(selectBlock).toContain('vaccineSectionRef.value?.isSaving?.()')
+    expect(selectBlock).toContain('记录保存中，请稍候')
+
     const switchBlock = page.slice(
       page.indexOf('function switchHealthTab('),
       page.indexOf('const timelineExtraCounts = reactive('),
@@ -897,7 +905,7 @@ describe('狗狗名字过长不许压住右侧信息（2026-10-09）', () => {
     const assignAt = switchBlock.indexOf('activeHealthTab.value = key')
     expect(resetAt).toBeGreaterThan(-1)
     expect(assignAt).toBeGreaterThan(resetAt)
-    expect(switchBlock).toContain('if (isRecordTab.value && key !== activeHealthTab.value)')
+    expect(switchBlock).toContain('if (isRecordTab.value && key !== activeHealthTab.value && !isHealthRecordSaving.value)')
 
     const unloadBlock = page.slice(
       page.indexOf('onUnload(() => {'),

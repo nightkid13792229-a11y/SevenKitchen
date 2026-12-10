@@ -556,6 +556,15 @@ function selectHealthTab(key: HealthTabKey) {
     return
   }
 
+  if (
+    isHealthRecordSaving.value ||
+    isSaving.value ||
+    vaccineSectionRef.value?.isSaving?.()
+  ) {
+    uni.showToast({ title: '记录保存中，请稍候', icon: 'none' })
+    return
+  }
+
   if (isRecordTab.value && recordsSectionRef.value?.isUploading?.()) {
     uni.showToast({ title: '附件上传中，请稍候', icon: 'none' })
     return
@@ -630,7 +639,7 @@ function selectHealthTab(key: HealthTabKey) {
 
 /** 真正切标签（上面的检查通过之后才走这里） */
 function switchHealthTab(key: HealthTabKey) {
-  if (isRecordTab.value && key !== activeHealthTab.value) {
+  if (isRecordTab.value && key !== activeHealthTab.value && !isHealthRecordSaving.value) {
     recordsSectionRef.value?.resetTransientState?.()
   }
   // 换标签就把"新增入口"开关复位：它只在引导选完那一刻打开

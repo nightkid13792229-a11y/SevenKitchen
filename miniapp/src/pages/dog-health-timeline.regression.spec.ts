@@ -129,7 +129,7 @@ describe('健康记录 · 饮食事件已下线', () => {
       'utf-8',
     )
 
-    expect(page).toContain("type HealthEventType = 'visit' | 'checkup' | 'allergy' | 'vaccine' | 'weight'")
+    expect(page).toContain("type HealthEventType = 'visit' | 'checkup' | 'vaccine' | 'weight'")
     expect(page).not.toContain("diet: '饮食'")
     expect(page).not.toContain('.timeline__dot--diet')
     expect(page).not.toContain('.timeline__badge--diet')
@@ -146,6 +146,55 @@ describe('健康记录 · 饮食事件已下线', () => {
     // 事件类型联合与排序表里也没有 diet 了
     expect(service).not.toContain("| 'diet'")
     expect(service).not.toContain('diet: 5')
+  })
+})
+
+/**
+ * 时间线不再有过敏事件（2026-12-11 老板确认）。
+ *
+ * 过敏板块已于 2026-10-04 移出健康管理并迁至定制食谱；且一份过敏报告或定制单
+ * 同步会产生十几条独立过敏原，放在时间线里会刷屏。
+ */
+describe('健康记录 · 过敏事件已下线', () => {
+  it('时间线页里没有 allergy 类型、筛选标签与配色', () => {
+    const page = readFileSync(
+      resolve(process.cwd(), 'src/pages/dog-health/timeline.vue'),
+      'utf-8',
+    )
+
+    expect(page).toContain("type HealthEventType = 'visit' | 'checkup' | 'vaccine' | 'weight'")
+    expect(page).toContain("type TimelineFilterKey = 'all' | 'visit' | 'checkup' | 'vaccine' | 'weight'")
+    expect(page).not.toContain("allergy: '过敏'")
+    expect(page).not.toContain("label: '过敏'")
+    expect(page).not.toContain('.timeline__dot--allergy')
+    expect(page).not.toContain('.timeline__badge--allergy')
+  })
+
+  it('健康管理页总条数不再计入过敏', () => {
+    const page = readFileSync(
+      resolve(process.cwd(), 'src/pages/dog-profile-health/index.vue'),
+      'utf-8',
+    )
+
+    expect(page).not.toContain('timelineExtraCounts.allergy')
+  })
+
+  it('后端时间线不再查过敏记录表或返回过敏事件（就诊前摘要继续保留）', () => {
+    const service = readFileSync(
+      resolve(process.cwd(), '../backend/src/application/health/health-timeline.service.ts'),
+      'utf-8',
+    )
+    const getTimelineBlock = service.slice(
+      service.indexOf('async getTimeline('),
+      service.indexOf('async getVisitSummary('),
+    )
+
+    expect(service).not.toContain("| 'allergy'")
+    expect(getTimelineBlock).not.toContain('allergyRecord')
+    expect(getTimelineBlock).not.toContain("type: 'allergy'")
+    // 就诊前摘要仍然读取过敏作为医生安全底线
+    const summaryBlock = service.slice(service.indexOf('async getVisitSummary('))
+    expect(summaryBlock).toContain('allergyRecord.findMany')
   })
 })
 

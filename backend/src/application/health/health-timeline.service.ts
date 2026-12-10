@@ -17,10 +17,10 @@ import { PrismaService } from '../../infrastructure/prisma.service';
 export type HealthTimelineEventType =
   | 'visit' // 就诊
   | 'checkup' // 体检
-  | 'allergy' // 过敏
   | 'vaccine' // 疫苗
   | 'weight' // 体重
   // 2026-10-02：饮食偏好不再属于健康管理，事件类型 'diet' 一并去掉
+  // 2026-12-11：过敏板块已于 2026-10-04 移出健康管理，事件类型 'allergy' 同步从时间线移除
 
 export interface HealthTimelineEvent {
   /** 原始记录 id */
@@ -44,7 +44,6 @@ export interface HealthTimelineResponse {
   counts: {
     visit: number
     checkup: number
-    allergy: number
     vaccine: number
     weight: number
   }
@@ -155,24 +154,17 @@ const VACCINE_DUE_SOON_DAYS = 60
 export class HealthTimelineService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** 健康时间线：五类记录按日期倒序排成一条线 */
+  /** 健康时间线：四类健康管理记录（就诊、体检、疫苗、体重）按日期倒序排成一条线 */
   async getTimeline(
     customerId: string,
     dogId: string,
   ): Promise<HealthTimelineResponse> {
     const dog = await this.requireOwnedDog(customerId, dogId);
 
-    const [medical, checkups, allergies, vaccines, antibodyTests, weights] =
+    const [medical, checkups, vaccines, antibodyTests, weights] =
       await Promise.all([
         this.prisma.medicalRecord.findMany({ where: { dogId } }),
         this.prisma.checkupRecord.findMany({ where: { dogId } }),
-        this.prisma.allergyRecord.findMany({
-          where: { dogId },
-          // 2026-10-04 第二期：报告要带上，才能用**检测日期**排序，
-          // 而不是拿"录入时间"冒充（一份 2023 年的报告今天录进去
-          // 会被排成"今天"，时间线就失去意义了）。
-          include: { report: { select: { testDate: true, testMethod: true } } },
-        }),
         this.prisma.vaccineRecord.findMany({ where: { dogId } }),
         this.prisma.antibodyTestRecord?.findMany
           ? this.prisma.antibodyTestRecord.findMany({ where: { dogId } })
@@ -198,18 +190,6 @@ export class HealthTimelineService {
         detail: [formatCheckupType(record.checkupType), record.veterinarian]
           .filter(Boolean)
           .join(' · '),
-      })),
-      ...allergies.map((record) => ({
-        id: record.id,
-        type: 'allergy' as const,
-        /**
-         * 日期优先级（2026-10-04 第二期）：
-         *   检测日期 → 观察日期 → 录入日期（兜底）
-         * 改造前一律用 createdAt，一份旧报告今天录进去会显示成"今天"。
-         */
-        date: resolveAllergyDate(record),
-        title: `过敏：${record.allergen}`,
-        detail: record.notes || '',
       })),
       ...vaccines.map((record) => ({
         /*
@@ -254,6 +234,11 @@ export class HealthTimelineService {
     // 健康管理页的饮食标签也下线了 —— 那么"健康记录"这条时间线上
     // 再混着"新增/去掉某样食材"的事件就不合逻辑了。
     // 变更历史本身照旧保留（定制食谱那边在用），只是不再出现在这里。
+    //
+    // 2026-12-11：**过敏记录不再进健康记录时间线**。
+    // 过敏板块已于 2026-10-04 从健康管理移除并迁至定制食谱；且一份过敏报告或
+    // 一次定制同步会拆出十几条独立过敏原，放在时间线里会直接刷屏。
+    // 过敏数据照旧保留（定制食谱、爱犬概览、就诊前摘要继续读取），不再出现在时间线。
 
     events.sort(compareTimelineEvents)
 
@@ -264,7 +249,6 @@ export class HealthTimelineService {
       counts: {
         visit: medical.length,
         checkup: checkups.length,
-        allergy: allergies.length,
         vaccine: vaccines.length + antibodyTests.length,
         weight: weights.length,
       },
@@ -497,9 +481,8 @@ export class HealthTimelineService {
 const TIMELINE_TYPE_ORDER: Record<HealthTimelineEventType, number> = {
   visit: 0,
   checkup: 1,
-  allergy: 2,
-  vaccine: 3,
-  weight: 4,
+  vaccine: 2,
+  weight: 3,
 }
 
 export function compareTimelineEvents(

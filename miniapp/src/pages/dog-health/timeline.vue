@@ -96,7 +96,8 @@ import { dogApi } from '../../api/dogs'
  * 数据由后端一次聚合（/dogs/:dogId/health/timeline），前端不拼记录。
  */
 // 2026-10-02：饮食偏好不再属于健康管理，时间线上也不再有 diet 事件
-type HealthEventType = 'visit' | 'checkup' | 'allergy' | 'vaccine' | 'weight'
+// 2026-12-11：过敏板块已于 2026-10-04 移出健康管理，时间线上不再展示过敏事件与筛选标签
+type HealthEventType = 'visit' | 'checkup' | 'vaccine' | 'weight'
 
 interface HealthEvent {
   id: string
@@ -110,12 +111,11 @@ interface HealthEvent {
 const TYPE_LABELS: Record<HealthEventType, string> = {
   visit: '就诊',
   checkup: '体检',
-  allergy: '过敏',
   vaccine: '疫苗',
   weight: '体重',
 }
 
-type TimelineFilterKey = 'all' | 'visit' | 'checkup' | 'vaccine' | 'weight' | 'allergy'
+type TimelineFilterKey = 'all' | 'visit' | 'checkup' | 'vaccine' | 'weight'
 
 const BASE_FILTER_OPTIONS: Array<{ key: TimelineFilterKey; label: string }> = [
   { key: 'all', label: '全部' },
@@ -134,12 +134,7 @@ const isLoading = ref(false)
 const loadError = ref('')
 
 const pageTitle = computed(() => (dogName.value ? `${dogName.value} · 健康记录` : '健康记录'))
-const filterOptions = computed(() => {
-  const hasAllergy = events.value.some(item => item.type === 'allergy')
-  return hasAllergy
-    ? [...BASE_FILTER_OPTIONS, { key: 'allergy' as const, label: '过敏' }]
-    : BASE_FILTER_OPTIONS
-})
+const filterOptions = computed(() => BASE_FILTER_OPTIONS)
 const filteredEvents = computed(() =>
   activeFilter.value === 'all'
     ? events.value
@@ -178,9 +173,14 @@ async function load() {
       throw new Error(res.message || '加载健康记录失败')
     }
 
+    const rawEvents = Array.isArray(res.data.events) ? res.data.events : []
+    const visibleEvents = rawEvents.filter((item: any): item is HealthEvent =>
+      Boolean(item && TYPE_LABELS[item.type as HealthEventType]),
+    )
+    const droppedCount = rawEvents.length - visibleEvents.length
     dogName.value = String(res.data.dogName || '')
-    total.value = Number(res.data.total || 0)
-    events.value = Array.isArray(res.data.events) ? res.data.events : []
+    total.value = Math.max(0, Number(res.data.total || 0) - droppedCount)
+    events.value = visibleEvents
     uni.setNavigationBarTitle({ title: pageTitle.value })
   } catch (error: any) {
     loadError.value = error?.message || '加载健康时间线失败'
@@ -397,7 +397,6 @@ function formatYear(date: string) {
 /* 类型颜色与板块色系一致 */
 .timeline__dot--visit { background: #0f7b49; }
 .timeline__dot--checkup { background: #216d9b; }
-.timeline__dot--allergy { background: #ad5b2a; }
 .timeline__dot--vaccine { background: #6b5b9b; }
 .timeline__dot--weight { background: #0e6f78; }
 
@@ -437,7 +436,6 @@ function formatYear(date: string) {
 
 .timeline__badge--visit { background: #0f7b49; }
 .timeline__badge--checkup { background: #216d9b; }
-.timeline__badge--allergy { background: #ad5b2a; }
 .timeline__badge--vaccine { background: #6b5b9b; }
 .timeline__badge--weight { background: #0e6f78; }
 

@@ -1244,7 +1244,6 @@ const TIMELINE_EVENT_TYPE_LABELS: Record<string, string> = {
   checkup: '体检',
   vaccine: '疫苗',
   weight: '体重',
-  allergy: '过敏',
 }
 
 export function formatTimelineShortcutLatest(
@@ -1252,9 +1251,12 @@ export function formatTimelineShortcutLatest(
   options: { vaccineEnabled: boolean; currentYear?: number },
 ): string {
   const list = Array.isArray(events) ? events : []
-  const visible = options.vaccineEnabled
-    ? list
-    : list.filter((item) => item?.type !== 'vaccine')
+  const visible = list.filter((item) => {
+    const type = String(item?.type || '')
+    if (!TIMELINE_EVENT_TYPE_LABELS[type]) return false
+    if (!options.vaccineEnabled && type === 'vaccine') return false
+    return true
+  })
   const latest = visible[0]
   if (!latest) return ''
 

@@ -463,8 +463,9 @@ describe('阶段一新增纯函数 · 病情状态、体检异常摘要、影像
     expect(labDump.title).toBe('老年健康检查')
   })
 
-  it('健康记录入口最近一条摘要：当年省略年份，关闭疫苗开关时自动过滤疫苗事件', () => {
+  it('健康记录入口最近一条摘要：当年省略年份，关闭疫苗开关时自动过滤疫苗事件，且始终忽略过敏事件', () => {
     const events = [
+      { type: 'allergy', date: '2026-12-10', title: '过敏：花生' },
       { type: 'vaccine', date: '2026-12-09', title: '狂犬疫苗加强针' },
       { type: 'checkup', date: '2026-12-01', title: '年度全项体检' },
       { type: 'visit', date: '2025-11-20', title: '急性胃肠炎' },
@@ -476,7 +477,8 @@ describe('阶段一新增纯函数 · 病情状态、体检异常摘要、影像
     expect(formatTimelineShortcutLatest(events, { vaccineEnabled: false, currentYear: 2026 })).toBe(
       '最近：12-01 体检 · 年度全项体检',
     )
-    expect(formatTimelineShortcutLatest([events[2]], { vaccineEnabled: true, currentYear: 2026 })).toBe(
+    expect(formatTimelineShortcutLatest([events[0]], { vaccineEnabled: true, currentYear: 2026 })).toBe('')
+    expect(formatTimelineShortcutLatest([events[3]], { vaccineEnabled: true, currentYear: 2026 })).toBe(
       '最近：2025-11-20 就诊 · 急性胃肠炎',
     )
     expect(formatTimelineShortcutLatest([], { vaccineEnabled: true })).toBe('')

@@ -677,7 +677,6 @@ function switchHealthTab(key: HealthTabKey) {
 const timelineExtraCounts = reactive({
   weight: 0,
   vaccine: 0,
-  allergy: 0,
 })
 const timelineEvents = ref<Array<{ type?: string; date?: string; title?: string }>>([])
 
@@ -1109,7 +1108,6 @@ function resetHealthForm() {
   hasUnsavedSectionDraft.value = false
   timelineExtraCounts.weight = 0
   timelineExtraCounts.vaccine = 0
-  timelineExtraCounts.allergy = 0
   timelineEvents.value = []
   statusUpdatingId.value = ''
   for (const type of HEALTH_RECORD_TYPES) {
@@ -1313,7 +1311,6 @@ async function loadHealthTimelineSummary(targetDogId: string) {
   if (!targetDogId) {
     timelineExtraCounts.weight = 0
     timelineExtraCounts.vaccine = 0
-    timelineExtraCounts.allergy = 0
     timelineEvents.value = []
     return
   }
@@ -1324,7 +1321,9 @@ async function loadHealthTimelineSummary(targetDogId: string) {
       return
     }
 
-    const events = Array.isArray(res?.data?.events) ? res.data.events : []
+    const events = Array.isArray(res?.data?.events)
+      ? res.data.events.filter((item: any) => item?.type !== 'allergy')
+      : []
     const counts = res?.data?.counts && typeof res.data.counts === 'object' ? res.data.counts : null
     timelineEvents.value = events
     timelineExtraCounts.weight =
@@ -1335,10 +1334,6 @@ async function loadHealthTimelineSummary(targetDogId: string) {
       typeof counts?.vaccine === 'number'
         ? counts.vaccine
         : events.filter((item: any) => item?.type === 'vaccine').length
-    timelineExtraCounts.allergy =
-      typeof counts?.allergy === 'number'
-        ? counts.allergy
-        : events.filter((item: any) => item?.type === 'allergy').length
   } catch {
     // 时间线摘要拉取失败不影响各板块正文使用
   }
@@ -1805,7 +1800,6 @@ function tabRecordCount(key: HealthTabKey): number {
 const totalHealthRecordCount = computed(() => (
   (recordsByType.medical?.length || 0) +
   (recordsByType.checkup?.length || 0) +
-  timelineExtraCounts.allergy +
   timelineExtraCounts.weight +
   (vaccineFeature.value.enabled ? timelineExtraCounts.vaccine : 0)
 ))

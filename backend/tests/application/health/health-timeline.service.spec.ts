@@ -202,7 +202,29 @@ describe('HealthTimelineService', () => {
       const service = new HealthTimelineService(createPrisma())
       const result = await service.getTimeline(CUSTOMER_ID, DOG_ID)
 
-      expect(result.events.some((event) => event.type === 'diet')).toBe(false)
+      expect(result.events.some((event) => event.type === ('diet' as never))).toBe(false)
+    })
+
+    it('过敏记录不再进健康时间线（2026-12-11：过敏板块已移出健康管理，避免多过敏原刷屏）', async () => {
+      const prisma = createPrisma()
+      prisma.allergyRecord.findMany = jest.fn().mockResolvedValue([
+        { id: 'a1', allergen: '花生', notes: '', createdAt: new Date('2026-10-06T00:00:00.000Z') },
+        { id: 'a2', allergen: '乳制品', notes: '', createdAt: new Date('2026-10-06T00:00:00.000Z') },
+        { id: 'a3', allergen: '菠萝', notes: '', createdAt: new Date('2026-10-06T00:00:00.000Z') },
+      ])
+
+      const service = new HealthTimelineService(prisma)
+      const result = await service.getTimeline(CUSTOMER_ID, DOG_ID)
+
+      expect(prisma.allergyRecord.findMany).not.toHaveBeenCalled()
+      expect(result.events).toEqual([])
+      expect(result.total).toBe(0)
+      expect(result.counts).toEqual({
+        visit: 0,
+        checkup: 0,
+        vaccine: 0,
+        weight: 0,
+      })
     })
 
     it('总记录超过 100 条时 events 切片为 100，但 counts 仍返回各板块全量准确条数', async () => {
@@ -252,7 +274,6 @@ describe('HealthTimelineService', () => {
       expect(result.counts).toEqual({
         visit: 1,
         checkup: 1,
-        allergy: 0,
         vaccine: 1,
         weight: 105,
       })

@@ -261,7 +261,7 @@
           <text class="title-text">选择备餐规格</text>
         </view>
 
-        <!-- 7天 / 15天 / 30天三档卡片（无日均价，折扣角标由后端配置下发，<1000g 直接标注未满1000g） -->
+        <!-- 7天 / 15天 / 30天三档卡片（无日均价，15天展示「人气」、30天展示「划算」，<1000g 直接标注未满1000g） -->
         <view class="cycle-cards-grid">
           <view
             v-for="tier in activeDisplayCycleTiers"
@@ -274,10 +274,10 @@
             @tap="onCycleCardTap(tier)"
           >
             <text
-              v-if="tier.discountTag && tier.minOrderMet"
+              v-if="getCycleCardBadgeText(tier.days) && tier.minOrderMet"
               class="cycle-discount-badge"
               :class="{ 'cycle-discount-badge--active': isPresetCycleActive(tier.days, tier.minOrderMet) }"
-            >{{ tier.discountTag }}</text>
+            >{{ getCycleCardBadgeText(tier.days) }}</text>
 
             <text
               class="cycle-card__days"
@@ -621,7 +621,7 @@
         @select="switchLifeStageVersion"
       />
 
-      <!-- 7. 底部固定操作栏（左侧图标+「客服」两字；价格含省¥、简略分装规格与每袋单价/包邮；主按钮去结算/建档后下单） -->
+      <!-- 7. 底部固定操作栏（左侧图标+「客服」两字；价格含简略分装规格与每袋单价/包邮；主按钮确认订单/建档后下单） -->
       <view class="bottom-bar">
         <CustomerServiceInlineButton
           class="customer-service-bottom-action"
@@ -636,9 +636,6 @@
         <view class="bottom-price">
           <block v-if="dogPanelState === 'empty'">
             <view v-if="activeGuestCycleTier && activeGuestCycleTier.minOrderMet && activeGuestCycleTier.amountTotal !== null" class="bottom-price-top">
-              <text v-if="activeGuestCycleTier.discountAmount > 0" class="bottom-save-tag">
-                省¥{{ activeGuestCycleTier.discountAmount.toFixed(1) }}
-              </text>
               <text class="bottom-total">
                 <text class="bottom-estimate-prefix">约</text>¥{{ activeGuestCycleTier.amountTotal.toFixed(2) }}
               </text>
@@ -662,9 +659,6 @@
             </block>
             <block v-else>
               <view class="bottom-price-top">
-                <text v-if="activeReadySaveAmount > 0 && activeReadyTotalPrice !== null" class="bottom-save-tag">
-                  省¥{{ activeReadySaveAmount.toFixed(1) }}
-                </text>
                 <text class="bottom-total">{{ bottomPriceTitle }}</text>
               </view>
               <view class="bottom-price-subline">
@@ -695,7 +689,7 @@
           :disabled="!canBuyNow"
           @tap="buyNow"
         >
-          {{ !minimumOrderMet && displayDailyIntakeG > 0 ? '未满 1000g' : '去结算' }}
+          {{ !minimumOrderMet && displayDailyIntakeG > 0 ? '未满 1000g' : '确认订单' }}
         </button>
       </view>
     </block>
@@ -1285,11 +1279,6 @@ const activeReadyTotalPrice = computed<number | null>(() => {
   return null
 })
 
-const activeReadySaveAmount = computed<number>(() => {
-  if (pricePreview.value) return Number(pricePreview.value.discountAmount || 0)
-  return Number(selectedReadyCycleTier.value?.discountAmount || 0)
-})
-
 const activeReadyPerBagPrice = computed<number | null>(() => {
   if (activeReadyTotalPrice.value === null || totalPackages.value <= 0) {
     return selectedReadyCycleTier.value?.perBagPrice ?? null
@@ -1453,6 +1442,12 @@ function formatIngredientAmount(ingredient: IngredientCostItem): string {
     return `${Math.round(amount * 1000)}${displayUnit === 'kg' ? 'g' : displayUnit}`
   }
   return `${amount.toFixed(1)}${displayUnit}`
+}
+
+function getCycleCardBadgeText(days: number): string {
+  if (days === 15) return '人气'
+  if (days === 30) return '划算'
+  return ''
 }
 
 function formatCycleCardTotal(amount: number): string {
@@ -4201,15 +4196,6 @@ onUnmounted(() => {
   align-items: baseline;
   justify-content: flex-end;
   gap: 10rpx;
-}
-
-.bottom-save-tag {
-  padding: 2rpx 10rpx;
-  border-radius: 8rpx;
-  background: #fdf3f0;
-  color: #b4553f;
-  font-size: 20rpx;
-  font-weight: 700;
 }
 
 .bottom-total {

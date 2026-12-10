@@ -84,7 +84,10 @@ describe('recipe-order v4 redesign regression contract', () => {
     expect(templateSource).toContain('>选择备餐规格</text>')
     expect(templateSource).not.toContain('15天98折 · 30天95折')
     expect(templateSource).not.toContain('每日预估')
-    expect(templateSource).toContain('tier.discountTag')
+    expect(templateSource).not.toContain('tier.discountTag')
+    expect(templateSource).toContain('getCycleCardBadgeText(tier.days)')
+    expect(scriptSource).toContain("if (days === 15) return '人气'")
+    expect(scriptSource).toContain("if (days === 30) return '划算'")
     expect(templateSource).toContain('未满1000g')
 
     // 自定义分装：零文案三态切换，点击「确认规格」后不弹 toast
@@ -147,17 +150,19 @@ describe('recipe-order v4 redesign regression contract', () => {
     expect(templateSource).toContain('✕ 不建议高温烹饪')
     expect(templateSource).toContain('微波 · 炸 · 炒 · 煎')
 
-    // 底栏：统一方案三图标+「客服」两字 + 省¥ + 简略分装规格(120g*20袋) + 单价/袋·包邮（无「均价」二字） + 去结算
+    // 底栏：统一方案三图标+「客服」两字 + 简略分装规格(120g*20袋) + 单价/袋·包邮（无「均价」与「省¥」） + 确认订单
     expect(templateSource).toContain('class="customer-service-bottom-action"')
     expect(templateSource).toContain('bar-icon')
     expect(templateSource).toContain('【成品下单咨询】')
     expect(csSource).toContain('/static/ui-icons/service-chat.png')
     expect(existsSync(resolve(process.cwd(), 'src/static/ui-icons/service-chat.png'))).toBe(true)
-    expect(templateSource).toContain('bottom-save-tag')
+    expect(templateSource).not.toContain('bottom-save-tag')
+    expect(templateSource).not.toContain('省¥')
     expect(templateSource).toContain('bottomReadySpecBrief')
     expect(templateSource).toContain('bottomGuestSpecBrief')
     expect(templateSource).toContain('包邮')
-    expect(templateSource).toContain('去结算')
+    expect(templateSource).toContain('确认订单')
+    expect(templateSource).not.toContain('去结算')
     expect(source).not.toContain('均价 ¥')
     expect(scriptSource).toContain('formatCompactPackageSpec')
     expect(scriptSource).toContain('savedCustomPackagePlan')

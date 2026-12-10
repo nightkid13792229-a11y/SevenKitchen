@@ -226,6 +226,13 @@ export class DeleteRecipeSeriesDto {
   confirmUserVisibleRemoval!: boolean;
 }
 
+export class DiscardEmptyRecipeSeriesDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  expectedInitialName?: string;
+}
+
 export class SetRecipeSeriesReferenceDogDto {
   @IsOptional()
   @IsString()

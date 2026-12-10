@@ -56,6 +56,7 @@ import {
   CreateRecipeSeriesDto,
   CreateRecipeSeriesStageDraftDto,
   DeleteRecipeSeriesDto,
+  DiscardEmptyRecipeSeriesDto,
   ListRecipeDesignerIngredientOptionsDto,
   ListRecipeDesignerSeriesDto,
   ListRecipeTemplatesDto,
@@ -572,6 +573,23 @@ export class RecipeDesignerController {
       toRecipeDesignerAccessContext(user),
     );
     return ApiResponseDto.success(series);
+  }
+
+  @Post('series/:seriesId/discard-empty')
+  @ApiOperation({
+    summary: 'Auto-discard a freshly created untouched empty catalog series',
+  })
+  async discardEmptySeries(
+    @Param('seriesId') seriesId: string,
+    @Body() dto: DiscardEmptyRecipeSeriesDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.recipeDesignerService.discardEmptySeries(
+      seriesId,
+      dto ?? {},
+      toRecipeDesignerAccessContext(user),
+    );
+    return ApiResponseDto.success(result);
   }
 
   /**

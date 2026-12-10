@@ -168,6 +168,45 @@ export const recipeDesignerApi = {
     data: { confirmName: string; confirmUserVisibleRemoval: boolean },
   ): Promise<void> =>
     api.post(`/recipe-designer/series/${seriesId}/delete`, data),
+  discardEmptySeries: (
+    seriesId: string,
+    data: { expectedInitialName?: string } = {},
+  ): Promise<{ discarded: boolean; reason?: string }> =>
+    api.post(`/recipe-designer/series/${seriesId}/discard-empty`, data, {
+      silent: true,
+    }),
+  discardEmptySeriesKeepalive: (
+    seriesId: string,
+    data: { expectedInitialName?: string } = {},
+  ): void => {
+    if (typeof fetch !== "function") return;
+    const baseURL = import.meta.env.VITE_API_BASE_URL || "/api/v1";
+    const token =
+      typeof localStorage !== "undefined"
+        ? localStorage.getItem("admin_token")
+        : null;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    } else {
+      headers["X-Customer-Id"] = "admin-system";
+    }
+    try {
+      void fetch(
+        `${baseURL}/recipe-designer/series/${encodeURIComponent(seriesId)}/discard-empty`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(data),
+          keepalive: true,
+        },
+      ).catch(() => undefined);
+    } catch {
+      // 页面卸载时静默忽略网络异常
+    }
+  },
   duplicateSeries: (seriesId: string): Promise<RecipeDesignerSeriesCard> =>
     api.post(`/recipe-designer/series/${seriesId}/duplicate`),
   duplicateSeriesStage: (

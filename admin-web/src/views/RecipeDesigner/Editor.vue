@@ -668,7 +668,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowLeft, CircleCheck, CircleCheckFilled, Delete, EditPen, Loading, MagicStick, Rank, RefreshLeft, RefreshRight, WarningFilled } from '@element-plus/icons-vue'
 import draggable from 'vuedraggable'
@@ -722,6 +722,11 @@ import SupplementTargetDialog from './components/SupplementTargetDialog.vue'
 import PreparationMethodField from './components/PreparationMethodField.vue'
 import { PREPARATION_FIELD_LABEL } from '@/constants/preparationField'
 import { isTemporarySeriesName } from '@/utils/recipeDesigner/seriesName'
+import {
+  clearFreshCreatedSeries,
+  getFreshCreatedSeries,
+  shouldAttemptDiscardFreshSeries
+} from '@/utils/recipeDesigner/freshSeriesDiscard'
 import { getApiErrorMessage } from '@/utils/apiError'
 import {
   DEFAULT_PANE_WIDTHS,
@@ -1069,6 +1074,7 @@ async function confirmRename() {
   renaming.value = true
   try {
     await recipeDesignerApi.renameSeries(draft.value.seriesId, { name })
+    clearFreshCreatedSeries(draft.value.seriesId)
     if (draft.value.series) draft.value.series.name = name
     draft.value.name = name
     renameDialogVisible.value = false
@@ -2725,17 +2731,72 @@ function goBack() {
 }
 
 let beforeUnloadRegistered = false
+let freshDiscardHandled = false
 const handleBeforeUnload = (event: BeforeUnloadEvent) => {
   if (hasPending()) {
     event.preventDefault()
     event.returnValue = ''
   }
 }
+const handlePageHide = () => {
+  if (freshDiscardHandled || !seriesId) return
+  const record = getFreshCreatedSeries(seriesId)
+  if (!record) return
+  const shouldDiscard = shouldAttemptDiscardFreshSeries({
+    record,
+    isOrderDesign: isOrderDesign.value,
+    itemCount: items.value.length,
+    hasPendingChanges: hasPending(),
+    currentSeriesName: draft.value?.series?.name ?? draft.value?.name
+  })
+  freshDiscardHandled = true
+  clearFreshCreatedSeries(seriesId)
+  if (shouldDiscard) {
+    recipeDesignerApi.discardEmptySeriesKeepalive(seriesId, {
+      expectedInitialName: record.initialName
+    })
+  }
+}
 function registerBeforeUnload() {
   if (beforeUnloadRegistered) return
   beforeUnloadRegistered = true
   window.addEventListener('beforeunload', handleBeforeUnload)
+  window.addEventListener('pagehide', handlePageHide)
 }
+
+onBeforeRouteLeave(async (to) => {
+  if (
+    to.name === 'RecipeDesignerEditor' &&
+    String(to.params.seriesId || '') === seriesId
+  ) {
+    return
+  }
+  if (hasPending()) {
+    await flushNow()
+    clearFreshCreatedSeries(seriesId)
+    freshDiscardHandled = true
+    return
+  }
+  if (freshDiscardHandled || !seriesId) return
+  const record = getFreshCreatedSeries(seriesId)
+  if (!record) return
+  const shouldDiscard = shouldAttemptDiscardFreshSeries({
+    record,
+    isOrderDesign: isOrderDesign.value,
+    itemCount: items.value.length,
+    hasPendingChanges: hasPending(),
+    currentSeriesName: draft.value?.series?.name ?? draft.value?.name
+  })
+  freshDiscardHandled = true
+  clearFreshCreatedSeries(seriesId)
+  if (shouldDiscard) {
+    await recipeDesignerApi
+      .discardEmptySeries(seriesId, {
+        expectedInitialName: record.initialName
+      })
+      .catch(() => undefined)
+  }
+})
 
 function handleKeydown(event: KeyboardEvent) {
   const action = shouldHandleUndoShortcut(event, {
@@ -2817,6 +2878,7 @@ onBeforeUnmount(() => {
   }
   window.removeEventListener('keydown', handleKeydown)
   window.removeEventListener('beforeunload', handleBeforeUnload)
+  window.removeEventListener('pagehide', handlePageHide)
   beforeUnloadRegistered = false
   if (hasPending()) {
     void flushNow()

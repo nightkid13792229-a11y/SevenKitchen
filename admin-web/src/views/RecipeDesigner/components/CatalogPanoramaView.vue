@@ -239,6 +239,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { recipeTaxonomyApi } from '@/api/recipeTaxonomy'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
+import { markFreshCreatedSeries } from '@/utils/recipeDesigner/freshSeriesDiscard'
 import {
   buildInitialCatalogTempName,
   toggleSelectionByKind,
@@ -399,6 +400,7 @@ async function handleCreateWithTaxonomy(
     const targetDraftId =
       card?.initialDraftId || card?.stages?.find((s) => s.draftId)?.draftId
     if (targetDraftId) {
+      markFreshCreatedSeries(card.id, card.name || name)
       await router.push(
         `/recipe-designer/series/${encodeURIComponent(card.id)}/drafts/${encodeURIComponent(targetDraftId)}?autoOpenAgent=1`
       )

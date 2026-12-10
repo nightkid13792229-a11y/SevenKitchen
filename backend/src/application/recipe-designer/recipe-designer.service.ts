@@ -130,6 +130,7 @@ import type {
   CreateRecipeSeriesDto,
   CreateRecipeSeriesStageDraftDto,
   DeleteRecipeSeriesDto,
+  DiscardEmptyRecipeSeriesDto,
   RecipeDesignerSeriesStatusFilter,
   ReplaceRecipeDesignItemDto,
   ListRecipeDesignerIngredientOptionsDto,
@@ -4674,6 +4675,226 @@ export class RecipeDesignerService {
           deletedBy: context.userId,
         },
       });
+    });
+  }
+
+  /**
+   * 退出刚新建的空白产品线食谱时自动丢弃（2026-12-10）。
+   *
+   * 仅当同时满足全部安全条件时才清理，避免误删任何已有工作成果：
+   * 1. 系列仍处于 ACTIVE / DRAFT 且属于 CATALOG 模式（订单定制绝不自动丢弃）
+   * 2. 名下没有任何已入库/已发布 Recipe 或 PUBLISHED 草稿
+   * 3. 系列名称未被改过（与新建时的初始临时名一致，且未编辑发布草稿/展示资料）
+   * 4. 所有生命阶段草稿均无任何原料、无制作步骤/备注/展示内容
+   * 5. 所有生命阶段草稿均未发起过 AI 助手会话
+   */
+  async discardEmptySeries(
+    seriesId: string,
+    dto: DiscardEmptyRecipeSeriesDto,
+    access: RecipeDesignerAccessInput,
+  ): Promise<{ discarded: boolean; reason?: string }> {
+    const context = normalizeRecipeDesignerAccessContext(access);
+    const series = await this.prisma.recipeSeries.findUnique({
+      where: { id: seriesId },
+      include: {
+        designs: {
+          select: {
+            id: true,
+            status: true,
+            publishedRecipeId: true,
+            notes: true,
+            description: true,
+            coverImageUrl: true,
+            coverTitle: true,
+            sellingPoint: true,
+            productionStepsJson: true,
+            targetHealthTags: true,
+          },
+        },
+        recipes: {
+          select: { id: true },
+        },
+      },
+    });
+
+    if (
+      !series ||
+      series.status !== RecipeSeriesStatus.ACTIVE ||
+      series.deletedAt
+    ) {
+      return { discarded: false, reason: 'NOT_FOUND' };
+    }
+    if (!(await this.isSeriesAccessibleByContext(series, context))) {
+      throw new NotFoundException(`Recipe series ${seriesId} not found`);
+    }
+    if (
+      (series.designMode ?? RecipeDesignMode.CATALOG) !==
+      RecipeDesignMode.CATALOG
+    ) {
+      return { discarded: false, reason: 'ORDER_DESIGN' };
+    }
+    if (
+      series.businessStatus !== RecipeSeriesBusinessStatus.DRAFT ||
+      (series.recipes?.length ?? 0) > 0 ||
+      series.designs.some(
+        (d) =>
+          d.status === DesignRecipeStatus.PUBLISHED ||
+          Boolean(d.publishedRecipeId),
+      )
+    ) {
+      return { discarded: false, reason: 'HAS_PUBLISHED_RECIPE' };
+    }
+    if (series.releaseDraft != null) {
+      return { discarded: false, reason: 'HAS_RELEASE_DRAFT' };
+    }
+    if (
+      Boolean(series.coverImageUrl?.trim()) ||
+      Boolean(series.coverTitle?.trim()) ||
+      Boolean(series.sellingPoint?.trim()) ||
+      (series.targetHealthTags?.length ?? 0) > 0
+    ) {
+      return { discarded: false, reason: 'HAS_PRESENTATION' };
+    }
+
+    const currentName = series.name.trim();
+    const expectedInitialName = dto?.expectedInitialName?.trim();
+    if (expectedInitialName) {
+      if (currentName !== expectedInitialName) {
+        return { discarded: false, reason: 'RENAMED' };
+      }
+    } else if (
+      !currentName.startsWith('未命名') &&
+      !currentName.startsWith('新食谱')
+    ) {
+      return { discarded: false, reason: 'RENAMED' };
+    }
+
+    const hasDraftContent = series.designs.some((d) => {
+      const hasProductionSteps = Array.isArray(d.productionStepsJson)
+        ? d.productionStepsJson.length > 0
+        : Boolean(d.productionStepsJson);
+      return (
+        Boolean(d.notes?.trim()) ||
+        Boolean(d.description?.trim()) ||
+        Boolean(d.coverImageUrl?.trim()) ||
+        Boolean(d.coverTitle?.trim()) ||
+        Boolean(d.sellingPoint?.trim()) ||
+        (d.targetHealthTags?.length ?? 0) > 0 ||
+        hasProductionSteps
+      );
+    });
+    if (hasDraftContent) {
+      return { discarded: false, reason: 'HAS_DRAFT_CONTENT' };
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const freshSeries = await tx.recipeSeries.findUnique({
+        where: { id: seriesId },
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          businessStatus: true,
+          deletedAt: true,
+          designMode: true,
+          releaseDraft: true,
+          coverImageUrl: true,
+          coverTitle: true,
+          sellingPoint: true,
+          targetHealthTags: true,
+          designs: {
+            select: {
+              id: true,
+              status: true,
+              publishedRecipeId: true,
+            },
+          },
+          recipes: {
+            select: { id: true },
+          },
+        },
+      });
+
+      if (
+        !freshSeries ||
+        freshSeries.status !== RecipeSeriesStatus.ACTIVE ||
+        freshSeries.deletedAt
+      ) {
+        return { discarded: false, reason: 'NOT_FOUND' };
+      }
+      if (
+        (freshSeries.designMode ?? RecipeDesignMode.CATALOG) !==
+          RecipeDesignMode.CATALOG ||
+        freshSeries.businessStatus !== RecipeSeriesBusinessStatus.DRAFT ||
+        (freshSeries.recipes?.length ?? 0) > 0 ||
+        freshSeries.designs.some(
+          (d) =>
+            d.status === DesignRecipeStatus.PUBLISHED ||
+            Boolean(d.publishedRecipeId),
+        )
+      ) {
+        return { discarded: false, reason: 'HAS_PUBLISHED_RECIPE' };
+      }
+      if (
+        freshSeries.releaseDraft != null ||
+        Boolean(freshSeries.coverImageUrl?.trim()) ||
+        Boolean(freshSeries.coverTitle?.trim()) ||
+        Boolean(freshSeries.sellingPoint?.trim()) ||
+        (freshSeries.targetHealthTags?.length ?? 0) > 0
+      ) {
+        return { discarded: false, reason: 'HAS_PRESENTATION' };
+      }
+      const freshName = freshSeries.name.trim();
+      if (
+        expectedInitialName
+          ? freshName !== expectedInitialName
+          : !freshName.startsWith('未命名') && !freshName.startsWith('新食谱')
+      ) {
+        return { discarded: false, reason: 'RENAMED' };
+      }
+
+      const draftIds = freshSeries.designs.map((d) => d.id);
+      if (draftIds.length > 0) {
+        const itemCount = await tx.designRecipeItem.count({
+          where: { designRecipeId: { in: draftIds } },
+        });
+        if (itemCount > 0) {
+          return { discarded: false, reason: 'HAS_ITEMS' };
+        }
+
+        const agentSessionCount =
+          typeof tx.recipeDesignAgentSession?.count === 'function'
+            ? await tx.recipeDesignAgentSession.count({
+                where: { designRecipeId: { in: draftIds } },
+              })
+            : 0;
+        if (agentSessionCount > 0) {
+          return { discarded: false, reason: 'HAS_AGENT_ACTIVITY' };
+        }
+      }
+
+      await tx.designRecipe.deleteMany({
+        where: {
+          seriesId,
+          status: { not: DesignRecipeStatus.PUBLISHED },
+          publishedRecipeId: null,
+        },
+      });
+      if (typeof tx.recipeSeriesTaxonomy?.deleteMany === 'function') {
+        await tx.recipeSeriesTaxonomy.deleteMany({
+          where: { seriesId },
+        });
+      }
+      await tx.recipeSeries.update({
+        where: { id: seriesId },
+        data: {
+          status: RecipeSeriesStatus.DELETED,
+          deletedAt: new Date(),
+          deletedBy: context.userId,
+        },
+      });
+
+      return { discarded: true };
     });
   }
 

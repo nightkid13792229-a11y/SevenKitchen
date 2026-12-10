@@ -11,7 +11,7 @@
           type="primary"
           :icon="Plus"
           :loading="creating"
-          @click="openCreateSeriesModal"
+          @click="createSeries"
         >
           新建食谱
         </el-button>
@@ -669,48 +669,6 @@
       </template>
     </el-card>
 
-    <!-- 轻量新建食谱防呆弹窗（可选填名称与起步阶段，留空自动用临时名） -->
-    <el-dialog
-      v-model="createModalVisible"
-      title="新建产品线食谱"
-      width="460px"
-      destroy-on-close
-    >
-      <p class="dialog-lead">
-        可先填个好认的名字或选择起步阶段，减少列表留下无名空草稿；直接留空也会自动生成临时名快速开始。
-      </p>
-      <el-form label-position="top">
-        <el-form-item v-if="pendingReferenceDogName" label="已关联订单参考爱犬">
-          <el-tag type="info" effect="plain">🐶 {{ pendingReferenceDogName }}</el-tag>
-        </el-form-item>
-        <el-form-item label="食谱名称（可选，最多 12 个字）">
-          <el-input
-            v-model="createForm.name"
-            maxlength="12"
-            show-word-limit
-            clearable
-            placeholder="例如：低脂火鸡南瓜餐（留空则自动生成临时名）"
-          />
-        </el-form-item>
-        <el-form-item label="默认起步生命阶段">
-          <el-select v-model="createForm.scenario" class="full-width">
-            <el-option
-              v-for="opt in createScenarioOptions"
-              :key="opt.value"
-              :label="opt.label"
-              :value="opt.value"
-            />
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="createModalVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="createSeries">
-          创建并进入设计
-        </el-button>
-      </template>
-    </el-dialog>
-
     <!-- 防误删双重保护弹窗 -->
     <el-dialog
       v-model="deleteDialogVisible"
@@ -824,6 +782,7 @@ import {
   buildTemporarySeriesName,
   isTemporarySeriesName
 } from '@/utils/recipeDesigner/seriesName'
+import { markFreshCreatedSeries } from '@/utils/recipeDesigner/freshSeriesDiscard'
 import {
   buildSeriesStatusNote,
   buildTaxonomyFilterGroups,
@@ -841,7 +800,6 @@ import TaxonomyClassifyDialog from './components/TaxonomyClassifyDialog.vue'
 import TaxonomyView from './components/TaxonomyView.vue'
 import CatalogPanoramaView from './components/CatalogPanoramaView.vue'
 import {
-  FEDIAF_DOG_SCENARIO_LABELS,
   type FediafDogScenario,
   type RecipeDesignerSeriesCard,
   type RecipeDesignerSeriesIssueFilter,
@@ -1065,32 +1023,7 @@ function resetSeriesFilters() {
 
 /** 从订单入口带入的参考爱犬 */
 const pendingReferenceDogId = ref<string | null>(null)
-const pendingReferenceDogName = ref<string | null>(null)
 const pendingScenario = ref<FediafDogScenario | undefined>(undefined)
-
-// 轻量新建弹窗
-const createModalVisible = ref(false)
-const createForm = reactive<{
-  name: string
-  scenario: FediafDogScenario
-}>({
-  name: '',
-  scenario: 'ADULT_MER_110'
-})
-
-const createScenarioOptions: Array<{ value: FediafDogScenario; label: string }> = [
-  { value: 'ADULT_MER_110', label: `${FEDIAF_DOG_SCENARIO_LABELS.ADULT_MER_110}（推荐作为首个样板）` },
-  { value: 'ADULT_MER_95', label: FEDIAF_DOG_SCENARIO_LABELS.ADULT_MER_95 },
-  { value: 'LATE_GROWTH', label: FEDIAF_DOG_SCENARIO_LABELS.LATE_GROWTH },
-  { value: 'EARLY_GROWTH_REPRODUCTION', label: FEDIAF_DOG_SCENARIO_LABELS.EARLY_GROWTH_REPRODUCTION },
-  { value: 'REPRODUCTION', label: FEDIAF_DOG_SCENARIO_LABELS.REPRODUCTION }
-]
-
-function openCreateSeriesModal() {
-  createForm.name = ''
-  createForm.scenario = pendingScenario.value ?? 'ADULT_MER_110'
-  createModalVisible.value = true
-}
 
 // 系列发布抽屉
 const releaseDrawerVisible = ref(false)
@@ -1432,9 +1365,8 @@ const emptyDescription = computed(() => {
 
 async function createSeries() {
   const referenceDogId = pendingReferenceDogId.value || undefined
-  const typedName = createForm.name.trim()
-  const name = typedName || buildTemporarySeriesName()
-  const scenario = createForm.scenario || pendingScenario.value
+  const name = buildTemporarySeriesName()
+  const scenario = pendingScenario.value
   creating.value = true
   try {
     const card = await recipeDesignerApi.createSeries({
@@ -1442,17 +1374,16 @@ async function createSeries() {
       referenceDogId,
       scenario
     })
-    createModalVisible.value = false
     ElMessage.success(
       referenceDogId
         ? '食谱创建成功，已按参考爱犬带出默认阶段；可在编辑器切换阶段。'
         : '食谱创建成功，正在进入编辑器。'
     )
     pendingReferenceDogId.value = null
-    pendingReferenceDogName.value = null
     pendingScenario.value = undefined
     const targetDraftId = card?.initialDraftId || card?.stages.find((s) => s.draftId)?.draftId
     if (targetDraftId) {
+      markFreshCreatedSeries(card.id, card.name || name)
       router.push(draftRoute(card.id, targetDraftId))
     } else {
       await loadSeries(1)
@@ -1742,10 +1673,8 @@ async function applyEntryQuery() {
     try {
       const res: any = await dogApi.getDetail(dogId)
       const detail = res?.data ?? res
-      pendingReferenceDogName.value = detail?.profile?.name ?? null
       pendingScenario.value = resolveDogScenarioFromDetail(detail) ?? undefined
     } catch {
-      pendingReferenceDogName.value = null
       pendingScenario.value = undefined
     }
   }

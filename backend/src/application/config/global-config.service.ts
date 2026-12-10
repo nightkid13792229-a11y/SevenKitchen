@@ -134,6 +134,8 @@ export class GlobalConfigService {
         (config as any).wechatTemplateVaccineReminder ?? null,
       wechatTemplateFollowUpReminder:
         (config as any).wechatTemplateFollowUpReminder ?? null,
+      wechatTemplateWeightReminder:
+        (config as any).wechatTemplateWeightReminder ?? null,
       healthExtractionDailyLimit: this.normalizeDailyLimit(
         (config as any).healthExtractionDailyLimit,
       ),
@@ -244,6 +246,8 @@ export class GlobalConfigService {
       wechatTemplateVaccineReminder: string | null;
       /** 复诊提醒微信订阅消息模板编号；传空串 = 清掉 */
       wechatTemplateFollowUpReminder: string | null;
+      /** 体重称重提醒微信订阅消息模板编号；传空串 = 清掉 */
+      wechatTemplateWeightReminder: string | null;
       /** 识别每日上限（B5）；0 = 不限量 */
       healthExtractionDailyLimit: number;
       /** 15天装周期折扣率（0.50–1.00，默认 0.98） */
@@ -373,6 +377,14 @@ export class GlobalConfigService {
       updateData.wechatTemplateFollowUpReminder = templateId || null;
     }
 
+    if (dto.wechatTemplateWeightReminder !== undefined) {
+      const templateId = String(dto.wechatTemplateWeightReminder ?? '').trim();
+      if (templateId.length > 120) {
+        throw new BadRequestException('体重提醒微信模板编号不能超过 120 个字符');
+      }
+      updateData.wechatTemplateWeightReminder = templateId || null;
+    }
+
     if (dto.healthExtractionDailyLimit !== undefined) {
       const limit = Number(dto.healthExtractionDailyLimit);
       // 上限必须是 0~100000 的整数：0 = 不限量；负数没有意义（防呆）
@@ -475,6 +487,8 @@ export class GlobalConfigService {
         (config as any).wechatTemplateVaccineReminder ?? null,
       wechatTemplateFollowUpReminder:
         (config as any).wechatTemplateFollowUpReminder ?? null,
+      wechatTemplateWeightReminder:
+        (config as any).wechatTemplateWeightReminder ?? null,
       healthExtractionDailyLimit: this.normalizeDailyLimit(
         (config as any).healthExtractionDailyLimit,
       ),
@@ -522,6 +536,7 @@ export class GlobalConfigService {
       vaccineFeatureNotice: null,
       wechatTemplateVaccineReminder: null,
       wechatTemplateFollowUpReminder: null,
+      wechatTemplateWeightReminder: null,
       // 识别每日上限（B5）：默认 500 次/天
       healthExtractionDailyLimit: DEFAULT_HEALTH_EXTRACTION_DAILY_LIMIT,
       cycle15DiscountRate: DEFAULT_CYCLE_15_DISCOUNT_RATE,

@@ -270,3 +270,44 @@ describe('GlobalConfigService · 疫苗到期提醒微信模板编号', () => {
     expect(prisma.globalConfig.upsert).not.toHaveBeenCalled();
   });
 });
+
+describe('GlobalConfigService · 体重称重提醒微信模板编号', () => {
+  it('能正确读取、去空格保存并支持传空串清空', async () => {
+    const { service, prisma } = buildService(
+      buildRow({ wechatTemplateWeightReminder: 'tpl-weight-old' }),
+    );
+
+    const initial = await service.getGlobalConfig();
+    expect(initial.wechatTemplateWeightReminder).toBe('tpl-weight-old');
+
+    const updated = await service.updateGlobalConfig({
+      wechatTemplateWeightReminder: '  jN7OhiFD_oXb_IrLR37_S3_po92CilrHAMMvXvsV9qw  ',
+    });
+    expect(
+      prisma.globalConfig.upsert.mock.calls[0][0].update
+        .wechatTemplateWeightReminder,
+    ).toBe('jN7OhiFD_oXb_IrLR37_S3_po92CilrHAMMvXvsV9qw');
+    expect(updated.wechatTemplateWeightReminder).toBe(
+      'jN7OhiFD_oXb_IrLR37_S3_po92CilrHAMMvXvsV9qw',
+    );
+
+    const cleared = await service.updateGlobalConfig({
+      wechatTemplateWeightReminder: '   ',
+    });
+    expect(
+      prisma.globalConfig.upsert.mock.calls[1][0].update
+        .wechatTemplateWeightReminder,
+    ).toBeNull();
+    expect(cleared.wechatTemplateWeightReminder).toBeNull();
+  });
+
+  it('超过 120 字符拒绝保存', async () => {
+    const { service, prisma } = buildService(buildRow());
+    await expect(
+      service.updateGlobalConfig({
+        wechatTemplateWeightReminder: 'a'.repeat(121),
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.globalConfig.upsert).not.toHaveBeenCalled();
+  });
+});

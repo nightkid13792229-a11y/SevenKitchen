@@ -51,6 +51,8 @@ export interface GlobalConfig {
   wechatTemplateVaccineReminder?: string | null;
   /** 复诊提醒微信订阅消息模板编号（留空时回退疫苗提醒或鲜食排期模板） */
   wechatTemplateFollowUpReminder?: string | null;
+  /** 体重称重提醒微信订阅消息模板编号（留空时回退疫苗提醒或鲜食排期模板） */
+  wechatTemplateWeightReminder?: string | null;
 }
 
 export interface EquipmentRecommendation {

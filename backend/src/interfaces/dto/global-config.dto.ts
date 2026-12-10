@@ -135,6 +135,12 @@ export class UpdateGlobalConfigDto {
   @MaxLength(120)
   wechatTemplateFollowUpReminder?: string | null;
 
+  /** 体重称重提醒微信订阅消息模板编号（可空） */
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  wechatTemplateWeightReminder?: string | null;
+
   /** 识别每日上限（B5）；0 = 不限量 */
   @IsOptional()
   @IsNumber()

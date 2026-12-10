@@ -114,6 +114,9 @@ describe('WeightGoalReminderService', () => {
       expect.objectContaining({
         touser: 'openid-1',
         template_id: 'tpl-weight-1',
+        data: expect.objectContaining({
+          time3: { value: '2026-12-11 09:00' },
+        }),
       }),
     );
     expect(prisma.weightGoalReminderLog.create).toHaveBeenCalledWith({
@@ -249,7 +252,7 @@ describe('WeightGoalReminderService', () => {
         data: {
           thing1: { value: '面包' },
           thing2: { value: '体重计划已自动暂停' },
-          time3: { value: '2026-12-11 09:00:00' },
+          time3: { value: '2026-12-11 09:00' },
           thing4: { value: '记录新体重可随时恢复计划' },
         },
       }),

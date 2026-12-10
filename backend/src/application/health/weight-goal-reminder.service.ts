@@ -515,7 +515,7 @@ export class WeightGoalReminderService {
           data: {
             thing1: { value: (dog.name?.trim() || '宝贝').slice(0, 20) },
             thing2: { value: copy.wechatType },
-            time3: { value: `${dateText} ${hourStr}:00:00` },
+            time3: { value: `${dateText} ${hourStr}:00` },
             thing4: { value: copy.wechatNote },
           },
         });

@@ -1,4 +1,119 @@
 <template>
+  <DefinePlanTables>
+    <div class="agent-plan__section-title">
+      数值约束（{{ session?.plan?.constraints.length ?? 0 }} 条）
+    </div>
+    <table
+      v-if="session?.plan?.constraints.length"
+      class="agent-plan__table"
+    >
+      <thead>
+        <tr>
+          <th>约束</th>
+          <th>范围</th>
+          <th>单位</th>
+          <th>依据</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="item in session.plan.constraints" :key="item.key">
+          <td>
+            <div>{{ item.label }}</div>
+            <el-tag
+              v-if="item.safetyWarning"
+              size="small"
+              type="warning"
+              effect="light"
+              class="agent-constraint-warning-tag"
+              data-testid="constraint-safety-warning"
+            >
+              {{ item.safetyWarning }}
+            </el-tag>
+          </td>
+          <td>
+            {{
+              formatPlanRange(
+                item.min,
+                item.max,
+                item.unit,
+                item.nutrientUnit,
+              )
+            }}
+          </td>
+          <td :title="planUnitHint(item.unit) || undefined">
+            {{ planUnitLabel(item.unit) }}
+          </td>
+          <td>
+            <button
+              type="button"
+              class="agent-basis-link-btn"
+              data-testid="plan-constraint-basis-btn"
+              @click="openConstraintBasisDetail(item)"
+            >
+              <el-tag
+                size="small"
+                :type="sourceTypeTagType(item.sourceType)"
+                effect="plain"
+                class="agent-source-tag"
+              >
+                {{ sourceTypeLabel(item.sourceType) }}
+              </el-tag>
+              <span>{{
+                item.source || item.sourceReference || "查看依据"
+              }}{{ item.basis ? ` · ${item.basis}` : "" }} ⓘ</span>
+            </button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <div v-else class="agent-plan__table-note">
+      没有需要加严的数值约束；通用营养项以营养评估为准。
+    </div>
+    <template v-if="visiblePlanNonNutrient.length">
+      <div class="agent-plan__section-title">
+        非数值约束（{{ visiblePlanNonNutrient.length }} 条）
+      </div>
+      <table class="agent-plan__table">
+        <thead>
+          <tr>
+            <th>项目</th>
+            <th>要求</th>
+            <th>依据</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="item in visiblePlanNonNutrient"
+            :key="item.key"
+          >
+            <td>{{ item.label }}</td>
+            <td>{{ item.value }}{{ item.unit || "" }}</td>
+            <td>
+              <button
+                type="button"
+                class="agent-basis-link-btn"
+                data-testid="plan-non-nutrient-basis-btn"
+                @click="openNonNutrientBasisDetail(item)"
+              >
+                <el-tag
+                  size="small"
+                  :type="sourceTypeTagType(item.sourceType)"
+                  effect="plain"
+                  class="agent-source-tag"
+                >
+                  {{ sourceTypeLabel(item.sourceType) }}
+                </el-tag>
+                <span>{{
+                  item.note || item.sourceReference || "查看依据"
+                }} ⓘ</span>
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
+  </DefinePlanTables>
+
   <DefineAgentHeader>
     <div class="agent-header">
       <span v-if="!hideDockedTitle" class="agent-header__title">AI 食谱设计</span>
@@ -252,67 +367,7 @@
           class="agent-confirmed-plan__body"
         >
           <div v-if="planSummary" class="agent-plan__summary">{{ planSummary }}</div>
-          <div class="agent-plan__section-title">
-            数值约束（{{ session.plan.constraints.length }} 条）
-          </div>
-          <table
-            v-if="session.plan.constraints.length"
-            class="agent-plan__table"
-          >
-            <thead>
-              <tr>
-                <th>约束</th>
-                <th>范围</th>
-                <th>单位</th>
-                <th>依据</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in session.plan.constraints" :key="item.key">
-                <td>{{ item.label }}</td>
-                <td>
-                  {{
-                    formatPlanRange(
-                      item.min,
-                      item.max,
-                      item.unit,
-                      item.nutrientUnit,
-                    )
-                  }}
-                </td>
-                <td :title="planUnitHint(item.unit) || undefined">
-                  {{ planUnitLabel(item.unit) }}
-                </td>
-                <td>
-                  {{ item.source }}{{ item.basis ? ` · ${item.basis}` : "" }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <div v-else class="agent-plan__table-note">
-            没有需要加严的数值约束；通用营养项以营养评估为准。
-          </div>
-          <template v-if="visiblePlanNonNutrient.length">
-            <div class="agent-plan__section-title">
-              非数值约束（{{ visiblePlanNonNutrient.length }} 条）
-            </div>
-            <table class="agent-plan__table">
-              <thead>
-                <tr>
-                  <th>项目</th>
-                  <th>要求</th>
-                  <th>备注</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="item in visiblePlanNonNutrient" :key="item.key">
-                  <td>{{ item.label }}</td>
-                  <td>{{ item.value }}{{ item.unit || "" }}</td>
-                  <td>{{ item.note || "—" }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </template>
+          <ReusePlanTables />
           <div v-if="planRationale" class="agent-plan__rationale">
             <div class="agent-plan__rationale-title">理由与建议</div>
             <div class="agent-plan__rationale-text">{{ planRationale }}</div>
@@ -397,18 +452,30 @@
             </div>
           </template>
           <template v-else-if="effectiveTaxonomyLinks.length === 0">
-            <div class="agent-catalog-empty__title">先完成产品线货架定位，再一键启动研发</div>
+            <div class="agent-catalog-empty__title">让 AI 分析产品线空白，或手动配置定位</div>
             <div class="agent-catalog-empty__desc">
-              当前系列暂未设置需求分类。点击下方按钮设置后，即可按定位一键规划差异化食材（也可直接在下方告诉 AI 目标定位）。
+              当前系列暂未设置需求分类。你可以直接让 AI 扫描全产品线 4 维度覆盖空白、避开主蛋白×定位撞车并代挂分类，也可手动挑选定位。
             </div>
-            <el-button
-              type="primary"
-              size="small"
-              data-testid="agent-open-taxonomy-btn"
-              @click="emit('open-taxonomy')"
-            >
-              立即设置需求分类
-            </el-button>
+            <div class="agent-catalog-empty__actions">
+              <el-button
+                type="primary"
+                size="small"
+                :loading="sending || running"
+                :disabled="sending || running"
+                data-testid="catalog-ai-gap-btn"
+                @click="startCatalogGapAnalysis"
+              >
+                ✦ 让 AI 分析产品线空白并推荐定位
+              </el-button>
+              <el-button
+                size="small"
+                plain
+                data-testid="agent-open-taxonomy-btn"
+                @click="emit('open-taxonomy')"
+              >
+                手动设置分类
+              </el-button>
+            </div>
           </template>
           <template v-else>
             <div class="agent-catalog-empty__title">按货架定位一键启动研发</div>
@@ -426,8 +493,8 @@
             <div class="agent-catalog-empty__desc">
               {{
                 catalogMode === "SPECIAL"
-                  ? "当前关联了特殊健康需求，AI 将同步提出加严约束与首发差异化食材。"
-                  : "当前为常规通用食谱，跳过营养方案环节，严格按 FEDIAF 通用标准规划首发差异化食材。"
+                  ? "先核对主蛋白与健康定位无冲突，再检索知识库与学术文献提出营养方案待确认，确认后一口气配齐食材与补剂。"
+                  : "先核对主蛋白与定位无冲突，确认后按 FEDIAF 通用标准直接一口气配齐食材与补剂，并在对话讲透选材思路。"
               }}
             </div>
             <el-button
@@ -438,7 +505,11 @@
               data-testid="catalog-quick-start-btn"
               @click="startCatalogQuickDesign"
             >
-              ✦ 按「{{ catalogQuickStartLabel }}」规划差异化食材
+              {{
+                catalogMode === "SPECIAL"
+                  ? "✦ 体检定位并制定营养方案"
+                  : "✦ 体检定位并按 FEDIAF 标准开配"
+              }}
             </el-button>
           </template>
         </div>
@@ -532,70 +603,7 @@
               </el-tag>
             </div>
             <template v-if="!session.planConfirmedAt || timelinePlanExpanded">
-            <div class="agent-plan__section-title">
-              数值约束（{{ session.plan.constraints.length }} 条）
-            </div>
-            <table
-              v-if="session.plan.constraints.length"
-              class="agent-plan__table"
-            >
-              <thead>
-                <tr>
-                  <th>约束</th>
-                  <th>范围</th>
-                  <th>单位</th>
-                  <th>依据</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="item in session.plan.constraints" :key="item.key">
-                  <td>{{ item.label }}</td>
-                  <td>
-                    {{
-                      formatPlanRange(
-                        item.min,
-                        item.max,
-                        item.unit,
-                        item.nutrientUnit,
-                      )
-                    }}
-                  </td>
-                  <td :title="planUnitHint(item.unit) || undefined">
-                    {{ planUnitLabel(item.unit) }}
-                  </td>
-                  <td>
-                    {{ item.source }}{{ item.basis ? ` · ${item.basis}` : "" }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            <div v-else class="agent-plan__table-note">
-              没有需要加严的数值约束；通用营养项以营养评估为准。
-            </div>
-            <template v-if="visiblePlanNonNutrient.length">
-              <div class="agent-plan__section-title">
-                非数值约束（{{ visiblePlanNonNutrient.length }} 条）
-              </div>
-              <table class="agent-plan__table">
-                <thead>
-                  <tr>
-                    <th>项目</th>
-                    <th>要求</th>
-                    <th>备注</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr
-                    v-for="item in visiblePlanNonNutrient"
-                    :key="item.key"
-                  >
-                    <td>{{ item.label }}</td>
-                    <td>{{ item.value }}{{ item.unit || "" }}</td>
-                    <td>{{ item.note || "—" }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </template>
+            <ReusePlanTables />
             <div v-if="planRationale" class="agent-plan__rationale">
               <div class="agent-plan__rationale-title">理由与建议</div>
               <div
@@ -1109,7 +1117,13 @@
               class="agent-tool-log__item"
             >
               <div class="agent-tool-log__name">
-                {{ message.toolName || "工具" }}
+                <span>{{ formatToolStepTitle(message.toolName) }}</span>
+                <span
+                  v-if="formatToolStepSummary(message)"
+                  class="agent-tool-log__summary"
+                >
+                  · {{ formatToolStepSummary(message) }}
+                </span>
               </div>
               <pre class="agent-tool-log__body">{{ message.content }}</pre>
             </div>
@@ -1453,6 +1467,19 @@
         <div class="constraint-detail-row">
           <span class="constraint-detail-label">当前目标</span>
           <span class="constraint-detail-value">{{ constraintDetail.targetText }}</span>
+          <el-tag
+            size="small"
+            :type="sourceTypeTagType(constraintDetail.sourceType)"
+            effect="plain"
+          >
+            {{ sourceTypeLabel(constraintDetail.sourceType) }}
+          </el-tag>
+        </div>
+        <div
+          v-if="constraintDetail.safetyWarning"
+          class="constraint-detail-warning"
+        >
+          ⚠ {{ constraintDetail.safetyWarning }}
         </div>
         <div class="constraint-detail-section">
           <div class="constraint-detail-section__title">一、设立依据</div>
@@ -1464,6 +1491,17 @@
           <div class="constraint-detail-section__title">二、结论依据</div>
           <div v-if="constraintDetail.sourceReference" class="constraint-detail-source">
             来源：{{ constraintDetail.sourceReference }}
+          </div>
+          <div v-if="safeExternalUrl(constraintDetail.sourceUrl)" class="constraint-detail-url-row">
+            <a
+              :href="safeExternalUrl(constraintDetail.sourceUrl)"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="constraint-detail-url"
+              data-testid="constraint-source-url"
+            >
+              查看原始学术文献（{{ formatHostLabel(constraintDetail.sourceUrl) }}） ↗
+            </a>
           </div>
           <div v-if="constraintDetail.sourceQuote" class="constraint-detail-quote">
             <div class="constraint-detail-quote__label">文献原文</div>
@@ -1562,8 +1600,14 @@ import {
 import { sameSelectionCatalog } from "@/views/RecipeDesigner/selectionCatalog";
 import { buildStageCopyAiPrompt } from "@/utils/recipeDesigner/catalogSeriesDisplay";
 
+let planTablesSlot: (() => VNode[]) | undefined;
 let agentHeaderSlot: (() => VNode[]) | undefined;
 let agentBodySlot: (() => VNode[]) | undefined;
+const DefinePlanTables = defineComponent((_, { slots }) => () => {
+  planTablesSlot = slots.default;
+  return null;
+});
+const ReusePlanTables = defineComponent(() => () => planTablesSlot?.() ?? null);
 const DefineAgentHeader = defineComponent((_, { slots }) => () => {
   agentHeaderSlot = slots.default;
   return null;
@@ -1593,6 +1637,7 @@ const emit = defineEmits<{
   (event: "open-launch-readiness"): void;
   (event: "open-taxonomy"): void;
   (event: "open-positioning"): void;
+  (event: "taxonomy-changed"): void;
   (event: "toggle-layout"): void;
   (event: "running-changed", value: boolean): void;
   (
@@ -1628,6 +1673,9 @@ const constraintDetailVisible = ref(false);
 const constraintDetail = ref<{
   title: string;
   targetText: string;
+  sourceType?: "KB" | "ACADEMIC_WEB" | "USER_SPECIFIED";
+  sourceUrl?: string;
+  safetyWarning?: string;
   establishmentBasis: string;
   conclusionBasis: string;
   sourceReference: string;
@@ -2129,6 +2177,8 @@ const stickToBottom = ref(true);
 let timer: number | null = null;
 let finalRefreshTimer: number | null = null;
 let lastEditMessageId: string | null = null;
+let lastSetTaxonomyMessageId: string | null = null;
+let lastTaxonomySignature: string | null = null;
 let lastAssistantMessageId: string | null = null;
 const previousStatus = ref<string | null>(null);
 
@@ -2294,9 +2344,31 @@ async function loadSession() {
     ? result.workingTargets
     : [];
   catalogMode.value = result?.catalogMode ?? "ROUTINE";
-  effectiveTaxonomyLinks.value = Array.isArray(result?.effectiveTaxonomyLinks)
+  const nextTaxonomyLinks = Array.isArray(result?.effectiveTaxonomyLinks)
     ? result.effectiveTaxonomyLinks
     : [];
+  const nextTaxonomySignature = nextTaxonomyLinks
+    .map((link) => `${link.kindCode}:${link.nodeId}`)
+    .sort()
+    .join("|");
+  const setTaxMsgs = messages.value.filter(
+    (msg) => msg.toolName === "set_series_taxonomy",
+  );
+  const lastSetTaxMsg = setTaxMsgs[setTaxMsgs.length - 1];
+  const hasNewSetTax = Boolean(
+    lastSetTaxMsg && lastSetTaxMsg.id !== lastSetTaxonomyMessageId,
+  );
+  const taxonomyUpdatedAfterLoad =
+    lastTaxonomySignature !== null &&
+    nextTaxonomySignature !== lastTaxonomySignature;
+  if (lastSetTaxMsg) {
+    lastSetTaxonomyMessageId = lastSetTaxMsg.id;
+  }
+  lastTaxonomySignature = nextTaxonomySignature;
+  effectiveTaxonomyLinks.value = nextTaxonomyLinks;
+  if (hasNewSetTax || taxonomyUpdatedAfterLoad) {
+    emit("taxonomy-changed");
+  }
   crossFamilyPlanNotice.value = result?.crossFamilyPlanNotice ?? null;
   emit("session-updated", {
     workingTargets: workingTargets.value,
@@ -2636,10 +2708,94 @@ async function decideSupplement(decision: "ACCEPT" | "DECLINE") {
   }
 }
 
+const TOOL_DISPLAY_TITLES: Record<string, string> = {
+  read_design_context: "读取本单设计上下文",
+  read_catalog_gap_analysis: "产品线货架空白分析",
+  set_series_taxonomy: "自动挂接需求分类",
+  start_routine_catalog_design: "常规日常主食直接开配",
+  read_taxonomy: "读取需求分类在架竞品",
+  read_series_stages: "读取同系列五阶段进度",
+  read_catalog_ingredient_stats: "统计全产品线食材频次",
+  kb_catalog: "浏览知识库专题目录",
+  kb_find: "检索本地知识库",
+  kb_read: "阅读本地知识库原文",
+  academic_web_search: "学术联网检索",
+  academic_web_read: "阅读学术文献原文",
+  propose_plan: "提交营养方案待确认",
+  revise_plan: "提交营养方案修订",
+  edit_recipe: "写入/调整配方原料",
+  preview_macros: "试算能量与宏量构成",
+  finish_food_stage: "主食材与宏量达标切换",
+  solve_supplements: "求解精密补剂组合",
+  assess: "全项营养评估复核",
+  finish: "完成本轮配方设计",
+};
+
+function formatToolStepTitle(toolName?: string | null): string {
+  const key = String(toolName ?? "").trim();
+  if (!key) return "工具";
+  return TOOL_DISPLAY_TITLES[key] ? `${TOOL_DISPLAY_TITLES[key]}（${key}）` : key;
+}
+
+function formatToolStepSummary(message: AgentMessage): string {
+  const raw = String(message.content ?? "").trim();
+  if (!raw) return "";
+  try {
+    const parsed = JSON.parse(raw) as { ok?: boolean; summary?: string; error?: { message?: string } };
+    if (parsed?.summary) return String(parsed.summary);
+    if (parsed?.ok === false && parsed.error?.message) {
+      return `失败：${parsed.error.message}`;
+    }
+  } catch {
+    // 非 JSON 回显直接返回截断文本
+  }
+  return "";
+}
+
+function sourceTypeLabel(sourceType?: "KB" | "ACADEMIC_WEB" | "USER_SPECIFIED"): string {
+  if (sourceType === "ACADEMIC_WEB") return "学术联网";
+  if (sourceType === "USER_SPECIFIED") return "人工指定";
+  return "本地知识库";
+}
+
+function sourceTypeTagType(
+  sourceType?: "KB" | "ACADEMIC_WEB" | "USER_SPECIFIED",
+): "success" | "warning" | "info" {
+  if (sourceType === "ACADEMIC_WEB") return "success";
+  if (sourceType === "USER_SPECIFIED") return "warning";
+  return "info";
+}
+
+function safeExternalUrl(url?: string | null): string {
+  const raw = String(url ?? "").trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" || parsed.protocol === "http:"
+      ? parsed.toString()
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+function formatHostLabel(url?: string | null): string {
+  const safe = safeExternalUrl(url);
+  if (!safe) return "";
+  try {
+    return new URL(safe).hostname.replace(/^www\./u, "");
+  } catch {
+    return safe;
+  }
+}
+
 function openConstraintBasisDetail(c: AgentPlanConstraint) {
   constraintDetail.value = {
     title: `${c.label || c.key} · 约束依据`,
     targetText: `${formatPlanRange(c.min, c.max, c.unit, c.nutrientUnit)} ${planUnitLabel(c.unit)}`.trim(),
+    sourceType: c.sourceType,
+    sourceUrl: c.sourceUrl,
+    safetyWarning: c.safetyWarning,
     establishmentBasis: String(c.establishmentBasis ?? "").trim(),
     conclusionBasis: String(c.conclusionBasis ?? c.basis ?? "").trim(),
     sourceReference: String(c.sourceReference ?? c.source ?? "").trim(),
@@ -2653,6 +2809,8 @@ function openNonNutrientBasisDetail(n: AgentPlanNonNutrient) {
   constraintDetail.value = {
     title: `${n.label || n.key} · 约束依据`,
     targetText: `${n.value ?? ""}${n.unit || ""}${n.note ? `（${n.note}）` : ""}`,
+    sourceType: n.sourceType,
+    sourceUrl: n.sourceUrl,
     establishmentBasis: String(n.establishmentBasis ?? "").trim(),
     conclusionBasis: String(n.conclusionBasis ?? n.note ?? "").trim(),
     sourceReference: String(n.sourceReference ?? "").trim(),
@@ -2662,12 +2820,25 @@ function openNonNutrientBasisDetail(n: AgentPlanNonNutrient) {
   constraintDetailVisible.value = true;
 }
 
+async function startCatalogGapAnalysis() {
+  if (sending.value || running.value || !props.draftId) return;
+  if ((props.currentItemCount ?? 0) > 0 || effectiveTaxonomyLinks.value.length > 0) {
+    return;
+  }
+  input.value =
+    "当前系列暂未配置需求分类，请先扫描全产品线空白分析，结合主蛋白与功能定位差异化给出 2–3 个立项建议供我选择；我确认后请自动帮我挂接分类并推进设计。";
+  await send();
+}
+
 async function startCatalogQuickDesign() {
   if (sending.value || running.value || !props.draftId) return;
   if ((props.currentItemCount ?? 0) > 0 || effectiveTaxonomyLinks.value.length === 0) {
     return;
   }
-  input.value = `请按「${catalogQuickStartLabel.value}」规划一组差异化首发食材组合并开配。`;
+  input.value =
+    catalogMode.value === "SPECIAL"
+      ? `请先对照「${catalogQuickStartLabel.value}」执行主蛋白与定位冲突体检，并结合知识库与学术文献提出营养方案供我确认。`
+      : `请先对照「${catalogQuickStartLabel.value}」执行主蛋白与定位冲突体检；若无冲突请按 FEDIAF 通用标准直接开配并一口气完成整份食谱，最后详细说明选材思路与差异化取舍。`;
   await send();
 }
 
@@ -2822,6 +2993,8 @@ watch(
     constraintDetail.value = null;
     lastAssistantMessageId = null;
     lastEditMessageId = null;
+    lastSetTaxonomyMessageId = null;
+    lastTaxonomySignature = null;
     previousStatus.value = null;
     selectionCatalog = [];
     selectionChecked.value = [];
@@ -3630,6 +3803,60 @@ defineExpose({
   font-size: 12px;
   color: #606266;
   line-height: 1.5;
+}
+.agent-catalog-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.agent-basis-link-btn {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #409eff;
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.agent-basis-link-btn:hover {
+  background: #ecf5ff;
+}
+.agent-source-tag {
+  flex-shrink: 0;
+}
+.agent-constraint-warning-tag {
+  margin-top: 4px;
+  white-space: normal;
+  height: auto;
+  line-height: 1.3;
+  padding: 2px 6px;
+}
+.constraint-detail-warning {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #fdf6ec;
+  border: 1px solid #f5dab1;
+  color: #b88230;
+  font-size: 12px;
+}
+.constraint-detail-url-row {
+  margin-bottom: 6px;
+}
+.constraint-detail-url {
+  color: #409eff;
+  font-size: 12px;
+  text-decoration: underline;
+  word-break: break-all;
+}
+.agent-tool-log__summary {
+  font-weight: 400;
+  color: #606266;
 }
 .agent-starter-head {
   display: flex;

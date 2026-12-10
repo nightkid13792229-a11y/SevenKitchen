@@ -14,6 +14,7 @@
 /** 单位枚举 → 中文口径。新增枚举时在这里补，不要回退成英文。 */
 const PLAN_UNIT_LABELS: Record<string, string> = {
   PERCENT_DM: '占干物质',
+  PER_KG_DM: '每千克干物质',
   PER_1000_KCAL: '每 1000 千卡',
   PER_MJ: '每兆焦',
   G_PER_DAY: '每日',
@@ -23,6 +24,7 @@ const PLAN_UNIT_LABELS: Record<string, string> = {
 /** 单位枚举 → 一句话解释，用鼠标悬停看。 */
 const PLAN_UNIT_HINTS: Record<string, string> = {
   PERCENT_DM: '占干物质：以去除水分后的干物质为基数计算的百分比',
+  PER_KG_DM: '每千克干物质：以每千克干物质为基数计量（常用于微量元素和维生素）',
   PER_1000_KCAL: '每 1000 千卡：按每 1000 千卡代谢能折算',
   PER_MJ: '每兆焦：按每兆焦代谢能折算',
   G_PER_DAY: '每日：每天需要摄入的总量',
@@ -98,6 +100,10 @@ export function formatPlanConstraintBadge(c: {
     const isPercentWeight =
       !nutrient || nutrient === '%' || nutrient.toLowerCase() === 'g';
     const unitSuffix = isPercentWeight ? '% 干物质' : ` ${nutrient}/100g 干物质`;
+    return range ? `${range}${unitSuffix}` : unitSuffix.trim();
+  }
+  if (code === 'PER_KG_DM') {
+    const unitSuffix = nutrient ? ` ${nutrient}/kg 干物质` : ' /kg 干物质';
     return range ? `${range}${unitSuffix}` : unitSuffix.trim();
   }
   if (code === 'PER_1000_KCAL') {

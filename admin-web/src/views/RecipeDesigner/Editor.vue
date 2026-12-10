@@ -588,6 +588,7 @@
               @open-launch-readiness="openLaunchReadiness"
               @open-taxonomy="handleOpenTaxonomyFromAgent"
               @open-positioning="openPositioningFromAgent"
+              @taxonomy-changed="handleAgentTaxonomyChanged"
               @toggle-layout="setRightPaneLayout('tabs')"
             />
           </div>
@@ -1310,6 +1311,11 @@ function handleAgentSessionUpdated(payload: {
 async function handleCatalogTaxonomyUpdated() {
   agentCatalogMode.value = null
   await agentDrawerRef.value?.refresh()
+}
+
+function handleAgentTaxonomyChanged() {
+  agentCatalogMode.value = null
+  void catalogInsightRef.value?.refresh()
 }
 
 /** Agent 改完草稿后，重新拉取这一份草稿，并压入同一条撤销历史线。 */

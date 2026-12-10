@@ -639,8 +639,8 @@ describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => 
 
     const quickBtn = wrapper.find('[data-testid="catalog-quick-start-btn"]')
     expect(quickBtn.exists()).toBe(true)
-    expect(quickBtn.text()).toContain('按「')
-    expect(quickBtn.text()).toContain('规划差异化食材')
+    expect(quickBtn.text()).toContain('体检定位并按 FEDIAF 标准开配')
+    expect(quickBtn.text()).not.toContain('规划差异化食材')
 
     await quickBtn.trigger('click')
     await flushPromises()
@@ -1125,5 +1125,204 @@ describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => 
     expect(successSpy).toHaveBeenCalledWith(expect.stringContaining('请核查安全界限后手动确认'))
     successSpy.mockRestore()
     reuseWrapper.unmount()
+  })
+
+  it('Task 8: untagged blank series renders AI gap-analysis button, updated classified CTA copy, standard plan clickable academic URL modal, and taxonomy-changed emission', async () => {
+    // 1) Untagged blank series shows "✦ 让 AI 分析产品线空白并推荐定位" + secondary "手动设置分类"
+    mockGetAgentSession.mockResolvedValueOnce({
+      session: null,
+      messages: [],
+      catalogMode: 'ROUTINE',
+      workingTargets: [],
+      effectiveTaxonomyLinks: [],
+      crossFamilyPlanNotice: null
+    })
+    mockStartAgentRun.mockResolvedValueOnce({ sessionId: 'sess-gap' })
+    const blankWrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-gap',
+        docked: true,
+        designMode: 'CATALOG',
+        currentItemCount: 0
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+    const gapBtn = blankWrapper.find('[data-testid="catalog-ai-gap-btn"]')
+    expect(gapBtn.exists()).toBe(true)
+    expect(gapBtn.text()).toContain('让 AI 分析产品线空白并推荐定位')
+    expect(blankWrapper.find('[data-testid="agent-open-taxonomy-btn"]').text()).toContain('手动设置分类')
+    blankWrapper.unmount()
+
+    // 2) Tagged blank series uses new routine / special flow copy
+    mockGetAgentSession.mockResolvedValueOnce({
+      session: null,
+      messages: [],
+      catalogMode: 'ROUTINE',
+      workingTargets: [],
+      effectiveTaxonomyLinks: baseInsight.taxonomy.links,
+      crossFamilyPlanNotice: null
+    })
+    const taggedRoutineWrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-tagged-routine',
+        docked: true,
+        designMode: 'CATALOG',
+        currentItemCount: 0
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+    const quickBtn = taggedRoutineWrapper.find('[data-testid="catalog-quick-start-btn"]')
+    expect(quickBtn.exists()).toBe(true)
+    expect(quickBtn.text()).toContain('体检定位并按 FEDIAF 标准开配')
+    expect(quickBtn.text()).not.toContain('规划差异化食材')
+    taggedRoutineWrapper.unmount()
+
+    // 3) Standard plan card supports clickable basis modal + ACADEMIC_WEB sourceUrl + safetyWarning + taxonomy-changed event + tool summary
+    mockGetAgentSession.mockResolvedValueOnce({
+      session: {
+        id: 'sess-academic-plan',
+        designRecipeId: 'draft-tear',
+        status: 'WAITING_USER',
+        phase: 'PLAN',
+        plan: {
+          summary: '泪痕护理营养方案',
+          rationale: '核心判断：减少外源致染色成分。\n\n关键取舍：维持全价标准。',
+          constraints: [
+            {
+              key: 'zinc',
+              label: '锌',
+              min: 100,
+              max: 200,
+              unit: 'PER_KG_DM',
+              nutrientUnit: 'mg',
+              basis: '维持皮肤毛囊屏障',
+              source: 'FEDIAF / PubMed',
+              sourceType: 'ACADEMIC_WEB',
+              sourceUrl: 'https://pubmed.ncbi.nlm.nih.gov/12345678/',
+              establishmentBasis: '定位为浅色毛发泪痕护理系列',
+              conclusionBasis: '设定 100–200 mg/kg 干物质支持皮肤修复且低于 EU 法定上限',
+              sourceReference: 'PubMed PMID:12345678',
+              sourceQuote: 'Dietary zinc supports cutaneous barrier integrity.',
+              sourceQuoteZh: '膳食锌有助于维持皮肤屏障完整性。',
+              safetyWarning: '下限低于常规维持基准，请确认临床适应症',
+              hard: true
+            }
+          ],
+          nonNutrient: [
+            {
+              key: 'stainAvoid',
+              label: '减少外源染色',
+              value: '避开姜黄粉与强色素香料',
+              note: '减少浅色毛发外部染色',
+              sourceType: 'ACADEMIC_WEB',
+              sourceUrl: 'https://pubmed.ncbi.nlm.nih.gov/87654321/',
+              establishmentBasis: '针对红胡子/泪痕外观诉求',
+              conclusionBasis: '选材中剔除姜黄粉与甜菜红素',
+              sourceReference: 'Merck Veterinary Manual - Epiphora',
+              hard: true
+            }
+          ]
+        },
+        planConfirmedAt: null,
+        selection: null,
+        selectionConfirmedAt: null,
+        stepCount: 3,
+        promptTokens: 100,
+        completionTokens: 50,
+        startedAt: '2026-12-10T01:00:00.000Z'
+      },
+      messages: [
+        {
+          id: 'm-tool-1',
+          seq: 1,
+          role: 'TOOL',
+          toolName: 'academic_web_search',
+          content: JSON.stringify({
+            ok: true,
+            summary: '学术检索命中 2 条可信文献（PubMed）',
+            data: { results: [{ title: 'Tear staining', url: 'https://pubmed.ncbi.nlm.nih.gov/12345678/' }] }
+          }),
+          createdAt: '2026-12-10T01:00:00.000Z'
+        },
+        {
+          id: 'm-tool-2',
+          seq: 2,
+          role: 'TOOL',
+          toolName: 'propose_plan',
+          content: '{"ok":true}',
+          createdAt: '2026-12-10T01:00:01.000Z'
+        }
+      ],
+      catalogMode: 'SPECIAL',
+      workingTargets: [],
+      effectiveTaxonomyLinks: baseInsight.taxonomy.links
+    })
+
+    const planWrapper = mount(RecipeAgentDrawer, {
+      props: {
+        modelValue: true,
+        draftId: 'draft-tear',
+        docked: true,
+        designMode: 'CATALOG',
+        currentItemCount: 0
+      },
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+
+    const planCard = planWrapper.find('[data-agent-card="plan"]')
+    expect(planCard.exists()).toBe(true)
+    expect(planCard.text()).toContain('每千克干物质')
+    expect(planCard.text()).toContain('100–200 mg')
+    expect(planCard.text()).toContain('学术联网')
+    expect(planCard.text()).toContain('下限低于常规维持基准，请确认临床适应症')
+    expect(planWrapper.find('.agent-tool-log').text()).toContain('学术联网检索')
+
+    // Click non-nutrient basis button -> opens dialog with clickable sourceUrl
+    const nonNutBtn = planWrapper.find('[data-testid="plan-non-nutrient-basis-btn"]')
+    expect(nonNutBtn.exists()).toBe(true)
+    await nonNutBtn.trigger('click')
+    await flushPromises()
+    const linkEl = document.body.querySelector('a[data-testid="constraint-source-url"]') as HTMLAnchorElement | null
+    expect(linkEl).not.toBeNull()
+    expect(linkEl?.getAttribute('href')).toBe('https://pubmed.ncbi.nlm.nih.gov/87654321/')
+    expect(linkEl?.getAttribute('target')).toBe('_blank')
+    expect(linkEl?.getAttribute('rel')).toContain('noopener')
+
+    // Simulate set_series_taxonomy returning updated effectiveTaxonomyLinks on next poll/refresh
+    mockGetAgentSession.mockResolvedValueOnce({
+      session: null,
+      messages: [
+        {
+          id: 'm-set-tax',
+          seq: 3,
+          role: 'TOOL',
+          toolName: 'set_series_taxonomy',
+          content: '{"ok":true,"summary":"已自动挂接 2 个需求分类"}',
+          createdAt: '2026-12-10T01:01:00.000Z'
+        }
+      ],
+      catalogMode: 'SPECIAL',
+      workingTargets: [],
+      effectiveTaxonomyLinks: [
+        ...baseInsight.taxonomy.links,
+        {
+          kindId: 'k-health',
+          kindCode: 'HEALTH_NEED',
+          kindName: '健康需求',
+          nodeId: 'n-tear',
+          nodePath: '皮肤毛发 / 泪痕/红胡子'
+        }
+      ]
+    })
+    await (planWrapper.vm as any).refresh()
+    await flushPromises()
+    expect(planWrapper.emitted('taxonomy-changed')).toBeTruthy()
+    expect(editorSource).toContain('@taxonomy-changed="handleAgentTaxonomyChanged"')
+    planWrapper.unmount()
   })
 })

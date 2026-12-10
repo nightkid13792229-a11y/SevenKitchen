@@ -942,6 +942,9 @@ export interface DogDesignInsight {
       unit: string
       nutrientUnit?: string
       source?: string
+      sourceType?: 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED'
+      sourceUrl?: string
+      safetyWarning?: string
       basis?: string
       citationId?: string
       establishmentBasis?: string
@@ -957,6 +960,8 @@ export interface DogDesignInsight {
       value: string
       unit?: string
       note?: string
+      sourceType?: 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED'
+      sourceUrl?: string
       establishmentBasis?: string
       conclusionBasis?: string
       sourceReference?: string

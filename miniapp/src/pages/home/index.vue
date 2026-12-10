@@ -133,57 +133,60 @@
         <text class="section-title">食谱橱窗</text>
       </view>
       <text class="recipe-count">共 {{ totalCount }} 道食谱</text>
-      <text v-if="hasShelfFilters" class="clear-all" @tap="resetShelfAll()">清除筛选</text>
     </view>
 
     <!-- 三筛选：肉类 / 特性 / 避开 -->
     <view class="filter-bar">
-      
-    <view class="sf-bar">
-      <view
-        :class="['sf-pill', { 'is-active': shelfHasSelection('main'), 'is-open': shelfOpenSheet === 'main' }]"
-        @tap="openShelfSheet('main')"
-      >
-        <text class="sf-pill-text">{{ mainProteinPillText }}</text>
-        <text class="sf-pill-car">▼</text>
-      </view>
-      <view
-        :class="['sf-pill', { 'is-active': shelfHasSelection('needs'), 'is-open': shelfOpenSheet === 'needs' }]"
-        @tap="openShelfSheet('needs')"
-      >
-        <text class="sf-pill-text">{{ needsPillText }}</text>
-        <text class="sf-pill-car">▼</text>
-      </view>
-      <view
-        :class="['sf-pill', { 'is-active': shelfHasSelection('avoid'), 'is-open': shelfOpenSheet === 'avoid' }]"
-        @tap="openShelfSheet('avoid')"
-      >
-        <text class="sf-pill-text">避开</text>
-        <text class="sf-pill-car">▼</text>
-        <text v-if="shelfSelectionCount('avoid')" class="sf-pill-count">{{ shelfSelectionCount('avoid') }}</text>
-      </view>
-    </view>
-    <view v-if="hasShelfFilters" class="sf-active-strip">
-      <view class="sf-active-tags">
+      <view class="sf-bar">
         <view
-          v-if="activeLifeStageFilterLabel"
-          class="sf-active-tag"
-          @tap="clearLifeStageFilter"
+          :class="['sf-pill', { 'is-active': shelfHasSelection('main'), 'is-open': shelfOpenSheet === 'main' }]"
+          @tap="openShelfSheet('main')"
         >
-          <text class="sf-active-tag-text">适用：{{ activeLifeStageFilterLabel }}</text>
-          <text class="sf-active-tag-close">×</text>
+          <text class="sf-pill-text">{{ mainProteinPillText }}</text>
+          <text class="sf-pill-car">▼</text>
         </view>
         <view
-          v-if="allergenExcludedSummaryText"
-          class="sf-active-tag sf-active-tag--allergy"
-          @tap="clearAllergenExclusion"
+          :class="['sf-pill', { 'is-active': shelfHasSelection('needs'), 'is-open': shelfOpenSheet === 'needs' }]"
+          @tap="openShelfSheet('needs')"
         >
-          <text class="sf-active-tag-text">避开过敏：{{ allergenExcludedSummaryText }}</text>
-          <text class="sf-active-tag-close">×</text>
+          <text class="sf-pill-text">{{ needsPillText }}</text>
+          <text class="sf-pill-car">▼</text>
         </view>
+        <view
+          :class="['sf-pill', { 'is-active': shelfHasSelection('avoid'), 'is-open': shelfOpenSheet === 'avoid' }]"
+          @tap="openShelfSheet('avoid')"
+        >
+          <text class="sf-pill-text">避开</text>
+          <text class="sf-pill-car">▼</text>
+          <text v-if="shelfSelectionCount('avoid')" class="sf-pill-count">{{ shelfSelectionCount('avoid') }}</text>
+        </view>
+        <text
+          v-if="hasShelfFilters && !hasActiveStripTags"
+          class="sf-active-clear sf-active-clear--inline"
+          @tap="resetShelfAll()"
+        >清除筛选</text>
       </view>
-      <text class="sf-active-clear" @tap="resetShelfAll()">清除筛选</text>
-    </view>
+      <view v-if="hasActiveStripTags" class="sf-active-strip">
+        <view class="sf-active-tags">
+          <view
+            v-if="activeLifeStageFilterLabel"
+            class="sf-active-tag"
+            @tap="clearLifeStageFilter"
+          >
+            <text class="sf-active-tag-text">适用：{{ activeLifeStageFilterLabel }}</text>
+            <text class="sf-active-tag-close">×</text>
+          </view>
+          <view
+            v-if="allergenExcludedSummaryText"
+            class="sf-active-tag sf-active-tag--allergy"
+            @tap="clearAllergenExclusion"
+          >
+            <text class="sf-active-tag-text">避开过敏：{{ allergenExcludedSummaryText }}</text>
+            <text class="sf-active-tag-close">×</text>
+          </view>
+        </view>
+        <text class="sf-active-clear" @tap="resetShelfAll()">清除筛选</text>
+      </view>
     </view>
 
         <!-- 食谱列表信息流 -->
@@ -727,6 +730,9 @@ const allergenExcludedSummaryText = computed(() => {
   }
   return names.slice(0, 3).join('、') + (names.length > 3 ? ` 等${names.length}项` : '')
 })
+const hasActiveStripTags = computed(
+  () => Boolean(activeLifeStageFilterLabel.value || allergenExcludedSummaryText.value)
+)
 const hasShelfFilters = computed(
   () =>
     newFilters.value.mainProteinNodeIds.length > 0 ||
@@ -2374,6 +2380,9 @@ function openExcludedTagsDrawer() {
 function clearAllFilters() {
   excludedFilterTouchedByUser.value = true
   pendingLifeStageLabel.value = ''
+  pendingAvoidAllergenLabel.value = ''
+  pendingAvoidAllergenTerms.value = []
+  pendingAvoidAddedTagIds.value = []
   filterState.value = {
     selectedLifeStages: [],
     selectedHealthTags: [],
@@ -3132,8 +3141,9 @@ defineOptions({
   padding: 16rpx 28rpx;
   border-bottom: 1rpx solid #e3e6d4;
   display: flex;
-  align-items: center;
-  gap: 16rpx;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12rpx;
 }
 
 .filter-buttons {
@@ -3431,6 +3441,7 @@ defineOptions({
   width: 260rpx;
   height: 76rpx;
   line-height: 76rpx;
+  margin: 0 auto;
   background: linear-gradient(135deg, #24493a 0%, #1e3a2f 100%);
   color: #f3eddd;
   border-radius: 999rpx;
@@ -3750,18 +3761,21 @@ defineOptions({
 }
 
 .sf-bar {
+  width: 100%;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 16rpx;
-  padding: 0 0 8rpx;
 }
 
 .sf-active-strip {
+  width: 100%;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12rpx;
-  padding-top: 10rpx;
+  padding-top: 2rpx;
 }
 
 .sf-active-tags {
@@ -3776,6 +3790,8 @@ defineOptions({
   display: inline-flex;
   align-items: center;
   gap: 6rpx;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 6rpx 16rpx;
   border-radius: 999rpx;
   background: #eef2e4;
@@ -3791,13 +3807,15 @@ defineOptions({
 }
 
 .sf-active-tag-text {
-  max-width: 360rpx;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .sf-active-tag-close {
+  flex-shrink: 0;
   font-size: 24rpx;
   line-height: 1;
   opacity: 0.75;
@@ -3805,10 +3823,15 @@ defineOptions({
 
 .sf-active-clear {
   flex-shrink: 0;
+  white-space: nowrap;
   font-size: 23rpx;
   color: #8a6b33;
   font-weight: 600;
   padding: 6rpx 8rpx;
+}
+
+.sf-active-clear--inline {
+  margin-left: auto;
 }
 
 .sf-pill {

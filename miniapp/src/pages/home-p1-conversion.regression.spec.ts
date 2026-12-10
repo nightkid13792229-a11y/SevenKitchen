@@ -63,4 +63,23 @@ describe('home P1 conversion and allergy filter regressions', () => {
     )
     expect(source).toContain('allergenSuggestionSeq')
   })
+
+  it('stacks filter pills above active tags without overlapping clear action and centers empty reset button', () => {
+    expect(source).toMatch(/\.filter-bar\s*\{[^}]*flex-direction:\s*column/)
+    expect(source).toMatch(/\.filter-bar\s*\{[^}]*align-items:\s*stretch/)
+    expect(source).toMatch(/\.sf-active-tag\s*\{[^}]*max-width:\s*100%/)
+    expect(source).toMatch(/\.sf-active-tag-text\s*\{[^}]*min-width:\s*0/)
+    expect(source).toMatch(/\.sf-active-tag-close\s*\{[^}]*flex-shrink:\s*0/)
+    expect(source).toMatch(/\.sf-active-clear\s*\{[^}]*white-space:\s*nowrap/)
+    expect(source).toMatch(/\.btn-reset\s*\{[^}]*margin:\s*0\s+auto/)
+
+    // 标题行不再重复显示第二个「清除筛选」，由吸顶筛选栏统一提供
+    const headerStart = template.indexOf('class="recipe-showcase-header"')
+    const filterStart = template.indexOf('class="filter-bar"')
+    expect(headerStart).toBeGreaterThan(-1)
+    expect(filterStart).toBeGreaterThan(headerStart)
+    expect(template.slice(headerStart, filterStart)).not.toContain('清除筛选')
+    expect(template).toContain('v-if="hasShelfFilters && !hasActiveStripTags"')
+    expect(template).toContain('v-if="hasActiveStripTags" class="sf-active-strip"')
+  })
 })

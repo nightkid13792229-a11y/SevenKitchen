@@ -24,6 +24,8 @@ import { RecipeCatalogPort } from './catalog-port';
 import { summarizeKnowledgeOutcome } from './knowledge-tool-bridge';
 import { summarizeDesignContext } from './design-context';
 import { validatePlanConstraintsAgainstFediaf } from './plan-safety-validator';
+import { AcademicWebSearchService } from './academic-web-search.service';
+import { assertVerifiedAcademicUrls } from './citation-audit';
 import {
   normalizeAskArgs,
   type AgentAskPayload,
@@ -656,6 +658,57 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
   REVISE_PLAN_TOOL,
   REOPEN_SELECTION_TOOL,
   ...KNOWLEDGE_TOOL_DEFINITIONS,
+  {
+    type: 'function',
+    function: {
+      name: 'academic_web_search',
+      description:
+        '【学术视角联网检索 · 兜底】当本地知识库与文献未覆盖某种冷门临床需求或特殊病理表现（如泪痕、特定慢病细则等）时，检索 PubMed / Merck & MSD Vet Manual / Tufts Vet Nutrition / WSAVA / FEDIAF 等权威兽医营养学术站点（自动过滤小红书/知乎/自媒体/商业粮软文）。返回的 URL 可填入 propose_plan / revise_plan 的 sourceUrl（设 sourceType="ACADEMIC_WEB"）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description:
+              '学术检索关键词，建议优先使用英文兽医专业术语（如 canine epiphora porphyrin tear staining nutrition）',
+          },
+          limit: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 10,
+            description: '可选：最多返回条数，默认 5',
+          },
+        },
+        required: ['query'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'academic_web_read',
+      description:
+        '读取已由 academic_web_search 返回的可信学术页面正文或论文摘要（只允许权威学术域名，禁止非学术站与内网地址），用于核实营养机制或具体限制指标后引用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: {
+            type: 'string',
+            description: '必须来自 academic_web_search 返回的可信学术 URL',
+          },
+          maxChars: {
+            type: 'integer',
+            minimum: 200,
+            maximum: 8000,
+            description: '可选：最大读取字符数，默认 3000',
+          },
+        },
+        required: ['url'],
+        additionalProperties: false,
+      },
+    },
+  },
 ];
 
 export interface ToolExecutionContext {
@@ -663,6 +716,10 @@ export interface ToolExecutionContext {
   catalog: RecipeCatalogPort;
   /** 知识库 v3 的 3 个只读动作：catalog / find / read。 */
   knowledge: KnowledgeGatewayService;
+  /** 学术视角联网检索与阅读服务（仅允许权威兽医/学术白名单域名）。 */
+  academicSearch?: AcademicWebSearchService;
+  /** 本次会话已核验的学术文献 URL 集合，用于拦截未检索直接编造的 sourceUrl。 */
+  verifiedAcademicUrls?: Set<string>;
   /** ask 工具把问题交回运行时：运行时暂停并等用户回答。 */
   onAsk: (ask: AgentAskPayload) => void;
   /** 已确认方案；assess 用它做方案专属评估。 */
@@ -728,6 +785,10 @@ export async function executeTool(
       case 'revise_plan': {
         const plan = normalizePlan(args);
         assertNoGenericNrcOverride(plan);
+        assertVerifiedAcademicUrls(
+          plan,
+          context.verifiedAcademicUrls ?? new Set<string>(),
+        );
         const safetyTargets =
           context.baseTargets ??
           (typeof context.port?.getAssessmentTargets === 'function'
@@ -1512,6 +1573,47 @@ export async function executeTool(
           return fail(outcome.error.code, outcome.error.message);
         }
         return ok(outcome.data, summarizeKnowledgeOutcome(name, outcome));
+      }
+
+      case 'academic_web_search': {
+        const query = readText(args.query);
+        if (!query) {
+          return fail('INVALID_ARGUMENT', 'query 不能为空');
+        }
+        if (!context.academicSearch) {
+          return fail('TOOL_UNAVAILABLE', '当前未启用学术联网检索服务');
+        }
+        const limit =
+          typeof args.limit === 'number' && Number.isFinite(args.limit)
+            ? args.limit
+            : undefined;
+        const result = await context.academicSearch.search({ query, limit });
+        const summary =
+          result.results.length > 0
+            ? `学术检索命中 ${result.results.length} 条可信文献（已过滤 ${result.filteredOutCount} 条非学术来源）：${result.results
+                .map((hit) => `[${hit.sourceLabel}] ${hit.title} (${hit.url})`)
+                .join('；')}`
+            : `未检索到可信学术文献（已过滤 ${result.filteredOutCount} 条非学术来源），建议改用英文兽医专业关键词重试或仅使用营养知识与人工确认。`;
+        return ok(result, summary);
+      }
+
+      case 'academic_web_read': {
+        const url = readText(args.url);
+        if (!url) {
+          return fail('INVALID_ARGUMENT', 'url 不能为空');
+        }
+        if (!context.academicSearch) {
+          return fail('TOOL_UNAVAILABLE', '当前未启用学术联网阅读服务');
+        }
+        const maxChars =
+          typeof args.maxChars === 'number' && Number.isFinite(args.maxChars)
+            ? args.maxChars
+            : undefined;
+        const result = await context.academicSearch.read({ url, maxChars });
+        return ok(
+          result,
+          `已读取 ${result.host} 文献《${result.title}》（${result.content.length} 字符${result.truncated ? '，已截断' : ''}）：${result.url}`,
+        );
       }
 
       default:

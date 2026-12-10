@@ -121,7 +121,9 @@ import {
 import {
   auditPlanCitations,
   collectKnowledgeCitationIds,
+  collectVerifiedAcademicUrls,
 } from './citation-audit';
+import { AcademicWebSearchService } from './academic-web-search.service';
 import { loadSkillsForPhase } from './skill-loader';
 import {
   buildSessionStateMessages,
@@ -193,6 +195,7 @@ export class RecipeAgentService implements OnModuleInit {
     { actor: RecipeAgentActor; message: string }
   >();
   private readonly logger = new Logger(RecipeAgentService.name);
+  private fallbackAcademicSearch?: AcademicWebSearchService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -202,7 +205,19 @@ export class RecipeAgentService implements OnModuleInit {
     private readonly designRationale: RecipeDesignRationaleService,
     @Optional()
     private readonly productionStepsService?: RecipeProductionStepsService,
+    @Optional()
+    private readonly academicSearch?: AcademicWebSearchService,
   ) {}
+
+  private resolveAcademicSearch(): AcademicWebSearchService {
+    if (this.academicSearch) return this.academicSearch;
+    if (!this.fallbackAcademicSearch) {
+      this.fallbackAcademicSearch = new AcademicWebSearchService(
+        this.providerConfig,
+      );
+    }
+    return this.fallbackAcademicSearch;
+  }
 
   /**
    * 进程启动时把上次留在 RUNNING 的会话标成 INTERRUPTED。
@@ -2465,6 +2480,39 @@ export class RecipeAgentService implements OnModuleInit {
     /** 同一份试算反复出现就熔断（2026-11-29：试算空转 277 次）。 */
     const previewGuard = new NoProgressGuard(MAX_REPEATED_PREVIEWS);
     const verifiedCitationIds = new Set<string>();
+    const verifiedAcademicUrls = new Set<string>();
+    if (this.prisma.recipeDesignAgentMessage?.findMany) {
+      const priorAcademicTools =
+        (await this.prisma.recipeDesignAgentMessage.findMany({
+          where: {
+            sessionId,
+            role: 'TOOL',
+            toolName: { in: ['academic_web_search', 'academic_web_read'] },
+          },
+          orderBy: { seq: 'asc' },
+          select: { toolName: true, toolResult: true },
+        })) ?? [];
+      for (const row of priorAcademicTools) {
+        const priorToolName = (row as { toolName?: unknown })?.toolName;
+        const rawToolResult = (row as { toolResult?: unknown })?.toolResult;
+        const payload =
+          rawToolResult &&
+          typeof rawToolResult === 'object' &&
+          'ok' in rawToolResult
+            ? (rawToolResult as { ok?: boolean; data?: unknown }).ok
+              ? (rawToolResult as { data?: unknown }).data
+              : null
+            : rawToolResult;
+        if (typeof priorToolName === 'string' && payload) {
+          for (const url of collectVerifiedAcademicUrls(
+            priorToolName,
+            payload,
+          )) {
+            verifiedAcademicUrls.add(url);
+          }
+        }
+      }
+    }
     /**
      * 每次运行的第一轮强制读设计上下文。
      *
@@ -2869,6 +2917,7 @@ export class RecipeAgentService implements OnModuleInit {
             seriesId,
             hasConfirmedPlan || (phase === 'DESIGN' && Boolean(currentPlan)),
             currentWorkingTargets,
+            verifiedAcademicUrls,
           );
           outcome = result.outcome;
           images = result.images;
@@ -2918,6 +2967,18 @@ export class RecipeAgentService implements OnModuleInit {
               outcome.data,
             )) {
               verifiedCitationIds.add(id);
+            }
+          }
+          if (
+            outcome.ok &&
+            (call.function.name === 'academic_web_search' ||
+              call.function.name === 'academic_web_read')
+          ) {
+            for (const url of collectVerifiedAcademicUrls(
+              call.function.name,
+              outcome.data,
+            )) {
+              verifiedAcademicUrls.add(url);
             }
           }
           if (call.function.name === 'assess') {
@@ -3677,6 +3738,7 @@ export class RecipeAgentService implements OnModuleInit {
     seriesId: string | null = null,
     hasConfirmedPlan = false,
     workingTargets: AgentPlanConstraint[] | null = null,
+    verifiedAcademicUrls?: Set<string>,
   ): Promise<{
     outcome: ToolOutcome;
     images: KnowledgePageImage[];
@@ -3692,6 +3754,8 @@ export class RecipeAgentService implements OnModuleInit {
       port,
       catalog,
       knowledge,
+      academicSearch: this.resolveAcademicSearch(),
+      verifiedAcademicUrls,
       plan,
       hasConfirmedPlan,
       workingTargets,

@@ -29,7 +29,7 @@ describe('agent tools: knowledge v3', () => {
   });
 
   it('contains the recipe tools, phase tools and knowledge tools', () => {
-    expect(AGENT_TOOLS).toHaveLength(34);
+    expect(AGENT_TOOLS).toHaveLength(36);
     expect(AGENT_TOOLS.map((tool) => tool.function.name)).toEqual([
       'read_design_context',
       'match_food_name',
@@ -65,7 +65,96 @@ describe('agent tools: knowledge v3', () => {
       'kb_catalog',
       'kb_find',
       'kb_read',
+      'academic_web_search',
+      'academic_web_read',
     ]);
+  });
+
+  it('executes academic_web_search/academic_web_read and enforces verified URLs in propose_plan', async () => {
+    const academicSearch = {
+      search: jest.fn().mockResolvedValue({
+        query: 'canine epiphora porphyrin',
+        results: [
+          {
+            title: 'Tear staining review',
+            url: 'https://pubmed.ncbi.nlm.nih.gov/12345678/',
+            host: 'pubmed.ncbi.nlm.nih.gov',
+            sourceLabel: 'PubMed',
+            snippet: 'Dietary review',
+          },
+        ],
+        filteredOutCount: 1,
+      }),
+      read: jest.fn().mockResolvedValue({
+        url: 'https://pubmed.ncbi.nlm.nih.gov/12345678/',
+        host: 'pubmed.ncbi.nlm.nih.gov',
+        title: 'Tear staining review',
+        content: 'Clinical summary',
+        truncated: false,
+      }),
+    };
+    const verifiedAcademicUrls = new Set<string>();
+    const searchOutcome = await executeTool(
+      'academic_web_search',
+      { query: 'canine epiphora porphyrin' },
+      { ...context, academicSearch: academicSearch as any, verifiedAcademicUrls },
+    );
+    expect(searchOutcome.ok).toBe(true);
+    expect(searchOutcome.summary).toContain('PubMed');
+
+    const readOutcome = await executeTool(
+      'academic_web_read',
+      { url: 'https://pubmed.ncbi.nlm.nih.gov/12345678/' },
+      { ...context, academicSearch: academicSearch as any, verifiedAcademicUrls },
+    );
+    expect(readOutcome.ok).toBe(true);
+
+    const rejected = await executeTool(
+      'propose_plan',
+      {
+        summary: '泪痕护理',
+        constraints: [],
+        nonNutrient: [
+          {
+            key: 'stain',
+            label: '减少外源染色',
+            value: '避免强染色香料',
+            sourceType: 'ACADEMIC_WEB',
+            sourceUrl: 'https://pubmed.ncbi.nlm.nih.gov/99999999/',
+            hard: true,
+          },
+        ],
+      },
+      {
+        ...context,
+        verifiedAcademicUrls: new Set(['https://pubmed.ncbi.nlm.nih.gov/12345678/']),
+      },
+    );
+    expect(rejected.ok).toBe(false);
+    expect(rejected.error?.code).toBe('UNVERIFIED_ACADEMIC_URL');
+
+    const accepted = await executeTool(
+      'propose_plan',
+      {
+        summary: '泪痕护理',
+        constraints: [],
+        nonNutrient: [
+          {
+            key: 'stain',
+            label: '减少外源染色',
+            value: '避免强染色香料',
+            sourceType: 'ACADEMIC_WEB',
+            sourceUrl: 'https://pubmed.ncbi.nlm.nih.gov/12345678/',
+            hard: true,
+          },
+        ],
+      },
+      {
+        ...context,
+        verifiedAcademicUrls: new Set(['https://pubmed.ncbi.nlm.nih.gov/12345678/']),
+      },
+    );
+    expect(accepted.ok).toBe(true);
   });
 
   it('reads the design context through the draft port', async () => {

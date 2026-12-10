@@ -55,7 +55,12 @@ const PROPOSE_TOOLS = new Set([
 ]);
 // 选材专用的“名字对库”工具：DESIGN 不再需要。
 const SELECT_ONLY_TOOLS = new Set(['match_food_name']);
-const PLAN_TOOLS = new Set([...READ_TOOLS, 'propose_plan']);
+const PLAN_TOOLS = new Set([
+  ...READ_TOOLS,
+  'academic_web_search',
+  'academic_web_read',
+  'propose_plan',
+]);
 // 选材只需要：读档案、问用户、提交候选、用户要求改方案。不要知识库/原料库查询。
 const SELECT_TOOLS = new Set([
   'read_design_context',
@@ -141,6 +146,8 @@ const DESIGN_FOOD_STAGE_TOOLS = new Set([
   'kb_catalog',
   'kb_find',
   'kb_read',
+  'academic_web_search',
+  'academic_web_read',
 ]);
 
 const DESIGN_SUPPLEMENT_STAGE_TOOLS = new Set([
@@ -162,6 +169,8 @@ const DESIGN_SUPPLEMENT_STAGE_TOOLS = new Set([
   'kb_catalog',
   'kb_find',
   'kb_read',
+  'academic_web_search',
+  'academic_web_read',
 ]);
 
 // 收尾与交付工具已统一迁移到「收尾与交付 / 入仓与系列发布」弹窗，设计对话 Agent 不再调用。

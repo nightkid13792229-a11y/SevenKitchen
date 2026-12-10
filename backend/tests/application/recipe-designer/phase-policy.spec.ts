@@ -17,6 +17,8 @@ describe('recipe agent phase policy', () => {
     expect(tools).toContain('read_design_context');
     expect(tools).toContain('read_nutrition_profile');
     expect(tools).toContain('read_order_recipes');
+    expect(tools).toContain('academic_web_search');
+    expect(tools).toContain('academic_web_read');
     expect(tools).toContain('propose_plan');
     expect(tools).not.toContain('preview_assessment');
     expect(tools).not.toContain('propose_selection');

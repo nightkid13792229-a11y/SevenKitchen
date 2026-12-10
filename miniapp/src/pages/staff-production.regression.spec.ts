@@ -473,4 +473,17 @@ describe('生产管理 · Phase 3 规范与一致性', () => {
     expect(indexSource).toContain('formatWeightG');
     expect(indexSource).toContain('第 {{ task.currentPotNumber }} 锅');
   });
+
+  it('同单拆成多锅时，其它锅已传备料图则本锅直接复用免重传', () => {
+    expect(productionApiSource).toContain('sharedSiblingPhotos?: string[]');
+    expect(productionApiSource).toContain('sharedPhotoSourcePotNumbers?: number[]');
+    expect(productionApiSource).toContain('photosSatisfiedBySibling?: boolean');
+
+    expect(detailSource).toContain('photosSatisfiedBySibling');
+    expect(detailSource).toContain('sharedSiblingPhotos');
+    expect(detailSource).toContain('hasRequiredPhotos');
+    expect(detailSource).toContain('无需重复上传');
+    expect(detailSource).toContain('如需额外补充本锅照片');
+    expect(detailSource).toContain('isShowingSharedResultPhotos');
+  });
 });

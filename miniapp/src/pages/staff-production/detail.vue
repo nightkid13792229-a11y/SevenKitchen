@@ -121,7 +121,9 @@
         </view>
 
         <view v-if="resultPhotos.length > 0" class="result-photos">
-          <view class="result-photo-title">生产照片</view>
+          <view class="result-photo-title">
+            {{ isShowingSharedResultPhotos ? `生产照片（共用${sharedPhotoSourceLabel}）` : '生产照片' }}
+          </view>
           <view class="photos-preview">
             <view v-for="(photo, index) in resultPhotos" :key="'result-'+index" class="photo-item">
               <image :src="photo" mode="aspectFill" class="photo-image" @tap="previewPhoto(photo)" />
@@ -155,15 +157,43 @@
         </view>
       </view>
 
-      <!-- 备料照片上传（至少 2 张、最多 5 张） -->
+      <!-- 备料照片上传（至少 2 张、最多 5 张；同单拆锅其它锅次已传时直接复用） -->
       <view v-if="taskDetail.status === 'IN_PROGRESS'" class="section">
         <view class="section-title">
-          备料照片（必填，至少 2 张，最多 5 张）
-          <text class="photo-count">已上传 {{ uploadedPhotos.length }}/{{ MAX_PHOTO_COUNT }}</text>
+          {{ photosSatisfiedBySibling ? '备料照片（已复用，无需重传）' : '备料照片（必填，至少 2 张，最多 5 张）' }}
+          <text class="photo-count">
+            {{
+              photosSatisfiedBySibling && uploadedPhotos.length === 0
+                ? `共用 ${sharedSiblingPhotos.length} 张`
+                : `已上传 ${uploadedPhotos.length}/${MAX_PHOTO_COUNT}`
+            }}
+          </text>
         </view>
 
-        <!-- 照片预览区 -->
-        <view class="photos-preview">
+        <!-- 同单拆锅共用提示与只读预览 -->
+        <view v-if="photosSatisfiedBySibling && sharedSiblingPhotos.length > 0" class="shared-photos-card">
+          <text class="shared-photos-banner">
+            {{ sharedPhotoSourceLabel }}已上传 {{ sharedSiblingPhotos.length }} 张备料图，本锅自动共用，无需重复上传，可直接点击下方「完成制作」。
+          </text>
+          <view class="photos-preview shared-photos-grid">
+            <view
+              v-for="(photo, index) in sharedSiblingPhotos"
+              :key="'shared-' + index"
+              class="photo-item"
+            >
+              <image :src="photo" mode="aspectFill" class="photo-image" @tap="previewPhoto(photo)" />
+              <view class="photo-shared-tag">
+                <text>已复用</text>
+              </view>
+            </view>
+          </view>
+        </view>
+
+        <!-- 本锅照片预览与上传区：已复用且本锅未额外上传时收起大上传框，避免习惯性重复传图 -->
+        <view
+          v-if="!photosSatisfiedBySibling || uploadedPhotos.length > 0 || uploadingPhotos.length > 0"
+          class="photos-preview"
+        >
           <!-- 已上传的照片 -->
           <view v-for="(photo, index) in uploadedPhotos" :key="'uploaded-'+index" class="photo-item">
             <image :src="photo" mode="aspectFill" class="photo-image" @tap="previewPhoto(photo)" />
@@ -206,8 +236,19 @@
           </view>
         </view>
 
+        <view
+          v-if="photosSatisfiedBySibling && uploadedPhotos.length === 0 && uploadingPhotos.length === 0"
+          class="optional-upload-link"
+          @tap="choosePhoto"
+        >
+          <text>如需额外补充本锅照片 ›</text>
+        </view>
+
         <view class="photos-hint">
-          <text>支持从相册选择或拍照，自动压缩到200KB以内；至少上传 2 张才能完成制作</text>
+          <text v-if="photosSatisfiedBySibling">
+            同一笔订单拆成多锅时只需上传一次备料图，订单详情与顾客端会自动展示，避免重复
+          </text>
+          <text v-else>支持从相册选择或拍照，自动压缩到200KB以内；至少上传 2 张才能完成制作</text>
         </view>
 
         <!-- 确认完成区域 -->
@@ -581,9 +622,34 @@ const hasValidCompletionResult = computed(() => {
   return completionDeltaValue.value > 0;
 });
 
+const sharedSiblingPhotos = computed<string[]>(() => {
+  return Array.isArray(taskDetail.value?.sharedSiblingPhotos)
+    ? taskDetail.value.sharedSiblingPhotos.filter(Boolean)
+    : [];
+});
+
+const photosSatisfiedBySibling = computed<boolean>(() => {
+  return Boolean(taskDetail.value?.photosSatisfiedBySibling);
+});
+
+const sharedPhotoSourceLabel = computed<string>(() => {
+  const pots = Array.isArray(taskDetail.value?.sharedPhotoSourcePotNumbers)
+    ? taskDetail.value.sharedPhotoSourcePotNumbers
+    : [];
+  if (pots.length === 0) return '同单其它锅次';
+  return `同单第 ${pots.join('、')} 锅`;
+});
+
+const hasRequiredPhotos = computed<boolean>(() => {
+  return (
+    photosSatisfiedBySibling.value ||
+    uploadedPhotos.value.length >= MIN_PHOTO_COUNT
+  );
+});
+
 const canSubmitCompletion = computed(() => {
   return (
-    uploadedPhotos.value.length >= MIN_PHOTO_COUNT &&
+    hasRequiredPhotos.value &&
     !isUploading.value &&
     hasValidCompletionResult.value &&
     !isCompleting.value
@@ -593,7 +659,7 @@ const canSubmitCompletion = computed(() => {
 const completeHint = computed(() => {
   if (!taskDetail.value || taskDetail.value.status !== 'IN_PROGRESS') return '';
   if (isUploading.value) return '照片上传中，请稍候';
-  if (uploadedPhotos.value.length < MIN_PHOTO_COUNT) {
+  if (!hasRequiredPhotos.value) {
     return `还需上传 ${MIN_PHOTO_COUNT - uploadedPhotos.value.length} 张备料照片`;
   }
   if (!hasValidCompletionResult.value) {
@@ -605,7 +671,7 @@ const completeHint = computed(() => {
 const completeButtonText = computed(() => {
   if (isCompleting.value) return '提交中...';
   if (isUploading.value) return '照片上传中，请稍候';
-  if (uploadedPhotos.value.length < MIN_PHOTO_COUNT) {
+  if (!hasRequiredPhotos.value) {
     return `请至少上传2张照片（已上传${uploadedPhotos.value.length}张）`;
   }
   if (!hasValidCompletionResult.value) return `请输入${completionInputLabel.value}克数`;
@@ -638,10 +704,22 @@ const resultStatusClass = computed(() => {
   return `result-${String(status).toLowerCase()}`;
 });
 
+const isShowingSharedResultPhotos = computed(() => {
+  const explicitPhotos = taskDetail.value?.resultPhotoUrls || [];
+  const ownPhotos = taskDetail.value?.photosRaw || [];
+  return (
+    explicitPhotos.length === 0 &&
+    ownPhotos.length === 0 &&
+    sharedSiblingPhotos.value.length > 0
+  );
+});
+
 const resultPhotos = computed(() => {
   const explicitPhotos = taskDetail.value?.resultPhotoUrls || [];
   if (explicitPhotos.length > 0) return explicitPhotos;
-  return taskDetail.value?.photosRaw || [];
+  const ownPhotos = taskDetail.value?.photosRaw || [];
+  if (ownPhotos.length > 0) return ownPhotos;
+  return sharedSiblingPhotos.value;
 });
 
 // 获取类型对应的CSS类名
@@ -1607,6 +1685,56 @@ function printLabel() {
   color: #6b6653;
   text-align: center;
   margin-top: 8rpx;
+}
+
+.shared-photos-card {
+  margin-bottom: 16rpx;
+  padding: 20rpx;
+  border-radius: 12rpx;
+  background-color: #f3f6ec;
+  border: 1rpx solid #d4dec2;
+}
+
+.shared-photos-banner {
+  display: block;
+  font-size: 26rpx;
+  line-height: 1.5;
+  color: #1e3a2f;
+  font-weight: 500;
+  margin-bottom: 16rpx;
+}
+
+.shared-photos-grid {
+  margin-bottom: 0;
+}
+
+.photo-shared-tag {
+  position: absolute;
+  left: 8rpx;
+  bottom: 8rpx;
+  padding: 4rpx 12rpx;
+  border-radius: 6rpx;
+  background-color: rgba(30, 58, 47, 0.82);
+
+  text {
+    color: #f3eddd;
+    font-size: 24rpx;
+    line-height: 1.2;
+  }
+}
+
+.optional-upload-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 72rpx;
+  margin-bottom: 8rpx;
+
+  text {
+    font-size: 26rpx;
+    color: #1e3a2f;
+    font-weight: 500;
+  }
 }
 
 .complete-section {

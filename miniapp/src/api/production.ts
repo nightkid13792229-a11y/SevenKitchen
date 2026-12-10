@@ -120,6 +120,9 @@ export function getPackagingUnits(params: {
       shortageG?: number;
       resultPhotoUrls?: string[];
       photosRaw?: string[]; // 备料照片URL列表
+      sharedSiblingPhotos?: string[]; // 同批同单其它锅次已上传的备料照片
+      sharedPhotoSourcePotNumbers?: number[]; // 共用照片来自第几锅
+      photosSatisfiedBySibling?: boolean; // 本锅订单是否已由同批其它锅次传满备料照片
       ingredientsUsageSnapshot?: any; // 原料用量快照
       recipeSnapshot?: {
         id: string;

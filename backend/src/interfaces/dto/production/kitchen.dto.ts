@@ -120,6 +120,15 @@ export class PackagingUnitDetailDto {
   photosRaw?: string[]; // 备料照片URL列表
 
   @IsOptional()
+  sharedSiblingPhotos?: string[]; // 同批次同订单明细的其它锅次已上传的备料照片
+
+  @IsOptional()
+  sharedPhotoSourcePotNumbers?: number[]; // 共用备料照片来自第几锅
+
+  @IsOptional()
+  photosSatisfiedBySibling?: boolean; // 本锅所有订单明细是否已在同批次其它锅次传满备料照片
+
+  @IsOptional()
   ingredientsUsageSnapshot?: any; // 原料用量快照
 
   /**

@@ -91,23 +91,28 @@ export class SharedPhotosController {
         return ApiResponseDto.error(404, 'No photos found for this order');
       }
 
-      // Collect all photos from all packaging units
+      // Collect all photos from all packaging units (按 URL 去重，与订单详情一致)
       const allPhotos: string[] = [];
+      const seenPhotos = new Set<string>();
       let latestCreatedAt = packagingUnits[0]?.createdAt || new Date();
+
+      const appendUniquePhotos = (photos?: string[] | null) => {
+        if (!Array.isArray(photos) || photos.length === 0) return;
+        for (const photo of photos) {
+          if (photo && !seenPhotos.has(photo)) {
+            seenPhotos.add(photo);
+            allPhotos.push(photo);
+          }
+        }
+      };
 
       for (const unit of packagingUnits) {
         // Add raw photos (原料照片)
-        if (unit.photosRaw && unit.photosRaw.length > 0) {
-          allPhotos.push(...unit.photosRaw);
-        }
+        appendUniquePhotos(unit.photosRaw);
         // Add cooked photos
-        if (unit.photosCooked && unit.photosCooked.length > 0) {
-          allPhotos.push(...unit.photosCooked);
-        }
+        appendUniquePhotos(unit.photosCooked);
         // Add portioned photos
-        if (unit.photosPortioned && unit.photosPortioned.length > 0) {
-          allPhotos.push(...unit.photosPortioned);
-        }
+        appendUniquePhotos(unit.photosPortioned);
         // Track the latest creation date
         if (unit.createdAt > latestCreatedAt) {
           latestCreatedAt = unit.createdAt;

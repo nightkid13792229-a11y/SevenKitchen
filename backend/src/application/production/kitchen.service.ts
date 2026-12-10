@@ -29,6 +29,7 @@ import { PurchaseListKind, PurchaseListStatus } from '../../domain/purchasing';
 import { Order, OrderStatus } from '../../domain';
 import { PRODUCTION_BATCH_REPOSITORY } from './production.service';
 import { assertPurchaseListsCompleted } from './production-gate';
+import { resolveSiblingPotPhotos } from './sibling-pot-photos';
 import { PURCHASE_LIST_REPOSITORY } from '../purchasing/purchasing.service.tokens';
 import { ORDER_REPOSITORY } from '../order/order.service';
 import {
@@ -254,10 +255,13 @@ export class StaffProductionService {
     // Get all packaging units from all batches
     const batches = await this.productionRepository.findAll();
     const productionDateByBatchId = new Map<string, Date>();
+    const batchUnitsByBatchId = new Map<string, PackagingUnit[]>();
     let units: PackagingUnit[] = [];
     batches.forEach((batch) => {
       productionDateByBatchId.set(batch.id, batch.productionDate);
-      units = units.concat(batch.packagingUnits || []);
+      const batchUnits = batch.packagingUnits || [];
+      batchUnitsByBatchId.set(batch.id, batchUnits);
+      units = units.concat(batchUnits);
     });
 
     // Filter by target date (via production batch)
@@ -285,7 +289,18 @@ export class StaffProductionService {
         b.createdAt.getTime() - a.createdAt.getTime(),
     );
 
-    const orderInfoMap = await this.getOrderPackagingInfoMap(units);
+    // 锅号与同单共用备餐图必须看「整批全部锅次」，不能只看 status 筛选后的子集：
+    // 否则第 1 锅已完工传图、当前筛选「制作中」时，第 2 锅既会错算锅号，也看不到第 1 锅已传的图。
+    const relevantBatchIds = new Set(units.map((u) => u.productionBatchId));
+    const allUnitsInRelevantBatches: PackagingUnit[] = [];
+    for (const batchId of relevantBatchIds) {
+      const batchUnits = batchUnitsByBatchId.get(batchId) || [];
+      allUnitsInRelevantBatches.push(...batchUnits);
+    }
+
+    const orderInfoMap = await this.getOrderPackagingInfoMap(
+      allUnitsInRelevantBatches,
+    );
 
     // Calculate pot numbers for each display group.
     // Group by batch, recipe and ingredient source plan so same-recipe orders
@@ -293,14 +308,14 @@ export class StaffProductionService {
     const potNumberMap = new Map<string, number>();
     const totalPotsMap = new Map<string, number>();
 
-    for (const unit of units) {
+    for (const unit of allUnitsInRelevantBatches) {
       const key = this.buildPackagingUnitDisplayGroupKey(
         unit,
         orderInfoMap.get(unit.id) || [],
       );
 
       if (!totalPotsMap.has(key)) {
-        const sameRecipeUnits = units.filter(
+        const sameRecipeUnits = allUnitsInRelevantBatches.filter(
           (u: PackagingUnit) =>
             this.buildPackagingUnitDisplayGroupKey(
               u,
@@ -362,6 +377,12 @@ export class StaffProductionService {
           supplementLossRate: globalConfig.supplementLossRate,
         });
 
+        const siblingPhotos = resolveSiblingPotPhotos({
+          unit,
+          sameBatchUnits: batchUnitsByBatchId.get(unit.productionBatchId) || [],
+          potNumberMap,
+        });
+
         return {
           id: unit.id,
           productionBatchId: unit.productionBatchId, // 添加批次ID用于删除操作
@@ -381,6 +402,10 @@ export class StaffProductionService {
           shortageG: unit.shortageG,
           resultPhotoUrls: unit.resultPhotoUrls || [],
           photosRaw: unit.photosRaw || [],
+          sharedSiblingPhotos: siblingPhotos.sharedSiblingPhotos,
+          sharedPhotoSourcePotNumbers:
+            siblingPhotos.sharedPhotoSourcePotNumbers,
+          photosSatisfiedBySibling: siblingPhotos.photosSatisfiedBySibling,
           ingredientsUsageSnapshot: unit.ingredientsUsageSnapshot,
           plannedIngredientsUsage: plannedUsage.items,
           plannedFoodInputWeightG: plannedUsage.foodInputWeightG,

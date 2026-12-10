@@ -9,7 +9,7 @@
 
       <div v-if="panorama && subView !== 'TREE'" class="coverage-pills">
         <span
-          v-for="kind in panorama.kinds"
+          v-for="kind in panorama.kinds.filter((k) => k.totalLeafCount > 0)"
           :key="kind.id"
           class="coverage-pill"
         >

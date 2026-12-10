@@ -1,13 +1,17 @@
 <template>
   <div v-loading="loading" class="panorama-matrix-wrap">
     <div class="matrix-controls">
-      <div class="control-item">
+      <div v-if="availableRowKinds.length > 0" class="control-item">
         <span class="control-label">纵轴维度：</span>
         <el-radio-group v-model="matrixRowKind" size="small" data-testid="matrix-row-kind-toggle">
-          <el-radio-button value="ALL">全部总览</el-radio-button>
-          <el-radio-button value="HEALTH_NEED">健康需求</el-radio-button>
-          <el-radio-button value="SCENARIO">场景</el-radio-button>
-          <el-radio-button value="SEASON">季节</el-radio-button>
+          <el-radio-button v-if="availableRowKinds.length > 1" value="ALL">全部总览</el-radio-button>
+          <el-radio-button
+            v-for="item in availableRowKinds"
+            :key="item.code"
+            :value="item.code"
+          >
+            {{ item.label }}
+          </el-radio-button>
         </el-radio-group>
       </div>
 
@@ -268,14 +272,77 @@ watch([matrixRowKind, matrixHealthParentId, matrixProteinParentId], () => {
   emit('filter-change')
 })
 
+const ROW_KIND_CANDIDATES: ReadonlyArray<{
+  code: Exclude<CrossMatrixRowKindMode, 'ALL'>
+  fallbackLabel: string
+}> = [
+  { code: 'HEALTH_NEED', fallbackLabel: '健康需求' },
+  { code: 'SCENARIO', fallbackLabel: '场景' },
+  { code: 'SEASON', fallbackLabel: '季节' }
+]
+
+const availableRowKinds = computed(() => {
+  const kinds = props.panorama?.kinds ?? []
+  return ROW_KIND_CANDIDATES.flatMap(({ code, fallbackLabel }) => {
+    const kind = kinds.find((k) => k.code === code)
+    if (!kind || !kind.nodes.some((n) => n.isLeaf)) {
+      return []
+    }
+    return [{ code, label: kind.name || fallbackLabel }]
+  })
+})
+
 const healthParentOptions = computed(() => {
   const kind = props.panorama?.kinds.find((k) => k.code === 'HEALTH_NEED')
-  return (kind?.nodes ?? []).filter((n) => !n.isLeaf)
+  const nodes = kind?.nodes ?? []
+  const leafParentIds = new Set(
+    nodes.filter((n) => n.isLeaf && n.parentId).map((n) => n.parentId!)
+  )
+  return nodes.filter((n) => !n.isLeaf && leafParentIds.has(n.id))
 })
 
 const proteinParentOptions = computed(() => {
   const kind = props.panorama?.kinds.find((k) => k.code === 'MAIN_PROTEIN')
-  return (kind?.nodes ?? []).filter((n) => !n.isLeaf)
+  const nodes = kind?.nodes ?? []
+  const leafParentIds = new Set(
+    nodes.filter((n) => n.isLeaf && n.parentId).map((n) => n.parentId!)
+  )
+  return nodes.filter((n) => !n.isLeaf && leafParentIds.has(n.id))
+})
+
+watch(
+  availableRowKinds,
+  (list) => {
+    if (list.length === 0) return
+    if (matrixRowKind.value === 'ALL') {
+      if (list.length === 1) {
+        matrixRowKind.value = list[0]!.code
+      }
+      return
+    }
+    if (!list.some((item) => item.code === matrixRowKind.value)) {
+      matrixRowKind.value = list.length > 1 ? 'ALL' : list[0]!.code
+    }
+  },
+  { immediate: true }
+)
+
+watch(healthParentOptions, (opts) => {
+  if (
+    matrixHealthParentId.value &&
+    !opts.some((opt) => opt.id === matrixHealthParentId.value)
+  ) {
+    matrixHealthParentId.value = undefined
+  }
+})
+
+watch(proteinParentOptions, (opts) => {
+  if (
+    matrixProteinParentId.value &&
+    !opts.some((opt) => opt.id === matrixProteinParentId.value)
+  ) {
+    matrixProteinParentId.value = undefined
+  }
 })
 
 const matrixData = computed(() => {

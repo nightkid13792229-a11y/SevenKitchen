@@ -599,5 +599,43 @@ describe('RecipeTaxonomy Panorama, Draft Direct-Write & Effective Shelf Context'
       expect(clearedContext.hasHealthNeed).toBe(false);
       expect(clearedContext.links).toEqual([]);
     });
+
+    it('getPanorama hides active children whose parent node is disabled (not in ACTIVE list)', async () => {
+      const prisma: any = {
+        recipeTaxonomyKind: {
+          findMany: jest.fn().mockResolvedValue([kinds[0]]),
+        },
+        recipeTaxonomyNode: {
+          // 模拟父节点 n-fish-parent 被停用（未出现在 status=ACTIVE 查询结果中），但子节点仍为 ACTIVE
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'n-cod',
+              kindId: 'k-protein',
+              parentId: 'n-fish-parent',
+              name: '鳕鱼',
+              definition: '低敏白肉鱼',
+              sort: 11,
+            },
+            {
+              id: 'n-chicken',
+              kindId: 'k-protein',
+              parentId: null,
+              name: '鸡',
+              definition: '鸡肉',
+              sort: 20,
+            },
+          ]),
+        },
+        recipeSeries: {
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+      };
+
+      const service = new RecipeTaxonomyService(prisma);
+      const panorama = await service.getPanorama();
+      const proteinKind = panorama.kinds.find((k) => k.code === 'MAIN_PROTEIN')!;
+      expect(proteinKind.nodes.map((n) => n.name)).toEqual(['鸡']);
+      expect(proteinKind.totalLeafCount).toBe(1);
+    });
   });
 });

@@ -345,11 +345,12 @@ else
     warn "Option dictionary seeding failed — 服务照常部署，但后台下拉可能是空的"
   fi
 
-  # 需求分类节点词典（2026-10-26）：只补缺失节点，不覆盖运营改过的定义与排序。
+  # 需求分类节点词典（2026-10-26；2026-12-10 改为仅空库初始化）：
+  # 已有分类/节点时直接跳过，避免把运营在后台删掉的节点重新补回。
   # 不 fail：词典没灌进去只影响"按需求分类"页面为空，不影响服务启动。
-  info "Seeding recipe taxonomy nodes (idempotent)..."
+  info "Seeding recipe taxonomy nodes (empty-db only)..."
   if pnpm ts-node -r tsconfig-paths/register prisma/seed-recipe-taxonomy.ts --apply; then
-    ok "Recipe taxonomy seeded"
+    ok "Recipe taxonomy check finished"
   else
     warn "Recipe taxonomy seeding failed — 服务照常部署，但需求分类树可能是空的"
   fi

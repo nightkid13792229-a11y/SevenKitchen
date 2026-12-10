@@ -671,4 +671,36 @@ describe('Task 6: Panorama Matrix, Selection Basket & Dual-View UI', () => {
     expect(ckdRow.totalPublishedCount).toBe(0)
     expect(ckdRow.totalDraftCount).toBe(1)
   })
+
+  it('TaxonomyCrossMatrix hides empty row dimension radio buttons and coverage pills when a kind has no leaf nodes', async () => {
+    const withoutSeason: CatalogTaxonomyPanoramaResult = {
+      ...mockPanoramaData,
+      kinds: mockPanoramaData.kinds.map((k) =>
+        k.code === 'SEASON'
+          ? { ...k, totalLeafCount: 0, coveredLeafCount: 0, nodes: [] }
+          : k
+      )
+    }
+    mockGetPanorama.mockResolvedValueOnce(withoutSeason)
+
+    const wrapper = mount(CatalogPanoramaView, {
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+
+    // Top coverage pills should not show empty "季节"
+    expect(wrapper.find('.coverage-pills').text()).not.toContain('季节')
+
+    const matrixTab = wrapper.findAll('.el-radio-button').find((el) => el.text().includes('交叉矩阵'))
+    await matrixTab?.find('input').setValue(true)
+    await flushPromises()
+
+    const rowToggleText = wrapper.find('[data-testid="matrix-row-kind-toggle"]').text()
+    expect(rowToggleText).toContain('全部总览')
+    expect(rowToggleText).toContain('健康需求')
+    expect(rowToggleText).toContain('场景')
+    expect(rowToggleText).not.toContain('季节')
+
+    wrapper.unmount()
+  })
 })

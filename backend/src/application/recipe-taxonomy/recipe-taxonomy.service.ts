@@ -300,8 +300,14 @@ export class RecipeTaxonomyService {
       },
     );
 
+    const rawActiveNodeIds = new Set(allActiveNodes.map((node) => node.id));
+    // 父节点被停用时，其下挂子节点一并隐藏，避免孤立子节点继续出现在全景与交叉矩阵中
+    const effectiveActiveNodes = allActiveNodes.filter(
+      (node) => !node.parentId || rawActiveNodeIds.has(node.parentId),
+    );
+
     const childrenByParentId = new Map<string, string[]>();
-    for (const node of allActiveNodes) {
+    for (const node of effectiveActiveNodes) {
       if (!node.parentId) continue;
       const list = childrenByParentId.get(node.parentId) ?? [];
       list.push(node.id);
@@ -328,8 +334,8 @@ export class RecipeTaxonomyService {
       );
     };
 
-    const nodesByKindId = new Map<string, typeof allActiveNodes>();
-    for (const node of allActiveNodes) {
+    const nodesByKindId = new Map<string, typeof effectiveActiveNodes>();
+    for (const node of effectiveActiveNodes) {
       const list = nodesByKindId.get(node.kindId) ?? [];
       list.push(node);
       nodesByKindId.set(node.kindId, list);

@@ -863,6 +863,10 @@ async function onRemoveTap() {
   emit('remove', { ...(props.record || {}), id: form.id })
 }
 
+function clearSessionUploads() {
+  sessionUploadedUrls.value = []
+}
+
 function cleanupSessionUploads() {
   const originalUrls = new Set(normalizeHealthAttachmentList(props.record?.attachments))
   const leftovers = sessionUploadedUrls.value.filter((url) => !originalUrls.has(url))
@@ -900,6 +904,7 @@ async function onCancelTap() {
 }
 
 defineExpose({
+  clearSessionUploads,
   cleanupSessionUploads,
 })
 </script>

@@ -2357,10 +2357,10 @@ export function getHealthTabEmptyTitle(tabKind: HealthRecordType): string {
 
 export function getHealthTabEmptyHint(tabKind: HealthRecordType): string {
   if (tabKind === 'medical') {
-    return '点下方「上传病历 / 报告」可从相册选图或传微信 PDF / Word 自动整理；也可以点「记一条」手动记录。'
+    return '点下方「AI 识别病历」可从相册选图或传微信 PDF / Word 自动整理；也可以点「手动记一条」手动记录。'
   }
   if (tabKind === 'checkup') {
-    return '点下方「上传体检报告」可从相册选图或传微信 PDF / Word 自动解析异常指标；也可点「记一条」手填或留档影像片。'
+    return '点下方「AI 识别报告」可从相册选图或传微信 PDF / Word 自动解析异常指标；也可点「手动记一条」手填或留档影像片。'
   }
   return ''
 }

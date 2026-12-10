@@ -93,7 +93,7 @@ const emit = defineEmits<{
   justify-content: center;
   box-sizing: border-box;
   border-radius: 22rpx;
-  padding: 0 12rpx;
+  padding: 0 14rpx;
   font-size: 28rpx;
   font-weight: 700;
   white-space: nowrap;
@@ -104,7 +104,8 @@ const emit = defineEmits<{
 }
 
 .sticky-bar__button--secondary {
-  flex: 1.06;
+  flex: 1;
+  font-weight: 600;
   color: #0f6b43;
   background: #fff;
   border: 2rpx solid rgba(15, 107, 67, 0.24);
@@ -136,13 +137,13 @@ const emit = defineEmits<{
 }
 
 .sticky-bar__button--tertiary {
-  flex: 1.02;
+  flex: 1;
   color: #5b6770;
   background: rgba(15, 107, 67, 0.08);
 }
 
 .sticky-bar__button--primary {
-  flex: 1;
+  flex: 1.35;
   color: #fff;
   background: linear-gradient(135deg, #0f6b43 0%, #0c8a55 100%);
 }

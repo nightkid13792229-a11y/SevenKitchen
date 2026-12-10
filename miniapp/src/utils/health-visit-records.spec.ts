@@ -481,12 +481,18 @@ describe('阶段一新增纯函数 · 病情状态、体检异常摘要、影像
     expect(formatTimelineShortcutLatest([], { vaccineEnabled: true })).toBe('')
   })
 
-  it('空态引导文案按标签提供（就诊/体检有温暖引导且使用相册选图口径，过敏为空）', () => {
-    expect(getHealthTabEmptyHint('medical')).toContain('上传病历 / 报告')
+  it('空态引导文案按标签提供（就诊/体检对齐底部「AI 识别…」与「手动记一条」且使用相册选图口径，过敏为空）', () => {
+    expect(getHealthTabEmptyHint('medical')).toContain('AI 识别病历')
+    expect(getHealthTabEmptyHint('medical')).toContain('手动记一条')
     expect(getHealthTabEmptyHint('medical')).toContain('从相册选图')
+    expect(getHealthTabEmptyHint('medical')).not.toContain('上传病历 / 报告')
+    expect(getHealthTabEmptyHint('medical')).not.toContain('「记一条」')
     expect(getHealthTabEmptyHint('medical')).not.toContain('拍照')
-    expect(getHealthTabEmptyHint('checkup')).toContain('上传体检报告')
+    expect(getHealthTabEmptyHint('checkup')).toContain('AI 识别报告')
+    expect(getHealthTabEmptyHint('checkup')).toContain('手动记一条')
     expect(getHealthTabEmptyHint('checkup')).toContain('从相册选图')
+    expect(getHealthTabEmptyHint('checkup')).not.toContain('上传体检报告')
+    expect(getHealthTabEmptyHint('checkup')).not.toContain('「记一条」')
     expect(getHealthTabEmptyHint('checkup')).not.toContain('拍照')
     expect(getHealthTabEmptyHint('allergy')).toBe('')
   })

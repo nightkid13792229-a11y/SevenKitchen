@@ -22,13 +22,13 @@ describe('实时保存 · 契约', () => {
   const editor = () => read('src/components/dog-profile/HealthVisitEditor.vue')
   const weight = () => read('src/components/dog-profile/WeightManagementSection.vue')
 
-  it('底部保存按钮已删除，四个板块统一由卡片内显式保存（右侧「记一条」/「新增记录」）', () => {
+  it('底部保存按钮已删除，四个板块统一由卡片内显式保存（左次「手动记一条」/ 右主「AI 识别…」）', () => {
     const source = page()
 
     expect(source).not.toContain("computed(() => '保存')")
     expect(source).not.toContain('stickyPrimaryDisabled')
-    expect(source).toContain(':primary-text="stickySecondaryText"')
-    expect(source).toContain(':secondary-text="stickyLeftText"')
+    expect(source).toContain(':primary-text="stickyPrimaryText"')
+    expect(source).toContain(':secondary-text="stickySecondaryText"')
     // 按钮主题跟随当前标签
     expect(source).toContain(':primary-theme="stickyAddTheme"')
     expect(source).toContain(':secondary-theme="stickyAddTheme"')

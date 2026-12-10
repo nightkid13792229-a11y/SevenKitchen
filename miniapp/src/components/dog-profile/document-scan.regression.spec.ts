@@ -195,9 +195,13 @@ function readScanFile() {
 }
 
 describe('拍照录入 · 接线', () => {
-  it('病历与体检报告挂在记录板块，底部左侧触发拍照/文档识别，右侧「记一条」直接开录入卡', () => {
+  it('病历与体检报告挂在记录板块，底部左侧「手动记一条」直接开录入卡，右侧 AI 识别触发拍照/文档识别', () => {
     const section = readFileSync(
       resolve(process.cwd(), 'src/components/dog-profile/HealthRecordsSection.vue'),
+      'utf-8',
+    )
+    const scan = readFileSync(
+      resolve(process.cwd(), 'src/components/dog-profile/HealthDocumentScan.vue'),
       'utf-8',
     )
     const page = readFileSync(
@@ -209,17 +213,23 @@ describe('拍照录入 · 接线', () => {
     // 2026-10-02：扫描组件改成常驻挂载 + display:none 控制显隐
     expect(section).toContain('v-if="isVisitMode && dogId"')
     expect(section).toContain("'scan-entry--hidden': !scanActive")
-    // 阶段一改造：底部双明面按钮「上传病历/体检报告」+「记一条」
-    expect(page).toContain("'上传图片，AI 识别'")
-    expect(page).toContain("'选 PDF / Word 文档（先发到微信里）'")
+    // 阶段一收口：底部左次右主「手动记一条」+「AI 识别病历/报告」
+    expect(page).toContain("'AI 识别病历'")
+    expect(page).toContain("'AI 识别报告'")
+    expect(page).toContain("return '手动记一条'")
+    expect(page).toContain("'从相册选照片（AI 识别）'")
+    expect(page).toContain("'从微信聊天选 PDF / Word 文档（AI 识别）'")
     expect(page).toContain('recordsSectionRef.value?.startScan?.()')
     expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
     expect(section).toContain('function startScan()')
     expect(section).toContain('document-type="AUTO"')
     expect(section).toContain('hide-trigger')
-    // 判成别的资料（过敏报告 / 疫苗本）时不硬填成病历，提示去对应板块
-    expect(section).toContain('这看起来是过敏原检测报告，请到「过敏」板块上传')
+    // 判成别的资料（过敏报告 / 疫苗本）时不硬填成病历，且过敏提示指向定制食谱流程（不再提「过敏」板块）
+    expect(section).toContain('这看起来是过敏原检测报告，请在定制食谱流程中上传')
+    expect(section).not.toContain('请到「过敏」板块上传')
     expect(section).toContain('这看起来是疫苗本，请到「疫苗」板块上传')
+    expect(scan).toContain('请在定制食谱流程中上传')
+    expect(scan).not.toContain('那些请到对应的板块上传')
   })
 
   const readScanFile = () =>
@@ -699,7 +709,7 @@ describe('选文档上传（PDF / Word，2026-10-08）', () => {
     // 疫苗侧没有这条路（原型只有两个明面按钮，且疫苗本是纸质小本）——
     // 见 vaccine-tab.regression.spec.ts 里的说明
     expect(vaccine).not.toContain('startDocumentScan')
-    expect(page).toContain("'选 PDF / Word 文档（先发到微信里）'")
+    expect(page).toContain("'从微信聊天选 PDF / Word 文档（AI 识别）'")
     expect(page).toContain('startDocumentScan?.()')
   })
 })

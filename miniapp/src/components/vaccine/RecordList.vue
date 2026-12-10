@@ -26,7 +26,7 @@
       <!-- 空态：一句话 + 一条能走下去的路（2026-10-16 自检 V23）——
            原来只有"还没有接种记录"，读起来像给狗狗下结论（"你什么都没打"），
            而且没说下一步该干什么。 -->
-      <text v-else-if="entries.length === 0" class="vk-records__empty">我们还没有你的接种记录 —— 点下面的「记一条」，或者用「上传疫苗本」把照片传上来，我们帮你读出来。</text>
+      <text v-else-if="entries.length === 0" class="vk-records__empty">我们还没有你的接种记录 —— 点下面的「AI 识别疫苗本」把照片传上来，我们帮你读出来；也可以点「手动记一条」自己填。</text>
 
       <view
         v-for="(entry, index) in visibleEntries"

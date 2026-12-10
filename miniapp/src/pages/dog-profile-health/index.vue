@@ -221,24 +221,17 @@
 
     </view>
 
-    <!-- 底部按钮按当前板块自适应（老板要求）：
-         · 饮食偏好是**页面自己持有数据**的板块，所以由底部按钮保存；
-         · 其余板块（就诊/体检/疫苗/体重管理）各自在板块内有保存按钮
-           （每条记录单独保存），底部再放一个"保存"没有意义，只会让人不知道
-           它到底在存什么 —— 所以那些书签下不显示保存按钮。
-         · 返回按钮的文案跟着入口走。 -->
-    <!-- 2026-10-03 老板定：**删掉底部保存按钮**，六个板块全部改成实时保存。
-         底部只留一个「新增记录」—— 点它按当前标签直接走那个通道（不弹面板）。
-         原来那个可点/可灰的保存键从此不存在 —— 也就不再有"忘了点保存"。 -->
+    <!-- 底部固定栏：就诊/体检/疫苗统一左次右主（左「手动记一条」次按钮 + 右「AI 识别…」主按钮）；
+         体重保持单一「新增记录」按钮；未选狗狗时回退为返回入口。 -->
     <StickyActionBar
-      :primary-text="stickySecondaryText"
+      :primary-text="stickyPrimaryText"
       :primary-theme="stickyAddTheme"
       :primary-disabled="isSecondaryActionDisabled"
-      :secondary-text="stickyLeftText"
+      :secondary-text="stickySecondaryText"
       :secondary-theme="stickyAddTheme"
       :secondary-disabled="isSecondaryActionDisabled"
-      @primary="onStickySecondary"
-      @secondary="onStickyLeft"
+      @primary="onStickyPrimary"
+      @secondary="onStickySecondary"
     />
   </view>
 </template>
@@ -637,6 +630,9 @@ function selectHealthTab(key: HealthTabKey) {
 
 /** 真正切标签（上面的检查通过之后才走这里） */
 function switchHealthTab(key: HealthTabKey) {
+  if (isRecordTab.value && key !== activeHealthTab.value) {
+    recordsSectionRef.value?.resetTransientState?.()
+  }
   // 换标签就把"新增入口"开关复位：它只在引导选完那一刻打开
   resetAddEntryFlags()
   activeHealthTab.value = key
@@ -882,9 +878,12 @@ watch(
   },
 )
 
-// 离开页面清掉看门狗与离开拦截
+// 离开页面清掉看门狗、离开拦截，并回收未落库的临时上传附件
 onUnload(() => {
   clearStartupWatchdog()
+  if (!isHealthRecordSaving.value) {
+    recordsSectionRef.value?.resetTransientState?.()
+  }
   ;(uni as any).disableAlertBeforeUnload?.()
 })
 
@@ -1573,7 +1572,7 @@ function onAddRecordTap() {
     return
   }
 
-  // 就诊 / 体检与疫苗一致：右侧「记一条」直接打开独立录入卡
+  // 就诊 / 体检与疫苗一致：左侧「手动记一条」直接打开独立录入卡
   recordsSectionRef.value?.addRecord?.()
 }
 
@@ -1601,35 +1600,49 @@ const stickyAddTheme = computed<'visit' | 'checkup' | 'vaccine' | 'weight'>(() =
 })
 
 /**
- * 底部固定栏主按钮的文案。
- *
- * · 没选狗 → 返回
- * · **疫苗页 → 「记一条」**（老板 2026-10-15 原型：底部就两个固定按钮
- *   `[上传疫苗本] [记一条]`；点「记一条」直接开录入卡，不再弹"你要记什么"）
- * · 其余板块 → 「新增记录」
+ * 底部固定栏主按钮（右侧 · 主题实心）：
+ *   · 没选狗 → 返回
+ *   · 就诊 → 「AI 识别病历」
+ *   · 体检 → 「AI 识别报告」
+ *   · 疫苗 → 「AI 识别疫苗本」
+ *   · 体重 → 「新增记录」
  */
-const stickySecondaryText = computed(() => {
+const stickyPrimaryText = computed(() => {
   if (!selectedDog.value) {
     return HEALTH_ENTRY_LABELS[entrySource.value]
   }
-  if (activeHealthTab.value === 'weight') {
-    return '新增记录'
+  if (activeHealthTab.value === 'medical') return 'AI 识别病历'
+  if (activeHealthTab.value === 'checkup') return 'AI 识别报告'
+  if (activeHealthTab.value === 'vaccine') return 'AI 识别疫苗本'
+  return '新增记录'
+})
+
+/**
+ * 底部固定栏次按钮（左侧 · 白底浅框）：
+ *   · 没选狗 / 体重 → 不显示（右侧独占整行）
+ *   · 就诊 / 体检 / 疫苗 → 「手动记一条」
+ */
+const stickySecondaryText = computed(() => {
+  if (!selectedDog.value || activeHealthTab.value === 'weight') {
+    return ''
   }
-  return '记一条'
+  return '手动记一条'
 })
 
-const stickyLeftText = computed(() => {
-  if (!selectedDog.value) return ''
-  if (activeHealthTab.value === 'medical') return '上传病历 / 报告'
-  if (activeHealthTab.value === 'checkup') return '上传体检报告'
-  if (activeHealthTab.value === 'vaccine') return '上传疫苗本 / 报告'
-  return ''
-})
+function onStickyPrimary() {
+  if (!selectedDog.value) {
+    goBack()
+    return
+  }
 
-function onStickyLeft() {
+  if (activeHealthTab.value === 'weight') {
+    onAddRecordTap()
+    return
+  }
+
   if (activeHealthTab.value === 'vaccine') {
     uni.showActionSheet({
-      itemList: ['疫苗本（传照片识别）', '抗体检测报告（传报告识别）'],
+      itemList: ['疫苗本照片（AI 识别）', '抗体检测报告（AI 识别）'],
       success: ({ tapIndex }) => {
         if (tapIndex === 0) {
           vaccineSectionRef.value?.startScan?.()
@@ -1643,7 +1656,7 @@ function onStickyLeft() {
 
   if (activeHealthTab.value === 'medical' || activeHealthTab.value === 'checkup') {
     uni.showActionSheet({
-      itemList: ['上传图片，AI 识别', '选 PDF / Word 文档（先发到微信里）'],
+      itemList: ['从相册选照片（AI 识别）', '从微信聊天选 PDF / Word 文档（AI 识别）'],
       success: ({ tapIndex }) => {
         if (tapIndex === 0) {
           recordsSectionRef.value?.startScan?.()
@@ -1656,19 +1669,14 @@ function onStickyLeft() {
 }
 
 /**
- * 疫苗页的「记一条」= 直接开录入卡（技术方案 3.x / 原型 D 屏）。
- *
- * ⚠️ 2026-10-16：不再走下面那个 `uni.showActionSheet` —— 老板 2026-10-03 就说过
- *    "能否把点击之后的弹窗去掉，让它自动识别当前处在哪个标签页下"；
- *    疫苗页现在有两个明面上的按钮（上传疫苗本 / 记一条），标签已经说清意图，
- *    再弹一层选择只会让人多点一次。
+ * 疫苗页的「手动记一条」= 直接开录入卡（技术方案 3.x / 原型 D 屏）。
  */
 function onVaccineAddTap() {
   vaccineSectionRef.value?.addRecord?.()
 }
 
 function onStickySecondary() {
-  // 直接按当前标签打开新增录入卡（疫苗/就诊/体检/体重各有对应通道）
+  // 左侧「手动记一条」：直接按当前标签打开手动录入卡（就诊/体检/疫苗各有对应通道）
   if (selectedDog.value) {
     onAddRecordTap()
     return

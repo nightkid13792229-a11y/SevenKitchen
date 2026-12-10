@@ -430,10 +430,10 @@ describe('dog-profile-health · 底部按钮与书签', () => {
     expect(page).toContain('还有体重没保存')
     expect(page).not.toContain('weightSectionRef.value?.flushAutoSaves?.()')
     expect(page).toContain('onUnload(')
-    // 底部文案：没选狗返回，选狗后体重「新增记录」、就诊/体检/疫苗「记一条」
+    // 底部文案：没选狗返回，选狗后体重「新增记录」、就诊/体检/疫苗左次「手动记一条」+右主「AI 识别…」
     expect(page).toContain("return HEALTH_ENTRY_LABELS[entrySource.value]")
     expect(page).toContain("return '新增记录'")
-    expect(page).toContain("return '记一条'")
+    expect(page).toContain("return '手动记一条'")
     expect(page).toContain('onAddRecordTap()')
   })
 
@@ -551,50 +551,65 @@ describe('dog-profile-health · 新增记录直接路由', () => {
       'utf-8',
     )
 
-  it('文案与疫苗统一为双明面按钮（「上传…」+「记一条」），引导面板彻底下线', () => {
+  it('文案与疫苗统一为左次右主（「手动记一条」+「AI 识别…」），引导面板彻底下线', () => {
     const page = readPage()
+    const bar = readFileSync(
+      resolve(process.cwd(), 'src/components/dog-profile/StickyActionBar.vue'),
+      'utf-8',
+    )
 
-    expect(page).toContain("return '记一条'")
+    expect(page).toContain("return '手动记一条'")
     expect(page).toContain("return '新增记录'")
+    expect(page).toContain("'AI 识别病历'")
+    expect(page).toContain("'AI 识别报告'")
+    expect(page).toContain("'AI 识别疫苗本'")
     expect(page).not.toContain('addGuideVisible')
     expect(page).not.toContain('ADD_GUIDE_ITEMS')
     expect(page).not.toContain('你要记什么？')
     expect(page).not.toContain('class="add-guide"')
+
+    // 左次右主宽度比例与不换行防护：主按钮 flex 占优，窄屏不压字、不折行
+    const secondaryStyle = bar.slice(bar.indexOf('.sticky-bar__button--secondary {'), bar.indexOf('.sticky-bar__button--secondary--visit {'))
+    const primaryStyle = bar.slice(bar.indexOf('.sticky-bar__button--primary {'), bar.indexOf('.sticky-bar__button--full {'))
+    expect(bar).toContain('white-space: nowrap;')
+    expect(secondaryStyle).toContain('flex: 1;')
+    expect(primaryStyle).toContain('flex: 1.35;')
   })
 
-  it('底部按钮与书签联动：左侧走识别选择，右侧直接开当前标签的录入入口', () => {
+  it('底部按钮与书签联动：左侧「手动记一条」直接开录入卡，右侧「AI 识别…」走识别选择', () => {
     const page = readPage()
 
     expect(page).toContain('function onAddRecordTap()')
-    expect(page).toContain('function onStickyLeft()')
-    // 就诊 / 体检：右侧「记一条」直接开独立录入卡，左侧打开图片/PDF-Word识别选择
+    expect(page).toContain('function onStickyPrimary()')
+    expect(page).toContain('function onStickySecondary()')
+    // 就诊 / 体检：左侧「手动记一条」直接开独立录入卡，右侧打开图片/PDF-Word识别选择
     expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
     expect(page).toContain('recordsSectionRef.value?.startScan?.()')
     expect(page).toContain('recordsSectionRef.value?.startDocumentScan?.()')
-    // 疫苗：右侧开录入卡，左侧打开疫苗本/抗体报告选择
+    // 疫苗：左侧开录入卡，右侧打开疫苗本/抗体报告选择
     expect(page).toContain('vaccineSectionRef.value?.addRecord?.()')
     expect(page).toContain('vaccineSectionRef.value?.startScan?.()')
     expect(page).toContain('vaccineSectionRef.value?.addAntibodyTest?.()')
     // 过敏已不在这个页面
     expect(page).not.toContain("activeHealthTab.value === 'allergy'")
-    // 体重：打开输入块 + 光标进输入框
+    // 体重：保持单一「新增记录」按钮，打开输入块 + 光标进输入框
     expect(page).toContain('weightSectionRef.value?.focusInput?.()')
     expect(page).not.toContain('selectHealthTab(key as HealthTabKey)')
   })
 
-  it('底部左侧点击展开对应的识别渠道选择（就诊/体检=图片/文档，疫苗=疫苗本/抗体报告）', () => {
+  it('底部右侧点击展开对应的 AI 识别渠道选择（就诊/体检=照片/文档，疫苗=疫苗本/抗体报告）', () => {
     const page = readPage()
 
     expect(page).toContain('uni.showActionSheet({')
-    expect(page).toContain("['上传图片，AI 识别', '选 PDF / Word 文档（先发到微信里）']")
+    expect(page).toContain("['从相册选照片（AI 识别）', '从微信聊天选 PDF / Word 文档（AI 识别）']")
+    expect(page).toContain("['疫苗本照片（AI 识别）', '抗体检测报告（AI 识别）']")
     expect(page).not.toContain('上传疫苗本图片')
     expect(page).not.toContain('拍疫苗本')
     expect(page).not.toContain('拍照')
-    expect(page).toContain("'上传病历 / 报告'")
-    expect(page).toContain("'上传体检报告'")
-    expect(page).toContain("'上传疫苗本 / 报告'")
-    expect(page).toContain("'疫苗本（传照片识别）'")
-    expect(page).toContain("return '记一条'")
+    expect(page).toContain("'AI 识别病历'")
+    expect(page).toContain("'AI 识别报告'")
+    expect(page).toContain("'AI 识别疫苗本'")
+    expect(page).toContain("return '手动记一条'")
     expect(page).not.toContain("['拍检测报告，AI 识别', '手动点选 / 手输']")
     expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
     expect(page).toContain('vaccineSectionRef.value?.addRecord?.()')
@@ -869,5 +884,26 @@ describe('狗狗名字过长不许压住右侧信息（2026-10-09）', () => {
     expect(page).toContain("form.avatarUrl = ''")
     expect(page).toContain('weightSectionRef.value?.reload?.()')
     expect(page).toContain('vaccineSectionRef.value?.isSaving?.()')
+  })
+
+  it('跨标签切走与页面卸载时回收未保存临时附件与待确认扫描态（不误删已保存或保存中记录）', () => {
+    const page = readPage('src/pages/dog-profile-health/index.vue')
+
+    const switchBlock = page.slice(
+      page.indexOf('function switchHealthTab('),
+      page.indexOf('const timelineExtraCounts = reactive('),
+    )
+    const resetAt = switchBlock.indexOf('recordsSectionRef.value?.resetTransientState?.()')
+    const assignAt = switchBlock.indexOf('activeHealthTab.value = key')
+    expect(resetAt).toBeGreaterThan(-1)
+    expect(assignAt).toBeGreaterThan(resetAt)
+    expect(switchBlock).toContain('if (isRecordTab.value && key !== activeHealthTab.value)')
+
+    const unloadBlock = page.slice(
+      page.indexOf('onUnload(() => {'),
+      page.indexOf('async function loadDogs('),
+    )
+    expect(unloadBlock).toContain('if (!isHealthRecordSaving.value)')
+    expect(unloadBlock).toContain('recordsSectionRef.value?.resetTransientState?.()')
   })
 })

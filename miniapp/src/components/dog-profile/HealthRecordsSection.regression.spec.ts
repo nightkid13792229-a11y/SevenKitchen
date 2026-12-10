@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
+function functionSource(source: string, startMarker: string, endMarker: string) {
+  const start = source.indexOf(startMarker)
+  const end = source.indexOf(endMarker, start)
+  expect(start).toBeGreaterThanOrEqual(0)
+  expect(end).toBeGreaterThan(start)
+  return source.slice(start, end)
+}
+
 describe('HealthRecordsSection & HealthVisitEditor regressions', () => {
   const readSection = () =>
     readFileSync(
@@ -13,14 +21,6 @@ describe('HealthRecordsSection & HealthVisitEditor regressions', () => {
       resolve(process.cwd(), 'src/components/dog-profile/HealthVisitEditor.vue'),
       'utf-8',
     )
-
-  function functionSource(source: string, startMarker: string, endMarker: string) {
-    const start = source.indexOf(startMarker)
-    const end = source.indexOf(endMarker, start)
-    expect(start).toBeGreaterThanOrEqual(0)
-    expect(end).toBeGreaterThan(start)
-    return source.slice(start, end)
-  }
 
   it('uses the segmented CRUD event contract instead of profile-array persistence', () => {
     const source = readSection()
@@ -180,6 +180,8 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
     expect(source).toContain('getHealthTabEmptyHint(activeTabKind)')
     expect(source).toContain('health-section__empty-desc')
     expect(vaccineList).toContain('我们还没有你的接种记录')
+    expect(vaccineList).toContain('AI 识别疫苗本')
+    expect(vaccineList).toContain('手动记一条')
     expect(weight).toContain('还没有体重记录')
   })
 
@@ -309,5 +311,39 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
     expect(page).toContain('hasUnconfirmedRecordScan')
     expect(page).toContain('enableAlertBeforeUnload')
     expect(page).toContain('res?.data?.counts')
+  })
+
+  it('阶段一收口回归：过时过敏提示修正、编辑态与快捷状态防覆盖、临时附件安全清理', () => {
+    const section = readSection()
+    const editor = readEditor()
+    const scan = readFileSync(
+      resolve(process.cwd(), 'src/components/dog-profile/HealthDocumentScan.vue'),
+      'utf-8',
+    )
+
+    // 瑕疵 1：不再提示「过敏」板块，统一引导去定制食谱流程上传
+    expect(section).toContain('这看起来是过敏原检测报告，请在定制食谱流程中上传')
+    expect(section).not.toContain('请到「过敏」板块上传')
+    expect(scan).toContain('请在定制食谱流程中上传')
+    expect(scan).not.toContain('那些请到对应的板块上传')
+
+    // 瑕疵 2：正在编辑某条已保存记录时禁用该条卡片的快捷状态点击，且状态更新/保存中互不竞态
+    expect(section).toContain('function isEditingRecord(record: Record<string, any>): boolean')
+    expect(section).toContain("isEditingRecord(record) ? 'visit-card__status-chip--disabled' : ''")
+    expect(section).toContain("isEditingRecord(record) ? '当前状态（编辑中）' : '当前状态'")
+    const quickTapBlock = functionSource(section, 'function onQuickStatusTap(', '// ── 独立录入 / 编辑卡入口')
+    expect(quickTapBlock).toContain('if (hasSavingRecord.value)')
+    expect(quickTapBlock).toContain('if (isEditingRecord(record))')
+    expect(quickTapBlock).toContain('正在编辑这条记录，请在上方录入卡里改状态')
+    const openEditBlock = functionSource(section, 'async function openEditRecord(', 'function closeEditor(')
+    expect(openEditBlock).toContain('props.statusUpdatingId && props.statusUpdatingId === record?.id')
+
+    // 瑕疵 3：保存成功后同步清空本次临时上传记录（绝不误删），放弃/切换/卸载只清未落库临时图
+    expect(editor).toContain('function clearSessionUploads()')
+    expect(editor).toContain('const originalUrls = new Set(normalizeHealthAttachmentList(props.record?.attachments))')
+    expect(editor).toContain('sessionUploadedUrls.value.filter((url) => !originalUrls.has(url))')
+    expect(section).toContain('editorRef.value?.clearSessionUploads?.()')
+    expect(section).toContain('editorRef.value?.cleanupSessionUploads?.()')
+    expect(section).toContain('expandedRecordKey.value = null')
   })
 })

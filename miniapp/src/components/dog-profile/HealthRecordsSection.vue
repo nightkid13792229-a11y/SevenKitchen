@@ -267,7 +267,9 @@
             v-if="recordKindOf(record) === 'medical' && record.id"
             class="visit-card__status-bar"
           >
-            <text class="visit-card__status-label">当前状态</text>
+            <text class="visit-card__status-label">
+              {{ isEditingRecord(record) ? '当前状态（编辑中）' : '当前状态' }}
+            </text>
             <view class="visit-card__status-chips">
               <text
                 v-for="option in medicalStatusOptions"
@@ -276,6 +278,7 @@
                 :class="[
                   record.status === option.value ? `visit-card__status-chip--on-${option.tone}` : '',
                   statusUpdatingId === record.id ? 'visit-card__status-chip--busy' : '',
+                  isEditingRecord(record) ? 'visit-card__status-chip--disabled' : '',
                 ]"
                 @tap.stop="onQuickStatusTap(record, option.value)"
               >{{ option.label }}</text>
@@ -554,6 +557,7 @@ const pendingDeleteId = ref('')
 const scanDraftQueue = ref<Array<{ kind: HealthVisitKind; record: Record<string, any> }>>([])
 
 const editorRef = ref<{
+  clearSessionUploads?: () => void
   cleanupSessionUploads?: () => void
 } | null>(null)
 
@@ -661,6 +665,7 @@ watch(
     if (result.ok) {
       pendingEditorSaveKey.value = ''
       editorServerError.value = ''
+      editorRef.value?.clearSessionUploads?.()
       const nextQueued = scanDraftQueue.value[0]
       if (nextQueued) {
         scanDraftQueue.value = scanDraftQueue.value.slice(1)
@@ -936,8 +941,25 @@ function toggleRecordExpanded(index: number) {
   expandedRecordKey.value = expandedRecordKey.value === key ? null : key
 }
 
+function isEditingRecord(record: Record<string, any>): boolean {
+  return Boolean(
+    editorVisible.value &&
+    record?.id &&
+    editorRecord.value?.id &&
+    String(editorRecord.value.id) === String(record.id),
+  )
+}
+
 function onQuickStatusTap(record: Record<string, any>, status: 'TREATING' | 'CHRONIC' | 'RECOVERED') {
   if (!record?.id || props.statusUpdatingId === record.id) return
+  if (hasSavingRecord.value) {
+    uni.showToast({ title: '记录保存中，请稍候', icon: 'none' })
+    return
+  }
+  if (isEditingRecord(record)) {
+    uni.showToast({ title: '正在编辑这条记录，请在上方录入卡里改状态', icon: 'none' })
+    return
+  }
   if (record.status === status) return
   emit('update-status', { record: stripLocalFields(record), status })
 }
@@ -1021,6 +1043,10 @@ async function addRecord() {
 async function openEditRecord(record: Record<string, any>) {
   if (hasSavingRecord.value) {
     uni.showToast({ title: '记录保存中，请稍候', icon: 'none' })
+    return
+  }
+  if (props.statusUpdatingId && props.statusUpdatingId === record?.id) {
+    uni.showToast({ title: '状态更新中，请稍候', icon: 'none' })
     return
   }
   if (hasUploadingRecords.value) {
@@ -1119,7 +1145,7 @@ async function startDocumentScan() {
 function onScanned(payload: { drafts: Record<string, any>[]; documentType: string }) {
   if (payload.documentType === 'ALLERGY_REPORT') {
     scanActive.value = false
-    uni.showToast({ title: '这看起来是过敏原检测报告，请到「过敏」板块上传', icon: 'none', duration: 3000 })
+    uni.showToast({ title: '这看起来是过敏原检测报告，请在定制食谱流程中上传', icon: 'none', duration: 3000 })
     return
   }
   if (payload.documentType === 'VACCINE_BOOK') {
@@ -1399,6 +1425,7 @@ defineExpose({
     closeEditor()
     scanActive.value = false
     scanRef.value?.reset?.()
+    expandedRecordKey.value = null
   },
 })
 </script>
@@ -1872,6 +1899,10 @@ defineExpose({
 
 .visit-card__status-chip--busy {
   opacity: 0.6;
+}
+
+.visit-card__status-chip--disabled {
+  opacity: 0.45;
 }
 
 /* ── 通用（过敏兼容）分支样式 ────────────────────────────────────────────── */

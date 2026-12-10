@@ -659,23 +659,23 @@ describe('疫苗 · 抗体检测的入口位置（需求 R9：能记录、不主
     expect(list).not.toContain('add-test')
   })
 
-  it('入口与「上传疫苗本」合成**一个按钮**（老板 2026-10-16 第 3 条）', () => {
+  it('入口与「AI 识别疫苗本」合成**一个主按钮**（左次右主，不丢抗体检测报告入口）', () => {
     const page = readFileSync(
       resolve(process.cwd(), 'src/pages/dog-profile-health/index.vue'),
       'utf-8',
     )
-    // 2026-10-16（自检 V32）：底部左键文案从「上传疫苗本 / 报告」缩成「上传疫苗本」
-    // —— 按钮是 nowrap + flex .92，7 个中文字加斜杠在窄屏上会压字。
-    /*
-     * ⚠️ 自检 V32 曾把它缩成「上传疫苗本」（担心窄屏压字），**已回退**：
-     *    老板 17:29 的截图里「上传疫苗本 / 报告」渲染正常（有证据），
-     *    而缩短后"报告"这条路在按钮上就看不见了 —— 与他"合成一个按钮"的意图相悖。
-     */
-    expect(page).toContain("'上传疫苗本 / 报告'")
-    expect(page).toContain("'疫苗本（传照片识别）'")
+    expect(page).toContain("'AI 识别疫苗本'")
+    expect(page).toContain("return '手动记一条'")
+    expect(page).toContain("'疫苗本照片（AI 识别）'")
     // 2026-10-16：抗体检测报告也走 AI 识别（不再是"传张照片、手填"）
-    expect(page).toContain("'抗体检测报告（传报告识别）'")
+    expect(page).toContain("'抗体检测报告（AI 识别）'")
     expect(page).toContain('vaccineSectionRef.value?.addAntibodyTest?.()')
+    // 疫苗空态提示与底部按钮名称 100% 对齐
+    const listTemplate = templateOf(list)
+    expect(listTemplate).toContain('AI 识别疫苗本')
+    expect(listTemplate).toContain('手动记一条')
+    expect(listTemplate).not.toContain('上传疫苗本')
+    expect(listTemplate).not.toContain('「记一条」')
   })
 
   it('抗体检测的记录能留原件（报告照片），且是选填', () => {

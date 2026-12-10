@@ -510,13 +510,20 @@ function mergePageDrafts(pages: { type: string; drafts: Record<string, any>[] }[
     if (single.draft) {
       merged = [single.draft]
     }
-    ignoredNote = single.ignored.length
-      ? `有 ${single.ignored.reduce((sum, item) => sum + item.count, 0)} 张看起来是` +
-        `${single.ignored.some((item) => item.type === 'VACCINE_BOOK') ? '疫苗本' : ''}` +
-        `${single.ignored.some((item) => item.type === 'VACCINE_BOOK') && single.ignored.some((item) => item.type === 'ALLERGY_REPORT') ? '、' : ''}` +
-        `${single.ignored.some((item) => item.type === 'ALLERGY_REPORT') ? '过敏原检测报告' : ''}` +
-        `，那些请到对应的板块上传`
-      : ''
+    const vaccineCount = single.ignored.find((item) => item.type === 'VACCINE_BOOK')?.count || 0
+    const allergyCount = single.ignored.find((item) => item.type === 'ALLERGY_REPORT')?.count || 0
+    const notMedicalCount = single.ignored.find((item) => item.type === 'NOT_MEDICAL')?.count || 0
+    const ignoredParts: string[] = []
+    if (vaccineCount > 0) {
+      ignoredParts.push(`${vaccineCount} 张看起来是疫苗本，请到「疫苗」板块上传`)
+    }
+    if (allergyCount > 0) {
+      ignoredParts.push(`${allergyCount} 张看起来是过敏原检测报告，请在定制食谱流程中上传`)
+    }
+    if (notMedicalCount > 0) {
+      ignoredParts.push(`${notMedicalCount} 张看起来不是宠物医疗资料，已跳过`)
+    }
+    ignoredNote = ignoredParts.length > 0 ? `有 ${ignoredParts.join('；')}` : ''
   } else {
     // 疫苗 / 过敏入口：同类型的页合并成一条，**疫苗本不合并**
     for (const [type, list] of draftsByType.entries()) {
@@ -1502,12 +1509,14 @@ async function startDocumentScan() {
   isBusy.value = true
   showConfirm.value = false
   uni.showLoading({ title: '识别文档中…', mask: true })
+  let uploadedUrl = ''
   try {
     const uploaded = await dogApi.uploadHealthAttachment(props.uploadType, picked.path)
     if (!uploaded?.url) {
       throw new Error('文件上传失败')
     }
     const url = String(uploaded.url)
+    uploadedUrl = url
 
     const res: any = await dogApi.extractHealthReport({
       imageUrl: url,
@@ -1548,6 +1557,7 @@ async function startDocumentScan() {
       },
     ]
     uploadedUrls.value = [url]
+    uploadedUrl = ''
     requestedImageCount.value = 1
     scannedImageCount.value = 1
     ignoredPagesNote.value = ''
@@ -1556,6 +1566,9 @@ async function startDocumentScan() {
     renderMergedResult()
     finishScan()
   } catch (error: any) {
+    if (uploadedUrl) {
+      void dropUploadedFile(uploadedUrl)
+    }
     failureNotice.value = resolveHealthScanErrorMessage(error?.message)
   } finally {
     isBusy.value = false

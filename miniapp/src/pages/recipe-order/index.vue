@@ -618,7 +618,7 @@
         @select="switchLifeStageVersion"
       />
 
-      <!-- 7. 底部固定操作栏（左侧图标+「客服」两字；价格含省¥与均价/袋；主按钮去结算/建档后下单） -->
+      <!-- 7. 底部固定操作栏（左侧图标+「客服」两字；价格含省¥、简略分装规格与每袋单价/包邮；主按钮去结算/建档后下单） -->
       <view class="bottom-bar">
         <CustomerServiceInlineButton
           class="customer-service-bottom-action"
@@ -641,13 +641,21 @@
               </text>
             </view>
             <text v-else class="bottom-total">--</text>
-            <text class="bottom-price-per-package">{{ bottomGuestPerBagLine }}</text>
+            <view class="bottom-price-subline">
+              <text v-if="bottomGuestSpecBrief" class="bottom-spec-brief">{{ bottomGuestSpecBrief }}</text>
+              <text v-if="bottomGuestSpecBrief && bottomGuestPerBagLine" class="bottom-subline-sep">·</text>
+              <text class="bottom-price-per-package">{{ bottomGuestPerBagLine }}</text>
+            </view>
           </block>
 
           <block v-else-if="dogPanelState === 'ready'">
             <block v-if="!minimumOrderMet && displayDailyIntakeG > 0">
               <text class="bottom-total">还差 {{ shortfallToMinGrams }}g</text>
-              <text class="bottom-price-per-package">当前 {{ Math.round(totalGrams) }}g · 满 1000g 可下单</text>
+              <view class="bottom-price-subline">
+                <text v-if="bottomReadySpecBrief" class="bottom-spec-brief">{{ bottomReadySpecBrief }}</text>
+                <text v-if="bottomReadySpecBrief" class="bottom-subline-sep">·</text>
+                <text class="bottom-price-per-package">满 1000g 可下单</text>
+              </view>
             </block>
             <block v-else>
               <view class="bottom-price-top">
@@ -656,7 +664,11 @@
                 </text>
                 <text class="bottom-total">{{ bottomPriceTitle }}</text>
               </view>
-              <text class="bottom-price-per-package">{{ bottomReadySubline }}</text>
+              <view class="bottom-price-subline">
+                <text v-if="bottomReadySpecBrief" class="bottom-spec-brief">{{ bottomReadySpecBrief }}</text>
+                <text v-if="bottomReadySpecBrief && bottomReadySubline" class="bottom-subline-sep">·</text>
+                <text class="bottom-price-per-package">{{ bottomReadySubline }}</text>
+              </view>
             </block>
           </block>
 
@@ -946,6 +958,7 @@ const previousCustomStateBeforeEdit = ref<CustomUiState>('idle')
 const previousBoostAppliedBeforeEdit = ref(false)
 const justConfirmedCustom = ref(false)
 const customDraftRows = ref<Array<{ specText: string; countText: string }>>([])
+const savedCustomPackagePlan = ref<PackagePlanItem[]>([])
 const customEditorError = ref('')
 let confirmSettleTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -1279,9 +1292,54 @@ const bottomPriceTitle = computed(() => {
   return '--'
 })
 
+function formatCompactPackageSpec(items: PackagePlanItem[]): string {
+  const valid = items.filter(
+    (row) => Number(row.packageSpecG) > 0 && Number(row.packageCount) > 0,
+  )
+  if (valid.length === 0) return ''
+  return valid
+    .map((row) => `${Math.round(row.packageSpecG)}g*${Math.round(row.packageCount)}袋`)
+    .join('+')
+}
+
+const bottomReadySpecBrief = computed(() => {
+  if (boostApplied.value && boostPlan.value) {
+    return formatCompactPackageSpec([
+      {
+        packageSpecG: boostPlan.value.packageSpecG,
+        packageCount: boostPlan.value.packageCount,
+      },
+    ])
+  }
+  if (normalizedPackagePlan.value.length > 0) {
+    return formatCompactPackageSpec(normalizedPackagePlan.value)
+  }
+  const tier = selectedReadyCycleTier.value
+  if (tier && tier.packageSpecG > 0 && tier.packageCount > 0) {
+    return formatCompactPackageSpec([
+      {
+        packageSpecG: tier.packageSpecG,
+        packageCount: tier.packageCount,
+      },
+    ])
+  }
+  return ''
+})
+
+const bottomGuestSpecBrief = computed(() => {
+  const tier = activeGuestCycleTier.value
+  if (!tier || tier.packageSpecG <= 0 || tier.packageCount <= 0) return ''
+  return formatCompactPackageSpec([
+    {
+      packageSpecG: tier.packageSpecG,
+      packageCount: tier.packageCount,
+    },
+  ])
+})
+
 const bottomReadySubline = computed(() => {
   if (activeReadyPerBagPrice.value !== null) {
-    return `均价 ¥${activeReadyPerBagPrice.value.toFixed(1)}/袋 · 包邮`
+    return `¥${activeReadyPerBagPrice.value.toFixed(1)}/袋 · 包邮`
   }
   if (isPricePreviewLoading.value) return '价格核算中'
   return '选择备餐规格后生成报价'
@@ -1290,7 +1348,7 @@ const bottomReadySubline = computed(() => {
 const bottomGuestPerBagLine = computed(() => {
   const tier = activeGuestCycleTier.value
   if (!tier || tier.perBagPrice === null) return '建档后按爱犬实际体重精确核算'
-  return `均价 ¥${tier.perBagPrice.toFixed(1)}/袋 · 包邮`
+  return `¥${tier.perBagPrice.toFixed(1)}/袋 · 包邮`
 })
 
 const canBuyNow = computed(() =>
@@ -1458,7 +1516,7 @@ function onCycleCardTap(tier: CycleTierPreviewItem) {
     return
   }
 
-  // 点击任意天数卡片直接切回自动分装模式，不阻断不置灰
+  // 点击任意天数卡片直接切回自动分装模式，不阻断不置灰（保留 savedCustomPackagePlan，切回自定义时可自动回填）
   customState.value = 'idle'
   isCustomPackagePlan.value = false
   showPackageEditor.value = false
@@ -1477,16 +1535,20 @@ function openCustomPackageEditor() {
   previousBoostAppliedBeforeEdit.value = boostApplied.value
   customEditorError.value = ''
   const sourcePlan =
-    normalizedPackagePlan.value.length > 0
+    customState.value === 'confirmed' && normalizedPackagePlan.value.length > 0
       ? normalizedPackagePlan.value
-      : [
-          {
-            packageSpecG: perMealG.value || 100,
-            packageCount:
-              Math.max(1, selectedDog.value?.mealsPerDay || 2) *
-              (selectedCycleDays.value || DEFAULT_ORDER_CYCLE_DAYS),
-          },
-        ]
+      : savedCustomPackagePlan.value.length > 0
+        ? savedCustomPackagePlan.value
+        : normalizedPackagePlan.value.length > 0
+          ? normalizedPackagePlan.value
+          : [
+              {
+                packageSpecG: perMealG.value || 100,
+                packageCount:
+                  Math.max(1, selectedDog.value?.mealsPerDay || 2) *
+                  (selectedCycleDays.value || DEFAULT_ORDER_CYCLE_DAYS),
+              },
+            ]
   customDraftRows.value = sourcePlan.map((row) => ({
     specText: String(row.packageSpecG),
     countText: String(row.packageCount),
@@ -1572,6 +1634,7 @@ function confirmCustomPackageSpec() {
   selectedCycleDays.value = null
   showPackageEditor.value = false
   packagePlan.value = parsed
+  savedCustomPackagePlan.value = parsed.map((row) => ({ ...row }))
   packagePlanDogId.value = selectedDogId.value || null
   customState.value = 'confirmed'
   previousCustomStateBeforeEdit.value = 'confirmed'
@@ -1887,6 +1950,7 @@ function applyAutoConfig(): boolean {
     showPackageEditor.value = false
     selectedCycleDays.value = null
     packagePlan.value = resolved.packagePlan.map((row) => ({ ...row }))
+    savedCustomPackagePlan.value = resolved.packagePlan.map((row) => ({ ...row }))
     packagePlanDogId.value = selectedDogId.value || null
     return true
   }
@@ -1904,6 +1968,7 @@ async function selectDog(dogId: string) {
   selectedDogId.value = dogId
   uni.setStorageSync('dogId', dogId)
   customState.value = 'idle'
+  savedCustomPackagePlan.value = []
   isCustomPackagePlan.value = false
   showPackageEditor.value = false
   boostApplied.value = false
@@ -1957,6 +2022,7 @@ async function switchLifeStageVersion(lifeStage: string) {
   resetPricePreviewState()
   displayDailyIntakeG.value = 0
   customState.value = 'idle'
+  savedCustomPackagePlan.value = []
   previousCustomStateBeforeEdit.value = 'idle'
   previousBoostAppliedBeforeEdit.value = false
   isCustomPackagePlan.value = false
@@ -4063,9 +4129,31 @@ onUnmounted(() => {
   margin-right: 4rpx;
 }
 
+.bottom-price-subline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6rpx;
+  line-height: 1.3;
+}
+
+.bottom-spec-brief {
+  font-size: 21rpx;
+  font-weight: 600;
+  color: #3f4738;
+  white-space: nowrap;
+}
+
+.bottom-subline-sep {
+  font-size: 20rpx;
+  color: #a6a08c;
+}
+
 .bottom-price-per-package {
   font-size: 21rpx;
   color: #6b6653;
+  white-space: nowrap;
 }
 
 .btn-buy-now {

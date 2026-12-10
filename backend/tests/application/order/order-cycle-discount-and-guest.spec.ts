@@ -194,7 +194,7 @@ describe('OrderService · 周期阶梯折扣快照与新客按体型估价', () 
     };
   }
 
-  it('30天标准周期预览按配置折扣（运费不打折）并生成防篡改快照且建单金额100%一致', async () => {
+  it('30天标准周期预览按包邮总价打折并生成防篡改快照且建单金额100%一致', async () => {
     const { service, dog, recipe, orderRepository } = buildHarness({
       cycle30DiscountRate: 0.9,
     });
@@ -226,20 +226,19 @@ describe('OrderService · 周期阶梯折扣快照与新客按体型估价', () 
 
     expect(preview.discountRate).toBe(0.9);
     expect(preview.discountTag).toBe('9折');
-    expect(preview.amountShipping).toBe(20);
     expect(preview.originalAmountProduct).toBeGreaterThan(preview.amountProduct);
-    expect(preview.amountProduct).toBeCloseTo(
-      preview.originalAmountProduct! * 0.9,
-      1,
-    );
-    expect(preview.amountTotal).toBe(
-      Math.round((preview.amountProduct + 20) * 100) / 100,
-    );
     expect(preview.originalAmountTotal).toBe(
       Math.round((preview.originalAmountProduct! + 20) * 100) / 100,
     );
+    expect(preview.amountTotal).toBe(
+      Math.round(preview.originalAmountTotal! * 0.9 * 100) / 100,
+    );
+    expect(preview.amountShipping).toBe(18);
+    expect(preview.amountTotal).toBe(
+      Math.round((preview.amountProduct + preview.amountShipping) * 100) / 100,
+    );
     expect(preview.discountAmount).toBe(
-      Math.round((preview.originalAmountProduct! - preview.amountProduct) * 100) /
+      Math.round((preview.originalAmountTotal! - preview.amountTotal) * 100) /
         100,
     );
 

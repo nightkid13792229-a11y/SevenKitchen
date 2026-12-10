@@ -147,15 +147,26 @@ describe('recipe-order v4 redesign regression contract', () => {
     expect(templateSource).toContain('✕ 不建议高温烹饪')
     expect(templateSource).toContain('微波 · 炸 · 炒 · 煎')
 
-    // 底栏：统一方案三图标+「客服」两字 + 省¥ + 均价/袋·包邮 + 去结算，无重复售后横幅
+    // 底栏：统一方案三图标+「客服」两字 + 省¥ + 简略分装规格(120g*20袋) + 单价/袋·包邮（无「均价」二字） + 去结算
     expect(templateSource).toContain('class="customer-service-bottom-action"')
     expect(templateSource).toContain('bar-icon')
     expect(templateSource).toContain('【成品下单咨询】')
     expect(csSource).toContain('/static/ui-icons/service-chat.png')
     expect(existsSync(resolve(process.cwd(), 'src/static/ui-icons/service-chat.png'))).toBe(true)
     expect(templateSource).toContain('bottom-save-tag')
+    expect(templateSource).toContain('bottomReadySpecBrief')
+    expect(templateSource).toContain('bottomGuestSpecBrief')
     expect(templateSource).toContain('包邮')
     expect(templateSource).toContain('去结算')
+    expect(source).not.toContain('均价 ¥')
+    expect(scriptSource).toContain('formatCompactPackageSpec')
+    expect(scriptSource).toContain('savedCustomPackagePlan')
+
+    // 切去快速分装或取消编辑时不能清空已记住的自定义分装
+    const tapFn = scriptSource.match(/function onCycleCardTap[\s\S]*?\n}\n/)?.[0] || ''
+    const cancelFn = scriptSource.match(/function cancelCustomPackageEdit[\s\S]*?\n}\n/)?.[0] || ''
+    expect(tapFn).not.toContain('savedCustomPackagePlan.value = []')
+    expect(cancelFn).not.toContain('savedCustomPackagePlan.value = []')
   })
 
   it('preserves direct-buy checkout handoff, shareToken forwarding, and repurchase auto-config', () => {

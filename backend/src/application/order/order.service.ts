@@ -1548,14 +1548,14 @@ export class OrderService {
         breakdown.productPrice ??
         pricingResult.amountProduct,
     );
-    const snapshotDiscountAmount = Number(
-      pricingResult.discountAmount ??
-        breakdown.discountAmount ??
-        Math.max(0, this.roundMoney(snapshotOriginalProduct - pricingResult.amountProduct)),
-    );
     const snapshotOriginalTotal = Number(
       pricingResult.originalAmountTotal ??
         this.roundMoney(snapshotOriginalProduct + pricingResult.amountShipping),
+    );
+    const snapshotDiscountAmount = Number(
+      pricingResult.discountAmount ??
+        breakdown.discountAmount ??
+        Math.max(0, this.roundMoney(snapshotOriginalTotal - pricingResult.amountTotal)),
     );
     const pricingBreakdownSnapshot = new PricingBreakdownSnapshot(
       breakdown.costIngredients,
@@ -1958,6 +1958,11 @@ export class OrderService {
     let pricing: any = null;
     let shippingFee = 0;
     let shippingTemplateId: string | null = null;
+    let appliedDiscountResolution: OrderCycleDiscountResolution = {
+      discountRate: 1.0,
+      discountTag: '',
+      eligible: false,
+    };
 
     // Calculate pricing for first item (MVP: assume single item orders)
     // In production, we'd calculate pricing per item and sum
@@ -2067,6 +2072,7 @@ export class OrderService {
         minOrderWeightG: globalConfig.minOrderWeightG,
         globalConfig,
       });
+      appliedDiscountResolution = discountResolution;
 
       pricing = await this.pricingService.calculateOrderPrice({
         dog: {
@@ -2152,14 +2158,21 @@ export class OrderService {
       throw new NotFoundException('Failed to calculate pricing');
     }
 
-    const amountProduct = this.roundMoney(pricing.productPrice);
-    const amountShipping = this.roundMoney(shippingFee);
-    const amountTotal = this.roundMoney(amountProduct + amountShipping);
+    const discountedResult = this.buildDiscountedPricingResult(
+      pricing,
+      shippingFee,
+      appliedDiscountResolution,
+    );
+    const amountProduct = discountedResult.amountProduct;
+    const amountShipping = discountedResult.amountShipping;
+    const amountTotal = discountedResult.amountTotal;
 
     // Debug logging for pricing discrepancy
     console.log('[Create Order From Items] Pricing calculation:');
-    console.log('  productPrice:', pricing.productPrice);
-    console.log('  shippingFee:', shippingFee);
+    console.log('  originalProductPrice:', discountedResult.originalAmountProduct);
+    console.log('  originalShippingFee:', shippingFee);
+    console.log('  discountRate:', discountedResult.discountRate);
+    console.log('  discountAmount:', discountedResult.discountAmount);
     console.log('  amountProduct:', amountProduct);
     console.log('  amountShipping:', amountShipping);
     console.log('  amountTotal:', amountTotal);
@@ -2175,36 +2188,24 @@ export class OrderService {
     // Phase 7.1: Create pricing breakdown snapshot
     const globalConfig = await this.globalConfigService.getGlobalConfig();
     const marginStrategyName = `targetMargin_${(globalConfig.targetMargin * 100).toFixed(0)}%`;
-    const appliedDiscountRate = Number(pricing.discountRate ?? 1.0);
-    const originalProductPrice = this.roundMoney(
-      pricing.originalProductPrice ??
-        (appliedDiscountRate > 0 && appliedDiscountRate < 1
-          ? pricing.productPrice / appliedDiscountRate
-          : pricing.productPrice),
-    );
-    const roundedProductPrice = this.roundMoney(pricing.productPrice);
-    const roundedDiscountAmount = this.roundMoney(
-      Math.max(0, originalProductPrice - roundedProductPrice),
-    );
-    const roundedOriginalTotal = this.roundMoney(originalProductPrice + amountShipping);
     const pricingBreakdownSnapshot = new PricingBreakdownSnapshot(
       pricing.costIngredients,
       pricing.costPackaging,
       pricing.costLabor,
       pricing.costOverhead,
       pricing.totalProductCost,
-      roundedProductPrice,
-      shippingFee,
+      amountProduct,
+      amountShipping,
       amountTotal,
       shippingTemplateId,
       marginStrategyName,
       new Date(),
       null, // ingredientPriceVersionHash - not available in in-memory repos
       pricing.ingredientDetails, // 保存原料详情，用于采购清单
-      originalProductPrice,
-      appliedDiscountRate,
-      roundedDiscountAmount,
-      roundedOriginalTotal,
+      discountedResult.originalAmountProduct,
+      discountedResult.discountRate,
+      discountedResult.discountAmount,
+      discountedResult.originalAmountTotal,
     );
 
     const order = new Order(
@@ -3136,14 +3137,27 @@ export class OrderService {
           ? pricing.productPrice / rate
           : pricing.productPrice;
     const originalAmountProduct = this.roundMoney(originalProductRaw);
-    const amountProduct = this.roundMoney(pricing.productPrice);
-    const amountShipping = this.roundMoney(shippingFee);
-    const amountTotal = this.roundMoney(amountProduct + amountShipping);
+    const originalAmountShipping = this.roundMoney(shippingFee);
     const originalAmountTotal = this.roundMoney(
-      originalAmountProduct + amountShipping,
+      originalAmountProduct + originalAmountShipping,
     );
+    // 周期折扣（15天/30天）作用于包邮总价（商品原价 + 运费）；
+    // 为保证 Order 实体 amountProduct + amountShipping === amountTotal 不变量，
+    // 运费按同折扣率折算，分位误差由 amountProduct 吸收。
+    const amountTotal =
+      rate < 1
+        ? this.roundMoney(originalAmountTotal * rate)
+        : originalAmountTotal;
+    const amountShipping =
+      rate < 1
+        ? this.roundMoney(originalAmountShipping * rate)
+        : originalAmountShipping;
+    const amountProduct =
+      rate < 1
+        ? this.roundMoney(Math.max(0, amountTotal - amountShipping))
+        : originalAmountProduct;
     const discountAmount = this.roundMoney(
-      Math.max(0, originalAmountProduct - amountProduct),
+      Math.max(0, originalAmountTotal - amountTotal),
     );
 
     return {
@@ -3493,12 +3507,15 @@ export class OrderService {
     const appliedRate = Number(snapshot.discountRate ?? 1.0);
     const originalProductPrice =
       snapshot.originalProductPrice ?? snapshot.productPrice;
-    const discountAmount =
-      snapshot.discountAmount ??
-      Math.max(0, Math.round((originalProductPrice - snapshot.productPrice) * 100) / 100);
     const originalTotalPrice =
       snapshot.originalTotalPrice ??
       Math.round((originalProductPrice + snapshot.shippingFee) * 100) / 100;
+    const discountAmount =
+      snapshot.discountAmount ??
+      Math.max(
+        0,
+        Math.round((originalTotalPrice - snapshot.totalPrice) * 100) / 100,
+      );
 
     return {
       productPrice: snapshot.productPrice,

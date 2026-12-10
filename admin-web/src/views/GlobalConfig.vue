@@ -181,7 +181,7 @@
             :controls="true"
             style="width: 300px"
           />
-          <span class="form-tip">0.98 表示 98 折，1.00 表示不打折（仅作用于商品价，运费不打折）</span>
+          <span class="form-tip">0.98 表示 98 折，1.00 表示不打折（作用于包邮总价）</span>
         </el-form-item>
 
         <el-form-item label="30天装折扣率" prop="cycle30DiscountRate">
@@ -194,7 +194,7 @@
             :controls="true"
             style="width: 300px"
           />
-          <span class="form-tip">0.95 表示 95 折，1.00 表示不打折（仅作用于商品价，运费不打折）</span>
+          <span class="form-tip">0.95 表示 95 折，1.00 表示不打折（作用于包邮总价）</span>
         </el-form-item>
 
         <el-form-item label="支付超时时间（分钟）" prop="paymentTimeoutMinutes">

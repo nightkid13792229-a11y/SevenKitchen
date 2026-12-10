@@ -29,6 +29,20 @@ export class KnowledgeCatalogService {
     return sources.map(toSourceSummary);
   }
 
+  async listArchiveIndex(): Promise<
+    Array<{ id: string; collection: string; title: string; archivePath: string }>
+  > {
+    const sources = await this.prisma.kbSource.findMany({
+      orderBy: [{ collection: 'asc' }, { id: 'asc' }],
+    });
+    return sources.map((source) => ({
+      id: source.id,
+      collection: source.collection,
+      title: source.title,
+      archivePath: source.archivePath ?? '',
+    }));
+  }
+
   async get(documentId: string): Promise<KbCatalogResult> {
     const source = await this.prisma.kbSource.findUnique({
       where: { id: documentId },

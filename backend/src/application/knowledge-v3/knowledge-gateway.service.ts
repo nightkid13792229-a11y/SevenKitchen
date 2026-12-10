@@ -2,14 +2,21 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { KnowledgeCatalogService } from './knowledge-catalog.service';
 import { KnowledgeFindService } from './knowledge-find.service';
 import { KnowledgeReadService } from './knowledge-read.service';
+import {
+  loadKnowledgeTopicMap,
+  matchKnowledgeTopicRows,
+  resolveTopicDocumentId,
+} from './knowledge-topic-map';
 import { KnowledgeToolError } from './knowledge-v3.errors';
 import type {
   KbCatalogArgs,
   KbCatalogResult,
+  KbCollectionSummary,
   KbFindArgs,
   KbFindResult,
   KbReadArgs,
   KbReadResult,
+  KbTopicRoute,
   KnowledgeToolResult,
 } from './knowledge-v3.types';
 
@@ -52,19 +59,59 @@ export class KnowledgeGatewayService {
   }
 
   /**
-   * `documentId` 优先于 `collection`：给了文档就返回该文档 + 目录，
-   * 只给集合就列集合内的书。
+   * `documentId` 优先：返回单本文档 + 完整目录；
+   * `collection` 或 `listAll: true`：列出对应书目摘要；
+   * 默认（裸调用或仅给 `topic`）：返回精简集合汇总 + 专题章节导航地图，避免一次倾倒全库 159 份长目录。
    */
   async catalog(args: KbCatalogArgs): Promise<KbCatalogResult> {
     const source = asObject(args);
     const collection = optionalString(source, 'collection');
     const documentId = optionalString(source, 'documentId');
+    const topic = optionalString(source, 'topic');
+    const listAll = optionalBoolean(source, 'listAll');
 
     if (documentId !== undefined) {
       return this.catalogService.get(documentId);
     }
-    // `list` 只返回文档摘要；catalog 的对外形状统一是 `{ sources }`。
-    return { sources: await this.catalogService.list(collection) };
+    if (collection !== undefined || listAll === true) {
+      return { sources: await this.catalogService.list(collection) };
+    }
+
+    const allSources = await this.catalogService.list(undefined);
+    const archiveSources =
+      typeof (this.catalogService as any).listArchiveIndex === 'function'
+        ? await (this.catalogService as any).listArchiveIndex()
+        : allSources;
+
+    const countsByCollection = new Map<string, number>();
+    for (const item of allSources) {
+      countsByCollection.set(
+        item.collection,
+        (countsByCollection.get(item.collection) ?? 0) + 1,
+      );
+    }
+    const collections: KbCollectionSummary[] = Array.from(
+      countsByCollection.entries(),
+    ).map(([col, documentCount]) => ({ collection: col, documentCount }));
+
+    const matchedRows = matchKnowledgeTopicRows(
+      loadKnowledgeTopicMap(),
+      topic,
+    );
+    const topicRoutes: KbTopicRoute[] = matchedRows.map((row) => ({
+      tag: row.tag,
+      sourceId: row.sourceId,
+      documentId: resolveTopicDocumentId(row, archiveSources),
+      location: row.location,
+      purpose: row.purpose,
+      priority: row.priority,
+    }));
+
+    return {
+      sources: [],
+      collections,
+      topicRoutes,
+    };
   }
 
   /**

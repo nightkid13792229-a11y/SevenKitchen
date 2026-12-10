@@ -41,9 +41,19 @@ export function summarizeKnowledgeOutcome(
     const data = isRecord(outcome.data) ? outcome.data : {};
     const sources = Array.isArray(data.sources) ? data.sources : [];
     const toc = Array.isArray(data.toc) ? data.toc : null;
-    return toc
-      ? `文档 ${sources.length} 份；目录 ${toc.length} 条`
-      : `文档 ${sources.length} 份`;
+    const collections = Array.isArray(data.collections)
+      ? data.collections
+      : null;
+    const topicRoutes = Array.isArray(data.topicRoutes)
+      ? data.topicRoutes
+      : null;
+    if (toc) {
+      return `文档 ${sources.length} 份；目录 ${toc.length} 条`;
+    }
+    if (sources.length === 0 && (collections || topicRoutes)) {
+      return `集合 ${collections?.length ?? 0} 个；专题章节导航 ${topicRoutes?.length ?? 0} 条`;
+    }
+    return `文档 ${sources.length} 份`;
   }
 
   if (name === 'kb_find') {

@@ -203,14 +203,31 @@ describe('knowledge v3 gateway', () => {
   });
 
   describe('successful calls', () => {
-    it('lists sources when kb_catalog has no documentId', async () => {
+    it('returns compact collection summary and topicRoutes when kb_catalog has no args', async () => {
       list.mockResolvedValue([sourceSummary]);
 
       const result = await gateway.execute('kb_catalog', {});
 
-      expect(result).toEqual({ ok: true, data: { sources: [sourceSummary] } });
+      expect(result.ok).toBe(true);
+      expect((result.data as any).sources).toEqual([]);
+      expect((result.data as any).collections).toEqual([
+        { collection: 'SACN5', documentCount: 1 },
+      ]);
+      expect(Array.isArray((result.data as any).topicRoutes)).toBe(true);
       expect(list).toHaveBeenCalledWith(undefined);
       expect(get).not.toHaveBeenCalled();
+    });
+
+    it('lists sources when kb_catalog has listAll=true or collection', async () => {
+      list.mockResolvedValue([sourceSummary]);
+
+      const allRes = await gateway.execute('kb_catalog', { listAll: true });
+      expect(allRes).toEqual({ ok: true, data: { sources: [sourceSummary] } });
+      expect(list).toHaveBeenCalledWith(undefined);
+
+      const colRes = await gateway.execute('kb_catalog', { collection: 'SACN5' });
+      expect(colRes).toEqual({ ok: true, data: { sources: [sourceSummary] } });
+      expect(list).toHaveBeenCalledWith('SACN5');
     });
 
     it('returns toc when kb_catalog has a documentId', async () => {

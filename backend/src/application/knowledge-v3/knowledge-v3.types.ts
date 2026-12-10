@@ -29,9 +29,25 @@ export interface KbTocEntry {
   pageTo: number;
 }
 
+export interface KbTopicRoute {
+  tag: string;
+  sourceId: string;
+  documentId: string | null;
+  location: string;
+  purpose: string;
+  priority: string;
+}
+
+export interface KbCollectionSummary {
+  collection: string;
+  documentCount: number;
+}
+
 export interface KbCatalogResult {
   sources: KbSourceSummary[];
   toc?: KbTocEntry[];
+  topicRoutes?: KbTopicRoute[];
+  collections?: KbCollectionSummary[];
 }
 
 export interface KbFindHit {
@@ -96,6 +112,8 @@ export interface KbReadResult {
 export interface KbCatalogArgs {
   collection?: string;
   documentId?: string;
+  topic?: string;
+  listAll?: boolean;
 }
 
 export interface KbFindArgs {

@@ -28,17 +28,26 @@ export const KNOWLEDGE_TOOL_DEFINITIONS: KnowledgeToolDefinition[] = [
     function: {
       name: 'kb_catalog',
       description:
-        '列出知识库中的文档（可按集合过滤）；给出文档 id 时返回该文档的目录，可按目录定位章节页码。',
+        '查看知识库专题章节导航地图与集合汇总；支持按 topic（专题关键词，如 皮肤/肾病/胰腺/skin）筛选对口章节、按 collection 列出集合内文档、传 listAll=true 列出全部文档，或传 documentId 查看该文档目录页码。',
       parameters: {
         type: 'object',
         properties: {
+          topic: {
+            type: 'string',
+            description:
+              '按健康专题或关键词过滤章节导航（如 皮肤、肝胆、肾病、pancreatitis、skin）。',
+          },
           collection: {
             type: 'string',
-            description: '按集合过滤，例如 SACN5；不传则列出全部文档。',
+            description: '按集合过滤并列出文档列表，例如 SACN5。',
           },
           documentId: {
             type: 'string',
-            description: '文档 id；传入时返回该文档的元数据与目录。',
+            description: '文档 id；传入时返回该文档的元数据与完整目录。',
+          },
+          listAll: {
+            type: 'boolean',
+            description: '是否列出全部文档明细，默认 false（仅返回专题导航与集合汇总）。',
           },
         },
         additionalProperties: false,

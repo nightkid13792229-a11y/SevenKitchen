@@ -46,6 +46,21 @@ describe('knowledge tool bridge', () => {
       );
     });
 
+    it('summarizes compact catalog with collections and topicRoutes', () => {
+      const outcome = {
+        ok: true as const,
+        data: {
+          sources: [],
+          collections: [{ collection: 'SACN5', documentCount: 45 }],
+          topicRoutes: [{ tag: 'skin', sourceId: 'SACN5', documentId: 'doc-32', location: '第32章', purpose: '皮肤', priority: '高' }],
+        },
+      };
+
+      expect(summarizeKnowledgeOutcome('kb_catalog', outcome)).toBe(
+        '集合 1 个；专题章节导航 1 条',
+      );
+    });
+
     it('summarizes find hits by unique page number', () => {
       const outcome = {
         ok: true as const,

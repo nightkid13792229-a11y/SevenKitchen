@@ -1,4 +1,7 @@
 import { KnowledgeCatalogService } from '../../../src/application/knowledge-v3/knowledge-catalog.service';
+import { KnowledgeFindService } from '../../../src/application/knowledge-v3/knowledge-find.service';
+import { KnowledgeGatewayService } from '../../../src/application/knowledge-v3/knowledge-gateway.service';
+import { KnowledgeReadService } from '../../../src/application/knowledge-v3/knowledge-read.service';
 import { KnowledgeToolError } from '../../../src/application/knowledge-v3/knowledge-v3.errors';
 import { PrismaService } from '../../../src/infrastructure/prisma.service';
 
@@ -127,5 +130,65 @@ describe('knowledge v3 catalog service', () => {
     await expect(service.get('missing')).rejects.toBeInstanceOf(
       KnowledgeToolError,
     );
+  });
+
+  describe('topic-chapter-map routing & compact default kb_catalog', () => {
+    function buildGateway() {
+      const cat = new KnowledgeCatalogService({
+        kbSource: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              ...sourceRow,
+              id: 'sacn5-32',
+              collection: 'SACN5',
+              title: 'SACN5 第32章 皮肤与毛发疾病',
+              archivePath: 'sacn5/chapters/SACN5_32.pdf',
+            },
+            {
+              ...sourceRow,
+              id: 'sacn5-37',
+              collection: 'SACN5',
+              title: 'SACN5 第37章 慢性肾病',
+              archivePath: 'sacn5/chapters/SACN5_37.pdf',
+            },
+          ]),
+          findUnique: jest.fn(),
+        },
+      } as unknown as PrismaService);
+      return new KnowledgeGatewayService(
+        cat,
+        { find: jest.fn() } as unknown as KnowledgeFindService,
+        { read: jest.fn() } as unknown as KnowledgeReadService,
+      );
+    }
+
+    it('returns topicRoutes and collection summaries without dumping all sources on bare kb_catalog({})', async () => {
+      const gateway = buildGateway();
+      const result = await gateway.catalog({});
+      expect(result.sources).toEqual([]);
+      expect(result.collections?.length).toBeGreaterThan(0);
+      expect(result.topicRoutes?.length).toBeGreaterThan(0);
+    });
+
+    it('filters topicRoutes by Chinese or English topic keyword and resolves documentId', async () => {
+      const gateway = buildGateway();
+      const zhResult = await gateway.catalog({ topic: '皮肤' });
+      expect(zhResult.sources).toEqual([]);
+      expect(zhResult.topicRoutes?.some((r) => r.location.includes('第32章'))).toBe(true);
+      const ch32 = zhResult.topicRoutes?.find((r) => r.location.includes('第32章'));
+      expect(ch32?.documentId).toBe('sacn5-32');
+
+      const enResult = await gateway.catalog({ topic: 'skin' });
+      expect(enResult.topicRoutes?.some((r) => r.location.includes('第32章'))).toBe(true);
+    });
+
+    it('still returns full sources when collection or listAll=true is specified', async () => {
+      const gateway = buildGateway();
+      const allResult = await gateway.catalog({ listAll: true });
+      expect(allResult.sources.length).toBe(2);
+
+      const colResult = await gateway.catalog({ collection: 'SACN5' });
+      expect(colResult.sources.length).toBe(2);
+    });
   });
 });

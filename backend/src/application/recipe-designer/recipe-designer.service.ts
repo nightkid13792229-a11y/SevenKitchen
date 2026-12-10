@@ -2967,35 +2967,6 @@ export class RecipeDesignerService {
         this.prisma,
         dto.taxonomyNodeIds,
       );
-      if (
-        initialTaxonomyNodes.length > 0 &&
-        typeof this.prisma.recipeTaxonomyKind?.findUnique === 'function'
-      ) {
-        const processKind = await this.prisma.recipeTaxonomyKind.findUnique({
-          where: { code: 'PROCESS' },
-          select: { id: true },
-        });
-        const hasProcessNode =
-          Boolean(processKind) &&
-          initialTaxonomyNodes.some((node) => node.kindId === processKind!.id);
-        if (
-          processKind &&
-          !hasProcessNode &&
-          typeof this.prisma.recipeTaxonomyNode?.findFirst === 'function'
-        ) {
-          const defaultSteamed = await this.prisma.recipeTaxonomyNode.findFirst({
-            where: {
-              kindId: processKind.id,
-              name: '蒸煮鲜食',
-              status: 'ACTIVE',
-            },
-            select: { id: true, kindId: true, name: true, status: true },
-          });
-          if (defaultSteamed) {
-            initialTaxonomyNodes = [...initialTaxonomyNodes, defaultSteamed];
-          }
-        }
-      }
     }
 
     for (

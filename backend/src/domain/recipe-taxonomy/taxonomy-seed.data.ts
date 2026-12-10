@@ -2,7 +2,7 @@
  * 需求分类节点词典（种子数据的唯一来源）。
  *
  * 与 `docs/_archive/superpowers/specs/2026-10-26-recipe-taxonomy-nodes.md` 一一对应：
- * 主蛋白 3+17、健康需求 12+36、场景 4、季节 6、工艺形态 5，合计 83 个节点。
+ * 主蛋白 3+17、健康需求 11+36、场景 4、季节 6，合计 77 个节点（2026-12-10 已移除「工艺形态」）。
  *
  * 改动这里的定义等于改运营的判断口径，改之前同步更新词典文件。
  */
@@ -26,7 +26,6 @@ export const TAXONOMY_KIND_CODES = [
   'HEALTH_NEED',
   'SCENARIO',
   'SEASON',
-  'PROCESS',
 ] as const;
 
 const proteinNode = (
@@ -251,22 +250,6 @@ export const TAXONOMY_SEED: TaxonomySeedKind[] = [
         '季节交替期间用于皮肤或肠胃波动的场景',
         60,
       ),
-    ],
-  },
-  {
-    code: 'PROCESS',
-    name: '工艺形态',
-    sort: 50,
-    nodes: [
-      proteinNode(
-        '蒸煮鲜食',
-        '低温蒸煮熟制后冷冻配送（当前唯一在产形态）',
-        10,
-      ),
-      proteinNode('生食', '未经热处理的生鲜配方', 20),
-      proteinNode('冻干', '冷冻干燥成型', 30),
-      proteinNode('风干', '低温风干成型', 40),
-      proteinNode('烘焙', '烘烤成型', 50),
     ],
   },
 ];

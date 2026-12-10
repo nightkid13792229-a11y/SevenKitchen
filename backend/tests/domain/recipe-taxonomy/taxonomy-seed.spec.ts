@@ -5,10 +5,11 @@ import {
 } from 'src/domain/recipe-taxonomy/taxonomy-seed.data';
 
 describe('需求分类种子数据', () => {
-  it('恰好五个分类，code 与约定一致', () => {
+  it('恰好四个分类，code 与约定一致', () => {
     expect(TAXONOMY_SEED.map((kind) => kind.code)).toEqual([
       ...TAXONOMY_KIND_CODES,
     ]);
+    expect(TAXONOMY_KIND_CODES).not.toContain('PROCESS');
   });
 
   it('每个节点都有定义，且不超过 200 字', () => {
@@ -35,7 +36,7 @@ describe('需求分类种子数据', () => {
     expect(twoLevel).toEqual(['MAIN_PROTEIN', 'HEALTH_NEED']);
   });
 
-  it('节点总数与词典一致：82 个（含 14 个父节点）', () => {
-    expect(flattenTaxonomySeed()).toHaveLength(82);
+  it('节点总数与词典一致：77 个（含 14 个父节点，已移除工艺形态 5 个节点）', () => {
+    expect(flattenTaxonomySeed()).toHaveLength(77);
   });
 });

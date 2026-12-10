@@ -485,7 +485,7 @@ describe('RecipeTaxonomy Panorama, Draft Direct-Write & Effective Shelf Context'
       return { prisma, txMock, service };
     }
 
-    it('validates taxonomyNodeIds, auto-appends active 蒸煮鲜食 PROCESS node when omitted, and links inside transaction', async () => {
+    it('validates taxonomyNodeIds and links exact selected nodes inside transaction (no auto PROCESS node)', async () => {
       const { txMock, service } = buildDesignerServiceForCreate();
 
       await service.createSeries(
@@ -496,8 +496,10 @@ describe('RecipeTaxonomy Panorama, Draft Direct-Write & Effective Shelf Context'
         { userId: 'admin-1', role: 'ADMIN' },
       );
 
-      expect(txMock.recipeSeriesTaxonomy.createMany).toHaveBeenCalledWith({
-        data: expect.arrayContaining([
+      const createArgs = txMock.recipeSeriesTaxonomy.createMany.mock.calls[0][0];
+      expect(createArgs.data).toHaveLength(2);
+      expect(createArgs.data).toEqual(
+        expect.arrayContaining([
           expect.objectContaining({
             seriesId: 'series-new',
             kindId: 'k-protein',
@@ -508,32 +510,8 @@ describe('RecipeTaxonomy Panorama, Draft Direct-Write & Effective Shelf Context'
             kindId: 'k-scenario',
             nodeId: 'n-daily',
           }),
-          expect.objectContaining({
-            seriesId: 'series-new',
-            kindId: 'k-process',
-            nodeId: 'n-steamed',
-          }),
         ]),
-      });
-    });
-
-    it('preserves explicit PROCESS node without adding duplicate 蒸煮鲜食', async () => {
-      const { txMock, service } = buildDesignerServiceForCreate();
-
-      await service.createSeries(
-        {
-          name: '烘焙鳕鱼日常',
-          taxonomyNodeIds: ['n-cod', 'n-baked'],
-        } as any,
-        { userId: 'admin-1', role: 'ADMIN' },
       );
-
-      const createArgs = txMock.recipeSeriesTaxonomy.createMany.mock.calls[0][0];
-      expect(createArgs.data).toHaveLength(2);
-      expect(createArgs.data.map((d: any) => d.nodeId)).toEqual([
-        'n-cod',
-        'n-baked',
-      ]);
     });
 
     it('rejects non-leaf parent node in taxonomyNodeIds before creating series', async () => {

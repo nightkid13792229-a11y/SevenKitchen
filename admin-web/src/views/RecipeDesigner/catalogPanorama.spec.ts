@@ -651,4 +651,24 @@ describe('Task 6: Panorama Matrix, Selection Basket & Dual-View UI', () => {
 
     wrapper.unmount()
   })
+
+  it('buildCrossMatrix ALL 总览模式汇总场景、健康需求、季节三类行，并附带行列在架与草稿合计', () => {
+    const matrix = buildCrossMatrix(mockPanoramaData, { rowKindCode: 'ALL' })
+    expect(matrix.rows.map((r) => `${r.kindCode}:${r.name}`)).toEqual([
+      'SCENARIO:日常主食',
+      'HEALTH_NEED:超重/减重',
+      'HEALTH_NEED:慢性肾病',
+      'SEASON:换季敏感期'
+    ])
+    expect(matrix.columns.map((c) => `${c.name}:${c.totalPublishedCount}/${c.totalDraftCount}`)).toEqual([
+      '鸭肉:1/0',
+      '火鸡:0/1'
+    ])
+    const weightRow = matrix.rows.find((r) => r.id === 'n-weight')!
+    expect(weightRow.totalPublishedCount).toBe(1)
+    expect(weightRow.parentName).toBe('代谢与减重')
+    const ckdRow = matrix.rows.find((r) => r.id === 'n-ckd')!
+    expect(ckdRow.totalPublishedCount).toBe(0)
+    expect(ckdRow.totalDraftCount).toBe(1)
+  })
 })

@@ -2,9 +2,11 @@
   <el-dialog
     :model-value="modelValue"
     :title="dialogTitle"
-    :width="viewMode === 'MATRIX' ? '940px' : '560px'"
+    :width="viewMode === 'MATRIX' ? '92vw' : '560px'"
+    :top="viewMode === 'MATRIX' ? '4vh' : '12vh'"
     append-to-body
     class="taxonomy-classify-dialog"
+    :class="{ 'taxonomy-classify-dialog--matrix': viewMode === 'MATRIX' }"
     @update:model-value="(value: boolean) => emit('update:modelValue', value)"
   >
     <div class="classify-topbar">
@@ -61,7 +63,8 @@
         :loading="loadingPanorama"
         :selected-by-kind="selectedByKindCode"
         :selectable-headers="true"
-        :default-row-kind="preferredMatrixRowKind"
+        default-row-kind="ALL"
+        max-height="calc(88vh - 235px)"
         @cell-click="onMatrixCellClick"
         @row-click="onMatrixRowClick"
         @col-click="onMatrixColClick"
@@ -254,13 +257,6 @@ const hasHealthNeedSelected = computed(() =>
   Boolean(selectedByKindCode.value.HEALTH_NEED)
 )
 
-const preferredMatrixRowKind = computed<'HEALTH_NEED' | 'SCENARIO' | 'SEASON'>(() => {
-  if (selectedByKindCode.value.HEALTH_NEED) return 'HEALTH_NEED'
-  if (selectedByKindCode.value.SEASON) return 'SEASON'
-  if (selectedByKindCode.value.SCENARIO) return 'SCENARIO'
-  return 'HEALTH_NEED'
-})
-
 function collectLeaves(
   nodes: TaxonomyNodeView[],
   parentPath: string[] = []
@@ -439,7 +435,8 @@ async function save() {
   overflow-y: auto;
 }
 .classify-body.is-matrix {
-  max-height: 540px;
+  max-height: none;
+  overflow: visible;
 }
 .kind-block {
   padding: 10px 0;
@@ -502,5 +499,11 @@ async function save() {
   font-size: 11px;
   color: #a8b0bb;
   line-height: 32px;
+}
+</style>
+
+<style>
+.taxonomy-classify-dialog--matrix {
+  max-width: 1680px;
 }
 </style>

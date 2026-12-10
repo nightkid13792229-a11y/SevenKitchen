@@ -19,7 +19,11 @@ export interface CrossMatrixRow {
   id: string
   name: string
   kindCode: 'SCENARIO' | 'HEALTH_NEED' | 'SEASON' | string
+  kindName?: string
+  parentName?: string
   isPinnedDaily?: boolean
+  totalPublishedCount: number
+  totalDraftCount: number
   cells: Record<string, CrossMatrixCell>
 }
 
@@ -27,6 +31,8 @@ export interface CrossMatrixColumn {
   id: string
   name: string
   parentId: string | null
+  totalPublishedCount: number
+  totalDraftCount: number
 }
 
 export interface CrossMatrixResult {
@@ -34,8 +40,10 @@ export interface CrossMatrixResult {
   rows: CrossMatrixRow[]
 }
 
+export type CrossMatrixRowKindMode = 'ALL' | 'SCENARIO' | 'HEALTH_NEED' | 'SEASON'
+
 export interface CrossMatrixOptions {
-  rowKindCode: 'SCENARIO' | 'HEALTH_NEED' | 'SEASON'
+  rowKindCode: CrossMatrixRowKindMode
   healthParentId?: string
   proteinParentId?: string
   includeDailyRow?: boolean
@@ -159,52 +167,89 @@ export function buildCrossMatrix(
   const columns: CrossMatrixColumn[] = columnNodes.map((n) => ({
     id: n.id,
     name: n.name,
-    parentId: n.parentId
+    parentId: n.parentId,
+    totalPublishedCount: n.publishedCount ?? 0,
+    totalDraftCount: n.draftCount ?? 0
   }))
 
   const rowDefinitions: Array<{
     id: string
     name: string
     kindCode: 'SCENARIO' | 'HEALTH_NEED' | 'SEASON'
+    kindName: string
+    parentName?: string
     isPinnedDaily?: boolean
+    totalPublishedCount: number
+    totalDraftCount: number
     matchSet: Set<string>
   }> = []
 
-  const scenarioNodes = resolveKindNodes(panorama, 'SCENARIO')
-  const dailyNode =
-    scenarioNodes.find((n) => n.isLeaf && n.name === '日常主食') ??
-    scenarioNodes.find((n) => n.isLeaf)
+  const kindNameOf = (code: string, fallback: string): string =>
+    panorama.kinds.find((k) => k.code === code)?.name ?? fallback
 
-  const includeDaily = options.includeDailyRow ?? true
-  if (includeDaily && options.rowKindCode !== 'SCENARIO' && dailyNode) {
-    rowDefinitions.push({
-      id: dailyNode.id,
-      name: dailyNode.name,
-      kindCode: 'SCENARIO',
-      isPinnedDaily: true,
-      matchSet: collectMatchingNodeIds(scenarioNodes, dailyNode.id)
-    })
+  const pushKindLeafRows = (
+    kindCode: 'SCENARIO' | 'HEALTH_NEED' | 'SEASON',
+    fallbackKindName: string
+  ) => {
+    const nodes = resolveKindNodes(panorama, kindCode)
+    const parentNameMap = new Map(nodes.map((n) => [n.id, n.name]))
+    const kindName = kindNameOf(kindCode, fallbackKindName)
+    const leafRows = nodes
+      .filter((n) => n.isLeaf)
+      .filter((n) => {
+        if (kindCode === 'HEALTH_NEED' && options.healthParentId) {
+          return n.parentId === options.healthParentId || n.id === options.healthParentId
+        }
+        return true
+      })
+      .slice()
+      .sort((a, b) => a.sort - b.sort)
+
+    for (const rowNode of leafRows) {
+      rowDefinitions.push({
+        id: rowNode.id,
+        name: rowNode.name,
+        kindCode,
+        kindName,
+        parentName: rowNode.parentId ? parentNameMap.get(rowNode.parentId) : undefined,
+        totalPublishedCount: rowNode.publishedCount ?? 0,
+        totalDraftCount: rowNode.draftCount ?? 0,
+        matchSet: collectMatchingNodeIds(nodes, rowNode.id)
+      })
+    }
   }
 
-  const targetNodes = resolveKindNodes(panorama, options.rowKindCode)
-  const leafRows = targetNodes
-    .filter((n) => n.isLeaf)
-    .filter((n) => {
-      if (options.rowKindCode === 'HEALTH_NEED' && options.healthParentId) {
-        return n.parentId === options.healthParentId || n.id === options.healthParentId
-      }
-      return true
-    })
-    .slice()
-    .sort((a, b) => a.sort - b.sort)
+  if (options.rowKindCode === 'ALL') {
+    pushKindLeafRows('SCENARIO', '场景')
+    pushKindLeafRows('HEALTH_NEED', '健康需求')
+    pushKindLeafRows('SEASON', '季节')
+  } else {
+    const scenarioNodes = resolveKindNodes(panorama, 'SCENARIO')
+    const dailyNode =
+      scenarioNodes.find((n) => n.isLeaf && n.name === '日常主食') ??
+      scenarioNodes.find((n) => n.isLeaf)
 
-  for (const rowNode of leafRows) {
-    rowDefinitions.push({
-      id: rowNode.id,
-      name: rowNode.name,
-      kindCode: options.rowKindCode,
-      matchSet: collectMatchingNodeIds(targetNodes, rowNode.id)
-    })
+    const includeDaily = options.includeDailyRow ?? true
+    if (includeDaily && options.rowKindCode !== 'SCENARIO' && dailyNode) {
+      rowDefinitions.push({
+        id: dailyNode.id,
+        name: dailyNode.name,
+        kindCode: 'SCENARIO',
+        kindName: kindNameOf('SCENARIO', '场景'),
+        isPinnedDaily: true,
+        totalPublishedCount: dailyNode.publishedCount ?? 0,
+        totalDraftCount: dailyNode.draftCount ?? 0,
+        matchSet: collectMatchingNodeIds(scenarioNodes, dailyNode.id)
+      })
+    }
+
+    const fallbackLabel =
+      options.rowKindCode === 'HEALTH_NEED'
+        ? '健康需求'
+        : options.rowKindCode === 'SCENARIO'
+          ? '场景'
+          : '季节'
+    pushKindLeafRows(options.rowKindCode, fallbackLabel)
   }
 
   const colMatchSets = new Map<string, Set<string>>(
@@ -252,7 +297,11 @@ export function buildCrossMatrix(
       id: rowDef.id,
       name: rowDef.name,
       kindCode: rowDef.kindCode,
+      kindName: rowDef.kindName,
+      ...(rowDef.parentName ? { parentName: rowDef.parentName } : {}),
       ...(rowDef.isPinnedDaily ? { isPinnedDaily: true } : {}),
+      totalPublishedCount: rowDef.totalPublishedCount,
+      totalDraftCount: rowDef.totalDraftCount,
       cells
     }
   })

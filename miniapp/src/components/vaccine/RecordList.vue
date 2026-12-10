@@ -18,7 +18,7 @@
     <view class="vk-records__card">
       <text v-if="loading && entries.length === 0" class="vk-records__empty">正在读取…</text>
       <text v-else-if="entries.length === 0" class="vk-records__empty">
-        我们还没有你的接种记录 —— 点下面「AI 识别疫苗本」一键导入，或点「手动记一条」手填。
+        我们还没有你的接种记录 —— 点下面「识别疫苗本 / 报告」一键导入，或点「记一针 / 补老针」手填。
       </text>
 
       <view

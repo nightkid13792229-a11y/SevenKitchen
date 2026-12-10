@@ -22,7 +22,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI="/Applications/wechatwebdevtools.app/Contents/MacOS/cli"
 COLLAB_LIB="$REPO_ROOT/scripts/lib/collab.sh"
 if [ ! -f "$COLLAB_LIB" ]; then
-  echo "✗ 缺少协作库：$COLLAB_LIB（请先把多会话门禁合并到 main）" >&2
+  echo "✗ 缺少协作库：${COLLAB_LIB}（请先把多会话门禁合并到 main）" >&2
   exit 1
 fi
 # shellcheck source=lib/collab.sh

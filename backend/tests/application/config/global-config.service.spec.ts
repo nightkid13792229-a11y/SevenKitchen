@@ -235,3 +235,38 @@ describe('auto deduct inventory default (B4)', () => {
     ).toBe(true);
   });
 });
+
+describe('GlobalConfigService · 疫苗到期提醒微信模板编号', () => {
+  it('能正确读取、去空格保存并支持传空串清空', async () => {
+    const { service, prisma } = buildService(
+      buildRow({ wechatTemplateVaccineReminder: 'tpl-old' }),
+    );
+
+    const initial = await service.getGlobalConfig();
+    expect(initial.wechatTemplateVaccineReminder).toBe('tpl-old');
+
+    const updated = await service.updateGlobalConfig({
+      wechatTemplateVaccineReminder: '  tpl-vaccine-new  ',
+    });
+    expect(prisma.globalConfig.upsert.mock.calls[0][0].update.wechatTemplateVaccineReminder).toBe(
+      'tpl-vaccine-new',
+    );
+    expect(updated.wechatTemplateVaccineReminder).toBe('tpl-vaccine-new');
+
+    const cleared = await service.updateGlobalConfig({
+      wechatTemplateVaccineReminder: '   ',
+    });
+    expect(prisma.globalConfig.upsert.mock.calls[1][0].update.wechatTemplateVaccineReminder).toBeNull();
+    expect(cleared.wechatTemplateVaccineReminder).toBeNull();
+  });
+
+  it('超过 120 字符拒绝保存', async () => {
+    const { service, prisma } = buildService(buildRow());
+    await expect(
+      service.updateGlobalConfig({
+        wechatTemplateVaccineReminder: 'a'.repeat(121),
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.globalConfig.upsert).not.toHaveBeenCalled();
+  });
+});

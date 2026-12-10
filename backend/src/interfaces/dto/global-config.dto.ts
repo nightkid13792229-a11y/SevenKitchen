@@ -123,6 +123,12 @@ export class UpdateGlobalConfigDto {
   @MaxLength(200)
   vaccineFeatureNotice?: string | null;
 
+  /** 疫苗到期微信订阅消息模板编号（可空；空时回退环境变量或鲜食排期模板） */
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  wechatTemplateVaccineReminder?: string | null;
+
   /** 识别每日上限（B5）；0 = 不限量 */
   @IsOptional()
   @IsNumber()

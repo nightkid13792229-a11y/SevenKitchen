@@ -315,11 +315,11 @@ async function openMessage(item: CustomerMessage) {
     case 'VACCINE':
       if (id) {
         uni.navigateTo({
-          url: `/pages/dog-profile-health/index?dogId=${id}&tab=vaccine`,
+          url: `/pages/dog-profile-health/index?dogId=${id}&tab=vaccine&from=messages`,
         });
       } else {
         uni.navigateTo({
-          url: '/pages/dog-profile-health/index?tab=vaccine',
+          url: '/pages/dog-profile-health/index?tab=vaccine&from=messages',
         });
       }
       return;

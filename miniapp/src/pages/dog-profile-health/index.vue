@@ -413,12 +413,13 @@ const HEALTH_TABS: { key: HealthTabKey; label: string }[] = [
 /** 走 HealthRecordsSection 的板块：只有就诊与体检 */
 const RECORD_TAB_KEYS: string[] = ['medical', 'checkup']
 
-type HealthEntrySource = 'home' | 'overview' | 'unknown'
+type HealthEntrySource = 'home' | 'overview' | 'messages' | 'unknown'
 const entrySource = ref<HealthEntrySource>('unknown')
 
 const HEALTH_ENTRY_LABELS: Record<HealthEntrySource, string> = {
   home: '返回首页',
   overview: '返回概览',
+  messages: '返回消息',
   unknown: '返回',
 }
 
@@ -508,8 +509,15 @@ async function loadVaccineFeatureFlag(force = false) {
 watch(
   () => vaccineFeature.value.enabled,
   (enabled) => {
+    // 开关首次确认开启后若首屏因默认关跳过，立刻补拉一次疫苗提醒红点
+    if (enabled) {
+      if (dogId.value) {
+        void refreshVaccineReminderBadge()
+      }
+      return
+    }
     // F10：请求失败时保留书签，页面里给重试；不要把它当成"被关掉"切走
-    if (enabled || vaccineFeature.value.failed || activeHealthTab.value !== 'vaccine') {
+    if (vaccineFeature.value.failed || activeHealthTab.value !== 'vaccine') {
       return
     }
 
@@ -793,7 +801,10 @@ onLoad((options: any) => {
     activeHealthTab.value = requestedTab
   }
   // 记住从哪进来的：底部按钮的文案与"兜底返回"都要跟着变（老板要求）
-  entrySource.value = from === 'home' || from === 'overview' ? from : 'unknown'
+  entrySource.value =
+    from === 'home' || from === 'overview' || from === 'messages'
+      ? from
+      : 'unknown'
   /*
    * ⚠️ 看门狗必须挂在这里（2026-10-11 补）。
    * 上一版把它写在 onMounted 里 ✗ —— 而这个**页面**用的是 uni-app 的
@@ -1545,8 +1556,10 @@ const vaccineSectionRef = ref<{
   startScan?: () => void
   /** 从建档页返回 / 页面重新显示时，重拉计划与记录（F9） */
   reload?: () => void
-  /** 底部「上传疫苗本」选到"抗体检测报告"时 → 开抗体录入卡 */
+  /** 底部选到"抗体检测报告照片"时 → 走 AI 识别抗体报告照片 */
   addAntibodyTest?: () => void
+  /** 底部选到"微信聊天 PDF / Word 抗体报告"时 → 走文档识别 */
+  startAntibodyDocumentScan?: () => void
   addRecord?: () => void
   countUnsaveableDrafts?: () => number
   unconfirmedDraftCount?: () => number
@@ -1653,18 +1666,22 @@ const stickyPrimaryText = computed(() => {
   }
   if (activeHealthTab.value === 'medical') return 'AI 识别病历'
   if (activeHealthTab.value === 'checkup') return 'AI 识别报告'
-  if (activeHealthTab.value === 'vaccine') return 'AI 识别疫苗本'
+  if (activeHealthTab.value === 'vaccine') return '识别疫苗本 / 报告'
   return '新增记录'
 })
 
 /**
  * 底部固定栏次按钮（左侧 · 白底浅框）：
  *   · 没选狗 / 体重 → 不显示（右侧独占整行）
- *   · 就诊 / 体检 / 疫苗 → 「手动记一条」
+ *   · 就诊 / 体检 → 「手动记一条」
+ *   · 疫苗 → 「记一针 / 补老针」
  */
 const stickySecondaryText = computed(() => {
   if (!selectedDog.value || activeHealthTab.value === 'weight') {
     return ''
+  }
+  if (activeHealthTab.value === 'vaccine') {
+    return '记一针 / 补老针'
   }
   return '手动记一条'
 })
@@ -1682,13 +1699,21 @@ function onStickyPrimary() {
 
   if (activeHealthTab.value === 'vaccine') {
     uni.showActionSheet({
-      itemList: ['疫苗本照片（AI 识别）', '抗体检测报告（AI 识别）'],
+      itemList: [
+        '疫苗本照片（AI 识别）',
+        '抗体检测报告照片（AI 识别）',
+        '微信聊天 PDF / Word 抗体报告（AI 识别）',
+      ],
       success: ({ tapIndex }) => {
         if (tapIndex === 0) {
           vaccineSectionRef.value?.startScan?.()
           return
         }
-        vaccineSectionRef.value?.addAntibodyTest?.()
+        if (tapIndex === 1) {
+          vaccineSectionRef.value?.addAntibodyTest?.()
+          return
+        }
+        vaccineSectionRef.value?.startAntibodyDocumentScan?.()
       },
     })
     return
@@ -1738,6 +1763,11 @@ function goBack() {
   // 栈里没有上一页时的兜底：按入口来源回，而不是一律回概览
   if (entrySource.value === 'home') {
     uni.redirectTo({ url: '/pages/home/index' })
+    return
+  }
+
+  if (entrySource.value === 'messages') {
+    uni.redirectTo({ url: '/pages/messages/index' })
     return
   }
 

@@ -534,7 +534,7 @@ import { trackFunnelEvent } from '../../utils/funnel'
 import { navigateToDogCreate } from '../../utils/dog-profile-entry'
 import { resolveCoverBadgeText } from '../../utils/cover-badge'
 import { dogApi } from '../../api/dogs'
-import { fetchVaccineReminderSummaryIfEnabled } from '../../utils/vaccine-reminder'
+import { fetchVaccineReminderSummaryWithFeatureCheck } from '../../utils/vaccine-reminder'
 import type { DogVaccineReminderSummary } from '../../domain/vaccine/types'
 import { getLifeStageLabel } from '../../utils/label-mapping'
 import {
@@ -1379,7 +1379,7 @@ async function refreshVaccineReminderBanner() {
     urgentVaccineBanner.value = null
     return
   }
-  const summary = await fetchVaccineReminderSummaryIfEnabled(true)
+  const summary = await fetchVaccineReminderSummaryWithFeatureCheck()
   const firstUrgent = (summary?.dogs || []).find((dog) => dog.needsAttention) || null
   urgentVaccineBanner.value = firstUrgent
 }

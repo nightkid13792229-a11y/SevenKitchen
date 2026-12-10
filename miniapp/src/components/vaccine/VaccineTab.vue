@@ -54,6 +54,7 @@
           :preset-attachments="editorPresetAttachments"
           :quick-products="editorQuickProducts"
           :backfill-mode="editorBackfillMode"
+          :reset-nonce="editorResetNonce"
           :saving="saving"
           :preset-date="editorDate"
           :preset="antibodyPreset"
@@ -77,6 +78,7 @@
         @discard="onScanDiscard"
         @add-manual="onAddManualRecord"
         @fix-row="onScanFixRow"
+        @rescan-page="onRescanPage"
       />
 
       <HealthDocumentScan
@@ -328,6 +330,36 @@ const editorBackfillMode = ref(false)
 const editorDate = ref('')
 const editorFixKey = ref('')
 const editorHeading = ref('记一条接种记录')
+const editorResetNonce = ref(0)
+const promptedSubscribeThisSession = ref(false)
+
+/**
+ * 老板拍板 #4 闭环：在家长刚保存完接种记录、扫完保存、或设好「这次先不打（推迟 30 天）」时，
+ * 若当前已配置微信订阅模板且该狗还没有剩余提醒次数，顺势弹出一次轻确认，
+ * 家长点「开启提醒」即可在微信认可的点击手势里同步拉起订阅授权弹窗。
+ */
+function promptSubscribeIfNeeded(sceneHint: string) {
+  if (
+    !props.dogId ||
+    !activeTemplateId.value ||
+    reminderQuota.value > 0 ||
+    promptedSubscribeThisSession.value
+  ) {
+    return
+  }
+  promptedSubscribeThisSession.value = true
+  uni.showModal({
+    title: '顺便开启微信到期提醒？',
+    content: `${sceneHint}。开启后，下一次疫苗到期前 7 天、当天和逾期时都会通过微信提醒您。`,
+    confirmText: '开启提醒',
+    cancelText: '暂不需要',
+    success: (res) => {
+      if (res.confirm) {
+        void onSubscribeReminder()
+      }
+    },
+  })
+}
 
 function addRecord() {
   editorFixKey.value = ''
@@ -347,12 +379,18 @@ function addRecord() {
 
 const antibodyScanRef = ref<{
   startScan?: () => void
+  startDocumentScan?: () => void
   dismissFailure?: () => void
 } | null>(null)
 
 function addAntibodyTest() {
   scanRef.value?.dismissFailure?.()
   antibodyScanRef.value?.startScan?.()
+}
+
+function startAntibodyDocumentScan() {
+  scanRef.value?.dismissFailure?.()
+  antibodyScanRef.value?.startDocumentScan?.()
 }
 
 function onAntibodyScanned(payload: {
@@ -564,7 +602,9 @@ async function onSaveRecord(
       scanRows.value = scanRows.value.filter((row) => row.key !== editorFixKey.value)
       editorFixKey.value = ''
     }
-    if (!options?.keepOpen) {
+    if (options?.keepOpen) {
+      editorResetNonce.value += 1
+    } else {
       closeEditor()
     }
     uni.showToast({
@@ -572,6 +612,9 @@ async function onSaveRecord(
       icon: options?.keepOpen ? 'none' : 'success',
     })
     await refreshAfterWrite()
+    if (!options?.keepOpen) {
+      promptSubscribeIfNeeded('接种记录已记好')
+    }
   } catch (error: any) {
     uni.showToast({ title: error?.message || '没保存成功，再试一次', icon: 'none' })
   } finally {
@@ -648,6 +691,7 @@ async function onVerifyRecord(record: VaccineRecord) {
 
 const scanRef = ref<{
   startScan?: () => void
+  rescanPage?: (pageIndex: number) => void
   dismissFailure?: () => void
   unconfirmedDraftCount?: () => number
 } | null>(null)
@@ -659,6 +703,10 @@ const lastScanAttachments = ref<string[]>([])
 function startScan() {
   antibodyScanRef.value?.dismissFailure?.()
   scanRef.value?.startScan?.()
+}
+
+function onRescanPage(pageIndex: number) {
+  scanRef.value?.rescanPage?.(pageIndex)
 }
 
 function onScanned(payload: {
@@ -752,6 +800,9 @@ async function onScanSave(rows: VaccineScanRow[], kept: VaccineScanRow[] = []) {
       })
     }
     await refreshAfterWrite()
+    if (saved > 0 && failedRows.length === 0) {
+      promptSubscribeIfNeeded(`已保存 ${saved} 条疫苗记录`)
+    }
   } finally {
     saving.value = false
   }
@@ -810,6 +861,9 @@ async function onIgnoreConfirm(reason: 'NOT_NOW' | 'STOPPED') {
     await vaccineApi.setDecision(props.dogId, step.key, { decision: 'SKIP', reason })
     ignoreStep.value = null
     await refreshAfterWrite()
+    if (reason === 'NOT_NOW') {
+      promptSubscribeIfNeeded('已为您推迟 30 天')
+    }
   } catch (error: any) {
     uni.showToast({ title: error?.message || '没设成功，再试一次', icon: 'none' })
   } finally {
@@ -862,9 +916,22 @@ async function onRemoveAttachment(payload: {
         await vaccineApi.records.update(props.dogId, ownerId, { attachments: rest })
       }
     }
-    const key = extractHealthAttachmentKey(payload.url)
-    if (key) {
-      void dogApi.deleteHealthAttachment('vaccine', key).catch(() => {})
+    const ownerIdSet = new Set(ownerIds)
+    const stillUsedByOtherRecord = records.value.some(
+      (item) =>
+        !(payload.kind === 'record' && ownerIdSet.has(item.id)) &&
+        (item.attachments || []).includes(payload.url),
+    )
+    const stillUsedByOtherTest = tests.value.some(
+      (item) =>
+        !(payload.kind === 'test' && ownerIdSet.has(item.id)) &&
+        (item.attachments || []).includes(payload.url),
+    )
+    if (!stillUsedByOtherRecord && !stillUsedByOtherTest) {
+      const key = extractHealthAttachmentKey(payload.url)
+      if (key) {
+        void dogApi.deleteHealthAttachment('vaccine', key).catch(() => {})
+      }
     }
     uni.showToast({ title: '已删掉', icon: 'success' })
     await refreshAfterWrite()
@@ -898,6 +965,7 @@ defineExpose({
   reload,
   addRecord,
   addAntibodyTest,
+  startAntibodyDocumentScan,
   countUnsaveableDrafts: () => (editorVisible.value ? 1 : 0) + antibodyQueue.value.length,
   unconfirmedDraftCount: () => scanRows.value.length,
   isSaving: () => saving.value,

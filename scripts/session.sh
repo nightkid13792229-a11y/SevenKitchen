@@ -119,7 +119,7 @@ clone_deps() {
   for rel in node_modules backend/node_modules admin-web/node_modules miniapp/node_modules; do
     [ -d "$main_wt/$rel" ] || continue
     [ -e "$wt/$rel" ] && continue
-    info "准备 $rel（APFS 克隆，通常几秒）..."
+    info "准备 ${rel}（APFS 克隆，通常几秒）..."
     if ! cp -cR "$main_wt/$rel" "$wt/$rel" 2>/dev/null; then
       cp -R "$main_wt/$rel" "$wt/$rel"
     fi
@@ -300,18 +300,18 @@ check_staged_files() {
     [ -n "$f" ] || continue
     case "$f" in
       .env|*/.env|*.env.local|*/.env.local|*.env.development|*/.env.development|*.env.bak|*/.env.bak|*.env.ingredient-agent.local)
-        die "拒绝提交环境变量文件：$f（里面可能有密钥/数据库密码）" ;;
+        die "拒绝提交环境变量文件：${f}（里面可能有密钥/数据库密码）" ;;
       node_modules/*|*/node_modules/*)
         die "拒绝提交 node_modules：$f" ;;
       dist/*|*/dist/*)
-        die "拒绝提交构建产物：$f（构建产物不入库）" ;;
+        die "拒绝提交构建产物：${f}（构建产物不入库）" ;;
       .DS_Store|*/.DS_Store)
         die "拒绝提交 .DS_Store：$f" ;;
     esac
     if [ -f "$f" ]; then
       size="$(stat -f%z "$f" 2>/dev/null || stat -c%s "$f" 2>/dev/null || echo 0)"
       if [ "$size" -gt 5242880 ]; then
-        die "文件超过 5MB，拒绝提交：$f（${size} 字节）"
+        die "文件超过 5MB，拒绝提交：${f}（${size} 字节）"
       fi
     fi
   done <<< "$staged"

@@ -125,7 +125,7 @@ export class HealthNotificationController {
     return ApiResponseDto.success(result);
   }
 
-  @Get(':dogId/vaccines/upcoming/notify')
+  @Post(':dogId/vaccines/upcoming/notify')
   @UseGuards(AuthGuard)
   @ApiOperation({
     summary: 'Evaluate upcoming vaccines for this dog and send due reminders',

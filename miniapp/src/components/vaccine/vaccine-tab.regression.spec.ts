@@ -644,21 +644,22 @@ describe('疫苗 · 抗体检测的入口位置（需求 R9：能记录、不主
     expect(list).not.toContain('add-test')
   })
 
-  it('入口与「AI 识别疫苗本」合成**一个主按钮**（左次右主，不丢抗体检测报告入口）', () => {
+  it('底部入口统一为「识别疫苗本 / 报告」与「记一针 / 补老针」，并打通微信 PDF/Word 抗体报告', () => {
     const page = readFileSync(
       resolve(process.cwd(), 'src/pages/dog-profile-health/index.vue'),
       'utf-8',
     )
-    expect(page).toContain("'AI 识别疫苗本'")
-    expect(page).toContain("return '手动记一条'")
+    expect(page).toContain("'识别疫苗本 / 报告'")
+    expect(page).toContain("'记一针 / 补老针'")
     expect(page).toContain("'疫苗本照片（AI 识别）'")
-    // 2026-10-16：抗体检测报告也走 AI 识别（不再是"传张照片、手填"）
-    expect(page).toContain("'抗体检测报告（AI 识别）'")
+    expect(page).toContain("'抗体检测报告照片（AI 识别）'")
+    expect(page).toContain("'微信聊天 PDF / Word 抗体报告（AI 识别）'")
     expect(page).toContain('vaccineSectionRef.value?.addAntibodyTest?.()')
+    expect(page).toContain('vaccineSectionRef.value?.startAntibodyDocumentScan?.()')
     // 疫苗空态提示与底部按钮名称 100% 对齐
     const listTemplate = templateOf(list)
-    expect(listTemplate).toContain('AI 识别疫苗本')
-    expect(listTemplate).toContain('手动记一条')
+    expect(listTemplate).toContain('识别疫苗本 / 报告')
+    expect(listTemplate).toContain('记一针 / 补老针')
     expect(listTemplate).not.toContain('上传疫苗本')
     expect(listTemplate).not.toContain('「记一条」')
   })
@@ -732,7 +733,7 @@ describe('疫苗 · 免疫计划（PlanTimeline，原型 A/B/C/F/I/K）', () => 
     expect(timeline).toContain('vk-plan__when')
     expect(timeline).toContain('vk-plan__kind')
     expect(timeline).toContain('kindTone(step.kind)')
-    // 计划行用**短名 + 不显示第几针**（老板 2026-10-16：标题长的排版很乱）
+    // 计划行用短名 + 保留第 N 针序号（2026-12-10 老板拍板）
     expect(timeline).toContain('stepPlanTitle')
     // 两个层级标识走 status.ts（唯一一份），组件只套 token
     expect(timeline).toContain('stepLayerLabel')
@@ -984,15 +985,45 @@ describe('疫苗 · 2026-12-10 老板拍板五项优化守卫', () => {
     expect(editor).toContain('做了一次抗体检测')
   })
 
-  it('④ 首页/概览/消息中心/日历/微信提醒全链路接通', () => {
+  it('④ 首页/概览/消息中心/日历/微信提醒全链路接通 + 审核整改守卫', () => {
     const home = readFileSync(resolve(process.cwd(), 'src/pages/home/index.vue'), 'utf-8')
     const overview = readFileSync(resolve(process.cwd(), 'src/pages/dog-profile-overview/index.vue'), 'utf-8')
     const messages = readFileSync(resolve(process.cwd(), 'src/pages/messages/index.vue'), 'utf-8')
+    const sharedHealth = readFileSync(resolve(process.cwd(), 'src/pages/shared-health/index.vue'), 'utf-8')
     const card = read('NextCard.vue')
+    const timeline = read('PlanTimeline.vue')
+    const scan = read('ScanConfirm.vue')
+    const editor = read('RecordEditor.vue')
+    const tab = read('VaccineTab.vue')
+
     expect(home).toContain('vaccine-home-banner')
+    expect(home).toContain('fetchVaccineReminderSummaryWithFeatureCheck')
     expect(overview).toContain('dogVaccineAlert')
+    expect(overview).toContain('fetchVaccineReminderSummaryWithFeatureCheck')
     expect(messages).toContain("case 'VACCINE':")
+    expect(messages).toContain('from=messages')
     expect(card).toContain('加进手机日历')
     expect(card).toContain('微信到期提醒')
+
+    // 审核整改 P1 守卫：
+    // 1. 医生分享页展示抗体检测记录
+    expect(sharedHealth).toContain('summary.vaccines.antibodyTests')
+    // 2. 近期安排首屏不再重复顶部下一针
+    expect(timeline).toContain('step.key !== props.nextKey')
+    // 3. 识别核对弹窗支持单张重传、保留未保存行、改名重置分类
+    expect(scan).toContain('重传这一张')
+    expect(scan).toContain("emit('rescan-page'")
+    expect(scan).toContain('existingByKey')
+    expect(scan).toContain('row.components = undefined')
+    // 4. 连续补记确认保存成功后再通过 resetNonce 清空（连照片一起清）+ 上传中拦截 + 备注/抗体数值保留
+    expect(editor).toContain('resetNonce')
+    expect(editor).toContain('照片还在上传，请稍等一下再保存')
+    expect(editor).toContain('antibodyValue')
+    expect(editor).toContain('onNotesInput')
+    // 5. 保存/扫完/推迟 30 天顺势触发微信订阅确认 + 跨类附件引用检查
+    expect(tab).toContain('promptSubscribeIfNeeded')
+    expect(tab).toContain('stillUsedByOtherRecord')
+    expect(tab).toContain('stillUsedByOtherTest')
+    expect(tab).toContain('startAntibodyDocumentScan')
   })
 })

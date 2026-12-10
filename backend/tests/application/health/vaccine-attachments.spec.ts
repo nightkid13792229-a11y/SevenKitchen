@@ -77,6 +77,7 @@ describe('疫苗记录 · 报告原件留档', () => {
       checkupRecord: { count: jest.fn().mockResolvedValue(0) },
       allergyRecord: { count: jest.fn().mockResolvedValue(0) },
       vaccineRecord: { count: jest.fn().mockResolvedValue(0) },
+      antibodyTestRecord: { count: jest.fn().mockResolvedValue(0) },
       dogHealthShareToken: { count: jest.fn().mockResolvedValue(0) },
     };
 
@@ -244,6 +245,7 @@ describe('删记录 · 附件清理', () => {
       checkupRecord: { count: jest.fn().mockResolvedValue(0) },
       allergyRecord: { count: jest.fn().mockResolvedValue(0) },
       vaccineRecord: { count: jest.fn().mockResolvedValue(0) },
+      antibodyTestRecord: { count: jest.fn().mockResolvedValue(0) },
       dogHealthShareToken: { count: jest.fn().mockResolvedValue(0) },
       ...overrides,
     };
@@ -285,6 +287,16 @@ describe('删记录 · 附件清理', () => {
   it('别的记录还挂着同一张图 → 文件留着', async () => {
     const { service, cosService } = build({
       checkupRecord: { count: jest.fn().mockResolvedValue(1) },
+    });
+
+    await service.deleteVaccineRecord('vaccine-1', CUSTOMER_ID);
+
+    expect(cosService.deleteImage).not.toHaveBeenCalled();
+  });
+
+  it('抗体检测记录还挂着同一张图 → 文件留着（防跨表误删底片）', async () => {
+    const { service, cosService } = build({
+      antibodyTestRecord: { count: jest.fn().mockResolvedValue(1) },
     });
 
     await service.deleteVaccineRecord('vaccine-1', CUSTOMER_ID);

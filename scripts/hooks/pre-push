@@ -12,7 +12,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   case "$remote_ref" in
     refs/heads/main|refs/heads/master)
       if [ "$local_sha" = "0000000000000000000000000000000000000000" ]; then
-        echo "✗ 禁止删除 $remote_ref；main 只能通过 session.sh merge 前进" >&2
+        echo "✗ 禁止删除 ${remote_ref}；main 只能通过 session.sh merge 前进" >&2
         exit 1
       fi
       if [ ! -d "$lock" ]; then

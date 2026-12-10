@@ -397,10 +397,11 @@ describe('dog-profile-health · 底部按钮与书签', () => {
   it('返回按钮的文案跟着入口走，不再一律写「返回概览」', () => {
     const page = readPage()
 
-    expect(page).toContain("entrySource.value = from === 'home' || from === 'overview' ? from : 'unknown'")
+    expect(page).toContain("from === 'home' || from === 'overview' || from === 'messages'")
     expect(page).toContain('const HEALTH_ENTRY_LABELS')
-    expect(page).toContain('home: \'返回首页\'')
-    expect(page).toContain('overview: \'返回概览\'')
+    expect(page).toContain("home: '返回首页'")
+    expect(page).toContain("overview: '返回概览'")
+    expect(page).toContain("messages: '返回消息'")
     // 标签写死「返回概览」是这次的病根，不能再出现
     expect(page).not.toContain('secondary-text="返回概览"')
   })
@@ -559,10 +560,11 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     )
 
     expect(page).toContain("return '手动记一条'")
+    expect(page).toContain("return '记一针 / 补老针'")
     expect(page).toContain("return '新增记录'")
     expect(page).toContain("'AI 识别病历'")
     expect(page).toContain("'AI 识别报告'")
-    expect(page).toContain("'AI 识别疫苗本'")
+    expect(page).toContain("'识别疫苗本 / 报告'")
     expect(page).not.toContain('addGuideVisible')
     expect(page).not.toContain('ADD_GUIDE_ITEMS')
     expect(page).not.toContain('你要记什么？')
@@ -586,10 +588,11 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
     expect(page).toContain('recordsSectionRef.value?.startScan?.()')
     expect(page).toContain('recordsSectionRef.value?.startDocumentScan?.()')
-    // 疫苗：左侧开录入卡，右侧打开疫苗本/抗体报告选择
+    // 疫苗：左侧开录入卡，右侧打开疫苗本/抗体报告/PDF-Word选择
     expect(page).toContain('vaccineSectionRef.value?.addRecord?.()')
     expect(page).toContain('vaccineSectionRef.value?.startScan?.()')
     expect(page).toContain('vaccineSectionRef.value?.addAntibodyTest?.()')
+    expect(page).toContain('vaccineSectionRef.value?.startAntibodyDocumentScan?.()')
     // 过敏已不在这个页面
     expect(page).not.toContain("activeHealthTab.value === 'allergy'")
     // 体重：保持单一「新增记录」按钮，打开输入块 + 光标进输入框
@@ -602,13 +605,16 @@ describe('dog-profile-health · 新增记录直接路由', () => {
 
     expect(page).toContain('uni.showActionSheet({')
     expect(page).toContain("['从相册选照片（AI 识别）', '从微信聊天选 PDF / Word 文档（AI 识别）']")
-    expect(page).toContain("['疫苗本照片（AI 识别）', '抗体检测报告（AI 识别）']")
+    expect(page).toContain("'疫苗本照片（AI 识别）'")
+    expect(page).toContain("'抗体检测报告照片（AI 识别）'")
+    expect(page).toContain("'微信聊天 PDF / Word 抗体报告（AI 识别）'")
     expect(page).not.toContain('上传疫苗本图片')
     expect(page).not.toContain('拍疫苗本')
     expect(page).not.toContain('拍照')
     expect(page).toContain("'AI 识别病历'")
     expect(page).toContain("'AI 识别报告'")
-    expect(page).toContain("'AI 识别疫苗本'")
+    expect(page).toContain("'识别疫苗本 / 报告'")
+    expect(page).toContain("return '记一针 / 补老针'")
     expect(page).toContain("return '手动记一条'")
     expect(page).not.toContain("['拍检测报告，AI 识别', '手动点选 / 手输']")
     expect(page).toContain('recordsSectionRef.value?.addRecord?.()')

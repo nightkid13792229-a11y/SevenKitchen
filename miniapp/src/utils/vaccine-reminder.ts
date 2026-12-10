@@ -1,10 +1,13 @@
 import { vaccineApi } from '../api/vaccines'
+import { fetchVaccineFeatureFlag } from './vaccine-feature'
 import type {
   DogVaccineReminderSummary,
   VaccineReminderSummaryResponse,
   VaccineStep,
 } from '../domain/vaccine/types'
 import { dateParts } from '../domain/vaccine/status'
+
+const DAY_SECONDS = 24 * 3600
 
 /**
  * 按总开关受控拉取疫苗提醒摘要：
@@ -23,6 +26,15 @@ export async function fetchVaccineReminderSummaryIfEnabled(
   }
 }
 
+/**
+ * 先问总开关再拉提醒摘要（供首页、爱犬概览页等自身未维护开关状态的页面调用）：
+ * 紧急关闭疫苗板块时，保证首页和概览页零疫苗提醒请求。
+ */
+export async function fetchVaccineReminderSummaryWithFeatureCheck(): Promise<VaccineReminderSummaryResponse | null> {
+  const flag = await fetchVaccineFeatureFlag()
+  return fetchVaccineReminderSummaryIfEnabled(flag.enabled)
+}
+
 /** 取某只狗的提醒摘要项（不存在回 null） */
 export function findDogVaccineReminder(
   summary: VaccineReminderSummaryResponse | null | undefined,
@@ -30,6 +42,62 @@ export function findDogVaccineReminder(
 ): DogVaccineReminderSummary | null {
   if (!summary?.enabled || !dogId) return null
   return (summary.dogs || []).find((item) => item.dogId === dogId) || null
+}
+
+/** 计算写入手机日历的起止时间与提前提醒秒数（已逾期/过去的日期自动顺延到明天上午9点，避免日历不响） */
+export function resolvePhoneCalendarTiming(
+  targetDate: string,
+  nowMs: number = Date.now(),
+): { startTime: number; endTime: number; alarmOffset: number; toastText: string } | null {
+  const parts = dateParts(targetDate)
+  if (!parts.y) return null
+
+  const plannedStartMs = Date.UTC(
+    Number(parts.y),
+    Number(parts.m) - 1,
+    Number(parts.d),
+    1, // UTC 01:00 = 北京时间 09:00
+    0,
+    0,
+  )
+
+  // 若目标时间早于当前时刻（如已逾期多日/去年旧窗口），改设到明天北京时间 09:00 并提前 1 小时提醒
+  if (plannedStartMs <= nowMs) {
+    const bjNow = new Date(nowMs + 8 * 3600 * 1000)
+    const tomorrowStartMs = Date.UTC(
+      bjNow.getUTCFullYear(),
+      bjNow.getUTCMonth(),
+      bjNow.getUTCDate() + 1,
+      1, // UTC 01:00 = 北京时间 09:00
+      0,
+      0,
+    )
+    const startTime = Math.floor(tomorrowStartMs / 1000)
+    return {
+      startTime,
+      endTime: startTime + 3600,
+      alarmOffset: 3600,
+      toastText: '已加入手机日历（明天上午9点提醒）',
+    }
+  }
+
+  const startTime = Math.floor(plannedStartMs / 1000)
+  const secondsUntil = Math.floor((plannedStartMs - nowMs) / 1000)
+  if (secondsUntil >= 3 * DAY_SECONDS) {
+    return {
+      startTime,
+      endTime: startTime + 3600,
+      alarmOffset: 3 * DAY_SECONDS,
+      toastText: '已加入手机日历（提前3天提醒）',
+    }
+  }
+
+  return {
+    startTime,
+    endTime: startTime + 3600,
+    alarmOffset: Math.min(3600, Math.max(0, secondsUntil)),
+    toastText: '已加入手机日历（当天上午9点提醒）',
+  }
 }
 
 /**
@@ -52,24 +120,14 @@ export function addVaccineToPhoneCalendar(input: {
     }
 
     const targetDate = input.step.titer?.nextReviewAt || input.step.windowStart
-    const parts = dateParts(targetDate)
-    if (!parts.y) {
+    const timing = resolvePhoneCalendarTiming(targetDate)
+    if (!timing) {
       uni.showToast({ title: '暂无可添加的接种日期', icon: 'none' })
       resolve(false)
       return
     }
 
-    // 北京时间当天上午 09:00（秒级时间戳）
-    const startMs = Date.UTC(
-      Number(parts.y),
-      Number(parts.m) - 1,
-      Number(parts.d),
-      1, // UTC 01:00 = 北京时间 09:00
-      0,
-      0,
-    )
-    const startTime = Math.floor(startMs / 1000)
-    const endTime = startTime + 3600
+    const { startTime, endTime, alarmOffset, toastText } = timing
 
     const petName = input.dogName ? `${input.dogName}` : '狗狗'
     const kindName = input.step.kindShort || input.step.kindLabel || '疫苗'
@@ -93,10 +151,9 @@ export function addVaccineToPhoneCalendar(input: {
       endTime,
       description: descParts.join('\n'),
       alarm: true,
-      // 提前 3 天提醒（单位：秒）
-      alarmOffset: 3 * 24 * 3600,
+      alarmOffset,
       success: () => {
-        uni.showToast({ title: '已加入手机日历（提前3天提醒）', icon: 'none' })
+        uni.showToast({ title: toastText, icon: 'none' })
         resolve(true)
       },
       fail: (err: any) => {
@@ -125,7 +182,10 @@ export function requestVaccineSubscribe(input: {
     const templateId = String(input.templateId || '').trim()
     if (!templateId || !input.dogId) {
       if (!input.silent) {
-        uni.showToast({ title: '已开启站内到期提醒（可在消息中心查看）', icon: 'none' })
+        uni.showToast({
+          title: '暂未开通微信推送，站内到期提醒默认已开启（可在消息中心查看）',
+          icon: 'none',
+        })
       }
       resolve({ accepted: false })
       return
@@ -134,7 +194,7 @@ export function requestVaccineSubscribe(input: {
     const requestSubscribe = (uni as any).requestSubscribeMessage
     if (typeof requestSubscribe !== 'function') {
       if (!input.silent) {
-        uni.showToast({ title: '站内到期提醒已开启', icon: 'none' })
+        uni.showToast({ title: '当前环境不支持微信订阅，站内提醒默认已开启', icon: 'none' })
       }
       resolve({ accepted: false })
       return

@@ -1823,19 +1823,18 @@ export const VACCINE_DISAMBIGUATION_PRESETS: VaccineDisambiguationPreset[] = [
   {
     id: 'lepto-single',
     title: '单支钩端螺旋体疫苗',
-    subtitle: '常见如宠必威乐必威、宠必威钩端四价',
+    subtitle: '常见如宠必威乐必妥',
     components: ['lepto'],
   },
 ];
 
-const POPULAR_PRODUCT_NAMES = new Set([
+export const POPULAR_PRODUCT_NAMES = new Set([
   '卫佳伍',
   '卫佳捌',
   '宠必威优免康',
   '瑞比克',
   '宠必威锐必威',
-  '宠必威乐必威',
-  '宠必威钩端四价',
+  '宠必威乐必妥',
 ]);
 
 function deriveProductCategoryGroup(

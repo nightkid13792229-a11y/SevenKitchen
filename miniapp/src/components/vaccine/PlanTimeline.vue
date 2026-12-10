@@ -13,6 +13,9 @@
     </view>
 
     <view v-if="plan.length > 0" class="vk-plan__card">
+      <text v-if="visibleSteps.length === 0" class="vk-plan__only-top">
+        当前待办见上方卡片，其余安排可展开查看。
+      </text>
       <view
         v-for="(step, index) in visibleSteps"
         :key="step.key"
@@ -169,14 +172,18 @@ const ignoredSheetOpen = ref(false)
 const today = computed(() => todayDateText())
 
 /**
- * 首屏只保留 60 天内近期安排（最多 3 条）；若全是远期/已完成，则展示最近 2 条。
+ * 首屏只保留「顶部下一针之外」的 60 天内近期安排（最多 3 条），避免与顶部卡片重复展示同一针；
+ * 若其余全是远期/已完成，则展示最近 2 条；点展开查看完整免疫时间表（含当前针）。
  * 保持后端原有顺序，不做任何重排。
  */
 const nearSteps = computed(() => {
   const all = plan.value
-  const near = all.filter((step) => isStepNearWindow(step, today.value, 60))
+  const others = props.nextKey
+    ? all.filter((step) => step.key !== props.nextKey)
+    : all
+  const near = others.filter((step) => isStepNearWindow(step, today.value, 60))
   if (near.length > 0) return near.slice(0, 3)
-  return all.slice(0, 2)
+  return others.slice(0, 2)
 })
 
 const canFold = computed(() => plan.value.length > nearSteps.value.length)
@@ -271,6 +278,13 @@ function layerLabel(layer: VaccineLayer) {
   border: 1px solid $vk-card-border;
   border-radius: $vk-card-radius;
   padding: 4rpx 24rpx 8rpx;
+}
+
+.vk-plan__only-top {
+  display: block;
+  padding: 18rpx 4rpx 8rpx;
+  font-size: $vk-font-sub;
+  color: $vk-text-muted;
 }
 
 .vk-plan__row--far .vk-plan__step {

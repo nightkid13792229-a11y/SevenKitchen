@@ -76,10 +76,22 @@
           <text class="section__title">疫苗</text>
           <!-- 2026-10-16：原来这里按记录上人工填的"下次到期日"显示「即将到期」。
                那个字段整个不用了（疫苗的下一次由免疫计划算），后端也不再返回 upcoming。 -->
-          <view v-if="summary.vaccines.latest.length === 0" class="section__empty">没有疫苗记录</view>
+          <view
+            v-if="summary.vaccines.latest.length === 0 && (!summary.vaccines.antibodyTests || summary.vaccines.antibodyTests.length === 0)"
+            class="section__empty"
+          >没有疫苗记录</view>
           <view v-for="item in summary.vaccines.latest" :key="item.id" class="row">
             <text class="row__head">{{ item.date }}</text>
             <text class="row__title">{{ item.name }}</text>
+          </view>
+          <view
+            v-for="test in summary.vaccines.antibodyTests || []"
+            :key="`ab-${test.id}`"
+            class="row"
+          >
+            <text class="row__head">{{ test.date }} · 抗体检测</text>
+            <text class="row__title">{{ test.targetsLabel }}：{{ test.resultLabel }}</text>
+            <text v-if="test.valueText" class="row__detail">检测数值：{{ test.valueText }}</text>
           </view>
         </view>
 

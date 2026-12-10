@@ -43,6 +43,12 @@ export interface GlobalConfig {
   diySheetHeaderBgImageUrl: string | null;
   paymentTimeoutMinutes: number;
   equipmentRecommendations: EquipmentRecommendation[] | null;
+  /** 疫苗板块总开关（关闭后小程序隐藏疫苗板块并停止提醒） */
+  vaccineFeatureEnabled?: boolean;
+  /** 疫苗板块关闭时展示给顾客的说明文案 */
+  vaccineFeatureNotice?: string | null;
+  /** 疫苗到期微信订阅消息模板编号（留空时回退环境变量或鲜食排期模板） */
+  wechatTemplateVaccineReminder?: string | null;
 }
 
 export interface EquipmentRecommendation {

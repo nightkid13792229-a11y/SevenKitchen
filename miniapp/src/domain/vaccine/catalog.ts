@@ -180,7 +180,7 @@ export const VACCINE_DISAMBIGUATION_FALLBACK: VaccineDisambiguationPreset[] = [
   {
     id: 'lepto-single',
     title: '单支钩端螺旋体疫苗',
-    subtitle: '常见如宠必威乐必威、宠必威钩端四价',
+    subtitle: '常见如宠必威乐必妥',
     components: ['lepto'],
   },
 ]

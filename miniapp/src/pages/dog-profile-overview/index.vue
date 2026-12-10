@@ -689,7 +689,7 @@ import {
   formatWeightEcho,
 } from '../../utils/weight-unit'
 import {
-  fetchVaccineReminderSummaryIfEnabled,
+  fetchVaccineReminderSummaryWithFeatureCheck,
   findDogVaccineReminder,
 } from '../../utils/vaccine-reminder'
 import type { DogVaccineReminderSummary } from '../../domain/vaccine/types'
@@ -2238,7 +2238,7 @@ function goToHealthProfile() {
 }
 
 async function loadDogVaccineAlert(targetDogId: string) {
-  const summary = await fetchVaccineReminderSummaryIfEnabled(true)
+  const summary = await fetchVaccineReminderSummaryWithFeatureCheck()
   const item = findDogVaccineReminder(summary, targetDogId)
   dogVaccineAlert.value = item?.needsAttention ? item : null
 }

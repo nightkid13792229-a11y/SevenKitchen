@@ -174,6 +174,20 @@
             </view>
             <text v-if="uploadingPhoto" class="vk-editor__hint">正在上传…</text>
           </view>
+
+          <!-- 备注（选填：医院名、接种后反应等，查看/编辑已有记录也能看到） -->
+          <view class="vk-editor__block">
+            <text class="vk-editor__label">备注（选填）</text>
+            <view class="vk-editor__field">
+              <input
+                class="vk-editor__input"
+                :value="notes"
+                placeholder="可记医院名、接种反应等（选填）"
+                placeholder-class="vk-editor__ph"
+                @input="onNotesInput"
+              />
+            </view>
+          </view>
         </template>
 
         <!-- ② 抗体检测模式 -->
@@ -251,6 +265,31 @@
             </view>
             <text v-if="antibodyHint" class="vk-editor__hint">{{ antibodyHint }}</text>
           </view>
+
+          <!-- 报告上的滴度数值与单位（选填；识别结果自动带入，原样留档不设合格线） -->
+          <view class="vk-editor__block">
+            <text class="vk-editor__label">报告数值与单位（选填，照抄报告即可）</text>
+            <view class="vk-editor__pair">
+              <view class="vk-editor__field vk-editor__field--half">
+                <input
+                  class="vk-editor__input"
+                  :value="antibodyValue"
+                  placeholder="如 S5 / 1:128 / 2.4"
+                  placeholder-class="vk-editor__ph"
+                  @input="onAntibodyValueInput"
+                />
+              </view>
+              <view class="vk-editor__field vk-editor__field--half">
+                <input
+                  class="vk-editor__input"
+                  :value="antibodyUnit"
+                  placeholder="单位（如 IU/mL）"
+                  placeholder-class="vk-editor__ph"
+                  @input="onAntibodyUnitInput"
+                />
+              </view>
+            </view>
+          </view>
         </template>
 
         <text v-if="errorText" class="vk-editor__error">{{ errorText }}</text>
@@ -320,6 +359,8 @@ const props = withDefaults(defineProps<{
   quickProducts?: string[]
   /** 补记老针模式：日期默认留空避免误记为今天 + 支持保存并继续补下一针 */
   backfillMode?: boolean
+  /** 父组件在确认保存成功后递增，触发连续补记表单安全重置（保存失败时不清空） */
+  resetNonce?: number
   preset?: {
     testedAt: string
     target: 'CORE' | 'RABIES'
@@ -343,6 +384,7 @@ const props = withDefaults(defineProps<{
   presetAttachments: () => [],
   quickProducts: () => [],
   backfillMode: false,
+  resetNonce: 0,
   preset: null,
   saving: false,
 })
@@ -365,9 +407,19 @@ const errorText = ref('')
 const advancedComponentsOpen = ref(false)
 const target = ref<AntibodyTarget>('CORE')
 const result = ref<AntibodyResult>('UNKNOWN')
+const antibodyValue = ref('')
+const antibodyUnit = ref('')
 const reportPhotos = ref<string[]>([])
 const recordPhotos = ref<string[]>([])
 const uploadingPhoto = ref(false)
+
+const DEFAULT_MANUAL_QUICK_PRODUCTS = [
+  '卫佳伍',
+  '卫佳捌',
+  '宠必威优免康',
+  '瑞比克',
+  '宠必威锐必威',
+]
 
 const MAX_REPORT_PHOTOS = 6
 
@@ -399,10 +451,17 @@ const productHint = computed(() => {
 
 const isAliasInput = computed(() => isGenericComboAlias(name.value))
 
-/** 快捷点选列表：把计划推荐产品映射上大白话副标，家长 1 秒点选真实打的那支 */
+/** 快捷点选列表：优先展示计划推荐产品；空录入/补记时展示常见高频苗，家长 1 秒点选 */
 const quickPickChoices = computed(() => {
-  const names = (props.quickProducts || []).filter(Boolean)
-  if (names.length === 0) return []
+  const specified = (props.quickProducts || []).filter(Boolean)
+  const fallbackNames =
+    specified.length > 0
+      ? specified
+      : (props.products || [])
+          .filter((p) => p.popular && p.recommendable !== false)
+          .map((p) => p.name)
+  const names =
+    fallbackNames.length > 0 ? fallbackNames : DEFAULT_MANUAL_QUICK_PRODUCTS
   const seen = new Set<string>()
   const out: { name: string; hint: string }[] = []
   for (const raw of names) {
@@ -489,6 +548,8 @@ function resetForOpen() {
         ? test.targets[0]
         : (preset?.target || 'CORE')
     result.value = test?.result || preset?.result || 'UNKNOWN'
+    antibodyValue.value = String(test?.value ?? preset?.value ?? '')
+    antibodyUnit.value = String(test?.unit ?? preset?.unit ?? '')
     return
   }
 
@@ -528,6 +589,23 @@ watch(
   { immediate: true },
 )
 
+// 连续补记只有在父组件确认保存成功后递增 resetNonce 才清空表单与照片（保存失败保留现场不丢字）
+watch(
+  () => props.resetNonce,
+  (next, prev) => {
+    if (!props.visible || !next || next === prev) return
+    name.value = ''
+    date.value = ''
+    components.value = []
+    notes.value = ''
+    recordPhotos.value = []
+    pickerOpen.value = false
+    keyword.value = ''
+    advancedComponentsOpen.value = false
+    errorText.value = ''
+  },
+)
+
 function switchMode(nextMode: 'record' | 'antibody') {
   if (activeMode.value === nextMode) return
   activeMode.value = nextMode
@@ -540,6 +618,18 @@ function switchMode(nextMode: 'record' | 'antibody') {
 function onNameInput(event: any) {
   name.value = String(event?.detail?.value || '')
   errorText.value = ''
+}
+
+function onNotesInput(event: any) {
+  notes.value = String(event?.detail?.value || '')
+}
+
+function onAntibodyValueInput(event: any) {
+  antibodyValue.value = String(event?.detail?.value || '')
+}
+
+function onAntibodyUnitInput(event: any) {
+  antibodyUnit.value = String(event?.detail?.value || '')
 }
 
 function onKeywordInput(event: any) {
@@ -684,13 +774,19 @@ function buildRecordPayload(): VaccineRecordPayload | null {
     productVerified: true,
   }
   if (components.value.length > 0) payload.components = [...components.value]
-  if (notes.value) payload.notes = notes.value
+  const trimmedNotes = notes.value.trim()
+  if (trimmedNotes) payload.notes = trimmedNotes
+  else if (props.record?.id) payload.notes = ''
   if (recordPhotos.value.length > 0) payload.attachments = [...recordPhotos.value]
   return payload
 }
 
 function onSave() {
   if (props.saving) return
+  if (uploadingPhoto.value) {
+    errorText.value = '照片还在上传，请稍等一下再保存'
+    return
+  }
   if (!date.value) {
     errorText.value = isRecordMode.value ? '选一下接种日期' : '选一下检测日期'
     return
@@ -700,10 +796,14 @@ function onSave() {
     return
   }
   if (!isRecordMode.value) {
+    const trimmedVal = antibodyValue.value.trim()
+    const trimmedUnit = antibodyUnit.value.trim()
     const payload: AntibodyTestPayload = {
       testedAt: date.value,
       targets: [target.value],
       result: result.value,
+      ...(trimmedVal ? { value: trimmedVal } : props.test?.id ? { value: '' } : {}),
+      ...(trimmedUnit ? { unit: trimmedUnit } : props.test?.id ? { unit: '' } : {}),
       ...(reportPhotos.value.length > 0 ? { attachments: [...reportPhotos.value] } : {}),
     }
     emit('save-test', payload, String(props.test?.id || ''))
@@ -717,14 +817,14 @@ function onSave() {
 
 function onSaveAndContinue() {
   if (props.saving) return
+  if (uploadingPhoto.value) {
+    errorText.value = '照片还在上传，请稍等一下再保存'
+    return
+  }
   const payload = buildRecordPayload()
   if (!payload) return
+  // 不提前清空：等父组件确认保存成功后通过 resetNonce 一起清空文字与照片，保存失败不丢用户输入
   emit('save-record', payload, '', { keepOpen: true })
-  // 清空当前条目，方便连续补记上一本老针
-  name.value = ''
-  date.value = ''
-  components.value = []
-  errorText.value = ''
 }
 
 function onRemove() {
@@ -809,6 +909,16 @@ function onCancel() {
 
 .vk-editor__block {
   margin-bottom: 20rpx;
+}
+
+.vk-editor__pair {
+  display: flex;
+  gap: 12rpx;
+}
+
+.vk-editor__field--half {
+  flex: 1;
+  min-width: 0;
 }
 
 .vk-editor__label {

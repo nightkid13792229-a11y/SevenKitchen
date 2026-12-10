@@ -228,7 +228,7 @@ collab_lock_status() {
       note="已占用 ${age}s"
     fi
     if collab_lock_is_stale "$dir"; then
-      note="$note，已过期（下次获取会自动清理）"
+      note="${note}，已过期（下次获取会自动清理）"
     fi
     printf '  - %-18s %s\n' "$resource" "${task:-（未知任务）}"
     printf '    分支 %s，开始 %s，%s\n' "${branch:-?}" "${started:-?}" "${note:-?}"

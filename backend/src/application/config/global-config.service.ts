@@ -130,6 +130,8 @@ export class GlobalConfigService {
         (config as any).diySheetHeaderBgImageUrl ?? null,
       vaccineFeatureEnabled: (config as any).vaccineFeatureEnabled ?? true,
       vaccineFeatureNotice: (config as any).vaccineFeatureNotice ?? null,
+      wechatTemplateVaccineReminder:
+        (config as any).wechatTemplateVaccineReminder ?? null,
       healthExtractionDailyLimit: this.normalizeDailyLimit(
         (config as any).healthExtractionDailyLimit,
       ),
@@ -236,6 +238,8 @@ export class GlobalConfigService {
       vaccineFeatureEnabled: boolean;
       /** 关掉时给顾客看的一句话；传空串 = 清掉 */
       vaccineFeatureNotice: string | null;
+      /** 疫苗到期微信订阅消息模板编号；传空串 = 清掉 */
+      wechatTemplateVaccineReminder: string | null;
       /** 识别每日上限（B5）；0 = 不限量 */
       healthExtractionDailyLimit: number;
       /** 15天装周期折扣率（0.50–1.00，默认 0.98） */
@@ -349,6 +353,14 @@ export class GlobalConfigService {
       updateData.vaccineFeatureNotice = notice || null;
     }
 
+    if (dto.wechatTemplateVaccineReminder !== undefined) {
+      const templateId = String(dto.wechatTemplateVaccineReminder ?? '').trim();
+      if (templateId.length > 120) {
+        throw new BadRequestException('疫苗提醒微信模板编号不能超过 120 个字符');
+      }
+      updateData.wechatTemplateVaccineReminder = templateId || null;
+    }
+
     if (dto.healthExtractionDailyLimit !== undefined) {
       const limit = Number(dto.healthExtractionDailyLimit);
       // 上限必须是 0~100000 的整数：0 = 不限量；负数没有意义（防呆）
@@ -447,6 +459,8 @@ export class GlobalConfigService {
         (config as any).diySheetHeaderBgImageUrl ?? null,
       vaccineFeatureEnabled: (config as any).vaccineFeatureEnabled ?? true,
       vaccineFeatureNotice: (config as any).vaccineFeatureNotice ?? null,
+      wechatTemplateVaccineReminder:
+        (config as any).wechatTemplateVaccineReminder ?? null,
       healthExtractionDailyLimit: this.normalizeDailyLimit(
         (config as any).healthExtractionDailyLimit,
       ),
@@ -492,6 +506,7 @@ export class GlobalConfigService {
       // 疫苗板块的应急开关（B4）：默认开 —— 没人动过它时，线上行为与加这一列之前一致
       vaccineFeatureEnabled: true,
       vaccineFeatureNotice: null,
+      wechatTemplateVaccineReminder: null,
       // 识别每日上限（B5）：默认 500 次/天
       healthExtractionDailyLimit: DEFAULT_HEALTH_EXTRACTION_DAILY_LIMIT,
       cycle15DiscountRate: DEFAULT_CYCLE_15_DISCOUNT_RATE,

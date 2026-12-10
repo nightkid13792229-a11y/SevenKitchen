@@ -11,19 +11,46 @@
       </view>
 
       <scroll-view class="vk-scan__scroll" scroll-y>
-        <!-- 已拍照片缩略图条：随时点图放大核对疫苗本 -->
-        <view v-if="photoUrls.length > 0" class="vk-scan__photos-wrap">
+        <!-- 已拍照片缩略图条：随时点图放大核对疫苗本，识别失败/模糊页支持单张重传 -->
+        <view v-if="scanPages.length > 0" class="vk-scan__photos-wrap">
           <text class="vk-scan__photos-label">上传的疫苗本（点图放大对照）</text>
           <scroll-view class="vk-scan__photos" scroll-x>
             <view class="vk-scan__photos-row">
-              <image
-                v-for="(url, pIdx) in photoUrls"
-                :key="`${url}-${pIdx}`"
-                class="vk-scan__photo"
-                :src="url"
-                mode="aspectFill"
-                @tap="previewUploaded(pIdx)"
-              />
+              <view
+                v-for="(page, pIdx) in scanPages"
+                :key="`${page.path || page.index}-${pIdx}`"
+                class="vk-scan__photo-card"
+                :class="{
+                  'vk-scan__photo-card--fail': page.status === 'empty' || page.status === 'error',
+                }"
+              >
+                <view class="vk-scan__photo-box" @tap="previewUploaded(pIdx)">
+                  <image
+                    v-if="page.path"
+                    class="vk-scan__photo"
+                    :src="page.path"
+                    mode="aspectFill"
+                  />
+                  <view v-else class="vk-scan__photo vk-scan__photo--doc">
+                    <text class="vk-scan__photo-doc-icon">📄</text>
+                  </view>
+                  <text
+                    class="vk-scan__photo-badge"
+                    :class="{
+                      'vk-scan__photo-badge--ok': page.status === 'ok',
+                      'vk-scan__photo-badge--fail': page.status === 'empty' || page.status === 'error',
+                    }"
+                  >{{ page.status === 'ok' ? '✓' : page.status === 'empty' ? '✗' : '！' }}</text>
+                </view>
+                <text class="vk-scan__photo-status">
+                  {{ page.status === 'ok' ? (page.label || `第${page.index}页`) : page.status === 'empty' ? '没读到字' : '识别失败' }}
+                </text>
+                <text
+                  v-if="page.canRescan && (page.status === 'empty' || page.status === 'error')"
+                  class="vk-scan__photo-retry"
+                  @tap.stop="onRescanPage(page.index - 1)"
+                >重传这一张</text>
+              </view>
             </view>
           </scroll-view>
         </view>
@@ -139,8 +166,10 @@ import {
   VACCINE_DISAMBIGUATION_FALLBACK,
   findCatalogProduct,
   isRabiesName,
+  scanRowReview,
 } from '../../domain/vaccine/catalog'
 import { formatFullDate } from '../../domain/vaccine/status'
+import { todayDateText } from '../../utils/date'
 
 const props = withDefaults(defineProps<{
   drafts: VaccineScanRow[]
@@ -163,19 +192,43 @@ const disambiguationList = computed(() =>
     : VACCINE_DISAMBIGUATION_FALLBACK,
 )
 
-const photoUrls = computed(() => {
-  const fromPages = (props.scanMeta?.pageOutcomes || [])
-    .map((p) => String(p.path || ''))
-    .filter(Boolean)
-  if (fromPages.length > 0) return fromPages
+interface ScanPageThumb {
+  index: number
+  path: string
+  status: 'ok' | 'empty' | 'error'
+  label: string
+  canRescan: boolean
+}
+
+const scanPages = computed<ScanPageThumb[]>(() => {
+  const outcomes = props.scanMeta?.pageOutcomes || []
+  if (outcomes.length > 0) {
+    return outcomes.map((p, idx) => ({
+      index: Number(p.index || idx + 1),
+      path: String(p.path || ''),
+      status: p.status === 'empty' || p.status === 'error' ? p.status : 'ok',
+      label: String(p.label || ''),
+      canRescan: Boolean(p.path),
+    }))
+  }
   const fromRows = new Set<string>()
   for (const row of rows.value) {
     for (const url of row.attachments || []) {
       if (url) fromRows.add(url)
     }
   }
-  return [...fromRows]
+  return [...fromRows].map((url, idx) => ({
+    index: idx + 1,
+    path: url,
+    status: 'ok' as const,
+    label: `第${idx + 1}页`,
+    canRescan: false,
+  }))
 })
+
+const photoUrls = computed(() =>
+  scanPages.value.map((p) => p.path).filter(Boolean),
+)
 
 const scanWarnings = computed(() =>
   (props.scanMeta?.warnings || []).filter(Boolean),
@@ -186,19 +239,33 @@ const emit = defineEmits<{
   (event: 'discard'): void
   (event: 'add-manual'): void
   (event: 'fix-row', row: VaccineScanRow, index: number): void
+  (event: 'rescan-page', pageIndex: number): void
 }>()
 
 const rows = ref<VaccineScanRow[]>([])
 const keptKeys = ref<string[]>([])
 
+/**
+ * 同步父组件草稿列表时保留当前页面上「尚未保存的其他行」的手工编辑
+ * （防止点第 1 行「去补全这一条」保存删掉第 1 行后，把第 2 行刚改好的名称/日期抹回旧值）。
+ */
 watch(
   () => props.drafts,
   (next) => {
+    const existingByKey = new Map(rows.value.map((row) => [row.key, row]))
     const kept = rows.value.filter((row) => keptKeys.value.indexOf(row.key) >= 0)
     const keptOnPage = kept.map((row) => row.key)
     const incoming = (next || [])
       .filter((row) => keptOnPage.indexOf(row.key) < 0)
-      .map((row) => ({ ...row }))
+      .map((row) => {
+        const prev = existingByKey.get(row.key)
+        if (!prev) return { ...row }
+        return {
+          ...prev,
+          error: row.error,
+          attachments: row.attachments ?? prev.attachments,
+        }
+      })
     rows.value = [...incoming, ...kept.map((row) => ({ ...row }))]
   },
   { immediate: true, deep: true },
@@ -230,15 +297,34 @@ function applyRowPreset(index: number, components: string[]) {
 }
 
 function previewUploaded(index: number) {
+  const target = scanPages.value[index]?.path
   const urls = photoUrls.value
   if (urls.length === 0) return
-  uni.previewImage({ urls, current: urls[index] || urls[0] })
+  uni.previewImage({ urls, current: target || urls[0] })
+}
+
+function onRescanPage(pageIndex: number) {
+  if (props.saving || pageIndex < 0) return
+  emit('rescan-page', pageIndex)
 }
 
 function onNameInput(index: number, event: any) {
   const row = rows.value[index]
   if (!row) return
-  row.name = String(event?.detail?.value || '')
+  const nextName = String(event?.detail?.value || '')
+  if (nextName === row.name) return
+  row.name = nextName
+  // 改了疫苗名称后，清空此前手动点选的大白话成分并重新判定是否需要核对，避免张冠李戴
+  row.components = undefined
+  row.verified = false
+  row.error = ''
+  const review = scanRowReview(
+    { name: row.name, date: row.date },
+    props.products || [],
+    todayDateText(),
+  )
+  row.needsReview = review.needsReview
+  row.reason = review.reason
 }
 
 function onDateChange(index: number, event: any) {
@@ -404,6 +490,31 @@ function onSave() {
 .vk-scan__photos-row {
   display: inline-flex;
   gap: 12rpx;
+  align-items: flex-start;
+}
+
+.vk-scan__photo-card {
+  width: 132rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6rpx;
+  padding: 8rpx;
+  border-radius: 16rpx;
+  border: 1px solid $vk-card-border;
+  background: $vk-card-bg;
+  flex-shrink: 0;
+}
+
+.vk-scan__photo-card--fail {
+  border-color: $vk-danger;
+  background: $vk-over-bg;
+}
+
+.vk-scan__photo-box {
+  position: relative;
+  width: 112rpx;
+  height: 112rpx;
 }
 
 .vk-scan__photo {
@@ -412,6 +523,59 @@ function onSave() {
   border-radius: 14rpx;
   background: $vk-page-bg;
   flex-shrink: 0;
+}
+
+.vk-scan__photo--doc {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vk-scan__photo-doc-icon {
+  font-size: 40rpx;
+}
+
+.vk-scan__photo-badge {
+  position: absolute;
+  top: 6rpx;
+  right: 6rpx;
+  min-width: 30rpx;
+  height: 30rpx;
+  line-height: 30rpx;
+  text-align: center;
+  border-radius: 999rpx;
+  font-size: 18rpx;
+  font-weight: 700;
+  color: $vk-white;
+  background: $vk-text-faint;
+}
+
+.vk-scan__photo-badge--ok {
+  background: $vk-brand;
+}
+
+.vk-scan__photo-badge--fail {
+  background: $vk-danger;
+}
+
+.vk-scan__photo-status {
+  width: 100%;
+  text-align: center;
+  font-size: 19rpx;
+  color: $vk-text-muted;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vk-scan__photo-retry {
+  font-size: 20rpx;
+  font-weight: 700;
+  color: $vk-danger;
+  padding: 4rpx 10rpx;
+  border-radius: 999rpx;
+  background: $vk-card-bg;
+  border: 1px solid $vk-danger;
 }
 
 .vk-scan__alert {

@@ -710,13 +710,13 @@ describe('选文档上传（PDF / Word，2026-10-08）', () => {
       'utf-8',
     )
 
-    // 就诊/体检/过敏三类仍然可以从底部选"PDF / Word 文档"
+    // 就诊/体检/疫苗抗体报告都可以从底部选"PDF / Word 文档"
     expect(records).toContain('function startDocumentScan()')
-    // 疫苗侧没有这条路（原型只有两个明面按钮，且疫苗本是纸质小本）——
-    // 见 vaccine-tab.regression.spec.ts 里的说明
-    expect(vaccine).not.toContain('startDocumentScan')
+    expect(vaccine).toContain('function startAntibodyDocumentScan()')
     expect(page).toContain("'从微信聊天选 PDF / Word 文档（AI 识别）'")
+    expect(page).toContain("'微信聊天 PDF / Word 抗体报告（AI 识别）'")
     expect(page).toContain('startDocumentScan?.()')
+    expect(page).toContain('startAntibodyDocumentScan?.()')
   })
 })
 

@@ -434,6 +434,7 @@ function syncLeaveGuard() {
 defineExpose({
   startScan: pickAndScan,
   startDocumentScan,
+  rescanPage,
   unconfirmedDraftCount,
   /**
    * 收掉"没识别到内容"那块提示。

@@ -71,7 +71,7 @@ source "$SSH_HELPER_SCRIPT"
 # ============================================================================
 COLLAB_LIB="$REPO_ROOT/scripts/lib/collab.sh"
 if [ ! -f "$COLLAB_LIB" ]; then
-  fail "缺少协作库：$COLLAB_LIB（请先把多会话门禁合并到 main）"
+  fail "缺少协作库：${COLLAB_LIB}（请先把多会话门禁合并到 main）"
   exit 1
 fi
 # shellcheck source=../../scripts/lib/collab.sh
@@ -506,7 +506,7 @@ deploy_to_production() {
   restart_and_verify_remote
 
   printf '%s %s\n' "$DEPLOY_COMMIT" "$(date '+%F %T')" > "$DEPLOY_STATE_FILE"
-  ok "部署记录：$DEPLOY_STATE_FILE（${DEPLOY_COMMIT:0:8}）"
+  ok "部署记录：${DEPLOY_STATE_FILE}（${DEPLOY_COMMIT:0:8}）"
 
   echo ""
   echo "=========================================="

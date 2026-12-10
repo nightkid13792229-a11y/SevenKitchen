@@ -380,6 +380,39 @@
           <span class="form-tip">点击按钮配置各设备的推荐信息</span>
         </el-form-item>
 
+        <el-divider content-position="left">健康管理 · 疫苗板块与到期提醒</el-divider>
+
+        <el-form-item label="疫苗板块开关" prop="vaccineFeatureEnabled">
+          <el-switch v-model="form.vaccineFeatureEnabled" />
+          <span class="form-tip">应急总开关：关闭后小程序隐藏疫苗板块且停止每日到期提醒推送</span>
+        </el-form-item>
+
+        <el-form-item
+          v-if="form.vaccineFeatureEnabled === false"
+          label="关闭说明文案"
+          prop="vaccineFeatureNotice"
+        >
+          <el-input
+            v-model="form.vaccineFeatureNotice"
+            maxlength="200"
+            clearable
+            placeholder="例如：疫苗板块维护中，稍后重新开放"
+            style="width: 420px"
+          />
+          <span class="form-tip">关闭期间向顾客展示的简短说明（选填）</span>
+        </el-form-item>
+
+        <el-form-item label="疫苗提醒微信模板编号" prop="wechatTemplateVaccineReminder">
+          <el-input
+            v-model="form.wechatTemplateVaccineReminder"
+            maxlength="120"
+            clearable
+            placeholder="留空则默认沿用鲜食排期提醒模板"
+            style="width: 420px"
+          />
+          <span class="form-tip">微信公众平台申请的疫苗/养宠日历订阅消息模板编号（保存即生效）</span>
+        </el-form-item>
+
         <el-form-item>
           <el-button type="primary" @click="handleSubmit" :loading="saving">
             保存配置
@@ -649,6 +682,9 @@ const form = ref<GlobalConfig>({
   diySheetHeaderBgImageUrl: null,
   paymentTimeoutMinutes: 30,
   equipmentRecommendations: null,
+  vaccineFeatureEnabled: true,
+  vaccineFeatureNotice: null,
+  wechatTemplateVaccineReminder: null,
 })
 
 const rules: FormRules = {
@@ -714,6 +750,9 @@ const loadConfig = async () => {
       productionLossRate: Number(data?.productionLossRate ?? 1.07),
       cycle15DiscountRate: Number(data?.cycle15DiscountRate ?? 0.98),
       cycle30DiscountRate: Number(data?.cycle30DiscountRate ?? 0.95),
+      vaccineFeatureEnabled: data?.vaccineFeatureEnabled !== false,
+      vaccineFeatureNotice: data?.vaccineFeatureNotice ?? null,
+      wechatTemplateVaccineReminder: data?.wechatTemplateVaccineReminder ?? null,
     }
   } catch (error) {
     ElMessage.error('加载配置失败')

@@ -1,4 +1,10 @@
-import { recommendProductsForStep } from 'src/domain/health/vaccine/products';
+import {
+  POPULAR_PRODUCT_NAMES,
+  VACCINE_DISAMBIGUATION_PRESETS,
+  VACCINE_PRODUCTS,
+  buildVaccineCatalog,
+  recommendProductsForStep,
+} from 'src/domain/health/vaccine/products';
 
 
 /**
@@ -29,5 +35,24 @@ describe('推荐产品 · 多联苗的每个成分都要够龄', () => {
     const names = recommendProductsForStep('lepto', 10).map((p) => p.name);
 
     expect(names.length).toBeGreaterThan(0);
+  });
+});
+
+describe('高频置顶与大白话分流 · 产品名真源一致性', () => {
+  it('POPULAR_PRODUCT_NAMES 中的每一个产品名都必须真实存在于产品库中', () => {
+    const allNames = new Set(VACCINE_PRODUCTS.map((p) => p.name));
+    for (const name of POPULAR_PRODUCT_NAMES) {
+      expect(allNames.has(name)).toBe(true);
+    }
+    const catalog = buildVaccineCatalog().products;
+    const lepto = catalog.find((p) => p.name === '宠必威乐必妥');
+    expect(lepto?.popular).toBe(true);
+  });
+
+  it('大白话分流副标题不含库里不存在的错误药名', () => {
+    const subtitles = VACCINE_DISAMBIGUATION_PRESETS.map((p) => p.subtitle).join(' ');
+    expect(subtitles).toContain('宠必威乐必妥');
+    expect(subtitles).not.toContain('宠必威乐必威');
+    expect(subtitles).not.toContain('宠必威钩端四价');
   });
 });

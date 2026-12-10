@@ -118,21 +118,27 @@ export class HealthService {
    *   · **未撤销的分享快照**（永久链接，删了图医生那边就裂了）
    */
   private async isAttachmentStillReferenced(url: string): Promise<boolean> {
-    const [medical, checkup, allergy, vaccine, shares] = await Promise.all([
-      this.prisma.medicalRecord.count({ where: { attachments: { has: url } } }),
-      this.prisma.checkupRecord.count({ where: { attachments: { has: url } } }),
-      this.prisma.allergyRecord.count({ where: { attachments: { has: url } } }),
-      this.prisma.vaccineRecord.count({ where: { attachments: { has: url } } }),
-      this.prisma.dogHealthShareToken.count({
-        where: {
-          revokedAt: null,
-          // 快照里的 attachments: [{ label, name, sourceUrl }]
-          snapshot: { path: ['attachments'], array_contains: [{ sourceUrl: url }] },
-        },
-      }),
-    ]);
+    const [medical, checkup, allergy, vaccine, antibody, shares] =
+      await Promise.all([
+        this.prisma.medicalRecord.count({ where: { attachments: { has: url } } }),
+        this.prisma.checkupRecord.count({ where: { attachments: { has: url } } }),
+        this.prisma.allergyRecord.count({ where: { attachments: { has: url } } }),
+        this.prisma.vaccineRecord.count({ where: { attachments: { has: url } } }),
+        this.prisma.antibodyTestRecord?.count
+          ? this.prisma.antibodyTestRecord.count({
+              where: { attachments: { has: url } },
+            })
+          : Promise.resolve(0),
+        this.prisma.dogHealthShareToken.count({
+          where: {
+            revokedAt: null,
+            // 快照里的 attachments: [{ label, name, sourceUrl }]
+            snapshot: { path: ['attachments'], array_contains: [{ sourceUrl: url }] },
+          },
+        }),
+      ]);
 
-    return medical + checkup + allergy + vaccine + shares > 0;
+    return medical + checkup + allergy + vaccine + antibody + shares > 0;
   }
 
   /**

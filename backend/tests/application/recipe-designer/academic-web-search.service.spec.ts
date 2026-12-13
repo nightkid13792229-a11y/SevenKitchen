@@ -5,6 +5,7 @@ jest.mock('node:dns/promises', () => ({
 import * as dns from 'node:dns/promises';
 import {
   AcademicWebSearchService,
+  assembleStructuredDocument,
   isAllowedAcademicHost,
   isAntiBotOrPaywallShell,
   isPrivateOrLoopbackHost,
@@ -306,7 +307,24 @@ describe('AcademicWebSearchService', () => {
       ).rejects.toThrow(/不允许访问/);
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
-      // 4. DNS rebinding returning IPv6 hex-mapped loopback (::ffff:7f00:1)
+      // 4. Redirect to URL carrying username/password credentials and cancel unread redirect body
+      fetchMock.mockClear();
+      const cancelMock = jest.fn().mockResolvedValue(undefined);
+      fetchMock.mockResolvedValueOnce({
+        status: 302,
+        ok: false,
+        headers: new Headers({
+          location: 'https://user:secret@pmc.ncbi.nlm.nih.gov/articles/PMC11768938/',
+        }),
+        body: { cancel: cancelMock },
+      });
+      await expect(
+        service.read({ url: 'https://pubmed.ncbi.nlm.nih.gov/12345678/' }),
+      ).rejects.toThrow(/不允许重定向|认证凭据/);
+      expect(cancelMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // 5. DNS rebinding returning IPv6 hex-mapped loopback (::ffff:7f00:1)
       fetchMock.mockClear();
       lookupMock.mockResolvedValueOnce([{ address: '::ffff:7f00:1', family: 6 }]);
       await expect(
@@ -484,6 +502,125 @@ describe('AcademicWebSearchService', () => {
       const doc = parseJatsXml(xmlWithFloats);
       expect(doc?.sections.some((s) => s.title.includes('Tables') && s.content.includes('15-20%'))).toBe(true);
     });
+
+    it('does NOT classify copyright-restricted title-only PMC XML as ABSTRACT_ONLY and falls back to Europe PMC XML / Search', async () => {
+      const titleOnlyRestrictedXml = `
+        <pmc-articleset><article><front><article-meta>
+          <title-group><article-title>Copyright Restricted Title-Only PMC Paper</article-title></title-group>
+        </article-meta></front></article></pmc-articleset>
+      `;
+      const tinyAbstractRestrictedXml = `
+        <pmc-articleset><article><front><article-meta>
+          <title-group><article-title>Tiny Abstract Stub</article-title></title-group>
+          <abstract><p>Abstract not available.</p></abstract>
+        </article-meta></front></article></pmc-articleset>
+      `;
+
+      expect(parseJatsXml(titleOnlyRestrictedXml)).toBeNull();
+      expect(parseJatsXml(tinyAbstractRestrictedXml)).toBeNull();
+
+      // 场景 A：NCBI 返回仅标题受限 XML、Europe PMC XML 404 -> 回退 Europe PMC Search 拿到真实摘要
+      fetchMock
+        .mockResolvedValueOnce(new Response(titleOnlyRestrictedXml, { status: 200 }))
+        .mockResolvedValueOnce(new Response('Not Found', { status: 404 }))
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              resultList: {
+                result: [
+                  {
+                    id: 'PMC8888888',
+                    source: 'PMC',
+                    pmid: '38111111',
+                    title: 'Copyright Restricted Title-Only PMC Paper',
+                    journalTitle: 'Journal of Small Animal Practice',
+                    pubYear: '2024',
+                    abstractText:
+                      'Dietary fat moderation and omega-3 fatty acid supplementation reduced canine gallbladder sludge progression in a prospective 24-week cohort.',
+                  },
+                ],
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        );
+
+      const service = new AcademicWebSearchService(undefined);
+      const searchFallbackRes = await service.read({
+        url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC8888888/',
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(searchFallbackRes.readStatus).toBe('ABSTRACT_ONLY');
+      expect(searchFallbackRes.sourceChannel).toBe('europepmc_search');
+      expect(searchFallbackRes.content).toContain('prospective 24-week cohort');
+
+      // 场景 B：NCBI 返回仅标题受限 XML、Europe PMC fullTextXML 返回完整正文 -> 升级 FULL_TEXT
+      fetchMock.mockClear();
+      fetchMock
+        .mockResolvedValueOnce(new Response(titleOnlyRestrictedXml, { status: 200 }))
+        .mockResolvedValueOnce(new Response(buildSamplePmcJatsXml(), { status: 200 }));
+
+      const xmlFallbackRes = await service.read({
+        url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC8888888/',
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(xmlFallbackRes.readStatus).toBe('FULL_TEXT');
+      expect(xmlFallbackRes.sourceChannel).toBe('europepmc_xml');
+      expect(xmlFallbackRes.content).toContain('Key Nutritional Targets');
+    });
+
+    it('handles <sec-meta>, <table-wrap-group>, <table-wrap-foot>, and preserves $& / $$ tokens in tables', () => {
+      const trickyXml = `
+        <article>
+          <front><article-meta><title-group><article-title>Complex JATS Tag Boundaries</article-title></title-group></article-meta></front>
+          <body>
+            <sec id="s1">
+              <sec-meta><contrib-group><contrib>Ignored Meta</contrib></contrib-group></sec-meta>
+              <title>Results</title>
+              <p>${'Clinical trial measurements in adult dogs. '.repeat(10)}</p>
+              <table-wrap-group id="twg1">
+                <table-wrap id="t1">
+                  <label>Table 1</label>
+                  <caption><p>Cost &amp; Dose Markers ($&amp; and $$ literal)</p></caption>
+                  <table>
+                    <tr><th>Metric</th><th>Value</th></tr>
+                    <tr><td>Marker</td><td>$&amp; / $$ / $10</td></tr>
+                  </table>
+                  <table-wrap-foot><p>Footnotes preserved safely.</p></table-wrap-foot>
+                </table-wrap>
+              </table-wrap-group>
+            </sec>
+          </body>
+        </article>
+      `;
+      const doc = parseJatsXml(trickyXml);
+      expect(doc).not.toBeNull();
+      expect(doc!.sections).toHaveLength(1);
+      expect(doc!.sections[0].title).toBe('Results');
+      expect(doc!.sections[0].hasTable).toBe(true);
+      expect(doc!.sections[0].content).toContain('$& / $$ / $10');
+      expect(doc!.sections[0].content).toContain('Footnotes preserved safely.');
+      expect(doc!.sections[0].content).not.toContain('<table-wrap');
+    });
+
+    it('uses full remaining budget for the last or single section in assembleStructuredDocument', () => {
+      const singleSectionDoc = {
+        title: 'Single Long Section Study',
+        sections: [
+          {
+            title: 'Article Content',
+            content: 'Biliary sludge clinical evidence word. '.repeat(200),
+          },
+        ],
+      };
+      const assembled = assembleStructuredDocument(singleSectionDoc, {
+        maxChars: 3000,
+      });
+      expect(assembled.truncated).toBe(true);
+      expect(assembled.content.length).toBeGreaterThan(2600);
+      expect(assembled.content.length).toBeLessThanOrEqual(3000);
+    });
   });
 
   describe('PubMed channel, PDF redirect channel, anti-bot dual check, and closed-journal fallback', () => {
@@ -556,6 +693,65 @@ describe('AcademicWebSearchService', () => {
       expect(res.sourceChannel).toBe('pubmed_efetch');
       expect(res.content).toContain('OBJECTIVE: To review dietary fat management');
       expect(res.content).toContain('CONCLUSIONS: Moderate fat restriction');
+    });
+
+    it('isolates <ReferenceList> in PubMed XML so reference PMCID and <Title>References</Title> never hijack the paper', async () => {
+      const pubmedXmlWithReferences = `
+        <PubmedArticleSet><PubmedArticle>
+          <MedlineCitation><Article>
+            <Journal>
+              <JournalIssue><PubDate><Year>2025</Year></PubDate></JournalIssue>
+              <Title>Journal of Veterinary Internal Medicine</Title>
+            </Journal>
+            <ArticleTitle>Original Closed-Access Canine Biliary Sludge Paper</ArticleTitle>
+            <Abstract>
+              <AbstractText Label="BACKGROUND">Own abstract content evaluating moderate fat diets in dogs with biliary sludge.</AbstractText>
+              <AbstractText Label="CONCLUSIONS">Own paper conclusion recommending clinical follow-up and balanced lipid intake.</AbstractText>
+            </Abstract>
+          </Article></MedlineCitation>
+          <PubmedData>
+            <ArticleIdList>
+              <ArticleId IdType="pubmed">38777777</ArticleId>
+              <ArticleId IdType="doi">10.1111/jvim.17999</ArticleId>
+            </ArticleIdList>
+            <ReferenceList>
+              <Title>References</Title>
+              <Reference>
+                <Citation>Unrelated Cited Study 2013.</Citation>
+                <ArticleIdList>
+                  <ArticleId IdType="pubmed">24000001</ArticleId>
+                  <ArticleId IdType="pmc">3870016</ArticleId>
+                </ArticleIdList>
+              </Reference>
+              <ReferenceList>
+                <Title>Nested References</Title>
+                <Reference>
+                  <ArticleIdList>
+                    <ArticleId IdType="pmc">PMC9991111</ArticleId>
+                  </ArticleIdList>
+                </Reference>
+              </ReferenceList>
+            </ReferenceList>
+          </PubmedData>
+        </PubmedArticle></PubmedArticleSet>
+      `;
+      fetchMock.mockResolvedValueOnce(
+        new Response(pubmedXmlWithReferences, { status: 200 }),
+      );
+
+      const service = new AcademicWebSearchService(undefined);
+      const res = await service.read({
+        url: 'https://pubmed.ncbi.nlm.nih.gov/38777777/',
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(res.readStatus).toBe('ABSTRACT_ONLY');
+      expect(res.sourceChannel).toBe('pubmed_efetch');
+      expect(res.resolvedUrl).toBeUndefined();
+      expect(res.title).toContain('Original Closed-Access Canine Biliary Sludge Paper');
+      expect(res.content).toContain('Journal: Journal of Veterinary Internal Medicine');
+      expect(res.content).not.toContain('References');
+      expect(res.content).toContain('Own paper conclusion');
     });
 
     it('detects 174-char reCAPTCHA shell as anti-bot failure, while NEVER false-blocking >1500-char academic article with footer Sign in / Subscribe', async () => {
@@ -635,6 +831,18 @@ describe('AcademicWebSearchService', () => {
           'Dogs fed 18 percent DM dietary fat with EPA and DHA showed reduced sludge volume after 12 weeks.',
           'Conclusions',
           'Moderate fat restriction and omega-3 fatty acids represent a practical nutritional strategy for canine biliary sludge.',
+          'Acknowledgments',
+          'PDF_ACK_NOISE_111 We thank the clinic staff.',
+          'Author Contributions',
+          'PDF_CONTRIB_NOISE_222 Conceptualization and writing by J.S.',
+          'Funding',
+          'PDF_FUNDING_NOISE_333 Grant number 54321.',
+          'Institutional Review Board Statement',
+          'PDF_IRB_NOISE_444 Approved by IACUC protocol 001.',
+          'Data Availability Statement',
+          'PDF_DATA_NOISE_555 Data available upon request.',
+          'Conflicts of Interest',
+          'PDF_COI_NOISE_666 The authors declare no conflict of interest.',
           'References',
           '1. Excluded reference entry PDF_REF_MARKER_445566',
         ],
@@ -669,6 +877,94 @@ describe('AcademicWebSearchService', () => {
       expect(res.content).toContain('18 percent DM dietary fat');
       expect(res.content).toContain('practical nutritional strategy');
       expect(res.content).not.toContain('PDF_REF_MARKER_445566');
+      expect(res.content).not.toContain('PDF_ACK_NOISE_111');
+      expect(res.content).not.toContain('PDF_CONTRIB_NOISE_222');
+      expect(res.content).not.toContain('PDF_FUNDING_NOISE_333');
+      expect(res.content).not.toContain('PDF_IRB_NOISE_444');
+      expect(res.content).not.toContain('PDF_DATA_NOISE_555');
+      expect(res.content).not.toContain('PDF_COI_NOISE_666');
+    });
+
+    it('detects paywall hints inside <aside>/<form> on short HTML pages and keeps Clinical Summary as a section rather than hijacking Abstract', async () => {
+      const shortPaywalledHtml = `
+        <html>
+          <head><title>Canine Gallbladder Study - Journal</title></head>
+          <body>
+            <article>
+              <h2>Clinical Summary</h2>
+              <p>Gallbladder sludge in mature dogs requires individualized dietary lipid control and periodic ultrasound follow-up to detect mucocele formation early.</p>
+              <h2>Key Findings</h2>
+              <p>Moderate fat diets paired with omega-3 fatty acids were associated with improved bile emptying across canine cohorts.</p>
+            </article>
+            <aside>
+              <form action="/checkout">
+                <p>Purchase access to read the full text of this veterinary article.</p>
+              </form>
+            </aside>
+          </body>
+        </html>
+      `;
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(shortPaywalledHtml, {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          }),
+        )
+        // Europe PMC search 0 hits
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ resultList: { result: [] } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )
+        // OpenAlex search 0 hits
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ results: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+
+      const service = new AcademicWebSearchService(undefined);
+      const res = await service.read({
+        url: 'https://onlinelibrary.wiley.com/article/canine-sludge-short',
+      });
+
+      expect(res.readStatus).toBe('ABSTRACT_ONLY');
+      expect(res.sourceChannel).toBe('html_article');
+      expect(res.sections?.map((s) => s.title)).toContain('Clinical Summary');
+      expect(res.content).not.toContain('Purchase access');
+      expect(res.note).toContain('订阅全文');
+    });
+
+    it('rejects oversized >16MB application/pdf response based on content-type even without .pdf suffix', async () => {
+      const cancelMock = jest.fn().mockResolvedValue(undefined);
+      fetchMock
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          headers: new Headers({
+            'content-type': 'application/pdf',
+            'content-length': String(20 * 1024 * 1024),
+          }),
+          body: { cancel: cancelMock },
+        })
+        // Europe PMC search 0 hits
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ resultList: { result: [] } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+
+      const service = new AcademicWebSearchService(undefined);
+      await expect(
+        service.read({
+          url: 'https://www.mdpi.com/2076-2615/16/17/2771/download',
+        }),
+      ).rejects.toThrow(/无法读取/);
+      expect(cancelMock).toHaveBeenCalledTimes(1);
     });
 
     it('degrades closed-access JAVMA journal URL to ABSTRACT_ONLY via Europe PMC search when no open full text exists', async () => {

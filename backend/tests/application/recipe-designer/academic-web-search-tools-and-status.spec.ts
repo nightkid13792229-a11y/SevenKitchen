@@ -7,6 +7,10 @@ import {
   collectAcademicUrlStatusMap,
   collectVerifiedAcademicUrls,
   normalizeAcademicStatusKey,
+  normalizeAcademicUrl,
+  type AcademicReadStatus,
+  type AcademicUrlStatus,
+  type AcademicUrlStatusEntry,
 } from '../../../src/application/recipe-designer/agent/citation-audit';
 import { AcademicWebSearchService } from '../../../src/application/recipe-designer/agent/academic-web-search.service';
 
@@ -210,12 +214,101 @@ describe('academic_web_read tool contract & citation-audit status map', () => {
       '403',
     );
 
-    const javmaEntry = statusMap.get(normalizeAcademicStatusKey(javmaUrl)!);
-    const pmcEntry = statusMap.get(normalizeAcademicStatusKey(pmcUrl)!);
-    expect(javmaEntry?.status).toBe('FULL_TEXT');
+    const javmaEntry: AcademicUrlStatusEntry | undefined = statusMap.get(
+      normalizeAcademicStatusKey(javmaUrl)!,
+    );
+    const pmcEntry = statusMap.get(normalizeAcademicUrl(pmcUrl)!);
+    const pmcEntryWithoutSlash = statusMap.get(
+      normalizeAcademicUrl(pmcUrl.replace(/\/+$/u, ''))!,
+    );
+    const expectedStatus: AcademicReadStatus = 'FULL_TEXT';
+    const expectedLifecycle: AcademicUrlStatus = expectedStatus;
+    expect(javmaEntry?.status).toBe(expectedLifecycle);
     expect(javmaEntry?.resolvedUrl).toBe(pmcUrl);
+    expect(javmaEntry?.normalizedUrl).toBe(normalizeAcademicUrl(javmaUrl));
+    // 失败后重试成功升级为 FULL_TEXT 时，必须清除旧 FAILED 的报错 note（超时）
+    expect(javmaEntry?.note).toBeUndefined();
     expect(pmcEntry?.status).toBe('FULL_TEXT');
     expect(pmcEntry?.resolvedUrl).toBe(javmaUrl);
+    expect(pmcEntry?.normalizedUrl).toBe(
+      'https://pmc.ncbi.nlm.nih.gov/articles/PMC11768938',
+    );
+    expect(pmcEntry?.note).toBeUndefined();
+    expect(pmcEntryWithoutSlash).toBe(pmcEntry);
+  });
+
+  it('clears stale FAILED note on upgrade while preserving fallback title, and binds distinct argsUrl/dataUrl/resolvedUrl together', () => {
+    const argsUrl = 'https://doi.org/10.2460/javma.24.08.0512/';
+    const dataUrl = 'https://avmajournals.avma.org/doi/10.2460/javma.24.08.0512';
+    const resolvedUrl = 'https://pmc.ncbi.nlm.nih.gov/articles/PMC11768938/';
+
+    const messages = [
+      {
+        role: 'TOOL',
+        toolName: 'academic_web_search',
+        toolResult: {
+          ok: true,
+          data: {
+            results: [
+              {
+                title: 'Original Search Title',
+                url: 'https://doi.org/10.2460/javma.24.08.0512',
+              },
+            ],
+          },
+        },
+      },
+      {
+        role: 'TOOL',
+        toolName: 'academic_web_read',
+        toolArgs: { url: argsUrl },
+        toolResult: {
+          ok: false,
+          error: { code: 'TOOL_FAILED', message: '首次抓取超时' },
+        },
+      },
+      {
+        role: 'TOOL',
+        toolName: 'academic_web_read',
+        toolArgs: { url: argsUrl },
+        toolResult: {
+          ok: true,
+          data: {
+            url: dataUrl,
+            resolvedUrl,
+            readStatus: 'FULL_TEXT',
+            sourceChannel: 'pmc_efetch',
+            // 故意不传 title 和 note，验证保留旧 title 兜底且彻底清除旧 FAILED note
+          },
+        },
+      },
+    ];
+
+    const statusMap = collectAcademicUrlStatusMap(messages);
+
+    const argsEntry = statusMap.get(normalizeAcademicUrl(argsUrl)!);
+    const dataEntry = statusMap.get(normalizeAcademicUrl(dataUrl)!);
+    const resolvedEntry = statusMap.get(normalizeAcademicUrl(resolvedUrl)!);
+
+    expect(argsEntry?.status).toBe('FULL_TEXT');
+    expect(argsEntry?.note).toBeUndefined();
+    expect(argsEntry?.title).toBe('Original Search Title');
+    expect(argsEntry?.normalizedUrl).toBe(
+      'https://doi.org/10.2460/javma.24.08.0512',
+    );
+    expect(argsEntry?.resolvedUrl).toBe(resolvedUrl);
+
+    expect(dataEntry?.status).toBe('FULL_TEXT');
+    expect(dataEntry?.note).toBeUndefined();
+    expect(dataEntry?.normalizedUrl).toBe(dataUrl);
+    expect(dataEntry?.resolvedUrl).toBe(resolvedUrl);
+
+    expect(resolvedEntry?.status).toBe('FULL_TEXT');
+    expect(resolvedEntry?.note).toBeUndefined();
+    expect(resolvedEntry?.normalizedUrl).toBe(
+      'https://pmc.ncbi.nlm.nih.gov/articles/PMC11768938',
+    );
+    expect(resolvedEntry?.resolvedUrl).toBe(dataUrl);
   });
 
   it('collectVerifiedAcademicUrls includes resolvedUrl on success and skips FAILED results', () => {

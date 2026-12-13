@@ -157,6 +157,8 @@ const TEXT_TIMEOUT_MS = 15_000;
 const BINARY_TIMEOUT_MS = 25_000;
 const MAX_TEXT_FETCH_BYTES = 4 * 1024 * 1024; // 4 MB，足够容纳完整 PMC JATS XML
 const MAX_PDF_FETCH_BYTES = 16 * 1024 * 1024; // 16 MB，覆盖含图表的开放 PDF 学术论文（原 10 MB 略低于部分 MDPI 彩图论文）
+const MAX_PDF_PARSE_PAGES = 40; // 最多抽取前 40 页，防止整本教科书 PDF 长时间阻塞事件循环
+const MIN_EFFECTIVE_ABSTRACT_CHARS = 40;
 const MAX_REDIRECTS = 5;
 const DEFAULT_MAX_CHARS = 8_000;
 const MIN_MAX_CHARS = 500;
@@ -455,12 +457,20 @@ function extractXmlTagText(xml: string, tag: string): string {
     .join('\n\n');
 }
 
+function hasEffectiveAbstract(abstract?: string): boolean {
+  return Boolean(
+    abstract &&
+      abstract.replace(/\s+/gu, '').length >= MIN_EFFECTIVE_ABSTRACT_CHARS,
+  );
+}
+
 /**
  * 栈式提取 XML 中所有顶层同名标签块，避免嵌套同名标签（如 `<sec>` 嵌套 `<sec>`）被非贪婪正则截断。
+ * 标签名边界使用 `(?=\s|\/|>)` 而非 `\b`，防止 `<table-wrap-group>` / `<table-wrap-foot>` / `<sec-meta>` 误匹配。
  */
 function extractTopLevelXmlBlocks(xml: string, tagName: string): string[] {
   const blocks: string[] = [];
-  const tokenRe = new RegExp(`<(\\/?)${tagName}\\b([^>]*)>`, 'giu');
+  const tokenRe = new RegExp(`<(\\/?)${tagName}(?=\\s|\\/|>)([^>]*)>`, 'giu');
   let depth = 0;
   let startIndex = -1;
   let match: RegExpExecArray | null;
@@ -488,16 +498,61 @@ function extractTopLevelXmlBlocks(xml: string, tagName: string): string[] {
   return blocks;
 }
 
+/**
+ * 栈式剔除 XML 中所有顶层同名标签块（兼容嵌套同名标签，如 `<ReferenceList>` / `<ref-list>`）。
+ */
+function stripTopLevelXmlBlocks(xml: string, tagName: string): string {
+  const tokenRe = new RegExp(`<(\\/?)${tagName}(?=\\s|\\/|>)([^>]*)>`, 'giu');
+  let depth = 0;
+  let startIndex = -1;
+  let cursor = 0;
+  const kept: string[] = [];
+  let match: RegExpExecArray | null;
+
+  while ((match = tokenRe.exec(xml)) !== null) {
+    const isClosing = match[1] === '/';
+    const attrs = match[2] ?? '';
+    const isSelfClosing = !isClosing && /\/\s*$/u.test(attrs);
+    if (isSelfClosing) {
+      if (depth === 0) {
+        kept.push(xml.slice(cursor, match.index));
+        cursor = tokenRe.lastIndex;
+      }
+      continue;
+    }
+    if (!isClosing) {
+      if (depth === 0) {
+        startIndex = match.index;
+      }
+      depth += 1;
+    } else if (depth > 0) {
+      depth -= 1;
+      if (depth === 0 && startIndex >= 0) {
+        kept.push(xml.slice(cursor, startIndex));
+        cursor = tokenRe.lastIndex;
+        startIndex = -1;
+      }
+    }
+  }
+  if (cursor === 0) {
+    return xml;
+  }
+  kept.push(xml.slice(cursor));
+  return kept.join('');
+}
+
 function formatJatsTableWrap(tableWrapXml: string): string {
   const label = extractXmlTagText(tableWrapXml, 'label');
   const caption = extractXmlTagText(tableWrapXml, 'caption');
   const headerLine = [label, caption].filter(Boolean).join(': ').trim();
 
   const rows: string[] = [];
-  const trMatches = [...tableWrapXml.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)];
+  const trMatches = [
+    ...tableWrapXml.matchAll(/<tr(?=\s|\/|>)[^>]*>([\s\S]*?)<\/tr>/giu),
+  ];
   for (const tr of trMatches) {
     const cells = [
-      ...tr[1].matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/giu),
+      ...tr[1].matchAll(/<t[hd](?=\s|\/|>)[^>]*>([\s\S]*?)<\/t[hd]>/giu),
     ]
       .map((cell) => stripTagsToText(cell[1]).replace(/\n+/gu, ' ').trim())
       .filter((text) => text.length > 0);
@@ -518,57 +573,69 @@ function formatJatsTableWrap(tableWrapXml: string): string {
  * 解析 PMC / Europe PMC JATS XML，剔除参考文献/致谢/作者机构噪声，提取摘要、章节与表格。
  */
 export function parseJatsXml(xml: string): StructuredAcademicDoc | null {
-  if (!xml || !/<(article|pmc-articleset|abstract|body)\b/iu.test(xml)) {
+  if (
+    !xml ||
+    !/<(article|pmc-articleset|abstract|body)(?=\s|\/|>)/iu.test(xml)
+  ) {
     return null;
   }
 
-  const cleaned = xml
+  let cleaned = xml
     .replace(/<!--[\s\S]*?-->/gu, '')
-    .replace(/<\?[\s\S]*?\?>/gu, '')
-    .replace(/<ref-list\b[\s\S]*?<\/ref-list>/giu, '')
-    .replace(/<ack\b[\s\S]*?<\/ack>/giu, '')
-    .replace(/<fn-group\b[\s\S]*?<\/fn-group>/giu, '')
-    .replace(/<contrib-group\b[\s\S]*?<\/contrib-group>/giu, '')
-    .replace(/<aff\b[\s\S]*?<\/aff>/giu, '')
-    .replace(/<author-notes\b[\s\S]*?<\/author-notes>/giu, '')
-    .replace(/<funding-group\b[\s\S]*?<\/funding-group>/giu, '')
-    .replace(/<permissions\b[\s\S]*?<\/permissions>/giu, '')
-    .replace(/<supplementary-material\b[\s\S]*?<\/supplementary-material>/giu, '');
+    .replace(/<\?[\s\S]*?\?>/gu, '');
+  for (const noiseTag of [
+    'ref-list',
+    'ack',
+    'fn-group',
+    'contrib-group',
+    'aff',
+    'author-notes',
+    'funding-group',
+    'permissions',
+    'supplementary-material',
+  ]) {
+    cleaned = stripTopLevelXmlBlocks(cleaned, noiseTag);
+  }
 
   const titleGroupMatch = cleaned.match(
-    /<title-group\b[^>]*>[\s\S]*?<article-title\b[^>]*>([\s\S]*?)<\/article-title>/iu,
+    /<title-group(?=\s|\/|>)[^>]*>[\s\S]*?<article-title(?=\s|\/|>)[^>]*>([\s\S]*?)<\/article-title>/iu,
   );
   const titleMatch =
     titleGroupMatch ??
-    cleaned.match(/<article-title\b[^>]*>([\s\S]*?)<\/article-title>/iu);
+    cleaned.match(
+      /<article-title(?=\s|\/|>)[^>]*>([\s\S]*?)<\/article-title>/iu,
+    );
   const title = titleMatch ? stripTagsToText(titleMatch[1]).replace(/\n+/gu, ' ') : '';
 
   const journalMatch = cleaned.match(
-    /<journal-title\b[^>]*>([\s\S]*?)<\/journal-title>/iu,
+    /<journal-title(?=\s|\/|>)[^>]*>([\s\S]*?)<\/journal-title>/iu,
   );
   const journal = journalMatch
     ? stripTagsToText(journalMatch[1]).replace(/\n+/gu, ' ')
     : undefined;
 
   const yearMatch =
-    cleaned.match(/<pub-date\b[^>]*>[\s\S]*?<year\b[^>]*>(\d{4})<\/year>/iu) ??
-    cleaned.match(/<year\b[^>]*>(\d{4})<\/year>/iu);
+    cleaned.match(
+      /<pub-date(?=\s|\/|>)[^>]*>[\s\S]*?<year(?=\s|\/|>)[^>]*>(\d{4})<\/year>/iu,
+    ) ?? cleaned.match(/<year(?=\s|\/|>)[^>]*>(\d{4})<\/year>/iu);
   const year = yearMatch ? Number(yearMatch[1]) : undefined;
 
   const abstractBlocks = extractTopLevelXmlBlocks(cleaned, 'abstract');
   const abstractParts = abstractBlocks
     .map((block) => {
       const inner = block
-        .replace(/^<abstract\b[^>]*>/iu, '')
+        .replace(/^<abstract(?=\s|\/|>)[^>]*>/iu, '')
         .replace(/<\/abstract>$/iu, '');
       const subSecs = extractTopLevelXmlBlocks(inner, 'sec');
       if (subSecs.length > 0) {
         return subSecs
           .map((sec) => {
-            const subTitle = sec.match(/<title\b[^>]*>([\s\S]*?)<\/title>/iu);
+            const subTitle = sec.match(
+              /<title(?=\s|\/|>)[^>]*>([\s\S]*?)<\/title>/iu,
+            );
             const heading = subTitle ? stripTagsToText(subTitle[1]) : '';
             const body = stripTagsToText(
-              subTitle ? sec.replace(subTitle[0], '') : sec,
+              subTitle ? sec.replace(subTitle[0], () => '') : sec,
             );
             return heading ? `${heading}: ${body}` : body;
           })
@@ -586,17 +653,20 @@ export function parseJatsXml(xml: string): StructuredAcademicDoc | null {
 
   if (bodyXml) {
     const bodyInner = bodyXml
-      .replace(/^<body\b[^>]*>/iu, '')
+      .replace(/^<body(?=\s|\/|>)[^>]*>/iu, '')
       .replace(/<\/body>$/iu, '');
     const topSecs = extractTopLevelXmlBlocks(bodyInner, 'sec');
 
     if (topSecs.length > 0) {
       topSecs.forEach((secXml, idx) => {
-        const secInner = secXml
-          .replace(/^<sec\b[^>]*>/iu, '')
-          .replace(/<\/sec>$/iu, '');
+        const secInner = stripTopLevelXmlBlocks(
+          secXml
+            .replace(/^<sec(?=\s|\/|>)[^>]*>/iu, '')
+            .replace(/<\/sec>$/iu, ''),
+          'sec-meta',
+        );
         const firstTitleMatch = secInner.match(
-          /^\s*(?:<label\b[^>]*>[\s\S]*?<\/label>\s*)?<title\b[^>]*>([\s\S]*?)<\/title>/iu,
+          /^\s*(?:<label(?=\s|\/|>)[^>]*>[\s\S]*?<\/label>\s*)?<title(?=\s|\/|>)[^>]*>([\s\S]*?)<\/title>/iu,
         );
         const secTitle = firstTitleMatch
           ? stripTagsToText(firstTitleMatch[1]).replace(/\n+/gu, ' ')
@@ -609,15 +679,14 @@ export function parseJatsXml(xml: string): StructuredAcademicDoc | null {
         const hasTable = inlineTables.length > 0;
         for (const tableXml of inlineTables) {
           const formatted = formatJatsTableWrap(tableXml);
-          remainder = remainder.replace(
-            tableXml,
+          remainder = remainder.replace(tableXml, () =>
             formatted ? `\n${formatted}\n` : '',
           );
         }
 
         // 将嵌套子节标题转为清晰的子标题行
         remainder = remainder.replace(
-          /<title\b[^>]*>([\s\S]*?)<\/title>/giu,
+          /<title(?=\s|\/|>)[^>]*>([\s\S]*?)<\/title>/giu,
           (_, innerTitle: string) =>
             `\n### ${stripTagsToText(innerTitle).replace(/\n+/gu, ' ')}\n`,
         );
@@ -637,8 +706,7 @@ export function parseJatsXml(xml: string): StructuredAcademicDoc | null {
       const hasTable = inlineTables.length > 0;
       for (const tableXml of inlineTables) {
         const formatted = formatJatsTableWrap(tableXml);
-        plainBody = plainBody.replace(
-          tableXml,
+        plainBody = plainBody.replace(tableXml, () =>
           formatted ? `\n${formatted}\n` : '',
         );
       }
@@ -672,7 +740,8 @@ export function parseJatsXml(xml: string): StructuredAcademicDoc | null {
     }
   }
 
-  if (!title && !abstract && sections.length === 0) {
+  // 受版权限制“仅标题无有效摘要且无正文”的 PMC XML 不得当作有效文档短路返回，交给上层继续回退
+  if (!hasEffectiveAbstract(abstract) && sections.length === 0) {
     return null;
   }
 
@@ -756,21 +825,28 @@ function htmlToStructuredDoc(html: string): {
     : '';
   const title = metaTitle || htmlTitle || '学术文献页面';
 
-  // 先剥离噪声区域（避免页脚/导航栏中的 Sign in / Subscribe 污染正文与误判）
-  const stripped = html
-    .replace(/<script\b[\s\S]*?<\/script>/giu, ' ')
-    .replace(/<style\b[\s\S]*?<\/style>/giu, ' ')
-    .replace(/<noscript\b[\s\S]*?<\/noscript>/giu, ' ')
-    .replace(/<svg\b[\s\S]*?<\/svg>/giu, ' ')
-    .replace(/<nav\b[\s\S]*?<\/nav>/giu, ' ')
-    .replace(/<header\b[\s\S]*?<\/header>/giu, ' ')
-    .replace(/<footer\b[\s\S]*?<\/footer>/giu, ' ')
-    .replace(/<aside\b[\s\S]*?<\/aside>/giu, ' ')
-    .replace(/<form\b[\s\S]*?<\/form>/giu, ' ');
+  // 先剥离脚本/样式与页眉页脚导航噪声；保留 <aside>/<form> 用于检测付费墙提示（出版商常将购买/机构登录框放在 aside/form 中）
+  const strippedChrome = html
+    .replace(/<script(?=\s|\/|>)[\s\S]*?<\/script>/giu, ' ')
+    .replace(/<style(?=\s|\/|>)[\s\S]*?<\/style>/giu, ' ')
+    .replace(/<noscript(?=\s|\/|>)[\s\S]*?<\/noscript>/giu, ' ')
+    .replace(/<svg(?=\s|\/|>)[\s\S]*?<\/svg>/giu, ' ')
+    .replace(/<nav(?=\s|\/|>)[\s\S]*?<\/nav>/giu, ' ')
+    .replace(/<header(?=\s|\/|>)[\s\S]*?<\/header>/giu, ' ')
+    .replace(/<footer(?=\s|\/|>)[\s\S]*?<\/footer>/giu, ' ');
+
+  const hasPaywallHint = PAYWALL_ONLY_HINT_RE.test(
+    `${htmlTitle}\n${stripTagsToText(strippedChrome)}`,
+  );
+
+  // 正文提取阶段进一步剥离侧栏与表单，避免干扰正文质量
+  const stripped = strippedChrome
+    .replace(/<aside(?=\s|\/|>)[\s\S]*?<\/aside>/giu, ' ')
+    .replace(/<form(?=\s|\/|>)[\s\S]*?<\/form>/giu, ' ');
 
   const articleMatch =
-    stripped.match(/<article\b[^>]*>([\s\S]*?)<\/article>/iu) ??
-    stripped.match(/<main\b[^>]*>([\s\S]*?)<\/main>/iu);
+    stripped.match(/<article(?=\s|\/|>)[^>]*>([\s\S]*?)<\/article>/iu) ??
+    stripped.match(/<main(?=\s|\/|>)[^>]*>([\s\S]*?)<\/main>/iu);
   const articleCandidate = articleMatch ? stripTagsToText(articleMatch[1]) : '';
   const fullStrippedText = stripTagsToText(stripped);
   const workingHtml =
@@ -781,7 +857,7 @@ function htmlToStructuredDoc(html: string): {
       : fullStrippedText;
 
   // 按 h2 / h3 拆分章节（若页面包含学术标题结构）
-  const headingRe = /<h([23])\b[^>]*>([\s\S]*?)<\/h\1>/giu;
+  const headingRe = /<h([23])(?=\s|\/|>)[^>]*>([\s\S]*?)<\/h\1>/giu;
   const matches = [...workingHtml.matchAll(headingRe)];
   const sections: StructuredSection[] = [];
   let abstractText: string | undefined;
@@ -804,16 +880,20 @@ function htmlToStructuredDoc(html: string): {
       const rawSlice = workingHtml.slice(start, end);
       const secText = stripTagsToText(rawSlice);
       if (!headingTitle || secText.length < 30) continue;
-      if (/^(references|bibliography|acknowledg(?:e)?ments?|author contributions|funding|conflicts? of interest)$/iu.test(headingTitle)) {
+      if (
+        /^(references|bibliography|acknowledg(?:e)?ments?|author contributions|funding|conflicts? of interest|institutional review board statement|data availability statement)$/iu.test(
+          headingTitle,
+        )
+      ) {
         continue;
       }
-      if (/^abstract|summary$/iu.test(headingTitle) && !abstractText) {
+      if (/^(abstract|summary)$/iu.test(headingTitle) && !abstractText) {
         abstractText = secText;
       } else {
         sections.push({
           title: headingTitle,
           content: secText,
-          hasTable: /<table\b/iu.test(rawSlice),
+          hasTable: /<table(?=\s|\/|>)/iu.test(rawSlice),
         });
       }
     }
@@ -822,10 +902,6 @@ function htmlToStructuredDoc(html: string): {
   if (sections.length === 0 && content) {
     sections.push({ title: 'Article Content', content });
   }
-
-  const hasPaywallHint = PAYWALL_ONLY_HINT_RE.test(
-    `${htmlTitle}\n${fullStrippedText}`,
-  );
 
   return {
     title,
@@ -877,8 +953,13 @@ function parsePdfTextToStructuredDoc(
   );
   const title = preferredTitle || firstNonEmpty || fallbackTitle;
 
+  const ignoredTrailingHeadingRe =
+    /^(?:\d+(?:\.\d+)?\.?\s+)?(acknowledg(?:e)?ments?|author contributions|funding|conflicts? of interest|institutional review board statement|data availability statement)(?:\s*:.*|\s*:?)?$/iu;
+  const ignoredTrailingLineRe =
+    /^(?:\d+(?:\.\d+)?\.?\s+)?(acknowledg(?:e)?ments?|author contributions|funding|conflicts? of interest|institutional review board statement|data availability statement)(?:\s*:.*|\s*)$/iu;
+
   const sectionHeadingRe =
-    /^(?:\d+(?:\.\d+)?\.?\s+)?(Abstract|Simple Summary|Summary|Introduction|Background|Materials and Methods|Methods|Patients and Methods|Results|Discussion|Clinical Relevance|Clinical Summary|Dietary Management|Nutritional Management|Nutrition|Conclusions?|Table\s+\d+[:.]?.*)$/iu;
+    /^(?:\d+(?:\.\d+)?\.?\s+)?(Abstract|Simple Summary|Summary|Introduction|Background|Materials and Methods|Methods|Patients and Methods|Results|Discussion|Clinical Relevance|Clinical Summary|Dietary Management|Nutritional Management|Nutrition|Conclusions?|Acknowledg(?:e)?ments?|Author Contributions|Funding|Conflicts? of Interest|Institutional Review Board Statement|Data Availability Statement|Table\s+\d+[:.]?.*)\s*:?$/iu;
 
   const rawSections: Array<{ title: string; lines: string[] }> = [];
   let current: { title: string; lines: string[] } = {
@@ -887,7 +968,10 @@ function parsePdfTextToStructuredDoc(
   };
 
   for (const line of lines) {
-    if (line.length <= 120 && sectionHeadingRe.test(line)) {
+    if (
+      (line.length <= 120 && sectionHeadingRe.test(line)) ||
+      ignoredTrailingLineRe.test(line)
+    ) {
       if (current.lines.join('\n').trim().length > 0) {
         rawSections.push(current);
       }
@@ -905,11 +989,16 @@ function parsePdfTextToStructuredDoc(
   for (const sec of rawSections) {
     const body = normalizeWhitespace(sec.lines.join('\n'));
     if (!body) continue;
-    if (/^(?:\d+\.?\s+)?(abstract|simple summary)$/iu.test(sec.title) && !abstractText) {
+    if (
+      /^(?:\d+(?:\.\d+)?\.?\s+)?(abstract|simple summary)\s*:?$/iu.test(
+        sec.title,
+      ) &&
+      !abstractText
+    ) {
       abstractText = body;
       continue;
     }
-    if (/^(acknowledg(?:e)?ments?|author contributions|funding|conflicts? of interest)$/iu.test(sec.title)) {
+    if (ignoredTrailingHeadingRe.test(sec.title)) {
       continue;
     }
     if (sec.title === 'Front Matter' && body.length < 300 && rawSections.length > 1) {
@@ -1140,16 +1229,21 @@ export function assembleStructuredDocument(
   const pickedBlocks: Array<{ index: number; text: string }> = [];
   let anyOmittedOrTrimmed = false;
 
-  for (const item of ordered) {
+  for (let i = 0; i < ordered.length; i += 1) {
+    const item = ordered[i];
+    const hasMoreSections = i < ordered.length - 1;
     if (remaining < 160) {
       anyOmittedOrTrimmed = true;
       continue;
     }
     const heading = `## [${item.index}] ${item.section.title}\n`;
-    const budgetForThis = Math.min(
-      remaining - heading.length - 4,
-      item.priority >= 2 ? perSectionCap : Math.floor(remaining * 0.5),
-    );
+    const maxAllowedForItem = remaining - heading.length - 4;
+    const sectionLimit = hasMoreSections
+      ? item.priority >= 2
+        ? perSectionCap
+        : Math.floor(remaining * 0.5)
+      : maxAllowedForItem;
+    const budgetForThis = Math.min(maxAllowedForItem, sectionLimit);
     if (budgetForThis < 100) {
       anyOmittedOrTrimmed = true;
       continue;
@@ -1291,6 +1385,7 @@ async function readResponseBufferWithLimit(
       Number.isFinite(declared) &&
       declared > maxBytes
     ) {
+      await response.body?.cancel?.().catch(() => undefined);
       throw new Error(
         `目标文件体积超过上限（${Math.round(declared / 1024 / 1024)}MB > ${Math.round(maxBytes / 1024 / 1024)}MB）`,
       );
@@ -1651,15 +1746,17 @@ export class AcademicWebSearchService {
       );
     }
 
-    // 通道 3：DOI / PDF / 期刊页直读与开放索引反查降级
+    // 通道 3：DOI / PDF / 期刊页直读与开放索引反查降级（按实际 contentType 区分 HTML 4MB 与 PDF 16MB + 溢出拒收）
     const likelyPdf = isLikelyPdfUrl(parsed);
     const fetched = await this.fetchResourceWithSafeRedirects(parsed, {
-      maxBytes: MAX_PDF_FETCH_BYTES,
+      maxBytes: MAX_TEXT_FETCH_BYTES,
+      pdfMaxBytes: MAX_PDF_FETCH_BYTES,
       timeoutMs: likelyPdf ? BINARY_TIMEOUT_MS : TEXT_TIMEOUT_MS,
       accept: likelyPdf
         ? 'application/pdf, text/html, application/xml;q=0.9, */*;q=0.8'
         : 'text/html, application/xml, application/pdf, text/plain, application/json;q=0.9, */*;q=0.8',
-      rejectOnOverflow: likelyPdf,
+      rejectOnOverflow: false,
+      rejectOnPdfOverflow: true,
     });
 
     const finalUrlObj = (() => {
@@ -1701,7 +1798,7 @@ export class AcademicWebSearchService {
     let candidateTitle: string | undefined;
 
     if (fetched?.ok) {
-      // 3A. 二进制 PDF 论文解析通道（上限 10MB）
+      // 3A. 二进制 PDF 论文解析通道（上限 16MB，最多解析前 40 页）
       if (isPdfBuffer(fetched.contentType, fetched.buffer)) {
         const pdfResult = await this.parsePdfBufferToReadResult(
           fetched.buffer,
@@ -1729,11 +1826,11 @@ export class AcademicWebSearchService {
         // 少数接口直接返回 JATS XML
         if (
           fetched.contentType.includes('xml') &&
-          /<article\b/iu.test(textSlice)
+          /<article(?=\s|\/|>)/iu.test(textSlice)
         ) {
           const parsedXml = parseJatsXml(textSlice);
           if (parsedXml) {
-            return this.buildReadResultFromStructuredDoc(parsedXml, {
+            const xmlResult = this.buildReadResultFromStructuredDoc(parsedXml, {
               originalUrl: cleanUrl,
               originalHost: host,
               resolvedUrl:
@@ -1744,6 +1841,9 @@ export class AcademicWebSearchService {
               maxChars: options.maxChars,
               sectionIndex: options.sectionIndex,
             });
+            if (xmlResult) {
+              return xmlResult;
+            }
           }
         }
 
@@ -1904,10 +2004,12 @@ export class AcademicWebSearchService {
           abstractOnlyNote:
             '该 PMC 记录因出版商 XML 授权限制未包含正文主体，已返回官方完整摘要',
         });
-        if (result.readStatus === 'FULL_TEXT') {
+        if (result?.readStatus === 'FULL_TEXT') {
           return result;
         }
-        abstractOnlyCandidate = result;
+        if (result) {
+          abstractOnlyCandidate = result;
+        }
       }
     }
 
@@ -1935,10 +2037,12 @@ export class AcademicWebSearchService {
           abstractOnlyNote:
             '该 Europe PMC 记录仅开放官方摘要，未开放 XML 全文主体',
         });
-        if (result.readStatus === 'FULL_TEXT') {
+        if (result?.readStatus === 'FULL_TEXT') {
           return result;
         }
-        abstractOnlyCandidate = abstractOnlyCandidate ?? result;
+        if (result) {
+          abstractOnlyCandidate = abstractOnlyCandidate ?? result;
+        }
       }
     }
 
@@ -1946,7 +2050,7 @@ export class AcademicWebSearchService {
       return abstractOnlyCandidate;
     }
 
-    // 3. 若两条 XML 接口均失败，尝试 Europe PMC Search 获取完整正式摘要
+    // 3. 若两条 XML 接口均失败或仅返回无摘要受限壳页，尝试 Europe PMC Search 获取完整正式摘要/开放副本
     return this.searchEuropePmcByQuery(`EXT_ID:${pmcId} AND SRC:PMC`, {
       originalUrl: options.originalUrl,
       originalHost: options.originalHost,
@@ -1981,9 +2085,16 @@ export class AcademicWebSearchService {
 
     if (res?.ok) {
       const xml = res.buffer.toString('utf8');
-      // 优先检查是否存在关联 PMCID，有则自动升级走通道 1 读取免费官方全文
-      const pmcMatch = xml.match(
-        /<ArticleId\b[^>]*IdType=["']pmc["'][^>]*>\s*(PMC\d+|\d+)\s*<\/ArticleId>/iu,
+      // 先剔除 <ReferenceList>（含嵌套参考文献），严防匹配到参考文献的 PMCID 或把 <Title>References</Title> 拼入期刊名
+      const articleXml = stripTopLevelXmlBlocks(xml, 'ReferenceList');
+
+      // 仅从论文自身 <PubmedData> 下第一个 <ArticleIdList> 提取关联 PMCID，有则自动升级走通道 1 读取免费官方全文
+      const pubmedDataBlock =
+        extractTopLevelXmlBlocks(articleXml, 'PubmedData')[0] ?? articleXml;
+      const primaryArticleIdList =
+        extractTopLevelXmlBlocks(pubmedDataBlock, 'ArticleIdList')[0] ?? '';
+      const pmcMatch = primaryArticleIdList.match(
+        /<ArticleId(?=\s|\/|>)[^>]*\bIdType=["']pmc["'][^>]*>\s*(PMC\d+|\d+)\s*<\/ArticleId>/iu,
       );
       if (pmcMatch) {
         const rawId = pmcMatch[1].toUpperCase();
@@ -2002,16 +2113,23 @@ export class AcademicWebSearchService {
       }
 
       const title =
-        extractXmlTagText(xml, 'ArticleTitle') || `PubMed PMID:${pmid}`;
-      const journal = extractXmlTagText(xml, 'Title');
-      const yearMatch = xml.match(
-        /<PubDate\b[^>]*>[\s\S]*?<Year>(\d{4})<\/Year>/iu,
+        extractXmlTagText(articleXml, 'ArticleTitle') || `PubMed PMID:${pmid}`;
+      // 期刊名仅从 <Journal>...</Journal> 内提取 <Title>
+      const journalBlock =
+        extractTopLevelXmlBlocks(articleXml, 'Journal')[0] ?? '';
+      const journal = journalBlock
+        ? extractXmlTagText(journalBlock, 'Title')
+        : '';
+      const yearMatch = articleXml.match(
+        /<PubDate(?=\s|\/|>)[^>]*>[\s\S]*?<Year(?=\s|\/|>)[^>]*>(\d{4})<\/Year>/iu,
       );
       const year = yearMatch ? Number(yearMatch[1]) : undefined;
 
       // 保留 PubMed 结构化摘要的 Label（如 BACKGROUND / METHODS / RESULTS / CONCLUSIONS）
       const abstractPieces = [
-        ...xml.matchAll(/<AbstractText\b([^>]*)>([\s\S]*?)<\/AbstractText>/giu),
+        ...articleXml.matchAll(
+          /<AbstractText(?=\s|\/|>)([^>]*)>([\s\S]*?)<\/AbstractText>/giu,
+        ),
       ]
         .map((m) => {
           const labelMatch = m[1].match(/\bLabel=["']([^"']+)["']/iu);
@@ -2071,8 +2189,9 @@ export class AcademicWebSearchService {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const pdfParse = require('pdf-parse') as (
         data: Buffer | Uint8Array,
+        opts?: { max?: number },
       ) => Promise<{ text: string; numpages?: number; info?: Record<string, unknown> }>;
-      const parsed = await pdfParse(buffer);
+      const parsed = await pdfParse(buffer, { max: MAX_PDF_PARSE_PAGES });
       const rawText = String(parsed?.text ?? '').trim();
       if (rawText.replace(/\s+/gu, '').length < 200) {
         return null;
@@ -2216,10 +2335,12 @@ export class AcademicWebSearchService {
         try {
           const oaPdfUrl = assertSafeAcademicUrl(entry.url);
           const pdfRes = await this.fetchResourceWithSafeRedirects(oaPdfUrl, {
-            maxBytes: MAX_PDF_FETCH_BYTES,
+            maxBytes: MAX_TEXT_FETCH_BYTES,
+            pdfMaxBytes: MAX_PDF_FETCH_BYTES,
             timeoutMs: BINARY_TIMEOUT_MS,
             accept: 'application/pdf, */*;q=0.8',
-            rejectOnOverflow: true,
+            rejectOnOverflow: false,
+            rejectOnPdfOverflow: true,
           });
           if (pdfRes?.ok && isPdfBuffer(pdfRes.contentType, pdfRes.buffer)) {
             const pdfRead = await this.parsePdfBufferToReadResult(
@@ -2349,10 +2470,12 @@ export class AcademicWebSearchService {
       try {
         const oaUrl = assertSafeAcademicUrl(oaPdfCandidate);
         const oaRes = await this.fetchResourceWithSafeRedirects(oaUrl, {
-          maxBytes: MAX_PDF_FETCH_BYTES,
+          maxBytes: MAX_TEXT_FETCH_BYTES,
+          pdfMaxBytes: MAX_PDF_FETCH_BYTES,
           timeoutMs: BINARY_TIMEOUT_MS,
           accept: 'application/pdf, */*;q=0.8',
-          rejectOnOverflow: true,
+          rejectOnOverflow: false,
+          rejectOnPdfOverflow: true,
         });
         if (oaRes?.ok && isPdfBuffer(oaRes.contentType, oaRes.buffer)) {
           const pdfRead = await this.parsePdfBufferToReadResult(oaRes.buffer, {
@@ -2432,12 +2555,16 @@ export class AcademicWebSearchService {
       sectionIndex?: number;
       abstractOnlyNote?: string;
     },
-  ): AcademicReadResult {
+  ): AcademicReadResult | null {
     const bodyChars = doc.sections.reduce(
       (sum, sec) => sum + sec.content.length,
       0,
     );
     const hasFullBody = doc.sections.length > 0 && bodyChars >= 150;
+    // 既无实质正文又无有效摘要（如仅返回标题或版权声明短句），不得误判为 ABSTRACT_ONLY
+    if (!hasFullBody && !hasEffectiveAbstract(doc.abstract)) {
+      return null;
+    }
     const assembled = assembleStructuredDocument(doc, {
       maxChars: options.maxChars,
       sectionIndex: options.sectionIndex,
@@ -2496,13 +2623,18 @@ export class AcademicWebSearchService {
     initialUrl: URL,
     options: {
       maxBytes: number;
+      pdfMaxBytes?: number;
       timeoutMs: number;
       accept: string;
       rejectOnOverflow?: boolean;
+      rejectOnPdfOverflow?: boolean;
     },
   ): Promise<SafeFetchResult | null> {
     let currentUrl = initialUrl;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      if (currentUrl.username || currentUrl.password) {
+        throw new Error('不允许访问携带认证凭据的 URL');
+      }
       const host = stripHostnameBrackets(currentUrl.hostname);
       if (isPrivateOrLoopbackHost(host)) {
         throw new Error(`不允许访问内网、本地回环或私有地址（${host}）`);
@@ -2530,6 +2662,7 @@ export class AcademicWebSearchService {
           response.headers.get('location')
         ) {
           const nextLocation = response.headers.get('location')!;
+          await response.body?.cancel?.().catch(() => undefined);
           currentUrl = new URL(nextLocation, currentUrl);
           if (
             currentUrl.protocol !== 'http:' &&
@@ -2537,16 +2670,32 @@ export class AcademicWebSearchService {
           ) {
             throw new Error('不允许重定向到非 http/https 协议');
           }
+          if (currentUrl.username || currentUrl.password) {
+            throw new Error('不允许重定向到携带认证凭据的 URL');
+          }
           continue;
         }
 
         const contentType = (
           response.headers.get('content-type') ?? ''
         ).toLowerCase();
+        const isPdfResponse =
+          contentType.includes('application/pdf') ||
+          ((!contentType || contentType.includes('octet-stream')) &&
+            isLikelyPdfUrl(currentUrl));
+        const effectiveMaxBytes =
+          isPdfResponse && typeof options.pdfMaxBytes === 'number'
+            ? options.pdfMaxBytes
+            : options.maxBytes;
+        const effectiveRejectOnOverflow =
+          response.ok &&
+          (isPdfResponse
+            ? Boolean(options.rejectOnPdfOverflow ?? options.rejectOnOverflow)
+            : Boolean(options.rejectOnOverflow));
         const buffer = await readResponseBufferWithLimit(
           response,
-          options.maxBytes,
-          { rejectOnOverflow: options.rejectOnOverflow && response.ok },
+          effectiveMaxBytes,
+          { rejectOnOverflow: effectiveRejectOnOverflow },
         );
 
         currentUrl.hash = '';

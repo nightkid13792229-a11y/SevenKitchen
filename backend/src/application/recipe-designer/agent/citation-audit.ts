@@ -12,6 +12,8 @@ import {
   type AcademicReadStatus,
 } from './academic-web-search.service';
 
+export type { AcademicReadStatus } from './academic-web-search.service';
+
 export interface CitationAudit {
   checkedAt: string;
   citedCount: number;
@@ -20,9 +22,11 @@ export interface CitationAudit {
 }
 
 export type AcademicUrlLifecycleStatus = 'SEARCH_ONLY' | AcademicReadStatus;
+export type AcademicUrlStatus = AcademicUrlLifecycleStatus;
 
 export interface AcademicUrlStatusEntry {
   url: string;
+  normalizedUrl: string;
   /** 若读取发生副本解析（如闭源期刊通过开放索引命中 PMC 免费副本），记录配对落点 URL */
   resolvedUrl?: string;
   status: AcademicUrlLifecycleStatus;
@@ -117,7 +121,33 @@ function normalizeVerifiedUrl(raw: unknown): string | null {
 }
 
 export function normalizeAcademicStatusKey(raw: unknown): string | null {
-  return normalizeVerifiedUrl(raw);
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    parsed.hash = '';
+    if (parsed.pathname.length > 1) {
+      parsed.pathname = parsed.pathname.replace(/\/+$/u, '') || '/';
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export const normalizeAcademicUrl = normalizeAcademicStatusKey;
+
+function parseAcademicUrlPair(
+  raw: unknown,
+): { key: string; display: string } | null {
+  const display = normalizeVerifiedUrl(raw);
+  const key = normalizeAcademicStatusKey(raw);
+  if (!display || !key) return null;
+  return { key, display };
 }
 
 /** 从 academic_web_search / academic_web_read 的返回结果中收集本次已核验的学术 URL。 */
@@ -216,10 +246,28 @@ export function collectAcademicUrlStatusMap(
     if (!shouldOverwriteAcademicStatus(existing?.status, entry.status)) {
       return;
     }
+    const isSameStatus = existing?.status === entry.status;
+    const mergedTitle = entry.title ?? existing?.title;
+    const mergedResolvedUrl =
+      entry.resolvedUrl ?? (isSameStatus ? existing?.resolvedUrl : undefined);
+    const mergedSourceChannel =
+      entry.sourceChannel ?? (isSameStatus ? existing?.sourceChannel : undefined);
+    // 状态升级（如 FAILED -> FULL_TEXT / ABSTRACT_ONLY）时严禁继承旧失败条目的残留报错 note
+    const mergedNote =
+      entry.note !== undefined
+        ? entry.note
+        : isSameStatus
+          ? existing?.note
+          : undefined;
+
     statusMap.set(keyUrl, {
-      ...existing,
-      ...entry,
-      url: keyUrl,
+      url: entry.url,
+      normalizedUrl: keyUrl,
+      status: entry.status,
+      ...(mergedResolvedUrl ? { resolvedUrl: mergedResolvedUrl } : {}),
+      ...(mergedSourceChannel ? { sourceChannel: mergedSourceChannel } : {}),
+      ...(mergedTitle ? { title: mergedTitle } : {}),
+      ...(mergedNote ? { note: mergedNote } : {}),
     });
   };
 
@@ -239,14 +287,15 @@ export function collectAcademicUrlStatusMap(
       }
       for (const hit of envelope.data.results) {
         if (!isRecord(hit)) continue;
-        const normUrl = normalizeVerifiedUrl(hit.url);
-        if (!normUrl) continue;
+        const pair = parseAcademicUrlPair(hit.url);
+        if (!pair) continue;
         const title =
           typeof hit.title === 'string' && hit.title.trim()
             ? hit.title.trim()
             : undefined;
-        upsert(normUrl, {
-          url: normUrl,
+        upsert(pair.key, {
+          url: pair.display,
+          normalizedUrl: pair.key,
           status: 'SEARCH_ONLY',
           ...(title ? { title } : {}),
         });
@@ -259,8 +308,9 @@ export function collectAcademicUrlStatusMap(
     const dataUrl = envelope.data?.url;
     const dataResolvedUrl = envelope.data?.resolvedUrl;
 
-    const normUrl = normalizeVerifiedUrl(dataUrl ?? argsUrl);
-    const normResolved = normalizeVerifiedUrl(dataResolvedUrl);
+    const parsedArgs = parseAcademicUrlPair(argsUrl);
+    const parsedData = parseAcademicUrlPair(dataUrl);
+    const parsedResolved = parseAcademicUrlPair(dataResolvedUrl);
 
     let readStatus: AcademicReadStatus;
     if (!envelope.ok || envelope.data?.readStatus === 'FAILED') {
@@ -291,28 +341,60 @@ export function collectAcademicUrlStatusMap(
           ? envelope.errorMessage
           : undefined;
 
-    if (normUrl) {
-      upsert(normUrl, {
-        url: normUrl,
-        ...(normResolved && normResolved !== normUrl
-          ? { resolvedUrl: normResolved }
-          : {}),
-        status: readStatus,
-        ...(sourceChannel ? { sourceChannel } : {}),
-        ...(title ? { title } : {}),
-        ...(note ? { note } : {}),
+    const primary = parsedData ?? parsedArgs;
+    const baseFields = {
+      status: readStatus,
+      ...(sourceChannel ? { sourceChannel } : {}),
+      ...(title ? { title } : {}),
+      ...(note ? { note } : {}),
+    };
+
+    // 若 argsUrl、dataUrl、resolvedUrl 互不相同，全部绑定到同一有效状态，避免调用方按任一链接查漏
+    const targets = new Map<string, { url: string; resolvedUrl?: string }>();
+
+    if (parsedData) {
+      const paired =
+        parsedResolved && parsedResolved.key !== parsedData.key
+          ? parsedResolved.display
+          : parsedArgs && parsedArgs.key !== parsedData.key
+            ? parsedArgs.display
+            : undefined;
+      targets.set(parsedData.key, {
+        url: parsedData.display,
+        ...(paired ? { resolvedUrl: paired } : {}),
       });
     }
 
-    // 双向绑定：若发生开放副本解析（url 与 resolvedUrl 不同），两个 URL 指向同一有效状态
-    if (normResolved && normResolved !== normUrl) {
-      upsert(normResolved, {
-        url: normResolved,
-        ...(normUrl ? { resolvedUrl: normUrl } : {}),
-        status: readStatus,
-        ...(sourceChannel ? { sourceChannel } : {}),
-        ...(title ? { title } : {}),
-        ...(note ? { note } : {}),
+    if (parsedArgs && !targets.has(parsedArgs.key)) {
+      const paired =
+        parsedResolved && parsedResolved.key !== parsedArgs.key
+          ? parsedResolved.display
+          : parsedData && parsedData.key !== parsedArgs.key
+            ? parsedData.display
+            : undefined;
+      targets.set(parsedArgs.key, {
+        url: parsedArgs.display,
+        ...(paired ? { resolvedUrl: paired } : {}),
+      });
+    }
+
+    if (parsedResolved && !targets.has(parsedResolved.key)) {
+      const paired =
+        primary && primary.key !== parsedResolved.key
+          ? primary.display
+          : undefined;
+      targets.set(parsedResolved.key, {
+        url: parsedResolved.display,
+        ...(paired ? { resolvedUrl: paired } : {}),
+      });
+    }
+
+    for (const [keyUrl, target] of targets) {
+      upsert(keyUrl, {
+        url: target.url,
+        normalizedUrl: keyUrl,
+        ...(target.resolvedUrl ? { resolvedUrl: target.resolvedUrl } : {}),
+        ...baseFields,
       });
     }
   }

@@ -14,13 +14,6 @@ import {
 
 export type { AcademicReadStatus } from './academic-web-search.service';
 
-export interface CitationAudit {
-  checkedAt: string;
-  citedCount: number;
-  verified: string[];
-  unverified: string[];
-}
-
 export type AcademicUrlLifecycleStatus = 'SEARCH_ONLY' | AcademicReadStatus;
 export type AcademicUrlStatus = AcademicUrlLifecycleStatus;
 
@@ -40,6 +33,51 @@ export interface AcademicToolMessageLike {
   toolName?: string | null;
   toolArgs?: unknown;
   toolResult?: unknown;
+}
+
+export type ValueSourceGrade =
+  | 'SOURCE_EXACT'
+  | 'SOURCE_DERIVED'
+  | 'CLINICAL_JUDGMENT'
+  | 'USER_SPECIFIED';
+
+export type QuoteVerificationStatus =
+  | 'VERIFIED'
+  | 'UNVERIFIED'
+  | 'IMAGE_PAGE_SKIPPED'
+  | 'NOT_APPLICABLE';
+
+export interface PlanItemGroundingFlag {
+  section: 'constraint' | 'nonNutrient';
+  key: string;
+  label: string;
+  valueSourceGrade?: ValueSourceGrade;
+  academicReadStatus?: AcademicUrlStatus;
+  quoteStatus: QuoteVerificationStatus;
+}
+
+export interface PlanAdvisoryNote {
+  severity: 'WARN' | 'INFO';
+  targetKey?: string;
+  message: string;
+}
+
+export interface PlanAdvisoryReview {
+  status: 'PASSED' | 'HAS_NOTES' | 'SKIPPED';
+  reviewedAt: string;
+  latencyMs: number;
+  notes: PlanAdvisoryNote[];
+}
+
+export interface CitationAudit {
+  checkedAt: string;
+  citedCount: number;
+  verified: string[];
+  unverified: string[];
+  /** 每条约束/非数值约束的结构化透明来源与原文摘录软核对标记（非阻断） */
+  itemFlags?: PlanItemGroundingFlag[];
+  /** 独立审稿 Agent 的非阻断风险批注（Advisory + Fail-Open） */
+  advisoryReview?: PlanAdvisoryReview;
 }
 
 /** 从 kb_find / kb_read 的结果里收集可被 citationId 引用的 id。 */
@@ -227,21 +265,19 @@ function shouldOverwriteAcademicStatus(
 }
 
 /**
- * 扫描会话内 academic_web_search / academic_web_read 消息，汇总每个规范化学术 URL 的最新阅读状态。
+ * 方案 1 ↔ 方案 3 共享契约：
+ * 扫描全会话 `academic_web_search` 与 `academic_web_read` 消息，汇总每个规范化学术 URL 的最新阅读状态。
  * - SEARCH_ONLY：仅搜索结果出现过尚未阅读；
  * - FULL_TEXT / ABSTRACT_ONLY：实际读取成功；
  * - FAILED：尝试阅读失败（若后续通过其他途径成功阅读，会恢复为 FULL_TEXT / ABSTRACT_ONLY）；
- * - 若发生开放副本解析（url 与 resolvedUrl 不同），双向绑定到同一有效状态，避免核验误杀。
+ * - 若发生重定向或开放副本解析（argsUrl / data.url / resolvedUrl 互不相同），全部绑定到同一有效状态。
  */
 export function collectAcademicUrlStatusMap(
   messages: Iterable<AcademicToolMessageLike>,
 ): Map<string, AcademicUrlStatusEntry> {
   const statusMap = new Map<string, AcademicUrlStatusEntry>();
 
-  const upsert = (
-    keyUrl: string,
-    entry: AcademicUrlStatusEntry,
-  ) => {
+  const upsert = (keyUrl: string, entry: AcademicUrlStatusEntry) => {
     const existing = statusMap.get(keyUrl);
     if (!shouldOverwriteAcademicStatus(existing?.status, entry.status)) {
       return;
@@ -273,7 +309,7 @@ export function collectAcademicUrlStatusMap(
 
   for (const msg of messages) {
     if (!msg) continue;
-    if (msg.role && msg.role !== 'TOOL') continue;
+    if (msg.role && msg.role.toUpperCase() !== 'TOOL') continue;
     const toolName = typeof msg.toolName === 'string' ? msg.toolName.trim() : '';
     if (toolName !== 'academic_web_search' && toolName !== 'academic_web_read') {
       continue;
@@ -320,6 +356,11 @@ export function collectAcademicUrlStatusMap(
       envelope.data?.readStatus === 'ABSTRACT_ONLY'
     ) {
       readStatus = envelope.data.readStatus;
+    } else if (
+      typeof envelope.data?.content === 'string' &&
+      envelope.data.content.trim().length === 0
+    ) {
+      readStatus = 'FAILED';
     } else {
       // 向后兼容升级前没有 readStatus 字段的历史成功记录
       readStatus = 'FULL_TEXT';

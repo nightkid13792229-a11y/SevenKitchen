@@ -209,6 +209,7 @@ export interface DogDesignInsight {
     constraints: unknown[];
     nonNutrient: unknown[];
     confirmedAt?: string | null;
+    citationAudit?: unknown;
     inheritedFrom?: {
       draftId: string;
       name: string;

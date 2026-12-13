@@ -14,6 +14,7 @@ import { normalizeNutrientUnit } from '../../../domain/recipe-designer/unit-conv
 import { AgentToolError } from './agent-types';
 import { stripEmptyPendingSectionFromRationale } from './ask-questions';
 import { isMedicationItem } from './medication';
+import type { ValueSourceGrade } from './citation-audit';
 
 const CANONICAL_NUTRIENT_KEYS: Record<string, string> = {
   fat: 'fat',
@@ -160,6 +161,8 @@ export interface AgentPlanConstraint {
   sourceType?: 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED';
   /** 学术联网来源的可点击原始链接 */
   sourceUrl?: string;
+  /** 数值来源分级（结构化诚实声明，供前端展示徽章）：文献原值 / 文献换算 / 临床综合建议值 / 人工指定 */
+  valueSourceGrade?: ValueSourceGrade;
   /** 下限低于 FEDIAF 常规维持基准时的临床确认提示 */
   safetyWarning?: string;
   hard: boolean;
@@ -185,6 +188,8 @@ export interface AgentPlanNonNutrientConstraint {
   sourceType?: 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED';
   /** 学术联网来源的可点击原始链接 */
   sourceUrl?: string;
+  /** 来源分级（结构化诚实声明）：文献原值 / 文献换算 / 临床综合建议值 / 人工指定 */
+  valueSourceGrade?: ValueSourceGrade;
   hard: boolean;
 }
 
@@ -301,7 +306,18 @@ export const PROPOSE_PLAN_TOOL: DeepSeekToolDefinition = {
               sourceUrl: {
                 type: 'string',
                 description:
-                  'sourceType=ACADEMIC_WEB 时必填：必须原封不动填写本次 academic_web_search / academic_web_read 返回的可点击真实 URL，严禁凭记忆编造',
+                  'sourceType=ACADEMIC_WEB 时必填：必须原封不动填写本次 academic_web_search / academic_web_read 返回的可点击真实 URL，严禁凭记忆编造，且不可引用读取失败的链接',
+              },
+              valueSourceGrade: {
+                type: 'string',
+                enum: [
+                  'SOURCE_EXACT',
+                  'SOURCE_DERIVED',
+                  'CLINICAL_JUDGMENT',
+                  'USER_SPECIFIED',
+                ],
+                description:
+                  '数值来源分级（诚实勾选，便于营养师一眼识别）：SOURCE_EXACT=文献/知识库原文直接给出的数值；SOURCE_DERIVED=基于文献数值换算口径或从文献区间选取；CLINICAL_JUDGMENT=文献仅给方向或无鲜食定量值，由AI结合高肉鲜食与爱犬体况拟定的临床建议折中值（待营养师确认）；USER_SPECIFIED=狗主人或营养师直接指定。',
               },
               citationId: {
                 type: 'string',
@@ -312,7 +328,7 @@ export const PROPOSE_PLAN_TOOL: DeepSeekToolDefinition = {
                 type: 'string',
                 maxLength: 600,
                 description:
-                  '设立依据：说明为什么设立这条约束，必须明确区分狗主人档案/本单订单信息与营养师对话指定（如“本单备注：去年有过胆泥淤积”“营养师在本单对话中明确指定……”“沿用历史订单 CRxxx 方案（该单由营养师在对话中指定……）”）。严禁把营养师要求笼统写成“用户明确要求”，也不要带入历史草稿修订痕迹（如“严于上一版 25% DM”）。',
+                  '设立依据：说明为什么设立这条约束，必须如实区分三种主体：①狗主人档案/本单订单信息（如“本单备注：去年有过胆泥淤积”）；②营养师在本单对话中确实发过的具体指令（仅当营养师真发过要求时才可写“营养师在本单对话中明确指定……”）；③由AI结合档案与文献综合拟定待确认（如“本单备注「有胆泥淤积」且偏瘦 BCS 3/9，本方案初步拟定中度限脂方向，待营养师确认”）。沿用历史订单时写明来源单号。严禁替营养师编造对话指令，也不要带入历史草稿修订痕迹。',
               },
               conclusionBasis: {
                 type: 'string',
@@ -365,13 +381,24 @@ export const PROPOSE_PLAN_TOOL: DeepSeekToolDefinition = {
               sourceUrl: {
                 type: 'string',
                 description:
-                  'sourceType=ACADEMIC_WEB 时必填：必须原封不动填写本次 academic_web_search / academic_web_read 返回的可点击真实 URL',
+                  'sourceType=ACADEMIC_WEB 时必填：必须原封不动填写本次 academic_web_search / academic_web_read 返回的可点击真实 URL，且不可引用读取失败的链接',
+              },
+              valueSourceGrade: {
+                type: 'string',
+                enum: [
+                  'SOURCE_EXACT',
+                  'SOURCE_DERIVED',
+                  'CLINICAL_JUDGMENT',
+                  'USER_SPECIFIED',
+                ],
+                description:
+                  '来源分级（可选）：SOURCE_EXACT=文献原文直接要求；SOURCE_DERIVED=文献原则转译；CLINICAL_JUDGMENT=AI结合档案综合拟定待确认；USER_SPECIFIED=狗主人或营养师直接指定。',
               },
               establishmentBasis: {
                 type: 'string',
                 maxLength: 600,
                 description:
-                  '设立依据：说明为什么设立这条非数值约束，明确区分狗主人档案/本单订单信息与营养师对话指定；严禁把营养师要求笼统写成“用户明确要求”，也不要带入过时草稿修订痕迹。',
+                  '设立依据：说明为什么设立这条非数值约束，如实区分狗主人档案/本单订单信息、营养师对话确实指定、或由AI结合档案与文献综合拟定（待营养师确认）；严禁替营养师编造对话指令，也不要带入过时草稿修订痕迹。',
               },
               conclusionBasis: {
                 type: 'string',
@@ -613,6 +640,7 @@ function normalizeConstraint(
   const max = readNullableNumber(input.max, `constraints[${index}].max`);
   const sourceType = normalizeSourceType(input.sourceType);
   const sourceUrl = readOptionalUrl(input.sourceUrl);
+  const valueSourceGrade = normalizeValueSourceGrade(input.valueSourceGrade);
   return {
     key,
     label,
@@ -648,6 +676,7 @@ function normalizeConstraint(
       : {}),
     ...(sourceType ? { sourceType } : {}),
     ...(sourceUrl ? { sourceUrl } : {}),
+    ...(valueSourceGrade ? { valueSourceGrade } : {}),
     hard: input.hard !== false,
   };
 }
@@ -659,6 +688,7 @@ function normalizeNonNutrient(
   const input = isRecord(entry) ? entry : {};
   const sourceType = normalizeSourceType(input.sourceType);
   const sourceUrl = readOptionalUrl(input.sourceUrl);
+  const valueSourceGrade = normalizeValueSourceGrade(input.valueSourceGrade);
   return {
     key: readText(input.key, `nonNutrient[${index}].key`, 80),
     label: readText(input.label, `nonNutrient[${index}].label`, 120),
@@ -690,6 +720,7 @@ function normalizeNonNutrient(
       : {}),
     ...(sourceType ? { sourceType } : {}),
     ...(sourceUrl ? { sourceUrl } : {}),
+    ...(valueSourceGrade ? { valueSourceGrade } : {}),
     hard: input.hard !== false,
   };
 }
@@ -779,6 +810,21 @@ function normalizeSourceType(
 ): 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED' | undefined {
   const raw = typeof value === 'string' ? value.trim().toUpperCase() : '';
   if (raw === 'KB' || raw === 'ACADEMIC_WEB' || raw === 'USER_SPECIFIED') {
+    return raw;
+  }
+  return undefined;
+}
+
+function normalizeValueSourceGrade(
+  value: unknown,
+): ValueSourceGrade | undefined {
+  const raw = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  if (
+    raw === 'SOURCE_EXACT' ||
+    raw === 'SOURCE_DERIVED' ||
+    raw === 'CLINICAL_JUDGMENT' ||
+    raw === 'USER_SPECIFIED'
+  ) {
     return raw;
   }
   return undefined;

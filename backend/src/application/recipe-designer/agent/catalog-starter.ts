@@ -9,6 +9,7 @@
  */
 import type { DeepSeekToolDefinition } from '../deepseek-tools-chat';
 import { AgentToolError } from './agent-types';
+import { assertVerifiedAcademicUrls } from './citation-audit';
 import {
   PROPOSE_PLAN_TOOL,
   assertNoGenericNrcOverride,
@@ -208,7 +209,12 @@ export const RECORD_WORKING_TARGETS_TOOL: DeepSeekToolDefinition = {
   },
 };
 
-export function normalizeCatalogStarterInput(raw: unknown): {
+export function normalizeCatalogStarterInput(
+  raw: unknown,
+  options?: {
+    verifiedAcademicUrls?: Iterable<string>;
+  },
+): {
   selection: CatalogStarterProposal;
   plan: AgentNutritionPlan | null;
 } {
@@ -308,6 +314,7 @@ export function normalizeCatalogStarterInput(raw: unknown): {
     }
     plan = normalizePlan(input.plan);
     assertNoGenericNrcOverride(plan);
+    assertVerifiedAcademicUrls(plan, options?.verifiedAcademicUrls ?? []);
     if (plan.constraints.length === 0 && plan.nonNutrient.length === 0) {
       throw new AgentToolError(
         'INVALID_ARGUMENT',

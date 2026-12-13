@@ -817,6 +817,11 @@ export interface AgentPlanConstraint {
   source: string;
   sourceType?: "KB" | "ACADEMIC_WEB" | "USER_SPECIFIED";
   sourceUrl?: string;
+  valueSourceGrade?:
+    | "SOURCE_EXACT"
+    | "SOURCE_DERIVED"
+    | "CLINICAL_JUDGMENT"
+    | "USER_SPECIFIED";
   safetyWarning?: string;
   citationId?: string;
   establishmentBasis?: string;
@@ -835,6 +840,11 @@ export interface AgentPlanNonNutrient {
   note?: string;
   sourceType?: "KB" | "ACADEMIC_WEB" | "USER_SPECIFIED";
   sourceUrl?: string;
+  valueSourceGrade?:
+    | "SOURCE_EXACT"
+    | "SOURCE_DERIVED"
+    | "CLINICAL_JUDGMENT"
+    | "USER_SPECIFIED";
   establishmentBasis?: string;
   conclusionBasis?: string;
   sourceReference?: string;
@@ -936,6 +946,36 @@ export interface AgentSession {
     verified: string[];
     unverified: string[];
     checkedAt?: string;
+    itemFlags?: Array<{
+      section: "constraint" | "nonNutrient";
+      key: string;
+      label: string;
+      valueSourceGrade?:
+        | "SOURCE_EXACT"
+        | "SOURCE_DERIVED"
+        | "CLINICAL_JUDGMENT"
+        | "USER_SPECIFIED";
+      academicReadStatus?:
+        | "FULL_TEXT"
+        | "ABSTRACT_ONLY"
+        | "SEARCH_ONLY"
+        | "FAILED";
+      quoteStatus:
+        | "VERIFIED"
+        | "UNVERIFIED"
+        | "IMAGE_PAGE_SKIPPED"
+        | "NOT_APPLICABLE";
+    }>;
+    advisoryReview?: {
+      status: "PASSED" | "HAS_NOTES" | "SKIPPED";
+      reviewedAt: string;
+      latencyMs: number;
+      notes: Array<{
+        severity: "WARN" | "INFO";
+        targetKey?: string;
+        message: string;
+      }>;
+    };
   } | null;
   selection?: AgentSelection | null;
   selectionConfirmedAt?: string | null;

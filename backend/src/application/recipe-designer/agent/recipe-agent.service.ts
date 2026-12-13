@@ -120,9 +120,19 @@ import {
 } from './no-progress-guard';
 import {
   auditPlanCitations,
+  collectAcademicUrlStatusMap,
   collectKnowledgeCitationIds,
   collectVerifiedAcademicUrls,
+  type CitationAudit,
 } from './citation-audit';
+import {
+  assertNoFabricatedNutritionistDirective,
+  assertNoFailedAcademicUrls,
+  auditPlanGrounding,
+  collectSessionKnowledgeCitationIds,
+  type SessionGroundingMessage,
+} from './plan-grounding-guard';
+import { PlanAdvisoryReviewerService } from './plan-advisory-reviewer.service';
 import { RecipeTaxonomyService } from '../../recipe-taxonomy/recipe-taxonomy.service';
 import { AcademicWebSearchService } from './academic-web-search.service';
 import { loadSkillsForPhase } from './skill-loader';
@@ -134,7 +144,12 @@ import {
   selectionSubmissionUpdate,
 } from './session-state';
 import { buildDogContextSnapshot } from './design-context';
-import { fail, type RecipeAgentActor, type ToolOutcome } from './agent-types';
+import {
+  AgentToolError,
+  fail,
+  type RecipeAgentActor,
+  type ToolOutcome,
+} from './agent-types';
 import {
   buildKnowledgeImageMessage,
   hasImageContent,
@@ -197,6 +212,7 @@ export class RecipeAgentService implements OnModuleInit {
   >();
   private readonly logger = new Logger(RecipeAgentService.name);
   private fallbackAcademicSearch?: AcademicWebSearchService;
+  private fallbackPlanAdvisoryReviewer?: PlanAdvisoryReviewerService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -210,6 +226,8 @@ export class RecipeAgentService implements OnModuleInit {
     private readonly academicSearch?: AcademicWebSearchService,
     @Optional()
     private readonly taxonomyService?: RecipeTaxonomyService,
+    @Optional()
+    private readonly planAdvisoryReviewer?: PlanAdvisoryReviewerService,
   ) {}
 
   private resolveTaxonomyService(): RecipeTaxonomyService | undefined {
@@ -231,6 +249,70 @@ export class RecipeAgentService implements OnModuleInit {
       );
     }
     return this.fallbackAcademicSearch;
+  }
+
+  private resolvePlanAdvisoryReviewer(): PlanAdvisoryReviewerService | null {
+    if (this.planAdvisoryReviewer) return this.planAdvisoryReviewer;
+    if (process.env.JEST_WORKER_ID) {
+      return null;
+    }
+    if (!this.fallbackPlanAdvisoryReviewer) {
+      this.fallbackPlanAdvisoryReviewer = new PlanAdvisoryReviewerService(
+        this.providerConfig,
+      );
+    }
+    return this.fallbackPlanAdvisoryReviewer;
+  }
+
+  private async buildPlanCitationAudit(input: {
+    plan: AgentNutritionPlan;
+    verifiedCitationIds: Iterable<string>;
+    sessionGroundingMessages: SessionGroundingMessage[];
+    previousPlan?: AgentNutritionPlan | null;
+    flow: RecipeDesignFlow;
+    designContextJson: string | null;
+    fallbackConfig: {
+      baseUrl: string;
+      model: string;
+      apiKey: string;
+      requestTimeoutMs: number;
+    };
+  }): Promise<CitationAudit> {
+    const baseAudit = auditPlanCitations(input.plan, input.verifiedCitationIds);
+    const urlStatusMap = collectAcademicUrlStatusMap(
+      input.sessionGroundingMessages,
+    );
+    const { itemFlags, evidenceWindows } = auditPlanGrounding(input.plan, {
+      messages: input.sessionGroundingMessages,
+      urlStatusMap,
+      priorPlans: input.previousPlan ? [input.previousPlan] : [],
+    });
+    const reviewer = this.resolvePlanAdvisoryReviewer();
+    const userMessages = input.sessionGroundingMessages
+      .filter(
+        (msg) =>
+          String(msg.role ?? '').toUpperCase() === 'USER' &&
+          typeof msg.content === 'string' &&
+          msg.content.trim().length > 0,
+      )
+      .map((msg) => msg.content!.trim());
+
+    const advisoryReview = reviewer
+      ? await reviewer.review({
+          plan: input.plan,
+          flow: input.flow,
+          designContextJson: input.designContextJson,
+          userMessages,
+          evidenceWindows,
+          fallbackConfig: input.fallbackConfig,
+        })
+      : undefined;
+
+    return {
+      ...baseAudit,
+      itemFlags,
+      ...(advisoryReview ? { advisoryReview } : {}),
+    };
   }
 
   /**
@@ -2525,20 +2607,48 @@ export class RecipeAgentService implements OnModuleInit {
     const previewGuard = new NoProgressGuard(MAX_REPEATED_PREVIEWS);
     const verifiedCitationIds = new Set<string>();
     const verifiedAcademicUrls = new Set<string>();
+    const sessionGroundingMessages: SessionGroundingMessage[] = [];
     if (this.prisma.recipeDesignAgentMessage?.findMany) {
-      const priorAcademicTools =
+      const priorGroundingRows =
         (await this.prisma.recipeDesignAgentMessage.findMany({
           where: {
             sessionId,
-            role: 'TOOL',
-            toolName: { in: ['academic_web_search', 'academic_web_read'] },
+            OR: [
+              { role: 'USER' },
+              {
+                role: 'TOOL',
+                toolName: {
+                  in: [
+                    'ask',
+                    'kb_find',
+                    'kb_read',
+                    'academic_web_search',
+                    'academic_web_read',
+                  ],
+                },
+              },
+            ],
           },
           orderBy: { seq: 'asc' },
-          select: { toolName: true, toolResult: true },
+          select: {
+            role: true,
+            content: true,
+            toolName: true,
+            toolArgs: true,
+            toolResult: true,
+          },
         })) ?? [];
-      for (const row of priorAcademicTools) {
-        const priorToolName = (row as { toolName?: unknown })?.toolName;
-        const rawToolResult = (row as { toolResult?: unknown })?.toolResult;
+      for (const row of priorGroundingRows) {
+        sessionGroundingMessages.push(row as SessionGroundingMessage);
+      }
+      for (const id of collectSessionKnowledgeCitationIds(
+        sessionGroundingMessages,
+      )) {
+        verifiedCitationIds.add(id);
+      }
+      for (const row of sessionGroundingMessages) {
+        const priorToolName = row.toolName;
+        const rawToolResult = row.toolResult;
         const payload =
           rawToolResult &&
           typeof rawToolResult === 'object' &&
@@ -2555,6 +2665,18 @@ export class RecipeAgentService implements OnModuleInit {
             verifiedAcademicUrls.add(url);
           }
         }
+      }
+    }
+    const trimmedRunUserMessage = String(message ?? '').trim();
+    if (trimmedRunUserMessage) {
+      const lastUserRow = [...sessionGroundingMessages]
+        .reverse()
+        .find((m) => String(m.role ?? '').toUpperCase() === 'USER');
+      if (lastUserRow?.content?.trim() !== trimmedRunUserMessage) {
+        sessionGroundingMessages.push({
+          role: 'USER',
+          content: trimmedRunUserMessage,
+        });
       }
     }
     /**
@@ -2975,6 +3097,66 @@ export class RecipeAgentService implements OnModuleInit {
           outcome = result.outcome;
           images = result.images;
           contextImages = result.contextImages;
+          // 同步收集本轮的检索/阅读/提问记录进全会话证据轨（用于硬底线核验与软核对）
+          if (
+            call.function.name === 'ask' ||
+            call.function.name === 'kb_find' ||
+            call.function.name === 'kb_read' ||
+            call.function.name === 'academic_web_search' ||
+            call.function.name === 'academic_web_read'
+          ) {
+            let parsedCallArgs: unknown = undefined;
+            try {
+              parsedCallArgs = call.function.arguments
+                ? JSON.parse(call.function.arguments)
+                : undefined;
+            } catch {
+              parsedCallArgs = undefined;
+            }
+            sessionGroundingMessages.push({
+              role: 'TOOL',
+              toolName: call.function.name,
+              toolArgs: parsedCallArgs,
+              toolResult: outcome,
+            });
+          }
+          // 两条铁板硬底线（零误杀）：① 禁引实测读取失败（FAILED）的学术链接；② 营养师未发指令时禁编“营养师在本单对话中指定”
+          if (
+            outcome.ok &&
+            (call.function.name === 'propose_plan' ||
+              call.function.name === 'revise_plan' ||
+              call.function.name === 'propose_catalog_starter')
+          ) {
+            const candidatePlan =
+              call.function.name === 'propose_catalog_starter'
+                ? ((outcome.data as { plan?: AgentNutritionPlan | null })
+                    ?.plan ?? null)
+                : (outcome.data as AgentNutritionPlan);
+            if (candidatePlan) {
+              try {
+                const academicUrlStatusMap = collectAcademicUrlStatusMap(
+                  sessionGroundingMessages,
+                );
+                assertNoFailedAcademicUrls(candidatePlan, academicUrlStatusMap);
+                assertNoFabricatedNutritionistDirective(
+                  candidatePlan,
+                  sessionGroundingMessages,
+                );
+              } catch (guardError) {
+                if (guardError instanceof AgentToolError) {
+                  outcome = {
+                    ok: false,
+                    error: {
+                      code: guardError.code,
+                      message: guardError.message,
+                    },
+                  };
+                } else {
+                  throw guardError;
+                }
+              }
+            }
+          }
           // 方案阶段兜底：如果模型仍把未决的「待确认」问题写进方案 rationale，
           // 拦截一次让模型要么先走 ask 多步骤选择器问清，要么直接定案去掉「待确认」。
           if (
@@ -3177,6 +3359,7 @@ export class RecipeAgentService implements OnModuleInit {
 
         if (
           (call.function.name === 'propose_plan' ||
+            call.function.name === 'revise_plan' ||
             call.function.name === 'propose_selection' ||
             call.function.name === 'propose_catalog_starter') &&
           !outcome.ok &&
@@ -3184,9 +3367,10 @@ export class RecipeAgentService implements OnModuleInit {
         ) {
           pendingProposeRepair =
             call.function.name === 'propose_catalog_starter'
-              ? `${call.function.name} 校验失败（${outcome.error?.message ?? '参数不合法'}）：请只替换未命中库内有效 FOOD / 缺 VERIFIED 档案的食材或修正约束格式后重新提交；不要退回无效猜测。`
-              : `${call.function.name} 校验失败：只修正被指出的字段/约束，其余保持不变；` +
-                '无法确定的约束删掉，或给一个大致边界并在 basis 写「待确认」。不要重新检索。';
+              ? `${call.function.name} 校验失败（${outcome.error?.message ?? '参数不合法'}）：请只替换未命中库内有效 FOOD / 缺 VERIFIED 档案的食材或修正报错指出的约束字段与来源后重新提交；不要退回无效猜测。`
+              : call.function.name === 'propose_selection'
+                ? `${call.function.name} 校验失败（${outcome.error?.message ?? '参数不合法'}）：请仅修正被指出的食材条目后重新提交；不要无故重新检索。`
+                : `${call.function.name} 校验失败（${outcome.error?.message ?? '参数不合法'}）：请仅针对上述报错修正对应字段、来源或设立依据，保留其余合理的临床约束与数值，不要随意删除合理约束，也不要无故重新检索。`;
         }
 
         // 用户明确要求重新选材：方案不变，回到选材阶段（仅 CATALOG）。
@@ -3353,10 +3537,15 @@ export class RecipeAgentService implements OnModuleInit {
             previous: currentPlan,
             next: outcome.data as AgentNutritionPlan,
           });
-          const citationAudit = auditPlanCitations(
-            proposedPlan,
+          const citationAudit = await this.buildPlanCitationAudit({
+            plan: proposedPlan,
             verifiedCitationIds,
-          );
+            sessionGroundingMessages,
+            previousPlan: currentPlan,
+            flow,
+            designContextJson,
+            fallbackConfig: config,
+          });
           if (
             activePhase === 'DESIGN' &&
             ((currentPlan && hasConfirmedPlan) || flow === 'CATALOG')
@@ -3433,10 +3622,15 @@ export class RecipeAgentService implements OnModuleInit {
             previous: currentPlan,
             next: outcome.data as AgentNutritionPlan,
           });
-          const citationAudit = auditPlanCitations(
+          const citationAudit = await this.buildPlanCitationAudit({
             plan,
             verifiedCitationIds,
-          );
+            sessionGroundingMessages,
+            previousPlan: currentPlan,
+            flow,
+            designContextJson,
+            fallbackConfig: config,
+          });
           await this.prisma.recipeDesignAgentSession.update({
             where: { id: sessionId },
             data: {
@@ -3488,7 +3682,15 @@ export class RecipeAgentService implements OnModuleInit {
             plan: AgentNutritionPlan | null;
           };
           const citationAudit = data.plan
-            ? auditPlanCitations(data.plan, verifiedCitationIds)
+            ? await this.buildPlanCitationAudit({
+                plan: data.plan,
+                verifiedCitationIds,
+                sessionGroundingMessages,
+                previousPlan: currentPlan,
+                flow,
+                designContextJson,
+                fallbackConfig: config,
+              })
             : undefined;
           await this.prisma.recipeDesignAgentSession.update({
             where: { id: sessionId },

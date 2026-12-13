@@ -949,6 +949,11 @@ export interface DogDesignInsight {
       source?: string
       sourceType?: 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED'
       sourceUrl?: string
+      valueSourceGrade?:
+        | 'SOURCE_EXACT'
+        | 'SOURCE_DERIVED'
+        | 'CLINICAL_JUDGMENT'
+        | 'USER_SPECIFIED'
       safetyWarning?: string
       basis?: string
       citationId?: string
@@ -967,6 +972,11 @@ export interface DogDesignInsight {
       note?: string
       sourceType?: 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED'
       sourceUrl?: string
+      valueSourceGrade?:
+        | 'SOURCE_EXACT'
+        | 'SOURCE_DERIVED'
+        | 'CLINICAL_JUDGMENT'
+        | 'USER_SPECIFIED'
       establishmentBasis?: string
       conclusionBasis?: string
       sourceReference?: string
@@ -975,6 +985,42 @@ export interface DogDesignInsight {
       hard?: boolean
     }>
     confirmedAt?: string | null
+    citationAudit?: {
+      citedCount?: number
+      verified?: string[]
+      unverified?: string[]
+      checkedAt?: string
+      itemFlags?: Array<{
+        section: 'constraint' | 'nonNutrient'
+        key: string
+        label: string
+        valueSourceGrade?:
+          | 'SOURCE_EXACT'
+          | 'SOURCE_DERIVED'
+          | 'CLINICAL_JUDGMENT'
+          | 'USER_SPECIFIED'
+        academicReadStatus?:
+          | 'FULL_TEXT'
+          | 'ABSTRACT_ONLY'
+          | 'SEARCH_ONLY'
+          | 'FAILED'
+        quoteStatus:
+          | 'VERIFIED'
+          | 'UNVERIFIED'
+          | 'IMAGE_PAGE_SKIPPED'
+          | 'NOT_APPLICABLE'
+      }>
+      advisoryReview?: {
+        status: 'PASSED' | 'HAS_NOTES' | 'SKIPPED'
+        reviewedAt: string
+        latencyMs: number
+        notes: Array<{
+          severity: 'WARN' | 'INFO'
+          targetKey?: string
+          message: string
+        }>
+      }
+    } | null
     inheritedFrom?: {
       draftId: string
       name: string

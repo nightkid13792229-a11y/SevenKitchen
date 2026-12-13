@@ -569,6 +569,33 @@
         <div class="constraint-detail-row">
           <span class="constraint-detail-label">当前目标</span>
           <span class="constraint-detail-value">{{ constraintDetail.targetText }}</span>
+          <el-tag
+            v-if="constraintDetail.valueSourceGradeBadge"
+            size="small"
+            :type="constraintDetail.valueSourceGradeBadge.tagType"
+            effect="light"
+            data-testid="catalog-insight-grounding-grade-badge"
+          >
+            {{ constraintDetail.valueSourceGradeBadge.label }}
+          </el-tag>
+          <el-tag
+            v-if="constraintDetail.academicReadStatusBadge"
+            size="small"
+            :type="constraintDetail.academicReadStatusBadge.tagType"
+            effect="light"
+            data-testid="catalog-insight-grounding-academic-badge"
+          >
+            {{ constraintDetail.academicReadStatusBadge.label }}
+          </el-tag>
+          <el-tag
+            v-if="constraintDetail.quoteStatusBadge"
+            size="small"
+            :type="constraintDetail.quoteStatusBadge.tagType"
+            effect="light"
+            data-testid="catalog-insight-grounding-quote-badge"
+          >
+            {{ constraintDetail.quoteStatusBadge.label }}
+          </el-tag>
         </div>
         <div class="constraint-detail-section">
           <div class="constraint-detail-section__title">一、设立依据</div>
@@ -662,6 +689,14 @@ import {
   planUnitLabel
 } from '@/utils/recipeDesigner/planConstraints'
 import {
+  academicReadStatusBadge,
+  findItemGroundingFlag,
+  quoteStatusBadge,
+  valueSourceGradeBadge,
+  type GroundingBadgeSpec,
+  type PlanCitationAudit,
+} from '@/utils/recipeDesigner/planGroundingBadges'
+import {
   analyzePeerProteinOverlap,
   countMissingReleaseItems,
   extractCurrentFoodNames,
@@ -725,6 +760,9 @@ const constraintDetailVisible = ref(false)
 const constraintDetail = ref<{
   title: string
   targetText: string
+  valueSourceGradeBadge?: GroundingBadgeSpec | null
+  academicReadStatusBadge?: GroundingBadgeSpec | null
+  quoteStatusBadge?: GroundingBadgeSpec | null
   establishmentBasis: string
   conclusionBasis: string
   sourceReference: string
@@ -926,9 +964,22 @@ function formatPlanConstraintRange(constraint: any): string {
 }
 
 function openNumericConstraintDetail(c: any) {
+  const flag = findItemGroundingFlag(
+    activePlan.value?.citationAudit as PlanCitationAudit | null | undefined,
+    'constraint',
+    c.key ?? ''
+  )
   constraintDetail.value = {
     title: `${c.label || c.key} · 约束依据`,
     targetText: formatPlanConstraintRange(c),
+    valueSourceGradeBadge: valueSourceGradeBadge(
+      c.valueSourceGrade ?? flag?.valueSourceGrade
+    ),
+    academicReadStatusBadge: academicReadStatusBadge(
+      flag?.academicReadStatus,
+      c.sourceType
+    ),
+    quoteStatusBadge: quoteStatusBadge(flag?.quoteStatus),
     establishmentBasis: String(c.establishmentBasis ?? '').trim(),
     conclusionBasis: String(c.conclusionBasis ?? c.basis ?? '').trim(),
     sourceReference: String(c.sourceReference ?? c.source ?? '').trim(),
@@ -939,9 +990,22 @@ function openNumericConstraintDetail(c: any) {
 }
 
 function openNonNutrientConstraintDetail(n: any) {
+  const flag = findItemGroundingFlag(
+    activePlan.value?.citationAudit as PlanCitationAudit | null | undefined,
+    'nonNutrient',
+    n.key ?? ''
+  )
   constraintDetail.value = {
     title: `${n.label || n.key} · 约束依据`,
     targetText: `${n.value ?? ''}${n.unit || ''}${n.note ? `（${n.note}）` : ''}`,
+    valueSourceGradeBadge: valueSourceGradeBadge(
+      n.valueSourceGrade ?? flag?.valueSourceGrade
+    ),
+    academicReadStatusBadge: academicReadStatusBadge(
+      flag?.academicReadStatus,
+      n.sourceType
+    ),
+    quoteStatusBadge: quoteStatusBadge(flag?.quoteStatus),
     establishmentBasis: String(n.establishmentBasis ?? '').trim(),
     conclusionBasis: String(n.conclusionBasis ?? n.note ?? '').trim(),
     sourceReference: String(n.sourceReference ?? '').trim(),

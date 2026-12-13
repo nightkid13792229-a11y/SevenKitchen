@@ -480,6 +480,33 @@
           <el-tag v-if="constraintDetail.hard !== undefined" size="small" :type="constraintDetail.hard ? 'danger' : 'info'" effect="plain">
             {{ constraintDetail.hard ? '硬约束' : '参考建议' }}
           </el-tag>
+          <el-tag
+            v-if="constraintDetail.valueSourceGradeBadge"
+            size="small"
+            :type="constraintDetail.valueSourceGradeBadge.tagType"
+            effect="light"
+            data-testid="dog-insight-grounding-grade-badge"
+          >
+            {{ constraintDetail.valueSourceGradeBadge.label }}
+          </el-tag>
+          <el-tag
+            v-if="constraintDetail.academicReadStatusBadge"
+            size="small"
+            :type="constraintDetail.academicReadStatusBadge.tagType"
+            effect="light"
+            data-testid="dog-insight-grounding-academic-badge"
+          >
+            {{ constraintDetail.academicReadStatusBadge.label }}
+          </el-tag>
+          <el-tag
+            v-if="constraintDetail.quoteStatusBadge"
+            size="small"
+            :type="constraintDetail.quoteStatusBadge.tagType"
+            effect="light"
+            data-testid="dog-insight-grounding-quote-badge"
+          >
+            {{ constraintDetail.quoteStatusBadge.label }}
+          </el-tag>
           <span class="constraint-detail-value">{{ constraintDetail.requirementText }}</span>
         </div>
 
@@ -568,6 +595,14 @@ import {
   type AllergyFactSource,
 } from '@/utils/recipeDesigner/dogInsight'
 import { formatPlanConstraintBadge } from '@/utils/recipeDesigner/planConstraints'
+import {
+  academicReadStatusBadge,
+  findItemGroundingFlag,
+  quoteStatusBadge,
+  valueSourceGradeBadge,
+  type GroundingBadgeSpec,
+  type PlanCitationAudit,
+} from '@/utils/recipeDesigner/planGroundingBadges'
 
 const props = defineProps<{
   dogId?: string | null
@@ -603,6 +638,9 @@ const constraintDetail = ref<{
   label: string
   requirementText: string
   hard?: boolean
+  valueSourceGradeBadge?: GroundingBadgeSpec | null
+  academicReadStatusBadge?: GroundingBadgeSpec | null
+  quoteStatusBadge?: GroundingBadgeSpec | null
   establishmentBasis: string
   conclusionBasis: string
   sourceReference?: string
@@ -620,12 +658,19 @@ function formatPlanConstraintRange(c: {
 }
 
 function openNumericConstraintDetail(c: {
+  key?: string
   label: string
   min: number | null
   max: number | null
   unit: string
   nutrientUnit?: string
   source?: string
+  sourceType?: 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED'
+  valueSourceGrade?:
+    | 'SOURCE_EXACT'
+    | 'SOURCE_DERIVED'
+    | 'CLINICAL_JUDGMENT'
+    | 'USER_SPECIFIED'
   basis?: string
   citationId?: string
   establishmentBasis?: string
@@ -636,11 +681,24 @@ function openNumericConstraintDetail(c: {
   hard?: boolean
 }) {
   const legacyConclusion = [c.source, c.basis].filter(Boolean).join(' · ')
+  const flag = findItemGroundingFlag(
+    activePlan.value?.citationAudit as PlanCitationAudit | null | undefined,
+    'constraint',
+    c.key ?? '',
+  )
   constraintDetail.value = {
     kind: 'NUMERIC',
     label: c.label,
     requirementText: `${c.label} ${formatPlanConstraintRange(c)}`,
     hard: c.hard,
+    valueSourceGradeBadge: valueSourceGradeBadge(
+      c.valueSourceGrade ?? flag?.valueSourceGrade,
+    ),
+    academicReadStatusBadge: academicReadStatusBadge(
+      flag?.academicReadStatus,
+      c.sourceType,
+    ),
+    quoteStatusBadge: quoteStatusBadge(flag?.quoteStatus),
     establishmentBasis:
       c.establishmentBasis?.trim() ||
       '该历史方案生成于新版双板块依据上线前，暂未单独拆分设立依据；可点击右上角「方案总览」查看整体说明。',
@@ -656,10 +714,17 @@ function openNumericConstraintDetail(c: {
 }
 
 function openNonNutrientConstraintDetail(n: {
+  key?: string
   label: string
   value: string
   unit?: string
   note?: string
+  sourceType?: 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED'
+  valueSourceGrade?:
+    | 'SOURCE_EXACT'
+    | 'SOURCE_DERIVED'
+    | 'CLINICAL_JUDGMENT'
+    | 'USER_SPECIFIED'
   establishmentBasis?: string
   conclusionBasis?: string
   sourceReference?: string
@@ -667,11 +732,24 @@ function openNonNutrientConstraintDetail(n: {
   sourceQuoteZh?: string
   hard?: boolean
 }) {
+  const flag = findItemGroundingFlag(
+    activePlan.value?.citationAudit as PlanCitationAudit | null | undefined,
+    'nonNutrient',
+    n.key ?? '',
+  )
   constraintDetail.value = {
     kind: 'NON_NUTRIENT',
     label: n.label,
     requirementText: `${n.value}${n.unit || ''}`,
     hard: n.hard,
+    valueSourceGradeBadge: valueSourceGradeBadge(
+      n.valueSourceGrade ?? flag?.valueSourceGrade,
+    ),
+    academicReadStatusBadge: academicReadStatusBadge(
+      flag?.academicReadStatus,
+      n.sourceType,
+    ),
+    quoteStatusBadge: quoteStatusBadge(flag?.quoteStatus),
     establishmentBasis:
       n.establishmentBasis?.trim() ||
       '该历史方案生成于新版双板块依据上线前，暂未单独拆分设立依据；可点击右上角「方案总览」查看整体说明。',

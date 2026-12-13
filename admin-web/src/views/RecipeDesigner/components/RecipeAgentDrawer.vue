@@ -63,6 +63,22 @@
                 item.source || item.sourceReference || "查看依据"
               }}{{ item.basis ? ` · ${item.basis}` : "" }} ⓘ</span>
             </button>
+            <div
+              v-if="constraintGroundingBadges(item).length"
+              class="agent-grounding-badges"
+            >
+              <el-tag
+                v-for="badge in constraintGroundingBadges(item)"
+                :key="badge.key"
+                size="small"
+                :type="badge.tagType"
+                effect="light"
+                :data-testid="badge.testId"
+                class="agent-grounding-badge"
+              >
+                {{ badge.label }}
+              </el-tag>
+            </div>
           </td>
         </tr>
       </tbody>
@@ -109,6 +125,22 @@
                   item.note || item.sourceReference || "查看依据"
                 }} ⓘ</span>
               </button>
+              <div
+                v-if="nonNutrientGroundingBadges(item).length"
+                class="agent-grounding-badges"
+              >
+                <el-tag
+                  v-for="badge in nonNutrientGroundingBadges(item)"
+                  :key="badge.key"
+                  size="small"
+                  :type="badge.tagType"
+                  effect="light"
+                  :data-testid="badge.testId"
+                  class="agent-grounding-badge"
+                >
+                  {{ badge.label }}
+                </el-tag>
+              </div>
             </td>
           </tr>
         </tbody>
@@ -626,6 +658,34 @@
             </div>
             </template>
             <div
+              v-if="advisoryReviewNotes.length && (!session.planConfirmedAt || timelinePlanExpanded)"
+              class="agent-advisory-card"
+              data-testid="plan-advisory-review-card"
+            >
+              <div class="agent-advisory-card__head">
+                <span class="agent-advisory-card__title">AI 复核提醒</span>
+                <span class="agent-advisory-card__sub">仅供参考，不阻断确认</span>
+              </div>
+              <ul class="agent-advisory-card__list">
+                <li
+                  v-for="(note, idx) in advisoryReviewNotes"
+                  :key="`${note.targetKey || 'note'}-${idx}`"
+                  class="agent-advisory-card__item"
+                  :data-severity="note.severity"
+                >
+                  <el-tag
+                    size="small"
+                    :type="note.severity === 'WARN' ? 'warning' : 'info'"
+                    effect="light"
+                    class="agent-advisory-card__tag"
+                  >
+                    {{ note.severity === "WARN" ? "关注" : "参考" }}
+                  </el-tag>
+                  <span class="agent-advisory-card__msg">{{ note.message }}</span>
+                </li>
+              </ul>
+            </div>
+            <div
               v-if="!session.planConfirmedAt"
               class="agent-plan__actions"
             >
@@ -783,6 +843,22 @@
                         >
                           {{ constraint.source || "查看依据" }} ⓘ
                         </el-button>
+                        <div
+                          v-if="constraintGroundingBadges(constraint).length"
+                          class="agent-grounding-badges"
+                        >
+                          <el-tag
+                            v-for="badge in constraintGroundingBadges(constraint)"
+                            :key="badge.key"
+                            size="small"
+                            :type="badge.tagType"
+                            effect="light"
+                            :data-testid="badge.testId"
+                            class="agent-grounding-badge"
+                          >
+                            {{ badge.label }}
+                          </el-tag>
+                        </div>
                       </td>
                     </tr>
                   </tbody>
@@ -816,6 +892,22 @@
                           >
                             {{ nonNum.note || "查看依据" }} ⓘ
                           </el-button>
+                          <div
+                            v-if="nonNutrientGroundingBadges(nonNum).length"
+                            class="agent-grounding-badges"
+                          >
+                            <el-tag
+                              v-for="badge in nonNutrientGroundingBadges(nonNum)"
+                              :key="badge.key"
+                              size="small"
+                              :type="badge.tagType"
+                              effect="light"
+                              :data-testid="badge.testId"
+                              class="agent-grounding-badge"
+                            >
+                              {{ badge.label }}
+                            </el-tag>
+                          </div>
                         </td>
                       </tr>
                     </tbody>
@@ -824,6 +916,34 @@
                 <div v-if="planRationale" class="agent-plan__rationale">
                   <div class="agent-plan__rationale-title">定位说明</div>
                   <div class="agent-plan__rationale-text">{{ planRationale }}</div>
+                </div>
+                <div
+                  v-if="advisoryReviewNotes.length"
+                  class="agent-advisory-card"
+                  data-testid="plan-advisory-review-card"
+                >
+                  <div class="agent-advisory-card__head">
+                    <span class="agent-advisory-card__title">AI 复核提醒</span>
+                    <span class="agent-advisory-card__sub">仅供参考，不阻断确认</span>
+                  </div>
+                  <ul class="agent-advisory-card__list">
+                    <li
+                      v-for="(note, idx) in advisoryReviewNotes"
+                      :key="`${note.targetKey || 'note'}-${idx}`"
+                      class="agent-advisory-card__item"
+                      :data-severity="note.severity"
+                    >
+                      <el-tag
+                        size="small"
+                        :type="note.severity === 'WARN' ? 'warning' : 'info'"
+                        effect="light"
+                        class="agent-advisory-card__tag"
+                      >
+                        {{ note.severity === "WARN" ? "关注" : "参考" }}
+                      </el-tag>
+                      <span class="agent-advisory-card__msg">{{ note.message }}</span>
+                    </li>
+                  </ul>
                 </div>
               </template>
 
@@ -1477,6 +1597,33 @@
           >
             {{ resolveSourceTypeLabel(constraintDetail) }}
           </el-tag>
+          <el-tag
+            v-if="constraintDetail.valueSourceGradeBadge"
+            size="small"
+            :type="constraintDetail.valueSourceGradeBadge.tagType"
+            effect="light"
+            data-testid="modal-grounding-grade-badge"
+          >
+            {{ constraintDetail.valueSourceGradeBadge.label }}
+          </el-tag>
+          <el-tag
+            v-if="constraintDetail.academicReadStatusBadge"
+            size="small"
+            :type="constraintDetail.academicReadStatusBadge.tagType"
+            effect="light"
+            data-testid="modal-grounding-academic-status-badge"
+          >
+            {{ constraintDetail.academicReadStatusBadge.label }}
+          </el-tag>
+          <el-tag
+            v-if="constraintDetail.quoteStatusBadge"
+            size="small"
+            :type="constraintDetail.quoteStatusBadge.tagType"
+            effect="light"
+            data-testid="modal-grounding-quote-unverified-badge"
+          >
+            {{ constraintDetail.quoteStatusBadge.label }}
+          </el-tag>
         </div>
         <div
           v-if="constraintDetail.safetyWarning"
@@ -1581,6 +1728,14 @@ import {
   planUnitHint,
   planUnitLabel,
 } from "@/utils/recipeDesigner/planConstraints";
+import {
+  academicReadStatusBadge,
+  findItemGroundingFlag,
+  getAdvisoryReviewNotes,
+  quoteStatusBadge,
+  valueSourceGradeBadge,
+  type GroundingBadgeSpec,
+} from "@/utils/recipeDesigner/planGroundingBadges";
 import { agentScrollTarget } from "@/views/RecipeDesigner/agentScrollTarget";
 import { buildAgentTimeline } from "@/views/RecipeDesigner/agentTimeline";
 import {
@@ -1678,6 +1833,9 @@ const constraintDetail = ref<{
   targetText: string;
   sourceType?: "KB" | "ACADEMIC_WEB" | "USER_SPECIFIED";
   sourceUrl?: string;
+  valueSourceGradeBadge?: GroundingBadgeSpec | null;
+  academicReadStatusBadge?: GroundingBadgeSpec | null;
+  quoteStatusBadge?: GroundingBadgeSpec | null;
   safetyWarning?: string;
   establishmentBasis: string;
   conclusionBasis: string;
@@ -1685,6 +1843,9 @@ const constraintDetail = ref<{
   sourceQuote: string;
   sourceQuoteZh: string;
 } | null>(null);
+const advisoryReviewNotes = computed(() =>
+  getAdvisoryReviewNotes(session.value?.citationAudit),
+);
 const lastConfirmedOrderPlan = ref<{
   sourceDraftId: string;
   sourceOrderId: string;
@@ -2807,12 +2968,84 @@ function formatHostLabel(url?: string | null): string {
   }
 }
 
+function buildItemGroundingBadges(
+  section: "constraint" | "nonNutrient",
+  item: {
+    key: string;
+    sourceType?: "KB" | "ACADEMIC_WEB" | "USER_SPECIFIED";
+    valueSourceGrade?:
+      | "SOURCE_EXACT"
+      | "SOURCE_DERIVED"
+      | "CLINICAL_JUDGMENT"
+      | "USER_SPECIFIED";
+  },
+): Array<GroundingBadgeSpec & { key: string; testId: string }> {
+  const flag = findItemGroundingFlag(
+    session.value?.citationAudit,
+    section,
+    item.key,
+  );
+  const badges: Array<GroundingBadgeSpec & { key: string; testId: string }> =
+    [];
+  const gradeSpec = valueSourceGradeBadge(
+    item.valueSourceGrade ?? flag?.valueSourceGrade,
+  );
+  if (gradeSpec) {
+    badges.push({
+      ...gradeSpec,
+      key: `grade-${item.valueSourceGrade ?? flag?.valueSourceGrade}`,
+      testId: "grounding-grade-badge",
+    });
+  }
+  const academicSpec = academicReadStatusBadge(
+    flag?.academicReadStatus,
+    item.sourceType,
+  );
+  if (academicSpec) {
+    badges.push({
+      ...academicSpec,
+      key: `academic-${flag?.academicReadStatus}`,
+      testId: "grounding-academic-status-badge",
+    });
+  }
+  const quoteSpec = quoteStatusBadge(flag?.quoteStatus);
+  if (quoteSpec) {
+    badges.push({
+      ...quoteSpec,
+      key: `quote-${flag?.quoteStatus}`,
+      testId: "grounding-quote-unverified-badge",
+    });
+  }
+  return badges;
+}
+
+function constraintGroundingBadges(c: AgentPlanConstraint) {
+  return buildItemGroundingBadges("constraint", c);
+}
+
+function nonNutrientGroundingBadges(n: AgentPlanNonNutrient) {
+  return buildItemGroundingBadges("nonNutrient", n);
+}
+
 function openConstraintBasisDetail(c: AgentPlanConstraint) {
+  const flag = findItemGroundingFlag(
+    session.value?.citationAudit,
+    "constraint",
+    c.key,
+  );
   constraintDetail.value = {
     title: `${c.label || c.key} · 约束依据`,
     targetText: `${formatPlanRange(c.min, c.max, c.unit, c.nutrientUnit)} ${planUnitLabel(c.unit)}`.trim(),
     sourceType: c.sourceType,
     sourceUrl: c.sourceUrl,
+    valueSourceGradeBadge: valueSourceGradeBadge(
+      c.valueSourceGrade ?? flag?.valueSourceGrade,
+    ),
+    academicReadStatusBadge: academicReadStatusBadge(
+      flag?.academicReadStatus,
+      c.sourceType,
+    ),
+    quoteStatusBadge: quoteStatusBadge(flag?.quoteStatus),
     safetyWarning: c.safetyWarning,
     establishmentBasis: String(c.establishmentBasis ?? "").trim(),
     conclusionBasis: String(c.conclusionBasis ?? c.basis ?? "").trim(),
@@ -2824,11 +3057,24 @@ function openConstraintBasisDetail(c: AgentPlanConstraint) {
 }
 
 function openNonNutrientBasisDetail(n: AgentPlanNonNutrient) {
+  const flag = findItemGroundingFlag(
+    session.value?.citationAudit,
+    "nonNutrient",
+    n.key,
+  );
   constraintDetail.value = {
     title: `${n.label || n.key} · 约束依据`,
     targetText: `${n.value ?? ""}${n.unit || ""}${n.note ? `（${n.note}）` : ""}`,
     sourceType: n.sourceType,
     sourceUrl: n.sourceUrl,
+    valueSourceGradeBadge: valueSourceGradeBadge(
+      n.valueSourceGrade ?? flag?.valueSourceGrade,
+    ),
+    academicReadStatusBadge: academicReadStatusBadge(
+      flag?.academicReadStatus,
+      n.sourceType,
+    ),
+    quoteStatusBadge: quoteStatusBadge(flag?.quoteStatus),
     establishmentBasis: String(n.establishmentBasis ?? "").trim(),
     conclusionBasis: String(n.conclusionBasis ?? n.note ?? "").trim(),
     sourceReference: String(n.sourceReference ?? "").trim(),
@@ -3673,6 +3919,62 @@ defineExpose({
 .agent-plan__actions {
   display: flex;
   gap: 8px;
+}
+.agent-grounding-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.agent-grounding-badge {
+  height: auto;
+  line-height: 1.4;
+  padding: 1px 5px;
+  font-size: 11px;
+}
+.agent-advisory-card {
+  margin: 8px 0 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #f3d19e;
+  background: #fdf6ec;
+  font-size: 12px;
+}
+.agent-advisory-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.agent-advisory-card__title {
+  font-weight: 600;
+  color: #b88230;
+}
+.agent-advisory-card__sub {
+  font-size: 11px;
+  color: #909399;
+}
+.agent-advisory-card__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.agent-advisory-card__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  line-height: 1.5;
+  color: #606266;
+}
+.agent-advisory-card__tag {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.agent-advisory-card__msg {
+  word-break: break-word;
 }
 .agent-plan__hint {
   font-size: 12px;

@@ -899,7 +899,9 @@ export async function executeTool(
       }
 
       case 'propose_catalog_starter': {
-        const normalized = normalizeCatalogStarterInput(args);
+        const normalized = normalizeCatalogStarterInput(args, {
+          verifiedAcademicUrls: context.verifiedAcademicUrls,
+        });
         const verifiedSelection =
           await context.catalog.verifyCatalogStarterProposal(
             normalized.selection,

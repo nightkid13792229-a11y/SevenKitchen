@@ -15464,7 +15464,7 @@ export class RecipeDesignerService {
           await this.prisma.recipeDesignAgentSession.findFirst({
             where: { designRecipeId: draftId },
             orderBy: { startedAt: 'desc' },
-            select: { plan: true, planConfirmedAt: true },
+            select: { plan: true, planConfirmedAt: true, citationAudit: true },
           });
         const plan = agentSession?.plan as Record<string, any> | null;
         if (plan && typeof plan === 'object' && plan.summary) {
@@ -15481,6 +15481,9 @@ export class RecipeDesignerService {
             confirmedAt: agentSession?.planConfirmedAt
               ? agentSession.planConfirmedAt.toISOString()
               : null,
+            ...(agentSession?.citationAudit
+              ? { citationAudit: agentSession.citationAudit }
+              : {}),
             inheritedFrom:
               plan.inheritedFrom && typeof plan.inheritedFrom === 'object'
                 ? {
@@ -16838,7 +16841,11 @@ export class RecipeDesignerService {
     const draftIds = drafts.map((row) => row.id);
     const sessionsByDraftId = new Map<
       string,
-      { plan: Record<string, any> | null; planConfirmedAt: Date | null }
+      {
+        plan: Record<string, any> | null;
+        planConfirmedAt: Date | null;
+        citationAudit?: unknown;
+      }
     >();
     if (
       draftIds.length > 0 &&
@@ -16852,6 +16859,7 @@ export class RecipeDesignerService {
             designRecipeId: true,
             plan: true,
             planConfirmedAt: true,
+            citationAudit: true,
           },
         });
         for (const row of sessions) {
@@ -16859,6 +16867,7 @@ export class RecipeDesignerService {
           sessionsByDraftId.set(row.designRecipeId, {
             plan: (row.plan as Record<string, any> | null) ?? null,
             planConfirmedAt: row.planConfirmedAt ?? null,
+            citationAudit: row.citationAudit ?? undefined,
           });
         }
       } catch {
@@ -16868,7 +16877,11 @@ export class RecipeDesignerService {
 
     const toActivePlan = (
       entry:
-        | { plan: Record<string, any> | null; planConfirmedAt: Date | null }
+        | {
+            plan: Record<string, any> | null;
+            planConfirmedAt: Date | null;
+            citationAudit?: unknown;
+          }
         | undefined,
     ): DogDesignInsight['activeNutritionPlan'] => {
       const rawPlan = entry?.plan;
@@ -16898,6 +16911,7 @@ export class RecipeDesignerService {
         confirmedAt: entry?.planConfirmedAt
           ? entry.planConfirmedAt.toISOString()
           : null,
+        ...(entry?.citationAudit ? { citationAudit: entry.citationAudit } : {}),
         inheritedFrom:
           rawPlan.inheritedFrom && typeof rawPlan.inheritedFrom === 'object'
             ? {

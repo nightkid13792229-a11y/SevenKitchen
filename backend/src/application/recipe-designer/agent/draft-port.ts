@@ -29,6 +29,7 @@ import {
   buildPlanTargetOverrides,
   mergePlanAndWorkingTargetOverrides,
 } from './plan-target-overrides';
+import { scanDesignRationaleClaims } from '../design-rationale-config';
 import { scanForbiddenClaims } from '../recipe-copywriting-compliance';
 import {
   RecipeProductionStepsService,
@@ -1831,7 +1832,7 @@ export class RecipeDraftPort {
     return { name: trimmed };
   }
 
-  /** 更新设计思路（designRationale）。 */
+  /** 更新设计思路（designRationale，走定制线专属禁用词表：拦疗效/药物词，不误拦顾客档案客观病史与过敏原）。 */
   async updateDesignRationale(
     rationale: string,
   ): Promise<{ designRationale: string }> {
@@ -1839,7 +1840,11 @@ export class RecipeDraftPort {
     if (!trimmed) {
       throw new AgentToolError('INVALID_ARGUMENT', '设计思路不能为空');
     }
-    const hits = scanForbiddenClaims(undefined, undefined, undefined, trimmed);
+    const forbiddenClaims =
+      typeof this.designer.resolveDesignRationaleForbiddenClaims === 'function'
+        ? await this.designer.resolveDesignRationaleForbiddenClaims()
+        : undefined;
+    const hits = scanDesignRationaleClaims(trimmed, forbiddenClaims);
     if (hits.length > 0) {
       throw new AgentToolError(
         'COPY_COMPLIANCE',

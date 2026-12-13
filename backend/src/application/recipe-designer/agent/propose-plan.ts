@@ -13,7 +13,7 @@ import type { DeepSeekToolDefinition } from '../deepseek-tools-chat';
 import { normalizeNutrientUnit } from '../../../domain/recipe-designer/unit-conversion';
 import { AgentToolError } from './agent-types';
 import { stripEmptyPendingSectionFromRationale } from './ask-questions';
-import { isMedicationItem, stripMedicationSentences } from './medication';
+import { isMedicationItem } from './medication';
 
 const CANONICAL_NUTRIENT_KEYS: Record<string, string> = {
   fat: 'fat',
@@ -492,14 +492,10 @@ export function assertNoGenericNrcOverride(
 
 export function normalizePlan(raw: unknown): AgentNutritionPlan {
   const input = isRecord(raw) ? raw : {};
-  const summary =
-    stripMedicationSentences(readText(input.summary, 'summary', 4000)) ||
-    '营养管理方案';
+  const summary = readText(input.summary, 'summary', 4000) || '营养管理方案';
   const rationaleRaw = readOptionalText(input.rationale, 2000);
   const rationaleCleaned = rationaleRaw
-    ? stripEmptyPendingSectionFromRationale(
-        stripMedicationSentences(rationaleRaw),
-      )
+    ? stripEmptyPendingSectionFromRationale(rationaleRaw)
     : '';
   const rationale = rationaleCleaned || undefined;
   const rawConstraints = Array.isArray(input.constraints)
@@ -538,37 +534,30 @@ export function normalizePlan(raw: unknown): AgentNutritionPlan {
     .map((entry, index) => normalizeNonNutrient(entry, index))
     .filter((item) => !isMedicationItem(item));
 
+  const notes = readOptionalText(input.notes, 2000);
+
   return {
     summary,
     ...(rationale ? { rationale } : {}),
     constraints,
     nonNutrient,
-    ...(readOptionalText(input.notes, 2000)
-      ? {
-          notes: stripMedicationSentences(readOptionalText(input.notes, 2000)!),
-        }
-      : {}),
+    ...(notes ? { notes } : {}),
   };
 }
 
 export function normalizeSelection(raw: unknown): AgentSelection {
   const input = isRecord(raw) ? raw : {};
-  const summary =
-    stripMedicationSentences(readText(input.summary, 'summary', 4000)) ||
-    '食材候选';
+  const summary = readText(input.summary, 'summary', 4000) || '食材候选';
   const rawItems = Array.isArray(input.items) ? input.items : [];
   const items = rawItems.map((entry, index) =>
     normalizeSelectionItem(entry, index),
   );
+  const notes = readOptionalText(input.notes, 2000);
   return {
     summary,
     items,
     ...(input.confirmed === true ? { confirmed: true } : {}),
-    ...(readOptionalText(input.notes, 2000)
-      ? {
-          notes: stripMedicationSentences(readOptionalText(input.notes, 2000)!),
-        }
-      : {}),
+    ...(notes ? { notes } : {}),
   };
 }
 
@@ -640,16 +629,12 @@ function normalizeConstraint(
       : {}),
     ...(readOptionalText(input.establishmentBasis, 600)
       ? {
-          establishmentBasis: stripMedicationSentences(
-            readOptionalText(input.establishmentBasis, 600)!,
-          ),
+          establishmentBasis: readOptionalText(input.establishmentBasis, 600)!,
         }
       : {}),
     ...(readOptionalText(input.conclusionBasis, 600)
       ? {
-          conclusionBasis: stripMedicationSentences(
-            readOptionalText(input.conclusionBasis, 600)!,
-          ),
+          conclusionBasis: readOptionalText(input.conclusionBasis, 600)!,
         }
       : {}),
     ...(readOptionalText(input.sourceReference, 300)
@@ -686,16 +671,12 @@ function normalizeNonNutrient(
       : {}),
     ...(readOptionalText(input.establishmentBasis, 600)
       ? {
-          establishmentBasis: stripMedicationSentences(
-            readOptionalText(input.establishmentBasis, 600)!,
-          ),
+          establishmentBasis: readOptionalText(input.establishmentBasis, 600)!,
         }
       : {}),
     ...(readOptionalText(input.conclusionBasis, 600)
       ? {
-          conclusionBasis: stripMedicationSentences(
-            readOptionalText(input.conclusionBasis, 600)!,
-          ),
+          conclusionBasis: readOptionalText(input.conclusionBasis, 600)!,
         }
       : {}),
     ...(readOptionalText(input.sourceReference, 300)
@@ -723,9 +704,7 @@ function normalizeSelectionItem(
   // 只保留旧数据里的值；新选材不再要求填 CFCT 分类。
   const foodCategory = readOptionalText(input.foodCategory, 40);
   const reason =
-    stripMedicationSentences(
-      readText(input.reason, `items[${index}].reason`, 1000),
-    ) || '食材候选';
+    readText(input.reason, `items[${index}].reason`, 1000) || '食材候选';
   const ingredientId = readOptionalText(input.ingredientId, 80);
   const nutritionFoodId = readOptionalText(input.nutritionFoodId, 80);
   const dataStatus =

@@ -106,3 +106,64 @@ describe('RecipeDraftPort.writeCopy', () => {
     );
   });
 });
+
+describe('RecipeDraftPort.updateDesignRationale（封堵漏口 C · 定制线专属口径）', () => {
+  function createPort(overrides: Record<string, jest.Mock> = {}) {
+    const designer = {
+      getDraft: jest.fn().mockResolvedValue({ series: { id: 'series-1' } }),
+      updateDraftPresentation: jest.fn().mockResolvedValue({}),
+      ...overrides,
+    };
+    return {
+      port: new RecipeDraftPort(
+        designer as any,
+        {} as any,
+        'draft-1',
+        'ORDER',
+      ),
+      designer,
+    };
+  }
+
+  it('客观提及顾客档案里的“对牛肉过敏”“有胆泥淤积记录”“胰腺炎病史”正常放行，不被产品线词表误拦', async () => {
+    const { port, designer } = createPort();
+    const rationale =
+      '结合档案中记录爱犬对牛肉过敏、有胆泥淤积记录以及既往胰腺炎病史，本次配方避开牛肉，选用鸭胸肉与南瓜搭配温和控脂。';
+
+    const res = await port.updateDesignRationale(rationale);
+    expect(res).toEqual({ designRationale: rationale });
+    expect(designer.updateDraftPresentation).toHaveBeenCalledWith(
+      'draft-1',
+      { designRationale: rationale },
+      {},
+    );
+  });
+
+  it('命中激素/处方/抗生素/口服/注射等高风险药物词时拦截报错且不写库', async () => {
+    const { port, designer } = createPort();
+    for (const bad of [
+      '考虑爱犬长期使用激素，本次降低脂肪。',
+      '本配方不做低脂处方级限制。',
+      '避免与抗生素同餐影响吸收。',
+      '日常无需口服或注射任何药物。',
+    ]) {
+      await expect(port.updateDesignRationale(bad)).rejects.toMatchObject({
+        code: 'COPY_COMPLIANCE',
+      });
+    }
+    expect(designer.updateDraftPresentation).not.toHaveBeenCalled();
+  });
+
+  it('优先使用后台可配置的定制线禁用词表', async () => {
+    const { port, designer } = createPort({
+      resolveDesignRationaleForbiddenClaims: jest
+        .fn()
+        .mockResolvedValue(['激素', '自定义禁词']),
+    });
+
+    await expect(
+      port.updateDesignRationale('这份方案包含自定义禁词，不应通过。'),
+    ).rejects.toMatchObject({ code: 'COPY_COMPLIANCE' });
+    expect(designer.updateDraftPresentation).not.toHaveBeenCalled();
+  });
+});

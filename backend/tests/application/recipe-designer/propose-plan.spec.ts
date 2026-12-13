@@ -181,6 +181,88 @@ describe('propose_plan normalization', () => {
       }),
     ).toThrow(/重复/);
   });
+
+  it('回放 LuLu 案：完整保留含“处方级/激素背景”的后台方案与选材文本，同时精准剔除开药执行条目', () => {
+    const summaryText =
+      '高肉鲜食常规控脂方案（不做低脂处方级限制，结合激素用药病史留意血脂）';
+    const rationaleText =
+      '核心判断\n故取高肉鲜食常用耐受区间下缘 20% DM 作为上限，不做低脂处方级限制；档案显示犬只长期使用激素，需留意血脂风险。\n\n关键取舍\n不使用肝病处方级的限蛋白/限铜约束，维持正常成犬高肉蛋白水平。';
+    const notesText =
+      '不使用肝病处方级的限蛋白/限铜约束；档案显示犬只长期使用激素，需留意血脂风险。';
+    const establishmentBasis =
+      '档案显示犬只长期使用激素，需留意血脂风险；本单备注提示既往胆泥记录。';
+    const conclusionBasis =
+      '故取高肉鲜食常用耐受区间下缘 20% DM 作为上限，不做低脂处方级限制。';
+
+    const normalized = normalizePlan({
+      summary: summaryText,
+      rationale: rationaleText,
+      notes: notesText,
+      constraints: [
+        {
+          key: 'fat',
+          label: '粗脂肪',
+          min: null,
+          max: 20,
+          unit: 'PERCENT_DM',
+          source: 'SACN5',
+          basis: '胆泥背景温和控脂',
+          establishmentBasis,
+          conclusionBasis,
+          hard: true,
+        },
+      ],
+      nonNutrient: [
+        {
+          key: 'steroid_lipid_note',
+          label: '控脂定位',
+          value: '因长期使用激素背景注意控脂，不做低脂处方级限制',
+          establishmentBasis,
+          conclusionBasis,
+          hard: false,
+        },
+        {
+          key: 'udca_rx',
+          label: '利胆建议',
+          value: '每日口服熊去氧胆酸 15 mg/kg',
+          hard: true,
+        },
+        {
+          key: 'insulin_rx',
+          label: '血糖控制',
+          value: '注射胰岛素',
+          hard: true,
+        },
+      ],
+    });
+
+    expect(normalized.summary).toBe(summaryText);
+    expect(normalized.rationale).toBe(rationaleText);
+    expect(normalized.notes).toBe(notesText);
+    expect(normalized.constraints[0].establishmentBasis).toBe(establishmentBasis);
+    expect(normalized.constraints[0].conclusionBasis).toBe(conclusionBasis);
+    expect(normalized.nonNutrient).toHaveLength(1);
+    expect(normalized.nonNutrient[0].key).toBe('steroid_lipid_note');
+    expect(normalized.nonNutrient[0].establishmentBasis).toBe(establishmentBasis);
+    expect(normalized.nonNutrient[0].conclusionBasis).toBe(conclusionBasis);
+
+    const selection = normalizeSelection({
+      summary: '结合长期使用激素背景选材（非低脂处方级选材）',
+      notes: '不使用商业处方粮思路，以低脂鲜肉为主。',
+      items: [
+        {
+          kind: 'FOOD',
+          name: '火鸡胸',
+          reason: '契合长期使用激素背景下的控脂需要，同时不做低脂处方级限制。',
+        },
+      ],
+    });
+    expect(selection.summary).toBe('结合长期使用激素背景选材（非低脂处方级选材）');
+    expect(selection.notes).toBe('不使用商业处方粮思路，以低脂鲜肉为主。');
+    expect(selection.items[0].reason).toBe(
+      '契合长期使用激素背景下的控脂需要，同时不做低脂处方级限制。',
+    );
+  });
 });
 
 describe('propose_selection normalization', () => {

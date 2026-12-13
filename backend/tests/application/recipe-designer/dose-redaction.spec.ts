@@ -1,16 +1,21 @@
 import { redactDrugDoses } from '../../../src/application/recipe-designer/agent/dose-redaction';
 
 describe('redactDrugDoses', () => {
-  it('去掉 mg/kg 剂量', () => {
+  it('去掉 mg/kg 药物剂量', () => {
     const result = redactDrugDoses('磷结合剂起始 30–60 mg/kg/天分次拌食。');
     expect(result.text).toContain('按兽医处方');
     expect(result.text).not.toContain('mg/kg');
     expect(result.redactions).toBe(1);
   });
 
-  it('去掉每日/每次剂量', () => {
+  it('去掉每日/每次药物剂量（含每日口服形态）', () => {
     expect(redactDrugDoses('每日 10 mg 口服。').text).not.toContain('10 mg');
     expect(redactDrugDoses('每次 5 ml，一天两次。').text).not.toContain('5 ml');
+
+    const pred = redactDrugDoses('每日口服 10 mg 泼尼松');
+    expect(pred.text).toContain('按兽医处方');
+    expect(pred.text).not.toContain('10 mg');
+    expect(pred.redactions).toBe(1);
   });
 
   it('营养目标与血清口径不动', () => {
@@ -27,10 +32,37 @@ describe('redactDrugDoses', () => {
     expect(result.redactions).toBe(0);
   });
 
-  it('药物剂量仍然脱敏', () => {
-    const result = redactDrugDoses('泼尼松 1 mg/kg，每日一次。');
-    expect(result.text).toContain('按兽医处方');
-    expect(result.text).not.toContain('1 mg/kg');
+  it('合法营养素与功能性成分推荐量不被误杀成按兽医处方', () => {
+    const cases = [
+      '建议补充 EPA+DHA 120 mg/kg^0.75/天，支持抗炎代谢。',
+      '临床常用鱼油 EPA+DHA 50–100 mg/kg 体重/天。',
+      '可搭配 L-肉碱 7–14 mg/kg 协助脂肪代谢。',
+      '抗氧化支持可参考每日 400 IU 维生素 E。',
+      '牛磺酸 50 mg/kg/天；洋车前子壳 每日 500 mg；益生菌 每日 100 mg。',
+    ];
+    for (const text of cases) {
+      const result = redactDrugDoses(text);
+      expect(result.text).toBe(text);
+      expect(result.redactions).toBe(0);
+    }
+  });
+
+  it('真实药物给药剂量依然精准脱敏', () => {
+    const pred = redactDrugDoses('泼尼松 1 mg/kg，每日一次。');
+    expect(pred.text).toContain('按兽医处方');
+    expect(pred.text).not.toContain('1 mg/kg');
+
+    const amox = redactDrugDoses('阿莫西林 20 mg/kg 每日两次');
+    expect(amox.text).toBe('阿莫西林 按兽医处方');
+    expect(amox.text).not.toContain('20 mg/kg');
+
+    const mixed = redactDrugDoses(
+      '营养支持可给 EPA+DHA 120 mg/kg^0.75/天；不要自行给阿莫西林 15 mg/kg 每日两次。',
+    );
+    expect(mixed.text).toContain('EPA+DHA 120 mg/kg^0.75/天');
+    expect(mixed.text).toContain('不要自行给阿莫西林 按兽医处方。');
+    expect(mixed.text).not.toContain('15 mg/kg');
+    expect(mixed.redactions).toBe(1);
   });
 
   it('只说"不涉及剂量"不动', () => {

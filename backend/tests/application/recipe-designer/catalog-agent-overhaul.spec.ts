@@ -226,8 +226,8 @@ describe('通用食谱（CATALOG）五阶段样板映射与 AI 两阶段重构',
     });
   });
 
-  describe('公开通用食谱 C 端营养报告合规清洗（RecipesController）', () => {
-    it('公开通用食谱剔除 planSource / planBasis 并标记 CATALOG_COMPLIANT；私密定制食谱保留原样', () => {
+  describe('C 端营养报告合规清洗（RecipesController · 封堵漏口 A）', () => {
+    it('公开通用食谱与私密定制食谱 C 端一律剔除 planSource / planBasis（仅公开通用标 CATALOG_COMPLIANT）', () => {
       const controller = Object.create(RecipesController.prototype) as any;
       const dbData = {
         source: 'SETAR_RECIPE_DESIGNER',
@@ -254,7 +254,7 @@ describe('通用食谱（CATALOG）五阶段样板映射与 AI 两阶段重构',
               currentWithUnitLabel: '22 g/1000kcal',
               status: 'COMPLIANT',
               planSource: 'Small Animal Clinical Nutrition 第5版 胰腺炎章节',
-              planBasis: '预防高脂血症与急性胰腺炎复发',
+              planBasis: '档案显示长期使用激素背景，预防高脂血症与急性胰腺炎复发',
             },
           ],
           nutrientSections: {
@@ -270,7 +270,7 @@ describe('通用食谱（CATALOG）五阶段样板映射与 AI 两阶段重构',
                   maxLabel: '1.8',
                   baseMaxLabel: '4',
                   planSource: 'IRIS CKD Stage 2',
-                  planBasis: '慢性肾病限磷',
+                  planBasis: '慢性肾病非处方级限磷',
                 },
               ],
             },
@@ -298,12 +298,82 @@ describe('通用食谱（CATALOG）五阶段样板映射与 AI 两阶段重构',
         isPublicCatalog: false,
       });
       expect(customResult.report.adjustmentDisplayMode).toBeUndefined();
-      expect(customResult.report.clinicalAdjustments[0].planSource).toContain(
-        'Small Animal Clinical Nutrition',
+      expect(customResult.report.clinicalAdjustments[0].planSource).toBeUndefined();
+      expect(customResult.report.clinicalAdjustments[0].planBasis).toBeUndefined();
+      expect(customResult.report.clinicalAdjustments[0].targetRangeLabel).toBe(
+        '13.75–25 g/1000kcal',
       );
       expect(
+        customResult.report.nutrientSections.minerals.rows[0].planSource,
+      ).toBeUndefined();
+      expect(
         customResult.report.nutrientSections.minerals.rows[0].planBasis,
-      ).toBe('慢性肾病限磷');
+      ).toBeUndefined();
+    });
+
+    it('buildRecipeDetail（GET /recipes/:id 链路）返回私密定制食谱时也不透出 planSource / planBasis', async () => {
+      const controller = Object.create(RecipesController.prototype) as any;
+      controller.getPreparationMethodMap = jest.fn().mockResolvedValue(new Map());
+      controller.resolveSeriesCoverBadges = jest.fn().mockResolvedValue([]);
+      controller.getSeriesLifeStageLabel = jest.fn().mockReturnValue(undefined);
+      controller.mapPublicIngredient = jest.fn().mockReturnValue(undefined);
+
+      const detail = await controller.buildRecipeDetail({
+        id: 'CUSTOM-001',
+        version: 1,
+        name: '鸭肉南瓜定制餐',
+        status: 'PRIVATE_CUSTOM',
+        isCustomRecipe: true,
+        energyDensityKcalPerKg: 1200,
+        productionLossRate: 1.07,
+        nutritionStandard: 'FEDIAF_2025',
+        items: [],
+        nutritionDetailedData: {
+          source: 'SETAR_RECIPE_DESIGNER',
+          schemaVersion: 1,
+          standard: 'FEDIAF_2025',
+          scenario: 'ADULT_LOW_ACTIVITY',
+          summary: {
+            energy_density_kcal_per_kg: 1200,
+            protein_dm_pct: 40,
+            fat_dm_pct: 18,
+          },
+          report: {
+            clinicalAdjustments: [
+              {
+                key: 'crudeFat',
+                name: '粗脂肪',
+                targetRangeLabel: '≤ 20% DM',
+                planSource: 'SACN5 第68章',
+                planBasis: '激素用药背景控脂，不做低脂处方级限制',
+              },
+            ],
+            nutrientSections: {
+              minerals: {
+                key: 'minerals',
+                title: '矿物质',
+                rows: [
+                  {
+                    key: 'copper',
+                    name: '铜',
+                    planSource: 'SACN5',
+                    planBasis: '不使用肝病处方级限铜',
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+
+      const serialized = JSON.stringify(detail);
+      expect(serialized).not.toContain('planSource');
+      expect(serialized).not.toContain('planBasis');
+      expect(serialized).not.toContain('激素');
+      expect(serialized).not.toContain('处方');
+      expect(
+        detail.nutritionDetailedData.report.clinicalAdjustments[0].targetRangeLabel,
+      ).toBe('≤ 20% DM');
     });
   });
 });

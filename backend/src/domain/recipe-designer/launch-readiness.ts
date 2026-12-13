@@ -1,3 +1,5 @@
+import { scanDesignRationaleClaims } from '../../application/recipe-designer/design-rationale-config';
+import { scanForbiddenClaims } from '../../application/recipe-designer/recipe-copywriting-compliance';
 import { PREPARATION_FIELD_LABEL } from './preparation-field.constants';
 
 /**
@@ -63,7 +65,9 @@ export type LaunchReadinessBlockerCode =
   | 'ORDER_ID_REQUIRED'
   | 'ORDER_QUANTITY_INVALID'
   | 'CUSTOMER_DOG_REQUIRED'
-  | 'INGREDIENT_COST_MISSING';
+  | 'INGREDIENT_COST_MISSING'
+  | 'COPY_COMPLIANCE_VIOLATION'
+  | 'DESIGN_RATIONALE_COMPLIANCE_VIOLATION';
 
 export type LaunchReadinessWarningCode =
   | 'REVIEW_REQUIRED'
@@ -218,6 +222,10 @@ export interface BuildDraftLaunchReadinessInput {
    * 订单（ORDER）设计必须传 `true` —— 阶段草稿进入「待提交」前就要有封面。
    */
   requirePresentation?: boolean;
+  /**
+   * 定制线「设计思路」生效禁用词表（由后台配置抽屉提供；省略时回退默认词表）。
+   */
+  designRationaleForbiddenClaims?: readonly string[];
 }
 
 const normalizeText = (value: unknown): string =>
@@ -503,6 +511,32 @@ export const buildDraftLaunchReadiness = (
         message: '还没写设计思路：顾客在交付页会看不到这段说明',
         field: 'designRationale',
       });
+    } else {
+      const rationaleHits = scanDesignRationaleClaims(
+        normalizeText(presentation.designRationale),
+        input.designRationaleForbiddenClaims,
+      );
+      if (rationaleHits.length > 0) {
+        blockers.push({
+          code: 'DESIGN_RATIONALE_COMPLIANCE_VIOLATION',
+          scope: 'PRESENTATION',
+          message: `设计思路含禁用表述（${rationaleHits.join('、')}），请修改后再加入待提交`,
+          field: 'designRationale',
+        });
+      }
+    }
+
+    const orderDescription = normalizeText(presentation.description);
+    if (orderDescription) {
+      const descHits = scanForbiddenClaims(orderDescription);
+      if (descHits.length > 0) {
+        blockers.push({
+          code: 'COPY_COMPLIANCE_VIOLATION',
+          scope: 'PRESENTATION',
+          message: `食谱描述含禁用表述（${descHits.join('、')}），请修改后再加入待提交`,
+          field: 'description',
+        });
+      }
     }
 
     if (input.wrapupContentStale) {
@@ -514,19 +548,74 @@ export const buildDraftLaunchReadiness = (
         field: 'wrapup',
       });
     }
-  } else if (requirePresentation) {
+  } else {
     /**
-     * 产品线上架文案：只要求卖点。
-     * 详情描述已停用（2026-10-22）；适用生命阶段由系列阶段统一决定，
-     * 不在产品线资料里重复录入。
+     * 公开产品线（CATALOG）C 端展示字段合规校验：
+     * - name（食谱名称）在阶段入仓与完整发布检查时均校验；
+     * - sellingPoint / description / coverTitle 仅在 requirePresentation=true 时校验
+     *   （CATALOG 阶段入仓时展示资料已上移到系列层级，由 saveSeriesReleaseDraft / releaseSeries 统一把关，
+     *   避免历史草稿上残存不可见的旧字段卡死阶段配方修改入仓）。
      */
-    if (!normalizeText(presentation.sellingPoint)) {
-      blockers.push({
-        code: 'SELLING_POINT_REQUIRED',
-        scope: 'CATALOG',
-        message: '请填写一句话卖点（最多 200 个字符）',
-        field: 'sellingPoint',
-      });
+    if (trimmedName) {
+      const nameHits = scanForbiddenClaims(trimmedName);
+      if (nameHits.length > 0) {
+        blockers.push({
+          code: 'COPY_COMPLIANCE_VIOLATION',
+          scope: 'CATALOG',
+          message: `食谱名称含禁用表述（${nameHits.join('、')}），请修改后再入仓或发布`,
+          field: 'name',
+        });
+      }
+    }
+
+    if (requirePresentation) {
+      const presentationComplianceFields: Array<{
+        field: 'sellingPoint' | 'description' | 'coverTitle';
+        label: string;
+        value: string;
+      }> = [
+        {
+          field: 'sellingPoint',
+          label: '一句话卖点',
+          value: normalizeText(presentation.sellingPoint),
+        },
+        {
+          field: 'description',
+          label: '食谱描述',
+          value: normalizeText(presentation.description),
+        },
+        {
+          field: 'coverTitle',
+          label: '封面标题',
+          value: normalizeText(presentation.coverTitle),
+        },
+      ];
+      for (const entry of presentationComplianceFields) {
+        if (!entry.value) continue;
+        const hits = scanForbiddenClaims(entry.value);
+        if (hits.length > 0) {
+          blockers.push({
+            code: 'COPY_COMPLIANCE_VIOLATION',
+            scope: 'PRESENTATION',
+            message: `${entry.label}含禁用表述（${hits.join('、')}），请修改后再入仓或发布`,
+            field: entry.field,
+          });
+        }
+      }
+
+      /**
+       * 产品线上架文案：只要求卖点。
+       * 详情描述已停用（2026-10-22）；适用生命阶段由系列阶段统一决定，
+       * 不在产品线资料里重复录入。
+       */
+      if (!normalizeText(presentation.sellingPoint)) {
+        blockers.push({
+          code: 'SELLING_POINT_REQUIRED',
+          scope: 'CATALOG',
+          message: '请填写一句话卖点（最多 200 个字符）',
+          field: 'sellingPoint',
+        });
+      }
     }
   }
 

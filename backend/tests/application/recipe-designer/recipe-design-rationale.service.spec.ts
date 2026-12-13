@@ -771,12 +771,30 @@ describe('shouldAutoWriteDesignRationale & countRecipeBlockers', () => {
 });
 
 describe('合规扫描与默认规范', () => {
-  it('功效词默认拦高风险医疗承诺、不拦疾病名与温和词「改善」「低敏」', () => {
+  it('功效词默认拦高风险医疗承诺与药物/激素词、不拦客观疾病名与过敏原及温和词「改善」「低敏」', () => {
     expect(
-      scanDesignRationaleClaims('档案里记录它有肾病，选用低敏食材改善口感'),
+      scanDesignRationaleClaims(
+        '档案里记录它对牛肉过敏、有胆泥淤积记录与肾病史，选用低敏温和食材改善口感',
+      ),
     ).toEqual([]);
     expect(scanDesignRationaleClaims('这份食谱可以治疗肾病、增强免疫')).toEqual(
       ['治疗', '增强免疫'],
+    );
+    expect(
+      scanDesignRationaleClaims(
+        '考虑长期使用激素、类固醇或抗生素、止痛药与处方药，日常无需口服或注射',
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        '处方',
+        '处方药',
+        '激素',
+        '类固醇',
+        '抗生素',
+        '止痛药',
+        '口服',
+        '注射',
+      ]),
     );
   });
 

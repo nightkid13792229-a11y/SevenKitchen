@@ -19,6 +19,7 @@ import {
   DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS,
   DEFAULT_DESIGN_RATIONALE_INTERNAL_TERMS,
   DESIGN_RATIONALE_MAX_LENGTH_HARD_CAP,
+  scanDesignRationaleClaims,
   type DesignRationaleSettings,
 } from './design-rationale-config';
 import {
@@ -59,15 +60,9 @@ export const DESIGN_RATIONALE_FORBIDDEN_CLAIMS: string[] = [
 ];
 
 /**
- * 扫描设计思路里的功效宣称，返回命中的词（按词表顺序）。
+ * 扫描设计思路里的功效宣称与高风险药物词，返回命中的词（按词表顺序）。
  */
-export function scanDesignRationaleClaims(
-  text: string,
-  wordList: readonly string[] = DESIGN_RATIONALE_FORBIDDEN_CLAIMS,
-): string[] {
-  const source = String(text ?? '');
-  return wordList.filter((claim) => claim && source.includes(claim));
-}
+export { scanDesignRationaleClaims };
 
 /**
  * 扫描设计思路里的内部工作术语（不区分英文大小写），返回命中的词。

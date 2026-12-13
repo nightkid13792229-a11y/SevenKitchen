@@ -77,6 +77,13 @@ export const FORBIDDEN_CLAIM_PATTERNS: string[] = [
   '药物',
   '用药',
   '吃药',
+  '处方药',
+  '激素',
+  '类固醇',
+  '抗生素',
+  '止痛药',
+  '口服',
+  '注射',
 ];
 
 /**

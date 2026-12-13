@@ -86,4 +86,61 @@ describe('launch-readiness · 2026-12-07 门禁升级', () => {
     expect(res.ready).toBe(true);
     expect(res.warnings.map((w) => w.code)).toContain('DESIGN_RATIONALE_MISSING');
   });
+
+  it('ORDER 模式设计思路含激素/处方/抗生素/口服/注射时硬阻断；客观提及过敏原与胆泥淤积记录正常放行', () => {
+    const blocked = buildDraftLaunchReadiness(
+      baseOrderInput({
+        presentation: {
+          coverImageUrl: 'https://cdn.example.com/cover.jpg',
+          designRationale:
+            '结合犬只长期使用激素与处方粮背景，避免口服抗生素期间不适。',
+        },
+      }),
+    );
+    expect(blocked.ready).toBe(false);
+    expect(blocked.blockers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'DESIGN_RATIONALE_COMPLIANCE_VIOLATION',
+          field: 'designRationale',
+        }),
+      ]),
+    );
+
+    const allowed = buildDraftLaunchReadiness(
+      baseOrderInput({
+        presentation: {
+          coverImageUrl: 'https://cdn.example.com/cover.jpg',
+          designRationale:
+            '结合档案中爱犬对牛肉过敏且有胆泥淤积记录，本次避开牛肉并以低脂鸭胸肉与南瓜作为日常鲜食主料。',
+        },
+      }),
+    );
+    expect(allowed.ready).toBe(true);
+    expect(allowed.blockers).toEqual([]);
+  });
+
+  it('CATALOG 模式 name / sellingPoint / description / coverTitle 含激素/处方/抗生素/口服/注射时硬阻断', () => {
+    const res = buildDraftLaunchReadiness({
+      ...baseOrderInput({
+        designMode: 'CATALOG',
+        name: '处方鸡肉餐',
+        presentation: {
+          coverImageUrl: 'https://cdn.example.com/cover.jpg',
+          coverTitle: '不含激素',
+          sellingPoint: '减少口服抗生素负担',
+          description: '无需注射即可日常调理。',
+          targetHealthTags: ['DAILY'],
+        },
+      }),
+      requirePresentation: true,
+    });
+    expect(res.ready).toBe(false);
+    const complianceFields = res.blockers
+      .filter((b) => b.code === 'COPY_COMPLIANCE_VIOLATION')
+      .map((b) => b.field);
+    expect(complianceFields).toEqual(
+      expect.arrayContaining(['name', 'sellingPoint', 'description', 'coverTitle']),
+    );
+  });
 });

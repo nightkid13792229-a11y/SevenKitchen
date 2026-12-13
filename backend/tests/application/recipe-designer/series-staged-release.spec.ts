@@ -628,6 +628,32 @@ describe('RecipeDesignerService · staged series release', () => {
       ).rejects.toThrow(/同一分类只能选一个节点/);
     });
 
+    it('公开产品线保存名称/卖点/封面标题命中禁用词（激素/处方/抗生素/口服/注射）时直接 400 拦截', async () => {
+      mockEditableSeries();
+      await expect(
+        service.saveSeriesReleaseDraft(
+          'series-1',
+          { name: '低脂处方鸡肉' },
+          STAFF_ACCESS,
+        ),
+      ).rejects.toThrow(/禁用表述/);
+      await expect(
+        service.saveSeriesReleaseDraft(
+          'series-1',
+          { sellingPoint: '不含激素与抗生素，适合日常喂食' },
+          STAFF_ACCESS,
+        ),
+      ).rejects.toThrow(/禁用表述/);
+      await expect(
+        service.saveSeriesReleaseDraft(
+          'series-1',
+          { coverTitle: '无需口服注射' },
+          STAFF_ACCESS,
+        ),
+      ).rejects.toThrow(/禁用表述/);
+      expect(prisma.recipeSeries.update).not.toHaveBeenCalled();
+    });
+
     it('并发保存：expectedUpdatedAt 对不上直接 409', async () => {
       mockEditableSeries({
         releaseDraftUpdatedAt: new Date('2026-11-08T03:52:00.000Z'),

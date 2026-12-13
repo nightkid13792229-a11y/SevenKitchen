@@ -1319,9 +1319,11 @@ export class RecipesController {
     const summary = dbData.summary ?? dbData;
 
     let report = dbData.report;
-    if (options?.isPublicCatalog && report && typeof report === 'object') {
-      // 老板 2026-12-07 确认口径：公开通用食谱 C 端展示须遵守《宠物饲料标签规定》，
-      // 仅保留客观营养素目标对比，剔除后台方案依据（planSource / planBasis）中的临床文献或疾病字眼。
+    if (report && typeof report === 'object') {
+      // 2026-12-14“内外有别”分级治理（封堵 C 端漏口 A）：
+      // 无论公开通用食谱（isPublicCatalog）还是私密定制食谱（isCustomRecipe），
+      // 面向 C 端返回营养报告时一律剔除后台方案依据（planSource / planBasis），
+      // 确保后台临床文献、处方口径对比与用药病史背景绝不经由 C 端 JSON 透出。
       const stripPlanMeta = (row: any) => {
         if (!row || typeof row !== 'object') return row;
         const { planSource: _s, planBasis: _b, ...safeRow } = row;
@@ -1344,7 +1346,9 @@ export class RecipesController {
           : report.nutrientSections;
       report = {
         ...report,
-        adjustmentDisplayMode: 'CATALOG_COMPLIANT',
+        ...(options?.isPublicCatalog
+          ? { adjustmentDisplayMode: 'CATALOG_COMPLIANT' }
+          : {}),
         ...(Array.isArray(report.clinicalAdjustments)
           ? {
               clinicalAdjustments:

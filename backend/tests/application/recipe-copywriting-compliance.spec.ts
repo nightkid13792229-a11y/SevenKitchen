@@ -21,6 +21,19 @@ describe('食谱文案合规校验', () => {
       expect(scanForbiddenClaims('预防肿瘤')).toEqual(
         expect.arrayContaining(['预防', '肿瘤']),
       );
+      expect(
+        scanForbiddenClaims('不含激素、类固醇、抗生素、止痛药、处方药，无需口服或注射'),
+      ).toEqual(
+        expect.arrayContaining([
+          '激素',
+          '类固醇',
+          '抗生素',
+          '止痛药',
+          '处方药',
+          '口服',
+          '注射',
+        ]),
+      );
     });
 
     it('不误伤合法食材名（猪肝 / 牛心 等）', () => {

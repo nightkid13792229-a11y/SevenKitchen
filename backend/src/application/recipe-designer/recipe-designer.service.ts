@@ -1,4 +1,10 @@
 import { CoverTrashService } from './cover-trash.service';
+import {
+  DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS,
+  normalizeDesignRationaleSettings,
+  scanDesignRationaleClaims,
+} from './design-rationale-config';
+import { scanForbiddenClaims } from './recipe-copywriting-compliance';
 import { loadEffectiveSeriesTaxonomyLinks } from './agent/catalog-port';
 import { isCustomOrderPlaceholderMedicalRecord } from '../../domain/health/structured-lab';
 import {
@@ -5035,6 +5041,18 @@ export class RecipeDesignerService {
         RECIPE_PRESENTATION_LIMITS.sellingPoint,
       );
     }
+
+    // 公开产品线（CATALOG）C 端发布字段合规硬校验（2026-12-14 封堵漏口 C）
+    const complianceHits = scanForbiddenClaims(
+      patch.name,
+      patch.sellingPoint,
+      patch.coverTitle,
+    );
+    if (complianceHits.length > 0) {
+      throw new BadRequestException(
+        `发布文案含禁用表述：${complianceHits.join('、')}，请修改后再保存`,
+      );
+    }
     if (dto.targetHealthTags !== undefined) {
       patch.targetHealthTags = this.normalizeSeriesReleaseStringList(
         dto.targetHealthTags,
@@ -5216,6 +5234,17 @@ export class RecipeDesignerService {
     } catch (error) {
       throw new BadRequestException(
         error instanceof Error ? error.message : '食谱名称不合法',
+      );
+    }
+    // 公开产品线（CATALOG）发布前合规兜底：防止存量违规名称/卖点/封面标题上线到 C 端
+    const releaseComplianceHits = scanForbiddenClaims(
+      releaseName,
+      readiness.presentation.sellingPoint,
+      readiness.presentation.coverTitle,
+    );
+    if (releaseComplianceHits.length > 0) {
+      throw new BadRequestException(
+        `发布文案含禁用表述：${releaseComplianceHits.join('、')}，请修改后再发布`,
       );
     }
 
@@ -7310,16 +7339,54 @@ export class RecipeDesignerService {
     const draft = await this.getDraft(id, access);
     this.validateDraftPresentation(dto);
 
+    const designMode = String(draft.series?.designMode ?? '').toUpperCase();
+    const isOrderMode = designMode === 'ORDER';
+
     /**
      * 设计思路只属于订单定制（2026-11-29）。
      * DTO/后台只为 ORDER 草稿提供这个字段，但服务方法可能被内部调用，
      * 这里再挡一次，避免产品线草稿被写入一段顾客看不到的文案。
      */
-    if (
-      dto.designRationale !== undefined &&
-      String(draft.series?.designMode ?? '').toUpperCase() !== 'ORDER'
-    ) {
+    if (dto.designRationale !== undefined && !isOrderMode) {
       throw new BadRequestException('只有订单定制的食谱才有设计思路');
+    }
+
+    // 人工保存 C 端展示字段合规校验（2026-12-14 封堵漏口 C）：
+    // - CATALOG：name / sellingPoint / description / coverTitle 走产品线严苛禁词表；
+    // - ORDER：designRationale 走定制线专属禁词表（允许客观提及病史与过敏原，拦截药物/激素/疗效词）；
+    //          description 若写入仍走产品线禁词表避免透出到 C 端。
+    if (isOrderMode) {
+      if (typeof dto.designRationale === 'string' && dto.designRationale.trim()) {
+        const forbiddenClaims = await this.resolveDesignRationaleForbiddenClaims();
+        const rationaleHits = scanDesignRationaleClaims(
+          dto.designRationale,
+          forbiddenClaims,
+        );
+        if (rationaleHits.length > 0) {
+          throw new BadRequestException(
+            `设计思路含禁用表述：${rationaleHits.join('、')}，请修改后再保存`,
+          );
+        }
+      }
+      if (typeof dto.description === 'string' && dto.description.trim()) {
+        const descHits = scanForbiddenClaims(dto.description);
+        if (descHits.length > 0) {
+          throw new BadRequestException(
+            `食谱描述含禁用表述：${descHits.join('、')}，请修改后再保存`,
+          );
+        }
+      }
+    } else {
+      const catalogHits = scanForbiddenClaims(
+        typeof dto.sellingPoint === 'string' ? dto.sellingPoint : undefined,
+        typeof dto.description === 'string' ? dto.description : undefined,
+        typeof dto.coverTitle === 'string' ? dto.coverTitle : undefined,
+      );
+      if (catalogHits.length > 0) {
+        throw new BadRequestException(
+          `展示文案含禁用表述：${catalogHits.join('、')}，请修改后再保存`,
+        );
+      }
     }
 
     const oldCoverUrl = draft.coverImageUrl
@@ -7397,6 +7464,24 @@ export class RecipeDesignerService {
       );
     }
     return snapshot;
+  }
+
+  /**
+   * 读取定制食谱「设计思路」当前生效的禁用词表（后台可配置，未配置或单测未 mock 时安全回退默认词表）。
+   */
+  async resolveDesignRationaleForbiddenClaims(): Promise<string[]> {
+    try {
+      const row = await (this.prisma as any)?.agentPromptConfig?.findUnique?.({
+        where: { purpose: 'RECIPE_DESIGN_RATIONALE' },
+        select: { configJson: true },
+      });
+      if (row?.configJson) {
+        return normalizeDesignRationaleSettings(row.configJson).forbiddenClaims;
+      }
+    } catch {
+      // 容错回退默认词表
+    }
+    return [...DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS];
   }
 
   /** 保存成功后再扔旧图；失败只记录，不回滚已保存内容 */
@@ -13060,11 +13145,18 @@ export class RecipeDesignerService {
       Number(draft.ingredientsRevision ?? 0) >
         Number(draft.wrapupIngredientsRevision);
 
+    const designRationaleForbiddenClaims =
+      designMode === RecipeDesignMode.ORDER &&
+      String(draft.designRationale ?? '').trim()
+        ? await this.resolveDesignRationaleForbiddenClaims()
+        : undefined;
+
     const readiness = buildDraftLaunchReadiness({
       draftId: draft.id,
       seriesId: draft.seriesId ?? null,
       designMode,
       requirePresentation,
+      designRationaleForbiddenClaims,
       name: options.name ?? draft.series?.name ?? draft.name,
       dogName: (draft as any).customerDog?.name ?? null,
       wrapupContentStale,

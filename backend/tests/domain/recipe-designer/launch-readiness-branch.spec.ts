@@ -18,7 +18,7 @@ const VALID_PRESENTATION = {
   coverImageUrl: 'https://img.example.com/cover.jpg',
   coverTitle: '鸡肉成犬',
   description: '鲜鸡肉为主料，适合成犬日常维持。',
-  sellingPoint: '鲜肉低敏，日常维持',
+  sellingPoint: '鲜肉配方，日常维持',
   applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
   targetHealthTags: ['JOINT'],
 };

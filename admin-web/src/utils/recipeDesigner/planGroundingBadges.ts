@@ -38,13 +38,17 @@ export interface PlanAdvisoryReview {
   notes: PlanAdvisoryNote[];
 }
 
-export interface PlanCitationAudit {
+export interface PlanCitationAuditBase {
   citedCount: number;
   verified: string[];
   unverified: string[];
   checkedAt?: string;
   itemFlags?: PlanItemGroundingFlag[];
   advisoryReview?: PlanAdvisoryReview;
+}
+
+export interface PlanCitationAudit extends PlanCitationAuditBase {
+  pendingRevisionAudit?: PlanCitationAuditBase;
 }
 
 export interface GroundingBadgeSpec {

@@ -446,10 +446,83 @@
             <span v-if="chg.before" class="diff-old">{{ chg.before }}</span>
             <span v-if="chg.before && chg.after" class="diff-arrow">→</span>
             <span v-if="chg.after" class="diff-new">{{ chg.after }}</span>
+            <span
+              v-if="chg.badges?.length"
+              class="agent-grounding-badges agent-plan-revision-card__badges"
+              data-testid="pending-revision-grounding-badges"
+            >
+              <el-tag
+                v-for="badge in chg.badges"
+                :key="badge.key"
+                size="small"
+                :type="badge.tagType"
+                effect="light"
+                :data-testid="`pending-revision-${badge.testId}`"
+                class="agent-grounding-badge"
+              >
+                {{ badge.label }}
+              </el-tag>
+            </span>
           </div>
         </div>
         <div v-else class="agent-plan-revision-card__hint">
           数值与非数值约束条款未变化，仅更新了方案说明或依据。
+        </div>
+        <div
+          v-if="!pendingPlanRevisionDiff.changes.length && pendingPlanRevisionDiff.fallbackItems.length"
+          class="agent-plan-revision-card__list"
+        >
+          <div
+            v-for="(item, idx) in pendingPlanRevisionDiff.fallbackItems"
+            :key="`fallback-${idx}`"
+            class="agent-plan-revision-card__diff-row"
+          >
+            <span class="diff-label">{{ item.label }}：</span>
+            <span
+              class="agent-grounding-badges agent-plan-revision-card__badges"
+              data-testid="pending-revision-grounding-badges"
+            >
+              <el-tag
+                v-for="badge in item.badges"
+                :key="badge.key"
+                size="small"
+                :type="badge.tagType"
+                effect="light"
+                :data-testid="`pending-revision-${badge.testId}`"
+                class="agent-grounding-badge"
+              >
+                {{ badge.label }}
+              </el-tag>
+            </span>
+          </div>
+        </div>
+        <div
+          v-if="pendingRevisionAdvisoryNotes.length"
+          class="agent-advisory-card agent-plan-revision-card__advisory"
+          data-testid="pending-revision-advisory-review-card"
+        >
+          <div class="agent-advisory-card__head">
+            <span class="agent-advisory-card__title">AI 复核提醒（待确认修订）</span>
+            <span class="agent-advisory-card__sub">仅供参考，不阻断确认</span>
+          </div>
+          <ul class="agent-advisory-card__list">
+            <li
+              v-for="(note, idx) in pendingRevisionAdvisoryNotes"
+              :key="`pending-${note.targetKey || 'note'}-${idx}`"
+              class="agent-advisory-card__item"
+              :data-severity="note.severity"
+            >
+              <el-tag
+                size="small"
+                :type="note.severity === 'WARN' ? 'warning' : 'info'"
+                effect="light"
+                class="agent-advisory-card__tag"
+              >
+                {{ note.severity === "WARN" ? "关注" : "参考" }}
+              </el-tag>
+              <span class="agent-advisory-card__msg">{{ note.message }}</span>
+            </li>
+          </ul>
         </div>
         <div class="agent-plan-revision-card__actions">
           <el-button
@@ -1735,6 +1808,7 @@ import {
   quoteStatusBadge,
   valueSourceGradeBadge,
   type GroundingBadgeSpec,
+  type PlanCitationAudit,
 } from "@/utils/recipeDesigner/planGroundingBadges";
 import { agentScrollTarget } from "@/views/RecipeDesigner/agentScrollTarget";
 import { buildAgentTimeline } from "@/views/RecipeDesigner/agentTimeline";
@@ -1845,6 +1919,12 @@ const constraintDetail = ref<{
 } | null>(null);
 const advisoryReviewNotes = computed(() =>
   getAdvisoryReviewNotes(session.value?.citationAudit),
+);
+const pendingRevisionAudit = computed<PlanCitationAudit | null>(
+  () => session.value?.citationAudit?.pendingRevisionAudit ?? null,
+);
+const pendingRevisionAdvisoryNotes = computed(() =>
+  getAdvisoryReviewNotes(pendingRevisionAudit.value),
 );
 const lastConfirmedOrderPlan = ref<{
   sourceDraftId: string;
@@ -2707,13 +2787,26 @@ async function approvePlan() {
 const pendingPlanRevisionDiff = computed(() => {
   const next = pendingPlanRevision.value;
   const current = session.value?.plan ?? null;
-  if (!next) return { summaryChanged: false, changes: [] as Array<{ action: "ADDED" | "REMOVED" | "MODIFIED"; label: string; before?: string; after?: string }> };
-  const changes: Array<{
+  const pendingAudit = pendingRevisionAudit.value;
+  type RevisionDiffChange = {
     action: "ADDED" | "REMOVED" | "MODIFIED";
     label: string;
     before?: string;
     after?: string;
-  }> = [];
+    badges?: Array<GroundingBadgeSpec & { key: string; testId: string }>;
+  };
+  type RevisionFallbackItem = {
+    label: string;
+    badges: Array<GroundingBadgeSpec & { key: string; testId: string }>;
+  };
+  if (!next) {
+    return {
+      summaryChanged: false,
+      changes: [] as RevisionDiffChange[],
+      fallbackItems: [] as RevisionFallbackItem[],
+    };
+  }
+  const changes: RevisionDiffChange[] = [];
   const oldNumeric = new Map(
     (current?.constraints ?? []).map((c) => [c.key, c]),
   );
@@ -2723,8 +2816,14 @@ const pendingPlanRevisionDiff = computed(() => {
   for (const [key, item] of newNumeric) {
     const prev = oldNumeric.get(key);
     const afterText = formatPlanConstraintBadge(item);
+    const badges = buildItemGroundingBadges("constraint", item, pendingAudit);
     if (!prev) {
-      changes.push({ action: "ADDED", label: item.label, after: afterText });
+      changes.push({
+        action: "ADDED",
+        label: item.label,
+        after: afterText,
+        badges,
+      });
     } else {
       const beforeText = formatPlanConstraintBadge(prev);
       if (beforeText !== afterText) {
@@ -2733,6 +2832,7 @@ const pendingPlanRevisionDiff = computed(() => {
           label: item.label,
           before: beforeText,
           after: afterText,
+          badges,
         });
       }
     }
@@ -2755,8 +2855,14 @@ const pendingPlanRevisionDiff = computed(() => {
   for (const [key, item] of newNon) {
     const prev = oldNon.get(key);
     const afterText = `${item.value}${item.unit || ""}`;
+    const badges = buildItemGroundingBadges("nonNutrient", item, pendingAudit);
     if (!prev) {
-      changes.push({ action: "ADDED", label: item.label, after: afterText });
+      changes.push({
+        action: "ADDED",
+        label: item.label,
+        after: afterText,
+        badges,
+      });
     } else {
       const beforeText = `${prev.value}${prev.unit || ""}`;
       if (beforeText !== afterText) {
@@ -2765,6 +2871,7 @@ const pendingPlanRevisionDiff = computed(() => {
           label: item.label,
           before: beforeText,
           after: afterText,
+          badges,
         });
       }
     }
@@ -2778,10 +2885,25 @@ const pendingPlanRevisionDiff = computed(() => {
       });
     }
   }
+  const fallbackItems: RevisionFallbackItem[] = [];
+  if (changes.length === 0) {
+    for (const item of next.constraints ?? []) {
+      const badges = buildItemGroundingBadges("constraint", item, pendingAudit);
+      if (badges.length > 0) {
+        fallbackItems.push({ label: item.label, badges });
+      }
+    }
+    for (const item of next.nonNutrient ?? []) {
+      const badges = buildItemGroundingBadges("nonNutrient", item, pendingAudit);
+      if (badges.length > 0) {
+        fallbackItems.push({ label: item.label, badges });
+      }
+    }
+  }
   const summaryChanged = Boolean(
     current && current.summary?.trim() !== next.summary?.trim(),
   );
-  return { summaryChanged, changes };
+  return { summaryChanged, changes, fallbackItems };
 });
 
 async function confirmPlanRevision() {
@@ -2979,12 +3101,9 @@ function buildItemGroundingBadges(
       | "CLINICAL_JUDGMENT"
       | "USER_SPECIFIED";
   },
+  audit: PlanCitationAudit | null | undefined = session.value?.citationAudit,
 ): Array<GroundingBadgeSpec & { key: string; testId: string }> {
-  const flag = findItemGroundingFlag(
-    session.value?.citationAudit,
-    section,
-    item.key,
-  );
+  const flag = findItemGroundingFlag(audit, section, item.key);
   const badges: Array<GroundingBadgeSpec & { key: string; testId: string }> =
     [];
   const gradeSpec = valueSourceGradeBadge(
@@ -3616,6 +3735,13 @@ defineExpose({
   font-size: 12px;
   color: #606266;
   margin-bottom: 8px;
+}
+.agent-plan-revision-card__badges {
+  display: inline-flex;
+  margin-top: 0;
+}
+.agent-plan-revision-card__advisory {
+  background: #ffffff;
 }
 .agent-plan-revision-card__actions {
   display: flex;

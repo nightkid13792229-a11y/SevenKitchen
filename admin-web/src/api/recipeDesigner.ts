@@ -927,6 +927,47 @@ export interface AgentSupplementProposal {
   items: AgentSupplementProposalItem[];
 }
 
+export interface AgentPlanCitationAuditBase {
+  citedCount: number;
+  verified: string[];
+  unverified: string[];
+  checkedAt?: string;
+  itemFlags?: Array<{
+    section: "constraint" | "nonNutrient";
+    key: string;
+    label: string;
+    valueSourceGrade?:
+      | "SOURCE_EXACT"
+      | "SOURCE_DERIVED"
+      | "CLINICAL_JUDGMENT"
+      | "USER_SPECIFIED";
+    academicReadStatus?:
+      | "FULL_TEXT"
+      | "ABSTRACT_ONLY"
+      | "SEARCH_ONLY"
+      | "FAILED";
+    quoteStatus:
+      | "VERIFIED"
+      | "UNVERIFIED"
+      | "IMAGE_PAGE_SKIPPED"
+      | "NOT_APPLICABLE";
+  }>;
+  advisoryReview?: {
+    status: "PASSED" | "HAS_NOTES" | "SKIPPED";
+    reviewedAt: string;
+    latencyMs: number;
+    notes: Array<{
+      severity: "WARN" | "INFO";
+      targetKey?: string;
+      message: string;
+    }>;
+  };
+}
+
+export interface AgentPlanCitationAudit extends AgentPlanCitationAuditBase {
+  pendingRevisionAudit?: AgentPlanCitationAuditBase;
+}
+
 export interface AgentSession {
   id: string;
   designRecipeId: string;
@@ -941,42 +982,7 @@ export interface AgentSession {
   plan?: AgentNutritionPlan | null;
   planConfirmedAt?: string | null;
   supplementProposal?: AgentSupplementProposal | null;
-  citationAudit?: {
-    citedCount: number;
-    verified: string[];
-    unverified: string[];
-    checkedAt?: string;
-    itemFlags?: Array<{
-      section: "constraint" | "nonNutrient";
-      key: string;
-      label: string;
-      valueSourceGrade?:
-        | "SOURCE_EXACT"
-        | "SOURCE_DERIVED"
-        | "CLINICAL_JUDGMENT"
-        | "USER_SPECIFIED";
-      academicReadStatus?:
-        | "FULL_TEXT"
-        | "ABSTRACT_ONLY"
-        | "SEARCH_ONLY"
-        | "FAILED";
-      quoteStatus:
-        | "VERIFIED"
-        | "UNVERIFIED"
-        | "IMAGE_PAGE_SKIPPED"
-        | "NOT_APPLICABLE";
-    }>;
-    advisoryReview?: {
-      status: "PASSED" | "HAS_NOTES" | "SKIPPED";
-      reviewedAt: string;
-      latencyMs: number;
-      notes: Array<{
-        severity: "WARN" | "INFO";
-        targetKey?: string;
-        message: string;
-      }>;
-    };
-  } | null;
+  citationAudit?: AgentPlanCitationAudit | null;
   selection?: AgentSelection | null;
   selectionConfirmedAt?: string | null;
   stepCount: number;

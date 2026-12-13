@@ -139,14 +139,15 @@ describe('方案 3：营养方案防幻觉透明徽章与独立审稿批注可�
   })
 
   describe('组件与 API 接线锁定', () => {
-    it('API 类型声明已透出 valueSourceGrade、itemFlags 与 advisoryReview', () => {
+    it('API 类型声明已透出 valueSourceGrade、itemFlags、advisoryReview 与 pendingRevisionAudit', () => {
       const code = stripComments(apiSource)
       expect(code).toContain('valueSourceGrade?:')
       expect(code).toContain('itemFlags?:')
       expect(code).toContain('advisoryReview?:')
+      expect(code).toContain('pendingRevisionAudit?:')
     })
 
-    it('RecipeAgentDrawer 在方案表、约束依据弹窗与确认按钮上方接入透明徽章和「AI 复核提醒」卡片', () => {
+    it('RecipeAgentDrawer 在方案表、约束依据弹窗与确认按钮上方接入透明徽章和「AI 复核提醒」卡片，并在 pendingPlanRevision 对比卡中隔离读取 pendingRevisionAudit', () => {
       const code = stripComments(drawerSource)
       expect(code).toContain('constraintGroundingBadges(item)')
       expect(code).toContain('nonNutrientGroundingBadges(item)')
@@ -156,6 +157,11 @@ describe('方案 3：营养方案防幻觉透明徽章与独立审稿批注可�
       expect(code).toContain('data-testid="modal-grounding-grade-badge"')
       expect(code).toContain('data-testid="modal-grounding-academic-status-badge"')
       expect(code).toContain('data-testid="modal-grounding-quote-unverified-badge"')
+      // 确保待确认修订卡独立读取 pendingRevisionAudit，不污染当前生效方案卡
+      expect(code).toContain('session.value?.citationAudit?.pendingRevisionAudit')
+      expect(code).toContain('data-testid="pending-revision-grounding-badges"')
+      expect(code).toContain('data-testid="pending-revision-advisory-review-card"')
+      expect(code).toContain('pendingRevisionAdvisoryNotes.length')
       // 确保「AI 复核提醒」卡片排在确认方案按钮之前
       const advisoryIdx = code.indexOf('data-testid="plan-advisory-review-card"')
       const actionsIdx = code.indexOf('v-if="!session.planConfirmedAt"')

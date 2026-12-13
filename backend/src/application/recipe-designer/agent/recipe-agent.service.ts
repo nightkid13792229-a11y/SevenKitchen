@@ -119,10 +119,13 @@ import {
   previewFingerprint,
 } from './no-progress-guard';
 import {
+  attachPendingRevisionAudit,
   auditPlanCitations,
+  clearPendingRevisionAudit,
   collectAcademicUrlStatusMap,
   collectKnowledgeCitationIds,
   collectVerifiedAcademicUrls,
+  promotePendingRevisionAudit,
   type CitationAudit,
 } from './citation-audit';
 import {
@@ -270,7 +273,8 @@ export class RecipeAgentService implements OnModuleInit {
     sessionGroundingMessages: SessionGroundingMessage[];
     previousPlan?: AgentNutritionPlan | null;
     flow: RecipeDesignFlow;
-    designContextJson: string | null;
+    designContext?: unknown;
+    designContextJson?: string | null;
     fallbackConfig: {
       baseUrl: string;
       model: string;
@@ -301,6 +305,7 @@ export class RecipeAgentService implements OnModuleInit {
       ? await reviewer.review({
           plan: input.plan,
           flow: input.flow,
+          designContext: input.designContext,
           designContextJson: input.designContextJson,
           userMessages,
           evidenceWindows,
@@ -1728,11 +1733,15 @@ export class RecipeAgentService implements OnModuleInit {
         dogContextSnapshot = undefined;
       }
     }
+    const promotedAudit = promotePendingRevisionAudit(
+      (session as any).citationAudit as CitationAudit | null | undefined,
+    );
     await this.prisma.recipeDesignAgentSession.update({
       where: { id: session.id },
       data: {
         ...orderPlanRevisionUpdate(pending),
         planConfirmedAt: new Date(),
+        ...(promotedAudit ? { citationAudit: promotedAudit as never } : {}),
         ...(dogContextSnapshot
           ? { dogContextSnapshot: dogContextSnapshot as never }
           : {}),
@@ -1789,6 +1798,17 @@ export class RecipeAgentService implements OnModuleInit {
         : [],
     });
     const clearSentinelBase = !session.planConfirmedAt && !baseHasContent;
+    const storedAudit = (session as any).citationAudit as
+      | CitationAudit
+      | null
+      | undefined;
+    const hasPendingAuditToClear = Boolean(
+      storedAudit &&
+        typeof storedAudit === 'object' &&
+        'pendingRevisionAudit' in storedAudit &&
+        storedAudit.pendingRevisionAudit !== undefined,
+    );
+    const restoredAudit = clearPendingRevisionAudit(storedAudit);
     await this.prisma.recipeDesignAgentSession.update({
       where: { id: session.id },
       data: {
@@ -1799,7 +1819,16 @@ export class RecipeAgentService implements OnModuleInit {
               planSourceDraftId: null,
               citationAudit: Prisma.DbNull,
             }
-          : orderPlanRevisionUpdate(storedPlan)),
+          : {
+              ...orderPlanRevisionUpdate(storedPlan),
+              ...(hasPendingAuditToClear
+                ? {
+                    citationAudit: restoredAudit
+                      ? (restoredAudit as never)
+                      : Prisma.DbNull,
+                  }
+                : {}),
+            }),
         status: 'WAITING_USER',
       },
     });
@@ -2703,14 +2732,23 @@ export class RecipeAgentService implements OnModuleInit {
     let consecutiveReadOnlySearches = 0;
     /** 首次读到的本单档案，强制提交方案时作为干净上下文的一部分。 */
     let designContextJson: string | null = null;
+    /** 首次读到的原始本单档案对象引用（不截断 JSON，供独立审稿服务精炼摘要消费）。 */
+    let designContextData: unknown = null;
     const planRow = await this.prisma.recipeDesignAgentSession.findUnique({
       where: { id: sessionId },
-      select: { plan: true, planConfirmedAt: true, workingTargets: true },
+      select: {
+        plan: true,
+        planConfirmedAt: true,
+        workingTargets: true,
+        citationAudit: true,
+      },
     });
     const rawStoredPlan = planRow?.plan as AgentNutritionPlan | null;
     let currentPlan: AgentNutritionPlan | null = rawStoredPlan
       ? cleanPlanSnapshot(rawStoredPlan)
       : null;
+    let currentCitationAudit: CitationAudit | null =
+      ((planRow as any)?.citationAudit as CitationAudit | null) ?? null;
     let hasConfirmedPlan = Boolean(planRow?.planConfirmedAt);
     let currentWorkingTargets: AgentPlanConstraint[] = Array.isArray(
       (planRow as any)?.workingTargets,
@@ -3241,6 +3279,7 @@ export class RecipeAgentService implements OnModuleInit {
             }
           }
           if (call.function.name === 'read_design_context' && outcome.ok) {
+            designContextData = outcome.data;
             designContextJson = JSON.stringify(outcome.data).slice(0, 20000);
           }
 
@@ -3543,7 +3582,7 @@ export class RecipeAgentService implements OnModuleInit {
             sessionGroundingMessages,
             previousPlan: currentPlan,
             flow,
-            designContextJson,
+            designContext: designContextData,
             fallbackConfig: config,
           });
           if (
@@ -3564,13 +3603,18 @@ export class RecipeAgentService implements OnModuleInit {
                     constraints: [],
                     nonNutrient: [],
                   };
+            const isolatedAudit = attachPendingRevisionAudit(
+              currentCitationAudit,
+              citationAudit,
+            );
             await this.prisma.recipeDesignAgentSession.update({
               where: { id: sessionId },
               data: {
                 ...pendingPlanRevisionUpdate(basePlan, proposedPlan),
-                citationAudit: citationAudit as never,
+                citationAudit: isolatedAudit as never,
               },
             });
+            currentCitationAudit = isolatedAudit;
             await this.appendMessage(
               sessionId,
               'ASSISTANT',
@@ -3582,6 +3626,7 @@ export class RecipeAgentService implements OnModuleInit {
           } else if (activePhase === 'DESIGN') {
             currentPlan = proposedPlan;
             hasConfirmedPlan = true;
+            currentCitationAudit = citationAudit;
             await this.prisma.recipeDesignAgentSession.update({
               where: { id: sessionId },
               data: {
@@ -3599,6 +3644,7 @@ export class RecipeAgentService implements OnModuleInit {
               '方案已更新，评估标准已同步切换。请基于新方案继续评估或调整当前配方。';
           } else {
             currentPlan = proposedPlan;
+            currentCitationAudit = citationAudit;
             await this.prisma.recipeDesignAgentSession.update({
               where: { id: sessionId },
               data: {
@@ -3628,9 +3674,10 @@ export class RecipeAgentService implements OnModuleInit {
             sessionGroundingMessages,
             previousPlan: currentPlan,
             flow,
-            designContextJson,
+            designContext: designContextData,
             fallbackConfig: config,
           });
+          currentCitationAudit = citationAudit;
           await this.prisma.recipeDesignAgentSession.update({
             where: { id: sessionId },
             data: {
@@ -3688,10 +3735,15 @@ export class RecipeAgentService implements OnModuleInit {
                 sessionGroundingMessages,
                 previousPlan: currentPlan,
                 flow,
-                designContextJson,
+                designContext: designContextData,
                 fallbackConfig: config,
               })
             : undefined;
+          if (data.plan) {
+            currentCitationAudit = citationAudit ?? null;
+          } else if (!hasConfirmedPlan) {
+            currentCitationAudit = null;
+          }
           await this.prisma.recipeDesignAgentSession.update({
             where: { id: sessionId },
             data: {

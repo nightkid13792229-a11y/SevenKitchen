@@ -9,6 +9,7 @@
  * - 不拥有打回否决权，15 秒超时或任何异常均静默降级为 `{ status: 'SKIPPED', notes: [] }`，绝不阻塞主方案提交。
  */
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { summarizeStructuredLabItems } from '../../../domain/health/structured-lab';
 import { AgentProviderConfigService } from '../../nutrition-governance/agent-provider-config.service';
 import {
   callDeepSeekJson,
@@ -49,6 +50,9 @@ export type AdvisoryJsonCaller = (
 export interface PlanAdvisoryReviewInput {
   plan: AgentNutritionPlan;
   flow: RecipeDesignFlow;
+  /** 原始本单设计上下文对象引用（优先于 designContextJson，避免截断成非法 JSON） */
+  designContext?: unknown;
+  /** 向后兼容：JSON 字符串形式的本单设计上下文 */
   designContextJson?: string | null;
   userMessages: string[];
   evidenceWindows: LocalEvidenceWindow[];
@@ -210,11 +214,16 @@ export class PlanAdvisoryReviewerService {
 export function buildCompactReviewPayload(
   input: Pick<
     PlanAdvisoryReviewInput,
-    'plan' | 'flow' | 'designContextJson' | 'userMessages' | 'evidenceWindows'
+    | 'plan'
+    | 'flow'
+    | 'designContext'
+    | 'designContextJson'
+    | 'userMessages'
+    | 'evidenceWindows'
   >,
 ): Record<string, unknown> {
   const dogAndOrderSummary = summarizeDesignContextForReview(
-    input.designContextJson,
+    input.designContext ?? input.designContextJson,
     input.flow,
   );
   const userMessages = (input.userMessages ?? [])
@@ -305,76 +314,325 @@ export function buildCompactReviewPayload(
   };
 }
 
-function summarizeDesignContextForReview(
-  designContextJson: string | null | undefined,
+function isPlainObject(value: unknown): value is Record<string, any> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function pickCompactText(value: unknown, maxLen: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}…` : cleaned;
+}
+
+function pickFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? value
+    : undefined;
+}
+
+function pickBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+function pickCompactStringList(
+  value: unknown,
+  maxItems: number,
+  maxItemLen: number,
+): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const list = value
+    .map((item) => pickCompactText(String(item ?? ''), maxItemLen))
+    .filter((item): item is string => Boolean(item))
+    .slice(0, maxItems);
+  return list.length > 0 ? list : undefined;
+}
+
+function omitEmptyFields(
+  record: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const result: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(record)) {
+    if (val === undefined || val === null) continue;
+    if (typeof val === 'string' && !val.trim()) continue;
+    if (Array.isArray(val) && val.length === 0) continue;
+    result[key] = val;
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
+function summarizeMedicalRecordForReview(
+  raw: unknown,
+): Record<string, unknown> | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const labSummary = summarizeStructuredLabItems(
+    raw.labItems,
+    typeof raw.labValues === 'string' ? raw.labValues : null,
+  );
+  // 严格剥离原始 medications 数组、treatment 与冗长原始 labItems/labValues，只保留日期、诊断/检查结论与核心化验摘要
+  return omitEmptyFields({
+    visitDate: pickCompactText(raw.visitDate, 20),
+    status: pickCompactText(raw.status, 30),
+    chiefComplaint: pickCompactText(raw.chiefComplaint, 80),
+    diagnosis: pickCompactText(raw.diagnosis, 160),
+    exams: pickCompactText(raw.exams, 120),
+    labSummary: pickCompactText(labSummary.previewText, 180),
+  });
+}
+
+function summarizeCheckupRecordForReview(
+  raw: unknown,
+): Record<string, unknown> | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const labSummary = summarizeStructuredLabItems(
+    raw.labItems,
+    typeof raw.labValues === 'string' ? raw.labValues : null,
+  );
+  // 严格剥离冗长原始 labItems/labValues，只保留日期、类型、体检结论与核心化验摘要
+  return omitEmptyFields({
+    checkupDate: pickCompactText(raw.checkupDate, 20),
+    checkupType: pickCompactText(raw.checkupType, 40),
+    findings: pickCompactText(raw.findings, 160),
+    labSummary: pickCompactText(labSummary.previewText, 180),
+  });
+}
+
+function summarizeAllergyRecordForReview(
+  raw: unknown,
+): Record<string, unknown> | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  return omitEmptyFields({
+    allergen: pickCompactText(raw.allergen, 60),
+    certainty: pickCompactText(raw.certainty, 30),
+    source: pickCompactText(raw.source, 30),
+    notes: pickCompactText(raw.notes, 100),
+    observedAt: pickCompactText(raw.observedAt, 20),
+  });
+}
+
+function summarizeAllergyReportForReview(
+  raw: unknown,
+): Record<string, unknown> | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const summary =
+    pickCompactText(raw.summary, 160) ?? pickCompactText(raw.ocrText, 160);
+  return omitEmptyFields({
+    testDate: pickCompactText(raw.testDate, 20),
+    testMethod: pickCompactText(raw.testMethod, 40),
+    institution: pickCompactText(raw.institution, 60),
+    summary,
+  });
+}
+
+function summarizeCatalogTaxonomyForReview(
+  raw: unknown,
+): Record<string, unknown> | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  return omitEmptyFields({
+    kindCode: pickCompactText(raw.kindCode, 40),
+    kindName: pickCompactText(raw.kindName, 40),
+    nodePath: pickCompactText(raw.nodePath, 80),
+    definition: pickCompactText(raw.definition, 160),
+  });
+}
+
+export function summarizeDesignContextForReview(
+  designContext: unknown,
   flow: RecipeDesignFlow,
 ): Record<string, unknown> {
-  if (!designContextJson || !designContextJson.trim()) {
+  if (designContext === null || designContext === undefined) {
     return { flow };
   }
-  try {
-    const parsed = JSON.parse(designContextJson);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { flow, rawExcerpt: designContextJson.slice(0, MAX_DOG_SUMMARY_CHARS) };
+
+  let parsed: unknown = designContext;
+  if (typeof designContext === 'string') {
+    if (!designContext.trim()) {
+      return { flow };
     }
-    const ctx = parsed as Record<string, any>;
-    const summary: Record<string, unknown> = {
-      flow,
-      ...(ctx.scenario ? { scenario: ctx.scenario } : {}),
-      ...(ctx.lifeStageLabel ? { lifeStageLabel: ctx.lifeStageLabel } : {}),
-      ...(ctx.seriesName ? { seriesName: ctx.seriesName } : {}),
-      ...(ctx.dog && typeof ctx.dog === 'object'
-        ? {
-            dog: {
-              name: ctx.dog.name,
-              breedName: ctx.dog.breedName ?? ctx.dog.breed,
-              ageMonths: ctx.dog.ageMonths,
-              actualLifeStage: ctx.dog.actualLifeStage,
-              currentWeightKg: ctx.dog.currentWeightKg ?? ctx.dog.weightKg,
-              bcsScore: ctx.dog.bcsScore ?? ctx.dog.bcs,
-              gender: ctx.dog.gender,
-              isNeutered: ctx.dog.isNeutered,
-              activityLevel: ctx.dog.activityLevel,
-              allergyFoods: ctx.dog.allergyFoods,
-              structuredAllergies: ctx.dog.structuredAllergies,
-              allergyDetail: ctx.dog.allergyDetail,
-              medicalHistory: ctx.dog.medicalHistory,
-            },
-          }
-        : {}),
-      ...(ctx.customRecipeOrder && typeof ctx.customRecipeOrder === 'object'
-        ? {
-            order: {
-              targetGoal: ctx.customRecipeOrder.targetGoal,
-              needsHealthManagement:
-                ctx.customRecipeOrder.needsHealthManagement,
-              healthIssues: ctx.customRecipeOrder.healthIssues,
-              allergies: ctx.customRecipeOrder.allergies,
-              remark: ctx.customRecipeOrder.remark ?? ctx.customRecipeOrder.note,
-            },
-          }
-        : {}),
-      ...(Array.isArray(ctx.medicalRecords) && ctx.medicalRecords.length > 0
-        ? { medicalRecords: ctx.medicalRecords.slice(0, 3) }
-        : {}),
-      ...(Array.isArray(ctx.checkupRecords) && ctx.checkupRecords.length > 0
-        ? { checkupRecords: ctx.checkupRecords.slice(0, 2) }
-        : {}),
-    };
-    const serialized = JSON.stringify(summary);
-    if (serialized.length <= MAX_DOG_SUMMARY_CHARS) {
+    try {
+      parsed = JSON.parse(designContext);
+    } catch {
+      return {
+        flow,
+        rawExcerpt: designContext.slice(0, MAX_DOG_SUMMARY_CHARS),
+      };
+    }
+  }
+
+  if (!isPlainObject(parsed)) {
+    const rawStr =
+      typeof designContext === 'string'
+        ? designContext
+        : JSON.stringify(parsed) ?? '';
+    return { flow, rawExcerpt: rawStr.slice(0, MAX_DOG_SUMMARY_CHARS) };
+  }
+
+  const ctx = parsed;
+  const rawDog = isPlainObject(ctx.dog) ? ctx.dog : null;
+  const rawOrder = isPlainObject(ctx.order)
+    ? ctx.order
+    : isPlainObject(ctx.customRecipeOrder)
+      ? ctx.customRecipeOrder
+      : null;
+
+  const dogSummary = rawDog
+    ? omitEmptyFields({
+        name: pickCompactText(rawDog.name, 60),
+        breedName: pickCompactText(rawDog.breedName ?? rawDog.breed, 60),
+        ageMonths: pickFiniteNumber(rawDog.ageMonths),
+        lifeStage: pickCompactText(
+          rawDog.lifeStage ?? rawDog.actualLifeStage,
+          40,
+        ),
+        gender: pickCompactText(rawDog.gender, 20),
+        neutered: pickBoolean(rawDog.neutered ?? rawDog.isNeutered),
+        currentWeightKg: pickFiniteNumber(
+          rawDog.currentWeightKg ?? rawDog.weightKg,
+        ),
+        bcsScore: pickFiniteNumber(rawDog.bcsScore ?? rawDog.bcs),
+        activityLevel: pickCompactText(rawDog.activityLevel, 40),
+        medicalHistory: pickCompactText(rawDog.medicalHistory, 300),
+        allergyFoods: pickCompactText(rawDog.allergyFoods, 160),
+        pickyFoods: pickCompactText(rawDog.pickyFoods, 160),
+      })
+    : undefined;
+
+  const orderSummary = rawOrder
+    ? omitEmptyFields({
+        notes: pickCompactText(
+          rawOrder.notes ?? rawOrder.remark ?? rawOrder.note,
+          360,
+        ),
+        targetGoal: pickCompactText(rawOrder.targetGoal, 40),
+        needsHealthManagement: pickBoolean(rawOrder.needsHealthManagement),
+        medicalConditions: pickCompactStringList(
+          rawOrder.medicalConditions ?? rawOrder.healthIssues,
+          12,
+          50,
+        ),
+        stomachConditions: pickCompactStringList(
+          rawOrder.stomachConditions,
+          10,
+          50,
+        ),
+        stomachOther: pickCompactText(rawOrder.stomachOther, 160),
+        allergies: pickCompactStringList(rawOrder.allergies, 15, 40),
+        allergyText: pickCompactText(rawOrder.allergyText, 160),
+        dislikedIngredients: pickCompactStringList(
+          rawOrder.dislikedIngredients,
+          15,
+          40,
+        ),
+        preferredIngredients: pickCompactStringList(
+          rawOrder.preferredIngredients,
+          15,
+          40,
+        ),
+      })
+    : undefined;
+
+  const allergyRecords = Array.isArray(ctx.allergyRecords)
+    ? ctx.allergyRecords
+        .slice(0, 10)
+        .map(summarizeAllergyRecordForReview)
+        .filter((item): item is Record<string, unknown> => Boolean(item))
+    : [];
+
+  const allergyReports = Array.isArray(ctx.allergyReports)
+    ? ctx.allergyReports
+        .slice(0, 3)
+        .map(summarizeAllergyReportForReview)
+        .filter((item): item is Record<string, unknown> => Boolean(item))
+    : [];
+
+  const catalogTaxonomy = Array.isArray(ctx.catalogTaxonomy)
+    ? ctx.catalogTaxonomy
+        .slice(0, 8)
+        .map(summarizeCatalogTaxonomyForReview)
+        .filter((item): item is Record<string, unknown> => Boolean(item))
+    : [];
+
+  const missing = pickCompactStringList(ctx.missing, 15, 60);
+
+  const medicalRecords = Array.isArray(ctx.medicalRecords)
+    ? ctx.medicalRecords
+        .slice(0, 3)
+        .map(summarizeMedicalRecordForReview)
+        .filter((item): item is Record<string, unknown> => Boolean(item))
+    : [];
+
+  const checkupRecords = Array.isArray(ctx.checkupRecords)
+    ? ctx.checkupRecords
+        .slice(0, 2)
+        .map(summarizeCheckupRecordForReview)
+        .filter((item): item is Record<string, unknown> => Boolean(item))
+    : [];
+
+  const summary: Record<string, unknown> = {
+    flow,
+    ...(typeof ctx.mode === 'string' && ctx.mode.trim()
+      ? { mode: ctx.mode.trim() }
+      : {}),
+    ...(ctx.scenario ? { scenario: ctx.scenario } : {}),
+    ...(ctx.lifeStageLabel ? { lifeStageLabel: ctx.lifeStageLabel } : {}),
+    ...(ctx.seriesName ? { seriesName: ctx.seriesName } : {}),
+    ...(dogSummary ? { dog: dogSummary } : {}),
+    ...(orderSummary ? { order: orderSummary } : {}),
+    ...(allergyRecords.length > 0 ? { allergyRecords } : {}),
+    ...(allergyReports.length > 0 ? { allergyReports } : {}),
+    ...(catalogTaxonomy.length > 0 ? { catalogTaxonomy } : {}),
+    ...(missing ? { missing } : {}),
+    ...(medicalRecords.length > 0 ? { medicalRecords } : {}),
+    ...(checkupRecords.length > 0 ? { checkupRecords } : {}),
+  };
+
+  // 若仍超过 2,000 字预算，优先裁剪低优先级明细，保证 dog / order.notes / allergyRecords / missing 完整保留为合法 JSON
+  if (JSON.stringify(summary).length <= MAX_DOG_SUMMARY_CHARS) {
+    return summary;
+  }
+  const trimOrder: Array<() => void> = [
+    () => {
+      if (Array.isArray(summary.allergyReports) && summary.allergyReports.length > 1) {
+        summary.allergyReports = summary.allergyReports.slice(0, 1);
+      }
+    },
+    () => {
+      if (Array.isArray(summary.checkupRecords) && summary.checkupRecords.length > 1) {
+        summary.checkupRecords = summary.checkupRecords.slice(0, 1);
+      }
+    },
+    () => {
+      if (Array.isArray(summary.medicalRecords) && summary.medicalRecords.length > 2) {
+        summary.medicalRecords = summary.medicalRecords.slice(0, 2);
+      }
+    },
+    () => {
+      delete summary.allergyReports;
+    },
+    () => {
+      if (Array.isArray(summary.medicalRecords) && summary.medicalRecords.length > 1) {
+        summary.medicalRecords = summary.medicalRecords.slice(0, 1);
+      }
+    },
+    () => {
+      delete summary.checkupRecords;
+    },
+    () => {
+      delete summary.medicalRecords;
+    },
+  ];
+  for (const step of trimOrder) {
+    step();
+    if (JSON.stringify(summary).length <= MAX_DOG_SUMMARY_CHARS) {
       return summary;
     }
-    return {
-      flow,
-      truncatedSummary: serialized.slice(0, MAX_DOG_SUMMARY_CHARS),
-    };
-  } catch {
-    return {
-      flow,
-      rawExcerpt: designContextJson.slice(0, MAX_DOG_SUMMARY_CHARS),
-    };
   }
+
+  const serialized = JSON.stringify(summary);
+  return {
+    flow,
+    truncatedSummary: serialized.slice(0, MAX_DOG_SUMMARY_CHARS),
+  };
 }
 
 export function normalizeAdvisoryNotes(

@@ -69,7 +69,7 @@ export interface PlanAdvisoryReview {
   notes: PlanAdvisoryNote[];
 }
 
-export interface CitationAudit {
+export interface CitationAuditBase {
   checkedAt: string;
   citedCount: number;
   verified: string[];
@@ -78,6 +78,77 @@ export interface CitationAudit {
   itemFlags?: PlanItemGroundingFlag[];
   /** 独立审稿 Agent 的非阻断风险批注（Advisory + Fail-Open） */
   advisoryReview?: PlanAdvisoryReview;
+}
+
+export interface CitationAudit extends CitationAuditBase {
+  /** DESIGN 阶段 revise_plan 挂起待确认修订草案的独立审计快照（确认前不污染顶层原生效方案审计） */
+  pendingRevisionAudit?: CitationAuditBase;
+}
+
+function stripPendingRevisionAudit(audit: CitationAudit): CitationAuditBase {
+  const { pendingRevisionAudit: _ignored, ...base } = audit;
+  return base;
+}
+
+function hasTopLevelAuditContent(audit: CitationAuditBase): boolean {
+  return Boolean(
+    (typeof audit.checkedAt === 'string' && audit.checkedAt.trim().length > 0) ||
+      audit.citedCount > 0 ||
+      (Array.isArray(audit.verified) && audit.verified.length > 0) ||
+      (Array.isArray(audit.unverified) && audit.unverified.length > 0) ||
+      audit.itemFlags !== undefined ||
+      audit.advisoryReview !== undefined,
+  );
+}
+
+/**
+ * 挂起待确认方案修订时隔离审计结果：
+ * 保留顶层原生效方案审计字段原封不动，仅将新修订草案的审计写入 `pendingRevisionAudit`。
+ */
+export function attachPendingRevisionAudit(
+  currentAudit: CitationAudit | null | undefined,
+  pendingAudit: CitationAudit,
+): CitationAudit {
+  const cleanPending = stripPendingRevisionAudit(pendingAudit);
+  if (currentAudit && isRecord(currentAudit)) {
+    const activeBase = stripPendingRevisionAudit(currentAudit);
+    return {
+      ...activeBase,
+      pendingRevisionAudit: cleanPending,
+    };
+  }
+  return {
+    checkedAt: '',
+    citedCount: 0,
+    verified: [],
+    unverified: [],
+    pendingRevisionAudit: cleanPending,
+  };
+}
+
+/**
+ * 确认覆盖原方案时：将 `pendingRevisionAudit` 提升为新的顶层审计（并移除 `pendingRevisionAudit`）。
+ * 若不存在 `pendingRevisionAudit`，返回 `undefined` 表示无需覆盖既有审计字段。
+ */
+export function promotePendingRevisionAudit(
+  storedAudit: CitationAudit | null | undefined,
+): CitationAuditBase | undefined {
+  if (!storedAudit || !isRecord(storedAudit)) return undefined;
+  const pending = storedAudit.pendingRevisionAudit;
+  if (!pending || !isRecord(pending)) return undefined;
+  return stripPendingRevisionAudit(pending as CitationAudit);
+}
+
+/**
+ * 取消待确认方案修订时：仅清除 `pendingRevisionAudit`，原生效方案审计完好无损。
+ * 若原生效方案原本没有审计记录（仅壳结构），返回 `null` 以便写回 `DbNull`。
+ */
+export function clearPendingRevisionAudit(
+  storedAudit: CitationAudit | null | undefined,
+): CitationAuditBase | null {
+  if (!storedAudit || !isRecord(storedAudit)) return null;
+  const activeBase = stripPendingRevisionAudit(storedAudit);
+  return hasTopLevelAuditContent(activeBase) ? activeBase : null;
 }
 
 /** 从 kb_find / kb_read 的结果里收集可被 citationId 引用的 id。 */

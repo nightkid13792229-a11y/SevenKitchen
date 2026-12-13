@@ -76,7 +76,6 @@ export function assertNoFailedAcademicUrls(
   }> = [...(plan.constraints ?? []), ...(plan.nonNutrient ?? [])];
 
   for (const item of items) {
-    if (item.sourceType !== 'ACADEMIC_WEB') continue;
     const rawUrl =
       typeof item.sourceUrl === 'string' ? item.sourceUrl.trim() : '';
     if (!rawUrl) continue;
@@ -488,8 +487,12 @@ function buildEvidencePool(context: PlanGroundingAuditContext): {
       const title = typeof data.title === 'string' ? data.title.trim() : '';
       if (!content && !title) continue;
       const urlKeys = new Set<string>();
+      const normArgsUrl = isRecord(row.toolArgs)
+        ? normalizeAcademicUrl(row.toolArgs.url)
+        : null;
       const normUrl = normalizeAcademicUrl(data.url);
       const normResolved = normalizeAcademicUrl(data.resolvedUrl);
+      if (normArgsUrl) urlKeys.add(normArgsUrl);
       if (normUrl) urlKeys.add(normUrl);
       if (normResolved) urlKeys.add(normResolved);
       chunks.push(
@@ -637,6 +640,38 @@ function isImagePageCited(
   return false;
 }
 
+function lightNormalizeForWindow(raw: string): string {
+  return raw
+    .replace(/([A-Za-z])-\s*[\r\n]+\s*([A-Za-z])/g, '$1$2')
+    .replace(/\u00AD/g, '')
+    .replace(/[“”„‟«»「」『』]/g, '"')
+    .replace(/[‘’‚‛`´]/g, "'")
+    .replace(/[—–−‐‑‒―]/g, '-')
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
+    .replace(/，/g, ',')
+    .replace(/。/g, '.')
+    .replace(/；/g, ';')
+    .replace(/：/g, ':')
+    .replace(/≤/g, '<=')
+    .replace(/≥/g, '>=')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function sliceCenteredWindow(
+  text: string,
+  anchorIdx: number,
+  maxWindowChars: number,
+): string {
+  let start = Math.max(0, anchorIdx - Math.floor(maxWindowChars * 0.35));
+  const end = Math.min(text.length, start + maxWindowChars);
+  if (end - start < maxWindowChars) {
+    start = Math.max(0, end - maxWindowChars);
+  }
+  return `${start > 0 ? '...' : ''}${text.slice(start, end)}${end < text.length ? '...' : ''}`;
+}
+
 function extractLocalExcerptWindow(
   item: {
     citationId?: string;
@@ -684,24 +719,71 @@ function extractLocalExcerptWindow(
   }
 
   if (!matchedChunk || !matchedChunk.rawText.trim()) return undefined;
-  const raw = matchedChunk.rawText.trim();
-  if (raw.length <= maxWindowChars) return raw;
+  // 先对原文做轻度规范化（去 PDF 断行连字符、折叠空白、统一符号）后再定位局部窗口，
+  // 避免长文 PDF 因换行/断词/全角标点不匹配而回退到开头 Introduction。
+  const cleanText = lightNormalizeForWindow(matchedChunk.rawText);
+  if (!cleanText) return undefined;
+  if (cleanText.length <= maxWindowChars) return cleanText;
 
-  // 尽量围绕 sourceQuote 的首个有效片段截取局部窗口，避免从头盲截丢失核心段落
+  const cleanLower = cleanText.toLowerCase();
   const quoteSegments =
     typeof item.sourceQuote === 'string' && item.sourceQuote.trim()
       ? splitQuoteByEllipsis(item.sourceQuote)
       : [];
-  if (quoteSegments.length > 0) {
-    const anchorSnippet = quoteSegments[0].slice(0, 32);
-    const idx = raw.toLowerCase().indexOf(anchorSnippet);
-    if (idx >= 0) {
-      const start = Math.max(0, idx - Math.floor(maxWindowChars * 0.35));
-      const end = Math.min(raw.length, start + maxWindowChars);
-      return `${start > 0 ? '...' : ''}${raw.slice(start, end)}${end < raw.length ? '...' : ''}`;
+
+  // 1. 优先用规范化后的 sourceQuote 首个可定位子句精确定位窗口
+  for (const segment of quoteSegments) {
+    const anchors = [segment.slice(0, 40), segment.slice(0, 24)].filter(
+      (a) => a.length >= 6,
+    );
+    for (const anchor of anchors) {
+      const idx = cleanLower.indexOf(anchor);
+      if (idx >= 0) {
+        return sliceCenteredWindow(cleanText, idx, maxWindowChars);
+      }
     }
   }
-  return `${raw.slice(0, maxWindowChars)}...`;
+
+  // 2. 若精确子句有轻微改写/标点差异，按核心词元在滑动窗口中的命中密度定位核心段落
+  const quoteTokens = [
+    ...new Set(
+      extractCoreTokens(
+        quoteSegments.length > 0
+          ? quoteSegments.join(' ')
+          : normalizeEvidenceText(item.sourceQuote ?? ''),
+      ),
+    ),
+  ];
+  if (quoteTokens.length > 0) {
+    const stride = Math.max(120, Math.floor(maxWindowChars / 3));
+    let bestHits = 0;
+    let bestAnchorIdx = -1;
+    for (let pos = 0; pos < cleanLower.length; pos += stride) {
+      const slice = cleanLower.slice(pos, pos + maxWindowChars);
+      let hits = 0;
+      let firstTokenOffset = -1;
+      for (const token of quoteTokens) {
+        const offset = slice.indexOf(token);
+        if (offset >= 0) {
+          hits += 1;
+          if (firstTokenOffset < 0 || offset < firstTokenOffset) {
+            firstTokenOffset = offset;
+          }
+        }
+      }
+      if (hits > bestHits) {
+        bestHits = hits;
+        bestAnchorIdx = pos + Math.max(0, firstTokenOffset);
+      }
+      if (pos + maxWindowChars >= cleanLower.length) break;
+    }
+    const minRequiredHits = Math.min(2, quoteTokens.length);
+    if (bestHits >= minRequiredHits && bestAnchorIdx >= 0) {
+      return sliceCenteredWindow(cleanText, bestAnchorIdx, maxWindowChars);
+    }
+  }
+
+  return `${cleanText.slice(0, maxWindowChars)}...`;
 }
 
 export function auditPlanGrounding(

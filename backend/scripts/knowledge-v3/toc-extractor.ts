@@ -53,6 +53,7 @@ interface RawTocItem {
   kind: 'section' | 'callout';
   priority: number; // 数字越小优先级越高，超上限裁剪时优先保留
   calloutKey?: string;
+  sortOrder?: number; // 页内原始行序（如 pageNo * 10000 + lineIdx），防止延迟追加的表排到同页后续章节之后
 }
 
 // ---------------------------------------------------------------------------
@@ -61,8 +62,14 @@ interface RawTocItem {
 
 const MAX_TITLE_LEN = 120;
 
-const FILE_NAME_RE = /\.(pdf|xml|txt|epub|html?|docx?|qxd|indd|fm|pm\d)\s*$/i;
+const FILE_NAME_RE =
+  /\.(pdf|xml|txt|epub|html?|docx?|qxd|indd|fm|pm\d|jpe?g|png|gif|svg|aspx)\s*$/i;
 const RAW_PDF_ID_RE = /^d\d{5,}_\d+/i;
+const FIGURE_TITLE_RE = /^(?:Figures?|Figs?\.?|图|圖|附图)\s*\d/i;
+const URL_QUERY_OR_ASPX_RE = /(?:\.aspx(?:\?|$)|[?&][A-Za-z0-9_]+(?:=|¼))/i;
+const LONG_UNDERSCORE_RE = /_{4,}/;
+const CALLOUT_BOOKMARK_RE = /^(?:Table|Box|表)\s*[A-Za-z0-9-]+/i;
+const REFERENCES_ONLY_RE = /^(?:references|参考文献|參考文獻)$/i;
 
 const RUNNING_HEADER_PATTERNS: RegExp[] = [
   /^Small Animal Clinical Nutrition\b/i,
@@ -72,6 +79,7 @@ const RUNNING_HEADER_PATTERNS: RegExp[] = [
   /^\d+\s+of\s+\d+$/i,
   /^Treatment Recommendation for CKD\b/i,
   /^WSAVA\s*(全球營養準則|犬猫生殖|管理指南|2022年)/i,
+  /^管理指南\s*\d+$/,
   /^Page\s*\d*$/i,
   /^E\d{1,3}$/,
   /^wsava\.org$/i,
@@ -85,10 +93,10 @@ const RUNNING_HEADER_PATTERNS: RegExp[] = [
 ];
 
 const BOILERPLATE_HEADING_RE =
-  /^(AFFILIATIONS?|CONTRIBUTING REVIEWERS?|CONFLICT OF INTEREST\b.*|OFF-LABEL\b.*|HUMAN ETHICS\b.*|INSTITUTIONAL ANIMAL CARE\b.*|ANIMAL ETHICS\b.*|ACKNOWLEDGMENTS?|ACKNOWLEDGEMENTS?|FUNDING\b.*|DISCLAIMER\b.*|PHOTO CREDIT\b.*|CORRESPONDENCE\b.*|KEYWORDS?\b.*|ABBREVIATIONS?\b.*|ENDNOTES?|BIBLIOGRAPHY|TABLE OF CONTENTS|CONTENTS|TABLE OF FIGURES|LIST OF TABLES|LIST OF FIGURES|TABLES AND FIGURES|INDEX|COVER|FOOTNOTE|NOTE|NOTES|RATIONALE|JUSTIFICATION|RECOMMENDATION|SUPPORTING INFORMATION|SUPPLEMENTARY\b.*|目录|目\s*录|目\s*錄|封面|鸣谢|致谢|免责声明)$/i;
+  /^(AFFILIATIONS?|CONTRIBUTING REVIEWERS?|CONFLICT OF INTEREST\b.*|OFF-LABEL\b.*|HUMAN ETHICS\b.*|INSTITUTIONAL ANIMAL CARE\b.*|ANIMAL ETHICS\b.*|ACKNOWLEDGMENTS?|ACKNOWLEDGEMENTS?|FUNDING\b.*|DISCLAIMER\b.*|PHOTO CREDIT\b.*|CORRESPONDENCE\b.*|KEYWORDS?\b.*|ABBREVIATIONS?\b.*|ENDNOTES?|BIBLIOGRAPHY|TABLE OF CONTENTS|CONTENTS|TABLE OF FIGURES|LIST OF TABLES|LIST OF FIGURES|TABLES AND FIGURES|INDEX|COVER|FOOTNOTE|NOTE|NOTES|RATIONALE|JUSTIFICATION|RECOMMENDATION|SUPPORTING INFORMATION|SUPPLEMENTARY\b.*|目录|目\s*录|目\s*錄|封面|封底|鸣谢|致谢|免责声明|作者贡献|利益冲突)$/i;
 
 const AUTHOR_AFFILIATION_RE =
-  /\b(DVM|VMD|PhD|DACVN|DACVIM|DECVIM|DACVECC|DECVN|BVSc|MRCVS|DABVP|MS,\s*PhD|University|College of Veterinary|Department of|Veterinary Hospital|School of Veterinary|Medical Center|Pet Nutrition)\b/i;
+  /\b(DVM|VMD|PhD|DACVN|DACVIM|DECVIM|DACVECC|DECVN|BVSc|MRCVS|DABVP|MBA|RVT|VTS|CVT|MS,\s*PhD|University|College of Veterinary|Department of|Veterinary Hospital|Veterinary Services|Veterinary (?:Diagnostic )?Laborator(?:y|ies)|Diagnostic Laborator(?:y|ies)|Gastrointestinal Laboratory|Laboratories|Laboraties|Featured Contributor|School of Veterinary|Medical Center|Pet Nutrition)\b/i;
 
 const CHINESE_AFFILIATION_RE =
   /(邮编|主译|参译|审校|顾问|组译|作者群|作者：|翻译：|扫码了解更多|专业知识与市场活动)/;
@@ -143,21 +151,29 @@ export function cleanTocTitle(raw: string): string {
   // 修复连字符断词残留（如 "non- surgical"）
   text = text.replace(/([A-Za-z])-\s+([a-z])/g, '$1-$2');
 
-  // 去掉末尾因上标断行造成的未闭合括号片段（如 "(U·g" / "(nmol·mL" / "(g·kg diet"）
-  text = text.replace(/\s*\([^()]{1,20}$/, '').trim();
+  // 去掉末尾因上标/引用断行造成的未闭合括号片段（如 "(U·g" / "(daily food formulation" / "[data from (" / "("）
+  text = text
+    .replace(/\s*(?:\[[^\[\]]*)?\([^()]*$/, '')
+    .replace(/\s*\[[^\[\]]*$/, '')
+    .replace(/[:;,\s]+$/, '')
+    .trim();
 
   if (text.length > MAX_TITLE_LEN) {
     const cut = text.slice(0, MAX_TITLE_LEN);
     const lastSpace = cut.lastIndexOf(' ');
     text = (lastSpace > MAX_TITLE_LEN * 0.6 ? cut.slice(0, lastSpace) : cut).trim();
-    text = text.replace(/\s*\([^()]*$/, '').replace(/[,;:\s]+$/, '').trim();
+    text = text
+      .replace(/\s*(?:\[[^\[\]]*)?\([^()]*$/, '')
+      .replace(/\s*\[[^\[\]]*$/, '')
+      .replace(/[,;:\s]+$/, '')
+      .trim();
   }
   return text;
 }
 
 export function cleanFallbackTitle(rawTitle: string, pageCount: number): string {
   let text = cleanTocTitle(rawTitle || '');
-  // 去掉文件名后缀（如 GDC-Toothbrushing-Toolkit-1.pdf → GDC Toothbrushing Toolkit 1）
+  // 去掉文件名后缀（如 GDC-Toothbrushing-Toolkit-1.pdf / Muscle condition score chart-01.jpg）
   if (FILE_NAME_RE.test(text)) {
     text = text
       .replace(FILE_NAME_RE, '')
@@ -171,6 +187,46 @@ export function cleanFallbackTitle(rawTitle: string, pageCount: number): string 
   return text.slice(0, MAX_TITLE_LEN);
 }
 
+const GENERIC_FALLBACK_TITLE_RE =
+  /^(?:网页正文文本版|无标题|untitled|[A-Za-z0-9]+(?:_[A-Za-z0-9]+){3,})$/i;
+
+function resolveFallbackTitle(input: TocExtractorInput, safePageCount: number): string {
+  const rawTitle = (input.title || '').trim();
+  const isGenericOrCodeTitle =
+    !rawTitle ||
+    GENERIC_FALLBACK_TITLE_RE.test(rawTitle) ||
+    RAW_PDF_ID_RE.test(rawTitle);
+
+  if (isGenericOrCodeTitle && input.pages.length > 0) {
+    const firstPageLines = splitCleanLines(input.pages[0].text);
+    for (const line of firstPageLines.slice(0, 10)) {
+      if (/^©|^\d+$|^(NORTH AMERICA|SOUTH AMERICA|EUROPE|ASIA|CATS|DOGS|PET FOOD)$/i.test(line)) {
+        continue;
+      }
+      if (line.length < 4 || line.length > 110) continue;
+      if (/[.;]$/.test(line)) continue;
+      const cleaned = cleanTocTitle(line);
+      if (cleaned && !isNoiseTitle(cleaned) && !REFERENCES_ONLY_RE.test(cleaned)) {
+        return cleaned;
+      }
+    }
+  }
+
+  return cleanFallbackTitle(rawTitle, safePageCount);
+}
+
+function hasUnbalancedDelimiters(text: string): boolean {
+  const openParens = (text.match(/[(（]/g) || []).length;
+  const closeParens = (text.match(/[)）]/g) || []).length;
+  if (openParens !== closeParens) return true;
+
+  const openBrackets = (text.match(/\[/g) || []).length;
+  const closeBrackets = (text.match(/\]/g) || []).length;
+  if (openBrackets !== closeBrackets) return true;
+
+  return false;
+}
+
 export function isNoiseTitle(rawTitle: string): boolean {
   const title = cleanTocTitle(rawTitle);
   if (!title) return true;
@@ -180,6 +236,10 @@ export function isNoiseTitle(rawTitle: string): boolean {
   if (title.length < minLen || title.length > MAX_TITLE_LEN) return true;
 
   if (FILE_NAME_RE.test(title) || RAW_PDF_ID_RE.test(title)) return true;
+  if (FIGURE_TITLE_RE.test(title)) return true;
+  if (/^[*†‡§¶#]/.test(title)) return true;
+  if (URL_QUERY_OR_ASPX_RE.test(title) || LONG_UNDERSCORE_RE.test(title)) return true;
+  if (hasUnbalancedDelimiters(title)) return true;
   if (RUNNING_HEADER_PATTERNS.some((re) => re.test(title))) return true;
   if (BOILERPLATE_HEADING_RE.test(title)) return true;
   if (/@/.test(title)) return true;
@@ -187,9 +247,10 @@ export function isNoiseTitle(rawTitle: string): boolean {
     return true;
   }
 
-  // 纯数字、纯符号、纯斜杠缩写（如 "PU/PD", "PU/PD/PP"）或过短全大写缩写（如 "V, ESS", "A305"）
+  // 纯数字、纯符号、纯斜杠缩写（如 "PU/PD", "PU/PD/PP"）、表头单位行（如 "DAY (G)"）或过短全大写缩写（如 "V, ESS", "A305"）
   if (/^[\d\s.,;:()/\-+–—%<>]+$/.test(title)) return true;
   if (/^[A-Z0-9]{1,4}(\/[A-Z0-9]{1,4})+$/.test(title)) return true;
+  if (/^[A-Z]{2,12}\s*\([A-Za-z/%]{1,6}\)$/.test(title)) return true;
   if (
     /^[A-Z0-9/,.\-\s]{1,6}$/.test(title) &&
     !/^(FAT|IRON|ZINC|DIET|DOGS|CATS|PAIN|AKI|CKD)$/i.test(title)
@@ -244,23 +305,43 @@ function splitCleanLines(text: string): string[] {
  * 排除已知可合法重复的分期子标题（如 IRIS 各分期的 Proteinuria / Anemia）。
  */
 function detectRunningHeaders(pages: TocExtractorPage[]): Set<string> {
-  const counts = new Map<string, number>();
+  const marginCounts = new Map<string, number>();
+  const allCounts = new Map<string, number>();
+  const afterPageNumCounts = new Map<string, number>();
+
   for (const page of pages) {
     const lines = splitCleanLines(page.text);
-    // 书眉通常出现在每页顶部或底部若干行，这里统计每页去重后的短行频次
-    const uniqueShort = new Set(
-      lines.filter((l) => l.length >= 4 && l.length <= 80),
-    );
-    for (const line of uniqueShort) {
-      counts.set(line, (counts.get(line) ?? 0) + 1);
+    const marginLines =
+      lines.length <= 12 ? lines : [...lines.slice(0, 6), ...lines.slice(-6)];
+
+    for (const line of new Set(marginLines.filter((l) => l.length >= 4 && l.length <= 80))) {
+      marginCounts.set(line, (marginCounts.get(line) ?? 0) + 1);
+    }
+    for (const line of new Set(lines.filter((l) => l.length >= 4 && l.length <= 80))) {
+      allCounts.set(line, (allCounts.get(line) ?? 0) + 1);
+    }
+    const seenAfterNum = new Set<string>();
+    for (let i = 1; i < lines.length; i += 1) {
+      if (/^\d{3,4}$/.test(lines[i - 1]) && lines[i].length >= 4 && lines[i].length <= 80) {
+        seenAfterNum.add(lines[i]);
+      }
+    }
+    for (const line of seenAfterNum) {
+      afterPageNumCounts.set(line, (afterPageNumCounts.get(line) ?? 0) + 1);
     }
   }
-  const threshold = Math.max(3, Math.ceil(pages.length * 0.25));
+
+  const marginThreshold = Math.max(3, Math.ceil(pages.length * 0.25));
+  const allThreshold = Math.max(4, Math.ceil(pages.length * 0.35));
   const headers = new Set<string>();
-  for (const [line, cnt] of counts.entries()) {
-    if (cnt >= threshold) {
-      headers.add(line);
-    }
+  for (const [line, cnt] of marginCounts.entries()) {
+    if (cnt >= marginThreshold) headers.add(line);
+  }
+  for (const [line, cnt] of allCounts.entries()) {
+    if (cnt >= allThreshold) headers.add(line);
+  }
+  for (const [line, cnt] of afterPageNumCounts.entries()) {
+    if (cnt >= 2) headers.add(line);
   }
   return headers;
 }
@@ -318,10 +399,14 @@ function isTitleCaseHeading(line: string): boolean {
 function isAllCapsHeading(line: string, minLen = 4, maxLen = 70): boolean {
   if (line.length < minLen || line.length > maxLen) return false;
   if (/[.?!;]$/.test(line)) return false;
+  if (FIGURE_TITLE_RE.test(line)) return false;
   if (!/^[A-Z][A-Z0-9 ,&/'’\-:()]+$/.test(line)) return false;
   const letters = (line.match(/[A-Z]/g) || []).length;
   if (letters < 4) return false;
   if (/\b(19|20)\d{2}\b/.test(line)) return false;
+  // 过滤化学式（如 C5H4N4O2）与连词/冠词/介词开头的断行残片（如 AND POTENTIAL / FOR MORE INFORMATION）
+  if (/[A-Z]\d+[A-Z]/.test(line)) return false;
+  if (/^(?:AND|OR|THE|OF|FOR|IN|TO)\b/.test(line)) return false;
   return true;
 }
 
@@ -344,14 +429,15 @@ function joinCaptionLines(lines: string[], startIndex: number): string {
   for (let offset = 1; offset <= 2 && startIndex + offset < lines.length; offset += 1) {
     const trimmed = caption.trim();
     const next = lines[startIndex + offset];
-    if (!next || next.length > 95) break;
+    if (!next || next.length > MAX_TITLE_LEN) break;
     const isBareLabel = /^(Table|TABLE|Box|BOX)\s+[A-Za-z0-9-]+\.?$/i.test(trimmed);
     const endsComplete = /[.?!][*†‡]?$/.test(trimmed) && !isBareLabel;
     if (endsComplete) break;
     if (
-      /^(Table|TABLE|Figure|FIGURE|Box|BOX|Nutrient|UNIT|Energy density|Parameter|Stage|Grade|Score|Activity level|Vitamin|Gender|\d+\.\d+\.)\b/.test(
+      /^(Table|TABLE|Figure|FIGURE|Box|BOX|Nutrient|UNIT|Energy density|Parameter|Stage|Grade|AKI Grade|Day\s+\d|Score|Activity level|Vitamin|Gender|Factors$|Recommended levels|\d+\.\d+\.)\b/.test(
         next,
-      )
+      ) ||
+      /^(?:疾病|作者|方法|项目|指标|分类|类别|品种|清洁创|样本数量|母犬|母猫|公犬|公猫||\uf06c)/.test(next)
     ) {
       break;
     }
@@ -367,7 +453,7 @@ function joinCaptionLines(lines: string[], startIndex: number): string {
     } else {
       caption = `${trimmed} ${next}`;
     }
-    if (caption.length >= 90) break;
+    if (caption.length >= MAX_TITLE_LEN - 2) break;
   }
   return cleanTocTitle(caption);
 }
@@ -402,16 +488,20 @@ function findContinuationEndPage(
 
 const SACN5_CANONICAL_L1_RE =
   /^(INTRODUCTION|CLINICAL IMPORTANCE|PATIENT ASSESSMENT(?:\/MONITORING)?|FEEDING PLAN|REASSESSMENT|REFERENCES)$/;
+const SACN5_FACTORS_L1_RE = /^(Key|Other)\s+Nutritional\s+Factors$/i;
 const SACN5_CASE_RE = /^CASE\s+(\d+[a-z]?-\d+)\b/;
 const SACN5_CHAPTER_CALLOUT_RE = /^(Table|Box)\s+(\d+[a-z]?-\d+)\.\s*(.*)$/;
 const SACN5_CORE_TABLE_RE =
   /(key nutritional factors|recommended levels?|risk factors?|causes?|staging|classification|therapeutic foods?|general therapy|copper|metabolic alterations|clinical signs|diagnostic|reassessment)/i;
+const SACN5_REPEATED_SUBSECTION_RE =
+  /^(?:REQUIREMENTS|ABSORPTION AND TRANSPORT|METABOLISM|FUNCTIONS|DEFICIENCY|TOXICITY|SOURCES|ASSESSMENT|RECOMMENDED ALLOWANCES)$/;
 
 function extractSacn5Toc(input: TocExtractorInput): RawTocItem[] {
   const items: RawTocItem[] = [];
   const seenCases = new Set<string>();
   const seenCallouts = new Set<string>();
   const seenSectionOnPage = new Set<string>();
+  const seenAllCapsTitles = new Set<string>();
   const runningHeaders = detectRunningHeaders(input.pages);
 
   let currentZone:
@@ -424,6 +514,7 @@ function extractSacn5Toc(input: TocExtractorInput): RawTocItem[] {
     | 'references'
     | 'cases' = 'intro';
   let hasStructuredClinicalSections = false;
+  let lastTopicHeading: string | null = null;
 
   for (const page of input.pages) {
     if (/\bKey Nutritional Factors\b/.test(page.text) || /\bPATIENT ASSESSMENT\b/.test(page.text)) {
@@ -485,9 +576,14 @@ function extractSacn5Toc(input: TocExtractorInput): RawTocItem[] {
         continue;
       }
 
-      // 3) Key Nutritional Factors / Other Nutritional Factors
-      if (line === 'Key Nutritional Factors' || line === 'Other Nutritional Factors') {
-        const key = `${page.pageNo}:${line}`;
+      // 3) Key Nutritional Factors / Other Nutritional Factors（大小写不敏感，覆盖泌尿结石等全大写章节）
+      const factorsMatch = line.match(SACN5_FACTORS_L1_RE);
+      if (factorsMatch) {
+        const canonical =
+          factorsMatch[1].toLowerCase() === 'key'
+            ? 'Key Nutritional Factors'
+            : 'Other Nutritional Factors';
+        const key = `${page.pageNo}:${canonical}`;
         if (!seenSectionOnPage.has(key)) {
           seenSectionOnPage.add(key);
           items.push({
@@ -498,7 +594,7 @@ function extractSacn5Toc(input: TocExtractorInput): RawTocItem[] {
             priority: 10,
           });
         }
-        currentZone = line === 'Key Nutritional Factors' ? 'knf' : 'onf';
+        currentZone = factorsMatch[1].toLowerCase() === 'key' ? 'knf' : 'onf';
         continue;
       }
 
@@ -547,6 +643,16 @@ function extractSacn5Toc(input: TocExtractorInput): RawTocItem[] {
 
       if (currentZone === 'references' || currentZone === 'cases') continue;
 
+      const prevIsHeadingBoundary =
+        !prev ||
+        /[.?!]["'’)]*$/.test(prev) ||
+        SACN5_FACTORS_L1_RE.test(prev) ||
+        prev === 'FEEDING PLAN' ||
+        runningHeaders.has(prev) ||
+        RUNNING_HEADER_PATTERNS.some((re) => re.test(prev)) ||
+        /^\d{3,4}$/.test(prev) ||
+        /^(?:Macrominerals|Microminerals|Fat-Soluble Vitamins|Water-Soluble Vitamins)$/.test(prev);
+
       // 5) Key / Other Nutritional Factors 下的营养素小节 + FEEDING PLAN 下的标准子节
       if (
         (currentZone === 'knf' || currentZone === 'onf' || currentZone === 'feeding') &&
@@ -554,16 +660,7 @@ function extractSacn5Toc(input: TocExtractorInput): RawTocItem[] {
         !isNoiseTitle(line) &&
         isProseLine(next)
       ) {
-        const prevOk =
-          !prev ||
-          /[.?!)"'’]$/.test(prev) ||
-          prev === 'Key Nutritional Factors' ||
-          prev === 'Other Nutritional Factors' ||
-          prev === 'FEEDING PLAN' ||
-          runningHeaders.has(prev) ||
-          RUNNING_HEADER_PATTERNS.some((re) => re.test(prev)) ||
-          /^\d{3,4}$/.test(prev);
-        if (prevOk) {
+        if (prevIsHeadingBoundary) {
           const key = `${page.pageNo}:${line}`;
           if (!seenSectionOnPage.has(key)) {
             seenSectionOnPage.add(key);
@@ -579,19 +676,51 @@ function extractSacn5Toc(input: TocExtractorInput): RawTocItem[] {
         continue;
       }
 
-      // 6) 基础营养/非临床大纲章节（如 SACN5 第 5 章等）：抽取正文里的全大写主标题（避开 Box 内小标题）
+      // 记录非临床基础营养章的上级营养素小标题（如 SACN5-6 中的 Vitamin A / Vitamin D / Thiamin），
+      // 供其下重复出现的全大写子节（如 REQUIREMENTS）拼接上下文，避免出现 10 条完全同名的裸 REQUIREMENTS
       if (
         !hasStructuredClinicalSections &&
         !pageHasBox &&
+        currentZone === 'intro' &&
+        isTitleCaseHeading(line) &&
+        !isNoiseTitle(line) &&
+        isProseLine(next) &&
+        prevIsHeadingBoundary
+      ) {
+        lastTopicHeading = cleanTocTitle(line);
+        continue;
+      }
+
+      // 6) 基础营养/非临床大纲章节（如 SACN5 第 5/6 章等）：抽取正文里的全大写主标题（避开 Box 内小标题）
+      if (
+        !hasStructuredClinicalSections &&
+        !pageHasBox &&
+        currentZone !== 'knf' &&
+        currentZone !== 'onf' &&
+        currentZone !== 'feeding' &&
         isAllCapsHeading(line, 4, 60) &&
         !isNoiseTitle(line) &&
         isProseLine(next)
       ) {
-        const key = `${page.pageNo}:${line}`;
-        if (!seenSectionOnPage.has(key)) {
-          seenSectionOnPage.add(key);
+        const cleaned = cleanTocTitle(line);
+        const isRepeatedSub =
+          SACN5_REPEATED_SUBSECTION_RE.test(cleaned) || seenAllCapsTitles.has(cleaned.toLowerCase());
+        let finalTitle = cleaned;
+        if (isRepeatedSub) {
+          if (lastTopicHeading) {
+            finalTitle = cleanTocTitle(`${lastTopicHeading}: ${cleaned}`);
+          } else if (seenAllCapsTitles.has(cleaned.toLowerCase())) {
+            continue;
+          }
+        }
+        const dedupKey = finalTitle.toLowerCase();
+        const pageKey = `${page.pageNo}:${dedupKey}`;
+        if (!seenSectionOnPage.has(pageKey) && !seenAllCapsTitles.has(dedupKey)) {
+          seenSectionOnPage.add(pageKey);
+          seenAllCapsTitles.add(cleaned.toLowerCase());
+          seenAllCapsTitles.add(dedupKey);
           items.push({
-            title: cleanTocTitle(line),
+            title: finalTitle,
             level: 1,
             pageFrom: page.pageNo,
             kind: 'section',
@@ -792,6 +921,63 @@ function extractFediafToc(input: TocExtractorInput): RawTocItem[] {
 const NRC_KEEP_SUBHEADING_RE =
   /^(ENERGY EVALUATION|ENERGY REQUIREMENTS OF DOGS|ENERGY REQUIREMENTS OF CATS|ENERGY DEFICIENCY AND EXCESS IN DOGS AND CATS|CARBOHYDRATES IN DOG AND CAT DIET FORMULATIONS|IMPORTANCE OF DIETARY FATS AND FATTY ACIDS|REQUIREMENTS, RECOMMENDATIONS, AND ALLOWANCES|BASIC CONCEPTS|AMINO ACID IMBALANCES AND ANTAGONISMS|MACROMINERALS|TRACE MINERALS|OTHER MINERALS|VITAMIN [ADEKB]|VITAMIN-LIKE SUBSTANCES|REQUIREMENTS OF DOGS|REQUIREMENTS OF CATS|RECOMMENDED ALLOWANCES)$/;
 
+function findNrcWideTableEndPage(
+  pages: TocExtractorPage[],
+  startPageIdx: number,
+  startLineIdx: number,
+): number {
+  const startPage = pages[startPageIdx];
+  const startLines = splitCleanLines(startPage.text);
+  // 若同页后续还有另一张 TABLE X-Y，说明本表在当页已结束，不再跨页延伸
+  for (let k = startLineIdx + 1; k < startLines.length; k += 1) {
+    if (/^TABLE\s+\d+-\d+[A-Z]?\b/.test(startLines[k])) {
+      return startPage.pageNo;
+    }
+  }
+
+  let endPage = startPage.pageNo;
+  for (let step = 1; step <= 3 && startPageIdx + step < pages.length; step += 1) {
+    const nextPage = pages[startPageIdx + step];
+    if (nextPage.pageNo !== endPage + 1) break;
+    const nextLines = splitCleanLines(nextPage.text);
+    if (nextLines.length === 0) break;
+
+    if (nextLines.some((l) => /^TABLE\s+\d+-\d+[A-Z]?\b/.test(l))) break;
+    const hasNewChapter = nextLines.some(
+      (l, idx) =>
+        l === 'Nutrient Requirements of Dogs and Cats' &&
+        idx + 1 < nextLines.length &&
+        /^([1-9]|1[0-5]|Appendix\b)/.test(nextLines[idx + 1]),
+    );
+    if (hasNewChapter) break;
+
+    const backMatterIdx = nextLines.findIndex(
+      (l, idx) =>
+        l === 'Nutrient Requirements of Dogs and Cats' &&
+        idx + 1 < nextLines.length &&
+        (nextLines[idx + 1] === 'Contents' || nextLines[idx + 1] === 'Index'),
+    );
+    if (backMatterIdx === 0) break;
+
+    const inspectLines = backMatterIdx > 0 ? nextLines.slice(0, backMatterIdx) : nextLines;
+    const numericLines = inspectLines.filter((l) => /^[\d,.\-—–]+$/.test(l)).length;
+    const footnoteMarkers = inspectLines.filter((l) => /^[a-z]$/.test(l)).length;
+    const joined = inspectLines.join(' ');
+    const looksLikeTableContinuation =
+      numericLines >= 3 ||
+      footnoteMarkers >= 1 ||
+      /\b(Amt\/kg DM|kcal ME|Minimal Requirement|Recommended Allowance|Insoluble|For each ingredient|vitamin K|biotin|cholecalciferol)\b/i.test(
+        joined,
+      );
+
+    if (!looksLikeTableContinuation) break;
+    endPage = nextPage.pageNo;
+    if (backMatterIdx > 0) break;
+  }
+
+  return endPage;
+}
+
 function extractNrcToc(input: TocExtractorInput): RawTocItem[] {
   const items: RawTocItem[] = [];
   const seenChapters = new Set<string>();
@@ -813,15 +999,25 @@ function extractNrcToc(input: TocExtractorInput): RawTocItem[] {
 
   const tableOccurrences = new Map<
     string,
-    Array<{ pageNo: number; title: string; isCh15: boolean; isCh13: boolean; hasStrictTableHeader: boolean }>
+    Array<{
+      pageNo: number;
+      pageIdx: number;
+      lineIdx: number;
+      title: string;
+      isCh15: boolean;
+      isCh13: boolean;
+      hasStrictTableHeader: boolean;
+    }>
   >();
 
-  for (const page of input.pages) {
+  for (let pIdx = 0; pIdx < input.pages.length; pIdx += 1) {
+    const page = input.pages[pIdx];
     if (page.pageNo >= backMatterPage) break;
     const lines = splitCleanLines(page.text);
 
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
+      const sortOrder = page.pageNo * 10000 + i;
 
       if (line === 'Nutrient Requirements of Dogs and Cats' && i + 1 < lines.length) {
         const next1 = lines[i + 1];
@@ -835,6 +1031,7 @@ function extractNrcToc(input: TocExtractorInput): RawTocItem[] {
             pageFrom: page.pageNo,
             kind: 'section',
             priority: 10,
+            sortOrder,
           });
           continue;
         }
@@ -846,6 +1043,7 @@ function extractNrcToc(input: TocExtractorInput): RawTocItem[] {
             pageFrom: page.pageNo,
             kind: 'section',
             priority: 25,
+            sortOrder,
           });
           continue;
         }
@@ -859,6 +1057,7 @@ function extractNrcToc(input: TocExtractorInput): RawTocItem[] {
               pageFrom: page.pageNo,
               kind: 'section',
               priority: 5,
+              sortOrder,
             });
           }
           continue;
@@ -873,6 +1072,7 @@ function extractNrcToc(input: TocExtractorInput): RawTocItem[] {
           pageFrom: page.pageNo,
           kind: 'section',
           priority: 18,
+          sortOrder,
         });
         continue;
       }
@@ -897,6 +1097,8 @@ function extractNrcToc(input: TocExtractorInput): RawTocItem[] {
           const list = tableOccurrences.get(tableId) ?? [];
           list.push({
             pageNo: page.pageNo,
+            pageIdx: pIdx,
+            lineIdx: i,
             title,
             isCh15: tableId.startsWith('15-'),
             isCh13: tableId.startsWith('13-'),
@@ -913,14 +1115,19 @@ function extractNrcToc(input: TocExtractorInput): RawTocItem[] {
     const strict = occs.filter((o) => o.hasStrictTableHeader);
     const chosen = strict.length > 0 ? strict[strict.length - 1] : occs[occs.length - 1];
     const priority = chosen.isCh15 ? 8 : chosen.isCh13 ? 16 : 26;
+    const endPage =
+      (chosen.isCh15 || chosen.isCh13) && chosen.hasStrictTableHeader
+        ? findNrcWideTableEndPage(input.pages, chosen.pageIdx, chosen.lineIdx)
+        : chosen.pageNo;
     items.push({
       title: chosen.title,
       level: 2,
       pageFrom: chosen.pageNo,
-      pageTo: chosen.pageNo,
+      pageTo: endPage,
       kind: 'callout',
       priority,
       calloutKey: `TABLE ${tableId}`,
+      sortOrder: chosen.pageNo * 10000 + chosen.lineIdx,
     });
   }
 
@@ -943,7 +1150,9 @@ function extractAcvimToc(input: TocExtractorInput): RawTocItem[] {
 
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
+      const prev = i > 0 ? lines[i - 1] : '';
       if (inReferences) break;
+      if (FIGURE_TITLE_RE.test(line)) continue;
 
       // 仅把全大写 "REFERENCES"（或位于文档后半段的 "References"）视为文末参考文献起止，
       // 避免 Table 2 内部表头 "References" 提前截断全文！
@@ -966,23 +1175,29 @@ function extractAcvimToc(input: TocExtractorInput): RawTocItem[] {
       }
 
       // Table N 单独一行 + 下一行表题（PMC XML 常见格式）
+      // 拒绝正文内括弧引用拆行（如 prev 以 "(" 结尾，或下一行以 ")." / ")" / "," / "]" / ";" 开头）
       const soloTable = line.match(/^(Table|TABLE)\s+(\d+[A-Za-z]?)$/);
       if (soloTable && i + 1 < lines.length) {
-        const tId = soloTable[2];
-        const key = `Table ${tId}`;
-        if (!seenTables.has(key)) {
-          const caption = cleanTocTitle(`${key}. ${lines[i + 1]}`);
-          if (!isNoiseTitle(caption) && lines[i + 1].length >= 6) {
-            seenTables.add(key);
-            items.push({
-              title: caption,
-              level: 2,
-              pageFrom: page.pageNo,
-              pageTo: page.pageNo,
-              kind: 'callout',
-              priority: 20,
-              calloutKey: key,
-            });
+        const nextLine = lines[i + 1];
+        const looksLikeInlineRef =
+          /[(\[]\s*$/.test(prev) || /^[)\],;.]/.test(nextLine);
+        if (!looksLikeInlineRef && nextLine.length >= 6) {
+          const tId = soloTable[2];
+          const key = `Table ${tId}`;
+          if (!seenTables.has(key)) {
+            const caption = cleanTocTitle(`${key}. ${nextLine}`);
+            if (!isNoiseTitle(caption)) {
+              seenTables.add(key);
+              items.push({
+                title: caption,
+                level: 2,
+                pageFrom: page.pageNo,
+                pageTo: page.pageNo,
+                kind: 'callout',
+                priority: 20,
+                calloutKey: key,
+              });
+            }
           }
         }
         continue;
@@ -1102,6 +1317,7 @@ function extractAcvimToc(input: TocExtractorInput): RawTocItem[] {
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
         const next = i + 1 < lines.length ? lines[i + 1] : '';
+        if (FIGURE_TITLE_RE.test(line)) continue;
         if (line === 'REFERENCES' || (line === 'References' && page.pageNo >= Math.ceil(input.pageCount * 0.45))) {
           pastRefs = true;
           break;
@@ -1139,7 +1355,7 @@ function extractAcvimToc(input: TocExtractorInput): RawTocItem[] {
 // ---------------------------------------------------------------------------
 
 const IRIS_STAGE_L1_RE =
-  /^(?:Stage\s+[1-4]\s+(?:canine|feline|CKD|dogs?|cats?)\b[^.]{0,35}:?|IRIS\s+CKD\s+Stage\s+[1-4]\b[^.]{0,45}|Grade\s+[I1-5V]+\b[^.]{0,45}|Appendix\s+\d+\b.*|Substaging\b[^.]{0,45}|Staging\s+CKD\b[^.]{0,45}|IRIS\s+Staging\b[^.]{0,45}|IRIS\s+Grading\b[^.]{0,45}|Introduction|Overview|Summary)$/i;
+  /^(?:Stage\s+[1-4]\s+(?:canine|feline|CKD|dogs?|cats?)\b[^.]{0,35}:?|IRIS\s+CKD\s+Stage\s+[1-4]\b[^.]{0,45}|Grade\s+(?:I{1,3}|IV|V|[1-5])(?:\s+(?:AKI|acute kidney injury))?\s*:?|Step\s+\d+:\s*[A-Z][^.]{3,55}|Appendix\s+\d+\b.*|Substaging\b[^.]{0,45}|Staging\s+CKD\b[^.]{0,45}|IRIS\s+Staging\b[^.]{0,45}|IRIS\s+Grading\b[^.]{0,45}|Introduction|Overview|Summary)$/i;
 
 const IRIS_SUBTOPIC_L2_RE =
   /^(?:(?:\d+\.|[a-z]\))\s*)?(Hypertension|Systemic hypertension|Proteinuria|Reduction of phosphate intake|Gastrointestinal signs|Management of dehydration|Metabolic acidosis|Anemia|Anaemia|Hypokalemia|Hypokalaemia|Hyperphosphatemia|Dietary\s+[a-zA-Z ]{3,40}|Fluid therapy|Blood pressure|Monitoring|Sub-?staging by [a-zA-Z ]{3,40}|Treatment recommendations?)\s*:?$/i;
@@ -1238,6 +1454,8 @@ function extractIrisToc(input: TocExtractorInput): RawTocItem[] {
       if (
         /^[A-Z][A-Za-z0-9 ,/\-()]{6,55}:$/.test(line) &&
         !/^Stage\s+[1-4]\b/i.test(line) &&
+        !/^(?:Each|This|These|The following|When|If|Note)\b/i.test(line) &&
+        !/\b(?:as|by|to|for|of|in|with|from|that):$/i.test(line) &&
         (isProseLine(next) || /^[1I]\.\s/.test(next)) &&
         !isNoiseTitle(line)
       ) {
@@ -1283,6 +1501,7 @@ function extractAahaToc(input: TocExtractorInput): RawTocItem[] {
 
       if (inReferences) break;
       if (runningHeaders.has(line)) continue;
+      if (FIGURE_TITLE_RE.test(line)) continue;
 
       if (/^REFERENCES$/i.test(line) && page.pageNo >= Math.ceil(input.pageCount * 0.5)) {
         items.push({
@@ -1304,7 +1523,7 @@ function extractAahaToc(input: TocExtractorInput): RawTocItem[] {
             level: 1,
             pageFrom: 1,
             kind: 'section',
-            priority: 15,
+            priority: 18,
           });
         }
         continue;
@@ -1324,13 +1543,14 @@ function extractAahaToc(input: TocExtractorInput): RawTocItem[] {
             if (!isNoiseTitle(caption)) {
               seenCallouts.add(key);
               const endPage = findContinuationEndPage(input.pages, pIdx, kindWord, idToken);
+              // 核心 TABLE/BOX 优先于普通 Title Case 小标题保留（防止触达上限时把关键表格裁掉）
               items.push({
                 title: caption,
                 level: 2,
                 pageFrom: page.pageNo,
                 pageTo: endPage,
                 kind: 'callout',
-                priority: 16,
+                priority: 10,
                 calloutKey: key,
               });
             }
@@ -1352,7 +1572,7 @@ function extractAahaToc(input: TocExtractorInput): RawTocItem[] {
               level: 1,
               pageFrom: page.pageNo,
               kind: 'section',
-              priority: 12,
+              priority: isAllCaps ? 12 : 16,
             });
           }
         }
@@ -1458,16 +1678,23 @@ function cleanExistingBookmarks(
     const key = `${entry.pageFrom}:${entry.title.toLowerCase()}`;
     if (dedup.has(key)) continue;
     dedup.add(key);
+    const isCallout = CALLOUT_BOOKMARK_RE.test(entry.title);
     items.push({
       title: entry.title,
       level: entry.level <= 1 ? 1 : 2,
       pageFrom: entry.pageFrom,
-      kind: 'section',
+      pageTo: isCallout ? entry.pageFrom : undefined,
+      kind: isCallout ? 'callout' : 'section',
       priority: entry.level <= 1 ? 10 : 20,
     });
   }
   return items;
 }
+
+const GENERIC_ASCII_UNIT_RE =
+  /^(?:mg|g|kg|ml|mL|IU|kcal|mmol|dogs?|cats?|patients?|years?|months?|weeks?|days?)\b/i;
+const GENERIC_CJK_UNIT_RE =
+  /^(?:%|岁|月|天|次|周|年|日|小时|分钟|克|千克|毫克|毫升|个|只|条|例|对|倍|头|批|名|项|种|份|组|列出了|显示|表明)/;
 
 function extractGenericBilingualToc(input: TocExtractorInput): RawTocItem[] {
   const items: RawTocItem[] = [];
@@ -1486,6 +1713,7 @@ function extractGenericBilingualToc(input: TocExtractorInput): RawTocItem[] {
       const next = i + 1 < lines.length ? lines[i + 1] : '';
       if (inReferences) break;
       if (runningHeaders.has(line)) continue;
+      if (FIGURE_TITLE_RE.test(line)) continue;
 
       if (
         /^(REFERENCES|References|参考文献|參考文獻)$/.test(line) &&
@@ -1508,7 +1736,7 @@ function extractGenericBilingualToc(input: TocExtractorInput): RawTocItem[] {
       const cnChapter = line.match(
         /^(第[一二三四五六七八九十百\d]+\s*[章节節部篇][：:\s]?.*|[一二三四五六七八九十]+[、.]\s*[\u4e00-\u9fff].*)$/,
       );
-      if (cnChapter && line.length <= 50 && !/[。；！？]$/.test(line) && !isNoiseTitle(line)) {
+      if (cnChapter && line.length <= 50 && !/[。；！？，、]$/.test(line) && !isNoiseTitle(line)) {
         const title = cleanTocTitle(line);
         if (!seen.has(title)) {
           seen.add(title);
@@ -1524,16 +1752,20 @@ function extractGenericBilingualToc(input: TocExtractorInput): RawTocItem[] {
       }
 
       const numSec = line.match(/^(\d{1,2}(?:\.\d{1,2})?)\s+([^\d\s].{1,65})$/);
-      if (numSec && !/[。；.!?,]$/.test(line)) {
+      if (numSec && !/[。；，、.!?,]$/.test(line)) {
         const num = numSec[1];
         const rest = numSec[2];
         const numVal = parseInt(num.split('.')[0], 10);
+        const isCjkRest = CJK_RE.test(rest);
+        const cjkClauseRejected =
+          isCjkRest &&
+          (rest.length > 24 || /[，。；！？]/.test(rest) || /\s+[\u4e00-\u9fff]{6,}/.test(rest));
         if (
           numVal >= 1 &&
           numVal <= 30 &&
-          !/^(mg|g|kg|ml|mL|IU|kcal|mmol|%|dogs?|cats?|patients?|years?|months?|weeks?|days?|岁|月|天|次)\b/i.test(
-            rest,
-          ) &&
+          !GENERIC_ASCII_UNIT_RE.test(rest) &&
+          !GENERIC_CJK_UNIT_RE.test(rest) &&
+          !cjkClauseRejected &&
           (isCjkProseLine(next) || isProseLine(next) || /^\d+\.\d+/.test(next)) &&
           !isNoiseTitle(line)
         ) {
@@ -1554,7 +1786,11 @@ function extractGenericBilingualToc(input: TocExtractorInput): RawTocItem[] {
       }
 
       const tm = line.match(/^(Table|TABLE|表)\s*([A-Za-z0-9-]+)\b[.:：]?\s*(.*)$/);
-      if (tm && !/^(lists?|shows?|provides?|summarizes?)\b/i.test(tm[3] || '')) {
+      if (
+        tm &&
+        !/^(?:lists?|shows?|provides?|summarizes?)\b/i.test(tm[3] || '') &&
+        !/^(?:列出|显示|总结|比较|给出|说明|概述|展示|汇总)/.test(tm[3] || '')
+      ) {
         const key = `${tm[1].toLowerCase() === '表' ? '表' : 'Table'} ${tm[2]}`;
         if (!seenCallouts.has(key)) {
           const caption = joinCaptionLines(lines, i);
@@ -1605,11 +1841,17 @@ function extractGenericBilingualToc(input: TocExtractorInput): RawTocItem[] {
         }
       }
 
+      const prevLine = i > 0 ? lines[i - 1] : '';
+      const hasStructuredNumbered = items.some(
+        (it) => it.kind === 'section' && /^(?:\d|第[一二三四五六七八九十\d])/.test(it.title),
+      );
       if (
+        !hasStructuredNumbered &&
         CJK_RE.test(line) &&
         line.length >= 2 &&
         line.length <= 24 &&
         !/[。，、；：！？（）().,;:!?]/.test(line) &&
+        (!prevLine || /[。！？：]$/.test(prevLine)) &&
         isCjkProseLine(next) &&
         !isNoiseTitle(line)
       ) {
@@ -1621,7 +1863,7 @@ function extractGenericBilingualToc(input: TocExtractorInput): RawTocItem[] {
             level: 1,
             pageFrom: page.pageNo,
             kind: 'section',
-            priority: 16,
+            priority: 24,
           });
         }
       }
@@ -1665,10 +1907,26 @@ function finalizePageRanges(
   const ordered = items
     .map((item, idx) => ({ item, idx }))
     .filter(({ item }) => !isNoiseTitle(item.title))
-    .sort((a, b) => a.item.pageFrom - b.item.pageFrom || a.idx - b.idx)
+    .sort((a, b) => {
+      if (a.item.pageFrom !== b.item.pageFrom) {
+        return a.item.pageFrom - b.item.pageFrom;
+      }
+      if (
+        a.item.sortOrder !== undefined &&
+        b.item.sortOrder !== undefined &&
+        a.item.sortOrder !== b.item.sortOrder
+      ) {
+        return a.item.sortOrder - b.item.sortOrder;
+      }
+      return a.idx - b.idx;
+    })
     .map(({ item }) => item);
 
-  if (ordered.length === 0) {
+  // 禁止全书仅剩一条 References 作为唯一目录（回退为完整文档标题/首页主标题）
+  const onlyReferences =
+    ordered.length === 1 && REFERENCES_ONLY_RE.test(cleanTocTitle(ordered[0].title));
+
+  if (ordered.length === 0 || onlyReferences) {
     return [
       {
         id: `${sourceId}-toc-1`,
@@ -1728,6 +1986,18 @@ function finalizePageRanges(
     });
   }
 
+  // 父子页码闭合：确保每个 L1 的 pageTo 覆盖其下全部 L2（section 与 callout），彻底消除父子页码倒挂
+  for (let i = 0; i < results.length; i += 1) {
+    if (results[i].level !== 1) continue;
+    let maxChildPageTo = results[i].pageTo;
+    for (let j = i + 1; j < results.length && results[j].level > 1; j += 1) {
+      if (results[j].pageTo > maxChildPageTo) {
+        maxChildPageTo = results[j].pageTo;
+      }
+    }
+    results[i].pageTo = Math.min(safePageCount, Math.max(results[i].pageTo, maxChildPageTo));
+  }
+
   return results;
 }
 
@@ -1737,6 +2007,9 @@ export function validateExtractedToc(
   maxCap: number,
 ): string[] {
   const errors: string[] = [];
+  if (!Number.isInteger(pageCount) || pageCount < 1) {
+    errors.push(`文档页数非法: pageCount=${pageCount}`);
+  }
   if (entries.length === 0) {
     errors.push('目录不能为空');
     return errors;
@@ -1748,6 +2021,22 @@ export function validateExtractedToc(
     errors.push(`目录条数 ${entries.length} 超出全局硬上限 80`);
   }
   for (const entry of entries) {
+    if (
+      !Number.isInteger(entry.pageFrom) ||
+      !Number.isInteger(entry.pageTo) ||
+      !Number.isInteger(entry.level) ||
+      !Number.isInteger(entry.orderIndex)
+    ) {
+      errors.push(
+        `页码或层级必须为整数: [${entry.orderIndex}] ${entry.title} (level=${entry.level}, ${entry.pageFrom}..${entry.pageTo})`,
+      );
+      continue;
+    }
+    if (entry.level < 1 || entry.orderIndex < 1) {
+      errors.push(
+        `层级或序号非法: [${entry.orderIndex}] ${entry.title} (level=${entry.level})`,
+      );
+    }
     if (entry.pageFrom < 1 || entry.pageFrom > entry.pageTo || entry.pageTo > pageCount) {
       errors.push(
         `页码越界: [${entry.orderIndex}] ${entry.title} (${entry.pageFrom}..${entry.pageTo}, pageCount=${pageCount})`,
@@ -1771,9 +2060,11 @@ export function validateExtractedToc(
  */
 export function extractDocumentToc(input: TocExtractorInput): ExtractedTocEntry[] {
   const collection = (input.collection || '').toUpperCase();
-  const cap = maxEntriesForDocument(collection, input.pageCount);
+  const safePageCount = Math.max(1, input.pageCount);
+  const cap = maxEntriesForDocument(collection, safePageCount);
   const sortedPages = [...input.pages].sort((a, b) => a.pageNo - b.pageNo);
   const normalizedInput: TocExtractorInput = { ...input, collection, pages: sortedPages };
+  const fallbackTitle = resolveFallbackTitle(normalizedInput, safePageCount);
 
   let rawItems: RawTocItem[] = [];
 
@@ -1803,7 +2094,7 @@ export function extractDocumentToc(input: TocExtractorInput): ExtractedTocEntry[
     case 'CN-REGULATION': {
       const fromBookmarks = cleanExistingBookmarks(
         input.existingToc ?? [],
-        input.pageCount,
+        safePageCount,
         cap,
       );
       rawItems =
@@ -1815,7 +2106,7 @@ export function extractDocumentToc(input: TocExtractorInput): ExtractedTocEntry[
     default: {
       const fromBookmarks = cleanExistingBookmarks(
         input.existingToc ?? [],
-        input.pageCount,
+        safePageCount,
         cap,
       );
       rawItems =
@@ -1826,10 +2117,10 @@ export function extractDocumentToc(input: TocExtractorInput): ExtractedTocEntry[
     }
   }
 
-  if (rawItems.length === 0 && input.pageCount <= 3) {
-    return finalizePageRanges([], input.sourceId, input.pageCount, input.title);
+  if (rawItems.length === 0 && safePageCount <= 3) {
+    return finalizePageRanges([], input.sourceId, safePageCount, fallbackTitle);
   }
 
   const pruned = pruneToCap(rawItems, cap);
-  return finalizePageRanges(pruned, input.sourceId, input.pageCount, input.title);
+  return finalizePageRanges(pruned, input.sourceId, safePageCount, fallbackTitle);
 }

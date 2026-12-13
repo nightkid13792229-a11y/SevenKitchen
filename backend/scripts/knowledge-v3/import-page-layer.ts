@@ -18,7 +18,14 @@ import { KnowledgeToolError } from '../../src/application/knowledge-v3/knowledge
 import {
   mapPageLayerToRows,
   validatePageLayerFile,
+  type PageLayerFile,
+  type PageLayerRows,
 } from '../../src/application/knowledge-v3/page-layer.mapper';
+import {
+  extractDocumentToc,
+  maxEntriesForDocument,
+  validateExtractedToc,
+} from './toc-extractor';
 
 const PAGE_BATCH_SIZE = 200;
 const BLOCK_BATCH_SIZE = 1000;
@@ -110,6 +117,65 @@ function describeError(error: unknown): string {
   return String(error);
 }
 
+/**
+ * 以单一真源 TS 目录抽取器（`toc-extractor.ts`）生成 `kb_toc` 行，彻底闭合
+ * Python 产物与 TS 目录规则双写漂移，防止未来重跑 `import-page-layer.ts` 时目录回退。
+ */
+export function buildImportRowsWithExtractedToc(
+  parsed: PageLayerFile,
+): PageLayerRows {
+  const rows = mapPageLayerToRows(parsed);
+  if (parsed.pages.length === 0) {
+    return rows;
+  }
+
+  const cap = maxEntriesForDocument(
+    parsed.source.collection,
+    parsed.source.pageCount,
+  );
+  const extractedToc = extractDocumentToc({
+    sourceId: parsed.source.id,
+    collection: parsed.source.collection,
+    title: parsed.source.title,
+    pageCount: parsed.source.pageCount,
+    pages: parsed.pages.map((page) => ({
+      pageNo: page.pageNo,
+      text: page.text,
+    })),
+    existingToc: parsed.toc.map((entry) => ({
+      title: entry.title,
+      level: entry.level,
+      pageFrom: entry.pageFrom,
+      pageTo: entry.pageTo,
+    })),
+  });
+
+  const warnings = validateExtractedToc(
+    extractedToc,
+    parsed.source.pageCount,
+    cap,
+  );
+  if (warnings.length > 0) {
+    throw new KnowledgeToolError(
+      'INVALID_ARGUMENT',
+      `INVALID_ARGUMENT: 目录抽取校验失败 (${parsed.source.id}): ${warnings.join('; ')}`,
+    );
+  }
+
+  return {
+    ...rows,
+    toc: extractedToc.map((entry) => ({
+      id: entry.id,
+      sourceId: entry.sourceId,
+      title: entry.title,
+      level: entry.level,
+      pageFrom: entry.pageFrom,
+      pageTo: entry.pageTo,
+      orderIndex: entry.orderIndex,
+    })),
+  };
+}
+
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   const files = listLayerFiles(options.dir);
@@ -138,7 +204,7 @@ async function main(): Promise<void> {
           continue;
         }
 
-        const rows = mapPageLayerToRows(parsed);
+        const rows = buildImportRowsWithExtractedToc(parsed);
         const summary =
           `pages=${rows.pages.length} blocks=${rows.blocks.length} toc=${rows.toc.length}`;
 
@@ -191,7 +257,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error(`[fatal] ${describeError(error)}`);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error: unknown) => {
+    console.error(`[fatal] ${describeError(error)}`);
+    process.exitCode = 1;
+  });
+}

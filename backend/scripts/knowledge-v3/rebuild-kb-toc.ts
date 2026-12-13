@@ -153,13 +153,6 @@ function loadInputsFromDir(
       pages: (raw.pages || []).map((p: any) => ({
         pageNo: Number(p.pageNo),
         text: String(p.text || ''),
-        blocks: Array.isArray(p.blocks)
-          ? p.blocks.map((b: any) => ({
-              kind: String(b.kind || ''),
-              caption: b.caption ?? null,
-              text: b.text ?? null,
-            }))
-          : [],
       })),
       existingToc: Array.isArray(raw.toc)
         ? raw.toc.map((t: any) => ({
@@ -199,11 +192,6 @@ async function loadInputsFromDb(
       select: {
         pageNo: true,
         text: true,
-        blocks: {
-          where: { kind: 'table' },
-          select: { kind: true, caption: true },
-          orderBy: { orderIndex: 'asc' },
-        },
       },
     });
 
@@ -215,7 +203,6 @@ async function loadInputsFromDb(
       pages: pages.map((p) => ({
         pageNo: p.pageNo,
         text: p.text,
-        blocks: p.blocks.map((b) => ({ kind: b.kind, caption: b.caption })),
       })),
       existingToc: source.toc.map((t) => ({
         title: t.title,
@@ -362,6 +349,20 @@ async function main(): Promise<void> {
 
     console.log(`[rebuild-kb-toc] ${modeLabel}，待处理文档 ${inputs.length} 份`);
 
+    if (inputs.length === 0) {
+      const filters = [
+        options.collection ? `--collection ${options.collection}` : null,
+        options.only ? `--only ${options.only}` : null,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      console.error(
+        `[error] 未命中任何文档${filters ? `（筛选条件：${filters}）` : ''}，请核对文档 ID 或集合名称。`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+
     const records: DocumentEvalRecord[] = [];
     let updated = 0;
     let failed = 0;
@@ -382,13 +383,12 @@ async function main(): Promise<void> {
       });
 
       const oldCount = input.existingToc?.length ?? 0;
-      const warnSuffix = warnings.length > 0 ? ` ⚠ ${warnings.join(' | ')}` : '';
-      console.log(
-        `${options.dryRun ? '[dry-run]' : '[ok]'} [${input.collection}] ${input.sourceId} (${input.pageCount}p): ${oldCount} → ${newToc.length} 条${warnSuffix}`,
-      );
 
       if (warnings.length > 0) {
         failed += 1;
+        console.error(
+          `[fail] [${input.collection}] ${input.sourceId} (${input.pageCount}p): ${oldCount} → ${newToc.length} 条 ⚠ ${warnings.join(' | ')}`,
+        );
         continue;
       }
 
@@ -411,6 +411,13 @@ async function main(): Promise<void> {
           { timeout: TRANSACTION_TIMEOUT_MS },
         );
         updated += 1;
+        console.log(
+          `[ok] [${input.collection}] ${input.sourceId} (${input.pageCount}p): ${oldCount} → ${newToc.length} 条`,
+        );
+      } else {
+        console.log(
+          `[dry-run] [${input.collection}] ${input.sourceId} (${input.pageCount}p): ${oldCount} → ${newToc.length} 条`,
+        );
       }
     }
 

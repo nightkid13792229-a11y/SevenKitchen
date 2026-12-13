@@ -78,7 +78,7 @@ def make_pdf(path):
             )
 
     doc.new_page(width=595, height=842)  # 第 3 页：空白
-    doc.set_toc([[1, "Chapter 1", 1]])
+    doc.set_toc([[1, "Chapter 1: CKD Nutrition", 1]])
     doc.save(path)
     doc.close()
 
@@ -501,6 +501,69 @@ def main():
         check(
             "WSAVA 所有页码范围合法",
             all(1 <= e["pageFrom"] <= e["pageTo"] <= 60 for e in capped_wsava),
+        )
+
+        # 3) 审查回归检查：禁止裸 Chapter N、图片/机构/图注/化学式/未配对括号噪声；大写 KEY NUTRITIONAL FACTORS；
+        #    父子页码不倒挂；NRC 前期 REFERENCES 不截断全书
+        check("裸 Chapter 1 判定为噪声", bpl_mod.is_noise_toc_title("Chapter 1"))
+        check("图片文件名 .jpg 判定为噪声", bpl_mod.is_noise_toc_title("Muscle condition score chart-01.jpg"))
+        check("机构与撰稿人行判定为噪声", bpl_mod.is_noise_toc_title("Abbey Veterinary Services/NationWide Laboraties"))
+        check("AAHA 撰稿人行判定为噪声", bpl_mod.is_noise_toc_title("Featured Contributor: Vicky Ograin, MBA, RVT, VTS (Nutrition)"))
+        check("临床 Laboratory 标题不误杀", not bpl_mod.is_noise_toc_title("Chapter 10: Special Considerations for Laboratory Animals"))
+        check("管理指南页眉判定为噪声", bpl_mod.is_noise_toc_title("管理指南13"))
+        check("FIGURE / 图 标题判定为噪声", bpl_mod.is_noise_toc_title("FIGURE 1") and bpl_mod.is_noise_toc_title("图1 母犬绝育"))
+        check("未闭合右括号与表头单位判定为噪声", bpl_mod.is_noise_toc_title("Diagnosed, Known Trauma)") and bpl_mod.is_noise_toc_title("DAY (G)"))
+        check("化学式与连词断行不入全大写标题", not bpl_mod._is_all_caps_heading("C5H4N4O2") and not bpl_mod._is_all_caps_heading("AND POTENTIAL"))
+
+        # SACN5 大写 KEY NUTRITIONAL FACTORS 能抽出营养素 L2，且父子 pageTo 闭合不倒挂
+        urolith_pages = [
+            {
+                "pageNo": 1,
+                "text": "\n".join([
+                    "KEY NUTRITIONAL FACTORS",
+                    "Water",
+                    "Increasing urine volume reduces urinary concentration of calculogenic minerals in dogs.",
+                    "Protein",
+                    "Moderate protein restriction is recommended for canine urate urolith dissolution.",
+                ]),
+            },
+            {
+                "pageNo": 2,
+                "text": "\n".join([
+                    "Sodium",
+                    "Moderate sodium restriction helps prevent hypercalciuria in calcium oxalate patients.",
+                    "FEEDING PLAN",
+                    "Select a therapeutic food formulated for urolith prevention and monitor urine pH.",
+                ]),
+            },
+        ]
+        urolith_toc = bpl_mod.build_toc([], page_count=2, source_id="sacn5-chapters-SACN5-39", pages=urolith_pages, collection="SACN5")
+        urolith_titles = [e["title"] for e in urolith_toc]
+        check(
+            "SACN5 大写 KEY NUTRITIONAL FACTORS 抽出营养素 L2",
+            "Water" in urolith_titles and "Protein" in urolith_titles and "Sodium" in urolith_titles,
+            str(urolith_titles),
+        )
+        knf_entry = next(e for e in urolith_toc if e["title"] == "KEY NUTRITIONAL FACTORS")
+        sodium_entry = next(e for e in urolith_toc if e["title"] == "Sodium")
+        check(
+            "父子 pageTo 闭合不倒挂 (L1.pageTo >= child.pageTo)",
+            knf_entry["pageTo"] >= sodium_entry["pageTo"],
+            f"L1={knf_entry} child={sodium_entry}",
+        )
+
+        # NRC 早期第 13 页 REFERENCES 不截断后续章节与表格
+        nrc_mock_pages = [
+            {"pageNo": 13, "text": "REFERENCES\n1. Smith J (2000)."},
+            {"pageNo": 57, "text": "ENERGY REQUIREMENTS\nAdult dogs require maintenance metabolizable energy proportional to metabolic body weight."},
+            {"pageNo": 693, "text": "TABLE 15-3 Nutrient Requirements for Growth of Puppies After Weaning\nNutrient"},
+        ]
+        nrc_toc = bpl_mod.build_toc([], page_count=746, source_id="nrc-test", pages=nrc_mock_pages, collection="NRC")
+        nrc_titles = [e["title"] for e in nrc_toc]
+        check(
+            "NRC p13 REFERENCES 不截断后续章节与大表",
+            any("ENERGY REQUIREMENTS" in t for t in nrc_titles) and any("TABLE 15-3" in t for t in nrc_titles),
+            str(nrc_titles),
         )
 
         print(f"\nPASS：{len(CHECKS)} 项检查全部通过（{tmp}）")

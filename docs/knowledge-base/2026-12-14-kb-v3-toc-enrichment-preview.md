@@ -2,7 +2,7 @@
 
 - **模式**：离线预演 (--from-dir /private/var/folders/qm/mqncct_j2rv7nz50zsfzgdcm0000gn/T/opencode/kb-page-layer-baseline)
 - **覆盖文档数**：159
-- **目录总条数变化**：604 → 2947
+- **目录总条数变化**：604 → 2839
 - **`.pdf` 文件名式伪目录**：55 → **0**
 - **单文档最大目录条数**：80（全局硬上限 80）
 - **校验异常文档数**：0
@@ -11,16 +11,16 @@
 
 | 集合 | 文档数 | 旧目录总条数 | 新目录总条数 | 旧伪目录(`.pdf`) | 新伪目录(`.pdf`) | 新单文档最大条数 | 新单文档中位数 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `AAHA` | 10 | 10 | 264 | 0 | 0 | 30 | 30 |
-| `ACVIM` | 25 | 25 | 443 | 0 | 0 | 36 | 18 |
+| `AAHA` | 10 | 10 | 259 | 0 | 0 | 30 | 30 |
+| `ACVIM` | 25 | 25 | 382 | 0 | 0 | 36 | 15 |
 | `ASPCA` | 1 | 1 | 1 | 0 | 0 | 1 | 1 |
-| `CN-REGULATION` | 2 | 42 | 60 | 0 | 0 | 39 | 39 |
+| `CN-REGULATION` | 2 | 42 | 53 | 0 | 0 | 38 | 38 |
 | `FEDIAF` | 1 | 1 | 60 | 0 | 0 | 60 | 60 |
-| `IRIS` | 5 | 5 | 60 | 0 | 0 | 27 | 11 |
+| `IRIS` | 5 | 5 | 61 | 0 | 0 | 27 | 9 |
 | `MERCK` | 5 | 5 | 17 | 0 | 0 | 10 | 2 |
 | `NRC` | 1 | 1 | 80 | 0 | 0 | 80 | 80 |
-| `SACN5` | 69 | 122 | 1616 | 55 | 0 | 40 | 22 |
-| `WSAVA` | 40 | 392 | 346 | 0 | 0 | 60 | 1 |
+| `SACN5` | 69 | 122 | 1649 | 55 | 0 | 40 | 22 |
+| `WSAVA` | 40 | 392 | 277 | 0 | 0 | 59 | 1 |
 
 ## 重点章节与指南目录对照样本
 
@@ -104,7 +104,7 @@
  6. [L1] Key Nutritional Factors (p9)
  7.   [L2] Fat (p9)
  8.   [L2] Fiber (p9)
- 9. [L1] FEEDING PLAN (p9)
+ 9. [L1] FEEDING PLAN (p9–10)
 10.   [L2] Assess and Select the Food (p9)
 11.   [L2] Table 28-3. Selected commercial foods used in dogs with hyperlipidemia compared to recommended levels of key (p9)
 12.   [L2] Assess and Determine the Feeding Method (p10)
@@ -131,7 +131,7 @@
  3.   [L2] Table 37-1. International Renal Interest Society (IRIS) Staging System for Chronic Kidney Disease in Dogs and Cats. (p2)
  4.   [L2] Table 37-2. Kidney diseases suspected or confirmed to be inherited in dogs and cats. (p3)
  5. [L1] PATIENT ASSESSMENT (p4–16)
- 6.   [L2] Table 37-3. Elements of the physical examination that should be emphasized in patients with suspected chronic (p4)
+ 6.   [L2] Table 37-3. Elements of the physical examination that should be emphasized in patients with suspected chronic kidney (p4)
  7.   [L2] Table 37-4. Diagnostic tests for evaluating patients with suspected chronic kidney disease. (p4)
  8.   [L2] Table 37-5. Standard protocol for measuring blood pressure in dogs and cats. (p6)
  9.   [L2] Table 37-6. Distinguishing between acute and chronic kidney disease in dogs and cats on the basis of clinical and (p10)
@@ -186,7 +186,7 @@
  5.   [L2] Water (p5)
  6.   [L2] Protein (p5)
  7.   [L2] Fat (p5)
- 8. [L1] Other Nutritional Factors (p5)
+ 8. [L1] Other Nutritional Factors (p5–6)
  9.   [L2] Antioxidants (p5)
 10.   [L2] Table 67-2. Protection against pancreatic autodigestion. (p5)
 11.   [L2] Table 67-3. Key nutritional factors for foods for canine and feline patients with pancreatitis. (p5)
@@ -287,9 +287,9 @@
 
 **新目录（全部 36 条）**：
 ```text
- 1. [L1] DEFINITION OF CHRONIC HEPATITIS (p3)
+ 1. [L1] DEFINITION OF CHRONIC HEPATITIS (p3–4)
  2.   [L2] Table 1. Key points: Definition (p4)
- 3. [L1] ETIOLOGY (p4–9)
+ 3. [L1] ETIOLOGY (p4–10)
  4.   [L2] Table 2. Factors implicated in the etiology of chronic hepatitis (CH) in dogs and the consensus panel's opinion on the (p4)
  5.   [L2] Table 3. Dietary copper minimum allowances and copper content of dog foods (p6)
  6.   [L2] Table 4. Key points: Copper Associated Hepatitis (CuCH) (p7)
@@ -298,13 +298,13 @@
  9. [L1] SIGNALMENT AND CLINICAL SIGNS (p10–11)
 10.   [L2] Table 7. Clinical signs in dogs with chronic hepatitis (p11)
 11.   [L2] Table 8. Key points: Signalment and Clinical Signs (p11)
-12. [L1] CLINCAL PATHOLOGY (p12–13)
+12. [L1] CLINCAL PATHOLOGY (p12–14)
 13.   [L2] Table 9. Common biochemical changes in dogs with chronic hepatitis (p12)
 14.   [L2] Table 10. Comparison of serum ALT and ALP increases in dogs with chronic hepatitis and/or cirrhosis (p12)
 15.   [L2] Table 11. Key points: Clinical Pathology (p14)
-16. [L1] IMAGING (p14–15)
+16. [L1] IMAGING (p14–16)
 17.   [L2] Table 12. Key points: Imaging (p16)
-18. [L1] BIOPSY ACQUISITION (p16–23)
+18. [L1] BIOPSY ACQUISITION (p16–24)
 19.   [L2] Table 13. Coagulation parameters in dogs with chronic hepatitis (p17)
 20.   [L2] Table 14. Test used to determine risk of bleeding complications in dogs with chronic hepatitis (p18)
 21.   [L2] Table 15. Key points: Biopsy Acquisition (p20)
@@ -316,7 +316,7 @@
 27.   [L2] Table 20. Summary of studies investigating anti‐inflammatory/immunosuppressive treatment in dogs with chronic hepatitis (p29)
 28.   [L2] Table 21. Use of immunosuppressive therapy in immune hepatitis (p32)
 29.   [L2] Table 22. Key points: Treatment (p33)
-30. [L1] PROGNOSIS (p34)
+30. [L1] PROGNOSIS (p34–35)
 31.   [L2] Table 23. Key points: Prognosis (p35)
 32. [L1] COMPLICATIONS (p35–38)
 33.   [L2] Table 24. Inferred diagnosis of portal hypertension (p36)
@@ -340,7 +340,7 @@
  2.   [L2] Management of dehydration (p2)
  3.   [L2] Systemic hypertension (p2–3)
  4.   [L2] Proteinuria (p4–5)
- 5. [L1] Stage 2 Canine patients (p6–10)
+ 5. [L1] Stage 2 Canine patients (p6–11)
  6.   [L2] Management of dehydration (p6)
  7.   [L2] Systemic hypertension (p6–7)
  8.   [L2] Proteinuria (p8–9)
@@ -403,12 +403,12 @@
 25.   [L2] TABLE 4-7 Characteristics of Selected Fibers and Their Effects on Nutrient Digestibility by Dogs and/or Cats (p159)
 26.   [L2] TABLE 4-8 Characteristics of Selected Carbohydrates and Their Effects on Gastrointestinal Health Characteristics of (p160)
 27.   [L2] TABLE 4-9 Safe Upper Limits of Selected Carbohydrates for Adult Dog and Cat Maintenance Diets (p160)
-28. [L1] Chapter 5: Fat and Fatty Acids (p161–221)
+28. [L1] Chapter 5: Fat and Fatty Acids (p161–222)
 29.   [L2] IMPORTANCE OF DIETARY FATS AND FATTY ACIDS (p161–190)
 30.   [L2] REQUIREMENTS, RECOMMENDATIONS, AND ALLOWANCES (p191–221)
-31. [L1] Chapter 6: Protein and Amino Acids (p222–293)
-32.   [L2] BASIC CONCEPTS (p222–272)
-33.   [L2] TABLE 5-1 List of Abbreviations of Selected Fatty Acids and Fatty Acid Terminology (p222)
+31.   [L2] TABLE 5-1 List of Abbreviations of Selected Fatty Acids and Fatty Acid Terminology (p222)
+32. [L1] Chapter 6: Protein and Amino Acids (p222–293)
+33.   [L2] BASIC CONCEPTS (p222–272)
 34.   [L2] AMINO ACID IMBALANCES AND ANTAGONISMS (p273–293)
 35.   [L2] TABLE 6-1 Plasma Amino Acid Concentrations (p293)
 36.   [L2] TABLE 6-2A Plasma Amino Acid Concentrations (p293)
@@ -431,13 +431,13 @@
 53. [L1] Chapter 11: Physical Activity and Environment (p521–630)
 54. [L1] Chapter 12: Diet Formulation and Feed Processing (p631–640)
 55. [L1] Chapter 13: Nutrient Composition of Ingredients Used in Dog and Cat Foods (p641–659)
-56.   [L2] TABLE 13-1 Proximate Analysis of Selected Feed Ingredients (as fed) (p643)
-57.   [L2] TABLE 13-2 Carbohydrate and Lignin Concentrations of Some Common Ingredients in Canine and Feline Foods (p645)
-58.   [L2] TABLE 13-3 Total Fat Concentration and Fatty Acid Composition of Selected Feed Ingredients (p647)
+56.   [L2] TABLE 13-1 Proximate Analysis of Selected Feed Ingredients (as fed) (p643–644)
+57.   [L2] TABLE 13-2 Carbohydrate and Lignin Concentrations of Some Common Ingredients in Canine and Feline Foods (p645–646)
+58.   [L2] TABLE 13-3 Total Fat Concentration and Fatty Acid Composition of Selected Feed Ingredients (p647–648)
 59.   [L2] TABLE 13-4 Fatty Acid Composition of Selected Fats and Oils (p649)
-60.   [L2] TABLE 13-5 Amino Acid Composition of Selected Feed Ingredients (% as fed) (p650)
-61.   [L2] TABLE 13-6 Mineral Content of Selected Ingredients (% or mg/kg, as fed) (p653)
-62.   [L2] TABLE 13-7 Vitamin Content of Selected Ingredients (mg/kg, as fed) (p656)
+60.   [L2] TABLE 13-5 Amino Acid Composition of Selected Feed Ingredients (% as fed) (p650–652)
+61.   [L2] TABLE 13-6 Mineral Content of Selected Ingredients (% or mg/kg, as fed) (p653–655)
+62.   [L2] TABLE 13-7 Vitamin Content of Selected Ingredients (mg/kg, as fed) (p656–657)
 63.   [L2] TABLE 13-8 Composition of Selected Inorganic Macro-mineral Sources Used in Petfood (p658)
 64.   [L2] TABLE 13-9 Composition of Selected Inorganic Micro-mineral Sources Used in Petfood (p659)
 65. [L1] Chapter 14: Other Food Constituents (p660–678)
@@ -450,10 +450,10 @@
 72.   [L2] TABLE 15-9 Daily Metabolizable Energy Requirements for Growth of Kittens After Weaning (p688)
 73.   [L2] TABLE 15-11 Daily Metabolizable Energy Requirements for Adult Cats at Maintenance (p689)
 74.   [L2] TABLE 15-13 Daily Metabolizable Energy Requirements for Lactating Queens (p691)
-75.   [L2] TABLE 15-3 Nutrient Requirements for Growth of Puppies After Weaning (p693)
-76.   [L2] TABLE 15-5 Nutrient Requirements of Adult Dogs for Maintenance (p695)
-77.   [L2] TABLE 15-8 Nutrient Requirements of Bitches for Late Gestation and Peak Lactation (p697)
-78.   [L2] TABLE 15-10 Nutrient Requirements for Growth of Kittens After Weaning (p699)
-79.   [L2] TABLE 15-12 Nutrient Requirements of Adult Cats for Maintenance (p701)
-80.   [L2] TABLE 15-14 Nutrient Requirements of Queens in Late Gestation and Peak Lactation (p703)
+75.   [L2] TABLE 15-3 Nutrient Requirements for Growth of Puppies After Weaning (p693–694)
+76.   [L2] TABLE 15-5 Nutrient Requirements of Adult Dogs for Maintenance (p695–696)
+77.   [L2] TABLE 15-8 Nutrient Requirements of Bitches for Late Gestation and Peak Lactation (p697–698)
+78.   [L2] TABLE 15-10 Nutrient Requirements for Growth of Kittens After Weaning (p699–700)
+79.   [L2] TABLE 15-12 Nutrient Requirements of Adult Cats for Maintenance (p701–702)
+80.   [L2] TABLE 15-14 Nutrient Requirements of Queens in Late Gestation and Peak Lactation (p703–705)
 ```

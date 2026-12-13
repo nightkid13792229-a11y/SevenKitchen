@@ -390,15 +390,23 @@ def page_blocks(page, page_no: int, source_id: str):
 # 目录清洗、去噪与确定性抽取（与 backend/scripts/knowledge-v3/toc-extractor.ts 保持同源规则）
 # --------------------------------------------------------------------------- #
 TOC_MAX_TITLE_LEN = 120
-TOC_FILE_NAME_RE = re.compile(r"(?i)\.(pdf|xml|txt|epub|html?|docx?|qxd|indd|fm|pm\d)\s*$")
+TOC_FILE_NAME_RE = re.compile(
+    r"(?i)\.(pdf|xml|txt|epub|html?|docx?|qxd|indd|fm|pm\d|jpe?g|png|gif|svg|aspx)\s*$"
+)
 TOC_RAW_PDF_ID_RE = re.compile(r"(?i)^d\d{5,}_\d+")
+TOC_FIGURE_TITLE_RE = re.compile(r"(?i)^(?:Figures?|Figs?\.?|图|圖|附图)\s*\d")
+TOC_URL_QUERY_OR_ASPX_RE = re.compile(r"(?i)(?:\.aspx(?:\?|$)|[?&][A-Za-z0-9_]+(?:=|¼))")
+TOC_LONG_UNDERSCORE_RE = re.compile(r"_{4,}")
+TOC_REFERENCES_ONLY_RE = re.compile(r"(?i)^(?:references|参考文献|參考文獻)$")
 TOC_RUNNING_HEADER_PATTERNS = [
     re.compile(r"(?i)^Small Animal Clinical Nutrition\b"),
     re.compile(r"^\d{3,4}\s+[A-Z][a-zA-Z\s,&:'/-]{2,}$"),
+    re.compile(r"(?i)^Chapter\s+\d+\s*$"),
     re.compile(r"(?i)^FEDIAF\s+Nutritional Guidelines\b"),
     re.compile(r"^\d+\s+of\s+\d+$"),
     re.compile(r"(?i)^Treatment Recommendation for CKD\b"),
     re.compile(r"(?i)^WSAVA\s*(全球營養準則|犬猫生殖|管理指南|2022年)"),
+    re.compile(r"^管理指南\s*\d+$"),
     re.compile(r"(?i)^Page\s*\d*$"),
     re.compile(r"^E\d{1,3}$"),
     re.compile(r"(?i)^wsava\.org$"),
@@ -417,16 +425,19 @@ TOC_BOILERPLATE_RE = re.compile(
     r"|CORRESPONDENCE\b.*|KEYWORDS?\b.*|ABBREVIATIONS?\b.*|ENDNOTES?|BIBLIOGRAPHY"
     r"|TABLE OF CONTENTS|CONTENTS|TABLE OF FIGURES|LIST OF TABLES|LIST OF FIGURES"
     r"|TABLES AND FIGURES|INDEX|COVER|FOOTNOTE|NOTE|NOTES|RATIONALE|JUSTIFICATION"
-    r"|RECOMMENDATION|SUPPORTING INFORMATION|SUPPLEMENTARY\b.*|目录|目\s*录|目\s*錄|封面|鸣谢|致谢|免责声明)$"
+    r"|RECOMMENDATION|SUPPORTING INFORMATION|SUPPLEMENTARY\b.*"
+    r"|目录|目\s*录|目\s*錄|封面|封底|鸣谢|致谢|免责声明|作者贡献|利益冲突)$"
 )
 TOC_AUTHOR_AFFILIATION_RE = re.compile(
-    r"(?i)\b(DVM|VMD|PhD|DACVN|DACVIM|DECVIM|DACVECC|DECVN|BVSc|MRCVS|DABVP|MS,\s*PhD"
-    r"|University|College of Veterinary|Department of|Veterinary Hospital"
-    r"|School of Veterinary|Medical Center|Pet Nutrition)\b"
+    r"(?i)\b(DVM|VMD|PhD|DACVN|DACVIM|DECVIM|DACVECC|DECVN|BVSc|MRCVS|DABVP"
+    r"|MBA|RVT|VTS|CVT|MS,\s*PhD|University|College of Veterinary|Department of"
+    r"|Veterinary Hospital|Veterinary Services|Veterinary (?:Diagnostic )?Laborator(?:y|ies)"
+    r"|Diagnostic Laborator(?:y|ies)|Gastrointestinal Laboratory|Laboratories|Laboraties"
+    r"|Featured Contributor|School of Veterinary|Medical Center|Pet Nutrition)\b"
 )
 TOC_CN_AFFILIATION_RE = re.compile(r"(邮编|主译|参译|审校|顾问|组译|作者群|作者：|翻译：|扫码了解更多|专业知识与市场活动)")
 TOC_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-TOC_CALLOUT_TITLE_RE = re.compile(r"(?i)^(Table|Box|表)\s+[A-Za-z0-9-]+")
+TOC_CALLOUT_TITLE_RE = re.compile(r"(?i)^(Table|Box|表)\s*[A-Za-z0-9-]+")
 TOC_TITLE_CASE_STOPWORDS = {
     "a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "nor",
     "of", "on", "or", "per", "the", "to", "vs", "vs.", "via", "with", "without",
@@ -437,10 +448,14 @@ TOC_SENTENCE_TAIL_RE = re.compile(
 TOC_SACN5_L1_RE = re.compile(
     r"^(INTRODUCTION|CLINICAL IMPORTANCE|PATIENT ASSESSMENT(?:/MONITORING)?|FEEDING PLAN|REASSESSMENT|REFERENCES)$"
 )
+TOC_SACN5_FACTORS_L1_RE = re.compile(r"(?i)^(Key|Other)\s+Nutritional\s+Factors$")
 TOC_SACN5_CASE_RE = re.compile(r"^CASE\s+(\d+[a-z]?-\d+)\b")
 TOC_SACN5_CALLOUT_RE = re.compile(r"^(Table|Box)\s+(\d+[a-z]?-\d+)\.\s*(.*)$")
 TOC_SACN5_CORE_TABLE_RE = re.compile(
     r"(?i)(key nutritional factors|recommended levels?|risk factors?|causes?|staging|classification|therapeutic foods?|general therapy|copper|metabolic alterations|clinical signs|diagnostic|reassessment)"
+)
+TOC_SACN5_REPEATED_SUB_RE = re.compile(
+    r"^(?:REQUIREMENTS|ABSORPTION AND TRANSPORT|METABOLISM|FUNCTIONS|DEFICIENCY|TOXICITY|SOURCES|ASSESSMENT|RECOMMENDED ALLOWANCES)$"
 )
 TOC_WSAVA_BOILERPLATE_L2_RE = re.compile(
     r"(?i)^(References|Checklist|Background|Conclusion|Conclusions|Acknowledgments?|Acknowledgements?|Preamble|Glossary)$"
@@ -459,16 +474,29 @@ def clean_toc_title(raw: str) -> str:
     text = re.sub(r"[:;,\s]+$", "", text).strip()
     text = re.sub(r":([A-Z])", r": \1", text)
     text = re.sub(r"([A-Za-z])-\s+([a-z])", r"\1-\2", text)
-    text = re.sub(r"\s*\([^()]{1,20}$", "", text).strip()
+    text = re.sub(r"\s*(?:\[[^\[\]]*)?\([^()]*$", "", text)
+    text = re.sub(r"\s*\[[^\[\]]*$", "", text)
+    text = re.sub(r"[:;,\s]+$", "", text).strip()
     if len(text) > TOC_MAX_TITLE_LEN:
         cut = text[:TOC_MAX_TITLE_LEN]
         last_space = cut.rfind(" ")
         text = (cut[:last_space] if last_space > TOC_MAX_TITLE_LEN * 0.6 else cut).strip()
-        text = re.sub(r"\s*\([^()]*$", "", text).rstrip(",;: ").strip()
+        text = re.sub(r"\s*(?:\[[^\[\]]*)?\([^()]*$", "", text)
+        text = re.sub(r"\s*\[[^\[\]]*$", "", text).rstrip(",;: ").strip()
     return text
 
 
-def is_noise_toc_title(raw_title: str, allow_bare_chapter: bool = False) -> bool:
+def _has_unbalanced_delimiters(text: str) -> bool:
+    open_parens = len(re.findall(r"[(（]", text))
+    close_parens = len(re.findall(r"[)）]", text))
+    if open_parens != close_parens:
+        return True
+    if text.count("[") != text.count("]"):
+        return True
+    return False
+
+
+def is_noise_toc_title(raw_title: str) -> bool:
     title = clean_toc_title(raw_title)
     if not title:
         return True
@@ -477,7 +505,13 @@ def is_noise_toc_title(raw_title: str, allow_bare_chapter: bool = False) -> bool
         return True
     if TOC_FILE_NAME_RE.search(title) or TOC_RAW_PDF_ID_RE.search(title):
         return True
-    if not allow_bare_chapter and re.match(r"(?i)^Chapter\s+\d+\s*$", title):
+    if TOC_FIGURE_TITLE_RE.search(title):
+        return True
+    if re.match(r"^[*†‡§¶#]", title):
+        return True
+    if TOC_URL_QUERY_OR_ASPX_RE.search(title) or TOC_LONG_UNDERSCORE_RE.search(title):
+        return True
+    if _has_unbalanced_delimiters(title):
         return True
     if any(p.search(title) for p in TOC_RUNNING_HEADER_PATTERNS):
         return True
@@ -490,6 +524,8 @@ def is_noise_toc_title(raw_title: str, allow_bare_chapter: bool = False) -> bool
     if re.match(r"^[\d\s.,;:()/\-+–—%<>]+$", title):
         return True
     if re.match(r"^[A-Z0-9]{1,4}(/[A-Z0-9]{1,4})+$", title):
+        return True
+    if re.match(r"^[A-Z]{2,12}\s*\([A-Za-z/%]{1,6}\)$", title):
         return True
     if re.match(r"^[A-Z0-9/,.\-\s]{1,6}$", title) and not re.match(
         r"(?i)^(FAT|IRON|ZINC|DIET|DOGS|CATS|PAIN|AKI|CKD)$", title
@@ -534,13 +570,29 @@ def _split_clean_lines(text: str):
 
 
 def _detect_running_headers(pages):
-    counts = {}
+    margin_counts = {}
+    all_counts = {}
+    after_num_counts = {}
     for page in pages:
-        unique_short = {l for l in _split_clean_lines(page.get("text", "")) if 4 <= len(l) <= 80}
-        for line in unique_short:
-            counts[line] = counts.get(line, 0) + 1
-    threshold = max(3, (len(pages) + 3) // 4)
-    return {line for line, cnt in counts.items() if cnt >= threshold}
+        lines = _split_clean_lines(page.get("text", ""))
+        margin_lines = lines if len(lines) <= 12 else (lines[:6] + lines[-6:])
+        for line in {l for l in margin_lines if 4 <= len(l) <= 80}:
+            margin_counts[line] = margin_counts.get(line, 0) + 1
+        for line in {l for l in lines if 4 <= len(l) <= 80}:
+            all_counts[line] = all_counts.get(line, 0) + 1
+        seen_after_num = set()
+        for idx in range(1, len(lines)):
+            if re.match(r"^\d{3,4}$", lines[idx - 1]) and 4 <= len(lines[idx]) <= 80:
+                seen_after_num.add(lines[idx])
+        for line in seen_after_num:
+            after_num_counts[line] = after_num_counts.get(line, 0) + 1
+
+    margin_threshold = max(3, (len(pages) + 3) // 4)
+    all_threshold = max(4, (len(pages) * 35 + 99) // 100)
+    headers = {line for line, cnt in margin_counts.items() if cnt >= margin_threshold}
+    headers |= {line for line, cnt in all_counts.items() if cnt >= all_threshold}
+    headers |= {line for line, cnt in after_num_counts.items() if cnt >= 2}
+    return headers
 
 
 def _is_prose_line(line: str) -> bool:
@@ -585,11 +637,17 @@ def _is_title_case_heading(line: str) -> bool:
 def _is_all_caps_heading(line: str, min_len: int = 4, max_len: int = 70) -> bool:
     if len(line) < min_len or len(line) > max_len or re.search(r"[.?!;]$", line):
         return False
+    if TOC_FIGURE_TITLE_RE.search(line):
+        return False
     if not re.match(r"^[A-Z][A-Z0-9 ,&/'’\-:()]+$", line):
         return False
     if len(re.findall(r"[A-Z]", line)) < 4:
         return False
     if re.search(r"\b(19|20)\d{2}\b", line):
+        return False
+    if re.search(r"[A-Z]\d+[A-Z]", line):
+        return False
+    if re.match(r"^(?:AND|OR|THE|OF|FOR|IN|TO)\b", line):
         return False
     return True
 
@@ -601,15 +659,15 @@ def _join_caption_lines(lines, start_idx: int) -> str:
             break
         trimmed = caption.strip()
         nxt = lines[start_idx + offset]
-        if not nxt or len(nxt) > 95:
+        if not nxt or len(nxt) > TOC_MAX_TITLE_LEN:
             break
         is_bare = bool(re.match(r"(?i)^(Table|Box)\s+[A-Za-z0-9-]+\.?$", trimmed))
         if re.search(r"[.?!][*†‡]?$", trimmed) and not is_bare:
             break
         if re.match(
-            r"^(Table|TABLE|Figure|FIGURE|Box|BOX|Nutrient|UNIT|Energy density|Parameter|Stage|Grade|Score|Activity level|Vitamin|Gender|\d+\.\d+\.)\b",
+            r"^(Table|TABLE|Figure|FIGURE|Box|BOX|Nutrient|UNIT|Energy density|Parameter|Stage|Grade|AKI Grade|Day\s+\d|Score|Activity level|Vitamin|Gender|Factors$|Recommended levels|\d+\.\d+\.)\b",
             nxt,
-        ):
+        ) or re.match(r"^(?:疾病|作者|方法|项目|指标|分类|类别|品种|清洁创|样本数量|母犬|母猫|公犬|公猫||\uf06c)", nxt):
             break
         if any(p.search(nxt) for p in TOC_RUNNING_HEADER_PATTERNS):
             break
@@ -619,7 +677,7 @@ def _join_caption_lines(lines, start_idx: int) -> str:
             caption = trimmed[:-1] + nxt
         else:
             caption = f"{trimmed} {nxt}"
-        if len(caption) >= 90:
+        if len(caption) >= TOC_MAX_TITLE_LEN - 2:
             break
     return clean_toc_title(caption)
 
@@ -647,8 +705,10 @@ def _extract_sacn5_raw_toc(pages):
     seen_cases = set()
     seen_callouts = set()
     seen_on_page = set()
+    seen_all_caps = set()
     running_headers = _detect_running_headers(pages)
     zone = "intro"
+    last_topic_heading = None
     has_clinical = any(
         "Key Nutritional Factors" in p.get("text", "") or "PATIENT ASSESSMENT" in p.get("text", "")
         for p in pages
@@ -688,12 +748,14 @@ def _extract_sacn5_raw_toc(pages):
                     zone = "references"
                 continue
 
-            if line in ("Key Nutritional Factors", "Other Nutritional Factors"):
-                key = (pno, line)
+            m_factors = TOC_SACN5_FACTORS_L1_RE.match(line)
+            if m_factors:
+                canonical = "Key Nutritional Factors" if m_factors.group(1).lower() == "key" else "Other Nutritional Factors"
+                key = (pno, canonical)
                 if key not in seen_on_page:
                     seen_on_page.add(key)
                     items.append({"title": line, "level": 1, "pageFrom": pno, "kind": "section", "priority": 10})
-                zone = "knf" if line == "Key Nutritional Factors" else "onf"
+                zone = "knf" if m_factors.group(1).lower() == "key" else "onf"
                 continue
 
             if zone != "cases":
@@ -725,15 +787,18 @@ def _extract_sacn5_raw_toc(pages):
             if zone in ("references", "cases"):
                 continue
 
+            prev_ok = (
+                not prev
+                or bool(re.search(r"[.?!][\"'’)]*$", prev))
+                or bool(TOC_SACN5_FACTORS_L1_RE.match(prev))
+                or prev == "FEEDING PLAN"
+                or prev in running_headers
+                or any(p.search(prev) for p in TOC_RUNNING_HEADER_PATTERNS)
+                or bool(re.match(r"^\d{3,4}$", prev))
+                or prev in ("Macrominerals", "Microminerals", "Fat-Soluble Vitamins", "Water-Soluble Vitamins")
+            )
+
             if zone in ("knf", "onf", "feeding") and _is_title_case_heading(line) and not is_noise_toc_title(line) and _is_prose_line(nxt):
-                prev_ok = (
-                    not prev
-                    or bool(re.search(r"[.?!)\"'’]$", prev))
-                    or prev in ("Key Nutritional Factors", "Other Nutritional Factors", "FEEDING PLAN")
-                    or prev in running_headers
-                    or any(p.search(prev) for p in TOC_RUNNING_HEADER_PATTERNS)
-                    or bool(re.match(r"^\d{3,4}$", prev))
-                )
                 if prev_ok and (pno, line) not in seen_on_page:
                     seen_on_page.add((pno, line))
                     items.append({
@@ -745,11 +810,26 @@ def _extract_sacn5_raw_toc(pages):
                     })
                 continue
 
-            if not has_clinical and not page_has_box and _is_all_caps_heading(line, 4, 60) and not is_noise_toc_title(line) and _is_prose_line(nxt):
-                if (pno, line) not in seen_on_page:
-                    seen_on_page.add((pno, line))
+            if not has_clinical and not page_has_box and zone == "intro" and _is_title_case_heading(line) and not is_noise_toc_title(line) and _is_prose_line(nxt) and prev_ok:
+                last_topic_heading = clean_toc_title(line)
+                continue
+
+            if not has_clinical and not page_has_box and zone not in ("knf", "onf", "feeding") and _is_all_caps_heading(line, 4, 60) and not is_noise_toc_title(line) and _is_prose_line(nxt):
+                cleaned = clean_toc_title(line)
+                is_rep = bool(TOC_SACN5_REPEATED_SUB_RE.match(cleaned)) or cleaned.lower() in seen_all_caps
+                final_title = cleaned
+                if is_rep:
+                    if last_topic_heading:
+                        final_title = clean_toc_title(f"{last_topic_heading}: {cleaned}")
+                    elif cleaned.lower() in seen_all_caps:
+                        continue
+                dedup_key = final_title.lower()
+                if (pno, dedup_key) not in seen_on_page and dedup_key not in seen_all_caps:
+                    seen_on_page.add((pno, dedup_key))
+                    seen_all_caps.add(cleaned.lower())
+                    seen_all_caps.add(dedup_key)
                     items.append({
-                        "title": clean_toc_title(line),
+                        "title": final_title,
                         "level": 1,
                         "pageFrom": pno,
                         "kind": "section",
@@ -758,11 +838,14 @@ def _extract_sacn5_raw_toc(pages):
     return items
 
 
-def _extract_generic_raw_toc(pages, page_count: int):
+def _extract_generic_raw_toc(pages, page_count: int, collection: str = ""):
     items = []
     seen = set()
     seen_callouts = set()
     running_headers = _detect_running_headers(pages)
+    col = (collection or "").upper()
+    is_multi_chapter = col in {"NRC", "FEDIAF"} or page_count > 100
+    refs_min_page = (page_count * 85) // 100 if is_multi_chapter else (page_count * 45) // 100
     in_refs = False
 
     for p_idx, page in enumerate(pages):
@@ -771,17 +854,21 @@ def _extract_generic_raw_toc(pages, page_count: int):
         for i, line in enumerate(lines):
             if in_refs:
                 break
-            if line in running_headers:
+            if line in running_headers or TOC_FIGURE_TITLE_RE.search(line):
                 continue
             nxt = lines[i + 1] if i + 1 < len(lines) else ""
-            if line == "REFERENCES" or (re.match(r"^(References|参考文献|參考文獻)$", line) and pno >= (page_count * 45) // 100):
+            if re.match(r"^(REFERENCES|References|参考文献|參考文獻)$", line) and pno >= refs_min_page:
                 if "references" not in seen:
                     seen.add("references")
                     items.append({"title": line, "level": 1, "pageFrom": pno, "kind": "section", "priority": 20})
                 in_refs = True
                 break
             m_call = re.match(r"^(TABLE|Table|BOX|Box|表)\s*([IVX\d]+[A-Za-z0-9-]*)\b[.:：]?\s*(.*)$", line)
-            if m_call and not re.match(r"(?i)^(lists?|shows?|provides?|summarizes?)\b", m_call.group(3) or ""):
+            if (
+                m_call
+                and not re.match(r"(?i)^(lists?|shows?|provides?|summarizes?)\b", m_call.group(3) or "")
+                and not re.match(r"^(?:列出|显示|总结|比较|给出|说明|概述|展示|汇总)", m_call.group(3) or "")
+            ):
                 kind_w = "Box" if m_call.group(1).lower() == "box" else ("表" if m_call.group(1) == "表" else "Table")
                 ckey = f"{kind_w} {m_call.group(2)}"
                 if ckey not in seen_callouts:
@@ -801,7 +888,8 @@ def _extract_generic_raw_toc(pages, page_count: int):
 
 def _finalize_raw_toc(raw_items, page_count: int, source_id: str, cap: int, fallback_title: str = ""):
     safe_pages = max(1, int(page_count or 1))
-    # 裁剪至上限
+    # 过滤噪声后再裁剪至上限
+    raw_items = [item for item in raw_items if not is_noise_toc_title(item.get("title", ""))]
     if len(raw_items) > cap:
         indexed = list(enumerate(raw_items))
         by_prio = sorted(indexed, key=lambda pair: (pair[1].get("priority", 20), pair[0]))
@@ -815,7 +903,8 @@ def _finalize_raw_toc(raw_items, page_count: int, source_id: str, cap: int, fall
             key=lambda pair: (pair[1]["pageFrom"], pair[0]),
         )
     ]
-    if not ordered:
+    only_refs = len(ordered) == 1 and bool(TOC_REFERENCES_ONLY_RE.match(clean_toc_title(ordered[0]["title"])))
+    if not ordered or only_refs:
         fb = clean_toc_title(fallback_title or "")
         if TOC_FILE_NAME_RE.search(fb):
             fb = re.sub(r"[_-]+", " ", TOC_FILE_NAME_RE.sub("", fb)).strip()
@@ -866,6 +955,19 @@ def _finalize_raw_toc(raw_items, page_count: int, source_id: str, cap: int, fall
                 "orderIndex": order_index,
             }
         )
+
+    # 父子页码闭合：强制每个 L1 覆盖其下所有 L2 的 pageTo，彻底消除父子页码倒挂
+    for i in range(len(toc)):
+        if toc[i]["level"] != 1:
+            continue
+        max_child_to = toc[i]["pageTo"]
+        for j in range(i + 1, len(toc)):
+            if toc[j]["level"] <= 1:
+                break
+            if toc[j]["pageTo"] > max_child_to:
+                max_child_to = toc[j]["pageTo"]
+        toc[i]["pageTo"] = min(safe_pages, max(toc[i]["pageTo"], max_child_to))
+
     return toc
 
 
@@ -873,7 +975,7 @@ def build_toc(toc_entries, page_count: int, source_id: str, pages=None, collecti
     col = (collection or "").upper()
     cap = max_toc_entries_for(col, page_count)
 
-    # 1) 清洗原始 PDF 书签（彻底剔除 .pdf 伪目录、书眉、作者/机构噪声）
+    # 1) 清洗原始 PDF 书签（彻底剔除 .pdf 伪目录、裸 Chapter N、书眉、作者/机构噪声）
     cleaned_bookmarks = []
     for level, title, page_no in (toc_entries or []):
         try:
@@ -883,7 +985,7 @@ def build_toc(toc_entries, page_count: int, source_id: str, pages=None, collecti
         if page_no < 1 or page_no > page_count:
             continue
         cleaned_title = clean_toc_title(str(title or ""))
-        if is_noise_toc_title(cleaned_title, allow_bare_chapter=True):
+        if is_noise_toc_title(cleaned_title):
             continue
         cleaned_bookmarks.append((max(1, int(level or 1)), cleaned_title, page_no))
 
@@ -925,9 +1027,9 @@ def build_toc(toc_entries, page_count: int, source_id: str, pages=None, collecti
             })
         return _finalize_raw_toc(raw_items, page_count, source_id, cap, fallback_title)
 
-    # 4) 无可用书签时，对已知文档集合从页文本抽取结构化目录（避免未来全量重导退回“全文 1..N”）
+    # 4) 无可用书签时，对已知文档集合从页文本抽取结构化目录（导入端仍会以 TS 单一真源二次抽取兜底）
     if pages and col in {"ACVIM", "AAHA", "IRIS", "FEDIAF", "NRC", "MERCK", "WSAVA"}:
-        raw_items = _extract_generic_raw_toc(pages, page_count)
+        raw_items = _extract_generic_raw_toc(pages, page_count, collection=col)
         if raw_items:
             return _finalize_raw_toc(raw_items, page_count, source_id, cap, fallback_title)
 

@@ -1,6 +1,7 @@
 import { CoverTrashService } from './cover-trash.service';
 import {
   DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS,
+  mergeDesignRationaleForbiddenClaims,
   normalizeDesignRationaleSettings,
   scanDesignRationaleClaims,
 } from './design-rationale-config';
@@ -427,6 +428,7 @@ const SERIES_RELEASE_RECIPE_SELECT = {
   recipeId: true,
   version: true,
   status: true,
+  description: true,
   seriesLifeStage: true,
   applicableLifeStages: true,
   createdAt: true,
@@ -4541,6 +4543,14 @@ export class RecipeDesignerService {
       throw new BadRequestException((error as Error).message);
     }
 
+    // 名称会同步到 C 端食谱与标签印制，前置合规校验（2026-12-14 封堵漏口 C）
+    const nameComplianceHits = scanForbiddenClaims(name);
+    if (nameComplianceHits.length > 0) {
+      throw new BadRequestException(
+        `食谱名称含禁用表述：${nameComplianceHits.join('、')}，请修改后再保存`,
+      );
+    }
+
     const series = await this.prisma.recipeSeries.findUnique({
       where: { id: seriesId },
     });
@@ -5290,6 +5300,23 @@ export class RecipeDesignerService {
       return stage !== null && selectedStageCodeSet.has(stage);
     });
     const releaseTargetIds = releaseTargets.map((recipe) => recipe.id);
+
+    // 兜底校验待上架阶段食谱的 C 端 description，防止历史/手改违规描述随上架透出
+    const releaseTargetDescriptions = releaseTargets
+      .map((recipe) =>
+        typeof (recipe as { description?: unknown }).description === 'string'
+          ? (recipe as { description: string }).description
+          : undefined,
+      )
+      .filter((desc): desc is string => Boolean(desc && desc.trim()));
+    const releaseDescriptionHits = scanForbiddenClaims(
+      ...releaseTargetDescriptions,
+    );
+    if (releaseDescriptionHits.length > 0) {
+      throw new BadRequestException(
+        `发布文案含禁用表述：${releaseDescriptionHits.join('、')}，请修改后再发布`,
+      );
+    }
 
     // 整系列发布是真正的「上架」按钮，必须和阶段发布同一道成本闸（2026-11-07）。
     // 只在阶段发布时拦，会漏掉所有「之前就绪、这次一起发」的阶段。
@@ -7376,6 +7403,14 @@ export class RecipeDesignerService {
           );
         }
       }
+      if (typeof dto.coverTitle === 'string' && dto.coverTitle.trim()) {
+        const coverTitleHits = scanForbiddenClaims(dto.coverTitle);
+        if (coverTitleHits.length > 0) {
+          throw new BadRequestException(
+            `封面标题含禁用表述：${coverTitleHits.join('、')}，请修改后再保存`,
+          );
+        }
+      }
     } else {
       const catalogHits = scanForbiddenClaims(
         typeof dto.sellingPoint === 'string' ? dto.sellingPoint : undefined,
@@ -7476,12 +7511,16 @@ export class RecipeDesignerService {
         select: { configJson: true },
       });
       if (row?.configJson) {
-        return normalizeDesignRationaleSettings(row.configJson).forbiddenClaims;
+        return mergeDesignRationaleForbiddenClaims(
+          normalizeDesignRationaleSettings(row.configJson).forbiddenClaims,
+        );
       }
     } catch {
       // 容错回退默认词表
     }
-    return [...DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS];
+    return mergeDesignRationaleForbiddenClaims(
+      DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS,
+    );
   }
 
   /** 保存成功后再扔旧图；失败只记录，不回滚已保存内容 */
@@ -11039,7 +11078,8 @@ export class RecipeDesignerService {
         await this.buildPrivateSnapshotNutritionData(draft),
       ),
       nutritionStandard: draft.nutritionStandard ?? 'FEDIAF_2025',
-      description: draft.description ?? draft.notes,
+      // draft.notes 是后台内部营养师备注，禁止在 draft.description 为空时静默透出到 C 端 Recipe.description
+      description: draft.description ?? null,
       coverImageUrl: draft.coverImageUrl ?? null,
       coverTitle: draft.coverTitle ?? null,
       sellingPoint: isOrderDesign ? null : draft.sellingPoint ?? null,
@@ -11216,7 +11256,8 @@ export class RecipeDesignerService {
           coverImageUrl:
             draft.coverImageUrl ?? inheritance.media?.coverImageUrl ?? null,
           coverTitle: draft.coverTitle ?? inheritance.media?.coverTitle ?? null,
-          description: draft.description ?? draft.notes,
+          // draft.notes 是后台内部营养师备注，禁止在 draft.description 为空时静默透出到 C 端 Recipe.description
+          description: draft.description ?? null,
           sellingPoint: draft.sellingPoint ?? null,
           detailImages: this.toJsonValue(
             draft.detailImages ?? inheritance.media?.detailImages ?? null,

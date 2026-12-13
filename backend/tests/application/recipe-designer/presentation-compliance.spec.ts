@@ -3,6 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 import {
   buildDefaultDesignRationaleSystemPrompt,
   buildRuntimeDesignRationaleSystemPrompt,
+  MANDATORY_DESIGN_RATIONALE_MEDICATION_CLAIMS,
 } from '../../../src/application/recipe-designer/design-rationale-config';
 import { RecipeDesignerService } from '../../../src/application/recipe-designer/recipe-designer.service';
 
@@ -123,6 +124,209 @@ describe('人工保存 C 端展示字段合规校验（封堵漏口 B / C）', (
       ),
     ).rejects.toThrow(/内部测试禁词/);
     expect(prisma.designRecipe.update).not.toHaveBeenCalled();
+  });
+
+  it('历史生产库旧版 17 词 configJson.forbiddenClaims 不能击穿 7 个新增高风险药物禁用词', async () => {
+    const LEGACY_17_CLAIMS = [
+      '治疗',
+      '治愈',
+      '疗效',
+      '药效',
+      '处方',
+      '预防',
+      '增强免疫',
+      '提高免疫力',
+      '抗炎',
+      '消炎',
+      '排毒',
+      '护肝',
+      '护肾',
+      '脱敏',
+      '药物',
+      '用药',
+      '吃药',
+    ];
+    const { service, prisma } = createService({
+      designMode: 'ORDER',
+      customForbiddenClaims: LEGACY_17_CLAIMS,
+    });
+
+    const resolved = await service.resolveDesignRationaleForbiddenClaims();
+    expect(resolved).toEqual(
+      expect.arrayContaining([...MANDATORY_DESIGN_RATIONALE_MEDICATION_CLAIMS]),
+    );
+
+    for (const word of [
+      '处方药',
+      '激素',
+      '类固醇',
+      '抗生素',
+      '止痛药',
+      '口服',
+      '注射',
+    ]) {
+      await expect(
+        service.updateDraftPresentation(
+          'draft-1',
+          { designRationale: `这是一段包含${word}的违规设计思路。` },
+          STAFF_ACCESS,
+        ),
+      ).rejects.toThrow(/设计思路含禁用表述/);
+    }
+    expect(prisma.designRecipe.update).not.toHaveBeenCalled();
+  });
+
+  it('ORDER 模式人工保存 coverTitle 命中禁用表述时 400 拦截且不写库', async () => {
+    const { service, prisma } = createService({ designMode: 'ORDER' });
+
+    await expect(
+      service.updateDraftPresentation(
+        'draft-1',
+        { coverTitle: '低脂处方鲜食' },
+        STAFF_ACCESS,
+      ),
+    ).rejects.toThrow(/封面标题含禁用表述/);
+    expect(prisma.designRecipe.update).not.toHaveBeenCalled();
+  });
+
+  it('renameSeries 改名前置拦截含激素/处方/治疗等禁用表述，不碰数据库', async () => {
+    const prisma = {
+      recipeSeries: { findUnique: jest.fn(), update: jest.fn() },
+      $transaction: jest.fn(),
+    };
+    const service = new RecipeDesignerService(prisma as any, {} as any);
+
+    for (const badName of ['低脂处方鸡肉', '激素控脂鸭肉', '治疗肾病鲜食']) {
+      await expect(
+        service.renameSeries('series-1', { name: badName }, STAFF_ACCESS),
+      ).rejects.toThrow(/食谱名称含禁用表述/);
+    }
+
+    expect(prisma.recipeSeries.findUnique).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('切断 draft.notes 静默回退：draft.description 为空时 createOrUpdatePrivateRecipeSnapshot 与 publishDraft 均写 null 而不透出内部备注', async () => {
+    const createMock = jest.fn().mockResolvedValue({ id: 'recipe-1' });
+    const prisma = {
+      recipe: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: createMock,
+        update: jest.fn(),
+      },
+      designRecipe: {
+        update: jest.fn().mockResolvedValue({ id: 'draft-1' }),
+      },
+      designRecipePublishSnapshot: {
+        create: jest.fn().mockResolvedValue({ id: 'snap-1' }),
+      },
+      favoriteRecipe: {
+        updateMany: jest.fn(),
+      },
+      $transaction: jest.fn(async (cb: any) => cb(prisma)),
+    };
+    const service = new RecipeDesignerService(prisma as any, {} as any);
+
+    // 1. createOrUpdatePrivateRecipeSnapshot（ORDER 私密定制食谱快照）
+    jest
+      .spyOn(service as any, 'resolveProductionLossRate')
+      .mockResolvedValue(1.07);
+    jest
+      .spyOn(service as any, 'buildPrivateSnapshotSupplementTargetMap')
+      .mockResolvedValue(new Map());
+    jest
+      .spyOn(service as any, 'buildPrivateSnapshotNutritionData')
+      .mockResolvedValue({ summary: {} });
+
+    const internalNotes =
+      '内部营养师备注：犬只长期口服泼尼松激素，不做低脂处方级限制。';
+    await (service as any).createOrUpdatePrivateRecipeSnapshot(
+      {
+        id: 'draft-1',
+        name: '鸭肉南瓜定制餐',
+        notes: internalNotes,
+        description: null,
+        coverImageUrl: 'https://cdn.example.com/cover.jpg',
+        coverTitle: null,
+        sellingPoint: null,
+        designRationale: '温和低脂鲜食方案。',
+        detailImages: null,
+        videoUrl: null,
+        energyDensityKcalPerKg: 1200,
+        nutritionStandard: 'FEDIAF_2025',
+        productionStepsJson: null,
+        targetHealthTags: [],
+        applicableLifeStages: ['ADULT'],
+        customerDogId: 'dog-1',
+        seriesId: 'series-1',
+        seriesLifeStage: null,
+        series: { id: 'series-1', name: '鸭肉南瓜定制餐', designMode: 'ORDER' },
+        items: [],
+      },
+      {
+        customerOwnerId: 'customer-1',
+        customOrderId: 'order-1',
+      },
+    );
+
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(createMock.mock.calls[0][0].data.description).toBeNull();
+
+    // 2. publishDraft（CATALOG 阶段入仓）
+    createMock.mockClear();
+    jest.spyOn(service as any, 'loadDraft').mockResolvedValue({
+      id: 'draft-2',
+      name: '鸡肉南瓜鲜食',
+      createdBy: 'staff-1',
+      notes: internalNotes,
+      description: null,
+      coverImageUrl: 'https://cdn.example.com/cover.jpg',
+      coverTitle: null,
+      sellingPoint: '鲜肉日常维持',
+      detailImages: null,
+      videoUrl: null,
+      productionStepsJson: [{ sortOrder: 1, instruction: '切丁煮熟' }],
+      targetHealthTags: [],
+      applicableLifeStages: ['ADULT'],
+      seriesId: 'series-2',
+      seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+      series: { id: 'series-2', name: '鸡肉南瓜鲜食', designMode: 'CATALOG' },
+      items: [],
+    });
+    jest
+      .spyOn(service as any, 'isInternalRecipeDesignerCreatorId')
+      .mockResolvedValue(true);
+    jest
+      .spyOn(service as any, 'assertRevisionHasPublishableChanges')
+      .mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'assertDraftLaunchReady').mockResolvedValue({
+      overallStatus: 'COMPLIANT',
+      energyDensityKcalPerKg: 1200,
+    });
+    jest
+      .spyOn(service as any, 'buildPublishedSupplementTargetMap')
+      .mockResolvedValue(new Map());
+    jest
+      .spyOn(service as any, 'resolvePublishTarget')
+      .mockResolvedValue({ recipeId: 'recipe-2', version: 1 });
+    jest
+      .spyOn(service as any, 'resolvePublishedRecipeInheritance')
+      .mockResolvedValue({ media: null, previousVersion: null });
+    jest
+      .spyOn(service as any, 'buildPublishedNutritionDetailedData')
+      .mockReturnValue({ summary: {} });
+    jest
+      .spyOn(service as any, 'buildAssessmentUpdateData')
+      .mockReturnValue({ status: 'DRAFT', reviewStatus: 'NONE' });
+
+    await service.publishDraft(
+      'draft-2',
+      { name: '鸡肉南瓜鲜食' } as any,
+      { userId: 'admin-1', role: 'ADMIN' } as any,
+    );
+
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(createMock.mock.calls[0][0].data.description).toBeNull();
   });
 
   it('设计思路默认提示词与运行时护栏均明确要求隔离后台 plan 中的处方粮对比与用药病史', () => {

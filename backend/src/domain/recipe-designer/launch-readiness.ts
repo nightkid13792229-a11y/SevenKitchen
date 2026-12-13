@@ -499,6 +499,18 @@ export const buildDraftLaunchReadiness = (
       });
     }
 
+    if (trimmedName) {
+      const nameHits = scanForbiddenClaims(trimmedName);
+      if (nameHits.length > 0) {
+        blockers.push({
+          code: 'COPY_COMPLIANCE_VIOLATION',
+          scope: 'ORDER',
+          message: `食谱名称含禁用表述（${nameHits.join('、')}），请修改后再加入待提交`,
+          field: 'name',
+        });
+      }
+    }
+
     /**
      * 设计思路只提醒、不阻断（2026-11-29 老板定）：
      * 老单不要求补写；新单由设计 Agent 完成时自动写初稿。
@@ -535,6 +547,19 @@ export const buildDraftLaunchReadiness = (
           scope: 'PRESENTATION',
           message: `食谱描述含禁用表述（${descHits.join('、')}），请修改后再加入待提交`,
           field: 'description',
+        });
+      }
+    }
+
+    const orderCoverTitle = normalizeText(presentation.coverTitle);
+    if (orderCoverTitle) {
+      const coverTitleHits = scanForbiddenClaims(orderCoverTitle);
+      if (coverTitleHits.length > 0) {
+        blockers.push({
+          code: 'COPY_COMPLIANCE_VIOLATION',
+          scope: 'PRESENTATION',
+          message: `封面标题含禁用表述（${coverTitleHits.join('、')}），请修改后再加入待提交`,
+          field: 'coverTitle',
         });
       }
     }

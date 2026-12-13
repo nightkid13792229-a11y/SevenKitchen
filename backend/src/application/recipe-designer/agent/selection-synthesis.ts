@@ -82,7 +82,7 @@ export function buildSelectionSynthesisMessages(input: {
   messages.push({
     role: 'user',
     content:
-      '请直接调用 propose_selection 提交食材候选。只列 FOOD，不要列补剂；不要提药物/用药/处方/剂量；' +
+      '请直接调用 propose_selection 提交食材候选。只列 FOOD，不要列补剂；不要开药、不要推荐具体药物治疗方案或给出药物给药剂量（可正常讨论“商业处方粮/非处方级”营养口径对比及客观引用档案用药病史辅助营养判断）；' +
       '先逐条读已确认方案（含 nonNutrient），任何候选违反一条就淘汰；方案约束优先级最高，不要按疾病名做选材特判；' +
       '按营养与忌口自由选，清单以够用、可执行为准，不要为了凑类别或数量多列食材；' +
       '不要因为库里有没有而限制候选；提交后系统会按名称匹配原料库。' +

@@ -40,7 +40,26 @@ export const DESIGN_RATIONALE_MIN_SPAN = 50;
 export const DESIGN_RATIONALE_MAX_WORD_LIST_SIZE = 100;
 export const DESIGN_RATIONALE_MAX_WORD_LENGTH = 40;
 
-/** 默认功效禁用词：保留高风险医疗功效宣称与医疗/药物用语，移出易误杀的「改善」「低敏」（仍可在配置抽屉自由增删） */
+/**
+ * 强制药物与高风险医疗用语底线词表（不可被历史库配置或后台配置抽屉误删削弱）：
+ * 面向 C 端顾客的定制食谱设计思路中绝不允许透出任何处方、药物、激素、抗生素、给药途径等词；
+ * 管理员仍可在配置抽屉自由增删非药物类功效宣称词（如「护肝」「抗炎」「改善」等）。
+ */
+export const MANDATORY_DESIGN_RATIONALE_MEDICATION_CLAIMS: readonly string[] = [
+  '处方',
+  '处方药',
+  '药物',
+  '用药',
+  '吃药',
+  '激素',
+  '类固醇',
+  '抗生素',
+  '止痛药',
+  '口服',
+  '注射',
+];
+
+/** 默认功效禁用词：保留高风险医疗功效宣称与医疗/药物用语，移出易误杀的「改善」「低敏」（非药物词仍可在配置抽屉自由增删） */
 export const DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS: readonly string[] = [
   '治疗',
   '治愈',
@@ -69,8 +88,34 @@ export const DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS: readonly string[] = [
 ];
 
 /**
+ * 将配置词表与强制药物底线词表取并集（去重，保持原词表顺序在前，再补齐缺失的强制底线词）。
+ */
+export function mergeDesignRationaleForbiddenClaims(
+  wordList: readonly string[] = DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS,
+): string[] {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  const pushWord = (word: string) => {
+    const trimmed = String(word ?? '')
+      .trim()
+      .slice(0, DESIGN_RATIONALE_MAX_WORD_LENGTH);
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    merged.push(trimmed);
+  };
+  for (const word of wordList) {
+    pushWord(word);
+  }
+  for (const word of MANDATORY_DESIGN_RATIONALE_MEDICATION_CLAIMS) {
+    pushWord(word);
+  }
+  return merged;
+}
+
+/**
  * 扫描定制食谱「设计思路」中的功效/药物禁用词（按词表顺序返回命中词）。
- * 只拦高风险医疗功效宣称与药物词，不拦顾客档案中客观记录的疾病名与过敏原。
+ * 只拦高风险医疗功效宣称与药物词，不拦顾客档案中客观记录的疾病名与过敏原；
+ * 始终合并强制药物底线词表，防止历史库配置或误删配置击穿红线。
  */
 export function scanDesignRationaleClaims(
   text: string,
@@ -78,7 +123,8 @@ export function scanDesignRationaleClaims(
 ): string[] {
   const source = String(text ?? '');
   if (!source.trim()) return [];
-  return wordList.filter((claim) => claim && source.includes(claim));
+  const effectiveWords = mergeDesignRationaleForbiddenClaims(wordList);
+  return effectiveWords.filter((claim) => claim && source.includes(claim));
 }
 
 /** 默认内部术语屏蔽词：防止后台工作语言泄露到顾客交付页 */
@@ -284,9 +330,8 @@ export function normalizeDesignRationaleSettings(
     maxRetries: clampNumber(record.maxRetries, defaults.maxRetries, 0, 3),
     minLength,
     maxLength,
-    forbiddenClaims: normalizeWordList(
-      record.forbiddenClaims,
-      defaults.forbiddenClaims,
+    forbiddenClaims: mergeDesignRationaleForbiddenClaims(
+      normalizeWordList(record.forbiddenClaims, defaults.forbiddenClaims),
     ),
     forbiddenInternalTerms: normalizeWordList(
       record.forbiddenInternalTerms,

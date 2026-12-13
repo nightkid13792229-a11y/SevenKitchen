@@ -83,7 +83,12 @@ describe('AgentPromptConfigService (设计思路解耦配置)', () => {
     expect(view.settings?.maxRetries).toBe(2);
     expect(view.settings?.minLength).toBe(120);
     expect(view.settings?.maxLength).toBe(600);
-    expect(view.settings?.forbiddenClaims).toEqual(['治疗', '处方']);
+    expect(view.settings?.forbiddenClaims).toEqual(
+      expect.arrayContaining(['治疗', '处方', '激素', '抗生素', '口服', '注射']),
+    );
+    // 管理员移除的非药物疗效词（如护肝/抗炎）仍尊重其删除
+    expect(view.settings?.forbiddenClaims).not.toContain('护肝');
+    expect(view.settings?.forbiddenClaims).not.toContain('抗炎');
     expect(view.settings?.dataSources.planAndSelection).toBe(false);
     expect(view.settings?.dataSources.feedingReference).toBe(false);
   });
@@ -107,7 +112,10 @@ describe('AgentPromptConfigService (设计思路解耦配置)', () => {
     expect(effective.settings.temperature).toBe(0.3);
     expect(effective.settings.minLength).toBe(100);
     expect(effective.settings.maxLength).toBe(500);
-    expect(effective.settings.forbiddenClaims).toEqual(['治愈']);
+    expect(effective.settings.forbiddenClaims).toEqual(
+      expect.arrayContaining(['治愈', '处方', '激素', '抗生素', '口服', '注射']),
+    );
+    expect(effective.settings.forbiddenClaims).not.toContain('护肝');
     // 未显式保存的开关自动回退默认值
     expect(effective.settings.dataSources.dogAndHealth).toBe(true);
   });

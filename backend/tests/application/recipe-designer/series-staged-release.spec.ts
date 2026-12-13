@@ -1312,6 +1312,27 @@ describe('RecipeDesignerService · staged series release', () => {
       expect(prisma.recipeSeries.update).not.toHaveBeenCalled();
     });
 
+    it('blocks release when a target stage recipe description contains forbidden claims', async () => {
+      prisma.recipeSeries.findUnique.mockResolvedValue(
+        seriesRecord({ businessStatus: 'DRAFT' }),
+      );
+      prisma.recipe.findMany.mockResolvedValue([
+        recipeRecord({
+          id: 'recipe-row-adult',
+          recipeId: 'recipe-adult',
+          version: 1,
+          status: 'DRAFT',
+          description: '结合长期激素用药背景设计，不做低脂处方级限制。',
+        }),
+      ]);
+
+      await expect(
+        service.releaseSeries('series-1', ADMIN_ACCESS),
+      ).rejects.toThrow(/禁用表述/);
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
     it('lets only admins release the series', async () => {
       mockFirstReleaseSeries();
 

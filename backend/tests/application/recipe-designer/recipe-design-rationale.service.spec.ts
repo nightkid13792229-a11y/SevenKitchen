@@ -8,6 +8,7 @@ jest.mock('src/application/recipe-designer/deepseek-chat', () => ({
 
 import {
   createDefaultDesignRationaleSettings,
+  MANDATORY_DESIGN_RATIONALE_MEDICATION_CLAIMS,
   normalizeDesignRationaleSettings,
 } from 'src/application/recipe-designer/design-rationale-config';
 import {
@@ -796,6 +797,89 @@ describe('合规扫描与默认规范', () => {
         '注射',
       ]),
     );
+  });
+
+  it('历史生产库旧版 17 词 forbiddenClaims 不能击穿 7 个新增高风险药物底线词，同时保留非药物疗效词可删性', async () => {
+    const LEGACY_17_CLAIMS = [
+      '治疗',
+      '治愈',
+      '疗效',
+      '药效',
+      '处方',
+      '预防',
+      '增强免疫',
+      '提高免疫力',
+      '抗炎',
+      '消炎',
+      '排毒',
+      '护肝',
+      '护肾',
+      '脱敏',
+      '药物',
+      '用药',
+      '吃药',
+    ];
+    const SEVEN_NEW_MED_CLAIMS = [
+      '处方药',
+      '激素',
+      '类固醇',
+      '抗生素',
+      '止痛药',
+      '口服',
+      '注射',
+    ];
+
+    const normalized = normalizeDesignRationaleSettings({
+      forbiddenClaims: LEGACY_17_CLAIMS,
+    });
+    expect(normalized.forbiddenClaims).toEqual(
+      expect.arrayContaining([
+        ...LEGACY_17_CLAIMS,
+        ...MANDATORY_DESIGN_RATIONALE_MEDICATION_CLAIMS,
+      ]),
+    );
+
+    const hits = scanDesignRationaleClaims(
+      '考虑长期使用激素、类固醇、抗生素、止痛药与处方药，日常无需口服或注射。',
+      LEGACY_17_CLAIMS,
+    );
+    expect(hits).toEqual(expect.arrayContaining(SEVEN_NEW_MED_CLAIMS));
+
+    // 管理员主动删掉“护肝/抗炎”等非药物疗效词时，允许生效，但强制药物底线仍全部保留
+    const customTrimmed = normalizeDesignRationaleSettings({
+      forbiddenClaims: ['治疗'],
+    });
+    expect(customTrimmed.forbiddenClaims).not.toContain('护肝');
+    expect(customTrimmed.forbiddenClaims).not.toContain('抗炎');
+    expect(customTrimmed.forbiddenClaims).toEqual(
+      expect.arrayContaining([...MANDATORY_DESIGN_RATIONALE_MEDICATION_CLAIMS]),
+    );
+    expect(
+      scanDesignRationaleClaims('选用清淡食材护肝抗炎，不含激素。', ['治疗']),
+    ).toEqual(['激素']);
+
+    // 生成服务即使直接收到未经归一化的旧版 17 词配置，仍会强制拦截新增 7 词并触发重试
+    const { service } = createService({
+      promptConfig: {
+        settings: {
+          ...createDefaultDesignRationaleSettings(),
+          forbiddenClaims: [...LEGACY_17_CLAIMS],
+        },
+      },
+    });
+    const leakedWithSteroid = `${LONG_RATIONALE}\n\n注：结合长期使用激素与口服抗生素背景。`;
+    callDeepSeekJson
+      .mockResolvedValueOnce({ rationale: leakedWithSteroid })
+      .mockResolvedValueOnce({ rationale: LONG_RATIONALE });
+
+    const generated = await service.generateForDraft('draft-1', STAFF_ACCESS);
+    expect(generated.designRationale).toBe(LONG_RATIONALE);
+    expect(callDeepSeekJson).toHaveBeenCalledTimes(2);
+    const retryReasons = (callDeepSeekJson.mock.calls[1][0] as any).userPayload
+      .revision.reasons as string[];
+    expect(retryReasons.some((r) => r.includes('激素'))).toBe(true);
+    expect(retryReasons.some((r) => r.includes('抗生素'))).toBe(true);
+    expect(retryReasons.some((r) => r.includes('口服'))).toBe(true);
   });
 
   it('内部术语扫描不区分英文大小写', () => {

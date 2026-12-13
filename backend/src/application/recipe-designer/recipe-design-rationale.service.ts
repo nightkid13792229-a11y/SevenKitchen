@@ -19,6 +19,8 @@ import {
   DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS,
   DEFAULT_DESIGN_RATIONALE_INTERNAL_TERMS,
   DESIGN_RATIONALE_MAX_LENGTH_HARD_CAP,
+  MANDATORY_DESIGN_RATIONALE_MEDICATION_CLAIMS,
+  mergeDesignRationaleForbiddenClaims,
   scanDesignRationaleClaims,
   type DesignRationaleSettings,
 } from './design-rationale-config';
@@ -62,7 +64,10 @@ export const DESIGN_RATIONALE_FORBIDDEN_CLAIMS: string[] = [
 /**
  * 扫描设计思路里的功效宣称与高风险药物词，返回命中的词（按词表顺序）。
  */
-export { scanDesignRationaleClaims };
+export {
+  MANDATORY_DESIGN_RATIONALE_MEDICATION_CLAIMS,
+  scanDesignRationaleClaims,
+};
 
 /**
  * 扫描设计思路里的内部工作术语（不区分英文大小写），返回命中的词。
@@ -611,7 +616,17 @@ export class RecipeDesignRationaleService {
       return { systemPrompt: defaultPrompt, settings: defaultSettings };
     }
     if (typeof this.promptConfig.getEffectiveDesignRationaleConfig === 'function') {
-      return this.promptConfig.getEffectiveDesignRationaleConfig(defaultPrompt);
+      const effective =
+        await this.promptConfig.getEffectiveDesignRationaleConfig(defaultPrompt);
+      return {
+        systemPrompt: effective.systemPrompt,
+        settings: {
+          ...effective.settings,
+          forbiddenClaims: mergeDesignRationaleForbiddenClaims(
+            effective.settings.forbiddenClaims,
+          ),
+        },
+      };
     }
     const systemPrompt = await this.promptConfig.getEffectivePrompt(
       RECIPE_DESIGN_RATIONALE_PURPOSE,

@@ -120,6 +120,53 @@ describe('launch-readiness · 2026-12-07 门禁升级', () => {
     expect(allowed.blockers).toEqual([]);
   });
 
+  it('ORDER 模式拦截含激素/处方/治疗等禁用表述的食谱名称与封面标题', () => {
+    const blockedName = buildDraftLaunchReadiness(
+      baseOrderInput({ name: '低脂处方鸡肉餐' }),
+    );
+    expect(blockedName.ready).toBe(false);
+    expect(blockedName.blockers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'COPY_COMPLIANCE_VIOLATION',
+          field: 'name',
+        }),
+      ]),
+    );
+
+    const blockedSteroidName = buildDraftLaunchReadiness(
+      baseOrderInput({ name: '激素期控脂鸭肉' }),
+    );
+    expect(blockedSteroidName.ready).toBe(false);
+    expect(blockedSteroidName.blockers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'COPY_COMPLIANCE_VIOLATION',
+          field: 'name',
+        }),
+      ]),
+    );
+
+    const blockedCoverTitle = buildDraftLaunchReadiness(
+      baseOrderInput({
+        presentation: {
+          coverImageUrl: 'https://cdn.example.com/cover.jpg',
+          coverTitle: '治疗肠胃炎',
+          designRationale: '这是一段完整的定制设计思路。',
+        },
+      }),
+    );
+    expect(blockedCoverTitle.ready).toBe(false);
+    expect(blockedCoverTitle.blockers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'COPY_COMPLIANCE_VIOLATION',
+          field: 'coverTitle',
+        }),
+      ]),
+    );
+  });
+
   it('CATALOG 模式 name / sellingPoint / description / coverTitle 含激素/处方/抗生素/口服/注射时硬阻断', () => {
     const res = buildDraftLaunchReadiness({
       ...baseOrderInput({

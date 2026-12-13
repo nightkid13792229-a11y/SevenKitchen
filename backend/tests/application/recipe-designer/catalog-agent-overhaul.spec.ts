@@ -313,7 +313,9 @@ describe('通用食谱（CATALOG）五阶段样板映射与 AI 两阶段重构',
 
     it('buildRecipeDetail（GET /recipes/:id 链路）返回私密定制食谱时也不透出 planSource / planBasis', async () => {
       const controller = Object.create(RecipesController.prototype) as any;
-      controller.getPreparationMethodMap = jest.fn().mockResolvedValue(new Map());
+      controller.loadPreparationMethodNameMap = jest
+        .fn()
+        .mockResolvedValue(new Map());
       controller.resolveSeriesCoverBadges = jest.fn().mockResolvedValue([]);
       controller.getSeriesLifeStageLabel = jest.fn().mockReturnValue(undefined);
       controller.mapPublicIngredient = jest.fn().mockReturnValue(undefined);

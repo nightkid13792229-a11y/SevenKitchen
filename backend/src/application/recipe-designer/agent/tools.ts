@@ -24,7 +24,10 @@ import { RecipeCatalogPort, type SeriesShelfContext } from './catalog-port';
 import { summarizeKnowledgeOutcome } from './knowledge-tool-bridge';
 import { summarizeDesignContext } from './design-context';
 import { validatePlanConstraintsAgainstFediaf } from './plan-safety-validator';
-import { AcademicWebSearchService } from './academic-web-search.service';
+import {
+  AcademicWebSearchService,
+  type AcademicReadResult,
+} from './academic-web-search.service';
 import { assertVerifiedAcademicUrls } from './citation-audit';
 import {
   normalizeAskArgs,
@@ -744,7 +747,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
     function: {
       name: 'academic_web_read',
       description:
-        '读取已由 academic_web_search 返回的可信学术页面正文或论文摘要（只允许权威学术域名，禁止非学术站与内网地址），用于核实营养机制或具体限制指标后引用。',
+        '读取已由 academic_web_search 返回的可信学术文献全文或正式摘要（只允许权威学术域名，禁止非学术站与内网地址）。支持 PMC / Europe PMC 官方免费全文接口、PubMed 官方摘要与关联 PMC 自动升级、开放 PDF 解析及学术网页阅读；长文自动精炼输出「摘要 + 章节目录 + 核心结果/临床管理/表格/结论」，必要时可用 sectionIndex 按需续读指定章节。',
       parameters: {
         type: 'object',
         properties: {
@@ -754,9 +757,15 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
           },
           maxChars: {
             type: 'integer',
-            minimum: 200,
-            maximum: 8000,
-            description: '可选：最大读取字符数，默认 3000',
+            minimum: 500,
+            maximum: 12000,
+            description: '可选：最大读取字符数，默认 8000，上限 12000',
+          },
+          sectionIndex: {
+            type: 'integer',
+            minimum: 0,
+            description:
+              '可选：当长文返回 sections 章节目录且需要查看某一节完整内容时，传入该章节索引（从 0 开始）按需续读',
           },
         },
         required: ['url'],
@@ -1762,11 +1771,35 @@ export async function executeTool(
           typeof args.maxChars === 'number' && Number.isFinite(args.maxChars)
             ? args.maxChars
             : undefined;
-        const result = await context.academicSearch.read({ url, maxChars });
-        return ok(
-          result,
-          `已读取 ${result.host} 文献《${result.title}》（${result.content.length} 字符${result.truncated ? '，已截断' : ''}）：${result.url}`,
-        );
+        const sectionIndex =
+          typeof args.sectionIndex === 'number' &&
+          Number.isFinite(args.sectionIndex) &&
+          args.sectionIndex >= 0
+            ? Math.floor(args.sectionIndex)
+            : undefined;
+        const rawResult = await context.academicSearch.read({
+          url,
+          maxChars,
+          sectionIndex,
+        });
+        if (rawResult.readStatus === 'FAILED') {
+          return fail(
+            'TOOL_FAILED',
+            rawResult.note ||
+              `无法读取该学术文献内容（${rawResult.url}），请换用其他文献链接`,
+          );
+        }
+        // 双重兜底：严禁单次 academic_web_read 超过 12,000 字撑爆会话消息表
+        const cappedContent =
+          rawResult.content.length > 12_000
+            ? rawResult.content.slice(0, 12_000)
+            : rawResult.content;
+        const result =
+          cappedContent.length !== rawResult.content.length
+            ? { ...rawResult, content: cappedContent, truncated: true }
+            : rawResult;
+
+        return ok(result, summarizeAcademicRead(result, sectionIndex));
       }
 
       default:
@@ -2150,6 +2183,62 @@ function summarizePlanAssessment(
       ? `（${planResult.unsupported.length} 条方案约束需 Agent/人工判断）`
       : '';
   return `；方案专属评估：${compliant ? '通过' : '未通过'}${unsupported}`;
+}
+
+function formatAcademicSourceChannel(channel?: string): string {
+  switch (channel) {
+    case 'pmc_efetch':
+      return 'PMC 官方接口';
+    case 'europepmc_xml':
+      return 'Europe PMC 官方接口';
+    case 'pubmed_efetch':
+      return 'PubMed 官方接口';
+    case 'europepmc_search':
+      return 'Europe PMC 公开索引';
+    case 'openalex_abstract':
+      return 'OpenAlex 公开索引';
+    case 'open_pdf':
+      return '开放 PDF';
+    case 'html_article':
+      return '学术网页';
+    case 'xml_article':
+      return '学术 XML';
+    default:
+      return channel || '学术通道';
+  }
+}
+
+function summarizeAcademicRead(
+  result: AcademicReadResult,
+  sectionIndex?: number,
+): string {
+  const channelLabel = formatAcademicSourceChannel(result.sourceChannel);
+  const charCount = result.content.length.toLocaleString('en-US');
+  const sectionCount = result.sections?.length ?? 0;
+  const resolvedSuffix =
+    result.resolvedUrl && result.resolvedUrl !== result.url
+      ? `（开放副本：${result.resolvedUrl}）`
+      : '';
+
+  if (result.readStatus === 'ABSTRACT_ONLY') {
+    const reason = result.note || `${channelLabel}无开放全文`;
+    return `已读取正式摘要（${reason}，返回 ${charCount} 字）：《${result.title}》${resolvedSuffix}`;
+  }
+
+  const sectionPart =
+    typeof sectionIndex === 'number'
+      ? `第 ${sectionIndex} 节`
+      : sectionCount > 0
+        ? `${sectionCount} 节`
+        : '';
+  const detailParts = [
+    channelLabel,
+    sectionPart,
+    `返回 ${charCount} 字`,
+    result.truncated ? '已按核心节精炼截断，可用 sectionIndex 续读' : '',
+  ].filter(Boolean);
+
+  return `已读取完整正文（${detailParts.join('，')}）：《${result.title}》${resolvedSuffix}`;
 }
 
 function readText(value: unknown): string | undefined {

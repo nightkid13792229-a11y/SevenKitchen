@@ -132,6 +132,80 @@ describe('knowledge v3 catalog service', () => {
     );
   });
 
+  describe('toc safety cap (>100 entries)', () => {
+    it('prefers level <= 2 entries and caps at 100 with truncation metadata', async () => {
+      const bloatedToc = [
+        ...Array.from({ length: 70 }, (_, idx) => ({
+          id: `h-${idx + 1}`,
+          sourceId: 'doc-1',
+          title: `Section ${idx + 1}`,
+          level: idx % 2 === 0 ? 1 : 2,
+          pageFrom: idx + 1,
+          pageTo: idx + 1,
+          orderIndex: idx * 2 + 1,
+        })),
+        ...Array.from({ length: 60 }, (_, idx) => ({
+          id: `d-${idx + 1}`,
+          sourceId: 'doc-1',
+          title: `Deep item ${idx + 1}`,
+          level: 3,
+          pageFrom: idx + 1,
+          pageTo: idx + 1,
+          orderIndex: idx * 2 + 2,
+        })),
+      ];
+      findUnique.mockResolvedValue({ ...sourceRow, toc: bloatedToc });
+
+      const result = await service.get('doc-1');
+
+      expect(result.toc).toHaveLength(70);
+      expect(result.toc?.every((item) => item.level <= 2)).toBe(true);
+      expect(result.tocTruncated).toBe(true);
+      expect(result.tocTotalCount).toBe(130);
+      expect(result.tocNotice).toContain('130');
+    });
+
+    it('truncates to 100 entries when level <= 2 entries alone exceed 100', async () => {
+      const bloatedLevel12 = Array.from({ length: 125 }, (_, idx) => ({
+        id: `s-${idx + 1}`,
+        sourceId: 'doc-1',
+        title: `Heading ${idx + 1}`,
+        level: idx % 3 === 0 ? 1 : 2,
+        pageFrom: 1,
+        pageTo: 2,
+        orderIndex: idx + 1,
+      }));
+      findUnique.mockResolvedValue({ ...sourceRow, toc: bloatedLevel12 });
+
+      const result = await service.get('doc-1');
+
+      expect(result.toc).toHaveLength(100);
+      expect(result.toc?.[0].id).toBe('s-1');
+      expect(result.toc?.[99].id).toBe('s-100');
+      expect(result.tocTruncated).toBe(true);
+      expect(result.tocTotalCount).toBe(125);
+    });
+
+    it('falls back to first 100 entries when all entries have level > 2', async () => {
+      const allLevel3 = Array.from({ length: 110 }, (_, idx) => ({
+        id: `l3-${idx + 1}`,
+        sourceId: 'doc-1',
+        title: `Subitem ${idx + 1}`,
+        level: 3,
+        pageFrom: 1,
+        pageTo: 2,
+        orderIndex: idx + 1,
+      }));
+      findUnique.mockResolvedValue({ ...sourceRow, toc: allLevel3 });
+
+      const result = await service.get('doc-1');
+
+      expect(result.toc).toHaveLength(100);
+      expect(result.tocTruncated).toBe(true);
+      expect(result.tocTotalCount).toBe(110);
+    });
+  });
+
   describe('topic-chapter-map routing & compact default kb_catalog', () => {
     function buildGateway() {
       const cat = new KnowledgeCatalogService({

@@ -8,6 +8,8 @@ import type {
   KbTocEntry,
 } from './knowledge-v3.types';
 
+export const MAX_CATALOG_TOC_ENTRIES = 100;
+
 /**
  * `kb_catalog` 的数据层（设计 §6）：找书 + 单本文档目录。
  *
@@ -56,11 +58,24 @@ export class KnowledgeCatalogService {
       );
     }
 
+    const sorted = [...source.toc].sort((a, b) => a.orderIndex - b.orderIndex);
+    if (sorted.length <= MAX_CATALOG_TOC_ENTRIES) {
+      return {
+        sources: [toSourceSummary(source)],
+        toc: sorted.map(toTocEntry),
+      };
+    }
+
+    const shallow = sorted.filter((entry) => entry.level <= 2);
+    const prioritized = shallow.length > 0 ? shallow : sorted;
+    const truncated = prioritized.slice(0, MAX_CATALOG_TOC_ENTRIES);
+
     return {
       sources: [toSourceSummary(source)],
-      toc: [...source.toc]
-        .sort((a, b) => a.orderIndex - b.orderIndex)
-        .map(toTocEntry),
+      toc: truncated.map(toTocEntry),
+      tocTruncated: true,
+      tocTotalCount: sorted.length,
+      tocNotice: `目录原有 ${sorted.length} 条，已优先保留 1-2 级目录并截断至 ${truncated.length} 条；如需更细小节请使用 kb_find 在本文档内检索。`,
     };
   }
 }

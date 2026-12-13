@@ -386,6 +386,123 @@ def main():
         )
         check("渲染器已存在跳过", code == 0 and "skip" in stdout.lower(), stdout[-300:])
 
+        # --- 目录清洗、去噪与 SACN5 抽取单测（防未来全量重导回滚） ---
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("bpl_mod", str(BUILD_SCRIPT))
+        bpl_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bpl_mod)
+
+        # 1) 剔除 .pdf 伪目录并抽取 SACN5 真实小节 + Table/Box 精确页范围
+        sacn_pages = [
+            {
+                "pageNo": 1,
+                "text": "\n".join(
+                    [
+                        "Small Animal Clinical Nutrition",
+                        "1155",
+                        "CLINICAL IMPORTANCE",
+                        "The liver plays a central role in digestion and nutrient metabolism in dogs and cats.",
+                    ]
+                ),
+            },
+            {
+                "pageNo": 2,
+                "text": "\n".join(
+                    [
+                        "1156 Hepatobiliary Disease",
+                        "Box 68-1. Hepatic Encephalopathy.",
+                        "Ammonia metabolism is impaired in severe liver failure.",
+                    ]
+                ),
+            },
+            {
+                "pageNo": 3,
+                "text": "\n".join(
+                    [
+                        "Box 68-1 continued",
+                        "Key Nutritional Factors",
+                        "Energy",
+                        "Provision of adequate daily energy intake is the cornerstone of successful medical management.",
+                        "Table 68-8. Key nutritional factors for dogs and cats with hepatobiliary disease.",
+                        "Energy density (kcal/g)",
+                    ]
+                ),
+            },
+            {
+                "pageNo": 4,
+                "text": "\n".join(
+                    [
+                        "Copper",
+                        "Dietary copper restriction is essential in copper-associated chronic hepatitis in dogs.",
+                    ]
+                ),
+            },
+            {
+                "pageNo": 5,
+                "text": "\n".join(
+                    [
+                        "FEEDING PLAN",
+                        "The universal goals for dietary management of hepatobiliary disease include homeostasis.",
+                        "REFERENCES",
+                        "1. Smith J, Doe A. Hepatic disease in dogs (2015).",
+                    ]
+                ),
+            },
+        ]
+        fake_pdf_toc = [[1, f"d036114_{1154 + i}.pdf", i] for i in range(1, 6)]
+        cleaned_sacn_toc = bpl_mod.build_toc(
+            fake_pdf_toc,
+            page_count=5,
+            source_id="sacn5-chapters-SACN5-68",
+            pages=sacn_pages,
+            collection="SACN5",
+        )
+        titles = [entry["title"] for entry in cleaned_sacn_toc]
+        check("SACN5 伪目录 .pdf 清零", all(not t.endswith(".pdf") for t in titles), str(titles))
+        check(
+            "SACN5 无书眉噪声",
+            all("Small Animal Clinical Nutrition" not in t for t in titles),
+            str(titles),
+        )
+        check("SACN5 抽出 Energy 与 Copper", "Energy" in titles and "Copper" in titles, str(titles))
+        box_entry = next((e for e in cleaned_sacn_toc if e["title"].startswith("Box 68-1")), None)
+        table_entry = next((e for e in cleaned_sacn_toc if e["title"].startswith("Table 68-8")), None)
+        check(
+            "Box 68-1 续页范围 p2..p3（不跨后续章节）",
+            box_entry is not None and box_entry["pageFrom"] == 2 and box_entry["pageTo"] == 3,
+            str(box_entry),
+        )
+        check(
+            "Table 68-8 独立页范围 p3..p3（不套用下一节-1）",
+            table_entry is not None and table_entry["pageFrom"] == 3 and table_entry["pageTo"] == 3,
+            str(table_entry),
+        )
+
+        # 2) 超长书签（如 WSAVA 209 条）去噪 + 折叠层级 + 硬上限控量
+        bloated_bookmarks = [[1, "WSAVA Guidelines", 1], [2, "Table of contents", 1]]
+        for sec in range(1, 10):
+            bloated_bookmarks.append([2, f"{sec}|SECTION {sec}", sec * 5])
+            for sub in range(1, 12):
+                bloated_bookmarks.append([3, f"{sec}.{sub}|Sub\u00adsection {sec}.{sub}", sec * 5])
+                bloated_bookmarks.append([4, f"{sec}.{sub}.1|Deep noisy item", sec * 5])
+        capped_wsava = bpl_mod.build_toc(
+            bloated_bookmarks,
+            page_count=60,
+            source_id="wsava-long-doc",
+            collection="WSAVA",
+        )
+        check("WSAVA 长文档硬控 <= 60 条", len(capped_wsava) <= 60, str(len(capped_wsava)))
+        check(
+            "WSAVA 清洗软连字符与竖线并剔除 Table of contents",
+            all("\u00ad" not in e["title"] and "|" not in e["title"] and "Table of contents" not in e["title"] for e in capped_wsava),
+            str([e["title"] for e in capped_wsava[:5]]),
+        )
+        check(
+            "WSAVA 所有页码范围合法",
+            all(1 <= e["pageFrom"] <= e["pageTo"] <= 60 for e in capped_wsava),
+        )
+
         print(f"\nPASS：{len(CHECKS)} 项检查全部通过（{tmp}）")
         return 0
     finally:

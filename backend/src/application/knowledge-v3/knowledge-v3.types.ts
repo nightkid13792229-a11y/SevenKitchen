@@ -46,6 +46,9 @@ export interface KbCollectionSummary {
 export interface KbCatalogResult {
   sources: KbSourceSummary[];
   toc?: KbTocEntry[];
+  tocTruncated?: boolean;
+  tocTotalCount?: number;
+  tocNotice?: string;
   topicRoutes?: KbTopicRoute[];
   collections?: KbCollectionSummary[];
 }

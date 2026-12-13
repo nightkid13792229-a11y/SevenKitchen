@@ -2,6 +2,7 @@ import {
   attachPendingRevisionAudit,
   clearPendingRevisionAudit,
   collectAcademicUrlStatusMap,
+  normalizeAcademicUrl,
   promotePendingRevisionAudit,
   type AcademicToolMessageLike,
   type CitationAudit,
@@ -93,18 +94,26 @@ describe('方案 3：营养方案防幻觉诚实透明核验（plan-grounding-gu
       const map = collectAcademicUrlStatusMap(messages);
 
       expect(
-        map.get('https://pmc.ncbi.nlm.nih.gov/articles/PMC11768938/')?.status,
+        map.get(
+          normalizeAcademicUrl('https://pmc.ncbi.nlm.nih.gov/articles/PMC11768938/')!,
+        )?.status,
       ).toBe('FAILED');
       expect(
         map.get(
-          'https://avmajournals.avma.org/view/journals/javma/263/1/javma.24.01.xml',
+          normalizeAcademicUrl(
+            'https://avmajournals.avma.org/view/journals/javma/263/1/javma.24.01.xml',
+          )!,
         )?.status,
       ).toBe('FULL_TEXT');
       expect(
-        map.get('https://pmc.ncbi.nlm.nih.gov/articles/PMC99887766/')?.status,
+        map.get(
+          normalizeAcademicUrl('https://pmc.ncbi.nlm.nih.gov/articles/PMC99887766/')!,
+        )?.status,
       ).toBe('FULL_TEXT');
       expect(
-        map.get('https://pubmed.ncbi.nlm.nih.gov/33445566/')?.status,
+        map.get(
+          normalizeAcademicUrl('https://pubmed.ncbi.nlm.nih.gov/33445566/')!,
+        )?.status,
       ).toBe('SEARCH_ONLY');
     });
 
@@ -132,7 +141,9 @@ describe('方案 3：营养方案防幻觉诚实透明核验（plan-grounding-gu
       ];
 
       const map = collectAcademicUrlStatusMap(messages);
-      const entry = map.get('https://pmc.ncbi.nlm.nih.gov/articles/PMC11768938/');
+      const entry = map.get(
+        normalizeAcademicUrl('https://pmc.ncbi.nlm.nih.gov/articles/PMC11768938/')!,
+      );
       expect(entry?.status).toBe('ABSTRACT_ONLY');
       expect(entry?.note).toBeUndefined();
     });
@@ -170,9 +181,9 @@ describe('方案 3：营养方案防幻觉诚实透明核验（plan-grounding-gu
       ];
 
       const map = collectAcademicUrlStatusMap(messages);
-      expect(map.get(argsUrl)?.status).toBe('FULL_TEXT');
-      expect(map.get(dataUrl)?.status).toBe('FULL_TEXT');
-      expect(map.get(resolvedUrl)?.status).toBe('FULL_TEXT');
+      expect(map.get(normalizeAcademicUrl(argsUrl)!)?.status).toBe('FULL_TEXT');
+      expect(map.get(normalizeAcademicUrl(dataUrl)!)?.status).toBe('FULL_TEXT');
+      expect(map.get(normalizeAcademicUrl(resolvedUrl)!)?.status).toBe('FULL_TEXT');
     });
   });
 

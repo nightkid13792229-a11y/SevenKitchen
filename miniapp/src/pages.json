@@ -537,6 +537,12 @@
           "style": {
             "navigationBarTitleText": "试吃装详情"
           }
+        },
+        {
+          "path": "multi-order",
+          "style": {
+            "navigationBarTitleText": "多食谱合并预定"
+          }
         }
       ]
     },

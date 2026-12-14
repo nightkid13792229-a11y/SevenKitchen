@@ -87,28 +87,73 @@
                   >单价 ¥{{ calculatePricePerPackage() }}/袋</text
                 >
                 <text v-if="isStockOrder" class="nutrition-standard"
-                  >现货 · 试吃装</text
+                  >试吃装 · 100g/袋</text
                 >
               </view>
             </view>
 
-            <!-- 试吃装：列出这一套包含哪几道菜 -->
-            <view v-if="isStockOrder && stockDishes.length" class="package-info-card">
-              <view class="package-row">
-                <text class="package-label">包含菜品:</text>
-                <text class="package-value">{{ stockDishes.length }} 道</text>
+            <!-- 试吃装：16:9 食谱卡片 + 勾选复购 / 去定制 -->
+            <view v-if="isStockOrder && stockDishes.length" class="tasting-dishes-card">
+              <view class="tasting-dishes-head">
+                <text class="tasting-dishes-title">包含 {{ stockDishes.length }} 道食谱（勾选喜爱的食谱可合并预定或定制）</text>
               </view>
               <view
                 v-for="dish in stockDishes"
                 :key="dish.recipeId"
-                class="package-row"
+                class="tasting-dish-row"
+                :class="{ disabled: dish.isAvailable === false }"
+                @tap="toggleTastingDish(dish)"
               >
-                <text class="package-label">·</text>
-                <text class="package-value">{{ dish.name }}</text>
+                <view
+                  class="dish-checkbox"
+                  :class="{
+                    checked: isTastingDishSelected(dish.recipeId),
+                    disabled: dish.isAvailable === false,
+                  }"
+                >
+                  <text v-if="isTastingDishSelected(dish.recipeId)">✓</text>
+                </view>
+                <view class="tasting-dish-thumb-wrap">
+                  <image
+                    v-if="dish.coverImageUrl"
+                    class="tasting-dish-thumb"
+                    :src="dish.coverImageUrl"
+                    mode="aspectFill"
+                  />
+                </view>
+                <view class="tasting-dish-info">
+                  <text class="tasting-dish-name">{{ dish.name }}</text>
+                  <text v-if="dish.isAvailable === false" class="tasting-dish-off">
+                    该食谱已下架
+                  </text>
+                  <text v-else class="tasting-dish-spec">1 袋 × 100g</text>
+                </view>
+                <view
+                  v-if="dish.isAvailable !== false"
+                  class="dish-book-btn"
+                  @tap.stop="bookSingleTastingDish(dish)"
+                >
+                  预定
+                </view>
+                <text v-else class="dish-off-pill">已下架</text>
               </view>
-              <view v-if="stockPackCode" class="package-row">
-                <text class="package-label">商品编号:</text>
-                <text class="package-value">{{ stockPackCode }}</text>
+
+              <view
+                v-if="selectedTastingDishes.length > 0"
+                class="tasting-pick-bar"
+              >
+                <view
+                  class="pick-btn-ghost"
+                  @tap="goCustomWithSelectedDishes"
+                >
+                  按这 {{ selectedTastingDishes.length }} 道去定制
+                </view>
+                <view
+                  class="pick-btn-primary"
+                  @tap="bookSelectedTastingDishes"
+                >
+                  预定选中的 {{ selectedTastingDishes.length }} 道
+                </view>
               </view>
             </view>
             <!-- 原料清单：一条摘要，点开看全部（2026-11-09） -->
@@ -382,8 +427,8 @@
           <text class="value">{{ orderDetailDeliveryNote }}</text>
         </view>
         <view v-if="isStockOrder" class="info-row">
-          <text class="label">发货方式:</text>
-          <text class="value">现货，付款后尽快发出</text>
+          <text class="label">订单规格:</text>
+          <text class="value">试吃装（每道 1 袋 × 100g）</text>
         </view>
         <view v-if="isReshipOrder" class="info-row">
           <text class="label">订单性质:</text>
@@ -670,11 +715,13 @@
         </view>
       </view>
 
-      <!-- 原料照片（所有状态下都显示，如果有照片的话） -->
+      <!-- 原料照片（试吃装订单绝不展示备料照片区块） -->
       <view
         class="section production-photos-section"
         v-if="
-          order.productionPhotos && order.productionPhotos.photos.length > 0
+          !isStockOrder &&
+          order.productionPhotos &&
+          order.productionPhotos.photos.length > 0
         "
       >
         <view class="section-title-row">
@@ -1642,10 +1689,87 @@ const isStockOrder = computed(() => order.value?.type === 'TASTING_PACK');
 /** 客服补发的 0 元补寄单：不收运费、不重复收费，展示时要说明白 */
 const isReshipOrder = computed(() => !!order.value?.reshipFromOrderId);
 
-const stockDishes = computed(() => {
+const stockDishes = computed<
+  Array<{
+    recipeId: string;
+    name: string;
+    coverImageUrl?: string | null;
+    mainIngredientsSummary?: string | null;
+    isAvailable?: boolean;
+  }>
+>(() => {
+  const enriched = (order.value as any)?.tastingPackDishes;
+  if (Array.isArray(enriched) && enriched.length > 0) {
+    return enriched;
+  }
   const dishes = (order.value?.items?.[0]?.recipeSnapshot as any)?.dishes;
   return Array.isArray(dishes) ? dishes : [];
 });
+
+const selectedTastingRecipeIds = ref<string[]>([]);
+
+const selectedTastingDishes = computed(() =>
+  stockDishes.value.filter(
+    (d) =>
+      d.isAvailable !== false &&
+      selectedTastingRecipeIds.value.includes(d.recipeId),
+  ),
+);
+
+function isTastingDishSelected(recipeId: string): boolean {
+  return selectedTastingRecipeIds.value.includes(recipeId);
+}
+
+function toggleTastingDish(dish: { recipeId: string; isAvailable?: boolean }) {
+  if (dish.isAvailable === false) {
+    uni.showToast({ title: '该食谱已下架，暂不可选', icon: 'none' });
+    return;
+  }
+  const idx = selectedTastingRecipeIds.value.indexOf(dish.recipeId);
+  if (idx >= 0) {
+    selectedTastingRecipeIds.value.splice(idx, 1);
+  } else {
+    selectedTastingRecipeIds.value.push(dish.recipeId);
+  }
+}
+
+function bookSingleTastingDish(dish: { recipeId: string; isAvailable?: boolean }) {
+  if (dish.isAvailable === false) {
+    uni.showToast({ title: '该食谱已下架', icon: 'none' });
+    return;
+  }
+  uni.navigateTo({
+    url: `/pages/recipe-order/index?id=${encodeURIComponent(dish.recipeId)}`,
+  });
+}
+
+function bookSelectedTastingDishes() {
+  const picked = selectedTastingDishes.value;
+  if (picked.length === 0) return;
+  if (picked.length === 1) {
+    uni.navigateTo({
+      url: `/pages/recipe-order/index?id=${encodeURIComponent(picked[0].recipeId)}`,
+    });
+    return;
+  }
+  const ids = picked.map((d) => encodeURIComponent(d.recipeId)).join(',');
+  uni.navigateTo({
+    url: `/pages/tasting-pack/multi-order?recipeIds=${ids}`,
+  });
+}
+
+function goCustomWithSelectedDishes() {
+  const picked = selectedTastingDishes.value;
+  if (picked.length === 0) return;
+  const names = picked.map((d) => d.name).filter(Boolean);
+  uni.setStorageSync('tasting_pack_custom_handoff', {
+    recipeNames: names,
+    createdAt: Date.now(),
+  });
+  uni.navigateTo({
+    url: '/pages/custom-recipe/index',
+  });
+}
 
 const stockPackCode = computed(
   () => (order.value?.items?.[0]?.recipeSnapshot as any)?.tastingPackCode || '',
@@ -5541,4 +5665,140 @@ async function applyRefund() {
 /* 拆包后的多包裹列表（2026-11-07） */
 .logistics-pkg { display: flex; flex-direction: column; }
 .logistics-pkg-label { font-size: 22rpx; color: #909399; }
+/* 试吃装 16:9 菜品勾选复购 / 去定制 */
+.tasting-dishes-card {
+  margin-top: 20rpx;
+  padding: 20rpx;
+  background: #f8faf5;
+  border-radius: 16rpx;
+}
+
+.tasting-dishes-head {
+  margin-bottom: 14rpx;
+}
+
+.tasting-dishes-title {
+  font-size: 24rpx;
+  color: #5b635a;
+}
+
+.tasting-dish-row {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  padding: 14rpx 0;
+  border-top: 1rpx solid #ebeede;
+}
+
+.tasting-dish-row.disabled {
+  opacity: 0.55;
+}
+
+.dish-checkbox {
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 8rpx;
+  border: 2rpx solid #b7bfb3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22rpx;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.dish-checkbox.checked {
+  background: #1e3a2f;
+  border-color: #1e3a2f;
+}
+
+.dish-checkbox.disabled {
+  background: #e5e7e1;
+  border-color: #d0d4cb;
+}
+
+.tasting-dish-thumb-wrap {
+  width: 128rpx;
+  aspect-ratio: 16 / 9;
+  border-radius: 8rpx;
+  overflow: hidden;
+  background: #e6eae0;
+  flex-shrink: 0;
+}
+
+.tasting-dish-thumb {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.tasting-dish-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.tasting-dish-name {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.tasting-dish-spec {
+  font-size: 22rpx;
+  color: #8a8f86;
+}
+
+.tasting-dish-off {
+  font-size: 22rpx;
+  color: #a65242;
+}
+
+.dish-book-btn {
+  padding: 10rpx 24rpx;
+  border-radius: 28rpx;
+  border: 2rpx solid #1e3a2f;
+  color: #1e3a2f;
+  font-size: 24rpx;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.dish-off-pill {
+  font-size: 22rpx;
+  color: #999;
+  flex-shrink: 0;
+}
+
+.tasting-pick-bar {
+  margin-top: 18rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid #e6eae0;
+  display: flex;
+  gap: 14rpx;
+}
+
+.pick-btn-ghost {
+  flex: 1;
+  text-align: center;
+  padding: 18rpx 12rpx;
+  border-radius: 36rpx;
+  border: 2rpx solid #1e3a2f;
+  color: #1e3a2f;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.pick-btn-primary {
+  flex: 1;
+  text-align: center;
+  padding: 18rpx 12rpx;
+  border-radius: 36rpx;
+  background: #1e3a2f;
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: 600;
+}
 </style>

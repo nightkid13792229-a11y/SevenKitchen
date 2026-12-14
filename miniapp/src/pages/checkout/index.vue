@@ -162,7 +162,11 @@
             <text class="config-label">购买数量</text>
             <text class="config-value">{{ orderConfig.sets }}套</text>
           </view>
-          <view v-else class="config-item">
+          <view v-if="isStockOrder && orderConfig.estimatedShippingDate" class="config-item">
+            <text class="config-label">发货时间</text>
+            <text class="config-value">{{ stockShippingEtaText }}</text>
+          </view>
+          <view v-else-if="!isStockOrder" class="config-item">
             <text class="config-label">预计可喂</text>
             <text class="config-value"
               >{{ orderConfig.estimatedFeedDays }}天</text
@@ -175,6 +179,23 @@
           <view class="config-item">
             <text class="config-label">总净重</text>
             <text class="config-value">{{ orderConfig.totalGrams }}g</text>
+          </view>
+        </view>
+
+        <!-- 多食谱合并预定明细 -->
+        <view
+          v-if="isMultiFreshOrder && orderConfig.multiItems && orderConfig.multiItems.length > 0"
+          class="package-plan-section"
+        >
+          <text class="info-card-subtitle">合并预定食谱（共 {{ orderConfig.multiItems.length }} 道）</text>
+          <view
+            v-for="mItem in orderConfig.multiItems"
+            :key="mItem.recipeId"
+            class="package-plan-row"
+          >
+            <text class="package-plan-row-text">
+              {{ mItem.recipeName }} · {{ mItem.packageSpecG }}g × {{ mItem.packageCount }}袋（{{ mItem.quantityG }}g）{{ mItem.discountTag ? ` · ${mItem.discountTag}` : '' }}
+            </text>
           </view>
         </view>
 
@@ -456,8 +477,21 @@ interface OrderConfig {
   orderKind?: 'FRESH_FOOD' | 'TASTING_PACK';
   /** 试吃装买了几个套装 */
   sets?: number;
-  /** 试吃装面客编号（现货刷新价格要用） */
+  /** 试吃装面客编号（刷新报价要用） */
   tastingPackCode?: string;
+  /** 试吃装服务端返回的预计发货日（YYYY-MM-DD） */
+  estimatedShippingDate?: string;
+  isShipsToday?: boolean;
+  /** 是否为多食谱合并预定鲜食单（mode=multiFreshBuy） */
+  isMultiFresh?: boolean;
+  multiItems?: Array<{
+    recipeId: string;
+    recipeName: string;
+    quantityG: number;
+    packageCount: number;
+    packageSpecG: number;
+    discountTag?: string;
+  }>;
   /** 是否撤回了体重计划覆盖 */
   useBaselineEnergy?: boolean;
   /** 复购撤回上次时的原单 ID */
@@ -583,6 +617,22 @@ const bottomPricePerPackageText = computed(() => {
 const isStockOrder = computed(
   () => orderConfig.value.orderKind === 'TASTING_PACK',
 );
+
+const isMultiFreshOrder = computed(
+  () => Boolean(orderConfig.value.isMultiFresh),
+);
+
+const stockShippingEtaText = computed(() => {
+  const dateStr = orderConfig.value.estimatedShippingDate;
+  if (!dateStr) return '预计尽快发货';
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+  if (!match) return `预计 ${dateStr} 发货`;
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  return orderConfig.value.isShipsToday
+    ? `预计 ${m}月${d}日（今日）发货`
+    : `预计 ${m}月${d}日 发货`;
+});
 
 const canSubmitOrder = computed(() => {
   if (!selectedAddress.value || !pricingSnapshotId.value) return false;
@@ -910,6 +960,16 @@ function buildDirectBuyOrderConfig(
       storedConfig.tastingPackCode,
       options.tastingPackCode,
     ),
+    estimatedShippingDate: readTextValue(
+      storedConfig.estimatedShippingDate,
+      options.estimatedShippingDate,
+    ),
+    isShipsToday: Boolean(storedConfig.isShipsToday),
+    isMultiFresh:
+      Boolean(storedConfig.isMultiFresh) || options.mode === 'multiFreshBuy',
+    multiItems: Array.isArray(storedConfig.multiItems)
+      ? storedConfig.multiItems
+      : [],
     useBaselineEnergy: Boolean(storedConfig.useBaselineEnergy),
     repurchaseOrderId: readTextValue(storedConfig.repurchaseOrderId) || undefined,
   };

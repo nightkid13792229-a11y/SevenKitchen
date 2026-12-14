@@ -2436,15 +2436,15 @@ async function loadTastingPackEntry() {
   try {
     const res = await fetchTastingPacks()
     if (res.code !== 0 || !res.data?.enabled) return
-    const available = (res.data.items || []).filter((item) => !item.soldOut)
-    if (available.length === 0) return
+    const items = res.data.items || []
+    if (items.length === 0) return
 
-    const first = available[0]
+    const first = items[0]
     tastingPackEntry.value = {
       visible: true,
-      name: first.name,
-      desc: `${first.items.length} 道菜尝鲜 · 现货 ¥${first.unitPrice} 起`,
-      code: first.code,
+      name: items.length === 1 ? first.name : '鲜食试吃装 · 100g/袋',
+      desc: `一次尝 ${first.items.length} 种食谱 · 免凑起订量 · ¥${first.unitPrice} 起`,
+      code: items.length === 1 ? first.code : '',
     }
   } catch (error) {
     // 入口失败不影响首页其它内容

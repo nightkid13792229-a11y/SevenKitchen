@@ -1747,12 +1747,12 @@ async function loadTastingPackEntry() {
       tastingPackEntryVisible.value = false
       return
     }
-    const available = (res.data.items || []).filter((item) => !item.soldOut)
-    if (available.length === 0) {
+    const items = res.data.items || []
+    if (items.length === 0) {
       tastingPackEntryVisible.value = false
       return
     }
-    tastingPackTargetCode.value = available[0].code
+    tastingPackTargetCode.value = items.length === 1 ? items[0].code : ''
     tastingPackEntryVisible.value = true
   } catch {
     tastingPackEntryVisible.value = false

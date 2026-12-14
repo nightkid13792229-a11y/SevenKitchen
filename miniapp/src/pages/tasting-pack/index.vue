@@ -8,12 +8,13 @@
     </view>
 
     <template v-else>
-      <image
-        v-if="pack.coverImageUrl"
-        class="hero"
-        :src="pack.coverImageUrl"
-        mode="aspectFill"
-      />
+      <view v-if="pack.coverImageUrl" class="hero-wrap">
+        <image
+          class="hero"
+          :src="pack.coverImageUrl"
+          mode="aspectFill"
+        />
+      </view>
 
       <view class="section">
         <text class="name">{{ pack.name }}</text>
@@ -21,65 +22,69 @@
 
         <view class="price-row">
           <text class="price">¥{{ unitPrice }}</text>
-          <text v-if="unitListPrice > unitPrice" class="list-price"
-            >¥{{ unitListPrice }}</text
-          >
-          <text v-if="unitListPrice > unitPrice" class="save"
-            >立省 ¥{{ round2(unitListPrice - unitPrice) }}</text
-          >
+          <text class="price-unit">/ 套（含 {{ pack.items.length }} 袋 × 100g）</text>
+        </view>
+
+        <view class="eta-bar">
+          <text class="eta-label">发货时间</text>
+          <text class="eta-value">{{ estimatedShippingText }}</text>
         </view>
 
         <view class="badges">
-          <text class="badge">现货 · 付款后尽快发出</text>
-          <text class="badge">免凑 {{ 1000 }}g 起订量</text>
-          <text class="badge">只付一次运费</text>
+          <text class="badge">每道食谱 1 袋 × 100g</text>
+          <text class="badge">免凑 1000g 起订量</text>
+          <text class="badge">冷链合箱一次运费</text>
         </view>
       </view>
 
       <view class="section">
-        <view class="section-title">这一套有 {{ pack.items.length }} 道菜</view>
+        <view class="section-head">
+          <text class="section-title">包含 {{ pack.items.length }} 道食谱</text>
+          <text class="section-hint">点击食谱查看主要原料</text>
+        </view>
         <view
           v-for="dish in pack.items"
           :key="dish.id"
           class="dish"
+          @tap="openDishDrawer(dish)"
         >
-          <image
-            v-if="dish.coverImageUrl"
-            class="dish-cover"
-            :src="dish.coverImageUrl"
-            mode="aspectFill"
-          />
+          <view class="dish-cover-wrap">
+            <image
+              v-if="dish.coverImageUrl"
+              class="dish-cover"
+              :src="dish.coverImageUrl"
+              mode="aspectFill"
+            />
+          </view>
           <view class="dish-body">
             <text class="dish-name">{{ dish.name }}</text>
-            <text v-if="dish.sellingPoint" class="dish-point">{{
+            <text v-if="dish.mainIngredientsSummary" class="dish-point">{{
+              dish.mainIngredientsSummary
+            }}</text>
+            <text v-else-if="dish.sellingPoint" class="dish-point">{{
               dish.sellingPoint
             }}</text>
           </view>
+          <text class="dish-spec">100g ›</text>
         </view>
       </view>
 
       <view class="section">
-        <view class="section-title">规格</view>
+        <view class="section-title">规格与保存</view>
         <view class="spec-row">
-          <text class="spec-label">每道</text>
+          <text class="spec-label">单套规格</text>
           <text class="spec-value"
-            >{{ pack.bagsPerRecipe }} 袋 × {{ pack.packSpecG }}g</text
+            >{{ pack.items.length }} 袋 × 100g（共 {{ pack.totalNetWeightG }}g）</text
           >
         </view>
         <view class="spec-row">
-          <text class="spec-label">一整套</text>
-          <text class="spec-value"
-            >{{ pack.totalPacks }} 袋 · 共 {{ pack.totalNetWeightG }}g</text
-          >
-        </view>
-        <view class="spec-row">
-          <text class="spec-label">保存</text>
+          <text class="spec-label">保存方式</text>
           <text class="spec-value">-18℃ 冷冻，保质期 6 个月</text>
         </view>
       </view>
 
       <view class="section">
-        <view class="section-title">买几套</view>
+        <view class="section-title">购买套数</view>
         <view class="stepper">
           <view
             class="step-btn"
@@ -94,29 +99,24 @@
             @tap="changeSets(1)"
             >＋</view
           >
-          <text class="step-hint"
-            >{{ pack.soldOut ? '已售罄' : `现货 ${pack.availableSets} 套` }} ·
-            单次最多 {{ maxSets }} 套</text
-          >
+          <text class="step-hint">单笔最多 {{ maxSets }} 套</text>
         </view>
       </view>
 
       <view class="section total-section">
         <view class="spec-row">
-          <text class="spec-label">商品</text>
+          <text class="spec-label">商品金额</text>
           <text class="spec-value">¥{{ amountProduct }}</text>
         </view>
         <view class="spec-row">
-          <text class="spec-label">运费</text>
+          <text class="spec-label">冷链运费</text>
           <text class="spec-value">{{ shippingText }}</text>
         </view>
         <view class="spec-row total">
           <text class="spec-label">合计</text>
           <text class="total-value">¥{{ amountTotal }}</text>
         </view>
-        <text class="total-tip"
-          >结算页会再确认一次价格，以付款金额为准</text
-        >
+        <text class="total-tip">结算页确认收货地址后以实付金额为准</text>
       </view>
 
       <view class="footer-space" />
@@ -137,13 +137,45 @@
         </view>
         <view
           class="buy-btn"
-          :class="{ disabled: !canBuy || submitting }"
+          :class="{ disabled: submitting }"
           @tap="buyNow"
         >
-          {{ submitText }}
+          {{ submitting ? '处理中…' : '立即购买' }}
         </view>
       </view>
     </template>
+
+    <!-- 食谱原料预览抽屉 -->
+    <view v-if="drawerDish" class="drawer-mask" @tap="drawerDish = null">
+      <view class="drawer-panel" @tap.stop>
+        <view class="drawer-header">
+          <text class="drawer-title">{{ drawerDish.name }}</text>
+          <text class="drawer-close" @tap="drawerDish = null">✕</text>
+        </view>
+        <view v-if="drawerDish.coverImageUrl" class="drawer-cover-wrap">
+          <image
+            class="drawer-cover"
+            :src="drawerDish.coverImageUrl"
+            mode="aspectFill"
+          />
+        </view>
+        <view class="drawer-meta">
+          <text v-if="drawerDish.energyDensityKcalPerKg" class="drawer-pill">
+            能量密度 {{ Math.round(drawerDish.energyDensityKcalPerKg) }} kcal/kg
+          </text>
+          <text v-if="drawerDish.nutritionStandard" class="drawer-pill">
+            {{ drawerDish.nutritionStandard }}
+          </text>
+          <text class="drawer-pill">试吃装 100g / 袋</text>
+        </view>
+        <view class="drawer-block">
+          <text class="drawer-block-label">主要原料组成</text>
+          <text class="drawer-block-text">
+            {{ drawerDish.mainIngredientsSummary || drawerDish.sellingPoint || '精选天然鲜肉与当季蔬果，搭配精准营养补剂' }}
+          </text>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -152,8 +184,10 @@ import { computed, ref } from 'vue';
 import { onLoad, onShareAppMessage } from '@dcloudio/uni-app';
 import {
   fetchTastingPackDetail,
+  formatEstimatedShippingText,
   quoteTastingPack,
   type TastingPack,
+  type TastingPackDish,
 } from '../../api/tastingPack';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 
@@ -162,22 +196,19 @@ const submitting = ref(false);
 const errorMessage = ref('');
 const pack = ref<TastingPack | null>(null);
 const sets = ref(1);
+const drawerDish = ref<TastingPackDish | null>(null);
+
 const quote = ref<{
   amountProduct: number;
   amountShipping: number;
   amountTotal: number;
   unitPrice: number;
-  unitListPrice: number;
+  estimatedShippingDate: string;
+  isShipsToday: boolean;
 } | null>(null);
 
 const unitPrice = computed(() => quote.value?.unitPrice ?? pack.value?.unitPrice ?? 0);
-const unitListPrice = computed(
-  () => quote.value?.unitListPrice ?? pack.value?.unitListPrice ?? 0,
-);
-const maxSets = computed(() => {
-  if (!pack.value) return 1;
-  return Math.max(1, Math.min(pack.value.maxSetsPerOrder, pack.value.availableSets || 1));
-});
+const maxSets = computed(() => pack.value?.maxSetsPerOrder || 10);
 const amountProduct = computed(
   () =>
     quote.value?.amountProduct ??
@@ -194,20 +225,25 @@ const shippingText = computed(() => {
     ? `¥${quote.value.amountShipping}`
     : '包邮';
 });
-const canBuy = computed(() => !!pack.value && !pack.value.soldOut && pack.value.availableSets >= sets.value);
+const estimatedShippingDate = computed(
+  () => quote.value?.estimatedShippingDate ?? pack.value?.estimatedShippingDate ?? '',
+);
+const isShipsToday = computed(
+  () => quote.value?.isShipsToday ?? pack.value?.isShipsToday ?? false,
+);
+const estimatedShippingText = computed(() =>
+  formatEstimatedShippingText(estimatedShippingDate.value, isShipsToday.value),
+);
 const tastingPackServicePath = computed(() =>
-  pack.value?.code ? `/pages/tasting-pack/index?packId=${encodeURIComponent(pack.value.code)}` : '/pages/tasting-pack/list',
+  pack.value?.code
+    ? `/pages/tasting-pack/index?packId=${encodeURIComponent(pack.value.code)}`
+    : '/pages/tasting-pack/list',
 );
 const tastingPackStaffTarget = computed(() =>
-  pack.value?.code ? `pages/tasting-pack/index?packId=${encodeURIComponent(pack.value.code)}` : 'pages/tasting-pack/list',
+  pack.value?.code
+    ? `pages/tasting-pack/index?packId=${encodeURIComponent(pack.value.code)}`
+    : 'pages/tasting-pack/list',
 );
-const submitText = computed(() => {
-  if (submitting.value) return '处理中…';
-  if (!pack.value) return '立即购买';
-  if (pack.value.soldOut) return '已售罄';
-  if (pack.value.availableSets < sets.value) return '库存不足';
-  return '立即购买';
-});
 
 function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
@@ -215,6 +251,10 @@ function round2(value: number): number {
 
 function hasAuthSession(): boolean {
   return Boolean(uni.getStorageSync('customer_id') || uni.getStorageSync('token'));
+}
+
+function openDishDrawer(dish: TastingPackDish) {
+  drawerDish.value = dish;
 }
 
 let packCode = '';
@@ -248,12 +288,6 @@ async function load() {
   }
 }
 
-/**
- * 向服务端要一次报价。
- *
- * 价格不在前端算：服务端按库存批次成本实时定价，并返回一个价格快照。
- * 下单时只提交这个快照 ID，所以中途改价、改参数都不会生效。
- */
 async function refreshQuote() {
   if (!pack.value) return;
   const res = await quoteTastingPack({
@@ -271,10 +305,9 @@ async function refreshQuote() {
     amountShipping: res.data.amountShipping,
     amountTotal: res.data.amountTotal,
     unitPrice: res.data.unitPrice,
-    unitListPrice: res.data.unitListPrice,
+    estimatedShippingDate: res.data.estimatedShippingDate,
+    isShipsToday: res.data.isShipsToday,
   };
-  // 服务端的可售量是最新的，以它为准
-  pack.value.availableSets = res.data.availableSets;
 }
 
 async function changeSets(delta: number) {
@@ -291,7 +324,7 @@ async function changeSets(delta: number) {
 }
 
 async function buyNow() {
-  if (!canBuy.value || submitting.value) return;
+  if (!pack.value || submitting.value) return;
 
   if (!uni.getStorageSync('customer_id') && !uni.getStorageSync('token')) {
     uni.navigateTo({ url: '/pages/login/index' });
@@ -301,7 +334,7 @@ async function buyNow() {
   submitting.value = true;
   try {
     const res = await quoteTastingPack({
-      idOrCode: pack.value!.code,
+      idOrCode: pack.value.code,
       sets: sets.value,
     });
     if (res.code !== 0 || !res.data?.snapshotId) {
@@ -312,21 +345,22 @@ async function buyNow() {
       return;
     }
 
-    // 结算页只认快照 ID + 展示用的配置，价格以服务端为准
     uni.setStorageSync('direct_buy_order_config', {
       orderKind: 'TASTING_PACK',
       snapshotId: res.data.snapshotId,
-      tastingPackId: pack.value!.id,
-      tastingPackCode: pack.value!.code,
-      recipeName: pack.value!.name,
-      recipeCoverImage: pack.value!.coverImageUrl || '',
-      totalGrams: pack.value!.totalNetWeightG * res.data.sets,
-      totalPackages: pack.value!.totalPacks * res.data.sets,
+      tastingPackId: pack.value.id,
+      tastingPackCode: pack.value.code,
+      recipeName: pack.value.name,
+      recipeCoverImage: pack.value.coverImageUrl || '',
+      totalGrams: pack.value.totalNetWeightG * res.data.sets,
+      totalPackages: pack.value.totalPacks * res.data.sets,
       sets: res.data.sets,
+      estimatedShippingDate: res.data.estimatedShippingDate,
+      isShipsToday: res.data.isShipsToday,
       packagePlan: [
         {
-          packageSpecG: pack.value!.packSpecG,
-          packageCount: pack.value!.totalPacks * res.data.sets,
+          packageSpecG: 100,
+          packageCount: pack.value.totalPacks * res.data.sets,
         },
       ],
       amountProduct: res.data.amountProduct,
@@ -361,7 +395,7 @@ onLoad((options: any) => {
 onShareAppMessage(() => ({
   title: pack.value
     ? `${pack.value.name} · 一单尝 ${pack.value.items.length} 种`
-    : '试吃装',
+    : '鲜食试吃装',
   path: `/pages/tasting-pack/index?packId=${packCode}`,
 }));
 </script>
@@ -395,10 +429,17 @@ onShareAppMessage(() => ({
   padding: 14rpx 40rpx;
 }
 
+.hero-wrap {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #e8ece2;
+  overflow: hidden;
+}
+
 .hero {
   width: 100%;
-  height: 420rpx;
-  background: #e8ece2;
+  height: 100%;
+  display: block;
 }
 
 .section {
@@ -425,27 +466,38 @@ onShareAppMessage(() => ({
 .price-row {
   display: flex;
   align-items: baseline;
-  gap: 12rpx;
+  gap: 10rpx;
 }
 
 .price {
   font-size: 48rpx;
   font-weight: 700;
-  color: #c0392b;
+  color: #1e3a2f;
 }
 
-.list-price {
+.price-unit {
+  font-size: 24rpx;
+  color: #8a8f86;
+}
+
+.eta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16rpx 20rpx;
+  background: #f6f8f2;
+  border-radius: 12rpx;
+}
+
+.eta-label {
+  font-size: 24rpx;
+  color: #6b7269;
+}
+
+.eta-value {
   font-size: 26rpx;
-  color: #a8ada4;
-  text-decoration: line-through;
-}
-
-.save {
-  font-size: 22rpx;
-  color: #c0392b;
-  background: #fdecea;
-  border-radius: 6rpx;
-  padding: 4rpx 10rpx;
+  font-weight: 600;
+  color: #1e3a2f;
 }
 
 .badges {
@@ -462,10 +514,21 @@ onShareAppMessage(() => ({
   padding: 6rpx 14rpx;
 }
 
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
 .section-title {
   font-size: 28rpx;
   font-weight: 600;
   color: #1e3a2f;
+}
+
+.section-hint {
+  font-size: 22rpx;
+  color: #8a8f86;
 }
 
 .dish {
@@ -480,15 +543,24 @@ onShareAppMessage(() => ({
   border-bottom: none;
 }
 
-.dish-cover {
-  width: 96rpx;
-  height: 96rpx;
-  border-radius: 12rpx;
+.dish-cover-wrap {
+  width: 144rpx;
+  aspect-ratio: 16 / 9;
+  border-radius: 10rpx;
   background: #e8ece2;
+  overflow: hidden;
   flex-shrink: 0;
 }
 
+.dish-cover {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
 .dish-body {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6rpx;
@@ -501,8 +573,17 @@ onShareAppMessage(() => ({
 }
 
 .dish-point {
-  font-size: 24rpx;
+  font-size: 22rpx;
   color: #8a8f86;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dish-spec {
+  font-size: 24rpx;
+  color: #6b7269;
+  flex-shrink: 0;
 }
 
 .spec-row {
@@ -564,7 +645,7 @@ onShareAppMessage(() => ({
 .total-value {
   font-size: 36rpx;
   font-weight: 700;
-  color: #c0392b;
+  color: #1e3a2f;
 }
 
 .total-tip {
@@ -599,7 +680,7 @@ onShareAppMessage(() => ({
 .footer-amount {
   font-size: 38rpx;
   font-weight: 700;
-  color: #c0392b;
+  color: #1e3a2f;
 }
 
 .footer-sub {
@@ -617,5 +698,87 @@ onShareAppMessage(() => ({
 
 .buy-btn.disabled {
   opacity: 0.45;
+}
+
+.drawer-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  z-index: 999;
+  display: flex;
+  align-items: flex-end;
+}
+
+.drawer-panel {
+  width: 100%;
+  background: #ffffff;
+  border-radius: 28rpx 28rpx 0 0;
+  padding: 28rpx 28rpx calc(36rpx + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+}
+
+.drawer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.drawer-title {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.drawer-close {
+  font-size: 34rpx;
+  color: #8a8f86;
+  padding: 4rpx 12rpx;
+}
+
+.drawer-cover-wrap {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 16rpx;
+  overflow: hidden;
+  background: #e8ece2;
+}
+
+.drawer-cover {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.drawer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.drawer-pill {
+  font-size: 22rpx;
+  color: #1e3a2f;
+  background: #eef3e8;
+  padding: 6rpx 14rpx;
+  border-radius: 8rpx;
+}
+
+.drawer-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.drawer-block-label {
+  font-size: 24rpx;
+  color: #8a8f86;
+}
+
+.drawer-block-text {
+  font-size: 26rpx;
+  color: #26261f;
+  line-height: 1.6;
 }
 </style>

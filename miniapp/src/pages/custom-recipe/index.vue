@@ -1448,6 +1448,7 @@ function applyCustomRecipeDraft(draft: ReturnType<typeof loadCustomRecipeDraft>)
   hasFoodAllergy.value = null;
   weightGoalChoice.value = draft.weightGoalChoice;
   prefilledAllergyText.value = draft.prefilledAllergyText || '';
+  applyPendingTastingHandoffToNotes();
 }
 
 /** 清掉草稿里已经上传到 COS、但最终没进订单的报告文件 */
@@ -2153,10 +2154,41 @@ const viewAllPendingOrders = () => {
   });
 };
 
+const pendingTastingHandoffNames = ref<string[]>([]);
+
+function applyPendingTastingHandoffToNotes() {
+  if (pendingTastingHandoffNames.value.length === 0) return;
+  const names = pendingTastingHandoffNames.value;
+  const snippet = `【试吃装偏好参考】狗狗已试吃并喜欢：${names.join('、')}；希望围绕上述口味方向定制专属食谱。`;
+  const existing = String(formData.value.additionalNotes || '').trim();
+  if (!existing) {
+    formData.value.additionalNotes = snippet;
+  } else if (!existing.includes('【试吃装偏好参考】')) {
+    formData.value.additionalNotes = `${existing}\n${snippet}`.slice(0, 500);
+  }
+  pendingTastingHandoffNames.value = [];
+}
+
+function readTastingCustomHandoff() {
+  try {
+    const handoff = uni.getStorageSync('tasting_pack_custom_handoff');
+    if (handoff && Array.isArray(handoff.recipeNames) && handoff.recipeNames.length > 0) {
+      pendingTastingHandoffNames.value = handoff.recipeNames
+        .map((n: unknown) => String(n || '').trim())
+        .filter(Boolean);
+      uni.removeStorageSync('tasting_pack_custom_handoff');
+      applyPendingTastingHandoffToNotes();
+    }
+  } catch {
+    // 忽略本地存储读取异常
+  }
+}
+
 // 生命周期
 onLoad((options: any) => {
   const dogId = String(options?.dogId || '').trim();
   if (dogId) preferredDogId.value = dogId;
+  readTastingCustomHandoff();
   loadDogs();
   void ensureRecipeConfig();
 });

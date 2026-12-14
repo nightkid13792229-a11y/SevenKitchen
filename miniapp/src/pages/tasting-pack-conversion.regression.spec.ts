@@ -1,0 +1,74 @@
+/**
+ * 试吃后复购闭环回归测试（Task 10）
+ *
+ * 覆盖：
+ * 1. 订单详情页：试吃装彻底隐藏备料照片；16:9 封面勾选列表；单行「预定」；底部「按这 X 道去定制」与「预定选中的 X 道」
+ * 2. Review Focus #5：已下架食谱置灰「已下架」不可勾选或预定
+ * 3. 多食谱合并预定页 multi-order.vue：选狗算各菜推荐克重、逐道 7/15/30 天独立周期折扣、整单 >= 1000g 起订、调 /orders/quote-multi 进 checkout?mode=multiFreshBuy
+ * 4. 定制食谱问卷页 custom-recipe/index.vue：承接 tasting_pack_custom_handoff 自动预填/追加【试吃装偏好参考】
+ */
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+function read(relativePath: string): string {
+  return readFileSync(resolve(process.cwd(), relativePath), 'utf-8');
+}
+
+describe('Task 10 · 试吃装订单详情页快速定位与转化闭环', () => {
+  const detailSrc = read('src/pages/order-detail/index.vue');
+
+  it('试吃装订单彻底隐藏备料照片区块', () => {
+    expect(detailSrc).toContain('!isStockOrder &&');
+    expect(detailSrc).toContain('order.productionPhotos');
+  });
+
+  it('按 16:9 渲染包含食谱、支持勾选、单行「预定」按钮与底部双按钮操作栏', () => {
+    expect(detailSrc).toContain('aspect-ratio: 16 / 9');
+    expect(detailSrc).toContain('预定');
+    expect(detailSrc).not.toContain('买正装');
+    expect(detailSrc).toContain('按这');
+    expect(detailSrc).toContain('去定制');
+    expect(detailSrc).toContain('预定选中的');
+    expect(detailSrc).toContain('/pages/recipe-order/index?id=');
+    expect(detailSrc).toContain('/pages/tasting-pack/multi-order');
+    expect(detailSrc).toContain('/pages/custom-recipe/index');
+  });
+
+  it('Review Focus #5：已下架食谱置灰提示「已下架」且阻止勾选和预定', () => {
+    expect(detailSrc).toContain('isAvailable === false');
+    expect(detailSrc).toContain('已下架');
+  });
+});
+
+describe('Task 10 · 多食谱合并预定页（multi-order.vue）与结算页支持', () => {
+  const multiSrc = read('src/pages/tasting-pack/multi-order.vue');
+  const checkoutSrc = read('src/pages/checkout/index.vue');
+
+  it('multi-order.vue 支持选狗、按能量密度算每袋克重、单菜 7/15/30 天周期折扣、>=1000g 校验并调用 quoteMultiRecipeFreshFood', () => {
+    expect(multiSrc).toContain('DogContextPanel');
+    expect(multiSrc).toContain('quoteMultiRecipeFreshFood');
+    expect(multiSrc).toContain('15天');
+    expect(multiSrc).toContain('30天');
+    expect(multiSrc).toContain('98折');
+    expect(multiSrc).toContain('95折');
+    expect(multiSrc).toContain('aspect-ratio: 16 / 9');
+    expect(multiSrc).toContain('minOrderMet');
+    expect(multiSrc).toContain('mode=multiFreshBuy');
+  });
+
+  it('checkout/index.vue 支持 multiFreshBuy 多食谱合并结算模式', () => {
+    expect(checkoutSrc).toContain('multiFreshBuy');
+    expect(checkoutSrc).toContain('isMultiFreshOrder');
+  });
+});
+
+describe('Task 10 · 定制食谱问卷页承接试吃偏好', () => {
+  const customSrc = read('src/pages/custom-recipe/index.vue');
+
+  it('读取 tasting_pack_custom_handoff 并预填/追加【试吃装偏好参考】到备注草稿而不覆盖已有输入', () => {
+    expect(customSrc).toContain('tasting_pack_custom_handoff');
+    expect(customSrc).toContain('【试吃装偏好参考】');
+    expect(customSrc).toContain('additionalNotes');
+  });
+});

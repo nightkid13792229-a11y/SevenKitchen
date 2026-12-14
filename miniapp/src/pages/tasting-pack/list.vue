@@ -14,12 +14,13 @@
         class="card"
         @tap="goDetail(pack)"
       >
-        <image
-          v-if="pack.coverImageUrl"
-          class="cover"
-          :src="pack.coverImageUrl"
-          mode="aspectFill"
-        />
+        <view v-if="pack.coverImageUrl" class="cover-wrap">
+          <image
+            class="cover"
+            :src="pack.coverImageUrl"
+            mode="aspectFill"
+          />
+        </view>
         <view class="body">
           <text class="name">{{ pack.name }}</text>
           <text v-if="pack.subtitle" class="subtitle">{{ pack.subtitle }}</text>
@@ -35,22 +36,16 @@
 
           <view class="meta">
             <text class="meta-text"
-              >{{ pack.items.length }} 道 · 共
-              {{ pack.totalNetWeightG }}g</text
+              >{{ pack.items.length }} 道 × 100g · 共 {{ pack.totalNetWeightG }}g</text
             >
-            <text class="stock" :class="{ out: pack.soldOut }">
-              {{ pack.soldOut ? '已售罄' : `现货 ${pack.availableSets} 套` }}
+            <text class="eta-text">
+              {{ formatEstimatedShippingText(pack.estimatedShippingDate, pack.isShipsToday) }}
             </text>
           </view>
 
           <view class="price-row">
             <text class="price">¥{{ pack.unitPrice }}</text>
-            <text v-if="pack.unitListPrice > pack.unitPrice" class="list-price"
-              >¥{{ pack.unitListPrice }}</text
-            >
-            <text v-if="pack.unitListPrice > pack.unitPrice" class="save"
-              >立省 ¥{{ round2(pack.unitListPrice - pack.unitPrice) }}</text
-            >
+            <text class="price-unit">/ 套</text>
           </view>
         </view>
       </view>
@@ -63,16 +58,13 @@ import { onLoad, onPullDownRefresh, onShareAppMessage } from '@dcloudio/uni-app'
 import { ref } from 'vue';
 import {
   fetchTastingPacks,
+  formatEstimatedShippingText,
   type TastingPack,
 } from '../../api/tastingPack';
 
 const loading = ref(true);
 const enabled = ref(false);
 const packs = ref<TastingPack[]>([]);
-
-function round2(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
-}
 
 async function load() {
   loading.value = true;
@@ -107,7 +99,7 @@ onPullDownRefresh(async () => {
 });
 
 onShareAppMessage(() => ({
-  title: '多种口味一次尝遍 · 试吃装',
+  title: '多种口味一次尝遍 · 鲜食试吃装',
   path: '/pages/tasting-pack/list',
 }));
 </script>
@@ -152,10 +144,17 @@ onShareAppMessage(() => ({
   box-shadow: 0 4rpx 16rpx rgba(30, 58, 47, 0.06);
 }
 
+.cover-wrap {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #e8ece2;
+  overflow: hidden;
+}
+
 .cover {
   width: 100%;
-  height: 320rpx;
-  background: #e8ece2;
+  height: 100%;
+  display: block;
 }
 
 .body {
@@ -196,6 +195,7 @@ onShareAppMessage(() => ({
   justify-content: space-between;
   align-items: center;
   margin-top: 8rpx;
+  gap: 12rpx;
 }
 
 .meta-text {
@@ -203,39 +203,27 @@ onShareAppMessage(() => ({
   color: #8a8f86;
 }
 
-.stock {
+.eta-text {
   font-size: 24rpx;
-  color: #2f7a4d;
-}
-
-.stock.out {
-  color: #b04a3a;
+  color: #1e3a2f;
+  font-weight: 500;
 }
 
 .price-row {
   display: flex;
   align-items: baseline;
-  gap: 12rpx;
-  margin-top: 8rpx;
+  gap: 6rpx;
+  margin-top: 4rpx;
 }
 
 .price {
   font-size: 40rpx;
   font-weight: 700;
-  color: #c0392b;
+  color: #1e3a2f;
 }
 
-.list-price {
+.price-unit {
   font-size: 24rpx;
-  color: #a8ada4;
-  text-decoration: line-through;
-}
-
-.save {
-  font-size: 22rpx;
-  color: #c0392b;
-  background: #fdecea;
-  border-radius: 6rpx;
-  padding: 4rpx 10rpx;
+  color: #8a8f86;
 }
 </style>

@@ -160,7 +160,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
     function: {
       name: 'read_draft',
       description:
-        '读当前草稿：名称、阶段、现有原料与克数、上次评估是否最新、上次评估的缺口与过敏/忌口提示。第一步先读；即使新建草稿也要读，用来确认是否为空。',
+        '读当前草稿：名称、阶段、现有原料与克数、上次评估是否最新、上次评估的缺口与过敏/忌口提示；若草稿已有原料，同时返回与设计界面「宏量构成」面板完全同口径的实时只读指标 panelMetrics（每公斤配方热量密度、每公斤干物质热量密度、有效总重、总热量、宏量占比与关键比值）。第一步先读；即使新建草稿也要读，用来确认是否为空。',
       parameters: NO_ARGS,
     },
   },
@@ -609,7 +609,7 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
     function: {
       name: 'preview_macros',
       description:
-        '食材与宏量阶段（FOOD）专用：用候选食材与克数试算热量、干物质、粗蛋白/脂肪/纤维/碳水占比与宏量方案目标，不返回微量元素缺口。',
+        '只读宏量试算（方案讨论 PLAN 与食材与宏量 FOOD 阶段均可用，不修改草稿）：用候选食材与克数试算热量密度、干物质、粗蛋白/脂肪/纤维/碳水占比与宏量方案目标，不返回微量元素缺口。仅支持食材（不含补剂）；核对当前草稿含补剂的完整热量密度与宏量请以 read_draft 返回的 panelMetrics 为准。',
       parameters: {
         type: 'object',
         properties: {
@@ -951,7 +951,9 @@ export async function executeTool(
       }
 
       case 'read_draft': {
-        const summary = await context.port.readDraft();
+        const summary = await context.port.readDraft({
+          includePanelMetrics: true,
+        });
         return ok(summary, summarizeDraft(summary));
       }
 
@@ -1945,7 +1947,20 @@ function summarizeMacroPreview(summary: MacroPreviewSummary): string {
       : '；宏量均已达标';
   const dmText =
     summary.dryMatterG != null ? `，干物质 ${summary.dryMatterG.toFixed(1)}g` : '';
-  return `宏量试算 ${summary.batch.itemCount} 项 / ${summary.totalWeightG}g${dmText}，热量 ${summary.energyKcal ?? '—'} kcal：${macroParts}${gapText}`;
+  const densityParts: string[] = [];
+  if (summary.energyDensityKcalPerKg != null) {
+    densityParts.push(
+      `每公斤配方 ${Math.round(summary.energyDensityKcalPerKg)} kcal/kg`,
+    );
+  }
+  if (summary.dryMatterEnergyDensityKcalPerKg != null) {
+    densityParts.push(
+      `每公斤干物质 ${Math.round(summary.dryMatterEnergyDensityKcalPerKg)} kcal/kg DM`,
+    );
+  }
+  const densityText =
+    densityParts.length > 0 ? `（${densityParts.join('，')}）` : '';
+  return `宏量试算 ${summary.batch.itemCount} 项 / ${summary.totalWeightG}g${dmText}，热量 ${summary.energyKcal ?? '—'} kcal${densityText}：${macroParts}${gapText}`;
 }
 
 function summarizeReadiness(readiness: DraftLaunchReadiness): string {
@@ -2004,6 +2019,24 @@ function summarizeDraft(summary: {
     stale: boolean;
     gaps?: Array<{ label: string }>;
   } | null;
+  panelMetrics?: {
+    totalWeightG: number;
+    totalEnergyKcal: number | null;
+    dryMatterG: number | null;
+    moisturePercent: number | null;
+    energyDensityKcalPerKg: number | null;
+    dryMatterEnergyDensityKcalPerKg: number | null;
+    macros: {
+      crudeProtein: { dryMatterPercent: number | null };
+      crudeFat: { dryMatterPercent: number | null };
+      carbohydrate: { dryMatterPercent: number | null };
+      fiber: { dryMatterPercent: number | null };
+    };
+    ratios: {
+      calciumPhosphorusRatio: number | null;
+      omega6Omega3Ratio: number | null;
+    };
+  };
 }): string {
   const stored = summary.lastAssessment;
   const assessment = stored
@@ -2013,9 +2046,59 @@ function summarizeDraft(summary: {
         ? '上次评估达标'
         : `上次评估未达标${stored.gaps?.length ? `（缺口 ${stored.gaps.length} 项，见 lastAssessment.gaps）` : ''}`
     : '还没评估过';
-  return `${summary.name || '未命名'}：${summary.scenario}，${summary.itemCount} 项原料、共 ${Math.round(
+  const base = `${summary.name || '未命名'}：${summary.scenario}，${summary.itemCount} 项原料、共 ${Math.round(
     summary.totalWeightG,
   )}g；${assessment}`;
+  const pm = summary.panelMetrics;
+  if (!pm) return base;
+  const segments: string[] = [];
+  if (pm.energyDensityKcalPerKg != null) {
+    segments.push(
+      `每公斤配方 ${Math.round(pm.energyDensityKcalPerKg)} kcal/kg`,
+    );
+  }
+  if (pm.dryMatterEnergyDensityKcalPerKg != null) {
+    segments.push(
+      `每公斤干物质 ${Math.round(pm.dryMatterEnergyDensityKcalPerKg)} kcal/kg DM`,
+    );
+  }
+  if (pm.totalWeightG > 0) {
+    segments.push(`有效总重 ${Number(pm.totalWeightG.toFixed(2))}g`);
+  }
+  if (pm.totalEnergyKcal != null) {
+    segments.push(`总热量 ${pm.totalEnergyKcal.toFixed(1)} kcal`);
+  }
+  if (pm.dryMatterG != null) {
+    segments.push(`干物质 ${pm.dryMatterG.toFixed(1)}g`);
+  }
+  if (pm.moisturePercent != null) {
+    segments.push(`水分 ${pm.moisturePercent.toFixed(1)}%`);
+  }
+  if (pm.macros.crudeProtein.dryMatterPercent != null) {
+    segments.push(
+      `粗蛋白 ${pm.macros.crudeProtein.dryMatterPercent.toFixed(1)}%DM`,
+    );
+  }
+  if (pm.macros.crudeFat.dryMatterPercent != null) {
+    segments.push(`脂肪 ${pm.macros.crudeFat.dryMatterPercent.toFixed(1)}%DM`);
+  }
+  if (pm.macros.carbohydrate.dryMatterPercent != null) {
+    segments.push(
+      `碳水 ${pm.macros.carbohydrate.dryMatterPercent.toFixed(1)}%DM`,
+    );
+  }
+  if (pm.macros.fiber.dryMatterPercent != null) {
+    segments.push(`纤维 ${pm.macros.fiber.dryMatterPercent.toFixed(1)}%DM`);
+  }
+  if (pm.ratios.calciumPhosphorusRatio != null) {
+    segments.push(`钙磷比 ${pm.ratios.calciumPhosphorusRatio.toFixed(2)}:1`);
+  }
+  if (pm.ratios.omega6Omega3Ratio != null) {
+    segments.push(`Ω6:Ω3 ${pm.ratios.omega6Omega3Ratio.toFixed(2)}:1`);
+  }
+  return segments.length > 0
+    ? `${base}；当前面板实算：${segments.join('、')}`
+    : base;
 }
 
 function summarizeAssessment(summary: {

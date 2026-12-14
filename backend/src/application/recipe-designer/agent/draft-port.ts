@@ -100,6 +100,11 @@ export interface DraftSummary {
     /** 上次评估命中的过敏/忌口提示。 */
     warnings: DraftWarning[];
   } | null;
+  /**
+   * 与设计界面「宏量构成」面板完全同口径的当前草稿实时只读指标（不写库）。
+   * 即使草稿尚未保存过正式评估（lastAssessment 为 null），模型也能直接看到准确热密与宏量构成。
+   */
+  panelMetrics?: PanelMetricsSnapshot;
 }
 
 /** 评估里命中的一条过敏或忌口提示。 */
@@ -410,8 +415,10 @@ export class RecipeDraftPort {
     return this.designer.getAgentSeriesStagesContext(this.draftId, this.access);
   }
 
-  /** 读草稿摘要：不含营养明细，那些由 assess 给。 */
-  async readDraft(): Promise<DraftSummary> {
+  /** 读草稿摘要；传 includePanelMetrics 时同步计算与界面「宏量构成」面板同口径的只读热密与宏量。 */
+  async readDraft(options?: {
+    includePanelMetrics?: boolean;
+  }): Promise<DraftSummary> {
     const draft = (await this.designer.getDraft(
       this.draftId,
       this.access,
@@ -422,6 +429,24 @@ export class RecipeDraftPort {
       typeof draft.assessmentContentRevision === 'number'
         ? draft.assessmentContentRevision
         : null;
+
+    let panelMetrics: PanelMetricsSnapshot | undefined;
+    if (
+      options?.includePanelMetrics &&
+      items.length > 0 &&
+      typeof (this.designer as any).computeDraftPanelAssessmentForAgent ===
+        'function'
+    ) {
+      const panelAssessment = await (
+        this.designer as any
+      ).computeDraftPanelAssessmentForAgent(draft);
+      if (panelAssessment) {
+        panelMetrics = buildPanelMetricsSnapshot(
+          panelAssessment,
+          Number(draft.totalWeightG ?? 0),
+        );
+      }
+    }
 
     return {
       draftId: draft.id,
@@ -487,6 +512,7 @@ export class RecipeDraftPort {
               stale: assessmentRevision !== draft.contentRevision,
               ...readStoredAssessment(draft),
             },
+      ...(panelMetrics ? { panelMetrics } : {}),
     };
   }
 

@@ -10332,6 +10332,39 @@ export class RecipeDesignerService {
   }
 
   /**
+   * 为 Agent `read_draft` 计算与设计界面「宏量构成」面板完全同口径的实时只读评估结果。
+   *
+   * 复用意图：与 `assessLoadedDraft` 走同一条链路（犬用 4-9-4 Atwater 公式 + 补剂有效克重规则），
+   * 不重复查库、不写回草稿、也不受已发布草稿写锁限制；草稿为空或数据不完整时返回 null。
+   */
+  async computeDraftPanelAssessmentForAgent(
+    draft: any,
+  ): Promise<DesignRecipeAssessmentResult | null> {
+    if (!draft?.fediafDogScenario) {
+      return null;
+    }
+    const items = Array.isArray(draft.items) ? draft.items : [];
+    const includedItems = items.filter((item: any) =>
+      this.isItemIncludedInAssessment(item),
+    );
+    if (includedItems.length === 0) {
+      return null;
+    }
+    if (
+      includedItems.some(
+        (item: any) => !item?.nutritionFood || item.nutritionFood.nutritionData == null,
+      )
+    ) {
+      return null;
+    }
+    try {
+      return await this.assessLoadedDraft(draft as DesignRecipeWithItems);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * 方案专属评估预览：用方案覆盖后的目标跑一遍，但**不写回草稿**，
    * 保证食谱编辑器的可视化仍然显示通用标准。
    */

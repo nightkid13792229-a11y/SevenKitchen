@@ -11,20 +11,29 @@ function names(phase: 'PLAN' | 'SELECT' | 'DESIGN', flow: 'ORDER' | 'CATALOG') {
 }
 
 describe('recipe agent phase policy', () => {
-  it('PLAN only exposes read tools, ask and propose_plan', () => {
-    const tools = names('PLAN', 'ORDER');
+  it('PLAN only exposes read tools, read-only preview_macros, ask and propose_plan', () => {
+    const orderTools = names('PLAN', 'ORDER');
+    const catalogTools = names('PLAN', 'CATALOG');
 
-    expect(tools).toContain('read_design_context');
-    expect(tools).toContain('read_nutrition_profile');
-    expect(tools).toContain('read_order_recipes');
-    expect(tools).toContain('academic_web_search');
-    expect(tools).toContain('academic_web_read');
-    expect(tools).toContain('propose_plan');
-    expect(tools).not.toContain('preview_assessment');
-    expect(tools).not.toContain('propose_selection');
-    expect(tools).not.toContain('edit_recipe');
-    expect(tools).not.toContain('assess');
-    expect(tools).not.toContain('write_copy');
+    expect(orderTools).toContain('read_design_context');
+    expect(orderTools).toContain('read_draft');
+    expect(orderTools).toContain('read_nutrition_profile');
+    expect(orderTools).toContain('read_order_recipes');
+    expect(orderTools).toContain('preview_macros');
+    expect(orderTools).toContain('academic_web_search');
+    expect(orderTools).toContain('academic_web_read');
+    expect(orderTools).toContain('propose_plan');
+    expect(orderTools).not.toContain('preview_assessment');
+    expect(orderTools).not.toContain('propose_selection');
+    expect(orderTools).not.toContain('edit_recipe');
+    expect(orderTools).not.toContain('assess');
+    expect(orderTools).not.toContain('write_copy');
+
+    expect(catalogTools).toContain('read_draft');
+    expect(catalogTools).toContain('preview_macros');
+    expect(catalogTools).toContain('propose_plan');
+    expect(catalogTools).not.toContain('edit_recipe');
+    expect(catalogTools).not.toContain('assess');
   });
 
   it('SELECT exposes propose_selection but still no write tools', () => {

@@ -5,7 +5,7 @@ import { AGENT_TOOLS, WRITE_COPY_ORDER_TOOL } from './tools';
  * 三阶段的工具白名单（2026-11-20；2026-11-24 加营养档案与试算）。
  *
  * 硬闸不靠提示词：阶段不对，写工具根本不出现在模型面前。
- *   PLAN   → 只读 + ask + propose_plan
+ *   PLAN   → 只读 + 只读宏量试算（preview_macros）+ ask + propose_plan
  *   SELECT → 只读（不含 find_food）+ ask + propose_selection + 营养档案/试算
  *            选食材先按营养/忌口，库里有没有由后端提交后匹配，避免被库存牵着走；
  *            试算只用于“这套搭配够不够”，不改草稿。
@@ -65,6 +65,7 @@ const PROPOSE_TOOLS = new Set([
 const SELECT_ONLY_TOOLS = new Set(['match_food_name']);
 const PLAN_TOOLS = new Set([
   ...READ_TOOLS,
+  'preview_macros',
   'set_series_taxonomy',
   'start_routine_catalog_design',
   'academic_web_search',

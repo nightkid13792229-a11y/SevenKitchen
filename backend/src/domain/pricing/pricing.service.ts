@@ -333,6 +333,68 @@ export interface OverheadCostDetail {
   calculation: string;
 }
 
+/**
+ * 多食谱合并预定鲜食单菜输入。
+ */
+export interface MultiRecipeFreshFoodItemInput {
+  recipe: Recipe;
+  quantityG: number;
+  packageCount: number;
+  packageSpecG: number;
+  packagePlan?: OrderPackagePlanItem[];
+  /** 由 resolveOrderCycleDiscount 按单菜周期独立裁决的折扣系数（0.98 / 0.95 / 1.0） */
+  discountRate: number;
+  discountTag?: string;
+}
+
+export interface MultiRecipeFreshFoodPricingInput {
+  items: MultiRecipeFreshFoodItemInput[];
+  globalConfig: GlobalConfig;
+  /** 按合并后含包材总毛重计算 1 次运费（省首重、续重照常计费） */
+  calculateShippingFee?: (totalWeightWithPackagingG: number) => Promise<number>;
+}
+
+export interface MultiRecipeFreshFoodPricingItemResult {
+  recipeId: string;
+  recipeName: string;
+  quantityG: number;
+  packageCount: number;
+  packageSpecG: number;
+  costIngredients: number;
+  costLabor: number;
+  costOverhead: number;
+  costPackagingShare: number;
+  itemCost: number;
+  baseProductPrice: number;
+  shippingShare: number;
+  discountRate: number;
+  discountTag: string;
+  discountAmount: number;
+  itemSubtotal: number;
+}
+
+export interface MultiRecipeFreshFoodPricingResult {
+  minOrderMet: boolean;
+  minOrderWeightG: number;
+  totalNetFoodWeightG: number;
+  totalPacks: number;
+  weightPackagingG: number;
+  totalWeightWithPackagingG: number;
+  costIngredients: number;
+  costPackaging: number;
+  costLabor: number;
+  costOverhead: number;
+  totalProductCost: number;
+  originalAmountProduct: number;
+  amountProduct: number;
+  amountShipping: number;
+  totalDiscountAmount: number;
+  amountTotal: number;
+  ingredientDetails: IngredientCostItem[];
+  packagingDetails: PricingBreakdown['packagingDetails'];
+  items: MultiRecipeFreshFoodPricingItemResult[];
+}
+
 @Injectable()
 export class PricingService {
   constructor(
@@ -753,6 +815,215 @@ export class PricingService {
       ),
       weightPackagingG,
       perRecipe,
+    };
+  }
+
+  /**
+   * 多食谱合并预定鲜食算价（同一笔订单结算与合箱发货）
+   *
+   * 业务规则（设计方案 §3.5.2）：
+   * 1. 起订量按整单多菜合计净重 >= minOrderWeightG 判断；
+   * 2. 真空袋与标签按各自袋数算，冷链泡沫箱与冰袋合并计算 1 次并按净重占比分摊给每道食谱；
+   * 3. 运费按合并后含包材总毛重走运费模板计算 1 次（省重复首重、续重照常计费）；
+   * 4. 周期折扣（15天 98折 / 30天 95折）按单道食谱各自天数独立判定，作用于该道食谱的商品价与按净重分摊的运费份额；
+   *    当仅含 1 道食谱时，与单品包邮总价 × discountRate 严格等价。
+   */
+  async calculateMultiRecipeFreshFoodPrice(
+    input: MultiRecipeFreshFoodPricingInput,
+  ): Promise<MultiRecipeFreshFoodPricingResult> {
+    const { items, globalConfig, calculateShippingFee } = input;
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new ValidationError('合并预定至少需要选择 1 道食谱');
+    }
+
+    const standardBatchOutputKg =
+      (globalConfig.defaultBatchCapacityG / 1000.0) *
+      globalConfig.targetBatchUtilization;
+    if (!Number.isFinite(standardBatchOutputKg) || standardBatchOutputKg <= 0) {
+      throw new ValidationError(
+        `标准批次产量必须为正数，当前值: ${standardBatchOutputKg}`,
+      );
+    }
+
+    const round2 = (v: number) => Math.round(v * 100) / 100;
+    const ingredientDetails: IngredientCostItem[] = [];
+    const rawPackagePlan: OrderPackagePlanItem[] = [];
+
+    const intermediate: Array<{
+      entry: MultiRecipeFreshFoodItemInput;
+      costIngredients: number;
+      costLabor: number;
+      costOverhead: number;
+      rawInputWeightKg: number;
+    }> = [];
+
+    let totalNetFoodWeightG = 0;
+    let totalPacks = 0;
+    let totalCostIngredients = 0;
+    let totalCostLabor = 0;
+    let totalCostOverhead = 0;
+
+    for (const entry of items) {
+      if (
+        !Number.isFinite(entry.quantityG) ||
+        entry.quantityG <= 0 ||
+        !Number.isFinite(entry.packageCount) ||
+        entry.packageCount <= 0 ||
+        !Number.isFinite(entry.packageSpecG) ||
+        entry.packageSpecG <= 0
+      ) {
+        throw new ValidationError(
+          `食谱 ${entry.recipe?.name ?? entry.recipe?.id} 的分量或分装规格非法`,
+        );
+      }
+
+      const recipeCost = this.calculateRecipeCost({
+        recipe: entry.recipe,
+        totalNetFoodWeightG: entry.quantityG,
+        globalConfig,
+      });
+
+      const batchLaborHours = entry.recipe.batchLaborHours ?? 2.0;
+      const standardLaborCostPerKg =
+        (globalConfig.laborHourlyRate * batchLaborHours) /
+        standardBatchOutputKg;
+      const costLabor = recipeCost.rawInputWeightKg * standardLaborCostPerKg;
+      const costOverhead =
+        recipeCost.rawInputWeightKg * globalConfig.overheadCostPerKg;
+
+      totalNetFoodWeightG += entry.quantityG;
+      totalPacks += entry.packageCount;
+      totalCostIngredients += recipeCost.costIngredients;
+      totalCostLabor += costLabor;
+      totalCostOverhead += costOverhead;
+      ingredientDetails.push(...recipeCost.ingredientDetails);
+
+      const planRows =
+        entry.packagePlan && entry.packagePlan.length > 0
+          ? entry.packagePlan
+          : [
+              {
+                packageSpecG: entry.packageSpecG,
+                packageCount: entry.packageCount,
+              },
+            ];
+      rawPackagePlan.push(...planRows);
+
+      intermediate.push({
+        entry,
+        costIngredients: recipeCost.costIngredients,
+        costLabor,
+        costOverhead,
+        rawInputWeightKg: recipeCost.rawInputWeightKg,
+      });
+    }
+
+    const minOrderWeightG = globalConfig.minOrderWeightG;
+    const minOrderMet = totalNetFoodWeightG >= minOrderWeightG;
+
+    // 合并包材计算 1 次（同规格真空袋合并袋数，冷链泡沫箱/冰袋按整单总净重匹配）
+    const mergedPackagePlan = mergePackagePlanRows(rawPackagePlan);
+    const packagingResult =
+      await this.packagingService.calculatePackagingCostForPlan(
+        mergedPackagePlan,
+        totalNetFoodWeightG,
+        globalConfig.defaultProductLabelId,
+      );
+    const costPackaging = packagingResult.cost;
+    const weightPackagingG = packagingResult.weightG || 0;
+    const totalWeightWithPackagingG = totalNetFoodWeightG + weightPackagingG;
+
+    const perPackConsumables = packagingResult.breakdown.perPackConsumables;
+    const perPackUnitCost =
+      (perPackConsumables.vacuumBagCostPerPack || 0) +
+      (perPackConsumables.labelCostPerPack || 0);
+    const totalPerPackCost = perPackUnitCost * totalPacks;
+    const sharedBoxCost = Math.max(0, costPackaging - totalPerPackCost);
+
+    const amountShipping = calculateShippingFee
+      ? await calculateShippingFee(totalWeightWithPackagingG)
+      : 0;
+
+    let originalAmountProduct = 0;
+    let totalDiscountAmount = 0;
+    const itemResults: MultiRecipeFreshFoodPricingItemResult[] = [];
+
+    for (const row of intermediate) {
+      const weightShare = row.entry.quantityG / totalNetFoodWeightG;
+      const costPackagingShare =
+        perPackUnitCost * row.entry.packageCount + sharedBoxCost * weightShare;
+      const itemCost =
+        row.costIngredients +
+        row.costLabor +
+        row.costOverhead +
+        costPackagingShare;
+      const baseProductPrice = itemCost / (1 - globalConfig.targetMargin);
+      const shippingShare = amountShipping * weightShare;
+      const discountRate =
+        Number.isFinite(row.entry.discountRate) &&
+        row.entry.discountRate > 0 &&
+        row.entry.discountRate <= 1
+          ? row.entry.discountRate
+          : 1.0;
+      const discountAmount =
+        discountRate < 1
+          ? (baseProductPrice + shippingShare) * (1 - discountRate)
+          : 0;
+      const itemSubtotal = Math.max(0, baseProductPrice - discountAmount);
+
+      originalAmountProduct += baseProductPrice;
+      totalDiscountAmount += discountAmount;
+
+      itemResults.push({
+        recipeId: row.entry.recipe.id,
+        recipeName: row.entry.recipe.name ?? row.entry.recipe.id,
+        quantityG: row.entry.quantityG,
+        packageCount: row.entry.packageCount,
+        packageSpecG: row.entry.packageSpecG,
+        costIngredients: round2(row.costIngredients),
+        costLabor: round2(row.costLabor),
+        costOverhead: round2(row.costOverhead),
+        costPackagingShare: round2(costPackagingShare),
+        itemCost: round2(itemCost),
+        baseProductPrice: round2(baseProductPrice),
+        shippingShare: round2(shippingShare),
+        discountRate,
+        discountTag: row.entry.discountTag ?? '',
+        discountAmount: round2(discountAmount),
+        itemSubtotal: round2(itemSubtotal),
+      });
+    }
+
+    const totalProductCost =
+      totalCostIngredients +
+      totalCostLabor +
+      totalCostOverhead +
+      costPackaging;
+    const amountProduct = round2(
+      Math.max(0, originalAmountProduct - totalDiscountAmount),
+    );
+    const amountTotal = round2(amountProduct + amountShipping);
+
+    return {
+      minOrderMet,
+      minOrderWeightG,
+      totalNetFoodWeightG,
+      totalPacks,
+      weightPackagingG,
+      totalWeightWithPackagingG,
+      costIngredients: round2(totalCostIngredients),
+      costPackaging: round2(costPackaging),
+      costLabor: round2(totalCostLabor),
+      costOverhead: round2(totalCostOverhead),
+      totalProductCost: round2(totalProductCost),
+      originalAmountProduct: round2(originalAmountProduct),
+      amountProduct,
+      amountShipping: round2(amountShipping),
+      totalDiscountAmount: round2(totalDiscountAmount),
+      amountTotal,
+      ingredientDetails,
+      packagingDetails: this.buildPackagingDetails(packagingResult, totalPacks),
+      items: itemResults,
     };
   }
 

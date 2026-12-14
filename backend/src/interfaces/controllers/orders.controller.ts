@@ -1003,6 +1003,35 @@ export class OrdersController {
     }
   }
 
+  @Post('quote-multi')
+  @UseGuards(AuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: '多食谱合并预定鲜食报价（独立周期折扣 + 合箱重量运费 + 15分钟价格快照）',
+  })
+  async quoteMultiRecipeOrder(
+    @Body()
+    body: {
+      dogId: string;
+      addressId?: string | null;
+      items: Array<{
+        recipeId: string;
+        cycleDays?: number | null;
+        quantityG: number;
+        packageCount: number;
+        packageSpecG: number;
+        packagePlan?: Array<{ packageSpecG: number; packageCount: number }>;
+      }>;
+    },
+    @CurrentUser() user: RequestUser,
+  ) {
+    const data = await this.orderService.quoteMultiRecipeOrder(
+      user.customerId,
+      body,
+    );
+    return ApiResponseDto.success(data);
+  }
+
   @Post('pricing/preview')
   @UseGuards(AuthGuard)
   @HttpCode(HttpStatus.OK)

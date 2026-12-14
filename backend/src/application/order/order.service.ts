@@ -171,6 +171,23 @@ const ORDER_STATUS_SEARCH_LABELS: Record<OrderStatus, string[]> = {
   [OrderStatus.AFTERSALE]: ['AFTERSALE', '售后中'],
 };
 
+export const MULTI_FRESH_FOOD_SNAPSHOT_KIND = 'MULTI_FRESH_FOOD';
+
+export interface MultiRecipeQuoteItemInput {
+  recipeId: string;
+  cycleDays?: number | null;
+  quantityG: number;
+  packageCount: number;
+  packageSpecG: number;
+  packagePlan?: Array<{ packageSpecG: number; packageCount: number }>;
+}
+
+export interface MultiRecipeQuoteInput {
+  dogId: string;
+  addressId?: string | null;
+  items: MultiRecipeQuoteItemInput[];
+}
+
 export interface CreateOrderDraftDto {
   customerId: string;
   dogId?: string;
@@ -1341,6 +1358,18 @@ export class OrderService {
         );
       }
 
+      if (snapshotKind === MULTI_FRESH_FOOD_SNAPSHOT_KIND) {
+        if (draft.type !== OrderType.FRESH_FOOD) {
+          throw new BadRequestException('多食谱合并报价快照仅支持鲜食订单');
+        }
+        return this.createMultiRecipeOrderFromSnapshot(
+          draft,
+          draft.snapshotId,
+          orderId,
+          now,
+        );
+      }
+
       // 类型与快照必须一致，否则会造出“试吃装类型 + 鲜食日期”的脏单
       if (draft.type === OrderType.TASTING_PACK) {
         throw new BadRequestException('试吃装订单必须使用试吃装价格快照');
@@ -1642,6 +1671,427 @@ export class OrderService {
    *   3. 订单创建失败要把库存还回去，避免出现货被占了但订单不存在
    *   4. 订单类型是 TASTING_PACK —— 采购与排产会显式排除它
    */
+  /**
+   * 多食谱合并预定鲜食报价（含 15 分钟防篡改价格快照）。
+   * - 按狗狗每日所需热量与各食谱能量密度，逐道独立校验 15天/30天周期折扣；
+   * - 冷链箱与运费合并按总重量计算 1 次；
+   * - 整单合计净重 >= minOrderWeightG 方可生成有效下单快照。
+   */
+  async quoteMultiRecipeOrder(
+    customerId: string,
+    dto: MultiRecipeQuoteInput,
+  ): Promise<{
+    snapshotId: string | null;
+    minOrderMet: boolean;
+    minOrderWeightG: number;
+    totalNetFoodWeightG: number;
+    amountProduct: number;
+    amountShipping: number;
+    amountTotal: number;
+    totalDiscountAmount: number;
+    items: Array<{
+      recipeId: string;
+      recipeName: string;
+      coverImageUrl: string | null;
+      quantityG: number;
+      packageCount: number;
+      packageSpecG: number;
+      dailyIntakeG: number;
+      discountRate: number;
+      discountTag: string;
+      itemSubtotal: number;
+    }>;
+  }> {
+    if (!dto.dogId) {
+      throw new BadRequestException('请先选择狗狗');
+    }
+    if (!Array.isArray(dto.items) || dto.items.length === 0) {
+      throw new BadRequestException('至少需要选择 1 道食谱');
+    }
+    if (dto.items.length > 12) {
+      throw new BadRequestException('单次合并预定最多选择 12 道食谱');
+    }
+
+    const dog = await this.dogRepository.findById(dto.dogId);
+    if (!dog) {
+      throw new NotFoundException('狗狗档案不存在');
+    }
+    if (dog.ownerId !== customerId) {
+      throw new BadRequestException('无权使用该狗狗档案');
+    }
+
+    const globalConfig = await this.globalConfigService.getGlobalConfig();
+
+    const loadedRecipes: Array<{
+      input: MultiRecipeQuoteItemInput;
+      recipe: any;
+      dailyIntakeG: number;
+      pricingRecipe: any;
+      recipeSnapshot: Record<string, any>;
+      discountRate: number;
+      discountTag: string;
+    }> = [];
+
+    for (const itemInput of dto.items) {
+      const recipe =
+        (await (this.recipeRepository as any).findLatestPublicById?.(
+          itemInput.recipeId,
+        )) ?? (await this.recipeRepository.findById(itemInput.recipeId));
+      if (!recipe) {
+        throw new NotFoundException(`食谱不存在或已下架: ${itemInput.recipeId}`);
+      }
+
+      const ingredientIds = Array.from(
+        new Set<string>(
+          (recipe.items ?? [])
+            .map((ri: any) => ri.ingredientId)
+            .filter(Boolean),
+        ),
+      );
+      const ingredients = await this.ingredientRepository.findByIds(
+        ingredientIds,
+      );
+      const ingredientMap = new Map(ingredients.map((i) => [i.id, i]));
+
+      const expectedDailyIntakeG =
+        await this.resolveExpectedDailyIntakeForPricing(
+          {
+            dogId: dto.dogId,
+            items: [
+              {
+                recipeId: itemInput.recipeId,
+                quantityG: itemInput.quantityG,
+                packageCount: itemInput.packageCount,
+                packageSpecG: itemInput.packageSpecG,
+              },
+            ],
+          } as any,
+          dog,
+          recipe,
+        );
+      const fallbackDailyG = Math.max(
+        30,
+        Math.round(
+          itemInput.quantityG / Math.max(1, Number(itemInput.cycleDays) || 7),
+        ),
+      );
+      const effectiveDailyIntakeG =
+        expectedDailyIntakeG && expectedDailyIntakeG > 0
+          ? expectedDailyIntakeG
+          : fallbackDailyG;
+
+      const discountRes = resolveOrderCycleDiscount({
+        cycleDays: itemInput.cycleDays ?? null,
+        quantityG: itemInput.quantityG,
+        packageCount: itemInput.packageCount,
+        packageSpecG: itemInput.packageSpecG,
+        packagePlan: itemInput.packagePlan ?? null,
+        expectedMealsPerDay: dog.mealsPerDay || 2,
+        expectedDailyIntakeG: effectiveDailyIntakeG,
+        minOrderWeightG: globalConfig.minOrderWeightG,
+        globalConfig,
+      });
+
+      const pricingItems = (recipe.items ?? []).map((ri: any) => ({
+        id: ri.id,
+        ingredientId: ri.ingredientId,
+        ingredient: ingredientMap.get(ri.ingredientId),
+        preparationMethod: ri.preparationMethod ?? null,
+        ratioPercent: ri.ratioPercent ?? null,
+        exampleWeight: ri.exampleWeight ?? null,
+        nutrientTargetKey: ri.nutrientTargetKey ?? null,
+        nutrientTargetValue: ri.nutrientTargetValue ?? null,
+        supplementTargets: ri.supplementTargets ?? null,
+      }));
+
+      loadedRecipes.push({
+        input: itemInput,
+        recipe,
+        dailyIntakeG: effectiveDailyIntakeG,
+        pricingRecipe: {
+          id: recipe.recipeId ?? recipe.id,
+          name: recipe.name,
+          productionLossRate: recipe.productionLossRate ?? 1.05,
+          batchLaborHours: recipe.batchLaborHours ?? 2.0,
+          items: pricingItems,
+        },
+        recipeSnapshot: {
+          id: recipe.recipeId ?? recipe.id,
+          recipeId: recipe.recipeId ?? recipe.id,
+          version: recipe.version ?? 1,
+          name: recipe.name,
+          coverImageUrl: recipe.coverImageUrl ?? null,
+          production_loss_rate: recipe.productionLossRate ?? 1.05,
+          energy_density_kcal_per_kg: recipe.energyDensityKcalPerKg ?? 1200,
+          nutrition_standard: recipe.nutritionStandard ?? '',
+          cookingMethod: recipe.cookingMethod ?? null,
+          items: (recipe.items ?? []).map((ri: any) => {
+            const ing = ingredientMap.get(ri.ingredientId);
+            return {
+              id: ri.id,
+              ingredientId: ri.ingredientId,
+              ingredientName: ing?.name ?? '',
+              ingredientType: ing?.type ?? 'FOOD',
+              ratioPercent: ri.ratioPercent ?? null,
+              exampleWeight: ri.exampleWeight ?? null,
+              preparationMethod: ri.preparationMethod ?? null,
+              nutrientTargetKey: ri.nutrientTargetKey ?? null,
+              nutrientTargetValue: ri.nutrientTargetValue ?? null,
+              supplementTargets: ri.supplementTargets ?? null,
+            };
+          }),
+        },
+        discountRate: discountRes.discountRate,
+        discountTag: discountRes.discountTag,
+      });
+    }
+
+    const pricing =
+      await this.pricingService.calculateMultiRecipeFreshFoodPrice({
+        items: loadedRecipes.map((entry) => ({
+          recipe: entry.pricingRecipe,
+          quantityG: entry.input.quantityG,
+          packageCount: entry.input.packageCount,
+          packageSpecG: entry.input.packageSpecG,
+          packagePlan: entry.input.packagePlan,
+          discountRate: entry.discountRate,
+          discountTag: entry.discountTag,
+        })),
+        globalConfig,
+        calculateShippingFee: async (totalWeightWithPackagingG) => {
+          const shippingRes =
+            await this.shippingService.calculateShippingFeePreview({
+              totalWeightG: totalWeightWithPackagingG,
+              shippingTemplateId: globalConfig.defaultShippingTemplateId ?? null,
+            });
+          return shippingRes.amountShipping;
+        },
+      });
+
+    const recipeSnapshots: Record<string, any> = {};
+    for (const entry of loadedRecipes) {
+      recipeSnapshots[entry.input.recipeId] = entry.recipeSnapshot;
+    }
+
+    let snapshotId: string | null = null;
+    if (pricing.minOrderMet) {
+      const snapshot = await this.pricingSnapshotRepository.create({
+        customerId,
+        requestParams: {
+          kind: MULTI_FRESH_FOOD_SNAPSHOT_KIND,
+          dogId: dto.dogId,
+          addressId: dto.addressId ?? null,
+          minOrderMet: true,
+          items: loadedRecipes.map((entry) => ({
+            recipeId: entry.input.recipeId,
+            cycleDays: entry.input.cycleDays ?? null,
+            quantityG: entry.input.quantityG,
+            packageCount: entry.input.packageCount,
+            packageSpecG: entry.input.packageSpecG,
+            dailyIntakeG: entry.dailyIntakeG,
+            packagePlan: entry.input.packagePlan ?? [
+              {
+                packageSpecG: entry.input.packageSpecG,
+                packageCount: entry.input.packageCount,
+              },
+            ],
+          })),
+        },
+        pricingResult: {
+          amountProduct: pricing.amountProduct,
+          amountShipping: pricing.amountShipping,
+          amountTotal: pricing.amountTotal,
+          totalDiscountAmount: pricing.totalDiscountAmount,
+          costBreakdown: {
+            costIngredients: pricing.costIngredients,
+            costPackaging: pricing.costPackaging,
+            costLabor: pricing.costLabor,
+            costOverhead: pricing.costOverhead,
+            totalProductCost: pricing.totalProductCost,
+            ingredientDetails: pricing.ingredientDetails,
+            packagingDetails: pricing.packagingDetails,
+          },
+          recipeSnapshots,
+          items: pricing.items,
+        },
+        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+      });
+      snapshotId = snapshot.id;
+    }
+
+    return {
+      snapshotId,
+      minOrderMet: pricing.minOrderMet,
+      minOrderWeightG: pricing.minOrderWeightG,
+      totalNetFoodWeightG: pricing.totalNetFoodWeightG,
+      amountProduct: pricing.amountProduct,
+      amountShipping: pricing.amountShipping,
+      amountTotal: pricing.amountTotal,
+      totalDiscountAmount: pricing.totalDiscountAmount,
+      items: pricing.items.map((item, idx) => ({
+        recipeId: item.recipeId,
+        recipeName: item.recipeName,
+        coverImageUrl: loadedRecipes[idx]?.recipe?.coverImageUrl ?? null,
+        quantityG: item.quantityG,
+        packageCount: item.packageCount,
+        packageSpecG: item.packageSpecG,
+        dailyIntakeG: loadedRecipes[idx]?.dailyIntakeG ?? 0,
+        discountRate: item.discountRate,
+        discountTag: item.discountTag,
+        itemSubtotal: item.itemSubtotal,
+      })),
+    };
+  }
+
+  /**
+   * 消费 MULTI_FRESH_FOOD 报价快照，单事务创建 1 张 FRESH_FOOD 订单 + N 条 OrderItem。
+   */
+  private async createMultiRecipeOrderFromSnapshot(
+    dto: CreateOrderDraftDto,
+    snapshotId: string,
+    orderId: string,
+    now: Date,
+  ): Promise<Order> {
+    const snapshot = await this.pricingSnapshotRepository.findById(snapshotId);
+    if (!snapshot) {
+      throw new NotFoundException('Pricing snapshot not found or expired');
+    }
+    if (!snapshot.belongsToCustomer(dto.customerId)) {
+      throw new BadRequestException(
+        'Pricing snapshot does not belong to this customer',
+      );
+    }
+    if (!snapshot.canBeUsed()) {
+      throw new BadRequestException(
+        snapshot.used ? 'Pricing snapshot already used' : 'Pricing snapshot has expired',
+      );
+    }
+
+    const { requestParams, pricingResult } = snapshot as any;
+    if (!requestParams?.minOrderMet) {
+      throw new BadRequestException('整单净重未达到起订量，无法下单');
+    }
+    const itemsParam: any[] = Array.isArray(requestParams?.items)
+      ? requestParams.items
+      : [];
+    if (itemsParam.length === 0) {
+      throw new BadRequestException('多食谱价格快照缺少食谱明细');
+    }
+
+    const dogId = String(requestParams.dogId || '');
+    const addressId: string | null =
+      dto.addressId || requestParams.addressId || null;
+
+    if (addressId) {
+      const address = await this.addressRepository.findById(addressId);
+      if (!address) {
+        throw new NotFoundException('Address not found');
+      }
+      if (address.userId !== dto.customerId) {
+        throw new BadRequestException(
+          'Address does not belong to this customer',
+        );
+      }
+    }
+
+    const targetProductionDate =
+      dto.targetProductionDate ?? TimezoneUtil.calculateProductionDate(now);
+    const normalizedNote = this.normalizeOrderNote(dto.customerNote);
+    const recipeSnapshots = (pricingResult?.recipeSnapshots ?? {}) as Record<
+      string,
+      any
+    >;
+
+    const orderItems = itemsParam.map((item) => {
+      const snap = recipeSnapshots[item.recipeId] ?? {
+        id: item.recipeId,
+        name: item.recipeId,
+        items: [],
+      };
+      return new OrderItem(
+        randomUUID(),
+        orderId,
+        dogId || null,
+        snap,
+        Number(item.quantityG),
+        Number(item.packageCount),
+        Number(item.packageSpecG),
+        normalizedNote,
+        Math.max(1, Number(item.dailyIntakeG) || 100),
+        null,
+        null,
+        null,
+        item.packagePlan ?? [
+          {
+            packageSpecG: Number(item.packageSpecG),
+            packageCount: Number(item.packageCount),
+          },
+        ],
+        snap.cookingMethod ?? null,
+        null,
+      );
+    });
+
+    const amountProduct = this.toNumberOrZero(pricingResult?.amountProduct);
+    const amountShipping = this.toNumberOrZero(pricingResult?.amountShipping);
+    const amountTotal = this.toNumberOrZero(pricingResult?.amountTotal);
+    const costBreakdown = pricingResult?.costBreakdown ?? {};
+
+    const pricingBreakdownSnapshot = new PricingBreakdownSnapshot(
+      this.toNumberOrZero(costBreakdown.costIngredients),
+      this.toNumberOrZero(costBreakdown.costPackaging),
+      this.toNumberOrZero(costBreakdown.costLabor),
+      this.toNumberOrZero(costBreakdown.costOverhead),
+      this.toNumberOrZero(costBreakdown.totalProductCost),
+      amountProduct,
+      amountShipping,
+      amountTotal,
+      null,
+      'multiRecipeFreshFood_v1',
+      now,
+      null,
+      Array.isArray(costBreakdown.ingredientDetails)
+        ? costBreakdown.ingredientDetails
+        : [],
+    );
+
+    const order = new Order(
+      orderId,
+      dto.customerId,
+      OrderStatus.INIT,
+      OrderType.FRESH_FOOD,
+      now,
+      targetProductionDate,
+      null,
+      amountProduct,
+      amountShipping,
+      amountTotal,
+      orderItems,
+      undefined,
+      pricingBreakdownSnapshot,
+      dogId || undefined,
+      addressId ?? undefined,
+    );
+
+    await this.orderRepository.save(order);
+    await this.pricingSnapshotRepository.markAsUsed(snapshotId);
+
+    await this.logStatusTransition(
+      order,
+      OrderStatus.INIT,
+      OrderStatus.INIT,
+      'customer',
+      dto.customerId,
+      {
+        source: 'multiFreshFoodSnapshot',
+        snapshotId,
+        itemCount: orderItems.length,
+      },
+    );
+
+    return order;
+  }
+
   private async createTastingPackOrderFromSnapshot(
     dto: CreateOrderDraftDto,
     snapshotId: string,

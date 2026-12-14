@@ -750,22 +750,55 @@ export class StaffProductionService {
     return `${unit.productionBatchId}-${recipeId}`;
   }
 
-  private areAllPackagingUnitsForOrderCompleted(
+  /**
+   * 校验一张订单下的【全部】OrderItem 对应的所有 PackagingUnit 锅次均已 COMPLETED。
+   * 多食谱合并预定的鲜食单会拆成多道食谱锅次（甚至跨批次），必须所有锅全部做完才允许转 FREEZING，
+   * 防止做完第 1 道食谱就提前进入待发货导致漏发。
+   */
+  private async areAllOrderItemsCompletedAcrossBatches(
     order: Order,
-    batch: ProductionBatch | null,
-  ): boolean {
-    if (!batch) return false;
+    currentBatch: ProductionBatch | null,
+  ): Promise<boolean> {
+    const orderItemIds = (order.items || []).map((item) => item.id);
+    if (orderItemIds.length === 0) return false;
+    const orderItemIdSet = new Set(orderItemIds);
 
-    const orderItemIds = new Set((order.items || []).map((item) => item.id));
-    if (orderItemIds.size === 0) return false;
+    const collectUnits = (units: PackagingUnit[]) =>
+      units.filter((packagingUnit) =>
+        (packagingUnit.sourceOrderItemIds || []).some((orderItemId) =>
+          orderItemIdSet.has(orderItemId),
+        ),
+      );
 
-    const relatedUnits = (batch.packagingUnits || []).filter((packagingUnit) =>
-      (packagingUnit.sourceOrderItemIds || []).some((orderItemId) =>
-        orderItemIds.has(orderItemId),
-      ),
-    );
+    let relatedUnits = currentBatch
+      ? collectUnits(currentBatch.packagingUnits || [])
+      : [];
+
+    const coveredItemIds = new Set<string>();
+    for (const u of relatedUnits) {
+      for (const itemId of u.sourceOrderItemIds || []) {
+        if (orderItemIdSet.has(itemId)) coveredItemIds.add(itemId);
+      }
+    }
+
+    // 若当前批次未覆盖该订单的全部明细（如跨批次排产），兜底扫描全部批次
+    if (
+      coveredItemIds.size < orderItemIdSet.size &&
+      typeof this.productionRepository.findAll === 'function'
+    ) {
+      const allBatches = await this.productionRepository.findAll();
+      const allUnits = allBatches.flatMap((b) => b.packagingUnits || []);
+      relatedUnits = collectUnits(allUnits);
+      coveredItemIds.clear();
+      for (const u of relatedUnits) {
+        for (const itemId of u.sourceOrderItemIds || []) {
+          if (orderItemIdSet.has(itemId)) coveredItemIds.add(itemId);
+        }
+      }
+    }
 
     if (relatedUnits.length === 0) return false;
+    if (coveredItemIds.size < orderItemIdSet.size) return false;
 
     return relatedUnits.every(
       (packagingUnit) =>
@@ -876,8 +909,11 @@ export class StaffProductionService {
     const shouldTrigger = unit.uploadPhotos(photoUrls);
     const updated = await this.productionRepository.updatePackagingUnit(unit);
 
-    // Trigger order status transitions on first upload
+    // Trigger order status transitions on first upload (only when ALL order items' pots are completed)
     if (shouldTrigger && unit.sourceOrderItemIds.length > 0) {
+      const currentBatch = await this.productionRepository.findById(
+        unit.productionBatchId,
+      );
       // Get all affected orders from sourceOrderItemIds
       const orderItems = await this.productionRepository.findOrderItemsByIds(
         unit.sourceOrderItemIds,
@@ -903,8 +939,19 @@ export class StaffProductionService {
             continue;
           }
 
-          // Only transition IN_PRODUCTION orders to FREEZING
+          // Only transition IN_PRODUCTION orders to FREEZING when every order item pot is completed
           if (order.status === OrderStatus.IN_PRODUCTION) {
+            const allDone = await this.areAllOrderItemsCompletedAcrossBatches(
+              order,
+              currentBatch,
+            );
+            if (!allDone) {
+              skippedCount++;
+              this.logger.log(
+                `[KitchenService] Order ${orderId} skipped on photo upload (not all order items completed)`,
+              );
+              continue;
+            }
             order.markAsFreezing();
             await this.orderRepository.save(order);
             transitionedCount++;
@@ -1089,7 +1136,11 @@ export class StaffProductionService {
 
           // Transition IN_PRODUCTION orders to FREEZING
           if (order.status === OrderStatus.IN_PRODUCTION) {
-            if (!this.areAllPackagingUnitsForOrderCompleted(order, batch)) {
+            const allDone = await this.areAllOrderItemsCompletedAcrossBatches(
+              order,
+              batch,
+            );
+            if (!allDone) {
               skippedCount++;
               this.logger.log(
                 `[KitchenService] Order ${orderId} skipped (not all packaging units completed)`,

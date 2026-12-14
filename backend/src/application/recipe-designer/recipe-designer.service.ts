@@ -10334,8 +10334,9 @@ export class RecipeDesignerService {
   /**
    * 为 Agent `read_draft` 计算与设计界面「宏量构成」面板完全同口径的实时只读评估结果。
    *
-   * 复用意图：与 `assessLoadedDraft` 走同一条链路（犬用 4-9-4 Atwater 公式 + 补剂有效克重规则），
-   * 不重复查库、不写回草稿、也不受已发布草稿写锁限制；草稿为空或数据不完整时返回 null。
+   * 复用意图：与前端评估走同一引擎（犬用 4-9-4 Atwater 公式 + 补剂有效克重规则 + 仅含参评且 >0g 条目），
+   * 仅传入钙磷比这一条最小目标（Omega-6:Omega-3 由引擎自动附加），真正 0 次额外数据库查询、不计算多余微量项、
+   * 不写回草稿、也不受已发布草稿写锁限制；草稿为空或数据不完整时返回 null。
    */
   async computeDraftPanelAssessmentForAgent(
     draft: any,
@@ -10344,22 +10345,50 @@ export class RecipeDesignerService {
       return null;
     }
     const items = Array.isArray(draft.items) ? draft.items : [];
-    const includedItems = items.filter((item: any) =>
-      this.isItemIncludedInAssessment(item),
+    const activeItems = items.filter(
+      (item: any) =>
+        this.isItemIncludedInAssessment(item) && Number(item?.weightG) > 0,
     );
-    if (includedItems.length === 0) {
+    if (activeItems.length === 0) {
       return null;
     }
     if (
-      includedItems.some(
-        (item: any) => !item?.nutritionFood || item.nutritionFood.nutritionData == null,
+      activeItems.some(
+        (item: any) =>
+          !item?.nutritionFood || item.nutritionFood.nutritionData == null,
       )
     ) {
       return null;
     }
     try {
-      return await this.assessLoadedDraft(draft as DesignRecipeWithItems);
-    } catch {
+      const panelTargets: FediafAssessmentTarget[] = [
+        {
+          nutrientKey: 'calciumPhosphorusRatio',
+          label: '钙磷比',
+          category: 'RATIO',
+          expressionBasis: 'RATIO',
+          calculation: 'RATIO',
+          unit: ':1',
+          minValue: null,
+          maxValue: null,
+          excludeFromAttention: true,
+          fieldPaths: ['minerals.calcium', 'minerals.phosphorus'],
+        },
+      ];
+      return assessRecipeDraft({
+        scenario: draft.fediafDogScenario,
+        targets: panelTargets,
+        items: this.buildAssessmentItems({
+          ...draft,
+          items: activeItems,
+        } as DesignRecipeWithItems),
+      });
+    } catch (error) {
+      this.logger?.warn?.(
+        `[RecipeDesignerService] 计算草稿 ${draft?.id ?? 'unknown'} 只读面板指标失败：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
       return null;
     }
   }
@@ -10705,7 +10734,7 @@ export class RecipeDesignerService {
         const food = foodById.get(nutritionFoodId)!;
         if (food.category === NutritionFoodCategory.SUPPLEMENT) {
           throw new BadRequestException(
-            `「${food.displayNameZh ?? food.name}」是补剂，试算只支持食材；补剂请先加进配方再用 assess 验证`,
+            `「${food.displayNameZh ?? food.name}」是补剂，宏量试算仅支持食材；如需查看当前草稿含补剂的完整热量密度与宏量请读 read_draft 的 panelMetrics，调整补剂请在补剂阶段验证`,
           );
         }
         const profile = this.toNutritionProfile(food.nutritionData);

@@ -197,7 +197,11 @@ describe('RecipeDraftPort.readDraft', () => {
             ingredient: { name: '蛋氨酸锌', type: 'SUPPLEMENT' },
             weightG: 0.1,
             nutritionFoodId: 'nf-zn',
-            nutritionFood: { displayNameZh: '蛋氨酸锌', preparationState: 'CONCENTRATE' },
+            nutritionFood: {
+              displayNameZh: '蛋氨酸锌',
+              preparationState: 'CONCENTRATE',
+              nutritionData: zincCapsuleProfile,
+            },
           },
         ],
       }),
@@ -227,6 +231,9 @@ describe('RecipeDraftPort.readDraft', () => {
     expect(computeDraftPanelAssessmentForAgent).toHaveBeenCalledTimes(1);
     const data = outcome.data as any;
     expect(data.lastAssessment).toBeNull();
+    // 明确暴露 includeInAssessment 与补剂非克单位
+    expect(data.items[0].includeInAssessment).toBe(true);
+    expect(data.items[3].amountUnit).toBe('粒');
     // 有效总重 100.7g（排除无单份克重的 0.1 粒），总热量 127.196 kcal → 1263 kcal/kg
     expect(data.panelMetrics.totalWeightG).toBeCloseTo(100.7, 4);
     expect(data.panelMetrics.energyDensityKcalPerKg).toBeCloseTo(
@@ -234,12 +241,112 @@ describe('RecipeDraftPort.readDraft', () => {
       4,
     );
     expect(Math.round(data.panelMetrics.energyDensityKcalPerKg)).toBe(1263);
+    // moisture.dryMatterPercent 必须保持 null，绝不被 toNumber(null) 污染成 0
+    expect(data.panelMetrics.macros.moisture.dryMatterPercent).toBeNull();
+    // 摘要统一使用有效总重，不再同时输出冲突的 raw 总重「共 101g」
+    expect(outcome.summary).toContain('有效总重 100.7g');
+    expect(outcome.summary).not.toContain('共 101g');
     expect(outcome.summary).toContain('当前面板实算：');
     expect(outcome.summary).toContain('每公斤配方 1263 kcal/kg');
-    expect(outcome.summary).toContain('有效总重 100.7g');
   });
 
-  it('preview_macros 摘要包含每公斤配方与每公斤干物质热量密度', async () => {
+  it('缺失灰分/水分或缺失比值时，panelMetrics 与摘要绝不把 null 错算为 0', async () => {
+    const missingAshProfile = {
+      meta: { rawBasisType: 'PER_100_G' as const },
+      macros: {
+        moisture: null,
+        crudeProtein: 20,
+        crudeFat: 5,
+        ash: null,
+        fiber: 0,
+        carbohydrate: 0,
+        energyKcal: 130,
+      },
+    };
+    const assessment = assessRecipeDraft({
+      scenario: 'ADULT_MER_95',
+      targets: [
+        {
+          nutrientKey: 'calciumPhosphorusRatio',
+          label: '钙磷比',
+          category: 'RATIO',
+          expressionBasis: 'RATIO',
+          calculation: 'RATIO',
+          unit: ':1',
+          minValue: null,
+          maxValue: null,
+          excludeFromAttention: true,
+          fieldPaths: ['minerals.calcium', 'minerals.phosphorus'],
+        },
+      ],
+      items: [
+        {
+          id: 'i-1',
+          name: '缺字段食材',
+          ingredientType: IngredientType.FOOD,
+          weightG: 100,
+          nutritionProfile: missingAshProfile as any,
+        },
+      ],
+    });
+
+    const designer = {
+      getDraft: jest.fn().mockResolvedValue({
+        id: 'draft-missing',
+        name: '缺字段草稿',
+        contentRevision: 1,
+        fediafDogScenario: 'ADULT_MER_95',
+        series: null,
+        totalWeightG: 100,
+        assessmentContentRevision: null,
+        isCompliant: false,
+        items: [
+          {
+            id: 'i-1',
+            ingredient: { name: '缺字段食材', type: 'FOOD' },
+            weightG: 100,
+            nutritionFoodId: 'nf-1',
+            nutritionFood: { displayNameZh: '缺字段食材' },
+          },
+        ],
+      }),
+      computeDraftPanelAssessmentForAgent: jest
+        .fn()
+        .mockResolvedValue(assessment),
+    };
+
+    const port = new RecipeDraftPort(
+      designer as any,
+      {} as any,
+      'draft-missing',
+    );
+    const outcome = await executeTool(
+      'read_draft',
+      {},
+      {
+        port,
+        catalog: {} as any,
+        knowledge: {} as any,
+        onAsk: jest.fn(),
+      },
+    );
+
+    expect(outcome.ok).toBe(true);
+    const pm = (outcome.data as any).panelMetrics;
+    expect(pm.totalEnergyKcal).toBeNull();
+    expect(pm.energyDensityKcalPerKg).toBeNull();
+    expect(pm.dryMatterG).toBeNull();
+    expect(pm.dryMatterEnergyDensityKcalPerKg).toBeNull();
+    expect(pm.macros.crudeProtein.dryMatterPercent).toBeNull();
+    expect(pm.macros.moisture.dryMatterPercent).toBeNull();
+    expect(pm.ratios.calciumPhosphorusRatio).toBeNull();
+    expect(pm.ratios.omega6Omega3Ratio).toBeNull();
+    expect(outcome.summary).not.toContain('0 kcal/kg');
+    expect(outcome.summary).not.toContain('0.00:1');
+    expect(outcome.summary).not.toContain('0.0%DM');
+  });
+
+  it('preview_macros 摘要包含每公斤配方与每公斤干物质热量密度，且 moisture.dryMatterPercent 保持 null', async () => {
     const assessNutritionItemsForAgent = jest.fn().mockResolvedValue({
       contentRevision: 1,
       totalWeightG: 100,
@@ -278,20 +385,25 @@ describe('RecipeDraftPort.readDraft', () => {
     );
 
     expect(outcome.ok).toBe(true);
+    expect((outcome.data as any).macros.moisture.dryMatterPercent).toBeNull();
     expect(outcome.summary).toContain('每公斤配方 1272 kcal/kg');
     expect(outcome.summary).toContain('每公斤干物质 4559 kcal/kg DM');
   });
 
-  it('RecipeDesignerService.computeDraftPanelAssessmentForAgent 对空草稿或缺少营养档案安全返回 null，完整草稿则复用 assessLoadedDraft', async () => {
-    const assessLoadedDraft = jest.fn().mockResolvedValue({
-      totalWeightG: 182.5,
-      totalEnergyKcal: 241.74,
-      energyDensityKcalPerKg: 1324.6,
-    });
+  it('RecipeDesignerService.computeDraftPanelAssessmentForAgent 零 DB 查询，过滤停评与 0g 项，异常时记录 warn 并返回 null', async () => {
+    const warn = jest.fn();
     const fakeService = {
+      logger: { warn },
       isItemIncludedInAssessment: (item: any) =>
         item?.includeInAssessment !== false,
-      assessLoadedDraft,
+      buildAssessmentItems: (draft: any) =>
+        draft.items.map((item: any) => ({
+          id: item.id,
+          name: item.name ?? item.id,
+          ingredientType: item.ingredientType ?? IngredientType.FOOD,
+          weightG: item.weightG,
+          nutritionProfile: item.nutritionFood.nutritionData,
+        })),
     };
 
     const fn =
@@ -299,28 +411,119 @@ describe('RecipeDraftPort.readDraft', () => {
         fakeService,
       );
 
+    // 1) 空草稿 / 全 0g / 全停评 / 有效项缺数据 → 返回 null
     expect(await fn({ fediafDogScenario: 'ADULT_MER_95', items: [] })).toBeNull();
     expect(
       await fn({
         fediafDogScenario: 'ADULT_MER_95',
-        items: [{ id: '1', nutritionFood: { name: '缺数据' } }],
+        items: [{ id: '1', weightG: 0, nutritionFood: { nutritionData: {} } }],
       }),
     ).toBeNull();
-    expect(assessLoadedDraft).not.toHaveBeenCalled();
+    expect(
+      await fn({
+        fediafDogScenario: 'ADULT_MER_95',
+        items: [
+          {
+            id: '1',
+            weightG: 50,
+            includeInAssessment: false,
+            nutritionFood: { nutritionData: {} },
+          },
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      await fn({
+        fediafDogScenario: 'ADULT_MER_95',
+        items: [{ id: '1', weightG: 50, nutritionFood: { name: '缺数据' } }],
+      }),
+    ).toBeNull();
 
-    const fullDraft = {
-      id: 'draft-full',
+    // 2) 含 0g 缺数据占位项 + 停评缺数据项 + 正常食材：过滤后正常算出热密、钙磷比与 Ω6:Ω3
+    const validProfile = {
+      meta: { rawBasisType: 'PER_100_G' as const },
+      macros: {
+        moisture: 70,
+        crudeProtein: 20,
+        crudeFat: 8,
+        ash: 1,
+        fiber: 0,
+        carbohydrate: 1,
+        energyKcal: 160,
+      },
+      minerals: {
+        calcium: 240,
+        phosphorus: 200,
+      },
+      fattyAcids: {
+        linoleicAcid: 1.2,
+        alphaLinolenicAcid: 0.3,
+      },
+    };
+    const res = await fn({
+      id: 'draft-mixed',
       fediafDogScenario: 'ADULT_MER_95',
       items: [
         {
-          id: '1',
+          id: 'placeholder-zero',
+          weightG: 0,
           includeInAssessment: true,
-          nutritionFood: { nutritionData: { macros: { moisture: 70 } } },
+          nutritionFood: { nutritionData: null },
+        },
+        {
+          id: 'excluded-item',
+          weightG: 50,
+          includeInAssessment: false,
+          nutritionFood: { nutritionData: null },
+        },
+        {
+          id: 'meat',
+          name: '测试肉',
+          weightG: 100,
+          includeInAssessment: true,
+          nutritionFood: { nutritionData: validProfile },
         },
       ],
+    });
+    expect(res).not.toBeNull();
+    // 4*20 + 9*8 + 4*1 = 156 kcal/100g → 1560 kcal/kg
+    expect(res!.energyDensityKcalPerKg).toBeCloseTo(1560, 4);
+    expect(
+      res!.groupedEntries.find((e) => e.nutrientKey === 'calciumPhosphorusRatio')
+        ?.currentValue,
+    ).toBeCloseTo(1.2, 4);
+    expect(
+      res!.groupedEntries.find((e) => e.nutrientKey === 'omega6Omega3Ratio')
+        ?.currentValue,
+    ).toBeCloseTo(4.0, 4);
+
+    // 3) 内部抛错时打 warn 并安全降级为 null
+    const throwingService = {
+      ...fakeService,
+      buildAssessmentItems: () => {
+        throw new Error('corrupt item');
+      },
     };
-    const res = await fn(fullDraft);
-    expect(assessLoadedDraft).toHaveBeenCalledWith(fullDraft);
-    expect(res?.energyDensityKcalPerKg).toBeCloseTo(1324.6, 4);
+    const brokenFn =
+      RecipeDesignerService.prototype.computeDraftPanelAssessmentForAgent.bind(
+        throwingService,
+      );
+    expect(
+      await brokenFn({
+        id: 'draft-broken',
+        fediafDogScenario: 'ADULT_MER_95',
+        items: [
+          {
+            id: '1',
+            weightG: 50,
+            includeInAssessment: true,
+            nutritionFood: { nutritionData: validProfile },
+          },
+        ],
+      }),
+    ).toBeNull();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('draft-broken'),
+    );
   });
 });

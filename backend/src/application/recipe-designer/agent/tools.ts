@@ -622,7 +622,8 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
               properties: {
                 nutritionFoodId: {
                   type: 'string',
-                  description: '来自 find_food / match_food_name 的档案 id',
+                  description:
+                    '来自 read_draft / find_food / match_food_name 的档案 id',
                 },
                 weightG: { type: 'number', minimum: 0.1, maximum: 10000 },
               },
@@ -2046,10 +2047,12 @@ function summarizeDraft(summary: {
         ? '上次评估达标'
         : `上次评估未达标${stored.gaps?.length ? `（缺口 ${stored.gaps.length} 项，见 lastAssessment.gaps）` : ''}`
     : '还没评估过';
-  const base = `${summary.name || '未命名'}：${summary.scenario}，${summary.itemCount} 项原料、共 ${Math.round(
-    summary.totalWeightG,
-  )}g；${assessment}`;
   const pm = summary.panelMetrics;
+  const weightLabel =
+    pm && pm.totalWeightG > 0
+      ? `有效总重 ${Number(pm.totalWeightG.toFixed(2))}g`
+      : `共 ${Math.round(summary.totalWeightG)}g`;
+  const base = `${summary.name || '未命名'}：${summary.scenario}，${summary.itemCount} 项原料、${weightLabel}；${assessment}`;
   if (!pm) return base;
   const segments: string[] = [];
   if (pm.energyDensityKcalPerKg != null) {
@@ -2061,9 +2064,6 @@ function summarizeDraft(summary: {
     segments.push(
       `每公斤干物质 ${Math.round(pm.dryMatterEnergyDensityKcalPerKg)} kcal/kg DM`,
     );
-  }
-  if (pm.totalWeightG > 0) {
-    segments.push(`有效总重 ${Number(pm.totalWeightG.toFixed(2))}g`);
   }
   if (pm.totalEnergyKcal != null) {
     segments.push(`总热量 ${pm.totalEnergyKcal.toFixed(1)} kcal`);

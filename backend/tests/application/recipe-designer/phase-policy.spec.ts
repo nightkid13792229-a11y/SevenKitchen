@@ -1,7 +1,11 @@
 import {
+  MAX_PLAN_MACRO_PREVIEWS,
   PHASE_TOOL_BUDGET,
   forceProposeToolFor,
   phaseSystemLine,
+  shouldForceEditAfterPreview,
+  shouldLimitPlanMacroPreview,
+  shouldRejectEmptyDraftPreview,
   toolsForForcedCall,
   toolsForPhase,
 } from '../../../src/application/recipe-designer/agent/phase-policy';
@@ -34,6 +38,52 @@ describe('recipe agent phase policy', () => {
     expect(catalogTools).toContain('propose_plan');
     expect(catalogTools).not.toContain('edit_recipe');
     expect(catalogTools).not.toContain('assess');
+  });
+
+  it('PLAN 阶段的 preview_macros 不受 DESIGN 试算写锁影响，但受单轮 PLAN 试算上限保护', () => {
+    expect(
+      shouldRejectEmptyDraftPreview({
+        phase: 'PLAN',
+        toolName: 'preview_macros',
+        itemsInDraft: 0,
+      }),
+    ).toBe(false);
+    expect(
+      shouldForceEditAfterPreview({
+        phase: 'PLAN',
+        toolName: 'preview_macros',
+        previewsSinceEdit: 99,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldLimitPlanMacroPreview({
+        phase: 'PLAN',
+        toolName: 'preview_macros',
+        planMacroPreviews: MAX_PLAN_MACRO_PREVIEWS - 1,
+      }),
+    ).toBe(false);
+    expect(
+      shouldLimitPlanMacroPreview({
+        phase: 'PLAN',
+        toolName: 'preview_macros',
+        planMacroPreviews: MAX_PLAN_MACRO_PREVIEWS,
+      }),
+    ).toBe(true);
+    expect(
+      shouldLimitPlanMacroPreview({
+        phase: 'DESIGN',
+        toolName: 'preview_macros',
+        planMacroPreviews: MAX_PLAN_MACRO_PREVIEWS + 10,
+      }),
+    ).toBe(false);
+    expect(
+      shouldLimitPlanMacroPreview({
+        phase: 'PLAN',
+        toolName: 'read_draft',
+        planMacroPreviews: MAX_PLAN_MACRO_PREVIEWS + 10,
+      }),
+    ).toBe(false);
   });
 
   it('SELECT exposes propose_selection but still no write tools', () => {

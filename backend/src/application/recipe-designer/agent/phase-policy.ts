@@ -235,6 +235,24 @@ export function toolsForPhase(
  */
 export const MAX_PREVIEWS_BEFORE_EDIT = 3;
 
+/** 方案讨论阶段（PLAN）单轮允许的只读宏量试算上限，防止在开启深度思考时无限扫克数。 */
+export const MAX_PLAN_MACRO_PREVIEWS = 4;
+
+/** 方案讨论阶段试算达到上限后拦截，引导模型直接回复讨论结论或提交方案。 */
+export function shouldLimitPlanMacroPreview(input: {
+  phase: AgentPhase;
+  toolName: string;
+  planMacroPreviews: number;
+  maxPreviews?: number;
+}): boolean {
+  const limit = input.maxPreviews ?? MAX_PLAN_MACRO_PREVIEWS;
+  return (
+    input.phase === 'PLAN' &&
+    input.toolName === 'preview_macros' &&
+    input.planMacroPreviews >= limit
+  );
+}
+
 /** 空草稿上的试算没有意义：直接拒绝，并要求先写配方。 */
 export function shouldRejectEmptyDraftPreview(input: {
   phase: AgentPhase;

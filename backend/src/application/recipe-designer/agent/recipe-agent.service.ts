@@ -62,10 +62,12 @@ import { RecipeDraftPort } from './draft-port';
 import { RecipeCatalogPort } from './catalog-port';
 import { executeTool } from './tools';
 import {
+  MAX_PLAN_MACRO_PREVIEWS,
   PHASE_TOOL_BUDGET,
   forceProposeToolFor,
   phaseSystemLine,
   shouldForceEditAfterPreview,
+  shouldLimitPlanMacroPreview,
   shouldRejectEmptyDraftPreview,
   toolsForForcedCall,
   toolsForPhase,
@@ -2596,6 +2598,8 @@ export class RecipeAgentService implements OnModuleInit {
     let itemsInDraft = draftBefore.items.length;
     /** 连续试算、但一次都没落地的次数。 */
     let previewsSinceEdit = 0;
+    /** 方案讨论阶段（PLAN）本轮已执行的只读宏量试算次数。 */
+    let planMacroPreviews = 0;
     /** 空草稿上被拒绝的试算次数；连着来第二次就强制先写。 */
     let emptyPreviewRejections = 0;
     /** 到上限就强制先把配比写进草稿，而不是继续试算。 */
@@ -3088,6 +3092,17 @@ export class RecipeAgentService implements OnModuleInit {
           if (emptyPreviewRejections >= 2) forceEditRecipe = true;
           pendingEditNudge =
             '草稿还是空的。请先调用 edit_recipe 把初始食材（含克数）写入配方，再用 preview_macros 检查热密与宏量。';
+        } else if (
+          shouldLimitPlanMacroPreview({
+            phase: activePhase,
+            toolName: call.function.name,
+            planMacroPreviews,
+          })
+        ) {
+          outcome = fail(
+            'PLAN_PREVIEW_LIMIT',
+            `方案讨论阶段本轮已完成 ${MAX_PLAN_MACRO_PREVIEWS} 次宏量试算，已足够支撑方向判断；请先直接向营养师说明当前分析与调整思路，或调用 ask / propose_plan，进入配方阶段后再细调克数。`,
+          );
         } else if (findKey && zeroHitQueries.has(findKey)) {
           // 同一条查询已经 0 命中过：不再打后端，直接让模型换词。
           outcome = fail(
@@ -3284,6 +3299,13 @@ export class RecipeAgentService implements OnModuleInit {
           }
 
           if (
+            activePhase === 'PLAN' &&
+            call.function.name === 'preview_macros'
+          ) {
+            planMacroPreviews += 1;
+          }
+
+          if (
             activePhase === 'DESIGN' &&
             (call.function.name === 'preview_assessment' ||
               call.function.name === 'preview_macros')
@@ -3333,7 +3355,8 @@ export class RecipeAgentService implements OnModuleInit {
           call.function.name !== 'read_design_context' &&
           call.function.name !== 'read_draft' &&
           call.function.name !== 'read_order_recipes' &&
-          call.function.name !== 'read_dog_recipe_history'
+          call.function.name !== 'read_dog_recipe_history' &&
+          call.function.name !== 'preview_macros'
         ) {
           consecutiveReadOnlySearches = 0;
         }
@@ -3836,10 +3859,14 @@ export class RecipeAgentService implements OnModuleInit {
             const summary = outcome.ok
               ? `同一份试算我已经跑了 ${MAX_REPEATED_PREVIEWS} 次，结果完全一样：配方没变，再算也不会有新结论。`
               : `试算连续失败 ${MAX_REPEATED_PREVIEWS} 次，报错都一样，再试也是同一个结果。`;
+            const nextStepHint =
+              activePhase === 'PLAN'
+                ? '请直接告诉我下一步讨论方向或方案约束。'
+                : '请直接告诉我下一步改哪一项，或确认这版配方。';
             await this.appendMessage(
               sessionId,
               'ASSISTANT',
-              `${summary}我先停在这里，避免继续空转。请直接告诉我下一步改哪一项，或确认这版配方。`,
+              `${summary}我先停在这里，避免继续空转。${nextStepHint}`,
             );
             await this.markWaiting(sessionId);
             return;

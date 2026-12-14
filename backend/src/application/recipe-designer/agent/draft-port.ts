@@ -72,6 +72,8 @@ export interface DraftSummary {
     type: 'FOOD' | 'SUPPLEMENT' | null;
     foodCategory?: 'EDIBLE_SALT' | 'FUNCTIONAL_OIL' | 'OTHER';
     weightG: number;
+    amountUnit?: string;
+    includeInAssessment: boolean;
     preparationMethod: string | null;
     nutritionFoodId: string | null;
     nutritionProfileName: string | null;
@@ -474,12 +476,15 @@ export class RecipeDraftPort {
           type === 'SUPPLEMENT'
             ? undefined
             : classifyDraftItemFoodCategory(item, name);
+        const amountUnit = resolveDraftItemNonGramUnit(item);
         return {
           itemId: item.id,
           name,
           type,
           ...(foodCategory ? { foodCategory } : {}),
           weightG: Number(item.weightG ?? 0),
+          ...(amountUnit ? { amountUnit } : {}),
+          includeInAssessment: item.includeInAssessment !== false,
           preparationMethod:
             item.preparationMethodLabel ?? item.preparationMethod ?? null,
           nutritionFoodId: item.nutritionFoodId ?? null,
@@ -2065,7 +2070,11 @@ function buildPanelMetricsSnapshot(
     const found = groups.find(
       (entry: any) => String(entry?.nutrientKey ?? entry?.key ?? '') === key,
     );
-    return toNumber(found?.currentValue ?? found?.value);
+    const val = toNumber(found?.currentValue ?? found?.value);
+    if (val === 0 && found?.missingAsZero) {
+      return null;
+    }
+    return val;
   };
   const caP = findRatio('calciumPhosphorusRatio');
   const omega = findRatio('omega6Omega3Ratio');
@@ -2133,7 +2142,37 @@ function buildPanelMetricsSnapshot(
   };
 }
 
+function resolveDraftItemNonGramUnit(item: any): string | undefined {
+  const meta = item?.nutritionFood?.nutritionData?.meta;
+  if (!isRecord(meta)) return undefined;
+  const rawBasisType = meta.rawBasisType;
+  if (typeof meta.amountUnitLabel === 'string' && meta.amountUnitLabel.trim()) {
+    const label = meta.amountUnitLabel.trim();
+    return label.toLowerCase() === 'g' ? undefined : label;
+  }
+  if (rawBasisType === 'PER_SERVING') {
+    if (
+      typeof meta.servingUnitLabel === 'string' &&
+      meta.servingUnitLabel.trim()
+    ) {
+      const label = meta.servingUnitLabel.trim();
+      return label.toLowerCase() === 'g' ? undefined : label;
+    }
+    return '份';
+  }
+  if (rawBasisType === 'PER_1_ML' || rawBasisType === 'PER_100_ML') {
+    return 'ml';
+  }
+  return undefined;
+}
+
 function toNumber(value: unknown): number | null {
+  if (value === null || value === undefined || typeof value === 'boolean') {
+    return null;
+  }
+  if (typeof value === 'string' && value.trim() === '') {
+    return null;
+  }
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 }

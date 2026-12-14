@@ -184,7 +184,9 @@ const mealsPerDay = computed(() =>
 const dailyEnergyKcal = computed(() => {
   const dog = selectedDog.value;
   if (!dog) return 600;
-  const cached = Number(dog.dailyEnergyKcal || dog.recommendedDailyKcal || 0);
+  const cached = Number(
+    dog.cachedTargetFoodKcal || dog.dailyEnergyKcal || dog.recommendedDailyKcal || 0,
+  );
   if (cached > 0) return Math.round(cached);
   const weightKg = Number(dog.currentWeightKg || 10);
   const rer = 70 * Math.pow(Math.max(0.5, weightKg), 0.75);
@@ -232,7 +234,7 @@ function recomputeAllRowWeights() {
   });
 }
 
-async function refreshQuote() {
+async function refreshQuote(allowResync = true) {
   if (!selectedDogId.value || recipeRows.value.length === 0) {
     quoteResult.value = null;
     return;
@@ -253,6 +255,30 @@ async function refreshQuote() {
       })),
     });
     if (res.code === 0 && res.data) {
+      if (allowResync && Array.isArray(res.data.items)) {
+        let needsResync = false;
+        const meals = mealsPerDay.value;
+        for (const quoted of res.data.items) {
+          const row = recipeRows.value.find((r) => r.recipeId === quoted.recipeId);
+          if (!row || !quoted.dailyIntakeG || quoted.dailyIntakeG <= 0) continue;
+          const authoritativeSpecG = Math.max(
+            50,
+            Math.round(quoted.dailyIntakeG / meals),
+          );
+          if (Math.abs(authoritativeSpecG - row.packageSpecG) > 2) {
+            row.dailyIntakeG = Math.round(quoted.dailyIntakeG);
+            row.packageSpecG = authoritativeSpecG;
+            row.packageCount = row.cycleDays * meals;
+            row.quantityG = row.packageSpecG * row.packageCount;
+            needsResync = true;
+          }
+        }
+        if (needsResync) {
+          quoting.value = false;
+          await refreshQuote(false);
+          return;
+        }
+      }
       quoteResult.value = res.data;
     } else {
       quoteResult.value = null;

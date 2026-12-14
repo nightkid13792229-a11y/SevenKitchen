@@ -1734,10 +1734,10 @@ export class OrderService {
 
     for (const itemInput of dto.items) {
       const recipe =
-        (await (this.recipeRepository as any).findLatestPublicById?.(
+        await (this.recipeRepository as any).findLatestPublicById?.(
           itemInput.recipeId,
-        )) ?? (await this.recipeRepository.findById(itemInput.recipeId));
-      if (!recipe) {
+        );
+      if (!recipe || (recipe as any).isCustomRecipe) {
         throw new NotFoundException(`食谱不存在或已下架: ${itemInput.recipeId}`);
       }
 
@@ -1752,6 +1752,11 @@ export class OrderService {
         ingredientIds,
       );
       const ingredientMap = new Map(ingredients.map((i) => [i.id, i]));
+      const prepMethodMap = this.prisma
+        ? await this.loadPreparationMethodNameMap(
+            (recipe.items ?? []).map((ri: any) => ri.preparationMethod),
+          )
+        : new Map<string, string>();
 
       const expectedDailyIntakeG =
         await this.resolveExpectedDailyIntakeForPricing(
@@ -1804,6 +1809,12 @@ export class OrderService {
         supplementTargets: ri.supplementTargets ?? null,
       }));
 
+      const productionSnapshot = buildProductionRecipeSnapshot({
+        recipe,
+        ingredientMap,
+        prepMethodMap,
+      });
+
       loadedRecipes.push({
         input: itemInput,
         recipe,
@@ -1816,30 +1827,10 @@ export class OrderService {
           items: pricingItems,
         },
         recipeSnapshot: {
-          id: recipe.recipeId ?? recipe.id,
+          ...productionSnapshot,
           recipeId: recipe.recipeId ?? recipe.id,
-          version: recipe.version ?? 1,
-          name: recipe.name,
           coverImageUrl: recipe.coverImageUrl ?? null,
-          production_loss_rate: recipe.productionLossRate ?? 1.05,
-          energy_density_kcal_per_kg: recipe.energyDensityKcalPerKg ?? 1200,
-          nutrition_standard: recipe.nutritionStandard ?? '',
           cookingMethod: recipe.cookingMethod ?? null,
-          items: (recipe.items ?? []).map((ri: any) => {
-            const ing = ingredientMap.get(ri.ingredientId);
-            return {
-              id: ri.id,
-              ingredientId: ri.ingredientId,
-              ingredientName: ing?.name ?? '',
-              ingredientType: ing?.type ?? 'FOOD',
-              ratioPercent: ri.ratioPercent ?? null,
-              exampleWeight: ri.exampleWeight ?? null,
-              preparationMethod: ri.preparationMethod ?? null,
-              nutrientTargetKey: ri.nutrientTargetKey ?? null,
-              nutrientTargetValue: ri.nutrientTargetValue ?? null,
-              supplementTargets: ri.supplementTargets ?? null,
-            };
-          }),
         },
         discountRate: discountRes.discountRate,
         discountTag: discountRes.discountTag,
@@ -2166,13 +2157,6 @@ export class OrderService {
         estimate.estimatedShippingDate,
       );
       targetProductionDate = estimate.targetProductionDate;
-
-      await this.tastingRecipeBagStockService.reserveAndRecordShortfall({
-        orderId,
-        recipeIds,
-        sets,
-        operatorId: dto.customerId,
-      });
     } else if (this.tastingPackStockService) {
       await this.tastingPackStockService.reserveForOrder({
         tastingPackId,
@@ -2255,7 +2239,31 @@ export class OrderService {
       );
       order.promisedShippingDate = promisedShippingDate;
 
+      // 先落库 order 再写 tasting_order_bag_allocation（外键引用 "order"("id")），
+      // 并根据加锁后真实的缺口结果校准 targetProductionDate / promisedShippingDate。
       await this.orderRepository.save(order);
+
+      if (this.tastingRecipeBagStockService) {
+        const reserveResult =
+          await this.tastingRecipeBagStockService.reserveAndRecordShortfall({
+            orderId,
+            recipeIds,
+            sets,
+            operatorId: dto.customerId,
+          });
+        if (reserveResult.hasShortfall && !order.targetProductionDate) {
+          const fallbackProdDate = TimezoneUtil.calculateProductionDate(
+            new Date(),
+          );
+          const fallbackShipDate = new Date(
+            fallbackProdDate.getTime() + 86400 * 1000,
+          );
+          order.targetProductionDate = fallbackProdDate;
+          order.promisedShippingDate = fallbackShipDate;
+          await this.orderRepository.save(order);
+        }
+      }
+
       await this.pricingSnapshotRepository.markAsUsed(snapshotId);
 
       await this.logStatusTransition(
@@ -5295,14 +5303,6 @@ export class OrderService {
         estimate.estimatedShippingDate,
       );
       targetProductionDate = estimate.targetProductionDate;
-
-      await this.tastingRecipeBagStockService.reserveAndRecordShortfall({
-        orderId: reshipOrderId,
-        recipeIds: dishRecipeIds,
-        sets,
-        reason: 'RESHIP_RESERVE',
-        operatorId: actorId,
-      });
     } else if (this.tastingPackStockService) {
       const reservation = await this.tastingPackStockService.reserveForOrder({
         tastingPackId: sourceItem.tastingPackId,
@@ -5380,6 +5380,26 @@ export class OrderService {
           );
         }
         throw saveError;
+      }
+
+      // 先落库 reshipOrder 再写 tasting_order_bag_allocation（外键约束），并根据加锁结果校准 ETA
+      if (this.tastingRecipeBagStockService && dishRecipeIds.length > 0) {
+        const reserveResult =
+          await this.tastingRecipeBagStockService.reserveAndRecordShortfall({
+            orderId: reshipOrderId,
+            recipeIds: dishRecipeIds,
+            sets,
+            reason: 'RESHIP_RESERVE',
+            operatorId: actorId,
+          });
+        if (reserveResult.hasShortfall && !reshipOrder.targetProductionDate) {
+          const fallbackProdDate = TimezoneUtil.calculateProductionDate(now);
+          reshipOrder.targetProductionDate = fallbackProdDate;
+          reshipOrder.promisedShippingDate = new Date(
+            fallbackProdDate.getTime() + 86400 * 1000,
+          );
+          await this.orderRepository.save(reshipOrder);
+        }
       }
 
       // 原单还在售后中（顾客申请过售后）时，这次补发就是它的处理结果：

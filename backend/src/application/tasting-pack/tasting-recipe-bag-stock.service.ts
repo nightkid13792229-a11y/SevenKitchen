@@ -367,7 +367,9 @@ export class TastingRecipeBagStockService
         where: {
           recipeId: params.recipeId,
           pendingProductionBags: { gt: 0 },
-          order: { status: { notIn: ['CANCELLED'] as any } },
+          order: {
+            status: { in: ['PAID', 'PURCHASING', 'IN_PRODUCTION'] as any },
+          },
         },
         orderBy: { createdAt: 'asc' },
       });

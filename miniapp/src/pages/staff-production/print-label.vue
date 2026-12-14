@@ -477,12 +477,17 @@ function initializeTastingPackLabels(taskData: any) {
   const day = String(now.getDate()).padStart(2, '0');
   const today = `${year}-${month}-${day}`;
 
-  const bagWeightG = Number(taskData.stockPortionPlan?.bagWeightG || 100);
+  const bagWeightG = Number(
+    taskData.stockPortionPlan?.packageSpecG ||
+      taskData.stockPortionPlan?.bagWeightG ||
+      100,
+  );
   const bagCount = Math.max(
     1,
     Math.floor(
       Number(
         taskData.actualBags ||
+          taskData.stockPortionPlan?.packageCount ||
           taskData.stockPortionPlan?.bagCount ||
           Math.round(Number(taskData.totalProductionG || 4000) / bagWeightG) ||
           40,

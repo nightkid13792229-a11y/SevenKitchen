@@ -11,12 +11,13 @@ describe('AdminWeb TastingPack index.vue & Stock.vue (Task 8)', () => {
     expect(indexSrc).not.toContain('name="plans"');
   });
 
-  it('Stock.vue 按单道食谱展示 100g 试吃袋可用/锁定/在途40袋、流水、盘点调整与主动做40袋，无旧批次 FEFO 噪音', () => {
+  it('Stock.vue 按单道食谱展示 100g 试吃袋可用/锁定/在途、流水、盘点调整与按配置主动备货，无旧批次 FEFO 噪音', () => {
     expect(stockSrc).toContain('listRecipeBagStocks');
     expect(stockSrc).toContain('listRecipeBagLedger');
     expect(stockSrc).toContain('adjustRecipeBagStock');
     expect(stockSrc).toContain('triggerRecipeBagProduction');
-    expect(stockSrc).toContain('主动做 40 袋');
+    expect(stockSrc).toContain('autoProduceBags');
+    expect(stockSrc).toContain('主动做 {{ autoProduceBags }} 袋');
     expect(stockSrc).not.toContain('expirySweep');
     expect(stockSrc).not.toContain('先到期先出');
   });

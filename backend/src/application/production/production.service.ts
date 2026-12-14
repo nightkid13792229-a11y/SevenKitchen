@@ -140,8 +140,9 @@ export class ProductionService {
       where: {
         targetDate: { gte: gateStart, lte: gateEnd },
         kind: 'ORDER_DEMAND' as any,
+        sourceTastingPackPlanId: null,
       },
-      select: { id: true, status: true },
+      select: { id: true, status: true, sourceTastingPackPlanId: true },
     });
 
     if (dto.force) {

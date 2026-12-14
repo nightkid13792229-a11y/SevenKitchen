@@ -61,7 +61,7 @@ describe('试吃装 · 列表页与详情页（16:9 封面、纯预计发货日�
 describe('试吃装 · 结算页（stockBuy 模式）', () => {
   const source = read('src/pages/checkout/index.vue');
 
-  it('识别试吃装订单、展示预计发货日、不要求选制作日与狗狗', () => {
+  it('识别试吃装订单、展示预计发货日、不要求选制作日与狗狗，且不含现货噪音', () => {
     expect(source).toContain("orderConfig.value.orderKind === 'TASTING_PACK'");
     expect(source).toContain('isStockOrder');
     expect(source).toContain('estimatedShippingDate');
@@ -70,6 +70,8 @@ describe('试吃装 · 结算页（stockBuy 模式）', () => {
     expect(source).toContain('v-if="!isStockOrder" class="info-card dog-info-card"');
     expect(source).toContain('v-if="!isStockOrder" class="info-card requirement-card"');
     expect(source).toContain('可申请全额退款，或联系客服补发');
+    expect(source).not.toContain('现货商品');
+    expect(source).not.toContain('已在库冷冻保存');
   });
 });
 

@@ -42,18 +42,18 @@
       </view>
     </view>
 
-    <!-- 现货：不排产，只说明发货节奏 -->
+    <!-- 试吃装：不选制作日，仅展示干净的预计发货时间 -->
     <view v-if="isStockOrder" class="section production-date-section">
       <view class="section-title">
-        <text class="title-text">发货</text>
+        <text class="title-text">发货时间</text>
       </view>
       <view class="date-display-button">
-        <text class="date-label">现货商品</text>
-        <text class="date-value">付款后尽快发出</text>
-        <text class="auto-tag">已在库冷冻保存</text>
+        <text class="date-label">预计发出</text>
+        <text class="date-value">{{ stockShippingEtaText }}</text>
+        <text class="auto-tag">冷链合箱</text>
       </view>
       <view class="date-tips">
-        <text class="tip-text">现货为提前做好的冷冻成品，无需等待制作与排产</text>
+        <text class="tip-text">每道食谱 100g 独立真空冷冻封装，顺丰冷链一次发出</text>
       </view>
     </view>
 

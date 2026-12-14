@@ -346,9 +346,11 @@ const isTastingTask = (task: any) =>
 
 const formatTastingPortionText = (task: any) => {
   const plan = task?.stockPortionPlan;
-  const weightG = Number(plan?.bagWeightG || 100);
+  const weightG = Number(plan?.packageSpecG || plan?.bagWeightG || 100);
   const bagCount = Number(
-    plan?.bagCount || Math.max(1, Math.round(Number(task?.totalProductionG || 4000) / weightG)),
+    plan?.packageCount ||
+      plan?.bagCount ||
+      Math.max(1, Math.round(Number(task?.totalProductionG || 4000) / weightG)),
   );
   return `${weightG}g × ${bagCount} 袋（入库免备料拍照）`;
 };

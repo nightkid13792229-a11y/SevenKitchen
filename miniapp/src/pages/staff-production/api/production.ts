@@ -101,7 +101,12 @@ export function getPackagingUnits(params: {
       status: 'PENDING' | 'IN_PROGRESS' | 'COMPLETED';
       batchSource?: 'ORDER' | 'STOCK';
       isTastingPackTask?: boolean;
-      stockPortionPlan?: { bagWeightG: number; bagCount: number } | null;
+      stockPortionPlan?: {
+        packageSpecG: number;
+        packageCount: number;
+        bagWeightG?: number;
+        bagCount?: number;
+      } | null;
       requiresPrepPhotos?: boolean;
       orderItems: Array<{
         orderId: string;

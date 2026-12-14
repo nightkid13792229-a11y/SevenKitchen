@@ -32,10 +32,12 @@ describe('试吃装 · 员工端厨房生产（试吃装制作单 · 100g×40袋
   const listSource = read('src/pages/staff-production/index.vue');
   const detailSource = read('src/pages/staff-production/detail.vue');
 
-  it('production API 支持 actualBags 与 isTastingPackTask / stockPortionPlan / requiresPrepPhotos 字段', () => {
+  it('production API 支持 actualBags 与 isTastingPackTask / stockPortionPlan（packageSpecG/packageCount）/ requiresPrepPhotos 字段', () => {
     expect(apiSource).toContain('actualBags?: number');
     expect(apiSource).toContain('isTastingPackTask');
     expect(apiSource).toContain('stockPortionPlan');
+    expect(apiSource).toContain('packageSpecG: number');
+    expect(apiSource).toContain('packageCount: number');
     expect(apiSource).toContain('requiresPrepPhotos');
   });
 

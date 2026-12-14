@@ -35,7 +35,7 @@
         <view v-if="isTastingPackTask" class="info-row">
           <text class="label">分装计划：</text>
           <text class="value tasting-spec-text">
-            {{ stockPortionPlan?.bagWeightG || 100 }}g × {{ stockPortionPlan?.bagCount || 40 }} 袋（完工自动入试吃袋库存）
+            {{ stockPortionPlan?.packageSpecG || 100 }}g × {{ stockPortionPlan?.packageCount || 40 }} 袋（完工自动入试吃袋库存）
           </text>
         </view>
         <view v-else class="info-row">
@@ -61,7 +61,7 @@
         <view class="section-title">试吃装分装计划</view>
         <view class="tasting-portion-summary">
           <text class="tasting-portion-main">
-            {{ stockPortionPlan?.bagWeightG || 100 }}g / 袋 × {{ stockPortionPlan?.bagCount || 40 }} 袋
+            {{ stockPortionPlan?.packageSpecG || 100 }}g / 袋 × {{ stockPortionPlan?.packageCount || 40 }} 袋
           </text>
           <text class="tasting-portion-sub">
             无需区分顾客与狗狗；成品按 100g 独立真空袋分装，完工后自动入试吃袋库存并唤醒待发试吃订单。
@@ -689,23 +689,30 @@ const requiresPrepPhotos = computed<boolean>(
   () => taskDetail.value?.requiresPrepPhotos !== false && !isTastingPackTask.value,
 );
 
-const stockPortionPlan = computed<{ bagWeightG: number; bagCount: number } | null>(() => {
+const stockPortionPlan = computed<{ packageSpecG: number; packageCount: number } | null>(() => {
   if (!isTastingPackTask.value) return null;
-  if (taskDetail.value?.stockPortionPlan) {
-    return taskDetail.value.stockPortionPlan;
+  const raw = taskDetail.value?.stockPortionPlan as any;
+  if (raw) {
+    const packageSpecG = Number(raw.packageSpecG || raw.bagWeightG || 100);
+    const packageCount = Number(
+      raw.packageCount ||
+        raw.bagCount ||
+        Math.max(1, Math.round(Number(taskDetail.value?.totalProductionG || 4000) / packageSpecG)),
+    );
+    return { packageSpecG, packageCount };
   }
-  const bagWeightG = 100;
-  const bagCount = Math.max(
+  const packageSpecG = 100;
+  const packageCount = Math.max(
     1,
-    Math.round(Number(taskDetail.value?.totalProductionG || 4000) / bagWeightG),
+    Math.round(Number(taskDetail.value?.totalProductionG || 4000) / packageSpecG),
   );
-  return { bagWeightG, bagCount };
+  return { packageSpecG, packageCount };
 });
 
 const parsedActualBags = computed<number>(() => {
   const n = Math.floor(Number(actualBagsInput.value));
   if (Number.isFinite(n) && n > 0) return n;
-  return stockPortionPlan.value?.bagCount || 40;
+  return stockPortionPlan.value?.packageCount || 40;
 });
 
 const hasRequiredPhotos = computed<boolean>(() => {
@@ -849,9 +856,11 @@ async function loadTaskDetail() {
     taskDetail.value = task;
     uploadedPhotos.value = task.photosRaw || [];
     if (task.isTastingPackTask || task.batchSource === 'STOCK') {
+      const rawPlan = task.stockPortionPlan as any;
+      const specG = Number(rawPlan?.packageSpecG || rawPlan?.bagWeightG || 100);
       const planned =
-        task.stockPortionPlan?.bagCount ||
-        Math.max(1, Math.round(Number(task.totalProductionG || 4000) / 100));
+        Number(rawPlan?.packageCount || rawPlan?.bagCount || 0) ||
+        Math.max(1, Math.round(Number(task.totalProductionG || 4000) / specG));
       actualBagsInput.value = String(planned);
     }
   } catch (error: any) {

@@ -1489,6 +1489,19 @@ export class OrdersController {
             where: {
               recipeId: { in: recipeIds },
               status: 'PUBLIC' as any,
+              isCustomRecipe: false,
+              OR: [
+                { seriesId: null },
+                {
+                  series: {
+                    is: {
+                      businessStatus: 'PUBLIC' as any,
+                      status: 'ACTIVE' as any,
+                      deletedAt: null,
+                    },
+                  },
+                },
+              ],
             },
             orderBy: { version: 'desc' },
             select: {

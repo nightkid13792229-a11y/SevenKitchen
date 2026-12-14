@@ -107,7 +107,7 @@
               :loading="producingId === row.recipeId"
               @click="handleProduce(row)"
             >
-              主动做 40 袋
+              主动做 {{ autoProduceBags }} 袋
             </el-button>
           </template>
         </el-table-column>
@@ -192,6 +192,7 @@ const errorMessage = ref('');
 const stocks = ref<RecipeBagStockRow[]>([]);
 const ledger = ref<RecipeBagLedgerRow[]>([]);
 const producingId = ref<string | null>(null);
+const autoProduceBags = ref<number>(40);
 
 const adjustVisible = ref(false);
 const adjusting = ref(false);
@@ -202,12 +203,16 @@ async function loadAll() {
   loading.value = true;
   errorMessage.value = '';
   try {
-    const [stockRes, ledgerRes] = await Promise.all([
+    const [stockRes, ledgerRes, configRes] = await Promise.all([
       tastingPackApi.listRecipeBagStocks(),
       tastingPackApi.listRecipeBagLedger({ limit: 50 }),
+      tastingPackApi.getConfig().catch(() => null),
     ]);
     stocks.value = stockRes.items || [];
     ledger.value = ledgerRes.items || [];
+    if (configRes?.autoProduceBags && configRes.autoProduceBags > 0) {
+      autoProduceBags.value = configRes.autoProduceBags;
+    }
   } catch (error: any) {
     errorMessage.value = error?.message || '读取 100g 试吃袋库存失败';
   } finally {
@@ -248,10 +253,11 @@ async function submitAdjust() {
 }
 
 async function handleProduce(row: RecipeBagStockRow) {
+  const bags = autoProduceBags.value || 40;
   try {
     await ElMessageBox.confirm(
-      `确定为「${row.recipeName}」主动发起 40 袋（4,000g）试吃装制作吗？系统将自动合并进当日「试吃装采购」清单，采购完成后自动出厨房制作单。`,
-      '主动做 40 袋',
+      `确定为「${row.recipeName}」主动发起 ${bags} 袋（${(bags * 100).toLocaleString()}g）试吃装制作吗？系统将自动合并进当日「试吃装采购」清单，采购完成后自动出厨房制作单。`,
+      `主动做 ${bags} 袋`,
       { type: 'info' },
     );
   } catch {
@@ -261,7 +267,7 @@ async function handleProduce(row: RecipeBagStockRow) {
   producingId.value = row.recipeId;
   try {
     const res = await tastingPackApi.triggerRecipeBagProduction(row.recipeId, {
-      bags: 40,
+      bags,
     });
     ElMessage.success(
       `已创建试吃备货单 ${res.planNo}（${res.plannedBags} 袋，预计制作日 ${res.plannedDate}）`,

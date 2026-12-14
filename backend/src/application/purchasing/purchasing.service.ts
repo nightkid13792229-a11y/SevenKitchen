@@ -2456,29 +2456,14 @@ export class PurchasingService {
     const startOfDay = new Date(`${params.targetDate}T00:00:00+08:00`);
     const endOfDay = new Date(`${params.targetDate}T23:59:59.999+08:00`);
 
-    const existing = await this.prisma.purchaseList.findFirst({
-      where: {
-        kind: PurchaseListKind.ORDER_DEMAND as any,
-        status: PurchaseListStatus.PENDING as any,
-        sourceTastingPackPlanId: { not: null },
-        targetDate: { gte: startOfDay, lte: endOfDay },
-      },
-      include: { items: true },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    if (!existing) {
-      const created = await this.generatePurchaseListFromTastingPackPlan(params);
-      return { id: created.id, merged: false };
-    }
-
     const details = params.ingredientDetails || [];
     const ingredientIds = Array.from(
       new Set(details.map((d) => d.ingredientId).filter(Boolean)),
     );
-    const ingredients = await this.ingredientRepository.findByIds(
-      ingredientIds as string[],
-    );
+    const ingredients =
+      ingredientIds.length > 0
+        ? await this.ingredientRepository.findByIds(ingredientIds as string[])
+        : [];
     const ingredientLookup = new Map(ingredients.map((i) => [i.id, i]));
     const requirements = this.buildRequirementsFromIngredientDetails(
       details,
@@ -2493,13 +2478,34 @@ export class PurchasingService {
       ingredientLookup,
     );
 
-    const existingByIngredient = new Map<string, any>(
-      existing.items.map((item) => [item.ingredientId, item]),
-    );
-    let addedCost = 0;
-    let addedCount = 0;
+    const mergeResult = await this.prisma.$transaction(async (tx) => {
+      // 同日试吃装采购清单按 targetDate 串行化：防并发多食谱缺货同时建出两张试吃装采购单或丢增量
+      if (typeof (tx as any).$executeRaw === 'function') {
+        await (tx as any).$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`tasting_purchase_list:${params.targetDate}`}))`;
+      }
 
-    await this.prisma.$transaction(async (tx) => {
+      const existing = await (tx.purchaseList ?? this.prisma.purchaseList).findFirst({
+        where: {
+          kind: PurchaseListKind.ORDER_DEMAND as any,
+          status: PurchaseListStatus.PENDING as any,
+          sourceTastingPackPlanId: { not: null },
+          targetDate: { gte: startOfDay, lte: endOfDay },
+        },
+        include: { items: true },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      if (!existing) {
+        const created = await this.generatePurchaseListFromTastingPackPlan(params);
+        return { id: created.id, merged: false };
+      }
+
+      const existingByIngredient = new Map<string, any>(
+        existing.items.map((item) => [item.ingredientId, item]),
+      );
+      let addedCost = 0;
+      let addedCount = 0;
+
       for (const req of purchaseRequirements) {
         const match = existingByIngredient.get(req.ingredientId);
         addedCost += req.estimatedCost;
@@ -2545,6 +2551,7 @@ export class PurchasingService {
               purchaseChannel: req.purchaseChannel ?? null,
               productModel: req.productModel ?? null,
               displayUnit: req.displayUnit ?? null,
+              ...this.getSupplementNoPurchaseDefaults(req.type),
             },
           });
           addedCount += 1;
@@ -2558,12 +2565,16 @@ export class PurchasingService {
           totalEstimatedCost: Number(existing.totalEstimatedCost) + addedCost,
         },
       });
+
+      return { id: existing.id, merged: true };
     });
 
-    this.logger.log(
-      `[TastingPackPlan] 备货单 ${params.planId} 合并进同日试吃装采购清单 ${existing.id}`,
-    );
-    return { id: existing.id, merged: true };
+    if (mergeResult.merged) {
+      this.logger.log(
+        `[TastingPackPlan] 备货单 ${params.planId} 合并进同日试吃装采购清单 ${mergeResult.id}`,
+      );
+    }
+    return mergeResult;
   }
 
   /**

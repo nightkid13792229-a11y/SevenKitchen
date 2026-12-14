@@ -2,7 +2,7 @@
 
 **日期**：2026-11-09
 **状态**：方向已确认；v1.1 已按独立审查修正
-**实施计划**：[2026-11-09-kb-minimal-library.md](../superpowers/plans/2026-11-09-kb-minimal-library.md)
+**实施计划**：[2026-11-09-kb-minimal-library.md](../_archive/superpowers/plans/2026-11-09-kb-minimal-library.md)
 **评审报告**：[2026-11-09-knowledge-base-agent-service-review.md](2026-11-09-knowledge-base-agent-service-review.md)
 **一句话**：知识库只做图书馆——藏书、编目、索引、借阅；不做临床判断；一个语料、一个服务入口；物种/分期只做检索提示，不做硬门禁。
 

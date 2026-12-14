@@ -123,6 +123,7 @@
               <view class="task-header" @tap="viewDetails(task)">
                 <view class="recipe-title">
                   <text class="recipe-name">{{ task.recipeName }} v{{ task.recipeVersion }}</text>
+                  <text v-if="isTastingTask(task)" class="tasting-badge">试吃装制作单</text>
                   <text
                     v-if="isCarryoverTask(task) || isOverdueTask(task)"
                     class="carryover-badge"
@@ -141,7 +142,11 @@
                 <text class="label">制作数量：</text>
                 <text class="value">{{ formatWeightG(task.totalProductionG) }}</text>
               </view>
-              <view class="info-row">
+              <view v-if="isTastingTask(task)" class="info-row">
+                <text class="label">试吃分装：</text>
+                <text class="value tasting-spec-text">{{ formatTastingPortionText(task) }}</text>
+              </view>
+              <view v-else class="info-row">
                 <text class="label">关联订单：</text>
                 <text class="value">{{ orderSummary(task) }}</text>
               </view>
@@ -335,6 +340,18 @@ const hasAnyNote = (task: any) =>
   (task?.orderItems || []).some((item: any) => Boolean(item?.customerNote));
 const hasAllergyNote = (task: any) =>
   (task?.orderItems || []).some((item: any) => hasAllergyText(item?.customerNote));
+
+const isTastingTask = (task: any) =>
+  Boolean(task?.isTastingPackTask || task?.batchSource === 'STOCK');
+
+const formatTastingPortionText = (task: any) => {
+  const plan = task?.stockPortionPlan;
+  const weightG = Number(plan?.bagWeightG || 100);
+  const bagCount = Number(
+    plan?.bagCount || Math.max(1, Math.round(Number(task?.totalProductionG || 4000) / weightG)),
+  );
+  return `${weightG}g × ${bagCount} 袋（入库免备料拍照）`;
+};
 
 const orderSummary = (task: any) => {
   const items = task?.orderItems || [];
@@ -1017,6 +1034,22 @@ const handleDelete = async (task: any) => {
   background-color: #f6efe0;
   border-radius: 6rpx;
   white-space: nowrap;
+}
+
+.tasting-badge {
+  padding: 4rpx 14rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #7a5c28;
+  background-color: #f6efe0;
+  border: 1rpx solid #e8d5b0;
+  border-radius: 999rpx;
+  white-space: nowrap;
+}
+
+.tasting-spec-text {
+  color: #7a5c28;
+  font-weight: 600;
 }
 
 .allergy-badge {

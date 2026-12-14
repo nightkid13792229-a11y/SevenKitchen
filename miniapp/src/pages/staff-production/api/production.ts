@@ -18,6 +18,7 @@ export type CompleteProductionTaskPayload = {
   surplusG?: number;
   shortageG?: number;
   resultPhotoUrls?: string[];
+  actualBags?: number;
 };
 
 // ==========================================
@@ -98,6 +99,10 @@ export function getPackagingUnits(params: {
       recipeVersion: number;
       totalProductionG: number;
       status: 'PENDING' | 'IN_PROGRESS' | 'COMPLETED';
+      batchSource?: 'ORDER' | 'STOCK';
+      isTastingPackTask?: boolean;
+      stockPortionPlan?: { bagWeightG: number; bagCount: number } | null;
+      requiresPrepPhotos?: boolean;
       orderItems: Array<{
         orderId: string;
         orderItemId: string;

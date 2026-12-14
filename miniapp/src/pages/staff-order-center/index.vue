@@ -51,6 +51,19 @@
       </view>
     </scroll-view>
 
+    <!-- 鲜食子筛选（常规鲜食 / 试吃装）：在「全部」或「鲜食」下可见 -->
+    <view v-if="type === '' || type === 'FOOD'" class="food-subtype-row">
+      <view
+        v-for="sub in foodSubtypeTabs"
+        :key="sub.value || 'ALL'"
+        class="food-subtype-chip"
+        :class="{ active: foodSubtype === sub.value, 'is-tasting': sub.value === 'TASTING_PACK' }"
+        @tap="switchFoodSubtype(sub.value)"
+      >
+        {{ sub.label }}
+      </view>
+    </view>
+
     <!-- 状态：完整一套，但只显示这个类型真实存在的状态 -->
     <scroll-view class="status-tabs" scroll-x>
       <view
@@ -104,6 +117,12 @@
         <view class="order-top" :class="{ 'with-pick': mergeMode }">
           <view class="order-left">
             <text class="type-tag">{{ typeLabel(item.type) }}</text>
+            <text
+              v-if="item.type === 'FOOD' && item.subtypeLabel === '试吃装'"
+              class="tasting-inline-tag is-tasting"
+            >
+              试吃装
+            </text>
             <text class="order-no">{{ item.orderNo }}</text>
           </view>
           <!-- 2026-11-08：显示真实阶段（已付款/采购中/生产中…），不再统一写「处理中」 -->
@@ -161,7 +180,10 @@
             class="mini-tag refund-review"
           >退款待审核</text>
           <text v-if="item.isGift" class="mini-tag gift">赠送</text>
-          <text v-if="item.subtypeLabel && item.type === 'FOOD'" class="mini-tag subtype">
+          <text
+            v-if="item.subtypeLabel && item.type === 'FOOD' && item.subtypeLabel !== '试吃装'"
+            class="mini-tag subtype"
+          >
             {{ item.subtypeLabel }}
           </text>
         </view>
@@ -393,7 +415,14 @@ const TYPE_STATUS_VALUES: Record<string, string[]> = {
   ],
 }
 
+const foodSubtypeTabs: Array<{ label: string; value: '' | 'REGULAR' | 'TASTING_PACK' }> = [
+  { label: '全部鲜食', value: '' },
+  { label: '常规鲜食', value: 'REGULAR' },
+  { label: '试吃装', value: 'TASTING_PACK' },
+]
+
 const type = ref('')
+const foodSubtype = ref<'' | 'REGULAR' | 'TASTING_PACK'>('')
 const status = ref('')
 const onlyAftersale = ref(false)
 /**
@@ -482,6 +511,10 @@ async function load(reset = true) {
       method: 'GET',
       data: {
         type: type.value || undefined,
+        foodSubtype:
+          (type.value === '' || type.value === 'FOOD') && foodSubtype.value
+            ? foodSubtype.value
+            : undefined,
         status: status.value || undefined,
         keyword: searchKeyword.value.trim() || undefined,
         aftersale: onlyAftersale.value ? true : undefined,
@@ -506,9 +539,18 @@ function switchType(next: string) {
   // 换筛选就清掉勾选：否则选中的单可能已经不在当前列表里，员工看不见却还被带上
   resetMergeSelection()
   type.value = next
+  if (next !== '' && next !== 'FOOD') {
+    foodSubtype.value = ''
+  }
   // 换类型后当前状态可能不存在了（比如「已发货」在定制里没有）
   const allowed = TYPE_STATUS_VALUES[next] || TYPE_STATUS_VALUES['']
   if (!allowed.includes(status.value)) status.value = ''
+  load()
+}
+
+function switchFoodSubtype(next: '' | 'REGULAR' | 'TASTING_PACK') {
+  resetMergeSelection()
+  foodSubtype.value = next
   load()
 }
 
@@ -875,6 +917,11 @@ onShow(() => {
 .type-tab.is-supp.active { background: #b1722c; border-color: #b1722c; }
 
 .status-tabs { white-space: nowrap; margin-bottom: 12rpx; }
+.food-subtype-row { display: flex; align-items: center; gap: 12rpx; margin-bottom: 12rpx; }
+.food-subtype-chip { padding: 8rpx 20rpx; border-radius: 24rpx; background: #fff; color: #606266; font-size: 22rpx; border: 1rpx solid #e4e7ed; }
+.food-subtype-chip.active { background: #eef2e4; color: #1e3a2f; border-color: #c9dccf; font-weight: 600; }
+.food-subtype-chip.is-tasting.active { background: #f6efe0; color: #7a5c28; border-color: #e8d5b0; font-weight: 600; }
+.tasting-inline-tag { flex: none; padding: 4rpx 12rpx; margin-right: 10rpx; border-radius: 6rpx; background: #f6efe0; color: #7a5c28; border: 1rpx solid #e8d5b0; font-size: 21rpx; font-weight: 600; }
 .status-tab { display: inline-block; padding: 10rpx 18rpx; margin-right: 8rpx; border-radius: 8rpx; color: #909399; font-size: 23rpx; }
 .status-tab.active { background: #e8f1ec; color: #1e3a2f; font-weight: 600; }
 

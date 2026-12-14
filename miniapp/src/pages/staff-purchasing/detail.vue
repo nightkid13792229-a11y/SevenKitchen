@@ -39,7 +39,13 @@
           <view class="header-left">
             <view class="target-line">
               <text class="target-date">{{ formatDate(purchaseList.targetDate) }}</text>
-              <text class="time-badge">制作日期</text>
+              <text
+                v-if="purchaseList.isTastingPack || purchaseList.sourceTastingPackPlanId"
+                class="tasting-purchase-badge"
+              >
+                {{ purchaseList.purchaseTagLabel || '试吃装采购' }}
+              </text>
+              <text v-else class="time-badge">制作日期</text>
             </view>
             <text class="create-time">
               创建于 {{ formatFullDateTime(purchaseList.createdAt) }}<text v-if="purchaseList.createdBy?.nickname"> · {{ purchaseList.createdBy.nickname }}</text>
@@ -2853,8 +2859,18 @@ const confirmDeleteItem = (item: any) => {
         border-radius: 999rpx;
         font-size: 22rpx;
         font-weight: 600;
-        background: rgba(176, 141, 79, 0.18);
+        background: #eef2e4;
+        color: #1e3a2f;
+      }
+
+      .tasting-purchase-badge {
+        padding: 6rpx 16rpx;
+        border-radius: 999rpx;
+        font-size: 22rpx;
+        font-weight: 600;
+        background: #f6efe0;
         color: #7a5c28;
+        border: 1rpx solid #e8d5b0;
       }
 
       .create-time {

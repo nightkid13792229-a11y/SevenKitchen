@@ -130,8 +130,8 @@
           <view class="item-top">
             <view class="target-line">
               <text class="target-date">{{ formatDate(list.targetDate) }}</text>
-              <text class="kind-badge" :class="getListKindClass(list.kind)">
-                {{ getListKindText(list.kind) }}
+              <text class="kind-badge" :class="getListKindClass(list)">
+                {{ getListKindText(list) }}
               </text>
             </view>
             <StaffStatusBadge
@@ -916,16 +916,31 @@ const goToStockCreate = () => {
   });
 };
 
-const getListKindText = (kind?: string) => {
-  const kindMap: Record<string, string> = {
-    ORDER_DEMAND: '日采',
-    STOCK_REPLENISHMENT: '补货',
-  };
-  return kindMap[kind || 'ORDER_DEMAND'] || '日采';
+const isTastingPurchaseList = (list?: any) => {
+  return Boolean(list?.isTastingPack || list?.sourceTastingPackPlanId);
 };
 
-const getListKindClass = (kind?: string) => {
-  return kind === 'STOCK_REPLENISHMENT' ? 'stock' : 'order';
+const getListKindText = (listOrKind?: any) => {
+  if (typeof listOrKind === 'object' && listOrKind !== null) {
+    if (isTastingPurchaseList(listOrKind)) {
+      return listOrKind.purchaseTagLabel || '试吃装采购';
+    }
+    const kind = listOrKind.kind || 'ORDER_DEMAND';
+    return kind === 'STOCK_REPLENISHMENT' ? '补货' : '鲜食日采';
+  }
+  const kindMap: Record<string, string> = {
+    ORDER_DEMAND: '鲜食日采',
+    STOCK_REPLENISHMENT: '补货',
+  };
+  return kindMap[listOrKind || 'ORDER_DEMAND'] || '鲜食日采';
+};
+
+const getListKindClass = (listOrKind?: any) => {
+  if (typeof listOrKind === 'object' && listOrKind !== null) {
+    if (isTastingPurchaseList(listOrKind)) return 'tasting';
+    return listOrKind.kind === 'STOCK_REPLENISHMENT' ? 'stock' : 'order';
+  }
+  return listOrKind === 'STOCK_REPLENISHMENT' ? 'stock' : 'order';
 };
 
 const getStatusText = (status: string) => {
@@ -1478,13 +1493,19 @@ onShow(() => {
       font-weight: 600;
 
       &.order {
-        background: rgba(176, 141, 79, 0.18);
-        color: #7a5c28;
+        background: #eef2e4;
+        color: #1e3a2f;
       }
 
       &.stock {
         background: rgba(30, 58, 47, 0.14);
         color: #1e3a2f;
+      }
+
+      &.tasting {
+        background: #f6efe0;
+        color: #7a5c28;
+        border: 1rpx solid #e8d5b0;
       }
     }
 

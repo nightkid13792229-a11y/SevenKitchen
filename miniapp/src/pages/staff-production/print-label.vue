@@ -154,13 +154,21 @@
 
           <view class="order-content">
             <view class="order-info">
-              <view class="info-row">
+              <view v-if="order.isTastingPackLabel" class="info-row">
+                <text class="label">类型：</text>
+                <text class="value">试吃装 · 100g（免狗名 · 无二维码）</text>
+              </view>
+              <view v-else class="info-row">
                 <text class="label">狗狗：</text>
                 <text class="value">{{ order.dogName }}</text>
               </view>
               <view class="info-row">
                 <text class="label">食谱：</text>
                 <text class="value">{{ order.recipeName }}</text>
+              </view>
+              <view v-if="order.isTastingPackLabel" class="info-row">
+                <text class="label">保质期：</text>
+                <text class="value">-18℃ 冷冻保存 6 个月</text>
               </view>
 
               <view v-if="hasPackagePlan(order)" class="info-row">
@@ -298,6 +306,7 @@ interface OrderPrintBase {
   printCount: number;
   recipeSnapshot: any;
   createdAt: string;
+  isTastingPackLabel?: boolean;
 
   // 可编辑字段
   productionDate?: string;          // 制作日期
@@ -346,6 +355,15 @@ onLoad(async (options: any) => {
   if (options.taskData) {
     try {
       const taskData = JSON.parse(decodeURIComponent(options.taskData));
+
+      const isTastingTask = Boolean(
+        taskData.isTastingPackTask || taskData.batchSource === 'STOCK',
+      );
+      if (isTastingTask) {
+        isBatchMode.value = false;
+        initializeTastingPackLabels(taskData);
+        return;
+      }
 
       // 检查是否需要启用批量模式
       const recipeId = taskData.recipeSnapshot?.id;
@@ -449,6 +467,47 @@ async function loadAllBatchesForRecipe(
     isBatchMode.value = false;
     initializeOrders(currentTaskData);
   }
+}
+
+// 初始化试吃装通用标签（默认 40 份，100g/袋，无狗名、无二维码）
+function initializeTastingPackLabels(taskData: any) {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  const today = `${year}-${month}-${day}`;
+
+  const bagWeightG = Number(taskData.stockPortionPlan?.bagWeightG || 100);
+  const bagCount = Math.max(
+    1,
+    Math.floor(
+      Number(
+        taskData.actualBags ||
+          taskData.stockPortionPlan?.bagCount ||
+          Math.round(Number(taskData.totalProductionG || 4000) / bagWeightG) ||
+          40,
+      ),
+    ),
+  );
+
+  const baseOrders: OrderPrintBase[] = [
+    {
+      orderItemId: 'tasting-pack-stock',
+      orderId: 'tasting-pack-stock',
+      dogName: '',
+      recipeName: taskData.recipeName || '未知食谱',
+      packagePlan: [{ packageSpecG: bagWeightG, packageCount: 1 }],
+      packageSpecG: bagWeightG,
+      packageCount: 1,
+      printCount: bagCount,
+      recipeSnapshot: taskData.recipeSnapshot,
+      createdAt: taskData.createdAt || new Date().toISOString(),
+      productionDate: taskData.productionDate || today,
+      isTastingPackLabel: true,
+    },
+  ];
+
+  orders.value = expandOrderPrintLabels(baseOrders);
 }
 
 // 初始化订单列表
@@ -602,7 +661,8 @@ function showPairingGuide() {
 
 // 增加打印份数
 function increaseCount(index: number) {
-  if (orders.value[index].printCount < 10) {
+  const maxCopies = orders.value[index]?.isTastingPackLabel ? 200 : 10;
+  if (orders.value[index].printCount < maxCopies) {
     orders.value[index].printCount++;
   }
 }
@@ -612,6 +672,9 @@ function hasPackagePlan(item: { packagePlan?: Array<{ packageSpecG: number; pack
 }
 
 function getLabelItemTitle(order: OrderPrintConfig): string {
+  if (order.isTastingPackLabel) {
+    return `试吃装 · ${order.packageSpecG || 100}g（${order.printCount} 份）`;
+  }
   const baseTitle = `订单 ${order.sourceOrderIndex + 1}`;
   return order.isSplitPackageLabel ? `${baseTitle} - ${order.packageLabelTitle}` : baseTitle;
 }
@@ -810,7 +873,7 @@ async function prepareLabelData(
       nutritionStandard: resolvedSnapshot?.nutrition_standard || 'FEDIAF_2021',
       lifeStages,
       healthTags,
-      dogName: order.dogName,
+      dogName: order.isTastingPackLabel ? '试吃装 · 100g' : order.dogName,
       foodIngredients,
       supplementIngredients,
       weightPerPack,
@@ -818,7 +881,7 @@ async function prepareLabelData(
       totalWeight,
       packagePlan: packagePlan.length > 0 ? packagePlan : undefined,
       nutritionAnalysis,
-      shelfLife: getShelfLifeText(),
+      shelfLife: order.isTastingPackLabel ? '-18℃ 冷冻保存 6 个月' : getShelfLifeText(),
       cookingMethod: '', // 不再使用真空袋规格
       productionTime: order.productionDate || formatDateTime(order.createdAt),
       // 只有这一单的原料全部带标签分类时，才按新口径输出「添加剂组成」
@@ -875,9 +938,12 @@ async function printSingleOrder(order: OrderPrintConfig) {
   }
 
   // 显示确认弹窗
+  const printTargetLabel = order.isTastingPackLabel
+    ? `${order.recipeName}（试吃装 · 100g）`
+    : order.dogName;
   uni.showModal({
     title: '确认打印',
-    content: `即将打印 ${order.dogName} 的标签，共 ${order.printCount} 张。\n\n请确认打印机已连接并准备好打印纸。`,
+    content: `即将打印 ${printTargetLabel} 的标签，共 ${order.printCount} 张。\n\n请确认打印机已连接并准备好打印纸。`,
     confirmText: '确认打印',
     cancelText: '取消',
     success: async (res) => {

@@ -10,6 +10,7 @@
       <!-- 任务标题 -->
       <view class="task-title-section">
         <text class="recipe-name">{{ taskDetail.recipeName }} v{{ taskDetail.recipeVersion }}</text>
+        <text v-if="isTastingPackTask" class="tasting-badge">试吃装制作单</text>
         <text class="pot-info">第 {{ taskDetail.currentPotNumber }} 锅 / 共 {{ taskDetail.totalPots }} 锅</text>
         <view class="status-badge" :class="taskDetail.status.toLowerCase()">
           <text>{{ statusText }}</text>
@@ -31,7 +32,13 @@
           <text class="label">本锅制作量：</text>
           <text class="value">{{ formatWeightG(taskDetail.totalProductionG) }}</text>
         </view>
-        <view class="info-row">
+        <view v-if="isTastingPackTask" class="info-row">
+          <text class="label">分装计划：</text>
+          <text class="value tasting-spec-text">
+            {{ stockPortionPlan?.bagWeightG || 100 }}g × {{ stockPortionPlan?.bagCount || 40 }} 袋（完工自动入试吃袋库存）
+          </text>
+        </view>
+        <view v-else class="info-row">
           <text class="label">关联订单：</text>
           <text class="value">{{ formatAssociatedOrderIds(taskDetail.orderItems) }}</text>
         </view>
@@ -49,8 +56,21 @@
         </view>
       </view>
 
+      <!-- 试吃装批量备货：不绑定单客/狗狗，展示统一 100g 装袋计划 -->
+      <view v-if="isTastingPackTask" class="section tasting-portion-card">
+        <view class="section-title">试吃装分装计划</view>
+        <view class="tasting-portion-summary">
+          <text class="tasting-portion-main">
+            {{ stockPortionPlan?.bagWeightG || 100 }}g / 袋 × {{ stockPortionPlan?.bagCount || 40 }} 袋
+          </text>
+          <text class="tasting-portion-sub">
+            无需区分顾客与狗狗；成品按 100g 独立真空袋分装，完工后自动入试吃袋库存并唤醒待发试吃订单。
+          </text>
+        </view>
+      </view>
+
       <!-- 订单分装信息（按订单展示） -->
-      <view class="section">
+      <view v-else class="section">
         <view class="section-title">订单分装信息</view>
         <view v-for="order in taskDetail.orderItems" :key="order.orderItemId" class="order-item">
           <view class="order-header">
@@ -157,18 +177,19 @@
         </view>
       </view>
 
-      <!-- 备料照片上传（至少 2 张、最多 5 张；同单拆锅其它锅次已传时直接复用） -->
+      <!-- 备料照片上传（试吃装免备料拍照；常规鲜食至少 2 张、最多 5 张） -->
       <view v-if="taskDetail.status === 'IN_PROGRESS'" class="section">
-        <view class="section-title">
-          {{ photosSatisfiedBySibling ? '备料照片（已复用，无需重传）' : '备料照片（必填，至少 2 张，最多 5 张）' }}
-          <text class="photo-count">
-            {{
-              photosSatisfiedBySibling && uploadedPhotos.length === 0
-                ? `共用 ${sharedSiblingPhotos.length} 张`
-                : `已上传 ${uploadedPhotos.length}/${MAX_PHOTO_COUNT}`
-            }}
-          </text>
-        </view>
+        <template v-if="requiresPrepPhotos">
+          <view class="section-title">
+            {{ photosSatisfiedBySibling ? '备料照片（已复用，无需重传）' : '备料照片（必填，至少 2 张，最多 5 张）' }}
+            <text class="photo-count">
+              {{
+                photosSatisfiedBySibling && uploadedPhotos.length === 0
+                  ? `共用 ${sharedSiblingPhotos.length} 张`
+                  : `已上传 ${uploadedPhotos.length}/${MAX_PHOTO_COUNT}`
+              }}
+            </text>
+          </view>
 
         <!-- 同单拆锅共用提示与只读预览 -->
         <view v-if="photosSatisfiedBySibling && sharedSiblingPhotos.length > 0" class="shared-photos-card">
@@ -249,6 +270,24 @@
             同一笔订单拆成多锅时只需上传一次备料图，订单详情与顾客端会自动展示，避免重复
           </text>
           <text v-else>支持从相册选择或拍照，自动压缩到200KB以内；至少上传 2 张才能完成制作</text>
+        </view>
+        </template>
+
+        <view v-else class="tasting-no-photo-box">
+          <text class="tasting-no-photo-title">试吃装批量备货 · 免备料拍照</text>
+          <text class="tasting-no-photo-hint">
+            直接填写本次实际装袋数量，点击底部「完成制作」即可自动入库。
+          </text>
+          <view class="actual-bags-row">
+            <text class="actual-bags-label">实际装袋数（100g/袋）</text>
+            <input
+              v-model="actualBagsInput"
+              class="actual-bags-input"
+              type="number"
+              placeholder="40"
+            />
+            <text class="actual-bags-unit">袋</text>
+          </view>
         </view>
 
         <!-- 确认完成区域 -->
@@ -640,7 +679,37 @@ const sharedPhotoSourceLabel = computed<string>(() => {
   return `同单第 ${pots.join('、')} 锅`;
 });
 
+const actualBagsInput = ref('40');
+
+const isTastingPackTask = computed<boolean>(() =>
+  Boolean(taskDetail.value?.isTastingPackTask || taskDetail.value?.batchSource === 'STOCK'),
+);
+
+const requiresPrepPhotos = computed<boolean>(
+  () => taskDetail.value?.requiresPrepPhotos !== false && !isTastingPackTask.value,
+);
+
+const stockPortionPlan = computed<{ bagWeightG: number; bagCount: number } | null>(() => {
+  if (!isTastingPackTask.value) return null;
+  if (taskDetail.value?.stockPortionPlan) {
+    return taskDetail.value.stockPortionPlan;
+  }
+  const bagWeightG = 100;
+  const bagCount = Math.max(
+    1,
+    Math.round(Number(taskDetail.value?.totalProductionG || 4000) / bagWeightG),
+  );
+  return { bagWeightG, bagCount };
+});
+
+const parsedActualBags = computed<number>(() => {
+  const n = Math.floor(Number(actualBagsInput.value));
+  if (Number.isFinite(n) && n > 0) return n;
+  return stockPortionPlan.value?.bagCount || 40;
+});
+
 const hasRequiredPhotos = computed<boolean>(() => {
+  if (!requiresPrepPhotos.value) return true;
   return (
     photosSatisfiedBySibling.value ||
     uploadedPhotos.value.length >= MIN_PHOTO_COUNT
@@ -779,6 +848,12 @@ async function loadTaskDetail() {
 
     taskDetail.value = task;
     uploadedPhotos.value = task.photosRaw || [];
+    if (task.isTastingPackTask || task.batchSource === 'STOCK') {
+      const planned =
+        task.stockPortionPlan?.bagCount ||
+        Math.max(1, Math.round(Number(task.totalProductionG || 4000) / 100));
+      actualBagsInput.value = String(planned);
+    }
   } catch (error: any) {
     console.error('Failed to load task detail:', error);
     taskDetail.value = null;
@@ -1061,8 +1136,12 @@ const selectCompletionResult = (status: ProductionResultStatus) => {
 const buildCompletionPayload = (): CompleteProductionTaskPayload => {
   const payload: CompleteProductionTaskPayload = {
     resultStatus: completionResultStatus.value,
-    resultPhotoUrls: uploadedPhotos.value,
+    resultPhotoUrls: requiresPrepPhotos.value ? uploadedPhotos.value : [],
   };
+
+  if (isTastingPackTask.value) {
+    payload.actualBags = parsedActualBags.value;
+  }
 
   if (completionResultStatus.value === 'SURPLUS') {
     payload.surplusG = completionDeltaValue.value;
@@ -1187,9 +1266,14 @@ function printLabel() {
   const printData = {
     recipeName: taskDetail.value.recipeName,
     totalProductionG: taskDetail.value.totalProductionG,
+    productionDate: taskDetail.value.productionDate,
     createdAt: taskDetail.value.createdAt,
     orderItems: taskDetail.value.orderItems || [],
     recipeSnapshot: taskDetail.value.recipeSnapshot,
+    batchSource: taskDetail.value.batchSource,
+    isTastingPackTask: isTastingPackTask.value,
+    stockPortionPlan: stockPortionPlan.value,
+    actualBags: isTastingPackTask.value ? parsedActualBags.value : undefined,
   };
 
   // 将数据编码后传递到标签打印页面
@@ -1869,6 +1953,98 @@ function printLabel() {
 .bar-secondary {
   background-color: #eef2e4;
   color: #1e3a2f;
+}
+
+.tasting-badge {
+  display: inline-block;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background-color: #f6efe0;
+  color: #7a5c28;
+  border: 1rpx solid #e8d5b0;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.tasting-spec-text {
+  color: #7a5c28;
+  font-weight: 600;
+}
+
+.tasting-portion-card {
+  background-color: #fbf8f0;
+  border: 1rpx solid #e8d5b0;
+}
+
+.tasting-portion-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.tasting-portion-main {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #7a5c28;
+}
+
+.tasting-portion-sub {
+  font-size: 24rpx;
+  color: #6b6653;
+  line-height: 1.5;
+}
+
+.tasting-no-photo-box {
+  background-color: #fbf8f0;
+  border: 1rpx solid #e8d5b0;
+  border-radius: 12rpx;
+  padding: 24rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.tasting-no-photo-title {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #7a5c28;
+}
+
+.tasting-no-photo-hint {
+  font-size: 24rpx;
+  color: #6b6653;
+  line-height: 1.5;
+}
+
+.actual-bags-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-top: 8rpx;
+}
+
+.actual-bags-label {
+  font-size: 26rpx;
+  color: #26261f;
+  font-weight: 500;
+}
+
+.actual-bags-input {
+  width: 140rpx;
+  height: 68rpx;
+  padding: 0 16rpx;
+  background-color: #ffffff;
+  border: 1rpx solid #d8cfb8;
+  border-radius: 8rpx;
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+  text-align: center;
+}
+
+.actual-bags-unit {
+  font-size: 26rpx;
+  color: #6b6653;
 }
 
 </style>

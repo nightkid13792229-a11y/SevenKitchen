@@ -275,6 +275,35 @@ describe('knowledge v3 gateway', () => {
       });
     });
 
+    it('accepts singular documentId/collection aliases and string scope values in kb_find instead of silently falling back to all 159 docs', async () => {
+      find.mockResolvedValue({
+        hits: [findHit],
+        searched: { documents: 1, pages: 21 },
+      });
+
+      const res1 = await gateway.execute('kb_find', {
+        query: 'zinc legal maximum',
+        documentId: 'fediaf-2025',
+        collection: 'FEDIAF',
+      });
+      expect(res1.ok).toBe(true);
+      expect(find).toHaveBeenLastCalledWith({
+        query: 'zinc legal maximum',
+        documentIds: ['fediaf-2025'],
+        collections: ['FEDIAF'],
+      });
+
+      const res2 = await gateway.execute('kb_find', {
+        query: 'sodium',
+        documentIds: 'sacn5-36',
+      });
+      expect(res2.ok).toBe(true);
+      expect(find).toHaveBeenLastCalledWith({
+        query: 'sodium',
+        documentIds: ['sacn5-36'],
+      });
+    });
+
     it('reads pages and logs the call shape', async () => {
       read.mockResolvedValue({
         documentId: 'doc-1',

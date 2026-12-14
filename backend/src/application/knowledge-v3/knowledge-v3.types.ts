@@ -67,6 +67,8 @@ export interface KbFindHit {
 export interface KbFindResult {
   hits: KbFindHit[];
   searched: { documents: number; pages: number };
+  /** 多词严格同页 0 命中时，自动退化为部分关键词宽容匹配拿到的结果 */
+  relaxedMatch?: boolean;
 }
 
 export type KbBlockKind =

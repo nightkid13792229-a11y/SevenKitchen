@@ -196,6 +196,72 @@ describe('knowledge tool bridge', () => {
       expect(stripped).toBe(outcome);
       expect(images).toEqual([]);
     });
+
+    it('applies Scale A by default when rawArgs omits includeImages: keeps table pages and scanned pages, omits prose-only pages, and honors explicit includeImages=true', () => {
+      const proseText =
+        'Dietary management of canine hepatobiliary disease focuses on maintaining adequate high-quality protein unless hepatic encephalopathy is present.';
+      const outcome: ToolOutcome = {
+        ok: true,
+        data: {
+          documentId: 'sacn5-68',
+          pages: [
+            {
+              pageNo: 10,
+              text: proseText,
+              blocks: [{ id: 'b1', kind: 'paragraph' }],
+              imagePath: 'sacn5-68/p0010.jpg',
+              imageMime: 'image/jpeg',
+              imageBase64: '/9j/prose10',
+              anchor: 'sacn5-68/p10',
+            },
+            {
+              pageNo: 11,
+              text: `${proseText} Table 68-8 Key Nutritional Factors.`,
+              blocks: [
+                { id: 'b2', kind: 'paragraph' },
+                { id: 'b3', kind: 'table', caption: 'Table 68-8' },
+              ],
+              imagePath: 'sacn5-68/p0011.jpg',
+              imageMime: 'image/jpeg',
+              imageBase64: '/9j/table11',
+              anchor: 'sacn5-68/p11',
+            },
+            {
+              pageNo: 12,
+              text: '',
+              blocks: [],
+              imagePath: 'sacn5-68/p0012.jpg',
+              imageMime: 'image/jpeg',
+              imageBase64: '/9j/scan12',
+              anchor: 'sacn5-68/p12',
+            },
+          ],
+          nextCursor: null,
+          version: 'v1',
+        },
+      };
+
+      const defaultSplit = splitReadImages('kb_read', outcome, {
+        rawArgs: { documentId: 'sacn5-68', pageFrom: 10, pageTo: 12 },
+      });
+      expect(defaultSplit.images.map((img) => img.pageNo)).toEqual([11, 12]);
+      // Base64 is still stripped from tool JSON on all pages so JSON stays compact
+      const defaultPages = (defaultSplit.outcome.data as any).pages;
+      expect(defaultPages[0]).not.toHaveProperty('imageBase64');
+      expect(defaultPages[1]).not.toHaveProperty('imageBase64');
+
+      const explicitTrueSplit = splitReadImages('kb_read', outcome, {
+        rawArgs: {
+          documentId: 'sacn5-68',
+          pageFrom: 10,
+          pageTo: 12,
+          includeImages: true,
+        },
+      });
+      expect(explicitTrueSplit.images.map((img) => img.pageNo)).toEqual([
+        10, 11, 12,
+      ]);
+    });
   });
 
   describe('buildKnowledgeImageMessage', () => {

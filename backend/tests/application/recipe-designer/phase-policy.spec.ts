@@ -21,6 +21,7 @@ describe('recipe agent phase policy', () => {
 
     expect(orderTools).toContain('read_design_context');
     expect(orderTools).toContain('read_draft');
+    expect(orderTools).toContain('find_food');
     expect(orderTools).toContain('read_nutrition_profile');
     expect(orderTools).toContain('read_order_recipes');
     expect(orderTools).toContain('preview_macros');
@@ -34,6 +35,7 @@ describe('recipe agent phase policy', () => {
     expect(orderTools).not.toContain('write_copy');
 
     expect(catalogTools).toContain('read_draft');
+    expect(catalogTools).toContain('find_food');
     expect(catalogTools).toContain('preview_macros');
     expect(catalogTools).toContain('propose_plan');
     expect(catalogTools).not.toContain('edit_recipe');

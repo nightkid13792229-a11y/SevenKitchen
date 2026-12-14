@@ -1,5 +1,6 @@
 import {
   buildAttachmentList,
+  buildDogContextSnapshot,
   classifyAttachment,
   summarizeDesignContext,
 } from '../../../src/application/recipe-designer/agent/design-context';
@@ -127,6 +128,37 @@ describe('design context helpers', () => {
       );
 
       expect(summary).toContain('背景读取失败：订单不存在或已删除');
+    });
+
+    it('preserves normal lab panel coverage in buildDogContextSnapshot medical/checkup summaries when abnormalCount is 0', () => {
+      const snap = buildDogContextSnapshot(
+        context({
+          medicalRecords: [
+            {
+              id: 'm1',
+              visitDate: '2026-11-28',
+              chiefComplaint: '常规复查',
+              diagnosis: '心脏B2期随访',
+              status: 'PENDING_CONFIRMATION',
+              labValues: null,
+              labItems: [
+                { name: 'ALT', value: '55', unit: 'U/L', refRange: '10-100', abnormal: false },
+                { name: 'TG', value: '0.91', unit: 'mmol/L', refRange: '0.10-1.30', abnormal: false },
+              ],
+              treatment: null,
+              exams: null,
+              vitals: null,
+              medications: [],
+              followUpDate: null,
+              notes: null,
+              attachmentIds: [],
+            },
+          ],
+        }),
+      );
+
+      expect(snap.latestMedicalSummary).toContain('肝胆');
+      expect(snap.latestMedicalSummary).toContain('血脂');
     });
   });
 });

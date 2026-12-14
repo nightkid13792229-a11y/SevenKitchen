@@ -1,4 +1,7 @@
-import { buildPlanTargetOverrides } from '../../../src/application/recipe-designer/agent/plan-target-overrides';
+import {
+  buildCompactAssessmentBaselineSummary,
+  buildPlanTargetOverrides,
+} from '../../../src/application/recipe-designer/agent/plan-target-overrides';
 import type { AgentNutritionPlan } from '../../../src/application/recipe-designer/agent/propose-plan';
 import type { FediafAssessmentTarget } from '../../../src/domain/recipe-designer/types';
 
@@ -162,6 +165,58 @@ describe('plan target overrides', () => {
 
     expect(result.overrides).toHaveLength(0);
     expect(result.unsupported[0]?.reason).toContain('不能换算');
+  });
+
+  it('gives a clear non-blocking epaDha hint when plan uses standalone epa or dha, and summarizes live assessment baselines & EU legal maxes in per-kg DM', () => {
+    const targets: FediafAssessmentTarget[] = [
+      {
+        ...target('epaDha', 0.05, null, 'PER_100G_DRY_MATTER', 'g'),
+        label: 'EPA+DHA',
+      },
+      {
+        ...target('zinc', 8.34, 22.7, 'PER_100G_DRY_MATTER', 'mg'),
+        label: '锌',
+        maxType: 'LEGAL_MAX',
+        maxValueLabel: '欧盟法定上限',
+      },
+      {
+        ...target('copper', 0.83, 2.8, 'PER_100G_DRY_MATTER', 'mg'),
+        label: '铜',
+        maxType: 'LEGAL_MAX',
+      },
+    ];
+
+    const epaRes = buildPlanTargetOverrides(
+      plan([
+        {
+          key: 'epa',
+          label: 'EPA',
+          min: 0.4,
+          max: null,
+          unit: 'PERCENT_DM',
+          basis: '',
+          source: 'SACN5',
+          hard: true,
+        },
+      ]),
+      targets,
+    );
+    expect(epaRes.overrides).toHaveLength(0);
+    expect(epaRes.unsupported[0]?.key).toBe('epa');
+    expect(epaRes.unsupported[0]?.reason).toContain('epaDha');
+
+    const summary = buildCompactAssessmentBaselineSummary(
+      targets,
+      'ADULT_MER_95',
+    );
+    expect(summary.scenario).toBe('ADULT_MER_95');
+    expect(summary.evaluableKeys).toEqual(
+      expect.arrayContaining(['epaDha', 'zinc', 'copper']),
+    );
+    expect(summary.legalMaxPerKgDm).toMatchObject({
+      zinc: '227 mg/kg DM',
+      copper: '28 mg/kg DM',
+    });
   });
 
   it('converts PER_KG_DM to PER_100G_DRY_MATTER with 0.1 factor (100-200 mg/kg DM -> 10-20 mg/100g DM)', () => {

@@ -189,9 +189,15 @@ function buildConstraintTargetOverrides(
 
     const candidates = findMatchingFediafTargets(constraint.key, targets);
     if (candidates.length === 0) {
+      const canonKey = canonicalNutrientKey(constraint.key);
+      const hasMergedEpaDha =
+        (canonKey === 'epa' || canonKey === 'dha') &&
+        targets.some((t) => canonicalNutrientKey(t.nutrientKey) === 'epaDha');
       unsupported.push({
         key: constraint.key,
-        reason: '通用评估里没有对应营养素，需要 Agent/人工按方案资料判断',
+        reason: hasMergedEpaDha
+          ? '自动评估引擎内置合并指标为 epaDha（EPA+DHA 合计）；当前单项仅作人工参考，不参与自动评估与补剂自动求解（如需自动评估可改用 epaDha）'
+          : '通用评估里没有对应营养素，需要 Agent/人工按方案资料判断',
       });
       continue;
     }
@@ -288,4 +294,83 @@ function buildConstraintTargetOverrides(
 
 function round(value: number): number {
   return Math.round(value * 10000) / 10000;
+}
+
+const DRY_MATTER_LEGAL_MAX_KEYS = new Set([
+  'copper',
+  'iodine',
+  'iron',
+  'manganese',
+  'zinc',
+  'selenium',
+  'seleniumWetDiet',
+  'seleniumDryDiet',
+]);
+
+export interface CompactAssessmentBaselineSummary {
+  scenario: string | null;
+  evaluableKeys: string[];
+  legalMaxPerKgDm: Record<string, string>;
+  dryMatterMin: Record<string, string>;
+}
+
+/**
+ * 从当前实时生效的 FEDIAF 评估目标动态生成紧凑基准速览（零静态配置、永久免维护）：
+ * - 直接告诉模型评估引擎内置了哪些标准 nutrientKey（如 epaDha）；
+ * - 直接按模型在 propose_plan 使用的口径（微量项 PER_KG_DM，宏量 % DM）列出欧盟法定上限与维持底线，省去翻书盲查。
+ */
+export function buildCompactAssessmentBaselineSummary(
+  targets: FediafAssessmentTarget[],
+  scenario?: string | null,
+): CompactAssessmentBaselineSummary {
+  const evaluableKeys: string[] = [];
+  const seenKeys = new Set<string>();
+  const legalMaxPerKgDm: Record<string, string> = {};
+  const dryMatterMin: Record<string, string> = {};
+
+  for (const target of Array.isArray(targets) ? targets : []) {
+    if (!target?.nutrientKey) continue;
+    if (!seenKeys.has(target.nutrientKey)) {
+      seenKeys.add(target.nutrientKey);
+      evaluableKeys.push(target.nutrientKey);
+    }
+    if (target.expressionBasis !== 'PER_100G_DRY_MATTER') continue;
+
+    const normUnit = normalizeNutrientUnit(target.unit);
+    const isMicroUnit =
+      normUnit === 'mg' || normUnit === 'ug' || normUnit === 'iu';
+    const isRatio =
+      !target.unit ||
+      target.unit === 'ratio' ||
+      target.nutrientKey.toLowerCase().includes('ratio');
+
+    if (target.minValue !== null && Number.isFinite(target.minValue)) {
+      dryMatterMin[target.nutrientKey] = isRatio
+        ? `${round(target.minValue)}`
+        : isMicroUnit
+          ? `${round(target.minValue * 10)} ${target.unit}/kg DM`
+          : `${round(target.minValue)}% DM`;
+    }
+
+    const isLegalMax =
+      target.maxType === 'LEGAL_MAX' ||
+      target.maxValueLabel === '欧盟法定上限' ||
+      DRY_MATTER_LEGAL_MAX_KEYS.has(target.nutrientKey);
+    if (
+      isLegalMax &&
+      target.maxValue !== null &&
+      Number.isFinite(target.maxValue)
+    ) {
+      legalMaxPerKgDm[target.nutrientKey] = isMicroUnit
+        ? `${round(target.maxValue * 10)} ${target.unit}/kg DM`
+        : `${round(target.maxValue)}% DM`;
+    }
+  }
+
+  return {
+    scenario: scenario ?? null,
+    evaluableKeys,
+    legalMaxPerKgDm,
+    dryMatterMin,
+  };
 }

@@ -71,4 +71,20 @@ describe('recipe agent skills', () => {
     expect(plan).not.toContain('用户同意后调用 `reopen_selection`');
     expect(plan).toContain('方案阶段不要调用');
   });
+
+  it('方案手册解除“不查原料库”禁令、去除易被机械照抄的磷虾油括号口诀并启发同源过敏排查，配比手册支持结构受迫时坦诚建言微调方案', () => {
+    const plan = loadSkillsForPhase('PLAN', 'ORDER');
+    expect(plan).not.toContain('不查原料库');
+    expect(plan).not.toContain('（鱼油/磷虾油/海鱼；海产过敏时写藻油）');
+    expect(plan).toContain('find_food');
+    expect(plan).toContain('assessmentBaseline');
+    expect(plan).toContain('同源');
+
+    const foodOrder = loadSkillsForPhase('DESIGN', 'ORDER', 'FOOD');
+    expect(foodOrder).toContain('revise_plan');
+    expect(foodOrder).toContain('天然');
+
+    const suppOrder = loadSkillsForPhase('DESIGN', 'ORDER', 'SUPPLEMENT');
+    expect(suppOrder).toContain('revise_plan');
+  });
 });

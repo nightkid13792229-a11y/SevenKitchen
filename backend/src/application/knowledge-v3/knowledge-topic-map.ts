@@ -26,9 +26,9 @@ const BILINGUAL_TOPIC_EXPANSIONS: Array<[RegExp, string[]]> = [
   [/肝|胆|铜蓄积|黄疸/, ['hepatic', 'liver', 'copper-toxicosis', '肝']],
   [/胰|高脂|低脂|甘油三酯/, ['pancreatitis', 'low-fat', 'hyperlipidemia', '胰', '脂']],
   [/肠|胃|腹泻|软便|呕吐|便血|便秘/, ['gi', 'ibd', 'cie', 'acute-gastroenteritis', 'vomiting', 'diarrhea', 'constipation', 'large-bowel', 'lymphangiectasia', '肠', '胃']],
-  [/尿|结石|膀胱|草酸|鸟粪|尿酸|胱氨酸/, ['urolith', 'urate', 'oxalate', 'struvite', 'cystine', 'urinary', '尿', '结石']],
+  [/尿石|泌尿|尿失禁|结石|膀胱|草酸|鸟粪|尿酸|胱氨酸/, ['urolith', 'urate', 'oxalate', 'struvite', 'cystine', 'urinary', '尿石', '尿失禁', '尿酸', '结石']],
   [/牙|口腔|口臭|牙结石/, ['dental', 'oral', 'periodontal', '牙', '口腔']],
-  [/心|肺|血压/, ['cardio', 'chf', 'cardiac', 'hypertension', '心']],
+  [/心|瓣膜|二尖瓣|mmvd|肺动脉|血压/i, ['cardio', 'mmvd', 'chf', 'cardiac', 'cardiorenal', 'hypertension', '心脏', '心血管', '心肌', '心衰', '瓣膜', '二尖瓣']],
   [/骨|关节|跛|痛/, ['ortho', 'arthritis', 'pain', '关节']],
   [/糖尿|内分泌|甲状/, ['diabetes', 'thyroid', '糖尿病', '内分泌']],
   [/肥|胖|减重|体重|体况/, ['obese', 'overweight', 'weight-loss', '肥胖', '减重', '体重']],
@@ -36,6 +36,7 @@ const BILINGUAL_TOPIC_EXPANSIONS: Array<[RegExp, string[]]> = [
   [/幼|生长|奶|繁|孕|哺乳/, ['puppy', 'growth', 'pregnant', 'lactating', '幼犬', '繁殖']],
   [/肿瘤|癌|贫血/, ['onco', 'tumor', 'anemia', '癌', '肿瘤']],
   [/过敏|食物不良/, ['food-allergy', 'cie', '食物不良', '排除性饮食']],
+  [/中毒|禁忌|食品安全|生食/, ['food-safety', 'safe', '禁忌', '食品安全']],
   [/日常|维持|自制|常规|成年/, ['maintenance', 'homemade', 'general', 'adult', '成年', '自制']],
 ];
 

@@ -23,6 +23,10 @@ import { RecipeDraftPort, type MacroPreviewSummary } from './draft-port';
 import { RecipeCatalogPort, type SeriesShelfContext } from './catalog-port';
 import { summarizeKnowledgeOutcome } from './knowledge-tool-bridge';
 import { summarizeDesignContext } from './design-context';
+import {
+  buildCompactAssessmentBaselineSummary,
+  buildPlanTargetOverrides,
+} from './plan-target-overrides';
 import { validatePlanConstraintsAgainstFediaf } from './plan-safety-validator';
 import {
   AcademicWebSearchService,
@@ -822,6 +826,28 @@ export async function executeTool(
     switch (name) {
       case 'read_design_context': {
         const designContext = await context.port.readDesignContext();
+        const liveTargets =
+          context.baseTargets ??
+          (typeof context.port?.getAssessmentTargets === 'function'
+            ? await context.port.getAssessmentTargets()
+            : []);
+        if (Array.isArray(liveTargets) && liveTargets.length > 0) {
+          const scenario =
+            context.scenario ??
+            (typeof context.port?.getDraftScenario === 'function'
+              ? await context.port.getDraftScenario()
+              : undefined);
+          return ok(
+            {
+              ...designContext,
+              assessmentBaseline: buildCompactAssessmentBaselineSummary(
+                liveTargets,
+                scenario,
+              ),
+            },
+            summarizeDesignContext(designContext),
+          );
+        }
         return ok(designContext, summarizeDesignContext(designContext));
       }
 
@@ -888,7 +914,11 @@ export async function executeTool(
             });
           }
         }
-        return ok(plan, summarizePlan(plan));
+        const resolution =
+          safetyTargets.length > 0 && plan.constraints.length > 0
+            ? buildPlanTargetOverrides(plan, safetyTargets)
+            : { overrides: [], unsupported: [] };
+        return ok(plan, summarizePlan(plan, resolution.unsupported));
       }
 
       case 'propose_selection': {

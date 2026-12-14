@@ -200,6 +200,70 @@ describe('agent tools: knowledge v3', () => {
     expect(result.ok).toBe(true);
     expect(result.data).toEqual(designContext);
     expect(result.summary).toContain('产品线设计');
+
+    // When port also provides live assessment targets, read_design_context dynamically attaches assessmentBaseline,
+    // and propose_plan succeeds with a non-blocking hint when a standalone non-engine key like 'epa' is used.
+    const liveTargets = [
+      {
+        nutrientKey: 'epaDha',
+        label: 'EPA+DHA',
+        category: 'FAT',
+        expressionBasis: 'PER_100G_DRY_MATTER',
+        unit: 'g',
+        minValue: 0.05,
+        maxValue: null,
+        fieldPaths: [],
+      },
+      {
+        nutrientKey: 'zinc',
+        label: '锌',
+        category: 'MINERAL',
+        expressionBasis: 'PER_100G_DRY_MATTER',
+        unit: 'mg',
+        minValue: 8.34,
+        maxValue: 22.7,
+        maxType: 'LEGAL_MAX',
+        fieldPaths: [],
+      },
+    ];
+    const richPort = {
+      readDesignContext: jest.fn().mockResolvedValue(designContext),
+      getAssessmentTargets: jest.fn().mockResolvedValue(liveTargets),
+      getDraftScenario: jest.fn().mockResolvedValue('ADULT_MER_95'),
+    } as unknown as RecipeDraftPort;
+
+    const richCtxRes = await executeTool(
+      'read_design_context',
+      {},
+      { ...context, port: richPort },
+    );
+    expect(richCtxRes.ok).toBe(true);
+    expect((richCtxRes.data as any).assessmentBaseline).toMatchObject({
+      scenario: 'ADULT_MER_95',
+      legalMaxPerKgDm: { zinc: '227 mg/kg DM' },
+    });
+
+    const epaPlanRes = await executeTool(
+      'propose_plan',
+      {
+        summary: '护心与关节方案',
+        constraints: [
+          {
+            key: 'epa',
+            label: '二十碳五烯酸 (EPA)',
+            min: 0.4,
+            max: null,
+            unit: 'PERCENT_DM',
+            source: 'SACN5',
+            hard: true,
+          },
+        ],
+        nonNutrient: [],
+      },
+      { ...context, port: richPort },
+    );
+    expect(epaPlanRes.ok).toBe(true);
+    expect(epaPlanRes.summary).toContain('epaDha');
   });
 
   it('maps a successful kb_find to ok(data, summary)', async () => {

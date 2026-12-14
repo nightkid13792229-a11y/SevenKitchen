@@ -108,15 +108,19 @@ function formatMedicalSummary(
 ): string | null {
   if (!rec) return null;
   const labSummary = summarizeStructuredLabItems(rec.labItems, rec.labValues);
-  const abnormalText =
-    labSummary.abnormalCount > 0 ? labSummary.previewText : '';
+  const labText =
+    labSummary.abnormalCount > 0
+      ? `异常化验：${labSummary.previewText}`
+      : labSummary.totalCount > 0
+        ? `化验：${labSummary.previewText}`
+        : null;
   const parts = [
     rec.visitDate ? `日期：${rec.visitDate}` : null,
     rec.status ? `状态：${rec.status}` : null,
     rec.diagnosis ? `诊断：${rec.diagnosis}` : null,
     rec.chiefComplaint ? `主诉：${rec.chiefComplaint}` : null,
     rec.treatment ? `医嘱：${rec.treatment}` : null,
-    abnormalText ? `异常化验：${abnormalText}` : null,
+    labText,
     rec.hospitalName ? `医院：${rec.hospitalName}` : null,
     rec.notes ? `备注：${rec.notes}` : null,
   ].filter(Boolean);
@@ -128,13 +132,17 @@ function formatCheckupSummary(
 ): string | null {
   if (!rec) return null;
   const labSummary = summarizeStructuredLabItems(rec.labItems, rec.labValues);
-  const abnormalText =
-    labSummary.abnormalCount > 0 ? labSummary.previewText : '';
+  const labText =
+    labSummary.abnormalCount > 0
+      ? `异常化验：${labSummary.previewText}`
+      : labSummary.totalCount > 0
+        ? `化验：${labSummary.previewText}`
+        : null;
   const parts = [
     rec.checkupDate ? `日期：${rec.checkupDate}` : null,
     rec.checkupType ? `类型：${rec.checkupType}` : null,
     rec.findings ? `结论：${rec.findings}` : null,
-    abnormalText ? `异常化验：${abnormalText}` : null,
+    labText,
     rec.recommendations ? `建议：${rec.recommendations}` : null,
     rec.hospitalName ? `医院：${rec.hospitalName}` : null,
     rec.notes ? `备注：${rec.notes}` : null,

@@ -853,13 +853,108 @@ export function formatStructuredLabItemsToText(
   return lines.join('\n');
 }
 
+const LAB_PANEL_CLASSIFIERS: ReadonlyArray<{
+  label: string;
+  pattern: RegExp;
+}> = [
+  {
+    label: '肝胆',
+    pattern:
+      /(?:^|[^a-z])(alt|ast|alp|alkp|ggt|tbil|dbil|ibil|tba|alb|tp|glob)(?:$|[^a-z])|丙氨酸|天门冬|碱性磷酸酶|谷氨酰|胆红素|胆汁酸|白蛋白|总蛋白|球蛋白/i,
+  },
+  {
+    label: '血脂',
+    pattern: /(?:^|[^a-z])(tg|trig|tc|chol|hdl|ldl)(?:$|[^a-z])|甘油三酯|胆固醇/i,
+  },
+  {
+    label: '肾功',
+    pattern:
+      /(?:^|[^a-z])(bun|urea|crea|creatinine|sdma)(?:$|[^a-z])|尿素|肌酐/i,
+  },
+  {
+    label: '胰腺',
+    pattern:
+      /(?:^|[^a-z])(amy|amyl|lipa|cpl)(?:$|[^a-z])|淀粉酶|脂肪酶|胰/i,
+  },
+  {
+    label: '电解质',
+    pattern:
+      /(?:^|[^a-z])(phos|ca|mg|na|k|cl)(?:\+|-|$|[^a-z])|血磷|无机磷|总钙|离子钙|血钾|血钠|血镁|血氯|^磷$|^钙$|^镁$|^钠$|^钾$|^氯$/i,
+  },
+  {
+    label: '血糖',
+    pattern: /(?:^|[^a-z])(glu|fru)(?:$|[^a-z])|血糖|果糖胺/i,
+  },
+  {
+    label: '血常规',
+    pattern:
+      /(?:^|[^a-z])(wbc|rbc|hgb|hct|plt|mcv|mch|mchc|mon|neu|lym|eos|bas)(?:%|#|$|[^a-z])|白细胞|红细胞|血红蛋白|血小板|单核|中性粒|淋巴/i,
+  },
+  {
+    label: '尿检',
+    pattern: /尿|比重|(?:^|[^a-z])usg(?:$|[^a-z])/i,
+  },
+];
+
+function classifyLabItemPanel(item: StructuredLabItem): string | null {
+  const probe = cleanToken(item.name);
+  if (!probe) return null;
+  for (const entry of LAB_PANEL_CLASSIFIERS) {
+    if (entry.pattern.test(probe)) return entry.label;
+  }
+  return null;
+}
+
+function detectBorderlineHint(item: StructuredLabItem): string | null {
+  const num = parseNumericValue(item.value);
+  const range = parseNumericRefRange(item.refRange || '');
+  if (
+    num === null ||
+    !range ||
+    range.min === undefined ||
+    range.max === undefined ||
+    range.max <= range.min
+  ) {
+    return null;
+  }
+  if (num < range.min || num > range.max) return null;
+  const span = range.max - range.min;
+  if ((num - range.min) / span <= 0.12) {
+    return `${item.name} ${item.value}贴近下限`;
+  }
+  if ((range.max - num) / span <= 0.12) {
+    return `${item.name} ${item.value}贴近上限`;
+  }
+  return null;
+}
+
 export function summarizeStructuredLabItems(
   rawItems: unknown,
   fallbackText?: string | null,
 ): LabSummaryResult {
   const items = normalizeStructuredLabItems(rawItems, fallbackText);
-  const abnormalItems = items.filter(
-    (item) => Boolean(item.abnormal) || isAbnormalLabFlag(item.flag),
+  const abnormalItems: StructuredLabItem[] = [];
+  const normalPanelsSeen = new Set<string>();
+  const abnormalPanelsSeen = new Set<string>();
+  const borderlineHints: string[] = [];
+
+  for (const item of items) {
+    const isAbn = Boolean(item.abnormal) || isAbnormalLabFlag(item.flag);
+    const panel = classifyLabItemPanel(item);
+    if (isAbn) {
+      abnormalItems.push(item);
+      if (panel) abnormalPanelsSeen.add(panel);
+    } else {
+      if (panel) normalPanelsSeen.add(panel);
+      const borderline = detectBorderlineHint(item);
+      if (borderline && borderlineHints.length < 3) {
+        borderlineHints.push(borderline);
+      }
+    }
+  }
+
+  const fullyNormalPanels = LAB_PANEL_CLASSIFIERS.map((c) => c.label).filter(
+    (label) => normalPanelsSeen.has(label) && !abnormalPanelsSeen.has(label),
   );
   const doubtCount = items.filter((item) => Boolean(item.doubtReason)).length;
 
@@ -869,13 +964,25 @@ export function summarizeStructuredLabItems(
     return `${item.name}${val}（${flag}）`;
   });
 
-  const previewText =
-    abnormalItems.length > 0
-      ? previewParts.join('、') +
-        (abnormalItems.length > 3 ? ` 等 ${abnormalItems.length} 项异常` : '')
-      : items.length > 0
-        ? `共 ${items.length} 项指标均在参考范围`
+  let previewText = '';
+  if (abnormalItems.length > 0) {
+    const base =
+      previewParts.join('、') +
+      (abnormalItems.length > 3 ? ` 等 ${abnormalItems.length} 项异常` : '');
+    const normalPanelClause =
+      fullyNormalPanels.length > 0
+        ? `；另已检${fullyNormalPanels.join('、')}均正常`
         : '';
+    const borderlineClause =
+      borderlineHints.length > 0 ? `（临界：${borderlineHints.join('、')}）` : '';
+    previewText = `${base}${normalPanelClause}${borderlineClause}`;
+  } else if (items.length > 0) {
+    const panelClause =
+      fullyNormalPanels.length > 0 ? `（含${fullyNormalPanels.join('、')}）` : '';
+    const borderlineClause =
+      borderlineHints.length > 0 ? `；临界：${borderlineHints.join('、')}` : '';
+    previewText = `共 ${items.length} 项指标均在参考范围${panelClause}${borderlineClause}`;
+  }
 
   return {
     totalCount: items.length,

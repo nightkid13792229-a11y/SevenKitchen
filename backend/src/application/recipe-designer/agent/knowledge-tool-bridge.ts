@@ -62,7 +62,11 @@ export function summarizeKnowledgeOutcome(
     const pages = uniquePageNumbers(
       hits.map((hit) => (isRecord(hit) ? hit.pageNo : undefined)),
     );
-    return `命中 ${pages.length} 页${formatPages(pages)}`;
+    const relaxedNote =
+      data.relaxedMatch === true && pages.length > 0
+        ? '（部分关键词宽容匹配）'
+        : '';
+    return `命中 ${pages.length} 页${formatPages(pages)}${relaxedNote}`;
   }
 
   if (name === 'kb_read') {
@@ -77,6 +81,21 @@ export function summarizeKnowledgeOutcome(
   return '知识库结果';
 }
 
+export interface SplitReadImagesOptions {
+  /** 调用 kb_read 时传入的原始参数；传入时按尺度 A（默认仅含表格页或扫描页内联页图，显式 includeImages=true 全部带图）过滤 */
+  rawArgs?: unknown;
+}
+
+function shouldKeepPageImageAtScaleA(page: Record<string, unknown>): boolean {
+  const blocks = Array.isArray(page.blocks) ? page.blocks : [];
+  const hasTable = blocks.some(
+    (block) => isRecord(block) && block.kind === 'table',
+  );
+  if (hasTable) return true;
+  const text = typeof page.text === 'string' ? page.text.trim() : '';
+  return text.length < 40;
+}
+
 /**
  * 只处理 `kb_read`：从每页里摘掉 `imageBase64`（保留 `imagePath` / `imageMime`），
  * 把内联图收集成可单独发送的内容。返回新的 outcome，不改原对象。
@@ -84,6 +103,7 @@ export function summarizeKnowledgeOutcome(
 export function splitReadImages(
   name: string,
   outcome: ToolOutcome,
+  options?: SplitReadImagesOptions,
 ): { outcome: ToolOutcome; images: KnowledgePageImage[] } {
   if (name !== 'kb_read' || !outcome.ok || !isRecord(outcome.data)) {
     return { outcome, images: [] };
@@ -94,12 +114,29 @@ export function splitReadImages(
     return { outcome, images: [] };
   }
 
+  const explicitIncludeImages =
+    options &&
+    isRecord(options.rawArgs) &&
+    typeof options.rawArgs.includeImages === 'boolean'
+      ? options.rawArgs.includeImages
+      : undefined;
+  const applyScaleAFilter = options !== undefined;
+
   const images: KnowledgePageImage[] = [];
   const strippedPages = pages.map((page) => {
     if (!isRecord(page)) return page;
 
     const { imageBase64, ...rest } = page;
-    if (typeof imageBase64 === 'string' && imageBase64.length > 0) {
+    const shouldCollectImage =
+      !applyScaleAFilter ||
+      explicitIncludeImages === true ||
+      (explicitIncludeImages === undefined &&
+        shouldKeepPageImageAtScaleA(page));
+    if (
+      shouldCollectImage &&
+      typeof imageBase64 === 'string' &&
+      imageBase64.length > 0
+    ) {
       images.push({
         mime: 'image/jpeg',
         base64: imageBase64,

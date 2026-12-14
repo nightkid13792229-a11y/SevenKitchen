@@ -4181,7 +4181,9 @@ export class RecipeAgentService implements OnModuleInit {
       flow: port.designMode,
       onAsk: (ask: AgentAskPayload) => onAsk(ask),
     });
-    const readSplit = splitReadImages(call.function.name, outcome);
+    const readSplit = splitReadImages(call.function.name, outcome, {
+      rawArgs: args,
+    });
     const contextSplit = splitDesignContextImages(
       call.function.name,
       readSplit.outcome,

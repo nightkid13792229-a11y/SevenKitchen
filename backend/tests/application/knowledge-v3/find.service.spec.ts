@@ -331,5 +331,50 @@ describe('knowledge v3 find service', () => {
       });
       expect(queryRaw).not.toHaveBeenCalled();
     });
+
+    it('falls back to relaxed OR search when a multi-word English query gets 0 strict-AND hits', async () => {
+      // Pass 1 (strict AND): page=0, block=0; Pass 2 (relaxed OR): page hits!
+      queryRaw
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          pageRow({
+            page_no: 14,
+            text: 'Gallbladder biliary sludge and cholecystitis management in dogs.',
+            score: 0.62,
+          }),
+        ])
+        .mockResolvedValueOnce([]);
+
+      const result = await service.find({
+        query: 'gallbladder sludge mucocele cholecystitis fat',
+      });
+
+      expect(result.hits).toHaveLength(1);
+      expect(result.hits[0].pageNo).toBe(14);
+      expect(result.relaxedMatch).toBe(true);
+    });
+
+    it('falls back to token-overlap search when a multi-term CJK query gets 0 contiguous ILIKE hits', async () => {
+      queryRaw
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          pageRow({
+            page_no: 6,
+            text: '犬心脏疾病与二尖瓣病变营养管理：温和限钠。',
+            score: 3,
+          }),
+        ])
+        .mockResolvedValueOnce([]);
+
+      const result = await service.find({
+        query: '心脏 瓣膜 限钠',
+      });
+
+      expect(result.hits).toHaveLength(1);
+      expect(result.hits[0].pageNo).toBe(6);
+      expect(result.relaxedMatch).toBe(true);
+    });
   });
 });

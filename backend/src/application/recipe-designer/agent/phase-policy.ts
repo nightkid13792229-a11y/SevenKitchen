@@ -65,6 +65,7 @@ const PROPOSE_TOOLS = new Set([
 const SELECT_ONLY_TOOLS = new Set(['match_food_name']);
 const PLAN_TOOLS = new Set([
   ...READ_TOOLS,
+  'find_food',
   'preview_macros',
   'set_series_taxonomy',
   'start_routine_catalog_design',

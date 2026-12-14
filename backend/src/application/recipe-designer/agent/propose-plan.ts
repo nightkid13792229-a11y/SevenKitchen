@@ -588,7 +588,10 @@ export function normalizeSelection(raw: unknown): AgentSelection {
   };
 }
 
-export function summarizePlan(plan: AgentNutritionPlan): string {
+export function summarizePlan(
+  plan: AgentNutritionPlan,
+  unsupported?: ReadonlyArray<{ key: string; reason: string }>,
+): string {
   const lines = [`【方案待确认】${plan.summary}`];
   if (plan.rationale) {
     lines.push('理由与建议：', plan.rationale);
@@ -601,6 +604,12 @@ export function summarizePlan(plan: AgentNutritionPlan): string {
     lines.push('临床复核提示：');
     for (const item of warnings) {
       lines.push(`- ${item.label}：${item.safetyWarning}`);
+    }
+  }
+  if (unsupported && unsupported.length > 0) {
+    lines.push('评估挂接提示（非阻断，已作为人工参考保留）：');
+    for (const item of unsupported) {
+      lines.push(`- ${item.key}：${item.reason}`);
     }
   }
   if (plan.nonNutrient.length > 0) {

@@ -65,7 +65,7 @@ export const KNOWLEDGE_TOOL_DEFINITIONS: KnowledgeToolDefinition[] = [
         properties: {
           query: {
             type: 'string',
-            description: '内容词或短语，例如 phosphorus、"vitamin k"。',
+            description: '内容词或短语（建议 1–3 个核心词），例如 phosphorus、"vitamin k"。',
           },
           collections: {
             type: 'array',
@@ -118,7 +118,8 @@ export const KNOWLEDGE_TOOL_DEFINITIONS: KnowledgeToolDefinition[] = [
           },
           includeImages: {
             type: 'boolean',
-            description: '是否返回页图路径与内联图；默认 true。',
+            description:
+              '是否内联页图；不传时默认仅含表格页或扫描页自动附带页图，传 true 强制带图，传 false 不带图。',
           },
           budgetTokens: {
             type: 'integer',

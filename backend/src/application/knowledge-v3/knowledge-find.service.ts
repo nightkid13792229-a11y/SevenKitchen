@@ -77,8 +77,50 @@ export class KnowledgeFindService {
       limit,
     );
 
+    const hits = mergeHits(pageRows, blockRows, query, limit);
+    if (hits.length > 0) {
+      return { hits, searched };
+    }
+
+    const relaxedTerms = extractRelaxedSearchTerms(query);
+    if (relaxedTerms.length >= 2 && !/\bOR\b/.test(query)) {
+      const patterns = relaxedTerms.map((term) => `%${term}%`);
+      const relaxedPageRows = isCjkQuery(query)
+        ? await this.searchPagesByAnyTokenOverlap(
+            patterns,
+            collections,
+            documentIds,
+            limit,
+          )
+        : await this.searchPagesByFullText(
+            relaxedTerms.join(' OR '),
+            collections,
+            documentIds,
+            limit,
+          );
+      const relaxedBlockRows = await this.searchBlocksByAnyPattern(
+        patterns,
+        collections,
+        documentIds,
+        limit,
+      );
+      const relaxedHits = mergeHits(
+        relaxedPageRows,
+        relaxedBlockRows,
+        query,
+        limit,
+      );
+      if (relaxedHits.length > 0) {
+        return {
+          hits: relaxedHits,
+          searched,
+          relaxedMatch: true,
+        };
+      }
+    }
+
     return {
-      hits: mergeHits(pageRows, blockRows, query, limit),
+      hits,
       searched,
     };
   }
@@ -188,6 +230,106 @@ export class KnowledgeFindService {
       LIMIT ${limit}
     `;
   }
+
+  private searchPagesByAnyTokenOverlap(
+    patterns: string[],
+    collections: string[] | null,
+    documentIds: string[] | null,
+    limit: number,
+  ): Promise<RawFindRow[]> {
+    return this.prisma.$queryRaw<RawFindRow[]>`
+      SELECT
+        p.source_id AS source_id,
+        p.page_no AS page_no,
+        p.text AS text,
+        NULL::text AS block_id,
+        'page'::text AS kind,
+        (
+          SELECT count(*)::float8
+          FROM unnest(${patterns}::text[]) AS pat
+          WHERE p.text ILIKE pat
+        ) AS score
+      FROM kb_page p
+      JOIN kb_source s ON s.id = p.source_id
+      WHERE (${collections}::text[] IS NULL OR s.collection = ANY(${collections}::text[]))
+        AND (${documentIds}::text[] IS NULL OR p.source_id = ANY(${documentIds}::text[]))
+        AND p.text ILIKE ANY(${patterns}::text[])
+      ORDER BY score DESC, p.page_no ASC
+      LIMIT ${limit}
+    `;
+  }
+
+  private searchBlocksByAnyPattern(
+    patterns: string[],
+    collections: string[] | null,
+    documentIds: string[] | null,
+    limit: number,
+  ): Promise<RawFindRow[]> {
+    return this.prisma.$queryRaw<RawFindRow[]>`
+      SELECT
+        p.source_id AS source_id,
+        p.page_no AS page_no,
+        coalesce(nullif(b.caption, ''), nullif(b.text, ''), p.text) AS text,
+        b.id AS block_id,
+        b.kind AS kind,
+        (
+          SELECT count(*)::float8
+          FROM unnest(${patterns}::text[]) AS pat
+          WHERE (coalesce(b.text, '') || ' ' || coalesce(b.caption, '')) ILIKE pat
+        ) AS score
+      FROM kb_block b
+      JOIN kb_page p ON p.id = b.page_id
+      JOIN kb_source s ON s.id = p.source_id
+      WHERE b.kind IN ('table', 'figure')
+        AND (${collections}::text[] IS NULL OR s.collection = ANY(${collections}::text[]))
+        AND (${documentIds}::text[] IS NULL OR p.source_id = ANY(${documentIds}::text[]))
+        AND (coalesce(b.text, '') || ' ' || coalesce(b.caption, '')) ILIKE ANY(${patterns}::text[])
+      ORDER BY score DESC, p.page_no ASC
+      LIMIT ${limit}
+    `;
+  }
+}
+
+const RELAXED_STOPWORDS = new Set([
+  'and',
+  'or',
+  'not',
+  'the',
+  'of',
+  'in',
+  'for',
+  'to',
+  'with',
+  'on',
+  'by',
+  'at',
+  'from',
+  'as',
+  'is',
+  'are',
+]);
+
+function extractRelaxedSearchTerms(query: string): string[] {
+  const cleaned = String(query ?? '')
+    .replace(/["'“”‘’()[\]]/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+  const rawParts = cleaned
+    .split(/[\s,，、;；/|]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const terms: string[] = [];
+  const seen = new Set<string>();
+  for (const part of rawParts) {
+    const lower = part.toLowerCase();
+    if (seen.has(lower)) continue;
+    if (!isCjkQuery(part) && (part.length < 2 || RELAXED_STOPWORDS.has(lower))) {
+      continue;
+    }
+    seen.add(lower);
+    terms.push(part);
+  }
+  return terms;
 }
 
 function normalizeLimit(limit: number | undefined): number {

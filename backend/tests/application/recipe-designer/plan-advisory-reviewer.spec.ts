@@ -197,6 +197,10 @@ describe('PlanAdvisoryReviewerService（非阻断独立审稿 Agent）', () => {
         temperature: 0.1,
       }),
     );
+    const systemPromptUsed = (caller as jest.Mock).mock.calls[0][0].systemPrompt as string;
+    expect(systemPromptUsed).toContain('天然');
+    expect(systemPromptUsed).toContain('交叉');
+    expect(systemPromptUsed).toContain('均正常');
 
     const sentPayload = (caller as jest.Mock).mock.calls[0][0].userPayload;
     const summary = sentPayload.dogAndOrderSummary;
@@ -301,6 +305,40 @@ describe('PlanAdvisoryReviewerService（非阻断独立审稿 Agent）', () => {
       notes: '肠胃敏感',
       medicalConditions: ['软便'],
     });
+
+    const normalBiochemWithMinorCbcSummary = summarizeDesignContextForReview(
+      {
+        ...luluDesignContext,
+        missing: [],
+        medicalRecords: [
+          {
+            id: 'med-normal-biochem',
+            visitDate: '2026-11-28',
+            chiefComplaint: '定制食谱时提供',
+            diagnosis: '',
+            status: 'PENDING_CONFIRMATION',
+            labValues: null,
+            labItems: [
+              { name: 'Mon%', value: '0.101', refRange: '0.000-0.100', flag: 'H', abnormal: true },
+              { name: 'ALT', value: '90.9', unit: 'U/L', refRange: '10.1-100.3', abnormal: false },
+              { name: 'TG', value: '0.91', unit: 'mmol/L', refRange: '0.10-1.30', abnormal: false },
+              { name: 'PHOS', value: '0.75', unit: 'mmol/L', refRange: '0.70-2.20', abnormal: false },
+            ],
+            treatment: null,
+            exams: null,
+            vitals: null,
+            medications: [],
+            followUpDate: null,
+            notes: null,
+            attachmentIds: [],
+          },
+        ],
+      },
+      'ORDER',
+    ) as any;
+    expect(normalBiochemWithMinorCbcSummary.medicalRecords[0].labSummary).toContain('肝胆');
+    expect(normalBiochemWithMinorCbcSummary.medicalRecords[0].labSummary).toContain('血脂');
+    expect(normalBiochemWithMinorCbcSummary.medicalRecords[0].labSummary).toContain('PHOS 0.75贴近下限');
   });
 
   it('超大原始 AgentDesignContext（含 >30KB 原始 labItems 数组）直接传对象时不截断成非法 JSON，且仍保留订单备注/缺失项/异常化验摘要', () => {

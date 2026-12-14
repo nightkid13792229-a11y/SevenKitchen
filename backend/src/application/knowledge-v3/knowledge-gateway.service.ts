@@ -137,8 +137,8 @@ export class KnowledgeGatewayService {
   async find(args: KbFindArgs): Promise<KbFindResult> {
     const source = asObject(args);
     const query = requiredString(source, 'query');
-    const collections = optionalStringArray(source, 'collections');
-    const documentIds = optionalStringArray(source, 'documentIds');
+    const collections = optionalScopeArray(source, 'collections', 'collection');
+    const documentIds = optionalScopeArray(source, 'documentIds', 'documentId');
     const limit = optionalInteger(source, 'limit', MIN_LIMIT, MAX_LIMIT);
 
     if (collections?.length === 0 || documentIds?.length === 0) {
@@ -303,6 +303,27 @@ function optionalString(
     throw invalidArgument(`${field} 不能为空`);
   }
   return trimmed;
+}
+
+function optionalScopeArray(
+  source: Record<string, unknown>,
+  pluralField: string,
+  singularAliasField: string,
+): string[] | undefined {
+  const pluralVal = source[pluralField];
+  if (typeof pluralVal === 'string') {
+    const trimmed = pluralVal.trim();
+    if (!trimmed) {
+      throw invalidArgument(`${pluralField} 不能为空字符串`);
+    }
+    return [trimmed];
+  }
+  const parsedPlural = optionalStringArray(source, pluralField);
+  if (parsedPlural !== undefined) {
+    return parsedPlural;
+  }
+  const singularVal = optionalString(source, singularAliasField);
+  return singularVal !== undefined ? [singularVal] : undefined;
 }
 
 function optionalStringArray(

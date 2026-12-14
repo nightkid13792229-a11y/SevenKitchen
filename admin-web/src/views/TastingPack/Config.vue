@@ -2,12 +2,11 @@
   <div class="tasting-pack-config-page">
     <div class="page-header">
       <div>
-        <h2>试吃装设置</h2>
+        <h2>试吃装定价与履约设置</h2>
         <p class="page-desc">
-          试吃装是「提前做好、现货发售」的产品：一套固定几道菜，顾客点链接直接下单，不用等排产。
-          价格由<strong>这套菜的合并成本 × 试吃倍率</strong>自动算出，不人工填价。
-          人工时薪、间接成本、批次产能这些通用成本项在
-          <router-link to="/global-config">全局配置</router-link>里，这里不重复。
+          试吃装全系统固定为<strong>每道食谱 1 袋 × 100g</strong>，与鲜食采用同一套「目标利润率」算价体系（运费按重量模板另计，不参与利润率计算）。
+          基础人工时薪、间接成本与包材单价复用
+          <router-link to="/global-config">全局配置</router-link>。
         </p>
       </div>
       <div class="header-actions">
@@ -18,10 +17,6 @@
       </div>
     </div>
 
-    <!--
-      保存失败必须显示出来。补剂商城设置页踩过这个坑：
-      没有 catch 时接口报错，用户只看到"按钮转完圈、值没变"，以为是没点保存。
-    -->
     <el-alert
       v-if="saveError"
       class="save-error"
@@ -32,55 +27,32 @@
     />
 
     <el-card shadow="never" v-loading="loading">
-      <el-form :model="form" label-width="200px">
+      <el-form :model="form" label-width="180px">
         <el-divider content-position="left">总开关</el-divider>
         <el-form-item label="开启试吃装">
           <el-switch v-model="form.enabled" />
           <span class="form-tip">
-            关闭后小程序端不展示试吃装入口（链接也进不去），后台配置不受影响
+            开启且至少有 1 款已上架商品时，小程序首页常驻展示试吃装入口（0 库存也照常接单并自动排产）
           </span>
         </el-form-item>
 
-        <el-divider content-position="left">定价</el-divider>
-        <el-form-item label="试吃倍率">
+        <el-divider content-position="left">目标利润率定价</el-divider>
+        <el-form-item label="试吃装目标利润率">
           <el-input-number
-            v-model="form.tastingMultiplier"
-            :min="0.1"
-            :max="5"
-            :step="0.05"
-            :precision="3"
-            style="width: 200px"
+            v-model="targetMarginPercent"
+            :min="0"
+            :max="70"
+            :step="1"
+            :precision="1"
+            style="width: 180px"
           />
+          <span class="unit-suffix">%</span>
           <span class="form-tip">
-            实收 = 一套菜的成本 × 倍率。1.0 表示按成本原价卖（不赚钱）；
-            默认 1.25 约等于正装口径的 75 折
+            范围 0% ~ 70%，默认 25%。毛利占最终商品售价的比例（不含运费）
           </span>
         </el-form-item>
 
-        <el-form-item label="成本基数">
-          <el-select v-model="form.costBasisMode" style="width: 260px">
-            <el-option
-              v-for="(label, code) in COST_BASIS_MODE_LABELS"
-              :key="code"
-              :label="label"
-              :value="code"
-            />
-          </el-select>
-          <div class="form-tip form-tip-block">
-            <template v-if="form.costBasisMode === 'LIVE'">
-              每次报价都按<strong>今天的原料价</strong>重算成本。
-              原料涨价，售价跟着涨；原料降价，售价跟着降。
-              好处是成本永远跟得上行情，风险是已做好的库存会随行情浮动
-            </template>
-            <template v-else>
-              按<strong>仓库里那批货的实际成本</strong>算（入库时记下的单套成本）。
-              原料之后涨跌都不影响已做好的库存，毛利更稳；
-              风险是原料涨价时，早先低价做的货会卖得偏便宜
-            </template>
-          </div>
-        </el-form-item>
-
-        <el-form-item label="售价圆整">
+        <el-form-item label="售价取整方式">
           <el-select v-model="form.priceRoundingMode" style="width: 260px">
             <el-option
               v-for="(label, code) in ROUNDING_MODE_LABELS"
@@ -90,170 +62,100 @@
             />
           </el-select>
           <span class="form-tip">
-            一律向上取整。避免"算出来 1.0001、实收 1.00"这种负毛利
+            向上进位取整，确保实际毛利率不低于设定目标利润率
           </span>
         </el-form-item>
 
-        <el-divider content-position="left">售卖</el-divider>
-        <el-form-item label="单次限购套数">
+        <div class="formula-card">
+          <div class="formula-title">算价公式说明（与全站鲜食同源）</div>
+          <div class="formula-main">
+            商品售价 = 单套总成本 ÷ (1 − 目标利润率)
+          </div>
+          <ol class="formula-steps">
+            <li>
+              <strong>第 1 步 · 算单套总成本</strong>：所选每道食谱各 100g 的原料/补剂成本 + 各食谱分摊人工 + 制造间接费用 + 100g 真空袋/标签 + 整套合算 1 次的冷链泡沫箱与冰袋；
+            </li>
+            <li>
+              <strong>第 2 步 · 按目标利润率推导售价</strong>：用单套总成本除以 (1 − {{ targetMarginPercent }}%)，再按「{{ ROUNDING_MODE_LABELS[form.priceRoundingMode] }}」向上进位；
+            </li>
+            <li>
+              <strong>第 3 步 · 运费另计</strong>：运费不参与目标利润率计算，顾客结算时按整单含包材总毛重套用重量运费模板另行计费。
+            </li>
+          </ol>
+        </div>
+
+        <el-divider content-position="left">智能发货与缺货自动排产</el-divider>
+        <el-form-item label="当日发货截单时间">
+          <el-time-select
+            v-model="form.dailyCutoffTime"
+            start="09:00"
+            step="00:30"
+            end="23:30"
+            style="width: 180px"
+          />
+          <span class="form-tip">
+            全现货时：上海时间早于该时刻付款当天发，晚于或等于次日发（默认 18:00）
+          </span>
+        </el-form-item>
+
+        <el-form-item label="缺货自动制作袋数">
           <el-input-number
-            v-model="form.maxSetsPerOrder"
+            v-model="form.autoProduceBags"
             :min="1"
-            :max="50"
-            :step="1"
-            style="width: 200px"
+            :max="500"
+            :step="10"
+            style="width: 180px"
           />
-          <span class="form-tip">一个订单最多能买几套试吃装</span>
+          <span class="unit-suffix">袋 / 食谱（每袋 100g）</span>
+          <span class="form-tip">
+            某道食谱 100g 试吃袋库存不足时，自动生成 {{ form.autoProduceBags }} 袋（{{ form.autoProduceBags * 100 }}g）试吃装采购与制作单
+          </span>
         </el-form-item>
 
-        <el-divider content-position="left">备货</el-divider>
-        <el-form-item label="补货预警阈值">
-          <el-input-number
-            v-model="form.lowStockThreshold"
-            :min="0"
-            :max="999"
-            :step="1"
-            style="width: 200px"
-          />
-          <span class="form-tip">可用套数低于这个数时，后台会提示补货</span>
-        </el-form-item>
-
-        <el-form-item label="一键备货默认套数">
-          <el-input-number
-            v-model="form.defaultRestockSets"
-            :min="1"
-            :max="999"
-            :step="1"
-            style="width: 200px"
-          />
-          <span class="form-tip">点「一键备货」时预填的套数，可按当次情况改</span>
-        </el-form-item>
-
-        <el-form-item label="成品保质期（月）">
+        <el-form-item label="成品冷冻保质期">
           <el-input-number
             v-model="form.shelfLifeMonths"
             :min="1"
             :max="24"
             :step="1"
-            style="width: 200px"
+            style="width: 180px"
           />
+          <span class="unit-suffix">个月（-18℃ 冷冻）</span>
           <span class="form-tip">
-            入库时按「生产日期 + 这个月数」自动算到期日；急冻 -18℃ 口径是 6 个月
-          </span>
-        </el-form-item>
-
-        <el-form-item label="每道菜默认袋数">
-          <el-input-number
-            v-model="form.defaultBagsPerRecipe"
-            :min="1"
-            :max="20"
-            :step="1"
-            style="width: 200px"
-          />
-          <span class="form-tip">新建试吃装时的默认值，可逐个商品改</span>
-        </el-form-item>
-
-        <el-form-item label="每袋默认克重">
-          <el-input-number
-            v-model="form.defaultPackSpecG"
-            :min="10"
-            :max="1000"
-            :step="10"
-            style="width: 200px"
-          />
-          <span class="form-tip">新建试吃装时的默认值，可逐个商品改</span>
-        </el-form-item>
-
-        <el-form-item label="允许强制排产">
-          <el-switch v-model="form.allowForceSchedule" />
-          <span class="form-tip">
-            正常流程要求"采购清单已完成"才能排产。原料已备齐时可跳过该检查强制排产，
-            跳过会记操作日志
+            用于厨房打印 100g 试吃袋热敏产品标签时标注保质期
           </span>
         </el-form-item>
       </el-form>
     </el-card>
 
-    <!-- ============ 试算 ============ -->
+    <!-- ============ 实时验算卡片 ============ -->
     <el-card shadow="never" class="quote-card">
       <template #header>
         <div class="card-header">
-          <span>价格试算</span>
+          <span>实时定价验算</span>
           <span class="card-header-desc">
-            挑几道菜，看看按上面的参数一套要卖多少钱。改完参数记得先保存再试算
+            任选几道公开食谱（默认每道 1 袋 × 100g），按上方参数即时验算四项成本与最终售价
           </span>
         </div>
       </template>
 
-      <el-table :data="specs" size="small" border>
-        <el-table-column label="菜" min-width="320">
-          <template #default="{ row }">
-            <el-select
-              v-model="row.recipeId"
-              filterable
-              placeholder="选择食谱"
-              style="width: 100%"
-            >
-              <el-option
-                v-for="recipe in recipeOptions"
-                :key="recipe.recipeId"
-                :label="`${recipe.name}（v${recipe.version}）`"
-                :value="recipe.recipeId"
-              />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="每道袋数" width="140">
-          <template #default="{ row }">
-            <el-input-number
-              v-model="row.packageCount"
-              :min="1"
-              :max="20"
-              :step="1"
-              size="small"
-              controls-position="right"
-              style="width: 100%"
-            />
-          </template>
-        </el-table-column>
-        <el-table-column label="每袋克重" width="140">
-          <template #default="{ row }">
-            <el-input-number
-              v-model="row.packageSpecG"
-              :min="10"
-              :max="1000"
-              :step="10"
-              size="small"
-              controls-position="right"
-              style="width: 100%"
-            />
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="80">
-          <template #default="{ $index }">
-            <el-button link type="danger" @click="removeSpec($index)">
-              删除
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <div class="quote-actions">
-        <el-button @click="addSpec">再加一道菜</el-button>
-        <el-button @click="applyDefaults">按默认规格填满</el-button>
-        <el-input-number
-          v-model="quoteSets"
-          :min="1"
-          :max="50"
-          :step="1"
-          style="width: 160px"
-        />
-        <span class="form-tip">套数</span>
+      <div class="quote-picker">
+        <el-select
+          v-model="previewRecipeIds"
+          multiple
+          filterable
+          placeholder="选择 1~12 道公开食谱进行验算"
+          style="flex: 1"
+        >
+          <el-option
+            v-for="recipe in recipeOptions"
+            :key="recipe.recipeId"
+            :label="`${recipe.name}（v${recipe.version}）`"
+            :value="recipe.recipeId"
+          />
+        </el-select>
         <el-button type="primary" :loading="quoting" @click="handleQuote">
-          试算价格
-        </el-button>
-        <el-button :loading="stockLoading" @click="handleStockRequirement">
-          测算备货用料
+          实时验算
         </el-button>
       </div>
 
@@ -269,127 +171,46 @@
       <div v-if="quote" class="quote-result">
         <div class="quote-metrics">
           <div class="metric">
-            <div class="metric-label">一套实收</div>
-            <div class="metric-value primary">¥{{ quote.unitPrice }}</div>
+            <div class="metric-label">单套总成本</div>
+            <div class="metric-value">¥{{ quote.unitCost.toFixed(2) }}</div>
           </div>
           <div class="metric">
-            <div class="metric-label">一套划线价</div>
-            <div class="metric-value strike">¥{{ quote.unitListPrice }}</div>
+            <div class="metric-label">进位前理论售价</div>
+            <div class="metric-value">¥{{ quote.rawUnitPrice.toFixed(2) }}</div>
           </div>
           <div class="metric">
-            <div class="metric-label">立省</div>
+            <div class="metric-label">最终商品售价</div>
+            <div class="metric-value primary">¥{{ quote.unitPrice.toFixed(2) }}</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">单套毛利</div>
             <div class="metric-value">
-              ¥{{ round2(quote.unitListPrice - quote.unitPrice) }}
-            </div>
-          </div>
-          <div class="metric">
-            <div class="metric-label">一套成本</div>
-            <div class="metric-value">¥{{ quote.unitCost }}</div>
-          </div>
-          <div class="metric">
-            <div class="metric-label">毛利</div>
-            <div class="metric-value">
-              ¥{{ round2(quote.unitPrice - quote.unitCost) }}
-              <span class="metric-sub" v-if="quote.unitPrice > 0">
-                （{{ grossMarginPercent }}%）
+              ¥{{ quote.unitProfit.toFixed(2) }}
+              <span class="metric-sub">
+                （实际利润率 {{ (quote.actualMarginRate * 100).toFixed(1) }}%）
               </span>
             </div>
           </div>
           <div class="metric">
-            <div class="metric-label">运费（{{ quote.sets }} 套）</div>
-            <div class="metric-value">¥{{ quote.amountShipping }}</div>
-          </div>
-          <div class="metric">
-            <div class="metric-label">{{ quote.sets }} 套合计</div>
-            <div class="metric-value">¥{{ quote.amountTotal }}</div>
+            <div class="metric-label">参考冷链运费（1 套）</div>
+            <div class="metric-value">¥{{ quote.amountShipping.toFixed(2) }}</div>
           </div>
         </div>
 
-        <div class="quote-detail">
-          <div class="detail-block">
-            <div class="detail-title">成本构成（{{ quote.sets }} 套）</div>
-            <el-descriptions :column="1" size="small" border>
-              <el-descriptions-item label="原料">
-                ¥{{ quote.costBreakdown.costIngredients }}
-              </el-descriptions-item>
-              <el-descriptions-item label="包材（含冷链箱/冰袋）">
-                ¥{{ quote.costBreakdown.costPackaging }}
-              </el-descriptions-item>
-              <el-descriptions-item label="人工">
-                ¥{{ quote.costBreakdown.costLabor }}
-              </el-descriptions-item>
-              <el-descriptions-item label="间接成本">
-                ¥{{ quote.costBreakdown.costOverhead }}
-              </el-descriptions-item>
-              <el-descriptions-item label="成本合计">
-                <strong>¥{{ quote.costBreakdown.totalProductCost }}</strong>
-              </el-descriptions-item>
-            </el-descriptions>
-          </div>
-
-          <div class="detail-block">
-            <div class="detail-title">规格与口径</div>
-            <el-descriptions :column="1" size="small" border>
-              <el-descriptions-item label="总净重">
-                {{ quote.totalNetFoodWeightG }}g（{{ quote.totalPacks }} 袋）
-              </el-descriptions-item>
-              <el-descriptions-item label="含包材总重">
-                {{ quote.totalWeightWithPackagingG }}g
-              </el-descriptions-item>
-              <el-descriptions-item label="试吃倍率">
-                {{ quote.pricingParams.tastingMultiplier }}
-              </el-descriptions-item>
-              <el-descriptions-item label="成品口径利润率">
-                {{ (quote.pricingParams.targetMargin * 100).toFixed(0) }}%
-              </el-descriptions-item>
-            </el-descriptions>
-          </div>
-        </div>
-
-        <el-table :data="quote.perRecipe" size="small" border>
-          <el-table-column prop="recipeName" label="菜" min-width="200" />
-          <el-table-column label="规格" width="160">
-            <template #default="{ row }">
-              {{ row.packageSpecG }}g × {{ row.packageCount }} 袋
-            </template>
-          </el-table-column>
-          <el-table-column label="净重" width="110">
-            <template #default="{ row }">{{ row.netWeightG }}g</template>
-          </el-table-column>
-          <el-table-column label="原料成本" width="120">
-            <template #default="{ row }">¥{{ row.costIngredients }}</template>
-          </el-table-column>
-        </el-table>
-      </div>
-
-      <div v-if="stockRequirement" class="quote-result">
-        <div class="detail-title">
-          备货用料：做 {{ stockRequirement.sets }} 套需要
-          {{ stockRequirement.totalNetFoodWeightG }}g 净料（{{
-            stockRequirement.totalPacks
-          }}
-          袋），共 {{ stockRequirement.ingredientDetails.length }} 种原料
-        </div>
-        <el-table
-          :data="stockRequirement.ingredientDetails"
-          size="small"
-          border
-          max-height="380"
-        >
-          <el-table-column prop="name" label="原料" min-width="180" />
-          <el-table-column prop="type" label="类型" width="110" />
-          <el-table-column label="用量" width="150">
-            <template #default="{ row }">
-              {{ round3(row.amount) }} {{ row.unit }}
-            </template>
-          </el-table-column>
-          <el-table-column label="成本" width="120">
-            <template #default="{ row }">¥{{ round2(row.cost) }}</template>
-          </el-table-column>
-        </el-table>
-        <p class="form-tip">
-          这里只做测算，不会真的下采购单。备货生产单建好后，原料需求会直接进采购流程。
-        </p>
+        <el-descriptions :column="4" size="small" border>
+          <el-descriptions-item label="原料与补剂">
+            ¥{{ quote.costBreakdown.costIngredients.toFixed(2) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="包材（袋/签/合箱）">
+            ¥{{ quote.costBreakdown.costPackaging.toFixed(2) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="人工分摊">
+            ¥{{ quote.costBreakdown.costLabor.toFixed(2) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="制造间接费用">
+            ¥{{ quote.costBreakdown.costOverhead.toFixed(2) }}
+          </el-descriptions-item>
+        </el-descriptions>
       </div>
     </el-card>
   </div>
@@ -399,13 +220,10 @@
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
-  COST_BASIS_MODE_LABELS,
   ROUNDING_MODE_LABELS,
   tastingPackApi,
   type TastingPackConfig,
   type TastingPackQuote,
-  type TastingPackRecipeSpec,
-  type TastingPackStockRequirement,
 } from '@/api/tastingPack';
 import { recipeApi } from '@/api/recipes';
 import { RecipeStatus, type RecipeSummary } from '@/types/recipe';
@@ -418,51 +236,26 @@ const quoting = ref(false);
 const quoteError = ref('');
 const quote = ref<TastingPackQuote | null>(null);
 
-const stockLoading = ref(false);
-const stockRequirement = ref<TastingPackStockRequirement | null>(null);
-
 const recipeOptions = ref<RecipeSummary[]>([]);
-const quoteSets = ref(1);
+const previewRecipeIds = ref<string[]>([]);
 
 const form = ref<TastingPackConfig>({
   enabled: false,
-  tastingMultiplier: 1.25,
+  targetMargin: 0.25,
   priceRoundingMode: 'CEIL_TO_1',
-  costBasisMode: 'LIVE',
-  maxSetsPerOrder: 5,
-  lowStockThreshold: 10,
-  defaultRestockSets: 20,
+  dailyCutoffTime: '18:00',
+  autoProduceBags: 40,
   shelfLifeMonths: 6,
-  defaultBagsPerRecipe: 2,
-  defaultPackSpecG: 80,
-  allowForceSchedule: true,
   updatedAt: null,
 });
 
-/** 试算用的菜品清单，默认 5 行（与产品定稿的 5 道菜一致） */
-const specs = ref<TastingPackRecipeSpec[]>(
-  Array.from({ length: 5 }, () => ({
-    recipeId: '',
-    packageCount: 2,
-    packageSpecG: 80,
-  })),
-);
-
-const grossMarginPercent = computed(() => {
-  if (!quote.value || quote.value.unitPrice <= 0) return '0.0';
-  return (
-    ((quote.value.unitPrice - quote.value.unitCost) / quote.value.unitPrice) *
-    100
-  ).toFixed(1);
+const targetMarginPercent = computed({
+  get: () => Math.round((form.value.targetMargin ?? 0.25) * 1000) / 10,
+  set: (val: number) => {
+    const safe = Number.isFinite(val) ? Math.max(0, Math.min(70, val)) : 25;
+    form.value.targetMargin = Math.round(safe * 100) / 10000;
+  },
 });
-
-function round2(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
-}
-
-function round3(value: number): number {
-  return Math.round((value + Number.EPSILON) * 1000) / 1000;
-}
 
 async function load() {
   loading.value = true;
@@ -473,10 +266,14 @@ async function load() {
     ]);
     form.value = config;
     recipeOptions.value = recipes.data || [];
-    quote.value = null;
-    stockRequirement.value = null;
+    if (previewRecipeIds.value.length === 0 && recipeOptions.value.length > 0) {
+      previewRecipeIds.value = recipeOptions.value
+        .map((r) => r.recipeId)
+        .filter((id): id is string => Boolean(id))
+        .slice(0, 5);
+    }
   } catch (error: any) {
-    ElMessage.error(error?.message || '读取试吃装设置失败');
+    ElMessage.error(error?.message || '读取试吃装配置失败');
   } finally {
     loading.value = false;
   }
@@ -488,18 +285,13 @@ async function handleSave() {
   try {
     form.value = await tastingPackApi.updateConfig({
       enabled: form.value.enabled,
-      tastingMultiplier: form.value.tastingMultiplier,
+      targetMargin: form.value.targetMargin,
       priceRoundingMode: form.value.priceRoundingMode,
-      costBasisMode: form.value.costBasisMode,
-      maxSetsPerOrder: form.value.maxSetsPerOrder,
-      lowStockThreshold: form.value.lowStockThreshold,
-      defaultRestockSets: form.value.defaultRestockSets,
+      dailyCutoffTime: form.value.dailyCutoffTime,
+      autoProduceBags: form.value.autoProduceBags,
       shelfLifeMonths: form.value.shelfLifeMonths,
-      defaultBagsPerRecipe: form.value.defaultBagsPerRecipe,
-      defaultPackSpecG: form.value.defaultPackSpecG,
-      allowForceSchedule: form.value.allowForceSchedule,
     });
-    ElMessage.success('已保存，用户端下一次报价就会用新参数');
+    ElMessage.success('已保存，顾客端下一次报价即刻生效');
   } catch (error: any) {
     saveError.value = error?.message || '未知错误';
   } finally {
@@ -507,83 +299,28 @@ async function handleSave() {
   }
 }
 
-function addSpec() {
-  specs.value.push({
-    recipeId: '',
-    packageCount: form.value.defaultBagsPerRecipe,
-    packageSpecG: form.value.defaultPackSpecG,
-  });
-}
-
-function removeSpec(index: number) {
-  specs.value.splice(index, 1);
-}
-
-function applyDefaults() {
-  specs.value = specs.value.map((row) => ({
-    ...row,
-    packageCount: form.value.defaultBagsPerRecipe,
-    packageSpecG: form.value.defaultPackSpecG,
-  }));
-}
-
-function collectSpecs(): TastingPackRecipeSpec[] | null {
-  const filled = specs.value.filter((row) => row.recipeId);
-  if (filled.length === 0) {
-    quoteError.value = '请先选择至少一道菜';
-    return null;
-  }
-  const duplicated = filled.length !== new Set(filled.map((r) => r.recipeId)).size;
-  if (duplicated) {
-    quoteError.value = '同一道菜不能重复选择';
-    return null;
-  }
-  if (filled.some((row) => !row.packageCount || row.packageCount <= 0)) {
-    quoteError.value = '袋数必须大于 0';
-    return null;
-  }
-  if (filled.some((row) => !row.packageSpecG || row.packageSpecG <= 0)) {
-    quoteError.value = '每袋克重必须大于 0';
-    return null;
-  }
-  return filled;
-}
-
 async function handleQuote() {
   quoteError.value = '';
-  const filled = collectSpecs();
-  if (!filled) return;
-
+  if (previewRecipeIds.value.length === 0) {
+    quoteError.value = '请先选择至少 1 道公开食谱';
+    return;
+  }
   quoting.value = true;
-  quote.value = null;
   try {
     quote.value = await tastingPackApi.quotePreview({
-      specs: filled,
-      sets: quoteSets.value,
+      specs: previewRecipeIds.value.map((recipeId) => ({
+        recipeId,
+        packageCount: 1,
+        packageSpecG: 100,
+      })),
+      sets: 1,
+      targetMargin: form.value.targetMargin,
+      priceRoundingMode: form.value.priceRoundingMode,
     });
   } catch (error: any) {
-    quoteError.value = error?.message || '试算失败';
+    quoteError.value = error?.message || '验算失败';
   } finally {
     quoting.value = false;
-  }
-}
-
-async function handleStockRequirement() {
-  quoteError.value = '';
-  const filled = collectSpecs();
-  if (!filled) return;
-
-  stockLoading.value = true;
-  stockRequirement.value = null;
-  try {
-    stockRequirement.value = await tastingPackApi.stockRequirementPreview({
-      specs: filled,
-      sets: quoteSets.value,
-    });
-  } catch (error: any) {
-    quoteError.value = error?.message || '用料测算失败';
-  } finally {
-    stockLoading.value = false;
   }
 }
 
@@ -613,7 +350,7 @@ onMounted(load);
   color: #666;
   font-size: 13px;
   line-height: 1.7;
-  max-width: 780px;
+  max-width: 800px;
 }
 
 .header-actions {
@@ -622,20 +359,52 @@ onMounted(load);
   flex-shrink: 0;
 }
 
-.save-error {
+.save-error,
+.quote-error {
   margin-bottom: 12px;
+}
+
+.unit-suffix {
+  margin-left: 8px;
+  color: #303133;
+  font-size: 13px;
 }
 
 .form-tip {
   margin-left: 12px;
-  color: #999;
+  color: #909399;
   font-size: 12px;
 }
 
-.form-tip-block {
-  margin: 6px 0 0;
+.formula-card {
+  margin: 12px 0 20px 180px;
+  padding: 14px 16px;
+  background: #f8faf9;
+  border: 1px solid #dce6e0;
+  border-radius: 8px;
+  max-width: 720px;
+}
+
+.formula-title {
+  font-weight: 600;
+  font-size: 13px;
+  color: #1e3a2f;
+  margin-bottom: 6px;
+}
+
+.formula-main {
+  font-size: 15px;
+  font-weight: 700;
+  color: #1e3a2f;
+  margin-bottom: 8px;
+}
+
+.formula-steps {
+  margin: 0;
+  padding-left: 18px;
+  color: #555;
+  font-size: 12px;
   line-height: 1.7;
-  max-width: 620px;
 }
 
 .quote-card {
@@ -649,34 +418,30 @@ onMounted(load);
 }
 
 .card-header-desc {
-  color: #999;
+  color: #909399;
   font-size: 12px;
 }
 
-.quote-actions {
+.quote-picker {
   display: flex;
-  align-items: center;
   gap: 12px;
-  margin-top: 12px;
-}
-
-.quote-error {
-  margin-top: 12px;
+  align-items: center;
+  margin-bottom: 12px;
 }
 
 .quote-result {
-  margin-top: 16px;
+  margin-top: 12px;
 }
 
 .quote-metrics {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 .metric {
-  min-width: 130px;
+  min-width: 150px;
   padding: 10px 14px;
   background: #f7f8fa;
   border-radius: 6px;
@@ -694,35 +459,12 @@ onMounted(load);
 }
 
 .metric-value.primary {
-  color: #d4380d;
-}
-
-.metric-value.strike {
-  color: #999;
-  text-decoration: line-through;
-  font-weight: 500;
+  color: #1e3a2f;
 }
 
 .metric-sub {
   font-size: 12px;
   font-weight: 400;
-  color: #888;
-}
-
-.quote-detail {
-  display: flex;
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
-.detail-block {
-  flex: 1;
-  min-width: 0;
-}
-
-.detail-title {
-  margin-bottom: 8px;
-  font-weight: 600;
-  font-size: 13px;
+  color: #666;
 }
 </style>

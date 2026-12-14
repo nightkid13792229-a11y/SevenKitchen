@@ -1,8 +1,9 @@
 /**
  * 试吃装管理 API
  *
- * 试吃装是"提前做好、现货发售"的第二条鲜食产品线，价格由
- * 「5 道菜合并成本 × 试吃倍率」自动算出，参数在「试吃装设置」里调。
+ * 定价口径与全站鲜食统一：商品售价 = ceil(单套总成本 ÷ (1 − 试吃装目标利润率))，
+ * 运费按重量模板另计，全系统锁定每道食谱 1 袋 × 100g；
+ * 库存按单道食谱的 100g 试吃袋管理，缺货时自动触发 40 袋制作与合单采购。
  */
 import api from './index';
 
@@ -19,31 +20,17 @@ export const ROUNDING_MODE_LABELS: Record<PriceRoundingModeCode, string> = {
   CEIL_TO_1: '向上进位到 1 元',
 };
 
-export type TastingPackCostBasisCode = 'LIVE' | 'STOCK_BATCH';
-
-export const COST_BASIS_MODE_LABELS: Record<TastingPackCostBasisCode, string> = {
-  LIVE: '按今天的原料价',
-  STOCK_BATCH: '按库存批次成本',
-};
-
 export interface TastingPackConfig {
   enabled: boolean;
-  /** 试吃倍率：成本 → 实收 */
-  tastingMultiplier: number;
+  /** 试吃装目标利润率（0~0.70，不含运费） */
+  targetMargin: number;
   priceRoundingMode: PriceRoundingModeCode;
-  /** 定价用哪个成本基数 */
-  costBasisMode: TastingPackCostBasisCode;
-  /** 单次限购套数 */
-  maxSetsPerOrder: number;
-  /** 补货预警阈值（可用套数低于此值即提醒） */
-  lowStockThreshold: number;
-  /** 一键备货默认套数 */
-  defaultRestockSets: number;
-  /** 成品保质期（月） */
+  /** 当日发货截单时间（上海时区 HH:mm，默认 18:00） */
+  dailyCutoffTime: string;
+  /** 缺货自动排产制作袋数（每道食谱 100g 试吃袋，默认 40） */
+  autoProduceBags: number;
+  /** 成品保质期（月，默认 6） */
   shelfLifeMonths: number;
-  defaultBagsPerRecipe: number;
-  defaultPackSpecG: number;
-  allowForceSchedule: boolean;
   updatedAt: string | null;
 }
 
@@ -58,9 +45,14 @@ export interface TastingPackRecipeSpec {
 }
 
 export interface TastingPackQuote {
-  unitPrice: number;
-  unitListPrice: number;
   unitCost: number;
+  rawUnitPrice: number;
+  unitPrice: number;
+  unitProfit: number;
+  actualMarginRate: number;
+  targetMargin: number;
+  priceRoundingMode: PriceRoundingModeCode;
+  isManualPrice: boolean;
   sets: number;
   amountProduct: number;
   amountShipping: number;
@@ -83,42 +75,7 @@ export interface TastingPackQuote {
     costOverhead: number;
     totalProductCost: number;
   };
-  pricingParams: {
-    tastingMultiplier: number;
-    priceRoundingMode: string;
-    targetMargin: number;
-  };
-  /** 本次定价用的成本基数 */
-  costBasis?: 'MANUAL' | 'STOCK_BATCH' | 'LIVE';
-  /** 按今天原料价重算的单套成本 */
-  liveUnitCost?: number;
 }
-
-export interface TastingPackStockRequirement {
-  sets: number;
-  totalNetFoodWeightG: number;
-  totalPacks: number;
-  ingredientDetails: Array<{
-    name: string;
-    type: string;
-    amount: number;
-    unit: string;
-    cost: number;
-  }>;
-  perRecipe: Array<{
-    recipeId: string;
-    recipeName: string;
-    netWeightG: number;
-    packageCount: number;
-    packageSpecG: number;
-  }>;
-}
-
-export const COST_BASIS_LABELS: Record<string, string> = {
-  STOCK_BATCH: '库存批次成本',
-  LIVE: '今日原料价（暂无库存）',
-  MANUAL: '手动定价',
-};
 
 export interface TastingPackItemView {
   id: string;
@@ -127,6 +84,7 @@ export interface TastingPackItemView {
   name: string;
   coverImageUrl: string | null;
   sellingPoint: string | null;
+  mainIngredientsSummary?: string | null;
 }
 
 export interface TastingPack {
@@ -140,7 +98,6 @@ export interface TastingPack {
   bagsPerRecipe: number;
   packSpecG: number;
   manualPrice: number | null;
-  maxSetsOverride: number | null;
   sortOrder: number;
   totalNetWeightG: number;
   totalPacks: number;
@@ -150,83 +107,67 @@ export interface TastingPack {
 }
 
 export interface TastingPackListRow extends TastingPack {
-  availableSets: number;
-  expiringSoonSets: number;
-  expiredSets: number;
-  lowStockThreshold: number;
-  needsRestock: boolean;
   unitCost: number;
-  liveUnitCost: number;
+  rawUnitPrice: number;
   unitPrice: number;
-  unitListPrice: number;
-  costBasis: string;
+  unitProfit: number;
+  actualMarginRate: number;
+  isManualPrice: boolean;
 }
 
 export interface UpsertTastingPackPayload {
   name: string;
   subtitle?: string | null;
   coverImageUrl?: string | null;
-  bagsPerRecipe?: number;
-  packSpecG?: number;
   manualPrice?: number | null;
-  maxSetsOverride?: number | null;
   sortOrder?: number;
   items: Array<{ recipeId: string; sortOrder?: number }>;
 }
 
-export interface StockBatch {
-  id: string;
-  batchNo: string;
-  tastingPackId: string;
-  producedAt: string;
-  expiresAt: string;
-  quantityTotal: number;
-  quantityRemaining: number;
-  unitCost: number | null;
-  status: 'AVAILABLE' | 'DEPLETED' | 'EXPIRED' | 'VOID';
-  note: string | null;
-  productionPlanId: string | null;
-  createdAt: string;
-  daysToExpiry: number;
+export interface RecipeBagStockRow {
+  recipeId: string;
+  recipeName: string;
+  coverImageUrl: string | null;
+  availableBags: number;
+  reservedBags: number;
+  pendingOrderBags: number;
+  inTransitBags: number;
+  inTransitPlans: Array<{
+    id: string;
+    planNo: string;
+    status: string;
+    plannedBags: number;
+    plannedDate: string;
+  }>;
+  updatedAt: string | null;
 }
 
-export interface TastingPackStockOverview {
-  tastingPackId: string;
-  tastingPackName: string;
-  availableSets: number;
-  expiringSoonSets: number;
-  expiredSets: number;
-  weightedUnitCost: number | null;
-  lowStockThreshold: number;
-  needsRestock: boolean;
-  batches: StockBatch[];
-}
-
-export interface StockLedgerRow {
+export interface RecipeBagLedgerRow {
   id: string;
-  tastingPackId: string;
-  batchId: string | null;
+  recipeId: string;
+  recipeName: string;
   delta: number;
-  reason: string;
+  reason:
+    | 'PRODUCTION_IN'
+    | 'MANUAL_ADJUST'
+    | 'ORDER_RESERVE'
+    | 'ORDER_RELEASE'
+    | 'ORDER_SHIP'
+    | 'RESHIP_RESERVE';
   orderId: string | null;
+  productionUnitId: string | null;
   note: string | null;
   operatorId: string | null;
   createdAt: string;
 }
 
-export const STOCK_STATUS_LABELS: Record<string, string> = {
-  AVAILABLE: '可售',
-  DEPLETED: '已售罄',
-  EXPIRED: '已过期',
-  VOID: '已作废',
-};
-
-export const STOCK_REASON_LABELS: Record<string, string> = {
-  STOCK_IN: '备货入库',
-  ORDER_RESERVE: '下单占用',
+export const BAG_LEDGER_REASON_LABELS: Record<string, string> = {
+  PRODUCTION_IN: '制作完工入库',
+  MANUAL_ADJUST: '人工盘点调整',
+  ORDER_RESERVE: '订单锁定现货',
   ORDER_RELEASE: '取消/超时释放',
-  MANUAL_ADJUST: '人工调整',
-  EXPIRE: '过期下账',
+  ORDER_SHIP: '订单发货核销',
+  RESHIP_RESERVE: '售后补发锁定',
 };
 
 export const PACK_STATUS_LABELS: Record<string, string> = {
@@ -236,29 +177,45 @@ export const PACK_STATUS_LABELS: Record<string, string> = {
 };
 
 export const tastingPackApi = {
-  /** 读取试吃装设置 */
   getConfig: (): Promise<TastingPackConfig> =>
     api.get('/admin/tasting-pack/config'),
 
-  /** 更新试吃装设置 */
   updateConfig: (data: UpdateTastingPackConfig): Promise<TastingPackConfig> =>
     api.put('/admin/tasting-pack/config', data),
 
-  /** 后台调参试算：同一套菜按当前设置值多少钱 */
   quotePreview: (data: {
     specs: TastingPackRecipeSpec[];
     sets?: number;
+    manualUnitPrice?: number | null;
+    targetMargin?: number | null;
+    priceRoundingMode?: PriceRoundingModeCode | null;
   }): Promise<TastingPackQuote> =>
     api.post('/admin/tasting-pack/quote-preview', data),
 
-  /** 备货用料测算：做 N 套需要多少原料 */
   stockRequirementPreview: (data: {
     specs: TastingPackRecipeSpec[];
     sets: number;
-  }): Promise<TastingPackStockRequirement> =>
-    api.post('/admin/tasting-pack/stock-requirement-preview', data),
+  }): Promise<{
+    sets: number;
+    totalNetFoodWeightG: number;
+    totalPacks: number;
+    ingredientDetails: Array<{
+      name: string;
+      type: string;
+      amount: number;
+      unit: string;
+      cost: number;
+    }>;
+    perRecipe: Array<{
+      recipeId: string;
+      recipeName: string;
+      netWeightG: number;
+      packageCount: number;
+      packageSpecG: number;
+    }>;
+  }> => api.post('/admin/tasting-pack/stock-requirement-preview', data),
 
-  // ---------- 组货 ----------
+  // ---------- 试吃装商品 ----------
 
   listPacks: (): Promise<{ items: TastingPackListRow[] }> =>
     api.get('/admin/tasting-pack/packs'),
@@ -283,48 +240,41 @@ export const tastingPackApi = {
   removePack: (id: string): Promise<{ deleted: boolean }> =>
     api.delete(`/admin/tasting-pack/packs/${id}`),
 
-  // ---------- 成品库存 ----------
+  // ---------- 单食谱 100g 试吃袋库存 ----------
 
-  listStock: (): Promise<{
-    items: TastingPackStockOverview[];
-    needsRestockCount: number;
-  }> => api.get('/admin/tasting-pack/stock'),
+  listRecipeBagStocks: (): Promise<{ items: RecipeBagStockRow[] }> =>
+    api.get('/admin/tasting-pack/recipe-bag-stocks'),
 
-  getStock: (tastingPackId: string): Promise<TastingPackStockOverview> =>
-    api.get(`/admin/tasting-pack/stock/${tastingPackId}`),
+  listRecipeBagLedger: (params?: {
+    recipeId?: string;
+    limit?: number;
+  }): Promise<{ items: RecipeBagLedgerRow[] }> =>
+    api.get('/admin/tasting-pack/recipe-bag-ledger', { params }),
 
-  stockIn: (data: {
-    tastingPackId: string;
-    sets: number;
-    producedAt: string;
-    expiresAt?: string | null;
-    unitCost?: number | null;
-    note?: string | null;
-  }): Promise<StockBatch> => api.post('/admin/tasting-pack/stock/in', data),
-
-  adjustBatch: (
-    batchId: string,
+  adjustRecipeBagStock: (
+    recipeId: string,
     data: { delta: number; note: string },
-  ): Promise<StockBatch> =>
-    api.post(`/admin/tasting-pack/stock/batches/${batchId}/adjust`, data),
+  ): Promise<{ recipeId: string; availableBags: number; reservedBags: number }> =>
+    api.post(`/admin/tasting-pack/recipe-bag-stocks/${recipeId}/adjust`, data),
 
-  voidBatch: (batchId: string, data: { note: string }): Promise<StockBatch> =>
-    api.post(`/admin/tasting-pack/stock/batches/${batchId}/void`, data),
-
-  expirySweep: (): Promise<{ expired: number }> =>
-    api.post('/admin/tasting-pack/stock/expiry-sweep'),
-
-  listLedger: (params: {
-    tastingPackId?: string;
-    reason?: string;
-    page?: number;
-    pageSize?: number;
-  }): Promise<{ items: StockLedgerRow[]; total: number; page: number; pageSize: number }> =>
-    api.get('/admin/tasting-pack/stock/ledger', { params }),
+  triggerRecipeBagProduction: (
+    recipeId: string,
+    data?: { bags?: number; plannedDate?: string; note?: string | null },
+  ): Promise<{
+    planId: string;
+    planNo: string;
+    recipeId: string;
+    plannedBags: number;
+    plannedDate: string;
+    purchaseListId: string;
+  }> =>
+    api.post(
+      `/admin/tasting-pack/recipe-bag-stocks/${recipeId}/produce`,
+      data ?? {},
+    ),
 };
 
-// ---------- 备货生产 ----------
-
+// 兼容旧路由文件引用（若历史菜单仍挂载 ProductionPlans.vue）
 export type TastingPackPlanStatus =
   | 'PLANNED'
   | 'PURCHASING'
@@ -334,21 +284,13 @@ export type TastingPackPlanStatus =
   | 'CANCELLED';
 
 export const PLAN_STATUS_LABELS: Record<TastingPackPlanStatus, string> = {
-  PLANNED: '已建单（待生成采购清单）',
+  PLANNED: '已建单',
   PURCHASING: '采购中',
-  SCHEDULED: '已排产（生产中）',
-  COMPLETED: '已完工（待入库）',
+  SCHEDULED: '制作中',
+  COMPLETED: '已完工',
   STOCKED: '已入库',
   CANCELLED: '已取消',
 };
-
-export interface TastingPackPlanDish {
-  recipeId: string;
-  recipeName: string;
-  netWeightG: number;
-  packageCount: number;
-  packageSpecG: number;
-}
 
 export interface TastingPackPlan {
   id: string;
@@ -359,7 +301,13 @@ export interface TastingPackPlan {
   sets: number;
   plannedDate: string;
   status: TastingPackPlanStatus;
-  dishes: TastingPackPlanDish[];
+  dishes: Array<{
+    recipeId: string;
+    recipeName: string;
+    netWeightG: number;
+    packageCount: number;
+    packageSpecG: number;
+  }>;
   ingredientCount: number;
   estimatedIngredientCost: number;
   purchaseListId: string | null;
@@ -385,19 +333,15 @@ export interface RestockSuggestion {
 }
 
 export const tastingPackPlanApi = {
-  /** 需要补货的试吃装（含建议备货套数） */
   restockSuggestions: (): Promise<{ items: RestockSuggestion[] }> =>
     api.get('/admin/tasting-pack/restock-suggestions'),
-
   listPlans: (params?: {
     status?: TastingPackPlanStatus;
     tastingPackId?: string;
   }): Promise<{ items: TastingPackPlan[]; pendingCount: number }> =>
     api.get('/admin/tasting-pack/production-plans', { params }),
-
   getPlan: (id: string): Promise<TastingPackPlan> =>
     api.get(`/admin/tasting-pack/production-plans/${id}`),
-
   createPlan: (data: {
     tastingPackId: string;
     sets: number;
@@ -405,16 +349,13 @@ export const tastingPackPlanApi = {
     note?: string | null;
   }): Promise<TastingPackPlan> =>
     api.post('/admin/tasting-pack/production-plans', data),
-
   createPurchaseList: (id: string): Promise<TastingPackPlan> =>
     api.post(`/admin/tasting-pack/production-plans/${id}/purchase-list`),
-
   schedule: (
     id: string,
     data?: { productionDate?: string; force?: boolean },
   ): Promise<TastingPackPlan> =>
     api.post(`/admin/tasting-pack/production-plans/${id}/schedule`, data ?? {}),
-
   stockIn: (
     id: string,
     data: {
@@ -425,7 +366,6 @@ export const tastingPackPlanApi = {
     },
   ): Promise<TastingPackPlan> =>
     api.post(`/admin/tasting-pack/production-plans/${id}/stock-in`, data),
-
   cancelPlan: (id: string, reason: string): Promise<TastingPackPlan> =>
     api.post(`/admin/tasting-pack/production-plans/${id}/cancel`, { reason }),
 };

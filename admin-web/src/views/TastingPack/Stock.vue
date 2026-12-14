@@ -1,17 +1,15 @@
 <template>
-  <div class="tasting-pack-stock-page">
+  <div class="tasting-bag-stock-page">
     <div class="page-header">
       <div>
-        <h2>试吃装库存</h2>
+        <h2>100g 试吃袋库存</h2>
         <p class="page-desc">
-          这里管的是<strong>做好的成品</strong>（按套记），不是原料。一次备货入库记一个批次，
-          扣减按「先到期先出」，每笔进出都有流水。已过期的批次不再计入可售。
+          按<strong>单道公开食谱的 100g 试吃袋</strong>统一记账，多款试吃装自动共享库存。
+          缺货订单付款后系统会自动生成 40 袋「试吃装采购」与「试吃装制作单」，厨房完工后自动入库并把排队订单推至待发货；也可在此手动盘点调整或点击「主动做 40 袋」。
         </p>
       </div>
       <div class="header-actions">
-        <el-button :loading="loading" @click="load">刷新</el-button>
-        <el-button :loading="sweeping" @click="runSweep">过期下账</el-button>
-        <el-button type="primary" @click="openStockIn()">备货入库</el-button>
+        <el-button :loading="loading" @click="loadAll">刷新</el-button>
       </div>
     </div>
 
@@ -24,290 +22,154 @@
       :title="errorMessage"
     />
 
-    <el-card shadow="never" v-loading="loading" class="selector-card">
-      <div class="selector-row">
-        <span class="selector-label">查看哪个试吃装</span>
-        <el-select
-          v-model="selectedPackId"
-          placeholder="全部"
-          clearable
-          style="width: 320px"
-          @change="load"
-        >
-          <el-option
-            v-for="overview in overviews"
-            :key="overview.tastingPackId"
-            :label="overview.tastingPackName"
-            :value="overview.tastingPackId"
-          />
-        </el-select>
-        <el-tag v-if="needsRestockCount > 0" type="warning" size="small">
-          {{ needsRestockCount }} 个商品需要补货
-        </el-tag>
-      </div>
-    </el-card>
-
-    <!-- 当前选中商品的库存概览 -->
-    <el-card v-if="current" shadow="never" class="summary-card">
-      <div class="summary-metrics">
-        <div class="metric">
-          <div class="metric-label">可售</div>
-          <div class="metric-value" :class="{ danger: current.availableSets <= 0 }">
-            {{ current.availableSets }} 套
-          </div>
+    <el-card shadow="never" v-loading="loading">
+      <template #header>
+        <div class="card-header">
+          <span>各食谱 100g 试吃袋库存</span>
+          <span class="card-sub">共 {{ stocks.length }} 道食谱</span>
         </div>
-        <div class="metric">
-          <div class="metric-label">临期（30 天内到期）</div>
-          <div class="metric-value" :class="{ warn: current.expiringSoonSets > 0 }">
-            {{ current.expiringSoonSets }} 套
-          </div>
-        </div>
-        <div class="metric">
-          <div class="metric-label">已过期未清理</div>
-          <div class="metric-value" :class="{ danger: current.expiredSets > 0 }">
-            {{ current.expiredSets }} 套
-          </div>
-        </div>
-        <div class="metric">
-          <div class="metric-label">库存加权成本</div>
-          <div class="metric-value">
-            {{ current.weightedUnitCost === null ? '未记成本' : `¥${current.weightedUnitCost}` }}
-          </div>
-        </div>
-        <div class="metric">
-          <div class="metric-label">补货预警线</div>
-          <div class="metric-value">
-            {{ current.lowStockThreshold }} 套
-            <el-tag v-if="current.needsRestock" type="danger" size="small">
-              需补货
-            </el-tag>
-          </div>
-        </div>
-      </div>
-
-      <el-table :data="current.batches" border size="small">
-        <el-table-column prop="batchNo" label="批次号" width="170" />
-        <el-table-column label="生产日期" width="120">
-          <template #default="{ row }">{{ formatDate(row.producedAt) }}</template>
-        </el-table-column>
-        <el-table-column label="到期日" width="180">
-          <template #default="{ row }">
-            {{ formatDate(row.expiresAt) }}
-            <el-tag
-              v-if="row.daysToExpiry < 0"
-              type="danger"
-              size="small"
-            >
-              已过期
-            </el-tag>
-            <el-tag
-              v-else-if="row.daysToExpiry <= 30"
-              type="warning"
-              size="small"
-            >
-              剩 {{ row.daysToExpiry }} 天
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="剩余 / 入库" width="130">
-          <template #default="{ row }">
-            {{ row.quantityRemaining }} / {{ row.quantityTotal }} 套
-          </template>
-        </el-table-column>
-        <el-table-column label="单套成本" width="110">
-          <template #default="{ row }">
-            {{ row.unitCost === null ? '—' : `¥${row.unitCost}` }}
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag
-              :type="
-                row.status === 'AVAILABLE'
-                  ? 'success'
-                  : row.status === 'DEPLETED'
-                    ? 'info'
-                    : 'danger'
-              "
-              size="small"
-            >
-              {{ STOCK_STATUS_LABELS[row.status] || row.status }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="note" label="备注" min-width="160" />
-        <el-table-column label="操作" width="150" fixed="right">
-          <template #default="{ row }">
-            <el-button
-              link
-              type="primary"
-              :disabled="row.status === 'VOID'"
-              @click="openAdjust(row)"
-            >
-              调整
-            </el-button>
-            <el-button
-              link
-              type="danger"
-              :disabled="row.status === 'VOID' || row.quantityRemaining === 0"
-              @click="voidBatch(row)"
-            >
-              作废
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <el-empty
-        v-if="current.batches.length === 0"
-        description="这个试吃装还没有入库记录"
-      />
-    </el-card>
-
-    <el-card v-else shadow="never" class="summary-card">
-      <el-table :data="overviews" border size="small">
-        <el-table-column prop="tastingPackName" label="试吃装" min-width="200" />
-        <el-table-column label="可售" width="110">
-          <template #default="{ row }">{{ row.availableSets }} 套</template>
-        </el-table-column>
-        <el-table-column label="临期" width="110">
-          <template #default="{ row }">{{ row.expiringSoonSets }} 套</template>
-        </el-table-column>
-        <el-table-column label="加权成本" width="130">
-          <template #default="{ row }">
-            {{ row.weightedUnitCost === null ? '未记成本' : `¥${row.weightedUnitCost}` }}
-          </template>
-        </el-table-column>
-        <el-table-column label="需补货" width="110">
-          <template #default="{ row }">
-            <el-tag v-if="row.needsRestock" type="danger" size="small">
-              需补货
-            </el-tag>
-            <span v-else>—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="120">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="selectedPackId = row.tastingPackId; load()">
-              看批次
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <el-empty v-if="overviews.length === 0" description="还没有试吃装商品" />
-    </el-card>
-
-    <!-- ========== 入库 ========== -->
-    <el-dialog
-      v-model="stockInVisible"
-      title="备货入库"
-      width="560px"
-      :close-on-click-modal="false"
-    >
-      <el-form :model="stockInForm" label-width="130px">
-        <el-form-item label="试吃装" required>
-          <el-select
-            v-model="stockInForm.tastingPackId"
-            placeholder="选择商品"
-            style="width: 100%"
-          >
-            <el-option
-              v-for="pack in packs"
-              :key="pack.id"
-              :label="`${pack.name}（${pack.code}）`"
-              :value="pack.id"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="入库套数" required>
-          <el-input-number
-            v-model="stockInForm.sets"
-            :min="1"
-            :max="9999"
-            :step="1"
-          />
-        </el-form-item>
-        <el-form-item label="生产日期" required>
-          <el-date-picker
-            v-model="stockInForm.producedAt"
-            type="date"
-            value-format="YYYY-MM-DD"
-            style="width: 100%"
-          />
-        </el-form-item>
-        <el-form-item label="到期日">
-          <el-date-picker
-            v-model="stockInForm.expiresAt"
-            type="date"
-            value-format="YYYY-MM-DD"
-            placeholder="留空 = 按设置的保质期自动算"
-            style="width: 100%"
-          />
-        </el-form-item>
-        <el-form-item label="单套成本">
-          <el-input-number
-            v-model="stockInForm.unitCost"
-            :min="0"
-            :step="1"
-            :precision="2"
-            placeholder="留空 = 不计成本"
-          />
-          <div class="form-tip">
-            填了之后，现货售价会按这个成本算（而不是今天的原料价），
-            毛利才是真实的。可以先用「试吃装设置」里的用料测算估一个
-          </div>
-        </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="stockInForm.note" maxlength="200" />
-        </el-form-item>
-      </el-form>
-
-      <el-alert
-        v-if="dialogError"
-        type="error"
-        :closable="false"
-        show-icon
-        :title="dialogError"
-      />
-
-      <template #footer>
-        <el-button @click="stockInVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitStockIn">
-          确认入库
-        </el-button>
       </template>
-    </el-dialog>
 
-    <!-- ========== 人工调整 ========== -->
-    <el-dialog v-model="adjustVisible" title="人工调整库存" width="480px">
-      <el-form label-width="120px">
-        <el-form-item label="批次">
-          <span>{{ adjustingBatch?.batchNo }}</span>
+      <el-table :data="stocks" border stripe>
+        <el-table-column label="食谱" min-width="260">
+          <template #default="{ row }">
+            <div class="recipe-cell">
+              <div class="thumb-16x9">
+                <el-image
+                  v-if="row.coverImageUrl"
+                  :src="row.coverImageUrl"
+                  class="thumb-img"
+                  fit="cover"
+                />
+                <div v-else class="thumb-placeholder">16:9</div>
+              </div>
+              <div class="recipe-info">
+                <div class="recipe-name">{{ row.recipeName }}</div>
+                <div class="muted">100g / 袋</div>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="当前可用（现货）" width="140">
+          <template #default="{ row }">
+            <span class="stock-num" :class="{ low: row.availableBags <= 0 }">
+              {{ row.availableBags }} 袋
+            </span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="已锁定（待发货）" width="140">
+          <template #default="{ row }">
+            {{ row.reservedBags }} 袋
+          </template>
+        </el-table-column>
+
+        <el-table-column label="排队缺口" width="120">
+          <template #default="{ row }">
+            <el-tag
+              v-if="row.pendingOrderBags > 0"
+              size="small"
+              type="warning"
+            >
+              缺 {{ row.pendingOrderBags }} 袋
+            </el-tag>
+            <span v-else class="muted">0</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="在途 40 袋制作任务" min-width="220">
+          <template #default="{ row }">
+            <template v-if="row.inTransitPlans.length > 0">
+              <div
+                v-for="plan in row.inTransitPlans"
+                :key="plan.id"
+                class="transit-row"
+              >
+                <el-tag size="small" type="info">
+                  {{ plan.plannedDate }} · {{ plan.plannedBags }} 袋
+                </el-tag>
+                <span class="muted">{{ planStatusText(plan.status) }}</span>
+              </div>
+            </template>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="操作" width="220" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openAdjust(row)">
+              盘点调整
+            </el-button>
+            <el-button
+              link
+              type="success"
+              :loading="producingId === row.recipeId"
+              @click="handleProduce(row)"
+            >
+              主动做 40 袋
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <el-card shadow="never" class="ledger-card" v-loading="loading">
+      <template #header>
+        <div class="card-header">
+          <span>100g 试吃袋出入库流水</span>
+          <span class="card-sub">最近 50 条</span>
+        </div>
+      </template>
+
+      <el-table :data="ledger" border stripe size="small">
+        <el-table-column prop="createdAt" label="时间" width="180">
+          <template #default="{ row }">
+            {{ formatDateTime(row.createdAt) }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="recipeName" label="食谱" min-width="180" />
+        <el-table-column label="变动" width="110">
+          <template #default="{ row }">
+            <span :class="row.delta > 0 ? 'delta-pos' : 'delta-neg'">
+              {{ row.delta > 0 ? `+${row.delta}` : row.delta }} 袋
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="原因" width="140">
+          <template #default="{ row }">
+            {{ BAG_LEDGER_REASON_LABELS[row.reason] || row.reason }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="note" label="备注" min-width="220" />
+      </el-table>
+    </el-card>
+
+    <!-- 盘点调整弹窗 -->
+    <el-dialog
+      v-model="adjustVisible"
+      :title="`盘点调整 · ${adjustTarget?.recipeName || ''}`"
+      width="460px"
+    >
+      <el-form label-width="100px">
+        <el-form-item label="当前可用">
+          <strong>{{ adjustTarget?.availableBags ?? 0 }} 袋</strong>
         </el-form-item>
-        <el-form-item label="当前剩余">
-          <span>{{ adjustingBatch?.quantityRemaining }} 套</span>
-        </el-form-item>
-        <el-form-item label="调整数量" required>
+        <el-form-item label="调整袋数" required>
           <el-input-number v-model="adjustForm.delta" :step="1" />
-          <span class="form-tip">负数表示减少（报损），正数表示增加（盘盈）</span>
+          <div class="form-tip">正数为盘盈/手工入库，负数为盘亏/报损</div>
         </el-form-item>
-        <el-form-item label="原因" required>
-          <el-input v-model="adjustForm.note" maxlength="200" />
+        <el-form-item label="调整原因" required>
+          <el-input
+            v-model="adjustForm.note"
+            maxlength="200"
+            placeholder="例如：冷库盘点补录 10 袋"
+          />
         </el-form-item>
       </el-form>
-
-      <el-alert
-        v-if="dialogError"
-        type="error"
-        :closable="false"
-        show-icon
-        :title="dialogError"
-      />
-
       <template #footer>
         <el-button @click="adjustVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitAdjust">
+        <el-button type="primary" :loading="adjusting" @click="submitAdjust">
           确认调整
         </el-button>
       </template>
@@ -316,214 +178,125 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
-  STOCK_STATUS_LABELS,
+  BAG_LEDGER_REASON_LABELS,
   tastingPackApi,
-  type StockBatch,
-  type TastingPack,
-  type TastingPackStockOverview,
+  type RecipeBagLedgerRow,
+  type RecipeBagStockRow,
 } from '@/api/tastingPack';
 
-const route = useRoute();
-
 const loading = ref(false);
-const sweeping = ref(false);
-const saving = ref(false);
 const errorMessage = ref('');
-const dialogError = ref('');
+const stocks = ref<RecipeBagStockRow[]>([]);
+const ledger = ref<RecipeBagLedgerRow[]>([]);
+const producingId = ref<string | null>(null);
 
-const overviews = ref<TastingPackStockOverview[]>([]);
-const packs = ref<TastingPack[]>([]);
-const selectedPackId = ref<string>('');
-const needsRestockCount = ref(0);
-
-const stockInVisible = ref(false);
 const adjustVisible = ref(false);
-const adjustingBatch = ref<StockBatch | null>(null);
+const adjusting = ref(false);
+const adjustTarget = ref<RecipeBagStockRow | null>(null);
+const adjustForm = ref({ delta: 0, note: '' });
 
-const stockInForm = ref({
-  tastingPackId: '',
-  sets: 20,
-  producedAt: '',
-  expiresAt: '',
-  unitCost: null as number | null,
-  note: '',
-});
-
-const adjustForm = ref({ delta: -1, note: '' });
-
-const current = computed(() =>
-  overviews.value.find((item) => item.tastingPackId === selectedPackId.value),
-);
-
-function formatDate(value: string): string {
-  return value ? value.slice(0, 10) : '—';
-}
-
-function todayString(): string {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
-async function load() {
+async function loadAll() {
   loading.value = true;
   errorMessage.value = '';
   try {
-    const [stock, list] = await Promise.all([
-      tastingPackApi.listStock(),
-      tastingPackApi.listPacks(),
+    const [stockRes, ledgerRes] = await Promise.all([
+      tastingPackApi.listRecipeBagStocks(),
+      tastingPackApi.listRecipeBagLedger({ limit: 50 }),
     ]);
-    overviews.value = stock.items || [];
-    needsRestockCount.value = stock.needsRestockCount || 0;
-    packs.value = list.items || [];
+    stocks.value = stockRes.items || [];
+    ledger.value = ledgerRes.items || [];
   } catch (error: any) {
-    errorMessage.value = error?.message || '读取库存失败';
+    errorMessage.value = error?.message || '读取 100g 试吃袋库存失败';
   } finally {
     loading.value = false;
   }
 }
 
-function openStockIn(packId?: string) {
-  dialogError.value = '';
-  stockInForm.value = {
-    tastingPackId: packId || selectedPackId.value || packs.value[0]?.id || '',
-    sets: 20,
-    producedAt: todayString(),
-    expiresAt: '',
-    unitCost: null,
-    note: '',
-  };
-  stockInVisible.value = true;
-}
-
-async function submitStockIn() {
-  dialogError.value = '';
-  if (!stockInForm.value.tastingPackId) {
-    dialogError.value = '请选择试吃装';
-    return;
-  }
-  if (!stockInForm.value.producedAt) {
-    dialogError.value = '请选择生产日期';
-    return;
-  }
-  if (!stockInForm.value.sets || stockInForm.value.sets <= 0) {
-    dialogError.value = '入库套数要大于 0';
-    return;
-  }
-
-  saving.value = true;
-  try {
-    await tastingPackApi.stockIn({
-      tastingPackId: stockInForm.value.tastingPackId,
-      sets: stockInForm.value.sets,
-      producedAt: stockInForm.value.producedAt,
-      expiresAt: stockInForm.value.expiresAt || null,
-      unitCost: stockInForm.value.unitCost,
-      note: stockInForm.value.note || null,
-    });
-    ElMessage.success('已入库');
-    stockInVisible.value = false;
-    selectedPackId.value = stockInForm.value.tastingPackId;
-    await load();
-  } catch (error: any) {
-    dialogError.value = error?.message || '入库失败';
-  } finally {
-    saving.value = false;
-  }
-}
-
-function openAdjust(batch: StockBatch) {
-  dialogError.value = '';
-  adjustingBatch.value = batch;
-  adjustForm.value = { delta: -1, note: '' };
+function openAdjust(row: RecipeBagStockRow) {
+  adjustTarget.value = row;
+  adjustForm.value = { delta: 0, note: '' };
   adjustVisible.value = true;
 }
 
 async function submitAdjust() {
-  dialogError.value = '';
+  if (!adjustTarget.value) return;
   if (!adjustForm.value.delta) {
-    dialogError.value = '调整数量不能为 0';
+    ElMessage.warning('调整袋数不能为 0');
     return;
   }
   if (!adjustForm.value.note.trim()) {
-    dialogError.value = '请填写调整原因';
+    ElMessage.warning('请填写调整原因');
     return;
   }
-
-  saving.value = true;
+  adjusting.value = true;
   try {
-    await tastingPackApi.adjustBatch(adjustingBatch.value!.id, {
+    await tastingPackApi.adjustRecipeBagStock(adjustTarget.value.recipeId, {
       delta: adjustForm.value.delta,
       note: adjustForm.value.note.trim(),
     });
-    ElMessage.success('已调整');
+    ElMessage.success('库存已调整');
     adjustVisible.value = false;
-    await load();
+    await loadAll();
   } catch (error: any) {
-    dialogError.value = error?.message || '调整失败';
+    ElMessage.error(error?.message || '库存调整失败');
   } finally {
-    saving.value = false;
+    adjusting.value = false;
   }
 }
 
-async function voidBatch(batch: StockBatch) {
-  let note = '';
+async function handleProduce(row: RecipeBagStockRow) {
   try {
-    const result = await ElMessageBox.prompt(
-      `作废批次 ${batch.batchNo} 后，剩余 ${batch.quantityRemaining} 套将一次性下账且不可恢复。请填写原因：`,
-      '作废批次',
-      { type: 'warning', inputPlaceholder: '例如：运输破损、盘点报废' },
+    await ElMessageBox.confirm(
+      `确定为「${row.recipeName}」主动发起 40 袋（4,000g）试吃装制作吗？系统将自动合并进当日「试吃装采购」清单，采购完成后自动出厨房制作单。`,
+      '主动做 40 袋',
+      { type: 'info' },
     );
-    note = result.value || '';
   } catch {
     return;
   }
-  if (!note.trim()) {
-    ElMessage.warning('必须填写原因');
-    return;
-  }
 
+  producingId.value = row.recipeId;
   try {
-    await tastingPackApi.voidBatch(batch.id, { note: note.trim() });
-    ElMessage.success('已作废');
-    await load();
-  } catch (error: any) {
-    ElMessage.error(error?.message || '作废失败');
-  }
-}
-
-async function runSweep() {
-  sweeping.value = true;
-  try {
-    const result = await tastingPackApi.expirySweep();
+    const res = await tastingPackApi.triggerRecipeBagProduction(row.recipeId, {
+      bags: 40,
+    });
     ElMessage.success(
-      result.expired > 0
-        ? `已把 ${result.expired} 个过期批次下账`
-        : '没有需要下账的过期批次',
+      `已创建试吃备货单 ${res.planNo}（${res.plannedBags} 袋，预计制作日 ${res.plannedDate}）`,
     );
-    await load();
+    await loadAll();
   } catch (error: any) {
-    ElMessage.error(error?.message || '过期下账失败');
+    ElMessage.error(error?.message || '触发试吃备货失败');
   } finally {
-    sweeping.value = false;
+    producingId.value = null;
   }
 }
 
-onMounted(async () => {
-  await load();
-  const queryPackId = route.query.packId;
-  if (typeof queryPackId === 'string' && queryPackId) {
-    selectedPackId.value = queryPackId;
-  }
-});
+function planStatusText(status: string): string {
+  const map: Record<string, string> = {
+    PLANNED: '待采购',
+    PURCHASING: '采购中',
+    SCHEDULED: '制作中',
+    COMPLETED: '已完工',
+    STOCKED: '已入库',
+  };
+  return map[status] || status;
+}
+
+function formatDateTime(iso: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('zh-CN', { hour12: false });
+}
+
+onMounted(loadAll);
 </script>
 
 <style scoped>
-.tasting-pack-stock-page {
+.tasting-bag-stock-page {
   padding: 20px;
 }
 
@@ -542,74 +315,98 @@ onMounted(async () => {
 
 .page-desc {
   margin: 0;
-  max-width: 820px;
   color: #666;
   font-size: 13px;
   line-height: 1.7;
-}
-
-.header-actions {
-  display: flex;
-  gap: 8px;
-  flex-shrink: 0;
+  max-width: 820px;
 }
 
 .error-alert {
   margin-bottom: 12px;
 }
 
-.selector-card,
-.summary-card {
-  margin-bottom: 16px;
-}
-
-.selector-row {
+.card-header {
   display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.selector-label {
-  color: #666;
-  font-size: 13px;
-}
-
-.summary-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.metric {
-  min-width: 140px;
-  padding: 10px 14px;
-  background: #f7f8fa;
-  border-radius: 6px;
-}
-
-.metric-label {
-  color: #888;
-  font-size: 12px;
-}
-
-.metric-value {
-  margin-top: 4px;
-  font-size: 18px;
+  align-items: baseline;
+  gap: 10px;
   font-weight: 600;
 }
 
-.metric-value.warn {
+.card-sub,
+.muted {
+  color: #909399;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.recipe-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.thumb-16x9 {
+  width: 80px;
+  aspect-ratio: 16 / 9;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #f5f7fa;
+  flex-shrink: 0;
+}
+
+.thumb-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.thumb-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #c0c4cc;
+  font-size: 11px;
+}
+
+.recipe-name {
+  font-weight: 600;
+}
+
+.stock-num {
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.stock-num.low {
   color: #d48806;
 }
 
-.metric-value.danger {
-  color: #d4380d;
+.transit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.ledger-card {
+  margin-top: 16px;
+}
+
+.delta-pos {
+  color: #2f855a;
+  font-weight: 600;
+}
+
+.delta-neg {
+  color: #c53030;
+  font-weight: 600;
 }
 
 .form-tip {
-  margin-left: 12px;
-  color: #999;
+  margin-top: 4px;
+  color: #909399;
   font-size: 12px;
 }
 </style>

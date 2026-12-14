@@ -80,6 +80,19 @@
       </div>
 
       <div class="filter-controls">
+        <div v-if="query.type === 'FOOD'" class="control-item">
+          <span class="control-label">鲜食子类型</span>
+          <el-radio-group
+            v-model="query.foodSubtype"
+            size="small"
+            @change="handleImmediateSearch"
+          >
+            <el-radio-button value="ALL">全部鲜食</el-radio-button>
+            <el-radio-button value="REGULAR">常规鲜食</el-radio-button>
+            <el-radio-button value="TASTING_PACK">试吃装</el-radio-button>
+          </el-radio-group>
+        </div>
+
         <div class="control-item">
           <span class="control-label">状态</span>
           <el-select
@@ -767,6 +780,11 @@ function handleKeywordInput() {
 
 function handleTypeChange() {
   query.todoFilter = undefined
+  if (query.type === 'FOOD') {
+    if (!query.foodSubtype) query.foodSubtype = 'ALL'
+  } else {
+    query.foodSubtype = undefined
+  }
   if (query.type !== 'CUSTOM_RECIPE') {
     query.gift = false
   }
@@ -803,6 +821,7 @@ function handleManualDateChange() {
 
 function handleReset() {
   query.type = undefined
+  query.foodSubtype = undefined
   query.status = undefined
   query.todoFilter = undefined
   query.dateField = 'created'

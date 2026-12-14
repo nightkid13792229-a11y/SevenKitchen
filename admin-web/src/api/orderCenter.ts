@@ -92,6 +92,7 @@ export interface OrderCenterSummary {
 
 export interface OrderCenterQuery {
   type?: OrderCenterType
+  foodSubtype?: 'ALL' | 'REGULAR' | 'TASTING_PACK'
   status?: OrderCenterStatusFilter
   dateFrom?: string
   dateTo?: string

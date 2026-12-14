@@ -10,14 +10,9 @@
           <TastingPackList />
         </div>
       </el-tab-pane>
-      <el-tab-pane label="库存" name="stock" lazy>
+      <el-tab-pane label="100g试吃袋库存" name="stock" lazy>
         <div class="embedded-section">
           <TastingPackStock />
-        </div>
-      </el-tab-pane>
-      <el-tab-pane label="备货" name="plans" lazy>
-        <div class="embedded-section">
-          <TastingPackPlans />
         </div>
       </el-tab-pane>
     </el-tabs>
@@ -25,23 +20,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import TastingPackList from '@/views/TastingPack/List.vue'
-import TastingPackStock from '@/views/TastingPack/Stock.vue'
-import TastingPackPlans from '@/views/TastingPack/ProductionPlans.vue'
-import { useQueryTab } from '@/composables/useQueryTab'
+import { computed } from 'vue';
+import TastingPackList from '@/views/TastingPack/List.vue';
+import TastingPackStock from '@/views/TastingPack/Stock.vue';
+import { useQueryTab } from '@/composables/useQueryTab';
 
-const tabs = ['products', 'stock', 'plans'] as const
+const tabs = ['products', 'stock'] as const;
 
-const tab = useQueryTab('tab', tabs, 'products')
+const tab = useQueryTab('tab', tabs, 'products');
 
 const descriptions: Record<(typeof tabs)[number], string> = {
-  products: '一套试吃装 = 几道菜 × 每道几袋 × 每袋多少克；售价由成本 × 试吃倍率自动算。',
-  stock: '管做好的成品（按套记）：备货入库、先到期先出、过期下账。',
-  plans: '没有顾客订单时也能提前做一批：把“做几套”换算成每道菜和每样原料。',
-}
+  products:
+    '全系统试吃装统一锁定每道食谱 1 袋 × 100g；售价按「定价设置 → 试吃装」目标利润率自动核算。',
+  stock:
+    '按单道食谱管理 100g 试吃袋库存：多款试吃装共享库存，缺货自动排产 40 袋，厨房完工自动入库并唤醒待发货订单。',
+};
 
-const activeDesc = computed(() => descriptions[tab.value])
+const activeDesc = computed(() => descriptions[tab.value]);
 </script>
 
 <style scoped>

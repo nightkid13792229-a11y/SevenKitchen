@@ -1,4 +1,5 @@
 import { Module, OnModuleInit, Inject } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -1066,8 +1067,30 @@ validatePrismaConfig();
     },
     TastingPackAutoProductionService,
     {
+      // 用 ModuleRef 延迟解析 TastingPackAutoProductionService，
+      // 打破 PurchasingService -> TASTING_PACK_AUTO_PROD_PORT -> TastingPackAutoProductionService -> TASTING_PACK_PURCHASING_PORT -> PurchasingService 的 NestJS 构造期循环依赖
       provide: TASTING_PACK_AUTO_PROD_PORT,
-      useExisting: TastingPackAutoProductionService,
+      inject: [ModuleRef],
+      useFactory: (moduleRef: ModuleRef) => ({
+        onTastingPurchaseListCompleted: (
+          purchaseListId: string,
+          operatorId?: string | null,
+        ) =>
+          moduleRef
+            .get(TastingPackAutoProductionService, { strict: false })
+            .onTastingPurchaseListCompleted(purchaseListId, operatorId),
+        onStockUnitCompleted: (params: {
+          productionBatchId: string;
+          productionUnitId: string;
+          recipeId: string;
+          actualBags: number;
+          productionPlanId?: string | null;
+          operatorId?: string | null;
+        }) =>
+          moduleRef
+            .get(TastingPackAutoProductionService, { strict: false })
+            .onStockUnitCompleted(params),
+      }),
     },
     TastingPackService,
     TastingPackStockService,

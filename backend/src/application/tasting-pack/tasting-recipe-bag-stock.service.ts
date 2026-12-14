@@ -1,0 +1,650 @@
+/**
+ * 单道食谱 100g 试吃袋库存与智能发货日期引擎
+ *
+ * 核心设计：
+ * 1. 全系统试吃装固定 100g/袋、每套每道食谱 1 袋；多款试吃装共享同一道食谱的 100g 试吃袋库存。
+ * 2. 智能发货日期：
+ *    - 全部食谱现货充足：上海时间早于截单时间（默认 18:00）当天发货，否则次日发货；
+ *    - 任一食谱不足：整单不拆分，复用鲜食排期（00:00–05:59 当日制作、次日发货；06:00–23:59 次日制作、后天发货），
+ *      若缺货食谱已有更晚制作日的在途制作单则顺延至该制作日 + 1 天。
+ * 3. 厨房 100g×40 袋完工时自动入库、按时间先后补齐排队订单缺口，并返回全部齐套的订单 ID 供推进为「待发货」。
+ */
+
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { PrismaService } from '../../infrastructure/prisma.service';
+import { TimezoneUtil } from '../../utils/timezone.util';
+import { TastingPackConfigService } from './tasting-pack-config.service';
+import type {
+  TastingPackShippingEstimate,
+  TastingPackShippingEstimatorPort,
+} from './tasting-pack.service';
+
+export type SmartShippingEstimate = TastingPackShippingEstimate;
+
+export interface RecipeBagStockView {
+  recipeId: string;
+  recipeName: string;
+  coverImageUrl: string | null;
+  availableBags: number;
+  reservedBags: number;
+  pendingOrderBags: number;
+  inTransitBags: number;
+  inTransitPlans: Array<{
+    id: string;
+    planNo: string;
+    status: string;
+    plannedBags: number;
+    plannedDate: string;
+  }>;
+  updatedAt: string | null;
+}
+
+const OPEN_PLAN_STATUSES = ['PLANNED', 'PURCHASING', 'SCHEDULED'] as const;
+
+@Injectable()
+export class TastingRecipeBagStockService
+  implements TastingPackShippingEstimatorPort
+{
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly configService: TastingPackConfigService,
+  ) {}
+
+  async computeSmartShippingEstimate(params: {
+    recipeIds: string[];
+    sets: number;
+    now?: Date;
+  }): Promise<SmartShippingEstimate> {
+    const uniqueIds = Array.from(new Set(params.recipeIds.filter(Boolean)));
+    const sets = Math.max(1, Math.floor(Number(params.sets) || 1));
+    const now = params.now ?? new Date();
+
+    const [config, stockRows] = await Promise.all([
+      this.configService.getConfig(),
+      uniqueIds.length > 0
+        ? this.prisma.tastingRecipeBagStock.findMany({
+            where: { recipeId: { in: uniqueIds } },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const availableByRecipe = new Map<string, number>();
+    for (const row of stockRows) {
+      availableByRecipe.set(row.recipeId, row.availableBags);
+    }
+
+    const shortfallRecipeIds = uniqueIds.filter(
+      (recipeId) => (availableByRecipe.get(recipeId) ?? 0) < sets,
+    );
+
+    if (shortfallRecipeIds.length === 0) {
+      const today = TimezoneUtil.toShanghaiDateOnly(now);
+      const isShipsToday = TimezoneUtil.isBeforeCutoff(
+        now,
+        config.dailyCutoffTime,
+      );
+      const shipDate = isShipsToday ? today : TimezoneUtil.addDays(today, 1);
+      return {
+        estimatedShippingDate: shipDate.toISOString().slice(0, 10),
+        isShipsToday,
+        hasStockShortfall: false,
+        targetProductionDate: null,
+      };
+    }
+
+    let prodDate = TimezoneUtil.calculateProductionDate(now);
+
+    const openPlans = await this.prisma.tastingPackProductionPlan.findMany({
+      where: {
+        recipeId: { in: shortfallRecipeIds },
+        status: { in: [...OPEN_PLAN_STATUSES] as any },
+      },
+    });
+    for (const plan of openPlans) {
+      if (plan.plannedDate) {
+        const planDateOnly = TimezoneUtil.toShanghaiDateOnly(
+          new Date(plan.plannedDate),
+        );
+        if (planDateOnly.getTime() > prodDate.getTime()) {
+          prodDate = planDateOnly;
+        }
+      }
+    }
+
+    const shipDate = TimezoneUtil.addDays(prodDate, 1);
+    return {
+      estimatedShippingDate: shipDate.toISOString().slice(0, 10),
+      isShipsToday: false,
+      hasStockShortfall: true,
+      targetProductionDate: prodDate,
+    };
+  }
+
+  /**
+   * 下单时原子锁定现货并记录缺口（并发安全：按 recipeId 排序加行锁，绝不把 availableBags 扣成负数）。
+   */
+  async reserveAndRecordShortfall(params: {
+    orderId: string;
+    recipeIds: string[];
+    sets: number;
+    reason?: 'ORDER_RESERVE' | 'RESHIP_RESERVE';
+    operatorId?: string | null;
+  }): Promise<{
+    hasShortfall: boolean;
+    shortfalls: Array<{ recipeId: string; shortfallBags: number }>;
+  }> {
+    const uniqueIds = Array.from(new Set(params.recipeIds.filter(Boolean))).sort();
+    const sets = Math.max(1, Math.floor(Number(params.sets) || 1));
+    const reason = params.reason ?? 'ORDER_RESERVE';
+
+    return this.prisma.$transaction(async (tx) => {
+      if (uniqueIds.length > 0 && typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`
+          SELECT id FROM "tasting_recipe_bag_stock"
+          WHERE "recipe_id" = ANY(${uniqueIds})
+          ORDER BY "recipe_id" ASC
+          FOR UPDATE
+        `;
+      }
+
+      const shortfalls: Array<{ recipeId: string; shortfallBags: number }> = [];
+      const now = new Date();
+
+      for (const recipeId of uniqueIds) {
+        let stock = await tx.tastingRecipeBagStock.findUnique({
+          where: { recipeId },
+        });
+        if (!stock) {
+          stock = await tx.tastingRecipeBagStock.upsert({
+            where: { recipeId },
+            create: { recipeId, availableBags: 0, reservedBags: 0 },
+            update: {},
+          });
+        }
+
+        const locked = Math.min(Math.max(0, stock.availableBags), sets);
+        const shortfall = sets - locked;
+
+        if (locked > 0) {
+          await tx.tastingRecipeBagStock.update({
+            where: { recipeId },
+            data: {
+              availableBags: { decrement: locked },
+              reservedBags: { increment: locked },
+            },
+          });
+
+          await tx.tastingRecipeBagLedger.create({
+            data: {
+              recipeId,
+              delta: -locked,
+              reason: reason as any,
+              orderId: params.orderId,
+              operatorId: params.operatorId ?? null,
+              note: `试吃装订单锁定 ${locked} 袋`,
+            },
+          });
+        }
+
+        await tx.tastingOrderBagAllocation.create({
+          data: {
+            orderId: params.orderId,
+            recipeId,
+            requiredBags: sets,
+            reservedFromStockBags: locked,
+            pendingProductionBags: shortfall,
+            linkedProductionPlanId: null,
+            fulfilledAt: shortfall === 0 ? now : null,
+          },
+        });
+
+        if (shortfall > 0) {
+          shortfalls.push({ recipeId, shortfallBags: shortfall });
+        }
+      }
+
+      return {
+        hasShortfall: shortfalls.length > 0,
+        shortfalls,
+      };
+    });
+  }
+
+  /**
+   * 订单取消或超时未支付时释放已锁定的现货袋数（幂等）。
+   */
+  async releaseForOrder(params: {
+    orderId: string;
+    note?: string;
+    operatorId?: string | null;
+  }): Promise<{ releasedBags: number }> {
+    return this.prisma.$transaction(async (tx) => {
+      const allocations = await tx.tastingOrderBagAllocation.findMany({
+        where: { orderId: params.orderId },
+      });
+
+      let releasedBags = 0;
+      for (const alloc of allocations) {
+        const toRelease = Math.max(0, alloc.reservedFromStockBags);
+        if (toRelease > 0) {
+          await tx.tastingRecipeBagStock.update({
+            where: { recipeId: alloc.recipeId },
+            data: {
+              availableBags: { increment: toRelease },
+              reservedBags: { decrement: toRelease },
+            },
+          });
+
+          await tx.tastingRecipeBagLedger.create({
+            data: {
+              recipeId: alloc.recipeId,
+              delta: toRelease,
+              reason: 'ORDER_RELEASE' as any,
+              orderId: params.orderId,
+              operatorId: params.operatorId ?? null,
+              note: params.note ?? `订单取消释放 ${toRelease} 袋`,
+            },
+          });
+          releasedBags += toRelease;
+        }
+
+        if (
+          alloc.reservedFromStockBags > 0 ||
+          alloc.pendingProductionBags > 0 ||
+          alloc.linkedProductionPlanId !== null
+        ) {
+          await tx.tastingOrderBagAllocation.update({
+            where: { id: alloc.id },
+            data: {
+              reservedFromStockBags: 0,
+              pendingProductionBags: 0,
+              linkedProductionPlanId: null,
+            },
+          });
+        }
+      }
+
+      return { releasedBags };
+    });
+  }
+
+  /**
+   * 订单发货时核销 reservedBags；若尚有未完工缺口则拦截发货。
+   */
+  async consumeOnShipment(params: {
+    orderId: string;
+    operatorId?: string | null;
+  }): Promise<{ shippedBags: number }> {
+    return this.prisma.$transaction(async (tx) => {
+      const allocations = await tx.tastingOrderBagAllocation.findMany({
+        where: { orderId: params.orderId },
+      });
+
+      const unfulfilled = allocations.filter(
+        (alloc) => alloc.pendingProductionBags > 0,
+      );
+      if (unfulfilled.length > 0) {
+        throw new BadRequestException(
+          '该试吃装订单仍有缺口食谱正在制作中，完工入库后方可发货',
+        );
+      }
+
+      let shippedBags = 0;
+      for (const alloc of allocations) {
+        const count = Math.max(0, alloc.reservedFromStockBags);
+        if (count === 0) continue;
+
+        await tx.tastingRecipeBagStock.update({
+          where: { recipeId: alloc.recipeId },
+          data: {
+            reservedBags: { decrement: count },
+          },
+        });
+
+        await tx.tastingRecipeBagLedger.create({
+          data: {
+            recipeId: alloc.recipeId,
+            delta: -count,
+            reason: 'ORDER_SHIP' as any,
+            orderId: params.orderId,
+            operatorId: params.operatorId ?? null,
+            note: `试吃装订单发货核销 ${count} 袋`,
+          },
+        });
+
+        await tx.tastingOrderBagAllocation.update({
+          where: { id: alloc.id },
+          data: {
+            reservedFromStockBags: 0,
+          },
+        });
+
+        shippedBags += count;
+      }
+
+      return { shippedBags };
+    });
+  }
+
+  /**
+   * 厨房 100g×40 袋完工自动入库：
+   * 按下单时间先后补齐等待该食谱的试吃装订单缺口，余量进入可用库存，
+   * 并返回所有缺口均已归零（可以推进至 FREEZING 待发货）的订单 ID 列表。
+   */
+  async stockInFromProduction(params: {
+    recipeId: string;
+    bags: number;
+    productionPlanId?: string | null;
+    productionUnitId?: string | null;
+    operatorId?: string | null;
+  }): Promise<{
+    stockedBags: number;
+    allocatedToOrders: number;
+    addedToAvailable: number;
+    readyOrderIds: string[];
+  }> {
+    const bags = Math.floor(Number(params.bags));
+    if (!Number.isInteger(bags) || bags <= 0) {
+      throw new BadRequestException('入库袋数必须是大于 0 的整数');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`
+          SELECT id FROM "tasting_recipe_bag_stock"
+          WHERE "recipe_id" = ${params.recipeId}
+          FOR UPDATE
+        `;
+      }
+
+      await tx.tastingRecipeBagStock.upsert({
+        where: { recipeId: params.recipeId },
+        create: { recipeId: params.recipeId, availableBags: 0, reservedBags: 0 },
+        update: {},
+      });
+
+      const waitingAllocations = await tx.tastingOrderBagAllocation.findMany({
+        where: {
+          recipeId: params.recipeId,
+          pendingProductionBags: { gt: 0 },
+          order: { status: { notIn: ['CANCELLED'] as any } },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+
+      let remaining = bags;
+      let allocatedToOrders = 0;
+      const touchedOrderIds = new Set<string>();
+      const now = new Date();
+
+      for (const alloc of waitingAllocations) {
+        if (remaining <= 0) break;
+        const allocate = Math.min(remaining, alloc.pendingProductionBags);
+        const newPending = alloc.pendingProductionBags - allocate;
+        const newReserved = alloc.reservedFromStockBags + allocate;
+
+        await tx.tastingOrderBagAllocation.update({
+          where: { id: alloc.id },
+          data: {
+            reservedFromStockBags: newReserved,
+            pendingProductionBags: newPending,
+            fulfilledAt: newPending === 0 ? now : null,
+          },
+        });
+
+        remaining -= allocate;
+        allocatedToOrders += allocate;
+        touchedOrderIds.add(alloc.orderId);
+      }
+
+      await tx.tastingRecipeBagStock.update({
+        where: { recipeId: params.recipeId },
+        data: {
+          availableBags: { increment: remaining },
+          reservedBags: { increment: allocatedToOrders },
+        },
+      });
+
+      await tx.tastingRecipeBagLedger.create({
+        data: {
+          recipeId: params.recipeId,
+          delta: bags,
+          reason: 'PRODUCTION_IN' as any,
+          productionUnitId: params.productionUnitId ?? null,
+          operatorId: params.operatorId ?? null,
+          note:
+            allocatedToOrders > 0
+              ? `试吃制作完工入库 ${bags} 袋（直补排队单 ${allocatedToOrders} 袋，入现货 ${remaining} 袋）`
+              : `试吃制作完工入库 ${bags} 袋`,
+        },
+      });
+
+      const readyOrderIds: string[] = [];
+      for (const orderId of touchedOrderIds) {
+        const orderAllocs = await tx.tastingOrderBagAllocation.findMany({
+          where: { orderId },
+        });
+        if (
+          orderAllocs.length > 0 &&
+          orderAllocs.every((a) => a.pendingProductionBags === 0)
+        ) {
+          readyOrderIds.push(orderId);
+        }
+      }
+
+      return {
+        stockedBags: bags,
+        allocatedToOrders,
+        addedToAvailable: remaining,
+        readyOrderIds,
+      };
+    });
+  }
+
+  /**
+   * 后台人工盘点或手工入库调整。
+   */
+  async adjustStock(params: {
+    recipeId: string;
+    delta: number;
+    note: string;
+    operatorId?: string | null;
+  }): Promise<{
+    recipeId: string;
+    availableBags: number;
+    reservedBags: number;
+  }> {
+    const delta = Number(params.delta);
+    if (!Number.isInteger(delta) || delta === 0) {
+      throw new BadRequestException('调整袋数必须是非 0 整数');
+    }
+    if (!params.note || !params.note.trim()) {
+      throw new BadRequestException('请填写库存调整原因');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      let stock = await tx.tastingRecipeBagStock.findUnique({
+        where: { recipeId: params.recipeId },
+      });
+      if (!stock) {
+        stock = await tx.tastingRecipeBagStock.upsert({
+          where: { recipeId: params.recipeId },
+          create: {
+            recipeId: params.recipeId,
+            availableBags: 0,
+            reservedBags: 0,
+          },
+          update: {},
+        });
+      }
+
+      const nextAvailable = stock.availableBags + delta;
+      if (nextAvailable < 0) {
+        throw new BadRequestException(
+          `可用库存不足，当前 ${stock.availableBags} 袋，无法扣减 ${Math.abs(delta)} 袋`,
+        );
+      }
+
+      const updated = await tx.tastingRecipeBagStock.update({
+        where: { recipeId: params.recipeId },
+        data: { availableBags: nextAvailable },
+      });
+
+      await tx.tastingRecipeBagLedger.create({
+        data: {
+          recipeId: params.recipeId,
+          delta,
+          reason: 'MANUAL_ADJUST' as any,
+          operatorId: params.operatorId ?? null,
+          note: params.note.trim(),
+        },
+      });
+
+      return {
+        recipeId: updated.recipeId,
+        availableBags: updated.availableBags,
+        reservedBags: updated.reservedBags,
+      };
+    });
+  }
+
+  /**
+   * 后台 100g 试吃袋库存总览（汇总所有出现在公开食谱/试吃装商品中的食谱）。
+   */
+  async listStocks(): Promise<RecipeBagStockView[]> {
+    const [packItems, stockRows, openPlans, pendingAllocs] = await Promise.all([
+      this.prisma.tastingPackItem.findMany({
+        select: { recipeId: true, recipeSnapshot: true },
+      }),
+      this.prisma.tastingRecipeBagStock.findMany(),
+      this.prisma.tastingPackProductionPlan.findMany({
+        where: {
+          recipeId: { not: null },
+          status: { in: [...OPEN_PLAN_STATUSES] as any },
+        },
+        orderBy: { plannedDate: 'asc' },
+      }),
+      this.prisma.tastingOrderBagAllocation.findMany({
+        where: { pendingProductionBags: { gt: 0 } },
+        select: { recipeId: true, pendingProductionBags: true },
+      }),
+    ]);
+
+    const recipeIds = Array.from(
+      new Set<string>([
+        ...packItems.map((i) => i.recipeId),
+        ...stockRows.map((s) => s.recipeId),
+        ...openPlans.map((p) => p.recipeId).filter((v): v is string => !!v),
+      ]),
+    );
+
+    const recipeMeta = new Map<
+      string,
+      { name: string; coverImageUrl: string | null }
+    >();
+    for (const item of packItems) {
+      const snap = (item.recipeSnapshot ?? {}) as Record<string, any>;
+      if (!recipeMeta.has(item.recipeId) && snap.name) {
+        recipeMeta.set(item.recipeId, {
+          name: snap.name,
+          coverImageUrl: snap.coverImageUrl ?? null,
+        });
+      }
+    }
+
+    if (recipeIds.length > 0 && this.prisma.recipe?.findMany) {
+      const recipes = await this.prisma.recipe.findMany({
+        where: { recipeId: { in: recipeIds }, status: 'PUBLIC' as any },
+        orderBy: { version: 'desc' },
+        select: { recipeId: true, name: true, coverImageUrl: true },
+      });
+      for (const r of recipes) {
+        if (!recipeMeta.has(r.recipeId)) {
+          recipeMeta.set(r.recipeId, {
+            name: r.name,
+            coverImageUrl: r.coverImageUrl ?? null,
+          });
+        }
+      }
+    }
+
+    const stockByRecipe = new Map(stockRows.map((s) => [s.recipeId, s]));
+    const pendingByRecipe = new Map<string, number>();
+    for (const alloc of pendingAllocs) {
+      pendingByRecipe.set(
+        alloc.recipeId,
+        (pendingByRecipe.get(alloc.recipeId) ?? 0) + alloc.pendingProductionBags,
+      );
+    }
+
+    const plansByRecipe = new Map<string, typeof openPlans>();
+    for (const plan of openPlans) {
+      if (!plan.recipeId) continue;
+      const list = plansByRecipe.get(plan.recipeId) ?? [];
+      list.push(plan);
+      plansByRecipe.set(plan.recipeId, list);
+    }
+
+    return recipeIds.map((recipeId) => {
+      const stock = stockByRecipe.get(recipeId);
+      const meta = recipeMeta.get(recipeId);
+      const plans = plansByRecipe.get(recipeId) ?? [];
+      const inTransitBags = plans.reduce(
+        (sum, p) => sum + (p.plannedBags ?? p.sets ?? 0),
+        0,
+      );
+      return {
+        recipeId,
+        recipeName: meta?.name ?? recipeId,
+        coverImageUrl: meta?.coverImageUrl ?? null,
+        availableBags: stock?.availableBags ?? 0,
+        reservedBags: stock?.reservedBags ?? 0,
+        pendingOrderBags: pendingByRecipe.get(recipeId) ?? 0,
+        inTransitBags,
+        inTransitPlans: plans.map((p) => ({
+          id: p.id,
+          planNo: p.planNo,
+          status: p.status,
+          plannedBags: p.plannedBags ?? p.sets,
+          plannedDate: p.plannedDate.toISOString().slice(0, 10),
+        })),
+        updatedAt: stock?.updatedAt ? stock.updatedAt.toISOString() : null,
+      };
+    });
+  }
+
+  async listLedger(params: { recipeId?: string; limit?: number } = {}) {
+    const limit = Math.min(200, Math.max(1, Number(params.limit ?? 50)));
+    const rows = await this.prisma.tastingRecipeBagLedger.findMany({
+      where: params.recipeId ? { recipeId: params.recipeId } : undefined,
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    });
+
+    const recipeIds = Array.from(new Set(rows.map((r) => r.recipeId)));
+    const nameMap = new Map<string, string>();
+    if (recipeIds.length > 0 && this.prisma.recipe?.findMany) {
+      const recipes = await this.prisma.recipe.findMany({
+        where: { recipeId: { in: recipeIds } },
+        orderBy: { version: 'desc' },
+        select: { recipeId: true, name: true },
+      });
+      for (const r of recipes) {
+        if (!nameMap.has(r.recipeId)) nameMap.set(r.recipeId, r.name);
+      }
+    }
+
+    return rows.map((row) => ({
+      id: row.id,
+      recipeId: row.recipeId,
+      recipeName: nameMap.get(row.recipeId) ?? row.recipeId,
+      delta: row.delta,
+      reason: row.reason,
+      orderId: row.orderId,
+      productionUnitId: row.productionUnitId,
+      note: row.note,
+      operatorId: row.operatorId,
+      createdAt: row.createdAt.toISOString(),
+    }));
+  }
+}

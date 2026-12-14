@@ -33,6 +33,7 @@ const makePaidOrder = (
   options?: {
     unit?: string;
     cost?: number;
+    amountTotal?: number;
     procurementSkuId?: string;
     procurementSkuName?: string;
     type?: 'FOOD' | 'SUPPLEMENT' | 'PACKAGING';
@@ -40,6 +41,7 @@ const makePaidOrder = (
 ) => ({
   id: orderId,
   status: OrderStatus.PAID,
+  amountTotal: options?.amountTotal ?? 200,
   targetProductionDate: new Date('2026-04-20T00:00:00.000Z'),
   pricingBreakdownSnapshot: {
     ingredientDetails: [
@@ -1108,23 +1110,90 @@ describe('PurchasingService inventory allocation calculation', () => {
     ]);
   });
 
-  it('excludes PAID orders that already have an in-flight or settled refund from purchase calculation and generation', async () => {
-    const activeOrder = makePaidOrder('beef', '牛肉', 2000, 'order-active');
-    const refundingOrder = makePaidOrder(
+  it('excludes PAID orders with full or cancellation refunds while keeping partially refunded orders', async () => {
+    const activeOrder = makePaidOrder('beef', '牛肉', 2000, 'order-active', {
+      amountTotal: 162.47,
+    });
+    const partialOnlineRefundOrder = makePaidOrder(
+      'beef',
+      '牛肉',
+      1000,
+      'order-partial-online',
+      { amountTotal: 215.73 },
+    );
+    const partialOfflineRefundOrder = makePaidOrder(
+      'beef',
+      '牛肉',
+      500,
+      'order-partial-offline',
+      { amountTotal: 177.77 },
+    );
+    const fullRefundOrder = makePaidOrder(
       'spinach',
       '菠菜',
       600,
-      'order-refunding',
+      'order-full-refund',
+      { amountTotal: 191.96 },
     );
+    const customerCancelOrder = makePaidOrder(
+      'spinach',
+      '菠菜',
+      400,
+      'order-customer-cancel',
+      { amountTotal: 180 },
+    );
+    const combinedFullRefundOrder = makePaidOrder(
+      'spinach',
+      '菠菜',
+      300,
+      'order-combined-full-refund',
+      { amountTotal: 200 },
+    );
+
     prismaMock.orderRefundRecord = {
-      findMany: jest.fn().mockResolvedValue([{ orderId: 'order-refunding' }]),
+      findMany: jest.fn().mockResolvedValue([
+        {
+          orderId: 'order-partial-online',
+          amount: 23,
+          totalAmount: 215.73,
+          source: 'ADMIN_RETRY',
+        },
+        {
+          orderId: 'order-full-refund',
+          amount: 191.96,
+          totalAmount: 191.96,
+          source: 'ADMIN_RETRY',
+        },
+        {
+          orderId: 'order-customer-cancel',
+          amount: 180,
+          totalAmount: 180,
+          source: 'CUSTOMER_CANCEL',
+        },
+        {
+          orderId: 'order-combined-full-refund',
+          amount: 23,
+          totalAmount: 200,
+          source: 'ADMIN_RETRY',
+        },
+      ]),
     };
     prismaMock.orderOfflineRefund = {
-      findMany: jest.fn().mockResolvedValue([]),
+      findMany: jest.fn().mockResolvedValue([
+        { orderId: 'order-partial-offline', amount: 23 },
+        { orderId: 'order-combined-full-refund', amount: 177 },
+      ]),
     };
 
     const { service, purchaseListRepository } = await createService({
-      orders: [activeOrder, refundingOrder],
+      orders: [
+        activeOrder,
+        partialOnlineRefundOrder,
+        partialOfflineRefundOrder,
+        fullRefundOrder,
+        customerCancelOrder,
+        combinedFullRefundOrder,
+      ],
       availability: new Map([
         [
           'beef',
@@ -1145,12 +1214,110 @@ describe('PurchasingService inventory allocation calculation', () => {
       );
 
       const savedList = purchaseListRepository.save.mock.calls[0][0];
-      expect(savedList.sourceOrderIds).toEqual(['order-active']);
-      expect(result.purchaseList.items.map((item: any) => item.ingredientId)).toEqual([
-        'beef',
+      expect(savedList.sourceOrderIds).toEqual([
+        'order-active',
+        'order-partial-online',
+        'order-partial-offline',
       ]);
-      expect(refundingOrder.transitionTo).not.toHaveBeenCalled();
-      expect(activeOrder.transitionTo).toHaveBeenCalledWith(OrderStatus.PURCHASING);
+      expect(result.purchaseList?.items).toEqual([
+        expect.objectContaining({
+          ingredientId: 'beef',
+          quantityNeeded: 3500,
+        }),
+      ]);
+      expect(activeOrder.transitionTo).toHaveBeenCalledWith(
+        OrderStatus.PURCHASING,
+      );
+      expect(partialOnlineRefundOrder.transitionTo).toHaveBeenCalledWith(
+        OrderStatus.PURCHASING,
+      );
+      expect(partialOfflineRefundOrder.transitionTo).toHaveBeenCalledWith(
+        OrderStatus.PURCHASING,
+      );
+      expect(fullRefundOrder.transitionTo).not.toHaveBeenCalled();
+      expect(customerCancelOrder.transitionTo).not.toHaveBeenCalled();
+      expect(combinedFullRefundOrder.transitionTo).not.toHaveBeenCalled();
+    } finally {
+      delete prismaMock.orderRefundRecord;
+      delete prismaMock.orderOfflineRefund;
+    }
+  });
+
+  it('allows adding a partially refunded PAID order to a pending purchase list while blocking full-refund orders', async () => {
+    const partialOrder = makePaidOrder('beef', '牛肉', 1000, 'order-partial', {
+      amountTotal: 215.73,
+    });
+    const fullRefundOrder = makePaidOrder('spinach', '菠菜', 600, 'order-full', {
+      amountTotal: 191.96,
+    });
+    prismaMock.orderRefundRecord = {
+      findMany: jest.fn().mockImplementation(async ({ where }: any) => {
+        const ids: string[] = where?.orderId?.in ?? [];
+        const rows = [];
+        if (ids.includes('order-partial')) {
+          rows.push({
+            orderId: 'order-partial',
+            amount: 23,
+            totalAmount: 215.73,
+            source: 'ADMIN_RETRY',
+          });
+        }
+        if (ids.includes('order-full')) {
+          rows.push({
+            orderId: 'order-full',
+            amount: 191.96,
+            totalAmount: 191.96,
+            source: 'ADMIN_RETRY',
+          });
+        }
+        return rows;
+      }),
+    };
+    prismaMock.orderOfflineRefund = {
+      findMany: jest.fn().mockResolvedValue([]),
+    };
+
+    const { service, orderRepository, purchaseListRepository } =
+      await createService({
+        availability: new Map([
+          [
+            'beef',
+            {
+              ingredientId: 'beef',
+              onHandQuantityG: 0,
+              allocatedQuantityG: 0,
+              availableQuantityG: 0,
+            },
+          ],
+        ]),
+      });
+    purchaseListRepository.findById.mockResolvedValue(
+      makePendingPurchaseList(),
+    );
+    orderRepository.findById.mockImplementation(async (id: string) => {
+      if (id === 'order-partial') return partialOrder;
+      if (id === 'order-full') return fullRefundOrder;
+      return null;
+    });
+
+    try {
+      const added = await service.addOrdersToPurchaseList(
+        'purchase-list-1',
+        ['order-partial'],
+        'admin-1',
+      );
+      expect(added.addedCount).toBe(1);
+      expect(partialOrder.transitionTo).toHaveBeenCalledWith(
+        OrderStatus.PURCHASING,
+      );
+
+      await expect(
+        service.addOrdersToPurchaseList(
+          'purchase-list-1',
+          ['order-full'],
+          'admin-1',
+        ),
+      ).rejects.toThrow('选中订单正在全额退款或已全额退款，无法追加到采购清单');
     } finally {
       delete prismaMock.orderRefundRecord;
       delete prismaMock.orderOfflineRefund;

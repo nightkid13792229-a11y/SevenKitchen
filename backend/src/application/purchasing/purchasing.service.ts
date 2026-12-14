@@ -2665,12 +2665,17 @@ export class PurchasingService {
     return saved;
   }
   /**
-   * 过滤已有在途或成功退款记录的订单，避免顾客刚自助取消（微信退款处于 PROCESSING）时仍被纳入采购。
+   * 过滤已全额退款、正在全额退款，或属于整单取消/售后退款的订单，
+   * 避免顾客刚自助取消（微信退款处于 PROCESSING）或管理员刚整单退完款时仍被纳入采购；
+   * 像退运费、退差价这类部分退款（累计退款未达整单金额且非取消类退款）仍应正常纳入采购。
    */
-  private async filterOutRefundingOrders<T extends { id: string }>(
-    orders: T[],
-    stage: string,
-  ): Promise<T[]> {
+  private async filterOutRefundingOrders<
+    T extends {
+      id: string;
+      amountTotal?: number | { toNumber?: () => number } | null;
+      totalAmount?: number | { toNumber?: () => number } | null;
+    },
+  >(orders: T[], stage: string): Promise<T[]> {
     if (orders.length === 0) return orders;
 
     const orderIds = orders.map((order) => order.id);
@@ -2683,29 +2688,119 @@ export class PurchasingService {
             { status: { in: ['PENDING', 'PROCESSING'] } },
           ],
         },
-        select: { orderId: true },
+        select: {
+          orderId: true,
+          amount: true,
+          totalAmount: true,
+          source: true,
+        },
       }) ?? [],
       this.prisma?.orderOfflineRefund?.findMany?.({
         where: {
           orderId: { in: orderIds },
           voidedAt: null,
         },
-        select: { orderId: true },
+        select: {
+          orderId: true,
+          amount: true,
+        },
       }) ?? [],
     ]);
 
+    const parseOptionalMoney = (value: unknown): number | null => {
+      if (value === null || value === undefined || value === '') return null;
+      const numeric =
+        typeof value === 'object' &&
+        value !== null &&
+        'toNumber' in value &&
+        typeof (value as { toNumber?: unknown }).toNumber === 'function'
+          ? (value as { toNumber: () => number }).toNumber()
+          : Number(value);
+      return Number.isFinite(numeric) ? Math.abs(numeric) : null;
+    };
+
+    const CANCEL_REFUND_SOURCES = new Set([
+      'CUSTOMER_CANCEL',
+      'AFTERSALE_APPROVE',
+    ]);
+
+    const orderById = new Map(orders.map((order) => [order.id, order]));
+    const refundedSumByOrderId = new Map<string, number>();
+    const fallbackTotalByOrderId = new Map<string, number>();
     const excludedIds = new Set<string>();
+    const unknownAmountOrderIds = new Set<string>();
+
     for (const record of refundRecords) {
-      if (record?.orderId) excludedIds.add(record.orderId);
+      const orderId = record?.orderId;
+      if (!orderId) continue;
+
+      if (record.source && CANCEL_REFUND_SOURCES.has(String(record.source))) {
+        excludedIds.add(orderId);
+        continue;
+      }
+
+      const amount = parseOptionalMoney(record.amount);
+      const recordTotal = parseOptionalMoney(record.totalAmount);
+      if (recordTotal !== null && recordTotal > 0) {
+        fallbackTotalByOrderId.set(orderId, recordTotal);
+      }
+      if (amount === null) {
+        unknownAmountOrderIds.add(orderId);
+      } else {
+        refundedSumByOrderId.set(
+          orderId,
+          (refundedSumByOrderId.get(orderId) ?? 0) + amount,
+        );
+      }
     }
+
     for (const record of offlineRefunds) {
-      if (record?.orderId) excludedIds.add(record.orderId);
+      const orderId = record?.orderId;
+      if (!orderId) continue;
+
+      const amount = parseOptionalMoney(record.amount);
+      if (amount === null) {
+        unknownAmountOrderIds.add(orderId);
+      } else {
+        refundedSumByOrderId.set(
+          orderId,
+          (refundedSumByOrderId.get(orderId) ?? 0) + amount,
+        );
+      }
+    }
+
+    const candidateOrderIds = new Set<string>([
+      ...refundedSumByOrderId.keys(),
+      ...unknownAmountOrderIds,
+    ]);
+
+    for (const orderId of candidateOrderIds) {
+      if (excludedIds.has(orderId)) continue;
+
+      const order = orderById.get(orderId);
+      const orderTotal =
+        parseOptionalMoney(order?.amountTotal) ??
+        parseOptionalMoney(order?.totalAmount) ??
+        fallbackTotalByOrderId.get(orderId) ??
+        null;
+
+      if (orderTotal === null || orderTotal <= 0) {
+        if (unknownAmountOrderIds.has(orderId)) {
+          excludedIds.add(orderId);
+        }
+        continue;
+      }
+
+      const refundedTotal = refundedSumByOrderId.get(orderId) ?? 0;
+      if (refundedTotal + 0.005 >= orderTotal) {
+        excludedIds.add(orderId);
+      }
     }
 
     if (excludedIds.size === 0) return orders;
 
     this.logger.log(
-      `[${stage}] Excluded ${excludedIds.size} PAID order(s) with active or settled refund records: ${Array.from(excludedIds).join(', ')}`,
+      `[${stage}] Excluded ${excludedIds.size} PAID order(s) with full or cancellation refund records: ${Array.from(excludedIds).join(', ')}`,
     );
     return orders.filter((order) => !excludedIds.has(order.id));
   }
@@ -3298,7 +3393,7 @@ export class PurchasingService {
     if (validOrders.length === 0) {
       if (paidOrders.length > 0) {
         throw new BadRequestException(
-          '选中订单正在退款或已退款，无法追加到采购清单',
+          '选中订单正在全额退款或已全额退款，无法追加到采购清单',
         );
       }
       throw new BadRequestException('没有可追加的PAID状态订单');

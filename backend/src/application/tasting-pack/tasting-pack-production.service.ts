@@ -14,6 +14,12 @@ export interface TastingPackPurchasingPort {
     targetDate: string;
     createdById: string;
   }): Promise<{ id: string }>;
+  mergeOrCreateTastingPurchaseList?(params: {
+    planId: string;
+    ingredientDetails: Array<Record<string, any>>;
+    targetDate: string;
+    createdById: string;
+  }): Promise<{ id: string; merged: boolean }>;
 }
 
 /**
@@ -185,7 +191,8 @@ export class TastingPackProductionService {
       openPlanId: string | null;
     }>;
   }> {
-    const config = await this.configService.getConfig();
+    const config = (await this.configService.getConfig()) as any;
+    const defaultRestockSets = Number(config?.defaultRestockSets ?? 20);
     const overviews = await this.stockService.listOverviews();
     const targets = overviews.filter((item) => item.needsRestock);
     if (targets.length === 0) return { items: [] };
@@ -220,7 +227,7 @@ export class TastingPackProductionService {
           code: pack?.code ?? '',
           availableSets: item.availableSets,
           lowStockThreshold: item.lowStockThreshold,
-          suggestedSets: Math.max(config.defaultRestockSets, toReachTwiceThreshold),
+          suggestedSets: Math.max(defaultRestockSets, toReachTwiceThreshold),
           openPlanId: openPlanByPack.get(item.tastingPackId) ?? null,
         };
       }),
@@ -378,8 +385,8 @@ export class TastingPackProductionService {
 
     const force = params.force === true;
     if (force) {
-      const config = await this.configService.getConfig();
-      if (!config.allowForceSchedule) {
+      const config = (await this.configService.getConfig()) as any;
+      if (config?.allowForceSchedule === false) {
         throw new ConflictException(
           '当前设置不允许跳过采购检查。请先在「试吃装设置」里打开，或先完成采购',
         );
@@ -516,6 +523,10 @@ export class TastingPackProductionService {
       throw new ConflictException(
         '按实际产出算不出一套完整的试吃装（某道菜产量不足），请核对后手工填写入库套数',
       );
+    }
+
+    if (!plan.tastingPackId) {
+      throw new ConflictException('该备货单为单食谱自动备货单，完工时已自动入库');
     }
 
     await this.stockService.stockIn({

@@ -95,6 +95,7 @@ export class PrismaOrderRepository implements OrderRepository {
             status: order.status as any,
             type: order.type as any,
             targetProductionDate: order.targetProductionDate,
+            promisedShippingDate: order.promisedShippingDate ?? null,
             originalTargetProductionDate:
               (order as any).originalTargetProductionDate ?? null,
             amountProduct,
@@ -181,6 +182,7 @@ export class PrismaOrderRepository implements OrderRepository {
           status: order.status as any,
           type: order.type as any,
           targetProductionDate: order.targetProductionDate,
+          promisedShippingDate: order.promisedShippingDate ?? null,
           originalTargetProductionDate:
             (order as any).originalTargetProductionDate ?? null,
           amountProduct,
@@ -353,6 +355,9 @@ export class PrismaOrderRepository implements OrderRepository {
       (record as any).reshipFromOrderId ?? null,
     );
     // 不放进构造参数：历史调用点按位置传参，新增位置参数会错位。
+    order.promisedShippingDate = (record as any).promisedShippingDate
+      ? new Date((record as any).promisedShippingDate)
+      : null;
     order.payerAccount = (record as any).payerAccount ?? null;
     return order;
   }

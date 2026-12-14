@@ -115,6 +115,12 @@ import {
   buildTastingPackOrderSnapshot,
   TASTING_PACK_SNAPSHOT_KIND,
 } from '../tasting-pack/tasting-pack-snapshot';
+import {
+  TASTING_PACK_BAGS_PER_RECIPE,
+  TASTING_PACK_SPEC_G,
+} from '../tasting-pack/tasting-pack-config.service';
+import { TastingRecipeBagStockService } from '../tasting-pack/tasting-recipe-bag-stock.service';
+import { TastingPackAutoProductionService } from '../tasting-pack/tasting-pack-auto-production.service';
 
 // Re-export for convenience
 export { ORDER_REPOSITORY, ORDER_STATUS_HISTORY_REPOSITORY };
@@ -421,6 +427,10 @@ export class OrderService {
      */
     @Optional()
     private readonly waybillReceiptGuard?: WaybillReceiptGuardService,
+    @Optional()
+    private readonly tastingRecipeBagStockService?: TastingRecipeBagStockService,
+    @Optional()
+    private readonly tastingPackAutoProductionService?: TastingPackAutoProductionService,
   ) {}
 
   /**
@@ -1637,7 +1647,10 @@ export class OrderService {
     snapshotId: string,
     orderId: string,
   ): Promise<Order> {
-    if (!this.tastingPackService || !this.tastingPackStockService) {
+    if (
+      !this.tastingPackService ||
+      (!this.tastingRecipeBagStockService && !this.tastingPackStockService)
+    ) {
       throw new BadRequestException('试吃装下单能力未启用');
     }
 
@@ -1682,24 +1695,46 @@ export class OrderService {
       }
     }
 
-    // 下单这一刻再确认一次：商品仍在架、没超限购、还有货
+    // 校验在架状态与内部 10 套上限（0 库存照常下单，不拦客）
     const { pack } = await this.tastingPackService.assertPurchasable({
       tastingPackId,
       sets,
     });
 
-    // 先占库存 —— 抢不到就在这里失败，不会产生付了钱没货的订单
-    await this.tastingPackStockService.reserveForOrder({
-      tastingPackId,
-      sets,
-      orderId,
-      operatorId: dto.customerId,
-    });
+    const packItems = (pack as any).items ?? [];
+    const recipeIds: string[] = packItems.map((item: any) => item.recipeId);
+    let promisedShippingDate: Date | null = null;
+    let targetProductionDate: Date | null = null;
+
+    if (this.tastingRecipeBagStockService) {
+      const estimate =
+        await this.tastingRecipeBagStockService.computeSmartShippingEstimate({
+          recipeIds,
+          sets,
+        });
+      promisedShippingDate = TimezoneUtil.parseDateOnly(
+        estimate.estimatedShippingDate,
+      );
+      targetProductionDate = estimate.targetProductionDate;
+
+      await this.tastingRecipeBagStockService.reserveAndRecordShortfall({
+        orderId,
+        recipeIds,
+        sets,
+        operatorId: dto.customerId,
+      });
+    } else if (this.tastingPackStockService) {
+      await this.tastingPackStockService.reserveForOrder({
+        tastingPackId,
+        sets,
+        orderId,
+        operatorId: dto.customerId,
+      });
+    }
 
     try {
-      const packItems = (pack as any).items ?? [];
-      const bagsPerRecipe = Number((pack as any).bagsPerRecipe);
-      const packSpecG = Number((pack as any).packSpecG);
+      const bagsPerRecipe = TASTING_PACK_BAGS_PER_RECIPE;
+      const packSpecG = TASTING_PACK_SPEC_G;
       const totalPacks = packItems.length * bagsPerRecipe * sets;
       const quantityG = totalPacks * packSpecG;
 
@@ -1715,19 +1750,18 @@ export class OrderService {
       const orderItem = new OrderItem(
         randomUUID(),
         orderId,
-        null, // 现货不绑定狗狗
+        null, // 试吃装不绑定狗狗
         recipeSnapshot as any,
         quantityG,
         totalPacks,
         packSpecG,
-        // 顾客在确认订单页填的备注：现货单也要存，客服/制作要能看到
         this.normalizeOrderNote(dto.customerNote),
-        null, // dailyIntakeG：现货没有"每日饭量"
-        null, // vacuumBagSpec
-        null, // productionBatchId
-        null, // allocatedAt
+        null,
+        null,
+        null,
+        null,
         [{ packageSpecG: packSpecG, packageCount: totalPacks }],
-        null, // cookingMethod
+        null,
         tastingPackId,
       );
 
@@ -1746,10 +1780,10 @@ export class OrderService {
         amountShipping,
         amountTotal,
         null,
-        'tastingPack_costMultiplier',
+        'tastingPack_targetMargin',
         new Date(),
         null,
-        [], // 现货订单不产生采购需求
+        [],
       );
 
       const order = new Order(
@@ -1758,7 +1792,7 @@ export class OrderService {
         OrderStatus.INIT,
         OrderType.TASTING_PACK,
         new Date(),
-        null, // targetProductionDate：现货不排产
+        targetProductionDate,
         null,
         amountProduct,
         amountShipping,
@@ -1766,9 +1800,10 @@ export class OrderService {
         [orderItem],
         undefined,
         pricingBreakdownSnapshot,
-        undefined, // dogId
+        undefined,
         addressId ?? undefined,
       );
+      order.promisedShippingDate = promisedShippingDate;
 
       await this.orderRepository.save(order);
       await this.pricingSnapshotRepository.markAsUsed(snapshotId);
@@ -1783,17 +1818,24 @@ export class OrderService {
       );
 
       this.logger.log(
-        `[TastingPack] 订单 ${orderId} 创建成功，占用 ${sets} 套试吃装`,
+        `[TastingPack] 订单 ${orderId} 创建成功，${sets} 套（promisedShippingDate=${promisedShippingDate?.toISOString().slice(0, 10) ?? 'null'}）`,
       );
       return order;
     } catch (error) {
-      // 订单没落库就把库存还回去，否则顾客没下单成功、货却被占住了
       try {
-        await this.tastingPackStockService.releaseForOrder({
-          orderId,
-          note: '订单创建失败，库存退回',
-          operatorId: 'system',
-        });
+        if (this.tastingRecipeBagStockService) {
+          await this.tastingRecipeBagStockService.releaseForOrder({
+            orderId,
+            note: '订单创建失败，试吃袋库存退回',
+            operatorId: 'system',
+          });
+        } else if (this.tastingPackStockService) {
+          await this.tastingPackStockService.releaseForOrder({
+            orderId,
+            note: '订单创建失败，库存退回',
+            operatorId: 'system',
+          });
+        }
       } catch (releaseError) {
         this.logger.error(
           `[TastingPack] 订单 ${orderId} 创建失败后释放库存也失败，需要人工核对`,
@@ -2317,7 +2359,26 @@ export class OrderService {
       },
     );
 
+    await this.onFoodOrderPaid(savedOrder);
+
     return savedOrder;
+  }
+
+  /**
+   * 付款成功后的统一后置钩子：试吃装若存在缺口，自动触发 40 袋备货排产与试吃装采购清单。
+   */
+  async onFoodOrderPaid(order: Order): Promise<void> {
+    if (order.type !== OrderType.TASTING_PACK) return;
+    if (!this.tastingPackAutoProductionService) return;
+    try {
+      await this.tastingPackAutoProductionService.onTastingOrderPaid(order.id);
+    } catch (error) {
+      this.logger.error(
+        `[TastingPack] 付款后自动排产调度失败 order=${order.id}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   /**
@@ -3881,10 +3942,26 @@ export class OrderService {
     reason: string,
   ): Promise<void> {
     if (order.type !== OrderType.TASTING_PACK) return;
-    if (!this.tastingPackStockService) return;
+    if (!this.tastingRecipeBagStockService && !this.tastingPackStockService) {
+      return;
+    }
 
     try {
-      const result = await this.tastingPackStockService.releaseForOrder({
+      if (this.tastingRecipeBagStockService) {
+        const result = await this.tastingRecipeBagStockService.releaseForOrder({
+          orderId: order.id,
+          note: `订单关闭，试吃袋库存退回（${reason}）`,
+          operatorId: 'system',
+        });
+        if (result.releasedBags > 0) {
+          this.logger.log(
+            `[TastingPack] 订单 ${order.id} 关闭，退回试吃袋 ${result.releasedBags} 袋`,
+          );
+        }
+        return;
+      }
+
+      const result = await this.tastingPackStockService!.releaseForOrder({
         orderId: order.id,
         note: `订单关闭，库存退回（${reason}）`,
         operatorId: 'system',
@@ -3895,7 +3972,6 @@ export class OrderService {
         );
       }
     } catch (error) {
-      // 释放失败不能影响关单本身；但也绝不能静默 —— 库存与订单会对不上
       this.logger.error(
         `[TastingPack] 订单 ${order.id} 关闭后释放库存失败，需要人工核对库存`,
         error as any,
@@ -4152,6 +4228,17 @@ export class OrderService {
       trackingNumber,
     });
 
+    // 试吃装发货前核销已锁定的 100g 试吃袋；若仍有缺口食谱未完工，在此拦住发货
+    if (
+      order.type === OrderType.TASTING_PACK &&
+      this.tastingRecipeBagStockService
+    ) {
+      await this.tastingRecipeBagStockService.consumeOnShipment({
+        orderId: order.id,
+        operatorId: actorId ?? null,
+      });
+    }
+
     order.markAsShipped(trackingNumber, carrierCode);
     const savedOrder = await this.orderRepository.save(order);
 
@@ -4277,6 +4364,8 @@ export class OrderService {
       { paymentMethod: 'ADMIN', transactionId, confirmedBy: 'admin' },
     );
 
+    await this.onFoodOrderPaid(savedOrder);
+
     return savedOrder;
   }
 
@@ -4346,6 +4435,8 @@ export class OrderService {
         note,
       },
     );
+
+    await this.onFoodOrderPaid(savedOrder);
 
     return savedOrder;
   }
@@ -4728,21 +4819,49 @@ export class OrderService {
       );
     }
 
-    if (!this.tastingPackStockService) {
+    if (!this.tastingRecipeBagStockService && !this.tastingPackStockService) {
       throw new BadRequestException('试吃装库存服务不可用，暂时无法补发');
     }
 
     const reasonText = (options.reason ?? '').trim() || '免费补发';
     const now = new Date();
     const reshipOrderId = randomUUID();
+    const snapDishes = Array.isArray((sourceItem.recipeSnapshot as any)?.dishes)
+      ? ((sourceItem.recipeSnapshot as any).dishes as Array<{ recipeId: string }>)
+      : [];
+    const dishRecipeIds = snapDishes.map((d) => d.recipeId).filter(Boolean);
 
-    // 先占库存 —— 拿不到货就在这里失败，不会留下一张发不出去的补发单
-    const reservation = await this.tastingPackStockService.reserveForOrder({
-      tastingPackId: sourceItem.tastingPackId,
-      sets,
-      orderId: reshipOrderId,
-      operatorId: actorId,
-    });
+    let promisedShippingDate: Date | null = null;
+    let targetProductionDate: Date | null = null;
+    let weightedUnitCost: number | null = null;
+
+    if (this.tastingRecipeBagStockService && dishRecipeIds.length > 0) {
+      const estimate =
+        await this.tastingRecipeBagStockService.computeSmartShippingEstimate({
+          recipeIds: dishRecipeIds,
+          sets,
+        });
+      promisedShippingDate = TimezoneUtil.parseDateOnly(
+        estimate.estimatedShippingDate,
+      );
+      targetProductionDate = estimate.targetProductionDate;
+
+      await this.tastingRecipeBagStockService.reserveAndRecordShortfall({
+        orderId: reshipOrderId,
+        recipeIds: dishRecipeIds,
+        sets,
+        reason: 'RESHIP_RESERVE',
+        operatorId: actorId,
+      });
+    } else if (this.tastingPackStockService) {
+      const reservation = await this.tastingPackStockService.reserveForOrder({
+        tastingPackId: sourceItem.tastingPackId,
+        sets,
+        orderId: reshipOrderId,
+        operatorId: actorId,
+      });
+      weightedUnitCost = reservation.weightedUnitCost;
+    }
 
     try {
       const totalPacks = packsPerSet * sets;
@@ -4752,39 +4871,38 @@ export class OrderService {
         randomUUID(),
         reshipOrderId,
         sourceItem.dogId ?? null,
-        // 快照原样复制：补发的语义是"把当时买到的那一套再寄一次"，
-        // 即使商品此后换过菜、改过名，也要还原顾客当时买到的东西。
         sourceItem.recipeSnapshot,
         quantityG,
         totalPacks,
         packSpecG,
         sourceItem.customRequirements ?? null,
-        null, // dailyIntakeG：现货没有"每日饭量"
+        null,
         sourceItem.vacuumBagSpec ?? null,
-        null, // productionBatchId：现货不进生产
-        null, // allocatedAt
+        null,
+        null,
         [{ packageSpecG: packSpecG, packageCount: totalPacks }],
-          null, // cookingMethod
+        null,
         sourceItem.tastingPackId,
       );
 
       const reshipOrder = new Order(
         reshipOrderId,
         original.customerId,
-        OrderStatus.PAID, // 现货、不收款，直接进入待发货
+        OrderStatus.PAID,
         OrderType.TASTING_PACK,
         now,
-        null, // targetProductionDate：现货不排产
+        targetProductionDate,
         null,
-        0, // amountProduct
-        0, // amountShipping
-        0, // amountTotal
+        0,
+        0,
+        0,
         [reshipItem],
-        undefined, // totalAmount
-        undefined, // pricingBreakdownSnapshot：0 元单不产生定价成本口径
+        undefined,
+        undefined,
         original.dogId,
         original.addressId,
       );
+      reshipOrder.promisedShippingDate = promisedShippingDate;
 
       // 0 元单：状态要与 PAID 自洽，但不产生真实支付流水
       reshipOrder.paymentStatus = 'SUCCESS';
@@ -4852,19 +4970,29 @@ export class OrderService {
         },
       );
 
+      await this.onFoodOrderPaid(reshipOrder);
+
       this.logger.log(
-        `[Reship] Created tasting-pack reship order ${reshipOrder.orderNo} (${reshipOrder.id}) for original ${original.orderNo} (${original.id}), sets=${sets}, weightedUnitCost=${reservation.weightedUnitCost}`,
+        `[Reship] Created tasting-pack reship order ${reshipOrder.orderNo} (${reshipOrder.id}) for original ${original.orderNo} (${original.id}), sets=${sets}, weightedUnitCost=${weightedUnitCost}`,
       );
 
       return reshipOrder;
     } catch (error) {
       // 补发单没落库就把库存还回去，否则货被占住了、单子却不存在
       try {
-        await this.tastingPackStockService.releaseForOrder({
-          orderId: reshipOrderId,
-          note: '补发单创建失败，库存退回',
-          operatorId: 'system',
-        });
+        if (this.tastingRecipeBagStockService && dishRecipeIds.length > 0) {
+          await this.tastingRecipeBagStockService.releaseForOrder({
+            orderId: reshipOrderId,
+            note: '补发单创建失败，试吃袋库存退回',
+            operatorId: 'system',
+          });
+        } else if (this.tastingPackStockService) {
+          await this.tastingPackStockService.releaseForOrder({
+            orderId: reshipOrderId,
+            note: '补发单创建失败，库存退回',
+            operatorId: 'system',
+          });
+        }
       } catch (releaseError) {
         this.logger.error(
           `[Reship] 补发单 ${reshipOrderId} 创建失败后释放库存也失败，需要人工核对`,

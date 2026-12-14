@@ -128,22 +128,24 @@ export class TastingPackStockService {
       throw new NotFoundException(`试吃装不存在: ${tastingPackId}`);
     }
 
-    const config = await this.configService.getConfig();
+    const config = (await this.configService.getConfig()) as any;
+    const lowStockThreshold = Number(config?.lowStockThreshold ?? 10);
     const batches = await this.prisma.tastingPackStockBatch.findMany({
       where: { tastingPackId },
-      orderBy: [{ expiresAt: 'asc' }, { createdAt: 'asc' }],
+      orderBy: [{ expiresAt: 'asc' }, { producedAt: 'asc' }],
     });
 
     return this.buildOverview(
       { id: pack.id, name: pack.name, status: pack.status },
       batches,
-      config.lowStockThreshold,
+      lowStockThreshold,
     );
   }
 
   /** 全部商品的库存总览（后台列表用，一次查完避免 N+1） */
   async listOverviews(): Promise<TastingPackStockOverview[]> {
-    const config = await this.configService.getConfig();
+    const config = (await this.configService.getConfig()) as any;
+    const lowStockThreshold = Number(config?.lowStockThreshold ?? 10);
     const packs = await this.prisma.tastingPack.findMany({
       select: { id: true, name: true, status: true },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
@@ -164,7 +166,7 @@ export class TastingPackStockService {
     }
 
     return packs.map((pack) =>
-      this.buildOverview(pack, byPack.get(pack.id) ?? [], config.lowStockThreshold),
+      this.buildOverview(pack, byPack.get(pack.id) ?? [], lowStockThreshold),
     );
   }
 

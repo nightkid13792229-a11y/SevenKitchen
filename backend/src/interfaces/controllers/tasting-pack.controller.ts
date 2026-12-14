@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  TASTING_PACK_MAX_SETS_PER_ORDER,
   TastingPackConfigService,
   type UpdateTastingPackConfigDto,
 } from '../../application/tasting-pack/tasting-pack-config.service';
@@ -32,6 +33,9 @@ import {
   TastingPackProductionService,
   type TastingPackPlanStatus,
 } from '../../application/tasting-pack/tasting-pack-production.service';
+import { TastingRecipeBagStockService } from '../../application/tasting-pack/tasting-recipe-bag-stock.service';
+import { TastingPackAutoProductionService } from '../../application/tasting-pack/tasting-pack-auto-production.service';
+import type { PriceRoundingMode } from '../../domain/pricing/price-rounding';
 import { ApiResponseDto } from '../dto/common/response.dto';
 import { AuthGuard } from '../auth/auth.guard';
 import { StaffGuard } from '../guards/role.guard';
@@ -60,6 +64,8 @@ export class AdminTastingPackController {
     private readonly packService: TastingPackService,
     private readonly stockService: TastingPackStockService,
     private readonly planService: TastingPackProductionService,
+    private readonly bagStockService: TastingRecipeBagStockService,
+    private readonly autoProductionService: TastingPackAutoProductionService,
   ) {}
 
   // ---------- 设置 ----------
@@ -79,13 +85,15 @@ export class AdminTastingPackController {
   // ---------- 价格与用料试算（调参用） ----------
 
   @Post('quote-preview')
-  @ApiOperation({ summary: '按当前设置试算一套试吃装的价格（后台调参用）' })
+  @ApiOperation({ summary: '按目标利润率试算一套试吃装的成本明细与售价（后台调参用）' })
   async quotePreview(
     @Body()
     body: {
       specs: TastingPackRecipeSpec[];
       sets?: number;
       manualUnitPrice?: number | null;
+      targetMargin?: number | null;
+      priceRoundingMode?: PriceRoundingMode | null;
     },
   ) {
     return ApiResponseDto.success(
@@ -93,6 +101,8 @@ export class AdminTastingPackController {
         specs: body.specs || [],
         sets: body.sets,
         manualUnitPrice: body.manualUnitPrice,
+        targetMarginOverride: body.targetMargin ?? null,
+        priceRoundingModeOverride: body.priceRoundingMode ?? null,
       }),
     );
   }
@@ -119,33 +129,21 @@ export class AdminTastingPackController {
   // ---------- 组货 ----------
 
   @Get('packs')
-  @ApiOperation({ summary: '试吃装商品列表（含库存与价格）' })
+  @ApiOperation({ summary: '试吃装商品列表（含目标利润率算价明细）' })
   async listPacks() {
-    const [packs, overviews] = await Promise.all([
-      this.packService.listForAdmin(),
-      this.stockService.listOverviews(),
-    ]);
-
-    const stockByPack = new Map(
-      overviews.map((overview) => [overview.tastingPackId, overview]),
-    );
+    const packs = await this.packService.listForAdmin();
 
     const items = await Promise.all(
       packs.map(async (pack) => {
-        const stock = stockByPack.get(pack.id);
         const quote = await this.packService.quoteForPack(pack.id, 1);
         return {
           ...pack,
-          availableSets: stock?.availableSets ?? 0,
-          expiringSoonSets: stock?.expiringSoonSets ?? 0,
-          expiredSets: stock?.expiredSets ?? 0,
-          lowStockThreshold: stock?.lowStockThreshold ?? 0,
-          needsRestock: stock?.needsRestock ?? false,
           unitCost: quote.unitCost,
-          liveUnitCost: quote.liveUnitCost,
+          rawUnitPrice: quote.rawUnitPrice,
           unitPrice: quote.unitPrice,
-          unitListPrice: quote.unitListPrice,
-          costBasis: quote.costBasis,
+          unitProfit: quote.unitProfit,
+          actualMarginRate: quote.actualMarginRate,
+          isManualPrice: quote.isManualPrice,
         };
       }),
     );
@@ -199,7 +197,64 @@ export class AdminTastingPackController {
     return ApiResponseDto.success({ deleted: true });
   }
 
-  // ---------- 成品库存 ----------
+  // ---------- 100g 单食谱试吃袋库存（新架构） ----------
+
+  @Get('recipe-bag-stocks')
+  @ApiOperation({ summary: '按食谱查看 100g 试吃袋可用库存、订单锁定与在途 40 袋任务' })
+  async listRecipeBagStocks() {
+    const items = await this.bagStockService.listStocks();
+    return ApiResponseDto.success({ items });
+  }
+
+  @Get('recipe-bag-ledger')
+  @ApiOperation({ summary: '100g 试吃袋出入库流水' })
+  async listRecipeBagLedger(
+    @Query('recipeId') recipeId?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const items = await this.bagStockService.listLedger({
+      recipeId,
+      limit: limit ? Number(limit) : undefined,
+    });
+    return ApiResponseDto.success({ items });
+  }
+
+  @Post('recipe-bag-stocks/:recipeId/adjust')
+  @ApiOperation({ summary: '人工盘点或手工调整单道食谱 100g 试吃袋库存' })
+  async adjustRecipeBagStock(
+    @Param('recipeId') recipeId: string,
+    @Body() body: { delta: number; note: string },
+    @CurrentUser() user: RequestUser,
+  ) {
+    return ApiResponseDto.success(
+      await this.bagStockService.adjustStock({
+        recipeId,
+        delta: body.delta,
+        note: body.note,
+        operatorId: user?.customerId ?? null,
+      }),
+    );
+  }
+
+  @Post('recipe-bag-stocks/:recipeId/produce')
+  @ApiOperation({ summary: '主动触发某道食谱制作 100g 试吃袋（默认 40 袋）' })
+  async triggerRecipeBagProduction(
+    @Param('recipeId') recipeId: string,
+    @Body() body: { bags?: number; plannedDate?: string; note?: string | null },
+    @CurrentUser() user: RequestUser,
+  ) {
+    return ApiResponseDto.success(
+      await this.autoProductionService.triggerManualProduction({
+        recipeId,
+        bags: body?.bags,
+        plannedDate: body?.plannedDate,
+        note: body?.note ?? null,
+        operatorId: user?.customerId ?? 'admin',
+      }),
+    );
+  }
+
+  // ---------- 成品库存（旧接口兼容保留） ----------
 
   @Get('stock')
   @ApiOperation({ summary: '全部试吃装的库存总览（含补货提醒）' })
@@ -439,7 +494,7 @@ export class PublicTastingPackController {
     const config = await this.configService.getConfig();
     return ApiResponseDto.success({
       enabled: config.enabled,
-      maxSetsPerOrder: config.maxSetsPerOrder,
+      maxSetsPerOrder: TASTING_PACK_MAX_SETS_PER_ORDER,
     });
   }
 

@@ -1311,12 +1311,22 @@ export class OrdersController {
     console.log('[Order Detail] order.amountProduct:', order.amountProduct);
     console.log('[Order Detail] order.amountShipping:', order.amountShipping);
 
-    // 预计发货日：制作日期 + 1 天（口径与列表共用同一函数，2026-10-30）
-    const estimatedShippingDate = computeEstimatedShippingDate(
-      order.targetProductionDate,
-    );
+    // 预计发货日：优先使用承诺发货日（全现货试吃装锁定的今日/明日），否则按制作日期 + 1 天
+    const estimatedShippingDate = order.promisedShippingDate
+      ? order.promisedShippingDate.toISOString()
+      : computeEstimatedShippingDate(order.targetProductionDate);
 
-    const productionPhotos = await this.getOrderProductionPhotos(order);
+    // 试吃装订单详情绝不展示备料照片区块
+    const productionPhotos =
+      order.type === OrderType.TASTING_PACK
+        ? null
+        : await this.getOrderProductionPhotos(order);
+
+    // 试吃装菜品清单：实时校验各食谱是否仍在架公开，供小程序禁用已下架食谱
+    const tastingPackDishes =
+      order.type === OrderType.TASTING_PACK
+        ? await this.buildTastingPackDishesForOrder(order)
+        : undefined;
     const paymentWindow =
       order.status === OrderStatus.PENDING_PAYMENT
         ? await this.wechatPaymentService.getPaymentWindowForOrder(
@@ -1377,6 +1387,7 @@ export class OrdersController {
       pricingBreakdown,
       pricingBreakdownSnapshot: order.pricingBreakdownSnapshot, // 新增：完整的定价快照
       productionPhotos, // 新增：原料照片
+      ...(tastingPackDishes ? { tastingPackDishes } : {}),
       // Phase 8.14: Shipping tracking fields
       trackingNumber: order.trackingNumber ?? null,
       carrierCode: order.carrierCode ?? null,
@@ -1419,12 +1430,64 @@ export class OrdersController {
   }
 
   private async getOrderProductionPhotos(order: Order) {
+    if (order.type === OrderType.TASTING_PACK) {
+      return null;
+    }
     try {
       return await resolveOrderProductionPhotos(this.prisma, order);
     } catch (error) {
       console.error('[Order Detail] Failed to query production photos:', error);
       return null;
     }
+  }
+
+  private async buildTastingPackDishesForOrder(order: Order) {
+    const firstSnap = (order.items?.[0]?.recipeSnapshot ?? {}) as Record<
+      string,
+      any
+    >;
+    const rawDishes = Array.isArray(firstSnap.dishes) ? firstSnap.dishes : [];
+    if (rawDishes.length === 0) return [];
+
+    const recipeIds = Array.from(
+      new Set<string>(
+        rawDishes.map((d: any) => d.recipeId).filter(Boolean),
+      ),
+    );
+    const publicRecipes =
+      recipeIds.length > 0
+        ? await this.prisma.recipe.findMany({
+            where: {
+              recipeId: { in: recipeIds },
+              status: 'PUBLIC' as any,
+            },
+            orderBy: { version: 'desc' },
+            select: {
+              recipeId: true,
+              name: true,
+              coverImageUrl: true,
+              energyDensityKcalPerKg: true,
+            },
+          })
+        : [];
+    const latestPublicById = new Map<string, (typeof publicRecipes)[number]>();
+    for (const r of publicRecipes) {
+      if (!latestPublicById.has(r.recipeId)) {
+        latestPublicById.set(r.recipeId, r);
+      }
+    }
+
+    return rawDishes.map((dish: any) => {
+      const live = latestPublicById.get(dish.recipeId);
+      return {
+        recipeId: dish.recipeId,
+        name: dish.name ?? live?.name ?? '未知食谱',
+        coverImageUrl: dish.coverImageUrl ?? live?.coverImageUrl ?? null,
+        mainIngredientsSummary: dish.mainIngredientsSummary ?? null,
+        energyDensityKcalPerKg: live?.energyDensityKcalPerKg ?? null,
+        isAvailable: Boolean(live),
+      };
+    });
   }
 
   /**
@@ -1592,9 +1655,9 @@ export class OrdersController {
       // 2026-10-30：列表卡片要能报单号、给出预计发货日、显示运单。
       // 老订单 orderNo 可能为 null，前端整行不渲染。
       orderNo: order.orderNo ?? null,
-      estimatedShippingDate: computeEstimatedShippingDate(
-        order.targetProductionDate,
-      ),
+      estimatedShippingDate: order.promisedShippingDate
+        ? order.promisedShippingDate.toISOString()
+        : computeEstimatedShippingDate(order.targetProductionDate),
       trackingNumber: order.trackingNumber ?? null,
       carrierCode: order.carrierCode ?? null,
       totalAmount: order.totalAmount ?? order.amountTotal,

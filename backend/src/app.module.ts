@@ -316,9 +316,11 @@ import { AdminSupplementShopController } from './interfaces/controllers/admin-su
 import { AdminSupplementEquivalenceController } from './interfaces/controllers/admin-supplement-equivalence.controller';
 import { TastingPackConfigService } from './application/tasting-pack/tasting-pack-config.service';
 import { TastingPackPricingService } from './application/tasting-pack/tasting-pack-pricing.service';
-import { TastingPackService } from './application/tasting-pack/tasting-pack.service';
+import { TastingPackService, TASTING_PACK_SHIPPING_ESTIMATOR } from './application/tasting-pack/tasting-pack.service';
 import { TastingPackStockService } from './application/tasting-pack/tasting-pack-stock.service';
 import { TastingPackProductionService, TASTING_PACK_PURCHASING_PORT } from './application/tasting-pack/tasting-pack-production.service';
+import { TastingRecipeBagStockService } from './application/tasting-pack/tasting-recipe-bag-stock.service';
+import { TastingPackAutoProductionService } from './application/tasting-pack/tasting-pack-auto-production.service';
 import {
   AdminTastingPackController,
   PublicTastingPackController,
@@ -1056,6 +1058,12 @@ validatePrismaConfig();
     SupplementEquivalenceRecommendService,
     TastingPackConfigService,
     TastingPackPricingService,
+    TastingRecipeBagStockService,
+    {
+      provide: TASTING_PACK_SHIPPING_ESTIMATOR,
+      useExisting: TastingRecipeBagStockService,
+    },
+    TastingPackAutoProductionService,
     TastingPackService,
     TastingPackStockService,
     TastingPackProductionService,

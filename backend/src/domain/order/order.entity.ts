@@ -24,6 +24,9 @@ export interface ShippingAddressSnapshot {
 export class Order {
   private skipValidation?: boolean;
 
+  /** 承诺/预计发货日（全现货试吃装 18:00 前/后锁定的今日或明日；缺货排产单同步写入 prodDate+1） */
+  public promisedShippingDate: Date | null = null;
+
   constructor(
     public readonly id: string,
     public readonly customerId: string,
@@ -306,12 +309,14 @@ export class Order {
       return true;
     }
 
-    // 试吃装是现货：货已经在库里冻着，付款那一刻就可以直接发货，
-    // 不需要走「采购 → 生产 → 急冻」这三步。其余状态流转仍按通用规则。
+    // 试吃装：
+    // 1) 全现货付款即可直接发货（PAID → SHIPPED）；
+    // 2) 缺货自动排产单完工入库齐套后，可从 PURCHASING 直接跃迁到 FREEZING（待发货）。
     if (
       this.type === OrderType.TASTING_PACK &&
-      this.status === OrderStatus.PAID &&
-      newStatus === OrderStatus.SHIPPED
+      ((this.status === OrderStatus.PAID && newStatus === OrderStatus.SHIPPED) ||
+        (this.status === OrderStatus.PURCHASING &&
+          newStatus === OrderStatus.FREEZING))
     ) {
       return true;
     }

@@ -557,7 +557,7 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     expect(page).toContain("return '记一针 / 补老针'")
     expect(page).toContain("return '记一条体重'")
     expect(page).toContain("return '拍照 / 传报告识别'")
-    expect(page).toContain("'识别疫苗本 / 报告'")
+    expect(page).toContain("return '拍照 / 传图识别'")
     expect(page).not.toContain('addGuideVisible')
     expect(page).not.toContain('ADD_GUIDE_ITEMS')
     expect(page).not.toContain('你要记什么？')
@@ -580,11 +580,11 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     // 看病 / 体检：左侧「手动记一条」弹三选一菜单，右侧打开拍照/相册/PDF 识别
     expect(page).toContain('recordsSectionRef.value?.openManualMenu?.()')
     expect(page).toContain('recordsSectionRef.value?.openScanMenu?.()')
-    // 疫苗：左侧开录入卡，右侧打开疫苗本/抗体报告/PDF选择
+    // 疫苗（2026-12-14 全选 A）：左侧开统一连录录入卡，右侧按相册/拍照/微信 PDF 来源选，自动判别疫苗本或抗体报告
     expect(page).toContain('vaccineSectionRef.value?.addRecord?.()')
-    expect(page).toContain('vaccineSectionRef.value?.startScan?.()')
-    expect(page).toContain('vaccineSectionRef.value?.addAntibodyTest?.()')
-    expect(page).toContain('vaccineSectionRef.value?.startAntibodyDocumentScan?.()')
+    expect(page).toContain("vaccineSectionRef.value?.startScan?.(['album'])")
+    expect(page).toContain("vaccineSectionRef.value?.startScan?.(['camera'])")
+    expect(page).toContain('vaccineSectionRef.value?.startDocumentScan?.()')
     // 过敏已不在这个页面
     expect(page).not.toContain("activeHealthTab.value === 'allergy'")
     // 体重：保持单一「新增记录」按钮，打开输入块 + 光标进输入框
@@ -592,7 +592,7 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     expect(page).not.toContain('selectHealthTab(key as HealthTabKey)')
   })
 
-  it('底部右侧点击展开对应的 AI 识别渠道选择（看病体检=相册/拍照/PDF，疫苗=疫苗本/抗体报告/PDF）', () => {
+  it('底部右侧点击展开对应的 AI 识别渠道选择（看病体检与疫苗统一按相册/拍照/PDF 来源分流）', () => {
     const page = readPage()
     const section = readFileSync(
       resolve(process.cwd(), 'src/components/dog-profile/HealthRecordsSection.vue'),
@@ -601,13 +601,13 @@ describe('dog-profile-health · 新增记录直接路由', () => {
 
     expect(section).toContain('uni.showActionSheet({')
     expect(section).toContain("['从相册选照片（支持多张）', '现在拍一张（支持继续补拍）', '从微信聊天选 PDF 文档（支持多份）']")
-    expect(page).toContain("'疫苗本照片（AI 识别）'")
-    expect(page).toContain("'抗体检测报告照片（AI 识别）'")
-    expect(page).toContain("'微信聊天 PDF 抗体报告（AI 识别）'")
+    expect(page).toContain("'从相册选照片（支持多张）'")
+    expect(page).toContain("'现在拍一张'")
+    expect(page).toContain("'从微信聊天选 PDF 文档'")
     expect(page).not.toContain('上传疫苗本图片')
     expect(page).not.toContain('拍疫苗本')
     expect(page).toContain("return '拍照 / 传报告识别'")
-    expect(page).toContain("'识别疫苗本 / 报告'")
+    expect(page).toContain("return '拍照 / 传图识别'")
     expect(page).toContain("return '记一针 / 补老针'")
     expect(page).toContain("return '手动记一条'")
     expect(page).not.toContain("['拍检测报告，AI 识别', '手动点选 / 手输']")

@@ -122,8 +122,9 @@ const emit = defineEmits<{
 }
 
 .sticky-bar__button--secondary--vaccine {
-  color: #6b5b9b;
-  border-color: rgba(107, 91, 155, 0.28);
+  color: #1a4d35;
+  background: #eef5f0;
+  border-color: #d5e6db;
 }
 
 .sticky-bar__button--secondary--allergy {
@@ -167,7 +168,7 @@ const emit = defineEmits<{
   background: linear-gradient(135deg, #97501f 0%, #bc6a33 100%);
 }
 .sticky-bar__button--primary--vaccine {
-  background: linear-gradient(135deg, #5b4c88 0%, #7a68ab 100%);
+  background: linear-gradient(135deg, #0c6a3f 0%, #128a54 100%);
 }
 .sticky-bar__button--primary--weight {
   background: linear-gradient(135deg, #0b6069 0%, #12808b 100%);

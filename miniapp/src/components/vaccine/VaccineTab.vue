@@ -53,6 +53,7 @@
           :preset-components="editorPresetComponents"
           :preset-attachments="editorPresetAttachments"
           :quick-products="editorQuickProducts"
+          :combo-products="editorComboProducts"
           :backfill-mode="editorBackfillMode"
           :reset-nonce="editorResetNonce"
           :saving="saving"
@@ -86,23 +87,12 @@
         v-if="dogId"
         :dog-id="dogId"
         :dog-name="dogName"
-        document-type="VACCINE_BOOK"
+        document-type="AUTO"
+        entry-kind="vaccine"
         upload-type="vaccine"
         hide-trigger
         defer-confirm
         @scanned="onScanned"
-      />
-
-      <HealthDocumentScan
-        ref="antibodyScanRef"
-        v-if="dogId"
-        :dog-id="dogId"
-        :dog-name="dogName"
-        document-type="ANTIBODY_REPORT"
-        upload-type="vaccine"
-        hide-trigger
-        defer-confirm
-        @scanned="onAntibodyScanned"
       />
 
       <PlanTimeline
@@ -127,7 +117,6 @@
         @verify-record="onVerifyRecord"
         @preview="previewAttachments"
         @remove-attachment="onRemoveAttachment"
-        @add-record="onBackfillRecord"
       />
     </template>
 
@@ -326,6 +315,7 @@ const editorPresetName = ref('')
 const editorPresetComponents = ref<string[]>([])
 const editorPresetAttachments = ref<string[]>([])
 const editorQuickProducts = ref<string[]>([])
+const editorComboProducts = ref<string[]>([])
 const editorBackfillMode = ref(false)
 const editorDate = ref('')
 const editorFixKey = ref('')
@@ -371,26 +361,19 @@ function addRecord() {
   editorPresetComponents.value = []
   editorPresetAttachments.value = []
   editorQuickProducts.value = []
+  editorComboProducts.value = []
   editorBackfillMode.value = false
   editorHeading.value = '记一条接种记录'
   editorVisible.value = true
   scrollToAnchor('vk-anchor-editor')
 }
 
-const antibodyScanRef = ref<{
-  startScan?: () => void
-  startDocumentScan?: () => void
-  dismissFailure?: () => void
-} | null>(null)
-
 function addAntibodyTest() {
-  scanRef.value?.dismissFailure?.()
-  antibodyScanRef.value?.startScan?.()
+  scanRef.value?.startScan?.(['album'])
 }
 
 function startAntibodyDocumentScan() {
-  scanRef.value?.dismissFailure?.()
-  antibodyScanRef.value?.startDocumentScan?.()
+  scanRef.value?.startDocumentScan?.()
 }
 
 function onAntibodyScanned(payload: {
@@ -428,11 +411,13 @@ function onRecordStep(step: VaccineStep | null) {
   editorPresetComponents.value = []
   editorPresetAttachments.value = []
   editorBackfillMode.value = false
+  const comboList = (step?.combo?.products || []).filter(Boolean)
   const quick = [
     ...(step?.products || []),
-    ...(step?.combo?.products || []),
+    ...comboList,
   ].filter(Boolean)
   editorQuickProducts.value = [...new Set(quick)]
+  editorComboProducts.value = [...new Set(comboList)]
   editorHeading.value = step?.kindShort ? `记录 · ${step.kindShort}` : '记录这一针'
   editorVisible.value = true
 }
@@ -447,7 +432,9 @@ function onRecordCombo(products: string[]) {
   editorPresetComponents.value = []
   editorPresetAttachments.value = []
   editorBackfillMode.value = false
-  editorQuickProducts.value = (products || []).filter(Boolean)
+  const list = (products || []).filter(Boolean)
+  editorQuickProducts.value = [...new Set(list)]
+  editorComboProducts.value = [...new Set(list)]
   editorHeading.value = '记录一针合打'
   editorVisible.value = true
 }
@@ -583,6 +570,7 @@ function closeEditor() {
   editorRecord.value = null
   editorTest.value = null
   editorQuickProducts.value = []
+  editorComboProducts.value = []
   editorBackfillMode.value = false
   editorPresetAttachments.value = []
 }
@@ -690,7 +678,8 @@ async function onVerifyRecord(record: VaccineRecord) {
 /* ══ 识别疫苗本 ═══════════════════════════════════════════════════════════ */
 
 const scanRef = ref<{
-  startScan?: () => void
+  startScan?: (sourceType?: ('album' | 'camera')[]) => void
+  startDocumentScan?: () => void
   rescanPage?: (pageIndex: number) => void
   dismissFailure?: () => void
   unconfirmedDraftCount?: () => number
@@ -700,13 +689,27 @@ const scanRows = ref<VaccineScanRow[]>([])
 const scanMeta = ref<VaccineScanMeta | null>(null)
 const lastScanAttachments = ref<string[]>([])
 
-function startScan() {
-  antibodyScanRef.value?.dismissFailure?.()
-  scanRef.value?.startScan?.()
+function startScan(sourceType?: ('album' | 'camera')[]) {
+  scanRef.value?.startScan?.(sourceType)
+}
+
+function startDocumentScan() {
+  scanRef.value?.startDocumentScan?.()
 }
 
 function onRescanPage(pageIndex: number) {
   scanRef.value?.rescanPage?.(pageIndex)
+}
+
+function isAntibodyDraft(draft: Record<string, any>, fallbackType?: string): boolean {
+  const own = String(draft?.__documentType || fallbackType || '').toUpperCase()
+  if (own === 'ANTIBODY_REPORT') return true
+  if (own === 'VACCINE_BOOK') return false
+  return Boolean(
+    (draft?.testedAt || Array.isArray(draft?.targets)) &&
+    !draft?.vaccineName &&
+    !draft?.productName,
+  )
 }
 
 function onScanned(payload: {
@@ -719,8 +722,30 @@ function onScanned(payload: {
 }) {
   const today = todayDateText()
   const drafts = payload?.drafts || []
+  const vaccineDrafts: Record<string, any>[] = []
+  const antibodyDrafts: Record<string, any>[] = []
+
+  for (const draft of drafts) {
+    if (isAntibodyDraft(draft, payload?.documentType)) {
+      antibodyDrafts.push(draft)
+    } else {
+      vaccineDrafts.push(draft)
+    }
+  }
+
+  // 全部是抗体报告：直接走抗体核对录入，无需先看疫苗本核对台
+  if (vaccineDrafts.length === 0 && antibodyDrafts.length > 0) {
+    onAntibodyScanned({ drafts: antibodyDrafts })
+    return
+  }
+
+  // 同时混传了疫苗本与抗体报告：先核对疫苗本，存完后自动续接抗体报告
+  if (antibodyDrafts.length > 0) {
+    antibodyQueue.value = [...antibodyDrafts]
+  }
+
   const collectedAttachments = new Set<string>()
-  scanRows.value = drafts.map((draft, index) => {
+  scanRows.value = vaccineDrafts.map((draft, index) => {
     const row = {
       name: String(draft?.productName || draft?.vaccineName || '').trim(),
       date: String(draft?.vaccinationDate || '').slice(0, 10),
@@ -801,6 +826,10 @@ async function onScanSave(rows: VaccineScanRow[], kept: VaccineScanRow[] = []) {
     }
     await refreshAfterWrite()
     if (saved > 0 && failedRows.length === 0) {
+      if (kept.length === 0 && openNextAntibodyInQueue()) {
+        uni.showToast({ title: '疫苗记录已保存，接着核对抗体报告', icon: 'none' })
+        return
+      }
       promptSubscribeIfNeeded(`已保存 ${saved} 条疫苗记录`)
     }
   } finally {
@@ -962,6 +991,7 @@ function confirmModal(options: { title: string; content?: string; confirmText?: 
 
 defineExpose({
   startScan,
+  startDocumentScan,
   reload,
   addRecord,
   addAntibodyTest,

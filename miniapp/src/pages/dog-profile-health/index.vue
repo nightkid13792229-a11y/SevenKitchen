@@ -1616,12 +1616,12 @@ const recordsSectionRef = ref<{
  *    —— 声明要么跟着实际走，要么就是在骗下一个人。以 `VaccineTab` 的 `defineExpose` 为准。
  */
 const vaccineSectionRef = ref<{
-  startScan?: () => void
+  startScan?: (sourceType?: ('album' | 'camera')[]) => void
+  startDocumentScan?: () => void
   /** 从建档页返回 / 页面重新显示时，重拉计划与记录（F9） */
   reload?: () => void
-  /** 底部选到"抗体检测报告照片"时 → 走 AI 识别抗体报告照片 */
+  /** 兼容保留：直接调起抗体报告扫描或 PDF 文档扫描 */
   addAntibodyTest?: () => void
-  /** 底部选到"微信聊天 PDF 抗体报告"时 → 走文档识别 */
   startAntibodyDocumentScan?: () => void
   addRecord?: () => void
   countUnsaveableDrafts?: () => number
@@ -1728,7 +1728,7 @@ const stickyPrimaryText = computed(() => {
     return HEALTH_ENTRY_LABELS[entrySource.value]
   }
   if (activeHealthTab.value === 'medical') return '拍照 / 传报告识别'
-  if (activeHealthTab.value === 'vaccine') return '识别疫苗本 / 报告'
+  if (activeHealthTab.value === 'vaccine') return '拍照 / 传图识别'
   return '记一条体重'
 })
 
@@ -1756,20 +1756,20 @@ function onStickyPrimary() {
   if (activeHealthTab.value === 'vaccine') {
     uni.showActionSheet({
       itemList: [
-        '疫苗本照片（AI 识别）',
-        '抗体检测报告照片（AI 识别）',
-        '微信聊天 PDF 抗体报告（AI 识别）',
+        '从相册选照片（支持多张）',
+        '现在拍一张',
+        '从微信聊天选 PDF 文档',
       ],
       success: ({ tapIndex }) => {
         if (tapIndex === 0) {
-          vaccineSectionRef.value?.startScan?.()
+          vaccineSectionRef.value?.startScan?.(['album'])
           return
         }
         if (tapIndex === 1) {
-          vaccineSectionRef.value?.addAntibodyTest?.()
+          vaccineSectionRef.value?.startScan?.(['camera'])
           return
         }
-        vaccineSectionRef.value?.startAntibodyDocumentScan?.()
+        vaccineSectionRef.value?.startDocumentScan?.()
       },
     })
     return
@@ -2109,7 +2109,7 @@ function goToDogCreate() {
 .health-theme--medical { --health-accent: #0f7b49;  --health-accent-soft: #e6f2ea; }
 /* 体检单独一套蓝：和「就诊」的绿区分开，五个书签各有各的色（2026-10-03 老板提的） */
 .health-theme--checkup { --health-accent: #216d9b;  --health-accent-soft: #e6eff6; }
-.health-theme--vaccine { --health-accent: #6b5b9b;  --health-accent-soft: #ece9f5; }
+.health-theme--vaccine { --health-accent: #0f7b49;  --health-accent-soft: #e6f2ea; }
 .health-theme--weight { --health-accent: #0e6f78;  --health-accent-soft: #e4f1f2; }
 /*
  * 书签条：模仿 Chrome 的标签页（老板要求）。
@@ -2203,11 +2203,10 @@ function goToDogCreate() {
 .health-theme--checkup .health-tabs__item--active { background: #eaf2f8; }
 /* 内容区一层极浅的主题底色 —— 让色系看得出来，又不盖过内容。
    选中书签用同一个底色，Chrome 那种「标签长在内容上」的观感才不会被破坏。 */
-.health-theme--vaccine .health-tabs__item--active { color: #6b5b9b; border-top-color: #6b5b9b; }
-/* 内容区一层极浅的主题底色 —— 让色系看得出来，又不盖过内容。
-   选中书签用同一个底色，Chrome 那种「标签长在内容上」的观感才不会被破坏。 */
+.health-theme--vaccine .health-tabs__item--active { color: #0f7b49; border-top-color: #0f7b49; }
+/* 内容区一层极浅的品牌绿底色 —— 与看病/体检统一家族感，告别四套底色混战。 */
 .health-theme--vaccine .health-panel__body,
-.health-theme--vaccine .health-tabs__item--active { background: #f2f0f8; }
+.health-theme--vaccine .health-tabs__item--active { background: #edf6f1; }
 .health-theme--weight .health-tabs__item--active { color: #0e6f78; border-top-color: #0e6f78; }
 /* 内容区一层极浅的主题底色 —— 让色系看得出来，又不盖过内容。
    选中书签用同一个底色，Chrome 那种「标签长在内容上」的观感才不会被破坏。 */

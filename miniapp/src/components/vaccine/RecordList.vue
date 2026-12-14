@@ -1,47 +1,67 @@
 <template>
-  <!-- ══ 接种记录 + 抗体检测（2026-12-10 瘦身：列表极简≤2行 + 附件并入卡片底栏抽屉）══ -->
+  <!-- ══ 接种与检测记录（2026-12-14 全选 A 降密版）═══════════════════════════
+       1. 温润纯白轻描边卡片，撤掉淡紫渐变与重复的顶部补记胶囊
+       2. 标题栏右侧唯一「原件相册(N) ›」管理入口 + 每行末尾透出「📎 N张原件」标记
+       3. 点任意行先弹干净的「只读详情抽屉」（诊室出示防误触、大图放大原件），右上角再点「编辑」 -->
   <view class="vk-records">
     <view class="vk-records__head">
-      <view class="vk-records__bar" />
-      <text class="vk-records__title">接种记录</text>
+      <text class="vk-records__title">接种与检测记录</text>
       <text v-if="entries.length > 0" class="vk-records__meta">{{ entries.length }} 条</text>
-      <view class="vk-records__backfill" @tap="onBackfill">
-        <text class="vk-records__backfill-text">＋ 补记以前打过的针</text>
-      </view>
+      <text
+        v-if="attachmentTotal > 0"
+        class="vk-records__album"
+        @tap="attachDrawerOpen = true"
+      >原件相册({{ attachmentTotal }}) ›</text>
     </view>
 
     <!-- 待核对轻提示 -->
     <view v-if="pendingReviewCount > 0" class="vk-records__notice">
       <text class="vk-records__notice-text">
-        有 {{ pendingReviewCount }} 条记录待你对照疫苗本核对（点那一条就能核对）
+        有 {{ pendingReviewCount }} 条记录待你对照疫苗本核对（点那一条即可查看并核对）
       </text>
     </view>
 
     <view class="vk-records__card">
       <text v-if="loading && entries.length === 0" class="vk-records__empty">正在读取…</text>
       <text v-else-if="entries.length === 0" class="vk-records__empty">
-        我们还没有你的接种记录 —— 点下面「识别疫苗本 / 报告」一键导入，或点「记一针 / 补老针」手填。
+        我们还没有你的接种记录 —— 点下面「拍照 / 传图识别」一键导入，或点「记一针 / 补老针」手填。
       </text>
 
       <view
         v-for="(entry, index) in visibleEntries"
         :key="entry.id"
         class="vk-records__row"
-        :class="{ 'vk-records__row--first': index === 0 }"
-        @tap="onEntryTap(entry)"
+        :class="{
+          'vk-records__row--first': index === 0,
+          'vk-records__row--warn': isPending(entry) || hasRowAlert(entry),
+        }"
+        @tap="openDetail(entry)"
       >
-        <view class="vk-records__body">
-          <view class="vk-records__title-line">
+        <view class="vk-records__top">
+          <view class="vk-records__left">
             <text class="vk-records__name">{{ entryTitle(entry) }}</text>
-            <text v-if="entryTag(entry)" class="vk-records__tag">{{ entryTag(entry) }}</text>
+            <text
+              v-if="entryBadge(entry).label"
+              class="vk-records__tag"
+              :class="`vk-records__tag--${entryBadge(entry).tone}`"
+            >{{ entryBadge(entry).label }}</text>
+            <text v-if="isPending(entry)" class="vk-records__check">待核对</text>
           </view>
-          <text v-if="entrySubLine(entry)" class="vk-records__note" :class="{ 'vk-records__warn': hasRowAlert(entry) }">
-            {{ entrySubLine(entry) }}
-          </text>
+          <text class="vk-records__date">{{ formatFullDate(entry.date) }} ›</text>
         </view>
-        <text v-if="isPending(entry)" class="vk-records__check">待核对</text>
-        <text class="vk-records__date">{{ formatFullDate(entry.date) }}</text>
-        <text class="vk-records__edit">编辑</text>
+
+        <view v-if="entrySubLine(entry) || entryAttachmentCount(entry) > 0" class="vk-records__sub">
+          <text
+            v-if="entrySubLine(entry)"
+            class="vk-records__note"
+            :class="{ 'vk-records__warn': hasRowAlert(entry) }"
+          >{{ entrySubLine(entry) }}</text>
+          <text v-else class="vk-records__note" />
+          <text
+            v-if="entryAttachmentCount(entry) > 0"
+            class="vk-records__attach"
+          >📎 {{ entryAttachmentCount(entry) }}张原件</text>
+        </view>
       </view>
 
       <view v-if="entries.length > visibleEntries.length" class="vk-records__more" @tap="toggleExpanded">
@@ -50,27 +70,124 @@
       <view v-else-if="expanded && entries.length > RECENT_COUNT" class="vk-records__more" @tap="toggleExpanded">
         <text>收起</text>
       </view>
+    </view>
 
-      <!-- 附件区合并为卡片底部单行入口，点开抽屉看疫苗本/抗体报告原件 -->
-      <view
-        v-if="attachmentGroups.length > 0"
-        class="vk-attach-bar"
-        @tap="attachDrawerOpen = true"
-      >
-        <text class="vk-attach-bar__title">📎 疫苗本 / 抗体检测附件</text>
-        <text class="vk-attach-bar__meta">已存 {{ attachmentTotal }} 张 · 查看与管理 ›</text>
+    <!-- ── 只读详情抽屉（看/改分离，诊室出示防误触，右上角再进编辑）──────── -->
+    <view v-if="detailEntry" class="vk-sheet-mask" @tap="closeDetail">
+      <view class="vk-detail-sheet" @tap.stop>
+        <view class="vk-detail-sheet__head">
+          <text class="vk-detail-sheet__title">
+            {{ detailEntry.type === 'test' ? '抗体检测详情' : '接种记录详情' }}
+          </text>
+          <view class="vk-detail-sheet__head-acts">
+            <text class="vk-detail-sheet__edit" @tap="onEditFromDetail">编辑</text>
+            <text class="vk-detail-sheet__close" @tap="closeDetail">关闭</text>
+          </view>
+        </view>
+
+        <scroll-view class="vk-detail-sheet__scroll" scroll-y>
+          <view class="vk-detail__hero">
+            <text class="vk-detail__name">{{ entryTitle(detailEntry) }}</text>
+            <text
+              v-if="entryBadge(detailEntry).label"
+              class="vk-records__tag"
+              :class="`vk-records__tag--${entryBadge(detailEntry).tone}`"
+            >{{ entryBadge(detailEntry).label }}</text>
+            <text v-if="isPending(detailEntry)" class="vk-records__check">待核对</text>
+          </view>
+
+          <!-- 异常 / 冲突 / 部分核心 / 待核对提示 -->
+          <view v-if="detailConflict" class="vk-detail__alert vk-detail__alert--danger">
+            <text class="vk-detail__alert-title">{{ detailConflict.reason }}</text>
+            <text v-if="detailConflict.suggestion" class="vk-detail__alert-sub">
+              {{ detailConflict.suggestion }}
+            </text>
+          </view>
+          <view v-else-if="detailPartialNote" class="vk-detail__alert vk-detail__alert--amber">
+            <text class="vk-detail__alert-title">{{ detailPartialNote }}</text>
+          </view>
+          <view v-else-if="detailIsPending" class="vk-detail__alert vk-detail__alert--amber">
+            <text class="vk-detail__alert-title">这条记录还没核对</text>
+            <text class="vk-detail__alert-sub">
+              对着疫苗本看一眼名称和日期，没问题就点下方「核对无误」—— 读错了会影响后面的提醒。
+            </text>
+          </view>
+
+          <!-- 只读字段区 -->
+          <view class="vk-detail__fields">
+            <view class="vk-detail__row">
+              <text class="vk-detail__label">
+                {{ detailEntry.type === 'test' ? '检测日期' : '接种日期' }}
+              </text>
+              <text class="vk-detail__val">{{ formatFullDate(detailEntry.date) || '—' }}</text>
+            </view>
+
+            <template v-if="detailEntry.type === 'record'">
+              <view v-if="detailRecordComponents" class="vk-detail__row">
+                <text class="vk-detail__label">防护范围</text>
+                <text class="vk-detail__val">{{ detailRecordComponents }}</text>
+              </view>
+              <view v-if="detailEntry.record.notes" class="vk-detail__row">
+                <text class="vk-detail__label">备注</text>
+                <text class="vk-detail__val">{{ detailEntry.record.notes }}</text>
+              </view>
+            </template>
+
+            <template v-else>
+              <view class="vk-detail__row">
+                <text class="vk-detail__label">报告结论</text>
+                <text class="vk-detail__val">{{ detailAntibodyResultText }}</text>
+              </view>
+              <view v-if="detailAntibodyValue" class="vk-detail__row">
+                <text class="vk-detail__label">报告数值</text>
+                <text class="vk-detail__val">{{ detailAntibodyValue }}</text>
+              </view>
+              <view v-if="detailEntry.test.nextReviewAt" class="vk-detail__row">
+                <text class="vk-detail__label">建议复查</text>
+                <text class="vk-detail__val">{{ formatFullDate(detailEntry.test.nextReviewAt) }}</text>
+              </view>
+            </template>
+          </view>
+
+          <!-- 本条关联原件照片（点图全屏放大给医生看） -->
+          <view v-if="detailAttachments.length > 0" class="vk-detail__photos">
+            <text class="vk-detail__photos-label">
+              关联原件（{{ detailAttachments.length }} 张 · 点图放大出示）
+            </text>
+            <view class="vk-detail__photo-grid">
+              <image
+                v-for="(url, pIdx) in detailAttachments"
+                :key="`${url}-${pIdx}`"
+                class="vk-detail__photo"
+                :src="url"
+                mode="aspectFill"
+                @tap="previewDetailPhotos(pIdx)"
+              />
+            </view>
+          </view>
+        </scroll-view>
+
+        <!-- 仅冲突或待核对时展示底部快捷决策按钮 -->
+        <view v-if="detailConflict" class="vk-detail-sheet__acts">
+          <text class="vk-detail-sheet__btn vk-detail-sheet__btn--ghost" @tap="closeDetail">知道了</text>
+          <text class="vk-detail-sheet__btn vk-detail-sheet__btn--primary" @tap="onEditFromDetail">去修改</text>
+        </view>
+        <view v-else-if="detailIsPending" class="vk-detail-sheet__acts">
+          <text class="vk-detail-sheet__btn vk-detail-sheet__btn--ghost" @tap="onEditFromDetail">去修改</text>
+          <text class="vk-detail-sheet__btn vk-detail-sheet__btn--primary" @tap="onVerifyFromDetail">核对无误</text>
+        </view>
       </view>
     </view>
 
-    <!-- 附件管理底部抽屉（按来源分区 / 每张带上传时间 / 可放大预览与删除） -->
+    <!-- ── 原件相册管理抽屉（按来源分区 / 每张带上传时间 / 可放大预览与删除）── -->
     <view
       v-if="attachDrawerOpen && attachmentGroups.length > 0"
-      class="vk-attach-mask"
+      class="vk-sheet-mask"
       @tap="attachDrawerOpen = false"
     >
       <view class="vk-attach-sheet" @tap.stop>
         <view class="vk-attach-sheet__head">
-          <text class="vk-attach-sheet__title">疫苗本 / 抗体检测附件（{{ attachmentTotal }} 张）</text>
+          <text class="vk-attach-sheet__title">疫苗本 / 抗体检测原件（{{ attachmentTotal }} 张）</text>
           <text class="vk-attach-sheet__close" @tap="attachDrawerOpen = false">关闭</text>
         </view>
         <scroll-view class="vk-attach-sheet__scroll" scroll-y>
@@ -105,7 +222,8 @@ import type {
 } from '../../domain/vaccine/types'
 import { formatDateTime } from '../../utils/date'
 import {
-  antibodyEntryTitle,
+  antibodyEntryShortTitle,
+  antibodyResultBadge,
   formatFullDate,
   partialCoreNote,
   recordShortTag,
@@ -128,7 +246,6 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-  (event: 'add-record'): void
   (event: 'edit-record', record: VaccineRecord): void
   (event: 'edit-test', test: AntibodyTest): void
   (event: 'verify-record', record: VaccineRecord): void
@@ -139,6 +256,7 @@ const emit = defineEmits<{
 const RECENT_COUNT = 3
 const expanded = ref(false)
 const attachDrawerOpen = ref(false)
+const detailEntryId = ref('')
 
 /** 两类合并成一条时间线，按日期倒序 */
 const entries = computed<VaccineTimelineEntry[]>(() => {
@@ -170,6 +288,56 @@ const entries = computed<VaccineTimelineEntry[]>(() => {
 const visibleEntries = computed(() => (
   expanded.value ? entries.value : entries.value.slice(0, RECENT_COUNT)
 ))
+
+const detailEntry = computed<VaccineTimelineEntry | null>(() => {
+  if (!detailEntryId.value) return null
+  return entries.value.find((item) => item.id === detailEntryId.value) || null
+})
+
+const detailConflict = computed(() =>
+  detailEntry.value ? conflictOf(detailEntry.value) : null,
+)
+
+const detailPartialNote = computed(() =>
+  detailEntry.value ? coverageNote(detailEntry.value) : '',
+)
+
+const detailIsPending = computed(() =>
+  detailEntry.value ? isPending(detailEntry.value) : false,
+)
+
+const detailRecordComponents = computed(() => {
+  if (!detailEntry.value || detailEntry.value.type !== 'record') return ''
+  const labels = Array.isArray(detailEntry.value.record.componentLabels)
+    ? detailEntry.value.record.componentLabels.filter(Boolean)
+    : []
+  return labels.join('、')
+})
+
+const detailAntibodyResultText = computed(() => {
+  if (!detailEntry.value || detailEntry.value.type !== 'test') return ''
+  const res = detailEntry.value.test.result
+  if (res === 'PASS') return '合格（照报告记录）'
+  if (res === 'FAIL') return '不合格（照报告记录）'
+  return '未判读（请以兽医判读为准）'
+})
+
+const detailAntibodyValue = computed(() => {
+  if (!detailEntry.value || detailEntry.value.type !== 'test') return ''
+  const val = String(detailEntry.value.test.value ?? '').trim()
+  const unit = String(detailEntry.value.test.unit ?? '').trim()
+  if (!val) return ''
+  return unit ? `${val} ${unit}` : val
+})
+
+const detailAttachments = computed<string[]>(() => {
+  if (!detailEntry.value) return []
+  const raw =
+    detailEntry.value.type === 'test'
+      ? detailEntry.value.test.attachments
+      : detailEntry.value.record.attachments
+  return (Array.isArray(raw) ? raw : []).map(String).filter(Boolean)
+})
 
 /** 附件区分组：同一张照片只展示一次，但删除会连带从所有关联记录上摘除 */
 const attachmentGroups = computed(() => {
@@ -215,6 +383,12 @@ function previewOne(url: string) {
   uni.previewImage({ urls, current: url })
 }
 
+function previewDetailPhotos(index: number) {
+  const urls = detailAttachments.value
+  if (urls.length === 0) return
+  uni.previewImage({ urls, current: urls[index] || urls[0] })
+}
+
 function onRemoveAttachment(
   kind: 'record' | 'test',
   item: { url: string; ownerIds: string[] },
@@ -222,15 +396,28 @@ function onRemoveAttachment(
   emit('remove-attachment', { kind, ownerIds: [...item.ownerIds], url: item.url })
 }
 
-/** 列表行精简名称：不再把 6 个病种长括号堆在列表里 */
 function entryTitle(entry: VaccineTimelineEntry): string {
-  if (entry.type === 'test') return antibodyEntryTitle(entry.test)
+  if (entry.type === 'test') return antibodyEntryShortTitle(entry.test)
   return entry.record.vaccineName
 }
 
-function entryTag(entry: VaccineTimelineEntry): string {
-  if (entry.type === 'test') return ''
-  return recordShortTag(entry.record)
+function entryBadge(entry: VaccineTimelineEntry): { label: string; tone: string } {
+  if (entry.type === 'test') {
+    const res = antibodyResultBadge(entry.test.result)
+    if (res.tone === 'pass') return { label: res.label, tone: 'green' }
+    if (res.tone === 'fail') return { label: res.label, tone: 'red' }
+    return { label: res.label, tone: 'amber' }
+  }
+  const tag = recordShortTag(entry.record)
+  if (!tag) return { label: '', tone: 'green' }
+  if (tag === '狂犬疫苗') return { label: tag, tone: 'brown' }
+  if (tag === '钩端疫苗') return { label: tag, tone: 'blue' }
+  return { label: tag, tone: 'green' }
+}
+
+function entryAttachmentCount(entry: VaccineTimelineEntry): number {
+  const raw = entry.type === 'test' ? entry.test.attachments : entry.record.attachments
+  return Array.isArray(raw) ? raw.filter(Boolean).length : 0
 }
 
 function conflictOf(entry: VaccineTimelineEntry): VaccineConflict | null {
@@ -256,13 +443,9 @@ function entrySubLine(entry: VaccineTimelineEntry): string {
   if (coverage) return coverage
   if (entry.type === 'test') {
     const nextReview = String(entry.test.nextReviewAt || '').slice(0, 10)
-    return nextReview ? `下次复查 ${formatFullDate(nextReview)}` : ''
+    return nextReview ? `建议 ${formatFullDate(nextReview)} 复查` : ''
   }
   return String(entry.record.notes || '')
-}
-
-function onBackfill() {
-  emit('add-record')
 }
 
 function isPending(entry: VaccineTimelineEntry): boolean {
@@ -273,37 +456,30 @@ function toggleExpanded() {
   expanded.value = !expanded.value
 }
 
-async function onEntryTap(entry: VaccineTimelineEntry) {
-  const conflict = conflictOf(entry)
-  if (conflict) {
-    const confirmed = await new Promise<boolean>((resolve) => {
-      uni.showModal({
-        title: String(conflict.reason || '这条记录需要改一下'),
-        content: String(conflict.suggestion || ''),
-        confirmText: '去修改',
-        cancelText: '知道了',
-        success: (res) => resolve(Boolean(res.confirm)),
-        fail: () => resolve(false),
-      })
-    })
-    if (!confirmed) return
-    if (entry.type === 'test') {
-      emit('edit-test', entry.test)
-      return
-    }
-    emit('edit-record', entry.record)
-    return
-  }
+function openDetail(entry: VaccineTimelineEntry) {
+  detailEntryId.value = entry.id
+}
 
-  if (isPending(entry) && entry.type === 'record') {
-    emit('verify-record', entry.record)
+function closeDetail() {
+  detailEntryId.value = ''
+}
+
+function onEditFromDetail() {
+  const target = detailEntry.value
+  if (!target) return
+  detailEntryId.value = ''
+  if (target.type === 'test') {
+    emit('edit-test', target.test)
     return
   }
-  if (entry.type === 'test') {
-    emit('edit-test', entry.test)
-    return
-  }
-  emit('edit-record', entry.record)
+  emit('edit-record', target.record)
+}
+
+function onVerifyFromDetail() {
+  const target = detailEntry.value
+  if (!target || target.type !== 'record') return
+  detailEntryId.value = ''
+  emit('verify-record', target.record)
 }
 </script>
 
@@ -325,21 +501,14 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
 
 .vk-records__head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 12rpx;
-  margin: 0 4rpx 14rpx;
-}
-
-.vk-records__bar {
-  width: 8rpx;
-  height: 28rpx;
-  border-radius: 4rpx;
-  background: $vk-record-accent;
+  margin: 4rpx 4rpx 12rpx;
 }
 
 .vk-records__title {
   font-size: $vk-font-section;
-  font-weight: 700;
+  font-weight: 800;
   color: $vk-record-title;
 }
 
@@ -348,78 +517,119 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
   color: $vk-text-faint;
 }
 
-.vk-records__backfill {
+.vk-records__album {
   margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  padding: 8rpx 20rpx;
-  border-radius: 999rpx;
-  background: $vk-backfill-bg;
-  border: 1px solid $vk-backfill-border;
-}
-
-.vk-records__backfill-text {
-  font-size: 24rpx;
+  font-size: $vk-font-sub;
   font-weight: 600;
-  color: $vk-backfill-fg;
-  line-height: 1.3;
+  color: $vk-brand;
 }
 
 .vk-records__card {
-  background: linear-gradient(180deg, $vk-record-bg-from, $vk-record-bg-to);
+  background: $vk-card-bg;
   border: 1px solid $vk-record-border;
   border-radius: $vk-card-radius;
-  padding: 8rpx 24rpx 10rpx;
+  overflow: hidden;
+  box-shadow: 0 6rpx 22rpx $vk-card-shadow;
 }
 
 .vk-records__empty {
   display: block;
   font-size: $vk-font-body;
   color: $vk-text-faint;
-  padding: 18rpx 4rpx 14rpx;
+  padding: 26rpx 24rpx;
   line-height: 1.55;
+}
+
+.vk-records__row {
+  padding: 20rpx 24rpx;
+  border-top: 1px solid $vk-line-soft;
 }
 
 .vk-records__row--first {
   border-top: none;
 }
 
-.vk-records__row {
+.vk-records__row--warn {
+  background: $vk-care-bg;
+}
+
+.vk-records__top {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12rpx;
-  padding: 18rpx 4rpx;
-  border-top: 1px solid $vk-line-soft;
 }
 
-.vk-records__body {
-  flex: 1;
-  min-width: 0;
-}
-
-.vk-records__title-line {
+.vk-records__left {
   display: flex;
   align-items: center;
-  gap: 10rpx;
   flex-wrap: wrap;
+  gap: 10rpx;
+  min-width: 0;
+  flex: 1;
 }
 
 .vk-records__name {
   font-size: $vk-font-body;
-  font-weight: 600;
+  font-weight: 700;
   color: $vk-text;
 }
 
 .vk-records__tag {
-  @include vk-badge($vk-must-bg, $vk-must-fg);
-  padding: 2rpx 10rpx;
+  @include vk-badge($vk-due-bg, $vk-due-fg);
+  padding: 2rpx 12rpx;
+}
+
+.vk-records__tag--green {
+  background: $vk-due-bg;
+  color: $vk-due-fg;
+}
+
+.vk-records__tag--brown {
+  background: $vk-rabies-bg;
+  color: $vk-rabies-fg;
+}
+
+.vk-records__tag--blue {
+  background: $vk-blue-bg;
+  color: $vk-blue-fg;
+}
+
+.vk-records__tag--amber {
+  background: $vk-check-bg;
+  color: $vk-check-fg;
+}
+
+.vk-records__tag--red {
+  background: $vk-over-bg;
+  color: $vk-over-fg;
+}
+
+.vk-records__check {
+  @include vk-badge($vk-check-bg, $vk-check-fg);
+  padding: 2rpx 12rpx;
+}
+
+.vk-records__date {
+  flex-shrink: 0;
+  font-size: $vk-font-sub;
+  color: $vk-text-faint;
+  white-space: nowrap;
+}
+
+.vk-records__sub {
+  margin-top: 8rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
 }
 
 .vk-records__note {
-  display: block;
+  flex: 1;
+  min-width: 0;
   font-size: $vk-font-badge;
-  color: $vk-text-faint;
-  margin-top: 4rpx;
+  color: $vk-text-muted;
   line-height: 1.45;
 }
 
@@ -427,56 +637,28 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
   color: $vk-warning;
 }
 
-.vk-records__check {
-  @include vk-badge($vk-check-bg, $vk-check-fg);
-}
-
-.vk-records__edit {
+.vk-records__attach {
   flex-shrink: 0;
-  font-size: $vk-font-sub;
-  color: $vk-brand;
-  padding-left: 4rpx;
-}
-
-.vk-records__date {
-  flex-shrink: 0;
-  font-size: $vk-font-sub;
-  color: $vk-text-faint;
+  font-size: $vk-font-badge;
+  color: $vk-attach-chip-fg;
+  background: $vk-attach-chip-bg;
+  padding: 3rpx 12rpx;
+  border-radius: 10rpx;
+  white-space: nowrap;
 }
 
 .vk-records__more {
   text-align: center;
-  padding: 16rpx 0;
+  padding: 18rpx 0;
   border-top: 1px solid $vk-line-soft;
+  background: $vk-card-footer-bg;
   font-size: $vk-font-sub;
   font-weight: 600;
-  color: $vk-brand;
+  color: $vk-text-muted;
 }
 
-/* ── 卡片底部单行附件入口 ──────────────────────────────────────────────── */
-.vk-attach-bar {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  padding: 18rpx 4rpx 12rpx;
-  border-top: 1px solid $vk-line-soft;
-}
-
-.vk-attach-bar__title {
-  font-size: $vk-font-sub;
-  font-weight: 600;
-  color: $vk-text-body;
-}
-
-.vk-attach-bar__meta {
-  margin-left: auto;
-  font-size: $vk-font-badge;
-  color: $vk-brand;
-  font-weight: 600;
-}
-
-/* ── 附件管理抽屉 ──────────────────────────────────────────────────────── */
-.vk-attach-mask {
+/* ── 底部遮罩与只读详情抽屉 ──────────────────────────────────────────────── */
+.vk-sheet-mask {
   position: fixed;
   inset: 0;
   z-index: 940;
@@ -485,9 +667,10 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
   align-items: flex-end;
 }
 
+.vk-detail-sheet,
 .vk-attach-sheet {
   width: 100%;
-  max-height: 80vh;
+  max-height: 82vh;
   background: $vk-card-bg;
   border-radius: 32rpx 32rpx 0 0;
   padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
@@ -495,28 +678,183 @@ async function onEntryTap(entry: VaccineTimelineEntry) {
   flex-direction: column;
 }
 
+.vk-detail-sheet__head,
 .vk-attach-sheet__head {
   display: flex;
   align-items: center;
-  margin-bottom: 16rpx;
+  margin-bottom: 18rpx;
 }
 
+.vk-detail-sheet__title,
 .vk-attach-sheet__title {
   font-size: $vk-font-card-title;
   font-weight: 700;
   color: $vk-text-strong;
 }
 
+.vk-detail-sheet__head-acts {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 24rpx;
+}
+
+.vk-detail-sheet__edit {
+  font-size: $vk-font-body;
+  font-weight: 700;
+  color: $vk-brand;
+}
+
+.vk-detail-sheet__close,
 .vk-attach-sheet__close {
   margin-left: auto;
   font-size: $vk-font-sub;
   color: $vk-text-faint;
 }
 
-.vk-attach-sheet__scroll {
-  max-height: 62vh;
+.vk-detail-sheet__head-acts .vk-detail-sheet__close {
+  margin-left: 0;
 }
 
+.vk-detail-sheet__scroll,
+.vk-attach-sheet__scroll {
+  max-height: 60vh;
+}
+
+.vk-detail__hero {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-bottom: 18rpx;
+}
+
+.vk-detail__name {
+  font-size: $vk-font-hero;
+  font-weight: 800;
+  color: $vk-text;
+}
+
+.vk-detail__alert {
+  margin-bottom: 16rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 18rpx;
+  border: 1px solid $vk-amber-border;
+  background: $vk-amber-bg;
+}
+
+.vk-detail__alert--danger {
+  border-color: $vk-next-warn-border;
+  background: $vk-over-bg;
+}
+
+.vk-detail__alert-title {
+  display: block;
+  font-size: $vk-font-sub;
+  font-weight: 700;
+  color: $vk-amber-fg;
+  line-height: 1.45;
+}
+
+.vk-detail__alert--danger .vk-detail__alert-title {
+  color: $vk-danger;
+}
+
+.vk-detail__alert-sub {
+  display: block;
+  margin-top: 6rpx;
+  font-size: $vk-font-badge;
+  color: $vk-text-body;
+  line-height: 1.5;
+}
+
+.vk-detail__fields {
+  border-radius: 20rpx;
+  background: $vk-page-bg;
+  padding: 8rpx 20rpx;
+  margin-bottom: 18rpx;
+}
+
+.vk-detail__row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20rpx;
+  padding: 16rpx 0;
+  border-top: 1px solid $vk-line;
+}
+
+.vk-detail__row:first-child {
+  border-top: none;
+}
+
+.vk-detail__label {
+  flex-shrink: 0;
+  font-size: $vk-font-sub;
+  color: $vk-text-faint;
+}
+
+.vk-detail__val {
+  flex: 1;
+  text-align: right;
+  font-size: $vk-font-body;
+  color: $vk-text;
+  line-height: 1.45;
+}
+
+.vk-detail__photos {
+  margin-bottom: 12rpx;
+}
+
+.vk-detail__photos-label {
+  display: block;
+  font-size: $vk-font-sub;
+  font-weight: 600;
+  color: $vk-text-muted;
+  margin-bottom: 12rpx;
+}
+
+.vk-detail__photo-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14rpx;
+}
+
+.vk-detail__photo {
+  width: 196rpx;
+  height: 196rpx;
+  border-radius: 18rpx;
+  background: $vk-page-bg;
+  border: 1px solid $vk-card-border;
+}
+
+.vk-detail-sheet__acts {
+  display: flex;
+  gap: 16rpx;
+  margin-top: 20rpx;
+}
+
+.vk-detail-sheet__btn {
+  flex: 1;
+  text-align: center;
+  height: 76rpx;
+  line-height: 76rpx;
+  border-radius: 20rpx;
+  font-size: $vk-font-button;
+  font-weight: 600;
+}
+
+.vk-detail-sheet__btn--ghost {
+  background: $vk-ghost-bg;
+  color: $vk-ghost-fg;
+}
+
+.vk-detail-sheet__btn--primary {
+  background: $vk-brand;
+  color: $vk-white;
+}
+
+/* ── 原件相册网格 ──────────────────────────────────────────────────────── */
 .vk-attach__group {
   margin-bottom: 22rpx;
 }

@@ -371,7 +371,7 @@ const props = withDefaults(defineProps<{
    * 不再决定记录落在哪张表 —— 原来化验单会被判成体检类，于是家长从就诊进去
    * 却凭空多出一条体检记录（老板实测提的）。
    */
-  entryKind?: 'medical' | 'checkup'
+  entryKind?: 'medical' | 'checkup' | 'vaccine'
   /**
    * 识别完**直接交出草稿**，不走组件内置的那张确认页（2026-10-15）。
    *
@@ -536,7 +536,22 @@ function mergePageDrafts(pages: { type: string; drafts: Record<string, any>[] }[
   let merged: Record<string, any>[] = []
   let ignoredNote = ''
 
-  if (props.documentType === 'AUTO') {
+  if (props.documentType === 'AUTO' && props.entryKind === 'vaccine') {
+    // 疫苗板块按来源统一扫描（2026-12-14 全选 A）：同时接收疫苗本与抗体检测报告，互不碾平
+    let skippedNonVaccine = 0
+    for (const [type, list] of draftsByType.entries()) {
+      if (type === 'VACCINE_BOOK' || type === 'ANTIBODY_REPORT') {
+        for (const draft of list) {
+          merged.push({ ...draft, __documentType: type })
+        }
+      } else {
+        skippedNonVaccine += list.length
+      }
+    }
+    if (skippedNonVaccine > 0) {
+      ignoredNote = `有 ${skippedNonVaccine} 页看起来是病历/体检或其他资料，请在「看病 / 体检」板块识别。`
+    }
+  } else if (props.documentType === 'AUTO') {
     // 就诊 / 体检入口：入口决定记录类型，这一批纸合成一条记录
     const targetType = props.entryKind === 'checkup' ? 'CHECKUP_REPORT' : 'MEDICAL_RECORD'
     const groups = [...draftsByType.entries()].map(([type, list]) => ({ type, drafts: list }))
@@ -1714,7 +1729,11 @@ function finishScan() {
   if (drafts.value.length === 0) {
     showConfirm.value = false
     const blockers = ignoredPagesNote.value
-    const message = blockers || '未识别到可用的看病或体检记录，请换更清晰的报告或改用手动填写'
+    const fallbackMsg =
+      props.entryKind === 'vaccine'
+        ? '未识别到可用的疫苗本或抗体检测报告，请换更清晰的图片或改用手动填写'
+        : '未识别到可用的看病或体检记录，请换更清晰的报告或改用手动填写'
+    const message = blockers || fallbackMsg
     failureNotice.value = message
     const keys = uploadedUrls.value.map(extractHealthAttachmentKey).filter((k): k is string => Boolean(k))
     uploadedUrls.value = []
@@ -1965,6 +1984,9 @@ async function rescanPage(pageIndex: number) {
     }
 
     renderMergedResult()
+    if (props.deferConfirm) {
+      accept()
+    }
     uni.showToast({ title: '这一张换好了', icon: 'none' })
   } catch (error: any) {
     uni.showToast({ title: resolveHealthScanErrorMessage(error?.message), icon: 'none' })

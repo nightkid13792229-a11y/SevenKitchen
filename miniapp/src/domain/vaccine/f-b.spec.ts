@@ -43,10 +43,11 @@ describe('F7 / V13 · 已完成行显示实际接种日', () => {
 })
 
 describe('F3 / F8 · 补记入口与计划行记录', () => {
-  it('记录区有补记老针入口（软紫胶囊「＋ 补记以前打过的针」）', () => {
+  it('2026-12-14 降密：记录区撤掉重复的紫胶囊补记入口，统一收口到底部「记一针 / 补老针」', () => {
     const source = read('../../components/vaccine/RecordList.vue')
-    expect(source).toContain('补记以前打过的针')
-    expect(source).toContain("(event: 'add-record')")
+    const editor = read('../../components/vaccine/RecordEditor.vue')
+    expect(source).not.toContain('补记以前打过的针')
+    expect(editor).toContain('保存并再记一针')
   })
 
   it('计划每一条待办行都能直接去记（不展开详情）', () => {
@@ -61,7 +62,7 @@ describe('F9 · 缺生日不挡记录 + 返回刷新', () => {
   it('NextCard/PlanTimeline 才依赖生日，记录区不被一起挡掉', () => {
     const source = read('../../components/vaccine/VaccineTab.vue')
     expect(source).toContain('v-if="planData?.birthday"')
-    expect(source).toContain('@add-record="onBackfillRecord"')
+    expect(source).toContain('<RecordList')
     expect(source).toContain('  reload,')
   })
 

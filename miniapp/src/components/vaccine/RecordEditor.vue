@@ -29,7 +29,7 @@
       <scroll-view class="vk-editor__scroll" scroll-y>
         <!-- ① 疫苗记录模式 -->
         <template v-if="isRecordMode">
-          <!-- 高频快捷点选（从计划点「记录这一针」时弹出，不替家长默认选八联） -->
+          <!-- 高频快捷点选（紧凑单行胶囊；合打候选清晰标注「合打」，绝不自动代填） -->
           <view v-if="quickPickChoices.length > 0 && !record" class="vk-editor__block">
             <text class="vk-editor__label">点一下实际打的那一支</text>
             <view class="vk-editor__quick-grid">
@@ -37,11 +37,14 @@
                 v-for="item in quickPickChoices"
                 :key="item.name"
                 class="vk-editor__quick-pill"
-                :class="{ 'vk-editor__quick-pill--on': isQuickSelected(item.name) }"
+                :class="{
+                  'vk-editor__quick-pill--on': isQuickSelected(item.name),
+                  'vk-editor__quick-pill--combo': item.isCombo,
+                }"
                 @tap="pickProduct(item.name)"
               >
                 <text class="vk-editor__quick-name">{{ item.name }}</text>
-                <text v-if="item.hint" class="vk-editor__quick-sub">{{ item.hint }}</text>
+                <text v-if="item.shortTag" class="vk-editor__quick-sub">{{ item.shortTag }}</text>
               </view>
             </view>
           </view>
@@ -298,10 +301,10 @@
       <view class="vk-editor__acts">
         <text v-if="canRemove" class="vk-editor__btn vk-editor__btn--danger" @tap="onRemove">删除</text>
         <text
-          v-else-if="backfillMode && isRecordMode && !record"
+          v-else-if="isRecordMode && !record"
           class="vk-editor__btn vk-editor__btn--ghost"
           @tap="onSaveAndContinue"
-        >保存并补下一针</text>
+        >保存并再记一针</text>
         <text v-else class="vk-editor__btn vk-editor__btn--ghost" @tap="onCancel">取消</text>
         <text
           class="vk-editor__btn vk-editor__btn--primary"
@@ -357,7 +360,9 @@ const props = withDefaults(defineProps<{
   presetAttachments?: string[]
   /** 从「记录这一针」进来时展示的高频快捷选项（不再默认代填八联） */
   quickProducts?: string[]
-  /** 补记老针模式：日期默认留空避免误记为今天 + 支持保存并继续补下一针 */
+  /** 可与钩端合打的产品名单（用于在紧凑胶囊上清晰区分普通苗与合打苗） */
+  comboProducts?: string[]
+  /** 补记老针模式：日期默认留空避免误记为今天 + 支持保存并再记一针 */
   backfillMode?: boolean
   /** 父组件在确认保存成功后递增，触发连续补记表单安全重置（保存失败时不清空） */
   resetNonce?: number
@@ -383,6 +388,7 @@ const props = withDefaults(defineProps<{
   presetDate: '',
   presetAttachments: () => [],
   quickProducts: () => [],
+  comboProducts: () => [],
   backfillMode: false,
   resetNonce: 0,
   preset: null,
@@ -451,9 +457,10 @@ const productHint = computed(() => {
 
 const isAliasInput = computed(() => isGenericComboAlias(name.value))
 
-/** 快捷点选列表：优先展示计划推荐产品；空录入/补记时展示常见高频苗，家长 1 秒点选 */
+/** 快捷点选列表：优先展示计划推荐产品；空录入/补记时展示常见高频苗，单行紧凑气泡 1 秒点选 */
 const quickPickChoices = computed(() => {
   const specified = (props.quickProducts || []).filter(Boolean)
+  const comboSet = new Set((props.comboProducts || []).filter(Boolean))
   const fallbackNames =
     specified.length > 0
       ? specified
@@ -463,14 +470,21 @@ const quickPickChoices = computed(() => {
   const names =
     fallbackNames.length > 0 ? fallbackNames : DEFAULT_MANUAL_QUICK_PRODUCTS
   const seen = new Set<string>()
-  const out: { name: string; hint: string }[] = []
+  const out: { name: string; shortTag: string; isCombo: boolean }[] = []
   for (const raw of names) {
     if (seen.has(raw)) continue
     seen.add(raw)
+    const isCombo = comboSet.has(raw)
     const found = findCatalogProduct(props.products || [], raw)
+    const shortTag = isCombo
+      ? '含钩端合打'
+      : comboSet.size > 0 && found?.categoryGroup === 'combo'
+        ? '仅核心'
+        : ''
     out.push({
       name: raw,
-      hint: found?.displayHint || '',
+      shortTag,
+      isCombo,
     })
   }
   return out.slice(0, 6)
@@ -932,14 +946,22 @@ function onCancel() {
 .vk-editor__quick-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 12rpx;
+  gap: 10rpx;
 }
 
 .vk-editor__quick-pill {
-  padding: 12rpx 18rpx;
-  border-radius: 18rpx;
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 10rpx 20rpx;
+  border-radius: $vk-chip-radius;
   background: $vk-chip-soft-bg;
   border: 1px solid $vk-chip-soft-border;
+}
+
+.vk-editor__quick-pill--combo {
+  border-color: $vk-tip-border;
+  background: $vk-tip-bg;
 }
 
 .vk-editor__quick-pill--on {
@@ -948,17 +970,15 @@ function onCancel() {
 }
 
 .vk-editor__quick-name {
-  display: block;
-  font-size: $vk-font-body;
+  font-size: $vk-font-sub;
   font-weight: 700;
   color: $vk-text;
 }
 
 .vk-editor__quick-sub {
-  display: block;
   font-size: $vk-font-badge;
-  color: $vk-text-muted;
-  margin-top: 2rpx;
+  color: $vk-brand;
+  font-weight: 600;
 }
 
 .vk-editor__field {

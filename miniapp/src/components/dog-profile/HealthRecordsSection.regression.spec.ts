@@ -179,7 +179,7 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
     expect(source).toContain('emptyStateHint')
     expect(source).toContain('health-section__empty-desc')
     expect(vaccineList).toContain('我们还没有你的接种记录')
-    expect(vaccineList).toContain('识别疫苗本 / 报告')
+    expect(vaccineList).toContain('拍照 / 传图识别')
     expect(vaccineList).toContain('记一针 / 补老针')
     expect(weight).toContain('还没有体重记录')
   })

@@ -442,6 +442,67 @@ export function isStepCalmFar(step: VaccineStep | null | undefined, todayText: s
   return wait !== null && wait > 180
 }
 
+/**
+ * 从长标题括号中抽出防病说明（如 `核心疫苗（犬瘟、细小、腺病毒）` → `防犬瘟/细小/腺病毒`），
+ * 供降密主卡副行合并展示，避免主标题折两行。
+ */
+export function stepProtectsShort(step: VaccineStep | null | undefined): string {
+  const kindLabel = String(step?.kindLabel || '').trim()
+  const matched = /[（(]([^）)]+)[）)]/.exec(kindLabel)
+  if (matched && matched[1]) {
+    const cleaned = matched[1].replace(/[、，,]/g, '/').trim()
+    return cleaned ? `防${cleaned}` : ''
+  }
+  return ''
+}
+
+/**
+ * 降密主卡副行（去重版）：把「防什么」与「窗口日期」合成一句清爽短话，
+ * 不再重复顶部倒计时胶囊已经说过的“已过建议期”。
+ */
+export function stepHeroSubtitle(step: VaccineStep | null | undefined): string {
+  if (!step) return ''
+  const protects = stepProtectsShort(step)
+  let windowPart = ''
+  if (step.titer) {
+    windowPart =
+      step.status === 'OVERDUE'
+        ? `原建议复查 ${formatYearMonth(step.titer.nextReviewAt)}`
+        : `建议复查 ${formatFullDate(step.titer.nextReviewAt)}`
+  } else if (step.status === 'OVERDUE') {
+    if (step.missedWindowStart) {
+      const start = formatFullDate(step.missedWindowStart)
+      const end = formatShortDate(step.missedWindowEnd)
+      windowPart = `原建议 ${end ? `${start} ~ ${end}` : start}`
+    } else {
+      windowPart = '建议尽快安排'
+    }
+  } else if (step.status === 'DONE') {
+    windowPart = `已于 ${formatFullDate(step.matchedRecordDate || step.windowStart)} 完成`
+  } else if (step.status === 'DUE') {
+    const start = formatShortDate(step.windowStart)
+    const end = formatShortDate(step.windowEnd)
+    windowPart = `建议 ${end ? `${start} ~ ${end}` : start}`
+  } else {
+    const start = formatFullDate(step.windowStart)
+    const end = step.windowEnd ? ` ~ ${formatShortDate(step.windowEnd)}` : ''
+    windowPart = `建议 ${start}${end}`
+  }
+
+  if (protects && windowPart) return `${protects} · ${windowPart}`
+  return protects || windowPart
+}
+
+/** 抗体结果轻角标（供记录列表单行展示） */
+export function antibodyResultBadge(result: AntibodyResult | null | undefined): {
+  label: string
+  tone: 'pass' | 'fail' | 'unknown'
+} {
+  if (result === 'PASS') return { label: '合格', tone: 'pass' }
+  if (result === 'FAIL') return { label: '不合格', tone: 'fail' }
+  return { label: '未判读', tone: 'unknown' }
+}
+
 /** 记录行精简标签（不把 6 个专业病种塞进列表标题） */
 export function recordShortTag(record: VaccineRecord): string {
   const kinds = Array.isArray(record?.kinds) ? record.kinds : []
@@ -453,6 +514,14 @@ export function recordShortTag(record: VaccineRecord): string {
   if (hasRabies) return '狂犬疫苗'
   if (hasLepto) return '钩端疫苗'
   return ''
+}
+
+/** 抗体检测记录名称（不把结果括号写死在名称里，配合独立软语义胶囊展示） */
+export function antibodyEntryShortTitle(test: AntibodyTest): string {
+  const targets = (test?.targets || [])
+    .map((item) => ANTIBODY_TARGET_NAMES[item] || String(item))
+    .join('、')
+  return targets ? `抗体检测 · ${targets}` : '抗体检测'
 }
 
 /** 记录区那一行的名字：`抗体检测 · 核心三项（合格）`（原型 F 屏的原话） */

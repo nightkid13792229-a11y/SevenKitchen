@@ -1,19 +1,28 @@
 <template>
-  <!-- ══ 识别结果逐条核对 · 底部专注抽屉（2026-12-10 升级）════════════════════
-       1. 顶部回显已上传的疫苗本照片缩略图（点图放大对照，不再盲核）
-       2. 回显猫本提醒、动物名不一致提醒与日期潦草提示（不再被 deferConfirm 吞掉）
-       3. 行内直接提供大白话一键分类与常见苗点选（不再保存失败再跳出重填） -->
+  <!-- ══ 识别结果轻核对台 · 底部专注抽屉（2026-12-14 对齐看病/体检降密升级）════
+       1. 顶栏右上角「原图(N) ▾」默认收起，点一下展开对照/重传；仅在失败页/猫本/名字不符时自动展开
+       2. 识别清晰的标准记录折叠为紧凑单行（✓ 已识别 · 名称 · 日期 · 修改 ›），点击可就地展开微调
+       3. 仅待核对（狂犬/目录外/日期疑点）或报错条目默认高亮展开大白话分流与核对按钮 -->
   <view v-if="rows.length > 0" class="vk-scan-mask">
     <view class="vk-scan-sheet">
       <view class="vk-scan__head">
         <text class="vk-scan__title">核对识别结果</text>
         <text class="vk-scan__count">{{ rows.length }} 条</text>
+        <view
+          v-if="scanPages.length > 0"
+          class="vk-scan__photos-toggle"
+          :class="{ 'vk-scan__photos-toggle--on': photosOpen }"
+          @tap="photosOpen = !photosOpen"
+        >
+          <text class="vk-scan__photos-toggle-text">
+            原图({{ scanPages.length }}) {{ photosOpen ? '▴' : '▾' }}
+          </text>
+        </view>
       </view>
 
       <scroll-view class="vk-scan__scroll" scroll-y>
-        <!-- 已拍照片缩略图条：随时点图放大核对疫苗本，识别失败/模糊页支持单张重传 -->
-        <view v-if="scanPages.length > 0" class="vk-scan__photos-wrap">
-          <text class="vk-scan__photos-label">上传的疫苗本（点图放大对照）</text>
+        <!-- 原图对照条（默认折叠收在顶栏「原图(N) ▾」内，失败/预警时自动展开） -->
+        <view v-if="photosOpen && scanPages.length > 0" class="vk-scan__photos-wrap">
           <scroll-view class="vk-scan__photos" scroll-x>
             <view class="vk-scan__photos-row">
               <view
@@ -56,85 +65,104 @@
         </view>
 
         <!-- 异常提示：猫本 / 宠物名不一致 / 扫描警告 -->
-        <view v-if="scanMeta?.catBookNotice" class="vk-scan__alert">
+        <view v-if="scanMeta?.catBookNotice" class="vk-scan__alert" @tap="photosOpen = true">
           <text class="vk-scan__alert-text">
-            看起来像是猫的疫苗本（如妙三多等），请确认是否传错了本子。
+            看起来像是猫的疫苗本（如妙三多等），请对照原图确认是否传错了本子。
           </text>
         </view>
-        <view v-if="scanMeta?.patientNameMismatch" class="vk-scan__alert">
+        <view v-if="scanMeta?.patientNameMismatch" class="vk-scan__alert" @tap="photosOpen = true">
           <text class="vk-scan__alert-text">{{ scanMeta.patientNameMismatch }}</text>
         </view>
         <view v-if="scanWarnings.length > 0" class="vk-scan__alert">
           <text class="vk-scan__alert-text">{{ scanWarnings.join('；') }}</text>
         </view>
 
-        <text class="vk-scan__hint">请逐条核对名称与日期，点输入框可直接修改。</text>
-        <text v-if="hasCareRow" class="vk-scan__hint">
-          带「待核对」的条目请对着本子看一眼：狂犬疫苗必须核对，俗称或不常见的名字点一下大白话选项即可直接保存。
-        </text>
+        <!-- 单行极简总览提示（替代旧版两段灰色教学文） -->
+        <text class="vk-scan__hint">{{ summaryHint }}</text>
 
         <view
           v-for="(row, index) in rows"
           :key="row.key"
           class="vk-scan__row"
           :class="{
+            'vk-scan__row--compact': !isRowExpanded(row),
             'vk-scan__row--care': isCare(row),
-            'vk-scan__row--error': row.error,
+            'vk-scan__row--error': Boolean(row.error),
           }"
         >
-          <view class="vk-scan__line">
-            <view class="vk-scan__field">
-              <input
-                class="vk-scan__name"
-                :value="row.name"
-                placeholder="疫苗名称"
-                placeholder-class="vk-scan__ph"
-                @input="onNameInput(index, $event)"
-              />
-            </view>
-            <text v-if="isCare(row)" class="vk-scan__badge">待核对</text>
-            <text class="vk-scan__del" @tap="onRemoveRow(index)">删掉</text>
+          <!-- 紧凑单行模式：识别清晰的标准条目默认折叠展示，点击即可原地展开微调 -->
+          <view
+            v-if="!isRowExpanded(row)"
+            class="vk-scan__compact"
+            @tap="toggleRowExpand(row.key)"
+          >
+            <text class="vk-scan__ok-badge">✓ 已识别</text>
+            <text class="vk-scan__compact-name">{{ row.name }}</text>
+            <text class="vk-scan__compact-date">{{ formatFullDate(row.date) }}</text>
+            <text class="vk-scan__compact-edit">修改 ›</text>
           </view>
 
-          <picker mode="date" :value="row.date" @change="onDateChange(index, $event)">
-            <view class="vk-scan__field vk-scan__field--date">
+          <!-- 展开核对模式：待核对 / 报错 / 缺项 / 或用户主动点开微调的行 -->
+          <template v-else>
+            <view class="vk-scan__line">
+              <view class="vk-scan__field">
+                <input
+                  class="vk-scan__name"
+                  :value="row.name"
+                  placeholder="疫苗名称"
+                  placeholder-class="vk-scan__ph"
+                  @input="onNameInput(index, $event)"
+                />
+              </view>
+              <text v-if="isCare(row)" class="vk-scan__badge">待核对</text>
               <text
-                class="vk-scan__date"
-                :class="{ 'vk-scan__date--empty': !row.date }"
-              >{{ formatFullDate(row.date) || '点这里选日期' }}</text>
+                v-else-if="canCollapseRow(row)"
+                class="vk-scan__collapse"
+                @tap="toggleRowExpand(row.key)"
+              >收起</text>
+              <text class="vk-scan__del" @tap="onRemoveRow(index)">删掉</text>
             </view>
-          </picker>
 
-          <!-- 识别草稿备注（如手写日期潦草 / 只有月份） -->
-          <text v-if="row.notes" class="vk-scan__note">提示：{{ row.notes }}</text>
+            <picker mode="date" :value="row.date" @change="onDateChange(index, $event)">
+              <view class="vk-scan__field vk-scan__field--date">
+                <text
+                  class="vk-scan__date"
+                  :class="{ 'vk-scan__date--empty': !row.date }"
+                >{{ formatFullDate(row.date) || '点这里选日期' }}</text>
+              </view>
+            </picker>
 
-          <!-- 名字在目录里认不出时，直接在行内提供大白话一键分流（免跳出报错） -->
-          <view v-if="needsInlineDisambiguation(row)" class="vk-scan__inline-pick">
-            <text class="vk-scan__inline-label">点一下它属于哪一种，保存更省心：</text>
-            <view class="vk-scan__inline-chips">
-              <text
-                v-for="preset in disambiguationList"
-                :key="preset.id"
-                class="vk-scan__inline-chip"
-                :class="{ 'vk-scan__inline-chip--on': isRowPresetActive(row, preset.components) }"
-                @tap="applyRowPreset(index, preset.components)"
-              >{{ preset.title }}</text>
+            <!-- 识别草稿备注（如手写日期潦草 / 只有月份） -->
+            <text v-if="row.notes" class="vk-scan__note">提示：{{ row.notes }}</text>
+
+            <!-- 名字在目录里认不出时，直接在行内提供大白话一键分流 -->
+            <view v-if="needsInlineDisambiguation(row)" class="vk-scan__inline-pick">
+              <text class="vk-scan__inline-label">点一下它属于哪一种，保存更省心：</text>
+              <view class="vk-scan__inline-chips">
+                <text
+                  v-for="preset in disambiguationList"
+                  :key="preset.id"
+                  class="vk-scan__inline-chip"
+                  :class="{ 'vk-scan__inline-chip--on': isRowPresetActive(row, preset.components) }"
+                  @tap="applyRowPreset(index, preset.components)"
+                >{{ preset.title }}</text>
+              </view>
             </view>
-          </view>
 
-          <template v-if="isCare(row)">
-            <text class="vk-scan__why">{{ row.reason }}</text>
-            <view class="vk-scan__acts">
-              <text class="vk-scan__act" @tap="verifyRow(index)">我已对照疫苗本核对</text>
+            <template v-if="isCare(row)">
+              <text class="vk-scan__why">{{ row.reason }}</text>
+              <view class="vk-scan__acts">
+                <text class="vk-scan__act" @tap="verifyRow(index)">我已对照疫苗本核对</text>
+              </view>
+            </template>
+
+            <view v-if="row.error" class="vk-scan__error">
+              <text class="vk-scan__error-text">{{ row.error }}</text>
+              <view class="vk-scan__acts">
+                <text class="vk-scan__act vk-scan__act--fix" @tap="onFixRow(index)">去补全这一条</text>
+              </view>
             </view>
           </template>
-
-          <view v-if="row.error" class="vk-scan__error">
-            <text class="vk-scan__error-text">{{ row.error }}</text>
-            <view class="vk-scan__acts">
-              <text class="vk-scan__act vk-scan__act--fix" @tap="onFixRow(index)">去补全这一条</text>
-            </view>
-          </view>
         </view>
 
         <view class="vk-scan__add" @tap="onAddManual">
@@ -184,8 +212,6 @@ const props = withDefaults(defineProps<{
   saving: false,
 })
 
-const hasCareRow = computed(() => (props.drafts || []).some((row) => isCare(row)))
-
 const disambiguationList = computed(() =>
   props.disambiguationPresets && props.disambiguationPresets.length > 0
     ? props.disambiguationPresets
@@ -199,6 +225,11 @@ interface ScanPageThumb {
   label: string
   canRescan: boolean
 }
+
+const rows = ref<VaccineScanRow[]>([])
+const keptKeys = ref<string[]>([])
+const manualExpandedKeys = ref<Record<string, boolean>>({})
+const photosOpen = ref(false)
 
 const scanPages = computed<ScanPageThumb[]>(() => {
   const outcomes = props.scanMeta?.pageOutcomes || []
@@ -234,6 +265,31 @@ const scanWarnings = computed(() =>
   (props.scanMeta?.warnings || []).filter(Boolean),
 )
 
+const hasUrgentPhotoNotice = computed(() =>
+  scanPages.value.some((p) => p.status === 'empty' || p.status === 'error') ||
+  Boolean(props.scanMeta?.catBookNotice) ||
+  Boolean(props.scanMeta?.patientNameMismatch),
+)
+
+watch(
+  hasUrgentPhotoNotice,
+  (urgent) => {
+    if (urgent) photosOpen.value = true
+  },
+  { immediate: true },
+)
+
+const careCount = computed(() =>
+  rows.value.filter((row) => isCare(row) || Boolean(row.error) || Boolean(missingOf(row))).length,
+)
+
+const summaryHint = computed(() => {
+  if (careCount.value > 0) {
+    return `其中 ${careCount.value} 条需要你重点核对，其余正常条目点一下也可修改。`
+  }
+  return '以下记录均已识别清晰，点任意行可微调，无误后点下方保存。'
+})
+
 const emit = defineEmits<{
   (event: 'save', rows: VaccineScanRow[], kept?: VaccineScanRow[]): void
   (event: 'discard'): void
@@ -242,13 +298,6 @@ const emit = defineEmits<{
   (event: 'rescan-page', pageIndex: number): void
 }>()
 
-const rows = ref<VaccineScanRow[]>([])
-const keptKeys = ref<string[]>([])
-
-/**
- * 同步父组件草稿列表时保留当前页面上「尚未保存的其他行」的手工编辑
- * （防止点第 1 行「去补全这一条」保存删掉第 1 行后，把第 2 行刚改好的名称/日期抹回旧值）。
- */
 watch(
   () => props.drafts,
   (next) => {
@@ -273,6 +322,29 @@ watch(
 
 function isCare(row: VaccineScanRow): boolean {
   return Boolean(row.needsReview) && !row.verified
+}
+
+function canCollapseRow(row: VaccineScanRow): boolean {
+  return (
+    !isCare(row) &&
+    !row.error &&
+    !row.notes &&
+    Boolean(String(row.name || '').trim()) &&
+    Boolean(String(row.date || '').trim()) &&
+    !needsInlineDisambiguation(row)
+  )
+}
+
+function isRowExpanded(row: VaccineScanRow): boolean {
+  if (!canCollapseRow(row)) return true
+  return Boolean(manualExpandedKeys.value[row.key])
+}
+
+function toggleRowExpand(key: string) {
+  manualExpandedKeys.value = {
+    ...manualExpandedKeys.value,
+    [key]: !manualExpandedKeys.value[key],
+  }
 }
 
 function needsInlineDisambiguation(row: VaccineScanRow): boolean {
@@ -314,7 +386,6 @@ function onNameInput(index: number, event: any) {
   const nextName = String(event?.detail?.value || '')
   if (nextName === row.name) return
   row.name = nextName
-  // 改了疫苗名称后，清空此前手动点选的大白话成分并重新判定是否需要核对，避免张冠李戴
   row.components = undefined
   row.verified = false
   row.error = ''
@@ -452,7 +523,7 @@ function onSave() {
   display: flex;
   align-items: center;
   gap: 12rpx;
-  margin-bottom: 12rpx;
+  margin-bottom: 14rpx;
 }
 
 .vk-scan__title {
@@ -462,9 +533,27 @@ function onSave() {
 }
 
 .vk-scan__count {
-  margin-left: auto;
   font-size: $vk-font-sub;
   color: $vk-text-faint;
+}
+
+.vk-scan__photos-toggle {
+  margin-left: auto;
+  padding: 6rpx 16rpx;
+  border-radius: $vk-chip-radius;
+  background: $vk-remind-bg;
+  border: 1px solid $vk-remind-border;
+}
+
+.vk-scan__photos-toggle--on {
+  background: $vk-due-bg;
+  border-color: $vk-brand;
+}
+
+.vk-scan__photos-toggle-text {
+  font-size: $vk-font-badge;
+  font-weight: 600;
+  color: $vk-remind-fg;
 }
 
 .vk-scan__scroll {
@@ -473,13 +562,6 @@ function onSave() {
 
 .vk-scan__photos-wrap {
   margin-bottom: 14rpx;
-}
-
-.vk-scan__photos-label {
-  display: block;
-  font-size: $vk-font-badge;
-  color: $vk-text-muted;
-  margin-bottom: 8rpx;
 }
 
 .vk-scan__photos {
@@ -594,17 +676,22 @@ function onSave() {
 
 .vk-scan__hint {
   display: block;
-  font-size: $vk-font-sub;
-  line-height: 1.55;
+  font-size: $vk-font-badge;
+  line-height: 1.5;
   color: $vk-text-muted;
-  margin-bottom: 12rpx;
+  margin-bottom: 14rpx;
 }
 
 .vk-scan__row {
   border: 1px solid $vk-card-border;
-  border-radius: 22rpx;
+  border-radius: 20rpx;
   padding: 18rpx;
-  margin-bottom: 14rpx;
+  margin-bottom: 12rpx;
+  background: $vk-card-bg;
+}
+
+.vk-scan__row--compact {
+  padding: 18rpx 20rpx;
 }
 
 .vk-scan__row--care {
@@ -615,6 +702,42 @@ function onSave() {
 .vk-scan__row--error {
   border-color: $vk-danger;
   background: $vk-over-bg;
+}
+
+.vk-scan__compact {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.vk-scan__ok-badge {
+  @include vk-badge($vk-due-bg, $vk-due-fg);
+  padding: 2rpx 12rpx;
+  flex-shrink: 0;
+}
+
+.vk-scan__compact-name {
+  flex: 1;
+  min-width: 0;
+  font-size: $vk-font-body;
+  font-weight: 700;
+  color: $vk-text;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vk-scan__compact-date {
+  flex-shrink: 0;
+  font-size: $vk-font-sub;
+  color: $vk-text-faint;
+}
+
+.vk-scan__compact-edit {
+  flex-shrink: 0;
+  font-size: $vk-font-badge;
+  font-weight: 600;
+  color: $vk-brand;
 }
 
 .vk-scan__line {
@@ -657,10 +780,16 @@ function onSave() {
   @include vk-badge($vk-check-bg, $vk-check-fg);
 }
 
+.vk-scan__collapse {
+  font-size: $vk-font-sub;
+  color: $vk-brand;
+  font-weight: 600;
+}
+
 .vk-scan__del {
   font-size: $vk-font-sub;
   color: $vk-text-faint;
-  padding-left: 8rpx;
+  padding-left: 6rpx;
 }
 
 .vk-scan__date {

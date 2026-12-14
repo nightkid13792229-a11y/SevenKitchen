@@ -131,43 +131,39 @@ describe('疫苗 · 板块编排（VaccineTab）', () => {
   })
 })
 
-describe('疫苗 · 下一针（NextCard，原型 A/B/C/F/I/K/G）', () => {
+describe('疫苗 · 下一针（NextCard，2026-12-14 全选 A 降密 3 层轻卡）', () => {
   const card = read('NextCard.vue')
 
-  it('右上角「查看详情 ›」可展开可收起', () => {
-    expect(card).toContain('@tap="toggleDetail"')
-    expect(card).toContain('查看详情 ›')
-    expect(card).toContain('收起详情')
-    expect(card).toContain('function toggleDetail()')
+  it('底部左侧「查看说明与常见苗 ›」打开底部详情抽屉，不原地撑爆卡片', () => {
+    expect(card).toContain('@tap="openDetailSheet"')
+    expect(card).toContain('查看说明与常见苗 ›')
+    expect(card).toContain('function openDetailSheet()')
+    expect(card).toContain('detailSheetOpen')
   })
 
-  it('卡片第三行用**短话 hint**，不许拿长依据 basis 当小字（会长成一堵墙）', () => {
-    const hint = card.slice(card.indexOf('const hint = computed'), card.indexOf('const idleText'))
+  it('卡片正文只放短话 shortHint，不许拿长依据 basis 当小字（会长成一堵墙）', () => {
+    const hint = card.slice(card.indexOf('const shortHint = computed'), card.indexOf('const idleText'))
     expect(hint).toContain('step.hint')
-    // 已经没有"自己拼一句话"的退路了：每个真步骤后端都给 hint
     expect(hint).not.toContain('laterSteps')
-    // basis 是"查看详情"里的整段依据（实测 128 字），不进首屏小字
     expect(hint).not.toContain('step.basis')
-    // 展开时这一行不显示（短话与长依据说的是同一件事，别叠着看）
-    expect(card).toContain('v-if="hint && !expanded"')
   })
 
-  it('展开里的「依据」是长文 basis（与第三行的短话分工明确）', () => {
-    const detail = card.slice(card.indexOf('vk-next__detail'))
-    expect(detail).toContain('vk-next__field-label">依据')
+  it('本针详情抽屉里的「接种依据」是长文 basis（与主卡短话分工明确）', () => {
+    const detail = card.slice(card.indexOf('v-if="detailSheetOpen && next"'))
+    expect(detail).toContain('接种依据')
     expect(card).toContain("const basisText = computed(() => String(props.next?.basis || '').trim())")
   })
 
-  it('详情里有：常见产品 / 依据 / 抗体检测引导入口 / 忽略 / 两针一起打', () => {
-    const detail = card.slice(card.indexOf('vk-next__detail'))
+  it('本针详情抽屉里有：常见产品 / 接种依据 / 忽略 / 两针合打，且主卡保留抗体检测引导入口', () => {
+    const detail = card.slice(card.indexOf('v-if="detailSheetOpen && next"'))
     expect(detail).not.toContain('免疫流程')
-    expect(detail).toContain('record-combo')
+    expect(card).toContain('record-combo')
     expect(detail).toContain('常见产品')
-    expect(detail).toContain('依据')
-    expect(detail).toContain('@tap="openTiterGuide"')
-    expect(detail).toContain('@tap="onIgnore"')
+    expect(detail).toContain('接种依据')
+    expect(card).toContain('@tap="openTiterGuide"')
+    expect(detail).toContain('@tap="onIgnoreFromSheet"')
     expect(detail).toContain('next.combo')
-    expect(detail).toContain('这一针可以和')
+    expect(detail).toContain('一针合打')
   })
 
   it('抗体检测入口只对能被替代的那一类出现（核心 = titerable）', () => {
@@ -175,7 +171,7 @@ describe('疫苗 · 下一针（NextCard，原型 A/B/C/F/I/K/G）', () => {
     expect(card).toContain('titerable')
   })
 
-  it('K 屏：没有待办时写"暂无需要接种的项目"，已忽略管理迁至免疫计划头部并支持一键恢复', () => {
+  it('K 屏：没有待办时写"暂无需要接种的项目"，已忽略管理迁至时间表并支持一键恢复', () => {
     const template = templateOf(card)
     const timeline = read('PlanTimeline.vue')
     expect(template).toContain('暂无需要接种的项目')
@@ -184,29 +180,19 @@ describe('疫苗 · 下一针（NextCard，原型 A/B/C/F/I/K/G）', () => {
     expect(timeline).toContain('恢复提醒')
   })
 
-  it('这张卡只有「记录这一针」一个动作（老板 2026-10-16 定）', () => {
+  it('主卡聚焦「记录这一针」动作，不放「上传疫苗本」（老板 2026-10-16 定）', () => {
     const template = templateOf(card)
     expect(template).toContain('记录这一针')
-    /*
-     * 老板 2026-10-16："下一针窗口中，取消掉上传疫苗本的按钮，只保留记录这一针" ——
-     * 这张卡只做一件事；上传疫苗本是全局动作，放在底部固定栏里。
-     */
     expect(template).not.toContain('上传疫苗本')
     expect(template).not.toContain('onScan')
   })
 
   it('🔴 同一件事只叫「已忽略」；没有待办时照实说（自检 V12/V16）', () => {
-    /*
-     * ⚠️ 2026-10-16 自检 V16：同一件事在这张卡上原来有三个叫法 ——
-     *    "已忽略的 N 项" / "已设为不做" / "这个先不打"，家长得自己猜是不是同一件事。
-     * ⚠️ 自检 V12：没有待办时原来写"该打的都打完了。以后该打的时候，这里会告诉你。"
-     *    —— 那是替狗狗下结论：我们只知道手上没有要补的记录，并不知道它打完没打完。
-     */
     expect(card).not.toContain('已设为不做')
     expect(card).not.toContain('这个先不打')
     expect(card).not.toContain('该打的都打完了')
     expect(card).toContain('项已忽略')
-    expect(card).toContain('忽略这一针')
+    expect(card).toContain('暂不打 / 忽略')
     expect(card).toContain('按现有记录没有要补的针，打过的都在下面的记录里')
   })
 })
@@ -275,11 +261,11 @@ describe('疫苗 · 定位到录入卡（老板 2026-10-16："有弹窗时定位
     expect(tab).toContain('setTimeout(() => scrollToAnchor(id, attempt + 1), 60)')
   })
 
-  it('有冲突弹窗那条路也要走同一个定位（点「去修改」之后）', () => {
-    // 记录区：先弹冲突说明 —— 确认后继续走 emit('edit-record')
+  it('有冲突的记录点开只读详情抽屉后点「去修改」同样走编辑定位', () => {
     const list = read('RecordList.vue')
-    expect(list).toContain("confirmText: '去修改'")
-    expect(list).toContain("emit('edit-record', entry.record)")
+    expect(list).toContain('v-if="detailConflict"')
+    expect(list).toContain('去修改')
+    expect(list).toContain("emit('edit-record', target.record)")
   })
 });
 
@@ -382,8 +368,9 @@ describe('疫苗 · 附件区与首行横线（老板 2026-10-16）', () => {
     expect(list).toContain('.vk-records__row--first {\n  border-top: none;')
   })
 
-  it('🔴 附件区改名成「疫苗本 / 抗体检测附件」（里面不只有疫苗本）', () => {
-    expect(list).toContain('疫苗本 / 抗体检测附件')
+  it('🔴 原件相册标题写清包含疫苗本与抗体检测原件（里面不只有疫苗本）', () => {
+    expect(list).toContain('原件相册(')
+    expect(list).toContain('疫苗本 / 抗体检测原件')
     expect(list).not.toContain('查看疫苗本')
   })
 
@@ -411,11 +398,11 @@ describe('疫苗 · 抗体检测接入 AI 识别（老板 2026-10-16 第 2 条�
   const tab = read('VaccineTab.vue')
   const scan = read('ScanConfirm.vue')
 
-  it('底部那个按钮选"抗体检测报告"时，走的是**识别**（不是空白卡）', () => {
-    expect(tab).toContain('document-type="ANTIBODY_REPORT"')
-    expect(tab).toContain('ref="antibodyScanRef"')
-    const body = tab.slice(tab.indexOf('function addAntibodyTest'), tab.indexOf('function addAntibodyTest') + 300)
-    expect(body).toContain('antibodyScanRef.value?.startScan?.()')
+  it('底部按来源统一走 AUTO 识别，抗体报告草稿自动分流到抗体录入核对（不是空白卡）', () => {
+    expect(tab).toContain('document-type="AUTO"')
+    expect(tab).toContain('entry-kind="vaccine"')
+    expect(tab).toContain('function isAntibodyDraft')
+    expect(tab).toContain('onAntibodyScanned({ drafts: antibodyDrafts })')
   })
 
   it('🔴 什么也没读出来时**不开卡**（否则会替家长给出"合格"的结论）', () => {
@@ -478,7 +465,7 @@ describe('疫苗 · 多条识别结果里"是哪一条错了"（老板 2026-10-1
   const tab = read('VaccineTab.vue')
 
   it('🔴 错误挂在**那一行**上：标红 + 写清原因 + 给一条出路', () => {
-    expect(scan).toContain("'vk-scan__row--error': row.error")
+    expect(scan).toContain("'vk-scan__row--error': Boolean(row.error)")
     expect(scan).toContain('row.error')
     expect(scan).toContain('去补全这一条')
   })
@@ -509,10 +496,11 @@ describe('疫苗 · 多条识别结果里"是哪一条错了"（老板 2026-10-1
 describe('疫苗 · 识别结果页（老板 2026-10-16 的三个问题）', () => {
   const scan = read('ScanConfirm.vue')
 
-  it('哪些要核对：在页面明说狂犬必须核对，并提供行内大白话分流与原件照片对照', () => {
-    expect(scan).toContain('狂犬疫苗必须核对')
-    expect(scan).toContain('上传的疫苗本（点图放大对照）')
+  it('轻核对台：顶栏「原图(N) ▾」默认收起、正常项紧凑折叠、待核对高亮展开并提供大白话分流', () => {
+    expect(scan).toContain('原图({{ scanPages.length }})')
+    expect(scan).toContain('✓ 已识别')
     expect(scan).toContain('needsInlineDisambiguation')
+    expect(scan).toContain('hasUrgentPhotoNotice')
   })
 
   it('🔴 名称与日期必须**看起来就能改**：给它们输入框（有框 = 能改）', () => {
@@ -542,26 +530,20 @@ describe('疫苗 · 识别结果页（老板 2026-10-16 的三个问题）', () 
   })
 });
 
-describe('疫苗 · 计划项展开详情（老板 2026-10-16 第 2 条）', () => {
+describe('疫苗 · 计划项详情抽屉（2026-12-14 降密：替代行内撑开百字依据）', () => {
   const timeline = read('PlanTimeline.vue')
 
-  it('每一项都有展开入口，展开后给：依据 + 常见产品', () => {
-    expect(timeline).toContain('vk-plan__more')
-    expect(timeline).toContain("isOpen(step.key) ? '收起' : '详情 ›'")
-    expect(timeline).toContain('step.basis')
-    expect(timeline).toContain('step.products.join')
-    /*
-     * ⚠️ 2026-10-16 老板："「这一类是什么」这个字段不再展示，可以删除掉。"
-     *    所以展开里只剩"这一刻真正用得上"的两样：依据 + 常见产品。
-     *    要加回来，得先问老板。
-     */
+  it('点任意计划行弹底部详情抽屉，给出常见产品 + 接种依据', () => {
+    expect(timeline).toContain('@tap="openStepDetail(step)"')
+    expect(timeline).toContain('detailStep.basis')
+    expect(timeline).toContain('detailStep.products.join')
     expect(timeline).not.toContain('这一类是什么')
     expect(timeline).not.toContain('step.kindDefinition')
   })
 
-  it('同时只展开一项（不然几条依据叠在一起，版面又被撑爆）', () => {
-    expect(timeline).toContain("const openKey = ref('')")
-    expect(timeline).toContain("openKey.value = openKey.value === key ? '' : key")
+  it('同一时刻只展示一条计划详情（抽屉单实例）', () => {
+    expect(timeline).toContain('const detailStep = ref<VaccineStep | null>(null)')
+    expect(timeline).toContain('detailStep.value = step')
   })
 });
 
@@ -576,14 +558,10 @@ describe('疫苗 · 不作数的记录要说清为什么（老板 2026-10-16："
     expect(list).toContain('vk-records__warn')
   })
 
-  it('点那一条先讲清"为什么、该怎么办"，再进编辑', () => {
-    expect(list).toContain('conflict.suggestion')
-    expect(list).toContain("confirmText: '去修改'")
-    /*
-     * ⚠️ 2026-10-16 自检 V11：弹窗标题原来兜底写"这一条暂时不作数"（内部说法，
-     *    而且它只是"先不排进计划"，不是"这条记录不存在"）。现在兜底说"这条记录需要改一下"。
-     */
-    expect(list).toContain('这条记录需要改一下')
+  it('点那一条先在只读详情抽屉里讲清"为什么、该怎么办"，再点「去修改」进编辑', () => {
+    expect(list).toContain('detailConflict.reason')
+    expect(list).toContain('detailConflict.suggestion')
+    expect(list).toContain('去修改')
   })
 
   it('录入卡的抗体提示写明两个时间条件（20 周龄 / 最后一针后 4 周）', () => {
@@ -593,23 +571,22 @@ describe('疫苗 · 不作数的记录要说清为什么（老板 2026-10-16："
   })
 });
 
-describe('疫苗 · 「下一针」卡的展开态（老板 2026-10-16 第 2、3 条）', () => {
+describe('疫苗 · 「下一针」卡的详情抽屉（2026-12-14 降密：主卡不原地撑开）', () => {
   const card = read('NextCard.vue')
 
-  it('🔴 展开后不许出现两个「记录这一针」——收起态那一排要藏起来', () => {
-    expect(card).toContain('v-if="!expanded" class="vk-next__acts"')
-    // 展开后详情里自己有「记录这一针」，收起态那一排再出现就是同一张卡两个一样的键
-    const acts = card.slice(card.indexOf('v-if="!expanded"'), card.indexOf('vk-next__detail'))
-    expect(acts).toContain('记录这一针')
+  it('🔴 详情收进底部抽屉，主卡本身只有 1 枚主 CTA「记录这一针」', () => {
+    expect(card).toContain('v-if="detailSheetOpen && next"')
+    expect(card).toContain('class="vk-next__cta"')
+    expect(card).toContain('记录这一针')
   })
 
-  it('展开态也不放「上传疫苗本」（与收起态一致）', () => {
-    const detail = card.slice(card.indexOf('vk-next__detail'))
+  it('详情抽屉也不放「上传疫苗本」', () => {
+    const detail = card.slice(card.indexOf('v-if="detailSheetOpen && next"'))
     expect(detail).not.toContain('上传疫苗本')
     expect(detail).not.toContain('onScan')
   })
 
-  it('🔴 展开里不再复述"接下来还有哪几项"—— 正下方就是完整的免疫计划', () => {
+  it('🔴 详情里不再复述"接下来还有哪几项"—— 正下方就是完整的免疫时间表', () => {
     expect(card).not.toContain('还有：')
     expect(card).not.toContain('后面还有')
     expect(card).not.toContain('laterSteps')
@@ -644,22 +621,23 @@ describe('疫苗 · 抗体检测的入口位置（需求 R9：能记录、不主
     expect(list).not.toContain('add-test')
   })
 
-  it('底部入口统一为「识别疫苗本 / 报告」与「记一针 / 补老针」，并打通微信 PDF 抗体报告', () => {
+  it('底部入口统一为「拍照 / 传图识别」与「记一针 / 补老针」，按来源自动区分疫苗本与抗体报告', () => {
     const page = readFileSync(
       resolve(process.cwd(), 'src/pages/dog-profile-health/index.vue'),
       'utf-8',
     )
-    expect(page).toContain("'识别疫苗本 / 报告'")
+    expect(page).toContain("'拍照 / 传图识别'")
     expect(page).toContain("'记一针 / 补老针'")
-    expect(page).toContain("'疫苗本照片（AI 识别）'")
-    expect(page).toContain("'抗体检测报告照片（AI 识别）'")
-    expect(page).toContain("'微信聊天 PDF 抗体报告（AI 识别）'")
+    expect(page).toContain("'从相册选照片（支持多张）'")
+    expect(page).toContain("'现在拍一张'")
+    expect(page).toContain("'从微信聊天选 PDF 文档'")
     expect(page).not.toContain('PDF / Word')
-    expect(page).toContain('vaccineSectionRef.value?.addAntibodyTest?.()')
-    expect(page).toContain('vaccineSectionRef.value?.startAntibodyDocumentScan?.()')
+    expect(page).toContain("vaccineSectionRef.value?.startScan?.(['album'])")
+    expect(page).toContain("vaccineSectionRef.value?.startScan?.(['camera'])")
+    expect(page).toContain('vaccineSectionRef.value?.startDocumentScan?.()')
     // 疫苗空态提示与底部按钮名称 100% 对齐
     const listTemplate = templateOf(list)
-    expect(listTemplate).toContain('识别疫苗本 / 报告')
+    expect(listTemplate).toContain('拍照 / 传图识别')
     expect(listTemplate).toContain('记一针 / 补老针')
     expect(listTemplate).not.toContain('上传疫苗本')
     expect(listTemplate).not.toContain('「记一条」')
@@ -690,34 +668,33 @@ describe('疫苗 · 录入卡', () => {
   })
 });
 
-describe('疫苗 · 接种记录能改能删（老板 2026-10-16 问）', () => {
+describe('疫苗 · 接种记录看/改分离（2026-12-14 全选 A 决策 #3）', () => {
   const list = read('RecordList.vue')
 
-  it('每一行都有可见的「编辑」入口（原型只画了名字+日期，家长不知道能点）', () => {
-    expect(list).toContain('vk-records__edit')
+  it('列表行清爽不印「编辑」二字，点行先弹只读详情抽屉、右上角再点「编辑」', () => {
+    expect(list).not.toContain('vk-records__edit')
+    expect(list).toContain('@tap="openDetail(entry)"')
+    expect(list).toContain('vk-detail-sheet__edit')
     expect(list).toContain('编辑')
   })
 
-  it('点一行 → 进编辑；待核对且没有冲突的先给核对动作；抗体检测行也能改', () => {
-    expect(list).toContain("emit('edit-record', entry.record)")
-    expect(list).toContain("emit('edit-test', entry.test)")
-    expect(list).toContain("emit('verify-record', entry.record)")
+  it('只读详情抽屉可进编辑、核对待核对记录、放大原件照片，抗体检测行也能改', () => {
+    expect(list).toContain("emit('edit-record', target.record)")
+    expect(list).toContain("emit('edit-test', target.test)")
+    expect(list).toContain("emit('verify-record', target.record)")
+    expect(list).toContain('previewDetailPhotos')
   })
 
-  it('🔴 既待核对、又有冲突的那一条：「去修改」之后真的去编辑，不再落到核对流程（自检 V5）', () => {
-    /*
-     * ⚠️ 2026-10-16 自检 V5：有冲突时弹的框确认键写的是「去修改」，但代码原来继续
-     *    往下走 `isPending` 那一支（去核对）—— 那条记录永远改不了，按钮名与动作不符。
-     *    冲突说明这条记录本身有问题，核对通过也没意义，所以**先去改**。
-     */
-    const body = list.slice(list.indexOf('async function onEntryTap'), list.indexOf('function onPreviewBook'))
-    const conflictBranch = body.slice(0, body.indexOf('if (isPending(entry)'))
-    expect(conflictBranch).toContain("emit('edit-record', entry.record)")
-    expect(conflictBranch).toContain("emit('edit-test', entry.test)")
-    // 走完编辑这一支就 return，不许再落到下面的核对 / 抗体行分支
-    expect(conflictBranch).toContain('return')
-    // 核对那一支仍然在，只是排在冲突之后（没有冲突的待核对行照样能核对）
-    expect(body).toContain("emit('verify-record', entry.record)")
+  it('🔴 既待核对、又有冲突的那一条：优先展示冲突提示与「去修改」，不落到核对按钮（自检 V5）', () => {
+    const tpl = templateOf(list)
+    const conflictPos = tpl.indexOf('v-if="detailConflict"')
+    const pendingPos = tpl.indexOf('v-else-if="detailIsPending"')
+    expect(conflictPos).toBeGreaterThan(-1)
+    expect(pendingPos).toBeGreaterThan(conflictPos)
+    const actsStart = tpl.indexOf('v-if="detailConflict" class="vk-detail-sheet__acts"')
+    const pendingActsStart = tpl.indexOf('v-else-if="detailIsPending" class="vk-detail-sheet__acts"')
+    expect(actsStart).toBeGreaterThan(-1)
+    expect(pendingActsStart).toBeGreaterThan(actsStart)
   })
 
   it('编辑入口把"这是哪一条"带进去，删除按钮由"有没有 id"决定（新增时不出现）', () => {
@@ -727,24 +704,17 @@ describe('疫苗 · 接种记录能改能删（老板 2026-10-16 问）', () => 
   })
 });
 
-describe('疫苗 · 免疫计划（PlanTimeline，原型 A/B/C/F/I/K）', () => {
+describe('疫苗 · 免疫计划（PlanTimeline，2026-12-14 降密轻态）', () => {
   const timeline = read('PlanTimeline.vue')
 
-  it('每行 = 日期窗口 + 类别色条 + `类别 · 步骤名` + 层级标识（只给待办行）', () => {
+  it('每行 = 日期窗口 + 类别色点 + `类别 · 步骤名` + 层级标识（只给待办行）', () => {
     expect(timeline).toContain('vk-plan__when')
-    expect(timeline).toContain('vk-plan__kind')
+    expect(timeline).toContain('vk-plan__dot')
     expect(timeline).toContain('kindTone(step.kind)')
-    // 计划行用短名 + 保留第 N 针序号（2026-12-10 老板拍板）
     expect(timeline).toContain('stepPlanTitle')
-    // 两个层级标识走 status.ts（唯一一份），组件只套 token
     expect(timeline).toContain('stepLayerLabel')
     expect(timeline).toContain('layerLabel(step.layer)')
-    // 已完成的行不挂"必打"（原型 K/F 里那两行就没有）
     expect(timeline).toContain("v-if=\"step.status !== 'DONE'\"")
-    /*
-     * 行内**不挂状态角标**：左边那一列已经在说"现在 / 尽快 / 已完成"，
-     * 再挂角标会让已完成的行说两遍（原型时间线行本来也没有角标）。
-     */
     expect(timeline).not.toContain('vk-plan__badge')
     expect(timeline).not.toContain('statusLabel(step)')
   })
@@ -754,47 +724,40 @@ describe('疫苗 · 免疫计划（PlanTimeline，原型 A/B/C/F/I/K）', () => 
     expect(timeline).toContain("step.status === 'UPCOMING'")
   })
 
-  it('🔴 按后端给的顺序画，不重排；首屏折叠远期并由后端 nextKey 决定当前行', () => {
+  it('🔴 按后端给的顺序画，不重排；成年犬无其他近期待办时压缩为单行入口条', () => {
     expect(timeline).toContain('v-for="(step, index) in visibleSteps"')
-    expect(timeline).toContain('展开完整免疫时间表')
+    expect(timeline).toContain('isCompressedBar')
+    expect(timeline).toContain('完整免疫时间表')
     expect(timeline).toContain("step.key === nextKey")
     expect(timeline).not.toContain('.sort(')
   })
 
-  it('底部"之后的节奏"一行（需求 7.3：不排 20 年）', () => {
+  it('底部"之后的节奏"一行（收进完整时间表内，不占首屏高度）', () => {
     expect(timeline).toContain('vk-plan__rhythm')
     expect(timeline).toContain('{{ rhythm }}')
   })
 })
 
-describe('疫苗 · 记录列表（RecordList，原型 C/F/K）', () => {
+describe('疫苗 · 记录列表（RecordList，2026-12-14 降密白卡）', () => {
   const list = read('RecordList.vue')
 
   it('接种记录与抗体检测合并成一个列表（按日期倒序，与计划无关）', () => {
     expect(list).toContain("type: 'record'")
     expect(list).toContain("type: 'test'")
-    expect(list).toContain('antibodyEntryTitle(entry.test)')
+    expect(list).toContain('antibodyEntryShortTitle(entry.test)')
   })
 
-  it('最近几条 + 查看全部；疫苗本只出现一处（R10）', () => {
+  it('最近几条 + 查看全部；原件相册入口唯一（R10）且行内透出原件标记', () => {
     expect(list).toContain('RECENT_COUNT')
     expect(list).toContain('查看全部')
-    /*
-     * ⚠️ 2026-10-16 自检 V17：这句原来钉的是"查看疫苗本原件"——同一个东西在这页有
-     *    "本子""疫苗本原件"好几个叫法。统一成「疫苗本」（原名件照片仍整本只展示一处）。
-     */
-    /*
-     * ⚠️ 2026-10-16 老板：这一块不再叫「查看疫苗本」—— 里面既有疫苗本照片，
-     *    也有抗体检测报告照片。现在叫「疫苗本 / 抗体检测附件」，可展开、按来源分区。
-     */
-    expect(list).toContain('疫苗本 / 抗体检测附件')
-    // 2026-10-16：改成按张预览（分区之后按张看更清楚），由 previewOne 承担
+    expect(list).toContain('原件相册({{ attachmentTotal }}) ›')
+    expect(list).toContain('entryAttachmentCount')
     expect(list).toContain('previewOne(item.url)')
   })
 
-  it('待核对的记录带角标，点它是去核对而不是去编辑（R7）', () => {
+  it('待核对的记录带角标，详情抽屉提供核对无误动作（R7）', () => {
     expect(list).toContain('待核对')
-    expect(list).toContain("emit('verify-record', entry.record)")
+    expect(list).toContain("emit('verify-record', target.record)")
   })
 })
 
@@ -877,7 +840,7 @@ describe('疫苗 · 识别结果逐条核对（ScanConfirm，原型 E）', () =>
     expect(scan).toContain('@tap="verifyRow(index)"')
     expect(scan).not.toContain('没确认的不会保存')
     expect(scan).not.toContain('暂时不参与提醒')
-    expect(scan).toContain('对着本子看一眼')
+    expect(scan).toContain('我已对照疫苗本核对')
   })
 
   it('底部两个键：全部不要 / 核对好了，保存（自检 V19：全页统一用「核对」）', () => {
@@ -980,7 +943,7 @@ describe('疫苗 · 2026-12-10 老板拍板五项优化守卫', () => {
   it('③ 页面瘦身（首屏折叠远期）+ ⑤ 顶部模式切换随时录抗体 + 3 句引导抽屉', () => {
     const card = read('NextCard.vue')
     const editor = read('RecordEditor.vue')
-    expect(card).toContain('满 20 周龄可先测抗体，达标不用打')
+    expect(card).toContain('先测抗体 ›')
     expect(card).toContain('我已测完，去记报告')
     expect(editor).toContain('打了一针疫苗')
     expect(editor).toContain('做了一次抗体检测')
@@ -1026,5 +989,34 @@ describe('疫苗 · 2026-12-10 老板拍板五项优化守卫', () => {
     expect(tab).toContain('stillUsedByOtherRecord')
     expect(tab).toContain('stillUsedByOtherTest')
     expect(tab).toContain('startAntibodyDocumentScan')
+  })
+
+  it('2026-12-14 全选 A 降密守卫：白底细色边主卡 + 右上角提醒抽屉 + 只读详情抽屉 + 轻核对台', () => {
+    const card = read('NextCard.vue')
+    const timeline = read('PlanTimeline.vue')
+    const list = read('RecordList.vue')
+    const scan = read('ScanConfirm.vue')
+    const editor = read('RecordEditor.vue')
+    const tokens = readFileSync(resolve(process.cwd(), 'src/styles/vaccine-tokens.scss'), 'utf-8')
+
+    // 1A: 顶部主卡白底轻描边 + 0 记录成犬温和琥珀态
+    expect(card).toContain("if (showBackfillPrompt.value) return 'amber'")
+    expect(card).toContain('待补录旧记录')
+    expect(tokens).toContain('$vk-next-warn-strip')
+    expect(tokens).toContain('$vk-next-amber-strip')
+    // 2A: 日历与微信提醒收进主卡右上角「设置提醒 ›」抽屉
+    expect(card).toContain('设置提醒 ›')
+    expect(card).toContain('提醒已开 ›')
+    expect(card).toContain('remindSheetOpen')
+    // 3A: 记录区白卡 + 点击先弹只读详情抽屉 + 原件相册唯一入口
+    expect(list).toContain('vk-detail-sheet')
+    expect(list).toContain('vk-records__attach')
+    expect(list).not.toContain('补记以前打过的针')
+    // 4A & 轻核对台: 原图默认折叠 + 正常项紧凑单行 + 录入抽屉统一连录
+    expect(scan).toContain('photosOpen')
+    expect(scan).toContain('isRowExpanded')
+    expect(editor).toContain('保存并再记一针')
+    // 空壳近期安排压缩成单行轻入口
+    expect(timeline).toContain('vk-plan-bar')
   })
 })

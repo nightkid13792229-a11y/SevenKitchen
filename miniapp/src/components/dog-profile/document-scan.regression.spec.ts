@@ -321,7 +321,8 @@ describe('拍照录入 · 接线', () => {
     )
 
     expect(vaccine).toContain('<HealthDocumentScan')
-    expect(vaccine).toContain('document-type="VACCINE_BOOK"')
+    expect(vaccine).toContain('document-type="AUTO"')
+    expect(vaccine).toContain('entry-kind="vaccine"')
     // 疫苗侧把它**当识别服务用**：确认页是疫苗自己的 ScanConfirm（只有名称 + 日期两列）
     expect(vaccine).toContain('defer-confirm')
     expect(vaccine).toContain("import ScanConfirm from './ScanConfirm.vue'")
@@ -705,11 +706,11 @@ describe('选文档上传（PDF / Word，2026-10-08）', () => {
     )
 
     expect(records).toContain('async function startDocumentScan()')
-    expect(vaccine).toContain('function startAntibodyDocumentScan()')
+    expect(vaccine).toContain('function startDocumentScan()')
     expect(records).toContain("'从微信聊天选 PDF 文档（支持多份）'")
-    expect(page).toContain("'微信聊天 PDF 抗体报告（AI 识别）'")
+    expect(page).toContain("'从微信聊天选 PDF 文档'")
     expect(records).toContain('startDocumentScan')
-    expect(page).toContain('startAntibodyDocumentScan?.()')
+    expect(page).toContain('vaccineSectionRef.value?.startDocumentScan?.()')
   })
 })
 

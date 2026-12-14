@@ -198,17 +198,17 @@ export interface TastingPackRecipeInput {
  */
 export interface TastingPackPricingInput {
   recipes: TastingPackRecipeInput[];
-  /** 试吃倍率：成本 → 实收。例如 1.25 */
-  tastingMultiplier: number;
+  /** 试吃装目标利润率（毛利占最终商品售价的比例，不含运费），范围 [0, 1) */
+  targetMargin: number;
   globalConfig: GlobalConfig;
 }
 
 /**
  * 试吃装合并定价结果。
  *
- * 一次算两遍：
- * - `productPrice` = 成本 × 试吃倍率（实收）
- * - `listPrice`    = 成本 ÷ (1 − 目标利润率)（划线价，即"按正装口径买这么多要多少钱"）
+ * 与全局鲜食采用同一套「目标利润率」算价概念：
+ * - `productPrice` = 成本 ÷ (1 − targetMargin)
+ * - 运费按重量模板另计，不参与目标利润率计算
  */
 export interface TastingPackPricingResult {
   costIngredients: number;
@@ -217,7 +217,6 @@ export interface TastingPackPricingResult {
   costOverhead: number;
   totalProductCost: number;
   productPrice: number;
-  listPrice: number;
   totalNetFoodWeightG: number;
   rawInputWeightKg: number;
   totalPacks: number;
@@ -625,29 +624,27 @@ export class PricingService {
   }
 
   /**
-   * 试吃装合并定价（现做现货）
+   * 试吃装合并定价（目标利润率口径）
    *
    * 与鲜食单菜定价的区别：
    * 1. **多道菜合并**：原料成本逐菜相加；人工按各菜自己的 batchLaborHours 分别分摊后相加；
-   *    制造费用按总投料毛重算一次；包材把各菜袋规格合并后只算一次（否则会算 5 个冷链箱）。
+   *    制造费用按总投料毛重算一次；包材把各菜袋规格合并后只算一次（冷链箱按整套总净重算一次）。
    * 2. **豁免起订量**：试吃装本身就是小额尝鲜，不走 minOrderWeightG 校验。
-   * 3. **倍率口径**：实收 = 成本 × 试吃倍率（默认 1.25），而鲜食是 成本 ÷ (1 − 目标利润率)。
-   *    划线价按鲜食口径反算，用于页面上展示"立省多少"。
-   * 4. **不含运费**：与鲜食口径一致 —— 倍率只作用于商品成本，运费另行按重量模板计算。
-   *    （顶层设计文档第五节把运费写进了倍率公式，这里按现有系统的口径修正为"运费另计"。）
+   * 3. **目标利润率口径**：实收 = 成本 ÷ (1 − targetMargin)，不含划线价与立省概念。
+   * 4. **不含运费**：目标利润率只作用于商品成本，运费另行按重量模板计算。
    */
   async calculateTastingPackPrice(
     input: TastingPackPricingInput,
   ): Promise<TastingPackPricingResult> {
-    const { recipes, tastingMultiplier, globalConfig } = input;
+    const { recipes, targetMargin, globalConfig } = input;
 
     if (!Array.isArray(recipes) || recipes.length === 0) {
       throw new ValidationError('试吃装至少需要一道菜');
     }
 
-    if (!Number.isFinite(tastingMultiplier) || tastingMultiplier <= 0) {
+    if (!Number.isFinite(targetMargin) || targetMargin < 0 || targetMargin >= 1) {
       throw new ValidationError(
-        `试吃倍率必须为正数，当前值: ${tastingMultiplier}`,
+        `试吃装目标利润率必须在 [0, 1) 之间，当前值: ${targetMargin}`,
       );
     }
 
@@ -736,14 +733,8 @@ export class PricingService {
     const totalProductCost =
       costIngredients + costLabor + costOverhead + costPackaging;
 
-    // 实收：成本 × 试吃倍率
-    const productPrice = totalProductCost * tastingMultiplier;
-
-    // 划线价：按鲜食口径（成本 ÷ (1 − 目标利润率)）反算，用于展示"立省"
-    const listPrice =
-      globalConfig.targetMargin < 1
-        ? totalProductCost / (1 - globalConfig.targetMargin)
-        : totalProductCost;
+    // 实收：成本 ÷ (1 − 目标利润率)
+    const productPrice = totalProductCost / (1 - targetMargin);
 
     return {
       costIngredients,
@@ -752,7 +743,6 @@ export class PricingService {
       costOverhead,
       totalProductCost,
       productPrice,
-      listPrice,
       totalNetFoodWeightG,
       rawInputWeightKg,
       totalPacks,

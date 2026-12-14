@@ -1,16 +1,17 @@
 /**
  * 试吃装定价（应用层）
  *
- * 职责：把「数据库里的食谱」变成「定价服务能算的输入」，并给出**一套**试吃装的
- * 完整报价（商品价 + 运费），供三个场景复用：
- *   ① 后台配置试吃装时的实时试算
- *   ② 小程序商品详情页的实时价格
- *   ③ 备货生产单测算原料需求
+ * 职责：把「数据库里的食谱」变成「定价服务能算的输入」，并给出试吃装的完整报价
+ * （单套成本拆解 + 目标利润率推导售价 + 运费），供三个场景复用：
+ *   ① Web 后台「定价设置 → 试吃装」实时验算与「试吃装商品」配置页实时算价
+ *   ② 小程序试吃装列表/详情/结算页报价
+ *   ③ 40 袋自动/主动备货生产测算原料需求
  *
- * 口径说明（与鲜食对齐，不另造一套）：
- * - 原料算价与鲜食同一口径：最近一次采购价 → 原料创建价
- * - 倍率只作用于商品成本，运费按现有重量模板另计
- * - 起订量豁免：试吃装本身就是小额尝鲜，不走 minOrderWeightG 校验
+ * 口径说明：
+ * - 全系统唯一标准规格：每道食谱固定 1 袋 × 100g
+ * - 售价公式：商品售价 = ceil(单套总成本 ÷ (1 − targetMargin))
+ * - 运费不参与目标利润率计算，按重量模板另计
+ * - 豁免起订量校验，不产出划线价 / 立省金额 / 试吃倍率
  */
 
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
@@ -20,12 +21,18 @@ import {
   type RecipeItem as PricingRecipeItem,
   type TastingPackRecipeInput,
 } from '../../domain/pricing/pricing.service';
-import { applyPriceRounding } from '../../domain/pricing/price-rounding';
-import { IngredientType } from '../../domain/ingredient/enums';
+import {
+  applyPriceRounding,
+  PriceRoundingMode,
+} from '../../domain/pricing/price-rounding';
 import type { Ingredient } from '../../domain/ingredient/ingredient.entity';
 import { GlobalConfigService } from '../config/global-config.service';
 import { ShippingService } from '../shipping/shipping.service';
-import { TastingPackConfigService } from './tasting-pack-config.service';
+import {
+  TASTING_PACK_BAGS_PER_RECIPE,
+  TASTING_PACK_SPEC_G,
+  TastingPackConfigService,
+} from './tasting-pack-config.service';
 import { INGREDIENT_REPOSITORY } from '../ingredient/ingredient.service';
 import { RECIPE_REPOSITORY } from '../dog/dog.service';
 import {
@@ -36,23 +43,29 @@ import {
 /** 一道菜在试吃装里的规格 */
 export interface TastingPackRecipeSpec {
   recipeId: string;
-  /** 这道菜装几袋 */
+  /** 这道菜装几袋（试吃装固定 1 袋；备货测算时可传 40 袋） */
   packageCount: number;
-  /** 每袋多少克 */
+  /** 每袋多少克（试吃装固定 100g） */
   packageSpecG: number;
 }
 
 export interface TastingPackQuote {
-  /** 每套商品价（实收，已圆整） */
-  unitPrice: number;
-  /** 每套划线价（正装口径，已圆整） */
-  unitListPrice: number;
-  /** 实际用于定价的单套成本 */
+  /** 单套商品总成本（四项成本之和） */
   unitCost: number;
-  /** 按今天原料价重算的单套成本（与 unitCost 对比可看出批次成本偏离多少） */
-  liveUnitCost: number;
-  /** 本次定价用的成本基数 */
-  costBasis: 'MANUAL' | 'STOCK_BATCH' | 'LIVE';
+  /** 进位前理论单套售价 = unitCost / (1 - targetMargin) */
+  rawUnitPrice: number;
+  /** 每套商品价（实收，已按 priceRoundingMode 向上进位或手动覆盖） */
+  unitPrice: number;
+  /** 单套毛利 = unitPrice - unitCost */
+  unitProfit: number;
+  /** 实际毛利率 = (unitPrice - unitCost) / unitPrice（4 位小数） */
+  actualMarginRate: number;
+  /** 本次使用的目标利润率 */
+  targetMargin: number;
+  /** 本次使用的取整规则 */
+  priceRoundingMode: PriceRoundingMode;
+  /** 是否使用了手动指定售价 */
+  isManualPrice: boolean;
   sets: number;
   amountProduct: number;
   amountShipping: number;
@@ -75,12 +88,6 @@ export interface TastingPackQuote {
     costOverhead: number;
     totalProductCost: number;
   };
-  /** 本次报价用的参数快照，便于后台核对"为什么是这个价" */
-  pricingParams: {
-    tastingMultiplier: number;
-    priceRoundingMode: string;
-    targetMargin: number;
-  };
 }
 
 @Injectable()
@@ -101,19 +108,6 @@ export class TastingPackPricingService {
     },
   ) {}
 
-  /**
-   * 把食谱 id + 规格，组装成定价服务能算的输入。
-   *
-   * 注意：这里**不**走订单里那套"补剂采购替代品"逻辑 ——
-   * 试吃装是我们自己做、自己卖，用哪个品牌的补剂由我们自己定，
-   * 不是顾客在 DIY 单里挑的。
-   */
-  /**
-   * 加载一套菜的"原始素材"：食谱本身 + 原料映射 + 制备方法映射。
-   *
-   * 定价只要最后那个可直接计算的形状；**备货生产**还需要原始食谱
-   * （要产出生产用的配方快照），因此把加载单独抽出来，两条路共用一份实现。
-   */
   async loadPackContext(params: {
     specs: TastingPackRecipeSpec[];
   }): Promise<
@@ -144,7 +138,6 @@ export class TastingPackPricingService {
       );
     }
 
-    // 一次性把所有菜的原料取出来，避免 N 次查询
     const allIngredientIds = Array.from(
       new Set(
         recipes.flatMap((recipe) =>
@@ -158,9 +151,6 @@ export class TastingPackPricingService {
     const catalogById = new Map(
       ingredients.map((ingredient) => [ingredient.id, ingredient]),
     );
-
-    // 与鲜食同一算价口径（2026-11-06 单一来源改造）：直接用档案价，
-    // 不再在读时重新推导「最近采购价 → 创建价」。
 
     const prepMethodMap = await this.loadPreparationMethodNameMap(
       recipes.flatMap((recipe) =>
@@ -189,7 +179,6 @@ export class TastingPackPricingService {
     });
   }
 
-  /** 定价输入：把上面的原始素材转成定价服务能算的形状 */
   async buildPackRecipes(params: {
     specs: TastingPackRecipeSpec[];
   }): Promise<TastingPackRecipeInput[]> {
@@ -219,7 +208,7 @@ export class TastingPackPricingService {
 
       return {
         recipe: {
-          id: recipe.id,
+          id: recipe.recipeId ?? recipe.id,
           name: recipe.name,
           productionLossRate: recipe.productionLossRate,
           batchLaborHours: recipe.batchLaborHours || 2.0,
@@ -230,83 +219,72 @@ export class TastingPackPricingService {
       };
     });
   }
+
   /**
-   * 一套试吃装的报价（含运费）。
-   *
-   * `sets` 只影响乘数，不影响单价口径：
-   * 单价始终按"一套"算，买 N 套 = 单价 × N，运费按 N 套的总重算。
+   * 试吃装报价（固定 1 袋 × 100g 口径，按目标利润率算价 + 重量运费模板）。
    */
   async quote(params: {
     specs: TastingPackRecipeSpec[];
     sets?: number;
     /** 商品手动定价覆盖（后台按商品设置）；有值时跳过自动算价 */
     manualUnitPrice?: number | null;
-    /**
-     * 库存批次的加权平均单套成本。
-     *
-     * 现货的售价应该按**仓库里那批货的实际成本**算，而不是按今天的原料价 ——
-     * 卖的是早先做好的货，原料价波动不该让毛利凭空蒸发。
-     * 传了就优先用它；没传（例如还没有库存、只是上架前预览）才回退到实时成本。
-     */
-    stockUnitCost?: number | null;
+    /** 后台实时验算时临时覆盖目标利润率（不落库） */
+    targetMarginOverride?: number | null;
+    /** 后台实时验算时临时覆盖取整方式（不落库） */
+    priceRoundingModeOverride?: PriceRoundingMode | null;
   }): Promise<TastingPackQuote> {
     const sets = this.normalizeSets(params.sets);
+    const normalizedSpecs: TastingPackRecipeSpec[] = params.specs.map((spec) => ({
+      recipeId: spec.recipeId,
+      packageCount: TASTING_PACK_BAGS_PER_RECIPE,
+      packageSpecG: TASTING_PACK_SPEC_G,
+    }));
 
     const [packRecipes, globalConfig, packConfig] = await Promise.all([
-      this.buildPackRecipes({ specs: params.specs }),
+      this.buildPackRecipes({ specs: normalizedSpecs }),
       this.globalConfigService.getGlobalConfig(),
       this.tastingPackConfigService.getConfig(),
     ]);
 
+    const targetMargin =
+      typeof params.targetMarginOverride === 'number' &&
+      Number.isFinite(params.targetMarginOverride) &&
+      params.targetMarginOverride >= 0 &&
+      params.targetMarginOverride <= 0.7
+        ? params.targetMarginOverride
+        : packConfig.targetMargin;
+    const roundingMode =
+      params.priceRoundingModeOverride ?? packConfig.priceRoundingMode;
+
     const pricing = await this.pricingService.calculateTastingPackPrice({
       recipes: packRecipes,
-      tastingMultiplier: packConfig.tastingMultiplier,
+      targetMargin,
       globalConfig,
     });
 
-    const roundingMode = packConfig.priceRoundingMode;
     const manualUnitPrice =
       typeof params.manualUnitPrice === 'number' &&
       Number.isFinite(params.manualUnitPrice) &&
       params.manualUnitPrice > 0
-        ? params.manualUnitPrice
+        ? this.roundMoney(params.manualUnitPrice)
         : null;
 
-    const stockUnitCost =
-      typeof params.stockUnitCost === 'number' &&
-      Number.isFinite(params.stockUnitCost) &&
-      params.stockUnitCost > 0
-        ? params.stockUnitCost
-        : null;
-
-    // 定价用的成本基数：有库存批次成本就用批次成本，否则用实时成本
-    const liveUnitCost = pricing.totalProductCost;
-    const effectiveUnitCost = stockUnitCost ?? liveUnitCost;
-    const costBasis: TastingPackQuote['costBasis'] = manualUnitPrice
-      ? 'MANUAL'
-      : stockUnitCost
-        ? 'STOCK_BATCH'
-        : 'LIVE';
-
+    const unitCost = this.roundMoney(pricing.totalProductCost);
+    const rawUnitPrice = this.roundMoney(
+      pricing.totalProductCost / (1 - targetMargin),
+    );
     const autoUnitPrice = applyPriceRounding(
-      effectiveUnitCost * packConfig.tastingMultiplier,
+      pricing.totalProductCost / (1 - targetMargin),
       roundingMode,
     );
     const unitPrice = manualUnitPrice ?? autoUnitPrice;
-    // 划线价按同一成本基数、用鲜食口径反算，保证"立省"是真实的
-    const unitListPrice = Math.max(
-      applyPriceRounding(
-        globalConfig.targetMargin < 1
-          ? effectiveUnitCost / (1 - globalConfig.targetMargin)
-          : effectiveUnitCost,
-        roundingMode,
-      ),
-      unitPrice,
-    );
+    const unitProfit = this.roundMoney(unitPrice - unitCost);
+    const actualMarginRate =
+      unitPrice > 0
+        ? Math.round(((unitPrice - unitCost) / unitPrice) * 10000) / 10000
+        : 0;
 
     const amountProduct = this.roundMoney(unitPrice * sets);
-
-    // 运费：按 N 套的总重（净重 + 包材重量）套现有重量模板
     const totalWeightWithPackagingG =
       (pricing.totalNetFoodWeightG + (pricing.weightPackagingG || 0)) * sets;
 
@@ -319,19 +297,18 @@ export class TastingPackPricingService {
         });
       amountShipping = shippingResult.amountShipping;
     } catch (error) {
-      // ⚠️ 与鲜食不同：尝鲜装报价不阻塞，运费记 0 并留痕。
-      // 2026-11-07 起鲜食下单已改为"运费算不出来就报错"，这里仍是静默免运费；
-      // 模板配置错时会少收运费，待产品确认是否一并改成报错（故意先保持原行为）。
       console.error('[TastingPackPricing] 运费计算失败:', error);
     }
 
     return {
+      unitCost,
+      rawUnitPrice,
       unitPrice,
-      unitListPrice,
-      unitCost: this.roundMoney(effectiveUnitCost),
-      /** 按今天原料价重算的成本（用于对比：批次成本与当前成本差多少） */
-      liveUnitCost: this.roundMoney(liveUnitCost),
-      costBasis,
+      unitProfit,
+      actualMarginRate,
+      targetMargin,
+      priceRoundingMode: roundingMode,
+      isManualPrice: manualUnitPrice !== null,
       sets,
       amountProduct,
       amountShipping,
@@ -339,19 +316,14 @@ export class TastingPackPricingService {
       totalNetFoodWeightG: pricing.totalNetFoodWeightG * sets,
       totalPacks: pricing.totalPacks * sets,
       totalWeightWithPackagingG,
-      perRecipe: pricing.perRecipe.map((entry) => {
-        const spec = params.specs.find(
-          (item) => item.recipeId === entry.recipeId,
-        );
-        return {
-          recipeId: entry.recipeId,
-          recipeName: entry.recipeName,
-          packageCount: entry.packageCount,
-          packageSpecG: entry.packageSpecG,
-          netWeightG: entry.totalNetFoodWeightG * sets,
-          costIngredients: this.roundMoney(entry.costIngredients * sets),
-        };
-      }),
+      perRecipe: pricing.perRecipe.map((entry) => ({
+        recipeId: entry.recipeId,
+        recipeName: entry.recipeName,
+        packageCount: entry.packageCount,
+        packageSpecG: entry.packageSpecG,
+        netWeightG: entry.totalNetFoodWeightG * sets,
+        costIngredients: this.roundMoney(entry.costIngredients * sets),
+      })),
       costBreakdown: {
         costIngredients: this.roundMoney(pricing.costIngredients * sets),
         costPackaging: this.roundMoney(pricing.costPackaging * sets),
@@ -359,20 +331,11 @@ export class TastingPackPricingService {
         costOverhead: this.roundMoney(pricing.costOverhead * sets),
         totalProductCost: this.roundMoney(pricing.totalProductCost * sets),
       },
-      pricingParams: {
-        tastingMultiplier: packConfig.tastingMultiplier,
-        priceRoundingMode: roundingMode,
-        targetMargin: globalConfig.targetMargin,
-      },
     };
   }
 
   /**
-   * 备货用料测算：做 N 套需要哪些原料、各多少。
-   *
-   * 返回的 `ingredientDetails` 与订单的
-   * `pricingBreakdownSnapshot.ingredientDetails` **同构**，
-   * 这样现有采购清单生成逻辑可以原样复用，不必为备货另写一套。
+   * 备货用料测算：做 N 套（或单食谱 40 袋 × 100g）需要哪些原料、各多少。
    */
   async buildStockRequirement(params: {
     specs: TastingPackRecipeSpec[];
@@ -400,7 +363,7 @@ export class TastingPackPricingService {
 
     const pricing = await this.pricingService.calculateTastingPackPrice({
       recipes: packRecipes,
-      tastingMultiplier: packConfig.tastingMultiplier,
+      targetMargin: packConfig.targetMargin,
       globalConfig,
     });
 
@@ -408,7 +371,6 @@ export class TastingPackPricingService {
       sets,
       totalNetFoodWeightG: pricing.totalNetFoodWeightG * sets,
       totalPacks: pricing.totalPacks * sets,
-      // 备货按"套数"整体放大用量；采购清单读的是 amount / purchaseAmount
       ingredientDetails: pricing.ingredientDetails.map((detail) => ({
         ...detail,
         amount: detail.amount * sets,

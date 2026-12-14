@@ -1,38 +1,58 @@
 /**
  * 试吃装商品（目录）
  *
- * 后台在这里组货：挑哪几道菜、什么规格、上不上架、要不要手动定价。
- * 顾客端拿到的是"上架商品 + 实时可售套数 + 实时价格"。
- *
- * 两条必须守住的规则：
- *   1. **只能选已公开的食谱**。私有定制食谱属于某位顾客，
- *      一旦被组进对外售卖的商品，就是把顾客的定制配方卖给别人。
- *   2. **价格不在商品上写死**（除非运营手动覆盖）：按「库存批次成本 × 试吃倍率」实时算，
- *      这样原料涨价不会让已做好的库存凭空少赚。
+ * 规则：
+ * 1. 仅允许选择 status = PUBLIC 的公开食谱最新版本（严禁选入 PRIVATE_CUSTOM 或 DRAFT）。
+ * 2. 全系统唯一标准规格：每道食谱固定 1 袋 × 100g（忽略调用方传入的旧规格字段）。
+ * 3. 顾客端极简无噪音：不返回 unitListPrice / availableSets / soldOut，仅返回实时算出的
+ *    unitPrice、estimatedShippingDate 与 isShipsToday，且 0 库存照常下单（后台自动排产 40 袋）。
  */
 
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
-import { Inject, Optional } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import type { IOrderPricingSnapshotRepository } from '../../domain/order-pricing-snapshot/order-pricing-snapshot.repository.interface';
 import {
   buildTastingPackOrderSnapshot,
   TASTING_PACK_SNAPSHOT_KIND,
 } from './tasting-pack-snapshot';
-import { randomBytes } from 'crypto';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { RECIPE_REPOSITORY } from '../dog/dog.service';
-import { TastingPackConfigService } from './tasting-pack-config.service';
-import { TastingPackStockService } from './tasting-pack-stock.service';
+import {
+  TASTING_PACK_BAGS_PER_RECIPE,
+  TASTING_PACK_MAX_SETS_PER_ORDER,
+  TASTING_PACK_SPEC_G,
+  TastingPackConfigService,
+} from './tasting-pack-config.service';
 import {
   TastingPackPricingService,
   type TastingPackQuote,
 } from './tasting-pack-pricing.service';
+
+export const TASTING_PACK_SHIPPING_ESTIMATOR =
+  'TASTING_PACK_SHIPPING_ESTIMATOR';
+
+export interface TastingPackShippingEstimate {
+  estimatedShippingDate: string;
+  isShipsToday: boolean;
+  hasStockShortfall: boolean;
+  targetProductionDate: Date | null;
+}
+
+export interface TastingPackShippingEstimatorPort {
+  computeSmartShippingEstimate(params: {
+    recipeIds: string[];
+    sets: number;
+    now?: Date;
+  }): Promise<TastingPackShippingEstimate>;
+}
 
 export interface TastingPackItemInput {
   recipeId: string;
@@ -44,10 +64,11 @@ export interface UpsertTastingPackDto {
   subtitle?: string | null;
   coverImageUrl?: string | null;
   detailImages?: unknown;
+  /** 兼容旧入参但应用层强制锁定为 1 */
   bagsPerRecipe?: number;
+  /** 兼容旧入参但应用层强制锁定为 100 */
   packSpecG?: number;
   manualPrice?: number | null;
-  maxSetsOverride?: number | null;
   sortOrder?: number;
   items: TastingPackItemInput[];
 }
@@ -59,6 +80,9 @@ export interface TastingPackItemView {
   name: string;
   coverImageUrl: string | null;
   sellingPoint: string | null;
+  mainIngredientsSummary: string | null;
+  energyDensityKcalPerKg: number | null;
+  nutritionStandard: string | null;
 }
 
 export interface TastingPackAdminView {
@@ -72,7 +96,6 @@ export interface TastingPackAdminView {
   bagsPerRecipe: number;
   packSpecG: number;
   manualPrice: number | null;
-  maxSetsOverride: number | null;
   sortOrder: number;
   totalNetWeightG: number;
   totalPacks: number;
@@ -82,16 +105,14 @@ export interface TastingPackAdminView {
 }
 
 export interface TastingPackShelfView extends TastingPackAdminView {
-  /** 可售套数 */
-  availableSets: number;
-  /** 单次限购（已算上商品级覆盖） */
+  /** 单次购买内部防误触上限（固定 10 套） */
   maxSetsPerOrder: number;
-  /** 一套实收 */
+  /** 一套商品实收价（不含运费） */
   unitPrice: number;
-  /** 一套划线价 */
-  unitListPrice: number;
-  /** 库存不足时仍展示商品，但顾客不能下单 */
-  soldOut: boolean;
+  /** 预计发货日期（YYYY-MM-DD） */
+  estimatedShippingDate: string;
+  /** 是否今日发货（仅用于前端展示「预计 X月X日（今日）发货」） */
+  isShipsToday: boolean;
 }
 
 const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -104,13 +125,15 @@ export class TastingPackService {
     private readonly prisma: PrismaService,
     private readonly configService: TastingPackConfigService,
     private readonly pricingService: TastingPackPricingService,
-    private readonly stockService: TastingPackStockService,
     @Inject(RECIPE_REPOSITORY)
     private readonly recipeRepository: {
       findLatestPublicById(id: string): Promise<any>;
     },
     @Inject('IOrderPricingSnapshotRepository')
     private readonly pricingSnapshotRepository: IOrderPricingSnapshotRepository,
+    @Optional()
+    @Inject(TASTING_PACK_SHIPPING_ESTIMATOR)
+    private readonly shippingEstimator?: TastingPackShippingEstimatorPort,
   ) {}
 
   // ==========================================================
@@ -142,7 +165,6 @@ export class TastingPackService {
   ): Promise<TastingPackAdminView> {
     this.assertUpsertDto(dto);
     const itemSnapshots = await this.buildItemSnapshots(dto.items);
-    const config = await this.configService.getConfig();
 
     const pack = await this.prisma.tastingPack.create({
       data: {
@@ -152,10 +174,10 @@ export class TastingPackService {
         coverImageUrl: dto.coverImageUrl || null,
         detailImages: (dto.detailImages ?? null) as any,
         status: 'DRAFT',
-        bagsPerRecipe: dto.bagsPerRecipe ?? config.defaultBagsPerRecipe,
-        packSpecG: dto.packSpecG ?? config.defaultPackSpecG,
+        bagsPerRecipe: TASTING_PACK_BAGS_PER_RECIPE,
+        packSpecG: TASTING_PACK_SPEC_G,
         manualPrice: this.toDecimalOrNull(dto.manualPrice),
-        maxSetsOverride: dto.maxSetsOverride ?? null,
+        maxSetsOverride: null,
         sortOrder: dto.sortOrder ?? 0,
         createdById: operatorId ?? null,
         items: {
@@ -186,7 +208,6 @@ export class TastingPackService {
     const itemSnapshots = await this.buildItemSnapshots(dto.items);
 
     const pack = await this.prisma.$transaction(async (tx) => {
-      // 菜品是「整体替换」语义：传什么就是什么，避免残留上一版的道数
       await tx.tastingPackItem.deleteMany({ where: { tastingPackId: id } });
       await tx.tastingPackItem.createMany({
         data: itemSnapshots.map((item, index) => ({
@@ -204,10 +225,10 @@ export class TastingPackService {
           subtitle: dto.subtitle?.trim() || null,
           coverImageUrl: dto.coverImageUrl || null,
           detailImages: (dto.detailImages ?? null) as any,
-          bagsPerRecipe: dto.bagsPerRecipe ?? existing.bagsPerRecipe,
-          packSpecG: dto.packSpecG ?? existing.packSpecG,
+          bagsPerRecipe: TASTING_PACK_BAGS_PER_RECIPE,
+          packSpecG: TASTING_PACK_SPEC_G,
           manualPrice: this.toDecimalOrNull(dto.manualPrice),
-          maxSetsOverride: dto.maxSetsOverride ?? null,
+          maxSetsOverride: null,
           sortOrder: dto.sortOrder ?? existing.sortOrder,
         },
         include: { items: { orderBy: { sortOrder: 'asc' } } },
@@ -247,26 +268,20 @@ export class TastingPackService {
     return this.toAdminView(updated);
   }
 
-  /**
-   * 删除商品。
-   *
-   * 有库存或有过流水就不允许删 —— 历史台账不能凭空消失，
-   * 这种情况应该下架而不是删除。
-   */
   async remove(id: string): Promise<void> {
     const batchCount = await this.prisma.tastingPackStockBatch.count({
       where: { tastingPackId: id },
     });
     if (batchCount > 0) {
       throw new ConflictException(
-        '该试吃装已有库存批次记录，不能删除。请改为「下架」',
+        '该试吃装已有历史库存批次记录，不能删除。请改为「下架」',
       );
     }
     await this.prisma.tastingPack.delete({ where: { id } });
     this.logger.warn(`[TastingPack] 删除试吃装 ${id}`);
   }
 
-  /** 后台试算：这套菜按当前库存成本卖多少钱 */
+  /** 后台试算：这套菜按当前目标利润率算出的成本明细与售价 */
   async quoteForPack(id: string, sets = 1): Promise<TastingPackQuote> {
     const pack = await this.loadPackWithItems(id);
     return this.buildQuote(pack, sets);
@@ -276,7 +291,6 @@ export class TastingPackService {
   // 顾客端
   // ==========================================================
 
-  /** 上架商品列表（含实时价格与可售套数） */
   async listShelf(): Promise<TastingPackShelfView[]> {
     const packs = await this.prisma.tastingPack.findMany({
       where: { status: 'ACTIVE' },
@@ -291,7 +305,6 @@ export class TastingPackService {
     return result;
   }
 
-  /** 单个上架商品（按 id 或面客 code 都能查） */
   async getShelfItem(idOrCode: string): Promise<TastingPackShelfView> {
     const pack = await this.prisma.tastingPack.findFirst({
       where: {
@@ -307,13 +320,8 @@ export class TastingPackService {
   }
 
   /**
-   * 生成购买报价（下单前的最后一步）
-   *
-   * 做三件事：
-   *   1. 再确认一次商品可买（在架 / 没超限购 / 有货）
-   *   2. 按当前库存批次成本实时算价
-   *   3. 把价格写进**价格快照**并把快照 ID 交给前端 ——
-   *      下单时只认这个快照，前端改不了价（沿用鲜食的防篡改机制）
+   * 生成购买报价（下单前最后一步，锁定 15 分钟价格与预计发货日快照）。
+   * 无论库存是否充足都允许报价与下单，绝不因 0 库存阻断顾客。
    */
   async createPurchaseQuote(params: {
     idOrCode: string;
@@ -324,23 +332,26 @@ export class TastingPackService {
     snapshotId: string;
     sets: number;
     unitPrice: number;
-    unitListPrice: number;
     amountProduct: number;
     amountShipping: number;
     amountTotal: number;
-    availableSets: number;
     maxSetsPerOrder: number;
+    estimatedShippingDate: string;
+    isShipsToday: boolean;
   }> {
     const shelfItem = await this.getShelfItem(params.idOrCode);
 
-    const { pack, availableSets, maxSetsPerOrder } =
-      await this.assertPurchasable({
-        tastingPackId: shelfItem.id,
-        sets: params.sets,
-      });
+    const { pack, maxSetsPerOrder } = await this.assertPurchasable({
+      tastingPackId: shelfItem.id,
+      sets: params.sets,
+    });
 
     const sets = Number(params.sets);
-    const quote = await this.buildQuote(pack, sets);
+    const recipeIds = pack.items.map((item: any) => item.recipeId);
+    const [quote, shippingEstimate] = await Promise.all([
+      this.buildQuote(pack, sets),
+      this.estimateShipping(recipeIds, sets),
+    ]);
 
     const snapshot = await this.pricingSnapshotRepository.create({
       customerId: params.customerId,
@@ -355,20 +366,19 @@ export class TastingPackService {
         amountShipping: quote.amountShipping,
         amountTotal: quote.amountTotal,
         unitPrice: quote.unitPrice,
-        unitListPrice: quote.unitListPrice,
         unitCost: quote.unitCost,
-        costBasis: quote.costBasis,
         costBreakdown: quote.costBreakdown,
+        estimatedShippingDate: shippingEstimate.estimatedShippingDate,
+        isShipsToday: shippingEstimate.isShipsToday,
         packSnapshot: buildTastingPackOrderSnapshot({
           id: pack.id,
           code: pack.code,
           name: pack.name,
-          bagsPerRecipe: pack.bagsPerRecipe,
-          packSpecG: pack.packSpecG,
+          bagsPerRecipe: TASTING_PACK_BAGS_PER_RECIPE,
+          packSpecG: TASTING_PACK_SPEC_G,
           items: pack.items as any,
         }),
       },
-      // 与鲜食一致：15 分钟有效
       expiresAt: new Date(Date.now() + 15 * 60 * 1000),
     });
 
@@ -376,24 +386,20 @@ export class TastingPackService {
       snapshotId: snapshot.id,
       sets,
       unitPrice: quote.unitPrice,
-      unitListPrice: quote.unitListPrice,
       amountProduct: quote.amountProduct,
       amountShipping: quote.amountShipping,
       amountTotal: quote.amountTotal,
-      availableSets,
       maxSetsPerOrder,
-      // 刻意不回传 unitCost / costBasis：
-      // 顾客不需要知道我们的成本，也不需要知道我们按哪个口径定价。
-      // 后台要看这些数字，走 /admin/tasting-pack/packs。
+      estimatedShippingDate: shippingEstimate.estimatedShippingDate,
+      isShipsToday: shippingEstimate.isShipsToday,
     };
   }
 
-
-  /** 下单前的库存与限购校验（第 3 批下单链路调用） */
+  /** 下单前校验：仅校验在架状态与内部 10 套防误触上限（不再拦截 0 库存） */
   async assertPurchasable(params: {
     tastingPackId: string;
     sets: number;
-  }): Promise<{ pack: any; availableSets: number; maxSetsPerOrder: number }> {
+  }): Promise<{ pack: any; maxSetsPerOrder: number }> {
     const pack = await this.prisma.tastingPack.findUnique({
       where: { id: params.tastingPackId },
       include: { items: { orderBy: { sortOrder: 'asc' } } },
@@ -413,36 +419,24 @@ export class TastingPackService {
       throw new BadRequestException('购买套数必须是大于 0 的整数');
     }
 
-    const config = await this.configService.getConfig();
-    const maxSetsPerOrder = pack.maxSetsOverride ?? config.maxSetsPerOrder;
+    const maxSetsPerOrder = TASTING_PACK_MAX_SETS_PER_ORDER;
     if (sets > maxSetsPerOrder) {
       throw new BadRequestException(
         `试吃装单次最多购买 ${maxSetsPerOrder} 套`,
       );
     }
 
-    const availableSets = await this.stockService.getAvailableSets(pack.id);
-    if (availableSets < sets) {
-      throw new ConflictException(
-        availableSets === 0
-          ? '试吃装已售罄，请稍后再来'
-          : `试吃装库存不足，当前只剩 ${availableSets} 套`,
-      );
-    }
-
-    return { pack, availableSets, maxSetsPerOrder };
+    return { pack, maxSetsPerOrder };
   }
 
-  /** 把商品转成定价服务的输入规格 */
+  /** 把商品转成定价服务的输入规格（固定 1 袋 × 100g） */
   buildSpecs(pack: {
-    bagsPerRecipe: number;
-    packSpecG: number;
     items: Array<{ recipeId: string }>;
   }): Array<{ recipeId: string; packageCount: number; packageSpecG: number }> {
     return pack.items.map((item) => ({
       recipeId: item.recipeId,
-      packageCount: pack.bagsPerRecipe,
-      packageSpecG: pack.packSpecG,
+      packageCount: TASTING_PACK_BAGS_PER_RECIPE,
+      packageSpecG: TASTING_PACK_SPEC_G,
     }));
   }
 
@@ -464,23 +458,11 @@ export class TastingPackService {
   private async buildQuote(
     pack: {
       id: string;
-      bagsPerRecipe: number;
-      packSpecG: number;
       manualPrice: unknown;
       items: Array<{ recipeId: string }>;
     },
     sets: number,
   ): Promise<TastingPackQuote> {
-    // 按后台选的口径决定成本基数：
-    //   LIVE        → 传 null，定价服务会把每道菜按**今天的原料价**重算一遍
-    //   STOCK_BATCH → 传库存加权成本，卖的是早先做好的货就按那批的实际成本定价
-    // 顺手少查一次库：按今日原料价时根本不需要库存成本
-    const config = await this.configService.getConfig();
-    const stockUnitCost =
-      config.costBasisMode === 'STOCK_BATCH'
-        ? await this.stockService.getWeightedUnitCost(pack.id)
-        : null;
-
     return this.pricingService.quote({
       specs: this.buildSpecs(pack),
       sets,
@@ -488,25 +470,42 @@ export class TastingPackService {
         pack.manualPrice === null || pack.manualPrice === undefined
           ? null
           : Number(pack.manualPrice),
-      stockUnitCost,
     });
   }
 
+  private async estimateShipping(
+    recipeIds: string[],
+    sets: number,
+  ): Promise<TastingPackShippingEstimate> {
+    if (this.shippingEstimator) {
+      return this.shippingEstimator.computeSmartShippingEstimate({
+        recipeIds,
+        sets,
+      });
+    }
+    const now = new Date();
+    const fallback = new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000);
+    return {
+      estimatedShippingDate: fallback.toISOString().slice(0, 10),
+      isShipsToday: false,
+      hasStockShortfall: true,
+      targetProductionDate: null,
+    };
+  }
+
   private async toShelfView(pack: any): Promise<TastingPackShelfView> {
-    const [availableSets, quote] = await Promise.all([
-      this.stockService.getAvailableSets(pack.id),
+    const recipeIds = (pack.items ?? []).map((item: any) => item.recipeId);
+    const [quote, shippingEstimate] = await Promise.all([
       this.buildQuote(pack, 1),
+      this.estimateShipping(recipeIds, 1),
     ]);
-    const config = await this.configService.getConfig();
 
     return {
       ...this.toAdminView(pack),
-      availableSets,
-      maxSetsPerOrder: pack.maxSetsOverride ?? config.maxSetsPerOrder,
+      maxSetsPerOrder: TASTING_PACK_MAX_SETS_PER_ORDER,
       unitPrice: quote.unitPrice,
-      unitListPrice: quote.unitListPrice,
-      // 顾客端不暴露我们的成本口径；后台看这些数字走 /admin/tasting-pack/packs
-      soldOut: availableSets <= 0,
+      estimatedShippingDate: shippingEstimate.estimatedShippingDate,
+      isShipsToday: shippingEstimate.isShipsToday,
     };
   }
 
@@ -520,28 +519,35 @@ export class TastingPackService {
         name: snapshot.name ?? '未知食谱',
         coverImageUrl: snapshot.coverImageUrl ?? null,
         sellingPoint: snapshot.sellingPoint ?? null,
+        mainIngredientsSummary: snapshot.mainIngredientsSummary ?? null,
+        energyDensityKcalPerKg:
+          typeof snapshot.energyDensityKcalPerKg === 'number'
+            ? snapshot.energyDensityKcalPerKg
+            : null,
+        nutritionStandard: snapshot.nutritionStandard ?? null,
       };
     });
 
-    const totalPacks = items.length * pack.bagsPerRecipe;
+    const bagsPerRecipe = TASTING_PACK_BAGS_PER_RECIPE;
+    const packSpecG = TASTING_PACK_SPEC_G;
+    const totalPacks = items.length * bagsPerRecipe;
 
     return {
       id: pack.id,
       code: pack.code,
       name: pack.name,
-      subtitle: pack.subtitle,
-      coverImageUrl: pack.coverImageUrl,
+      subtitle: pack.subtitle ?? null,
+      coverImageUrl: pack.coverImageUrl ?? null,
       detailImages: pack.detailImages ?? null,
       status: pack.status,
-      bagsPerRecipe: pack.bagsPerRecipe,
-      packSpecG: pack.packSpecG,
+      bagsPerRecipe,
+      packSpecG,
       manualPrice:
         pack.manualPrice === null || pack.manualPrice === undefined
           ? null
           : Number(pack.manualPrice),
-      maxSetsOverride: pack.maxSetsOverride ?? null,
-      sortOrder: pack.sortOrder,
-      totalNetWeightG: totalPacks * pack.packSpecG,
+      sortOrder: pack.sortOrder ?? 0,
+      totalNetWeightG: totalPacks * packSpecG,
       totalPacks,
       items,
       createdAt: pack.createdAt.toISOString(),
@@ -560,7 +566,6 @@ export class TastingPackService {
       throw new BadRequestException('试吃装至少要配一道菜');
     }
     if (dto.items.length > 12) {
-      // 上限 12 是防呆：再多就不叫试吃装了，分装与本钱也算不过来
       throw new BadRequestException('试吃装最多配 12 道菜');
     }
 
@@ -572,55 +577,18 @@ export class TastingPackService {
       throw new BadRequestException('同一道菜不能重复配置');
     }
 
-    if (dto.bagsPerRecipe !== undefined) {
-      if (
-        !Number.isInteger(dto.bagsPerRecipe) ||
-        dto.bagsPerRecipe < 1 ||
-        dto.bagsPerRecipe > 20
-      ) {
-        throw new BadRequestException('每道菜袋数必须是 1~20 的整数');
-      }
-    }
-    if (dto.packSpecG !== undefined) {
-      if (
-        !Number.isInteger(dto.packSpecG) ||
-        dto.packSpecG < 10 ||
-        dto.packSpecG > 1000
-      ) {
-        throw new BadRequestException('每袋克重必须是 10~1000 的整数');
-      }
-    }
     if (dto.manualPrice !== undefined && dto.manualPrice !== null) {
       const price = Number(dto.manualPrice);
       if (!Number.isFinite(price) || price <= 0) {
         throw new BadRequestException('手动定价必须大于 0');
       }
     }
-    if (dto.maxSetsOverride !== undefined && dto.maxSetsOverride !== null) {
-      if (
-        !Number.isInteger(dto.maxSetsOverride) ||
-        dto.maxSetsOverride < 1 ||
-        dto.maxSetsOverride > 50
-      ) {
-        throw new BadRequestException('单次限购必须是 1~50 的整数');
-      }
-    }
   }
 
-  /**
-   * 生成菜品展示快照。
-   *
-   * ⚠️ 只允许**已公开**的食谱，且取**已公开的最新版本**：
-   *
-   * 1. 私有定制食谱属于某位顾客，组进对外售卖的商品等于把顾客的定制配方卖给别人；
-   * 2. `findById` 取的是最新版本，可能是还没发布的草稿修订版 ——
-   *    它的菜名还带着"修订"字样、配方也可能没定稿，拿它做展示快照是错的。
-   */
   private async buildItemSnapshots(
     items: TastingPackItemInput[],
   ): Promise<Array<{ recipeId: string; snapshot: Record<string, any> }>> {
-    const snapshots: Array<{ recipeId: string; snapshot: Record<string, any> }> =
-      [];
+    const loadedRecipes: Array<{ recipeId: string; recipe: any }> = [];
 
     for (const item of items) {
       const recipe = await this.recipeRepository.findLatestPublicById(
@@ -631,21 +599,69 @@ export class TastingPackService {
           `食谱 ${item.recipeId} 没有已公开的版本，不能组进对外售卖的试吃装`,
         );
       }
+      loadedRecipes.push({ recipeId: item.recipeId, recipe });
+    }
 
-      snapshots.push({
-        recipeId: item.recipeId,
+    const ingredientIds = Array.from(
+      new Set(
+        loadedRecipes.flatMap(({ recipe }) =>
+          (recipe.items ?? [])
+            .map((ri: any) => ri.ingredientId)
+            .filter(Boolean),
+        ),
+      ),
+    );
+
+    const ingredientMap = new Map<string, { name: string; type: string }>();
+    if (ingredientIds.length > 0 && this.prisma.ingredient?.findMany) {
+      const rows = await this.prisma.ingredient.findMany({
+        where: { id: { in: ingredientIds } },
+        select: { id: true, name: true, type: true },
+      });
+      for (const row of rows) {
+        ingredientMap.set(row.id, { name: row.name, type: row.type });
+      }
+    }
+
+    return loadedRecipes.map(({ recipeId, recipe }) => {
+      const foodIngredients = (recipe.items ?? [])
+        .map((ri: any) => {
+          const meta = ingredientMap.get(ri.ingredientId);
+          return {
+            name: meta?.name ?? ri.ingredientName ?? null,
+            type: meta?.type ?? ri.ingredientType ?? 'FOOD',
+            ratio: Number(ri.ratioPercent ?? ri.exampleWeight ?? 0),
+          };
+        })
+        .filter((entry: any) => entry.name && entry.type === 'FOOD')
+        .sort((a: any, b: any) => b.ratio - a.ratio);
+
+      const mainIngredientsSummary =
+        foodIngredients.length > 0
+          ? foodIngredients
+              .slice(0, 5)
+              .map((entry: any) => entry.name)
+              .join('、')
+          : null;
+
+      return {
+        recipeId,
         snapshot: {
           recipeId: recipe.recipeId ?? recipe.id,
           name: recipe.name,
           version: recipe.version,
           coverImageUrl: recipe.coverImageUrl ?? null,
           sellingPoint: recipe.sellingPoint ?? null,
+          mainIngredientsSummary,
+          energyDensityKcalPerKg:
+            typeof recipe.energyDensityKcalPerKg === 'number'
+              ? recipe.energyDensityKcalPerKg
+              : null,
+          nutritionStandard: recipe.nutritionStandard ?? null,
           capturedAt: new Date().toISOString(),
         },
-      });
-    }
-
-    return snapshots;
+      };
+    });
   }
 
   private toDecimalOrNull(value: number | null | undefined): string | null {

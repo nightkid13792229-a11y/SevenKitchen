@@ -16,6 +16,7 @@ export interface TastingPackDishSnapshot {
   recipeId: string;
   name: string;
   coverImageUrl: string | null;
+  mainIngredientsSummary?: string | null;
 }
 
 export interface TastingPackOrderSnapshot {
@@ -73,6 +74,7 @@ export function buildTastingPackOrderSnapshot(pack: {
       recipeId: item.recipeId,
       name: snapshot.name ?? '未知食谱',
       coverImageUrl: snapshot.coverImageUrl ?? null,
+      mainIngredientsSummary: snapshot.mainIngredientsSummary ?? null,
     };
   });
 

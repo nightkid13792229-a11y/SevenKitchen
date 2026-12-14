@@ -14,7 +14,11 @@ import {
 } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { ProductionService } from './production.service';
-import { PurchasingService } from '../purchasing/purchasing.service';
+import {
+  PurchasingService,
+  TASTING_PACK_AUTO_PROD_PORT,
+  type TastingPackAutoProductionPort,
+} from '../purchasing/purchasing.service';
 import type { ProductionBatchRepository } from '../../domain/production/production.repository';
 import type { PurchaseListRepository } from '../../domain/purchasing/purchase-list.repository';
 import type { OrderRepository } from '../../domain/order/order.repository';
@@ -74,6 +78,9 @@ export class StaffProductionService {
     private readonly globalConfigService: GlobalConfigService,
     @Optional()
     private readonly packagingConsumption?: PackagingConsumptionService,
+    @Optional()
+    @Inject(TASTING_PACK_AUTO_PROD_PORT)
+    private readonly tastingAutoProdPort?: TastingPackAutoProductionPort,
   ) {}
 
   /**
@@ -255,10 +262,15 @@ export class StaffProductionService {
     // Get all packaging units from all batches
     const batches = await this.productionRepository.findAll();
     const productionDateByBatchId = new Map<string, Date>();
+    const batchSourceByBatchId = new Map<string, 'ORDER' | 'STOCK'>();
     const batchUnitsByBatchId = new Map<string, PackagingUnit[]>();
     let units: PackagingUnit[] = [];
     batches.forEach((batch) => {
       productionDateByBatchId.set(batch.id, batch.productionDate);
+      batchSourceByBatchId.set(
+        batch.id,
+        (batch as any).source === 'STOCK' ? 'STOCK' : 'ORDER',
+      );
       const batchUnits = batch.packagingUnits || [];
       batchUnitsByBatchId.set(batch.id, batchUnits);
       units = units.concat(batchUnits);
@@ -382,10 +394,24 @@ export class StaffProductionService {
           sameBatchUnits: batchUnitsByBatchId.get(unit.productionBatchId) || [],
           potNumberMap,
         });
+        const batchSource =
+          batchSourceByBatchId.get(unit.productionBatchId) ?? 'ORDER';
+        const isTastingPackTask = batchSource === 'STOCK';
+        const stockPortionPlan =
+          isTastingPackTask && (unit as any).stockPortionPlan
+            ? ((unit as any).stockPortionPlan as {
+                packageSpecG: number;
+                packageCount: number;
+              })
+            : null;
 
         return {
           id: unit.id,
           productionBatchId: unit.productionBatchId, // 添加批次ID用于删除操作
+          batchSource,
+          isTastingPackTask,
+          stockPortionPlan,
+          requiresPrepPhotos: !isTastingPackTask,
           recipeName: recipeSnapshot.name,
           recipeVersion: recipeSnapshot.version,
           totalProductionG: unit.totalProductionG,
@@ -996,6 +1022,44 @@ export class StaffProductionService {
     const batch = await this.productionRepository.findById(
       unit.productionBatchId,
     );
+
+    // 试吃装制作锅次（STOCK）：免除备料照片必填门禁，完工自动入库并唤醒排队订单推进至 FREEZING
+    if (batch && (batch as any).source === 'STOCK' && this.tastingAutoProdPort) {
+      const stockPlan = (unit as any).stockPortionPlan as
+        | { packageSpecG?: number; packageCount?: number }
+        | null
+        | undefined;
+      const specG = Number(stockPlan?.packageSpecG) || 100;
+      const defaultBags =
+        Number(stockPlan?.packageCount) ||
+        Math.max(1, Math.round((unit.actualOutputG ?? unit.totalProductionG) / specG));
+      const actualBags =
+        typeof (dto as any).actualBags === 'number' &&
+        Number.isFinite((dto as any).actualBags) &&
+        (dto as any).actualBags >= 1
+          ? Math.floor((dto as any).actualBags)
+          : defaultBags;
+      const recipeSnap = (unit.recipeSnapshot ?? {}) as Record<string, any>;
+      const recipeId = String(recipeSnap.recipeId || recipeSnap.id || '');
+      if (recipeId) {
+        try {
+          await this.tastingAutoProdPort.onStockUnitCompleted({
+            productionBatchId: batch.id,
+            productionUnitId: updated.id,
+            recipeId,
+            actualBags,
+            productionPlanId: (batch as any).tastingPackProductionPlanId ?? null,
+            operatorId: actorId ?? null,
+          });
+        } catch (error) {
+          this.logger.error(
+            `[KitchenService] 试吃装制作锅 ${updated.id} 完工自动入库失败: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }
+    }
 
     // Update order status: IN_PRODUCTION → FREEZING (制作中 → 急冻中待发货)
     if (unit.sourceOrderItemIds.length > 0) {

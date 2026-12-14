@@ -78,6 +78,8 @@ export class PurchaseList {
   public readonly createdBy?: any; // User object with id, nickname, phone
   public sourceOrderIds: string[]; // 可写，用于动态更新
   public sourceTastingPackPlanId?: string | null;
+  public isTastingPack: boolean;
+  public purchaseTagLabel: '试吃装采购' | '鲜食日采' | '原料补货';
   public orderDateSnapshot?: Record<
     string,
     { originalDate: string; hasChanged: boolean }
@@ -123,6 +125,12 @@ export class PurchaseList {
     this.createdBy = data.createdBy;
     this.sourceOrderIds = data.sourceOrderIds;
     this.sourceTastingPackPlanId = data.sourceTastingPackPlanId ?? null;
+    this.isTastingPack = Boolean(this.sourceTastingPackPlanId);
+    this.purchaseTagLabel = this.isTastingPack
+      ? '试吃装采购'
+      : this.kind === PurchaseListKind.STOCK_REPLENISHMENT
+        ? '原料补货'
+        : '鲜食日采';
     this.orderDateSnapshot = data.orderDateSnapshot;
     this.reimbursementId = data.reimbursementId;
     this.createdAt = data.createdAt || new Date();

@@ -227,6 +227,7 @@ import {
   REIMBURSEMENT_REPOSITORY,
   PURCHASE_RECORD_REPOSITORY,
 } from './application/purchasing';
+import { TASTING_PACK_AUTO_PROD_PORT } from './application/purchasing/purchasing.service';
 import { PrismaPurchaseListRepository } from './infrastructure/repositories/prisma-purchase-list.repository';
 import { PrismaReimbursementRepository } from './infrastructure/repositories/prisma-reimbursement.repository';
 import { PrismaPurchaseRecordRepository } from './infrastructure/repositories/prisma-purchase-record.repository';
@@ -1064,6 +1065,10 @@ validatePrismaConfig();
       useExisting: TastingRecipeBagStockService,
     },
     TastingPackAutoProductionService,
+    {
+      provide: TASTING_PACK_AUTO_PROD_PORT,
+      useExisting: TastingPackAutoProductionService,
+    },
     TastingPackService,
     TastingPackStockService,
     TastingPackProductionService,

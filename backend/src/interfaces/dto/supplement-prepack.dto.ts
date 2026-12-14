@@ -152,6 +152,14 @@ export class OrderCenterQueryDto {
   type?: 'FOOD' | 'CUSTOM_RECIPE' | 'SUPPLEMENT';
 
   @ApiPropertyOptional({
+    enum: ['ALL', 'REGULAR', 'TASTING_PACK'],
+    description: '鲜食订单子类型筛选：全部 / 常规鲜食 / 试吃装',
+  })
+  @IsOptional()
+  @IsIn(['ALL', 'REGULAR', 'TASTING_PACK'])
+  foodSubtype?: 'ALL' | 'REGULAR' | 'TASTING_PACK';
+
+  @ApiPropertyOptional({
     enum: [
       'PENDING',
       'PENDING_PAYMENT',

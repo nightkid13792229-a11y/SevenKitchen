@@ -128,6 +128,22 @@ export class PackagingUnitDetailDto {
   @IsOptional()
   photosSatisfiedBySibling?: boolean; // 本锅所有订单明细是否已在同批次其它锅次传满备料照片
 
+  /** 批次来源：ORDER=常规鲜食订单锅 / STOCK=试吃装制作单 */
+  @IsOptional()
+  batchSource?: 'ORDER' | 'STOCK';
+
+  /** 是否为试吃装制作单（100g × 40袋） */
+  @IsOptional()
+  isTastingPackTask?: boolean;
+
+  /** 试吃装分装指令（仅 STOCK 批次有值） */
+  @IsOptional()
+  stockPortionPlan?: { packageSpecG: number; packageCount: number } | null;
+
+  /** 是否要求上传备料照片（STOCK 试吃装制作单为 false） */
+  @IsOptional()
+  requiresPrepPhotos?: boolean;
+
   @IsOptional()
   ingredientsUsageSnapshot?: any; // 原料用量快照
 
@@ -221,6 +237,13 @@ export class CompleteProductionDto {
   @IsOptional()
   @IsArray()
   resultPhotoUrls?: string[];
+
+  /** 试吃装制作单实际产出袋数（100g/袋，默认 40 袋） */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  actualBags?: number;
 }
 
 /**

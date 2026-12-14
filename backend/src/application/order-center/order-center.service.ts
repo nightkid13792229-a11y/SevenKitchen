@@ -105,6 +105,7 @@ export interface OrderCenterSummary {
 
 export interface OrderCenterQuery {
   type?: OrderCenterType;
+  foodSubtype?: 'ALL' | 'REGULAR' | 'TASTING_PACK';
   status?: OrderCenterStatusFilter;
   dateFrom?: string;
   dateTo?: string;
@@ -785,9 +786,20 @@ export class OrderCenterService {
     refunds: Map<string, OrderRefundSummary>,
   ): OrderCenterItem {
     const group = this.foodGroup(row.status, row.shippedAt, row.type);
-    /** 鲜食单一项一道食谱；下单链路写死单商品，这里取第一条 */
-    const firstItem = Array.isArray(row.items) ? row.items[0] : null;
+    const allItems = Array.isArray(row.items) ? row.items : [];
+    const firstItem = allItems[0] ?? null;
     const snapshot = (firstItem?.recipeSnapshot ?? null) as any;
+    const isMultiRecipeFood =
+      row.type !== 'TASTING_PACK' && allItems.length > 1;
+    const totalPackageCount = isMultiRecipeFood
+      ? allItems.reduce(
+          (sum: number, item: any) => sum + Number(item?.packageCount ?? 0),
+          0,
+        )
+      : (firstItem?.packageCount ?? null);
+    const displayRecipeName = isMultiRecipeFood
+      ? `${snapshot?.name ?? '鲜食'} 等${allItems.length}道`
+      : (snapshot?.name ?? null);
     return this.baseItem({
       type: 'FOOD',
       id: row.id,
@@ -803,9 +815,12 @@ export class OrderCenterService {
           : row.type === 'CUSTOM_SERVICE'
             ? '定制服务'
             : null,
-      scheduledDate: row.targetProductionDate
-        ? TimezoneUtil.shanghaiDateKey(row.targetProductionDate)
-        : null,
+      scheduledDate:
+        row.type === 'TASTING_PACK' && row.promisedShippingDate
+          ? TimezoneUtil.shanghaiDateKey(row.promisedShippingDate)
+          : row.targetProductionDate
+            ? TimezoneUtil.shanghaiDateKey(row.targetProductionDate)
+            : null,
       amount: Number(row.amountTotal ?? 0),
       refund: refunds.get(String(row.id)) ?? NO_REFUND,
       hasOpenAftersale: row.status === 'AFTERSALE',
@@ -816,21 +831,21 @@ export class OrderCenterService {
       itemId: firstItem?.id ?? null,
       /** 注意：鲜食要看的是 `recipeSnapshot`（下单那一版），不是这条 recipeId */
       recipeId: snapshot?.id ?? null,
-      /** 卡片主行显示的是食谱名（老板 2026-10-30 定的口径） */
-      recipeName: snapshot?.name ?? null,
+      /** 卡片主行显示的是食谱名（多食谱合并预定显示「食谱A 等X道」） */
+      recipeName: displayRecipeName,
       dogId: row.dogId ?? firstItem?.dogId ?? null,
       dogName: row.dog?.name ?? null,
       /**
-       * 卡片上的分装规格（2026-11-14）：一单一项，取订单项那一份。
-       * `packagePlan` 可能是 Prisma Json，原样透传，前端统一做容错/格式化。
+       * 卡片上的分装规格（2026-11-14）：多食谱合单展示总袋数。
        */
-      packageCount: firstItem?.packageCount ?? null,
-      packageSpecG: firstItem?.packageSpecG ?? null,
-      packagePlan:
-        (firstItem?.packagePlan as Array<{
-          packageSpecG: number;
-          packageCount: number;
-        }> | null) ?? null,
+      packageCount: totalPackageCount,
+      packageSpecG: isMultiRecipeFood ? null : (firstItem?.packageSpecG ?? null),
+      packagePlan: isMultiRecipeFood
+        ? null
+        : ((firstItem?.packagePlan as Array<{
+            packageSpecG: number;
+            packageCount: number;
+          }> | null) ?? null),
       paymentMethod: row.paymentMethod ?? null,
     });
   }
@@ -1355,6 +1370,12 @@ export class OrderCenterService {
     applyTodoFilter: boolean,
   ): Prisma.OrderWhereInput {
     const andClauses: Prisma.OrderWhereInput[] = [this.foodStatusWhere(query)];
+
+    if (query.foodSubtype === 'TASTING_PACK') {
+      andClauses.push({ type: 'TASTING_PACK' });
+    } else if (query.foodSubtype === 'REGULAR') {
+      andClauses.push({ type: { not: 'TASTING_PACK' } });
+    }
 
     if (ctx.internalUserIds.length > 0) {
       andClauses.push({ customerId: { notIn: ctx.internalUserIds } });

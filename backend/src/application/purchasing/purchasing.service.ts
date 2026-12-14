@@ -255,6 +255,23 @@ type PurchaseRecordWithProcurementSkuStock = PurchaseRecord & {
   procurementSkuHasStockLedger?: boolean;
 };
 
+export const TASTING_PACK_AUTO_PROD_PORT = 'TASTING_PACK_AUTO_PROD_PORT';
+
+export interface TastingPackAutoProductionPort {
+  onTastingPurchaseListCompleted(
+    purchaseListId: string,
+    operatorId?: string | null,
+  ): Promise<{ batchId: string | null; batchIds?: string[] }>;
+  onStockUnitCompleted(params: {
+    productionBatchId: string;
+    productionUnitId: string;
+    recipeId: string;
+    actualBags: number;
+    productionPlanId?: string | null;
+    operatorId?: string | null;
+  }): Promise<{ stockedBags: number; readyOrderIds: string[] }>;
+}
+
 @Injectable()
 export class PurchasingService {
   private readonly logger = new Logger(PurchasingService.name);
@@ -277,6 +294,9 @@ export class PurchasingService {
     private readonly prisma: PrismaService,
     @Optional()
     private readonly searchGovernanceService?: SearchGovernanceService,
+    @Optional()
+    @Inject(TASTING_PACK_AUTO_PROD_PORT)
+    private readonly tastingAutoProdPort?: TastingPackAutoProductionPort,
   ) {}
 
   private async expandIngredientSearchTerms(keyword?: string) {
@@ -2424,6 +2444,129 @@ export class PurchasingService {
   }
 
   /**
+   * 同日缺货试吃采购自动合并为一张 PENDING「试吃装采购」清单；
+   * 若当天已有未完成的试吃采购单则把原料需求累加进去，若已完成或不存在则新开一张。
+   */
+  async mergeOrCreateTastingPurchaseList(params: {
+    planId: string;
+    ingredientDetails: Array<Record<string, any>>;
+    targetDate: string;
+    createdById: string;
+  }): Promise<{ id: string; merged: boolean }> {
+    const startOfDay = new Date(`${params.targetDate}T00:00:00+08:00`);
+    const endOfDay = new Date(`${params.targetDate}T23:59:59.999+08:00`);
+
+    const existing = await this.prisma.purchaseList.findFirst({
+      where: {
+        kind: PurchaseListKind.ORDER_DEMAND as any,
+        status: PurchaseListStatus.PENDING as any,
+        sourceTastingPackPlanId: { not: null },
+        targetDate: { gte: startOfDay, lte: endOfDay },
+      },
+      include: { items: true },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!existing) {
+      const created = await this.generatePurchaseListFromTastingPackPlan(params);
+      return { id: created.id, merged: false };
+    }
+
+    const details = params.ingredientDetails || [];
+    const ingredientIds = Array.from(
+      new Set(details.map((d) => d.ingredientId).filter(Boolean)),
+    );
+    const ingredients = await this.ingredientRepository.findByIds(
+      ingredientIds as string[],
+    );
+    const ingredientLookup = new Map(ingredients.map((i) => [i.id, i]));
+    const requirements = this.buildRequirementsFromIngredientDetails(
+      details,
+      ingredientLookup,
+    );
+    const enriched = await this.enrichRequirementsWithCatalogData(
+      requirements,
+      ingredientLookup,
+    );
+    const purchaseRequirements = await this.applyInventoryAvailability(
+      enriched,
+      ingredientLookup,
+    );
+
+    const existingByIngredient = new Map<string, any>(
+      existing.items.map((item) => [item.ingredientId, item]),
+    );
+    let addedCost = 0;
+    let addedCount = 0;
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const req of purchaseRequirements) {
+        const match = existingByIngredient.get(req.ingredientId);
+        addedCost += req.estimatedCost;
+        if (match) {
+          await tx.purchaseItem.update({
+            where: { id: match.id },
+            data: {
+              quantityNeeded: Number(match.quantityNeeded) + req.quantityNeeded,
+              estimatedCost: Number(match.estimatedCost) + req.estimatedCost,
+              grossQuantityNeeded:
+                Number(match.grossQuantityNeeded ?? 0) +
+                (req.grossQuantityNeeded ?? req.quantityNeeded),
+              stockDeductedQuantity:
+                Number(match.stockDeductedQuantity ?? 0) +
+                (req.stockDeductedQuantity ?? 0),
+              purchaseShortageQuantity:
+                Number(match.purchaseShortageQuantity ?? 0) +
+                (req.purchaseShortageQuantity ?? req.quantityNeeded),
+            },
+          });
+        } else {
+          await tx.purchaseItem.create({
+            data: {
+              purchaseListId: existing.id,
+              ingredientId: req.ingredientId,
+              procurementSkuId: req.procurementSkuId ?? null,
+              procurementSkuName: req.procurementSkuName ?? null,
+              suggestedProductId: req.suggestedProductId ?? null,
+              suggestedProductName: req.suggestedProductName ?? null,
+              ingredientName: req.ingredientName,
+              type: req.type as any,
+              quantityNeeded: req.quantityNeeded,
+              quantityUnit: req.quantityUnit,
+              estimatedCost: req.estimatedCost,
+              grossQuantityNeeded: req.grossQuantityNeeded ?? req.quantityNeeded,
+              stockDeductedQuantity: req.stockDeductedQuantity ?? 0,
+              purchaseShortageQuantity:
+                req.purchaseShortageQuantity ?? req.quantityNeeded,
+              onHandQuantity: req.onHandQuantity ?? 0,
+              allocatedQuantity: req.allocatedQuantity ?? 0,
+              availableQuantity: req.availableQuantity ?? 0,
+              usesInventory: req.usesInventory ?? false,
+              purchaseChannel: req.purchaseChannel ?? null,
+              productModel: req.productModel ?? null,
+              displayUnit: req.displayUnit ?? null,
+            },
+          });
+          addedCount += 1;
+        }
+      }
+
+      await tx.purchaseList.update({
+        where: { id: existing.id },
+        data: {
+          itemCount: existing.itemCount + addedCount,
+          totalEstimatedCost: Number(existing.totalEstimatedCost) + addedCost,
+        },
+      });
+    });
+
+    this.logger.log(
+      `[TastingPackPlan] 备货单 ${params.planId} 合并进同日试吃装采购清单 ${existing.id}`,
+    );
+    return { id: existing.id, merged: true };
+  }
+
+  /**
    * 把「用料明细」换算成采购需求。
    *
    * 明细形状与订单的 pricing_breakdown_snapshot.ingredientDetails 完全一致，
@@ -4345,6 +4488,22 @@ export class PurchasingService {
     }
 
     this.logger.log(`Purchase list ${id} marked as completed`);
+
+    // 试吃装采购清单完成时，自动触发对应 100g×40袋 厨房制作锅次排产
+    if (saved.sourceTastingPackPlanId && this.tastingAutoProdPort) {
+      try {
+        await this.tastingAutoProdPort.onTastingPurchaseListCompleted(
+          saved.id,
+          actorId ?? null,
+        );
+      } catch (error) {
+        this.logger.error(
+          `[TastingPackPlan] 试吃采购单 ${saved.id} 完成后自动建锅失败: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
 
     return saved;
   }

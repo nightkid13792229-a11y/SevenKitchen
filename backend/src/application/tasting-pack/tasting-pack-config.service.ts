@@ -1,12 +1,9 @@
 /**
  * 试吃装设置（单例）
  *
- * 试吃装是"提前做好、现货发售"的第二条鲜食产品线，价格由
- * 「5 道菜合并成本 × 试吃倍率」自动算出（PricingService.calculateTastingPackPrice）。
- *
- * 这里只放**会随成本与销量反复调整**的参数，刻意与鲜食的 GlobalConfig 解耦：
- * 人工时薪、间接成本、批次产能、目标利润率、运费模板等仍复用「全局配置」，
- * 不重复定义，避免同一个人工成本出现两个可调入口。
+ * 仅在 Web 管理后台「定价设置 → 试吃装」维护，与全局鲜食采用同一套「目标利润率」算价概念：
+ *   商品售价 = ceil(单套总成本 ÷ (1 − targetMargin))
+ * 运费按重量模板另计，不参与目标利润率计算。
  *
  * 沿用 supplement_shop_config 的单例模式：id 固定为 'singleton'。
  */
@@ -16,16 +13,9 @@ import { PrismaService } from '../../infrastructure/prisma.service';
 import { PriceRoundingMode } from '../../domain/pricing/price-rounding';
 
 export const TASTING_PACK_CONFIG_ID = 'singleton';
-
-/**
- * 定价用哪个成本基数。
- *
- * 现货的两难：货是前几天按当时的价格做好的，售价按"今天的原料价"还是
- * "这批货实际花了多少钱"？两种都说得通，所以做成可切换。
- */
-export type TastingPackCostBasis = 'LIVE' | 'STOCK_BATCH';
-
-const COST_BASIS_MODES: TastingPackCostBasis[] = ['LIVE', 'STOCK_BATCH'];
+export const TASTING_PACK_MAX_SETS_PER_ORDER = 10;
+export const TASTING_PACK_BAGS_PER_RECIPE = 1;
+export const TASTING_PACK_SPEC_G = 100;
 
 const ROUNDING_MODES: string[] = [
   PriceRoundingMode.NONE,
@@ -34,25 +24,19 @@ const ROUNDING_MODES: string[] = [
   PriceRoundingMode.CEIL_TO_1,
 ];
 
+const CUTOFF_TIME_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
 export interface TastingPackConfigDto {
   enabled: boolean;
-  /** 试吃倍率：成本 → 实收 */
-  tastingMultiplier: number;
+  /** 试吃装目标利润率（毛利占最终商品售价的比例，不含运费），范围 [0, 0.70] */
+  targetMargin: number;
   priceRoundingMode: PriceRoundingMode;
-  /** 定价用哪个成本基数（默认今日原料价） */
-  costBasisMode: TastingPackCostBasis;
-  /** 单次限购套数 */
-  maxSetsPerOrder: number;
-  /** 补货预警阈值（可用套数低于此值即提醒） */
-  lowStockThreshold: number;
-  /** 一键备货默认套数 */
-  defaultRestockSets: number;
-  /** 成品保质期（月） */
+  /** 当日发货截单时间（上海时区 HH:mm），默认 18:00 */
+  dailyCutoffTime: string;
+  /** 缺货自动排产制作袋数（每道食谱 100g 试吃袋），默认 40 */
+  autoProduceBags: number;
+  /** 成品保质期（月），默认 6 */
   shelfLifeMonths: number;
-  defaultBagsPerRecipe: number;
-  defaultPackSpecG: number;
-  /** 是否允许强制排产（跳过"采购清单已完成"检查） */
-  allowForceSchedule: boolean;
   updatedAt: string | null;
 }
 
@@ -61,17 +45,13 @@ export type UpdateTastingPackConfigDto = Partial<
 >;
 
 const INTEGER_BOUNDS: Array<{
-  key: keyof UpdateTastingPackConfigDto;
+  key: 'autoProduceBags' | 'shelfLifeMonths';
   label: string;
   min: number;
   max: number;
 }> = [
-  { key: 'maxSetsPerOrder', label: '单次限购套数', min: 1, max: 50 },
-  { key: 'lowStockThreshold', label: '补货预警阈值', min: 0, max: 999 },
-  { key: 'defaultRestockSets', label: '默认备货套数', min: 1, max: 999 },
+  { key: 'autoProduceBags', label: '缺货自动制作袋数', min: 1, max: 500 },
   { key: 'shelfLifeMonths', label: '成品保质期', min: 1, max: 24 },
-  { key: 'defaultBagsPerRecipe', label: '每道菜袋数', min: 1, max: 20 },
-  { key: 'defaultPackSpecG', label: '每袋克重', min: 10, max: 1000 },
 ];
 
 @Injectable()
@@ -114,12 +94,10 @@ export class TastingPackConfigService {
   }
 
   private assertValid(dto: UpdateTastingPackConfigDto): void {
-    if (dto.tastingMultiplier !== undefined) {
-      const value = dto.tastingMultiplier;
-      // 上限 5 是防呆：倍率是"成本 → 实收"的乘数，
-      // 设到 5 以上意味着 80% 以上毛利，几乎肯定是误输入。
-      if (!Number.isFinite(value) || value <= 0 || value > 5) {
-        throw new BadRequestException('试吃倍率必须在 0（不含）到 5 之间');
+    if (dto.targetMargin !== undefined) {
+      const value = dto.targetMargin;
+      if (!Number.isFinite(value) || value < 0 || value > 0.7) {
+        throw new BadRequestException('试吃装目标利润率必须在 0% 到 70% 之间');
       }
     }
 
@@ -132,17 +110,19 @@ export class TastingPackConfigService {
       );
     }
 
-    if (
-      dto.costBasisMode !== undefined &&
-      !COST_BASIS_MODES.includes(dto.costBasisMode)
-    ) {
-      throw new BadRequestException(
-        `不支持的成本基数: ${dto.costBasisMode}`,
-      );
+    if (dto.dailyCutoffTime !== undefined) {
+      if (
+        typeof dto.dailyCutoffTime !== 'string' ||
+        !CUTOFF_TIME_REGEX.test(dto.dailyCutoffTime)
+      ) {
+        throw new BadRequestException(
+          '当日发货截单时间格式必须为 HH:mm（例如 18:00）',
+        );
+      }
     }
 
     for (const { key, label, min, max } of INTEGER_BOUNDS) {
-      const value = dto[key] as number | undefined;
+      const value = dto[key];
       if (value === undefined) continue;
       if (!Number.isInteger(value) || value < min || value > max) {
         throw new BadRequestException(
@@ -155,65 +135,38 @@ export class TastingPackConfigService {
   private toWriteData(dto: UpdateTastingPackConfigDto) {
     return {
       ...(dto.enabled !== undefined && { enabled: dto.enabled }),
-      ...(dto.tastingMultiplier !== undefined && {
-        tastingMultiplier: dto.tastingMultiplier,
-      }),
+      ...(dto.targetMargin !== undefined && { targetMargin: dto.targetMargin }),
       ...(dto.priceRoundingMode !== undefined && {
         priceRoundingMode: dto.priceRoundingMode,
       }),
-      ...(dto.costBasisMode !== undefined && {
-        costBasisMode: dto.costBasisMode,
+      ...(dto.dailyCutoffTime !== undefined && {
+        dailyCutoffTime: dto.dailyCutoffTime,
       }),
-      ...(dto.maxSetsPerOrder !== undefined && {
-        maxSetsPerOrder: dto.maxSetsPerOrder,
-      }),
-      ...(dto.lowStockThreshold !== undefined && {
-        lowStockThreshold: dto.lowStockThreshold,
-      }),
-      ...(dto.defaultRestockSets !== undefined && {
-        defaultRestockSets: dto.defaultRestockSets,
+      ...(dto.autoProduceBags !== undefined && {
+        autoProduceBags: dto.autoProduceBags,
       }),
       ...(dto.shelfLifeMonths !== undefined && {
         shelfLifeMonths: dto.shelfLifeMonths,
-      }),
-      ...(dto.defaultBagsPerRecipe !== undefined && {
-        defaultBagsPerRecipe: dto.defaultBagsPerRecipe,
-      }),
-      ...(dto.defaultPackSpecG !== undefined && {
-        defaultPackSpecG: dto.defaultPackSpecG,
-      }),
-      ...(dto.allowForceSchedule !== undefined && {
-        allowForceSchedule: dto.allowForceSchedule,
       }),
     };
   }
 
   private toDto(row: {
     enabled: boolean;
-    tastingMultiplier: unknown;
+    targetMargin: unknown;
     priceRoundingMode: string;
-    costBasisMode: string;
-    maxSetsPerOrder: number;
-    lowStockThreshold: number;
-    defaultRestockSets: number;
+    dailyCutoffTime: string;
+    autoProduceBags: number;
     shelfLifeMonths: number;
-    defaultBagsPerRecipe: number;
-    defaultPackSpecG: number;
-    allowForceSchedule: boolean;
     updatedAt: Date;
   }): TastingPackConfigDto {
     return {
       enabled: row.enabled,
-      tastingMultiplier: Number(row.tastingMultiplier),
+      targetMargin: Number(row.targetMargin),
       priceRoundingMode: row.priceRoundingMode as PriceRoundingMode,
-      costBasisMode: row.costBasisMode as TastingPackCostBasis,
-      maxSetsPerOrder: row.maxSetsPerOrder,
-      lowStockThreshold: row.lowStockThreshold,
-      defaultRestockSets: row.defaultRestockSets,
+      dailyCutoffTime: row.dailyCutoffTime,
+      autoProduceBags: row.autoProduceBags,
       shelfLifeMonths: row.shelfLifeMonths,
-      defaultBagsPerRecipe: row.defaultBagsPerRecipe,
-      defaultPackSpecG: row.defaultPackSpecG,
-      allowForceSchedule: row.allowForceSchedule,
       updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
     };
   }

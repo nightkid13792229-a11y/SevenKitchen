@@ -14,6 +14,8 @@ model Order {
   status                       OrderStatus
   type                         OrderType
   targetProductionDate         DateTime?                   @map("target_production_date")
+  /// 承诺/预计发货日（全现货试吃装 18:00 前/后锁定的今日或明日；缺货排产单同步写入 prodDate+1）
+  promisedShippingDate         DateTime?                   @map("promised_shipping_date")
   amountProduct                Decimal                     @map("amount_product")
   amountShipping               Decimal                     @map("amount_shipping")
   /// 实际付给快递的运费（发货时人工录入，2026-10-31）。
@@ -90,6 +92,8 @@ model Order {
   shipmentOrder                OrderShipmentOrder?
   /// 这一单在票里各包裹的重量归属（拆包时会有多行）
   shipmentPackageItems         OrderShipmentPackageItem[]
+  /// 试吃装订单的按食谱 100g 试吃袋锁定与缺口排产记录
+  tastingBagAllocations        TastingOrderBagAllocation[]
 
   @@index([customerId])
   @@index([status])
@@ -5259,11 +5263,17 @@ model TastingPackConfig {
   enabled              Boolean           @default(false) @map("enabled")
 
   // ---- 定价 ----
-  /// 试吃倍率：成本 → 实收。默认 1.25（相当于正装口径约 75 折）
+  /// 试吃装目标利润率（毛利占最终商品售价的比例，不含运费），默认 0.25 (25%)，范围 [0, 0.70]
+  targetMargin         Decimal           @default(0.25) @map("target_margin") @db.Decimal(5, 4)
+  /// 当日发货截单时间（上海时区 HH:mm），默认 18:00；全现货早于该时刻付款当天发，否则次日发
+  dailyCutoffTime      String            @default("18:00") @map("daily_cutoff_time") @db.VarChar(5)
+  /// 缺货自动排产制作袋数（每道食谱 100g 试吃袋），默认 40 袋（4,000g）
+  autoProduceBags      Int               @default(40) @map("auto_produce_bags")
+  /// [已废弃兼容列] 试吃倍率：成本 → 实收
   tastingMultiplier    Decimal           @default(1.25) @map("tasting_multiplier") @db.Decimal(6, 3)
   /// 售价圆整规则。一律向上取整，避免"算出来 1.0001、实收 1.00"的负毛利
   priceRoundingMode    PriceRoundingMode @default(CEIL_TO_1) @map("price_rounding_mode")
-  /// 定价用哪个成本基数：今日原料价 or 库存批次成本。默认按今日原料价
+  /// [已废弃兼容列] 定价用哪个成本基数
   costBasisMode        TastingPackCostBasis @default(LIVE) @map("cost_basis_mode")
 
   // ---- 售卖 ----
@@ -5319,10 +5329,10 @@ model TastingPack {
   status          TastingPackStatus @default(DRAFT) @map("status")
 
   // ---- 规格 ----
-  /// 每道菜几袋
-  bagsPerRecipe   Int               @default(2) @map("bags_per_recipe")
-  /// 每袋多少克
-  packSpecG       Int               @default(80) @map("pack_spec_g")
+  /// 每道菜几袋（全系统固定 1 袋）
+  bagsPerRecipe   Int               @default(1) @map("bags_per_recipe")
+  /// 每袋多少克（全系统固定 100g）
+  packSpecG       Int               @default(100) @map("pack_spec_g")
 
   // ---- 定价 ----
   /// 手动定价覆盖（元/套）。为空 = 按「成本 × 试吃倍率」自动算
@@ -5433,7 +5443,12 @@ model TastingPackProductionPlan {
   id              String                            @id @default(uuid()) @map("id")
   /// 内部单号，方便车间口头沟通
   planNo          String                            @unique @map("plan_no") @db.VarChar(32)
-  tastingPackId   String                            @map("tasting_pack_id")
+  /// 整盒备货模式关联的试吃装商品（单食谱自动备货模式为 null）
+  tastingPackId   String?                           @map("tasting_pack_id")
+  /// 单食谱 100g 试吃袋自动/主动备货模式的食谱业务键
+  recipeId        String?                           @map("recipe_id")
+  /// 单食谱备货计划袋数（默认 40 袋 × 100g）
+  plannedBags     Int?                              @map("planned_bags")
   /// 计划做几套
   sets            Int                               @map("sets")
   /// 计划生产日期（排产后作为生产批次的日期）
@@ -5458,12 +5473,91 @@ model TastingPackProductionPlan {
   createdAt         DateTime                        @default(now()) @map("created_at")
   updatedAt         DateTime                        @updatedAt @map("updated_at")
 
-  tastingPack TastingPack @relation(fields: [tastingPackId], references: [id], onDelete: Cascade)
+  tastingPack      TastingPack?                @relation(fields: [tastingPackId], references: [id], onDelete: Cascade)
+  orderAllocations TastingOrderBagAllocation[]
 
   @@index([tastingPackId, status])
+  @@index([recipeId, status])
   @@index([plannedDate])
   @@index([status])
   @@map("tasting_pack_production_plan")
+}
+
+/// 按单道食谱管理的 100g 试吃袋库存（多款试吃装共享同一道食谱的 100g 试吃袋）
+model TastingRecipeBagStock {
+  id            String   @id @default(uuid()) @map("id")
+  /// 食谱业务键（Recipe.id）
+  recipeId      String   @unique @map("recipe_id")
+  /// 当前冷库可直接分配给新订单的可用 100g 试吃袋数（>= 0）
+  availableBags Int      @default(0) @map("available_bags")
+  /// 已被未发货订单锁定占用的 100g 试吃袋数（>= 0）
+  reservedBags  Int      @default(0) @map("reserved_bags")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@map("tasting_recipe_bag_stock")
+}
+
+/// 单道食谱 100g 试吃袋库存变动流水
+model TastingRecipeBagLedger {
+  id               String                       @id @default(uuid()) @map("id")
+  recipeId         String                       @map("recipe_id")
+  /// 正数=入库/释放回可用，负数=锁定/扣减
+  delta            Int                          @map("delta")
+  reason           TastingRecipeBagLedgerReason @map("reason")
+  orderId          String?                      @map("order_id")
+  productionUnitId String?                      @map("production_unit_id")
+  note             String?                      @map("note") @db.VarChar(200)
+  operatorId       String?                      @map("operator_id")
+  createdAt        DateTime                     @default(now()) @map("created_at")
+
+  @@index([recipeId, createdAt])
+  @@index([orderId])
+  @@index([productionUnitId])
+  @@map("tasting_recipe_bag_ledger")
+}
+
+/// 100g 试吃袋流水变动原因
+enum TastingRecipeBagLedgerReason {
+  /// 厨房 100g×40袋 制作完工入库
+  PRODUCTION_IN
+  /// 后台人工盘点或手工调整
+  MANUAL_ADJUST
+  /// 下单锁定现货
+  ORDER_RESERVE
+  /// 订单取消或超时释放回可用
+  ORDER_RELEASE
+  /// 订单发货核销占用
+  ORDER_SHIP
+  /// 售后免费补发占用
+  RESHIP_RESERVE
+}
+
+/// 试吃装订单按食谱维度的试吃袋锁定与缺口排产挂靠明细
+model TastingOrderBagAllocation {
+  id                     String    @id @default(uuid()) @map("id")
+  orderId                String    @map("order_id")
+  recipeId               String    @map("recipe_id")
+  /// 本单该道食谱总需求袋数（= sets × 1）
+  requiredBags           Int       @map("required_bags")
+  /// 已从冷库现货锁定的袋数
+  reservedFromStockBags  Int       @default(0) @map("reserved_from_stock_bags")
+  /// 缺口待制作补齐的袋数（补齐后变为 0）
+  pendingProductionBags  Int       @default(0) @map("pending_production_bags")
+  /// 挂靠的试吃装自动制作单 ID
+  linkedProductionPlanId String?   @map("linked_production_plan_id")
+  /// 全部备齐时刻（含现货即刻备齐或完工补齐）
+  fulfilledAt            DateTime? @map("fulfilled_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  order                Order                      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  linkedProductionPlan TastingPackProductionPlan? @relation(fields: [linkedProductionPlanId], references: [id], onDelete: SetNull)
+
+  @@unique([orderId, recipeId])
+  @@index([recipeId, pendingProductionBags])
+  @@index([linkedProductionPlanId])
+  @@map("tasting_order_bag_allocation")
 }
 
 /// 备货生产单状态

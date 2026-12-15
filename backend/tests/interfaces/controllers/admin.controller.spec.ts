@@ -1484,5 +1484,70 @@ describe('AdminController', () => {
         expect.any(Object),
       );
     });
+
+    it('Review #11: protects confirm-payment and confirm-offline-payment with AuthGuard + AdminGuard and passes real actorId', async () => {
+      const { AdminGuard } = require('../../../src/interfaces/guards/role.guard');
+      const { AuthGuard } = require('../../../src/interfaces/auth/auth.guard');
+      const confirmGuards = Reflect.getMetadata(
+        '__guards__',
+        AdminController.prototype.confirmPayment,
+      );
+      const confirmOfflineGuards = Reflect.getMetadata(
+        '__guards__',
+        AdminController.prototype.confirmOfflinePayment,
+      );
+      expect(confirmGuards).toEqual(expect.arrayContaining([AuthGuard, AdminGuard]));
+      expect(confirmOfflineGuards).toEqual(
+        expect.arrayContaining([AuthGuard, AdminGuard]),
+      );
+
+      const mockOrder = {
+        id: 'order-1',
+        customerId: 'c1',
+        dogId: 'd1',
+        addressId: 'a1',
+        status: 'PAID',
+        type: 'FRESH_FOOD',
+        amountProduct: 100,
+        amountShipping: 0,
+        amountTotal: 100,
+        items: [],
+        createdAt: new Date('2026-12-15T00:00:00Z'),
+      };
+      const mockOrderService = {
+        confirmPaymentAdmin: jest.fn().mockResolvedValue(mockOrder),
+        confirmOfflinePayment: jest.fn().mockResolvedValue(mockOrder),
+      };
+      const controller = new AdminController(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        mockOrderService as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+      );
+
+      await controller.confirmPayment('order-1', { userId: 'admin-77', role: 'ADMIN' } as any);
+      expect(mockOrderService.confirmPaymentAdmin).toHaveBeenCalledWith('order-1', 'admin-77');
+
+      await controller.confirmOfflinePayment(
+        'order-1',
+        { actualAmount: 100 },
+        { userId: 'admin-77', role: 'ADMIN' } as any,
+      );
+      expect(mockOrderService.confirmOfflinePayment).toHaveBeenCalledWith(
+        'order-1',
+        'admin-77',
+        100,
+      );
+    });
   });
 });

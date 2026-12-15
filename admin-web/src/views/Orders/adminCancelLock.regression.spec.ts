@@ -69,9 +69,10 @@ describe('后台 · 统一取消弹窗方案 A（CancelDialog.vue）', () => {
 describe('后台 · 补剂确认收款渠道与已付款取消退款联动（SupplementOrdersPanel.vue）', () => {
   const cleanPanel = stripComments(supplementPanel)
 
-  it('确认收款弹窗支持选择线下收款渠道与账户（4A）', () => {
+  it('确认收款弹窗支持选择线下收款渠道与账户（4A）并透传 transactionId（Review #10）', () => {
     expect(cleanPanel).toContain('confirmPaymentForm.paymentMethod')
     expect(cleanPanel).toContain('confirmPaymentForm.payerAccount')
+    expect(cleanPanel).toContain('transactionId: confirmPaymentForm.value.note.trim() || undefined')
     expect(cleanPanel).toContain('OFFLINE_WECHAT')
     expect(cleanPanel).toContain('OFFLINE_ALIPAY')
     expect(supplementApiSource).toContain('paymentMethod?:')
@@ -87,8 +88,10 @@ describe('后台 · 补剂确认收款渠道与已付款取消退款联动（Sup
     expect(supplementApiSource).toContain('offlineRefundPayerAccount?:')
   })
 
-  it('退款处理中禁用分装与发货按钮', () => {
+  it('退款处理中禁用分装与发货按钮，并识别后端派生的 order.isRefundProcessing（Review #2）', () => {
     expect(cleanPanel).toContain('isRefundProcessing(')
+    expect(cleanPanel).toContain('if (order.isRefundProcessing) return true')
     expect(cleanPanel).toContain('退款处理中')
+    expect(supplementApiSource).toContain('isRefundProcessing?: boolean')
   })
 })

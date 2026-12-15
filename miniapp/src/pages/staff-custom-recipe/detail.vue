@@ -402,8 +402,11 @@ const totalOfflineRefunded = computed(
 )
 
 const openAftersales = computed(() =>
-  (order.value?.aftersales || []).filter(
-    (item) => item.status === 'PENDING' || item.status === 'PROCESSING',
+  (order.value?.openAftersales || []).filter(
+    (item) =>
+      item.status === 'PENDING' ||
+      item.status === 'ACCEPTED' ||
+      item.status === 'PROCESSING',
   ),
 )
 

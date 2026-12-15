@@ -25,6 +25,11 @@ describe('Task 8: staff custom recipe detail page', () => {
     expect(api).toContain('/cancel-preview')
     expect(api).toContain('/cancel')
     expect(api).toContain('/offline-refunds')
+    // Review #6: imports real exported cancel types from ./orders
+    expect(api).toContain('AdminCancelOrderPayload')
+    expect(api).toContain('AdminOrderCancelPreview')
+    // Review #7: uses openAftersales matching admin-custom-recipe.controller.ts
+    expect(api).toContain('openAftersales?:')
   })
 
   it('enforces STAFF read-only (hides amounts & admin actions), ADMIN confirm-payment/start-making/cancel drawer, IN_PROGRESS lock & 2A standalone offline refund', () => {
@@ -38,6 +43,9 @@ describe('Task 8: staff custom recipe detail page', () => {
     expect(page).toContain('OFFLINE_WECHAT')
     expect(page).toContain('登记线下退款')
     expect(page).toContain('退款处理中')
+    // Review #7: reads openAftersales (not legacy .aftersales)
+    expect(page).toContain('order.value?.openAftersales')
+    expect(page).not.toContain('order.value?.aftersales')
     // Only PENDING_PAYMENT / PAID are cancellable; locked stages show notice
     expect(page).toContain('IN_PROGRESS')
     expect(page).toContain('DELIVERED')

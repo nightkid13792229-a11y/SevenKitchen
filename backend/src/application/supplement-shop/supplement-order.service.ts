@@ -177,6 +177,8 @@ export interface SupplementOrderView {
   /** 是否有未完结补剂售后（新 case，不依赖订单旧 aftersaleType） */
   hasOpenAftersale?: boolean;
   openAftersaleLabel?: string | null;
+  /** 是否有微信退款处理中（订单级或未完结退款 case，员工端不脱敏） */
+  isRefundProcessing?: boolean;
   /** 库存系统验收前的软提示：本次分装缺料，但不阻断 */
   inventoryWarnings?: string[];
   shippingDescription: string | null;
@@ -195,6 +197,7 @@ export interface SupplementOrderView {
   totalDays: number | null;
   remark: string | null;
   paymentMethod: string | null;
+  payerAccount?: string | null;
   paymentStatus: string | null;
   paidAt: string | null;
   /** 分装日（预计发货日）；null = 待排期 */
@@ -236,6 +239,8 @@ export interface SupplementOrderAftersaleCaseView {
   createdAt: string;
   /** 仅管理员可见；员工端为 null */
   refundAmount: number | null;
+  /** 退款执行态（PENDING / PROCESSING / SUCCESS / FAILED / ABNORMAL / CLOSED），员工端不脱敏 */
+  refundStatus?: string | null;
 }
 
 export interface SupplementLabel {
@@ -665,6 +670,7 @@ export class SupplementOrderService {
           reshipOrderNo: true,
           createdAt: true,
           refundAmount: true,
+          refundStatus: true,
         },
       });
       if (!Array.isArray(rows)) return [];
@@ -684,6 +690,7 @@ export class SupplementOrderService {
           redact || row.refundAmount === null || row.refundAmount === undefined
             ? null
             : Number(row.refundAmount),
+        refundStatus: row.refundStatus ?? null,
       }));
     } catch {
       return [];
@@ -1185,6 +1192,10 @@ export class SupplementOrderService {
         orderId,
         requestType: 'REFUND',
         status: { in: ['PENDING', 'PROCESSING'] },
+        OR: [
+          { refundStatus: null },
+          { refundStatus: { notIn: ['FAILED', 'ABNORMAL', 'CLOSED'] } },
+        ],
       },
     });
     return count > 0;
@@ -1486,6 +1497,18 @@ export class SupplementOrderService {
     );
 
     const refundedAmount = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.supplementOrder.updateMany({
+        where: { id: orderId, status: 'PAID' },
+        data: {
+          status: 'CANCELLED',
+          cancelledAt: new Date(),
+          cancellationReason: cleanReason,
+        },
+      });
+      if (claimed.count !== 1) {
+        throw new BadRequestException('订单状态已变更，当前不可取消');
+      }
+
       const fresh = await tx.supplementOrder.findUnique({
         where: { id: orderId },
         select: {
@@ -1495,7 +1518,7 @@ export class SupplementOrderService {
           paymentMethod: true,
         },
       });
-      if (!fresh || fresh.status !== 'PAID') {
+      if (!fresh) {
         throw new BadRequestException('订单状态已变更，当前不可取消');
       }
       const agg = await (tx as any).supplementOfflineRefund.aggregate({
@@ -1521,15 +1544,6 @@ export class SupplementOrderService {
         },
       });
 
-      await tx.supplementOrder.update({
-        where: { id: orderId },
-        data: {
-          status: 'CANCELLED',
-          cancelledAt: new Date(),
-          cancellationReason: cleanReason,
-        },
-      });
-
       await this.inventoryService?.releaseForOrder(tx, orderId);
 
       if (tx.supplementOrderEvent) {
@@ -1537,7 +1551,7 @@ export class SupplementOrderService {
           data: {
             orderId,
             type: 'CANCELLED',
-            fromValue: fresh.status,
+            fromValue: 'PAID',
             toValue: 'CANCELLED',
             actorType: 'ADMIN',
             actorId: cleanActorId,
@@ -2943,7 +2957,7 @@ export class SupplementOrderService {
             orderId: { in: ids },
             status: { in: ['PENDING', 'PROCESSING'] },
           },
-          select: { orderId: true, requestType: true },
+          select: { orderId: true, requestType: true, refundStatus: true },
         }),
         // 已退款成功的售后单：订单级字段可能是旧数据（case 流程之前），
         // 这里兜底把 refundStatus/refundAmount 补给前台，避免「钱退了、状态还显示已发货」。
@@ -2959,8 +2973,17 @@ export class SupplementOrderService {
       ]);
 
       const openByOrder = new Map<string, string>();
+      const pendingRefundOrders = new Set<string>();
       for (const item of cases ?? []) {
         openByOrder.set(item.orderId, item.requestType);
+        if (
+          item.requestType === 'REFUND' &&
+          ['PENDING', 'PROCESSING'].includes(
+            String(item.refundStatus ?? '').toUpperCase(),
+          )
+        ) {
+          pendingRefundOrders.add(item.orderId);
+        }
       }
       const refundByOrder = new Map<
         string,
@@ -2984,6 +3007,9 @@ export class SupplementOrderService {
           view.hasOpenAftersale = true;
           view.openAftersaleLabel =
             requestType === 'REFUND' ? '退款中' : '售后中';
+        }
+        if (pendingRefundOrders.has(view.id)) {
+          view.isRefundProcessing = true;
         }
         const refund = refundByOrder.get(view.id);
         if (refund) {
@@ -3024,6 +3050,7 @@ export class SupplementOrderService {
     totalDays: number | null;
     remark: string | null;
     paymentMethod: string | null;
+    payerAccount?: string | null;
     paymentStatus: string | null;
     paidAt: Date | null;
     packingDate: Date | null;
@@ -3100,7 +3127,11 @@ export class SupplementOrderService {
       totalDays: row.totalDays ?? null,
       remark: row.remark,
       paymentMethod: row.paymentMethod,
+      payerAccount: redact ? null : (row.payerAccount ?? null),
       paymentStatus: row.paymentStatus,
+      isRefundProcessing: ['PENDING', 'PROCESSING'].includes(
+        String(row.refundStatus ?? '').toUpperCase(),
+      ),
       paidAt: row.paidAt ? row.paidAt.toISOString() : null,
       packingDate: row.packingDate
         ? row.packingDate.toISOString().slice(0, 10)

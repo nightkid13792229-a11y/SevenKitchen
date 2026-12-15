@@ -588,5 +588,73 @@ describe('WechatPaymentService', () => {
         }),
       );
     });
+
+    it('Review #1: createSupplementRefundForCase retries CLOSED/ABNORMAL with a fresh outRefundNo', async () => {
+      const prisma: any = {
+        paymentConfig: { upsert: jest.fn().mockResolvedValue(paymentConfig) },
+        aftersaleCase: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'case-closed',
+            caseNo: 'AS202612150001',
+            orderType: 'SUPPLEMENT',
+            orderId: 'sup-1',
+            status: 'PROCESSING',
+            requestType: 'REFUND',
+            requestedReason: '取消',
+            refundStatus: 'CLOSED',
+            refundOutNo: 'RF_SUP_OLD_CLOSED',
+            refundAmount: 100,
+            handlerId: 'admin-1',
+          }),
+          findMany: jest.fn().mockResolvedValue([]),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        supplementOrder: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'sup-1',
+            orderNo: 'SP20261215001',
+            status: 'PAID',
+            paymentMethod: 'WECHAT_PAY',
+            amountTotal: 100,
+          }),
+        },
+      };
+      const service = new WechatPaymentService(
+        prisma,
+        { processPayment: jest.fn() } as any,
+        { reportSpecialOrderForOrder: jest.fn() } as any,
+      );
+      jest
+        .spyOn(service as any, 'getRuntimePaymentConfig')
+        .mockResolvedValue(paymentConfig);
+      const callSpy = jest
+        .spyOn(service as any, 'callWechatPay')
+        .mockResolvedValue({
+          refund_id: 'wx-retry-1',
+          status: 'PROCESSING',
+        });
+
+      const res = await service.createSupplementRefundForCase({
+        caseId: 'case-closed',
+        amount: 100,
+        reason: '重新退款',
+        adminId: 'admin-1',
+      });
+
+      expect(res.status).toBe('PROCESSING');
+      expect(res.outRefundNo).not.toBe('RF_SUP_OLD_CLOSED');
+      const reqBody = callSpy.mock.calls[0][2] as any;
+      expect(reqBody.out_refund_no).toBe(res.outRefundNo);
+      expect(prisma.aftersaleCase.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'case-closed', refundStatus: 'CLOSED' },
+          data: expect.objectContaining({
+            refundStatus: 'PENDING',
+            refundOutNo: res.outRefundNo,
+          }),
+        }),
+      );
+    });
   });
 });

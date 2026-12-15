@@ -2476,6 +2476,9 @@ export class CustomRecipeService implements ICustomRecipeRepository {
     if (!order) {
       throw new NotFoundException(`定制订单不存在: ${orderIdOrId}`);
     }
+    if (order.status === CustomRecipeStatus.CANCELLED) {
+      throw new BadRequestException('已取消的订单不可登记仅记账线下退款');
+    }
     if (!order.paymentConfirmedAt) {
       throw new BadRequestException('该订单尚未确认收款，不能登记线下退款');
     }
@@ -2589,6 +2592,13 @@ export class CustomRecipeService implements ICustomRecipeRepository {
       throw new BadRequestException('请填写作废原因');
     }
     const ref = await this.resolveOrderRef(orderIdOrId);
+    const orderRow = await this.prisma.customRecipeOrder.findUnique({
+      where: { id: ref.id },
+      select: { status: true },
+    });
+    if (orderRow?.status === CustomRecipeStatus.CANCELLED) {
+      throw new BadRequestException('已取消的订单不可作废线下退款记录');
+    }
     const existing = await (
       this.prisma as any
     ).customRecipeOfflineRefund.findFirst({

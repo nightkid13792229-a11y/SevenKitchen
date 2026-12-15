@@ -220,4 +220,45 @@ describe('SupplementAftersaleService', () => {
     prisma.aftersaleCase.count.mockResolvedValue(1);
     await expect(service.hasOpenRefund('o1')).resolves.toBe(true);
   });
+
+  it('Review #1: cancelPaidOrder 可复用并重试 CLOSED / ABNORMAL 的退款 case', async () => {
+    prisma.supplementOrder.findUnique.mockResolvedValue(
+      orderRow({ status: 'PAID', paymentMethod: 'WECHAT_PAY', amountTotal: 100 }),
+    );
+    const closedCase = caseRow({
+      id: 'case-closed-1',
+      status: 'PROCESSING',
+      refundStatus: 'CLOSED',
+      refundAmount: 100,
+    });
+    prisma.aftersaleCase.findFirst.mockResolvedValue(closedCase);
+    prisma.aftersaleCase.findUnique.mockResolvedValue({
+      ...closedCase,
+      refundStatus: 'PROCESSING',
+    });
+    wechat.createSupplementRefundForCase.mockResolvedValue({
+      status: 'PROCESSING',
+    });
+
+    const view = await service.cancelPaidOrder(null, 'o1', '重新发起退款', {
+      type: 'ADMIN',
+      id: 'admin-1',
+    });
+
+    expect(prisma.aftersaleCase.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          refundStatus: { in: ['FAILED', 'ABNORMAL', 'CLOSED'] },
+        }),
+      }),
+    );
+    expect(wechat.createSupplementRefundForCase).toHaveBeenCalledWith(
+      expect.objectContaining({
+        caseId: 'case-closed-1',
+        amount: 100,
+        adminId: 'admin-1',
+      }),
+    );
+    expect(view.id).toBe('case-closed-1');
+  });
 });

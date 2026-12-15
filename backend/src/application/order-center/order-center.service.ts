@@ -293,10 +293,14 @@ const STAGE_LABELS: Record<OrderCenterType, Record<string, string>> = {
   },
 };
 
-/** 卡片标签用的售后摘要：一单取最新那条 */
+/** 卡片标签用的售后摘要：一单取最新那条，同时汇总处理中的补剂微信退款 */
 interface SupplementCaseBrief {
   status: string;
   requestType: string;
+  refundStatus: string | null;
+  refundAmount: number | null;
+  hasPendingRefund: boolean;
+  pendingRefundAmount: number;
 }
 
 /** 一单的退款汇总（2026-12-04）：到账的 + 还在路上的 */
@@ -773,15 +777,47 @@ export class OrderCenterService {
     const rows = await this.prisma.aftersaleCase.findMany({
       where: { orderType: 'SUPPLEMENT' },
       orderBy: { createdAt: 'desc' },
-      select: { orderId: true, status: true, requestType: true },
+      select: {
+        orderId: true,
+        status: true,
+        requestType: true,
+        refundStatus: true,
+        refundAmount: true,
+      },
     });
     const index = new Map<string, SupplementCaseBrief>();
-    for (const row of rows) {
-      if (!index.has(row.orderId)) {
+    for (const row of rows as Array<{
+      orderId: string;
+      status: string;
+      requestType: string;
+      refundStatus?: string | null;
+      refundAmount?: any;
+    }>) {
+      const caseIsPendingRefund =
+        row.requestType === 'REFUND' &&
+        (row.status === 'PENDING' || row.status === 'PROCESSING') &&
+        ['PENDING', 'PROCESSING'].includes(
+          String(row.refundStatus ?? '').toUpperCase(),
+        );
+      const pendingAmt = caseIsPendingRefund
+        ? Math.abs(Number(row.refundAmount ?? 0))
+        : 0;
+      const existing = index.get(row.orderId);
+      if (!existing) {
         index.set(row.orderId, {
           status: row.status,
           requestType: row.requestType,
+          refundStatus: row.refundStatus ?? null,
+          refundAmount:
+            row.refundAmount === null || row.refundAmount === undefined
+              ? null
+              : Number(row.refundAmount),
+          hasPendingRefund: caseIsPendingRefund,
+          pendingRefundAmount: pendingAmt,
         });
+      } else if (caseIsPendingRefund) {
+        existing.hasPendingRefund = true;
+        existing.pendingRefundAmount += pendingAmt;
       }
     }
     return index;
@@ -1001,6 +1037,19 @@ export class OrderCenterService {
         ? Number(row.refundAmount ?? 0)
         : 0;
     const offlineSettled = supplementOfflineRefunds?.get(String(row.id)) ?? 0;
+    const orderPending = ['PENDING', 'PROCESSING'].includes(
+      String(row.refundStatus ?? '').toUpperCase(),
+    )
+      ? Math.abs(Number(row.refundAmount ?? 0))
+      : 0;
+    const casePending = caseInfo?.pendingRefundAmount ?? 0;
+    const pendingRefund = Math.max(orderPending, casePending);
+    const hasPendingRefund =
+      pendingRefund > 0 ||
+      Boolean(caseInfo?.hasPendingRefund) ||
+      ['PENDING', 'PROCESSING'].includes(
+        String(row.refundStatus ?? '').toUpperCase(),
+      );
     return this.baseItem({
       type: 'SUPPLEMENT',
       id: row.id,
@@ -1017,12 +1066,9 @@ export class OrderCenterService {
       amount: Number(row.amountTotal ?? 0),
       refund: {
         settled: onlineSettled + offlineSettled,
-        pending: ['PENDING', 'PROCESSING'].includes(
-          String(row.refundStatus ?? '').toUpperCase(),
-        )
-          ? Number(row.refundAmount ?? 0)
-          : 0,
+        pending: pendingRefund,
       },
+      forceRefundProcessing: hasPendingRefund,
       hasOpenAftersale: caseOpen || row.status === 'AFTERSALE',
       aftersaleLabel: caseInfo
         ? caseOpen
@@ -1059,6 +1105,8 @@ export class OrderCenterService {
     amount: number;
     /** 这一单退过多少钱（2026-12-04）：不传 = 没退过 */
     refund?: OrderRefundSummary;
+    /** 存在处理中的退款记录（即使金额字段为空也必须置 true，供员工端锁发货） */
+    forceRefundProcessing?: boolean;
     hasOpenAftersale: boolean;
     aftersaleLabel: string | null;
     /** 只有鲜食退款单会是 true；其它两类暂不标（口径同旧列表） */
@@ -1103,7 +1151,8 @@ export class OrderCenterService {
       amountTotal: input.amount,
       refundAmount: refund.refundAmount,
       refundPendingAmount: refund.refundPendingAmount,
-      isRefundProcessing: refund.refundPendingAmount > 0,
+      isRefundProcessing:
+        refund.refundPendingAmount > 0 || Boolean(input.forceRefundProcessing),
       netAmount: refund.netAmount,
       refundState: refund.refundState,
       isGift: input.isGift === true,

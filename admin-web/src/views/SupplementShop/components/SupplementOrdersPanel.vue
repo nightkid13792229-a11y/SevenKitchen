@@ -967,6 +967,7 @@ const cancelOrderMeta = computed<CancelDialogOrderMeta | null>(() => {
 
 function isRefundProcessing(order: SupplementOrder | null | undefined): boolean {
   if (!order) return false;
+  if (order.isRefundProcessing) return true;
   const status = String(order.refundStatus || '').toUpperCase();
   return status === 'PENDING' || status === 'PROCESSING';
 }
@@ -1257,7 +1258,7 @@ async function submitConfirmPayment() {
     await supplementOrderApi.confirmPayment(confirmPaymentTarget.value.id, {
       paymentMethod: confirmPaymentForm.value.paymentMethod,
       payerAccount: confirmPaymentForm.value.payerAccount,
-      note: confirmPaymentForm.value.note.trim() || undefined,
+      transactionId: confirmPaymentForm.value.note.trim() || undefined,
     });
     confirmPaymentVisible.value = false;
     ElMessage.success('已确认收款');

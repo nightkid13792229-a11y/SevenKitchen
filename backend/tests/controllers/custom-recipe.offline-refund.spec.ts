@@ -153,10 +153,11 @@ describe('AdminCustomRecipeController · 线下退款并取消', () => {
 
   // ---------------- 新接口：线下退款登记 ----------------
 
-  it('★ 管理员登记线下退款：返回摘要，且绝不调用微信退款', async () => {
+  it('★ 管理员登记线下退款：返回摘要，透传 payerAccount，且绝不调用微信退款', async () => {
     const res = await post(offlineRoute, {
       amount: 280,
       method: 'OFFLINE_WECHAT',
+      payerAccount: 'PERSONAL_ALIPAY',
       note: '微信转账退回',
     }).expect(201);
 
@@ -173,7 +174,12 @@ describe('AdminCustomRecipeController · 线下退款并取消', () => {
 
     expect(customRecipeService.registerOfflineRefund).toHaveBeenCalledWith(
       'CR202610210001',
-      { amount: 280, method: 'OFFLINE_WECHAT', note: '微信转账退回' },
+      {
+        amount: 280,
+        method: 'OFFLINE_WECHAT',
+        payerAccount: 'PERSONAL_ALIPAY',
+        note: '微信转账退回',
+      },
       'admin-1',
     );
     expect(wechatPaymentService.createCustomRecipeRefund).not.toHaveBeenCalled();
@@ -187,7 +193,7 @@ describe('AdminCustomRecipeController · 线下退款并取消', () => {
 
     expect(customRecipeService.registerOfflineRefund).toHaveBeenCalledWith(
       'CR202610210001',
-      { amount: 100, method: 'OTHER', note: undefined },
+      { amount: 100, method: 'OTHER', note: undefined, payerAccount: undefined },
       'admin-1',
     );
   });

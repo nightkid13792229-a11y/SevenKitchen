@@ -3082,6 +3082,7 @@ describe('OrderService - Phase 8.17: Payment Transaction Tracking', () => {
           payerAccount: 'PERSONAL_WECHAT',
         }),
         update: jest.fn().mockResolvedValue({ id: 'order-1', status: OrderStatus.CANCELLED }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       orderRefundRecord: {
         findMany: jest.fn().mockResolvedValue([]),
@@ -3259,15 +3260,66 @@ describe('OrderService - Phase 8.17: Payment Transaction Tracking', () => {
           }),
         }),
       );
-      expect(prismaMock.order.update).toHaveBeenCalledWith(
+      expect(prismaMock.order.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: 'order-1' },
+          where: { id: 'order-1', status: OrderStatus.PAID },
           data: expect.objectContaining({
             status: OrderStatus.CANCELLED,
             cancelledBy: 'admin',
           }),
         }),
       );
+    });
+
+    it('Review #3 (CAS concurrency guard): concurrent offline adminCancelOrder fails cleanly when updateMany count !== 1 without creating duplicate refund', async () => {
+      const order = buildOrder({
+        status: OrderStatus.PAID,
+        paymentMethod: 'OFFLINE_WECHAT',
+        amountTotal: 300,
+      });
+      mockOrderRepository.findById.mockResolvedValue(order);
+      prismaMock.order.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await expect(
+        service.adminCancelOrder(
+          'order-1',
+          {
+            reason: '并发取消',
+            offlineRefundMethod: 'WECHAT',
+            offlineRefundPayerAccount: 'PERSONAL_WECHAT',
+          },
+          'admin-1',
+        ),
+      ).rejects.toThrow('订单状态已变更，当前不可取消');
+
+      expect(prismaMock.orderOfflineRefund.create).not.toHaveBeenCalled();
+    });
+
+    it('Review #8: getAdminCancelPreview routes WECHAT to WECHAT_REFUND, blocks unknown paymentMethod, and blocks PAID offline order with null paidAt', async () => {
+      // WECHAT -> WECHAT_REFUND (consistent with ONLINE_PAYMENT_METHODS)
+      mockOrderRepository.findById.mockResolvedValue(
+        buildOrder({ status: OrderStatus.PAID, paymentMethod: 'WECHAT', amountTotal: 200 }),
+      );
+      const wechatPreview = await service.getAdminCancelPreview('order-1');
+      expect(wechatPreview.cancellable).toBe(true);
+      expect(wechatPreview.scenario).toBe('WECHAT_REFUND');
+
+      // Non-whitelisted paymentMethod -> BLOCKED
+      mockOrderRepository.findById.mockResolvedValue(
+        buildOrder({ status: OrderStatus.PAID, paymentMethod: 'UNKNOWN_GATEWAY', amountTotal: 200 }),
+      );
+      const unknownPreview = await service.getAdminCancelPreview('order-1');
+      expect(unknownPreview.cancellable).toBe(false);
+      expect(unknownPreview.scenario).toBe('BLOCKED');
+
+      // PAID offline order with null paidAt -> BLOCKED (consistent with OrderOfflineRefundService.registerInTx)
+      mockOrderRepository.findById.mockResolvedValue(
+        buildOrder({ status: OrderStatus.PAID, paymentMethod: 'OFFLINE_WECHAT', paidAt: null, amountTotal: 200 }),
+      );
+      const noPaidAtPreview = await service.getAdminCancelPreview('order-1');
+      expect(noPaidAtPreview.cancellable).toBe(false);
+      expect(noPaidAtPreview.scenario).toBe('BLOCKED');
+      expect(noPaidAtPreview.blockReason).toContain('付款时间');
     });
 
     it('Rejects PURCHASING / IN_PRODUCTION / FREEZING and PAID FRESH_FOOD already in ORDER_DEMAND purchase list', async () => {

@@ -1186,7 +1186,7 @@
               :disabled="true"
             />
             <span class="offline-refund-cap">
-              取消联动强制退剩余全额 ¥{{ offlineRefundCap.toFixed(2) }}（不可改小）
+              取消联动强制退剩余全额 ¥{{ standaloneRefundMax.toFixed(2) }}（不可改小）
             </span>
           </div>
         </el-form-item>
@@ -1837,15 +1837,27 @@ const offlineRefundMethodText = computed(() =>
   getCustomRecipeOfflineRefundMethodText(order.value?.offlineRefundMethod),
 );
 
-const offlineRefundCap = computed(() => {
+const offlineRefundPaidCap = computed(() => {
   const actual = Number(order.value?.actualPaidAmount);
   if (Number.isFinite(actual) && actual > 0) return actual;
   const quoted = Number(order.value?.amount);
   return Number.isFinite(quoted) && quoted > 0 ? quoted : 0;
 });
 
+const offlineRefundCap = computed(() => {
+  const remain = Number(standaloneOfflineRefunds.value?.remaining);
+  if (
+    standaloneOfflineRefunds.value &&
+    Number.isFinite(remain) &&
+    remain >= 0
+  ) {
+    return remain;
+  }
+  return offlineRefundPaidCap.value;
+});
+
 const isZeroAmountGiftOrder = computed(
-  () => isOfflinePaidOrder.value && offlineRefundCap.value <= 0,
+  () => isOfflinePaidOrder.value && offlineRefundPaidCap.value <= 0,
 );
 
 const canOfflineRefund = computed(

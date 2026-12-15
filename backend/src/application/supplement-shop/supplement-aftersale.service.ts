@@ -184,14 +184,14 @@ export class SupplementAftersaleService {
       throw new BadRequestException('该订单不是微信支付，请联系客服线下退款');
     }
 
-    // 退款接口失败后 case 会保留 PROCESSING + FAILED；顾客重试时复用同一 case/退款单
+    // 退款接口失败或微信返回 ABNORMAL/CLOSED 后 case 会保留 PROCESSING + 失败终态；重试时复用该 case
     const failedCase = await this.prisma.aftersaleCase.findFirst({
       where: {
         orderType: 'SUPPLEMENT',
         orderId: order.id,
         requestType: 'REFUND',
         status: 'PROCESSING',
-        refundStatus: 'FAILED',
+        refundStatus: { in: ['FAILED', 'ABNORMAL', 'CLOSED'] },
       },
       orderBy: { createdAt: 'desc' },
     });

@@ -642,13 +642,19 @@ const openAftersaleLabel = computed(() => {
 
 const isRefundProcessing = computed(() => {
   if (cancelPreview.value?.hasPendingRefund) return true
+  if (order.value?.isRefundProcessing) return true
   const rs = String(order.value?.refundStatus || '').toUpperCase()
   if (rs === 'PENDING' || rs === 'PROCESSING') return true
-  return (order.value?.aftersaleCases || []).some(
-    (c) =>
-      c.requestType === 'REFUND' &&
-      ['PENDING', 'PROCESSING'].includes(c.status),
-  )
+  return (order.value?.aftersaleCases || []).some((c) => {
+    if (
+      c.requestType !== 'REFUND' ||
+      !['PENDING', 'PROCESSING'].includes(c.status)
+    ) {
+      return false
+    }
+    const caseRefundStatus = String(c.refundStatus || '').toUpperCase()
+    return !['FAILED', 'ABNORMAL', 'CLOSED'].includes(caseRefundStatus)
+  })
 })
 
 const canAdminCancel = computed(() => {

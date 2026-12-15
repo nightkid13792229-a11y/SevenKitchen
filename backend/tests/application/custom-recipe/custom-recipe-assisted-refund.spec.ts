@@ -471,6 +471,29 @@ describe('CustomRecipeService · 线下收款订单退款分流', () => {
     );
     expect(voided.voidReason).toBe('录错了');
     expect(orderUpdateMany).not.toHaveBeenCalled();
+
+    // Review #5: CANCELLED orders reject both registerStandaloneOfflineRefund and voidStandaloneOfflineRefund
+    orderFindUnique.mockResolvedValue(
+      offlinePaidOrder({
+        status: CustomRecipeStatus.CANCELLED,
+        actualPaidAmount: 280,
+      }),
+    );
+    await expect(
+      service.registerStandaloneOfflineRefund(
+        'CR202610210001',
+        { amount: 50, method: 'WECHAT', payerAccount: 'PERSONAL_WECHAT' },
+        'admin-1',
+      ),
+    ).rejects.toThrow(/已取消/);
+    await expect(
+      service.voidStandaloneOfflineRefund(
+        'CR202610210001',
+        r1.id,
+        '试图作废已取消单退款',
+        'admin-1',
+      ),
+    ).rejects.toThrow(/已取消/);
   });
 
   it('Task 5 (PROCESSING hard lock): updateOrderStatus rejects starting IN_PROGRESS while WeChat refund is PROCESSING', async () => {

@@ -622,4 +622,10 @@ describe('staff order detail · 退款与停单', () => {
     expect(drawerSource).toContain('OFFLINE_REFUND');
     expect(drawerSource).toContain('WECHAT_REFUND');
   });
+
+  it('Review #12: cancelOrderMeta.statusLabel 使用中文状态标签（heroStatusLabel），不传英文枚举', () => {
+    expect(detailSource).toContain(
+      "statusLabel: heroStatusLabel.value || getStatusText(order.value?.status) || ''",
+    );
+  });
 });

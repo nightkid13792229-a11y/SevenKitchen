@@ -340,6 +340,7 @@ export interface SupplementOrder {
   packingDate?: string | null;
   hasOpenAftersale?: boolean;
   openAftersaleLabel?: string | null;
+  isRefundProcessing?: boolean;
   inventoryWarnings?: string[];
   paymentMethod: string | null;
   payerAccount?: string | null;

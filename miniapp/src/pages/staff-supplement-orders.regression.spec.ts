@@ -300,4 +300,9 @@ describe('补剂发货 · 共用发货抽屉', () => {
     expect(detailSource).toContain('OFFLINE_WECHAT')
     expect(detailSource).toContain('退款处理中')
   })
+
+  it('Review #1: 补剂详情页 isRefundProcessing 排除 FAILED/ABNORMAL/CLOSED 终态，避免死锁', () => {
+    expect(detailSource).toContain("['FAILED', 'ABNORMAL', 'CLOSED']")
+    expect(detailSource).toContain('order.value?.isRefundProcessing')
+  })
 })

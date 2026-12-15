@@ -1,7 +1,7 @@
 import { request } from '../utils/api'
 import type {
-  AdminCancelPayload,
-  AdminCancelPreview,
+  AdminCancelOrderPayload,
+  AdminOrderCancelPreview,
 } from './orders'
 
 export interface StaffCustomRecipeOfflineRefundItem {
@@ -76,10 +76,11 @@ export interface StaffCustomRecipeOrderDetail {
     recipeId?: string | null
     name?: string | null
   } | null
-  aftersales?: Array<{
+  openAftersales?: Array<{
     id: string
     status: string
     reason?: string | null
+    description?: string | null
     createdAt?: string | null
   }>
 }
@@ -118,7 +119,7 @@ export const staffCustomRecipeApi = {
   },
 
   getCancelPreview(orderId: string) {
-    return request<AdminCancelPreview>({
+    return request<AdminOrderCancelPreview>({
       url: `/admin/custom-recipe/orders/${encodeURIComponent(orderId)}/cancel-preview`,
       method: 'GET',
       quiet: true,
@@ -126,7 +127,7 @@ export const staffCustomRecipeApi = {
     })
   },
 
-  cancelOrder(orderId: string, payload: AdminCancelPayload) {
+  cancelOrder(orderId: string, payload: AdminCancelOrderPayload) {
     return request<{
       orderId: string
       outcome: 'CANCELLED' | 'REFUND_PROCESSING'

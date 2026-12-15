@@ -49,6 +49,8 @@ export interface StaffSupplementOrder {
    */
   hasOpenAftersale?: boolean;
   openAftersaleLabel?: string | null;
+  /** 是否有微信退款处理中（订单级或未完结退款 case，员工端不脱敏） */
+  isRefundProcessing?: boolean;
   bagCount: number;
   amountSupplement: number;
   amountServiceFee: number;
@@ -105,6 +107,8 @@ export interface StaffSupplementAftersaleCase {
   createdAt: string;
   /** 员工端恒为 null */
   refundAmount: number | null;
+  /** 退款执行态（PENDING / PROCESSING / SUCCESS / FAILED / ABNORMAL / CLOSED） */
+  refundStatus?: string | null;
 }
 
 export interface StaffSupplementOrderPage {

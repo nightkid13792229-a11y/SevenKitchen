@@ -1578,7 +1578,7 @@ const cancelOrderMeta = computed(() => ({
     order.value?.shippingAddressSnapshot?.recipientName ||
     '顾客',
   dogName: dogLine.value || '',
-  statusLabel: order.value?.status || '',
+  statusLabel: heroStatusLabel.value || getStatusText(order.value?.status) || '',
 }))
 
 /**

@@ -793,5 +793,38 @@ describe('OrderCenterService', () => {
       expect(result.summary.refundAmount).toBe(120);
       expect(result.summary.netAmount).toBe(280);
     });
+
+    it('Review #2: 补剂单通过 aftersaleCase 发起 PROCESSING 退款时，ADMIN 与 STAFF 均可见 isRefundProcessing=true', async () => {
+      prisma.order.findMany.mockResolvedValue([]);
+      prisma.order.count.mockResolvedValue(0);
+      prisma.customRecipeOrder.findMany.mockResolvedValue([]);
+      prisma.customRecipeOrder.count.mockResolvedValue(0);
+      prisma.supplementOrder.findMany.mockResolvedValue([
+        supplementRow({
+          id: 'sup-case-proc',
+          amountTotal: 120,
+          refundAmount: null,
+          refundStatus: null,
+        }),
+      ]);
+      prisma.supplementOrder.count.mockResolvedValue(1);
+      prisma.aftersaleCase.findMany.mockResolvedValue([
+        {
+          orderId: 'sup-case-proc',
+          status: 'PROCESSING',
+          requestType: 'REFUND',
+          refundStatus: 'PROCESSING',
+          refundAmount: 120,
+        },
+      ]);
+
+      const adminRes = await service.list({ type: 'SUPPLEMENT' }, { role: 'ADMIN' });
+      expect(adminRes.items[0].refundPendingAmount).toBe(120);
+      expect((adminRes.items[0] as any).isRefundProcessing).toBe(true);
+
+      const staffRes = await service.list({ type: 'SUPPLEMENT' }, { role: 'STAFF' });
+      expect(staffRes.items[0].amountTotal).toBeNull();
+      expect((staffRes.items[0] as any).isRefundProcessing).toBe(true);
+    });
   });
 });

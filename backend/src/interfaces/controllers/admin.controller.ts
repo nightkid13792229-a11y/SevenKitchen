@@ -2489,6 +2489,7 @@ export class AdminController {
    * POST /admin/orders/:orderId/confirm-payment - Confirm payment (admin)
    */
   @Post('orders/:orderId/confirm-payment')
+  @UseGuards(AuthGuard, AdminGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Confirm payment manually (admin)' })
   @ApiParam({ name: 'orderId', description: 'Order ID' })
@@ -2501,11 +2502,12 @@ export class AdminController {
   @ApiResponse({ status: 404, description: 'Order not found' })
   async confirmPayment(
     @Param('orderId') orderId: string,
+    @CurrentUser() user?: RequestUser,
   ): Promise<ApiResponseDto<OrderDto> | ApiResponseDto<null>> {
     try {
       const order = await this.orderService.confirmPaymentAdmin(
         orderId,
-        null, // Admin ID not available in current implementation
+        user?.userId ?? null,
       );
 
       // Map to DTO (simplified)
@@ -2552,6 +2554,7 @@ export class AdminController {
    * POST /admin/orders/:orderId/confirm-offline-payment - Confirm offline payment (admin)
    */
   @Post('orders/:orderId/confirm-offline-payment')
+  @UseGuards(AuthGuard, AdminGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Confirm offline WeChat payment (管理员确认线下收款)',
@@ -2580,11 +2583,12 @@ export class AdminController {
   async confirmOfflinePayment(
     @Param('orderId') orderId: string,
     @Body() body: { actualAmount?: number },
+    @CurrentUser() user?: RequestUser,
   ): Promise<ApiResponseDto<OrderDto> | ApiResponseDto<null>> {
     try {
       const order = await this.orderService.confirmOfflinePayment(
         orderId,
-        'admin', // TODO: Implement proper admin authentication
+        user?.userId || 'admin',
         body.actualAmount,
       );
 

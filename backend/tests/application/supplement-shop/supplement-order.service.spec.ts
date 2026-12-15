@@ -712,6 +712,7 @@ describe('SupplementOrderService', () => {
               items: [],
             }),
             update: jest.fn().mockResolvedValue({ id: 'sup-off-1', status: 'CANCELLED' }),
+            updateMany: jest.fn().mockResolvedValue({ count: 1 }),
           },
           supplementOfflineRefund: {
             aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
@@ -766,13 +767,155 @@ describe('SupplementOrderService', () => {
             }),
           }),
         );
-        expect(tx.supplementOrder.update).toHaveBeenCalledWith(
+        expect(tx.supplementOrder.updateMany).toHaveBeenCalledWith(
           expect.objectContaining({
+            where: { id: 'sup-off-1', status: 'PAID' },
             data: expect.not.objectContaining({ refundAmount: expect.anything() }),
           }),
         );
         expect(releaseSpy).toHaveBeenCalledWith(tx, 'sup-off-1');
       }
+    });
+
+    it('Review #1 & #3: excludes FAILED/ABNORMAL/CLOSED refund cases in hasOpenSupplementRefund, exposes payerAccount + isRefundProcessing, and enforces CAS on concurrent offline cancel', async () => {
+      // #1: verify count query excludes terminal failed refund statuses so ABNORMAL/CLOSED unlocks
+      mockPrismaService.supplementOrder.findUnique.mockResolvedValue({
+        id: 'sup-abn-1',
+        orderNo: 'SP-ABN-1',
+        userId: 'u1',
+        status: 'PAID',
+        amountTotal: 100,
+        paymentMethod: 'WECHAT_PAY',
+        refundStatus: null,
+        items: [],
+        events: [],
+      });
+      mockPrismaService.aftersaleCase.count.mockResolvedValue(0);
+      mockPrismaService.aftersaleCase.findMany.mockResolvedValue([]);
+      (mockPrismaService as any).supplementOfflineRefund = {
+        findMany: jest.fn().mockResolvedValue([]),
+      };
+
+      const preview = await service.getAdminCancelPreview('sup-abn-1');
+      expect(preview.cancellable).toBe(true);
+      expect(mockPrismaService.aftersaleCase.count).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            OR: [
+              { refundStatus: null },
+              { refundStatus: { notIn: ['FAILED', 'ABNORMAL', 'CLOSED'] } },
+            ],
+          }),
+        }),
+      );
+
+      // #2: getOrderById exposes payerAccount, isRefundProcessing=true from open PROCESSING case, and case refundStatus
+      mockPrismaService.supplementOrder.findUnique.mockResolvedValue({
+        id: 'sup-view-1',
+        orderNo: 'SP-VIEW-1',
+        userId: 'u1',
+        status: 'PAID',
+        bagCount: 1,
+        amountSupplement: 50,
+        amountServiceFee: 0,
+        amountPackaging: 0,
+        amountGoods: 50,
+        amountShipping: 0,
+        amountTotal: 50,
+        shippingDescription: null,
+        shippingAddressSnapshot: {},
+        recipeId: null,
+        recipeName: null,
+        dogId: null,
+        dogName: null,
+        cycleDays: null,
+        portionMultiplier: 1,
+        totalDays: null,
+        remark: null,
+        paymentMethod: 'OFFLINE_WECHAT',
+        payerAccount: 'PERSONAL_ALIPAY',
+        paymentStatus: 'SUCCESS',
+        paidAt: new Date('2026-12-15T00:00:00Z'),
+        packingDate: null,
+        aftersaleType: null,
+        aftersaleReason: null,
+        refundStatus: null,
+        refundAmount: null,
+        refundOutNo: null,
+        refundId: null,
+        refundReason: null,
+        refundedAt: null,
+        reshipFromOrderNo: null,
+        trackingNumber: null,
+        carrierCode: null,
+        shippedAt: null,
+        createdAt: new Date('2026-12-15T00:00:00Z'),
+        items: [],
+      });
+      mockPrismaService.aftersaleCase.findMany
+        .mockResolvedValueOnce([
+          { orderId: 'sup-view-1', requestType: 'REFUND', refundStatus: 'PROCESSING' },
+        ])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          {
+            id: 'case-1',
+            caseNo: 'AS-1',
+            status: 'PROCESSING',
+            requestType: 'REFUND',
+            requestedReason: '取消',
+            resolutionType: 'REFUND',
+            reshipOrderNo: null,
+            createdAt: new Date('2026-12-15T01:00:00Z'),
+            refundAmount: 50,
+            refundStatus: 'PROCESSING',
+          },
+        ]);
+
+      const detail = await service.getOrderById('sup-view-1', { role: 'ADMIN' });
+      expect(detail.payerAccount).toBe('PERSONAL_ALIPAY');
+      expect(detail.isRefundProcessing).toBe(true);
+      expect(detail.aftersaleCases?.[0]?.refundStatus).toBe('PROCESSING');
+
+      // #3: CAS race guard rejects concurrent offline cancel when updateMany count !== 1
+      const txRace: any = {
+        supplementOrder: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          findUnique: jest.fn(),
+        },
+        supplementOfflineRefund: {
+          aggregate: jest.fn(),
+          create: jest.fn(),
+        },
+      };
+      mockPrismaService.supplementOrder.findUnique.mockResolvedValue({
+        id: 'sup-race-1',
+        orderNo: 'SP-RACE-1',
+        userId: 'u1',
+        status: 'PAID',
+        amountTotal: 80,
+        paymentMethod: 'OFFLINE_WECHAT',
+        payerAccount: 'PERSONAL_WECHAT',
+        refundStatus: null,
+        items: [],
+        events: [],
+      });
+      mockPrismaService.aftersaleCase.count.mockResolvedValue(0);
+      mockPrismaService.aftersaleCase.findMany.mockResolvedValue([]);
+      mockPrismaService.$transaction.mockImplementation(async (fn: any) => fn(txRace));
+
+      await expect(
+        service.adminCancelOrder(
+          'sup-race-1',
+          {
+            reason: '并发取消',
+            offlineRefundMethod: 'WECHAT',
+            offlineRefundPayerAccount: 'PERSONAL_WECHAT',
+          },
+          'admin-1',
+        ),
+      ).rejects.toThrow('订单状态已变更，当前不可取消');
+      expect(txRace.supplementOfflineRefund.create).not.toHaveBeenCalled();
     });
 
     it('rejects shipOrder and packOrder when refundStatus is PENDING/PROCESSING', async () => {

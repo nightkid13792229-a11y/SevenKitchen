@@ -232,8 +232,10 @@ describe('后台 · 线下退款并取消', () => {
     // 1. 仅 PENDING_PAYMENT / PAID 允许取消，IN_PROGRESS 锁死
     expect(orderDetail).toContain("status === 'PENDING_PAYMENT' || status === 'PAID'")
     expect(orderDetail).toContain('isCustomRecipeLockedStatus(')
-    // 2. 线下退款并取消金额只读锁死（3A）+ 方案 A 勾选确认
+    // 2. 线下退款并取消金额只读锁死（3A，取剩余可退金额 Review #9）+ 方案 A 勾选确认
     expect(orderDetail).toContain(':disabled="true"')
+    expect(orderDetail).toContain('standaloneOfflineRefunds.value?.remaining')
+    expect(orderDetail).toContain('standaloneRefundMax.toFixed(2)')
     expect(orderDetail).toContain('offlineRefundConfirmed')
     expect(orderDetail).toContain('offlineRefundForm.payerAccount')
     // 3. 确认付款支持选线下收款渠道 + 账户

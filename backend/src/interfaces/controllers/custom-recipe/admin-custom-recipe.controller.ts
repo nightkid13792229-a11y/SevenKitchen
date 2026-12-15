@@ -1224,6 +1224,7 @@ export class AdminCustomRecipeController {
         amount: dto.amount,
         method: dto.method,
         note: dto.note,
+        payerAccount: dto.payerAccount ?? undefined,
       },
       this.currentOperatorId(req),
     );

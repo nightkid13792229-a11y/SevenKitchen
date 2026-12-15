@@ -2134,15 +2134,26 @@ export class WechatPaymentService {
         }
         throw new BadRequestException('退款正在处理中，请稍后刷新');
       }
-    } else if (currentStatus === 'FAILED') {
+    } else if (['FAILED', 'ABNORMAL', 'CLOSED'].includes(currentStatus)) {
+      const nextOutRefundNo =
+        currentStatus === 'FAILED'
+          ? caseRow.refundOutNo
+          : `${this.toSupplementCaseOutRefundNo(caseRow.caseNo).slice(0, 48)}R${Date.now().toString(36).toUpperCase()}`.slice(
+              0,
+              64,
+            );
       const retried = await this.prisma.aftersaleCase.updateMany({
-        where: { id: caseRow.id, refundStatus: 'FAILED' },
-        data: { refundStatus: 'PENDING', refundRequestedAt: new Date() },
+        where: { id: caseRow.id, refundStatus: currentStatus },
+        data: {
+          refundStatus: 'PENDING',
+          refundOutNo: nextOutRefundNo,
+          refundRequestedAt: new Date(),
+        },
       });
       if (retried.count !== 1) {
         throw new BadRequestException('退款正在处理中，请稍后刷新');
       }
-      outRefundNo = caseRow.refundOutNo;
+      outRefundNo = nextOutRefundNo;
     } else {
       throw new BadRequestException('退款单已占用，不能重复发起');
     }

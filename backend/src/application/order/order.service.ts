@@ -128,6 +128,8 @@ import { RECIPE_REPOSITORY } from '../dog/dog.service';
 import { WeightGoalPlanService } from '../weight-goal-plan/weight-goal-plan.service';
 import {
   OFFLINE_PAYMENT_CHANNELS,
+  ONLINE_PAYMENT_METHODS,
+  isOfflinePaymentMethod,
   type OfflinePaymentChannel,
 } from '../finance/finance-categories';
 import {
@@ -4588,7 +4590,10 @@ export class OrderService {
       };
     }
 
-    if (order.paymentMethod === 'WECHAT_PAY') {
+    const normalizedMethod = String(order.paymentMethod || '').toUpperCase();
+    if (
+      (ONLINE_PAYMENT_METHODS as readonly string[]).includes(normalizedMethod)
+    ) {
       if (hasSuccessOnline) {
         return buildBlocked(
           null,
@@ -4607,6 +4612,20 @@ export class OrderService {
         defaultRefundMethod: null,
         defaultPayerAccount: null,
       };
+    }
+
+    if (!isOfflinePaymentMethod(order.paymentMethod)) {
+      return buildBlocked(
+        null,
+        `订单支付方式（${order.paymentMethod || '未记录'}）不支持自动或线下退款，请人工核查处理`,
+      );
+    }
+
+    if (!order.paidAt) {
+      return buildBlocked(
+        null,
+        '该订单缺少付款时间记录，请先核实收款状态后再办理线下退款并取消',
+      );
     }
 
     return {
@@ -4781,6 +4800,20 @@ export class OrderService {
 
     const refundedAtKey = TimezoneUtil.shanghaiDateKey(new Date());
     const refundAmount = await this.prisma.$transaction(async (tx) => {
+      const now = new Date();
+      const claimed = await tx.order.updateMany({
+        where: { id: orderId, status: OrderStatus.PAID },
+        data: {
+          status: OrderStatus.CANCELLED,
+          cancelledAt: now,
+          cancellationReason: cleanReason,
+          cancelledBy: 'admin',
+        },
+      });
+      if (claimed.count !== 1) {
+        throw new BadRequestException('订单状态已变更，当前不可取消');
+      }
+
       const freshOrder = await tx.order.findUnique({
         where: { id: orderId },
         select: {
@@ -4793,7 +4826,7 @@ export class OrderService {
           payerAccount: true,
         },
       });
-      if (!freshOrder || freshOrder.status !== OrderStatus.PAID) {
+      if (!freshOrder) {
         throw new BadRequestException('订单状态已变更，当前不可取消');
       }
       if (freshOrder.type === OrderType.FRESH_FOOD) {
@@ -4827,7 +4860,7 @@ export class OrderService {
         await this.orderOfflineRefundService.registerInTx(
           tx,
           cleanActorId,
-          freshOrder,
+          { ...freshOrder, status: OrderStatus.PAID },
           {
             amount: remaining,
             refundedAt: refundedAtKey,
@@ -4851,17 +4884,6 @@ export class OrderService {
           },
         });
       }
-
-      const now = new Date();
-      await tx.order.update({
-        where: { id: orderId },
-        data: {
-          status: OrderStatus.CANCELLED,
-          cancelledAt: now,
-          cancellationReason: cleanReason,
-          cancelledBy: 'admin',
-        },
-      });
 
       await tx.orderStatusHistory?.create?.({
         data: {

@@ -36,11 +36,20 @@ import {
   OFFLINE_REFUND_CHANNEL,
   OFFLINE_REFUND_METHODS,
   buildOfflineRefundCancellationReason,
+  getCustomRecipeOfflineRefundTotal,
   isOfflinePaidCustomRecipeOrder,
   isValidOfflineRefundMethod,
   normalizePaymentChannel,
+  normalizeStandaloneOfflineRefundMethod,
   resolveOfflineRefundCap,
+  toLegacyInlineOfflineRefundMethod,
 } from '../../domain/custom-recipe/custom-recipe.refund';
+import {
+  normalizeFinanceAccount,
+  resolveFinanceAccount,
+} from '../finance/finance-accounts';
+import { TimezoneUtil } from '../../utils/timezone.util';
+import { FINANCE_START_DATE } from '../finance/finance-period';
 import {
   defaultWeekdayRules,
   resolveDay,
@@ -1169,6 +1178,7 @@ export class CustomRecipeService implements ICustomRecipeRepository {
       select: {
         id: true,
         status: true,
+        refundStatus: true,
         scheduledDate: true,
         recipeQuantity: true,
         amount: true,
@@ -1182,6 +1192,29 @@ export class CustomRecipeService implements ICustomRecipeRepository {
 
     if (order.status === status) {
       return;
+    }
+
+    // 退款处理中硬锁（2026-12-15）：微信退款 PROCESSING/PENDING 期间禁止推进到制作中
+    if (
+      status === CustomRecipeStatus.IN_PROGRESS &&
+      ['PENDING', 'PROCESSING'].includes(
+        String(order.refundStatus || '').toUpperCase(),
+      )
+    ) {
+      throw new BadRequestException(
+        '该订单有微信退款正在处理中，禁止开始制作；请等待退款结果确认',
+      );
+    }
+
+    // 锁死红线（2026-12-15）：制作中禁止管理员直接取消（顾客售后退款审批走 options.refund 放行）
+    if (
+      status === CustomRecipeStatus.CANCELLED &&
+      !options?.refund &&
+      order.status === CustomRecipeStatus.IN_PROGRESS
+    ) {
+      throw new BadRequestException(
+        '订单已进入制作中，不可直接取消；线上单请走售后退款审批，线下收款单请使用「登记线下退款（仅记账）」',
+      );
     }
 
     /**
@@ -1894,12 +1927,17 @@ export class CustomRecipeService implements ICustomRecipeRepository {
       );
     }
 
-    const method = normalizePaymentChannel(input.method);
-    if (!isValidOfflineRefundMethod(method)) {
+    const normalizedChildMethod = normalizeStandaloneOfflineRefundMethod(
+      input.method,
+    );
+    if (!normalizedChildMethod) {
       throw new BadRequestException(
-        `退款方式不合法，可选：${OFFLINE_REFUND_METHODS.join(' / ')}`,
+        `退款方式不合法，可选：WECHAT / ALIPAY / BANK / CASH / OTHER / ${OFFLINE_REFUND_METHODS.join(' / ')}`,
       );
     }
+    const method = isValidOfflineRefundMethod(normalizePaymentChannel(input.method))
+      ? normalizePaymentChannel(input.method)
+      : toLegacyInlineOfflineRefundMethod(normalizedChildMethod);
 
     const rawAmount = Number(input.amount);
     if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
@@ -1911,6 +1949,16 @@ export class CustomRecipeService implements ICustomRecipeRepository {
     if (amount <= 0) {
       throw new BadRequestException('退款金额必须大于 0');
     }
+
+    const activeChildRows =
+      (await (this.prisma as any).customRecipeOfflineRefund?.findMany?.({
+        where: { orderId: order.id, voidedAt: null },
+        select: { amount: true, voidedAt: true },
+      })) ?? [];
+    const alreadyOfflineRefunded = getCustomRecipeOfflineRefundTotal(
+      order,
+      activeChildRows,
+    );
 
     const cap = Math.round(resolveOfflineRefundCap(order) * 100) / 100;
     if (cap <= 0) {
@@ -1924,9 +1972,6 @@ export class CustomRecipeService implements ICustomRecipeRepository {
 
     /**
      * 幂等前置检查：已取消 / 已登记过线下退款的单直接拒绝。
-     *
-     * 真正防并发的是下面事务里的 CAS；这个前置检查只是让常见情况
-     * 不必白跑一次事务、错误信息也更直接。
      */
     if (
       order.offlineRefundedAt ||
@@ -1938,21 +1983,39 @@ export class CustomRecipeService implements ICustomRecipeRepository {
       );
     }
 
-    /**
-     * 已交付/已完成的单必须走售后，不能借"线下退款"把订单撤销 ——
-     * 否则顾客已经拿到食谱，订单却被关掉，售后与对账都失去依据。
-     */
-    if (!canTransition(order.status, CustomRecipeStatus.CANCELLED)) {
+    // 2026-12-15 锁死红线：制作中与已交付/已完成禁止线下退款并取消
+    if (order.status === CustomRecipeStatus.IN_PROGRESS) {
+      throw new BadRequestException(
+        '订单已进入制作中，不可直接取消；如需退钱请使用「登记线下退款（仅记账）」',
+      );
+    }
+    if (order.status !== CustomRecipeStatus.PAID) {
       throw new BadRequestException(
         order.status === CustomRecipeStatus.DELIVERED ||
           order.status === CustomRecipeStatus.COMPLETED
-          ? '订单已交付，不能取消；如有问题请提交售后'
+          ? '订单已交付，不能取消；如有问题请提交售后或使用「登记线下退款（仅记账）」'
           : `当前状态（${order.status}）不能取消`,
       );
     }
 
+    // 3A 强制退剩余全额（不可改小）
+    const remaining = Math.round(Math.max(0, cap - alreadyOfflineRefunded) * 100) / 100;
+    if (Math.abs(amount - remaining) > 0.005) {
+      throw new BadRequestException(
+        `线下退款并取消必须退回剩余全额 ¥${remaining.toFixed(2)}，不支持修改为部分金额`,
+      );
+    }
+
+    const rawPayerAccount = String((input as any).payerAccount ?? '').trim();
+    const payerAccount = rawPayerAccount
+      ? normalizeFinanceAccount(rawPayerAccount)
+      : resolveFinanceAccount((order as any).payerAccount ?? null);
+
     const note = String(input.note ?? '').trim() || null;
     const now = new Date();
+    const refundedAtDate = TimezoneUtil.parseDateOnly(
+      TimezoneUtil.shanghaiDateKey(now),
+    );
     const cancellationReason = buildOfflineRefundCancellationReason({
       amount,
       method,
@@ -1961,22 +2024,13 @@ export class CustomRecipeService implements ICustomRecipeRepository {
 
     const releasedCapacity = await this.prisma.$transaction(async (tx) => {
       /**
-       * CAS 认领：带 `offlineRefundedAt: null / cancelledAt: null` 且状态仍可取消
-       * 的条件更新，只有仍处于"未退未取消"的那一方能写成。抢输返回 count=0，
-       * 绝不能顺手再释放一次名额。
-       *
-       * 状态用白名单（而不是 `not CANCELLED`）：如果在我们读完订单之后
-       * 恰好被推进到「已交付」，这里必须抢输 —— 不能给已交付的单退款并撤销。
+       * CAS 认领：2026-12-15 收紧为仅允许 PAID（制作中已锁死禁止直接取消）。
        */
       const updated = await tx.customRecipeOrder.updateMany({
         where: {
           id: order.id,
           status: {
-            in: [
-              CustomRecipeStatus.PENDING_PAYMENT,
-              CustomRecipeStatus.PAID,
-              CustomRecipeStatus.IN_PROGRESS,
-            ],
+            in: [CustomRecipeStatus.PAID],
           },
           offlineRefundedAt: null,
           cancelledAt: null,
@@ -2000,6 +2054,21 @@ export class CustomRecipeService implements ICustomRecipeRepository {
         );
       }
 
+      // 同步写入 CustomRecipeOfflineRefund 子表（财务与订单中心按子表统一归口，不重复计算内联字段）
+      if ((tx as any).customRecipeOfflineRefund?.create) {
+        await (tx as any).customRecipeOfflineRefund.create({
+          data: {
+            orderId: order.id,
+            amount,
+            refundedAt: refundedAtDate,
+            method: normalizedChildMethod,
+            payerAccount,
+            note,
+            createdById: operatorId,
+          },
+        });
+      }
+
       return await this.releaseScheduleCapacity(
         tx,
         order.scheduledDate,
@@ -2013,12 +2082,535 @@ export class CustomRecipeService implements ICustomRecipeRepository {
       refundChannel: OFFLINE_REFUND_CHANNEL,
       amount,
       method,
+      payerAccount,
       note,
       offlineRefundedAt: now,
       cancelledAt: now,
       cancellationReason,
       releasedCapacity,
       operatorId,
+    };
+  }
+
+  /**
+   * 管理员取消定制单预检（2026-12-15 统一订单状态机）
+   */
+  async getAdminCancelPreview(orderIdOrId: string): Promise<{
+    cancellable: boolean;
+    lockReason: string | null;
+    scenario:
+      | 'NO_REFUND'
+      | 'WECHAT_REFUND'
+      | 'ALREADY_REFUNDED'
+      | 'OFFLINE_REFUND'
+      | 'BLOCKED';
+    paidAmount: number;
+    refundedAmount: number;
+    remainingRefundAmount: number;
+    hasPendingRefund: boolean;
+    blockReason: string | null;
+    defaultRefundMethod: 'WECHAT' | 'ALIPAY' | 'BANK' | 'CASH' | 'OTHER' | null;
+    defaultPayerAccount: string | null;
+  }> {
+    const ref = await this.resolveOrderRef(orderIdOrId);
+    const order = await this.prisma.customRecipeOrder.findUnique({
+      where: { id: ref.id },
+    });
+    if (!order) {
+      throw new NotFoundException(`定制订单不存在: ${orderIdOrId}`);
+    }
+
+    const activeChildRows =
+      (await (this.prisma as any).customRecipeOfflineRefund?.findMany?.({
+        where: { orderId: order.id, voidedAt: null },
+        select: { amount: true, voidedAt: true },
+      })) ?? [];
+
+    const isGift = Boolean(order.isGift);
+    const isOffline = isOfflinePaidCustomRecipeOrder(order);
+    const isPaid =
+      order.status !== CustomRecipeStatus.PENDING_PAYMENT ||
+      Boolean(order.paymentConfirmedAt);
+    const paidAmount =
+      !isPaid || isGift
+        ? 0
+        : Math.round(resolveOfflineRefundCap(order) * 100) / 100;
+
+    const refundStatusUpper = String(order.refundStatus || '').toUpperCase();
+    const hasPendingRefund = ['PENDING', 'PROCESSING'].includes(
+      refundStatusUpper,
+    );
+    const settledOnline =
+      refundStatusUpper === 'SUCCESS'
+        ? Math.abs(Number(order.refundAmount ?? paidAmount))
+        : 0;
+    const settledOffline = getCustomRecipeOfflineRefundTotal(
+      order,
+      activeChildRows,
+    );
+    const refundedAmount =
+      Math.round((settledOnline + settledOffline) * 100) / 100;
+    const remainingRefundAmount =
+      Math.round(Math.max(0, paidAmount - refundedAmount) * 100) / 100;
+
+    const buildBlocked = (lockReason: string | null, blockReason: string) => ({
+      cancellable: false,
+      lockReason,
+      scenario: 'BLOCKED' as const,
+      paidAmount,
+      refundedAmount,
+      remainingRefundAmount,
+      hasPendingRefund,
+      blockReason,
+      defaultRefundMethod: null,
+      defaultPayerAccount: null,
+    });
+
+    if (order.status === CustomRecipeStatus.CANCELLED) {
+      return buildBlocked('订单已取消', '订单已取消，无需重复操作');
+    }
+    if (order.status === CustomRecipeStatus.IN_PROGRESS) {
+      const msg =
+        '订单已进入制作中，不可直接取消；线上单请走售后退款审批，线下收款单请使用「登记线下退款（仅记账）」';
+      return buildBlocked(msg, msg);
+    }
+    if (
+      order.status === CustomRecipeStatus.DELIVERED ||
+      order.status === CustomRecipeStatus.COMPLETED
+    ) {
+      const msg =
+        '食谱已交付或已完成，不可直接取消；如需退款请走售后退款申请或「登记线下退款（仅记账）」';
+      return buildBlocked(msg, msg);
+    }
+    if (hasPendingRefund) {
+      return buildBlocked(
+        null,
+        '该订单已有微信退款正在处理中，退款到账后系统将自动取消订单',
+      );
+    }
+
+    if (
+      order.status === CustomRecipeStatus.PENDING_PAYMENT ||
+      isGift ||
+      paidAmount <= 0
+    ) {
+      return {
+        cancellable: true,
+        lockReason: null,
+        scenario: 'NO_REFUND',
+        paidAmount,
+        refundedAmount,
+        remainingRefundAmount: 0,
+        hasPendingRefund: false,
+        blockReason: null,
+        defaultRefundMethod: null,
+        defaultPayerAccount: null,
+      };
+    }
+
+    if (remainingRefundAmount <= 0.005) {
+      return {
+        cancellable: true,
+        lockReason: null,
+        scenario: 'ALREADY_REFUNDED',
+        paidAmount,
+        refundedAmount,
+        remainingRefundAmount: 0,
+        hasPendingRefund: false,
+        blockReason: null,
+        defaultRefundMethod: null,
+        defaultPayerAccount: null,
+      };
+    }
+
+    if (!isOffline) {
+      return {
+        cancellable: true,
+        lockReason: null,
+        scenario: 'WECHAT_REFUND',
+        paidAmount,
+        refundedAmount,
+        remainingRefundAmount,
+        hasPendingRefund: false,
+        blockReason: null,
+        defaultRefundMethod: null,
+        defaultPayerAccount: null,
+      };
+    }
+
+    const defaultRefundMethod =
+      order.paymentChannel === 'OFFLINE_ALIPAY' ? 'ALIPAY' : 'WECHAT';
+    return {
+      cancellable: true,
+      lockReason: null,
+      scenario: 'OFFLINE_REFUND',
+      paidAmount,
+      refundedAmount,
+      remainingRefundAmount,
+      hasPendingRefund: false,
+      blockReason: null,
+      defaultRefundMethod,
+      defaultPayerAccount: resolveFinanceAccount(
+        (order as any).payerAccount ?? null,
+      ),
+    };
+  }
+
+  /**
+   * 管理员统一取消定制单（2026-12-15）：
+   * 仅允许 PENDING_PAYMENT / PAID；微信退款等 SUCCESS 回调才取消（PROCESSING 保持 PAID 锁定）。
+   */
+  async adminCancelOrder(
+    orderIdOrId: string,
+    dto: {
+      reason: string;
+      offlineRefundMethod?: string;
+      offlineRefundPayerAccount?: string;
+    },
+    actorId: string,
+    options?: {
+      wechatRefundFn?: (input: {
+        orderId: string;
+        reason: string;
+      }) => Promise<{ status?: string }>;
+    },
+  ): Promise<{
+    orderId: string;
+    outcome: 'CANCELLED' | 'REFUND_PROCESSING';
+    status: CustomRecipeStatus;
+    refundedAmount: number;
+    message: string;
+  }> {
+    const cleanReason = String(dto?.reason ?? '').trim();
+    if (!cleanReason) {
+      throw new BadRequestException('请填写取消原因');
+    }
+    const cleanActorId = String(actorId ?? '').trim();
+    if (!cleanActorId) {
+      throw new BadRequestException('缺少管理员操作人信息');
+    }
+
+    const preview = await this.getAdminCancelPreview(orderIdOrId);
+    if (!preview.cancellable) {
+      throw new BadRequestException(
+        preview.blockReason || preview.lockReason || '当前定制单不可取消',
+      );
+    }
+
+    const order = await this.getOrderByOrderId(orderIdOrId);
+    if (!order) {
+      throw new NotFoundException(`定制订单不存在: ${orderIdOrId}`);
+    }
+
+    if (
+      preview.scenario === 'NO_REFUND' ||
+      preview.scenario === 'ALREADY_REFUNDED'
+    ) {
+      await this.updateOrderStatus(order.orderId, CustomRecipeStatus.CANCELLED, {
+        reason: cleanReason,
+      });
+      return {
+        orderId: order.orderId,
+        outcome: 'CANCELLED',
+        status: CustomRecipeStatus.CANCELLED,
+        refundedAmount: 0,
+        message:
+          preview.scenario === 'ALREADY_REFUNDED'
+            ? '该单款项已全额退回，已完成订单取消'
+            : '定制订单已取消',
+      };
+    }
+
+    if (preview.scenario === 'WECHAT_REFUND') {
+      if (!options?.wechatRefundFn) {
+        throw new BadRequestException('微信退款服务未就绪');
+      }
+      const refund = await options.wechatRefundFn({
+        orderId: order.orderId,
+        reason: cleanReason,
+      });
+      const refundStatus = String(refund?.status || '').toUpperCase();
+      if (refundStatus === 'SUCCESS') {
+        await this.updateOrderStatus(
+          order.orderId,
+          CustomRecipeStatus.CANCELLED,
+          { reason: cleanReason },
+        );
+        return {
+          orderId: order.orderId,
+          outcome: 'CANCELLED',
+          status: CustomRecipeStatus.CANCELLED,
+          refundedAmount: preview.remainingRefundAmount,
+          message: '微信原路退款成功，定制订单已取消',
+        };
+      }
+      if (refundStatus === 'PROCESSING' || refundStatus === 'PENDING') {
+        return {
+          orderId: order.orderId,
+          outcome: 'REFUND_PROCESSING',
+          status: CustomRecipeStatus.PAID,
+          refundedAmount: 0,
+          message: '已提交微信退款，到账后订单将自动取消',
+        };
+      }
+      throw new BadRequestException(
+        `退款未成功（${refundStatus || 'UNKNOWN'}），订单保持原状；请到微信商户平台核查后再试`,
+      );
+    }
+
+    // OFFLINE_REFUND：复用 registerOfflineRefund（强制 3A 剩余全额 + 单事务写子表 + 取消 + 释排期名额）
+    const result = await this.registerOfflineRefund(
+      order.orderId,
+      {
+        amount: preview.remainingRefundAmount,
+        method: dto.offlineRefundMethod || preview.defaultRefundMethod || 'WECHAT',
+        note: cleanReason,
+        payerAccount:
+          dto.offlineRefundPayerAccount || preview.defaultPayerAccount || undefined,
+      } as any,
+      cleanActorId,
+    );
+    return {
+      orderId: order.orderId,
+      outcome: 'CANCELLED',
+      status: CustomRecipeStatus.CANCELLED,
+      refundedAmount: result.amount,
+      message: '已登记全额线下退款并取消定制订单',
+    };
+  }
+
+  /**
+   * 2A：查询定制单独立线下退款记录（未作废与作废留痕按需展示，此处返回全部含作废信息以便核对）
+   */
+  async listStandaloneOfflineRefunds(orderIdOrId: string) {
+    const ref = await this.resolveOrderRef(orderIdOrId);
+    const order = await this.prisma.customRecipeOrder.findUnique({
+      where: { id: ref.id },
+      select: {
+        id: true,
+        orderId: true,
+        amount: true,
+        actualPaidAmount: true,
+        offlineRefundedAt: true,
+        offlineRefundAmount: true,
+        paymentChannel: true,
+        payerAccount: true,
+        orderSource: true,
+        paymentConfirmedAt: true,
+      },
+    });
+    if (!order) {
+      throw new NotFoundException(`定制订单不存在: ${orderIdOrId}`);
+    }
+
+    const rows =
+      (await (this.prisma as any).customRecipeOfflineRefund?.findMany?.({
+        where: { orderId: order.id },
+        orderBy: [{ refundedAt: 'desc' }, { createdAt: 'desc' }],
+      })) ?? [];
+
+    const activeRows = rows.filter((r: any) => !r.voidedAt);
+    const totalRefunded = getCustomRecipeOfflineRefundTotal(order, activeRows);
+    const paidAmount = Math.round(resolveOfflineRefundCap(order) * 100) / 100;
+
+    return {
+      orderId: order.orderId,
+      paidAmount,
+      totalRefunded,
+      remaining: Math.round(Math.max(0, paidAmount - totalRefunded) * 100) / 100,
+      items: rows.map((row: any) => ({
+        id: row.id,
+        amount: Math.round(Number(row.amount) * 100) / 100,
+        refundedAt:
+          row.refundedAt instanceof Date
+            ? row.refundedAt.toISOString().slice(0, 10)
+            : String(row.refundedAt || '').slice(0, 10),
+        method: row.method,
+        payerAccount: row.payerAccount ?? null,
+        note: row.note ?? null,
+        createdById: row.createdById,
+        createdAt: row.createdAt,
+        voidedAt: row.voidedAt ?? null,
+        voidReason: row.voidReason ?? null,
+      })),
+    };
+  }
+
+  /**
+   * 2A：定制单仅登记线下退款（不改订单状态，支持多次部分/全额，累计不超实收）
+   */
+  async registerStandaloneOfflineRefund(
+    orderIdOrId: string,
+    input: {
+      amount: number;
+      method: string;
+      payerAccount?: string | null;
+      refundedAt?: string | null;
+      note?: string | null;
+    },
+    operatorId: string,
+  ) {
+    const ref = await this.resolveOrderRef(orderIdOrId);
+    const order = await this.prisma.customRecipeOrder.findUnique({
+      where: { id: ref.id },
+      select: {
+        id: true,
+        orderId: true,
+        status: true,
+        amount: true,
+        actualPaidAmount: true,
+        paymentConfirmedAt: true,
+        paymentChannel: true,
+        payerAccount: true,
+        orderSource: true,
+        isGift: true,
+        offlineRefundedAt: true,
+        offlineRefundAmount: true,
+      },
+    });
+    if (!order) {
+      throw new NotFoundException(`定制订单不存在: ${orderIdOrId}`);
+    }
+    if (!order.paymentConfirmedAt) {
+      throw new BadRequestException('该订单尚未确认收款，不能登记线下退款');
+    }
+    if (order.isGift) {
+      throw new BadRequestException('0 元赠送单无实收款项，无需登记线下退款');
+    }
+    if (!isOfflinePaidCustomRecipeOrder(order)) {
+      throw new BadRequestException(
+        '线上微信支付订单请走微信原路退款，不能登记线下退款',
+      );
+    }
+
+    const method = normalizeStandaloneOfflineRefundMethod(input.method);
+    if (!method) {
+      throw new BadRequestException(
+        '退款方式必须是 WECHAT / ALIPAY / BANK / CASH / OTHER',
+      );
+    }
+
+    const rawAmount = Number(input.amount);
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+      throw new BadRequestException('退款金额必须大于 0');
+    }
+    const amountCents = Math.round(rawAmount * 100);
+    if (Math.abs(amountCents - rawAmount * 100) > 1e-6 || amountCents <= 0) {
+      throw new BadRequestException('退款金额最多两位小数且必须大于 0');
+    }
+
+    const todayKey = TimezoneUtil.shanghaiDateKey(new Date());
+    const dateKey = String(input.refundedAt ?? '').trim()
+      ? String(input.refundedAt).trim().slice(0, 10)
+      : todayKey;
+    let refundedAt: Date;
+    try {
+      refundedAt = TimezoneUtil.parseDateOnly(dateKey);
+    } catch {
+      throw new BadRequestException('退款日必须是 YYYY-MM-DD');
+    }
+    if (dateKey < FINANCE_START_DATE) {
+      throw new BadRequestException(
+        `退款日不能早于起账日（${FINANCE_START_DATE}）`,
+      );
+    }
+    if (dateKey > todayKey) {
+      throw new BadRequestException('退款日不能晚于今天');
+    }
+
+    const rawAccount = String(input.payerAccount ?? '').trim();
+    const payerAccount = rawAccount
+      ? normalizeFinanceAccount(rawAccount)
+      : resolveFinanceAccount(order.payerAccount ?? null);
+
+    const activeChildRows =
+      (await (this.prisma as any).customRecipeOfflineRefund.findMany({
+        where: { orderId: order.id, voidedAt: null },
+        select: { amount: true, voidedAt: true },
+      })) ?? [];
+    const refundedBefore = getCustomRecipeOfflineRefundTotal(
+      order,
+      activeChildRows,
+    );
+    const paidCap = Math.round(resolveOfflineRefundCap(order) * 100) / 100;
+    const refundedBeforeCents = Math.round(refundedBefore * 100);
+    const paidCapCents = Math.round(paidCap * 100);
+    const totalCents = refundedBeforeCents + amountCents;
+    if (totalCents > paidCapCents) {
+      throw new BadRequestException(
+        `累计退款 ${(totalCents / 100).toFixed(2)} 元超过该单实收 ${(paidCapCents / 100).toFixed(2)} 元（已退 ${(refundedBeforeCents / 100).toFixed(2)} 元）`,
+      );
+    }
+
+    const note = String(input.note ?? '').trim().slice(0, 200) || null;
+    const created = await (this.prisma as any).customRecipeOfflineRefund.create(
+      {
+        data: {
+          orderId: order.id,
+          amount: amountCents / 100,
+          refundedAt,
+          method,
+          payerAccount,
+          note,
+          createdById: operatorId,
+        },
+      },
+    );
+
+    return {
+      id: created.id,
+      orderId: order.orderId,
+      amount: amountCents / 100,
+      refundedAt: dateKey,
+      method,
+      payerAccount,
+      note,
+      totalRefunded: totalCents / 100,
+      remaining: (paidCapCents - totalCents) / 100,
+    };
+  }
+
+  /**
+   * 2A：作废一条定制单独立线下退款记录（留痕不物理删除，不改订单状态）
+   */
+  async voidStandaloneOfflineRefund(
+    orderIdOrId: string,
+    refundId: string,
+    reason: string,
+    operatorId: string,
+  ) {
+    const cleanReason = String(reason ?? '').trim();
+    if (!cleanReason) {
+      throw new BadRequestException('请填写作废原因');
+    }
+    const ref = await this.resolveOrderRef(orderIdOrId);
+    const existing = await (
+      this.prisma as any
+    ).customRecipeOfflineRefund.findFirst({
+      where: { id: refundId, orderId: ref.id },
+    });
+    if (!existing) {
+      throw new NotFoundException('线下退款记录不存在');
+    }
+    if (existing.voidedAt) {
+      throw new BadRequestException('该条线下退款记录已作废');
+    }
+
+    const updated = await (this.prisma as any).customRecipeOfflineRefund.update(
+      {
+        where: { id: existing.id },
+        data: {
+          voidedAt: new Date(),
+          voidReason: cleanReason.slice(0, 200),
+        },
+      },
+    );
+
+    void operatorId;
+    return {
+      id: updated.id,
+      voidedAt: updated.voidedAt,
+      voidReason: updated.voidReason,
     };
   }
 

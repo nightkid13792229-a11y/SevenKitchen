@@ -663,4 +663,113 @@ export class RegisterOfflineRefundDTO {
   @IsString()
   @MaxLength(200)
   note?: string | null;
+
+  @ApiPropertyOptional({
+    description: '退款出账账户（财务账户字典 code）',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  payerAccount?: string | null;
+}
+
+export class ConfirmCustomRecipePaymentDTO {
+  @ApiPropertyOptional({
+    description: '线下收款渠道（默认 OFFLINE_WECHAT，避免自助单人工确认收款后误判为微信线上支付）',
+    enum: ['OFFLINE_WECHAT', 'OFFLINE_ALIPAY', 'OTHER'],
+  })
+  @IsOptional()
+  @IsIn(['OFFLINE_WECHAT', 'OFFLINE_ALIPAY', 'OTHER'])
+  paymentChannel?: 'OFFLINE_WECHAT' | 'OFFLINE_ALIPAY' | 'OTHER';
+
+  @ApiPropertyOptional({
+    description: '线下收款账户（财务账户字典 code）',
+    example: 'PERSONAL_WECHAT',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  payerAccount?: string;
+}
+
+export class AdminCancelCustomRecipeOrderDTO {
+  @ApiProperty({ description: '取消原因（必填，最多 200 字）' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  reason!: string;
+
+  @ApiPropertyOptional({
+    description: '线下收款订单取消时的退款方式',
+    enum: ['WECHAT', 'ALIPAY', 'BANK', 'CASH', 'OTHER', 'OFFLINE_WECHAT', 'OFFLINE_ALIPAY'],
+  })
+  @IsOptional()
+  @IsIn([
+    'WECHAT',
+    'ALIPAY',
+    'BANK',
+    'CASH',
+    'OTHER',
+    'OFFLINE_WECHAT',
+    'OFFLINE_ALIPAY',
+  ])
+  offlineRefundMethod?: string;
+
+  @ApiPropertyOptional({
+    description: '线下收款订单取消时的退款出账账户',
+    example: 'PERSONAL_WECHAT',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  offlineRefundPayerAccount?: string;
+}
+
+export class RegisterStandaloneOfflineRefundDTO {
+  @ApiProperty({ description: '本次线下退款金额（元）' })
+  @IsNumber()
+  @Min(0.01)
+  amount!: number;
+
+  @ApiProperty({
+    description: '线下退款方式',
+    enum: ['WECHAT', 'ALIPAY', 'BANK', 'CASH', 'OTHER', 'OFFLINE_WECHAT', 'OFFLINE_ALIPAY'],
+  })
+  @IsIn([
+    'WECHAT',
+    'ALIPAY',
+    'BANK',
+    'CASH',
+    'OTHER',
+    'OFFLINE_WECHAT',
+    'OFFLINE_ALIPAY',
+  ])
+  method!: string;
+
+  @ApiPropertyOptional({ description: '退款出账账户', example: 'PERSONAL_WECHAT' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  payerAccount?: string | null;
+
+  @ApiPropertyOptional({ description: '退款日 YYYY-MM-DD（默认今天）' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  refundedAt?: string | null;
+
+  @ApiPropertyOptional({ description: '退款备注（可选，最多 200 字）' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  note?: string | null;
+}
+
+export class VoidStandaloneOfflineRefundDTO {
+  @ApiProperty({ description: '作废原因（必填，最多 200 字）' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  reason!: string;
 }

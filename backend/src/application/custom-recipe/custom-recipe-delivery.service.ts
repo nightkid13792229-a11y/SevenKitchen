@@ -140,6 +140,7 @@ export class CustomRecipeDeliveryService {
     const now = input.now ?? new Date();
 
     const order = await this.resolveOrder(input.orderIdOrId);
+    this.assertNotRefunding(order);
 
     /**
      * 状态校验走**状态机**（批次 1.2 收敛的目标之一）。
@@ -341,6 +342,7 @@ export class CustomRecipeDeliveryService {
   }> {
     const now = input.now ?? new Date();
     const order = await this.resolveOrder(input.orderIdOrId);
+    this.assertNotRefunding(order);
 
     /**
      * 只允许首次交付。重新交付（DELIVERED / COMPLETED）暂不做 ——
@@ -582,6 +584,7 @@ export class CustomRecipeDeliveryService {
   }> {
     const now = input.now ?? new Date();
     const order = await this.resolveOrder(input.orderIdOrId);
+    this.assertNotRefunding(order);
 
     /**
      * 只允许**已经交付过**的订单（DELIVERED / COMPLETED）。
@@ -846,6 +849,7 @@ export class CustomRecipeDeliveryService {
   }): Promise<{ confirmed: boolean; alreadyConfirmed: boolean }> {
     const now = input.now ?? new Date();
     const order = await this.resolveOrder(input.orderIdOrId);
+    this.assertNotRefunding(order);
 
     if (!input.deliveryId) {
       const batch = await this.prisma.customRecipeDeliveryBatch.findFirst({
@@ -1256,6 +1260,18 @@ export class CustomRecipeDeliveryService {
     });
   }
 
+  private assertNotRefunding(order: { refundStatus?: string | null }): void {
+    if (
+      ['PENDING', 'PROCESSING'].includes(
+        String(order?.refundStatus || '').toUpperCase(),
+      )
+    ) {
+      throw new BadRequestException(
+        '该订单有微信退款正在处理中，禁止交付食谱；请等待退款结果确认',
+      );
+    }
+  }
+
   private async resolveOrder(orderIdOrId: string) {
     const order = await this.prisma.customRecipeOrder.findFirst({
       where: { OR: [{ orderId: orderIdOrId }, { id: orderIdOrId }] },
@@ -1266,6 +1282,7 @@ export class CustomRecipeDeliveryService {
         dogId: true,
         status: true,
         recipeId: true,
+        refundStatus: true,
         /** 多份订单的应交付份数；老订单在库里默认 1（2026-10-21） */
         recipeQuantity: true,
       },

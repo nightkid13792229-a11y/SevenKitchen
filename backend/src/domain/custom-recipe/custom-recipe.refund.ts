@@ -118,3 +118,63 @@ export function buildOfflineRefundCancellationReason(input: {
   const note = String(input.note ?? '').trim();
   return note ? `${base}（${note}）` : base;
 }
+
+/** 独立线下退款登记与统一取消抽屉共用的退款方式枚举（2026-12-15） */
+export const STANDALONE_OFFLINE_REFUND_METHODS = [
+  'WECHAT',
+  'ALIPAY',
+  'BANK',
+  'CASH',
+  'OTHER',
+] as const;
+
+export type StandaloneOfflineRefundMethod =
+  (typeof STANDALONE_OFFLINE_REFUND_METHODS)[number];
+
+/** 把新旧两套线下退款方式统一归一化到 child 表存储枚举（WECHAT / ALIPAY / BANK / CASH / OTHER） */
+export function normalizeStandaloneOfflineRefundMethod(
+  value: unknown,
+): StandaloneOfflineRefundMethod | null {
+  const code = normalizePaymentChannel(value);
+  if (code === 'WECHAT' || code === 'OFFLINE_WECHAT') return 'WECHAT';
+  if (code === 'ALIPAY' || code === 'OFFLINE_ALIPAY') return 'ALIPAY';
+  if (code === 'BANK') return 'BANK';
+  if (code === 'CASH') return 'CASH';
+  if (code === 'OTHER') return 'OTHER';
+  return null;
+}
+
+/** 映射回 CustomRecipeOrder 旧内联列 offlineRefundMethod 的枚举（兼容历史读者） */
+export function toLegacyInlineOfflineRefundMethod(
+  method: StandaloneOfflineRefundMethod,
+): OfflineRefundMethod {
+  if (method === 'WECHAT') return 'OFFLINE_WECHAT';
+  if (method === 'ALIPAY') return 'OFFLINE_ALIPAY';
+  return 'OTHER';
+}
+
+/**
+ * 计算定制单有效线下已退金额（不重复计算历史内联字段与新子表）：
+ * - 若存在未作废的 `CustomRecipeOfflineRefund` 子表记录，以子表之和为准；
+ * - 若子表无有效记录，仅当存在历史内联 `offlineRefundedAt` + `offlineRefundAmount` 时回退读取内联金额。
+ */
+export function getCustomRecipeOfflineRefundTotal(
+  order: {
+    offlineRefundedAt?: Date | string | null;
+    offlineRefundAmount?: unknown;
+  },
+  activeChildRows: Array<{ amount?: unknown; voidedAt?: Date | string | null }>,
+): number {
+  const validRows = (activeChildRows ?? []).filter((row) => !row?.voidedAt);
+  if (validRows.length > 0) {
+    const sum = validRows.reduce(
+      (acc, row) => acc + Math.abs(Number(row?.amount ?? 0)),
+      0,
+    );
+    return Math.round(sum * 100) / 100;
+  }
+  if (order?.offlineRefundedAt && Number(order?.offlineRefundAmount ?? 0) > 0) {
+    return Math.round(Number(order.offlineRefundAmount) * 100) / 100;
+  }
+  return 0;
+}

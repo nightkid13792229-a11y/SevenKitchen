@@ -88,4 +88,22 @@ describe('后台定制食谱 · 权限', () => {
     const block = blockAfter("@Post('aftersales/:id/resolve')")
     expect(block).not.toContain('AdminGuard')
   })
+
+  it('Task 5: 确认收款、取消预检、统一取消、仅记账线下退款与作废均要求管理员（AdminGuard）', () => {
+    expect(blockAfter("@Patch('orders/:orderId/confirm-payment')")).toContain(
+      'AdminGuard',
+    )
+    expect(blockAfter("@Get('orders/:orderId/cancel-preview')")).toContain(
+      'AdminGuard',
+    )
+    expect(blockAfter("@Post('orders/:orderId/cancel')")).toContain(
+      'AdminGuard',
+    )
+    expect(blockAfter("@Post('orders/:orderId/offline-refunds')")).toContain(
+      'AdminGuard',
+    )
+    expect(
+      blockAfter("@Post('orders/:orderId/offline-refunds/:refundId/void')"),
+    ).toContain('AdminGuard')
+  })
 })

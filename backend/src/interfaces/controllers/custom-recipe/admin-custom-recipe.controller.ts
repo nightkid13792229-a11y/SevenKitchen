@@ -45,11 +45,16 @@ import {
   type UpdateCustomRecipeConfigDto,
 } from '../../../application/custom-recipe/custom-recipe-config.service';
 import {
+  AdminCancelCustomRecipeOrderDTO,
+  ConfirmCustomRecipePaymentDTO,
   CreateAssistedOrderDTO,
   CreateRecipeDTO,
   RegisterOfflineRefundDTO,
+  RegisterStandaloneOfflineRefundDTO,
   UpdateScheduleDTO,
+  VoidStandaloneOfflineRefundDTO,
 } from '../../../application/custom-recipe/dto/custom-recipe.dto';
+import { normalizeFinanceAccount } from '../../../application/finance/finance-accounts';
 import { AssistedOrderService } from '../../../application/custom-recipe/assisted-order.service';
 import { OrderDesignSubmitService } from '../../../application/custom-recipe/order-design-submit.service';
 import { isOfflinePaidCustomRecipeOrder } from '../../../domain/custom-recipe/custom-recipe.refund';
@@ -863,32 +868,62 @@ export class AdminCustomRecipeController {
   }
 
   /**
-   * Confirm payment
+   * Confirm payment（2026-12-15：仅管理员，默认写入线下收款渠道防后续取消死锁）
    */
   @Patch('orders/:orderId/confirm-payment')
-  @ApiOperation({ summary: 'Confirm payment' })
-  async confirmPayment(@Param('orderId') orderId: string) {
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: 'Confirm payment（仅管理员，写入线下收款渠道）' })
+  async confirmPayment(
+    @Param('orderId') orderId: string,
+    @Body() dto?: ConfirmCustomRecipePaymentDTO,
+  ) {
     const order = await this.customRecipeService.getOrderByOrderId(orderId);
 
     if (!order) {
       throw new NotFoundException('订单不存在');
     }
 
-    /**
-     * 只有待付款的单才需要"确认收款"。
-     *
-     * 原先这里没有任何前置判断，重复点击或误操作会把**已交付**的单打回已付款，
-     * 而订单上的交付时间/食谱关联还留着 —— 状态和数据就对不上了。
-     */
     if (order.status !== CustomRecipeStatus.PENDING_PAYMENT) {
       throw new BadRequestException(
         `订单当前状态是 ${order.status}，无需确认收款`,
       );
     }
 
+    const hasWechatTransaction = Boolean(
+      String(order.paymentTransactionId || '').trim(),
+    );
+    let paymentChannel: string;
+    let payerAccount: string | null = null;
+    if (hasWechatTransaction) {
+      paymentChannel = 'WECHAT_ONLINE';
+      payerAccount = 'MERCHANT';
+    } else {
+      const allowedChannels = [
+        'OFFLINE_WECHAT',
+        'OFFLINE_ALIPAY',
+        'OTHER',
+      ] as const;
+      const rawChannel = dto?.paymentChannel ?? 'OFFLINE_WECHAT';
+      if (!allowedChannels.includes(rawChannel as any)) {
+        throw new BadRequestException(
+          '线下收款渠道必须是 OFFLINE_WECHAT / OFFLINE_ALIPAY / OTHER',
+        );
+      }
+      paymentChannel = rawChannel;
+      const defaultAccount =
+        rawChannel === 'OFFLINE_ALIPAY' ? 'PERSONAL_ALIPAY' : 'PERSONAL_WECHAT';
+      const rawAccount = String(dto?.payerAccount ?? '').trim();
+      payerAccount = rawAccount
+        ? normalizeFinanceAccount(rawAccount)
+        : defaultAccount;
+    }
+
+    const paymentConfirmedAt = new Date();
     await this.customRecipeService.updateOrder(orderId, {
       status: CustomRecipeStatus.PAID,
-      paymentConfirmedAt: new Date(),
+      paymentConfirmedAt,
+      paymentChannel,
+      payerAccount,
     });
 
     /**
@@ -911,12 +946,11 @@ export class AdminCustomRecipeController {
       console.error('[AdminCustomRecipe] 确认收款后档案同步失败:', error);
     }
 
-    // 微信一次性订阅留给「已交付」通知，这里不再发「已付款」，
-    // 否则会消耗顾客提交订单时唯一的一次订阅授权。
-
     return ApiResponseDto.success({
       status: 'PAID',
-      paymentConfirmedAt: new Date(),
+      paymentConfirmedAt,
+      paymentChannel,
+      payerAccount,
       healthSync,
     });
   }
@@ -1007,38 +1041,36 @@ export class AdminCustomRecipeController {
         throw new NotFoundException('订单不存在');
       }
 
-      /**
-       * ★ 线下收款单不能走这条「取消订单」（2026-10-21 · Task 5）。
-       *
-       * 这个接口原来的口径是"已经收到钱就先调微信原路退款，再取消"。
-       * 代客单是线下收款、状态同样是 PAID，但微信里没有这笔交易 ——
-       * 调退款只会失败，极端情况下还会退错钱。
-       *
-       * 所以线下单必须改走 `POST orders/:orderId/offline-refund`：
-       * 管理员在那里登记"谁/何时/退多少/怎么退"，系统不碰微信。
-       * 这里直接 400，绝不允许"取消了钱没处理"。
-       *
-       * 只拦"已经收到钱"的单：未付款的待付款单取消不涉及退款（行为不变）。
-       */
+      // 2026-12-15 统一状态机：制作中/已交付/已完成一律锁死禁止直接取消
+      if (order.status === CustomRecipeStatus.IN_PROGRESS) {
+        throw new BadRequestException(
+          '订单已进入制作中，不可直接取消；线上单请走售后退款审批，线下收款单请使用「登记线下退款（仅记账）」',
+        );
+      }
+      if (
+        order.status === CustomRecipeStatus.DELIVERED ||
+        order.status === CustomRecipeStatus.COMPLETED
+      ) {
+        throw new BadRequestException(
+          '食谱已交付或已完成，不可直接取消；请走售后退款申请或「登记线下退款（仅记账）」',
+        );
+      }
+
       const hasCollectedPayment =
         Boolean(order.paymentConfirmedAt) ||
-        order.status === CustomRecipeStatus.PAID ||
-        order.status === CustomRecipeStatus.IN_PROGRESS;
+        order.status === CustomRecipeStatus.PAID;
       const offlinePaidAmount =
         this.toNullableNumber(order.actualPaidAmount) ??
         this.toNullableNumber(order.amount) ??
         0;
       const isOfflineOrder = isOfflinePaidCustomRecipeOrder(order);
 
-      /**
-       * 线下单有实收金额：必须先登记线下退款，不能直接取消。
-       * 0 元赠送单没有款可退，允许直接取消（不调用微信退款）。
-       */
       if (
         order.status !== CustomRecipeStatus.CANCELLED &&
         hasCollectedPayment &&
         isOfflineOrder &&
-        offlinePaidAmount > 0
+        offlinePaidAmount > 0 &&
+        !order.isGift
       ) {
         throw new BadRequestException(
           '线下收款订单不能直接取消：请使用「线下退款并取消」登记线下退款（系统不会调用微信退款）',
@@ -1047,32 +1079,28 @@ export class AdminCustomRecipeController {
 
       const shouldRefund =
         !isOfflineOrder &&
+        !order.isGift &&
         (order.status === CustomRecipeStatus.PAID ||
-          order.status === CustomRecipeStatus.IN_PROGRESS ||
           (Boolean(order.paymentConfirmedAt) &&
             canTransition(order.status, CustomRecipeStatus.CANCELLED)));
 
       if (shouldRefund) {
-        /**
-         * 必须先退再取消：这个 await 抛错时下面的 `updateOrderStatus` 不会执行，
-         * 订单保持原状，管理员可以在微信商户平台核查后重试。
-         */
         const refund =
           await this.wechatPaymentService.createCustomRecipeRefund({
             orderId: order.orderId,
             reason: (reason || '').trim() || '后台取消定制订单',
           });
 
-        /**
-         * 微信也可能**不抛错、但返回一个失败状态**（CLOSED / ABNORMAL）。
-         * 只认「成功 / 处理中 / 待处理」；其它状态同样不能取消 ——
-         * 否则又会回到"单取消了、钱没退"。
-         */
         const refundStatus = String(refund?.status || '').toUpperCase();
-        if (
-          refundStatus &&
-          !['SUCCESS', 'PROCESSING', 'PENDING'].includes(refundStatus)
-        ) {
+        if (refundStatus === 'PROCESSING' || refundStatus === 'PENDING') {
+          // 统一以微信确认 SUCCESS 为准取消订单：处理中保持 PAID 并锁定
+          return ApiResponseDto.success({
+            status: CustomRecipeStatus.PAID,
+            outcome: 'REFUND_PROCESSING',
+            message: '已提交微信退款，到账后订单将自动取消',
+          });
+        }
+        if (refundStatus && refundStatus !== 'SUCCESS') {
           throw new BadRequestException(
             `退款未成功（${refundStatus}），订单保持原状；请到微信商户平台核查后再试`,
           );
@@ -1086,6 +1114,81 @@ export class AdminCustomRecipeController {
     });
 
     return ApiResponseDto.success({ status });
+  }
+
+  @Get('orders/:orderId/cancel-preview')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '管理员取消定制单预检（仅管理员）' })
+  async getCancelPreview(@Param('orderId') orderId: string) {
+    const preview = await this.customRecipeService.getAdminCancelPreview(orderId);
+    return ApiResponseDto.success(preview);
+  }
+
+  @Post('orders/:orderId/cancel')
+  @UseGuards(AdminGuard)
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  @ApiOperation({ summary: '管理员统一取消定制单（含四场景退款联动，仅管理员）' })
+  async adminCancelOrder(
+    @Req() req: any,
+    @Param('orderId') orderId: string,
+    @Body() dto: AdminCancelCustomRecipeOrderDTO,
+  ) {
+    const result = await this.customRecipeService.adminCancelOrder(
+      orderId,
+      dto,
+      this.currentOperatorId(req),
+      {
+        wechatRefundFn: (input) =>
+          this.wechatPaymentService.createCustomRecipeRefund(input),
+      },
+    );
+    return ApiResponseDto.success(result);
+  }
+
+  @Get('orders/:orderId/offline-refunds')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '查询定制单仅记账线下退款列表（仅管理员）' })
+  async listStandaloneOfflineRefunds(@Param('orderId') orderId: string) {
+    const data =
+      await this.customRecipeService.listStandaloneOfflineRefunds(orderId);
+    return ApiResponseDto.success(data);
+  }
+
+  @Post('orders/:orderId/offline-refunds')
+  @UseGuards(AdminGuard)
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  @ApiOperation({ summary: '定制单仅登记线下退款（不改订单状态，仅管理员）' })
+  async registerStandaloneOfflineRefund(
+    @Req() req: any,
+    @Param('orderId') orderId: string,
+    @Body() dto: RegisterStandaloneOfflineRefundDTO,
+  ) {
+    const result =
+      await this.customRecipeService.registerStandaloneOfflineRefund(
+        orderId,
+        dto,
+        this.currentOperatorId(req),
+      );
+    return ApiResponseDto.success(result);
+  }
+
+  @Post('orders/:orderId/offline-refunds/:refundId/void')
+  @UseGuards(AdminGuard)
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  @ApiOperation({ summary: '作废定制单线下退款登记（留痕，仅管理员）' })
+  async voidStandaloneOfflineRefund(
+    @Req() req: any,
+    @Param('orderId') orderId: string,
+    @Param('refundId') refundId: string,
+    @Body() dto: VoidStandaloneOfflineRefundDTO,
+  ) {
+    const result = await this.customRecipeService.voidStandaloneOfflineRefund(
+      orderId,
+      refundId,
+      dto.reason,
+      this.currentOperatorId(req),
+    );
+    return ApiResponseDto.success(result);
   }
 
   /**

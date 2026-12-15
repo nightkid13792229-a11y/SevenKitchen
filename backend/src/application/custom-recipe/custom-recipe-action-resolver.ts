@@ -363,13 +363,12 @@ export function resolveStaffActions(
     }
   }
 
-  // ---- 取消订单（仅管理员，且会退款）----
+  // ---- 取消订单（仅管理员，且仅允许待付款 / 已付款未开始制作）----
   if (
-    ctx.status !== CustomRecipeStatus.CANCELLED &&
-    ctx.status !== CustomRecipeStatus.COMPLETED
+    ctx.status === CustomRecipeStatus.PENDING_PAYMENT ||
+    ctx.status === CustomRecipeStatus.PAID
   ) {
-    const paid =
-      ctx.status !== CustomRecipeStatus.PENDING_PAYMENT;
+    const paid = ctx.status === CustomRecipeStatus.PAID;
     actions.push({
       code: CUSTOM_RECIPE_ACTIONS.CANCEL_ADMIN,
       label: '取消订单',

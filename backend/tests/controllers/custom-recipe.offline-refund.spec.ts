@@ -328,4 +328,74 @@ describe('AdminCustomRecipeController · 线下退款并取消', () => {
       reason: '补退款',
     });
   });
+
+  it('Task 5: confirm-payment requires ADMIN (STAFF gets 403) and writes offline paymentChannel + payerAccount for SELF order', async () => {
+    const confirmRoute =
+      '/api/v1/admin/custom-recipe/orders/CR202610210001/confirm-payment';
+    (customRecipeService as any).updateOrder = jest.fn().mockResolvedValue({});
+    (customRecipeService as any).syncPaidOrderToHealthProfile = jest
+      .fn()
+      .mockResolvedValue({ synced: true });
+    customRecipeService.getOrderByOrderId.mockResolvedValue(
+      offlinePaidOrder({
+        status: CustomRecipeStatus.PENDING_PAYMENT,
+        orderSource: 'SELF',
+        paymentChannel: null,
+        paymentTransactionId: null,
+        paymentConfirmedAt: null,
+      }),
+    );
+
+    await patch(confirmRoute, { paymentChannel: 'OFFLINE_WECHAT' }, 'STAFF').expect(403);
+
+    await patch(
+      confirmRoute,
+      { paymentChannel: 'OFFLINE_ALIPAY', payerAccount: 'PERSONAL_ALIPAY' },
+      'ADMIN',
+    ).expect(200);
+
+    expect((customRecipeService as any).updateOrder).toHaveBeenCalledWith(
+      'CR202610210001',
+      expect.objectContaining({
+        status: CustomRecipeStatus.PAID,
+        paymentChannel: 'OFFLINE_ALIPAY',
+        payerAccount: 'PERSONAL_ALIPAY',
+      }),
+    );
+  });
+
+  it('Task 5: PATCH status=CANCELLED rejects IN_PROGRESS and does NOT cancel immediately when WeChat refund returns PROCESSING', async () => {
+    customRecipeService.getOrderByOrderId.mockResolvedValue(
+      offlinePaidOrder({
+        status: CustomRecipeStatus.IN_PROGRESS,
+        orderSource: 'SELF',
+        paymentChannel: 'WECHAT_ONLINE',
+      }),
+    );
+    await patch(statusRoute, { status: 'CANCELLED', reason: '想取消' }).expect(400);
+    expect(wechatPaymentService.createCustomRecipeRefund).not.toHaveBeenCalled();
+
+    customRecipeService.getOrderByOrderId.mockResolvedValue(
+      offlinePaidOrder({
+        status: CustomRecipeStatus.PAID,
+        orderSource: 'SELF',
+        paymentChannel: 'WECHAT_ONLINE',
+        actualPaidAmount: null,
+      }),
+    );
+    wechatPaymentService.createCustomRecipeRefund.mockResolvedValueOnce({
+      status: 'PROCESSING',
+      amount: 300,
+    });
+
+    const res = await patch(statusRoute, {
+      status: 'CANCELLED',
+      reason: '顾客要求取消',
+    }).expect(200);
+    expect(res.body.data).toMatchObject({
+      status: 'PAID',
+      outcome: 'REFUND_PROCESSING',
+    });
+    expect(customRecipeService.updateOrderStatus).not.toHaveBeenCalled();
+  });
 });

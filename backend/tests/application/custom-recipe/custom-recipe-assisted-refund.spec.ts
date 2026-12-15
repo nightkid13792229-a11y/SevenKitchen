@@ -223,11 +223,7 @@ describe('CustomRecipeService · 线下收款订单退款分流', () => {
       cancelledAt: null,
     });
     expect(update.where.status).toEqual({
-      in: [
-        CustomRecipeStatus.PENDING_PAYMENT,
-        CustomRecipeStatus.PAID,
-        CustomRecipeStatus.IN_PROGRESS,
-      ],
+      in: [CustomRecipeStatus.PAID],
     });
     expect(update.data).toMatchObject({
       status: CustomRecipeStatus.CANCELLED,
@@ -364,7 +360,7 @@ describe('CustomRecipeService · 线下收款订单退款分流', () => {
     await expect(
       service.registerOfflineRefund(
         'CR202610210001',
-        { amount: 100, method: 'OFFLINE_WECHAT' },
+        { amount: 280, method: 'OFFLINE_WECHAT' },
         'admin-1',
       ),
     ).rejects.toThrow('不能重复登记');
@@ -380,7 +376,7 @@ describe('CustomRecipeService · 线下收款订单退款分流', () => {
     await expect(
       service.registerOfflineRefund(
         'CR202610210001',
-        { amount: 100, method: 'OFFLINE_WECHAT' },
+        { amount: 280, method: 'OFFLINE_WECHAT' },
         'admin-1',
       ),
     ).rejects.toThrow('不能取消');
@@ -394,9 +390,106 @@ describe('CustomRecipeService · 线下收款订单退款分流', () => {
     await expect(
       service.registerOfflineRefund(
         'CR202610210001',
-        { amount: 100, method: 'WECHAT_ONLINE' },
+        { amount: 280, method: 'WECHAT_ONLINE' },
         'admin-1',
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('Task 5 (3A & IN_PROGRESS lock): registerOfflineRefund rejects IN_PROGRESS and rejects partial amount on PAID', async () => {
+    orderFindUnique.mockResolvedValue(
+      offlinePaidOrder({ status: CustomRecipeStatus.IN_PROGRESS }),
+    );
+    await expect(
+      service.registerOfflineRefund(
+        'CR202610210001',
+        { amount: 280, method: 'OFFLINE_WECHAT' },
+        'admin-1',
+      ),
+    ).rejects.toThrow(/制作中|不可直接取消/);
+
+    orderFindUnique.mockResolvedValue(
+      offlinePaidOrder({ status: CustomRecipeStatus.PAID, actualPaidAmount: 280 }),
+    );
+    await expect(
+      service.registerOfflineRefund(
+        'CR202610210001',
+        { amount: 100, method: 'OFFLINE_WECHAT' },
+        'admin-1',
+      ),
+    ).rejects.toThrow(/剩余全额|280\.00/);
+  });
+
+  it('Task 5 (2A): standalone offline refunds work on IN_PROGRESS / DELIVERED / COMPLETED, cap at paid, void with reason, never change order status', async () => {
+    const childRows: any[] = [];
+    (service as any).prisma.customRecipeOfflineRefund = {
+      findMany: jest.fn(async () => childRows.filter((r) => !r.voidedAt)),
+      findFirst: jest.fn(async ({ where }: any) =>
+        childRows.find((r) => r.id === where.id && r.orderId === where.orderId) ?? null,
+      ),
+      create: jest.fn(async ({ data }: any) => {
+        const created = { id: `cr-off-${childRows.length + 1}`, createdAt: new Date(), voidedAt: null, voidReason: null, ...data };
+        childRows.push(created);
+        return created;
+      }),
+      update: jest.fn(async ({ where, data }: any) => {
+        const row = childRows.find((r) => r.id === where.id);
+        if (row) Object.assign(row, data);
+        return row;
+      }),
+    };
+
+    orderFindUnique.mockResolvedValue(
+      offlinePaidOrder({
+        status: CustomRecipeStatus.IN_PROGRESS,
+        actualPaidAmount: 280,
+      }),
+    );
+
+    const r1 = await service.registerStandaloneOfflineRefund(
+      'CR202610210001',
+      { amount: 100, method: 'WECHAT', payerAccount: 'PERSONAL_WECHAT', note: '退差价1' },
+      'admin-1',
+    );
+    expect(r1.totalRefunded).toBe(100);
+    expect(r1.remaining).toBe(180);
+    expect(orderUpdateMany).not.toHaveBeenCalled();
+
+    await expect(
+      service.registerStandaloneOfflineRefund(
+        'CR202610210001',
+        { amount: 200, method: 'WECHAT', payerAccount: 'PERSONAL_WECHAT' },
+        'admin-1',
+      ),
+    ).rejects.toThrow(/超过/);
+
+    const voided = await service.voidStandaloneOfflineRefund(
+      'CR202610210001',
+      r1.id,
+      '录错了',
+      'admin-1',
+    );
+    expect(voided.voidReason).toBe('录错了');
+    expect(orderUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('Task 5 (PROCESSING hard lock): updateOrderStatus rejects starting IN_PROGRESS while WeChat refund is PROCESSING', async () => {
+    orderFindUnique.mockResolvedValue({
+      id: 'cr-uuid-1',
+      orderId: 'CR202610210001',
+      status: CustomRecipeStatus.PAID,
+      refundStatus: 'PROCESSING',
+      scheduledDate: new Date('2026-12-16T00:00:00.000Z'),
+      recipeQuantity: 1,
+      amount: 300,
+      allergyReportDrafts: null,
+    });
+
+    await expect(
+      service.updateOrderStatus(
+        'CR202610210001',
+        CustomRecipeStatus.IN_PROGRESS,
+      ),
+    ).rejects.toThrow(/退款.*处理中|禁止开始制作/);
   });
 });

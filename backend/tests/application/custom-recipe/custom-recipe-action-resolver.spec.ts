@@ -449,6 +449,30 @@ describe('动作解析器', () => {
       expect(codes).not.toContain(CUSTOM_RECIPE_ACTIONS.DELIVER);
       expect(codes).not.toContain(CUSTOM_RECIPE_ACTIONS.CANCEL_ADMIN);
     });
+
+    it('Task 5: resolveStaffActions emits CANCEL_ADMIN only for PENDING_PAYMENT and PAID (never IN_PROGRESS / DELIVERED / COMPLETED)', () => {
+      for (const cancellable of [
+        CustomRecipeStatus.PENDING_PAYMENT,
+        CustomRecipeStatus.PAID,
+      ]) {
+        const codes = resolveStaffActions(
+          ctx({ status: cancellable, viewer: 'ADMIN' }),
+        ).map((a) => a.code);
+        expect(codes).toContain(CUSTOM_RECIPE_ACTIONS.CANCEL_ADMIN);
+      }
+
+      for (const locked of [
+        CustomRecipeStatus.IN_PROGRESS,
+        CustomRecipeStatus.DELIVERED,
+        CustomRecipeStatus.COMPLETED,
+        CustomRecipeStatus.CANCELLED,
+      ]) {
+        const codes = resolveStaffActions(
+          ctx({ status: locked, viewer: 'ADMIN' }),
+        ).map((a) => a.code);
+        expect(codes).not.toContain(CUSTOM_RECIPE_ACTIONS.CANCEL_ADMIN);
+      }
+    });
   });
 
   describe('状态三件套与进度', () => {

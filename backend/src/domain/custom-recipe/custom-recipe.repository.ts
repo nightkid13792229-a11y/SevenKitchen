@@ -84,6 +84,8 @@ export interface CreateCustomRecipeOrderDTO {
 export interface UpdateCustomRecipeOrderDTO {
   status?: CustomRecipeStatus;
   paymentConfirmedAt?: Date;
+  paymentChannel?: string;
+  payerAccount?: string | null;
   inProgressAt?: Date;
   deliveredAt?: Date;
   recipeId?: string;

@@ -900,6 +900,29 @@ export class OrdersController {
       }
 
       if (order.status === OrderStatus.PAID) {
+        if (order.isSelfUse) {
+          const { enteredPurchasing } =
+            await this.orderService.checkFreshFoodEnteredPurchasing(id);
+          if (enteredPurchasing) {
+            return ApiResponseDto.error(
+              400,
+              '订单已开始采购，无法自助取消，请联系客服',
+            );
+          }
+          const cleanReason =
+            cancelOrderDto.reason && cancelOrderDto.reason.trim()
+              ? cancelOrderDto.reason.trim().slice(0, 200)
+              : '管理员取消内部自用单';
+          const cancelledOrder = await this.orderService.cancelOrder(
+            id,
+            cleanReason,
+            'admin',
+            user.userId || user.customerId,
+          );
+          const response = await this.mapOrderToDto(cancelledOrder);
+          return ApiResponseDto.success(response);
+        }
+
         return await this.executeCustomerPaidOrderCancel(
           id,
           user.customerId,

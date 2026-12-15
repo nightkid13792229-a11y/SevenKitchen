@@ -202,5 +202,10 @@ describe('checkout direct-buy storage contract', () => {
     expect(templateSource).toContain('提交内部自用单（免支付）')
     expect(source).toContain('isSelfUse: true')
     expect(source).toContain('内部自用单已生成，等待采购排产')
+    // 一旦已有待确认订单 ID，锁定并隐藏自用开关，且跳过支付分支必须按建单时锁定的 pendingOrderIsSelfUse 判断
+    expect(source).toContain('!pendingCreatedOrderId.value')
+    expect(source).toContain('const pendingOrderIsSelfUse = ref(false)')
+    expect(source).toContain('activeSelfUse.value || Boolean(createRes.data?.isSelfUse)')
+    expect(source).toContain('if (pendingOrderIsSelfUse.value)')
   })
 })

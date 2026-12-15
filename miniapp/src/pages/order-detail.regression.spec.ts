@@ -517,7 +517,7 @@ describe('order detail runtime regressions', () => {
     expect(source).toContain('order.value?.refundStatus || orderFinancialSummary.value?.refundStatus')
   })
 
-  it('Spec 2: 鲜食详情页对内部自用单展示「内部自用」标识并隐藏支付/确认收货/申请退款与售后按钮', () => {
+  it('Spec 2: 鲜食详情页对内部自用单展示「内部自用」标识，PAID 状态支持无退款取消，且无按钮状态不渲染空白底栏', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/order-detail/index.vue'),
       'utf-8',
@@ -525,5 +525,11 @@ describe('order detail runtime regressions', () => {
     expect(source).toContain('order.isSelfUse')
     expect(source).toContain('内部自用')
     expect(source).toContain('!order.isSelfUse && canApplyRefund')
+    expect(source).toContain("v-else-if=\"order.status === 'PAID' && order.isSelfUse\"")
+    expect(source).toContain('取消内部自用单')
+    expect(source).toContain('0 元单不涉及退款')
+    expect(source).toContain('内部自用单已取消')
+    expect(source).toContain("if (currentOrder?.isSelfUse) {")
+    expect(source).toContain("return ['PAID', 'COMPLETED', 'CANCELLED'].includes(status);")
   })
 })

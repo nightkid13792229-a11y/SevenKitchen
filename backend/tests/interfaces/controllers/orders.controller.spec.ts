@@ -3003,6 +3003,61 @@ describe('OrdersController (e2e)', () => {
       expect(mockWechatPaymentService.createRefund).not.toHaveBeenCalled();
     });
 
+    it('should cancel PAID self-use fresh-food order directly without calling WeChat createRefund', async () => {
+      const selfUseOrder = createCancelableTestOrder({
+        id: 'order-self-use-paid-cancel-ok',
+        status: OrderStatus.PAID,
+        paymentMethod: 'SELF_USE',
+      });
+      selfUseOrder.isSelfUse = true;
+      selfUseOrder.noShippingRequired = true;
+      selfUseOrder.amountProduct = 0;
+      selfUseOrder.amountShipping = 0;
+      selfUseOrder.amountTotal = 0;
+      selfUseOrder.totalAmount = 0;
+      await orderRepository.save(selfUseOrder);
+
+      const response = await request(app.getHttpServer())
+        .post(`/api/v1/orders/${selfUseOrder.id}/cancel`)
+        .set('X-Customer-Id', ownerCustomerId)
+        .send({ reason: '管理员取消内部自用单' })
+        .expect(200);
+
+      expect(response.body.code).toBe(0);
+      expect(response.body.data.status).toBe(OrderStatus.CANCELLED);
+      expect(response.body.data.isSelfUse).toBe(true);
+      expect(mockWechatPaymentService.createRefund).not.toHaveBeenCalled();
+    });
+
+    it('should reject PAID self-use fresh-food order cancel once enteredPurchasing is true', async () => {
+      const selfUseOrder = createCancelableTestOrder({
+        id: 'order-self-use-paid-cancel-locked',
+        status: OrderStatus.PAID,
+        paymentMethod: 'SELF_USE',
+      });
+      selfUseOrder.isSelfUse = true;
+      selfUseOrder.noShippingRequired = true;
+      selfUseOrder.amountProduct = 0;
+      selfUseOrder.amountShipping = 0;
+      selfUseOrder.amountTotal = 0;
+      selfUseOrder.totalAmount = 0;
+      await orderRepository.save(selfUseOrder);
+
+      mockPrismaService.purchaseList.findFirst.mockResolvedValueOnce({
+        id: 'pl-self-use-locked',
+      });
+
+      const response = await request(app.getHttpServer())
+        .post(`/api/v1/orders/${selfUseOrder.id}/cancel`)
+        .set('X-Customer-Id', ownerCustomerId)
+        .send({ reason: '管理员取消内部自用单' })
+        .expect(200);
+
+      expect(response.body.code).toBe(400);
+      expect(response.body.message).toBe('订单已开始采购，无法自助取消，请联系客服');
+      expect(mockWechatPaymentService.createRefund).not.toHaveBeenCalled();
+    });
+
     it('should reject offline PAID order with customer-service hint without refund', async () => {
       const offlineOrder = createCancelableTestOrder({
         id: 'order-offline-paid-cancel',

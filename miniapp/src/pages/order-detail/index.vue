@@ -1010,7 +1010,7 @@
         </button>
       </view>
 
-      <!-- 已付款（尚未进入采购）：支持一键自助取消并原路退全款（内部自用单不走微信退款，由管理详情取消） -->
+      <!-- 已付款（尚未进入采购）：商业单走一键自助取消并原路退全款 -->
       <view v-else-if="order.status === 'PAID' && !order.isSelfUse" class="action-buttons">
         <button
           class="btn-action btn-secondary"
@@ -1033,6 +1033,17 @@
                 ? '退款处理中'
                 : '取消订单'
           }}
+        </button>
+      </view>
+
+      <!-- 已付款（尚未进入采购）的内部自用单：支持直接取消，不涉及微信退款 -->
+      <view v-else-if="order.status === 'PAID' && order.isSelfUse" class="action-buttons">
+        <button
+          class="btn-action btn-secondary"
+          :disabled="cancellingPaidOrder"
+          @tap="cancelPaidOrder"
+        >
+          {{ cancellingPaidOrder ? '取消处理中...' : '取消订单' }}
         </button>
       </view>
 
@@ -1399,8 +1410,12 @@ const settlementDetailExpanded = ref(false);
  * 现在只有真的会出按钮的状态才渲染。
  */
 const hasBottomActions = computed(() => {
-  const status = order.value?.status;
+  const currentOrder = order.value;
+  const status = currentOrder?.status;
   if (!status) return false;
+  if (currentOrder?.isSelfUse) {
+    return ['PAID', 'COMPLETED', 'CANCELLED'].includes(status);
+  }
   return [
     'PENDING_PAYMENT',
     'PAID',
@@ -3294,11 +3309,14 @@ async function cancelOrder() {
   });
 }
 
-// 已付款（尚未进入采购）订单：一键自助取消并原路退回微信
+// 已付款（尚未进入采购）订单：商业单走原路退回微信，内部自用单直接 0 元取消
 async function cancelPaidOrder() {
   if (cancellingPaidOrder.value || !orderId.value) return;
 
+  const isSelfUse = Boolean(order.value?.isSelfUse);
+
   if (
+    !isSelfUse &&
     orderRefundStatus.value &&
     !orderRefundStatus.value.success &&
     ['PROCESSING', 'PENDING'].includes(String(orderRefundStatus.value.status || ''))
@@ -3311,26 +3329,33 @@ async function cancelPaidOrder() {
   }
 
   uni.showModal({
-    title: '取消订单并全额退款',
-    content: '订单尚未进入采购，确认取消后将全额原路退回微信。是否继续？',
+    title: isSelfUse ? '取消内部自用单' : '取消订单并全额退款',
+    content: isSelfUse
+      ? '订单尚未进入采购，确认后将直接取消内部自用单（0 元单不涉及退款）。是否继续？'
+      : '订单尚未进入采购，确认取消后将全额原路退回微信。是否继续？',
     confirmText: '确认取消',
     cancelText: '暂不取消',
     success: async (res) => {
       if (!res.confirm || cancellingPaidOrder.value) return;
       cancellingPaidOrder.value = true;
       try {
-        uni.showLoading({ title: '申请退款中...' });
+        uni.showLoading({ title: isSelfUse ? '取消中...' : '申请退款中...' });
         const result = await request<Order>({
           url: `/orders/${orderId.value}/cancel`,
           method: 'POST',
           suppressErrorToast: true,
           data: {
-            reason: '用户主动取消',
+            reason: isSelfUse ? '管理员取消内部自用单' : '用户主动取消',
           },
         });
         if (result.code === 0) {
           const refundStatus = result.data?.refundStatus;
-          if (
+          if (isSelfUse) {
+            uni.showToast({
+              title: '内部自用单已取消',
+              icon: 'success',
+            });
+          } else if (
             refundStatus &&
             !refundStatus.success &&
             ['PROCESSING', 'PENDING'].includes(String(refundStatus.status || ''))

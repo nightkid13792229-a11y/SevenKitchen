@@ -629,10 +629,11 @@ describe('staff order detail · 退款与停单', () => {
     );
   });
 
-  it('Spec 2: 鲜食自用单展示「自用」标签、完工自动完成提示、SELF_USE 映射为「内部自用」，隐藏缺地址警告与退款入口', () => {
+  it('Spec 2: 鲜食自用单展示「自用」标签、完工自动完成提示、SELF_USE 映射为「内部自用」，隐藏缺地址警告、地址锁定提示与退款入口', () => {
     expect(detailSource).toContain('order.isSelfUse');
     expect(detailSource).toContain("SELF_USE: '内部自用'");
     expect(detailSource).toContain('制作完工已自动完成（内部自用）');
     expect(detailSource).toContain('内部自用免邮寄，无需收货地址');
+    expect(detailSource).toContain('v-else-if="!order.isSelfUse" class="address-lock-hint"');
   });
 });

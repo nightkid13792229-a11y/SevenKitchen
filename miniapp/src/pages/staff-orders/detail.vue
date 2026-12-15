@@ -310,7 +310,7 @@
             编辑地址
           </button>
         </view>
-        <text v-else class="address-lock-hint">{{ addressLockHint }}</text>
+        <text v-else-if="!order.isSelfUse" class="address-lock-hint">{{ addressLockHint }}</text>
       </view>
 
       <!-- 费用：商品 / 运费 / 实收，账要算得平 -->

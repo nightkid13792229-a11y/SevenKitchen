@@ -592,6 +592,7 @@ const addressList = ref<Address[]>([]);
 const customerNote = ref('');
 const pendingCreatedOrderId = ref('');
 const pendingOrderConfirmed = ref(false);
+const pendingOrderIsSelfUse = ref(false);
 const isAdminUser = ref(getStoredUser()?.role === 'ADMIN');
 const isSelfUseOrder = ref(false);
 
@@ -644,7 +645,10 @@ const isStockOrder = computed(
 );
 
 const showSelfUseToggle = computed(
-  () => isAdminUser.value && !isStockOrder.value,
+  () =>
+    isAdminUser.value &&
+    !isStockOrder.value &&
+    !pendingCreatedOrderId.value,
 );
 
 const activeSelfUse = computed(
@@ -1532,12 +1536,14 @@ async function submitOrder(hasRefreshedSnapshot = false) {
 
       submittedOrderId = createRes.data.id;
       pendingCreatedOrderId.value = submittedOrderId;
+      pendingOrderIsSelfUse.value =
+        activeSelfUse.value || Boolean(createRes.data?.isSelfUse);
     }
 
     const orderId = submittedOrderId;
 
     // 管理员内部自用单：后端已一步生成 0 元 PAID 免发货单，跳过确认与微信支付
-    if (activeSelfUse.value) {
+    if (pendingOrderIsSelfUse.value) {
       uni.hideLoading();
       uni.showToast({
         title: '内部自用单已生成，等待采购排产',

@@ -30,6 +30,7 @@ describe('CustomRecipeService · 链路加固', () => {
   const orderFindUnique = jest.fn();
   const orderFindFirst = jest.fn();
   const orderUpdate = jest.fn();
+  const orderUpdateMany = jest.fn();
   const dogFindFirst = jest.fn();
 
   const mockPrismaService = {
@@ -43,6 +44,7 @@ describe('CustomRecipeService · 链路加固', () => {
     customRecipeOrder: {
       create: orderCreate,
       update: orderUpdate,
+      updateMany: orderUpdateMany,
       findUnique: orderFindUnique,
       findFirst: orderFindFirst,
       findMany: jest.fn(),
@@ -88,6 +90,7 @@ describe('CustomRecipeService · 链路加固', () => {
     mockPrismaService.$transaction.mockImplementation(async (cb: any) =>
       cb(mockPrismaService),
     );
+    orderUpdateMany.mockResolvedValue({ count: 1 });
     dogFindFirst.mockResolvedValue({ id: 'dog-1', ownerId: 'user-1' });
     scheduleFindUnique.mockResolvedValue({
       isAvailable: true,
@@ -201,7 +204,7 @@ describe('CustomRecipeService · 链路加固', () => {
       { reason: '顾客改主意' },
     );
 
-    const data = orderUpdate.mock.calls[0][0].data;
+    const data = orderUpdateMany.mock.calls[0][0].data;
     expect(data.status).toBe(CustomRecipeStatus.CANCELLED);
     expect(data.cancelledAt).toBeInstanceOf(Date);
     expect(data.cancellationReason).toBe('顾客改主意');
@@ -212,6 +215,29 @@ describe('CustomRecipeService · 链路加固', () => {
     expect(releaseArgs.data.bookedCount).toEqual({ decrement: 1 });
     // 名额下限保护：不能让 booked_count 变成负数（1 份订单按 gte:1 释放）
     expect(releaseArgs.where.bookedCount).toEqual({ gte: 1 });
+  });
+
+  it('并发取消 CAS 失败（count=0）时不重复释放排期名额', async () => {
+    orderFindUnique.mockResolvedValue({
+      id: 'cr-uuid-1',
+      status: CustomRecipeStatus.PAID,
+      scheduledDate: new Date('2099-06-01'),
+      recipeQuantity: 2,
+    });
+    orderUpdateMany.mockResolvedValueOnce({ count: 0 });
+
+    await service.updateOrderStatus(
+      'CR202609280001',
+      CustomRecipeStatus.CANCELLED,
+      { reason: '并发重复取消' },
+    );
+
+    expect(orderUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'cr-uuid-1', status: CustomRecipeStatus.PAID },
+      }),
+    );
+    expect(scheduleUpdateMany).not.toHaveBeenCalled();
   });
 
   it('改成「制作中」会补记开始时间（这一列以前从来没被写过）', async () => {
@@ -226,7 +252,7 @@ describe('CustomRecipeService · 链路加固', () => {
       CustomRecipeStatus.IN_PROGRESS,
     );
 
-    const data = orderUpdate.mock.calls[0][0].data;
+    const data = orderUpdateMany.mock.calls[0][0].data;
     expect(data.inProgressAt).toBeInstanceOf(Date);
     // 制作中不该释放名额
     expect(scheduleUpdateMany).not.toHaveBeenCalled();
@@ -245,6 +271,7 @@ describe('CustomRecipeService · 链路加固', () => {
     );
 
     expect(orderUpdate).not.toHaveBeenCalled();
+    expect(orderUpdateMany).not.toHaveBeenCalled();
   });
 
   // ---------- 3 & 4. 排期：节假日与过去日期 ----------

@@ -656,5 +656,221 @@ describe('WechatPaymentService', () => {
         }),
       );
     });
+
+    it('Audit #3: applyFoodRefundResult marks OrderSettlementAdjustment.status = CANCELLED on CLOSED/ABNORMAL', async () => {
+      for (const terminalStatus of ['CLOSED', 'ABNORMAL']) {
+        const prisma: any = {
+          orderRefundRecord: {
+            findUnique: jest.fn().mockResolvedValue({
+              id: 'rec-1',
+              orderId: 'order-1',
+              outRefundNo: 'RF_TERM_1',
+              adjustmentId: 'adj-1',
+              status: 'PROCESSING',
+            }),
+            update: jest.fn().mockResolvedValue({}),
+          },
+          orderSettlementAdjustment: {
+            findFirst: jest.fn().mockResolvedValue({
+              id: 'adj-1',
+              orderId: 'order-1',
+              externalRef: 'RF_TERM_1',
+              status: 'PENDING',
+              metadata: { source: 'ADMIN_CANCEL' },
+            }),
+            update: jest.fn().mockResolvedValue({}),
+          },
+        };
+        const service = new WechatPaymentService(
+          prisma,
+          { processPayment: jest.fn() } as any,
+          { reportSpecialOrderForOrder: jest.fn() } as any,
+        );
+
+        await (service as any).applyFoodRefundResult(
+          { refund_status: terminalStatus, refund_id: 'wx-rf-term' },
+          'RF_TERM_1',
+        );
+
+        expect(prisma.orderSettlementAdjustment.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { id: 'adj-1' },
+            data: expect.objectContaining({
+              status: 'CANCELLED',
+              metadata: expect.objectContaining({
+                refundStatus: terminalStatus,
+              }),
+            }),
+          }),
+        );
+      }
+    });
+
+    it('Audit #4 & #12: createCustomRecipeRefund rejects 0-yuan self-use/gift orders and uses pre-call CAS + FAILED rollback', async () => {
+      const prisma: any = {
+        customRecipeOrder: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'cr-self-1',
+            orderId: 'CR_SELF_1',
+            amount: 0,
+            isSelfUse: true,
+            isGift: false,
+            paymentChannel: 'SELF_USE',
+            paymentConfirmedAt: new Date(),
+            refundStatus: null,
+          }),
+          findUnique: jest.fn(),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+      };
+      const service = new WechatPaymentService(
+        prisma,
+        { processPayment: jest.fn() } as any,
+        { reportSpecialOrderForOrder: jest.fn() } as any,
+      );
+      jest
+        .spyOn(service as any, 'getRuntimePaymentConfig')
+        .mockResolvedValue(paymentConfig);
+      const callSpy = jest.spyOn(service as any, 'callWechatPay');
+
+      await expect(
+        service.createCustomRecipeRefund({
+          orderId: 'CR_SELF_1',
+          reason: '测试',
+        }),
+      ).rejects.toThrow(/0元内部自用/);
+      expect(callSpy).not.toHaveBeenCalled();
+
+      // Paid online order: concurrent CAS failure reuses in-flight refund without calling WeChat
+      prisma.customRecipeOrder.findFirst.mockResolvedValueOnce({
+        id: 'cr-paid-1',
+        orderId: 'CR_PAID_1',
+        amount: 299,
+        isSelfUse: false,
+        isGift: false,
+        paymentChannel: 'WECHAT_ONLINE',
+        paymentConfirmedAt: new Date(),
+        refundStatus: null,
+      });
+      prisma.customRecipeOrder.updateMany.mockResolvedValueOnce({ count: 0 });
+      prisma.customRecipeOrder.findUnique.mockResolvedValueOnce({
+        id: 'cr-paid-1',
+        orderId: 'CR_PAID_1',
+        refundStatus: 'PENDING',
+        refundOutNo: 'CRR_EXISTING',
+        refundId: null,
+        refundAmount: 299,
+      });
+
+      const concurrent = await service.createCustomRecipeRefund({
+        orderId: 'CR_PAID_1',
+        reason: '并发重复点击',
+      });
+      expect(concurrent.reused).toBe(true);
+      expect(concurrent.outRefundNo).toBe('CRR_EXISTING');
+      expect(callSpy).not.toHaveBeenCalled();
+
+      // Paid online order: WeChat API throws -> CAS claimed PENDING then reverted to FAILED
+      prisma.customRecipeOrder.findFirst.mockResolvedValueOnce({
+        id: 'cr-paid-2',
+        orderId: 'CR_PAID_2',
+        amount: 299,
+        isSelfUse: false,
+        isGift: false,
+        paymentChannel: 'WECHAT_ONLINE',
+        paymentConfirmedAt: new Date(),
+        refundStatus: null,
+      });
+      prisma.customRecipeOrder.updateMany.mockResolvedValueOnce({ count: 1 });
+      callSpy.mockRejectedValueOnce(new Error('WeChat network timeout'));
+
+      await expect(
+        service.createCustomRecipeRefund({
+          orderId: 'CR_PAID_2',
+          reason: '微信超时测试',
+        }),
+      ).rejects.toThrow('WeChat network timeout');
+      expect(prisma.customRecipeOrder.updateMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: 'cr-paid-2' }),
+          data: expect.objectContaining({ refundStatus: 'PENDING' }),
+        }),
+      );
+      expect(prisma.customRecipeOrder.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'cr-paid-2' },
+          data: expect.objectContaining({ refundStatus: 'FAILED' }),
+        }),
+      );
+    });
+
+    it('Audit #11: createSupplementRefundForCase passes updated outRefundNo & refundAmount to finalizeSupplementCaseRefundSuccess on sync SUCCESS', async () => {
+      const prisma: any = {
+        paymentConfig: { upsert: jest.fn().mockResolvedValue(paymentConfig) },
+        aftersaleCase: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'case-sync-ok',
+            caseNo: 'AS202612150009',
+            orderType: 'SUPPLEMENT',
+            orderId: 'sup-sync-1',
+            status: 'PROCESSING',
+            requestType: 'REFUND',
+            requestedReason: '同步退款',
+            refundStatus: 'CLOSED',
+            refundOutNo: 'RF_OLD_STALE',
+            refundAmount: 100,
+            handlerId: 'admin-1',
+          }),
+          findMany: jest.fn().mockResolvedValue([]),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        supplementOrder: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'sup-sync-1',
+            orderNo: 'SP20261215009',
+            status: 'PAID',
+            paymentMethod: 'WECHAT_PAY',
+            amountTotal: 100,
+          }),
+        },
+        supplementOrderEvent: { create: jest.fn().mockResolvedValue({}) },
+      };
+      const service = new WechatPaymentService(
+        prisma,
+        { processPayment: jest.fn() } as any,
+        { reportSpecialOrderForOrder: jest.fn() } as any,
+      );
+      jest
+        .spyOn(service as any, 'getRuntimePaymentConfig')
+        .mockResolvedValue(paymentConfig);
+      jest.spyOn(service as any, 'callWechatPay').mockResolvedValue({
+        refund_id: 'wx-sync-ok',
+        status: 'SUCCESS',
+      });
+      const finalizeSpy = jest
+        .spyOn(service as any, 'finalizeSupplementCaseRefundSuccess')
+        .mockResolvedValue(undefined);
+
+      const res = await service.createSupplementRefundForCase({
+        caseId: 'case-sync-ok',
+        amount: 100,
+        reason: '同步成功测试',
+        adminId: 'admin-1',
+      });
+
+      expect(res.status).toBe('SUCCESS');
+      expect(finalizeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'case-sync-ok',
+          refundAmount: 100,
+          refundOutNo: res.outRefundNo,
+        }),
+        'wx-sync-ok',
+        null,
+      );
+      expect(finalizeSpy.mock.calls[0][0].refundOutNo).not.toBe('RF_OLD_STALE');
+    });
   });
 });

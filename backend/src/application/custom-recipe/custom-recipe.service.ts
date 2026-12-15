@@ -1301,47 +1301,50 @@ export class CustomRecipeService implements ICustomRecipeRepository {
        * 而那个列属于批次 1.6（交付单）还没建，类型检查一声不吭地放过了。
        * ⇒ 往这个 data 里加字段时，**必须回 schema.prisma 确认列真的存在**。
        */
-      await tx.customRecipeOrder.update({
-        where: { id: order.id },
-        data: {
-          status,
-          ...(status === CustomRecipeStatus.CANCELLED
-            ? {}
-            : subStage
-              ? { subStage }
-              : {}),
-          ...(timestampField ? { [timestampField]: new Date() } : {}),
-          /**
-           * 完成后清掉"自动完成闹钟"（批次 1.2 加的列）——
-           * 留着的话定时任务会一直扫到这张已完成的单。
-           */
-          ...(status === CustomRecipeStatus.COMPLETED
-            ? { autoCompleteAt: null }
+      const updateData = {
+        status,
+        ...(status === CustomRecipeStatus.CANCELLED
+          ? {}
+          : subStage
+            ? { subStage }
             : {}),
-          ...(status === CustomRecipeStatus.CANCELLED
-            ? {
-                cancelledAt: new Date(),
-                cancellationReason: options?.reason || '后台手动取消',
-              }
-            : {}),
-          ...(options?.refund
-            ? {
-                refundStatus: 'SUCCESS',
-                refundAmount: Number(order.amount),
-                refundOutNo: options.refund.outRefundNo ?? null,
-                refundId: options.refund.refundId ?? null,
-                refundedAt: options.refund.refundedAt ?? new Date(),
-                refundReason:
-                  options.refund.reason ||
-                  options?.reason ||
-                  '退款申请审核通过',
-              }
-            : {}),
-        },
+        ...(timestampField ? { [timestampField]: new Date() } : {}),
+        /**
+         * 完成后清掉"自动完成闹钟"（批次 1.2 加的列）——
+         * 留着的话定时任务会一直扫到这张已完成的单。
+         */
+        ...(status === CustomRecipeStatus.COMPLETED
+          ? { autoCompleteAt: null }
+          : {}),
+        ...(status === CustomRecipeStatus.CANCELLED
+          ? {
+              cancelledAt: new Date(),
+              cancellationReason: options?.reason || '后台手动取消',
+            }
+          : {}),
+        ...(options?.refund
+          ? {
+              refundStatus: 'SUCCESS',
+              refundAmount: Number(order.amount),
+              refundOutNo: options.refund.outRefundNo ?? null,
+              refundId: options.refund.refundId ?? null,
+              refundedAt: options.refund.refundedAt ?? new Date(),
+              refundReason:
+                options.refund.reason ||
+                options?.reason ||
+                '退款申请审核通过',
+            }
+          : {}),
+      };
+
+      const claimed = await tx.customRecipeOrder.updateMany({
+        where: { id: order.id, status: order.status },
+        data: updateData,
       });
 
       // 取消要把名额还回去，否则这一天就白占了（按订单份数释放）
-      if (status === CustomRecipeStatus.CANCELLED) {
+      // 仅当本次 CAS 真正抢占到状态变更（count === 1）时才释放，防并发双退名额
+      if (status === CustomRecipeStatus.CANCELLED && claimed.count === 1) {
         await this.releaseScheduleCapacity(
           tx,
           order.scheduledDate,
@@ -2095,6 +2098,31 @@ export class CustomRecipeService implements ICustomRecipeRepository {
         );
       }
 
+      // 事务内重新汇总有效线下退款明细，防止并发仅记账退款导致超额退回
+      let txAlreadyRefunded = 0;
+      if ((tx as any).customRecipeOfflineRefund?.aggregate) {
+        const agg = await (tx as any).customRecipeOfflineRefund.aggregate({
+          where: { orderId: order.id, voidedAt: null },
+          _sum: { amount: true },
+        });
+        txAlreadyRefunded =
+          Math.round(Number(agg?._sum?.amount ?? 0) * 100) / 100;
+      } else if ((tx as any).customRecipeOfflineRefund?.findMany) {
+        const rows =
+          (await (tx as any).customRecipeOfflineRefund.findMany({
+            where: { orderId: order.id, voidedAt: null },
+            select: { amount: true, voidedAt: true },
+          })) ?? [];
+        txAlreadyRefunded = getCustomRecipeOfflineRefundTotal(order, rows);
+      }
+      const txRemaining =
+        Math.round(Math.max(0, cap - txAlreadyRefunded) * 100) / 100;
+      if (Math.abs(amount - txRemaining) > 0.005) {
+        throw new BadRequestException(
+          `线下退款并取消必须退回剩余全额 ¥${txRemaining.toFixed(2)}，请刷新后重试`,
+        );
+      }
+
       // 同步写入 CustomRecipeOfflineRefund 子表（财务与订单中心按子表统一归口，不重复计算内联字段）
       if ((tx as any).customRecipeOfflineRefund?.create) {
         await (tx as any).customRecipeOfflineRefund.create({
@@ -2569,37 +2597,74 @@ export class CustomRecipeService implements ICustomRecipeRepository {
       ? normalizeFinanceAccount(rawAccount)
       : resolveFinanceAccount(order.payerAccount ?? null);
 
-    const activeChildRows =
-      (await (this.prisma as any).customRecipeOfflineRefund.findMany({
-        where: { orderId: order.id, voidedAt: null },
-        select: { amount: true, voidedAt: true },
-      })) ?? [];
-    const refundedBefore = getCustomRecipeOfflineRefundTotal(
-      order,
-      activeChildRows,
-    );
-    const paidCap = Math.round(resolveOfflineRefundCap(order) * 100) / 100;
-    const refundedBeforeCents = Math.round(refundedBefore * 100);
-    const paidCapCents = Math.round(paidCap * 100);
-    const totalCents = refundedBeforeCents + amountCents;
-    if (totalCents > paidCapCents) {
-      throw new BadRequestException(
-        `累计退款 ${(totalCents / 100).toFixed(2)} 元超过该单实收 ${(paidCapCents / 100).toFixed(2)} 元（已退 ${(refundedBeforeCents / 100).toFixed(2)} 元）`,
-      );
-    }
-
     const note = String(input.note ?? '').trim().slice(0, 200) || null;
-    const created = await (this.prisma as any).customRecipeOfflineRefund.create(
-      {
-        data: {
-          orderId: order.id,
-          amount: amountCents / 100,
-          refundedAt,
-          method,
-          payerAccount,
-          note,
-          createdById: operatorId,
-        },
+    const paidCap = Math.round(resolveOfflineRefundCap(order) * 100) / 100;
+    const paidCapCents = Math.round(paidCap * 100);
+
+    const { created, totalCents } = await this.prisma.$transaction(
+      async (tx) => {
+        if (typeof (tx as any).$queryRaw === 'function') {
+          await (tx as any).$queryRaw`
+            SELECT id FROM "custom_recipe_order" WHERE id = ${order.id} FOR UPDATE
+          `;
+        }
+
+        const freshOrder = await tx.customRecipeOrder.findUnique({
+          where: { id: order.id },
+          select: {
+            id: true,
+            status: true,
+            amount: true,
+            actualPaidAmount: true,
+            offlineRefundedAt: true,
+            offlineRefundAmount: true,
+          },
+        });
+        if (freshOrder?.status === CustomRecipeStatus.CANCELLED) {
+          throw new BadRequestException('已取消的订单不可登记仅记账线下退款');
+        }
+
+        let refundedBefore = 0;
+        if ((tx as any).customRecipeOfflineRefund?.aggregate) {
+          const agg = await (tx as any).customRecipeOfflineRefund.aggregate({
+            where: { orderId: order.id, voidedAt: null },
+            _sum: { amount: true },
+          });
+          refundedBefore =
+            Math.round(Number(agg?._sum?.amount ?? 0) * 100) / 100;
+        } else {
+          const activeChildRows =
+            (await (tx as any).customRecipeOfflineRefund.findMany({
+              where: { orderId: order.id, voidedAt: null },
+              select: { amount: true, voidedAt: true },
+            })) ?? [];
+          refundedBefore = getCustomRecipeOfflineRefundTotal(
+            freshOrder ?? order,
+            activeChildRows,
+          );
+        }
+
+        const refundedBeforeCents = Math.round(refundedBefore * 100);
+        const nextTotalCents = refundedBeforeCents + amountCents;
+        if (nextTotalCents > paidCapCents) {
+          throw new BadRequestException(
+            `累计退款 ${(nextTotalCents / 100).toFixed(2)} 元超过该单实收 ${(paidCapCents / 100).toFixed(2)} 元（已退 ${(refundedBeforeCents / 100).toFixed(2)} 元）`,
+          );
+        }
+
+        const row = await (tx as any).customRecipeOfflineRefund.create({
+          data: {
+            orderId: order.id,
+            amount: amountCents / 100,
+            refundedAt,
+            method,
+            payerAccount,
+            note,
+            createdById: operatorId,
+          },
+        });
+
+        return { created: row, totalCents: nextTotalCents };
       },
     );
 

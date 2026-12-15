@@ -217,6 +217,26 @@ describe('CustomRecipeRefundService · 顾客提交', () => {
     expect(map['order-pk-3']).toBeUndefined();
   });
 
+  it('★ 0元内部自用/赠送单不能提交退款申请', async () => {
+    for (const overrides of [
+      { isSelfUse: true, amount: 0 },
+      { isGift: true, amount: 0 },
+      { amount: 0 },
+    ]) {
+      const { service, prisma } = createService({
+        order: buildOrder(overrides),
+      });
+      await expect(
+        service.createForCustomer('CR202610250001', 'customer-1', {
+          reasonCode: 'OTHER',
+          reasonLabel: '其他',
+          description: '想退款',
+        }),
+      ).rejects.toThrow(/0元内部自用/);
+      expect(prisma.customRecipeRefundRequest.create).not.toHaveBeenCalled();
+    }
+  });
+
   it('找不到订单给 404', async () => {
     const { service } = createService({ order: null });
     await expect(

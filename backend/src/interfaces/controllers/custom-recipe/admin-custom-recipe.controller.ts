@@ -1081,9 +1081,18 @@ export class AdminCustomRecipeController {
         );
       }
 
+      const isSelfUseOrder =
+        Boolean((order as any).isSelfUse) ||
+        order.paymentChannel === 'SELF_USE';
+      const isZeroAmount =
+        order.amount !== undefined &&
+        order.amount !== null &&
+        Number(order.amount) <= 0;
       const shouldRefund =
         !isOfflineOrder &&
         !order.isGift &&
+        !isSelfUseOrder &&
+        !isZeroAmount &&
         (order.status === CustomRecipeStatus.PAID ||
           (Boolean(order.paymentConfirmedAt) &&
             canTransition(order.status, CustomRecipeStatus.CANCELLED)));
@@ -1340,6 +1349,17 @@ export class AdminCustomRecipeController {
      * 提前在这里拦一次，为的是**返回 400 与可读原因**，而不是把
      * "能否退款"的知识留给前端去猜。
      */
+    if (
+      Boolean((order as any).isSelfUse) ||
+      order.paymentChannel === 'SELF_USE' ||
+      order.isGift ||
+      (order.amount !== undefined &&
+        order.amount !== null &&
+        Number(order.amount) <= 0)
+    ) {
+      throw new BadRequestException('0元内部自用/赠送单无需发起微信退款');
+    }
+
     if (!order.paymentConfirmedAt && !order.paymentTransactionId) {
       throw new BadRequestException('该定制订单尚未支付，无需退款');
     }

@@ -298,6 +298,31 @@ describe('CustomRecipeController · 交付与编号口径', () => {
     expect((res as any)?.data?.outcome).toBe('REFUND_PROCESSING');
   });
 
+  it('Audit #4: PATCH status=CANCELLED on PAID 0-yuan self-use order skips WeChat refund and cancels directly', async () => {
+    const { controller, wechatPaymentService, customRecipeService } =
+      createAdminController({
+        status: CustomRecipeStatus.PAID,
+        isSelfUse: true,
+        paymentChannel: 'SELF_USE',
+        amount: 0,
+        paymentConfirmedAt: new Date('2026-12-15T00:00:00.000Z'),
+      });
+
+    await controller.updateStatus(
+      adminReq,
+      'CR202609280001',
+      CustomRecipeStatus.CANCELLED as any,
+      '自用测试取消',
+    );
+
+    expect(wechatPaymentService.createCustomRecipeRefund).not.toHaveBeenCalled();
+    expect(customRecipeService.updateOrderStatus).toHaveBeenCalledWith(
+      'CR202609280001',
+      CustomRecipeStatus.CANCELLED,
+      { reason: '自用测试取消' },
+    );
+  });
+
   it('取消一张待付款的订单不触发退款（本来就没收到钱）', async () => {
     const { controller, wechatPaymentService } = createAdminController({
       status: CustomRecipeStatus.PENDING_PAYMENT,

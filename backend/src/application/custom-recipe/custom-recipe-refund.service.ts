@@ -87,6 +87,8 @@ export class CustomRecipeRefundService {
         customerId: true,
         status: true,
         amount: true,
+        isSelfUse: true,
+        isGift: true,
         paymentConfirmedAt: true,
         paymentTransactionId: true,
         refundStatus: true,
@@ -96,6 +98,9 @@ export class CustomRecipeRefundService {
     if (!order) throw new NotFoundException(`定制订单不存在: ${orderIdOrId}`);
     if (order.customerId !== customerId) {
       throw new ForbiddenException('无权操作此订单');
+    }
+    if (order.isSelfUse || order.isGift || Number(order.amount ?? 0) <= 0) {
+      throw new BadRequestException('0元内部自用/赠送单无需申请退款');
     }
     if (order.status === 'PAID') {
       throw new BadRequestException(

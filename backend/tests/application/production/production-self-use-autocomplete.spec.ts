@@ -327,6 +327,9 @@ describe('Fresh Food self-use production auto-complete & cost settlement', () =>
 
     const result = await productionService.checkAndCompleteBatch(batchId);
     expect(result).toBe(true);
+    expect(orderRepository.findByStatus).not.toHaveBeenCalledWith(
+      OrderStatus.COMPLETED,
+    );
     expect(settleCompletedBatch).toHaveBeenCalledWith(batchId);
   });
 

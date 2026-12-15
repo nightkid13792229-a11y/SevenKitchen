@@ -515,4 +515,53 @@ describe('CustomRecipeService · 线下收款订单退款分流', () => {
       ),
     ).rejects.toThrow(/退款.*处理中|禁止开始制作/);
   });
+
+  it('Audit #12: registerOfflineRefund re-aggregates inside tx and rejects if concurrent standalone refund reduced remaining balance', async () => {
+    const aggregate = jest.fn().mockResolvedValue({ _sum: { amount: 100 } });
+    const create = jest.fn();
+    (service as any).prisma.customRecipeOfflineRefund = {
+      findMany: jest.fn().mockResolvedValue([]),
+      aggregate,
+      create,
+    };
+    orderFindUnique.mockResolvedValue(
+      offlinePaidOrder({ status: CustomRecipeStatus.PAID, actualPaidAmount: 280 }),
+    );
+
+    await expect(
+      service.registerOfflineRefund(
+        'CR202610210001',
+        { amount: 280, method: 'OFFLINE_WECHAT', note: '全额取消' },
+        'admin-1',
+      ),
+    ).rejects.toThrow(/180\.00/);
+    expect(aggregate).toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('Audit #12: registerStandaloneOfflineRefund locks parent row FOR UPDATE and enforces cap inside $transaction', async () => {
+    const queryRaw = jest.fn().mockResolvedValue([{ id: 'cr-uuid-1' }]);
+    const aggregate = jest.fn().mockResolvedValue({ _sum: { amount: 250 } });
+    const create = jest.fn();
+    (service as any).prisma.$queryRaw = queryRaw;
+    (service as any).prisma.customRecipeOfflineRefund = {
+      findMany: jest.fn().mockResolvedValue([]),
+      aggregate,
+      create,
+    };
+    orderFindUnique.mockResolvedValue(
+      offlinePaidOrder({ status: CustomRecipeStatus.IN_PROGRESS, actualPaidAmount: 280 }),
+    );
+
+    await expect(
+      service.registerStandaloneOfflineRefund(
+        'CR202610210001',
+        { amount: 50, method: 'WECHAT', payerAccount: 'PERSONAL_WECHAT' },
+        'admin-1',
+      ),
+    ).rejects.toThrow(/超过/);
+    expect(queryRaw).toHaveBeenCalled();
+    expect(aggregate).toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
 });

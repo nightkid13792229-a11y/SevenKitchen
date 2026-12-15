@@ -955,9 +955,12 @@ export class WechatPaymentService {
     }
 
     if (adjustment) {
+      const isTerminalFailure =
+        refundStatus === 'CLOSED' || refundStatus === 'ABNORMAL';
       await this.prisma.orderSettlementAdjustment.update({
         where: { id: adjustment.id },
         data: {
+          ...(isTerminalFailure ? { status: 'CANCELLED' } : {}),
           metadata: {
             ...(adjustment.metadata as Record<string, unknown> | null),
             refundStatus,
@@ -1756,6 +1759,40 @@ export class WechatPaymentService {
     return { handled: true, tradeState };
   }
 
+  private async updateCustomRecipeOrderRefundFields(
+    id: string,
+    data: Record<string, unknown>,
+  ): Promise<void> {
+    await this.prisma.customRecipeOrder.update({
+      where: { id },
+      data: data as any,
+    });
+  }
+
+  private async claimCustomRecipeRefundSlot(input: {
+    orderId: string;
+    outRefundNo: string;
+    refundAmount: number;
+    reason: string;
+  }): Promise<boolean> {
+    const claimed = await this.prisma.customRecipeOrder.updateMany({
+      where: {
+        id: input.orderId,
+        OR: [
+          { refundStatus: null },
+          { refundStatus: { notIn: ['PENDING', 'PROCESSING', 'SUCCESS'] } },
+        ],
+      },
+      data: {
+        refundStatus: 'PENDING',
+        refundAmount: input.refundAmount,
+        refundOutNo: input.outRefundNo,
+        refundReason: input.reason,
+      },
+    });
+    return claimed.count === 1;
+  }
+
   /**
    * 定制食谱退款结果回调（2026-10-04）。
    *
@@ -1784,14 +1821,11 @@ export class WechatPaymentService {
 
     const succeeded = refundStatus === 'SUCCESS';
 
-    await this.prisma.customRecipeOrder.update({
-      where: { id: order.id },
-      data: {
-        refundStatus: refundStatus || order.refundStatus,
-        refundId: (decrypted.refund_id as string) ?? order.refundId,
-        // 只有成功才写退款到账时间；失败/关闭时保留原值，便于人工跟进
-        refundedAt: succeeded ? (successTime ?? new Date()) : order.refundedAt,
-      },
+    await this.updateCustomRecipeOrderRefundFields(order.id, {
+      refundStatus: refundStatus || order.refundStatus,
+      refundId: (decrypted.refund_id as string) ?? order.refundId,
+      // 只有成功才写退款到账时间；失败/关闭时保留原值，便于人工跟进
+      refundedAt: succeeded ? (successTime ?? new Date()) : order.refundedAt,
     });
 
     if (succeeded) {
@@ -1860,12 +1894,9 @@ export class WechatPaymentService {
        * paymentTransactionId / paymentConfirmedAt 至少有一个，
        * 否则会以"该订单尚未支付"为由拒绝退款 —— 那就正好把这条路径堵死了。
        */
-      await this.prisma.customRecipeOrder.update({
-        where: { id: order.id },
-        data: {
-          paymentTransactionId: transactionId || order.paymentTransactionId,
-          paymentConfirmedAt: order.paymentConfirmedAt ?? new Date(),
-        },
+      await this.updateCustomRecipeOrderRefundFields(order.id, {
+        paymentTransactionId: transactionId || order.paymentTransactionId,
+        paymentConfirmedAt: order.paymentConfirmedAt ?? new Date(),
       });
 
       const refund = await this.createCustomRecipeRefund({
@@ -1918,6 +1949,16 @@ export class WechatPaymentService {
       throw new NotFoundException('定制订单不存在');
     }
 
+    const refundAmount = this.toMoneyNumber(order.amount);
+    if (
+      Boolean((order as any).isSelfUse) ||
+      Boolean(order.isGift) ||
+      order.paymentChannel === 'SELF_USE' ||
+      refundAmount <= 0
+    ) {
+      throw new BadRequestException('0元内部自用/赠送单无需发起微信退款');
+    }
+
     const currentStatus = String(order.refundStatus || '').toUpperCase();
     if (
       currentStatus === 'SUCCESS' ||
@@ -1945,45 +1986,80 @@ export class WechatPaymentService {
       );
     }
 
-    const refundAmount = this.toMoneyNumber(order.amount);
     const reason = (input.reason || '').trim() || '顾客取消定制订单';
     const outRefundNo = `CRR${Date.now()}${Math.floor(Math.random() * 1000)
       .toString()
       .padStart(3, '0')}`;
 
-    const response = await this.callWechatPay<{
+    const claimed = await this.claimCustomRecipeRefundSlot({
+      orderId: order.id,
+      outRefundNo,
+      refundAmount,
+      reason: reason.slice(0, 200),
+    });
+    if (!claimed) {
+      const latest = await this.prisma.customRecipeOrder.findUnique({
+        where: { id: order.id },
+      });
+      const latestStatus = String(latest?.refundStatus || '').toUpperCase();
+      if (
+        latest &&
+        (latestStatus === 'SUCCESS' ||
+          this.isRefundInFlight(latest.refundStatus))
+      ) {
+        return {
+          outRefundNo: latest.refundOutNo,
+          refundId: latest.refundId,
+          status: latestStatus,
+          amount: this.toMoneyNumber(latest.refundAmount),
+          reused: true,
+        };
+      }
+      throw new BadRequestException('退款正在处理中，请稍后刷新查看结果');
+    }
+
+    let response: {
       refund_id?: string;
       status?: string;
       message?: string;
-    }>(
-      'POST',
-      '/v3/refund/domestic/refunds',
-      {
-        out_trade_no: order.orderId,
-        out_refund_no: outRefundNo,
-        reason: reason.slice(0, 80),
-        notify_url: config.refundNotifyUrl || config.notifyUrl,
-        amount: {
-          refund: this.toFen(refundAmount),
-          total: this.toFen(refundAmount),
-          currency: 'CNY',
+    };
+    try {
+      response = await this.callWechatPay<{
+        refund_id?: string;
+        status?: string;
+        message?: string;
+      }>(
+        'POST',
+        '/v3/refund/domestic/refunds',
+        {
+          out_trade_no: order.orderId,
+          out_refund_no: outRefundNo,
+          reason: reason.slice(0, 80),
+          notify_url: config.refundNotifyUrl || config.notifyUrl,
+          amount: {
+            refund: this.toFen(refundAmount),
+            total: this.toFen(refundAmount),
+            currency: 'CNY',
+          },
         },
-      },
-      config,
-    );
+        config,
+      );
+    } catch (error) {
+      await this.updateCustomRecipeOrderRefundFields(order.id, {
+        refundStatus: 'FAILED',
+      }).catch(() => undefined);
+      throw error;
+    }
 
     const status = String(response.status || 'PROCESSING').toUpperCase();
 
-    await this.prisma.customRecipeOrder.update({
-      where: { id: order.id },
-      data: {
-        refundStatus: status,
-        refundAmount: refundAmount,
-        refundOutNo: outRefundNo,
-        refundId: response.refund_id ?? null,
-        refundReason: reason.slice(0, 200),
-        refundedAt: status === 'SUCCESS' ? new Date() : null,
-      },
+    await this.updateCustomRecipeOrderRefundFields(order.id, {
+      refundStatus: status,
+      refundAmount: refundAmount,
+      refundOutNo: outRefundNo,
+      refundId: response.refund_id ?? null,
+      refundReason: reason.slice(0, 200),
+      refundedAt: status === 'SUCCESS' ? new Date() : null,
     });
 
     return {
@@ -2211,7 +2287,11 @@ export class WechatPaymentService {
     });
     if (status === 'SUCCESS') {
       await this.finalizeSupplementCaseRefundSuccess(
-        caseRow,
+        {
+          ...caseRow,
+          refundAmount: amount,
+          refundOutNo: outRefundNo,
+        },
         response.refund_id ?? null,
         null,
       );

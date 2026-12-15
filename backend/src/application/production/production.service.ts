@@ -1232,7 +1232,6 @@ export class ProductionService {
     const statusesToCheck = [
       OrderStatus.IN_PRODUCTION,
       OrderStatus.FREEZING,
-      OrderStatus.COMPLETED,
       OrderStatus.PAID,
     ];
 

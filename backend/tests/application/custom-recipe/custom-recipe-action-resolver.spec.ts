@@ -632,5 +632,30 @@ describe('动作解析器', () => {
         }
       });
     });
+
+    it('Audit #16: CONFIRM_PAYMENT is enabled for ADMIN and disabled with reason for STAFF', () => {
+      const adminConfirm = find(
+        resolveStaffActions(
+          ctx({
+            status: CustomRecipeStatus.PENDING_PAYMENT,
+            viewer: 'ADMIN',
+          }),
+        ),
+        CUSTOM_RECIPE_ACTIONS.CONFIRM_PAYMENT,
+      );
+      expect(adminConfirm?.enabled).toBe(true);
+
+      const staffConfirm = find(
+        resolveStaffActions(
+          ctx({
+            status: CustomRecipeStatus.PENDING_PAYMENT,
+            viewer: 'STAFF',
+          }),
+        ),
+        CUSTOM_RECIPE_ACTIONS.CONFIRM_PAYMENT,
+      );
+      expect(staffConfirm?.enabled).toBe(false);
+      expect(staffConfirm?.disabledReason).toContain('管理员');
+    });
   });
 });

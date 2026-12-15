@@ -294,17 +294,13 @@ export function resolveStaffActions(
   const isAdmin = ctx.viewer === 'ADMIN';
   const actions: RenderableAction[] = [];
 
-  // ---- 确认付款 ----
-  /**
-   * 只对"待付款"出现。管理员与员工都能点 ——
-   * 这是**核对钱有没有到**，不是改业务口径，不需要管理员权限
-   * （与"交付"不同：那个会写进顾客看到的交付物）。
-   */
+  // ---- 确认付款（仅管理员，与控制器 @UseGuards(AdminGuard) 保持一致）----
   if (ctx.status === CustomRecipeStatus.PENDING_PAYMENT) {
     actions.push({
       code: CUSTOM_RECIPE_ACTIONS.CONFIRM_PAYMENT,
       label: '确认付款',
-      enabled: true,
+      enabled: isAdmin,
+      disabledReason: isAdmin ? null : '确认收款需要管理员权限',
       style: 'primary',
     });
   }

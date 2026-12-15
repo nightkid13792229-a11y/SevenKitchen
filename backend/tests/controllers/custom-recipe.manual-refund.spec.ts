@@ -225,6 +225,26 @@ describe('AdminCustomRecipeController · 手工补退款接口', () => {
     ).not.toHaveBeenCalled();
   });
 
+  it('★ 0元自用单/赠送单返回 400，且不会调用微信支付服务', async () => {
+    for (const overrides of [
+      { isSelfUse: true, paymentChannel: 'SELF_USE', amount: 0 },
+      { isGift: true, amount: 0 },
+      { amount: 0 },
+    ]) {
+      customRecipeService.getOrderByOrderId.mockResolvedValueOnce({
+        ...legacyCancelledPaidOrder(),
+        ...overrides,
+      });
+
+      const res = await post({}).expect(400);
+      expect(JSON.stringify(res.body)).toContain('0元内部自用');
+    }
+
+    expect(
+      wechatPaymentService.createCustomRecipeRefund,
+    ).not.toHaveBeenCalled();
+  });
+
   it('未登录返回 401', async () => {
     await request(app.getHttpServer()).post(route).send({}).expect(401);
 

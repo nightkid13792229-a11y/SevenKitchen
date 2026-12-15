@@ -172,4 +172,58 @@ describe('OrderSummaryService', () => {
     });
     expect(result.spotlights.all?.targetId).toBe('CR-20261209-001');
   });
+
+  it('uses 查单号 and resolved carrier name for shipped food and supplement spotlights', async () => {
+    const prisma = createPrismaMock();
+    prisma.order.groupBy.mockResolvedValue([
+      { status: 'SHIPPED', _count: { _all: 1 } },
+    ]);
+    prisma.supplementOrder.findMany.mockResolvedValue([
+      { id: 'supp-shipped', status: 'SHIPPED', refundStatus: null },
+    ]);
+    prisma.aftersaleCase.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    prisma.customRecipeOrder.groupBy
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+
+    prisma.order.findFirst.mockResolvedValue({
+      id: 'food-shipped',
+      status: 'SHIPPED',
+      carrierCode: 'SF',
+      createdAt: new Date('2026-12-15T08:00:00.000Z'),
+      shippedAt: new Date('2026-12-15T10:00:00.000Z'),
+      paidAt: new Date('2026-12-15T08:10:00.000Z'),
+      aftersaleSince: null,
+      items: [{ recipeSnapshot: { name: '牛肉小米南瓜' } }],
+    });
+    prisma.supplementOrder.findFirst.mockResolvedValue({
+      id: 'supp-shipped',
+      status: 'SHIPPED',
+      carrierCode: null,
+      recipeName: '牛肉小米南瓜',
+      dogName: '赛文',
+      updatedAt: new Date('2026-12-15T09:00:00.000Z'),
+    });
+
+    const service = new OrderSummaryService(prisma as any);
+    const result = await service.getCustomerSummary('cust-3');
+
+    expect(result.spotlights.food).toMatchObject({
+      orderType: 'food',
+      targetId: 'food-shipped',
+      text: '牛肉小米南瓜 · 顺丰速运已发出',
+      actionLabel: '查单号',
+      statusGroup: 'WAIT_RECEIVE',
+    });
+    expect(result.spotlights.supplement).toMatchObject({
+      orderType: 'supplement',
+      targetId: 'supp-shipped',
+      text: '牛肉小米南瓜补剂 · 已发出，请注意查收',
+      actionLabel: '查单号',
+      statusGroup: 'WAIT_RECEIVE',
+    });
+    expect(result.spotlights.all?.targetId).toBe('food-shipped');
+  });
 });

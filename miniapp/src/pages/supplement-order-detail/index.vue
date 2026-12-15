@@ -45,8 +45,22 @@
         <view class="info"><text class="label">地址</text><text class="address">{{ order.receiverRegion }} {{ order.receiverDetail }}</text></view>
         <button v-if="canChangeAddress" class="ghost-btn" @tap="changeAddress">修改收货地址</button>
         <view v-if="order.status === 'PACKED'" class="notice">已打包；改地址后需要重新打印面单。</view>
-        <view v-if="order.trackingNumber" class="info">
-          <text class="label">物流</text><text>{{ order.carrierCode || '' }} {{ order.trackingNumber }}</text>
+        <view v-if="order.trackingNumber" class="logistics-inline">
+          <view class="logistics-head">
+            <text class="logistics-title">{{
+              carrierNameOf(order.carrierCode, '快递单号')
+            }}</text>
+            <text class="logistics-status">已发出</text>
+          </view>
+          <view class="logistics-row">
+            <text class="logistics-no">{{ order.trackingNumber }}</text>
+            <button class="btn-copy-tracking" @tap="copyTrackingNumber">
+              复制运单号
+            </button>
+          </view>
+          <view v-if="order.shippedAt" class="logistics-time">
+            发货时间 {{ formatTime(order.shippedAt) }}
+          </view>
         </view>
       </view>
 
@@ -107,6 +121,7 @@ import {
   type SupplementOrder,
 } from '../../api/supplements'
 import { runSupplementPayment } from '../../utils/supplement-payment'
+import { carrierNameOf } from '../../constants/carriers'
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
 
 const orderId = ref('')
@@ -189,6 +204,17 @@ function aftersaleStatus(value: string) {
 
 function previewPhotos(photos: string[], current: string) {
   uni.previewImage({ urls: photos, current })
+}
+
+function copyTrackingNumber() {
+  const tracking = String(order.value?.trackingNumber || '').trim()
+  if (!tracking) return
+  uni.setClipboardData({
+    data: tracking,
+    success: () => {
+      uni.showToast({ title: '运单号已复制', icon: 'success' })
+    },
+  })
 }
 
 async function load() {
@@ -336,6 +362,15 @@ onUnload(() => uni.$off('address-selected', onAddressSelected))
 .label { color: #909399; flex: 0 0 100rpx; }
 .address { flex: 1; line-height: 1.5; }
 .notice { margin-top: 12rpx; padding: 12rpx; background: #fdf6ec; color: #b88230; font-size: 23rpx; border-radius: 8rpx; }
+.logistics-inline { margin-top: 16rpx; padding: 20rpx 22rpx; border-radius: 16rpx; background: #f7f9f1; border: 1rpx solid #e9edda; }
+.logistics-head { display: flex; align-items: center; gap: 12rpx; }
+.logistics-title { font-size: 24rpx; font-weight: 700; color: #2f4f3d; }
+.logistics-status { font-size: 20rpx; color: #7a8a6a; }
+.logistics-row { display: flex; align-items: center; justify-content: space-between; gap: 14rpx; margin-top: 10rpx; }
+.logistics-no { flex: 1; font-size: 24rpx; color: #26261f; letter-spacing: 0.4rpx; word-break: break-all; }
+.btn-copy-tracking { flex-shrink: 0; margin: 0; padding: 4rpx 14rpx; border-radius: 8rpx; border: 1rpx solid #dfe3d0; background: #ffffff; color: #2f4f3d; font-size: 20rpx; line-height: 1.5; }
+.btn-copy-tracking::after { border: none; }
+.logistics-time { margin-top: 8rpx; font-size: 20rpx; color: #9a9a86; }
 .aftersale-row { display: flex; justify-content: space-between; padding: 12rpx 0; border-bottom: 1rpx solid #f2f2f2; }
 .aftersale-reason { display: block; font-size: 26rpx; }
 .aftersale-sub { display: block; color: #909399; font-size: 22rpx; margin-top: 4rpx; }

@@ -37,3 +37,15 @@ export function carrierIndexOf(code: string | null | undefined): number {
   const index = CARRIERS.findIndex((item) => item.code === code);
   return index >= 0 ? index : 0;
 }
+
+/** 承运商代码 → 中文名；未收录时原样返回，空值返回 fallback。 */
+export function carrierNameOf(
+  code: string | null | undefined,
+  fallback = '',
+): string {
+  const raw = String(code || '').trim();
+  if (!raw) return fallback;
+  const normalized = raw.toUpperCase();
+  const matched = CARRIERS.find((item) => item.code === normalized);
+  return matched ? matched.name : raw;
+}

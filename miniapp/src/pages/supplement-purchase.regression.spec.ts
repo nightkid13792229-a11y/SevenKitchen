@@ -424,5 +424,12 @@ describe('2026-11-02 老板反馈的七处调整', () => {
     expect(detail).toContain('flex-direction: column')
     expect(detail).toMatch(/\.primary-btn, \.ghost-btn \{[^}]*width: 100%/)
   })
+
+  it('补剂订单详情展示中文快递名并提供复制运单号按钮', () => {
+    expect(detail).toContain('carrierNameOf(order.carrierCode')
+    expect(detail).toContain('复制运单号')
+    expect(detail).toContain('copyTrackingNumber')
+    expect(detail).toContain("title: '运单号已复制'")
+  })
 })
 })

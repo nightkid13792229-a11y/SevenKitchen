@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
+import {
+  CARRIER_NAME_BY_CODE,
+  toCarrierCode,
+} from '../shipping/carrier-catalog';
 
 export interface OrderBucketSummary {
   total: number;
@@ -325,6 +329,7 @@ export class OrderSummaryService {
       select: {
         id: true,
         status: true,
+        carrierCode: true,
         createdAt: true,
         shippedAt: true,
         paidAt: true,
@@ -349,12 +354,15 @@ export class OrderSummaryService {
     const updatedAt = updated.toISOString();
 
     if (targetGroup === 'WAIT_RECEIVE') {
+      const carrierName = this.formatCarrierName(row.carrierCode);
       return {
         orderType: 'food',
         targetId: row.id,
         tag: '成品鲜食',
-        text: `${title} · 顺丰冷链配送中`,
-        actionLabel: '看物流',
+        text: carrierName
+          ? `${title} · ${carrierName}已发出`
+          : `${title} · 已发出，请注意查收`,
+        actionLabel: '查单号',
         statusGroup: 'WAIT_RECEIVE',
         updatedAt,
       };
@@ -440,6 +448,7 @@ export class OrderSummaryService {
       select: {
         id: true,
         status: true,
+        carrierCode: true,
         recipeName: true,
         dogName: true,
         updatedAt: true,
@@ -456,12 +465,15 @@ export class OrderSummaryService {
     const updatedAt = row.updatedAt.toISOString();
 
     if (targetGroup === 'WAIT_RECEIVE') {
+      const carrierName = this.formatCarrierName(row.carrierCode);
       return {
         orderType: 'supplement',
         targetId: row.id,
         tag: '补剂',
-        text: `${title} · 已发出，请注意查收`,
-        actionLabel: '看物流',
+        text: carrierName
+          ? `${title} · ${carrierName}已发出`
+          : `${title} · 已发出，请注意查收`,
+        actionLabel: '查单号',
         statusGroup: 'WAIT_RECEIVE',
         updatedAt,
       };
@@ -608,6 +620,13 @@ export class OrderSummaryService {
       return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
     });
     return valid[0];
+  }
+
+  private formatCarrierName(carrierCode?: string | null): string {
+    const raw = String(carrierCode || '').trim();
+    if (!raw) return '';
+    const normalized = toCarrierCode(raw);
+    return normalized ? CARRIER_NAME_BY_CODE[normalized] : raw;
   }
 
   private toMap(rows: StatusCount[]): Record<string, number> {

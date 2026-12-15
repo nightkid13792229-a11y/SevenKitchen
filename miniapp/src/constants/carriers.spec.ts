@@ -1,4 +1,4 @@
-import { CARRIERS, carrierIndexOf } from './carriers';
+import { CARRIERS, carrierIndexOf, carrierNameOf } from './carriers';
 
 /**
  * 承运商清单（2026-11-10）。
@@ -35,5 +35,14 @@ describe('承运商清单', () => {
     expect(carrierIndexOf(null)).toBe(0);
     expect(carrierIndexOf(undefined)).toBe(0);
     expect(carrierIndexOf('')).toBe(0);
+  });
+
+  it('按代码转中文名，未收录原样返回，空值走兜底', () => {
+    expect(carrierNameOf('SF')).toBe('顺丰速运');
+    expect(carrierNameOf('ytO')).toBe('圆通速递');
+    expect(carrierNameOf('POSTB')).toBe('邮政包裹');
+    expect(carrierNameOf('CUSTOM_EXPRESS')).toBe('CUSTOM_EXPRESS');
+    expect(carrierNameOf(null, '快递单号')).toBe('快递单号');
+    expect(carrierNameOf('  ', '快递单号')).toBe('快递单号');
   });
 });

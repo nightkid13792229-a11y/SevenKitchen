@@ -15,6 +15,7 @@ import {
   Req,
   ParseIntPipe,
   BadRequestException,
+  ForbiddenException,
   NotFoundException,
   UseInterceptors,
   UploadedFile,
@@ -76,6 +77,10 @@ export class CustomRecipeController {
   @ApiOperation({ summary: 'Submit custom recipe order' })
   async submitOrder(@Req() req: any, @Body() dto: SubmitCustomRecipeOrderDTO) {
     const userId = req.user.userId;
+    const isSelfUse = dto.isSelfUse === true;
+    if (isSelfUse && String(req?.user?.role || '').toUpperCase() !== 'ADMIN') {
+      throw new ForbiddenException('仅管理员可创建内部自用定制单');
+    }
 
     const order = await this.customRecipeService.createOrder({
       customerId: userId,
@@ -108,10 +113,14 @@ export class CustomRecipeController {
       // 2026-10-20 多份购买：份数与肉类偏好只做透传，金额一律由服务端报价
       recipeQuantity: dto.recipeQuantity,
       requestedProteinCodes: dto.requestedProteinCodes,
+      isSelfUse,
+      createdByStaffId: isSelfUse ? userId : undefined,
     });
 
     return ApiResponseDto.success({
       orderId: order.orderId,
+      status: order.status,
+      isSelfUse: Boolean((order as any).isSelfUse),
       /**
        * 2026-10-04：scheduledDate / estimatedDeliveryDate 现在都**由服务端排期**得出
        * （顾客不再选日期），小程序必须用这里返回的值展示，不能再自己假定"今天"。
@@ -200,6 +209,7 @@ export class CustomRecipeController {
               (batch: any) => !batch.confirmedAt,
             ),
           hasOpenAftersale: (order.aftersales ?? []).length > 0,
+          isSelfUse: Boolean((order as any).isSelfUse),
           requireCustomerConfirm,
           aftersaleWindowDays,
         }),
@@ -231,6 +241,7 @@ export class CustomRecipeController {
         scheduledDate: order.scheduledDate,
         estimatedDeliveryDate: order.estimatedDeliveryDate,
         status: order.status,
+        isSelfUse: Boolean((order as any).isSelfUse),
         amount: Number(order.amount),
         /**
          * 交付后的食谱，给小程序的是**业务编号**（Recipe.recipeId）。
@@ -483,6 +494,8 @@ export class CustomRecipeController {
       scheduledDate: order.scheduledDate,
       estimatedDeliveryDate: order.estimatedDeliveryDate,
       status: order.status,
+      isSelfUse: Boolean((order as any).isSelfUse),
+      paymentChannel: order.paymentChannel ?? null,
       amount: Number(order.amount),
       // 同上：给小程序必须回业务编号，否则"查看定制食谱"打不开
       recipeId: order.recipe?.recipeId ?? null,
@@ -619,6 +632,7 @@ export class CustomRecipeController {
         hasAnyDelivery,
         hasUnconfirmedDelivery,
         hasOpenAftersale,
+        isSelfUse: Boolean((order as any).isSelfUse),
         /**
          * 售后窗口从**交付时间**起算，不是下单时间。
          *

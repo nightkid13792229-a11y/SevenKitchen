@@ -476,6 +476,7 @@ export class AdminCustomRecipeController {
           hasOpenAftersale: await this.aftersaleService.hasOpenForOrder(
             order.id,
           ),
+          isSelfUse: Boolean((order as any).isSelfUse),
         }),
       ),
     );
@@ -483,6 +484,7 @@ export class AdminCustomRecipeController {
     return ApiResponseDto.success({
       orders: orders.map((order, index) => ({
         ...order,
+        isSelfUse: Boolean((order as any).isSelfUse),
         amount: Number(order.amount),
         renderable: renderables[index],
       })),
@@ -780,6 +782,7 @@ export class AdminCustomRecipeController {
 
     return ApiResponseDto.success({
       ...order,
+      isSelfUse: Boolean((order as any).isSelfUse),
       amount: Number(order.amount),
       originalAmount: this.toNullableNumber(order.originalAmount),
       discountAmount: this.toNullableNumber(order.discountAmount),
@@ -811,6 +814,7 @@ export class AdminCustomRecipeController {
         viewer: this.resolveViewerRole(req),
         hasAnyDelivery,
         hasOpenAftersale,
+        isSelfUse: Boolean((order as any).isSelfUse),
       }),
     });
   }

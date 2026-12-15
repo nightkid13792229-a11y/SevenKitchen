@@ -411,6 +411,14 @@ export class WechatShippingUploadService {
       };
     }
 
+    if ((order as any).isSelfUse || order.paymentChannel === 'SELF_USE') {
+      return {
+        success: true,
+        skipped: true,
+        message: '内部自用单无需上报虚拟发货',
+      };
+    }
+
     const paidOnline =
       order.paymentChannel === 'WECHAT_ONLINE' ||
       (order.paymentChannel == null && Boolean(order.paymentTransactionId));

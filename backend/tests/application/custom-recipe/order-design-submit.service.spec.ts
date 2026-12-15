@@ -414,6 +414,31 @@ describe('OrderDesignSubmitService · 订单设计最终提交', () => {
         service.submitOrderDesigns(ORDER_ID, 'admin-1'),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
+
+    it('Review Focus #4: 内部自用单交付即 COMPLETED 后若槽位尚未标完，重试走幂等回放补标 DELIVERED', async () => {
+      prisma.customRecipeOrder.findUnique.mockResolvedValue(
+        buildOrder({ status: 'COMPLETED', isSelfUse: true } as any),
+      );
+      prisma.orderRecipeDesign.findMany.mockResolvedValue([
+        buildSlot(1, { status: 'DELIVERED' }),
+        buildSlot(2, { status: 'READY' }),
+      ]);
+      prisma.customRecipeDeliveryBatch.findFirst.mockResolvedValue(
+        buildLatestBatch(),
+      );
+
+      const result = await service.submitOrderDesigns(ORDER_ID, 'admin-1');
+
+      expect(deliveryService.deliverBatch).not.toHaveBeenCalled();
+      expect(prisma.orderRecipeDesign.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: { in: ['design-1', 'design-2'] } },
+          data: expect.objectContaining({ status: 'DELIVERED' }),
+        }),
+      );
+      expect(result.replayed).toBe(false);
+      expect(result.recipeCount).toBe(2);
+    });
   });
 
   describe('旧交付入口拦截（新流程订单不能从订单页绕行）', () => {

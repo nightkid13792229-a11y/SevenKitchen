@@ -236,8 +236,10 @@ export class CustomRecipeDeliveryService {
        * 另外：有未处理完的售后时，定时任务那边会跳过（`decideAutoComplete`）。
        */
       const autoCompleteDays = await this.getAutoCompleteDays();
-      const autoCompleteAt =
-        autoCompleteDays > 0
+      const isSelfUse = Boolean((order as any).isSelfUse);
+      const autoCompleteAt = isSelfUse
+        ? null
+        : autoCompleteDays > 0
           ? new Date(now.getTime() + autoCompleteDays * 24 * 60 * 60 * 1000)
           : null;
 
@@ -245,9 +247,12 @@ export class CustomRecipeDeliveryService {
       await tx.customRecipeOrder.update({
         where: { id: order.id },
         data: {
-          status: CustomRecipeStatus.DELIVERED,
+          status: isSelfUse
+            ? CustomRecipeStatus.COMPLETED
+            : CustomRecipeStatus.DELIVERED,
           recipeId: recipe.id,
           ...(timestampField ? { [timestampField]: now } : {}),
+          ...(isSelfUse ? { completedAt: now } : {}),
           autoCompleteAt,
         },
       });
@@ -300,7 +305,9 @@ export class CustomRecipeDeliveryService {
       })
       .catch(() => false);
 
-    await this.uploadWechatVirtualShippingSafely(order.id);
+    if (!(order as any).isSelfUse) {
+      await this.uploadWechatVirtualShippingSafely(order.id);
+    }
 
     return result;
   }
@@ -500,13 +507,18 @@ export class CustomRecipeDeliveryService {
        * 尚未改造的后台 / 顾客端仍从 `order.recipeId` 取「那份食谱」；
        * 不写会让它们显示空，而多份又放不下（老外键只有一列）。
        */
+      const isSelfUse = Boolean((order as any).isSelfUse);
+      const effectiveAutoCompleteAt = isSelfUse ? null : autoCompleteAt;
       await tx.customRecipeOrder.update({
         where: { id: order.id },
         data: {
-          status: CustomRecipeStatus.DELIVERED,
+          status: isSelfUse
+            ? CustomRecipeStatus.COMPLETED
+            : CustomRecipeStatus.DELIVERED,
           deliveredAt: now,
+          ...(isSelfUse ? { completedAt: now } : {}),
           recipeId: recipes[0].id,
-          autoCompleteAt,
+          autoCompleteAt: effectiveAutoCompleteAt,
         },
       });
 
@@ -515,7 +527,7 @@ export class CustomRecipeDeliveryService {
         batchId: batch.id,
         version,
         deliveredAt: now,
-        autoCompleteAt,
+        autoCompleteAt: effectiveAutoCompleteAt,
         recipeCount: prepared.length,
         recipes: prepared.map(({ recipe, itemCodes }) => ({
           recipeId: recipe.recipeId,
@@ -526,7 +538,9 @@ export class CustomRecipeDeliveryService {
       };
     });
 
-    await this.uploadWechatVirtualShippingSafely(order.id);
+    if (!(order as any).isSelfUse) {
+      await this.uploadWechatVirtualShippingSafely(order.id);
+    }
 
     return batchResult;
   }
@@ -794,14 +808,19 @@ export class CustomRecipeDeliveryService {
        * 与老 `deliver()` / `deliverBatch()` 一样走状态机时间戳：
        * `deliveredAt` 由 `timestampFieldFor` 决定，避免这里手写字段名。
        */
+      const isSelfUse = Boolean((order as any).isSelfUse);
+      const effectiveAutoCompleteAt = isSelfUse ? null : autoCompleteAt;
       const timestampField = timestampFieldFor(CustomRecipeStatus.DELIVERED);
       await tx.customRecipeOrder.update({
         where: { id: order.id },
         data: {
-          status: CustomRecipeStatus.DELIVERED,
+          status: isSelfUse
+            ? CustomRecipeStatus.COMPLETED
+            : CustomRecipeStatus.DELIVERED,
           recipeId: legacyRecipeId,
           ...(timestampField ? { [timestampField]: now } : {}),
-          autoCompleteAt,
+          ...(isSelfUse ? { completedAt: now } : {}),
+          autoCompleteAt: effectiveAutoCompleteAt,
         },
       });
 
@@ -810,7 +829,7 @@ export class CustomRecipeDeliveryService {
         batchId: batch.id,
         version,
         deliveredAt: now,
-        autoCompleteAt,
+        autoCompleteAt: effectiveAutoCompleteAt,
         recipeCount: preparedItems.length,
         selectedItemIds: selectedIds,
         /** 摘要按**入参顺序**给：通知要落在顾客刚选的第一份上 */
@@ -1285,6 +1304,8 @@ export class CustomRecipeDeliveryService {
         refundStatus: true,
         /** 多份订单的应交付份数；老订单在库里默认 1（2026-10-21） */
         recipeQuantity: true,
+        /** 管理员内部自用单：交付即直达已完成并跳过微信虚拟发货 */
+        isSelfUse: true,
       },
     });
     if (!order) {

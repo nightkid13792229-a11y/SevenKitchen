@@ -79,6 +79,10 @@ export interface CreateCustomRecipeOrderDTO {
   recipeQuantity?: number;
   /** 顾客希望轮换的主蛋白 code；留空表示交给营养师搭配 */
   requestedProteinCodes?: string[];
+  /** 管理员内部自用单（仅 ADMIN 可开启：0 元直达 PAID、占名额、交付即完成） */
+  isSelfUse?: boolean;
+  /** 操作人 ID（自用单/代客单留痕） */
+  createdByStaffId?: string | null;
 }
 
 export interface UpdateCustomRecipeOrderDTO {

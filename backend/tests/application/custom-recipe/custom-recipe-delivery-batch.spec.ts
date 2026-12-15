@@ -628,4 +628,33 @@ describe('CustomRecipeDeliveryService · 批量交付（多份）', () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
   });
+
+  describe('内部自用单：批量交付自动完成并跳过微信虚拟发货', () => {
+    it('isSelfUse=true 整批交付直接置 COMPLETED + completedAt + autoCompleteAt=null 且跳过微信虚拟发货', async () => {
+      const now = new Date('2026-12-15T10:00:00+08:00');
+      const { service, txProxy } = createService({
+        order: buildOrder({ isSelfUse: true } as any),
+      });
+      const uploadVirtualForCustomRecipeOrder = jest.fn();
+      (service as any).wechatShipping = { uploadVirtualForCustomRecipeOrder };
+
+      const result = await service.deliverBatch({
+        orderIdOrId: 'CR202610210001',
+        recipeIds: ['CR1759100000001', 'CR1759100000002'],
+        deliveredBy: 'admin-1',
+        now,
+      });
+
+      expect(result.autoCompleteAt).toBeNull();
+      const orderUpdate = (txProxy.customRecipeOrder.update as jest.Mock).mock
+        .calls[0][0];
+      expect(orderUpdate.data).toMatchObject({
+        status: CustomRecipeStatus.COMPLETED,
+        deliveredAt: now,
+        completedAt: now,
+        autoCompleteAt: null,
+      });
+      expect(uploadVirtualForCustomRecipeOrder).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -75,6 +75,8 @@ export class CustomRecipeViewService {
     /** 售后窗口天数（来自配置） */
     aftersaleWindowDays?: number | null;
     requireCustomerConfirm?: boolean;
+    /** 管理员内部自用单 */
+    isSelfUse?: boolean;
     /** 便于测试注入 */
     now?: Date;
   }): Promise<RenderableOrderView> {
@@ -113,6 +115,7 @@ export class CustomRecipeViewService {
       hasOpenAftersale: Boolean(input.hasOpenAftersale),
       aftersaleWindowClosesAt,
       requireCustomerConfirm: input.requireCustomerConfirm,
+      isSelfUse: Boolean(input.isSelfUse),
     };
 
     /**
@@ -162,6 +165,7 @@ export class CustomRecipeViewService {
     viewer: CustomRecipeViewer;
     hasOpenAftersale?: boolean;
     hasAnyDelivery?: boolean;
+    isSelfUse?: boolean;
     /** 便于测试注入 */
     now?: Date;
   }): Promise<RenderableOrderView> {
@@ -185,6 +189,7 @@ export class CustomRecipeViewService {
         now: input.now ?? new Date(),
         hasOpenAftersale: Boolean(input.hasOpenAftersale),
         hasAnyDelivery: Boolean(input.hasAnyDelivery),
+        isSelfUse: Boolean(input.isSelfUse),
       }),
     };
   }

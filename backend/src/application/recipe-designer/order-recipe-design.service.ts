@@ -76,6 +76,8 @@ export interface OrderDesignWorkspace {
    * 受理中 / 处理中时才返回；上线检查据此给出「重新交付给顾客」。
    */
   openAftersaleId: string | null;
+  /** 管理员内部自用单标识 */
+  isSelfUse: boolean;
   slots: OrderDesignWorkspaceSlot[];
 }
 
@@ -133,6 +135,7 @@ interface OrderDesignContext {
   dogId: string;
   status: CustomRecipeStatus;
   recipeQuantity: number;
+  isSelfUse?: boolean;
   dog: { id: string; name: string } | null;
 }
 
@@ -205,6 +208,7 @@ export class OrderRecipeDesignService {
       ).length,
       orderStatus: order.status,
       openAftersaleId: openAftersale?.id ?? null,
+      isSelfUse: Boolean(order.isSelfUse),
       slots: slots.map((slot) => ({
         designId: slot.id,
         seriesId: slot.seriesId,
@@ -852,6 +856,7 @@ export class OrderRecipeDesignService {
         dogId: true,
         status: true,
         recipeQuantity: true,
+        isSelfUse: true,
         dog: { select: { id: true, name: true } },
       },
     });

@@ -69,6 +69,8 @@ export interface CustomRecipeActionContext {
 
   /** 是否要求顾客确认收货（配置项） */
   requireCustomerConfirm?: boolean;
+  /** 是否管理员内部自用单（0 元、交付即自动完成） */
+  isSelfUse?: boolean;
 }
 
 // ==================== 动作码 ====================
@@ -174,20 +176,19 @@ export function resolveCustomerActions(
   // ---- 自助取消 ----
   if (SELF_CANCELLABLE.includes(ctx.status)) {
     const unpaid = ctx.status === CustomRecipeStatus.PENDING_PAYMENT;
+    const isSelfUse = Boolean(ctx.isSelfUse);
     actions.push({
       code: CUSTOM_RECIPE_ACTIONS.CANCEL_SELF,
       /**
-       * 已付款的单按钮上就写「取消并退款」。
-       *
-       * 小程序原来在页面里写 `status === 'PENDING_PAYMENT' ? '取消订单' : '取消并退款'` ——
-       * 那是前端在判断业务。2026-10-16 把它挪到这里：**措辞本身是业务口径**，
-       * 而且"会不会退款"后端最清楚（万一将来改成部分退款，前端不用动）。
+       * 已付款的单按钮上就写「取消并退款」；内部自用单为 0 元单，不涉及退款。
        */
-      label: unpaid ? '取消订单' : '取消并退款',
+      label: unpaid || isSelfUse ? '取消订单' : '取消并退款',
       enabled: true,
       confirmText: unpaid
         ? '取消后这张定制单就没了，要重新下单才能再约。确定取消吗？'
-        : '取消后会**全额原路退回**已付的定制费（通常几分钟到几小时到账）。确定取消吗？',
+        : isSelfUse
+          ? '取消后这张内部自用单将直接关闭并释放当天排期名额（0 元单不涉及退款）。确定取消吗？'
+          : '取消后会**全额原路退回**已付的定制费（通常几分钟到几小时到账）。确定取消吗？',
       danger: true,
       style: 'line',
     });
@@ -223,7 +224,7 @@ export function resolveCustomerActions(
   }
 
   // ---- 确认收到 ----
-  if (ctx.hasUnconfirmedDelivery) {
+  if (ctx.hasUnconfirmedDelivery && !ctx.isSelfUse) {
     const required = ctx.requireCustomerConfirm !== false;
     actions.push({
       code: CUSTOM_RECIPE_ACTIONS.CONFIRM_RECEIPT,
@@ -243,7 +244,7 @@ export function resolveCustomerActions(
     Boolean(ctx.hasAnyDelivery) && !isAfter(ctx.aftersaleWindowClosesAt, now);
   const alreadyOpen = Boolean(ctx.hasOpenAftersale);
 
-  if (ctx.hasAnyDelivery) {
+  if (ctx.hasAnyDelivery && !ctx.isSelfUse) {
     actions.push({
       code: CUSTOM_RECIPE_ACTIONS.APPLY_AFTERSALE,
       label: '有问题',
@@ -375,7 +376,9 @@ export function resolveStaffActions(
       enabled: isAdmin,
       disabledReason: isAdmin ? null : '取消订单需要管理员权限',
       confirmText: paid
-        ? '这张单已经收过款，取消会**立即原路全额退款**给顾客。确定取消吗？'
+        ? ctx.isSelfUse
+          ? '确定取消这张内部自用单吗？（0 元单不涉及退款，将自动释放排期名额）'
+          : '这张单已经收过款，取消会**立即原路全额退款**给顾客。确定取消吗？'
         : '确定取消这张待付款的订单吗？',
       danger: true,
       style: 'line',

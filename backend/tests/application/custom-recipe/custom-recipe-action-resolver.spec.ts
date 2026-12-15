@@ -348,6 +348,43 @@ describe('动作解析器', () => {
         expect(last.enabled).toBe(true);
       }
     });
+
+    it('内部自用单：隐藏 CONFIRM_RECEIPT 与 APPLY_AFTERSALE，保留 VIEW_DELIVERY / ORDER_FINISHED_FOOD，PAID 取消文案不提退款', () => {
+      const completedActions = resolveCustomerActions(
+        ctx({
+          status: CustomRecipeStatus.COMPLETED,
+          hasAnyDelivery: true,
+          hasUnconfirmedDelivery: true,
+          isSelfUse: true,
+        } as any),
+      );
+      const codes = completedActions.map((a) => a.code);
+      expect(codes).not.toContain(CUSTOM_RECIPE_ACTIONS.CONFIRM_RECEIPT);
+      expect(codes).not.toContain(CUSTOM_RECIPE_ACTIONS.APPLY_AFTERSALE);
+      expect(codes).toContain(CUSTOM_RECIPE_ACTIONS.VIEW_DELIVERY);
+      expect(codes).toContain(CUSTOM_RECIPE_ACTIONS.ORDER_FINISHED_FOOD);
+
+      const paidActions = resolveCustomerActions(
+        ctx({
+          status: CustomRecipeStatus.PAID,
+          isSelfUse: true,
+        } as any),
+      );
+      const cancelSelf = find(paidActions, CUSTOM_RECIPE_ACTIONS.CANCEL_SELF);
+      expect(cancelSelf?.label).toBe('取消订单');
+      expect(cancelSelf?.confirmText).toContain('不涉及退款');
+
+      const staffCompleted = resolveStaffActions(
+        ctx({
+          status: CustomRecipeStatus.COMPLETED,
+          viewer: 'ADMIN',
+          isSelfUse: true,
+        } as any),
+      );
+      expect(find(staffCompleted, CUSTOM_RECIPE_ACTIONS.DELIVER)?.enabled).toBe(
+        true,
+      );
+    });
   });
 
   describe('后台侧 · 权限', () => {

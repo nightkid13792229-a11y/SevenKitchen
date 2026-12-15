@@ -766,4 +766,36 @@ describe('CustomRecipeDeliveryService', () => {
       expect(result.itemCodes).toEqual(['RECIPE', 'NUTRITION_REPORT']);
     });
   });
+
+  describe('内部自用单：交付即自动完成并跳过微信虚拟发货', () => {
+    it('isSelfUse=true 交付直接置 COMPLETED + completedAt + autoCompleteAt=null，保留站内消息且不调用微信虚拟发货', async () => {
+      const now = new Date('2026-12-15T10:00:00+08:00');
+      const { service, txProxy } = createService({
+        order: buildOrder({ isSelfUse: true } as any),
+      });
+      const sendSpy = jest.fn().mockResolvedValue(true);
+      (service as any).customerMessages = { send: sendSpy };
+      const uploadVirtualForCustomRecipeOrder = jest.fn();
+      (service as any).wechatShipping = { uploadVirtualForCustomRecipeOrder };
+
+      const result = await service.deliver({
+        orderIdOrId: 'CR202610160001',
+        recipeIdOrBizId: 'CR1759000000000',
+        deliveredBy: 'admin-1',
+        now,
+      });
+
+      expect(result.autoCompleteAt).toBeNull();
+      const orderUpdate = (txProxy.customRecipeOrder.update as jest.Mock).mock
+        .calls[0][0];
+      expect(orderUpdate.data).toMatchObject({
+        status: CustomRecipeStatus.COMPLETED,
+        deliveredAt: now,
+        completedAt: now,
+        autoCompleteAt: null,
+      });
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      expect(uploadVirtualForCustomRecipeOrder).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -717,4 +717,33 @@ describe('CustomRecipeDeliveryService · 按选中份重新交付', () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
   });
+
+  describe('内部自用单：改稿重交保持 COMPLETED', () => {
+    it('isSelfUse=true 从 COMPLETED 重新交付后仍保持 COMPLETED + autoCompleteAt=null', async () => {
+      const now = new Date('2026-12-15T11:00:00+08:00');
+      const { service, txProxy } = createService({
+        order: buildOrder({
+          status: CustomRecipeStatus.COMPLETED,
+          isSelfUse: true,
+        } as any),
+      });
+
+      const result = await service.redeliverBatchItems({
+        orderIdOrId: 'CR202610210001',
+        deliveryItemIds: ['item-1'],
+        deliveredBy: 'admin-1',
+        now,
+      });
+
+      expect(result.autoCompleteAt).toBeNull();
+      const orderUpdate = (txProxy.customRecipeOrder.update as jest.Mock).mock
+        .calls[0][0];
+      expect(orderUpdate.data).toMatchObject({
+        status: CustomRecipeStatus.COMPLETED,
+        deliveredAt: now,
+        completedAt: now,
+        autoCompleteAt: null,
+      });
+    });
+  });
 });

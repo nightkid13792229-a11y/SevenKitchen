@@ -27,6 +27,7 @@ import { AuthGuard } from '../../src/interfaces/auth/auth.guard';
 describe('CustomRecipeController · 多份下单 DTO', () => {
   let app: INestApplication;
   let createOrder: jest.Mock;
+  let currentUserRole: string = 'CUSTOMER';
 
   const validBody = {
     dogId: 'dog-1',
@@ -67,7 +68,10 @@ describe('CustomRecipeController · 多份下单 DTO', () => {
       .useValue({
         canActivate: (context: ExecutionContext) => {
           // 控制器从 req.user.userId 取顾客；登录本身不在本测试范围
-          context.switchToHttp().getRequest().user = { userId: 'user-1' };
+          context.switchToHttp().getRequest().user = {
+            userId: 'user-1',
+            role: currentUserRole,
+          };
           return true;
         },
       })
@@ -83,6 +87,7 @@ describe('CustomRecipeController · 多份下单 DTO', () => {
   });
 
   beforeEach(() => {
+    currentUserRole = 'CUSTOMER';
     createOrder.mockClear();
   });
 
@@ -114,5 +119,53 @@ describe('CustomRecipeController · 多份下单 DTO', () => {
 
     expect(JSON.stringify(res.body)).toContain('recipeQuantity');
     expect(createOrder).not.toHaveBeenCalled();
+  });
+
+  it('非管理员传入 isSelfUse=true 时返回 403 且不进入服务层', async () => {
+    currentUserRole = 'CUSTOMER';
+    await request(app.getHttpServer())
+      .post('/api/v1/custom-recipe/orders')
+      .send({ ...validBody, isSelfUse: true })
+      .expect(403);
+
+    currentUserRole = 'STAFF';
+    await request(app.getHttpServer())
+      .post('/api/v1/custom-recipe/orders')
+      .send({ ...validBody, isSelfUse: true })
+      .expect(403);
+
+    expect(createOrder).not.toHaveBeenCalled();
+  });
+
+  it('ADMIN 传入 isSelfUse=true 时透传并返回 PAID 与 isSelfUse=true', async () => {
+    currentUserRole = 'ADMIN';
+    createOrder.mockResolvedValueOnce({
+      orderId: 'CR202612150001',
+      status: 'PAID',
+      isSelfUse: true,
+      createdAt: new Date('2026-12-15T10:00:00.000Z'),
+      scheduledDate: new Date('2026-12-15T00:00:00.000Z'),
+      estimatedDeliveryDate: new Date('2026-12-17T00:00:00.000Z'),
+      amount: 0,
+    });
+
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/custom-recipe/orders')
+      .send({ ...validBody, isSelfUse: true })
+      .expect(201);
+
+    expect(createOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customerId: 'user-1',
+        isSelfUse: true,
+        createdByStaffId: 'user-1',
+      }),
+    );
+    expect(res.body.data).toMatchObject({
+      orderId: 'CR202612150001',
+      status: 'PAID',
+      isSelfUse: true,
+      amount: 0,
+    });
   });
 });

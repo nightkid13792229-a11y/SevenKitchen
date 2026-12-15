@@ -290,6 +290,15 @@ export class SubmitCustomRecipeOrderDTO {
   @IsArray()
   @IsString({ each: true })
   requestedProteinCodes?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      '管理员内部自用单标识（仅 ADMIN 可用：0 元直达已付款、照常占名额、交付即自动完成）',
+    example: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  isSelfUse?: boolean;
 }
 
 export class UpdateOrderStatusDTO {

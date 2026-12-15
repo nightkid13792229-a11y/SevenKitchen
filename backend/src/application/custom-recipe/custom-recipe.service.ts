@@ -657,9 +657,11 @@ export class CustomRecipeService implements ICustomRecipeRepository {
      * 同样放在幂等返回之后：配置后来被改坏/调价，不能用新报价改写老订单。
      */
     const quote = this.pricingService.quote(recipeQuantity, config);
+    const isSelfUse = data.isSelfUse === true;
+    const now = new Date();
 
     try {
-      return await this.createOrderAtNextAvailableSlot(
+      const created = await this.createOrderAtNextAvailableSlot(
         recipeQuantity,
         config,
         ({ scheduledDate, estimatedDeliveryDate }) => ({
@@ -703,7 +705,8 @@ export class CustomRecipeService implements ICustomRecipeRepository {
            * 2026-10-20 多份购买：份数、肉类偏好、价格快照。
            *
            * amount 只认 quote.payableAmount —— data 里即使带了
-           * amount / unitAmount / payableAmount，这里也一律不读。
+           * amount / unitAmount / payableAmount，这里也一律不读；
+           * 管理员内部自用单（isSelfUse=true）保留报价快照但应付记 0 并直达 PAID。
            */
           recipeQuantity,
           requestedProteinCodes,
@@ -719,8 +722,22 @@ export class CustomRecipeService implements ICustomRecipeRepository {
             discountAmount: quote.discountAmount,
             payableAmount: quote.payableAmount,
           },
-          amount: quote.payableAmount,
-          status: CustomRecipeStatus.PENDING_PAYMENT,
+          amount: isSelfUse ? 0 : quote.payableAmount,
+          ...(isSelfUse
+            ? {
+                isSelfUse: true,
+                isGift: false,
+                giftReason: null,
+                actualPaidAmount: 0,
+                status: CustomRecipeStatus.PAID,
+                paymentConfirmedAt: now,
+                paymentChannel: 'SELF_USE',
+                createdByStaffId: data.createdByStaffId ?? data.customerId,
+              }
+            : {
+                isSelfUse: false,
+                status: CustomRecipeStatus.PENDING_PAYMENT,
+              }),
           /**
            * 2026-10-19：提交订单时**不写狗狗档案**，只记下顾客的意愿。
            * 真正写入放在付款成功后（syncPaidOrderToHealthProfile），
@@ -729,6 +746,18 @@ export class CustomRecipeService implements ICustomRecipeRepository {
           syncToHealthProfile: data.syncToHealthProfile !== false,
         }),
       );
+
+      // 内部自用单创建即 PAID，必须立即触发健康档案同步（与普通付款后体验一致）
+      if (isSelfUse && created?.id && !created.healthInfoSyncedAt) {
+        await this.syncPaidOrderToHealthProfile(created.id).catch((err) => {
+          console.warn(
+            `[CustomRecipeSelfUse] syncPaidOrderToHealthProfile failed for ${created.id}:`,
+            err,
+          );
+        });
+      }
+
+      return created;
     } catch (error) {
       // 并发重试撞上 (customerId, clientRequestId) 唯一键：返回先创建的那张
       if (data.clientRequestId && (error as any)?.code === 'P2002') {
@@ -1666,6 +1695,7 @@ export class CustomRecipeService implements ICustomRecipeRepository {
         paymentConfirmedAt: true,
         amount: true,
         actualPaidAmount: true,
+        isSelfUse: true,
       },
     });
 
@@ -1675,6 +1705,11 @@ export class CustomRecipeService implements ICustomRecipeRepository {
 
     if (order.customerId !== customerId) {
       throw new BadRequestException('无权操作此订单');
+    }
+
+    const isSelfUseOrder = Boolean((order as any).isSelfUse);
+    if (isSelfUseOrder && order.status === CustomRecipeStatus.IN_PROGRESS) {
+      throw new BadRequestException('内部自用单已进入制作中，不可取消');
     }
 
     /**
@@ -1784,8 +1819,9 @@ export class CustomRecipeService implements ICustomRecipeRepository {
      * 回滚是安全的：CANCELLED 是终态，我们刚认领成功，期间不会有别的流程改动它。
      */
     const refundableBeforeDelivery =
-      order.status === CustomRecipeStatus.PAID ||
-      order.status === CustomRecipeStatus.IN_PROGRESS;
+      !isSelfUseOrder &&
+      (order.status === CustomRecipeStatus.PAID ||
+        order.status === CustomRecipeStatus.IN_PROGRESS);
 
     if (refundableBeforeDelivery) {
       try {
@@ -2132,12 +2168,13 @@ export class CustomRecipeService implements ICustomRecipeRepository {
       })) ?? [];
 
     const isGift = Boolean(order.isGift);
+    const isSelfUse = Boolean((order as any).isSelfUse);
     const isOffline = isOfflinePaidCustomRecipeOrder(order);
     const isPaid =
       order.status !== CustomRecipeStatus.PENDING_PAYMENT ||
       Boolean(order.paymentConfirmedAt);
     const paidAmount =
-      !isPaid || isGift
+      !isPaid || isGift || isSelfUse
         ? 0
         : Math.round(resolveOfflineRefundCap(order) * 100) / 100;
 
@@ -2197,6 +2234,7 @@ export class CustomRecipeService implements ICustomRecipeRepository {
     if (
       order.status === CustomRecipeStatus.PENDING_PAYMENT ||
       isGift ||
+      isSelfUse ||
       paidAmount <= 0
     ) {
       return {

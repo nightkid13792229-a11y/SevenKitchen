@@ -74,6 +74,7 @@ interface SubmitOrder {
   status: CustomRecipeStatus;
   recipeQuantity: number;
   autoCompleteAt: Date | null;
+  isSelfUse?: boolean;
 }
 
 interface SubmitSlot {
@@ -128,7 +129,10 @@ export class OrderDesignSubmitService {
      * 已交付订单：只可能是「上次交付成功、槽位没标完」的重试。
      * 放在状态校验之前 —— 否则 DELIVERED 会被「订单已交付不能再提交」挡掉。
      */
-    if (order.status === CustomRecipeStatus.DELIVERED) {
+    if (
+      order.status === CustomRecipeStatus.DELIVERED ||
+      (Boolean(order.isSelfUse) && order.status === CustomRecipeStatus.COMPLETED)
+    ) {
       return this.replayDeliveredOrder(order, slots);
     }
 
@@ -193,6 +197,7 @@ export class OrderDesignSubmitService {
         status: true,
         recipeQuantity: true,
         autoCompleteAt: true,
+        isSelfUse: true,
       },
     });
 

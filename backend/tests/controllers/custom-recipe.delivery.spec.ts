@@ -66,7 +66,7 @@ describe('CustomRecipeController · 交付与编号口径', () => {
      */
     const wechatPaymentService = {
       createCustomRecipeRefund: jest.fn().mockResolvedValue({
-        status: 'PROCESSING',
+        status: 'SUCCESS',
       }),
     };
     const deliveryService = {
@@ -277,6 +277,27 @@ describe('CustomRecipeController · 交付与编号口径', () => {
     );
   });
 
+  it('★ 微信退款返回 PROCESSING 时暂不取消订单（保持 PAID 等待到账后自动取消）', async () => {
+    const { controller, wechatPaymentService, customRecipeService } =
+      createAdminController();
+    wechatPaymentService.createCustomRecipeRefund.mockResolvedValueOnce({
+      status: 'PROCESSING',
+    });
+
+    const res = await controller.updateStatus(
+      adminReq,
+      'CR202609280001',
+      CustomRecipeStatus.CANCELLED as any,
+      '顾客要求取消',
+    );
+
+    expect(wechatPaymentService.createCustomRecipeRefund).toHaveBeenCalledWith(
+      expect.objectContaining({ orderId: 'CR202609280001' }),
+    );
+    expect(customRecipeService.updateOrderStatus).not.toHaveBeenCalled();
+    expect((res as any)?.data?.outcome).toBe('REFUND_PROCESSING');
+  });
+
   it('取消一张待付款的订单不触发退款（本来就没收到钱）', async () => {
     const { controller, wechatPaymentService } = createAdminController({
       status: CustomRecipeStatus.PENDING_PAYMENT,
@@ -292,47 +313,34 @@ describe('CustomRecipeController · 交付与编号口径', () => {
   });
 
   /**
-   * 2026-10-21 修：制作中（IN_PROGRESS）同样是"钱已收、货未交"。
-   *
-   * 原来只认 PAID，于是后台取消制作中的单**不退款** ——
-   * 生产单 CR202610201196 有 paymentConfirmedAt / paymentTransactionId，
-   * 取消后 refundStatus 仍为 null。
+   * 2026-12-15 统一状态机：
+   * - PAID 允许取消：先发起微信原路退款，成功后再改 CANCELLED；退款抛错或 ABNORMAL 则保持 PAID。
+   * - IN_PROGRESS / DELIVERED / COMPLETED 已锁死：禁止直接取消，不调用微信退款也不改状态。
    */
-  it('★ 取消一张制作中的订单也会先原路退款，再改状态', async () => {
+  it('★ 制作中（IN_PROGRESS）已锁死，禁止直接取消且不调用微信退款', async () => {
     const { controller, wechatPaymentService, customRecipeService } =
       createAdminController({
         status: CustomRecipeStatus.IN_PROGRESS,
-        // 生产单 CR202610201196 的证据形态：钱已确认，状态在制作中
         paymentConfirmedAt: new Date('2026-10-20T08:00:00.000Z'),
         paymentTransactionId: 'wx-tx-20261020',
       });
 
-    await controller.updateStatus(
-      adminReq,
-      'CR202609280001',
-      CustomRecipeStatus.CANCELLED as any,
-      '顾客要求取消',
-    );
+    await expect(
+      controller.updateStatus(
+        adminReq,
+        'CR202609280001',
+        CustomRecipeStatus.CANCELLED as any,
+        '顾客要求取消',
+      ),
+    ).rejects.toThrow('订单已进入制作中，不可直接取消');
 
-    expect(wechatPaymentService.createCustomRecipeRefund).toHaveBeenCalledWith(
-      expect.objectContaining({ orderId: 'CR202609280001' }),
-    );
-    // 必须先退款成功，再取消；顺序反了就会出现"取消了钱没退"
-    expect(
-      wechatPaymentService.createCustomRecipeRefund.mock.invocationCallOrder[0],
-    ).toBeLessThan(
-      customRecipeService.updateOrderStatus.mock.invocationCallOrder[0],
-    );
-    expect(customRecipeService.updateOrderStatus).toHaveBeenCalledWith(
-      'CR202609280001',
-      CustomRecipeStatus.CANCELLED,
-      { reason: '顾客要求取消' },
-    );
+    expect(wechatPaymentService.createCustomRecipeRefund).not.toHaveBeenCalled();
+    expect(customRecipeService.updateOrderStatus).not.toHaveBeenCalled();
   });
 
-  it('★ 退款失败时后台取消不生效（订单保持原状）', async () => {
+  it('★ 退款失败时后台取消 PAID 订单不生效（订单保持原状）', async () => {
     const { controller, wechatPaymentService, customRecipeService } =
-      createAdminController({ status: CustomRecipeStatus.IN_PROGRESS });
+      createAdminController({ status: CustomRecipeStatus.PAID });
 
     wechatPaymentService.createCustomRecipeRefund.mockRejectedValueOnce(
       new Error('线上退款未启用'),
@@ -349,9 +357,9 @@ describe('CustomRecipeController · 交付与编号口径', () => {
     expect(customRecipeService.updateOrderStatus).not.toHaveBeenCalled();
   });
 
-  it('★ 退款返回失败状态（ABNORMAL）时同样不取消订单', async () => {
+  it('★ 退款返回失败状态（ABNORMAL）时同样不取消 PAID 订单', async () => {
     const { controller, wechatPaymentService, customRecipeService } =
-      createAdminController({ status: CustomRecipeStatus.IN_PROGRESS });
+      createAdminController({ status: CustomRecipeStatus.PAID });
 
     // 微信可能是"不抛错但返回失败状态"，不能当成功
     wechatPaymentService.createCustomRecipeRefund.mockResolvedValueOnce({
@@ -386,25 +394,29 @@ describe('CustomRecipeController · 交付与编号口径', () => {
     );
   });
 
-  it('已交付/已完成的单取消不触发退款（口径不变）', async () => {
+  it('已交付/已完成的单锁死禁止直接取消，不触发退款', async () => {
     for (const status of [
       CustomRecipeStatus.DELIVERED,
       CustomRecipeStatus.COMPLETED,
     ]) {
-      const { controller, wechatPaymentService } = createAdminController({
-        status,
-        paymentConfirmedAt: new Date('2026-10-20T08:00:00.000Z'),
-      });
+      const { controller, wechatPaymentService, customRecipeService } =
+        createAdminController({
+          status,
+          paymentConfirmedAt: new Date('2026-10-20T08:00:00.000Z'),
+        });
 
-      await controller.updateStatus(
-        adminReq,
-        'CR202609280001',
-        CustomRecipeStatus.CANCELLED as any,
-      );
+      await expect(
+        controller.updateStatus(
+          adminReq,
+          'CR202609280001',
+          CustomRecipeStatus.CANCELLED as any,
+        ),
+      ).rejects.toThrow('食谱已交付或已完成，不可直接取消');
 
       expect(
         wechatPaymentService.createCustomRecipeRefund,
       ).not.toHaveBeenCalled();
+      expect(customRecipeService.updateOrderStatus).not.toHaveBeenCalled();
     }
   });
 

@@ -130,6 +130,7 @@
         </button>
         <button
           class="footer-btn footer-btn--danger"
+          :class="{ 'footer-btn--disabled': !canSubmit || submitting }"
           :disabled="!canSubmit || submitting"
           @tap="handleSubmit"
         >
@@ -570,7 +571,7 @@ function handleSubmit() {
   color: #ffffff;
 }
 
-.footer-btn--danger[disabled] {
+.footer-btn--disabled {
   opacity: 0.45;
 }
 </style>

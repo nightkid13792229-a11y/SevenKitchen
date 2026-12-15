@@ -70,9 +70,9 @@ describe('OrderCenterService (2026-12-09 overhaul)', () => {
     prisma.customRecipeOrder.findMany
       .mockResolvedValueOnce([]) // items
       .mockResolvedValueOnce([
-        { status: 'PAID', amount: 300, refundAmount: 0, offlineRefundAmount: 0 },
-        { status: 'DELIVERED', amount: 500, refundAmount: 100, offlineRefundAmount: 0 },
-        { status: 'CANCELLED', amount: 299, refundAmount: 0, offlineRefundAmount: 0 },
+        { status: 'PAID', amount: 300, refundAmount: 0, refundStatus: null, offlineRefundAmount: 0 },
+        { status: 'DELIVERED', amount: 500, refundAmount: 100, refundStatus: 'SUCCESS', offlineRefundAmount: 0 },
+        { status: 'CANCELLED', amount: 299, refundAmount: 0, refundStatus: null, offlineRefundAmount: 0 },
       ]);
     prisma.customRecipeOrder.count.mockResolvedValue(3);
 

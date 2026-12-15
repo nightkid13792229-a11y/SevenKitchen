@@ -1,8 +1,8 @@
 import { request } from '../utils/api'
 import type {
-  AdminCancelConfirmPayload,
+  AdminCancelPayload,
   AdminCancelPreview,
-} from '../components/order/AdminCancelOrderDrawer.vue'
+} from './orders'
 
 export interface StaffCustomRecipeOfflineRefundItem {
   id: string
@@ -126,7 +126,7 @@ export const staffCustomRecipeApi = {
     })
   },
 
-  cancelOrder(orderId: string, payload: AdminCancelConfirmPayload) {
+  cancelOrder(orderId: string, payload: AdminCancelPayload) {
     return request<{
       orderId: string
       outcome: 'CANCELLED' | 'REFUND_PROCESSING'

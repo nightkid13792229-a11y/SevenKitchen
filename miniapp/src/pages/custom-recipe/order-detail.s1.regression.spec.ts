@@ -39,4 +39,10 @@ describe('定制订单详情 · S1 审计修复（2026-10-25）', () => {
     expect(page).not.toContain('changeReasonLabel(code) || code');
     expect(page).not.toContain('stomachLabel(code) || code');
   });
+
+  it('Spec 2: 定制详情页对内部自用单展示「内部自用」标识并隐藏退款申请入口', () => {
+    expect(page).toContain('order.isSelfUse');
+    expect(page).toContain('内部自用');
+    expect(page).toContain('!order.value.isSelfUse');
+  });
 });

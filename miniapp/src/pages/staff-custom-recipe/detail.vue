@@ -14,8 +14,12 @@
       <view class="card hero-card">
         <view class="hero-head">
           <text class="hero-status">{{ displayStatusLabel }}</text>
+          <text v-if="order.isSelfUse" class="badge badge--self-use">自用</text>
           <text v-if="order.isGift" class="badge badge--gift">0 元赠送单</text>
         </view>
+        <text v-if="order.isSelfUse" class="self-use-hint">
+          交付即自动完成（内部自用）
+        </text>
         <text class="hero-order-no">订单号：{{ order.orderId }}</text>
         <view class="hero-meta-row">
           <text v-if="order.scheduledDate" class="hero-meta">排期日：{{ formatDate(order.scheduledDate) }}</text>
@@ -331,7 +335,7 @@ const displayStatusLabel = computed(() => {
 })
 
 const paidAmount = computed(() => {
-  if (!order.value || order.value.isGift) return 0
+  if (!order.value || order.value.isGift || order.value.isSelfUse) return 0
   const actual = Number(order.value.actualPaidAmount)
   if (Number.isFinite(actual) && actual > 0) return actual
   const amount = Number(order.value.amount)
@@ -348,8 +352,10 @@ const isOfflineOrder = computed(() => {
 })
 
 const paymentChannelLabel = computed(() => {
+  if (order.value?.isSelfUse) return '内部自用（0 元）'
   if (order.value?.isGift) return '赠送单（0 元）'
   const ch = String(order.value?.paymentChannel || '').toUpperCase()
+  if (ch === 'SELF_USE') return '内部自用（0 元）'
   if (ch === 'OFFLINE_WECHAT') return '线下微信转账'
   if (ch === 'OFFLINE_ALIPAY') return '线下支付宝'
   if (ch === 'OTHER') return '其他线下收款'
@@ -391,7 +397,7 @@ const cancelLockNotice = computed(() => {
 })
 
 const canShowStandaloneOfflineRefund = computed(() => {
-  if (!order.value || !isOfflineOrder.value || order.value.isGift) return false
+  if (!order.value || !isOfflineOrder.value || order.value.isGift || order.value.isSelfUse) return false
   if (!order.value.paymentConfirmedAt) return false
   return ['IN_PROGRESS', 'DELIVERED', 'COMPLETED'].includes(order.value.status)
 })
@@ -1073,6 +1079,20 @@ onLoad((options) => {
   background: #1e3a2f;
   border-color: #1e3a2f;
   color: #fbfcf7;
+  font-weight: 600;
+}
+
+.badge--self-use {
+  background: #ccfbf1;
+  color: #0f766e;
+  border: 1rpx solid #5eead4;
+}
+
+.self-use-hint {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: #0f766e;
   font-weight: 600;
 }
 </style>

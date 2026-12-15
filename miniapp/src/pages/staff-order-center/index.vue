@@ -91,6 +91,19 @@
       <text class="total">共 {{ total }} 单</text>
     </view>
 
+    <!-- 自用单正交筛选：全部 / 仅付费单 / 仅自用单 -->
+    <view class="self-use-scope-row">
+      <text
+        v-for="opt in SELF_USE_SCOPE_OPTIONS"
+        :key="opt.value"
+        class="self-use-scope-pill"
+        :class="{ active: selfUseScope === opt.value }"
+        @tap="switchSelfUseScope(opt.value)"
+      >
+        {{ opt.label }}
+      </text>
+    </view>
+
     <view v-if="loading" class="state">加载中…</view>
     <template v-else>
       <view
@@ -180,6 +193,7 @@
             class="mini-tag refund-review"
           >退款待审核</text>
           <text v-if="item.isGift" class="mini-tag gift">赠送</text>
+          <text v-if="item.isSelfUse" class="mini-tag self-use">自用</text>
           <text
             v-if="item.subtypeLabel && item.type === 'FOOD' && item.subtypeLabel !== '试吃装'"
             class="mini-tag subtype"
@@ -193,8 +207,11 @@
         <view class="order-bottom">
           <text class="time-label">下单时间</text>
           <text class="meta">{{ formatTime(item.createdAt) }}</text>
-          <!-- 金额（2026-12-04）：退过款的单显示实收，否则老板看到的永远是退款前的数 -->
-          <text v-if="item.amountTotal !== null" class="amount">
+          <!-- 金额（2026-12-04）：退过款的单显示实收，自用单标明内部自用 ¥0.00 -->
+          <text v-if="item.isSelfUse" class="amount amount--self-use">
+            内部自用 ¥0.00
+          </text>
+          <text v-else-if="item.amountTotal !== null" class="amount">
             ¥{{ Number(payableAmount(item) || 0).toFixed(2) }}
           </text>
         </view>
@@ -322,6 +339,7 @@ interface OrderCenterItem {
    */
   needsRefundReview?: boolean
   isGift: boolean
+  isSelfUse?: boolean
   subtypeLabel: string | null
   scheduledDate: string | null
   /** 鲜食：这一单的订单项（看「下单那一版」要用它） */
@@ -427,6 +445,13 @@ const type = ref('')
 const foodSubtype = ref<'' | 'REGULAR' | 'TASTING_PACK'>('')
 const status = ref('')
 const onlyAftersale = ref(false)
+type SelfUseScope = 'ALL' | 'PAID_ONLY' | 'SELF_USE_ONLY'
+const SELF_USE_SCOPE_OPTIONS: Array<{ label: string; value: SelfUseScope }> = [
+  { label: '全部', value: 'ALL' },
+  { label: '仅付费单', value: 'PAID_ONLY' },
+  { label: '仅自用单', value: 'SELF_USE_ONLY' },
+]
+const selfUseScope = ref<SelfUseScope>('ALL')
 /**
  * 合并发货（2026-11-10）：入口从旧「后台订单」列表搬过来。
  * 合并 / 拆包共用一个「发货单」页：勾 1 张单 + 加包裹就是拆包，
@@ -520,6 +545,7 @@ async function load(reset = true) {
         status: status.value || undefined,
         keyword: searchKeyword.value.trim() || undefined,
         aftersale: onlyAftersale.value ? true : undefined,
+        selfUseScope: selfUseScope.value !== 'ALL' ? selfUseScope.value : undefined,
         page: page.value,
         pageSize,
       },
@@ -559,6 +585,12 @@ function switchFoodSubtype(next: '' | 'REGULAR' | 'TASTING_PACK') {
 function switchStatus(next: string) {
   resetMergeSelection()
   status.value = next
+  load()
+}
+
+function switchSelfUseScope(next: SelfUseScope) {
+  resetMergeSelection()
+  selfUseScope.value = next
   load()
 }
 
@@ -979,6 +1011,11 @@ onShow(() => {
 .mini-tag.refund { background: #fdecea; color: #c0392b; }
 .mini-tag.refund-pending { background: #fdf6ec; color: #b88230; }
 .mini-tag.gift { background: #eaf5ec; color: #2e7d4f; }
+.mini-tag.self-use { background: #ccfbf1; color: #0f766e; border: 1rpx solid #5eead4; }
+.amount--self-use { color: #0f766e; font-size: 24rpx; }
+.self-use-scope-row { display: flex; align-items: center; gap: 12rpx; padding: 0 24rpx 14rpx; }
+.self-use-scope-pill { padding: 6rpx 18rpx; border-radius: 999rpx; font-size: 22rpx; color: #475569; background: #ffffff; border: 1rpx solid #dbe1ea; }
+.self-use-scope-pill.active { color: #0f766e; background: #ccfbf1; border-color: #14b8a6; font-weight: 600; }
 .mini-tag.subtype { background: #f2f3f5; color: #606266; }
 
 .order-bottom { display: flex; align-items: center; margin-top: 10rpx; }

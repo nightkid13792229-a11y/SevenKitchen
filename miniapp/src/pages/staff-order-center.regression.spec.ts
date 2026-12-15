@@ -455,4 +455,14 @@ describe('staff order center · 退款一眼可见', () => {
     expect(canShipBlock).toContain('!hasPendingRefund(item)')
     expect(canMergeBlock).toContain('!hasPendingRefund(item)')
   })
+
+  it('Spec 2: 支持 selfUseScope 筛选（全部 / 仅付费单 / 仅自用单），展示「自用」标签与「内部自用 ¥0.00」', () => {
+    expect(orderCenter).toContain('selfUseScope')
+    expect(orderCenter).toContain('PAID_ONLY')
+    expect(orderCenter).toContain('SELF_USE_ONLY')
+    expect(orderCenter).toContain('仅付费单')
+    expect(orderCenter).toContain('仅自用单')
+    expect(orderCenter).toContain('item.isSelfUse')
+    expect(orderCenter).toContain('内部自用 ¥0.00')
+  })
 })

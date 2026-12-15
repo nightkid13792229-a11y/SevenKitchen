@@ -104,4 +104,9 @@ describe('orders list repurchase action contract', () => {
     expect(source).toContain('订单尚未进入采购，确认取消后将全额原路退回微信');
     expect(source).toContain('isRefundProcessing');
   });
+
+  it('Spec 2: 顾客侧订单列表对内部自用单展示「内部自用」标识并隐藏支付/确认收货/退款售后按钮', () => {
+    expect(source).toContain('order.isSelfUse');
+    expect(source).toContain('内部自用');
+  });
 });

@@ -43,6 +43,7 @@ export interface StaffCustomRecipeOrderDetail {
   amount?: number | string | null
   actualPaidAmount?: number | string | null
   isGift?: boolean
+  isSelfUse?: boolean
   orderSource?: string | null
   paymentChannel?: string | null
   payerAccount?: string | null

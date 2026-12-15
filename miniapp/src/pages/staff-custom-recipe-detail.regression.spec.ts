@@ -54,4 +54,18 @@ describe('Task 8: staff custom recipe detail page', () => {
     expect(page).not.toMatch(/\b(PENDING_PAYMENT|IN_PROGRESS|DELIVERED)\s*:\s*['"`{]/)
     expect(page).not.toMatch(/\b(MAINTAIN|GAIN_WEIGHT|LOSE_WEIGHT)\s*:\s*['"`{]/)
   })
+
+  it('Spec 2: 定制自用单展示「自用」标签与「交付即自动完成（内部自用）」并隐藏线下退款登记入口', () => {
+    const page = readFileSync(
+      resolve(process.cwd(), 'src/pages/staff-custom-recipe/detail.vue'),
+      'utf-8',
+    )
+    expect(page).toContain('order.isSelfUse')
+    expect(page).toContain('交付即自动完成（内部自用）')
+    expect(page).toContain('order.value.isSelfUse')
+    expect(page).toContain('内部自用（0 元）')
+    // Keep GD-02 clean
+    expect(page).not.toMatch(/\b(PENDING_PAYMENT|IN_PROGRESS|DELIVERED)\s*:\s*['"`{]/)
+    expect(page).not.toMatch(/\b(MAINTAIN|GAIN_WEIGHT|LOSE_WEIGHT)\s*:\s*['"`{]/)
+  })
 })

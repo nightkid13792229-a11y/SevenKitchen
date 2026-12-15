@@ -18,7 +18,10 @@
 
     <template v-else>
       <view class="status-card" :class="`status-card--${statusTone}`">
-        <text class="status-text">{{ statusText }}</text>
+        <view class="status-title-row">
+          <text class="status-text">{{ statusText }}</text>
+          <text v-if="order.isSelfUse" class="status-self-use-tag">内部自用</text>
+        </view>
         <text v-if="order.dogName" class="status-dog">为 {{ order.dogName }} 定制</text>
         <!-- 订单号 + 一键复制（2026-10-24） -->
         <view class="status-order-row">
@@ -1010,10 +1013,12 @@ const copyOrderId = () => {
  * PAID（未开始制作）→ 全额退款；制作中/已交付/已完成 → 人工审核申请。
  * 已存在退款申请时入口变成「退款进度」，不再让顾客重复提交。
  */
-const showRefundEntry = computed(() =>
-  ['PAID', 'IN_PROGRESS', 'DELIVERED', 'COMPLETED'].includes(
-    String(order.value.status || ''),
-  ),
+const showRefundEntry = computed(
+  () =>
+    !order.value.isSelfUse &&
+    ['PAID', 'IN_PROGRESS', 'DELIVERED', 'COMPLETED'].includes(
+      String(order.value.status || ''),
+    ),
 );
 const refundRequest = computed(() => order.value.refundRequest ?? null);
 const refundEntryLabel = computed(() => {
@@ -2235,6 +2240,23 @@ onUnmounted(() => {
   border-radius: 16rpx;
   margin-bottom: 16rpx;
   background: #f1ead9;
+}
+
+.status-title-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.status-self-use-tag {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+  color: #0f766e;
+  background: #ccfbf1;
 }
 
 </style>

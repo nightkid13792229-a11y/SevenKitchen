@@ -148,7 +148,13 @@
               </text>
             </view>
             <text
-              v-if="viewAllOrders && order._orderType !== 'food'"
+              v-if="order.isSelfUse"
+              class="order-type-tag order-type-tag--self-use"
+            >
+              内部自用
+            </text>
+            <text
+              v-else-if="viewAllOrders && order._orderType !== 'food'"
               class="order-type-tag order-type-tag--test"
             >
               我的测试单
@@ -285,7 +291,7 @@
             <!-- 鲜食 -->
             <template v-if="order._orderType === 'food'">
               <button
-                v-if="order.status === 'PENDING_PAYMENT' && !isPaymentExpired(order)"
+                v-if="!order.isSelfUse && order.status === 'PENDING_PAYMENT' && !isPaymentExpired(order)"
                 class="action-btn secondary"
                 :disabled="cancellingId === order.id"
                 @tap="cancelOrderFromList(order)"
@@ -293,14 +299,14 @@
                 {{ cancellingId === order.id ? '取消中' : '取消订单' }}
               </button>
               <button
-                v-if="order.status === 'PENDING_PAYMENT' && !isPaymentExpired(order)"
+                v-if="!order.isSelfUse && order.status === 'PENDING_PAYMENT' && !isPaymentExpired(order)"
                 class="action-btn primary"
                 :disabled="Boolean(payingKey)"
                 @tap="payOrderFromList(order.id)"
               >
                 {{ isPaying('food', order.id) ? '调起支付中' : '立即付款' }}
               </button>
-              <template v-else>
+              <template v-else-if="!order.isSelfUse">
                 <button
                   v-if="order.status === 'PAID'"
                   class="action-btn secondary"
@@ -354,7 +360,7 @@
             <!-- 食谱定制 -->
             <template v-else>
               <button
-                v-if="order.status === 'PENDING_PAYMENT' && !isCustomPaymentExpired(order)"
+                v-if="!order.isSelfUse && order.status === 'PENDING_PAYMENT' && !isCustomPaymentExpired(order)"
                 class="action-btn primary"
                 :disabled="Boolean(payingKey)"
                 @tap="payCustomFromList(order)"
@@ -362,7 +368,7 @@
                 {{ isPaying('custom', order.orderId) ? '调起支付中' : '继续支付' }}
               </button>
               <button
-                v-if="customRefundEntryLabel(order)"
+                v-if="!order.isSelfUse && customRefundEntryLabel(order)"
                 class="action-btn secondary"
                 @tap="goCustomRefund(order)"
               >
@@ -370,6 +376,7 @@
               </button>
               <button
                 v-if="
+                  !order.isSelfUse &&
                   order.status !== 'PENDING_PAYMENT' &&
                   customAftersaleAction(order)?.enabled &&
                   !isCustomRefundBlockingAftersale(order)
@@ -499,6 +506,8 @@ interface Order {
   aftersaleType?: string | null;
   /** 本单是哪张原单的补发单；普通订单为 null */
   reshipFromOrderId?: string | null;
+  /** 管理员内部自用单 */
+  isSelfUse?: boolean;
   refundStatus?: {
     success: boolean;
     status?: string;
@@ -1283,7 +1292,7 @@ function isCustomRefundBlockingAftersale(order: UnifiedOrder): boolean {
 
 /** 定制卡退款入口：未开始/制作中/已交付都可以进退款页；有申请时看进度 */
 function customRefundEntryLabel(order: UnifiedOrder): string {
-  if (order._orderType !== 'custom') return '';
+  if (order._orderType !== 'custom' || (order as any).isSelfUse) return '';
   const row = order as CustomOrderRow;
   if (
     !['PAID', 'IN_PROGRESS', 'DELIVERED', 'COMPLETED'].includes(
@@ -3327,5 +3336,15 @@ onUnmounted(() => {
 .reship-note__text {
   font-size: 21rpx;
   color: #2b6b46;
+}
+
+.order-type-tag--self-use {
+  background: #ccfbf1;
+  color: #0f766e;
+  border: 1rpx solid #5eead4;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
 }
 </style>

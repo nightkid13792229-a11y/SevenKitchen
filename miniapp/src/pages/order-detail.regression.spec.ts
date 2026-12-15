@@ -516,4 +516,14 @@ describe('order detail runtime regressions', () => {
     expect(source).toContain('pendingPostCheckoutPaymentConfirm')
     expect(source).toContain('order.value?.refundStatus || orderFinancialSummary.value?.refundStatus')
   })
+
+  it('Spec 2: 鲜食详情页对内部自用单展示「内部自用」标识并隐藏支付/确认收货/申请退款与售后按钮', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/pages/order-detail/index.vue'),
+      'utf-8',
+    )
+    expect(source).toContain('order.isSelfUse')
+    expect(source).toContain('内部自用')
+    expect(source).toContain('!order.isSelfUse && canApplyRefund')
+  })
 })

@@ -11,7 +11,10 @@
       <view class="hero" :class="heroTone">
         <view class="hero-row">
           <view class="hero-main">
-            <text class="hero-status">{{ heroStatusLabel }}</text>
+            <view class="hero-status-line">
+              <text class="hero-status">{{ heroStatusLabel }}</text>
+              <text v-if="order.isSelfUse" class="hero-self-use-badge">自用</text>
+            </view>
             <text class="hero-sub">{{ heroSubline }}</text>
             <view class="hero-no-row">
               <text class="hero-no">{{ displayOrderNo }}</text>
@@ -286,7 +289,10 @@
         </view>
         <view class="kv">
           <text class="kv-key">收货</text>
-          <text v-if="order.address" class="kv-value">
+          <text v-if="order.isSelfUse" class="kv-value self-use-shipping-note">
+            内部自用免邮寄，无需收货地址
+          </text>
+          <text v-else-if="order.address" class="kv-value">
             {{ order.address.recipientName }}
             <text class="kv-sub">{{ formatPhoneForStaffOrder(getOrderAddressPhone(order.address)) }}</text>
             {{ getOrderAddressRegionText(order.address) }} {{ getOrderAddressDetail(order.address) }}
@@ -294,7 +300,7 @@
           <text v-else class="kv-value muted">暂未录入收货地址</text>
         </view>
 
-        <view v-if="canEditAddress" class="address-actions">
+        <view v-if="canEditAddress && !order.isSelfUse" class="address-actions">
           <button v-if="order.address" class="address-action-btn secondary" @tap="copyFullAddress">复制地址</button>
           <button class="address-action-btn secondary" @tap="openAddressSelect">
             {{ order.address ? '更换地址' : '选择已有地址' }}
@@ -1086,6 +1092,8 @@ interface OrderDetail {
   paymentMethod?: string
   paymentStatus?: string | null
   paidAt?: string | null
+  isSelfUse?: boolean
+  noShippingRequired?: boolean
   customerName?: string
   customerPhone?: string
   adminRemark?: string | null
@@ -1341,7 +1349,7 @@ const isOfflinePaidOrder = computed(() => {
 })
 
 const canAdjustAmount = computed(() => {
-  if (!order.value) return false
+  if (!order.value || order.value.isSelfUse) return false
   const paid = order.value.paymentStatus === 'SUCCESS' || Boolean(order.value.paidAt)
   if (['SHIPPED', 'COMPLETED', 'CANCELLED'].includes(order.value.status)) return false
   if (isOfflinePaidOrder.value) return true
@@ -1367,7 +1375,7 @@ const isAdminUser = computed(() => getStoredUser()?.role === 'ADMIN')
  * 只能在这里手工登记，财务按登记日冲减收入。
  */
 const canRegisterOfflineRefund = computed(
-  () => isAdminUser.value && isOfflinePaidOrder.value,
+  () => isAdminUser.value && isOfflinePaidOrder.value && !order.value?.isSelfUse,
 )
 
 /** 已登记（未作废）退款合计；金额按分四舍五入，避免浮点尾巴 */
@@ -1671,7 +1679,7 @@ const heroSubline = computed(() => {
     case 'SHIPPED':
       return '已交快递'
     case 'COMPLETED':
-      return '这单已经结束'
+      return o.isSelfUse ? '制作完工已自动完成（内部自用）' : '这单已经结束'
     case 'CANCELLED':
       return '这单已作废，不要照着做'
     case 'AFTERSALE':
@@ -2358,6 +2366,7 @@ function getPaymentMethod(method?: string): string {
     OFFLINE_WECHAT: '线下收款（微信）',
     OFFLINE_ALIPAY: '线下收款（支付宝）',
     OTHER: '线下收款（其他）',
+    SELF_USE: '内部自用',
     // 历史数据/其它渠道
     WECHAT: '微信支付',
     ALIPAY: '支付宝',
@@ -4603,5 +4612,25 @@ async function saveAddressForm() {
   color: #7c7a70;
   font-size: 23rpx;
   line-height: 1.5;
+}
+
+.hero-status-line {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.hero-self-use-badge {
+  padding: 2rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+  color: #0f766e;
+  background: #ccfbf1;
+}
+
+.self-use-shipping-note {
+  color: #0f766e;
+  font-weight: 600;
 }
 </style>

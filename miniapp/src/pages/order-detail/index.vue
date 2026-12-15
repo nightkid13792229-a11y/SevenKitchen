@@ -20,7 +20,10 @@
       <!-- 首屏主卡（2026-10-30）：进度、商品、金额、预计发货一次说完 -->
       <view class="section hero-section">
         <view class="hero-top">
-          <view class="hero-kind"><view class="hero-kind-dot" /><text>鲜食</text></view>
+          <view class="hero-kind-wrap">
+            <view class="hero-kind"><view class="hero-kind-dot" /><text>鲜食</text></view>
+            <text v-if="order.isSelfUse" class="hero-self-use-tag">内部自用</text>
+          </view>
           <text
             class="hero-status"
             :style="{ color: getStatusColor(order) }"
@@ -770,14 +773,14 @@
         >
         <view class="aftersale-buttons">
           <button
-            v-if="canApplyRefund(order.status, order.completedAt)"
+            v-if="!order.isSelfUse && canApplyRefund(order.status, order.completedAt)"
             class="btn-aftersale"
             @tap="applyAftersaleType('REFUND')"
           >
             <text class="btn-text">申请退款</text>
           </button>
           <button
-            v-if="canApplyRemake(order.status, order.completedAt)"
+            v-if="!order.isSelfUse && canApplyRemake(order.status, order.completedAt)"
             class="btn-aftersale"
             @tap="applyAftersaleType('REMAKE')"
           >
@@ -982,7 +985,7 @@
     <!-- Phase 9.1: Added FREEZING and AFTERSALE status actions -->
     <view class="bottom-actions" v-if="order && hasBottomActions">
       <!-- 待付款状态 -->
-      <view v-if="order.status === 'PENDING_PAYMENT'" class="action-buttons">
+      <view v-if="order.status === 'PENDING_PAYMENT' && !order.isSelfUse" class="action-buttons">
         <button class="btn-action btn-cancel" @tap="cancelOrder">
           取消订单
         </button>
@@ -1007,8 +1010,8 @@
         </button>
       </view>
 
-      <!-- 已付款（尚未进入采购）：支持一键自助取消并原路退全款 -->
-      <view v-else-if="order.status === 'PAID'" class="action-buttons">
+      <!-- 已付款（尚未进入采购）：支持一键自助取消并原路退全款（内部自用单不走微信退款，由管理详情取消） -->
+      <view v-else-if="order.status === 'PAID' && !order.isSelfUse" class="action-buttons">
         <button
           class="btn-action btn-secondary"
           :disabled="
@@ -1048,7 +1051,7 @@
       ></view>
 
       <!-- 已发货状态 -->
-      <view v-else-if="order.status === 'SHIPPED'" class="action-buttons">
+      <view v-else-if="order.status === 'SHIPPED' && !order.isSelfUse" class="action-buttons">
         <button class="btn-action btn-primary" @tap="confirmReceived">
           确认收货
         </button>
@@ -1175,6 +1178,8 @@ interface Order {
   customerId?: string; // 添加customerId字段用于权限验证
   type: string;
   status: string;
+  isSelfUse?: boolean;
+  noShippingRequired?: boolean;
   createdAt: string;
   targetProductionDate?: string | null;
   estimatedShippingDate?: string | null;
@@ -5800,5 +5805,21 @@ async function applyRefund() {
   color: #ffffff;
   font-size: 26rpx;
   font-weight: 600;
+}
+
+.hero-kind-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.hero-self-use-tag {
+  padding: 2rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+  color: #0f766e;
+  background: #ccfbf1;
+  border: 1rpx solid #5eead4;
 }
 </style>

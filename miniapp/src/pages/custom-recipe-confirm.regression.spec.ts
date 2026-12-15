@@ -365,4 +365,18 @@ describe('定制链路 · 成品抵扣已彻底下线（2026-10-20）', () => {
     expect(detail).toContain('const viewRecipe = () =>');
     expect(detail).toContain("url: `/pages/recipe-detail/index?id=");
   });
+
+  it('Spec 2: 定制确认页仅 ADMIN 可见内部自用单开关，开启后 0 元免支付并照常占用名额', () => {
+    const confirm = read(`${PAGE_DIR}/confirm.vue`);
+    const template = confirm.slice(0, confirm.indexOf('<script setup'));
+
+    expect(confirm).toContain('getStoredUser');
+    expect(confirm).toContain("role === 'ADMIN'");
+    expect(confirm).toContain('isSelfUseOrder');
+    expect(template).toContain('内部自用单');
+    expect(template).toContain('照常占用当天对外接单名额');
+    expect(confirm).toContain('提交内部自用单（免支付）');
+    expect(confirm).toContain('isSelfUse: true');
+    expect(confirm).toContain('内部自用定制单已生成，已排入制作计划');
+  });
 });

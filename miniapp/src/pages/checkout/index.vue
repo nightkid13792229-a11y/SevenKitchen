@@ -1,7 +1,33 @@
 <template>
   <view class="checkout-page">
+    <!-- 管理员内部自用单开关（仅 ADMIN 且非试吃装现货可见，默认关闭） -->
+    <view v-if="showSelfUseToggle" class="section self-use-toggle-section">
+      <view class="self-use-toggle-row">
+        <view class="self-use-toggle-copy">
+          <view class="self-use-toggle-heading">
+            <text class="self-use-pill">自用</text>
+            <text class="self-use-toggle-title">内部自用单</text>
+          </view>
+          <text class="self-use-toggle-desc">
+            0 元直达已付款、免邮寄，制作完工进入急冻后自动完成
+          </text>
+        </view>
+        <switch
+          :checked="isSelfUseOrder"
+          color="#0f766e"
+          @change="onSelfUseToggleChange"
+        />
+      </view>
+    </view>
+
+    <!-- 内部自用免邮寄提示条 -->
+    <view v-if="activeSelfUse" class="section self-use-address-banner">
+      <text class="self-use-pill">内部自用</text>
+      <text class="self-use-address-text">内部自用免邮寄，无需填写收货地址</text>
+    </view>
+
     <!-- 确认地址 -->
-    <view class="section address-section" @tap="openAddressSelector">
+    <view v-else class="section address-section" @tap="openAddressSelector">
       <view class="section-title">
         <text class="title-text">确认地址</text>
       </view>
@@ -84,11 +110,14 @@
       <!-- 提示文字 -->
       <view class="date-tips">
         <text class="tip-text">每天早上6点前下单可预约当天，6点后最早次日制作</text>
-        <text class="tip-text">制作完成后，需要急冻24小时后再发货</text>
+        <text v-if="activeSelfUse" class="tip-text tip-text--self-use">
+          厨房制作完工并进入急冻后，订单将自动完成
+        </text>
+        <text v-else class="tip-text">制作完成后，需要急冻24小时后再发货</text>
       </view>
 
-      <!-- 发货日期和收货日期并排展示 -->
-      <view class="date-info-row">
+      <!-- 发货日期和收货日期并排展示（内部自用免发货） -->
+      <view v-if="!activeSelfUse" class="date-info-row">
         <view class="date-info-item-left">
           <text class="date-info-label">预计发货日期</text>
           <text class="date-info-value">{{
@@ -262,12 +291,20 @@
       </view>
 
       <view class="price-card-simple">
-        <text class="price-label">支付金额</text>
-        <text class="price-value-large">¥{{ totalAmount.toFixed(2) }}</text>
+        <view class="price-label-wrap">
+          <text class="price-label">支付金额</text>
+          <text v-if="activeSelfUse" class="self-use-pill">内部自用</text>
+        </view>
+        <view class="price-value-wrap">
+          <text class="price-value-large">¥{{ displayTotalAmount.toFixed(2) }}</text>
+          <text v-if="activeSelfUse && totalAmount > 0" class="price-ref-strike">
+            原估算 ¥{{ totalAmount.toFixed(2) }}
+          </text>
+        </view>
       </view>
 
       <view
-        v-if="!isStockOrder && directBuyPrice.discountAmount > 0"
+        v-if="!activeSelfUse && !isStockOrder && directBuyPrice.discountAmount > 0"
         class="price-discount-row"
       >
         <text class="price-discount-label">周期阶梯优惠</text>
@@ -275,7 +312,10 @@
       </view>
 
       <view class="price-card-note">
-        <text class="price-note-text">已含顺丰冷链配送（不另收运费）</text>
+        <text v-if="activeSelfUse" class="price-note-text">
+          商品金额 ¥0.00 / 运费 ¥0.00（内部自用）
+        </text>
+        <text v-else class="price-note-text">已含顺丰冷链配送（不另收运费）</text>
       </view>
 
       <!-- 售后保障复述：支付前最后一次安心（与订购页同一口径） -->
@@ -318,10 +358,13 @@
         path="/pages/checkout/index"
       />
       <view class="bottom-price">
-        <text class="bottom-total">{{ bottomPriceTitle }}</text>
+        <view class="bottom-total-row">
+          <text class="bottom-total">{{ bottomPriceTitle }}</text>
+          <text v-if="activeSelfUse" class="self-use-pill self-use-pill--sm">自用</text>
+        </view>
         <view class="bottom-estimate">
-          <text class="bottom-price-per-package">{{ bottomPricePerPackageText }}</text>
-          <text class="bottom-shipping-note">已含顺丰冷链配送</text>
+          <text v-if="!activeSelfUse" class="bottom-price-per-package">{{ bottomPricePerPackageText }}</text>
+          <text class="bottom-shipping-note">{{ activeSelfUse ? '内部自用免邮寄' : '已含顺丰冷链配送' }}</text>
         </view>
       </view>
       <button
@@ -330,7 +373,15 @@
         :class="{ 'is-disabled': !canSubmitOrder || submitting }"
         @tap="submitOrder()"
       >
-        {{ submitting ? '提交支付中...' : '提交订单并支付' }}
+        {{
+          submitting
+            ? activeSelfUse
+              ? '提交中...'
+              : '提交支付中...'
+            : activeSelfUse
+              ? '提交内部自用单（免支付）'
+              : '提交订单并支付'
+        }}
       </button>
     </view>
 
@@ -419,6 +470,7 @@ import {
   formatPhoneDisplay,
   sortAddressesDefaultFirst,
 } from '../../utils/address-smart-parse';
+import { getStoredUser } from '../../utils/account';
 
 interface CartItem {
   id: string;
@@ -540,6 +592,8 @@ const addressList = ref<Address[]>([]);
 const customerNote = ref('');
 const pendingCreatedOrderId = ref('');
 const pendingOrderConfirmed = ref(false);
+const isAdminUser = ref(getStoredUser()?.role === 'ADMIN');
+const isSelfUseOrder = ref(false);
 
 // ========== 制作日期相关 ==========
 const submitting = ref(false);
@@ -585,6 +639,22 @@ const totalAmount = computed(() => {
   return directBuyPrice.value.amountTotal;
 });
 
+const isStockOrder = computed(
+  () => orderConfig.value.orderKind === 'TASTING_PACK',
+);
+
+const showSelfUseToggle = computed(
+  () => isAdminUser.value && !isStockOrder.value,
+);
+
+const activeSelfUse = computed(
+  () => showSelfUseToggle.value && isSelfUseOrder.value,
+);
+
+const displayTotalAmount = computed(() => {
+  return activeSelfUse.value ? 0 : totalAmount.value;
+});
+
 const averagePricePerPackage = computed(() => {
   if (orderConfig.value.totalPackages <= 0) return 0;
   return totalAmount.value / orderConfig.value.totalPackages;
@@ -595,7 +665,7 @@ const isSinglePackageSpec = computed(
 );
 
 const bottomPriceTitle = computed(() => {
-  return `¥${totalAmount.value.toFixed(2)}`;
+  return `¥${displayTotalAmount.value.toFixed(2)}`;
 });
 
 const bottomPricePerPackageText = computed(() => {
@@ -613,14 +683,13 @@ const bottomPricePerPackageText = computed(() => {
   return `均价 ¥${averagePricePerPackage.value.toFixed(2)}/袋`;
 });
 
-/** 试吃装现货订单：不选制作日期、不绑狗狗、不显示排产相关说明 */
-const isStockOrder = computed(
-  () => orderConfig.value.orderKind === 'TASTING_PACK',
-);
-
 const isMultiFreshOrder = computed(
   () => Boolean(orderConfig.value.isMultiFresh),
 );
+
+function onSelfUseToggleChange(event: any) {
+  isSelfUseOrder.value = Boolean(event?.detail?.value);
+}
 
 const stockShippingEtaText = computed(() => {
   const dateStr = orderConfig.value.estimatedShippingDate;
@@ -635,7 +704,8 @@ const stockShippingEtaText = computed(() => {
 });
 
 const canSubmitOrder = computed(() => {
-  if (!selectedAddress.value || !pricingSnapshotId.value) return false;
+  if (!pricingSnapshotId.value) return false;
+  if (!activeSelfUse.value && !selectedAddress.value) return false;
   // 现货不排产，没有制作日期这一项
   if (isStockOrder.value) return true;
   return !!selectedProductionDate.value;
@@ -1047,6 +1117,10 @@ onMounted(() => {
 
 // onShow - 每次页面显示时重新加载地址（单次请求，避免与 address-selected 重复拉取）
 onShow(async () => {
+  isAdminUser.value = getStoredUser()?.role === 'ADMIN';
+  if (!isAdminUser.value) {
+    isSelfUseOrder.value = false;
+  }
   // 从后台切回来时可能已经过了早上 6 点，先按最新规则收紧日期
   syncProductionDateFloor();
 
@@ -1371,7 +1445,7 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
 async function submitOrder(hasRefreshedSnapshot = false) {
   if (submitting.value && !hasRefreshedSnapshot) return;
 
-  if (!selectedAddress.value) {
+  if (!activeSelfUse.value && !selectedAddress.value) {
     uni.pageScrollTo({ scrollTop: 0, duration: 250 });
     uni.showModal({
       title: '请先添加收货地址',
@@ -1438,7 +1512,9 @@ async function submitOrder(hasRefreshedSnapshot = false) {
           // 现货订单用 TASTING_PACK：服务端据此跳过排产、
           // 并把成品库存扣掉；鲜食仍走 FRESH_FOOD
           type: isStockOrder.value ? 'TASTING_PACK' : 'FRESH_FOOD',
-          addressId: selectedAddress.value!.id,
+          ...(activeSelfUse.value
+            ? { isSelfUse: true }
+            : { addressId: selectedAddress.value!.id }),
           snapshotId: pricingSnapshotId.value,
           // 现货不排产，不带制作日期
           ...(isStockOrder.value
@@ -1459,6 +1535,19 @@ async function submitOrder(hasRefreshedSnapshot = false) {
     }
 
     const orderId = submittedOrderId;
+
+    // 管理员内部自用单：后端已一步生成 0 元 PAID 免发货单，跳过确认与微信支付
+    if (activeSelfUse.value) {
+      uni.hideLoading();
+      uni.showToast({
+        title: '内部自用单已生成，等待采购排产',
+        icon: 'none',
+      });
+      uni.redirectTo({
+        url: `/pages/order-detail/index?orderId=${orderId}`,
+      });
+      return;
+    }
 
     if (!confirmedOrder) {
       // 2. 确认订单
@@ -2758,5 +2847,96 @@ function goToEditAddress(addressId: string) {
 .btn-pay-confirm[disabled] {
   background-color: #f2f4ea;
   color: #6b6653;
+}
+
+.self-use-toggle-section {
+  border: 1rpx solid #b7e2df;
+  background: #f0fdfa;
+}
+
+.self-use-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+}
+
+.self-use-toggle-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.self-use-toggle-heading {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.self-use-toggle-title {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #0f766e;
+}
+
+.self-use-toggle-desc {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  line-height: 1.45;
+  color: #115e59;
+}
+
+.self-use-pill {
+  display: inline-block;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+  color: #0f766e;
+  background: #ccfbf1;
+  border: 1rpx solid #5eead4;
+}
+
+.self-use-pill--sm {
+  font-size: 18rpx;
+  padding: 2rpx 10rpx;
+}
+
+.self-use-address-banner {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  background: #f0fdfa;
+  border: 1rpx solid #b7e2df;
+}
+
+.self-use-address-text {
+  font-size: 26rpx;
+  color: #115e59;
+  font-weight: 600;
+}
+
+.tip-text--self-use {
+  color: #0f766e;
+  font-weight: 600;
+}
+
+.price-label-wrap,
+.bottom-total-row {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.price-value-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.price-ref-strike {
+  font-size: 22rpx;
+  color: #9ca3af;
+  text-decoration: line-through;
 }
 </style>

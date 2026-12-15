@@ -192,9 +192,32 @@
         <view class="delivery-card delivery-card--single">
           <text class="delivery-value">{{ deliveryText }}</text>
         </view>
-        <text class="delivery-note">
+        <text v-if="activeSelfUse" class="delivery-note delivery-note--self-use">
+          照常占用当天对外接单名额；交付后订单将自动完成。
+        </text>
+        <text v-else class="delivery-note">
           支付成功后营养师开始设计。交付后可在「我的订单 → 定制订单 → 查看详情」查看电子食谱，也会收到站内消息提醒。
         </text>
+      </view>
+
+      <!-- 管理员内部自用单开关（仅 ADMIN 且未下单前可见，默认关闭） -->
+      <view v-if="showSelfUseToggle" class="section self-use-toggle-section">
+        <view class="self-use-toggle-row">
+          <view class="self-use-toggle-copy">
+            <view class="self-use-toggle-heading">
+              <text class="self-use-pill">自用</text>
+              <text class="self-use-toggle-title">内部自用单</text>
+            </view>
+            <text class="self-use-toggle-desc">
+              0 元直达已付款、照常占当天接单名额，交付后自动完成
+            </text>
+          </view>
+          <switch
+            :checked="isSelfUseOrder"
+            color="#0f766e"
+            @change="onSelfUseToggleChange"
+          />
+        </view>
       </view>
 
       <view v-if="multiRecipeEnabled" class="section price-section">
@@ -217,10 +240,20 @@
             <text class="price-value price-value--discount">{{ discountText }}</text>
           </view>
           <view class="price-row price-row--total">
-            <text class="price-label">应付金额</text>
-            <text class="price-value price-value--total">¥{{ payableText }}</text>
+            <view class="price-label-wrap">
+              <text class="price-label">应付金额</text>
+              <text v-if="activeSelfUse" class="self-use-pill">内部自用</text>
+            </view>
+            <view class="price-value-wrap">
+              <text class="price-value price-value--total">
+                ¥{{ activeSelfUse ? '0.00' : payableText }}
+              </text>
+              <text v-if="activeSelfUse" class="price-ref-strike">
+                原报价 ¥{{ payableText }}
+              </text>
+            </view>
           </view>
-          <view class="price-row">
+          <view v-if="!activeSelfUse" class="price-row">
             <text class="price-label">每份均价</text>
             <text class="price-value">¥{{ perRecipeAverageText }}</text>
           </view>
@@ -694,9 +727,23 @@ const discountText = computed(() => {
   )}）`;
 });
 
+const isAdminUser = ref(getStoredUser()?.role === 'ADMIN');
+const isSelfUseOrder = ref(false);
+const showSelfUseToggle = computed(
+  () => isAdminUser.value && !createdOrder.value,
+);
+const activeSelfUse = computed(
+  () => showSelfUseToggle.value && isSelfUseOrder.value,
+);
+
+function onSelfUseToggleChange(event: any) {
+  isSelfUseOrder.value = Boolean(event?.detail?.value);
+}
+
 const payButtonText = computed(() => {
   if (submitting.value) return '提交中…';
   if (singleFeeMissing.value) return '费用读取失败，请返回重试';
+  if (activeSelfUse.value) return '提交内部自用单（免支付）';
   if (!multiRecipeEnabled.value) return `确认并支付 ¥${feeText.value}`;
   if (!currentQuote.value) return '确认并支付';
   return `确认并支付 ¥${formatAmount(currentQuote.value.payableAmount)}`;
@@ -1180,6 +1227,7 @@ async function submitConfirmedOrder() {
             recipeQuantity.value,
           )
         : [],
+      ...(activeSelfUse.value ? { isSelfUse: true } : {}),
     };
     const created = await submitOrder(payload);
     const orderId = String(created?.orderId || '').trim();
@@ -1205,14 +1253,28 @@ async function submitConfirmedOrder() {
     if (isNoAllergy && Array.isArray(reportDrafts) && reportDrafts.length) {
       void cleanupDiscardedAllergyReports(reportDrafts);
     }
+    const createdAsSelfUse =
+      activeSelfUse.value || Boolean((created as any)?.isSelfUse);
     createdOrder.value = {
       ...created,
       orderId,
-      status: created?.status || 'PENDING_PAYMENT',
+      status: created?.status || (createdAsSelfUse ? 'PAID' : 'PENDING_PAYMENT'),
     };
-    // 先关 loading，再拉起微信支付；否则支付弹窗会被遮罩/loading 干扰。
+    // 先关 loading，再进入下一步
     uni.hideLoading();
     submitting.value = false;
+    if (createdAsSelfUse) {
+      retainCustomRecipeChoicesAfterPayment(
+        getDraftCustomerId(),
+        dogId.value,
+      );
+      uni.showToast({
+        title: '内部自用定制单已生成，已排入制作计划',
+        icon: 'none',
+      });
+      redirectToCreatedOrder();
+      return;
+    }
     await payCreatedOrder();
   } catch (error: any) {
     uni.showToast({
@@ -1936,6 +1998,77 @@ onUnmounted(() => {
   font-family: "Songti SC", "STSong", serif;
   letter-spacing: 2rpx;
   color: #1e3a2f;
+}
+
+.self-use-toggle-section {
+  border-color: #b7e2df;
+  background: #f0fdfa;
+}
+
+.self-use-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+}
+
+.self-use-toggle-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.self-use-toggle-heading {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.self-use-toggle-title {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #0f766e;
+}
+
+.self-use-toggle-desc {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  line-height: 1.45;
+  color: #115e59;
+}
+
+.self-use-pill {
+  display: inline-block;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+  color: #0f766e;
+  background: #ccfbf1;
+  border: 1rpx solid #5eead4;
+}
+
+.delivery-note--self-use {
+  color: #0f766e;
+  font-weight: 600;
+}
+
+.price-label-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.price-value-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.price-ref-strike {
+  font-size: 22rpx;
+  color: #9ca3af;
+  text-decoration: line-through;
 }
 
 </style>

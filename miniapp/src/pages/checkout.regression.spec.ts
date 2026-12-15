@@ -188,4 +188,19 @@ describe('checkout direct-buy storage contract', () => {
     expect(source).not.toContain('isDirectBuy')
     expect(source).toContain('cycleDays: orderConfig.value.cycleDays > 0 ? orderConfig.value.cycleDays : undefined')
   })
+
+  it('supports ADMIN-only Fresh Food internal self-use checkout without address or WeChat payment', () => {
+    const templateSource = source.slice(0, source.indexOf('<script setup'))
+
+    expect(source).toContain('getStoredUser')
+    expect(source).toContain("role === 'ADMIN'")
+    expect(source).toContain('isSelfUseOrder')
+    expect(source).toContain('showSelfUseToggle')
+    expect(templateSource).toContain('内部自用单')
+    expect(templateSource).toContain('内部自用免邮寄，无需填写收货地址')
+    expect(templateSource).toContain('厨房制作完工并进入急冻后，订单将自动完成')
+    expect(templateSource).toContain('提交内部自用单（免支付）')
+    expect(source).toContain('isSelfUse: true')
+    expect(source).toContain('内部自用单已生成，等待采购排产')
+  })
 })

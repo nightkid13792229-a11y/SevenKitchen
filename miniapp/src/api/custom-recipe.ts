@@ -99,6 +99,9 @@ export interface CustomRecipeOrderDetail {
   /** 本单份数（1–5） */
   recipeQuantity?: number | null;
   status: string;
+  /** 管理员内部自用单（0 元、交付即自动完成） */
+  isSelfUse?: boolean;
+  paymentChannel?: string | null;
   /** 后端下发的可渲染形态；老后端不返回 */
   renderable?: RenderableOrderView | null;
   targetGoal?: string | null;
@@ -637,7 +640,12 @@ export async function fetchDogHealthSummary(
  */
 export async function submitOrder(
   payload: Record<string, unknown>,
-): Promise<{ orderId: string; [key: string]: unknown }> {
+): Promise<{
+  orderId: string;
+  status?: string;
+  isSelfUse?: boolean;
+  [key: string]: unknown;
+}> {
   const res: any = await request({
     url: '/custom-recipe/orders',
     method: 'POST',

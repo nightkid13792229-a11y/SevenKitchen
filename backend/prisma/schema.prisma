@@ -3239,6 +3239,8 @@ model CustomRecipeOrder {
   /// 收款渠道：WECHAT_ONLINE / OFFLINE_WECHAT / OFFLINE_ALIPAY / OTHER。
   /// null = 上线前的老订单。线下渠道不得调用微信原路退款。
   paymentChannel        String?                  @map("payment_channel") @db.VarChar(30)
+  /// 线下收款账户（2026-12-15）：PERSONAL_WECHAT / PERSONAL_ALIPAY / PERSONAL_BANK / CASH / MERCHANT
+  payerAccount          String?                  @map("payer_account") @db.VarChar(30)
   /// 线下微信/支付宝流水号或备注；可选，不强制每单录入
   externalPaymentRef    String?                  @map("external_payment_ref") @db.VarChar(100)
   /// 实际收到的金额（元）；与服务端报价 `amount` 分开存，供线下对账
@@ -3335,6 +3337,8 @@ model CustomRecipeOrder {
   aftersales            CustomRecipeAftersale[]
   /// 已交付/制作中订单的退款申请（2026-10-25）。未开始制作仍走取消+全额退款。
   refundRequests        CustomRecipeRefundRequest[]
+  /// 线下退款明细表（2026-12-15，支持仅记账及线下退款并取消）
+  offlineRefunds        CustomRecipeOfflineRefund[]
   customer              User                     @relation("CustomRecipeOrderCustomer", fields: [customerId], references: [id], onDelete: Cascade)
   dog                   Dog                      @relation("CustomRecipeOrderDog", fields: [dogId], references: [id], onDelete: Cascade)
   recipe                Recipe?                  @relation("CustomRecipeOrders", fields: [recipeId], references: [id])
@@ -3345,6 +3349,31 @@ model CustomRecipeOrder {
   @@index([scheduledDate])
   @@unique([customerId, clientRequestId])
   @@map("custom_recipe_order")
+}
+
+/// 定制食谱订单线下退款登记（2026-12-15）：
+/// 支持在制作中/已交付/已完成阶段仅记账不改订单状态，也支持 PAID 阶段线下退款并取消。
+/// 历史老订单仍可能存在于 CustomRecipeOrder.offlineRefund* 内联字段，读取时做不重复合并。
+model CustomRecipeOfflineRefund {
+  id           String            @id @default(uuid()) @map("id")
+  orderId      String            @map("order_id")
+  amount       Decimal           @map("amount") @db.Decimal(10, 2)
+  refundedAt   DateTime          @map("refunded_at") @db.Date
+  /// WECHAT | ALIPAY | BANK | CASH | OTHER
+  method       String            @map("method") @db.VarChar(20)
+  /// 退款出账账户：MERCHANT / PERSONAL_WECHAT / PERSONAL_ALIPAY / PERSONAL_BANK / CASH
+  payerAccount String?           @map("payer_account") @db.VarChar(30)
+  note         String?           @map("note") @db.VarChar(200)
+  createdById  String            @map("created_by_id")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  voidedAt     DateTime?         @map("voided_at")
+  voidReason   String?           @map("void_reason") @db.VarChar(200)
+
+  order        CustomRecipeOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([refundedAt])
+  @@map("custom_recipe_offline_refund")
 }
 
 /// 订单设计待提交仓库（2026-10-22 新增）。
@@ -5772,6 +5801,8 @@ model SupplementOrder {
 
   // ---- 支付 ----
   paymentMethod             String?               @map("payment_method") @db.VarChar(20)
+  /// 线下收款账户（2026-12-15）：PERSONAL_WECHAT / PERSONAL_ALIPAY / PERSONAL_BANK / CASH / MERCHANT
+  payerAccount              String?               @map("payer_account") @db.VarChar(30)
   paymentStatus             String?               @map("payment_status") @db.VarChar(20)
   transactionId             String?               @map("transaction_id") @db.VarChar(64)
   paidAt                    DateTime?             @map("paid_at")
@@ -5812,6 +5843,7 @@ model SupplementOrder {
   user                      User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
   items                     SupplementOrderItem[]
   events                    SupplementOrderEvent[]
+  offlineRefunds            SupplementOfflineRefund[]
 
   @@index([userId, createdAt])
   @@index([status, createdAt])
@@ -5819,6 +5851,31 @@ model SupplementOrder {
   @@index([reorderFromOrderNo])
   @@map("supplement_order")
   @@unique([userId, clientRequestId])
+}
+
+/// 补剂订单线下退款登记（2026-12-15）：
+/// 仅用于线下人工收款（含历史 MANUAL 与新 OFFLINE_*）的取消退款登记，
+/// 独立于 SupplementOrder.refundAmount（微信原路退字段），确保财务归类为线下账户且不扣手续费。
+model SupplementOfflineRefund {
+  id           String          @id @default(uuid()) @map("id")
+  orderId      String          @map("order_id")
+  amount       Decimal         @map("amount") @db.Decimal(10, 2)
+  refundedAt   DateTime        @map("refunded_at") @db.Date
+  /// WECHAT | ALIPAY | BANK | CASH | OTHER
+  method       String          @map("method") @db.VarChar(20)
+  /// 退款出账账户：MERCHANT / PERSONAL_WECHAT / PERSONAL_ALIPAY / PERSONAL_BANK / CASH
+  payerAccount String?         @map("payer_account") @db.VarChar(30)
+  note         String?         @map("note") @db.VarChar(200)
+  createdById  String          @map("created_by_id")
+  createdAt    DateTime        @default(now()) @map("created_at")
+  voidedAt     DateTime?       @map("voided_at")
+  voidReason   String?         @map("void_reason") @db.VarChar(200)
+
+  order        SupplementOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([refundedAt])
+  @@map("supplement_offline_refund")
 }
 
 

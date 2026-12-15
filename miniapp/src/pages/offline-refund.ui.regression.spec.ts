@@ -15,9 +15,6 @@ import {
   resolveReimbursementCustomFeeCategoryForEdit,
 } from './staff-purchasing/constants/reimbursement'
 import {
-  reimbursementCustomFeeCategoryOptions as rootReimbursementFeeOptions,
-} from '../constants/reimbursement'
-import {
   resolveOfflineRefundDefaultAmount,
   validateOfflineRefundAmount,
 } from '../utils/offline-refund'
@@ -163,10 +160,6 @@ describe('报销 · 自定义费用收窄', () => {
   it('新增选项只有工具/杂物/其它，房租工资水电不可选', () => {
     const expected = ['TOOLS', 'SUNDRIES', 'OTHER']
     expect(reimbursementCustomFeeCategoryOptions.map((item) => item.value)).toEqual(
-      expected,
-    )
-    // 主包副本必须同步（分包不能跨包引用，逻辑是两份）
-    expect(rootReimbursementFeeOptions.map((item) => item.value)).toEqual(
       expected,
     )
     expect(isReimbursementCustomFeeCategory('RENT')).toBe(false)

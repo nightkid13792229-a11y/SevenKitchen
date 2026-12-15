@@ -54,7 +54,6 @@ describe('custom recipe customer flow', () => {
     const submit = read(`${PAGE_DIR}/index.vue`)
     const orders = read('src/pages/orders-list/index.vue')
     const detail = read(`${PAGE_DIR}/order-detail.vue`)
-    const success = read(`${PAGE_DIR}/success.vue`)
     /**
      * 剥掉注释再断言 —— **断言的是代码，不是注释**。
      *
@@ -68,7 +67,7 @@ describe('custom recipe customer flow', () => {
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/(^|[^:])\/\/.*$/gm, '$1')
 
-    for (const source of [submit, orders, detail, success]) {
+    for (const source of [submit, orders, detail]) {
       expect(source).toContain("from '@/utils/api'")
       expect(source).toContain('request(')
       // 不得再绕过统一封装直接 uni.request（会绕过 {code,message,data} 解包）
@@ -78,7 +77,7 @@ describe('custom recipe customer flow', () => {
 
   it('never treats response code 200 as success', () => {
     // 全站统一响应结构的成功码是 0；写成 200 会导致"下单成功却提示失败"
-    for (const file of ['index.vue', 'order-detail.vue', 'success.vue']) {
+    for (const file of ['index.vue', 'order-detail.vue']) {
       const source = read(`${PAGE_DIR}/${file}`)
       expect(source).not.toContain('code === 200')
       expect(source).not.toContain('code === 0 ||')
@@ -95,14 +94,6 @@ describe('custom recipe customer flow', () => {
     expect(submit).not.toContain('creditAmount')
     // 定制费不得再写死在页面里
     expect(submit).not.toContain('提交定制订单 ¥299')
-  })
-
-  it('does not hardcode delivery dates on the success page', () => {
-    const success = read(`${PAGE_DIR}/success.vue`)
-
-    expect(success).not.toContain('2025年1月23日')
-    expect(success).not.toContain('2025年1月28日')
-    expect(success).toContain('estimatedDeliveryDate')
   })
 
   it('guards against duplicate submissions of the paid order', () => {
@@ -139,9 +130,7 @@ describe('custom recipe customer flow', () => {
   // ==================== 微信支付接入（2026-09-25） ====================
 
   it('offers WeChat pay on every surface where a pending order can be paid', () => {
-    // 提交成功页、订单详情页、订单列表 —— 三处都要能直接付款，少任何一处都会让顾客
-    // 卡在"找不到付款入口"
-    for (const file of ['success.vue', 'order-detail.vue']) {
+    for (const file of ['order-detail.vue']) {
       const source = read(`${PAGE_DIR}/${file}`)
       expect(source).toContain("from '@/utils/custom-recipe-payment'")
       expect(source).toContain('runCustomRecipePayment(')
@@ -803,21 +792,10 @@ describe('custom recipe scheduling · 系统自动排期', () => {
   /** 只看模板部分：注释里说明历史问题时仍会提到"预约日期" */
   const templateOf = (source: string) => source.slice(0, source.indexOf('<script'))
 
-  it('三个页面的模板里都不再出现"预约"这一栏', () => {
-    for (const file of ['index.vue', 'success.vue', 'order-detail.vue']) {
+  it('页面的模板里都不再出现"预约"这一栏', () => {
+    for (const file of ['index.vue', 'order-detail.vue']) {
       expect(templateOf(read(`${PAGE_DIR}/${file}`))).not.toContain('预约')
     }
-  })
-
-  it('提交成功页把"预计交付"放到最显眼处，日期只认后端返回的值', () => {
-    const success = read(`${PAGE_DIR}/success.vue`)
-
-    expect(success).toContain('estimatedDeliveryDate')
-    expect(success).toContain('delivery-card')
-    expect(success).toContain('预计交付')
-    // 前端不得自己造日期
-    expect(success).not.toContain('scheduledDateText')
-    expect(success).not.toContain('2025年1月23日')
   })
 
   it('订单详情仍显示后端排好的预计交付日（列表卡已按 2026-10-24 要求隐藏）', () => {
@@ -897,7 +875,7 @@ describe('custom recipe payment copy · 下一步付款与时限', () => {
     expect(api).toContain("url: '/custom-recipe-config'")
     expect(api).toContain('paymentTimeoutMinutes')
 
-    const pages = ['index.vue', 'success.vue', 'order-detail.vue']
+    const pages = ['index.vue', 'order-detail.vue']
     for (const file of pages) {
       const source = read(`${PAGE_DIR}/${file}`)
       expect(source).toContain('paymentTimeoutMinutes')
@@ -915,7 +893,6 @@ describe('custom recipe payment copy · 下一步付款与时限', () => {
     for (const file of [
       'order-detail.vue',
       'index.vue',
-      'success.vue',
     ]) {
       const source = read(`${PAGE_DIR}/${file}`)
       expect(source).not.toContain("url: '/custom-recipe/")
@@ -926,8 +903,8 @@ describe('custom recipe payment copy · 下一步付款与时限', () => {
     expect(api).toContain('/custom-recipe/orders/')
   })
 
-  it('三个"能看到待付款单"的页面都告知时限；订单对象优先用 paymentDeadlineAt', () => {
-    for (const file of ['success.vue', 'order-detail.vue']) {
+  it('能看到待付款单的页面都告知时限；订单对象优先用 paymentDeadlineAt', () => {
+    for (const file of ['order-detail.vue']) {
       const source = read(`${PAGE_DIR}/${file}`)
       expect(source).toContain('buildPaymentTimeoutHint')
       expect(source).toContain('paymentDeadlineAt')
@@ -1129,7 +1106,7 @@ describe('custom recipe cancelled & refund · 已取消与退款', () => {
      * 现在中文只存在于后端的选项字典里。
      * 这条守卫因此比原来更强：**不只是"只有一份"，而是"那一份在后端"**。
      */
-    for (const file of ['success.vue', 'order-detail.vue']) {
+    for (const file of ['order-detail.vue']) {
       const source = read(`${PAGE_DIR}/${file}`)
       expect(source).toContain("from '@/utils/option-set'")
       expect(source).toContain('useOptionSet')
@@ -1152,7 +1129,7 @@ describe('custom recipe cancelled & refund · 已取消与退款', () => {
      * 这条守的是**兜底**：字典没取到（网络问题）或后端加了新枚举时，
      * 顾客看到的必须是中文，不能是 `COMPLETED` 这种。
      */
-    for (const file of ['success.vue', 'order-detail.vue']) {
+    for (const file of ['order-detail.vue']) {
       expect(read(`${PAGE_DIR}/${file}`)).toContain("|| '状态待确认'")
     }
     expect(orders).toContain("|| '状态待确认'")
@@ -1546,10 +1523,6 @@ describe('定制页 · 交付说明与支付块', () => {
     // 文案断言要用去注释后的源码（删块说明的注释里会提到这两项）
     expect(stripComments(page)).not.toContain('预计交付')
     expect(stripComments(page)).not.toContain('成品抵扣')
-    // 预计交付仍然由确认页/成功页展示
-    const success = read(`${PAGE_DIR}/success.vue`)
-    expect(success).toContain('预计交付')
-    expect(success).not.toContain('成品抵扣额度')
   })
 
   it('pay-next-info 整块已删，底部固定栏保留', () => {
@@ -1644,7 +1617,6 @@ describe('定制页 · 第二轮精简（2026-10-05）', () => {
      * 定制页、确认页、成功页都不再出现任何抵扣说明。
      */
     expect(page).not.toContain('可用作抵扣该食谱的鲜食成品费用')
-    expect(read(`${PAGE_DIR}/success.vue`)).not.toContain('成品抵扣额度')
     expect(read(`${PAGE_DIR}/confirm.vue`)).not.toContain('成品抵扣')
     expect(read(`${PAGE_DIR}/order-detail.vue`)).not.toContain('成品抵扣')
   })

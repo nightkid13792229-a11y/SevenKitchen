@@ -4,9 +4,6 @@ import { resolve } from 'node:path';
 import {
   reimbursementCustomFeeCategoryOptions as reimbursementCategoryOptions,
 } from './staff-purchasing/constants/reimbursement';
-import {
-  reimbursementCustomFeeCategoryOptions as rootReimbursementCategoryOptions,
-} from '../constants/reimbursement';
 
 const readPage = (path: string) => readFileSync(resolve(__dirname, path), 'utf8');
 
@@ -219,9 +216,6 @@ describe('staff reimbursement employee flow', () => {
     expect(reimbursementCategoryOptions.map((option) => option.value)).toEqual(
       expected,
     );
-    expect(
-      rootReimbursementCategoryOptions.map((option) => option.value),
-    ).toEqual(expected);
     // 水电和房租/工资一样只做历史只读，不能再从新增入口选
     expect(reimbursementConstantsSource).not.toContain("{ value: 'UTILITIES'");
     expect(reimbursementConstantsSource).not.toContain("{ value: 'RENT'");

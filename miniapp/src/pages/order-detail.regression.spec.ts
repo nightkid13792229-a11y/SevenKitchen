@@ -207,7 +207,7 @@ describe('order detail runtime regressions', () => {
       'utf-8',
     )
     const apiSource = readFileSync(
-      resolve(process.cwd(), 'src/api/label.ts'),
+      resolve(process.cwd(), 'src/pages/staff-production/api/label.ts'),
       'utf-8',
     )
 

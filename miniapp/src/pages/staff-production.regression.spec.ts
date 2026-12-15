@@ -12,7 +12,6 @@ const labelConfigSource = readFileSync(resolve(__dirname, 'staff-production/util
 const labelRendererSource = readFileSync(resolve(__dirname, 'staff-production/utils/label-renderer.ts'), 'utf8');
 const jcingPrinterSource = readFileSync(resolve(__dirname, 'staff-production/utils/jcing-printer.ts'), 'utf8');
 const canvasPrinterSource = readFileSync(resolve(__dirname, 'staff-production/utils/canvas-printer.ts'), 'utf8');
-const sharedCanvasPrinterSource = readFileSync(resolve(__dirname, '../utils/canvas-printer.ts'), 'utf8');
 const pagesConfig = JSON.parse(
   readFileSync(resolve(__dirname, '../pages.json'), 'utf8'),
 );
@@ -27,12 +26,10 @@ const productionDetailStyle = productionSubPackage.pages.find(
 ).style;
 
 describe('生产打印 · 预处理列长文案', () => {
-  it('生产打印和共享打印都按长度缩字号并最多拆 3 行', () => {
-    for (const source of [canvasPrinterSource, sharedCanvasPrinterSource]) {
-      expect(source).toContain('drawPreparationMethodText');
-      expect(source).toContain("chars.length <= 18 ? 1 : chars.length <= 36 ? 2 : 3");
-      expect(source).toContain('部位 / 状态 / 预处理');
-    }
+  it('生产打印按长度缩字号并最多拆 3 行', () => {
+    expect(canvasPrinterSource).toContain('drawPreparationMethodText');
+    expect(canvasPrinterSource).toContain("chars.length <= 18 ? 1 : chars.length <= 36 ? 2 : 3");
+    expect(canvasPrinterSource).toContain('部位 / 状态 / 预处理');
   });
 });
 

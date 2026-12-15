@@ -178,10 +178,6 @@ const routes: RouteRecordRaw[] = [
         path: "tasting-pack/stock",
         redirect: redirectTo("/tasting-pack", { tab: "stock" }),
       },
-      {
-        path: "tasting-pack/production-plans",
-        redirect: redirectTo("/tasting-pack", { tab: "plans" }),
-      },
 
       /* ---------------- 订单与售后 ---------------- */
       {

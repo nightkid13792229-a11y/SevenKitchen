@@ -171,10 +171,6 @@ describe('recipe detail nutrition report regressions', () => {
       resolve(process.cwd(), 'src/utils/supplement-nutrients.ts'),
       'utf-8',
     )
-    const snapshotModalSource = readFileSync(
-      resolve(process.cwd(), 'src/components/RecipeSnapshotModal.vue'),
-      'utf-8',
-    )
 
     // 2026-11-07：详情页的浓度口径收进共享工具，且文案统一成「每公斤食材添加」
     // 2026-11-08：接线也收成 `buildSupplementNutrientRowsFromItems(supplementItems)`
@@ -184,8 +180,6 @@ describe('recipe detail nutrition report regressions', () => {
     )
     expect(nutrientRowsSource).toContain('每公斤食材添加')
     expect(nutrientRowsSource).not.toContain('每kg添加')
-    expect(snapshotModalSource).toContain('每kg食材添加')
-    expect(snapshotModalSource).not.toContain('每kg添加')
   })
 
   it('★ 详情页不再列补剂产品，只列需额外补充的营养素（2026-11-07）', () => {

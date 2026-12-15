@@ -29,7 +29,6 @@ describe('fresh food purchase P2 visual polish and repurchase closed-loop', () =
     const lifeStageFiles = [
       'components/recipe/LifeStageVersionBar.vue',
       'components/recipe/LifeStageVersionSheet.vue',
-      'components/recipe/LifeStageVersionCard.vue',
       'pages/checkout/index.vue',
     ]
     for (const file of lifeStageFiles) {

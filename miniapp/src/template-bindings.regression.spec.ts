@@ -29,9 +29,8 @@ import ts from 'typescript'
  * 而那种情况恰恰是出现次数为 0。
  */
 
-/** 第三方示例代码、构建产物不算我们自己的代码 */
+/** 构建产物不算我们自己的代码 */
 const SKIP_DIRS = [
-  'src/utils/mini _program_3.0.4_release_20250925/',
   'dist/',
   'node_modules/',
 ]

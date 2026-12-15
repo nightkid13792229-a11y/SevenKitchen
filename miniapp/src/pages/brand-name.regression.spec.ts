@@ -7,7 +7,6 @@ const read = (p: string) =>
 
 describe('brand name unification (赛文的食堂)', () => {
   const customerFacingFiles = [
-    'src/mixins/shareMixin.ts',
     'src/pages/login/index.vue',
     'src/pages/home/index.vue',
     'src/pages/favorite-recipes/index.vue',
@@ -19,7 +18,7 @@ describe('brand name unification (赛文的食堂)', () => {
     'src/pages/terms/index.vue',
     'src/pages/diy-sheet/index.vue',
     'src/utils/customer-service.ts',
-    'src/utils/canvas-printer.ts',
+    'src/pages/staff-production/utils/canvas-printer.ts',
   ];
 
   it('uses 赛文的食堂 across customer-facing surfaces', () => {
@@ -43,16 +42,9 @@ describe('brand name unification (赛文的食堂)', () => {
      * wx.openCustomerServiceChat），定制链路却是个例外。
      * 现在统一走企微客服通道，个人微信号不再需要。
      */
-    expect(read('src/pages/custom-recipe/success.vue')).toContain(
-      'CustomerServiceInlineButton',
-    );
     // 2026-10-24：定制专属列表已删除；统一订单页用自己的客服入口
     expect(read('src/pages/orders-list/index.vue')).toContain(
       'CustomerServiceInlineButton',
-    );
-    // 不应再把个人微信号当作客服入口写死在页面上
-    expect(read('src/pages/custom-recipe/success.vue')).not.toContain(
-      "wechatId = ref('SevenKitchen')",
     );
   });
 });

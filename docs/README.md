@@ -35,25 +35,12 @@
 | [knowledge-base/](knowledge-base/README.md) | 知识库治理、来源、证据政策 |
 | [design/](design/) | 设计草案/审核单（不是当前实现说明） |
 | [reports/](reports/README.md) | 脚本/审计新生成的按日期报告 |
-| [_archive/testing/](_archive/testing/) | 历史验收/测试指南（按需） |
 
 ---
 
-## 2. 历史资料（`_archive/`，不维护）
+## 2. 历史资料（已移出主仓）
 
-| 目录 | 内容 |
-|---|---|
-| `_archive/plans/` | 按日期的设计/执行/收尾计划（原 `docs/plans`） |
-| `_archive/superpowers/` | DSH/superpowers 的计划、规格、验收、评审 |
-| `_archive/audits/` | 按日期的代码/算法/UI 审计 |
-| `_archive/reports/` | 按日期的导入、事故复盘、验收报告 |
-| `_archive/handoff/` | 会话/环境交接记录 |
-| `_archive/legacy/` | 2026-11-03 重整前的旧版核心/运维文档 |
-| `_archive/alignment/` | 历史对齐报告 |
-| `_archive/history/` | 更早的阶段收尾记录 |
-
-> 历史资料只在追溯“当时为什么这么做”时翻；**不要按里面的路径/字段/命令直接施工**。
-> 如需引用，在文首标“历史记录，不代表当前实现”。
+2026-12-15 仓库清理时，原 `docs/_archive/`（639 份历史计划、审计、验收、交接和旧版文档）以及历史页面草稿 `mockups/` 已移出代码仓库，避免干扰 AI 检索；完整备份留存在本地 `SevenKitchen-backups/cleanup-20261215/` 及 Git 历史提交中，如需追溯“当时为什么这么做”可随时查阅。
 
 ---
 

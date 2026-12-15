@@ -345,10 +345,6 @@ describe('定制链路 · 成品抵扣已彻底下线（2026-10-20）', () => {
     assertNoCredit('定制 API 类型', read('src/api/custom-recipe.ts'));
   });
 
-  it('已下线的提交成功页也清掉了抵扣块', () => {
-    assertNoCredit('提交成功页', read(`${PAGE_DIR}/success.vue`));
-  });
-
   it('只删抵扣：定制费与交付信息仍在', () => {
     const confirm = read(`${PAGE_DIR}/confirm.vue`);
     const detail = read(`${PAGE_DIR}/order-detail.vue`);

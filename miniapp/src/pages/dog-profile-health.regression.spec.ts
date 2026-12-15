@@ -446,11 +446,6 @@ describe('dog-profile-health · 底部按钮与书签', () => {
     ).not.toContain('health-section__header')
     // 体重（新版卡片式布局，内嵌时不显示多余外层板块头）
     expect(read('WeightManagementSection')).not.toContain('health-section__header')
-    // 饮食：两列清单的数量去掉，"爱吃的 / 不吃的"名字保留（否则两列分不清）
-    const diet = read('DietPreferenceSection')
-    expect(diet).toContain('v-if="!embedded" class="health-section__count"')
-    expect(diet).toContain('>爱吃的<')
-    expect(diet).toContain('>不吃的 / 挑食<')
 
     // 页面确实把这几个组件都标成了内嵌
     const page = readFileSync(

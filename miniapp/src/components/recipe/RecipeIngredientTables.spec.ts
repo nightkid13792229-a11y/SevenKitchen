@@ -29,13 +29,6 @@ describe('两张食材表 · 分成两个组件', () => {
     ),
     'utf-8',
   )
-  const usage = readFileSync(
-    resolve(
-      process.cwd(),
-      'src/components/recipe/RecipeIngredientUsageTable.vue',
-    ),
-    'utf-8',
-  )
 
   it('★ 占比保留两位小数；小于 0.01% 显示 <0.01%，不能舍成 0.00%', () => {
     /**
@@ -60,55 +53,18 @@ describe('两张食材表 · 分成两个组件', () => {
     expect(template).not.toContain('制备方法')
   })
 
-  it('用量表的预处理列允许换行，不把净用量挤出去', () => {
-    expect(usage).toContain('width: 210rpx')
-    expect(usage).toContain('word-break: break-all')
-    expect(usage).toContain('width: 140rpx')
-  });
-
-  it('★ 用量表三列：名称 + 部位 / 状态 / 预处理 + 净用量', () => {
-    expect(usage).toContain('原料名称')
-    expect(usage).toContain('部位 / 状态 / 预处理')
-    expect(usage).toContain('净用量')
-    expect(usage).toContain('item.preparation')
+  it('组件不接受"显示/隐藏列"的开关参数', () => {
+    const propsBlock = stripComments(ratio).slice(
+      ratio.indexOf('defineProps'),
+      ratio.indexOf('</script>'),
+    )
+    expect(propsBlock).not.toMatch(/show[A-Z]/)
+    expect(propsBlock).not.toMatch(/with[A-Z]/)
+    expect(propsBlock).not.toMatch(/columns\??:/)
   })
 
-  it('★ 用量表没有"采购量"列，也不提损耗', () => {
-    /**
-     * 2026-10-18 老板定：只给净用量。
-     *
-     * ⚠️ 断言前必须**剥掉注释** —— 组件里有一段注释在解释
-     * "为什么没有采购量列"，直接搜字符串会被那段注释绊倒。
-     * 要看的是**渲染出来的东西**，不是说明文字。
-     */
-    const rendered = stripComments(usage)
-    expect(rendered).not.toContain('采购量')
-    expect(rendered).not.toContain('损耗')
-    expect(rendered).not.toContain('purchaseG')
-  })
-
-  it('两个组件都不接受"显示/隐藏列"的开关参数', () => {
-    // 一旦有开关，就会出现"某一页漏传导致多一列"
-    for (const source of [ratio, usage]) {
-      const propsBlock = stripComments(source).slice(
-        source.indexOf('defineProps'),
-        source.indexOf('</script>'),
-      )
-      expect(propsBlock).not.toMatch(/show[A-Z]/)
-      expect(propsBlock).not.toMatch(/with[A-Z]/)
-      expect(propsBlock).not.toMatch(/columns\??:/)
-    }
-  })
-
-  it('两张表缺失值都给「—」，不给 0', () => {
+  it('缺失值给「—」，不给 0', () => {
     expect(ratio).toContain("return '—'")
-    expect(usage).toContain("return '—'")
     expect(ratio).not.toMatch(/\?\?\s*0\b/)
-    expect(usage).not.toMatch(/\?\?\s*0\b/)
-  })
-
-  it('用量表给出合计净重', () => {
-    expect(usage).toContain('合计净重')
-    expect(usage).toContain('totalNetG')
   })
 })

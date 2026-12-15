@@ -166,6 +166,7 @@ export interface CustomRecipeOrderDetail {
    */
   orderSource?: string | null
   paymentChannel?: string | null
+  payerAccount?: string | null
   externalPaymentRef?: string | null
   actualPaidAmount?: number | null
   priceOverrideReason?: string | null
@@ -233,10 +234,78 @@ export type OfflineRefundMethod =
 
 /** POST /admin/custom-recipe/orders/:orderId/offline-refund 的请求体 */
 export interface OfflineRefundPayload {
-  /** 实际退给顾客的金额（元），不能超过实收金额 */
+  /** 实际退给顾客的金额（元），取消联动时必须等于剩余可退全额 */
   amount: number
   method: OfflineRefundMethod
+  /** 出账账户（五账户之一），可选 */
+  payerAccount?: string
   /** 转账流水号/说明，可选 */
+  note?: string
+}
+
+export interface CustomRecipeConfirmPaymentPayload {
+  paymentChannel?: 'OFFLINE_WECHAT' | 'OFFLINE_ALIPAY' | 'OTHER'
+  payerAccount?: string
+}
+
+export interface CustomRecipeAdminCancelPreview {
+  cancellable: boolean
+  lockReason: string | null
+  scenario:
+    | 'NO_REFUND'
+    | 'WECHAT_REFUND'
+    | 'ALREADY_REFUNDED'
+    | 'OFFLINE_REFUND'
+    | 'BLOCKED'
+  paidAmount: number
+  refundedAmount: number
+  remainingRefundAmount: number
+  hasPendingRefund: boolean
+  blockReason: string | null
+  defaultRefundMethod: string | null
+  defaultPayerAccount: string | null
+}
+
+export interface CustomRecipeAdminCancelPayload {
+  reason: string
+  offlineRefundMethod?: 'WECHAT' | 'ALIPAY' | 'BANK' | 'CASH' | 'OTHER'
+  offlineRefundPayerAccount?: string
+}
+
+export interface CustomRecipeAdminCancelResult {
+  orderId: string
+  outcome: 'CANCELLED' | 'REFUND_PROCESSING'
+  status: string
+  refundedAmount: number
+  message: string
+}
+
+export interface CustomRecipeStandaloneOfflineRefundItem {
+  id: string
+  amount: number
+  refundedAt: string
+  method: string
+  payerAccount: string | null
+  note: string | null
+  createdById: string
+  createdAt: string
+  voidedAt: string | null
+  voidReason: string | null
+}
+
+export interface CustomRecipeStandaloneOfflineRefundList {
+  orderId: string
+  paidAmount: number
+  totalRefunded: number
+  remaining: number
+  items: CustomRecipeStandaloneOfflineRefundItem[]
+}
+
+export interface RegisterStandaloneOfflineRefundPayload {
+  amount: number
+  method: 'WECHAT' | 'ALIPAY' | 'BANK' | 'CASH' | 'OTHER'
+  payerAccount: string
+  refundedAt?: string
   note?: string
 }
 
@@ -956,9 +1025,53 @@ export const customRecipeApi = {
       `${BASE}/orders/${orderId}/deliveries`,
     ),
 
-  /** 确认收款（日常操作，客服/员工可用） */
-  confirmPayment: (orderId: string) =>
-    api.patch(`${BASE}/orders/${orderId}/confirm-payment`),
+  /** 确认收款（仅管理员；支持选线下收款渠道与入账账户） */
+  confirmPayment: (
+    orderId: string,
+    payload?: CustomRecipeConfirmPaymentPayload,
+  ) => api.patch(`${BASE}/orders/${orderId}/confirm-payment`, payload ?? {}),
+
+  /** 管理员取消预检 */
+  getCancelPreview: (orderId: string) =>
+    api.get<CustomRecipeAdminCancelPreview>(
+      `${BASE}/orders/${orderId}/cancel-preview`,
+    ),
+
+  /** 管理员统一取消（含四场景退款联动） */
+  adminCancelOrder: (
+    orderId: string,
+    payload: CustomRecipeAdminCancelPayload,
+  ) =>
+    api.post<CustomRecipeAdminCancelResult>(
+      `${BASE}/orders/${orderId}/cancel`,
+      payload,
+    ),
+
+  /** 2A：查询定制单独立线下退款明细（仅记账 · 不改订单状态） */
+  listStandaloneOfflineRefunds: (orderId: string) =>
+    api.get<CustomRecipeStandaloneOfflineRefundList>(
+      `${BASE}/orders/${orderId}/offline-refunds`,
+    ),
+
+  /** 2A：登记定制单独立线下退款（仅记账 · 不改订单状态） */
+  registerStandaloneOfflineRefund: (
+    orderId: string,
+    payload: RegisterStandaloneOfflineRefundPayload,
+  ) =>
+    api.post<CustomRecipeStandaloneOfflineRefundItem>(
+      `${BASE}/orders/${orderId}/offline-refunds`,
+      payload,
+    ),
+
+  /** 2A：作废一条独立线下退款登记 */
+  voidStandaloneOfflineRefund: (
+    orderId: string,
+    refundId: string,
+    reason: string,
+  ) =>
+    api.post(`${BASE}/orders/${orderId}/offline-refunds/${refundId}/void`, {
+      reason,
+    }),
 
   /** 付款后档案同步失败时重试（2026-10-19） */
   syncHealth: (orderId: string) =>

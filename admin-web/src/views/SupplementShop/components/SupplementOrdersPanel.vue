@@ -33,6 +33,14 @@
             {{ current.openAftersaleLabel || '售后中' }}
           </el-tag>
           <el-tag
+            v-if="current && isRefundProcessing(current)"
+            type="warning"
+            size="small"
+            effect="dark"
+          >
+            退款处理中 · 到账后自动取消
+          </el-tag>
+          <el-tag
             v-if="current?.refundStatus === 'SUCCESS'"
             type="danger"
             size="small"
@@ -73,6 +81,7 @@
               v-if="['PAID', 'PACKING'].includes(current.status)"
               type="primary"
               size="small"
+              :disabled="isRefundProcessing(current)"
               @click="openPack(current)"
             >
               分装工单
@@ -81,6 +90,7 @@
               v-if="current.status === 'PACKED'"
               type="primary"
               size="small"
+              :disabled="isRefundProcessing(current)"
               @click="openShip(current)"
             >
               发货
@@ -129,6 +139,7 @@
               type="danger"
               plain
               size="small"
+              :disabled="isRefundProcessing(current)"
               @click="handleCancel(current)"
             >
               {{ current.status === 'PAID' ? '取消并退款' : '取消' }}
@@ -279,6 +290,14 @@
               >
                 {{ row.openAftersaleLabel || '售后中' }}
               </el-tag>
+              <el-tag
+                v-if="isRefundProcessing(row)"
+                type="warning"
+                size="small"
+                effect="dark"
+              >
+                退款处理中
+              </el-tag>
               <!-- 已发货订单退款成功后，履约状态仍是已发货，这里补一个「已退款」 -->
               <el-tag
                 v-if="row.refundStatus === 'SUCCESS'"
@@ -345,6 +364,7 @@
               link
               type="primary"
               size="small"
+              :disabled="isRefundProcessing(row)"
               @click="openPack(row)"
             >
               分装工单
@@ -363,6 +383,7 @@
               link
               type="primary"
               size="small"
+              :disabled="isRefundProcessing(row)"
               @click="openShip(row)"
             >
               发货
@@ -392,6 +413,7 @@
               link
               type="danger"
               size="small"
+              :disabled="isRefundProcessing(row)"
               @click="handleCancel(row)"
             >
               {{ row.status === 'PAID' ? '取消并退款' : '取消' }}
@@ -725,6 +747,72 @@
         </el-table>
       </template>
     </el-drawer>
+
+    <!-- 确认收款弹窗（4A：记录线下收款渠道与入账账户） -->
+    <el-dialog
+      v-model="confirmPaymentVisible"
+      title="确认收款（线下）"
+      width="460px"
+      :close-on-click-modal="false"
+    >
+      <el-alert
+        v-if="confirmPaymentTarget"
+        :title="`确认已收到「${confirmPaymentTarget.orderNo}」的 ¥${confirmPaymentTarget.amountTotal.toFixed(2)}？确认后即可开始分装。`"
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 14px"
+      />
+      <el-form label-width="90px">
+        <el-form-item label="收款渠道" required>
+          <el-select v-model="confirmPaymentForm.paymentMethod" style="width: 100%">
+            <el-option
+              v-for="opt in OFFLINE_PAYMENT_CHANNEL_OPTIONS"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="入账账户" required>
+          <el-select v-model="confirmPaymentForm.payerAccount" style="width: 100%">
+            <el-option
+              v-for="acc in FINANCE_ACCOUNTS"
+              :key="acc.code"
+              :label="acc.label"
+              :value="acc.code"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="收款备注">
+          <el-input
+            v-model="confirmPaymentForm.note"
+            maxlength="120"
+            placeholder="可选，例如转账流水号"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="confirmPaymentVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="submitting"
+          @click="submitConfirmPayment"
+        >
+          确认收款
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 统一取消弹窗（方案 A，支持四场景与 PAID 线下退款联动取消） -->
+    <CancelDialog
+      v-model="cancelDialogVisible"
+      :order-id="cancelTarget?.orderNo"
+      :preview="cancelPreview"
+      :order-meta="cancelOrderMeta"
+      :submitting="cancelSubmitting"
+      @submit="submitCancelOrder"
+    />
   </div>
 </template>
 
@@ -742,6 +830,14 @@ import {
   type IngredientPhysicalFormCode,
   type SupplementOrder,
 } from '@/api/supplementShop';
+import type { AdminCancelPreview, AdminCancelRequest } from '@/api/orders';
+import CancelDialog, { type CancelDialogOrderMeta } from '@/views/Orders/components/CancelDialog.vue';
+import {
+  DEFAULT_FINANCE_ACCOUNT,
+  FINANCE_ACCOUNTS,
+  OFFLINE_PAYMENT_CHANNEL_OPTIONS,
+  type OfflinePaymentChannel,
+} from '@/constants/financeAccounts';
 
 interface PackRow {
   itemId: string;
@@ -840,6 +936,40 @@ const aftersaleForm = ref<{
   amount: undefined,
 });
 const detailVisible = ref(false);
+const confirmPaymentVisible = ref(false);
+const confirmPaymentTarget = ref<SupplementOrder | null>(null);
+const confirmPaymentForm = ref<{
+  paymentMethod: OfflinePaymentChannel;
+  payerAccount: string;
+  note: string;
+}>({
+  paymentMethod: 'OFFLINE_WECHAT',
+  payerAccount: DEFAULT_FINANCE_ACCOUNT,
+  note: '',
+});
+
+const cancelDialogVisible = ref(false);
+const cancelSubmitting = ref(false);
+const cancelTarget = ref<SupplementOrder | null>(null);
+const cancelPreview = ref<AdminCancelPreview | null>(null);
+
+const cancelOrderMeta = computed<CancelDialogOrderMeta | null>(() => {
+  const order = cancelTarget.value;
+  if (!order) return null;
+  return {
+    orderNo: order.orderNo,
+    typeLabel: '补剂订单',
+    customerName: order.receiverName || '顾客',
+    dogName: order.dogName || undefined,
+    statusLabel: SUPPLEMENT_ORDER_STATUS_LABELS[order.status] || order.status,
+  };
+});
+
+function isRefundProcessing(order: SupplementOrder | null | undefined): boolean {
+  if (!order) return false;
+  const status = String(order.refundStatus || '').toUpperCase();
+  return status === 'PENDING' || status === 'PROCESSING';
+}
 
 async function loadOrders() {
   loading.value = true;
@@ -903,7 +1033,10 @@ function formatTime(value: string): string {
 
 function formatPaymentMethod(method: string | null): string {
   if (method === 'WECHAT_PAY') return '微信支付';
-  if (method === 'MANUAL') return '人工确认收款';
+  if (method === 'OFFLINE_WECHAT') return '线下微信收款';
+  if (method === 'OFFLINE_ALIPAY') return '线下支付宝收款';
+  if (method === 'OTHER') return '其他线下收款';
+  if (method === 'MANUAL') return '人工确认收款（历史）';
   if (method === 'RESHIP') return '免费补发（无需付款）';
   return method || '—';
 }
@@ -1107,41 +1240,71 @@ async function submitShip() {
   }
 }
 
-async function handleConfirmPayment(order: SupplementOrder) {
-  try {
-    await ElMessageBox.confirm(
-      `确认已收到「${order.orderNo}」的 ${order.amountTotal.toFixed(2)} 元？确认后即可开始分装。`,
-      '确认收款',
-      { type: 'warning', confirmButtonText: '确认收款', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
+function handleConfirmPayment(order: SupplementOrder) {
+  confirmPaymentTarget.value = order;
+  confirmPaymentForm.value = {
+    paymentMethod: 'OFFLINE_WECHAT',
+    payerAccount: order.payerAccount || DEFAULT_FINANCE_ACCOUNT,
+    note: '',
+  };
+  confirmPaymentVisible.value = true;
+}
 
-  await supplementOrderApi.confirmPayment(order.id, {});
-  ElMessage.success('已确认收款');
-  await loadAll();
+async function submitConfirmPayment() {
+  if (!confirmPaymentTarget.value || submitting.value) return;
+  submitting.value = true;
+  try {
+    await supplementOrderApi.confirmPayment(confirmPaymentTarget.value.id, {
+      paymentMethod: confirmPaymentForm.value.paymentMethod,
+      payerAccount: confirmPaymentForm.value.payerAccount,
+      note: confirmPaymentForm.value.note.trim() || undefined,
+    });
+    confirmPaymentVisible.value = false;
+    ElMessage.success('已确认收款');
+    await loadAll();
+  } finally {
+    submitting.value = false;
+  }
 }
 
 async function handleCancel(order: SupplementOrder) {
-  const isPaid = order.status === 'PAID';
   try {
-    const { value } = await ElMessageBox.prompt(
-      isPaid
-        ? '已付款订单会发起全额退款；退款成功后才取消订单。请填写原因'
-        : '请填写取消原因',
-      isPaid ? '取消并退款' : '取消订单',
-      {
-        inputPlaceholder: '例如：用户改需求',
-        confirmButtonText: isPaid ? '发起退款' : '确认取消',
-        cancelButtonText: '返回',
-      },
+    const preview = await supplementOrderApi.getCancelPreview(order.id);
+    if (!preview.cancellable) {
+      ElMessage.warning(
+        preview.blockReason || preview.lockReason || '当前补剂订单不可取消',
+      );
+      return;
+    }
+    cancelTarget.value = order;
+    cancelPreview.value = preview;
+    cancelDialogVisible.value = true;
+  } catch (error: any) {
+    ElMessage.error(error?.message || '获取取消预检失败');
+  }
+}
+
+async function submitCancelOrder(payload: AdminCancelRequest) {
+  if (!cancelTarget.value || cancelSubmitting.value) return;
+  cancelSubmitting.value = true;
+  try {
+    const result = await supplementOrderApi.cancel(
+      cancelTarget.value.id,
+      payload,
     );
-    await supplementOrderApi.cancel(order.id, { reason: value });
-    ElMessage.success(isPaid ? '退款已发起' : '订单已取消');
+    cancelDialogVisible.value = false;
+    if (result?.outcome === 'REFUND_PROCESSING') {
+      ElMessage.warning(
+        result.message || '退款已发起，微信处理中；到账后订单将自动取消',
+      );
+    } else {
+      ElMessage.success(result?.message || '订单已取消');
+    }
     await loadAll();
-  } catch {
-    /* 用户取消操作 */
+  } catch (error: any) {
+    ElMessage.error(error?.message || '取消订单失败');
+  } finally {
+    cancelSubmitting.value = false;
   }
 }
 

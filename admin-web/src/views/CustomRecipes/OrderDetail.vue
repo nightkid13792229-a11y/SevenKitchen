@@ -972,6 +972,87 @@
             这是手工退款登记，系统没有调用微信退款；如对金额有疑问请核对线下转账记录。
           </p>
         </div>
+
+        <!-- 2A：独立线下退款明细（仅记账 · 不改订单状态） -->
+        <div
+          v-if="showStandaloneOfflineRefundBlock"
+          class="refund-sub-block"
+        >
+          <div class="refund-sub-block__header">
+            <div class="refund-sub-block__title">
+              线下退款明细（仅记账 · 不改订单状态）
+            </div>
+            <el-button
+              v-if="canRegisterStandaloneOfflineRefund"
+              size="small"
+              type="warning"
+              plain
+              @click="openStandaloneRefundDialog"
+            >
+              登记线下退款（仅记账）
+            </el-button>
+          </div>
+          <div v-if="standaloneOfflineRefunds" class="finance-grid">
+            <div class="finance-cell">
+              <span class="kv-label">累计已退</span>
+              <span class="finance-amount finance-amount--danger">
+                ¥{{ formatMoney(standaloneOfflineRefunds.totalRefunded) }}
+              </span>
+            </div>
+            <div class="finance-cell">
+              <span class="kv-label">剩余可退</span>
+              <span class="kv-value">
+                ¥{{ formatMoney(standaloneOfflineRefunds.remaining) }}
+              </span>
+            </div>
+          </div>
+          <el-table
+            v-if="standaloneOfflineRefunds?.items?.length"
+            :data="standaloneOfflineRefunds.items"
+            border
+            size="small"
+            style="margin-top: 8px"
+          >
+            <el-table-column label="金额" width="95">
+              <template #default="{ row }">¥{{ formatMoney(row.amount) }}</template>
+            </el-table-column>
+            <el-table-column label="方式" width="100">
+              <template #default="{ row }">
+                {{ unifiedOfflineRefundMethodLabel(row.method) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="出账账户" width="105">
+              <template #default="{ row }">
+                {{ financeAccountLabel(row.payerAccount) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="备注 / 状态" min-width="140">
+              <template #default="{ row }">
+                <span v-if="row.voidedAt" class="muted">
+                  已作废（{{ row.voidReason || '无原因' }}）
+                </span>
+                <span v-else>{{ row.note || '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="76" align="center">
+              <template #default="{ row }">
+                <el-button
+                  v-if="isAdmin && !row.voidedAt"
+                  link
+                  type="danger"
+                  size="small"
+                  @click="handleVoidStandaloneRefund(row)"
+                >
+                  作废
+                </el-button>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
+          </el-table>
+          <p v-else class="offline-refund-tip">
+            锁死阶段不支持直接取消；若与顾客协商了线下退款，可点右上角「登记线下退款（仅记账）」记录进账本，订单状态保持不变。
+          </p>
+        </div>
       </div>
     </div>
 
@@ -1000,10 +1081,18 @@
           v-if="canCancelOrder"
           type="danger"
           plain
+          :disabled="isRefundProcessing"
           @click="cancelOrder"
         >
           {{ cancelOrderLabel }}
         </el-button>
+
+        <span
+          v-if="isLockedForCancel"
+          class="footer-closed-note"
+        >
+          已进入制作/交付锁死阶段，不可直接取消
+        </span>
 
         <el-button
           v-if="canManualRefund"
@@ -1018,7 +1107,7 @@
 
       <div class="footer-right">
         <el-button
-          v-if="order.status === 'PENDING_PAYMENT'"
+          v-if="isAdmin && order.status === 'PENDING_PAYMENT'"
           type="success"
           @click="confirmPayment"
         >
@@ -1029,10 +1118,10 @@
           v-else-if="canDeliver && !isDeliveredOrCompleted && order.dog?.id"
           type="primary"
           :loading="openingDesigner"
-          :disabled="!canStartDesign || openingDesigner"
+          :disabled="!canStartDesign || openingDesigner || isRefundProcessing"
           @click="openInDesigner"
         >
-          {{ footerDesignCtaLabel }}
+          {{ isRefundProcessing ? '退款处理中（不可开始）' : footerDesignCtaLabel }}
         </el-button>
 
         <template v-else-if="isDeliveredOrCompleted">
@@ -1070,7 +1159,7 @@
       @close="imagePreviewVisible = false"
     />
 
-    <!-- 线下退款并取消弹窗 -->
+    <!-- 线下退款并取消弹窗（3A：剩余全额只读 + 方案 A 勾选确认） -->
     <el-dialog
       v-model="offlineRefundDialogVisible"
       title="线下退款并取消"
@@ -1082,7 +1171,7 @@
         :closable="false"
         show-icon
         title="这是手工退款，不会调用微信退款"
-        description="仅在顾客提出退款时使用：请先在线下（微信/支付宝/现金）把款退给顾客，再在这里登记。登记后订单会变为「已取消」并释放当天接单名额。"
+        description="仅在顾客提出退款时使用：请先在线下（微信/支付宝/现金）把剩余全额退给顾客，再在这里登记。登记后订单会变为「已取消」并释放当天接单名额。"
       />
 
       <el-form label-width="90px" class="offline-refund-form">
@@ -1094,9 +1183,10 @@
               :max="offlineRefundCap"
               :precision="2"
               :step="10"
+              :disabled="true"
             />
             <span class="offline-refund-cap">
-              最多可退实收 ¥{{ offlineRefundCap.toFixed(2) }}
+              取消联动强制退剩余全额 ¥{{ offlineRefundCap.toFixed(2) }}（不可改小）
             </span>
           </div>
         </el-form-item>
@@ -1110,6 +1200,16 @@
             />
           </el-select>
         </el-form-item>
+        <el-form-item label="出账账户">
+          <el-select v-model="offlineRefundForm.payerAccount" placeholder="请选择出账账户">
+            <el-option
+              v-for="acc in FINANCE_ACCOUNTS"
+              :key="acc.code"
+              :label="acc.label"
+              :value="acc.code"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="备注">
           <el-input
             v-model="offlineRefundForm.note"
@@ -1118,6 +1218,11 @@
             placeholder="例如：微信转账退回，流水号 xxx（可选）"
           />
         </el-form-item>
+        <el-form-item label-width="0">
+          <el-checkbox v-model="offlineRefundConfirmed">
+            我已核对订单与狗狗信息，确认线下已退回 ¥{{ offlineRefundForm.amount.toFixed(2) }} 并取消此单
+          </el-checkbox>
+        </el-form-item>
       </el-form>
 
       <template #footer>
@@ -1125,12 +1230,139 @@
         <el-button
           type="danger"
           :loading="offlineRefunding"
+          :disabled="!offlineRefundConfirmed || offlineRefunding"
           @click="submitOfflineRefund"
         >
           确认已线下退款并取消
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 管理员确认线下收款弹窗 -->
+    <el-dialog
+      v-model="confirmPaymentDialogVisible"
+      title="确认收款（线下）"
+      width="460px"
+      :close-on-click-modal="false"
+    >
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="确认后订单将转为已付款，并按所选渠道与账户记入财务账本。"
+        style="margin-bottom: 14px"
+      />
+      <el-form label-width="90px">
+        <el-form-item label="收款渠道" required>
+          <el-select v-model="confirmPaymentForm.paymentChannel" style="width: 100%">
+            <el-option
+              v-for="opt in OFFLINE_PAYMENT_CHANNEL_OPTIONS"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="入账账户" required>
+          <el-select v-model="confirmPaymentForm.payerAccount" style="width: 100%">
+            <el-option
+              v-for="acc in FINANCE_ACCOUNTS"
+              :key="acc.code"
+              :label="acc.label"
+              :value="acc.code"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="confirmPaymentDialogVisible = false">取消</el-button>
+        <el-button
+          type="success"
+          :loading="confirmingPayment"
+          @click="submitConfirmPayment"
+        >
+          确认已收款
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 2A：登记独立线下退款弹窗（仅记账 · 不改订单状态） -->
+    <el-dialog
+      v-model="standaloneRefundDialogVisible"
+      title="登记线下退款（仅记账）"
+      width="500px"
+      :close-on-click-modal="false"
+    >
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="仅记入线下退款流水，不会取消订单或改变当前进度。"
+        style="margin-bottom: 14px"
+      />
+      <el-form label-width="90px">
+        <el-form-item label="退款金额" required>
+          <el-input-number
+            v-model="standaloneRefundForm.amount"
+            :min="0.01"
+            :max="standaloneRefundMax"
+            :precision="2"
+            :step="10"
+          />
+          <span class="offline-refund-cap" style="margin-left: 8px">
+            剩余可退 ¥{{ standaloneRefundMax.toFixed(2) }}
+          </span>
+        </el-form-item>
+        <el-form-item label="退款方式" required>
+          <el-select v-model="standaloneRefundForm.method" style="width: 100%">
+            <el-option
+              v-for="opt in UNIFIED_OFFLINE_REFUND_METHOD_OPTIONS"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="出账账户" required>
+          <el-select v-model="standaloneRefundForm.payerAccount" style="width: 100%">
+            <el-option
+              v-for="acc in FINANCE_ACCOUNTS"
+              :key="acc.code"
+              :label="acc.label"
+              :value="acc.code"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input
+            v-model="standaloneRefundForm.note"
+            maxlength="200"
+            show-word-limit
+            placeholder="例如：协商退差价，微信转账退回"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="standaloneRefundDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="standaloneRefunding"
+          @click="submitStandaloneRefund"
+        >
+          确认登记
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 统一取消弹窗（线上单 / 待付款单 / 0 元赠送单，方案 A） -->
+    <CancelDialog
+      v-model="cancelDialogVisible"
+      :order-id="order?.orderId"
+      :preview="cancelPreview"
+      :order-meta="cancelOrderMeta"
+      :submitting="cancelSubmitting"
+      @submit="handleUnifiedCancelSubmit"
+    />
 
     <!-- 代客发起调整弹窗 -->
     <el-dialog
@@ -1181,14 +1413,29 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { Document } from '@element-plus/icons-vue';
 import {
   customRecipeApi,
+  type CustomRecipeAdminCancelPreview,
   type CustomRecipeAttachment,
   type CustomRecipeCandidate,
   type CustomRecipeDeliveredRecipeItem,
   type CustomRecipeDeliveryHistoryItem,
   type CustomRecipeOpenAftersaleSummary,
   type CustomRecipeOrderDetail,
+  type CustomRecipeStandaloneOfflineRefundItem,
+  type CustomRecipeStandaloneOfflineRefundList,
   type OfflineRefundMethod,
 } from '@/api/customRecipe';
+import type { AdminCancelRequest } from '@/api/orders';
+import CancelDialog, { type CancelDialogOrderMeta } from '@/views/Orders/components/CancelDialog.vue';
+import {
+  DEFAULT_FINANCE_ACCOUNT,
+  FINANCE_ACCOUNTS,
+  OFFLINE_PAYMENT_CHANNEL_OPTIONS,
+  UNIFIED_OFFLINE_REFUND_METHOD_OPTIONS,
+  financeAccountLabel,
+  unifiedOfflineRefundMethodLabel,
+  type OfflinePaymentChannel,
+  type UnifiedOfflineRefundMethod,
+} from '@/constants/financeAccounts';
 import { dogApi } from '@/api/dogs';
 import { orderRecipeDesignApi } from '@/api/orderRecipeDesign';
 import { recipeDesignerApi } from '@/api/recipeDesigner';
@@ -1208,6 +1455,7 @@ import {
   getCustomRecipePaymentChannelText,
   getCustomRecipeRefundStatusText,
   isBatchRecipeSelectable as canSelectBatchRecipe,
+  isCustomRecipeLockedStatus,
   isCustomRecipeRedelivery,
   isCustomRecipeRefundSucceeded,
   isMultiRecipeOrderQuantity,
@@ -1257,13 +1505,45 @@ const openingDesigner = ref(false);
 const manualRefunding = ref(false);
 const offlineRefunding = ref(false);
 const offlineRefundDialogVisible = ref(false);
+const offlineRefundConfirmed = ref(false);
 const offlineRefundForm = ref<{
   amount: number;
   method: string;
+  payerAccount: string;
   note: string;
 }>({
   amount: 0,
   method: 'OFFLINE_WECHAT',
+  payerAccount: DEFAULT_FINANCE_ACCOUNT,
+  note: '',
+});
+
+const confirmPaymentDialogVisible = ref(false);
+const confirmingPayment = ref(false);
+const confirmPaymentForm = ref<{
+  paymentChannel: OfflinePaymentChannel;
+  payerAccount: string;
+}>({
+  paymentChannel: 'OFFLINE_WECHAT',
+  payerAccount: DEFAULT_FINANCE_ACCOUNT,
+});
+
+const cancelDialogVisible = ref(false);
+const cancelSubmitting = ref(false);
+const cancelPreview = ref<CustomRecipeAdminCancelPreview | null>(null);
+
+const standaloneOfflineRefunds = ref<CustomRecipeStandaloneOfflineRefundList | null>(null);
+const standaloneRefundDialogVisible = ref(false);
+const standaloneRefunding = ref(false);
+const standaloneRefundForm = ref<{
+  amount: number;
+  method: UnifiedOfflineRefundMethod;
+  payerAccount: string;
+  note: string;
+}>({
+  amount: 0,
+  method: 'WECHAT',
+  payerAccount: DEFAULT_FINANCE_ACCOUNT,
   note: '',
 });
 
@@ -1582,9 +1862,19 @@ const canOfflineRefund = computed(
     }),
 );
 
+const isRefundProcessing = computed(() =>
+  ['PENDING', 'PROCESSING'].includes(
+    String(order.value?.refundStatus || '').toUpperCase(),
+  ),
+);
+
+const isLockedForCancel = computed(() =>
+  isCustomRecipeLockedStatus(order.value?.status),
+);
+
 const isCancellableStatus = computed(() => {
   const status = String(order.value?.status || '');
-  return Boolean(status) && !['DELIVERED', 'COMPLETED', 'CANCELLED'].includes(status);
+  return status === 'PENDING_PAYMENT' || status === 'PAID';
 });
 
 const cancelOrderLabel = computed(() =>
@@ -1600,6 +1890,39 @@ const canCancelOrder = computed(
       offlineRefundCap.value,
     ),
 );
+
+const standaloneRefundMax = computed(() => {
+  const remain = Number(standaloneOfflineRefunds.value?.remaining);
+  if (Number.isFinite(remain) && remain >= 0) return remain;
+  return offlineRefundCap.value;
+});
+
+const canRegisterStandaloneOfflineRefund = computed(
+  () =>
+    isAdmin.value &&
+    isOfflinePaidOrder.value &&
+    isLockedForCancel.value &&
+    !isZeroAmountGiftOrder.value &&
+    standaloneRefundMax.value > 0,
+);
+
+const showStandaloneOfflineRefundBlock = computed(
+  () =>
+    canRegisterStandaloneOfflineRefund.value ||
+    (standaloneOfflineRefunds.value?.items?.length ?? 0) > 0,
+);
+
+const cancelOrderMeta = computed<CancelDialogOrderMeta | null>(() => {
+  if (!order.value) return null;
+  return {
+    orderNo: order.value.orderId,
+    typeLabel: '食谱定制',
+    customerName:
+      order.value.customer?.nickname || order.value.customer?.phone || '顾客',
+    dogName: order.value.dog?.name || undefined,
+    statusLabel: statusText.value || String(order.value.status || ''),
+  };
+});
 
 const canReorderAssisted = computed(
   () =>
@@ -2006,6 +2329,16 @@ const loadOrderDetail = async (silent = false) => {
       candidates.value = [];
       selectedCandidateId.value = '';
     }
+    if (isAdmin.value && order.value?.paymentConfirmedAt) {
+      try {
+        standaloneOfflineRefunds.value =
+          await customRecipeApi.listStandaloneOfflineRefunds(props.orderId);
+      } catch {
+        standaloneOfflineRefunds.value = null;
+      }
+    } else {
+      standaloneOfflineRefunds.value = null;
+    }
   } catch (error) {
     if (!silent) {
       toastApiError(error, '加载订单详情失败', (message) => ElMessage.error(message));
@@ -2047,15 +2380,31 @@ const goToAftersaleCenter = () => {
   });
 };
 
-const confirmPayment = async () => {
+const confirmPayment = () => {
+  if (!order.value) return;
+  confirmPaymentForm.value = {
+    paymentChannel: 'OFFLINE_WECHAT',
+    payerAccount: order.value.payerAccount || DEFAULT_FINANCE_ACCOUNT,
+  };
+  confirmPaymentDialogVisible.value = true;
+};
+
+const submitConfirmPayment = async () => {
+  if (!order.value || confirmingPayment.value) return;
+  confirmingPayment.value = true;
   try {
-    await ElMessageBox.confirm('确认该订单已付款？', '确认付款');
-    await customRecipeApi.confirmPayment(order.value!.orderId);
+    await customRecipeApi.confirmPayment(order.value.orderId, {
+      paymentChannel: confirmPaymentForm.value.paymentChannel,
+      payerAccount: confirmPaymentForm.value.payerAccount,
+    });
+    confirmPaymentDialogVisible.value = false;
     ElMessage.success('付款已确认');
     emit('refresh');
     await loadOrderDetail();
   } catch (error) {
     toastApiError(error, '确认付款失败', (message) => ElMessage.error(message));
+  } finally {
+    confirmingPayment.value = false;
   }
 };
 
@@ -2121,28 +2470,146 @@ const cancelOrder = async () => {
     return;
   }
 
-  try {
-    const { value } = await ElMessageBox.prompt(
-      order.value!.status === 'PENDING_PAYMENT'
-        ? '取消该订单？未付款的订单会释放当天名额。'
-        : isZeroAmountGiftOrder.value
-          ? '取消这张 0 元赠送单？没有款可退，不会调用微信退款；取消后会释放当天名额。'
-          : '取消该订单？系统会立即发起微信原路退款（退款失败则不会取消），并释放当天名额。',
-      isZeroAmountGiftOrder.value ? '取消赠送订单' : '取消订单',
-      {
-        confirmButtonText: '确认取消',
-        cancelButtonText: '再想想',
-        inputPlaceholder: '取消原因（会记录在订单里）',
-        inputValue: '客服取消',
-      },
-    );
+  if (isZeroAmountGiftOrder.value) {
+    try {
+      const { value } = await ElMessageBox.prompt(
+        '取消这张 0 元赠送单？没有款可退，不会调用微信退款；取消后会释放当天名额。',
+        '取消赠送订单',
+        {
+          confirmButtonText: '确认取消',
+          cancelButtonText: '再想想',
+          inputPlaceholder: '取消原因（会记录在订单里）',
+          inputValue: '客服取消',
+        },
+      );
+      await customRecipeApi.adminCancelOrder(order.value!.orderId, {
+        reason: value || '客服取消',
+      });
+      ElMessage.success('订单已取消');
+      emit('refresh');
+      await loadOrderDetail();
+    } catch (error) {
+      toastApiError(error, '取消失败', (message) => ElMessage.error(message));
+    }
+    return;
+  }
 
-    await customRecipeApi.updateStatus(order.value!.orderId, 'CANCELLED', value || '客服取消');
-    ElMessage.success('订单已取消');
+  try {
+    const preview = await customRecipeApi.getCancelPreview(order.value!.orderId);
+    if (!preview.cancellable) {
+      ElMessage.warning(
+        preview.blockReason || preview.lockReason || '当前订单状态不可取消',
+      );
+      return;
+    }
+    cancelPreview.value = preview;
+    cancelDialogVisible.value = true;
+  } catch (error) {
+    toastApiError(error, '获取取消预检失败', (message) =>
+      ElMessage.error(message),
+    );
+  }
+};
+
+const handleUnifiedCancelSubmit = async (payload: AdminCancelRequest) => {
+  if (!order.value || cancelSubmitting.value) return;
+  cancelSubmitting.value = true;
+  try {
+    const result = await customRecipeApi.adminCancelOrder(
+      order.value.orderId,
+      payload,
+    );
+    cancelDialogVisible.value = false;
+    if (result?.outcome === 'REFUND_PROCESSING') {
+      ElMessage.warning(
+        result.message || '退款已发起，微信处理中；到账后订单将自动取消',
+      );
+    } else {
+      ElMessage.success(result?.message || '订单已取消');
+    }
     emit('refresh');
     await loadOrderDetail();
   } catch (error) {
     toastApiError(error, '取消失败', (message) => ElMessage.error(message));
+  } finally {
+    cancelSubmitting.value = false;
+  }
+};
+
+const openStandaloneRefundDialog = () => {
+  standaloneRefundForm.value = {
+    amount: Math.min(standaloneRefundMax.value, offlineRefundCap.value),
+    method: 'WECHAT',
+    payerAccount: order.value?.payerAccount || DEFAULT_FINANCE_ACCOUNT,
+    note: '',
+  };
+  standaloneRefundDialogVisible.value = true;
+};
+
+const submitStandaloneRefund = async () => {
+  if (!order.value || standaloneRefunding.value) return;
+  const amount = Number(standaloneRefundForm.value.amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    ElMessage.warning('退款金额必须大于 0');
+    return;
+  }
+  if (amount > standaloneRefundMax.value) {
+    ElMessage.warning(
+      `退款金额不能超过剩余可退金额 ¥${standaloneRefundMax.value.toFixed(2)}`,
+    );
+    return;
+  }
+  standaloneRefunding.value = true;
+  try {
+    await customRecipeApi.registerStandaloneOfflineRefund(order.value.orderId, {
+      amount,
+      method: standaloneRefundForm.value.method,
+      payerAccount: standaloneRefundForm.value.payerAccount,
+      note: standaloneRefundForm.value.note.trim() || undefined,
+    });
+    standaloneRefundDialogVisible.value = false;
+    ElMessage.success(`已登记线下退款 ¥${amount.toFixed(2)}（仅记账）`);
+    emit('refresh');
+    await loadOrderDetail();
+  } catch (error) {
+    toastApiError(error, '登记线下退款失败', (message) =>
+      ElMessage.error(message),
+    );
+  } finally {
+    standaloneRefunding.value = false;
+  }
+};
+
+const handleVoidStandaloneRefund = async (
+  item: CustomRecipeStandaloneOfflineRefundItem,
+) => {
+  if (!order.value) return;
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `确认作废这笔 ¥${formatMoney(item.amount)} 的线下退款记录？`,
+      '作废线下退款记录',
+      {
+        confirmButtonText: '确认作废',
+        cancelButtonText: '取消',
+        inputPlaceholder: '请填写作废原因（必填）',
+      },
+    );
+    const reason = String(value || '').trim();
+    if (!reason) {
+      ElMessage.warning('请填写作废原因');
+      return;
+    }
+    await customRecipeApi.voidStandaloneOfflineRefund(
+      order.value.orderId,
+      item.id,
+      reason,
+    );
+    ElMessage.success('已作废该条线下退款记录');
+    emit('refresh');
+    await loadOrderDetail();
+  } catch (error) {
+    if (isUserCancel(error)) return;
+    toastApiError(error, '作废失败', (message) => ElMessage.error(message));
   }
 };
 
@@ -2155,9 +2622,11 @@ const resolveDefaultOfflineRefundMethod = (): string => {
 };
 
 const openOfflineRefundDialog = () => {
+  offlineRefundConfirmed.value = false;
   offlineRefundForm.value = {
     amount: offlineRefundCap.value,
     method: resolveDefaultOfflineRefundMethod(),
+    payerAccount: order.value?.payerAccount || DEFAULT_FINANCE_ACCOUNT,
     note: '',
   };
   offlineRefundDialogVisible.value = true;
@@ -2177,6 +2646,10 @@ const submitOfflineRefund = async () => {
     );
     return;
   }
+  if (!offlineRefundConfirmed.value) {
+    ElMessage.warning('请先勾选确认已核对订单与狗狗信息');
+    return;
+  }
 
   try {
     offlineRefunding.value = true;
@@ -2185,6 +2658,7 @@ const submitOfflineRefund = async () => {
       {
         amount,
         method: offlineRefundForm.value.method as OfflineRefundMethod,
+        payerAccount: offlineRefundForm.value.payerAccount || undefined,
         note: offlineRefundForm.value.note.trim() || undefined,
       },
     );

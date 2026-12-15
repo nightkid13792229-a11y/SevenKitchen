@@ -342,6 +342,7 @@ export interface SupplementOrder {
   openAftersaleLabel?: string | null;
   inventoryWarnings?: string[];
   paymentMethod: string | null;
+  payerAccount?: string | null;
   aftersaleType: string | null;
   aftersaleReason: string | null;
   refundStatus: string | null;
@@ -454,7 +455,12 @@ export const supplementOrderApi = {
 
   confirmPayment: (
     id: string,
-    data: { transactionId?: string; note?: string },
+    data: {
+      paymentMethod?: 'OFFLINE_WECHAT' | 'OFFLINE_ALIPAY' | 'OTHER';
+      payerAccount?: string;
+      transactionId?: string;
+      note?: string;
+    },
   ): Promise<SupplementOrder> =>
     api.post(`/admin/supplement-shop/orders/${id}/confirm-payment`, data),
 
@@ -472,8 +478,40 @@ export const supplementOrderApi = {
   ): Promise<SupplementOrder> =>
     api.post(`/admin/supplement-shop/orders/${id}/ship`, data),
 
-  cancel: (id: string, data: { reason?: string }): Promise<SupplementOrder> =>
-    api.post(`/admin/supplement-shop/orders/${id}/cancel`, data),
+  getCancelPreview: (
+    id: string,
+  ): Promise<{
+    cancellable: boolean;
+    lockReason: string | null;
+    scenario:
+      | 'NO_REFUND'
+      | 'WECHAT_REFUND'
+      | 'ALREADY_REFUNDED'
+      | 'OFFLINE_REFUND'
+      | 'BLOCKED';
+    paidAmount: number;
+    refundedAmount: number;
+    remainingRefundAmount: number;
+    hasPendingRefund: boolean;
+    blockReason: string | null;
+    defaultRefundMethod: string | null;
+    defaultPayerAccount: string | null;
+  }> => api.get(`/admin/supplement-shop/orders/${id}/cancel-preview`),
+
+  cancel: (
+    id: string,
+    data: {
+      reason?: string;
+      offlineRefundMethod?: 'WECHAT' | 'ALIPAY' | 'BANK' | 'CASH' | 'OTHER';
+      offlineRefundPayerAccount?: string;
+    },
+  ): Promise<{
+    orderId: string;
+    outcome: 'CANCELLED' | 'REFUND_PROCESSING';
+    status: string;
+    refundedAmount: number;
+    message: string;
+  }> => api.post(`/admin/supplement-shop/orders/${id}/cancel`, data),
 
   complete: (id: string): Promise<SupplementOrder> =>
     api.post(`/admin/supplement-shop/orders/${id}/complete`),

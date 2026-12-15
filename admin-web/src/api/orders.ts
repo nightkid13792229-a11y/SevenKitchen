@@ -17,6 +17,38 @@ import type {
 /**
  * 订单API
  */
+export interface AdminCancelPreview {
+  cancellable: boolean
+  lockReason: string | null
+  scenario:
+    | 'NO_REFUND'
+    | 'WECHAT_REFUND'
+    | 'ALREADY_REFUNDED'
+    | 'OFFLINE_REFUND'
+    | 'BLOCKED'
+  paidAmount: number
+  refundedAmount: number
+  remainingRefundAmount: number
+  hasPendingRefund: boolean
+  blockReason: string | null
+  defaultRefundMethod: string | null
+  defaultPayerAccount: string | null
+}
+
+export interface AdminCancelRequest {
+  reason: string
+  offlineRefundMethod?: 'WECHAT' | 'ALIPAY' | 'BANK' | 'CASH' | 'OTHER'
+  offlineRefundPayerAccount?: string
+}
+
+export interface AdminCancelResult {
+  orderId: string
+  outcome: 'CANCELLED' | 'REFUND_PROCESSING'
+  status: string
+  refundedAmount: number
+  message: string
+}
+
 export const orderApi = {
   /**
    * 获取订单列表
@@ -74,9 +106,16 @@ export const orderApi = {
   },
 
   /**
-   * 取消订单
+   * 管理员取消预检（返回四场景与应退余额）
    */
-  cancel: (id: string, data: CancelRequest): Promise<void> => {
+  getCancelPreview: (id: string): Promise<AdminCancelPreview> => {
+    return api.get(`/admin/orders/${id}/cancel-preview`)
+  },
+
+  /**
+   * 取消订单（支持四场景自动退款联动）
+   */
+  cancel: (id: string, data: CancelRequest | AdminCancelRequest): Promise<AdminCancelResult> => {
     return api.post(`/admin/orders/${id}/cancel`, data)
   },
 

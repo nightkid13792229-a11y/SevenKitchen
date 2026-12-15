@@ -506,12 +506,28 @@
             <el-button
               v-if="canShipFromAdmin(order)"
               type="primary"
+              :disabled="hasPendingRefund"
               @click="handleShip"
             >
               发货
             </el-button>
-            <el-button type="danger" @click="handleCancelOrder">取消订单</el-button>
+            <el-button
+              type="danger"
+              :loading="cancelPreviewLoading"
+              :disabled="hasPendingRefund"
+              @click="handleCancelOrder"
+            >
+              取消订单
+            </el-button>
             <el-alert
+              v-if="hasPendingRefund"
+              title="微信退款处理中 · 到账后将自动取消，期间不可发货或重复取消"
+              type="warning"
+              :closable="false"
+              style="margin-top: 10px"
+            />
+            <el-alert
+              v-else
               :title="paidOrderHint(order)"
               type="info"
               :closable="false"
@@ -519,27 +535,42 @@
             />
           </template>
 
-          <!-- 内部生产状态（PURCHASING, IN_PRODUCTION, FREEZING） -->
-          <!-- 生产批次系统自动流转，管理员无需操作 -->
+          <!-- 内部生产状态（PURCHASING, IN_PRODUCTION）：已进入采购/生产锁死阶段，不可直接取消 -->
           <template
             v-else-if="
               order.status === OrderStatusEnum.PURCHASING ||
               order.status === OrderStatusEnum.IN_PRODUCTION
             "
           >
-            <el-button type="danger" @click="handleCancelOrder">取消订单</el-button>
             <el-alert
-              title="订单正在生产批次系统中自动流转"
+              title="订单已进入采购/生产环节，不可直接取消；如需处理请走协商部分退款（最多退至实付以下）或售后流程。"
+              type="warning"
+              :closable="false"
+            />
+          </template>
+
+          <!-- FREEZING状态：可以发货（退款处理中锁定），已锁死不可直接取消 -->
+          <template v-else-if="order.status === OrderStatusEnum.FREEZING">
+            <el-button
+              type="primary"
+              :disabled="hasPendingRefund"
+              @click="handleShip"
+            >
+              发货
+            </el-button>
+            <el-alert
+              v-if="hasPendingRefund"
+              title="微信退款处理中 · 期间不可发货"
+              type="warning"
+              :closable="false"
+              style="margin-top: 10px"
+            />
+            <el-alert
+              title="订单已急冻待发，不可直接取消；如需处理请走协商部分退款（最多退至实付以下）或售后流程。"
               type="info"
               :closable="false"
               style="margin-top: 10px"
             />
-          </template>
-
-          <!-- FREEZING状态：可以发货 -->
-          <template v-else-if="order.status === OrderStatusEnum.FREEZING">
-            <el-button type="primary" @click="handleShip">发货</el-button>
-            <el-button type="danger" @click="handleCancelOrder">取消订单</el-button>
           </template>
 
           <!-- SHIPPED状态：确认收货 -->
@@ -564,6 +595,9 @@
     <cancel-dialog
       v-model="cancelDialogVisible"
       :order-id="order?.id"
+      :preview="cancelPreview"
+      :order-meta="cancelOrderMeta"
+      :submitting="cancelSubmitting"
       @submit="handleCancelSubmit"
     />
 
@@ -596,9 +630,21 @@
             v-model="adjustmentForm.amount"
             :precision="2"
             :step="1"
+            :max="
+              isLockedOrderStage && adjustmentForm.adjustmentType === 'REFUND'
+                ? lockedStageMaxRefundAmount
+                : undefined
+            "
             controls-position="right"
           />
         </el-form-item>
+        <el-alert
+          v-if="isLockedOrderStage && adjustmentForm.adjustmentType === 'REFUND'"
+          :title="`采购/生产/急冻阶段不可全额退完，部分退款金额必须严格小于剩余可退实付金额（最多 ¥${lockedStageMaxRefundAmount.toFixed(2)}）`"
+          type="warning"
+          :closable="false"
+          style="margin-bottom: 14px"
+        />
         <el-form-item label="调整类型">
           <el-select v-model="adjustmentForm.adjustmentType">
             <el-option label="补收差价" value="EXTRA_PAYMENT" />
@@ -640,11 +686,15 @@ import { ref, computed, onMounted, reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import OrderTimeline from './components/OrderTimeline.vue'
-import CancelDialog from './components/CancelDialog.vue'
+import CancelDialog, { type CancelDialogOrderMeta } from './components/CancelDialog.vue'
 import ShippingDialog from './components/ShippingDialog.vue'
 import ConfirmPaymentDialog from './components/ConfirmPaymentDialog.vue'
 import RecipeSnapshotDialog from './components/RecipeSnapshotDialog.vue'
-import { orderApi } from '@/api/orders'
+import {
+  orderApi,
+  type AdminCancelPreview,
+  type AdminCancelRequest,
+} from '@/api/orders'
 import {
   OrderStatus,
   OrderType,
@@ -722,10 +772,61 @@ const adjustmentForm = reactive({
 
 // 对话框
 const cancelDialogVisible = ref(false)
+const cancelPreviewLoading = ref(false)
+const cancelSubmitting = ref(false)
+const cancelPreview = ref<AdminCancelPreview | null>(null)
 const shippingDialogVisible = ref(false)
 const confirmPaymentDialogVisible = ref(false)
 const snapshotDialogVisible = ref(false)
 const currentSnapshot = ref<RecipeSnapshot | undefined>(undefined)
+
+const isLockedOrderStage = computed(() => {
+  const status = order.value?.status
+  return (
+    status === OrderStatusEnum.PURCHASING ||
+    status === OrderStatusEnum.IN_PRODUCTION ||
+    status === OrderStatusEnum.FREEZING
+  )
+})
+
+const hasPendingRefund = computed(() => {
+  const status = String(
+    financialSummary.value?.refundStatus?.status ||
+      order.value?.refundStatus?.status ||
+      '',
+  ).toUpperCase()
+  return status === 'PENDING' || status === 'PROCESSING'
+})
+
+const remainingRefundableAmount = computed(() => {
+  const paid = Number(order.value?.amountTotal ?? financialSummary.value?.revenue ?? 0)
+  const settledRefund = Number(
+    financialSummary.value?.adjustmentSummary?.settledRefundAmount ?? 0,
+  )
+  const wechatRefunded =
+    financialSummary.value?.refundStatus?.success
+      ? Number(financialSummary.value.refundStatus.amount ?? 0)
+      : 0
+  const refunded = Math.max(settledRefund, wechatRefunded)
+  return Math.max(0, Number((paid - refunded).toFixed(2)))
+})
+
+const lockedStageMaxRefundAmount = computed(() => {
+  const remain = remainingRefundableAmount.value
+  if (remain <= 0.01) return 0
+  return Number((remain - 0.01).toFixed(2))
+})
+
+const cancelOrderMeta = computed<CancelDialogOrderMeta | null>(() => {
+  if (!order.value) return null
+  return {
+    orderNo: order.value.id,
+    typeLabel: orderTypeLabel(order.value.type),
+    customerName: getCustomerName(),
+    dogName: getDogSummary(),
+    statusLabel: getStatusText(order.value),
+  }
+})
 const normalizedRemarkDraft = computed(() => remarkDraft.value.trim())
 const isRemarkDirty = computed(() => {
   const currentRemark = (order.value?.adminRemark ?? '').trim()
@@ -804,6 +905,16 @@ const openAdjustmentDialog = () => {
 const submitAdjustment = async () => {
   if (!adjustmentForm.amount) {
     ElMessage.warning('调整金额不能为0')
+    return
+  }
+  if (
+    isLockedOrderStage.value &&
+    adjustmentForm.adjustmentType === 'REFUND' &&
+    Math.abs(adjustmentForm.amount) >= remainingRefundableAmount.value
+  ) {
+    ElMessage.warning(
+      `采购/生产/急冻阶段不可全额退完，部分退款金额必须严格小于剩余可退金额（最多可退 ¥${lockedStageMaxRefundAmount.value.toFixed(2)}）`,
+    )
     return
   }
   if (!adjustmentForm.reason.trim()) {
@@ -1129,21 +1240,47 @@ const handleComplete = async () => {
   }
 }
 
-// 取消订单
-const handleCancelOrder = () => {
-  cancelDialogVisible.value = true
+// 取消订单（先拉取四场景预检，再弹出方案 A 确认弹窗）
+const handleCancelOrder = async () => {
+  if (!order.value || cancelPreviewLoading.value) return
+  cancelPreviewLoading.value = true
+  try {
+    const preview = await orderApi.getCancelPreview(order.value.id)
+    if (!preview.cancellable) {
+      ElMessage.warning(
+        preview.blockReason || preview.lockReason || '当前订单状态不可取消',
+      )
+      return
+    }
+    cancelPreview.value = preview
+    cancelDialogVisible.value = true
+  } catch (error: any) {
+    ElMessage.error(error?.message || '获取取消预检失败')
+  } finally {
+    cancelPreviewLoading.value = false
+  }
 }
 
 // 取消订单提交
-const handleCancelSubmit = async (reason: string) => {
+const handleCancelSubmit = async (payload: AdminCancelRequest) => {
+  if (cancelSubmitting.value) return
+  cancelSubmitting.value = true
   try {
-    await orderApi.cancel(orderId.value, { reason })
-    ElMessage.success('订单已取消')
-    loadOrder()
-    loadHistory()
+    const result = await orderApi.cancel(orderId.value, payload)
+    cancelDialogVisible.value = false
+    if (result?.outcome === 'REFUND_PROCESSING') {
+      ElMessage.warning(
+        result.message || '退款已发起，微信处理中；到账后订单将自动取消',
+      )
+    } else {
+      ElMessage.success(result?.message || '订单已取消')
+    }
+    await Promise.all([loadOrder(), loadHistory(), loadFinancialSummary()])
     emit('refresh')
-  } catch (error) {
-    ElMessage.error('取消订单失败')
+  } catch (error: any) {
+    ElMessage.error(error?.message || '取消订单失败')
+  } finally {
+    cancelSubmitting.value = false
   }
 }
 

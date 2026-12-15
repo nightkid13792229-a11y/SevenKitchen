@@ -318,11 +318,22 @@ export function isOfflinePaidCustomRecipeOrder(order: {
 }
 
 /**
- * 是否显示「线下退款并取消」（2026-10-21 · Task 5）。
+ * 定制单是否已进入取消锁死阶段（2026-12-15）。
+ *
+ * 制作中 / 已交付 / 已完成均不可直接取消；线下单如需协商退差价，
+ * 走「登记线下退款（仅记账 · 不改订单状态）」。
+ */
+export function isCustomRecipeLockedStatus(status?: string | null): boolean {
+  const normalized = String(status || '').toUpperCase()
+  return ['IN_PROGRESS', 'DELIVERED', 'COMPLETED'].includes(normalized)
+}
+
+/**
+ * 是否显示「线下退款并取消」（2026-10-21 · Task 5；2026-12-15 收口至仅 PAID）。
  *
  * 条件：
  *   · 线下已收款（否则没有退款可登记）；
- *   · 状态仍可取消（PENDING_PAYMENT/PAID/IN_PROGRESS；已交付要走售后）；
+ *   · 仅允许已付款（PAID）阶段；制作中（IN_PROGRESS）及之后已锁死不可取消；
  *   · 还没取消、也没登记过线下退款（避免重复退款）。
  *
  * 管理员身份由页面另外判断（与「补退款」同一口径）。
@@ -339,7 +350,7 @@ export function canOfflineRefundCustomRecipeOrder(order: {
   if (!isOfflinePaidCustomRecipeOrder(order)) return false
 
   const status = String(order?.status || '').toUpperCase()
-  if (!['PENDING_PAYMENT', 'PAID', 'IN_PROGRESS'].includes(status)) return false
+  if (status !== 'PAID') return false
 
   return !order?.offlineRefundedAt && !order?.cancelledAt
 }

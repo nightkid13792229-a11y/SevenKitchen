@@ -96,7 +96,7 @@ describe('后台 · 线下退款并取消', () => {
       }),
     ).toBe(false)
 
-    for (const status of ['CANCELLED', 'DELIVERED', 'COMPLETED']) {
+    for (const status of ['IN_PROGRESS', 'CANCELLED', 'DELIVERED', 'COMPLETED']) {
       expect(
         canOfflineRefundCustomRecipeOrder({ ...paidOffline, status }),
       ).toBe(false)
@@ -226,5 +226,23 @@ describe('后台 · 线下退款并取消', () => {
     ]) {
       expect(customRecipeApiSource).toContain(`${field}?`)
     }
+  })
+
+  it('★ 2026-12-15 状态锁死 + 3A 只读全额 + 收款渠道 + 2A 仅记账线下退款', () => {
+    // 1. 仅 PENDING_PAYMENT / PAID 允许取消，IN_PROGRESS 锁死
+    expect(orderDetail).toContain("status === 'PENDING_PAYMENT' || status === 'PAID'")
+    expect(orderDetail).toContain('isCustomRecipeLockedStatus(')
+    // 2. 线下退款并取消金额只读锁死（3A）+ 方案 A 勾选确认
+    expect(orderDetail).toContain(':disabled="true"')
+    expect(orderDetail).toContain('offlineRefundConfirmed')
+    expect(orderDetail).toContain('offlineRefundForm.payerAccount')
+    // 3. 确认付款支持选线下收款渠道 + 账户
+    expect(orderDetail).toContain('confirmPaymentForm.paymentChannel')
+    expect(orderDetail).toContain('confirmPaymentForm.payerAccount')
+    // 4. 锁死阶段支持 2A 仅记账线下退款登记与作废
+    expect(orderDetail).toContain('customRecipeApi.listStandaloneOfflineRefunds(')
+    expect(orderDetail).toContain('customRecipeApi.registerStandaloneOfflineRefund(')
+    expect(orderDetail).toContain('customRecipeApi.voidStandaloneOfflineRefund(')
+    expect(orderDetail).toContain('登记线下退款（仅记账）')
   })
 })

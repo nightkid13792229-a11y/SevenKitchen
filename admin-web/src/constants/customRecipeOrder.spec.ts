@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   canDeliverCustomRecipe,
   canManualRefundCustomRecipeOrder,
+  canOfflineRefundCustomRecipeOrder,
   getCustomRecipeRefundStatusText,
+  isCustomRecipeLockedStatus,
   isCustomRecipeOrderOpen,
   isCustomRecipeRedelivery,
   isCustomRecipeRefundSucceeded,
@@ -174,5 +176,27 @@ describe('「补退款」入口显示条件', () => {
       }),
     ).toBe(true)
     expect(canManualRefundCustomRecipeOrder({})).toBe(false)
+  })
+})
+
+describe('定制单取消锁死口径（2026-12-15）', () => {
+  it('IN_PROGRESS / DELIVERED / COMPLETED 为锁死阶段', () => {
+    expect(isCustomRecipeLockedStatus('IN_PROGRESS')).toBe(true)
+    expect(isCustomRecipeLockedStatus('DELIVERED')).toBe(true)
+    expect(isCustomRecipeLockedStatus('COMPLETED')).toBe(true)
+    expect(isCustomRecipeLockedStatus('PENDING_PAYMENT')).toBe(false)
+    expect(isCustomRecipeLockedStatus('PAID')).toBe(false)
+    expect(isCustomRecipeLockedStatus('CANCELLED')).toBe(false)
+  })
+
+  it('线下退款并取消仅允许 PAID 状态，制作中不可走取消联动退款', () => {
+    const base = {
+      paymentConfirmedAt: '2026-12-15T00:00:00.000Z',
+      paymentChannel: 'OFFLINE_WECHAT',
+      orderSource: 'ASSISTED',
+    }
+    expect(canOfflineRefundCustomRecipeOrder({ ...base, status: 'PAID' })).toBe(true)
+    expect(canOfflineRefundCustomRecipeOrder({ ...base, status: 'IN_PROGRESS' })).toBe(false)
+    expect(canOfflineRefundCustomRecipeOrder({ ...base, status: 'DELIVERED' })).toBe(false)
   })
 })

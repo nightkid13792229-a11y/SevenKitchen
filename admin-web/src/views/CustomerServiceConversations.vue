@@ -60,7 +60,7 @@
               <router-link v-if="row.orderId" class="link" :to="`/orders/${row.orderId}`">
                 订单：{{ row.orderId }}
               </router-link>
-              <router-link v-if="row.productId" class="link" :to="`/recipes/${row.productId}`">
+              <router-link v-if="row.productId" class="link" to="/recipe-designer">
                 商品：{{ row.sourceType === 'PRODUCT' && row.sourceTitle ? row.sourceTitle : row.productId }}
               </router-link>
               <span v-if="!row.orderId && !row.productId" class="muted-text">未关联订单/商品</span>
@@ -189,7 +189,7 @@
               <router-link
                 v-if="currentConversation.productId"
                 class="link"
-                :to="`/recipes/${currentConversation.productId}`"
+                to="/recipe-designer"
               >
                 {{ currentConversation.sourceType === 'PRODUCT' && currentConversation.sourceTitle
                   ? currentConversation.sourceTitle
@@ -316,8 +316,8 @@ function goOrder(orderId: string) {
   router.push(`/orders/${orderId}`)
 }
 
-function goRecipe(productId: string) {
-  router.push(`/recipes/${productId}`)
+function goRecipe(_productId: string) {
+  router.push('/recipe-designer')
 }
 
 async function updateStatus(

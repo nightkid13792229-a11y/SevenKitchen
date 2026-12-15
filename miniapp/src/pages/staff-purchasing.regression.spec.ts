@@ -15,8 +15,6 @@ const recordModalSource = (() => {
   return start >= 0 && end > start ? detailSource.slice(start, end) : '';
 })();
 const previewSource = readPage('staff-purchasing/preview.vue');
-const recordFormSource = readPage('staff-purchasing/record-form.vue');
-const stockCreateSource = readPage('staff-purchasing/stock-create.vue');
 const reimbursementListSource = readPage('staff-purchasing/reimbursement/list.vue');
 const reimbursementDetailSource = readPage('staff-purchasing/reimbursement/detail.vue');
 const reimbursementSubmitSource = readPage('staff-purchasing/reimbursement/submit.vue');
@@ -47,9 +45,7 @@ describe('staff purchasing wording', () => {
 
   it('uses concise replenishment entry wording', () => {
     expect(indexSource).toContain('quick-entry-title">补货');
-    expect(stockCreateSource).toContain('section-title">补货建议');
     expect(indexSource).not.toContain('创建补货采购单');
-    expect(stockCreateSource).not.toContain('创建补货采购单');
   });
 
   it('uses daily purchase wording on the preview page', () => {
@@ -320,8 +316,6 @@ describe('staff purchasing detail audit display', () => {
     expect(detailSource).not.toContain('采购 SKU（可选）');
     expect(detailSource).not.toContain('请选择生产采购 SKU');
     expect(previewSource).not.toContain('采购SKU：{{ item.resolvedProcurementSkuName }}');
-    expect(recordFormSource).not.toContain('采购 SKU：{{ getSelectedItemProcurementLabel(selectedItem) }}');
-    expect(recordFormSource).not.toContain('采购 SKU（可选）');
   });
 
   it('keeps item deletion available only for replenishment lists', () => {
@@ -400,7 +394,7 @@ describe('staff purchasing purchase record form', () => {
   });
 
   it('does not expose manual purchase product fields in the record form', () => {
-    [detailSource, recordFormSource].forEach((source) => {
+    [detailSource].forEach((source) => {
       expect(source).not.toContain('v-if="recordSkuMode === \'temp\'"');
       expect(source).not.toContain('临时商品名称 *');
       expect(source).not.toContain('采购商品（可选）');
@@ -424,13 +418,6 @@ describe('staff purchasing purchase record form', () => {
     expect(detailSource).not.toContain('实际购买件数 *');
     expect(detailSource).not.toContain('实际购买数量 *');
     expect(detailSource).not.toContain('实际采购金额（元） *');
-
-    expect(recordFormSource).toContain('购买数量 *');
-    expect(recordFormSource).toContain('purchaseUnitLabel');
-    expect(recordFormSource).not.toContain('实际购买件数 *');
-    expect(recordFormSource).not.toContain('实际购买数量 *');
-    expect(recordFormSource).toContain('付款金额 *');
-    expect(recordFormSource).not.toContain('实际采购金额（元） *');
 
     expect(detailSource).toContain('备注（选填）');
     expect(detailSource).not.toContain('备注信息（选填）');

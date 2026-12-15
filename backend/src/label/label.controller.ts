@@ -1,6 +1,5 @@
 import { Controller, Post, Body } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
-import { LabelService } from './label.service';
 import { LabelV10Service } from './label-v10.service';
 import { LabelDataDto } from './dto/label-data.dto';
 import { ApiResponseDto } from '../interfaces/dto/common/response.dto';
@@ -9,9 +8,8 @@ import { ApiResponseDto } from '../interfaces/dto/common/response.dto';
 @Controller('api/v1/labels')
 export class LabelController {
   constructor(
-    // V10 排版（2026-10-30 定稿）。要回退旧版，把这里换成 LabelService 即可。
+    // V10 排版（2026-10-30 定稿）。
     private readonly labelService: LabelV10Service,
-    private readonly legacyLabelService: LabelService,
   ) {}
 
   @Post('generate-image')
@@ -45,7 +43,6 @@ export class LabelController {
   generateImage(
     @Body() labelData: LabelDataDto,
   ): ApiResponseDto<{ imageBase64: string }> {
-    void this.legacyLabelService;
     const imageBase64 = this.labelService.generate(labelData);
     return ApiResponseDto.success({ imageBase64 });
   }

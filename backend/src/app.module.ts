@@ -192,7 +192,6 @@ import { MiniProgramCodeService } from './application/wechat/mini-program-code.s
 import { ImageOptimizationService } from './infrastructure/services/image-optimization.service';
 import { PdfGeneratorService } from './infrastructure/services/pdf-generator.service';
 import { WechatModule } from './infrastructure/wechat/wechat.module';
-import { SmsModule } from './infrastructure/sms/sms.module';
 import { WeightRecordService } from './application/weight-record/weight-record.service';
 import { PrismaWeightRecordRepository } from './infrastructure/repositories/prisma-weight-record.repository';
 import {
@@ -464,7 +463,6 @@ validatePrismaConfig();
     }),
     ScheduleModule.forRoot(),
     WechatModule,
-    SmsModule,
     LabelModule,
   ],
   controllers: [

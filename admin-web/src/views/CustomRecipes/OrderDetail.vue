@@ -2773,14 +2773,26 @@ const manualRefund = async () => {
 };
 
 const viewRecipeFull = () => {
-  if (!order.value?.recipeId) return;
-  window.open(`/recipes/${order.value.recipeId}`, '_blank');
+  viewRecipeById(order.value?.recipeId);
 };
 
 const viewRecipeById = (recipeId?: string | null) => {
   const id = String(recipeId || order.value?.recipeId || '').trim();
-  if (!id) return;
-  window.open(`/recipes/${encodeURIComponent(id)}`, '_blank');
+  const matchedSlot = id
+    ? designWorkspace.value?.slots?.find(
+        (slot) => slot.recipeId === id && slot.seriesId && slot.draftId,
+      )
+    : undefined;
+  if (matchedSlot) {
+    openSlotEditor(matchedSlot);
+    return;
+  }
+  const orderId = order.value?.orderId;
+  if (orderId) {
+    window.open(`/order-design/${encodeURIComponent(orderId)}`, '_blank');
+    return;
+  }
+  window.open('/recipe-designer', '_blank');
 };
 
 // ---------- 附件预览 / 下载 / 删除 ----------

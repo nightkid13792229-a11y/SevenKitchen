@@ -100,7 +100,6 @@ describe('staff inventory adjustment create (C7)', () => {
 describe('staff inventory home (C8)', () => {
   const page = readPage('staff-inventory/index.vue');
   const drawer = readPage('staff-inventory/components/InventoryDrawer.vue');
-  const stockCreate = readPage('staff-purchasing/stock-create.vue');
 
   it('shows freshness, warning, search and three filters', () => {
     expect(page).toContain('截至');
@@ -124,11 +123,6 @@ describe('staff inventory home (C8)', () => {
     expect(page).toContain('/pages/staff-purchasing/replenishment/index');
     expect(page).not.toContain("openDrawer('needs')");
     expect(drawer).toContain('最近流水');
-  });
-
-  it('prefills the replenishment page with the ingredient', () => {
-    expect(stockCreate).toContain('options?.ingredientId');
-    expect(stockCreate).toContain('applyPendingIngredient');
   });
 
   it('has no in-page big title', () => {

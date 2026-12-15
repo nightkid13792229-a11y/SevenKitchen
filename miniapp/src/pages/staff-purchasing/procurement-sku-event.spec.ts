@@ -65,12 +65,6 @@ describe('四个页面按来源接广播（回归：确认后误弹抽屉）', (
     expect(source).toContain("isSkuCreatedFor(payload, 'detail')");
   });
 
-  it('独立的采购记录页也按来源过滤', () => {
-    const source = read('src/pages/staff-purchasing/record-form.vue');
-    expect(source).toContain("buildSkuCreateQuery('record-form')");
-    expect(source).toContain("isSkuCreatedFor(payload, 'record-form')");
-  });
-
   it('新增商品页把来源原样广播回去', () => {
     const source = read('src/pages/staff-purchasing/procurement-sku-create.vue');
     expect(source).toContain('normalizeSkuCreateSource');

@@ -49,7 +49,6 @@ import {
   PurchaseRecord,
   SourceOrderSummary,
 } from '../../domain/purchasing';
-import { validatePurchasingOperation } from './purchasing-time.utils';
 import { DateUtil } from '../../utils/date.util';
 import {
   BaseUnit,
@@ -4413,10 +4412,6 @@ export class PurchasingService {
       );
     }
 
-    // 验证操作时间（6:00-14:00）和目标日期
-    // TODO: 测试期间临时注释时间限制
-    // validatePurchasingOperation(purchaseList.targetDate, '确认采购完成');
-
     // 如果提供了实际成本，更新采购明细
     if (dto.actualCosts && dto.actualCosts.length > 0) {
       for (const actualCost of dto.actualCosts) {
@@ -4678,10 +4673,6 @@ export class PurchasingService {
       throw new BadRequestException('补货记录没有「开始采购」这一步');
     }
 
-    // 验证操作时间（6:00-14:00）和目标日期
-    // TODO: 测试期间临时注释时间限制
-    // validatePurchasingOperation(purchaseList.targetDate, '开始采购');
-
     // 开始采购
     purchaseList.start();
 
@@ -4706,10 +4697,6 @@ export class PurchasingService {
     if (!purchaseList) {
       throw new BadRequestException(`未找到采购清单：${purchaseListId}`);
     }
-
-    // 验证操作时间（6:00-14:00）和目标日期
-    // TODO: 测试期间临时注释时间限制
-    // validatePurchasingOperation(purchaseList.targetDate, '添加采购记录');
 
     const purchaseItem = purchaseList.items.find(
       (item) => item.id === dto.purchaseItemId,
@@ -4816,10 +4803,6 @@ export class PurchasingService {
         `未找到关联的采购清单：${purchaseRecord.purchaseListId}`,
       );
     }
-
-    // 验证操作时间（6:00-14:00）和目标日期
-    // TODO: 测试期间临时注释时间限制
-    // validatePurchasingOperation(purchaseList.targetDate, '更新采购记录');
 
     // 检查是否已关联报销单（已关联则不能修改）
     if (purchaseList.reimbursementId) {
@@ -4935,10 +4918,6 @@ export class PurchasingService {
         `未找到关联的采购清单：${purchaseRecord.purchaseListId}`,
       );
     }
-
-    // 验证操作时间（6:00-14:00）和目标日期
-    // TODO: 测试期间临时注释时间限制
-    // validatePurchasingOperation(purchaseList.targetDate, '删除采购记录');
 
     // 检查是否已关联报销单（已关联则不能删除）
     if (purchaseList.reimbursementId) {

@@ -190,18 +190,6 @@ if [ $MISSING -gt 0 ]; then
 fi
 echo ""
 
-# Check 7: Network Settings page and runtime config
-echo -e "${BLUE}[7/7]${NC} Checking Network Settings page..."
-if [ -f "$PROJECT_ROOT/src/pages/network-settings/index.vue" ]; then
-    echo -e "${GREEN}✓${NC} Network Settings page exists"
-    echo -e "   ${BLUE}→ Use this to change BASE_URL at runtime without rebuild${NC}"
-else
-    echo -e "${RED}✗${NC} Network Settings page not found"
-    ISSUES=$((ISSUES + 1))
-    CRITICAL_FAIL=1
-fi
-echo ""
-
 # Summary
 echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 echo -e "${BLUE}Summary${NC}"

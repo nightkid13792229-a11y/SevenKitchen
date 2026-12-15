@@ -26,7 +26,6 @@ import { JwtAuthService } from '../auth/jwt.service';
 import { ApiResponseDto } from '../dto/common/response.dto';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { WechatService } from '../../infrastructure/wechat/wechat.service';
-import { SmsService } from '../../infrastructure/sms/sms.service';
 import {
   BindWechatPhoneRequestDto,
   ConfirmAccountMigrationRequestDto,
@@ -35,11 +34,6 @@ import {
   VerifyMigrationPhoneRequestDto,
   WechatLoginRequestDto,
 } from '../dto/auth/wechat-login.dto';
-import {
-  PhoneLoginRequestDto,
-  SendSmsRequestDto,
-  SendSmsResponseDto,
-} from '../dto/auth/phone-login.dto';
 import * as bcrypt from 'bcrypt';
 import { AuthGuard, CurrentUser, isDevAuthEnabled } from '../auth';
 import type { RequestUser } from '../auth';
@@ -102,14 +96,12 @@ export class AuthController {
     private readonly jwtAuthService: JwtAuthService,
     private readonly prisma: PrismaService,
     private readonly wechatService: WechatService,
-    private readonly smsService: SmsService,
   ) {}
 
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary:
-      'Login and receive JWT token (deprecated, use wechat-login or phone-login)',
+    summary: 'Login and receive JWT token (deprecated, use wechat-login)',
   })
   @ApiBody({
     schema: {
@@ -952,101 +944,6 @@ export class AuthController {
     } catch (error: any) {
       console.error('[Legacy Migration Status] ERROR:', error);
       return ApiResponseDto.error(500, error.message || '查询旧版迁移状态失败');
-    }
-  }
-
-  @Post('send-sms')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Send SMS verification code' })
-  @ApiResponse({
-    status: 200,
-    description: 'SMS sent successfully',
-  })
-  async sendSms(
-    @Body() dto: SendSmsRequestDto,
-  ): Promise<ApiResponseDto<SendSmsResponseDto | null>> {
-    try {
-      // 验证手机号格式
-      if (!/^1[3-9]\d{9}$/.test(dto.phone)) {
-        return ApiResponseDto.error(400, '手机号格式不正确');
-      }
-
-      // 发送验证码
-      const expireIn = await this.smsService.sendVerificationCode(dto.phone);
-
-      return ApiResponseDto.success({
-        success: true,
-        expireIn,
-      });
-    } catch (error: any) {
-      return ApiResponseDto.error(500, error.message || '发送验证码失败');
-    }
-  }
-
-  @Post('phone-login')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Login with phone and SMS code (for STAFF)' })
-  @ApiResponse({
-    status: 200,
-    description: 'Login successful',
-  })
-  async phoneLogin(@Body() dto: PhoneLoginRequestDto): Promise<any> {
-    try {
-      // 验证手机号格式
-      if (!/^1[3-9]\d{9}$/.test(dto.phone)) {
-        return ApiResponseDto.error(400, '手机号格式不正确');
-      }
-
-      // 验证验证码
-      await this.smsService.verifyCode(dto.phone, dto.code);
-
-      // 查找用户
-      const user = await this.prisma.user.findUnique({
-        where: { phone: dto.phone },
-      });
-
-      if (!user) {
-        return ApiResponseDto.error(
-          404,
-          '该手机号未注册，请联系管理员创建账号',
-        );
-      }
-
-      // 检查用户角色（只有STAFF和ADMIN可以通过手机号登录）
-      if (user.role !== 'STAFF' && user.role !== 'ADMIN') {
-        return ApiResponseDto.error(403, '普通用户请使用微信登录');
-      }
-
-      // 检查用户状态
-      if (user.status !== 'ACTIVE') {
-        return ApiResponseDto.error(403, '账号已被禁用');
-      }
-
-      // 更新最后登录时间
-      await this.prisma.user.update({
-        where: { id: user.id },
-        data: { lastLoginAt: new Date() },
-      });
-
-      // 生成JWT token
-      const token = this.jwtAuthService.generateTokenForUser(
-        user.id,
-        user.role,
-      );
-
-      return ApiResponseDto.success({
-        token,
-        userId: user.id,
-        role: user.role,
-        user: {
-          id: user.id,
-          phone: user.phone!,
-          nickname: user.nickname,
-          role: user.role,
-        },
-      });
-    } catch (error: any) {
-      return ApiResponseDto.error(500, error.message || '登录失败');
     }
   }
 

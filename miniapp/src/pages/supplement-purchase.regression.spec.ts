@@ -117,34 +117,13 @@ describe('supplement purchase regressions', () => {
     })
   });
 
-  describe('补剂订单页', () => {
-    const source = readPage('src/pages/supplement-orders/index.vue')
-    const template = source.slice(0, source.indexOf('<script setup'))
-
-    it('空态给出可点的出口', () => {
-      expect(template).toContain('@tap="goToDiySheetList"')
-      expect(source).toContain("'/pages/diy-sheet-list/index'")
-    })
-
-    it('待付款订单提供去支付入口', () => {
-      expect(template).toContain("order.status === 'PENDING_PAYMENT'")
-      expect(template).toContain('@tap="handlePay(order)"')
-    })
-
-    it('状态文案走统一的中文映射', () => {
-      expect(source).toContain('SUPPLEMENT_ORDER_STATUS_LABELS')
-    })
-  })
-
   /**
    * 口径统一：这个入口的按钮实际叫「购买预分装补剂」，
    * 空态文案却一直写成旧的「一键购买补剂」——用户照着文案去找按钮会找不到。
-   * 两个页面的空态都要跟按钮对齐。
    */
   describe('补剂入口口径统一', () => {
     const pages = [
       'src/pages/supplement-order/index.vue',
-      'src/pages/supplement-orders/index.vue',
     ]
 
     it.each(pages)('%s 的空态文案与按钮同名', (page) => {

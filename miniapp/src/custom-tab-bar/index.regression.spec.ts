@@ -73,16 +73,6 @@ describe('custom tab bar runtime regressions', () => {
     expect(source).toContain('"selectedIconPath": "static/tabbar/staff-active.png"')
   })
 
-  it('uses switchTab when staff login enters a tabBar page', () => {
-    const source = readFileSync(
-      resolve(process.cwd(), 'src/pages/login/staff.vue'),
-      'utf-8',
-    )
-
-    expect(source).toContain("uni.switchTab({ url: '/pages/home/index' })")
-    expect(source).not.toContain("uni.redirectTo({ url: '/pages/home/index' })")
-  })
-
   it('does not rewrite the primary user cache as a JSON string', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/order-detail/index.vue'),

@@ -460,41 +460,6 @@ export const authApi = {
       data: { code, userInfo },
     });
   },
-
-  /**
-   * 发送短信验证码
-   */
-  sendSmsCode: (phone: string) => {
-    return request<{
-      success: boolean;
-      expireIn?: number;
-    }>({
-      url: '/auth/send-sms',
-      method: 'POST',
-      data: { phone },
-    });
-  },
-
-  /**
-   * 手机号验证码登录（员工登录）
-   */
-  phoneLogin: (phone: string, code: string) => {
-    return request<{
-      token: string;
-      userId: string;
-      role: string;
-      user: {
-        id: string;
-        phone: string;
-        nickname?: string;
-        role: string;
-      };
-    }>({
-      url: '/auth/phone-login',
-      method: 'POST',
-      data: { phone, code },
-    });
-  },
 };
 
 

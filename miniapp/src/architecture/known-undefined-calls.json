@@ -4,7 +4,6 @@
   "src/pages/home/index.vue → onShareAppMessage()（脚本里调用了 1 次，但文件里找不到定义）",
   "src/pages/home/index.vue → share()（脚本里调用了 1 次，但文件里找不到定义）",
   "src/pages/login/index.vue → setup()（脚本里调用了 1 次，但文件里找不到定义）",
-  "src/pages/network-settings/index.vue → URL()（脚本里调用了 2 次，但文件里找不到定义）",
   "src/pages/order-detail/index.vue → userData()（脚本里调用了 6 次，但文件里找不到定义）",
   "src/pages/recipe-designer/editor.vue → gradient()（脚本里调用了 3 次，但文件里找不到定义）",
   "src/pages/recipe-designer/editor.vue → translateX()（脚本里调用了 3 次，但文件里找不到定义）",

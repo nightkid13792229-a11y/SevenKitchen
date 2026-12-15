@@ -344,7 +344,7 @@ function openRecipeDetail() {
 }
 
 function goStaffLogin() {
-  uni.navigateTo({ url: '/pages/login/staff' })
+  uni.navigateTo({ url: '/pages/login/index' })
 }
 
 function goHome() {

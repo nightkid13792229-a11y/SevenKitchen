@@ -12,7 +12,6 @@ import { UnauthorizedExceptionFilter } from 'src/common/unauthorized-exception.f
 import { BadRequestExceptionFilter } from 'src/common/bad-request-exception.filter';
 import { PrismaService } from 'src/infrastructure/prisma.service';
 import { WechatService } from 'src/infrastructure/wechat/wechat.service';
-import { SmsService } from 'src/infrastructure/sms/sms.service';
 
 describe('AuthController (e2e)', () => {
   let app: INestApplication;
@@ -29,11 +28,6 @@ describe('AuthController (e2e)', () => {
 
   const mockWechatService = {
     code2Session: jest.fn(),
-  };
-
-  const mockSmsService = {
-    sendCode: jest.fn(),
-    verifyCode: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -54,10 +48,6 @@ describe('AuthController (e2e)', () => {
         {
           provide: WechatService,
           useValue: mockWechatService,
-        },
-        {
-          provide: SmsService,
-          useValue: mockSmsService,
         },
       ],
     }).compile();

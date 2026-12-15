@@ -110,7 +110,6 @@ describe('mp-weixin build asset regressions', () => {
         'pages/staff-purchasing',
         'pages/staff-production',
         'pages/staff-orders',
-        'pages/staff-shipping',
         'pages/staff-recipes',
       ]),
     )
@@ -164,8 +163,6 @@ describe('mp-weixin build asset regressions', () => {
       'src/pages/staff-purchasing/index.vue',
       'src/pages/staff-purchasing/detail.vue',
       'src/pages/staff-purchasing/preview.vue',
-      'src/pages/staff-purchasing/record-form.vue',
-      'src/pages/staff-purchasing/stock-create.vue',
       'src/pages/staff-purchasing/reimbursement/detail.vue',
       'src/pages/staff-purchasing/reimbursement/list.vue',
       'src/pages/staff-purchasing/reimbursement/submit.vue',

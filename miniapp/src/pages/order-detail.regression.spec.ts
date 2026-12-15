@@ -233,14 +233,13 @@ describe('order detail runtime regressions', () => {
       'utf-8',
     )
     const serviceSource = readFileSync(
-      resolve(process.cwd(), '../backend/src/label/label.service.ts'),
+      resolve(process.cwd(), '../backend/src/label/label-v10.service.ts'),
       'utf-8',
     )
 
     expect(dtoSource).toContain('packagePlan?: LabelPackagePlanItemDto[]')
-    expect(serviceSource).toContain('getOrderInfoLines')
+    expect(serviceSource).toContain('normalizeSpecs')
     expect(serviceSource).toContain('labelData.packagePlan')
-    expect(serviceSource).toContain('分装: ${planText}')
   })
 
   it('keeps production detail order totals tied to each order package plan', () => {

@@ -174,12 +174,11 @@ describe('食谱定制 · 数据库结构守卫', () => {
   });
 
   describe('交付 / 售后 / 日历 / 问卷（2026-10-16 批次 1.6）', () => {
-    it('四张表都在（交付、售后、星期规则、问卷字段）', () => {
+    it('核心三张表都在（交付、售后、星期规则）', () => {
       for (const model of [
         'CustomRecipeDelivery',
         'CustomRecipeAftersale',
         'CustomRecipeWeekdayRule',
-        'CustomRecipeFormField',
       ]) {
         expect({ model, ok: modelBlock(schema, model).length > 0 }).toEqual({
           model,
@@ -216,13 +215,6 @@ describe('食谱定制 · 数据库结构守卫', () => {
       expect(block).toMatch(
         /delivery\s+CustomRecipeDelivery\?\s+@relation\(fields: \[deliveryId\], references: \[id\]\)/,
       );
-    });
-
-    it('问卷字段的 binding 双轨机制在（核心列 vs EXTRA JSON）', () => {
-      const block = modelBlock(schema, 'CustomRecipeFormField');
-      expect(block).toMatch(/binding\s+String\s+@default\("EXTRA"\)/);
-      expect(block).toMatch(/optionSetCode\s+String\?/);
-      expect(block).toMatch(/visibleWhen\s+Json\?/);
     });
 
     it('订单补了 answers 与 formSchemaVersion；排期补了交付容量', () => {

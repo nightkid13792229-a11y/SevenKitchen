@@ -166,54 +166,6 @@ describe('代客定制食谱订单 · 数据库结构守卫', () => {
     );
   });
 
-  it('交付分享表存在：token 唯一、内容归属只到订单/批次', () => {
-    const share = modelBlock(schema, 'CustomRecipeDeliveryShare');
-
-    expect(share).toMatch(
-      /token\s+String\s+@unique\s+@map\("token"\)\s+@db\.VarChar\(64\)/,
-    );
-    expect(share).toMatch(/orderId\s+String\s+@map\("order_id"\)/);
-    // 批次可空：尚未交付 / 批次被清理时，分享仍按订单记着
-    expect(share).toMatch(
-      /deliveryBatchId\s+String\?\s+@map\("delivery_batch_id"\)/,
-    );
-    // null = 不自动过期（交付内容归顾客所有，只能人工撤销）
-    expect(share).toMatch(/expiresAt\s+DateTime\?\s+@map\("expires_at"\)/);
-    expect(share).toMatch(/revokedAt\s+DateTime\?\s+@map\("revoked_at"\)/);
-    expect(share).toMatch(
-      /createdByStaffId\s+String\s+@map\("created_by_staff_id"\)/,
-    );
-    expect(share).toMatch(/createdAt\s+DateTime\s+@default\(now\(\)\)/);
-    expect(share).toMatch(/@@map\("custom_recipe_delivery_share"\)/);
-
-    // 分享**只**引用订单与批次；不许直接挂到 User 上（否则会暴露顾客信息）
-    const relationFields = share.match(/^\s+\w+\s+\w+.*@relation/gm) ?? [];
-    expect(relationFields).toHaveLength(2);
-    expect(share).not.toMatch(/\buser\s+User\b/);
-    expect(share).not.toMatch(/\bcustomer\s+User\b/);
-  });
-
-  it('分享挂订单/批次的关系与索引都在', () => {
-    const share = modelBlock(schema, 'CustomRecipeDeliveryShare');
-
-    expect(share).toMatch(
-      /order\s+CustomRecipeOrder\s+@relation\(fields: \[orderId\], references: \[id\], onDelete: Cascade\)/,
-    );
-    expect(share).toMatch(
-      /batch\s+CustomRecipeDeliveryBatch\?\s+@relation\(fields: \[deliveryBatchId\], references: \[id\], onDelete: SetNull\)/,
-    );
-    expect(share).toMatch(/@@index\(\[orderId\]\)/);
-    expect(share).toMatch(/@@index\(\[deliveryBatchId\]\)/);
-
-    // 反向关系：按订单 / 批次都能查到分享
-    expect(modelBlock(schema, 'CustomRecipeOrder')).toMatch(
-      /deliveryShares\s+CustomRecipeDeliveryShare\[\]/,
-    );
-    expect(modelBlock(schema, 'CustomRecipeDeliveryBatch')).toMatch(
-      /deliveryShares\s+CustomRecipeDeliveryShare\[\]/,
-    );
-  });
-
   it('迁移文件存在，且只做新增（枚举 / 加列 / 建表 / 索引 / 外键）', () => {
     expect(existsSync(join(__dirname, '../..', MIGRATION_FILE))).toBe(true);
 

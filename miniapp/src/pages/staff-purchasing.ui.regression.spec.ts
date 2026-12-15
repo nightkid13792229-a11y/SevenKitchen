@@ -22,8 +22,6 @@ const PAGES = [
   'staff-purchasing/index.vue',
   'staff-purchasing/detail.vue',
   'staff-purchasing/preview.vue',
-  'staff-purchasing/stock-create.vue',
-  'staff-purchasing/record-form.vue',
   'staff-purchasing/reimbursement/list.vue',
   'staff-purchasing/reimbursement/submit.vue',
   'staff-purchasing/reimbursement/detail.vue',

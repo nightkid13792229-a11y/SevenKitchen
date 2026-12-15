@@ -241,22 +241,9 @@ const routes: RouteRecordRaw[] = [
         meta: { title: "本单食谱设计" },
       },
       {
-        path: "recipes/create",
-        name: "RecipeCreate",
-        component: () => import("@/views/Recipes/RecipeForm.vue"),
-        meta: { title: "新建食谱" },
-      },
-      {
-        path: "recipes/:id",
-        name: "RecipeDetail",
-        component: () => import("@/views/Recipes/RecipeForm.vue"),
-        meta: { title: "查看食谱" },
-      },
-      {
-        path: "recipes/:id/edit",
-        name: "RecipeEdit",
-        component: () => import("@/views/Recipes/RecipeForm.vue"),
-        meta: { title: "编辑食谱" },
+        // 旧版食谱表单页已退役，历史链接统一跳转食谱设计器（2026-12-15）。
+        path: "recipes/:pathMatch(.*)*",
+        redirect: "/recipe-designer",
       },
       {
         path: "nutrition-standards",

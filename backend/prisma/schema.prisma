@@ -3349,8 +3349,6 @@ model CustomRecipeOrder {
   deliveryBatches       CustomRecipeDeliveryBatch[]
   /// 订单设计槽位（2026-10-22 新增）：本单 N 份的待提交仓库
   orderDesigns          OrderRecipeDesign[]            @relation("OrderRecipeDesignOrder")
-  /// 只读交付分享链接（2026-10-21 新增，无账号代客客户用）
-  deliveryShares        CustomRecipeDeliveryShare[]
   aftersales            CustomRecipeAftersale[]
   /// 已交付/制作中订单的退款申请（2026-10-25）。未开始制作仍走取消+全额退款。
   refundRequests        CustomRecipeRefundRequest[]
@@ -3675,8 +3673,6 @@ model CustomRecipeDeliveryBatch {
   items        CustomRecipeDeliveryItem[]
   /// 针对这一批提出的售后（2026-10-21 · 多份交付售后）
   aftersales   CustomRecipeAftersale[]
-  /// 只读交付分享链接（2026-10-21 新增）
-  deliveryShares CustomRecipeDeliveryShare[]
 
   @@unique([orderId, version])
   @@index([orderId])
@@ -3710,42 +3706,6 @@ model CustomRecipeDeliveryItem {
   @@index([batchId])
   @@index([recipeId])
   @@map("custom_recipe_delivery_item")
-}
-
-/// 只读交付分享链接（2026-10-21 · 代客定制订单 Task 1）。
-///
-/// 为什么需要：
-///   · 无账号代客客户没有小程序入口，但交付内容（N 份食谱 / 喂食 / 采购 /
-///     制作单 / 售后联系方式）**归顾客所有**，必须能通过微信/企微发给他；
-///   · 不能枚举订单：分享只凭高熵 `token` 访问，不暴露订单号、手机号、
-///     openid 或其他顾客的任何信息。
-///
-/// 过期语义：
-///   · `expiresAt` 为 **null = 不自动过期**（默认）。交付内容长期属于顾客，
-///     只有管理员主动撤销才失效；需要临时链接时再写具体时间。
-///   · `revokedAt` 非空即失效，撤销后旧 token 必须 404，可重新生成。
-model CustomRecipeDeliveryShare {
-  id               String    @id @default(uuid()) @map("id")
-  /// 对外唯一凭据；高熵随机串，绝不能用订单号/自增 id
-  token            String    @unique @map("token") @db.VarChar(64)
-  orderId          String    @map("order_id")
-  /// 生成分享时指向的交付批次；尚未交付/批次清理后可为空，按订单记着
-  deliveryBatchId  String?   @map("delivery_batch_id")
-  /// null = 不自动过期（默认）
-  expiresAt        DateTime? @map("expires_at")
-  /// 管理员撤销时间；非空即失效
-  revokedAt        DateTime? @map("revoked_at")
-  /// 谁生成的链接（后台员工/管理员 user.id）；仅留痕，不做外键
-  createdByStaffId String    @map("created_by_staff_id")
-  createdAt        DateTime  @default(now()) @map("created_at")
-
-  order            CustomRecipeOrder           @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  /// 批次被清理时只断链，不删分享记录（订单还在就仍可重新指向最新批次）
-  batch            CustomRecipeDeliveryBatch?  @relation(fields: [deliveryBatchId], references: [id], onDelete: SetNull)
-
-  @@index([orderId])
-  @@index([deliveryBatchId])
-  @@map("custom_recipe_delivery_share")
 }
 
 /// 售后单。**独立于订单状态** —— 否则"已交付"与"售后中"会互相覆盖，
@@ -3883,45 +3843,6 @@ model CustomRecipeWeekdayRule {
   updatedAt        DateTime @updatedAt @map("updated_at")
 
   @@map("custom_recipe_weekday_rule")
-}
-
-/// 定制问卷字段（批次 1.6）。
-///
-/// 老板已连续改了 6 批定制页文案与结构，每次都要改小程序发版。
-/// 做完这张表，**改字段不用发版**。
-///
-/// 边界（刻意克制）：只做**字段级**配置，不做拖拽建表单；
-/// `type` 是受控白名单，不能自定义控件；结构化字段必须绑词表。
-model CustomRecipeFormField {
-  id            String   @id @default(uuid()) @map("id")
-  /// 分组码：BASIC / GOAL / ALLERGY / PREFERENCE / NOTE / ATTACHMENT
-  sectionCode   String   @map("section_code") @db.VarChar(32)
-  /// 字段码，稳定标识；有历史数据后**不允许改**，只能停用
-  key           String   @unique @db.VarChar(48)
-  label         String   @db.VarChar(64)
-  /// 受控类型白名单：SINGLE_CHOICE / MULTI_CHOICE / BOOLEAN / TEXT /
-  /// TEXTAREA / DATE / ATTACHMENT / DERIVED_READONLY
-  type          String   @db.VarChar(24)
-  required      Boolean  @default(false)
-  enabled       Boolean  @default(true)
-  sortOrder     Int      @default(0) @map("sort_order")
-  helpText      String?  @map("help_text") @db.VarChar(200)
-  placeholder   String?  @db.VarChar(100)
-  /// 选项来源：指向 `platform_option_set.code`；选择类字段必填
-  optionSetCode String?  @map("option_set_code") @db.VarChar(48)
-  /// 条件显示，如 {"field":"hasFoodAllergy","equals":true}
-  visibleWhen   Json?    @map("visible_when")
-  /// 校验规则，如 {"maxLength":500,"maxCount":9}
-  validation    Json?
-  /// 【关键】落到订单的哪里：
-  ///   `CORE:targetGoal` = 写核心列（算法要用的强类型字段）
-  ///   `EXTRA`           = 写 `order.answers` JSON
-  binding       String   @default("EXTRA") @db.VarChar(48)
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
-
-  @@index([sectionCode, sortOrder])
-  @@map("custom_recipe_form_field")
 }
 
 /// ===== 平台选项字典（2026-10-16 新增，食谱定制重构 · 批次 1.3）=====
@@ -4960,7 +4881,6 @@ model DesignRecipe {
   createdAt              DateTime                      @default(now()) @map("created_at")
   updatedAt              DateTime                      @updatedAt @map("updated_at")
   items                  DesignRecipeItem[]
-  aiGenerationLog        DesignRecipeAIGenerationLog?
   publishSnapshots       DesignRecipePublishSnapshot[]
   agentSessions          RecipeDesignAgentSession[]
   agentSnapshots         RecipeDesignAgentSnapshot[]
@@ -5006,25 +4926,6 @@ model DesignRecipeItem {
   @@index([ingredientId])
   @@index([nutritionFoodId])
   @@map("design_recipe_item")
-}
-
-/// AI配方生成日志
-model DesignRecipeAIGenerationLog {
-  id                 String       @id @default(uuid()) @map("id")
-  designRecipeId     String       @unique @map("design_recipe_id")
-  inputParams        Json         @map("input_params")
-  generationModel    String       @map("generation_model") @db.VarChar(100)
-  attemptCount       Int          @default(0) @map("attempt_count")
-  maxAttempts        Int          @default(10) @map("max_attempts")
-  finalAttemptResult String       @map("final_attempt_result") @db.VarChar(50)
-  adjustmentLog      Json         @map("adjustment_log")
-  gapReport          Json?        @map("gap_report")
-  generatedAt        DateTime     @default(now()) @map("generated_at")
-  designRecipe       DesignRecipe @relation(fields: [designRecipeId], references: [id], onDelete: Cascade)
-
-  @@index([generationModel])
-  @@index([finalAttemptResult])
-  @@map("design_recipe_ai_generation_log")
 }
 
 model DesignRecipePublishSnapshot {

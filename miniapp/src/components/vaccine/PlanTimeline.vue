@@ -28,7 +28,7 @@
             showAll
               ? `共 ${plan.length} 项`
               : allOtherNearSteps.length > otherNearSteps.length
-                ? `近期共 ${allOtherNearSteps.length} 项`
+                ? `近期共 ${allOtherNearSteps.length} 项（先看 ${otherNearSteps.length} 项）`
                 : `其余 ${otherNearSteps.length} 项`
           }}
         </text>
@@ -134,6 +134,13 @@
           <view v-if="detailStep.basis" class="vk-step-field">
             <text class="vk-step-field__label">接种依据</text>
             <text class="vk-step-field__text">{{ detailStep.basis }}</text>
+          </view>
+          <view
+            v-if="detailStep.titer && detailStep.status !== 'DONE'"
+            class="vk-step-alt"
+            @tap="onRecordFromDetail"
+          >
+            <text class="vk-step-alt__text">若这次不复查抗体，也可直接补打核心一针 ›</text>
           </view>
         </scroll-view>
 
@@ -328,7 +335,7 @@ function planTitle(step: VaccineStep) {
  */
 function compactNote(step: VaccineStep): { text: string; overdue: boolean } {
   const raw = stepRowNote(step)
-  if (step.titer) return raw
+  if (step.titer || step.titerFail) return raw
   if (step.status === 'OVERDUE' && !showAll.value) {
     return { text: '', overdue: false }
   }
@@ -660,6 +667,20 @@ function layerLabel(layer: VaccineLayer) {
   font-size: $vk-font-body;
   color: $vk-text-body;
   line-height: 1.55;
+}
+
+.vk-step-alt {
+  margin-bottom: 12rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 16rpx;
+  background: $vk-tip-bg;
+  border: 1px solid $vk-tip-border;
+}
+
+.vk-step-alt__text {
+  font-size: $vk-font-sub;
+  font-weight: 600;
+  color: $vk-tip-fg;
 }
 
 .vk-sheet__acts {

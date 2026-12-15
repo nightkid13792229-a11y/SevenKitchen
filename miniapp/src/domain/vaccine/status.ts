@@ -263,6 +263,13 @@ export function stepWhenText(step: VaccineStep): string {
  *    依据与那句短话留给「下一针」卡片 —— 家长是在那里读"为什么"的。
  */
 export function stepRowNote(step: VaccineStep): { text: string; overdue: boolean } {
+  if (step.titerFail) {
+    const date = formatFullDate(step.titerFail.testedAt)
+    return {
+      text: date ? `上次抗体不合格（${date}），建议补一针` : '上次抗体不合格，建议补一针',
+      overdue: true,
+    }
+  }
   /*
    * 抗体检测替代（原型 F 那一行）。
    *

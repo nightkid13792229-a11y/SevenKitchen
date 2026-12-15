@@ -303,5 +303,9 @@ describe('疫苗 · 抗体检测替代那一行（原型 F）', () => {
       titerFail: { testedAt: '2026-12-10' },
     });
     expect(stepCountdownText(failed, '2026-12-15')).toBe('抗体检测不合格 · 建议尽快补打');
+    expect(stepRowNote(failed)).toEqual({
+      text: '上次抗体不合格（2026/12/10），建议补一针',
+      overdue: true,
+    });
   });
 });

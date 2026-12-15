@@ -59,7 +59,9 @@
       <!-- 行动底栏 -->
       <view class="vk-next__foot">
         <view class="vk-next__links">
-          <text class="vk-next__link" @tap="openDetailSheet">查看说明与常见苗 ›</text>
+          <text class="vk-next__link" @tap="openDetailSheet">
+            {{ next.titer ? '查看复查说明 ›' : '查看说明与常见苗 ›' }}
+          </text>
           <text v-if="canTiter" class="vk-next__link vk-next__link--titer" @tap="openTiterGuide">
             先测抗体 ›
           </text>
@@ -160,13 +162,27 @@
             </text>
             <text class="vk-detail-combo__btn" @tap="onRecordComboFromSheet">记一针合打</text>
           </view>
+          <view v-if="next.titer" class="vk-detail-alt" @tap="onRecordFromSheet">
+            <text class="vk-detail-alt__text">若这次不复查抗体，也可直接补打核心一针 ›</text>
+          </view>
         </scroll-view>
 
         <view class="vk-sheet__acts">
           <text class="vk-sheet__btn vk-sheet__btn--ghost" @tap="onIgnoreFromSheet">
             暂不打 / 忽略
           </text>
-          <text class="vk-sheet__btn vk-sheet__btn--primary" @tap="onRecordFromSheet">
+          <text
+            v-if="next.titer"
+            class="vk-sheet__btn vk-sheet__btn--primary"
+            @tap="onGoAntibodyFromSheet"
+          >
+            记复查报告
+          </text>
+          <text
+            v-else
+            class="vk-sheet__btn vk-sheet__btn--primary"
+            @tap="onRecordFromSheet"
+          >
             记录这一针
           </text>
         </view>
@@ -402,6 +418,11 @@ function closeTiterGuide() {
 
 function onGoAntibody() {
   titerGuideOpen.value = false
+  emit('antibody', props.next)
+}
+
+function onGoAntibodyFromSheet() {
+  detailSheetOpen.value = false
   emit('antibody', props.next)
 }
 
@@ -819,6 +840,21 @@ function onBackfill() {
   color: $vk-white;
   font-size: $vk-font-badge;
   font-weight: 700;
+}
+
+.vk-detail-alt {
+  margin-top: 6rpx;
+  margin-bottom: 10rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 16rpx;
+  background: $vk-tip-bg;
+  border: 1px solid $vk-tip-border;
+}
+
+.vk-detail-alt__text {
+  font-size: $vk-font-sub;
+  font-weight: 600;
+  color: $vk-tip-fg;
 }
 
 .vk-titer-items {

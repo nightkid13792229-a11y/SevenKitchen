@@ -810,5 +810,72 @@ describe('VaccineReminderService（三次提醒节奏与触达闭环）', () => 
       // 2026-12-16 00:30 北京时间 = 2026-12-15T16:30:00.000Z
       expect(toBeijingDateText(new Date('2026-12-15T16:30:00.000Z'))).toBe('2026-12-16');
     });
+
+    it('端到端：核心抗体复查提前 7 天触发站内/微信提醒，抗体不合格跨天严格去重', async () => {
+      const { prisma, customerMessageService, wechatService } = createMocks();
+      prisma.dog.findMany.mockResolvedValue([
+        {
+          id: 'dog-titer-e2e',
+          ownerId: 'cust-1',
+          name: '布丁',
+          birthday: new Date('2023-01-01T00:00:00.000Z'),
+          owner: { id: 'cust-1', wechatOpenid: 'openid-1' },
+          vaccineRecords: [
+            {
+              id: 'c1',
+              vaccineName: '卫佳伍',
+              vaccinationDate: new Date('2025-08-01T00:00:00.000Z'),
+              kinds: ['core'],
+              components: ['cdv', 'cpv', 'cav'],
+              productVerified: true,
+            },
+            {
+              id: 'r1',
+              vaccineName: '瑞比克',
+              vaccinationDate: new Date('2026-06-01T00:00:00.000Z'),
+              kinds: ['rabies'],
+              components: ['rabies'],
+              productVerified: true,
+            },
+          ],
+          vaccineDecisions: [
+            { kind: 'lepto', decision: 'SKIP', reason: 'STOPPED', snoozeUntil: null },
+          ],
+          antibodyTests: [
+            {
+              id: 'ab-pass',
+              testedAt: new Date('2025-12-20T00:00:00.000Z'),
+              targets: ['CORE'],
+              result: 'PASS',
+              nextReviewAt: null,
+            },
+          ],
+          vaccineReminderSubscriptions: [],
+        },
+      ]);
+
+      const service = new VaccineReminderService(
+        prisma,
+        customerMessageService,
+        wechatService,
+      );
+      // 复查日 2026-12-20，提前 7 天 = 2026-12-13
+      const summary = await service.getCustomerReminderSummary(
+        'cust-1',
+        new Date('2026-12-13T01:30:00.000Z'),
+      );
+      expect(summary.dogs[0].urgency).toBe('UPCOMING_7D');
+      expect(summary.dogs[0].bannerTitle).toContain('复查核心抗体');
+
+      const cron = await service.runDailyReminders({
+        now: new Date('2026-12-13T01:30:00.000Z'),
+      });
+      expect(cron.sentInApp).toBe(1);
+      expect(customerMessageService.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: expect.stringContaining('复查核心抗体'),
+        }),
+      );
+    });
   });
 });

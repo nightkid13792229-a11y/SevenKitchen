@@ -1034,11 +1034,14 @@ describe('疫苗 · 2026-12-10 老板拍板五项优化守卫', () => {
     expect(cardTpl.indexOf('v-if="next.titerFail"')).toBeLessThan(
       cardTpl.indexOf('v-else-if="next.combo"'),
     )
-    // UI-3：时间表如实展示近期总项数，并在详情抽屉补齐「暂不打 / 忽略」与「去记复查报告」入口
+    // UI-3：时间表如实展示近期总项数，并在详情抽屉补齐「暂不打 / 忽略」「去记复查报告」与直接补打备选入口
     expect(timeline).toContain('allOtherNearSteps')
     expect(timeline).toContain('onIgnoreFromDetail')
     expect(timeline).toContain('onAntibodyFromDetail')
     expect(timeline).toContain('去记复查报告')
+    expect(timeline).toContain('也可直接补打核心一针')
+    expect(card).toContain('onGoAntibodyFromSheet')
+    expect(card).toContain('也可直接补打核心一针')
     expect(tab).toContain('@ignore="onIgnore"')
     expect(tab).toContain('@antibody="onAntibody"')
   })

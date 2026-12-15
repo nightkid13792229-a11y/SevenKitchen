@@ -134,8 +134,14 @@ export function addVaccineToPhoneCalendar(input: {
     const title = input.step.titer
       ? `带${petName}复查${kindName}抗体`
       : `带${petName}打${kindName}`
+    const dateRange =
+      input.step.windowStart &&
+      input.step.windowEnd &&
+      input.step.windowStart !== input.step.windowEnd
+        ? `${input.step.windowStart} ~ ${input.step.windowEnd}`
+        : input.step.windowStart || input.step.windowEnd
     const descParts = [
-      `建议时间：${input.step.windowStart} ~ ${input.step.windowEnd}`,
+      dateRange ? `建议时间：${dateRange}` : '',
       input.step.products?.length
         ? `常见参考：${input.step.products.join('、')}`
         : '',

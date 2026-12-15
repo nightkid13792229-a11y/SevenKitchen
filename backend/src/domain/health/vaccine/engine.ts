@@ -672,8 +672,9 @@ function buildCoreSteps(
     return withCoreAdults(lastDose as Date, []);
   }
 
-  /* ── 满 16 周且当前首免步骤已过窗口（但尚未超过 4 周宽限进入晚起步）──
-   * 既然今日已 ≥16 周，补打这一针即可完成整个首免系列，后续直接衔接到 26 周补强；
+  /* ── 满 16 周且首免尚未完成（但尚未超过 4 周宽限进入晚起步）──
+   * 既然今日已 ≥16 周，无论当前这一针是刚进窗口（DUE）还是已过窗口（OVERDUE），
+   * 只要补打这一针就能直接满足 ≥16 周龄完成首免，后续直接衔接到 26 周补强；
    * 裁掉排在它后面的多余首免针（如第 4 针），避免页面同时亮两针让家长误以为要连打两针。 */
   let effectivePrimary = primary;
   if (ageWeeksToday >= CORE_SCHEDULE.finishWeeks && !seriesComplete) {
@@ -681,11 +682,7 @@ function buildCoreSteps(
       (step) => !claimer.isClaimed(step.key),
     );
     if (firstUnclaimedIdx >= 0) {
-      const nextUnclaimed = primary[firstUnclaimedIdx];
-      const nextEnd = nextUnclaimed.missedWindowEnd ?? nextUnclaimed.windowEnd;
-      if (today.getTime() > nextEnd.getTime()) {
-        effectivePrimary = primary.slice(0, firstUnclaimedIdx + 1);
-      }
+      effectivePrimary = primary.slice(0, firstUnclaimedIdx + 1);
     }
   }
 
@@ -905,18 +902,31 @@ function buildLeptoSteps(
     }
     return false;
   };
+  /** 兼容「老疫苗本中间漏录几年、但近期连续按约 1 年间隔正常打加强针」的真实场景 */
+  const hasAnnualCadenceIn = (list: Date[]): boolean => {
+    for (let i = 1; i < list.length; i += 1) {
+      const gapDays = (list[i].getTime() - list[i - 1].getTime()) / DAY_MS;
+      if (gapDays >= 300 && gapDays < 540) {
+        return true;
+      }
+    }
+    return false;
+  };
   const hasCompletedPairInSegment = hasPairIn(segment);
   const hasCompletedPairEver =
     hasCompletedPairInSegment || hasPairIn(validDoses);
+  const canRollAnnual =
+    hasCompletedPairInSegment ||
+    (hasCompletedPairEver && hasAnnualCadenceIn(segment));
 
   const repeats = annualChain(lastDose, claimer);
 
   // ① 距最后一针 ≥18 个月 → 重启 2 针（附带基于最后一针的稳定原逾期窗口，去重锚点永不漂移）
   if (stale) {
-    const missedStart = hasCompletedPairEver
+    const missedStart = canRollAnnual
       ? addYears(lastDose, LEPTO_SCHEDULE.intervalYears)
       : addWeeks(lastDose, LEPTO_SCHEDULE.intervalWeeksMin);
-    const missedEnd = hasCompletedPairEver
+    const missedEnd = canRollAnnual
       ? addDays(missedStart, LEPTO_SCHEDULE.graceDays)
       : addWeeks(lastDose, LEPTO_SCHEDULE.intervalWeeksMax);
     const head = primary.filter((step) => claimer.isClaimed(step.key));
@@ -959,8 +969,17 @@ function buildLeptoSteps(
     );
   }
 
-  // ② 断档 ≥18 个月后**刚打了重启第 1 针**（尚未补第 2 针）→ 排重启第 2 针，旧首免第 2 针不再挡道
-  if (isRestartSegment && segment.length === 1) {
+  // ② 当前有效段已完成 2 针配对，或老本子历史已完成首免且近期已按年稳定接种 → 按最后一针每年滚动
+  if (canRollAnnual) {
+    const donePrimary = !isRestartSegment && secondMatched ? primary : [];
+    return [...donePrimary, ...repeats].sort(
+      (a, b) => a.windowStart.getTime() - b.windowStart.getTime(),
+    );
+  }
+
+  // ③ 断档 ≥18 个月后尚未完成规范 2 针重启（无论是只打了 1 针，还是间隔太短/太长乱打了 2 针）
+  //    → 以最新一针为起点衔接「重启免疫 第 2 针」，不把几年前失效的老首免拿来顶数
+  if (isRestartSegment) {
     const head = primary.filter((step) => claimer.isClaimed(step.key));
     const restartTwo: StepDraft = {
       key: 'lepto-restart-2',
@@ -976,14 +995,6 @@ function buildLeptoSteps(
       inDefaultPlan: true,
     };
     return [...head, restartTwo].sort(
-      (a, b) => a.windowStart.getTime() - b.windowStart.getTime(),
-    );
-  }
-
-  // ③ 已经完成过 2 针基础/重启配对（含中间漏记几年但近期已按年接种的老本子）→ 按最后一针每年滚动
-  if (hasCompletedPairEver) {
-    const donePrimary = !isRestartSegment && secondMatched ? primary : [];
-    return [...donePrimary, ...repeats].sort(
       (a, b) => a.windowStart.getTime() - b.windowStart.getTime(),
     );
   }
@@ -1659,27 +1670,32 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
     toStepDto(step, {
       weeksAtStep: weeksBetween(birthday, step.windowStart),
       preferredBrand,
-      // 只有"这段时间本来就有另一类该打"时才推联苗（否则会顺带重复另一类）
-      allowCombo: planSteps.some(
-        (other) =>
-          other.kind !== step.kind &&
-          other.status !== 'DONE' &&
-          !other.skipped &&
-          other.windowStart.getTime() <= step.windowEnd.getTime() &&
-          other.windowEnd.getTime() >= step.windowStart.getTime(),
-      ),
+      // 只有"这段时间本来就有另一类真要打针"时才推联苗；抗体复查行不参与合打推荐（否则会给测抗体的狗推八联）
+      allowCombo:
+        !titerCoveredKeys.has(step.key) &&
+        !step.titer &&
+        planSteps.some(
+          (other) =>
+            other.kind !== step.kind &&
+            other.status !== 'DONE' &&
+            !other.skipped &&
+            !titerCoveredKeys.has(other.key) &&
+            !other.titer &&
+            other.windowStart.getTime() <= step.windowEnd.getTime() &&
+            other.windowEnd.getTime() >= step.windowStart.getTime(),
+        ),
       suppressProducts: titerCoveredKeys.has(step.key),
     }),
   );
 
-  // combo：两个异类、都未完成、窗口**真的重叠**、且存在同时含两类且都够龄的联苗
+  // combo：两个异类、都未完成、均非抗体复查行、窗口**真的重叠**、且存在同时含两类且都够龄的联苗
   const planByKey = new Map(plan.map((dto) => [dto.key, dto]));
   for (const dto of plan) {
     const self = planSteps.find((step) => step.key === dto.key);
-    if (!self || self.status === 'DONE' || self.skipped) continue;
+    if (!self || self.status === 'DONE' || self.skipped || self.titer) continue;
     for (const other of planSteps) {
       if (other.key === self.key || other.kind === self.kind) continue;
-      if (other.status === 'DONE' || other.skipped) continue;
+      if (other.status === 'DONE' || other.skipped || other.titer) continue;
       const overlapStart = laterOf(self.windowStart, other.windowStart);
       const overlapEnd =
         self.windowEnd.getTime() <= other.windowEnd.getTime()

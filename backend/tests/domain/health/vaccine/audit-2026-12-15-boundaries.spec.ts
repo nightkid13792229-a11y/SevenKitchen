@@ -2,6 +2,7 @@ import {
   addWeeks,
   buildPlanView,
   toDateText,
+  toVaccineDecisionMap,
 } from '../../../../src/domain/health/vaccine/engine';
 import { VaccinePlanService } from '../../../../src/application/health/vaccine-plan.service';
 
@@ -331,6 +332,176 @@ describe('2026-12-15 疫苗核心逻辑深度审核回归（P0 / P1 / P2）', ()
       const conflict = view.conflicts.find((c) => c.recordId === 'ab-future');
       expect(conflict).toBeDefined();
       expect(conflict!.reason).toContain('还没到');
+    });
+
+    it('未来日期的狂犬抗体检测也会报冲突（不漏判）', () => {
+      const view = buildPlanView({
+        dogId: 'dog-future-rabies-titer',
+        birthday: '2023-01-01',
+        records: [rabiesRec('r1', '2026-06-01')],
+        antibodyTests: [
+          {
+            id: 'ab-rabies-future',
+            testedAt: '2027-06-01',
+            targets: ['RABIES'],
+            result: 'PASS',
+          },
+        ],
+        today: new Date('2026-12-15T00:00:00'),
+      });
+
+      const conflict = view.conflicts.find(
+        (c) => c.recordId === 'ab-rabies-future',
+      );
+      expect(conflict).toBeDefined();
+      expect(conflict!.reason).toContain('还没到');
+    });
+  });
+
+  describe('2026-12-15 独立审计收口补强（合打防污染 / 钩端断档乱打 / 16周半幼犬 / 决定映射）', () => {
+    it('核心处于抗体复查期且与钩端窗口重叠时，钩端不推荐含核心成分的多联苗（只推钩端单苗）', () => {
+      const view = buildPlanView({
+        dogId: 'dog-titer-no-combo',
+        birthday: '2023-01-01',
+        records: [
+          coreRec('c1', '2024-01-01'),
+          rabiesRec('r1', '2026-06-01'),
+          leptoRec('l1', '2025-11-20'),
+          leptoRec('l2', '2025-12-10'),
+        ],
+        antibodyTests: [
+          {
+            id: 'ab-pass',
+            testedAt: '2025-12-20',
+            targets: ['CORE'],
+            result: 'PASS',
+          },
+        ],
+        today: new Date('2026-12-01T00:00:00'),
+      });
+
+      const core = view.plan.find((s) => s.kind === 'core')!;
+      const lepto = view.plan.find((s) => s.kind === 'lepto')!;
+      expect(core.key).toBe('core-titer-review');
+      expect(core.status).toBe('UPCOMING');
+      expect(lepto.combo).toBeNull();
+      expect(lepto.products).toEqual(['宠必威乐必妥']);
+    });
+
+    it('钩端历史完成首免、断档 ≥18 个月后仅隔 9 天或隔 6 个月乱打 2 针 → 仍要求补重启第 2 针', () => {
+      // 场景 A：断档 3 年后隔 6 个月打 2 针（非 2~8 周配对、也非年度规律）
+      const view6m = buildPlanView({
+        dogId: 'dog-lepto-bad-restart-6m',
+        birthday: '2019-06-01',
+        records: [
+          leptoRec('l1', '2020-01-01'),
+          leptoRec('l2', '2020-01-22'),
+          leptoRec('l3', '2023-06-01'),
+          leptoRec('l4', '2023-12-01'),
+        ],
+        today: new Date('2023-12-05T00:00:00'),
+      });
+      const lepto6m = view6m.plan.find((s) => s.kind === 'lepto')!;
+      expect(lepto6m.key).toBe('lepto-restart-2');
+      expect(lepto6m.windowStart).toBe('2023-12-15');
+
+      // 场景 B：断档 3 年后仅隔 9 天打 2 针（短于最短 14 天间隔）
+      const view9d = buildPlanView({
+        dogId: 'dog-lepto-bad-restart-9d',
+        birthday: '2019-06-01',
+        records: [
+          leptoRec('l1', '2020-01-01'),
+          leptoRec('l2', '2020-01-22'),
+          leptoRec('l3', '2023-06-01'),
+          leptoRec('l4', '2023-06-10'),
+        ],
+        today: new Date('2023-06-15T00:00:00'),
+      });
+      const lepto9d = view9d.plan.find((s) => s.kind === 'lepto')!;
+      expect(lepto9d.key).toBe('lepto-restart-2');
+      expect(lepto9d.windowStart).toBe('2023-06-24');
+    });
+
+    it('幼犬 9/13 周打过核心、在 16 周半（第 3 针窗口内）查看 → 只亮第 3 针 + 26 周补强，不亮第 4 针', () => {
+      const birthday = new Date('2026-01-01T00:00:00');
+      const today = new Date(addWeeks(birthday, 16).getTime() + 3 * 86400000);
+      const view = buildPlanView({
+        dogId: 'dog-puppy-16w3d',
+        birthday: toDateText(birthday),
+        records: [
+          coreRec('c1', toDateText(addWeeks(birthday, 9))),
+          coreRec('c2', toDateText(addWeeks(birthday, 13))),
+        ],
+        today,
+      });
+
+      const coreSteps = view.plan.filter((s) => s.kind === 'core');
+      expect(coreSteps.map((s) => s.key)).toEqual(['core-puppy-3', 'core-26w']);
+    });
+
+    it('VaccinePlanService 支持对 core-titer-fail-catchup 忽略及对 core-titer-review 一键恢复', async () => {
+      const upsert = jest.fn().mockImplementation(({ create }) =>
+        Promise.resolve({ ...create }),
+      );
+      const deleteMany = jest.fn().mockResolvedValue({ count: 1 });
+      const prisma = {
+        dog: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'dog-1',
+            ownerId: 'cust-1',
+            birthday: new Date('2023-01-01T00:00:00.000Z'),
+          }),
+        },
+        vaccineRecord: { findMany: jest.fn().mockResolvedValue([]) },
+        antibodyTestRecord: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'ab-fail',
+              testedAt: new Date('2026-10-01T00:00:00.000Z'),
+              targets: ['CORE'],
+              result: 'FAIL',
+              nextReviewAt: null,
+            },
+          ]),
+        },
+        vaccineDecision: { upsert, deleteMany },
+      } as any;
+
+      const service = new VaccinePlanService(prisma);
+      const saved = await service.setDecision(
+        'cust-1',
+        'dog-1',
+        'core-titer-fail-catchup',
+        'SKIP',
+        'NOT_NOW',
+      );
+      expect(saved.kind).toBe('core');
+
+      const cleared = await service.clearDecision(
+        'cust-1',
+        'dog-1',
+        'core-titer-review',
+      );
+      expect(cleared.kind).toBe('core');
+      expect(deleteMany).toHaveBeenCalledWith({
+        where: { dogId: 'dog-1', kind: 'core' },
+      });
+    });
+
+    it('toVaccineDecisionMap 兼容旧 stepKey 行与缺 snoozeUntil 的 NOT_NOW（自动按 updatedAt+30 天补齐）', () => {
+      const map = toVaccineDecisionMap([
+        {
+          kind: null,
+          stepKey: 'core-puppy-1',
+          decision: 'SKIP',
+          reason: 'NOT_NOW',
+          snoozeUntil: null,
+          updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+        },
+      ]);
+      expect(map.core).toBeDefined();
+      expect(map.core.reason).toBe('NOT_NOW');
+      expect(map.core.snoozeUntil).toBe('2026-12-31');
     });
   });
 });

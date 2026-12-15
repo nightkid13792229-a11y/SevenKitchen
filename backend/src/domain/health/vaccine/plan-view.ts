@@ -543,22 +543,31 @@ export function buildConflicts(input: {
 
   const titerMinimumAge = addWeeks(birthday, 20);
   for (const test of input.tests) {
-    if (!Array.isArray(test.targets) || !test.targets.includes('CORE'))
-      continue;
     const date = parseDateText(test.testedAt);
     if (!date) continue;
 
+    const hasCoreTarget =
+      Array.isArray(test.targets) && test.targets.includes('CORE');
+    const hasRabiesTarget =
+      Array.isArray(test.targets) && test.targets.includes('RABIES');
+
     if (date.getTime() > today.getTime()) {
       conflicts.push({
-        kind: 'core',
+        kind: hasCoreTarget ? 'core' : hasRabiesTarget ? 'rabies' : 'other',
         recordId: test.id,
         recordDate: toDateText(date),
-        vaccineName: '抗体检测（核心三项）',
+        vaccineName: hasCoreTarget
+          ? '抗体检测（核心三项）'
+          : hasRabiesTarget
+            ? '抗体检测（狂犬）'
+            : '抗体检测',
         reason: `这份抗体检测的日期（${toDateText(date)}）还没到`,
         suggestion: '请核对检测报告上的日期（最常见的错法是把年份写错）。',
       });
       continue;
     }
+
+    if (!hasCoreTarget) continue;
 
     if (date.getTime() < titerMinimumAge.getTime()) {
       conflicts.push({

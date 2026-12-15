@@ -213,11 +213,13 @@ describe('拍照录入 · 接线', () => {
     // 2026-10-02：扫描组件改成常驻挂载 + display:none 控制显隐
     expect(section).toContain('v-if="isVisitMode && dogId"')
     expect(section).toContain("'scan-entry--hidden': !scanActive")
-    expect(page).toContain("'拍照 / 传报告识别'")
-    expect(page).toContain("return '手动记一条'")
-    expect(section).toContain("['从相册选照片（支持多张）', '现在拍一张（支持继续补拍）', '从微信聊天选 PDF 文档（支持多份）']")
+    expect(page).toContain("'拍单子 / 粘医嘱识别'")
+    expect(page).toContain("return '手动填写'")
+    expect(section).toContain("'拍照片 / 从相册选图'")
+    expect(section).toContain("'粘贴医生微信文字'")
+    expect(section).toContain("'从微信聊天选文档（PDF / Word / Excel）'")
     expect(page).toContain('recordsSectionRef.value?.openScanMenu?.()')
-    expect(page).toContain('recordsSectionRef.value?.openManualMenu?.()')
+    expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
     expect(section).toContain('async function startScan(')
     expect(section).toContain('document-type="AUTO"')
     expect(section).toContain('hide-trigger')
@@ -275,7 +277,7 @@ describe('拍照录入 · 接线', () => {
     expect(scan).toContain('collectedWarnings[0] ||')
   })
 
-  it('没识别到内容时给一块看得见的提示，不是一闪而过的 toast（2026-10-02 老板提的）', () => {
+  it('没识别到内容时给出看得见的提示或一步存图引导，不是一闪而过的 toast', () => {
     const scan = readFileSync(
       resolve(process.cwd(), 'src/components/dog-profile/HealthDocumentScan.vue'),
       'utf-8',
@@ -284,7 +286,8 @@ describe('拍照录入 · 接线', () => {
     expect(scan).toContain('class="failure"')
     expect(scan).toContain('这次没有识别到内容')
     expect(scan).toContain('{{ failureNotice }}')
-    expect(scan).toContain('failureNotice.value = resolveHealthScanErrorMessage')
+    expect(scan).toContain('resolveHealthScanErrorMessage')
+    expect(scan).toContain("emit('no-text-ready'")
   })
 
   it('没用上的图片立刻从 COS 删掉（老板担心白占空间）', () => {
@@ -456,8 +459,10 @@ describe('动物名提醒与化验数据', () => {
     expect(section).toContain("pushIfFilled('labValues', '化验数据', record?.labValues, 'lab')")
     expect(section).toContain('<LabValuesView')
     expect(editor).toContain('form.labValues')
-    // 保存时要提交
-    expect(utils).toContain('labValues: labValuesText || (labItems.length > 0 ? formatStructuredLabItemsToText(labItems) : null)')
+    // 保存时要提交（V2：显式支持清空 labItems=[] 与 labValues=null）
+    expect(utils).toContain('labValues:')
+    expect(utils).toContain('labItems:')
+    expect(utils).toContain('formatStructuredLabItemsToText(labItems)')
   })
 
   it('卡片标题不再拿数字墙当标题', () => {
@@ -668,12 +673,11 @@ describe('选文档上传（PDF / Word，2026-10-08）', () => {
       'utf-8',
     )
 
-  it('走微信的「从聊天里选文件」，只收 PDF（不误标假 Word）', () => {
+  it('走微信的「从聊天里选文件」，支持 PDF / Word / Excel（2026-12-15 老板要求）', () => {
     const scan = readScan()
 
     expect(scan).toContain('chooseMessageFile')
-    expect(scan).toContain("extension: ['pdf']")
-    expect(scan).not.toContain("'docx'")
+    expect(scan).toContain("extension: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'PDF', 'DOC', 'DOCX', 'XLS', 'XLSX']")
     expect(scan).toContain('async function startDocumentScan(')
     expect(scan).toContain('processFileBatch(')
   })
@@ -707,7 +711,7 @@ describe('选文档上传（PDF / Word，2026-10-08）', () => {
 
     expect(records).toContain('async function startDocumentScan()')
     expect(vaccine).toContain('function startDocumentScan()')
-    expect(records).toContain("'从微信聊天选 PDF 文档（支持多份）'")
+    expect(records).toContain("'从微信聊天选文档（PDF / Word / Excel）'")
     expect(page).toContain("'从微信聊天选 PDF 文档'")
     expect(records).toContain('startDocumentScan')
     expect(page).toContain('vaccineSectionRef.value?.startDocumentScan?.()')
@@ -736,14 +740,16 @@ describe('识别结果没确认就离开 · 要拦一下（2026-10-08）', () =>
     expect(source).toContain('return showConfirm.value ? drafts.value.length : 0')
   })
 
-  it('确认页开着时拦住"点返回"（微信的离开确认弹窗）', () => {
+  it('离开提醒由页面级统一守卫管理（避免子组件互抢微信 enableAlertBeforeUnload 覆盖）', () => {
     const source = scan()
+    const page = readFileSync(
+      resolve(process.cwd(), 'src/pages/dog-profile-health/index.vue'),
+      'utf-8',
+    )
 
-    expect(source).toContain('function syncLeaveGuard()')
-    expect(source).toContain('enableAlertBeforeUnload')
-    expect(source).toContain('识别结果还没确认，现在离开就丢掉啦')
-    // 拿不到这个能力时静默跳过
-    expect(source).toContain('api.enableAlertBeforeUnload?.({')
+    expect(stripComments(source)).not.toContain('enableAlertBeforeUnload')
+    expect(page).toContain('enableAlertBeforeUnload')
+    expect(page).toContain('hasUnconfirmedRecordScan')
   })
 
   it('页面切标签时也要拦（这个守卫一定在，不依赖上面那个能力）', () => {

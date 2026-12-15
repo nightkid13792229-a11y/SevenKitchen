@@ -65,6 +65,14 @@ export const HEALTH_SHARE_SECTION_LABELS: Record<HealthShareSection, string> = {
   history: '档案里的病史描述',
 };
 
+export type HealthShareAttachmentFileType =
+  | 'pdf'
+  | 'doc'
+  | 'docx'
+  | 'xls'
+  | 'xlsx'
+  | 'image';
+
 export interface HealthShareAttachment {
   /** 所属分区（用于严格隔离不该泄露的附件） */
   section?: HealthShareSection
@@ -72,17 +80,31 @@ export interface HealthShareAttachment {
   label: string
   /** 展示用：文件名/序号 */
   name: string
-  /** 文件类型（image | pdf），医生端用来决定 previewImage 还是微信直开 PDF */
-  fileType?: 'pdf' | 'image'
+  /** 文件类型（image | pdf | doc | docx | xls | xlsx），医生端用来决定 previewImage 还是微信直开文档 */
+  fileType?: HealthShareAttachmentFileType
   /** ⚠️ 真实地址**不下发给前端**，由 attachment 接口按令牌转发 */
   sourceUrl: string
 }
 
 export function resolveShareAttachmentFileType(
   url: string,
-): 'pdf' | 'image' {
-  const clean = String(url || '').split('?')[0].toLowerCase();
-  return /\.pdf$/i.test(clean) ? 'pdf' : 'image';
+): HealthShareAttachmentFileType {
+  const clean = String(url || '').split('?')[0].split('#')[0].toLowerCase();
+  if (/\.pdf$/i.test(clean)) return 'pdf';
+  if (/\.docx$/i.test(clean)) return 'docx';
+  if (/\.doc$/i.test(clean)) return 'doc';
+  if (/\.xlsx$/i.test(clean)) return 'xlsx';
+  if (/\.xls$/i.test(clean)) return 'xls';
+  return 'image';
+}
+
+function buildShareAttachmentDisplayName(
+  prefix: string,
+  index: number,
+  fileType: HealthShareAttachmentFileType,
+): string {
+  const base = `${prefix} ${index + 1}`;
+  return fileType === 'image' ? base : `${base}.${fileType}`;
 }
 
 export interface HealthShareSnapshot {
@@ -341,10 +363,7 @@ export class HealthShareService {
         out.push({
           section: 'visits',
           label: `看病 ${toDateText(record.visitDate)} · ${record.diagnosis || '未填写诊断'}`,
-          name:
-            fileType === 'pdf'
-              ? `病历报告 ${index + 1}.pdf`
-              : `病历报告 ${index + 1}`,
+          name: buildShareAttachmentDisplayName('病历报告', index, fileType),
           fileType,
           sourceUrl: url,
         });
@@ -357,10 +376,7 @@ export class HealthShareService {
         out.push({
           section: 'checkups',
           label: `体检 ${toDateText(record.checkupDate)} · ${record.findings || '体检留档'}`,
-          name:
-            fileType === 'pdf'
-              ? `体检报告 ${index + 1}.pdf`
-              : `体检报告 ${index + 1}`,
+          name: buildShareAttachmentDisplayName('体检报告', index, fileType),
           fileType,
           sourceUrl: url,
         });
@@ -373,7 +389,7 @@ export class HealthShareService {
         out.push({
           section: 'vaccines',
           label: `疫苗 ${toDateText(record.vaccinationDate)} · ${record.vaccineName || '疫苗记录'}`,
-          name: `疫苗本 ${index + 1}`,
+          name: buildShareAttachmentDisplayName('疫苗本', index, fileType),
           fileType,
           sourceUrl: url,
         });
@@ -393,10 +409,7 @@ export class HealthShareService {
         out.push({
           section: 'vaccines',
           label: `抗体检测 ${toDateText(record.testedAt)} · ${targetText}`,
-          name:
-            fileType === 'pdf'
-              ? `检测报告 ${index + 1}.pdf`
-              : `检测报告 ${index + 1}`,
+          name: buildShareAttachmentDisplayName('检测报告', index, fileType),
           fileType,
           sourceUrl: url,
         });
@@ -412,10 +425,7 @@ export class HealthShareService {
         out.push({
           section: 'allergies',
           label: `过敏检测 ${report.testDate ? toDateText(report.testDate) : ''} · ${report.institution || report.summary || '过敏报告'}`.trim(),
-          name:
-            fileType === 'pdf'
-              ? `过敏报告 ${index + 1}.pdf`
-              : `过敏报告 ${index + 1}`,
+          name: buildShareAttachmentDisplayName('过敏报告', index, fileType),
           fileType,
           sourceUrl: url,
         });
@@ -429,10 +439,7 @@ export class HealthShareService {
         out.push({
           section: 'allergies',
           label: `过敏 ${record.allergen || '记录'}`,
-          name:
-            fileType === 'pdf'
-              ? `过敏原件 ${index + 1}.pdf`
-              : `过敏原件 ${index + 1}`,
+          name: buildShareAttachmentDisplayName('过敏原件', index, fileType),
           fileType,
           sourceUrl: url,
         });

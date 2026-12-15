@@ -10,6 +10,7 @@ import {
 import { Type } from 'class-transformer';
 import { MedicalStatus } from './create-medical-record.dto';
 import { StructuredLabItemDto } from './structured-lab-item.dto';
+import { StructuredMedicationItemDto } from './structured-medication-item.dto';
 
 export class UpdateMedicalRecordDto {
   @IsOptional()
@@ -31,7 +32,7 @@ export class UpdateMedicalRecordDto {
   /// 化验数据原文（2026-10-02 新增）
   @IsOptional()
   @IsString()
-  labValues?: string;
+  labValues?: string | null;
 
   @IsOptional()
   @IsArray()
@@ -58,6 +59,12 @@ export class UpdateMedicalRecordDto {
   @IsArray()
   @IsString({ each: true })
   medications?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StructuredMedicationItemDto)
+  medicationItems?: StructuredMedicationItemDto[] | null;
 
   @IsOptional()
   @IsEnum(MedicalStatus)

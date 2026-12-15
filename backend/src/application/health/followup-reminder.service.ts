@@ -17,11 +17,16 @@ import { isCustomOrderPlaceholderMedicalRecord } from './health.service';
 import { toDateText } from './health-timeline.service';
 
 export type FollowUpReminderTriggerType = 'BEFORE_1D' | 'DUE_DAY';
+export type FollowUpReminderRecordKind = 'MEDICAL' | 'CHECKUP';
 
 export interface CustomerFollowUpReminderItem {
+  /** 兼容旧端字段：看病记录为 medicalRecordId，体检记录同步填充 checkupRecordId */
   medicalRecordId: string;
+  recordKind: FollowUpReminderRecordKind;
+  recordId: string;
   dogId: string;
   dogName: string;
+  title: string;
   diagnosis: string;
   hospitalName: string;
   medications: string[];
@@ -111,6 +116,12 @@ export class FollowUpReminderService {
             },
             orderBy: { followUpDate: 'asc' },
           },
+          checkupRecords: {
+            where: {
+              followUpDate: { not: null },
+            },
+            orderBy: { followUpDate: 'asc' },
+          },
         },
       }),
       this.prisma.followUpReminderSubscription.findMany({
@@ -125,19 +136,45 @@ export class FollowUpReminderService {
 
     const items: CustomerFollowUpReminderItem[] = [];
     for (const dog of dogs) {
-      for (const rec of dog.medicalRecords as any[]) {
+      for (const rec of (dog.medicalRecords || []) as any[]) {
         if (isCustomOrderPlaceholderMedicalRecord(rec)) continue;
         const followUpDate = toDateText(rec.followUpDate);
         if (!followUpDate) continue;
         const daysUntil = diffDateTextDays(followUpDate, todayText);
         if (daysUntil < -7) continue;
+        const title = String(rec.diagnosis || '复诊提醒').trim();
         items.push({
           medicalRecordId: rec.id,
+          recordKind: 'MEDICAL',
+          recordId: rec.id,
           dogId: dog.id,
           dogName: dog.name,
-          diagnosis: rec.diagnosis || '复诊提醒',
+          title,
+          diagnosis: title,
           hospitalName: rec.hospitalName || '',
           medications: Array.isArray(rec.medications) ? rec.medications : [],
+          followUpDate,
+          daysUntil,
+          remainingQuota: quotaByDog.get(dog.id) ?? 0,
+        });
+      }
+      for (const rec of ((dog as any).checkupRecords || []) as any[]) {
+        const followUpDate = toDateText(rec.followUpDate);
+        if (!followUpDate) continue;
+        const daysUntil = diffDateTextDays(followUpDate, todayText);
+        // 体检无「已痊愈」状态：逾期超过 7 天自动退出待跟进与提醒
+        if (daysUntil < -7) continue;
+        const title = String(rec.findings || '体检复查').trim();
+        items.push({
+          medicalRecordId: rec.id,
+          recordKind: 'CHECKUP',
+          recordId: rec.id,
+          dogId: dog.id,
+          dogName: dog.name,
+          title,
+          diagnosis: title,
+          hospitalName: rec.hospitalName || '',
+          medications: [],
           followUpDate,
           daysUntil,
           remainingQuota: quotaByDog.get(dog.id) ?? 0,
@@ -221,21 +258,54 @@ export class FollowUpReminderService {
     const todayText = toBeijingDateText(now);
     const templateId = await this.resolveTemplateId();
 
-    const records = await this.prisma.medicalRecord.findMany({
-      where: {
-        followUpDate: { not: null },
-        status: { in: ['TREATING', 'CHRONIC'] },
-        ...(options?.dogId ? { dogId: options.dogId } : {}),
-        ...(options?.customerId ? { dog: { ownerId: options.customerId } } : {}),
-      },
-      include: {
-        dog: {
-          include: {
-            owner: { select: { id: true, wechatOpenid: true } },
+    const [medicalRecords, checkupRecords] = await Promise.all([
+      this.prisma.medicalRecord.findMany({
+        where: {
+          followUpDate: { not: null },
+          status: { in: ['TREATING', 'CHRONIC'] },
+          ...(options?.dogId ? { dogId: options.dogId } : {}),
+          ...(options?.customerId ? { dog: { ownerId: options.customerId } } : {}),
+        },
+        include: {
+          dog: {
+            include: {
+              owner: { select: { id: true, wechatOpenid: true } },
+            },
           },
         },
-      },
-    });
+      }),
+      this.prisma.checkupRecord?.findMany
+        ? this.prisma.checkupRecord.findMany({
+            where: {
+              followUpDate: { not: null },
+              ...(options?.dogId ? { dogId: options.dogId } : {}),
+              ...(options?.customerId
+                ? { dog: { ownerId: options.customerId } }
+                : {}),
+            },
+            include: {
+              dog: {
+                include: {
+                  owner: { select: { id: true, wechatOpenid: true } },
+                },
+              },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const targets: Array<{
+      recordKind: FollowUpReminderRecordKind;
+      rec: any;
+    }> = [
+      ...(medicalRecords as any[])
+        .filter((rec) => !isCustomOrderPlaceholderMedicalRecord(rec))
+        .map((rec) => ({ recordKind: 'MEDICAL' as const, rec })),
+      ...(checkupRecords as any[]).map((rec) => ({
+        recordKind: 'CHECKUP' as const,
+        rec,
+      })),
+    ];
 
     let triggered = 0;
     let sentInApp = 0;
@@ -243,8 +313,7 @@ export class FollowUpReminderService {
     let deduped = 0;
     let failed = 0;
 
-    for (const rec of records as any[]) {
-      if (isCustomOrderPlaceholderMedicalRecord(rec)) continue;
+    for (const { recordKind, rec } of targets) {
       const dog = rec.dog;
       if (!dog?.ownerId) continue;
 
@@ -265,8 +334,9 @@ export class FollowUpReminderService {
 
         const existingLog = await this.prisma.followUpReminderLog.findUnique({
           where: {
-            medicalRecordId_followUpDate_triggerType: {
-              medicalRecordId: rec.id,
+            recordKind_recordId_followUpDate_triggerType: {
+              recordKind,
+              recordId: rec.id,
               followUpDate: followUpDateText,
               triggerType,
             },
@@ -284,7 +354,10 @@ export class FollowUpReminderService {
               data: {
                 customerId: dog.ownerId,
                 dogId: dog.id,
-                medicalRecordId: rec.id,
+                recordKind,
+                recordId: rec.id,
+                medicalRecordId: recordKind === 'MEDICAL' ? rec.id : null,
+                checkupRecordId: recordKind === 'CHECKUP' ? rec.id : null,
                 followUpDate: followUpDateText,
                 triggerType,
                 inAppSent: false,
@@ -303,12 +376,16 @@ export class FollowUpReminderService {
         }
 
         const isTomorrow = triggerType === 'BEFORE_1D';
-        const diagnosisLabel = String(rec.diagnosis || '健康复诊').trim();
+        const isCheckup = recordKind === 'CHECKUP';
+        const actionWord = isCheckup ? '复查' : '复诊';
+        const diagnosisLabel = String(
+          isCheckup ? rec.findings || '体检复查' : rec.diagnosis || '健康复诊',
+        ).trim();
         const hospitalSuffix = rec.hospitalName ? `（${rec.hospitalName}）` : '';
         const title = isTomorrow
-          ? `明天记得带${dog.name}去复诊`
-          : `今天是${dog.name}的复诊日`;
-        const body = `${diagnosisLabel}${hospitalSuffix}预约复诊日期为 ${followUpDateText}，请提前安排时间并带上既往报告原件`;
+          ? `明天记得带${dog.name}去${actionWord}`
+          : `今天是${dog.name}的${actionWord}日`;
+        const body = `${diagnosisLabel}${hospitalSuffix}预约${actionWord}日期为 ${followUpDateText}，请提前安排时间并带上既往报告原件`;
 
         const inAppOk = await this.customerMessageService.send({
           customerId: dog.ownerId,
@@ -344,11 +421,15 @@ export class FollowUpReminderService {
               data: {
                 thing1: { value: dog.name.slice(0, 20) || '宝贝' },
                 thing2: {
-                  value: `${diagnosisLabel}复诊`.slice(0, 20),
+                  value: `${diagnosisLabel}${actionWord}`.slice(0, 20),
                 },
                 time3: { value: `${followUpDateText} 09:00:00` },
                 thing4: {
-                  value: (isTomorrow ? '明天复诊，记得带既往报告' : '今天复诊，请按时前往').slice(0, 20),
+                  value: (
+                    isTomorrow
+                      ? `明天${actionWord}，记得带既往报告`
+                      : `今天${actionWord}，请按时前往`
+                  ).slice(0, 20),
                 },
               },
             });
@@ -390,13 +471,13 @@ export class FollowUpReminderService {
       } catch (error) {
         failed += 1;
         this.logger.warn(
-          `[FollowUpReminder] 处理病历 ${rec.id} 失败: ${(error as Error).message}`,
+          `[FollowUpReminder] 处理${recordKind === 'CHECKUP' ? '体检' : '病历'} ${rec.id} 失败: ${(error as Error).message}`,
         );
       }
     }
 
     return {
-      scanned: records.length,
+      scanned: targets.length,
       triggered,
       sentInApp,
       sentWechat,

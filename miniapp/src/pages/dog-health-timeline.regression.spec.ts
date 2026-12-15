@@ -93,9 +93,9 @@ describe('两个页面的注册与入口', () => {
     expect(page).toContain('goHealthTimeline')
     expect(page).toContain('goHealthShare')
     expect(page).toContain('goHealthAnalysis')
-    // 顶部保留紧凑快捷栏（时间线 + 分享给医生）
-    expect(page).toContain('health-entry--records')
-    expect(page).toContain('health-entry--share')
+    // V2 瘦身：时间线与分享给医生收拢进顶部名片卡（不占独立行，也不占书签栏）
+    expect(page).toContain('hero-card__share-btn')
+    expect(page).toContain('hero-card__timeline-btn')
     expect(page).not.toContain('goVisitSummary')
 
     // 看病/体检合并后为 3 个页签（看病 / 体检 | 疫苗 | 体重）

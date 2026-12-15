@@ -50,34 +50,19 @@ describe('dog profile health page regressions', () => {
     expect(source).not.toContain('集中维护病史、体检、过敏、疫苗、体重记录和饮食偏好')
     expect(source).toContain('class="hero-card__avatar"')
     expect(source).toContain(':src="dogAvatarSrc"')
-    expect(source).toContain('v-for="fact in heroFacts"')
-    expect(source).toContain("{{ fact.label }}")
-    expect(source).toContain("{{ fact.value }}")
+    // V2 瘦身名片卡：四项信息合成一行，时间线与分享给医生收拢进名片卡内
+    expect(source).toContain('heroFactsLine')
     expect(source).toContain('buildHealthHeroFacts(form)')
 
-    // 2026-10-01 二次调整：
-    //   · 「就诊前摘要」整块删除（老板：不需要给医生看摘要）
-    //   · 「健康时间线」入口改名「健康记录」
-    //   · 两个入口（健康记录 / 健康分析）搬到狗狗信息 Banner 下方、
-    //     五个板块那张卡**之外**，并用颜色区分、小字换行在标题下方
     expect(source).not.toContain('就诊前摘要')
     expect(source).not.toContain('goVisitSummary')
     expect(source).not.toContain('health-entry--analysis')
-    expect(source).toContain('health-entry--records')
-    expect(source).toContain('health-entry--share')
-    expect(source).toContain('class="health-entry__title">健康时间线<')
+    expect(source).toContain('hero-card__share-btn')
+    expect(source).toContain('hero-card__timeline-btn')
     expect(source).toContain('分享给医生')
     expect(source).not.toContain('class="health-entry__title">健康分析<')
-    expect(source).toContain('{{ visitShortcutHint }}')
     // 「健康分析」入口暂时隐藏（2026-10-03）
     expect(source).not.toContain('7 项初步分析')
-
-    // 老板要"一行放两个"：四项排成 2×2（年龄 性别 / 品种 体重）。
-    // 用 flex-wrap + 百分比列宽实现（小程序的 WXSS 对 grid 支持不齐），
-    // 第一列放 年龄/品种（品种名可能很长），第二列放 性别/体重。
-    expect(source).toContain('flex-wrap: wrap')
-    expect(source).toContain('width: 56%')
-    expect(source).toContain('.hero-card__fact:nth-child(2n)')
     expect(source).toContain('resolveDogAvatarSrc(form.avatarUrl)')
     expect(source).toContain("form.avatarUrl = profile.avatarUrl || ''")
     // 下方那张独立的「选择狗狗」卡片已删除。
@@ -425,10 +410,10 @@ describe('dog-profile-health · 底部按钮与书签', () => {
     expect(page).toContain('还有体重没保存')
     expect(page).not.toContain('weightSectionRef.value?.flushAutoSaves?.()')
     expect(page).toContain('onUnload(')
-    // 底部文案：没选狗返回，选狗后体重「记一条体重」、就诊/体检/疫苗左次「手动记一条」+右主「AI 识别…」
+    // 底部文案：没选狗返回，选狗后体重「记一条体重」、看病体检左次「手动填写」+右主「拍单子 / 粘医嘱识别」
     expect(page).toContain("return HEALTH_ENTRY_LABELS[entrySource.value]")
     expect(page).toContain("return '记一条体重'")
-    expect(page).toContain("return '手动记一条'")
+    expect(page).toContain("return '手动填写'")
     expect(page).toContain('onAddRecordTap()')
   })
 
@@ -491,41 +476,28 @@ describe('dog-profile-health · 底部按钮与书签', () => {
     expect(page).not.toContain('margin-bottom: 24rpx;\n  white-space: nowrap;')
   })
 
-  it('每个板块一套主题色（2026-10-04 起四套：就诊/体检/疫苗/体重）', () => {
+  it('清爽统一下划线导航 + 底部按钮多套主题能力（V2 2026-12-15 老板定稿）', () => {
     const page = readPage()
     const bar = readFileSync(
       resolve(process.cwd(), 'src/components/dog-profile/StickyActionBar.vue'),
       'utf-8',
     )
 
-    // 样式里为了对齐加过多余空格，比较前先把连续空白压成一个
     const compact = page.replace(/\s+/g, ' ')
-    // 2026-10-03 老板实测：就诊与体检两个标签没有主题色 ——
-    // 因为 activeHealthTab 传的是 medical/checkup，而样式里只写了 visit。
-    for (const theme of ['medical', 'checkup', 'vaccine', 'weight']) {
-      expect(compact).toContain(`.health-theme--${theme} .health-tabs__item--active`)
-      expect(compact).toContain(`.health-theme--${theme} .health-panel__body`)
-    }
-    // 饮食板块已下线，主题色不该留残影；中间那个临时的 visit 也一并清掉
+    // V2：清爽统一的下划线导航 + 统一浅灰画布，不再按页签把整张面板换色
+    expect(compact).toContain('.health-tabs__item--active')
+    expect(compact).toContain('.health-tabs__item--active::after')
+    expect(compact).toContain('.health-panel__body')
     expect(compact).not.toContain('.health-theme--diet')
     expect(compact).not.toContain('.health-theme--visit')
-    // 2026-10-04：过敏标签移出健康管理，主题色一并下线
     expect(compact).not.toContain('.health-theme--allergy')
-    // 按钮主题做成属性 —— 小程序组件样式隔离，父页面 :deep() 进不来。
-    // 2026-10-03：底部只剩「记一条」一个按钮（保存键下线），主题固定成 visit；
-    // 组件仍保留多套主题能力，板块色系继续由书签与内容区表达。
     expect(page).toContain(':primary-theme="stickyAddTheme"')
     expect(page).not.toContain('stickyPrimaryTheme')
     expect(bar).toContain('primaryTheme?:')
-    // 2026-10-03：新增记录按钮按标签换色 —— 五个标签五套（含体检的蓝）
     for (const theme of ['visit', 'checkup', 'allergy', 'vaccine', 'weight']) {
       expect(bar).toContain(`.sticky-bar__button--primary--${theme}`)
     }
-    // 饮食标签早下线 → 它的按钮主题也清掉了
     expect(bar).not.toContain('.sticky-bar__button--primary--diet')
-    // 色系要铺到内容区 —— 只给书签文字上色不够（老板指出"色系没划分出来"）
-    expect(compact).toContain('.health-theme--medical .health-panel__body')
-    expect(compact).toContain('.health-theme--checkup .health-panel__body')
   })
 })
 
@@ -546,17 +518,17 @@ describe('dog-profile-health · 新增记录直接路由', () => {
       'utf-8',
     )
 
-  it('文案与疫苗统一为左次右主（「手动记一条」+「AI 识别…」），引导面板彻底下线', () => {
+  it('文案升级为左次右主（「手动填写」+「拍单子 / 粘医嘱识别」），引导面板彻底下线', () => {
     const page = readPage()
     const bar = readFileSync(
       resolve(process.cwd(), 'src/components/dog-profile/StickyActionBar.vue'),
       'utf-8',
     )
 
-    expect(page).toContain("return '手动记一条'")
+    expect(page).toContain("return '手动填写'")
     expect(page).toContain("return '记一针 / 补老针'")
     expect(page).toContain("return '记一条体重'")
-    expect(page).toContain("return '拍照 / 传报告识别'")
+    expect(page).toContain("return '拍单子 / 粘医嘱识别'")
     expect(page).toContain("return '拍照 / 传图识别'")
     expect(page).not.toContain('addGuideVisible')
     expect(page).not.toContain('ADD_GUIDE_ITEMS')
@@ -571,14 +543,14 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     expect(primaryStyle).toContain('flex: 1.35;')
   })
 
-  it('底部按钮与书签联动：左侧「手动记一条」直接开录入卡，右侧「AI 识别…」走识别选择', () => {
+  it('底部按钮与书签联动：左侧「手动填写」直接开录入抽屉，右侧「拍单子 / 粘医嘱识别」走三合一识别菜单', () => {
     const page = readPage()
 
     expect(page).toContain('function onAddRecordTap()')
     expect(page).toContain('function onStickyPrimary()')
     expect(page).toContain('function onStickySecondary()')
-    // 看病 / 体检：左侧「手动记一条」弹三选一菜单，右侧打开拍照/相册/PDF 识别
-    expect(page).toContain('recordsSectionRef.value?.openManualMenu?.()')
+    // 看病 / 体检：左侧「手动填写」直开录入抽屉，右侧打开三合一识别菜单
+    expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
     expect(page).toContain('recordsSectionRef.value?.openScanMenu?.()')
     // 疫苗（2026-12-14 全选 A）：左侧开统一连录录入卡，右侧按相册/拍照/微信 PDF 来源选，自动判别疫苗本或抗体报告
     expect(page).toContain('vaccineSectionRef.value?.addRecord?.()')
@@ -592,7 +564,7 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     expect(page).not.toContain('selectHealthTab(key as HealthTabKey)')
   })
 
-  it('底部右侧点击展开对应的 AI 识别渠道选择（看病体检与疫苗统一按相册/拍照/PDF 来源分流）', () => {
+  it('底部右侧点击展开对应的识别渠道选择（看病体检三合一含粘医嘱与 Word/Excel；疫苗保持原有分流）', () => {
     const page = readPage()
     const section = readFileSync(
       resolve(process.cwd(), 'src/components/dog-profile/HealthRecordsSection.vue'),
@@ -600,18 +572,20 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     )
 
     expect(section).toContain('uni.showActionSheet({')
-    expect(section).toContain("['从相册选照片（支持多张）', '现在拍一张（支持继续补拍）', '从微信聊天选 PDF 文档（支持多份）']")
+    expect(section).toContain("'拍照片 / 从相册选图'")
+    expect(section).toContain("'粘贴医生微信文字'")
+    expect(section).toContain("'从微信聊天选文档（PDF / Word / Excel）'")
     expect(page).toContain("'从相册选照片（支持多张）'")
     expect(page).toContain("'现在拍一张'")
     expect(page).toContain("'从微信聊天选 PDF 文档'")
     expect(page).not.toContain('上传疫苗本图片')
     expect(page).not.toContain('拍疫苗本')
-    expect(page).toContain("return '拍照 / 传报告识别'")
+    expect(page).toContain("return '拍单子 / 粘医嘱识别'")
     expect(page).toContain("return '拍照 / 传图识别'")
     expect(page).toContain("return '记一针 / 补老针'")
-    expect(page).toContain("return '手动记一条'")
+    expect(page).toContain("return '手动填写'")
     expect(page).not.toContain("['拍检测报告，AI 识别', '手动点选 / 手输']")
-    expect(page).toContain('recordsSectionRef.value?.openManualMenu?.()')
+    expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
     expect(page).toContain('vaccineSectionRef.value?.addRecord?.()')
     expect(page).toContain('weightSectionRef.value?.focusInput?.()')
   })
@@ -798,17 +772,15 @@ describe('健康管理 · 疫苗书签红点提醒（2026-12-10 老板确认接�
     expect(tab).toContain('await refreshAfterWrite()')
   })
 
-  it('书签里的文字 vs 主题色：color 留在 .health-tabs__item 上', () => {
+  it('书签里的文字 vs 选中态：color 留在 .health-tabs__item 上', () => {
     const page = readPage()
 
-    // 主题色是按 .health-tabs__item--active 给的 ——
-    // 文字元素自己写 color 会把主题色盖掉，四套主题色就全废了。
     expect(page).toContain('.health-tabs__label {')
     const itemBlock = page.slice(
       page.indexOf('.health-tabs__item {'),
       page.indexOf('.health-tabs__label {'),
     )
-    expect(itemBlock).toContain('color: #6b7566;')
+    expect(itemBlock).toContain('color: #6b726c;')
     const labelBlock = page.slice(
       page.indexOf('.health-tabs__label {'),
       page.indexOf('}', page.indexOf('.health-tabs__label {')),

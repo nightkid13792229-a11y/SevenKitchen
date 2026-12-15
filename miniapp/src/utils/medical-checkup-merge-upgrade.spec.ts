@@ -456,24 +456,25 @@ describe('看病/体检合并升级：8大交互闭环与底线静态契约', ()
     expect(editorNoComments).not.toContain('体检类型')
     expect(editorSrc).toContain('cleanupTempHealthAttachments')
 
-    // 4. 轻量核对台与多图并发/混传
+    // 4. V2 90% 聚焦核对台与多图并发/混传（支持 看病/体检 切换与全链路 Word/Excel）
     expect(workbenchSrc).toContain('原图(')
-    expect(workbenchSrc).toContain('toggleTargetType')
+    expect(workbenchSrc).toContain('selectTargetType')
     expect(workbenchSrc).toContain("emit('discard')")
     expect(listSrc).toContain('onWorkbenchDiscard')
     expect(listSrc).toContain('cleanupTempHealthAttachments')
     expect(scanSrc).toContain('startMixedAppend')
     expect(scanSrc).toContain('workbench-ready')
+    expect(scanSrc).toContain('no-text-ready')
 
-    // 5. 全链路不出现假 Word 提示文案
-    for (const src of [pageSrc, listSrc, editorSrc, scanSrc]) {
-      expect(src).not.toContain('/ Word')
-      expect(src).not.toContain('Word（.docx）')
-      expect(src).not.toContain("'docx'")
+    // 5. 全链路支持 PDF / Word / Excel 且去掉中二「影像直通车」命名
+    expect(scanSrc).toContain("'docx'")
+    expect(scanSrc).toContain("'xlsx'")
+    for (const src of [pageSrc, listSrc, editorSrc, scanSrc, workbenchSrc]) {
+      expect(src).not.toContain('影像直通车')
     }
   })
 
-  it('独立审查修复契约：编辑器清空/改写化验、核对台无损切类与补传、正常化验不误标橙警、消息图标样式正常', () => {
+  it('独立审查修复契约：编辑器结构化化验单行编辑与清空、核对台无损切类与补传、正常化验不误标橙警、消息图标样式正常', () => {
     const editorSrc = readSrc('src/components/dog-profile/HealthVisitEditor.vue')
     const workbenchSrc = readSrc('src/components/dog-profile/HealthScanWorkbench.vue')
     const scanSrc = readSrc('src/components/dog-profile/HealthDocumentScan.vue')
@@ -483,9 +484,10 @@ describe('看病/体检合并升级：8大交互闭环与底线静态契约', ()
     const messagesSrc = readSrc('src/pages/messages/index.vue')
     const dogsApiSrc = readSrc('src/api/dogs.ts')
 
-    // C1: 编辑器编辑/清空 labValues 时不再被旧 props.record.labItems 静默覆盖
-    expect(editorSrc).toContain('initialLabValues')
+    // C1: 编辑器编辑/清空 labItems 与 labValues 时显式提交空数组，不再被旧 props.record.labItems 静默覆盖
     expect(editorSrc).toContain('resolvedLabItems')
+    expect(editorSrc).toContain('rawLabMode')
+    expect(editorSrc).toContain("emit('convert'")
 
     // C2: dogs.ts 无重复 AllergyRecordCreatePayload 且 CheckupRecordCreatePayload 透传 CheckupRecordPayload
     expect(dogsApiSrc.match(/type AllergyRecordCreatePayload =/g)?.length || 0).toBe(1)

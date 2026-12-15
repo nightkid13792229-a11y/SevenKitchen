@@ -825,29 +825,46 @@ export function evaluateCrossPageEntityConsistency(
 
 /**
  * 把结构化化验列表重新生成兼容旧端阅读的纯文本 `labValues`。
+ *
+ * 2026-12-15 优化：
+ *   - 按首次出现的分组名归并同组指标（避免单行表格编辑或异常重排把「生化/血常规」标题打碎）；
+ *   - 不把 `[参考 ...]` 拼进纯文本（参考范围保留在 `labItems` 结构化 JSON 中，避免破坏老端数值列排版）。
  */
 export function formatStructuredLabItemsToText(
   items: StructuredLabItem[],
 ): string {
   if (!Array.isArray(items) || items.length === 0) return '';
-  const lines: string[] = [];
-  let lastGroup = '';
+
+  const groupedOrder: string[] = [];
+  const groupedItems = new Map<string, StructuredLabItem[]>();
 
   for (const item of items) {
     const group = cleanToken(item.group);
-    if (group && group !== lastGroup) {
-      lines.push(group);
-      lastGroup = group;
+    if (!groupedItems.has(group)) {
+      groupedOrder.push(group);
+      groupedItems.set(group, []);
     }
-    const parts = [cleanToken(item.name)];
-    if (item.value) parts.push(cleanToken(item.value));
-    if (item.unit) parts.push(cleanToken(item.unit));
-    const flagText = normalizeLabFlag(item.flag);
-    const flagSuffix = flagText && flagText !== '正常' && flagText !== '阴性'
-      ? `（${flagText}）`
-      : '';
-    const refSuffix = item.refRange ? ` [参考 ${cleanToken(item.refRange)}]` : '';
-    lines.push(`${parts.join(' ')}${refSuffix}${flagSuffix}`.trim());
+    groupedItems.get(group)!.push(item);
+  }
+
+  const lines: string[] = [];
+  for (const group of groupedOrder) {
+    const bucket = groupedItems.get(group) || [];
+    if (bucket.length === 0) continue;
+    if (group) {
+      lines.push(group);
+    }
+    for (const item of bucket) {
+      const parts = [cleanToken(item.name)];
+      if (item.value) parts.push(cleanToken(item.value));
+      if (item.unit) parts.push(cleanToken(item.unit));
+      const flagText = normalizeLabFlag(item.flag);
+      const flagSuffix =
+        flagText && flagText !== '正常' && flagText !== '阴性'
+          ? `（${flagText}）`
+          : '';
+      lines.push(`${parts.join(' ')}${flagSuffix}`.trim());
+    }
   }
 
   return lines.join('\n');

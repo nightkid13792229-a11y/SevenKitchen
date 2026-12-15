@@ -138,6 +138,7 @@ export interface HealthVisitSummaryResponse {
     labItems?: StructuredLabItem[]
     labSummary?: LabSummaryResult
     recommendations: string
+    followUpDate?: string | null
     notes: string
     hospitalName?: string
     attachmentCount: number
@@ -269,9 +270,13 @@ export class HealthTimelineService {
         const abnormalText =
           labSummary.abnormalCount > 0 ? labSummary.previewText : '';
         const recText = String(record.recommendations || '').trim();
+        const followUpText = record.followUpDate
+          ? toDateText(record.followUpDate)
+          : '';
         const richParts = [
           abnormalText ? `异常化验：${abnormalText}` : labSummary.totalCount > 0 ? labSummary.previewText : '',
           recText ? `医生建议：${recText}` : '',
+          followUpText ? `复查：${followUpText}` : '',
           record.notes ? String(record.notes).trim() : '',
           record.hospitalName,
         ].filter(Boolean);
@@ -518,6 +523,7 @@ export class HealthTimelineService {
           labItems: Array.isArray(record.labItems) ? record.labItems : undefined,
           labSummary,
           recommendations: record.recommendations || '',
+          followUpDate: record.followUpDate ? toDateText(record.followUpDate) : null,
           notes: record.notes || '',
           hospitalName: record.hospitalName || undefined,
           attachmentCount: record.attachments.length,

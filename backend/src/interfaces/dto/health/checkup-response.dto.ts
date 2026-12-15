@@ -33,6 +33,12 @@ export class CheckupRecordResponseDto {
   recommendations!: string | null;
 
   @Expose()
+  @Transform(({ value }) => {
+    return value ? TimezoneUtil.toShanghaiDateString(value) : null;
+  })
+  followUpDate!: string | null;
+
+  @Expose()
   notes!: string | null;
 
   @Expose()

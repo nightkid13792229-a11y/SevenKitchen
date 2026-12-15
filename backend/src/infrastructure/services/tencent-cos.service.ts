@@ -641,8 +641,25 @@ export class TencentCosService {
    * Get file extension from filename
    */
   private getFileExtension(filename: string): string {
-    const ext = filename.split('.').pop()?.toLowerCase();
-    if (!ext || !['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf', 'doc', 'docx', 'heic', 'heif'].includes(ext)) {
+    const clean = String(filename || '').split('?')[0].split('#')[0];
+    const ext = clean.split('.').pop()?.toLowerCase();
+    if (
+      !ext ||
+      ![
+        'jpg',
+        'jpeg',
+        'png',
+        'gif',
+        'webp',
+        'pdf',
+        'doc',
+        'docx',
+        'xls',
+        'xlsx',
+        'heic',
+        'heif',
+      ].includes(ext)
+    ) {
       return 'bin';
     }
     return ext;

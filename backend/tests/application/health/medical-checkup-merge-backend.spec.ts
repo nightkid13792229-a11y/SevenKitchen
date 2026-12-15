@@ -298,11 +298,12 @@ describe('看病/体检合并升级 · 后端闭环验证', () => {
         },
         followUpReminderLog: {
           findUnique: jest.fn().mockImplementation(async ({ where }: any) => {
-            const k = `${where.medicalRecordId_followUpDate_triggerType.medicalRecordId}:${where.medicalRecordId_followUpDate_triggerType.followUpDate}:${where.medicalRecordId_followUpDate_triggerType.triggerType}`;
+            const keyObj = where.recordKind_recordId_followUpDate_triggerType;
+            const k = `${keyObj.recordKind}:${keyObj.recordId}:${keyObj.followUpDate}:${keyObj.triggerType}`;
             return logs.get(k) || null;
           }),
           create: jest.fn().mockImplementation(async ({ data }: any) => {
-            const k = `${data.medicalRecordId}:${data.followUpDate}:${data.triggerType}`;
+            const k = `${data.recordKind}:${data.recordId}:${data.followUpDate}:${data.triggerType}`;
             const row = { id: 'log-1', ...data };
             logs.set(k, row);
             return row;

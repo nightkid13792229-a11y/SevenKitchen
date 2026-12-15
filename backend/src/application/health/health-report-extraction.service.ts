@@ -55,6 +55,11 @@ import {
   formatStructuredLabItemsToText,
   normalizeStructuredLabItems,
 } from '../../domain/health/structured-lab';
+import {
+  deriveMedicationNames,
+  mergeStructuredMedicationItems,
+  normalizeStructuredMedicationItems,
+} from '../../domain/health/structured-medication';
 import { renderPdfBufferToImages } from './pdf-page-renderer';
 
 /** OCR 能力来源。绑定到与补剂包装识别同一个腾讯云实现（它就是一次通用文字识别）。 */
@@ -110,17 +115,92 @@ import type { VaccineKind } from '../../domain/health/vaccine/schedule-table';
  * 图片走"让模型直接看图"，文档走"先把文字抽出来、再交给模型" ——
  * 两条路的字段结构完全一样（同一份提示词），所以下游什么都不用改。
  */
-export type HealthDocumentFileKind = 'image' | 'pdf' | 'docx' | 'doc';
+export type HealthDocumentFileKind =
+  | 'image'
+  | 'pdf'
+  | 'docx'
+  | 'doc'
+  | 'xlsx'
+  | 'xls';
 
 export function resolveHealthDocumentFileKind(
   url: string,
   filename?: string,
 ): HealthDocumentFileKind {
-  const text = `${filename || ''} ${url || ''}`.split('?')[0].toLowerCase();
+  const cleanPart = (raw?: string) =>
+    String(raw || '').split('?')[0].split('#')[0].toLowerCase();
+  const text = `${cleanPart(filename)} ${cleanPart(url)}`;
   if (/\.pdf$|\.pdf[^a-z0-9]/.test(text)) return 'pdf';
   if (/\.docx$|\.docx[^a-z0-9]/.test(text)) return 'docx';
   if (/\.doc$|\.doc[^a-z0-9]/.test(text)) return 'doc';
+  if (/\.xlsx$|\.xlsx[^a-z0-9]/.test(text)) return 'xlsx';
+  if (/\.xls$|\.xls[^a-z0-9]/.test(text)) return 'xls';
   return 'image';
+}
+
+const MAX_EXCEL_SHEETS = 8;
+const MAX_EXCEL_ROWS_PER_SHEET = 500;
+const MAX_EXCEL_TEXT_CHARS = 25000;
+
+/**
+ * 有界解析 Excel（.xlsx / .xls）为纯文本，防止超大表或公式炸弹导致内存溢出。
+ */
+export function extractExcelTextFromBuffer(buffer: Buffer): string {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const XLSX = require('xlsx') as typeof import('xlsx');
+  const workbook = XLSX.read(buffer, {
+    type: 'buffer',
+    sheetRows: MAX_EXCEL_ROWS_PER_SHEET,
+    cellFormula: false,
+    cellHTML: false,
+    cellStyles: false,
+    sheetStubs: false,
+  });
+  const sheetNames = Array.isArray(workbook.SheetNames)
+    ? workbook.SheetNames.slice(0, MAX_EXCEL_SHEETS)
+    : [];
+  const chunks: string[] = [];
+  let totalChars = 0;
+
+  for (const sheetName of sheetNames) {
+    const sheet = workbook.Sheets?.[sheetName];
+    if (!sheet) continue;
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      raw: false,
+      defval: '',
+    });
+    const lines: string[] = [];
+    for (const row of rows) {
+      if (!Array.isArray(row)) continue;
+      const cells = row
+        .map((cell) =>
+          String(cell ?? '')
+            .replace(/\r?\n/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim(),
+        )
+        .filter(Boolean);
+      if (cells.length === 0) continue;
+      lines.push(cells.join('\t'));
+    }
+    if (lines.length === 0) continue;
+    const section =
+      sheetNames.length > 1
+        ? `[工作表: ${sheetName}]\n${lines.join('\n')}`
+        : lines.join('\n');
+    if (totalChars + section.length > MAX_EXCEL_TEXT_CHARS) {
+      const remaining = Math.max(0, MAX_EXCEL_TEXT_CHARS - totalChars);
+      if (remaining > 0) {
+        chunks.push(section.slice(0, remaining));
+      }
+      break;
+    }
+    chunks.push(section);
+    totalChars += section.length;
+  }
+
+  return normalizeKeyword(chunks.join('\n\n'));
 }
 
 export type HealthDocumentType =
@@ -544,6 +624,7 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
     '  医生姓名 / 主人姓名 / 物种 / 品种 / 性别 / 年龄 / 体重 / 页码 —— ',
     '  这些每张单子上都有、对家长看报告没有任何帮助，抄进来只会把真正有用的信息淹掉。',
     '  **已经填进上面字段的内容不许在这里再写一遍**；没有就留空。',
+    '· followUpDate 如果体检报告里**明确写出了复查的具体日期**（例如「2026-12-20 复查」），输出 YYYY-MM-DD；只写了"半年后复查"或没写具体日期时留空字符串 ""（照抄进 recommendations）。',
     '· checkupType 从这几个里选最贴近的：ROUTINE 常规体检 / PRE_PURCHASE 购前体检 /',
     '  SENIOR_WELLNESS 老年健康检查 / PRE_ANESTHESIA 麻醉前检查 / EMERGENCY 急诊检查 / FOLLOW_UP 复查。',
     '  判断不了就留空字符串。',
@@ -555,7 +636,7 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
     '      "findings": "血常规与生化未见明显异常",',
     '      "labValues": "血常规\\nWBC 10.2 x 10^9/L\\nRBC 7.99 x 10^12/L",',
     '      "labItems": [{"group": "血常规", "name": "WBC", "value": "10.2", "unit": "x 10^9/L", "refRange": "5.5-16.9", "flag": ""}],',
-    '      "patientName": "面包", "recommendations": "半年后复查", "notes": "" }',
+    '      "patientName": "面包", "recommendations": "半年后复查", "followUpDate": "", "notes": "" }',
     '  ],',
     '  "warnings": []',
     '}',
@@ -571,8 +652,10 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
     '  **不要把检查项目清单写进来**（那是 exams），也不要写"无"。',
     '· exams 写**这次做的检查项目**，从处置处方/检查单照抄，用"、"分隔，',
     '  例如"全腹部彩超、血常规、斯玛特16项生化、CRP C反应蛋白、DR×2"；没有就留空。',
-    '· medications 是**用药名称数组**（只轻量记录药名即可，例如 ["速诺", "莫沙必利"]；如药袋写法紧密可简记药名，不需要编造每天喂几次几粒）；',
-    '  **只照抄处方上写了的，不要自己推算、不要补充说明书内容**。',
+    '· medications 是**用药名称数组**（例如 ["速诺", "莫沙必利"]）；',
+    '· medicationItems 是**结构化用药数组**，每项 {"name": "药名", "freq": 1|2|3|null, "days": 整数|null}：',
+    '  其中 freq（每日 1 / 2 / 3 次）和 days（服用天数）**只有原文明确写出时才照抄数字，原文没写或不是每日 1/2/3 次时必须填 null，绝不自己推算或编造**。',
+    '  **只照抄处方或医嘱上写了的，不要自己推算、不要补充说明书内容**。',
     '· vitals 写**体征**：体温、体重、BCS 等（照抄检查结果栏），例如"体温 38.4℃、体重 6.70kg、BCS 3"。',
     '· labValues 写**化验数据**（这次就诊做的化验）：逐项一行「项目 数值 单位」，',
     '  **不要**把几十项用分号串成一行；第一行先写报告名（例如"血常规""生化""尿常规"）。',
@@ -595,6 +678,7 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
     '  "drafts": [',
     '    { "visitDate": "2026-09-12", "hospitalName": "瑞鹏宠物医院", "chiefComplaint": "呕吐两次", "diagnosis": "急性胃炎",',
     '      "treatment": "回家后少量多餐，7 天后复查", "followUpDate": "2026-09-19", "medications": ["速诺"],',
+    '      "medicationItems": [{"name": "速诺", "freq": 2, "days": 5}],',
     '      "exams": "血常规、生化、腹部彩超", "vitals": "体温 38.4℃、体重 6.70kg、BCS 3",',
     '      "labValues": "血常规\\nWBC 10.2 x 10^9/L\\nRBC 7.99 x 10^12/L",',
     '      "labItems": [{"group": "血常规", "name": "WBC", "value": "10.2", "unit": "x 10^9/L", "refRange": "5.5-16.9", "flag": ""}],',
@@ -1386,6 +1470,7 @@ export function normalizeDrafts(
           hospitalName: normalizeDraftText(item?.hospitalName, 120),
           patientName: normalizeDraftText(item?.patientName, 40),
           recommendations: normalizeDraftText(item?.recommendations, 2000),
+          followUpDate: normalizeDraftDate(item?.followUpDate),
           notes,
           attachments: [],
         };
@@ -1399,6 +1484,7 @@ export function normalizeDrafts(
           draft.checkupDate ||
             draft.findings ||
             draft.recommendations ||
+            draft.followUpDate ||
             draft.labValues ||
             draft.labItems.length > 0 ||
             draft.hospitalName ||
@@ -1427,19 +1513,28 @@ export function normalizeDrafts(
           rawStatus === 'CHRONIC' || rawStatus === 'RECOVERED'
             ? rawStatus
             : 'TREATING';
+        const visitDate = normalizeDraftDate(item?.visitDate);
+        const rawMedNames = Array.isArray(item?.medications)
+          ? item.medications
+              .map((name: unknown) => normalizeDraftText(name, 80))
+              .filter(Boolean)
+              .slice(0, 20)
+          : [];
+        const medicationItems = normalizeStructuredMedicationItems(
+          item?.medicationItems,
+          rawMedNames,
+          visitDate || undefined,
+        ).slice(0, 20);
+        const medications = deriveMedicationNames(medicationItems, rawMedNames);
         return {
-          visitDate: normalizeDraftDate(item?.visitDate),
+          visitDate,
           chiefComplaint: normalizeDraftText(item?.chiefComplaint, 1500),
           diagnosis: normalizeDraftText(item?.diagnosis, 1500),
           treatment: normalizeDraftText(item?.treatment, 2500),
           exams: normalizeDraftText(item?.exams, 2000),
           vitals: normalizeDraftText(item?.vitals, 1000),
-          medications: Array.isArray(item?.medications)
-            ? item.medications
-                .map((name: unknown) => normalizeDraftText(name, 80))
-                .filter(Boolean)
-                .slice(0, 20)
-            : [],
+          medications,
+          medicationItems,
           labValues: normalizeDraftText(labValues, 24000),
           labItems,
           followUpDate: normalizeDraftDate(item?.followUpDate),
@@ -1921,7 +2016,7 @@ export class HealthReportExtractionService {
    */
   private async extractDocumentContent(
     url: string,
-    kind: 'pdf' | 'docx' | 'doc',
+    kind: 'pdf' | 'docx' | 'doc' | 'xlsx' | 'xls',
   ): Promise<{
     text: string;
     pageImages: string[];
@@ -1980,6 +2075,15 @@ export class HealthReportExtractionService {
         const document = await extractor.extract(buffer);
         return {
           text: normalizeKeyword(String(document?.getBody() || '')),
+          pageImages: [],
+          totalPages: 1,
+        };
+      }
+
+      if (kind === 'xlsx' || kind === 'xls') {
+        const text = extractExcelTextFromBuffer(buffer);
+        return {
+          text,
           pageImages: [],
           totalPages: 1,
         };
@@ -2207,7 +2311,13 @@ export class HealthReportExtractionService {
       input.originalFilename,
     );
 
-    if (fileKind === 'pdf' || fileKind === 'docx' || fileKind === 'doc') {
+    if (
+      fileKind === 'pdf' ||
+      fileKind === 'docx' ||
+      fileKind === 'doc' ||
+      fileKind === 'xlsx' ||
+      fileKind === 'xls'
+    ) {
       // 先在本地解析文档文本；若是纯扫描/图片 PDF，转成高清图片再识别（前置失败不扣每日额度）
       const docContent = await this.extractDocumentContent(
         input.imageUrl,
@@ -2693,6 +2803,20 @@ export class HealthReportExtractionService {
         .find((n) => Boolean(n)) || '';
     const notes = joinUniqueLines(pageDraftPairs.map((p) => p.draft?.notes));
 
+    const mergedMedicationItems = pageDraftPairs.reduce(
+      (acc, p) =>
+        mergeStructuredMedicationItems(
+          acc,
+          Array.isArray(p.draft?.medicationItems) &&
+            p.draft.medicationItems.length > 0
+            ? p.draft.medicationItems
+            : p.draft?.medications,
+          firstDate || undefined,
+        ),
+      [] as ReturnType<typeof normalizeStructuredMedicationItems>,
+    );
+    const mergedMedications = deriveMedicationNames(mergedMedicationItems);
+
     const mergedDraft =
       primaryType === 'MEDICAL_RECORD'
         ? {
@@ -2710,15 +2834,8 @@ export class HealthReportExtractionService {
             ),
             exams: joinUniqueLines(pageDraftPairs.map((p) => p.draft?.exams)),
             vitals: joinUniqueLines(pageDraftPairs.map((p) => p.draft?.vitals)),
-            medications: Array.from(
-              new Set(
-                pageDraftPairs.flatMap((p) =>
-                  Array.isArray(p.draft?.medications)
-                    ? p.draft.medications
-                    : [],
-                ),
-              ),
-            ),
+            medications: mergedMedications,
+            medicationItems: mergedMedicationItems,
             labValues: mergedLabValues,
             labItems: dedupedLabItems,
             followUpDate:
@@ -2754,6 +2871,10 @@ export class HealthReportExtractionService {
                 (p) => p.draft?.recommendations || p.draft?.treatment,
               ),
             ),
+            followUpDate:
+              pageDraftPairs
+                .map((p) => p.draft?.followUpDate)
+                .find((d) => Boolean(d)) || '',
             notes,
             attachments: [],
           };

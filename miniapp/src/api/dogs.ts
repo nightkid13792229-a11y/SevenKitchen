@@ -231,6 +231,26 @@ export const dogApi = {
     medical: healthRecordCrud<MedicalRecordCreatePayload>('medical-records'),
     checkup: healthRecordCrud<CheckupRecordCreatePayload>('checkups'),
     allergy: healthRecordCrud<AllergyRecordCreatePayload>('allergies'),
+    /** 原子「看病 ⇄ 体检」互转（单事务迁移提醒与消息深链，2026-12-15） */
+    convert: (
+      dogId: string,
+      data: Record<string, any> & {
+        sourceType: 'medical' | 'checkup'
+        sourceId: string
+        targetType: 'medical' | 'checkup'
+      },
+    ) =>
+      request<{
+        sourceType: 'medical' | 'checkup'
+        sourceId: string
+        targetType: 'medical' | 'checkup'
+        record: Record<string, any>
+        preservedNotice?: string | null
+      }>({
+        url: `/dogs/${dogId}/health-records/convert`,
+        method: 'POST',
+        data,
+      }),
     // 疫苗记录已搬去 `src/api/vaccines.ts`（2026-10-15 疫苗板块重构）
   },
   /**
@@ -527,9 +547,11 @@ export const dogApi = {
       templateId: string | null
       items: Array<{
         medicalRecordId: string
+        recordKind?: 'MEDICAL' | 'CHECKUP'
         recordId?: string
         dogId: string
         dogName: string
+        title?: string
         diagnosis: string
         followUpDate: string
         medications: string[]
@@ -562,15 +584,18 @@ export const dogApi = {
   uploadHealthAttachment: (
     type: HealthAttachmentUploadType,
     filePath: string,
+    originalFilename?: string,
   ): Promise<{ url: string; key: string | null }> =>
     new Promise((resolve, reject) => {
       const token = getToken()
       const uploadUrl = buildHealthAttachmentUploadUrl(getBaseUrl(), type)
+      const formData = originalFilename ? { originalFilename } : undefined
 
       uni.uploadFile({
         url: uploadUrl,
         filePath,
         name: 'file',
+        ...(formData ? { formData } : {}),
         header: {
           Authorization: token ? `Bearer ${token}` : '',
           'X-Customer-Id': uni.getStorageSync('userId') || '',

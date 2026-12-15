@@ -44,6 +44,9 @@ const ALLOWED_HEALTH_UPLOAD_MIME_TYPES = [
   // Word：.docx（mammoth）与老版 .doc（word-extractor，2026-10-19）
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/msword',
+  // Excel：.xlsx 与老版 .xls（2026-12-15）
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel',
 ];
 
 const ALLOWED_HEALTH_UPLOAD_EXTENSIONS = [
@@ -57,14 +60,32 @@ const ALLOWED_HEALTH_UPLOAD_EXTENSIONS = [
   '.pdf',
   '.docx',
   '.doc',
+  '.xlsx',
+  '.xls',
 ];
 
-function hasAllowedHealthUploadType(file: Express.Multer.File) {
+function resolveHealthUploadFilename(
+  file: Express.Multer.File,
+  originalFilename?: string,
+): string {
+  const explicit = String(originalFilename || '').trim();
+  if (explicit && /\.[a-z0-9]{2,6}$/i.test(explicit)) {
+    return explicit;
+  }
+  return file.originalname || explicit || 'upload.bin';
+}
+
+function hasAllowedHealthUploadType(
+  file: Express.Multer.File,
+  originalFilename?: string,
+) {
   if (ALLOWED_HEALTH_UPLOAD_MIME_TYPES.includes(file.mimetype)) {
     return true;
   }
 
-  const normalizedName = file.originalname?.toLowerCase() || '';
+  const normalizedName = resolveHealthUploadFilename(file, originalFilename)
+    .split('?')[0]
+    .toLowerCase();
   return ALLOWED_HEALTH_UPLOAD_EXTENSIONS.some((extension) =>
     normalizedName.endsWith(extension),
   );
@@ -103,7 +124,10 @@ export class HealthUploadController {
     },
   })
   @UseInterceptors(FileInterceptor('file'))
-  async uploadHealthImage(@UploadedFile() file: Express.Multer.File) {
+  async uploadHealthImage(
+    @UploadedFile() file: Express.Multer.File,
+    @Body('originalFilename') originalFilename?: string,
+  ) {
     if (!file) {
       throw new BadRequestException('No file uploaded');
     }
@@ -114,17 +138,18 @@ export class HealthUploadController {
       throw new BadRequestException('File size exceeds 10MB limit');
     }
 
-    // Validate file type (images + PDF)
-    if (!hasAllowedHealthUploadType(file)) {
+    // Validate file type (images + PDF + Word + Excel)
+    if (!hasAllowedHealthUploadType(file, originalFilename)) {
       throw new BadRequestException(
-        'Invalid file type. Only JPG, PNG, GIF, WEBP, HEIC, HEIF, PDF, DOC, and DOCX are allowed',
+        'Invalid file type. Only JPG, PNG, GIF, WEBP, HEIC, HEIF, PDF, DOC, DOCX, XLS, and XLSX are allowed',
       );
     }
 
     try {
+      const filename = resolveHealthUploadFilename(file, originalFilename);
       const result = await this.cosService.uploadImage(
         file,
-        file.originalname,
+        filename,
         'allergy-records',
       );
       return ApiResponseDto.success(result);

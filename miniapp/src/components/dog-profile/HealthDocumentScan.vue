@@ -427,6 +427,14 @@ const emit = defineEmits<{
     ignoredPagesNote: string
     uploadedUrls: string[]
   }): void
+  (event: 'no-text-ready', payload: {
+    urls: string[]
+    previews: string[]
+    isDocument: boolean
+    note: string
+    ignoredNote: string
+  }): void
+  (event: 'append-error', message: string): void
 }>()
 
 /**
@@ -451,18 +459,12 @@ function unconfirmedDraftCount(): number {
  * ⚠️ 这个能力在部分端上不存在 —— 拿不到就静默跳过，
  * 真正兜底的是页面里那个切标签的守卫（那个一定在）。
  */
+/**
+ * 离开拦截已统一收归主页 dog-profile-health/index.vue 单一总控（2026-12-15），
+ * 子组件不再直接调 enableAlertBeforeUnload / disableAlertBeforeUnload 以防互相覆盖。
+ */
 function syncLeaveGuard() {
-  const api = uni as unknown as {
-    enableAlertBeforeUnload?: (options: { message: string }) => void
-    disableAlertBeforeUnload?: () => void
-  }
-  if (showConfirm.value && drafts.value.length > 0) {
-    api.enableAlertBeforeUnload?.({
-      message: '识别结果还没确认，现在离开就丢掉啦',
-    })
-    return
-  }
-  api.disableAlertBeforeUnload?.()
+  // no-op: handled centrally by dog-profile-health/index.vue
 }
 
 defineExpose({
@@ -1254,6 +1256,11 @@ async function processFileBatch(
     })
   }
 
+  const isVisitWorkbench = Boolean(props.useLightWorkbench && props.documentType === 'AUTO')
+  const retainedNoText: Array<{ url: string; path: string; isDocument: boolean; note: string }> = []
+  const wrongSectionCounts: Array<{ type: string; count: number }> = []
+  let notMedicalCount = 0
+
   isBusy.value = true
   try {
     updateProgress()
@@ -1265,7 +1272,11 @@ async function processFileBatch(
         const entry = entries[index]
         let uploadedUrl = ''
         try {
-          const uploaded = await dogApi.uploadHealthAttachment(props.uploadType, entry.path)
+          const uploaded = await dogApi.uploadHealthAttachment(
+            props.uploadType,
+            entry.path,
+            entry.originalFilename,
+          )
           if (!uploaded?.url) {
             throw new Error(entry.isDocument ? '文件上传失败' : '图片上传失败')
           }
@@ -1291,7 +1302,61 @@ async function processFileBatch(
             ? res.data.warnings.map((item: unknown) => String(item || '').trim()).filter(Boolean)
             : []
 
-          if (list.length > 0 && type !== 'NOT_MEDICAL') {
+          const isWrongSection =
+            isVisitWorkbench &&
+            (type === 'VACCINE_BOOK' || type === 'ANTIBODY_REPORT' || type === 'ALLERGY_REPORT')
+
+          if (type === 'NOT_MEDICAL') {
+            notMedicalCount += 1
+            nextPageDrafts[index] = { type: 'NOT_MEDICAL', drafts: [] }
+            await dropUploadedFile(uploadedUrl)
+            failed += 1
+            nextPageResults[index] = {
+              index: baseOffset + index + 1,
+              path: entry.isDocument ? '' : entry.path,
+              fileName: entry.originalFilename,
+              status: 'empty',
+              label: '',
+              warnings: pageWarnings,
+            }
+          } else if (isWrongSection) {
+            wrongSectionCounts.push({ type, count: 1 })
+            nextPageDrafts[index] = { type, drafts: [] }
+            await dropUploadedFile(uploadedUrl)
+            failed += 1
+            nextPageResults[index] = {
+              index: baseOffset + index + 1,
+              path: entry.isDocument ? '' : entry.path,
+              fileName: entry.originalFilename,
+              status: 'empty',
+              label: TYPE_LABELS[type as ExplicitDocumentType] || '',
+              warnings: pageWarnings,
+            }
+          } else if (isVisitWorkbench && (type === 'IMAGING' || list.length === 0)) {
+            retainedNoText.push({
+              url: uploadedUrl,
+              path: entry.isDocument ? '' : entry.path,
+              isDocument: Boolean(entry.isDocument),
+              note: String(firstDraft?.notes || '').trim(),
+            })
+            nextPageDrafts[index] = {
+              type: 'IMAGING',
+              drafts: list.length > 0
+                ? list.map((draft: Record<string, any>) => ({
+                    ...draft,
+                    attachments: [uploaded.url],
+                  }))
+                : [{ checkupDate: '', findings: '', notes: '', attachments: [uploaded.url] }],
+            }
+            nextPageResults[index] = {
+              index: baseOffset + index + 1,
+              path: entry.isDocument ? '' : entry.path,
+              fileName: entry.originalFilename,
+              status: 'ok',
+              label: entry.isDocument ? '原件' : '影像',
+              warnings: pageWarnings,
+            }
+          } else if (list.length > 0) {
             nextPageDrafts[index] = {
               type: imageType,
               drafts: list.map((draft: Record<string, any>) => ({
@@ -1362,6 +1427,25 @@ async function processFileBatch(
       Array.from({ length: Math.min(CONCURRENCY, totalCount) }, () => worker()),
     )
 
+    if (isVisitWorkbench && !append && scannedImageCount.value === 0 && retainedNoText.length > 0) {
+      const ignored = [
+        ...wrongSectionCounts,
+        ...(notMedicalCount > 0 ? [{ type: 'NOT_MEDICAL', count: notMedicalCount }] : []),
+      ]
+      const ignoredNote = formatIgnoredScanPagesNote(ignored)
+      const note = retainedNoText.map((x) => x.note).filter(Boolean).join('；')
+      const retainedUrlList = retainedNoText.map((x) => x.url)
+      uploadedUrls.value = []
+      emit('no-text-ready', {
+        urls: retainedUrlList,
+        previews: retainedNoText.map((x) => x.path || x.url),
+        isDocument: retainedNoText.every((x) => x.isDocument),
+        note,
+        ignoredNote,
+      })
+      return
+    }
+
     if (append) {
       pageDraftCache = [...pageDraftCache, ...nextPageDrafts]
       pageResultsCache = [...pageResultsCache, ...nextPageResults]
@@ -1374,7 +1458,13 @@ async function processFileBatch(
     const collectedCount = [...draftsByType.values()]
       .reduce((sum, list) => sum + list.length, 0)
     if (collectedCount === 0) {
+      const ignored = [
+        ...wrongSectionCounts,
+        ...(notMedicalCount > 0 ? [{ type: 'NOT_MEDICAL', count: notMedicalCount }] : []),
+      ]
+      const ignoredText = formatIgnoredScanPagesNote(ignored)
       const reason =
+        ignoredText ||
         collectedWarnings[0] ||
         firstReadableWarning ||
         '没识别到内容，请换一张更清晰的图或改用手动填写'
@@ -1393,8 +1483,11 @@ async function processFileBatch(
 
     finishScan()
   } catch (error: any) {
-    failureNotice.value = resolveHealthScanErrorMessage(error?.message)
-    if (!append) {
+    const errMsg = resolveHealthScanErrorMessage(error?.message)
+    failureNotice.value = errMsg
+    if (append) {
+      emit('append-error', errMsg)
+    } else {
       const leftovers = [...uploadedUrls.value]
       uploadedUrls.value = []
       const keys = leftovers.map(extractHealthAttachmentKey).filter((k): k is string => Boolean(k))
@@ -1522,6 +1615,11 @@ async function scanAll(filePaths: string[], append = false) {
     })
   }
 
+  const isVisitWorkbench = Boolean(props.useLightWorkbench && props.documentType === 'AUTO')
+  const retainedNoText: Array<{ url: string; path: string; note: string }> = []
+  const wrongSectionCounts: Array<{ type: string; count: number }> = []
+  let notMedicalCount = 0
+
   isBusy.value = true
   try {
     updateProgress()
@@ -1530,11 +1628,9 @@ async function scanAll(filePaths: string[], append = false) {
       while (cursor < totalCount) {
         const index = cursor
         cursor += 1
-        // 这一张传上去的地址：失败时要把它删掉（见下面的 catch）
         let uploadedUrl = ''
 
         try {
-          // ① 先传到 COS（与手工上传附件同一条路）
           const uploaded = await dogApi.uploadHealthAttachment(props.uploadType, filePaths[index])
           if (!uploaded?.url) {
             throw new Error('图片上传失败')
@@ -1542,7 +1638,6 @@ async function scanAll(filePaths: string[], append = false) {
           uploadedUrl = String(uploaded.url)
           uploadedUrls.value.push(uploadedUrl)
 
-          // ② 再交给 AI 识别（传 AUTO 时由后端判定这是哪一类文档）
           const res: any = await dogApi.extractHealthReport({
             imageUrl: uploaded.url,
             documentType: props.documentType,
@@ -1553,7 +1648,6 @@ async function scanAll(filePaths: string[], append = false) {
 
           const list = Array.isArray(res.data.drafts) ? res.data.drafts : []
           const type = String(res.data.documentType || '').toUpperCase()
-          // NOT_MEDICAL / AUTO 都不算一种表单类型
           const imageType = type && type !== 'AUTO' && type !== 'NOT_MEDICAL'
             ? type
             : String(props.documentType || 'MEDICAL_RECORD').toUpperCase()
@@ -1562,7 +1656,57 @@ async function scanAll(filePaths: string[], append = false) {
             ? res.data.warnings.map((item: unknown) => String(item || '').trim()).filter(Boolean)
             : []
 
-          if (list.length > 0 && type !== 'NOT_MEDICAL') {
+          const isWrongSection =
+            isVisitWorkbench &&
+            (type === 'VACCINE_BOOK' || type === 'ANTIBODY_REPORT' || type === 'ALLERGY_REPORT')
+
+          if (type === 'NOT_MEDICAL') {
+            notMedicalCount += 1
+            nextPageDrafts[index] = { type: 'NOT_MEDICAL', drafts: [] }
+            await dropUploadedFile(uploadedUrl)
+            failed += 1
+            pageResults[index] = {
+              index: baseOffset + index + 1,
+              path: filePaths[index],
+              status: 'empty',
+              label: '',
+              warnings: pageWarnings,
+            }
+          } else if (isWrongSection) {
+            wrongSectionCounts.push({ type, count: 1 })
+            nextPageDrafts[index] = { type, drafts: [] }
+            await dropUploadedFile(uploadedUrl)
+            failed += 1
+            pageResults[index] = {
+              index: baseOffset + index + 1,
+              path: filePaths[index],
+              status: 'empty',
+              label: TYPE_LABELS[type as ExplicitDocumentType] || '',
+              warnings: pageWarnings,
+            }
+          } else if (isVisitWorkbench && (type === 'IMAGING' || list.length === 0)) {
+            retainedNoText.push({
+              url: uploadedUrl,
+              path: filePaths[index],
+              note: String(firstDraft?.notes || '').trim(),
+            })
+            nextPageDrafts[index] = {
+              type: 'IMAGING',
+              drafts: list.length > 0
+                ? list.map((draft: Record<string, any>) => ({
+                    ...draft,
+                    attachments: [uploaded.url],
+                  }))
+                : [{ checkupDate: '', findings: '', notes: '', attachments: [uploaded.url] }],
+            }
+            pageResults[index] = {
+              index: baseOffset + index + 1,
+              path: filePaths[index],
+              status: 'ok',
+              label: '影像',
+              warnings: pageWarnings,
+            }
+          } else if (list.length > 0) {
             nextPageDrafts[index] = {
               type: imageType,
               drafts: list.map((draft: Record<string, any>) => ({
@@ -1598,7 +1742,6 @@ async function scanAll(filePaths: string[], append = false) {
             firstReadableWarning = pageWarnings[0]
           }
         } catch (error: any) {
-          // 多张里有一张失败不推翻其它的：先记下来，最后一起告诉顾客
           nextPageDrafts[index] = {
             type: String(props.documentType || 'MEDICAL_RECORD').toUpperCase(),
             drafts: [],
@@ -1631,6 +1774,25 @@ async function scanAll(filePaths: string[], append = false) {
       Array.from({ length: Math.min(CONCURRENCY, totalCount) }, () => worker()),
     )
 
+    if (isVisitWorkbench && !append && scannedImageCount.value === 0 && retainedNoText.length > 0) {
+      const ignored = [
+        ...wrongSectionCounts,
+        ...(notMedicalCount > 0 ? [{ type: 'NOT_MEDICAL', count: notMedicalCount }] : []),
+      ]
+      const ignoredNote = formatIgnoredScanPagesNote(ignored)
+      const note = retainedNoText.map((x) => x.note).filter(Boolean).join('；')
+      const retainedUrlList = retainedNoText.map((x) => x.url)
+      uploadedUrls.value = []
+      emit('no-text-ready', {
+        urls: retainedUrlList,
+        previews: retainedNoText.map((x) => x.path || x.url),
+        isDocument: false,
+        note,
+        ignoredNote,
+      })
+      return
+    }
+
     if (append) {
       pageDraftCache = [...pageDraftCache, ...nextPageDrafts]
       pageResultsCache = [...pageResultsCache, ...pageResults]
@@ -1645,13 +1807,13 @@ async function scanAll(filePaths: string[], append = false) {
     const collectedCount = [...draftsByType.values()]
       .reduce((sum, list) => sum + list.length, 0)
     if (collectedCount === 0) {
-      /**
-       * 说清是"没读出来"还是"读出来了但用不上"。
-       *
-       * 后端会给一句具体原因（例如"未识别到可用内容，请换一张更清晰的图片，
-       * 或改用手工填写"），优先用它 —— 那是唯一能告诉家长该怎么做的话。
-       */
+      const ignored = [
+        ...wrongSectionCounts,
+        ...(notMedicalCount > 0 ? [{ type: 'NOT_MEDICAL', count: notMedicalCount }] : []),
+      ]
+      const ignoredText = formatIgnoredScanPagesNote(ignored)
       const reason =
+        ignoredText ||
         collectedWarnings[0] ||
         firstReadableWarning ||
         '没识别到内容，请换一张更清晰的图片，或改用手工填写'
@@ -1668,25 +1830,14 @@ async function scanAll(filePaths: string[], append = false) {
       partialBatchWarnings.value = [...partialBatchWarnings.value, msg]
     }
 
-    /*
-     * 合并 + 摆界面（2026-10-08 抽成函数）——
-     * "单独重传某一页"要用同一套合并逻辑重算，所以不能再内联在这里。
-     * ⚠️ 抽的时候保持行为完全一致：AUTO 入口合成一条、疫苗本不合并、
-     *    逐张提示按合并结果筛一遍（那一步必须在 merged 之后，2026-10-04 的线上事故）。
-     */
     finishScan()
   } catch (error: any) {
-    // 一块看得见的提示，而不是一闪而过的 toast；
-    // 基础设施类报错（腾讯云"服务未开通"之类）也不直接甩给顾客，换成能懂的话
-    failureNotice.value = resolveHealthScanErrorMessage(error?.message)
+    const errMsg = resolveHealthScanErrorMessage(error?.message)
+    failureNotice.value = errMsg
 
-    /**
-     * 这一批图已经没用了，别把它们留在 COS 里当垃圾（2026-10-04）。
-     *
-     * 走到这里说明整批没合成任何记录 —— 家长要么重传、要么手填，这些图永远不会
-     * 被任何记录引用。从前只有点「重新上传」才删，点了「知道了」就留在云上占空间。
-     */
-    if (!append) {
+    if (append) {
+      emit('append-error', errMsg)
+    } else {
       const leftovers = [...uploadedUrls.value]
       uploadedUrls.value = []
       leftovers.forEach((url) => {
@@ -1804,7 +1955,7 @@ function pickDocumentFiles(): Promise<{ path: string; name: string }[]> {
     choose({
       count: 5,
       type: 'file',
-      extension: ['pdf'],
+      extension: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'PDF', 'DOC', 'DOCX', 'XLS', 'XLSX'],
       success: (res: any) => {
         const list = Array.isArray(res?.tempFiles) ? res.tempFiles : []
         const picked = list
@@ -1814,9 +1965,9 @@ function pickDocumentFiles(): Promise<{ path: string; name: string }[]> {
             name: String(file.name || 'report.pdf'),
           }))
         const valid = picked.filter((f: { path: string; name: string }) => {
-          const err = resolveHealthAttachmentSelectionError('pdf', f.name)
+          const err = resolveHealthAttachmentSelectionError('document', f.name)
           if (err) {
-            uni.showToast({ title: '仅支持拍照、相册选图或微信选 PDF 文档', icon: 'none' })
+            uni.showToast({ title: '仅支持 PDF / Word / Excel 文档', icon: 'none' })
             return false
           }
           return true

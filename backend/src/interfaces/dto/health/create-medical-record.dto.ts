@@ -9,6 +9,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { StructuredLabItemDto } from './structured-lab-item.dto';
+import { StructuredMedicationItemDto } from './structured-medication-item.dto';
 
 /**
  * 病史状态。
@@ -70,6 +71,12 @@ export class CreateMedicalRecordDto {
   @IsArray()
   @IsString({ each: true })
   medications?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StructuredMedicationItemDto)
+  medicationItems?: StructuredMedicationItemDto[];
 
   @IsOptional()
   @IsEnum(MedicalStatus)

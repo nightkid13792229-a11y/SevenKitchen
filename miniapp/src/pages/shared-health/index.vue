@@ -184,7 +184,7 @@ interface SharedAttachment {
   label: string
   name: string
   url: string
-  fileType?: 'pdf' | 'image'
+  fileType?: 'pdf' | 'doc' | 'docx' | 'xls' | 'xlsx' | 'image'
 }
 
 const token = ref('')
@@ -267,13 +267,18 @@ async function previewAttachment(index: number) {
     return
   }
 
-  const url = `${getBaseUrl().replace(/\/+$/, '')}${item.url.replace(/^\/api\/v1/, '')}`
-  const lower = String(item.name || '').toLowerCase()
-  const isPdf = item.fileType === 'pdf' || lower.endsWith('.pdf')
+  const buildFullUrl = (att: any) =>
+    `${getBaseUrl().replace(/\/+$/, '')}${String(att.url || '').replace(/^\/api\/v1/, '')}`
+  const url = buildFullUrl(item)
+  const cleanName = String(item.name || '').split('?')[0].split('#')[0].toLowerCase()
+  const rawType = String(item.fileType || '').toLowerCase()
+  const docFileType = (['pdf', 'doc', 'docx', 'xls', 'xlsx'] as const).find(
+    (ext) => rawType === ext || cleanName.endsWith(`.${ext}`),
+  )
 
-  if (isPdf) {
+  if (docFileType) {
     try {
-      uni.showLoading({ title: '正在打开 PDF 文件' })
+      uni.showLoading({ title: '正在打开文档...' })
       const downloadRes: any = await new Promise((resolve, reject) => {
         uni.downloadFile({
           url,
@@ -282,26 +287,36 @@ async function previewAttachment(index: number) {
         })
       })
       if (downloadRes?.statusCode !== 200 || !downloadRes?.tempFilePath) {
-        throw new Error('PDF 下载失败')
+        throw new Error('文档下载失败')
       }
       await new Promise((resolve, reject) => {
         uni.openDocument({
           filePath: downloadRes.tempFilePath,
-          fileType: 'pdf',
+          fileType: docFileType,
           showMenu: true,
           success: resolve,
           fail: reject,
         })
       })
     } catch (error: any) {
-      uni.showToast({ title: error?.message || 'PDF 打开失败，请稍后重试', icon: 'none' })
+      uni.showToast({ title: error?.message || '文档打开失败，请稍后重试', icon: 'none' })
     } finally {
       uni.hideLoading()
     }
     return
   }
 
-  uni.previewImage({ urls: [url], current: url })
+  const imageUrls = attachments.value
+    .filter((att) => {
+      const t = String(att?.fileType || '').toLowerCase()
+      const n = String(att?.name || '').split('?')[0].split('#')[0].toLowerCase()
+      return !['pdf', 'doc', 'docx', 'xls', 'xlsx'].some((ext) => t === ext || n.endsWith(`.${ext}`))
+    })
+    .map(buildFullUrl)
+  uni.previewImage({
+    urls: imageUrls.length > 0 ? imageUrls : [url],
+    current: url,
+  })
 }
 </script>
 

@@ -135,6 +135,7 @@ export class PrismaCheckupRecordRepository implements CheckupRecordRepository {
               ? Prisma.JsonNull
               : (data.labItems as Prisma.InputJsonValue),
         recommendations: data.recommendations,
+        followUpDate: data.followUpDate ?? null,
         notes: data.notes,
         hospitalName: data.hospitalName ?? null,
         veterinarian: data.veterinarian,
@@ -164,6 +165,7 @@ export class PrismaCheckupRecordRepository implements CheckupRecordRepository {
               ? Prisma.JsonNull
               : (data.labItems as Prisma.InputJsonValue),
         recommendations: data.recommendations,
+        followUpDate: data.followUpDate,
         notes: data.notes,
         hospitalName: data.hospitalName,
         veterinarian: data.veterinarian,
@@ -191,6 +193,7 @@ export class PrismaCheckupRecordRepository implements CheckupRecordRepository {
       labValues: record.labValues,
       labItems: (record as { labItems?: unknown }).labItems ?? null,
       recommendations: record.recommendations,
+      followUpDate: (record as { followUpDate?: Date | null }).followUpDate ?? null,
       notes: record.notes,
       hospitalName: (record as { hospitalName?: string | null }).hospitalName ?? null,
       veterinarian: record.veterinarian,
@@ -251,6 +254,12 @@ export class PrismaMedicalRecordRepository implements MedicalRecordRepository {
         exams: data.exams,
         vitals: data.vitals,
         medications: data.medications,
+        medicationItems:
+          data.medicationItems === undefined
+            ? undefined
+            : data.medicationItems === null
+              ? Prisma.JsonNull
+              : (data.medicationItems as Prisma.InputJsonValue),
         status: data.status,
         followUpDate: data.followUpDate,
         hospitalName: data.hospitalName ?? null,
@@ -285,6 +294,12 @@ export class PrismaMedicalRecordRepository implements MedicalRecordRepository {
         exams: data.exams,
         vitals: data.vitals,
         medications: data.medications,
+        medicationItems:
+          data.medicationItems === undefined
+            ? undefined
+            : data.medicationItems === null
+              ? Prisma.JsonNull
+              : (data.medicationItems as Prisma.InputJsonValue),
         status: data.status,
         followUpDate: data.followUpDate,
         hospitalName: data.hospitalName,
@@ -318,6 +333,7 @@ export class PrismaMedicalRecordRepository implements MedicalRecordRepository {
       exams: record.exams,
       vitals: record.vitals,
       medications: record.medications,
+      medicationItems: (record as { medicationItems?: unknown }).medicationItems ?? null,
       followUpDate: record.followUpDate,
       hospitalName: (record as { hospitalName?: string | null }).hospitalName ?? null,
       veterinarian: record.veterinarian,

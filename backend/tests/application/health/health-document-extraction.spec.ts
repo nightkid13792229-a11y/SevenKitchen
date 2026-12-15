@@ -211,11 +211,13 @@ describe('AI 录入扩展', () => {
       expect(Object.keys(drafts[0]).sort()).toEqual(
         // 2026-10-02：表单删掉了「兽医」，新增 labValues 与 patientName；
         // 2026-12-11：新增结构化 labItems 与医院名 hospitalName
+        // 2026-12-15：新增体检复查日期 followUpDate
         [
           'attachments',
           'checkupDate',
           'checkupType',
           'findings',
+          'followUpDate',
           'hospitalName',
           'labItems',
           'labValues',

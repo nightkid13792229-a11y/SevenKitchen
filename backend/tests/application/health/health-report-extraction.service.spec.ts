@@ -495,8 +495,9 @@ describe('HealthReportExtractionService', () => {
       expect(prompt).toContain('exams 写**这次做的检查项目**');
       expect(prompt).toContain('vitals 写**体征**');
       expect(prompt).toContain('报告自己标了异常');
-      // 2026-12-11：减负为轻量药名记录
-      expect(prompt).toContain('只轻量记录药名即可');
+      // 2026-12-15：升级为结构化用药（仅原文明确写出 freq/days 时照抄，绝不编造）
+      expect(prompt).toContain('medicationItems');
+      expect(prompt).toContain('绝不自己推算或编造');
     });
 
     it('体检报告的提示词同样要求照抄报告自己的偏高/偏低标记', () => {

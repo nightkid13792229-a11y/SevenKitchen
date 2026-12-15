@@ -71,14 +71,22 @@ export class SharedHealthController {
     }
 
     const buffer = Buffer.from(await upstream.arrayBuffer());
+    const docContentTypes: Record<string, string> = {
+      pdf: 'application/pdf',
+      doc: 'application/msword',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      xls: 'application/vnd.ms-excel',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
+    const fileType = attachment.fileType || 'image';
     const contentType =
-      attachment.fileType === 'pdf'
-        ? 'application/pdf'
-        : upstream.headers.get('content-type') || 'application/octet-stream';
+      docContentTypes[fileType] ||
+      upstream.headers.get('content-type') ||
+      'application/octet-stream';
     res.setHeader('Content-Type', contentType);
-    const filename = encodeURIComponent(
-      attachment.name || (attachment.fileType === 'pdf' ? 'report.pdf' : 'report'),
-    );
+    const defaultName =
+      fileType !== 'image' ? `report.${fileType}` : 'report';
+    const filename = encodeURIComponent(attachment.name || defaultName);
     res.setHeader(
       'Content-Disposition',
       `inline; filename*=UTF-8''${filename}`,

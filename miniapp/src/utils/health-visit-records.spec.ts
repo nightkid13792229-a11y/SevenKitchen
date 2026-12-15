@@ -484,15 +484,9 @@ describe('阶段一新增纯函数 · 病情状态、体检异常摘要、影像
     expect(formatTimelineShortcutLatest([], { vaccineEnabled: true })).toBe('')
   })
 
-  it('空态引导文案对齐合并后的「拍照 / 传报告识别」与「手动记一条」，且去掉假 Word 提示', () => {
-    expect(getHealthTabEmptyHint('medical')).toContain('拍照 / 传报告识别')
-    expect(getHealthTabEmptyHint('medical')).toContain('手动记一条')
-    expect(getHealthTabEmptyHint('medical')).toContain('PDF')
-    expect(getHealthTabEmptyHint('medical')).not.toContain('Word')
-    expect(getHealthTabEmptyHint('checkup')).toContain('拍照 / 传报告识别')
-    expect(getHealthTabEmptyHint('checkup')).toContain('手动记一条')
-    expect(getHealthTabEmptyHint('checkup')).toContain('PDF')
-    expect(getHealthTabEmptyHint('checkup')).not.toContain('Word')
+  it('空态引导文案极简化：看病/体检/过敏不再堆说明性提示文字', () => {
+    expect(getHealthTabEmptyHint('medical')).toBe('')
+    expect(getHealthTabEmptyHint('checkup')).toBe('')
     expect(getHealthTabEmptyHint('allergy')).toBe('')
   })
 

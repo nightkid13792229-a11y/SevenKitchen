@@ -58,6 +58,8 @@ export interface CheckupRecord {
   /** 结构化化验指标数组（2026-12-11 新增） */
   labItems?: unknown;
   recommendations: string | null;
+  /** 建议复查日期（2026-12-15 新增） */
+  followUpDate?: Date | null;
   /// 备注；2026-10-01 第五期新增（此前只有病史表有 notes）
   notes: string | null;
   hospitalName?: string | null;
@@ -99,6 +101,8 @@ export interface MedicalRecord {
   /** 体征：体温、体重、BCS（2026-10-02） */
   vitals: string | null;
   medications: string[];
+  /** 结构化用药明细（2026-12-15 新增） */
+  medicationItems?: unknown;
   /**
    * 病史状态。
    *

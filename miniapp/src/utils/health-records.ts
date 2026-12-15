@@ -20,8 +20,25 @@ export type HealthRecordType = 'medical' | 'checkup' | 'allergy'
  * 之前这里的类型比实际支持的范围窄，扫描疫苗本时类型对不上。
  */
 export type HealthAttachmentUploadType = HealthRecordType | 'vaccine'
-export type HealthAttachmentSelectionType = 'image' | 'pdf'
-export type HealthAttachmentPreviewType = 'image' | 'pdf' | 'file'
+export type HealthAttachmentSelectionType = 'image' | 'pdf' | 'document'
+export type HealthAttachmentPreviewType =
+  | 'image'
+  | 'pdf'
+  | 'doc'
+  | 'docx'
+  | 'xls'
+  | 'xlsx'
+  | 'file'
+
+export type MedicationDailyFreq = 1 | 2 | 3
+
+export interface StructuredMedicationItem {
+  name: string
+  freq?: MedicationDailyFreq | null
+  days?: number | null
+  startDate?: string | null
+  times?: string[] | null
+}
 export interface HealthRecordSummary {
   title: string
   detail: string
@@ -56,7 +73,7 @@ export const HEALTH_ATTACHMENT_MAX_SIZE_LABEL = '10MB'
  * 原来把六种格式全列出来，是表单上最长的一行字，家长读不完；
  * 真正有用的信息只有两条：能传什么、多大。格式细节留给出错时的提示。
  */
-export const HEALTH_ATTACHMENT_HINT_TEXT = '图片或 PDF，单个不超过 10MB'
+export const HEALTH_ATTACHMENT_HINT_TEXT = '图片或 PDF / Word / Excel，单个不超过 10MB'
 const HEALTH_RECORD_ATTACHMENT_CACHE_PREFIX = 'dog-health-record-attachments'
 
 const HEALTH_CHECKUP_TYPE_OPTIONS: HealthCheckupTypeOption[] = [
@@ -271,6 +288,8 @@ export interface MedicalRecordPayload {
   diagnosis: string
   treatment?: string | null
   medications?: string[]
+  /** 结构化用药明细（2026-12-15 健康管理优化） */
+  medicationItems?: StructuredMedicationItem[]
   status?: MedicalStatusValue
   followUpDate?: string | null
   veterinarian?: string | null
@@ -299,6 +318,8 @@ export interface CheckupRecordPayload {
   /** 体检机构/医院 */
   hospitalName?: string | null
   recommendations?: string | null
+  /** 建议复查日期（2026-12-15 健康管理优化） */
+  followUpDate?: string | null
   veterinarian?: string | null
   attachments?: string[]
   notes?: string | null
@@ -1024,7 +1045,27 @@ export function buildHealthAttachmentFieldHint() {
 }
 
 function normalizeHealthAttachmentValue(value: string) {
-  return value.trim().toLowerCase()
+  return String(value || '').split('?')[0].split('#')[0].trim().toLowerCase()
+}
+
+export const SUPPORTED_HEALTH_DOCUMENT_EXTENSIONS = [
+  'pdf',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+] as const
+
+export function isHealthDocumentPreviewType(
+  previewType: HealthAttachmentPreviewType,
+): previewType is 'pdf' | 'doc' | 'docx' | 'xls' | 'xlsx' {
+  return (
+    previewType === 'pdf' ||
+    previewType === 'doc' ||
+    previewType === 'docx' ||
+    previewType === 'xls' ||
+    previewType === 'xlsx'
+  )
 }
 
 export function resolveHealthAttachmentSelectionError(
@@ -1033,14 +1074,20 @@ export function resolveHealthAttachmentSelectionError(
 ) {
   const normalized = normalizeHealthAttachmentValue(fileName)
   if (!normalized) {
-    return type === 'pdf' ? '请选择 PDF 文件' : '请选择图片文件'
+    if (type === 'pdf') return '请选择 PDF 文件'
+    if (type === 'document') return '请选择 PDF / Word / Excel 文档'
+    return '请选择图片文件'
   }
 
   const isPdf = normalized.endsWith('.pdf')
+  const isDoc = /\.(pdf|docx?|xlsx?)$/.test(normalized)
   const isImage = /\.(png|jpe?g|gif|webp|bmp|heic|heif)$/i.test(normalized)
 
   if (type === 'pdf') {
     return isPdf ? null : '请选择 PDF 文件'
+  }
+  if (type === 'document') {
+    return isDoc ? null : '仅支持 PDF / Word / Excel 文档'
   }
 
   return isImage ? null : '请选择图片文件'
@@ -1050,9 +1097,11 @@ export function resolveHealthAttachmentPreviewType(
   value: string,
 ): HealthAttachmentPreviewType {
   const normalized = normalizeHealthAttachmentValue(value)
-  if (normalized.endsWith('.pdf')) {
-    return 'pdf'
-  }
+  if (normalized.endsWith('.pdf')) return 'pdf'
+  if (normalized.endsWith('.docx')) return 'docx'
+  if (normalized.endsWith('.doc')) return 'doc'
+  if (normalized.endsWith('.xlsx')) return 'xlsx'
+  if (normalized.endsWith('.xls')) return 'xls'
 
   if (/\.(png|jpe?g|gif|webp|bmp|heic|heif)$/i.test(normalized)) {
     return 'image'
@@ -1062,15 +1111,7 @@ export function resolveHealthAttachmentPreviewType(
 }
 
 /**
- * 打开附件（2026-10-01 第九期：从「病历/检查」板块抽出来共用）。
- *
- * 原来只有病历/检查的记录卡会预览附件；疫苗记录现在也能留原件了，
- * 同一段逻辑抄两遍迟早会走偏（一边能看 PDF、一边不能），所以提到这里，
- * 两个板块都调它。
- *
- *   · 图片 → 微信自带的大图预览
- *   · PDF  → 先下载再交给微信的文档查看器（可转发）
- *   · 其它 → 老实说"打不开"，不假装成功
+ * 打开附件（支持图片大图预览与 PDF / Word / Excel 微信文档直开）。
  */
 export async function previewHealthAttachment(
   url: string,
@@ -1089,7 +1130,7 @@ export async function previewHealthAttachment(
     return
   }
 
-  if (previewType === 'pdf') {
+  if (isHealthDocumentPreviewType(previewType)) {
     try {
       uni.showLoading({ title: '打开中...' })
       const downloadRes: any = await new Promise((resolve, reject) => {
@@ -1107,6 +1148,7 @@ export async function previewHealthAttachment(
       await new Promise((resolve, reject) => {
         uni.openDocument({
           filePath: downloadRes.tempFilePath,
+          fileType: previewType,
           showMenu: true,
           success: resolve,
           fail: reject,
@@ -1139,16 +1181,21 @@ function readHealthAttachmentFileName(value: string) {
 export function buildHealthAttachmentDisplayMeta(value: string, index: number) {
   const previewType = resolveHealthAttachmentPreviewType(value)
   const typeLabel = previewType === 'pdf'
-    ? 'PDF 附件'
-    : previewType === 'image'
-      ? '图片附件'
-      : '附件'
+    ? 'PDF 文档'
+    : previewType === 'doc' || previewType === 'docx'
+      ? 'Word 文档'
+      : previewType === 'xls' || previewType === 'xlsx'
+        ? 'Excel 表格'
+        : previewType === 'image'
+          ? '图片附件'
+          : '附件'
   const fileName = readHealthAttachmentFileName(value)
   const fallbackIndex = Number.isFinite(index) && index >= 0 ? index + 1 : 1
 
   return {
     title: `${typeLabel} ${fallbackIndex}`,
     detail: fileName ? `${fileName} · 点击预览` : '点击预览',
+    shortExt: isHealthDocumentPreviewType(previewType) ? previewType.toUpperCase() : 'IMG',
   }
 }
 
@@ -1672,10 +1719,16 @@ export function normalizeHealthVisitRecord(
       findings: source.findings ?? '',
       labValues: source.labValues ?? '',
       recommendations: source.recommendations ?? '',
+      followUpDate: source.followUpDate ?? '',
       notes: source.notes ?? '',
     }
   }
 
+  const normalizedMedItems = normalizeStructuredMedicationItems(
+    source.medicationItems,
+    source.medications,
+    source.visitDate ? String(source.visitDate).slice(0, 10) : undefined,
+  )
   return {
     ...base,
     visitDate: source.visitDate ?? '',
@@ -1683,7 +1736,12 @@ export function normalizeHealthVisitRecord(
     treatment: source.treatment ?? '',
     chiefComplaint: source.chiefComplaint ?? '',
     // 用药在接口里是数组，表单里按顿号串成一行更好填
-    medications: Array.isArray(source.medications) ? source.medications.join('、') : (source.medications ?? ''),
+    medications: normalizedMedItems.length > 0
+      ? normalizedMedItems.map((m) => m.name).join('、')
+      : Array.isArray(source.medications)
+        ? source.medications.join('、')
+        : (source.medications ?? ''),
+    medicationItems: normalizedMedItems,
     status: source.status || 'TREATING',
     followUpDate: source.followUpDate ?? '',
     labValues: source.labValues ?? '',
@@ -2077,6 +2135,11 @@ export function mergeScannedReportDrafts(
         continue
       }
 
+      if (key === 'medicationItems' && (Array.isArray(current) || Array.isArray(value))) {
+        merged.medicationItems = mergeStructuredMedicationItems(current, value)
+        continue
+      }
+
       if (Array.isArray(current)) {
         merged[key] = Array.from(
           new Set([
@@ -2299,20 +2362,25 @@ export function buildHealthVisitPayload(
 
   if (kind === 'checkup') {
     const labValuesText = normalizeOptionalText(record?.labValues)
-    const rawLabItems = Array.isArray(record?.labItems) ? record.labItems : []
+    const hasExplicitLabItems = Array.isArray(record?.labItems)
+    const rawLabItems = hasExplicitLabItems ? record.labItems : []
     const labItems = rawLabItems.length > 0
       ? normalizeStructuredLabItems(rawLabItems, labValuesText)
-      : labValuesText
+      : (!hasExplicitLabItems && labValuesText)
         ? normalizeStructuredLabItems([], labValuesText)
         : []
+    const finalLabText = hasExplicitLabItems && rawLabItems.length === 0
+      ? null
+      : (labValuesText || (labItems.length > 0 ? formatStructuredLabItemsToText(labItems) : null))
     return {
       checkupType: resolveHealthCheckupTypeValue(record?.checkupType) || HEALTH_VISIT_DEFAULT_CHECKUP_TYPE,
       checkupDate: normalizeOptionalText(record?.checkupDate) || '',
       findings: normalizeOptionalText(record?.findings),
-      labValues: labValuesText || (labItems.length > 0 ? formatStructuredLabItemsToText(labItems) : null),
-      labItems: labItems.length > 0 ? labItems : undefined,
+      labValues: finalLabText,
+      labItems: hasExplicitLabItems ? labItems : (labItems.length > 0 ? labItems : undefined),
       hospitalName: normalizeOptionalText(record?.hospitalName),
       recommendations: normalizeOptionalText(record?.recommendations),
+      followUpDate: normalizeOptionalText(record?.followUpDate),
       // 备注：体检表 2026-10-01（第五期）才加这一列，此前合并表单里
       // "就诊能写备注、体检不能"说不通，现在补齐。
       notes: normalizeOptionalText(record?.notes),
@@ -2322,28 +2390,42 @@ export function buildHealthVisitPayload(
   }
 
   const status = String(record?.status || '').trim()
+  const visitDate = normalizeOptionalText(record?.visitDate) || ''
   const labValuesText = normalizeOptionalText(record?.labValues)
-  const rawLabItems = Array.isArray(record?.labItems) ? record.labItems : []
+  const hasExplicitLabItems = Array.isArray(record?.labItems)
+  const rawLabItems = hasExplicitLabItems ? record.labItems : []
   const labItems = rawLabItems.length > 0
     ? normalizeStructuredLabItems(rawLabItems, labValuesText)
-    : labValuesText
+    : (!hasExplicitLabItems && labValuesText)
       ? normalizeStructuredLabItems([], labValuesText)
       : []
+  const finalLabText = hasExplicitLabItems && rawLabItems.length === 0
+    ? null
+    : (labValuesText || (labItems.length > 0 ? formatStructuredLabItemsToText(labItems) : null))
+
+  const hasExplicitMedItems = Array.isArray(record?.medicationItems)
+  const medicationItems = hasExplicitMedItems
+    ? normalizeStructuredMedicationItems(record.medicationItems, undefined, visitDate || undefined)
+    : normalizeStructuredMedicationItems(undefined, record?.medications, visitDate || undefined)
+  const medications = hasExplicitMedItems
+    ? medicationItems.map((m) => m.name)
+    : normalizeMedicationList(record?.medications)
 
   return {
-    visitDate: normalizeOptionalText(record?.visitDate) || '',
+    visitDate,
     // chiefComplaint 在后端是必填字符串（@IsString），这里给空串而不是 null：
     // 家长可能只填了诊断结果，后端本来就允许这一栏是空串。
     chiefComplaint: normalizeOptionalText(record?.chiefComplaint) || '',
     diagnosis: normalizeOptionalText(record?.diagnosis) || '',
-    labValues: labValuesText || (labItems.length > 0 ? formatStructuredLabItemsToText(labItems) : null),
-    labItems: labItems.length > 0 ? labItems : undefined,
+    labValues: finalLabText,
+    labItems: hasExplicitLabItems ? labItems : (labItems.length > 0 ? labItems : undefined),
     hospitalName: normalizeOptionalText(record?.hospitalName),
     // treatment = 医嘱/回家注意；exams = 这次做的检查；vitals = 体征（2026-10-02）
     treatment: normalizeOptionalText(record?.treatment),
     exams: normalizeOptionalText(record?.exams),
     vitals: normalizeOptionalText(record?.vitals),
-    medications: normalizeMedicationList(record?.medications),
+    medications,
+    medicationItems: hasExplicitMedItems ? medicationItems : (medicationItems.length > 0 ? medicationItems : undefined),
     // 默认统一为"治疗中"（2026-12-11 看病/体检合并升级定稿）
     status: (getMedicalStatusOptions().some((option) => option.value === status)
       ? status
@@ -2353,6 +2435,204 @@ export function buildHealthVisitPayload(
     notes,
     attachments: normalizeAttachments(record?.attachments),
   }
+}
+
+export function defaultMedicationTimesForFreq(freq?: number | null): string[] {
+  if (freq === 3) return ['08:00', '13:00', '20:00']
+  if (freq === 2) return ['08:00', '20:00']
+  return ['09:00']
+}
+
+function normalizeMedicationItemKey(name: unknown): string {
+  return String(name ?? '')
+    .replace(/\u3000/g, ' ')
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
+    .replace(/\s+/g, '')
+    .toLowerCase()
+}
+
+export function normalizeStructuredMedicationItems(
+  rawItems: unknown,
+  fallbackNames?: unknown,
+  defaultStartDate?: string,
+): StructuredMedicationItem[] {
+  const byKey = new Map<string, StructuredMedicationItem>()
+  const order: string[] = []
+  const validStart =
+    defaultStartDate && /^\d{4}-\d{2}-\d{2}$/.test(defaultStartDate.slice(0, 10))
+      ? defaultStartDate.slice(0, 10)
+      : undefined
+
+  const upsert = (item: StructuredMedicationItem) => {
+    const name = String(item.name || '').trim()
+    const key = normalizeMedicationItemKey(name)
+    if (!key) return
+    const prev = byKey.get(key)
+    if (prev) {
+      byKey.set(key, {
+        name: prev.name.length >= name.length ? prev.name : name,
+        freq: prev.freq ?? item.freq ?? undefined,
+        days: prev.days ?? item.days ?? undefined,
+        startDate: prev.startDate ?? item.startDate ?? undefined,
+        times: prev.times && prev.times.length > 0 ? prev.times : item.times,
+      })
+      return
+    }
+    order.push(key)
+    const cleaned: StructuredMedicationItem = { name }
+    if (item.freq === 1 || item.freq === 2 || item.freq === 3) cleaned.freq = item.freq
+    if (typeof item.days === 'number' && Number.isFinite(item.days) && item.days >= 1 && item.days <= 365) {
+      cleaned.days = Math.round(item.days)
+    }
+    if (item.startDate && /^\d{4}-\d{2}-\d{2}$/.test(item.startDate.slice(0, 10))) {
+      cleaned.startDate = item.startDate.slice(0, 10)
+    } else if ((cleaned.freq || cleaned.days) && validStart) {
+      cleaned.startDate = validStart
+    }
+    if (Array.isArray(item.times) && item.times.length > 0) {
+      const validTimes = item.times
+        .map((t) => String(t || '').trim())
+        .filter((t) => /^([01]\d|2[0-3]):([0-5]\d)$/.test(t))
+        .slice(0, 3)
+      if (validTimes.length > 0) cleaned.times = validTimes
+    }
+    byKey.set(key, cleaned)
+  }
+
+  if (Array.isArray(rawItems)) {
+    for (const entry of rawItems) {
+      if (typeof entry === 'string') {
+        upsert({ name: entry })
+      } else if (entry && typeof entry === 'object') {
+        const obj = entry as Record<string, any>
+        const rawFreq = Number(obj.freq)
+        const freq = rawFreq === 1 || rawFreq === 2 || rawFreq === 3 ? rawFreq : undefined
+        const rawDays = Number(obj.days)
+        const days = Number.isFinite(rawDays) && rawDays >= 1 && rawDays <= 365 ? Math.round(rawDays) : undefined
+        upsert({
+          name: String(obj.name || obj.drugName || '').trim(),
+          freq,
+          days,
+          startDate: typeof obj.startDate === 'string' ? obj.startDate : undefined,
+          times: Array.isArray(obj.times) ? obj.times : undefined,
+        })
+      }
+    }
+  }
+
+  const names = normalizeMedicationList(fallbackNames)
+  for (const name of names) {
+    upsert({ name })
+  }
+
+  return order.map((key) => byKey.get(key)!).filter(Boolean)
+}
+
+export function mergeStructuredMedicationItems(
+  first: unknown,
+  second: unknown,
+  defaultStartDate?: string,
+): StructuredMedicationItem[] {
+  return normalizeStructuredMedicationItems(
+    [
+      ...normalizeStructuredMedicationItems(first, undefined, defaultStartDate),
+      ...normalizeStructuredMedicationItems(second, undefined, defaultStartDate),
+    ],
+    undefined,
+    defaultStartDate,
+  )
+}
+
+export function addDateTextDays(dateText: string, deltaDays: number): string {
+  const clean = String(dateText || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return ''
+  const [y, m, d] = clean.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays))
+  const yy = dt.getUTCFullYear()
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0')
+  const dd = String(dt.getUTCDate()).padStart(2, '0')
+  return `${yy}-${mm}-${dd}`
+}
+
+export function diffDateTextDaysLocal(targetDateText: string, baseDateText: string): number {
+  const a = String(targetDateText || '').slice(0, 10)
+  const b = String(baseDateText || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(a) || !/^\d{4}-\d{2}-\d{2}$/.test(b)) return 0
+  const [ay, am, ad] = a.split('-').map(Number)
+  const [by, bm, bd] = b.split('-').map(Number)
+  return Math.round((Date.UTC(ay, am - 1, ad) - Date.UTC(by, bm - 1, bd)) / 86400000)
+}
+
+export function resolveMedicationCourseDates(
+  item: StructuredMedicationItem,
+  fallbackStartDate: string,
+): { startDate: string; endDate: string | null; days: number | null } {
+  const start =
+    (item.startDate && /^\d{4}-\d{2}-\d{2}$/.test(item.startDate.slice(0, 10))
+      ? item.startDate.slice(0, 10)
+      : '') ||
+    (fallbackStartDate && /^\d{4}-\d{2}-\d{2}$/.test(fallbackStartDate.slice(0, 10))
+      ? fallbackStartDate.slice(0, 10)
+      : '')
+  const days =
+    typeof item.days === 'number' && Number.isFinite(item.days) && item.days >= 1
+      ? Math.round(item.days)
+      : null
+  const endDate = start && days ? addDateTextDays(start, days - 1) : null
+  return { startDate: start, endDate, days }
+}
+
+/**
+ * 判断某条用药是否仍在疗程内（用于顶条与提醒抽屉自动退场，避免老药永远挂屏）：
+ *   - 病历已痊愈：直接退场
+ *   - 有明确天数：过了疗程结束日（today > endDate）自动退场
+ *   - 老记录无天数：慢性病保留，治疗中超过就诊日 30 天后自动退场
+ */
+export function isMedicationActiveOnDate(
+  item: StructuredMedicationItem,
+  today: string,
+  recordVisitDate: string,
+  recordStatus?: string,
+): boolean {
+  if (recordStatus === 'RECOVERED') return false
+  const course = resolveMedicationCourseDates(item, recordVisitDate || today)
+  if (course.endDate) {
+    return today <= course.endDate
+  }
+  if (recordStatus === 'CHRONIC') return true
+  if (recordVisitDate && /^\d{4}-\d{2}-\d{2}$/.test(recordVisitDate.slice(0, 10))) {
+    const elapsed = diffDateTextDaysLocal(today, recordVisitDate.slice(0, 10))
+    return elapsed <= 30
+  }
+  return true
+}
+
+/**
+ * 判断复诊/复查日期是否仍在待跟进窗口（看病已痊愈退出；逾期超过 7 天自动退场）。
+ */
+export function isFollowUpPendingOnDate(
+  followUpDate: string | null | undefined,
+  today: string,
+  kind: HealthVisitKind,
+  status?: string,
+): boolean {
+  const clean = String(followUpDate || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return false
+  if (kind === 'medical' && status === 'RECOVERED') return false
+  const daysUntil = diffDateTextDaysLocal(clean, today)
+  return daysUntil >= -7
+}
+
+export function formatMedicationCompactLabel(item: StructuredMedicationItem): string {
+  const parts: string[] = []
+  if (item.freq === 1 || item.freq === 2 || item.freq === 3) {
+    parts.push(`每日${item.freq}次`)
+  }
+  if (item.days && item.days > 0) {
+    parts.push(`${item.days}天`)
+  }
+  return parts.length > 0 ? `${item.name}（${parts.join(' · ')}）` : item.name
 }
 
 /** 用药：表单里按顿号/逗号/换行填，存库时拆成数组 */
@@ -2499,12 +2779,7 @@ export function formatIgnoredScanPagesNote(
   return parts.length > 0 ? `有 ${parts.join('；')}` : ''
 }
 
-export function getHealthTabEmptyHint(tabKind: HealthRecordType): string {
-  if (tabKind === 'medical') {
-    return '点下方「拍照 / 传报告识别」可从相册选图或从微信选 PDF 自动整理；也可点「手动记一条」手动记病历或粘贴医生微信文字。'
-  }
-  if (tabKind === 'checkup') {
-    return '点下方「拍照 / 传报告识别」可从相册选图或从微信选 PDF 自动解析异常指标；也可点「手动记一条」手填或留档影像片。'
-  }
+export function getHealthTabEmptyHint(_tabKind: HealthRecordType): string {
+  // 2026-12-15 极简定稿：空态只留一句标题，不再堆砌教学说明段
   return ''
 }

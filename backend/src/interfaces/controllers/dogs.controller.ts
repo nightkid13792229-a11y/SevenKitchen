@@ -98,6 +98,10 @@ const ALLOWED_HEALTH_ATTACHMENT_MIME_TYPES = [
   'image/heic',
   'image/heif',
   'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 ];
 
 const ALLOWED_HEALTH_ATTACHMENT_EXTENSIONS = [
@@ -109,14 +113,34 @@ const ALLOWED_HEALTH_ATTACHMENT_EXTENSIONS = [
   '.heic',
   '.heif',
   '.pdf',
+  '.doc',
+  '.docx',
+  '.xls',
+  '.xlsx',
 ];
 
-function hasAllowedHealthAttachmentType(file: Express.Multer.File) {
+function resolveUploadFilename(
+  file: Express.Multer.File,
+  originalFilename?: string,
+): string {
+  const explicit = String(originalFilename || '').trim();
+  if (explicit && /\.[a-z0-9]{2,6}$/i.test(explicit)) {
+    return explicit;
+  }
+  return file.originalname || explicit || 'upload.bin';
+}
+
+function hasAllowedHealthAttachmentType(
+  file: Express.Multer.File,
+  originalFilename?: string,
+) {
   if (ALLOWED_HEALTH_ATTACHMENT_MIME_TYPES.includes(file.mimetype)) {
     return true;
   }
 
-  const normalizedName = file.originalname?.toLowerCase() || '';
+  const normalizedName = resolveUploadFilename(file, originalFilename)
+    .split('?')[0]
+    .toLowerCase();
   return ALLOWED_HEALTH_ATTACHMENT_EXTENSIONS.some((extension) =>
     normalizedName.endsWith(extension),
   );
@@ -1788,6 +1812,7 @@ export class DogsController {
   async uploadMedicalAttachment(
     @UploadedFile() file: Express.Multer.File,
     @CurrentUser() user: RequestUser,
+    @Body('originalFilename') originalFilename?: string,
   ) {
     if (!file) {
       throw new BadRequestException('No file uploaded');
@@ -1799,19 +1824,20 @@ export class DogsController {
       throw new BadRequestException('File size exceeds 10MB limit');
     }
 
-    // Validate file type (images + PDF)
-    if (!hasAllowedHealthAttachmentType(file)) {
+    // Validate file type (images + PDF + Word + Excel)
+    if (!hasAllowedHealthAttachmentType(file, originalFilename)) {
       throw new BadRequestException(
-        'Invalid file type. Only JPG, PNG, GIF, WEBP, HEIC, HEIF, and PDF are allowed',
+        'Invalid file type. Only JPG, PNG, GIF, WEBP, HEIC, HEIF, PDF, DOC, DOCX, XLS, and XLSX are allowed',
       );
     }
 
     try {
       // Upload to temporary directory
       // When medical record is created, backend will move these to proper directory
+      const filename = resolveUploadFilename(file, originalFilename);
       const result = await this.cosService.uploadImage(
         file,
-        file.originalname,
+        filename,
         'medical-reports/temp',
       );
 
@@ -1857,6 +1883,7 @@ export class DogsController {
   async uploadCheckupAttachment(
     @UploadedFile() file: Express.Multer.File,
     @CurrentUser() user: RequestUser,
+    @Body('originalFilename') originalFilename?: string,
   ) {
     if (!file) {
       throw new BadRequestException('No file uploaded');
@@ -1868,18 +1895,19 @@ export class DogsController {
       throw new BadRequestException('File size exceeds 10MB limit');
     }
 
-    // Validate file type (images + PDF)
-    if (!hasAllowedHealthAttachmentType(file)) {
+    // Validate file type (images + PDF + Word + Excel)
+    if (!hasAllowedHealthAttachmentType(file, originalFilename)) {
       throw new BadRequestException(
-        'Invalid file type. Only JPG, PNG, GIF, WEBP, HEIC, HEIF, and PDF are allowed',
+        'Invalid file type. Only JPG, PNG, GIF, WEBP, HEIC, HEIF, PDF, DOC, DOCX, XLS, and XLSX are allowed',
       );
     }
 
     try {
       // Upload to temporary directory
+      const filename = resolveUploadFilename(file, originalFilename);
       const result = await this.cosService.uploadImage(
         file,
-        file.originalname,
+        filename,
         'checkup-reports/temp',
       );
 

@@ -1,332 +1,411 @@
 <template>
-  <view v-if="visible" class="workbench" :class="targetType === 'CHECKUP_REPORT' ? 'workbench--checkup' : 'workbench--medical'">
-    <view class="workbench__card">
-      <!-- 顶栏：标题 + 原图(N) 收起胶囊 + 放弃 -->
-      <view class="workbench__head">
-        <view class="workbench__title-group">
-          <text class="workbench__title">核对识别结果</text>
-          <text class="workbench__subtitle">{{ sourceKind === 'wechat' ? '来自微信文字提取' : 'AI 已识别整理' }}</text>
-        </view>
-        <view class="workbench__head-actions">
+  <view
+    v-if="visible"
+    class="wb-mask"
+    @tap="onCancelTap"
+    @touchmove.stop.prevent=""
+  >
+    <view
+      class="wb-sheet"
+      :class="targetType === 'CHECKUP_REPORT' ? 'wb-sheet--checkup' : 'wb-sheet--medical'"
+      @tap.stop=""
+    >
+      <!-- 顶栏：极简标题 + 原图(N) + 关闭 -->
+      <view class="wb-head">
+        <text class="wb-head__title">核对识别结果</text>
+        <view class="wb-head__actions">
           <view
             v-if="pageOutcomes.length > 0"
-            class="workbench__orig-pill"
+            class="wb-orig-pill"
             @tap="originalsOpen = !originalsOpen"
           >
-            <text class="workbench__orig-text">原图({{ pageOutcomes.length }}) {{ originalsOpen ? '▴' : '▾' }}</text>
+            <text class="wb-orig-pill__text">原图({{ pageOutcomes.length }}) {{ originalsOpen ? '▴' : '▾' }}</text>
           </view>
-          <text class="workbench__discard-link" @tap="onCancelTap">放弃</text>
+          <text class="wb-head__close" @tap="onCancelTap">×</text>
         </view>
       </view>
 
-      <!-- 默认收起的原图抽屉：不抢正文，点原图(N)或疑点跳转即展开 -->
-      <view v-if="originalsOpen && pageOutcomes.length > 0" class="workbench__originals">
-        <view class="workbench__orig-grid">
+      <!-- 顶部极简分类切换：看病 | 体检 -->
+      <view class="wb-seg-wrap">
+        <view class="wb-seg">
           <view
-            v-for="page in pageOutcomes"
-            :key="`orig-${page.index}`"
-            class="workbench__orig-item"
-            :class="`workbench__orig-item--${page.status}`"
-            @tap="previewPage(page.path)"
+            class="wb-seg__item"
+            :class="{ 'wb-seg__item--on': targetType === 'MEDICAL_RECORD' }"
+            @tap="selectTargetType('MEDICAL_RECORD')"
           >
-            <image v-if="page.path" class="workbench__orig-thumb" :src="page.path" mode="aspectFill" />
-            <view v-else class="workbench__orig-pdf">
-              <text class="workbench__orig-pdf-icon">📄</text>
-              <text class="workbench__orig-pdf-name">{{ page.fileName || 'PDF' }}</text>
-            </view>
-            <text class="workbench__orig-idx">第{{ page.index }}份</text>
+            <text>看病</text>
           </view>
-        </view>
-        <view v-if="flatPageWarnings.length > 0" class="workbench__orig-warnings">
-          <text
-            v-for="(w, wi) in flatPageWarnings"
-            :key="`pw-${wi}`"
-            class="workbench__orig-warn"
-            @tap="previewPage(w.path)"
-          >第 {{ w.index }} 份提示：{{ w.text }}</text>
+          <view
+            class="wb-seg__item"
+            :class="{ 'wb-seg__item--on wb-seg__item--checkup': targetType === 'CHECKUP_REPORT' }"
+            @tap="selectTargetType('CHECKUP_REPORT')"
+          >
+            <text>体检</text>
+          </view>
         </view>
       </view>
 
-      <!-- 分类提示条 + 未入库前无损切换看病 / 体检 -->
-      <view class="workbench__kind-bar">
-        <view class="workbench__kind-info">
-          <text class="workbench__kind-badge" :class="targetType === 'CHECKUP_REPORT' ? 'workbench__kind-badge--blue' : 'workbench__kind-badge--green'">
-            {{ targetType === 'CHECKUP_REPORT' ? '体检' : '看病' }}
-          </text>
-          <text class="workbench__kind-desc">将按「{{ targetType === 'CHECKUP_REPORT' ? '体检' : '看病' }}」记录保存</text>
-        </view>
-        <text class="workbench__kind-switch" @tap="toggleTargetType">
-          改存为「{{ targetType === 'CHECKUP_REPORT' ? '看病' : '体检' }}」 ⇄
-        </text>
-      </view>
-
-      <!-- 跨页冲突 / 宠物名不符 / 被跳过的页面提醒（点它直开原图抽屉对照） -->
-      <view v-if="topWarnings.length > 0" class="workbench__alert-box" @tap="originalsOpen = true">
-        <text
-          v-for="(msg, idx) in topWarnings"
-          :key="`tw-${idx}`"
-          class="workbench__alert-text"
-        >⚠️ {{ msg }}</text>
-        <text v-if="pageOutcomes.length > 0 && !originalsOpen" class="workbench__alert-jump">点此展开原图对照 ›</text>
-      </view>
-
-      <!-- 核心字段轻量直改卡片 -->
-      <view class="workbench__section">
-        <view class="workbench__field">
-          <text class="workbench__label">{{ targetType === 'CHECKUP_REPORT' ? '体检日期' : '就诊日期' }}</text>
-          <picker mode="date" :disabled="saving" :value="draftDate" @change="onDateChange">
-            <view class="workbench__picker">
-              <text :class="draftDate ? 'workbench__value' : 'workbench__ph'">{{ draftDate || '请选择日期' }}</text>
-              <text class="workbench__arrow">选择 ›</text>
-            </view>
-          </picker>
-        </view>
-
-        <view class="workbench__field">
-          <text class="workbench__label">{{ targetType === 'CHECKUP_REPORT' ? '体检机构 / 医院' : '就诊医院' }}</text>
-          <input
-            class="workbench__input"
-            type="text"
-            :disabled="saving"
-            :value="form.hospitalName"
-            placeholder="选填：如 芭比堂动物医院"
-            @input="onTextInput('hospitalName', $event)"
-          />
-        </view>
-
-        <template v-if="targetType === 'MEDICAL_RECORD'">
-          <view class="workbench__field">
-            <text class="workbench__label">医生诊断</text>
-            <textarea
-              class="workbench__textarea"
-              auto-height
-              :maxlength="-1"
-              :disabled="saving"
-              :value="form.diagnosis"
-              placeholder="例如：急性肠胃炎"
-              @input="onTextInput('diagnosis', $event)"
-            />
-          </view>
-          <view class="workbench__field">
-            <text class="workbench__label">症状</text>
-            <textarea
-              class="workbench__textarea"
-              auto-height
-              :maxlength="-1"
-              :disabled="saving"
-              :value="form.chiefComplaint"
-              placeholder="例如：呕吐、拉稀"
-              @input="onTextInput('chiefComplaint', $event)"
-            />
-          </view>
-          <view class="workbench__field">
-            <text class="workbench__label">当前状态</text>
-            <view class="workbench__chips">
-              <text
-                v-for="opt in statusOptions"
-                :key="opt.value"
-                class="workbench__chip"
-                :class="form.status === opt.value ? `workbench__chip--on-${opt.tone}` : ''"
-                @tap="setStatus(opt.value)"
-              >{{ opt.label }}</text>
-            </view>
-          </view>
-          <view class="workbench__field">
-            <text class="workbench__label">用药（仅记药名，逗号或顿号隔开）</text>
-            <input
-              class="workbench__input"
-              type="text"
-              :disabled="saving"
-              :value="form.medications"
-              placeholder="例如：速诺、益生菌"
-              @input="onTextInput('medications', $event)"
-            />
-          </view>
-          <view class="workbench__field">
-            <view class="workbench__label-row">
-              <text class="workbench__label">复诊日期</text>
-              <text v-if="form.followUpDate" class="workbench__clear" @tap="clearFollowUpDate">清空</text>
-            </view>
-            <picker mode="date" :disabled="saving" :value="form.followUpDate" @change="onFollowUpChange">
-              <view class="workbench__picker">
-                <text :class="form.followUpDate ? 'workbench__value' : 'workbench__ph'">{{ form.followUpDate || '选填：医生建议几号复诊' }}</text>
-                <text class="workbench__arrow">选择 ›</text>
+      <scroll-view
+        scroll-y
+        class="wb-scroll"
+        :style="keyboardPaddingStyle"
+      >
+        <!-- 收起的原图抽屉 -->
+        <view v-if="originalsOpen && pageOutcomes.length > 0" class="wb-originals">
+          <view class="wb-orig-grid">
+            <view
+              v-for="page in pageOutcomes"
+              :key="`orig-${page.index}`"
+              class="wb-orig-item"
+              :class="`wb-orig-item--${page.status}`"
+              @tap="previewPage(page)"
+            >
+              <image v-if="page.path" class="wb-orig-thumb" :src="page.path" mode="aspectFill" />
+              <view v-else class="wb-orig-doc">
+                <text class="wb-orig-doc__name">{{ page.fileName || '文档' }}</text>
               </view>
-            </picker>
+              <text class="wb-orig-idx">第{{ page.index }}份</text>
+            </view>
           </view>
-          <view class="workbench__field">
-            <text class="workbench__label">医嘱</text>
-            <textarea
-              class="workbench__textarea"
-              auto-height
-              :maxlength="-1"
-              :disabled="saving"
-              :value="form.treatment"
-              placeholder="例如：清淡饮食，按时复查"
-              @input="onTextInput('treatment', $event)"
-            />
+          <view v-if="flatPageWarnings.length > 0" class="wb-orig-warnings">
+            <text
+              v-for="(w, wi) in flatPageWarnings"
+              :key="`pw-${wi}`"
+              class="wb-orig-warn"
+              @tap="previewPageByPath(w.path)"
+            >第 {{ w.index }} 份：{{ w.text }}</text>
           </view>
-        </template>
-
-        <template v-else>
-          <view class="workbench__field">
-            <text class="workbench__label">检查结论</text>
-            <textarea
-              class="workbench__textarea"
-              auto-height
-              :maxlength="-1"
-              :disabled="saving"
-              :value="form.findings"
-              placeholder="例如：肝肾功基本正常，ALT 轻度偏高"
-              @input="onTextInput('findings', $event)"
-            />
-          </view>
-          <view class="workbench__field">
-            <text class="workbench__label">医生建议</text>
-            <textarea
-              class="workbench__textarea"
-              auto-height
-              :maxlength="-1"
-              :disabled="saving"
-              :value="form.recommendations"
-              placeholder="例如：低脂饮食调理，两周后复查"
-              @input="onTextInput('recommendations', $event)"
-            />
-          </view>
-        </template>
-
-        <view class="workbench__field">
-          <text class="workbench__label">补充说明</text>
-          <textarea
-            class="workbench__textarea"
-            auto-height
-            :maxlength="-1"
-            :disabled="saving"
-            :value="form.notes"
-            placeholder="选填"
-            @input="onTextInput('notes', $event)"
-          />
         </view>
-      </view>
 
-      <!-- 化验指标轻量核对区：默认只露出异常项与疑点项，正常项一键折叠 -->
-      <view v-if="labList.length > 0" class="workbench__lab-section">
-        <view class="workbench__lab-head">
-          <text class="workbench__lab-title">化验指标核对（共 {{ labList.length }} 项）</text>
-          <text class="workbench__lab-add" @tap="addLabItem">+ 加一项</text>
+        <!-- 跨页冲突 / 宠物名不符 / 补传失败提示 -->
+        <view v-if="topWarnings.length > 0" class="wb-alert-box" @tap="originalsOpen = true">
+          <text
+            v-for="(msg, idx) in topWarnings"
+            :key="`tw-${idx}`"
+            class="wb-alert-text"
+          >{{ msg }}</text>
         </view>
-        <text v-if="attentionIndices.length === 0" class="workbench__lab-ok">
-          ✓ 暂未发现异常或疑点项，可展开核对全部正常指标
-        </text>
 
-        <view
-          v-for="itemIdx in attentionIndices"
-          :key="`lab-att-${itemIdx}`"
-          class="workbench__lab-row"
-          :class="labList[itemIdx].doubtReason ? 'workbench__lab-row--doubt' : 'workbench__lab-row--abnormal'"
-        >
-          <view class="workbench__lab-row-top">
-            <input
-              class="workbench__lab-name"
-              :value="labList[itemIdx].name"
-              placeholder="指标名"
-              @input="onLabInput(itemIdx, 'name', $event)"
+        <!-- 核心字段 -->
+        <view class="wb-section">
+          <view class="wb-field-row">
+            <view class="wb-field wb-field--half">
+              <text class="wb-label">{{ targetType === 'CHECKUP_REPORT' ? '体检日期' : '就诊日期' }}</text>
+              <picker mode="date" :disabled="saving" :value="draftDate" @change="onDateChange">
+                <view class="wb-picker">
+                  <text :class="draftDate ? 'wb-value' : 'wb-ph'">{{ draftDate || '选择日期' }}</text>
+                  <text class="wb-arrow">›</text>
+                </view>
+              </picker>
+            </view>
+
+            <view class="wb-field wb-field--half">
+              <text class="wb-label">{{ targetType === 'CHECKUP_REPORT' ? '体检医院' : '就诊医院' }}</text>
+              <input
+                class="wb-input"
+                type="text"
+                :cursor-spacing="120"
+                :disabled="saving"
+                :value="form.hospitalName"
+                placeholder="选填"
+                @input="onTextInput('hospitalName', $event)"
+              />
+            </view>
+          </view>
+
+          <template v-if="targetType === 'MEDICAL_RECORD'">
+            <view class="wb-field">
+              <text class="wb-label">医生诊断</text>
+              <textarea
+                class="wb-textarea"
+                auto-height
+                :cursor-spacing="120"
+                :maxlength="-1"
+                :disabled="saving"
+                :value="form.diagnosis"
+                placeholder="例如：急性肠胃炎"
+                @input="onTextInput('diagnosis', $event)"
+              />
+            </view>
+
+            <view class="wb-field">
+              <text class="wb-label">症状</text>
+              <textarea
+                class="wb-textarea"
+                auto-height
+                :cursor-spacing="120"
+                :maxlength="-1"
+                :disabled="saving"
+                :value="form.chiefComplaint"
+                placeholder="例如：呕吐、拉稀"
+                @input="onTextInput('chiefComplaint', $event)"
+              />
+            </view>
+
+            <view class="wb-field">
+              <text class="wb-label">当前状态</text>
+              <view class="wb-chips">
+                <text
+                  v-for="opt in statusOptions"
+                  :key="opt.value"
+                  class="wb-chip"
+                  :class="form.status === opt.value ? `wb-chip--on-${opt.tone}` : ''"
+                  @tap="setStatus(opt.value)"
+                >{{ opt.label }}</text>
+              </view>
+            </view>
+
+            <!-- 紧凑单行用药列表：药名 | 每日1/2/3次▾ | 天数▾ | × -->
+            <view class="wb-field">
+              <view class="wb-label-row">
+                <text class="wb-label">用药</text>
+                <text class="wb-inline-add" @tap="addMedRow">+ 加药</text>
+              </view>
+              <view v-if="medList.length > 0" class="wb-med-table">
+                <view
+                  v-for="(med, mIdx) in medList"
+                  :key="`wb-med-${mIdx}`"
+                  class="wb-med-row"
+                >
+                  <input
+                    class="wb-med-name"
+                    type="text"
+                    :cursor-spacing="120"
+                    :disabled="saving"
+                    :value="med.name"
+                    placeholder="药名"
+                    @input="onMedNameInput(mIdx, $event)"
+                  />
+                  <picker
+                    mode="selector"
+                    :range="MED_FREQ_LABELS"
+                    :value="medFreqIndex(med.freq)"
+                    :disabled="saving"
+                    @change="onMedFreqChange(mIdx, $event)"
+                  >
+                    <view class="wb-med-pill">
+                      <text class="wb-med-pill__text">{{ medFreqLabel(med.freq) }}▾</text>
+                    </view>
+                  </picker>
+                  <picker
+                    mode="selector"
+                    :range="MED_DAYS_LABELS"
+                    :value="medDaysIndex(med.days)"
+                    :disabled="saving"
+                    @change="onMedDaysChange(mIdx, $event)"
+                  >
+                    <view class="wb-med-pill">
+                      <text class="wb-med-pill__text">{{ medDaysLabel(med.days) }}▾</text>
+                    </view>
+                  </picker>
+                  <text class="wb-row-del" @tap="removeMedRow(mIdx)">×</text>
+                </view>
+              </view>
+            </view>
+
+            <view class="wb-field">
+              <view class="wb-label-row">
+                <text class="wb-label">复诊日期</text>
+                <text v-if="form.followUpDate" class="wb-clear" @tap="clearFollowUpDate">清空</text>
+              </view>
+              <picker mode="date" :disabled="saving" :value="form.followUpDate" @change="onFollowUpChange">
+                <view class="wb-picker">
+                  <text :class="form.followUpDate ? 'wb-value' : 'wb-ph'">{{ form.followUpDate || '选填' }}</text>
+                  <text class="wb-arrow">›</text>
+                </view>
+              </picker>
+            </view>
+
+            <view class="wb-field">
+              <text class="wb-label">医嘱</text>
+              <textarea
+                class="wb-textarea"
+                auto-height
+                :cursor-spacing="120"
+                :maxlength="-1"
+                :disabled="saving"
+                :value="form.treatment"
+                placeholder="选填"
+                @input="onTextInput('treatment', $event)"
+              />
+            </view>
+          </template>
+
+          <template v-else>
+            <view class="wb-field">
+              <text class="wb-label">检查结论</text>
+              <textarea
+                class="wb-textarea"
+                auto-height
+                :cursor-spacing="120"
+                :maxlength="-1"
+                :disabled="saving"
+                :value="form.findings"
+                placeholder="例如：血常规正常，ALT 轻度偏高"
+                @input="onTextInput('findings', $event)"
+              />
+            </view>
+
+            <view class="wb-field">
+              <text class="wb-label">医生建议</text>
+              <textarea
+                class="wb-textarea"
+                auto-height
+                :cursor-spacing="120"
+                :maxlength="-1"
+                :disabled="saving"
+                :value="form.recommendations"
+                placeholder="选填"
+                @input="onTextInput('recommendations', $event)"
+              />
+            </view>
+
+            <view class="wb-field">
+              <view class="wb-label-row">
+                <text class="wb-label">复查日期</text>
+                <text v-if="form.followUpDate" class="wb-clear" @tap="clearFollowUpDate">清空</text>
+              </view>
+              <picker mode="date" :disabled="saving" :value="form.followUpDate" @change="onFollowUpChange">
+                <view class="wb-picker">
+                  <text :class="form.followUpDate ? 'wb-value' : 'wb-ph'">{{ form.followUpDate || '选填' }}</text>
+                  <text class="wb-arrow">›</text>
+                </view>
+              </picker>
+            </view>
+          </template>
+
+          <view class="wb-field">
+            <text class="wb-label">补充说明</text>
+            <textarea
+              class="wb-textarea"
+              auto-height
+              :cursor-spacing="120"
+              :maxlength="-1"
+              :disabled="saving"
+              :value="form.notes"
+              placeholder="选填"
+              @input="onTextInput('notes', $event)"
             />
-            <view class="workbench__lab-flag-pill" @tap="cycleLabFlag(itemIdx)">
-              <text :class="isAbnormalFlag(labList[itemIdx].flag) ? 'workbench__lab-flag-alert' : 'workbench__lab-flag-norm'">
-                {{ labList[itemIdx].flag || '正常' }} ▾
+          </view>
+        </view>
+
+        <!-- 紧凑单行化验指标核对表：指标名 | 数值 | 单位 | 状态▾ | × -->
+        <view v-if="labList.length > 0" class="wb-lab-section">
+          <view class="wb-lab-head">
+            <text class="wb-lab-title">化验指标（{{ labList.length }} 项）</text>
+            <text class="wb-inline-add" @tap="addLabItem">+ 加一项</text>
+          </view>
+
+          <view v-if="attentionIndices.length > 0" class="wb-lab-table">
+            <view
+              v-for="itemIdx in attentionIndices"
+              :key="`lab-att-${itemIdx}`"
+              class="wb-lab-item"
+              :class="labList[itemIdx].doubtReason ? 'wb-lab-item--doubt' : 'wb-lab-item--abn'"
+            >
+              <view class="wb-lab-line">
+                <input
+                  class="wb-lab-cell wb-lab-cell--name"
+                  :cursor-spacing="120"
+                  :value="labList[itemIdx].name"
+                  placeholder="指标名"
+                  @input="onLabInput(itemIdx, 'name', $event)"
+                />
+                <input
+                  class="wb-lab-cell wb-lab-cell--val"
+                  :cursor-spacing="120"
+                  :value="labList[itemIdx].value"
+                  placeholder="数值"
+                  @input="onLabInput(itemIdx, 'value', $event)"
+                />
+                <input
+                  class="wb-lab-cell wb-lab-cell--unit"
+                  :cursor-spacing="120"
+                  :value="labList[itemIdx].unit || ''"
+                  placeholder="单位"
+                  @input="onLabInput(itemIdx, 'unit', $event)"
+                />
+                <view class="wb-lab-flag" @tap="cycleLabFlag(itemIdx)">
+                  <text :class="isAbnormalFlag(labList[itemIdx].flag) ? 'wb-lab-flag--alert' : 'wb-lab-flag--norm'">
+                    {{ labList[itemIdx].flag || '正常' }}▾
+                  </text>
+                </view>
+                <text class="wb-row-del" @tap="removeLabItem(itemIdx)">×</text>
+              </view>
+              <text v-if="labList[itemIdx].doubtReason" class="wb-lab-doubt">
+                {{ labList[itemIdx].doubtReason }}
               </text>
             </view>
-            <text class="workbench__lab-del" @tap="removeLabItem(itemIdx)">×</text>
           </view>
-          <view class="workbench__lab-row-vals">
-            <input
-              class="workbench__lab-val"
-              :value="labList[itemIdx].value"
-              placeholder="数值"
-              @input="onLabInput(itemIdx, 'value', $event)"
-            />
-            <input
-              class="workbench__lab-unit"
-              :value="labList[itemIdx].unit || ''"
-              placeholder="单位"
-              @input="onLabInput(itemIdx, 'unit', $event)"
-            />
-          </view>
-          <text v-if="labList[itemIdx].doubtReason" class="workbench__lab-doubt">
-            疑点：{{ labList[itemIdx].doubtReason }}
-          </text>
-        </view>
 
-        <view
-          v-if="normalIndices.length > 0"
-          class="workbench__normal-toggle"
-          @tap="normalExpanded = !normalExpanded"
-        >
-          <text class="workbench__normal-toggle-text">
-            {{ normalExpanded ? '收起正常指标 ▴' : `展开其余 ${normalIndices.length} 项正常指标 ▾` }}
-          </text>
-        </view>
-
-        <template v-if="normalExpanded">
           <view
-            v-for="itemIdx in normalIndices"
-            :key="`lab-norm-${itemIdx}`"
-            class="workbench__lab-row"
+            v-if="normalIndices.length > 0"
+            class="wb-normal-toggle"
+            @tap="normalExpanded = !normalExpanded"
           >
-            <view class="workbench__lab-row-top">
-              <input
-                class="workbench__lab-name"
-                :value="labList[itemIdx].name"
-                placeholder="指标名"
-                @input="onLabInput(itemIdx, 'name', $event)"
-              />
-              <view class="workbench__lab-flag-pill" @tap="cycleLabFlag(itemIdx)">
-                <text class="workbench__lab-flag-norm">{{ labList[itemIdx].flag || '正常' }} ▾</text>
+            <text class="wb-normal-toggle__text">
+              {{ normalExpanded ? '收起正常指标 ▴' : `展开 ${normalIndices.length} 项正常指标 ▾` }}
+            </text>
+          </view>
+
+          <view v-if="normalExpanded && normalIndices.length > 0" class="wb-lab-table">
+            <view
+              v-for="itemIdx in normalIndices"
+              :key="`lab-norm-${itemIdx}`"
+              class="wb-lab-item"
+            >
+              <view class="wb-lab-line">
+                <input
+                  class="wb-lab-cell wb-lab-cell--name"
+                  :cursor-spacing="120"
+                  :value="labList[itemIdx].name"
+                  placeholder="指标名"
+                  @input="onLabInput(itemIdx, 'name', $event)"
+                />
+                <input
+                  class="wb-lab-cell wb-lab-cell--val"
+                  :cursor-spacing="120"
+                  :value="labList[itemIdx].value"
+                  placeholder="数值"
+                  @input="onLabInput(itemIdx, 'value', $event)"
+                />
+                <input
+                  class="wb-lab-cell wb-lab-cell--unit"
+                  :cursor-spacing="120"
+                  :value="labList[itemIdx].unit || ''"
+                  placeholder="单位"
+                  @input="onLabInput(itemIdx, 'unit', $event)"
+                />
+                <view class="wb-lab-flag" @tap="cycleLabFlag(itemIdx)">
+                  <text class="wb-lab-flag--norm">{{ labList[itemIdx].flag || '正常' }}▾</text>
+                </view>
+                <text class="wb-row-del" @tap="removeLabItem(itemIdx)">×</text>
               </view>
-              <text class="workbench__lab-del" @tap="removeLabItem(itemIdx)">×</text>
-            </view>
-            <view class="workbench__lab-row-vals">
-              <input
-                class="workbench__lab-val"
-                :value="labList[itemIdx].value"
-                placeholder="数值"
-                @input="onLabInput(itemIdx, 'value', $event)"
-              />
-              <input
-                class="workbench__lab-unit"
-                :value="labList[itemIdx].unit || ''"
-                placeholder="单位"
-                @input="onLabInput(itemIdx, 'unit', $event)"
-              />
             </view>
           </view>
-        </template>
-      </view>
+        </view>
 
-      <text v-if="displayError" class="workbench__error">{{ displayError }}</text>
+        <text v-if="displayError" class="wb-error">{{ displayError }}</text>
+      </scroll-view>
 
-      <!-- 底部操作栏 -->
-      <view class="workbench__actions">
+      <!-- 底部固定操作栏 -->
+      <view class="wb-footer">
         <view
           v-if="sourceKind === 'scan'"
-          class="workbench__btn workbench__btn--ghost"
+          class="wb-btn wb-btn--ghost"
           @tap="onAppendScanTap"
         >
-          <text>+ 补传图/PDF</text>
+          <text>+ 补传</text>
         </view>
-        <view
-          class="workbench__btn workbench__btn--cancel"
-          @tap="onCancelTap"
-        >
+        <view class="wb-btn wb-btn--cancel" @tap="onCancelTap">
           <text>放弃</text>
         </view>
         <view
-          class="workbench__btn workbench__btn--save"
-          :class="{ 'workbench__btn--disabled': saving }"
+          class="wb-btn wb-btn--save"
+          :class="{ 'wb-btn--disabled': saving }"
           @tap="onSaveTap"
         >
-          <text>{{ saving ? '保存中…' : '确认保存记录' }}</text>
+          <text>{{ saving ? '保存中…' : '确认保存' }}</text>
         </view>
       </view>
     </view>
@@ -334,12 +413,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   buildSingleScannedRecord,
-  formatIgnoredScanPagesNote,
   getHealthVisitValidationError,
   getSelectableMedicalStatusOptions,
+  mergeStructuredMedicationItems,
+  normalizeStructuredMedicationItems,
+  previewHealthAttachment,
+  resolveHealthAttachmentPreviewType,
+  type MedicationDailyFreq,
+  type StructuredMedicationItem,
 } from '../../utils/health-records'
 import {
   dedupeStructuredLabItems,
@@ -349,6 +433,11 @@ import {
   normalizeStructuredLabItems,
   type StructuredLabItem,
 } from '../../utils/lab-values'
+
+const MED_FREQ_VALUES: Array<MedicationDailyFreq | null> = [null, 1, 2, 3]
+const MED_FREQ_LABELS = ['频次', '每日1次', '每日2次', '每日3次']
+const MED_DAYS_VALUES: Array<number | null> = [null, 3, 5, 7, 10, 14, 21, 30]
+const MED_DAYS_LABELS = ['天数', '3天', '5天', '7天', '10天', '14天', '21天', '30天']
 
 const props = withDefaults(defineProps<{
   visible: boolean
@@ -367,6 +456,7 @@ const props = withDefaults(defineProps<{
   patientNameMismatch?: string
   doubtWarnings?: { kind: string; pages: number[]; message: string }[]
   ignoredPagesNote?: string
+  appendError?: string
   saving?: boolean
   serverError?: string
 }>(), {
@@ -375,6 +465,7 @@ const props = withDefaults(defineProps<{
   patientNameMismatch: '',
   doubtWarnings: () => [],
   ignoredPagesNote: '',
+  appendError: '',
   saving: false,
   serverError: '',
 })
@@ -391,9 +482,33 @@ const normalExpanded = ref(false)
 const validationError = ref('')
 const statusOptions = getSelectableMedicalStatusOptions()
 const labList = ref<StructuredLabItem[]>([])
+const medList = ref<StructuredMedicationItem[]>([])
 const sessionActive = ref(false)
 const dirtyFields = ref<Set<string>>(new Set())
 const labDirty = ref(false)
+const medDirty = ref(false)
+const keyboardHeight = ref(0)
+
+const keyboardPaddingStyle = computed(() =>
+  keyboardHeight.value > 0 ? { paddingBottom: `${keyboardHeight.value + 24}px` } : {},
+)
+
+const onKeyboardHeight = (res: any) => {
+  keyboardHeight.value = Number(res?.height || 0)
+}
+
+onMounted(() => {
+  if (typeof (uni as any).onKeyboardHeightChange === 'function') {
+    ;(uni as any).onKeyboardHeightChange(onKeyboardHeight)
+  }
+})
+
+onBeforeUnmount(() => {
+  if (typeof (uni as any).offKeyboardHeightChange === 'function') {
+    ;(uni as any).offKeyboardHeightChange(onKeyboardHeight)
+  }
+})
+
 type WorkbenchDraftSnapshot = {
   visitDate: string
   checkupDate: string
@@ -403,6 +518,7 @@ type WorkbenchDraftSnapshot = {
   status: string
   treatment: string
   medications: string
+  medicationItems: StructuredMedicationItem[]
   exams: string
   vitals: string
   findings: string
@@ -444,6 +560,7 @@ const flatPageWarnings = computed(() =>
 
 const topWarnings = computed(() => {
   const list: string[] = []
+  if (props.appendError) list.push(props.appendError)
   if (props.patientNameMismatch) list.push(props.patientNameMismatch)
   for (const dw of props.doubtWarnings || []) {
     if (dw?.message) list.push(dw.message)
@@ -490,7 +607,8 @@ function snapshotCurrentDraft(): WorkbenchDraftSnapshot {
     chiefComplaint: form.chiefComplaint,
     status: form.status,
     treatment: form.treatment,
-    medications: form.medications,
+    medications: medList.value.map((m) => m.name).filter(Boolean).join('、'),
+    medicationItems: medList.value.map((m) => ({ ...m })),
     exams: form.exams,
     vitals: form.vitals,
     findings: form.findings,
@@ -507,9 +625,7 @@ function assignNonDirtyOrFallback(
   incoming: string,
   cachedValue?: string,
 ) {
-  if (dirtyFields.value.has(field)) {
-    return
-  }
+  if (dirtyFields.value.has(field)) return
   const resolved = cachedValue !== undefined && cachedValue !== '' ? cachedValue : incoming
   ;(form as any)[field] = resolved
 }
@@ -542,9 +658,12 @@ function loadFromRawGroups(
     form.chiefComplaint = String(draft.chiefComplaint || '')
     form.status = String(draft.status || 'TREATING') || 'TREATING'
     form.treatment = String(draft.treatment || '')
-    form.medications = Array.isArray(draft.medications)
-      ? draft.medications.map((m: unknown) => String(m || '').trim()).filter(Boolean).join('、')
-      : String(draft.medications || '')
+    medList.value = normalizeStructuredMedicationItems(
+      draft.medicationItems,
+      draft.medications,
+      resolvedDate || undefined,
+    )
+    form.medications = medList.value.map((m) => m.name).join('、')
     form.exams = String(draft.exams || '')
     form.vitals = String(draft.vitals || '')
     form.findings = String(draft.findings || '')
@@ -559,11 +678,9 @@ function loadFromRawGroups(
     )
     const warnings = flatPageWarnings.value.map((w) => w.text)
     labList.value = evaluateLabDoubts(rawItems, warnings)
-    void formatIgnoredScanPagesNote
     return
   }
 
-  // switch（看病 <-> 体检互切）或 append（补传增补）：严守不丢已修改字段与已增删指标
   if (!dirtyFields.value.has('hospitalName')) {
     form.hospitalName = String(prevHospital || cached?.hospitalName || draft.hospitalName || '')
   }
@@ -585,15 +702,25 @@ function loadFromRawGroups(
   assignNonDirtyOrFallback('chiefComplaint', String(draft.chiefComplaint || ''), cached?.chiefComplaint)
   assignNonDirtyOrFallback('status', String(draft.status || 'TREATING') || 'TREATING', cached?.status)
   assignNonDirtyOrFallback('treatment', String(draft.treatment || ''), cached?.treatment)
-  const medText = Array.isArray(draft.medications)
-    ? draft.medications.map((m: unknown) => String(m || '').trim()).filter(Boolean).join('、')
-    : String(draft.medications || '')
-  assignNonDirtyOrFallback('medications', medText, cached?.medications)
   assignNonDirtyOrFallback('exams', String(draft.exams || ''), cached?.exams)
   assignNonDirtyOrFallback('vitals', String(draft.vitals || ''), cached?.vitals)
   assignNonDirtyOrFallback('findings', String(draft.findings || ''), cached?.findings)
   assignNonDirtyOrFallback('recommendations', String(draft.recommendations || ''), cached?.recommendations)
   assignNonDirtyOrFallback('veterinarian', String(draft.veterinarian || ''), cached?.veterinarian)
+
+  if (!medDirty.value) {
+    const incomingMeds = normalizeStructuredMedicationItems(
+      draft.medicationItems,
+      draft.medications,
+      resolvedDate || undefined,
+    )
+    medList.value = cached?.medicationItems && cached.medicationItems.length > 0
+      ? cached.medicationItems.map((m) => ({ ...m }))
+      : mode === 'append'
+        ? mergeStructuredMedicationItems(medList.value, incomingMeds, resolvedDate || undefined)
+        : incomingMeds
+    form.medications = medList.value.map((m) => m.name).join('、')
+  }
 
   const incomingAtts = Array.isArray(draft.attachments) ? draft.attachments : []
   form.attachments = Array.from(new Set([...prevAttachments, ...(cached?.attachments || []), ...incomingAtts].filter(Boolean)))
@@ -622,8 +749,6 @@ function loadFromRawGroups(
     const warnings = flatPageWarnings.value.map((w) => w.text)
     labList.value = evaluateLabDoubts(rawItems, warnings)
   }
-
-  void formatIgnoredScanPagesNote
 }
 
 watch(
@@ -633,6 +758,7 @@ watch(
       sessionActive.value = false
       dirtyFields.value = new Set()
       labDirty.value = false
+      medDirty.value = false
       cachedByType.MEDICAL_RECORD = undefined
       cachedByType.CHECKUP_REPORT = undefined
       originalsOpen.value = false
@@ -644,6 +770,7 @@ watch(
       sessionActive.value = true
       dirtyFields.value = new Set()
       labDirty.value = false
+      medDirty.value = false
       cachedByType.MEDICAL_RECORD = undefined
       cachedByType.CHECKUP_REPORT = undefined
       targetType.value = props.initialTargetType
@@ -658,10 +785,10 @@ watch(
   { immediate: true, deep: true },
 )
 
-function toggleTargetType() {
+function selectTargetType(next: 'MEDICAL_RECORD' | 'CHECKUP_REPORT') {
+  if (next === targetType.value) return
   const prev = targetType.value
   cachedByType[prev] = snapshotCurrentDraft()
-  const next = prev === 'CHECKUP_REPORT' ? 'MEDICAL_RECORD' : 'CHECKUP_REPORT'
   targetType.value = next
   loadFromRawGroups(next, 'switch')
   validationError.value = ''
@@ -677,11 +804,32 @@ function clearFollowUpDate() {
   markDirty('followUpDate')
 }
 
-function previewPage(path: string) {
+function previewPage(page: { index: number; path: string; fileName?: string }) {
+  if (page.path) {
+    previewPageByPath(page.path)
+    return
+  }
+  const attUrl = form.attachments[page.index - 1] || form.attachments[0] || ''
+  if (attUrl) {
+    void previewHealthAttachment(attUrl, form.attachments)
+    return
+  }
+  uni.showToast({ title: '文档原件保存后可在详情打开查看', icon: 'none' })
+}
+
+function previewPageByPath(path: string) {
   const urls = (props.pageOutcomes || []).map((p) => p.path).filter(Boolean)
-  const targetUrl = path || form.attachments.find((u) => !String(u).toLowerCase().endsWith('.pdf')) || ''
+  const targetUrl =
+    path ||
+    form.attachments.find((u) => resolveHealthAttachmentPreviewType(u) === 'image') ||
+    ''
   if (!targetUrl) {
-    uni.showToast({ title: 'PDF 原件保存后可在详情直接打开查看', icon: 'none' })
+    const firstDoc = form.attachments[0]
+    if (firstDoc) {
+      void previewHealthAttachment(firstDoc, form.attachments)
+      return
+    }
+    uni.showToast({ title: '文档原件保存后可在详情打开查看', icon: 'none' })
     return
   }
   uni.previewImage({
@@ -712,7 +860,6 @@ type EditableField =
   | 'diagnosis'
   | 'chiefComplaint'
   | 'treatment'
-  | 'medications'
   | 'findings'
   | 'recommendations'
   | 'notes'
@@ -723,6 +870,60 @@ function onTextInput(field: EditableField, event: any) {
   validationError.value = ''
 }
 
+// ── 紧凑单行用药编辑 ──────────────────────────────────────────────
+function addMedRow() {
+  medDirty.value = true
+  medList.value = [...medList.value, { name: '' }]
+}
+
+function removeMedRow(index: number) {
+  medDirty.value = true
+  medList.value = medList.value.filter((_, idx) => idx !== index)
+}
+
+function onMedNameInput(index: number, event: any) {
+  const cur = medList.value[index]
+  if (!cur) return
+  medDirty.value = true
+  medList.value[index] = { ...cur, name: String(event?.detail?.value ?? '') }
+}
+
+function medFreqIndex(freq?: number | null): number {
+  const idx = MED_FREQ_VALUES.indexOf((freq ?? null) as any)
+  return idx >= 0 ? idx : 0
+}
+
+function medFreqLabel(freq?: number | null): string {
+  return MED_FREQ_LABELS[medFreqIndex(freq)]
+}
+
+function onMedFreqChange(index: number, event: any) {
+  const cur = medList.value[index]
+  if (!cur) return
+  const picked = MED_FREQ_VALUES[Number(event?.detail?.value)] ?? null
+  medDirty.value = true
+  medList.value[index] = { ...cur, freq: picked }
+}
+
+function medDaysIndex(days?: number | null): number {
+  const idx = MED_DAYS_VALUES.indexOf(days ?? null)
+  return idx >= 0 ? idx : 0
+}
+
+function medDaysLabel(days?: number | null): string {
+  if (days && days > 0) return `${days}天`
+  return '天数'
+}
+
+function onMedDaysChange(index: number, event: any) {
+  const cur = medList.value[index]
+  if (!cur) return
+  const picked = MED_DAYS_VALUES[Number(event?.detail?.value)] ?? null
+  medDirty.value = true
+  medList.value[index] = { ...cur, days: picked }
+}
+
+// ── 紧凑单行化验编辑（保留原 group / refRange / page 不丢不碎） ────
 function onLabInput(index: number, key: 'name' | 'value' | 'unit', event: any) {
   const item = labList.value[index]
   if (!item) return
@@ -734,7 +935,7 @@ function onLabInput(index: number, key: 'name' | 'value' | 'unit', event: any) {
   }
 }
 
-const FLAG_CYCLE = ['正常', '偏高', '偏低', '异常'] as const
+const FLAG_CYCLE = ['正常', '偏高', '偏低', '阳性', '异常'] as const
 function cycleLabFlag(index: number) {
   const item = labList.value[index]
   if (!item) return
@@ -754,7 +955,7 @@ function addLabItem() {
   labDirty.value = true
   labList.value = [
     ...labList.value,
-    { name: '', value: '', unit: '', flag: '异常', abnormal: true, doubtReason: '新增指标，请填写内容' },
+    { name: '', value: '', unit: '', flag: '偏高', abnormal: true },
   ]
 }
 
@@ -769,7 +970,7 @@ function isAbnormalFlag(flag?: string | null): boolean {
 
 function onAppendScanTap() {
   uni.showActionSheet({
-    itemList: ['从相册补充图片', '拍照补充', '从微信聊天补充 PDF'],
+    itemList: ['从相册补充图片', '拍照补充', '从微信聊天补充文档（PDF / Word / Excel）'],
     success: ({ tapIndex }) => {
       if (tapIndex === 0) emit('append-scan', 'album')
       else if (tapIndex === 1) emit('append-scan', 'camera')
@@ -810,6 +1011,13 @@ function onSaveTap() {
     .filter((item) => item.name || item.value)
   const labValuesText = formatStructuredLabItemsToText(cleanedLabItems)
 
+  const cleanedMedItems = normalizeStructuredMedicationItems(
+    medList.value,
+    undefined,
+    form.visitDate || undefined,
+  )
+  const medicationNames = cleanedMedItems.map((m) => m.name)
+
   const candidate: Record<string, any> = {
     visitDate: form.visitDate,
     checkupDate: form.checkupDate,
@@ -818,7 +1026,8 @@ function onSaveTap() {
     chiefComplaint: form.chiefComplaint,
     status: form.status || 'TREATING',
     treatment: form.treatment,
-    medications: form.medications,
+    medications: medicationNames.join('、'),
+    medicationItems: cleanedMedItems,
     exams: form.exams,
     vitals: form.vitals,
     findings: form.findings,
@@ -843,488 +1052,529 @@ function onSaveTap() {
 </script>
 
 <style scoped lang="scss">
-.workbench {
-  margin-bottom: 24rpx;
+.wb-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  background: rgba(18, 28, 22, 0.5);
+  display: flex;
+  align-items: flex-end;
 }
 
-.workbench__card {
+.wb-sheet {
+  width: 100%;
+  height: 90vh;
   background: #ffffff;
-  border-radius: 28rpx;
-  padding: 26rpx 24rpx;
-  border: 2rpx solid #cfe4d6;
-  box-shadow: 0 12rpx 32rpx rgba(25, 58, 43, 0.08);
+  border-radius: 30rpx 30rpx 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-.workbench--checkup .workbench__card {
-  border-color: #c8dfef;
-}
-
-.workbench__head {
+.wb-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12rpx;
-  padding-bottom: 16rpx;
-  border-bottom: 1rpx solid #edf2ed;
+  padding: 26rpx 28rpx 16rpx;
 }
 
-.workbench__title-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2rpx;
+.wb-head__title {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #1c241e;
 }
 
-.workbench__title {
-  font-size: 31rpx;
-  font-weight: 800;
-  color: #1d392d;
-}
-
-.workbench__subtitle {
-  font-size: 21rpx;
-  color: #718176;
-}
-
-.workbench__head-actions {
+.wb-head__actions {
   display: flex;
   align-items: center;
-  gap: 14rpx;
+  gap: 16rpx;
 }
 
-.workbench__orig-pill {
+.wb-orig-pill {
   padding: 8rpx 18rpx;
   border-radius: 999rpx;
-  background: #edf5ef;
-  border: 1rpx solid #cde2d3;
+  background: #eef4f0;
 }
 
-.workbench__orig-text {
+.wb-orig-pill__text {
   font-size: 22rpx;
-  font-weight: 700;
-  color: #1f6b43;
-}
-
-.workbench__discard-link {
-  font-size: 24rpx;
   font-weight: 600;
-  color: #7c857e;
-  padding: 6rpx 10rpx;
+  color: #1f5c3f;
 }
 
-.workbench__originals {
-  margin-top: 16rpx;
+.wb-head__close {
+  font-size: 40rpx;
+  line-height: 1;
+  color: #7a837c;
+  padding: 4rpx 10rpx;
+}
+
+.wb-seg-wrap {
+  flex: none;
+  padding: 0 28rpx 16rpx;
+  border-bottom: 1rpx solid #eff2ee;
+}
+
+.wb-seg {
+  display: flex;
+  background: #f2f4f2;
+  border-radius: 16rpx;
+  padding: 6rpx;
+  gap: 6rpx;
+}
+
+.wb-seg__item {
+  flex: 1;
+  text-align: center;
+  padding: 12rpx 0;
+  border-radius: 12rpx;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #6b756d;
+}
+
+.wb-seg__item--on {
+  background: #ffffff;
+  color: #0f6b43;
+  box-shadow: 0 2rpx 8rpx rgba(18, 36, 26, 0.08);
+}
+
+.wb-seg__item--checkup {
+  color: #1c6591;
+}
+
+.wb-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 20rpx 28rpx 32rpx;
+  box-sizing: border-box;
+}
+
+.wb-originals {
+  margin-bottom: 20rpx;
   padding: 16rpx;
   border-radius: 18rpx;
-  background: #f6f9f7;
+  background: #f7f9f7;
 }
 
-.workbench__orig-grid {
+.wb-orig-grid {
   display: flex;
   flex-wrap: wrap;
   gap: 12rpx;
 }
 
-.workbench__orig-item {
+.wb-orig-item {
+  width: 128rpx;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4rpx;
+  gap: 6rpx;
 }
 
-.workbench__orig-thumb,
-.workbench__orig-pdf {
-  width: 110rpx;
-  height: 110rpx;
+.wb-orig-thumb,
+.wb-orig-doc {
+  width: 128rpx;
+  height: 128rpx;
   border-radius: 14rpx;
-  background: #eaf1ec;
-  border: 1rpx solid #d4e3d7;
+  background: #eaf0ec;
 }
 
-.workbench__orig-pdf {
+.wb-orig-doc {
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 8rpx;
+  padding: 10rpx;
   box-sizing: border-box;
 }
 
-.workbench__orig-pdf-icon {
-  font-size: 32rpx;
-}
-
-.workbench__orig-pdf-name {
-  font-size: 18rpx;
-  color: #364d3e;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 96rpx;
-}
-
-.workbench__orig-idx {
+.wb-orig-doc__name {
   font-size: 20rpx;
-  color: #657369;
+  color: #365042;
+  text-align: center;
+  word-break: break-all;
 }
 
-.workbench__orig-warnings {
+.wb-orig-idx {
+  font-size: 20rpx;
+  color: #6a746c;
+}
+
+.wb-orig-warnings {
   margin-top: 12rpx;
   display: flex;
   flex-direction: column;
   gap: 6rpx;
 }
 
-.workbench__orig-warn {
+.wb-orig-warn {
   font-size: 22rpx;
   color: #b45309;
-  line-height: 1.45;
 }
 
-.workbench__kind-bar {
-  margin-top: 16rpx;
-  padding: 14rpx 18rpx;
+.wb-alert-box {
+  margin-bottom: 18rpx;
+  padding: 16rpx 18rpx;
   border-radius: 16rpx;
-  background: #f4f8f5;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12rpx;
-}
-
-.workbench--checkup .workbench__kind-bar {
-  background: #f2f8fc;
-}
-
-.workbench__kind-info {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-}
-
-.workbench__kind-badge {
-  padding: 4rpx 14rpx;
-  border-radius: 999rpx;
-  font-size: 21rpx;
-  font-weight: 700;
-}
-
-.workbench__kind-badge--green {
-  background: #dff0e5;
-  color: #1c6b42;
-}
-
-.workbench__kind-badge--blue {
-  background: #dfeef9;
-  color: #1c649c;
-}
-
-.workbench__kind-desc {
-  font-size: 23rpx;
-  color: #495a4f;
-}
-
-.workbench__kind-switch {
-  font-size: 23rpx;
-  font-weight: 700;
-  color: #1c649c;
-}
-
-.workbench__alert-box {
-  margin-top: 14rpx;
-  padding: 14rpx 18rpx;
-  border-radius: 16rpx;
-  background: #fff8eb;
-  border: 1rpx solid #f6dcab;
-  display: flex;
-  flex-direction: column;
-  gap: 4rpx;
-}
-
-.workbench__alert-text {
-  font-size: 23rpx;
-  color: #9a510c;
-  line-height: 1.5;
-}
-
-.workbench__alert-jump {
-  font-size: 21rpx;
-  font-weight: 700;
-  color: #b45309;
-}
-
-.workbench__section {
-  margin-top: 18rpx;
-  display: flex;
-  flex-direction: column;
-  gap: 16rpx;
-}
-
-.workbench__field {
+  background: #fff7eb;
+  border: 1rpx solid #f3d7a8;
   display: flex;
   flex-direction: column;
   gap: 6rpx;
 }
 
-.workbench__label-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.workbench__label {
+.wb-alert-text {
   font-size: 23rpx;
-  font-weight: 600;
-  color: #536459;
+  line-height: 1.5;
+  color: #9a4d0e;
 }
 
-.workbench__clear {
-  font-size: 22rpx;
-  color: #c1572a;
-}
-
-.workbench__input,
-.workbench__textarea,
-.workbench__picker {
-  width: 100%;
-  box-sizing: border-box;
-  background: #f7f9f7;
-  border: 1rpx solid #e0e8e2;
-  border-radius: 16rpx;
-  padding: 14rpx 18rpx;
-  font-size: 26rpx;
-  color: #1d2d23;
-}
-
-.workbench__picker {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.workbench__ph {
-  color: #9aa59d;
-}
-
-.workbench__arrow {
-  font-size: 22rpx;
-  color: #6b7b70;
-}
-
-.workbench__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12rpx;
-}
-
-.workbench__chip {
-  padding: 8rpx 20rpx;
-  border-radius: 999rpx;
-  font-size: 23rpx;
-  font-weight: 600;
-  color: #59675d;
-  background: #f1f4f1;
-}
-
-.workbench__chip--on-treating {
-  background: #fef3c7;
-  color: #b45309;
-}
-
-.workbench__chip--on-chronic {
-  background: #e6eef5;
-  color: #355a7a;
-}
-
-.workbench__chip--on-recovered {
-  background: #e2f2e7;
-  color: #1c6b42;
-}
-
-.workbench__lab-section {
-  margin-top: 22rpx;
-  padding-top: 18rpx;
-  border-top: 1rpx solid #edf2ed;
+.wb-section {
   display: flex;
   flex-direction: column;
-  gap: 12rpx;
+  gap: 18rpx;
 }
 
-.workbench__lab-head {
+.wb-field-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  gap: 16rpx;
 }
 
-.workbench__lab-title {
-  font-size: 25rpx;
-  font-weight: 700;
-  color: #213d30;
-}
-
-.workbench__lab-add {
-  font-size: 23rpx;
-  font-weight: 700;
-  color: #1f6b43;
-}
-
-.workbench__lab-ok {
-  font-size: 23rpx;
-  color: #2b6f47;
-  padding: 10rpx 14rpx;
-  border-radius: 12rpx;
-  background: #eff8f2;
-}
-
-.workbench__lab-row {
-  padding: 14rpx 16rpx;
-  border-radius: 16rpx;
-  background: #f8faf8;
-  border: 1rpx solid #e3ebe5;
+.wb-field {
   display: flex;
   flex-direction: column;
   gap: 8rpx;
 }
 
-.workbench__lab-row--abnormal {
-  background: #fff9f5;
-  border-color: #f4d7c3;
-}
-
-.workbench__lab-row--doubt {
-  background: #fffcf0;
-  border-color: #f3dc8a;
-}
-
-.workbench__lab-row-top {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-}
-
-.workbench__lab-name {
+.wb-field--half {
   flex: 1;
-  font-size: 25rpx;
-  font-weight: 600;
-  color: #1f2f25;
-  background: #ffffff;
-  padding: 6rpx 12rpx;
-  border-radius: 10rpx;
-  border: 1rpx solid #e4ece6;
+  min-width: 0;
 }
 
-.workbench__lab-flag-pill {
-  padding: 6rpx 14rpx;
-  border-radius: 999rpx;
-  background: #ffffff;
-  border: 1rpx solid #dce4de;
+.wb-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wb-label {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #5d6760;
+}
+
+.wb-inline-add {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #0f6b43;
+  padding: 4rpx 8rpx;
+}
+
+.wb-clear {
   font-size: 22rpx;
-  font-weight: 700;
+  color: #7c867e;
 }
 
-.workbench__lab-flag-alert {
-  color: #c1572a;
+.wb-picker,
+.wb-input,
+.wb-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 16rpx;
+  background: #f7f9f7;
+  border: 1rpx solid #e6ece7;
+  font-size: 26rpx;
+  color: #1f2722;
 }
 
-.workbench__lab-flag-norm {
-  color: #4f6b58;
-}
-
-.workbench__lab-del {
-  font-size: 32rpx;
-  color: #9aa49e;
-  padding: 0 8rpx;
-}
-
-.workbench__lab-row-vals {
+.wb-picker {
+  height: 76rpx;
+  padding: 0 20rpx;
   display: flex;
   align-items: center;
-  gap: 10rpx;
+  justify-content: space-between;
 }
 
-.workbench__lab-val {
-  flex: 1.2;
-  font-size: 24rpx;
-  background: #ffffff;
-  padding: 6rpx 12rpx;
-  border-radius: 10rpx;
-  border: 1rpx solid #e4ece6;
+.wb-input {
+  height: 76rpx;
+  padding: 0 20rpx;
 }
 
-.workbench__lab-unit {
-  flex: 0.8;
-  font-size: 24rpx;
-  background: #ffffff;
-  padding: 6rpx 12rpx;
-  border-radius: 10rpx;
-  border: 1rpx solid #e4ece6;
+.wb-textarea {
+  min-height: 78rpx;
+  padding: 16rpx 20rpx;
+  line-height: 1.5;
 }
 
-.workbench__lab-doubt {
-  font-size: 21rpx;
-  color: #9a5b13;
+.wb-value {
+  color: #1f2722;
 }
 
-.workbench__normal-toggle {
-  padding: 12rpx;
-  border-radius: 14rpx;
-  background: #f2f6f3;
-  text-align: center;
+.wb-ph {
+  color: #9ba49d;
 }
 
-.workbench__normal-toggle-text {
-  font-size: 23rpx;
-  font-weight: 600;
-  color: #4f6958;
+.wb-arrow {
+  color: #8c968e;
+  font-size: 26rpx;
 }
 
-.workbench__error {
-  display: block;
-  margin-top: 14rpx;
-  font-size: 23rpx;
-  color: #b42318;
-}
-
-.workbench__actions {
-  margin-top: 22rpx;
+.wb-chips {
   display: flex;
-  align-items: center;
   gap: 12rpx;
 }
 
-.workbench__btn {
-  height: 80rpx;
+.wb-chip {
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  color: #5c665f;
+  background: #f2f5f2;
+}
+
+.wb-chip--on-treating {
+  background: #fef3c7;
+  color: #b45309;
+  font-weight: 700;
+}
+
+.wb-chip--on-chronic {
+  background: #ede9fe;
+  color: #6d28d9;
+  font-weight: 700;
+}
+
+.wb-chip--on-recovered {
+  background: #e6f2ea;
+  color: #0f6b43;
+  font-weight: 700;
+}
+
+/* 紧凑单行用药表 */
+.wb-med-table {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.wb-med-row {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 8rpx 10rpx;
+  border-radius: 14rpx;
+  background: #f7f9f7;
+  border: 1rpx solid #e6ece7;
+}
+
+.wb-med-name {
+  flex: 1;
+  min-width: 0;
+  height: 58rpx;
+  padding: 0 10rpx;
+  font-size: 25rpx;
+  color: #1f2722;
+}
+
+.wb-med-pill {
+  flex: none;
+  height: 54rpx;
+  padding: 0 12rpx;
+  border-radius: 10rpx;
+  background: #ffffff;
+  border: 1rpx solid #dde5df;
+  display: flex;
+  align-items: center;
+}
+
+.wb-med-pill__text {
+  font-size: 22rpx;
+  color: #344439;
+  white-space: nowrap;
+}
+
+.wb-row-del {
+  flex: none;
+  width: 44rpx;
+  height: 54rpx;
+  line-height: 54rpx;
+  text-align: center;
+  font-size: 30rpx;
+  color: #9ba39d;
+}
+
+/* 紧凑单行化验表 */
+.wb-lab-section {
+  margin-top: 24rpx;
+  padding-top: 20rpx;
+  border-top: 1rpx solid #eff2ee;
+}
+
+.wb-lab-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12rpx;
+}
+
+.wb-lab-title {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #1f2722;
+}
+
+.wb-lab-table {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.wb-lab-item {
+  border-radius: 12rpx;
+  background: #f7f9f7;
+  border: 1rpx solid #e6ece7;
+  padding: 6rpx 8rpx;
+}
+
+.wb-lab-item--abn {
+  background: #fff9f5;
+  border-color: #f3d2be;
+}
+
+.wb-lab-item--doubt {
+  background: #fffbeb;
+  border-color: #f4d38b;
+}
+
+.wb-lab-line {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+}
+
+.wb-lab-cell {
+  height: 56rpx;
+  padding: 0 8rpx;
+  font-size: 23rpx;
+  color: #1f2722;
+  background: #ffffff;
+  border-radius: 8rpx;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.wb-lab-cell--name {
+  flex: 2.2;
+}
+
+.wb-lab-cell--val {
+  flex: 1.1;
+  text-align: right;
+  font-weight: 600;
+}
+
+.wb-lab-cell--unit {
+  flex: 0.9;
+  font-size: 21rpx;
+  color: #5c665f;
+}
+
+.wb-lab-flag {
+  flex: none;
+  padding: 0 10rpx;
+  height: 54rpx;
+  border-radius: 8rpx;
+  background: #ffffff;
+  border: 1rpx solid #e2e8e4;
+  display: flex;
+  align-items: center;
+}
+
+.wb-lab-flag--alert {
+  font-size: 21rpx;
+  font-weight: 700;
+  color: #c1572a;
+  white-space: nowrap;
+}
+
+.wb-lab-flag--norm {
+  font-size: 21rpx;
+  color: #5b665e;
+  white-space: nowrap;
+}
+
+.wb-lab-doubt {
+  display: block;
+  margin-top: 6rpx;
+  padding: 0 8rpx 4rpx;
+  font-size: 21rpx;
+  color: #a15c07;
+}
+
+.wb-normal-toggle {
+  margin: 14rpx 0 8rpx;
+  padding: 14rpx;
+  border-radius: 14rpx;
+  background: #f4f7f5;
+  text-align: center;
+}
+
+.wb-normal-toggle__text {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #3f5748;
+}
+
+.wb-error {
+  display: block;
+  margin-top: 16rpx;
+  font-size: 24rpx;
+  color: #c0392b;
+}
+
+.wb-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  padding: 16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom));
+  border-top: 1rpx solid #eff2ee;
+  background: #ffffff;
+}
+
+.wb-btn {
+  height: 84rpx;
   border-radius: 20rpx;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 26rpx;
-  font-weight: 700;
+  font-size: 27rpx;
+  font-weight: 600;
 }
 
-.workbench__btn--ghost {
-  padding: 0 18rpx;
-  background: #f2f7f3;
-  color: #1f6b43;
-  border: 1rpx solid #cce0d2;
-}
-
-.workbench__btn--cancel {
+.wb-btn--ghost {
   padding: 0 24rpx;
-  background: #f5f6f5;
-  color: #5b655e;
+  color: #1f5c3f;
+  background: #eef5f0;
 }
 
-.workbench__btn--save {
+.wb-btn--cancel {
+  padding: 0 26rpx;
+  color: #5c665f;
+  background: #f2f4f2;
+}
+
+.wb-btn--save {
   flex: 1;
-  background: #1f6b43;
   color: #ffffff;
+  background: linear-gradient(135deg, #0f6b43 0%, #128a54 100%);
 }
 
-.workbench--checkup .workbench__btn--save {
-  background: #1c649c;
+.wb-sheet--checkup .wb-btn--save {
+  background: linear-gradient(135deg, #1c5f87 0%, #2a86bb 100%);
 }
 
-.workbench__btn--disabled {
+.wb-btn--disabled {
   opacity: 0.6;
 }
 </style>

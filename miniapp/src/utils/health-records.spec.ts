@@ -784,13 +784,14 @@ describe('health-records', () => {
 
   it('builds a clearer attachment hint with preview and size guidance', () => {
     expect(buildHealthAttachmentFieldHint()).toBe(
-      // 2026-10-02 精简：六种格式全列出来是表单上最长的一行字，家长读不完
-      '图片或 PDF，单个不超过 10MB',
+      '图片或 PDF / Word / Excel，单个不超过 10MB',
     )
   })
 
   it('detects preview type from attachment urls', () => {
     expect(resolveHealthAttachmentPreviewType('https://cdn.example.com/a.pdf')).toBe('pdf')
+    expect(resolveHealthAttachmentPreviewType('https://cdn.example.com/a.docx')).toBe('docx')
+    expect(resolveHealthAttachmentPreviewType('https://cdn.example.com/a.xlsx')).toBe('xlsx')
     expect(resolveHealthAttachmentPreviewType('https://cdn.example.com/a.png')).toBe('image')
     expect(resolveHealthAttachmentPreviewType('https://cdn.example.com/a.bin')).toBe('file')
   })
@@ -802,8 +803,9 @@ describe('health-records', () => {
         0,
       ),
     ).toEqual({
-      title: 'PDF 附件 1',
+      title: 'PDF 文档 1',
       detail: '体检报告.pdf · 点击预览',
+      shortExt: 'PDF',
     })
 
     expect(
@@ -811,6 +813,7 @@ describe('health-records', () => {
     ).toEqual({
       title: '图片附件 2',
       detail: 'image.png · 点击预览',
+      shortExt: 'IMG',
     })
   })
 

@@ -24,7 +24,7 @@ export class UpdateCheckupDto {
   /// 化验数据原文（2026-10-02 新增）
   @IsOptional()
   @IsString()
-  labValues?: string;
+  labValues?: string | null;
 
   @IsOptional()
   @IsArray()
@@ -35,6 +35,10 @@ export class UpdateCheckupDto {
   @IsOptional()
   @IsString()
   recommendations?: string;
+
+  @IsOptional()
+  @IsDateString()
+  followUpDate?: string | null;
 
   /// 备注（2026-10-01 第五期新增）。
   /// 此前只有病史表有 notes，合并成「病例」表单后"就诊能写备注、体检不能"，

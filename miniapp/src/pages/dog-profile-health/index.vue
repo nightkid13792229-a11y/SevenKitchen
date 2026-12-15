@@ -1,11 +1,10 @@
 <template>
-  <view class="page">
-    <!-- 顶部 Banner（2026-10-01 老板调整）：
-         左侧头像 + 名字（多只狗时可点切换），右侧是这个孩子的基本信息。
-         原来的「健康管理」小标题与那句说明文字已删 —— Banner 是门面，
-         一眼看到"这是谁、多大、什么品种、多重"就够了。 -->
+  <page-meta :page-style="hasAnyOverlayOpen ? 'overflow: hidden;' : ''" />
+  <view class="page" :class="{ 'page--locked': hasAnyOverlayOpen }">
+    <!-- 顶部 3 层极简狗狗档案卡（2026-12-15 首屏瘦身定稿）：
+         头像 + 名字在左，「分享给医生 ›」收进右上角，底部一行基本信息配右侧「时间线 ›」当页抽屉。 -->
     <view class="hero-card">
-      <view class="hero-card__row">
+      <view class="hero-card__top">
         <picker
           v-if="dogs.length > 1"
           class="hero-card__identity"
@@ -34,15 +33,19 @@
           </view>
         </view>
 
-        <view v-if="heroFacts.length" class="hero-card__facts">
-          <view
-            v-for="fact in heroFacts"
-            :key="fact.label"
-            class="hero-card__fact"
-          >
-            <text class="hero-card__fact-label">{{ fact.label }}</text>
-            <text class="hero-card__fact-value">{{ fact.value }}</text>
-          </view>
+        <view
+          v-if="dogId"
+          class="hero-card__share-btn"
+          @tap="goHealthShare"
+        >
+          <text class="hero-card__share-text">分享给医生 ›</text>
+        </view>
+      </view>
+
+      <view v-if="heroFactsLine || dogId" class="hero-card__foot">
+        <text class="hero-card__facts-line">{{ heroFactsLine || '完善资料后将展示基本信息' }}</text>
+        <view v-if="dogId" class="hero-card__timeline-btn" @tap="openTimelineDrawer">
+          <text class="hero-card__timeline-text">时间线 ›</text>
         </view>
       </view>
     </view>
@@ -71,46 +74,9 @@
       </view>
 
       <template v-else-if="dogId">
-        <!-- 书签 + 板块拼成**一张卡**（老板要求：两者要有融合感，不能割裂）。
-             书签是这张卡的头部，板块是它的内容区；每个板块一套主题色，
-             高亮的下划线把当前书签和它下面的内容连起来。 -->
-        <!-- 两个独立入口（2026-10-01 老板要求）。
-
-             放在狗狗信息 Banner 下方、五个板块那张卡**之外**：
-             「健康记录」与「健康分析」不是记录类型，跟就诊/体检/疫苗/体重
-             五个书签不是一类东西，混在一起会让功能区看着像七个板块。
-             两个入口用颜色区分（记录=品牌绿、分析=品牌金），
-             说明小字**换行显示在标题下方**。 -->
-        <!-- 健康记录：**通栏 Banner**（2026-10-03 老板定）。
-             原来两个入口并排、各自左边一道色条；现在只留「健康记录」一条，
-             整块上色（不是只在左边一条边），点它进时间线。
-             「健康分析」入口暂时隐藏（页面与接口都还在，只是不在健康管理页露出）。 -->
-        <view class="health-shortcuts-row">
-          <view class="health-entry health-entry--records health-entry--compact" @tap="goHealthTimeline">
-            <view class="health-entry__copy">
-              <view class="health-entry__head">
-                <text class="health-entry__title">健康时间线</text>
-                <text class="health-entry__badge">{{ visitShortcutHint }}</text>
-              </view>
-              <text class="health-entry__hint">{{ visitShortcutSubtitle }}</text>
-            </view>
-            <text class="health-entry__arrow">查看 ›</text>
-          </view>
-
-          <view class="health-entry health-entry--share" @tap="goHealthShare">
-            <view class="health-entry__copy">
-              <text class="health-entry__title health-entry__title--share">分享给医生</text>
-              <text class="health-entry__hint">病历与原件</text>
-            </view>
-            <text class="health-entry__arrow health-entry__arrow--share">›</text>
-          </view>
-        </view>
-
-        <view class="health-panel" :class="`health-theme--${activeHealthTab}`">
+        <!-- 清爽统一的下划线导航 + 中性浅灰白底板（2026-12-15 定稿：保留「看病 / 体检」，去掉历史总条数，只留待办圆点） -->
+        <view class="health-panel">
           <view class="health-tabs">
-            <!-- ⚠️ 书签列表走 `visibleHealthTabs`，不再直接循环 `HEALTH_TABS`
-                 （2026-10-16 上线前风险控制 B4）：
-                 疫苗开关关掉时，「疫苗」这一个书签**根本不出现**，其余照常 ✓ -->
             <view
               v-for="tab in visibleHealthTabs"
               :key="tab.key"
@@ -119,16 +85,13 @@
               @tap="selectHealthTab(tab.key)"
             >
               <text class="health-tabs__label">{{ tab.label }}</text>
-              <text class="health-tabs__count">{{ tabRecordCount(tab.key) }}</text>
               <view
-                v-if="tab.key === 'vaccine' && currentDogVaccineNeedsAttention"
+                v-if="(tab.key === 'medical' && currentDogMedicalNeedsAttention) || (tab.key === 'vaccine' && currentDogVaccineNeedsAttention)"
                 class="health-tabs__dot"
               />
             </view>
           </view>
 
-          <!-- 子板块的错误浮层已撤（2026-10-11）：小程序 Vue 不支持 onErrorCaptured ✗，
-               改用各板块自己的 try/catch + 常驻失败提示 ✓ -->
           <view class="health-panel__body">
         <HealthRecordsSection
           v-if="isRecordTab"
@@ -150,9 +113,11 @@
           :follow-up-summary="followUpReminderSummary"
           @change-type="activeRecordType = $event"
           @save-record="saveHealthRecord"
+          @convert-record="convertHealthRecord"
           @update-status="updateMedicalRecordStatus"
           @delete-record="deleteHealthRecord"
           @dirty-change="hasUnsavedRecordDraft = $event"
+          @overlay-change="hasRecordsOverlayOpen = $event"
           @refresh-reminders="refreshFollowUpReminders"
         />
 
@@ -227,9 +192,9 @@
 
     </view>
 
-    <!-- 底部固定栏：就诊/体检/疫苗统一左次右主（左「手动记一条」次按钮 + 右「AI 识别…」主按钮）；
-         体重保持单一「新增记录」按钮；未选狗狗时回退为返回入口。 -->
+    <!-- 底部固定栏：任意专注抽屉打开时自动收起，绝不遮挡抽屉底部保存键 -->
     <StickyActionBar
+      v-if="!hasAnyOverlayOpen"
       :primary-text="stickyPrimaryText"
       :primary-theme="stickyAddTheme"
       :primary-disabled="isSecondaryActionDisabled"
@@ -239,6 +204,42 @@
       @primary="onStickyPrimary"
       @secondary="onStickySecondary"
     />
+
+    <!-- 当页健康时间线抽屉（原独立 /pages/dog-health/timeline 路由继续保留给外部链接） -->
+    <view
+      v-if="timelineDrawerVisible"
+      class="timeline-mask"
+      @tap="timelineDrawerVisible = false"
+      @touchmove.stop.prevent=""
+    >
+      <view class="timeline-sheet" @tap.stop="">
+        <view class="timeline-sheet__head">
+          <text class="timeline-sheet__title">{{ form.name ? `${form.name}的时间线` : '健康时间线' }}</text>
+          <text class="timeline-sheet__close" @tap="timelineDrawerVisible = false">×</text>
+        </view>
+        <scroll-view scroll-y class="timeline-sheet__scroll">
+          <view v-if="visibleTimelineEvents.length === 0" class="timeline-sheet__empty">
+            <text class="timeline-sheet__empty-text">还没有健康时间线记录</text>
+          </view>
+          <view
+            v-for="(evt, idx) in visibleTimelineEvents"
+            :key="`${evt.type}-${evt.id || idx}`"
+            class="timeline-item"
+            @tap="onTimelineEventTap(evt)"
+          >
+            <view class="timeline-item__top">
+              <text
+                class="timeline-item__tag"
+                :class="`timeline-item__tag--${evt.type || 'visit'}`"
+              >{{ timelineTypeLabel(evt.type) }}</text>
+              <text class="timeline-item__date">{{ evt.date || '' }}</text>
+            </view>
+            <text class="timeline-item__title">{{ evt.title || '健康记录' }}</text>
+            <text v-if="evt.detail" class="timeline-item__detail">{{ evt.detail }}</text>
+          </view>
+        </scroll-view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -263,8 +264,11 @@ import {
   HEALTH_RECORD_TYPES,
   type HealthRecordType,
   buildHealthVisitPayload,
+  isFollowUpPendingOnDate,
+  isMedicationActiveOnDate,
   mergeHealthVisitRecords,
   normalizeHealthVisitRecord,
+  normalizeStructuredMedicationItems,
   buildCrudHealthRecordPayload,
   buildHealthRecordFocusIdentity,
   formatTimelineShortcutLatest,
@@ -280,6 +284,7 @@ import {
   shouldDiscardDogHealthProfileResponse,
   writeHealthRecordAttachmentCache,
 } from '../../utils/health-records'
+import { todayDateText } from '../../utils/date'
 import {
   fetchFollowUpReminderSummary,
   type FollowUpReminderSummary,
@@ -683,7 +688,12 @@ const timelineExtraCounts = reactive({
   weight: 0,
   vaccine: 0,
 })
-const timelineEvents = ref<Array<{ type?: string; date?: string; title?: string }>>([])
+const timelineEvents = ref<Array<{ id?: string; type?: string; date?: string; title?: string; detail?: string }>>([])
+const timelineDrawerVisible = ref(false)
+const hasRecordsOverlayOpen = ref(false)
+const hasAnyOverlayOpen = computed(() => (
+  timelineDrawerVisible.value || hasRecordsOverlayOpen.value
+))
 
 const recordsByType = reactive<Record<HealthRecordType, Record<string, any>[]>>({
   medical: [],
@@ -777,6 +787,43 @@ const dogAvatarSrc = computed(() => resolveDogAvatarSrc(form.avatarUrl))
  * 缺哪项不显示哪项 —— 规则在 utils/health-hero.ts 里，有单元测试。
  */
 const heroFacts = computed(() => buildHealthHeroFacts(form))
+const heroFactsLine = computed(() =>
+  heroFacts.value.map((f) => f.value).filter(Boolean).join(' · '),
+)
+
+const visibleTimelineEvents = computed(() =>
+  timelineEvents.value.filter((evt) => {
+    if (evt?.type === 'vaccine' && !vaccineFeature.value.enabled) return false
+    return true
+  }),
+)
+
+const currentDogMedicalNeedsAttention = computed(() => {
+  const today = todayDateText()
+  for (const r of recordsByType.medical) {
+    if (isFollowUpPendingOnDate(r?.followUpDate, today, 'medical', r?.status)) {
+      return true
+    }
+    const medItems = normalizeStructuredMedicationItems(
+      r?.medicationItems,
+      r?.medications,
+      r?.visitDate ? String(r.visitDate).slice(0, 10) : undefined,
+    )
+    if (
+      medItems.some((m) =>
+        isMedicationActiveOnDate(m, today, String(r?.visitDate || '').slice(0, 10), r?.status),
+      )
+    ) {
+      return true
+    }
+  }
+  for (const r of recordsByType.checkup) {
+    if (isFollowUpPendingOnDate(r?.followUpDate, today, 'checkup')) {
+      return true
+    }
+  }
+  return false
+})
 
 const form = reactive<Record<string, any>>({
   id: '',
@@ -1490,7 +1537,7 @@ async function saveHealthRecord({
       savedType: type,
     }
     void loadHealthTimelineSummary(targetDogId)
-    if (type === 'medical') {
+    if (type === 'medical' || type === 'checkup') {
       void refreshFollowUpReminders()
     }
     if (!auto) {
@@ -1498,6 +1545,79 @@ async function saveHealthRecord({
     }
   } catch (error: any) {
     const message = error?.message || '保存失败'
+    lastSaveResult.value = { key: nextSavingKey, ok: false, message, at: Date.now() }
+    uni.showToast({ title: message, icon: 'none' })
+  } finally {
+    if (savingRecordKey.value === nextSavingKey) {
+      savingRecordKey.value = ''
+    }
+  }
+}
+
+async function convertHealthRecord({
+  sourceType,
+  sourceId,
+  targetType,
+  record,
+  recordKey,
+}: {
+  sourceType: 'medical' | 'checkup'
+  sourceId: string
+  targetType: 'medical' | 'checkup'
+  record: Record<string, any>
+  recordKey: string
+}) {
+  if (!dogId.value || !sourceId) return
+  const targetDogId = dogId.value
+  const nextSavingKey = recordKey || sourceId
+  savingRecordKey.value = nextSavingKey
+
+  try {
+    const payload =
+      targetType === 'checkup'
+        ? buildHealthVisitPayload('checkup', record)
+        : buildHealthVisitPayload('medical', record)
+    const res: any = await dogApi.healthRecords.convert(targetDogId, {
+      ...payload,
+      sourceType,
+      sourceId,
+      targetType,
+    })
+    if (res.code !== 0 || !res.data?.record) {
+      throw new Error(res.message || '转换记录类型失败')
+    }
+    if (targetDogId !== dogId.value) return
+
+    const oldRecord = recordsByType[sourceType].find((r) => String(r?.id || '') === sourceId)
+    if (oldRecord) {
+      removeHealthRecordAttachmentCache(targetDogId, sourceType, oldRecord)
+    }
+    recordsByType[sourceType] = removeHealthRecordFromList(recordsByType[sourceType], sourceId)
+
+    const nextRecord = normalizeHealthVisitRecord(targetType, res.data.record)
+    writeHealthRecordAttachmentCache(targetDogId, targetType, nextRecord)
+    recordsByType[targetType] = replaceHealthRecordInList(recordsByType[targetType], nextRecord)
+    healthRecordFocusIdentity[targetType] = buildHealthRecordFocusIdentity(targetType, nextRecord)
+    healthRecordFocusSeq.value += 1
+    lastVisitRecordType.value = targetType
+    lastSaveResult.value = {
+      key: nextSavingKey,
+      ok: true,
+      message: '',
+      at: Date.now(),
+      savedRecord: nextRecord,
+      savedType: targetType,
+    }
+    void loadHealthTimelineSummary(targetDogId)
+    void refreshFollowUpReminders()
+    const notice = res.data.preservedNotice
+    uni.showToast({
+      title: notice || '已保存并转换类型',
+      icon: notice ? 'none' : 'success',
+      duration: notice ? 2800 : 1800,
+    })
+  } catch (error: any) {
+    const message = error?.message || '转换记录类型失败'
     lastSaveResult.value = { key: nextSavingKey, ok: false, message, at: Date.now() }
     uni.showToast({ title: message, icon: 'none' })
   } finally {
@@ -1575,7 +1695,7 @@ async function deleteHealthRecord({
     removeHealthRecordAttachmentCache(targetDogId, type, record)
     recordsByType[type] = removeHealthRecordFromList(recordsByType[type], recordId)
     void loadHealthTimelineSummary(targetDogId)
-    if (type === 'medical') {
+    if (type === 'medical' || type === 'checkup') {
       void refreshFollowUpReminders()
     }
     uni.showToast({ title: '已删除', icon: 'success' })
@@ -1688,8 +1808,8 @@ function onAddRecordTap() {
     return
   }
 
-  // 看病 / 体检合并页：点左侧「手动记一条」先弹三选一轻菜单
-  recordsSectionRef.value?.openManualMenu?.()
+  // 看病 / 体检合并页：点左侧「手动填写」直接打开专注编辑抽屉（无三选一中间菜单）
+  recordsSectionRef.value?.addRecord?.()
 }
 
 /**
@@ -1727,7 +1847,7 @@ const stickyPrimaryText = computed(() => {
   if (!selectedDog.value) {
     return HEALTH_ENTRY_LABELS[entrySource.value]
   }
-  if (activeHealthTab.value === 'medical') return '拍照 / 传报告识别'
+  if (activeHealthTab.value === 'medical') return '拍单子 / 粘医嘱识别'
   if (activeHealthTab.value === 'vaccine') return '拍照 / 传图识别'
   return '记一条体重'
 })
@@ -1739,7 +1859,7 @@ const stickySecondaryText = computed(() => {
   if (activeHealthTab.value === 'vaccine') {
     return '记一针 / 补老针'
   }
-  return '手动记一条'
+  return '手动填写'
 })
 
 function onStickyPrimary() {
@@ -1830,13 +1950,37 @@ function retryVaccineFeature() {
   void loadVaccineFeatureFlag(true)
 }
 
-function goHealthTimeline() {
-  if (!dogId.value) {
+function openTimelineDrawer() {
+  if (!dogId.value) return
+  void loadHealthTimelineSummary(dogId.value)
+  timelineDrawerVisible.value = true
+}
+
+function timelineTypeLabel(type?: string): string {
+  if (type === 'checkup') return '体检'
+  if (type === 'vaccine') return '疫苗'
+  if (type === 'weight') return '体重'
+  return '看病'
+}
+
+function onTimelineEventTap(evt: { id?: string; type?: string }) {
+  timelineDrawerVisible.value = false
+  if (evt?.type === 'vaccine' && vaccineFeature.value.enabled) {
+    selectHealthTab('vaccine')
     return
   }
-  uni.navigateTo({
-    url: `/pages/dog-health/timeline?dogId=${encodeURIComponent(dogId.value)}`,
-  })
+  if (evt?.type === 'weight') {
+    selectHealthTab('weight')
+    return
+  }
+  if (evt?.id) {
+    pendingDeepLinkRecordId.value = String(evt.id)
+    tryConsumeDeepLinkRecordFocus()
+  }
+}
+
+function goHealthTimeline() {
+  openTimelineDrawer()
 }
 
 function goHealthShare() {
@@ -1916,26 +2060,75 @@ function goToDogCreate() {
 @import '../../styles/health-section.scss';
 .page {
   min-height: 100vh;
-  padding: 24rpx 24rpx calc(132rpx + env(safe-area-inset-bottom));
-  background:
-    radial-gradient(circle at top right, rgba(176, 141, 79, 0.12), transparent 26%),
-    linear-gradient(180deg, #f0f3e9 0%, #f2f4ea 100%);
+  padding: 20rpx 24rpx calc(140rpx + env(safe-area-inset-bottom));
+  background: #f5f6f4;
+}
+
+.page--locked {
+  height: 100vh;
+  overflow: hidden;
 }
 
 .hero-card {
-  padding: 32rpx;
-  border-radius: 28rpx;
+  padding: 26rpx 28rpx 22rpx;
+  border-radius: 26rpx;
   color: #f3eddd;
   background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
-  box-shadow: 0 18rpx 36rpx rgba(27, 92, 64, 0.18);
+  box-shadow: 0 12rpx 28rpx rgba(27, 92, 64, 0.14);
 }
 
-/* 一行装下：左边头像+名字，右边基本信息 */
-.hero-card__row {
+.hero-card__top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24rpx;
+  gap: 16rpx;
+}
+
+.hero-card__share-btn {
+  flex: none;
+  padding: 10rpx 20rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1rpx solid rgba(243, 237, 221, 0.28);
+}
+
+.hero-card__share-text {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #f6f1e4;
+  white-space: nowrap;
+}
+
+.hero-card__foot {
+  margin-top: 18rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid rgba(243, 237, 221, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.hero-card__facts-line {
+  flex: 1;
+  min-width: 0;
+  font-size: 23rpx;
+  color: rgba(243, 237, 221, 0.84);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.hero-card__timeline-btn {
+  flex: none;
+  padding: 4rpx 8rpx;
+}
+
+.hero-card__timeline-text {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #e6d4a8;
+  white-space: nowrap;
 }
 
 .hero-card__identity {
@@ -2105,113 +2298,192 @@ function goToDogCreate() {
  * 所以这里定义变量、子组件用 var(--health-accent, 原色) 兜底，
  * 两边都不用互相知道对方的存在。
  */
-.health-panel { --health-accent: #0f6b43; }
-.health-theme--medical { --health-accent: #0f7b49;  --health-accent-soft: #e6f2ea; }
-/* 体检单独一套蓝：和「就诊」的绿区分开，五个书签各有各的色（2026-10-03 老板提的） */
-.health-theme--checkup { --health-accent: #216d9b;  --health-accent-soft: #e6eff6; }
-.health-theme--vaccine { --health-accent: #0f7b49;  --health-accent-soft: #e6f2ea; }
-.health-theme--weight { --health-accent: #0e6f78;  --health-accent-soft: #e4f1f2; }
-/*
- * 书签条：模仿 Chrome 的标签页（老板要求）。
- *
- * Chrome 的关键特征，这里逐条对应：
- *   1. 标签栏底色比内容区**略深**，像浏览器窗口顶部那条
- *   2. 每个标签是**上圆角**的片，未选中的是浅底 + 彼此之间有细分隔线
- *   3. **选中的标签与下方内容同色、且没有底边** —— 看着像"长"在内容上
- *   4. 选中标签顶部一条主题色，起高亮作用
- *
- * 第 3 条靠"负外边距 + 用内容底色盖住标签栏的底边"实现：
- * 这是纯 CSS 里让标签与内容连成一体的经典做法。
- */
-.health-tabs {
-  display: flex;
-  align-items: flex-end;
-  padding: 10rpx 10rpx 0;
-  background: rgba(30, 46, 36, 0.055);
-  border-bottom: 1rpx solid rgba(30, 46, 36, 0.08);
+.health-panel {
+  --health-accent: #0f6b43;
+  --health-accent-soft: #e6f2ea;
+  border-radius: 24rpx;
+  background: transparent;
 }
 
-/* 六个书签等宽（老板要求） */
+.health-tabs {
+  display: flex;
+  align-items: center;
+  background: #ffffff;
+  border-radius: 20rpx;
+  padding: 0 12rpx;
+  border-bottom: 1rpx solid #ecefe9;
+  box-shadow: 0 4rpx 16rpx rgba(24, 38, 30, 0.03);
+}
+
 .health-tabs__item {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
-  padding: 16rpx 0 18rpx;
-  /* color 留在这一层 —— 主题色是按 .health-tabs__item--active 给的，
-     文字的子元素自己设 color 会把它盖掉。 */
+  padding: 24rpx 0 22rpx;
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: center;
   gap: 6rpx;
-  font-size: 24rpx;
-  color: #6b7566;
-  background: rgba(30, 46, 36, 0.045);
-  border-radius: 14rpx 14rpx 0 0;
-  /* 未选中标签之间的分隔线（Chrome 也有） */
-  border-right: 1rpx solid rgba(30, 46, 36, 0.07);
+  color: #6b726c;
 }
 
 .health-tabs__label {
-  font-size: 24rpx;
-  text-align: center;
-}
-
-.health-tabs__count {
-  font-size: 21rpx;
+  font-size: 28rpx;
   font-weight: 500;
-  opacity: 0.72;
+  text-align: center;
 }
 
 .health-tabs__dot {
   width: 12rpx;
   height: 12rpx;
   border-radius: 50%;
-  background: #d94136;
+  background: #e05a2b;
   margin-left: 2rpx;
   flex-shrink: 0;
 }
 
-.health-tabs__item:last-child {
-  border-right: none;
-}
-
 .health-tabs__item--active {
-  font-weight: 700;
-  /* 与内容区同色 → 连成一体 */
-  background: #fbfcf7;
-  /* 顶部主题色高亮条 */
-  border-top: 5rpx solid transparent;
-  /* 左右分隔线让开，避免把"长在内容上"的观感切断 */
-  border-right-color: transparent;
-  border-left: 1rpx solid rgba(30, 46, 36, 0.07);
-  /* 盖住标签栏的底边 —— 这一步才真正让它和内容连起来 */
-  margin-bottom: -1rpx;
-  padding-bottom: 19rpx;
+  color: #0f6b43;
 }
 
-/*
- * 每个板块一套主题色。下划线取主题色，选中文字也用主题色。
- * 六个颜色都取低饱和，和整站的米绿底色放一起不刺眼。
- */
-.health-theme--medical .health-tabs__item--active { color: #0f7b49; border-top-color: #0f7b49; }
-/* 内容区一层极浅的主题底色 —— 让色系看得出来，又不盖过内容。
-   选中书签用同一个底色，Chrome 那种「标签长在内容上」的观感才不会被破坏。 */
-.health-theme--medical .health-panel__body,
-.health-theme--medical .health-tabs__item--active { background: #edf6f1; }
-.health-theme--checkup .health-tabs__item--active { color: #216d9b; border-top-color: #216d9b; }
-.health-theme--checkup .health-panel__body,
-.health-theme--checkup .health-tabs__item--active { background: #eaf2f8; }
-/* 内容区一层极浅的主题底色 —— 让色系看得出来，又不盖过内容。
-   选中书签用同一个底色，Chrome 那种「标签长在内容上」的观感才不会被破坏。 */
-.health-theme--vaccine .health-tabs__item--active { color: #0f7b49; border-top-color: #0f7b49; }
-/* 内容区一层极浅的品牌绿底色 —— 与看病/体检统一家族感，告别四套底色混战。 */
-.health-theme--vaccine .health-panel__body,
-.health-theme--vaccine .health-tabs__item--active { background: #edf6f1; }
-.health-theme--weight .health-tabs__item--active { color: #0e6f78; border-top-color: #0e6f78; }
-/* 内容区一层极浅的主题底色 —— 让色系看得出来，又不盖过内容。
-   选中书签用同一个底色，Chrome 那种「标签长在内容上」的观感才不会被破坏。 */
-.health-theme--weight .health-panel__body,
-.health-theme--weight .health-tabs__item--active { background: #ebf4f5; }
+.health-tabs__item--active .health-tabs__label {
+  font-weight: 700;
+}
+
+.health-tabs__item--active::after {
+  content: '';
+  position: absolute;
+  left: 24%;
+  right: 24%;
+  bottom: 0;
+  height: 5rpx;
+  border-radius: 999rpx;
+  background: #0f6b43;
+}
+
+.health-panel__body {
+  padding-top: 20rpx;
+  background: transparent;
+}
+
+/* 当页健康时间线抽屉 */
+.timeline-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(18, 28, 22, 0.48);
+  display: flex;
+  align-items: flex-end;
+}
+
+.timeline-sheet {
+  width: 100%;
+  max-height: 82vh;
+  background: #ffffff;
+  border-radius: 28rpx 28rpx 0 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.timeline-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28rpx 32rpx 20rpx;
+  border-bottom: 1rpx solid #eff2ee;
+}
+
+.timeline-sheet__title {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #1c241e;
+}
+
+.timeline-sheet__close {
+  font-size: 40rpx;
+  line-height: 1;
+  color: #7c857e;
+  padding: 4rpx 12rpx;
+}
+
+.timeline-sheet__scroll {
+  flex: 1;
+  max-height: 68vh;
+  padding: 20rpx 28rpx 32rpx;
+  box-sizing: border-box;
+}
+
+.timeline-sheet__empty {
+  padding: 64rpx 24rpx;
+  text-align: center;
+}
+
+.timeline-sheet__empty-text {
+  font-size: 26rpx;
+  color: #7c857e;
+}
+
+.timeline-item {
+  padding: 22rpx 24rpx;
+  margin-bottom: 16rpx;
+  border-radius: 20rpx;
+  background: #f8faf8;
+  border: 1rpx solid #eaefe9;
+}
+
+.timeline-item__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.timeline-item__tag {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 21rpx;
+  font-weight: 700;
+  color: #0f6b43;
+  background: #e6f2ea;
+}
+
+.timeline-item__tag--checkup {
+  color: #1d648f;
+  background: #e8f2f9;
+}
+
+.timeline-item__tag--vaccine {
+  color: #0f6b43;
+  background: #e6f2ea;
+}
+
+.timeline-item__tag--weight {
+  color: #0e6f78;
+  background: #e4f1f2;
+}
+
+.timeline-item__date {
+  font-size: 23rpx;
+  color: #6d766f;
+}
+
+.timeline-item__title {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #1f2722;
+}
+
+.timeline-item__detail {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 23rpx;
+  line-height: 1.5;
+  color: #5d6760;
+}
 
 /*
  * 两个独立入口（健康记录 / 健康分析）。

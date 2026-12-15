@@ -64,6 +64,7 @@ import {
 } from '../dto/health/checkup-response.dto';
 import { CreateMedicalRecordDto } from '../dto/health/create-medical-record.dto';
 import { UpdateMedicalRecordDto } from '../dto/health/update-medical-record.dto';
+import { ConvertHealthRecordDto } from '../dto/health/convert-health-record.dto';
 import {
   MedicalRecordResponseDto,
   MedicalRecordListResponseDto,
@@ -835,6 +836,32 @@ export class HealthRecordsController {
   ): Promise<ApiResponseDto<null>> {
     await this.healthService.deleteMedicalRecord(id, user.customerId);
     return ApiResponseDto.success(null);
+  }
+
+  @Post(':dogId/health-records/convert')
+  @UseGuards(AuthGuard)
+  @ApiOperation({
+    summary: 'Atomically convert a health record between medical and checkup',
+  })
+  @ApiSecurity('X-Customer-Id')
+  @ApiHeader({
+    name: 'X-Customer-Id',
+    description: 'Customer ID for authentication',
+    required: true,
+  })
+  @ApiParam({ name: 'dogId', description: 'Dog ID' })
+  @ApiBody({ type: ConvertHealthRecordDto })
+  async convertHealthRecord(
+    @Param('dogId') dogId: string,
+    @Body() dto: ConvertHealthRecordDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    const result = await this.healthService.convertHealthRecord(
+      dogId,
+      user.customerId,
+      dto,
+    );
+    return ApiResponseDto.success(result);
   }
 
   // ==================== Allergy Records ====================

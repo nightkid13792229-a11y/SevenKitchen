@@ -56,13 +56,13 @@ describe('HealthRecordsSection & HealthVisitEditor regressions', () => {
     expect(source).toContain('resolveHealthVisitKind(record)')
     expect(source).toContain('<HealthVisitEditor')
     expect(source).toContain("editorKind.value = lockedKind || (activeVisitFilter.value === 'checkup' ? 'checkup' : (props.visitKind || 'medical'))")
-    expect(editor).toContain("const isMedical = props.kind === 'medical'")
+    expect(editor).toContain("const activeKind = ref<'medical' | 'checkup'>(props.kind)")
     expect(editor).toContain('HEALTH_VISIT_DEFAULT_CHECKUP_TYPE')
 
     // 列表卡片看/改分离：点卡片开详情页，右上角不再裸露删除键；编辑进专属表单
     const visitBranch = source.slice(
       source.indexOf('<template v-if="isVisitMode">'),
-      source.indexOf('<!-- 记录详情弹窗'),
+      source.indexOf('<!-- 记录详情抽屉'),
     )
     expect(visitBranch).toContain('openRecordDetail(record, index)')
     expect(visitBranch).not.toContain('record-card__delete')
@@ -72,11 +72,11 @@ describe('HealthRecordsSection & HealthVisitEditor regressions', () => {
     expect(source).toContain('<LabValuesView')
     expect(source).toContain('collapsible')
 
-    // 独立录入/编辑卡：显式保存 + 删除收在编辑态底部并二次确认
-    expect(editor).toContain('保存这条记录')
-    expect(editor).toContain('删除这条记录')
+    // 独立录入/编辑抽屉：显式保存 + 删除收在编辑态底部并二次确认
+    expect(editor).toContain('保存')
+    expect(editor).toContain('删除')
     expect(editor).toContain("title: '删除记录'")
-    expect(editor).toContain('getHealthVisitValidationError(props.kind, candidate)')
+    expect(editor).toContain('getHealthVisitValidationError(activeKind.value, candidate)')
 
     // 摘要在合并模式下来自 visit 版本的构建函数
     expect(source).toContain('buildHealthVisitSummary(resolveHealthVisitKind(record), record)')
@@ -123,13 +123,13 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
 
     // 看病核心顺序：医生诊断 → 症状 → 当前状态 → 用药 → 复诊日期 → 医嘱
     const medicalCore = editor.slice(
-      editor.indexOf('<template v-if="kind === \'medical\'">'),
+      editor.indexOf('<template v-if="activeKind === \'medical\'">'),
       editor.indexOf('<template v-else>'),
     )
     const diagPos = medicalCore.indexOf('医生诊断')
     const complaintPos = medicalCore.indexOf('症状')
     const statusPos = medicalCore.indexOf('当前状态')
-    const medPos = medicalCore.indexOf('用药（只记药名）')
+    const medPos = medicalCore.indexOf('用药')
     const followUpPos = medicalCore.indexOf('复诊日期')
     const treatmentPos = medicalCore.indexOf('医嘱')
     expect(diagPos).toBeGreaterThan(-1)
@@ -142,8 +142,8 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
     // 更多选填区在有数据时默认展开，不隐藏已填内容
     expect(editor).toContain('const hasExtraContent =')
     expect(editor).toContain('extrasOpen.value = hasExtraContent')
-    expect(editor).toContain('这次做的检查')
-    expect(editor).toContain('化验数据')
+    expect(editor).toContain('检查项目')
+    expect(editor).toContain('化验指标')
     expect(editor).toContain('体征')
     expect(editor).toContain('补充说明')
     expect(editor).not.toContain('AI 抄录')
@@ -161,10 +161,10 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
     // 切换页签时关闭编辑卡并清空队列，避免跨标签泄漏
     expect(source).toContain('editorVisible.value = false')
     expect(source).toContain('scanDraftQueue.value = []')
-    expect(editor).toContain("emit('save', candidate, form.id)")
+    expect(editor).toContain("emit('save', candidate, form.id, activeKind.value)")
   })
 
-  it('空态主标题按子筛选与标签准确呈现', () => {
+  it('空态主标题按子筛选与标签准确呈现（V2 去掉冗余空态副文案）', () => {
     const source = readSection()
     const weight = readFileSync(
       resolve(process.cwd(), 'src/components/dog-profile/WeightManagementSection.vue'),
@@ -176,15 +176,14 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
     )
 
     expect(source).toContain('emptyStateTitle')
-    expect(source).toContain('emptyStateHint')
-    expect(source).toContain('health-section__empty-desc')
+    expect(source).not.toContain('health-section__empty-desc')
     expect(vaccineList).toContain('我们还没有你的接种记录')
     expect(vaccineList).toContain('拍照 / 传图识别')
     expect(vaccineList).toContain('记一针 / 补老针')
     expect(weight).toContain('还没有体重记录')
   })
 
-  it('就诊增加「病情状态」：详情抽屉与编辑态均可切换，已康复卡片弱化降噪', () => {
+  it('就诊增加「病情状态」：详情抽屉防误触展开切换并二次确认已痊愈，已康复卡片弱化降噪', () => {
     const source = readSection()
     const editor = readEditor()
     const visitBranch = source.slice(
@@ -192,9 +191,10 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
       source.lastIndexOf('<template v-else>'),
     )
 
-    // 详情抽屉内一键切换（治疗中 / 慢性观察 / 已康复），触发 update-status 立即落库
-    expect(source).toContain('visit-card__status-bar')
+    // 详情抽屉内防误触状态更改 + 改「已痊愈」二次确认
+    expect(source).toContain('detailStatusPickerOpen')
     expect(source).toContain('onQuickStatusTap(detailRecord, option.value)')
+    expect(source).toContain("confirmText: '确认痊愈'")
     expect(source).toContain("emit('update-status', { record: stripLocalFields(record), status })")
     // 收起态透出状态角标，已康复添加降噪类
     expect(visitBranch).toContain('medicalStatusBadge(record)')
@@ -207,19 +207,17 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
     expect(editor).toContain("form.status = value")
   })
 
-  it('体检收起态透出化验异常项数/范围、异常快览与纯影像留档标识', () => {
+  it('V2「人话」卡片：移除生僻化学指标简写框，保留异常项数概括与正常绿标', () => {
     const source = readSection()
     const visitBranch = source.slice(
       source.indexOf('<template v-if="isVisitMode">'),
-      source.lastIndexOf('<template v-else>'),
+      source.indexOf('<!-- 记录详情抽屉'),
     )
 
-    expect(visitBranch).toContain('影像资料留档')
+    expect(visitBranch).not.toContain('visit-card__abnormal-bar')
     expect(visitBranch).toContain('labHighlight(record).abnormalCount > 0')
-    expect(visitBranch).toContain('{{ labHighlight(record).abnormalCount }} 项偏高/偏低')
-    expect(visitBranch).toContain('指标均在参考范围')
-    expect(visitBranch).toContain('visit-card__abnormal-bar')
-    expect(visitBranch).toContain('visit-card__imaging')
+    expect(visitBranch).toContain('{{ labHighlight(record).abnormalCount }} 项异常')
+    expect(visitBranch).toContain('全部正常')
   })
 
   it('卡片头：显示日期，不再显示序号与「未保存/已保存」自动保存提示', () => {
@@ -299,9 +297,9 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
     expect(section).toContain('@uploading-change="onEditorUploadingChange"')
     expect(section).toContain('editorUploading.value')
 
-    // 5. 正常化验项默认展示绿标「指标均在参考范围」，附件数文案无歧义
+    // 5. 正常化验项默认展示绿标「全部正常」，附件数文案无歧义
     expect(section).toContain('labHighlight(record).totalCount > 0')
-    expect(section).toContain('指标均在参考范围')
+    expect(section).toContain('全部正常')
     expect(section).toContain('共 ${list.length} 份${noun}')
     expect(section).toContain("'病历原件'")
 
@@ -333,10 +331,10 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
     // 瑕疵 2：状态点击在保存中/编辑中互不竞态
     expect(section).toContain('function isEditingRecord(record: Record<string, any>): boolean')
     expect(section).toContain('visit-card__status-chip--disabled')
-    const quickTapBlock = functionSource(section, 'function onQuickStatusTap(', '// ── 独立录入 / 编辑卡入口')
+    const quickTapBlock = functionSource(section, 'async function onQuickStatusTap(', '// ── 独立录入 / 编辑卡入口')
     expect(quickTapBlock).toContain('if (hasSavingRecord.value)')
     expect(quickTapBlock).toContain('if (isEditingRecord(record))')
-    expect(quickTapBlock).toContain('正在编辑这条记录，请在上方录入卡里改状态')
+    expect(quickTapBlock).toContain('正在编辑这条记录，请在编辑页改状态')
     const openEditBlock = functionSource(section, 'async function openEditRecord(', 'function closeEditor(')
     expect(openEditBlock).toContain('props.statusUpdatingId && props.statusUpdatingId === record?.id')
 

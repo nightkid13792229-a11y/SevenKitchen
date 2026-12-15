@@ -1,6 +1,7 @@
 import { Expose, Transform } from 'class-transformer';
 import { TimezoneUtil } from '../../../utils/timezone.util';
 import type { StructuredLabItem } from '../../../domain/health/structured-lab';
+import type { StructuredMedicationItem } from '../../../domain/health/structured-medication';
 
 export class MedicalRecordResponseDto {
   @Expose()
@@ -43,6 +44,9 @@ export class MedicalRecordResponseDto {
 
   @Expose()
   medications!: string[];
+
+  @Expose()
+  medicationItems!: StructuredMedicationItem[] | null;
 
   @Expose()
   status!: string;

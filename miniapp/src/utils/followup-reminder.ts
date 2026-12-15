@@ -5,9 +5,11 @@ import { dogApi } from '../api/dogs'
 
 export interface FollowUpReminderItem {
   medicalRecordId: string
+  recordKind?: 'MEDICAL' | 'CHECKUP'
   recordId?: string
   dogId: string
   dogName: string
+  title?: string
   diagnosis: string
   followUpDate: string
   medications: string[]

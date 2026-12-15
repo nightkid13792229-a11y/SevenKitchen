@@ -62,6 +62,7 @@ import { PrismaDogRepository } from '../../infrastructure/repositories/prisma-do
 import { DOG_REPOSITORY } from '../dog/dog.service';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { TencentCosService } from '../../infrastructure/services/tencent-cos.service';
+import { Prisma } from '@prisma/client';
 import {
   formatStructuredLabItemsToText,
   isCustomOrderPlaceholderMedicalRecord,
@@ -69,6 +70,13 @@ import {
   dedupeStructuredLabItems,
   type StructuredLabItem,
 } from '../../domain/health/structured-lab';
+import {
+  deriveMedicationNames,
+  formatMedicationSummary,
+  normalizeStructuredMedicationItems,
+  type StructuredMedicationItem,
+} from '../../domain/health/structured-medication';
+import { ConvertHealthRecordDto } from '../../interfaces/dto/health/convert-health-record.dto';
 
 export { isCustomOrderPlaceholderMedicalRecord };
 
@@ -402,13 +410,14 @@ export class HealthService {
   private assertFollowUpDateValid(
     visitDateText: string,
     followUpDateText: string | null | undefined,
+    errorMessage: string = '复诊日期不能早于就诊日期',
   ): void {
     if (!followUpDateText) return;
     const vDate = String(visitDateText).trim().slice(0, 10);
     const fDate = String(followUpDateText).trim().slice(0, 10);
     if (/^\d{4}-\d{2}-\d{2}$/.test(vDate) && /^\d{4}-\d{2}-\d{2}$/.test(fDate)) {
       if (fDate < vDate) {
-        throw new BadRequestException('复诊日期不能早于就诊日期');
+        throw new BadRequestException(errorMessage);
       }
     }
   }
@@ -423,15 +432,26 @@ export class HealthService {
     if (input.labItems === undefined && input.labValues === undefined) {
       return {};
     }
-    if (input.labItems === null && (input.labValues === null || input.labValues === '')) {
-      return { labValues: input.labValues ?? null, labItems: [] };
+    const textTrimmed =
+      typeof input.labValues === 'string' ? input.labValues.trim() : input.labValues;
+    const isExplicitEmptyArray =
+      Array.isArray(input.labItems) && input.labItems.length === 0;
+    const isExplicitEmptyText = textTrimmed === null || textTrimmed === '';
+
+    if (
+      (input.labItems === null && (input.labValues === undefined || isExplicitEmptyText)) ||
+      (isExplicitEmptyArray && (input.labValues === undefined || isExplicitEmptyText)) ||
+      (isExplicitEmptyText && input.labItems === undefined)
+    ) {
+      return { labValues: null, labItems: [] };
     }
+
     const normalizedItems = dedupeStructuredLabItems(
-      normalizeStructuredLabItems(input.labItems, input.labValues ?? undefined),
+      normalizeStructuredLabItems(input.labItems, textTrimmed ?? undefined),
     );
     const syncedText =
       input.labValues !== undefined
-        ? input.labValues
+        ? textTrimmed || null
         : normalizedItems.length > 0
           ? formatStructuredLabItemsToText(normalizedItems)
           : null;
@@ -439,6 +459,87 @@ export class HealthService {
       labValues: syncedText,
       labItems: normalizedItems,
     };
+  }
+
+  private resolveMedicationFieldsPatch(input: {
+    medications?: string[];
+    medicationItems?: unknown;
+    existingMedicationItems?: unknown;
+    defaultStartDate?: string | null;
+  }): {
+    medications?: string[];
+    medicationItems?: StructuredMedicationItem[] | null;
+  } {
+    if (input.medicationItems === undefined && input.medications === undefined) {
+      return {};
+    }
+    if (input.medicationItems !== undefined && input.medicationItems !== null) {
+      const normalized = normalizeStructuredMedicationItems(
+        input.medicationItems,
+        undefined,
+        input.defaultStartDate,
+      );
+      return {
+        medications: deriveMedicationNames(normalized),
+        medicationItems: normalized,
+      };
+    }
+    if (input.medicationItems === null && input.medications === undefined) {
+      return {
+        medications: [],
+        medicationItems: [],
+      };
+    }
+    // 兼容仅传 medications: string[] 的旧端/局部更新：尽量保留已有结构化日程，绝不凭空编造
+    const existingList = normalizeStructuredMedicationItems(
+      input.existingMedicationItems,
+      undefined,
+      input.defaultStartDate,
+    );
+    const existingByName = new Map(
+      existingList.map((item) => [item.name.trim().toLowerCase(), item]),
+    );
+    const names = Array.from(
+      new Set(
+        (input.medications || [])
+          .map((item) => String(item || '').trim())
+          .filter(Boolean),
+      ),
+    );
+    const mergedItems: StructuredMedicationItem[] = names.map((name) => {
+      const prev = existingByName.get(name.toLowerCase());
+      return prev ? { ...prev, name } : { name };
+    });
+    return {
+      medications: names,
+      medicationItems: mergedItems,
+    };
+  }
+
+  private appendUniqueNoteSegments(
+    baseNotes: string | null | undefined,
+    segments: Array<{ label: string; value: string | null | undefined }>,
+  ): { notes: string | null; appendedLabels: string[] } {
+    const existing = String(baseNotes || '').trim();
+    const additions: string[] = [];
+    const appendedLabels: string[] = [];
+
+    for (const seg of segments) {
+      const value = String(seg.value || '').trim();
+      if (!value) continue;
+      const line = `${seg.label}：${value}`;
+      if (existing.includes(line) || existing.includes(value)) continue;
+      additions.push(line);
+      appendedLabels.push(seg.label);
+    }
+
+    if (additions.length === 0) {
+      return { notes: existing || null, appendedLabels: [] };
+    }
+    const merged = existing
+      ? `${existing}\n${additions.join('\n')}`
+      : additions.join('\n');
+    return { notes: merged, appendedLabels };
   }
 
   async createVaccineRecord(
@@ -807,6 +908,11 @@ export class HealthService {
   ): Promise<CheckupRecordResponseDto> {
     await this.verifyDogOwnership(dto.dogId, customerId);
     this.assertDateNotFuture(dto.checkupDate, '体检日期不能晚于今天');
+    this.assertFollowUpDateValid(
+      dto.checkupDate,
+      dto.followUpDate,
+      '复查日期不能早于体检日期',
+    );
     const labFields = this.resolveLabFieldsPatch({
       labValues: dto.labValues ?? null,
       labItems: dto.labItems,
@@ -820,6 +926,7 @@ export class HealthService {
       labValues: labFields.labValues ?? null,
       labItems: labFields.labItems ?? null,
       recommendations: dto.recommendations ?? null,
+      followUpDate: dto.followUpDate ? new Date(dto.followUpDate) : null,
       notes: dto.notes ?? null,
       hospitalName: dto.hospitalName ?? null,
       veterinarian: dto.veterinarian ?? null,
@@ -869,6 +976,17 @@ export class HealthService {
 
     await this.verifyDogOwnership(record.dogId, customerId);
     this.assertDateNotFuture(dto.checkupDate, '体检日期不能晚于今天');
+    const nextCheckupDate =
+      dto.checkupDate ?? this.toBeijingDateText(record.checkupDate);
+    const nextFollowUpDate =
+      dto.followUpDate === undefined
+        ? this.toBeijingDateText(record.followUpDate)
+        : dto.followUpDate;
+    this.assertFollowUpDateValid(
+      nextCheckupDate,
+      nextFollowUpDate,
+      '复查日期不能早于体检日期',
+    );
     const labFields = this.resolveLabFieldsPatch({
       labValues: dto.labValues,
       labItems: dto.labItems,
@@ -882,6 +1000,12 @@ export class HealthService {
       labItems: labFields.labItems,
       recommendations:
         dto.recommendations === undefined ? undefined : dto.recommendations,
+      followUpDate:
+        dto.followUpDate === undefined
+          ? undefined
+          : dto.followUpDate
+            ? new Date(dto.followUpDate)
+            : null,
       notes: dto.notes === undefined ? undefined : dto.notes,
       hospitalName:
         dto.hospitalName === undefined ? undefined : dto.hospitalName,
@@ -922,6 +1046,11 @@ export class HealthService {
       labValues: dto.labValues ?? null,
       labItems: dto.labItems,
     });
+    const medFields = this.resolveMedicationFieldsPatch({
+      medications: dto.medications,
+      medicationItems: dto.medicationItems,
+      defaultStartDate: dto.visitDate,
+    });
 
     const record = await this.medicalRecordRepo.create({
       dogId: dto.dogId,
@@ -933,7 +1062,8 @@ export class HealthService {
       treatment: dto.treatment ?? null,
       exams: dto.exams ?? null,
       vitals: dto.vitals ?? null,
-      medications: dto.medications || [],
+      medications: medFields.medications ?? [],
+      medicationItems: medFields.medicationItems ?? null,
       status: dto.status || 'TREATING',
       followUpDate: dto.followUpDate ? new Date(dto.followUpDate) : null,
       hospitalName: dto.hospitalName ?? null,
@@ -1003,6 +1133,12 @@ export class HealthService {
       labValues: dto.labValues,
       labItems: dto.labItems,
     });
+    const medFields = this.resolveMedicationFieldsPatch({
+      medications: dto.medications,
+      medicationItems: dto.medicationItems,
+      existingMedicationItems: record.medicationItems,
+      defaultStartDate: nextVisitDate,
+    });
 
     const updated = await this.medicalRecordRepo.update(id, {
       visitDate: dto.visitDate ? new Date(dto.visitDate) : undefined,
@@ -1015,7 +1151,8 @@ export class HealthService {
       treatment: dto.treatment === undefined ? undefined : dto.treatment,
       exams: dto.exams === undefined ? undefined : dto.exams,
       vitals: dto.vitals === undefined ? undefined : dto.vitals,
-      medications: dto.medications ?? undefined,
+      medications: medFields.medications,
+      medicationItems: medFields.medicationItems,
       status: dto.status ?? undefined,
       followUpDate:
         dto.followUpDate === undefined
@@ -1048,6 +1185,309 @@ export class HealthService {
 
     await this.medicalRecordRepo.delete(id);
     await this.purgeRecordAttachments(record.attachments);
+  }
+
+  /**
+   * 原子「看病 ⇄ 体检」互转（2026-12-15 健康管理优化）。
+   *
+   * 严格在单次数据库事务中完成：
+   *   1. 校验归属权与日期合法性
+   *   2. 在目标表创建新记录（看病转体检时把症状/用药/检查/体征带前缀归入 notes，绝不静默丢字）
+   *   3. 迁移关联的 FollowUpReminderLog 到新记录（先迁再删旧表，防止 ON DELETE CASCADE 清空日志导致重发）
+   *   4. 同步更新 CustomerMessage 中指向旧记录的 MEDICAL_FOLLOWUP 深链防死链
+   *   5. 直接删除源表记录（不触发 purgeRecordAttachments 误删保留原件）
+   *   6. 事务提交后再按 diff 清理本次编辑中被用户主动删掉的附件
+   */
+  async convertHealthRecord(
+    dogId: string,
+    customerId: string,
+    dto: ConvertHealthRecordDto,
+  ): Promise<{
+    sourceType: 'medical' | 'checkup';
+    sourceId: string;
+    targetType: 'medical' | 'checkup';
+    record: MedicalRecordResponseDto | CheckupRecordResponseDto;
+    preservedNotice: string | null;
+  }> {
+    if (dto.sourceType === dto.targetType) {
+      throw new BadRequestException('目标记录类型与当前类型相同');
+    }
+
+    await this.verifyDogOwnership(dogId, customerId);
+
+    const sourceMedical =
+      dto.sourceType === 'medical'
+        ? await this.medicalRecordRepo.findById(dto.sourceId)
+        : null;
+    const sourceCheckup =
+      dto.sourceType === 'checkup'
+        ? await this.checkupRecordRepo.findById(dto.sourceId)
+        : null;
+    const source = sourceMedical || sourceCheckup;
+
+    if (!source) {
+      throw new NotFoundException('原记录不存在或已被删除');
+    }
+    if (source.dogId !== dogId) {
+      throw new ForbiddenException('Access denied');
+    }
+
+    const baseDateText =
+      dto.targetType === 'checkup'
+        ? dto.checkupDate ||
+          dto.visitDate ||
+          this.toBeijingDateText(
+            sourceMedical ? sourceMedical.visitDate : sourceCheckup!.checkupDate,
+          )
+        : dto.visitDate ||
+          dto.checkupDate ||
+          this.toBeijingDateText(
+            sourceCheckup ? sourceCheckup.checkupDate : sourceMedical!.visitDate,
+          );
+
+    if (!baseDateText) {
+      throw new BadRequestException('请提供有效的记录日期');
+    }
+
+    this.assertDateNotFuture(
+      baseDateText,
+      dto.targetType === 'checkup' ? '体检日期不能晚于今天' : '就诊日期不能晚于今天',
+    );
+
+    const followUpDateText =
+      dto.followUpDate === undefined
+        ? this.toBeijingDateText(
+            sourceMedical
+              ? sourceMedical.followUpDate
+              : sourceCheckup?.followUpDate,
+          ) || null
+        : dto.followUpDate || null;
+
+    this.assertFollowUpDateValid(
+      baseDateText,
+      followUpDateText,
+      dto.targetType === 'checkup'
+        ? '复查日期不能早于体检日期'
+        : '复诊日期不能早于就诊日期',
+    );
+
+    const hasLabInput = dto.labValues !== undefined || dto.labItems !== undefined;
+    const labFields = hasLabInput
+      ? this.resolveLabFieldsPatch({
+          labValues: dto.labValues,
+          labItems: dto.labItems,
+        })
+      : {
+          labValues: source.labValues ?? null,
+          labItems: Array.isArray(source.labItems)
+            ? (source.labItems as StructuredLabItem[])
+            : null,
+        };
+
+    const nextAttachments = Array.isArray(dto.attachments)
+      ? dto.attachments
+      : source.attachments || [];
+
+    const sourceKind = dto.sourceType === 'medical' ? 'MEDICAL' : 'CHECKUP';
+    const targetKind = dto.targetType === 'medical' ? 'MEDICAL' : 'CHECKUP';
+
+    let preservedNotice: string | null = null;
+    let createdRecordDto: MedicalRecordResponseDto | CheckupRecordResponseDto;
+
+    if (dto.targetType === 'checkup') {
+      const medItemsForNote = normalizeStructuredMedicationItems(
+        dto.medicationItems ?? sourceMedical?.medicationItems,
+        dto.medications ?? sourceMedical?.medications,
+        baseDateText,
+      );
+      const medSummary = formatMedicationSummary(medItemsForNote);
+      const noteMerge = this.appendUniqueNoteSegments(
+        dto.notes !== undefined ? dto.notes : source.notes,
+        [
+          {
+            label: '原症状',
+            value: dto.chiefComplaint ?? sourceMedical?.chiefComplaint,
+          },
+          { label: '原用药', value: medSummary },
+          { label: '原检查项', value: dto.exams ?? sourceMedical?.exams },
+          { label: '原体征', value: dto.vitals ?? sourceMedical?.vitals },
+        ],
+      );
+      if (noteMerge.appendedLabels.length > 0) {
+        preservedNotice = `已将${noteMerge.appendedLabels.join('、')}自动保留至补充说明`;
+      }
+
+      const findings =
+        dto.findings !== undefined
+          ? dto.findings
+          : (dto.diagnosis ?? sourceMedical?.diagnosis ?? '').trim() || null;
+      const recommendations =
+        dto.recommendations !== undefined
+          ? dto.recommendations
+          : (dto.treatment ?? sourceMedical?.treatment ?? null);
+
+      const created = await this.prisma.$transaction(async (tx) => {
+        const nextRow = await tx.checkupRecord.create({
+          data: {
+            dogId,
+            checkupType: dto.checkupType || 'ROUTINE',
+            checkupDate: new Date(baseDateText),
+            findings,
+            labValues: labFields.labValues ?? null,
+            labItems:
+              labFields.labItems === undefined
+                ? undefined
+                : labFields.labItems === null
+                  ? Prisma.JsonNull
+                  : (labFields.labItems as unknown as Prisma.InputJsonValue),
+            recommendations,
+            followUpDate: followUpDateText ? new Date(followUpDateText) : null,
+            notes: noteMerge.notes,
+            hospitalName:
+              dto.hospitalName !== undefined
+                ? dto.hospitalName
+                : (source.hospitalName ?? null),
+            veterinarian:
+              dto.veterinarian !== undefined
+                ? dto.veterinarian
+                : (source.veterinarian ?? null),
+            attachments: nextAttachments,
+          },
+        });
+
+        await tx.followUpReminderLog.updateMany({
+          where: {
+            dogId,
+            OR: [
+              { recordKind: sourceKind, recordId: dto.sourceId },
+              { medicalRecordId: dto.sourceId },
+            ],
+          },
+          data: {
+            recordKind: targetKind,
+            recordId: nextRow.id,
+            medicalRecordId: null,
+            checkupRecordId: nextRow.id,
+          },
+        });
+
+        await tx.customerMessage.updateMany({
+          where: {
+            customerId,
+            linkType: 'MEDICAL_FOLLOWUP',
+            linkId: `${dogId}:${dto.sourceId}`,
+          },
+          data: {
+            linkId: `${dogId}:${nextRow.id}`,
+          },
+        });
+
+        await tx.medicalRecord.delete({ where: { id: dto.sourceId } });
+        return nextRow;
+      });
+
+      createdRecordDto = this.mapCheckupRecordToDto(created);
+    } else {
+      const medFields = this.resolveMedicationFieldsPatch({
+        medications: dto.medications ?? [],
+        medicationItems: dto.medicationItems,
+        defaultStartDate: baseDateText,
+      });
+      const diagnosis =
+        String(
+          dto.diagnosis ??
+            dto.findings ??
+            sourceCheckup?.findings ??
+            '体检转看病记录',
+        ).trim() || '体检转看病记录';
+      const treatment =
+        dto.treatment !== undefined
+          ? dto.treatment
+          : (dto.recommendations ?? sourceCheckup?.recommendations ?? null);
+
+      const created = await this.prisma.$transaction(async (tx) => {
+        const nextRow = await tx.medicalRecord.create({
+          data: {
+            dogId,
+            visitDate: new Date(baseDateText),
+            chiefComplaint: dto.chiefComplaint ?? '',
+            diagnosis,
+            labValues: labFields.labValues ?? null,
+            labItems:
+              labFields.labItems === undefined
+                ? undefined
+                : labFields.labItems === null
+                  ? Prisma.JsonNull
+                  : (labFields.labItems as unknown as Prisma.InputJsonValue),
+            treatment,
+            exams: dto.exams ?? null,
+            vitals: dto.vitals ?? null,
+            medications: medFields.medications ?? [],
+            medicationItems:
+              medFields.medicationItems === undefined
+                ? undefined
+                : medFields.medicationItems === null
+                  ? Prisma.JsonNull
+                  : (medFields.medicationItems as unknown as Prisma.InputJsonValue),
+            status: dto.status || 'TREATING',
+            followUpDate: followUpDateText ? new Date(followUpDateText) : null,
+            hospitalName:
+              dto.hospitalName !== undefined
+                ? dto.hospitalName
+                : (source.hospitalName ?? null),
+            veterinarian:
+              dto.veterinarian !== undefined
+                ? dto.veterinarian
+                : (source.veterinarian ?? null),
+            notes:
+              dto.notes !== undefined ? dto.notes : (source.notes ?? null),
+            attachments: nextAttachments,
+          },
+        });
+
+        await tx.followUpReminderLog.updateMany({
+          where: {
+            dogId,
+            OR: [
+              { recordKind: sourceKind, recordId: dto.sourceId },
+              { checkupRecordId: dto.sourceId },
+            ],
+          },
+          data: {
+            recordKind: targetKind,
+            recordId: nextRow.id,
+            medicalRecordId: nextRow.id,
+            checkupRecordId: null,
+          },
+        });
+
+        await tx.customerMessage.updateMany({
+          where: {
+            customerId,
+            linkType: 'MEDICAL_FOLLOWUP',
+            linkId: `${dogId}:${dto.sourceId}`,
+          },
+          data: {
+            linkId: `${dogId}:${nextRow.id}`,
+          },
+        });
+
+        await tx.checkupRecord.delete({ where: { id: dto.sourceId } });
+        return nextRow;
+      });
+
+      createdRecordDto = this.mapMedicalRecordToDto(created);
+    }
+
+    await this.purgeRemovedAttachments(source.attachments, nextAttachments);
+
+    return {
+      sourceType: dto.sourceType,
+      sourceId: dto.sourceId,
+      targetType: dto.targetType,
+      record: createdRecordDto,
+      preservedNotice,
+    };
   }
 
   // ==================== Allergy Records ====================
@@ -1402,6 +1842,7 @@ export class HealthService {
       labValues: record.labValues,
       labItems: derivedItems,
       recommendations: record.recommendations,
+      followUpDate: record.followUpDate ?? null,
       notes: record.notes,
       hospitalName: record.hospitalName ?? null,
       veterinarian: record.veterinarian,
@@ -1433,6 +1874,18 @@ export class HealthService {
       exams: record.exams,
       vitals: record.vitals,
       medications: record.medications,
+      medicationItems: Array.isArray(record.medicationItems)
+        ? normalizeStructuredMedicationItems(
+            record.medicationItems,
+            undefined,
+            this.toBeijingDateText(record.visitDate),
+          )
+        : Array.isArray(record.medications) && record.medications.length > 0
+          ? normalizeStructuredMedicationItems(
+              undefined,
+              record.medications,
+            )
+          : null,
       status: record.status,
       followUpDate: record.followUpDate,
       hospitalName: record.hospitalName ?? null,

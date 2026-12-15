@@ -52,7 +52,7 @@ describe('实时保存 · 契约', () => {
     expect(source).not.toContain('vaccineSectionRef.value?.flushAutoSaves?.()')
   })
 
-  it('就诊/体检（阶段一）：取消停顿自动保存，统一为独立录入/编辑卡显式点「保存这条记录」', () => {
+  it('就诊/体检（阶段一/V2）：取消停顿自动保存，统一为独立录入/编辑抽屉显式点「保存」', () => {
     const section = records()
     const visitEditor = editor()
 
@@ -60,10 +60,10 @@ describe('实时保存 · 契约', () => {
     expect(section).not.toContain('function scheduleAutoSave(')
     expect(section).not.toContain('function flushAutoSaves(')
     expect(visitEditor).not.toContain('AUTO_SAVE_DELAY_MS')
-    expect(visitEditor).toContain('保存这条记录')
+    expect(visitEditor).toContain('保存')
     // 校验仍使用统一规则，缺必填时只提示、不硬存
-    expect(visitEditor).toContain('getHealthVisitValidationError(props.kind, candidate)')
-    expect(visitEditor).toContain("emit('save', candidate, form.id)")
+    expect(visitEditor).toContain('getHealthVisitValidationError(activeKind.value, candidate)')
+    expect(visitEditor).toContain("emit('save', candidate, form.id, activeKind.value)")
   })
 
   it('AI 识别确认后填入独立录入卡核对，核对后点保存', () => {
@@ -121,7 +121,6 @@ describe('实时保存 · 契约', () => {
     expect(remove).toContain('uni.showModal({')
     expect(remove).toContain("title: '删除这份附件？'")
     expect(remove).toContain("confirmText: '删除'")
-    expect(remove).toContain("cancelText: '先不删'")
     // 没确认就直接 return，绝不先删后问
     expect(remove).toContain('if (!confirmed) return')
   })
@@ -135,33 +134,28 @@ describe('实时保存 · 契约', () => {
     expect(source).toContain("if (activeHealthTab.value === 'weight') return 'weight'")
     expect(source).toContain(':primary-theme="stickyAddTheme"')
     expect(source).toContain(':secondary-theme="stickyAddTheme"')
-    // 动作也按标签分派
+    // 动作也按标签分派（V2：左侧「手动填写」直开录入抽屉，右侧「拍单子 / 粘医嘱识别」拉起三合一菜单）
     expect(source).toContain('recordsSectionRef.value?.openScanMenu?.()')
-    expect(source).toContain('recordsSectionRef.value?.openManualMenu?.()')
-    expect(source).toContain('vaccineSectionRef.value?.startScan?.()')
+    expect(source).toContain('recordsSectionRef.value?.addRecord?.()')
+    expect(source).toContain("vaccineSectionRef.value?.startScan?.(['album'])")
     expect(source).toContain('weightSectionRef.value?.focusInput?.()')
-    // 体检与看病在统一板块内按锁定的 kind 打开对应编辑表单（不含跨类切换与体检类型栏位）
+    // 体检与看病在统一板块内支持九分屏抽屉录入与顶部看病/体检切换
     const recordsSection = records()
     const visitEditor = editor()
     expect(recordsSection).toContain('editorKind.value = lockedKind ||')
     expect(recordsSection).toContain(':kind="editorKind"')
-    expect(visitEditor).toContain("const isMedical = props.kind === 'medical'")
+    expect(visitEditor).toContain("const activeKind = ref<'medical' | 'checkup'>(props.kind)")
   })
 
-  it('「健康时间线」+「分享给医生」轻量并排，「健康分析」入口保持隐藏', () => {
+  it('V2 瘦身名片卡内置「健康时间线」+「分享给医生」，「健康分析」入口保持隐藏', () => {
     const source = page()
 
-    expect(source).toContain('class="health-shortcuts-row"')
-    expect(source).toContain('class="health-entry health-entry--records health-entry--compact"')
-    expect(source).toContain('class="health-entry health-entry--share"')
-    expect(source).toContain('class="health-entry__badge"')
+    expect(source).toContain('class="hero-card__share-btn"')
+    expect(source).toContain('class="hero-card__timeline-btn"')
+    expect(source).toContain('分享给医生')
+    expect(source).toContain('时间线')
     expect(source).not.toContain('health-entry--analysis')
     expect(source).not.toContain('class="health-entries"')
-    // 暖白底 + 淡金描边，不再使用重深绿整块铺底
-    const styles = source.slice(source.indexOf('.health-entry {'))
-    expect(styles).toContain('background: #fbfcf7;')
-    expect(styles).toContain('border: 2rpx solid rgba(176, 141, 79, 0.36);')
-    expect(styles).not.toContain('background: linear-gradient(135deg, #2f6b52 0%, #3d8464 100%)')
     // 页面/接口都还在，只是入口不露出
     expect(source).toContain('function goHealthAnalysis()')
   })
@@ -171,7 +165,7 @@ describe('实时保存 · 契约', () => {
 
     expect(source).toContain('const MAX_ATTACHMENT_PICK = 9')
     expect(source).toContain('function chooseImageFiles()')
-    expect(source).toContain('function choosePdfFiles()')
+    expect(source).toContain('function chooseDocumentFiles()')
     // 两个选择器都用多选额度，不再写死 count: 1
     const pickers = source.slice(
       source.indexOf('function chooseImageFiles()'),

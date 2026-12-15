@@ -75,7 +75,11 @@ import {
 } from '../../application/ingredient-tag/ingredient-tag.service';
 import type { DogBreedRepository } from '../../domain/dog/dog-breed.repository';
 import { OrderStatus } from '../../domain';
-import { CancelOrderDto } from '../dto/orders/cancel-order.dto';
+import {
+  AdminCancelOrderDto,
+  CancelOrderDto,
+} from '../dto/orders/cancel-order.dto';
+import { WechatPaymentService } from '../../application/payment/wechat-payment.service';
 import { shouldEnforceWaybill } from '../../application/shipping/waybill-lock';
 import {
   AdminOrderDto,
@@ -83,7 +87,10 @@ import {
 } from '../dto/orders/order-response.dto';
 import type { OrderItemDto } from '../dto/orders/order-response.dto';
 import { buildCookingAdviceForOrder } from '../../application/cooking/cooking-time';
-import { InvalidStateTransitionError } from '../../domain/common/errors';
+import {
+  InvalidStateTransitionError,
+  ValidationError,
+} from '../../domain/common/errors';
 import { UpdateOrderAdminRemarkDto } from '../dto/orders/admin-order-operations.dto';
 import { RegisterOfflineRefundDto } from '../dto/orders/register-offline-refund.dto';
 import {
@@ -155,6 +162,7 @@ export class AdminController {
     private readonly orderProcurementDisclosureService?: OrderProcurementDisclosureService,
     private readonly orderShipmentService?: OrderShipmentService,
     private readonly orderOfflineRefundService?: OrderOfflineRefundService,
+    private readonly wechatPaymentService?: WechatPaymentService,
   ) {}
 
   private mapNutritionFoodMappings(mappings?: any[]) {
@@ -1352,74 +1360,57 @@ export class AdminController {
   }
 
   // ==========================================
-  // Phase 8.16: Order Cancellation Endpoint
+  // Phase 8.16 & 2026-12-15: Unified Admin Order Cancellation Endpoints
   // ==========================================
 
-  @Post('orders/:orderId/cancel')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Cancel order (Phase 8.16)' })
+  @Get('orders/:orderId/cancel-preview')
+  @UseGuards(AuthGuard, AdminGuard)
+  @ApiOperation({ summary: '管理员取消订单预检（返回可取消状态、场景与应退金额）' })
   @ApiParam({ name: 'orderId', description: 'Order ID' })
-  @ApiBody({ type: CancelOrderDto })
+  async getOrderCancelPreview(@Param('orderId') orderId: string) {
+    try {
+      const preview = await this.orderService.getAdminCancelPreview(orderId);
+      return ApiResponseDto.success(preview);
+    } catch (error: any) {
+      if (error instanceof NotFoundException) {
+        return ApiResponseDto.error(404, error.message);
+      }
+      if (error instanceof BadRequestException) {
+        return ApiResponseDto.error(400, error.message);
+      }
+      throw error;
+    }
+  }
+
+  @Post('orders/:orderId/cancel')
+  @UseGuards(AuthGuard, AdminGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: '管理员统一取消订单（含退款联动与防误操作校验）' })
+  @ApiParam({ name: 'orderId', description: 'Order ID' })
+  @ApiBody({ type: AdminCancelOrderDto })
   @ApiResponse({
     status: 200,
-    description: 'Order cancelled successfully',
-    type: OrderDto,
+    description: 'Order cancelled or WeChat refund initiated',
   })
   @ApiResponse({ status: 400, description: 'Invalid request or order status' })
   @ApiResponse({ status: 404, description: 'Order not found' })
   async cancelOrder(
     @Param('orderId') orderId: string,
-    @Body() cancelOrderDto: CancelOrderDto,
-  ): Promise<ApiResponseDto<OrderDto> | ApiResponseDto<null>> {
+    @Body() cancelOrderDto: AdminCancelOrderDto,
+    @CurrentUser() user: RequestUser,
+  ) {
     try {
-      const order = await this.orderService.cancelOrder(
+      const result = await this.orderService.adminCancelOrder(
         orderId,
-        cancelOrderDto.reason,
-        'admin',
-        null, // Phase 8.18: Admin ID not available in current implementation
+        cancelOrderDto,
+        user?.userId,
+        {
+          wechatRefundFn: this.wechatPaymentService
+            ? (input) => this.wechatPaymentService!.createRefund(input)
+            : undefined,
+        },
       );
-
-      // Map to DTO (simplified - in production would use proper mapper)
-      const orderDto: OrderDto = {
-        id: order.id,
-        customerId: order.customerId,
-        dogId: order.dogId,
-        addressId: order.addressId,
-        status: order.status,
-        type: order.type,
-        targetProductionDate: order.targetProductionDate
-          ? order.targetProductionDate.toISOString()
-          : null,
-        totalAmount: order.totalAmount ?? order.amountTotal,
-        amountProduct: order.amountProduct,
-        amountShipping: order.amountShipping,
-        amountTotal: order.amountTotal,
-        items: await Promise.all(
-          order.items.map((item) => this.mapAdminOrderItem(item)),
-        ),
-        pricingBreakdown: order.pricingBreakdownSnapshot
-          ? {
-              costIngredients: order.pricingBreakdownSnapshot.costIngredients,
-              costPackaging: order.pricingBreakdownSnapshot.costPackaging,
-              costLabor: order.pricingBreakdownSnapshot.costLabor,
-              costOverhead: order.pricingBreakdownSnapshot.costOverhead,
-              totalProductCost: order.pricingBreakdownSnapshot.totalProductCost,
-              productPrice: order.pricingBreakdownSnapshot.productPrice,
-              shippingFee: order.pricingBreakdownSnapshot.shippingFee,
-              totalPrice: order.pricingBreakdownSnapshot.totalPrice,
-            }
-          : undefined,
-        trackingNumber: order.trackingNumber ?? null,
-        carrierCode: order.carrierCode ?? null,
-        shippedAt: order.shippedAt ? order.shippedAt.toISOString() : null,
-        completedAt: order.completedAt ? order.completedAt.toISOString() : null,
-        cancelledAt: order.cancelledAt ? order.cancelledAt.toISOString() : null,
-        cancellationReason: order.cancellationReason ?? null,
-        cancelledBy: order.cancelledBy ?? null,
-        createdAt: order.createdAt.toISOString(),
-      };
-
-      return ApiResponseDto.success(orderDto);
+      return ApiResponseDto.success(result);
     } catch (error: any) {
       if (error instanceof NotFoundException) {
         return ApiResponseDto.error(404, error.message);
@@ -1428,6 +1419,9 @@ export class AdminController {
         return ApiResponseDto.error(400, error.message);
       }
       if (error instanceof InvalidStateTransitionError) {
+        return ApiResponseDto.error(400, error.message);
+      }
+      if (error instanceof ValidationError) {
         return ApiResponseDto.error(400, error.message);
       }
       throw error;

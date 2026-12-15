@@ -1427,4 +1427,62 @@ describe('AdminController', () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
   });
+
+  describe('admin order cancel-preview and unified cancel (Task 3)', () => {
+    it('protects cancel-preview and cancel endpoints with AdminGuard (blocks STAFF)', () => {
+      const { AdminGuard } = require('../../../src/interfaces/guards/role.guard');
+      const previewGuards = Reflect.getMetadata(
+        '__guards__',
+        AdminController.prototype.getOrderCancelPreview,
+      );
+      const cancelGuards = Reflect.getMetadata(
+        '__guards__',
+        AdminController.prototype.cancelOrder,
+      );
+      expect(previewGuards).toContain(AdminGuard);
+      expect(cancelGuards).toContain(AdminGuard);
+    });
+
+    it('passes real req.user.userId as actorId (never null) to orderService.adminCancelOrder', async () => {
+      const mockOrderService = {
+        adminCancelOrder: jest.fn().mockResolvedValue({
+          orderId: 'order-1',
+          outcome: 'CANCELLED',
+          status: 'CANCELLED',
+          refundedAmount: 0,
+          message: '订单已取消',
+        }),
+      };
+      const controller = new AdminController(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        mockOrderService as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+      );
+
+      const res = await controller.cancelOrder(
+        'order-1',
+        { reason: '下错狗狗' } as any,
+        { userId: 'admin-99', role: 'ADMIN' } as any,
+      );
+
+      expect(res.code).toBe(0);
+      expect(mockOrderService.adminCancelOrder).toHaveBeenCalledWith(
+        'order-1',
+        { reason: '下错狗狗' },
+        'admin-99',
+        expect.any(Object),
+      );
+    });
+  });
 });

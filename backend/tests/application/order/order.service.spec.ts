@@ -3027,4 +3027,268 @@ describe('OrderService - Phase 8.17: Payment Transaction Tracking', () => {
       ).rejects.toThrow(/退款.*处理中|禁止发货/);
     });
   });
+
+  describe('getAdminCancelPreview & adminCancelOrder (Task 3)', () => {
+    const buildOrder = (overrides: Partial<{
+      id: string;
+      status: OrderStatus;
+      type: OrderType;
+      amountTotal: number;
+      paymentMethod: string | null;
+      paymentStatus: string | null;
+      paidAt: Date | null;
+    }> = {}) => {
+      const o = new Order(
+        overrides.id ?? 'order-1',
+        'customer-1',
+        overrides.status ?? OrderStatus.PAID,
+        overrides.type ?? OrderType.FRESH_FOOD,
+        new Date('2026-12-15T00:00:00Z'),
+        null,
+        null,
+        overrides.amountTotal ?? 300,
+        0,
+        overrides.amountTotal ?? 300,
+        [
+          new OrderItem(
+            'item-1',
+            overrides.id ?? 'order-1',
+            'dog-1',
+            {} as any,
+            1000,
+            5,
+            200,
+            null,
+            overrides.amountTotal ?? 300,
+          ),
+        ],
+      );
+      o.paymentMethod = overrides.paymentMethod === undefined ? 'WECHAT_PAY' : overrides.paymentMethod;
+      o.paymentStatus = overrides.paymentStatus === undefined ? 'SUCCESS' : overrides.paymentStatus;
+      o.paidAt = overrides.paidAt === undefined ? new Date('2026-12-15T01:00:00Z') : overrides.paidAt;
+      return o;
+    };
+
+    const makePrismaMock = (overrides: Record<string, any> = {}) => ({
+      order: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'order-1',
+          status: OrderStatus.PAID,
+          type: OrderType.FRESH_FOOD,
+          amountTotal: 300,
+          paymentMethod: 'OFFLINE_WECHAT',
+          paymentStatus: 'SUCCESS',
+          paidAt: new Date('2026-12-15T01:00:00Z'),
+          payerAccount: 'PERSONAL_WECHAT',
+        }),
+        update: jest.fn().mockResolvedValue({ id: 'order-1', status: OrderStatus.CANCELLED }),
+      },
+      orderRefundRecord: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      orderOfflineRefund: {
+        findMany: jest.fn().mockResolvedValue([]),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
+        create: jest.fn().mockResolvedValue({ id: 'off-ref-1' }),
+      },
+      purchaseList: {
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      inventoryAllocation: {
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      orderStatusHistory: {
+        create: jest.fn().mockResolvedValue({ id: 'hist-1' }),
+      },
+      orderOperationLog: {
+        create: jest.fn().mockResolvedValue({ id: 'log-1' }),
+      },
+      $transaction: jest.fn(async (cb: any) => cb(prismaMock)),
+      ...overrides,
+    });
+    let prismaMock: any;
+
+    beforeEach(() => {
+      prismaMock = makePrismaMock();
+      (service as any).prisma = prismaMock;
+      (service as any).tastingRecipeBagStockService = {
+        releaseForOrder: jest.fn().mockResolvedValue({ releasedBags: 3 }),
+      };
+    });
+
+    it('Scenario 1: PENDING_PAYMENT or 0-yuan PAID cancels directly and releases TASTING_PACK stock', async () => {
+      const tastingOrder = buildOrder({
+        id: 'tasting-1',
+        status: OrderStatus.PENDING_PAYMENT,
+        type: OrderType.TASTING_PACK,
+        amountTotal: 99,
+        paidAt: null,
+        paymentStatus: null,
+      });
+      mockOrderRepository.findById.mockResolvedValue(tastingOrder);
+      mockOrderRepository.save.mockResolvedValue(tastingOrder);
+
+      const preview = await service.getAdminCancelPreview('tasting-1');
+      expect(preview.cancellable).toBe(true);
+      expect(preview.scenario).toBe('NO_REFUND');
+
+      const res = await service.adminCancelOrder(
+        'tasting-1',
+        { reason: '下错狗狗' },
+        'admin-1',
+      );
+      expect(res.outcome).toBe('CANCELLED');
+      expect((service as any).tastingRecipeBagStockService.releaseForOrder).toHaveBeenCalledWith(
+        expect.objectContaining({ orderId: 'tasting-1' }),
+      );
+    });
+
+    it('Scenario 2: PAID WeChat order calls wechatRefundFn with ADMIN_CANCEL and returns REFUND_PROCESSING when WeChat returns PROCESSING', async () => {
+      const order = buildOrder({ status: OrderStatus.PAID, paymentMethod: 'WECHAT_PAY', amountTotal: 300 });
+      mockOrderRepository.findById.mockResolvedValue(order);
+
+      const wechatRefundFn = jest.fn().mockResolvedValue({
+        status: 'PROCESSING',
+        orderStopped: false,
+      });
+
+      const res = await service.adminCancelOrder(
+        'order-1',
+        { reason: '下错狗狗' },
+        'admin-1',
+        { wechatRefundFn },
+      );
+
+      expect(wechatRefundFn).toHaveBeenCalledWith({
+        orderId: 'order-1',
+        amount: 300,
+        reason: '下错狗狗',
+        adminId: 'admin-1',
+        source: 'ADMIN_CANCEL',
+        cancelOrder: true,
+      });
+      expect(res.outcome).toBe('REFUND_PROCESSING');
+      expect(res.status).toBe(OrderStatus.PAID);
+    });
+
+    it('Scenario 2 block: PAID WeChat order with 1 prior successful partial WeChat refund is blocked with merchant-console message', async () => {
+      const order = buildOrder({ status: OrderStatus.PAID, paymentMethod: 'WECHAT_PAY', amountTotal: 300 });
+      mockOrderRepository.findById.mockResolvedValue(order);
+      prismaMock.orderRefundRecord.findMany.mockResolvedValue([
+        { success: true, status: 'SUCCESS', amount: 100 },
+      ]);
+
+      const preview = await service.getAdminCancelPreview('order-1');
+      expect(preview.cancellable).toBe(false);
+      expect(preview.scenario).toBe('BLOCKED');
+      expect(preview.blockReason).toContain('微信商户平台');
+      expect(preview.blockReason).toContain('200.00');
+    });
+
+    it('Scenario 2 block: PAID order with in-flight PENDING/PROCESSING refund is blocked', async () => {
+      const order = buildOrder({ status: OrderStatus.PAID, paymentMethod: 'WECHAT_PAY', amountTotal: 300 });
+      mockOrderRepository.findById.mockResolvedValue(order);
+      prismaMock.orderRefundRecord.findMany.mockResolvedValue([
+        { success: false, status: 'PROCESSING', amount: 300 },
+      ]);
+
+      const preview = await service.getAdminCancelPreview('order-1');
+      expect(preview.cancellable).toBe(false);
+      expect(preview.hasPendingRefund).toBe(true);
+      expect(preview.scenario).toBe('BLOCKED');
+    });
+
+    it('Scenario 3: PAID order already 100% refunded cancels directly without triggering new refund', async () => {
+      const order = buildOrder({ status: OrderStatus.PAID, paymentMethod: 'WECHAT_PAY', amountTotal: 300 });
+      mockOrderRepository.findById.mockResolvedValue(order);
+      mockOrderRepository.save.mockResolvedValue(order);
+      prismaMock.orderRefundRecord.findMany.mockResolvedValue([
+        { success: true, status: 'SUCCESS', amount: 300 },
+      ]);
+
+      const preview = await service.getAdminCancelPreview('order-1');
+      expect(preview.cancellable).toBe(true);
+      expect(preview.scenario).toBe('ALREADY_REFUNDED');
+
+      const wechatRefundFn = jest.fn();
+      const res = await service.adminCancelOrder(
+        'order-1',
+        { reason: '补录取消' },
+        'admin-1',
+        { wechatRefundFn },
+      );
+      expect(res.outcome).toBe('CANCELLED');
+      expect(wechatRefundFn).not.toHaveBeenCalled();
+    });
+
+    it('Scenario 4: PAID offline order writes exact remaining amount into OrderOfflineRefund + cancels + logs in single transaction', async () => {
+      const order = buildOrder({
+        status: OrderStatus.PAID,
+        paymentMethod: 'OFFLINE_WECHAT',
+        amountTotal: 300,
+      });
+      mockOrderRepository.findById.mockResolvedValue(order);
+      prismaMock.orderOfflineRefund.findMany.mockResolvedValue([{ amount: 50 }]);
+      prismaMock.orderOfflineRefund.aggregate.mockResolvedValue({ _sum: { amount: 50 } });
+
+      const preview = await service.getAdminCancelPreview('order-1');
+      expect(preview.cancellable).toBe(true);
+      expect(preview.scenario).toBe('OFFLINE_REFUND');
+      expect(preview.remainingRefundAmount).toBe(250);
+
+      const res = await service.adminCancelOrder(
+        'order-1',
+        {
+          reason: '下错狗狗',
+          offlineRefundMethod: 'WECHAT',
+          offlineRefundPayerAccount: 'PERSONAL_WECHAT',
+        },
+        'admin-1',
+      );
+      expect(res.outcome).toBe('CANCELLED');
+      expect(res.refundedAmount).toBe(250);
+      expect(prismaMock.$transaction).toHaveBeenCalled();
+      expect(prismaMock.orderOfflineRefund.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            orderId: 'order-1',
+            amount: 250,
+            method: 'WECHAT',
+            payerAccount: 'PERSONAL_WECHAT',
+            createdById: 'admin-1',
+          }),
+        }),
+      );
+      expect(prismaMock.order.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'order-1' },
+          data: expect.objectContaining({
+            status: OrderStatus.CANCELLED,
+            cancelledBy: 'admin',
+          }),
+        }),
+      );
+    });
+
+    it('Rejects PURCHASING / IN_PRODUCTION / FREEZING and PAID FRESH_FOOD already in ORDER_DEMAND purchase list', async () => {
+      for (const status of [
+        OrderStatus.PURCHASING,
+        OrderStatus.IN_PRODUCTION,
+        OrderStatus.FREEZING,
+      ]) {
+        mockOrderRepository.findById.mockResolvedValue(buildOrder({ status }));
+        const preview = await service.getAdminCancelPreview('order-1');
+        expect(preview.cancellable).toBe(false);
+        expect(preview.lockReason).toBeTruthy();
+      }
+
+      mockOrderRepository.findById.mockResolvedValue(
+        buildOrder({ status: OrderStatus.PAID, type: OrderType.FRESH_FOOD }),
+      );
+      prismaMock.purchaseList.findFirst.mockResolvedValue({ id: 'pl-1' });
+      const preview = await service.getAdminCancelPreview('order-1');
+      expect(preview.cancellable).toBe(false);
+      expect(preview.lockReason).toContain('采购');
+    });
+  });
 });

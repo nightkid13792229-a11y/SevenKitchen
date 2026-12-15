@@ -130,7 +130,14 @@ import {
   OFFLINE_PAYMENT_CHANNELS,
   type OfflinePaymentChannel,
 } from '../finance/finance-categories';
-import { normalizeFinanceAccount } from '../finance/finance-accounts';
+import {
+  normalizeFinanceAccount,
+  resolveFinanceAccount,
+} from '../finance/finance-accounts';
+import {
+  OrderOfflineRefundService,
+  type OfflineRefundMethod,
+} from './order-offline-refund.service';
 
 const MAX_ORDER_SEARCH_EXPANSION_TERMS = 8;
 
@@ -448,6 +455,8 @@ export class OrderService {
     private readonly tastingRecipeBagStockService?: TastingRecipeBagStockService,
     @Optional()
     private readonly tastingPackAutoProductionService?: TastingPackAutoProductionService,
+    @Optional()
+    private readonly orderOfflineRefundService?: OrderOfflineRefundService,
   ) {}
 
   /**
@@ -4322,33 +4331,19 @@ export class OrderService {
       );
     }
 
-    const [purchaseList, activeAllocation, refundRecords, offlineRefunds] =
-      await Promise.all([
-        this.prisma.purchaseList?.findFirst?.({
-          where: {
-            kind: 'ORDER_DEMAND',
-            sourceOrderIds: { has: orderId },
-          },
-          select: { id: true },
-        }),
-        this.prisma.inventoryAllocation?.findFirst?.({
-          where: {
-            sourceType: 'PRODUCTION',
-            status: 'ACTIVE',
-            sourceOrderIds: { has: orderId },
-          },
-          select: { id: true },
-        }),
-        this.prisma.orderRefundRecord?.findMany?.({
-          where: { orderId },
-          select: { success: true, status: true, amount: true },
-        }),
-        this.prisma.orderOfflineRefund?.findMany?.({
-          where: { orderId, voidedAt: null },
-          select: { amount: true },
-        }),
-      ]);
-    if (purchaseList || activeAllocation) {
+    const { enteredPurchasing } =
+      await this.checkFreshFoodEnteredPurchasing(orderId);
+    const [refundRecords, offlineRefunds] = await Promise.all([
+      this.prisma.orderRefundRecord?.findMany?.({
+        where: { orderId },
+        select: { success: true, status: true, amount: true },
+      }),
+      this.prisma.orderOfflineRefund?.findMany?.({
+        where: { orderId, voidedAt: null },
+        select: { amount: true },
+      }),
+    ]);
+    if (enteredPurchasing) {
       throw new BadRequestException(
         '订单已开始采购，无法自助取消，请联系客服',
       );
@@ -4387,6 +4382,527 @@ export class OrderService {
     }
 
     return order;
+  }
+
+  /**
+   * 复核普通鲜食 PAID 订单是否已拉入采购单（ORDER_DEMAND）或活跃生产占货（PRODUCTION / ACTIVE）。
+   */
+  async checkFreshFoodEnteredPurchasing(
+    orderId: string,
+    tx?: Pick<PrismaService, 'purchaseList' | 'inventoryAllocation'>,
+  ): Promise<{ enteredPurchasing: boolean }> {
+    const db = tx ?? this.prisma;
+    const [purchaseList, activeAllocation] = await Promise.all([
+      db?.purchaseList?.findFirst?.({
+        where: {
+          kind: 'ORDER_DEMAND',
+          sourceOrderIds: { has: orderId },
+        },
+        select: { id: true },
+      }),
+      db?.inventoryAllocation?.findFirst?.({
+        where: {
+          sourceType: 'PRODUCTION',
+          status: 'ACTIVE',
+          sourceOrderIds: { has: orderId },
+        },
+        select: { id: true },
+      }),
+    ]);
+    return { enteredPurchasing: Boolean(purchaseList || activeAllocation) };
+  }
+
+  private resolveDefaultOfflineRefundMethod(
+    paymentMethod?: string | null,
+  ): OfflineRefundMethod {
+    switch (paymentMethod) {
+      case 'OFFLINE_ALIPAY':
+        return 'ALIPAY';
+      case 'OFFLINE_CASH':
+        return 'CASH';
+      case 'OFFLINE_BANK':
+        return 'BANK';
+      case 'OFFLINE_OTHER':
+        return 'OTHER';
+      default:
+        return 'WECHAT';
+    }
+  }
+
+  /**
+   * 管理员取消订单预检（2026-12-15 统一订单状态机）：
+   * 明确当前订单是否可取消、锁死原因、属于 4 种退款联动场景的哪一种及剩余应退金额。
+   */
+  async getAdminCancelPreview(orderId: string): Promise<{
+    cancellable: boolean;
+    lockReason: string | null;
+    scenario:
+      | 'NO_REFUND'
+      | 'WECHAT_REFUND'
+      | 'ALREADY_REFUNDED'
+      | 'OFFLINE_REFUND'
+      | 'BLOCKED';
+    paidAmount: number;
+    refundedAmount: number;
+    remainingRefundAmount: number;
+    hasPendingRefund: boolean;
+    blockReason: string | null;
+    defaultRefundMethod: OfflineRefundMethod | null;
+    defaultPayerAccount: string | null;
+  }> {
+    const order = await this.orderRepository.findById(orderId);
+    if (!order) {
+      throw new NotFoundException(`Order not found: ${orderId}`);
+    }
+
+    const [orderMeta, refundRecords, offlineRefunds] = await Promise.all([
+      this.prisma?.order?.findUnique?.({
+        where: { id: orderId },
+        select: { payerAccount: true },
+      }),
+      this.prisma?.orderRefundRecord?.findMany?.({
+        where: { orderId },
+        select: { success: true, status: true, amount: true },
+      }) ?? [],
+      this.prisma?.orderOfflineRefund?.findMany?.({
+        where: { orderId, voidedAt: null },
+        select: { amount: true },
+      }) ?? [],
+    ]);
+
+    const isPaid =
+      order.status !== OrderStatus.INIT &&
+      order.status !== OrderStatus.PENDING_PAYMENT &&
+      (Boolean(order.paidAt) ||
+        order.paymentStatus === 'SUCCESS' ||
+        order.status === OrderStatus.PAID);
+    const paidAmount = isPaid
+      ? this.roundMoney(this.toNumber(order.amountTotal))
+      : 0;
+    const settledOnline = refundRecords
+      .filter((r) => r?.success === true)
+      .reduce((sum, r) => sum + Math.abs(this.toNumber(r?.amount)), 0);
+    const hasSuccessOnline = refundRecords.some((r) => r?.success === true);
+    const hasPendingRefund = refundRecords.some((r) =>
+      ['PENDING', 'PROCESSING'].includes(String(r?.status || '').toUpperCase()),
+    );
+    const settledOffline = offlineRefunds.reduce(
+      (sum, r) => sum + Math.abs(this.toNumber(r?.amount)),
+      0,
+    );
+    const refundedAmount = this.roundMoney(settledOnline + settledOffline);
+    const remainingRefundAmount = this.roundMoney(
+      Math.max(0, paidAmount - refundedAmount),
+    );
+
+    const buildBlocked = (lockReason: string | null, blockReason: string) => ({
+      cancellable: false,
+      lockReason,
+      scenario: 'BLOCKED' as const,
+      paidAmount,
+      refundedAmount,
+      remainingRefundAmount,
+      hasPendingRefund,
+      blockReason,
+      defaultRefundMethod: null,
+      defaultPayerAccount: null,
+    });
+
+    if (order.status === OrderStatus.CANCELLED) {
+      return buildBlocked('订单已取消', '订单已取消，无需重复操作');
+    }
+    if (order.status === OrderStatus.AFTERSALE) {
+      return buildBlocked(
+        '订单当前处于售后处理中，请走售后审批流程收口',
+        '订单当前处于售后处理中，请走售后审批流程收口',
+      );
+    }
+    if (
+      order.status === OrderStatus.PURCHASING ||
+      order.status === OrderStatus.IN_PRODUCTION ||
+      order.status === OrderStatus.FREEZING
+    ) {
+      const msg =
+        '订单已进入采购/生产流程，不可直接取消；如需退差价请使用退款功能，整单全额退款停单请走售后审批';
+      return buildBlocked(msg, msg);
+    }
+    if (
+      order.status === OrderStatus.SHIPPED ||
+      order.status === OrderStatus.COMPLETED
+    ) {
+      const msg =
+        '订单已发货或已完成，不可直接取消；如需退款请走售后或底部退款登记';
+      return buildBlocked(msg, msg);
+    }
+
+    if (
+      order.status === OrderStatus.PAID &&
+      order.type === OrderType.FRESH_FOOD
+    ) {
+      const { enteredPurchasing } =
+        await this.checkFreshFoodEnteredPurchasing(orderId);
+      if (enteredPurchasing) {
+        const msg = '订单已拉入采购单或生产库存占用，不可直接取消';
+        return buildBlocked(msg, msg);
+      }
+    }
+
+    if (hasPendingRefund) {
+      return buildBlocked(
+        null,
+        '该订单已有微信退款正在处理中，退款到账后系统将自动取消订单',
+      );
+    }
+
+    if (
+      order.status === OrderStatus.INIT ||
+      order.status === OrderStatus.PENDING_PAYMENT ||
+      paidAmount <= 0
+    ) {
+      return {
+        cancellable: true,
+        lockReason: null,
+        scenario: 'NO_REFUND',
+        paidAmount,
+        refundedAmount,
+        remainingRefundAmount: 0,
+        hasPendingRefund: false,
+        blockReason: null,
+        defaultRefundMethod: null,
+        defaultPayerAccount: null,
+      };
+    }
+
+    if (remainingRefundAmount <= 0.005) {
+      return {
+        cancellable: true,
+        lockReason: null,
+        scenario: 'ALREADY_REFUNDED',
+        paidAmount,
+        refundedAmount,
+        remainingRefundAmount: 0,
+        hasPendingRefund: false,
+        blockReason: null,
+        defaultRefundMethod: null,
+        defaultPayerAccount: null,
+      };
+    }
+
+    if (order.paymentMethod === 'WECHAT_PAY') {
+      if (hasSuccessOnline) {
+        return buildBlocked(
+          null,
+          `当前每单仅支持自动发起一次微信原路退款，请先到微信商户平台退完剩余 ¥${remainingRefundAmount.toFixed(2)} 后再处理`,
+        );
+      }
+      return {
+        cancellable: true,
+        lockReason: null,
+        scenario: 'WECHAT_REFUND',
+        paidAmount,
+        refundedAmount,
+        remainingRefundAmount,
+        hasPendingRefund: false,
+        blockReason: null,
+        defaultRefundMethod: null,
+        defaultPayerAccount: null,
+      };
+    }
+
+    return {
+      cancellable: true,
+      lockReason: null,
+      scenario: 'OFFLINE_REFUND',
+      paidAmount,
+      refundedAmount,
+      remainingRefundAmount,
+      hasPendingRefund: false,
+      blockReason: null,
+      defaultRefundMethod: this.resolveDefaultOfflineRefundMethod(
+        order.paymentMethod,
+      ),
+      defaultPayerAccount: resolveFinanceAccount(
+        orderMeta?.payerAccount ?? null,
+      ),
+    };
+  }
+
+  /**
+   * 管理员统一取消订单（2026-12-15）：
+   * 按支付方式与历史退款自动分流四场景，确保钱单一致、回调为准、操作人留痕。
+   */
+  async adminCancelOrder(
+    orderId: string,
+    dto: {
+      reason: string;
+      offlineRefundMethod?: OfflineRefundMethod;
+      offlineRefundPayerAccount?: string;
+    },
+    actorId: string,
+    options?: {
+      wechatRefundFn?: (input: {
+        orderId: string;
+        amount: number;
+        reason: string;
+        adminId: string;
+        source: 'ADMIN_CANCEL';
+        cancelOrder: boolean;
+      }) => Promise<{ status?: string; orderStopped?: boolean }>;
+    },
+  ): Promise<{
+    orderId: string;
+    outcome: 'CANCELLED' | 'REFUND_PROCESSING';
+    status: OrderStatus;
+    refundedAmount: number;
+    message: string;
+  }> {
+    const cleanReason = String(dto?.reason ?? '').trim();
+    if (!cleanReason) {
+      throw new BadRequestException('请填写取消原因');
+    }
+    if (cleanReason.length > 200) {
+      throw new BadRequestException('取消原因不能超过 200 字');
+    }
+    const cleanActorId = String(actorId ?? '').trim();
+    if (!cleanActorId) {
+      throw new BadRequestException('缺少管理员操作人信息');
+    }
+
+    const preview = await this.getAdminCancelPreview(orderId);
+    if (!preview.cancellable) {
+      throw new BadRequestException(
+        preview.blockReason || preview.lockReason || '当前订单状态不可取消',
+      );
+    }
+
+    if (
+      preview.scenario === 'NO_REFUND' ||
+      preview.scenario === 'ALREADY_REFUNDED'
+    ) {
+      await this.cancelOrder(orderId, cleanReason, 'admin', cleanActorId);
+      await this.prisma?.orderOperationLog
+        ?.create?.({
+          data: {
+            orderId,
+            action: 'ADMIN_CANCEL',
+            operatorId: cleanActorId,
+            reason: cleanReason,
+            beforeAmount: preview.paidAmount,
+            afterAmount: Math.max(0, preview.paidAmount - preview.refundedAmount),
+          },
+        })
+        .catch((err) =>
+          this.logger.warn(
+            `[AdminCancel] Failed to write OrderOperationLog for ${orderId}: ${err?.message ?? err}`,
+          ),
+        );
+      return {
+        orderId,
+        outcome: 'CANCELLED',
+        status: OrderStatus.CANCELLED,
+        refundedAmount: 0,
+        message:
+          preview.scenario === 'ALREADY_REFUNDED'
+            ? '该单款项已全额退回，已完成订单取消'
+            : '订单已取消',
+      };
+    }
+
+    if (preview.scenario === 'WECHAT_REFUND') {
+      if (!options?.wechatRefundFn) {
+        throw new BadRequestException('微信退款服务未就绪，请稍后重试');
+      }
+      const refundResult = await options.wechatRefundFn({
+        orderId,
+        amount: preview.remainingRefundAmount,
+        reason: cleanReason,
+        adminId: cleanActorId,
+        source: 'ADMIN_CANCEL',
+        cancelOrder: true,
+      });
+
+      await this.prisma?.orderOperationLog
+        ?.create?.({
+          data: {
+            orderId,
+            action: 'ADMIN_CANCEL',
+            operatorId: cleanActorId,
+            reason: cleanReason,
+            beforeAmount: preview.paidAmount,
+            afterAmount: 0,
+          },
+        })
+        .catch((err) =>
+          this.logger.warn(
+            `[AdminCancel] Failed to write OrderOperationLog for ${orderId}: ${err?.message ?? err}`,
+          ),
+        );
+
+      const isSuccess =
+        String(refundResult?.status || '').toUpperCase() === 'SUCCESS' &&
+        refundResult?.orderStopped === true;
+      if (isSuccess) {
+        return {
+          orderId,
+          outcome: 'CANCELLED',
+          status: OrderStatus.CANCELLED,
+          refundedAmount: preview.remainingRefundAmount,
+          message: '微信原路退款成功，订单已取消',
+        };
+      }
+      return {
+        orderId,
+        outcome: 'REFUND_PROCESSING',
+        status: OrderStatus.PAID,
+        refundedAmount: 0,
+        message: '已提交微信退款，到账后订单将自动取消',
+      };
+    }
+
+    // Scenario 4: OFFLINE_REFUND — single atomic transaction (3A: exact remaining balance)
+    const method = dto.offlineRefundMethod;
+    if (
+      !method ||
+      !['WECHAT', 'ALIPAY', 'BANK', 'CASH', 'OTHER'].includes(method)
+    ) {
+      throw new BadRequestException(
+        '线下收款订单取消必须选择退款方式（微信转账 / 支付宝 / 银行卡 / 现金 / 其他）',
+      );
+    }
+    const rawAccount = String(dto.offlineRefundPayerAccount ?? '').trim();
+    const payerAccount = rawAccount
+      ? normalizeFinanceAccount(rawAccount)
+      : (preview.defaultPayerAccount ?? 'PERSONAL_WECHAT');
+
+    const orderEntity = await this.orderRepository.findById(orderId);
+    if (!orderEntity) {
+      throw new NotFoundException(`Order not found: ${orderId}`);
+    }
+
+    const refundedAtKey = TimezoneUtil.shanghaiDateKey(new Date());
+    const refundAmount = await this.prisma.$transaction(async (tx) => {
+      const freshOrder = await tx.order.findUnique({
+        where: { id: orderId },
+        select: {
+          id: true,
+          status: true,
+          type: true,
+          amountTotal: true,
+          paidAt: true,
+          paymentMethod: true,
+          payerAccount: true,
+        },
+      });
+      if (!freshOrder || freshOrder.status !== OrderStatus.PAID) {
+        throw new BadRequestException('订单状态已变更，当前不可取消');
+      }
+      if (freshOrder.type === OrderType.FRESH_FOOD) {
+        const { enteredPurchasing } =
+          await this.checkFreshFoodEnteredPurchasing(orderId, tx as any);
+        if (enteredPurchasing) {
+          throw new BadRequestException(
+            '订单已拉入采购单或生产库存占用，不可直接取消',
+          );
+        }
+      }
+
+      const agg = await tx.orderOfflineRefund.aggregate({
+        where: { orderId, voidedAt: null },
+        _sum: { amount: true },
+      });
+      const alreadyRefunded = Math.abs(this.toNumber(agg?._sum?.amount ?? 0));
+      const orderTotal = this.roundMoney(this.toNumber(freshOrder.amountTotal));
+      const remaining = this.roundMoney(
+        Math.max(0, orderTotal - alreadyRefunded),
+      );
+      if (remaining <= 0.005) {
+        throw new BadRequestException('该订单款项已退完，请刷新后重试');
+      }
+
+      const refundNote = `管理员取消订单并全额线下退款：${cleanReason}`.slice(
+        0,
+        200,
+      );
+      if (this.orderOfflineRefundService) {
+        await this.orderOfflineRefundService.registerInTx(
+          tx,
+          cleanActorId,
+          freshOrder,
+          {
+            amount: remaining,
+            refundedAt: refundedAtKey,
+            method,
+            payerAccount,
+            note: refundNote,
+          },
+          { allowFullForCancel: true },
+        );
+      } else {
+        await tx.orderOfflineRefund.create({
+          data: {
+            orderId,
+            amount: remaining,
+            refundedAt: TimezoneUtil.parseDateOnly(refundedAtKey),
+            method,
+            payerAccount,
+            note: refundNote,
+            proofKeys: [],
+            createdById: cleanActorId,
+          },
+        });
+      }
+
+      const now = new Date();
+      await tx.order.update({
+        where: { id: orderId },
+        data: {
+          status: OrderStatus.CANCELLED,
+          cancelledAt: now,
+          cancellationReason: cleanReason,
+          cancelledBy: 'admin',
+        },
+      });
+
+      await tx.orderStatusHistory?.create?.({
+        data: {
+          orderId,
+          fromStatus: OrderStatus.PAID,
+          toStatus: OrderStatus.CANCELLED,
+          actor: 'admin',
+          actorId: cleanActorId,
+          metadata: {
+            reason: cleanReason,
+            cancelledBy: 'admin',
+            offlineRefundAmount: remaining,
+            offlineRefundMethod: method,
+            offlineRefundPayerAccount: payerAccount,
+          },
+        },
+      });
+
+      await tx.orderOperationLog?.create?.({
+        data: {
+          orderId,
+          action: 'ADMIN_CANCEL',
+          operatorId: cleanActorId,
+          reason: cleanReason,
+          beforeAmount: orderTotal,
+          afterAmount: 0,
+        },
+      });
+
+      return remaining;
+    });
+
+    await this.releaseTastingPackStockIfNeeded(orderEntity, cleanReason);
+
+    return {
+      orderId,
+      outcome: 'CANCELLED',
+      status: OrderStatus.CANCELLED,
+      refundedAmount: refundAmount,
+      message: '已登记全额线下退款并取消订单',
+    };
   }
 
   /**

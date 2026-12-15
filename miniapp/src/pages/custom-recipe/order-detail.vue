@@ -379,7 +379,7 @@
           前端在判断业务。老后端不返回 renderable 时回退到原来的判断。
         -->
         <button
-          v-if="order.status === 'PENDING_PAYMENT' && cancelAction?.enabled"
+          v-if="(order.status === 'PENDING_PAYMENT' || (order.status === 'PAID' && order.isSelfUse)) && cancelAction?.enabled"
           class="btn secondary"
           :loading="cancelling"
           :disabled="cancelling || paying || !cancelAction.enabled"
@@ -1276,15 +1276,19 @@ const cancelling = ref(false);
 const cancelOrder = async () => {
   if (cancelling.value || paying.value) return;
 
-  const paid = order.value.status === 'PAID';
+  const isSelfUse = Boolean(order.value.isSelfUse);
+  const paidWithRefund = order.value.status === 'PAID' && !isSelfUse;
+  const modalContent =
+    cancelAction.value?.confirmText ||
+    (paidWithRefund
+      ? '取消后定制费会全额原路退回微信，到账时间以微信为准。'
+      : '取消后这一天的名额会释放，你可以重新下单。');
 
   const confirmed = await new Promise<boolean>((resolve) => {
     uni.showModal({
-      title: paid ? '取消并退款？' : '取消订单？',
-      content: paid
-        ? '取消后定制费会全额原路退回微信，到账时间以微信为准。'
-        : '取消后这一天的名额会释放，你可以重新下单。',
-      confirmText: paid ? '取消并退款' : '确认取消',
+      title: paidWithRefund ? '取消并退款？' : '取消订单？',
+      content: modalContent,
+      confirmText: paidWithRefund ? '取消并退款' : '确认取消',
       cancelText: '再想想',
       success: (res) => resolve(Boolean(res.confirm)),
       fail: () => resolve(false),
@@ -1294,7 +1298,7 @@ const cancelOrder = async () => {
   if (!confirmed) return;
 
   cancelling.value = true;
-  uni.showLoading({ title: paid ? '退款中...' : '取消中...' });
+  uni.showLoading({ title: paidWithRefund ? '退款中...' : '取消中...' });
 
   try {
     const result = await cancelOrderRequest(orderId.value);
@@ -1329,7 +1333,7 @@ const cancelOrder = async () => {
       uni.showToast({ title: '已取消，退款已原路退回', icon: 'none' });
     } else {
       uni.showToast({
-        title: paid ? '已取消，退款已发起' : '已取消',
+        title: paidWithRefund ? '已取消，退款已发起' : '已取消',
         icon: 'none',
       });
     }

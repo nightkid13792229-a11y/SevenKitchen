@@ -636,4 +636,22 @@ describe('staff order detail · 退款与停单', () => {
     expect(detailSource).toContain('内部自用免邮寄，无需收货地址');
     expect(detailSource).toContain('v-else-if="!order.isSelfUse" class="address-lock-hint"');
   });
+
+  it('Audit #5, #13 & #15: 确认收款按 isAdminUser 门控，退款中/自用单禁发，退款处理中横幅对 STAFF 可见，自用单隐藏成品调整，取消抽屉含 OTHER 芯片', () => {
+    expect(detailSource).toContain(
+      "return isAdminUser.value && order.value && order.value.status === 'PENDING_PAYMENT'",
+    );
+    expect(detailSource).toContain('if (isOrderRefundProcessing.value || o.isSelfUse) return false');
+    expect(detailSource).toContain(
+      'v-if="order && order.status !== \'CANCELLED\' && isOrderRefundProcessing"',
+    );
+    expect(detailSource).toContain('退款处理中 · 到账后自动取消（期间禁止发货）');
+    expect(detailSource).toContain('if (Boolean(order.value.isSelfUse)) return false');
+
+    const drawerSource = readFileSync(
+      resolve(__dirname, '../components/order/AdminCancelOrderDrawer.vue'),
+      'utf8',
+    );
+    expect(drawerSource).toContain("{ value: 'OTHER', label: '其他方式' }");
+  });
 });

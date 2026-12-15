@@ -68,4 +68,17 @@ describe('Task 8: staff custom recipe detail page', () => {
     expect(page).not.toMatch(/\b(PENDING_PAYMENT|IN_PROGRESS|DELIVERED)\s*:\s*['"`{]/)
     expect(page).not.toMatch(/\b(MAINTAIN|GAIN_WEIGHT|LOSE_WEIGHT)\s*:\s*['"`{]/)
   })
+
+  it('Audit #9: 修复售后描述、选项字典目标文案、renderable状态、禁用类修饰符、自用badge基础样式与多份已交付食谱兜底', () => {
+    const page = readFileSync(detailPath, 'utf8')
+    const api = readFileSync(apiPath, 'utf8')
+    expect(page).toContain("item.description || item.reason || '售后处理中'")
+    expect(api).toContain('statusLabel?: string | null')
+    expect(page).toContain('useOptionSet(CUSTOM_RECIPE_GOAL_SET)')
+    expect(page).toContain('order.value?.renderable?.status?.label')
+    expect(page).toContain('.primary-btn--disabled')
+    expect(page).not.toContain('.primary-btn[disabled]')
+    expect(page).toContain('.badge {')
+    expect(page).toContain('order.value?.deliveredRecipes?.[0]?.recipeBizId')
+  })
 })

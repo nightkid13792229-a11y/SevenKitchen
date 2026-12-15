@@ -56,6 +56,7 @@
         <button
           v-if="order.status === 'PENDING_PAYMENT'"
           class="primary-btn"
+          :class="{ 'primary-btn--disabled': submitting }"
           :disabled="submitting"
           @tap="openConfirmPayDrawer"
         >
@@ -64,6 +65,7 @@
         <button
           v-if="order.status === 'PAID'"
           class="primary-btn"
+          :class="{ 'primary-btn--disabled': submitting || isRefundProcessing }"
           :disabled="submitting || isRefundProcessing"
           @tap="handleStartMaking"
         >
@@ -88,7 +90,7 @@
         </view>
         <view class="quick-links">
           <text v-if="order.dog?.id" class="quick-link" @tap="openDogProfile">查看狗狗档案 ›</text>
-          <text v-if="order.recipe?.recipeId" class="quick-link" @tap="openDeliveredRecipe">
+          <text v-if="deliveredRecipeBizId" class="quick-link" @tap="openDeliveredRecipe">
             查看已交付食谱 ›
           </text>
         </view>
@@ -99,7 +101,7 @@
         <view class="card-title">定制需求与健康信息</view>
         <view class="info-row">
           <text class="info-label">定制目标</text>
-          <text class="info-val">{{ order.targetGoalLabel || order.targetGoal || '--' }}</text>
+          <text class="info-val">{{ displayTargetGoal }}</text>
         </view>
         <view class="info-row">
           <text class="info-label">过敏情况</text>
@@ -115,7 +117,7 @@
       <view v-if="openAftersales.length > 0" class="card">
         <view class="card-title">进行中售后（{{ openAftersales.length }}）</view>
         <view v-for="item in openAftersales" :key="item.id" class="aftersale-row">
-          <text class="aftersale-reason">{{ item.reason || '售后处理中' }}</text>
+          <text class="aftersale-reason">{{ item.description || item.reason || '售后处理中' }}</text>
         </view>
       </view>
 
@@ -195,7 +197,12 @@
         </view>
         <text class="form-label">收款账户</text>
         <AccountPicker v-model="confirmPayAccount" />
-        <button class="primary-btn" :disabled="submitting" @tap="submitConfirmPayment">
+        <button
+          class="primary-btn"
+          :class="{ 'primary-btn--disabled': submitting }"
+          :disabled="submitting"
+          @tap="submitConfirmPayment"
+        >
           {{ submitting ? '提交中...' : '确认收款' }}
         </button>
         <button class="ghost-btn" :disabled="submitting" @tap="confirmPayVisible = false">
@@ -237,7 +244,12 @@
           maxlength="200"
           placeholder="例如协商部分退款说明"
         />
-        <button class="primary-btn" :disabled="submitting" @tap="submitStandaloneRefund">
+        <button
+          class="primary-btn"
+          :class="{ 'primary-btn--disabled': submitting }"
+          :disabled="submitting"
+          @tap="submitStandaloneRefund"
+        >
           {{ submitting ? '提交中...' : '确认登记' }}
         </button>
         <button class="ghost-btn" :disabled="submitting" @tap="standaloneRefundVisible = false">
@@ -268,6 +280,7 @@ import AdminCancelOrderDrawer, {
   type AdminCancelPreview,
 } from '../../components/order/AdminCancelOrderDrawer.vue'
 import { getLastAccount } from '../../utils/finance-account'
+import { CUSTOM_RECIPE_GOAL_SET, useOptionSet } from '../../utils/option-set'
 import {
   staffCustomRecipeApi,
   type StaffCustomRecipeOfflineRefundList,
@@ -322,7 +335,25 @@ const standaloneMethod = ref<'WECHAT' | 'ALIPAY' | 'BANK' | 'CASH' | 'OTHER'>('W
 const standaloneAccount = ref<string>('PERSONAL_WECHAT')
 const standaloneNote = ref('')
 
+const goalSet = useOptionSet(CUSTOM_RECIPE_GOAL_SET)
+const { ensure: ensureGoalOptions, labelOf: goalLabel } = goalSet
+
+const displayTargetGoal = computed(() => {
+  if (order.value?.targetGoalLabel) return order.value.targetGoalLabel
+  const code = String(order.value?.targetGoal || '').trim()
+  if (!code) return '--'
+  return goalLabel(code) || code
+})
+
+const deliveredRecipeBizId = computed(
+  () =>
+    order.value?.recipe?.recipeId ||
+    order.value?.deliveredRecipes?.[0]?.recipeBizId ||
+    '',
+)
+
 const displayStatusLabel = computed(() => {
+  if (order.value?.renderable?.status?.label) return order.value.renderable.status.label
   if (order.value?.statusView?.label) return order.value.statusView.label
   const s = order.value?.status
   if (s === 'PENDING_PAYMENT') return '待付款'
@@ -688,7 +719,7 @@ function openDogProfile() {
 }
 
 function openDeliveredRecipe() {
-  const recipeId = order.value?.recipe?.recipeId
+  const recipeId = deliveredRecipeBizId.value
   if (!recipeId || !order.value?.orderId) return
   uni.navigateTo({
     url: `/pages/recipe-detail/index?id=${encodeURIComponent(recipeId)}&orderId=${encodeURIComponent(order.value.orderId)}`,
@@ -696,6 +727,7 @@ function openDeliveredRecipe() {
 }
 
 onLoad((options) => {
+  void ensureGoalOptions()
   orderId.value = String(options?.orderId || options?.id || '').trim()
   if (orderId.value) {
     void loadDetail()
@@ -948,7 +980,7 @@ onLoad((options) => {
   font-weight: 600;
 }
 
-.primary-btn[disabled] {
+.primary-btn--disabled {
   opacity: 0.5;
 }
 
@@ -1079,6 +1111,15 @@ onLoad((options) => {
   background: #1e3a2f;
   border-color: #1e3a2f;
   color: #fbfcf7;
+  font-weight: 600;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4rpx 14rpx;
+  border-radius: 8rpx;
+  font-size: 22rpx;
   font-weight: 600;
 }
 

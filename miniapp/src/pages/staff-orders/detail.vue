@@ -576,13 +576,23 @@
         </button>
       </view>
 
-      <!-- 危险操作：管理员取消订单 / 退款不该跟日常动作并排 -->
-      <view v-if="isAdminUser && order && order.status !== 'CANCELLED'" class="admin-danger-card">
-        <view v-if="isOrderRefundProcessing" class="refund-processing-notice">
-          <text>退款处理中 · 到账后自动取消</text>
+      <!-- 退款处理中硬锁提示（员工与管理员均可见，防止误发） -->
+      <view
+        v-if="order && order.status !== 'CANCELLED' && isOrderRefundProcessing"
+        class="admin-danger-card"
+      >
+        <view class="refund-processing-notice">
+          <text>退款处理中 · 到账后自动取消（期间禁止发货）</text>
         </view>
+      </view>
+
+      <!-- 危险操作：管理员取消订单 / 退款不该跟日常动作并排 -->
+      <view
+        v-if="isAdminUser && order && order.status !== 'CANCELLED' && !isOrderRefundProcessing"
+        class="admin-danger-card"
+      >
         <button
-          v-else-if="canAdminCancelOrder"
+          v-if="canAdminCancelOrder"
           class="admin-cancel-btn"
           :disabled="cancellingOrder"
           @tap="openAdminCancelDrawer"
@@ -1298,7 +1308,7 @@ const addressForm = ref({
 
 // 操作权限判断
 const canConfirmPayment = computed(() => {
-  return order.value && order.value.status === 'PENDING_PAYMENT'
+  return isAdminUser.value && order.value && order.value.status === 'PENDING_PAYMENT'
 })
 
 /**
@@ -1315,6 +1325,7 @@ const isTastingPack = computed(() => order.value?.type === 'TASTING_PACK')
 const canShip = computed(() => {
   const o = order.value
   if (!o) return false
+  if (isOrderRefundProcessing.value || o.isSelfUse) return false
   // 试吃装是现货：付款即可发货（后端 markAsShipped 同一口径）；
   // 普通鲜食仍要等急冻完成，不然会把还在生产的单发出去
   if (o.type === 'TASTING_PACK') return ['PAID', 'FREEZING'].includes(o.status)
@@ -1429,6 +1440,7 @@ const settlementSurplusG = computed(() => {
 const settlementAdjustmentVisible = computed(() => {
   const summary = financialSummary.value
   if (!summary || !order.value || order.value.status === 'CANCELLED') return false
+  if (Boolean(order.value.isSelfUse)) return false
   if (summary.settlementStatus !== 'SETTLED') return false
   return (
     settlementShortageG.value > 0 ||

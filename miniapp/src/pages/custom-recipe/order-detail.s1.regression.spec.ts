@@ -45,4 +45,12 @@ describe('定制订单详情 · S1 审计修复（2026-10-25）', () => {
     expect(page).toContain('内部自用');
     expect(page).toContain('!order.value.isSelfUse');
   });
+
+  it('Audit #7: PAID 自用单展示无退款「取消订单」入口并使用非退款文案', () => {
+    expect(page).toContain(
+      "(order.status === 'PENDING_PAYMENT' || (order.status === 'PAID' && order.isSelfUse)) && cancelAction?.enabled",
+    );
+    expect(page).toContain("const paidWithRefund = order.value.status === 'PAID' && !isSelfUse;");
+    expect(page).toContain('cancelAction.value?.confirmText');
+  });
 });

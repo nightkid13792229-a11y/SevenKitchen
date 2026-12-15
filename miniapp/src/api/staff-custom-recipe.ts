@@ -34,6 +34,13 @@ export interface StaffCustomRecipeOrderDetail {
     label?: string
     tone?: string
   } | null
+  renderable?: {
+    status?: {
+      code?: string
+      label?: string
+      tone?: string
+    } | null
+  } | null
   targetGoal?: string | null
   targetGoalLabel?: string | null
   needsHealthManagement?: boolean
@@ -77,9 +84,15 @@ export interface StaffCustomRecipeOrderDetail {
     recipeId?: string | null
     name?: string | null
   } | null
+  deliveredRecipes?: Array<{
+    recipeId?: string | null
+    recipeBizId?: string | null
+    name?: string | null
+  }> | null
   openAftersales?: Array<{
     id: string
     status: string
+    statusLabel?: string | null
     reason?: string | null
     description?: string | null
     createdAt?: string | null

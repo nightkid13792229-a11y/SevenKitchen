@@ -190,6 +190,7 @@ const OFFLINE_METHOD_OPTIONS = [
   { value: 'ALIPAY', label: '支付宝' },
   { value: 'BANK', label: '银行卡' },
   { value: 'CASH', label: '现金' },
+  { value: 'OTHER', label: '其他方式' },
 ] as const
 
 const props = defineProps<{

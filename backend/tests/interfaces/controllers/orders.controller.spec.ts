@@ -3116,4 +3116,173 @@ describe('OrdersController (e2e)', () => {
       });
     });
   });
+
+  describe('POST /api/v1/orders (Internal Self-Use Order)', () => {
+    it('rejects CUSTOMER and STAFF passing isSelfUse=true with 403 Forbidden', async () => {
+      const jwtService = moduleFixture.get(JwtAuthService);
+      const customerToken = jwtService.generateTokenForUser(
+        'cust-self-1',
+        'CUSTOMER',
+      );
+      const staffToken = jwtService.generateTokenForUser(
+        'staff-self-1',
+        'STAFF',
+      );
+
+      await request(app.getHttpServer())
+        .post('/api/v1/orders')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({
+          type: OrderType.FRESH_FOOD,
+          snapshotId: '11111111-1111-4111-8111-111111111111',
+          isSelfUse: true,
+        })
+        .expect(403);
+
+      await request(app.getHttpServer())
+        .post('/api/v1/orders')
+        .set('Authorization', `Bearer ${staffToken}`)
+        .send({
+          type: OrderType.FRESH_FOOD,
+          snapshotId: '11111111-1111-4111-8111-111111111111',
+          isSelfUse: true,
+        })
+        .expect(403);
+    });
+
+    it('rejects ADMIN passing isSelfUse=true for TASTING_PACK with code 400', async () => {
+      const jwtService = moduleFixture.get(JwtAuthService);
+      const adminToken = jwtService.generateTokenForUser(
+        'admin-self-1',
+        'ADMIN',
+      );
+
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/orders')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          type: OrderType.TASTING_PACK,
+          snapshotId: '11111111-1111-4111-8111-111111111111',
+          isSelfUse: true,
+        })
+        .expect(201);
+
+      expect(res.body.code).toBe(400);
+    });
+
+    it('allows ADMIN to create a 0-yuan PAID FRESH_FOOD self-use order without addressId', async () => {
+      const jwtService = moduleFixture.get(JwtAuthService);
+      const adminId = 'admin-self-2';
+      const adminToken = jwtService.generateTokenForUser(adminId, 'ADMIN');
+
+      const dog = new Dog(
+        'dog-self-1',
+        adminId,
+        '七七',
+        'breed-1',
+        null,
+        new Date('2022-01-01'),
+        DogGender.FEMALE,
+        true,
+        10,
+        5,
+        ActivityLevel.NORMAL,
+        LifeStageOverride.NONE,
+        null,
+        2,
+        TreatInputMode.ESTIMATE_LEVEL,
+        TreatLevel.NONE,
+        null,
+        null,
+        null,
+        null,
+        600,
+      );
+      await dogRepository.save(dog);
+
+      const recipeId = 'recipe-self-1';
+      await recipeRepository.save({
+        id: recipeId,
+        recipeId,
+        version: 1,
+        name: '鸡肉南瓜鲜食',
+        status: 'PUBLIC',
+        isCustomRecipe: false,
+        energyDensityKcalPerKg: 1200,
+        productionLossRate: 1.05,
+        batchLaborHours: 1,
+        items: [],
+      } as any);
+
+      const snapshotId = '22222222-2222-4222-8222-222222222222';
+      mockPricingSnapshotRepository.findById.mockResolvedValue({
+        id: snapshotId,
+        customerId: adminId,
+        used: false,
+        belongsToCustomer: (cid: string) => cid === adminId,
+        canBeUsed: () => true,
+        isExpired: () => false,
+        requestParams: {
+          dogId: dog.id,
+          addressId: null,
+          items: [
+            {
+              recipeId,
+              quantityG: 1400,
+              packageCount: 7,
+              packageSpecG: 200,
+              dailyIntakeG: 200,
+            },
+          ],
+        },
+        pricingResult: {
+          amountProduct: 128,
+          amountShipping: 15,
+          amountTotal: 143,
+          pricingBreakdown: {
+            costIngredients: 48,
+            costPackaging: 5,
+            costLabor: 12,
+            costOverhead: 6,
+            totalProductCost: 71,
+            productPrice: 128,
+            ingredientDetails: [
+              { ingredientId: 'ing-1', name: '鸡胸肉', grams: 700, cost: 28 },
+            ],
+          },
+        },
+      });
+
+      const futureDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10);
+
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/orders')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          type: OrderType.FRESH_FOOD,
+          snapshotId,
+          targetProductionDate: futureDate,
+          isSelfUse: true,
+        })
+        .expect(201);
+
+      expect(res.body.code).toBe(0);
+      expect(res.body.data).toMatchObject({
+        status: OrderStatus.PAID,
+        isSelfUse: true,
+        amountProduct: 0,
+        amountShipping: 0,
+        amountTotal: 0,
+        totalAmount: 0,
+        paymentMethod: 'SELF_USE',
+        paymentStatus: 'SUCCESS',
+      });
+      expect(res.body.data.addressId).toBeFalsy();
+      expect(
+        res.body.data.pricingBreakdownSnapshot?.ingredientDetails,
+      ).toHaveLength(1);
+    });
+  });
 });

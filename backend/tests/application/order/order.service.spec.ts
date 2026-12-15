@@ -3059,7 +3059,7 @@ describe('OrderService - Phase 8.17: Payment Transaction Tracking', () => {
             5,
             200,
             null,
-            overrides.amountTotal ?? 300,
+            200,
           ),
         ],
       );
@@ -3341,6 +3341,203 @@ describe('OrderService - Phase 8.17: Payment Transaction Tracking', () => {
       const preview = await service.getAdminCancelPreview('order-1');
       expect(preview.cancellable).toBe(false);
       expect(preview.lockReason).toContain('采购');
+    });
+
+    it('Spec 2 self-use cancel integration: routes PAID 0-yuan self-use order to NO_REFUND and cancels directly without refund; locks after PURCHASING', async () => {
+      const selfUseOrder = buildOrder({
+        status: OrderStatus.PAID,
+        paymentMethod: 'SELF_USE',
+        amountTotal: 0,
+      });
+      selfUseOrder.isSelfUse = true;
+      selfUseOrder.noShippingRequired = true;
+
+      mockOrderRepository.findById.mockResolvedValue(selfUseOrder);
+      const preview = await service.getAdminCancelPreview('order-1');
+      expect(preview.cancellable).toBe(true);
+      expect(preview.scenario).toBe('NO_REFUND');
+      expect(preview.remainingRefundAmount).toBe(0);
+
+      const res = await service.adminCancelOrder(
+        'order-1',
+        { reason: '自家改期重下' },
+        'admin-1',
+      );
+      expect(res.outcome).toBe('CANCELLED');
+      expect(res.refundedAmount).toBe(0);
+
+      // Once in PURCHASING / IN_PRODUCTION / COMPLETED -> locked
+      for (const locked of [
+        OrderStatus.PURCHASING,
+        OrderStatus.IN_PRODUCTION,
+        OrderStatus.COMPLETED,
+      ]) {
+        const lockedOrder = buildOrder({
+          status: locked,
+          paymentMethod: 'SELF_USE',
+          amountTotal: 0,
+        });
+        lockedOrder.isSelfUse = true;
+        mockOrderRepository.findById.mockResolvedValue(lockedOrder);
+        const lockedPreview = await service.getAdminCancelPreview('order-1');
+        expect(lockedPreview.cancellable).toBe(false);
+      }
+    });
+  });
+
+  describe('OrderService - Internal Self-Use Order Creation', () => {
+    it('rejects TASTING_PACK with isSelfUse=true', async () => {
+      await expect(
+        service.createOrderDraft({
+          customerId: 'admin-1',
+          type: OrderType.TASTING_PACK,
+          snapshotId: 'snap-1',
+          isSelfUse: true,
+        } as any),
+      ).rejects.toThrow('仅成品鲜食支持创建内部自用单');
+    });
+
+    it('creates 0-yuan PAID self-use order from snapshot without addressId, preserving ingredientDetails and writing audit logs', async () => {
+      const snapshotId = 'snap-self-1';
+      const dog = new Dog(
+        'dog-self-1',
+        'admin-1',
+        '七七',
+        null,
+        null,
+        new Date('2022-01-01'),
+        DogGender.FEMALE,
+        true,
+        10,
+        5,
+        ActivityLevel.NORMAL,
+        LifeStageOverride.NONE,
+        null,
+        2,
+        TreatInputMode.ESTIMATE_LEVEL,
+        TreatLevel.NONE,
+        null,
+        null,
+        null,
+        null,
+        600,
+      );
+      const dogRepo = (service as any).dogRepository;
+      const recipeRepo = (service as any).recipeRepository;
+      const ingredientRepo = (service as any).ingredientRepository;
+      const orderRepo = (service as any).orderRepository;
+      dogRepo.findById = jest.fn().mockResolvedValue(dog);
+      recipeRepo.findById = jest.fn().mockResolvedValue({
+        id: 'recipe-1',
+        recipeId: 'recipe-1',
+        version: 1,
+        name: '鸡肉南瓜鲜食',
+        status: 'PUBLIC',
+        isCustomRecipe: false,
+        energyDensityKcalPerKg: 1200,
+        productionLossRate: 1.05,
+        batchLaborHours: 1,
+        items: [],
+      } as any);
+      ingredientRepo.findByIds = jest.fn().mockResolvedValue([]);
+      orderRepo.save = jest.fn().mockImplementation(async (o: any) => o);
+
+      const snapshotRepo = (service as any).pricingSnapshotRepository;
+      snapshotRepo.findById = jest.fn().mockResolvedValue({
+        id: snapshotId,
+        customerId: 'admin-1',
+        used: false,
+        belongsToCustomer: (cid: string) => cid === 'admin-1',
+        canBeUsed: () => true,
+        isExpired: () => false,
+        requestParams: {
+          dogId: 'dog-self-1',
+          addressId: 'should-be-ignored-addr',
+          items: [
+            {
+              recipeId: 'recipe-1',
+              quantityG: 1400,
+              packageCount: 7,
+              packageSpecG: 200,
+              dailyIntakeG: 200,
+            },
+          ],
+        },
+        pricingResult: {
+          amountProduct: 150,
+          amountShipping: 18,
+          amountTotal: 168,
+          pricingBreakdown: {
+            costIngredients: 62,
+            costPackaging: 6,
+            costLabor: 15,
+            costOverhead: 7,
+            totalProductCost: 90,
+            productPrice: 150,
+            ingredientDetails: [
+              { ingredientId: 'ing-1', name: '鸡胸肉', grams: 800, cost: 35 },
+              { ingredientId: 'ing-2', name: '南瓜', grams: 600, cost: 12 },
+            ],
+          },
+        },
+      });
+      const markAsUsedSpy = jest.fn().mockResolvedValue(undefined);
+      snapshotRepo.markAsUsed = markAsUsedSpy;
+
+      const prismaRef = (service as any).prisma;
+      prismaRef.dogBreed = { findUnique: jest.fn().mockResolvedValue(null) };
+      prismaRef.preparationMethod = {
+        findMany: jest.fn().mockResolvedValue([]),
+      };
+      prismaRef.orderOperationLog = {
+        create: jest.fn().mockResolvedValue({ id: 'op-log-1' }),
+      };
+      const statusHistoryRepo = (service as any).statusHistoryRepository;
+      const appendSpy = jest.fn().mockResolvedValue({});
+      statusHistoryRepo.append = appendSpy;
+
+      const futureDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+      const created = await service.createOrderDraft({
+        customerId: 'admin-1',
+        type: OrderType.FRESH_FOOD,
+        snapshotId,
+        targetProductionDate: futureDate,
+        isSelfUse: true,
+      } as any);
+
+      expect(created.status).toBe(OrderStatus.PAID);
+      expect(created.isSelfUse).toBe(true);
+      expect(created.noShippingRequired).toBe(true);
+      expect(created.amountProduct).toBe(0);
+      expect(created.amountShipping).toBe(0);
+      expect(created.amountTotal).toBe(0);
+      expect(created.totalAmount).toBe(0);
+      expect(created.paymentMethod).toBe('SELF_USE');
+      expect(created.paymentStatus).toBe('SUCCESS');
+      expect(created.paidAt).toBeInstanceOf(Date);
+      expect(created.addressId).toBeUndefined();
+      expect(created.shippingAddressSnapshot).toBeNull();
+      expect(created.pricingBreakdownSnapshot?.ingredientDetails).toHaveLength(2);
+      expect(created.pricingBreakdownSnapshot?.costIngredients).toBe(62);
+      expect(markAsUsedSpy).toHaveBeenCalledWith(snapshotId);
+      expect(appendSpy).toHaveBeenCalledWith(
+        created.id,
+        OrderStatus.INIT,
+        OrderStatus.PAID,
+        'admin',
+        'admin-1',
+        expect.objectContaining({ source: 'self_use_checkout' }),
+      );
+      expect(prismaRef.orderOperationLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            orderId: created.id,
+            action: 'SELF_USE_CREATE',
+            operatorId: 'admin-1',
+            afterAmount: 0,
+          }),
+        }),
+      );
     });
   });
 });

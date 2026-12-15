@@ -523,6 +523,18 @@ export class OrderDto {
     nullable: true,
   })
   reshipFromOrderId?: string | null;
+
+  @ApiPropertyOptional({
+    description: '管理员内部自用单（0 元免发货、完工自动结案）',
+    example: false,
+  })
+  isSelfUse?: boolean;
+
+  @ApiPropertyOptional({
+    description: '是否无需发货（自用/内部单）',
+    example: false,
+  })
+  noShippingRequired?: boolean;
 }
 
 export class AdminOrderDto extends OrderDto {
@@ -555,6 +567,8 @@ export class OrderSummaryDto {
   aftersaleType?: string | null;
   /** 免费补发：本单是哪张原单的补发单；普通订单为 null */
   reshipFromOrderId?: string | null;
+  /** 管理员内部自用单标识 */
+  isSelfUse?: boolean;
   refundStatus?: OrderRefundStatusResponseDto | null;
 
   /**

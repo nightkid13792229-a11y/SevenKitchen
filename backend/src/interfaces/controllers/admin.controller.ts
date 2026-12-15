@@ -2880,7 +2880,11 @@ export class AdminController {
     const costRow = this.prisma.order?.findUnique
       ? await this.prisma.order.findUnique({
           where: { id: order.id },
-          select: { actualShippingFee: true, noShippingRequired: true },
+          select: {
+            actualShippingFee: true,
+            noShippingRequired: true,
+            isSelfUse: true,
+          },
         })
       : null;
 
@@ -2963,7 +2967,10 @@ export class AdminController {
         costRow?.actualShippingFee != null
           ? Number(costRow.actualShippingFee)
           : null,
-      noShippingRequired: costRow?.noShippingRequired === true,
+      noShippingRequired: Boolean(
+        order.noShippingRequired || costRow?.noShippingRequired === true,
+      ),
+      isSelfUse: Boolean(order.isSelfUse || costRow?.isSelfUse === true),
       shippedAt: order.shippedAt ? order.shippedAt.toISOString() : null,
       completedAt: order.completedAt ? order.completedAt.toISOString() : null,
       cancelledAt: order.cancelledAt ? order.cancelledAt.toISOString() : null,

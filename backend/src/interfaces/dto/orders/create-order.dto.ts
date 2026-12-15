@@ -15,6 +15,7 @@ import {
   IsOptional,
   IsString,
   MaxLength,
+  IsBoolean,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { OrderType } from '../../../domain';
@@ -177,4 +178,13 @@ export class CreateOrderDto {
   @IsOptional()
   @IsDateString()
   targetProductionDate?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Internal self-use order flag (ADMIN only, FRESH_FOOD only): creates 0-yuan PAID no-shipping order directly',
+    example: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  isSelfUse?: boolean;
 }

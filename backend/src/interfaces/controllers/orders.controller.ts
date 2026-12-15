@@ -133,6 +133,15 @@ export class OrdersController {
     try {
       const customerId = user.customerId;
 
+      if (createOrderDto.isSelfUse === true) {
+        if (user.role !== 'ADMIN') {
+          throw new ForbiddenException('仅管理员可创建内部自用单');
+        }
+        if (createOrderDto.type !== OrderType.FRESH_FOOD) {
+          throw new BadRequestException('仅成品鲜食支持创建内部自用单');
+        }
+      }
+
       // Validate: at least one of snapshotId, cartItemIds, or (dogId + items) must be provided
       if (
         !createOrderDto.snapshotId &&
@@ -155,9 +164,12 @@ export class OrdersController {
         items: createOrderDto.items,
         cartItemIds: createOrderDto.cartItemIds,
         snapshotId: createOrderDto.snapshotId,
-        addressId: createOrderDto.addressId,
+        addressId: createOrderDto.isSelfUse
+          ? undefined
+          : createOrderDto.addressId,
         // 结算页填的顾客备注要跟着订单落库，否则客服/制作收不到
         customerNote: createOrderDto.customerNote ?? null,
+        isSelfUse: createOrderDto.isSelfUse === true,
       });
 
       const response = await this.mapOrderToDto(order);
@@ -1452,6 +1464,8 @@ export class OrdersController {
       // 免费补发：本单是哪张原单的补发单（普通订单为 null）。
       // 顾客与客服都要能一眼看出"这是一份补寄，不是新买的一单"。
       reshipFromOrderId: order.reshipFromOrderId ?? null,
+      isSelfUse: Boolean(order.isSelfUse),
+      noShippingRequired: Boolean(order.noShippingRequired),
       refundStatus,
       refundRecords,
       createdAt: order.createdAt.toISOString(),
@@ -1694,6 +1708,7 @@ export class OrdersController {
       aftersaleType: order.aftersaleType ?? null,
       // 补发单：顾客列表要能标出"这是免费补寄的一单"，否则会被当成又下了一单
       reshipFromOrderId: order.reshipFromOrderId ?? null,
+      isSelfUse: Boolean(order.isSelfUse),
       // 2026-10-30：列表卡片要能报单号、给出预计发货日、显示运单。
       // 老订单 orderNo 可能为 null，前端整行不渲染。
       orderNo: order.orderNo ?? null,

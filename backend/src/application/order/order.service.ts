@@ -225,6 +225,8 @@ export interface CreateOrderDraftDto {
   useBaselineEnergy?: boolean;
   /** 复购来源订单 ID（用于「撤回上次」按原单克重核算周期折扣） */
   repurchaseOrderId?: string;
+  /** 管理员内部自用单标识（仅 ADMIN + FRESH_FOOD 可开启） */
+  isSelfUse?: boolean;
 }
 
 export interface CreateOrderItemDto {
@@ -1314,6 +1316,10 @@ export class OrderService {
     const now = new Date();
     const actorRole = dto.actorRole ?? 'customer';
 
+    if (dto.isSelfUse && dto.type !== OrderType.FRESH_FOOD) {
+      throw new BadRequestException('仅成品鲜食支持创建内部自用单');
+    }
+
     // 试吃装是现货，没有制作日期；带日期一律拒绝，避免用它绕过顾客 6 点规则
     if (dto.type === OrderType.TASTING_PACK && dto.targetProductionDate) {
       throw new BadRequestException('试吃装是现货，不能指定制作日期');
@@ -1459,9 +1465,12 @@ export class OrderService {
     // 3. 从快照获取数据
     const { requestParams, pricingResult } = snapshot;
     const itemParams = requestParams.items[0]; // MVP: 只支持单商品
+    const isSelfUse = dto.isSelfUse === true;
 
-    // ✅ 修复：从快照的requestParams中获取addressId（如果快照中有）
-    const addressId = requestParams.addressId || dto.addressId;
+    // ✅ 修复：从快照的requestParams中获取addressId（如果快照中有）；内部自用单免收货地址
+    const addressId = isSelfUse
+      ? undefined
+      : requestParams.addressId || dto.addressId;
 
     console.log(
       '[CreateOrderFromSnapshot] Request params:',
@@ -1631,24 +1640,27 @@ export class OrderService {
       snapshotOriginalTotal,
     );
 
-    // 11. 创建订单（使用快照价格，不重新计算）
+    // 11. 创建订单（使用快照价格，不重新计算；自用单直接 0 元 PAID 免发货并保留成本快照）
     const order = new Order(
       orderId,
       dto.customerId,
-      OrderStatus.INIT,
+      isSelfUse ? OrderStatus.PAID : OrderStatus.INIT,
       dto.type,
-      new Date(),
+      now,
       productionDate, // ✅ 使用处理后的制作日期
       productionDate, // ✅ 原始制作日期（首次创建时与当前日期相同）
-      pricingResult.amountProduct, // ✅ 使用快照价格
-      pricingResult.amountShipping, // ✅ 使用快照运费
-      pricingResult.amountTotal, // ✅ 使用快照总价
+      isSelfUse ? 0 : pricingResult.amountProduct, // ✅ 使用快照价格（自用单为 0）
+      isSelfUse ? 0 : pricingResult.amountShipping, // ✅ 使用快照运费（自用单为 0）
+      isSelfUse ? 0 : pricingResult.amountTotal, // ✅ 使用快照总价（自用单为 0）
       [orderItem],
       undefined, // totalAmount (computed by constructor)
       pricingBreakdownSnapshot,
       requestParams.dogId, // ✅ 修复：dogId 和 addressId 位置交换
       addressId, // ✅ 修复：使用从快照中获取的addressId
     );
+    if (isSelfUse) {
+      this.applySelfUseOrderFields(order, now);
+    }
 
     // 12. 保存订单
     await this.orderRepository.save(order);
@@ -1660,15 +1672,24 @@ export class OrderService {
       snapshotId,
     );
 
-    // 14. 记录状态转换
-    await this.logStatusTransition(
-      order,
-      OrderStatus.INIT,
-      OrderStatus.INIT,
-      'customer',
-      dto.customerId,
-      { source: 'snapshot', snapshotId },
-    );
+    // 14. 记录状态转换与审计
+    if (isSelfUse) {
+      await this.recordSelfUseOrderAudit(
+        order,
+        dto.customerId,
+        Number(pricingResult.amountTotal ?? 0),
+        { source: 'self_use_checkout', snapshotId },
+      );
+    } else {
+      await this.logStatusTransition(
+        order,
+        OrderStatus.INIT,
+        OrderStatus.INIT,
+        'customer',
+        dto.customerId,
+        { source: 'snapshot', snapshotId },
+      );
+    }
 
     return order;
   }
@@ -1981,8 +2002,10 @@ export class OrderService {
     }
 
     const dogId = String(requestParams.dogId || '');
-    const addressId: string | null =
-      dto.addressId || requestParams.addressId || null;
+    const isSelfUse = dto.isSelfUse === true;
+    const addressId: string | null = isSelfUse
+      ? null
+      : dto.addressId || requestParams.addressId || null;
 
     if (addressId) {
       const address = await this.addressRepository.findById(addressId);
@@ -2060,38 +2083,97 @@ export class OrderService {
     const order = new Order(
       orderId,
       dto.customerId,
-      OrderStatus.INIT,
+      isSelfUse ? OrderStatus.PAID : OrderStatus.INIT,
       OrderType.FRESH_FOOD,
       now,
       targetProductionDate,
       null,
-      amountProduct,
-      amountShipping,
-      amountTotal,
+      isSelfUse ? 0 : amountProduct,
+      isSelfUse ? 0 : amountShipping,
+      isSelfUse ? 0 : amountTotal,
       orderItems,
       undefined,
       pricingBreakdownSnapshot,
       dogId || undefined,
       addressId ?? undefined,
     );
+    if (isSelfUse) {
+      this.applySelfUseOrderFields(order, now);
+    }
 
     await this.orderRepository.save(order);
     await this.pricingSnapshotRepository.markAsUsed(snapshotId);
 
+    if (isSelfUse) {
+      await this.recordSelfUseOrderAudit(order, dto.customerId, amountTotal, {
+        source: 'self_use_checkout',
+        snapshotKind: 'multiFreshFoodSnapshot',
+        snapshotId,
+        itemCount: orderItems.length,
+      });
+    } else {
+      await this.logStatusTransition(
+        order,
+        OrderStatus.INIT,
+        OrderStatus.INIT,
+        'customer',
+        dto.customerId,
+        {
+          source: 'multiFreshFoodSnapshot',
+          snapshotId,
+          itemCount: orderItems.length,
+        },
+      );
+    }
+
+    return order;
+  }
+
+  private applySelfUseOrderFields(order: Order, now: Date): void {
+    order.status = OrderStatus.PAID;
+    order.amountProduct = 0;
+    order.amountShipping = 0;
+    order.amountTotal = 0;
+    order.totalAmount = 0;
+    order.paidAt = now;
+    order.paymentStatus = 'SUCCESS';
+    order.paymentMethod = 'SELF_USE';
+    order.noShippingRequired = true;
+    order.isSelfUse = true;
+    order.addressId = undefined;
+    order.shippingAddressSnapshot = null;
+  }
+
+  private async recordSelfUseOrderAudit(
+    order: Order,
+    actorId: string,
+    originalAmount: number,
+    metadata: Record<string, any>,
+  ): Promise<void> {
     await this.logStatusTransition(
       order,
       OrderStatus.INIT,
-      OrderStatus.INIT,
-      'customer',
-      dto.customerId,
-      {
-        source: 'multiFreshFoodSnapshot',
-        snapshotId,
-        itemCount: orderItems.length,
-      },
+      OrderStatus.PAID,
+      'admin',
+      actorId,
+      metadata,
     );
-
-    return order;
+    await this.prisma?.orderOperationLog
+      ?.create?.({
+        data: {
+          orderId: order.id,
+          action: 'SELF_USE_CREATE',
+          operatorId: actorId,
+          reason: '管理员创建内部自用单',
+          beforeAmount: originalAmount,
+          afterAmount: 0,
+        },
+      })
+      .catch((err) =>
+        this.logger.warn(
+          `[SelfUseCreate] Failed to write OrderOperationLog for ${order.id}: ${err?.message ?? err}`,
+        ),
+      );
   }
 
   private async createTastingPackOrderFromSnapshot(
@@ -2722,25 +2804,36 @@ export class OrderService {
       discountedResult.originalAmountTotal,
     );
 
+    const isSelfUse = dto.isSelfUse === true;
+    const now = new Date();
     const order = new Order(
       orderId,
       dto.customerId,
-      OrderStatus.INIT,
+      isSelfUse ? OrderStatus.PAID : OrderStatus.INIT,
       dto.type,
-      new Date(),
+      now,
       dto.targetProductionDate ?? null,
       dto.targetProductionDate ?? null, // 原始制作日期
-      amountProduct,
-      amountShipping,
-      amountTotal,
+      isSelfUse ? 0 : amountProduct,
+      isSelfUse ? 0 : amountShipping,
+      isSelfUse ? 0 : amountTotal,
       items,
       undefined, // totalAmount (legacy)
       pricingBreakdownSnapshot,
       dto.dogId,
-      dto.addressId,
+      isSelfUse ? undefined : dto.addressId,
     );
+    if (isSelfUse) {
+      this.applySelfUseOrderFields(order, now);
+    }
 
-    return this.orderRepository.save(order);
+    const saved = await this.orderRepository.save(order);
+    if (isSelfUse) {
+      await this.recordSelfUseOrderAudit(saved, dto.customerId, amountTotal, {
+        source: 'self_use_checkout',
+      });
+    }
+    return saved;
   }
 
   /**

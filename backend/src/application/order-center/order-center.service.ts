@@ -95,9 +95,13 @@ export interface OrderCenterTodoCounts {
   };
 }
 
+export type OrderCenterSelfUseScope = 'ALL' | 'PAID_ONLY' | 'SELF_USE_ONLY';
+
 export interface OrderCenterSummary {
   orderCount: number;
   validOrderCount: number;
+  paidOrderCount: number;
+  selfUseOrderCount: number;
   cancelledCount: number;
   grossAmount: number | null;
   refundAmount: number | null;
@@ -115,8 +119,10 @@ export interface OrderCenterQuery {
   aftersale?: boolean;
   /** 只看赠送单（2026-10-30）；只对食谱定制生效 */
   gift?: boolean;
-  /** 隐藏内部测试单（排除非 CUSTOMER 账号） */
+  /** 隐藏内部测试单（排除非 CUSTOMER 账号，豁免真实自用单） */
   hideInternal?: boolean;
+  /** 自用单筛选：全部 / 仅付费单 / 仅自用单 */
+  selfUseScope?: OrderCenterSelfUseScope;
   /** 排序方式：默认下单时间倒序；可选排期/交付日紧急优先 */
   sortBy?: OrderCenterSortBy;
   /** 顶部待办卡片快筛 */
@@ -170,6 +176,8 @@ export interface OrderCenterItem {
   refundState: 'NONE' | 'PARTIAL' | 'FULL';
   /** 赠送单（2026-10-30）：金额 0，列表上必须标出来，否则像价格出错 */
   isGift?: boolean;
+  /** 管理员内部自用单（2026-12-15）：0 元直达已付款、完工/交付自动完成 */
+  isSelfUse?: boolean;
   createdAt: string;
   paidAt: string | null;
   scheduledDate: string | null;
@@ -429,10 +437,12 @@ export class OrderCenterService {
     const tomorrowEnd = TimezoneUtil.addDays(todayStart, 2);
 
     const onlyGift = query.gift === true;
+    const onlySelfUse = query.selfUseScope === 'SELF_USE_ONLY';
     const wantType = (type: OrderCenterType) =>
       !query.type || query.type === type;
     const wantRows = (type: OrderCenterType) => {
       if (onlyGift && type !== 'CUSTOM_RECIPE') return false;
+      if (onlySelfUse && type === 'SUPPLEMENT') return false;
       if (!wantType(type)) return false;
       return this.todoFilterMatchesType(query.todoFilter, type);
     };
@@ -495,6 +505,7 @@ export class OrderCenterService {
               type: true,
               paymentMethod: true,
               amountTotal: true,
+              isSelfUse: true,
               createdAt: true,
               paidAt: true,
               shippedAt: true,
@@ -542,6 +553,7 @@ export class OrderCenterService {
               orderSource: true,
               paymentChannel: true,
               isGift: true,
+              isSelfUse: true,
               recipeId: true,
               recipe: { select: { recipeId: true, name: true } },
               dogId: true,
@@ -906,6 +918,7 @@ export class OrderCenterService {
             packageCount: number;
           }> | null) ?? null),
       paymentMethod: row.paymentMethod ?? null,
+      isSelfUse: row.isSelfUse === true,
     });
   }
 
@@ -989,6 +1002,7 @@ export class OrderCenterService {
         pending: onlinePending,
       },
       isGift: row.isGift === true,
+      isSelfUse: row.isSelfUse === true,
       hasOpenAftersale: Boolean(openStatus),
       aftersaleLabel: openStatus
         ? openStatus === 'PENDING'
@@ -1112,6 +1126,7 @@ export class OrderCenterService {
     /** 只有鲜食退款单会是 true；其它两类暂不标（口径同旧列表） */
     needsRefundReview?: boolean;
     isGift?: boolean;
+    isSelfUse?: boolean;
     itemId: string | null;
     recipeId: string | null;
     recipeName: string | null;
@@ -1156,6 +1171,7 @@ export class OrderCenterService {
       netAmount: refund.netAmount,
       refundState: refund.refundState,
       isGift: input.isGift === true,
+      isSelfUse: input.isSelfUse === true,
       createdAt: input.row.createdAt.toISOString(),
       paidAt:
         input.row.paidAt?.toISOString?.() ??
@@ -1487,7 +1503,22 @@ export class OrderCenterService {
     }
 
     if (ctx.internalUserIds.length > 0) {
-      andClauses.push({ customerId: { notIn: ctx.internalUserIds } });
+      andClauses.push({
+        AND: [
+          {
+            OR: [
+              { customerId: { notIn: ctx.internalUserIds } },
+              { isSelfUse: true },
+            ],
+          },
+        ],
+      });
+    }
+
+    if (query.selfUseScope === 'SELF_USE_ONLY') {
+      andClauses.push({ isSelfUse: true });
+    } else if (query.selfUseScope === 'PAID_ONLY') {
+      andClauses.push({ isSelfUse: false });
     }
 
     if (applyTodoFilter && query.todoFilter) {
@@ -1568,7 +1599,18 @@ export class OrderCenterService {
     const extraAnd: Prisma.CustomRecipeOrderWhereInput[] = [];
 
     if (ctx.internalUserIds.length > 0) {
-      extraAnd.push({ customerId: { notIn: ctx.internalUserIds } });
+      extraAnd.push({
+        OR: [
+          { customerId: { notIn: ctx.internalUserIds } },
+          { isSelfUse: true },
+        ],
+      });
+    }
+
+    if (query.selfUseScope === 'SELF_USE_ONLY') {
+      extraAnd.push({ isSelfUse: true });
+    } else if (query.selfUseScope === 'PAID_ONLY') {
+      extraAnd.push({ isSelfUse: false });
     }
 
     if (applyTodoFilter && query.todoFilter) {
@@ -1659,6 +1701,10 @@ export class OrderCenterService {
 
     if (ctx.internalUserIds.length > 0) {
       extraAnd.push({ userId: { notIn: ctx.internalUserIds } });
+    }
+
+    if (query.selfUseScope === 'SELF_USE_ONLY') {
+      extraAnd.push({ id: { in: [] } });
     }
 
     if (applyTodoFilter && query.todoFilter) {
@@ -1755,12 +1801,31 @@ export class OrderCenterService {
     todayStart: Date;
     tomorrowEnd: Date;
   }): Promise<OrderCenterTodoCounts> {
-    const foodInternal = ctx.internalUserIds.length
-      ? { customerId: { notIn: ctx.internalUserIds } }
+    const foodInternal: Prisma.OrderWhereInput = ctx.internalUserIds.length
+      ? {
+          AND: [
+            {
+              OR: [
+                { customerId: { notIn: ctx.internalUserIds } },
+                { isSelfUse: true },
+              ],
+            },
+          ],
+        }
       : {};
-    const customInternal = ctx.internalUserIds.length
-      ? { customerId: { notIn: ctx.internalUserIds } }
-      : {};
+    const customInternal: Prisma.CustomRecipeOrderWhereInput =
+      ctx.internalUserIds.length
+        ? {
+            AND: [
+              {
+                OR: [
+                  { customerId: { notIn: ctx.internalUserIds } },
+                  { isSelfUse: true },
+                ],
+              },
+            ],
+          }
+        : {};
     const suppInternal = ctx.internalUserIds.length
       ? { userId: { notIn: ctx.internalUserIds } }
       : {};
@@ -1963,7 +2028,7 @@ export class OrderCenterService {
         ? Promise.resolve(input.wantFood ? input.foodRows : [])
         : this.prisma.order.findMany({
             where: input.foodWhere,
-            select: { id: true, status: true, amountTotal: true },
+            select: { id: true, status: true, amountTotal: true, isSelfUse: true },
           }),
       reuseCustom
         ? Promise.resolve(input.wantCustom ? input.customRows : [])
@@ -1976,6 +2041,7 @@ export class OrderCenterService {
               refundAmount: true,
               refundStatus: true,
               offlineRefundAmount: true,
+              isSelfUse: true,
             },
           }),
       reuseSupp
@@ -1994,24 +2060,39 @@ export class OrderCenterService {
 
     let cancelledCount = 0;
     let validOrderCount = 0;
+    let paidOrderCount = 0;
+    let selfUseOrderCount = 0;
 
     for (const r of foodMeta) {
       if (r.status === 'CANCELLED') cancelledCount += 1;
-      else validOrderCount += 1;
+      else {
+        validOrderCount += 1;
+        if (r.isSelfUse === true) selfUseOrderCount += 1;
+        else paidOrderCount += 1;
+      }
     }
     for (const r of customMeta) {
       if (r.status === 'CANCELLED') cancelledCount += 1;
-      else validOrderCount += 1;
+      else {
+        validOrderCount += 1;
+        if (r.isSelfUse === true) selfUseOrderCount += 1;
+        else paidOrderCount += 1;
+      }
     }
     for (const r of suppMeta) {
       if (r.status === 'CANCELLED') cancelledCount += 1;
-      else validOrderCount += 1;
+      else {
+        validOrderCount += 1;
+        paidOrderCount += 1;
+      }
     }
 
     if (actor.role === 'STAFF') {
       return {
         orderCount: validOrderCount + cancelledCount,
         validOrderCount,
+        paidOrderCount,
+        selfUseOrderCount,
         cancelledCount,
         grossAmount: null,
         refundAmount: null,
@@ -2050,6 +2131,7 @@ export class OrderCenterService {
     let net = 0;
 
     for (const r of validFoods) {
+      if (r.isSelfUse === true) continue;
       const amt = Number(r.amountTotal ?? 0);
       const ref = foodRefundMap.get(String(r.id))?.settled ?? 0;
       gross += amt;
@@ -2058,6 +2140,7 @@ export class OrderCenterService {
     }
 
     for (const r of validCustoms) {
+      if (r.isSelfUse === true) continue;
       const amt = Number(r.amount ?? 0);
       const onlineRef =
         String(r.refundStatus ?? '').toUpperCase() === 'SUCCESS'
@@ -2089,6 +2172,8 @@ export class OrderCenterService {
     return {
       orderCount: validOrderCount + cancelledCount,
       validOrderCount,
+      paidOrderCount,
+      selfUseOrderCount,
       cancelledCount,
       grossAmount: round(gross),
       refundAmount: round(refunded),

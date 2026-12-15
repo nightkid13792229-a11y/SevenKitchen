@@ -9,10 +9,34 @@ export class AdminOrderStatsDto {
   total!: number;
 
   @ApiProperty({
+    description: 'Commercial paid orders (excluding internal self-use orders)',
+    example: 145,
+  })
+  paidOrderCount!: number;
+
+  @ApiProperty({
+    description: 'Internal self-use orders',
+    example: 5,
+  })
+  selfUseOrderCount!: number;
+
+  @ApiProperty({
     description: 'Orders created today in Asia/Shanghai',
     example: 8,
   })
   todayNew!: number;
+
+  @ApiProperty({
+    description: 'Commercial paid orders created today in Asia/Shanghai',
+    example: 7,
+  })
+  todayPaidNew!: number;
+
+  @ApiProperty({
+    description: 'Internal self-use orders created today in Asia/Shanghai',
+    example: 1,
+  })
+  todaySelfUseNew!: number;
 
   @ApiProperty({
     description: 'Total amount of paid order statuses before refund adjustments',

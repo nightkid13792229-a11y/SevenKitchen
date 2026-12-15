@@ -90,10 +90,14 @@ const FINANCE_START_AT = new Date(
  */
 export const FINANCE_ORDER_INCOME_FILTER: Prisma.OrderWhereInput = {
   amountTotal: { gt: 0 },
+  isSelfUse: false,
   remakeFromOrderId: null,
   reshipFromOrderId: null,
   // null 的历史数据按正常单处理（SQL 的 NOT 条件会漏掉 NULL）
-  OR: [{ paymentMethod: null }, { paymentMethod: { not: 'RESHIP' } }],
+  OR: [
+    { paymentMethod: null },
+    { paymentMethod: { notIn: ['RESHIP', 'SELF_USE'] } },
+  ],
 };
 
 function isOfflinePayment(method: string | null | undefined): boolean {
@@ -139,6 +143,7 @@ const ORDER_INCOME_SELECT = {
   payerAccount: true,
   remakeFromOrderId: true,
   reshipFromOrderId: true,
+  isSelfUse: true,
 } satisfies Prisma.OrderSelect;
 
 type OrderIncomeRow = Prisma.OrderGetPayload<{
@@ -166,6 +171,7 @@ const CUSTOM_RECIPE_INCOME_SELECT = {
   paymentChannel: true,
   payerAccount: true,
   isGift: true,
+  isSelfUse: true,
   paymentConfirmedAt: true,
 } satisfies Prisma.CustomRecipeOrderSelect;
 
@@ -342,7 +348,9 @@ export function buildOrderIncomeLines(
 ): FinanceIncomeLine[] {
   const lines: FinanceIncomeLine[] = [];
   for (const order of orders) {
-    if (order.paymentMethod === 'RESHIP') continue;
+    if ((order as any).isSelfUse) continue;
+    if (order.paymentMethod === 'RESHIP' || order.paymentMethod === 'SELF_USE')
+      continue;
     if (order.remakeFromOrderId != null) continue;
     if (order.reshipFromOrderId != null) continue;
     const amount = toAmount(order.amountTotal);
@@ -404,6 +412,7 @@ export function buildCustomRecipeIncomeLines(
   const lines: FinanceIncomeLine[] = [];
   for (const row of rows) {
     if (row.isGift) continue;
+    if ((row as any).isSelfUse || row.paymentChannel === 'SELF_USE') continue;
     const amount = toAmount(row.actualPaidAmount ?? row.amount);
     if (amount <= 0) continue;
     if (row.paymentConfirmedAt == null) continue;
@@ -668,6 +677,7 @@ export async function loadIncomeLines(
       where: {
         paymentConfirmedAt: { gte: period.from, lte: period.to },
         isGift: false,
+        isSelfUse: false,
         OR: [
           { actualPaidAmount: { gt: 0 } },
           { actualPaidAmount: null, amount: { gt: 0 } },

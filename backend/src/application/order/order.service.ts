@@ -2147,7 +2147,6 @@ export class OrderService {
     order.paymentMethod = 'SELF_USE';
     order.noShippingRequired = true;
     order.isSelfUse = true;
-    order.addressId = undefined;
     order.shippingAddressSnapshot = null;
   }
 
@@ -5636,7 +5635,11 @@ export class OrderService {
    */
   async getOrderStats(): Promise<{
     total: number;
+    paidOrderCount: number;
+    selfUseOrderCount: number;
     todayNew: number;
+    todayPaidNew: number;
+    todaySelfUseNew: number;
     paidRevenue: number;
     pendingPayment: number;
     paid: number;

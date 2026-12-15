@@ -61,7 +61,14 @@ describe('OrderCenterService (2026-12-09 overhaul)', () => {
     });
     const customFindCall = prisma.customRecipeOrder.findMany.mock.calls[0][0];
     expect(customFindCall.where.AND).toEqual(
-      expect.arrayContaining([{ customerId: { notIn: ['staff-1', 'admin-1'] } }]),
+      expect.arrayContaining([
+        {
+          OR: [
+            { customerId: { notIn: ['staff-1', 'admin-1'] } },
+            { isSelfUse: true },
+          ],
+        },
+      ]),
     );
   });
 
@@ -81,6 +88,8 @@ describe('OrderCenterService (2026-12-09 overhaul)', () => {
     expect(adminRes.summary).toEqual({
       orderCount: 3,
       validOrderCount: 2,
+      paidOrderCount: 2,
+      selfUseOrderCount: 0,
       cancelledCount: 1,
       grossAmount: 800,
       refundAmount: 100,
@@ -188,5 +197,123 @@ describe('OrderCenterService (2026-12-09 overhaul)', () => {
     expect(res.items[0].estimatedDeliveryDate).toBe('2026-12-08');
     expect(res.items[1].recipeQuantity).toBe(2);
     expect(res.items[1].paymentChannel).toBe('OFFLINE_WECHAT');
+  });
+
+  it('Review Focus #5: hideInternal 豁免 isSelfUse=true，且 computeTodoCounts 中 foodToShip 不会覆盖 OR 状态条件', async () => {
+    const prisma = createMockPrisma();
+    prisma.user.findMany.mockResolvedValueOnce([
+      { id: 'staff-1' },
+      { id: 'admin-1' },
+    ]);
+
+    const service = new OrderCenterService(prisma as any);
+    await service.list({ hideInternal: true }, { role: 'ADMIN' });
+
+    // Check food list where clause exempts isSelfUse
+    const foodFindCall = prisma.order.findMany.mock.calls[0][0];
+    expect(JSON.stringify(foodFindCall.where)).toContain('"isSelfUse":true');
+    expect(JSON.stringify(foodFindCall.where)).toContain('"notIn":["staff-1","admin-1"]');
+
+    // Check computeTodoCounts foodToShip call preserves BOTH top-level OR (FREEZING/TASTING_PACK) AND AND:[{OR:[notIn, isSelfUse]}]
+    const countCalls = prisma.order.count.mock.calls.map((c: any) => c[0]?.where);
+    const toShipWhere = countCalls.find(
+      (w: any) =>
+        Array.isArray(w?.OR) &&
+        w.OR.some((branch: any) => branch?.status === 'FREEZING'),
+    );
+    expect(toShipWhere).toBeDefined();
+    expect(toShipWhere.OR).toEqual([
+      { status: 'FREEZING' },
+      { status: 'PAID', type: 'TASTING_PACK' },
+    ]);
+    expect(toShipWhere.AND).toEqual([
+      {
+        OR: [
+          { customerId: { notIn: ['staff-1', 'admin-1'] } },
+          { isSelfUse: true },
+        ],
+      },
+    ]);
+  });
+
+  it('selfUseScope=SELF_USE_ONLY 与 PAID_ONLY 正交筛选，且 summary 拆分 paidOrderCount / selfUseOrderCount', async () => {
+    const prisma = createMockPrisma();
+    prisma.user.findMany.mockResolvedValue([{ id: 'admin-1' }]);
+    prisma.order.findMany.mockResolvedValueOnce([
+      {
+        id: 'food-self-1',
+        orderNo: 'SK20261215-001',
+        customerId: 'admin-1',
+        status: 'PAID',
+        aftersaleType: null,
+        type: 'FRESH_FOOD',
+        paymentMethod: 'SELF_USE',
+        amountTotal: 0,
+        isSelfUse: true,
+        createdAt: new Date('2026-12-15T10:00:00Z'),
+        paidAt: new Date('2026-12-15T10:00:00Z'),
+        shippedAt: null,
+        completedAt: null,
+        targetProductionDate: new Date('2026-12-16'),
+        shippingAddressSnapshot: null,
+        dogId: 'dog-1',
+        dog: { name: '七七' },
+        items: [],
+      },
+    ]);
+    prisma.order.count.mockResolvedValue(1);
+    prisma.customRecipeOrder.findMany.mockResolvedValueOnce([
+      {
+        id: 'cr-self-1',
+        orderId: 'CR202612150001',
+        customerId: 'admin-1',
+        status: 'COMPLETED',
+        amount: 0,
+        refundAmount: 0,
+        refundStatus: null,
+        offlineRefundAmount: 0,
+        isSelfUse: true,
+        createdAt: new Date('2026-12-15T09:00:00Z'),
+        paymentConfirmedAt: new Date('2026-12-15T09:00:00Z'),
+        deliveredAt: new Date('2026-12-15T11:00:00Z'),
+        cancelledAt: null,
+        scheduledDate: new Date('2026-12-16'),
+        estimatedDeliveryDate: new Date('2026-12-18'),
+        recipeQuantity: 1,
+        orderSource: 'SELF',
+        paymentChannel: 'SELF_USE',
+        isGift: false,
+        recipeId: null,
+        recipe: null,
+        dogId: 'dog-1',
+        dog: { name: '七七' },
+      },
+    ]);
+    prisma.customRecipeOrder.count.mockResolvedValue(1);
+
+    const service = new OrderCenterService(prisma as any);
+    const selfOnlyRes = await service.list(
+      { hideInternal: true, selfUseScope: 'SELF_USE_ONLY' },
+      { role: 'ADMIN' },
+    );
+
+    // Supplement orders are NOT queried for SELF_USE_ONLY
+    expect(prisma.supplementOrder.findMany).not.toHaveBeenCalled();
+    expect(selfOnlyRes.items).toHaveLength(2);
+    expect(selfOnlyRes.items.every((it) => it.isSelfUse === true)).toBe(true);
+    expect(selfOnlyRes.summary.selfUseOrderCount).toBe(2);
+    expect(selfOnlyRes.summary.paidOrderCount).toBe(0);
+    expect(selfOnlyRes.summary.grossAmount).toBe(0);
+
+    // PAID_ONLY adds isSelfUse: false filter
+    prisma.order.findMany.mockClear();
+    prisma.customRecipeOrder.findMany.mockClear();
+    await service.list({ selfUseScope: 'PAID_ONLY' }, { role: 'ADMIN' });
+    expect(prisma.order.findMany.mock.calls[0][0].where.AND).toEqual(
+      expect.arrayContaining([{ isSelfUse: false }]),
+    );
+    expect(prisma.customRecipeOrder.findMany.mock.calls[0][0].where.AND).toEqual(
+      expect.arrayContaining([{ isSelfUse: false }]),
+    );
   });
 });

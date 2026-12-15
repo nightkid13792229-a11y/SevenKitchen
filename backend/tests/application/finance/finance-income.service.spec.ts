@@ -441,7 +441,7 @@ describe('FinanceIncomeService', () => {
     });
     expect(orderWhere.OR).toEqual([
       { paymentMethod: null },
-      { paymentMethod: { not: 'RESHIP' } },
+      { paymentMethod: { notIn: ['RESHIP', 'SELF_USE'] } },
     ]);
 
     const supplementCalls = prisma.supplementOrder.findMany.mock.calls;
@@ -580,5 +580,51 @@ describe('FinanceIncomeService', () => {
     expect(r.refundTotal).toBe(120);
     expect(r.netTotal).toBe(180);
     expect(r.fee).toBe(0);
+  });
+
+  it('Spec 2: 显式排除 isSelfUse=true 与 SELF_USE 通道（即使出现异常非零金额），收入与手续费均为 0', async () => {
+    const prisma: any = makePrisma({
+      orders: [
+        {
+          id: 'food-self-rogue',
+          orderNo: 'SK-SELF-1',
+          amountTotal: 199,
+          paymentMethod: 'SELF_USE',
+          isSelfUse: true,
+          paidAt: utc('2026-11-05T02:00:00Z'),
+          remakeFromOrderId: null,
+          reshipFromOrderId: null,
+        },
+      ],
+      customRecipes: [
+        {
+          id: 'cr-self-rogue',
+          orderId: 'CR-SELF-1',
+          amount: 299,
+          actualPaidAmount: 299,
+          isGift: false,
+          isSelfUse: true,
+          paymentChannel: 'SELF_USE',
+          paymentConfirmedAt: utc('2026-11-05T03:00:00Z'),
+        },
+      ],
+    });
+
+    const r = await new FinanceIncomeService(prisma).getIncome(period, 0.006);
+    expect(r.orderOnline).toBe(0);
+    expect(r.orderOffline).toBe(0);
+    expect(r.customRecipe).toBe(0);
+    expect(r.grossTotal).toBe(0);
+    expect(r.fee).toBe(0);
+    expect(prisma.order.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ isSelfUse: false }),
+      }),
+    );
+    expect(prisma.customRecipeOrder.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ isSelfUse: false }),
+      }),
+    );
   });
 });

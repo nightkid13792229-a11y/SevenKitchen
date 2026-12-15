@@ -245,12 +245,21 @@ export class OrderCenterQueryDto {
   gift?: boolean;
 
   @ApiPropertyOptional({
-    description: '隐藏内部测试单（排除非 CUSTOMER 账号）',
+    description: '隐藏内部测试单（排除非 CUSTOMER 账号，豁免真实自用单）',
   })
   @IsOptional()
   @Transform(({ value }) => value === true || value === 'true' || value === '1')
   @IsBoolean()
   hideInternal?: boolean;
+
+  @ApiPropertyOptional({
+    enum: ['ALL', 'PAID_ONLY', 'SELF_USE_ONLY'],
+    default: 'ALL',
+    description: '自用单范围筛选：全部 / 仅付费单 / 仅自用单',
+  })
+  @IsOptional()
+  @IsIn(['ALL', 'PAID_ONLY', 'SELF_USE_ONLY'])
+  selfUseScope?: 'ALL' | 'PAID_ONLY' | 'SELF_USE_ONLY';
 
   @ApiPropertyOptional({
     enum: ['created_desc', 'schedule_asc'],

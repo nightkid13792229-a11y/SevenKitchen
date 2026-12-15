@@ -68,7 +68,11 @@ export interface OrderRepository {
    */
   getStats(): Promise<{
     total: number;
+    paidOrderCount: number;
+    selfUseOrderCount: number;
     todayNew: number;
+    todayPaidNew: number;
+    todaySelfUseNew: number;
     paidRevenue: number;
     pendingPayment: number;
     paid: number;

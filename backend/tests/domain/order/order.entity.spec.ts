@@ -299,6 +299,44 @@ describe('Order domain behaviors', () => {
     reloaded!.markAsNoShippingRequired();
     expect(reloaded!.status).toBe(OrderStatus.COMPLETED);
   });
+
+  it('PrismaOrderRepository.getStats splits paidOrderCount vs selfUseOrderCount and todayPaidNew vs todaySelfUseNew while keeping full operational queue', async () => {
+    const prismaMock: any = {
+      order: {
+        groupBy: jest.fn().mockResolvedValue([
+          { status: OrderStatus.PAID, _count: { status: 3 } },
+          { status: OrderStatus.COMPLETED, _count: { status: 7 } },
+        ]),
+        count: jest
+          .fn()
+          .mockResolvedValueOnce(10) // total
+          .mockResolvedValueOnce(4) // todayNew
+          .mockResolvedValueOnce(2) // selfUseOrderCount
+          .mockResolvedValueOnce(1), // todaySelfUseNew
+        aggregate: jest.fn().mockResolvedValue({
+          _sum: { amountTotal: 2500 },
+        }),
+      },
+    };
+    const repo = new PrismaOrderRepository(prismaMock);
+    const stats = await repo.getStats();
+
+    expect(stats.total).toBe(10);
+    expect(stats.paidOrderCount).toBe(8);
+    expect(stats.selfUseOrderCount).toBe(2);
+    expect(stats.paidOrderCount + stats.selfUseOrderCount).toBe(stats.total);
+    expect(stats.todayNew).toBe(4);
+    expect(stats.todayPaidNew).toBe(3);
+    expect(stats.todaySelfUseNew).toBe(1);
+    expect(stats.todayPaidNew + stats.todaySelfUseNew).toBe(stats.todayNew);
+    expect(stats.paid).toBe(3);
+    expect(stats.completed).toBe(7);
+    expect(prismaMock.order.aggregate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ isSelfUse: false }),
+      }),
+    );
+  });
 });
 
 describe('OrderItem packagePlan validation', () => {

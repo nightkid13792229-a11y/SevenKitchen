@@ -560,7 +560,11 @@ export class PrismaOrderRepository implements OrderRepository {
    */
   async getStats(): Promise<{
     total: number;
+    paidOrderCount: number;
+    selfUseOrderCount: number;
     todayNew: number;
+    todayPaidNew: number;
+    todaySelfUseNew: number;
     paidRevenue: number;
     pendingPayment: number;
     paid: number;
@@ -588,27 +592,43 @@ export class PrismaOrderRepository implements OrderRepository {
       OrderStatus.COMPLETED,
       OrderStatus.AFTERSALE,
     ];
-    const [total, todayNew, revenue] = await Promise.all([
-      this.prisma.order.count(),
-      this.prisma.order.count({
-        where: {
-          createdAt: {
-            gte: start,
-            lt: end,
+    const [total, todayNew, selfUseOrderCount, todaySelfUseNew, revenue] =
+      await Promise.all([
+        this.prisma.order.count(),
+        this.prisma.order.count({
+          where: {
+            createdAt: {
+              gte: start,
+              lt: end,
+            },
           },
-        },
-      }),
-      this.prisma.order.aggregate({
-        where: {
-          status: {
-            in: paidRevenueStatuses,
+        }),
+        this.prisma.order.count({
+          where: {
+            isSelfUse: true,
           },
-        },
-        _sum: {
-          amountTotal: true,
-        },
-      }),
-    ]);
+        }),
+        this.prisma.order.count({
+          where: {
+            isSelfUse: true,
+            createdAt: {
+              gte: start,
+              lt: end,
+            },
+          },
+        }),
+        this.prisma.order.aggregate({
+          where: {
+            isSelfUse: false,
+            status: {
+              in: paidRevenueStatuses,
+            },
+          },
+          _sum: {
+            amountTotal: true,
+          },
+        }),
+      ]);
 
     const countMap = stats.reduce(
       (acc, item) => {
@@ -618,9 +638,16 @@ export class PrismaOrderRepository implements OrderRepository {
       {} as Record<string, number>,
     );
 
+    const paidOrderCount = Math.max(0, total - selfUseOrderCount);
+    const todayPaidNew = Math.max(0, todayNew - todaySelfUseNew);
+
     return {
       total,
+      paidOrderCount,
+      selfUseOrderCount,
       todayNew,
+      todayPaidNew,
+      todaySelfUseNew,
       paidRevenue: Number(revenue._sum.amountTotal ?? 0),
       pendingPayment: countMap[OrderStatus.PENDING_PAYMENT] ?? 0,
       paid: countMap[OrderStatus.PAID] ?? 0,

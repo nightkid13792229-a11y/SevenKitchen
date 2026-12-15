@@ -133,7 +133,11 @@ export class InMemoryOrderRepository implements OrderRepository {
 
   async getStats(): Promise<{
     total: number;
+    paidOrderCount: number;
+    selfUseOrderCount: number;
     todayNew: number;
+    todayPaidNew: number;
+    todaySelfUseNew: number;
     paidRevenue: number;
     pendingPayment: number;
     paid: number;
@@ -159,15 +163,24 @@ export class InMemoryOrderRepository implements OrderRepository {
       OrderStatus.COMPLETED,
       OrderStatus.AFTERSALE,
     ]);
+    const todayOrders = orders.filter(
+      (o) => o.createdAt >= start && o.createdAt < end,
+    );
+    const selfUseOrderCount = orders.filter((o) => Boolean(o.isSelfUse)).length;
+    const todaySelfUseNew = todayOrders.filter((o) =>
+      Boolean(o.isSelfUse),
+    ).length;
 
     // Phase 9: Simplified statistics aligned with e-commerce standards
     return Promise.resolve({
       total: orders.length,
-      todayNew: orders.filter(
-        (o) => o.createdAt >= start && o.createdAt < end,
-      ).length,
+      paidOrderCount: Math.max(0, orders.length - selfUseOrderCount),
+      selfUseOrderCount,
+      todayNew: todayOrders.length,
+      todayPaidNew: Math.max(0, todayOrders.length - todaySelfUseNew),
+      todaySelfUseNew,
       paidRevenue: orders
-        .filter((o) => paidRevenueStatuses.has(o.status))
+        .filter((o) => !o.isSelfUse && paidRevenueStatuses.has(o.status))
         .reduce((sum, o) => sum + Number(o.amountTotal || 0), 0),
       pendingPayment: countByStatus(OrderStatus.PENDING_PAYMENT),
       paid: countByStatus(OrderStatus.PAID),

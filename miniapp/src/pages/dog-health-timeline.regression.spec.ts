@@ -231,4 +231,17 @@ describe('健康记录时间线、分享与爱犬列表细节优化（#13-#16）
     expect(list).toContain('健康管理')
     expect(list).not.toContain('class="btn-delete"')
   })
+
+  it('爱犬列表页删除档案时先关闭 loading 再展示结果弹窗，避免失败原因被 hideLoading 吞掉', () => {
+    const list = read('src/pages/dog-profile-list/index.vue')
+    const deleteBlockStart = list.indexOf('async function deleteDogProfile(')
+    const deleteBlockEnd = list.indexOf('function formatDogSubtitle(')
+    const deleteBlock = list.slice(deleteBlockStart, deleteBlockEnd)
+
+    expect(deleteBlock).toContain('suppressErrorToast: true')
+    expect(deleteBlock).toContain("title: '无法删除档案'")
+    expect(deleteBlock).toContain('closeLoading()')
+    expect(deleteBlock.indexOf('closeLoading()\n    uni.showToast')).toBeGreaterThan(-1)
+    expect(deleteBlock.indexOf('closeLoading()\n    uni.showModal')).toBeGreaterThan(-1)
+  })
 })

@@ -194,37 +194,63 @@ function confirmDeleteDog(dog: DogProfile) {
   })
 }
 
+function resolveDeleteErrorMessage(err: any): string {
+  const raw = typeof err?.message === 'string' ? err.message.trim() : ''
+  if (!raw) {
+    return '删除失败，请检查网络后重试'
+  }
+  if (raw === 'Authentication required') {
+    return '登录状态已失效，请重新登录后再试'
+  }
+  return raw
+}
+
 async function deleteDogProfile(dog: DogProfile) {
   if (deletingDogId.value === dog.id) {
     return
   }
 
   deletingDogId.value = dog.id
-  uni.showLoading({ title: '删除中...' })
+  let loadingVisible = true
+  const closeLoading = () => {
+    if (!loadingVisible) {
+      return
+    }
+    loadingVisible = false
+    uni.hideLoading()
+  }
+
+  uni.showLoading({ title: '删除中...', mask: true })
 
   try {
     await request({
       url: `/dogs/${dog.id}`,
-      method: 'DELETE'
+      method: 'DELETE',
+      suppressErrorToast: true
     })
 
     dogs.value = dogs.value.filter(item => item.id !== dog.id)
     removeDogFromCache(dog.id)
     loadError.value = false
 
+    // 微信中 showLoading 与 showToast 共用提示层，必须先关闭 loading 再弹提示
+    closeLoading()
     uni.showToast({
       title: '删除成功',
       icon: 'success'
     })
   } catch (err: any) {
     console.error('[DogList] Failed to delete dog:', err)
-    uni.showToast({
-      title: err?.message || '删除失败',
-      icon: 'none'
+    closeLoading()
+    uni.showModal({
+      title: '无法删除档案',
+      content: resolveDeleteErrorMessage(err),
+      showCancel: false,
+      confirmText: '知道了'
     })
   } finally {
+    closeLoading()
     deletingDogId.value = ''
-    uni.hideLoading()
   }
 }
 

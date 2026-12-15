@@ -25,6 +25,8 @@ model Order {
   /// 无需发货（2026-10-31）：自用/内部订单不邮寄，发货时选「无需发货」直接结案。
   /// 这类单没有快递单号、没有实际运费，也不触发发货通知。
   noShippingRequired           Boolean                     @default(false) @map("no_shipping_required")
+  /// 管理员内部自用单（2026-12-15）：0 元直达已付款、免发货、完工/入急冻自动完结，与普通付费单及赠送单口径隔离。
+  isSelfUse                    Boolean                     @default(false) @map("is_self_use")
   amountTotal                  Decimal                     @map("amount_total")
   totalAmount                  Decimal?                    @map("total_amount")
   pricingBreakdownSnapshot     Json?                       @map("pricing_breakdown_snapshot")
@@ -101,6 +103,7 @@ model Order {
   @@index([remakeFromOrderId])
   @@index([reshipFromOrderId])
   @@index([payerAccount])
+  @@index([isSelfUse])
   @@map("order")
 }
 
@@ -3257,6 +3260,8 @@ model CustomRecipeOrder {
 
   /// 是否为赠送单（0 元）。赠送单不记收款渠道与流水号
   isGift                Boolean                  @default(false) @map("is_gift")
+  /// 管理员内部自用单（2026-12-15）：0 元直达已付款、照常占排期名额、交付即自动完成，与赠送单及商业单口径隔离。
+  isSelfUse             Boolean                  @default(false) @map("is_self_use")
   /// 赠送原因 code：REPEAT_CUSTOMER / AFTERSALE_COMPENSATION / FRIEND_SERVICE / OTHER
   giftReason            String?                  @map("gift_reason") @db.VarChar(30)
   /// 赠送补充说明（选填；原因为 OTHER 时必填）
@@ -3347,6 +3352,7 @@ model CustomRecipeOrder {
   @@index([dogId])
   @@index([status])
   @@index([scheduledDate])
+  @@index([isSelfUse])
   @@unique([customerId, clientRequestId])
   @@map("custom_recipe_order")
 }

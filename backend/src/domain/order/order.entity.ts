@@ -125,6 +125,12 @@ export class Order {
   public payerAccount: string | null = null;
 
   /**
+   * 管理员内部自用单（2026-12-15）：0 元已付款、免发货、制作完工/入急冻自动结案。
+   * 不放进构造参数：历史调用点按位置传参，新增位置参数会错位。
+   */
+  public isSelfUse = false;
+
+  /**
    * Create Order entity from database data without validation
    * Used when loading orders that may have been manually adjusted (e.g., admin amount changes)
    */
@@ -172,6 +178,7 @@ export class Order {
       Boolean(data.noShippingRequired),
     );
     order.payerAccount = data.payerAccount ?? null;
+    order.isSelfUse = Boolean(data.isSelfUse);
     return order;
   }
 

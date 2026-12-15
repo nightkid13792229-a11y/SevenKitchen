@@ -1,6 +1,7 @@
 import { OrderStatus, OrderType } from '../../../src/domain/order/enums';
 import { Order } from '../../../src/domain/order/order.entity';
 import { OrderItem } from '../../../src/domain/order/order-item.entity';
+import { PrismaOrderRepository } from '../../../src/infrastructure/repositories/prisma-order.repository';
 
 describe('Order domain behaviors', () => {
   beforeEach(() => {
@@ -145,6 +146,158 @@ describe('Order domain behaviors', () => {
       expect(() => order.cancelOrder('合理取消原因', 'admin')).not.toThrow();
       expect(order.status).toBe(OrderStatus.CANCELLED);
     }
+  });
+
+  it('fromPrismaData preserves noShippingRequired=true and isSelfUse=true', () => {
+    const order = Order.fromPrismaData(
+      {
+        id: 'order-self-1',
+        customerId: 'admin-1',
+        status: OrderStatus.FREEZING,
+        type: OrderType.FRESH_FOOD,
+        createdAt: new Date('2026-12-15T00:00:00.000Z'),
+        targetProductionDate: new Date('2026-12-16T00:00:00.000Z'),
+        originalTargetProductionDate: null,
+        amountProduct: 0,
+        amountShipping: 0,
+        amountTotal: 0,
+        totalAmount: 0,
+        noShippingRequired: true,
+        isSelfUse: true,
+      },
+      [
+        new OrderItem(
+          'item-1',
+          'order-self-1',
+          null,
+          {} as any,
+          1000,
+          10,
+          100,
+          null,
+          100,
+        ),
+      ],
+    );
+
+    expect(order.noShippingRequired).toBe(true);
+    expect(order.isSelfUse).toBe(true);
+
+    order.markAsNoShippingRequired();
+    expect(order.status).toBe(OrderStatus.COMPLETED);
+    expect(order.completedAt).toBeInstanceOf(Date);
+  });
+
+  it('PrismaOrderRepository hydrates noShippingRequired and isSelfUse on load and persists isSelfUse on save', async () => {
+    const dbRecord = {
+      id: 'order-self-2',
+      orderNo: 'SK20261215-001',
+      customerId: 'admin-1',
+      dogId: 'dog-1',
+      addressId: null,
+      status: OrderStatus.FREEZING,
+      type: OrderType.FRESH_FOOD,
+      createdAt: new Date('2026-12-15T00:00:00.000Z'),
+      targetProductionDate: new Date('2026-12-16T00:00:00.000Z'),
+      promisedShippingDate: null,
+      originalTargetProductionDate: null,
+      amountProduct: 0,
+      amountShipping: 0,
+      amountTotal: 0,
+      totalAmount: 0,
+      pricingBreakdownSnapshot: null,
+      shippingAddressSnapshot: null,
+      noShippingRequired: true,
+      isSelfUse: true,
+      paymentMethod: 'SELF_USE',
+      paymentStatus: 'SUCCESS',
+      paidAt: new Date('2026-12-15T00:00:00.000Z'),
+      items: [
+        {
+          id: 'item-self-2',
+          orderId: 'order-self-2',
+          dogId: 'dog-1',
+          recipeSnapshot: {},
+          quantityG: 1000,
+          packageCount: 10,
+          packageSpecG: 100,
+          customRequirements: null,
+          dailyIntakeG: 100,
+          vacuumBagSpec: null,
+          productionBatchId: null,
+          allocatedAt: null,
+          packagePlan: null,
+          cookingMethod: null,
+          tastingPackId: null,
+        },
+      ],
+      dog: { id: 'dog-1', name: '七七' },
+      address: null,
+    };
+
+    const txCreate = jest.fn().mockResolvedValue(dbRecord);
+    const txCreateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const txSeqUpsert = jest.fn().mockResolvedValue({ lastSeq: 1 });
+    const orderUpdate = jest.fn().mockResolvedValue(dbRecord);
+    const orderFindUnique = jest
+      .fn()
+      .mockResolvedValueOnce(null) // exists check -> create path
+      .mockResolvedValueOnce(dbRecord) // reload after create
+      .mockResolvedValueOnce({ id: 'order-self-2' }) // exists check -> update path
+      .mockResolvedValueOnce(dbRecord) // reload after update
+      .mockResolvedValueOnce(dbRecord); // findById
+
+    const prismaMock: any = {
+      order: {
+        findUnique: orderFindUnique,
+        update: orderUpdate,
+      },
+      $transaction: jest.fn(async (cb: any) =>
+        cb({
+          orderSequence: { upsert: txSeqUpsert },
+          order: { create: txCreate },
+          orderItem: { createMany: txCreateMany },
+        }),
+      ),
+    };
+
+    const repo = new PrismaOrderRepository(prismaMock);
+
+    const newOrder = createOrder(new Date('2026-12-16T00:00:00.000Z'), {
+      status: OrderStatus.FREEZING,
+    });
+    newOrder.id = 'order-self-2';
+    newOrder.noShippingRequired = true;
+    newOrder.isSelfUse = true;
+
+    const created = await repo.save(newOrder);
+    expect(txCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          noShippingRequired: true,
+          isSelfUse: true,
+        }),
+      }),
+    );
+    expect(created.noShippingRequired).toBe(true);
+    expect(created.isSelfUse).toBe(true);
+
+    await repo.save(created);
+    expect(orderUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          noShippingRequired: true,
+          isSelfUse: true,
+        }),
+      }),
+    );
+
+    const reloaded = await repo.findById('order-self-2');
+    expect(reloaded?.noShippingRequired).toBe(true);
+    expect(reloaded?.isSelfUse).toBe(true);
+    // Ensure FREEZING -> COMPLETED works on reloaded self-use order
+    reloaded!.markAsNoShippingRequired();
+    expect(reloaded!.status).toBe(OrderStatus.COMPLETED);
   });
 });
 

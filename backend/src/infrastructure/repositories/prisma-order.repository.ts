@@ -131,6 +131,8 @@ export class PrismaOrderRepository implements OrderRepository {
             reshipFromOrderId: order.reshipFromOrderId ?? null,
             // 无需发货（2026-10-31）：自用单，不邮寄
             noShippingRequired: order.noShippingRequired ?? false,
+            // 管理员内部自用单（2026-12-15）
+            isSelfUse: order.isSelfUse ?? false,
             // Phase 9.1: Freezing and Aftersale fields
             aftersaleType: order.aftersaleType ?? null,
             freezingSince: order.freezingSince ?? null,
@@ -212,6 +214,8 @@ export class PrismaOrderRepository implements OrderRepository {
           adminRemark: order.adminRemark ?? null,
           // 无需发货（2026-10-31）：自用单，不邮寄
           noShippingRequired: order.noShippingRequired ?? false,
+          // 管理员内部自用单（2026-12-15）
+          isSelfUse: order.isSelfUse ?? false,
           // Phase 9.1: Freezing and Aftersale fields
           freezingSince: order.freezingSince ?? null,
           aftersaleType: order.aftersaleType ?? null,
@@ -353,12 +357,14 @@ export class PrismaOrderRepository implements OrderRepository {
       (record as any).orderNo ?? null,
       (record as any).remakeFromOrderId ?? null,
       (record as any).reshipFromOrderId ?? null,
+      Boolean((record as any).noShippingRequired),
     );
     // 不放进构造参数：历史调用点按位置传参，新增位置参数会错位。
     order.promisedShippingDate = (record as any).promisedShippingDate
       ? new Date((record as any).promisedShippingDate)
       : null;
     order.payerAccount = (record as any).payerAccount ?? null;
+    order.isSelfUse = Boolean((record as any).isSelfUse);
     return order;
   }
 

@@ -250,11 +250,10 @@
           >+ 记复诊</text>
         </view>
       </view>
-    </template>
 
     <!-- 记录详情抽屉（编辑/删除直达 + 防误触状态更改 + 完整化验详情与原件预览） -->
     <view
-      v-if="isVisitMode && detailRecord"
+      v-if="detailRecord"
       class="hs-modal-mask"
       @tap="closeDetailDrawer"
       @touchmove.stop.prevent=""
@@ -366,7 +365,7 @@
 
     <!-- 粘贴医生微信文字提取抽屉（已去除输入框上方冗余说明段） -->
     <view
-      v-if="isVisitMode && pasteModalVisible"
+      v-if="pasteModalVisible"
       class="hs-modal-mask"
       @tap="closeWechatPasteModal"
       @touchmove.stop.prevent=""
@@ -401,7 +400,7 @@
 
     <!-- 未识别到文字 · 轻抽屉（纯影像/无字医疗原件一步留档） -->
     <view
-      v-if="isVisitMode && noTextSheetVisible"
+      v-if="noTextSheetVisible"
       class="hs-modal-mask"
       @tap="cancelNoTextSheet"
       @touchmove.stop.prevent=""
@@ -448,7 +447,7 @@
 
     <!-- 复诊与用药提醒抽屉（支持复诊+复查 + 疗程日期范围与到期自动停日历） -->
     <view
-      v-if="isVisitMode && reminderDrawerVisible"
+      v-if="reminderDrawerVisible"
       class="hs-modal-mask"
       @tap="reminderDrawerVisible = false"
       @touchmove.stop.prevent=""
@@ -528,11 +527,12 @@
     </view>
 
     <!-- 保存后不打扰轻提示条（仅新增/改动复诊或用药时出现，6 秒自动消失） -->
-    <view v-if="isVisitMode && postSavePromptRecord" class="hs-postsave-toast">
+    <view v-if="postSavePromptRecord" class="hs-postsave-toast">
       <text class="hs-postsave-toast__text">已保存，要添加到手机日历提醒吗？</text>
       <text class="hs-postsave-toast__btn" @tap="openReminderFromPostSave">去设置</text>
       <text class="hs-postsave-toast__close" @tap="dismissPostSavePrompt">×</text>
     </view>
+    </template>
 
     <!-- 通用分支（保留过敏模板兼容） -->
     <template v-else>

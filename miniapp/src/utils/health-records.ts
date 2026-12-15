@@ -4,6 +4,7 @@ import {
   isLabTitleLine,
   normalizeLabItemKey,
   normalizeStructuredLabItems,
+  parseLabBlocks,
   summarizeLabHighlights,
   type LabHighlightSummary,
   type StructuredLabItem,
@@ -2662,6 +2663,63 @@ export function normalizeMedicationList(value: unknown): string[] {
  * 摘要里不再显示状态：状态已经不在表单里问了（老板 2026-10-02 定），
  * 卡片上摆一个家长改不了的标签只会让人困惑；营养师端照旧能看到。
  */
+const CHECKUP_BOILERPLATE_PHRASE_RE =
+  /无提示意义|无明显提示意义|无临床(?:提示)?意义|仅对本次(?:检测)?样本负责|本结果仅供(?:临床)?参考|检验结果仅供参考|以下结果仅供参考|参考范围如下/
+const CHECKUP_SINGLE_MARKER_NORMAL_RE =
+  /^[A-Za-z][A-Za-z0-9._/-]{0,15}\s*[:：]\s*(?:无提示意义(?:或基本正常)?|无异常|基本正常|正常|阴性|未见异常|[-—]+)[\s;；。,.，]*$/
+
+/**
+ * 过滤掉化验单仪器自带的单项判读备注或免责声明（例如「cCRP:无提示意义或基本正常;」），
+ * 避免它们被当成体检卡片大标题误导家长。
+ */
+export function sanitizeCheckupSummaryText(raw: unknown): string {
+  const text = String(raw || '').trim()
+  if (!text) return ''
+
+  const kept = text
+    .split(/[\n\r]+/)
+    .flatMap((line) => line.split(/[;；]+/))
+    .map((segment) => segment.trim())
+    .filter((segment) => {
+      if (!segment) return false
+      if (CHECKUP_BOILERPLATE_PHRASE_RE.test(segment)) return false
+      if (CHECKUP_SINGLE_MARKER_NORMAL_RE.test(segment)) return false
+      return true
+    })
+
+  return kept.join('；').trim()
+}
+
+function extractReadableCheckupGroups(record: Record<string, any>): string[] {
+  const seen = new Set<string>()
+  const groups: string[] = []
+  const pushGroup = (raw: unknown) => {
+    const cleaned = String(raw || '')
+      .replace(/[【】\[\]：:]+/g, '')
+      .replace(/(?:检验|检测|检查)?报告(?:单)?$/g, '')
+      .trim()
+    if (!cleaned || cleaned.length > 12) return
+    if (/^(?:化验|化验数据|化验结果|检验|检查|其他|默认|常规)$/.test(cleaned)) return
+    // 必须含中文项目大类名，排除单个英文指标缩写（如 cCRP / ALT）
+    if (!/[\u4e00-\u9fa5]{2,}/.test(cleaned)) return
+    if (seen.has(cleaned)) return
+    seen.add(cleaned)
+    groups.push(cleaned)
+  }
+
+  if (Array.isArray(record?.labItems)) {
+    for (const item of record.labItems) {
+      pushGroup(item?.group)
+    }
+  }
+  if (groups.length === 0 && typeof record?.labValues === 'string' && record.labValues.trim()) {
+    for (const block of parseLabBlocks(record.labValues)) {
+      pushGroup(block.title)
+    }
+  }
+  return groups
+}
+
 export function buildHealthVisitSummary(
   kind: HealthVisitKind,
   record: Record<string, any>,
@@ -2671,7 +2729,7 @@ export function buildHealthVisitSummary(
 
   // 标题：**就诊放医生诊断、体检放检查结论**（2026-10-02 老板第二次实测定的）。
   // 原来就诊的标题是"症状摘要"，家长一眼看到的是长长一句主诉，看不出这条是什么病；
-  // 体检的结论太长（识别把化验数值堆进旧记录的情况）不当标题，避免一堵数字墙；
+  // 体检的结论太长（识别把化验数值堆进旧记录的情况）或只是仪器判读样板句（如「cCRP:无提示意义或基本正常;」）不当标题；
   // 正常的多字句临床结论（例如"血常规基本正常，ALT 偏高..."）保留并在卡片上用 2 行截断。
   const labUnitRegex = /(U\/L|mmol\/L|umol\/L|g\/L|10\^|参考值)/i
   const isLabDump = (value: string) =>
@@ -2679,15 +2737,32 @@ export function buildHealthVisitSummary(
       value.includes('\n') ||
       (/\d/.test(value) && labUnitRegex.test(value) && value.length > 24)
     )
-  const primaryText = String(record?.[config.primaryKey] || '').trim()
+  const rawPrimaryText = String(record?.[config.primaryKey] || '').trim()
+  const primaryText = kind === 'checkup'
+    ? sanitizeCheckupSummaryText(rawPrimaryText)
+    : rawPrimaryText
   const shortPrimary = primaryText && !isLabDump(primaryText) ? primaryText : ''
   const complaintText = config.complaintKey
     ? String(record?.[config.complaintKey] || '').trim()
     : ''
   const shortComplaint = complaintText && !isLabDump(complaintText) ? complaintText : ''
 
+  let checkupFallbackTitle = ''
+  if (kind === 'checkup' && !shortPrimary) {
+    const typeLabel = formatHealthCheckupTypeLabel(record?.checkupType)
+    const groups = extractReadableCheckupGroups(record)
+    if (groups.length > 0) {
+      const groupPreview = groups.slice(0, 2).join(' · ') + (groups.length > 2 ? '等' : '')
+      checkupFallbackTitle = typeLabel
+        ? `${typeLabel}（${groupPreview}）`
+        : `${groupPreview}检查`
+    } else {
+      checkupFallbackTitle = typeLabel
+    }
+  }
+
   const candidates = kind === 'checkup'
-    ? [shortPrimary, formatHealthCheckupTypeLabel(record?.checkupType)]
+    ? [shortPrimary, checkupFallbackTitle]
     : [shortPrimary, shortComplaint]
 
   const title = candidates

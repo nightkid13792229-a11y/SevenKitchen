@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   buildHealthVisitPayload,
+  buildHealthVisitSummary,
   defaultMedicationTimesForFreq,
   isFollowUpPendingOnDate,
   isMedicationActiveOnDate,
@@ -9,6 +12,7 @@ import {
   resolveHealthAttachmentPreviewType,
   resolveHealthAttachmentSelectionError,
   resolveMedicationCourseDates,
+  sanitizeCheckupSummaryText,
 } from './health-records'
 import { formatStructuredLabItemsToText } from './lab-values'
 import { resolveMedicationCalendarTiming } from './phone-calendar'
@@ -189,5 +193,42 @@ describe('Health UX V2 — 多页扫描合并、全格式文档、化验分组�
     expect(medicalPayload.medicationItems?.[0]?.days).toBe(5)
     expect(medicalPayload.labItems).toEqual([])
     expect(medicalPayload.labValues).toBeNull()
+  })
+
+  it('过滤体检仪器样板注释（如 cCRP:无提示意义或基本正常;），卡片回退为可读的体检大类标题', () => {
+    expect(sanitizeCheckupSummaryText('cCRP:无提示意义或基本正常;')).toBe('')
+    expect(sanitizeCheckupSummaryText('本结果仅对本次样本负责；轻度脂肪肝')).toBe('轻度脂肪肝')
+    expect(sanitizeCheckupSummaryText('血常规与生化未见明显异常')).toBe('血常规与生化未见明显异常')
+
+    const summaryWithGroups = buildHealthVisitSummary('checkup', {
+      checkupType: 'ROUTINE',
+      summary: 'cCRP:无提示意义或基本正常;',
+      labItems: [
+        { group: '血常规', name: 'WBC', value: '12' },
+        { group: '血生化', name: 'ALT', value: '120', flag: '偏高' },
+        { group: '尿常规', name: 'PRO', value: '阴性' },
+      ],
+      attachments: ['https://cdn.test/1.jpg'],
+    })
+    expect(summaryWithGroups.title).toBe('常规体检（血常规 · 血生化等）')
+
+    const summaryWithoutGroups = buildHealthVisitSummary('checkup', {
+      checkupType: 'ROUTINE',
+      summary: 'cCRP:无提示意义或基本正常;',
+      attachments: ['https://cdn.test/1.jpg'],
+    })
+    expect(summaryWithoutGroups.title).toBe('常规体检')
+  })
+
+  it('防重复渲染回归：HealthRecordsSection 中 <template v-else> 必须紧跟 isVisitMode 分支关闭，绝不重复画出旧卡片', () => {
+    const src = readFileSync(
+      resolve(process.cwd(), 'src/components/dog-profile/HealthRecordsSection.vue'),
+      'utf-8',
+    )
+    const elseIdx = src.lastIndexOf('<template v-else>')
+    expect(elseIdx).toBeGreaterThan(-1)
+    const beforeElse = src.slice(Math.max(0, elseIdx - 120), elseIdx)
+    // <template v-else> 前紧邻的闭合标签必须是 </template>，不能被 sibling <view v-if="..."> 劫持
+    expect(beforeElse.replace(/<!--[\s\S]*?-->/g, '').trim().endsWith('</template>')).toBe(true)
   })
 })

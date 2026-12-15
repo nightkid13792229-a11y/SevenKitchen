@@ -596,7 +596,9 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
   CHECKUP_REPORT: [
     '本类型的额外规则（每个字段只放它自己那一类内容，**不要互相重复**）：',
     '· hospitalName 照抄报告抬头或落款上的**宠物医院/诊所全称**（例如「瑞鹏宠物医院（望京分院）」）；没写就留空。',
-    '· findings 写**医生给出的检查结论**（照抄结论段；这张报告没写结论就留空）。',
+    '· findings 写**医生给出的整体检查结论或影像总结**（例如「血常规与生化未见明显异常」「肝脏轻度肿大」）；',
+    '  ⚠️ **严禁把单项化验仪器的参考注释或免责声明抄进 findings**（例如「cCRP:无提示意义或基本正常;」「本结果仅对本次样本负责」「仅供参考」），',
+    '  纯化验数值表没有医生总结段落时，findings 必须留空 ""。',
     '· labValues 写**化验数据**：逐项一行「项目 数值 单位」，**不要**把几十项用分号串成一行；',
     '  第一行先写报告名（例如"尿常规""血生化""血常规"）。一张图里有多份报告就分段写，',
     '  每段以报告名开头。这份报告没有化验数值（例如只有一段结论的超声/影像报告）就留空。',
@@ -982,6 +984,30 @@ export function normalizeDraftDate(value: unknown): string {
 
 function normalizeDraftText(value: unknown, maxLength = 500): string {
   return String(value ?? '').trim().slice(0, maxLength);
+}
+
+const CHECKUP_FINDINGS_BOILERPLATE_RE =
+  /无提示意义|无明显提示意义|无临床(?:提示)?意义|仅对本次(?:检测)?样本负责|本结果仅供(?:临床)?参考|检验结果仅供参考|以下结果仅供参考|参考范围如下/;
+const CHECKUP_SINGLE_MARKER_NORMAL_RE =
+  /^[A-Za-z][A-Za-z0-9._/-]{0,15}\s*[:：]\s*(?:无提示意义(?:或基本正常)?|无异常|基本正常|正常|阴性|未见异常|[-—]+)[\s;；。,.，]*$/;
+
+export function sanitizeExtractedCheckupFindings(
+  value: unknown,
+  maxLength = 2000,
+): string {
+  const raw = normalizeDraftText(value, maxLength);
+  if (!raw) return '';
+  const kept = raw
+    .split(/[\n\r]+/)
+    .flatMap((line) => line.split(/[;；]+/))
+    .map((segment) => segment.trim())
+    .filter((segment) => {
+      if (!segment) return false;
+      if (CHECKUP_FINDINGS_BOILERPLATE_RE.test(segment)) return false;
+      if (CHECKUP_SINGLE_MARKER_NORMAL_RE.test(segment)) return false;
+      return true;
+    });
+  return kept.join('；').trim().slice(0, maxLength);
 }
 
 const CHECKUP_TYPES = new Set([
@@ -1464,7 +1490,7 @@ export function normalizeDrafts(
         return {
           checkupDate: normalizeDraftDate(item?.checkupDate),
           checkupType: CHECKUP_TYPES.has(type) ? type : '',
-          findings: normalizeDraftText(item?.findings, 2000),
+          findings: sanitizeExtractedCheckupFindings(item?.findings, 2000),
           labValues: normalizeDraftText(labValues, 24000),
           labItems,
           hospitalName: normalizeDraftText(item?.hospitalName, 120),
@@ -2859,8 +2885,11 @@ export class HealthReportExtractionService {
               pageDraftPairs
                 .map((p) => p.draft?.checkupType)
                 .find((t) => Boolean(t)) || '',
-            findings: joinUniqueLines(
-              pageDraftPairs.map((p) => p.draft?.findings || p.draft?.diagnosis),
+            findings: sanitizeExtractedCheckupFindings(
+              joinUniqueLines(
+                pageDraftPairs.map((p) => p.draft?.findings || p.draft?.diagnosis),
+              ),
+              2000,
             ),
             labValues: mergedLabValues,
             labItems: dedupedLabItems,

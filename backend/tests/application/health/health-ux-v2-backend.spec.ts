@@ -4,6 +4,7 @@ import { FollowUpReminderService } from '../../../src/application/health/followu
 import {
   extractExcelTextFromBuffer,
   resolveHealthDocumentFileKind,
+  sanitizeExtractedCheckupFindings,
 } from '../../../src/application/health/health-report-extraction.service';
 import { resolveShareAttachmentFileType } from '../../../src/application/health/health-share.service';
 import { formatStructuredLabItemsToText } from '../../../src/domain/health/structured-lab';
@@ -329,6 +330,18 @@ describe('健康管理体验升级 V2 · 后端核心契约测试', () => {
       const second = await service.runDailyReminders({ now });
       expect(second.deduped).toBe(1);
       expect(second.sentInApp).toBe(0);
+    });
+  });
+
+  describe('7. 体检结论清洗：剔除仪器单项参考注释', () => {
+    it('自动剔除 cCRP:无提示意义或基本正常; 等机器注释，保留真实医生结论', () => {
+      expect(sanitizeExtractedCheckupFindings('cCRP:无提示意义或基本正常;')).toBe('');
+      expect(sanitizeExtractedCheckupFindings('本结果仅对本次样本负责；肝脏轻度回声增强')).toBe(
+        '肝脏轻度回声增强',
+      );
+      expect(sanitizeExtractedCheckupFindings('血常规与生化未见明显异常')).toBe(
+        '血常规与生化未见明显异常',
+      );
     });
   });
 });

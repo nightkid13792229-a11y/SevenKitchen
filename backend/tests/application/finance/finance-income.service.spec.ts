@@ -39,6 +39,12 @@ const makePrisma = (data: any = {}) => ({
   orderOfflineRefund: {
     findMany: jest.fn().mockResolvedValue(data.offlineRefunds ?? []),
   },
+  supplementOfflineRefund: {
+    findMany: jest.fn().mockResolvedValue(data.supplementOfflineRefunds ?? []),
+  },
+  customRecipeOfflineRefund: {
+    findMany: jest.fn().mockResolvedValue(data.customChildOfflineRefunds ?? []),
+  },
   financeManualEntry: {
     findMany: jest.fn().mockResolvedValue(data.manualIncomes ?? []),
   },
@@ -478,5 +484,101 @@ describe('FinanceIncomeService', () => {
       voidedAt: null,
       refundedAt: { gte: period.from, lte: period.to },
     });
+  });
+
+  it('Task 6 (4A 财务新老划断): 历史 MANUAL 补剂单保持线上口径，新 OFFLINE_* 走线下账户且不扣手续费，补剂线下退款不冲回手续费', async () => {
+    const prisma: any = makePrisma({
+      supplements: [
+        {
+          id: 's-legacy-manual',
+          orderNo: 'SP-LEGACY',
+          amountTotal: 100,
+          paymentMethod: 'MANUAL',
+          payerAccount: null,
+          paidAt: utc('2026-11-05T02:00:00Z'),
+        },
+        {
+          id: 's-new-offline',
+          orderNo: 'SP-NEW',
+          amountTotal: 200,
+          paymentMethod: 'OFFLINE_WECHAT',
+          payerAccount: 'PERSONAL_WECHAT',
+          paidAt: utc('2026-11-06T02:00:00Z'),
+        },
+      ],
+      supplementRefunds: [],
+      supplementOfflineRefunds: [
+        {
+          id: 'sor-1',
+          amount: 100,
+          refundedAt: utc('2026-11-07T00:00:00Z'),
+          payerAccount: 'PERSONAL_WECHAT',
+          voidedAt: null,
+          order: {
+            id: 's-legacy-manual',
+            orderNo: 'SP-LEGACY',
+            paidAt: utc('2026-11-05T02:00:00Z'),
+          },
+        },
+      ],
+    });
+
+    const service = new FinanceIncomeService(prisma);
+    const r = await service.getIncome(period, 0.006);
+
+    expect(r.supplement).toBe(300);
+    expect(r.refundTotal).toBe(100);
+    expect(r.netTotal).toBe(200);
+    // 只有历史 MANUAL 100 算线上收款 -> 手续费 100 * 0.006 = 0.6；
+    // 新 OFFLINE_WECHAT 200 不算手续费，且 SupplementOfflineRefund 100 不冲回手续费！
+    expect(r.fee).toBe(0.6);
+  });
+
+  it('Task 6 (2A): CustomRecipeOfflineRefund 非作废行计入线下退款，不与历史内联重复统计', async () => {
+    const prisma: any = makePrisma({
+      customRecipes: [
+        {
+          id: 'cr-1',
+          orderId: 'CR001',
+          amount: 300,
+          actualPaidAmount: 300,
+          isGift: false,
+          paymentChannel: 'OFFLINE_WECHAT',
+          payerAccount: 'PERSONAL_WECHAT',
+          paymentConfirmedAt: utc('2026-11-05T02:00:00Z'),
+        },
+      ],
+      // 同一笔订单如果同时有内联字段和子表行，必须去重不重复计算
+      customOfflineRefunds: [
+        {
+          id: 'cr-1',
+          orderId: 'CR001',
+          offlineRefundAmount: 300,
+          offlineRefundedAt: utc('2026-11-06T02:00:00Z'),
+          paymentConfirmedAt: utc('2026-11-05T02:00:00Z'),
+        },
+      ],
+      customChildOfflineRefunds: [
+        {
+          id: 'cro-1',
+          orderId: 'cr-1',
+          amount: 120,
+          refundedAt: utc('2026-11-06T00:00:00Z'),
+          payerAccount: 'PERSONAL_WECHAT',
+          voidedAt: null,
+          order: {
+            id: 'cr-1',
+            orderId: 'CR001',
+            paymentConfirmedAt: utc('2026-11-05T02:00:00Z'),
+          },
+        },
+      ],
+    });
+
+    const r = await new FinanceIncomeService(prisma).getIncome(period, 0.006);
+    expect(r.customRecipe).toBe(300);
+    expect(r.refundTotal).toBe(120);
+    expect(r.netTotal).toBe(180);
+    expect(r.fee).toBe(0);
   });
 });

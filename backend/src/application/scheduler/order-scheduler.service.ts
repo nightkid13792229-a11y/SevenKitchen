@@ -32,6 +32,7 @@ function isWechatOnlinePaymentMethod(
 export class OrderSchedulerService {
   private static readonly AUTO_COMPLETE_DAYS = 10;
   private readonly logger = new Logger(OrderSchedulerService.name);
+  private isSyncingPendingRefunds = false;
 
   constructor(
     @Inject(ORDER_REPOSITORY) private readonly orderRepository: any,
@@ -433,6 +434,33 @@ export class OrderSchedulerService {
         `[OrderScheduler] 定制订单自动关单出错: ${(error as Error).message}`,
         (error as Error).stack,
       );
+    }
+  }
+
+  /**
+   * 微信退款主动查单兜底（2026-12-15）：每 2 分钟扫描一次三类订单的 PENDING/PROCESSING 退款，
+   * 回调丢失时主动查单并幂等收口（SUCCESS 自动取消；CLOSED/ABNORMAL 解除锁定且不取消）。
+   */
+  @Cron('*/2 * * * *')
+  async handleSyncPendingWechatRefunds() {
+    if (this.isSyncingPendingRefunds) {
+      return;
+    }
+    this.isSyncingPendingRefunds = true;
+    try {
+      const result = await this.wechatPaymentService.syncPendingRefunds();
+      if (result.checked > 0) {
+        this.logger.log(
+          `[OrderScheduler] 微信退款主动核查：检查 ${result.checked} 笔，成功 ${result.succeeded} 笔，失败 ${result.failed} 笔`,
+        );
+      }
+    } catch (error) {
+      this.logger.error(
+        `[OrderScheduler] 微信退款主动核查出错: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+    } finally {
+      this.isSyncingPendingRefunds = false;
     }
   }
 }

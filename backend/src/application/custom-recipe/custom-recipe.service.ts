@@ -48,7 +48,6 @@ import {
   normalizeFinanceAccount,
   resolveFinanceAccount,
 } from '../finance/finance-accounts';
-import { TimezoneUtil } from '../../utils/timezone.util';
 import { FINANCE_START_DATE } from '../finance/finance-period';
 import {
   defaultWeekdayRules,
@@ -1868,7 +1867,12 @@ export class CustomRecipeService implements ICustomRecipeRepository {
    */
   async registerOfflineRefund(
     orderIdOrId: string,
-    input: { amount: number; method: string; note?: string | null },
+    input: {
+      amount: number;
+      method: string;
+      note?: string | null;
+      payerAccount?: string | null;
+    },
     operatorId: string,
   ): Promise<{
     orderId: string;
@@ -1876,6 +1880,7 @@ export class CustomRecipeService implements ICustomRecipeRepository {
     refundChannel: string;
     amount: number;
     method: string;
+    payerAccount: string;
     note: string | null;
     offlineRefundedAt: Date;
     cancelledAt: Date;

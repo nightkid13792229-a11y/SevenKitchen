@@ -865,22 +865,29 @@ export class WechatPaymentService {
 
     /**
      * 定制食谱退款单号带 CRR 前缀（由 createCustomRecipeRefund 生成），走独立分支。
-     *
-     * 2026-10-04 补上：此前没有这条分支，CRR 退款单既不在 orderRefundRecord、
-     * 也不在 orderSettlementAdjustment 里，于是被当成"陌生退款单"直接忽略，
-     * custom_recipe_order.refund_status 永远停在 PROCESSING ——
-     * 顾客和后台都看不到到底退没退成功。
      */
     if (outRefundNo.startsWith('CRR')) {
       return this.handleCustomRecipeRefundNotify(decrypted, outRefundNo);
     }
 
-    const refundStatus = String(decrypted.refund_status || decrypted.status || '');
-    const orderId = this.fromOutTradeNo(outTradeNo);
+    return this.applyFoodRefundResult(decrypted, outRefundNo, outTradeNo);
+  }
 
+  /**
+   * 鲜食/试吃装退款终态落库（微信回调与主动查单兜底共用同一幂等入口）。
+   */
+  private async applyFoodRefundResult(
+    decrypted: Record<string, any>,
+    outRefundNo: string,
+    outTradeNo: string,
+  ) {
+    const refundStatus = String(
+      decrypted.refund_status || decrypted.status || '',
+    ).toUpperCase();
     const record = await this.prisma.orderRefundRecord.findUnique({
       where: { outRefundNo },
     });
+    const orderId = record?.orderId || this.fromOutTradeNo(outTradeNo);
 
     const adjustment = await this.prisma.orderSettlementAdjustment.findFirst({
       where: {
@@ -932,7 +939,6 @@ export class WechatPaymentService {
       }
       /**
        * 发起时钱还没到账（PROCESSING）且管理员要求停单的，等这条成功回执再停。
-       * 只认 metadata 上的标记：正常售后单不会被这条逻辑误伤。
        */
       if (adjustment) {
         const metadata =
@@ -941,6 +947,7 @@ export class WechatPaymentService {
           await this.stopOrderAfterFullRefund(
             orderId,
             adjustment.reason || '微信退款成功',
+            record?.operatorId ?? adjustment.createdById ?? null,
           );
         }
       }
@@ -966,7 +973,10 @@ export class WechatPaymentService {
         data: {
           refundId: decrypted.refund_id ?? record.refundId,
           status: refundStatus || record.status,
-          statusText: this.getRefundStatusText(refundStatus || record.status, false),
+          statusText: this.getRefundStatusText(
+            refundStatus || record.status,
+            false,
+          ),
           notifyPayload: decrypted,
           notifiedAt: new Date(),
           adjustmentId: adjustment?.id ?? record.adjustmentId,
@@ -975,6 +985,194 @@ export class WechatPaymentService {
     }
 
     return { handled: false, refundStatus };
+  }
+
+  /**
+   * 主动向微信支付查询单笔退款状态（GET /v3/refund/domestic/refunds/{out_refund_no}）。
+   */
+  async queryWechatRefundByOutRefundNo(
+    outRefundNo: string,
+    configOverride?: any,
+  ): Promise<Record<string, any>> {
+    const config = configOverride ?? (await this.getRuntimePaymentConfig());
+    this.assertConfigReady(config);
+    return this.callWechatPay<Record<string, any>>(
+      'GET',
+      `/v3/refund/domestic/refunds/${encodeURIComponent(outRefundNo)}`,
+      null,
+      config,
+    );
+  }
+
+  /**
+   * 微信退款主动查单兜底（2026-12-15）：
+   * 覆盖鲜食（OrderRefundRecord）、补剂（AftersaleCase / SupplementOrder）与定制食谱（CustomRecipeOrder），
+   * 防止退款回调丢失导致订单长期锁死在「退款处理中」；
+   * - SUCCESS：走与回调完全相同的幂等收口逻辑（自动取消 + 释放库存/名额）；
+   * - CLOSED / ABNORMAL：解除退款中锁定，绝不取消订单。
+   */
+  async syncPendingRefunds(): Promise<{
+    checked: number;
+    succeeded: number;
+    failed: number;
+  }> {
+    let config: any;
+    try {
+      config = await this.getRuntimePaymentConfig();
+      if (!config?.enabled) {
+        return { checked: 0, succeeded: 0, failed: 0 };
+      }
+      this.assertConfigReady(config);
+    } catch {
+      return { checked: 0, succeeded: 0, failed: 0 };
+    }
+
+    const [foodPending, suppCasesPending, suppOrdersPending, customPending] =
+      await Promise.all([
+        this.prisma.orderRefundRecord?.findMany?.({
+          where: { status: { in: ['PENDING', 'PROCESSING'] } },
+          select: { outRefundNo: true, outTradeNo: true },
+          take: 50,
+          orderBy: { createdAt: 'asc' },
+        }) ?? [],
+        (this.prisma as any).aftersaleCase?.findMany?.({
+          where: {
+            orderType: 'SUPPLEMENT',
+            requestType: 'REFUND',
+            refundStatus: { in: ['PENDING', 'PROCESSING'] },
+            refundOutNo: { not: null },
+          },
+          select: { refundOutNo: true },
+          take: 50,
+          orderBy: { createdAt: 'asc' },
+        }) ?? [],
+        this.prisma.supplementOrder?.findMany?.({
+          where: {
+            refundStatus: { in: ['PENDING', 'PROCESSING'] },
+            refundOutNo: { not: null },
+          },
+          select: { refundOutNo: true },
+          take: 50,
+          orderBy: { createdAt: 'asc' },
+        }) ?? [],
+        this.prisma.customRecipeOrder?.findMany?.({
+          where: {
+            refundStatus: { in: ['PENDING', 'PROCESSING'] },
+            refundOutNo: { not: null },
+          },
+          select: { refundOutNo: true },
+          take: 50,
+          orderBy: { createdAt: 'asc' },
+        }) ?? [],
+      ]);
+
+    let checked = 0;
+    let succeeded = 0;
+    let failed = 0;
+
+    for (const rec of foodPending) {
+      if (!rec?.outRefundNo) continue;
+      checked += 1;
+      try {
+        const res = await this.queryWechatRefundByOutRefundNo(
+          rec.outRefundNo,
+          config,
+        );
+        const status = String(res?.status || res?.refund_status || '').toUpperCase();
+        if (status === 'SUCCESS') {
+          await this.applyFoodRefundResult(
+            { ...res, refund_status: status },
+            rec.outRefundNo,
+            String(res?.out_trade_no || rec.outTradeNo || ''),
+          );
+          succeeded += 1;
+        } else if (status === 'CLOSED' || status === 'ABNORMAL') {
+          await this.applyFoodRefundResult(
+            { ...res, refund_status: status },
+            rec.outRefundNo,
+            String(res?.out_trade_no || rec.outTradeNo || ''),
+          );
+          failed += 1;
+        }
+      } catch (error) {
+        this.logger.warn(
+          `[RefundSync] Food refund query failed outRefundNo=${rec.outRefundNo}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    const suppOutRefundNos = Array.from(
+      new Set(
+        [...suppCasesPending, ...suppOrdersPending]
+          .map((row: any) => String(row?.refundOutNo || '').trim())
+          .filter(Boolean),
+      ),
+    );
+    for (const outRefundNo of suppOutRefundNos) {
+      checked += 1;
+      try {
+        const res = await this.queryWechatRefundByOutRefundNo(
+          outRefundNo,
+          config,
+        );
+        const status = String(res?.status || res?.refund_status || '').toUpperCase();
+        if (status === 'SUCCESS') {
+          await this.handleSupplementRefundNotify(
+            { ...res, refund_status: status },
+            outRefundNo,
+          );
+          succeeded += 1;
+        } else if (status === 'CLOSED' || status === 'ABNORMAL') {
+          await this.handleSupplementRefundNotify(
+            { ...res, refund_status: status },
+            outRefundNo,
+          );
+          failed += 1;
+        }
+      } catch (error) {
+        this.logger.warn(
+          `[RefundSync] Supplement refund query failed outRefundNo=${outRefundNo}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    for (const row of customPending) {
+      const outRefundNo = String(row?.refundOutNo || '').trim();
+      if (!outRefundNo) continue;
+      checked += 1;
+      try {
+        const res = await this.queryWechatRefundByOutRefundNo(
+          outRefundNo,
+          config,
+        );
+        const status = String(res?.status || res?.refund_status || '').toUpperCase();
+        if (status === 'SUCCESS') {
+          await this.handleCustomRecipeRefundNotify(
+            { ...res, refund_status: status },
+            outRefundNo,
+          );
+          succeeded += 1;
+        } else if (status === 'CLOSED' || status === 'ABNORMAL') {
+          await this.handleCustomRecipeRefundNotify(
+            { ...res, refund_status: status },
+            outRefundNo,
+          );
+          failed += 1;
+        }
+      } catch (error) {
+        this.logger.warn(
+          `[RefundSync] Custom recipe refund query failed outRefundNo=${outRefundNo}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    return { checked, succeeded, failed };
   }
 
   buildPaymentWindow(

@@ -724,5 +724,74 @@ describe('OrderCenterService', () => {
       expect(done.items[0].refundState).toBe('FULL');
       expect(done.items[0].netAmount).toBe(0);
     });
+
+    it('Task 6: 定制单 PROCESSING 退款不重复算入 settled 与 pending，且输出 isRefundProcessing=true', async () => {
+      prisma.order.findMany.mockResolvedValue([]);
+      prisma.order.count.mockResolvedValue(0);
+      prisma.customRecipeOrder.findMany.mockResolvedValue([
+        customRow({
+          id: 'cr-proc',
+          amount: 299,
+          refundAmount: 299,
+          offlineRefundAmount: 0,
+          refundStatus: 'PROCESSING',
+        }),
+      ]);
+      prisma.customRecipeOrder.count.mockResolvedValue(1);
+      prisma.supplementOrder.findMany.mockResolvedValue([]);
+      prisma.supplementOrder.count.mockResolvedValue(0);
+
+      const result = await service.list({ type: 'CUSTOM_RECIPE' });
+      const item: any = result.items[0];
+      expect(item.refundAmount).toBe(0);
+      expect(item.refundPendingAmount).toBe(299);
+      expect(item.netAmount).toBe(299);
+      expect(item.isRefundProcessing).toBe(true);
+    });
+
+    it('Task 6: CustomRecipeOfflineRefund 与 SupplementOfflineRefund 纳入净额与 summary.refundAmount', async () => {
+      prisma.order.findMany.mockResolvedValue([]);
+      prisma.order.count.mockResolvedValue(0);
+      prisma.customRecipeOrder.findMany.mockResolvedValue([
+        customRow({
+          id: 'cr-off',
+          amount: 300,
+          refundAmount: 0,
+          offlineRefundAmount: 0,
+          refundStatus: null,
+        }),
+      ]);
+      prisma.customRecipeOrder.count.mockResolvedValue(1);
+      prisma.supplementOrder.findMany.mockResolvedValue([
+        supplementRow({
+          id: 'sup-off',
+          amountTotal: 100,
+          refundAmount: 0,
+          refundStatus: null,
+        }),
+      ]);
+      prisma.supplementOrder.count.mockResolvedValue(1);
+      (prisma as any).customRecipeOfflineRefund = {
+        findMany: jest.fn().mockResolvedValue([
+          { orderId: 'cr-off', amount: 80, voidedAt: null },
+        ]),
+      };
+      (prisma as any).supplementOfflineRefund = {
+        findMany: jest.fn().mockResolvedValue([
+          { orderId: 'sup-off', amount: 40, voidedAt: null },
+        ]),
+      };
+
+      const result = await service.list({});
+      const cr = result.items.find((i) => i.id === 'cr-off')!;
+      const sup = result.items.find((i) => i.id === 'sup-off')!;
+
+      expect(cr.refundAmount).toBe(80);
+      expect(cr.netAmount).toBe(220);
+      expect(sup.refundAmount).toBe(40);
+      expect(sup.netAmount).toBe(60);
+      expect(result.summary.refundAmount).toBe(120);
+      expect(result.summary.netAmount).toBe(280);
+    });
   });
 });

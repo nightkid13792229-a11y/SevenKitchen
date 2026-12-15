@@ -124,7 +124,10 @@ type IncomePrisma = Pick<
   | 'orderRefundRecord'
   | 'orderOfflineRefund'
   | 'financeManualEntry'
->;
+> &
+  Partial<
+    Pick<PrismaService, 'supplementOfflineRefund' | 'customRecipeOfflineRefund'>
+  >;
 
 /** 订单收入取数的最小字段（多取 id/单号供明细展示） */
 const ORDER_INCOME_SELECT = {
@@ -147,6 +150,7 @@ const SUPPLEMENT_INCOME_SELECT = {
   orderNo: true,
   amountTotal: true,
   paymentMethod: true,
+  payerAccount: true,
   paidAt: true,
 } satisfies Prisma.SupplementOrderSelect;
 
@@ -160,6 +164,7 @@ const CUSTOM_RECIPE_INCOME_SELECT = {
   amount: true,
   actualPaidAmount: true,
   paymentChannel: true,
+  payerAccount: true,
   isGift: true,
   paymentConfirmedAt: true,
 } satisfies Prisma.CustomRecipeOrderSelect;
@@ -229,6 +234,34 @@ const CUSTOM_RECIPE_OFFLINE_REFUND_SELECT = {
 type CustomRecipeOfflineRefundRow = Prisma.CustomRecipeOrderGetPayload<{
   select: typeof CUSTOM_RECIPE_OFFLINE_REFUND_SELECT;
 }>;
+
+const SUPPLEMENT_OFFLINE_REFUND_SELECT = {
+  id: true,
+  amount: true,
+  voidedAt: true,
+  refundedAt: true,
+  payerAccount: true,
+  order: { select: { id: true, orderNo: true, paidAt: true } },
+} satisfies Prisma.SupplementOfflineRefundSelect;
+
+type SupplementOfflineRefundRow = Prisma.SupplementOfflineRefundGetPayload<{
+  select: typeof SUPPLEMENT_OFFLINE_REFUND_SELECT;
+}>;
+
+const CUSTOM_RECIPE_CHILD_OFFLINE_REFUND_SELECT = {
+  id: true,
+  orderId: true,
+  amount: true,
+  voidedAt: true,
+  refundedAt: true,
+  payerAccount: true,
+  order: { select: { id: true, orderId: true, paymentConfirmedAt: true } },
+} satisfies Prisma.CustomRecipeOfflineRefundSelect;
+
+type CustomRecipeChildOfflineRefundRow =
+  Prisma.CustomRecipeOfflineRefundGetPayload<{
+    select: typeof CUSTOM_RECIPE_CHILD_OFFLINE_REFUND_SELECT;
+  }>;
 
 const MANUAL_INCOME_SELECT = {
   id: true,
@@ -353,8 +386,10 @@ export function buildSupplementIncomeLines(
         sourceType: 'SUPPLEMENT_ORDER',
         sourceId: row.id,
         sourceNo: row.orderNo,
-        // 补剂单没有账户字段：线上落商户号，线下按渠道推「我的微信」
-        payerAccount: online ? FINANCE_INCOME_ACCOUNT : DEFAULT_FINANCE_ACCOUNT,
+        // 4A 新老划断：历史 MANUAL 保持线上商户号；新 OFFLINE_* 按登记账户落线下账户
+        payerAccount: online
+          ? FINANCE_INCOME_ACCOUNT
+          : resolveFinanceAccount(row.payerAccount),
         isOnline: online,
       }),
     );
@@ -382,8 +417,9 @@ export function buildCustomRecipeIncomeLines(
         sourceId: row.orderId,
         rowId: row.id,
         sourceNo: row.orderId,
-        // 定制食谱同样没有账户字段：线上落商户号，线下按渠道推「我的微信」
-        payerAccount: online ? FINANCE_INCOME_ACCOUNT : DEFAULT_FINANCE_ACCOUNT,
+        payerAccount: online
+          ? FINANCE_INCOME_ACCOUNT
+          : resolveFinanceAccount(row.payerAccount),
         isOnline: online,
       }),
     );
@@ -515,12 +551,66 @@ export function buildCustomRecipeRefundLines(
   return lines;
 }
 
-/** 定制食谱线下退款只减收入，不冲回手续费 */
-export function buildCustomRecipeOfflineRefundLines(
-  rows: CustomRecipeOfflineRefundRow[],
+/** 补剂线下退款登记（2026-12-15）：只减收入，不冲回微信手续费 */
+export function buildSupplementOfflineRefundLines(
+  rows: SupplementOfflineRefundRow[],
 ): FinanceIncomeLine[] {
   const lines: FinanceIncomeLine[] = [];
   for (const row of rows) {
+    if (row.voidedAt != null) continue;
+    const amount = toAmount(row.amount);
+    if (amount <= 0) continue;
+    lines.push(
+      refundLine({
+        amount,
+        occurredAt: row.refundedAt,
+        sourceType: 'SUPPLEMENT_ORDER',
+        sourceId: row.order.id,
+        rowId: `refund:supplement-offline:${row.id}`,
+        sourceNo: row.order.orderNo,
+        payerAccount: resolveFinanceAccount(row.payerAccount),
+        isOnline: false,
+        isHistorical: isHistoricalPaidAt(row.order.paidAt),
+      }),
+    );
+  }
+  return lines;
+}
+
+/** 定制食谱子表线下退款登记（2026-12-15）：只减收入，不冲回手续费 */
+export function buildCustomRecipeChildOfflineRefundLines(
+  rows: CustomRecipeChildOfflineRefundRow[],
+): FinanceIncomeLine[] {
+  const lines: FinanceIncomeLine[] = [];
+  for (const row of rows) {
+    if (row.voidedAt != null) continue;
+    const amount = toAmount(row.amount);
+    if (amount <= 0) continue;
+    lines.push(
+      refundLine({
+        amount,
+        occurredAt: row.refundedAt,
+        sourceType: 'CUSTOM_RECIPE_ORDER',
+        sourceId: row.order.orderId,
+        rowId: `refund:custom-offline:${row.id}`,
+        sourceNo: row.order.orderId,
+        payerAccount: resolveFinanceAccount(row.payerAccount),
+        isOnline: false,
+        isHistorical: isHistoricalPaidAt(row.order.paymentConfirmedAt),
+      }),
+    );
+  }
+  return lines;
+}
+
+/** 定制食谱线下退款只减收入，不冲回手续费 */
+export function buildCustomRecipeOfflineRefundLines(
+  rows: CustomRecipeOfflineRefundRow[],
+  excludeOrderIds?: Set<string>,
+): FinanceIncomeLine[] {
+  const lines: FinanceIncomeLine[] = [];
+  for (const row of rows) {
+    if (excludeOrderIds?.has(row.id)) continue;
     const amount = toAmount(row.offlineRefundAmount);
     if (amount <= 0) continue;
     lines.push(
@@ -531,7 +621,7 @@ export function buildCustomRecipeOfflineRefundLines(
         sourceId: row.orderId,
         rowId: `refund:offline:${row.id}`,
         sourceNo: row.orderId,
-        // 定制食谱线下退款按渠道推「我的微信」（本期不加账户字段）
+        // 历史内联定制食谱线下退款按默认线下账户落「我的微信」
         payerAccount: DEFAULT_FINANCE_ACCOUNT,
         isOnline: false,
         isHistorical: isHistoricalPaidAt(row.paymentConfirmedAt),
@@ -553,8 +643,10 @@ export async function loadIncomeLines(
     orderRefunds,
     offlineRefunds,
     supplementRefunds,
+    supplementOfflineRefunds,
     customRecipeRefunds,
     customRecipeOfflineRefunds,
+    customRecipeChildOfflineRefunds,
     manualIncomes,
   ] = await Promise.all([
     prisma.order.findMany({
@@ -606,6 +698,14 @@ export async function loadIncomeLines(
       },
       select: SUPPLEMENT_REFUND_SELECT,
     }),
+    prisma.supplementOfflineRefund?.findMany?.({
+      where: {
+        voidedAt: null,
+        refundedAt: { gte: period.from, lte: period.to },
+        amount: { gt: 0 },
+      },
+      select: SUPPLEMENT_OFFLINE_REFUND_SELECT,
+    }) ?? Promise.resolve([]),
     prisma.customRecipeOrder.findMany({
       where: {
         refundedAt: { gte: period.from, lte: period.to },
@@ -620,6 +720,14 @@ export async function loadIncomeLines(
       },
       select: CUSTOM_RECIPE_OFFLINE_REFUND_SELECT,
     }),
+    prisma.customRecipeOfflineRefund?.findMany?.({
+      where: {
+        voidedAt: null,
+        refundedAt: { gte: period.from, lte: period.to },
+        amount: { gt: 0 },
+      },
+      select: CUSTOM_RECIPE_CHILD_OFFLINE_REFUND_SELECT,
+    }) ?? Promise.resolve([]),
     prisma.financeManualEntry.findMany({
       where: {
         direction: 'INCOME',
@@ -630,6 +738,12 @@ export async function loadIncomeLines(
     }),
   ]);
 
+  const childCustomOrderIds = new Set(
+    (customRecipeChildOfflineRefunds as CustomRecipeChildOfflineRefundRow[])
+      .filter((row) => row.voidedAt == null)
+      .map((row) => row.orderId),
+  );
+
   return [
     ...buildOrderIncomeLines(orders),
     ...buildSupplementIncomeLines(supplements),
@@ -637,8 +751,17 @@ export async function loadIncomeLines(
     ...buildOrderRefundLines(orderRefunds),
     ...buildOfflineRefundLines(offlineRefunds),
     ...buildSupplementRefundLines(supplementRefunds),
+    ...buildSupplementOfflineRefundLines(
+      supplementOfflineRefunds as SupplementOfflineRefundRow[],
+    ),
     ...buildCustomRecipeRefundLines(customRecipeRefunds),
-    ...buildCustomRecipeOfflineRefundLines(customRecipeOfflineRefunds),
+    ...buildCustomRecipeOfflineRefundLines(
+      customRecipeOfflineRefunds,
+      childCustomOrderIds,
+    ),
+    ...buildCustomRecipeChildOfflineRefundLines(
+      customRecipeChildOfflineRefunds as CustomRecipeChildOfflineRefundRow[],
+    ),
     ...buildManualIncomeLines(manualIncomes),
   ];
 }

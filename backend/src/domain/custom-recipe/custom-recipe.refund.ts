@@ -173,7 +173,7 @@ export function getCustomRecipeOfflineRefundTotal(
     );
     return Math.round(sum * 100) / 100;
   }
-  if (order?.offlineRefundedAt && Number(order?.offlineRefundAmount ?? 0) > 0) {
+  if (Number(order?.offlineRefundAmount ?? 0) > 0) {
     return Math.round(Number(order.offlineRefundAmount) * 100) / 100;
   }
   return 0;

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { TimezoneUtil } from '../../utils/timezone.util';
+import { getCustomRecipeOfflineRefundTotal } from '../../domain/custom-recipe/custom-recipe.refund';
 
 export type OrderCenterType = 'FOOD' | 'CUSTOM_RECIPE' | 'SUPPLEMENT';
 export type UnifiedStatusGroup =
@@ -161,6 +162,8 @@ export interface OrderCenterItem {
   refundAmount: number;
   /** 退款已发起、微信还没回执的金额；有值就先标「退款处理中」 */
   refundPendingAmount: number;
+  /** 是否正处于微信退款处理中（员工端金额脱敏但仍需据此锁死发货/开始制作按钮） */
+  isRefundProcessing: boolean;
   /** 实收 = 订单金额 − 已退（不小于 0）；员工端不看金额，这里是 null */
   netAmount: number | null;
   /** 退款状态：NONE 没退过 / PARTIAL 部分退 / FULL 已退满 */
@@ -608,11 +611,24 @@ export class OrderCenterService {
       : [];
     const userMap = new Map(users.map((user) => [user.id, user]));
 
-    const foodRefunds = foodRows.length
-      ? await this.loadFoodRefundSummaries(
-          foodRows.map((row: any) => String(row.id)),
-        )
-      : new Map<string, OrderRefundSummary>();
+    const [foodRefunds, customOfflineRefunds, supplementOfflineRefunds] =
+      await Promise.all([
+        foodRows.length
+          ? this.loadFoodRefundSummaries(
+              foodRows.map((row: any) => String(row.id)),
+            )
+          : Promise.resolve(new Map<string, OrderRefundSummary>()),
+        customRows.length
+          ? this.loadCustomOfflineRefundMap(
+              customRows.map((row: any) => String(row.id)),
+            )
+          : Promise.resolve(new Map<string, Array<{ amount: unknown }>>()),
+        supplementRows.length
+          ? this.loadSupplementOfflineRefundMap(
+              supplementRows.map((row: any) => String(row.id)),
+            )
+          : Promise.resolve(new Map<string, number>()),
+      ]);
 
     const summary = await this.computeSummary(
       {
@@ -629,6 +645,8 @@ export class OrderCenterService {
         customTotal: activeCustomTotal,
         supplementTotal: activeSupplementTotal,
         foodRefunds,
+        customOfflineRefunds,
+        supplementOfflineRefunds,
       },
       actor,
     );
@@ -636,10 +654,15 @@ export class OrderCenterService {
     const mapped: OrderCenterItem[] = [
       ...foodRows.map((row) => this.mapFood(row, userMap, foodRefunds)),
       ...customRows.map((row) =>
-        this.mapCustom(row, userMap, customOpenCaseMap),
+        this.mapCustom(row, userMap, customOpenCaseMap, customOfflineRefunds),
       ),
       ...supplementRows.map((row) =>
-        this.mapSupplement(row, userMap, supplementCaseIndex),
+        this.mapSupplement(
+          row,
+          userMap,
+          supplementCaseIndex,
+          supplementOfflineRefunds,
+        ),
       ),
     ];
 
@@ -850,10 +873,45 @@ export class OrderCenterService {
     });
   }
 
+  private async loadCustomOfflineRefundMap(
+    orderIds: string[],
+  ): Promise<Map<string, Array<{ amount: unknown }>>> {
+    const map = new Map<string, Array<{ amount: unknown }>>();
+    const rows =
+      (await (this.prisma as any).customRecipeOfflineRefund?.findMany?.({
+        where: { orderId: { in: orderIds }, voidedAt: null },
+        select: { orderId: true, amount: true },
+      })) ?? [];
+    for (const row of rows) {
+      const id = String(row.orderId);
+      const list = map.get(id) ?? [];
+      list.push(row);
+      map.set(id, list);
+    }
+    return map;
+  }
+
+  private async loadSupplementOfflineRefundMap(
+    orderIds: string[],
+  ): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    const rows =
+      (await (this.prisma as any).supplementOfflineRefund?.findMany?.({
+        where: { orderId: { in: orderIds }, voidedAt: null },
+        select: { orderId: true, amount: true },
+      })) ?? [];
+    for (const row of rows) {
+      const id = String(row.orderId);
+      map.set(id, (map.get(id) ?? 0) + Math.abs(Number(row.amount ?? 0)));
+    }
+    return map;
+  }
+
   private mapCustom(
     row: any,
     users: Map<string, any>,
     openCaseMap: Map<string, string>,
+    customOfflineRefunds?: Map<string, Array<{ amount: unknown }>>,
   ): OrderCenterItem {
     const group = this.customGroup(row.status);
     const openStatus = openCaseMap.get(row.id);
@@ -862,6 +920,18 @@ export class OrderCenterService {
       : row.scheduledDate
         ? TimezoneUtil.shanghaiDateKey(row.scheduledDate)
         : null;
+    const refundStatusUpper = String(row.refundStatus ?? '').toUpperCase();
+    const onlineSettled =
+      refundStatusUpper === 'SUCCESS' ? Number(row.refundAmount ?? 0) : 0;
+    const onlinePending =
+      ['PENDING', 'PROCESSING'].includes(refundStatusUpper) &&
+      Number(row.refundAmount ?? 0) > 0
+        ? Number(row.refundAmount ?? 0)
+        : 0;
+    const offlineSettled = getCustomRecipeOfflineRefundTotal(
+      row,
+      customOfflineRefunds?.get(String(row.id)) ?? [],
+    );
     return this.baseItem({
       type: 'CUSTOM_RECIPE',
       id: row.id,
@@ -878,19 +948,9 @@ export class OrderCenterService {
       orderSource: row.orderSource ?? null,
       paymentChannel: row.paymentChannel ?? null,
       amount: Number(row.amount ?? 0),
-      /**
-       * 定制单的退款金额直接落在订单上（2026-12-04）：
-       * `refund_amount` 只在审核通过、`refund_status = SUCCESS` 时一起写；
-       * 线下退款有单独的 `offline_refund_amount`。两笔都是实退，相加。
-       */
       refund: {
-        settled:
-          Number(row.refundAmount ?? 0) + Number(row.offlineRefundAmount ?? 0),
-        pending:
-          String(row.refundStatus ?? '').toUpperCase() === 'PROCESSING' &&
-          Number(row.refundAmount ?? 0) > 0
-            ? Number(row.refundAmount ?? 0)
-            : 0,
+        settled: onlineSettled + offlineSettled,
+        pending: onlinePending,
       },
       isGift: row.isGift === true,
       hasOpenAftersale: Boolean(openStatus),
@@ -919,6 +979,7 @@ export class OrderCenterService {
     row: any,
     users: Map<string, any>,
     caseIndex: Map<string, SupplementCaseBrief>,
+    supplementOfflineRefunds?: Map<string, number>,
   ): OrderCenterItem {
     const group = this.supplementGroup(row.status, row.shippedAt);
     const caseInfo = caseIndex.get(row.id);
@@ -935,6 +996,11 @@ export class OrderCenterService {
           .filter(Boolean)
           .join(' + ') + (suppItems.length > 2 ? ` 等${suppItems.length}项` : '')
       : null;
+    const onlineSettled =
+      String(row.refundStatus ?? '').toUpperCase() === 'SUCCESS'
+        ? Number(row.refundAmount ?? 0)
+        : 0;
+    const offlineSettled = supplementOfflineRefunds?.get(String(row.id)) ?? 0;
     return this.baseItem({
       type: 'SUPPLEMENT',
       id: row.id,
@@ -949,15 +1015,8 @@ export class OrderCenterService {
         ? TimezoneUtil.shanghaiDateKey(row.packingDate)
         : null,
       amount: Number(row.amountTotal ?? 0),
-      /**
-       * 补剂退款（2026-12-04）：`refund_amount` 发起时就写，
-       * 所以必须配 `refund_status` 才分得清「已到账」和「还在退」。
-       */
       refund: {
-        settled:
-          String(row.refundStatus ?? '').toUpperCase() === 'SUCCESS'
-            ? Number(row.refundAmount ?? 0)
-            : 0,
+        settled: onlineSettled + offlineSettled,
         pending: ['PENDING', 'PROCESSING'].includes(
           String(row.refundStatus ?? '').toUpperCase(),
         )
@@ -1044,6 +1103,7 @@ export class OrderCenterService {
       amountTotal: input.amount,
       refundAmount: refund.refundAmount,
       refundPendingAmount: refund.refundPendingAmount,
+      isRefundProcessing: refund.refundPendingAmount > 0,
       netAmount: refund.netAmount,
       refundState: refund.refundState,
       isGift: input.isGift === true,
@@ -1835,6 +1895,8 @@ export class OrderCenterService {
       customTotal: number;
       supplementTotal: number;
       foodRefunds: Map<string, OrderRefundSummary>;
+      customOfflineRefunds?: Map<string, Array<{ amount: unknown }>>;
+      supplementOfflineRefunds?: Map<string, number>;
     },
     actor: { role?: string },
   ): Promise<OrderCenterSummary> {
@@ -1859,9 +1921,11 @@ export class OrderCenterService {
         : this.prisma.customRecipeOrder.findMany({
             where: input.customWhere,
             select: {
+              id: true,
               status: true,
               amount: true,
               refundAmount: true,
+              refundStatus: true,
               offlineRefundAmount: true,
             },
           }),
@@ -1870,6 +1934,7 @@ export class OrderCenterService {
         : this.prisma.supplementOrder.findMany({
             where: input.supplementWhere,
             select: {
+              id: true,
               status: true,
               amountTotal: true,
               refundAmount: true,
@@ -1907,13 +1972,29 @@ export class OrderCenterService {
 
     const round = (v: number) => Math.round(v * 100) / 100;
     const validFoods = foodMeta.filter((r) => r.status !== 'CANCELLED');
-    const foodRefundMap = reuseFood
-      ? input.foodRefunds
-      : validFoods.length
-        ? await this.loadFoodRefundSummaries(
-            validFoods.map((r) => String(r.id)),
-          )
-        : new Map<string, OrderRefundSummary>();
+    const validCustoms = customMeta.filter((r) => r.status !== 'CANCELLED');
+    const validSupps = suppMeta.filter((r) => r.status !== 'CANCELLED');
+    const [foodRefundMap, customOfflineMap, suppOfflineMap] = await Promise.all([
+      reuseFood
+        ? Promise.resolve(input.foodRefunds)
+        : validFoods.length
+          ? this.loadFoodRefundSummaries(validFoods.map((r) => String(r.id)))
+          : Promise.resolve(new Map<string, OrderRefundSummary>()),
+      reuseCustom && input.customOfflineRefunds
+        ? Promise.resolve(input.customOfflineRefunds)
+        : validCustoms.length
+          ? this.loadCustomOfflineRefundMap(
+              validCustoms.map((r) => String(r.id)),
+            )
+          : Promise.resolve(new Map<string, Array<{ amount: unknown }>>()),
+      reuseSupp && input.supplementOfflineRefunds
+        ? Promise.resolve(input.supplementOfflineRefunds)
+        : validSupps.length
+          ? this.loadSupplementOfflineRefundMap(
+              validSupps.map((r) => String(r.id)),
+            )
+          : Promise.resolve(new Map<string, number>()),
+    ]);
 
     let gross = 0;
     let refunded = 0;
@@ -1927,23 +2008,30 @@ export class OrderCenterService {
       net += Math.max(0, amt - ref);
     }
 
-    for (const r of customMeta) {
-      if (r.status === 'CANCELLED') continue;
+    for (const r of validCustoms) {
       const amt = Number(r.amount ?? 0);
-      const ref =
-        Number(r.refundAmount ?? 0) + Number(r.offlineRefundAmount ?? 0);
+      const onlineRef =
+        String(r.refundStatus ?? '').toUpperCase() === 'SUCCESS'
+          ? Number(r.refundAmount ?? 0)
+          : 0;
+      const offlineRef = getCustomRecipeOfflineRefundTotal(
+        r,
+        customOfflineMap.get(String(r.id)) ?? [],
+      );
+      const ref = onlineRef + offlineRef;
       gross += amt;
       refunded += ref;
       net += Math.max(0, amt - ref);
     }
 
-    for (const r of suppMeta) {
-      if (r.status === 'CANCELLED') continue;
+    for (const r of validSupps) {
       const amt = Number(r.amountTotal ?? 0);
-      const ref =
+      const onlineRef =
         String(r.refundStatus ?? '').toUpperCase() === 'SUCCESS'
           ? Number(r.refundAmount ?? 0)
           : 0;
+      const offlineRef = suppOfflineMap.get(String(r.id)) ?? 0;
+      const ref = onlineRef + offlineRef;
       gross += amt;
       refunded += ref;
       net += Math.max(0, amt - ref);

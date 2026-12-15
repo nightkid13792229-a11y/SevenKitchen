@@ -484,4 +484,109 @@ describe('WechatPaymentService', () => {
       );
     });
   });
+
+  describe('Task 6: syncPendingRefunds active reconciliation fallback', () => {
+    it('reconciles PROCESSING -> SUCCESS (cancels order) and PROCESSING -> ABNORMAL (clears lock without cancelling)', async () => {
+      const prisma: any = {
+        paymentConfig: { upsert: jest.fn().mockResolvedValue(paymentConfig) },
+        orderRefundRecord: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'rec-ok',
+              orderId: 'o-ok',
+              outTradeNo: 'ook',
+              outRefundNo: 'RF-OK',
+              status: 'PROCESSING',
+              operatorId: 'admin-1',
+            },
+            {
+              id: 'rec-abn',
+              orderId: 'o-abn',
+              outTradeNo: 'oabn',
+              outRefundNo: 'RF-ABN',
+              status: 'PROCESSING',
+              operatorId: 'admin-1',
+            },
+          ]),
+          findUnique: jest.fn(async ({ where }: any) =>
+            where.outRefundNo === 'RF-OK'
+              ? { id: 'rec-ok', orderId: 'o-ok', outRefundNo: 'RF-OK', status: 'PROCESSING', operatorId: 'admin-1', adjustmentId: 'adj-ok' }
+              : { id: 'rec-abn', orderId: 'o-abn', outRefundNo: 'RF-ABN', status: 'PROCESSING', operatorId: 'admin-1', adjustmentId: 'adj-abn' },
+          ),
+          update: jest.fn().mockResolvedValue({}),
+          aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 200 } }),
+        },
+        orderSettlementAdjustment: {
+          findFirst: jest.fn(async ({ where }: any) =>
+            where.sourceId === 'RF-OK'
+              ? { id: 'adj-ok', orderId: 'o-ok', reason: '下错狗狗', createdById: 'admin-1', metadata: { cancelOnSuccess: true } }
+              : { id: 'adj-abn', orderId: 'o-abn', reason: '下错狗狗', createdById: 'admin-1', metadata: { cancelOnSuccess: true } },
+          ),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        order: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'o-ok',
+            status: 'PAID',
+            type: 'TASTING_PACK',
+            amountTotal: 200,
+          }),
+        },
+        orderOfflineRefund: {
+          aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
+        },
+        aftersaleCase: { findMany: jest.fn().mockResolvedValue([]) },
+        supplementOrder: { findMany: jest.fn().mockResolvedValue([]) },
+        customRecipeOrder: { findMany: jest.fn().mockResolvedValue([]) },
+      };
+      const orderService = {
+        processPayment: jest.fn(),
+        cancelOrder: jest.fn().mockResolvedValue({}),
+      };
+      const service = new WechatPaymentService(
+        prisma,
+        orderService as any,
+        { reportSpecialOrderForOrder: jest.fn() } as any,
+      );
+      jest
+        .spyOn(service as any, 'getRuntimePaymentConfig')
+        .mockResolvedValue(paymentConfig);
+      jest
+        .spyOn(service as any, 'callWechatPay')
+        .mockImplementation(async (_method: any, path: any) => {
+          if (String(path).includes('RF-OK')) {
+            return {
+              out_trade_no: 'o-ok',
+              out_refund_no: 'RF-OK',
+              refund_id: 'wx-ok',
+              status: 'SUCCESS',
+              success_time: '2026-12-15T10:00:00+08:00',
+            };
+          }
+          return {
+            out_trade_no: 'o-abn',
+            out_refund_no: 'RF-ABN',
+            refund_id: 'wx-abn',
+            status: 'ABNORMAL',
+          };
+        });
+
+      const summary = await service.syncPendingRefunds();
+
+      expect(summary).toEqual({ checked: 2, succeeded: 1, failed: 1 });
+      expect(orderService.cancelOrder).toHaveBeenCalledTimes(1);
+      expect(orderService.cancelOrder).toHaveBeenCalledWith(
+        'o-ok',
+        expect.stringContaining('下错狗狗'),
+        'admin',
+        'admin-1',
+      );
+      expect(prisma.orderRefundRecord.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'rec-abn' },
+          data: expect.objectContaining({ status: 'ABNORMAL' }),
+        }),
+      );
+    });
+  });
 });

@@ -224,6 +224,9 @@ export function canManualRefundCustomRecipeOrder(order: {
    * 线下单的入口是「线下退款并取消」。
    */
   if (isOfflinePaidCustomRecipeOrder(order)) return false
+  if (String(order?.paymentChannel || '').toUpperCase() === 'SELF_USE') {
+    return false
+  }
 
   const refund = String(order?.refundStatus || '').toUpperCase()
   /**
@@ -252,6 +255,7 @@ export const CUSTOM_RECIPE_PAYMENT_CHANNEL_TEXT: Record<string, string> = {
   OFFLINE_WECHAT: '线下微信收款',
   OFFLINE_ALIPAY: '线下支付宝收款',
   OTHER: '线下其他方式收款',
+  SELF_USE: '内部自用',
 }
 
 export function getCustomRecipePaymentChannelText(
@@ -305,6 +309,7 @@ export function isOfflinePaidCustomRecipeOrder(order: {
   paymentConfirmedAt?: string | Date | null
 }): boolean {
   const channel = String(order?.paymentChannel || '').toUpperCase()
+  if (channel === 'SELF_USE') return false
   if (
     (CUSTOM_RECIPE_OFFLINE_PAYMENT_CHANNELS as readonly string[]).includes(
       channel,

@@ -121,7 +121,11 @@ type DashboardCard = {
 const router = useRouter()
 const stats = ref<OrderStats>({
   total: 0,
+  paidOrderCount: 0,
+  selfUseOrderCount: 0,
   todayNew: 0,
+  todayPaidNew: 0,
+  todaySelfUseNew: 0,
   paidRevenue: 0,
   pendingPayment: 0,
   paid: 0,
@@ -143,6 +147,7 @@ const statCards = computed<DashboardCard[]>(() => [
     value: stats.value.total,
     icon: List,
     color: '#409eff',
+    note: `商业付费 ${stats.value.paidOrderCount ?? stats.value.total} 单 · 内部自用 ${stats.value.selfUseOrderCount ?? 0} 单`,
     route: {
       path: '/orders'
     }
@@ -152,6 +157,7 @@ const statCards = computed<DashboardCard[]>(() => [
     value: stats.value.todayNew,
     icon: Calendar,
     color: '#00a870',
+    note: `商业付费 ${stats.value.todayPaidNew ?? stats.value.todayNew} 单 · 内部自用 ${stats.value.todaySelfUseNew ?? 0} 单`,
     route: {
       path: '/orders',
       query: getTodayOrderQuery()

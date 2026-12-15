@@ -159,6 +159,19 @@
           />
         </div>
 
+        <div class="control-item">
+          <span class="control-label">自用口径</span>
+          <el-radio-group
+            v-model="query.selfUseScope"
+            size="small"
+            @change="handleImmediateSearch"
+          >
+            <el-radio-button value="ALL">全部</el-radio-button>
+            <el-radio-button value="PAID_ONLY">仅付费单</el-radio-button>
+            <el-radio-button value="SELF_USE_ONLY">仅自用单</el-radio-button>
+          </el-radio-group>
+        </div>
+
         <div class="control-checks">
           <el-checkbox v-model="query.aftersale" @change="handleImmediateSearch">
             只看有售后
@@ -181,6 +194,12 @@
         <div class="summary-metrics">
           <span>
             当前结果 <strong>{{ summary.orderCount }}</strong> 单
+            <span
+              v-if="Number(summary.paidOrderCount || 0) > 0 || Number(summary.selfUseOrderCount || 0) > 0"
+              class="muted"
+            >
+              （付费 {{ summary.paidOrderCount ?? 0 }} 单 · 自用 {{ summary.selfUseOrderCount ?? 0 }} 单）
+            </span>
             <span v-if="summary.cancelledCount > 0" class="muted">
               （含已取消 {{ summary.cancelledCount }} 单，金额统计已剔除）
             </span>
@@ -262,7 +281,15 @@
             <div class="customer-line">
               <span>{{ row.customerName || '—' }}</span>
               <el-tag
-                v-if="isInternalCustomerRole(row.customerRole)"
+                v-if="row.isSelfUse"
+                size="small"
+                effect="plain"
+                class="self-use-tag"
+              >
+                自用
+              </el-tag>
+              <el-tag
+                v-else-if="isInternalCustomerRole(row.customerRole)"
                 size="small"
                 type="danger"
                 effect="plain"
@@ -330,7 +357,15 @@
               <div class="amount-main mono-num">¥{{ formatMoney(payableAmount(row)) }}</div>
               <div class="settlement-line">
                 <el-tag
-                  v-if="row.isGift || resolveSettlementBadge(row).kind === 'gift'"
+                  v-if="resolveSettlementBadge(row).kind === 'self_use'"
+                  size="small"
+                  effect="plain"
+                  class="self-use-tag"
+                >
+                  {{ resolveSettlementBadge(row).label }}
+                </el-tag>
+                <el-tag
+                  v-else-if="row.isGift || resolveSettlementBadge(row).kind === 'gift'"
                   type="success"
                   size="small"
                   effect="plain"
@@ -524,6 +559,8 @@ const summary = reactive<OrderCenterSummary>({
   orderCount: 0,
   validOrderCount: 0,
   cancelledCount: 0,
+  paidOrderCount: 0,
+  selfUseOrderCount: 0,
   grossAmount: null,
   refundAmount: null,
   netAmount: null,
@@ -727,6 +764,8 @@ async function load() {
       keyword: query.keyword?.trim() || undefined,
       gift: query.type === 'CUSTOM_RECIPE' ? query.gift || undefined : undefined,
       hideInternal: query.hideInternal || undefined,
+      selfUseScope:
+        query.selfUseScope && query.selfUseScope !== 'ALL' ? query.selfUseScope : undefined,
       aftersale: query.aftersale || undefined,
       todoFilter: query.todoFilter || undefined,
     })
@@ -741,6 +780,8 @@ async function load() {
       summary.orderCount = result.summary.orderCount
       summary.validOrderCount = result.summary.validOrderCount
       summary.cancelledCount = result.summary.cancelledCount
+      summary.paidOrderCount = result.summary.paidOrderCount ?? 0
+      summary.selfUseOrderCount = result.summary.selfUseOrderCount ?? 0
       summary.grossAmount = result.summary.grossAmount
       summary.refundAmount = result.summary.refundAmount
       summary.netAmount = result.summary.netAmount
@@ -748,6 +789,8 @@ async function load() {
       summary.orderCount = result.total
       summary.validOrderCount = result.total
       summary.cancelledCount = 0
+      summary.paidOrderCount = result.total
+      summary.selfUseOrderCount = 0
       summary.grossAmount = null
       summary.refundAmount = null
       summary.netAmount = null
@@ -828,6 +871,7 @@ function handleReset() {
   query.keyword = ''
   query.aftersale = false
   query.hideInternal = false
+  query.selfUseScope = 'ALL'
   query.gift = false
   query.sortBy = 'created_desc'
   query.page = 1
@@ -857,6 +901,8 @@ async function handleExportCsv() {
       keyword: query.keyword?.trim() || undefined,
       gift: query.type === 'CUSTOM_RECIPE' ? query.gift || undefined : undefined,
       hideInternal: query.hideInternal || undefined,
+      selfUseScope:
+        query.selfUseScope && query.selfUseScope !== 'ALL' ? query.selfUseScope : undefined,
       aftersale: query.aftersale || undefined,
       todoFilter: query.todoFilter || undefined,
       page: 1,
@@ -1247,6 +1293,12 @@ watch(
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.self-use-tag {
+  background-color: #e6f7f7;
+  border-color: #87d5d5;
+  color: #0f766e;
 }
 
 .status-stack {

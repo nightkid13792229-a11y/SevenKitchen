@@ -172,6 +172,8 @@ export interface CustomRecipeOrderDetail {
   priceOverrideReason?: string | null
   /** 赠送单（2026-10-30）：金额固定 0、不记收款渠道 */
   isGift?: boolean
+  /** 管理员内部自用单（2026-12-15）：0 元、交付即自动完成 */
+  isSelfUse?: boolean
   /** 赠送原因 code：REPEAT_CUSTOMER / AFTERSALE_COMPENSATION / FRIEND_SERVICE / OTHER */
   giftReason?: string | null
   /** 赠送补充说明（原因为 OTHER 时必填） */

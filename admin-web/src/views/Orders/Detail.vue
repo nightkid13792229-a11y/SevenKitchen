@@ -3,6 +3,9 @@
     <div v-if="drawerMode" class="drawer-sticky-header">
       <div class="drawer-title-group">
         <span class="page-title">鲜食订单 #{{ orderId }}</span>
+        <el-tag v-if="order?.isSelfUse" size="small" effect="plain" class="self-use-tag">
+          自用
+        </el-tag>
         <el-tag v-if="order" :type="getStatusType(order)" size="small">
           {{ getStatusText(order) }}
         </el-tag>
@@ -22,7 +25,12 @@
     </div>
     <el-page-header v-else @back="goBack" title="返回">
       <template #content>
-        <span class="page-title">订单详情 #{{ orderId }}</span>
+        <div class="drawer-title-group">
+          <span class="page-title">订单详情 #{{ orderId }}</span>
+          <el-tag v-if="order?.isSelfUse" size="small" effect="plain" class="self-use-tag">
+            自用
+          </el-tag>
+        </div>
       </template>
     </el-page-header>
 
@@ -61,11 +69,26 @@
             <el-tag :type="orderTypeTagType(order.type)">
               {{ orderTypeLabel(order.type) }}
             </el-tag>
+            <el-tag
+              v-if="order.isSelfUse"
+              size="small"
+              effect="plain"
+              class="self-use-tag"
+              style="margin-left: 6px"
+            >
+              内部自用
+            </el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="订单状态">
             <el-tag :type="getStatusType(order)">
               {{ getStatusText(order) }}
             </el-tag>
+            <span
+              v-if="order.isSelfUse && order.status === OrderStatusEnum.COMPLETED"
+              class="self-use-completed-note"
+            >
+              制作完工已自动完成（内部自用）
+            </span>
           </el-descriptions-item>
           <el-descriptions-item label="创建时间" :span="2">
             {{ formatTime(order.createdAt) }}
@@ -298,7 +321,10 @@
             ¥{{ order.pricingBreakdownSnapshot.shippingFee.toFixed(2) }}
           </el-descriptions-item>
           <el-descriptions-item label="订单总价">
-            <span class="total-price">
+            <span v-if="order.isSelfUse" class="self-use-amount">
+              内部自用 ¥0.00
+            </span>
+            <span v-else class="total-price">
               ¥{{ order.pricingBreakdownSnapshot.totalPrice.toFixed(2) }}
             </span>
           </el-descriptions-item>
@@ -311,7 +337,7 @@
           <div class="card-header-with-action">
             <span class="card-title">财务结算</span>
             <div class="financial-actions">
-              <el-button size="small" @click="openAdjustmentDialog">
+              <el-button v-if="!isSelfUseOrder" size="small" @click="openAdjustmentDialog">
                 新增调整
               </el-button>
               <el-button
@@ -328,6 +354,13 @@
         <el-skeleton v-if="financialLoading && !financialSummary" :rows="4" animated />
         <template v-else-if="financialSummary">
           <el-alert
+            v-if="isSelfUseOrder"
+            title="内部自用单（实付 ¥0.00，不计入商业营收与毛利）；以下保留本单预计成本与完工后的实际食材生产成本供核对。"
+            type="info"
+            :closable="false"
+            class="financial-alert"
+          />
+          <el-alert
             v-if="financialSummary.settlementStatus === 'PENDING'"
             title="该订单尚未完成生产成本结算，实际成本和差价建议会在生产批次完成后生成。"
             type="info"
@@ -335,7 +368,7 @@
             class="financial-alert"
           />
           <el-alert
-            v-else-if="getPendingAdjustmentAmount(financialSummary.adjustmentSummary) !== 0"
+            v-else-if="!isSelfUseOrder && getPendingAdjustmentAmount(financialSummary.adjustmentSummary) !== 0"
             :title="getPendingAdjustmentText(financialSummary.adjustmentSummary)"
             :type="getPendingAdjustmentTagType(financialSummary.adjustmentSummary)"
             :closable="false"
@@ -356,18 +389,19 @@
               </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="订单收入">
-              {{ formatFinancialAmount(financialSummary.revenue) }}
+              <span v-if="isSelfUseOrder" class="self-use-amount">内部自用 ¥0.00</span>
+              <span v-else>{{ formatFinancialAmount(financialSummary.revenue) }}</span>
             </el-descriptions-item>
             <el-descriptions-item label="预计成本">
               {{ formatFinancialAmount(financialSummary.estimatedCost) }}
             </el-descriptions-item>
-            <el-descriptions-item label="预计毛利">
+            <el-descriptions-item v-if="!isSelfUseOrder" label="预计毛利">
               {{ formatFinancialAmount(financialSummary.estimatedMargin) }}
             </el-descriptions-item>
             <el-descriptions-item label="实际成本">
               {{ formatFinancialAmount(financialSummary.actualCost) }}
             </el-descriptions-item>
-            <el-descriptions-item label="实际毛利">
+            <el-descriptions-item v-if="!isSelfUseOrder" label="实际毛利">
               {{ formatFinancialAmount(financialSummary.actualMargin) }}
             </el-descriptions-item>
             <el-descriptions-item v-if="financialSummary.refundStatus" label="退款状态" :span="2">
@@ -381,25 +415,27 @@
             <el-descriptions-item v-if="financialSummary.refundStatus" label="退款金额">
               {{ formatFinancialAmount(financialSummary.refundStatus.amount) }}
             </el-descriptions-item>
-            <el-descriptions-item label="差价建议">
-              <el-tag :type="getAdjustmentTagType(financialSummary.shortageAdjustmentAmount)">
-                {{ getAdjustmentText(financialSummary.shortageAdjustmentAmount) }}
-              </el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="需要补收">
-              <el-tag :type="financialSummary.requiresCustomerPayment ? 'danger' : 'success'">
-                {{ financialSummary.requiresCustomerPayment ? '是' : '否' }}
-              </el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="待补差价">
-              {{ formatFinancialAmount(financialSummary.adjustmentSummary?.pendingExtraPaymentAmount) }}
-            </el-descriptions-item>
-            <el-descriptions-item label="待退差价">
-              {{ formatFinancialAmount(financialSummary.adjustmentSummary?.pendingRefundAmount) }}
-            </el-descriptions-item>
-            <el-descriptions-item label="净收入">
-              {{ formatFinancialAmount(financialSummary.netRevenue) }}
-            </el-descriptions-item>
+            <template v-if="!isSelfUseOrder">
+              <el-descriptions-item label="差价建议">
+                <el-tag :type="getAdjustmentTagType(financialSummary.shortageAdjustmentAmount)">
+                  {{ getAdjustmentText(financialSummary.shortageAdjustmentAmount) }}
+                </el-tag>
+              </el-descriptions-item>
+              <el-descriptions-item label="需要补收">
+                <el-tag :type="financialSummary.requiresCustomerPayment ? 'danger' : 'success'">
+                  {{ financialSummary.requiresCustomerPayment ? '是' : '否' }}
+                </el-tag>
+              </el-descriptions-item>
+              <el-descriptions-item label="待补差价">
+                {{ formatFinancialAmount(financialSummary.adjustmentSummary?.pendingExtraPaymentAmount) }}
+              </el-descriptions-item>
+              <el-descriptions-item label="待退差价">
+                {{ formatFinancialAmount(financialSummary.adjustmentSummary?.pendingRefundAmount) }}
+              </el-descriptions-item>
+              <el-descriptions-item label="净收入">
+                {{ formatFinancialAmount(financialSummary.netRevenue) }}
+              </el-descriptions-item>
+            </template>
             <template v-if="financialSummary.latestSettlement">
               <el-descriptions-item label="生产批次">
                 {{ financialSummary.latestSettlement.productionBatchId }}
@@ -780,6 +816,10 @@ const confirmPaymentDialogVisible = ref(false)
 const snapshotDialogVisible = ref(false)
 const currentSnapshot = ref<RecipeSnapshot | undefined>(undefined)
 
+const isSelfUseOrder = computed(() =>
+  Boolean(financialSummary.value?.isSelfUse || order.value?.isSelfUse),
+)
+
 const isLockedOrderStage = computed(() => {
   const status = order.value?.status
   return (
@@ -1087,22 +1127,25 @@ const getPaymentMethodText = (method?: string | null) => {
     WECHAT: '微信支付',
     OFFLINE: '线下支付',
     CASH: '现金',
-    BANK_TRANSFER: '银行转账'
+    BANK_TRANSFER: '银行转账',
+    SELF_USE: '内部自用'
   }
   return map[method] || method
 }
 
 const getCustomerName = () => {
-  return order.value?.address?.recipientName || '未记录'
+  return order.value?.address?.recipientName || order.value?.customer?.nickname || '未记录'
 }
 
 const getCustomerPhone = () => {
-  return order.value?.address?.phone || '未记录'
+  return order.value?.address?.phone || order.value?.customer?.phone || '未记录'
 }
 
 const getAddressText = () => {
   const address = order.value?.address
-  if (!address) return '未记录'
+  if (!address) {
+    return order.value?.isSelfUse ? '内部自用免邮寄（无需地址）' : '未记录'
+  }
 
   const region = address.regionText || [
     address.region?.province,
@@ -1490,6 +1533,24 @@ watch(orderId, (next, prev) => {
   font-size: 16px;
   font-weight: bold;
   color: #f56c6c;
+}
+
+.self-use-tag {
+  background-color: #e6f7f7;
+  border-color: #87d5d5;
+  color: #0f766e;
+}
+
+.self-use-amount {
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f766e;
+}
+
+.self-use-completed-note {
+  margin-left: 8px;
+  font-size: 12px;
+  color: #0f766e;
 }
 
 .action-card {

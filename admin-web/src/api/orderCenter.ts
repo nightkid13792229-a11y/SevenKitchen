@@ -24,6 +24,7 @@ export type OrderCenterStatusFilter =
   | 'DELIVERED'
 
 export type OrderCenterSortBy = 'created_desc' | 'schedule_asc'
+export type OrderCenterSelfUseScope = 'ALL' | 'PAID_ONLY' | 'SELF_USE_ONLY'
 
 export type OrderCenterTodoFilter =
   | 'ALL_TODO'
@@ -85,6 +86,8 @@ export interface OrderCenterSummary {
   orderCount: number
   validOrderCount: number
   cancelledCount: number
+  paidOrderCount?: number
+  selfUseOrderCount?: number
   grossAmount: number | null
   refundAmount: number | null
   netAmount: number | null
@@ -101,8 +104,10 @@ export interface OrderCenterQuery {
   aftersale?: boolean
   /** 只看赠送单（2026-10-30）；只对食谱定制生效 */
   gift?: boolean
-  /** 隐藏内部测试单（排除非 CUSTOMER 账号） */
+  /** 隐藏内部测试单（排除非 CUSTOMER 账号，豁免正式内部自用单） */
   hideInternal?: boolean
+  /** 自用单筛选口径：ALL 全部 / PAID_ONLY 仅付费单 / SELF_USE_ONLY 仅自用单 */
+  selfUseScope?: OrderCenterSelfUseScope
   /** 排序方式 */
   sortBy?: OrderCenterSortBy
   /** 顶部待办卡片快筛 */
@@ -139,6 +144,8 @@ export interface OrderCenterItem {
   refundState?: 'NONE' | 'PARTIAL' | 'FULL'
   /** 赠送单（2026-10-30）：金额 0，列表上要标出来 */
   isGift?: boolean
+  /** 管理员内部自用单（2026-12-15）：0 元、不计商业营收、完工/交付自动完成 */
+  isSelfUse?: boolean
   createdAt: string
   paidAt: string | null
   scheduledDate: string | null

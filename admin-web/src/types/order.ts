@@ -102,11 +102,12 @@ export interface PricingBreakdown {
  */
 export interface OrderFinancialSummary {
   orderId: string
+  isSelfUse?: boolean
   amountTotal: number
   revenue: number
   netRevenue: number
   estimatedCost: number
-  estimatedMargin: number
+  estimatedMargin: number | null
   actualCost: number | null
   actualMargin: number | null
   shortageAdjustmentAmount: number
@@ -239,6 +240,8 @@ export interface Order {
   transactionId?: string
   paidAt?: string | null
   paymentStatus?: PaymentStatus
+  noShippingRequired?: boolean
+  isSelfUse?: boolean
   refundStatus?: OrderRefundStatus | null
   refundRecords?: OrderRefundRecord[]
   adminRemark?: string | null
@@ -271,7 +274,11 @@ export interface OrderListItem extends Order {
  */
 export interface OrderStats {
   total: number
+  paidOrderCount?: number
+  selfUseOrderCount?: number
   todayNew: number
+  todayPaidNew?: number
+  todaySelfUseNew?: number
   paidRevenue: number
   pendingPayment: number
   paid: number

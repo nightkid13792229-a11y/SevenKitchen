@@ -154,7 +154,25 @@ describe('orderCenterHelpers', () => {
     expect(delivered.primary).toBe('12-08 已交付')
   })
 
-  it('结算标识区分 0元赠送 / 线下收款 / 微信实付', () => {
+  it('结算标识区分 内部自用 / 0元赠送 / 线下收款 / 微信实付', () => {
+    expect(resolveSettlementBadge(makeItem({ isSelfUse: true, amountTotal: 0 }))).toEqual({
+      label: '内部自用',
+      kind: 'self_use',
+    })
+    expect(
+      resolveSettlementBadge(makeItem({ type: 'FOOD', paymentMethod: 'SELF_USE', amountTotal: 0 })),
+    ).toEqual({
+      label: '内部自用',
+      kind: 'self_use',
+    })
+    expect(
+      resolveSettlementBadge(
+        makeItem({ type: 'CUSTOM_RECIPE', paymentChannel: 'SELF_USE', amountTotal: 0 }),
+      ),
+    ).toEqual({
+      label: '内部自用',
+      kind: 'self_use',
+    })
     expect(resolveSettlementBadge(makeItem({ isGift: true })).label).toBe('0元赠送')
     expect(
       resolveSettlementBadge(
@@ -166,7 +184,7 @@ describe('orderCenterHelpers', () => {
     ).toBe('微信实付')
   })
 
-  it('URL 查询序列化与还原保持筛选条件不丢失', () => {
+  it('URL 查询序列化与还原保持筛选条件不丢失（含 selfUseScope）', () => {
     const serialized = serializeOrderCenterQuery(
       {
         type: 'CUSTOM_RECIPE',
@@ -175,6 +193,7 @@ describe('orderCenterHelpers', () => {
         keyword: '泡芙',
         aftersale: true,
         hideInternal: true,
+        selfUseScope: 'SELF_USE_ONLY',
         gift: true,
         sortBy: 'schedule_asc',
         page: 3,
@@ -182,17 +201,23 @@ describe('orderCenterHelpers', () => {
       },
       ['2026-12-01', '2026-12-09'],
     )
+    expect(serialized.selfUseScope).toBe('SELF_USE_ONLY')
     const parsed = parseOrderCenterQuery(serialized)
     expect(parsed.query.type).toBe('CUSTOM_RECIPE')
     expect(parsed.query.status).toBe('MAKING')
     expect(parsed.query.todoFilter).toBe('CUSTOM_URGENT')
     expect(parsed.query.keyword).toBe('泡芙')
     expect(parsed.query.hideInternal).toBe(true)
+    expect(parsed.query.selfUseScope).toBe('SELF_USE_ONLY')
     expect(parsed.query.gift).toBe(true)
     expect(parsed.query.sortBy).toBe('schedule_asc')
     expect(parsed.query.page).toBe(3)
     expect(parsed.query.pageSize).toBe(50)
     expect(parsed.dateRange).toEqual(['2026-12-01', '2026-12-09'])
+
+    const defaultSerialized = serializeOrderCenterQuery({ selfUseScope: 'ALL' }, null)
+    expect(defaultSerialized.selfUseScope).toBeUndefined()
+    expect(parseOrderCenterQuery({}).query.selfUseScope).toBe('ALL')
   })
 
   it('日期快捷项、时间格式与 CSV 导出正确', () => {

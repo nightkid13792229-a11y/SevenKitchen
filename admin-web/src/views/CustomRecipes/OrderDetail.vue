@@ -17,7 +17,15 @@
           <el-tag v-if="order" :type="statusTagType" size="small">
             {{ statusText }}
           </el-tag>
-          <el-tag v-if="order?.isGift" type="success" size="small" effect="plain">
+          <el-tag
+            v-if="order?.isSelfUse"
+            size="small"
+            effect="plain"
+            class="self-use-tag"
+          >
+            自用
+          </el-tag>
+          <el-tag v-else-if="order?.isGift" type="success" size="small" effect="plain">
             0元赠送
           </el-tag>
           <el-tag
@@ -29,7 +37,7 @@
             线下收款
           </el-tag>
           <el-tag
-            v-if="isInternalCustomer"
+            v-if="isInternalCustomer && !order?.isSelfUse"
             type="danger"
             size="small"
             effect="plain"
@@ -823,12 +831,37 @@
       <div class="detail-card">
         <div class="card-header">
           <span class="card-title">
-            {{ order.isGift ? '收款与账目 · 赠送（0 元）' : isOfflinePaidOrder ? '收款与账目 · 线下收款' : '收款与账目' }}
+            {{
+              order.isSelfUse
+                ? '收款与账目 · 内部自用（0 元）'
+                : order.isGift
+                  ? '收款与账目 · 赠送（0 元）'
+                  : isOfflinePaidOrder
+                    ? '收款与账目 · 线下收款'
+                    : '收款与账目'
+            }}
           </span>
         </div>
 
+        <!-- 内部自用单 -->
+        <template v-if="order.isSelfUse">
+          <div class="finance-grid">
+            <div class="finance-cell">
+              <span class="kv-label">结算方式</span>
+              <el-tag size="small" effect="plain" class="self-use-tag">内部自用（0 元）</el-tag>
+            </div>
+            <div class="finance-cell">
+              <span class="kv-label">实收金额</span>
+              <span class="finance-amount finance-amount--self-use">内部自用 ¥0.00</span>
+            </div>
+          </div>
+          <p class="finance-note">
+            这是管理员内部自用单：照常占用排期名额，交付即自动完成（内部自用），不计入商业营收，也不涉及微信或线下退款；开始制作前可直接取消并释放当天名额。
+          </p>
+        </template>
+
         <!-- 赠送单 -->
-        <template v-if="order.isGift">
+        <template v-else-if="order.isGift">
           <div class="finance-grid">
             <div class="finance-cell">
               <span class="kv-label">结算方式</span>
@@ -1645,6 +1678,7 @@ const latestDeliverySummaryTag = computed(() => {
 
 const headerAmountSummary = computed(() => {
   if (!order.value) return '';
+  if (order.value.isSelfUse) return '内部自用 ¥0.00';
   if (order.value.isGift) return '实收 ¥0.00（赠送）';
   if (isOfflinePaidOrder.value)
     return `实收 ¥${formatMoney(order.value.actualPaidAmount ?? order.value.amount)}`;
@@ -1803,6 +1837,7 @@ const hasRefundInfo = computed(
 const canManualRefund = computed(
   () =>
     isAdmin.value &&
+    !order.value?.isSelfUse &&
     canManualRefundCustomRecipeOrder({
       status: order.value?.status,
       paymentConfirmedAt: order.value?.paymentConfirmedAt,
@@ -1813,6 +1848,7 @@ const canManualRefund = computed(
 );
 
 const isOfflinePaidOrder = computed(() =>
+  !order.value?.isSelfUse &&
   isOfflinePaidCustomRecipeOrder({
     paymentChannel: order.value?.paymentChannel,
     orderSource: order.value?.orderSource,
@@ -1863,6 +1899,7 @@ const isZeroAmountGiftOrder = computed(
 const canOfflineRefund = computed(
   () =>
     isAdmin.value &&
+    !order.value?.isSelfUse &&
     offlineRefundCap.value > 0 &&
     canOfflineRefundCustomRecipeOrder({
       status: order.value?.status,
@@ -1912,6 +1949,7 @@ const standaloneRefundMax = computed(() => {
 const canRegisterStandaloneOfflineRefund = computed(
   () =>
     isAdmin.value &&
+    !order.value?.isSelfUse &&
     isOfflinePaidOrder.value &&
     isLockedForCancel.value &&
     !isZeroAmountGiftOrder.value &&
@@ -3756,6 +3794,16 @@ void viewRecipeFull;
 .offline-refund-cap {
   font-size: 13px;
   color: #909399;
+}
+
+.self-use-tag {
+  background-color: #e6f7f7;
+  border-color: #87d5d5;
+  color: #0f766e;
+}
+
+.finance-amount--self-use {
+  color: #0f766e;
 }
 
 @media (max-width: 640px) {

@@ -4,7 +4,17 @@
       <div class="page-header__main">
         <el-button :icon="ArrowLeft" text @click="returnToOrder">返回订单</el-button>
         <div>
-          <h2>本单食谱设计</h2>
+          <div class="page-title-row">
+            <h2>本单食谱设计</h2>
+            <el-tag
+              v-if="workspace?.isSelfUse"
+              size="small"
+              effect="plain"
+              class="self-use-tag"
+            >
+              自用
+            </el-tag>
+          </div>
           <p class="page-subtitle">
             订单 {{ orderId }}
             <span v-if="workspace?.dogName"> · {{ workspace.dogName }}</span>
@@ -572,6 +582,18 @@ onMounted(() => {
   margin: 0;
   font-size: 20px;
   color: #303133;
+}
+
+.page-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.self-use-tag {
+  background-color: #e6f7f7;
+  border-color: #87d5d5;
+  color: #0f766e;
 }
 
 .page-subtitle {

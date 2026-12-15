@@ -2,6 +2,7 @@ import type { LocationQuery } from 'vue-router'
 import type {
   OrderCenterItem,
   OrderCenterQuery,
+  OrderCenterSelfUseScope,
   OrderCenterSortBy,
   OrderCenterStatusFilter,
   OrderCenterTodoCounts,
@@ -22,7 +23,7 @@ export interface OrderCenterKpiCard {
 
 export interface SettlementBadgeInfo {
   label: string
-  kind: 'gift' | 'offline' | 'online' | 'none'
+  kind: 'self_use' | 'gift' | 'offline' | 'online' | 'none'
 }
 
 export interface ScheduleDisplayInfo {
@@ -105,8 +106,15 @@ export function formatOrderContent(row: OrderCenterItem): {
   return { title, spec: parts.join(' · ') }
 }
 
-/** 结算方式标识（区分 0元赠送 / 线下收款 / 微信实付） */
+/** 结算方式标识（区分 内部自用 / 0元赠送 / 线下收款 / 微信实付） */
 export function resolveSettlementBadge(row: OrderCenterItem): SettlementBadgeInfo {
+  if (
+    row.isSelfUse ||
+    String(row.paymentMethod || '').toUpperCase() === 'SELF_USE' ||
+    String(row.paymentChannel || '').toUpperCase() === 'SELF_USE'
+  ) {
+    return { label: '内部自用', kind: 'self_use' }
+  }
   if (row.isGift) return { label: '0元赠送', kind: 'gift' }
   if (row.rawStatus === 'PENDING_PAYMENT') return { label: '待付款', kind: 'none' }
   if (row.type === 'CUSTOM_RECIPE') {
@@ -340,6 +348,7 @@ export function buildKpiCards(
 
 const VALID_TYPES = new Set<string>(['FOOD', 'CUSTOM_RECIPE', 'SUPPLEMENT'])
 const VALID_SORTS = new Set<string>(['created_desc', 'schedule_asc'])
+const VALID_SELF_USE_SCOPES = new Set<string>(['ALL', 'PAID_ONLY', 'SELF_USE_ONLY'])
 
 /** 从 URL query 恢复筛选状态（返回页面时自动还原位置与条件） */
 export function parseOrderCenterQuery(routeQuery: LocationQuery): {
@@ -365,6 +374,11 @@ export function parseOrderCenterQuery(routeQuery: LocationQuery): {
   const pageSizeRaw = Number(routeQuery.pageSize) || 20
   const pageSize = [20, 50, 100].includes(pageSizeRaw) ? pageSizeRaw : 20
 
+  const rawSelfUseScope = String(routeQuery.selfUseScope || '').toUpperCase()
+  const selfUseScope: OrderCenterSelfUseScope = VALID_SELF_USE_SCOPES.has(rawSelfUseScope)
+    ? (rawSelfUseScope as OrderCenterSelfUseScope)
+    : 'ALL'
+
   return {
     query: {
       type,
@@ -376,6 +390,7 @@ export function parseOrderCenterQuery(routeQuery: LocationQuery): {
       aftersale: String(routeQuery.aftersale || '') === '1',
       gift: type === 'CUSTOM_RECIPE' && String(routeQuery.gift || '') === '1',
       hideInternal: String(routeQuery.hideInternal || '') === '1',
+      selfUseScope,
       sortBy,
       todoFilter: (String(routeQuery.todoFilter || '').trim() || undefined) as
         | OrderCenterTodoFilter
@@ -406,6 +421,9 @@ export function serializeOrderCenterQuery(
   if (query.keyword?.trim()) out.keyword = query.keyword.trim()
   if (query.aftersale) out.aftersale = '1'
   if (query.hideInternal) out.hideInternal = '1'
+  if (query.selfUseScope && query.selfUseScope !== 'ALL') {
+    out.selfUseScope = query.selfUseScope
+  }
   if (query.type === 'CUSTOM_RECIPE' && query.gift) out.gift = '1'
   if (query.sortBy && query.sortBy !== 'created_desc') out.sortBy = query.sortBy
   if ((query.page ?? 1) > 1) out.page = String(query.page)

@@ -87,6 +87,8 @@ export interface OrderDesignWorkspace {
   readyCount: number
   /** 订单当前状态（2026-11-24；老后端没有这个字段） */
   orderStatus?: string
+  /** 是否为管理员内部自用单（2026-12-15） */
+  isSelfUse?: boolean
   /**
    * 本单进行中的调整单 id（2026-11-24）。
    *

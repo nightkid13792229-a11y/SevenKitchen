@@ -114,3 +114,11 @@ describe('订单设计工作台 · 加入待提交后又改过', () => {
     expect(workspace).toContain(':disabled="staleSlots.length > 0"')
   })
 })
+
+describe('订单设计工作台 · 内部自用单标记（2026-12-15）', () => {
+  it('★ 页头为内部自用定制单展示「自用」标签', () => {
+    expect(workspace).toContain('workspace?.isSelfUse')
+    expect(workspace).toContain('self-use-tag')
+    expect(workspace).toContain('自用')
+  })
+})

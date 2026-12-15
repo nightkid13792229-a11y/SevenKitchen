@@ -311,3 +311,13 @@ describe('接口调用统一收在 api 层（铁律 2）', () => {
     expect(customRecipeApiSource).toContain('`${BASE}/orders/${orderId}/confirm-payment`')
   })
 })
+
+describe('内部自用单 · 定制订单详情展示（2026-12-15）', () => {
+  it('★ 定制详情页展示「自用」标签、内部自用 ¥0.00、交付即自动完成说明，且不向自用单暴露线下退款入口', () => {
+    expect(orderDetail).toContain('order?.isSelfUse')
+    expect(orderDetail).toContain('内部自用 ¥0.00')
+    expect(orderDetail).toContain('交付即自动完成（内部自用）')
+    expect(orderDetail).toContain('!order.value?.isSelfUse')
+    expect(orderDetail).toContain('self-use-tag')
+  })
+})

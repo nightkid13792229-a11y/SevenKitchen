@@ -16,6 +16,8 @@ import aftersalePage from '@/views/CustomRecipes/AftersaleList.vue?raw'
 import aftersaleCenterSource from '@/views/AftersaleCenter/index.vue?raw'
 import settingsPricingSource from '@/views/Settings/Pricing.vue?raw'
 import supplementPanelSource from '@/views/SupplementShop/components/SupplementOrdersPanel.vue?raw'
+import foodOrderDetailSource from '@/views/Orders/Detail.vue?raw'
+import dashboardSource from '@/views/Dashboard.vue?raw'
 
 /** 剥注释后再断言 —— 注释里常引用被删掉的旧实现（本项目栽过多次） */
 function stripComments(source: string): string {
@@ -227,5 +229,45 @@ describe('订单中心 · 2026-12-09 管理员视角一体化改版', () => {
     expect(clean).toContain('退款待审核')
     expect(clean).toContain("case 'DELIVERED':\n      case 'COMPLETED':\n        return 'success'")
     expect(clean).toContain("case 'CANCELLED':\n        return 'info'")
+  })
+})
+
+describe('内部自用单 · 订单中心、鲜食详情单笔成本与首页看板拆分（2026-12-15）', () => {
+  const clean = stripComments(page)
+  const cleanFoodDetail = stripComments(foodOrderDetailSource)
+  const cleanDashboard = stripComments(dashboardSource)
+
+  it('★ 订单中心提供 selfUseScope 筛选（全部/仅付费单/仅自用单）、汇总拆分付费/自用单量、自用行展示青色自用标签且不打红标内部测试', () => {
+    expect(clean).toContain('query.selfUseScope')
+    expect(clean).toContain('value="PAID_ONLY"')
+    expect(clean).toContain('value="SELF_USE_ONLY"')
+    expect(clean).toContain('仅付费单')
+    expect(clean).toContain('仅自用单')
+    expect(clean).toContain('summary.paidOrderCount')
+    expect(clean).toContain('summary.selfUseOrderCount')
+    expect(clean).toContain('v-if="row.isSelfUse"')
+    expect(clean).toContain('v-else-if="isInternalCustomerRole(row.customerRole)"')
+    expect(clean).toContain('self-use-tag')
+    expect(clean).toContain("resolveSettlementBadge(row).kind === 'self_use'")
+  })
+
+  it('★ 鲜食详情页展示自用标签、映射 SELF_USE 为内部自用、保留真实预计/实际成本并隐藏负毛利/假亏损项', () => {
+    expect(cleanFoodDetail).toContain('order.isSelfUse')
+    expect(cleanFoodDetail).toContain("SELF_USE: '内部自用'")
+    expect(cleanFoodDetail).toContain('isSelfUseOrder')
+    expect(cleanFoodDetail).toContain('内部自用 ¥0.00')
+    expect(cleanFoodDetail).toContain('financialSummary.estimatedCost')
+    expect(cleanFoodDetail).toContain('financialSummary.actualCost')
+    expect(cleanFoodDetail).toContain('v-if="!isSelfUseOrder"')
+    expect(cleanFoodDetail).toContain('制作完工已自动完成（内部自用）')
+  })
+
+  it('★ 首页看板总订单数与今日新增订单卡片的 note 拆分商业付费单与内部自用单', () => {
+    expect(cleanDashboard).toContain('stats.value.paidOrderCount')
+    expect(cleanDashboard).toContain('stats.value.selfUseOrderCount')
+    expect(cleanDashboard).toContain('stats.value.todayPaidNew')
+    expect(cleanDashboard).toContain('stats.value.todaySelfUseNew')
+    expect(cleanDashboard).toContain('商业付费')
+    expect(cleanDashboard).toContain('内部自用')
   })
 })

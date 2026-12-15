@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+describe('Task 8: staff custom recipe detail page', () => {
+  const detailPath = resolve(__dirname, 'staff-custom-recipe/detail.vue')
+  const apiPath = resolve(__dirname, '../api/staff-custom-recipe.ts')
+  const pagesJsonPath = resolve(__dirname, '../pages.json')
+
+  it('registers pages/staff-custom-recipe/detail in pages.json', () => {
+    const pagesConfig = JSON.parse(readFileSync(pagesJsonPath, 'utf8'))
+    const found = (pagesConfig.subPackages || []).some(
+      (pkg: any) =>
+        pkg.root === 'pages/staff-custom-recipe' &&
+        (pkg.pages || []).some((p: any) => p.path === 'detail'),
+    )
+    expect(found).toBe(true)
+  })
+
+  it('exposes complete staff custom recipe API wrappers matching backend Task 5 endpoints', () => {
+    expect(existsSync(apiPath)).toBe(true)
+    const api = readFileSync(apiPath, 'utf8')
+    expect(api).toContain('/admin/custom-recipe/orders/')
+    expect(api).toContain('/confirm-payment')
+    expect(api).toContain('/cancel-preview')
+    expect(api).toContain('/cancel')
+    expect(api).toContain('/offline-refunds')
+  })
+
+  it('enforces STAFF read-only (hides amounts & admin actions), ADMIN confirm-payment/start-making/cancel drawer, IN_PROGRESS lock & 2A standalone offline refund', () => {
+    expect(existsSync(detailPath)).toBe(true)
+    const page = readFileSync(detailPath, 'utf8')
+    expect(page).toContain('isAdmin')
+    expect(page).toContain('AdminCancelOrderDrawer')
+    expect(page).toContain('AccountPicker')
+    expect(page).toContain('确认收款')
+    expect(page).toContain('开始制作')
+    expect(page).toContain('OFFLINE_WECHAT')
+    expect(page).toContain('登记线下退款')
+    expect(page).toContain('退款处理中')
+    // Only PENDING_PAYMENT / PAID are cancellable; locked stages show notice
+    expect(page).toContain('IN_PROGRESS')
+    expect(page).toContain('DELIVERED')
+    expect(page).toContain('COMPLETED')
+    // Must not hardcode GD-02 status/goal maps
+    expect(page).not.toMatch(/\b(PENDING_PAYMENT|IN_PROGRESS|DELIVERED)\s*:\s*['"`{]/)
+    expect(page).not.toMatch(/\b(MAINTAIN|GAIN_WEIGHT|LOSE_WEIGHT)\s*:\s*['"`{]/)
+  })
+})

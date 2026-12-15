@@ -246,13 +246,13 @@ describe('staff order center · 定制单卡片（2026-11-08 老板点开报「�
     expect(orderCenter).not.toContain('/pages/custom-recipe/order-detail')
   })
 
-  it('★ 定制单卡片点开的是这单交付的食谱；还没交付就给提示，不跳空页', () => {
+  it('★ Task 8: 定制单卡片统一进入新建的员工/管理员定制单详情页（已交付与未交付均进入详情页）', () => {
     const openOrder =
       orderCenter.match(/function openOrder[\s\S]*?\n\}/)?.[0] || ''
 
     expect(openOrder).toContain('CUSTOM_RECIPE')
-    expect(openOrder).toContain('openRecipe(item)')
-    expect(openOrder).toContain('这单还没交付食谱')
+    expect(openOrder).toContain('/pages/staff-custom-recipe/detail?orderId=')
+    expect(openOrder).not.toContain('这单还没交付食谱')
   })
 })
 
@@ -442,5 +442,17 @@ describe('staff order center · 退款一眼可见', () => {
   it('★ 已全额退款的单不再给「发货」和合并勾选（发出去就是白送）', () => {
     expect(orderCenter).toContain('function isFullyRefunded')
     expect(orderCenter).toContain('!isFullyRefunded(item)')
+  })
+
+  it('★ Task 8: 退款处理中时禁用发货与合并勾选，并展示「退款处理中 · 到账后自动取消」', () => {
+    const canShipBlock =
+      orderCenter.match(/function canShipItem[\s\S]*?\n\}/)?.[0] || ''
+    const canMergeBlock =
+      orderCenter.match(/function canMergeItem[\s\S]*?\n\}/)?.[0] || ''
+
+    expect(orderCenter).toContain('item.isRefundProcessing')
+    expect(orderCenter).toContain('退款处理中 · 到账后自动取消')
+    expect(canShipBlock).toContain('!hasPendingRefund(item)')
+    expect(canMergeBlock).toContain('!hasPendingRefund(item)')
   })
 })

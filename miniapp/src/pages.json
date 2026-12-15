@@ -457,6 +457,17 @@
       ]
     },
     {
+      "root": "pages/staff-custom-recipe",
+      "pages": [
+        {
+          "path": "detail",
+          "style": {
+            "navigationBarTitleText": "定制单详情"
+          }
+        }
+      ]
+    },
+    {
       "root": "pages/staff-recipes",
       "pages": [
         {

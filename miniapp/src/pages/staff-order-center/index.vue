@@ -172,7 +172,7 @@
           <text v-else-if="item.refundState === 'PARTIAL'" class="mini-tag refund">
             {{ refundTagText(item) }}
           </text>
-          <text v-else-if="hasPendingRefund(item)" class="mini-tag refund-pending">退款处理中</text>
+          <text v-else-if="hasPendingRefund(item)" class="mini-tag refund-pending">退款处理中 · 到账后自动取消</text>
           <!-- 退款待审核（2026-11-10）：旧「后台订单」列表下线后把这个词补回来。
                只给管理员看 —— 退款审批在详情页，员工看到只会问「为什么我不能点」。 -->
           <text
@@ -307,6 +307,8 @@ interface OrderCenterItem {
    */
   refundAmount?: number
   refundPendingAmount?: number
+  /** 是否正处于微信退款处理中（2026-12-15，员工端金额脱敏但仍需锁死发货） */
+  isRefundProcessing?: boolean
   /** 实收 = 订单金额 − 已退；员工端不看金额，后端给 null */
   netAmount?: number | null
   refundState?: 'NONE' | 'PARTIAL' | 'FULL'
@@ -589,7 +591,8 @@ function canShipItem(item: OrderCenterItem) {
   return (
     item.statusGroup === 'TO_SHIP' &&
     item.type !== 'CUSTOM_RECIPE' &&
-    !isFullyRefunded(item)
+    !isFullyRefunded(item) &&
+    !hasPendingRefund(item)
   )
 }
 
@@ -607,7 +610,8 @@ function canMergeItem(item: OrderCenterItem) {
   return (
     item.type === 'FOOD' &&
     item.statusGroup === 'TO_SHIP' &&
-    !isFullyRefunded(item)
+    !isFullyRefunded(item) &&
+    !hasPendingRefund(item)
   )
 }
 
@@ -619,7 +623,7 @@ function refundTagText(item: OrderCenterItem) {
 
 /** 退款已发起、微信还没回执（还没到账，不算已退） */
 function hasPendingRefund(item: OrderCenterItem) {
-  return Number(item.refundPendingAmount || 0) > 0
+  return Boolean(item.isRefundProcessing) || Number(item.refundPendingAmount || 0) > 0
 }
 
 /** 卡片上该显示的钱：退过款就是实收，没退过就是原价 */
@@ -853,11 +857,9 @@ function openOrder(item: OrderCenterItem) {
     return
   }
   if (item.type === 'CUSTOM_RECIPE') {
-    if (!canOpenRecipe(item)) {
-      uni.showToast({ title: '这单还没交付食谱', icon: 'none' })
-      return
-    }
-    openRecipe(item)
+    uni.navigateTo({
+      url: `/pages/staff-custom-recipe/detail?orderId=${encodeURIComponent(item.orderNo)}`,
+    })
     return
   }
   uni.navigateTo({ url: `/pages/staff-orders/detail?id=${encodeURIComponent(item.id)}` })

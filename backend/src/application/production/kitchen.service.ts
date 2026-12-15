@@ -22,6 +22,7 @@ import {
 import type { ProductionBatchRepository } from '../../domain/production/production.repository';
 import type { PurchaseListRepository } from '../../domain/purchasing/purchase-list.repository';
 import type { OrderRepository } from '../../domain/order/order.repository';
+import type { OrderStatusHistoryRepository } from '../../domain/order/order-status-history.repository';
 import { ProductionBatch, PackagingUnit } from '../../domain/production';
 import type { IngredientsUsageSnapshot } from '../../domain/production/packaging-unit.entity';
 import { MAX_RAW_PHOTOS } from '../../domain/production/packaging-unit.entity';
@@ -35,7 +36,10 @@ import { PRODUCTION_BATCH_REPOSITORY } from './production.service';
 import { assertPurchaseListsCompleted } from './production-gate';
 import { resolveSiblingPotPhotos } from './sibling-pot-photos';
 import { PURCHASE_LIST_REPOSITORY } from '../purchasing/purchasing.service.tokens';
-import { ORDER_REPOSITORY } from '../order/order.service';
+import {
+  ORDER_REPOSITORY,
+  ORDER_STATUS_HISTORY_REPOSITORY,
+} from '../order/order.service';
 import {
   AutoScheduleDto,
   CompleteProductionDto,
@@ -81,6 +85,9 @@ export class StaffProductionService {
     @Optional()
     @Inject(TASTING_PACK_AUTO_PROD_PORT)
     private readonly tastingAutoProdPort?: TastingPackAutoProductionPort,
+    @Optional()
+    @Inject(ORDER_STATUS_HISTORY_REPOSITORY)
+    private readonly statusHistoryRepository?: OrderStatusHistoryRepository,
   ) {}
 
   /**
@@ -939,7 +946,9 @@ export class StaffProductionService {
             continue;
           }
 
-          // Only transition IN_PRODUCTION orders to FREEZING when every order item pot is completed
+          // Only transition IN_PRODUCTION orders to FREEZING when every order item pot is completed.
+          // NOTE: NEVER auto-complete self-use orders here! Auto-complete MUST only happen in
+          // completeProductionTask after full pot completion and inventory deduction.
           if (order.status === OrderStatus.IN_PRODUCTION) {
             const allDone = await this.areAllOrderItemsCompletedAcrossBatches(
               order,
@@ -1134,8 +1143,13 @@ export class StaffProductionService {
             continue;
           }
 
-          // Transition IN_PRODUCTION orders to FREEZING
-          if (order.status === OrderStatus.IN_PRODUCTION) {
+          // Transition IN_PRODUCTION orders to FREEZING; self-use orders (whether IN_PRODUCTION
+          // or already FREEZING from photo upload) auto-complete to COMPLETED ONLY when ALL
+          // packaging units across batches for this order are completed (and after deduction).
+          if (
+            order.status === OrderStatus.IN_PRODUCTION ||
+            (order.status === OrderStatus.FREEZING && order.isSelfUse)
+          ) {
             const allDone = await this.areAllOrderItemsCompletedAcrossBatches(
               order,
               batch,
@@ -1148,12 +1162,52 @@ export class StaffProductionService {
               continue;
             }
 
-            order.markAsFreezing();
-            await this.orderRepository.save(order);
-            transitionedCount++;
-            this.logger.log(
-              `[KitchenService] Order ${orderId} transitioned to FREEZING`,
-            );
+            if (order.status === OrderStatus.IN_PRODUCTION) {
+              order.markAsFreezing();
+              if (this.statusHistoryRepository) {
+                await this.statusHistoryRepository.append(
+                  order.id,
+                  OrderStatus.IN_PRODUCTION,
+                  OrderStatus.FREEZING,
+                  'system',
+                  null,
+                  {
+                    triggeredBy: 'production_task_completed',
+                    unitId: updated.id,
+                    batchId: unit.productionBatchId,
+                  },
+                );
+              }
+            }
+
+            if (order.isSelfUse && order.status === OrderStatus.FREEZING) {
+              order.markAsNoShippingRequired();
+              await this.orderRepository.save(order);
+              if (this.statusHistoryRepository) {
+                await this.statusHistoryRepository.append(
+                  order.id,
+                  OrderStatus.FREEZING,
+                  OrderStatus.COMPLETED,
+                  'system',
+                  null,
+                  {
+                    triggeredBy: 'self_use_auto_complete',
+                    unitId: updated.id,
+                    batchId: unit.productionBatchId,
+                  },
+                );
+              }
+              transitionedCount++;
+              this.logger.log(
+                `[KitchenService] Self-use order ${orderId} auto-completed (FREEZING → COMPLETED)`,
+              );
+            } else {
+              await this.orderRepository.save(order);
+              transitionedCount++;
+              this.logger.log(
+                `[KitchenService] Order ${orderId} transitioned to FREEZING`,
+              );
+            }
           } else {
             skippedCount++;
             this.logger.log(

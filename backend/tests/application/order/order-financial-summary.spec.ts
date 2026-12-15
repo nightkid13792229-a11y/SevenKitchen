@@ -305,4 +305,52 @@ describe('Order financial summary', () => {
       }),
     );
   });
+
+  it('keeps real estimatedCost/actualCost for self-use orders while returning null margins (no fake -100% loss)', async () => {
+    const prisma = {
+      order: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'order-self-1',
+          isSelfUse: true,
+          amountTotal: 0,
+          pricingBreakdownSnapshot: {
+            totalProductCost: 70,
+            costIngredients: 50,
+            costPackaging: 10,
+            costLabor: 5,
+            costOverhead: 5,
+          },
+          costSettlements: [
+            {
+              id: 'order-settlement-self-1',
+              actualCost: 66.5,
+              actualMargin: -66.5,
+              suggestedAdjustmentAmount: 0,
+              requiresCustomerPayment: false,
+              plannedOutputG: 1400,
+              actualOutputG: 1400,
+              surplusG: 0,
+              shortageG: 0,
+              createdAt: new Date('2026-12-15T06:00:00.000Z'),
+              productionBatchSettlement: {
+                id: 'batch-settlement-self-1',
+                productionBatchId: 'batch-self-1',
+                settledAt: new Date('2026-12-15T06:00:00.000Z'),
+              },
+            },
+          ],
+          settlementAdjustments: [],
+        }),
+      },
+    };
+    const service = createService(prisma);
+
+    const summary = await service.getOrderFinancialSummary('order-self-1');
+    expect(summary.isSelfUse).toBe(true);
+    expect(summary.revenue).toBe(0);
+    expect(summary.estimatedCost).toBe(70);
+    expect(summary.actualCost).toBe(66.5);
+    expect(summary.estimatedMargin).toBeNull();
+    expect(summary.actualMargin).toBeNull();
+  });
 });

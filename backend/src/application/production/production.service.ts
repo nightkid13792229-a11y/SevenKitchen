@@ -1232,6 +1232,7 @@ export class ProductionService {
     const statusesToCheck = [
       OrderStatus.IN_PRODUCTION,
       OrderStatus.FREEZING,
+      OrderStatus.COMPLETED,
       OrderStatus.PAID,
     ];
 
@@ -1274,10 +1275,12 @@ export class ProductionService {
     }
 
     if (orderIds.size === 0) {
-      this.logger.error(
-        `No orders found for batch ${batchId}. Searched for item IDs: ${orderItemIds.join(', ')}. This may indicate a data consistency issue.`,
+      this.logger.warn(
+        `No active orders found for batch ${batchId}. Searched for item IDs: ${orderItemIds.join(', ')}. Proceeding to batch cost settlement.`,
       );
-      // Still return true - batch is completed, but we couldn't find orders to transition
+      if (this.productionCostSettlementService) {
+        await this.productionCostSettlementService.settleCompletedBatch(batchId);
+      }
       return true;
     }
 
@@ -1326,9 +1329,10 @@ export class ProductionService {
           );
         } else if (
           order.status === OrderStatus.IN_PRODUCTION ||
-          order.status === OrderStatus.FREEZING
+          order.status === OrderStatus.FREEZING ||
+          order.status === OrderStatus.COMPLETED
         ) {
-          // Already in the production/post-production flow (idempotent)
+          // Already in the production/post-production/auto-completed flow (idempotent)
           transitionedCount++;
           this.logger.debug(
             `Order ${orderId} is already ${order.status}, staying in this state after batch ${batchId} completion`,

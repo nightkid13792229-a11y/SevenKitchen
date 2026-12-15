@@ -243,11 +243,12 @@ export interface CreateOrderItemDto {
 
 export interface OrderFinancialSummaryDto {
   orderId: string;
+  isSelfUse?: boolean;
   amountTotal: number;
   revenue: number;
   netRevenue: number;
   estimatedCost: number;
-  estimatedMargin: number;
+  estimatedMargin: number | null;
   actualCost: number | null;
   actualMargin: number | null;
   shortageAdjustmentAmount: number;
@@ -663,6 +664,7 @@ export class OrderService {
       throw new NotFoundException(`Order not found: ${orderId}`);
     }
 
+    const isSelfUse = Boolean((order as any).isSelfUse);
     const latestSettlement = order.costSettlements[0] ?? null;
     const revenue = this.roundMoney(this.toNumber(order.amountTotal));
     const estimatedCost = this.extractEstimatedCost(
@@ -671,9 +673,13 @@ export class OrderService {
     const actualCost = latestSettlement
       ? this.roundMoney(this.toNumber(latestSettlement.actualCost))
       : null;
-    const actualMargin = latestSettlement
+    const rawActualMargin = latestSettlement
       ? this.roundMoney(this.toNumber(latestSettlement.actualMargin))
       : null;
+    const estimatedMargin = isSelfUse
+      ? null
+      : this.roundMoney(revenue - estimatedCost);
+    const actualMargin = isSelfUse ? null : rawActualMargin;
     const adjustments = (order as any).settlementAdjustments ?? [];
     const adjustmentSummary = this.summarizeSettlementAdjustments(
       adjustments,
@@ -696,11 +702,12 @@ export class OrderService {
 
     return {
       orderId: order.id,
+      isSelfUse,
       amountTotal: revenue,
       revenue,
       netRevenue: adjustmentSummary.netRevenue,
       estimatedCost,
-      estimatedMargin: this.roundMoney(revenue - estimatedCost),
+      estimatedMargin,
       actualCost,
       actualMargin,
       shortageAdjustmentAmount: latestSettlement
@@ -5661,7 +5668,7 @@ export class OrderService {
 
     const fromStatus = order.status;
     order.markAsFreezing();
-    const savedOrder = await this.orderRepository.save(order);
+    let savedOrder = await this.orderRepository.save(order);
 
     // Log status transition
     await this.logStatusTransition(
@@ -5672,6 +5679,19 @@ export class OrderService {
       actorId,
       null,
     );
+
+    if (savedOrder.isSelfUse) {
+      savedOrder.markAsNoShippingRequired();
+      savedOrder = await this.orderRepository.save(savedOrder);
+      await this.logStatusTransition(
+        savedOrder,
+        OrderStatus.FREEZING,
+        OrderStatus.COMPLETED,
+        'system',
+        actorId ?? null,
+        { triggeredBy: 'self_use_auto_complete', source: 'mark_as_freezing' },
+      );
+    }
 
     return savedOrder;
   }

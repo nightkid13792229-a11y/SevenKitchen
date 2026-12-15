@@ -2338,19 +2338,19 @@ describe('OrderService - Phase 8.16: Order Cancellation', () => {
       expect(result.cancelledBy).toBe('admin');
     });
 
-    it('should cancel order in IN_PRODUCTION status by admin', async () => {
-      const order = createMockOrder(OrderStatus.IN_PRODUCTION);
-      orderRepository.findById.mockResolvedValue(order);
-      orderRepository.save.mockResolvedValue(order);
+    it('should reject admin cancellation of PURCHASING / IN_PRODUCTION / FREEZING orders', async () => {
+      for (const status of [
+        OrderStatus.PURCHASING,
+        OrderStatus.IN_PRODUCTION,
+        OrderStatus.FREEZING,
+      ]) {
+        const order = createMockOrder(status);
+        orderRepository.findById.mockResolvedValue(order);
 
-      const result = await service.cancelOrder(
-        'order-1',
-        'Production issue',
-        'admin',
-      );
-
-      expect(result.status).toBe(OrderStatus.CANCELLED);
-      expect(result.cancelledBy).toBe('admin');
+        await expect(
+          service.cancelOrder('order-1', 'Production issue', 'admin'),
+        ).rejects.toThrow();
+      }
     });
 
     it('should reject admin cancellation of SHIPPED order', async () => {
@@ -2972,6 +2972,59 @@ describe('OrderService - Phase 8.17: Payment Transaction Tracking', () => {
       await expect(service.processPayment('order-1')).rejects.toThrow(
         'Cannot record payment for order in status: INIT',
       );
+    });
+  });
+
+  describe('shipOrder - refund processing hard lock', () => {
+    it('rejects TASTING_PACK or FRESH_FOOD order with PENDING/PROCESSING WeChat refund record', async () => {
+      const tastingOrder = new Order(
+        'order-tasting-1',
+        'customer-1',
+        OrderStatus.PAID,
+        OrderType.TASTING_PACK,
+        new Date('2026-12-15T00:00:00Z'),
+        null,
+        null,
+        99,
+        0,
+        99,
+        [
+          new OrderItem(
+            'item-t1',
+            'order-tasting-1',
+            null,
+            {} as any,
+            300,
+            3,
+            100,
+            null,
+            99,
+          ),
+        ],
+      );
+      mockOrderRepository.findById.mockResolvedValue(tastingOrder);
+      (service as any).prisma = {
+        orderRefundRecord: {
+          findMany: jest.fn().mockResolvedValue([
+            { status: 'PROCESSING', success: false, amount: 99 },
+          ]),
+        },
+        orderOfflineRefund: {
+          aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
+        },
+      };
+
+      await expect(
+        service.shipOrder(
+          'order-tasting-1',
+          {
+            shippingType: 'NORMAL',
+            trackingNumber: 'SF123456',
+            carrierCode: 'SF',
+          },
+          'admin-1',
+        ),
+      ).rejects.toThrow(/退款.*处理中|禁止发货/);
     });
   });
 });

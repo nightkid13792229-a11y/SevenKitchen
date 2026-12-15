@@ -4638,6 +4638,54 @@ export class OrderService {
    *   · NOT_REQUIRED  —— 无需发货（自用/内部单）：直接结案，不产生物流信息，
    *                      也不给顾客发发货通知
    */
+  /**
+   * 发货前硬锁（2026-12-15）：
+   * 只要存在 PENDING/PROCESSING 微信退款，或者订单已经全额退完，一律禁止发货（含无需发货结案）。
+   */
+  async assertNoPendingOrFullWechatRefund(
+    orderId: string,
+    amountTotal?: number | null,
+  ): Promise<void> {
+    const [refundRecords, offlineAgg] = await Promise.all([
+      this.prisma?.orderRefundRecord?.findMany?.({
+        where: {
+          orderId,
+          OR: [
+            { status: { in: ['PENDING', 'PROCESSING'] } },
+            { success: true },
+          ],
+        },
+        select: { status: true, success: true, amount: true },
+      }) ?? [],
+      this.prisma?.orderOfflineRefund?.aggregate?.({
+        where: { orderId, voidedAt: null },
+        _sum: { amount: true },
+      }),
+    ]);
+
+    const hasPending = refundRecords.some((rec) =>
+      ['PENDING', 'PROCESSING'].includes(String(rec?.status || '').toUpperCase()),
+    );
+    if (hasPending) {
+      throw new BadRequestException(
+        '该订单有微信退款正在处理中，禁止发货；请等待退款结果确认',
+      );
+    }
+
+    const orderTotal = this.toNumber(amountTotal);
+    if (orderTotal > 0) {
+      const settledOnline = refundRecords
+        .filter((rec) => rec?.success === true)
+        .reduce((sum, rec) => sum + Math.abs(this.toNumber(rec?.amount)), 0);
+      const settledOffline = Math.abs(
+        this.toNumber(offlineAgg?._sum?.amount ?? 0),
+      );
+      if (settledOnline + settledOffline + 0.005 >= orderTotal) {
+        throw new BadRequestException('该订单已全额退款，禁止发货');
+      }
+    }
+  }
+
   async shipOrder(
     orderId: string,
     options: {
@@ -4654,6 +4702,8 @@ export class OrderService {
     if (!order) {
       throw new NotFoundException(`Order not found: ${orderId}`);
     }
+
+    await this.assertNoPendingOrFullWechatRefund(order.id, order.amountTotal);
 
     const fromStatus = order.status;
     const shippingType =

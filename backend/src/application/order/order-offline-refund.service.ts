@@ -18,6 +18,7 @@ import { FINANCE_START_DATE } from '../finance/finance-period';
 export const OFFLINE_REFUND_METHODS = [
   'WECHAT',
   'ALIPAY',
+  'BANK',
   'CASH',
   'OTHER',
 ] as const;
@@ -88,6 +89,8 @@ type OfflineRefundRow = Prisma.OrderOfflineRefundGetPayload<{
 
 const ORDER_REFUND_CHECK_SELECT = {
   id: true,
+  status: true,
+  type: true,
   amountTotal: true,
   paidAt: true,
   paymentMethod: true,
@@ -139,7 +142,7 @@ function parseMethod(input: unknown): OfflineRefundMethod {
     !OFFLINE_REFUND_METHODS.includes(input as OfflineRefundMethod)
   ) {
     throw new BadRequestException(
-      '退款方式必须是 WECHAT / ALIPAY / CASH / OTHER',
+      '退款方式必须是 WECHAT / ALIPAY / BANK / CASH / OTHER',
     );
   }
   return input as OfflineRefundMethod;
@@ -189,6 +192,25 @@ export class OrderOfflineRefundService {
     if (!order) {
       throw new NotFoundException('订单不存在');
     }
+
+    return this.registerInTx(this.prisma, operatorId, order, input);
+  }
+
+  async registerInTx(
+    tx: Pick<PrismaService, 'orderOfflineRefund'> | Prisma.TransactionClient,
+    operatorId: string,
+    order: {
+      id: string;
+      status?: string | null;
+      type?: string | null;
+      amountTotal: Prisma.Decimal | number | string;
+      paidAt: Date | null;
+      paymentMethod: string | null;
+      payerAccount?: string | null;
+    },
+    input: RegisterOfflineRefundInput,
+    options?: { allowFullForCancel?: boolean },
+  ): Promise<RegisterOfflineRefundResult> {
     if (!order.paidAt) {
       throw new BadRequestException('订单未付款，不能登记退款');
     }
@@ -228,8 +250,8 @@ export class OrderOfflineRefundService {
       ? normalizeFinanceAccount(rawPayerAccount)
       : resolveFinanceAccount(order.payerAccount);
 
-    const refundedBefore = await this.prisma.orderOfflineRefund.aggregate({
-      where: { orderId, voidedAt: null },
+    const refundedBefore = await tx.orderOfflineRefund.aggregate({
+      where: { orderId: order.id, voidedAt: null },
       _sum: { amount: true },
     });
     const refundedBeforeCents = toCents(refundedBefore?._sum?.amount);
@@ -244,11 +266,28 @@ export class OrderOfflineRefundService {
       );
     }
 
+    // 1A 锁死红线（2026-12-15）：普通鲜食进入采购/生产/急冻后，底部线下退款仅支持退差价（严格小于实付）
+    const isFreshFood = !order.type || String(order.type) === 'FRESH_FOOD';
+    const isLockedStage =
+      isFreshFood &&
+      ['PURCHASING', 'IN_PRODUCTION', 'FREEZING'].includes(
+        String(order.status ?? ''),
+      );
+    if (
+      isLockedStage &&
+      !options?.allowFullForCancel &&
+      totalCents >= amountTotalCents
+    ) {
+      throw new BadRequestException(
+        '进入采购后仅支持退差价（部分退款）；整单全额退款停单请走售后审批',
+      );
+    }
+
     const note = input?.note?.trim();
 
-    const created = await this.prisma.orderOfflineRefund.create({
+    const created = await tx.orderOfflineRefund.create({
       data: {
-        orderId,
+        orderId: order.id,
         amount: centsToMoney(amountCents),
         refundedAt,
         method,

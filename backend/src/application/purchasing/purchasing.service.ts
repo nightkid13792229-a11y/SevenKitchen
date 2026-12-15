@@ -2875,6 +2875,7 @@ export class PurchasingService {
 
     const CANCEL_REFUND_SOURCES = new Set([
       'CUSTOMER_CANCEL',
+      'ADMIN_CANCEL',
       'AFTERSALE_APPROVE',
     ]);
 

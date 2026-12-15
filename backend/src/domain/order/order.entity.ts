@@ -270,14 +270,12 @@ export class Order {
       [OrderStatus.PURCHASING]: [
         OrderStatus.PAID,
         OrderStatus.IN_PRODUCTION,
-        OrderStatus.CANCELLED,
         OrderStatus.AFTERSALE,
       ],
       // Allow IN_PRODUCTION → PURCHASING for batch deletion (undo production)
       [OrderStatus.IN_PRODUCTION]: [
         OrderStatus.PURCHASING,
         OrderStatus.FREEZING,
-        OrderStatus.CANCELLED,
         OrderStatus.AFTERSALE,
       ],
       [OrderStatus.FREEZING]: [OrderStatus.SHIPPED, OrderStatus.AFTERSALE],
@@ -501,14 +499,16 @@ export class Order {
         );
       }
     } else {
-      // Admin or system can cancel any status except SHIPPED, COMPLETED, and CANCELLED
-      // (CANCELLED already checked above, but include for clarity)
+      // 统一订单状态机（2026-12-15）：进入采购/生产/急冻/已发货/已完成一律锁死禁止直接取消，
+      // 仅允许在 INIT / PENDING_PAYMENT / PAID 或售后审批（AFTERSALE）阶段取消。
       if (
-        this.status === OrderStatus.SHIPPED ||
-        this.status === OrderStatus.COMPLETED
+        this.status !== OrderStatus.INIT &&
+        this.status !== OrderStatus.PENDING_PAYMENT &&
+        this.status !== OrderStatus.PAID &&
+        this.status !== OrderStatus.AFTERSALE
       ) {
         throw new InvalidStateTransitionError(
-          `Admin/system cannot cancel order in status: ${this.status}. SHIPPED and COMPLETED orders cannot be cancelled.`,
+          `Admin/system cannot cancel order in status: ${this.status}. Orders in PURCHASING, IN_PRODUCTION, FREEZING, SHIPPED, or COMPLETED cannot be cancelled directly.`,
         );
       }
     }

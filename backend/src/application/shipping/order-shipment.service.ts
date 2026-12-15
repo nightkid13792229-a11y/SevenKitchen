@@ -200,6 +200,58 @@ export class OrderShipmentService {
       );
     }
 
+    // 2.5) 退款中 / 已全额退款硬锁（2026-12-15）：合包发货同样禁止把退款处理中或已全额退款的单发出去
+    const [refundRecords, offlineRefunds] = await Promise.all([
+      this.prisma.orderRefundRecord?.findMany?.({
+        where: {
+          orderId: { in: orderIds },
+          OR: [
+            { status: { in: ['PENDING', 'PROCESSING'] } },
+            { success: true },
+          ],
+        },
+        select: { orderId: true, status: true, success: true, amount: true },
+      }) ?? [],
+      this.prisma.orderOfflineRefund?.findMany?.({
+        where: { orderId: { in: orderIds }, voidedAt: null },
+        select: { orderId: true, amount: true },
+      }) ?? [],
+    ]);
+    if (
+      refundRecords.some((rec) =>
+        ['PENDING', 'PROCESSING'].includes(
+          String(rec?.status || '').toUpperCase(),
+        ),
+      )
+    ) {
+      throw new BadRequestException(
+        '包含微信退款处理中的订单，禁止发货；请等待退款结果确认',
+      );
+    }
+    const refundedByOrder = new Map<string, number>();
+    for (const rec of refundRecords) {
+      if (rec?.success === true) {
+        refundedByOrder.set(
+          rec.orderId,
+          (refundedByOrder.get(rec.orderId) ?? 0) +
+            Math.abs(Number(rec.amount ?? 0)),
+        );
+      }
+    }
+    for (const rec of offlineRefunds) {
+      refundedByOrder.set(
+        rec.orderId,
+        (refundedByOrder.get(rec.orderId) ?? 0) +
+          Math.abs(Number(rec.amount ?? 0)),
+      );
+    }
+    for (const order of orders as any[]) {
+      const total = Number(order.amountTotal ?? 0);
+      if (total > 0 && (refundedByOrder.get(order.id) ?? 0) + 0.005 >= total) {
+        throw new BadRequestException('包含已全额退款的订单，禁止发货');
+      }
+    }
+
     // 2) 分装方案，用来校验袋数、算重量
     const packaging = await this.loadPackaging(orderIds);
     for (const orderId of orderIds) {

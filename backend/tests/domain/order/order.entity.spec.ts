@@ -121,6 +121,31 @@ describe('Order domain behaviors', () => {
     order.updateAdminRemark('   ');
     expect(order.adminRemark).toBeNull();
   });
+
+  it('rejects admin cancelOrder in PURCHASING, IN_PRODUCTION, FREEZING; allows PENDING_PAYMENT, PAID, and AFTERSALE', () => {
+    for (const lockedStatus of [
+      OrderStatus.PURCHASING,
+      OrderStatus.IN_PRODUCTION,
+      OrderStatus.FREEZING,
+    ]) {
+      const order = createOrder(new Date('2026-04-02T00:00:00.000Z'), {
+        status: lockedStatus,
+      });
+      expect(() => order.cancelOrder('管理员误操作测试', 'admin')).toThrow();
+    }
+
+    for (const allowedStatus of [
+      OrderStatus.PENDING_PAYMENT,
+      OrderStatus.PAID,
+      OrderStatus.AFTERSALE,
+    ]) {
+      const order = createOrder(new Date('2026-04-02T00:00:00.000Z'), {
+        status: allowedStatus,
+      });
+      expect(() => order.cancelOrder('合理取消原因', 'admin')).not.toThrow();
+      expect(order.status).toBe(OrderStatus.CANCELLED);
+    }
+  });
 });
 
 describe('OrderItem packagePlan validation', () => {

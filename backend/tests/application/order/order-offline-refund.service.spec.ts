@@ -263,4 +263,44 @@ describe('OrderOfflineRefundService', () => {
       },
     ]);
   });
+
+  it('锁死阶段 1A：PURCHASING / IN_PRODUCTION / FREEZING 禁止线下退款达到实付全额', async () => {
+    for (const status of ['PURCHASING', 'IN_PRODUCTION', 'FREEZING']) {
+      const prisma: any = makePrisma(
+        { ...offlineOrder, status, type: 'FRESH_FOOD' },
+        599,
+      );
+      const service = new OrderOfflineRefundService(prisma);
+
+      await expect(
+        service.register('u1', 'o1', input({ amount: 100 }) as any),
+      ).rejects.toThrow(/退差价|部分退款/);
+      expect(prisma.orderOfflineRefund.create).not.toHaveBeenCalled();
+
+      // 退 99.99 仍小于实付 699，允许
+      const partial = await service.register(
+        'u1',
+        'o1',
+        input({ amount: 99.99 }) as any,
+      );
+      expect(partial.remaining).toBe(0.01);
+    }
+  });
+
+  it('已发货与已完成允许线下退款达到实付全额，且支持 BANK 方式', async () => {
+    for (const status of ['SHIPPED', 'COMPLETED']) {
+      const prisma: any = makePrisma(
+        { ...offlineOrder, status, type: 'FRESH_FOOD' },
+        599,
+      );
+      const service = new OrderOfflineRefundService(prisma);
+
+      const res = await service.register(
+        'u1',
+        'o1',
+        input({ amount: 100, method: 'BANK' }) as any,
+      );
+      expect(res.remaining).toBe(0);
+    }
+  });
 });

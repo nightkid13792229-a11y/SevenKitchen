@@ -338,13 +338,13 @@ export class WechatPaymentService {
     amount: number;
     reason: string;
     adminId?: string | null;
-    source?: 'AFTERSALE_APPROVE' | 'ADMIN_RETRY' | 'CUSTOMER_CANCEL';
+    source?:
+      | 'AFTERSALE_APPROVE'
+      | 'ADMIN_RETRY'
+      | 'CUSTOMER_CANCEL'
+      | 'ADMIN_CANCEL';
     /**
-     * 全额退完后是否顺手停单（2026-12-04）。
-     *
-     * 退款只记在退款流水上，订单状态不变；老板整单退完，单子还停在
-     * 「采购中」等着排产。勾了这个开关，钱退满且还没发货时就把单子取消，
-     * 采购 / 生产 / 发货一起拦住。
+     * 全额退完后是否顺手停单（2026-12-04，2026-12-15 收口至可取消阶段）。
      */
     cancelOrder?: boolean;
   }) {
@@ -356,12 +356,33 @@ export class WechatPaymentService {
       throw new NotFoundException('订单不存在');
     }
 
+    const orderAmount = this.toMoneyNumber(order.amountTotal);
+    const isFreshFood = !order.type || String(order.type) === 'FRESH_FOOD';
+    const isLockedFreshFoodStage =
+      isFreshFood &&
+      ['PURCHASING', 'IN_PRODUCTION', 'FREEZING'].includes(
+        String(order.status),
+      );
+
+    // 1A 锁死红线（2026-12-15）：普通鲜食进入采购/生产/急冻后，
+    // 禁止通过底部退款勾选停单，且禁止累计退款达到订单全额（仅允许退差价）。
+    if (isLockedFreshFoodStage && input.source !== 'AFTERSALE_APPROVE') {
+      if (input.cancelOrder === true || input.source === 'ADMIN_CANCEL') {
+        throw new BadRequestException(
+          '进入采购后不可直接取消订单；整单全额退款停单请走售后审批',
+        );
+      }
+    }
+
     const existingSuccess = await this.prisma.orderRefundRecord.findFirst({
       where: { orderId: order.id, success: true },
       orderBy: { createdAt: 'desc' },
     });
     if (existingSuccess) {
-      if (input.source === 'CUSTOMER_CANCEL') {
+      if (
+        input.source === 'CUSTOMER_CANCEL' ||
+        input.source === 'ADMIN_CANCEL'
+      ) {
         const onlineAgg = await this.prisma.orderRefundRecord.aggregate?.({
           where: { orderId: order.id, success: true },
           _sum: { amount: true },
@@ -369,8 +390,13 @@ export class WechatPaymentService {
         const settledOnline = this.toMoneyNumber(
           onlineAgg?._sum?.amount ?? existingSuccess.amount ?? 0,
         );
-        const orderAmount = this.toMoneyNumber(order.amountTotal);
         if (settledOnline + 0.005 < orderAmount) {
+          if (input.source === 'ADMIN_CANCEL') {
+            const remaining = Math.max(0, orderAmount - settledOnline);
+            throw new BadRequestException(
+              `当前每单仅支持自动发起一次微信原路退款，请先到微信商户平台退完剩余 ¥${remaining.toFixed(2)} 后再处理`,
+            );
+          }
           throw new BadRequestException(
             '该订单已有部分退款记录，无法自助取消，请联系客服处理',
           );
@@ -378,7 +404,7 @@ export class WechatPaymentService {
       }
       /**
        * 已经退过款（不允许再退第二笔）：钱不动，但如果这次明确要求停单，
-       * 且累计退款已经覆盖整单，仍然把单停掉 —— 老板点「退款」的本意就是不要这单了。
+       * 且累计退款已经覆盖整单且订单处于可取消阶段，仍然把单停掉。
        */
       const orderStopped = input.cancelOrder
         ? await this.stopOrderAfterFullRefund(
@@ -398,6 +424,11 @@ export class WechatPaymentService {
       orderBy: { createdAt: 'desc' },
     });
     if (latestRecord && this.isRefundInFlight(latestRecord.status)) {
+      if (input.source === 'ADMIN_CANCEL') {
+        throw new BadRequestException(
+          '该订单已有微信退款正在处理中，请等待退款结果确认',
+        );
+      }
       return this.mapRefundRecordResult(latestRecord, true);
     }
 
@@ -433,6 +464,67 @@ export class WechatPaymentService {
 
     if (order.paymentMethod !== 'WECHAT_PAY') {
       throw new BadRequestException('该订单不是微信线上支付订单，不能自动发起微信退款');
+    }
+
+    if (input.source === 'ADMIN_CANCEL') {
+      if (order.status !== OrderStatus.PAID) {
+        throw new BadRequestException(
+          '当前订单状态已锁死或不可通过微信退款取消',
+        );
+      }
+      if (isFreshFood) {
+        const [purchaseList, activeAllocation] = await Promise.all([
+          this.prisma.purchaseList?.findFirst?.({
+            where: {
+              kind: 'ORDER_DEMAND',
+              sourceOrderIds: { has: order.id },
+            },
+            select: { id: true },
+          }),
+          this.prisma.inventoryAllocation?.findFirst?.({
+            where: {
+              sourceType: 'PRODUCTION',
+              status: 'ACTIVE',
+              sourceOrderIds: { has: order.id },
+            },
+            select: { id: true },
+          }),
+        ]);
+        if (purchaseList || activeAllocation) {
+          throw new BadRequestException(
+            '订单已进入采购或生产占货阶段，不可直接取消',
+          );
+        }
+      }
+    } else if (
+      input.cancelOrder === true &&
+      input.source !== 'CUSTOMER_CANCEL' &&
+      input.source !== 'AFTERSALE_APPROVE' &&
+      isFreshFood &&
+      order.status === OrderStatus.PAID
+    ) {
+      const [purchaseList, activeAllocation] = await Promise.all([
+        this.prisma.purchaseList?.findFirst?.({
+          where: {
+            kind: 'ORDER_DEMAND',
+            sourceOrderIds: { has: order.id },
+          },
+          select: { id: true },
+        }),
+        this.prisma.inventoryAllocation?.findFirst?.({
+          where: {
+            sourceType: 'PRODUCTION',
+            status: 'ACTIVE',
+            sourceOrderIds: { has: order.id },
+          },
+          select: { id: true },
+        }),
+      ]);
+      if (purchaseList || activeAllocation) {
+        throw new BadRequestException(
+          '订单已进入采购或生产占货阶段，不可直接取消',
+        );
+      }
     }
 
     if (input.source === 'CUSTOMER_CANCEL') {
@@ -485,12 +577,28 @@ export class WechatPaymentService {
     }
 
     const refundAmount = this.toMoneyNumber(input.amount);
-    const orderAmount = this.toMoneyNumber(order.amountTotal);
     if (!Number.isFinite(refundAmount) || refundAmount <= 0) {
       throw new BadRequestException('退款金额必须大于 0');
     }
     if (refundAmount > orderAmount) {
       throw new BadRequestException('退款金额不能超过订单金额');
+    }
+
+    if (isLockedFreshFoodStage && input.source !== 'AFTERSALE_APPROVE') {
+      const offlineAgg = await this.prisma.orderOfflineRefund?.aggregate?.({
+        where: { orderId: order.id, voidedAt: null },
+        _sum: { amount: true },
+      });
+      const settledOfflineCents = Math.round(
+        this.toMoneyNumber(offlineAgg?._sum?.amount ?? 0) * 100,
+      );
+      const refundCents = Math.round(refundAmount * 100);
+      const orderCents = Math.round(orderAmount * 100);
+      if (settledOfflineCents + refundCents >= orderCents) {
+        throw new BadRequestException(
+          '进入采购后仅支持退差价（部分退款）；整单全额退款停单请走售后审批',
+        );
+      }
     }
 
     const operator = input.adminId
@@ -656,11 +764,39 @@ export class WechatPaymentService {
   ): Promise<boolean> {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
-      select: { id: true, status: true, amountTotal: true },
+      select: { id: true, status: true, type: true, amountTotal: true },
     });
     if (!order) return false;
-    if (['SHIPPED', 'COMPLETED', 'CANCELLED'].includes(String(order.status))) {
+    // 2026-12-15 统一状态机：仅允许在 PAID / AFTERSALE 阶段通过全额退款自动停单
+    if (
+      order.status !== OrderStatus.PAID &&
+      order.status !== OrderStatus.AFTERSALE
+    ) {
       return false;
+    }
+
+    const isFreshFood = !order.type || String(order.type) === 'FRESH_FOOD';
+    if (isFreshFood && order.status === OrderStatus.PAID) {
+      const [purchaseList, activeAllocation] = await Promise.all([
+        this.prisma.purchaseList?.findFirst?.({
+          where: {
+            kind: 'ORDER_DEMAND',
+            sourceOrderIds: { has: orderId },
+          },
+          select: { id: true },
+        }),
+        this.prisma.inventoryAllocation?.findFirst?.({
+          where: {
+            sourceType: 'PRODUCTION',
+            status: 'ACTIVE',
+            sourceOrderIds: { has: orderId },
+          },
+          select: { id: true },
+        }),
+      ]);
+      if (purchaseList || activeAllocation) {
+        return false;
+      }
     }
 
     const [online, offline] = await Promise.all([

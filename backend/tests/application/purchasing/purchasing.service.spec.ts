@@ -2191,4 +2191,34 @@ describe('PurchasingService · 补货记录不走旧流程', () => {
       service.reopenPurchaseList('rec-1', 'user-1'),
     ).rejects.toThrow('撤销到货');
   });
+
+  it('excludes PAID orders with in-flight ADMIN_CANCEL refund record from purchase list generation', async () => {
+    const service: any = Object.create(PurchasingService.prototype);
+    service.logger = { warn: jest.fn(), log: jest.fn() };
+    service.prisma = {
+      orderRefundRecord: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            orderId: 'order-admin-cancelling',
+            amount: 100,
+            totalAmount: 300,
+            source: 'ADMIN_CANCEL',
+          },
+        ]),
+      },
+      orderOfflineRefund: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+    };
+
+    const kept = await service.filterOutRefundingOrders(
+      [
+        { id: 'order-admin-cancelling', amountTotal: 300 },
+        { id: 'order-normal', amountTotal: 300 },
+      ],
+      'generate',
+    );
+
+    expect(kept.map((o: any) => o.id)).toEqual(['order-normal']);
+  });
 });

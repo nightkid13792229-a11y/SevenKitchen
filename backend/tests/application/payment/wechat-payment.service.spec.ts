@@ -109,6 +109,13 @@ describe('WechatPaymentService', () => {
     } = {}) {
       const prisma: any = {
         paymentConfig: { upsert: jest.fn().mockResolvedValue(paymentConfig) },
+        user: {
+          findUnique: jest.fn().mockResolvedValue({
+            nickname: '老板',
+            phone: '13800000000',
+            role: 'ADMIN',
+          }),
+        },
         order: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'o1',
@@ -367,6 +374,114 @@ describe('WechatPaymentService', () => {
 
       expect(callSpy).not.toHaveBeenCalled();
       expect(prisma.orderRefundRecord.create).not.toHaveBeenCalled();
+    });
+
+    it('锁死阶段 1A：PURCHASING / IN_PRODUCTION / FREEZING 禁止退满全额或勾选停单', async () => {
+      for (const status of ['PURCHASING', 'IN_PRODUCTION', 'FREEZING']) {
+        const { service } = createRefundService({
+          orderStatus: status,
+          amountTotal: 300,
+        });
+        await expect(
+          service.createRefund({
+            orderId: 'o1',
+            amount: 300,
+            reason: '整单退回',
+            adminId: 'admin-1',
+          }),
+        ).rejects.toThrow(/退差价|部分退款/);
+
+        await expect(
+          service.createRefund({
+            orderId: 'o1',
+            amount: 100,
+            reason: '退差价但勾停单',
+            adminId: 'admin-1',
+            cancelOrder: true,
+          }),
+        ).rejects.toThrow(/进入采购后|不可直接取消/);
+      }
+    });
+
+    it('ADMIN_CANCEL：PAID 未进采购鲜食单允许全额原路退并停单；已进采购单时拦截', async () => {
+      const { service, orderService, prisma } = createRefundService({
+        orderStatus: 'PAID',
+        amountTotal: 300,
+      });
+
+      const res = await service.createRefund({
+        orderId: 'o1',
+        amount: 300,
+        reason: '下错狗狗',
+        adminId: 'admin-1',
+        source: 'ADMIN_CANCEL',
+        cancelOrder: true,
+      });
+
+      expect(res.orderStopped).toBe(true);
+      expect(orderService.cancelOrder).toHaveBeenCalledWith(
+        'o1',
+        expect.stringContaining('下错狗狗'),
+        'admin',
+        'admin-1',
+      );
+      expect(prisma.orderRefundRecord.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ source: 'ADMIN_CANCEL' }),
+        }),
+      );
+
+      const blocked = createRefundService({
+        orderStatus: 'PAID',
+        amountTotal: 300,
+      });
+      blocked.prisma.purchaseList.findFirst.mockResolvedValueOnce({
+        id: 'pl-1',
+      });
+      await expect(
+        blocked.service.createRefund({
+          orderId: 'o1',
+          amount: 300,
+          reason: '下错狗狗',
+          adminId: 'admin-1',
+          source: 'ADMIN_CANCEL',
+          cancelOrder: true,
+        }),
+      ).rejects.toThrow(/采购|占货/);
+    });
+
+    it('ADMIN_CANCEL：PAID 试吃装全额退成功后停单并传递真实 adminId（触发试吃库存释放）', async () => {
+      const { service, prisma, orderService } = createRefundService({
+        orderStatus: 'PAID',
+        amountTotal: 99,
+      });
+      prisma.order.findUnique.mockResolvedValue({
+        id: 'o-tasting',
+        type: 'TASTING_PACK',
+        status: 'PAID',
+        amountTotal: 99,
+        paymentStatus: 'SUCCESS',
+        paidAt: new Date(),
+        paymentMethod: 'WECHAT_PAY',
+        cancellationReason: null,
+      });
+
+      const res = await service.createRefund({
+        orderId: 'o-tasting',
+        amount: 99,
+        reason: '顾客改主意',
+        adminId: 'admin-42',
+        source: 'ADMIN_CANCEL',
+        cancelOrder: true,
+      });
+
+      expect(res.orderStopped).toBe(true);
+      expect(orderService.cancelOrder).toHaveBeenCalledWith(
+        'o-tasting',
+        expect.stringContaining('顾客改主意'),
+        'admin',
+        'admin-42',
+      );
     });
   });
 });

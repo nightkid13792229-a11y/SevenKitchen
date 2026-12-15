@@ -211,4 +211,18 @@ describe('AdminSupplementShopController · 分装标签图片', () => {
     expect(image.width).toBe(320);
     expect(image.height).toBe(480);
   });
+
+  it('protects cancel-preview and cancel with AdminGuard', () => {
+    const { AdminGuard } = require('../../../src/interfaces/guards/role.guard');
+    const previewGuards = Reflect.getMetadata(
+      '__guards__',
+      AdminSupplementShopController.prototype.getCancelPreview,
+    );
+    const cancelGuards = Reflect.getMetadata(
+      '__guards__',
+      AdminSupplementShopController.prototype.cancelOrder,
+    );
+    expect(previewGuards).toContain(AdminGuard);
+    expect(cancelGuards).toContain(AdminGuard);
+  });
 });

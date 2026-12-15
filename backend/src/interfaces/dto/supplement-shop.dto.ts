@@ -283,6 +283,23 @@ export class ConfirmSupplementPaymentDto {
   @IsString()
   @MaxLength(64)
   transactionId?: string;
+
+  @ApiPropertyOptional({
+    description: '线下收款渠道（4A 新口径，不再写入 MANUAL）',
+    enum: ['OFFLINE_WECHAT', 'OFFLINE_ALIPAY', 'OTHER'],
+  })
+  @IsOptional()
+  @IsIn(['OFFLINE_WECHAT', 'OFFLINE_ALIPAY', 'OTHER'])
+  paymentMethod?: 'OFFLINE_WECHAT' | 'OFFLINE_ALIPAY' | 'OTHER';
+
+  @ApiPropertyOptional({
+    description: '线下收款账户（财务账户字典 code）',
+    example: 'PERSONAL_WECHAT',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  payerAccount?: string;
 }
 
 export class CancelSupplementOrderDto {
@@ -291,6 +308,23 @@ export class CancelSupplementOrderDto {
   @IsString()
   @MaxLength(200)
   reason?: string;
+
+  @ApiPropertyOptional({
+    description: '线下收款补剂单取消时的退款方式',
+    enum: ['WECHAT', 'ALIPAY', 'BANK', 'CASH', 'OTHER'],
+  })
+  @IsOptional()
+  @IsIn(['WECHAT', 'ALIPAY', 'BANK', 'CASH', 'OTHER'])
+  offlineRefundMethod?: 'WECHAT' | 'ALIPAY' | 'BANK' | 'CASH' | 'OTHER';
+
+  @ApiPropertyOptional({
+    description: '线下收款补剂单取消时的退款出账账户',
+    example: 'PERSONAL_WECHAT',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  offlineRefundPayerAccount?: string;
 }
 
 export class RefundSupplementOrderDto {

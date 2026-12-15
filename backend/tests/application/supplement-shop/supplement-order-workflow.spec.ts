@@ -232,7 +232,8 @@ describe('补剂订单 · 分装发货售后', () => {
 
       expect(result.status).toBe('PAID');
       expect(result.paymentStatus).toBe('SUCCESS');
-      expect(store.paymentMethod).toBe('MANUAL');
+      expect(store.paymentMethod).toBe('OFFLINE_WECHAT');
+      expect(store.payerAccount).toBe('PERSONAL_WECHAT');
       expect(store.transactionId).toBe('MANUAL-20260918-001');
       // 不该覆盖用户自己写的备注
       expect(store.remark).toBeNull();

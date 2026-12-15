@@ -43,6 +43,10 @@ import {
 import { enforceWaybillLock } from '../shipping/waybill-lock';
 // ⚠️ 值导入（不是 `import type`）：@Optional 参数的类型要靠 design:paramtypes 暴露给 Nest
 import { WaybillReceiptGuardService } from '../shipping/waybill-receipt-guard.service';
+import {
+  normalizeFinanceAccount,
+  resolveFinanceAccount,
+} from '../finance/finance-accounts';
 
 /** 分装结果的有效期：取「原瓶到期日」与「分装日 + 效期系数」的较小值 */
 export function addMonths(date: Date, months: number): Date {
@@ -714,21 +718,41 @@ export class SupplementOrderService {
   }
 
   /**
-   * 人工确认收款。
-   * 微信支付接通前，先用它把「线下转账 → 开始分装」的闭环跑起来。
+   * 人工确认收款（2026-12-15 4A 新口径）：
+   * 历史 MANUAL 旧单保持原财务归类不动；新人工确认收款统一写入明确线下渠道
+   * （OFFLINE_WECHAT / OFFLINE_ALIPAY / OTHER）+ payerAccount，不扣微信手续费。
    */
   async confirmPayment(
     orderId: string,
-    dto: { transactionId?: string } = {},
+    dto: {
+      transactionId?: string;
+      paymentMethod?: 'OFFLINE_WECHAT' | 'OFFLINE_ALIPAY' | 'OTHER';
+      payerAccount?: string;
+    } = {},
   ): Promise<SupplementOrderView> {
     const order = await this.requireOrder(orderId);
     this.assertStatus(order.status, ['PENDING_PAYMENT'], '确认收款');
+
+    const allowedMethods = ['OFFLINE_WECHAT', 'OFFLINE_ALIPAY', 'OTHER'] as const;
+    const rawMethod = dto.paymentMethod ?? 'OFFLINE_WECHAT';
+    if (!allowedMethods.includes(rawMethod as any)) {
+      throw new BadRequestException(
+        '线下收款方式必须是 OFFLINE_WECHAT / OFFLINE_ALIPAY / OTHER',
+      );
+    }
+    const defaultAccount =
+      rawMethod === 'OFFLINE_ALIPAY' ? 'PERSONAL_ALIPAY' : 'PERSONAL_WECHAT';
+    const rawAccount = String(dto.payerAccount ?? '').trim();
+    const payerAccount = rawAccount
+      ? normalizeFinanceAccount(rawAccount)
+      : defaultAccount;
 
     await this.prisma.supplementOrder.update({
       where: { id: orderId },
       data: {
         status: 'PAID',
-        paymentMethod: 'MANUAL',
+        paymentMethod: rawMethod,
+        payerAccount,
         paymentStatus: 'SUCCESS',
         transactionId: dto.transactionId?.trim() || null,
         paidAt: new Date(),
@@ -816,6 +840,12 @@ export class SupplementOrderService {
       throw new NotFoundException(`补剂订单不存在: ${orderId}`);
     }
     this.assertStatus(order.status, ['PAID', 'PACKING'], '分装');
+
+    if (await this.hasPendingSupplementRefund(orderId, order)) {
+      throw new BadRequestException(
+        '该订单有未完结或处理中的退款，不能分装；请先等待退款结果确认',
+      );
+    }
 
     const config = await this.configService.getConfig();
     const packedAt = new Date();
@@ -1018,9 +1048,9 @@ export class SupplementOrderService {
     const order = await this.requireOrder(orderId);
     this.assertStatus(order.status, ['PAID', 'PACKED'], '发货');
 
-    if (await this.hasOpenSupplementRefund(orderId)) {
+    if (await this.hasPendingSupplementRefund(orderId, order)) {
       throw new BadRequestException(
-        '该订单有未完结退款，不能发货；请先处理退款或驳回',
+        '该订单有未完结或处理中的退款，不能发货；请先等待退款结果确认或驳回',
       );
     }
 
@@ -1160,6 +1190,379 @@ export class SupplementOrderService {
     return count > 0;
   }
 
+  private async hasPendingSupplementRefund(
+    orderId: string,
+    orderRow?: { refundStatus?: string | null },
+  ): Promise<boolean> {
+    if (
+      ['PENDING', 'PROCESSING'].includes(
+        String(orderRow?.refundStatus || '').toUpperCase(),
+      )
+    ) {
+      return true;
+    }
+    return this.hasOpenSupplementRefund(orderId);
+  }
+
+  /**
+   * 管理员取消补剂订单预检（2026-12-15 统一订单状态机）
+   */
+  async getAdminCancelPreview(orderId: string): Promise<{
+    cancellable: boolean;
+    lockReason: string | null;
+    scenario:
+      | 'NO_REFUND'
+      | 'WECHAT_REFUND'
+      | 'ALREADY_REFUNDED'
+      | 'OFFLINE_REFUND'
+      | 'BLOCKED';
+    paidAmount: number;
+    refundedAmount: number;
+    remainingRefundAmount: number;
+    hasPendingRefund: boolean;
+    blockReason: string | null;
+    defaultRefundMethod: 'WECHAT' | 'ALIPAY' | 'BANK' | 'CASH' | 'OTHER' | null;
+    defaultPayerAccount: string | null;
+  }> {
+    const order = await this.requireOrder(orderId);
+    const [hasPending, offlineRefunds, settledCases] = await Promise.all([
+      this.hasPendingSupplementRefund(orderId, order),
+      (this.prisma as any).supplementOfflineRefund?.findMany?.({
+        where: { orderId, voidedAt: null },
+        select: { amount: true },
+      }) ?? [],
+      (this.prisma as any).aftersaleCase?.findMany?.({
+        where: {
+          orderType: 'SUPPLEMENT',
+          orderId,
+          requestType: 'REFUND',
+          refundStatus: 'SUCCESS',
+        },
+        select: { refundAmount: true },
+      }) ?? [],
+    ]);
+
+    const isPaid = order.status !== 'PENDING_PAYMENT';
+    const paidAmount = isPaid
+      ? Number(Number(order.amountTotal ?? 0).toFixed(2))
+      : 0;
+    const onlineFromOrder =
+      order.refundStatus === 'SUCCESS' ? Number(order.refundAmount ?? 0) : 0;
+    const onlineFromCases = (settledCases as Array<{ refundAmount?: any }>).reduce(
+      (sum, row) => sum + Math.abs(Number(row?.refundAmount ?? 0)),
+      0,
+    );
+    const settledOnline = Math.max(onlineFromOrder, onlineFromCases);
+    const settledOffline = (offlineRefunds as Array<{ amount?: any }>).reduce(
+      (sum, row) => sum + Math.abs(Number(row?.amount ?? 0)),
+      0,
+    );
+    const refundedAmount = Number((settledOnline + settledOffline).toFixed(2));
+    const remainingRefundAmount = Number(
+      Math.max(0, paidAmount - refundedAmount).toFixed(2),
+    );
+
+    const buildBlocked = (lockReason: string | null, blockReason: string) => ({
+      cancellable: false,
+      lockReason,
+      scenario: 'BLOCKED' as const,
+      paidAmount,
+      refundedAmount,
+      remainingRefundAmount,
+      hasPendingRefund: hasPending,
+      blockReason,
+      defaultRefundMethod: null,
+      defaultPayerAccount: null,
+    });
+
+    if (order.status === 'CANCELLED') {
+      return buildBlocked('订单已取消', '订单已取消，无需重复操作');
+    }
+    if (order.status === 'PACKING' || order.status === 'PACKED') {
+      const msg = '订单已进入分装或已分装待发货，不可直接取消；如需退款请走售后';
+      return buildBlocked(msg, msg);
+    }
+    if (order.status === 'SHIPPED' || order.status === 'COMPLETED') {
+      const msg = '订单已发货或已完成，不可直接取消；如需退款请走售后';
+      return buildBlocked(msg, msg);
+    }
+    if (order.status === 'AFTERSALE') {
+      const msg = '订单当前处于售后处理中，请走售后审批收口';
+      return buildBlocked(msg, msg);
+    }
+    if (hasPending) {
+      return buildBlocked(
+        null,
+        '该订单已有微信退款正在处理中，退款到账后系统将自动取消订单',
+      );
+    }
+
+    if (
+      order.status === 'PENDING_PAYMENT' ||
+      order.paymentMethod === 'RESHIP' ||
+      paidAmount <= 0
+    ) {
+      return {
+        cancellable: true,
+        lockReason: null,
+        scenario: 'NO_REFUND',
+        paidAmount,
+        refundedAmount,
+        remainingRefundAmount: 0,
+        hasPendingRefund: false,
+        blockReason: null,
+        defaultRefundMethod: null,
+        defaultPayerAccount: null,
+      };
+    }
+
+    if (remainingRefundAmount <= 0.005) {
+      return {
+        cancellable: true,
+        lockReason: null,
+        scenario: 'ALREADY_REFUNDED',
+        paidAmount,
+        refundedAmount,
+        remainingRefundAmount: 0,
+        hasPendingRefund: false,
+        blockReason: null,
+        defaultRefundMethod: null,
+        defaultPayerAccount: null,
+      };
+    }
+
+    if (order.paymentMethod === 'WECHAT_PAY') {
+      return {
+        cancellable: true,
+        lockReason: null,
+        scenario: 'WECHAT_REFUND',
+        paidAmount,
+        refundedAmount,
+        remainingRefundAmount,
+        hasPendingRefund: false,
+        blockReason: null,
+        defaultRefundMethod: null,
+        defaultPayerAccount: null,
+      };
+    }
+
+    // 包含历史 MANUAL 及新 OFFLINE_WECHAT / OFFLINE_ALIPAY / OTHER
+    const defaultRefundMethod =
+      order.paymentMethod === 'OFFLINE_ALIPAY' ? 'ALIPAY' : 'WECHAT';
+    return {
+      cancellable: true,
+      lockReason: null,
+      scenario: 'OFFLINE_REFUND',
+      paidAmount,
+      refundedAmount,
+      remainingRefundAmount,
+      hasPendingRefund: false,
+      blockReason: null,
+      defaultRefundMethod,
+      defaultPayerAccount: resolveFinanceAccount(
+        (order as any).payerAccount ?? null,
+      ),
+    };
+  }
+
+  /**
+   * 管理员统一取消补剂订单（2026-12-15）：
+   * 支持 PENDING_PAYMENT、PAID 0元补发单、PAID 微信支付、PAID 线下收款（含历史 MANUAL 与新 OFFLINE_*）。
+   */
+  async adminCancelOrder(
+    orderId: string,
+    dto: {
+      reason?: string;
+      offlineRefundMethod?: 'WECHAT' | 'ALIPAY' | 'BANK' | 'CASH' | 'OTHER';
+      offlineRefundPayerAccount?: string;
+    },
+    actorId: string,
+    options?: {
+      cancelPaidWechatFn?: (
+        orderId: string,
+        reason: string,
+        actorId: string,
+      ) => Promise<{ refundStatus?: string | null; status?: string | null }>;
+    },
+  ): Promise<{
+    orderId: string;
+    outcome: 'CANCELLED' | 'REFUND_PROCESSING';
+    status: string;
+    refundedAmount: number;
+    message: string;
+  }> {
+    const cleanReason = String(dto?.reason ?? '').trim();
+    if (!cleanReason) {
+      throw new BadRequestException('请填写取消原因');
+    }
+    if (cleanReason.length > 200) {
+      throw new BadRequestException('取消原因不能超过 200 字');
+    }
+    const cleanActorId = String(actorId ?? '').trim();
+    if (!cleanActorId) {
+      throw new BadRequestException('缺少管理员操作人信息');
+    }
+
+    const preview = await this.getAdminCancelPreview(orderId);
+    if (!preview.cancellable) {
+      throw new BadRequestException(
+        preview.blockReason || preview.lockReason || '当前补剂订单不可取消',
+      );
+    }
+
+    if (
+      preview.scenario === 'NO_REFUND' ||
+      preview.scenario === 'ALREADY_REFUNDED'
+    ) {
+      await this.cancelOrder(
+        orderId,
+        { reason: cleanReason },
+        undefined,
+        {
+          type: preview.scenario === 'ALREADY_REFUNDED' ? 'SYSTEM' : 'ADMIN',
+          id: cleanActorId,
+        },
+      );
+      return {
+        orderId,
+        outcome: 'CANCELLED',
+        status: 'CANCELLED',
+        refundedAmount: 0,
+        message:
+          preview.scenario === 'ALREADY_REFUNDED'
+            ? '该单款项已全额退回，已完成订单取消'
+            : '补剂订单已取消',
+      };
+    }
+
+    if (preview.scenario === 'WECHAT_REFUND') {
+      if (!options?.cancelPaidWechatFn) {
+        throw new BadRequestException('补剂售后退款服务未启用');
+      }
+      const aftersaleCase = await options.cancelPaidWechatFn(
+        orderId,
+        cleanReason,
+        cleanActorId,
+      );
+      const isSuccess =
+        String(aftersaleCase?.refundStatus || '').toUpperCase() === 'SUCCESS' ||
+        String(aftersaleCase?.status || '').toUpperCase() === 'RESOLVED';
+      if (isSuccess) {
+        return {
+          orderId,
+          outcome: 'CANCELLED',
+          status: 'CANCELLED',
+          refundedAmount: preview.remainingRefundAmount,
+          message: '微信原路退款成功，补剂订单已取消',
+        };
+      }
+      return {
+        orderId,
+        outcome: 'REFUND_PROCESSING',
+        status: 'PAID',
+        refundedAmount: 0,
+        message: '已提交微信退款，到账后订单将自动取消',
+      };
+    }
+
+    // OFFLINE_REFUND（含历史 MANUAL 与新 OFFLINE_*）：
+    // 单事务写入 SupplementOfflineRefund（3A 强制退剩余全额）+ 取消订单 + 释放锁定库存，不动 SupplementOrder.refundAmount。
+    const method = dto.offlineRefundMethod;
+    if (
+      !method ||
+      !['WECHAT', 'ALIPAY', 'BANK', 'CASH', 'OTHER'].includes(method)
+    ) {
+      throw new BadRequestException(
+        '线下收款补剂单取消必须选择退款方式（微信转账 / 支付宝 / 银行卡 / 现金 / 其他）',
+      );
+    }
+    const rawAccount = String(dto.offlineRefundPayerAccount ?? '').trim();
+    const payerAccount = rawAccount
+      ? normalizeFinanceAccount(rawAccount)
+      : (preview.defaultPayerAccount ?? 'PERSONAL_WECHAT');
+
+    const refundedAt = TimezoneUtil.parseDateOnly(
+      TimezoneUtil.shanghaiDateKey(new Date()),
+    );
+
+    const refundedAmount = await this.prisma.$transaction(async (tx) => {
+      const fresh = await tx.supplementOrder.findUnique({
+        where: { id: orderId },
+        select: {
+          id: true,
+          status: true,
+          amountTotal: true,
+          paymentMethod: true,
+        },
+      });
+      if (!fresh || fresh.status !== 'PAID') {
+        throw new BadRequestException('订单状态已变更，当前不可取消');
+      }
+      const agg = await (tx as any).supplementOfflineRefund.aggregate({
+        where: { orderId, voidedAt: null },
+        _sum: { amount: true },
+      });
+      const alreadyOffline = Math.abs(Number(agg?._sum?.amount ?? 0));
+      const paid = Number(Number(fresh.amountTotal ?? 0).toFixed(2));
+      const remaining = Number(Math.max(0, paid - alreadyOffline).toFixed(2));
+      if (remaining <= 0.005) {
+        throw new BadRequestException('该订单款项已退完，请刷新后重试');
+      }
+
+      await (tx as any).supplementOfflineRefund.create({
+        data: {
+          orderId,
+          amount: remaining,
+          refundedAt,
+          method,
+          payerAccount,
+          note: `管理员取消订单并全额线下退款：${cleanReason}`.slice(0, 200),
+          createdById: cleanActorId,
+        },
+      });
+
+      await tx.supplementOrder.update({
+        where: { id: orderId },
+        data: {
+          status: 'CANCELLED',
+          cancelledAt: new Date(),
+          cancellationReason: cleanReason,
+        },
+      });
+
+      await this.inventoryService?.releaseForOrder(tx, orderId);
+
+      if (tx.supplementOrderEvent) {
+        await tx.supplementOrderEvent.create({
+          data: {
+            orderId,
+            type: 'CANCELLED',
+            fromValue: fresh.status,
+            toValue: 'CANCELLED',
+            actorType: 'ADMIN',
+            actorId: cleanActorId,
+            reason: cleanReason,
+            metadata: {
+              offlineRefundAmount: remaining,
+              offlineRefundMethod: method,
+              offlineRefundPayerAccount: payerAccount,
+            },
+          },
+        });
+      }
+
+      return remaining;
+    });
+
+    return {
+      orderId,
+      outcome: 'CANCELLED',
+      status: 'CANCELLED',
+      refundedAmount,
+      message: '已登记全额线下退款并取消订单',
+    };
+  }
+
   /** 取消订单（已发货的不能直接取消，要走售后） */
   /**
    * 找出「超过支付时限、仍是待付款」的补剂订单。
@@ -1195,10 +1598,11 @@ export class SupplementOrderService {
     if (customerId && order.userId !== customerId) {
       throw new NotFoundException('补剂订单不存在');
     }
-    // PAID 必须走售后全额退款；只有退款成功后的 SYSTEM 内部收尾可以直接取消
+    // PAID 必须走售后全额退款；只有退款成功后的 SYSTEM 内部收尾或 0 元单可以直接取消
     this.assertStatus(
       order.status,
       actor.type === 'SYSTEM' ||
+      Number(order.amountTotal ?? 0) <= 0 ||
       (order.reshipFromOrderNo && Number(order.amountTotal) === 0)
         ? ['PENDING_PAYMENT', 'PAID']
         : ['PENDING_PAYMENT'],

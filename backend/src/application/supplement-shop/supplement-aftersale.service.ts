@@ -200,7 +200,7 @@ export class SupplementAftersaleService {
         caseId: failedCase.id,
         amount: Number(failedCase.refundAmount ?? order.amountTotal),
         reason: reason?.trim() || failedCase.requestedReason,
-        adminId: null,
+        adminId: actor.type === 'ADMIN' ? actor.id ?? null : null,
       });
       return this.toView(
         (await this.prisma.aftersaleCase.findUnique({

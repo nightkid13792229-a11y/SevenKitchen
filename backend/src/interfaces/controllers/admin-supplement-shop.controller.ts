@@ -448,33 +448,40 @@ export class AdminSupplementShopController {
     );
   }
 
+  @Get('orders/:id/cancel-preview')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '管理员取消补剂订单预检（仅管理员）' })
+  async getCancelPreview(@Param('id') id: string) {
+    return ApiResponseDto.success(
+      await this.supplementOrderService.getAdminCancelPreview(id),
+    );
+  }
+
   @Post('orders/:id/cancel')
   @UseGuards(AdminGuard)
-  @ApiOperation({ summary: '取消补剂订单（仅管理员）' })
+  @ApiOperation({ summary: '取消补剂订单（仅管理员，统一四场景退款联动）' })
   async cancelOrder(
     @Param('id') id: string,
     @Body() dto: CancelSupplementOrderDto,
     @Req() request: { user?: { userId?: string } },
   ) {
-    const order = await this.supplementOrderService.getOrderById(id);
-    if (order.status === 'PAID' && order.paymentMethod !== 'RESHIP') {
-      if (!this.supplementAftersaleService) {
-        throw new BadRequestException('售后记录服务未启用');
-      }
-      return ApiResponseDto.success(
-        await this.supplementAftersaleService.cancelPaidOrder(
-          null,
-          id,
-          dto.reason,
-          { type: 'ADMIN', id: request.user?.userId ?? null },
-        ),
-      );
-    }
     return ApiResponseDto.success(
-      await this.supplementOrderService.cancelOrder(id, dto, undefined, {
-        type: 'ADMIN',
-        id: request.user?.userId ?? null,
-      }),
+      await this.supplementOrderService.adminCancelOrder(
+        id,
+        dto,
+        request.user?.userId ?? '',
+        {
+          cancelPaidWechatFn: this.supplementAftersaleService
+            ? (orderId, reason, actorId) =>
+                this.supplementAftersaleService!.cancelPaidOrder(
+                  null,
+                  orderId,
+                  reason,
+                  { type: 'ADMIN', id: actorId },
+                )
+            : undefined,
+        },
+      ),
     );
   }
 

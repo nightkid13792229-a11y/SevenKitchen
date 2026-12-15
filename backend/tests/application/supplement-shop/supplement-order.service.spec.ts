@@ -631,4 +631,224 @@ describe('SupplementOrderService', () => {
       expect(view.aftersaleCases).toEqual([]);
     });
   });
+
+  describe('Task 4: confirmPayment 4A, unified admin cancel & pack/ship refund locks', () => {
+    beforeEach(() => {
+      (mockPrismaService.supplementOrder as any).update = jest.fn();
+      (mockPrismaService.aftersaleCase as any).count = jest
+        .fn()
+        .mockResolvedValue(0);
+      (mockPrismaService as any).supplementOfflineRefund = {
+        findMany: jest.fn().mockResolvedValue([]),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
+        create: jest.fn().mockResolvedValue({ id: 'sor-1' }),
+      };
+    });
+
+    it('confirmPayment writes OFFLINE_WECHAT (or chosen offline channel) + payerAccount instead of MANUAL', async () => {
+      const store: any = {
+        id: 'sup-1',
+        orderNo: 'SP20261215-001',
+        userId: 'user-1',
+        status: 'PENDING_PAYMENT',
+        amountTotal: 120,
+        paymentMethod: null,
+        payerAccount: null,
+        createdAt: new Date('2026-12-15T00:00:00Z'),
+        items: [],
+        events: [],
+      };
+      mockPrismaService.supplementOrder.findUnique.mockImplementation(async () => ({ ...store }));
+      mockPrismaService.supplementOrder.update.mockImplementation(async ({ data }: any) => {
+        Object.assign(store, data);
+        return { ...store };
+      });
+
+      await service.confirmPayment('sup-1', {
+        paymentMethod: 'OFFLINE_ALIPAY',
+        payerAccount: 'PERSONAL_ALIPAY',
+      } as any);
+
+      expect(store.paymentMethod).toBe('OFFLINE_ALIPAY');
+      expect(store.payerAccount).toBe('PERSONAL_ALIPAY');
+      expect(store.paymentMethod).not.toBe('MANUAL');
+    });
+
+    it('rejects cancel on PACKING / PACKED / SHIPPED / COMPLETED', async () => {
+      for (const status of ['PACKING', 'PACKED', 'SHIPPED', 'COMPLETED']) {
+        mockPrismaService.supplementOrder.findUnique.mockResolvedValue({
+          id: 'sup-1',
+          orderNo: 'SP1',
+          userId: 'u1',
+          status,
+          amountTotal: 100,
+          paymentMethod: 'WECHAT_PAY',
+          items: [],
+          events: [],
+        });
+
+        const preview = await service.getAdminCancelPreview('sup-1');
+        expect(preview.cancellable).toBe(false);
+        expect(preview.lockReason).toBeTruthy();
+
+        await expect(
+          service.adminCancelOrder('sup-1', { reason: '测试取消' }, 'admin-1'),
+        ).rejects.toThrow();
+      }
+    });
+
+    it('cancels PAID legacy MANUAL and new OFFLINE_* orders atomically via SupplementOfflineRefund (3A) without touching refundAmount', async () => {
+      for (const pm of ['MANUAL', 'OFFLINE_WECHAT']) {
+        const tx: any = {
+          supplementOrder: {
+            findUnique: jest.fn().mockResolvedValue({
+              id: 'sup-off-1',
+              orderNo: 'SP-OFF-1',
+              userId: 'u1',
+              status: 'PAID',
+              amountTotal: 88.5,
+              paymentMethod: pm,
+              payerAccount: 'PERSONAL_WECHAT',
+              items: [],
+            }),
+            update: jest.fn().mockResolvedValue({ id: 'sup-off-1', status: 'CANCELLED' }),
+          },
+          supplementOfflineRefund: {
+            aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
+            create: jest.fn().mockResolvedValue({ id: 'sor-1' }),
+          },
+          supplementOrderEvent: { create: jest.fn().mockResolvedValue({}) },
+        };
+        (mockPrismaService as any).supplementOfflineRefund = {
+          findMany: jest.fn().mockResolvedValue([]),
+          aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
+          create: tx.supplementOfflineRefund.create,
+        };
+        mockPrismaService.supplementOrder.findUnique.mockResolvedValue({
+          id: 'sup-off-1',
+          orderNo: 'SP-OFF-1',
+          userId: 'u1',
+          status: 'PAID',
+          amountTotal: 88.5,
+          paymentMethod: pm,
+          payerAccount: 'PERSONAL_WECHAT',
+          refundStatus: null,
+          refundAmount: null,
+          items: [],
+          events: [],
+        });
+        mockPrismaService.$transaction.mockImplementation(async (fn: any) => fn(tx));
+        mockPrismaService.aftersaleCase.count.mockResolvedValue(0);
+        mockPrismaService.aftersaleCase.findMany.mockResolvedValue([]);
+        const releaseSpy = jest.fn().mockResolvedValue(undefined);
+        (service as any).inventoryService = { releaseForOrder: releaseSpy };
+
+        const res = await service.adminCancelOrder(
+          'sup-off-1',
+          {
+            reason: '下错单',
+            offlineRefundMethod: 'WECHAT',
+            offlineRefundPayerAccount: 'PERSONAL_WECHAT',
+          },
+          'admin-1',
+        );
+
+        expect(res.outcome).toBe('CANCELLED');
+        expect(res.refundedAmount).toBe(88.5);
+        expect(tx.supplementOfflineRefund.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              orderId: 'sup-off-1',
+              amount: 88.5,
+              method: 'WECHAT',
+              payerAccount: 'PERSONAL_WECHAT',
+              createdById: 'admin-1',
+            }),
+          }),
+        );
+        expect(tx.supplementOrder.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.not.objectContaining({ refundAmount: expect.anything() }),
+          }),
+        );
+        expect(releaseSpy).toHaveBeenCalledWith(tx, 'sup-off-1');
+      }
+    });
+
+    it('rejects shipOrder and packOrder when refundStatus is PENDING/PROCESSING', async () => {
+      mockPrismaService.supplementOrder.findUnique.mockResolvedValue({
+        id: 'sup-proc-1',
+        orderNo: 'SP-PROC-1',
+        userId: 'u1',
+        status: 'PAID',
+        amountTotal: 100,
+        paymentMethod: 'WECHAT_PAY',
+        refundStatus: 'PROCESSING',
+        items: [{ id: 'item-1', name: '海藻粉' }],
+        events: [],
+      });
+      mockPrismaService.aftersaleCase.count.mockResolvedValue(0);
+
+      await expect(
+        service.shipOrder('sup-proc-1', {
+          shippingType: 'NORMAL',
+          trackingNumber: 'SF123',
+        }),
+      ).rejects.toThrow(/退款|发货/);
+
+      await expect(
+        service.packOrder('sup-proc-1', {
+          items: [{ itemId: 'item-1', sourceExpiryDate: '2028-01-01' }],
+        }),
+      ).rejects.toThrow(/退款|分装/);
+    });
+
+    it('cancels PAID 0-yuan RESHIP directly, releases stock, and resets original AftersaleCase to PROCESSING', async () => {
+      const tx: any = {
+        supplementOrder: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'orig-sup-1' }),
+          update: jest.fn().mockResolvedValue({ id: 'sup-reship-1', status: 'CANCELLED' }),
+        },
+        aftersaleCase: {
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+        supplementOrderEvent: { create: jest.fn().mockResolvedValue({}) },
+      };
+      (mockPrismaService as any).supplementOfflineRefund = {
+        findMany: jest.fn().mockResolvedValue([]),
+      };
+      mockPrismaService.supplementOrder.findUnique.mockResolvedValue({
+        id: 'sup-reship-1',
+        orderNo: 'SP-RESHIP-1',
+        userId: 'u1',
+        status: 'PAID',
+        amountTotal: 0,
+        paymentMethod: 'RESHIP',
+        reshipFromOrderNo: 'SP-ORIG-1',
+        refundStatus: null,
+        createdAt: new Date('2026-12-15T00:00:00Z'),
+        items: [],
+        events: [],
+      });
+      mockPrismaService.$transaction.mockImplementation(async (fn: any) => fn(tx));
+      mockPrismaService.aftersaleCase.count.mockResolvedValue(0);
+      mockPrismaService.aftersaleCase.findMany.mockResolvedValue([]);
+      const releaseSpy = jest.fn().mockResolvedValue(undefined);
+      (service as any).inventoryService = { releaseForOrder: releaseSpy };
+
+      const res = await service.adminCancelOrder(
+        'sup-reship-1',
+        { reason: '取消补发' },
+        'admin-1',
+      );
+
+      expect(res.outcome).toBe('CANCELLED');
+      expect(releaseSpy).toHaveBeenCalledWith(tx, 'sup-reship-1');
+      expect(tx.aftersaleCase.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: 'PROCESSING', reshipOrderId: null }),
+        }),
+      );
+    });
+  });
 });

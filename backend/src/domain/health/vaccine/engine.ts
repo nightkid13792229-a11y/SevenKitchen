@@ -672,8 +672,25 @@ function buildCoreSteps(
     return withCoreAdults(lastDose as Date, []);
   }
 
-  /* ── <16 周：正常幼犬系列 + 26 周补强 + 成年 ── */
-  const steps: StepDraft[] = [...primary];
+  /* ── 满 16 周且当前首免步骤已过窗口（但尚未超过 4 周宽限进入晚起步）──
+   * 既然今日已 ≥16 周，补打这一针即可完成整个首免系列，后续直接衔接到 26 周补强；
+   * 裁掉排在它后面的多余首免针（如第 4 针），避免页面同时亮两针让家长误以为要连打两针。 */
+  let effectivePrimary = primary;
+  if (ageWeeksToday >= CORE_SCHEDULE.finishWeeks && !seriesComplete) {
+    const firstUnclaimedIdx = primary.findIndex(
+      (step) => !claimer.isClaimed(step.key),
+    );
+    if (firstUnclaimedIdx >= 0) {
+      const nextUnclaimed = primary[firstUnclaimedIdx];
+      const nextEnd = nextUnclaimed.missedWindowEnd ?? nextUnclaimed.windowEnd;
+      if (today.getTime() > nextEnd.getTime()) {
+        effectivePrimary = primary.slice(0, firstUnclaimedIdx + 1);
+      }
+    }
+  }
+
+  /* ── <16 周或 16~20 周未大幅落后：正常幼犬系列 + 26 周补强 + 成年 ── */
+  const steps: StepDraft[] = [...effectivePrimary];
   const booster = buildMissing26w(lastDose ?? undefined);
   steps.push(booster);
   const adultAnchor = laterOf(
@@ -843,89 +860,66 @@ function buildLeptoSteps(
 
   const primary = [first, second];
 
-  /* ── 之后每年一次 ──────────────────────────────────────────── */
-  const lastDose = doses.length ? doses[doses.length - 1] : null;
-  const previousDose = doses.length > 1 ? doses[doses.length - 2] : null;
-  const stale =
-    lastDose !== null &&
-    monthsBetween(lastDose, today) >= LEPTO_SCHEDULE.restartMonths;
-  /*
-   * "上一针本身就是重启第 1 针" → 下一步接着排「重启免疫 第 2 针」。
-   *
-   * 判据只有一条：它和再上一针相隔 ≥18 个月（说明它是重启，不是常规年度加强）。
-   *
-   * ⚠️ 2026-10-30（B4/V5）删掉原来的"离今天不超过 3 个月"：
-   *    那个条件会让"2023/09 首针 → 2025/06 重启第 1 针 → 重启第 2 针没记"
-   *    的狗在 16 个月后又被拿 2023 年的老第 2 针当门面，说"原建议 2023/09 已过"。
-   *    重启第 2 针没打就是没打，过多久都该显示它（带原窗口），而不是退回老首免。
+  /* ── 按时间顺序识别「当前有效免疫段」（解决永久死锁与僵尸第 2 针复活）──
+   * 1. 找到最近一次相隔 ≥18 个月的断档，断档之后为当前有效段 `segment`；
+   * 2. 判断当前有效段内是否已完成连续 2 针（间隔 2~8 周，与 claimDose 宽限一致）；
+   * 3. 若距今 ≥18 个月 → 重启 2 针（并附带稳定的 missedWindow，防止提醒每日重复发送）；
+   * 4. 若当前有效段已完成 2 针 → 按最后一针每年滚动（不再复活旧的未记第 2 针）；
+   * 5. 若当前有效段只有 1 针（或两针隔太久未形成 2 针配对）→ 以最新一针为锚点排第 2 针。
    */
-  const lastDoseWasRestart =
-    lastDose !== null &&
-    previousDose !== null &&
-    monthsBetween(previousDose, lastDose) >= LEPTO_SCHEDULE.restartMonths;
-
-  /*
-   * 上一针是「重启第 2 针」：它和前一针隔 2~4 周，而前一针之前又隔了 ≥18 个月。
-   * 这时年度就从这一针重新起算；旧的primary第2针（没记录）不许再当门面。
-   */
-  const thirdDose = doses.length > 2 ? doses[doses.length - 3] : null;
-  const lastDoseWasRestartSecond =
-    lastDose !== null &&
-    previousDose !== null &&
-    thirdDose !== null &&
-    (lastDose.getTime() - previousDose.getTime()) / 86400000 >= 14 &&
-    (lastDose.getTime() - previousDose.getTime()) / 86400000 <= 28 &&
-    monthsBetween(thirdDose, previousDose) >= LEPTO_SCHEDULE.restartMonths;
-
-  /*
-   * 年度加强的锚点 = **这只狗实际打过的最后一针钩端**（需求 A.3 第 2 条）。
-   *
-   * ⚠️ 必须优先用 `lastDose`，而不是"第 2 针那一步有没有被认领" ——
-   *    老本子往往是跳着记的（首免两针 + 几年后一针），
-   *    按"第二针 + 1 年"往后排会让下一次落在**错的年份**上（实测）。
-   */
-  const repeats = annualChain(
-    lastDose ?? secondMatched ?? second.windowEnd,
-    claimer,
+  const validDoses = doses.filter(
+    (dose) => dose.getTime() >= firstStart.getTime(),
   );
-
-  if (!stale && !lastDoseWasRestart && !lastDoseWasRestartSecond) {
+  if (validDoses.length === 0) {
+    const repeats = annualChain(second.windowEnd, claimer);
     return [...primary, ...repeats].sort(
       (a, b) => a.windowStart.getTime() - b.windowStart.getTime(),
     );
   }
 
-  // 重启第 2 针已打 → 年度从它重新起算；旧 primary 不再出现
-  if (lastDoseWasRestartSecond) {
-    return repeats.sort(
-      (a, b) => a.windowStart.getTime() - b.windowStart.getTime(),
-    );
+  let lastGapIndex = -1;
+  for (let i = 1; i < validDoses.length; i += 1) {
+    if (
+      monthsBetween(validDoses[i - 1], validDoses[i]) >=
+      LEPTO_SCHEDULE.restartMonths
+    ) {
+      lastGapIndex = i;
+    }
   }
 
-  /*
-   * 重启免疫（需求 A.2 最后一行 / WSAVA 2024 问答）：
-   * 把"最后一针之后、第一个还没打的步骤"整段换成重启的 2 针，
-   * 后面的年度加强从重启第 2 针重新起算。
-   */
-  const all = [...primary, ...repeats].sort(
-    (a, b) => a.windowStart.getTime() - b.windowStart.getTime(),
-  );
-  const targetIndex = all.findIndex(
-    (step) =>
-      !claimer.isClaimed(step.key) &&
-      (lastDose === null || step.windowStart.getTime() >= lastDose.getTime()),
-  );
-  // 找不到"最后一针之后还没打的步骤" = 这一类没有待办 → 不动它
-  if (targetIndex < 0) return all;
-  /*
-   * B4/V5：只保留**已经认领（打过）**的历史步骤；
-   * 旧的"第 2 针"如果一直没记录，不许再挡在重启步骤前面。
-   */
-  const head = all
-    .slice(0, targetIndex)
-    .filter((step) => claimer.isClaimed(step.key));
+  const isRestartSegment = lastGapIndex >= 0;
+  const segment = isRestartSegment ? validDoses.slice(lastGapIndex) : validDoses;
+  const lastDose = segment[segment.length - 1];
+  const stale =
+    monthsBetween(lastDose, today) >= LEPTO_SCHEDULE.restartMonths;
 
+  const minPairDays = LEPTO_SCHEDULE.intervalWeeksMin * 7; // 14 天
+  const maxPairDays =
+    (LEPTO_SCHEDULE.intervalWeeksMax + LEPTO_SCHEDULE.intervalWeeksMax) * 7; // 56 天（4周窗口+4周宽限）
+  const hasPairIn = (list: Date[]): boolean => {
+    for (let i = 1; i < list.length; i += 1) {
+      const gapDays = (list[i].getTime() - list[i - 1].getTime()) / DAY_MS;
+      if (gapDays >= minPairDays && gapDays <= maxPairDays) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const hasCompletedPairInSegment = hasPairIn(segment);
+  const hasCompletedPairEver =
+    hasCompletedPairInSegment || hasPairIn(validDoses);
+
+  const repeats = annualChain(lastDose, claimer);
+
+  // ① 距最后一针 ≥18 个月 → 重启 2 针（附带基于最后一针的稳定原逾期窗口，去重锚点永不漂移）
   if (stale) {
+    const missedStart = hasCompletedPairEver
+      ? addYears(lastDose, LEPTO_SCHEDULE.intervalYears)
+      : addWeeks(lastDose, LEPTO_SCHEDULE.intervalWeeksMin);
+    const missedEnd = hasCompletedPairEver
+      ? addDays(missedStart, LEPTO_SCHEDULE.graceDays)
+      : addWeeks(lastDose, LEPTO_SCHEDULE.intervalWeeksMax);
+    const head = primary.filter((step) => claimer.isClaimed(step.key));
     const restartOne: StepDraft = {
       key: 'lepto-restart-1',
       kind: 'lepto',
@@ -934,8 +928,10 @@ function buildLeptoSteps(
       windowKind: 'AGE',
       windowStart: today,
       windowEnd: addWeeks(today, LEPTO_SCHEDULE.restartFirstWindowWeeks),
+      missedWindowStart: missedStart,
+      missedWindowEnd: missedEnd,
       hint: LEPTO_SCHEDULE.restartHint,
-    basis: LEPTO_SCHEDULE.restartBasis,
+      basis: LEPTO_SCHEDULE.restartBasis,
       titerable: false,
       inDefaultPlan: true,
     };
@@ -954,7 +950,7 @@ function buildLeptoSteps(
         LEPTO_SCHEDULE.intervalWeeksMax,
       ),
       hint: LEPTO_SCHEDULE.restartHint,
-    basis: LEPTO_SCHEDULE.restartBasis,
+      basis: LEPTO_SCHEDULE.restartBasis,
       titerable: false,
       inDefaultPlan: true,
     };
@@ -963,21 +959,57 @@ function buildLeptoSteps(
     );
   }
 
-  // 上一针本身就是"重启第 1 针" → 这一步接着排「第 2 针」
-  const restartTwo: StepDraft = {
-    key: 'lepto-restart-2',
-    kind: 'lepto',
-    label: '重启免疫 第 2 针',
-    series: 'PRIMARY',
-    windowKind: 'FLEX',
-    windowStart: addWeeks(lastDose, LEPTO_SCHEDULE.intervalWeeksMin),
-    windowEnd: addWeeks(lastDose, LEPTO_SCHEDULE.intervalWeeksMax),
-    hint: LEPTO_SCHEDULE.restartHint,
-    basis: LEPTO_SCHEDULE.restartBasis,
-    titerable: false,
-    inDefaultPlan: true,
-  };
-  return [...head, restartTwo].sort(
+  // ② 断档 ≥18 个月后**刚打了重启第 1 针**（尚未补第 2 针）→ 排重启第 2 针，旧首免第 2 针不再挡道
+  if (isRestartSegment && segment.length === 1) {
+    const head = primary.filter((step) => claimer.isClaimed(step.key));
+    const restartTwo: StepDraft = {
+      key: 'lepto-restart-2',
+      kind: 'lepto',
+      label: '重启免疫 第 2 针',
+      series: 'PRIMARY',
+      windowKind: 'FLEX',
+      windowStart: addWeeks(lastDose, LEPTO_SCHEDULE.intervalWeeksMin),
+      windowEnd: addWeeks(lastDose, LEPTO_SCHEDULE.intervalWeeksMax),
+      hint: LEPTO_SCHEDULE.restartHint,
+      basis: LEPTO_SCHEDULE.restartBasis,
+      titerable: false,
+      inDefaultPlan: true,
+    };
+    return [...head, restartTwo].sort(
+      (a, b) => a.windowStart.getTime() - b.windowStart.getTime(),
+    );
+  }
+
+  // ③ 已经完成过 2 针基础/重启配对（含中间漏记几年但近期已按年接种的老本子）→ 按最后一针每年滚动
+  if (hasCompletedPairEver) {
+    const donePrimary = !isRestartSegment && secondMatched ? primary : [];
+    return [...donePrimary, ...repeats].sort(
+      (a, b) => a.windowStart.getTime() - b.windowStart.getTime(),
+    );
+  }
+
+  // ④ 从未完成过 2 针配对、且已打过 ≥2 针但两针隔太久（>8 周且 <18 个月）：
+  //    以最新一针 `lastDose` 为锚点衔接「第 2 针」，避免永远死锁在旧首针的第 2 针窗口上。
+  if (segment.length > 1) {
+    const reboundSecond: StepDraft = {
+      key: 'lepto-primary-2',
+      kind: 'lepto',
+      label: '第 2 针',
+      series: 'PRIMARY',
+      windowKind: 'FLEX',
+      windowStart: addWeeks(lastDose, LEPTO_SCHEDULE.intervalWeeksMin),
+      windowEnd: addWeeks(lastDose, LEPTO_SCHEDULE.intervalWeeksMax),
+      hint: LEPTO_SCHEDULE.hint,
+      basis: LEPTO_SCHEDULE.basis,
+      titerable: false,
+      inDefaultPlan: true,
+    };
+    return [first, reboundSecond, ...repeats].sort(
+      (a, b) => a.windowStart.getTime() - b.windowStart.getTime(),
+    );
+  }
+
+  return [...primary, ...repeats].sort(
     (a, b) => a.windowStart.getTime() - b.windowStart.getTime(),
   );
 }
@@ -1260,10 +1292,55 @@ export function kindOfStepKey(key: string): VaccineKind | null {
  * =========================================================================== */
 
 /**
- * 按紧迫度取"下一针"（唯一一条）：逾期 → 到窗口 → 未来；同级取窗口最早的。
+ * 把数据库里的决定行规整成引擎要的「按类别」映射（计划服务与提醒服务共用唯一一份）。
  *
- * ⚠️ 需求："第一句话永远是「下一针：哪一类 · 什么时候」，**哪怕是三年后**；
- *    不做'没事 / 有事'的二分"。所以最远的那一条也照样是"下一针"。
+ * 新行有 `kind`；旧行只有 `stepKey` 时按前缀回填；同一类只取最新一行。
+ * 旧 NOT_NOW 没有 `snoozeUntil` 时，从 `updatedAt` 起算 30 天，避免永久静默。
+ */
+export function toVaccineDecisionMap(
+  rows: Array<{
+    kind?: string | null;
+    stepKey?: string | null;
+    decision: string;
+    reason?: string | null;
+    snoozeUntil?: Date | string | null;
+    updatedAt?: Date | null;
+  }>,
+  snoozeDays = 30,
+): Record<string, VaccineDecisionLike> {
+  const sorted = [...rows].sort(
+    (a, b) =>
+      (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0),
+  );
+  const map: Record<string, VaccineDecisionLike> = {};
+  for (const row of sorted) {
+    const kind =
+      row.kind ?? (row.stepKey ? kindOfStepKey(row.stepKey) : null);
+    if (!kind || map[kind]) continue;
+    const updatedAt = row.updatedAt ?? new Date();
+    const snoozeUntil = row.snoozeUntil
+      ? row.snoozeUntil instanceof Date
+        ? toDateText(row.snoozeUntil)
+        : String(row.snoozeUntil).slice(0, 10)
+      : row.reason === 'NOT_NOW'
+        ? toDateText(new Date(updatedAt.getTime() + snoozeDays * DAY_MS))
+        : null;
+    map[kind] = {
+      decision: row.decision as VaccineDecisionValue,
+      reason: row.reason ?? null,
+      snoozeUntil,
+    };
+  }
+  return map;
+}
+
+/**
+ * 按紧迫度取"下一针"（唯一一条）：逾期 → 到窗口 → 未来。
+ *
+ * 2026-12-15 老板确认排序口径：
+ *   · 同样处于逾期（OVERDUE）或同样在可打窗口内（DUE）时，**必打（核心/狂犬）永远优先于按风险选打（钩端）**；
+ *   · 同层级再按窗口起点从近到远；
+ *   · 远期（UPCOMING）仍按窗口起点从近到远，时间相同时必打优先。
  */
 export function pickNext(steps: MatchedStep[]): MatchedStep | null {
   const candidates = steps.filter(
@@ -1280,7 +1357,15 @@ export function pickNext(steps: MatchedStep[]): MatchedStep | null {
   return [...candidates].sort((a, b) => {
     const byRank = rank[a.status] - rank[b.status];
     if (byRank !== 0) return byRank;
-    return a.windowStart.getTime() - b.windowStart.getTime();
+    const byLayer =
+      (a.layer === 'MUST' ? 0 : 1) - (b.layer === 'MUST' ? 0 : 1);
+    if (a.status === 'OVERDUE' || a.status === 'DUE') {
+      if (byLayer !== 0) return byLayer;
+      return a.windowStart.getTime() - b.windowStart.getTime();
+    }
+    const byTime = a.windowStart.getTime() - b.windowStart.getTime();
+    if (byTime !== 0) return byTime;
+    return byLayer;
   })[0];
 }
 
@@ -1300,9 +1385,14 @@ export function pickNext(steps: MatchedStep[]): MatchedStep | null {
 /** 最后一针核心疫苗之后，至少隔这么久再测（需求 R9 的依据栏） */
 const TITER_AFTER_DOSE_DAYS = 28;
 
+/** 抗体复查前多少天起提前进入近期视野（与小程序近期安排 60 天一致） */
+const TITER_APPROACHING_DAYS = 60;
+
 function latestCoreTiterTest(
   tests: AntibodyTestLike[],
+  today: Date,
 ): { test: AntibodyTestLike; date: Date } | null {
+  const limit = startOfDay(today).getTime();
   return (
     tests
       .filter(
@@ -1311,7 +1401,7 @@ function latestCoreTiterTest(
       .map((test) => ({ test, date: parseDateText(test.testedAt) }))
       .filter(
         (item): item is { test: AntibodyTestLike; date: Date } =>
-          Boolean(item.date),
+          Boolean(item.date) && (item.date as Date).getTime() <= limit,
       )
       .sort(
         (a, b) =>
@@ -1357,8 +1447,9 @@ function findCoreTiterCover(
   tests: AntibodyTestLike[],
   birthday: Date,
   records: PreparedRecord[],
+  today: Date,
 ): { testedAt: Date; nextReviewAt: Date } | null {
-  const latest = latestCoreTiterTest(tests);
+  const latest = latestCoreTiterTest(tests, today);
   if (!latest || latest.test.result !== 'PASS') return null;
   if (!isTiterEvidenceValid(latest.date, birthday, records)) return null;
   return {
@@ -1374,20 +1465,47 @@ function findCoreTiterFail(
   tests: AntibodyTestLike[],
   birthday: Date,
   records: PreparedRecord[],
+  today: Date,
 ): { testedAt: Date } | null {
-  const latest = latestCoreTiterTest(tests);
+  const latest = latestCoreTiterTest(tests, today);
   if (!latest || latest.test.result !== 'FAIL') return null;
   if (!isTiterEvidenceValid(latest.date, birthday, records)) return null;
   return { testedAt: latest.date };
 }
 
-/** 抗体合格 → 计划里只留**一个**“评估”行（V1/V11） */
+/**
+ * 抗体合格 → 计划里只留**一个**“评估”行（V1/V11 + 2026-12-15 60天提前露面与复查闭环）：
+ *   · 距复查日 > 60 天 → DONE（这次不用打）
+ *   · 距复查日 1~60 天 → UPCOMING（提前露进「近期还有安排」，7 天内触发提醒）
+ *   · 复查当天         → DUE（今天起可以复查抗体）
+ *   · 已过复查日       → OVERDUE（建议复查）
+ */
 function makeTiterReviewStep(
   base: MatchedStep,
   cover: { testedAt: Date; nextReviewAt: Date },
   today: Date,
+  skipped = false,
 ): MatchedStep {
-  const due = cover.nextReviewAt.getTime() <= today.getTime();
+  const daysUntil = Math.round(
+    (cover.nextReviewAt.getTime() - today.getTime()) / DAY_MS,
+  );
+  const status: StepStatus =
+    daysUntil < 0
+      ? 'OVERDUE'
+      : daysUntil === 0
+        ? 'DUE'
+        : daysUntil <= TITER_APPROACHING_DAYS
+          ? 'UPCOMING'
+          : 'DONE';
+  const statusLabel = status === 'DONE' ? '已完成' : '建议复查';
+  const hint =
+    status === 'OVERDUE'
+      ? `该复查抗体了（上次检测 ${toDateText(cover.testedAt)}）`
+      : status === 'DUE'
+        ? `今天起可以复查抗体了（上次检测 ${toDateText(cover.testedAt)}）`
+        : status === 'UPCOMING'
+          ? `快到抗体复查时间了（上次检测 ${toDateText(cover.testedAt)}）`
+          : `这次不用打：抗体检测合格（${toDateText(cover.testedAt)}）`;
   return {
     ...base,
     key: 'core-titer-review',
@@ -1397,11 +1515,9 @@ function makeTiterReviewStep(
     missedWindowStart: undefined,
     missedWindowEnd: undefined,
     movedToToday: false,
-    status: due ? 'OVERDUE' : 'DONE',
-    statusLabel: due ? '建议复查' : '已完成',
-    hint: due
-      ? `该复查抗体了（上次检测 ${toDateText(cover.testedAt)}）`
-      : `这次不用打：抗体检测合格（${toDateText(cover.testedAt)}）`,
+    status,
+    statusLabel,
+    hint,
     titer: {
       testedAt: toDateText(cover.testedAt),
       nextReviewAt: toDateText(cover.nextReviewAt),
@@ -1413,7 +1529,7 @@ function makeTiterReviewStep(
       `是否接种请以执业兽医的意见为准。`,
     matchedRecordId: null,
     matchedRecordDate: null,
-    skipped: false,
+    skipped,
   };
 }
 
@@ -1422,6 +1538,7 @@ function makeTiterFailStep(
   base: MatchedStep,
   fail: { testedAt: Date },
   today: Date,
+  skipped = false,
 ): MatchedStep {
   return {
     ...base,
@@ -1443,7 +1560,7 @@ function makeTiterFailStep(
     titerable: false,
     matchedRecordId: null,
     matchedRecordDate: null,
-    skipped: false,
+    skipped,
   };
 }
 
@@ -1478,34 +1595,41 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
   // 计划：每一类的**当前一步**（核心首免系列整段展开）—— 见 plan-view 的说明
   const planned = selectPlanSteps(steps);
 
-  // 抗体检测替代/补一针（需求 R9；#1 V1/V3/V11）
-  const titerCover = findCoreTiterCover(tests, birthday, prepared);
+  // 抗体检测替代/补一针（需求 R9；#1 V1/V3/V11；2026-12-15 同步遵守 core 忽略决定）
+  const titerCover = findCoreTiterCover(tests, birthday, prepared, today);
   const titerFail = titerCover
     ? null
-    : findCoreTiterFail(tests, birthday, prepared);
+    : findCoreTiterFail(tests, birthday, prepared, today);
+  const coreDecisionActive =
+    isDecisionActive(decisions['core'], today) ||
+    isDecisionActive(decisions['core-titer-review'], today) ||
+    isDecisionActive(decisions['core-titer-fail-catchup'], today) ||
+    Object.entries(decisions).some(
+      ([key, value]) => value?.reason === 'STOPPED' && kindOfStepKey(key) === 'core',
+    );
   const titerCoveredKeys = new Set<string>();
   let planWithTiter = planned;
-  if (titerCover) {
+  if (titerCover && !coreDecisionActive) {
     /*
      * V11：只留**一个**“评估”行。
      * 以前是 planned.map，把核心首免的每一步都换成“评估”，出现多行重复。
      */
     const base = planned.find((step) => step.kind === 'core');
     if (base) {
-      const review = makeTiterReviewStep(base, titerCover, today);
+      const review = makeTiterReviewStep(base, titerCover, today, false);
       titerCoveredKeys.add(review.key);
       planWithTiter = [
         ...planned.filter((step) => step.kind !== 'core'),
         review,
       ];
     }
-  } else if (titerFail) {
+  } else if (titerFail && !coreDecisionActive) {
     // V3：最新一次 CORE 抗体不合格 → 补一针（只留一个“补一针”行）
     const base = planned.find((step) => step.kind === 'core');
     if (base) {
       planWithTiter = [
         ...planned.filter((step) => step.kind !== 'core'),
-        makeTiterFailStep(base, titerFail, today),
+        makeTiterFailStep(base, titerFail, today, false),
       ];
     }
   }
@@ -1592,7 +1716,11 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
     next,
     plan: plan.map((dto) => planByKey.get(dto.key) ?? dto),
     ignored: buildIgnored(steps, decisions),
-    rhythm: buildRhythm(plan, titerCover !== null, ignoredCount > 0),
+    rhythm: buildRhythm(
+      plan,
+      titerCover !== null && !coreDecisionActive,
+      ignoredCount > 0,
+    ),
     pendingReview: input.records.filter(
       (record) => record.productVerified === false,
     ).length,

@@ -122,16 +122,18 @@ describe('B0 · 修复后期望（原现状基线已翻面）', () => {
     expect(view.next?.kind).toBe('core');
   });
 
-  it('V5：钩端旧的第 2 针让开，显示重启第 2 针', () => {
+  it('V5：钩端旧的第 2 针让开，显示重启第 2 针（且必打狂犬优先于选打钩端）', () => {
     const view = build('2020-01-01', [
       rec('a', '卫佳捌', '2023-09-01'),
       rec('b', '宠必威乐必妥', '2025-06-01'),
     ]);
 
-    // 上一针（2025/06）是重启第 1 针 → 下一步是重启第 2 针
-    expect(view.next?.kind).toBe('lepto');
-    expect(view.next?.label).toBe('重启免疫 第 2 针');
-    expect(view.next?.windowStart).toBe('2025-06-15');
+    // 2026-12-15 老板确认：同为逾期时，必打（狂犬）优先于按风险选打（钩端）
+    expect(view.next?.kind).toBe('rabies');
+    // 钩端计划本身仍正确显示重启第 2 针，不退回旧第 2 针
+    const lepto = view.plan.find((step) => step.kind === 'lepto');
+    expect(lepto?.label).toBe('重启免疫 第 2 针');
+    expect(lepto?.windowStart).toBe('2025-06-15');
     expect(view.plan.some((step) => step.label.includes('重启免疫'))).toBe(true);
   });
 

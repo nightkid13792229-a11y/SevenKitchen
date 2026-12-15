@@ -30,9 +30,16 @@
       <text class="vk-next__what">{{ shortTitle }}</text>
       <text class="vk-next__when">{{ subtitleText }}</text>
 
-      <!-- 条件轻提示：每张卡最多露 1 行，不再套娃子卡片 -->
+      <!-- 条件轻提示：抗体不合格原因永远优先露面，不被合打提示盖掉 -->
       <view
-        v-if="showBackfillPrompt"
+        v-if="next.titerFail"
+        class="vk-next__tip vk-next__tip--warn"
+        @tap="next.combo ? onRecordCombo() : onRecord()"
+      >
+        <text class="vk-next__tip-text">{{ titerFailTipText }}</text>
+      </view>
+      <view
+        v-else-if="showBackfillPrompt"
         class="vk-next__tip vk-next__tip--amber"
         @tap="onBackfill"
       >
@@ -56,8 +63,12 @@
           <text v-if="canTiter" class="vk-next__link vk-next__link--titer" @tap="openTiterGuide">
             先测抗体 ›
           </text>
+          <text v-else-if="next.titer" class="vk-next__link vk-next__link--titer" @tap="onRecord">
+            直接补打一针 ›
+          </text>
         </view>
-        <text class="vk-next__cta" @tap="onRecord">记录这一针</text>
+        <text v-if="next.titer" class="vk-next__cta" @tap="onGoAntibody">记复查报告</text>
+        <text v-else class="vk-next__cta" @tap="onRecord">记录这一针</text>
       </view>
     </template>
 
@@ -254,18 +265,31 @@ const titerGuideOpen = ref(false)
 
 const today = computed(() => todayDateText())
 
-/** 满 20 周龄且当前为核心可测抗体步骤时显示温和引导 */
+/** 满 20 周龄且当前为核心可测抗体步骤（非抗体复查行本身）时显示温和引导 */
 const canTiter = computed(
-  () => Boolean(props.next?.titerable) && (props.ageWeeks || 0) >= 20,
+  () => Boolean(props.next?.titerable) && !props.next?.titer && (props.ageWeeks || 0) >= 20,
 )
 
-/** 0 记录成犬且被判逾期时，改为温和琥珀补录引导（不炸红吓人） */
+/** 0 记录成犬且被判逾期时，改为温和琥珀补录引导（抗体复查或抗体不合格绝不降级成待补录） */
 const showBackfillPrompt = computed(
   () =>
     (props.recordsCount || 0) === 0 &&
     (props.ageWeeks || 0) >= 20 &&
-    props.next?.status === 'OVERDUE',
+    props.next?.status === 'OVERDUE' &&
+    !props.next?.titer &&
+    !props.next?.titerFail,
 )
+
+const titerFailTipText = computed(() => {
+  const fail = props.next?.titerFail
+  if (!fail) return ''
+  const date = formatFullDate(fail.testedAt)
+  const base = date ? `上次核心抗体检测不合格（${date}），建议补一针` : '上次核心抗体检测不合格，建议补一针'
+  if (props.next?.combo) {
+    return `${base} · 可与${props.next.combo.withLabel}一针合打 ›`
+  }
+  return base
+})
 
 const countdownPill = computed(() => stepCountdownText(props.next, today.value))
 
@@ -550,6 +574,11 @@ function onBackfill() {
   border-color: $vk-amber-border;
 }
 
+.vk-next__tip--warn {
+  background: $vk-over-bg;
+  border-color: $vk-next-warn-border;
+}
+
 .vk-next__tip-text {
   display: block;
   font-size: $vk-font-sub;
@@ -560,6 +589,10 @@ function onBackfill() {
 
 .vk-next__tip--amber .vk-next__tip-text {
   color: $vk-amber-fg;
+}
+
+.vk-next__tip--warn .vk-next__tip-text {
+  color: $vk-over-fg;
 }
 
 .vk-next__foot {

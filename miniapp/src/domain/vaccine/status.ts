@@ -177,6 +177,9 @@ export function stepWindowText(step: VaccineStep): { main: string; sub: string }
     if (step.status === 'OVERDUE') {
       return { main: '尽快', sub: '已过' }
     }
+    if (step.status === 'DUE') {
+      return { main: formatShortDate(step.titer.nextReviewAt), sub: '现在' }
+    }
     return {
       main: formatFullDate(step.titer.nextReviewAt),
       sub: '建议复查',
@@ -268,14 +271,22 @@ export function stepRowNote(step: VaccineStep): { text: string; overdue: boolean
    *    家长一眼能看出这是**照抄报告**、不是我们判的（结果本身以兽医判读为准）。
    */
   if (step.titer) {
-    /*
-     * 2026-10-30（F1/V1）：复查日过了还写"这次不用打"，等于把"该复查"说成
-     * "不用管"；过期行改成"上次检测…，建议复查"。
-     */
     if (step.status === 'OVERDUE') {
       return {
         text: `上次检测 ${formatFullDate(step.titer.testedAt)}，建议复查`,
         overdue: true,
+      }
+    }
+    if (step.status === 'DUE') {
+      return {
+        text: `上次检测 ${formatFullDate(step.titer.testedAt)}，已到复查期`,
+        overdue: false,
+      }
+    }
+    if (step.status === 'UPCOMING') {
+      return {
+        text: `上次检测 ${formatFullDate(step.titer.testedAt)}，即将到复查期`,
+        overdue: false,
       }
     }
     return {
@@ -389,8 +400,12 @@ export function diffCalendarDays(dateA: string | null | undefined, dateB: string
  */
 export function stepCountdownText(step: VaccineStep | null | undefined, todayText: string): string {
   if (!step || !todayText) return ''
+  if (step.titerFail) {
+    return '抗体检测不合格 · 建议尽快补打'
+  }
   if (step.titer) {
     if (step.status === 'OVERDUE') return '已过建议复查期 · 建议尽快复查'
+    if (step.status === 'DUE') return '今天起可复查抗体'
     const days = diffCalendarDays(step.titer.nextReviewAt, todayText)
     if (days !== null && days > 45) {
       return `距下次抗体复查还有约 ${Math.round(days / 30)} 个月`
@@ -424,12 +439,13 @@ export function stepCountdownText(step: VaccineStep | null | undefined, todayTex
   return ''
 }
 
-/** 是否属于近期安排（逾期 / 可打 / 60 天内即将到期），用于免疫计划默认首屏瘦身 */
+/** 是否属于近期安排（逾期 / 可打 / 60 天内即将到期，含满 1 年前 60 天内的抗体复查） */
 export function isStepNearWindow(step: VaccineStep, todayText: string, horizonDays = 60): boolean {
   if (!step) return false
   if (step.status === 'OVERDUE' || step.status === 'DUE') return true
   if (step.status === 'DONE') return false
-  const wait = diffCalendarDays(step.windowStart, todayText)
+  const target = step.titer?.nextReviewAt || step.windowStart
+  const wait = diffCalendarDays(target, todayText)
   return wait !== null && wait <= horizonDays
 }
 
@@ -464,11 +480,15 @@ export function stepHeroSubtitle(step: VaccineStep | null | undefined): string {
   if (!step) return ''
   const protects = stepProtectsShort(step)
   let windowPart = ''
-  if (step.titer) {
+  if (step.titerFail) {
+    windowPart = '建议尽快补一针'
+  } else if (step.titer) {
     windowPart =
       step.status === 'OVERDUE'
         ? `原建议复查 ${formatYearMonth(step.titer.nextReviewAt)}`
-        : `建议复查 ${formatFullDate(step.titer.nextReviewAt)}`
+        : step.status === 'DUE'
+          ? `今日起建议复查（${formatFullDate(step.titer.nextReviewAt)}）`
+          : `建议复查 ${formatFullDate(step.titer.nextReviewAt)}`
   } else if (step.status === 'OVERDUE') {
     if (step.missedWindowStart) {
       const start = formatFullDate(step.missedWindowStart)

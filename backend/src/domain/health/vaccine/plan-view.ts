@@ -529,19 +529,17 @@ export function buildConflicts(input: {
   }
 
   /**
-   * ④ 抗体检测的两个时间条件（需求 R9 的依据栏，两条都要满足）：
+   * ④ 抗体检测的时间条件（需求 R9 的依据栏）：
+   *    · 日期不能在未来（手写年份写错 / OCR 读错）
    *    · 检测时已满 20 周龄（WSAVA：20 周龄以上的抗体才指示保护）
-   *    · 最后一针核心疫苗之后**至少 4 周**（刚打完就测，测到的是刚打进去的抗体）
+   *    · 检测日之前最近一针核心疫苗之后**至少 4 周**（只和检测之前的针比较，
+   *      不能把检测之后按建议补打的核心苗拿来误报历史检测冲突）
    * 不满足的**不作数**，但要**明说为什么** —— 否则家长只会觉得"记了没反应"。
    */
-  const lastCoreDoseTime = input.records
-    .filter((record) => {
-      const kinds = input.prepared.find((item) => item.record.id === record.id)
-        ?.kinds;
-      return Array.isArray(kinds) && kinds.includes('core');
-    })
-    .map((record) => parseDateText(record.vaccinationDate)?.getTime() ?? 0)
-    .sort((a, b) => b - a)[0];
+  const coreDoseTimes = input.prepared
+    .filter((item) => item.kinds.includes('core'))
+    .map((item) => item.date.getTime())
+    .sort((a, b) => a - b);
 
   const titerMinimumAge = addWeeks(birthday, 20);
   for (const test of input.tests) {
@@ -549,6 +547,18 @@ export function buildConflicts(input: {
       continue;
     const date = parseDateText(test.testedAt);
     if (!date) continue;
+
+    if (date.getTime() > today.getTime()) {
+      conflicts.push({
+        kind: 'core',
+        recordId: test.id,
+        recordDate: toDateText(date),
+        vaccineName: '抗体检测（核心三项）',
+        reason: `这份抗体检测的日期（${toDateText(date)}）还没到`,
+        suggestion: '请核对检测报告上的日期（最常见的错法是把年份写错）。',
+      });
+      continue;
+    }
 
     if (date.getTime() < titerMinimumAge.getTime()) {
       conflicts.push({
@@ -564,11 +574,18 @@ export function buildConflicts(input: {
       continue;
     }
 
-    // ⑤ 最后一针核心疫苗之后不满 4 周就测（拿刚打进去的抗体证明"不用打这一针"）
+    // ⑤ 检测之前最近一针核心疫苗之后不满 4 周就测
+    let priorCoreDoseTime: number | undefined;
+    for (const doseTime of coreDoseTimes) {
+      if (doseTime <= date.getTime()) {
+        priorCoreDoseTime = doseTime;
+      } else {
+        break;
+      }
+    }
     if (
-      lastCoreDoseTime !== undefined &&
-      lastCoreDoseTime > 0 &&
-      date.getTime() < lastCoreDoseTime + TITER_AFTER_DOSE_DAYS * DAY_MS
+      priorCoreDoseTime !== undefined &&
+      date.getTime() < priorCoreDoseTime + TITER_AFTER_DOSE_DAYS * DAY_MS
     ) {
       conflicts.push({
         kind: 'core',

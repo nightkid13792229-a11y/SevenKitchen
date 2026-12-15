@@ -1019,4 +1019,27 @@ describe('疫苗 · 2026-12-10 老板拍板五项优化守卫', () => {
     // 空壳近期安排压缩成单行轻入口
     expect(timeline).toContain('vk-plan-bar')
   })
+
+  it('🔴 疫苗逻辑审核 2026-12-15 展示层边界守卫（UI-1 / UI-2 / UI-3）', () => {
+    const tab = read('VaccineTab.vue')
+    const card = read('NextCard.vue')
+    const timeline = read('PlanTimeline.vue')
+    // UI-1：有抗体报告也算有记录，抗体复查/不合格绝不误降级为「待补录旧记录」
+    expect(tab).toContain(':records-count="records.length + tests.length"')
+    expect(card).toContain('!props.next?.titer &&')
+    expect(card).toContain('!props.next?.titerFail')
+    // UI-2：抗体不合格原因永远优先于合打轻提示露面
+    const cardTpl = templateOf(card)
+    expect(cardTpl.indexOf('v-if="next.titerFail"')).toBeGreaterThan(-1)
+    expect(cardTpl.indexOf('v-if="next.titerFail"')).toBeLessThan(
+      cardTpl.indexOf('v-else-if="next.combo"'),
+    )
+    // UI-3：时间表如实展示近期总项数，并在详情抽屉补齐「暂不打 / 忽略」与「去记复查报告」入口
+    expect(timeline).toContain('allOtherNearSteps')
+    expect(timeline).toContain('onIgnoreFromDetail')
+    expect(timeline).toContain('onAntibodyFromDetail')
+    expect(timeline).toContain('去记复查报告')
+    expect(tab).toContain('@ignore="onIgnore"')
+    expect(tab).toContain('@antibody="onAntibody"')
+  })
 })

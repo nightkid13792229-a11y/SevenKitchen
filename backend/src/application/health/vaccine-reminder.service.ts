@@ -12,11 +12,10 @@ import {
   buildPlanView,
   parseDateText,
   toDateText,
-  type VaccineDecisionLike,
+  toVaccineDecisionMap,
   type VaccinePlanView,
 } from '../../domain/health/vaccine/engine';
 import type { PlanStepDto } from '../../domain/health/vaccine/plan-view';
-import type { VaccineKind } from '../../domain/health/vaccine/schedule-table';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -73,25 +72,86 @@ export function diffDateTextDays(dateA: string, dateB: string): number {
   return Math.round((a.getTime() - b.getTime()) / DAY_MS);
 }
 
-/** 转为东八区（北京时间）当天日期 YYYY-MM-DD */
+/** 转为东八区（北京时间）当天日期 YYYY-MM-DD（不依赖服务器本地时区） */
 export function toBeijingDateText(now: Date = new Date()): string {
   const bj = new Date(now.getTime() + 8 * 60 * 60 * 1000);
-  return toDateText(bj);
+  const year = bj.getUTCFullYear();
+  const month = String(bj.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(bj.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 /**
  * 判断某一步在 today 是否命中三次提醒节奏之一。
  *
  * 纯函数，便于穷举单元测试：
- * - BEFORE_7D  ：距离起针日还有 1~7 天（窗口未开）
- * - DUE_DAY    ：已进入可打窗口（今天在 windowStart ~ windowEnd 之间，且不是已过原窗口被挪到今天的补针）
- * - OVERDUE_3D ：超过建议期（原窗口或当前窗口结束日）>= 3 天
+ * - BEFORE_7D  ：距离起针日/复查日还有 1~7 天（窗口未开）
+ * - DUE_DAY    ：已进入可打窗口 / 抗体复查当天 / 抗体不合格需尽快补打
+ * - OVERDUE_3D ：超过建议期（原窗口或当前窗口结束日 / 抗体复查日 / 抗体不合格日）>= 3 天
  */
 export function evaluateStepReminderTrigger(
   step: PlanStepDto,
   todayText: string,
 ): EvaluatedStepTrigger | null {
-  if (!step || step.status === 'DONE' || step.titer) {
+  if (!step || step.status === 'DONE') {
+    return null;
+  }
+
+  // ① 核心抗体不合格 → 补一针（以检测日为稳定去重锚点，避免窗口每天滑走导致永远不提醒）
+  if (step.titerFail?.testedAt) {
+    const anchorWindowStart = step.titerFail.testedAt;
+    const daysSinceFail = diffDateTextDays(todayText, anchorWindowStart);
+    if (daysSinceFail < 0) return null;
+    if (daysSinceFail >= 3) {
+      return {
+        step,
+        triggerType: 'OVERDUE_3D',
+        anchorWindowStart,
+        daysUntilWindow: -daysSinceFail,
+        daysPastEnd: daysSinceFail,
+      };
+    }
+    return {
+      step,
+      triggerType: 'DUE_DAY',
+      anchorWindowStart,
+      daysUntilWindow: 0,
+      daysPastEnd: 0,
+    };
+  }
+
+  // ② 核心抗体合格 → 满 1 年复查（按 nextReviewAt 走同样的 7天前 / 当天 / 逾期3天 节奏）
+  if (step.titer?.nextReviewAt) {
+    const anchorWindowStart = step.titer.nextReviewAt;
+    const daysUntilWindow = diffDateTextDays(anchorWindowStart, todayText);
+    const daysPastEnd = diffDateTextDays(todayText, anchorWindowStart);
+    if (daysUntilWindow >= 1 && daysUntilWindow <= 7) {
+      return {
+        step,
+        triggerType: 'BEFORE_7D',
+        anchorWindowStart,
+        daysUntilWindow,
+        daysPastEnd,
+      };
+    }
+    if (daysUntilWindow === 0) {
+      return {
+        step,
+        triggerType: 'DUE_DAY',
+        anchorWindowStart,
+        daysUntilWindow,
+        daysPastEnd,
+      };
+    }
+    if (daysPastEnd >= 3) {
+      return {
+        step,
+        triggerType: 'OVERDUE_3D',
+        anchorWindowStart,
+        daysUntilWindow,
+        daysPastEnd,
+      };
+    }
     return null;
   }
 
@@ -159,10 +219,19 @@ export function isWechatSubscriptionRejected(message: string): boolean {
   return /43101|refuse/i.test(String(message || ''));
 }
 
-/** 计算北京时间当天 00:00:00 对应的 UTC Date，用于单狗单日防轰炸判定 */
+/** 计算北京时间当天 00:00:00 对应的 UTC Date（不依赖服务器本地时区） */
 function beijingDayBoundsUtc(todayText: string): { start: Date; end: Date } {
-  const baseUtc = parseDateText(todayText) ?? new Date();
-  const start = new Date(baseUtc.getTime() - 8 * 60 * 60 * 1000);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(todayText || '').trim());
+  if (!match) {
+    const fallback = new Date();
+    return { start: fallback, end: new Date(fallback.getTime() + DAY_MS) };
+  }
+  const utcMidnight = Date.UTC(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+  );
+  const start = new Date(utcMidnight - 8 * 60 * 60 * 1000);
   const end = new Date(start.getTime() + DAY_MS);
   return { start, end };
 }
@@ -209,19 +278,81 @@ export function buildDogUrgencySummary(input: {
   const daysUntilWindow = diffDateTextDays(anchorStart, todayText);
   const daysPastEnd = diffDateTextDays(todayText, effectiveEnd);
 
-  // 抗体复查到期/逾期：文案说“复查抗体”，不说“补打”
-  if (next.titer && next.status === 'OVERDUE') {
-    const overdueDays = Math.max(daysPastEnd, 1);
+  // 核心抗体不合格：明说原因，不误写成普通待补录
+  if (next.titerFail) {
     return {
       dogId,
       dogName,
       urgency: 'OVERDUE',
       needsAttention: true,
       daysUntilWindow,
-      daysPastEnd: overdueDays,
+      daysPastEnd: Math.max(diffDateTextDays(todayText, next.titerFail.testedAt), 1),
       next,
-      bannerTitle: `${dogName}的核心抗体该复查了`,
-      bannerDetail: `上次检测 ${next.titer.testedAt}，建议尽快复查抗体（或咨询兽医是否补打）`,
+      bannerTitle: `${dogName}的核心抗体不合格，建议补一针`,
+      bannerDetail: `上次检测 ${next.titerFail.testedAt} 结果不合格，建议尽快带去补打核心疫苗`,
+      remainingQuota,
+      hasRecords,
+    };
+  }
+
+  // 抗体复查（提前 7 天 / 当天 / 逾期）：文案说“复查抗体”，不说“补打”
+  if (next.titer) {
+    if (next.status === 'OVERDUE') {
+      const overdueDays = Math.max(daysPastEnd, 1);
+      return {
+        dogId,
+        dogName,
+        urgency: 'OVERDUE',
+        needsAttention: true,
+        daysUntilWindow,
+        daysPastEnd: overdueDays,
+        next,
+        bannerTitle: `${dogName}的核心抗体该复查了`,
+        bannerDetail: `上次检测 ${next.titer.testedAt}，建议尽快复查抗体（或咨询兽医是否补打）`,
+        remainingQuota,
+        hasRecords,
+      };
+    }
+    if (next.status === 'DUE' || daysUntilWindow === 0) {
+      return {
+        dogId,
+        dogName,
+        urgency: 'DUE',
+        needsAttention: true,
+        daysUntilWindow: 0,
+        daysPastEnd: 0,
+        next,
+        bannerTitle: `${dogName}的核心抗体已到复查时间`,
+        bannerDetail: `上次检测 ${next.titer.testedAt} 已满 1 年，建议近期安排复查抗体`,
+        remainingQuota,
+        hasRecords,
+      };
+    }
+    if (daysUntilWindow >= 1 && daysUntilWindow <= 7) {
+      return {
+        dogId,
+        dogName,
+        urgency: 'UPCOMING_7D',
+        needsAttention: true,
+        daysUntilWindow,
+        daysPastEnd,
+        next,
+        bannerTitle: `${dogName}还有 ${daysUntilWindow} 天该复查核心抗体`,
+        bannerDetail: `建议复查日期 ${next.titer.nextReviewAt.slice(5)} 左右，可提前安排医院`,
+        remainingQuota,
+        hasRecords,
+      };
+    }
+    return {
+      dogId,
+      dogName,
+      urgency: daysUntilWindow > 180 ? 'CALM' : 'UPCOMING',
+      needsAttention: false,
+      daysUntilWindow,
+      daysPastEnd,
+      next,
+      bannerTitle: null,
+      bannerDetail: null,
       remainingQuota,
       hasRecords,
     };
@@ -347,12 +478,41 @@ export function buildReminderCopy(input: {
       ? `（另有 ${extraDueCount} 项疫苗待安排，进入疫苗页可一并查看）`
       : '';
 
+  if (trigger.step.titerFail) {
+    return {
+      title: `【${dogName}】核心抗体检测不合格，记得安排补打`,
+      body: `${dogName}在 ${trigger.step.titerFail.testedAt} 的核心抗体检测结果为不合格，建议尽快补打一针核心疫苗${extraSuffix}。`,
+      wechatType: '核心疫苗补打提醒'.slice(0, 20),
+      wechatTime: `${targetDate} 09:00:00`,
+      wechatNote: '抗体不合格，建议尽快补打'.slice(0, 20),
+    };
+  }
+
   if (trigger.step.titer) {
+    if (trigger.triggerType === 'BEFORE_7D') {
+      const days = Math.max(trigger.daysUntilWindow, 1);
+      return {
+        title: `【${dogName}】还有 ${days} 天该复查核心抗体了`,
+        body: `上次核心抗体检测在 ${trigger.step.titer.testedAt}，建议于 ${trigger.step.titer.nextReviewAt} 左右复查抗体（或咨询兽医是否补打）${extraSuffix}。`,
+        wechatType: '抗体复查提醒'.slice(0, 20),
+        wechatTime: `${trigger.step.titer.nextReviewAt} 09:00:00`,
+        wechatNote: `还有${days}天该复查，可提前约`.slice(0, 20),
+      };
+    }
+    if (trigger.triggerType === 'DUE_DAY') {
+      return {
+        title: `【${dogName}】今天起可以复查核心抗体了`,
+        body: `上次核心抗体检测已满 1 年（${trigger.step.titer.testedAt}），建议近期安排复查抗体（或咨询兽医是否补打）${extraSuffix}。`,
+        wechatType: '抗体复查提醒'.slice(0, 20),
+        wechatTime: `${trigger.step.titer.nextReviewAt} 09:00:00`,
+        wechatNote: '已满1年，建议安排复查抗体'.slice(0, 20),
+      };
+    }
     return {
       title: `【${dogName}】核心抗体该复查了`,
       body: `上次检测 ${trigger.step.titer.testedAt}，建议尽快复查抗体（或咨询兽医是否补打）${extraSuffix}。`,
       wechatType: '抗体复查提醒'.slice(0, 20),
-      wechatTime: `${targetDate} 09:00:00`,
+      wechatTime: `${trigger.step.titer.nextReviewAt} 09:00:00`,
       wechatNote: '建议尽快复查抗体'.slice(0, 20),
     };
   }
@@ -492,9 +652,9 @@ export class VaccineReminderService {
           vaccinationDate: toDateText(r.vaccinationDate),
           kinds: r.kinds || [],
           components: r.components || [],
-          createdAt: r.createdAt,
+          productVerified: r.productVerified,
         })),
-        decisions: this.toDecisionMap(dog.vaccineDecisions || []),
+        decisions: toVaccineDecisionMap(dog.vaccineDecisions || []),
         antibodyTests: (dog.antibodyTests || []).map((t) => ({
           id: t.id,
           testedAt: toDateText(t.testedAt),
@@ -668,9 +828,9 @@ export class VaccineReminderService {
             vaccinationDate: toDateText(r.vaccinationDate),
             kinds: r.kinds || [],
             components: r.components || [],
-            createdAt: r.createdAt,
+            productVerified: r.productVerified,
           })),
-          decisions: this.toDecisionMap(dog.vaccineDecisions || []),
+          decisions: toVaccineDecisionMap(dog.vaccineDecisions || []),
           antibodyTests: (dog.antibodyTests || []).map((t) => ({
             id: t.id,
             testedAt: toDateText(t.testedAt),
@@ -728,7 +888,8 @@ export class VaccineReminderService {
           }
         }
 
-        // 多类同时命中时，挑最紧迫的 1 项作为主提醒，其余在正文末尾一并提示
+        // 多类同时命中时，按紧急度排序后顺次寻找第一条**尚未发过**的提醒，
+        // 避免某类已发过的逾期提醒永久挡住另一类的新到期提醒（如狂犬）
         hits.sort((a, b) => {
           const trigDiff =
             TRIGGER_PRIORITY[a.triggerType] - TRIGGER_PRIORITY[b.triggerType];
@@ -742,27 +903,39 @@ export class VaccineReminderService {
           return a.daysUntilWindow - b.daysUntilWindow;
         });
 
-        const hit = hits[0];
-        const step = hit.step;
-        triggered += 1;
-
-        const existingLog = await this.prisma.vaccineReminderLog.findUnique({
-          where: {
-            dogId_kind_windowStart_triggerType: {
-              dogId: dog.id,
-              kind: step.kind,
-              windowStart: hit.anchorWindowStart,
-              triggerType: hit.triggerType,
+        let selectedHit: EvaluatedStepTrigger | null = null;
+        let existingLogForSelected: { id: string } | null = null;
+        for (const candidate of hits) {
+          const existingLog = await this.prisma.vaccineReminderLog.findUnique({
+            where: {
+              dogId_kind_windowStart_triggerType: {
+                dogId: dog.id,
+                kind: candidate.step.kind,
+                windowStart: candidate.anchorWindowStart,
+                triggerType: candidate.triggerType,
+              },
             },
-          },
-        });
-        if (existingLog && (existingLog.inAppSent || existingLog.wechatSent)) {
+          });
+          if (existingLog && (existingLog.inAppSent || existingLog.wechatSent)) {
+            continue;
+          }
+          selectedHit = candidate;
+          existingLogForSelected = existingLog ?? null;
+          break;
+        }
+
+        if (!selectedHit) {
+          triggered += 1;
           deduped += 1;
           continue;
         }
 
+        const hit = selectedHit;
+        const step = hit.step;
+        triggered += 1;
+
         // 先占位再发送：防止定时任务与人工触发并发时重复推送
-        let claimedLogId: string | null = existingLog?.id ?? null;
+        let claimedLogId: string | null = existingLogForSelected?.id ?? null;
         if (!claimedLogId) {
           try {
             const createdLog = await this.prisma.vaccineReminderLog.create({
@@ -916,24 +1089,5 @@ export class VaccineReminderService {
       deduped,
       failed,
     };
-  }
-
-  private toDecisionMap(
-    rows: Array<{
-      kind: string;
-      decision: string;
-      reason: string | null;
-      snoozeUntil: Date | null;
-    }>,
-  ): Partial<Record<VaccineKind, VaccineDecisionLike>> {
-    const out: Partial<Record<VaccineKind, VaccineDecisionLike>> = {};
-    for (const row of rows) {
-      out[row.kind as VaccineKind] = {
-        decision: row.decision as VaccineDecisionLike['decision'],
-        reason: (row.reason as VaccineDecisionLike['reason']) ?? null,
-        snoozeUntil: row.snoozeUntil ? toDateText(row.snoozeUntil) : null,
-      };
-    }
-    return out;
   }
 }

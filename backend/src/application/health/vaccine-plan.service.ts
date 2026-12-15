@@ -11,8 +11,7 @@ import {
   materializeSteps,
   parseDateText,
   toDateText,
-  type VaccineDecisionLike,
-  type VaccineDecisionValue,
+  toVaccineDecisionMap,
   type VaccinePlanView,
 } from '../../domain/health/vaccine/engine';
 
@@ -70,7 +69,7 @@ export class VaccinePlanService {
       dogId,
       birthday: toDateText(dog.birthday),
       records: records.map((record) => this.toRecordLike(record)),
-      decisions: this.toDecisionMap(decisions),
+      decisions: toVaccineDecisionMap(decisions, SNOOZE_DAYS),
       antibodyTests: antibodyTests.map((test) => ({
         id: test.id,
         testedAt: toDateText(test.testedAt),
@@ -106,19 +105,41 @@ export class VaccinePlanService {
       );
     }
 
-    // 步骤标识必须是**这只狗**程序里真实存在的，并且由它决定挂到哪一类
-    const records = await this.prisma.vaccineRecord.findMany({
-      where: { dogId },
-    });
+    // 步骤标识必须是**这只狗**程序里真实存在的（含抗体检测生成的复查/补一针步骤）
+    const [records, antibodyTests] = await Promise.all([
+      this.prisma.vaccineRecord.findMany({ where: { dogId } }),
+      this.prisma.antibodyTestRecord
+        ? this.prisma.antibodyTestRecord.findMany({ where: { dogId } })
+        : Promise.resolve([]),
+    ]);
+    const todayNow = new Date();
+    const recordLikes = records.map((record) => this.toRecordLike(record));
     const step = materializeSteps({
       birthday: dog.birthday,
-      records: records.map((record) => this.toRecordLike(record)),
-      today: new Date(),
+      records: recordLikes,
+      today: todayNow,
     }).find((item) => item.key === stepKey);
-    if (!step) {
+    let kind = step?.kind ?? null;
+    if (!kind && (stepKey === 'core-titer-review' || stepKey === 'core-titer-fail-catchup')) {
+      const planView = buildPlanView({
+        dogId,
+        birthday: toDateText(dog.birthday),
+        records: recordLikes,
+        antibodyTests: antibodyTests.map((test) => ({
+          id: test.id,
+          testedAt: toDateText(test.testedAt),
+          targets: test.targets,
+          result: test.result,
+          nextReviewAt: test.nextReviewAt ? toDateText(test.nextReviewAt) : null,
+        })),
+        today: todayNow,
+      });
+      const dynamicStep = planView.plan.find((item) => item.key === stepKey);
+      kind = dynamicStep?.kind ?? null;
+    }
+    if (!kind) {
       throw new BadRequestException('这一步不在当前免疫程序里');
     }
-    const kind = step.kind;
 
     /*
      * 2026-10-30（#2）：决定改挂类别，“这次先不打”= 这一类推迟 30 天。
@@ -212,47 +233,6 @@ export class VaccinePlanService {
         }),
       ),
     };
-  }
-
-  /**
-   * 决定行 → 引擎要的“按类别”映射（#2）。
-   *
-   * 新行有 `kind`；旧行只有 `stepKey`，按前缀回填；同一类只取最新一行。
-   * 旧 NOT_NOW 没有 `snoozeUntil` 时，从 `updatedAt` 起算 30 天，
-   * 避免老数据变成永久静默。
-   */
-  private toDecisionMap(
-    rows: Array<{
-      kind?: string | null;
-      stepKey?: string | null;
-      decision: string;
-      reason: string | null;
-      snoozeUntil?: Date | null;
-      updatedAt?: Date;
-    }>,
-  ): Record<string, VaccineDecisionLike> {
-    const sorted = [...rows].sort(
-      (a, b) =>
-        (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0),
-    );
-    const map: Record<string, VaccineDecisionLike> = {};
-    for (const row of sorted) {
-      const kind =
-        row.kind ?? (row.stepKey ? kindOfStepKey(row.stepKey) : null);
-      if (!kind || map[kind]) continue;
-      const updatedAt = row.updatedAt ?? new Date();
-      const snoozeUntil = row.snoozeUntil
-        ? toDateText(row.snoozeUntil)
-        : row.reason === 'NOT_NOW'
-          ? toDateText(new Date(updatedAt.getTime() + SNOOZE_DAYS * DAY_MS))
-          : null;
-      map[kind] = {
-        decision: row.decision as VaccineDecisionValue,
-        reason: row.reason,
-        snoozeUntil,
-      };
-    }
-    return map;
   }
 
   /**

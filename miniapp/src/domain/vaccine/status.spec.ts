@@ -3,6 +3,8 @@ import {
   antibodyEntryTitle,
   formatFullDate,
   ignoreReasonLabel,
+  isStepNearWindow,
+  stepCountdownText,
   stepKindTone,
   stepLayerLabel,
   stepLayerTone,
@@ -280,5 +282,26 @@ describe('疫苗 · 抗体检测替代那一行（原型 F）', () => {
   it('🔴 短话必须是后端换过的那句，不能还是"幼犬从 6~8 周开始…"', () => {
     expect(covered.hint).toContain('抗体检测合格');
     expect(covered.hint).not.toContain('6~8 周');
+  });
+
+  it('2026-12-15：抗体复查提前 60 天内自动进入近期安排，抗体不合格给出明确补打倒计时', () => {
+    const approaching = step({
+      key: 'core-titer-review',
+      label: '评估',
+      status: 'UPCOMING',
+      windowStart: '2026-12-20',
+      windowEnd: '2026-12-20',
+      titer: { testedAt: '2025-12-20', nextReviewAt: '2026-12-20' },
+    });
+    expect(isStepNearWindow(approaching, '2026-11-20', 60)).toBe(true);
+    expect(stepRowNote(approaching).text).toContain('即将到复查期');
+
+    const failed = step({
+      key: 'core-titer-fail-catchup',
+      label: '补一针',
+      status: 'OVERDUE',
+      titerFail: { testedAt: '2026-12-10' },
+    });
+    expect(stepCountdownText(failed, '2026-12-15')).toBe('抗体检测不合格 · 建议尽快补打');
   });
 });

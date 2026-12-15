@@ -2,6 +2,7 @@ import {
   VaccineReminderService,
   buildReminderCopy,
   evaluateStepReminderTrigger,
+  toBeijingDateText,
 } from '../../../src/application/health/vaccine-reminder.service';
 import type { PlanStepDto } from '../../../src/domain/health/vaccine/plan-view';
 
@@ -568,6 +569,246 @@ describe('VaccineReminderService（三次提醒节奏与触达闭环）', () => 
       });
       expect(copy.title).toContain('疫苗记录还是空的');
       expect(copy.body).toContain('拍照');
+    });
+
+    it('🔴 P0-1：未人工核对记录（productVerified=false）不计入已完成，首页与定时提醒继续提醒', async () => {
+      const { prisma, customerMessageService, wechatService } = createMocks();
+      prisma.dog.findMany.mockResolvedValue([
+        {
+          id: 'dog-unverified',
+          ownerId: 'cust-1',
+          name: '团子',
+          birthday: new Date('2025-10-01T00:00:00.000Z'),
+          owner: { id: 'cust-1', wechatOpenid: 'openid-1' },
+          vaccineRecords: [
+            {
+              id: 'v-rabies-unverified',
+              vaccineName: '瑞比克',
+              vaccinationDate: new Date('2026-01-10T00:00:00.000Z'),
+              kinds: ['rabies'],
+              components: ['rabies'],
+              productVerified: false,
+              createdAt: new Date('2026-01-10T00:00:00.000Z'),
+            },
+            {
+              id: 'v-core',
+              vaccineName: '卫佳伍',
+              vaccinationDate: new Date('2026-06-01T00:00:00.000Z'),
+              kinds: ['core'],
+              components: ['cdv', 'cpv', 'cav', 'cpi'],
+              productVerified: true,
+              createdAt: new Date('2026-06-01T00:00:00.000Z'),
+            },
+          ],
+          vaccineDecisions: [
+            { kind: 'lepto', decision: 'SKIP', reason: 'STOPPED', snoozeUntil: null },
+          ],
+          antibodyTests: [],
+          vaccineReminderSubscriptions: [],
+        },
+      ]);
+      const service = new VaccineReminderService(
+        prisma,
+        customerMessageService,
+        wechatService,
+      );
+
+      const summary = await service.getCustomerReminderSummary(
+        'cust-1',
+        new Date('2026-06-15T01:30:00.000Z'),
+      );
+      expect(summary.dogs[0].urgency).toBe('OVERDUE');
+      expect(summary.dogs[0].next?.kind).toBe('rabies');
+
+      const cron = await service.runDailyReminders({
+        now: new Date('2026-06-15T01:30:00.000Z'),
+      });
+      expect(cron.sentInApp).toBe(1);
+    });
+
+    it('🔴 P0-2：核心抗体满 1 年复查（前7天/当天/逾期3天）与抗体不合格均正常触发提醒', () => {
+      const reviewStep = makeStep({
+        key: 'core-titer-review',
+        status: 'UPCOMING',
+        windowStart: '2026-12-20',
+        windowEnd: '2026-12-20',
+        titer: { testedAt: '2025-12-20', nextReviewAt: '2026-12-20' },
+      });
+      expect(evaluateStepReminderTrigger(reviewStep, '2026-12-13')?.triggerType).toBe('BEFORE_7D');
+      expect(
+        evaluateStepReminderTrigger({ ...reviewStep, status: 'DUE' }, '2026-12-20')?.triggerType,
+      ).toBe('DUE_DAY');
+      expect(
+        evaluateStepReminderTrigger({ ...reviewStep, status: 'OVERDUE' }, '2026-12-23')?.triggerType,
+      ).toBe('OVERDUE_3D');
+
+      const failStep = makeStep({
+        key: 'core-titer-fail-catchup',
+        status: 'OVERDUE',
+        windowStart: '2026-12-15',
+        windowEnd: '2026-12-29',
+        titerFail: { testedAt: '2026-12-10' },
+      });
+      const failHit = evaluateStepReminderTrigger(failStep, '2026-12-15');
+      expect(failHit?.triggerType).toBe('OVERDUE_3D');
+      expect(failHit?.anchorWindowStart).toBe('2026-12-10');
+      const copy = buildReminderCopy({
+        dogName: '可乐',
+        trigger: failHit!,
+        hasRecords: true,
+      });
+      expect(copy.title).toContain('核心抗体检测不合格');
+    });
+
+    it('🔴 P0-3：钩端逾期提醒已发过时，不遮挡狂犬进入到期窗口的新提醒', async () => {
+      const { prisma, customerMessageService, wechatService, logs } = createMocks();
+      prisma.dog.findMany.mockResolvedValue([
+        {
+          id: 'dog-mask',
+          ownerId: 'cust-1',
+          name: '球球',
+          birthday: new Date('2023-01-01T00:00:00.000Z'),
+          owner: { id: 'cust-1', wechatOpenid: 'openid-1' },
+          vaccineRecords: [
+            {
+              id: 'c1',
+              vaccineName: '卫佳伍',
+              vaccinationDate: new Date('2026-06-01T00:00:00.000Z'),
+              kinds: ['core'],
+              components: ['cdv', 'cpv', 'cav'],
+              productVerified: true,
+            },
+            {
+              id: 'l1',
+              vaccineName: '宠必威乐必妥',
+              vaccinationDate: new Date('2025-05-01T00:00:00.000Z'),
+              kinds: ['lepto'],
+              components: ['lepto'],
+              productVerified: true,
+            },
+            {
+              id: 'l2',
+              vaccineName: '宠必威乐必妥',
+              vaccinationDate: new Date('2025-05-21T00:00:00.000Z'),
+              kinds: ['lepto'],
+              components: ['lepto'],
+              productVerified: true,
+            },
+            {
+              id: 'r1',
+              vaccineName: '瑞比克',
+              vaccinationDate: new Date('2025-12-20T00:00:00.000Z'),
+              kinds: ['rabies'],
+              components: ['rabies'],
+              productVerified: true,
+            },
+          ],
+          vaccineDecisions: [],
+          antibodyTests: [],
+          vaccineReminderSubscriptions: [],
+        },
+      ]);
+      // 预置：钩端逾期提醒在 10 天前已经发过了
+      logs.set('dog-mask|lepto|2026-05-21|OVERDUE_3D', {
+        id: 'log-old-lepto',
+        dogId: 'dog-mask',
+        kind: 'lepto',
+        windowStart: '2026-05-21',
+        triggerType: 'OVERDUE_3D',
+        inAppSent: true,
+        wechatSent: false,
+        sentAt: new Date('2026-12-01T01:30:00.000Z'),
+      });
+
+      const service = new VaccineReminderService(
+        prisma,
+        customerMessageService,
+        wechatService,
+      );
+      // 2026-12-20 是狂犬到期当天，必须发出狂犬提醒而不是被钩端旧日志跳过
+      const res = await service.runDailyReminders({
+        now: new Date('2026-12-20T01:30:00.000Z'),
+      });
+      expect(res.sentInApp).toBe(1);
+      expect(customerMessageService.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: expect.stringContaining('狂犬'),
+        }),
+      );
+    });
+
+    it('🔴 P0-4：钩端 ≥18 个月重启第 1 针隔天严格去重，不会每天轰炸', async () => {
+      const { prisma, customerMessageService, wechatService } = createMocks();
+      prisma.dog.findMany.mockResolvedValue([
+        {
+          id: 'dog-stale-lepto',
+          ownerId: 'cust-1',
+          name: '来福',
+          birthday: new Date('2021-01-01T00:00:00.000Z'),
+          owner: { id: 'cust-1', wechatOpenid: 'openid-1' },
+          vaccineRecords: [
+            {
+              id: 'c1',
+              vaccineName: '卫佳伍',
+              vaccinationDate: new Date('2026-06-01T00:00:00.000Z'),
+              kinds: ['core'],
+              components: ['cdv', 'cpv', 'cav'],
+              productVerified: true,
+            },
+            {
+              id: 'r1',
+              vaccineName: '瑞比克',
+              vaccinationDate: new Date('2026-06-01T00:00:00.000Z'),
+              kinds: ['rabies'],
+              components: ['rabies'],
+              productVerified: true,
+            },
+            {
+              id: 'l1',
+              vaccineName: '宠必威乐必妥',
+              vaccinationDate: new Date('2024-01-01T00:00:00.000Z'),
+              kinds: ['lepto'],
+              components: ['lepto'],
+              productVerified: true,
+            },
+            {
+              id: 'l2',
+              vaccineName: '宠必威乐必妥',
+              vaccinationDate: new Date('2024-01-21T00:00:00.000Z'),
+              kinds: ['lepto'],
+              components: ['lepto'],
+              productVerified: true,
+            },
+          ],
+          vaccineDecisions: [],
+          antibodyTests: [],
+          vaccineReminderSubscriptions: [],
+        },
+      ]);
+
+      const service = new VaccineReminderService(
+        prisma,
+        customerMessageService,
+        wechatService,
+      );
+      const day1 = await service.runDailyReminders({
+        now: new Date('2026-12-15T01:30:00.000Z'),
+      });
+      const day2 = await service.runDailyReminders({
+        now: new Date('2026-12-16T01:30:00.000Z'),
+      });
+      expect(day1.sentInApp).toBe(1);
+      expect(day2.sentInApp).toBe(0);
+      expect(day2.deduped).toBe(1);
+    });
+
+    it('P2-2：toBeijingDateText 不受服务器本地时区影响，下午 17:00 仍是当天', () => {
+      // 2026-12-15 17:00 北京时间 = 2026-12-15T09:00:00.000Z
+      expect(toBeijingDateText(new Date('2026-12-15T09:00:00.000Z'))).toBe('2026-12-15');
+      // 2026-12-15 23:30 北京时间 = 2026-12-15T15:30:00.000Z
+      expect(toBeijingDateText(new Date('2026-12-15T15:30:00.000Z'))).toBe('2026-12-15');
+      // 2026-12-16 00:30 北京时间 = 2026-12-15T16:30:00.000Z
+      expect(toBeijingDateText(new Date('2026-12-15T16:30:00.000Z'))).toBe('2026-12-16');
     });
   });
 });

@@ -83,6 +83,10 @@ export interface VaccineStep {
     testedAt: string
     nextReviewAt: string
   }
+  /** 最近一次核心抗体检测不合格：这一步是补一针 */
+  titerFail?: {
+    testedAt: string
+  }
   /** 展开时的**依据**（带指南引注的整段，比 hint 长得多） */
   basis?: string
   /** 这一项能不能用抗体检测替代（核心 = true；狂犬/钩端 = false） */

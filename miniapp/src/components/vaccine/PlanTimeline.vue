@@ -24,7 +24,13 @@
       <view class="vk-plan__head">
         <text class="vk-plan__title">{{ showAll ? '完整免疫时间表' : '近期还有安排' }}</text>
         <text v-if="plan.length > 0" class="vk-plan__meta">
-          {{ showAll ? `共 ${plan.length} 项` : `其余 ${otherNearSteps.length} 项` }}
+          {{
+            showAll
+              ? `共 ${plan.length} 项`
+              : allOtherNearSteps.length > otherNearSteps.length
+                ? `近期共 ${allOtherNearSteps.length} 项`
+                : `其余 ${otherNearSteps.length} 项`
+          }}
         </text>
         <text
           v-if="ignoredCount > 0"
@@ -60,7 +66,12 @@
                 :class="{ 'vk-plan__layer--suggest': step.layer === 'SUGGEST' }"
               >{{ layerLabel(step.layer) }}</text>
               <text
-                v-if="step.status !== 'DONE'"
+                v-if="step.status !== 'DONE' && step.titer"
+                class="vk-plan__record"
+                @tap.stop="onAntibody(step)"
+              >去记 ›</text>
+              <text
+                v-else-if="step.status !== 'DONE'"
                 class="vk-plan__record"
                 @tap.stop="onRecord(step)"
               >去记 ›</text>
@@ -127,8 +138,17 @@
         </scroll-view>
 
         <view v-if="detailStep.status !== 'DONE'" class="vk-sheet__acts">
-          <text class="vk-sheet__btn vk-sheet__btn--ghost" @tap="detailStep = null">知道了</text>
-          <text class="vk-sheet__btn vk-sheet__btn--primary" @tap="onRecordFromDetail">去记录这一针</text>
+          <text class="vk-sheet__btn vk-sheet__btn--ghost" @tap="onIgnoreFromDetail">暂不打 / 忽略</text>
+          <text
+            v-if="detailStep.titer"
+            class="vk-sheet__btn vk-sheet__btn--primary"
+            @tap="onAntibodyFromDetail"
+          >去记复查报告</text>
+          <text
+            v-else
+            class="vk-sheet__btn vk-sheet__btn--primary"
+            @tap="onRecordFromDetail"
+          >去记录这一针</text>
         </view>
       </view>
     </view>
@@ -187,6 +207,8 @@ import { todayDateText } from '../../utils/date'
 
 const emit = defineEmits<{
   (event: 'record', step: VaccineStep): void
+  (event: 'antibody', step: VaccineStep): void
+  (event: 'ignore', step: VaccineStep): void
   (event: 'restore', key: string): void
 }>()
 
@@ -215,16 +237,18 @@ const ignoredSheetOpen = ref(false)
 const today = computed(() => todayDateText())
 
 /**
- * 顶部「下一针」之外、未来 60 天内真正还有的近期安排（最多 3 条）。
- * 若为空，则收起态直接压缩为 1 行「完整免疫时间表」轻条，彻底消灭空壳白卡。
+ * 顶部「下一针」之外、未来 60 天内真正还有的全部近期安排；
+ * 首屏收起态最多展示前 3 条，表头如实显示总条数避免误导。
  */
-const otherNearSteps = computed(() => {
+const allOtherNearSteps = computed(() => {
   const all = plan.value
   const others = props.nextKey
     ? all.filter((step) => step.key !== props.nextKey)
     : all
-  return others.filter((step) => isStepNearWindow(step, today.value, 60)).slice(0, 3)
+  return others.filter((step) => isStepNearWindow(step, today.value, 60))
 })
+
+const otherNearSteps = computed(() => allOtherNearSteps.value.slice(0, 3))
 
 const isCompressedBar = computed(() => !showAll.value && otherNearSteps.value.length === 0)
 const canFold = computed(() => plan.value.length > otherNearSteps.value.length)
@@ -246,11 +270,29 @@ function onRecord(step: VaccineStep) {
   emit('record', step)
 }
 
+function onAntibody(step: VaccineStep) {
+  emit('antibody', step)
+}
+
 function onRecordFromDetail() {
   if (!detailStep.value) return
   const target = detailStep.value
   detailStep.value = null
   emit('record', target)
+}
+
+function onAntibodyFromDetail() {
+  if (!detailStep.value) return
+  const target = detailStep.value
+  detailStep.value = null
+  emit('antibody', target)
+}
+
+function onIgnoreFromDetail() {
+  if (!detailStep.value) return
+  const target = detailStep.value
+  detailStep.value = null
+  emit('ignore', target)
 }
 
 function onRestore(key: string) {

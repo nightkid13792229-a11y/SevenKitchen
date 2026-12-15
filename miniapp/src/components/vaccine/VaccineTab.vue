@@ -27,7 +27,7 @@
         :age-weeks="planData?.ageWeeks || 0"
         :ignored-items="ignoredItems"
         :ignored-count="ignoredCount"
-        :records-count="records.length"
+        :records-count="records.length + tests.length"
         :reminder-quota="reminderQuota"
         @record="onRecordStep"
         @record-combo="onRecordCombo"
@@ -103,6 +103,8 @@
         :ignored-items="ignoredItems"
         :ignored-count="ignoredCount"
         @record="onRecordStep"
+        @antibody="onAntibody"
+        @ignore="onIgnore"
         @restore="onRestore"
       />
 

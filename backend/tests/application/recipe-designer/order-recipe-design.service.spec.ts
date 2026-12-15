@@ -225,6 +225,7 @@ describe('OrderRecipeDesignService', () => {
         quantity: 2,
         readyCount: 1,
         orderStatus: 'IN_PROGRESS',
+        isSelfUse: false,
         openAftersaleId: null,
         slots: [
           {

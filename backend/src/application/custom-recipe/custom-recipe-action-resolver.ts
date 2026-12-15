@@ -182,7 +182,7 @@ export function resolveCustomerActions(
       /**
        * 已付款的单按钮上就写「取消并退款」；内部自用单为 0 元单，不涉及退款。
        */
-      label: unpaid || isSelfUse ? '取消订单' : '取消并退款',
+      label: isSelfUse ? '取消订单' : unpaid ? '取消订单' : '取消并退款',
       enabled: true,
       confirmText: unpaid
         ? '取消后这张定制单就没了，要重新下单才能再约。确定取消吗？'

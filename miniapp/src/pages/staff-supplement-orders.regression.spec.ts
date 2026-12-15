@@ -291,4 +291,13 @@ describe('补剂发货 · 共用发货抽屉', () => {
     expect(shipSubmitSource).toContain('/admin/orders/${orderId}/ship')
     expect(shipSubmitSource).toContain('/staff/shipping/orders/${orderId}/wechat-shipping-upload')
   })
+
+  it('Task 7: 补剂详情页仅管理员可见确认收款与取消，支持线下收款渠道选择、PAID 取消与退款中禁止发货', () => {
+    expect(detailSource).toContain('AdminCancelOrderDrawer')
+    expect(detailSource).toContain('isAdminUser')
+    expect(detailSource).toContain('AccountPicker')
+    expect(detailSource).toContain('getCancelPreview')
+    expect(detailSource).toContain('OFFLINE_WECHAT')
+    expect(detailSource).toContain('退款处理中')
+  })
 })

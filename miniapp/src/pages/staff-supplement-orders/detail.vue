@@ -170,13 +170,18 @@
         </view>
       </view>
 
+      <!-- 退款处理中硬锁提示 -->
+      <view v-if="isRefundProcessing" class="card refund-processing-banner">
+        <text class="refund-processing-text">退款处理中 · 到账后自动取消（期间禁止发货）</text>
+      </view>
+
       <!-- 操作 -->
       <view class="action-bar">
         <button
-          v-if="order.status === 'PENDING_PAYMENT'"
+          v-if="isAdminUser && order.status === 'PENDING_PAYMENT'"
           class="primary-btn"
           :disabled="submitting"
-          @tap="handleConfirmPayment"
+          @tap="openConfirmPaymentDrawer"
         >
           确认收款
         </button>
@@ -192,10 +197,10 @@
         <button
           v-if="canShip"
           class="primary-btn"
-          :disabled="submitting"
+          :disabled="submitting || isRefundProcessing"
           @tap="handleShip"
         >
-          发货
+          {{ isRefundProcessing ? '退款处理中禁止发货' : '发货' }}
         </button>
 
         <button
@@ -207,15 +212,67 @@
         </button>
 
         <button
-          v-if="order.status === 'PENDING_PAYMENT'"
-          class="secondary-btn"
+          v-if="isAdminUser && canAdminCancel && !isRefundProcessing"
+          class="danger-cancel-btn"
           :disabled="submitting"
-          @tap="handleCancel"
+          @tap="openCancelDrawer"
         >
-          取消订单
+          {{ cancelButtonLabel }}
         </button>
+
+        <view
+          v-if="isAdminUser && !canAdminCancel && cancelLockNotice"
+          class="lock-notice-box"
+        >
+          <text class="lock-notice-text">{{ cancelLockNotice }}</text>
+        </view>
       </view>
     </template>
+
+    <!-- 线下确认收款抽屉（2026-12-15 4A：选择线下收款渠道与收款账户） -->
+    <view v-if="confirmPayVisible" class="modal-mask" @tap="closeConfirmPaymentDrawer">
+      <view class="modal-panel" @tap.stop>
+        <view class="modal-title">确认线下收款</view>
+        <text class="form-label">收款渠道</text>
+        <view class="channel-chips">
+          <text
+            v-for="opt in OFFLINE_PAY_CHANNEL_OPTIONS"
+            :key="opt.value"
+            class="channel-chip"
+            :class="{ 'channel-chip--on': confirmPayMethod === opt.value }"
+            @tap="selectConfirmPayMethod(opt.value)"
+          >
+            {{ opt.label }}
+          </text>
+        </view>
+        <text class="form-label">收款账户</text>
+        <AccountPicker v-model="confirmPayAccount" />
+        <text class="form-label">流水号 / 备注（选填）</text>
+        <input
+          v-model="confirmPayTxId"
+          class="form-input"
+          placeholder="可留空"
+          :maxlength="64"
+        />
+        <button class="primary-btn" :disabled="submitting" @tap="submitConfirmPayment">
+          {{ submitting ? '提交中…' : '确认收款' }}
+        </button>
+        <button class="secondary-btn" :disabled="submitting" @tap="closeConfirmPaymentDrawer">
+          取消
+        </button>
+      </view>
+    </view>
+
+    <!-- 统一防误操作取消订单抽屉 -->
+    <AdminCancelOrderDrawer
+      v-if="order"
+      :visible="cancelDrawerVisible"
+      :preview="cancelPreview"
+      :order-meta="cancelOrderMeta"
+      :submitting="submitting"
+      @close="cancelDrawerVisible = false"
+      @confirm="submitCancelOrder"
+    />
 
     <!-- 发货抽屉（2026-11-11）：和鲜食单、订单中心共用同一份组件，
          补剂只是接口与地址来源不同，表单和存根核对完全一致 -->
@@ -323,6 +380,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import StaffShipDrawer from '../../components/shipping/StaffShipDrawer.vue'
+import AdminCancelOrderDrawer, {
+  type AdminCancelConfirmPayload,
+  type AdminCancelPreview,
+} from '../../components/order/AdminCancelOrderDrawer.vue'
+import AccountPicker from '../../components/finance/AccountPicker.vue'
+import { getLastAccount } from '../../utils/finance-account'
 import { updateSupplementShippingAddress } from '../../api/waybillReceipt'
 import { onLoad } from '@dcloudio/uni-app'
 import {
@@ -354,6 +417,21 @@ function getStoredUser(): { role?: string } | null {
   return stored || null
 }
 const isAdmin = computed(() => getStoredUser()?.role === 'ADMIN')
+const isAdminUser = isAdmin
+
+const OFFLINE_PAY_CHANNEL_OPTIONS = [
+  { value: 'OFFLINE_WECHAT', label: '线下微信转账', defaultAccount: 'PERSONAL_WECHAT' },
+  { value: 'OFFLINE_ALIPAY', label: '线下支付宝', defaultAccount: 'PERSONAL_ALIPAY' },
+  { value: 'OTHER', label: '其他线下收款', defaultAccount: 'PERSONAL_WECHAT' },
+] as const
+
+const confirmPayVisible = ref(false)
+const confirmPayMethod = ref<'OFFLINE_WECHAT' | 'OFFLINE_ALIPAY' | 'OTHER'>('OFFLINE_WECHAT')
+const confirmPayAccount = ref<string>('PERSONAL_WECHAT')
+const confirmPayTxId = ref('')
+
+const cancelDrawerVisible = ref(false)
+const cancelPreview = ref<AdminCancelPreview | null>(null)
 
 /** 售后处理弹窗状态 */
 const resolveVisible = ref(false)
@@ -562,6 +640,51 @@ const openAftersaleLabel = computed(() => {
   return current.requestType === 'REFUND' ? '退款中' : '售后中'
 })
 
+const isRefundProcessing = computed(() => {
+  if (cancelPreview.value?.hasPendingRefund) return true
+  const rs = String(order.value?.refundStatus || '').toUpperCase()
+  if (rs === 'PENDING' || rs === 'PROCESSING') return true
+  return (order.value?.aftersaleCases || []).some(
+    (c) =>
+      c.requestType === 'REFUND' &&
+      ['PENDING', 'PROCESSING'].includes(c.status),
+  )
+})
+
+const canAdminCancel = computed(() => {
+  if (!isAdminUser.value || !order.value) return false
+  if (cancelPreview.value) return cancelPreview.value.cancellable
+  return ['PENDING_PAYMENT', 'PAID'].includes(order.value.status)
+})
+
+const cancelButtonLabel = computed(() => {
+  const s = cancelPreview.value?.scenario
+  if (s === 'WECHAT_REFUND' || s === 'OFFLINE_REFUND') {
+    return '取消订单（联动退款）'
+  }
+  return '取消订单'
+})
+
+const cancelLockNotice = computed(() => {
+  if (!order.value || order.value.status === 'CANCELLED') return ''
+  if (cancelPreview.value?.lockReason) return cancelPreview.value.lockReason
+  if (['PACKING', 'PACKED'].includes(order.value.status)) {
+    return '订单已进入分装或已分装待发货，不可直接取消；如需退款请走售后。'
+  }
+  if (['SHIPPED', 'COMPLETED'].includes(order.value.status)) {
+    return '订单已发货或已完成，不可直接取消；如需退款请走售后。'
+  }
+  return ''
+})
+
+const cancelOrderMeta = computed(() => ({
+  orderNo: order.value?.orderNo || '',
+  typeLabel: '补剂订单',
+  customerName: order.value?.receiverName || '顾客',
+  dogName: order.value?.dogName || '',
+  statusLabel: order.value ? statusText(order.value.status) : '',
+}))
+
 const fullAddress = computed(() => {
   if (!order.value) return '—'
   return [order.value.receiverRegion, order.value.receiverDetail].filter(Boolean).join(' ') || '—'
@@ -584,6 +707,9 @@ async function fetchOrder() {
     const res = await staffSupplementOrderApi.detail(orderId.value)
     if (res.code === 0 && res.data) {
       order.value = res.data
+      if (isAdminUser.value) {
+        void loadCancelPreview()
+      }
     } else {
       uni.showToast({ title: res.message || '加载失败', icon: 'none' })
     }
@@ -595,29 +721,61 @@ async function fetchOrder() {
   }
 }
 
-function handleConfirmPayment() {
-  uni.showModal({
-    title: '确认收款',
-    content: '确认已收到这笔款项？确认后订单进入待发货。',
-    success: async (res) => {
-      if (!res.confirm) return
-      submitting.value = true
-      try {
-        const response = await staffSupplementOrderApi.confirmPayment(orderId.value)
-        if (response.code === 0) {
-          uni.showToast({ title: '已确认收款', icon: 'success' })
-          await fetchOrder()
-        } else {
-          uni.showToast({ title: response.message || '操作失败', icon: 'none' })
-        }
-      } catch (error) {
-        console.error('[SupplementOrderDetail] 确认收款失败:', error)
-        uni.showToast({ title: '操作失败', icon: 'none' })
-      } finally {
-        submitting.value = false
-      }
-    },
-  })
+async function loadCancelPreview() {
+  if (!orderId.value || !isAdminUser.value) return
+  try {
+    const res = await staffSupplementOrderApi.getCancelPreview(orderId.value)
+    cancelPreview.value = res.code === 0 && res.data ? res.data : null
+  } catch {
+    cancelPreview.value = null
+  }
+}
+
+function openConfirmPaymentDrawer() {
+  if (!isAdminUser.value) return
+  confirmPayMethod.value = 'OFFLINE_WECHAT'
+  confirmPayAccount.value = getLastAccount() || 'PERSONAL_WECHAT'
+  confirmPayTxId.value = ''
+  confirmPayVisible.value = true
+}
+
+function closeConfirmPaymentDrawer() {
+  if (submitting.value) return
+  confirmPayVisible.value = false
+}
+
+function selectConfirmPayMethod(
+  method: 'OFFLINE_WECHAT' | 'OFFLINE_ALIPAY' | 'OTHER',
+) {
+  confirmPayMethod.value = method
+  confirmPayAccount.value =
+    method === 'OFFLINE_ALIPAY' ? 'PERSONAL_ALIPAY' : 'PERSONAL_WECHAT'
+}
+
+async function submitConfirmPayment() {
+  if (submitting.value || !orderId.value) return
+  submitting.value = true
+  try {
+    const response = await staffSupplementOrderApi.confirmPayment(orderId.value, {
+      paymentMethod: confirmPayMethod.value,
+      payerAccount: confirmPayAccount.value,
+      ...(confirmPayTxId.value.trim()
+        ? { transactionId: confirmPayTxId.value.trim() }
+        : {}),
+    })
+    if (response.code === 0) {
+      confirmPayVisible.value = false
+      uni.showToast({ title: '已确认收款', icon: 'success' })
+      await fetchOrder()
+    } else {
+      uni.showToast({ title: response.message || '操作失败', icon: 'none' })
+    }
+  } catch (error) {
+    console.error('[SupplementOrderDetail] 确认收款失败:', error)
+    uni.showToast({ title: '操作失败', icon: 'none' })
+  } finally {
+    submitting.value = false
+  }
 }
 
 function openResolve(
@@ -703,29 +861,47 @@ async function onShipped() {
   await fetchOrder()
 }
 
-function handleCancel() {
-  uni.showModal({
-    title: '取消订单',
-    content: '确认取消这张补剂订单？',
-    success: async (res) => {
-      if (!res.confirm) return
-      submitting.value = true
-      try {
-        const response = await staffSupplementOrderApi.cancel(orderId.value)
-        if (response.code === 0) {
-          uni.showToast({ title: '已取消', icon: 'success' })
-          await fetchOrder()
-        } else {
-          uni.showToast({ title: response.message || '取消失败', icon: 'none' })
-        }
-      } catch (error) {
-        console.error('[SupplementOrderDetail] 取消失败:', error)
-        uni.showToast({ title: '取消失败', icon: 'none' })
-      } finally {
-        submitting.value = false
-      }
-    },
-  })
+async function openCancelDrawer() {
+  if (!isAdminUser.value || !orderId.value) return
+  await loadCancelPreview()
+  if (!cancelPreview.value?.cancellable) {
+    uni.showToast({
+      title:
+        cancelPreview.value?.blockReason ||
+        cancelPreview.value?.lockReason ||
+        '当前订单不可取消',
+      icon: 'none',
+    })
+    return
+  }
+  cancelDrawerVisible.value = true
+}
+
+async function submitCancelOrder(payload: AdminCancelConfirmPayload) {
+  if (submitting.value || !orderId.value) return
+  submitting.value = true
+  try {
+    const response = await staffSupplementOrderApi.cancel(orderId.value, payload)
+    if (response.code === 0 && response.data) {
+      cancelDrawerVisible.value = false
+      uni.showToast({
+        title:
+          response.data.outcome === 'REFUND_PROCESSING'
+            ? '已提交微信退款，到账后订单将自动取消'
+            : response.data.message || '订单已取消',
+        icon: 'none',
+        duration: 2800,
+      })
+      await fetchOrder()
+    } else {
+      uni.showToast({ title: response.message || '取消失败', icon: 'none' })
+    }
+  } catch (error: any) {
+    console.error('[SupplementOrderDetail] 取消失败:', error)
+    uni.showToast({ title: error?.message || '取消失败', icon: 'none' })
+  } finally {
+    submitting.value = false
+  }
 }
 
 function goToLabels() {
@@ -1175,4 +1351,59 @@ onLoad((options) => {
 /* 省 / 市 / 区 三个短输入并排 */
 .region-row { display: flex; gap: 10rpx; }
 .region-input { flex: 1; min-width: 0; }
+
+.refund-processing-banner {
+  background: #fef8ec;
+  border: 1rpx solid #f3d59b;
+}
+.refund-processing-text {
+  font-size: 25rpx;
+  color: #9a5b13;
+  font-weight: 600;
+}
+.danger-cancel-btn {
+  margin-top: 20rpx;
+  height: 88rpx;
+  line-height: 88rpx;
+  border-radius: 12rpx;
+  background: #fdf2f2;
+  color: #c93a32;
+  border: 1rpx solid #f5c2c0;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+.lock-notice-box {
+  margin-top: 20rpx;
+  padding: 18rpx 22rpx;
+  border-radius: 12rpx;
+  background: #f5f6f2;
+}
+.lock-notice-text {
+  font-size: 23rpx;
+  color: #7c7a70;
+  line-height: 1.5;
+}
+.channel-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-bottom: 12rpx;
+}
+.channel-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 68rpx;
+  padding: 0 22rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  color: #3c3b34;
+  background: #f5f6f0;
+  border: 1rpx solid #dcdfd2;
+}
+.channel-chip--on {
+  background: #1e3a2f;
+  border-color: #1e3a2f;
+  color: #fbfcf7;
+  font-weight: 600;
+}
 </style>

@@ -250,11 +250,26 @@ export const staffSupplementOrderApi = {
     });
   },
 
-  confirmPayment(orderId: string, transactionId?: string) {
+  confirmPayment(
+    orderId: string,
+    payload?:
+      | string
+      | {
+          transactionId?: string;
+          paymentMethod?: 'OFFLINE_WECHAT' | 'OFFLINE_ALIPAY' | 'OTHER';
+          payerAccount?: string;
+        },
+  ) {
+    const data =
+      typeof payload === 'string'
+        ? payload
+          ? { transactionId: payload }
+          : {}
+        : payload || {};
     return request<StaffSupplementOrder>({
       url: `/admin/supplement-shop/orders/${orderId}/confirm-payment`,
       method: 'POST',
-      data: transactionId ? { transactionId } : {},
+      data,
     });
   },
 
@@ -288,11 +303,57 @@ export const staffSupplementOrderApi = {
     });
   },
 
-  cancel(orderId: string, reason?: string) {
-    return request<StaffSupplementOrder>({
+  getCancelPreview(orderId: string) {
+    return request<{
+      cancellable: boolean;
+      lockReason: string | null;
+      scenario:
+        | 'NO_REFUND'
+        | 'WECHAT_REFUND'
+        | 'ALREADY_REFUNDED'
+        | 'OFFLINE_REFUND'
+        | 'BLOCKED';
+      paidAmount: number;
+      refundedAmount: number;
+      remainingRefundAmount: number;
+      hasPendingRefund: boolean;
+      blockReason: string | null;
+      defaultRefundMethod: string | null;
+      defaultPayerAccount: string | null;
+    }>({
+      url: `/admin/supplement-shop/orders/${orderId}/cancel-preview`,
+      method: 'GET',
+      quiet: true,
+      suppressErrorToast: true,
+    });
+  },
+
+  cancel(
+    orderId: string,
+    payload?:
+      | string
+      | {
+          reason: string;
+          offlineRefundMethod?: string;
+          offlineRefundPayerAccount?: string;
+        },
+  ) {
+    const data =
+      typeof payload === 'string'
+        ? payload
+          ? { reason: payload }
+          : {}
+        : payload || {};
+    return request<{
+      orderId: string;
+      outcome: 'CANCELLED' | 'REFUND_PROCESSING';
+      status: string;
+      refundedAmount: number;
+      message: string;
+    }>({
       url: `/admin/supplement-shop/orders/${orderId}/cancel`,
       method: 'POST',
-      data: reason ? { reason } : {},
+      data,
     });
   },
 

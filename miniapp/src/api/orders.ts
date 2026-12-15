@@ -594,11 +594,7 @@ export function retryWechatRefund(
   amount: number,
   reason: string,
   /**
-   * 退满整单时顺手停单（2026-12-04）。
-   *
-   * 退款只写退款流水、不改订单状态：老板把 ¥938.59 全退之后，
-   * 单子还停在「采购中」，当天照样排产。勾了这个开关，后端在钱退满
-   * 且还没发货时才会把订单取消。
+   * 退满整单时顺手停单（2026-12-04，2026-12-15 收口至可取消 PAID 阶段）。
    */
   cancelOrder = false,
 ) {
@@ -610,6 +606,58 @@ export function retryWechatRefund(
       reason,
       ...(cancelOrder ? { cancelOrder: true } : {}),
     },
+  });
+}
+
+export interface AdminOrderCancelPreview {
+  cancellable: boolean;
+  lockReason: string | null;
+  scenario:
+    | 'NO_REFUND'
+    | 'WECHAT_REFUND'
+    | 'ALREADY_REFUNDED'
+    | 'OFFLINE_REFUND'
+    | 'BLOCKED';
+  paidAmount: number;
+  refundedAmount: number;
+  remainingRefundAmount: number;
+  hasPendingRefund: boolean;
+  blockReason: string | null;
+  defaultRefundMethod: string | null;
+  defaultPayerAccount: string | null;
+}
+
+export interface AdminCancelOrderPayload {
+  reason: string;
+  offlineRefundMethod?: 'WECHAT' | 'ALIPAY' | 'BANK' | 'CASH' | 'OTHER';
+  offlineRefundPayerAccount?: string;
+}
+
+export interface AdminCancelOrderResult {
+  orderId: string;
+  outcome: 'CANCELLED' | 'REFUND_PROCESSING';
+  status: string;
+  refundedAmount: number;
+  message: string;
+}
+
+export function getAdminOrderCancelPreview(orderId: string) {
+  return request<AdminOrderCancelPreview>({
+    url: `/admin/orders/${orderId}/cancel-preview`,
+    method: 'GET',
+    quiet: true,
+    suppressErrorToast: true,
+  });
+}
+
+export function adminCancelOrder(
+  orderId: string,
+  payload: AdminCancelOrderPayload,
+) {
+  return request<AdminCancelOrderResult>({
+    url: `/admin/orders/${orderId}/cancel`,
+    method: 'POST',
+    data: payload,
   });
 }
 

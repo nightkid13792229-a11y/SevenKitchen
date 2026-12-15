@@ -574,10 +574,11 @@ describe('staff order detail · 退款与停单', () => {
     );
   });
 
-  it('停单开关只在「钱退满 + 还没发出去」时出现，已发货的单不给假开关', () => {
-    expect(detailSource).toContain(
+  it('停单开关只在「可取消 PAID 阶段」出现，进入采购/生产/急冻/已发货后不给停单开关（1A）', () => {
+    expect(detailSource).not.toContain(
       "!['PAID', 'PURCHASING', 'IN_PRODUCTION', 'FREEZING', 'AFTERSALE'].includes(",
     );
+    expect(detailSource).toContain('isLockedFreshFoodStage');
   });
 
   it('顶栏「已退款」只在整单退满时出现，退差价不再冒充整单退款', () => {
@@ -591,5 +592,34 @@ describe('staff order detail · 退款与停单', () => {
     expect(detailSource).toContain('!isAftersale && totalRefundedAmount > 0');
     expect(detailSource).toContain('已全额退回');
     expect(detailSource).toContain('部分退回');
+  });
+
+  it('Task 7: 补回「切换狗狗」按钮（未发货/未完成/未取消前调用 openDogSwitcher）', () => {
+    expect(detailSource).toContain('canSwitchDog');
+    expect(detailSource).toContain('切换狗狗');
+    expect(detailSource).toContain('@tap="openDogSwitcher"');
+  });
+
+  it('Task 7: 鲜食详情页接入 AdminCancelOrderDrawer，仅管理员可见，并按 1A 提示锁死阶段仅支持退差价', () => {
+    expect(detailSource).toContain('AdminCancelOrderDrawer');
+    expect(detailSource).toContain('getAdminOrderCancelPreview');
+    expect(detailSource).toContain('adminCancelOrder');
+    expect(detailSource).toContain('isAdminUser');
+    expect(detailSource).toContain('仅支持退差价');
+  });
+
+  it('Task 7: AdminCancelOrderDrawer 实现老板方案 A（核对卡片 + 4 个快捷词 + 线下退款只读全额 + 勾选锁）', () => {
+    const drawerSource = readFileSync(
+      resolve(__dirname, '../components/order/AdminCancelOrderDrawer.vue'),
+      'utf8',
+    );
+    expect(drawerSource).toContain('下错狗狗');
+    expect(drawerSource).toContain('顾客改主意');
+    expect(drawerSource).toContain('测试 / 自用单');
+    expect(drawerSource).toContain('信息填错重下');
+    expect(drawerSource).toContain('我已核对订单与狗狗信息');
+    expect(drawerSource).toContain('AccountPicker');
+    expect(drawerSource).toContain('OFFLINE_REFUND');
+    expect(drawerSource).toContain('WECHAT_REFUND');
   });
 });

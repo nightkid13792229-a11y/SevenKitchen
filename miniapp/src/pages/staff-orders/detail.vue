@@ -204,6 +204,13 @@
             </view>
             <view class="product-for">
               <text>{{ dogLine }}</text>
+              <text
+                v-if="canSwitchDog"
+                class="dog-switch-link"
+                @tap="openDogSwitcher"
+              >
+                切换狗狗 ›
+              </text>
             </view>
             <view class="specs">
               <text class="spec">{{ formatPackagePlan(firstOrderItem) }}</text>
@@ -563,11 +570,38 @@
         </button>
       </view>
 
-      <!-- 危险操作：退款不该跟日常动作并排 -->
+      <!-- 危险操作：管理员取消订单 / 退款不该跟日常动作并排 -->
+      <view v-if="isAdminUser && order && order.status !== 'CANCELLED'" class="admin-danger-card">
+        <view v-if="isOrderRefundProcessing" class="refund-processing-notice">
+          <text>退款处理中 · 到账后自动取消</text>
+        </view>
+        <button
+          v-else-if="canAdminCancelOrder"
+          class="admin-cancel-btn"
+          :disabled="cancellingOrder"
+          @tap="openAdminCancelDrawer"
+        >
+          {{ cancelButtonLabel }}
+        </button>
+        <view v-else-if="cancelLockNotice" class="cancel-lock-notice">
+          <text>{{ cancelLockNotice }}</text>
+        </view>
+      </view>
+
       <view v-if="canAdminRefund && primaryAction?.key !== 'refund'" class="danger-zone">
         <text class="danger-btn" @tap="adminRefundOrder">退款 / 退差价</text>
       </view>
     </view>
+
+    <AdminCancelOrderDrawer
+      v-if="order"
+      :visible="cancelDrawerVisible"
+      :preview="cancelPreview"
+      :order-meta="cancelOrderMeta"
+      :submitting="cancellingOrder"
+      @close="cancelDrawerVisible = false"
+      @confirm="submitAdminCancelOrder"
+    />
 
     <!-- 错误状态 -->
     <view v-else class="error-state">
@@ -772,7 +806,12 @@
           <text class="form-label">退款原因</text>
           <textarea class="form-textarea" v-model="refundReason" placeholder="例如退差价、退货退款、客服协商退款" />
         </view>
-        <text class="address-lock-hint">确认后会调用微信原路退款；金额小于订单实付时即为退差价。</text>
+        <text v-if="isLockedFreshFoodStage" class="address-lock-hint">
+          进入采购后仅支持退差价（部分退款，累计已退须严格小于实付）；整单全额退款停单请走售后审批。
+        </text>
+        <text v-else class="address-lock-hint">
+          确认后会调用微信原路退款；金额小于订单实付时即为退差价。
+        </text>
         <!-- 全额退款停单（2026-12-04）：钱退满还让单子继续做，等于白做一单 -->
         <view v-if="refundStopsOrderAvailable" class="stop-order-row" @tap="cancelOrderOnRefund = !cancelOrderOnRefund">
           <text class="stop-order-check" :class="{ on: cancelOrderOnRefund }"></text>
@@ -805,7 +844,13 @@
             type="digit"
             placeholder="请输入本次退款金额"
           />
-          <text class="address-lock-hint">最多还能退 ¥{{ formatAmount(offlineRefundRemaining) }}</text>
+          <text class="address-lock-hint">
+            {{
+              isLockedFreshFoodStage
+                ? `进入采购后仅支持退差价（须严格小于 ¥${formatAmount(offlineRefundRemaining)}）；整单停单请走售后审批`
+                : `最多还能退 ¥${formatAmount(offlineRefundRemaining)}`
+            }}
+          </text>
         </view>
         <view class="form-item">
           <text class="form-label">退款日期</text>
@@ -920,10 +965,12 @@ import { resolveLatestRecipeId } from '../../utils/order-recipe-link'
 import { onShareAppMessage } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
 import {
+  adminCancelOrder,
   bindOrderCustomerAddress as bindExistingOrderAddress,
   confirmOfflinePayment,
   createOrderCustomerAddress,
   createOrderSettlementAdjustment,
+  getAdminOrderCancelPreview,
   getAdminOrderFinancialSummary,
   listOrderCustomerDogs,
   listOrderCustomerAddresses,
@@ -937,6 +984,8 @@ import {
   updateOrderProductionDate,
   updateOrderSettlementAdjustmentStatus,
   updateStaffCustomerServiceAmount,
+  type AdminCancelOrderPayload,
+  type AdminOrderCancelPreview,
   type CustomerOrderFinancialSummary,
   type OrderOfflineRefund,
   type OrderOfflineRefundMethod,
@@ -944,6 +993,7 @@ import {
   type StaffOrderAddress,
   type StaffOrderDog,
 } from '../../api/orders'
+import AdminCancelOrderDrawer from '../../components/order/AdminCancelOrderDrawer.vue'
 import {
   formatShanghaiDateOnly,
   formatShortDateTime,
@@ -1464,22 +1514,83 @@ const fullyRefunded = computed(() => {
   return total > 0 && totalRefundedAmount.value + 0.005 >= total
 })
 
+/** 未发货 / 未完成 / 未取消前允许切换绑定狗狗（2026-12-15 恢复入口） */
+const canSwitchDog = computed(() => {
+  const status = order.value?.status
+  return Boolean(status && !['SHIPPED', 'COMPLETED', 'CANCELLED'].includes(status))
+})
+
+/** 普通鲜食进入采购/生产/急冻后锁死红线（1A） */
+const isLockedFreshFoodStage = computed(() => {
+  const o = order.value
+  if (!o) return false
+  const isFreshFood = !o.type || o.type === 'FRESH_FOOD'
+  return (
+    isFreshFood &&
+    ['PURCHASING', 'IN_PRODUCTION', 'FREEZING'].includes(o.status)
+  )
+})
+
+/** 管理员取消订单预检与抽屉状态（2026-12-15） */
+const cancelPreview = ref<AdminOrderCancelPreview | null>(null)
+const cancelDrawerVisible = ref(false)
+const cancellingOrder = ref(false)
+
+const isOrderRefundProcessing = computed(() => {
+  if (cancelPreview.value?.hasPendingRefund) return true
+  const status = String(order.value?.refundStatus?.status || '').toUpperCase()
+  return status === 'PENDING' || status === 'PROCESSING'
+})
+
+const canAdminCancelOrder = computed(() => {
+  if (!isAdminUser.value || !order.value) return false
+  if (isOrderRefundProcessing.value) return false
+  if (cancelPreview.value) return cancelPreview.value.cancellable
+  return ['PENDING_PAYMENT', 'PAID'].includes(order.value.status)
+})
+
+const cancelButtonLabel = computed(() => {
+  const scenario = cancelPreview.value?.scenario
+  if (scenario === 'WECHAT_REFUND' || scenario === 'OFFLINE_REFUND') {
+    return '取消订单（联动退款）'
+  }
+  return '取消订单'
+})
+
+const cancelLockNotice = computed(() => {
+  if (!isAdminUser.value || !order.value) return ''
+  if (cancelPreview.value?.lockReason) return cancelPreview.value.lockReason
+  if (cancelPreview.value?.blockReason) return cancelPreview.value.blockReason
+  if (isLockedFreshFoodStage.value) {
+    return '已进入采购/生产流程，不可直接取消；如需退差价请使用退款功能，整单停单请走售后审批。'
+  }
+  if (['SHIPPED', 'COMPLETED'].includes(order.value.status)) {
+    return '订单已发货或已完成，不可直接取消；如需退款请走售后或退款登记。'
+  }
+  return ''
+})
+
+const cancelOrderMeta = computed(() => ({
+  orderNo: displayOrderNo.value || order.value?.orderNo || order.value?.id || '',
+  typeLabel: order.value?.type === 'TASTING_PACK' ? '鲜食 · 试吃装' : '鲜食订单',
+  customerName:
+    order.value?.customer?.nickname ||
+    order.value?.shippingAddressSnapshot?.recipientName ||
+    '顾客',
+  dogName: dogLine.value || '',
+  statusLabel: order.value?.status || '',
+}))
+
 /**
  * 这次退款会不会退满整单（决定退款弹窗里要不要给「同时停单」）。
- *
- * 只看还没发出去的状态：已发货 / 已完成 / 已取消的钱退了也停不了单，
- * 给了开关只会误导（点了也不生效）。
+ * 2026-12-15 收口（1A）：仅对可取消的 PAID 状态开放，采购/生产/急冻已锁死不给停单开关。
  */
 const refundStopsOrderAvailable = computed(() => {
   const o = order.value
   if (!o) return false
-  if (
-    !['PAID', 'PURCHASING', 'IN_PRODUCTION', 'FREEZING', 'AFTERSALE'].includes(
-      o.status,
-    )
-  ) {
-    return false
-  }
+  if (isLockedFreshFoodStage.value) return false
+  if (o.status !== 'PAID') return false
+  if (cancelPreview.value && !cancelPreview.value.cancellable) return false
   const amount = Math.round(toNumber(refundAmountDraft.value) * 100) / 100
   const total = toNumber(o.amountTotal ?? o.totalAmount)
   return amount > 0 && amount + 0.005 >= total
@@ -1873,6 +1984,7 @@ async function loadOrderDetail() {
       void loadOrderFinancialSummary()
       void loadShipment()
       if (canRegisterOfflineRefund.value) await loadOfflineRefunds()
+      if (isAdminUser.value) void loadCancelPreview()
     }
   } catch (error: any) {
     console.error('[OrderDetail] Load error:', error)
@@ -1924,6 +2036,58 @@ async function loadOfflineRefunds() {
   }
 }
 
+async function loadCancelPreview() {
+  if (!orderId.value || !isAdminUser.value) return
+  try {
+    const res = await getAdminOrderCancelPreview(orderId.value)
+    cancelPreview.value = res.code === 0 && res.data ? res.data : null
+  } catch {
+    cancelPreview.value = null
+  }
+}
+
+async function openAdminCancelDrawer() {
+  if (!orderId.value || !isAdminUser.value) return
+  await loadCancelPreview()
+  if (!cancelPreview.value?.cancellable) {
+    uni.showToast({
+      title:
+        cancelPreview.value?.blockReason ||
+        cancelPreview.value?.lockReason ||
+        '当前订单不可取消',
+      icon: 'none',
+    })
+    return
+  }
+  cancelDrawerVisible.value = true
+}
+
+async function submitAdminCancelOrder(payload: AdminCancelOrderPayload) {
+  if (!orderId.value || cancellingOrder.value) return
+  cancellingOrder.value = true
+  try {
+    const res = await adminCancelOrder(orderId.value, payload)
+    if (res.code === 0 && res.data) {
+      cancelDrawerVisible.value = false
+      uni.showToast({
+        title:
+          res.data.outcome === 'REFUND_PROCESSING'
+            ? '已提交微信退款，到账后订单将自动取消'
+            : res.data.message || '订单已取消',
+        icon: 'none',
+        duration: 2800,
+      })
+      await loadOrderDetail()
+    } else {
+      uni.showToast({ title: res.message || '取消失败', icon: 'none' })
+    }
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '取消失败', icon: 'none' })
+  } finally {
+    cancellingOrder.value = false
+  }
+}
+
 async function openOfflineRefundPanel() {
   // 先把最新的「已登记合计」拉回来，再算默认金额：不能用上一屏的旧数，
   // 否则刚退完一笔再打开，默认金额会多出已经退掉的那部分
@@ -1967,6 +2131,17 @@ async function submitOfflineRefund() {
   )
   if (!amountCheck.ok) {
     uni.showToast({ title: amountCheck.message, icon: 'none' })
+    return
+  }
+  if (
+    isLockedFreshFoodStage.value &&
+    amountCheck.amount + 0.005 >= offlineRefundRemaining.value
+  ) {
+    uni.showToast({
+      title: '进入采购后仅支持退差价（部分退款）；整单停单请走售后审批',
+      icon: 'none',
+      duration: 2800,
+    })
     return
   }
   const dateCheck = validateOfflineRefundDate(
@@ -3061,6 +3236,17 @@ async function saveRefundAdjustment() {
     uni.showToast({
       title: '退款金额不能超过订单金额',
       icon: 'none',
+    })
+    return
+  }
+  if (
+    isLockedFreshFoodStage.value &&
+    totalRefundedAmount.value + refundAmount + 0.005 >= orderAmount
+  ) {
+    uni.showToast({
+      title: '进入采购后仅支持退差价（部分退款）；整单停单请走售后审批',
+      icon: 'none',
+      duration: 2800,
     })
     return
   }
@@ -4377,4 +4563,45 @@ async function saveAddressForm() {
 /* 存根块下面的改地址入口（2026-11-10）：小字靠右，不抢主流程 */
 .addr-link-row { display: flex; justify-content: flex-end; margin: -8rpx 0 12rpx; }
 .addr-link { font-size: 23rpx; color: #2b5040; }
+.dog-switch-link {
+  margin-left: 16rpx;
+  color: #2b5040;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+.admin-danger-card {
+  margin: 16rpx 24rpx 8rpx;
+}
+
+.admin-cancel-btn {
+  width: 100%;
+  height: 84rpx;
+  line-height: 84rpx;
+  border-radius: 16rpx;
+  background: #fdf2f2;
+  color: #c93a32;
+  border: 1rpx solid #f5c2c0;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.refund-processing-notice {
+  padding: 20rpx 24rpx;
+  border-radius: 16rpx;
+  background: #fef8ec;
+  border: 1rpx solid #f3d59b;
+  color: #9a5b13;
+  font-size: 25rpx;
+  text-align: center;
+}
+
+.cancel-lock-notice {
+  padding: 18rpx 22rpx;
+  border-radius: 14rpx;
+  background: #f5f6f2;
+  color: #7c7a70;
+  font-size: 23rpx;
+  line-height: 1.5;
+}
 </style>

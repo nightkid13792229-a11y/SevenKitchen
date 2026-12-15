@@ -527,8 +527,8 @@
         <div class="action-buttons">
           <!-- PENDING_PAYMENT状态：管理员确认收款或取消订单 -->
           <template v-if="order.status === OrderStatusEnum.PENDING_PAYMENT">
-            <el-button type="success" @click="handleConfirmPayment">确认收款</el-button>
-            <el-button type="danger" @click="handleCancelOrder">取消订单</el-button>
+            <el-button v-if="isAdmin" type="success" @click="handleConfirmPayment">确认收款</el-button>
+            <el-button v-if="isAdmin" type="danger" @click="handleCancelOrder">取消订单</el-button>
             <el-alert
               title="等待用户完成线下支付后，点击确认收款按钮"
               type="info"
@@ -548,6 +548,7 @@
               发货
             </el-button>
             <el-button
+              v-if="isAdmin"
               type="danger"
               :loading="cancelPreviewLoading"
               :disabled="hasPendingRefund"
@@ -757,6 +758,9 @@ import {
   getPendingAdjustmentTagType,
   getPendingAdjustmentText
 } from './orderFinancialSummary'
+import { useIsAdmin } from '@/composables/useAdminRole'
+
+const isAdmin = useIsAdmin()
 
 // 使枚举在模板中可用
 const OrderStatusEnum = OrderStatus

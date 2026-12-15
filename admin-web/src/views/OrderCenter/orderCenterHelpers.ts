@@ -128,7 +128,18 @@ export function resolveSettlementBadge(row: OrderCenterItem): SettlementBadgeInf
     return { label: '微信实付', kind: 'online' }
   }
   const method = String(row.paymentMethod || '').toUpperCase()
-  if (['OFFLINE', 'MANUAL', 'CASH', 'BANK_TRANSFER'].includes(method)) {
+  if (
+    [
+      'OFFLINE',
+      'OFFLINE_WECHAT',
+      'OFFLINE_ALIPAY',
+      'OTHER',
+      'ADMIN',
+      'MANUAL',
+      'CASH',
+      'BANK_TRANSFER',
+    ].includes(method)
+  ) {
     return { label: '线下收款', kind: 'offline' }
   }
   if (method === 'RESHIP') {

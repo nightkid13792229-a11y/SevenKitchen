@@ -182,6 +182,14 @@ describe('orderCenterHelpers', () => {
     expect(
       resolveSettlementBadge(makeItem({ type: 'FOOD', paymentMethod: 'WECHAT_PAY' })).label,
     ).toBe('微信实付')
+    for (const method of ['OFFLINE_WECHAT', 'OFFLINE_ALIPAY', 'OTHER', 'ADMIN']) {
+      expect(
+        resolveSettlementBadge(makeItem({ type: 'SUPPLEMENT', paymentMethod: method })),
+      ).toEqual({ label: '线下收款', kind: 'offline' })
+      expect(
+        resolveSettlementBadge(makeItem({ type: 'FOOD', paymentMethod: method })),
+      ).toEqual({ label: '线下收款', kind: 'offline' })
+    }
   })
 
   it('URL 查询序列化与还原保持筛选条件不丢失（含 selfUseScope）', () => {

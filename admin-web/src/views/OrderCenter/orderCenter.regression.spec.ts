@@ -270,4 +270,8 @@ describe('内部自用单 · 订单中心、鲜食详情单笔成本与首页看
     expect(cleanDashboard).toContain('商业付费')
     expect(cleanDashboard).toContain('内部自用')
   })
+
+  it('Audit #10: 订单中心通过 row.isRefundProcessing 向 STAFF 也展示「退款处理中」标签', () => {
+    expect(clean).toContain('row.isRefundProcessing || Number(row.refundPendingAmount || 0) > 0')
+  })
 })

@@ -339,7 +339,7 @@
                 {{ refundTagText(row) }}
               </el-tag>
               <el-tag
-                v-else-if="Number(row.refundPendingAmount || 0) > 0"
+                v-else-if="row.isRefundProcessing || Number(row.refundPendingAmount || 0) > 0"
                 type="warning"
                 effect="plain"
                 size="small"

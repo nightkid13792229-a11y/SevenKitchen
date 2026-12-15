@@ -42,6 +42,14 @@ describe('后台 · 鲜食/试吃装取消锁死与 1A 退款上限（2026-12-15
     expect(ordersApiSource).toContain('getCancelPreview:')
     expect(ordersApiSource).toContain('/admin/orders/${id}/cancel-preview')
   })
+
+  it('Audit #6: 鲜食详情页确认收款与取消订单按钮均按 isAdmin 控制，STAFF 不可见', () => {
+    expect(cleanDetail).toContain("import { useIsAdmin } from '@/composables/useAdminRole'")
+    expect(cleanDetail).toContain('const isAdmin = useIsAdmin()')
+    expect(cleanDetail).toContain('v-if="isAdmin" type="success" @click="handleConfirmPayment"')
+    expect(cleanDetail).toContain('v-if="isAdmin" type="danger" @click="handleCancelOrder"')
+    expect(cleanDetail).toMatch(/v-if="isAdmin"[\s\S]{0,120}@click="handleCancelOrder"/)
+  })
 })
 
 describe('后台 · 统一取消弹窗方案 A（CancelDialog.vue）', () => {
@@ -93,5 +101,16 @@ describe('后台 · 补剂确认收款渠道与已付款取消退款联动（Sup
     expect(cleanPanel).toContain('if (order.isRefundProcessing) return true')
     expect(cleanPanel).toContain('退款处理中')
     expect(supplementApiSource).toContain('isRefundProcessing?: boolean')
+  })
+
+  it('Audit #6 & #14: 补剂确认收款与取消按钮按 isAdmin 控制，且收款备注 maxlength 为 64', () => {
+    expect(cleanPanel).toContain("import { useIsAdmin } from '@/composables/useAdminRole'")
+    expect(cleanPanel).toContain('const isAdmin = useIsAdmin()')
+    expect(cleanPanel).toContain('v-if="isAdmin && current.status === \'PENDING_PAYMENT\'"')
+    expect(cleanPanel).toContain("v-if=\"isAdmin && ['PENDING_PAYMENT', 'PAID'].includes(current.status)\"")
+    expect(cleanPanel).toContain('v-if="isAdmin && row.status === \'PENDING_PAYMENT\'"')
+    expect(cleanPanel).toContain("v-if=\"isAdmin && ['PENDING_PAYMENT', 'PAID'].includes(row.status)\"")
+    expect(cleanPanel).toContain('maxlength="64"')
+    expect(cleanPanel).not.toContain('maxlength="120"')
   })
 })

@@ -61,7 +61,7 @@
         <template v-if="current">
           <div class="single-action-bar">
             <el-button
-              v-if="current.status === 'PENDING_PAYMENT'"
+              v-if="isAdmin && current.status === 'PENDING_PAYMENT'"
               type="primary"
               size="small"
               @click="handleConfirmPayment(current)"
@@ -135,7 +135,7 @@
               售后
             </el-button>
             <el-button
-              v-if="['PENDING_PAYMENT', 'PAID'].includes(current.status)"
+              v-if="isAdmin && ['PENDING_PAYMENT', 'PAID'].includes(current.status)"
               type="danger"
               plain
               size="small"
@@ -342,7 +342,7 @@
         <el-table-column label="操作" width="230" fixed="right">
           <template #default="{ row }">
             <el-button
-              v-if="row.status === 'PENDING_PAYMENT'"
+              v-if="isAdmin && row.status === 'PENDING_PAYMENT'"
               link
               type="primary"
               size="small"
@@ -409,7 +409,7 @@
             <el-button link size="small" @click="openSnapshot(row)">快照</el-button>
             <el-button link size="small" @click="openDetail(row)">详情</el-button>
             <el-button
-              v-if="['PENDING_PAYMENT', 'PAID'].includes(row.status)"
+              v-if="isAdmin && ['PENDING_PAYMENT', 'PAID'].includes(row.status)"
               link
               type="danger"
               size="small"
@@ -787,7 +787,7 @@
         <el-form-item label="收款备注">
           <el-input
             v-model="confirmPaymentForm.note"
-            maxlength="120"
+            maxlength="64"
             placeholder="可选，例如转账流水号"
           />
         </el-form-item>
@@ -838,6 +838,9 @@ import {
   OFFLINE_PAYMENT_CHANNEL_OPTIONS,
   type OfflinePaymentChannel,
 } from '@/constants/financeAccounts';
+import { useIsAdmin } from '@/composables/useAdminRole';
+
+const isAdmin = useIsAdmin();
 
 interface PackRow {
   itemId: string;

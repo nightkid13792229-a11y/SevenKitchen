@@ -139,6 +139,8 @@ export interface OrderCenterItem {
    */
   refundAmount?: number
   refundPendingAmount?: number
+  /** 退款是否正在微信处理中（员工端金额置 null 时仍可据此展示「退款处理中」） */
+  isRefundProcessing?: boolean
   /** 实收 = 订单金额 − 已退；员工端不看金额，后端给 null */
   netAmount?: number | null
   refundState?: 'NONE' | 'PARTIAL' | 'FULL'

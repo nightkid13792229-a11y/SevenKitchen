@@ -175,6 +175,51 @@ describe('SupplementPlanService.buildRepackPool', () => {
     });
     expect(pool[0].isDefault).toBe(true);
   });
+
+  it('液体补剂在预分装池中仍被拦截（暂不支持分装）', () => {
+    const service = createService();
+    const liquid = {
+      id: 'algal-oil-liquid',
+      name: '藻油',
+      type: 'SUPPLEMENT',
+      brand: 'Nordic Naturals',
+      productModel: '30ml/瓶',
+      baseUnit: 'ML',
+      unitDisplayLabel: 'ml',
+      purchaseUnit: '瓶',
+      physicalForm: 'LIQUID',
+      diyEnabled: true,
+      supplementRetailEnabled: true,
+      equivalencePriority: 0,
+      properties: {},
+      nutritionProfile: {
+        meta: { rawBasisType: 'PER_1_ML' },
+        fattyAcids: { epa: 142.5, dha: 287.5 },
+      },
+    };
+    const pool = service.buildRepackPool({
+      reference: liquid,
+      group: null,
+      equivalenceEnabled: true,
+      targets: [
+        {
+          fieldPath: 'derived.epaDha',
+          label: 'EPA + DHA',
+          unit: 'mg',
+          targetValuePerKg: 430,
+        },
+      ] as any,
+      totalWeightG: 1000,
+    });
+
+    expect(pool).toHaveLength(1);
+    expect(pool[0]).toMatchObject({
+      ingredientId: 'algal-oil-liquid',
+      available: false,
+      amount: null,
+      unavailableReason: '液体补剂暂不支持分装',
+    });
+  });
 });
 
 describe('SupplementPlanService.computeReference', () => {
@@ -852,5 +897,86 @@ describe('SupplementPlanService.buildDiyPool', () => {
     expect(pool).toHaveLength(2);
     expect(pool[0].purchaseLink).toBeNull();
     expect(pool[1].purchaseLink).toEqual({ platform: 'JD', url: '13:/xxx' });
+  });
+
+  it('液体补剂开启 DIY 且单位 1:1 时，在自购池中可用并正常换算毫升数', () => {
+    const service = createService();
+    const fishOil = {
+      id: 'fish-oil-cap',
+      name: '鱼油胶囊',
+      type: 'SUPPLEMENT',
+      brand: 'NOW',
+      productModel: '500EPA+250DHA/粒',
+      baseUnit: 'PCS',
+      unitDisplayLabel: '粒',
+      purchaseUnit: '瓶',
+      physicalForm: 'CAPSULE',
+      diyEnabled: true,
+      supplementRetailEnabled: true,
+      equivalencePriority: 1,
+      properties: {},
+      nutritionProfile: {
+        meta: { rawBasisType: 'PER_SERVING' },
+        fattyAcids: { epa: 500, dha: 250 },
+      },
+    };
+    const liquidAlgalOil = {
+      id: 'algal-oil-liquid',
+      name: '藻油',
+      type: 'SUPPLEMENT',
+      brand: 'Nordic Naturals',
+      productModel: '30ml/瓶',
+      baseUnit: 'ML',
+      unitDisplayLabel: 'ml',
+      purchaseUnit: '瓶',
+      physicalForm: 'LIQUID',
+      diyEnabled: true,
+      supplementRetailEnabled: false,
+      equivalencePriority: 0,
+      properties: {
+        purchase_link: { platform: 'IHERB', url: 'https://cn.iherb.com/pr/46271' },
+      },
+      nutritionProfile: {
+        meta: { rawBasisType: 'PER_1_ML' },
+        fattyAcids: { epa: 142.5, dha: 287.5 },
+      },
+    };
+    const omegaGroup = {
+      id: 'group-omega3',
+      code: 'OMEGA3_ALGAL_OIL',
+      name: 'Omega-3 · 藻油',
+      status: 'APPROVED',
+      isActive: true,
+      nutrientKey: 'derived.epaDha',
+      nutrientLabel: 'EPA + DHA',
+      nutrientUnit: 'mg',
+      ingredients: [fishOil, liquidAlgalOil],
+    };
+
+    const pool = service.buildDiyPool({
+      reference: fishOil,
+      group: omegaGroup,
+      equivalenceEnabled: true,
+      targets: [
+        {
+          fieldPath: 'derived.epaDha',
+          label: 'EPA + DHA',
+          unit: 'mg',
+          targetValuePerKg: 430,
+        },
+      ] as any,
+      totalWeightG: 2000,
+    });
+
+    const liquidOption = pool.find((o) => o.ingredientId === 'algal-oil-liquid');
+    expect(liquidOption).toMatchObject({
+      ingredientId: 'algal-oil-liquid',
+      available: true,
+      unavailableReason: null,
+      unit: 'mL',
+      displayUnit: 'mL',
+      purchaseLink: { platform: 'IHERB', url: 'https://cn.iherb.com/pr/46271' },
+    });
+    expect(liquidOption?.amount).toBeCloseTo(2, 3);
   });
 });

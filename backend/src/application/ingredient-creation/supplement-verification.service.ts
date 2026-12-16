@@ -470,17 +470,8 @@ export class SupplementVerificationService {
     }
 
     const url = readPurchaseLinkUrl(ingredient.properties);
-    if (ingredient.physicalForm === 'LIQUID') {
-      // 制作单不支持液体分装：提醒，不影响「数据已写入」的结论。
-      return failFeature(
-        code,
-        label,
-        'WARN',
-        '液体补剂暂不支持分装，DIY 制作单不会出现',
-      );
-    }
 
-    // 购买链接是选填；没有链接不影响 DIY 开关本身可用。
+    // 购买链接是选填；液体补剂允许用于 DIY 自购推荐（无需工厂分装）。
     return passFeature(
       code,
       label,

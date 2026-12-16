@@ -456,7 +456,7 @@ describe('SupplementVerificationService', () => {
       expect(diy.ok).toBe(true);
     });
 
-    it('开启 + 液体补剂 → 提醒（WARN），制作单不会出现', async () => {
+    it('开启 + 液体补剂 → 通过（DIY 自购允许液体补剂）', async () => {
       prismaMock.ingredient.findUnique.mockResolvedValue(
         ingredientRow({
           physicalForm: 'LIQUID',
@@ -478,12 +478,11 @@ describe('SupplementVerificationService', () => {
         'DIY',
       );
 
-      expect(diy.ok).toBe(false);
-      expect(diy.severity).toBe('WARN');
-      expect(diy.detail).toBe('液体补剂暂不支持分装，DIY 制作单不会出现');
+      expect(diy.ok).toBe(true);
+      expect(diy.detail).toBe('DIY 已开启，购买链接可读');
     });
 
-    it('开启 + 液体但没链接 → 仍然提醒液体不适合分装', async () => {
+    it('开启 + 液体但没链接 → 通过（链接选填，DIY 自购允许液体）', async () => {
       prismaMock.ingredient.findUnique.mockResolvedValue(
         ingredientRow({
           physicalForm: 'LIQUID',
@@ -500,9 +499,8 @@ describe('SupplementVerificationService', () => {
         'DIY',
       );
 
-      expect(diy.ok).toBe(false);
-      expect(diy.severity).toBe('WARN');
-      expect(diy.detail).toContain('液体补剂暂不支持分装');
+      expect(diy.ok).toBe(true);
+      expect(diy.detail).toBe('DIY 已开启；购买链接未填（选填）');
     });
 
     it('开启但购买链接缺失 → 通过（链接是选填）', async () => {

@@ -201,7 +201,7 @@ export class SupplementPlanService {
         targets: input.targets,
         totalWeightG: input.totalWeightG,
       });
-      const reason = this.repackUnavailableReason(member, dosage, fallback);
+      const reason = this.diyUnavailableReason(member, dosage, fallback);
       const properties = (member.properties ?? {}) as Record<string, any>;
       entries.push({
         priority: Number(member.equivalencePriority ?? 0),
@@ -354,6 +354,18 @@ export class SupplementPlanService {
     );
   }
 
+  /**
+   * DIY 自购池的可用性校验：顾客买整瓶自行添加，不涉及工厂分装，
+   * 因此允许液体补剂（如藻油/D3 滴剂），只校验单位 1:1 与用量可算。
+   */
+  private diyUnavailableReason(
+    ingredient: any,
+    dosage: SupplementDosageResult,
+    fallbackAmount: number | null = null,
+  ): string | null {
+    return this.dosageUnavailableReason(ingredient, dosage, fallbackAmount);
+  }
+
   private repackUnavailableReason(
     ingredient: any,
     dosage: SupplementDosageResult,
@@ -362,6 +374,14 @@ export class SupplementPlanService {
     if (ingredient?.physicalForm === 'LIQUID') {
       return '液体补剂暂不支持分装';
     }
+    return this.dosageUnavailableReason(ingredient, dosage, fallbackAmount);
+  }
+
+  private dosageUnavailableReason(
+    ingredient: any,
+    dosage: SupplementDosageResult,
+    fallbackAmount: number | null = null,
+  ): string | null {
     if (!isSupplementUnitOneToOne(dosage.unit || '', ingredient?.baseUnit)) {
       return `展示单位「${dosage.unit}」无法与库存基准单位 ${ingredient?.baseUnit} 1:1 对应`;
     }

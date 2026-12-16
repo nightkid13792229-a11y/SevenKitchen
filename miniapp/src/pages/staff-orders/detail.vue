@@ -1603,17 +1603,23 @@ const cancelOrderMeta = computed(() => ({
 
 /**
  * 这次退款会不会退满整单（决定退款弹窗里要不要给「同时停单」）。
- * 2026-12-15 收口（1A）：仅对可取消的 PAID 状态开放，采购/生产/急冻已锁死不给停单开关。
+ * 2026-12-15 收口（1A）：仅对可取消的 PAID 状态与售后中（AFTERSALE）状态开放，
+ * 采购/生产/急冻已锁死不给停单开关。
+ * 2026-12-16 修复：补齐 AFTERSALE 状态（与后端 stopOrderAfterFullRefund 对齐），
+ * 避免售后中在手机端全额退款后订单状态仍停留在「售后中」。
  */
 const refundStopsOrderAvailable = computed(() => {
   const o = order.value
   if (!o) return false
   if (isLockedFreshFoodStage.value) return false
-  if (o.status !== 'PAID') return false
-  if (cancelPreview.value && !cancelPreview.value.cancellable) return false
+  if (o.status === 'PAID') {
+    if (cancelPreview.value && !cancelPreview.value.cancellable) return false
+  } else if (o.status !== 'AFTERSALE') {
+    return false
+  }
   const amount = Math.round(toNumber(refundAmountDraft.value) * 100) / 100
   const total = toNumber(o.amountTotal ?? o.totalAmount)
-  return amount > 0 && amount + 0.005 >= total
+  return amount > 0 && totalRefundedAmount.value + amount + 0.005 >= total
 })
 
 /**

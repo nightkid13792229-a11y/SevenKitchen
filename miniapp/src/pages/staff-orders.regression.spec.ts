@@ -574,11 +574,13 @@ describe('staff order detail · 退款与停单', () => {
     );
   });
 
-  it('停单开关只在「可取消 PAID 阶段」出现，进入采购/生产/急冻/已发货后不给停单开关（1A）', () => {
+  it('停单开关只在「可取消 PAID 阶段」和「售后中 AFTERSALE 阶段」出现，进入采购/生产/急冻/已发货后不给停单开关（1A）', () => {
     expect(detailSource).not.toContain(
       "!['PAID', 'PURCHASING', 'IN_PRODUCTION', 'FREEZING', 'AFTERSALE'].includes(",
     );
     expect(detailSource).toContain('isLockedFreshFoodStage');
+    expect(detailSource).toContain("o.status === 'PAID'");
+    expect(detailSource).toContain("else if (o.status !== 'AFTERSALE')");
   });
 
   it('顶栏「已退款」只在整单退满时出现，退差价不再冒充整单退款', () => {

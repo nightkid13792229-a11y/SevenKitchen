@@ -141,6 +141,23 @@ export const dogApi = {
     return api.delete(`/admin/dogs/${id}`)
   },
 
+  /**
+   * Transfer a single dog and its own orders/recipes to another customer (admin only)
+   */
+  transferOwner: (
+    id: string,
+    targetOwnerId: string,
+  ): Promise<{
+    dogId: string
+    oldOwnerId: string
+    targetOwnerId: string
+    transferredOrdersCount: number
+    transferredCustomOrdersCount: number
+    transferredRecipesCount: number
+  }> => {
+    return api.patch(`/admin/dogs/${id}/transfer-owner`, { targetOwnerId })
+  },
+
   /* ===== 健康档案（2026-10-01，第八期）=====
      营养师端：独立页面看某只狗的完整健康分析、报告原件、健康标签纠错，
      以及"哪些狗的健康信息最近被改过"。 */

@@ -118,7 +118,7 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="操作" width="390" fixed="right" align="center">
+      <el-table-column label="操作" width="430" fixed="right" align="center">
         <template #default="{ row }">
           <el-button
             type="primary"
@@ -157,6 +157,15 @@
             >
               代客下单
             </el-button>
+            <el-divider direction="vertical" />
+            <el-button
+              type="primary"
+              size="small"
+              link
+              @click="openTransferDialog(row)"
+            >
+              过户
+            </el-button>
           </template>
           <el-divider direction="vertical" />
           <el-button
@@ -191,6 +200,56 @@
         </div>
       </el-tab-pane>
     </el-tabs>
+
+    <el-dialog
+      v-model="transferDialogVisible"
+      title="更换归属客户（过户）"
+      width="460px"
+      destroy-on-close
+    >
+      <div v-if="transferDog" class="transfer-dialog-body">
+        <p class="transfer-tip">
+          当前狗狗：<strong>{{ transferDog.name }}</strong>（原客户 ID：{{ transferDog.ownerId.slice(0, 8) }}...）
+        </p>
+        <p class="transfer-note">
+          仅迁移这只狗狗及仅属于它的订单和私密食谱，不影响原账号下其它狗狗。
+        </p>
+        <el-form label-position="top">
+          <el-form-item label="目标代客客户">
+            <el-select
+              v-model="transferTargetOwnerId"
+              filterable
+              remote
+              clearable
+              placeholder="输入姓名、手机号或微信号搜索代客客户"
+              :remote-method="searchTransferCustomers"
+              :loading="transferCustomerLoading"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="item in transferCustomerOptions"
+                :key="item.id"
+                :label="formatGuestCustomerOption(item)"
+                :value="item.id"
+              />
+            </el-select>
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button :disabled="transferSubmitting" @click="transferDialogVisible = false">
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="transferSubmitting"
+          :disabled="!transferTargetOwnerId"
+          @click="confirmTransferOwner"
+        >
+          确认过户
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -200,6 +259,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search } from '@element-plus/icons-vue'
 import { dogApi } from '@/api/dogs'
+import { customRecipeApi, type GuestCustomerSearchItem } from '@/api/customRecipe'
 import { useIsAdmin } from '@/composables/useAdminRole'
 import type { DogProfile, DogBreed } from '@/types/dog'
 import { calculateAge, ActivityLevelLabels, LifeStageLabels } from '@/types/dog'
@@ -316,6 +376,58 @@ const handleAssistedOrder = (row: DogProfile) => {
     path: '/custom-recipes/assisted-order',
     query: { customerId: row.ownerId, dogId: row.id },
   })
+}
+
+const transferDialogVisible = ref(false)
+const transferDog = ref<DogProfile | null>(null)
+const transferTargetOwnerId = ref('')
+const transferCustomerOptions = ref<GuestCustomerSearchItem[]>([])
+const transferCustomerLoading = ref(false)
+const transferSubmitting = ref(false)
+
+function formatGuestCustomerOption(item: GuestCustomerSearchItem): string {
+  return [item.name, item.phone, item.wechat].filter(Boolean).join(' · ')
+}
+
+async function searchTransferCustomers(keyword: string) {
+  transferCustomerLoading.value = true
+  try {
+    const res = await customRecipeApi.searchGuestCustomers(keyword.trim() || undefined)
+    transferCustomerOptions.value = Array.isArray(res?.items) ? res.items : []
+  } catch {
+    transferCustomerOptions.value = []
+  } finally {
+    transferCustomerLoading.value = false
+  }
+}
+
+function openTransferDialog(row: DogProfile) {
+  transferDog.value = row
+  transferTargetOwnerId.value = ''
+  transferDialogVisible.value = true
+  void searchTransferCustomers('')
+}
+
+async function confirmTransferOwner() {
+  const dog = transferDog.value
+  const targetOwnerId = transferTargetOwnerId.value.trim()
+  if (!dog || !targetOwnerId || transferSubmitting.value) return
+  transferSubmitting.value = true
+  try {
+    const res = await dogApi.transferOwner(dog.id, targetOwnerId)
+    const migratedOrders =
+      Number(res?.transferredOrdersCount ?? 0) +
+      Number(res?.transferredCustomOrdersCount ?? 0)
+    ElMessage.success(
+      `已将「${dog.name}」过户给目标客户（同步迁移 ${migratedOrders} 笔订单）`,
+    )
+    transferDialogVisible.value = false
+    loadData()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '过户失败，请重试')
+  } finally {
+    transferSubmitting.value = false
+  }
 }
 
 const handleDelete = async (row: DogProfile) => {
@@ -446,5 +558,24 @@ onMounted(() => {
   display: flex;
   justify-content: center;
   margin-top: 20px;
+}
+
+.transfer-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.transfer-tip {
+  margin: 0;
+  font-size: 13px;
+  color: #303133;
+}
+
+.transfer-note {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.5;
 }
 </style>

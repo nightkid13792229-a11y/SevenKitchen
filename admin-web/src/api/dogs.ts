@@ -55,6 +55,11 @@ export interface CreateDogDto {
  */
 export interface UpdateDogDto {
   name?: string
+  breedId?: string
+  customBreedName?: string | null
+  birthday?: string
+  gender?: DogGender
+  isNeutered?: boolean
   currentWeightKg?: number
   bcsScore?: number
   activityLevel?: ActivityLevel

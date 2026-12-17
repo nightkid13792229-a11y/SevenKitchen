@@ -737,6 +737,11 @@ const handleSubmit = async () => {
       // Update existing dog
       const updateData: UpdateDogDto = {
         name: formData.value.name,
+        breedId: formData.value.breedId,
+        customBreedName: isMixedBreed.value ? (formData.value.customBreedName || null) : null,
+        birthday: formData.value.birthday,
+        gender: formData.value.gender,
+        isNeutered: formData.value.isNeutered,
         currentWeightKg: formData.value.currentWeightKg,
         bcsScore: formData.value.bcsScore,
         activityLevel: formData.value.activityLevel,

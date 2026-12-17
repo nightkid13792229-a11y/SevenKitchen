@@ -920,6 +920,8 @@ export interface DogDesignInsight {
     pickyFoods: string | null
     preferredFoods: string | null
     medicalHistory: string | null
+    internalDesignNote?: string | null
+    internalDesignNoteUpdatedAt?: string | null
   }
   /**
    * 最近一次就诊（2026-10-21）：只有日期与诊断等结论字段。
@@ -1123,6 +1125,7 @@ export interface UpdateDogDesignNotesPayload {
   pickyFoods?: string | null
   preferredFoods?: string | null
   medicalHistory?: string | null
+  internalDesignNote?: string | null
 }
 
 export interface IngredientNutrientMatch {

@@ -15741,6 +15741,8 @@ export class RecipeDesignerService {
               allergyFoods: true,
               pickyFoods: true,
               preferredFoods: true,
+              internalDesignNote: true,
+              internalDesignNoteUpdatedAt: true,
               healthTagOverrides: true,
             },
           })) as any)
@@ -15816,6 +15818,10 @@ export class RecipeDesignerService {
           allergyFoods: dogRow.allergyFoods ?? null,
           pickyFoods: dogRow.pickyFoods ?? null,
           preferredFoods: dogRow.preferredFoods ?? null,
+          internalDesignNote: dogRow.internalDesignNote ?? null,
+          internalDesignNoteUpdatedAt: toIsoDateTimeText(
+            dogRow.internalDesignNoteUpdatedAt,
+          ),
           healthTagOverrides: dogRow.healthTagOverrides ?? null,
         }
       : null;
@@ -16598,6 +16604,13 @@ export class RecipeDesignerService {
       throw new NotFoundException('爱犬不存在');
     }
 
+    const normalizedInternalDesignNote =
+      dto.internalDesignNote === undefined
+        ? undefined
+        : dto.internalDesignNote == null
+          ? null
+          : dto.internalDesignNote.trim() || null;
+
     return this.prisma.dog.update({
       where: { id: dogId },
       data: {
@@ -16612,6 +16625,12 @@ export class RecipeDesignerService {
           : {}),
         ...(dto.medicalHistory !== undefined
           ? { medicalHistory: dto.medicalHistory ?? null }
+          : {}),
+        ...(normalizedInternalDesignNote !== undefined
+          ? {
+              internalDesignNote: normalizedInternalDesignNote,
+              internalDesignNoteUpdatedAt: new Date(),
+            }
           : {}),
       },
     });

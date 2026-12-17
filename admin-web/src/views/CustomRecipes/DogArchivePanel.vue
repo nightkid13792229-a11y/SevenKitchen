@@ -163,6 +163,61 @@
           </div>
         </div>
 
+        <!-- 内部设计备忘（仅后台内部可见，与食谱设计器同步） -->
+        <div class="archive-allergy-box">
+          <div class="archive-allergy-box__head">
+            <span class="archive-internal-note__title">
+              <span class="archive-section-title">内部设计备忘</span>
+              <el-tag size="small" type="info" effect="plain">仅内部可见</el-tag>
+            </span>
+            <el-button
+              v-if="canEdit && !editingInternalNote"
+              size="small"
+              type="primary"
+              plain
+              @click="startEditInternalNote"
+            >
+              {{ internalDesignNoteText ? '编辑' : '补充' }}
+            </el-button>
+          </div>
+
+          <div v-if="!editingInternalNote" class="archive-allergy-box__view">
+            <div v-if="internalDesignNoteText" class="archive-text">
+              {{ internalDesignNoteText }}
+            </div>
+            <div v-else class="archive-empty">暂无内部设计备忘</div>
+            <div v-if="internalDesignNoteUpdatedText" class="archive-internal-note__updated">
+              最近更新：{{ internalDesignNoteUpdatedText }}
+            </div>
+          </div>
+
+          <div v-else class="archive-allergy-box__edit">
+            <el-input
+              v-model="internalNoteInput"
+              type="textarea"
+              :autosize="{ minRows: 3, maxRows: 8 }"
+              maxlength="5000"
+              placeholder="记录跨订单喂养习惯、干湿度偏好、历史反馈等（仅内部可见）"
+            />
+            <div class="archive-allergy-box__edit-actions">
+              <span class="archive-allergy-box__edit-hint">仅后台与营养师可见，不会展示给顾客</span>
+              <div class="archive-allergy-box__edit-btns">
+                <el-button size="small" :disabled="savingInternalNote" @click="cancelEditInternalNote">
+                  取消
+                </el-button>
+                <el-button
+                  size="small"
+                  type="primary"
+                  :loading="savingInternalNote"
+                  @click="saveInternalDesignNote"
+                >
+                  保存备忘
+                </el-button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- 病史与还没结束的问题 -->
         <div class="archive-section">
           <div class="archive-section__head">
@@ -368,6 +423,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { dogApi } from '@/api/dogs'
+import { recipeDesignerApi } from '@/api/recipeDesigner'
 import { parseAllergyText } from '@/utils/customRecipe'
 import { toastApiError } from '@/utils/apiError'
 import {
@@ -440,14 +496,67 @@ const editingAllergy = ref(false)
 const allergyInput = ref('')
 const savingAllergy = ref(false)
 
+const internalDesignNoteText = computed(() =>
+  String(props.overview?.dog?.internalDesignNote ?? '').trim(),
+)
+
+const internalDesignNoteUpdatedText = computed(() => {
+  const raw = props.overview?.dog?.internalDesignNoteUpdatedAt
+  if (!raw) return ''
+  const date = new Date(raw)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+})
+
+const editingInternalNote = ref(false)
+const internalNoteInput = ref('')
+const savingInternalNote = ref(false)
+
 watch(
   () => props.dogId,
   () => {
     editingAllergy.value = false
     allergyInput.value = ''
     savingAllergy.value = false
+    editingInternalNote.value = false
+    internalNoteInput.value = ''
+    savingInternalNote.value = false
   },
 )
+
+function startEditInternalNote() {
+  if (!props.canEdit) return
+  internalNoteInput.value = internalDesignNoteText.value
+  editingInternalNote.value = true
+}
+
+function cancelEditInternalNote() {
+  editingInternalNote.value = false
+}
+
+async function saveInternalDesignNote() {
+  const targetDogId = props.dogId
+  if (!props.canEdit || !targetDogId || savingInternalNote.value) return
+  const trimmed = internalNoteInput.value.trim()
+  savingInternalNote.value = true
+  try {
+    await recipeDesignerApi.updateDogDesignNotes(targetDogId, {
+      internalDesignNote: trimmed || null,
+    })
+    if (props.dogId !== targetDogId) return
+    ElMessage.success('内部设计备忘已保存')
+    editingInternalNote.value = false
+    emit('reload')
+  } catch (error) {
+    if (props.dogId !== targetDogId) return
+    toastApiError(error, '保存内部设计备忘失败，请重试', (message) =>
+      ElMessage.error(message),
+    )
+  } finally {
+    savingInternalNote.value = false
+  }
+}
 
 function startEditAllergy() {
   if (!props.canEdit) return
@@ -654,6 +763,17 @@ function sourceTagType(source: unknown): 'warning' | 'danger' | 'success' {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.archive-internal-note__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.archive-internal-note__updated {
+  font-size: 11px;
+  color: #909399;
 }
 
 .archive-allergy-box__view {

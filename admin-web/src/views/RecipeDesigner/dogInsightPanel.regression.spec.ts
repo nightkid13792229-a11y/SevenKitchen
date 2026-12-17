@@ -142,7 +142,6 @@ describe('爱犬指导面板 · fact-only 布局', () => {
     for (const removed of [
       '编辑备注',
       'saveNotes',
-      'updateDogDesignNotes',
       'notesForm',
       'editingNotes',
       'savingNotes',
@@ -295,5 +294,19 @@ describe('爱犬指导面板 · 本单其他食谱（2026-10-22）', () => {
   it('类型包含 ORDER 来源，且不会把本单食谱混进历史数组', () => {
     expect(typeSource).toContain("'FINISHED' | 'CUSTOM' | 'ORDER'")
     expect(typeSource).toContain('sameOrderRecipes:')
+  })
+})
+
+describe('爱犬指导面板 · 内部设计备忘（仅内部可见）', () => {
+  it('紧接在顾客额外备注后展示内部设计备忘，并支持原地编辑保存', () => {
+    const notesIdx = template.indexOf('顾客额外备注')
+    const internalIdx = template.indexOf('内部设计备忘')
+    expect(notesIdx).toBeGreaterThan(-1)
+    expect(internalIdx).toBeGreaterThan(notesIdx)
+    expect(template).toContain('仅内部可见')
+    expect(template).toContain('internalDesignNoteText')
+    expect(script).toContain('recipeDesignerApi.updateDogDesignNotes(')
+    expect(script).toContain('internalDesignNote: trimmed || null')
+    expect(typeSource).toContain('internalDesignNote?: string | null')
   })
 })

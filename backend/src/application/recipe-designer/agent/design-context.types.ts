@@ -58,6 +58,8 @@ export interface AgentDesignContextDog {
   allergyFoods: string | null;
   pickyFoods: string | null;
   preferredFoods: string | null;
+  internalDesignNote: string | null;
+  internalDesignNoteUpdatedAt: string | null;
   healthTagOverrides: unknown;
 }
 

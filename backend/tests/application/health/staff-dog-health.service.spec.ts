@@ -167,6 +167,30 @@ describe('StaffDogHealthService', () => {
 
       expect(overview.attachments).toEqual([])
     })
+
+    it('returns internalDesignNote and internalDesignNoteUpdatedAt in dog overview', async () => {
+      const base = createPrisma()
+      const dog = await base.dog.findUnique()
+      const updatedAt = new Date('2026-12-17T08:00:00.000Z')
+      const prisma = createPrisma({
+        dog: {
+          findUnique: jest.fn().mockResolvedValue({
+            ...dog,
+            internalDesignNote: '家长蒸熟剪碎，介意水分多',
+            internalDesignNoteUpdatedAt: updatedAt,
+          }),
+        },
+      })
+      const { service } = createService(prisma)
+      const overview = await service.getHealthOverview(DOG_ID, {
+        includeAnalysis: false,
+      })
+
+      expect(overview.dog.internalDesignNote).toBe('家长蒸熟剪碎，介意水分多')
+      expect(overview.dog.internalDesignNoteUpdatedAt).toBe(
+        '2026-12-17T08:00:00.000Z',
+      )
+    })
   })
 
   describe('第 22 条：完整健康分析', () => {

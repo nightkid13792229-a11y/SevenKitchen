@@ -524,6 +524,9 @@ model Dog {
   avatarUrl            String?             @map("avatar_url")
   allergyFoods         String?             @map("allergy_foods")
   pickyFoods           String?             @map("picky_foods")
+  /// 仅后台内部可见的爱犬设计备忘（AI Agent / 员工维护，供食谱设计器爱犬指导面板、AI 设计助手与代客下单档案面板展示；绝不暴露给顾客端或交付报告）
+  internalDesignNote          String?   @map("internal_design_note")
+  internalDesignNoteUpdatedAt DateTime? @map("internal_design_note_updated_at")
   allergyRecords       AllergyRecord[]
   allergyReports       AllergyReport[]
   allergyTrials        AllergyTrial[]

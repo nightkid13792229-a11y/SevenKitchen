@@ -3344,6 +3344,99 @@ export class AdminController {
     });
   }
 
+  @Patch('dogs/:id/transfer-owner')
+  @UseGuards(AuthGuard, AdminGuard)
+  @ApiOperation({
+    summary: 'Transfer a single dog and its own orders/recipes to another customer (admin only)',
+  })
+  @ApiParam({ name: 'id', description: 'Dog ID' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['targetOwnerId'],
+      properties: {
+        targetOwnerId: { type: 'string', description: 'Target customer user ID' },
+      },
+    },
+  })
+  @ApiResponse({ status: 200, description: 'Dog transferred successfully' })
+  @ApiResponse({ status: 400, description: 'Invalid targetOwnerId' })
+  @ApiResponse({ status: 404, description: 'Dog or target customer not found' })
+  async transferDogOwner(
+    @Param('id') dogId: string,
+    @Body() body: { targetOwnerId?: string },
+  ): Promise<ApiResponseDto<any>> {
+    const targetOwnerId = String(body?.targetOwnerId ?? '').trim();
+    if (!targetOwnerId) {
+      throw new BadRequestException('targetOwnerId 不能为空');
+    }
+
+    const result = await this.prisma.$transaction(
+      async (tx: Prisma.TransactionClient) => {
+        const [dog, targetUser] = await Promise.all([
+          tx.dog.findUnique({
+            where: { id: dogId },
+            select: { id: true, ownerId: true },
+          }),
+          tx.user.findUnique({
+            where: { id: targetOwnerId },
+            select: { id: true },
+          }),
+        ]);
+
+        if (!dog) {
+          throw new NotFoundException(`Dog not found: ${dogId}`);
+        }
+        if (!targetUser) {
+          throw new NotFoundException(`Target customer not found: ${targetOwnerId}`);
+        }
+
+        const oldOwnerId = dog.ownerId;
+        if (oldOwnerId === targetOwnerId) {
+          return {
+            dogId,
+            oldOwnerId,
+            targetOwnerId,
+            transferredOrdersCount: 0,
+            transferredCustomOrdersCount: 0,
+            transferredRecipesCount: 0,
+          };
+        }
+
+        await tx.dog.update({
+          where: { id: dogId },
+          data: { ownerId: targetOwnerId },
+        });
+
+        const [ordersRes, customOrdersRes, recipesRes] = await Promise.all([
+          tx.order.updateMany({
+            where: { dogId, customerId: oldOwnerId },
+            data: { customerId: targetOwnerId },
+          }),
+          tx.customRecipeOrder.updateMany({
+            where: { dogId, customerId: oldOwnerId },
+            data: { customerId: targetOwnerId },
+          }),
+          tx.recipe.updateMany({
+            where: { customerDogId: dogId, customerOwnerId: oldOwnerId },
+            data: { customerOwnerId: targetOwnerId },
+          }),
+        ]);
+
+        return {
+          dogId,
+          oldOwnerId,
+          targetOwnerId,
+          transferredOrdersCount: ordersRes.count,
+          transferredCustomOrdersCount: customOrdersRes.count,
+          transferredRecipesCount: recipesRes.count,
+        };
+      },
+    );
+
+    return ApiResponseDto.success(result);
+  }
+
   // ==================== Breed Management Endpoints ====================
 
   @Get('breeds')

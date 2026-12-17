@@ -495,6 +495,7 @@ export function summarizeDesignContextForReview(
         medicalHistory: pickCompactText(rawDog.medicalHistory, 300),
         allergyFoods: pickCompactText(rawDog.allergyFoods, 160),
         pickyFoods: pickCompactText(rawDog.pickyFoods, 160),
+        internalDesignNote: pickCompactText(rawDog.internalDesignNote, 800),
       })
     : undefined;
 

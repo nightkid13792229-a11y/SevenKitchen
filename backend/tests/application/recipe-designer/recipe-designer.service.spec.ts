@@ -11147,6 +11147,51 @@ describe('RecipeDesignerService', () => {
       );
     });
 
+    it('updates internalDesignNote and stamps internalDesignNoteUpdatedAt for staff', async () => {
+      prisma.dog.update.mockResolvedValue({ id: 'dog-1' });
+      await (service as any).updateDogDesignNotes(
+        'dog-1',
+        { internalDesignNote: '  平时只额外吃鱼油，忌水分过多  ' },
+        staffAccess,
+      );
+
+      expect(prisma.dog.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'dog-1' },
+          data: expect.objectContaining({
+            internalDesignNote: '平时只额外吃鱼油，忌水分过多',
+            internalDesignNoteUpdatedAt: expect.any(Date),
+          }),
+        }),
+      );
+    });
+
+    it('clears internalDesignNote to null when empty string is saved and rejects customer role', async () => {
+      prisma.dog.update.mockResolvedValue({ id: 'dog-1' });
+      await (service as any).updateDogDesignNotes(
+        'dog-1',
+        { internalDesignNote: '   ' },
+        staffAccess,
+      );
+
+      expect(prisma.dog.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            internalDesignNote: null,
+            internalDesignNoteUpdatedAt: expect.any(Date),
+          }),
+        }),
+      );
+
+      await expect(
+        (service as any).updateDogDesignNotes(
+          'dog-1',
+          { internalDesignNote: 'hack' },
+          { userId: 'customer-1', role: 'CUSTOMER' },
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
     it('throws when updating notes of a missing dog', async () => {
       prisma.dog.findUnique.mockResolvedValue(null);
       await expect(

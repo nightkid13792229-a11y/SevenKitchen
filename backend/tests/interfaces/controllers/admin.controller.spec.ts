@@ -3,6 +3,8 @@ jest.mock('uuid', () => ({
 }));
 
 import { AdminController } from '../../../src/interfaces/controllers/admin.controller';
+import { AuthGuard } from '../../../src/interfaces/auth';
+import { AdminGuard } from '../../../src/interfaces/guards/role.guard';
 import { MIXED_BREED_VIRTUAL_ID } from '../../../src/domain/dog/constants';
 import { DogSizeCategory, GrowthCurveType } from '../../../src/domain/dog/enums';
 import { readFileSync } from 'node:fs';
@@ -1548,6 +1550,75 @@ describe('AdminController', () => {
         'admin-77',
         100,
       );
+    });
+  });
+
+  describe('transferDogOwner', () => {
+    it('is guarded by AuthGuard and AdminGuard and transfers only that dog and its own orders/recipes', async () => {
+      const methodGuards = Reflect.getMetadata(
+        '__guards__',
+        AdminController.prototype.transferDogOwner,
+      );
+      expect(methodGuards).toEqual(expect.arrayContaining([AuthGuard, AdminGuard]));
+
+      const tx = {
+        dog: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'dog-dudu', ownerId: 'admin-1' }),
+          update: jest.fn().mockResolvedValue({ id: 'dog-dudu', ownerId: 'guest-taomin' }),
+        },
+        user: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'guest-taomin' }),
+        },
+        order: {
+          updateMany: jest.fn().mockResolvedValue({ count: 5 }),
+        },
+        customRecipeOrder: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        recipe: {
+          updateMany: jest.fn().mockResolvedValue({ count: 2 }),
+        },
+      };
+      const prisma = {
+        $transaction: jest.fn((cb: any) => cb(tx)),
+      };
+      const controller = buildController({ prisma });
+
+      const res = await controller.transferDogOwner('dog-dudu', {
+        targetOwnerId: 'guest-taomin',
+      });
+
+      expect(tx.dog.update).toHaveBeenCalledWith({
+        where: { id: 'dog-dudu' },
+        data: { ownerId: 'guest-taomin' },
+      });
+      expect(tx.order.updateMany).toHaveBeenCalledWith({
+        where: { dogId: 'dog-dudu', customerId: 'admin-1' },
+        data: { customerId: 'guest-taomin' },
+      });
+      expect(tx.customRecipeOrder.updateMany).toHaveBeenCalledWith({
+        where: { dogId: 'dog-dudu', customerId: 'admin-1' },
+        data: { customerId: 'guest-taomin' },
+      });
+      expect(tx.recipe.updateMany).toHaveBeenCalledWith({
+        where: { customerDogId: 'dog-dudu', customerOwnerId: 'admin-1' },
+        data: { customerOwnerId: 'guest-taomin' },
+      });
+      expect(res.data).toEqual({
+        dogId: 'dog-dudu',
+        oldOwnerId: 'admin-1',
+        targetOwnerId: 'guest-taomin',
+        transferredOrdersCount: 5,
+        transferredCustomOrdersCount: 0,
+        transferredRecipesCount: 2,
+      });
+    });
+
+    it('rejects empty targetOwnerId', async () => {
+      const controller = buildController();
+      await expect(
+        controller.transferDogOwner('dog-dudu', { targetOwnerId: '  ' }),
+      ).rejects.toThrow('targetOwnerId 不能为空');
     });
   });
 });

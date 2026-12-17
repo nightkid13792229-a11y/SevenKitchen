@@ -255,6 +255,11 @@ export class UpdateDogDesignNotesDto {
   @IsOptional()
   @IsString()
   medicalHistory?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(5000)
+  internalDesignNote?: string | null;
 }
 
 export class BatchReorderDesignItemsDto {

@@ -182,6 +182,58 @@
         </div>
       </div>
 
+      <div v-if="insight.dog" class="panel-section internal-note-section">
+        <div class="section-title internal-note-header">
+          <span class="internal-note-title">
+            <span>内部设计备忘</span>
+            <el-tag size="small" type="info" effect="plain">仅内部可见</el-tag>
+          </span>
+          <el-button
+            v-if="!editingInternalNote"
+            size="small"
+            text
+            type="primary"
+            class="internal-note-edit-btn"
+            @click="startEditInternalNote"
+          >
+            {{ internalDesignNoteText ? '编辑' : '补充' }}
+          </el-button>
+        </div>
+
+        <template v-if="!editingInternalNote">
+          <div v-if="internalDesignNoteText" class="fact-value fact-value--block internal-note-body">
+            {{ internalDesignNoteText }}
+          </div>
+          <div v-else class="empty-tip">暂无内部设计备忘</div>
+          <div v-if="internalDesignNoteUpdatedText" class="internal-note-updated">
+            最近更新：{{ internalDesignNoteUpdatedText }}
+          </div>
+        </template>
+
+        <div v-else class="internal-note-editor">
+          <el-input
+            v-model="internalNoteInput"
+            type="textarea"
+            :autosize="{ minRows: 3, maxRows: 10 }"
+            maxlength="5000"
+            placeholder="记录跨订单喂养习惯、干湿度偏好、历史反馈等（仅内部可见）"
+          />
+          <div class="internal-note-actions">
+            <el-button size="small" :disabled="savingInternalNote" @click="cancelEditInternalNote">
+              取消
+            </el-button>
+            <el-button
+              size="small"
+              type="primary"
+              :loading="savingInternalNote"
+              @click="saveInternalNote"
+            >
+              保存
+            </el-button>
+          </div>
+        </div>
+      </div>
+
       <div class="panel-section panel-section--collapse">
         <el-collapse v-model="openSections">
           <el-collapse-item name="health" title="就诊 / 体检">
@@ -619,6 +671,52 @@ const emit = defineEmits<{
 
 const loading = ref(false)
 const insight = ref<DogDesignInsight | null>(null)
+const editingInternalNote = ref(false)
+const internalNoteInput = ref('')
+const savingInternalNote = ref(false)
+
+const internalDesignNoteText = computed(() =>
+  String(insight.value?.dog?.internalDesignNote ?? '').trim()
+)
+
+const internalDesignNoteUpdatedText = computed(() => {
+  const raw = insight.value?.dog?.internalDesignNoteUpdatedAt
+  if (!raw) return ''
+  const date = new Date(raw)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+})
+
+function startEditInternalNote() {
+  internalNoteInput.value = internalDesignNoteText.value
+  editingInternalNote.value = true
+}
+
+function cancelEditInternalNote() {
+  editingInternalNote.value = false
+}
+
+async function saveInternalNote() {
+  const targetDogId = props.dogId
+  if (!targetDogId || savingInternalNote.value) return
+  const trimmed = internalNoteInput.value.trim()
+  savingInternalNote.value = true
+  try {
+    await recipeDesignerApi.updateDogDesignNotes(targetDogId, {
+      internalDesignNote: trimmed || null,
+    })
+    if (props.dogId !== targetDogId) return
+    ElMessage.success('内部设计备忘已保存')
+    editingInternalNote.value = false
+    await loadInsight()
+  } catch (error: any) {
+    if (props.dogId !== targetDogId) return
+    ElMessage.error(error?.message || '保存内部设计备忘失败，请重试')
+  } finally {
+    savingInternalNote.value = false
+  }
+}
 
 /* ---------- 本单需求：中文只从选项字典取 ---------- */
 
@@ -1237,6 +1335,9 @@ ensureStomachOptions()
 watch(
   () => props.dogId,
   () => {
+    editingInternalNote.value = false
+    internalNoteInput.value = ''
+    savingInternalNote.value = false
     loadInsight()
   },
   { immediate: true }
@@ -1267,6 +1368,41 @@ defineExpose({ loadInsight })
   font-size: 13px;
   margin-bottom: 10px;
   color: #303133;
+}
+.internal-note-header {
+  justify-content: space-between;
+}
+.internal-note-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.internal-note-edit-btn {
+  padding: 0 4px;
+  height: auto;
+  font-size: 12px;
+}
+.internal-note-body {
+  background: #fafafa;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 8px 10px;
+  line-height: 1.55;
+}
+.internal-note-updated {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #909399;
+}
+.internal-note-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.internal-note-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
 }
 .ai-tip {
   color: #c0c4cc;

@@ -198,4 +198,12 @@ describe('狗狗常驻档案面板与抽屉 · 接线', () => {
     expect(cleanHealth).toContain('isImageAttachment(url)')
     expect(cleanHealth).toContain('class="attachment-file"')
   })
+
+  it('★ 右侧档案面板展示仅内部可见的内部设计备忘，并走 recipeDesignerApi 保存', () => {
+    expect(cleanPanel).toContain('内部设计备忘')
+    expect(cleanPanel).toContain('仅内部可见')
+    expect(cleanPanel).toContain('props.overview?.dog?.internalDesignNote')
+    expect(cleanPanel).toContain('recipeDesignerApi.updateDogDesignNotes(targetDogId, {')
+    expect(cleanPanel).toContain('internalDesignNote: trimmed || null')
+  })
 })

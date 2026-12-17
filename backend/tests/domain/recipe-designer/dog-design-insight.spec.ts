@@ -320,5 +320,33 @@ describe('dog-design-insight', () => {
       });
       expect(insight.dog.breedName).toBe('拉布拉多');
     });
+
+    it('maps internalDesignNote and internalDesignNoteUpdatedAt when present or null', () => {
+      const updatedAt = new Date('2026-12-17T10:00:00.000Z');
+      const withNote = buildDogDesignInsight({
+        dog: {
+          id: 'dog-1',
+          name: '嘟嘟',
+          internalDesignNote: '只吃鱼油，忌水分偏多',
+          internalDesignNoteUpdatedAt: updatedAt,
+        },
+        seriesList: [],
+        orderItems: [],
+        lifeStageLabel: null,
+      });
+      expect(withNote.dog.internalDesignNote).toBe('只吃鱼油，忌水分偏多');
+      expect(withNote.dog.internalDesignNoteUpdatedAt).toBe(
+        '2026-12-17T10:00:00.000Z',
+      );
+
+      const withoutNote = buildDogDesignInsight({
+        dog: { id: 'dog-2', name: '旺财' },
+        seriesList: [],
+        orderItems: [],
+        lifeStageLabel: null,
+      });
+      expect(withoutNote.dog.internalDesignNote).toBeNull();
+      expect(withoutNote.dog.internalDesignNoteUpdatedAt).toBeNull();
+    });
   });
 });

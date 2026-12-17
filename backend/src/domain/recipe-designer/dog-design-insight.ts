@@ -174,6 +174,8 @@ export interface DogDesignInsight {
     pickyFoods: string | null;
     preferredFoods: string | null;
     medicalHistory: string | null;
+    internalDesignNote: string | null;
+    internalDesignNoteUpdatedAt: string | null;
   };
   designHistory: DogDesignHistorySummary;
   orderSummary: DogOrderSummary;
@@ -397,6 +399,8 @@ interface InsightDogLike {
   pickyFoods?: string | null;
   preferredFoods?: string | null;
   medicalHistory?: string | null;
+  internalDesignNote?: string | null;
+  internalDesignNoteUpdatedAt?: string | Date | null;
 }
 
 /**
@@ -1213,6 +1217,14 @@ export function buildDogDesignInsight(input: {
       pickyFoods: dog.pickyFoods ?? null,
       preferredFoods: dog.preferredFoods ?? null,
       medicalHistory: dog.medicalHistory ?? null,
+      internalDesignNote: dog.internalDesignNote ?? null,
+      internalDesignNoteUpdatedAt:
+        dog.internalDesignNoteUpdatedAt instanceof Date
+          ? dog.internalDesignNoteUpdatedAt.toISOString()
+          : typeof dog.internalDesignNoteUpdatedAt === 'string' &&
+              dog.internalDesignNoteUpdatedAt.trim()
+            ? dog.internalDesignNoteUpdatedAt
+            : null,
     },
     designHistory: {
       ...aggregateDogDesignHistory(input.seriesList),

@@ -108,6 +108,8 @@ export interface StaffHealthOverview {
      */
     allergyFoods: string;
     medicalHistory: string;
+    internalDesignNote: string;
+    internalDesignNoteUpdatedAt: string | null;
   };
   counts: Record<string, number>;
   allergies: { allergen: string; notes: string; date: string; certainty?: string }[];
@@ -362,6 +364,10 @@ export class StaffDogHealthService {
         pickyFoods: dog.pickyFoods || '',
         allergyFoods: dog.allergyFoods || '',
         medicalHistory: dog.medicalHistory || '',
+        internalDesignNote: dog.internalDesignNote || '',
+        internalDesignNoteUpdatedAt: dog.internalDesignNoteUpdatedAt
+          ? dog.internalDesignNoteUpdatedAt.toISOString()
+          : null,
       },
       counts: {
         visits: dog.medicalRecords.length,

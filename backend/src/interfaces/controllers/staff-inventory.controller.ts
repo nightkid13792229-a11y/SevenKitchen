@@ -25,10 +25,20 @@ import {
   InventoryAdjustmentCategory,
   InventoryAdjustmentMode,
 } from '../../domain/inventory';
+import { IsBoolean, IsOptional } from 'class-validator';
 import { ApiResponseDto } from '../dto/common/response.dto';
 import { AuthGuard } from '../auth/auth.guard';
-import { StaffGuard } from '../guards/role.guard';
+import { AdminGuard, StaffGuard } from '../guards/role.guard';
 import { UserId, UserRole } from '../auth/user.decorator';
+
+class ToggleIngredientProcurementEnabledDto {
+  @IsBoolean()
+  enabled!: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  confirmForce?: boolean;
+}
 
 @ApiTags('Staff Inventory')
 @Controller('api/v1/staff/inventory')
@@ -291,6 +301,31 @@ export class StaffInventoryController {
       userId,
     );
     return ApiResponseDto.success(stocktake, '已保存');
+  }
+
+  @Patch('ingredients/:ingredientId/procurement-enabled')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '管理员快捷切换原料「用于采购/生产」状态（盘点页用）' })
+  async toggleIngredientProcurementEnabled(
+    @Param('ingredientId') ingredientId: string,
+    @Body() body: ToggleIngredientProcurementEnabledDto,
+  ): Promise<ApiResponseDto<any>> {
+    const result =
+      await this.inventoryService.toggleIngredientProcurementEnabled(
+        ingredientId,
+        {
+          enabled: body.enabled,
+          confirmForce: Boolean(body.confirmForce),
+        },
+      );
+    return ApiResponseDto.success(
+      result,
+      result.updated
+        ? result.procurementEnabled
+          ? '已开启用于采购/生产'
+          : '已关闭用于采购/生产'
+        : '请确认后再关闭',
+    );
   }
 
   @Get('stocktakes/:id/preview')

@@ -404,6 +404,11 @@ export class StaffProductionService {
         const batchSource =
           batchSourceByBatchId.get(unit.productionBatchId) ?? 'ORDER';
         const isTastingPackTask = batchSource === 'STOCK';
+        const isSelfUseOnlyTask =
+          !isTastingPackTask &&
+          orderItems.length > 0 &&
+          orderItems.every((item) => item.isSelfUse === true);
+        const requiresPrepPhotos = !isTastingPackTask && !isSelfUseOnlyTask;
         const stockPortionPlan =
           isTastingPackTask && (unit as any).stockPortionPlan
             ? ((unit as any).stockPortionPlan as {
@@ -417,8 +422,9 @@ export class StaffProductionService {
           productionBatchId: unit.productionBatchId, // 添加批次ID用于删除操作
           batchSource,
           isTastingPackTask,
+          isSelfUseOnlyTask,
           stockPortionPlan,
-          requiresPrepPhotos: !isTastingPackTask,
+          requiresPrepPhotos,
           recipeName: recipeSnapshot.name,
           recipeVersion: recipeSnapshot.version,
           totalProductionG: unit.totalProductionG,
@@ -519,6 +525,7 @@ export class StaffProductionService {
             completedAt: order.completedAt
               ? this.toLocalTime(order.completedAt)
               : undefined,
+            isSelfUse: Boolean(order.isSelfUse),
           });
         }
       }

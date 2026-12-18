@@ -235,6 +235,9 @@
                 <el-tag :type="row.hasActiveProcurementSku ? 'success' : 'danger'" size="small">
                   生产/采购 {{ row.hasActiveProcurementSku ? '已配' : '缺失' }}
                 </el-tag>
+                <el-tag :type="row.procurementEnabled ? 'success' : 'info'" size="small">
+                  用于生产 {{ row.procurementEnabled ? '启用' : '关闭' }}
+                </el-tag>
               </template>
               <template v-else-if="row.type === IngredientType.SUPPLEMENT">
                 <el-tag :type="row.diyEnabled ? 'success' : 'info'" size="small">

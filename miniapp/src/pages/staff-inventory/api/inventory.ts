@@ -103,6 +103,11 @@ export interface InventoryStocktakeLineItem {
   procurementSkuId?: string | null;
   procurementSkuName?: string | null;
   stockUnitLabel: string;
+  procurementEnabled?: boolean;
+  supplementRetailEnabled?: boolean;
+  hasPurchaseSpec?: boolean;
+  equivalenceGroupId?: string | null;
+  equivalenceGroupName?: string | null;
   expectedQuantityG: number;
   countedQuantityG: number | null;
   deltaG: number | null;
@@ -145,6 +150,11 @@ export interface StocktakeDraftItem {
     ingredientName: string;
     ingredientType?: string | null;
     stockUnitLabel: string;
+    procurementEnabled?: boolean;
+    supplementRetailEnabled?: boolean;
+    hasPurchaseSpec?: boolean;
+    equivalenceGroupId?: string | null;
+    equivalenceGroupName?: string | null;
     countedQuantityG: number | null;
     isCounted: boolean;
     countedAt?: string | null;
@@ -344,6 +354,29 @@ export interface InventoryHome {
     lastStocktakeAt: string | null;
   };
   items: InventoryHomeItem[];
+}
+
+export interface ToggleIngredientProcurementResult {
+  updated: boolean;
+  requiresConfirmation?: boolean;
+  ingredientId: string;
+  procurementEnabled: boolean;
+  supplementRetailEnabled: boolean;
+  missingPurchaseSpec?: boolean;
+  hasStockBalance?: boolean;
+  affectedRecipeCount?: number;
+  affectedRecipeNames?: string[];
+}
+
+export function toggleIngredientProcurementEnabled(
+  ingredientId: string,
+  data: { enabled: boolean; confirmForce?: boolean },
+) {
+  return requestData<ToggleIngredientProcurementResult>({
+    url: `/staff/inventory/ingredients/${ingredientId}/procurement-enabled`,
+    method: 'PATCH',
+    data,
+  });
 }
 
 export function getInventoryHome() {

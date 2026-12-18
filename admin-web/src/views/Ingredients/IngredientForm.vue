@@ -324,6 +324,13 @@
         <span class="hint-text">ML类型必填，用于体积→质量转换</span>
       </el-form-item>
 
+      <el-form-item label="用于采购/生产">
+        <el-switch v-model="formData.procurementEnabled" />
+        <span class="hint-text"
+          >开启后，这条食材纳入日常库存盘点与生产采购管理</span
+        >
+      </el-form-item>
+
       <!-- 当前成本（只读）：2026-11-07 成本口径归位。
            食材的成本 = 每基准单位多少钱，由采购结算写入，表单不提供编辑。 -->
       <el-form-item v-if="formData.id" label="当前成本">
@@ -2225,7 +2232,6 @@ function sanitizeTopLevelFieldsForFood() {
   formData.productModel = ''
   formData.purchaseChannel = ''
   formData.diyEnabled = false
-  formData.procurementEnabled = false
   formData.purchaseUnit = getResolvedFoodPurchaseUnit()
   // 2026-11-07：成本与换算归采购结算管，表单既不改也不下发（见 buildSubmitPayload）
   formData.safetyStock = undefined

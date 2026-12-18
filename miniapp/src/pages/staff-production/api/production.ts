@@ -101,6 +101,7 @@ export function getPackagingUnits(params: {
       status: 'PENDING' | 'IN_PROGRESS' | 'COMPLETED';
       batchSource?: 'ORDER' | 'STOCK';
       isTastingPackTask?: boolean;
+      isSelfUseOnlyTask?: boolean;
       stockPortionPlan?: {
         packageSpecG: number;
         packageCount: number;
@@ -120,6 +121,7 @@ export function getPackagingUnits(params: {
         recipientCity?: string;
         adminRemark?: string;
         completedAt?: string; // 本地时间格式
+        isSelfUse?: boolean;
       }>;
       currentPotNumber: number; // 当前是第几锅
       totalPots: number; // 总共几锅

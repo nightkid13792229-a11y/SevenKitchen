@@ -59,6 +59,11 @@ export class OrderPackagingInfoDto {
 
   @IsOptional()
   completedAt?: string; // 本地时间格式
+
+  /** 是否为内部自用单 */
+  @IsOptional()
+  @IsBoolean()
+  isSelfUse?: boolean;
 }
 
 /**
@@ -135,6 +140,11 @@ export class PackagingUnitDetailDto {
   /** 是否为试吃装制作单（100g × 40袋） */
   @IsOptional()
   isTastingPackTask?: boolean;
+
+  /** 是否全部为内部自用单（免备料拍照） */
+  @IsOptional()
+  @IsBoolean()
+  isSelfUseOnlyTask?: boolean;
 
   /** 试吃装分装指令（仅 STOCK 批次有值） */
   @IsOptional()

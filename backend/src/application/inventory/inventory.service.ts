@@ -144,6 +144,15 @@ export interface InventoryStocktakeLineDto {
   isCounted: boolean;
   countedAt: string | null;
   withinTolerance: boolean | null;
+  /** 是否用于采购/生产 */
+  procurementEnabled?: boolean;
+  /** 补剂商城是否已上架（独立于生产池） */
+  supplementRetailEnabled?: boolean;
+  /** 补剂是否已补齐采购单位与换算倍数（非补剂恒为 true） */
+  hasPurchaseSpec?: boolean;
+  /** 所属补剂等价组（仅补剂可能有值） */
+  equivalenceGroupId?: string | null;
+  equivalenceGroupName?: string | null;
   /** 明细点：食材按商品/位置拆开录入；汇总结果写回本行的 countedQuantityG */
   portions: InventoryStocktakePortionDto[];
 }
@@ -1852,8 +1861,36 @@ export class InventoryService {
 
     const now = new Date();
     const touchedLineIds = new Set<string>();
+    const touchedIngredientIds = new Set<string>();
+    for (const draft of portionUpdates) {
+      const portion = portionMap.get(draft.id);
+      const line = portion ? lineById.get(portion.lineId) : undefined;
+      if (line) touchedIngredientIds.add(line.ingredientId);
+    }
+    for (const draft of newPortions) {
+      const line = lineById.get(draft.lineId);
+      if (line) touchedIngredientIds.add(line.ingredientId);
+    }
+    for (const update of lineUpdates) {
+      touchedIngredientIds.add(update.ingredientId);
+    }
 
     await this.prisma.$transaction(async (tx) => {
+      // 按“清点那一刻”的实时账面余额校准 expectedQuantityG，避免盘点草稿打开期间有完工扣料/到货入库时重复扣减。
+      const liveBalanceMap = new Map<string, number>();
+      if (touchedIngredientIds.size > 0) {
+        const grouped = await tx.inventoryLedgerEntry.groupBy({
+          by: ['ingredientId'],
+          where: { ingredientId: { in: Array.from(touchedIngredientIds) } },
+          _sum: { deltaG: true },
+        });
+        for (const row of grouped) {
+          liveBalanceMap.set(
+            row.ingredientId,
+            Number(Number(row._sum?.deltaG ?? 0).toFixed(3)),
+          );
+        }
+      }
       for (const draft of portionUpdates) {
         const portion = portionMap.get(draft.id);
         if (!portion) {
@@ -1912,14 +1949,18 @@ export class InventoryService {
         }
         const counted = normalizeCounted(update.countedQuantityG);
         touchedLineIds.add(line.id);
+        const liveExpected = liveBalanceMap.get(line.ingredientId) ?? 0;
         await tx.inventoryStocktakeLine.update({
           where: { id: line.id },
           data: {
+            ...(counted === null
+              ? {}
+              : { expectedQuantityG: liveExpected }),
             countedQuantityG: counted,
             deltaG:
               counted === null
                 ? null
-                : counted - Number(line.expectedQuantityG),
+                : Number((counted - liveExpected).toFixed(3)),
             countedAt: counted === null ? null : now,
           },
         });
@@ -1948,14 +1989,18 @@ export class InventoryService {
                   )
                   .toFixed(3),
               );
+        const liveExpected = liveBalanceMap.get(line.ingredientId) ?? 0;
         await tx.inventoryStocktakeLine.update({
           where: { id: lineId },
           data: {
+            ...(counted === null
+              ? {}
+              : { expectedQuantityG: liveExpected }),
             countedQuantityG: counted,
             deltaG:
               counted === null
                 ? null
-                : counted - Number(line.expectedQuantityG),
+                : Number((counted - liveExpected).toFixed(3)),
             countedAt: counted === null ? null : now,
           },
         });
@@ -2317,6 +2362,11 @@ export class InventoryService {
         brand: line.brand ?? null,
         productModel: line.productModel ?? null,
         purchaseChannel: line.purchaseChannel ?? null,
+        procurementEnabled: Boolean(line.procurementEnabled),
+        supplementRetailEnabled: Boolean(line.supplementRetailEnabled),
+        hasPurchaseSpec: line.hasPurchaseSpec ?? true,
+        equivalenceGroupId: line.equivalenceGroupId ?? null,
+        equivalenceGroupName: line.equivalenceGroupName ?? null,
         countedQuantityG: line.countedQuantityG,
         isCounted: line.isCounted,
         countedAt: line.countedAt,
@@ -2408,6 +2458,14 @@ export class InventoryService {
                 unitDisplayLabel: true,
                 productModel: true,
                 purchaseChannel: true,
+                procurementEnabled: true,
+                supplementRetailEnabled: true,
+                purchaseUnit: true,
+                purchaseToBaseRatio: true,
+                equivalenceGroupId: true,
+                equivalenceGroup: {
+                  select: { name: true },
+                },
               },
             },
           },
@@ -2448,6 +2506,14 @@ export class InventoryService {
                 brand: true,
                 productModel: true,
                 purchaseChannel: true,
+                procurementEnabled: true,
+                supplementRetailEnabled: true,
+                purchaseUnit: true,
+                purchaseToBaseRatio: true,
+                equivalenceGroupId: true,
+                equivalenceGroup: {
+                  select: { name: true },
+                },
               },
             },
             portions: {
@@ -2480,6 +2546,16 @@ export class InventoryService {
       brand: line.ingredient?.brand ?? null,
       productModel: line.ingredient?.productModel ?? null,
       purchaseChannel: line.ingredient?.purchaseChannel ?? null,
+      procurementEnabled: Boolean(line.ingredient?.procurementEnabled),
+      supplementRetailEnabled: Boolean(
+        line.ingredient?.supplementRetailEnabled,
+      ),
+      hasPurchaseSpec:
+        line.ingredient?.type !== 'SUPPLEMENT' ||
+        (Boolean(String(line.ingredient?.purchaseUnit ?? '').trim()) &&
+          Number(line.ingredient?.purchaseToBaseRatio) > 0),
+      equivalenceGroupId: line.ingredient?.equivalenceGroupId ?? null,
+      equivalenceGroupName: line.ingredient?.equivalenceGroup?.name ?? null,
       expectedQuantityG: line.expectedQuantityG,
       countedQuantityG: line.countedQuantityG ?? null,
       deltaG: line.deltaG ?? null,
@@ -2532,6 +2608,178 @@ export class InventoryService {
         0,
       ),
       lines,
+    };
+  }
+
+  /**
+   * 管理员在盘点页快捷切换原料「用于采购/生产」状态。
+   * 含三道保护：
+   *  1. 开启补剂时校验等价组最多 2 个同时用于生产；
+   *  2. 关闭补剂时检查是否是某些食谱唯一可用的生产补剂（返回确认项）；
+   *  3. 关闭任意原料时检查是否仍有非零库存余额（盲盘安全：只返回布尔值，不返回具体数量）。
+   */
+  async toggleIngredientProcurementEnabled(
+    ingredientId: string,
+    params: { enabled: boolean; confirmForce?: boolean },
+  ): Promise<{
+    updated: boolean;
+    requiresConfirmation?: boolean;
+    ingredientId: string;
+    procurementEnabled: boolean;
+    supplementRetailEnabled: boolean;
+    missingPurchaseSpec?: boolean;
+    hasStockBalance?: boolean;
+    affectedRecipeCount?: number;
+    affectedRecipeNames?: string[];
+  }> {
+    const ingredient = await this.prisma.ingredient.findUnique({
+      where: { id: ingredientId },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        procurementEnabled: true,
+        supplementRetailEnabled: true,
+        purchaseUnit: true,
+        purchaseToBaseRatio: true,
+        equivalenceGroupId: true,
+        equivalenceGroup: { select: { id: true, name: true } },
+      },
+    });
+    if (!ingredient) {
+      throw new NotFoundException(`Ingredient not found: ${ingredientId}`);
+    }
+
+    if (params.enabled) {
+      if (
+        ingredient.type === 'SUPPLEMENT' &&
+        ingredient.equivalenceGroupId &&
+        !ingredient.procurementEnabled
+      ) {
+        const peers = await this.prisma.ingredient.findMany({
+          where: {
+            equivalenceGroupId: ingredient.equivalenceGroupId,
+            id: { not: ingredient.id },
+            procurementEnabled: true,
+          },
+          select: { name: true },
+        });
+        if (peers.length >= 2) {
+          const groupLabel = ingredient.equivalenceGroup?.name
+            ? `（${ingredient.equivalenceGroup.name}）`
+            : '';
+          throw new BadRequestException(
+            `同一等价组${groupLabel}最多允许 2 个产品同时用于生产，请先关闭不用的一个：${peers
+              .map((peer) => peer.name)
+              .join('、')}`,
+          );
+        }
+      }
+
+      await this.prisma.ingredient.update({
+        where: { id: ingredient.id },
+        data: { procurementEnabled: true },
+      });
+
+      const missingPurchaseSpec =
+        ingredient.type === 'SUPPLEMENT' &&
+        (!String(ingredient.purchaseUnit ?? '').trim() ||
+          !(Number(ingredient.purchaseToBaseRatio) > 0));
+
+      return {
+        updated: true,
+        requiresConfirmation: false,
+        ingredientId: ingredient.id,
+        procurementEnabled: true,
+        supplementRetailEnabled: Boolean(ingredient.supplementRetailEnabled),
+        missingPurchaseSpec,
+      };
+    }
+
+    let affectedRecipeCount = 0;
+    let affectedRecipeNames: string[] = [];
+
+    if (ingredient.type === 'SUPPLEMENT' && ingredient.procurementEnabled) {
+      const enabledGroupPeersCount = ingredient.equivalenceGroupId
+        ? await this.prisma.ingredient.count({
+            where: {
+              equivalenceGroupId: ingredient.equivalenceGroupId,
+              id: { not: ingredient.id },
+              procurementEnabled: true,
+            },
+          })
+        : 0;
+
+      if (enabledGroupPeersCount === 0) {
+        const items = await this.prisma.recipeItem.findMany({
+          where: {
+            ingredientId: ingredient.id,
+            recipe: { status: { in: ['PUBLIC', 'PRIVATE_CUSTOM'] as any } },
+          },
+          select: {
+            recipe: { select: { recipeId: true, name: true } },
+            supplementAlternatives: {
+              where: { isActive: true },
+              select: {
+                alternativeIngredient: {
+                  select: { procurementEnabled: true },
+                },
+              },
+            },
+          },
+        });
+
+        const affectedByRecipeId = new Map<string, string>();
+        for (const item of items) {
+          const hasEnabledAlternative = (item.supplementAlternatives || []).some(
+            (alt) => alt.alternativeIngredient?.procurementEnabled === true,
+          );
+          if (!hasEnabledAlternative && item.recipe?.recipeId) {
+            affectedByRecipeId.set(item.recipe.recipeId, item.recipe.name);
+          }
+        }
+        affectedRecipeCount = affectedByRecipeId.size;
+        affectedRecipeNames = Array.from(affectedByRecipeId.values()).slice(
+          0,
+          3,
+        );
+      }
+    }
+
+    const balanceAgg = await this.prisma.inventoryLedgerEntry.aggregate({
+      where: { ingredientId: ingredient.id },
+      _sum: { deltaG: true },
+    });
+    const hasStockBalance = Math.abs(Number(balanceAgg._sum?.deltaG ?? 0)) > 0.001;
+
+    if ((affectedRecipeCount > 0 || hasStockBalance) && !params.confirmForce) {
+      return {
+        updated: false,
+        requiresConfirmation: true,
+        ingredientId: ingredient.id,
+        procurementEnabled: Boolean(ingredient.procurementEnabled),
+        supplementRetailEnabled: Boolean(ingredient.supplementRetailEnabled),
+        hasStockBalance,
+        affectedRecipeCount,
+        affectedRecipeNames,
+      };
+    }
+
+    await this.prisma.ingredient.update({
+      where: { id: ingredient.id },
+      data: { procurementEnabled: false },
+    });
+
+    return {
+      updated: true,
+      requiresConfirmation: false,
+      ingredientId: ingredient.id,
+      procurementEnabled: false,
+      supplementRetailEnabled: Boolean(ingredient.supplementRetailEnabled),
+      missingPurchaseSpec: false,
+      hasStockBalance,
+      affectedRecipeCount,
+      affectedRecipeNames,
     };
   }
 

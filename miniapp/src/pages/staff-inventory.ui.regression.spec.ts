@@ -39,9 +39,18 @@ describe('staff inventory stocktake entry (C5)', () => {
     );
   });
 
-  it('warns before submitting with uncounted lines', () => {
-    expect(page).toContain('还有 ${skipped} 项没盘');
-    expect(page).toContain('previewStocktake(stocktakeId.value, skipped > 0)');
+  it('warns before submitting with uncounted active lines', () => {
+    expect(page).toContain('还有 ${skippedActive} 项在用原料没盘');
+    expect(page).toContain('previewStocktake(stocktakeId.value, totalSkipped > 0)');
+  });
+
+  it('supports scope filter, admin-gated procurement toggle and retail tag', () => {
+    expect(page).toContain('生产与在售');
+    expect(page).toContain('未启用');
+    expect(page).toContain("role === 'ADMIN'");
+    expect(page).toContain('toggleIngredientProcurementEnabled');
+    expect(page).toContain('商城在售');
+    expect(page).toContain('在用已盘');
   });
 });
 

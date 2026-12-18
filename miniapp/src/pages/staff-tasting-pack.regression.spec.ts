@@ -55,6 +55,13 @@ describe('试吃装 · 员工端厨房生产（试吃装制作单 · 100g×40袋
     expect(detailSource).toContain('actualBags');
     expect(detailSource).toContain('免备料拍照');
   });
+
+  it('纯自用单（isSelfUseOnlyTask）免备料拍照并展示「内部自用单」标识', () => {
+    expect(apiSource).toContain('isSelfUseOnlyTask?: boolean');
+    expect(apiSource).toContain('isSelfUse?: boolean');
+    expect(detailSource).toContain('isSelfUseOnlyTask');
+    expect(detailSource).toContain('内部自用单 · 免备料拍照');
+  });
 });
 
 describe('试吃装 · 员工端标签打印（40 份试吃装 · 100g 标签，无狗名、无二维码）', () => {

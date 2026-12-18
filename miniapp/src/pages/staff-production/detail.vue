@@ -11,6 +11,7 @@
       <view class="task-title-section">
         <text class="recipe-name">{{ taskDetail.recipeName }} v{{ taskDetail.recipeVersion }}</text>
         <text v-if="isTastingPackTask" class="tasting-badge">试吃装制作单</text>
+        <text v-else-if="isSelfUseOnlyTask" class="tasting-badge">内部自用单</text>
         <text class="pot-info">第 {{ taskDetail.currentPotNumber }} 锅 / 共 {{ taskDetail.totalPots }} 锅</text>
         <view class="status-badge" :class="taskDetail.status.toLowerCase()">
           <text>{{ statusText }}</text>
@@ -272,6 +273,13 @@
           <text v-else>支持从相册选择或拍照，自动压缩到200KB以内；至少上传 2 张才能完成制作</text>
         </view>
         </template>
+
+        <view v-else-if="isSelfUseOnlyTask" class="tasting-no-photo-box">
+          <text class="tasting-no-photo-title">内部自用单 · 免备料拍照</text>
+          <text class="tasting-no-photo-hint">
+            本锅全部为内部自用订单，无需上传备料照片，可直接点击下方「完成制作」。
+          </text>
+        </view>
 
         <view v-else class="tasting-no-photo-box">
           <text class="tasting-no-photo-title">试吃装批量备货 · 免备料拍照</text>
@@ -685,8 +693,15 @@ const isTastingPackTask = computed<boolean>(() =>
   Boolean(taskDetail.value?.isTastingPackTask || taskDetail.value?.batchSource === 'STOCK'),
 );
 
+const isSelfUseOnlyTask = computed<boolean>(() =>
+  Boolean(taskDetail.value?.isSelfUseOnlyTask),
+);
+
 const requiresPrepPhotos = computed<boolean>(
-  () => taskDetail.value?.requiresPrepPhotos !== false && !isTastingPackTask.value,
+  () =>
+    taskDetail.value?.requiresPrepPhotos !== false &&
+    !isTastingPackTask.value &&
+    !isSelfUseOnlyTask.value,
 );
 
 const stockPortionPlan = computed<{ packageSpecG: number; packageCount: number } | null>(() => {

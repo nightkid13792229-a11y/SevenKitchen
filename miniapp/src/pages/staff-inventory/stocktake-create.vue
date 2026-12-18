@@ -22,7 +22,12 @@
     <template v-else>
       <view class="top">
         <view class="top-line">
-          <text class="progress-text">已盘 {{ countedLines }} / {{ lines.length }}</text>
+          <view class="progress-group">
+            <text class="progress-text">在用已盘 {{ activeCountedLines }} / {{ activeLinesCount }}</text>
+            <text v-if="activeLinesCount !== lines.length" class="progress-sub">
+              全部 {{ countedLines }} / {{ lines.length }}
+            </text>
+          </view>
           <text class="cancel" @tap="onCancel">取消盘点</text>
         </view>
         <view class="bar">
@@ -37,6 +42,18 @@
           placeholder="搜原料 / 商品"
           confirm-type="search"
         />
+      </view>
+
+      <view class="filters scope-filters">
+        <view
+          v-for="item in scopeFilters"
+          :key="item.value"
+          class="chip"
+          :class="{ active: scopeFilter === item.value }"
+          @tap="scopeFilter = item.value"
+        >
+          {{ item.label }}
+        </view>
       </view>
 
       <view class="filters">
@@ -71,10 +88,43 @@
           :class="{ done: isLineCounted(line) }"
         >
           <view class="row-head">
-            <text class="name">{{ line.ingredientName }}</text>
-            <text v-if="portionCount(line) > 1" class="line-total">
-              合计 {{ fmt(lineTotal(line)) }}
-            </text>
+            <view class="head-left">
+              <text class="name">{{ line.ingredientName }}</text>
+              <text
+                v-if="line.ingredientType === 'SUPPLEMENT' && line.supplementRetailEnabled"
+                class="retail-tag"
+              >
+                商城在售
+              </text>
+            </view>
+            <view class="head-right">
+              <text v-if="portionCount(line) > 1" class="line-total">
+                合计 {{ fmt(lineTotal(line)) }}
+              </text>
+              <view
+                v-if="isAdmin"
+                class="proc-toggle"
+                :class="{
+                  on: line.procurementEnabled,
+                  busy: togglingIds.has(line.ingredientId),
+                }"
+                @tap.stop="onToggleProcurement(line)"
+              >
+                <text class="proc-toggle-text">
+                  {{ line.procurementEnabled ? '用于生产' : '未用于生产' }}
+                </text>
+                <view class="proc-switch-track">
+                  <view class="proc-switch-thumb" />
+                </view>
+              </view>
+              <text
+                v-else
+                class="proc-readonly"
+                :class="{ on: line.procurementEnabled }"
+              >
+                {{ line.procurementEnabled ? '用于生产' : '未用于生产' }}
+              </text>
+            </view>
           </view>
 
           <view
@@ -155,12 +205,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { onHide, onLoad, onUnload } from '@dcloudio/uni-app';
+import { getStoredUser } from '../../utils/account';
 import {
   cancelStocktake,
   getStocktakeDraft,
   previewStocktake,
   saveStocktakeLines,
   startStocktake,
+  toggleIngredientProcurementEnabled,
   type InventoryStocktakePortion,
   type StocktakeDraftItem,
 } from './api/inventory';
@@ -174,9 +226,20 @@ type DraftLine = {
   brand?: string | null;
   productModel?: string | null;
   purchaseChannel?: string | null;
+  procurementEnabled?: boolean;
+  supplementRetailEnabled?: boolean;
+  hasPurchaseSpec?: boolean;
+  equivalenceGroupId?: string | null;
+  equivalenceGroupName?: string | null;
   countedQuantityG: number | null;
   portions: InventoryStocktakePortion[];
 };
+
+const scopeFilters = [
+  { value: 'ALL', label: '全部' },
+  { value: 'ACTIVE', label: '生产与在售' },
+  { value: 'INACTIVE', label: '未启用' },
+] as const;
 
 const filters = [
   { value: 'ALL', label: '全部' },
@@ -201,8 +264,11 @@ const lines = ref<DraftLine[]>([]);
 const values = ref<Record<string, string>>({});
 const lineValues = ref<Record<string, string>>({});
 const keyword = ref('');
+const isAdmin = getStoredUser()?.role === 'ADMIN';
+const scopeFilter = ref<(typeof scopeFilters)[number]['value']>('ALL');
 const filter = ref<(typeof filters)[number]['value']>('ALL');
 const typeFilter = ref<(typeof typeFilters)[number]['value']>('ALL');
+const togglingIds = ref(new Set<string>());
 /** 名称太长时点一下展开（默认单行省略）。 */
 const expanded = ref(new Set<string>());
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -230,15 +296,34 @@ const isLineCounted = (line: DraftLine) => {
   return (lineValues.value[line.id] || '').trim() !== '';
 };
 
+const isLineActive = (line: DraftLine) =>
+  Boolean(
+    line.procurementEnabled ||
+      (line.ingredientType === 'SUPPLEMENT' && line.supplementRetailEnabled),
+  );
+
+const activeLines = computed(() =>
+  lines.value.filter((line) => isLineActive(line)),
+);
+
+const activeLinesCount = computed(() => activeLines.value.length);
+
+const activeCountedLines = computed(
+  () => activeLines.value.filter((line) => isLineCounted(line)).length,
+);
+
 const countedLines = computed(
   () => lines.value.filter((line) => isLineCounted(line)).length,
 );
 
-const progressPercent = computed(() =>
-  lines.value.length
+const progressPercent = computed(() => {
+  if (activeLinesCount.value > 0) {
+    return Math.round((activeCountedLines.value / activeLinesCount.value) * 100);
+  }
+  return lines.value.length
     ? Math.round((countedLines.value / lines.value.length) * 100)
-    : 0,
-);
+    : 0;
+});
 
 const portionCount = (line: DraftLine) => (line.portions || []).length;
 
@@ -279,6 +364,12 @@ const lineTotal = (line: DraftLine) =>
 const visibleLines = computed(() => {
   const term = keyword.value.trim().toLowerCase();
   return lines.value.filter((line) => {
+    if (scopeFilter.value === 'ACTIVE' && !isLineActive(line)) {
+      return false;
+    }
+    if (scopeFilter.value === 'INACTIVE' && isLineActive(line)) {
+      return false;
+    }
     if (typeFilter.value !== 'ALL' && line.ingredientType !== typeFilter.value) {
       return false;
     }
@@ -306,6 +397,11 @@ const hydrate = (draft: StocktakeDraftItem) => {
     brand: line.brand,
     productModel: line.productModel,
     purchaseChannel: line.purchaseChannel,
+    procurementEnabled: Boolean(line.procurementEnabled),
+    supplementRetailEnabled: Boolean(line.supplementRetailEnabled),
+    hasPurchaseSpec: line.hasPurchaseSpec ?? true,
+    equivalenceGroupId: line.equivalenceGroupId ?? null,
+    equivalenceGroupName: line.equivalenceGroupName ?? null,
     countedQuantityG: line.countedQuantityG,
     portions: line.portions || [],
   }));
@@ -547,18 +643,97 @@ const setLocation = async (portion: InventoryStocktakePortion, index: number) =>
   }
 };
 
+const onToggleProcurement = async (line: DraftLine) => {
+  if (!isAdmin || togglingIds.value.has(line.ingredientId)) return;
+  const nextEnabled = !line.procurementEnabled;
+  const nextSet = new Set(togglingIds.value);
+  nextSet.add(line.ingredientId);
+  togglingIds.value = nextSet;
+
+  try {
+    let result = await toggleIngredientProcurementEnabled(line.ingredientId, {
+      enabled: nextEnabled,
+    });
+
+    if (!result.updated && result.requiresConfirmation) {
+      const reasons: string[] = [];
+      if ((result.affectedRecipeCount ?? 0) > 0) {
+        const names = (result.affectedRecipeNames || []).join('、');
+        const suffix = names ? `（如 ${names}）` : '';
+        reasons.push(
+          `关掉后有 ${result.affectedRecipeCount} 个食谱${suffix}在生产时将没有可采购的补剂`,
+        );
+      }
+      if (result.hasStockBalance) {
+        reasons.push('该原料当前还有库存余额，建议先盘一下（没有就填 0）再关闭');
+      }
+      const confirmed = await new Promise<boolean>((resolve) => {
+        uni.showModal({
+          title: '确认关闭「用于生产」？',
+          content: `${reasons.join('；')}。仍要关闭吗？`,
+          confirmText: '确认关闭',
+          success: (res) => resolve(Boolean(res.confirm)),
+          fail: () => resolve(false),
+        });
+      });
+      if (!confirmed) return;
+
+      result = await toggleIngredientProcurementEnabled(line.ingredientId, {
+        enabled: nextEnabled,
+        confirmForce: true,
+      });
+    }
+
+    if (result.updated) {
+      line.procurementEnabled = result.procurementEnabled;
+      if (result.procurementEnabled) {
+        if (line.ingredientType === 'SUPPLEMENT' && result.missingPurchaseSpec) {
+          uni.showToast({
+            title: '已开启用于生产，记得去后台补全采购规格',
+            icon: 'none',
+          });
+        } else {
+          uni.showToast({ title: '已开启用于生产', icon: 'none' });
+        }
+      } else if (
+        line.ingredientType === 'SUPPLEMENT' &&
+        line.supplementRetailEnabled
+      ) {
+        uni.showToast({
+          title: '已关闭生产，商城在售不受影响',
+          icon: 'none',
+        });
+      } else {
+        uni.showToast({ title: '已关闭用于生产', icon: 'none' });
+      }
+    }
+  } catch (err: any) {
+    uni.showModal({
+      title: '暂时无法切换',
+      content: err?.message || '操作失败，请稍后再试',
+      showCancel: false,
+      confirmText: '知道了',
+    });
+  } finally {
+    const updatedSet = new Set(togglingIds.value);
+    updatedSet.delete(line.ingredientId);
+    togglingIds.value = updatedSet;
+  }
+};
+
 const onNext = async () => {
   if (saving.value) return;
   if (countedLines.value === 0) {
     uni.showToast({ title: '先填至少一项实称', icon: 'none' });
     return;
   }
-  const skipped = lines.value.length - countedLines.value;
-  if (skipped > 0 && !isOpening.value) {
+  const skippedActive = activeLinesCount.value - activeCountedLines.value;
+  const totalSkipped = lines.value.length - countedLines.value;
+  if (skippedActive > 0 && !isOpening.value) {
     const confirmed = await new Promise<boolean>((resolve) => {
       uni.showModal({
         title: '还有未盘项',
-        content: `还有 ${skipped} 项没盘，这些不会调整库存。继续吗？`,
+        content: `还有 ${skippedActive} 项在用原料没盘，这些不会调整库存。继续吗？`,
         confirmText: '继续',
         success: (res) => resolve(Boolean(res.confirm)),
         fail: () => resolve(false),
@@ -573,7 +748,7 @@ const onNext = async () => {
     return;
   }
   try {
-    await previewStocktake(stocktakeId.value, skipped > 0);
+    await previewStocktake(stocktakeId.value, totalSkipped > 0);
     uni.redirectTo({
       url: `/pages/staff-inventory/stocktake-result?id=${stocktakeId.value}&mode=preview`,
     });
@@ -644,7 +819,9 @@ const onCancel = async () => {
   border-bottom: 1rpx solid #e8ede7;
 }
 .top-line { display: flex; align-items: center; justify-content: space-between; }
+.progress-group { display: flex; align-items: baseline; gap: 12rpx; }
 .progress-text { font-size: 30rpx; font-weight: 600; color: #1e3a2f; }
+.progress-sub { font-size: 24rpx; color: #7a8a80; }
 .cancel { font-size: 24rpx; color: #8a5a44; padding: 8rpx 0 8rpx 16rpx; }
 .bar { margin-top: 14rpx; height: 10rpx; border-radius: 999rpx; background: #eef2ec; overflow: hidden; }
 .bar-fill { height: 100%; background: #1e3a2f; transition: width 0.2s ease; }
@@ -659,7 +836,10 @@ const onCancel = async () => {
   border: 1rpx solid #e8ede7;
   font-size: 26rpx;
 }
-.filters { display: flex; gap: 16rpx; padding: 16rpx 24rpx 4rpx; }
+.filters { display: flex; gap: 16rpx; padding: 12rpx 24rpx 4rpx; flex-wrap: wrap; }
+.scope-filters { padding-top: 16rpx; }
+.scope-filters .chip { background: #fff; border: 1rpx solid #dde5da; }
+.scope-filters .chip.active { background: #1e3a2f; border-color: #1e3a2f; color: #fbfcf7; }
 .type-filters { padding-top: 6rpx; }
 .type-filters .chip { background: #fff; border: 1rpx solid #e8ede7; }
 .type-filters .chip.active { background: #1e3a2f; border-color: #1e3a2f; }
@@ -684,15 +864,99 @@ const onCancel = async () => {
   border: 1rpx solid #e8ede7;
 }
 .row.done { border-color: #bcd3c3; background: #f4f8f2; }
-.row-head { display: flex; align-items: baseline; gap: 8rpx; margin-bottom: 8rpx; }
+.row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 8rpx;
+}
+.head-left {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.head-right {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  flex-shrink: 0;
+}
 .name { font-size: 28rpx; color: #1e3a2f; font-weight: 500; }
+.retail-tag {
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  font-size: 22rpx;
+  background: #fff7e6;
+  color: #8a5a18;
+  border: 1rpx solid #f0d7a8;
+  flex-shrink: 0;
+}
+.proc-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  padding: 6rpx 8rpx 6rpx 14rpx;
+  border-radius: 999rpx;
+  background: #f5f6f3;
+  border: 1rpx solid #dde5da;
+}
+.proc-toggle.on {
+  background: #e8f2ec;
+  border-color: #9ec2ad;
+}
+.proc-toggle.busy {
+  opacity: 0.6;
+}
+.proc-toggle-text {
+  font-size: 22rpx;
+  color: #6b7a70;
+}
+.proc-toggle.on .proc-toggle-text {
+  color: #1e3a2f;
+  font-weight: 500;
+}
+.proc-switch-track {
+  width: 52rpx;
+  height: 30rpx;
+  border-radius: 999rpx;
+  background: #cbd5cd;
+  padding: 3rpx;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+.proc-toggle.on .proc-switch-track {
+  background: #1e3a2f;
+  justify-content: flex-end;
+}
+.proc-switch-thumb {
+  width: 24rpx;
+  height: 24rpx;
+  border-radius: 999rpx;
+  background: #fff;
+}
+.proc-readonly {
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  background: #f5f6f3;
+  color: #7a8a80;
+}
+.proc-readonly.on {
+  background: #e8f2ec;
+  color: #1e3a2f;
+}
 .unit-inline {
   flex: 0 0 auto;
   min-width: 30rpx;
   font-size: 24rpx;
   color: #7a8a80;
 }
-.line-total { margin-left: auto; font-size: 24rpx; color: #4b5b51; }
+.line-total { font-size: 24rpx; color: #4b5b51; }
 
 .portion-block { padding: 2rpx 0; }
 .portion { display: flex; align-items: center; gap: 12rpx; padding: 6rpx 0; }

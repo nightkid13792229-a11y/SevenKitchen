@@ -22,8 +22,10 @@ function restoreUserInfoFromToken(): Record<string, unknown> | null {
   const token = localStorage.getItem('admin_token')
   const payload = decodeJwtPayload(token)
   if (!payload) return null
+  const userId = payload.userId ?? payload.sub ?? null
   return {
-    userId: payload.userId ?? null,
+    id: userId,
+    userId,
     role: payload.role ?? null
   }
 }
@@ -43,6 +45,15 @@ export const useUserStore = defineStore('user', () => {
   }
 
   function setUserInfo(info: any) {
+    if (info && typeof info === 'object') {
+      const id = info.id ?? info.userId ?? null
+      userInfo.value = {
+        ...info,
+        id,
+        userId: info.userId ?? id
+      }
+      return
+    }
     userInfo.value = info
   }
 

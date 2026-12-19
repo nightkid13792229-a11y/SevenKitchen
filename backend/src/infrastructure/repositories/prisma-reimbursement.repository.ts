@@ -31,6 +31,7 @@ export class PrismaReimbursementRepository implements ReimbursementRepository {
         id: true,
         nickname: true,
         phone: true,
+        role: true,
       },
     },
     reviewedBy: {
@@ -48,6 +49,7 @@ export class PrismaReimbursementRepository implements ReimbursementRepository {
         id: true,
         nickname: true,
         phone: true,
+        role: true,
       },
     },
     reviewedBy: {
@@ -214,6 +216,7 @@ export class PrismaReimbursementRepository implements ReimbursementRepository {
             id: true,
             nickname: true,
             phone: true,
+            role: true,
           },
         },
         reviewedBy: {
@@ -243,6 +246,7 @@ export class PrismaReimbursementRepository implements ReimbursementRepository {
             id: true,
             nickname: true,
             phone: true,
+            role: true,
           },
         },
         reviewedBy: {
@@ -272,6 +276,7 @@ export class PrismaReimbursementRepository implements ReimbursementRepository {
             id: true,
             nickname: true,
             phone: true,
+            role: true,
           },
         },
         reviewedBy: {
@@ -304,6 +309,7 @@ export class PrismaReimbursementRepository implements ReimbursementRepository {
             id: true,
             nickname: true,
             phone: true,
+            role: true,
           },
         },
         reviewedBy: {
@@ -400,6 +406,7 @@ export class PrismaReimbursementRepository implements ReimbursementRepository {
               id: true,
               nickname: true,
               phone: true,
+              role: true,
             },
           },
           reviewedBy: {
@@ -448,6 +455,7 @@ export class PrismaReimbursementRepository implements ReimbursementRepository {
             id: true,
             nickname: true,
             phone: true,
+            role: true,
           },
         },
         reviewedBy: {

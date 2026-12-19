@@ -61,8 +61,8 @@ export interface ReimbursementConstructor {
   paymentProofUrls?: string[]; // 报销凭证（管理员上传）
   paymentProofKeys?: string[]; // COS对象键（用于删除）
   // 关联用户对象（非持久化）
-  submittedBy?: { id: string; nickname: string; phone: string };
-  reviewedBy?: { id: string; nickname: string; phone: string };
+  submittedBy?: { id: string; nickname: string; phone: string; role?: string };
+  reviewedBy?: { id: string; nickname: string; phone: string; role?: string };
 }
 
 export class Reimbursement {
@@ -97,8 +97,8 @@ export class Reimbursement {
   public readonly paymentProofKeys: string[]; // COS对象键（用于删除）
 
   // 关联用户对象（非持久化）
-  public submittedBy?: { id: string; nickname: string; phone: string };
-  public reviewedBy?: { id: string; nickname: string; phone: string };
+  public submittedBy?: { id: string; nickname: string; phone: string; role?: string };
+  public reviewedBy?: { id: string; nickname: string; phone: string; role?: string };
 
   constructor(data: ReimbursementConstructor) {
     this.id = data.id || uuidv4();

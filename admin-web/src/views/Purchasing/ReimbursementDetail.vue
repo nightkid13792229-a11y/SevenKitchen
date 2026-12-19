@@ -778,8 +778,10 @@ const selectedHardConflictNames = computed(() =>
     .map((i: any) => i.ingredientName),
 )
 const isSelfReview = computed(() => {
-  const uid = (userStore.userInfo as any)?.id || (userStore as any)?.user?.id || ''
-  return Boolean(uid && reimbursement.value?.submittedById === uid)
+  const info = (userStore.userInfo as any) || (userStore as any)?.user || null
+  const uid = info?.id || info?.userId || ''
+  if (uid && reimbursement.value?.submittedById === uid) return true
+  return info?.role === 'ADMIN' && reimbursement.value?.submittedBy?.role === 'ADMIN'
 })
 const canRevertReview = computed(() => {
   if (reimbursement.value?.status !== 'REIMBURSED' || !reimbursement.value?.reviewedAt) return false

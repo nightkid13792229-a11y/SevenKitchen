@@ -37,6 +37,7 @@ function buildMocks() {
   const tx: any = {
     reimbursement: {
       create: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findUnique: jest.fn().mockResolvedValue({
         id: 'reimb-new',
         claimNumber: 'BX202612190002',
@@ -60,6 +61,7 @@ function buildMocks() {
     },
     purchaseList: {
       create: jest.fn().mockResolvedValue({}),
+      findFirst: jest.fn().mockResolvedValue(null),
     },
     purchaseItem: {
       create: jest.fn(async ({ data }: any) => {
@@ -114,6 +116,7 @@ function buildMocks() {
   const pricing: any = {
     syncPendingChangesForReimbursement: jest.fn().mockResolvedValue([]),
     autoApproveEligibleChangesForReimbursement: jest.fn().mockResolvedValue([]),
+    applyApprovedChangesForReimbursement: jest.fn().mockResolvedValue([]),
   };
 
   const purchaseOrderImportService: any = {
@@ -334,5 +337,80 @@ describe('reimbursement overhaul rules', () => {
       page: 2,
       pageSize: 10,
     });
+  });
+
+  it('allows an ADMIN reviewer to approve another ADMIN account claim without payment proof', async () => {
+    const { service, prisma, reimbursementRepository } = buildMocks();
+    reimbursementRepository.findById.mockResolvedValue(
+      makeReimbursement({
+        status: ReimbursementStatus.PENDING_REVIEW,
+        submittedById: 'admin-user-001',
+        submittedBy: {
+          id: 'admin-user-001',
+          nickname: 'admin',
+          phone: '',
+          role: 'ADMIN',
+        },
+        paymentProofUrls: [],
+      }),
+    );
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) => {
+      if (where.id === 'wx-admin-001') {
+        return { role: 'ADMIN' };
+      }
+      return null;
+    });
+
+    const result = await service.reviewReimbursement('reimb-1', 'wx-admin-001', {
+      decision: 'APPROVE',
+    });
+
+    expect(result).toBeDefined();
+    expect(prisma.user.findUnique).toHaveBeenCalledWith({
+      where: { id: 'wx-admin-001' },
+      select: { role: true },
+    });
+  });
+
+  it('still requires payment proof when an ADMIN approves a STAFF claim', async () => {
+    const { service, prisma, reimbursementRepository } = buildMocks();
+    reimbursementRepository.findById.mockResolvedValue(
+      makeReimbursement({
+        status: ReimbursementStatus.PENDING_REVIEW,
+        submittedById: 'staff-user-001',
+        submittedBy: {
+          id: 'staff-user-001',
+          nickname: '小王',
+          phone: '13800000000',
+          role: 'STAFF',
+        },
+        paymentProofUrls: [],
+      }),
+    );
+    prisma.user.findUnique.mockResolvedValue({ role: 'ADMIN' });
+
+    await expect(
+      service.reviewReimbursement('reimb-1', 'wx-admin-001', {
+        decision: 'APPROVE',
+      }),
+    ).rejects.toThrow(/请先上传报销转账凭证，再审核通过/);
+  });
+
+  it('allows same-user self-review without payment proof even without querying user table', async () => {
+    const { service, prisma, reimbursementRepository } = buildMocks();
+    reimbursementRepository.findById.mockResolvedValue(
+      makeReimbursement({
+        status: ReimbursementStatus.PENDING_REVIEW,
+        submittedById: 'wx-admin-001',
+        paymentProofUrls: [],
+      }),
+    );
+
+    const result = await service.reviewReimbursement('reimb-1', 'wx-admin-001', {
+      decision: 'APPROVE',
+    });
+
+    expect(result).toBeDefined();
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
   });
 });

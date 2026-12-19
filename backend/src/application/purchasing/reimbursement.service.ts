@@ -1145,7 +1145,7 @@ export class ReimbursementService {
               where: { id: reimbursementId },
               include: {
                 purchaseLists: { include: { items: true } },
-                submittedBy: { select: { id: true, nickname: true, phone: true } },
+                submittedBy: { select: { id: true, nickname: true, phone: true, role: true } },
                 reviewedBy: { select: { id: true, nickname: true, phone: true } },
               },
             });
@@ -1363,7 +1363,7 @@ export class ReimbursementService {
           where: { id },
           include: {
             purchaseLists: { include: { items: true } },
-            submittedBy: { select: { id: true, nickname: true, phone: true } },
+            submittedBy: { select: { id: true, nickname: true, phone: true, role: true } },
             reviewedBy: { select: { id: true, nickname: true, phone: true } },
           },
         });
@@ -1681,11 +1681,47 @@ export class ReimbursementService {
       where: { id: reimbursement.id },
       include: {
         purchaseLists: { include: { items: true } },
-        submittedBy: { select: { id: true, nickname: true, phone: true } },
+        submittedBy: { select: { id: true, nickname: true, phone: true, role: true } },
         reviewedBy: { select: { id: true, nickname: true, phone: true } },
       },
     });
     return Reimbursement.fromPrisma(full!);
+  }
+
+  /**
+   * 判定本次审核是否属于“本人/管理员自审”而免传报销转账凭证：
+   * 1. 提交人与审核人为同一账号；
+   * 2. 提交人与审核人均为 ADMIN 角色（例如老板用电脑后台 admin 提交、在小程序微信管理员账号审核）。
+   */
+  private async isSelfReviewExemptFromPaymentProof(
+    reimbursement: Reimbursement,
+    reviewerId: string,
+  ): Promise<boolean> {
+    if (
+      !!reimbursement.submittedById &&
+      reimbursement.submittedById === reviewerId
+    ) {
+      return true;
+    }
+
+    let submittedByRole = reimbursement.submittedBy?.role;
+    if (!submittedByRole && reimbursement.submittedById) {
+      const submitter = await this.prisma.user.findUnique({
+        where: { id: reimbursement.submittedById },
+        select: { role: true },
+      });
+      submittedByRole = submitter?.role;
+    }
+
+    if (submittedByRole !== 'ADMIN') {
+      return false;
+    }
+
+    const reviewer = await this.prisma.user.findUnique({
+      where: { id: reviewerId },
+      select: { role: true },
+    });
+    return reviewer?.role === 'ADMIN';
   }
 
   /**
@@ -1714,9 +1750,10 @@ export class ReimbursementService {
       );
     }
 
-    const isSelfReview =
-      !!reimbursement.submittedById &&
-      reimbursement.submittedById === reviewerId;
+    const isSelfReview = await this.isSelfReviewExemptFromPaymentProof(
+      reimbursement,
+      reviewerId,
+    );
     const hasPaymentProof = (reimbursement.paymentProofUrls?.length ?? 0) > 0;
 
     if (dto.decision === 'APPROVE' && !isSelfReview && !hasPaymentProof) {
@@ -1794,7 +1831,7 @@ export class ReimbursementService {
           where: { id },
           include: {
             purchaseLists: { include: { items: true } },
-            submittedBy: { select: { id: true, nickname: true, phone: true } },
+            submittedBy: { select: { id: true, nickname: true, phone: true, role: true } },
             reviewedBy: { select: { id: true, nickname: true, phone: true } },
           },
         });
@@ -1974,7 +2011,7 @@ export class ReimbursementService {
           where: { id },
           include: {
             purchaseLists: { include: { items: true } },
-            submittedBy: { select: { id: true, nickname: true, phone: true } },
+            submittedBy: { select: { id: true, nickname: true, phone: true, role: true } },
             reviewedBy: { select: { id: true, nickname: true, phone: true } },
           },
         });

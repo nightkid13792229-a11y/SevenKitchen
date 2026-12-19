@@ -154,8 +154,10 @@ describe('staff reimbursement detail guardrails', () => {
     expect(reimbursementDetailSource).not.toContain('predictedHoldCount');
   });
 
-  it('lets the submitter approve their own claim without a transfer proof', () => {
+  it('lets the submitter or cross-device admin approve admin-submitted claims without a transfer proof', () => {
     expect(reimbursementDetailSource).toContain('isSelfReview');
+    expect(reimbursementDetailSource).toContain('isAdminSubmitted');
+    expect(reimbursementDetailSource).toContain("reimbursement.value?.submittedBy?.role === 'ADMIN'");
     expect(reimbursementDetailSource).toContain('canApprove');
     expect(reimbursementDetailSource).toContain('本人单，无需凭证');
     // 别人审仍然必须走「先传凭证」

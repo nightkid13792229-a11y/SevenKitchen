@@ -667,6 +667,10 @@ const isOwner = computed(
   () => !!currentUserId.value && reimbursement.value?.submittedById === currentUserId.value,
 );
 
+const isAdminSubmitted = computed(
+  () => reimbursement.value?.submittedBy?.role === 'ADMIN',
+);
+
 const status = computed(() => reimbursement.value?.status || '');
 const isPending = computed(() => status.value === 'PENDING_REVIEW');
 const hasPaymentProof = computed(
@@ -679,8 +683,10 @@ const canManageProof = computed(() => isAdmin.value && isPending.value);
 // 挡了会导致自己的单在手机上永远过不了。要严格隔离的话应在服务端统一做。
 const canReview = computed(() => isAdmin.value && isPending.value);
 
-/** 当前用户就是提交人：自己的单不存在「给自己转账」，不该被凭证卡住 */
-const isSelfReview = computed(() => isAdmin.value && isOwner.value);
+/** 当前用户是提交人，或管理员审核管理员跨端提交的单（如电脑后台 admin 提交、小程序微信管理员审核）：免传转账凭证 */
+const isSelfReview = computed(
+  () => isAdmin.value && (isOwner.value || isAdminSubmitted.value),
+);
 
 /** 能点「审核通过」：已有转账凭证，或者是自己的单 */
 const canApprove = computed(() => hasPaymentProof.value || isSelfReview.value);

@@ -401,9 +401,20 @@ export const OPTION_SET_DEFINITIONS: readonly OptionSetDefinition[] = [
       },
       {
         code: '农贸市场',
-        label: '农贸市场',
+        label: '农贸市场 / 线下散买',
         sortOrder: 60,
-        extra: { aliases: ['菜市场', '菜场', '生鲜市场', '本地市场'] },
+        extra: {
+          aliases: [
+            '菜市场',
+            '菜场',
+            '生鲜市场',
+            '本地市场',
+            '线下散买',
+            '楼下菜店',
+            '摊贩',
+            '农贸市场/线下散买',
+          ],
+        },
       },
       {
         code: '成都海吉星',

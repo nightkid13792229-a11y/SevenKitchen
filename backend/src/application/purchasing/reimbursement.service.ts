@@ -4,13 +4,16 @@
  * Phase 1: Purchasing Management Feature
  */
 
+import { randomUUID } from 'crypto';
 import {
   Injectable,
   Inject,
   Logger,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   REIMBURSEMENT_REPOSITORY,
@@ -22,6 +25,11 @@ import { TencentCosService } from '../../infrastructure/services/tencent-cos.ser
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { IngredientPricingService } from '../ingredient/ingredient-pricing.service';
 import { PurchaseOrderImportService } from './purchase-order-import.service';
+import { InventoryService } from '../inventory/inventory.service';
+import { PlatformOptionsService } from '../platform-options/platform-options.service';
+import { PURCHASE_CHANNEL_SET } from '../platform-options/option-sets.registry';
+import { canonicalChannelCode } from './channel-catalog';
+import { weightUnitToBaseRatio } from './purchase-order-weight-units';
 import {
   Reimbursement,
   ReimbursementStatus,
@@ -53,6 +61,64 @@ export interface SubmitReimbursementDto {
 export interface ReviewReimbursementDto {
   decision: 'APPROVE' | 'REJECT' | 'REQUIRES_RESUBMIT';
   comment?: string;
+  /** 线下现买报销审核通过时，管理员勾选要同步入库的 PurchaseRecord id 列表 */
+  inboundRecordIds?: string[];
+  /** 已明确知悉存在盘点强冲突仍要入库时传 true */
+  acknowledgeConflicts?: boolean;
+}
+
+export interface OfflineReimbursementItemDto {
+  ingredientId: string;
+  procurementSkuId?: string | null;
+  quantity: number;
+  unit: string;
+  actualCost: number;
+}
+
+export interface SubmitOfflineReimbursementDto {
+  /** 购买渠道 code，默认 '农贸市场' */
+  channel?: string;
+  /** 购买日期 YYYY-MM-DD */
+  purchaseDate: string;
+  items: OfflineReimbursementItemDto[];
+  receiptUrls: string[];
+  receiptKeys?: string[];
+  receiptHashes?: string[];
+  notes?: string;
+  clientRequestId?: string;
+}
+
+export type StocktakeConflictLevel = 'NONE' | 'SAME_DAY' | 'HARD';
+
+export interface OfflineInboundItemView {
+  recordId: string;
+  purchaseItemId: string;
+  ingredientId: string;
+  ingredientName: string;
+  procurementSkuId: string | null;
+  procurementSkuName: string | null;
+  productModel: string | null;
+  purchaseUnit: string | null;
+  quantity: number;
+  baseQuantity: number;
+  baseUnit: string;
+  actualCost: number;
+  alreadyInbounded: boolean;
+  conflictLevel: StocktakeConflictLevel;
+  conflictAt: string | null;
+  stocktakeStatus: string | null;
+  recommendedInbound: boolean;
+}
+
+export interface OfflineInboundSummary {
+  isOfflineDirect: boolean;
+  purchaseListId: string | null;
+  purchaseDate: string | null;
+  channelCode: string | null;
+  channelLabel: string | null;
+  hasHardConflict: boolean;
+  hasSameDayNotice: boolean;
+  items: OfflineInboundItemView[];
 }
 
 /** 价格对比里的一条历史采购（折算到同一个展示单位） */
@@ -119,6 +185,10 @@ export class ReimbursementService {
     private readonly ingredientPricingService: IngredientPricingService,
     private readonly purchaseOrderImportService: PurchaseOrderImportService,
     private readonly prisma: PrismaService,
+    @Optional()
+    private readonly inventoryService?: InventoryService,
+    @Optional()
+    private readonly platformOptions?: PlatformOptionsService,
   ) {}
 
   /**
@@ -539,7 +609,1013 @@ export class ReimbursementService {
   }
 
   /**
-   * 处理报销单（兼容旧审核接口）
+   * 规范化并校验线下现买报销的每一项商品：
+   * - 按克食材且传重量单位（g/克/斤/两/kg/公斤）→ 自动匹配农贸市场 kg 散称 SKU（或校验传入 SKU）
+   * - 包装商品（瓶装油/盒装蛋/补剂/包材）→ 按选定包装 SKU 的换算倍数计算
+   */
+  private async resolveOfflineReimbursementLines(
+    items: OfflineReimbursementItemDto[],
+    channelCode: string,
+    purchaseDateAt: Date,
+  ): Promise<{
+    totalActualCost: number;
+    lines: Array<{
+      ingredientId: string;
+      ingredientName: string;
+      ingredientType: string;
+      baseUnit: string;
+      procurementSkuId: string | null;
+      procurementSkuName: string | null;
+      productModel: string | null;
+      purchaseChannel: string;
+      purchaseChannelName: string;
+      quantityNeeded: number;
+      quantityUnit: string;
+      actualPackageCount: number;
+      actualPackageSize: number;
+      actualPackageUnit: string;
+      actualBaseQuantity: number;
+      actualCost: number;
+      packagingTextSnapshot: string | null;
+      purchasedAt: Date;
+    }>;
+  }> {
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new BadRequestException('请至少添加一项购买的商品');
+    }
+
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const round3 = (n: number) => Math.round(n * 1000) / 1000;
+
+    let channelLabel = channelCode;
+    if (this.platformOptions) {
+      const channelItems = await this.platformOptions.listSet(PURCHASE_CHANNEL_SET);
+      const matched = channelItems.find((c) => c.code === channelCode);
+      if (matched?.label) channelLabel = matched.label;
+    }
+
+    const lines: Array<{
+      ingredientId: string;
+      ingredientName: string;
+      ingredientType: string;
+      baseUnit: string;
+      procurementSkuId: string | null;
+      procurementSkuName: string | null;
+      productModel: string | null;
+      purchaseChannel: string;
+      purchaseChannelName: string;
+      quantityNeeded: number;
+      quantityUnit: string;
+      actualPackageCount: number;
+      actualPackageSize: number;
+      actualPackageUnit: string;
+      actualBaseQuantity: number;
+      actualCost: number;
+      packagingTextSnapshot: string | null;
+      purchasedAt: Date;
+    }> = [];
+
+    let totalActualCost = 0;
+
+    for (let i = 0; i < items.length; i++) {
+      const raw = items[i];
+      const quantity = Number(raw?.quantity);
+      const actualCost = round2(Number(raw?.actualCost));
+      const unitInput = String(raw?.unit || '').trim();
+
+      if (!raw?.ingredientId) {
+        throw new BadRequestException(`第 ${i + 1} 项未选择食材或商品`);
+      }
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        throw new BadRequestException(`第 ${i + 1} 项数量/重量必须大于 0`);
+      }
+      if (!Number.isFinite(actualCost) || actualCost <= 0) {
+        throw new BadRequestException(`第 ${i + 1} 项实付金额必须大于 0`);
+      }
+
+      const ingredient = await this.prisma.ingredient.findUnique({
+        where: { id: raw.ingredientId },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          baseUnit: true,
+          purchaseUnit: true,
+          purchaseToBaseRatio: true,
+        },
+      });
+      if (!ingredient) {
+        throw new BadRequestException(`第 ${i + 1} 项对应的原料不存在`);
+      }
+
+      const weightRatio = weightUnitToBaseRatio(unitInput);
+      const isWeightFood =
+        ingredient.type === 'FOOD' &&
+        String(ingredient.baseUnit).toUpperCase() === 'G' &&
+        weightRatio !== undefined;
+
+      let sku: any = null;
+      if (raw.procurementSkuId) {
+        sku = await this.prisma.procurementSku.findFirst({
+          where: {
+            id: raw.procurementSkuId,
+            ingredientId: ingredient.id,
+          },
+          select: {
+            id: true,
+            name: true,
+            productModel: true,
+            purchaseChannel: true,
+            purchaseUnit: true,
+            purchaseToBaseRatio: true,
+            packaging: true,
+          },
+        });
+        if (!sku) {
+          throw new BadRequestException(`「${ingredient.name}」所选商品无效，请重选`);
+        }
+      } else if (isWeightFood) {
+        sku = await this.prisma.procurementSku.findFirst({
+          where: {
+            ingredientId: ingredient.id,
+            isActive: true,
+            purchaseChannel: channelCode,
+            purchaseUnit: { in: ['kg', 'KG', 'Kg'] },
+          },
+          orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }],
+          select: {
+            id: true,
+            name: true,
+            productModel: true,
+            purchaseChannel: true,
+            purchaseUnit: true,
+            purchaseToBaseRatio: true,
+            packaging: true,
+          },
+        });
+        if (!sku && channelCode !== '农贸市场') {
+          sku = await this.prisma.procurementSku.findFirst({
+            where: {
+              ingredientId: ingredient.id,
+              isActive: true,
+              purchaseChannel: '农贸市场',
+              purchaseUnit: { in: ['kg', 'KG', 'Kg'] },
+            },
+            orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }],
+            select: {
+              id: true,
+              name: true,
+              productModel: true,
+              purchaseChannel: true,
+              purchaseUnit: true,
+              purchaseToBaseRatio: true,
+              packaging: true,
+            },
+          });
+        }
+      } else {
+        sku = await this.prisma.procurementSku.findFirst({
+          where: {
+            ingredientId: ingredient.id,
+            isActive: true,
+          },
+          orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }],
+          select: {
+            id: true,
+            name: true,
+            productModel: true,
+            purchaseChannel: true,
+            purchaseUnit: true,
+            purchaseToBaseRatio: true,
+            packaging: true,
+          },
+        });
+      }
+
+      if (isWeightFood && weightRatio !== undefined) {
+        const baseQuantity = round3(quantity * weightRatio);
+        const qtyKg = round3(baseQuantity / 1000);
+        lines.push({
+          ingredientId: ingredient.id,
+          ingredientName: ingredient.name,
+          ingredientType: ingredient.type,
+          baseUnit: ingredient.baseUnit,
+          procurementSkuId: sku?.id ?? null,
+          procurementSkuName: sku?.name ?? ingredient.name,
+          productModel: sku?.productModel ?? '散称',
+          purchaseChannel: channelCode,
+          purchaseChannelName: channelLabel,
+          quantityNeeded: qtyKg,
+          quantityUnit: 'kg',
+          actualPackageCount: qtyKg,
+          actualPackageSize: 1000,
+          actualPackageUnit: 'kg',
+          actualBaseQuantity: baseQuantity,
+          actualCost,
+          packagingTextSnapshot: '散称',
+          purchasedAt: purchaseDateAt,
+        });
+      } else {
+        const ratio =
+          sku?.purchaseToBaseRatio && Number(sku.purchaseToBaseRatio) > 0
+            ? Number(sku.purchaseToBaseRatio)
+            : Number(ingredient.purchaseToBaseRatio) > 0
+              ? Number(ingredient.purchaseToBaseRatio)
+              : 1;
+        const unit =
+          unitInput || sku?.purchaseUnit || ingredient.purchaseUnit || ingredient.baseUnit;
+        const baseQuantity = round3(quantity * ratio);
+        const printedText = (sku?.packaging as any)?.printedText;
+        lines.push({
+          ingredientId: ingredient.id,
+          ingredientName: ingredient.name,
+          ingredientType: ingredient.type,
+          baseUnit: ingredient.baseUnit,
+          procurementSkuId: sku?.id ?? null,
+          procurementSkuName: sku?.name ?? ingredient.name,
+          productModel: sku?.productModel ?? null,
+          purchaseChannel: sku?.purchaseChannel || channelCode,
+          purchaseChannelName:
+            sku?.purchaseChannel === '农贸市场'
+              ? channelLabel
+              : sku?.purchaseChannel || channelLabel,
+          quantityNeeded: round3(quantity),
+          quantityUnit: unit,
+          actualPackageCount: round3(quantity),
+          actualPackageSize: ratio,
+          actualPackageUnit: unit,
+          actualBaseQuantity: baseQuantity,
+          actualCost,
+          packagingTextSnapshot:
+            typeof printedText === 'string' && printedText.trim()
+              ? printedText.trim()
+              : sku?.productModel || null,
+          purchasedAt: purchaseDateAt,
+        });
+      }
+
+      totalActualCost = round2(totalActualCost + actualCost);
+    }
+
+    return { totalActualCost, lines };
+  }
+
+  private async normalizeOfflineChannelCode(channel?: string): Promise<string> {
+    const raw = String(channel || '').trim();
+    if (!raw || raw === '农贸市场 / 线下散买' || raw === '农贸市场/线下散买') {
+      return '农贸市场';
+    }
+    if (this.platformOptions) {
+      const items = await this.platformOptions.listSet(PURCHASE_CHANNEL_SET);
+      const options = items.map((item) => {
+        const extra = (item.extra ?? {}) as Record<string, unknown>;
+        return {
+          code: item.code,
+          label: item.label || item.code,
+          aliases: Array.isArray(extra.aliases)
+            ? extra.aliases.map((a) => String(a))
+            : [],
+        };
+      });
+      return canonicalChannelCode(raw, options) || '农贸市场';
+    }
+    return raw;
+  }
+
+  private parseOfflinePurchaseDate(dateText: string): Date {
+    const trimmed = String(dateText || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      throw new BadRequestException('请选择正确的购买日期');
+    }
+    const todayKey = TimezoneUtil.shanghaiDateKey(new Date());
+    if (trimmed > todayKey) {
+      throw new BadRequestException('购买日期不能晚于今天');
+    }
+    const parsed = new Date(`${trimmed}T12:00:00+08:00`);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException('购买日期格式无效');
+    }
+    return parsed;
+  }
+
+  /**
+   * 线下现买一站式报销提交（2026-12-19）：
+   * - 极简总额口径：totalActualCost = SUM(items.actualCost)，无单独实付/无抹零分摊
+   * - 生成独立 PurchaseList (kind = OFFLINE_REIMBURSEMENT)，不进补货列表、不计在途、审批后才计财务支出
+   * - 支持 clientRequestId 防连点幂等
+   */
+  async submitOfflineReimbursement(
+    dto: SubmitOfflineReimbursementDto,
+    submittedById: string,
+  ): Promise<Reimbursement> {
+    const clientRequestId = dto.clientRequestId?.trim() || undefined;
+    if (clientRequestId) {
+      const existing = await this.prisma.reimbursement.findUnique({
+        where: { clientRequestId },
+        select: { id: true, submittedById: true },
+      });
+      if (existing && existing.submittedById === submittedById) {
+        const found = await this.reimbursementRepository.findById(existing.id);
+        if (found) return found;
+      }
+    }
+
+    const receiptUrls = (dto.receiptUrls || []).map((u) => String(u).trim()).filter(Boolean);
+    const receiptKeys = (dto.receiptKeys || []).map((k) => String(k).trim()).filter(Boolean);
+    const receiptHashes = Array.from(
+      new Set((dto.receiptHashes || []).map((h) => String(h).trim()).filter(Boolean)),
+    );
+    const receiptCount = receiptUrls.length + receiptKeys.length;
+    if (receiptCount === 0) {
+      throw new BadRequestException('请至少上传一张付款截图或收据');
+    }
+    if (receiptCount > 10) {
+      throw new BadRequestException('最多只能上传 10 张付款凭证');
+    }
+
+    const channelCode = await this.normalizeOfflineChannelCode(dto.channel);
+    const purchaseDateAt = this.parseOfflinePurchaseDate(dto.purchaseDate);
+    const { totalActualCost, lines } = await this.resolveOfflineReimbursementLines(
+      dto.items,
+      channelCode,
+      purchaseDateAt,
+    );
+
+    const MAX_CLAIM_NUMBER_ATTEMPTS = 5;
+    let saved: Reimbursement | null = null;
+    let lastError: unknown = null;
+
+    for (let attempt = 1; attempt <= MAX_CLAIM_NUMBER_ATTEMPTS; attempt++) {
+      const claimNumber = await this.generateClaimNumber();
+      const reimbursementId = randomUUID();
+      const purchaseListId = randomUUID();
+      const now = new Date();
+
+      try {
+        saved = await this.prisma.$transaction(
+          async (tx) => {
+            await tx.reimbursement.create({
+              data: {
+                id: reimbursementId,
+                claimNumber,
+                status: ReimbursementStatus.PENDING_REVIEW as any,
+                totalActualCost,
+                totalEstimatedCost: totalActualCost,
+                receiptUrls,
+                receiptKeys,
+                receiptHashes,
+                notes: dto.notes?.trim().slice(0, 300) || null,
+                clientRequestId: clientRequestId ?? null,
+                submittedById,
+                submittedAt: now,
+                platformShippingFee: 0,
+                platformPackagingFee: 0,
+                customFees: [],
+                paymentProofUrls: [],
+                paymentProofKeys: [],
+                createdAt: now,
+                updatedAt: now,
+              },
+            });
+
+            await tx.purchaseList.create({
+              data: {
+                id: purchaseListId,
+                targetDate: purchaseDateAt,
+                kind: PurchaseListKind.OFFLINE_REIMBURSEMENT as any,
+                status: PurchaseListStatus.COMPLETED as any,
+                totalEstimatedCost: totalActualCost,
+                itemCount: lines.length,
+                createdById: submittedById,
+                sourceOrderIds: [],
+                reimbursementId,
+                isDraft: false,
+                channel: channelCode,
+                orderPlacedAt: purchaseDateAt,
+                completedAt: now,
+                completedById: submittedById,
+                subtotalAmount: totalActualCost,
+                shippingFee: 0,
+                packagingFee: 0,
+                discountAmount: 0,
+                paidAmount: totalActualCost,
+                personalAmount: 0,
+                reimbursementAmount: totalActualCost,
+                payerType: 'PERSONAL',
+                payerUserId: submittedById,
+                createdAt: now,
+                updatedAt: now,
+              },
+            });
+
+            for (const line of lines) {
+              const itemId = randomUUID();
+              await tx.purchaseItem.create({
+                data: {
+                  id: itemId,
+                  purchaseListId,
+                  ingredientId: line.ingredientId,
+                  ingredientName: line.ingredientName,
+                  type: line.ingredientType as any,
+                  procurementSkuId: line.procurementSkuId,
+                  procurementSkuName: line.procurementSkuName,
+                  productModel: line.productModel,
+                  purchaseChannel: line.purchaseChannel,
+                  quantityNeeded: line.quantityNeeded,
+                  quantityUnit: line.quantityUnit,
+                  displayUnit: line.quantityUnit,
+                  estimatedCost: line.actualCost,
+                },
+              });
+
+              await tx.purchaseRecord.create({
+                data: {
+                  id: randomUUID(),
+                  purchaseListId,
+                  purchaseItemId: itemId,
+                  ingredientId: line.ingredientId,
+                  ingredientName: line.ingredientName,
+                  procurementSkuId: line.procurementSkuId,
+                  procurementSkuName: line.procurementSkuName,
+                  productModel: line.productModel,
+                  purchaseChannel: line.purchaseChannel,
+                  purchaseChannelName: line.purchaseChannelName,
+                  actualQuantity: line.quantityNeeded,
+                  actualCost: line.actualCost,
+                  actualPackageCount: line.actualPackageCount,
+                  actualPackageSize: line.actualPackageSize,
+                  actualPackageUnit: line.actualPackageUnit,
+                  actualBaseQuantity: line.actualBaseQuantity,
+                  actualBaseUnit: line.baseUnit as any,
+                  packagingTextSnapshot: line.packagingTextSnapshot,
+                  purchasedAt: line.purchasedAt,
+                  inboundVersion: 0,
+                },
+              });
+            }
+
+            await this.ingredientPricingService.syncPendingChangesForReimbursement(
+              reimbursementId,
+              [purchaseListId],
+              tx,
+            );
+
+            await this.recordReviewEvent(tx, {
+              reimbursementId,
+              action: 'SUBMIT',
+              actorId: submittedById,
+              toStatus: ReimbursementStatus.PENDING_REVIEW,
+            });
+
+            const full = await tx.reimbursement.findUnique({
+              where: { id: reimbursementId },
+              include: {
+                purchaseLists: { include: { items: true } },
+                submittedBy: { select: { id: true, nickname: true, phone: true } },
+                reviewedBy: { select: { id: true, nickname: true, phone: true } },
+              },
+            });
+            return Reimbursement.fromPrisma(full!);
+          },
+          { timeout: 20000, maxWait: 10000 },
+        );
+        break;
+      } catch (error: any) {
+        lastError = error;
+        if (attempt < MAX_CLAIM_NUMBER_ATTEMPTS && this.isClaimNumberConflict(error)) {
+          continue;
+        }
+        throw error;
+      }
+    }
+
+    if (!saved) {
+      throw lastError instanceof Error
+        ? lastError
+        : new Error('线下报销单创建失败，请重试');
+    }
+
+    try {
+      await this.ingredientPricingService.autoApproveEligibleChangesForReimbursement(
+        saved.id,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Auto-approve price changes failed for offline reimbursement ${saved.id}: ${(error as Error)?.message}`,
+      );
+    }
+
+    return saved;
+  }
+
+  /**
+   * 线下现买报销修改重提（2026-12-19）：
+   * 支持退回后在同一张表单直接修改重量、增删食材、更换付款截图和备注。
+   */
+  async resubmitOfflineReimbursement(
+    id: string,
+    dto: SubmitOfflineReimbursementDto,
+    actorUserId: string,
+    isAdmin = false,
+  ): Promise<Reimbursement> {
+    const existing = await this.prisma.reimbursement.findUnique({
+      where: { id },
+      include: {
+        purchaseLists: { select: { id: true, kind: true, arrivedAt: true } },
+      },
+    });
+    if (!existing) {
+      throw new NotFoundException(`未找到报销单：${id}`);
+    }
+    if (
+      existing.status !== ReimbursementStatus.REJECTED &&
+      existing.status !== ReimbursementStatus.REQUIRES_RESUBMIT
+    ) {
+      throw new BadRequestException(
+        `只有已驳回或需重提的报销单才能修改重提。当前状态：${existing.status}`,
+      );
+    }
+    if (!isAdmin && existing.submittedById !== actorUserId) {
+      throw new ForbiddenException('只能修改自己提交的报销单');
+    }
+    const offlineList = existing.purchaseLists.find(
+      (list) => String(list.kind) === PurchaseListKind.OFFLINE_REIMBURSEMENT,
+    );
+    if (!offlineList) {
+      throw new BadRequestException('这张单据不是线下现买报销，请走普通重新提交流程');
+    }
+    if (offlineList.arrivedAt) {
+      throw new BadRequestException('该单已产生入库记录，不能直接覆盖重提');
+    }
+
+    const receiptUrls = (dto.receiptUrls || []).map((u) => String(u).trim()).filter(Boolean);
+    const receiptKeys = (dto.receiptKeys || []).map((k) => String(k).trim()).filter(Boolean);
+    const receiptHashes = Array.from(
+      new Set((dto.receiptHashes || []).map((h) => String(h).trim()).filter(Boolean)),
+    );
+    if (receiptUrls.length + receiptKeys.length === 0) {
+      throw new BadRequestException('请至少上传一张付款截图或收据');
+    }
+    if (receiptUrls.length + receiptKeys.length > 10) {
+      throw new BadRequestException('最多只能上传 10 张付款凭证');
+    }
+
+    const channelCode = await this.normalizeOfflineChannelCode(dto.channel);
+    const purchaseDateAt = this.parseOfflinePurchaseDate(dto.purchaseDate);
+    const { totalActualCost, lines } = await this.resolveOfflineReimbursementLines(
+      dto.items,
+      channelCode,
+      purchaseDateAt,
+    );
+    const now = new Date();
+
+    const saved = await this.prisma.$transaction(
+      async (tx) => {
+        const locked = await tx.reimbursement.updateMany({
+          where: {
+            id,
+            status: {
+              in: [
+                ReimbursementStatus.REJECTED as any,
+                ReimbursementStatus.REQUIRES_RESUBMIT as any,
+              ],
+            },
+          },
+          data: {
+            status: ReimbursementStatus.PENDING_REVIEW as any,
+            totalActualCost,
+            totalEstimatedCost: totalActualCost,
+            receiptUrls,
+            receiptKeys,
+            receiptHashes,
+            notes: dto.notes?.trim().slice(0, 300) || null,
+            reviewedById: null,
+            reviewedAt: null,
+            reviewComment: null,
+            updatedAt: now,
+          },
+        });
+        if (locked.count !== 1) {
+          throw new ConflictException('报销单状态已变化，请刷新页面后重试');
+        }
+
+        await tx.ingredientPriceChange.deleteMany({
+          where: { reimbursementId: id },
+        });
+        await tx.purchaseRecord.deleteMany({
+          where: { purchaseListId: offlineList.id },
+        });
+        await tx.purchaseItem.deleteMany({
+          where: { purchaseListId: offlineList.id },
+        });
+
+        await tx.purchaseList.update({
+          where: { id: offlineList.id },
+          data: {
+            targetDate: purchaseDateAt,
+            channel: channelCode,
+            orderPlacedAt: purchaseDateAt,
+            totalEstimatedCost: totalActualCost,
+            itemCount: lines.length,
+            subtotalAmount: totalActualCost,
+            paidAmount: totalActualCost,
+            reimbursementAmount: totalActualCost,
+            reimbursementId: id,
+            updatedAt: now,
+          },
+        });
+
+        for (const line of lines) {
+          const itemId = randomUUID();
+          await tx.purchaseItem.create({
+            data: {
+              id: itemId,
+              purchaseListId: offlineList.id,
+              ingredientId: line.ingredientId,
+              ingredientName: line.ingredientName,
+              type: line.ingredientType as any,
+              procurementSkuId: line.procurementSkuId,
+              procurementSkuName: line.procurementSkuName,
+              productModel: line.productModel,
+              purchaseChannel: line.purchaseChannel,
+              quantityNeeded: line.quantityNeeded,
+              quantityUnit: line.quantityUnit,
+              displayUnit: line.quantityUnit,
+              estimatedCost: line.actualCost,
+            },
+          });
+
+          await tx.purchaseRecord.create({
+            data: {
+              id: randomUUID(),
+              purchaseListId: offlineList.id,
+              purchaseItemId: itemId,
+              ingredientId: line.ingredientId,
+              ingredientName: line.ingredientName,
+              procurementSkuId: line.procurementSkuId,
+              procurementSkuName: line.procurementSkuName,
+              productModel: line.productModel,
+              purchaseChannel: line.purchaseChannel,
+              purchaseChannelName: line.purchaseChannelName,
+              actualQuantity: line.quantityNeeded,
+              actualCost: line.actualCost,
+              actualPackageCount: line.actualPackageCount,
+              actualPackageSize: line.actualPackageSize,
+              actualPackageUnit: line.actualPackageUnit,
+              actualBaseQuantity: line.actualBaseQuantity,
+              actualBaseUnit: line.baseUnit as any,
+              packagingTextSnapshot: line.packagingTextSnapshot,
+              purchasedAt: line.purchasedAt,
+              inboundVersion: 0,
+            },
+          });
+        }
+
+        await this.ingredientPricingService.syncPendingChangesForReimbursement(
+          id,
+          [offlineList.id],
+          tx,
+        );
+
+        await this.recordReviewEvent(tx, {
+          reimbursementId: id,
+          action: 'RESUBMIT',
+          actorId: actorUserId,
+          fromStatus: existing.status as any,
+          toStatus: ReimbursementStatus.PENDING_REVIEW,
+        });
+
+        const full = await tx.reimbursement.findUnique({
+          where: { id },
+          include: {
+            purchaseLists: { include: { items: true } },
+            submittedBy: { select: { id: true, nickname: true, phone: true } },
+            reviewedBy: { select: { id: true, nickname: true, phone: true } },
+          },
+        });
+        return Reimbursement.fromPrisma(full!);
+      },
+      { timeout: 20000, maxWait: 10000 },
+    );
+
+    try {
+      await this.ingredientPricingService.autoApproveEligibleChangesForReimbursement(
+        saved.id,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Auto-approve price changes failed for offline resubmit ${saved.id}: ${(error as Error)?.message}`,
+      );
+    }
+
+    return saved;
+  }
+
+  /**
+   * 检查线下现买报销单的两级盘点防重冲突（同时扫描 APPLIED 与 SUBMITTED 容差内已入账行）：
+   * - HARD（红警，默认关闭入库）：盘点日 > 购买日，或同日但提交报销后才盘点
+   * - SAME_DAY（橙色提醒，默认保留勾选）：同日且提交报销前已盘点，展示精确盘点时间供老板核对付款截图
+   * - NONE：无冲突
+   */
+  async inspectOfflineInboundConflicts(
+    reimbursementId: string,
+    db: any = this.prisma,
+  ): Promise<OfflineInboundSummary> {
+    const claim = await db.reimbursement.findUnique({
+      where: { id: reimbursementId },
+      select: {
+        id: true,
+        submittedAt: true,
+        purchaseLists: {
+          where: { kind: PurchaseListKind.OFFLINE_REIMBURSEMENT as any },
+          include: {
+            records: { orderBy: { createdAt: 'asc' } },
+          },
+        },
+      },
+    });
+
+    if (!claim || !claim.purchaseLists || claim.purchaseLists.length === 0) {
+      return {
+        isOfflineDirect: false,
+        purchaseListId: null,
+        purchaseDate: null,
+        channelCode: null,
+        channelLabel: null,
+        hasHardConflict: false,
+        hasSameDayNotice: false,
+        items: [],
+      };
+    }
+
+    const offlineList = claim.purchaseLists[0];
+    const records: any[] = offlineList.records || [];
+    const purchaseDateKey = TimezoneUtil.shanghaiDateKey(
+      offlineList.orderPlacedAt || offlineList.targetDate || claim.submittedAt,
+    );
+
+    let channelLabel: string | null = offlineList.channel || null;
+    if (offlineList.channel && this.platformOptions) {
+      const items = await this.platformOptions.listSet(PURCHASE_CHANNEL_SET);
+      const matched = items.find((c) => c.code === offlineList.channel);
+      if (matched?.label) channelLabel = matched.label;
+    }
+
+    const recordIds = records.map((r) => r.id);
+    const ingredientIds = Array.from(new Set(records.map((r) => r.ingredientId)));
+
+    // 精确判断哪些记录当前处于「已入库且未冲红」状态
+    const ledgerEntries: any[] = recordIds.length
+      ? await db.inventoryLedgerEntry.findMany({
+          where: {
+            sourceId: { in: recordIds },
+            sourceType: { in: ['PURCHASE_RECORD', 'PURCHASE_RECORD_REVERSAL'] },
+          },
+          select: {
+            sourceId: true,
+            sourceType: true,
+            sourceVersion: true,
+            deltaG: true,
+          },
+        })
+      : [];
+
+    const activeInboundSet = new Set<string>();
+    for (const r of records) {
+      const version = Number(r.inboundVersion ?? 0);
+      if (version <= 0) continue;
+      const inCount = ledgerEntries.filter(
+        (e) =>
+          e.sourceId === r.id &&
+          e.sourceType === 'PURCHASE_RECORD' &&
+          Number(e.sourceVersion) === version,
+      ).length;
+      const revCount = ledgerEntries.filter(
+        (e) =>
+          e.sourceId === r.id &&
+          e.sourceType === 'PURCHASE_RECORD_REVERSAL' &&
+          Number(e.sourceVersion) === version,
+      ).length;
+      if (inCount > revCount) {
+        activeInboundSet.add(r.id);
+      }
+    }
+
+    // 查这些原料在 PURCHASE_DATE 当天及之后的已盘点行（含 APPLIED 与 SUBMITTED）
+    const dayStartUtc = new Date(`${purchaseDateKey}T00:00:00+08:00`);
+    const stocktakeLines: any[] = ingredientIds.length
+      ? await db.inventoryStocktakeLine.findMany({
+          where: {
+            ingredientId: { in: ingredientIds },
+            countedQuantityG: { not: null },
+            stocktake: {
+              status: { in: ['APPLIED', 'SUBMITTED'] },
+            },
+          },
+          include: {
+            stocktake: {
+              select: { status: true, submittedAt: true, appliedAt: true },
+            },
+          },
+        })
+      : [];
+
+    const latestStocktakeByIng = new Map<
+      string,
+      { at: Date; status: string; dateKey: string }
+    >();
+    for (const line of stocktakeLines) {
+      const effectiveAt: Date | null =
+        line.countedAt ?? line.stocktake?.submittedAt ?? line.stocktake?.appliedAt ?? null;
+      if (!effectiveAt || effectiveAt.getTime() < dayStartUtc.getTime()) continue;
+      const prev = latestStocktakeByIng.get(line.ingredientId);
+      if (!prev || effectiveAt.getTime() > prev.at.getTime()) {
+        latestStocktakeByIng.set(line.ingredientId, {
+          at: effectiveAt,
+          status: String(line.stocktake?.status || ''),
+          dateKey: TimezoneUtil.shanghaiDateKey(effectiveAt),
+        });
+      }
+    }
+
+    const items: OfflineInboundItemView[] = records.map((r) => {
+      const alreadyInbounded = activeInboundSet.has(r.id);
+      let conflictLevel: StocktakeConflictLevel = 'NONE';
+      let conflictAt: string | null = null;
+      let stocktakeStatus: string | null = null;
+
+      if (!alreadyInbounded) {
+        const hit = latestStocktakeByIng.get(r.ingredientId);
+        if (hit) {
+          conflictAt = hit.at.toISOString();
+          stocktakeStatus = hit.status;
+          if (
+            hit.dateKey > purchaseDateKey ||
+            (hit.dateKey === purchaseDateKey &&
+              claim.submittedAt.getTime() < hit.at.getTime())
+          ) {
+            conflictLevel = 'HARD';
+          } else if (hit.dateKey === purchaseDateKey) {
+            conflictLevel = 'SAME_DAY';
+          }
+        }
+      }
+
+      return {
+        recordId: r.id,
+        purchaseItemId: r.purchaseItemId,
+        ingredientId: r.ingredientId,
+        ingredientName: r.ingredientName,
+        procurementSkuId: r.procurementSkuId ?? null,
+        procurementSkuName: r.procurementSkuName ?? null,
+        productModel: r.productModel ?? null,
+        purchaseUnit: r.actualPackageUnit ?? null,
+        quantity: Number(r.actualQuantity ?? 0),
+        baseQuantity: Number(r.actualBaseQuantity ?? 0),
+        baseUnit: String(r.actualBaseUnit || 'G'),
+        actualCost: Number(r.actualCost ?? 0),
+        alreadyInbounded,
+        conflictLevel,
+        conflictAt,
+        stocktakeStatus,
+        recommendedInbound: !alreadyInbounded && conflictLevel !== 'HARD',
+      };
+    });
+
+    return {
+      isOfflineDirect: true,
+      purchaseListId: offlineList.id,
+      purchaseDate: purchaseDateKey,
+      channelCode: offlineList.channel ?? null,
+      channelLabel,
+      hasHardConflict: items.some((i) => i.conflictLevel === 'HARD'),
+      hasSameDayNotice: items.some((i) => i.conflictLevel === 'SAME_DAY'),
+      items,
+    };
+  }
+
+  /**
+   * 统一审核通过核心事务（小程序 + 电脑端共用 + 原子乐观锁防并发重复入库）
+   */
+  private async finalizeApprovalInTx(
+    tx: any,
+    reimbursement: Reimbursement,
+    options: {
+      reviewerId: string | null;
+      comment: string;
+      inboundRecordIds?: string[];
+      acknowledgeConflicts?: boolean;
+      extraUpdate?: Record<string, any>;
+    },
+  ): Promise<Reimbursement> {
+    const now = new Date();
+    const locked = await tx.reimbursement.updateMany({
+      where: {
+        id: reimbursement.id,
+        status: ReimbursementStatus.PENDING_REVIEW as any,
+      },
+      data: {
+        status: ReimbursementStatus.REIMBURSED as any,
+        reviewedById: options.reviewerId,
+        reviewedAt: now,
+        paidById: options.reviewerId,
+        paidAt: now,
+        reviewComment: options.comment,
+        updatedAt: now,
+        ...(options.extraUpdate || {}),
+      },
+    });
+    if (locked.count !== 1) {
+      throw new ConflictException('报销单状态已变化，请刷新页面后重试');
+    }
+
+    // 线下现买报销：按管理员勾选的记录精准入库，且服务端二次复查盘点强冲突
+    const offlineSummary = await this.inspectOfflineInboundConflicts(
+      reimbursement.id,
+      tx,
+    );
+    if (offlineSummary.isOfflineDirect) {
+      const pendingItems = offlineSummary.items.filter((i) => !i.alreadyInbounded);
+      const selectedIds = new Set(
+        options.inboundRecordIds !== undefined
+          ? options.inboundRecordIds
+          : pendingItems.filter((i) => i.recommendedInbound).map((i) => i.recordId),
+      );
+
+      const newlyHardConflicted = pendingItems.filter(
+        (i) => selectedIds.has(i.recordId) && i.conflictLevel === 'HARD',
+      );
+      if (newlyHardConflicted.length > 0 && !options.acknowledgeConflicts) {
+        const names = newlyHardConflicted.map((i) => i.ingredientName).join('、');
+        throw new ConflictException(
+          `检测到「${names}」在采购日期后已完成盘点，请刷新核对后再确认是否入库`,
+        );
+      }
+
+      if (selectedIds.size > 0) {
+        if (!this.inventoryService) {
+          throw new BadRequestException('库存服务未就绪，暂不能完成入库');
+        }
+        const selectedRecords = await tx.purchaseRecord.findMany({
+          where: {
+            id: { in: Array.from(selectedIds) },
+            purchaseListId: offlineSummary.purchaseListId!,
+          },
+          select: {
+            id: true,
+            ingredientId: true,
+            actualBaseQuantity: true,
+            procurementSkuId: true,
+            inboundVersion: true,
+          },
+        });
+        if (selectedRecords.length > 0) {
+          await this.inventoryService.inboundFromPurchaseRecords(
+            selectedRecords,
+            tx,
+          );
+          await tx.purchaseList.update({
+            where: { id: offlineSummary.purchaseListId! },
+            data: {
+              arrivedAt: now,
+              arrivedById: options.reviewerId,
+              updatedById: options.reviewerId,
+              updatedAt: now,
+            },
+          });
+        }
+      }
+    }
+
+    await this.ingredientPricingService.applyApprovedChangesForReimbursement(
+      reimbursement.id,
+      options.reviewerId,
+      options.comment,
+      tx,
+    );
+
+    await this.recordReviewEvent(tx, {
+      reimbursementId: reimbursement.id,
+      action: 'APPROVE',
+      actorId: options.reviewerId,
+      fromStatus: ReimbursementStatus.PENDING_REVIEW,
+      toStatus: ReimbursementStatus.REIMBURSED,
+      comment: options.comment,
+    });
+
+    const full = await tx.reimbursement.findUnique({
+      where: { id: reimbursement.id },
+      include: {
+        purchaseLists: { include: { items: true } },
+        submittedBy: { select: { id: true, nickname: true, phone: true } },
+        reviewedBy: { select: { id: true, nickname: true, phone: true } },
+      },
+    });
+    return Reimbursement.fromPrisma(full!);
+  }
+
+  /**
+   * 处理报销单（双端统一审核入口）
    */
   async reviewReimbursement(
     id: string,
@@ -552,25 +1628,18 @@ export class ReimbursementService {
       throw new BadRequestException(`未找到报销单：${id}`);
     }
 
-    // 验证状态
     if (reimbursement.status !== ReimbursementStatus.PENDING_REVIEW) {
-      throw new BadRequestException(
+      throw new ConflictException(
         `只有待审核状态的报销单可以处理。当前状态：${reimbursement.status}`,
       );
     }
 
-    // 2026-11-07：驳回 / 要求补充必须写明原因——员工要看这段说明才知道改什么
     if (dto.decision !== 'APPROVE' && !dto.comment?.trim()) {
       throw new BadRequestException(
         '驳回或要求补充时必须写明原因，员工会看到这段说明',
       );
     }
 
-    // 2026-11-07：通过之前必须已经有报销转账凭证。
-    // 手机端把「上传凭证」和「审核通过」拆成两个动作，凭证是付款的证据。
-    //
-    // 2026-11-08：自己的单例外——老板给自己报销时不存在「转账给自己」这件事，
-    // 强求凭证等于把自己的单永久卡死。自审走留痕：备注写「本人审核通过」。
     const isSelfReview =
       !!reimbursement.submittedById &&
       reimbursement.submittedById === reviewerId;
@@ -582,7 +1651,9 @@ export class ReimbursementService {
 
     const reviewComment =
       dto.comment?.trim() ||
-      (isSelfReview && !hasPaymentProof ? '本人审核通过（无转账凭证）' : dto.comment);
+      (isSelfReview && !hasPaymentProof
+        ? '本人审核通过（无转账凭证）'
+        : '审核通过');
 
     this.logger.log(
       `Reviewer ${reviewerId} reviewing reimbursement ${id} with decision: ${dto.decision}`,
@@ -592,57 +1663,70 @@ export class ReimbursementService {
     reimbursement.review(reviewerId, dto.decision, reviewComment);
     const toStatus = reimbursement.status;
 
-    // 2026-11-07 复审：状态和价格必须一起成功/失败。
-    // 以前是「先存 REIMBURSED、再应用价格」，应用失败会留下「已报销但价格没生效」。
     const saved = await this.prisma.$transaction(
       async (tx) => {
         if (dto.decision === 'APPROVE') {
-          await this.ingredientPricingService.applyApprovedChangesForReimbursement(
-            id,
+          return this.finalizeApprovalInTx(tx, reimbursement, {
             reviewerId,
-            reviewComment,
-            tx,
-          );
-        } else {
-          await this.ingredientPricingService.rejectChangesForReimbursement(
-            id,
-            reviewerId,
-            reviewComment,
-            tx,
-          );
+            comment: reviewComment,
+            inboundRecordIds: dto.inboundRecordIds,
+            acknowledgeConflicts: dto.acknowledgeConflicts,
+          });
         }
+
+        const locked = await tx.reimbursement.updateMany({
+          where: {
+            id,
+            status: ReimbursementStatus.PENDING_REVIEW as any,
+          },
+          data: {
+            status: toStatus as any,
+            reviewedById: reviewerId,
+            reviewedAt: new Date(),
+            reviewComment,
+            updatedAt: new Date(),
+          },
+        });
+        if (locked.count !== 1) {
+          throw new ConflictException('报销单状态已变化，请刷新页面后重试');
+        }
+
+        await this.ingredientPricingService.rejectChangesForReimbursement(
+          id,
+          reviewerId,
+          reviewComment,
+          tx,
+        );
 
         await this.recordReviewEvent(tx, {
           reimbursementId: id,
-          action:
-            dto.decision === 'APPROVE'
-              ? 'APPROVE'
-              : dto.decision === 'REJECT'
-                ? 'REJECT'
-                : 'REQUIRE_RESUBMIT',
+          action: dto.decision === 'REJECT' ? 'REJECT' : 'REQUIRE_RESUBMIT',
           actorId: reviewerId,
           fromStatus,
           toStatus,
           comment: reviewComment,
         });
 
-        const savedReimbursement = await this.reimbursementRepository.save(
-          reimbursement,
-          tx,
-        );
+        // 仅解绑非线下现买单；线下现买单保持绑定，便于员工直接修改重提，不流入待报池
+        await tx.purchaseList.updateMany({
+          where: {
+            reimbursementId: id,
+            kind: { not: PurchaseListKind.OFFLINE_REIMBURSEMENT as any },
+          },
+          data: { reimbursementId: null },
+        });
 
-        // 驳回/需重提：解锁采购记录，员工改完可以重新提交。
-        // 必须在 save 之后做——save 会把 purchaseLists 重新挂回这张报销单。
-        if (dto.decision !== 'APPROVE') {
-          await tx.purchaseList.updateMany({
-            where: { reimbursementId: id },
-            data: { reimbursementId: null },
-          });
-        }
-
-        return savedReimbursement;
+        const full = await tx.reimbursement.findUnique({
+          where: { id },
+          include: {
+            purchaseLists: { include: { items: true } },
+            submittedBy: { select: { id: true, nickname: true, phone: true } },
+            reviewedBy: { select: { id: true, nickname: true, phone: true } },
+          },
+        });
+        return Reimbursement.fromPrisma(full!);
       },
-      { timeout: 20000 },
+      { timeout: 30000 },
     );
 
     this.logger.log(
@@ -653,18 +1737,13 @@ export class ReimbursementService {
   }
 
   /**
-   * 撤销审核（2026-11-07）
-   *
-   * 已报销的单在 24 小时内可以撤销、回到待审核：
-   * - 已生效的价格变更回到「待确认」，原料当前价回退；
-   * - 状态回到待审核，付款凭证保留，员工端能看到「审核已撤销」；
-   * - reviewedById / reviewedAt 保留，页面按「上次审核」展示，不清空痕迹。
+   * 撤销审核（2026-11-07；2026-12-19 补齐线下现买精准负库存冲红与盘点保护）
    */
   async revertReimbursement(
     id: string,
     operatorId: string,
     comment?: string,
-  ): Promise<Reimbursement> {
+  ): Promise<Reimbursement & { skippedStocktakeReversals?: string[] }> {
     const reimbursement = await this.reimbursementRepository.findById(id);
 
     if (!reimbursement) {
@@ -672,7 +1751,7 @@ export class ReimbursementService {
     }
 
     if (reimbursement.status !== ReimbursementStatus.REIMBURSED) {
-      throw new BadRequestException(
+      throw new ConflictException(
         `只有已报销的报销单可以撤销审核。当前状态：${reimbursement.status}`,
       );
     }
@@ -689,14 +1768,116 @@ export class ReimbursementService {
 
     const fromStatus = reimbursement.status;
     const trimmedComment = comment?.trim();
-    reimbursement.revertReview(
-      trimmedComment ? `审核已撤销：${trimmedComment}` : '审核已撤销',
-    );
+    const revertReason = trimmedComment ? `审核已撤销：${trimmedComment}` : '审核已撤销';
+    const skippedStocktakeReversals: string[] = [];
 
-    // 价格回退 + 变更复位 + 状态回退 在同一个事务里：
-    // 任何一步失败都整体回滚，不会留下「价退了、单还是已报销」
     const saved = await this.prisma.$transaction(
       async (tx) => {
+        const locked = await tx.reimbursement.updateMany({
+          where: {
+            id,
+            status: ReimbursementStatus.REIMBURSED as any,
+          },
+          data: {
+            status: ReimbursementStatus.PENDING_REVIEW as any,
+            reviewComment: revertReason,
+            updatedAt: new Date(),
+          },
+        });
+        if (locked.count !== 1) {
+          throw new ConflictException('报销单状态已变化，请刷新页面后重试');
+        }
+
+        // 线下现买报销：精准冲红本单已入库流水（允许负库存冲红；入库后已盘点则跳过并提醒）
+        const offlineLists = await tx.purchaseList.findMany({
+          where: {
+            reimbursementId: id,
+            kind: PurchaseListKind.OFFLINE_REIMBURSEMENT as any,
+          },
+          include: { records: true },
+        });
+        for (const list of offlineLists) {
+          let totalActiveInbounded = 0;
+          let totalReversedNow = 0;
+          for (const record of list.records || []) {
+            const version = Number(record.inboundVersion ?? 0);
+            if (version <= 0) continue;
+            const originals = await tx.inventoryLedgerEntry.findMany({
+              where: {
+                sourceType: 'PURCHASE_RECORD',
+                sourceId: record.id,
+                sourceVersion: version,
+              },
+            });
+            if (originals.length === 0) continue;
+            const alreadyReversed = await tx.inventoryLedgerEntry.count({
+              where: {
+                sourceType: 'PURCHASE_RECORD_REVERSAL',
+                sourceId: record.id,
+                sourceVersion: version,
+              },
+            });
+            if (alreadyReversed > 0) continue;
+            totalActiveInbounded += 1;
+
+            const earliestInboundAt = originals.reduce(
+              (min: Date, e: any) =>
+                e.createdAt.getTime() < min.getTime() ? e.createdAt : min,
+              originals[0].createdAt,
+            );
+            const postInboundStocktakes = await tx.inventoryStocktakeLine.findMany({
+              where: {
+                ingredientId: record.ingredientId,
+                countedQuantityG: { not: null },
+                stocktake: { status: { in: ['APPLIED', 'SUBMITTED'] } },
+              },
+              include: {
+                stocktake: {
+                  select: { submittedAt: true, appliedAt: true },
+                },
+              },
+            });
+            const hasLaterStocktake = postInboundStocktakes.some((line: any) => {
+              const eff: Date | null =
+                line.countedAt ??
+                line.stocktake?.submittedAt ??
+                line.stocktake?.appliedAt ??
+                null;
+              return eff && eff.getTime() > earliestInboundAt.getTime();
+            });
+
+            if (hasLaterStocktake) {
+              skippedStocktakeReversals.push(record.ingredientName);
+              continue;
+            }
+
+            await tx.inventoryLedgerEntry.createMany({
+              data: originals.map((entry: any) => ({
+                id: randomUUID(),
+                ingredientId: entry.ingredientId,
+                deltaG: -Math.abs(Number(entry.deltaG)),
+                procurementSkuId: entry.procurementSkuId,
+                sourceType: 'PURCHASE_RECORD_REVERSAL',
+                sourceId: record.id,
+                sourceVersion: version,
+                costAmount:
+                  entry.costAmount === null
+                    ? null
+                    : -Math.abs(Number(entry.costAmount)),
+                createdAt: new Date(),
+              })),
+              skipDuplicates: true,
+            });
+            totalReversedNow += 1;
+          }
+          if (totalActiveInbounded > 0 && totalReversedNow === totalActiveInbounded) {
+            await tx.purchaseList.update({
+              where: { id: list.id },
+              data: { arrivedAt: null, arrivedById: null, updatedAt: new Date() },
+            });
+          }
+        }
+
         await this.ingredientPricingService.revertApprovedChangesForReimbursement(
           id,
           operatorId,
@@ -708,20 +1889,31 @@ export class ReimbursementService {
           action: 'REVERT',
           actorId: operatorId,
           fromStatus,
-          toStatus: reimbursement.status,
-          comment: trimmedComment ?? null,
+          toStatus: ReimbursementStatus.PENDING_REVIEW,
+          comment:
+            skippedStocktakeReversals.length > 0
+              ? `${trimmedComment || '审核已撤销'}（跳过已盘点冲红：${skippedStocktakeReversals.join('、')}）`
+              : (trimmedComment ?? null),
         });
 
-        return this.reimbursementRepository.save(reimbursement, tx);
+        const full = await tx.reimbursement.findUnique({
+          where: { id },
+          include: {
+            purchaseLists: { include: { items: true } },
+            submittedBy: { select: { id: true, nickname: true, phone: true } },
+            reviewedBy: { select: { id: true, nickname: true, phone: true } },
+          },
+        });
+        return Reimbursement.fromPrisma(full!);
       },
-      { timeout: 20000 },
+      { timeout: 30000 },
     );
 
     this.logger.log(
-      `Reimbursement ${id} review reverted by ${operatorId} (reviewed at ${reimbursement.reviewedAt.toISOString()})`,
+      `Reimbursement ${id} review reverted by ${operatorId} (skippedStocktake=${skippedStocktakeReversals.join(',')})`,
     );
 
-    return saved;
+    return Object.assign(saved, { skippedStocktakeReversals });
   }
 
   /**
@@ -848,7 +2040,7 @@ export class ReimbursementService {
   }
 
   /**
-   * 查询报销单列表
+   * 查询报销单列表（增强返回场景、摘要、入库状态与全店待审总数）
    */
   async getReimbursements(params: {
     status?: ReimbursementStatus;
@@ -857,7 +2049,7 @@ export class ReimbursementService {
     endDate?: string;
     page?: number;
     pageSize?: number;
-  }): Promise<{ list: Reimbursement[]; total: number }> {
+  }): Promise<{ list: any[]; total: number; pendingCount: number }> {
     const {
       status,
       submittedById,
@@ -873,7 +2065,60 @@ export class ReimbursementService {
     if (startDate) query.startDate = new Date(startDate);
     if (endDate) query.endDate = new Date(endDate);
 
-    return this.reimbursementRepository.findMany(query);
+    const [result, pendingCount] = await Promise.all([
+      this.reimbursementRepository.findMany(query),
+      this.prisma.reimbursement.count({
+        where: { status: ReimbursementStatus.PENDING_REVIEW as any },
+      }),
+    ]);
+
+    const enrichedList = result.list.map((claim) => {
+      const lists = claim.purchaseLists || [];
+      const isOffline = lists.some(
+        (l) => String(l.kind) === PurchaseListKind.OFFLINE_REIMBURSEMENT,
+      );
+      const sceneType: 'OFFLINE' | 'PURCHASE' | 'OPERATING' = isOffline
+        ? 'OFFLINE'
+        : lists.length > 0
+          ? 'PURCHASE'
+          : 'OPERATING';
+      let inboundStatus: 'PENDING' | 'INBOUNDED' | 'SKIPPED' | 'NONE' = 'NONE';
+      if (isOffline) {
+        const offlineList = lists.find(
+          (l) => String(l.kind) === PurchaseListKind.OFFLINE_REIMBURSEMENT,
+        );
+        if (claim.status === ReimbursementStatus.REIMBURSED) {
+          inboundStatus = offlineList?.arrivedAt ? 'INBOUNDED' : 'SKIPPED';
+        } else {
+          inboundStatus = 'PENDING';
+        }
+      } else if (lists.length > 0) {
+        inboundStatus = lists.some((l) => l.arrivedAt) ? 'INBOUNDED' : 'NONE';
+      }
+
+      const itemNames = lists
+        .flatMap((l) => (l.items || []).map((it: any) => it.ingredientName))
+        .filter(Boolean);
+      const itemsSummary =
+        itemNames.length > 0
+          ? itemNames.slice(0, 3).join('、') +
+            (itemNames.length > 3 ? `等${itemNames.length}项` : '')
+          : '';
+
+      return {
+        ...claim,
+        sceneType,
+        inboundStatus,
+        itemsSummary,
+        submitterName: claim.submittedBy?.nickname || '同事',
+      };
+    });
+
+    return {
+      list: enrichedList,
+      total: result.total,
+      pendingCount,
+    };
   }
 
   /**
@@ -897,8 +2142,24 @@ export class ReimbursementService {
       throw new ForbiddenException('只能查看自己提交的报销单');
     }
 
-    const priceChanges =
-      await this.ingredientPricingService.getPriceChangesForReimbursement(id);
+    const [priceChanges, reviewEvents, offlineInboundSummary] = await Promise.all([
+      this.ingredientPricingService.getPriceChangesForReimbursement(id),
+      this.prisma.reimbursementReviewEvent.findMany({
+        where: { reimbursementId: id },
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          action: true,
+          actorId: true,
+          actorName: true,
+          fromStatus: true,
+          toStatus: true,
+          comment: true,
+          createdAt: true,
+        },
+      }),
+      this.inspectOfflineInboundConflicts(id),
+    ]);
 
     const receiptSignedUrls = await Promise.all(
       (reimbursement.receiptKeys || []).map((key) =>
@@ -906,22 +2167,12 @@ export class ReimbursementService {
       ),
     );
 
-    const reviewEvents = await this.prisma.reimbursementReviewEvent.findMany({
-      where: { reimbursementId: id },
-      orderBy: { createdAt: 'asc' },
-      select: {
-        id: true,
-        action: true,
-        actorId: true,
-        actorName: true,
-        fromStatus: true,
-        toStatus: true,
-        comment: true,
-        createdAt: true,
-      },
-    });
-
-    const view: any = { ...reimbursement, priceChanges, reviewEvents };
+    const view: any = {
+      ...reimbursement,
+      priceChanges,
+      reviewEvents,
+      offlineInboundSummary,
+    };
     view.receiptSignedUrls = receiptSignedUrls.filter(Boolean);
     // 私有对象 key 不下发：只给签名后的可看图。
     delete view.receiptKeys;
@@ -1281,11 +2532,40 @@ export class ReimbursementService {
       });
     }
 
-    // 5. 清空采购清单关联
-    await this.purchaseListRepository.clearReimbursementId(id);
-
-    // 6. 删除报销单
-    await this.reimbursementRepository.delete(id);
+    // 5. 清理关联采购单：线下现买未入库单直接删掉（不留孤儿）；普通单仅解绑
+    await this.prisma.$transaction(async (tx) => {
+      const offlineLists = await tx.purchaseList.findMany({
+        where: {
+          reimbursementId: id,
+          kind: PurchaseListKind.OFFLINE_REIMBURSEMENT as any,
+          arrivedAt: null,
+        },
+        select: { id: true },
+      });
+      await tx.purchaseList.updateMany({
+        where: {
+          reimbursementId: id,
+          id: { notIn: offlineLists.map((l) => l.id) },
+        },
+        data: { reimbursementId: null },
+      });
+      if (offlineLists.length > 0) {
+        const offlineIds = offlineLists.map((l) => l.id);
+        await tx.ingredientPriceChange.deleteMany({
+          where: { reimbursementId: id },
+        });
+        await tx.purchaseRecord.deleteMany({
+          where: { purchaseListId: { in: offlineIds } },
+        });
+        await tx.purchaseItem.deleteMany({
+          where: { purchaseListId: { in: offlineIds } },
+        });
+        await tx.purchaseList.deleteMany({
+          where: { id: { in: offlineIds } },
+        });
+      }
+      await tx.reimbursement.delete({ where: { id } });
+    });
 
     this.logger.log(`Reimbursement ${id} deleted by user ${requesterId}`);
   }
@@ -1326,6 +2606,9 @@ export class ReimbursementService {
       totalEstimatedCost: reimbursement.totalEstimatedCost,
       receiptUrls: reimbursement.receiptUrls,
       receiptKeys: reimbursement.receiptKeys,
+      receiptHashes: reimbursement.receiptHashes,
+      notes: reimbursement.notes,
+      clientRequestId: reimbursement.clientRequestId,
       voucherAmount: reimbursement.voucherAmount,
       differenceAmount: reimbursement.differenceAmount,
       differenceNote: reimbursement.differenceNote,
@@ -1382,6 +2665,19 @@ export class ReimbursementService {
       throw new BadRequestException(
         `当前状态（${reimbursement.status}）不能上传付款凭证，请刷新后重试`,
       );
+    }
+
+    // 线下现买单若包含未入库记录，禁止走 autoComplete=true 绕过入库勾选与盘点防重
+    if (autoComplete) {
+      const offlineSummary = await this.inspectOfflineInboundConflicts(id);
+      if (
+        offlineSummary.isOfflineDirect &&
+        offlineSummary.items.some((i) => !i.alreadyInbounded)
+      ) {
+        throw new BadRequestException(
+          '线下现买报销请先核对入库选项，再通过确认审核完成报销',
+        );
+      }
     }
 
     // 2. 验证凭证数量
@@ -1458,6 +2754,9 @@ export class ReimbursementService {
       totalEstimatedCost: reimbursement.totalEstimatedCost,
       receiptUrls: reimbursement.receiptUrls,
       receiptKeys: reimbursement.receiptKeys,
+      receiptHashes: reimbursement.receiptHashes,
+      notes: reimbursement.notes,
+      clientRequestId: reimbursement.clientRequestId,
       voucherAmount: reimbursement.voucherAmount,
       differenceAmount: reimbursement.differenceAmount,
       differenceNote: reimbursement.differenceNote,
@@ -1548,6 +2847,9 @@ export class ReimbursementService {
       totalEstimatedCost: reimbursement.totalEstimatedCost,
       receiptUrls: reimbursement.receiptUrls,
       receiptKeys: reimbursement.receiptKeys,
+      receiptHashes: reimbursement.receiptHashes,
+      notes: reimbursement.notes,
+      clientRequestId: reimbursement.clientRequestId,
       voucherAmount: reimbursement.voucherAmount,
       differenceAmount: reimbursement.differenceAmount,
       differenceNote: reimbursement.differenceNote,
@@ -1599,25 +2901,15 @@ export class ReimbursementService {
       reimbursement.reviewComment ?? '上传付款凭证后完成报销';
 
     return this.prisma.$transaction(
-      async (tx) => {
-        await this.ingredientPricingService.applyApprovedChangesForReimbursement(
-          reimbursement.id,
-          reimbursement.reviewedById ?? null,
+      async (tx) =>
+        this.finalizeApprovalInTx(tx, reimbursement, {
+          reviewerId: reimbursement.reviewedById ?? null,
           comment,
-          tx,
-        );
-
-        await this.recordReviewEvent(tx, {
-          reimbursementId: reimbursement.id,
-          action: 'APPROVE',
-          actorId: reimbursement.reviewedById ?? null,
-          fromStatus: previousStatus,
-          toStatus: reimbursement.status,
-          comment: '上传付款凭证后完成报销',
-        });
-
-        return this.reimbursementRepository.save(reimbursement, tx);
-      },
+          extraUpdate: {
+            paymentProofUrls: reimbursement.paymentProofUrls,
+            paymentProofKeys: reimbursement.paymentProofKeys,
+          },
+        }),
       { timeout: 30000 },
     );
   }

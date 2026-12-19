@@ -207,7 +207,7 @@
           <el-descriptions-item label="开始时间">{{ formatTime(currentList.startedAt) }}</el-descriptions-item>
           <el-descriptions-item label="完成时间">{{ formatTime(currentList.completedAt) }}</el-descriptions-item>
           <template v-if="currentList.kind === 'STOCK_REPLENISHMENT'">
-            <el-descriptions-item label="渠道">{{ currentList.channel || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="渠道">{{ formatChannelLabel(currentList.channel) || '-' }}</el-descriptions-item>
             <el-descriptions-item label="订单号">{{ currentList.orderNo || '-' }}</el-descriptions-item>
             <el-descriptions-item label="到货时间">{{ formatTime(currentList.arrivedAt) }}</el-descriptions-item>
             <el-descriptions-item label="实付">¥{{ formatAmount(currentList.paidAmount) }}</el-descriptions-item>
@@ -364,7 +364,7 @@
             <el-option
               v-for="channel in channelOptionsFor(recordForm.purchaseChannel)"
               :key="channel"
-              :label="channel"
+              :label="formatChannelLabel(channel)"
               :value="channel"
             />
           </el-select>
@@ -447,6 +447,12 @@ const recordsLoading = ref(false)
 
 // 采购渠道（唯一来源：平台选项字典 purchase_channel）
 const purchaseChannelOptions = ref<string[]>([])
+const channelLabelMap = ref<Record<string, string>>({})
+const formatChannelLabel = (code?: string | null) => {
+  const key = String(code || '').trim()
+  if (!key) return ''
+  return channelLabelMap.value[key] || key
+}
 
 const recordDialogVisible = ref(false)
 const recordSubmitting = ref(false)
@@ -479,7 +485,17 @@ onMounted(() => {
 
 async function loadPurchaseChannels() {
   try {
-    purchaseChannelOptions.value = (await purchasingApi.getPurchaseChannels()) || []
+    const options = (await purchasingApi.getPurchaseChannelOptions()) || []
+    if (options.length > 0) {
+      purchaseChannelOptions.value = options.map((item) => item.code)
+      const map: Record<string, string> = {}
+      options.forEach((item) => {
+        if (item?.code) map[item.code] = item.label || item.code
+      })
+      channelLabelMap.value = map
+    } else {
+      purchaseChannelOptions.value = (await purchasingApi.getPurchaseChannels()) || []
+    }
   } catch {
     purchaseChannelOptions.value = []
   }

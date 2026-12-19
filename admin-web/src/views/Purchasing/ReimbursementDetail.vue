@@ -107,6 +107,86 @@
         </div>
       </el-card>
 
+      <!-- 线下现买明细 & 审核入库控制（2026-12-19） -->
+      <el-card shadow="never" class="section-card" v-if="isOfflineDirect">
+        <template #header>
+          <div class="card-header">
+            <span class="title">线下现买明细 & 审核入库控制（{{ offlineSummary.channelLabel || '农贸市场 / 线下散买' }} · {{ offlineSummary.purchaseDate }}）</span>
+            <el-tag size="small" :type="selectedInboundCount > 0 ? 'success' : 'info'">
+              {{ reimbursement.status === 'REIMBURSED' ? '已处理入库状态见下表' : `审核通过后将入库 ${selectedInboundCount} 项` }}
+            </el-tag>
+          </div>
+        </template>
+
+        <el-alert
+          v-if="offlineHardConflictCount > 0"
+          type="error"
+          show-icon
+          :closable="false"
+          style="margin-bottom: 12px"
+          :title="`检测到 ${offlineHardConflictCount} 项食材在购买日期之后或提单后已完成盘点`"
+          description="为防止重复加库存导致账面虚高，系统已自动取消对应行的入库勾选。如确认本次采购未盘入，可手动重新勾选。"
+        />
+        <el-alert
+          v-else-if="offlineSameDayConflictCount > 0"
+          type="warning"
+          show-icon
+          :closable="false"
+          style="margin-bottom: 12px"
+          :title="`同日盘点提醒：有 ${offlineSameDayConflictCount} 项食材在购买当天也做过盘点`"
+          description="请对照员工上传的微信/支付宝付款截图时间与下方盘点时间，确认是否保持勾选入库。"
+        />
+
+        <el-table :data="offlineSummary.items" size="small" border style="width: 100%">
+          <el-table-column label="食材 / 规格" min-width="200">
+            <template #default="{ row }">
+              <div>
+                <strong>{{ row.ingredientName }}</strong>
+                <span style="color: #909399; margin-left: 6px;">{{ row.productModel || '散称' }}</span>
+              </div>
+              <div v-if="row.conflictLevel === 'HARD' && !row.alreadyInbounded" style="color: #f56c6c; font-size: 12px;">
+                采购后于 {{ formatDateTime(row.conflictAt) }} 已盘点（建议不重复入库）
+              </div>
+              <div v-else-if="row.conflictLevel === 'SAME_DAY' && !row.alreadyInbounded" style="color: #e6a23c; font-size: 12px;">
+                同日 {{ formatDateTime(row.conflictAt) }} 已盘点，请核对付款时间
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="实际购买量" width="160" align="right">
+            <template #default="{ row }">
+              {{ formatOfflineQty(row) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="实付金额" width="120" align="right">
+            <template #default="{ row }">
+              <strong>¥{{ money(row.actualCost) }}</strong>
+            </template>
+          </el-table-column>
+          <el-table-column label="折合单价" width="130" align="right">
+            <template #default="{ row }">
+              {{ formatOfflineUnitPrice(row) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="本次入库" width="150" align="center">
+            <template #default="{ row }">
+              <el-tag v-if="row.alreadyInbounded" type="success" size="small">
+                已入库 +{{ row.baseQuantity }}{{ row.baseUnit === 'G' ? 'g' : row.baseUnit === 'ML' ? 'ml' : '件' }}
+              </el-tag>
+              <el-tag v-else-if="reimbursement.status === 'REIMBURSED'" type="info" size="small">
+                仅打款未入库
+              </el-tag>
+              <el-checkbox
+                v-else
+                v-model="offlineInboundMap[row.recordId]"
+                :disabled="reimbursement.status !== 'PENDING_REVIEW'"
+              >
+                {{ offlineInboundMap[row.recordId] ? '入库' : '不入库' }}
+              </el-checkbox>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+
       <!-- 采购清单 -->
       <el-card shadow="never" class="section-card">
         <template #header>
@@ -348,7 +428,16 @@
           />
           <div class="review-buttons">
             <el-button type="primary" :loading="actionLoading" @click="triggerProofUpload">
-              通过并上传付款凭证
+              {{ approveUploadButtonText }}
+            </el-button>
+            <el-button
+              v-if="isSelfReview"
+              type="success"
+              plain
+              :loading="actionLoading"
+              @click="handleSelfApprove"
+            >
+              自审通过（免传凭证）
             </el-button>
             <el-button :disabled="actionLoading" @click="requireResubmit">要求补充说明</el-button>
             <el-button type="danger" plain :disabled="actionLoading" @click="rejectClaim">驳回</el-button>
@@ -362,7 +451,14 @@
             />
           </div>
         </template>
-        <p v-else class="review-muted">审核建议仅供复核；当前状态：{{ getStatusText(reimbursement.status) }}。</p>
+        <template v-else>
+          <p class="review-muted">审核建议仅供复核；当前状态：{{ getStatusText(reimbursement.status) }}。</p>
+          <div v-if="canRevertReview" style="margin-top: 10px;">
+            <el-button type="warning" plain :loading="actionLoading" @click="handleRevertReview">
+              撤销审核（24 小时内）
+            </el-button>
+          </div>
+        </template>
       </el-card>
 
       <!-- 报销信息 -->
@@ -415,6 +511,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { purchasingApi } from '@/api/purchasing'
+import { useUserStore } from '@/store/user'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getApiErrorMessage } from '@/utils/apiError'
 import { Loading } from '@element-plus/icons-vue'
@@ -426,6 +523,7 @@ import {
 
 const router = useRouter()
 const route = useRoute()
+const userStore = useUserStore()
 
 // 状态管理
 const loading = ref(true)
@@ -719,13 +817,80 @@ const runReview = async () => {
 
 const triggerProofUpload = () => proofInputRef.value?.click()
 
+const offlineInboundMap = ref<Record<string, boolean>>({})
+const offlineSummary = computed(() => reimbursement.value?.offlineInboundSummary || null)
+const isOfflineDirect = computed(() => Boolean(offlineSummary.value?.isOfflineDirect))
+const offlineHardConflictCount = computed(
+  () => (offlineSummary.value?.items || []).filter((i: any) => !i.alreadyInbounded && i.conflictLevel === 'HARD').length,
+)
+const offlineSameDayConflictCount = computed(
+  () => (offlineSummary.value?.items || []).filter((i: any) => !i.alreadyInbounded && i.conflictLevel === 'SAME_DAY').length,
+)
+const selectedInboundRecordIds = computed(() =>
+  Object.entries(offlineInboundMap.value)
+    .filter(([, checked]) => checked)
+    .map(([id]) => id),
+)
+const selectedInboundCount = computed(() => selectedInboundRecordIds.value.length)
+const selectedHardConflictNames = computed(() =>
+  (offlineSummary.value?.items || [])
+    .filter((i: any) => i.conflictLevel === 'HARD' && offlineInboundMap.value[i.recordId])
+    .map((i: any) => i.ingredientName),
+)
+const isSelfReview = computed(() => {
+  const uid = (userStore.userInfo as any)?.id || (userStore as any)?.user?.id || ''
+  return Boolean(uid && reimbursement.value?.submittedById === uid)
+})
+const canRevertReview = computed(() => {
+  if (reimbursement.value?.status !== 'REIMBURSED' || !reimbursement.value?.reviewedAt) return false
+  const reviewedMs = new Date(reimbursement.value.reviewedAt).getTime()
+  return Number.isFinite(reviewedMs) && Date.now() - reviewedMs <= 24 * 60 * 60 * 1000
+})
+const approveUploadButtonText = computed(() => {
+  if (!isOfflineDirect.value) return '通过并上传付款凭证'
+  return selectedInboundCount.value > 0
+    ? `通过、入库(${selectedInboundCount.value}项)并上传凭证`
+    : '通过（仅打款不入库）并上传凭证'
+})
+const initOfflineInboundMap = (summary: any) => {
+  const next: Record<string, boolean> = {}
+  for (const item of summary?.items || []) {
+    if (!item.alreadyInbounded) {
+      next[item.recordId] = Boolean(item.recommendedInbound)
+    }
+  }
+  offlineInboundMap.value = next
+}
+const formatOfflineQty = (row: any) => {
+  const unit = String(row.baseUnit || 'G').toUpperCase()
+  if (unit === 'G' && String(row.purchaseUnit || '').toLowerCase() === 'kg') {
+    return `${row.baseQuantity}g (${(Number(row.baseQuantity) / 1000).toFixed(2)}kg)`
+  }
+  return `${row.quantity}${row.purchaseUnit || ''}`
+}
+const formatOfflineUnitPrice = (row: any) => {
+  const unit = String(row.baseUnit || 'G').toUpperCase()
+  const cost = Number(row.actualCost || 0)
+  if (unit === 'G' && String(row.purchaseUnit || '').toLowerCase() === 'kg') {
+    const kg = Number(row.baseQuantity || 0) / 1000
+    return kg > 0 ? `¥${(cost / kg).toFixed(2)}/kg` : '-'
+  }
+  const qty = Number(row.quantity || 0)
+  return qty > 0 ? `¥${(cost / qty).toFixed(2)}/${row.purchaseUnit || '件'}` : '-'
+}
+
 const onProofSelected = async (event: Event) => {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files || [])
   if (files.length === 0) return
+  const inboundDesc = isOfflineDirect.value
+    ? selectedInboundCount.value > 0
+      ? `，并同步入库 ${selectedInboundCount.value} 项食材`
+      : '（全部设为仅打款不入库）'
+    : ''
   try {
     await ElMessageBox.confirm(
-      `确认通过并上传 ${files.length} 张付款凭证？上传后报销即完成；24 小时内可在小程序「撤销审核」退回。`,
+      `确认上传 ${files.length} 张付款凭证并通过报销${inboundDesc}？24 小时内可撤销审核。`,
       '确认完成报销',
       { confirmButtonText: '确认通过', cancelButtonText: '取消', type: 'warning' },
     )
@@ -736,23 +901,101 @@ const onProofSelected = async (event: Event) => {
 
   actionLoading.value = true
   try {
-    const result: any = await purchasingApi.uploadPaymentProofFiles(
+    // 统一走双端一致的两步审批：先挂凭证(autoComplete=false)，再带入库勾选调统一 review 接口
+    await purchasingApi.uploadPaymentProofFiles(
       route.query.id as string,
       files,
+      { autoComplete: false },
     )
-    if (result?.status && result.status !== 'REIMBURSED') {
-      ElMessage.warning('凭证已上传，但单据状态不是「已报销」，请刷新检查')
-    } else {
-      ElMessage.success('已上传付款凭证，报销完成')
-    }
+    await purchasingApi.reviewReimbursement(route.query.id as string, {
+      decision: 'APPROVE',
+      inboundRecordIds: isOfflineDirect.value ? selectedInboundRecordIds.value : undefined,
+      acknowledgeConflicts:
+        isOfflineDirect.value && selectedHardConflictNames.value.length > 0,
+    })
+    ElMessage.success(
+      isOfflineDirect.value && selectedInboundCount.value > 0
+        ? `报销完成，已同步入库 ${selectedInboundCount.value} 项`
+        : '已上传付款凭证，报销完成',
+    )
     await loadDetail()
     await loadReview()
   } catch (error) {
-    console.error('上传付款凭证失败', error)
-    ElMessage.error('上传失败')
+    console.error('上传付款凭证或审核通过失败', error)
+    ElMessage.error(getApiErrorMessage(error, '操作失败，请刷新重试'))
   } finally {
     actionLoading.value = false
     input.value = ''
+  }
+}
+
+const handleSelfApprove = async () => {
+  try {
+    await ElMessageBox.confirm(
+      isOfflineDirect.value
+        ? `本人提交的单据无需转账凭证。确认直接通过并入库 ${selectedInboundCount.value} 项吗？`
+        : '本人提交的单据无需转账凭证，确认直接通过吗？',
+      '本人自审通过',
+      { confirmButtonText: '确认通过', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  actionLoading.value = true
+  try {
+    await purchasingApi.reviewReimbursement(route.query.id as string, {
+      decision: 'APPROVE',
+      inboundRecordIds: isOfflineDirect.value ? selectedInboundRecordIds.value : undefined,
+      acknowledgeConflicts:
+        isOfflineDirect.value && selectedHardConflictNames.value.length > 0,
+    })
+    ElMessage.success('已自审通过')
+    await loadDetail()
+    await loadReview()
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '审核失败'))
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+const handleRevertReview = async () => {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '撤销后单据回到待审核，并精准冲红本单已入库流水（若入库后已盘点则跳过冲红并提醒）。',
+      '撤销审核（24 小时内）',
+      {
+        inputPlaceholder: '可选：填写撤销原因',
+        confirmButtonText: '确认撤销',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+    actionLoading.value = true
+    const res: any = await purchasingApi.revertReimbursement(
+      route.query.id as string,
+      value?.trim() || undefined,
+    )
+    const skipped: string[] = Array.isArray(res?.skippedStocktakeReversals)
+      ? res.skippedStocktakeReversals
+      : []
+    if (skipped.length > 0) {
+      await ElMessageBox.alert(
+        `以下食材在入库后已做过盘点，已跳过库存冲红，请按需人工核对库存：${skipped.join('、')}`,
+        '已撤销审核（部分跳过冲红）',
+        { type: 'warning' },
+      )
+    } else {
+      ElMessage.success('已撤销审核，单据回到待审核')
+    }
+    await loadDetail()
+    await loadReview()
+  } catch (error: any) {
+    if (error !== 'cancel') {
+      ElMessage.error(getApiErrorMessage(error, '撤销失败'))
+    }
+  } finally {
+    actionLoading.value = false
   }
 }
 
@@ -820,6 +1063,7 @@ const loadDetail = async () => {
   try {
     const res = await purchasingApi.getReimbursementDetail(id)
     reimbursement.value = res
+    initOfflineInboundMap(res?.offlineInboundSummary)
   } catch (error) {
     console.error('加载报销单详情失败', error)
     ElMessage.error('加载失败')

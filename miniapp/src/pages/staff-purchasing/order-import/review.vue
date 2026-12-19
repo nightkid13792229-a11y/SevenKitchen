@@ -23,7 +23,7 @@
           <view class="manual-row" @tap="changeChannel">
             <text class="manual-label">在哪买的</text>
             <view class="manual-value">
-              <text v-if="activeImport.channel" class="manual-tag">{{ activeImport.channel }}</text>
+              <text v-if="activeImport.channel" class="manual-tag">{{ formatChannelLabel(activeImport.channel) }}</text>
               <text v-else class="manual-missing">选一个</text>
               <text class="manual-chev">›</text>
             </view>
@@ -552,7 +552,7 @@
             class="picker-row"
             @tap="chooseChannel(channel)"
           >
-            <text class="picker-name">{{ channel }}</text>
+            <text class="picker-name">{{ formatChannelLabel(channel) }}</text>
             <text v-if="activeImport && activeImport.channel === channel" class="picker-go">当前</text>
           </view>
           <view v-if="channelOptions.length === 0" class="picker-row">
@@ -739,6 +739,7 @@ import {
   extractProcurementSkuOptions,
   getOrderImports,
   getPurchaseChannels,
+  getPurchaseChannelOptions,
   getPurchaseListDetail,
   getStockPurchaseIngredients,
   getIngredientProcurementSkus,
@@ -877,6 +878,12 @@ const unitMismatchText = computed(() => {
 });
 /** 渠道清单：唯一来源是后台字典 purchase_channel，页面不写死 */
 const channelOptions = ref<string[]>([]);
+const channelLabelMap = ref<Record<string, string>>({});
+const formatChannelLabel = (code?: string | null) => {
+  const key = String(code || '').trim();
+  if (!key) return '';
+  return channelLabelMap.value[key] || key;
+};
 const channelPicking = ref(false);
 const saving = ref(false);
 const submitting = ref(false);
@@ -2798,9 +2805,19 @@ async function chooseChannel(channel: string) {
 /** 渠道清单只拉一次；后台加了渠道，重进页面即可看到 */
 async function loadChannelOptions() {
   try {
-    const res: any = await getPurchaseChannels();
-    if (res.code === 0 && Array.isArray(res.data)) {
-      channelOptions.value = res.data;
+    const res: any = await getPurchaseChannelOptions();
+    if (res.code === 0 && Array.isArray(res.data) && res.data.length > 0) {
+      channelOptions.value = res.data.map((item: any) => item.code);
+      const map: Record<string, string> = {};
+      for (const item of res.data) {
+        if (item?.code) map[item.code] = item.label || item.code;
+      }
+      channelLabelMap.value = map;
+      return;
+    }
+    const fallback: any = await getPurchaseChannels();
+    if (fallback.code === 0 && Array.isArray(fallback.data)) {
+      channelOptions.value = fallback.data;
     }
   } catch (error) {
     console.error('加载渠道清单失败', error);

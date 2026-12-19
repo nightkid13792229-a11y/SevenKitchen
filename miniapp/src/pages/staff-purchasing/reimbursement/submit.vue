@@ -1,8 +1,8 @@
 <template>
   <view class="submit-reimbursement-page">
-    <text v-if="stepSubtitle" class="step-hint">{{ stepSubtitle }}</text>
+    <text v-if="stepSubtitle && !isOfflineMode" class="step-hint">{{ stepSubtitle }}</text>
 
-    <view class="step-indicator">
+    <view v-if="!isOfflineMode" class="step-indicator">
       <view
         v-for="step in visibleSteps"
         :key="step.value"
@@ -14,9 +14,22 @@
       </view>
     </view>
 
-    <view v-if="currentStep === 'TYPE'" class="section">
+    <view v-if="currentStep === 'TYPE' && !isOfflineMode" class="section">
       <text class="section-title">选择报销类型</text>
       <view class="type-options">
+        <!-- 置顶主推：线下现买报销（一页搞定，后台/老板审核同步入库） -->
+        <view class="type-option offline-featured" @tap="enterOfflineMode">
+          <view class="type-copy">
+            <view class="offline-title-row">
+              <text class="type-title offline-title">线下现买报销</text>
+              <text class="offline-badge">菜场 / 摊贩推荐</text>
+            </view>
+            <text class="type-desc">
+              农贸市场、楼下菜店等现场采买，一页填重量和实付金额、传付款截图直接报销，不用再去填补货和点到货。
+            </text>
+          </view>
+          <text class="type-check offline-go">去填写 ›</text>
+        </view>
         <view
           v-for="option in reimbursementFlowTypeOptions"
           :key="option.value"
@@ -28,12 +41,270 @@
             <text class="type-title">{{ option.label }}</text>
             <text class="type-desc">{{ option.description }}</text>
           </view>
-          <text class="type-check">{{ flowType === option.value ? '已选' : '选择' }}</text>
+          <text class="type-check">{{
+            option.value === 'PURCHASE' && completedPurchaseLists.length > 0
+              ? `待报${completedPurchaseLists.length}笔 ›`
+              : flowType === option.value
+                ? '已选'
+                : '选择'
+          }}</text>
         </view>
       </view>
       <view class="notice-strip">
-        <text>买了食材、补剂、包材，走采购报销；工具、杂物等日常支出，走经营费用报销。</text>
+        <text>农贸市场现买直接走「线下现买报销」；山姆、盒马、淘宝订单或日采清单走「采购报销」；工具、杂物走「经营费用报销」。</text>
       </view>
+    </view>
+
+    <!-- ========== 线下现买一站式报销（极简一页式，支持修改重提 & 草稿防丢） ========== -->
+    <view v-if="isOfflineMode && currentStep !== 'SUCCESS'" class="offline-page">
+      <view v-if="!resubmitId" class="offline-draft-bar">
+        <text class="offline-draft-text">
+          {{ offlineHasDraftContent ? '已自动暂存草稿，切微信付款不丢数据' : '一页填完直接提交，老板审核时同步入库' }}
+        </text>
+        <text v-if="offlineHasDraftContent" class="offline-draft-clear" @tap="clearOfflineDraft">清空</text>
+      </view>
+
+      <view class="offline-card">
+        <view class="offline-row" @tap="openOfflineChannelPicker">
+          <text class="offline-label">在哪买的</text>
+          <view class="offline-val">
+            <text class="offline-tag">{{ offlineChannelLabel }}</text>
+            <text class="offline-chev">›</text>
+          </view>
+        </view>
+        <picker mode="date" :value="offlineDate" :end="offlineToday" @change="onOfflineDateChange">
+          <view class="offline-row">
+            <text class="offline-label">哪天买的</text>
+            <view class="offline-val">
+              <text class="offline-val-text">{{ offlineDateLabel }}</text>
+              <text class="offline-chev">›</text>
+            </view>
+          </view>
+        </picker>
+      </view>
+
+      <view class="offline-card">
+        <view class="offline-card-head">
+          <text class="offline-card-title">买了什么</text>
+          <text class="offline-card-total">合计 ¥{{ offlineTotalText }}</text>
+        </view>
+
+        <view v-if="offlineItems.length === 0" class="offline-empty">
+          <text class="offline-empty-title">还没有商品</text>
+          <text class="offline-empty-desc">支持按克/斤/公斤填散称食材，也支持顺手混买瓶装油、盒装蛋等包装商品</text>
+        </view>
+
+        <view v-else class="offline-items">
+          <view
+            v-for="(item, idx) in offlineItems"
+            :key="item.localId"
+            class="offline-item"
+            @tap="openOfflineItemSheet(idx)"
+          >
+            <view class="offline-item-main">
+              <view class="offline-item-title-row">
+                <text class="offline-item-name">{{ item.ingredientName }}</text>
+                <text class="offline-item-chip">{{ item.isWeight ? '散称' : '包装' }}</text>
+              </view>
+              <text class="offline-item-meta">{{ formatOfflineItemMeta(item) }}</text>
+            </view>
+            <view class="offline-item-right">
+              <text class="offline-item-cost">¥{{ Number(item.actualCost || 0).toFixed(2) }}</text>
+              <text class="offline-item-edit">修改 ›</text>
+            </view>
+          </view>
+        </view>
+
+        <button class="offline-add-btn" @tap="openOfflineItemSheet(-1)">
+          ＋ {{ offlineItems.length === 0 ? '添第一项商品' : '再添一项（支持散称 / 瓶装油）' }}
+        </button>
+        <text class="offline-tip">
+          每项按实际花的钱填写；摊主整单抹零时，直接从金额大的一项里减掉，让合计等于付款截图金额即可。
+        </text>
+      </view>
+
+      <view class="offline-card">
+        <view class="offline-card-head">
+          <text class="offline-card-title">上传付款截图 *</text>
+          <text class="offline-card-sub">{{ offlineReceipts.length }}/10 张</text>
+        </view>
+        <view class="photo-grid">
+          <view
+            v-for="(photo, index) in offlineReceipts"
+            :key="`off-${photo.url}-${index}`"
+            class="photo-item"
+          >
+            <image :src="photo.url" mode="aspectFill" @tap="previewOfflinePhoto(index)" />
+            <view class="delete-photo" @tap.stop="removeOfflinePhoto(index)">
+              <text>删除</text>
+            </view>
+          </view>
+          <view v-if="offlineReceipts.length < 10" class="upload-tile" @tap="uploadOfflinePhoto">
+            <text class="upload-plus">+</text>
+            <text>传付款图</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="offline-card offline-note-row">
+        <text class="offline-label">采购备注</text>
+        <input
+          v-model="offlineNotes"
+          class="offline-note-input"
+          placeholder="选填，如：肉摊+菜摊合并报销"
+          maxlength="200"
+        />
+      </view>
+
+      <view class="offline-footer">
+        <button
+          class="offline-submit-btn"
+          :disabled="!offlineCanSubmit || submitting"
+          :loading="submitting"
+          @tap="submitOffline"
+        >
+          {{ resubmitId ? `重新提交 · ¥${offlineTotalText}` : `提交报销 · 合计 ¥${offlineTotalText}` }}
+        </button>
+        <text class="offline-footer-hint">提交后由老板在小程序或电脑后台审核并同步入库</text>
+      </view>
+    </view>
+
+    <!-- 线下渠道选择抽屉 -->
+    <view v-if="offlineChannelPicking" class="off-sheet-mask" @tap="offlineChannelPicking = false">
+      <view class="off-sheet" @tap.stop>
+        <text class="off-sheet-title">在哪买的？</text>
+        <scroll-view scroll-y class="off-picker-list">
+          <view
+            v-for="ch in offlineChannelOptions"
+            :key="ch.code"
+            class="off-picker-row"
+            @tap="selectOfflineChannel(ch)"
+          >
+            <text class="off-picker-name">{{ ch.label }}</text>
+            <text v-if="offlineChannelCode === ch.code" class="off-picker-cur">当前</text>
+          </view>
+        </scroll-view>
+      </view>
+    </view>
+
+    <!-- 添一项 / 修改商品抽屉（支持散称 g/斤/kg + 包装商品混买 + 填总价/单价切换） -->
+    <view v-if="offlineSheetVisible" class="off-sheet-mask" @tap="offlineSheetVisible = false">
+      <scroll-view scroll-y class="off-sheet off-sheet-tall" @tap.stop>
+        <view class="off-sheet-head">
+          <view>
+            <text class="off-sheet-title">{{ offlineEditingIndex >= 0 ? '修改商品' : '添一项商品' }}</text>
+            <text class="off-sheet-sub">
+              {{ offlineDraftIsWeight ? '已自动匹配散称，支持克/斤/公斤' : '包装商品，按件数与实付金额录入' }}
+            </text>
+          </view>
+          <text v-if="offlineEditingIndex >= 0" class="off-sheet-del" @tap="deleteOfflineEditingItem">删除这项</text>
+        </view>
+
+        <input
+          v-model="offlineIngSearch"
+          class="off-search-input"
+          placeholder="搜索食材或油/蛋（如：牛心、豆腐、玉米油）"
+        />
+
+        <view v-if="offlineCatalogLoading" class="off-loading">正在加载原料...</view>
+        <scroll-view v-else scroll-x class="off-ing-chips" :show-scrollbar="false">
+          <view
+            v-for="ing in filteredOfflineIngredients"
+            :key="ing.id"
+            class="off-ing-chip"
+            :class="{ active: offlineDraftItem.ingredientId === ing.id }"
+            @tap="pickOfflineIngredient(ing)"
+          >
+            <text>{{ ing.name }}</text>
+          </view>
+        </scroll-view>
+
+        <!-- 若该原料有多个可选包装商品且不是散称模式 -->
+        <view v-if="offlineDraftItem.ingredientId && offlineDraftSkus.length > 0 && !offlineDraftIsWeight" class="off-box">
+          <text class="off-box-label">选择包装商品</text>
+          <view class="off-sku-list">
+            <view
+              v-for="sku in offlineDraftSkus"
+              :key="sku.id"
+              class="off-sku-chip"
+              :class="{ active: offlineDraftItem.procurementSkuId === sku.id }"
+              @tap="pickOfflineSku(sku)"
+            >
+              <text>{{ sku.name }}<text v-if="sku.purchaseUnit"> · {{ sku.purchaseUnit }}</text></text>
+            </view>
+          </view>
+        </view>
+
+        <!-- 切换：按重量散称 / 选包装商品（按克食材同时有包装商品时可切换） -->
+        <view
+          v-if="offlineDraftCanSwitchMode"
+          class="off-mode-switch"
+          @tap="toggleOfflineDraftMode"
+        >
+          <text>
+            {{ offlineDraftIsWeight ? '买的是瓶装/盒装？切到选包装商品 ⇄' : '买的是称重散装？切回按克/斤填 ⇄' }}
+          </text>
+        </view>
+
+        <view class="off-box">
+          <view class="off-box-head">
+            <text class="off-box-label">{{ offlineDraftIsWeight ? '买了多重' : '买了多少' }}</text>
+            <view v-if="offlineDraftIsWeight" class="off-unit-tabs">
+              <view
+                v-for="u in offlineWeightUnits"
+                :key="u.value"
+                class="off-unit-tab"
+                :class="{ active: offlineDraftItem.unit === u.value }"
+                @tap="switchOfflineDraftUnit(u.value)"
+              >
+                <text>{{ u.label }}</text>
+              </view>
+            </view>
+            <text v-else class="off-unit-fixed">按{{ offlineDraftItem.unit || '件' }}计</text>
+          </view>
+          <view class="off-input-row">
+            <input
+              v-model="offlineDraftItem.quantityText"
+              type="digit"
+              class="off-big-input"
+              placeholder="输入实际数量/重量"
+            />
+            <text class="off-input-unit">{{ offlineDraftItem.unit === 'g' ? '克' : offlineDraftItem.unit }}</text>
+          </view>
+        </view>
+
+        <view class="off-box">
+          <view class="off-box-head">
+            <text class="off-box-label">
+              {{ offlineDraftItem.priceMode === 'total' ? '这项实付多少钱' : `单价（元/${offlineDraftItem.unit}）` }}
+            </text>
+            <text class="off-link" @tap="toggleOfflinePriceMode">
+              {{ offlineDraftItem.priceMode === 'total' ? '改按单价填 ⇄' : '改填实付总价 ⇄' }}
+            </text>
+          </view>
+          <view class="off-input-row">
+            <text class="off-currency">¥</text>
+            <input
+              v-model="offlineDraftItem.priceText"
+              type="digit"
+              class="off-big-input amount"
+              placeholder="输入金额"
+            />
+          </view>
+        </view>
+
+        <view v-if="offlineDraftPreview" class="off-preview">
+          <text>{{ offlineDraftPreview.left }}</text>
+          <text>{{ offlineDraftPreview.right }}</text>
+        </view>
+
+        <view class="off-sheet-actions">
+          <button class="ghost-btn" @tap="offlineSheetVisible = false">取消</button>
+          <button class="primary-btn" @tap="confirmOfflineItem">
+            {{ offlineEditingIndex >= 0 ? '保存修改' : '确认添加' }}
+          </button>
+        </view>
+      </scroll-view>
     </view>
 
     <view v-if="currentStep === 'PURCHASE_DETAILS'" class="section">
@@ -118,6 +389,9 @@
 
       <view v-if="!hasPackagingLists" class="notice-strip">
         <text>包材采购也走「补货」记一笔，保存后就能在这里报销。</text>
+      </view>
+      <view class="notice-strip shortcut-strip" @tap="goToReplenishmentImport">
+        <text>网购订单还没录进系统？点这里去 AI 识图补录 ›</text>
       </view>
 
       <view v-if="voucherEffective !== null" class="voucher-card">
@@ -337,7 +611,7 @@
       </view>
     </view>
 
-    <view v-if="currentStep !== 'SUCCESS'" class="bottom-actions">
+    <view v-if="currentStep !== 'SUCCESS' && !isOfflineMode" class="bottom-actions">
       <button v-if="canGoBack" class="ghost-btn" @tap="goBack">上一步</button>
       <button
         v-if="currentStep !== 'CONFIRM'"
@@ -370,6 +644,11 @@ import {
   submitReimbursement as submitReimbursementApi,
   getOrderImports,
   uploadReceiptPhoto,
+  getPurchaseChannelOptions,
+  getStockPurchaseIngredients,
+  getIngredientProcurementSkus,
+  submitOfflineReimbursement,
+  resubmitOfflineReimbursement,
 } from '../api/purchasing';
 import { sumImportFees } from '../../../utils/order-import-fees';
 import {
@@ -556,11 +835,596 @@ const totalAmount = computed(() => {
   });
 });
 
-const totalReimbursementAmount = computed(() => totalAmount.value.toFixed(2));
+const totalReimbursementAmount = computed(() =>
+  isOfflineMode.value ? offlineTotalText.value : totalAmount.value.toFixed(2),
+);
 
 const flowTypeLabel = computed(() => {
+  if (isOfflineMode.value) return '线下现买报销';
   return flowType.value === 'OPERATING' ? '经营费用报销' : '采购报销';
 });
+
+/* ==================== 线下现买一站式报销（2026-12-19） ==================== */
+const OFFLINE_DRAFT_KEY = 'sk_offline_reimbursement_draft_v1';
+const isOfflineMode = ref(false);
+const offlineChannelCode = ref('农贸市场');
+const offlineChannelOptions = ref<Array<{ code: string; label: string }>>([
+  { code: '农贸市场', label: '农贸市场 / 线下散买' },
+]);
+const offlineChannelPicking = ref(false);
+const offlineChannelLabel = computed(() => {
+  const hit = offlineChannelOptions.value.find((c) => c.code === offlineChannelCode.value);
+  return hit?.label || offlineChannelCode.value || '农贸市场 / 线下散买';
+});
+
+const getLocalTodayKey = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+const offlineToday = ref(getLocalTodayKey());
+const offlineDate = ref(getLocalTodayKey());
+const offlineDateLabel = computed(() => {
+  const v = offlineDate.value;
+  if (!v) return '今天';
+  const parts = v.split('-');
+  const short = parts.length === 3 ? `${Number(parts[1])}月${Number(parts[2])}日` : v;
+  return v === offlineToday.value ? `今天 · ${short}` : short;
+});
+
+interface OfflineItemRow {
+  localId: string;
+  ingredientId: string;
+  ingredientName: string;
+  ingredientType: string;
+  baseUnit: string;
+  procurementSkuId: string | null;
+  procurementSkuName: string | null;
+  isWeight: boolean;
+  quantity: number;
+  unit: string;
+  actualCost: number;
+  baseQuantity: number;
+}
+interface OfflineReceiptPhoto {
+  url: string;
+  key: string;
+  hash?: string;
+}
+
+const offlineItems = ref<OfflineItemRow[]>([]);
+const offlineReceipts = ref<OfflineReceiptPhoto[]>([]);
+const offlineNotes = ref('');
+const offlineClientRequestId = ref(`off-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+const offlineTotalAmount = computed(() =>
+  Number(
+    offlineItems.value
+      .reduce((sum, it) => sum + (Number(it.actualCost) || 0), 0)
+      .toFixed(2),
+  ),
+);
+const offlineTotalText = computed(() => offlineTotalAmount.value.toFixed(2));
+const offlineCanSubmit = computed(
+  () =>
+    offlineItems.value.length > 0 &&
+    offlineTotalAmount.value > 0 &&
+    offlineReceipts.value.length > 0,
+);
+const offlineHasDraftContent = computed(
+  () =>
+    offlineItems.value.length > 0 ||
+    offlineReceipts.value.length > 0 ||
+    offlineNotes.value.trim().length > 0,
+);
+
+let offlineDraftTimer: any = null;
+const saveOfflineDraft = () => {
+  if (resubmitId.value || !isOfflineMode.value) return;
+  if (offlineDraftTimer) clearTimeout(offlineDraftTimer);
+  offlineDraftTimer = setTimeout(() => {
+    try {
+      uni.setStorageSync(OFFLINE_DRAFT_KEY, {
+        channelCode: offlineChannelCode.value,
+        date: offlineDate.value,
+        items: offlineItems.value,
+        receipts: offlineReceipts.value,
+        notes: offlineNotes.value,
+      });
+    } catch {
+      // ignore storage errors
+    }
+  }, 250);
+};
+const restoreOfflineDraft = () => {
+  if (resubmitId.value) return;
+  try {
+    const saved = uni.getStorageSync(OFFLINE_DRAFT_KEY);
+    if (!saved || typeof saved !== 'object') return;
+    if (saved.channelCode) offlineChannelCode.value = saved.channelCode;
+    if (saved.date && saved.date <= offlineToday.value) offlineDate.value = saved.date;
+    if (Array.isArray(saved.items)) offlineItems.value = saved.items;
+    if (Array.isArray(saved.receipts)) offlineReceipts.value = saved.receipts;
+    if (typeof saved.notes === 'string') offlineNotes.value = saved.notes;
+  } catch {
+    // ignore
+  }
+};
+const clearOfflineDraft = () => {
+  offlineItems.value = [];
+  offlineReceipts.value = [];
+  offlineNotes.value = '';
+  offlineDate.value = offlineToday.value;
+  try {
+    uni.removeStorageSync(OFFLINE_DRAFT_KEY);
+  } catch {
+    // ignore
+  }
+};
+
+watch([offlineChannelCode, offlineDate, offlineItems, offlineReceipts, offlineNotes], saveOfflineDraft, {
+  deep: true,
+});
+
+const offlineCatalog = ref<any[]>([]);
+const offlineCatalogLoading = ref(false);
+const offlineSheetVisible = ref(false);
+const offlineEditingIndex = ref(-1);
+const offlineIngSearch = ref('');
+const offlineDraftSkus = ref<any[]>([]);
+const offlineDraftIsWeight = ref(true);
+const offlineWeightUnits = [
+  { label: '克(g)', value: 'g' },
+  { label: '斤', value: '斤' },
+  { label: '公斤(kg)', value: 'kg' },
+];
+const offlineDraftItem = ref({
+  ingredientId: '',
+  ingredientName: '',
+  ingredientType: 'FOOD',
+  baseUnit: 'G',
+  procurementSkuId: null as string | null,
+  procurementSkuName: null as string | null,
+  unit: 'g',
+  quantityText: '',
+  priceMode: 'total' as 'total' | 'unit',
+  priceText: '',
+});
+
+const filteredOfflineIngredients = computed(() => {
+  const kw = offlineIngSearch.value.trim().toLowerCase();
+  const list = offlineCatalog.value;
+  if (!kw) return list.slice(0, 40);
+  return list.filter((it) => String(it.name || '').toLowerCase().includes(kw)).slice(0, 40);
+});
+const offlineDraftCanSwitchMode = computed(
+  () =>
+    offlineDraftItem.value.ingredientType === 'FOOD' &&
+    String(offlineDraftItem.value.baseUnit).toUpperCase() === 'G' &&
+    offlineDraftSkus.value.length > 0,
+);
+
+const loadOfflineMetadata = async () => {
+  try {
+    const chRes: any = await getPurchaseChannelOptions();
+    if (chRes?.code === 0 && Array.isArray(chRes.data) && chRes.data.length > 0) {
+      offlineChannelOptions.value = chRes.data.map((c: any) => ({
+        code: c.code,
+        label: c.label || c.code,
+      }));
+    }
+  } catch {
+    // keep default
+  }
+  if (offlineCatalog.value.length === 0) {
+    offlineCatalogLoading.value = true;
+    try {
+      const res: any = await getStockPurchaseIngredients({ pageSize: 500 });
+      const rows = Array.isArray(res?.data?.list)
+        ? res.data.list
+        : Array.isArray(res?.data)
+          ? res.data
+          : [];
+      offlineCatalog.value = rows.map((row: any) => ({
+        id: row.ingredientId || row.id,
+        name: row.ingredientName || row.name,
+        type: row.type || 'FOOD',
+        baseUnit: String(row.baseUnit || 'G').toUpperCase(),
+        purchaseUnit: row.purchaseUnit || '',
+        purchaseToBaseRatio: Number(row.purchaseToBaseRatio || 1),
+      }));
+    } catch {
+      uni.showToast({ title: '原料列表加载失败', icon: 'none' });
+    } finally {
+      offlineCatalogLoading.value = false;
+    }
+  }
+};
+
+const enterOfflineMode = async () => {
+  isOfflineMode.value = true;
+  uni.setNavigationBarTitle({ title: '线下现买报销' });
+  restoreOfflineDraft();
+  await loadOfflineMetadata();
+};
+
+const goToReplenishmentImport = () => {
+  uni.navigateTo({ url: '/pages/staff-purchasing/replenishment/index' });
+};
+
+const openOfflineChannelPicker = () => {
+  offlineChannelPicking.value = true;
+};
+const selectOfflineChannel = (ch: { code: string; label: string }) => {
+  offlineChannelCode.value = ch.code;
+  offlineChannelPicking.value = false;
+};
+const onOfflineDateChange = (e: any) => {
+  const val = String(e?.detail?.value || '');
+  if (val) offlineDate.value = val;
+};
+
+const loadSkusForOfflineIngredient = async (ingredientId: string) => {
+  offlineDraftSkus.value = [];
+  try {
+    const res: any = await getIngredientProcurementSkus(ingredientId);
+    const list = Array.isArray(res?.data) ? res.data : Array.isArray(res?.data?.list) ? res.data.list : [];
+    offlineDraftSkus.value = list.filter((s: any) => s.isActive !== false);
+  } catch {
+    offlineDraftSkus.value = [];
+  }
+};
+
+const pickOfflineIngredient = async (ing: any) => {
+  offlineDraftItem.value.ingredientId = ing.id;
+  offlineDraftItem.value.ingredientName = ing.name;
+  offlineDraftItem.value.ingredientType = ing.type || 'FOOD';
+  offlineDraftItem.value.baseUnit = String(ing.baseUnit || 'G').toUpperCase();
+  offlineDraftItem.value.procurementSkuId = null;
+  offlineDraftItem.value.procurementSkuName = null;
+
+  await loadSkusForOfflineIngredient(ing.id);
+  const canWeight =
+    offlineDraftItem.value.ingredientType === 'FOOD' &&
+    offlineDraftItem.value.baseUnit === 'G';
+
+  if (canWeight) {
+    offlineDraftIsWeight.value = true;
+    offlineDraftItem.value.unit = 'g';
+    if (!offlineDraftItem.value.quantityText) offlineDraftItem.value.quantityText = '';
+    const marketSku = offlineDraftSkus.value.find(
+      (s: any) =>
+        s.purchaseChannel === offlineChannelCode.value &&
+        String(s.purchaseUnit || '').toLowerCase() === 'kg',
+    );
+    if (marketSku) {
+      offlineDraftItem.value.procurementSkuId = marketSku.id;
+      offlineDraftItem.value.procurementSkuName = marketSku.name;
+    }
+  } else {
+    offlineDraftIsWeight.value = false;
+    const firstSku =
+      offlineDraftSkus.value.find((s: any) => s.isDefault) || offlineDraftSkus.value[0];
+    if (firstSku) {
+      pickOfflineSku(firstSku);
+    } else {
+      offlineDraftItem.value.unit = ing.purchaseUnit || (ing.baseUnit === 'ML' ? '瓶' : '件');
+    }
+    if (!offlineDraftItem.value.quantityText) offlineDraftItem.value.quantityText = '1';
+  }
+};
+
+const pickOfflineSku = (sku: any) => {
+  offlineDraftItem.value.procurementSkuId = sku.id;
+  offlineDraftItem.value.procurementSkuName = sku.name;
+  offlineDraftItem.value.unit = sku.purchaseUnit || '件';
+};
+
+const toggleOfflineDraftMode = () => {
+  if (offlineDraftIsWeight.value) {
+    offlineDraftIsWeight.value = false;
+    const nonLoose =
+      offlineDraftSkus.value.find(
+        (s: any) => String(s.purchaseUnit || '').toLowerCase() !== 'kg',
+      ) || offlineDraftSkus.value[0];
+    if (nonLoose) pickOfflineSku(nonLoose);
+    offlineDraftItem.value.quantityText = '1';
+  } else {
+    offlineDraftIsWeight.value = true;
+    offlineDraftItem.value.unit = 'g';
+    offlineDraftItem.value.procurementSkuId = null;
+    offlineDraftItem.value.procurementSkuName = null;
+    const loose = offlineDraftSkus.value.find(
+      (s: any) =>
+        s.purchaseChannel === offlineChannelCode.value &&
+        String(s.purchaseUnit || '').toLowerCase() === 'kg',
+    );
+    if (loose) {
+      offlineDraftItem.value.procurementSkuId = loose.id;
+      offlineDraftItem.value.procurementSkuName = loose.name;
+    }
+  }
+};
+
+const weightRatioFor = (unit: string) => {
+  const u = String(unit || '').toLowerCase();
+  if (u === 'kg' || u === '公斤') return 1000;
+  if (u === '斤') return 500;
+  return 1;
+};
+
+const switchOfflineDraftUnit = (unit: string) => {
+  const qty = Number(offlineDraftItem.value.quantityText || 0);
+  const grams = qty > 0 ? qty * weightRatioFor(offlineDraftItem.value.unit) : 0;
+  offlineDraftItem.value.unit = unit;
+  if (grams > 0) {
+    const converted = grams / weightRatioFor(unit);
+    offlineDraftItem.value.quantityText = String(Number(converted.toFixed(3)));
+  }
+};
+
+const toggleOfflinePriceMode = () => {
+  const qty = Number(offlineDraftItem.value.quantityText || 0);
+  const pv = Number(offlineDraftItem.value.priceText || 0);
+  if (offlineDraftItem.value.priceMode === 'total') {
+    offlineDraftItem.value.priceMode = 'unit';
+    offlineDraftItem.value.priceText = qty > 0 && pv > 0 ? (pv / qty).toFixed(2) : '';
+  } else {
+    offlineDraftItem.value.priceMode = 'total';
+    offlineDraftItem.value.priceText = qty > 0 && pv > 0 ? (qty * pv).toFixed(2) : '';
+  }
+};
+
+const computeOfflineDraft = () => {
+  const qty = Number(offlineDraftItem.value.quantityText || 0);
+  const pv = Number(offlineDraftItem.value.priceText || 0);
+  if (qty <= 0 || pv <= 0) return null;
+  const totalCost =
+    offlineDraftItem.value.priceMode === 'total' ? pv : qty * pv;
+  if (offlineDraftIsWeight.value) {
+    const grams = Math.round(qty * weightRatioFor(offlineDraftItem.value.unit) * 100) / 100;
+    return { totalCost: Number(totalCost.toFixed(2)), baseQty: grams, qty };
+  }
+  const sku = offlineDraftSkus.value.find(
+    (s: any) => s.id === offlineDraftItem.value.procurementSkuId,
+  );
+  const ratio = Number(sku?.purchaseToBaseRatio || 1);
+  return {
+    totalCost: Number(totalCost.toFixed(2)),
+    baseQty: Math.round(qty * ratio * 100) / 100,
+    qty,
+  };
+};
+
+const offlineDraftPreview = computed(() => {
+  const calc = computeOfflineDraft();
+  if (!calc) return null;
+  if (offlineDraftIsWeight.value) {
+    const kg = calc.baseQty / 1000;
+    const perKg = kg > 0 ? calc.totalCost / kg : 0;
+    const perJin = perKg / 2;
+    return {
+      left: `入库 ${calc.baseQty}g (${kg.toFixed(2)}kg)`,
+      right: `实付 ¥${calc.totalCost.toFixed(2)} · 约 ¥${perKg.toFixed(2)}/kg (¥${perJin.toFixed(2)}/斤)`,
+    };
+  }
+  const perUnit = calc.qty > 0 ? calc.totalCost / calc.qty : 0;
+  return {
+    left: `入库 ${calc.baseQty}${offlineDraftItem.value.baseUnit === 'ML' ? 'ml' : offlineDraftItem.value.baseUnit === 'G' ? 'g' : '件'}`,
+    right: `实付 ¥${calc.totalCost.toFixed(2)} · ¥${perUnit.toFixed(2)}/${offlineDraftItem.value.unit}`,
+  };
+});
+
+const openOfflineItemSheet = async (index: number) => {
+  await loadOfflineMetadata();
+  offlineEditingIndex.value = index;
+  offlineIngSearch.value = '';
+  if (index >= 0) {
+    const row = offlineItems.value[index];
+    offlineDraftIsWeight.value = row.isWeight;
+    offlineDraftItem.value = {
+      ingredientId: row.ingredientId,
+      ingredientName: row.ingredientName,
+      ingredientType: row.ingredientType,
+      baseUnit: row.baseUnit,
+      procurementSkuId: row.procurementSkuId,
+      procurementSkuName: row.procurementSkuName,
+      unit: row.unit,
+      quantityText: String(row.quantity),
+      priceMode: 'total',
+      priceText: String(row.actualCost),
+    };
+    await loadSkusForOfflineIngredient(row.ingredientId);
+  } else {
+    offlineDraftIsWeight.value = true;
+    offlineDraftSkus.value = [];
+    offlineDraftItem.value = {
+      ingredientId: '',
+      ingredientName: '',
+      ingredientType: 'FOOD',
+      baseUnit: 'G',
+      procurementSkuId: null,
+      procurementSkuName: null,
+      unit: 'g',
+      quantityText: '',
+      priceMode: 'total',
+      priceText: '',
+    };
+  }
+  offlineSheetVisible.value = true;
+};
+
+const confirmOfflineItem = () => {
+  if (!offlineDraftItem.value.ingredientId) {
+    uni.showToast({ title: '请先选择食材或商品', icon: 'none' });
+    return;
+  }
+  const calc = computeOfflineDraft();
+  if (!calc) {
+    uni.showToast({ title: '请填写正确的数量和金额', icon: 'none' });
+    return;
+  }
+  const row: OfflineItemRow = {
+    localId:
+      offlineEditingIndex.value >= 0
+        ? offlineItems.value[offlineEditingIndex.value].localId
+        : `row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    ingredientId: offlineDraftItem.value.ingredientId,
+    ingredientName: offlineDraftItem.value.ingredientName,
+    ingredientType: offlineDraftItem.value.ingredientType,
+    baseUnit: offlineDraftItem.value.baseUnit,
+    procurementSkuId: offlineDraftItem.value.procurementSkuId,
+    procurementSkuName: offlineDraftItem.value.procurementSkuName,
+    isWeight: offlineDraftIsWeight.value,
+    quantity: calc.qty,
+    unit: offlineDraftItem.value.unit,
+    actualCost: calc.totalCost,
+    baseQuantity: calc.baseQty,
+  };
+  if (offlineEditingIndex.value >= 0) {
+    offlineItems.value.splice(offlineEditingIndex.value, 1, row);
+  } else {
+    offlineItems.value.push(row);
+  }
+  offlineSheetVisible.value = false;
+};
+
+const deleteOfflineEditingItem = () => {
+  if (offlineEditingIndex.value >= 0) {
+    offlineItems.value.splice(offlineEditingIndex.value, 1);
+  }
+  offlineSheetVisible.value = false;
+};
+
+const formatOfflineItemMeta = (item: OfflineItemRow) => {
+  if (item.isWeight) {
+    const kg = item.baseQuantity / 1000;
+    const perKg = kg > 0 ? item.actualCost / kg : 0;
+    return `实重 ${item.baseQuantity}g (${kg.toFixed(2)}kg) · 折合 ¥${perKg.toFixed(2)}/kg`;
+  }
+  const per = item.quantity > 0 ? item.actualCost / item.quantity : 0;
+  return `${item.quantity}${item.unit} · ¥${per.toFixed(2)}/${item.unit}`;
+};
+
+const uploadOfflinePhoto = () => {
+  const remain = Math.max(1, 10 - offlineReceipts.value.length);
+  uni.chooseImage({
+    count: remain,
+    sizeType: ['compressed'],
+    sourceType: ['album', 'camera'],
+    success: async (res) => {
+      const paths = res.tempFilePaths || [];
+      uni.showLoading({ title: '上传中...' });
+      try {
+        const results = await Promise.all(paths.map((p) => uploadReceiptPhoto(p)));
+        const added = results.map((r: any) => ({
+          url: r.data.url,
+          key: r.data.key,
+          hash: r.data.hash || undefined,
+        }));
+        offlineReceipts.value.push(...added);
+        uni.showToast({ title: '上传成功', icon: 'success' });
+      } catch (e: any) {
+        uni.showToast({ title: e?.message || '上传失败', icon: 'none' });
+      } finally {
+        uni.hideLoading();
+      }
+    },
+  });
+};
+
+const previewOfflinePhoto = (index: number) => {
+  uni.previewImage({
+    current: index,
+    urls: offlineReceipts.value.map((p) => p.url),
+  });
+};
+
+const removeOfflinePhoto = (index: number) => {
+  const photo = offlineReceipts.value[index];
+  offlineReceipts.value.splice(index, 1);
+  if (photo?.key && !resubmitId.value) {
+    void deleteReceiptPhoto(photo.key).catch(() => {});
+  }
+};
+
+const loadOfflineReimbursementForResubmit = async (id: string) => {
+  isOfflineMode.value = true;
+  uni.setNavigationBarTitle({ title: '修改线下现买报销' });
+  await loadOfflineMetadata();
+  try {
+    const res: any = await getReimbursementDetail(id);
+    if (res?.code !== 0 || !res.data) {
+      throw new Error(res?.message || '加载报销单失败');
+    }
+    const detail = res.data;
+    const summary = detail.offlineInboundSummary;
+    if (summary?.channelCode) offlineChannelCode.value = summary.channelCode;
+    if (summary?.purchaseDate) offlineDate.value = summary.purchaseDate;
+    offlineNotes.value = detail.notes || '';
+    offlineReceipts.value = (detail.receiptUrls || []).map((url: string, idx: number) => ({
+      url,
+      key: '',
+      hash: Array.isArray(detail.receiptHashes) ? detail.receiptHashes[idx] : undefined,
+    }));
+    offlineItems.value = (summary?.items || []).map((it: any, idx: number) => {
+      const isWeight = String(it.baseUnit || '').toUpperCase() === 'G' && String(it.purchaseUnit || '').toLowerCase() === 'kg';
+      return {
+        localId: `resub-${idx}-${it.recordId}`,
+        ingredientId: it.ingredientId,
+        ingredientName: it.ingredientName,
+        ingredientType: 'FOOD',
+        baseUnit: String(it.baseUnit || 'G').toUpperCase(),
+        procurementSkuId: it.procurementSkuId || null,
+        procurementSkuName: it.procurementSkuName || null,
+        isWeight,
+        quantity: isWeight ? Number(it.baseQuantity) : Number(it.quantity),
+        unit: isWeight ? 'g' : it.purchaseUnit || '件',
+        actualCost: Number(it.actualCost),
+        baseQuantity: Number(it.baseQuantity),
+      };
+    });
+  } catch (e: any) {
+    uni.showToast({ title: e?.message || '回填失败', icon: 'none' });
+  }
+};
+
+const submitOffline = async () => {
+  if (!offlineCanSubmit.value || submitting.value) return;
+  submitting.value = true;
+  try {
+    const payload = {
+      channel: offlineChannelCode.value,
+      purchaseDate: offlineDate.value,
+      items: offlineItems.value.map((it) => ({
+        ingredientId: it.ingredientId,
+        procurementSkuId: it.procurementSkuId,
+        quantity: it.quantity,
+        unit: it.unit,
+        actualCost: it.actualCost,
+      })),
+      receiptUrls: offlineReceipts.value.map((r) => r.url),
+      receiptHashes: offlineReceipts.value
+        .map((r) => r.hash)
+        .filter((h): h is string => Boolean(h)),
+      notes: offlineNotes.value.trim() || undefined,
+      clientRequestId: resubmitId.value ? undefined : offlineClientRequestId.value,
+    };
+    const res: any = resubmitId.value
+      ? await resubmitOfflineReimbursement(resubmitId.value, payload)
+      : await submitOfflineReimbursement(payload);
+    if (res?.code !== 0) {
+      throw new Error(res?.message || '提交失败');
+    }
+    lastSubmittedReimbursement.value = res.data;
+    if (!resubmitId.value) clearOfflineDraft();
+    currentStep.value = 'SUCCESS';
+    uni.showToast({ title: '已提交，待管理员审核', icon: 'success' });
+  } catch (e: any) {
+    uni.showToast({ title: e?.message || '提交失败', icon: 'none' });
+  } finally {
+    submitting.value = false;
+  }
+};
 
 onLoad((options: any) => {
   initializePage(options || {});
@@ -571,6 +1435,10 @@ const initializePage = async (options: any) => {
   resubmitId.value = options.resubmitId ? `${options.resubmitId}` : '';
 
   if (resubmitId.value) {
+    if (options.mode === 'offline') {
+      await loadOfflineReimbursementForResubmit(resubmitId.value);
+      return;
+    }
     await loadExistingReimbursement(resubmitId.value);
     return;
   }
@@ -1659,5 +2527,546 @@ const formatDate = (dateStr: string) => {
   font-size: 21rpx;
   color: #7a5a20;
   line-height: 1.5;
+}
+
+.offline-featured {
+  border: 2rpx solid #1e3a2f;
+  background-color: #eef2e4;
+}
+
+.offline-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.offline-title {
+  color: #1e3a2f;
+}
+
+.offline-badge {
+  padding: 2rpx 10rpx;
+  border-radius: 6rpx;
+  background-color: #1e3a2f;
+  color: #f3eddd;
+  font-size: 20rpx;
+  font-weight: 600;
+}
+
+.offline-go {
+  color: #1e3a2f;
+  min-width: 110rpx;
+}
+
+.shortcut-strip {
+  background-color: #eef2e4;
+  color: #1e3a2f;
+  font-weight: 600;
+}
+
+.offline-page {
+  padding-bottom: 180rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 20rpx;
+}
+
+.offline-draft-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6rpx;
+  font-size: 22rpx;
+  color: #6b6653;
+}
+
+.offline-draft-clear {
+  color: #b4553f;
+  font-weight: 600;
+}
+
+.offline-card {
+  background: #ffffff;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 14rpx;
+  padding: 22rpx;
+}
+
+.offline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16rpx 0;
+
+  & + & {
+    border-top: 1rpx solid #f0efe6;
+  }
+}
+
+.offline-label {
+  font-size: 26rpx;
+  color: #6b6653;
+}
+
+.offline-val {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.offline-tag {
+  padding: 4rpx 14rpx;
+  border-radius: 8rpx;
+  background: #eef2e4;
+  color: #1e3a2f;
+  font-size: 24rpx;
+  font-weight: 700;
+}
+
+.offline-val-text {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #26261f;
+}
+
+.offline-chev {
+  color: #8a8472;
+  font-size: 28rpx;
+}
+
+.offline-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18rpx;
+}
+
+.offline-card-title {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #26261f;
+}
+
+.offline-card-total {
+  font-size: 28rpx;
+  font-weight: 800;
+  color: #7a5c28;
+}
+
+.offline-card-sub {
+  font-size: 22rpx;
+  color: #6b6653;
+}
+
+.offline-empty {
+  padding: 36rpx 16rpx;
+  text-align: center;
+  background: #f6f3eb;
+  border-radius: 10rpx;
+  margin-bottom: 16rpx;
+}
+
+.offline-empty-title {
+  display: block;
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #26261f;
+}
+
+.offline-empty-desc {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: #6b6653;
+  line-height: 1.5;
+}
+
+.offline-items {
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+  margin-bottom: 16rpx;
+}
+
+.offline-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 18rpx;
+  border-radius: 10rpx;
+  background: #faf7f0;
+  border: 1rpx solid #ebe6d8;
+}
+
+.offline-item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.offline-item-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.offline-item-name {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #26261f;
+}
+
+.offline-item-chip {
+  padding: 2rpx 10rpx;
+  border-radius: 6rpx;
+  background: #eef2e4;
+  color: #1e3a2f;
+  font-size: 20rpx;
+}
+
+.offline-item-meta {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #6b6653;
+}
+
+.offline-item-right {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.offline-item-cost {
+  display: block;
+  font-size: 30rpx;
+  font-weight: 800;
+  color: #26261f;
+}
+
+.offline-item-edit {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 20rpx;
+  color: #6b6653;
+}
+
+.offline-add-btn {
+  width: 100%;
+  height: 78rpx;
+  line-height: 78rpx;
+  border-radius: 10rpx;
+  border: 2rpx dashed rgba(30, 58, 47, 0.45);
+  background: #eef2e4;
+  color: #1e3a2f;
+  font-size: 26rpx;
+  font-weight: 700;
+}
+
+.offline-tip {
+  display: block;
+  margin-top: 14rpx;
+  font-size: 21rpx;
+  color: #6b6653;
+  line-height: 1.5;
+}
+
+.offline-note-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.offline-note-input {
+  flex: 1;
+  text-align: right;
+  font-size: 25rpx;
+  color: #26261f;
+}
+
+.offline-footer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  padding: 18rpx 24rpx calc(24rpx + env(safe-area-inset-bottom));
+  background: #ffffff;
+  box-shadow: 0 -8rpx 24rpx rgba(30, 46, 36, 0.08);
+}
+
+.offline-submit-btn {
+  width: 100%;
+  height: 86rpx;
+  line-height: 86rpx;
+  border-radius: 12rpx;
+  background: #1e3a2f;
+  color: #f3eddd;
+  font-size: 29rpx;
+  font-weight: 700;
+
+  &[disabled] {
+    background: #a8b5ae;
+    color: #f5f5f0;
+  }
+}
+
+.offline-footer-hint {
+  display: block;
+  margin-top: 10rpx;
+  text-align: center;
+  font-size: 21rpx;
+  color: #6b6653;
+}
+
+.off-sheet-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(18, 28, 23, 0.55);
+  z-index: 120;
+  display: flex;
+  align-items: flex-end;
+}
+
+.off-sheet {
+  width: 100%;
+  max-height: 84vh;
+  background: #faf7f0;
+  border-radius: 24rpx 24rpx 0 0;
+  padding: 26rpx 24rpx calc(28rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+
+.off-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 18rpx;
+}
+
+.off-sheet-title {
+  display: block;
+  font-size: 30rpx;
+  font-weight: 800;
+  color: #26261f;
+}
+
+.off-sheet-sub {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #6b6653;
+}
+
+.off-sheet-del {
+  font-size: 24rpx;
+  color: #b4553f;
+  font-weight: 600;
+}
+
+.off-picker-list {
+  max-height: 50vh;
+}
+
+.off-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24rpx 12rpx;
+  border-bottom: 1rpx solid #ebe6d8;
+}
+
+.off-picker-name {
+  font-size: 28rpx;
+  color: #26261f;
+}
+
+.off-picker-cur {
+  font-size: 22rpx;
+  color: #1e3a2f;
+  font-weight: 700;
+}
+
+.off-search-input {
+  width: 100%;
+  height: 74rpx;
+  padding: 0 20rpx;
+  box-sizing: border-box;
+  border-radius: 10rpx;
+  background: #ffffff;
+  border: 1rpx solid #e5e8d4;
+  font-size: 25rpx;
+  margin-bottom: 14rpx;
+}
+
+.off-loading {
+  padding: 20rpx;
+  text-align: center;
+  font-size: 24rpx;
+  color: #6b6653;
+}
+
+.off-ing-chips {
+  white-space: nowrap;
+  margin-bottom: 16rpx;
+}
+
+.off-ing-chip {
+  display: inline-block;
+  padding: 12rpx 22rpx;
+  margin-right: 12rpx;
+  border-radius: 10rpx;
+  background: #ffffff;
+  border: 1rpx solid #e5e8d4;
+  font-size: 24rpx;
+  color: #26261f;
+
+  &.active {
+    background: #1e3a2f;
+    border-color: #1e3a2f;
+    color: #f3eddd;
+    font-weight: 700;
+  }
+}
+
+.off-box {
+  background: #ffffff;
+  border: 1rpx solid #e5e8d4;
+  border-radius: 12rpx;
+  padding: 18rpx;
+  margin-bottom: 14rpx;
+}
+
+.off-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14rpx;
+}
+
+.off-box-label {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #26261f;
+}
+
+.off-unit-tabs {
+  display: flex;
+  gap: 8rpx;
+  background: #f6f3eb;
+  padding: 4rpx;
+  border-radius: 8rpx;
+}
+
+.off-unit-tab {
+  padding: 6rpx 16rpx;
+  border-radius: 6rpx;
+  font-size: 22rpx;
+  color: #6b6653;
+
+  &.active {
+    background: #1e3a2f;
+    color: #f3eddd;
+    font-weight: 700;
+  }
+}
+
+.off-unit-fixed {
+  font-size: 22rpx;
+  color: #1e3a2f;
+  font-weight: 600;
+}
+
+.off-link {
+  font-size: 22rpx;
+  color: #1e3a2f;
+  text-decoration: underline;
+  font-weight: 600;
+}
+
+.off-input-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding: 12rpx 18rpx;
+  border-radius: 10rpx;
+  background: #f6f3eb;
+}
+
+.off-currency {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #6b6653;
+}
+
+.off-big-input {
+  flex: 1;
+  font-size: 34rpx;
+  font-weight: 800;
+  color: #26261f;
+
+  &.amount {
+    color: #7a5c28;
+  }
+}
+
+.off-input-unit {
+  font-size: 24rpx;
+  color: #6b6653;
+  font-weight: 600;
+}
+
+.off-sku-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 10rpx;
+}
+
+.off-sku-chip {
+  padding: 10rpx 16rpx;
+  border-radius: 8rpx;
+  background: #f6f3eb;
+  font-size: 22rpx;
+  color: #26261f;
+
+  &.active {
+    background: #1e3a2f;
+    color: #f3eddd;
+    font-weight: 700;
+  }
+}
+
+.off-mode-switch {
+  margin-bottom: 14rpx;
+  padding: 10rpx 14rpx;
+  text-align: center;
+  font-size: 22rpx;
+  color: #1e3a2f;
+  background: #eef2e4;
+  border-radius: 8rpx;
+  font-weight: 600;
+}
+
+.off-preview {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8rpx;
+  padding: 14rpx 18rpx;
+  margin-bottom: 18rpx;
+  border-radius: 10rpx;
+  background: #f6efe0;
+  color: #7a5c28;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.off-sheet-actions {
+  display: flex;
+  gap: 16rpx;
+
+  button {
+    flex: 1;
+  }
 }
 </style>

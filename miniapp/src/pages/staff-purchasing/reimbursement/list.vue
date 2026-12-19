@@ -1,7 +1,26 @@
 <template>
   <view class="reimbursement-list-page">
+    <!-- 管理员视角切换：待我审核 / 全部报销 / 我的报销 -->
+    <view v-if="isAdmin" class="scope-tabs">
+      <view
+        v-for="tab in adminScopeTabs"
+        :key="tab.value"
+        class="scope-tab"
+        :class="{ active: currentScope === tab.value }"
+        @tap="onScopeChange(tab.value)"
+      >
+        <text class="scope-tab-text">{{ tab.label }}</text>
+        <text
+          v-if="tab.value === 'PENDING_ALL' && pendingCount > 0"
+          class="scope-badge"
+        >
+          {{ pendingCount > 99 ? '99+' : pendingCount }}
+        </text>
+      </view>
+    </view>
+
     <!-- 状态筛选 -->
-    <view class="status-tabs">
+    <view v-if="!isAdmin || currentScope !== 'PENDING_ALL'" class="status-tabs">
       <view
         v-for="tab in statusTabs"
         :key="tab.value"
@@ -35,7 +54,15 @@
           <!-- 报销单头部 -->
           <view class="item-header">
             <view class="header-left">
-              <text class="claim-number">{{ item.claimNumber }}</text>
+              <view class="header-title-row">
+                <text class="scene-chip" :class="getSceneClass(item.sceneType)">
+                  {{ getSceneLabel(item.sceneType) }}
+                </text>
+                <text v-if="isAdmin && currentScope !== 'MINE'" class="submitter-name">
+                  {{ item.submitterName || item.submittedBy?.nickname || '同事' }}
+                </text>
+                <text class="claim-number">{{ item.claimNumber }}</text>
+              </view>
               <text class="submit-date">{{ formatDateTime(item.submittedAt) }}</text>
             </view>
             <view class="header-right">
@@ -62,8 +89,16 @@
             </view>
           </view>
 
-          <view v-if="getExpenseSummary(item)" class="item-summary">
-            <text class="summary-text">费用构成: {{ getExpenseSummary(item) }}</text>
+          <view v-if="item.itemsSummary || getExpenseSummary(item)" class="item-summary">
+            <text class="summary-text">{{ item.itemsSummary || getExpenseSummary(item) }}</text>
+          </view>
+          <view v-if="item.notes" class="item-summary">
+            <text class="summary-text">备注: {{ item.notes }}</text>
+          </view>
+          <view v-if="getInboundText(item)" class="item-inbound-row">
+            <text class="inbound-chip" :class="getInboundTone(item)">
+              {{ getInboundText(item) }}
+            </text>
           </view>
 
           <!-- 报销处理信息 -->
@@ -101,6 +136,22 @@ import StaffEmptyState from '../../../components/staff/StaffEmptyState.vue';
 import StaffBottomBar from '../../../components/staff/StaffBottomBar.vue';
 import { getMyReimbursements, deleteReimbursement } from '../api/purchasing';
 import { summarizeReimbursementCustomFees } from '../constants/reimbursement';
+import { getStoredUser } from '../../../utils/account';
+
+const storedUser = getStoredUser();
+const currentRole = String(
+  storedUser?.role || storedUser?.user?.role || '',
+).toUpperCase();
+const isAdmin = computed(() => currentRole === 'ADMIN');
+
+type AdminScope = 'PENDING_ALL' | 'ALL' | 'MINE';
+const adminScopeTabs: Array<{ label: string; value: AdminScope }> = [
+  { label: '待我审核', value: 'PENDING_ALL' },
+  { label: '全部报销', value: 'ALL' },
+  { label: '我的报销', value: 'MINE' },
+];
+const currentScope = ref<AdminScope>(isAdmin.value ? 'PENDING_ALL' : 'MINE');
+const pendingCount = ref(0);
 
 // 状态筛选标签
 const statusTabs = [
@@ -123,6 +174,9 @@ const hasMore = computed(() => reimbursements.value.length < total.value);
 
 // 页面加载
 onMounted(() => {
+  if (isAdmin.value) {
+    uni.setNavigationBarTitle({ title: '报销管理' });
+  }
   loadReimbursements();
   isMounted.value = true;
 });
@@ -148,8 +202,12 @@ const loadReimbursements = async (refresh = false) => {
       pageSize,
     };
 
-    // 只有在选择了具体状态时才传递 status 参数
-    if (currentStatus.value) {
+    if (isAdmin.value) {
+      params.scope = currentScope.value;
+    }
+
+    // 只有在选择了具体状态且不是「待我审核」时才传递 status 参数
+    if (currentStatus.value && (!isAdmin.value || currentScope.value !== 'PENDING_ALL')) {
       params.status = currentStatus.value;
     }
 
@@ -162,6 +220,9 @@ const loadReimbursements = async (refresh = false) => {
         reimbursements.value.push(...res.data.list);
       }
       total.value = res.data.total;
+      if (typeof res.data.pendingCount === 'number') {
+        pendingCount.value = res.data.pendingCount;
+      }
     } else {
       uni.showToast({ title: res.message || '加载失败', icon: 'none' });
     }
@@ -185,6 +246,39 @@ const loadMore = () => {
 const onStatusChange = (status: string) => {
   currentStatus.value = status;
   loadReimbursements(true);
+};
+
+// 管理员视角切换
+const onScopeChange = (scope: AdminScope) => {
+  currentScope.value = scope;
+  currentStatus.value = '';
+  loadReimbursements(true);
+};
+
+const getSceneLabel = (sceneType?: string) => {
+  if (sceneType === 'OFFLINE') return '线下现买';
+  if (sceneType === 'PURCHASE') return '网购采购';
+  if (sceneType === 'OPERATING') return '经营费用';
+  return '报销';
+};
+
+const getSceneClass = (sceneType?: string) => {
+  if (sceneType === 'OFFLINE') return 'offline';
+  if (sceneType === 'PURCHASE') return 'purchase';
+  return 'operating';
+};
+
+const getInboundText = (item: any) => {
+  if (item.sceneType !== 'OFFLINE') return '';
+  if (item.inboundStatus === 'INBOUNDED') return '已同步入库';
+  if (item.inboundStatus === 'SKIPPED') return '仅打款未入库';
+  return '待审核入库';
+};
+
+const getInboundTone = (item: any) => {
+  if (item.inboundStatus === 'INBOUNDED') return 'done';
+  if (item.inboundStatus === 'SKIPPED') return 'muted';
+  return 'pending';
 };
 
 // 跳转详情
@@ -363,6 +457,114 @@ const confirmDelete = (item: any) => {
   border-radius: 16rpx;
   overflow: hidden;
   padding: 8rpx;
+}
+
+.scope-tabs {
+  display: flex;
+  gap: 8rpx;
+  background-color: #eef2e4;
+  margin: 0 32rpx 16rpx;
+  padding: 8rpx;
+  border-radius: 14rpx;
+}
+
+.scope-tab {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+  padding: 14rpx 8rpx;
+  border-radius: 10rpx;
+
+  .scope-tab-text {
+    font-size: 26rpx;
+    color: #26261f;
+    font-weight: 600;
+  }
+
+  &.active {
+    background-color: #1e3a2f;
+
+    .scope-tab-text {
+      color: #f3eddd;
+    }
+  }
+}
+
+.scope-badge {
+  min-width: 32rpx;
+  height: 32rpx;
+  padding: 0 8rpx;
+  border-radius: 16rpx;
+  background-color: #b4553f;
+  color: #ffffff;
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 32rpx;
+  text-align: center;
+}
+
+.header-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.scene-chip {
+  padding: 2rpx 10rpx;
+  border-radius: 6rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+
+  &.offline {
+    background-color: #1e3a2f;
+    color: #f3eddd;
+  }
+
+  &.purchase {
+    background-color: #eef2e4;
+    color: #1e3a2f;
+  }
+
+  &.operating {
+    background-color: #f6efe0;
+    color: #7a5c28;
+  }
+}
+
+.submitter-name {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #26261f;
+}
+
+.item-inbound-row {
+  margin-top: 10rpx;
+}
+
+.inbound-chip {
+  display: inline-block;
+  padding: 2rpx 12rpx;
+  border-radius: 6rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+
+  &.done {
+    background-color: #eef2e4;
+    color: #1e3a2f;
+  }
+
+  &.pending {
+    background-color: #f6efe0;
+    color: #7a5c28;
+  }
+
+  &.muted {
+    background-color: #f0efe6;
+    color: #6b6653;
+  }
 }
 
 .tab-item {

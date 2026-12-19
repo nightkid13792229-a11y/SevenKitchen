@@ -138,14 +138,14 @@
               }"
               @tap="selectChannel(channel)"
             >
-              {{ channel }}
+              {{ formatChannelLabel(channel) }}
             </view>
             <view v-if="hasMoreChannels" class="chip more" @tap="showAllChannels = !showAllChannels">
               {{ showAllChannels ? '收起' : '更多' }}
             </view>
           </view>
           <text v-if="channelLocked" class="field-hint-inline">
-            这笔订单在「{{ form.purchaseChannel }}」，商品只能建在这个渠道下；要换渠道请先回识别结果页改订单渠道。
+            这笔订单在「{{ formatChannelLabel(form.purchaseChannel) }}」，商品只能建在这个渠道下；要换渠道请先回识别结果页改订单渠道。
           </text>
           <text v-if="allChannels.length === 0" class="field-hint-inline warn-text">
             渠道清单没加载出来，请返回重试；新增渠道请找管理员在后台维护。
@@ -328,6 +328,7 @@ import {
   draftProcurementSku,
   getProcurementSkuFormOptions,
   getPurchaseChannels,
+  getPurchaseChannelOptions,
   uploadProcurementSkuScreenshot,
 } from './api/purchasing';
 import {
@@ -410,6 +411,12 @@ const purchaseUnitHint = ref('');
  * 结果同一个门店能存出好几种名字。现在只给字典里的项，不给自由输入。
  */
 const allChannels = ref<string[]>([]);
+const channelLabelMap = ref<Record<string, string>>({});
+const formatChannelLabel = (code?: string | null) => {
+  const key = String(code || '').trim();
+  if (!key) return '';
+  return channelLabelMap.value[key] || key;
+};
 const showAllChannels = ref(false);
 const showAllUnits = ref(false);
 
@@ -701,9 +708,19 @@ onLoad(async (options: Record<string, string>) => {
   loading.value = true;
   try {
     try {
-      const channelRes: any = await getPurchaseChannels();
-      if (channelRes?.code === 0 && Array.isArray(channelRes.data)) {
-        allChannels.value = channelRes.data;
+      const optionRes: any = await getPurchaseChannelOptions();
+      if (optionRes?.code === 0 && Array.isArray(optionRes.data) && optionRes.data.length > 0) {
+        allChannels.value = optionRes.data.map((item: any) => item.code);
+        const map: Record<string, string> = {};
+        for (const item of optionRes.data) {
+          if (item?.code) map[item.code] = item.label || item.code;
+        }
+        channelLabelMap.value = map;
+      } else {
+        const channelRes: any = await getPurchaseChannels();
+        if (channelRes?.code === 0 && Array.isArray(channelRes.data)) {
+          allChannels.value = channelRes.data;
+        }
       }
     } catch {
       uni.showToast({ title: '渠道清单加载失败，请重试', icon: 'none' });

@@ -701,10 +701,24 @@ export class PurchasingService {
       params.preferredModel || ingredient?.productModel,
     );
     // 2026-11-06：生效价与当前价合并，只有一个价格来源
+    // 2026-12-19：无价 SKU 回退到原料档案价时，必须按两者的换算比折算
+    // （避免把「每克价 0.028」直接当成「每公斤价 0.028」导致估价缩小 1000 倍）
+    const ingredientBaseRatio =
+      Number(ingredient?.purchaseToBaseRatio ?? 0) > 0
+        ? Number(ingredient.purchaseToBaseRatio)
+        : 1;
+    const skuBaseRatio =
+      Number(procurementSku?.purchaseToBaseRatio ?? 0) > 0
+        ? Number(procurementSku!.purchaseToBaseRatio)
+        : ingredientBaseRatio;
+    const fallbackFromIngredient =
+      ingredient?.currentPricePerPurchaseUnit !== null &&
+      ingredient?.currentPricePerPurchaseUnit !== undefined
+        ? Number(ingredient.currentPricePerPurchaseUnit) *
+          (skuBaseRatio / ingredientBaseRatio)
+        : 0;
     const currentPricePerPurchaseUnit =
-      procurementSku?.currentPurchasePrice ??
-      ingredient?.currentPricePerPurchaseUnit ??
-      0;
+      procurementSku?.currentPurchasePrice ?? fallbackFromIngredient;
     const effectivePricePerPurchaseUnit = currentPricePerPurchaseUnit;
 
     const needsProcurementSku = !procurementSku;
@@ -5025,5 +5039,25 @@ export class PurchasingService {
   async getPurchaseChannels(): Promise<string[]> {
     const items = await this.platformOptions.listSet(PURCHASE_CHANNEL_SET);
     return items.map((item) => item.code);
+  }
+
+  /**
+   * 采购渠道选项（含对外展示名与别名），前端显示 label、提交与匹配仍用 code。
+   */
+  async getPurchaseChannelOptions(): Promise<
+    Array<{ code: string; label: string; aliases: string[] }>
+  > {
+    const items = await this.platformOptions.listSet(PURCHASE_CHANNEL_SET);
+    return items.map((item) => {
+      const extra = (item.extra ?? {}) as Record<string, unknown>;
+      const aliases = Array.isArray(extra.aliases)
+        ? extra.aliases.map((a) => String(a))
+        : [];
+      return {
+        code: item.code,
+        label: item.label || item.code,
+        aliases,
+      };
+    });
   }
 }

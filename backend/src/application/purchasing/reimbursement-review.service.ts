@@ -216,8 +216,28 @@ export class ReimbursementReviewService {
       })),
     );
 
+    const receiptHashes = Array.isArray((claim as any).receiptHashes)
+      ? ((claim as any).receiptHashes as string[]).filter(Boolean)
+      : [];
+    let duplicateReceiptClaimNumbers: string[] = [];
+    if (receiptHashes.length > 0) {
+      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      const dupClaims = await this.prisma.reimbursement.findMany({
+        where: {
+          id: { not: reimbursementId },
+          status: { not: 'REJECTED' as any },
+          submittedAt: { gte: thirtyDaysAgo },
+          receiptHashes: { hasSome: receiptHashes },
+        },
+        select: { claimNumber: true },
+        take: 5,
+      });
+      duplicateReceiptClaimNumbers = dupClaims.map((row) => row.claimNumber);
+    }
+
     return {
       claimNumber: claim.claimNumber,
+      duplicateReceiptClaimNumbers,
       totalActualCost: Number(claim.totalActualCost),
       voucherAmount:
         claim.voucherAmount === null ? null : Number(claim.voucherAmount),

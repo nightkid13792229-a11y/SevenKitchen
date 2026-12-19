@@ -65,6 +65,21 @@
         </view>
 
         <text v-if="differenceNote" class="difference-note">差额说明：{{ differenceNote }}</text>
+        <text v-if="reimbursement.notes" class="difference-note">采购备注：{{ reimbursement.notes }}</text>
+      </view>
+
+      <!-- 线下现买：两级盘点防重警示条 -->
+      <view v-if="isOfflineDirect && offlineHardConflictCount > 0" class="offline-banner danger">
+        <text class="offline-banner-title">盘点强冲突提醒（{{ offlineHardConflictCount }} 项）</text>
+        <text class="offline-banner-desc">
+          标红食材在购买日期之后或提单后已完成盘点，为防重复加库存已自动关闭入库开关；如确认未盘入，可手动打开。
+        </text>
+      </view>
+      <view v-else-if="isOfflineDirect && offlineSameDayConflictCount > 0" class="offline-banner warn">
+        <text class="offline-banner-title">同日盘点核对提醒（{{ offlineSameDayConflictCount }} 项）</text>
+        <text class="offline-banner-desc">
+          以下食材购买当天也做过盘点，请对照员工付款截图时间与下方盘点时间，确认是否保持入库开关开启。
+        </text>
       </view>
 
       <!-- ③ 金额构成：一个数怎么来的 -->
@@ -246,6 +261,48 @@
             </view>
 
             <text v-if="record.notes" class="record-note">备注：{{ record.notes }}</text>
+
+            <!-- 线下现买：逐项入库开关与盘点时间提示 -->
+            <view
+              v-if="getOfflineItemMeta(record.id)"
+              class="offline-inbound-row"
+              :class="getOfflineItemMeta(record.id).conflictLevel.toLowerCase()"
+            >
+              <view class="offline-inbound-copy">
+                <text v-if="getOfflineItemMeta(record.id).alreadyInbounded" class="offline-inbound-status done">
+                  ✓ 已同步入库 +{{ formatOfflineBaseQty(getOfflineItemMeta(record.id)) }}
+                </text>
+                <text v-else-if="status === 'REIMBURSED'" class="offline-inbound-status muted">
+                  仅报销打款，未入库
+                </text>
+                <text v-else class="offline-inbound-status" :class="{ on: isRecordSelectedForInbound(record.id) }">
+                  {{
+                    isRecordSelectedForInbound(record.id)
+                      ? `审核通过后入库 +${formatOfflineBaseQty(getOfflineItemMeta(record.id))}`
+                      : '仅打款，不入库'
+                  }}
+                </text>
+                <text
+                  v-if="getOfflineItemMeta(record.id).conflictLevel === 'HARD' && !getOfflineItemMeta(record.id).alreadyInbounded"
+                  class="offline-conflict-hint danger"
+                >
+                  采购后于 {{ formatFullDateTime(getOfflineItemMeta(record.id).conflictAt) }} 已盘点，建议不重复入库
+                </text>
+                <text
+                  v-else-if="getOfflineItemMeta(record.id).conflictLevel === 'SAME_DAY' && !getOfflineItemMeta(record.id).alreadyInbounded"
+                  class="offline-conflict-hint warn"
+                >
+                  同日 {{ formatShortTime(getOfflineItemMeta(record.id).conflictAt) }} 已盘点，请核对付款时间
+                </text>
+              </view>
+              <switch
+                v-if="canReview && !getOfflineItemMeta(record.id).alreadyInbounded"
+                :checked="isRecordSelectedForInbound(record.id)"
+                color="#1e3a2f"
+                style="transform: scale(0.8);"
+                @change="onToggleOfflineInbound(record.id, $event)"
+              />
+            </view>
           </view>
         </view>
       </view>
@@ -297,7 +354,7 @@
             :disabled="submitting || !canApprove"
             @tap="openSheet('approve')"
           >
-            审核通过
+            {{ approveButtonLabel }}
           </button>
         </template>
 
@@ -387,6 +444,16 @@
           <view v-if="isSelfReview && !hasPaymentProof" class="confirm-row">
             <text class="confirm-label">转账凭证</text>
             <text class="confirm-value">本人单，无需凭证</text>
+          </view>
+          <view v-if="isOfflineDirect" class="confirm-row">
+            <text class="confirm-label">同步入库</text>
+            <text class="confirm-value">
+              {{ selectedInboundCount > 0 ? `${selectedInboundCount} 项食材将立即入库` : '不入库（仅打款）' }}
+            </text>
+          </view>
+          <view v-if="isOfflineDirect && selectedHardConflictNames.length > 0" class="confirm-row">
+            <text class="confirm-label">盘点冲突</text>
+            <text class="confirm-value warn">已强行勾选：{{ selectedHardConflictNames.join('、') }}</text>
           </view>
           <view v-if="pendingPriceChangeCount > 0" class="confirm-row">
             <text class="confirm-label">价格变更</text>
@@ -1541,6 +1608,7 @@ const loadDetail = async () => {
 
     if (res.code === 0) {
       reimbursement.value = res.data;
+      initOfflineInboundSelections(res.data?.offlineInboundSummary);
       await loadPurchaseRecordsForReimbursement();
     } else {
       uni.showToast({ title: res.message || '加载失败', icon: 'none' });
@@ -1666,17 +1734,96 @@ const submitReject = async () => {
   }
 };
 
+const offlineInboundMap = ref<Record<string, boolean>>({});
+const offlineSummary = computed(() => reimbursement.value?.offlineInboundSummary || null);
+const isOfflineDirect = computed(() => Boolean(offlineSummary.value?.isOfflineDirect));
+const offlineItemMetaMap = computed(() => {
+  const map: Record<string, any> = {};
+  for (const item of offlineSummary.value?.items || []) {
+    map[item.recordId] = item;
+  }
+  return map;
+});
+const getOfflineItemMeta = (recordId: string) => offlineItemMetaMap.value[recordId] || null;
+const offlineHardConflictCount = computed(
+  () => (offlineSummary.value?.items || []).filter((i: any) => !i.alreadyInbounded && i.conflictLevel === 'HARD').length,
+);
+const offlineSameDayConflictCount = computed(
+  () => (offlineSummary.value?.items || []).filter((i: any) => !i.alreadyInbounded && i.conflictLevel === 'SAME_DAY').length,
+);
+const initOfflineInboundSelections = (summary: any) => {
+  const next: Record<string, boolean> = {};
+  for (const item of summary?.items || []) {
+    if (!item.alreadyInbounded) {
+      next[item.recordId] = Boolean(item.recommendedInbound);
+    }
+  }
+  offlineInboundMap.value = next;
+};
+const isRecordSelectedForInbound = (recordId: string) => Boolean(offlineInboundMap.value[recordId]);
+const onToggleOfflineInbound = (recordId: string, event: any) => {
+  offlineInboundMap.value = {
+    ...offlineInboundMap.value,
+    [recordId]: Boolean(event?.detail?.value),
+  };
+};
+const selectedInboundRecordIds = computed(() =>
+  Object.entries(offlineInboundMap.value)
+    .filter(([, checked]) => checked)
+    .map(([id]) => id),
+);
+const selectedInboundCount = computed(() => selectedInboundRecordIds.value.length);
+const selectedHardConflictNames = computed(() =>
+  (offlineSummary.value?.items || [])
+    .filter((i: any) => i.conflictLevel === 'HARD' && offlineInboundMap.value[i.recordId])
+    .map((i: any) => i.ingredientName),
+);
+const approveButtonLabel = computed(() => {
+  if (!isOfflineDirect.value) return '审核通过';
+  return selectedInboundCount.value > 0
+    ? `通过并入库(${selectedInboundCount.value}项)`
+    : '通过(不入库)';
+});
+const formatOfflineBaseQty = (meta: any) => {
+  const unit = String(meta?.baseUnit || 'G').toUpperCase();
+  const qty = Number(meta?.baseQuantity || 0);
+  if (unit === 'G') return `${qty}g`;
+  if (unit === 'ML') return `${qty}ml`;
+  return `${qty}件`;
+};
+const formatShortTime = (value?: string | null) => {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+};
+
 const submitApprove = async () => {
   if (submitting.value) return;
 
   submitting.value = true;
   try {
-    const res: any = await reviewReimbursement(reimbursementId.value, 'APPROVE');
+    const options = isOfflineDirect.value
+      ? {
+          inboundRecordIds: selectedInboundRecordIds.value,
+          acknowledgeConflicts: selectedHardConflictNames.value.length > 0,
+        }
+      : undefined;
+    const res: any = await reviewReimbursement(
+      reimbursementId.value,
+      'APPROVE',
+      undefined,
+      options,
+    );
     if (res.code !== 0) {
       throw new Error(res.message || '审核失败');
     }
     closeSheet();
-    uni.showToast({ title: '已通过', icon: 'success' });
+    const toastTitle =
+      isOfflineDirect.value && selectedInboundCount.value > 0
+        ? `已通过并入库${selectedInboundCount.value}项`
+        : '已通过';
+    uni.showToast({ title: toastTitle, icon: 'success' });
     await loadDetail();
   } catch (error: any) {
     uni.showToast({ title: error?.message || '审核失败', icon: 'none' });
@@ -1698,7 +1845,18 @@ const submitRevert = async () => {
       throw new Error(res.message || '撤销失败');
     }
     closeSheet();
-    uni.showToast({ title: '已撤销审核', icon: 'success' });
+    const skipped: string[] = Array.isArray(res.data?.skippedStocktakeReversals)
+      ? res.data.skippedStocktakeReversals
+      : [];
+    if (skipped.length > 0) {
+      uni.showModal({
+        title: '已撤销审核（部分未冲红）',
+        content: `以下食材在入库后已做过盘点，已跳过库存冲红，请按需核对库存：${skipped.join('、')}`,
+        showCancel: false,
+      });
+    } else {
+      uni.showToast({ title: '已撤销审核', icon: 'success' });
+    }
     await loadDetail();
   } catch (error: any) {
     uni.showToast({ title: error?.message || '撤销失败', icon: 'none' });
@@ -1834,6 +1992,12 @@ const withdrawReimbursement = () => {
 };
 
 const resubmit = () => {
+  if (isOfflineDirect.value) {
+    uni.navigateTo({
+      url: `/pages/staff-purchasing/reimbursement/submit?resubmitId=${reimbursementId.value}&mode=offline`,
+    });
+    return;
+  }
   uni.showModal({
     title: '重新提交',
     content: '重新提交需要重新确认采购清单和发票照片',
@@ -2876,5 +3040,106 @@ const resubmit = () => {
   font-size: 20rpx;
   color: #8a8472;
   line-height: 1.55;
+}
+
+.offline-banner {
+  margin: 0 24rpx 20rpx;
+  padding: 20rpx 22rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid transparent;
+
+  &.danger {
+    background-color: #fdf1ee;
+    border-color: #f3c6bc;
+
+    .offline-banner-title {
+      color: #b4553f;
+    }
+
+    .offline-banner-desc {
+      color: #8a3e30;
+    }
+  }
+
+  &.warn {
+    background-color: #fdf6ec;
+    border-color: #f0d8a8;
+
+    .offline-banner-title {
+      color: #8c6a2b;
+    }
+
+    .offline-banner-desc {
+      color: #7a5c28;
+    }
+  }
+}
+
+.offline-banner-title {
+  display: block;
+  font-size: 25rpx;
+  font-weight: 700;
+  margin-bottom: 6rpx;
+}
+
+.offline-banner-desc {
+  display: block;
+  font-size: 22rpx;
+  line-height: 1.5;
+}
+
+.offline-inbound-row {
+  margin-top: 16rpx;
+  padding-top: 14rpx;
+  border-top: 1rpx dashed #e2dac6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+
+  &.hard {
+    border-top-color: #f3c6bc;
+  }
+
+  &.same_day {
+    border-top-color: #f0d8a8;
+  }
+}
+
+.offline-inbound-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.offline-inbound-status {
+  display: block;
+  font-size: 22rpx;
+  color: #6b6653;
+
+  &.on,
+  &.done {
+    color: #1e3a2f;
+    font-weight: 700;
+  }
+
+  &.muted {
+    color: #8a8472;
+  }
+}
+
+.offline-conflict-hint {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 20rpx;
+  line-height: 1.4;
+
+  &.danger {
+    color: #b4553f;
+    font-weight: 600;
+  }
+
+  &.warn {
+    color: #8c6a2b;
+  }
 }
 </style>

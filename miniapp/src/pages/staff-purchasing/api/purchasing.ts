@@ -656,6 +656,22 @@ export function getPurchaseChannels() {
   });
 }
 
+/**
+ * 获取采购渠道选项（含对外展示名 label 与别名）
+ */
+export interface PurchaseChannelOption {
+  code: string;
+  label: string;
+  aliases: string[];
+}
+
+export function getPurchaseChannelOptions() {
+  return request<PurchaseChannelOption[]>({
+    url: '/staff/purchasing/channel-options',
+    method: 'GET',
+  });
+}
+
 // ==========================================
 // 报销单管理
 // ==========================================
@@ -772,10 +788,11 @@ export function submitReimbursement(data: SubmitReimbursementParams) {
 }
 
 /**
- * 查看我的报销申请列表
+ * 查看报销申请列表（管理员支持 scope=PENDING_ALL / ALL / MINE）
  */
 export function getMyReimbursements(params: {
   status?: string;
+  scope?: 'PENDING_ALL' | 'ALL' | 'MINE';
   startDate?: string;
   endDate?: string;
   page?: number;
@@ -785,6 +802,50 @@ export function getMyReimbursements(params: {
     url: '/staff/purchasing/reimbursements',
     method: 'GET',
     data: params,
+  });
+}
+
+export interface SubmitOfflineReimbursementParams {
+  channel?: string;
+  purchaseDate: string;
+  items: Array<{
+    ingredientId: string;
+    procurementSkuId?: string | null;
+    quantity: number;
+    unit: string;
+    actualCost: number;
+  }>;
+  receiptUrls: string[];
+  receiptKeys?: string[];
+  receiptHashes?: string[];
+  notes?: string;
+  clientRequestId?: string;
+}
+
+/**
+ * 提交线下现买一站式报销（极简零抹零，审核通过后同步入库）
+ */
+export function submitOfflineReimbursement(
+  data: SubmitOfflineReimbursementParams,
+) {
+  return request({
+    url: '/staff/purchasing/reimbursements/offline',
+    method: 'POST',
+    data,
+  });
+}
+
+/**
+ * 修改并重新提交线下现买报销单
+ */
+export function resubmitOfflineReimbursement(
+  id: string,
+  data: SubmitOfflineReimbursementParams,
+) {
+  return request({
+    url: `/staff/purchasing/reimbursements/${id}/resubmit-offline`,
+    method: 'POST',
+    data,
   });
 }
 
@@ -814,17 +875,30 @@ export function resubmitReimbursement(
 
 /**
  * 审核报销单（管理员）
- * APPROVE = 通过（会同时生效价格变更）；REQUIRES_RESUBMIT = 驳回、要求员工修改后重提
+ * APPROVE = 通过（线下现买单会按 inboundRecordIds 同步入库并应用价格变更）
  */
 export function reviewReimbursement(
   id: string,
   decision: 'APPROVE' | 'REJECT' | 'REQUIRES_RESUBMIT',
   comment?: string,
+  options?: {
+    inboundRecordIds?: string[];
+    acknowledgeConflicts?: boolean;
+  },
 ) {
   return request({
     url: `/admin/purchasing/reimbursements/${id}/review`,
     method: 'POST',
-    data: { decision, comment },
+    data: {
+      decision,
+      comment,
+      ...(options?.inboundRecordIds !== undefined
+        ? { inboundRecordIds: options.inboundRecordIds }
+        : {}),
+      ...(options?.acknowledgeConflicts !== undefined
+        ? { acknowledgeConflicts: options.acknowledgeConflicts }
+        : {}),
+    },
   });
 }
 

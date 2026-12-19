@@ -17,6 +17,7 @@ export enum PurchaseListStatus {
 export enum PurchaseListKind {
   ORDER_DEMAND = 'ORDER_DEMAND', // 订单缺口采购
   STOCK_REPLENISHMENT = 'STOCK_REPLENISHMENT', // 库存补货采购
+  OFFLINE_REIMBURSEMENT = 'OFFLINE_REIMBURSEMENT', // 线下现买直报（审核通过后入库、财务记账）
 }
 
 /**

@@ -49,6 +49,8 @@ export interface ReviewClaimInput {
   records: ReviewRecordInput[];
   imports: ReviewImportInput[];
   listKinds: string[];
+  /** 近 30 天内已在其他非驳回报销单中出现过的重复凭证单号 */
+  duplicateReceiptClaimNumbers?: string[];
 }
 
 export interface ReviewEvaluation {
@@ -238,6 +240,20 @@ export function evaluateReimbursement(
       code: 'ALREADY_PAID',
       level: 'INFO',
       message: '已经上传过付款凭证，本单已完成报销',
+    });
+  }
+
+  if (
+    Array.isArray(input.duplicateReceiptClaimNumbers) &&
+    input.duplicateReceiptClaimNumbers.length > 0
+  ) {
+    const uniqueClaims = Array.from(
+      new Set(input.duplicateReceiptClaimNumbers),
+    );
+    findings.push({
+      code: 'DUPLICATE_RECEIPT',
+      level: 'HIGH',
+      message: `检测到付款截图与近 30 天报销单重复（${uniqueClaims.join('、')}），请严防重复报销`,
     });
   }
 

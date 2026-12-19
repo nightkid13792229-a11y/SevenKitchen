@@ -421,9 +421,13 @@ export class PrismaPurchaseListRepository implements PurchaseListRepository {
       excludeReimbursed,
     } = params;
 
-    // 识别阶段的草稿对用户不可见；只在补货页的草稿流程里按 id 读取。
+    // 识别阶段的草稿对用户不可见；线下现买直报单也不进常规采购清单列表和待报池。
     const where: any = { isDraft: false };
-    if (kind) where.kind = kind;
+    if (kind) {
+      where.kind = kind;
+    } else {
+      where.kind = { not: PurchaseListKind.OFFLINE_REIMBURSEMENT };
+    }
     if (status) where.status = status;
     if (createdById) where.createdById = createdById;
     if (startDate || endDate) {

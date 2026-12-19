@@ -2898,6 +2898,12 @@ model Reimbursement {
   differenceNote       String?                 @map("difference_note") @db.VarChar(200)
   /// 发票/订单截图的 COS key（私有目录用；历史数据为空）
   receiptKeys          String[]                @default([]) @map("receipt_keys")
+  /// 付款截图 SHA-256 内容指纹（供近 30 天重复凭证预警）
+  receiptHashes        String[]                @default([]) @map("receipt_hashes")
+  /// 采购/报销备注（如「肉摊+菜摊合并报销」）
+  notes                String?                 @map("notes") @db.VarChar(300)
+  /// 提交防连点幂等键
+  clientRequestId      String?                 @unique @map("client_request_id") @db.VarChar(64)
   priceChanges         IngredientPriceChange[]
   purchaseLists        PurchaseList[]
   reviews              ReimbursementReview[]
@@ -4165,6 +4171,7 @@ enum PurchaseListStatus {
 enum PurchaseListKind {
   ORDER_DEMAND
   STOCK_REPLENISHMENT
+  OFFLINE_REIMBURSEMENT
 }
 
 enum ReimbursementStatus {

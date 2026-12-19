@@ -32,6 +32,26 @@ describe('ReimbursementService — 凭证金额与费用归属（2026-11-04）',
       create: jest.fn().mockResolvedValue({}),
       findMany: jest.fn().mockResolvedValue([]),
     },
+    reimbursement: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findUnique: jest.fn().mockImplementation(async () => ({
+        id: 'test-uuid',
+        claimNumber: 'BX202611040001',
+        status: ReimbursementStatus.REIMBURSED,
+        totalActualCost: 10,
+        totalEstimatedCost: 10,
+        receiptUrls: [],
+        receiptKeys: ['purchase-order-screenshots/a.jpg'],
+        voucherAmount: 20,
+        differenceAmount: 10,
+        differenceNote: '含个人采购',
+        submittedById: 'user-1',
+        submittedAt: new Date(),
+        paymentProofUrls: ['https://img.example.com/proof.jpg'],
+        paymentProofKeys: [],
+        purchaseLists: [],
+      })),
+    },
   };
 
   const service = new ReimbursementService(
@@ -170,11 +190,10 @@ describe('ReimbursementService — 凭证金额与费用归属（2026-11-04）',
       key: 'reimbursement-payment-proofs/proof.jpg',
     });
 
-    await service.uploadPaymentProof('reimb-1', [
+    const saved = await service.uploadPaymentProof('reimb-1', [
       'https://img.example.com/proof.jpg',
     ]);
 
-    const saved = repo.save.mock.calls[0][0];
     expect(saved.voucherAmount).toBe(20);
     expect(saved.differenceAmount).toBe(10);
     expect(saved.differenceNote).toBe('含个人采购');

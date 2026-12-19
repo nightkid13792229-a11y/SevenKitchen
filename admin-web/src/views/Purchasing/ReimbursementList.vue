@@ -77,11 +77,34 @@
         style="width: 100%"
         stripe
       >
-        <el-table-column prop="claimNumber" label="报销单号" width="150" fixed>
+        <el-table-column prop="claimNumber" label="报销单号" width="160" fixed>
           <template #default="{ row }">
             <el-link type="primary" @click="handleViewDetail(row.id)">
               {{ row.claimNumber }}
             </el-link>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="类型 / 入库" width="160">
+          <template #default="{ row }">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <el-tag
+                size="small"
+                :type="row.sceneType === 'OFFLINE' ? 'success' : row.sceneType === 'PURCHASE' ? '' : 'info'"
+                effect="plain"
+              >
+                {{ row.sceneType === 'OFFLINE' ? '线下现买' : row.sceneType === 'PURCHASE' ? '网购采购' : '经营费用' }}
+              </el-tag>
+              <el-tag v-if="row.sceneType === 'OFFLINE' && row.inboundStatus === 'INBOUNDED'" size="small" type="success">
+                已入库
+              </el-tag>
+              <el-tag v-else-if="row.sceneType === 'OFFLINE' && row.inboundStatus === 'SKIPPED'" size="small" type="info">
+                未入库
+              </el-tag>
+              <el-tag v-else-if="row.sceneType === 'OFFLINE'" size="small" type="warning">
+                待入库
+              </el-tag>
+            </div>
           </template>
         </el-table-column>
 
@@ -126,7 +149,7 @@
         <el-table-column label="费用构成" min-width="220">
           <template #default="{ row }">
             <span class="expense-summary">
-              {{ getExpenseSummary(row) || '-' }}
+              {{ row.itemsSummary || getExpenseSummary(row) || '-' }}
             </span>
           </template>
         </el-table-column>

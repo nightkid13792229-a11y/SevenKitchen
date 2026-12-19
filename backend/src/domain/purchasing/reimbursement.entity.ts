@@ -38,6 +38,9 @@ export interface ReimbursementConstructor {
   totalEstimatedCost: number;
   receiptUrls: string[];
   receiptKeys?: string[]; // COS对象键（用于删除支付凭证）
+  receiptHashes?: string[]; // 付款截图 SHA-256 指纹
+  notes?: string; // 采购/报销备注
+  clientRequestId?: string; // 提交防连点幂等键
   /** 凭证金额 / 差额 / 差额说明（2026-11-04 采购-报销 AI 接入）；差额 = 凭证 - 报销 */
   voucherAmount?: number;
   differenceAmount?: number;
@@ -69,6 +72,9 @@ export class Reimbursement {
   public readonly totalEstimatedCost: number;
   public receiptUrls: string[];
   public readonly receiptKeys: string[]; // COS对象键（用于删除支付凭证）
+  public readonly receiptHashes: string[]; // 付款截图 SHA-256 指纹
+  public readonly notes?: string; // 采购/报销备注
+  public readonly clientRequestId?: string; // 提交防连点幂等键
   public readonly voucherAmount?: number;
   public readonly differenceAmount?: number;
   public readonly differenceNote?: string;
@@ -100,6 +106,9 @@ export class Reimbursement {
     this.totalEstimatedCost = data.totalEstimatedCost;
     this.receiptUrls = data.receiptUrls;
     this.receiptKeys = data.receiptKeys || [];
+    this.receiptHashes = data.receiptHashes || [];
+    this.notes = data.notes?.trim() || undefined;
+    this.clientRequestId = data.clientRequestId?.trim() || undefined;
     this.voucherAmount = data.voucherAmount;
     this.differenceAmount = data.differenceAmount;
     this.differenceNote = data.differenceNote;
@@ -369,6 +378,9 @@ export class Reimbursement {
       totalEstimatedCost: this.totalEstimatedCost,
       receiptUrls: this.receiptUrls,
       receiptKeys: this.receiptKeys,
+      receiptHashes: this.receiptHashes,
+      notes: this.notes,
+      clientRequestId: this.clientRequestId,
       voucherAmount: this.voucherAmount,
       differenceAmount: this.differenceAmount,
       differenceNote: this.differenceNote,
@@ -403,6 +415,9 @@ export class Reimbursement {
       totalEstimatedCost: Number(data.totalEstimatedCost),
       receiptUrls: data.receiptUrls,
       receiptKeys: data.receiptKeys || [],
+      receiptHashes: data.receiptHashes || [],
+      notes: data.notes ?? undefined,
+      clientRequestId: data.clientRequestId ?? undefined,
       voucherAmount:
         data.voucherAmount === null || data.voucherAmount === undefined
           ? undefined

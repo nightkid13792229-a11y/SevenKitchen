@@ -330,6 +330,15 @@ export class AdminPurchasingController {
           type: 'string',
           description: '处理备注',
         },
+        inboundRecordIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '线下现买报销审核通过时勾选入库的采购记录 id 列表',
+        },
+        acknowledgeConflicts: {
+          type: 'boolean',
+          description: '确认已知悉盘点强冲突仍要入库',
+        },
       },
       required: ['decision'],
     },
@@ -717,6 +726,15 @@ export class AdminPurchasingController {
     const channels = await this.purchasingService.getPurchaseChannels();
 
     return ApiResponseDto.success(channels, '获取采购渠道成功');
+  }
+
+  @Get('channel-options')
+  @ApiOperation({ summary: '获取采购渠道选项（含对外展示名 label 与别名）' })
+  async getPurchaseChannelOptions(): Promise<
+    ApiResponseDto<Array<{ code: string; label: string; aliases: string[] }>>
+  > {
+    const options = await this.purchasingService.getPurchaseChannelOptions();
+    return ApiResponseDto.success(options, '获取采购渠道选项成功');
   }
 
   /**

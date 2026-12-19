@@ -73,6 +73,9 @@ export const PURCHASE_LIST_SELECT = {
   shippingFee: true,
   packagingFee: true,
   discountAmount: true,
+  reimbursement: {
+    select: { status: true, paidAt: true, submittedAt: true },
+  },
   items: { select: { id: true, type: true, estimatedCost: true } },
   records: {
     select: { purchaseItemId: true, actualCost: true, purchasedAt: true },
@@ -210,13 +213,26 @@ function addCategoryCents(
   });
 }
 
-/** 补货采购的归月日期：下单日 → 完成日 → 创建日（与查询条件同序） */
+/** 补货/线下采购的归月日期：下单日 → 完成日 → 创建日（与查询条件同序） */
 function purchaseOccurredAt(list: PurchaseListRow): Date {
+  if (list.kind === 'OFFLINE_REIMBURSEMENT') {
+    return (
+      list.orderPlacedAt ??
+      list.reimbursement?.paidAt ??
+      list.completedAt ??
+      list.createdAt
+    );
+  }
   return list.orderPlacedAt ?? list.completedAt ?? list.createdAt;
 }
 
 function purchaseTitle(list: PurchaseListRow): string {
-  const label = list.kind === 'ORDER_DEMAND' ? '日采采购' : '补货采购';
+  const label =
+    list.kind === 'ORDER_DEMAND'
+      ? '日采采购'
+      : list.kind === 'OFFLINE_REIMBURSEMENT'
+        ? '线下现买'
+        : '补货采购';
   return list.orderNo ? `${label} ${list.orderNo}` : label;
 }
 
@@ -470,6 +486,18 @@ export async function loadPurchaseExpenseLines(
           records: {
             some: { purchasedAt: { gte: period.from, lte: period.to } },
           },
+        },
+        {
+          kind: 'OFFLINE_REIMBURSEMENT',
+          // 线下现买报销只有审核打款后才记入真实采购支出，待审/驳回单不提前虚记
+          reimbursement: { status: 'REIMBURSED' },
+          OR: [
+            { orderPlacedAt: { gte: period.from, lte: period.to } },
+            {
+              orderPlacedAt: null,
+              reimbursement: { paidAt: { gte: period.from, lte: period.to } },
+            },
+          ],
         },
       ],
     },

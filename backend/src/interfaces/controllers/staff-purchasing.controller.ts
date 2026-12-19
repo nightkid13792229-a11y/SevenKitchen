@@ -4,6 +4,7 @@
  * Phase 1: Purchasing Management Feature
  */
 
+import { createHash } from 'crypto';
 import {
   Controller,
   Get,
@@ -1645,7 +1646,10 @@ export class StaffPurchasingController {
         file.originalname,
         'reimbursement-receipts',
       );
-      return ApiResponseDto.success(result, '上传成功');
+      const hash = file.buffer
+        ? createHash('sha256').update(file.buffer).digest('hex')
+        : undefined;
+      return ApiResponseDto.success({ ...result, hash }, '上传成功');
     } catch (error) {
       this.logger.error('Failed to upload reimbursement receipt photo:', error);
       throw new BadRequestException('上传失败，请重试');
@@ -1785,8 +1789,51 @@ export class StaffPurchasingController {
     return ApiResponseDto.success(reimbursement, '报销申请提交成功');
   }
 
+  @Post('reimbursements/offline')
+  @ApiOperation({ summary: '提交线下现买一站式报销（审核通过后同步入库）' })
+  async submitOfflineReimbursement(
+    @Body() dto: any,
+    @UserId() userId: string,
+  ): Promise<ApiResponseDto<any>> {
+    this.logger.log(
+      `User ${userId} submitting offline reimbursement: items=${dto?.items?.length || 0}`,
+    );
+
+    const reimbursement =
+      await this.reimbursementService.submitOfflineReimbursement(dto, userId);
+
+    return ApiResponseDto.success(reimbursement, '线下报销已提交，待管理员审核');
+  }
+
+  @Post('reimbursements/:id/resubmit-offline')
+  @ApiOperation({ summary: '修改并重新提交线下现买报销单' })
+  async resubmitOfflineReimbursement(
+    @Param('id') id: string,
+    @Body() dto: any,
+    @UserId() userId: string,
+    @UserRole() role: string,
+  ): Promise<ApiResponseDto<any>> {
+    this.logger.log(`User ${userId} resubmitting offline reimbursement ${id}`);
+
+    const reimbursement =
+      await this.reimbursementService.resubmitOfflineReimbursement(
+        id,
+        dto,
+        userId,
+        role === 'ADMIN',
+      );
+
+    return ApiResponseDto.success(reimbursement, '修改已重新提交，待管理员审核');
+  }
+
   @Get('reimbursements')
-  @ApiOperation({ summary: '查看我的报销申请列表' })
+  @ApiOperation({ summary: '查看报销申请列表（管理员支持 待我审核/全部/我的 视角）' })
+  @ApiQuery({
+    name: 'scope',
+    required: false,
+    enum: ['PENDING_ALL', 'ALL', 'MINE'],
+    description: '管理员筛选视角：PENDING_ALL 待我审核 / ALL 全部 / MINE 我的',
+  })
   @ApiQuery({
     name: 'status',
     required: false,
@@ -1825,6 +1872,7 @@ export class StaffPurchasingController {
   })
   async getMyReimbursements(
     @Query('status') status?: ReimbursementStatus,
+    @Query('scope') scope?: 'PENDING_ALL' | 'ALL' | 'MINE',
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('page') page?: string,
@@ -1832,29 +1880,25 @@ export class StaffPurchasingController {
     @UserId() userId?: string,
     @UserRole() role?: string,
   ): Promise<ApiResponseDto<any>> {
-    this.logger.log(
-      `Fetching reimbursements for user ${userId} (role=${role}) with status=${status}`,
-    );
+    const isAdmin = role === 'ADMIN';
+    let effectiveStatus = status;
+    let submittedById: string | undefined = isAdmin ? undefined : userId;
 
-    // 管理员可以看到所有报销单，员工只能看到自己的
-    const submittedById = role === 'ADMIN' ? undefined : userId;
-
-    this.logger.log(
-      `[DEBUG] submittedById value: ${submittedById}, type: ${typeof submittedById}, is ADMIN: ${role === 'ADMIN'}`,
-    );
+    if (isAdmin && scope === 'PENDING_ALL') {
+      effectiveStatus = ReimbursementStatus.PENDING_REVIEW;
+      submittedById = undefined;
+    } else if (isAdmin && scope === 'MINE') {
+      submittedById = userId;
+    }
 
     const result = await this.reimbursementService.getReimbursements({
-      status,
+      status: effectiveStatus,
       submittedById,
       startDate,
       endDate,
       page: page ? parseInt(page) : 1,
       pageSize: pageSize ? parseInt(pageSize) : 20,
     });
-
-    this.logger.log(
-      `[DEBUG] Query result: found ${result.list.length} reimbursements, total: ${result.total}`,
-    );
 
     return ApiResponseDto.success(result, '获取报销申请列表成功');
   }
@@ -2110,5 +2154,14 @@ export class StaffPurchasingController {
     const channels = await this.purchasingService.getPurchaseChannels();
 
     return ApiResponseDto.success(channels, '获取采购渠道成功');
+  }
+
+  @Get('channel-options')
+  @ApiOperation({ summary: '获取采购渠道选项（含对外展示名 label 与别名）' })
+  async getPurchaseChannelOptions(): Promise<
+    ApiResponseDto<Array<{ code: string; label: string; aliases: string[] }>>
+  > {
+    const options = await this.purchasingService.getPurchaseChannelOptions();
+    return ApiResponseDto.success(options, '获取采购渠道选项成功');
   }
 }

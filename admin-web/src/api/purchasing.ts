@@ -227,6 +227,13 @@ export const purchasingApi = {
   },
 
   /**
+   * 获取采购渠道选项（含对外展示名 label 与别名）
+   */
+  getPurchaseChannelOptions: (): Promise<Array<{ code: string; label: string; aliases: string[] }>> => {
+    return api.get('/admin/purchasing/channel-options')
+  },
+
+  /**
    * 获取报销单列表
    */
   getReimbursements: (params?: {
@@ -270,25 +277,41 @@ export const purchasingApi = {
     )
   },
 
-  uploadPaymentProofFiles: (id: string, files: File[]): Promise<any> => {
+  uploadPaymentProofFiles: (
+    id: string,
+    files: File[],
+    options: { autoComplete?: boolean } = {},
+  ): Promise<any> => {
     const formData = new FormData()
     files.forEach((file) => formData.append('files', file))
+    if (options.autoComplete === false) {
+      formData.append('autoComplete', 'false')
+    }
     return api.post(`/admin/purchasing/reimbursements/${id}/payment-proof`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
   },
 
   /**
-   * 处理报销单（兼容旧接口）
+   * 处理报销单（双端统一审核入口）
    */
   reviewReimbursement: (
     id: string,
     data: {
       decision: 'APPROVE' | 'REJECT' | 'REQUIRES_RESUBMIT'
       comment?: string
+      inboundRecordIds?: string[]
+      acknowledgeConflicts?: boolean
     }
   ): Promise<any> => {
     return api.post(`/admin/purchasing/reimbursements/${id}/review`, data)
+  },
+
+  /**
+   * 撤销报销审核（24 小时内，线下现买单自动精准冲红入库流水）
+   */
+  revertReimbursement: (id: string, comment?: string): Promise<any> => {
+    return api.post(`/admin/purchasing/reimbursements/${id}/revert`, { comment })
   },
 
   /**

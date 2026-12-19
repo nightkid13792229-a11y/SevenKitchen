@@ -558,6 +558,17 @@ export function markPurchaseItemNoPurchase(
 /**
  * 取消采购明细无需采购标记
  */
+export function batchMarkPurchaseItemsNoPurchase(
+  purchaseListId: string,
+  data?: { reason?: string }
+) {
+  return request({
+    url: `/staff/purchasing/lists/${purchaseListId}/items/batch-no-purchase`,
+    method: 'POST',
+    data,
+  });
+}
+
 export function clearPurchaseItemNoPurchase(
   purchaseListId: string,
   itemId: string
@@ -684,6 +695,7 @@ export interface SubmitReimbursementParams {
   receiptUrls: string[];
   receiptKeys?: string[];
   voucherAmount?: number;
+  weightRefundAmount?: number;
   differenceNote?: string;
   totalActualCost: number;
   platformShippingFee?: number;

@@ -242,25 +242,22 @@ export class AdminPurchasingController {
   }
 
   @Get('reimbursements/:id/agent-review')
-  @ApiOperation({ summary: '查看报销单最近一次 AI 审核建议' })
+  @ApiOperation({ summary: '查看报销单最近一次 AI 审核建议（已停用）' })
   async getReimbursementAgentReview(
-    @Param('id') id: string,
+    @Param('id') _id: string,
   ): Promise<ApiResponseDto<any>> {
-    return ApiResponseDto.success(
-      await this.reimbursementReviewService.latest(id),
-    );
+    // 2026-12-20 老板定：当前不需要 AI 审核报销单，先停用，避免访问旧表报错。
+    return ApiResponseDto.success(null, '报销单 AI 审核功能已停用');
   }
 
   @Post('reimbursements/:id/agent-review')
   @UseGuards(AdminGuard)
-  @ApiOperation({ summary: '生成报销单 AI 审核建议（规则 + 摘要）' })
+  @ApiOperation({ summary: '生成报销单 AI 审核建议（已停用）' })
   async runReimbursementAgentReview(
-    @Param('id') id: string,
-    @UserId() userId: string,
+    @Param('id') _id: string,
+    @UserId() _userId: string,
   ): Promise<ApiResponseDto<any>> {
-    return ApiResponseDto.success(
-      await this.reimbursementReviewService.generate(id, userId),
-    );
+    throw new BadRequestException('报销单 AI 审核功能已停用，请直接人工审核');
   }
 
   @Delete('reimbursements/:id')
@@ -642,6 +639,28 @@ export class AdminPurchasingController {
     );
 
     return ApiResponseDto.success(purchaseList, '撤回完成成功');
+  }
+
+  @Post('lists/:id/items/batch-no-purchase')
+  @ApiOperation({ summary: '其余待采购原料一键标记无需采购（管理端）' })
+  async batchMarkRemainingItemsNoPurchase(
+    @Param('id') id: string,
+    @Body() dto: MarkPurchaseItemNoPurchaseDto,
+    @UserId() userId: string,
+  ): Promise<ApiResponseDto<any>> {
+    const result =
+      await this.purchasingService.batchMarkRemainingItemsNoPurchase(
+        id,
+        dto,
+        userId,
+      );
+
+    return ApiResponseDto.success(
+      result,
+      result.markedCount > 0
+        ? `已将剩余 ${result.markedCount} 项待采购原料标为无需采购`
+        : '当前没有需要标记的待采购原料',
+    );
   }
 
   @Post('lists/:id/items/:itemId/no-purchase')

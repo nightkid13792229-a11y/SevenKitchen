@@ -2892,8 +2892,9 @@ model Reimbursement {
   customFees           Json?                   @map("custom_fees")
   paymentProofUrls     String[]                @default([]) @map("payment_proof_urls")
   paymentProofKeys     String[]                @default([]) @map("payment_proof_keys")
-  /// 凭证金额 / 差额 / 说明（2026-11-04 采购-报销 AI 接入）；差额 = 凭证 - 报销
+  /// 凭证金额 / 称重退差退款 / 差额 / 说明；差额 = 凭证 - 称重退差 - 报销
   voucherAmount        Decimal?                @map("voucher_amount") @db.Decimal(10, 2)
+  weightRefundAmount   Decimal?                @map("weight_refund_amount") @db.Decimal(10, 2)
   differenceAmount     Decimal?                @map("difference_amount") @db.Decimal(10, 2)
   differenceNote       String?                 @map("difference_note") @db.VarChar(200)
   /// 发票/订单截图的 COS key（私有目录用；历史数据为空）

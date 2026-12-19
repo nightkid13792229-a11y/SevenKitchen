@@ -353,6 +353,12 @@
         <el-descriptions :column="2" border>
           <el-descriptions-item label="凭证金额">¥{{ money(reimbursement.voucherAmount) }}</el-descriptions-item>
           <el-descriptions-item label="报销金额">¥{{ money(reimbursement.totalActualCost) }}</el-descriptions-item>
+          <el-descriptions-item
+            v-if="Number(reimbursement.weightRefundAmount || 0) > 0"
+            label="称重退差退款"
+          >
+            -¥{{ money(reimbursement.weightRefundAmount) }}
+          </el-descriptions-item>
           <el-descriptions-item label="差额">¥{{ money(reimbursement.differenceAmount) }}</el-descriptions-item>
           <el-descriptions-item label="差额原因">{{ reimbursement.differenceNote || '-' }}</el-descriptions-item>
         </el-descriptions>
@@ -379,53 +385,19 @@
         </div>
       </el-card>
 
-      <!-- 智能审核建议（2026-11-04 阶段 E） -->
-      <el-card shadow="never" class="section-card review-card">
+      <!-- 人工审核操作（2026-12-20：已停用 AI 审核建议，保留人工审核与 24h 撤销） -->
+      <el-card
+        shadow="never"
+        class="section-card review-card"
+        v-if="reimbursement.status === 'PENDING_REVIEW' || canRevertReview"
+      >
         <template #header>
           <div class="card-header">
-            <span class="title">智能审核建议</span>
-            <div class="review-head-actions">
-              <el-tag v-if="agentReview" :type="riskTagType(agentReview.riskLevel)">
-                {{ riskText(agentReview.riskLevel) }}
-              </el-tag>
-              <el-tag v-if="agentReview" size="small" effect="plain">
-                {{ agentReview.model ? `模型：${agentReview.model}` : '规则兜底（模型未参与）' }}
-              </el-tag>
-              <el-button
-                v-if="reimbursement.status === 'PENDING_REVIEW'"
-                link
-                type="primary"
-                :loading="reviewLoading"
-                @click="runReview"
-              >
-                {{ agentReview ? '重新生成' : '生成建议' }}
-              </el-button>
-            </div>
+            <span class="title">报销审核</span>
           </div>
         </template>
 
-        <template v-if="agentReview">
-          <p class="review-summary">{{ agentReview.summary }}</p>
-          <p v-if="agentReview.advice" class="review-advice">{{ agentReview.advice }}</p>
-          <ul class="review-findings">
-            <li v-for="(item, index) in agentReview.findings" :key="index">
-              <el-tag size="small" :type="findingTagType(item.level)">{{ findingLevelText(item.level) }}</el-tag>
-              <span>{{ item.message }}</span>
-            </li>
-          </ul>
-        </template>
-        <el-empty v-else description="暂无审核建议" :image-size="60" />
-
-        <!-- 审核动作不受 AI 建议是否可用影响（R11：Agent 只建议，人做决定） -->
         <template v-if="reimbursement.status === 'PENDING_REVIEW'">
-          <el-alert
-            v-if="!agentReview"
-            title="AI 建议暂不可用，仍可人工审核"
-            type="warning"
-            :closable="false"
-            show-icon
-            class="review-alert"
-          />
           <div class="review-buttons">
             <el-button type="primary" :loading="actionLoading" @click="triggerProofUpload">
               {{ approveUploadButtonText }}
@@ -452,7 +424,7 @@
           </div>
         </template>
         <template v-else>
-          <p class="review-muted">审核建议仅供复核；当前状态：{{ getStatusText(reimbursement.status) }}。</p>
+          <p class="review-muted">当前状态：{{ getStatusText(reimbursement.status) }}。</p>
           <div v-if="canRevertReview" style="margin-top: 10px;">
             <el-button type="warning" plain :loading="actionLoading" @click="handleRevertReview">
               撤销审核（24 小时内）
@@ -528,8 +500,6 @@ const userStore = useUserStore()
 // 状态管理
 const loading = ref(true)
 const reimbursement = ref<any>(null)
-const agentReview = ref<any>(null)
-const reviewLoading = ref(false)
 const actionLoading = ref(false)
 const proofInputRef = ref<HTMLInputElement | null>(null)
 const activeLists = ref<number[]>([])
@@ -785,36 +755,6 @@ const handleApplyHeldPriceChange = async (row: any) => {
   }
 }
 
-// 加载详情
-const riskTagType = (risk: string) =>
-  risk === 'HIGH' ? 'danger' : risk === 'MEDIUM' ? 'warning' : 'success'
-const riskText = (risk: string) =>
-  risk === 'HIGH' ? '高风险' : risk === 'MEDIUM' ? '中风险' : '低风险'
-const findingTagType = (level: string) =>
-  level === 'HIGH' ? 'danger' : level === 'WARN' ? 'warning' : 'info'
-const findingLevelText = (level: string) =>
-  level === 'HIGH' ? '必须处理' : level === 'WARN' ? '建议复核' : '提示'
-
-const loadReview = async () => {
-  try {
-    agentReview.value = await purchasingApi.getAgentReview(route.query.id as string)
-  } catch {
-    agentReview.value = null
-  }
-}
-
-const runReview = async () => {
-  reviewLoading.value = true
-  try {
-    agentReview.value = await purchasingApi.runAgentReview(route.query.id as string)
-  } catch (error) {
-    console.error('生成审核建议失败', error)
-    ElMessage.error('生成审核建议失败')
-  } finally {
-    reviewLoading.value = false
-  }
-}
-
 const triggerProofUpload = () => proofInputRef.value?.click()
 
 const offlineInboundMap = ref<Record<string, boolean>>({})
@@ -919,7 +859,6 @@ const onProofSelected = async (event: Event) => {
         : '已上传付款凭证，报销完成',
     )
     await loadDetail()
-    await loadReview()
   } catch (error) {
     console.error('上传付款凭证或审核通过失败', error)
     ElMessage.error(getApiErrorMessage(error, '操作失败，请刷新重试'))
@@ -951,7 +890,6 @@ const handleSelfApprove = async () => {
     })
     ElMessage.success('已自审通过')
     await loadDetail()
-    await loadReview()
   } catch (error) {
     ElMessage.error(getApiErrorMessage(error, '审核失败'))
   } finally {
@@ -989,7 +927,6 @@ const handleRevertReview = async () => {
       ElMessage.success('已撤销审核，单据回到待审核')
     }
     await loadDetail()
-    await loadReview()
   } catch (error: any) {
     if (error !== 'cancel') {
       ElMessage.error(getApiErrorMessage(error, '撤销失败'))
@@ -1014,7 +951,6 @@ const requireResubmit = async () => {
     })
     ElMessage.success('已退回，等待员工补充')
     await loadDetail()
-    await loadReview()
   } catch (error: any) {
     if (error !== 'cancel') {
       console.error('退回失败', error)
@@ -1040,7 +976,6 @@ const rejectClaim = async () => {
     })
     ElMessage.success('已驳回')
     await loadDetail()
-    await loadReview()
   } catch (error: any) {
     if (error !== 'cancel') {
       console.error('驳回失败', error)
@@ -1074,8 +1009,6 @@ const loadDetail = async () => {
 
 onMounted(async () => {
   await loadDetail()
-  await loadReview()
-  // 不自动生成：模型调用慢且要花钱，由管理员点「生成建议」触发。
 })
 </script>
 

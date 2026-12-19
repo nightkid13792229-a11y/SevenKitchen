@@ -30,6 +30,8 @@ export interface ParsedOrderLine {
   unit: string | null;
   unitPrice: number | null;
   lineTotal: number | null;
+  /** 该行明确发生的称重补差退款（元，正数）；未发生时为 null */
+  weightRefund?: number | null;
 }
 
 export interface ParsedOrderDraft {

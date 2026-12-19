@@ -118,6 +118,18 @@
             </view>
           </view>
           <view class="voucher-row">
+            <text>称重退差退款</text>
+            <view class="voucher-input">
+              <text>-¥</text>
+              <input
+                v-model="weightRefundInput"
+                type="digit"
+                placeholder="0.00"
+                @input="weightRefundTouched = true"
+              />
+            </view>
+          </view>
+          <view class="voucher-row">
             <text>报销金额</text>
             <text>¥{{ totalAmount.toFixed(2) }}</text>
           </view>
@@ -125,6 +137,9 @@
             <text>差额</text>
             <text class="warn">¥{{ differenceAmount.toFixed(2) }}</text>
           </view>
+          <text v-if="weightRefundEffective > 0" class="voucher-note">
+            已扣除称重退差 ¥{{ weightRefundEffective.toFixed(2) }}，按净实付核对
+          </text>
           <text v-if="personalAmount > 0" class="voucher-note">
             含个人采购 ¥{{ personalAmount.toFixed(2) }}，不进报销
           </text>
@@ -273,6 +288,8 @@ const restoredFromDraft = ref(false);
 const hydratingExisting = ref(false);
 const voucherInput = ref('');
 const voucherTouched = ref(false);
+const weightRefundInput = ref('');
+const weightRefundTouched = ref(false);
 
 const receiptUrls = ref<ReceiptPhoto[]>([]);
 const submitting = ref(false);
@@ -369,6 +386,22 @@ const voucherEffective = computed<number | null>(() => {
   return voucherFromImports.value;
 });
 
+const weightRefundFromImports = computed<number>(() => {
+  const confirmed = orderImports.value.filter((item) => item.status === 'CONFIRMED');
+  const sum = confirmed.reduce((acc, item) => acc + Number(item.weightRefundAmount ?? 0), 0);
+  return Math.round(sum * 100) / 100;
+});
+
+const weightRefundEffective = computed<number>(() => {
+  if (weightRefundTouched.value) {
+    const parsed = Number(weightRefundInput.value);
+    return Number.isFinite(parsed) && parsed > 0
+      ? Math.round(parsed * 100) / 100
+      : 0;
+  }
+  return weightRefundFromImports.value;
+});
+
 const personalAmount = computed(() =>
   orderImports.value
     .filter((item) => item.status === 'CONFIRMED')
@@ -377,7 +410,7 @@ const personalAmount = computed(() =>
 
 const differenceAmount = computed(() => {
   if (voucherEffective.value === null) return 0;
-  return Math.round((voucherEffective.value - totalAmount.value) * 100) / 100;
+  return Math.round((voucherEffective.value - weightRefundEffective.value - totalAmount.value) * 100) / 100;
 });
 
 const privateReceiptKeys = computed<string[]>(() =>
@@ -430,6 +463,8 @@ watch(
     if (!hydratingExisting.value) {
       voucherTouched.value = false;
       voucherInput.value = '';
+      weightRefundTouched.value = false;
+      weightRefundInput.value = '';
       shippingTouched.value = false;
       packagingTouched.value = false;
     }
@@ -440,6 +475,12 @@ watch(
 watch(voucherFromImports, (value) => {
   if (!voucherTouched.value) {
     voucherInput.value = value === null ? '' : value.toFixed(2);
+  }
+});
+
+watch(weightRefundFromImports, (value) => {
+  if (!weightRefundTouched.value) {
+    weightRefundInput.value = value > 0 ? value.toFixed(2) : '';
   }
 });
 
@@ -591,22 +632,33 @@ const submitClaim = async () => {
     uni.showToast({ title: '正在读取订单凭证金额，请稍等', icon: 'none' });
     return;
   }
-  if (voucherEffective.value !== null && voucherEffective.value < totalAmount.value) {
-    uni.showToast({ title: '报销金额不能超过凭证金额', icon: 'none' });
+  if (
+    voucherEffective.value !== null &&
+    Math.round((voucherEffective.value - weightRefundEffective.value) * 100) / 100 < totalAmount.value
+  ) {
+    uni.showToast({
+      title: weightRefundEffective.value > 0 ? '报销金额不能超过扣除退差后的凭证净额' : '报销金额不能超过凭证金额',
+      icon: 'none',
+    });
     return;
   }
 
   submitting.value = true;
   try {
+    const noteParts: string[] = [];
+    if (weightRefundEffective.value > 0) {
+      noteParts.push(`称重退差退款 ¥${weightRefundEffective.value.toFixed(2)}`);
+    }
+    if (personalAmount.value > 0) {
+      noteParts.push(`含个人采购 ¥${personalAmount.value.toFixed(2)}`);
+    }
     const payload = {
       purchaseListIds: selectedListIds.value,
       receiptUrls: receiptUrls.value.map((p) => p.url),
       receiptKeys: privateReceiptKeys.value,
       voucherAmount: voucherEffective.value ?? undefined,
-      differenceNote:
-        personalAmount.value > 0
-          ? `含个人采购 ¥${personalAmount.value.toFixed(2)}`
-          : undefined,
+      weightRefundAmount: weightRefundEffective.value > 0 ? weightRefundEffective.value : undefined,
+      differenceNote: noteParts.length > 0 ? noteParts.join('；') : undefined,
       totalActualCost: totalAmount.value,
       platformShippingFee: selectedOnlyReplenishment.value ? 0 : shippingFeeAmount.value,
       platformPackagingFee: selectedOnlyReplenishment.value ? 0 : packagingFeeAmount.value,
@@ -657,6 +709,14 @@ const loadExisting = async (id: string) => {
     ) {
       voucherTouched.value = true;
       voucherInput.value = Number(data.voucherAmount).toFixed(2);
+    }
+    if (
+      data.weightRefundAmount !== null &&
+      data.weightRefundAmount !== undefined &&
+      Number(data.weightRefundAmount) > 0
+    ) {
+      weightRefundTouched.value = true;
+      weightRefundInput.value = Number(data.weightRefundAmount).toFixed(2);
     }
     receiptUrls.value = Array.isArray(data.receiptUrls)
       ? data.receiptUrls.map((url: string, idx: number) => ({ url, key: `existing_${idx}` }))

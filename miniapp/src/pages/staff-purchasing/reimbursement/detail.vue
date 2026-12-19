@@ -42,6 +42,10 @@
             <text class="cell-label">凭证金额</text>
             <text class="cell-value">{{ voucherAmountText }}</text>
           </view>
+          <view v-if="isOnlinePurchase && Number(reimbursement.weightRefundAmount || 0) > 0" class="summary-cell">
+            <text class="cell-label">称重退差</text>
+            <text class="cell-value">-¥{{ money(reimbursement.weightRefundAmount) }}</text>
+          </view>
           <view v-if="isOnlinePurchase" class="summary-cell">
             <text class="cell-label">差额</text>
             <text class="cell-value" :class="differenceClass">{{ differenceText }}</text>

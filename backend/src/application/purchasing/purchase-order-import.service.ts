@@ -302,6 +302,18 @@ export class PurchaseOrderImportService {
     // 全部识别成功后才落库，避免「第 3 张失败、前 2 张留在草稿里」。
     const saved = await this.prisma
       .$transaction(async (tx) => {
+        // 2026-12-20 优化：上传订单截图开始录入时，如果清单还没点「开始采购」，自动切为已开始，
+        // 避免员工一路编辑完草稿到最后一步确认才被「请先开始采购」拦住。
+        if (!targetList.startedAt && !targetList.isDraft) {
+          await tx.purchaseList.updateMany({
+            where: {
+              id: input.purchaseListId,
+              status: 'PENDING',
+              startedAt: null,
+            },
+            data: { startedAt: new Date() },
+          });
+        }
         const rows = [];
         for (const item of recognized) {
           rows.push(
@@ -1016,9 +1028,6 @@ export class PurchaseOrderImportService {
     }
 
     const list = await this.assertListImportable(listIds[0]);
-    if (!list.startedAt && !list.isDraft) {
-      throw new BadRequestException('请先开始采购，再生成采购记录');
-    }
 
     const channels = await this.loadChannelOptions();
     const unitOptions = await loadPurchaseUnitOptions(this.prisma as any);
@@ -1031,6 +1040,13 @@ export class PurchaseOrderImportService {
 
     const result = await this.prisma
       .$transaction(async (tx) => {
+        // 2026-12-20 优化：确认生成采购记录时若清单尚未标记开始采购，自动补记开始时间。
+        if (!list.startedAt && !list.isDraft) {
+          await tx.purchaseList.updateMany({
+            where: { id: list.id, status: 'PENDING', startedAt: null },
+            data: { startedAt: new Date() },
+          });
+        }
         let createdCount = 0;
         const renames: Array<{
           lineId: string;
@@ -2032,6 +2048,24 @@ ingredient 必须是“允许的原料”里的原文；不确定时 ingredient 
     const channel = row.channel
       ? canonicalChannelCode(row.channel, channels)
       : null;
+    const lineWeightRefundSum = round2(
+      lines.reduce(
+        (sum: number, item: any) => sum + Number(item.weightRefund || 0),
+        0,
+      ),
+    );
+    const rawWeightAdj =
+      rawDraft.weightAdjustment &&
+      typeof rawDraft.weightAdjustment === 'object'
+        ? (rawDraft.weightAdjustment as Record<string, unknown>)
+        : null;
+    const rawWeightAmount = numOrNull(rawWeightAdj?.amount);
+    const weightRefundAmount =
+      lineWeightRefundSum > 0
+        ? lineWeightRefundSum
+        : rawWeightAdj?.exists === true && rawWeightAmount && rawWeightAmount > 0
+          ? round2(rawWeightAmount)
+          : null;
     return {
       id: row.id,
       purchaseListId: row.purchaseListId,
@@ -2053,6 +2087,8 @@ ingredient 必须是“允许的原料”里的原文；不确定时 ingredient 
       aiShippingFee: numOrNull(rawDraft.shippingFee),
       aiPackagingFee: numOrNull(rawDraft.packagingFee),
       paid: numOrNull(row.paid),
+      /** 本单识别到的称重补差退款总额（元，正数）；未发生时为 null */
+      weightRefundAmount,
       incomplete: row.incomplete,
       incompleteReason: row.incompleteReason,
       status: row.status,
@@ -2076,6 +2112,18 @@ ingredient 必须是“允许的原料”里的原文；不确定时 ingredient 
         : !line.procurementSkuId
           ? 'NEEDS_SKU'
           : 'MATCHED';
+    const rawLineTotal = numOrNull(rawItem?.lineTotal ?? rawItem?.total);
+    const rawWeightRefund = numOrNull(rawItem?.weightRefund);
+    const weightRefund =
+      rawWeightRefund !== null && rawWeightRefund > 0
+        ? round2(rawWeightRefund)
+        : null;
+    const aiLineTotal =
+      rawLineTotal !== null &&
+      weightRefund !== null &&
+      weightRefund < rawLineTotal
+        ? round2(rawLineTotal - weightRefund)
+        : rawLineTotal;
     return {
       id: line.id,
       lineNo: line.lineNo,
@@ -2085,8 +2133,9 @@ ingredient 必须是“允许的原料”里的原文；不确定时 ingredient 
       unit: line.unit,
       unitPrice: numOrNull(line.unitPrice),
       lineTotal: numOrNull(line.lineTotal),
-      // 模型当时读到的金额，用于「和原图对照」；员工改过之后 lineTotal 会变。
-      aiLineTotal: numOrNull(rawItem?.lineTotal ?? rawItem?.total),
+      // 模型当时读到的净金额（已扣该行称重退差），用于「和原图对照」；员工改过之后 lineTotal 会变。
+      aiLineTotal,
+      weightRefund,
       ingredientId,
       procurementSkuId: line.procurementSkuId ?? null,
       isPersonal: line.isPersonal,

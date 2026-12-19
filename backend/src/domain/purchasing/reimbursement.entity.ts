@@ -41,8 +41,9 @@ export interface ReimbursementConstructor {
   receiptHashes?: string[]; // 付款截图 SHA-256 指纹
   notes?: string; // 采购/报销备注
   clientRequestId?: string; // 提交防连点幂等键
-  /** 凭证金额 / 差额 / 差额说明（2026-11-04 采购-报销 AI 接入）；差额 = 凭证 - 报销 */
+  /** 凭证金额 / 称重退差退款 / 差额 / 差额说明；差额 = 凭证 - 称重退差 - 报销 */
   voucherAmount?: number;
+  weightRefundAmount?: number;
   differenceAmount?: number;
   differenceNote?: string;
   submittedById: string;
@@ -76,6 +77,7 @@ export class Reimbursement {
   public readonly notes?: string; // 采购/报销备注
   public readonly clientRequestId?: string; // 提交防连点幂等键
   public readonly voucherAmount?: number;
+  public readonly weightRefundAmount?: number;
   public readonly differenceAmount?: number;
   public readonly differenceNote?: string;
   public readonly submittedById: string;
@@ -110,6 +112,7 @@ export class Reimbursement {
     this.notes = data.notes?.trim() || undefined;
     this.clientRequestId = data.clientRequestId?.trim() || undefined;
     this.voucherAmount = data.voucherAmount;
+    this.weightRefundAmount = data.weightRefundAmount;
     this.differenceAmount = data.differenceAmount;
     this.differenceNote = data.differenceNote;
     this.submittedById = data.submittedById;
@@ -382,6 +385,7 @@ export class Reimbursement {
       notes: this.notes,
       clientRequestId: this.clientRequestId,
       voucherAmount: this.voucherAmount,
+      weightRefundAmount: this.weightRefundAmount,
       differenceAmount: this.differenceAmount,
       differenceNote: this.differenceNote,
       submittedById: this.submittedById,
@@ -422,6 +426,10 @@ export class Reimbursement {
         data.voucherAmount === null || data.voucherAmount === undefined
           ? undefined
           : Number(data.voucherAmount),
+      weightRefundAmount:
+        data.weightRefundAmount === null || data.weightRefundAmount === undefined
+          ? undefined
+          : Number(data.weightRefundAmount),
       differenceAmount:
         data.differenceAmount === null || data.differenceAmount === undefined
           ? undefined

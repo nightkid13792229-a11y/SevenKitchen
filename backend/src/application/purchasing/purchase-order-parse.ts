@@ -70,13 +70,30 @@ function parseLine(raw: unknown, index: number): ParsedOrderLine | null {
   if (!rawName) return null;
 
   const qty = toPositiveNumberOrNull(item.qty ?? item.quantity);
-  const unitPrice = toNumberOrNull(item.unitPrice ?? item.price);
+  const rawUnitPrice = toNumberOrNull(item.unitPrice ?? item.price);
   const explicitTotal = toNumberOrNull(item.lineTotal ?? item.total);
+  const weightRefund = toPositiveNumberOrNull(item.weightRefund);
 
-  const lineTotal =
-    explicitTotal ?? (qty !== null && unitPrice !== null
-      ? round2(qty * unitPrice)
-      : null);
+  const grossLineTotal =
+    explicitTotal ??
+    (qty !== null && rawUnitPrice !== null ? round2(qty * rawUnitPrice) : null);
+
+  // 若截图明确标出该行发生称重补差退款（如盒马「本单发生补差退款1.85元」），
+  // 自动扣除退差得到该行真实净实付，并按净实付重算单价，避免多报账。
+  let lineTotal = grossLineTotal === null ? null : round2(grossLineTotal);
+  let unitPrice = rawUnitPrice;
+  if (
+    weightRefund !== null &&
+    lineTotal !== null &&
+    weightRefund < lineTotal
+  ) {
+    lineTotal = round2(lineTotal - weightRefund);
+    if (qty !== null && qty > 0) {
+      unitPrice = round2(lineTotal / qty);
+    } else if (unitPrice !== null && weightRefund < unitPrice) {
+      unitPrice = round2(unitPrice - weightRefund);
+    }
+  }
 
   return {
     rawName,
@@ -84,7 +101,8 @@ function parseLine(raw: unknown, index: number): ParsedOrderLine | null {
     qty,
     unit: toStringOrNull(item.unit),
     unitPrice,
-    lineTotal: lineTotal === null ? null : round2(lineTotal),
+    lineTotal,
+    weightRefund,
     // index 只用于调试时定位，不进入结果
   };
 }
@@ -108,15 +126,25 @@ export function parseOrderDraft(
     items.reduce((sum, line) => sum + (line.qty ?? 0), 0),
   );
 
-  const amountsConsistent =
-    subtotal === null
-      ? false
-      : Math.abs(lineSum - subtotal) <= AMOUNT_TOLERANCE;
-
   const weight =
     raw.weightAdjustment && typeof raw.weightAdjustment === 'object'
       ? (raw.weightAdjustment as Record<string, unknown>)
       : {};
+  const lineWeightRefundSum = round2(
+    items.reduce((sum, line) => sum + (line.weightRefund ?? 0), 0),
+  );
+  const weightRefundAmount =
+    lineWeightRefundSum > 0
+      ? lineWeightRefundSum
+      : toPositiveNumberOrNull(weight.amount);
+  const weightExists = lineWeightRefundSum > 0 || weight.exists === true;
+
+  const amountsConsistent =
+    subtotal === null
+      ? false
+      : Math.abs(lineSum - subtotal) <= AMOUNT_TOLERANCE ||
+        (weightRefundAmount !== null &&
+          Math.abs(lineSum + weightRefundAmount - subtotal) <= AMOUNT_TOLERANCE);
 
   const incompleteFlag = raw.incomplete === true;
   const incomplete = incompleteFlag;
@@ -139,8 +167,8 @@ export function parseOrderDraft(
     discount: toNumberOrNull(raw.discount),
     paid: toNumberOrNull(raw.paid),
     weightAdjustment: {
-      exists: weight.exists === true,
-      amount: toNumberOrNull(weight.amount),
+      exists: weightExists,
+      amount: weightRefundAmount,
     },
     incomplete,
     incompleteReason: incomplete ? incompleteReason : null,

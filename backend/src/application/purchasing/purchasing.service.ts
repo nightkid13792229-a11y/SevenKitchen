@@ -4603,6 +4603,66 @@ export class PurchasingService {
     return saved;
   }
 
+  /**
+   * 其余待采项一键标为无需采购（2026-12-20 优化）：
+   * 只买部分食材时，把清单中所有「仍需采购 > 0、尚无采购记录、未标无需采购」的原料
+   * 一次性标为无需采购，免去逐条点十几次。
+   */
+  async batchMarkRemainingItemsNoPurchase(
+    purchaseListId: string,
+    dto: MarkPurchaseItemNoPurchaseDto,
+    userId: string,
+  ): Promise<{ purchaseList: PurchaseList; markedCount: number }> {
+    const purchaseList =
+      await this.purchaseListRepository.findById(purchaseListId);
+
+    if (!purchaseList) {
+      throw new BadRequestException(`未找到采购清单：${purchaseListId}`);
+    }
+
+    if (purchaseList.status !== PurchaseListStatus.PENDING) {
+      throw new BadRequestException(
+        '采购清单已完成，请先撤回完成后再批量标记无需采购',
+      );
+    }
+
+    if (!purchaseList.startedAt && !purchaseList.isDraft) {
+      purchaseList.startedAt = new Date();
+    }
+
+    const existingRecords =
+      await this.purchaseRecordRepository.findByPurchaseListId(purchaseListId);
+    const recordedItemIds = new Set(
+      existingRecords.map((record) => record.purchaseItemId),
+    );
+
+    const reason = dto?.reason?.trim() || '厨房实物库存充足，本次不采购';
+    let markedCount = 0;
+
+    for (const item of purchaseList.items) {
+      if (
+        this.getPurchaseItemRequiredQuantity(item) > 0 &&
+        !item.noPurchaseNeeded &&
+        !recordedItemIds.has(item.id)
+      ) {
+        item.markNoPurchaseNeeded(reason, userId);
+        markedCount += 1;
+      }
+    }
+
+    if (markedCount === 0) {
+      return { purchaseList, markedCount: 0 };
+    }
+
+    purchaseList.updatedAt = new Date();
+    const saved = await this.purchaseListRepository.save(purchaseList);
+    this.logger.log(
+      `Batch marked ${markedCount} remaining items as no purchase needed in list ${purchaseListId}`,
+    );
+
+    return { purchaseList: saved, markedCount };
+  }
+
   async reopenPurchaseList(id: string, userId?: string): Promise<PurchaseList> {
     const purchaseList = await this.purchaseListRepository.findById(id);
 

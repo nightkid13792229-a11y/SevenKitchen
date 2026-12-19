@@ -1257,6 +1257,29 @@ export class StaffPurchasingController {
     return ApiResponseDto.success(purchaseList, '撤回完成成功');
   }
 
+  @Post('lists/:id/items/batch-no-purchase')
+  @ApiOperation({ summary: '其余待采购原料一键标记无需采购' })
+  @ApiParam({ name: 'id', description: '采购清单ID' })
+  async batchMarkRemainingItemsNoPurchase(
+    @Param('id') id: string,
+    @Body() dto: MarkPurchaseItemNoPurchaseDto,
+    @UserId() userId: string,
+  ): Promise<ApiResponseDto<any>> {
+    const result =
+      await this.purchasingService.batchMarkRemainingItemsNoPurchase(
+        id,
+        dto,
+        userId,
+      );
+
+    return ApiResponseDto.success(
+      result,
+      result.markedCount > 0
+        ? `已将剩余 ${result.markedCount} 项待采购原料标为无需采购`
+        : '当前没有需要标记的待采购原料',
+    );
+  }
+
   @Post('lists/:id/items/:itemId/no-purchase')
   @ApiOperation({ summary: '标记采购明细无需采购' })
   @ApiParam({ name: 'id', description: '采购清单ID' })

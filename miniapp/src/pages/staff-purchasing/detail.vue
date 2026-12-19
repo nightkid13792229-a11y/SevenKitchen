@@ -137,7 +137,15 @@
       <view class="section">
         <view class="items-head">
           <text class="section-title">原料明细 ({{ items.length }})</text>
-          <text class="items-head-sub">待处理 {{ pendingItemCount }} 项</text>
+          <view class="items-head-right">
+            <text class="items-head-sub">待处理 {{ pendingItemCount }} 项</text>
+            <text
+              v-if="purchaseList.status === 'PENDING' && pendingItemCount > 0"
+              class="batch-no-purchase-btn"
+              :class="{ disabled: batchMarkingNoPurchase }"
+              @tap="batchMarkRemainingNoPurchase"
+            >{{ batchMarkingNoPurchase ? '标记中...' : '剩余一键无需采购' }}</text>
+          </view>
         </view>
         <view class="filter-row">
           <text
@@ -621,7 +629,7 @@ import {
   chooseOrderShots,
   importOrderShots,
 } from './order-import/import-flow';
-import { getPurchaseListDetail, completePurchase as completePurchaseApi, reopenPurchaseList as reopenPurchaseListApi, startPurchase as startPurchaseApi, getPurchaseRecords, getOrderImports, deletePurchaseRecord as deletePurchaseRecordApi, addPurchaseRecord, updatePurchaseRecord as updatePurchaseRecordApi, markPurchaseItemNoPurchase as markPurchaseItemNoPurchaseApi, clearPurchaseItemNoPurchase as clearPurchaseItemNoPurchaseApi, removeItemFromList, checkOrderDateChanges, previewPurchaseList, addOrdersToList, resolveProcurementSkuProfile, resolvePurchaseItemDisplay, resolvePurchaseRecordDisplay } from './api/purchasing';
+import { getPurchaseListDetail, completePurchase as completePurchaseApi, reopenPurchaseList as reopenPurchaseListApi, startPurchase as startPurchaseApi, getPurchaseRecords, getOrderImports, deletePurchaseRecord as deletePurchaseRecordApi, addPurchaseRecord, updatePurchaseRecord as updatePurchaseRecordApi, markPurchaseItemNoPurchase as markPurchaseItemNoPurchaseApi, batchMarkPurchaseItemsNoPurchase as batchMarkPurchaseItemsNoPurchaseApi, clearPurchaseItemNoPurchase as clearPurchaseItemNoPurchaseApi, removeItemFromList, checkOrderDateChanges, previewPurchaseList, addOrdersToList, resolveProcurementSkuProfile, resolvePurchaseItemDisplay, resolvePurchaseRecordDisplay } from './api/purchasing';
 
 // 状态管理
 const purchaseListId = ref('');
@@ -631,6 +639,7 @@ const loading = ref(true);
 const completing = ref(false);
 const reopening = ref(false);
 const noPurchaseMarkingItemId = ref('');
+const batchMarkingNoPurchase = ref(false);
 const pendingAppendLoading = ref(false);
 const appendingOrders = ref(false);
 const pendingAppendEstimatedCost = ref(0);
@@ -2236,6 +2245,44 @@ const deleteRecord = (recordId: string) => {
   });
 };
 
+const batchMarkRemainingNoPurchase = () => {
+  if (batchMarkingNoPurchase.value || pendingItemCount.value <= 0) {
+    return;
+  }
+  const count = pendingItemCount.value;
+  uni.showModal({
+    title: '一键标为无需采购',
+    content: `确认将剩余 ${count} 项待采购原料全部标为「无需采购（实物库存充足）」？标记后仍可单独取消。`,
+    success: async (res) => {
+      if (!res.confirm) {
+        return;
+      }
+      batchMarkingNoPurchase.value = true;
+      try {
+        const response: any = await batchMarkPurchaseItemsNoPurchaseApi(
+          purchaseListId.value,
+          { reason: '厨房实物库存充足，本次不采购' },
+        );
+        if (response.code === 0) {
+          const markedCount = response.data?.markedCount ?? count;
+          uni.showToast({
+            title: markedCount > 0 ? `已标记 ${markedCount} 项无需采购` : '没有待标记项',
+            icon: 'none',
+          });
+          await loadDetail();
+        } else {
+          uni.showToast({ title: response.message || '批量标记失败', icon: 'none' });
+        }
+      } catch (error: any) {
+        console.error('批量标记无需采购失败', error);
+        uni.showToast({ title: error?.message || '批量标记失败', icon: 'none' });
+      } finally {
+        batchMarkingNoPurchase.value = false;
+      }
+    },
+  });
+};
+
 const markItemNoPurchase = async (item: any) => {
   if (noPurchaseMarkingItemId.value) {
     return;
@@ -2788,10 +2835,30 @@ const confirmDeleteItem = (item: any) => {
   }
 }
 
+.items-head-right {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
 .items-head-sub {
   font-size: 21rpx;
   color: #8a8574;
   white-space: nowrap;
+}
+
+.batch-no-purchase-btn {
+  font-size: 21rpx;
+  color: #5b6d3c;
+  background-color: #f1f5e8;
+  border: 1rpx solid #d4e0bf;
+  border-radius: 999rpx;
+  padding: 6rpx 16rpx;
+  white-space: nowrap;
+
+  &.disabled {
+    opacity: 0.5;
+  }
 }
 
 .filter-row {

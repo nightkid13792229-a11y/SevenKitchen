@@ -51,6 +51,8 @@ export interface SubmitReimbursementDto {
   totalActualCost: number;
   /** 凭证金额（订单实付）；不传表示不核对差额 */
   voucherAmount?: number;
+  /** 称重退差/售后退款总额（如盒马缺重退差）；差额 = 凭证金额 - 称重退差 - 报销金额 */
+  weightRefundAmount?: number;
   differenceNote?: string;
   // 新增字段
   platformShippingFee?: number;
@@ -171,6 +173,7 @@ interface PreparedReimbursementSubmission {
   calculatedTotal: number;
   receiptKeys: string[];
   voucherAmount: number | null;
+  weightRefundAmount: number | null;
   differenceAmount: number | null;
 }
 
@@ -452,20 +455,35 @@ export class ReimbursementService {
       dto.voucherAmount === undefined || dto.voucherAmount === null
         ? null
         : Math.round(Number(dto.voucherAmount) * 100) / 100;
+    const weightRefundAmount =
+      dto.weightRefundAmount === undefined || dto.weightRefundAmount === null
+        ? null
+        : Math.round(Number(dto.weightRefundAmount) * 100) / 100;
+    if (weightRefundAmount !== null) {
+      if (!Number.isFinite(weightRefundAmount) || weightRefundAmount < 0) {
+        throw new BadRequestException('称重退差金额无效');
+      }
+    }
+    const effectiveRefund = weightRefundAmount ?? 0;
     if (voucherAmount !== null) {
       if (!Number.isFinite(voucherAmount) || voucherAmount < 0) {
         throw new BadRequestException('凭证金额无效');
       }
-      if (voucherAmount < claimedRounded) {
+      const netVoucher =
+        Math.round((voucherAmount - effectiveRefund) * 100) / 100;
+      if (netVoucher < claimedRounded) {
         throw new BadRequestException(
-          `报销金额（¥${claimedRounded.toFixed(2)}）不能超过凭证金额（¥${voucherAmount.toFixed(2)}）`,
+          effectiveRefund > 0
+            ? `报销金额（¥${claimedRounded.toFixed(2)}）不能超过扣除退差后的凭证净额（¥${netVoucher.toFixed(2)}）`
+            : `报销金额（¥${claimedRounded.toFixed(2)}）不能超过凭证金额（¥${voucherAmount.toFixed(2)}）`,
         );
       }
     }
     const differenceAmount =
       voucherAmount === null
         ? null
-        : Math.round((voucherAmount - claimedRounded) * 100) / 100;
+        : Math.round((voucherAmount - effectiveRefund - claimedRounded) * 100) /
+          100;
     if (differenceAmount !== null && differenceAmount < 0) {
       throw new BadRequestException('差额不能为负');
     }
@@ -473,7 +491,7 @@ export class ReimbursementService {
     this.logger.log(
       `Validated reimbursement cost details: purchaseLists=¥${purchaseListsTotal}, ` +
         `shipping=¥${dto.platformShippingFee || 0}, packaging=¥${dto.platformPackagingFee || 0}, ` +
-        `custom=¥${customFeesTotal}, total=¥${dto.totalActualCost}`,
+        `custom=¥${customFeesTotal}, weightRefund=¥${effectiveRefund}, total=¥${dto.totalActualCost}`,
     );
 
     return {
@@ -485,6 +503,7 @@ export class ReimbursementService {
       calculatedTotal,
       receiptKeys,
       voucherAmount,
+      weightRefundAmount: effectiveRefund > 0 ? effectiveRefund : null,
       differenceAmount,
     };
   }
@@ -503,6 +522,7 @@ export class ReimbursementService {
       normalizedCustomFees,
       receiptKeys,
       voucherAmount,
+      weightRefundAmount,
       differenceAmount,
     } = await this.prepareReimbursementSubmission(dto);
 
@@ -532,6 +552,7 @@ export class ReimbursementService {
         receiptUrls: dto.receiptUrls,
         receiptKeys,
         voucherAmount: voucherAmount ?? undefined,
+        weightRefundAmount: weightRefundAmount ?? undefined,
         differenceAmount: differenceAmount ?? undefined,
         differenceNote: dto.differenceNote?.trim() || undefined,
         submittedById,
@@ -2009,6 +2030,7 @@ export class ReimbursementService {
       normalizedCustomFees,
       receiptKeys: preparedReceiptKeys,
       voucherAmount,
+      weightRefundAmount,
       differenceAmount,
     } = await this.prepareReimbursementSubmission(dto, {
       reimbursementId: id,
@@ -2682,6 +2704,7 @@ export class ReimbursementService {
       notes: reimbursement.notes,
       clientRequestId: reimbursement.clientRequestId,
       voucherAmount: reimbursement.voucherAmount,
+      weightRefundAmount: reimbursement.weightRefundAmount,
       differenceAmount: reimbursement.differenceAmount,
       differenceNote: reimbursement.differenceNote,
 
@@ -2830,6 +2853,7 @@ export class ReimbursementService {
       notes: reimbursement.notes,
       clientRequestId: reimbursement.clientRequestId,
       voucherAmount: reimbursement.voucherAmount,
+      weightRefundAmount: reimbursement.weightRefundAmount,
       differenceAmount: reimbursement.differenceAmount,
       differenceNote: reimbursement.differenceNote,
 
@@ -2923,6 +2947,7 @@ export class ReimbursementService {
       notes: reimbursement.notes,
       clientRequestId: reimbursement.clientRequestId,
       voucherAmount: reimbursement.voucherAmount,
+      weightRefundAmount: reimbursement.weightRefundAmount,
       differenceAmount: reimbursement.differenceAmount,
       differenceNote: reimbursement.differenceNote,
 
@@ -3083,6 +3108,7 @@ export class ReimbursementService {
       notes: reimbursement.notes,
       clientRequestId: reimbursement.clientRequestId,
       voucherAmount: reimbursement.voucherAmount,
+      weightRefundAmount: reimbursement.weightRefundAmount,
       differenceAmount: reimbursement.differenceAmount,
       differenceNote: reimbursement.differenceNote,
       submittedById: reimbursement.submittedById,
@@ -3208,6 +3234,7 @@ export class ReimbursementService {
       notes: reimbursement.notes,
       clientRequestId: reimbursement.clientRequestId,
       voucherAmount: reimbursement.voucherAmount,
+      weightRefundAmount: reimbursement.weightRefundAmount,
       differenceAmount: reimbursement.differenceAmount,
       differenceNote: reimbursement.differenceNote,
       submittedById: reimbursement.submittedById,

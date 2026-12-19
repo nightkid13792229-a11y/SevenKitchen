@@ -44,7 +44,7 @@ export function buildOrderImportSystemPrompt(input: {
   "pageType": "order_detail / product_detail / order_list / unknown",
   "expectedDeliveryAt": "YYYY-MM-DD 或 YYYY-MM-DD HH:mm，或null（预计送达、送达日期）",
   "deliveredAt": "YYYY-MM-DD HH:mm 或null（截图明确显示已送达/已签收时）",
-  "items": [{"name":"商品名原文","spec":"包装/净含量原文或null（如 4斤、30枚 1.59kg）","qty":数字或null,"unit":"单位字典里的 code 或null","unitPrice":数字或null,"lineTotal":数字或null}],
+  "items": [{"name":"商品名原文","spec":"包装/净含量原文或null（如 4斤、30枚 1.59kg）","qty":数字或null,"unit":"单位字典里的 code 或null","unitPrice":数字或null,"lineTotal":数字或null,"weightRefund":数字或null}],
   "subtotal": 数字或null,
   "shippingFee": 数字或null,
   "packagingFee": 数字或null,
@@ -69,7 +69,7 @@ ${unitDictionary}
 5. 图上出现"¥29.00 ×2"这类写法时，29.00 是单价，行小计 = 单价 × 数量。
 6. 金额一律输出数字（元），不要带 ¥ 符号、不要千分位。
 7. 读不到的字段一律给 null，绝不编造。不要输出姓名、电话、地址。
-8. 图上的「称重退差价」只是标签，不代表真的发生退款；只有出现「补差退款 X 元」这种带金额的文字，才把 weightAdjustment.exists 置为 true。
+8. 图上的「称重退差 / 称重退差价」只是标签，不代表真的发生退款；只有出现「补差退款 X 元」「退差价 X 元」这种带金额的文字，才把 weightAdjustment.exists 置为 true，并把整单退差总额填到 weightAdjustment.amount。如果退款文字写在某一行商品下方（如盒马某商品下方的「本单发生补差退款1.85元」），请把该笔退差金额（正数）填到该行的 weightRefund 字段，该行 lineTotal 照抄截图上的原小计金额（不要自行减法）。
 9. 渠道只凭截图上的店名/App 界面判断。认不出就给 null，绝对不要写「其他」「未知」或自己编一个店名 —— 员工会自己确认。
 10. pageType 只凭页面判断：单个订单的详情页 = order_detail；商品详情页 = product_detail；「我的订单」列表（一屏里有多笔订单）= order_list；拿不准 = unknown。
 11. 预计送达/签收：淘宝「预计今天送达」、盒马/沃尔玛的「送达时间/签收时间」、iHerb 的「送达日期」。读到才填；读不到给 null，不要推算。

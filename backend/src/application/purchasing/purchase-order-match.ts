@@ -19,6 +19,8 @@ import type {
   ParsedOrderLine,
 } from './purchase-order-import.types';
 import { channelMatchKey, type ChannelOption } from './channel-catalog';
+import { isPlaceholderLineUnit } from './purchase-line-unit';
+import { checkQuantityUnitMatches } from '../../domain/purchasing/purchase-unit-guard';
 
 const BRAND_NOISE = [
   "member's mark",
@@ -155,11 +157,64 @@ function channelScore(
   return channelMatchKey(sku.purchaseChannel, channels) === importKey ? 1 : 0;
 }
 
+/**
+ * 单位是否冲突（2026-12-20）：
+ * 截图已经明确写出了非占位单位（如「份」），而候选商品按另一个单位买（如「块」「袋」），
+ * 确认时会被单位门禁拦截，因此匹配阶段就要直接标为需核对/新建，不再标绿误导。
+ */
+function hasUnitConflict(
+  lineUnit: string | null | undefined,
+  skuPurchaseUnit: string | null | undefined,
+): boolean {
+  if (!lineUnit || isPlaceholderLineUnit(lineUnit)) return false;
+  if (!skuPurchaseUnit || !skuPurchaseUnit.trim()) return false;
+  return !checkQuantityUnitMatches({
+    lineUnit,
+    skuPurchaseUnit,
+  }).ok;
+}
+
+function hasCommonBigram(a: string, b: string): boolean {
+  if (a.length < 2 || b.length < 2) return false;
+  const grams = new Set<string>();
+  for (let i = 0; i < a.length - 1; i += 1) {
+    grams.add(a.slice(i, i + 2));
+  }
+  for (let i = 0; i < b.length - 1; i += 1) {
+    if (grams.has(b.slice(i, i + 2))) return true;
+  }
+  return false;
+}
+
+/**
+ * 品种/名称修饰词是否冲突（2026-12-20）：
+ * 例如截图是「西瓜红蜜薯 约500g」，系统里只有「盒宜 板栗红薯500g(宜煮)」——
+ * 两者规格都是 500g，但明显不是同一个品种，不应强行标成已匹配，应交给员工选或新建。
+ * 通用商品名（如「鲜香菇」「西葫芦」「南瓜」与原料名一致）不受影响。
+ */
+function hasVarietyConflict(
+  lineRawName: string,
+  sku: ListSkuCandidate,
+  ingredientName: string,
+): boolean {
+  const normLine = normalizeText(lineRawName);
+  const normSku = normalizeText(sku.name);
+  const normIng = normalizeText(ingredientName);
+  if (!normLine || !normSku || normSku === normIng) return false;
+  if (normLine.includes(normSku) || normSku.includes(normLine)) return false;
+
+  const lineRem = normIng ? normLine.split(normIng).join('') : normLine;
+  const skuRem = normIng ? normSku.split(normIng).join('') : normSku;
+  if (lineRem.length < 2 || skuRem.length < 2) return false;
+  return !hasCommonBigram(lineRem, skuRem);
+}
+
 function pickSku(
   line: ParsedOrderLine,
   skus: ListSkuCandidate[],
   importChannel: string | null,
   channels: ChannelOption[],
+  ingredientName: string,
 ): {
   sku: ListSkuCandidate | null;
   nameHit: boolean;
@@ -204,7 +259,9 @@ function pickSku(
     .map((sku) => {
       const normalizedSku = normalizeText(sku.name);
       const nameHit =
-        normalizedSku.length >= 2 && normalizedLine.includes(normalizedSku);
+        normalizedSku.length >= 2 &&
+        (normalizedLine.includes(normalizedSku) ||
+          (normalizedLine.length >= 2 && normalizedSku.includes(normalizedLine)));
       // 曾用名同样算「名字命中」：订单识别的商品名会跟着截图改，
       // 只认现名的话，改完名以后同样的字反而匹配不上了（2026-11-05）。
       const previousHit =
@@ -212,17 +269,26 @@ function pickSku(
         (sku.previousNames ?? []).some((oldName) => {
           const normalizedOld = normalizeText(oldName);
           return (
-            normalizedOld.length >= 2 && normalizedLine.includes(normalizedOld)
+            normalizedOld.length >= 2 &&
+            (normalizedLine.includes(normalizedOld) ||
+              (normalizedLine.length >= 2 &&
+                normalizedOld.includes(normalizedLine)))
           );
         });
-      // 名称是身份信号，规格是包装信号：先看名字，再看规格是否对得上。
-      // 同名但规格不同的商品同时存在时，必须选规格一致的那个，不能按排序取第一个。
+      // 名称是身份信号，单位与规格是包装信号：优先挑名称、单位、规格都对得上的商品。
       const specOk = !specConflict(line.spec, skuSpecText(sku));
+      const unitOk = !hasUnitConflict(line.unit, sku.purchaseUnit);
+      const varietyOk =
+        nameHit ||
+        previousHit ||
+        !hasVarietyConflict(line.rawName, sku, ingredientName);
       return {
         sku,
         nameHit: nameHit || previousHit,
         score:
           (nameHit || previousHit ? 100 : 0) +
+          (unitOk ? 50 : 0) +
+          (varietyOk ? 20 : 0) +
           (specOk ? 10 : 0) +
           channelScore(importKey, sku, channels),
       };
@@ -410,10 +476,12 @@ export function matchOrderLines(
           ? candidate.skus.find((sku) => sku.id === alias.procurementSkuId)
           : null;
         // 渠道还没确认时不能沿用商品：同一个叫法换个渠道就是另一个商品。
+        // 单位冲突时也不能直接沿用，避免表面标绿却在确认时被单位门禁拦住。
         if (
           importChannel &&
           aliasSku &&
-          !specConflict(line.spec, skuSpecText(aliasSku))
+          !specConflict(line.spec, skuSpecText(aliasSku)) &&
+          !hasUnitConflict(line.unit, aliasSku.purchaseUnit)
         ) {
           return {
             ...line,
@@ -477,7 +545,13 @@ export function matchOrderLines(
       };
     }
 
-    const picked = pickSku(line, hit.candidate.skus, importChannel, channels);
+    const picked = pickSku(
+      line,
+      hit.candidate.skus,
+      importChannel,
+      channels,
+      hit.candidate.ingredientName,
+    );
     // 同名商品反查已经认准了是哪一个商品，直接用，不再让 pickSku 按分数重挑。
     const sku = exactNameSku ?? picked.sku;
     const nameHit = exactNameSku ? true : picked.nameHit;
@@ -491,14 +565,20 @@ export function matchOrderLines(
           skuSpecText(sku),
         )
       : false;
+    const unitConflict = sku ? hasUnitConflict(line.unit, sku.purchaseUnit) : false;
+    const varietyConflict =
+      Boolean(sku) &&
+      !nameHit &&
+      hasVarietyConflict(line.rawName, sku!, hit.candidate.ingredientName);
     // 反查出来的同名商品如果证明不了规格一致，就不能自动挂（会按错的净含量折算成本）。
     const exactNameUnconfirmed =
       Boolean(exactNameSku) && !exactNameSpecVerified;
     // 所有采购记录都必须挂商品：按斤/克称重买的，也要落到一个「按斤卖 / 按克卖」的商品上。
-    const needsNewSku = !sku || conflict || exactNameUnconfirmed;
+    const needsNewSku =
+      !sku || conflict || unitConflict || varietyConflict || exactNameUnconfirmed;
 
     let confidence: MatchConfidence = 'MEDIUM';
-    if (sku && nameHit && !conflict && !needsNewSku) confidence = 'HIGH';
+    if (sku && nameHit && !needsNewSku) confidence = 'HIGH';
     else if (!sku) confidence = 'LOW';
 
     const reason = channelPending
@@ -509,19 +589,23 @@ export function matchOrderLines(
           ? aliasCandidate
             ? `上次匹配的商品规格是 ${sku ? skuSpecText(sku) : '未知'}，与截图不一致，请选择或新建`
             : `商品规格是 ${sku ? skuSpecText(sku) : '未知'}，与截图不一致`
-          : !sku
-            ? '原料对上了，但这道原料还没有采购商品'
-            : exactNameUnconfirmed
-              ? '同名商品无法确认规格，请按截图选一个'
-              : aliasCandidate
-                ? '沿用上次的原料，按截图规格重选了商品'
-                : hintedCandidate
-                  ? 'AI 语义匹配'
-                  : exactNameSku
-                    ? '按同名商品匹配'
-                    : nameHit
-                      ? '命中采购商品'
-                      : '按原料匹配';
+          : unitConflict
+            ? `商品「${sku?.name}」按「${sku?.purchaseUnit}」计价，与截图单位「${line.unit}」不一致，请核对单位或新建商品`
+            : varietyConflict
+              ? `截图商品「${line.rawName}」与现有档案「${sku?.name}」品种不同，请手动选择或新建商品`
+              : !sku
+                ? '原料对上了，但这道原料还没有采购商品'
+                : exactNameUnconfirmed
+                  ? '同名商品无法确认规格，请按截图选一个'
+                  : aliasCandidate
+                    ? '沿用上次的原料，按截图规格重选了商品'
+                    : hintedCandidate
+                      ? 'AI 语义匹配'
+                      : exactNameSku
+                        ? '按同名商品匹配'
+                        : nameHit
+                          ? '命中采购商品'
+                          : '按原料匹配';
 
     return {
       ...line,

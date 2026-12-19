@@ -389,6 +389,60 @@ describe('IngredientPricingService', () => {
     expect(mockIngredientRepository.update).not.toHaveBeenCalled();
   });
 
+  it('采购数量大幅偏离历史，但价格波动在阈值内时直接自动生效（不再按数量拦截）', async () => {
+    mockPrismaService.ingredientPriceChange.findMany
+      .mockResolvedValueOnce([
+        {
+          id: 'change-qty-high',
+          ingredientId: 'ingredient-1',
+          ingredientName: '牛霖',
+          reimbursementId: 'reimbursement-1',
+          purchaseRecordId: 'record-qty-high',
+          sourceQuantity: { toNumber: () => 2400 },
+          sourcePricePerPurchaseUnit: { toNumber: () => 0.08475 },
+          previousCurrentPricePerPurchaseUnit: { toNumber: () => 0.08475 },
+          previousEffectivePrice: { toNumber: () => 0.08475 },
+          proposedEffectivePrice: { toNumber: () => 0.08475 },
+          appliedCurrentPricePerPurchaseUnit: null,
+          appliedEffectivePricePerPurchaseUnit: null,
+          deltaRate: { toNumber: () => 0 },
+          status: 'PENDING',
+          reviewComment: null,
+          reviewedById: null,
+          reviewedAt: null,
+          createdAt: new Date(),
+        },
+      ])
+      .mockResolvedValueOnce([{ ingredientId: 'ingredient-1' }])
+      .mockResolvedValueOnce([]);
+    mockGlobalConfigService.getGlobalConfig.mockResolvedValue({
+      ingredientPriceAutoApproveThreshold: 0.1,
+    });
+    mockIngredientRepository.findByIds.mockResolvedValue([
+      {
+        id: 'ingredient-1',
+        name: '牛霖',
+        purchaseToBaseRatio: 1,
+        currentPricePerPurchaseUnit: 0.08475,
+        getEffectivePricePerPurchaseUnit: () => 0.08475,
+      },
+    ]);
+    mockPurchaseRecordRepository.findById.mockResolvedValue(undefined);
+    mockPrismaService.ingredientPriceChange.update.mockResolvedValue({});
+    mockIngredientRepository.update.mockClear();
+
+    await service.autoApproveEligibleChangesForReimbursement('reimbursement-1');
+
+    expect(mockIngredientRepository.update).toHaveBeenCalled();
+    const updateCall = mockPrismaService.ingredientPriceChange.update.mock.calls
+      .map((call: any[]) => call[0])
+      .find((arg: any) => arg?.where?.id === 'change-qty-high');
+    expect(updateCall).toBeDefined();
+    expect(updateCall.data.status).toBe('APPROVED');
+    expect(updateCall.data.gateAction).toBe('APPLY');
+    expect(mockPurchaseRecordRepository.findByIngredientId).not.toHaveBeenCalled();
+  });
+
   it('审核通过时不偷偷应用「需放行」的调价', async () => {
     mockPrismaService.ingredientPriceChange.findMany.mockResolvedValueOnce([
       {

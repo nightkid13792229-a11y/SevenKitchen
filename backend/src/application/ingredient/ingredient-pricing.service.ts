@@ -128,10 +128,6 @@ interface IngredientPriceChangeApplyRecord {
 export class IngredientPricingService {
   private readonly logger = new Logger(IngredientPricingService.name);
   private readonly defaultAutoApproveThreshold = 0.1;
-  private readonly quantityOutlierLowerRatio = 0.35;
-  private readonly quantityOutlierUpperRatio = 2.8;
-  private readonly quantityOutlierHistoryMinCount = 3;
-  private readonly quantityOutlierSampleSize = 5;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -287,7 +283,7 @@ export class IngredientPricingService {
     }
 
     // 2026-11-08：不再把「不够格自动通过」的项留到审核时才判。
-    // 提交时就把它们标成「需放行」并写明理由（首次定价、波动超阈值、数量离群），
+    // 提交时就把它们标成「需放行」并写明理由（首次定价、波动超阈值），
     // 这样审核员在点通过之前就能看到全景，页面也不会再出现「预计需放行」这种半成品状态。
     // 注意：这里只写判定结果，不写价格；真正放行仍然要点「放行」。
     for (const change of ineligibleChanges) {
@@ -1156,12 +1152,6 @@ export class IngredientPricingService {
       new Set(changes.map((change) => change.ingredientId)),
     );
 
-    const ingredients =
-      await this.ingredientRepository.findByIds(ingredientIds);
-    const ingredientMap = new Map(
-      ingredients.map((ingredient) => [ingredient.id, ingredient]),
-    );
-
     const approvedHistoryRows =
       await this.prisma.ingredientPriceChange.findMany({
         where: {
@@ -1178,23 +1168,9 @@ export class IngredientPricingService {
       ),
     );
 
-    const historyEntries = await Promise.all(
-      ingredientIds.map(
-        async (ingredientId) =>
-          [
-            ingredientId,
-            await this.purchaseRecordRepository.findByIngredientId(
-              ingredientId,
-            ),
-          ] as const,
-      ),
-    );
-    const purchaseHistoryMap = new Map(historyEntries);
-
     for (const change of changes) {
       const reasons: string[] = [];
       const deltaRate = change.deltaRate?.toNumber();
-      const ingredient = ingredientMap.get(change.ingredientId);
       const effectiveKey = this.buildEffectiveKey(change.ingredientId);
 
       if (!approvedHistoryKeys.has(effectiveKey)) {
@@ -1216,37 +1192,9 @@ export class IngredientPricingService {
       // 「相差 5 倍」的防呆已整体挪到写入闸（domain/ingredient/price-gate.ts）：
       // 那儿用「历史采购价中位数」当基准，比原来的「创建价」更抗脏数据，
       // 而且对自动审核和人工放行两条路径都生效，不会出现绕过。
-
-      if (ingredient) {
-        const historicalBaseQuantities = (
-          purchaseHistoryMap.get(change.ingredientId) ?? []
-        )
-          .filter((record) => record.id !== change.purchaseRecordId)
-          .slice(0, this.quantityOutlierSampleSize)
-          .map((record) => this.resolveActualBaseQuantity(record, ingredient));
-
-        if (
-          historicalBaseQuantities.length >= this.quantityOutlierHistoryMinCount
-        ) {
-          const medianBaseQuantity = this.calculateMedian(
-            historicalBaseQuantities,
-          );
-          const currentBaseQuantity =
-            this.toNumericSourceQuantity(change.sourceQuantity) *
-            ingredient.purchaseToBaseRatio;
-
-          if (
-            currentBaseQuantity <
-              medianBaseQuantity * this.quantityOutlierLowerRatio ||
-            currentBaseQuantity >
-              medianBaseQuantity * this.quantityOutlierUpperRatio
-          ) {
-            reasons.push(
-              `采购数量偏离近${historicalBaseQuantities.length}次中位数，需人工确认`,
-            );
-          }
-        }
-      }
+      // 2026-12-19：取消按「采购数量偏离历史中位数」拦截价格自动生效——
+      // 数量录错会直接反映在折算单价里，由 10% 阈值和 5 倍写入闸拦截；
+      // 正常备餐单量波动不应阻断价格自动生效。
 
       evaluations.set(change.id, {
         eligible: reasons.length === 0,
@@ -1454,19 +1402,6 @@ export class IngredientPricingService {
     }
 
     return Number(sourceQuantity);
-  }
-
-  private calculateMedian(values: number[]): number {
-    if (values.length === 0) {
-      return 0;
-    }
-
-    const sorted = [...values].sort((a, b) => a - b);
-    const middleIndex = Math.floor(sorted.length / 2);
-
-    return sorted.length % 2 === 0
-      ? (sorted[middleIndex - 1] + sorted[middleIndex]) / 2
-      : sorted[middleIndex];
   }
 
   private formatPercent(value: number): string {

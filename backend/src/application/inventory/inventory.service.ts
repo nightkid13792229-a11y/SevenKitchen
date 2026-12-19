@@ -1833,7 +1833,15 @@ export class InventoryService {
       throw new ForbiddenException('只能编辑自己开的盘点单');
     }
 
-    const payload = Array.isArray(input) ? { lines: input } : input ?? {};
+    const payload: {
+      lines?: Array<{
+        ingredientId: string;
+        countedQuantityG: number | null;
+        confirmed?: boolean;
+      }>;
+      portions?: StocktakePortionDraft[];
+      newPortions?: StocktakeNewPortionDraft[];
+    } = Array.isArray(input) ? { lines: input } : input ?? {};
     const lineUpdates = payload.lines ?? [];
     const portionUpdates = payload.portions ?? [];
     const newPortions = payload.newPortions ?? [];

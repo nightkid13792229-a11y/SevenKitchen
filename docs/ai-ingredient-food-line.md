@@ -1,7 +1,7 @@
 # AI 添加原料 · 食材线（活文档）
 
-> 2026-11-21 整理。代码入口：`admin-web/src/views/Ingredients/ai-agent/`、`backend/src/application/ingredient-creation/`。
-> 设计取舍见 `docs/_archive/superpowers/specs/2026-11-21-ai-ingredient-food-line-overhaul-design.md`。
+> 2026-11-21 整理，2026-12-20 更新：内置多轮对话层已进入退场周期，正按 `docs/superpowers/specs/2026-12-20-web-agent-slimming-design.md` 向非对话直通官方 API + 结构化表单演进；核心两页核验与单事务写入口径保持不变。
+> 代码入口：`admin-web/src/views/Ingredients/ai-agent/`、`backend/src/application/ingredient-creation/`（原 2026-11-21 设计归档见 Git 历史）。
 
 ## 一、一条原料怎么走完
 

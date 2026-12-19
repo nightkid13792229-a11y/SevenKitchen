@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import CatalogSeriesInsightPanel from '@/views/RecipeDesigner/components/CatalogSeriesInsightPanel.vue'
 import PeerIngredientCompareDialog from '@/views/RecipeDesigner/components/PeerIngredientCompareDialog.vue'
 import RecipeAgentDrawer from '@/views/RecipeDesigner/components/RecipeAgentDrawer.vue'
@@ -275,10 +275,14 @@ describe('系列与定位板块及 AI 协同体验优化回归验证', () => {
     // 参考爱犬折叠态标题直接显示喂食克数（610/1450*1000 ≈ 421）
     expect(wrapper.text()).toContain('参考爱犬 · 豆豆（约 421 g/天）')
 
+    // 默认未打开 AI 抽屉时，不静默拉取 getAgentSession
+    expect(mockGetAgentSession).not.toHaveBeenCalled()
+
     wrapper.unmount()
   })
 
-  it('空白阶段且推荐样板就绪时提供「✦ 复制并让 AI 按本阶段微调」并正确触发 copy-and-ai-adjust', async () => {
+  it('空白阶段且推荐样板就绪时以「仅一键复制」为主按钮，点击「复制并让 AI 按本阶段微调」需二次确认才触发', async () => {
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm')
     const wrapper = mount(CatalogSeriesInsightPanel, {
       props: {
         seriesId: 'series-1',
@@ -290,11 +294,26 @@ describe('系列与定位板块及 AI 协同体验优化回归验证', () => {
     })
     await flushPromises()
 
-    const aiCopyBtn = wrapper.find('[data-testid="copy-and-ai-adjust-btn"]')
-    expect(aiCopyBtn.exists()).toBe(true)
-    expect(aiCopyBtn.text()).toContain('复制并让 AI 按本阶段微调')
-    expect(wrapper.find('[data-testid="copy-only-btn"]').text()).toContain('仅一键复制「普通成年犬」原料')
+    expect(mockGetAgentSession).not.toHaveBeenCalled()
 
+    const copyOnlyBtn = wrapper.find('[data-testid="copy-only-btn"]')
+    const aiCopyBtn = wrapper.find('[data-testid="copy-and-ai-adjust-btn"]')
+    expect(copyOnlyBtn.exists()).toBe(true)
+    expect(copyOnlyBtn.classes()).toContain('el-button--primary')
+    expect(copyOnlyBtn.text()).toContain('仅一键复制「普通成年犬」原料')
+    expect(aiCopyBtn.exists()).toBe(true)
+    expect(aiCopyBtn.classes()).toContain('is-plain')
+    expect(aiCopyBtn.text()).toContain('复制并让 AI 按本阶段微调')
+
+    // 取消二次确认时绝不复制、不唤醒 AI
+    confirmSpy.mockRejectedValueOnce('cancel')
+    await aiCopyBtn.trigger('click')
+    await flushPromises()
+    expect(mockCopySeriesStageIngredients).not.toHaveBeenCalled()
+    expect(wrapper.emitted('copy-and-ai-adjust')).toBeUndefined()
+
+    // 确认后才执行复制并触发 copy-and-ai-adjust
+    confirmSpy.mockResolvedValueOnce('confirm' as any)
     await aiCopyBtn.trigger('click')
     await flushPromises()
 
@@ -311,6 +330,7 @@ describe('系列与定位板块及 AI 协同体验优化回归验证', () => {
         }
       ]
     ])
+    confirmSpy.mockRestore()
     wrapper.unmount()
   })
 
@@ -400,9 +420,12 @@ describe('系列与定位板块及 AI 协同体验优化回归验证', () => {
     emptyWrapper.unmount()
   })
 
-  it('Editor.vue 通用食谱默认并排展开「系列与定位」与「AI 食谱设计」，并支持页签切换、一键收起与 AI 复制微调联动', () => {
+  it('Editor.vue 默认收起内置 AI 抽屉、优先展示洞察面板，并保留手动展开、页签切换与 AI 复制微调联动', () => {
+    expect(editorSource).toContain('const agentDrawerVisible = ref(false)')
+    expect(editorSource).toContain("const rightActiveTab = ref<'insight' | 'ai'>('insight')")
     expect(editorSource).toContain("const rightPaneLayout = ref<'tabs' | 'split'>('split')")
     expect(editorSource).toContain('hasAppliedInitialCatalogOpen')
+    expect(editorSource).toContain(':agent-drawer-open="agentDrawerVisible"')
     expect(editorSource).toContain('right-workspace-tabs')
     expect(editorSource).toContain('right-layout-split-btn')
     expect(editorSource).toContain('collapse-insight-btn')
@@ -410,6 +433,17 @@ describe('系列与定位板块及 AI 协同体验优化回归验证', () => {
     expect(editorSource).toContain('handleCatalogCopyAndAiAdjust')
     expect(editorSource).toContain('handleOpenTaxonomyFromAgent')
     expect(editorSource).toContain(':compact-context="!isOrderDesign"')
+
+    // loadDraft 与首次加载通用草稿不得自动打开内置 AI 抽屉
+    const loadDraftStart = editorSource.indexOf('async function loadDraft(')
+    const loadDraftEnd = editorSource.indexOf('async function handleSwitchStage(', loadDraftStart)
+    const loadDraftBody = editorSource.slice(loadDraftStart, loadDraftEnd)
+    expect(loadDraftBody).not.toContain('agentDrawerVisible.value = true')
+
+    const catalogWatchStart = editorSource.indexOf('if (!loaded || hasAppliedInitialCatalogOpen) return')
+    const catalogWatchEnd = editorSource.indexOf('watch(agentDrawerVisible', catalogWatchStart)
+    const catalogWatchBody = editorSource.slice(catalogWatchStart, catalogWatchEnd)
+    expect(catalogWatchBody).not.toContain('agentDrawerVisible.value = true')
   })
 
   it('CatalogPanoramaView 与 TaxonomyClassifyDialog 共用同一份 TaxonomyCrossMatrix 组件，归类弹窗支持矩阵点选保存', async () => {

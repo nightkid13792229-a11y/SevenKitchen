@@ -229,7 +229,8 @@ describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => 
     const wrapper = mount(CatalogSeriesInsightPanel, {
       props: {
         seriesId: 'series-1',
-        draftId: 'draft-1'
+        draftId: 'draft-1',
+        agentDrawerOpen: true
       },
       global: { plugins: [ElementPlus] }
     })
@@ -926,7 +927,7 @@ describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => 
     wrapper.unmount()
   })
 
-  it('Fix Reviewer Important #1: collapsing AI drawer (workingTargets prop -> null) preserves and refreshes workingTargets in CatalogSeriesInsightPanel', async () => {
+  it('Step 1: collapsing AI drawer (agentDrawerOpen -> false) stops silent getAgentSession polling while keeping fetch when drawer is open', async () => {
     mockGetCatalogSeriesInsight.mockResolvedValue({
       ...baseInsight,
       taxonomy: { ...baseInsight.taxonomy, hasHealthNeed: false }
@@ -944,23 +945,31 @@ describe('Task 7: Catalog Starter, Working Targets & Inline Taxonomy UI', () => 
         seriesId: 'series-1',
         draftId: 'draft-1',
         workingTargets: [workingTargetFixture],
-        catalogMode: 'ROUTINE'
+        catalogMode: 'ROUTINE',
+        agentDrawerOpen: true
       },
       global: { plugins: [ElementPlus] }
     })
     await flushPromises()
     expect(wrapper.find('[data-testid="working-targets-card"]').exists()).toBe(true)
 
-    // Simulate AI drawer collapsed in Editor.vue (props reset back to null)
+    // AI drawer closed -> must NOT silently fetch getAgentSession
     await wrapper.setProps({
       workingTargets: null,
-      catalogMode: null
+      catalogMode: null,
+      agentDrawerOpen: false
     })
     await flushPromises()
+    expect(mockGetAgentSession).not.toHaveBeenCalled()
 
+    // AI drawer open without workingTargets prop -> fetches getAgentSession
+    await wrapper.setProps({
+      agentDrawerOpen: true
+    })
+    await flushPromises()
+    expect(mockGetAgentSession).toHaveBeenCalledWith('draft-1')
     expect(wrapper.find('[data-testid="working-targets-card"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="working-targets-card"]').text()).toContain('粗脂肪')
-    expect(mockGetAgentSession).toHaveBeenCalledWith('draft-1')
     wrapper.unmount()
   })
 

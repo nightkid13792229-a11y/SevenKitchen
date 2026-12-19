@@ -533,6 +533,7 @@
               :energy-density-kcal-per-kg="assessment?.energyDensityKcalPerKg ?? null"
               :working-targets="agentWorkingTargets"
               :catalog-mode="agentCatalogMode"
+              :agent-drawer-open="agentDrawerVisible"
               @switch-stage="handleSwitchStageByLifeStage"
               @copied-ingredients="handleCatalogIngredientsCopied"
               @copy-and-ai-adjust="handleCatalogCopyAndAiAdjust"
@@ -2192,9 +2193,6 @@ async function loadDraft(targetDraftId?: string) {
       }
     }
     draft.value = detail
-    if (detail?.series?.designMode === 'ORDER') {
-      agentDrawerVisible.value = true
-    }
     syncReferenceDog()
     const mappedItems = (detail.items ?? []).map((item) =>
       attachItemClientKey(item)
@@ -2835,7 +2833,6 @@ watch(
     hasAppliedInitialCatalogOpen = true
     if (!isOrderDesign.value) {
       rightInsightCollapsed.value = false
-      agentDrawerVisible.value = true
     }
   }
 )

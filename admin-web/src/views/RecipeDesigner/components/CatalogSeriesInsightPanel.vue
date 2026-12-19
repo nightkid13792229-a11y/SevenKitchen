@@ -328,10 +328,10 @@
               :loading="copyingFromStage === recommendedStage.lifeStage"
               :disabled="Boolean(copyingFromStage)"
               class="template-recommend-card__btn"
-              data-testid="copy-and-ai-adjust-btn"
-              @click="copyAndAiAdjustFromStage(recommendedStage)"
+              data-testid="copy-only-btn"
+              @click="copyIngredientsFromStage(recommendedStage)"
             >
-              ✦ 复制并让 AI 按本阶段微调
+              仅一键复制「{{ recommendedStageShortLabel }}」原料
             </el-button>
             <el-button
               size="small"
@@ -339,10 +339,10 @@
               :loading="copyingFromStage === recommendedStage.lifeStage"
               :disabled="Boolean(copyingFromStage)"
               class="template-recommend-card__btn"
-              data-testid="copy-only-btn"
-              @click="copyIngredientsFromStage(recommendedStage)"
+              data-testid="copy-and-ai-adjust-btn"
+              @click="copyAndAiAdjustFromStage(recommendedStage)"
             >
-              仅一键复制「{{ recommendedStageShortLabel }}」原料
+              ✦ 复制并让 AI 按本阶段微调
             </el-button>
           </div>
         </div>
@@ -723,6 +723,7 @@ const props = defineProps<{
   energyDensityKcalPerKg?: number | null
   workingTargets?: AgentPlanConstraint[] | null
   catalogMode?: 'ROUTINE' | 'SPECIAL' | null
+  agentDrawerOpen?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -1067,6 +1068,19 @@ async function copyIngredientsFromStage(
 }
 
 async function copyAndAiAdjustFromStage(sourceStage: CatalogSeriesInsightStage) {
+  try {
+    await ElMessageBox.confirm(
+      `将从「${sourceStage.label}」复制原料并立刻启动内置 AI 在后台修改本阶段草稿。确认启动内置 AI 微调吗？`,
+      '启动内置 AI 微调',
+      {
+        type: 'warning',
+        confirmButtonText: '确认启动',
+        cancelButtonText: '取消'
+      }
+    )
+  } catch {
+    return
+  }
   await copyIngredientsFromStage(sourceStage, { triggerAiAdjust: true })
 }
 
@@ -1099,6 +1113,7 @@ async function loadInsight() {
   loading.value = true
   try {
     const shouldFetchSession =
+      Boolean(props.agentDrawerOpen) &&
       Boolean(props.draftId) &&
       typeof recipeDesignerApi.getAgentSession === 'function' &&
       (props.workingTargets == null || props.catalogMode == null)
@@ -1233,7 +1248,21 @@ watch(
       Boolean(prev) &&
       ((nextTargets === null && prev?.[0] != null) ||
         (nextMode === null && prev?.[1] != null))
-    if (turnedNull && props.seriesId && props.draftId) {
+    if (turnedNull && props.agentDrawerOpen && props.seriesId && props.draftId) {
+      void loadInsight()
+    }
+  }
+)
+
+watch(
+  () => props.agentDrawerOpen,
+  (open) => {
+    if (
+      open &&
+      props.seriesId &&
+      props.draftId &&
+      (props.workingTargets == null || props.catalogMode == null)
+    ) {
       void loadInsight()
     }
   }

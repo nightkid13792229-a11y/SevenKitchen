@@ -402,7 +402,7 @@ async function handleCreateWithTaxonomy(
     if (targetDraftId) {
       markFreshCreatedSeries(card.id, card.name || name)
       await router.push(
-        `/recipe-designer/series/${encodeURIComponent(card.id)}/drafts/${encodeURIComponent(targetDraftId)}?autoOpenAgent=1`
+        `/recipe-designer/series/${encodeURIComponent(card.id)}/drafts/${encodeURIComponent(targetDraftId)}`
       )
     } else {
       ElMessage.success('食谱已创建，请在列表点开阶段进入设计')

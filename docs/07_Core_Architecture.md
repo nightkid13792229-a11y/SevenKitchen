@@ -119,7 +119,7 @@ AI 只能用知识库里的内容，不凭模型记忆补营养/医学结论。
 | 定时任务 | `application/scheduler` | 订单、补剂、财务等定时任务要幂等 |
 | 文件/图片 | COS/CDN、`sensitive-media` | 上传走统一媒体接口；不要把密钥写进代码 |
 | 打印 | `label`、JCING SDK | 打印模板/数据与业务解耦 |
-| AI | `ingredient-creation`、`recipe-agent`、`ai-cover` | 供应商/模型配置走后台；输出必须可审计 |
+| AI | `ingredient-creation`、`recipe-agent`、`ai-cover` | 供应商/模型配置走后台；输出必须可审计（注：`recipe-agent` 与 `ingredient-creation` 内置对话层已进入退场周期，保留其确定性引擎、校验门禁与官方受权 API，见 `2026-12-20-web-agent-slimming-design.md`） |
 
 ---
 

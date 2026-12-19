@@ -30,4 +30,4 @@
 - 技能目录只放 `SKILL.md`、`references/`、`assets/`、`scripts/` 等实际内容；
   不再放 Claude / Codex 专用的 `agents/openai.yaml` 之类元数据。
 - 技能内的相对路径以仓库根为基准写清楚，避免移动目录后失效。
-- `backend/skills/` 是后端业务运行时 AI 助手（食谱/原料 Agent）的知识技能，不属于开发工具技能，勿混淆。
+- **`backend/skills/` 是即将退场的后端内置 DeepSeek 对话 Agent 运行时提示词（见 `backend/skills/README.md` 与 `docs/superpowers/specs/2026-12-20-web-agent-slimming-design.md`），不属于外部 Agent 技能，严禁读取或将其规则套用于 Antigravity / Codex / OpenCode / DSH 任务。**

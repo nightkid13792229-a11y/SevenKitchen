@@ -20,8 +20,9 @@
 | [通知矩阵](notification-matrix.md) | 订阅消息/站内消息规则 |
 | [时区处理](TIMEZONE_HANDLING.md) | 时间口径 |
 | [补剂用量口径](supplement-amount-rules.md) | 补剂损耗/添加量规则 |
-| [补剂 AI 三步](superpowers/specs/2026-11-20-supplement-ai-three-steps-design.md) | 补剂线：定形态 / 比价 / 两张图建档 + 第 4 步落地的口径 |
-| [AI 添加原料 · 食材线](ai-ingredient-food-line.md) | 食材线六步、两页核验、写入即确认、采购价口径与已知限制 |
+| [补剂 AI 三步（历史设计）](superpowers/specs/2026-11-20-supplement-ai-three-steps-design.md) | 形态建议与比价已迁至 `.agents/skills/supplement-product-selection`，后台仅保留两张图识图与草稿建档 |
+| [AI 添加原料 · 食材线](ai-ingredient-food-line.md) | 食材线核验、写入即确认与采购价口径（正按 2026-12-20 方案向非对话直通官方 API 演进） |
+| [双内置 Agent 精简与解耦方案](superpowers/specs/2026-12-20-web-agent-slimming-design.md) | Web 端食谱设计/原料建档内置 Agent 三步退场与外部 Agent 官方 API 能力解耦 |
 | [原料批量替换](ingredient-batch-replace.md) | 后台批量替换行为 |
 | [员工端 UI 规范](员工端UI规范.md) | 员工端一页纸规范 |
 | [部署与 SSH](ops/deploy-and-ssh.md) | 生产部署、日志、回滚 |
@@ -58,5 +59,4 @@
 ## 4. 快速入口
 
 - 项目规则：[AGENTS.md](../AGENTS.md)
-- 文档分堆报告（历史）：[_archive/reports/DOC_TRIAGE_2026-11-03.md](_archive/reports/DOC_TRIAGE_2026-11-03.md)
-- 归档说明：[_archive/README.md](_archive/README.md)
+- 外部 Agent 技能索引：[.agents/skills/README.md](../.agents/skills/README.md)

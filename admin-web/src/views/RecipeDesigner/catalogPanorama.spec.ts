@@ -289,7 +289,7 @@ describe('Task 6: Panorama Matrix, Selection Basket & Dual-View UI', () => {
     expect(buildInitialCatalogTempName(['鳕鱼', '日常主食'])).toContain('鳕鱼')
   })
 
-  it('CatalogPanoramaView defaults to BOARD, emits sub-view-change, shows PUBLIC coverage pills, and creates series with ?autoOpenAgent=1', async () => {
+  it('CatalogPanoramaView defaults to BOARD, emits sub-view-change, shows PUBLIC coverage pills, and creates series without auto-opening AI drawer', async () => {
     const wrapper = mount(CatalogPanoramaView, {
       props: {
         designMode: 'CATALOG',
@@ -325,7 +325,7 @@ describe('Task 6: Panorama Matrix, Selection Basket & Dual-View UI', () => {
     await ckdTile.trigger('click')
     expect(wrapper.text()).toContain('将启用特殊营养约束')
 
-    // Click primary CTA "按这个定位新建通用食谱" -> calls createSeries with taxonomyNodeIds and routes to ?autoOpenAgent=1
+    // Click primary CTA "按这个定位新建通用食谱" -> calls createSeries with taxonomyNodeIds and routes without ?autoOpenAgent=1
     const createBtn = wrapper.find('[data-testid="create-with-taxonomy-btn"]')
     await createBtn.trigger('click')
     await flushPromises()
@@ -338,7 +338,7 @@ describe('Task 6: Panorama Matrix, Selection Basket & Dual-View UI', () => {
     const firstCreateArg = (mockCreateSeries.mock.calls as any[][])[0]?.[0]
     expect(Array.from(String(firstCreateArg?.name ?? '')).length).toBeLessThanOrEqual(12)
     expect(mockPush).toHaveBeenCalledWith(
-      '/recipe-designer/series/new-series-1/drafts/new-draft-1?autoOpenAgent=1'
+      '/recipe-designer/series/new-series-1/drafts/new-draft-1'
     )
 
     // "只看空白（无已上架）" keeps DRAFT-only tile (火鸡, publishedCount=0, draftCount=1) and hides PUBLIC tile (鸭肉)

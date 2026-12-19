@@ -16,6 +16,7 @@
 | `sevenkitchen-refactor` | SevenKitchen 模块重构纪律 |
 | `recipe-editor-content-fill` | SevenKitchen 后台食谱编辑页按草稿补齐内容 |
 | `supplement-product-selection` | 补剂选品：查本地知识库定形态 + iHerb 中国站比价 |
+| `sf-express-shipping` | 平板顺丰存根核对、选券与电脑端官方接口发货 |
 
 已移除：
 

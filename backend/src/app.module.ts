@@ -159,6 +159,7 @@ import { ShippingFulfillmentService } from './application/shipping/shipping-fulf
 import { WechatShippingUploadService } from './application/shipping/wechat-shipping-upload.service';
 import { ShippingNotificationService } from './application/shipping/shipping-notification.service';
 import { OrderShipmentService } from './application/shipping/order-shipment.service';
+import { ShippingAssistantService } from './application/shipping/shipping-assistant.service';
 import { InMemoryShippingTemplateRepository } from './infrastructure/repositories/in-memory-shipping-template.repository';
 import { PrismaShippingTemplateRepository } from './infrastructure/repositories/prisma-shipping-template.repository';
 import { SHIPPING_TEMPLATE_REPOSITORY } from './application/shipping/shipping.service.tokens';
@@ -348,6 +349,10 @@ import { SupplementsController } from './interfaces/controllers/supplements.cont
 import { SupplementOrdersController } from './interfaces/controllers/supplement-orders.controller';
 import { SupplementAftersalesController } from './interfaces/controllers/supplement-aftersales.controller';
 import { OrderCenterController } from './interfaces/controllers/order-center.controller';
+import {
+  AdminShippingAssistantController,
+  ShippingAssistantWecomController,
+} from './interfaces/controllers/shipping-assistant.controller';
 import { SupplementDashboardController } from './interfaces/controllers/supplement-dashboard.controller';
 import { IngredientSuggestionsController } from './interfaces/controllers/ingredient-suggestions.controller';
 import { NutritionCalculationController } from './interfaces/controllers/nutrition-calculation.controller';
@@ -552,6 +557,8 @@ validatePrismaConfig();
     SupplementOrdersController,
     SupplementAftersalesController,
     OrderCenterController,
+    ShippingAssistantWecomController,
+    AdminShippingAssistantController,
     SupplementDashboardController,
     IngredientSuggestionsController,
     NutritionCalculationController,
@@ -751,6 +758,7 @@ validatePrismaConfig();
     WechatShippingUploadService,
     ShippingNotificationService,
     OrderShipmentService,
+    ShippingAssistantService,
     {
       provide: PRODUCTION_BATCH_REPOSITORY,
       useFactory: (prismaService?: PrismaService) => {

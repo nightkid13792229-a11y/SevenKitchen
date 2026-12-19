@@ -29,7 +29,7 @@ export interface SettlementBadgeInfo {
 export interface ScheduleDisplayInfo {
   primary: string
   badge: string
-  urgency: 'overdue' | 'soon' | 'normal' | 'done'
+  urgency: 'overdue' | 'soon' | 'ready' | 'info' | 'normal' | 'done'
 }
 
 function pad2(n: number): string {
@@ -189,6 +189,48 @@ export function resolveScheduleDisplay(
     }
   }
 
+  if (row.type === 'FOOD' || row.type === 'SUPPLEMENT') {
+    const rawStatus = String(row.rawStatus || '').toUpperCase()
+    const isTerminal = ['SHIPPED', 'COMPLETED', 'CANCELLED'].includes(rawStatus)
+    if (!isTerminal && (row.expectedShippingDate || row.shippingReadiness)) {
+      const primary = row.expectedShippingDate
+        ? `预计发货 ${shortDate(row.expectedShippingDate)}`
+        : row.scheduledDate
+          ? `${row.type === 'FOOD' ? '生产日' : '分装日'} ${shortDate(row.scheduledDate)}`
+          : '待排期'
+
+      if (row.isShippingOverdue) {
+        const days = Number(row.shippingOverdueDays || 0)
+        return {
+          primary,
+          badge: row.needsPackingConfirm
+            ? `逾期${days > 0 ? ` ${days}天` : ''} · 待分装`
+            : `逾期${days > 0 ? ` ${days}天` : ''}`,
+          urgency: 'overdue',
+        }
+      }
+      if (row.shippingReadiness === 'READY_TODAY') {
+        return row.needsPackingConfirm
+          ? { primary, badge: '今日待分装', urgency: 'soon' }
+          : { primary, badge: '今日可发', urgency: 'ready' }
+      }
+      if (row.shippingReadiness === 'BLOCKED') {
+        return {
+          primary,
+          badge: row.shippingBlockReason || '需处理',
+          urgency: row.shippingBlockReason?.includes('缺口') ? 'soon' : 'overdue',
+        }
+      }
+      if (row.shippingReadiness === 'UPCOMING') {
+        return {
+          primary,
+          badge: row.shippingBlockReason || '',
+          urgency: row.shippingBlockReason?.includes('冷冻') ? 'info' : 'normal',
+        }
+      }
+    }
+  }
+
   if (row.type === 'FOOD') {
     if (row.scheduledDate) {
       return {
@@ -240,7 +282,10 @@ export function buildKpiCards(
         key: 'FOOD_TO_SHIP',
         label: '待发货',
         count: c?.food.toShip ?? 0,
-        sub: '急冻待发 + 试吃装现货',
+        sub:
+          c?.food.todayReadyToShip != null
+            ? `其中今日可发 ${c.food.todayReadyToShip} 单（急冻 + 试吃）`
+            : '急冻待发 + 试吃装现货',
         tone: 'warning',
       },
       {
@@ -295,7 +340,10 @@ export function buildKpiCards(
         key: 'SUPPLEMENT_TO_SHIP',
         label: '待发货',
         count: c?.supplement.toShip ?? 0,
-        sub: '已付款可直接打标签发快递',
+        sub:
+          c?.supplement.todayReadyToShip != null
+            ? `其中今日可发 ${c.supplement.todayReadyToShip} 单`
+            : '已付款可直接打标签发快递',
         tone: 'warning',
       },
       {
@@ -341,7 +389,10 @@ export function buildKpiCards(
       key: 'ALL_TO_SHIP',
       label: '待发货',
       count: c?.all.toShip ?? 0,
-      sub: `鲜食 ${c?.all.foodToShip ?? 0} · 补剂 ${c?.all.supplementToShip ?? 0}`,
+      sub:
+        c?.all.todayReadyToShip != null
+          ? `鲜食 ${c?.all.foodToShip ?? 0} · 补剂 ${c?.all.supplementToShip ?? 0}（今日可发 ${c.all.todayReadyToShip}）`
+          : `鲜食 ${c?.all.foodToShip ?? 0} · 补剂 ${c?.all.supplementToShip ?? 0}`,
       tone: 'warning',
     },
     {
@@ -401,6 +452,7 @@ export function parseOrderCenterQuery(routeQuery: LocationQuery): {
       aftersale: String(routeQuery.aftersale || '') === '1',
       gift: type === 'CUSTOM_RECIPE' && String(routeQuery.gift || '') === '1',
       hideInternal: String(routeQuery.hideInternal || '') === '1',
+      readyToShipToday: String(routeQuery.readyToShipToday || '') === '1',
       selfUseScope,
       sortBy,
       todoFilter: (String(routeQuery.todoFilter || '').trim() || undefined) as
@@ -432,6 +484,7 @@ export function serializeOrderCenterQuery(
   if (query.keyword?.trim()) out.keyword = query.keyword.trim()
   if (query.aftersale) out.aftersale = '1'
   if (query.hideInternal) out.hideInternal = '1'
+  if (query.readyToShipToday) out.readyToShipToday = '1'
   if (query.selfUseScope && query.selfUseScope !== 'ALL') {
     out.selfUseScope = query.selfUseScope
   }

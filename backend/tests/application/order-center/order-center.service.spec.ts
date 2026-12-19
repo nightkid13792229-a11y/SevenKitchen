@@ -211,9 +211,10 @@ describe('OrderCenterService', () => {
     });
 
     await service.list({ type: 'FOOD', status: 'PENDING', pageSize: 20 });
-    expect(
-      prisma.order.findMany.mock.lastCall?.[0].where.AND[0].status,
-    ).toEqual({
+    const listPendingCall = [...prisma.order.findMany.mock.calls]
+      .reverse()
+      .find((c: any[]) => Array.isArray(c[0]?.where?.AND));
+    expect(listPendingCall?.[0].where.AND[0].status).toEqual({
       in: [],
     });
   });

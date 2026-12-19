@@ -5465,6 +5465,8 @@ model TastingRecipeBagLedger {
   recipeId         String                       @map("recipe_id")
   /// 正数=入库/释放回可用，负数=锁定/扣减
   delta            Int                          @map("delta")
+  /// 实际进入可用现货池的袋数（仅 PRODUCTION_IN 记录；直补排队缺口单不计入；老记录为 null 按已冻满处理）
+  availableDelta   Int?                         @map("available_delta")
   reason           TastingRecipeBagLedgerReason @map("reason")
   orderId          String?                      @map("order_id")
   productionUnitId String?                      @map("production_unit_id")
@@ -6709,4 +6711,64 @@ model WaybillReceiptRecord {
   @@index([createdAt])
   @@index([createdBy, createdAt])
   @@map("waybill_receipt_record")
+}
+
+/// 企业微信「七号厨房发货助手」双向安全收件箱（2026-12-20）
+model ShippingAssistantInboxMessage {
+  id             String    @id @default(uuid()) @map("id")
+  wecomMsgId     String    @unique @map("wecom_msg_id") @db.VarChar(128)
+  fromUserId     String    @map("from_user_id") @db.VarChar(128)
+  msgType        String    @default("text") @map("msg_type") @db.VarChar(32)
+  content        String    @map("content")
+  rawXml         String?   @map("raw_xml")
+  dailyDateKey   String    @map("daily_date_key") @db.VarChar(10)
+  status         String    @default("PENDING") @map("status") @db.VarChar(24)
+  conversationId String?   @map("conversation_id") @db.VarChar(128)
+  replySummary   String?   @map("reply_summary")
+  errorMessage   String?   @map("error_message")
+  receivedAt     DateTime  @default(now()) @map("received_at")
+  expiresAt      DateTime  @map("expires_at")
+  handledAt      DateTime? @map("handled_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, receivedAt])
+  @@index([dailyDateKey, status])
+  @@map("shipping_assistant_inbox_message")
+}
+
+/// 每日自动发货待批复批次快照（2026-12-20）
+model ShippingAssistantBatch {
+  id               String    @id @default(uuid()) @map("id")
+  batchNo          String    @unique @map("batch_no") @db.VarChar(40)
+  dateKey          String    @map("date_key") @db.VarChar(10)
+  status           String    @default("PENDING_CONFIRM") @map("status") @db.VarChar(32)
+  planSnapshot     Json      @map("plan_snapshot")
+  excludedOrderIds String[]  @default([]) @map("excluded_order_ids")
+  expiresAt        DateTime  @map("expires_at")
+  approvedAt       DateTime? @map("approved_at")
+  approvedBy       String?   @map("approved_by") @db.VarChar(128)
+  inboxMessageId   String?   @map("inbox_message_id") @db.VarChar(64)
+  note             String?   @map("note")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@index([dateKey, status])
+  @@index([createdAt])
+  @@map("shipping_assistant_batch")
+}
+
+/// 本机发货助手在线心跳与跨消息执行互斥锁（2026-12-20）
+model ShippingAssistantWorkerHeartbeat {
+  id                  String    @id @default("singleton") @map("id") @db.VarChar(32)
+  workerId            String?   @map("worker_id") @db.VarChar(128)
+  hostName            String?   @map("host_name") @db.VarChar(128)
+  lastSeenAt          DateTime  @default(now()) @map("last_seen_at")
+  activeLockHolder    String?   @map("active_lock_holder") @db.VarChar(128)
+  activeLockMessageId String?   @map("active_lock_message_id") @db.VarChar(64)
+  activeLockUntil     DateTime? @map("active_lock_until")
+  activeRunReason     String?   @map("active_run_reason") @db.VarChar(200)
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  @@map("shipping_assistant_worker_heartbeat")
 }

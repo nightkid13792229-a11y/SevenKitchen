@@ -253,6 +253,14 @@ export class OrderCenterQueryDto {
   hideInternal?: boolean;
 
   @ApiPropertyOptional({
+    description: '只看今日可发（含逾期未发；不含自用单/无需发货/退款中/已全额退款/售后中）',
+  })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  readyToShipToday?: boolean;
+
+  @ApiPropertyOptional({
     enum: ['ALL', 'PAID_ONLY', 'SELF_USE_ONLY'],
     default: 'ALL',
     description: '自用单范围筛选：全部 / 仅付费单 / 仅自用单',

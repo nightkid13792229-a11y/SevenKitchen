@@ -173,6 +173,9 @@
         </div>
 
         <div class="control-checks">
+          <el-checkbox v-model="query.readyToShipToday" @change="handleImmediateSearch">
+            只看今日可发
+          </el-checkbox>
           <el-checkbox v-model="query.aftersale" @change="handleImmediateSearch">
             只看有售后
           </el-checkbox>
@@ -403,7 +406,15 @@
             <div v-if="resolveScheduleDisplay(row).badge" class="schedule-badge-line">
               <el-tag
                 size="small"
-                :type="resolveScheduleDisplay(row).urgency === 'overdue' ? 'danger' : 'warning'"
+                :type="
+                  resolveScheduleDisplay(row).urgency === 'overdue'
+                    ? 'danger'
+                    : resolveScheduleDisplay(row).urgency === 'ready'
+                      ? 'success'
+                      : resolveScheduleDisplay(row).urgency === 'info'
+                        ? 'info'
+                        : 'warning'
+                "
                 :effect="resolveScheduleDisplay(row).urgency === 'overdue' ? 'dark' : 'light'"
               >
                 {{ resolveScheduleDisplay(row).badge }}
@@ -764,6 +775,7 @@ async function load() {
       keyword: query.keyword?.trim() || undefined,
       gift: query.type === 'CUSTOM_RECIPE' ? query.gift || undefined : undefined,
       hideInternal: query.hideInternal || undefined,
+      readyToShipToday: query.readyToShipToday || undefined,
       selfUseScope:
         query.selfUseScope && query.selfUseScope !== 'ALL' ? query.selfUseScope : undefined,
       aftersale: query.aftersale || undefined,
@@ -871,6 +883,7 @@ function handleReset() {
   query.keyword = ''
   query.aftersale = false
   query.hideInternal = false
+  query.readyToShipToday = false
   query.selfUseScope = 'ALL'
   query.gift = false
   query.sortBy = 'created_desc'
@@ -901,6 +914,7 @@ async function handleExportCsv() {
       keyword: query.keyword?.trim() || undefined,
       gift: query.type === 'CUSTOM_RECIPE' ? query.gift || undefined : undefined,
       hideInternal: query.hideInternal || undefined,
+      readyToShipToday: query.readyToShipToday || undefined,
       selfUseScope:
         query.selfUseScope && query.selfUseScope !== 'ALL' ? query.selfUseScope : undefined,
       aftersale: query.aftersale || undefined,

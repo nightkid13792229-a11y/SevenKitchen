@@ -11,6 +11,8 @@
  */
 
 import { BadRequestException, Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import { getCurrentFreezeWindowStart } from '../../domain/shipping/shipping-readiness';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { TimezoneUtil } from '../../utils/timezone.util';
 import { TastingPackConfigService } from './tasting-pack-config.service';
@@ -79,10 +81,15 @@ export class TastingRecipeBagStockService
 
     if (shortfallRecipeIds.length === 0) {
       const today = TimezoneUtil.toShanghaiDateOnly(now);
-      const isShipsToday = TimezoneUtil.isBeforeCutoff(
-        now,
-        config.dailyCutoffTime,
-      );
+      const unfrozenMap = await this.getUnfrozenAvailableBagsMap(uniqueIds, now);
+      const hasUnfrozenSpotOnly = uniqueIds.some((recipeId) => {
+        const available = availableByRecipe.get(recipeId) ?? 0;
+        const unfrozen = unfrozenMap.get(recipeId) ?? 0;
+        return Math.max(0, available - unfrozen) < sets;
+      });
+      const isShipsToday =
+        !hasUnfrozenSpotOnly &&
+        TimezoneUtil.isBeforeCutoff(now, config.dailyCutoffTime);
       const shipDate = isShipsToday ? today : TimezoneUtil.addDays(today, 1);
       return {
         estimatedShippingDate: shipDate.toISOString().slice(0, 10),
@@ -269,61 +276,119 @@ export class TastingRecipeBagStockService
   }
 
   /**
-   * 订单发货时核销 reservedBags；若尚有未完工缺口则拦截发货。
+   * 统计本轮早 06:00 急冻窗口内新进入可用现货池、尚未冻满 1 天的 100g 试吃袋数量。
+   * 优先使用精确列 `availableDelta`；老数据为 null 时按已冻满处理（不误扣）。
+   */
+  async getUnfrozenAvailableBagsMap(
+    recipeIds: string[],
+    now: Date = new Date(),
+  ): Promise<Map<string, number>> {
+    const uniqueIds = Array.from(new Set(recipeIds.filter(Boolean)));
+    const result = new Map<string, number>();
+    if (uniqueIds.length === 0) return result;
+    const findMany: any = this.prisma.tastingRecipeBagLedger?.findMany;
+    if (typeof findMany !== 'function') return result;
+
+    const windowStart = getCurrentFreezeWindowStart(now);
+    const rows = await findMany.call(this.prisma.tastingRecipeBagLedger, {
+      where: {
+        recipeId: { in: uniqueIds },
+        reason: 'PRODUCTION_IN' as any,
+        createdAt: { gte: windowStart },
+      },
+      select: {
+        recipeId: true,
+        delta: true,
+        availableDelta: true,
+        createdAt: true,
+        reason: true,
+      },
+    });
+    for (const row of rows as any[]) {
+      if (row?.reason && row.reason !== 'PRODUCTION_IN') continue;
+      if (row?.createdAt && new Date(row.createdAt).getTime() < windowStart.getTime()) {
+        continue;
+      }
+      const unfrozenBags =
+        typeof row?.availableDelta === 'number'
+          ? Math.max(0, row.availableDelta)
+          : 0;
+      if (unfrozenBags > 0) {
+        result.set(row.recipeId, (result.get(row.recipeId) ?? 0) + unfrozenBags);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * 订单发货时核销 reservedBags（独立事务入口）；若尚有未完工缺口则拦截发货。
    */
   async consumeOnShipment(params: {
     orderId: string;
     operatorId?: string | null;
   }): Promise<{ shippedBags: number }> {
-    return this.prisma.$transaction(async (tx) => {
-      const allocations = await tx.tastingOrderBagAllocation.findMany({
-        where: { orderId: params.orderId },
+    return this.prisma.$transaction((tx) =>
+      this.consumeOnShipmentTx(tx, params),
+    );
+  }
+
+  /**
+   * 事务内核销 reservedBags：供一票发货与单笔发货共用，保证与包材扣减、订单状态更新同成同败。
+   */
+  async consumeOnShipmentTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      orderId: string;
+      operatorId?: string | null;
+    },
+  ): Promise<{ shippedBags: number }> {
+    const allocations = await tx.tastingOrderBagAllocation.findMany({
+      where: { orderId: params.orderId },
+    });
+
+    const unfulfilled = allocations.filter(
+      (alloc) => alloc.pendingProductionBags > 0,
+    );
+    if (unfulfilled.length > 0) {
+      throw new BadRequestException(
+        '该试吃装订单仍有缺口食谱正在制作中，完工入库后方可发货',
+      );
+    }
+
+    let shippedBags = 0;
+    for (const alloc of allocations) {
+      const count = Math.max(0, alloc.reservedFromStockBags);
+      if (count === 0) continue;
+
+      await tx.tastingRecipeBagStock.update({
+        where: { recipeId: alloc.recipeId },
+        data: {
+          reservedBags: { decrement: count },
+        },
       });
 
-      const unfulfilled = allocations.filter(
-        (alloc) => alloc.pendingProductionBags > 0,
-      );
-      if (unfulfilled.length > 0) {
-        throw new BadRequestException(
-          '该试吃装订单仍有缺口食谱正在制作中，完工入库后方可发货',
-        );
-      }
+      await tx.tastingRecipeBagLedger.create({
+        data: {
+          recipeId: alloc.recipeId,
+          delta: -count,
+          reason: 'ORDER_SHIP' as any,
+          orderId: params.orderId,
+          operatorId: params.operatorId ?? null,
+          note: `试吃装订单发货核销 ${count} 袋`,
+        },
+      });
 
-      let shippedBags = 0;
-      for (const alloc of allocations) {
-        const count = Math.max(0, alloc.reservedFromStockBags);
-        if (count === 0) continue;
+      await tx.tastingOrderBagAllocation.update({
+        where: { id: alloc.id },
+        data: {
+          reservedFromStockBags: 0,
+        },
+      });
 
-        await tx.tastingRecipeBagStock.update({
-          where: { recipeId: alloc.recipeId },
-          data: {
-            reservedBags: { decrement: count },
-          },
-        });
+      shippedBags += count;
+    }
 
-        await tx.tastingRecipeBagLedger.create({
-          data: {
-            recipeId: alloc.recipeId,
-            delta: -count,
-            reason: 'ORDER_SHIP' as any,
-            orderId: params.orderId,
-            operatorId: params.operatorId ?? null,
-            note: `试吃装订单发货核销 ${count} 袋`,
-          },
-        });
-
-        await tx.tastingOrderBagAllocation.update({
-          where: { id: alloc.id },
-          data: {
-            reservedFromStockBags: 0,
-          },
-        });
-
-        shippedBags += count;
-      }
-
-      return { shippedBags };
-    });
+    return { shippedBags };
   }
 
   /**
@@ -411,6 +476,7 @@ export class TastingRecipeBagStockService
         data: {
           recipeId: params.recipeId,
           delta: bags,
+          availableDelta: remaining,
           reason: 'PRODUCTION_IN' as any,
           productionUnitId: params.productionUnitId ?? null,
           operatorId: params.operatorId ?? null,

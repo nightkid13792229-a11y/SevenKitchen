@@ -81,6 +81,13 @@
          进选择态后才能勾单，平时点卡片照旧进详情，不打扰日常看单。 -->
     <view class="filter-row">
       <view class="filter-left">
+        <text
+          class="ready-today-toggle"
+          :class="{ active: onlyReadyToShipToday }"
+          @tap="toggleReadyToShipToday"
+        >
+          今日可发
+        </text>
         <text class="aftersale-toggle" :class="{ active: onlyAftersale }" @tap="toggleAftersale">
           只看售后
         </text>
@@ -195,11 +202,24 @@
           <text v-if="item.isGift" class="mini-tag gift">赠送</text>
           <text v-if="item.isSelfUse" class="mini-tag self-use">自用</text>
           <text
+            v-if="shippingBadgeFor(item)"
+            class="mini-tag"
+            :class="shippingBadgeFor(item)!.className"
+          >
+            {{ shippingBadgeFor(item)!.label }}
+          </text>
+          <text
             v-if="item.subtypeLabel && item.type === 'FOOD' && item.subtypeLabel !== '试吃装'"
             class="mini-tag subtype"
           >
             {{ item.subtypeLabel }}
           </text>
+        </view>
+
+        <!-- 未发货的鲜食/试吃/补剂补一行轻量预计发货日（2026-12-20） -->
+        <view v-if="showExpectedShipDate(item)" class="ship-eta-line">
+          <text class="ship-eta-label">预计发货</text>
+          <text class="ship-eta-val">{{ String(item.expectedShippingDate).slice(5, 10) }}</text>
         </view>
 
         <!-- 只保留「下单时间」（老板 2026-10-30）：生产日/分装日不再放到卡片上，
@@ -356,6 +376,13 @@ interface OrderCenterItem {
   packageSpecG: number | null
   /** 多组分装（优先）；空 = 老订单只存了单组规格 */
   packagePlan: Array<{ packageSpecG: number; packageCount: number }> | null
+  /** 统一预计可发货日（YYYY-MM-DD，2026-12-20） */
+  expectedShippingDate?: string | null
+  shippingReadiness?: 'READY_TODAY' | 'BLOCKED' | 'UPCOMING' | 'NOT_APPLICABLE'
+  shippingBlockReason?: string | null
+  isShippingOverdue?: boolean
+  shippingOverdueDays?: number
+  needsPackingConfirm?: boolean
 }
 
 const TYPE_META: Record<string, { label: string; className: string }> = {
@@ -445,6 +472,7 @@ const type = ref('')
 const foodSubtype = ref<'' | 'REGULAR' | 'TASTING_PACK'>('')
 const status = ref('')
 const onlyAftersale = ref(false)
+const onlyReadyToShipToday = ref(false)
 type SelfUseScope = 'ALL' | 'PAID_ONLY' | 'SELF_USE_ONLY'
 const SELF_USE_SCOPE_OPTIONS: Array<{ label: string; value: SelfUseScope }> = [
   { label: '全部', value: 'ALL' },
@@ -545,6 +573,7 @@ async function load(reset = true) {
         status: status.value || undefined,
         keyword: searchKeyword.value.trim() || undefined,
         aftersale: onlyAftersale.value ? true : undefined,
+        readyToShipToday: onlyReadyToShipToday.value ? true : undefined,
         selfUseScope: selfUseScope.value !== 'ALL' ? selfUseScope.value : undefined,
         page: page.value,
         pageSize,
@@ -598,6 +627,51 @@ function toggleAftersale() {
   resetMergeSelection()
   onlyAftersale.value = !onlyAftersale.value
   load()
+}
+
+function toggleReadyToShipToday() {
+  resetMergeSelection()
+  onlyReadyToShipToday.value = !onlyReadyToShipToday.value
+  load()
+}
+
+function showExpectedShipDate(item: OrderCenterItem) {
+  if (item.type === 'CUSTOM_RECIPE') return false
+  if (!item.expectedShippingDate) return false
+  return !['SHIPPED', 'COMPLETED', 'CANCELLED'].includes(
+    String(item.rawStatus || '').toUpperCase(),
+  )
+}
+
+function shippingBadgeFor(
+  item: OrderCenterItem,
+): { label: string; className: string } | null {
+  if (item.type === 'CUSTOM_RECIPE') return null
+  if (['SHIPPED', 'COMPLETED', 'CANCELLED'].includes(String(item.rawStatus || '').toUpperCase())) {
+    return null
+  }
+  if (item.isShippingOverdue) {
+    const days = Number(item.shippingOverdueDays || 0)
+    return {
+      label: days > 0 ? `逾期${days}天` : '逾期未发',
+      className: 'ship-overdue',
+    }
+  }
+  if (item.shippingReadiness === 'READY_TODAY') {
+    return item.needsPackingConfirm
+      ? { label: '今日待分装', className: 'ship-wait' }
+      : { label: '今日可发', className: 'ready-today' }
+  }
+  if (item.shippingReadiness === 'UPCOMING' && item.shippingBlockReason?.includes('6点')) {
+    return {
+      label: item.shippingBlockReason.includes('今早') ? '今早6点可发' : '明早6点可发',
+      className: 'ship-wait',
+    }
+  }
+  if (item.shippingReadiness === 'BLOCKED' && item.shippingBlockReason?.includes('缺口')) {
+    return { label: '缺口中', className: 'ship-wait' }
+  }
+  return null
 }
 
 function loadMore() {
@@ -963,6 +1037,8 @@ onShow(() => {
 .filter-left { display: flex; align-items: center; gap: 12rpx; min-width: 0; }
 .aftersale-toggle { padding: 14rpx 26rpx; border-radius: 26rpx; background: #fff; color: #909399; font-size: 23rpx; line-height: 1.2; border: 1rpx solid #e4e7ed; }
 .aftersale-toggle.active { background: #fdf6ec; color: #b88230; border-color: #f0d9b5; font-weight: 600; }
+.ready-today-toggle { padding: 14rpx 26rpx; border-radius: 26rpx; background: #fff; color: #2e7d4f; font-size: 23rpx; line-height: 1.2; border: 1rpx solid #c8e6c9; }
+.ready-today-toggle.active { background: #2e7d4f; color: #fff; border-color: #2e7d4f; font-weight: 600; }
 /* 合并发货开关：跟「只看售后」同尺寸，选中后变主色，跟底部操作条呼应 */
 .merge-toggle { padding: 14rpx 26rpx; border-radius: 26rpx; background: #fff; color: #2b5040; font-size: 23rpx; line-height: 1.2; border: 1rpx solid #c9dccf; }
 .merge-toggle.active { background: #1e3a2f; color: #fff; border-color: #1e3a2f; font-weight: 600; }
@@ -1012,6 +1088,12 @@ onShow(() => {
 .mini-tag.refund-pending { background: #fdf6ec; color: #b88230; }
 .mini-tag.gift { background: #eaf5ec; color: #2e7d4f; }
 .mini-tag.self-use { background: #ccfbf1; color: #0f766e; border: 1rpx solid #5eead4; }
+.mini-tag.ready-today { background: #eaf5ec; color: #2e7d4f; border: 1rpx solid #b7dfc0; font-weight: 600; }
+.mini-tag.ship-overdue { background: #fef0f0; color: #c4362f; border: 1rpx solid #f5c6c4; font-weight: 600; }
+.mini-tag.ship-wait { background: #fdf6ec; color: #b88230; border: 1rpx solid #f0d9b5; }
+.ship-eta-line { display: flex; align-items: center; gap: 10rpx; margin-top: 8rpx; font-size: 22rpx; color: #4f6458; }
+.ship-eta-label { padding: 2rpx 10rpx; border-radius: 6rpx; background: #f0f5f2; color: #2b5040; }
+.ship-eta-val { font-weight: 500; }
 .amount--self-use { color: #0f766e; font-size: 24rpx; }
 .self-use-scope-row { display: flex; align-items: center; gap: 12rpx; padding: 0 24rpx 14rpx; }
 .self-use-scope-pill { padding: 6rpx 18rpx; border-radius: 999rpx; font-size: 22rpx; color: #475569; background: #ffffff; border: 1rpx solid #dbe1ea; }

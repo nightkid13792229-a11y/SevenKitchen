@@ -453,4 +453,37 @@ describe('TastingRecipeBagStockService · 释放、完工自动入库唤醒与�
     });
     expect(adjusted.availableBags).toBe(15);
   });
+
+  it('★ 试吃袋入库记录 availableDelta，且智能发货日只扣减未冻满的现货增量（不误扣直补排队单）', async () => {
+    const prisma = buildInMemoryPrisma({
+      A: { availableBags: 2 },
+    });
+    const service = new TastingRecipeBagStockService(
+      prisma,
+      buildConfigService() as any,
+    );
+
+    // 新入库 10 袋（全部进入可用现货池，createdAt 在早 06:00 窗口内）
+    const now = new Date('2026-12-20T10:00:00+08:00');
+    await service.stockInFromProduction({ recipeId: 'A', bags: 10 });
+    const prodLedger = prisma._ledgers.find((l: any) => l.reason === 'PRODUCTION_IN');
+    expect(prodLedger.availableDelta).toBe(10);
+    prodLedger.createdAt = new Date('2026-12-20T09:00:00+08:00');
+
+    // total available = 12，unfrozen = 10，真正已冻满 = 2
+    const fit = await service.computeSmartShippingEstimate({
+      recipeIds: ['A'],
+      sets: 2,
+      now,
+    });
+    expect(fit.isShipsToday).toBe(true);
+
+    const needUnfrozen = await service.computeSmartShippingEstimate({
+      recipeIds: ['A'],
+      sets: 3,
+      now,
+    });
+    expect(needUnfrozen.isShipsToday).toBe(false);
+    expect(needUnfrozen.estimatedShippingDate).toBe('2026-12-21');
+  });
 });

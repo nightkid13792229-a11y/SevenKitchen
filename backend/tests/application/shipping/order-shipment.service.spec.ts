@@ -415,4 +415,83 @@ describe('OrderShipmentService', () => {
 
     expect(uploadForOrder).toHaveBeenCalledWith('order-1');
   });
+
+  it('★ 一票发货包含试吃装时，在同一事务内调用 consumeOnShipmentTx 核销试吃袋', async () => {
+    const consumeOnShipmentTx = jest.fn().mockResolvedValue({ shippedBags: 6 });
+    const serviceWithTasting = new OrderShipmentService(
+      prisma,
+      orderRepository as any,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { consumeOnShipmentTx } as any,
+    );
+
+    const tastingOrder = Order.fromPrismaData({
+      id: 'tasting-1',
+      customerId: 'customer-1',
+      status: OrderStatus.PAID,
+      type: OrderType.TASTING_PACK,
+      createdAt: new Date('2026-12-19T00:00:00.000Z'),
+      targetProductionDate: null,
+      originalTargetProductionDate: null,
+      amountProduct: 50,
+      amountShipping: 10,
+      amountTotal: 60,
+      totalAmount: 60,
+      pricingBreakdownSnapshot: null,
+      dogId: null,
+      addressId: 'address-1',
+      shippingAddressSnapshot: null,
+      trackingNumber: null,
+      carrierCode: null,
+      shippedAt: null,
+      completedAt: null,
+      cancelledAt: null,
+      cancellationReason: null,
+      cancelledBy: null,
+      paymentMethod: null,
+      transactionId: null,
+      paidAt: new Date('2026-12-19T01:00:00.000Z'),
+      paymentStatus: null,
+      aftersaleType: null,
+      freezingSince: null,
+      aftersaleSince: null,
+      aftersaleReason: null,
+      aftersalePhotos: [],
+      adminRemark: null,
+    });
+
+    orderRepository.findById.mockResolvedValue(tastingOrder);
+    prisma.orderItem.findMany.mockResolvedValue([
+      { orderId: 'tasting-1', packagePlan: null, packageSpecG: 100, packageCount: 6 },
+    ]);
+    prisma.orderShipment.findUnique.mockResolvedValue({
+      id: 'shipment-t1',
+      shippedAt: new Date('2026-12-20T00:00:00.000Z'),
+      note: null,
+      cancelledAt: null,
+      packages: [],
+      orders: [],
+    });
+
+    await serviceWithTasting.createShipment(
+      {
+        packages: [
+          pkg({
+            trackingNumber: 'SF_TASTING_1',
+            items: [{ orderId: 'tasting-1', specG: 100, bags: 6 }],
+          }),
+        ],
+      },
+      'admin-1',
+    );
+
+    expect(consumeOnShipmentTx).toHaveBeenCalledTimes(1);
+    expect(consumeOnShipmentTx).toHaveBeenCalledWith(tx, {
+      orderId: 'tasting-1',
+      operatorId: 'admin-1',
+    });
+  });
 });

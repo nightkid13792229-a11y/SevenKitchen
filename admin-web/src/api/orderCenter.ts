@@ -56,6 +56,7 @@ export interface OrderCenterTodoCounts {
     toShip: number
     foodToShip: number
     supplementToShip: number
+    todayReadyToShip?: number
     aftersale: number
     needsRefundReview: number
   }
@@ -63,6 +64,7 @@ export interface OrderCenterTodoCounts {
     paid: number
     producing: number
     toShip: number
+    todayReadyToShip?: number
     aftersale: number
     needsRefundReview: number
   }
@@ -76,6 +78,7 @@ export interface OrderCenterTodoCounts {
   }
   supplement: {
     toShip: number
+    todayReadyToShip?: number
     unpaid: number
     shipped: number
     aftersale: number
@@ -106,6 +109,8 @@ export interface OrderCenterQuery {
   gift?: boolean
   /** 隐藏内部测试单（排除非 CUSTOMER 账号，豁免正式内部自用单） */
   hideInternal?: boolean
+  /** 只看今日可发（含逾期未发；不含自用/无需发货/退款中/已全额退款/售后） */
+  readyToShipToday?: boolean
   /** 自用单筛选口径：ALL 全部 / PAID_ONLY 仅付费单 / SELF_USE_ONLY 仅自用单 */
   selfUseScope?: OrderCenterSelfUseScope
   /** 排序方式 */
@@ -179,6 +184,18 @@ export interface OrderCenterItem {
   supplementSummary?: string | null
   /** 补剂分装袋数 */
   bagCount?: number | null
+  /** 统一预计可发货日（YYYY-MM-DD） */
+  expectedShippingDate?: string | null
+  /** 统一发货就绪结论 */
+  shippingReadiness?: 'READY_TODAY' | 'BLOCKED' | 'UPCOMING' | 'NOT_APPLICABLE'
+  /** 未就绪或拦截原因 */
+  shippingBlockReason?: string | null
+  /** 是否逾期未发 */
+  isShippingOverdue?: boolean
+  /** 逾期天数 */
+  shippingOverdueDays?: number
+  /** 补剂是否仍待确认已分装 */
+  needsPackingConfirm?: boolean
 }
 
 export interface OrderCenterResponse {

@@ -239,4 +239,53 @@ describe('orderCenterHelpers', () => {
     expect(csv).toContain('FD202612090001')
     expect(csv).toContain('肉丸')
   })
+
+  it('统一发货就绪态展示：今日可发 / 逾期 / 冷冻中 / 今日待分装', () => {
+    const ready = resolveScheduleDisplay(
+      makeItem({
+        type: 'FOOD',
+        rawStatus: 'FREEZING',
+        expectedShippingDate: '2026-12-20',
+        shippingReadiness: 'READY_TODAY',
+        refundState: 'PARTIAL',
+      }),
+    )
+    expect(ready).toEqual({
+      primary: '预计发货 12-20',
+      badge: '今日可发',
+      urgency: 'ready',
+    })
+
+    const freezing = resolveScheduleDisplay(
+      makeItem({
+        type: 'FOOD',
+        rawStatus: 'FREEZING',
+        expectedShippingDate: '2026-12-21',
+        shippingReadiness: 'UPCOMING',
+        shippingBlockReason: '冷冻中 · 明早6点可发',
+      }),
+    )
+    expect(freezing).toEqual({
+      primary: '预计发货 12-21',
+      badge: '冷冻中 · 明早6点可发',
+      urgency: 'info',
+    })
+
+    const overdueSupp = resolveScheduleDisplay(
+      makeItem({
+        type: 'SUPPLEMENT',
+        rawStatus: 'PAID',
+        expectedShippingDate: '2026-12-18',
+        shippingReadiness: 'READY_TODAY',
+        isShippingOverdue: true,
+        shippingOverdueDays: 2,
+        needsPackingConfirm: true,
+      }),
+    )
+    expect(overdueSupp).toEqual({
+      primary: '预计发货 12-18',
+      badge: '逾期 2天 · 待分装',
+      urgency: 'overdue',
+    })
+  })
 })

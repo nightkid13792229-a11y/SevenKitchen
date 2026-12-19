@@ -19,11 +19,12 @@ import {
   Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { OrderStatus } from '../../domain/order';
+import { OrderStatus, OrderType } from '../../domain/order';
 import type { OrderRepository } from '../../domain/order/order.repository';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { PackagingConsumptionService } from '../inventory/packaging-consumption.service';
 import { ORDER_REPOSITORY } from '../order/order.service.tokens';
+import { TastingRecipeBagStockService } from '../tasting-pack/tasting-recipe-bag-stock.service';
 import { ShippingNotificationService } from './shipping-notification.service';
 import { WechatShippingUploadService } from './wechat-shipping-upload.service';
 import {
@@ -118,6 +119,9 @@ export class OrderShipmentService {
     /** 发货硬锁（2026-11-10）：小程序来的发货要求每个包裹的每个单号都验过存根 */
     @Optional()
     private readonly waybillReceiptGuard?: WaybillReceiptGuardService,
+    /** 一票发货内原子核销试吃装 100g 试吃袋库存（2026-12-20） */
+    @Optional()
+    private readonly tastingRecipeBagStockService?: TastingRecipeBagStockService,
   ) {}
 
   /**
@@ -372,6 +376,17 @@ export class OrderShipmentService {
           shipmentId,
           orderIds,
         });
+      }
+
+      if (this.tastingRecipeBagStockService) {
+        for (const order of orders as any[]) {
+          if (order.type === OrderType.TASTING_PACK) {
+            await this.tastingRecipeBagStockService.consumeOnShipmentTx(tx, {
+              orderId: order.id,
+              operatorId: actorId ?? null,
+            });
+          }
+        }
       }
 
       for (const order of orders as any[]) {

@@ -3,6 +3,12 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { TimezoneUtil } from '../../utils/timezone.util';
 import { getCustomRecipeOfflineRefundTotal } from '../../domain/custom-recipe/custom-recipe.refund';
+import {
+  evaluateFoodShippingReadiness,
+  evaluateSupplementShippingReadiness,
+  type ShippingReadiness,
+  type ShippingReadinessResult,
+} from '../../domain/shipping/shipping-readiness';
 
 export type OrderCenterType = 'FOOD' | 'CUSTOM_RECIPE' | 'SUPPLEMENT';
 export type UnifiedStatusGroup =
@@ -69,6 +75,7 @@ export interface OrderCenterTodoCounts {
     toShip: number;
     foodToShip: number;
     supplementToShip: number;
+    todayReadyToShip?: number;
     aftersale: number;
     needsRefundReview: number;
   };
@@ -76,6 +83,7 @@ export interface OrderCenterTodoCounts {
     paid: number;
     producing: number;
     toShip: number;
+    todayReadyToShip?: number;
     aftersale: number;
     needsRefundReview: number;
   };
@@ -89,6 +97,7 @@ export interface OrderCenterTodoCounts {
   };
   supplement: {
     toShip: number;
+    todayReadyToShip?: number;
     unpaid: number;
     shipped: number;
     aftersale: number;
@@ -121,6 +130,8 @@ export interface OrderCenterQuery {
   gift?: boolean;
   /** 隐藏内部测试单（排除非 CUSTOMER 账号，豁免真实自用单） */
   hideInternal?: boolean;
+  /** 只看今日可发（含逾期未发；不含自用/无需发货/退款中/已全额退款/售后） */
+  readyToShipToday?: boolean;
   /** 自用单筛选：全部 / 仅付费单 / 仅自用单 */
   selfUseScope?: OrderCenterSelfUseScope;
   /** 排序方式：默认下单时间倒序；可选排期/交付日紧急优先 */
@@ -246,6 +257,18 @@ export interface OrderCenterItem {
   supplementSummary?: string | null;
   /** 补剂分装袋数；其余类型为 null */
   bagCount?: number | null;
+  /** 统一预计可发货日（YYYY-MM-DD，鲜食/试吃装/补剂共用真源） */
+  expectedShippingDate?: string | null;
+  /** 统一发货就绪结论：READY_TODAY / BLOCKED / UPCOMING / NOT_APPLICABLE */
+  shippingReadiness?: ShippingReadiness;
+  /** 未就绪或拦截原因（中文短语） */
+  shippingBlockReason?: string | null;
+  /** 是否逾期未发 */
+  isShippingOverdue?: boolean;
+  /** 逾期天数 */
+  shippingOverdueDays?: number;
+  /** 补剂单是否仍需人工确认已分装 */
+  needsPackingConfirm?: boolean;
 }
 
 const GROUP_LABELS: Record<UnifiedStatusGroup, string> = {
@@ -438,9 +461,11 @@ export class OrderCenterService {
 
     const onlyGift = query.gift === true;
     const onlySelfUse = query.selfUseScope === 'SELF_USE_ONLY';
+    const onlyReadyToday = query.readyToShipToday === true;
     const wantType = (type: OrderCenterType) =>
       !query.type || query.type === type;
     const wantRows = (type: OrderCenterType) => {
+      if (onlyReadyToday && type === 'CUSTOM_RECIPE') return false;
       if (onlyGift && type !== 'CUSTOM_RECIPE') return false;
       if (onlySelfUse && type === 'SUPPLEMENT') return false;
       if (!wantType(type)) return false;
@@ -458,9 +483,32 @@ export class OrderCenterService {
     };
 
     // 列表实际查询条件（含 type / status / todoFilter / gift 等全部条件）
-    const activeFoodWhere = this.buildFoodWhere(query, ctx, true);
+    const baseFoodWhere = this.buildFoodWhere(query, ctx, true);
+    const activeFoodWhere: Prisma.OrderWhereInput = onlyReadyToday
+      ? {
+          AND: [
+            baseFoodWhere,
+            { isSelfUse: false, noShippingRequired: false },
+            {
+              OR: [
+                { status: 'FREEZING' },
+                { status: 'PAID', type: 'TASTING_PACK' },
+              ],
+            },
+          ],
+        }
+      : baseFoodWhere;
     const activeCustomWhere = this.buildCustomWhere(query, ctx, true);
-    const activeSupplementWhere = this.buildSupplementWhere(query, ctx, true);
+    const baseSupplementWhere = this.buildSupplementWhere(query, ctx, true);
+    const activeSupplementWhere: Prisma.SupplementOrderWhereInput =
+      onlyReadyToday
+        ? {
+            AND: [
+              baseSupplementWhere,
+              { status: { in: ['PAID', 'PACKING', 'PACKED'] } },
+            ],
+          }
+        : baseSupplementWhere;
 
     // 顶部分类 Tab 计数：不受当前选中类型 / 待办快筛影响，切换类型时其余分类保持真实数量不归零
     const tabQuery: OrderCenterQuery = {
@@ -473,13 +521,16 @@ export class OrderCenterService {
     const tabCustomWhere = this.buildCustomWhere(tabQuery, ctx, false);
     const tabSupplementWhere = this.buildSupplementWhere(tabQuery, ctx, false);
 
-    // 单类型 + 默认倒序时直接数据库分页，突破原 500 条硬上限；跨类型或按紧急度排序时放宽至 5000 条
+    // 单类型 + 默认倒序时直接数据库分页，突破原 500 条硬上限；跨类型 / 紧急度排序 / 今日可发精筛时拉取候选集后内存过滤分页
     const isSingleTypeCreatedSort =
-      Boolean(query.type) && sortBy === 'created_desc';
+      Boolean(query.type) && sortBy === 'created_desc' && !onlyReadyToday;
     const singleSkip = isSingleTypeCreatedSort ? (page - 1) * pageSize : 0;
     const singleTake = isSingleTypeCreatedSort
       ? pageSize
-      : Math.min(5000, sortBy === 'schedule_asc' ? 5000 : page * pageSize);
+      : Math.min(
+          5000,
+          sortBy === 'schedule_asc' || onlyReadyToday ? 5000 : page * pageSize,
+        );
 
     const [
       foodRows,
@@ -511,6 +562,9 @@ export class OrderCenterService {
               shippedAt: true,
               completedAt: true,
               targetProductionDate: true,
+              promisedShippingDate: true,
+              freezingSince: true,
+              noShippingRequired: true,
               shippingAddressSnapshot: true,
               dogId: true,
               dog: { select: { name: true } },
@@ -588,8 +642,8 @@ export class OrderCenterService {
               dogId: true,
               dogName: true,
               items: {
-                select: { name: true, packedAmount: true, unit: true },
-                take: 5,
+                select: { name: true, packedAmount: true, unit: true, packedAt: true },
+                take: 20,
               },
             },
             orderBy: { createdAt: 'desc' },
@@ -609,7 +663,11 @@ export class OrderCenterService {
       this.prisma.order.count({ where: tabFoodWhere }),
       this.prisma.customRecipeOrder.count({ where: tabCustomWhere }),
       this.prisma.supplementOrder.count({ where: tabSupplementWhere }),
-      this.computeTodoCounts(ctx),
+      this.computeTodoCounts({
+        ...ctx,
+        wantTodayFood: wantRows('FOOD'),
+        wantTodaySupp: wantRows('SUPPLEMENT'),
+      }),
     ]);
 
     const userIds = Array.from(
@@ -627,48 +685,37 @@ export class OrderCenterService {
       : [];
     const userMap = new Map(users.map((user) => [user.id, user]));
 
-    const [foodRefunds, customOfflineRefunds, supplementOfflineRefunds] =
-      await Promise.all([
-        foodRows.length
-          ? this.loadFoodRefundSummaries(
-              foodRows.map((row: any) => String(row.id)),
-            )
-          : Promise.resolve(new Map<string, OrderRefundSummary>()),
-        customRows.length
-          ? this.loadCustomOfflineRefundMap(
-              customRows.map((row: any) => String(row.id)),
-            )
-          : Promise.resolve(new Map<string, Array<{ amount: unknown }>>()),
-        supplementRows.length
-          ? this.loadSupplementOfflineRefundMap(
-              supplementRows.map((row: any) => String(row.id)),
-            )
-          : Promise.resolve(new Map<string, number>()),
-      ]);
+    const now = new Date();
+    const [
+      foodRefunds,
+      customOfflineRefunds,
+      supplementOfflineRefunds,
+      shippingEnrich,
+      supplementCutoffTime,
+    ] = await Promise.all([
+      foodRows.length
+        ? this.loadFoodRefundSummaries(
+            foodRows.map((row: any) => String(row.id)),
+          )
+        : Promise.resolve(new Map<string, OrderRefundSummary>()),
+      customRows.length
+        ? this.loadCustomOfflineRefundMap(
+            customRows.map((row: any) => String(row.id)),
+          )
+        : Promise.resolve(new Map<string, Array<{ amount: unknown }>>()),
+      supplementRows.length
+        ? this.loadSupplementOfflineRefundMap(
+            supplementRows.map((row: any) => String(row.id)),
+          )
+        : Promise.resolve(new Map<string, number>()),
+      this.loadShippingReadinessEnrichment(foodRows, supplementRows),
+      this.loadSupplementCutoffTime(),
+    ]);
 
-    const summary = await this.computeSummary(
-      {
-        wantFood: wantRows('FOOD'),
-        wantCustom: wantRows('CUSTOM_RECIPE'),
-        wantSupplement: wantRows('SUPPLEMENT'),
-        foodWhere: activeFoodWhere,
-        customWhere: activeCustomWhere,
-        supplementWhere: activeSupplementWhere,
-        foodRows,
-        customRows,
-        supplementRows,
-        foodTotal: activeFoodTotal,
-        customTotal: activeCustomTotal,
-        supplementTotal: activeSupplementTotal,
-        foodRefunds,
-        customOfflineRefunds,
-        supplementOfflineRefunds,
-      },
-      actor,
-    );
-
-    const mapped: OrderCenterItem[] = [
-      ...foodRows.map((row) => this.mapFood(row, userMap, foodRefunds)),
+    const mappedRaw: OrderCenterItem[] = [
+      ...foodRows.map((row) =>
+        this.mapFood(row, userMap, foodRefunds, shippingEnrich, now),
+      ),
       ...customRows.map((row) =>
         this.mapCustom(row, userMap, customOpenCaseMap, customOfflineRefunds),
       ),
@@ -678,9 +725,53 @@ export class OrderCenterService {
           userMap,
           supplementCaseIndex,
           supplementOfflineRefunds,
+          shippingEnrich,
+          supplementCutoffTime,
+          now,
         ),
       ),
     ];
+
+    const mapped = onlyReadyToday
+      ? mappedRaw.filter((item) => item.shippingReadiness === 'READY_TODAY')
+      : mappedRaw;
+
+    const readyFoodIds = onlyReadyToday
+      ? new Set(mapped.filter((i) => i.type === 'FOOD').map((i) => i.id))
+      : null;
+    const readySuppIds = onlyReadyToday
+      ? new Set(mapped.filter((i) => i.type === 'SUPPLEMENT').map((i) => i.id))
+      : null;
+
+    const filteredFoodRows = readyFoodIds
+      ? foodRows.filter((row: any) => readyFoodIds.has(String(row.id)))
+      : foodRows;
+    const filteredSuppRows = readySuppIds
+      ? supplementRows.filter((row: any) => readySuppIds.has(String(row.id)))
+      : supplementRows;
+
+    const summary = await this.computeSummary(
+      {
+        wantFood: wantRows('FOOD'),
+        wantCustom: wantRows('CUSTOM_RECIPE'),
+        wantSupplement: wantRows('SUPPLEMENT'),
+        foodWhere: activeFoodWhere,
+        customWhere: activeCustomWhere,
+        supplementWhere: activeSupplementWhere,
+        foodRows: filteredFoodRows,
+        customRows,
+        supplementRows: filteredSuppRows,
+        foodTotal: onlyReadyToday ? filteredFoodRows.length : activeFoodTotal,
+        customTotal: onlyReadyToday ? 0 : activeCustomTotal,
+        supplementTotal: onlyReadyToday
+          ? filteredSuppRows.length
+          : activeSupplementTotal,
+        foodRefunds,
+        customOfflineRefunds,
+        supplementOfflineRefunds,
+      },
+      actor,
+    );
 
     const sorted = this.sortItems(mapped, sortBy);
     const items = isSingleTypeCreatedSort
@@ -696,7 +787,9 @@ export class OrderCenterService {
       }
     }
 
-    const total = activeFoodTotal + activeCustomTotal + activeSupplementTotal;
+    const total = onlyReadyToday
+      ? mapped.length
+      : activeFoodTotal + activeCustomTotal + activeSupplementTotal;
 
     return {
       items,
@@ -851,12 +944,136 @@ export class OrderCenterService {
     return map;
   }
 
+  private async loadSupplementCutoffTime(): Promise<string> {
+    const findUnique = (this.prisma as any).supplementShopConfig?.findUnique;
+    if (typeof findUnique !== 'function') return '17:00';
+    try {
+      const cfg = await findUnique.call(
+        (this.prisma as any).supplementShopConfig,
+        { where: { id: 'singleton' }, select: { dailyCutoffTime: true } },
+      );
+      return String(cfg?.dailyCutoffTime || '17:00').trim() || '17:00';
+    } catch {
+      return '17:00';
+    }
+  }
+
+  private async loadShippingReadinessEnrichment(
+    foodRows: any[],
+    supplementRows: any[],
+  ): Promise<{
+    freezingFallbackMap: Map<string, Date>;
+    tastingPendingBagsMap: Map<string, number>;
+    supplementPackMap: Map<string, { total: number; unpacked: number }>;
+  }> {
+    const freezingFallbackMap = new Map<string, Date>();
+    const tastingPendingBagsMap = new Map<string, number>();
+    const supplementPackMap = new Map<
+      string,
+      { total: number; unpacked: number }
+    >();
+
+    const needFreezeFallbackIds = foodRows
+      .filter((r) => r.status === 'FREEZING' && !r.freezingSince)
+      .map((r) => String(r.id));
+    const tastingIds = foodRows
+      .filter((r) => r.type === 'TASTING_PACK')
+      .map((r) => String(r.id));
+    const activeSuppIds = supplementRows
+      .filter((r) => ['PAID', 'PACKING', 'PACKED'].includes(String(r.status)))
+      .map((r) => String(r.id));
+
+    const historyFn = (this.prisma as any).orderStatusHistory?.findMany;
+    const allocFn = (this.prisma as any).tastingOrderBagAllocation?.findMany;
+    const suppItemFn = (this.prisma as any).supplementOrderItem?.findMany;
+
+    const [historyRows, allocRows, suppItemRows] = await Promise.all([
+      needFreezeFallbackIds.length && typeof historyFn === 'function'
+        ? historyFn.call((this.prisma as any).orderStatusHistory, {
+            where: {
+              orderId: { in: needFreezeFallbackIds },
+              toStatus: 'FREEZING',
+            },
+            orderBy: { timestamp: 'asc' },
+            select: { orderId: true, timestamp: true },
+          })
+        : Promise.resolve([]),
+      tastingIds.length && typeof allocFn === 'function'
+        ? allocFn.call((this.prisma as any).tastingOrderBagAllocation, {
+            where: { orderId: { in: tastingIds } },
+            select: { orderId: true, pendingProductionBags: true },
+          })
+        : Promise.resolve([]),
+      activeSuppIds.length && typeof suppItemFn === 'function'
+        ? suppItemFn.call((this.prisma as any).supplementOrderItem, {
+            where: { orderId: { in: activeSuppIds } },
+            select: { orderId: true, packedAt: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    for (const h of (historyRows as any[]) || []) {
+      const oid = String(h.orderId);
+      if (!freezingFallbackMap.has(oid) && h.timestamp) {
+        freezingFallbackMap.set(oid, new Date(h.timestamp));
+      }
+    }
+    for (const a of (allocRows as any[]) || []) {
+      const oid = String(a.orderId);
+      const pending = Math.max(0, Number(a.pendingProductionBags ?? 0));
+      tastingPendingBagsMap.set(
+        oid,
+        (tastingPendingBagsMap.get(oid) ?? 0) + pending,
+      );
+    }
+    for (const it of (suppItemRows as any[]) || []) {
+      const oid = String(it.orderId);
+      const cur = supplementPackMap.get(oid) ?? { total: 0, unpacked: 0 };
+      cur.total += 1;
+      if (!it.packedAt) cur.unpacked += 1;
+      supplementPackMap.set(oid, cur);
+    }
+
+    return { freezingFallbackMap, tastingPendingBagsMap, supplementPackMap };
+  }
+
   private mapFood(
     row: any,
     users: Map<string, any>,
     refunds: Map<string, OrderRefundSummary>,
+    shippingEnrich?: {
+      freezingFallbackMap: Map<string, Date>;
+      tastingPendingBagsMap: Map<string, number>;
+    },
+    now: Date = new Date(),
   ): OrderCenterItem {
     const group = this.foodGroup(row.status, row.shippedAt, row.type);
+    const refundSummary = refunds.get(String(row.id)) ?? NO_REFUND;
+    const resolvedRefund = this.resolveRefundState(
+      Number(row.amountTotal ?? 0),
+      refundSummary,
+    );
+    const needsRefundReview =
+      row.status === 'AFTERSALE' && row.aftersaleType === 'REFUND';
+    const shipping = evaluateFoodShippingReadiness(
+      {
+        type: row.type,
+        status: row.status,
+        isSelfUse: row.isSelfUse === true,
+        noShippingRequired: row.noShippingRequired === true,
+        needsRefundReview,
+        isRefundProcessing: resolvedRefund.refundPendingAmount > 0,
+        refundState: resolvedRefund.refundState,
+        targetProductionDate: row.targetProductionDate ?? null,
+        promisedShippingDate: row.promisedShippingDate ?? null,
+        freezingSince: row.freezingSince ?? null,
+        fallbackFreezingAt:
+          shippingEnrich?.freezingFallbackMap.get(String(row.id)) ?? null,
+        pendingProductionBags:
+          shippingEnrich?.tastingPendingBagsMap.get(String(row.id)) ?? 0,
+      },
+      now,
+    );
     const allItems = Array.isArray(row.items) ? row.items : [];
     const firstItem = allItems[0] ?? null;
     const snapshot = (firstItem?.recipeSnapshot ?? null) as any;
@@ -919,6 +1136,7 @@ export class OrderCenterService {
           }> | null) ?? null),
       paymentMethod: row.paymentMethod ?? null,
       isSelfUse: row.isSelfUse === true,
+      shipping,
     });
   }
 
@@ -1030,6 +1248,11 @@ export class OrderCenterService {
     users: Map<string, any>,
     caseIndex: Map<string, SupplementCaseBrief>,
     supplementOfflineRefunds?: Map<string, number>,
+    shippingEnrich?: {
+      supplementPackMap: Map<string, { total: number; unpacked: number }>;
+    },
+    cutoffTime = '17:00',
+    now: Date = new Date(),
   ): OrderCenterItem {
     const group = this.supplementGroup(row.status, row.shippedAt);
     const caseInfo = caseIndex.get(row.id);
@@ -1064,6 +1287,32 @@ export class OrderCenterService {
       ['PENDING', 'PROCESSING'].includes(
         String(row.refundStatus ?? '').toUpperCase(),
       );
+    const resolvedSuppRefund = this.resolveRefundState(
+      Number(row.amountTotal ?? 0),
+      {
+        settled: onlineSettled + offlineSettled,
+        pending: pendingRefund,
+      },
+    );
+    const packFromMap = shippingEnrich?.supplementPackMap.get(String(row.id));
+    const fallbackItemsTotal = suppItems.length;
+    const fallbackItemsUnpacked = suppItems.filter((it: any) => !it?.packedAt).length;
+    const shipping = evaluateSupplementShippingReadiness(
+      {
+        status: row.status,
+        hasOpenAftersale: caseOpen || row.status === 'AFTERSALE',
+        isRefundProcessing: hasPendingRefund,
+        refundState: resolvedSuppRefund.refundState,
+        packingDate: row.packingDate ?? null,
+        paidAt: row.paidAt ?? null,
+        cutoffTime,
+        totalItemCount: packFromMap ? packFromMap.total : fallbackItemsTotal,
+        unpackedItemCount: packFromMap
+          ? packFromMap.unpacked
+          : fallbackItemsUnpacked,
+      },
+      now,
+    );
     return this.baseItem({
       type: 'SUPPLEMENT',
       id: row.id,
@@ -1102,6 +1351,7 @@ export class OrderCenterService {
       paymentMethod: row.paymentMethod ?? null,
       supplementSummary,
       bagCount: row.bagCount ?? null,
+      shipping,
     });
   }
 
@@ -1143,6 +1393,7 @@ export class OrderCenterService {
     estimatedDeliveryDate?: string | null;
     supplementSummary?: string | null;
     bagCount?: number | null;
+    shipping?: ShippingReadinessResult;
   }): OrderCenterItem {
     const user = input.users.get(input.userId);
     const address = (input.row.shippingAddressSnapshot ?? {}) as Record<
@@ -1201,6 +1452,12 @@ export class OrderCenterService {
       estimatedDeliveryDate: input.estimatedDeliveryDate ?? null,
       supplementSummary: input.supplementSummary ?? null,
       bagCount: input.bagCount ?? null,
+      expectedShippingDate: input.shipping?.expectedShippingDate ?? null,
+      shippingReadiness: input.shipping?.shippingReadiness ?? 'NOT_APPLICABLE',
+      shippingBlockReason: input.shipping?.shippingBlockReason ?? null,
+      isShippingOverdue: input.shipping?.isShippingOverdue ?? false,
+      shippingOverdueDays: input.shipping?.shippingOverdueDays ?? 0,
+      needsPackingConfirm: input.shipping?.needsPackingConfirm ?? false,
     };
   }
 
@@ -1800,6 +2057,8 @@ export class OrderCenterService {
     supplementOpenAftersaleIds: string[];
     todayStart: Date;
     tomorrowEnd: Date;
+    wantTodayFood?: boolean;
+    wantTodaySupp?: boolean;
   }): Promise<OrderCenterTodoCounts> {
     const foodInternal: Prisma.OrderWhereInput = ctx.internalUserIds.length
       ? {
@@ -1954,6 +2213,11 @@ export class OrderCenterService {
 
     const customUrgent = customOverdue + customSoon;
     const customTodo = customPaid + customMaking;
+    const { foodTodayReady, suppTodayReady } =
+      await this.computeTodayReadyCounts(foodInternal, suppInternal, {
+        wantFood: ctx.wantTodayFood !== false,
+        wantSupp: ctx.wantTodaySupp !== false,
+      });
 
     return {
       all: {
@@ -1967,6 +2231,7 @@ export class OrderCenterService {
         toShip: foodToShip + suppToShip,
         foodToShip,
         supplementToShip: suppToShip,
+        todayReadyToShip: foodTodayReady + suppTodayReady,
         aftersale: foodAftersale + customAftersale + suppOpenAftersale,
         needsRefundReview: foodNeedsRefundReview,
       },
@@ -1974,6 +2239,7 @@ export class OrderCenterService {
         paid: foodPaid,
         producing: foodProducing,
         toShip: foodToShip,
+        todayReadyToShip: foodTodayReady,
         aftersale: foodAftersale,
         needsRefundReview: foodNeedsRefundReview,
       },
@@ -1987,11 +2253,152 @@ export class OrderCenterService {
       },
       supplement: {
         toShip: suppToShip,
+        todayReadyToShip: suppTodayReady,
         unpaid: suppUnpaid,
         shipped: suppShipped,
         aftersale: suppAllAftersale,
       },
     };
+  }
+
+  private async computeTodayReadyCounts(
+    foodInternal: Prisma.OrderWhereInput,
+    suppInternal: Prisma.SupplementOrderWhereInput,
+    opts: { wantFood: boolean; wantSupp: boolean } = {
+      wantFood: true,
+      wantSupp: true,
+    },
+  ): Promise<{ foodTodayReady: number; suppTodayReady: number }> {
+    const orderFindMany = this.prisma.order?.findMany;
+    const suppFindMany = this.prisma.supplementOrder?.findMany;
+    if (
+      (!opts.wantFood || typeof orderFindMany !== 'function') &&
+      (!opts.wantSupp || typeof suppFindMany !== 'function')
+    ) {
+      return { foodTodayReady: 0, suppTodayReady: 0 };
+    }
+    const now = new Date();
+    const [candFood, candSupp, cutoffTime] = await Promise.all([
+      opts.wantFood && typeof orderFindMany === 'function'
+        ? orderFindMany.call(this.prisma.order, {
+            where: {
+              ...foodInternal,
+              isSelfUse: false,
+              noShippingRequired: false,
+              OR: [
+                { status: 'FREEZING' },
+                { status: 'PAID', type: 'TASTING_PACK' },
+              ],
+            },
+            select: {
+              id: true,
+              type: true,
+              status: true,
+              amountTotal: true,
+              isSelfUse: true,
+              noShippingRequired: true,
+              aftersaleType: true,
+              targetProductionDate: true,
+              promisedShippingDate: true,
+              freezingSince: true,
+            },
+            take: 500,
+          })
+        : Promise.resolve([]),
+      opts.wantSupp && typeof suppFindMany === 'function'
+        ? suppFindMany.call(this.prisma.supplementOrder, {
+            where: {
+              ...suppInternal,
+              status: { in: ['PAID', 'PACKING', 'PACKED'] },
+            },
+            select: {
+              id: true,
+              status: true,
+              amountTotal: true,
+              refundAmount: true,
+              refundStatus: true,
+              packingDate: true,
+              paidAt: true,
+            },
+            take: 500,
+          })
+        : Promise.resolve([]),
+      this.loadSupplementCutoffTime(),
+    ]);
+
+    const foodIds = (candFood as any[]).map((r) => String(r.id));
+    const suppIds = (candSupp as any[]).map((r) => String(r.id));
+    const [foodRefunds, suppOffline, enrich] = await Promise.all([
+      foodIds.length
+        ? this.loadFoodRefundSummaries(foodIds)
+        : Promise.resolve(new Map<string, OrderRefundSummary>()),
+      suppIds.length
+        ? this.loadSupplementOfflineRefundMap(suppIds)
+        : Promise.resolve(new Map<string, number>()),
+      this.loadShippingReadinessEnrichment(candFood as any[], candSupp as any[]),
+    ]);
+
+    let foodTodayReady = 0;
+    for (const row of candFood as any[]) {
+      const ref = this.resolveRefundState(
+        Number(row.amountTotal ?? 0),
+        foodRefunds.get(String(row.id)) ?? NO_REFUND,
+      );
+      const res = evaluateFoodShippingReadiness(
+        {
+          type: row.type,
+          status: row.status,
+          isSelfUse: row.isSelfUse === true,
+          noShippingRequired: row.noShippingRequired === true,
+          isRefundProcessing: ref.refundPendingAmount > 0,
+          refundState: ref.refundState,
+          targetProductionDate: row.targetProductionDate ?? null,
+          promisedShippingDate: row.promisedShippingDate ?? null,
+          freezingSince: row.freezingSince ?? null,
+          fallbackFreezingAt:
+            enrich.freezingFallbackMap.get(String(row.id)) ?? null,
+          pendingProductionBags:
+            enrich.tastingPendingBagsMap.get(String(row.id)) ?? 0,
+        },
+        now,
+      );
+      if (res.shippingReadiness === 'READY_TODAY') foodTodayReady += 1;
+    }
+
+    let suppTodayReady = 0;
+    for (const row of candSupp as any[]) {
+      const onlineSettled =
+        String(row.refundStatus ?? '').toUpperCase() === 'SUCCESS'
+          ? Number(row.refundAmount ?? 0)
+          : 0;
+      const offlineSettled = suppOffline.get(String(row.id)) ?? 0;
+      const pending = ['PENDING', 'PROCESSING'].includes(
+        String(row.refundStatus ?? '').toUpperCase(),
+      )
+        ? Math.abs(Number(row.refundAmount ?? 0))
+        : 0;
+      const ref = this.resolveRefundState(Number(row.amountTotal ?? 0), {
+        settled: onlineSettled + offlineSettled,
+        pending,
+      });
+      const pack = enrich.supplementPackMap.get(String(row.id));
+      const res = evaluateSupplementShippingReadiness(
+        {
+          status: row.status,
+          isRefundProcessing: pending > 0,
+          refundState: ref.refundState,
+          packingDate: row.packingDate ?? null,
+          paidAt: row.paidAt ?? null,
+          cutoffTime,
+          totalItemCount: pack?.total ?? 0,
+          unpackedItemCount: pack?.unpacked ?? 0,
+        },
+        now,
+      );
+      if (res.shippingReadiness === 'READY_TODAY') suppTodayReady += 1;
+    }
+
+    return { foodTodayReady, suppTodayReady };
   }
 
   private async computeSummary(

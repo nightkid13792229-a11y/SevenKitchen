@@ -1625,6 +1625,7 @@ model InventoryStocktakeLine {
   countedQuantityG  Float?             @map("counted_quantity_g")
   deltaG            Float?             @map("delta_g")
   countedAt         DateTime?          @map("counted_at")
+  confirmedAt       DateTime?          @map("confirmed_at")
   stocktake         InventoryStocktake @relation(fields: [stocktakeId], references: [id], onDelete: Cascade)
   ingredient        Ingredient         @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
   portions          InventoryStocktakePortion[]
@@ -1646,6 +1647,7 @@ model InventoryStocktakePortion {
   locationLabel    String?               @map("location_label") @db.VarChar(100)
   countedQuantityG Float?                @map("counted_quantity_g")
   countedAt        DateTime?             @map("counted_at")
+  confirmedAt      DateTime?             @map("confirmed_at")
   createdAt        DateTime              @default(now()) @map("created_at")
   line             InventoryStocktakeLine @relation(fields: [lineId], references: [id], onDelete: Cascade)
 

@@ -189,6 +189,9 @@ describe('InventoryService stocktake portions', () => {
     prisma.inventoryStocktakeLine.findMany.mockResolvedValue([
       { id: 'line-1', ingredientId: 'i1', expectedQuantityG: 1000 },
     ]);
+    prisma.inventoryLedgerEntry.groupBy.mockResolvedValue([
+      { ingredientId: 'i1', _sum: { deltaG: 1000 } },
+    ]);
     prisma.inventoryStocktakePortion.findMany
       // 第一次：查已有点（save 前）
       .mockResolvedValueOnce([
@@ -197,8 +200,8 @@ describe('InventoryService stocktake portions', () => {
       ])
       // 汇总时：两个点的实盘
       .mockResolvedValueOnce([
-        { countedQuantityG: 500 },
-        { countedQuantityG: 300 },
+        { countedQuantityG: 500, confirmedAt: null },
+        { countedQuantityG: 300, confirmedAt: null },
       ]);
 
     await service.saveStocktakeLines(
@@ -215,9 +218,11 @@ describe('InventoryService stocktake portions', () => {
     expect(prisma.inventoryStocktakeLine.update).toHaveBeenCalledWith({
       where: { id: 'line-1' },
       data: {
+        expectedQuantityG: 1000,
         countedQuantityG: 800,
         deltaG: -200,
         countedAt: expect.any(Date),
+        confirmedAt: null,
       },
     });
   });

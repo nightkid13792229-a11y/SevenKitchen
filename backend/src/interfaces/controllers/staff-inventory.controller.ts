@@ -277,10 +277,16 @@ export class StaffInventoryController {
     @Param('id') id: string,
     @Body()
     body: {
-      lines?: Array<{ ingredientId: string; countedQuantityG: number | null }>;
+      lines?: Array<{
+        ingredientId: string;
+        countedQuantityG: number | null;
+        confirmed?: boolean;
+      }>;
       portions?: Array<{
         id: string;
         countedQuantityG?: number | null;
+        locationLabel?: string | null;
+        confirmed?: boolean;
         remove?: boolean;
       }>;
       newPortions?: Array<{

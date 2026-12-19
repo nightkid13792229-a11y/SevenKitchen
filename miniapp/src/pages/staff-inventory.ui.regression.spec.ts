@@ -63,6 +63,9 @@ describe('staff inventory stocktake entry (C5)', () => {
     expect(page).toContain('还有待确认项');
     expect(page).toContain('confirmedPortions');
     expect(page).toContain('confirmedLines');
+    expect(page).toContain('confirmedAt');
+    expect(page).toContain('pendingConfirmPortions');
+    expect(page).toContain('pendingConfirmLines');
   });
 });
 

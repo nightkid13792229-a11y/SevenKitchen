@@ -93,6 +93,8 @@ export interface InventoryStocktakePortion {
   locationLabel: string | null;
   countedQuantityG: number | null;
   isCounted: boolean;
+  confirmedAt?: string | null;
+  isConfirmed?: boolean;
 }
 
 export interface InventoryStocktakeLineItem {
@@ -158,6 +160,8 @@ export interface StocktakeDraftItem {
     countedQuantityG: number | null;
     isCounted: boolean;
     countedAt?: string | null;
+    confirmedAt?: string | null;
+    isConfirmed?: boolean;
     portions?: InventoryStocktakePortion[];
   }>;
 }
@@ -238,11 +242,16 @@ export function getStocktake(id: string) {
 export function saveStocktakeLines(
   id: string,
   payload: {
-    lines?: Array<{ ingredientId: string; countedQuantityG: number | null }>;
+    lines?: Array<{
+      ingredientId: string;
+      countedQuantityG: number | null;
+      confirmed?: boolean;
+    }>;
     portions?: Array<{
       id: string;
       countedQuantityG?: number | null;
       locationLabel?: string | null;
+      confirmed?: boolean;
       remove?: boolean;
     }>;
     newPortions?: Array<{

@@ -124,6 +124,8 @@ export interface InventoryStocktakePortionDto {
   locationLabel: string | null;
   countedQuantityG: number | null;
   isCounted: boolean;
+  confirmedAt?: string | null;
+  isConfirmed?: boolean;
 }
 
 export interface InventoryStocktakeLineDto {
@@ -143,6 +145,8 @@ export interface InventoryStocktakeLineDto {
   deltaG: number | null;
   isCounted: boolean;
   countedAt: string | null;
+  confirmedAt?: string | null;
+  isConfirmed?: boolean;
   withinTolerance: boolean | null;
   /** 是否用于采购/生产 */
   procurementEnabled?: boolean;
@@ -163,6 +167,8 @@ export interface StocktakePortionDraft {
   countedQuantityG?: number | null;
   /** 位置/批次，可选；传了才更新 */
   locationLabel?: string | null;
+  /** 显式确认标记：true = 已点确认，false = 改回待确认，不传则保留原状态 */
+  confirmed?: boolean;
   remove?: boolean;
 }
 
@@ -1808,6 +1814,7 @@ export class InventoryService {
           lines?: Array<{
             ingredientId: string;
             countedQuantityG: number | null;
+            confirmed?: boolean;
           }>;
           portions?: StocktakePortionDraft[];
           newPortions?: StocktakeNewPortionDraft[];
@@ -1908,6 +1915,13 @@ export class InventoryService {
           countedQuantityG: counted,
           countedAt: counted === null ? null : now,
         };
+        if (counted === null) {
+          data.confirmedAt = null;
+        } else if (draft.confirmed === true) {
+          data.confirmedAt = now;
+        } else if (draft.confirmed === false) {
+          data.confirmedAt = null;
+        }
         if (draft.locationLabel !== undefined) {
           data.locationLabel = draft.locationLabel?.trim() || null;
         }
@@ -1950,6 +1964,14 @@ export class InventoryService {
         const counted = normalizeCounted(update.countedQuantityG);
         touchedLineIds.add(line.id);
         const liveExpected = liveBalanceMap.get(line.ingredientId) ?? 0;
+        const confirmedField: Record<string, any> = {};
+        if (counted === null) {
+          confirmedField.confirmedAt = null;
+        } else if ('confirmed' in update && update.confirmed === true) {
+          confirmedField.confirmedAt = now;
+        } else if ('confirmed' in update && update.confirmed === false) {
+          confirmedField.confirmedAt = null;
+        }
         await tx.inventoryStocktakeLine.update({
           where: { id: line.id },
           data: {
@@ -1962,6 +1984,7 @@ export class InventoryService {
                 ? null
                 : Number((counted - liveExpected).toFixed(3)),
             countedAt: counted === null ? null : now,
+            ...confirmedField,
           },
         });
       }
@@ -1970,7 +1993,7 @@ export class InventoryService {
       for (const lineId of touchedLineIds) {
         const portions = await tx.inventoryStocktakePortion.findMany({
           where: { lineId },
-          select: { countedQuantityG: true },
+          select: { countedQuantityG: true, confirmedAt: true },
         });
         if (portions.length === 0) continue;
         const line = lineById.get(lineId);
@@ -1978,6 +2001,9 @@ export class InventoryService {
         const filled = portions.filter(
           (portion) => portion.countedQuantityG !== null,
         );
+        const allConfirmed =
+          filled.length > 0 &&
+          filled.every((portion) => portion.confirmedAt != null);
         const counted =
           filled.length === 0
             ? null
@@ -2002,6 +2028,7 @@ export class InventoryService {
                 ? null
                 : Number((counted - liveExpected).toFixed(3)),
             countedAt: counted === null ? null : now,
+            confirmedAt: allConfirmed ? now : null,
           },
         });
       }
@@ -2370,6 +2397,8 @@ export class InventoryService {
         countedQuantityG: line.countedQuantityG,
         isCounted: line.isCounted,
         countedAt: line.countedAt,
+        confirmedAt: line.confirmedAt ?? null,
+        isConfirmed: Boolean(line.isConfirmed),
         portions: line.portions.map((portion) => ({
           id: portion.id,
           lineId: portion.lineId,
@@ -2380,6 +2409,8 @@ export class InventoryService {
           locationLabel: portion.locationLabel,
           countedQuantityG: portion.countedQuantityG,
           isCounted: portion.isCounted,
+          confirmedAt: portion.confirmedAt ?? null,
+          isConfirmed: Boolean(portion.isConfirmed),
         })),
       })),
     };
@@ -2563,6 +2594,8 @@ export class InventoryService {
         line.countedQuantityG !== null &&
         line.countedQuantityG !== undefined,
       countedAt: line.countedAt?.toISOString() ?? null,
+      confirmedAt: line.confirmedAt?.toISOString() ?? null,
+      isConfirmed: Boolean(line.confirmedAt),
       withinTolerance:
         line.countedQuantityG === null ||
         line.countedQuantityG === undefined
@@ -2584,6 +2617,8 @@ export class InventoryService {
         isCounted:
           portion.countedQuantityG !== null &&
           portion.countedQuantityG !== undefined,
+        confirmedAt: portion.confirmedAt?.toISOString() ?? null,
+        isConfirmed: Boolean(portion.confirmedAt),
       })),
     }));
 
@@ -2700,50 +2735,64 @@ export class InventoryService {
     let affectedRecipeNames: string[] = [];
 
     if (ingredient.type === 'SUPPLEMENT' && ingredient.procurementEnabled) {
-      const enabledGroupPeersCount = ingredient.equivalenceGroupId
-        ? await this.prisma.ingredient.count({
-            where: {
-              equivalenceGroupId: ingredient.equivalenceGroupId,
-              id: { not: ingredient.id },
-              procurementEnabled: true,
-            },
-          })
-        : 0;
-
-      if (enabledGroupPeersCount === 0) {
-        const items = await this.prisma.recipeItem.findMany({
-          where: {
-            ingredientId: ingredient.id,
-            recipe: { status: { in: ['PUBLIC', 'PRIVATE_CUSTOM'] as any } },
-          },
-          select: {
-            recipe: { select: { recipeId: true, name: true } },
-            supplementAlternatives: {
-              where: { isActive: true },
-              select: {
-                alternativeIngredient: {
-                  select: { procurementEnabled: true },
+      // 按生产实际用的「主补剂 + 可替代补剂」清单逐个食谱检查（包括作为替代品被引用的情况），
+      // 不再用「同等价组有其它成员开着」的近似判断。
+      const items = await this.prisma.recipeItem.findMany({
+        where: {
+          recipe: { status: { in: ['PUBLIC', 'PRIVATE_CUSTOM'] as any } },
+          OR: [
+            { ingredientId: ingredient.id },
+            {
+              supplementAlternatives: {
+                some: {
+                  alternativeIngredientId: ingredient.id,
+                  isActive: true,
                 },
               },
             },
+          ],
+        },
+        select: {
+          recipe: { select: { recipeId: true, name: true } },
+          ingredient: {
+            select: { id: true, procurementEnabled: true },
           },
-        });
+          supplementAlternatives: {
+            where: { isActive: true },
+            select: {
+              alternativeIngredient: {
+                select: { id: true, procurementEnabled: true },
+              },
+            },
+          },
+        },
+      });
 
-        const affectedByRecipeId = new Map<string, string>();
-        for (const item of items) {
-          const hasEnabledAlternative = (item.supplementAlternatives || []).some(
-            (alt) => alt.alternativeIngredient?.procurementEnabled === true,
-          );
-          if (!hasEnabledAlternative && item.recipe?.recipeId) {
-            affectedByRecipeId.set(item.recipe.recipeId, item.recipe.name);
-          }
-        }
-        affectedRecipeCount = affectedByRecipeId.size;
-        affectedRecipeNames = Array.from(affectedByRecipeId.values()).slice(
-          0,
-          3,
+      const affectedByRecipeId = new Map<string, string>();
+      for (const item of items) {
+        const primaryStillEnabled =
+          item.ingredient?.id !== ingredient.id &&
+          item.ingredient?.procurementEnabled === true;
+        const alternativeStillEnabled = (
+          item.supplementAlternatives || []
+        ).some(
+          (alt) =>
+            alt.alternativeIngredient?.id !== ingredient.id &&
+            alt.alternativeIngredient?.procurementEnabled === true,
         );
+        if (
+          !primaryStillEnabled &&
+          !alternativeStillEnabled &&
+          item.recipe?.recipeId
+        ) {
+          affectedByRecipeId.set(item.recipe.recipeId, item.recipe.name);
+        }
       }
+      affectedRecipeCount = affectedByRecipeId.size;
+      affectedRecipeNames = Array.from(affectedByRecipeId.values()).slice(
+        0,
+        3,
+      );
     }
 
     const balanceAgg = await this.prisma.inventoryLedgerEntry.aggregate({

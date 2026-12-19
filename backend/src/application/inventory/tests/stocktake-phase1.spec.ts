@@ -263,7 +263,64 @@ describe('InventoryService - Stage 1 stocktake enhancements', () => {
       expect(JSON.stringify(res)).not.toContain('500');
     });
 
-    it('requires confirmation when disabling the sole production supplement used by active recipes, then succeeds with confirmForce', async () => {
+    it('persists confirmedAt only when confirmed=true and clears it when confirmed=false', async () => {
+      const { service, prisma, tx } = makeInventoryService();
+      prisma.inventoryStocktake.findUnique.mockResolvedValue({
+        id: 'st-c',
+        status: 'DRAFT',
+        createdBy: 'u-1',
+      });
+      prisma.inventoryStocktakeLine.findMany.mockResolvedValue([
+        { id: 'line-c', ingredientId: 'ing-c', expectedQuantityG: 100 },
+      ]);
+      tx.inventoryLedgerEntry.groupBy.mockResolvedValue([
+        { ingredientId: 'ing-c', _sum: { deltaG: 100 } },
+      ]);
+      jest
+        .spyOn(service as any, 'getStocktakeById')
+        .mockResolvedValue({
+          id: 'st-c',
+          type: 'ROUTINE',
+          status: 'DRAFT',
+          note: null,
+          createdBy: 'u-1',
+          createdAt: '2026-12-19T00:00:00.000Z',
+          lineCount: 1,
+          lines: [],
+        });
+
+      await service.saveStocktakeLines(
+        'st-c',
+        { lines: [{ ingredientId: 'ing-c', countedQuantityG: 120, confirmed: false }] },
+        'u-1',
+      );
+      expect(tx.inventoryStocktakeLine.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: { id: 'line-c' },
+          data: expect.objectContaining({
+            countedQuantityG: 120,
+            confirmedAt: null,
+          }),
+        }),
+      );
+
+      await service.saveStocktakeLines(
+        'st-c',
+        { lines: [{ ingredientId: 'ing-c', countedQuantityG: 120, confirmed: true }] },
+        'u-1',
+      );
+      expect(tx.inventoryStocktakeLine.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: { id: 'line-c' },
+          data: expect.objectContaining({
+            countedQuantityG: 120,
+            confirmedAt: expect.any(Date),
+          }),
+        }),
+      );
+    });
+
+    it('requires confirmation when disabling the sole production supplement used by active recipes (primary or alternative), ignoring equivalence group peers, then succeeds with confirmForce', async () => {
       const { service, prisma } = makeInventoryService();
       prisma.ingredient.findUnique.mockResolvedValue({
         id: 'supp-sole',
@@ -276,15 +333,29 @@ describe('InventoryService - Stage 1 stocktake enhancements', () => {
         equivalenceGroupId: 'grp-iodine',
         equivalenceGroup: { id: 'grp-iodine', name: '碘补剂组' },
       });
-      prisma.ingredient.count.mockResolvedValue(0);
+      // Even if equivalence group has peers, recipes use supplementAlternatives explicitly!
+      prisma.ingredient.count.mockResolvedValue(1);
       prisma.recipeItem.findMany.mockResolvedValue([
         {
           recipe: { recipeId: 'r-1', name: '牛里脊餐' },
+          ingredient: { id: 'supp-sole', procurementEnabled: true },
           supplementAlternatives: [],
         },
         {
           recipe: { recipeId: 'r-2', name: '鸡胸肉餐' },
-          supplementAlternatives: [],
+          // Referenced as active alternative, while primary is disabled
+          ingredient: { id: 'supp-primary-off', procurementEnabled: false },
+          supplementAlternatives: [
+            { alternativeIngredient: { id: 'supp-sole', procurementEnabled: true } },
+          ],
+        },
+        {
+          recipe: { recipeId: 'r-3', name: '鸭胸肉餐' },
+          // Still covered by another enabled alternative
+          ingredient: { id: 'supp-sole', procurementEnabled: true },
+          supplementAlternatives: [
+            { alternativeIngredient: { id: 'supp-other-on', procurementEnabled: true } },
+          ],
         },
       ]);
       prisma.inventoryLedgerEntry.aggregate.mockResolvedValue({

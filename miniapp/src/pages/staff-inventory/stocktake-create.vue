@@ -285,6 +285,8 @@ type DraftLine = {
   equivalenceGroupId?: string | null;
   equivalenceGroupName?: string | null;
   countedQuantityG: number | null;
+  confirmedAt?: string | null;
+  isConfirmed?: boolean;
   portions: InventoryStocktakePortion[];
 };
 
@@ -331,6 +333,8 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 /** 只把改动过的点发上去，避免一次全量提交几百个明细点。 */
 const dirtyPortions = new Set<string>();
 const dirtyLines = new Set<string>();
+const pendingConfirmPortions = new Set<string>();
+const pendingConfirmLines = new Set<string>();
 /** 正在进行的保存；点“下一步”时先等它落地，避免核对到旧数据。 */
 let inFlight: Promise<boolean> | null = null;
 
@@ -495,6 +499,8 @@ const hydrate = (draft: StocktakeDraftItem) => {
     equivalenceGroupId: line.equivalenceGroupId ?? null,
     equivalenceGroupName: line.equivalenceGroupName ?? null,
     countedQuantityG: line.countedQuantityG,
+    confirmedAt: line.confirmedAt ?? null,
+    isConfirmed: Boolean(line.isConfirmed || line.confirmedAt),
     portions: line.portions || [],
   }));
 
@@ -506,7 +512,7 @@ const hydrate = (draft: StocktakeDraftItem) => {
     if (line.portions.length === 0) {
       nextLineValues[line.id] =
         line.countedQuantityG === null ? '' : String(line.countedQuantityG);
-      if (line.countedQuantityG !== null) {
+      if (line.countedQuantityG !== null && (line.confirmedAt || line.isConfirmed)) {
         nextConfirmedLines.add(line.id);
       }
       continue;
@@ -516,7 +522,10 @@ const hydrate = (draft: StocktakeDraftItem) => {
         portion.countedQuantityG === null
           ? ''
           : String(portion.countedQuantityG);
-      if (portion.countedQuantityG !== null) {
+      if (
+        portion.countedQuantityG !== null &&
+        (portion.confirmedAt || portion.isConfirmed)
+      ) {
         nextConfirmedPortions.add(portion.id);
       }
     }
@@ -526,6 +535,8 @@ const hydrate = (draft: StocktakeDraftItem) => {
   confirmedPortions.value = nextConfirmedPortions;
   confirmedLines.value = nextConfirmedLines;
   confirmingIds.value = new Set<string>();
+  pendingConfirmPortions.clear();
+  pendingConfirmLines.clear();
   dirtyPortions.clear();
   dirtyLines.clear();
 };
@@ -591,6 +602,10 @@ const buildPortionPayload = () =>
       return {
         id: portion.id,
         countedQuantityG: text === '' ? null : Number(text),
+        confirmed:
+          text !== '' && pendingConfirmPortions.has(portion.id)
+            ? true
+            : false,
       };
     }),
   );
@@ -603,6 +618,10 @@ const buildLinePayload = () =>
       return {
         ingredientId: line.ingredientId,
         countedQuantityG: text === '' ? null : Number(text),
+        confirmed:
+          text !== '' && pendingConfirmLines.has(line.id)
+            ? true
+            : false,
       };
     });
 
@@ -634,6 +653,8 @@ const saveNow = async (): Promise<boolean> => {
       });
       dirtyPortions.clear();
       dirtyLines.clear();
+      pendingConfirmPortions.clear();
+      pendingConfirmLines.clear();
       const now = new Date();
       savedAt.value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
       return true;
@@ -680,6 +701,7 @@ const onPortionInput = (portion: InventoryStocktakePortion, event: any) => {
     nextConfirmed.delete(portion.id);
     confirmedPortions.value = nextConfirmed;
   }
+  pendingConfirmPortions.delete(portion.id);
   dirtyPortions.add(portion.id);
   scheduleSave();
 };
@@ -694,6 +716,7 @@ const onLineInput = (line: DraftLine, event: any) => {
     nextConfirmed.delete(line.id);
     confirmedLines.value = nextConfirmed;
   }
+  pendingConfirmLines.delete(line.id);
   dirtyLines.add(line.id);
   scheduleSave();
 };
@@ -721,8 +744,13 @@ const confirmPortion = async (portion: InventoryStocktakePortion) => {
   nextBusy.add(portion.id);
   confirmingIds.value = nextBusy;
   try {
+    pendingConfirmPortions.add(portion.id);
+    dirtyPortions.add(portion.id);
     await flushSave();
-    if (dirtyPortions.has(portion.id)) return;
+    if (dirtyPortions.has(portion.id)) {
+      pendingConfirmPortions.delete(portion.id);
+      return;
+    }
     const nextConfirmed = new Set(confirmedPortions.value);
     nextConfirmed.add(portion.id);
     confirmedPortions.value = nextConfirmed;
@@ -751,8 +779,13 @@ const confirmLine = async (line: DraftLine) => {
   nextBusy.add(line.id);
   confirmingIds.value = nextBusy;
   try {
+    pendingConfirmLines.add(line.id);
+    dirtyLines.add(line.id);
     await flushSave();
-    if (dirtyLines.has(line.id)) return;
+    if (dirtyLines.has(line.id)) {
+      pendingConfirmLines.delete(line.id);
+      return;
+    }
     const nextConfirmed = new Set(confirmedLines.value);
     nextConfirmed.add(line.id);
     confirmedLines.value = nextConfirmed;

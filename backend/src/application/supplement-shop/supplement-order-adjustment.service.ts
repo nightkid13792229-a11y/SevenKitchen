@@ -490,11 +490,15 @@ export class SupplementOrderAdjustmentService {
             productModel: plan.after.productModel,
             physicalForm: plan.after.physicalForm as any,
             unit: plan.after.unit,
-            requestedAmount: plan.after.packedAmount!,
-            packedAmount: plan.after.packedAmount!,
+            requestedAmount: revertedToOriginal
+              ? baseOriginal.requestedAmount
+              : plan.after.packedAmount!,
+            packedAmount: revertedToOriginal
+              ? baseOriginal.packedAmount
+              : plan.after.packedAmount!,
             unitCost: plan.after.unitCost,
-            cost: plan.after.cost!,
-            price: plan.after.price!,
+            cost: revertedToOriginal ? baseOriginal.cost : plan.after.cost!,
+            price: revertedToOriginal ? baseOriginal.price : plan.after.price!,
             shelfLifeMonths: plan.after.shelfLifeMonths,
             storageCondition: plan.after.storageCondition,
             originalItemSnapshot: revertedToOriginal
@@ -657,6 +661,9 @@ export class SupplementOrderAdjustmentService {
     if (order.paymentMethod === 'WECHAT_PAY') {
       throw new BadRequestException('该订单为微信线上支付，请使用微信自动退差重试');
     }
+    if (order.priceDiffRefundStatus !== 'OFFLINE_PENDING') {
+      throw new BadRequestException('请等待订单发货后再登记线下调品退差');
+    }
 
     const method = dto.method || 'WECHAT';
     const allowedMethods = ['WECHAT', 'ALIPAY', 'BANK', 'CASH', 'OTHER'];
@@ -679,6 +686,18 @@ export class SupplementOrderAdjustmentService {
     const todayDateOnly = TimezoneUtil.toShanghaiDateOnly(now);
 
     await this.prisma.$transaction(async (tx) => {
+      // 原子 CAS 占位：防止双击并发写入两条重复的线下退款流水
+      const claimed = await tx.supplementOrder.updateMany({
+        where: { id: orderId, priceDiffRefundStatus: 'OFFLINE_PENDING' },
+        data: {
+          priceDiffRefundStatus: 'OFFLINE_DONE',
+          priceDiffRefundedAt: now,
+          priceDiffRefundError: null,
+        },
+      });
+      if (claimed.count !== 1) {
+        return;
+      }
       await tx.supplementOfflineRefund.create({
         data: {
           orderId,
@@ -688,14 +707,6 @@ export class SupplementOrderAdjustmentService {
           payerAccount,
           note: dto.note?.trim() || '补剂调整退差（线下退还）',
           createdById: adminId,
-        },
-      });
-      await tx.supplementOrder.update({
-        where: { id: orderId },
-        data: {
-          priceDiffRefundStatus: 'OFFLINE_DONE',
-          priceDiffRefundedAt: now,
-          priceDiffRefundError: null,
         },
       });
       await tx.supplementOrderEvent.create({

@@ -345,10 +345,17 @@ describe('补剂手动替换、调整说明与精准补打标签（2026-12-19）
     expect(labelsSource).toContain('已更换 · 待打')
   })
 
+  it('管理端详情页：有未保存调整时拦截打印/发货，返回详情自动刷新待补打状态', () => {
+    expect(detailSource).toContain('有未保存的补剂调整')
+    expect(detailSource).toContain('onShow(')
+    expect(detailSource).toContain("order.status === 'CANCELLED' && order.priceDiffRefundStatus === 'PENDING_SHIP'")
+  })
+
   it('顾客端补剂订单详情：展示 Seven爸爸审核调整说明、原下单对比与只退不补差价，不误标整单已退款', () => {
     expect(customerDetailSource).toContain('Seven爸爸已为您审核并调整补剂')
     expect(customerDetailSource).toContain('order.adjustmentNote')
     expect(customerDetailSource).toContain('调品退差')
+    expect(customerDetailSource).toContain('实际结算')
     expect(customerDetailSource).toContain('赛文的食堂承担（无需补款）')
   })
 })

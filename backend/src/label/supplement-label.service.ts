@@ -575,27 +575,77 @@ export class SupplementLabelService {
     ctx.restore();
   }
 
+  /**
+   * 词元感知 + 避头点换行（2026-12-20 审核优化）：
+   *   1. 英文词/数字+单位（如 2100g、Optimized、150g）作为一个整体不拆断（单 token 超宽时才按字符折）；
+   *   2. 避头标点（，。；：、)）,.;:·）绝不落在新行行首，避免出现「；内含干燥剂」或「，340g/罐」的孤立符号。
+   */
   private wrapTextByWidth(
     ctx: CanvasRenderingContext2D,
     text: string,
     maxWidth: number,
   ): string[] {
-    const chars = Array.from(text);
+    const NO_LINE_START = new Set([
+      '，', '。', '；', '：', '、', '）', '】', '》', '！', '？',
+      ',', '.', ';', ':', ')', ']', '!', '?', '·',
+    ]);
+    // 切分成原子词元：连续 ASCII 字母/数字/小数点/斜杠归为一体，其余逐字符
+    const rawTokens = text.match(/[A-Za-z0-9]+(?:[./-][A-Za-z0-9]+)*|./g) ?? [];
+    // 将行首禁忌标点附着到前一个词元，防止其独立落到下一行开头
+    const tokens: string[] = [];
+    for (const tok of rawTokens) {
+      if (NO_LINE_START.has(tok) && tokens.length > 0) {
+        tokens[tokens.length - 1] += tok;
+      } else {
+        tokens.push(tok);
+      }
+    }
+
     const lines: string[] = [];
     let currentLine = '';
 
-    chars.forEach((char) => {
-      const nextLine = currentLine + char;
-      if (currentLine && ctx.measureText(nextLine).width > maxWidth) {
-        lines.push(currentLine);
-        currentLine = char;
-      } else {
-        currentLine = nextLine;
+    for (const token of tokens) {
+      const candidate = currentLine + token;
+      if (!currentLine) {
+        if (ctx.measureText(token).width <= maxWidth) {
+          currentLine = token;
+        } else {
+          // 单个超长词元才降级逐字符折行
+          for (const ch of Array.from(token)) {
+            if (currentLine && ctx.measureText(currentLine + ch).width > maxWidth) {
+              lines.push(currentLine);
+              currentLine = ch;
+            } else {
+              currentLine += ch;
+            }
+          }
+        }
+        continue;
       }
-    });
+
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        currentLine = candidate;
+      } else {
+        lines.push(currentLine.trimEnd());
+        const trimmedTok = token.trimStart();
+        if (ctx.measureText(trimmedTok).width <= maxWidth) {
+          currentLine = trimmedTok;
+        } else {
+          currentLine = '';
+          for (const ch of Array.from(trimmedTok)) {
+            if (currentLine && ctx.measureText(currentLine + ch).width > maxWidth) {
+              lines.push(currentLine);
+              currentLine = ch;
+            } else {
+              currentLine += ch;
+            }
+          }
+        }
+      }
+    }
 
     if (currentLine) {
-      lines.push(currentLine);
+      lines.push(currentLine.trimEnd());
     }
 
     return lines.length > 0 ? lines : [''];

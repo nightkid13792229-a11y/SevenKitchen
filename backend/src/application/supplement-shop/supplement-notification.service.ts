@@ -233,14 +233,20 @@ export class SupplementNotificationService {
         const refundAmt = Number(order.priceDiffRefundAmount ?? 0);
         const subsidyAmt = Number(order.priceDiffSubsidyAmount ?? 0);
         const isOnlineWechat = order.paymentMethod === 'WECHAT_PAY';
+        const refundStatus = String(order.priceDiffRefundStatus || '').toUpperCase();
 
         if (refundAmt > 0) {
-          const refundSentence = isOnlineWechat
+          const wechatSubmitted =
+            isOnlineWechat &&
+            ['SUCCESS', 'PROCESSING', 'PENDING'].includes(refundStatus);
+          const refundSentence = wechatSubmitted
             ? `本次调整产生的差价 ¥${refundAmt.toFixed(2)} 已自动原路退回您的微信支付账户，请留意查收。`
-            : `本次调整产生的差价 ¥${refundAmt.toFixed(2)} 将由客服为您退还，请留意查收。`;
+            : isOnlineWechat
+              ? `本次调整产生的差价 ¥${refundAmt.toFixed(2)} 将尽快原路退回您的微信支付账户，请留意查收。`
+              : `本次调整产生的差价 ¥${refundAmt.toFixed(2)} 将由客服为您退还，请留意查收。`;
           return {
             category: 'SHIPPING',
-            title: '补剂订单已发货，差价已退回',
+            title: wechatSubmitted ? '补剂订单已发货，差价已退回' : '补剂订单已发货',
             body: `您的补剂订单 ${order.orderNo} 已发出（${carrierLabel}，单号 ${tracking}）。\n您的补剂订单经Seven爸爸审核，做出以下调整：\n${changeLines}\n${noteLine}${refundSentence}点击查看订单与最新补剂清单。`,
           };
         }

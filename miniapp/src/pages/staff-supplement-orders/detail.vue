@@ -266,9 +266,13 @@
         <text v-else class="note-empty">暂未录入调整说明（发货后将与调整明细一起通过站内信发送给顾客）</text>
       </view>
 
-      <!-- 调品差价与退差状态（仅管理员可见） -->
+      <!-- 调品差价与退差状态（仅管理员可见；已取消且尚未触发退差的订单不展示过期提示） -->
       <view
-        v-if="isAdminUser && ((order.priceDiffRefundAmount || 0) > 0 || (order.priceDiffSubsidyAmount || 0) > 0)"
+        v-if="
+          isAdminUser &&
+            ((order.priceDiffRefundAmount || 0) > 0 || (order.priceDiffSubsidyAmount || 0) > 0) &&
+            !(order.status === 'CANCELLED' && order.priceDiffRefundStatus === 'PENDING_SHIP')
+        "
         class="card"
       >
         <view class="section-head">
@@ -689,7 +693,7 @@ import AdminCancelOrderDrawer, {
 import AccountPicker from '../../components/finance/AccountPicker.vue'
 import { getLastAccount } from '../../utils/finance-account'
 import { updateSupplementShippingAddress } from '../../api/waybillReceipt'
-import { onLoad } from '@dcloudio/uni-app'
+import { onLoad, onShow } from '@dcloudio/uni-app'
 import {
   staffSupplementOrderApi,
   type StaffSupplementAdjustmentPreview,
@@ -1576,6 +1580,14 @@ async function submitResolve() {
 }
 
 function handleShip() {
+  if (hasDraftAdjustments.value) {
+    uni.showModal({
+      title: '有未保存的补剂调整',
+      content: '请先点击「确认保存调整」或「放弃修改」，再进行发货。',
+      showCancel: false,
+    })
+    return
+  }
   // 表单、存根核对、提交、微信同步都在共用抽屉里；这里只负责打开它
   shipVisible.value = true
 }
@@ -1650,6 +1662,14 @@ async function submitCancelOrder(payload: AdminCancelConfirmPayload) {
 }
 
 function goToLabels() {
+  if (hasDraftAdjustments.value) {
+    uni.showModal({
+      title: '有未保存的补剂调整',
+      content: '请先点击「确认保存调整」或「放弃修改」，再进入打印标签页，避免打出旧标签。',
+      showCancel: false,
+    })
+    return
+  }
   uni.navigateTo({ url: `/pages/staff-supplement-orders/labels?id=${orderId.value}` })
 }
 
@@ -1676,6 +1696,18 @@ onLoad((options) => {
       handleShip()
     }
   })
+})
+
+let detailFirstShow = true
+onShow(() => {
+  if (detailFirstShow) {
+    detailFirstShow = false
+    return
+  }
+  // 从标签打印页返回时自动刷新，消除已打印的「待补打」红/橙条幅（有未保存草稿时不覆盖）
+  if (orderId.value && !hasDraftAdjustments.value) {
+    void fetchOrder()
+  }
 })
 </script>
 

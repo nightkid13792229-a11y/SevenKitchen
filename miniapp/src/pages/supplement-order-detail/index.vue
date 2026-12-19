@@ -61,6 +61,13 @@
           <text>调品退差（{{ priceDiffHint }}）</text>
           <text>-¥{{ money(order.priceDiffRefundAmount) }}</text>
         </view>
+        <view
+          v-if="(order.priceDiffRefundAmount || 0) > 0 && order.adjustedAmountTotal !== null && order.adjustedAmountTotal !== undefined"
+          class="fee-line fee-line--settled"
+        >
+          <text>实际结算</text>
+          <text>¥{{ money(order.adjustedAmountTotal) }}</text>
+        </view>
         <view v-else-if="(order.priceDiffSubsidyAmount || 0) > 0" class="fee-line fee-line--subsidy">
           <text>调品差价</text>
           <text>赛文的食堂承担（无需补款）</text>
@@ -412,6 +419,7 @@ onUnload(() => uni.$off('address-selected', onAddressSelected))
 .item-orig { display: block; color: #a19b82; font-size: 21rpx; margin-top: 4rpx; }
 .fee-line { display: flex; justify-content: space-between; padding: 10rpx 0; font-size: 25rpx; color: #606266; }
 .fee-line--refund { color: #2b5040; font-weight: 600; }
+.fee-line--settled { color: #1e3a2f; font-weight: 700; font-size: 28rpx; }
 .fee-line--subsidy { color: #a97c33; font-weight: 500; }
 .fee-line.total { border-top: 1rpx solid #eee; margin-top: 8rpx; padding-top: 16rpx; font-size: 30rpx; font-weight: 600; color: #303133; }
 .info { display: flex; gap: 16rpx; padding: 8rpx 0; font-size: 26rpx; }

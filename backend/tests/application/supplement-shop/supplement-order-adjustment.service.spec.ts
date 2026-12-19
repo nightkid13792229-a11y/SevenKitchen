@@ -250,6 +250,35 @@ describe('SupplementOrderAdjustmentService（补剂手动替换 + 实时算价 +
       }),
     ).rejects.toThrow(BadRequestException);
   });
+
+  it('线下调品退差登记：发货前拒绝，且并发 CAS 占位防止双击重复记账', async () => {
+    const { service: preShipSvc } = createService({
+      status: 'PAID',
+      paymentMethod: 'OFFLINE_WECHAT',
+      priceDiffRefundAmount: 20,
+      priceDiffRefundStatus: 'PENDING_SHIP',
+    });
+    await expect(
+      preShipSvc.registerOfflinePriceDiffRefund('ord-1', { method: 'WECHAT' }, 'admin-1'),
+    ).rejects.toThrow('请等待订单发货后再登记线下调品退差');
+
+    const { service: postShipSvc, prisma } = createService({
+      status: 'SHIPPED',
+      paymentMethod: 'OFFLINE_WECHAT',
+      priceDiffRefundAmount: 20,
+      priceDiffRefundStatus: 'OFFLINE_PENDING',
+    });
+    const offlineCreate = jest.fn().mockResolvedValue({ id: 'off-1' });
+    prisma.supplementOfflineRefund = { create: offlineCreate };
+    prisma.supplementOrder.updateMany = jest
+      .fn()
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+
+    await postShipSvc.registerOfflinePriceDiffRefund('ord-1', { method: 'WECHAT' }, 'admin-1');
+    await postShipSvc.registerOfflinePriceDiffRefund('ord-1', { method: 'WECHAT' }, 'admin-1');
+    expect(offlineCreate).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('SupplementNotificationService（发货统一站内信终稿校验）', () => {
@@ -326,6 +355,32 @@ describe('SupplementNotificationService（发货统一站内信终稿校验）',
     expect(msg.body).toContain('差价 ¥15.50 已自动原路退回您的微信支付账户');
     expect(msg.body).not.toContain('工作日');
     expect(msg.body).not.toContain('查看物流');
+  });
+
+  it('微信自动退差失败时（FAILED）：站内信如实告知「将尽快原路退回」，绝不虚报已退回', async () => {
+    const msg = await runShipNotify({
+      adjustedAt: new Date(),
+      priceDiffRefundAmount: 15.5,
+      priceDiffRefundStatus: 'FAILED',
+      items: [
+        {
+          name: '鱼油小粒装',
+          brand: 'NOW',
+          productModel: '小粒',
+          packedAmount: 10,
+          unit: '粒',
+          adjustedAt: new Date(),
+          originalItemSnapshot: {
+            name: '鱼油大粒装',
+            packedAmount: 25,
+            unit: '粒',
+          },
+        },
+      ],
+    });
+    expect(msg.title).toBe('补剂订单已发货');
+    expect(msg.body).toContain('将尽快原路退回您的微信支付账户');
+    expect(msg.body).not.toContain('已自动原路退回');
   });
 
   it('经 Seven 爸爸审核调整但换更贵产品：写明差价由赛文的食堂承担，无需补款', async () => {

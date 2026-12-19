@@ -604,7 +604,11 @@ export class SupplementAftersaleService {
     }
     const order = await this.prisma.supplementOrder.findUnique({
       where: { id: orderId },
-      select: { amountTotal: true },
+      select: {
+        amountTotal: true,
+        priceDiffRefundAmount: true,
+        priceDiffRefundStatus: true,
+      },
     });
     if (!order) throw new NotFoundException('补剂订单不存在');
     const paid = Number(order.amountTotal);
@@ -617,7 +621,11 @@ export class SupplementAftersaleService {
         resolutionType: true,
       },
     });
-    let used = 0;
+    let used = ['PENDING', 'PROCESSING', 'SUCCESS', 'OFFLINE_DONE'].includes(
+      String(order.priceDiffRefundStatus || '').toUpperCase(),
+    )
+      ? Number(order.priceDiffRefundAmount ?? 0)
+      : 0;
     for (const item of cases) {
       const refundStatus = String(item.refundStatus || '').toUpperCase();
       const isRefund =

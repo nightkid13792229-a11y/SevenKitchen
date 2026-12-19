@@ -5637,6 +5637,7 @@ enum SupplementOrderEventType {
   RESHIPPED
   SCHEDULE_FAILED
   LABEL_PRINTED
+  ITEMS_ADJUSTED
 }
 
 /// 售后记录关联的订单类型（通用表，本轮只写补剂）
@@ -5757,6 +5758,30 @@ model SupplementOrder {
   /// 免费补发单回指的原单号
   reshipFromOrderNo         String?               @map("reship_from_order_no") @db.VarChar(32)
 
+  // ---- 补剂人工调整与发货后自动退差（2026-12-19）----
+  /// 管理员录入的补剂调整说明（展示给顾客、写入站内信）
+  adjustmentNote            String?               @map("adjustment_note") @db.VarChar(500)
+  /// 最近一次补剂人工调整时间（非空表示经人工审核调整过）
+  adjustedAt                DateTime?             @map("adjusted_at")
+  /// 最近一次调整人 ID
+  adjustedById              String?               @map("adjusted_by_id")
+  /// 调整后重算的应付总额（已付款订单保持 amountTotal 为原实付金额不动）
+  adjustedAmountTotal       Decimal?              @map("adjusted_amount_total") @db.Decimal(10, 2)
+  /// 应退给顾客的差价（只退不补；发货后自动退）
+  priceDiffRefundAmount     Decimal?              @map("price_diff_refund_amount") @db.Decimal(10, 2)
+  /// 换更贵补剂时本店承担的正差价（仅展示与统计，不向顾客补收）
+  priceDiffSubsidyAmount    Decimal?              @map("price_diff_subsidy_amount") @db.Decimal(10, 2)
+  /// 调品退差状态：PENDING_SHIP / PENDING / PROCESSING / SUCCESS / FAILED / OFFLINE_PENDING / OFFLINE_DONE
+  priceDiffRefundStatus     String?               @map("price_diff_refund_status") @db.VarChar(20)
+  /// 调品退差微信商户退款单号（独立于整单/售后 refundOutNo）
+  priceDiffRefundOutNo      String?               @unique @map("price_diff_refund_out_no") @db.VarChar(64)
+  /// 调品退差微信退款单号
+  priceDiffRefundId         String?               @map("price_diff_refund_id") @db.VarChar(64)
+  /// 调品退差完成时间
+  priceDiffRefundedAt       DateTime?             @map("price_diff_refunded_at")
+  /// 调品自动退差失败原因（支持详情页一键重试）
+  priceDiffRefundError      String?               @map("price_diff_refund_error") @db.VarChar(500)
+
   // ---- 发货 ----
   trackingNumber            String?               @map("tracking_number") @db.VarChar(64)
   carrierCode               String?               @map("carrier_code") @db.VarChar(40)
@@ -5822,6 +5847,10 @@ model SupplementOrderItem {
   sourceIngredientId String?               @map("source_ingredient_id")
   /// 目标/浓度/服务端算量/提交量/来源/组的快照（2026-10-26）
   dosageSnapshot    Json?                  @map("dosage_snapshot")
+  /// 首次被管理员替换前冻结的原始下单商品快照（用于展示变更对比与站内信）
+  originalItemSnapshot Json?               @map("original_item_snapshot")
+  /// 本行最近一次人工替换/调整时间（用于标签精准补打识别与顾客端展示）
+  adjustedAt        DateTime?              @map("adjusted_at")
 
   // ---- 下单时的商品快照 ----
   name              String                 @map("name") @db.VarChar(200)

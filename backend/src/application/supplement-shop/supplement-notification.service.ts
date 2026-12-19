@@ -20,6 +20,36 @@ export type SupplementNoticeType =
  * 站内消息一定写 CustomerMessage（分类 SHIPPING/AFTERSALE），
  * 订阅消息需要模板 ID + 用户授权；未配置/未授权只记日志，不影响主流程。
  */
+const CARRIER_NAME_MAP: Record<string, string> = {
+  SF: '顺丰速运',
+  YTO: '圆通速递',
+  ZTO: '中通快递',
+  STO: '申通快递',
+  YD: '韵达快递',
+  JD: '京东物流',
+  EMS: '中国邮政EMS',
+  YZPY: '邮政快递包裹',
+  JTSD: '极兔速递',
+  DBKD: '德邦快递',
+  DBL: '德邦快递',
+  HTKY: '百世快递',
+  ZJS: '宅急送',
+  SHUNFENG: '顺丰速运',
+};
+
+function resolveCarrierLabel(code: string | null | undefined): string {
+  const raw = String(code || '').trim();
+  if (!raw) return '快递';
+  return CARRIER_NAME_MAP[raw.toUpperCase()] || raw;
+}
+
+function formatAmountShort(value: number): string {
+  if (!Number.isFinite(value)) return '0';
+  return Number.isInteger(value)
+    ? String(value)
+    : String(Math.round(value * 100) / 100);
+}
+
 @Injectable()
 export class SupplementNotificationService {
   private readonly logger = new Logger(SupplementNotificationService.name);
@@ -83,6 +113,24 @@ export class SupplementNotificationService {
         trackingNumber: true,
         carrierCode: true,
         shippedAt: true,
+        paymentMethod: true,
+        adjustedAt: true,
+        adjustmentNote: true,
+        priceDiffRefundAmount: true,
+        priceDiffSubsidyAmount: true,
+        priceDiffRefundStatus: true,
+        items: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            name: true,
+            brand: true,
+            productModel: true,
+            packedAmount: true,
+            unit: true,
+            originalItemSnapshot: true,
+            adjustedAt: true,
+          },
+        },
       },
     });
     if (!order) return;
@@ -118,6 +166,21 @@ export class SupplementNotificationService {
       packingDate: Date | null;
       trackingNumber: string | null;
       carrierCode: string | null;
+      paymentMethod?: string | null;
+      adjustedAt?: Date | null;
+      adjustmentNote?: string | null;
+      priceDiffRefundAmount?: unknown;
+      priceDiffSubsidyAmount?: unknown;
+      priceDiffRefundStatus?: string | null;
+      items?: Array<{
+        name: string;
+        brand: string | null;
+        productModel: string | null;
+        packedAmount: number;
+        unit: string;
+        originalItemSnapshot: unknown;
+        adjustedAt: Date | null;
+      }>;
     },
     detail?: string,
   ): { category: string; title: string; body: string } {
@@ -137,14 +200,61 @@ export class SupplementNotificationService {
           title: '补剂分装日期已调整',
           body: `订单 ${order.orderNo} 的预计发货日期调整为 ${date ?? '待定'}，请留意后续发货通知。`,
         };
-      case 'SHIPPED':
+      case 'SHIPPED': {
+        const carrierLabel = resolveCarrierLabel(order.carrierCode);
+        const tracking = order.trackingNumber ?? '—';
+        const changedItems = (order.items ?? []).filter(
+          (item) => item.originalItemSnapshot && typeof item.originalItemSnapshot === 'object',
+        );
+        const hasAdjustment = Boolean(order.adjustedAt) || changedItems.length > 0;
+        if (!hasAdjustment) {
+          return {
+            category: 'SHIPPING',
+            title: '补剂订单已发货',
+            body: `您的补剂订单 ${order.orderNo} 已发出（${carrierLabel}，单号 ${tracking}）。点击查看订单详情，可复制单号查询快递进度。`,
+          };
+        }
+
+        const changeLines = changedItems
+          .map((item) => {
+            const orig = item.originalItemSnapshot as {
+              name?: string;
+              packedAmount?: number;
+              unit?: string;
+            };
+            const fromText = `${orig.name || '原补剂'}（每袋${formatAmountShort(Number(orig.packedAmount ?? 0))}${orig.unit || ''}）`;
+            const toText = `${item.name}（每袋${formatAmountShort(Number(item.packedAmount))}${item.unit}）`;
+            return `• ${fromText} → ${toText}`;
+          })
+          .join('\n');
+
+        const noteText = (order.adjustmentNote || '').trim();
+        const noteLine = noteText ? `调整说明：${noteText}\n` : '';
+        const refundAmt = Number(order.priceDiffRefundAmount ?? 0);
+        const subsidyAmt = Number(order.priceDiffSubsidyAmount ?? 0);
+        const isOnlineWechat = order.paymentMethod === 'WECHAT_PAY';
+
+        if (refundAmt > 0) {
+          const refundSentence = isOnlineWechat
+            ? `本次调整产生的差价 ¥${refundAmt.toFixed(2)} 已自动原路退回您的微信支付账户，请留意查收。`
+            : `本次调整产生的差价 ¥${refundAmt.toFixed(2)} 将由客服为您退还，请留意查收。`;
+          return {
+            category: 'SHIPPING',
+            title: '补剂订单已发货，差价已退回',
+            body: `您的补剂订单 ${order.orderNo} 已发出（${carrierLabel}，单号 ${tracking}）。\n您的补剂订单经Seven爸爸审核，做出以下调整：\n${changeLines}\n${noteLine}${refundSentence}点击查看订单与最新补剂清单。`,
+          };
+        }
+
+        const noRefundSentence =
+          subsidyAmt > 0
+            ? '本次调整产生的差价由赛文的食堂承担，您无需补款。'
+            : '订单金额不变。';
         return {
           category: 'SHIPPING',
           title: '补剂订单已发货',
-          body: `订单 ${order.orderNo} 已发货${
-            order.carrierCode ? `（${order.carrierCode}）` : ''
-          }，单号 ${order.trackingNumber ?? '—'}。点击查看详情。`,
+          body: `您的补剂订单 ${order.orderNo} 已发出（${carrierLabel}，单号 ${tracking}）。\n您的补剂订单经Seven爸爸审核，做出以下调整：\n${changeLines}\n${noteLine}${noRefundSentence}点击查看订单与最新补剂清单。`,
         };
+      }
       case 'AFTERSALE':
         return {
           category: 'AFTERSALE',

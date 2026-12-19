@@ -7,100 +7,80 @@ import type { SupplementLabel } from '../application/supplement-shop/supplement-
 /**
  * 补剂分装标签（40×60mm 竖版）图片渲染。
  *
- * 为什么不复用 LabelService：鲜食标签是 70×100mm 的另一套版式（食谱名 / 原料表 /
- * 营养成分 / 烹饪建议），两者的画布尺寸、字号、行距都是各自贴纸打样定死的。
- * 挤在同一个类里，改补剂版式就会碰到鲜食标签的既有行为，而鲜食标签正在产线上跑，
- * 所以这里独立实现、独立字号表，鲜食标签一个字节都不动。
+ * 2026-12-19 用户视角改版（老板确认）：
+ *   顶部：赛文的食堂（左加粗） / 预分装补剂（右）
+ *   ───
+ *   核心辨识区：补剂品名（最大加粗） / 黑底反白「每袋 XX」+ 多袋「第 X/Y 袋」 / 原品品牌规格
+ *   - - -
+ *   安全效期区：有效期至（加粗突出） / 分装日期 / 储存条件 / 订单号 / 关联食谱与饭量规格
+ *   ───
+ *   底部：分装小样与干燥剂安全提醒（严守底部 4mm 热敏防切边安全区）
  */
 
 // 打印机分辨率：与 label.service.ts 完全一致的换算（精臣 B3S，203dpi）。
-// 换算方式必须一致 —— 换一套取整规则会让同一张标签在驱动里被缩放。
 const DPI = 203;
 const MM_TO_PX = DPI / 25.4; // 1mm ≈ 7.9921px，取整后 1mm = 8px
 
-/**
- * 毫米转像素。
- * 注意：这是 label.service.ts 里同名函数的副本，不是懒，是不想为了共用而改动
- * 鲜食标签的文件（改了就有连带风险）。
- */
 function mmToPx(mm: number): number {
   return Math.round(mm * MM_TO_PX);
 }
 
-/**
- * 标签几何（毫米）。40×60mm 按 8px/mm 正好落在 320×480px。
- */
+/** 标签几何（毫米）。40×60mm 按 8px/mm 正好落在 320×480px。 */
 export const SUPPLEMENT_LABEL_LAYOUT = {
   canvas: { widthMm: 40, heightMm: 60 },
   margin: {
     leftMm: 2,
     rightMm: 2,
-    /**
-     * 底部安全区。热敏打印机贴纸边缘有 1~2mm 不可打印区，白边留少了，
-     * 最后一行安全提示会被切掉 —— 那行恰恰是最不能丢的，所以按 4mm 兜底。
-     */
+    /** 底部安全区 4mm：热敏打印机贴纸边缘不可打印区兜底 */
     bottomMm: 4,
   },
 } as const;
 
 export type SupplementLabelAlign = 'left' | 'center';
 
+export type SupplementLabelLineKind =
+  | 'header'
+  | 'text'
+  | 'badgeRow'
+  | 'keyValue'
+  | 'divider';
+
 /**
- * 标签上的一行（纯数据，不含任何绘制逻辑，方便单独断言文案）。
+ * 标签上的一行（纯数据，不含绘制逻辑，方便单测直接断言文案与结构）。
  */
 export interface SupplementLabelLine {
-  /** 要画的文字；分隔线的 text 留空 */
+  kind?: SupplementLabelLineKind;
+  /** 要画的文字；分隔线留空 */
   text: string;
+  /** header / keyValue / badgeRow 右侧辅助文字 */
+  rightText?: string;
   fontSizeMm: number;
   bold: boolean;
   align: SupplementLabelAlign;
-  /**
-   * 相对「上一个已画元素」的基线再往下走多少毫米（第一行＝距标签顶部）。
-   * 打样图上的行距不是字号的固定倍数（品名到用量近、日期到有效期也近），
-   * 逐行写死最贴近实物；改版式只需要动这几个数，渲染逻辑不用碰。
-   */
+  /** 相对上一个已画元素基线往下推进的毫米数 */
   advanceMm: number;
-  /** 分隔线：只画一条贯穿左右边距的横线 */
+  /** 最多占几行（超出自动缩字/截断） */
+  maxLines?: number;
+  /** 分隔线：贯穿左右边距的横线 */
   divider?: boolean;
+  /** 虚线分隔 */
+  dashed?: boolean;
 }
 
-/** 每行相对上一行的垂直推进量（mm），按 2026-11-02 美化版 9 行排布 */
-const LINE_ADVANCE_MM = {
-  brand: 5.0,
-  category: 5.8,
-  divider: 1.8,
-  packedDate: 4.8,
-  expiry: 5.0,
-  storage: 4.2,
-  storageValue: 4.8,
-  order: 4.6,
-  sourceName: 4.8,
-  amount: 4.8,
-  disclaimer: 4.6,
-} as const;
-
-/** 各处字号（mm 高度） */
 const FONT_SIZE_MM = {
-  brand: 2.6,
-  category: 3.8,
-  packedDate: 2.7,
-  expiry: 3.3,
-  storage: 2.2,
-  order: 2.4,
-  sourceName: 2.6,
-  amount: 2.7,
-  disclaimer: 2.0,
+  header: 2.1,
+  productName: 3.7,
+  amountBadge: 2.6,
+  bagTag: 2.0,
+  source: 1.95,
+  expiry: 2.7,
+  packedDate: 2.15,
+  info: 1.95,
+  disclaimer: 1.85,
 } as const;
 
 /**
- * 决定「这张标签上该出现哪几行文字」。
- *
- * 2026-11-02 老板定版（美化版），从上到下：
- *   赛文的食堂 / 预分装补剂 / ─── / 分装日期 / 有效期 /
- *   储存注意事项 / 订单编号 / 原品名称 / 分装量/袋 / ─── / 分装小样食用提醒
- *
- * 不再出现：品名大字、第几袋/共几袋、批号、原品品牌规格、
- * 用法、分装者。没提到的都不要。
+ * 决定「这张标签上该出现哪几行文字与版式」。
  */
 export function buildSupplementLabelLines(
   label: SupplementLabel,
@@ -109,145 +89,192 @@ export function buildSupplementLabelLines(
 ): SupplementLabelLine[] {
   const lines: SupplementLabelLine[] = [];
 
-  // 品牌：小字居中，作为最上面的抬头。
+  // 1. 顶部极简抬头：品牌（左加粗）+ 预分装补剂（右）；无品牌名时居中显示「预分装补剂」
   const brand = (brandName ?? '').trim();
   if (brand) {
     lines.push({
+      kind: 'header',
       text: brand,
-      fontSizeMm: FONT_SIZE_MM.brand,
-      bold: false,
+      rightText: '预分装补剂',
+      fontSizeMm: FONT_SIZE_MM.header,
+      bold: true,
+      align: 'left',
+      advanceMm: 4.1,
+      maxLines: 1,
+    });
+  } else {
+    lines.push({
+      kind: 'text',
+      text: '预分装补剂',
+      fontSizeMm: FONT_SIZE_MM.header,
+      bold: true,
       align: 'center',
-      advanceMm: LINE_ADVANCE_MM.brand,
+      advanceMm: 4.1,
+      maxLines: 1,
     });
   }
 
-  // 品类名：整张标签的主标题。
+  // 抬头细分隔线
   lines.push({
-    text: '预分装补剂',
-    fontSizeMm: FONT_SIZE_MM.category,
-    bold: true,
-    align: 'center',
-    advanceMm: LINE_ADVANCE_MM.category,
-  });
-
-  // 标题下的细分隔线，把「抬头」和「内容」分开。
-  lines.push({
+    kind: 'divider',
     text: '',
     fontSizeMm: 0,
     bold: false,
     align: 'left',
-    advanceMm: LINE_ADVANCE_MM.divider,
+    advanceMm: 1.6,
     divider: true,
   });
 
-  // 日期区：分装日期用常规字重，有效期加粗（最关键的安全信息）。
+  // 2. 核心视觉区：补剂品名（最大加粗，一眼辨识）
+  const productName = (label.productName ?? '').trim() || '补剂';
   lines.push({
-    text: `分装日期：${label.packedDate}`,
-    fontSizeMm: FONT_SIZE_MM.packedDate,
+    kind: 'text',
+    text: productName,
+    fontSizeMm: productName.length >= 7 ? 3.2 : FONT_SIZE_MM.productName,
+    bold: true,
+    align: 'left',
+    advanceMm: 4.7,
+    maxLines: 2,
+  });
+
+  // 3. 每袋分装量反白高亮块 + 多袋标号（第 X/Y 袋；单袋不显示）
+  const bagTotal = Math.max(1, Number(label.bagTotal || 1));
+  const bagIndex = Math.max(1, Number(label.bagIndex || 1));
+  lines.push({
+    kind: 'badgeRow',
+    text: `每袋 ${label.amountText}`,
+    rightText: bagTotal > 1 ? `第 ${bagIndex}/${bagTotal} 袋` : '',
+    fontSizeMm: FONT_SIZE_MM.amountBadge,
+    bold: true,
+    align: 'left',
+    advanceMm: 5.5,
+    maxLines: 1,
+  });
+
+  // 4. 原品品牌与规格（帮助顾客核对实物与审核替换后的产品）
+  const sourceProduct = (label.sourceProduct ?? '').trim();
+  if (sourceProduct) {
+    lines.push({
+      kind: 'text',
+      text: `原品：${sourceProduct}`,
+      fontSizeMm: FONT_SIZE_MM.source,
+      bold: false,
+      align: 'left',
+      advanceMm: 3.1,
+      maxLines: 2,
+    });
+  }
+
+  // 虚线分隔核心区与效期/溯源区
+  lines.push({
+    kind: 'divider',
+    text: '',
+    fontSizeMm: 0,
     bold: false,
     align: 'left',
-    advanceMm: LINE_ADVANCE_MM.packedDate,
+    advanceMm: 1.8,
+    divider: true,
+    dashed: true,
   });
+
+  // 5. 效期与分装日期（有效期至加粗置顶）
   lines.push({
-    text: `有效期：${label.expiryDate}`,
+    kind: 'keyValue',
+    text: '有效期至',
+    rightText: label.expiryDate || '—',
     fontSizeMm: FONT_SIZE_MM.expiry,
     bold: true,
     align: 'left',
-    advanceMm: LINE_ADVANCE_MM.expiry,
+    advanceMm: 3.9,
+    maxLines: 1,
   });
 
-  // 储存注意事项：字段名和内容分两行，避免在「阴凉干燥」中间断行。
   lines.push({
-    text: '储存注意事项：',
-    fontSizeMm: FONT_SIZE_MM.storage,
+    kind: 'keyValue',
+    text: '分装日期',
+    rightText: label.packedDate || '—',
+    fontSizeMm: FONT_SIZE_MM.packedDate,
     bold: false,
     align: 'left',
-    advanceMm: LINE_ADVANCE_MM.storage,
+    advanceMm: 3.4,
+    maxLines: 1,
   });
+
+  // 6. 储存条件（紧凑排布，不单独占标题行）
+  const storage = (label.storageCondition ?? '').trim();
+  if (storage) {
+    lines.push({
+      kind: 'text',
+      text: `储存：${storage}`,
+      fontSizeMm: FONT_SIZE_MM.info,
+      bold: false,
+      align: 'left',
+      advanceMm: 3.1,
+      maxLines: 2,
+    });
+  }
+
+  // 7. 订单编号
   lines.push({
-    text: label.storageCondition,
-    fontSizeMm: FONT_SIZE_MM.storage,
+    kind: 'text',
+    text: `订单：${orderNo}`,
+    fontSizeMm: FONT_SIZE_MM.info,
     bold: false,
     align: 'left',
-    advanceMm: LINE_ADVANCE_MM.storageValue,
+    advanceMm: 3.0,
+    maxLines: 1,
   });
 
-  // 订单编号
-  lines.push({
-    text: `订单编号：${orderNo}`,
-    fontSizeMm: FONT_SIZE_MM.order,
-    bold: false,
-    align: 'left',
-    advanceMm: LINE_ADVANCE_MM.order,
-  });
+  // 8. 关联食谱名称与饭量规格（2026-12-19 老板要求新增在订单号正下方）
+  const recipeSpec = (label.recipeSpecText ?? '').trim();
+  if (recipeSpec) {
+    lines.push({
+      kind: 'text',
+      text: `食谱：${recipeSpec}`,
+      fontSizeMm: FONT_SIZE_MM.info,
+      bold: false,
+      align: 'left',
+      advanceMm: 3.0,
+      maxLines: 2,
+    });
+  }
 
-  // 原品名称（具体补剂名）
+  // 底部安全声明分隔线
   lines.push({
-    text: `原品名称：${label.productName}`,
-    fontSizeMm: FONT_SIZE_MM.sourceName,
-    bold: false,
-    align: 'left',
-    advanceMm: LINE_ADVANCE_MM.sourceName,
-  });
-
-  // 2026-11-02 新增：分装量/袋。紧跟在原品名称下面。
-  lines.push({
-    text: `分装量/袋：${label.amountText}`,
-    fontSizeMm: FONT_SIZE_MM.amount,
-    bold: true,
-    align: 'left',
-    advanceMm: LINE_ADVANCE_MM.amount,
-  });
-
-  // 底部提示前的细线，把「产品信息」和「食用提醒」分开。
-  lines.push({
+    kind: 'divider',
     text: '',
     fontSizeMm: 0,
     bold: false,
     align: 'left',
-    advanceMm: LINE_ADVANCE_MM.divider,
+    advanceMm: 1.8,
     divider: true,
   });
 
-  // 分装小样食用提醒。文案偏长，渲染时按可用宽度自动换行。
+  // 9. 安全与干燥剂提醒
   const disclaimer = (label.disclaimer ?? '').trim();
   if (disclaimer) {
     lines.push({
+      kind: 'text',
       text: disclaimer,
       fontSizeMm: FONT_SIZE_MM.disclaimer,
       bold: false,
       align: 'left',
-      advanceMm: LINE_ADVANCE_MM.disclaimer,
+      advanceMm: 2.8,
+      maxLines: 3,
     });
   }
 
   return lines;
 }
 
-// 字体族名刻意与鲜食标签的 Chinese / Chinese-Bold 错开：
-// node-canvas 的 registerFont 是按 family 累积的，两个服务都用同一个名字时，
-// 后注册的字体会影响先注册的那套渲染结果（可能悄悄改变鲜食标签的字形）。
 const REGULAR_FONT_FAMILY = 'SupplementChinese';
 const BOLD_FONT_FAMILY = 'SupplementChinese-Bold';
-
-/**
- * 基线以下还会露出多少字高。中文方块字基本坐在基线上，但 g / p / y 这类字母
- * 会往下掉一截；不预留的话，「底部留 4mm」只是基线离底 4mm，实际字形只留了 3mm。
- */
 const DESCENT_RATIO = 0.25;
-
-/**
- * 换行出来的续行行距（相对于字号）。
- * 安全提示是整张标签唯一的段落，实测 30 个字要折成两行；按正常行距排，
- * 第二行会掉进底部不可打印区，而丢字比挤一点严重得多，所以续行收紧。
- */
-const WRAPPED_LINE_HEIGHT_RATIO = 1.2;
+const WRAPPED_LINE_HEIGHT_RATIO = 1.22;
 
 @Injectable()
 export class SupplementLabelService {
   constructor() {
-    // 字体查找路径与 label.service.ts 保持一致：
-    // 开发/ts-jest 下 __dirname = src/label，构建后是 dist/src/label。
     const distFontsPath = path.join(__dirname, '../../assets/fonts');
     const srcFontsPath = path.join(__dirname, '../../src/assets/fonts');
     const fontsPath = fs.existsSync(distFontsPath)
@@ -260,7 +287,6 @@ export class SupplementLabelService {
     );
     const boldFontPath = path.join(fontsPath, 'SourceHanSansSC-Bold.otf');
 
-    // 字体缺失时直接抛错。热敏标签打出来才发现中文变成方框，比启动就失败贵得多。
     if (!fs.existsSync(regularFontPath)) {
       throw new Error(`Font file not found: ${regularFontPath}`);
     }
@@ -286,7 +312,6 @@ export class SupplementLabelService {
     const canvas = createCanvas(width, height);
     const ctx = canvas.getContext('2d');
 
-    // 先铺白底：透明像素交给部分热敏打印驱动会变成黑块
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = '#000000';
@@ -295,26 +320,155 @@ export class SupplementLabelService {
     const contentRight =
       width - mmToPx(SUPPLEMENT_LABEL_LAYOUT.margin.rightMm);
     const contentWidth = contentRight - contentLeft;
-    /** 字形底部允许到达的最靠下位置：再往下就是热敏打印机的不可打印区 */
     const safeBottomY =
       height - mmToPx(SUPPLEMENT_LABEL_LAYOUT.margin.bottomMm);
 
     const lines = buildSupplementLabelLines(label, orderNo, brandName);
-    // 当前基线位置。推进量是「相对上一行」的，所以换行后要继续往下挪，
-    // 否则后面几行会压在换行出来的文字上。
     let baselineY = 0;
 
     lines.forEach((line) => {
       const advancePx = mmToPx(line.advanceMm);
       const firstBaselineY = baselineY + advancePx;
 
-      if (line.divider) {
-        this.drawDividerLine(ctx, firstBaselineY, contentLeft, contentRight);
+      if (line.divider || line.kind === 'divider') {
+        if (firstBaselineY <= safeBottomY) {
+          this.drawDividerLine(
+            ctx,
+            firstBaselineY,
+            contentLeft,
+            contentRight,
+            Boolean(line.dashed),
+          );
+          baselineY = firstBaselineY;
+        }
+        return;
+      }
+
+      if (line.kind === 'header') {
+        const fontPx = mmToPx(line.fontSizeMm);
+        const descentPx = Math.ceil(fontPx * DESCENT_RATIO);
+        if (firstBaselineY + descentPx > safeBottomY) return;
+        ctx.fillStyle = '#000000';
+        ctx.font = `bold ${fontPx}px "${BOLD_FONT_FAMILY}"`;
+        ctx.textAlign = 'left';
+        ctx.fillText(line.text, contentLeft, firstBaselineY);
+
+        if (line.rightText) {
+          ctx.font = `${fontPx}px "${REGULAR_FONT_FAMILY}"`;
+          ctx.textAlign = 'right';
+          ctx.fillText(line.rightText, contentRight, firstBaselineY);
+        }
         baselineY = firstBaselineY;
         return;
       }
 
+      if (line.kind === 'badgeRow') {
+        const badgeHeight = mmToPx(4.4);
+        const badgeTop = firstBaselineY - badgeHeight + mmToPx(0.7);
+        const badgeBottom = badgeTop + badgeHeight;
+        if (badgeBottom > safeBottomY) return;
+
+        let fontPx = mmToPx(line.fontSizeMm);
+        ctx.font = `bold ${fontPx}px "${BOLD_FONT_FAMILY}"`;
+        const padX = mmToPx(1.5);
+        const rightTag = (line.rightText || '').trim();
+        const rightFontPx = mmToPx(FONT_SIZE_MM.bagTag);
+        let rightBoxWidth = 0;
+        if (rightTag) {
+          ctx.font = `bold ${rightFontPx}px "${BOLD_FONT_FAMILY}"`;
+          rightBoxWidth = Math.ceil(ctx.measureText(rightTag).width) + mmToPx(2.2);
+        }
+
+        const gapPx = rightTag ? mmToPx(1.2) : 0;
+        const maxBadgeWidth = contentWidth - rightBoxWidth - gapPx;
+        ctx.font = `bold ${fontPx}px "${BOLD_FONT_FAMILY}"`;
+        let textWidth = Math.ceil(ctx.measureText(line.text).width);
+        const minFontPx = Math.max(12, Math.floor(fontPx * 0.65));
+        while (textWidth + padX * 2 > maxBadgeWidth && fontPx > minFontPx) {
+          fontPx -= 1;
+          ctx.font = `bold ${fontPx}px "${BOLD_FONT_FAMILY}"`;
+          textWidth = Math.ceil(ctx.measureText(line.text).width);
+        }
+
+        const badgeWidth = Math.min(maxBadgeWidth, textWidth + padX * 2);
+        // 黑底反白胶囊块（热敏打印机纯黑打印极清晰）
+        this.drawRoundedRect(
+          ctx,
+          contentLeft,
+          badgeTop,
+          badgeWidth,
+          badgeHeight,
+          mmToPx(0.8),
+        );
+        ctx.fillStyle = '#000000';
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        const badgeTextBaseline =
+          badgeTop + Math.round((badgeHeight + fontPx * 0.72) / 2);
+        ctx.fillText(
+          line.text,
+          contentLeft + badgeWidth / 2,
+          badgeTextBaseline,
+        );
+
+        // 右侧多袋框标（第 X/Y 袋）
+        if (rightTag) {
+          const tagHeight = mmToPx(3.6);
+          const tagTop = badgeTop + Math.round((badgeHeight - tagHeight) / 2);
+          const tagLeft = contentRight - rightBoxWidth;
+          this.drawRoundedRect(
+            ctx,
+            tagLeft,
+            tagTop,
+            rightBoxWidth,
+            tagHeight,
+            mmToPx(0.6),
+          );
+          ctx.strokeStyle = '#000000';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.fillStyle = '#000000';
+          ctx.font = `bold ${rightFontPx}px "${BOLD_FONT_FAMILY}"`;
+          ctx.textAlign = 'center';
+          const tagTextBaseline =
+            tagTop + Math.round((tagHeight + rightFontPx * 0.72) / 2);
+          ctx.fillText(
+            rightTag,
+            tagLeft + rightBoxWidth / 2,
+            tagTextBaseline,
+          );
+        }
+
+        ctx.fillStyle = '#000000';
+        baselineY = badgeBottom;
+        return;
+      }
+
+      if (line.kind === 'keyValue') {
+        const fontPx = mmToPx(line.fontSizeMm);
+        const descentPx = Math.ceil(fontPx * DESCENT_RATIO);
+        if (firstBaselineY + descentPx > safeBottomY) return;
+        ctx.fillStyle = '#000000';
+        ctx.font = line.bold
+          ? `bold ${fontPx}px "${BOLD_FONT_FAMILY}"`
+          : `${fontPx}px "${REGULAR_FONT_FAMILY}"`;
+        ctx.textAlign = 'left';
+        ctx.fillText(line.text, contentLeft, firstBaselineY);
+
+        if (line.rightText) {
+          ctx.textAlign = 'right';
+          ctx.fillText(line.rightText, contentRight, firstBaselineY);
+        }
+        baselineY = firstBaselineY;
+        return;
+      }
+
+      // 普通/长文本（自动换行 + 超限缩字/省略号截断，严守安全区）
       let fontPx = mmToPx(line.fontSizeMm);
+      ctx.fillStyle = '#000000';
       ctx.font = line.bold
         ? `bold ${fontPx}px "${BOLD_FONT_FAMILY}"`
         : `${fontPx}px "${REGULAR_FONT_FAMILY}"`;
@@ -322,43 +476,49 @@ export class SupplementLabelService {
       const textX = line.align === 'center' ? width / 2 : contentLeft;
 
       let descentPx = Math.ceil(fontPx * DESCENT_RATIO);
-      // 续行用更紧的行距，见 WRAPPED_LINE_HEIGHT_RATIO 的说明
-      let wrappedAdvancePx = Math.min(
-        advancePx,
-        mmToPx(line.fontSizeMm * WRAPPED_LINE_HEIGHT_RATIO),
+      let wrappedAdvancePx = Math.max(
+        fontPx + 2,
+        Math.ceil(fontPx * WRAPPED_LINE_HEIGHT_RATIO),
       );
       let segments = this.wrapTextByWidth(ctx, line.text, contentWidth);
+      const maxLineLimit = line.maxLines ?? 4;
 
-      // 长品名/长免责声明：先缩小字号，再截断，绝不静默丢掉整行
       const fits = () =>
+        segments.length <= maxLineLimit &&
         firstBaselineY +
           (segments.length - 1) * wrappedAdvancePx +
           descentPx <=
-        safeBottomY;
-      const minFontPx = Math.max(10, Math.floor(mmToPx(line.fontSizeMm) * 0.6));
+          safeBottomY;
+
+      const minFontPx = Math.max(10, Math.floor(mmToPx(line.fontSizeMm) * 0.62));
       while (!fits() && fontPx > minFontPx) {
         fontPx = Math.max(minFontPx, Math.floor(fontPx * 0.9));
         ctx.font = line.bold
           ? `bold ${fontPx}px "${BOLD_FONT_FAMILY}"`
           : `${fontPx}px "${REGULAR_FONT_FAMILY}"`;
         descentPx = Math.ceil(fontPx * DESCENT_RATIO);
-        wrappedAdvancePx = Math.min(
-          advancePx,
+        wrappedAdvancePx = Math.max(
+          fontPx + 2,
           Math.ceil(fontPx * WRAPPED_LINE_HEIGHT_RATIO),
         );
         segments = this.wrapTextByWidth(ctx, line.text, contentWidth);
       }
+
       if (!fits()) {
-        const maxSegments = Math.max(
+        const byHeight = Math.max(
           1,
           Math.floor(
             (safeBottomY - firstBaselineY - descentPx) /
               Math.max(1, wrappedAdvancePx),
           ) + 1,
         );
-        segments = segments.slice(0, maxSegments);
-        segments[segments.length - 1] =
-          `${segments[segments.length - 1].slice(0, -1)}…`;
+        const maxSegments = Math.min(maxLineLimit, byHeight);
+        if (segments.length > maxSegments) {
+          segments = segments.slice(0, maxSegments);
+          const last = segments[segments.length - 1];
+          segments[segments.length - 1] =
+            last.length > 1 ? `${last.slice(0, -1)}…` : '…';
+        }
       }
 
       segments.forEach((segment, index) => {
@@ -373,27 +533,48 @@ export class SupplementLabelService {
     return buffer.toString('base64');
   }
 
-  /**
-   * 绘制贯穿左右边距的分隔线。
-   */
+  private drawRoundedRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number,
+  ): void {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    ctx.lineTo(x + radius, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+  }
+
   private drawDividerLine(
     ctx: CanvasRenderingContext2D,
     y: number,
     left: number,
     right: number,
+    dashed = false,
   ): void {
+    ctx.save();
     ctx.strokeStyle = '#000000';
     ctx.lineWidth = 1;
+    if (dashed) {
+      ctx.setLineDash([4, 3]);
+    }
     ctx.beginPath();
     ctx.moveTo(left, y);
     ctx.lineTo(right, y);
     ctx.stroke();
+    ctx.restore();
   }
 
-  /**
-   * 按可用宽度逐字换行。
-   * 中文没有词边界，逐字断行最省地方；与鲜食标签的换行策略保持一致。
-   */
   private wrapTextByWidth(
     ctx: CanvasRenderingContext2D,
     text: string,

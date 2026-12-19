@@ -1030,44 +1030,58 @@ export class WechatPaymentService {
       return { checked: 0, succeeded: 0, failed: 0 };
     }
 
-    const [foodPending, suppCasesPending, suppOrdersPending, customPending] =
-      await Promise.all([
-        this.prisma.orderRefundRecord?.findMany?.({
-          where: { status: { in: ['PENDING', 'PROCESSING'] } },
-          select: { outRefundNo: true, outTradeNo: true },
-          take: 50,
-          orderBy: { createdAt: 'asc' },
-        }) ?? [],
-        (this.prisma as any).aftersaleCase?.findMany?.({
-          where: {
-            orderType: 'SUPPLEMENT',
-            requestType: 'REFUND',
-            refundStatus: { in: ['PENDING', 'PROCESSING'] },
-            refundOutNo: { not: null },
-          },
-          select: { refundOutNo: true },
-          take: 50,
-          orderBy: { createdAt: 'asc' },
-        }) ?? [],
-        this.prisma.supplementOrder?.findMany?.({
-          where: {
-            refundStatus: { in: ['PENDING', 'PROCESSING'] },
-            refundOutNo: { not: null },
-          },
-          select: { refundOutNo: true },
-          take: 50,
-          orderBy: { createdAt: 'asc' },
-        }) ?? [],
-        this.prisma.customRecipeOrder?.findMany?.({
-          where: {
-            refundStatus: { in: ['PENDING', 'PROCESSING'] },
-            refundOutNo: { not: null },
-          },
-          select: { refundOutNo: true },
-          take: 50,
-          orderBy: { createdAt: 'asc' },
-        }) ?? [],
-      ]);
+    const [
+      foodPending,
+      suppCasesPending,
+      suppOrdersPending,
+      suppPriceDiffPending,
+      customPending,
+    ] = await Promise.all([
+      this.prisma.orderRefundRecord?.findMany?.({
+        where: { status: { in: ['PENDING', 'PROCESSING'] } },
+        select: { outRefundNo: true, outTradeNo: true },
+        take: 50,
+        orderBy: { createdAt: 'asc' },
+      }) ?? [],
+      (this.prisma as any).aftersaleCase?.findMany?.({
+        where: {
+          orderType: 'SUPPLEMENT',
+          requestType: 'REFUND',
+          refundStatus: { in: ['PENDING', 'PROCESSING'] },
+          refundOutNo: { not: null },
+        },
+        select: { refundOutNo: true },
+        take: 50,
+        orderBy: { createdAt: 'asc' },
+      }) ?? [],
+      this.prisma.supplementOrder?.findMany?.({
+        where: {
+          refundStatus: { in: ['PENDING', 'PROCESSING'] },
+          refundOutNo: { not: null },
+        },
+        select: { refundOutNo: true },
+        take: 50,
+        orderBy: { createdAt: 'asc' },
+      }) ?? [],
+      this.prisma.supplementOrder?.findMany?.({
+        where: {
+          priceDiffRefundStatus: { in: ['PENDING', 'PROCESSING'] },
+          priceDiffRefundOutNo: { not: null },
+        },
+        select: { priceDiffRefundOutNo: true },
+        take: 50,
+        orderBy: { createdAt: 'asc' },
+      }) ?? [],
+      this.prisma.customRecipeOrder?.findMany?.({
+        where: {
+          refundStatus: { in: ['PENDING', 'PROCESSING'] },
+          refundOutNo: { not: null },
+        },
+        select: { refundOutNo: true },
+        take: 50,
+        orderBy: { createdAt: 'asc' },
+      }) ?? [],
+    ]);
 
     let checked = 0;
     let succeeded = 0;
@@ -1108,9 +1122,13 @@ export class WechatPaymentService {
 
     const suppOutRefundNos = Array.from(
       new Set(
-        [...suppCasesPending, ...suppOrdersPending]
-          .map((row: any) => String(row?.refundOutNo || '').trim())
-          .filter(Boolean),
+        [
+          ...suppCasesPending.map((row: any) => String(row?.refundOutNo || '').trim()),
+          ...suppOrdersPending.map((row: any) => String(row?.refundOutNo || '').trim()),
+          ...suppPriceDiffPending.map((row: any) =>
+            String(row?.priceDiffRefundOutNo || '').trim(),
+          ),
+        ].filter(Boolean),
       ),
     );
     for (const outRefundNo of suppOutRefundNos) {
@@ -2155,10 +2173,16 @@ export class WechatPaymentService {
       },
       select: { refundAmount: true },
     });
-    const used = otherCases.reduce(
-      (sum, item) => sum + this.toMoneyNumber(item.refundAmount),
-      0,
-    );
+    const priceDiffUsed = ['PENDING', 'PROCESSING', 'SUCCESS', 'OFFLINE_DONE'].includes(
+      String(order.priceDiffRefundStatus || '').toUpperCase(),
+    )
+      ? this.toMoneyNumber(order.priceDiffRefundAmount)
+      : 0;
+    const used =
+      otherCases.reduce(
+        (sum, item) => sum + this.toMoneyNumber(item.refundAmount),
+        0,
+      ) + priceDiffUsed;
     if (amount > paid - used) {
       throw new BadRequestException(
         `退款金额超过可退余额（已占用 ${used.toFixed(2)} / 实付 ${paid.toFixed(2)}）`,
@@ -2555,6 +2579,18 @@ export class WechatPaymentService {
       return { handled: true, refundStatus };
     }
 
+    const priceDiffOrder = await this.prisma.supplementOrder.findFirst({
+      where: { priceDiffRefundOutNo: outRefundNo },
+    });
+    if (priceDiffOrder) {
+      await this.applySupplementPriceDiffRefundResult(priceDiffOrder.id, {
+        status: refundStatus,
+        refundId,
+        successTime,
+      });
+      return { handled: true, refundStatus };
+    }
+
     const order = await this.prisma.supplementOrder.findFirst({
       where: { refundOutNo: outRefundNo },
     });
@@ -2572,6 +2608,224 @@ export class WechatPaymentService {
     });
 
     return { handled: true, refundStatus };
+  }
+
+  /**
+   * 补剂订单发货后自动发起「调品退差」微信部分退款（幂等，可一键重试）。
+   * 独立于整单取消/售后退款：成功后不改订单 status、不触碰 order.refundStatus。
+   */
+  async createSupplementPriceDiffRefund(input: {
+    orderId: string;
+    adminId?: string | null;
+  }): Promise<{
+    outRefundNo: string | null;
+    refundId: string | null;
+    status: string;
+    amount: number;
+    reused: boolean;
+  }> {
+    const order = await this.prisma.supplementOrder.findUnique({
+      where: { id: input.orderId },
+    });
+    if (!order) {
+      throw new NotFoundException('补剂订单不存在');
+    }
+    const diffAmount = this.toMoneyNumber(order.priceDiffRefundAmount);
+    if (!(diffAmount > 0)) {
+      throw new BadRequestException('该订单没有待退的调品差价');
+    }
+
+    const currentStatus = String(order.priceDiffRefundStatus || '').toUpperCase();
+    if (
+      currentStatus === 'SUCCESS' ||
+      currentStatus === 'PENDING' ||
+      currentStatus === 'PROCESSING'
+    ) {
+      return {
+        outRefundNo: order.priceDiffRefundOutNo,
+        refundId: order.priceDiffRefundId,
+        status: currentStatus,
+        amount: diffAmount,
+        reused: true,
+      };
+    }
+
+    if (order.paymentMethod !== 'WECHAT_PAY') {
+      throw new BadRequestException('该订单不是微信线上支付，请走线下退差登记');
+    }
+
+    const paid = this.toMoneyNumber(order.amountTotal);
+    if (paid <= 0) {
+      throw new BadRequestException('0 元订单无法退款');
+    }
+
+    const otherCases = await this.prisma.aftersaleCase.findMany({
+      where: {
+        orderType: 'SUPPLEMENT',
+        orderId: order.id,
+        refundStatus: { in: ['SUCCESS', 'PENDING', 'PROCESSING'] },
+      },
+      select: { refundAmount: true },
+    });
+    const used = otherCases.reduce(
+      (sum, item) => sum + this.toMoneyNumber(item.refundAmount),
+      0,
+    );
+    if (diffAmount > paid - used + 0.001) {
+      throw new BadRequestException(
+        `调品退差金额超出可退余额（已占 ${used.toFixed(2)} / 实付 ${paid.toFixed(2)}）`,
+      );
+    }
+
+    const config = await this.getRuntimePaymentConfig();
+    this.assertConfigReady(config);
+    if (!config.allowRefund) {
+      throw new BadRequestException('线上退款未启用，请先在后台支付配置中开启');
+    }
+
+    const compactOrderNo = order.orderNo.replace(/[^0-9A-Za-z]/g, '');
+    let outRefundNo =
+      order.priceDiffRefundOutNo && currentStatus === 'FAILED'
+        ? order.priceDiffRefundOutNo
+        : `RFSPD${compactOrderNo}${Date.now().toString(36).toUpperCase()}`.slice(
+            0,
+            64,
+          );
+
+    const claimWhere = {
+      id: order.id,
+      OR: [
+        { priceDiffRefundStatus: null },
+        { priceDiffRefundStatus: { in: ['PENDING_SHIP', 'FAILED', 'ABNORMAL', 'CLOSED'] } },
+      ],
+    };
+    const claimed = await this.prisma.supplementOrder.updateMany({
+      where: claimWhere,
+      data: {
+        priceDiffRefundStatus: 'PENDING',
+        priceDiffRefundOutNo: outRefundNo,
+        priceDiffRefundError: null,
+      },
+    });
+    if (claimed.count !== 1) {
+      const latest = await this.prisma.supplementOrder.findUnique({
+        where: { id: order.id },
+      });
+      return {
+        outRefundNo: latest?.priceDiffRefundOutNo ?? null,
+        refundId: latest?.priceDiffRefundId ?? null,
+        status: String(latest?.priceDiffRefundStatus || 'PROCESSING').toUpperCase(),
+        amount: diffAmount,
+        reused: true,
+      };
+    }
+
+    let response: { refund_id?: string; status?: string; message?: string };
+    try {
+      response = await this.callWechatPay<{
+        refund_id?: string;
+        status?: string;
+        message?: string;
+      }>(
+        'POST',
+        '/v3/refund/domestic/refunds',
+        {
+          out_trade_no: order.orderNo,
+          out_refund_no: outRefundNo,
+          reason: '补剂调整自动退差',
+          notify_url: config.refundNotifyUrl || config.notifyUrl,
+          amount: {
+            refund: this.toFen(diffAmount),
+            total: this.toFen(paid),
+            currency: 'CNY',
+          },
+        },
+        config,
+      );
+    } catch (error) {
+      const errMsg =
+        error instanceof Error ? error.message.slice(0, 480) : String(error).slice(0, 480);
+      await this.prisma.supplementOrder.update({
+        where: { id: order.id },
+        data: {
+          priceDiffRefundStatus: 'FAILED',
+          priceDiffRefundError: errMsg,
+        },
+      });
+      throw error;
+    }
+
+    const status = String(response.status || 'PROCESSING').toUpperCase();
+    const refundId = response.refund_id || null;
+    await this.applySupplementPriceDiffRefundResult(order.id, {
+      status,
+      refundId,
+      successTime: status === 'SUCCESS' ? new Date() : null,
+      adminId: input.adminId ?? null,
+    });
+
+    return {
+      outRefundNo,
+      refundId,
+      status,
+      amount: diffAmount,
+      reused: false,
+    };
+  }
+
+  /** 应用补剂调品退差的微信结果（绝不取消订单、不覆盖整单 refundStatus） */
+  private async applySupplementPriceDiffRefundResult(
+    orderId: string,
+    input: {
+      status: string;
+      refundId?: string | null;
+      successTime?: Date | null;
+      adminId?: string | null;
+    },
+  ): Promise<void> {
+    const order = await this.prisma.supplementOrder.findUnique({
+      where: { id: orderId },
+    });
+    if (!order) return;
+
+    const status = String(input.status || '').toUpperCase();
+    if (
+      String(order.priceDiffRefundStatus || '').toUpperCase() === 'SUCCESS' &&
+      status === 'SUCCESS'
+    ) {
+      return;
+    }
+
+    const now = input.successTime ?? new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.supplementOrder.update({
+        where: { id: orderId },
+        data: {
+          priceDiffRefundStatus: status,
+          ...(input.refundId ? { priceDiffRefundId: input.refundId } : {}),
+          ...(status === 'SUCCESS'
+            ? { priceDiffRefundedAt: now, priceDiffRefundError: null }
+            : {}),
+        },
+      });
+      if (status === 'SUCCESS') {
+        await tx.supplementOrderEvent.create({
+          data: {
+            orderId,
+            type: 'REFUNDED',
+            actorType: input.adminId ? 'ADMIN' : 'SYSTEM',
+            actorId: input.adminId ?? null,
+            reason: `补剂调整差价自动原路退回 ¥${this.toMoneyNumber(order.priceDiffRefundAmount).toFixed(2)}`,
+            metadata: {
+              kind: 'PRICE_DIFF_WECHAT',
+              amount: this.toMoneyNumber(order.priceDiffRefundAmount),
+              refundId: input.refundId ?? null,
+              outRefundNo: order.priceDiffRefundOutNo ?? null,
+            },
+          },
+        });
+      }
+    });
   }
 
   private toSupplementOutRefundNo(orderNo: string) {

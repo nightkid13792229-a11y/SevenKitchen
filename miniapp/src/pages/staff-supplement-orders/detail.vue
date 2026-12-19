@@ -138,6 +138,17 @@
         </view>
       </view>
 
+      <!-- 补剂已更换、需重新打印标签的提醒 -->
+      <view
+        v-if="canShip && (order.unprintedAdjustedBags || 0) > 0"
+        class="card adjusted-reprint-banner"
+        @tap="goToLabels"
+      >
+        <text class="adjusted-reprint-text">
+          补剂已调整，有 {{ order.unprintedAdjustedBags }} 张新标签待打印 →
+        </text>
+      </view>
+
       <!-- 补剂清单 -->
       <view class="card">
         <view class="section-head">
@@ -151,14 +162,151 @@
 
         <view v-for="item in order.items || []" :key="item.id" class="item-row">
           <view class="item-main">
-            <text class="item-name">{{ item.name }}</text>
+            <view class="item-head-line">
+              <text class="item-name">{{ displayItemName(item) }}</text>
+              <text v-if="draftAdjustments[item.id]" class="item-badge item-badge--draft">
+                待保存
+              </text>
+              <text v-else-if="item.adjustedAt" class="item-badge item-badge--adjusted">
+                已调整
+              </text>
+            </view>
             <text class="item-spec">
-              每袋 {{ formatAmount(item.packedAmount) }}{{ item.unit }} · 共 {{ item.bags }} 袋
+              每袋 {{ formatAmount(displayItemAmount(item)) }}{{ displayItemUnit(item) }} · 共 {{ item.bags }} 袋
             </text>
-            <text v-if="item.brand || item.productModel" class="item-source">
-              {{ [item.brand, item.productModel].filter(Boolean).join(' · ') }}
+            <text v-if="displayItemSource(item)" class="item-source">
+              {{ displayItemSource(item) }}
+            </text>
+            <text v-if="draftAdjustments[item.id]" class="item-orig-hint">
+              调整前：{{ item.name }}（每袋 {{ formatAmount(item.packedAmount) }}{{ item.unit }}）
+            </text>
+            <text v-else-if="item.originalItem" class="item-orig-hint">
+              原下单：{{ item.originalItem.name }}（每袋 {{ formatAmount(item.originalItem.packedAmount) }}{{ item.originalItem.unit }}）
             </text>
           </view>
+          <view v-if="canAdjustItems" class="item-action">
+            <text class="replace-btn" @tap="openReplaceDrawer(item)">
+              {{ draftAdjustments[item.id] ? '重选' : '更换' }}
+            </text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 实时费用预览卡片（暂存了补剂调整时出现） -->
+      <view v-if="hasDraftAdjustments" class="card preview-card">
+        <view class="section-head">
+          <text class="section-title">本次调整预览（未保存）</text>
+          <text class="section-sub">{{ draftCount }} 项变动</text>
+        </view>
+
+        <view v-if="previewLoading" class="preview-loading">
+          <text>正在实时计算新费用…</text>
+        </view>
+
+        <template v-else-if="adjustmentPreview">
+          <view class="fee-row">
+            <text class="fee-label">{{ adjustmentPreview.isPaid ? '原实付总额' : '原应付总额' }}</text>
+            <text class="fee-val">¥{{ money(adjustmentPreview.originalAmountTotal) }}</text>
+          </view>
+          <view class="fee-row">
+            <text class="fee-label">调整后总额</text>
+            <text class="fee-val">¥{{ money(adjustmentPreview.adjustedAmountTotal) }}</text>
+          </view>
+          <view v-if="adjustmentPreview.isPaid && adjustmentPreview.priceDiffRefundAmount > 0" class="fee-row fee-row--refund">
+            <text class="fee-label">发货后自动退差</text>
+            <text class="fee-val">-¥{{ money(adjustmentPreview.priceDiffRefundAmount) }}</text>
+          </view>
+          <view v-else-if="adjustmentPreview.isPaid && adjustmentPreview.priceDiffSubsidyAmount > 0" class="fee-row fee-row--subsidy">
+            <text class="fee-label">本店承担差价（无需补款）</text>
+            <text class="fee-val">¥{{ money(adjustmentPreview.priceDiffSubsidyAmount) }}</text>
+          </view>
+          <view v-else class="fee-row">
+            <text class="fee-label">费用变化</text>
+            <text class="fee-val">{{ adjustmentPreview.isPaid ? '无差价' : '按新金额收款' }}</text>
+          </view>
+        </template>
+
+        <text class="form-label">补剂调整说明（发货后随站内信告知顾客，选填）</text>
+        <textarea
+          v-model="draftAdjustmentNote"
+          class="form-textarea"
+          placeholder="例如：为您换为更适配的剂型与规格"
+          maxlength="500"
+        />
+        <view class="quick-note-chips">
+          <text
+            v-for="phrase in QUICK_ADJUST_NOTES"
+            :key="phrase"
+            class="quick-note-chip"
+            @tap="draftAdjustmentNote = phrase"
+          >
+            {{ phrase }}
+          </text>
+        </view>
+
+        <view class="preview-actions">
+          <button class="secondary-btn preview-btn" :disabled="savingAdjustment" @tap="discardDraftAdjustments">
+            放弃修改
+          </button>
+          <button class="primary-btn preview-btn" :disabled="savingAdjustment || previewLoading" @tap="submitAdjustment">
+            {{ savingAdjustment ? '保存中…' : '确认保存调整' }}
+          </button>
+        </view>
+      </view>
+
+      <!-- 补剂调整说明独立录入/查看入口（仅管理员可编辑，未发货前随时可补充修改） -->
+      <view v-if="(isAdminUser && canAdjustItems) || order.adjustmentNote" class="card">
+        <view class="section-head">
+          <text class="section-title">补剂调整说明</text>
+          <text v-if="isAdminUser && canAdjustItems" class="edit-note-link" @tap="openNoteEditor">
+            {{ order.adjustmentNote ? '修改说明' : '录入说明' }}
+          </text>
+        </view>
+        <text v-if="order.adjustmentNote" class="note-content">{{ order.adjustmentNote }}</text>
+        <text v-else class="note-empty">暂未录入调整说明（发货后将与调整明细一起通过站内信发送给顾客）</text>
+      </view>
+
+      <!-- 调品差价与退差状态（仅管理员可见） -->
+      <view
+        v-if="isAdminUser && ((order.priceDiffRefundAmount || 0) > 0 || (order.priceDiffSubsidyAmount || 0) > 0)"
+        class="card"
+      >
+        <view class="section-head">
+          <text class="section-title">调品差价结算</text>
+          <text class="diff-status-tag" :class="priceDiffToneClass">
+            {{ priceDiffStatusLabel }}
+          </text>
+        </view>
+        <view class="info-row">
+          <text class="info-label">原实付</text>
+          <text class="info-value">¥{{ money(order.amountTotal) }}</text>
+        </view>
+        <view v-if="order.adjustedAmountTotal !== null && order.adjustedAmountTotal !== undefined" class="info-row">
+          <text class="info-label">调整后</text>
+          <text class="info-value">¥{{ money(order.adjustedAmountTotal) }}</text>
+        </view>
+        <view v-if="(order.priceDiffRefundAmount || 0) > 0" class="info-row">
+          <text class="info-label">应退差价</text>
+          <text class="info-value info-value--refund">¥{{ money(order.priceDiffRefundAmount) }}</text>
+        </view>
+        <view v-if="(order.priceDiffSubsidyAmount || 0) > 0" class="info-row">
+          <text class="info-label">本店承担</text>
+          <text class="info-value">¥{{ money(order.priceDiffSubsidyAmount) }}（顾客无需补款）</text>
+        </view>
+        <view v-if="order.priceDiffRefundError" class="info-row">
+          <text class="info-label">失败原因</text>
+          <text class="info-value info-value--warn">{{ order.priceDiffRefundError }}</text>
+        </view>
+
+        <view v-if="order.priceDiffRefundStatus === 'FAILED'" class="diff-actions">
+          <button class="primary-btn" :disabled="submitting" @tap="handleRetryPriceDiffRefund">
+            {{ submitting ? '提交中…' : '立即重试微信退差' }}
+          </button>
+        </view>
+        <view v-else-if="order.priceDiffRefundStatus === 'OFFLINE_PENDING'" class="diff-actions">
+          <button class="primary-btn" :disabled="submitting" @tap="openOfflinePriceDiffDrawer">
+            登记线下退差 ¥{{ money(order.priceDiffRefundAmount) }}
+          </button>
         </view>
       </view>
 
@@ -191,7 +339,11 @@
           class="primary-btn"
           @tap="goToLabels"
         >
-          打印标签（{{ order.bagCount }} 张）
+          {{
+            (order.unprintedAdjustedBags || 0) > 0
+              ? `补打新标签（${order.unprintedAdjustedBags} 张）`
+              : `打印标签（${order.bagCount} 张）`
+          }}
         </button>
 
         <button
@@ -374,6 +526,156 @@
         <button class="secondary-btn" :disabled="resolving" @tap="closeResolve">取消</button>
       </view>
     </view>
+
+    <!-- 更换补剂候选抽屉（仅管理员） -->
+    <view v-if="replaceDrawerVisible" class="modal-mask" @tap="closeReplaceDrawer">
+      <view class="modal-panel replace-modal" @tap.stop>
+        <view class="modal-title">更换补剂</view>
+        <view v-if="replaceTargetItem" class="replace-current-box">
+          <text class="replace-current-label">当前补剂</text>
+          <text class="replace-current-name">{{ replaceTargetItem.name }}</text>
+          <text class="replace-current-sub">
+            每袋 {{ formatAmount(replaceTargetItem.packedAmount) }}{{ replaceTargetItem.unit }}
+            <text v-if="replaceTargetItem.brand || replaceTargetItem.productModel">
+              · {{ [replaceTargetItem.brand, replaceTargetItem.productModel].filter(Boolean).join(' · ') }}
+            </text>
+          </text>
+        </view>
+
+        <view class="replace-tabs">
+          <text
+            class="replace-tab"
+            :class="{ 'replace-tab--on': replaceTab === 'group' }"
+            @tap="replaceTab = 'group'"
+          >
+            同营养组推荐（{{ currentSameGroupOptions.length }}）
+          </text>
+          <text
+            class="replace-tab"
+            :class="{ 'replace-tab--on': replaceTab === 'catalog' }"
+            @tap="replaceTab = 'catalog'"
+          >
+            全部上架补剂
+          </text>
+        </view>
+
+        <input
+          v-if="replaceTab === 'catalog'"
+          v-model="replaceKeyword"
+          class="form-input replace-search"
+          placeholder="搜索补剂名称、品牌或型号"
+        />
+
+        <view v-if="optionsLoading" class="replace-empty">
+          <text>正在加载候选补剂…</text>
+        </view>
+
+        <scroll-view v-else scroll-y class="replace-list">
+          <view v-if="visibleReplaceCandidates.length === 0" class="replace-empty">
+            <text>{{ replaceTab === 'group' ? '同营养组暂无其他上架补剂，可切到「全部上架补剂」搜索' : '没有匹配的补剂' }}</text>
+          </view>
+          <view
+            v-for="cand in visibleReplaceCandidates"
+            :key="cand.ingredientId"
+            class="cand-row"
+            :class="{ 'cand-row--on': replaceSelectedId === cand.ingredientId }"
+            @tap="selectReplaceCandidate(cand)"
+          >
+            <view class="cand-main">
+              <view class="cand-title-row">
+                <text class="cand-name">{{ cand.name }}</text>
+                <text v-if="cand.isCurrent" class="cand-tag">当前</text>
+              </view>
+              <text v-if="cand.brand || cand.productModel" class="cand-sub">
+                {{ [cand.brand, cand.productModel].filter(Boolean).join(' · ') }}
+              </text>
+              <text v-if="cand.suggestedPackedAmount" class="cand-auto">
+                建议每袋 {{ formatAmount(cand.suggestedPackedAmount) }}{{ cand.unit }}
+                <text v-if="cand.estimatedPriceDelta !== null && cand.estimatedPriceDelta !== undefined">
+                  · {{ formatDeltaLabel(cand.estimatedPriceDelta) }}
+                </text>
+              </text>
+              <text v-else class="cand-auto cand-auto--muted">
+                单位：{{ cand.unit }}（选中后可自动算量或手动填每袋量）
+              </text>
+            </view>
+          </view>
+        </scroll-view>
+
+        <view class="replace-amount-row">
+          <text class="form-label">每袋分装量（{{ selectedCandidateUnit || replaceTargetItem?.unit || '' }}）</text>
+          <input
+            v-model="replaceAmountInput"
+            class="form-input"
+            type="digit"
+            placeholder="留空则按营养目标自动算量，也可手动微调"
+          />
+        </view>
+
+        <view class="preview-actions">
+          <button class="secondary-btn preview-btn" @tap="closeReplaceDrawer">取消</button>
+          <button class="primary-btn preview-btn" @tap="confirmStageReplace">暂存替换</button>
+        </view>
+      </view>
+    </view>
+
+    <!-- 单独录入/修改调整说明弹窗（仅管理员） -->
+    <view v-if="noteEditorVisible" class="modal-mask" @tap="closeNoteEditor">
+      <view class="modal-panel" @tap.stop>
+        <view class="modal-title">补剂调整说明</view>
+        <text class="form-label">写给顾客的调整原因（发货后随站内信一并告知）</text>
+        <textarea
+          v-model="noteEditorText"
+          class="form-textarea"
+          placeholder="例如：为您更换为更适合的剂型与含量规格"
+          maxlength="500"
+        />
+        <view class="quick-note-chips">
+          <text
+            v-for="phrase in QUICK_ADJUST_NOTES"
+            :key="phrase"
+            class="quick-note-chip"
+            @tap="noteEditorText = phrase"
+          >
+            {{ phrase }}
+          </text>
+        </view>
+        <button class="primary-btn" :disabled="savingNote" @tap="saveStandaloneNote">
+          {{ savingNote ? '保存中…' : '保存说明' }}
+        </button>
+        <button class="secondary-btn" :disabled="savingNote" @tap="closeNoteEditor">取消</button>
+      </view>
+    </view>
+
+    <!-- 线下退差登记弹窗（仅管理员，线下收款单发货后使用） -->
+    <view v-if="offlineDiffVisible" class="modal-mask" @tap="closeOfflinePriceDiffDrawer">
+      <view class="modal-panel" @tap.stop>
+        <view class="modal-title">登记线下调品退差</view>
+        <text class="ship-hint">
+          本单为线下收款，请向顾客退还差价 ¥{{ money(order?.priceDiffRefundAmount) }} 后在此登记出账账户。
+        </text>
+        <text class="form-label">退款方式</text>
+        <view class="channel-chips">
+          <text
+            v-for="opt in OFFLINE_REFUND_METHOD_OPTIONS"
+            :key="opt.value"
+            class="channel-chip"
+            :class="{ 'channel-chip--on': offlineDiffMethod === opt.value }"
+            @tap="selectOfflineDiffMethod(opt.value)"
+          >
+            {{ opt.label }}
+          </text>
+        </view>
+        <text class="form-label">出账账户</text>
+        <AccountPicker v-model="offlineDiffAccount" />
+        <text class="form-label">备注（选填）</text>
+        <input v-model="offlineDiffNote" class="form-input" placeholder="例如：已微信转给顾客" :maxlength="200" />
+        <button class="primary-btn" :disabled="submitting" @tap="submitOfflinePriceDiffRefund">
+          {{ submitting ? '提交中…' : '确认已线下退差' }}
+        </button>
+        <button class="secondary-btn" :disabled="submitting" @tap="closeOfflinePriceDiffDrawer">取消</button>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -390,9 +692,13 @@ import { updateSupplementShippingAddress } from '../../api/waybillReceipt'
 import { onLoad } from '@dcloudio/uni-app'
 import {
   staffSupplementOrderApi,
+  type StaffSupplementAdjustmentPreview,
   type StaffSupplementAftersaleCase,
   type StaffSupplementOrder,
+  type StaffSupplementOrderItem,
+  type StaffSupplementReplacementOptions,
   type SupplementOrderStatus,
+  type SupplementReplacementCandidate,
 } from '../../api/staff-supplement-orders'
 
 const statusBarHeight = ref(0)
@@ -631,6 +937,419 @@ const canShip = computed(() =>
     : false,
 )
 
+/** 管理员在未发货且非整单退款处理中时，可以替换补剂与修改调整说明 */
+const canAdjustItems = computed(() =>
+  Boolean(
+    isAdminUser.value &&
+      order.value &&
+      ['PENDING_PAYMENT', 'PAID', 'PACKING', 'PACKED'].includes(order.value.status) &&
+      !isRefundProcessing.value,
+  ),
+)
+
+const QUICK_ADJUST_NOTES = [
+  '为您替换为更适配狗狗体型与喂食习惯的规格',
+  '原规格暂缺，已为您更换为同等营养标准的同效产品',
+  '审核配方后已优化为更适合的剂型，用量已同步重算',
+] as const
+
+const OFFLINE_REFUND_METHOD_OPTIONS = [
+  { value: 'WECHAT', label: '个人微信转账', defaultAccount: 'PERSONAL_WECHAT' },
+  { value: 'ALIPAY', label: '个人支付宝', defaultAccount: 'PERSONAL_ALIPAY' },
+  { value: 'BANK', label: '银行卡', defaultAccount: 'PERSONAL_BANK' },
+  { value: 'OTHER', label: '其他', defaultAccount: 'PERSONAL_WECHAT' },
+] as const
+
+interface StagedAdjustment {
+  ingredientId: string
+  name: string
+  brand: string | null
+  productModel: string | null
+  unit: string
+  packedAmount: number | null
+}
+
+const replacementOptions = ref<StaffSupplementReplacementOptions | null>(null)
+const optionsLoading = ref(false)
+const draftAdjustments = ref<Record<string, StagedAdjustment>>({})
+const draftAdjustmentNote = ref('')
+const adjustmentPreview = ref<StaffSupplementAdjustmentPreview | null>(null)
+const previewLoading = ref(false)
+const savingAdjustment = ref(false)
+
+const replaceDrawerVisible = ref(false)
+const replaceTargetItem = ref<StaffSupplementOrderItem | null>(null)
+const replaceTab = ref<'group' | 'catalog'>('group')
+const replaceKeyword = ref('')
+const replaceSelectedId = ref('')
+const replaceAmountInput = ref('')
+
+const noteEditorVisible = ref(false)
+const noteEditorText = ref('')
+const savingNote = ref(false)
+
+const offlineDiffVisible = ref(false)
+const offlineDiffMethod = ref<'WECHAT' | 'ALIPAY' | 'BANK' | 'OTHER'>('WECHAT')
+const offlineDiffAccount = ref('PERSONAL_WECHAT')
+const offlineDiffNote = ref('')
+
+const draftCount = computed(() => Object.keys(draftAdjustments.value).length)
+const hasDraftAdjustments = computed(() => draftCount.value > 0)
+
+const currentSameGroupOptions = computed(() => {
+  const item = replaceTargetItem.value
+  if (!item || !replacementOptions.value) return []
+  const row = replacementOptions.value.items.find((r) => r.orderItemId === item.id)
+  return row?.sameGroupOptions || []
+})
+
+const visibleReplaceCandidates = computed<SupplementReplacementCandidate[]>(() => {
+  if (replaceTab.value === 'group') {
+    return currentSameGroupOptions.value
+  }
+  const all = replacementOptions.value?.catalogOptions || []
+  const kw = replaceKeyword.value.trim().toLowerCase()
+  if (!kw) return all.slice(0, 60)
+  return all
+    .filter((c) => {
+      const hay = `${c.name} ${c.brand || ''} ${c.productModel || ''}`.toLowerCase()
+      return hay.includes(kw)
+    })
+    .slice(0, 60)
+})
+
+const selectedCandidateObj = computed(() => {
+  const id = replaceSelectedId.value
+  if (!id) return null
+  return (
+    currentSameGroupOptions.value.find((c) => c.ingredientId === id) ||
+    (replacementOptions.value?.catalogOptions || []).find((c) => c.ingredientId === id) ||
+    null
+  )
+})
+
+const selectedCandidateUnit = computed(() => selectedCandidateObj.value?.unit || '')
+
+const priceDiffStatusLabel = computed(() => {
+  const status = String(order.value?.priceDiffRefundStatus || '').toUpperCase()
+  if (status === 'PENDING_SHIP') {
+    return order.value?.paymentMethod === 'WECHAT_PAY' ? '发货后自动退差' : '发货后线下退差'
+  }
+  if (status === 'PENDING' || status === 'PROCESSING') return '微信退款中'
+  if (status === 'SUCCESS') return '已原路退回'
+  if (status === 'FAILED') return '自动退差失败'
+  if (status === 'OFFLINE_PENDING') return '待登记线下退差'
+  if (status === 'OFFLINE_DONE') return '已线下退还'
+  if ((order.value?.priceDiffSubsidyAmount || 0) > 0) return '商家承担差价'
+  return '已调整'
+})
+
+const priceDiffToneClass = computed(() => {
+  const status = String(order.value?.priceDiffRefundStatus || '').toUpperCase()
+  if (status === 'SUCCESS' || status === 'OFFLINE_DONE') return 'diff-status--done'
+  if (status === 'FAILED' || status === 'OFFLINE_PENDING') return 'diff-status--warn'
+  return 'diff-status--doing'
+})
+
+function money(value: number | null | undefined) {
+  return Number(value || 0).toFixed(2)
+}
+
+function formatDeltaLabel(delta: number) {
+  if (Math.abs(delta) < 0.005) return '同价'
+  if (delta < 0) return `省 ¥${Math.abs(delta).toFixed(2)}`
+  return `贵 ¥${delta.toFixed(2)}（不补款）`
+}
+
+function displayItemName(item: StaffSupplementOrderItem) {
+  return draftAdjustments.value[item.id]?.name || item.name
+}
+
+function displayItemUnit(item: StaffSupplementOrderItem) {
+  return draftAdjustments.value[item.id]?.unit || item.unit
+}
+
+function displayItemAmount(item: StaffSupplementOrderItem) {
+  const staged = draftAdjustments.value[item.id]
+  if (staged) {
+    const previewRow = adjustmentPreview.value?.items.find((r) => r.orderItemId === item.id)
+    if (previewRow?.after.packedAmount) return previewRow.after.packedAmount
+    if (staged.packedAmount) return staged.packedAmount
+  }
+  return item.packedAmount
+}
+
+function displayItemSource(item: StaffSupplementOrderItem) {
+  const staged = draftAdjustments.value[item.id]
+  if (staged) {
+    return [staged.brand, staged.productModel].filter(Boolean).join(' · ')
+  }
+  return [item.brand, item.productModel].filter(Boolean).join(' · ')
+}
+
+async function ensureReplacementOptionsLoaded() {
+  if (replacementOptions.value && replacementOptions.value.orderId === orderId.value) return
+  if (!orderId.value) return
+  optionsLoading.value = true
+  try {
+    const res = await staffSupplementOrderApi.getReplacementOptions(orderId.value)
+    if (res.code === 0 && res.data) {
+      replacementOptions.value = res.data
+    } else {
+      uni.showToast({ title: res.message || '加载候选失败', icon: 'none' })
+    }
+  } catch {
+    uni.showToast({ title: '加载候选失败', icon: 'none' })
+  } finally {
+    optionsLoading.value = false
+  }
+}
+
+async function openReplaceDrawer(item: StaffSupplementOrderItem) {
+  if (!canAdjustItems.value) return
+  replaceTargetItem.value = item
+  replaceKeyword.value = ''
+  const existingDraft = draftAdjustments.value[item.id]
+  replaceSelectedId.value = existingDraft?.ingredientId || item.ingredientId
+  replaceAmountInput.value = existingDraft?.packedAmount
+    ? String(existingDraft.packedAmount)
+    : String(item.packedAmount)
+  if (!hasDraftAdjustments.value) {
+    draftAdjustmentNote.value = order.value?.adjustmentNote || ''
+  }
+  replaceDrawerVisible.value = true
+  await ensureReplacementOptionsLoaded()
+  replaceTab.value = currentSameGroupOptions.value.length > 0 ? 'group' : 'catalog'
+}
+
+function closeReplaceDrawer() {
+  replaceDrawerVisible.value = false
+}
+
+function selectReplaceCandidate(cand: SupplementReplacementCandidate) {
+  replaceSelectedId.value = cand.ingredientId
+  if (cand.suggestedPackedAmount && cand.suggestedPackedAmount > 0) {
+    replaceAmountInput.value = String(cand.suggestedPackedAmount)
+  } else if (
+    replaceTargetItem.value &&
+    cand.ingredientId === replaceTargetItem.value.ingredientId
+  ) {
+    replaceAmountInput.value = String(replaceTargetItem.value.packedAmount)
+  } else {
+    replaceAmountInput.value = ''
+  }
+}
+
+function buildAdjustItemsPayload() {
+  return Object.entries(draftAdjustments.value).map(([orderItemId, staged]) => ({
+    orderItemId,
+    ingredientId: staged.ingredientId,
+    ...(staged.packedAmount !== null ? { packedAmount: staged.packedAmount } : {}),
+  }))
+}
+
+async function refreshAdjustmentPreview() {
+  if (!orderId.value || !hasDraftAdjustments.value) {
+    adjustmentPreview.value = null
+    return
+  }
+  previewLoading.value = true
+  try {
+    const res = await staffSupplementOrderApi.previewAdjustItems(orderId.value, {
+      items: buildAdjustItemsPayload(),
+      adjustmentNote: draftAdjustmentNote.value.trim() || null,
+    })
+    if (res.code === 0 && res.data) {
+      adjustmentPreview.value = res.data
+    } else {
+      uni.showToast({ title: res.message || '算价预览失败', icon: 'none' })
+    }
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '算价预览失败', icon: 'none' })
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+async function confirmStageReplace() {
+  const item = replaceTargetItem.value
+  if (!item) return
+  const targetId = replaceSelectedId.value || item.ingredientId
+  const rawAmt = replaceAmountInput.value.trim()
+  let parsedAmt: number | null = null
+  if (rawAmt) {
+    const n = Number(rawAmt)
+    if (!Number.isFinite(n) || n <= 0) {
+      uni.showToast({ title: '每袋分装量需大于 0', icon: 'none' })
+      return
+    }
+    parsedAmt = n
+  }
+  const cand = selectedCandidateObj.value
+  const sameIngredient = targetId === item.ingredientId
+  const sameAmount = parsedAmt === null || Math.abs(parsedAmt - item.packedAmount) < 1e-6
+  if (sameIngredient && sameAmount) {
+    const next = { ...draftAdjustments.value }
+    delete next[item.id]
+    draftAdjustments.value = next
+    replaceDrawerVisible.value = false
+    await refreshAdjustmentPreview()
+    return
+  }
+
+  draftAdjustments.value = {
+    ...draftAdjustments.value,
+    [item.id]: {
+      ingredientId: targetId,
+      name: cand?.name || item.name,
+      brand: cand ? cand.brand : item.brand,
+      productModel: cand ? cand.productModel : item.productModel,
+      unit: cand?.unit || item.unit,
+      packedAmount: parsedAmt,
+    },
+  }
+  replaceDrawerVisible.value = false
+  await refreshAdjustmentPreview()
+  const missing = adjustmentPreview.value?.items.find(
+    (row) => row.orderItemId === item.id && row.needsManualAmount,
+  )
+  if (missing) {
+    uni.showToast({
+      title: missing.manualAmountReason || '请点「重选」手动填写每袋分装量',
+      icon: 'none',
+      duration: 2800,
+    })
+  }
+}
+
+function discardDraftAdjustments() {
+  draftAdjustments.value = {}
+  adjustmentPreview.value = null
+}
+
+async function submitAdjustment() {
+  if (savingAdjustment.value || !orderId.value || !hasDraftAdjustments.value) return
+  const missing = adjustmentPreview.value?.items.find((row) => row.needsManualAmount)
+  if (missing) {
+    uni.showToast({
+      title: `「${missing.after.name}」请先填写每袋分装量`,
+      icon: 'none',
+    })
+    return
+  }
+  savingAdjustment.value = true
+  try {
+    const res = await staffSupplementOrderApi.applyAdjustItems(orderId.value, {
+      items: buildAdjustItemsPayload(),
+      adjustmentNote: draftAdjustmentNote.value.trim() || null,
+    })
+    if (res.code === 0) {
+      draftAdjustments.value = {}
+      adjustmentPreview.value = null
+      replacementOptions.value = null
+      uni.showToast({ title: '补剂调整已保存', icon: 'success' })
+      await fetchOrder()
+    } else {
+      uni.showToast({ title: res.message || '保存失败', icon: 'none' })
+    }
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '保存失败', icon: 'none' })
+  } finally {
+    savingAdjustment.value = false
+  }
+}
+
+function openNoteEditor() {
+  noteEditorText.value = order.value?.adjustmentNote || ''
+  noteEditorVisible.value = true
+}
+
+function closeNoteEditor() {
+  if (savingNote.value) return
+  noteEditorVisible.value = false
+}
+
+async function saveStandaloneNote() {
+  if (savingNote.value || !orderId.value) return
+  savingNote.value = true
+  try {
+    const res = await staffSupplementOrderApi.updateAdjustmentNote(
+      orderId.value,
+      noteEditorText.value.trim() || null,
+    )
+    if (res.code === 0) {
+      noteEditorVisible.value = false
+      uni.showToast({ title: '调整说明已保存', icon: 'success' })
+      await fetchOrder()
+    } else {
+      uni.showToast({ title: res.message || '保存失败', icon: 'none' })
+    }
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '保存失败', icon: 'none' })
+  } finally {
+    savingNote.value = false
+  }
+}
+
+async function handleRetryPriceDiffRefund() {
+  if (submitting.value || !orderId.value) return
+  submitting.value = true
+  try {
+    const res = await staffSupplementOrderApi.retryPriceDiffRefund(orderId.value)
+    if (res.code === 0) {
+      uni.showToast({ title: '已发起微信退差', icon: 'success' })
+      await fetchOrder()
+    } else {
+      uni.showToast({ title: res.message || '重试失败', icon: 'none' })
+    }
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '重试失败', icon: 'none' })
+  } finally {
+    submitting.value = false
+  }
+}
+
+function openOfflinePriceDiffDrawer() {
+  offlineDiffMethod.value = 'WECHAT'
+  offlineDiffAccount.value = getLastAccount() || 'PERSONAL_WECHAT'
+  offlineDiffNote.value = ''
+  offlineDiffVisible.value = true
+}
+
+function closeOfflinePriceDiffDrawer() {
+  if (submitting.value) return
+  offlineDiffVisible.value = false
+}
+
+function selectOfflineDiffMethod(method: 'WECHAT' | 'ALIPAY' | 'BANK' | 'OTHER') {
+  offlineDiffMethod.value = method
+  const match = OFFLINE_REFUND_METHOD_OPTIONS.find((o) => o.value === method)
+  if (match) offlineDiffAccount.value = match.defaultAccount
+}
+
+async function submitOfflinePriceDiffRefund() {
+  if (submitting.value || !orderId.value) return
+  submitting.value = true
+  try {
+    const res = await staffSupplementOrderApi.registerOfflinePriceDiffRefund(orderId.value, {
+      method: offlineDiffMethod.value,
+      payerAccount: offlineDiffAccount.value,
+      ...(offlineDiffNote.value.trim() ? { note: offlineDiffNote.value.trim() } : {}),
+    })
+    if (res.code === 0) {
+      offlineDiffVisible.value = false
+      uni.showToast({ title: '已登记线下退差', icon: 'success' })
+      await fetchOrder()
+    } else {
+      uni.showToast({ title: res.message || '登记失败', icon: 'none' })
+    }
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '登记失败', icon: 'none' })
+  } finally {
+    submitting.value = false
+  }
+}
+
 /** 有未完结售后时，在订单状态旁边挂「售后中/退款中」 */
 const openAftersaleLabel = computed(() => {
   const current = (order.value?.aftersaleCases || []).find((item) =>
@@ -861,10 +1580,30 @@ function handleShip() {
   shipVisible.value = true
 }
 
-/** 抽屉里发完货：关门 + 刷新这单（状态会变成已发货） */
+/** 抽屉里发完货：关门 + 刷新这单（如有调品退差，给出自动退差结果或引导线下登记） */
 async function onShipped() {
   shipVisible.value = false
   await fetchOrder()
+  const current = order.value
+  if (!current || !isAdminUser.value) return
+  const diff = Number(current.priceDiffRefundAmount || 0)
+  if (!(diff > 0)) return
+  const status = String(current.priceDiffRefundStatus || '').toUpperCase()
+  if (status === 'SUCCESS' || status === 'PROCESSING' || status === 'PENDING') {
+    uni.showToast({
+      title: `已发货，差价 ¥${diff.toFixed(2)} 已自动原路退回`,
+      icon: 'none',
+      duration: 2800,
+    })
+  } else if (status === 'FAILED') {
+    uni.showModal({
+      title: '发货成功，自动退差未完成',
+      content: `差价 ¥${diff.toFixed(2)} 自动发起失败，请在详情页点击「立即重试微信退差」。`,
+      showCancel: false,
+    })
+  } else if (status === 'OFFLINE_PENDING') {
+    openOfflinePriceDiffDrawer()
+  }
 }
 
 async function openCancelDrawer() {
@@ -1411,5 +2150,255 @@ onLoad((options) => {
   border-color: #1e3a2f;
   color: #fbfcf7;
   font-weight: 600;
+}
+
+.adjusted-reprint-banner {
+  background: #fdf4e3;
+  border: 1rpx solid #efd29c;
+}
+.adjusted-reprint-text {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #9a5b13;
+}
+.item-head-line {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex-wrap: wrap;
+}
+.item-badge {
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+}
+.item-badge--adjusted {
+  background: #eef3ea;
+  color: #2b5040;
+}
+.item-badge--draft {
+  background: #fdf4e3;
+  color: #a97c33;
+}
+.item-orig-hint {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #968f6d;
+}
+.item-action {
+  margin-left: 16rpx;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+.replace-btn {
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+  background: #eef3ea;
+  border: 1rpx solid #c8d7cb;
+}
+.preview-card {
+  border: 1rpx solid #d8e2d5;
+  background: #fbfcf8;
+}
+.preview-loading {
+  padding: 20rpx 0;
+  font-size: 24rpx;
+  color: #968f6d;
+}
+.fee-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8rpx 0;
+  font-size: 26rpx;
+  color: #26261f;
+}
+.fee-row--refund {
+  color: #2b5040;
+  font-weight: 700;
+}
+.fee-row--subsidy {
+  color: #a97c33;
+  font-weight: 600;
+}
+.quick-note-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 14rpx;
+}
+.quick-note-chip {
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  color: #4a554c;
+  background: #f2f4ea;
+}
+.preview-actions {
+  display: flex;
+  gap: 16rpx;
+  margin-top: 24rpx;
+}
+.preview-btn {
+  flex: 1;
+  margin-top: 0 !important;
+}
+.edit-note-link {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #2b5040;
+}
+.note-content {
+  display: block;
+  font-size: 26rpx;
+  line-height: 1.6;
+  color: #26261f;
+}
+.note-empty {
+  display: block;
+  font-size: 24rpx;
+  line-height: 1.6;
+  color: #968f6d;
+}
+.diff-status-tag {
+  padding: 4rpx 16rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+.diff-status--done {
+  background: #eef3ea;
+  color: #2b5040;
+}
+.diff-status--doing {
+  background: #f2f4ea;
+  color: #6b6653;
+}
+.diff-status--warn {
+  background: #fdf4e3;
+  color: #a97c33;
+}
+.info-value--refund {
+  color: #2b5040;
+  font-weight: 700;
+}
+.diff-actions {
+  margin-top: 20rpx;
+}
+.replace-modal {
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+}
+.replace-current-box {
+  padding: 16rpx 20rpx;
+  border-radius: 12rpx;
+  background: #f7f8f2;
+  margin-bottom: 18rpx;
+}
+.replace-current-label {
+  display: block;
+  font-size: 21rpx;
+  color: #968f6d;
+}
+.replace-current-name {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+.replace-current-sub {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 23rpx;
+  color: #6b6653;
+}
+.replace-tabs {
+  display: flex;
+  gap: 12rpx;
+  margin-bottom: 16rpx;
+}
+.replace-tab {
+  flex: 1;
+  text-align: center;
+  height: 64rpx;
+  line-height: 64rpx;
+  border-radius: 10rpx;
+  font-size: 24rpx;
+  color: #6b6653;
+  background: #f5f6f0;
+}
+.replace-tab--on {
+  background: #1e3a2f;
+  color: #fbfcf7;
+  font-weight: 600;
+}
+.replace-search {
+  margin-bottom: 14rpx;
+}
+.replace-list {
+  max-height: 420rpx;
+  margin-bottom: 12rpx;
+}
+.replace-empty {
+  padding: 40rpx 16rpx;
+  text-align: center;
+  font-size: 24rpx;
+  color: #968f6d;
+}
+.cand-row {
+  padding: 18rpx 20rpx;
+  border-radius: 12rpx;
+  border: 2rpx solid #eceee4;
+  margin-bottom: 12rpx;
+  background: #ffffff;
+}
+.cand-row--on {
+  border-color: #1e3a2f;
+  background: #f4f7f2;
+}
+.cand-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+.cand-name {
+  font-size: 27rpx;
+  font-weight: 600;
+  color: #26261f;
+}
+.cand-tag {
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  background: #eef3ea;
+  color: #2b5040;
+}
+.cand-sub {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #6b6653;
+}
+.cand-auto {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #2b5040;
+}
+.cand-auto--muted {
+  font-weight: 400;
+  color: #968f6d;
+}
+.replace-amount-row {
+  margin-top: 8rpx;
 }
 </style>

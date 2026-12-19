@@ -28,6 +28,10 @@ import {
   type SupplementQuoteLineInput,
 } from '../../application/supplement-shop/supplement-pricing.service';
 import { SupplementOrderService } from '../../application/supplement-shop/supplement-order.service';
+import {
+  SupplementOrderAdjustmentService,
+  type AdjustSupplementOrderItemsDto,
+} from '../../application/supplement-shop/supplement-order-adjustment.service';
 import { SupplementLabelService } from '../../label/supplement-label.service';
 import { WechatShippingUploadService } from '../../application/shipping/wechat-shipping-upload.service';
 import { SupplementSchedulingService } from '../../application/supplement-shop/supplement-scheduling.service';
@@ -91,6 +95,8 @@ export class AdminSupplementShopController {
      */
     @Optional()
     private readonly wechatShippingUploadService?: WechatShippingUploadService,
+    @Optional()
+    private readonly supplementOrderAdjustmentService?: SupplementOrderAdjustmentService,
   ) {}
 
   // ---------- 上架清单 ----------
@@ -270,6 +276,8 @@ export class AdminSupplementShopController {
       // labelId 原样带出去：小程序端拿它做列表 key，缺了会出现「换了一张图但没重绘」
       labels: labelData.labels.map((label) => ({
         labelId: label.labelId,
+        revisionKey: label.revisionKey,
+        adjusted: label.adjusted ?? false,
         imageBase64: this.supplementLabelService.generateLabelImage(
           label,
           labelData.orderNo,
@@ -375,6 +383,14 @@ export class AdminSupplementShopController {
           type: request.user?.role === 'ADMIN' ? 'ADMIN' : 'STAFF',
           id: request.user?.userId ?? null,
         },
+        {
+          triggerPriceDiffRefundFn: async (orderId, actorId) => {
+            await this.wechatPaymentService.createSupplementPriceDiffRefund({
+              orderId,
+              adminId: actorId ?? null,
+            });
+          },
+        },
       ),
       request,
     );
@@ -444,6 +460,116 @@ export class AdminSupplementShopController {
         id,
         dto,
         request.user?.userId ?? null,
+      ),
+    );
+  }
+
+  // ---------- 补剂人工替换与调品退差（仅管理员） ----------
+
+  @Get('orders/:id/replacement-options')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '获取补剂订单各行的可替换候选补剂（仅管理员）' })
+  async getReplacementOptions(@Param('id') id: string) {
+    if (!this.supplementOrderAdjustmentService) {
+      throw new BadRequestException('补剂调整服务未启用');
+    }
+    return ApiResponseDto.success(
+      await this.supplementOrderAdjustmentService.getReplacementOptions(id),
+    );
+  }
+
+  @Post('orders/:id/adjust-items/preview')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '预览替换补剂后的实时用量与费用差价（仅管理员）' })
+  async previewAdjustItems(
+    @Param('id') id: string,
+    @Body() dto: AdjustSupplementOrderItemsDto,
+  ) {
+    if (!this.supplementOrderAdjustmentService) {
+      throw new BadRequestException('补剂调整服务未启用');
+    }
+    return ApiResponseDto.success(
+      await this.supplementOrderAdjustmentService.previewAdjustment(id, dto),
+    );
+  }
+
+  @Post('orders/:id/adjust-items')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '保存补剂替换与调整说明（仅管理员，只退不补，发货后自动退差）' })
+  async applyAdjustItems(
+    @Param('id') id: string,
+    @Body() dto: AdjustSupplementOrderItemsDto,
+    @Req() request: { user?: { userId?: string } },
+  ) {
+    if (!this.supplementOrderAdjustmentService) {
+      throw new BadRequestException('补剂调整服务未启用');
+    }
+    return ApiResponseDto.success(
+      await this.supplementOrderAdjustmentService.applyAdjustment(
+        id,
+        dto,
+        request.user?.userId ?? '',
+      ),
+    );
+  }
+
+  @Patch('orders/:id/adjustment-note')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '管理员在详情页录入或修改补剂调整说明（仅管理员）' })
+  async updateAdjustmentNote(
+    @Param('id') id: string,
+    @Body() dto: { adjustmentNote?: string | null },
+    @Req() request: { user?: { userId?: string } },
+  ) {
+    if (!this.supplementOrderAdjustmentService) {
+      throw new BadRequestException('补剂调整服务未启用');
+    }
+    return ApiResponseDto.success(
+      await this.supplementOrderAdjustmentService.updateAdjustmentNote(
+        id,
+        dto.adjustmentNote,
+        request.user?.userId ?? '',
+      ),
+    );
+  }
+
+  @Post('orders/:id/price-diff-refund/retry')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '重试微信自动调品退差（仅管理员）' })
+  async retryPriceDiffRefund(
+    @Param('id') id: string,
+    @Req() request: { user?: { userId?: string } },
+  ) {
+    const result =
+      await this.wechatPaymentService.createSupplementPriceDiffRefund({
+        orderId: id,
+        adminId: request.user?.userId ?? null,
+      });
+    const order = await this.supplementOrderService.getOrderById(id);
+    return ApiResponseDto.success({ ...result, order });
+  }
+
+  @Post('orders/:id/price-diff-refund/offline')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '登记线下收款单的调品退差（仅管理员）' })
+  async registerOfflinePriceDiffRefund(
+    @Param('id') id: string,
+    @Body()
+    dto: {
+      method?: 'WECHAT' | 'ALIPAY' | 'BANK' | 'CASH' | 'OTHER';
+      payerAccount?: string;
+      note?: string;
+    },
+    @Req() request: { user?: { userId?: string } },
+  ) {
+    if (!this.supplementOrderAdjustmentService) {
+      throw new BadRequestException('补剂调整服务未启用');
+    }
+    return ApiResponseDto.success(
+      await this.supplementOrderAdjustmentService.registerOfflinePriceDiffRefund(
+        id,
+        dto,
+        request.user?.userId ?? '',
       ),
     );
   }

@@ -217,6 +217,19 @@ type SupplementRefundRow = Prisma.SupplementOrderGetPayload<{
   select: typeof SUPPLEMENT_REFUND_SELECT;
 }>;
 
+const SUPPLEMENT_PRICE_DIFF_REFUND_SELECT = {
+  id: true,
+  orderNo: true,
+  priceDiffRefundAmount: true,
+  priceDiffRefundedAt: true,
+  paidAt: true,
+  paymentMethod: true,
+} satisfies Prisma.SupplementOrderSelect;
+
+type SupplementPriceDiffRefundRow = Prisma.SupplementOrderGetPayload<{
+  select: typeof SUPPLEMENT_PRICE_DIFF_REFUND_SELECT;
+}>;
+
 const CUSTOM_RECIPE_REFUND_SELECT = {
   id: true,
   orderId: true,
@@ -535,6 +548,34 @@ export function buildSupplementRefundLines(
   return lines;
 }
 
+/** 补剂调品自动退差（线上微信原路退回）：按比例冲回手续费，独立于整单/售后 refundAmount */
+export function buildSupplementPriceDiffRefundLines(
+  rows: SupplementPriceDiffRefundRow[],
+): FinanceIncomeLine[] {
+  const lines: FinanceIncomeLine[] = [];
+  for (const row of rows) {
+    const amount = toAmount(row.priceDiffRefundAmount);
+    if (amount <= 0) continue;
+    if (!row.priceDiffRefundedAt) continue;
+    const online = !isOfflinePayment(row.paymentMethod);
+    if (!online) continue;
+    lines.push(
+      refundLine({
+        amount,
+        occurredAt: row.priceDiffRefundedAt,
+        sourceType: 'SUPPLEMENT_ORDER',
+        sourceId: row.id,
+        rowId: `refund:supplement-pricediff:${row.id}`,
+        sourceNo: row.orderNo,
+        payerAccount: FINANCE_INCOME_ACCOUNT,
+        isOnline: true,
+        isHistorical: isHistoricalPaidAt(row.paidAt),
+      }),
+    );
+  }
+  return lines;
+}
+
 /** 定制食谱线上退款走微信原路退回，手续费按比例冲回 */
 export function buildCustomRecipeRefundLines(
   rows: CustomRecipeRefundRow[],
@@ -652,6 +693,7 @@ export async function loadIncomeLines(
     orderRefunds,
     offlineRefunds,
     supplementRefunds,
+    supplementPriceDiffRefunds,
     supplementOfflineRefunds,
     customRecipeRefunds,
     customRecipeOfflineRefunds,
@@ -708,6 +750,14 @@ export async function loadIncomeLines(
       },
       select: SUPPLEMENT_REFUND_SELECT,
     }),
+    prisma.supplementOrder.findMany({
+      where: {
+        priceDiffRefundStatus: 'SUCCESS',
+        priceDiffRefundedAt: { gte: period.from, lte: period.to },
+        priceDiffRefundAmount: { gt: 0 },
+      },
+      select: SUPPLEMENT_PRICE_DIFF_REFUND_SELECT,
+    }),
     prisma.supplementOfflineRefund?.findMany?.({
       where: {
         voidedAt: null,
@@ -761,6 +811,7 @@ export async function loadIncomeLines(
     ...buildOrderRefundLines(orderRefunds),
     ...buildOfflineRefundLines(offlineRefunds),
     ...buildSupplementRefundLines(supplementRefunds),
+    ...buildSupplementPriceDiffRefundLines(supplementPriceDiffRefunds),
     ...buildSupplementOfflineRefundLines(
       supplementOfflineRefunds as SupplementOfflineRefundRow[],
     ),

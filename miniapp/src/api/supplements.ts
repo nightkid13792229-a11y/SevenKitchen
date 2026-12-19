@@ -92,9 +92,21 @@ export interface SupplementQuoteResponse {
   bulkBagThreshold: number
 }
 
+export interface SupplementOrderItemOriginal {
+  ingredientId: string
+  name: string
+  brand: string | null
+  productModel: string | null
+  unit: string
+  packedAmount: number
+  price?: number | null
+}
+
 export interface SupplementOrderItem {
   id: string
   ingredientId: string
+  originalItem?: SupplementOrderItemOriginal | null
+  adjustedAt?: string | null
   name: string
   brand: string | null
   productModel: string | null
@@ -155,6 +167,15 @@ export interface SupplementOrder {
   carrierCode: string | null
   shippedAt: string | null
   createdAt: string
+  adjustmentNote?: string | null
+  adjustedAt?: string | null
+  adjustedAmountTotal?: number | null
+  priceDiffRefundAmount?: number | null
+  priceDiffSubsidyAmount?: number | null
+  priceDiffRefundStatus?: string | null
+  priceDiffRefundedAt?: string | null
+  refundStatus?: string | null
+  refundAmount?: number | null
   items: SupplementOrderItem[]
 }
 

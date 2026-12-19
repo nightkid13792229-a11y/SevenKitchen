@@ -343,6 +343,7 @@ import { SupplementNotificationService } from './application/supplement-shop/sup
 import { OrderCenterService } from './application/order-center/order-center.service';
 import { SupplementDashboardService } from './application/supplement-shop/supplement-dashboard.service';
 import { SupplementOrderService } from './application/supplement-shop/supplement-order.service';
+import { SupplementOrderAdjustmentService } from './application/supplement-shop/supplement-order-adjustment.service';
 import { SupplementsController } from './interfaces/controllers/supplements.controller';
 import { SupplementOrdersController } from './interfaces/controllers/supplement-orders.controller';
 import { SupplementAftersalesController } from './interfaces/controllers/supplement-aftersales.controller';
@@ -1113,6 +1114,7 @@ validatePrismaConfig();
     WeightGoalReminderSchedulerService,
     FollowUpReminderSchedulerService,
     SupplementOrderService,
+    SupplementOrderAdjustmentService,
     NutrientMappingAuditService,
     IngredientReadinessService,
     IngredientCreationDraftService,

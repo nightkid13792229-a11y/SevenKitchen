@@ -10,7 +10,6 @@ const DPI = 203;
 const MM_TO_PX = DPI / 25.4;
 const mmToPx = (mm: number): number => Math.round(mm * MM_TO_PX);
 
-/** 真实打样确认过的那句警示语（比打样图多一段「请按食谱用量添加」，所以会折行） */
 const REAL_DISCLAIMER =
   '分装小样，非直接食用，请按食谱用量添加；内含干燥剂，请勿食用';
 
@@ -24,15 +23,16 @@ function createLabel(
     amountText: '23平勺',
     bagIndex: 1,
     bagTotal: 1,
-    packedDate: '2026-09-18',
-    expiryDate: '2027-03-18',
-    batchNo: 'B2609-01',
+    packedDate: '2026-12-19',
+    expiryDate: '2027-06-19',
+    batchNo: 'B2612-01',
     storageCondition: '避光、密封、阴凉干燥处保存',
     sourceProduct: 'NOW FOODS · 227g/瓶',
-    sourceExpiryDate: '2027-06-18',
+    sourceExpiryDate: '2027-09-18',
+    recipeSpecText: '经典牛肉鲜食 · 150g×14袋(共2100g)',
     usageText: '每日 23平勺',
     packerName: '赛文的食堂',
-    disclaimer: '分装小样，非直接食用；内含干燥剂，请勿食用',
+    disclaimer: REAL_DISCLAIMER,
     ...overrides,
   };
 }
@@ -74,182 +74,145 @@ async function measureInk(imageBase64: string) {
   return { width: image.width, height: image.height, minX, minY, maxX, maxY, inkCount };
 }
 
-describe('补剂分装标签 · 文案拼装', () => {
-  it('2026-11-02 美化版：10 行文字 + 2 条分隔线，顺序固定', () => {
+describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
+  it('品名与每袋用量置顶突出，原品规格与关联食谱规格在订单号下方完整呈现', () => {
     const lines = buildSupplementLabelLines(
       createLabel(),
-      'SP20260918-004',
+      'SO202612180012',
       '赛文的食堂',
     );
 
     expect(textsOf(lines)).toEqual([
       '赛文的食堂',
-      '预分装补剂',
-      '分装日期：2026-09-18',
-      '有效期：2027-03-18',
-      '储存注意事项：',
-      '避光、密封、阴凉干燥处保存',
-      '订单编号：SP20260918-004',
-      '原品名称：海藻粉',
-      '分装量/袋：23平勺',
-      '分装小样，非直接食用；内含干燥剂，请勿食用',
+      '海藻粉',
+      '每袋 23平勺',
+      '原品：NOW FOODS · 227g/瓶',
+      '有效期至',
+      '分装日期',
+      '储存：避光、密封、阴凉干燥处保存',
+      '订单：SO202612180012',
+      '食谱：经典牛肉鲜食 · 150g×14袋(共2100g)',
+      REAL_DISCLAIMER,
     ]);
 
-    // 10 行文字 + 标题下/提醒前两条分隔线
-    expect(lines).toHaveLength(12);
-    expect(lines[2]).toMatchObject({ divider: true, text: '' });
-    expect(lines[10]).toMatchObject({ divider: true, text: '' });
-    expect(lines[0]).toMatchObject({ bold: false, align: 'center' });
-    expect(lines[1]).toMatchObject({ bold: true, align: 'center' });
-    // 有效期是最关键的安全信息：必须加粗
-    expect(lines[4]).toMatchObject({ bold: true, align: 'left' });
-    // 分装量/袋在「原品名称」正下方、提醒上方
-    const text = textsOf(lines);
-    expect(text.indexOf('分装量/袋：23平勺')).toBe(
-      text.indexOf('原品名称：海藻粉') + 1,
+    expect(lines[0]).toMatchObject({
+      kind: 'header',
+      text: '赛文的食堂',
+      rightText: '预分装补剂',
+      bold: true,
+    });
+    expect(lines[2]).toMatchObject({ text: '海藻粉', bold: true });
+    expect(lines[3]).toMatchObject({
+      kind: 'badgeRow',
+      text: '每袋 23平勺',
+      rightText: '',
+    });
+    const textList = textsOf(lines);
+    expect(textList.indexOf('食谱：经典牛肉鲜食 · 150g×14袋(共2100g)')).toBe(
+      textList.indexOf('订单：SO202612180012') + 1,
     );
-    // 没提到的字段一个都不许再上标签
-    for (const removed of [
-      '1/3',
-      '批号',
-      'NOW FOODS',
-      '227g/瓶',
-      '每日',
-      '分装者',
-    ]) {
-      expect(text.join('|')).not.toContain(removed);
-    }
   });
 
-  it('同一补剂的多袋标签内容完全相同（袋号不再上标签）', () => {
-    const first = textsOf(
-      buildSupplementLabelLines(
-        createLabel({ bagIndex: 1, bagTotal: 3 }),
-        'SP20260918-004',
-        '赛文的食堂',
-      ),
+  it('多袋补剂显示「第 X/Y 袋」标号，单袋不显示', () => {
+    const single = buildSupplementLabelLines(
+      createLabel({ bagIndex: 1, bagTotal: 1 }),
+      'SO202612180012',
+      '赛文的食堂',
     );
-    const third = textsOf(
-      buildSupplementLabelLines(
-        createLabel({ bagIndex: 3, bagTotal: 3 }),
-        'SP20260918-004',
-        '赛文的食堂',
-      ),
-    );
+    const singleBadge = single.find((l) => l.kind === 'badgeRow');
+    expect(singleBadge?.rightText).toBe('');
 
-    expect(third).toEqual(first);
+    const first = buildSupplementLabelLines(
+      createLabel({ bagIndex: 1, bagTotal: 3 }),
+      'SO202612180012',
+      '赛文的食堂',
+    );
+    const third = buildSupplementLabelLines(
+      createLabel({ bagIndex: 3, bagTotal: 3 }),
+      'SO202612180012',
+      '赛文的食堂',
+    );
+    expect(first.find((l) => l.kind === 'badgeRow')?.rightText).toBe('第 1/3 袋');
+    expect(third.find((l) => l.kind === 'badgeRow')?.rightText).toBe('第 3/3 袋');
   });
 
-  it('品牌名缺失时从「预分装补剂」开始，不留空白占位行', () => {
+  it('品牌名缺失时居中显示「预分装补剂」，无食谱规格时不留空行', () => {
     const lines = buildSupplementLabelLines(
-      createLabel(),
-      'SP20260918-004',
+      createLabel({ recipeSpecText: '' }),
+      'SO202612180012',
       '   ',
     );
 
-    expect(lines[0].text).toBe('预分装补剂');
-    expect(lines[0].align).toBe('center');
+    expect(lines[0]).toMatchObject({ text: '预分装补剂', align: 'center' });
+    expect(textsOf(lines).some((t) => t.startsWith('食谱：'))).toBe(false);
   });
 });
 
-describe('补剂分装标签 · 图片渲染', () => {
-  it('按 203dpi 的既有换算渲染出 40×60mm（320×480px）的 PNG', async () => {
+describe('补剂分装标签 · 图片渲染（2026-12-19 改版）', () => {
+  it('按 203dpi 渲染 40×60mm（320×480px）PNG，且包含食谱规格后仍严守 4mm 底部安全区', async () => {
     const service = new SupplementLabelService();
     const imageBase64 = service.generateLabelImage(
-      createLabel(),
-      'SP20260918-004',
+      createLabel({
+        bagIndex: 1,
+        bagTotal: 3,
+        productName: '鱼油',
+        amountText: '25粒',
+        sourceProduct: 'NOW FOODS · 200粒/瓶 180mgEPA+120mgDHA/粒',
+        recipeSpecText: '经典牛肉鲜食 · 150g×14袋(共2100g)',
+      }),
+      'SO202612180012',
       '赛文的食堂',
     );
 
-    // 与鲜食标签同一套换算：203dpi → 1mm ≈ 7.9921px，取整后 8px/mm
     expect(mmToPx(1)).toBe(8);
     expect(mmToPx(60)).toBe(480);
     expect(mmToPx(40)).toBe(320);
-
-    // PNG 数据头（base64 前 8 字节）必须合法，否则小程序端 image 组件解不出来
     expect(imageBase64.startsWith('iVBORw0KGgo')).toBe(true);
-    expect(
-      Buffer.from(imageBase64, 'base64').subarray(0, 8).toString('hex'),
-    ).toBe('89504e470d0a1a0a');
 
     const ink = await measureInk(imageBase64);
     expect(ink.width).toBe(320);
     expect(ink.height).toBe(480);
     expect(ink.inkCount).toBeGreaterThan(0);
+    // 严守底部 4mm 安全区
+    expect(ink.maxY + 1).toBeLessThanOrEqual(mmToPx(56));
+    expect(60 - (ink.maxY + 1) / MM_TO_PX).toBeGreaterThanOrEqual(4);
+    // 严守左右 2mm 边距
+    expect(ink.minX).toBeGreaterThanOrEqual(mmToPx(2) - 1);
+    expect(ink.maxX).toBeLessThanOrEqual(mmToPx(38) + 1);
   });
 
-  it('同一补剂多袋渲染出的图片相同（袋号不再上标签）', () => {
+  it('同一补剂多袋渲染出不同袋号的图片', () => {
     const service = new SupplementLabelService();
     const firstBag = service.generateLabelImage(
       createLabel({ labelId: 'item-kelp#1', bagIndex: 1, bagTotal: 3 }),
-      'SP20260918-004',
+      'SO202612180012',
       '赛文的食堂',
     );
     const secondBag = service.generateLabelImage(
       createLabel({ labelId: 'item-kelp#2', bagIndex: 2, bagTotal: 3 }),
-      'SP20260918-004',
+      'SO202612180012',
       '赛文的食堂',
     );
 
-    expect(secondBag).toBe(firstBag);
-    expect(secondBag.length).toBeGreaterThan(0);
+    expect(secondBag).not.toBe(firstBag);
   });
 
-  it('长警示语自动换行后仍不越过底部 4mm 安全区', async () => {
-    const service = new SupplementLabelService();
-    const imageBase64 = service.generateLabelImage(
-      createLabel({ disclaimer: REAL_DISCLAIMER }),
-      'SP20260918-004',
-      '赛文的食堂',
-    );
-
-    const ink = await measureInk(imageBase64);
-    // 40×60 竖版：字形底部必须落在 56mm 以上（底部 4mm 安全区）
-    expect(ink.maxY + 1).toBeLessThanOrEqual(mmToPx(56));
-    expect(60 - (ink.maxY + 1) / MM_TO_PX).toBeGreaterThanOrEqual(4);
-  });
-
-  it('警示语长到装不下时，宁可少画也不压进安全区', async () => {
+  it('长品名 + 长原品规格 + 长食谱名 + 长警示语极端场景仍不越过底部 4mm 安全区', async () => {
     const service = new SupplementLabelService();
     const imageBase64 = service.generateLabelImage(
       createLabel({
+        productName: '高浓度复合海洋磷脂深海鱼油软胶囊与南极磷虾油',
+        sourceProduct: 'Jarrow Formulas · B-Right Optimized B-Complex 100 veggie capsules 超长规格说明',
+        recipeSpecText: '定制老年低脂护肾牛肉三文鱼均衡鲜食 · 120g×10袋+80g×4袋(共1520g)',
         disclaimer:
-          '分装小样，非直接食用，请按食谱用量添加；内含干燥剂，请勿食用；请放在儿童与宠物接触不到的地方，避免阳光直射',
+          '分装小样，非直接食用，请按食谱用量添加；内含干燥剂，请勿食用；请放在儿童与宠物接触不到的地方',
       }),
-      'SP20260918-004',
-      '赛文的食堂',
-    );
-
-    const ink = await measureInk(imageBase64);
-    expect(ink.maxY + 1).toBeLessThanOrEqual(mmToPx(56));
-  });
-
-  it('长品名不会被静默丢掉：缩字号/截断后仍在安全区内', async () => {
-    const service = new SupplementLabelService();
-    const imageBase64 = service.generateLabelImage(
-      createLabel({
-        productName:
-          '高浓度复合海洋磷脂深海鱼油软胶囊与南极磷虾油复配营养补充剂',
-      }),
-      'SP20260918-004',
+      'SO202612180012',
       '赛文的食堂',
     );
 
     const ink = await measureInk(imageBase64);
     expect(ink.inkCount).toBeGreaterThan(0);
     expect(ink.maxY + 1).toBeLessThanOrEqual(mmToPx(56));
-  });
-
-  it('文字不会画出左右 2mm 边距之外', async () => {
-    const service = new SupplementLabelService();
-    const imageBase64 = service.generateLabelImage(
-      createLabel({ disclaimer: REAL_DISCLAIMER }),
-      'SP20260918-004',
-      '赛文的食堂',
-    );
-
-    const ink = await measureInk(imageBase64);
-    expect(ink.minX).toBeGreaterThanOrEqual(mmToPx(2) - 1);
-    expect(ink.maxX).toBeLessThanOrEqual(mmToPx(58));
   });
 });

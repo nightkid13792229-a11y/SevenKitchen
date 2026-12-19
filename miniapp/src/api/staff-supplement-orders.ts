@@ -17,9 +17,21 @@ export type SupplementOrderStatus =
   | 'CANCELLED'
   | 'AFTERSALE';
 
+export interface StaffSupplementOrderItemOriginal {
+  ingredientId: string;
+  name: string;
+  brand: string | null;
+  productModel: string | null;
+  unit: string;
+  packedAmount: number;
+  price?: number | null;
+}
+
 export interface StaffSupplementOrderItem {
   id: string;
   ingredientId: string;
+  originalItem?: StaffSupplementOrderItemOriginal | null;
+  adjustedAt?: string | null;
   name: string;
   brand: string | null;
   productModel: string | null;
@@ -29,6 +41,7 @@ export interface StaffSupplementOrderItem {
   requestedAmount: number;
   /** 实际分装量（**每袋**的量，加量乘的是成本不是量） */
   packedAmount: number;
+  price?: number;
   bags: number;
   shelfLifeMonths: number;
   storageCondition: string | null;
@@ -82,6 +95,16 @@ export interface StaffSupplementOrder {
   carrierCode: string | null;
   shippedAt: string | null;
   createdAt: string;
+  /** 补剂人工调整说明与发货后退差（2026-12-19） */
+  adjustmentNote?: string | null;
+  adjustedAt?: string | null;
+  adjustedAmountTotal?: number | null;
+  priceDiffRefundAmount?: number | null;
+  priceDiffSubsidyAmount?: number | null;
+  priceDiffRefundStatus?: string | null;
+  priceDiffRefundedAt?: string | null;
+  priceDiffRefundError?: string | null;
+  unprintedAdjustedBags?: number;
   /**
    * 这单的全部售后记录（新→旧，2026-10-30）。
    *
@@ -153,8 +176,100 @@ export interface StaffSupplementOrderLabels {
 export interface StaffSupplementLabelImage {
   /** 与 labels() 返回的 labelId 一一对应，列表 key 用它 */
   labelId: string;
+  /** 内容指纹：包含补剂/每袋量/单位/效期/袋号，用于替换后精准识别哪几张需重打 */
+  revisionKey?: string;
+  /** 该补剂是否经管理员调整过 */
+  adjusted?: boolean;
   /** PNG 的 base64；**不含** `data:image/png;base64,` 前缀 */
   imageBase64: string;
+}
+
+export interface SupplementReplacementCandidate {
+  ingredientId: string;
+  name: string;
+  brand: string | null;
+  productModel: string | null;
+  unit: string;
+  physicalForm: string | null;
+  unitCost: number;
+  isOilBased: boolean;
+  equivalenceGroupId: string | null;
+  equivalenceGroupName: string | null;
+  suggestedPackedAmount?: number | null;
+  estimatedPrice?: number | null;
+  estimatedPriceDelta?: number | null;
+  isCurrent?: boolean;
+}
+
+export interface StaffSupplementReplacementOptions {
+  orderId: string;
+  orderNo: string;
+  status: string;
+  isPaid: boolean;
+  portionMultiplier: number;
+  adjustmentNote: string | null;
+  items: Array<{
+    orderItemId: string;
+    currentIngredientId: string;
+    currentName: string;
+    currentBrand: string | null;
+    currentProductModel: string | null;
+    currentUnit: string;
+    currentPackedAmount: number;
+    currentPrice: number;
+    bags: number;
+    hasDosageTargets: boolean;
+    sameGroupName: string | null;
+    sameGroupOptions: SupplementReplacementCandidate[];
+  }>;
+  catalogOptions: SupplementReplacementCandidate[];
+}
+
+export interface StaffSupplementAdjustmentPreview {
+  orderId: string;
+  orderNo: string;
+  status: string;
+  isPaid: boolean;
+  hasChanges: boolean;
+  changedItemCount: number;
+  originalAmountTotal: number;
+  adjustedAmountTotal: number;
+  priceDiffRefundAmount: number;
+  priceDiffSubsidyAmount: number;
+  newAmountSupplement: number;
+  newAmountServiceFee: number;
+  newAmountPackaging: number;
+  newAmountShipping: number;
+  newSupplementCost: number;
+  items: Array<{
+    orderItemId: string;
+    changed: boolean;
+    needsManualAmount: boolean;
+    manualAmountReason: string | null;
+    before: {
+      ingredientId: string;
+      name: string;
+      brand: string | null;
+      productModel: string | null;
+      unit: string;
+      packedAmount: number;
+      bags: number;
+      price: number;
+      cost: number;
+    };
+    after: {
+      ingredientId: string;
+      name: string;
+      brand: string | null;
+      productModel: string | null;
+      unit: string;
+      packedAmount: number | null;
+      bags: number;
+      price: number | null;
+      cost: number | null;
+    };
+    priceDelta: number | null;
+  }>;
 }
 
 export interface StaffSupplementOrderLabelImages {
@@ -382,6 +497,90 @@ export const staffSupplementOrderApi = {
       url: `/admin/supplement-shop/orders/${orderId}/aftersale`,
       method: 'POST',
       data: { type, reason },
+    });
+  },
+
+  /** 获取可替换补剂候选（仅管理员） */
+  getReplacementOptions(orderId: string) {
+    return request<StaffSupplementReplacementOptions>({
+      url: `/admin/supplement-shop/orders/${orderId}/replacement-options`,
+      method: 'GET',
+    });
+  },
+
+  /** 实时预览补剂调整后的用量与差价（仅管理员） */
+  previewAdjustItems(
+    orderId: string,
+    payload: {
+      items: Array<{
+        orderItemId: string;
+        ingredientId: string;
+        packedAmount?: number | null;
+      }>;
+      adjustmentNote?: string | null;
+    },
+  ) {
+    return request<StaffSupplementAdjustmentPreview>({
+      url: `/admin/supplement-shop/orders/${orderId}/adjust-items/preview`,
+      method: 'POST',
+      data: payload,
+    });
+  },
+
+  /** 保存补剂替换与调整说明（仅管理员） */
+  applyAdjustItems(
+    orderId: string,
+    payload: {
+      items: Array<{
+        orderItemId: string;
+        ingredientId: string;
+        packedAmount?: number | null;
+      }>;
+      adjustmentNote?: string | null;
+    },
+  ) {
+    return request<StaffSupplementOrder>({
+      url: `/admin/supplement-shop/orders/${orderId}/adjust-items`,
+      method: 'POST',
+      data: payload,
+    });
+  },
+
+  /** 管理员录入或修改补剂调整说明（仅管理员） */
+  updateAdjustmentNote(orderId: string, adjustmentNote: string | null) {
+    return request<StaffSupplementOrder>({
+      url: `/admin/supplement-shop/orders/${orderId}/adjustment-note`,
+      method: 'PATCH',
+      data: { adjustmentNote },
+    });
+  },
+
+  /** 微信自动退差失败时一键重试（仅管理员） */
+  retryPriceDiffRefund(orderId: string) {
+    return request<{
+      status: string;
+      amount: number;
+      order: StaffSupplementOrder;
+    }>({
+      url: `/admin/supplement-shop/orders/${orderId}/price-diff-refund/retry`,
+      method: 'POST',
+      data: {},
+    });
+  },
+
+  /** 线下收款单发货后的调品退差登记（仅管理员） */
+  registerOfflinePriceDiffRefund(
+    orderId: string,
+    payload: {
+      method: 'WECHAT' | 'ALIPAY' | 'BANK' | 'CASH' | 'OTHER';
+      payerAccount?: string;
+      note?: string;
+    },
+  ) {
+    return request<StaffSupplementOrder>({
+      url: `/admin/supplement-shop/orders/${orderId}/price-diff-refund/offline`,
+      method: 'POST',
+      data: payload,
     });
   },
 };

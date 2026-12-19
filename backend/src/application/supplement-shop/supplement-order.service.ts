@@ -136,12 +136,24 @@ export interface SupplementQuoteResponse {
   inventoryWarnings: string[];
 }
 
+export interface SupplementOrderItemOriginalView {
+  ingredientId: string;
+  name: string;
+  brand: string | null;
+  productModel: string | null;
+  unit: string;
+  packedAmount: number;
+  price?: number | null;
+}
+
 export interface SupplementOrderItemView {
   id: string;
   ingredientId: string;
   recipeItemId?: string | null;
   sourceIngredientId?: string | null;
   dosageSnapshot?: unknown | null;
+  originalItem?: SupplementOrderItemOriginalView | null;
+  adjustedAt?: string | null;
   name: string;
   brand: string | null;
   productModel: string | null;
@@ -215,6 +227,17 @@ export interface SupplementOrderView {
   carrierCode: string | null;
   shippedAt: string | null;
   createdAt: string;
+  /** 补剂人工调整说明与发货后退差（2026-12-19） */
+  adjustmentNote?: string | null;
+  adjustedAt?: string | null;
+  adjustedAmountTotal?: number | null;
+  priceDiffRefundAmount?: number | null;
+  priceDiffSubsidyAmount?: number | null;
+  priceDiffRefundStatus?: string | null;
+  priceDiffRefundedAt?: string | null;
+  priceDiffRefundError?: string | null;
+  /** 打过标签后又调整了补剂时，需重新打印的新标签张数 */
+  unprintedAdjustedBags?: number;
   /**
    * 这单的全部售后记录（2026-10-30，新→旧）。
    *
@@ -246,6 +269,10 @@ export interface SupplementOrderAftersaleCaseView {
 export interface SupplementLabel {
   /** 标签唯一标识：同一个补剂有多袋时各不相同，列表 key 用它 */
   labelId: string;
+  /** 内容指纹：包含补剂/每袋量/单位/效期/袋号，用于替换后精准识别哪几张需重打 */
+  revisionKey?: string;
+  /** 该补剂是否经管理员手动调整过 */
+  adjusted?: boolean;
   itemId: string;
   productName: string;
   amountText: string;
@@ -259,6 +286,8 @@ export interface SupplementLabel {
   storageCondition: string;
   sourceProduct: string;
   sourceExpiryDate: string;
+  /** 关联食谱名称与饭量规格（2026-12-19 老板要求显示在订单号下方） */
+  recipeSpecText?: string;
   /** 标签「用法」：按制作单的每日用量生成 */
   usageText: string;
   /** 标签「分装者」：第一版用品牌名，后续可接操作人 */
@@ -641,7 +670,37 @@ export class SupplementOrderService {
       orderId,
       actor.role === 'STAFF',
     );
+    view.unprintedAdjustedBags = await this.countUnprintedAdjustedBags(
+      orderId,
+      order.items,
+    );
     return view;
+  }
+
+  /**
+   * 如果之前已经打过标签，之后管理员又更换了其中某些补剂，
+   * 统计需要重新打印的新标签张数（仅统计 adjustedAt 晚于最近一次打印事件的行）。
+   */
+  private async countUnprintedAdjustedBags(
+    orderId: string,
+    items: Array<{ bags: number; adjustedAt?: Date | null }>,
+  ): Promise<number> {
+    const adjustedItems = items.filter((item) => Boolean(item.adjustedAt));
+    if (adjustedItems.length === 0) return 0;
+    try {
+      const lastPrint = await (this.prisma as any).supplementOrderEvent?.findFirst?.({
+        where: { orderId, type: 'LABEL_PRINTED' },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      });
+      if (!lastPrint?.createdAt) return 0;
+      const lastPrintedAt = new Date(lastPrint.createdAt).getTime();
+      return adjustedItems
+        .filter((item) => item.adjustedAt!.getTime() > lastPrintedAt)
+        .reduce((sum, item) => sum + Math.max(1, item.bags ?? 1), 0);
+    } catch {
+      return 0;
+    }
   }
 
   /**
@@ -1051,6 +1110,12 @@ export class SupplementOrderService {
     actor: { type: 'STAFF' | 'ADMIN' | 'SYSTEM'; id?: string | null } = {
       type: 'STAFF',
     },
+    postShipHooks?: {
+      triggerPriceDiffRefundFn?: (
+        orderId: string,
+        actorId?: string | null,
+      ) => Promise<void>;
+    },
   ): Promise<SupplementOrderView> {
     const order = await this.requireOrder(orderId);
     this.assertStatus(order.status, ['PAID', 'PACKED'], '发货');
@@ -1161,6 +1226,9 @@ export class SupplementOrderService {
       }
     });
 
+    // 发货后立刻自动退差价（2026-12-19：微信支付立刻发起原路部分退款，线下收款标记待线下退还）
+    await this.triggerPriceDiffRefundAfterShip(orderId, actor.id ?? null, postShipHooks);
+
     if (shippingType === 'NORMAL') {
       await this.notificationService?.notify(orderId, 'SHIPPED');
 
@@ -1181,6 +1249,46 @@ export class SupplementOrderService {
     }
 
     return this.getOrderById(orderId);
+  }
+
+  /** 发货后立即自动处理调品退差：微信单自动发起原路部分退，线下单标为 OFFLINE_PENDING */
+  private async triggerPriceDiffRefundAfterShip(
+    orderId: string,
+    actorId: string | null,
+    postShipHooks?: {
+      triggerPriceDiffRefundFn?: (
+        orderId: string,
+        actorId?: string | null,
+      ) => Promise<void>;
+    },
+  ): Promise<void> {
+    try {
+      const current = await this.prisma.supplementOrder.findUnique({
+        where: { id: orderId },
+        select: {
+          paymentMethod: true,
+          priceDiffRefundAmount: true,
+          priceDiffRefundStatus: true,
+        },
+      });
+      const diff = Number(current?.priceDiffRefundAmount ?? 0);
+      if (!(diff > 0) || current?.priceDiffRefundStatus !== 'PENDING_SHIP') {
+        return;
+      }
+
+      if (current.paymentMethod === 'WECHAT_PAY') {
+        if (postShipHooks?.triggerPriceDiffRefundFn) {
+          await postShipHooks.triggerPriceDiffRefundFn(orderId, actorId);
+        }
+      } else {
+        await this.prisma.supplementOrder.update({
+          where: { id: orderId },
+          data: { priceDiffRefundStatus: 'OFFLINE_PENDING' },
+        });
+      }
+    } catch {
+      // 退差触发失败不阻断已完成的发货；详情页展示失败状态并支持一键重试
+    }
   }
 
   private async hasOpenSupplementRefund(orderId: string): Promise<boolean> {
@@ -2028,6 +2136,7 @@ export class SupplementOrderService {
     }
 
     const config = await this.configService.getConfig();
+    const recipeSpecText = await this.buildLabelRecipeSpecText(order);
 
     let packerName = config.labelBrandName;
     try {
@@ -2061,6 +2170,7 @@ export class SupplementOrderService {
       // 就是每个补剂只出一条记录，买 3 份的订单会有 2 袋没标签可贴。
       labels: order.items.flatMap((item) => {
         const bagTotal = Math.max(1, item.bags ?? 1);
+        const expiryDate = this.toDateText(item.packedExpiryDate);
         const shared = {
           itemId: item.id,
           productName: item.name,
@@ -2070,13 +2180,15 @@ export class SupplementOrderService {
           packedDate: item.packedAt
             ? TimezoneUtil.shanghaiDateKey(item.packedAt)
             : '',
-          expiryDate: this.toDateText(item.packedExpiryDate),
+          expiryDate,
           batchNo: item.batchNo,
           storageCondition: item.storageCondition || DEFAULT_STORAGE_CONDITION,
           sourceProduct: [item.brand, item.productModel]
             .filter(Boolean)
             .join(' · '),
           sourceExpiryDate: this.toDateText(item.sourceExpiryDate),
+          recipeSpecText,
+          adjusted: Boolean((item as any).adjustedAt),
           usageText: `每日 ${formatAmount(item.requestedAmount)}${item.unit}`,
           packerName,
           disclaimer: config.labelIncludeDesiccantNotice
@@ -2087,11 +2199,88 @@ export class SupplementOrderService {
         return Array.from({ length: bagTotal }, (_, index) => ({
           ...shared,
           labelId: `${item.id}#${index + 1}`,
+          revisionKey: `${item.id}:${item.ingredientId}:${formatAmount(item.packedAmount)}:${item.unit}:${expiryDate}#${index + 1}`,
           bagIndex: index + 1,
           bagTotal,
         }));
       }),
     };
+  }
+
+  /**
+   * 拼出标签底部展示的「食谱名称 + 饭量规格」（2026-12-19 老板要求）。
+   * 例如：「经典牛肉鲜食 · 150g×14袋(共2100g)」。
+   */
+  private async buildLabelRecipeSpecText(order: {
+    recipeName: string | null;
+    diySheetId: string | null;
+    items: Array<{ dosageSnapshot?: unknown }>;
+  }): Promise<string> {
+    let recipeName = (order.recipeName || '').trim();
+    let mealSpec = '';
+
+    if (order.diySheetId) {
+      try {
+        const sheet = await this.prisma.dIYSheet.findUnique({
+          where: { id: order.diySheetId },
+          select: {
+            recipeName: true,
+            packagePlan: true,
+            dailyIntakeG: true,
+            cycleDays: true,
+            snapshot: true,
+          },
+        });
+        if (sheet) {
+          if (!recipeName && sheet.recipeName) {
+            recipeName = sheet.recipeName.trim();
+          }
+          const snapSheet = (sheet.snapshot as any)?.sheet;
+          const plan = Array.isArray(sheet.packagePlan)
+            ? sheet.packagePlan
+            : Array.isArray(snapSheet?.packagePlan)
+              ? snapSheet.packagePlan
+              : null;
+          if (Array.isArray(plan) && plan.length > 0) {
+            const parts: string[] = [];
+            let totalG = 0;
+            for (const row of plan) {
+              const spec = Math.round(Number((row as any)?.packageSpecG));
+              const count = Math.round(Number((row as any)?.packageCount));
+              if (Number.isFinite(spec) && spec > 0 && Number.isFinite(count) && count > 0) {
+                parts.push(`${spec}g×${count}袋`);
+                totalG += spec * count;
+              }
+            }
+            if (parts.length > 0) {
+              mealSpec =
+                parts.length === 1
+                  ? `${parts[0]}(共${totalG}g)`
+                  : `${parts.join('+')}(共${totalG}g)`;
+            }
+          }
+          if (!mealSpec) {
+            const totalG = Math.round(computeSheetTotalWeightG(sheet));
+            if (totalG > 0) {
+              mealSpec = `共${totalG}g`;
+            }
+          }
+        }
+      } catch {
+        // 查不到制作单时回退订单字段，不阻断标签生成
+      }
+    }
+
+    if (!mealSpec) {
+      const snapTotal = Number(
+        (order.items?.[0]?.dosageSnapshot as any)?.totalWeightG ?? 0,
+      );
+      if (Number.isFinite(snapTotal) && snapTotal > 0) {
+        mealSpec = `共${Math.round(snapTotal)}g`;
+      }
+    }
+
+    return [recipeName, mealSpec].filter(Boolean).join(' · ');
   }
 
   private toDateText(value: Date | null): string {
@@ -3067,9 +3256,19 @@ export class SupplementOrderService {
     carrierCode: string | null;
     shippedAt: Date | null;
     createdAt: Date;
+    adjustmentNote?: string | null;
+    adjustedAt?: Date | null;
+    adjustedAmountTotal?: unknown;
+    priceDiffRefundAmount?: unknown;
+    priceDiffSubsidyAmount?: unknown;
+    priceDiffRefundStatus?: string | null;
+    priceDiffRefundedAt?: Date | null;
+    priceDiffRefundError?: string | null;
     items: Array<{
       id: string;
       ingredientId: string;
+      originalItemSnapshot?: unknown;
+      adjustedAt?: Date | null;
       name: string;
       brand: string | null;
       productModel: string | null;
@@ -3153,34 +3352,82 @@ export class SupplementOrderService {
       carrierCode: row.carrierCode,
       shippedAt: row.shippedAt ? row.shippedAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
-      items: row.items.map((item) => ({
-        id: item.id,
-        ingredientId: item.ingredientId,
-        recipeItemId: (item as any).recipeItemId ?? null,
-        sourceIngredientId: (item as any).sourceIngredientId ?? null,
-        dosageSnapshot: (item as any).dosageSnapshot ?? null,
-        name: item.name,
-        brand: item.brand,
-        productModel: item.productModel,
-        physicalForm: item.physicalForm,
-        unit: item.unit,
-        requestedAmount: item.requestedAmount,
-        packedAmount: item.packedAmount,
-        unitCost: redact ? 0 : Number(item.unitCost),
-        cost: redact ? 0 : Number(item.cost),
-        price: redact ? 0 : Number(item.price),
-        bags: item.bags,
-        shelfLifeMonths: item.shelfLifeMonths,
-        storageCondition: item.storageCondition,
-        batchNo: item.batchNo,
-        sourceExpiryDate: item.sourceExpiryDate
-          ? item.sourceExpiryDate.toISOString()
-          : null,
-        packedExpiryDate: item.packedExpiryDate
-          ? item.packedExpiryDate.toISOString()
-          : null,
-        packedAt: item.packedAt ? item.packedAt.toISOString() : null,
-      })),
+      adjustmentNote: row.adjustmentNote ?? null,
+      adjustedAt: row.adjustedAt ? row.adjustedAt.toISOString() : null,
+      adjustedAmountTotal:
+        redact ||
+        row.adjustedAmountTotal === null ||
+        row.adjustedAmountTotal === undefined
+          ? null
+          : Number(row.adjustedAmountTotal),
+      priceDiffRefundAmount:
+        redact ||
+        row.priceDiffRefundAmount === null ||
+        row.priceDiffRefundAmount === undefined
+          ? null
+          : Number(row.priceDiffRefundAmount),
+      priceDiffSubsidyAmount:
+        redact ||
+        row.priceDiffSubsidyAmount === null ||
+        row.priceDiffSubsidyAmount === undefined
+          ? null
+          : Number(row.priceDiffSubsidyAmount),
+      priceDiffRefundStatus: redact ? null : (row.priceDiffRefundStatus ?? null),
+      priceDiffRefundedAt:
+        redact || !row.priceDiffRefundedAt
+          ? null
+          : row.priceDiffRefundedAt.toISOString(),
+      priceDiffRefundError: redact ? null : (row.priceDiffRefundError ?? null),
+      items: row.items.map((item) => {
+        const rawOrig =
+          item.originalItemSnapshot &&
+          typeof item.originalItemSnapshot === 'object'
+            ? (item.originalItemSnapshot as Record<string, unknown>)
+            : null;
+        return {
+          id: item.id,
+          ingredientId: item.ingredientId,
+          recipeItemId: (item as any).recipeItemId ?? null,
+          sourceIngredientId: (item as any).sourceIngredientId ?? null,
+          dosageSnapshot: (item as any).dosageSnapshot ?? null,
+          originalItem: rawOrig
+            ? {
+                ingredientId: String(rawOrig.ingredientId ?? ''),
+                name: String(rawOrig.name ?? ''),
+                brand: typeof rawOrig.brand === 'string' ? rawOrig.brand : null,
+                productModel:
+                  typeof rawOrig.productModel === 'string'
+                    ? rawOrig.productModel
+                    : null,
+                unit: String(rawOrig.unit ?? ''),
+                packedAmount: Number(rawOrig.packedAmount ?? 0),
+                price: redact ? null : Number(rawOrig.price ?? 0),
+              }
+            : null,
+          adjustedAt: item.adjustedAt ? item.adjustedAt.toISOString() : null,
+          name: item.name,
+          brand: item.brand,
+          productModel: item.productModel,
+          physicalForm: item.physicalForm,
+          unit: item.unit,
+          requestedAmount: item.requestedAmount,
+          packedAmount: item.packedAmount,
+          unitCost: redact ? 0 : Number(item.unitCost),
+          cost: redact ? 0 : Number(item.cost),
+          price: redact ? 0 : Number(item.price),
+          bags: item.bags,
+          shelfLifeMonths: item.shelfLifeMonths,
+          storageCondition: item.storageCondition,
+          batchNo: item.batchNo,
+          sourceExpiryDate: item.sourceExpiryDate
+            ? item.sourceExpiryDate.toISOString()
+            : null,
+          packedExpiryDate: item.packedExpiryDate
+            ? item.packedExpiryDate.toISOString()
+            : null,
+          packedAt: item.packedAt ? item.packedAt.toISOString() : null,
+        };
+      }),
     };
   }
 }

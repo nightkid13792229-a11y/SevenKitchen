@@ -113,6 +113,9 @@
           <!-- 第几张标在图下面：刚打完一张时，眼神落在纸和这张图之间，核对有没有漏打最顺 -->
           <view class="label-foot">
             <text class="label-index">{{ index + 1 }} / {{ labels.length }}</text>
+            <text v-if="label.adjusted && printStates[index] !== 'done'" class="label-adjusted-pill">
+              已更换 · 待打
+            </text>
             <text class="label-state" :class="stateClass(index)">{{ stateText(index) }}</text>
             <button
               class="secondary-btn label-reprint"
@@ -184,9 +187,15 @@ const previewSrcs = ref<string[]>([])
 
 type LabelPrintState = 'idle' | 'printing' | 'done' | 'failed'
 const PRINT_STORAGE_PREFIX = 'supplement_label_printed_'
+const PRINT_MAP_STORAGE_PREFIX = 'supplement_label_printed_map_'
 const printStorageKey = computed(() => `${PRINT_STORAGE_PREFIX}${orderId.value}`)
+const printMapStorageKey = computed(() => `${PRINT_MAP_STORAGE_PREFIX}${orderId.value}`)
 const printStates = ref<LabelPrintState[]>([])
 const printing = ref(false)
+
+function labelStateKey(label: StaffSupplementLabelImage, index: number): string {
+  return label.revisionKey || label.labelId || String(index)
+}
 
 const printerName = ref('')
 const availablePrinters = ref<any[]>([])
@@ -234,9 +243,17 @@ function setPrintState(index: number, state: LabelPrintState) {
   const next = printStates.value.slice()
   next[index] = state
   printStates.value = next
-  // 退出页面再回来仍知道哪些已打，避免重复出纸。
-  // printing 是瞬时状态，不落盘，否则中途退出再进会永久显示“打印中…”。
-  const persisted = next.map((item) => (item === 'printing' ? 'idle' : item))
+  // 按内容指纹（revisionKey）落盘：换补剂后只有新换的那几张变回未打印，其余保持已打印，省纸不漏打。
+  const stateMap: Record<string, LabelPrintState> = {}
+  const persisted = next.map((item, idx) => {
+    const clean: LabelPrintState = item === 'printing' ? 'idle' : item
+    const label = labels.value[idx]
+    if (label) {
+      stateMap[labelStateKey(label, idx)] = clean
+    }
+    return clean
+  })
+  uni.setStorageSync(printMapStorageKey.value, stateMap)
   uni.setStorageSync(printStorageKey.value, persisted)
 }
 
@@ -270,11 +287,21 @@ async function fetchLabels() {
       brandName.value = res.data.brandName || ''
       receiverName.value = res.data.receiverName || ''
       labels.value = res.data.labels || []
-      const savedStates = uni.getStorageSync(printStorageKey.value)
-      printStates.value =
-        Array.isArray(savedStates) && savedStates.length === labels.value.length
-          ? (savedStates as LabelPrintState[])
-          : labels.value.map(() => 'idle' as LabelPrintState)
+      const savedMap = uni.getStorageSync(printMapStorageKey.value)
+      if (savedMap && typeof savedMap === 'object' && !Array.isArray(savedMap)) {
+        printStates.value = labels.value.map((label, idx) => {
+          const hit = (savedMap as Record<string, LabelPrintState>)[labelStateKey(label, idx)]
+          return hit === 'done' || hit === 'failed' ? hit : 'idle'
+        })
+      } else {
+        const savedStates = uni.getStorageSync(printStorageKey.value)
+        printStates.value =
+          Array.isArray(savedStates) && savedStates.length === labels.value.length
+            ? labels.value.map((label, idx) =>
+                label.adjusted ? 'idle' : ((savedStates[idx] as LabelPrintState) || 'idle'),
+              )
+            : labels.value.map(() => 'idle' as LabelPrintState)
+      }
       buildPreviewSrcs()
 
       // 单张图缺了不阻断整页（能打的先打），但要说清楚是哪几张缺了
@@ -951,6 +978,16 @@ onUnload(() => {
 }
 
 .label-state--failed {
+  background-color: #fdf4e3;
+  color: #a97c33;
+}
+
+.label-adjusted-pill {
+  margin-right: 12rpx;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 21rpx;
+  font-weight: 600;
   background-color: #fdf4e3;
   color: #a97c33;
 }

@@ -306,3 +306,49 @@ describe('补剂发货 · 共用发货抽屉', () => {
     expect(detailSource).toContain('order.value?.isRefundProcessing')
   })
 })
+
+describe('补剂手动替换、调整说明与精准补打标签（2026-12-19）', () => {
+  const labelsSource = readFileSync(
+    resolve(__dirname, 'staff-supplement-orders/labels.vue'),
+    'utf8',
+  )
+  const customerDetailSource = readFileSync(
+    resolve(__dirname, 'supplement-order-detail/index.vue'),
+    'utf8',
+  )
+
+  it('接口契约：替换候选、实时算价预览、保存调整、单独改说明、重试/线下退差路径对齐后端', () => {
+    expect(apiSource).toContain('`/admin/supplement-shop/orders/${orderId}/replacement-options`')
+    expect(apiSource).toContain('`/admin/supplement-shop/orders/${orderId}/adjust-items/preview`')
+    expect(apiSource).toContain('`/admin/supplement-shop/orders/${orderId}/adjust-items`')
+    expect(apiSource).toContain('`/admin/supplement-shop/orders/${orderId}/adjustment-note`')
+    expect(apiSource).toContain('`/admin/supplement-shop/orders/${orderId}/price-diff-refund/retry`')
+    expect(apiSource).toContain('`/admin/supplement-shop/orders/${orderId}/price-diff-refund/offline`')
+  })
+
+  it('管理端详情页：支持管理员替换补剂、单独录入调整说明、展示只退不补差价与重试/线下退差', () => {
+    expect(detailSource).toContain('canAdjustItems')
+    expect(detailSource).toContain('openReplaceDrawer')
+    expect(detailSource).toContain('同营养组推荐')
+    expect(detailSource).toContain('全部上架补剂')
+    expect(detailSource).toContain('补剂调整说明')
+    expect(detailSource).toContain('openNoteEditor')
+    expect(detailSource).toContain('发货后自动退差')
+    expect(detailSource).toContain('本店承担差价（无需补款）')
+    expect(detailSource).toContain('立即重试微信退差')
+    expect(detailSource).toContain('登记线下退差')
+  })
+
+  it('标签打印页：按内容指纹 revisionKey 记忆已打印状态，换品后只重打变更张数', () => {
+    expect(labelsSource).toContain('revisionKey')
+    expect(labelsSource).toContain('supplement_label_printed_map_')
+    expect(labelsSource).toContain('已更换 · 待打')
+  })
+
+  it('顾客端补剂订单详情：展示 Seven爸爸审核调整说明、原下单对比与只退不补差价，不误标整单已退款', () => {
+    expect(customerDetailSource).toContain('Seven爸爸已为您审核并调整补剂')
+    expect(customerDetailSource).toContain('order.adjustmentNote')
+    expect(customerDetailSource).toContain('调品退差')
+    expect(customerDetailSource).toContain('赛文的食堂承担（无需补款）')
+  })
+})

@@ -26,17 +26,45 @@
 
       <view class="card">
         <view class="card-title">补剂明细</view>
+        <view v-if="hasAdjustment" class="adjust-banner">
+          <text class="adjust-banner-title">Seven爸爸已为您审核并调整补剂</text>
+          <text v-if="order.adjustmentNote" class="adjust-banner-note">
+            调整说明：{{ order.adjustmentNote }}
+          </text>
+        </view>
         <view v-for="item in order.items || []" :key="item.id" class="item">
           <view class="item-main">
-            <text class="item-name">{{ item.name }}</text>
+            <view class="item-head">
+              <text class="item-name">{{ item.name }}</text>
+              <text v-if="item.adjustedAt || item.originalItem" class="item-adjusted-tag">
+                已调整
+              </text>
+            </view>
             <text class="item-sub">{{ formatAmount(item.packedAmount) }}{{ item.unit }} / 袋 · 共 {{ item.bags }} 袋</text>
+            <text v-if="item.brand || item.productModel" class="item-source">
+              {{ [item.brand, item.productModel].filter(Boolean).join(' · ') }}
+            </text>
+            <text v-if="item.originalItem" class="item-orig">
+              原下单：{{ item.originalItem.name }}（每袋 {{ formatAmount(item.originalItem.packedAmount) }}{{ item.originalItem.unit }}）
+            </text>
           </view>
         </view>
         <view class="fee-line"><text>补剂商品小计</text><text>¥{{ money(order.amountSupplement) }}</text></view>
         <view class="fee-line"><text>分装服务费</text><text>¥{{ money(order.amountServiceFee) }}</text></view>
         <view v-if="order.amountPackaging > 0" class="fee-line"><text>包材费</text><text>¥{{ money(order.amountPackaging) }}</text></view>
         <view class="fee-line"><text>运费</text><text>{{ order.amountShipping > 0 ? `¥${money(order.amountShipping)}` : '包邮' }}</text></view>
-        <view class="fee-line total"><text>合计</text><text>¥{{ money(order.amountTotal) }}</text></view>
+        <view class="fee-line total">
+          <text>{{ hasPriceDiff ? '原实付' : '合计' }}</text>
+          <text>¥{{ money(order.amountTotal) }}</text>
+        </view>
+        <view v-if="(order.priceDiffRefundAmount || 0) > 0" class="fee-line fee-line--refund">
+          <text>调品退差（{{ priceDiffHint }}）</text>
+          <text>-¥{{ money(order.priceDiffRefundAmount) }}</text>
+        </view>
+        <view v-else-if="(order.priceDiffSubsidyAmount || 0) > 0" class="fee-line fee-line--subsidy">
+          <text>调品差价</text>
+          <text>赛文的食堂承担（无需补款）</text>
+        </view>
       </view>
 
       <view class="card">
@@ -147,6 +175,25 @@ const canCancel = computed(() =>
 const isRefunded = computed(
   () => String(order.value?.refundStatus || '').toUpperCase() === 'SUCCESS',
 )
+const hasAdjustment = computed(() =>
+  Boolean(
+    order.value?.adjustedAt ||
+      (order.value?.items || []).some((it) => Boolean(it.adjustedAt || it.originalItem)),
+  ),
+)
+const hasPriceDiff = computed(
+  () =>
+    Number(order.value?.priceDiffRefundAmount || 0) > 0 ||
+    Number(order.value?.priceDiffSubsidyAmount || 0) > 0,
+)
+const priceDiffHint = computed(() => {
+  const s = String(order.value?.priceDiffRefundStatus || '').toUpperCase()
+  if (s === 'SUCCESS') return '已原路退回'
+  if (s === 'PENDING' || s === 'PROCESSING') return '原路退回中'
+  if (s === 'OFFLINE_DONE') return '已由客服退还'
+  if (s === 'OFFLINE_PENDING') return '将由客服退还'
+  return '发货后自动原路退回'
+})
 const canApplyAftersale = computed(() =>
   order.value
     ? !isRefunded.value &&
@@ -354,9 +401,18 @@ onUnload(() => uni.$off('address-selected', onAddressSelected))
 .card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 20rpx; }
 .card-title { font-size: 28rpx; font-weight: 600; margin-bottom: 16rpx; }
 .item { display: flex; justify-content: space-between; padding: 12rpx 0; border-bottom: 1rpx solid #f0f2f5; }
+.adjust-banner { margin-bottom: 16rpx; padding: 16rpx 18rpx; border-radius: 12rpx; background: #f4f7f1; border: 1rpx solid #dce5d5; }
+.adjust-banner-title { display: block; font-size: 25rpx; font-weight: 600; color: #1e3a2f; }
+.adjust-banner-note { display: block; margin-top: 8rpx; font-size: 23rpx; line-height: 1.5; color: #4a554c; }
+.item-head { display: flex; align-items: center; gap: 10rpx; flex-wrap: wrap; }
+.item-adjusted-tag { padding: 2rpx 12rpx; border-radius: 999rpx; font-size: 20rpx; font-weight: 600; background: #eef3ea; color: #2b5040; }
 .item-name { display: block; font-size: 27rpx; }
 .item-sub { display: block; color: #909399; font-size: 23rpx; margin-top: 4rpx; }
+.item-source { display: block; color: #7a8078; font-size: 22rpx; margin-top: 4rpx; }
+.item-orig { display: block; color: #a19b82; font-size: 21rpx; margin-top: 4rpx; }
 .fee-line { display: flex; justify-content: space-between; padding: 10rpx 0; font-size: 25rpx; color: #606266; }
+.fee-line--refund { color: #2b5040; font-weight: 600; }
+.fee-line--subsidy { color: #a97c33; font-weight: 500; }
 .fee-line.total { border-top: 1rpx solid #eee; margin-top: 8rpx; padding-top: 16rpx; font-size: 30rpx; font-weight: 600; color: #303133; }
 .info { display: flex; gap: 16rpx; padding: 8rpx 0; font-size: 26rpx; }
 .label { color: #909399; flex: 0 0 100rpx; }

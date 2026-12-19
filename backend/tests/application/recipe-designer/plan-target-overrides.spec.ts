@@ -1,8 +1,8 @@
 import {
   buildCompactAssessmentBaselineSummary,
   buildPlanTargetOverrides,
-} from '../../../src/application/recipe-designer/agent/plan-target-overrides';
-import type { AgentNutritionPlan } from '../../../src/application/recipe-designer/agent/propose-plan';
+} from '../../../src/application/recipe-designer/clinical-plan/plan-target-overrides';
+import type { AgentNutritionPlan } from '../../../src/application/recipe-designer/clinical-plan/clinical-plan.types';
 import type { FediafAssessmentTarget } from '../../../src/domain/recipe-designer/types';
 
 function target(

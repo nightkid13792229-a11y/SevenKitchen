@@ -168,9 +168,30 @@ describe('RecipeDesignerService.discardEmptySeries', () => {
     expect(prisma.recipeSeries.update).not.toHaveBeenCalled();
   });
 
-  it('虽然 0 原料，但和 AI 助手聊过天，必须保留不删', async () => {
-    prisma.recipeSeries.findUnique.mockResolvedValue(makeEmptySeries());
-    prisma.recipeDesignAgentSession.count.mockResolvedValue(1);
+  it('虽然 0 原料，但草稿已保存特殊营养目标（clinicalPlanJson），必须保留不删', async () => {
+    prisma.recipeSeries.findUnique.mockResolvedValue(
+      makeEmptySeries({
+        designs: [
+          {
+            id: 'draft-1',
+            status: 'DRAFT',
+            publishedRecipeId: null,
+            notes: null,
+            description: null,
+            coverImageUrl: null,
+            coverTitle: null,
+            sellingPoint: null,
+            productionStepsJson: null,
+            targetHealthTags: [],
+            clinicalPlanJson: {
+              summary: '慢性肾病限磷方案',
+              constraints: [],
+              nonNutrient: [],
+            },
+          },
+        ],
+      }),
+    );
 
     const res = await service.discardEmptySeries(
       'series-1',
@@ -178,7 +199,7 @@ describe('RecipeDesignerService.discardEmptySeries', () => {
       adminAccess,
     );
 
-    expect(res).toEqual({ discarded: false, reason: 'HAS_AGENT_ACTIVITY' });
+    expect(res).toEqual({ discarded: false, reason: 'HAS_CLINICAL_PLAN' });
     expect(prisma.recipeSeries.update).not.toHaveBeenCalled();
   });
 

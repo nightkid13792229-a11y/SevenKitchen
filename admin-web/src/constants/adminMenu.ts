@@ -194,7 +194,7 @@ export const adminMenuGroups: AdminMenuGroup[] = [
         label: '原料库',
         path: '/ingredients',
         icon: Goods,
-        keywords: ['原料', '食材', '营养治理', '标签', 'AI 添加原料'],
+        keywords: ['原料', '食材', '营养治理', '标签', '食材标准建档', '补剂标准建档'],
         aliases: [
           '/ingredients/',
           '/nutrition-governance',

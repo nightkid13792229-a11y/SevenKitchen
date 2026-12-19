@@ -1,42 +1,53 @@
 <template>
-  <div ref="pageRef" class="ai-agent-page">
+  <div ref="pageRef" class="food-structured-page">
     <header class="ai-agent-header">
       <div>
-        <h2 class="ai-agent-header__title">AI 添加原料</h2>
+        <h2 class="ai-agent-header__title">食材标准建档</h2>
         <p class="ai-agent-header__subtitle">
-          <template v-if="line === 'FOOD'">
-            说一句话，AI 会在这份草稿上查库、写原料卡与营养档案；
-            跑完一轮后右侧出现「原料档案 / 营养档案」，你核对、改完，
-            两页各跑一次核验，才能授权写入正式库。
-          </template>
-          <template v-else>
-            先在 DSH 里跑「补剂选品」Skill 定形态、比价、挑好商品，再回到这里建档：
-            AI 起草 → 草稿 → 最后确认写入，写入后逐项核验。
-          </template>
+          新建或继续一份食材草稿，核对「原料档案 / 营养档案」、两页各跑一次核验并补齐采购商品后，即可授权写入正式库。
         </p>
       </div>
       <div class="ai-agent-header__actions">
-        <el-tag
-          v-if="line"
-          :type="line === 'SUPPLEMENT' ? 'warning' : 'success'"
-          effect="plain"
-        >
-          {{ LINE_LABELS[line] }}
-        </el-tag>
-        <el-button v-if="canSwitchLine" text @click="resetLine">
-          换线路
+        <el-button v-if="currentDraftId" text @click="backToDraftSelector">
+          切换 / 新建草稿
         </el-button>
+        <el-button text @click="goToSupplementDrafts">补剂标准建档</el-button>
         <el-button text @click="goBackToList">返回原料列表</el-button>
       </div>
     </header>
 
     <el-card
-      v-if="
-        !state.draftId &&
-        draftOptions.length > 0 &&
-        !draftLoading &&
-        line !== 'SUPPLEMENT'
-      "
+      v-if="!currentDraftId && !draftLoading"
+      class="draft-create-card"
+      shadow="never"
+    >
+      <div class="draft-create">
+        <div class="draft-create__text">
+          <b>新建食材草稿</b>
+          <p>输入食材中文名即可开启结构化建档草稿（草稿未授权前不会写入正式库）。</p>
+        </div>
+        <div class="draft-create__form">
+          <el-input
+            v-model="newDraftName"
+            maxlength="80"
+            placeholder="例如：鸡肝、三文鱼、南瓜"
+            class="draft-create__input"
+            @keyup.enter="createFoodDraft"
+          />
+          <el-button
+            type="primary"
+            :loading="creatingDraft"
+            :disabled="!newDraftName.trim() || creatingDraft"
+            @click="createFoodDraft"
+          >
+            新建草稿
+          </el-button>
+        </div>
+      </div>
+    </el-card>
+
+    <el-card
+      v-if="!currentDraftId && draftOptions.length > 0 && !draftLoading"
       class="draft-resume-card"
       shadow="never"
     >
@@ -71,512 +82,7 @@
       </div>
     </el-card>
 
-    <div v-if="!line" class="line-gate">
-      <el-card shadow="never">
-        <h3 class="line-gate__title">这次添加的是哪一类原料</h3>
-        <p class="line-gate__hint">
-          食材按每 100g 从营养库取数；补剂按每粒从商品标签取数。
-          两条线的字段和核验都不一样，选错了后面会白填。
-        </p>
-        <div class="line-gate__options">
-          <button class="line-gate__option" type="button" @click="pickLine('FOOD')">
-            <b>食材类原料</b>
-            <span>肉类、内脏、水产、蛋、蔬果、谷物</span>
-          </button>
-          <button
-            class="line-gate__option"
-            type="button"
-            @click="pickLine('SUPPLEMENT')"
-          >
-            <b>补剂类原料</b>
-            <span>矿物质、维生素、鱼油、益生菌</span>
-          </button>
-        </div>
-      </el-card>
-    </div>
-
-    <!-- 补剂线只有草稿式这一段：AI 起草 → 草稿 → 最后确认写入 → 逐项核验。 -->
-    <div v-else-if="line === 'SUPPLEMENT'" class="supplement-pane">
-      <SupplementDraftFlow />
-    </div>
-
-    <div v-else class="ai-agent-layout">
-      <el-card class="agent-panel" shadow="never">
-        <div class="agent-panel__head">
-          <span class="agent-panel__dot" aria-hidden="true"></span>
-          <b>Agent 运行</b>
-          <el-tag
-            v-if="state.pendingQuestion"
-            class="agent-panel__waiting"
-            size="small"
-            type="warning"
-            effect="plain"
-          >
-            等你回答
-          </el-tag>
-          <span v-if="state.draftId" class="agent-panel__draft">
-            草稿：<code>{{ shortId(state.draftId) }}</code>
-          </span>
-          <span v-else class="agent-panel__draft">草稿：运行后创建</span>
-        </div>
-
-        <div ref="bodyRef" class="agent-panel__body">
-          <el-alert
-            v-if="commitResult"
-            class="agent-written-banner"
-            type="success"
-            :closable="false"
-            show-icon
-            title="原料已写入正式库"
-            description="AI 写入值与人工改动已记入创建记录；对话本身不保存，以右侧已写入状态为准。"
-          />
-
-          <el-empty
-            v-if="state.runs.length === 0 && !state.pendingQuestion"
-            description="还没有运行。输入一句话开始，例如「帮我加鸡肝」。"
-            :image-size="72"
-          />
-
-          <div v-for="run in state.runs" :key="run.id" class="agent-run">
-            <div class="agent-run__ask">
-              <span class="agent-run__role agent-run__role--me">你</span>
-              <p class="agent-run__ask-text">{{ run.text }}</p>
-            </div>
-
-            <div v-if="run.error" class="agent-run__failure">
-              <div class="agent-run__failure-head">
-                <el-tag type="danger" size="small" effect="plain">失败</el-tag>
-                <span v-if="run.steps.length > 0">
-                  这一轮中断了，已保留收到的 {{ run.steps.length }} 步
-                </span>
-                <span v-else>这一轮没有跑完</span>
-              </div>
-              <p class="agent-run__failure-text">{{ run.error }}</p>
-            </div>
-
-            <details v-if="run.steps.length > 0" class="agent-steps">
-              <summary class="agent-steps__summary">
-                已执行 {{ run.steps.length }} 步
-                <template v-if="run.report">
-                  · {{ run.report.toolCalls }} 次工具 ·
-                  {{ formatAgentDuration(run.report.durationMs) }} ·
-                  {{
-                    formatAgentTokenCount(
-                      run.report.tokensIn + run.report.tokensOut
-                    )
-                  }}
-                  tokens
-                </template>
-                · 展开
-              </summary>
-              <div class="agent-steps__body">
-                <div class="agent-run__meta">
-                  <span>草稿 {{ run.draftId || state.draftId }}</span>
-                  <span v-if="run.meta">steps {{ run.meta.steps }}</span>
-                  <span v-if="run.meta">
-                    工具调用 {{ run.meta.toolCallCount }} 次
-                  </span>
-                  <span v-if="run.report">结果 {{ run.report.result }}</span>
-                  <span v-if="run.report">
-                    输入 {{ formatAgentTokenCount(run.report.tokensIn) }} /
-                    输出 {{ formatAgentTokenCount(run.report.tokensOut) }} tokens
-                  </span>
-                </div>
-                <!-- 每个工具的耗时在下面每一步右侧；失败工具在报告里再汇总一次。 -->
-                <div
-                  v-if="run.report && run.report.failedTools.length"
-                  class="agent-run__report-failures"
-                >
-                  <span
-                    v-for="(failure, index) in run.report.failedTools"
-                    :key="`${failure.name}-${index}`"
-                    class="agent-run__report-failure"
-                  >
-                    {{ toolLabel(failure.name) }}：{{ failure.error }}
-                  </span>
-                </div>
-                <div
-                  v-for="step in run.steps"
-                :key="step.index"
-                class="agent-step"
-                :class="{
-                  'agent-step--running': step.status === 'running',
-                  'agent-step--failed': step.status === 'failed',
-                  'agent-step--empty': step.found === false
-                }"
-              >
-                <span class="agent-step__index">{{ step.index }}</span>
-                <div class="agent-step__body">
-                  <div class="agent-step__head">
-                    <b class="agent-step__label">{{ step.label }}</b>
-                    <code v-if="step.name" class="agent-step__tool">{{ step.name }}</code>
-                    <span v-if="stepSummary(step)" class="agent-step__summary">
-                      {{ stepSummary(step) }}
-                    </span>
-                    <span v-if="step.durationMs !== undefined" class="agent-step__duration">
-                      · {{ formatAgentDuration(step.durationMs) }}
-                    </span>
-                    <el-tag
-                      size="small"
-                      effect="plain"
-                      :type="stepTagType(step)"
-                    >
-                      {{ stepTagLabel(step) }}
-                    </el-tag>
-                  </div>
-                  <p v-if="step.resultSummary" class="agent-step__result">
-                    {{ step.resultSummary }}
-                  </p>
-                  <p v-if="step.status === 'failed'" class="agent-step__error">
-                    {{ step.error || '工具执行失败（后端没有给出原因）' }}
-                  </p>
-                  <p v-if="step.record" class="agent-step__record">
-                    {{ step.record.message }}
-                  </p>
-                  <details v-if="step.search" class="agent-step__evidence">
-                    <summary class="agent-step__evidence-summary">
-                      匹配依据 · {{ step.search.message }}
-                    </summary>
-                    <div class="agent-step__evidence-body">
-                      <div class="agent-step__keywords">
-                        <span>本次关键词：</span>
-                        <el-tag
-                          v-for="keyword in step.search.keywords"
-                          :key="keyword"
-                          size="small"
-                          effect="plain"
-                        >
-                          {{ keyword }}
-                        </el-tag>
-                      </div>
-                      <!--
-                        候选多时先给人看「每个部位组多少条」：收窄问题与这里
-                        使用同一份后端 groups，避免「11 条相关」却只显示 5 个。
-                      -->
-                      <div
-                        v-if="step.search.groups.length"
-                        class="agent-step__groups"
-                      >
-                        <span class="agent-step__groups-title">分组概览：</span>
-                        <el-tag
-                          v-for="group in step.search.groups"
-                          :key="group.key"
-                          size="small"
-                          effect="plain"
-                          type="info"
-                          class="agent-step__group"
-                        >
-                          {{ group.labelWithCount }}
-                          <template v-if="group.stateLabel">
-                            · {{ group.stateLabel }}
-                          </template>
-                        </el-tag>
-                      </div>
-                      <p v-if="!step.search.found" class="agent-step__empty">
-                        没有找到匹配词条
-                      </p>
-                      <ul v-else class="agent-step__matches">
-                        <li
-                          v-for="(match, matchIndex) in step.search.matches"
-                          :key="matchIndex"
-                          class="agent-step__match"
-                        >
-                          <span class="agent-step__match-name">
-                            {{ match.foodName }}
-                          </span>
-                          <span
-                            v-if="
-                              match.foodNameEn &&
-                              match.foodNameEn !== match.foodName
-                            "
-                            class="agent-step__match-en"
-                          >
-                            {{ match.foodNameEn }}
-                          </span>
-                          <el-tag size="small" effect="plain" type="info">
-                            匹配方式：{{ match.matchedByLabel }}
-                          </el-tag>
-                          <template v-if="match.classification">
-                            <el-tag
-                              size="small"
-                              effect="plain"
-                              type="success"
-                            >
-                              AI 分类：{{ match.classification.label }}
-                            </el-tag>
-                            <span
-                              v-if="match.classification.evidence"
-                              class="agent-step__match-meta"
-                            >
-                              依据词「{{ match.classification.evidence }}」
-                            </span>
-                          </template>
-                          <span class="agent-step__match-meta">
-                            关键词「{{ match.matchedKeyword }}」
-                          </span>
-                          <span class="agent-step__match-meta">
-                            分数 {{ match.scoreLabel }}
-                          </span>
-                          <span
-                            v-if="match.aiVerdict"
-                            class="agent-step__match-ai"
-                          >
-                            <el-tag
-                              size="small"
-                              :type="match.aiVerdictTagType"
-                              effect="plain"
-                            >
-                              AI 判断：{{ match.aiVerdictLabel }}
-                            </el-tag>
-                            <span
-                              v-if="match.aiReason"
-                              class="agent-step__match-reason"
-                            >
-                              {{ match.aiReason }}
-                            </span>
-                          </span>
-                        </li>
-                      </ul>
-                      <p
-                        v-if="
-                          step.search.found &&
-                          step.search.totalCount > step.search.matches.length
-                        "
-                        class="agent-step__match-more"
-                      >
-                        共 {{ step.search.totalCount }} 条，这里显示前
-                        {{ step.search.matches.length }} 条。
-                      </p>
-                    </div>
-                  </details>
-                </div>
-                </div>
-              </div>
-            </details>
-
-            <div v-if="run.reply" class="agent-run__reply">
-              <span class="agent-run__role agent-run__role--ai">AI</span>
-              <p class="agent-run__reply-text">{{ run.reply }}</p>
-            </div>
-
-            <div v-if="run.running" class="agent-typing">
-              <span class="agent-typing__dot" aria-hidden="true"></span>
-              AI 正在执行…
-              <span class="agent-typing__elapsed">
-                已运行 {{ runElapsedSeconds(run) }} 秒 · 已收到
-                {{ run.steps.length }} 步
-              </span>
-            </div>
-          </div>
-
-          <div v-if="state.pendingQuestion" class="agent-ask">
-            <div class="agent-run__reply">
-              <span class="agent-run__role agent-run__role--ai">AI</span>
-              <p class="agent-run__reply-text">
-                {{ state.pendingQuestion.question }}
-              </p>
-            </div>
-            <div class="agent-ask__options">
-              <div class="agent-ask__legend">
-                <span class="agent-ask__legend-item">
-                  <el-tag size="small" type="info" effect="plain">
-                    AI 判断
-                  </el-tag>
-                  <span>仅供参考，不是你的选择</span>
-                </span>
-                <span class="agent-ask__legend-item">
-                  <el-tag size="small" type="primary" effect="plain">
-                    你的选择
-                  </el-tag>
-                  <span>点一个答案继续</span>
-                </span>
-              </div>
-              <div class="agent-ask__buttons">
-                <!--
-                  一行一个卡片：el-button 自带固定高度（小号仅 24px），多行内容会溢出
-                  压到下一个选项上；这里用原生 button + height auto 承载三行。
-                -->
-                <button
-                  v-for="(option, index) in askOptionViews"
-                  :key="`${option.label}-${index}`"
-                  type="button"
-                  class="agent-ask__option"
-                  :title="option.title || undefined"
-                  :disabled="reviewLocked"
-                  @click="handleAnswerOption(option.label)"
-                >
-                  <span class="agent-ask__option-head">
-                    <span class="agent-ask__option-text">
-                      {{ option.displayLabel }}
-                    </span>
-                    <span
-                      v-if="option.aiBadge || option.badge"
-                      class="agent-ask__option-meta"
-                    >
-                      <el-tag
-                        v-if="option.aiBadge"
-                        size="small"
-                        :type="option.aiBadge.type"
-                        effect="plain"
-                      >
-                        AI 判断：{{ option.aiBadge.label }}
-                      </el-tag>
-                      <el-tag
-                        v-if="option.badge"
-                        size="small"
-                        :type="option.badge.type"
-                        effect="plain"
-                        class="agent-ask__option-tag"
-                      >
-                        {{ option.badge.label }}
-                      </el-tag>
-                    </span>
-                  </span>
-                  <span
-                    v-if="option.aiBadge?.reason"
-                    class="agent-ask__option-reason"
-                  >
-                    {{ option.aiBadge.reason }}
-                  </span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div
-          v-if="state.pendingPlan && planCollapsed"
-          class="agent-plan-collapsed"
-        >
-          <span>检索方案已收起；未确认前仍不能写草稿。</span>
-          <div>
-            <el-button link size="small" @click="planCollapsed = false">
-              展开
-            </el-button>
-            <el-button
-              link
-              size="small"
-              type="danger"
-              :loading="planDismissing"
-              :disabled="reviewLocked"
-              @click="skipPlan"
-            >
-              跳过本方案
-            </el-button>
-          </div>
-        </div>
-
-        <div v-else-if="state.pendingPlan" class="agent-plan">
-          <div class="agent-plan__head">
-            <span class="agent-run__role agent-run__role--ai">AI</span>
-            <b>检索方案，待你确认</b>
-            <div class="agent-plan__head-actions">
-              <el-button link size="small" @click="planCollapsed = true">
-                收起
-              </el-button>
-              <el-button
-                link
-                size="small"
-                type="danger"
-                :loading="planDismissing"
-                :disabled="reviewLocked"
-                @click="skipPlan"
-              >
-                跳过本方案
-              </el-button>
-            </div>
-          </div>
-          <p class="agent-plan__hint">
-            查库阶段已经跑完。确认之后我才开始写原料卡和营养档案；要改就直接在下面说，我会重新提一份。
-          </p>
-          <el-table
-            v-if="state.pendingPlan.libraryReports.length > 0"
-            :data="state.pendingPlan.libraryReports"
-            size="small"
-            class="agent-plan__table"
-          >
-            <el-table-column prop="library" label="营养库" width="102" />
-            <el-table-column label="搜索词" min-width="220">
-              <template #default="{ row }">
-                {{ row.terms.join('、') }}
-              </template>
-            </el-table-column>
-            <el-table-column label="命中" width="84">
-              <template #default="{ row }">{{ row.total }} 条</template>
-            </el-table-column>
-            <el-table-column label="轮次" width="72">
-              <template #default="{ row }">{{ row.rounds }} 轮</template>
-            </el-table-column>
-            <el-table-column label="AI 判断" min-width="220">
-              <template #default="{ row }">{{ row.note || '—' }}</template>
-            </el-table-column>
-          </el-table>
-
-          <p class="agent-plan__section-title">候选档案</p>
-          <el-table
-            v-if="state.pendingPlan.candidates.length > 0"
-            :data="state.pendingPlan.candidates"
-            size="small"
-            class="agent-plan__table"
-          >
-            <el-table-column width="44">
-              <template #default="{ row }">
-                <el-checkbox
-                  :model-value="selectedRecordIds.includes(row.recordId)"
-                  :disabled="isCandidateDisabled(row)"
-                  :aria-label="`选择 ${row.name}`"
-                  @change="toggleCandidate(row)"
-                />
-              </template>
-            </el-table-column>
-            <el-table-column prop="name" label="词条名称" min-width="170" />
-            <el-table-column prop="sourceType" label="来源库" width="88" />
-            <el-table-column prop="state" label="状态" width="90" />
-            <el-table-column label="字段覆盖率（60 项）" width="140">
-              <template #default="{ row }">{{ row.coverage }}%</template>
-            </el-table-column>
-            <el-table-column prop="reason" label="入选原因" min-width="200" />
-          </el-table>
-          <p v-else class="agent-plan__empty">
-            这次没有可选的营养档案：可以继续补检索词重查，或告诉我改去线上补充。
-          </p>
-
-          <p v-if="state.pendingPlan.rationale" class="agent-plan__why">
-            理由：{{ state.pendingPlan.rationale }}
-          </p>
-
-          <div class="agent-plan__actions">
-            <el-button
-              type="primary"
-              :loading="planConfirming"
-              :disabled="!planCanConfirm"
-              @click="confirmPlan"
-            >
-              确认并填写原料档案和营养档案
-            </el-button>
-          </div>
-        </div>
-
-        <div class="agent-composer">
-          <el-input
-            ref="composerRef"
-            v-model="inputText"
-            :disabled="state.running || saving || Boolean(commitResult) || draftCommitted"
-            maxlength="500"
-            placeholder="例如：帮我加鸡肝，按生档案补粗蛋白 19.5 g"
-            @keyup.enter="handleRun"
-          />
-          <el-button
-            type="primary"
-            :loading="state.running"
-            :disabled="!canRun"
-            @click="handleRun"
-          >
-            {{ runButtonLabel }}
-          </el-button>
-        </div>
-      </el-card>
-
+    <div v-if="reviewVisible" class="food-structured-layout">
       <div class="review-column">
         <el-card v-if="reviewVisible" class="review-panel" shadow="never">
         <div class="review-panel__head">
@@ -632,14 +138,6 @@
         <div v-else-if="draftLoading" v-loading="true" class="review-loading" />
 
         <div v-else-if="draft" class="review-panel__body">
-          <el-alert
-            v-if="state.running"
-            class="review-running"
-            type="info"
-            :closable="false"
-            show-icon
-            title="AI 运行中：审核区已锁定，等这一轮结束再改"
-          />
           <div class="review-tabs-shell">
             <el-tabs v-model="activeTab" class="review-tabs">
               <el-tab-pane label="原料档案" name="ingredient">
@@ -1353,7 +851,6 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
-  onUnmounted,
   reactive,
   ref,
   watch
@@ -1372,8 +869,8 @@ import {
   formatRatioText,
   shouldShowProcurementCard,
   type ClosingFieldKey
-} from './procurementClosing'
-import { indexHtmlPathOf, isStaleBundle } from './staleBundle'
+} from './ai-agent/procurementClosing'
+import { indexHtmlPathOf, isStaleBundle } from './ai-agent/staleBundle'
 import {
   ingredientTagApi,
   type IngredientTag
@@ -1386,16 +883,6 @@ import {
 } from '@/constants/ingredientCardFields'
 import { INGREDIENT_NUTRITION_TAB_DEFINITIONS } from '@/constants/ingredientNutrition'
 import { getApiErrorMessage } from '@/utils/apiError'
-import {
-  LINE_LABELS,
-  applyLineAction,
-  createLineEntryState,
-  resolveLineEntry,
-  toLineEntryInput,
-  type IngredientLine,
-  type LineEntryState
-} from './lineEntry'
-import SupplementDraftFlow from './supplement/draft/SupplementDraftFlow.vue'
 import type {
   AuthorizeBlockedReason,
   AuthorizeResult,
@@ -1407,8 +894,7 @@ import type {
   IngredientCreationDraftPayload,
   IngredientCreationDraftSummary,
   IngredientDraftChecksView,
-  ProfileDraft,
-  SearchPlan
+  ProfileDraft
 } from '@/types/ingredientCreation'
 import {
   applyProfileCellEdit,
@@ -1422,8 +908,7 @@ import {
   type IngredientCardFormValue,
   type ProfileFieldRow,
   type ProfileGroup
-} from './draftReview'
-import { toolLabel } from './stepView'
+} from './ai-agent/draftReview'
 import {
   checkDomainLabel,
   formatCheckedAt,
@@ -1432,19 +917,14 @@ import {
   toAuthorizeReasons,
   toCheckRunSummary,
   toLocateTarget
-} from './checkReportView'
-import {
-  isReviewLocked,
-  shouldBlockRunForPendingPlan
-} from './reviewLock'
+} from './ai-agent/checkReportView'
 import {
   discardAllDraftPages,
   formatDraftUpdatedAt,
   pickLatestDraft,
-  readDraftIdFromQuery,
-  readPendingPlan
-} from './draftResume'
-import CheckReportDialog from './components/CheckReportDialog.vue'
+  readDraftIdFromQuery
+} from './ai-agent/draftResume'
+import CheckReportDialog from './ai-agent/components/CheckReportDialog.vue'
 import {
   buildIngredientCardCells,
   ingredientCellValuesEqual,
@@ -1452,277 +932,54 @@ import {
   selectOptionsForValue,
   toIngredientDraftFromCells,
   type IngredientCardCell
-} from './ingredientCardView'
+} from './ai-agent/ingredientCardView'
 import {
   filterProfileRows,
   groupVisibleOnFilter,
   profileFilterCounts,
   type ProfileFilterMode
-} from './profileFilters'
-import { COVERAGE_CATEGORY_OPTIONS } from './ingredientProfileRules'
-import {
-  answerInputFromPendingQuestion,
-  askOptionAiBadge,
-  askOptionTitle,
-  formatAgentDuration,
-  formatAgentTokenCount,
-  pendingOptionBadge,
-  readPendingQuestion,
-  streamIngredientAgent,
-  type AgentPendingQuestion,
-  type AgentRunReport,
-  type AgentStreamMeta,
-  type AgentStreamState,
-  type AgentStreamStep
-} from './agentStream'
-
-/**
- * Agent 审核页：
- * - 左边是受控循环的对话与工具记录；
- * - 跑完一轮后右边出现「原料档案 / 营养档案」两个标签，数据全部来自草稿；
- * - 原料卡与营养格改动都 PATCH 草稿，人工改过的字段带标记，AI 不再覆盖；
- * - 每页「核验此页」落一份按域报告；授权只认两页都新鲜、无阻断、
- *   可例外项都已登记例外的报告，写入成功后才出现「确认可用」。
- */
-interface AgentRunRecord {
-  id: number
-  text: string
-  /** 边跑边追加：step_start 先落一行「执行中」，step_end 改成成功 / 失败 */
-  steps: AgentStreamStep[]
-  reply: string | null
-  draftId: string | null
-  meta: AgentStreamMeta | null
-  /** 本轮运行报告：摘要行与展开区都靠它；旧后端为 null。 */
-  report: AgentRunReport | null
-  error: string | null
-  running: boolean
-  /** 本轮开始 / 结束时间：用于实时显示「已运行 N 秒」 */
-  startedAt: number
-  finishedAt: number | null
-}
+} from './ai-agent/profileFilters'
+import { COVERAGE_CATEGORY_OPTIONS } from './ai-agent/ingredientProfileRules'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 
 const pageRef = ref<HTMLElement | null>(null)
-const inputText = ref(
+const currentDraftId = ref<string | null>(null)
+const newDraftName = ref(
   typeof route.query.name === 'string' ? route.query.name : ''
 )
-const bodyRef = ref<HTMLElement | null>(null)
-/** 点「都不对，我直接说」时把焦点放回输入框（自由输入，不把这句话当答案发出去）。 */
-const composerRef = ref<{ focus?: () => void } | null>(null)
-const state = reactive({
-  running: false,
-  /** 上一轮成功返回的草稿 id；为空表示下一轮会新建草稿。 */
-  draftId: null as string | null,
-  runs: [] as AgentRunRecord[],
-  /**
-   * AI 正在等你回答的问题。SSE `ask` 事件、草稿 payload（刷新恢复）、
-   * 非流式 `runAgent` 返回值三个来源都归一到这个字段。
-   */
-  pendingQuestion: null as AgentPendingQuestion | null,
-  /** AI 交了检索方案、等用户确认；确认前后端会拒绝写草稿。 */
-  pendingPlan: null as SearchPlan | null
-})
+const creatingDraft = ref(false)
 
-/**
- * 方案卡上的可编辑副本。
- *
- * 不能直接改 `state.pendingPlan`：那份是服务端推来的快照，确认时要拿它做
- * 「人改过没有」的对比，页面只改副本、提交时把副本发回去。
- */
-const planConfirming = ref(false)
-const planDismissing = ref(false)
-/** 只影响本次渲染的「收起」；不是跳过，方案仍然有效。 */
-const planCollapsed = ref(false)
-/** 方案卡里勾中的候选记录 id（可多条，每条各写一份档案）。 */
-const selectedRecordIds = ref<string[]>([])
-
-watch(
-  () => state.pendingPlan,
-  (plan) => {
-    if (!plan) {
-      return
-    }
-    selectedRecordIds.value = plan.selections.map((item) => item.recordId)
-  },
-  { immediate: true }
-)
-
-const selectedCandidates = computed(() =>
-  (state.pendingPlan?.candidates ?? []).filter((candidate) =>
-    selectedRecordIds.value.includes(candidate.recordId)
-  )
-)
-
-/** 同一来源库 + 同一状态下已经有别的记录被勾中 → 这一条不能再勾。 */
-function isCandidateDisabled(candidate: any) {
-  if (selectedRecordIds.value.includes(candidate.recordId)) {
-    return false
-  }
-  return selectedCandidates.value.some(
-    (picked) =>
-      picked.sourceType === candidate.sourceType &&
-      picked.profileState === candidate.profileState
-  )
-}
-
-function toggleCandidate(candidate: any) {
-  const index = selectedRecordIds.value.indexOf(candidate.recordId)
-  if (index >= 0) {
-    selectedRecordIds.value.splice(index, 1)
-  } else {
-    selectedRecordIds.value.push(candidate.recordId)
-  }
-}
-
-const planCanConfirm = computed(
-  () =>
-    selectedRecordIds.value.length > 0 &&
-    !planConfirming.value &&
-    !reviewLocked.value
-)
-
-/** 人确认方案 → 落库 → 自动继续一轮，让 AI 开始写。 */
-async function confirmPlan() {
-  const draftId = state.draftId
-  const plan = state.pendingPlan
-  if (!draftId || !plan || !planCanConfirm.value) {
-    return
-  }
-
-  planConfirming.value = true
+async function createFoodDraft() {
+  const name = newDraftName.value.trim()
+  if (!name || creatingDraft.value) return
+  creatingDraft.value = true
   try {
-    await ingredientCreationApi.confirmSearchPlan(draftId, {
-      selectedRecordIds: [...selectedRecordIds.value]
-    })
-    state.pendingPlan = null
-    const count = selectedRecordIds.value.length
-    inputText.value = `检索方案已确认：选中的 ${count} 条记录各写一份营养档案，profileIndex 从当前草稿的档案数开始递增，每条只用它自己的来源记录；写完调用 selfCheck。`
-    await handleRun()
+    const created = await ingredientCreationApi.createDraft(name)
+    newDraftName.value = ''
+    await loadDraft(created.draftId)
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '确认失败，请稍后重试'))
+    ElMessage.error(getApiErrorMessage(error, '新建草稿失败，请稍后重试'))
   } finally {
-    planConfirming.value = false
+    creatingDraft.value = false
   }
 }
 
-/** 跳过当前待确认方案：清掉服务端方案，卡片消失，写工具仍需新方案确认。 */
-async function skipPlan() {
-  const draftId = state.draftId
-  if (!draftId || planDismissing.value) {
-    return
-  }
-  // 已提交的草稿只读：方案本身也不能再从页面上改（服务端同样会拒绝）。
-  if (reviewLocked.value) {
-    if (draftCommitted.value) {
-      ElMessage.info('这份草稿已经写入并确认可用，不能再改')
-    }
-    return
-  }
-  planDismissing.value = true
-  try {
-    await ingredientCreationApi.dismissSearchPlan(draftId)
-    state.pendingPlan = null
-    planCollapsed.value = false
-    selectedRecordIds.value = []
-    ElMessage.success('已跳过当前检索方案，可以继续和 Agent 对话')
-  } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '跳过失败，请稍后重试'))
-  } finally {
-    planDismissing.value = false
-  }
+function backToDraftSelector() {
+  currentDraftId.value = null
+  draft.value = null
+  draftError.value = ''
+  checksView.value = null
+  commitResult.value = null
+  void router.replace({ query: {} })
+  void loadDraftOptions()
 }
 
-/**
- * 这次任务走哪一条线。
- *
- * `pick` 是用户在这半页里点的；`locked` 一旦有草稿就写死（草稿的线不能改）。
- * 判定规则在 lineEntry.ts，这里只负责把三样输入递进去。
- */
-const entryState = reactive<LineEntryState>(
-  // 入口预选**只消费一次**：之后 URL 不再参与判定，否则「改回食材」会被它拉回去。
-  createLineEntryState(
-    typeof route.query.line === 'string' ? route.query.line : null
-  )
-)
-
-const lineDecision = computed(() => resolveLineEntry(toLineEntryInput(entryState)))
-const line = computed(() => lineDecision.value.line)
-/** 还没建草稿、也没在跑，才允许改主意。 */
-const canSwitchLine = computed(
-  () => entryState.locked === null && !state.running && !state.draftId
-)
-
-function pickLine(next: IngredientLine) {
-  if (!canSwitchLine.value) {
-    return
-  }
-  Object.assign(
-    entryState,
-    applyLineAction(entryState, { type: 'PICK', line: next })
-  )
+function goToSupplementDrafts() {
+  void router.push({ name: 'SupplementDraftCreation' })
 }
-
-/** 食材线返回起手卡；只在还没锁定的时候可用。 */
-function resetLine() {
-  if (!canSwitchLine.value) {
-    return
-  }
-  Object.assign(entryState, applyLineAction(entryState, { type: 'RESET' }))
-}
-
-/**
- * 选项按钮的展示视图：文本用后端给的 displayLabel（未收录时带后缀），
- * 右侧小标说明库里有没有；旧草稿没有 optionChecks 时不显示小标。
- *
- * 长文案在按钮里单行省略，完整文案（含候选全称）放进 title 供悬停查看。
- */
-const askOptionViews = computed(() =>
-  (state.pendingQuestion?.options ?? []).map((label, index) => {
-    const check = state.pendingQuestion?.optionChecks?.[index]
-    const displayLabel = check?.displayLabel || label
-    return {
-      label,
-      displayLabel,
-      badge: pendingOptionBadge(check),
-      // AI 判断与「你的选择」分开：上面是 AI 的参考意见，下面的按钮才是人点选的。
-      aiBadge: askOptionAiBadge(check),
-      title: askOptionTitle(displayLabel, check?.matchedName ?? null)
-    }
-  })
-)
-
-/**
- * 每秒推进一次的时钟：页面上「已运行 N 秒 / 已收到 M 步」会跟着跳，
- * 用来证明步骤是边跑边到的，而不是等最后一次性出现。
- */
-const clockNow = ref(Date.now())
-let clockTimer: ReturnType<typeof setInterval> | null = null
-
-function stopClock() {
-  if (clockTimer) {
-    clearInterval(clockTimer)
-    clockTimer = null
-  }
-}
-
-watch(
-  () => state.running,
-  (running) => {
-    stopClock()
-    if (running) {
-      clockNow.value = Date.now()
-      clockTimer = setInterval(() => {
-        clockNow.value = Date.now()
-      }, 1000)
-    }
-  },
-  { immediate: true }
-)
-
-onUnmounted(stopClock)
 
 const draft = ref<IngredientCreationDraft | null>(null)
 const draftLoading = ref(false)
@@ -1857,9 +1114,7 @@ const closingPerItemPrice = computed(() =>
 const closingCardRef = ref<HTMLElement | null>(null)
 
 /** 食材线：采购商品没填完，就不让点「授权写入正式库」。 */
-const closingReady = computed(
-  () => line.value !== 'FOOD' || closingState.value === 'READY'
-)
+const closingReady = computed(() => closingState.value === 'READY')
 
 /**
  * 商品详情页截图识别（2026-11-08）。
@@ -1939,7 +1194,7 @@ function handleScreenshotDrop(event: DragEvent): void {
 
 /** 在页面上直接粘贴截图（桌面端最顺手的一条路）。 */
 function handlePaste(event: ClipboardEvent): void {
-  if (commitResult.value || line.value !== 'FOOD' || shotRecognizing.value)
+  if (commitResult.value || shotRecognizing.value)
     return
   // 采购卡没出现时不接粘贴：否则图片被悄悄识别进看不见的表单，
   // 还把输入框里正常粘贴的截图/图片吞掉（D10）。
@@ -1964,7 +1219,7 @@ function handlePaste(event: ClipboardEvent): void {
 async function recognizeScreenshot(file: File): Promise<void> {
   const draftId = draft.value?.id
   if (!draftId) {
-    shotError.value = '还没有草稿，先让 AI 把原料写出来再识别截图'
+    shotError.value = '请先新建或打开一份食材草稿，再识别截图'
     return
   }
   if (!file.type.startsWith('image/')) {
@@ -2091,27 +1346,11 @@ const savingCount = ref(0)
 const pendingCells = reactive(new Map<string, number | null>())
 let saveQueue: Promise<void> = Promise.resolve()
 
-let runSeq = 0
-
 const saving = computed(() => savingCount.value > 0)
-
-const canRun = computed(
-  () =>
-    line.value === 'FOOD' &&
-    !state.running &&
-    !saving.value &&
-    !commitResult.value &&
-    !draftCommitted.value &&
-    inputText.value.trim().length > 0
-)
-
-const runButtonLabel = computed(() =>
-  state.runs.length === 0 ? '开始' : '继续'
-)
 
 const reviewVisible = computed(
   () =>
-    Boolean(state.draftId) &&
+    Boolean(currentDraftId.value) &&
     Boolean(draft.value || draftLoading.value || draftError.value)
 )
 
@@ -2250,14 +1489,12 @@ const gate = computed(() =>
   })
 )
 
-const reviewLocked = computed(() =>
-  isReviewLocked({
-    running: state.running,
-    saving: saving.value,
-    submitting: submitting.value,
-    committed:
-      Boolean(commitResult.value) || draft.value?.step === 'COMMIT'
-  })
+const reviewLocked = computed(
+  () =>
+    saving.value ||
+    submitting.value ||
+    Boolean(commitResult.value) ||
+    draft.value?.step === 'COMMIT'
 )
 
 const canAuthorize = computed(
@@ -2278,7 +1515,7 @@ const canAuthorize = computed(
  */
 const showProcurementCard = computed(() =>
   shouldShowProcurementCard({
-    line: line.value ?? '',
+    line: 'FOOD',
     hasDraft: Boolean(draft.value),
     hasIngredientBaseUnit: Boolean(
       (draft.value?.payload as { ingredient?: { baseUnit?: unknown } } | undefined)
@@ -2396,17 +1633,6 @@ function shortId(value: string): string {
   return value.length > 12 ? `${value.slice(0, 8)}…` : value
 }
 
-async function scrollToBottom() {
-  await nextTick()
-  const element = bodyRef.value
-  if (element) {
-    element.scrollTop = element.scrollHeight
-  }
-}
-
-watch(() => state.runs.length, scrollToBottom)
-watch(() => state.running, scrollToBottom)
-
 /** 关页 / 刷新时才拦（站内跳转靠失焦保存 + 保存队列兜底）。 */
 function handleBeforeUnload(event: BeforeUnloadEvent) {
   if (!hasUnsavedIngredientChanges.value) {
@@ -2417,7 +1643,6 @@ function handleBeforeUnload(event: BeforeUnloadEvent) {
 }
 
 onMounted(() => {
-  void scrollToBottom()
   void loadIngredientTags()
   const queryDraftId = readDraftIdFromQuery(route.query.draftId)
   if (queryDraftId) {
@@ -2564,7 +1789,7 @@ function markChecksStale() {
 async function loadDraft(draftId: string) {
   reportAcknowledged.value = false
   // 只有换了一份草稿才清采购表单；同一份草稿跑完一轮后保留人刚填的采购价。
-  if (state.draftId !== draftId) {
+  if (currentDraftId.value !== draftId) {
     resetClosingForm()
   }
   draftLoading.value = true
@@ -2580,18 +1805,7 @@ async function loadDraft(draftId: string) {
       return
     }
     applyDraft(updated, { resetForm: true })
-    // 非流式路径：刷新 / 直接读草稿时，payload.pendingQuestion 也要恢复成
-    // 「等你回答」，否则页面会像什么都没问过一样。
-    state.draftId = updated.id
-    // 草稿一旦存在，线路就定了：页面直接进食材线。
-    Object.assign(
-      entryState,
-      applyLineAction(entryState, { type: 'LOCK', line: 'FOOD' })
-    )
-    state.pendingQuestion = readPendingQuestion(
-      updated.payload.pendingQuestion
-    )
-    state.pendingPlan = readPendingPlan(updated.payload)
+    currentDraftId.value = updated.id
     if (readDraftIdFromQuery(route.query.draftId) !== updated.id) {
       void router.replace({ query: { ...route.query, draftId: updated.id } })
     }
@@ -2694,174 +1908,6 @@ async function discardAllOldDrafts() {
   } finally {
     draftClearing.value = false
   }
-}
-
-async function handleRun() {
-  // 已提交的草稿只读：宁可什么都不发，也不让 AI 往已经写进正式库的草稿里再写。
-  if (draftCommitted.value) {
-    ElMessage.info(
-      '这份草稿已经写入并确认可用，不能再改；需要补数据请另开一份草稿'
-    )
-    return
-  }
-  // 有未确认的检索方案：先让人确认/跳过，不能把方案卡悄悄清掉。
-  if (
-    shouldBlockRunForPendingPlan({
-      pendingPlan: state.pendingPlan,
-      running: state.running
-    })
-  ) {
-    ElMessage.warning('先把检索方案确认或跳过，再继续对话')
-    return
-  }
-
-  // 新一轮会让草稿内容变化，先取消「已核对」确认。
-  reportAcknowledged.value = false
-  // 线路没定、或者选了补剂，一个请求都不发：闸门不是提示，是硬拦。
-  if (line.value !== 'FOOD') {
-    return
-  }
-  const text = inputText.value.trim()
-  if (!text || state.running || saving.value || commitResult.value) {
-    return
-  }
-  // 运行前先把未失焦的原料卡改动补存，避免 AI 读到旧版本。
-  await saveQueue
-  if (saving.value) {
-    return
-  }
-  if (hasUnsavedIngredientChanges.value) {
-    const flushed = await flushIngredientCard()
-    if (!flushed) {
-      ElMessage.warning('原料卡还没保存成功，先重试')
-      return
-    }
-  }
-
-  const sentLine = line.value
-
-  inputText.value = ''
-  // 这一句要么是新指令，要么是在回答上一轮的问题；两种情况问题都已消费。
-  state.pendingQuestion = null
-  state.pendingPlan = null
-  state.running = true
-  const run = reactive<AgentRunRecord>({
-    id: ++runSeq,
-    text,
-    steps: [],
-    reply: null,
-    draftId: null,
-    meta: null,
-    report: null,
-    error: null,
-    running: true,
-    startedAt: Date.now(),
-    finishedAt: null
-  })
-  state.runs.push(run)
-  await scrollToBottom()
-
-  const applyState = (next: AgentStreamState) => {
-    run.steps = next.steps
-    run.reply = next.reply
-    run.draftId = next.draftId
-    run.meta = next.meta
-    run.report = next.report
-    run.error = next.error
-    state.pendingQuestion = next.pendingQuestion
-    state.pendingPlan = next.pendingPlan
-    if (next.draftId) {
-      state.draftId = next.draftId
-    }
-  }
-
-  try {
-    // 直接读 ReadableStream：step_start 一到就渲染「执行中」，
-    // step_end 再改成成功 / 失败；断网时 next.steps 已经是收到的那几步。
-    const finalState = await streamIngredientAgent(
-      {
-        ...(state.draftId ? { draftId: state.draftId } : {}),
-        text,
-        ...(sentLine ? { line: sentLine } : {})
-      },
-      {
-        onState: (next) => {
-          applyState(next)
-          void scrollToBottom()
-        }
-      }
-    )
-    applyState(finalState)
-    if (finalState.draftId) {
-      // 草稿一建出来，线路就定了：之后只能另起一份，不能在这半页里改。
-      if (sentLine) {
-        Object.assign(
-          entryState,
-          applyLineAction(entryState, { type: 'LOCK', line: sentLine })
-        )
-      }
-      // 每跑完一轮都重新读草稿：右边两个标签永远显示服务端最新版本。
-      await loadDraft(finalState.draftId)
-      // Agent 正常写完（不是在等方案确认）时自动跑两页核验；
-      // 报告仍分域落库，授权仍由人点。
-      if (!state.pendingPlan) {
-        void autoRunChecks(finalState.draftId)
-      }
-    }
-  } catch (error) {
-    // 流式函数本身不抛错；这里是防御性兜底，且不清空已经收到的步骤。
-    run.error = getApiErrorMessage(error, '流式请求失败，已保留收到的步骤。')
-  } finally {
-    run.finishedAt = Date.now()
-    run.running = false
-    state.running = false
-    await scrollToBottom()
-  }
-}
-
-/**
- * 点一个选项 = 把该选项原文发给同一个草稿。
- *
- * 不知道 draftId / 选项已经失效时什么都不发：宁可让人重新输入，
- * 也不能悄悄新建一份草稿，让答案落到别处。
- */
-async function handleAnswerOption(option: string) {
-  // 审核区锁定（运行中 / 保存中 / 提交中 / 已提交）就不该再发下一轮：
-  // 问答卡可能是刷新后从 payload 恢复出来的，不能让已提交的草稿再被写一次。
-  if (reviewLocked.value) {
-    if (draftCommitted.value) {
-      ElMessage.info(
-        '这份草稿已经写入并确认可用，不能再改；需要补数据请另开一份草稿'
-      )
-    }
-    return
-  }
-  const input = answerInputFromPendingQuestion(state, option)
-  if (!input) {
-    return
-  }
-  // 点之前按钮上已经有「未收录」小标和文案后缀；点之后再明确一次预期：
-  // 这一轮会去线上找，线上也没有就留空，不会拿编造的数值凑。
-  const check = state.pendingQuestion?.optionChecks?.find(
-    (entry) => entry.label === option
-  )
-  if (check?.inLibrary === false) {
-    ElMessage.info(
-      '这个选项库里未收录：本轮会去线上检索；线上也没有就先留空待补。'
-    )
-  }
-  // 兜底选项是「自由输入」入口：不把这句话当答案发给 AI，
-  // 收起问题卡片、把光标放回输入框，让用户直接说自己的叫法。
-  if (check?.kind === 'FREE') {
-    state.pendingQuestion = null
-    await nextTick()
-    composerRef.value?.focus?.()
-    ElMessage.info('直接输入你要用的名称即可。')
-    return
-  }
-  state.pendingQuestion = null
-  inputText.value = input.text
-  await handleRun()
 }
 
 /**
@@ -3032,8 +2078,7 @@ function isIngredientCellClearable(cell: IngredientCardCell): boolean {
 function isIngredientCellDisabled(cell: IngredientCardCell): boolean {
   return (
     cell.isAfterCreate ||
-    reviewLocked.value ||
-    state.running
+    reviewLocked.value
   )
 }
 
@@ -3675,10 +2720,6 @@ async function handleAuthorize() {
   if (!draft.value || submitting.value || commitResult.value) {
     return
   }
-  if (state.running) {
-    ElMessage.warning('AI 正在运行，等这一轮结束再授权')
-    return
-  }
   // 写入前再确认一次页面是不是被后台的新版本顶掉了（2026-11-08）：
   // 这个动作只写库不读库，拿旧契约的请求发出去，人只会看到一句莫名奇妙的拒绝。
   await checkBundleFreshness(true)
@@ -3769,7 +2810,7 @@ async function handleAuthorize() {
 
     // 2026-11-07 硬门禁：采购商品必须和建档一起提交（同一次事务）。
     // 没有它，这条原料建出来就没有价，一进食谱按 0 元算。
-    if (line.value === 'FOOD' && closingState.value !== 'READY') {
+    if (closingState.value !== 'READY') {
       ElMessage.warning(closingStateLabel.value)
       return
     }
@@ -3812,6 +2853,46 @@ function goBackToList() {
 </script>
 
 <style scoped>
+.food-structured-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 24px 40px;
+  max-width: 1280px;
+  margin: 0 auto;
+}
+.food-structured-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.draft-create-card {
+  border-radius: 10px;
+}
+.draft-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.draft-create__text b {
+  font-size: 14px;
+  color: #303133;
+}
+.draft-create__text p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #909399;
+}
+.draft-create__form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.draft-create__input {
+  width: 280px;
+}
 .draft-resume-card {
   margin-bottom: 16px;
 }

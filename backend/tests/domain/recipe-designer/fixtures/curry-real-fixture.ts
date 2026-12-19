@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaFediafTargetProvider } from '../../../../src/application/recipe-designer/fediaf-target-provider';
 import { RecipeDesignerService } from '../../../../src/application/recipe-designer/recipe-designer.service';
-import { buildPlanTargetOverrides } from '../../../../src/application/recipe-designer/agent/plan-target-overrides';
+import { buildPlanTargetOverrides } from '../../../../src/application/recipe-designer/clinical-plan/plan-target-overrides';
 import { normalizeNutritionProfile } from '../../../../src/domain/ingredient/nutrition-profile.utils';
 import { isEdibleSaltName } from '../../../../src/domain/recipe-designer/food-category-map';
 import type { NutritionProfile } from '../../../../src/domain/ingredient/types';

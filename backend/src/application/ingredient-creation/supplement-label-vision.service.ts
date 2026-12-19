@@ -5,10 +5,9 @@ import {
   type DeepSeekRuntimeConfig,
 } from '../nutrition-governance/agent-provider-config.service';
 
-/** Step 2C 过渡期双兼容：优先 SUPPLEMENT_LABEL，未迁移前兼容旧 INGREDIENT_INTAKE。 */
+/** 补剂标签图视觉识别独立使用 SUPPLEMENT_LABEL 模型用途。 */
 const SUPPLEMENT_LABEL_VISION_PURPOSES = [
   SUPPLEMENT_LABEL_AGENT_PURPOSE,
-  'INGREDIENT_INTAKE',
 ] as const;
 
 /**

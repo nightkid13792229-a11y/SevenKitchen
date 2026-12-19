@@ -5,9 +5,7 @@ import type {
   PreparationState,
 } from '../../domain/ingredient-creation/preparation-state';
 import type { CoverageCategory } from '../../domain/ingredient-creation/state-coverage';
-import type { SearchPlan } from '../../domain/ingredient-creation/search-plan';
 import type { AiBaseline } from '../../domain/ingredient-creation/ai-baseline';
-import type { NameClassification } from './ingredient-name-classifier.service';
 
 /**
  * 向导站点。草稿的 `step` 只取这些值，其它字符串一律视为脏数据。
@@ -213,8 +211,8 @@ export interface CandidateRow {
   matchedKeyword?: string;
   matchedSourceName?: string;
   notes: string[];
-  /** AI 读词条名得出的生熟 / 做法 / 部位；页面「匹配依据」直接展示。 */
-  classification?: NameClassification | null;
+  /** 历史草稿可能保留的名称分类元数据；已下线对话建档分类器。 */
+  classification?: Record<string, unknown> | null;
 }
 
 /**
@@ -388,8 +386,8 @@ export interface PendingQuestionOption {
   aiVerdict?: CandidateReviewVerdict | null;
   /** AI 复核的一句理由（≤40 字）；没有判断时为空。 */
   aiReason?: string | null;
-  /** AI 读词条名判出的生熟 / 做法 / 部位 + evidence；普通问题没有。 */
-  classification?: NameClassification | null;
+  /** 历史草稿可能保留的名称分类元数据；已下线对话建档分类器。 */
+  classification?: Record<string, unknown> | null;
 }
 
 /**
@@ -438,12 +436,8 @@ export interface IngredientCreationDraftPayload {
    * 然后置为 null。null / 缺失都表示「现在没有待回答的问题」。
    */
   pendingQuestion?: PendingQuestion | null;
-  /**
-   * 检索方案：AI 查完库后交给人确认的「最终怎么查」。
-   *
-   * `PENDING` 时写草稿的工具会被拒绝；`APPROVED` 之后才放行。
-   */
-  searchPlan?: SearchPlan | null;
+  /** 历史草稿可能保留的检索方案字段（仅兼容读取）。 */
+  searchPlan?: Record<string, unknown> | null;
   /**
    * 查库命中过的记号：有它、又还没确认方案时，`askUser` 会被拒绝。
    *

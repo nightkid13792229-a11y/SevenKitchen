@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { RecipeTaxonomyService } from '../../../src/application/recipe-taxonomy/recipe-taxonomy.service';
-import { RecipeCatalogPort } from '../../../src/application/recipe-designer/agent/catalog-port';
+import { RecipeCatalogPort } from '../../../src/application/recipe-designer/catalog-port';
 import { RecipeDesignerService } from '../../../src/application/recipe-designer/recipe-designer.service';
 
 const kinds = [

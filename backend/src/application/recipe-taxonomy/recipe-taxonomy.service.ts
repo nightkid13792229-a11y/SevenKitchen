@@ -20,7 +20,7 @@ import {
   loadSeriesReleaseDraftContext,
   persistSeriesReleaseDraft,
 } from '../recipe-designer/series-release-draft.store';
-import { loadSeriesIngredientSummaries } from '../recipe-designer/agent/catalog-port';
+import { loadSeriesIngredientSummaries } from '../recipe-designer/catalog-port';
 import {
   validateTaxonomyNodeSelection,
   type ValidatedTaxonomyNode,

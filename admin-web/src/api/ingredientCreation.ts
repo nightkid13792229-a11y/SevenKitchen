@@ -19,14 +19,10 @@ import type {
   CheckRunView,
   CreationStep,
   FinalCheckResult,
-  IngredientAgentRunResult,
   IngredientCreationDraft,
   IngredientCreationDraftPayload,
   IngredientCreationDraftSummary,
-  IngredientDraftChecksView,
-  RunIngredientAgentInput,
-  ConfirmSearchPlanInput,
-  SearchPlan
+  IngredientDraftChecksView
 } from '@/types/ingredientCreation'
 
 const BASE = '/admin/ingredient-creation'
@@ -81,20 +77,9 @@ export const ingredientCreationApi = {
   getSupplementEvidence: (ingredientId: string): Promise<SupplementEvidenceDto | null> =>
     api.get(`${BASE}/supplements/${ingredientId}/evidence`),
 
-  /**
-   * 确认（可修改）AI 提交的检索方案；确认后 AI 才能写原料卡与营养。
-   *
-   * 只传人改过的东西；确认人与时间由服务端按当前登录人写。
-   */
-  confirmSearchPlan: (
-    id: string,
-    input: ConfirmSearchPlanInput
-  ): Promise<SearchPlan> =>
-    api.post(`${BASE}/drafts/${id}/search-plan/confirm`, input),
-
-  /** 跳过当前待确认方案；不写正式库，写工具仍需新方案确认。 */
-  dismissSearchPlan: (id: string): Promise<null> =>
-    api.delete(`${BASE}/drafts/${id}/search-plan`),
+  /** 新建食材建档草稿。 */
+  createDraft: (name: string): Promise<{ draftId: string; step: CreationStep }> =>
+    api.post(`${BASE}/drafts`, { name }),
 
   /** 读取草稿（刷新后按 draftId 恢复现场） */
   getDraft: (id: string): Promise<IngredientCreationDraft> =>
@@ -194,19 +179,6 @@ export const ingredientCreationApi = {
     }
   ): Promise<AuthorizeResult> =>
     api.post(`${BASE}/drafts/${id}/authorize`, input),
-
-  /**
-   * Agent 起草循环：给一句话，让 AI 在草稿上受控地查库 / 写字段 / 跑终检。
-   *
-   * 第一轮不传 `draftId`（后端新建草稿），之后带上上一轮返回的
-   * `draftId`，就能在同一份草稿上连续对话。
-   *
-   * 后端一轮最多跑 180 秒，axios 默认 30 秒会提前断掉，所以单独放宽。
-   */
-  runAgent: (
-    input: RunIngredientAgentInput
-  ): Promise<IngredientAgentRunResult> =>
-    api.post(`${BASE}/agent/run`, input, { timeout: 190000 }),
 
   /** Step 2B：7 大权威营养库无状态检索（mode = ranked / raw / library，不依赖 draftId）。 */
   searchFoodCandidatesDirect: (input: {

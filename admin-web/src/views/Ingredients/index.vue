@@ -15,8 +15,8 @@
         <el-button type="primary" @click="handleCreate" :icon="Plus">
           新增标准原料
         </el-button>
-        <el-button :icon="MagicStick" @click="handleAiCreate">
-          AI 添加原料
+        <el-button :icon="Plus" @click="goToFoodStructuredCreation">
+          食材标准建档
         </el-button>
         <el-button :icon="List" @click="goToStaffCreatedSkus">
           员工新增的采购商品
@@ -519,7 +519,7 @@ import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { ElTable } from 'element-plus'
-import { Plus, Search, Refresh, MagicStick, List } from '@element-plus/icons-vue'
+import { Plus, Search, Refresh, List } from '@element-plus/icons-vue'
 import { ingredientApi } from '@/api/ingredients'
 import { supplementShopApi } from '@/api/supplementShop'
 import { isNotLaunched } from '@/views/SupplementShop/catalog-listing'
@@ -770,9 +770,9 @@ const goToSupplementDrafts = () => {
   void router.push({ name: 'SupplementDraftCreation' })
 }
 
-/** 「AI 添加原料」：进入 Agent 页，由 AI 在草稿上连续调工具。 */
-const handleAiCreate = () => {
-  void router.push({ name: 'IngredientAiAgent' })
+/** 「食材标准建档」：进入纯食材结构化建档草稿与核验入库页。 */
+const goToFoodStructuredCreation = () => {
+  void router.push({ name: 'FoodStructuredCreation' })
 }
 
 // 新增补剂（合并自食谱设计器补剂库，数据与设计器共用）

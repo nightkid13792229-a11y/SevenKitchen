@@ -247,8 +247,6 @@ import { IngredientCreationAuditService } from './application/ingredient-creatio
 import { IngredientCreationCandidateService } from './application/ingredient-creation/ingredient-creation-candidate.service';
 import { IngredientCreationAuthorizeService } from './application/ingredient-creation/ingredient-creation-authorize.service';
 import { IngredientCheckRunService } from './application/ingredient-creation/ingredient-check-run.service';
-import { IngredientSearchPlanService } from './application/ingredient-creation/ingredient-search-plan.service';
-import { IngredientSkillService } from './application/ingredient-creation/ingredient-skill.service';
 import { IngredientCreationCheckService } from './application/ingredient-creation/ingredient-creation-check.service';
 import { IngredientCreationCommitService } from './application/ingredient-creation/ingredient-creation-commit.service';
 import { FoodDirectCreationService } from './application/ingredient-creation/food-direct-creation.service';
@@ -261,10 +259,6 @@ import { SupplementVerificationService } from './application/ingredient-creation
 import { SupplementLinkPreviewService } from './application/ingredient-creation/supplement-link-preview.service';
 import { FeedAdditiveCatalogService } from './domain/ingredient/feed-additive-catalog.service';
 import { FeedMaterialCatalogService } from './domain/ingredient/feed-material-catalog.service';
-import { IngredientCreationIntakeService } from './application/ingredient-creation/ingredient-creation-intake.service';
-import { IngredientNameClassifierService } from './application/ingredient-creation/ingredient-name-classifier.service';
-import { IngredientDraftAgentService } from './application/ingredient-creation/ingredient-draft-agent.service';
-import { IngredientCreationToolsService } from './application/ingredient-creation/ingredient-creation-tools.service';
 import { IngredientCreationMergeService } from './application/ingredient-creation/ingredient-creation-merge.service';
 import { IngredientCreationOnlineService } from './application/ingredient-creation/ingredient-creation-online.service';
 import { SearchGovernanceController } from './interfaces/controllers/search-governance.controller';
@@ -361,7 +355,6 @@ import { IngredientBatchReplaceController } from './interfaces/controllers/ingre
 import { IngredientBatchReplaceService } from './application/ingredient/ingredient-batch-replace.service';
 import { NutritionStandardController } from './interfaces/controllers/nutrition-standard.controller';
 import { RecipeDesignerController } from './interfaces/controllers/recipe-designer.controller';
-import { RecipeAgentController } from './interfaces/controllers/recipe-agent.controller';
 import { FediafTargetSelectorService } from './application/nutrition-calculation/fediaf-target-selector.service';
 import { IngredientReadinessService } from './application/nutrition-calculation/ingredient-readiness.service';
 import { NutrientMappingAuditService } from './application/nutrition-calculation/nutrient-mapping-audit.service';
@@ -369,9 +362,6 @@ import { NutritionUnitNormalizerService } from './application/nutrition-calculat
 import { NutritionStandardService } from './application/nutrition-standard/nutrition-standard.service';
 import { IngredientCreationDraftService } from './application/ingredient-creation/ingredient-creation-draft.service';
 import { RecipeDesignerService } from './application/recipe-designer/recipe-designer.service';
-import { RecipeAgentService } from './application/recipe-designer/agent/recipe-agent.service';
-import { AcademicWebSearchService } from './application/recipe-designer/agent/academic-web-search.service';
-import { PlanAdvisoryReviewerService } from './application/recipe-designer/agent/plan-advisory-reviewer.service';
 import { RecipeDesignRationaleService } from './application/recipe-designer/recipe-design-rationale.service';
 import { RecipeProductionStepsService } from './application/recipe-designer/recipe-production-steps.service';
 import { RecipeOrderWrapupService } from './application/recipe-designer/recipe-order-wrapup.service';
@@ -566,7 +556,6 @@ validatePrismaConfig();
     IngredientBatchReplaceController,
     NutritionStandardController,
     RecipeDesignerController,
-    RecipeAgentController,
     PlatformConfigController,
     PublicPlatformConfigController,
     CustomerServiceController,
@@ -1133,8 +1122,6 @@ validatePrismaConfig();
     IngredientCreationMergeService,
     IngredientCreationCheckService,
     IngredientCheckRunService,
-    IngredientSearchPlanService,
-    IngredientSkillService,
     IngredientCreationAuthorizeService,
     IngredientCreationCommitService,
     FoodDirectCreationService,
@@ -1149,18 +1136,11 @@ validatePrismaConfig();
     SupplementDraftReviewService,
     SupplementFinalizeService,
     SupplementVerificationService,
-    IngredientCreationIntakeService,
-    IngredientNameClassifierService,
-    IngredientDraftAgentService,
-    IngredientCreationToolsService,
     FediafTargetSelectorService,
     NutritionUnitNormalizerService,
     IngredientBatchReplaceService,
     NutritionStandardService,
     RecipeDesignerService,
-    RecipeAgentService,
-    AcademicWebSearchService,
-    PlanAdvisoryReviewerService,
     RecipeDesignRationaleService,
     RecipeProductionStepsService,
     RecipeOrderWrapupService,

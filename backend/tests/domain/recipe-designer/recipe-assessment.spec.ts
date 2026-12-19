@@ -2390,7 +2390,7 @@ describe('recipe designer assessment', () => {
     } = require('../../../src/application/recipe-designer/recipe-designer.service');
     const {
       buildPlanTargetOverrides,
-    } = require('../../../src/application/recipe-designer/agent/plan-target-overrides');
+    } = require('../../../src/application/recipe-designer/clinical-plan/plan-target-overrides');
     const service = Object.create(RecipeDesignerService.prototype) as any;
 
     const baseTargets: any[] = [

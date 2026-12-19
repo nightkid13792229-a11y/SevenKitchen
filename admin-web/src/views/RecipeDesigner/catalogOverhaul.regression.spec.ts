@@ -1,20 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import editorSource from '@/views/RecipeDesigner/Editor.vue?raw'
 import catalogPanelSource from '@/views/RecipeDesigner/components/CatalogSeriesInsightPanel.vue?raw'
-import agentDrawerSource from '@/views/RecipeDesigner/components/RecipeAgentDrawer.vue?raw'
 import releaseDrawerSource from '@/views/RecipeDesigner/components/SeriesReleaseDrawer.vue?raw'
 import wrapupConfigSource from '@/views/RecipeDesigner/components/WrapupAgentConfigDrawer.vue?raw'
 import agentConfigPageSource from '@/views/AgentConfig/index.vue?raw'
 
 describe('通用食谱（CATALOG）AI 与编辑器一体化升级回归契约', () => {
-  it('Editor.vue 对定制与产品线统一使用常驻 AI 聊天栏，右侧动态挂载「系列与定位」与就地「系列发布」抽屉', () => {
+  it('Editor.vue 已移除内嵌 AI 对话栏，右侧动态挂载「爱犬信息 / 系列与定位」与就地「系列发布」抽屉', () => {
     expect(editorSource).toContain('CatalogSeriesInsightPanel')
     expect(editorSource).toContain('SeriesReleaseDrawer')
     expect(editorSource).toContain("isOrderDesign ? '爱犬信息' : '系列与定位'")
-    expect(editorSource).toContain('pane-agent')
-    expect(editorSource).toContain(':design-mode="isOrderDesign ? \'ORDER\' : \'CATALOG\'"')
+    expect(editorSource).not.toContain('RecipeAgentDrawer')
+    expect(editorSource).not.toContain('pane-agent')
     expect(editorSource).toContain('openSeriesReleaseDrawerInEditor')
-    expect(editorSource).not.toContain('v-if="!isOrderDesign"\n      v-model="agentDrawerVisible"')
   })
 
   it('CatalogSeriesInsightPanel.vue 具备置顶营养方案依据弹窗、五阶段样板复制、货架竞品对比与可选参考爱犬', () => {
@@ -27,14 +25,6 @@ describe('通用食谱（CATALOG）AI 与编辑器一体化升级回归契约', 
     expect(catalogPanelSource).toContain('复制原料')
     expect(catalogPanelSource).toContain('setReferenceDog')
     expect(catalogPanelSource).toContain("emit('open-series-release')")
-  })
-
-  it('RecipeAgentDrawer.vue 支持产品线同系列已确认方案一键沿用', () => {
-    expect(agentDrawerSource).toContain('designMode?: "ORDER" | "CATALOG"')
-    expect(agentDrawerSource).toContain('inheritableSeriesPlan')
-    expect(agentDrawerSource).toContain('inheritSeriesAgentPlan')
-    expect(agentDrawerSource).toContain('showSeriesReuseBanner')
-    expect(agentDrawerSource).toContain('沿用「{{ inheritableSeriesPlan?.lifeStageLabel }}」方案')
   })
 
   it('SeriesReleaseDrawer.vue 提供一键 AI 补齐、单张封面重生成与三处管理员配置小齿轮', () => {

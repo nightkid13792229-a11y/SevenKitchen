@@ -6,7 +6,8 @@ import {
   type AuthorizeInput,
 } from '../../../src/application/ingredient-creation/ingredient-creation-authorize.service';
 import { IngredientCreationCommitService } from '../../../src/application/ingredient-creation/ingredient-creation-commit.service';
-import { LINE_NOT_OPEN_MESSAGE } from '../../../src/application/ingredient-creation/ingredient-line';
+const LINE_NOT_OPEN_MESSAGE =
+  '补剂走独立建档流程（选品 → 建档），不在本页的食材建档里处理。';
 import { IngredientCreationDraftService } from '../../../src/application/ingredient-creation/ingredient-creation-draft.service';
 import {
   CHECK_RULES_VERSION,

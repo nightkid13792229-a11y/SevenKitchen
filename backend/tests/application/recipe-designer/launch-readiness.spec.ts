@@ -772,7 +772,7 @@ describe('RecipeDesignerService · shared launch readiness gate', () => {
     expect(warningCodes).not.toContain('TARGET_HEALTH_TAGS_MISSING');
   });
 
-  it('surfaces AI delivery warnings from the latest snapshot at the current revision', async () => {
+  it('does not read retired AI delivery snapshots into launch readiness warnings', async () => {
     prisma.recipeDesignAgentSnapshot.findFirst.mockResolvedValue({
       snapshot: {
         warnings: ['钙 19.1%（距下限）', '磷 9.3%（距上限）'],
@@ -787,72 +787,8 @@ describe('RecipeDesignerService · shared launch readiness gate', () => {
       readiness.warnings.filter(
         (warning) => warning.code === 'AI_DELIVERY_WARNING',
       ),
-    ).toEqual([
-      {
-        code: 'AI_DELIVERY_WARNING',
-        scope: 'COMMON',
-        message: 'AI 交付提醒：钙 19.1%（距下限）',
-      },
-      {
-        code: 'AI_DELIVERY_WARNING',
-        scope: 'COMMON',
-        message: 'AI 交付提醒：磷 9.3%（距上限）',
-      },
-    ]);
-    expect(prisma.recipeDesignAgentSnapshot.findFirst).toHaveBeenCalledWith({
-      where: { designRecipeId: 'draft-1', contentRevision: 7 },
-      orderBy: { createdAt: 'desc' },
-      select: { snapshot: true },
-    });
-  });
-
-  it('ignores AI delivery snapshots from a stale content revision', async () => {
-    prisma.recipeDesignAgentSnapshot.findFirst.mockImplementation(
-      async ({ where }: { where: { contentRevision?: number } }) =>
-        where.contentRevision === 7
-          ? { snapshot: { warnings: ['旧版本的提醒'] } }
-          : null,
-    );
-
-    const readiness = await readinessFor({ contentRevision: 8 });
-
-    expect(
-      readiness.warnings.filter(
-        (warning) => warning.code === 'AI_DELIVERY_WARNING',
-      ),
     ).toEqual([]);
-    expect(prisma.recipeDesignAgentSnapshot.findFirst).toHaveBeenCalledWith({
-      where: { designRecipeId: 'draft-1', contentRevision: 8 },
-      orderBy: { createdAt: 'desc' },
-      select: { snapshot: true },
-    });
-  });
-
-  it('ignores malformed AI delivery snapshots', async () => {
-    prisma.recipeDesignAgentSnapshot.findFirst.mockResolvedValue({
-      snapshot: { warnings: 'not-an-array' },
-    });
-
-    const readiness = await readinessFor();
-
-    expect(
-      readiness.warnings.filter(
-        (warning) => warning.code === 'AI_DELIVERY_WARNING',
-      ),
-    ).toEqual([]);
-  });
-
-  it('dedupes AI delivery warnings by message', async () => {
-    prisma.recipeDesignAgentSnapshot.findFirst.mockResolvedValue({
-      snapshot: { warnings: ['钙偏低', '钙偏低', '磷偏低'] },
-    });
-
-    const readiness = await readinessFor();
-
-    const messages = readiness.warnings
-      .filter((warning) => warning.code === 'AI_DELIVERY_WARNING')
-      .map((warning) => warning.message);
-    expect(messages).toEqual(['AI 交付提醒：钙偏低', 'AI 交付提醒：磷偏低']);
+    expect(prisma.recipeDesignAgentSnapshot.findFirst).not.toHaveBeenCalled();
   });
 
   it('summarizes persisted report state without generating a report on readiness', async () => {

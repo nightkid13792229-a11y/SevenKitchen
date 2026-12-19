@@ -1,16 +1,13 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import request from 'supertest';
-import { IngredientSearchPlanService } from '../../src/application/ingredient-creation/ingredient-search-plan.service';
 import { IngredientCreationAuditService } from '../../src/application/ingredient-creation/ingredient-creation-audit.service';
 import { IngredientCreationAuthorizeService } from '../../src/application/ingredient-creation/ingredient-creation-authorize.service';
 import { IngredientCreationCandidateService } from '../../src/application/ingredient-creation/ingredient-creation-candidate.service';
 import { IngredientCreationCheckService } from '../../src/application/ingredient-creation/ingredient-creation-check.service';
 import { IngredientCreationDraftService } from '../../src/application/ingredient-creation/ingredient-creation-draft.service';
-import { IngredientCreationIntakeService } from '../../src/application/ingredient-creation/ingredient-creation-intake.service';
 import { IngredientCreationMergeService } from '../../src/application/ingredient-creation/ingredient-creation-merge.service';
 import { IngredientCreationOnlineService } from '../../src/application/ingredient-creation/ingredient-creation-online.service';
-import { IngredientDraftAgentService } from '../../src/application/ingredient-creation/ingredient-draft-agent.service';
 import { SupplementLinkPreviewService } from '../../src/application/ingredient-creation/supplement-link-preview.service';
 import { ProcurementSkuDraftService } from '../../src/application/purchasing/procurement-sku-draft.service';
 import { SupplementIngredientService } from '../../src/application/ingredient-creation/supplement-ingredient.service';
@@ -103,9 +100,6 @@ describe('补剂建档接口', () => {
         { provide: IngredientCreationCheckService, useValue: {} },
         { provide: IngredientCreationAuthorizeService, useValue: {} },
         { provide: IngredientCreationAuditService, useValue: {} },
-        { provide: IngredientCreationIntakeService, useValue: {} },
-        { provide: IngredientDraftAgentService, useValue: {} },
-        { provide: IngredientSearchPlanService, useValue: {} },
         { provide: SupplementIngredientService, useValue: supplementService },
         { provide: SupplementLinkPreviewService, useValue: previewService },
         // 2026-11-08：收尾的采购商品截图识别（这些用例不走它）

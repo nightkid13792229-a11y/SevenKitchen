@@ -7,13 +7,10 @@ import {
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { IngredientCreationCandidateService } from '../../../src/application/ingredient-creation/ingredient-creation-candidate.service';
-import { IngredientDraftAgentService } from '../../../src/application/ingredient-creation/ingredient-draft-agent.service';
-import { IngredientSearchPlanService } from '../../../src/application/ingredient-creation/ingredient-search-plan.service';
 import { IngredientCreationAuditService } from '../../../src/application/ingredient-creation/ingredient-creation-audit.service';
 import { IngredientCreationAuthorizeService } from '../../../src/application/ingredient-creation/ingredient-creation-authorize.service';
 import { IngredientCreationCheckService } from '../../../src/application/ingredient-creation/ingredient-creation-check.service';
 import { IngredientCreationDraftService } from '../../../src/application/ingredient-creation/ingredient-creation-draft.service';
-import { IngredientCreationIntakeService } from '../../../src/application/ingredient-creation/ingredient-creation-intake.service';
 import { IngredientCreationMergeService } from '../../../src/application/ingredient-creation/ingredient-creation-merge.service';
 import { IngredientCreationOnlineService } from '../../../src/application/ingredient-creation/ingredient-creation-online.service';
 import type {
@@ -182,16 +179,7 @@ describe('IngredientCreationController', () => {
           useValue: authorizeService,
         },
         { provide: IngredientCreationAuditService, useValue: auditService },
-        {
-          provide: IngredientCreationIntakeService,
-          useValue: { classify: jest.fn() },
-        },
-        {
-          provide: IngredientDraftAgentService,
-          useValue: { run: jest.fn() },
-        },
-        { provide: IngredientSearchPlanService, useValue: {} },
-      { provide: SupplementIngredientService, useValue: { create: jest.fn() } },
+        { provide: SupplementIngredientService, useValue: { create: jest.fn() } },
         { provide: SupplementLinkPreviewService, useValue: { preview: jest.fn() } },
         // 2026-11-08：收尾的采购商品截图识别（这些用例不走它）
         { provide: ProcurementSkuDraftService, useValue: { draftFromScreenshotForBaseUnit: jest.fn() } },

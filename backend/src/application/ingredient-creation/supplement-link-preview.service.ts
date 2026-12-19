@@ -6,10 +6,9 @@ import {
 } from '../nutrition-governance/agent-provider-config.service';
 import { extractServingUnits } from '../../domain/ingredient/supplement-label-parser';
 
-/** Step 2C 过渡期双兼容：优先 SUPPLEMENT_LABEL，未迁移前兼容旧 INGREDIENT_INTAKE。 */
+/** 补剂商品链接解析独立使用 SUPPLEMENT_LABEL 模型用途。 */
 const SUPPLEMENT_LINK_PREVIEW_PURPOSES = [
   SUPPLEMENT_LABEL_AGENT_PURPOSE,
-  'INGREDIENT_INTAKE',
 ] as const;
 
 /**

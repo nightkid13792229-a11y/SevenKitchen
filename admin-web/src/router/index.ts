@@ -89,9 +89,10 @@ const routes: RouteRecordRaw[] = [
         meta: { title: "员工新增的采购商品" },
       },
       {
-        // 旧地址：判断食材/补剂的半成品页已下线，统一落到 Agent 页。
-        path: "ingredients/ai-create",
-        redirect: { name: "IngredientAiAgent" },
+        path: "ingredients/food-create",
+        name: "FoodStructuredCreation",
+        component: () => import("@/views/Ingredients/FoodStructuredCreationView.vue"),
+        meta: { title: "食材标准建档" },
       },
       {
         path: "ingredients/supplement-drafts",
@@ -100,10 +101,27 @@ const routes: RouteRecordRaw[] = [
         meta: { title: "补剂标准建档" },
       },
       {
+        // 旧地址兼容：按 line 参数分流至补剂标准建档或食材标准建档，保留其余查询参数。
+        path: "ingredients/ai-create",
+        redirect: (to) => {
+          const isSupplement =
+            String(to.query.line ?? "").trim().toUpperCase() === "SUPPLEMENT";
+          return {
+            name: isSupplement ? "SupplementDraftCreation" : "FoodStructuredCreation",
+            query: to.query,
+          };
+        },
+      },
+      {
         path: "ingredients/ai-agent",
-        name: "IngredientAiAgent",
-        component: () => import("@/views/Ingredients/ai-agent/index.vue"),
-        meta: { title: "AI 添加原料" },
+        redirect: (to) => {
+          const isSupplement =
+            String(to.query.line ?? "").trim().toUpperCase() === "SUPPLEMENT";
+          return {
+            name: isSupplement ? "SupplementDraftCreation" : "FoodStructuredCreation",
+            query: to.query,
+          };
+        },
       },
 
       /* ---------------- 补剂（看板 / 商品 / 分装） ---------------- */

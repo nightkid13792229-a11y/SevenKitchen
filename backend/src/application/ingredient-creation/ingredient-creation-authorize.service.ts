@@ -11,7 +11,9 @@ import {
 } from './ingredient-creation-commit.service';
 import type { CommitProcurementSkuInput } from './commit-procurement-sku';
 import { IngredientCreationDraftService } from './ingredient-creation-draft.service';
-import { LINE_NOT_OPEN_MESSAGE } from './ingredient-line';
+
+const LINE_NOT_OPEN_MESSAGE =
+  '补剂走独立建档流程（选品 → 建档），不在本页的食材建档里处理。';
 import type {
   IngredientCreationDraft,
   IngredientDraft,

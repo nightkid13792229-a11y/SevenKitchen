@@ -252,36 +252,10 @@ function openPromptConfig(promptPurpose: string, providerPurpose: string): void 
   promptDrawerVisible.value = true
 }
 
-/** AI 食谱设计：一个入口，下挂产品线与定制订单两套配置 */
-const RECIPE_DESIGN_FLOWS = [
-  {
-    purpose: 'RECIPE_DESIGN_CATALOG',
-    label: '产品线',
-    description: '橱窗食谱：不绑订单、不绑顾客狗狗'
-  },
-  {
-    purpose: 'RECIPE_DESIGN_ORDER',
-    label: '定制订单',
-    description: '定制订单：绑订单与狗狗档案'
-  }
-] as const
-
 /** 生图用途走下面的「智谱封面图」卡片；DeepSeek 列表里不再出现，避免点错配置抽屉 */
 const purposeRows = computed(() =>
   AGENT_PURPOSES.filter((meta) => meta.purpose !== 'RECIPE_COVER_IMAGE')
-    .map((meta) => {
-      const row = rows.value[meta.purpose]
-      if (!row) return null
-      if (meta.purpose === 'RECIPE_DESIGN') {
-        return {
-          ...row,
-          children: RECIPE_DESIGN_FLOWS.map(
-            (flow) => rows.value[flow.purpose]
-          ).filter(Boolean)
-        } as PurposeRow
-      }
-      return row
-    })
+    .map((meta) => rows.value[meta.purpose] ?? null)
     .filter((row): row is PurposeRow => Boolean(row))
 )
 
@@ -392,8 +366,7 @@ async function loadAll() {
     const purposes = Array.from(
       new Set([
         AGENT_DEFAULT_PURPOSE,
-        ...AGENT_PURPOSES.map((meta) => meta.purpose),
-        ...RECIPE_DESIGN_FLOWS.map((flow) => flow.purpose)
+        ...AGENT_PURPOSES.map((meta) => meta.purpose)
       ])
     )
     const loaded = await Promise.all(
@@ -409,30 +382,17 @@ async function loadAll() {
 
     const map: Record<string, PurposeRow> = {}
     for (const meta of AGENT_PURPOSES) {
-      const isComposite = meta.purpose === 'RECIPE_DESIGN'
       map[meta.purpose] = {
         purpose: meta.purpose,
         label: meta.label,
         description: meta.description,
         defaultModel: meta.defaultModel,
         isDefault: meta.purpose === AGENT_DEFAULT_PURPOSE,
-        composite: isComposite,
-        configured: isComposite
-          ? RECIPE_DESIGN_FLOWS.every((flow) => Boolean(settingsMap.get(flow.purpose)))
-          : meta.purpose === AGENT_DEFAULT_PURPOSE ||
-            Boolean(settingsMap.get(meta.purpose)),
+        composite: false,
+        configured:
+          meta.purpose === AGENT_DEFAULT_PURPOSE ||
+          Boolean(settingsMap.get(meta.purpose)),
         settings: settingsMap.get(meta.purpose) ?? null
-      }
-    }
-    for (const flow of RECIPE_DESIGN_FLOWS) {
-      map[flow.purpose] = {
-        purpose: flow.purpose,
-        label: flow.label,
-        description: flow.description,
-        defaultModel: 'deepseek-flash',
-        isDefault: false,
-        configured: Boolean(settingsMap.get(flow.purpose)),
-        settings: settingsMap.get(flow.purpose) ?? null
       }
     }
     rows.value = map

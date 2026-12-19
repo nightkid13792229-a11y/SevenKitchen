@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus, { ElMessageBox } from 'element-plus'
+import ElementPlus from 'element-plus'
 import CatalogSeriesInsightPanel from '@/views/RecipeDesigner/components/CatalogSeriesInsightPanel.vue'
 import PeerIngredientCompareDialog from '@/views/RecipeDesigner/components/PeerIngredientCompareDialog.vue'
-import RecipeAgentDrawer from '@/views/RecipeDesigner/components/RecipeAgentDrawer.vue'
 import TaxonomyClassifyDialog from '@/views/RecipeDesigner/components/TaxonomyClassifyDialog.vue'
 import catalogPanoramaSource from '@/views/RecipeDesigner/components/CatalogPanoramaView.vue?raw'
 import editorSource from '@/views/RecipeDesigner/Editor.vue?raw'
@@ -18,11 +17,8 @@ import {
 } from '@/utils/recipeDesigner/catalogSeriesDisplay'
 
 const mockGetCatalogSeriesInsight = vi.fn()
-const mockGetAgentSession = vi.fn()
 const mockCopySeriesStageIngredients = vi.fn()
 const mockGetDogDesignInsight = vi.fn()
-const mockStartAgentRun = vi.fn()
-const mockInheritSeriesAgentPlan = vi.fn()
 
 vi.mock('@/api/recipeDesigner', async () => {
   const actual = await vi.importActual<typeof import('@/api/recipeDesigner')>('@/api/recipeDesigner')
@@ -31,12 +27,8 @@ vi.mock('@/api/recipeDesigner', async () => {
     recipeDesignerApi: {
       ...actual.recipeDesignerApi,
       getCatalogSeriesInsight: (...args: unknown[]) => mockGetCatalogSeriesInsight(...args),
-      getAgentSession: (...args: unknown[]) => mockGetAgentSession(...args),
       copySeriesStageIngredients: (...args: unknown[]) => mockCopySeriesStageIngredients(...args),
-      getDogDesignInsight: (...args: unknown[]) => mockGetDogDesignInsight(...args),
-      startAgentRun: (...args: unknown[]) => mockStartAgentRun(...args),
-      inheritSeriesAgentPlan: (...args: unknown[]) => mockInheritSeriesAgentPlan(...args),
-      getInheritablePlan: vi.fn(async () => null)
+      getDogDesignInsight: (...args: unknown[]) => mockGetDogDesignInsight(...args)
     }
   }
 })
@@ -167,21 +159,10 @@ const baseInsight = {
 describe('系列与定位板块及 AI 协同体验优化回归验证', () => {
   beforeEach(() => {
     mockGetCatalogSeriesInsight.mockReset()
-    mockGetAgentSession.mockReset()
     mockCopySeriesStageIngredients.mockReset()
     mockGetDogDesignInsight.mockReset()
-    mockStartAgentRun.mockReset()
-    mockInheritSeriesAgentPlan.mockReset()
 
     mockGetCatalogSeriesInsight.mockResolvedValue(baseInsight)
-    mockGetAgentSession.mockResolvedValue({
-      session: null,
-      messages: [],
-      workingTargets: [],
-      catalogMode: 'ROUTINE',
-      effectiveTaxonomyLinks: [],
-      crossFamilyPlanNotice: null
-    })
     mockCopySeriesStageIngredients.mockResolvedValue({ ok: true })
     mockGetDogDesignInsight.mockResolvedValue({
       dog: {
@@ -193,7 +174,6 @@ describe('系列与定位板块及 AI 协同体验优化回归验证', () => {
         targetFoodKcal: 610
       }
     })
-    mockStartAgentRun.mockResolvedValue({ sessionId: 'sess-1' })
   })
 
   it('catalogSeriesDisplay 纯函数正确处理短阶段名、主蛋白撞车判断、缺项统计与 AI 微调文案', () => {
@@ -275,14 +255,10 @@ describe('系列与定位板块及 AI 协同体验优化回归验证', () => {
     // 参考爱犬折叠态标题直接显示喂食克数（610/1450*1000 ≈ 421）
     expect(wrapper.text()).toContain('参考爱犬 · 豆豆（约 421 g/天）')
 
-    // 默认未打开 AI 抽屉时，不静默拉取 getAgentSession
-    expect(mockGetAgentSession).not.toHaveBeenCalled()
-
     wrapper.unmount()
   })
 
-  it('空白阶段且推荐样板就绪时以「仅一键复制」为主按钮，点击「复制并让 AI 按本阶段微调」需二次确认才触发', async () => {
-    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm')
+  it('空白阶段且推荐样板就绪时展示「一键复制」主按钮，不再出现已下线的 AI 微调按钮', async () => {
     const wrapper = mount(CatalogSeriesInsightPanel, {
       props: {
         seriesId: 'series-1',
@@ -294,27 +270,14 @@ describe('系列与定位板块及 AI 协同体验优化回归验证', () => {
     })
     await flushPromises()
 
-    expect(mockGetAgentSession).not.toHaveBeenCalled()
-
     const copyOnlyBtn = wrapper.find('[data-testid="copy-only-btn"]')
     const aiCopyBtn = wrapper.find('[data-testid="copy-and-ai-adjust-btn"]')
     expect(copyOnlyBtn.exists()).toBe(true)
     expect(copyOnlyBtn.classes()).toContain('el-button--primary')
-    expect(copyOnlyBtn.text()).toContain('仅一键复制「普通成年犬」原料')
-    expect(aiCopyBtn.exists()).toBe(true)
-    expect(aiCopyBtn.classes()).toContain('is-plain')
-    expect(aiCopyBtn.text()).toContain('复制并让 AI 按本阶段微调')
+    expect(copyOnlyBtn.text()).toContain('一键复制「普通成年犬」原料')
+    expect(aiCopyBtn.exists()).toBe(false)
 
-    // 取消二次确认时绝不复制、不唤醒 AI
-    confirmSpy.mockRejectedValueOnce('cancel')
-    await aiCopyBtn.trigger('click')
-    await flushPromises()
-    expect(mockCopySeriesStageIngredients).not.toHaveBeenCalled()
-    expect(wrapper.emitted('copy-and-ai-adjust')).toBeUndefined()
-
-    // 确认后才执行复制并触发 copy-and-ai-adjust
-    confirmSpy.mockResolvedValueOnce('confirm' as any)
-    await aiCopyBtn.trigger('click')
+    await copyOnlyBtn.trigger('click')
     await flushPromises()
 
     expect(mockCopySeriesStageIngredients).toHaveBeenCalledWith(
@@ -322,128 +285,18 @@ describe('系列与定位板块及 AI 协同体验优化回归验证', () => {
       'LOW_ACTIVITY_ADULT_OR_SENIOR',
       { sourceLifeStage: 'HIGH_ACTIVITY_ADULT' }
     )
-    expect(wrapper.emitted('copy-and-ai-adjust')).toEqual([
-      [
-        {
-          sourceStageLabel: '普通成年犬',
-          targetStageLabel: '低能量成年犬 / 老年犬'
-        }
-      ]
-    ])
-    confirmSpy.mockRestore()
+    expect(wrapper.emitted('copied-ingredients')).toHaveLength(1)
     wrapper.unmount()
   })
 
-  it('RecipeAgentDrawer 在 compactContext 下用单行摘要条替代重复卡片，并在未归类空态提供原地设置分类按钮', async () => {
-    mockGetAgentSession.mockResolvedValueOnce({
-      session: {
-        id: 'sess-1',
-        designRecipeId: 'd-1',
-        status: 'IDLE',
-        phase: 'DESIGN',
-        plan: {
-          summary: '低脂护胰',
-          constraints: [{ key: 'fat', label: '粗脂肪', min: null, max: 22, unit: 'PER_1000_KCAL_ME' }],
-          nonNutrient: []
-        },
-        planConfirmedAt: '2026-12-09T00:00:00.000Z',
-        selection: null,
-        selectionConfirmedAt: null,
-        stepCount: 1,
-        promptTokens: 10,
-        completionTokens: 10,
-        startedAt: '2026-12-09T00:00:00.000Z'
-      },
-      messages: [],
-      workingTargets: [
-        { key: 'fiber', label: '粗纤维', min: 8, max: 12, unit: 'PER_1000_KCAL_ME', basis: '微调', source: '内部' }
-      ],
-      catalogMode: 'SPECIAL',
-      effectiveTaxonomyLinks: [],
-      crossFamilyPlanNotice: null
-    })
-
-    const wrapper = mount(RecipeAgentDrawer, {
-      props: {
-        modelValue: true,
-        draftId: 'd-1',
-        docked: true,
-        designMode: 'CATALOG',
-        currentItemCount: 0,
-        compactContext: true,
-        showPositioningLink: true
-      },
-      global: { plugins: [ElementPlus] }
-    })
-    await flushPromises()
-
-    // 紧凑摘要条出现，且不再重复渲染大块的调整目标卡与已确认方案条
-    const compactBar = wrapper.find('[data-testid="agent-compact-context-bar"]')
-    expect(compactBar.exists()).toBe(true)
-    expect(compactBar.text()).toContain('特殊需求')
-    expect(compactBar.text()).toContain('2 条目标生效中')
-    expect(wrapper.find('[data-testid="drawer-working-targets"]').exists()).toBe(false)
-    expect(wrapper.find('[data-agent-confirmed-plan]').exists()).toBe(false)
-
-    // 点击「定位详情」触发 open-positioning
-    await wrapper.find('[data-testid="agent-open-positioning-btn"]').trigger('click')
-    expect(wrapper.emitted('open-positioning')).toHaveLength(1)
-    wrapper.unmount()
-
-    // 未归类空态直接提供「立即设置需求分类」按钮，不再误导“去右侧找”
-    mockGetAgentSession.mockResolvedValueOnce({
-      session: null,
-      messages: [],
-      workingTargets: [],
-      catalogMode: 'ROUTINE',
-      effectiveTaxonomyLinks: [],
-      crossFamilyPlanNotice: null
-    })
-    const emptyWrapper = mount(RecipeAgentDrawer, {
-      props: {
-        modelValue: true,
-        draftId: 'd-untagged',
-        docked: true,
-        designMode: 'CATALOG',
-        currentItemCount: 0,
-        compactContext: true,
-        showPositioningLink: true
-      },
-      global: { plugins: [ElementPlus] }
-    })
-    await flushPromises()
-    const openTaxBtn = emptyWrapper.find('[data-testid="agent-open-taxonomy-btn"]')
-    expect(openTaxBtn.exists()).toBe(true)
-    expect(emptyWrapper.text()).not.toContain('请在右侧「系列与定位')
-    await openTaxBtn.trigger('click')
-    expect(emptyWrapper.emitted('open-taxonomy')).toHaveLength(1)
-    emptyWrapper.unmount()
-  })
-
-  it('Editor.vue 默认收起内置 AI 抽屉、优先展示洞察面板，并保留手动展开、页签切换与 AI 复制微调联动', () => {
-    expect(editorSource).toContain('const agentDrawerVisible = ref(false)')
-    expect(editorSource).toContain("const rightActiveTab = ref<'insight' | 'ai'>('insight')")
-    expect(editorSource).toContain("const rightPaneLayout = ref<'tabs' | 'split'>('split')")
-    expect(editorSource).toContain('hasAppliedInitialCatalogOpen')
-    expect(editorSource).toContain(':agent-drawer-open="agentDrawerVisible"')
-    expect(editorSource).toContain('right-workspace-tabs')
-    expect(editorSource).toContain('right-layout-split-btn')
+  it('Editor.vue 已完全移除内置 AI 对话侧栏与轮询，右侧专注展示洞察面板与收起展开', () => {
+    expect(editorSource).not.toContain('RecipeAgentDrawer')
+    expect(editorSource).not.toContain('agentDrawerVisible')
+    expect(editorSource).not.toContain('syncAgentDraft')
+    expect(editorSource).not.toContain('handleCatalogCopyAndAiAdjust')
+    expect(editorSource).not.toContain('autoOpenAgent')
     expect(editorSource).toContain('collapse-insight-btn')
     expect(editorSource).toContain('expand-insight-btn')
-    expect(editorSource).toContain('handleCatalogCopyAndAiAdjust')
-    expect(editorSource).toContain('handleOpenTaxonomyFromAgent')
-    expect(editorSource).toContain(':compact-context="!isOrderDesign"')
-
-    // loadDraft 与首次加载通用草稿不得自动打开内置 AI 抽屉
-    const loadDraftStart = editorSource.indexOf('async function loadDraft(')
-    const loadDraftEnd = editorSource.indexOf('async function handleSwitchStage(', loadDraftStart)
-    const loadDraftBody = editorSource.slice(loadDraftStart, loadDraftEnd)
-    expect(loadDraftBody).not.toContain('agentDrawerVisible.value = true')
-
-    const catalogWatchStart = editorSource.indexOf('if (!loaded || hasAppliedInitialCatalogOpen) return')
-    const catalogWatchEnd = editorSource.indexOf('watch(agentDrawerVisible', catalogWatchStart)
-    const catalogWatchBody = editorSource.slice(catalogWatchStart, catalogWatchEnd)
-    expect(catalogWatchBody).not.toContain('agentDrawerVisible.value = true')
   })
 
   it('CatalogPanoramaView 与 TaxonomyClassifyDialog 共用同一份 TaxonomyCrossMatrix 组件，归类弹窗支持矩阵点选保存', async () => {

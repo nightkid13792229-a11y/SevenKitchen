@@ -1,6 +1,5 @@
-import { executeTool } from '../../../src/application/recipe-designer/agent/tools';
-import { validatePlanConstraintsAgainstFediaf } from '../../../src/application/recipe-designer/agent/plan-safety-validator';
-import type { AgentPlanConstraint } from '../../../src/application/recipe-designer/agent/propose-plan';
+import { validatePlanConstraintsAgainstFediaf } from '../../../src/application/recipe-designer/clinical-plan/plan-safety-validator';
+import type { AgentPlanConstraint } from '../../../src/application/recipe-designer/clinical-plan/clinical-plan.types';
 import type { FediafAssessmentTarget } from '../../../src/domain/recipe-designer/types';
 
 function makeBaseTargets(): FediafAssessmentTarget[] {
@@ -314,83 +313,6 @@ describe('plan-safety-validator', () => {
         ],
       }),
     ).toThrow(/欧盟法定上限/);
-  });
-
-  it('hooks safety validator into executeTool(propose_plan / revise_plan / record_working_targets) and attaches safetyWarning', async () => {
-    const port = {
-      designMode: 'ORDER',
-      getAssessmentTargets: jest.fn().mockResolvedValue(baseTargets),
-      getDraftScenario: jest.fn().mockResolvedValue('ADULT_MER_110'),
-    } as any;
-    const ctx = {
-      port,
-      catalog: {} as any,
-      knowledge: {} as any,
-      onAsk: jest.fn(),
-    };
-
-    const blocked = await executeTool(
-      'propose_plan',
-      {
-        summary: '超标铜测试',
-        constraints: [
-          {
-            key: 'copper',
-            label: '铜',
-            min: 7,
-            max: 200,
-            unit: 'PER_KG_DM',
-            nutrientUnit: 'mg',
-            source: 'SACN5',
-            hard: true,
-          },
-        ],
-      },
-      ctx,
-    );
-    expect(blocked.ok).toBe(false);
-    expect(blocked.error?.message).toMatch(/欧盟法定上限/);
-
-    const ckdAllowed = await executeTool(
-      'propose_plan',
-      {
-        summary: 'CKD 限蛋白与限磷',
-        constraints: [
-          {
-            key: 'protein',
-            label: '粗蛋白',
-            min: 14,
-            max: 20,
-            unit: 'PERCENT_DM',
-            nutrientUnit: 'g',
-            source: 'SACN5',
-            hard: true,
-          },
-        ],
-      },
-      ctx,
-    );
-    expect(ckdAllowed.ok).toBe(true);
-    expect((ckdAllowed.data as any).constraints[0].safetyWarning).toContain('下限低于');
-
-    const workingBlocked = await executeTool(
-      'record_working_targets',
-      {
-        targets: [
-          {
-            key: 'linoleic_acid',
-            label: '亚油酸',
-            min: 1.0,
-            max: null,
-            unit: 'PERCENT_DM',
-            nutrientUnit: 'g',
-          },
-        ],
-      },
-      { ...ctx, port: { ...port, designMode: 'CATALOG' }, workingTargets: [] },
-    );
-    expect(workingBlocked.ok).toBe(false);
-    expect(workingBlocked.error?.message).toMatch(/最低/);
   });
 
   it('validates real PrismaFediafTargetProvider calciumPhosphorusRatio targets (calculation=RATIO, expressionBasis=PER_100G_DRY_MATTER)', () => {

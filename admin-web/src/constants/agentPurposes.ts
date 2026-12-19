@@ -66,18 +66,6 @@ export const AGENT_PURPOSES: AgentPurposeMeta[] = [
     defaultModel: 'glm-image',
   },
   {
-    purpose: 'RECIPE_DESIGN',
-    label: 'AI 食谱设计',
-    description: '产品线与定制订单各一套配置（点开左侧箭头分别设置）',
-    defaultModel: 'deepseek-flash',
-  },
-  {
-    purpose: 'INGREDIENT_INTAKE',
-    label: 'AI 添加原料（过渡期，待下线）',
-    description: '旧版原料对话式 Agent 配置；补剂识图与链接抓取已迁至「补剂标签识图与链接抓取」',
-    defaultModel: 'deepseek-v4-pro',
-  },
-  {
     purpose: 'SUPPLEMENT_LABEL',
     label: '补剂标签识图与链接抓取',
     description:

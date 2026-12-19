@@ -1,7 +1,7 @@
 # 设计方案：Web 端双内置 Agent 三步精简与外部 Agent 能力解耦
 
 - **日期**：2026-12-20
-- **状态**：已通过红队架构审查与工程落地性核验，且全部 4 项业务决策及安全红线已由老板确认定稿，可按 Step 1 → Step 2 → Step 3 分工位有序实施
+- **状态**：Step 1、Step 2、Step 3 已全部实施完成（历史表只读保留，两套内嵌对话 Agent 壳已下线，外部 Agent 经官方 API 与结构化后台页面运作）
 - **拟落盘路径**（经审批后在独立工位提交）：`docs/superpowers/specs/2026-12-20-web-agent-slimming-design.md`
 - **涉及模块**：`backend`、`admin-web`、`docs`、`.agents/skills`（不涉及 `miniapp`）
 - **协作与部署约束**：遵循主工作区只读原则；三步按独立工位 / 独立 PR 顺序合并，每一步均可独立上线、独立回滚，互不捆绑。

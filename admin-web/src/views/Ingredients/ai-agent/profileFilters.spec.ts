@@ -9,7 +9,7 @@ import {
  * admin-web 的 vitest 是 node 环境（没有 jsdom），营养页挂不起来；
  * 接线用 `?raw` 读源码断言（与订单中心回归测试同口径），算法仍由上面的纯函数单测覆盖。
  */
-import pageSource from './index.vue?raw'
+import pageSource from '../FoodStructuredCreationView.vue?raw'
 
 function makeRow(fieldPath: string, value: number | null): ProfileFieldRow {
   return {

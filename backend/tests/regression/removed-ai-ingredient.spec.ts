@@ -77,4 +77,16 @@ describe('removed AI ingredient creation workflow (auto-write path)', () => {
     expect(source).toMatch(/verifiedAt/);
     expect(source).not.toMatch(/status:\s*'PENDING'/);
   });
+
+  it('does not resurrect the retired embedded web chat agent services or backend skills', () => {
+    const retiredPaths = [
+      join('src', 'application', featureSlug, 'ingredient-draft-agent.service.ts'),
+      join('src', 'application', 'recipe-designer', 'agent', 'recipe-agent.service.ts'),
+      join('src', 'interfaces', 'controllers', 'recipe-agent.controller.ts'),
+      join('skills'),
+    ];
+    for (const rel of retiredPaths) {
+      expect(existsSync(join(backendRoot, rel))).toBe(false);
+    }
+  });
 });

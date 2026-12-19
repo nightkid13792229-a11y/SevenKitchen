@@ -4,20 +4,17 @@ import {
   Controller,
   Delete,
   Get,
-  HttpCode,
   Logger,
   Optional,
   Param,
   Patch,
   Post,
   Query,
-  Res,
   UseGuards,
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { Response } from 'express';
 import {
   IngredientCreationAuditService,
   type IngredientCreationAuditView,
@@ -35,15 +32,6 @@ import {
   DirectSearchOnlineDto,
   DirectValidateFoodDto,
 } from '../dto/ingredient-creation/food-direct.dto';
-import {
-  decideRequestedLine,
-  type RequestedLineDecision,
-} from '../../application/ingredient-creation/ingredient-line';
-import {
-  IngredientDraftAgentService,
-  type IngredientAgentRunResult,
-  type IngredientAgentStreamEvent,
-} from '../../application/ingredient-creation/ingredient-draft-agent.service';
 import type { CheckRunView } from '../../application/ingredient-creation/ingredient-check-run.service';
 import {
   IngredientCreationAuthorizeService,
@@ -77,11 +65,6 @@ import {
   type IngredientDraftChecksView,
 } from '../../application/ingredient-creation/ingredient-creation-check.service';
 import { IngredientCreationDraftService } from '../../application/ingredient-creation/ingredient-creation-draft.service';
-import { IngredientSearchPlanService } from '../../application/ingredient-creation/ingredient-search-plan.service';
-import {
-  IngredientCreationIntakeService,
-  type IntakeClassification,
-} from '../../application/ingredient-creation/ingredient-creation-intake.service';
 import { IngredientCreationMergeService } from '../../application/ingredient-creation/ingredient-creation-merge.service';
 import {
   IngredientCreationOnlineService,
@@ -101,14 +84,11 @@ import type { RequestUser } from '../auth';
 import { ApiResponseDto } from '../dto/common/response.dto';
 import {
   AuthorizeIngredientCreationDto,
-  ConfirmSearchPlanDto,
-  ClassifyIntakeDto,
   CreateDraftDto,
   CreateMergePlanDto,
   FindCandidatesDto,
   ResolveMergeConflictDto,
   RunDraftCheckDto,
-  RunIngredientAgentDto,
   SearchOnlineCandidatesDto,
   UpdateDraftDto,
   type UpdateDraftPayloadDto,
@@ -159,72 +139,12 @@ export class IngredientCreationController {
     private readonly checkService: IngredientCreationCheckService,
     private readonly authorizeService: IngredientCreationAuthorizeService,
     private readonly auditService: IngredientCreationAuditService,
-    private readonly intakeService: IngredientCreationIntakeService,
-    private readonly agentService: IngredientDraftAgentService,
-    private readonly searchPlanService: IngredientSearchPlanService,
     private readonly supplementIngredientService: SupplementIngredientService,
     private readonly supplementLinkPreviewService: SupplementLinkPreviewService,
     private readonly procurementSkuDraftService: ProcurementSkuDraftService,
     @Optional()
     private readonly foodDirectService?: FoodDirectCreationService,
   ) {}
-
-  /**
-   * 起草请求该走哪条线。
-   *
-   * 必须在**写出响应头之前**判定：流式接口一旦 flush，服务里再抛错就只能变成
-   * 一条 SSE error 事件，页面拿不到 400。判定本身在 `ingredient-line` 里。
-   */
-  private decideLine(dto: RunIngredientAgentDto): RequestedLineDecision {
-    const decision = decideRequestedLine({
-      draftId: dto.draftId,
-      line: dto.line,
-    });
-
-    if (decision.action === 'REJECT') {
-      throw new BadRequestException(decision.message);
-    }
-
-    if (decision.action === 'CREATE' && decision.compatDefault) {
-      // 过渡期：老页面还没带线路。下个版本收紧为必填，这里只留一条痕迹。
-      this.logger.warn(
-        '[ingredient-agent] 请求未带线路，按食材处理（过渡兼容）',
-      );
-    }
-
-    return decision;
-  }
-
-  /** 组起草入参：有草稿就以草稿为准（不带 line），新建才带。 */
-  private buildRunInput(
-    dto: RunIngredientAgentDto,
-    userId: string,
-    decision: RequestedLineDecision,
-    onEvent?: (event: IngredientAgentStreamEvent) => void,
-  ) {
-    return {
-      ...(dto.draftId ? { draftId: dto.draftId } : {}),
-      text: dto.text,
-      userId,
-      ...(decision.action === 'CREATE' ? { line: decision.line } : {}),
-      ...(onEvent ? { onEvent } : {}),
-    };
-  }
-
-  @Post('intake/classify')
-  @ApiOperation({
-    summary:
-      '判断输入的是食材还是补剂（可带对话上下文纠正；AI 未启用或不可用 → 503）',
-  })
-  async classifyIntake(
-    @Body() dto: ClassifyIntakeDto,
-  ): Promise<ApiResponseDto<IntakeClassification>> {
-    const result = await this.intakeService.classify(dto.text, {
-      history: dto.history,
-      current: dto.current ?? null,
-    });
-    return new ApiResponseDto(0, 'Success', result);
-  }
 
   @Post('supplements/preview-link')
   @ApiOperation({ summary: '按商品链接读出补剂档案初稿（读不出就让人手填）' })
@@ -262,106 +182,6 @@ export class IngredientCreationController {
   ): Promise<ApiResponseDto<SupplementEvidenceView | null>> {
     const view = await this.supplementIngredientService.getEvidence(ingredientId);
     return new ApiResponseDto(0, 'Success', view);
-  }
-
-  @Post('agent/run')
-  @ApiOperation({
-    summary:
-      'AI 起草循环：受控调用工具（查库 / 写字段 / 跑校验），最多 200 次工具调用 / 10 分钟',
-  })
-  async runAgent(
-    @Body() dto: RunIngredientAgentDto,
-    @CurrentUser() user: RequestUser,
-  ): Promise<ApiResponseDto<IngredientAgentRunResult>> {
-    const decision = this.decideLine(dto);
-    const result = await this.agentService.run(
-      this.buildRunInput(dto, user.userId, decision),
-    );
-
-    return new ApiResponseDto(0, 'Success', result);
-  }
-
-  @Post('agent/stream')
-  @HttpCode(200)
-  @ApiOperation({
-    summary:
-      'AI 起草循环（SSE）：每次工具开始 / 结束立刻推一条事件，最后推 reply + done',
-  })
-  async streamAgent(
-    @Body() dto: RunIngredientAgentDto,
-    @CurrentUser() user: RequestUser,
-    @Res() res: Response,
-  ): Promise<void> {
-    // 先判定再开流：补剂线没开放时必须能返回真正的 400。
-    const decision = this.decideLine(dto);
-
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    // Nginx 等反代默认会缓冲响应；显式关掉，事件才能边跑边到浏览器。
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.flushHeaders();
-
-    let closed = false;
-    res.on('close', () => {
-      closed = true;
-    });
-
-    const send = (event: IngredientAgentStreamEvent) => {
-      if (closed || res.writableEnded) {
-        return;
-      }
-      res.write(`data: ${JSON.stringify(event)}\n\n`);
-      // Express 的 flush（挂载了 compression 等中间件时才有）：有就立刻推出去。
-      (res as Response & { flush?: () => void }).flush?.();
-    };
-
-    try {
-      await this.agentService.run(
-        this.buildRunInput(dto, user.userId, decision, send),
-      );
-    } catch {
-      // 服务在抛错前已经发过 error 事件；这里只负责收尾，避免重复推一条。
-    } finally {
-      if (!res.writableEnded) {
-        res.end();
-      }
-    }
-  }
-
-  @Post('drafts/:id/search-plan/confirm')
-  @ApiOperation({
-    summary:
-      '确认（可修改）AI 提交的检索方案；确认之后 AI 才能写原料卡与营养',
-  })
-  async confirmSearchPlan(
-    @Param('id') id: string,
-    @Body() dto: ConfirmSearchPlanDto,
-    @CurrentUser() user: RequestUser,
-  ): Promise<ApiResponseDto<unknown>> {
-    // 只把「可改的字段」交给服务；确认人固定取当前登录人，前端不能替别人签名。
-    const plan = await this.searchPlanService.confirm(
-      id,
-      {
-        keywords: dto.keywords,
-        libraries: dto.libraries,
-        selectedRecordIds: dto.selectedRecordIds,
-      },
-      { userId: user.userId },
-    );
-
-    return new ApiResponseDto(0, 'Success', plan);
-  }
-
-  @Delete('drafts/:id/search-plan')
-  @ApiOperation({
-    summary: '跳过当前待确认的检索方案；不写正式库，写工具仍需新方案确认',
-  })
-  async dismissSearchPlan(
-    @Param('id') id: string,
-  ): Promise<ApiResponseDto<null>> {
-    await this.searchPlanService.dismiss(id);
-    return new ApiResponseDto(0, 'Success', null);
   }
 
   @Get('audits/:ingredientId')

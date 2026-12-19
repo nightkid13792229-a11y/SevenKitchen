@@ -1,7 +1,7 @@
 import {
   isMedicationItem,
   stripMedicationSentences,
-} from '../../../src/application/recipe-designer/agent/medication';
+} from '../../../src/application/recipe-designer/clinical-plan/medication';
 
 describe('medication-free plan text (2026-12-14 内外有别治理)', () => {
   it('stripMedicationSentences 不再静默删减后台专业表述（安全透传）', () => {

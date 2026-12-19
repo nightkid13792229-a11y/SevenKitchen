@@ -288,42 +288,7 @@
         @updated="handleClinicalPlanUpdated"
       />
 
-      <!-- 区块 2B：内部配比微调目标（与正式当前营养方案物理隔离，绝不写入 C 端报告） -->
-      <div
-        v-if="effectiveWorkingTargets.length > 0"
-        class="panel-section working-targets-pin"
-        data-testid="working-targets-card"
-      >
-        <div class="section-title">
-          <span>🎯 本次调整目标（仅内部配比）</span>
-          <el-tag size="small" type="primary" effect="plain">不进报告</el-tag>
-        </div>
-        <div class="working-targets-hint">
-          仅作本次后台调优与评估对照，绝不写入 C 端营养报告。
-        </div>
-        <div class="plan-chip-list">
-          <button
-            v-for="t in effectiveWorkingTargets"
-            :key="`${t.key}-${t.label}`"
-            type="button"
-            class="plan-chip-btn"
-            title="点击查看设立依据与结论依据"
-            @click="openNumericConstraintDetail(t)"
-          >
-            <el-tag
-              size="small"
-              type="primary"
-              effect="light"
-              class="plan-chip plan-chip--clickable"
-            >
-              <span>{{ t.label }} {{ formatPlanConstraintBadge(t) }}</span>
-              <span class="plan-chip__info" aria-hidden="true">ⓘ</span>
-            </el-tag>
-          </button>
-        </div>
-      </div>
-
-      <!-- 区块 3：本系列 5 阶段进度与 AI 复用联动 -->
+      <!-- 区块 3：本系列 5 阶段进度 -->
       <div class="panel-section stages-section">
         <div class="section-title">
           <span>📋 本系列 5 阶段</span>
@@ -365,18 +330,7 @@
               data-testid="copy-only-btn"
               @click="copyIngredientsFromStage(recommendedStage)"
             >
-              仅一键复制「{{ recommendedStageShortLabel }}」原料
-            </el-button>
-            <el-button
-              size="small"
-              plain
-              :loading="copyingFromStage === recommendedStage.lifeStage"
-              :disabled="Boolean(copyingFromStage)"
-              class="template-recommend-card__btn"
-              data-testid="copy-and-ai-adjust-btn"
-              @click="copyAndAiAdjustFromStage(recommendedStage)"
-            >
-              ✦ 复制并让 AI 按本阶段微调
+              一键复制「{{ recommendedStageShortLabel }}」原料
             </el-button>
           </div>
         </div>
@@ -756,21 +710,11 @@ const props = defineProps<{
   currentItemCount?: number
   currentItems?: DesignerItem[]
   energyDensityKcalPerKg?: number | null
-  workingTargets?: AgentPlanConstraint[] | null
-  catalogMode?: 'ROUTINE' | 'SPECIAL' | null
-  agentDrawerOpen?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'switch-stage', lifeStage: string): void
   (e: 'copied-ingredients'): void
-  (
-    e: 'copy-and-ai-adjust',
-    payload: {
-      sourceStageLabel: string
-      targetStageLabel: string
-    }
-  ): void
   (e: 'open-series-release'): void
   (e: 'dog-changed', dogId: string | null): void
   (e: 'taxonomy-updated'): void
@@ -790,8 +734,6 @@ const openOptionalSections = ref<string[]>([])
 const peersExpanded = ref(false)
 const peerCompareDialogVisible = ref(false)
 const expandedPeerGroups = reactive<Record<string, boolean>>({})
-const sessionWorkingTargets = ref<AgentPlanConstraint[]>([])
-const sessionCatalogMode = ref<'ROUTINE' | 'SPECIAL' | null>(null)
 
 const taxonomyDialogVisible = ref(false)
 const loadingTaxonomy = ref(false)
@@ -823,13 +765,7 @@ const savingDog = ref(false)
 
 const activePlan = computed(() => insight.value?.activeNutritionPlan ?? null)
 
-const effectiveWorkingTargets = computed<AgentPlanConstraint[]>(
-  () => props.workingTargets ?? sessionWorkingTargets.value
-)
-
 const effectiveCatalogMode = computed<'ROUTINE' | 'SPECIAL'>(() => {
-  if (props.catalogMode) return props.catalogMode
-  if (sessionCatalogMode.value) return sessionCatalogMode.value
   if (
     activePlan.value ||
     insight.value?.taxonomy?.hasHealthNeed ||
@@ -1091,39 +1027,14 @@ async function copyIngredientsFromStage(
     await recipeDesignerApi.copySeriesStageIngredients(props.seriesId, targetStage, {
       sourceLifeStage: sourceStage.lifeStage
     })
-    if (options?.triggerAiAdjust) {
-      ElMessage.success(`已复制「${sourceStage.label}」原料，正在启动 AI 按本阶段微调`)
-      emit('copy-and-ai-adjust', {
-        sourceStageLabel: sourceStage.label,
-        targetStageLabel: insight.value?.currentStage?.label || targetStage
-      })
-    } else {
-      ElMessage.success(`已从「${sourceStage.label}」复制原料到当前阶段`)
-      emit('copied-ingredients')
-    }
+    ElMessage.success(`已从「${sourceStage.label}」复制原料到当前阶段`)
+    emit('copied-ingredients')
     await loadInsight()
   } catch {
     // 拦截器提示
   } finally {
     copyingFromStage.value = null
   }
-}
-
-async function copyAndAiAdjustFromStage(sourceStage: CatalogSeriesInsightStage) {
-  try {
-    await ElMessageBox.confirm(
-      `将从「${sourceStage.label}」复制原料并立刻启动内置 AI 在后台修改本阶段草稿。确认启动内置 AI 微调吗？`,
-      '启动内置 AI 微调',
-      {
-        type: 'warning',
-        confirmButtonText: '确认启动',
-        cancelButtonText: '取消'
-      }
-    )
-  } catch {
-    return
-  }
-  await copyIngredientsFromStage(sourceStage, { triggerAiAdjust: true })
 }
 
 async function loadRefDogInsight(dogId: string | null | undefined) {
@@ -1148,41 +1059,14 @@ async function loadInsight() {
   const reqSeq = ++insightRequestSeq
   if (!props.seriesId) {
     insight.value = null
-    sessionWorkingTargets.value = []
-    sessionCatalogMode.value = null
     return
   }
   loading.value = true
   try {
-    const shouldFetchSession =
-      Boolean(props.agentDrawerOpen) &&
-      Boolean(props.draftId) &&
-      typeof recipeDesignerApi.getAgentSession === 'function' &&
-      (props.workingTargets == null || props.catalogMode == null)
-    const [insightRes, sessionRes] = await Promise.allSettled([
-      recipeDesignerApi.getCatalogSeriesInsight(props.seriesId, props.draftId),
-      shouldFetchSession
-        ? recipeDesignerApi.getAgentSession(props.draftId!)
-        : Promise.resolve(null)
-    ])
+    const res = await recipeDesignerApi.getCatalogSeriesInsight(props.seriesId, props.draftId)
     if (reqSeq !== insightRequestSeq) return
-    if (insightRes.status === 'fulfilled') {
-      insight.value = insightRes.value
-      void loadRefDogInsight(insightRes.value.series.referenceDogId)
-    } else {
-      insight.value = null
-    }
-    if (shouldFetchSession) {
-      if (sessionRes.status === 'fulfilled' && sessionRes.value) {
-        sessionWorkingTargets.value = Array.isArray(sessionRes.value.workingTargets)
-          ? sessionRes.value.workingTargets
-          : []
-        sessionCatalogMode.value = sessionRes.value.catalogMode ?? null
-      } else {
-        sessionWorkingTargets.value = []
-        sessionCatalogMode.value = null
-      }
-    }
+    insight.value = res
+    void loadRefDogInsight(res.series.referenceDogId)
   } catch {
     if (reqSeq === insightRequestSeq) {
       insight.value = null
@@ -1275,39 +1159,6 @@ watch(
     void loadInsight()
   },
   { immediate: true }
-)
-
-watch(
-  () => [props.workingTargets, props.catalogMode] as const,
-  ([nextTargets, nextMode], prev) => {
-    if (nextTargets != null) {
-      sessionWorkingTargets.value = nextTargets
-    }
-    if (nextMode != null) {
-      sessionCatalogMode.value = nextMode
-    }
-    const turnedNull =
-      Boolean(prev) &&
-      ((nextTargets === null && prev?.[0] != null) ||
-        (nextMode === null && prev?.[1] != null))
-    if (turnedNull && props.agentDrawerOpen && props.seriesId && props.draftId) {
-      void loadInsight()
-    }
-  }
-)
-
-watch(
-  () => props.agentDrawerOpen,
-  (open) => {
-    if (
-      open &&
-      props.seriesId &&
-      props.draftId &&
-      (props.workingTargets == null || props.catalogMode == null)
-    ) {
-      void loadInsight()
-    }
-  }
 )
 
 defineExpose({

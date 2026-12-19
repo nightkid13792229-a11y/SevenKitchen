@@ -27,7 +27,7 @@ description: >-
 2. **价格、含量与配料只从真实商品页读。** 读不到或表格排版有歧义就写「没读到 / 需看实拍标签图」，不估、不换算汇率、不拿标题营销数字当标签值。
 3. **单价必须列出算式。** 用脚本算，不心算：`每 1000 单位 = (到手价 ÷ 份数) ÷ 每份有效含量 × 1000`。不同形态/有效成分谱（如 EPA+DHA 藻油 vs 纯 DHA 藻油）必须**分组比价，绝不混排**。
 4. **狗狗安全配料必须逐项排雷。** 进入推荐前必读详情页 `Other Ingredients`，避开木糖醇/人工甜味剂、甜菊糖、柑橘/柠檬/甜橙精油、肠溶衣以及多余复方维生素（如额外 D3/K2）；若胶囊壳含少量山梨醇，需明确区分「工厂剪破挤油弃壳（可用）」与「整粒喂食/商城预分装（慎选）」。
-5. **严禁直接写数据库。** 所有建档与等价组操作必须走管理后台官方流程（`https://sevenkitchen.cloud/ingredients/ai-agent` 与 `/supplement-shop/equivalence-groups`），留存正面图、标签图与选品依据。
+5. **严禁直接写数据库。** 所有建档与等价组操作必须走管理后台官方流程（`https://sevenkitchen.cloud/ingredients/supplement-drafts` 与 `/supplement-shop/equivalence-groups`），留存正面图、标签图与选品依据。
 
 ---
 
@@ -144,7 +144,7 @@ python3 .agents/skills/supplement-product-selection/scripts/ih_search.py "copper
 - **对齐添加时机**：先到 `https://sevenkitchen.cloud/ingredients` 搜索库内现有同类生产补剂（如现有鱼油），核对它的「添加时机」（`随餐` vs `制作中`），新档案保持同口径；
 - **修改等价组（如需要）**：若用户要求改组名或补充组定义说明，先去 `https://sevenkitchen.cloud/supplement-shop/equivalence-groups` 编辑保存（改名后组会暂时退回草稿，等第 5.4 步写入新补剂时勾选「本次一并审核通过」会同事务重新审过）。
 
-### 5.2 在「AI 新增补剂」填写草稿（`https://sevenkitchen.cloud/ingredients/ai-agent`）
+### 5.2 在「补剂标准建档」填写草稿（`https://sevenkitchen.cloud/ingredients/supplement-drafts`）
 1. 新建补剂草稿 → 在「证据与来源」上传正面图、标签图，填写 iHerb 商品链接与知识库选品依据；
 2. 点击 **「AI 起草 / 识别标签」**，让系统自动读取标签并匹配饲料目录的「标签分类」与「目录规范名」（例如 `饲料添加剂` → `二十碳五烯酸（EPA）`、`二十二碳六烯酸（DHA）`）；
 3. 起草完成后，**逐项核对并按核定值覆盖**：

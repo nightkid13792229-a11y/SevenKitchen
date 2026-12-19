@@ -93,13 +93,6 @@
           :title="isOrderDesign ? '核对并交付当前定制食谱' : '核对各阶段配方并发布产品线'"
           @click="openLaunchReadiness"
         >{{ isOrderDesign ? '收尾与交付' : '产品线发布' }}</el-button>
-        <el-button
-          text
-          :type="agentDrawerVisible && (!isUnifiedRightTabs || rightActiveTab === 'ai') ? 'primary' : 'default'"
-          :icon="MagicStick"
-          :disabled="!draft"
-          @click="toggleAgentDrawer"
-        >{{ agentDrawerVisible && (!isUnifiedRightTabs || rightActiveTab === 'ai') ? '收起 AI 对话' : 'AI 食谱设计' }}</el-button>
         <span class="save-status" :class="saveStatus" :title="saveError || undefined">
           <el-icon v-if="saveStatus === 'saving'"><Loading /></el-icon>
           <el-icon v-else-if="saveStatus === 'error' || saveStatus === 'conflict'"><WarningFilled /></el-icon>
@@ -436,74 +429,25 @@
       </div>
 
       <div
-        v-if="isUnifiedRightTabs || !rightInsightCollapsed"
+        v-if="!rightInsightCollapsed"
         class="pane-splitter"
         role="separator"
         aria-orientation="vertical"
         aria-label="调整营养评估与右侧面板的宽度"
         title="拖动调整栏宽，双击恢复默认"
-        @pointerdown="startPaneResize(isUnifiedRightTabs ? 'dog-agent' : 'assessment-dog', $event)"
-        @dblclick="resetPaneWidths(isUnifiedRightTabs ? 'dog-agent' : 'assessment-dog')"
+        @pointerdown="startPaneResize('assessment-dog', $event)"
+        @dblclick="resetPaneWidths('assessment-dog')"
       ></div>
 
-      <!-- 最右工作区：单栏（爱犬信息 / 系列与定位）、双页签协同或宽屏并排 -->
-      <div
-        class="right-workspace"
-        :class="{ 'right-workspace--tabs': isUnifiedRightTabs }"
-        :style="isUnifiedRightTabs ? { width: (paneWidths.agent ?? DEFAULT_PANE_WIDTHS.agent) + 'px' } : undefined"
-      >
-        <div
-          v-if="isUnifiedRightTabs"
-          class="right-workspace-tabs"
-          data-testid="right-workspace-tabs"
-        >
-          <div class="right-workspace-tabs__nav" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              class="right-workspace-tab"
-              :class="{ 'is-active': rightActiveTab === 'insight' }"
-              data-testid="right-tab-insight"
-              @click="rightActiveTab = 'insight'"
-            >
-              {{ isOrderDesign ? '爱犬信息' : '系列与定位' }}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="right-workspace-tab"
-              :class="{ 'is-active': rightActiveTab === 'ai' }"
-              data-testid="right-tab-ai"
-              @click="rightActiveTab = 'ai'"
-            >
-              ✦ AI 食谱设计
-            </button>
-          </div>
-          <div class="right-workspace-tabs__ops">
-            <el-button
-              size="small"
-              text
-              title="宽屏下同时并排展开两栏"
-              data-testid="right-layout-split-btn"
-              @click="setRightPaneLayout('split')"
-            >并排</el-button>
-            <el-button
-              size="small"
-              text
-              title="收起 AI 对话"
-              @click="agentDrawerVisible = false"
-            >收起</el-button>
-          </div>
-        </div>
-
+      <!-- 最右工作区：单栏（爱犬信息 / 系列与定位） -->
+      <div class="right-workspace">
         <!-- 最右：定制模式显示「爱犬信息」，产品线显示「系列与定位」 -->
         <div
-          v-show="isUnifiedRightTabs ? rightActiveTab === 'insight' : !rightInsightCollapsed"
+          v-show="!rightInsightCollapsed"
           class="pane pane-dog"
-          :class="{ 'pane-dog--tabbed': isUnifiedRightTabs }"
-          :style="isUnifiedRightTabs ? undefined : { width: paneWidths.dog + 'px' }"
+          :style="{ width: paneWidths.dog + 'px' }"
         >
-          <div v-if="!isUnifiedRightTabs" class="pane-title">
+          <div class="pane-title">
             <span>{{ isOrderDesign ? '爱犬信息' : '系列与定位' }}</span>
             <el-button
               size="small"
@@ -532,22 +476,17 @@
               :current-item-count="items.length"
               :current-items="items"
               :energy-density-kcal-per-kg="assessment?.energyDensityKcalPerKg ?? null"
-              :working-targets="agentWorkingTargets"
-              :catalog-mode="agentCatalogMode"
-              :agent-drawer-open="agentDrawerVisible"
               @switch-stage="handleSwitchStageByLifeStage"
               @copied-ingredients="handleCatalogIngredientsCopied"
-              @copy-and-ai-adjust="handleCatalogCopyAndAiAdjust"
               @open-series-release="openSeriesReleaseDrawerInEditor"
               @dog-changed="(dogId: string | null) => (referenceDogId = dogId)"
-              @taxonomy-updated="handleCatalogTaxonomyUpdated"
               @clinical-plan-updated="handleClinicalPlanUpdated"
             />
           </div>
         </div>
 
         <div
-          v-if="!isUnifiedRightTabs && rightInsightCollapsed"
+          v-if="rightInsightCollapsed"
           class="pane-right-collapsed"
           data-testid="expand-insight-btn"
           :title="isOrderDesign ? '点击展开爱犬信息' : '点击展开系列与定位'"
@@ -555,47 +494,6 @@
         >
           <span>{{ isOrderDesign ? '展开爱犬信息' : '展开系列与定位' }}</span>
         </div>
-
-        <!-- 统一右侧停靠：AI 食谱设计对话（定制与产品线共用，支持页签协同或宽屏并排） -->
-        <template v-if="agentDrawerVisible">
-          <div
-            v-if="!isUnifiedRightTabs"
-            class="pane-splitter"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="调整右侧信息与 AI 对话的宽度"
-            title="拖动调整栏宽，双击恢复默认"
-            @pointerdown="startPaneResize('dog-agent', $event)"
-            @dblclick="resetPaneWidths('dog-agent')"
-          ></div>
-          <div
-            v-show="!isUnifiedRightTabs || rightActiveTab === 'ai'"
-            class="pane pane-agent"
-            :class="{ 'pane-agent--tabbed': isUnifiedRightTabs }"
-            :style="isUnifiedRightTabs ? undefined : { width: (paneWidths.agent ?? DEFAULT_PANE_WIDTHS.agent) + 'px' }"
-          >
-            <RecipeAgentDrawer
-              ref="agentDrawerRef"
-              v-model="agentDrawerVisible"
-              :draft-id="currentDraftId"
-              :docked="true"
-              :design-mode="isOrderDesign ? 'ORDER' : 'CATALOG'"
-              :current-item-count="items.length"
-              :compact-context="!isOrderDesign"
-              :hide-docked-title="isUnifiedRightTabs"
-              :show-merge-tab-action="!isUnifiedRightTabs"
-              :show-positioning-link="isUnifiedRightTabs || rightInsightCollapsed"
-              @draft-changed="handleAgentDraftChanged"
-              @running-changed="handleAgentRunningChanged"
-              @session-updated="handleAgentSessionUpdated"
-              @open-launch-readiness="openLaunchReadiness"
-              @open-taxonomy="handleOpenTaxonomyFromAgent"
-              @open-positioning="openPositioningFromAgent"
-              @taxonomy-changed="handleAgentTaxonomyChanged"
-              @toggle-layout="setRightPaneLayout('tabs')"
-            />
-          </div>
-        </template>
       </div>
     </div>
 
@@ -674,14 +572,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, ArrowLeft, CircleCheck, CircleCheckFilled, Delete, EditPen, Loading, MagicStick, Rank, RefreshLeft, RefreshRight, WarningFilled } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowLeft, CircleCheck, CircleCheckFilled, Delete, EditPen, Loading, Rank, RefreshLeft, RefreshRight, WarningFilled } from '@element-plus/icons-vue'
 import draggable from 'vuedraggable'
-import RecipeAgentDrawer from './components/RecipeAgentDrawer.vue'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
-import type {
-  AgentPlanConstraint,
-  CreateRecipeSeriesStageDraftPayload
-} from '@/api/recipeDesigner'
+import type { CreateRecipeSeriesStageDraftPayload } from '@/api/recipeDesigner'
 import { nutritionFoodApi, type NutritionFoodDetail } from '@/api/ingredients'
 import { orderRecipeDesignApi } from '@/api/orderRecipeDesign'
 import type {
@@ -815,64 +709,8 @@ async function loadOrderDesignWorkspace() {
 
 // 进入已发布草稿会自动跳转到修订版，此后用 currentDraftId 跟随最新草稿
 const currentDraftId = ref(draftId)
-const agentDrawerVisible = ref(false)
-const RIGHT_PANE_LAYOUT_STORAGE_KEY = 'recipe-designer:right-pane-layout:v2'
-const rightPaneLayout = ref<'tabs' | 'split'>('split')
-const rightActiveTab = ref<'insight' | 'ai'>('insight')
 const rightInsightCollapsed = ref(false)
 let hasAppliedInitialCatalogOpen = false
-const isUnifiedRightTabs = computed(
-  () => agentDrawerVisible.value && rightPaneLayout.value === 'tabs'
-)
-
-function restoreRightPaneLayout() {
-  try {
-    const saved = localStorage.getItem(RIGHT_PANE_LAYOUT_STORAGE_KEY)
-    if (saved === 'tabs' || saved === 'split') {
-      rightPaneLayout.value = saved
-    }
-  } catch {
-    // 忽略：保持默认并排展开模式
-  }
-}
-
-function setRightPaneLayout(mode: 'tabs' | 'split') {
-  rightPaneLayout.value = mode
-  if (mode === 'tabs') {
-    rightInsightCollapsed.value = false
-  }
-  try {
-    localStorage.setItem(RIGHT_PANE_LAYOUT_STORAGE_KEY, mode)
-  } catch {
-    // 忽略存储限制
-  }
-}
-
-function toggleAgentDrawer() {
-  if (!agentDrawerVisible.value) {
-    rightInsightCollapsed.value = false
-    rightActiveTab.value = 'ai'
-    agentDrawerVisible.value = true
-    return
-  }
-  if (isUnifiedRightTabs.value && rightActiveTab.value !== 'ai') {
-    rightActiveTab.value = 'ai'
-    return
-  }
-  agentDrawerVisible.value = false
-}
-
-function openPositioningFromAgent() {
-  if (isUnifiedRightTabs.value) {
-    rightActiveTab.value = 'insight'
-    return
-  }
-  rightInsightCollapsed.value = false
-}
-
-function handleOpenTaxonomyFromAgent() {
-  void catalogInsightRef.value?.openTaxonomyDialog()
-}
 
 const draft = ref<DesignRecipeDraftDetail | null>(null)
 /** 当前设计模式：路由带订单号，或系列本身标记为 ORDER，都算订单定制 */
@@ -1208,9 +1046,6 @@ const {
       draft.value.contentRevision = result.contentRevision
       draft.value.ingredientsRevision = result.ingredientsRevision
     }
-    if (result.changed && agentDrawerVisible.value) {
-      void agentDrawerRef.value?.refresh()
-    }
   },
   onConflict(info) {
     void handleSyncConflict(info)
@@ -1297,120 +1132,13 @@ async function refreshInputsKeepingScroll() {
 
 const dogInsightRef = ref<InstanceType<typeof DogInsightPanel> | null>(null)
 const catalogInsightRef = ref<InstanceType<typeof CatalogSeriesInsightPanel> | null>(null)
-const agentDrawerRef = ref<InstanceType<typeof RecipeAgentDrawer> | null>(null)
-const agentWorkingTargets = ref<AgentPlanConstraint[] | null>(null)
-const agentCatalogMode = ref<'ROUTINE' | 'SPECIAL' | null>(null)
 const seriesReleaseDrawerVisible = ref(false)
-let agentDraftRefresh: Promise<void> | null = null
-
-function handleAgentSessionUpdated(payload: {
-  workingTargets: AgentPlanConstraint[]
-  catalogMode: 'ROUTINE' | 'SPECIAL'
-}) {
-  agentWorkingTargets.value = payload.workingTargets
-  agentCatalogMode.value = payload.catalogMode
-}
-
-async function handleCatalogTaxonomyUpdated() {
-  agentCatalogMode.value = null
-  await agentDrawerRef.value?.refresh()
-}
 
 async function handleClinicalPlanUpdated() {
   const targetId = draft.value?.id || currentDraftId.value
   if (!targetId) return
   await loadDraft(targetId)
 }
-
-function handleAgentTaxonomyChanged() {
-  agentCatalogMode.value = null
-  void catalogInsightRef.value?.refresh()
-}
-
-/** Agent 改完草稿后，重新拉取这一份草稿，并压入同一条撤销历史线。 */
-async function handleAgentDraftChanged() {
-  if (!draft.value || agentDraftRefresh) return
-  agentDraftRefresh = (async () => {
-    try {
-      // 若本地有未保存的人工改动，先尝试落盘；如与 AI 并发碰撞 409，交由冲突弹窗二选一处理，不再盲目覆盖。
-      if (hasPending()) {
-        const flushed = await flushNow()
-        if (!flushed) {
-          if (saveStatus.value !== 'conflict') {
-            ElMessage.warning('还有未保存的修改，请先处理保存异常后再刷新')
-          }
-          return
-        }
-      }
-      await reloadExternalItemsAsSnapshot('AI 调整配方')
-      void dogInsightRef.value?.loadInsight()
-      void catalogInsightRef.value?.refresh()
-    } finally {
-      agentDraftRefresh = null
-    }
-  })()
-}
-
-/**
- * AI 运行时，编辑器自己也要跟着刷新；不能因为用户关掉对话抽屉就停在旧数据。
- * 只在 running 时轮询；结束后再拉一次并停表。
- */
-let agentSyncTimer: number | null = null;
-let agentSyncBusy = false;
-let agentLastEditId: string | null = null;
-
-function handleAgentRunningChanged(running: boolean) {
-  if (running) {
-    startAgentSync();
-  } else {
-    stopAgentSync();
-    void handleAgentDraftChanged();
-  }
-}
-
-function startAgentSync() {
-  if (agentSyncTimer !== null) return;
-  agentSyncTimer = window.setInterval(() => void syncAgentDraft(), 2000);
-}
-
-function stopAgentSync() {
-  if (agentSyncTimer !== null) {
-    window.clearInterval(agentSyncTimer);
-    agentSyncTimer = null;
-  }
-}
-
-async function syncAgentDraft() {
-  if (!currentDraftId.value || agentSyncBusy) return;
-  agentSyncBusy = true;
-  try {
-    const result = await recipeDesignerApi.getAgentSession(
-      currentDraftId.value,
-    );
-    const session = result?.session;
-    if (!session) return;
-    const messages = result?.messages ?? [];
-    const edits = messages.filter(
-      (message) =>
-        message.role === "TOOL" && message.toolName === "edit_recipe",
-    );
-    const lastEdit = edits[edits.length - 1];
-    if (lastEdit && lastEdit.id !== agentLastEditId) {
-      agentLastEditId = lastEdit.id;
-      await handleAgentDraftChanged();
-    }
-    if (session.status !== "RUNNING") {
-      stopAgentSync();
-      await handleAgentDraftChanged();
-    }
-  } catch {
-    // 轮询失败不打扰用户；下一轮再试
-  } finally {
-    agentSyncBusy = false;
-  }
-}
-
-onBeforeUnmount(() => stopAgentSync());
 
 const referenceDogId = ref<string | null>(null)
 
@@ -2164,10 +1892,6 @@ async function loadDraft(targetDraftId?: string) {
   const reqSeq = ++loadDraftSeq
   initialLoading.value = true
   const id = targetDraftId ?? draftId
-  if (draft.value?.id !== id) {
-    agentWorkingTargets.value = null
-    agentCatalogMode.value = null
-  }
   try {
     let detail = await recipeDesignerApi.getDraft(id)
     if (reqSeq !== loadDraftSeq) return
@@ -2654,20 +2378,6 @@ async function handleCatalogIngredientsCopied() {
   void catalogInsightRef.value?.refresh()
 }
 
-async function handleCatalogCopyAndAiAdjust(payload: {
-  sourceStageLabel: string
-  targetStageLabel: string
-}) {
-  discardPending()
-  await reloadExternalItemsAsSnapshot('复制其他阶段原料')
-  void catalogInsightRef.value?.refresh()
-  rightInsightCollapsed.value = false
-  rightActiveTab.value = 'ai'
-  agentDrawerVisible.value = true
-  await nextTick()
-  await agentDrawerRef.value?.startStageAdjustmentFromCopy(payload)
-}
-
 async function openSeriesReleaseDrawerInEditor() {
   launchReadinessVisible.value = false
   if (draft.value) {
@@ -2685,9 +2395,7 @@ async function openSeriesReleaseDrawerInEditor() {
 
 async function handleSeriesReleaseUpdated() {
   await loadDraft(currentDraftId.value)
-  agentCatalogMode.value = null
   void catalogInsightRef.value?.refresh()
-  void agentDrawerRef.value?.refresh()
 }
 
 function goToSeriesListFromCheck(): void {
@@ -2823,13 +2531,8 @@ function handleKeydown(event: KeyboardEvent) {
 
 onMounted(() => {
   restorePaneWidths()
-  restoreRightPaneLayout()
   registerBeforeUnload()
   window.addEventListener('keydown', handleKeydown)
-  if (String(route.query.autoOpenAgent || '') === '1') {
-    rightActiveTab.value = 'ai'
-    agentDrawerVisible.value = true
-  }
   void loadDraft()
   void loadOrderDesignWorkspace()
 })
@@ -2845,34 +2548,11 @@ watch(
   }
 )
 
-watch(agentDrawerVisible, (visible) => {
-  if (visible) {
-    rightInsightCollapsed.value = false
-    rightActiveTab.value = 'ai'
-  } else {
-    rightActiveTab.value = 'insight'
-    agentWorkingTargets.value = null
-    agentCatalogMode.value = null
-  }
-})
-
-watch(
-  () => route.query.autoOpenAgent,
-  (val) => {
-    if (String(val || '') === '1') {
-      rightActiveTab.value = 'ai'
-      agentDrawerVisible.value = true
-    }
-  }
-)
-
 watch(
   () => route.params.draftId,
   async (nextDraftId) => {
     const targetId = String(nextDraftId || '').trim()
     if (!targetId || targetId === currentDraftId.value) return
-    stopAgentSync()
-    agentLastEditId = null
     if (hasPending()) {
       await flushNow()
     }
@@ -3136,17 +2816,6 @@ onBeforeUnmount(() => {
 .pane-dog {
   width: 300px;
   min-width: 240px;
-  flex-shrink: 0;
-}
-.pane-dog--tabbed,
-.pane-agent--tabbed {
-  width: 100% !important;
-  min-width: 0 !important;
-  flex: 1;
-}
-.pane-agent {
-  width: 380px;
-  min-width: 300px;
   flex-shrink: 0;
 }
 .pane-right-collapsed {

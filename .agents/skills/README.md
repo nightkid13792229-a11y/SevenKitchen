@@ -15,7 +15,7 @@
 | `production-ssh` | 生产服务器 SSH 操作规范 |
 | `sevenkitchen-refactor` | SevenKitchen 模块重构纪律 |
 | `recipe-editor-content-fill` | SevenKitchen 后台食谱编辑页按草稿补齐内容 |
-| `supplement-product-selection` | 补剂选品：查本地知识库定形态 + iHerb 中国站比价 |
+| `supplement-product-selection` | 补剂选品与自动建档闭环：分场景定形态（知识库）+ iHerb 实读比价排雷 + 自动抓图 + 后台建档、开关配置与等价组审核 |
 | `sf-express-shipping` | 顺丰发货闭环：待发统计、发货助手确认、小程序下单与官方接口回填扣包材 |
 | `daily-auto-procurement` | 每日自动采购与报销闭环：日采清单、四商超实时比价加购、称重退差核单、自动建品入库与提交报销 |
 

@@ -118,7 +118,7 @@ export class ShippingAssistantService {
       allowedUserIds: allowedRaw
         .split(',')
         .map((s) => s.trim())
-        .filter(Boolean),
+        .filter((s) => Boolean(s) && s !== '@all' && s !== '*'),
     };
   }
 
@@ -696,6 +696,9 @@ export class ShippingAssistantService {
           expiresAt,
         },
       });
+      this.logger.log(
+        `[ShippingAssistant] Received WeCom message from ${fromUserId} (msgId=${msgId})`,
+      );
       // 企业微信要求 5 秒内返回 success：落库后异步发即时回执，避免超时重推
       void this.sendImmediateReceiptSafely(fromUserId, now);
       return { ok: true, id: created.id };

@@ -186,4 +186,20 @@ describe('ShippingAssistantService', () => {
     });
     expect(created.status).toBe('PENDING_CONFIRM');
   });
+
+  it('ignores @all in allowedUserIds so outbound @all does not block real inbound sender', async () => {
+    process.env.WECOM_SHIPPING_ALLOWED_USERIDS = '@all';
+    const plainXml = `<xml><FromUserName><![CDATA[real_boss_id]]></FromUserName><MsgType><![CDATA[text]]></MsgType><Content><![CDATA[测试一下]]></Content><MsgId>m-all-1</MsgId></xml>`;
+    const encrypted = encryptWecomPlaintext(plainXml, TEST_AES_KEY, TEST_CORP_ID);
+    const timestamp = '1700000000';
+    const nonce = 'nonce4';
+    const sig = sha1Sorted([TEST_TOKEN, timestamp, nonce, encrypted]);
+
+    const res = await service.handleWecomCallback(
+      { msg_signature: sig, timestamp, nonce },
+      `<xml><Encrypt><![CDATA[${encrypted}]]></Encrypt></xml>`,
+    );
+    expect(res).toEqual({ ok: true, id: 'msg-1' });
+    expect(prisma.shippingAssistantInboxMessage.create).toHaveBeenCalledTimes(1);
+  });
 });

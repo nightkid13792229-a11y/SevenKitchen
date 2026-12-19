@@ -52,6 +52,18 @@ describe('staff inventory stocktake entry (C5)', () => {
     expect(page).toContain('商城在售');
     expect(page).toContain('在用已盘');
   });
+
+  it('provides an explicit confirm action with distinct pending and confirmed states', () => {
+    expect(page).toContain('confirmPortion');
+    expect(page).toContain('confirmLine');
+    expect(page).toContain('@confirm="confirmPortion(portion)"');
+    expect(page).toContain('@confirm="confirmLine(line)"');
+    expect(page).toContain('待确认');
+    expect(page).toContain('✓ 已盘');
+    expect(page).toContain('还有待确认项');
+    expect(page).toContain('confirmedPortions');
+    expect(page).toContain('confirmedLines');
+  });
 });
 
 describe('staff inventory stocktake result and records (C6)', () => {

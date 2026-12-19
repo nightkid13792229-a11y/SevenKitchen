@@ -85,11 +85,20 @@
           v-for="line in visibleLines"
           :key="line.id"
           class="row"
-          :class="{ done: isLineCounted(line) }"
+          :class="{
+            done: isLineConfirmed(line),
+            pending: isLinePending(line),
+          }"
         >
           <view class="row-head">
             <view class="head-left">
               <text class="name">{{ line.ingredientName }}</text>
+              <text v-if="isLineConfirmed(line)" class="state-badge done">
+                ✓ 已盘
+              </text>
+              <text v-else-if="isLinePending(line)" class="state-badge pending">
+                待确认
+              </text>
               <text
                 v-if="line.ingredientType === 'SUPPLEMENT' && line.supplementRetailEnabled"
                 class="retail-tag"
@@ -145,13 +154,33 @@
             </text>
             <input
               class="input"
+              :class="{
+                confirmed: isPortionConfirmed(portion),
+                pending: isPortionPending(portion),
+              }"
               type="digit"
               :value="values[portion.id] || ''"
               confirm-type="next"
               placeholder="未盘"
               @input="onPortionInput(portion, $event)"
+              @confirm="confirmPortion(portion)"
             />
             <text class="unit-inline">{{ line.stockUnitLabel }}</text>
+            <button
+              v-if="isPortionPending(portion)"
+              class="confirm-btn"
+              :disabled="confirmingIds.has(portion.id)"
+              @tap.stop="confirmPortion(portion)"
+            >
+              {{ confirmingIds.has(portion.id) ? '保存中' : '确认' }}
+            </button>
+            <text
+              v-else-if="isPortionConfirmed(portion)"
+              class="confirmed-pill"
+              @tap.stop="confirmPortion(portion)"
+            >
+              ✓
+            </text>
             <text class="add-one" @tap.stop="addPortion(line, portion)">＋</text>
           </view>
 
@@ -174,13 +203,33 @@
             </text>
             <input
               class="input"
+              :class="{
+                confirmed: isLineConfirmed(line),
+                pending: isLinePending(line),
+              }"
               type="digit"
               :value="lineValues[line.id] || ''"
               confirm-type="next"
               placeholder="未盘"
               @input="onLineInput(line, $event)"
+              @confirm="confirmLine(line)"
             />
             <text class="unit-inline">{{ line.stockUnitLabel }}</text>
+            <button
+              v-if="isLinePending(line)"
+              class="confirm-btn"
+              :disabled="confirmingIds.has(line.id)"
+              @tap.stop="confirmLine(line)"
+            >
+              {{ confirmingIds.has(line.id) ? '保存中' : '确认' }}
+            </button>
+            <text
+              v-else-if="isLineConfirmed(line)"
+              class="confirmed-pill"
+              @tap.stop="confirmLine(line)"
+            >
+              ✓
+            </text>
             <text class="add-one" @tap.stop="addPortion(line)">＋</text>
           </view>
         </view>
@@ -190,8 +239,12 @@
         </view>
       </scroll-view>
 
-      <view v-if="saving || savedAt" class="autosave">
-        {{ saving ? '保存中…' : `已自动保存 ${savedAt}` }}
+      <view v-if="saving || savedAt || pendingLinesCount > 0" class="autosave">
+        <text v-if="saving">保存中…</text>
+        <text v-else-if="pendingLinesCount > 0" class="autosave-pending">
+          有 {{ pendingLinesCount }} 项待点「确认」{{ savedAt ? ` · 已自动保存 ${savedAt}` : '' }}
+        </text>
+        <text v-else>已自动保存 {{ savedAt }}</text>
       </view>
       <view class="bottom">
         <button class="btn primary" :loading="saving" @tap="onNext">
@@ -269,6 +322,9 @@ const scopeFilter = ref<(typeof scopeFilters)[number]['value']>('ALL');
 const filter = ref<(typeof filters)[number]['value']>('ALL');
 const typeFilter = ref<(typeof typeFilters)[number]['value']>('ALL');
 const togglingIds = ref(new Set<string>());
+const confirmedPortions = ref(new Set<string>());
+const confirmedLines = ref(new Set<string>());
+const confirmingIds = ref(new Set<string>());
 /** 名称太长时点一下展开（默认单行省略）。 */
 const expanded = ref(new Set<string>());
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -286,15 +342,51 @@ const fmt = (value: number | null | undefined) => {
   return Number.isInteger(number) ? String(number) : number.toFixed(1);
 };
 
-const isPortionCounted = (portion: InventoryStocktakePortion) =>
+const hasPortionValue = (portion: InventoryStocktakePortion) =>
   (values.value[portion.id] || '').trim() !== '';
 
-const isLineCounted = (line: DraftLine) => {
+const isPortionConfirmed = (portion: InventoryStocktakePortion) =>
+  hasPortionValue(portion) && confirmedPortions.value.has(portion.id);
+
+const isPortionPending = (portion: InventoryStocktakePortion) =>
+  hasPortionValue(portion) && !confirmedPortions.value.has(portion.id);
+
+const hasLineValue = (line: DraftLine) => {
   if (line.portions && line.portions.length > 0) {
-    return line.portions.some((portion) => isPortionCounted(portion));
+    return line.portions.some((portion) => hasPortionValue(portion));
   }
   return (lineValues.value[line.id] || '').trim() !== '';
 };
+
+const isLineConfirmed = (line: DraftLine) => {
+  if (line.portions && line.portions.length > 0) {
+    const filled = line.portions.filter((portion) => hasPortionValue(portion));
+    return (
+      filled.length > 0 &&
+      filled.every((portion) => confirmedPortions.value.has(portion.id))
+    );
+  }
+  return (
+    (lineValues.value[line.id] || '').trim() !== '' &&
+    confirmedLines.value.has(line.id)
+  );
+};
+
+const isLinePending = (line: DraftLine) => {
+  if (line.portions && line.portions.length > 0) {
+    return line.portions.some((portion) => isPortionPending(portion));
+  }
+  return (
+    (lineValues.value[line.id] || '').trim() !== '' &&
+    !confirmedLines.value.has(line.id)
+  );
+};
+
+const isLineCounted = (line: DraftLine) => isLineConfirmed(line);
+
+const pendingLinesCount = computed(
+  () => lines.value.filter((line) => isLinePending(line)).length,
+);
 
 const isLineActive = (line: DraftLine) =>
   Boolean(
@@ -408,10 +500,15 @@ const hydrate = (draft: StocktakeDraftItem) => {
 
   const nextValues: Record<string, string> = {};
   const nextLineValues: Record<string, string> = {};
+  const nextConfirmedPortions = new Set<string>();
+  const nextConfirmedLines = new Set<string>();
   for (const line of lines.value) {
     if (line.portions.length === 0) {
       nextLineValues[line.id] =
         line.countedQuantityG === null ? '' : String(line.countedQuantityG);
+      if (line.countedQuantityG !== null) {
+        nextConfirmedLines.add(line.id);
+      }
       continue;
     }
     for (const portion of line.portions) {
@@ -419,10 +516,16 @@ const hydrate = (draft: StocktakeDraftItem) => {
         portion.countedQuantityG === null
           ? ''
           : String(portion.countedQuantityG);
+      if (portion.countedQuantityG !== null) {
+        nextConfirmedPortions.add(portion.id);
+      }
     }
   }
   values.value = nextValues;
   lineValues.value = nextLineValues;
+  confirmedPortions.value = nextConfirmedPortions;
+  confirmedLines.value = nextConfirmedLines;
+  confirmingIds.value = new Set<string>();
   dirtyPortions.clear();
   dirtyLines.clear();
 };
@@ -572,6 +675,11 @@ const onPortionInput = (portion: InventoryStocktakePortion, event: any) => {
     ...values.value,
     [portion.id]: event?.detail?.value ?? '',
   };
+  if (confirmedPortions.value.has(portion.id)) {
+    const nextConfirmed = new Set(confirmedPortions.value);
+    nextConfirmed.delete(portion.id);
+    confirmedPortions.value = nextConfirmed;
+  }
   dirtyPortions.add(portion.id);
   scheduleSave();
 };
@@ -581,8 +689,81 @@ const onLineInput = (line: DraftLine, event: any) => {
     ...lineValues.value,
     [line.id]: event?.detail?.value ?? '',
   };
+  if (confirmedLines.value.has(line.id)) {
+    const nextConfirmed = new Set(confirmedLines.value);
+    nextConfirmed.delete(line.id);
+    confirmedLines.value = nextConfirmed;
+  }
   dirtyLines.add(line.id);
   scheduleSave();
+};
+
+const parseValidCount = (raw: string | undefined): number | null => {
+  const text = (raw || '').trim();
+  if (text === '') return null;
+  const parsed = Number(text);
+  if (!Number.isFinite(parsed) || parsed < 0) return Number.NaN;
+  return parsed;
+};
+
+const confirmPortion = async (portion: InventoryStocktakePortion) => {
+  const parsed = parseValidCount(values.value[portion.id]);
+  if (parsed === null) {
+    uni.showToast({ title: '请先填写数量', icon: 'none' });
+    return;
+  }
+  if (Number.isNaN(parsed)) {
+    uni.showToast({ title: '数量只能填非负数字', icon: 'none' });
+    return;
+  }
+  if (confirmingIds.value.has(portion.id)) return;
+  const nextBusy = new Set(confirmingIds.value);
+  nextBusy.add(portion.id);
+  confirmingIds.value = nextBusy;
+  try {
+    await flushSave();
+    if (dirtyPortions.has(portion.id)) return;
+    const nextConfirmed = new Set(confirmedPortions.value);
+    nextConfirmed.add(portion.id);
+    confirmedPortions.value = nextConfirmed;
+    if (typeof uni.vibrateShort === 'function') {
+      uni.vibrateShort({ type: 'light', fail: () => {} });
+    }
+  } finally {
+    const doneBusy = new Set(confirmingIds.value);
+    doneBusy.delete(portion.id);
+    confirmingIds.value = doneBusy;
+  }
+};
+
+const confirmLine = async (line: DraftLine) => {
+  const parsed = parseValidCount(lineValues.value[line.id]);
+  if (parsed === null) {
+    uni.showToast({ title: '请先填写数量', icon: 'none' });
+    return;
+  }
+  if (Number.isNaN(parsed)) {
+    uni.showToast({ title: '数量只能填非负数字', icon: 'none' });
+    return;
+  }
+  if (confirmingIds.value.has(line.id)) return;
+  const nextBusy = new Set(confirmingIds.value);
+  nextBusy.add(line.id);
+  confirmingIds.value = nextBusy;
+  try {
+    await flushSave();
+    if (dirtyLines.has(line.id)) return;
+    const nextConfirmed = new Set(confirmedLines.value);
+    nextConfirmed.add(line.id);
+    confirmedLines.value = nextConfirmed;
+    if (typeof uni.vibrateShort === 'function') {
+      uni.vibrateShort({ type: 'light', fail: () => {} });
+    }
+  } finally {
+    const doneBusy = new Set(confirmingIds.value);
+    doneBusy.delete(line.id);
+    confirmingIds.value = doneBusy;
+  }
 };
 
 /** ＋：直接给这个商品再加一处录入，不再弹窗问位置（位置在行下单独设置）。 */
@@ -723,13 +904,27 @@ const onToggleProcurement = async (line: DraftLine) => {
 
 const onNext = async () => {
   if (saving.value) return;
-  if (countedLines.value === 0) {
+  const filledLinesCount = lines.value.filter((line) => hasLineValue(line)).length;
+  if (filledLinesCount === 0) {
     uni.showToast({ title: '先填至少一项实称', icon: 'none' });
     return;
   }
+  const pendingCount = pendingLinesCount.value;
+  if (pendingCount > 0) {
+    const confirmedPending = await new Promise<boolean>((resolve) => {
+      uni.showModal({
+        title: '还有待确认项',
+        content: `有 ${pendingCount} 项已填数量但未点「确认」，继续将会一并保存并进入核对。继续吗？`,
+        confirmText: '保存并继续',
+        success: (res) => resolve(Boolean(res.confirm)),
+        fail: () => resolve(false),
+      });
+    });
+    if (!confirmedPending) return;
+  }
   const skippedActive = activeLinesCount.value - activeCountedLines.value;
-  const totalSkipped = lines.value.length - countedLines.value;
-  if (skippedActive > 0 && !isOpening.value) {
+  const totalSkipped = lines.value.length - filledLinesCount;
+  if (skippedActive > 0 && pendingCount === 0 && !isOpening.value) {
     const confirmed = await new Promise<boolean>((resolve) => {
       uni.showModal({
         title: '还有未盘项',
@@ -862,8 +1057,18 @@ const onCancel = async () => {
   border-radius: 20rpx;
   background: #fff;
   border: 1rpx solid #e8ede7;
+  border-left: 8rpx solid transparent;
 }
-.row.done { border-color: #bcd3c3; background: #f4f8f2; }
+.row.done {
+  border-color: #9ec2ad;
+  border-left-color: #1e3a2f;
+  background: #edf5ee;
+}
+.row.pending {
+  border-color: #e4c788;
+  border-left-color: #d49635;
+  background: #fffcf4;
+}
 .row-head {
   display: flex;
   align-items: center;
@@ -885,6 +1090,21 @@ const onCancel = async () => {
   flex-shrink: 0;
 }
 .name { font-size: 28rpx; color: #1e3a2f; font-weight: 500; }
+.state-badge {
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  font-size: 24rpx;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+.state-badge.done {
+  background: #d8eadc;
+  color: #1e3a2f;
+}
+.state-badge.pending {
+  background: #fdecc8;
+  color: #8a5600;
+}
 .retail-tag {
   padding: 2rpx 10rpx;
   border-radius: 8rpx;
@@ -959,7 +1179,7 @@ const onCancel = async () => {
 .line-total { font-size: 24rpx; color: #4b5b51; }
 
 .portion-block { padding: 2rpx 0; }
-.portion { display: flex; align-items: center; gap: 12rpx; padding: 6rpx 0; }
+.portion { display: flex; align-items: center; gap: 10rpx; padding: 6rpx 0; }
 .portion-loc {
   display: flex;
   align-items: center;
@@ -995,17 +1215,58 @@ const onCancel = async () => {
   word-break: break-all;
 }
 .input {
-  width: 150rpx;
+  width: 128rpx;
   height: 60rpx;
-  padding: 0 16rpx;
+  padding: 0 12rpx;
   border-radius: 12rpx;
   background: #f7f9f5;
   border: 1rpx solid #dde5da;
   font-size: 28rpx;
   text-align: right;
+  box-sizing: border-box;
+}
+.input.pending {
+  background: #fff;
+  border-color: #d49635;
+}
+.input.confirmed {
+  background: #fff;
+  border-color: #7ea88f;
+  color: #1e3a2f;
+  font-weight: 600;
+}
+.confirm-btn {
+  flex: 0 0 auto;
+  height: 60rpx;
+  line-height: 60rpx;
+  margin: 0;
+  padding: 0 18rpx;
+  border-radius: 12rpx;
+  background: #1e3a2f;
+  color: #fbfcf7;
+  font-size: 24rpx;
+  font-weight: 500;
+}
+.confirm-btn::after {
+  border: none;
+}
+.confirm-btn[disabled] {
+  opacity: 0.65;
+}
+.confirmed-pill {
+  flex: 0 0 auto;
+  width: 52rpx;
+  height: 52rpx;
+  line-height: 52rpx;
+  text-align: center;
+  border-radius: 999rpx;
+  background: #1e3a2f;
+  color: #fbfcf7;
+  font-size: 26rpx;
+  font-weight: 600;
 }
 .add-one {
-  width: 44rpx;
+  width: 40rpx;
   height: 60rpx;
   line-height: 60rpx;
   text-align: center;
@@ -1020,6 +1281,7 @@ const onCancel = async () => {
 }
 
 .autosave { text-align: center; font-size: 24rpx; color: #7a8a80; padding: 6rpx 0; }
+.autosave-pending { color: #8a5600; font-weight: 500; }
 .bottom {
   display: flex;
   gap: 16rpx;

@@ -553,6 +553,7 @@ const NUTRIENT_BY_FIELD = new Map(
 )
 
 function nutrientLabelOf(fieldPath: string): string {
+  if (fieldPath === 'derived.epaDha') return 'EPA + DHA'
   return NUTRIENT_BY_FIELD.get(fieldPath)?.label ?? fieldPath
 }
 

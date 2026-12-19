@@ -389,4 +389,31 @@ describe('SupplementIngredientService.create', () => {
     expect(where.status).toBe('PENDING');
     expect(where.category).toBe('SUPPLEMENT');
   });
+
+  it('未显式传默认目标且同时含 EPA 和 DHA 时自动合并为 derived.epaDha', async () => {
+    const tx = createTx();
+    const service = new SupplementIngredientService(createPrisma(tx));
+
+    await service.create(input);
+
+    const created = tx.nutritionFood.create.mock.calls[0][0].data;
+    expect(created.defaultSupplementTargets).toEqual([
+      { fieldPath: 'derived.epaDha', label: 'EPA + DHA', unit: 'mg' },
+    ]);
+  });
+
+  it('显式传入 derived.epaDha 时正确写入默认目标', async () => {
+    const tx = createTx();
+    const service = new SupplementIngredientService(createPrisma(tx));
+
+    await service.create({
+      ...input,
+      defaultTargetFields: ['derived.epaDha'],
+    });
+
+    const created = tx.nutritionFood.create.mock.calls[0][0].data;
+    expect(created.defaultSupplementTargets).toEqual([
+      { fieldPath: 'derived.epaDha', label: 'EPA + DHA', unit: 'mg' },
+    ]);
+  });
 });

@@ -61,7 +61,7 @@ describe('补剂目标营养素 · 营养字段选择', () => {
     })
   })
 
-  it('只提供独立营养字段，即使来源字段齐全也不提供派生组合字段', () => {
+  it('EPA 与 DHA 均有正值时提供 derived.epaDha（合并总量），缺一项时不提供', () => {
     const completeProfile = buildProfile((draft) => {
       draft.fattyAcids.epa = 100
       draft.fattyAcids.dha = 200
@@ -69,13 +69,28 @@ describe('补剂目标营养素 · 营养字段选择', () => {
     const candidates = listSupplementTargetFieldCandidates(completeProfile)
 
     expect(candidates.map((candidate) => candidate.fieldPath)).toEqual(
-      expect.arrayContaining(['fattyAcids.epa', 'fattyAcids.dha'])
+      expect.arrayContaining([
+        'fattyAcids.epa',
+        'fattyAcids.dha',
+        'derived.epaDha',
+      ])
     )
     expect(
-      candidates.some((candidate) => candidate.fieldPath.startsWith('derived.'))
-    ).toBe(false)
+      candidates.find((candidate) => candidate.fieldPath === 'derived.epaDha')
+    ).toMatchObject({
+      fieldPath: 'derived.epaDha',
+      label: 'EPA + DHA',
+      unit: 'mg',
+      value: 300,
+    })
+
+    const epaOnlyProfile = buildProfile((draft) => {
+      draft.fattyAcids.epa = 100
+    })
     expect(
-      candidates.some((candidate) => candidate.fieldPath === 'derived.epaDha')
+      listSupplementTargetFieldCandidates(epaOnlyProfile).some(
+        (candidate) => candidate.fieldPath === 'derived.epaDha'
+      )
     ).toBe(false)
   })
 

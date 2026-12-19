@@ -19,7 +19,11 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { findNutritionField } from '../../domain/ingredient/nutrition-field-catalog';
+import {
+  deriveDefaultSupplementTargetFields,
+  findAnyNutritionField,
+  isPositiveSupplementTargetInNutrients,
+} from '../../domain/ingredient/nutrition-field-catalog';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { SupplementEquivalenceService } from '../supplement-shop/supplement-equivalence.service';
 import { SupplementDraftReviewService } from './supplement-draft-review.service';
@@ -651,16 +655,22 @@ export class SupplementFinalizeService {
     group: { groupId: string | null; priority: number; status: string | null },
   ): DirectVerificationSnapshot {
     const perUnitNutrients = this.derivePerUnitNutrients(input);
-    const defaultSupplementTargets = (input.defaultTargetFields ?? [])
-      .filter((fieldPath) => (input.servingNutrients[fieldPath] ?? 0) > 0)
-      .map((fieldPath) => {
-        const field = findNutritionField(fieldPath);
-        return {
-          fieldPath,
-          label: field?.label ?? null,
-          unit: field?.unit ?? null,
-        };
-      });
+    const explicitTargetFields = (input.defaultTargetFields ?? []).filter(
+      (fieldPath) =>
+        isPositiveSupplementTargetInNutrients(fieldPath, input.servingNutrients),
+    );
+    const resolvedTargetFields =
+      explicitTargetFields.length > 0
+        ? explicitTargetFields
+        : deriveDefaultSupplementTargetFields(input.servingNutrients);
+    const defaultSupplementTargets = resolvedTargetFields.map((fieldPath) => {
+      const field = findAnyNutritionField(fieldPath);
+      return {
+        fieldPath,
+        label: field?.label ?? null,
+        unit: field?.unit ?? null,
+      };
+    });
 
     return {
       ingredient: {

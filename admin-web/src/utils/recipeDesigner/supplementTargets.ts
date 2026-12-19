@@ -1,11 +1,8 @@
 /**
- * 补剂目标营养素工具（2026-10-22，2026-10-22 二次收敛）。
+ * 补剂目标营养素工具（2026-10-22，2026-12-20 开放求和类派生字段）。
  *
- * 选择器只提供直接营养字段：一个目标对应一个独立 `fieldPath`，
- * 不再把 `derived.*` 派生字段作为可选项。
- *
- * 历史草稿 / 营养档案里已经保存的派生字段目标仍按原口径归一化、展示与计算，
- * 保证与后端既有数据兼容；后端字段目录与校验不做改动。
+ * 选择器提供直接营养字段与求和类派生字段（如 `derived.epaDha`：EPA + DHA 合并总量），
+ * 排除比例类派生字段（如 `derived.caP`）。
  *
  * 添加浓度 = 补剂提供的目标营养素总量 ÷ 配方总重量（g）× 1000。
  *
@@ -200,10 +197,8 @@ export function readDefaultSupplementTargets(
 }
 
 /**
- * 列出营养档案中「已填写且大于 0」的直接字段，供默认目标 / 添加补剂时选择。
- *
- * 只返回独立营养字段，不返回 `derived.*` 派生字段，也不返回比例类派生字段。
- * 历史目标里的派生字段仍可由 `resolveSupplementTargetDefinition` 解析。
+ * 列出营养档案中「已填写且大于 0」的直接字段及求和类派生字段（如 EPA + DHA），
+ * 供默认目标 / 添加补剂时选择。比例类派生字段（如钙磷比）仍然排除。
  */
 export function listSupplementTargetFieldCandidates(
   profile: unknown,
@@ -226,6 +221,26 @@ export function listSupplementTargetFieldCandidates(
       unit: field.unit,
       value,
       valueText: `档案值 ${formatNumber(value)} ${field.unit}`,
+    })
+  }
+
+  for (const derived of DERIVED_NUTRITION_FIELD_CATALOG) {
+    if (derived.formula !== 'SUM') {
+      continue
+    }
+    const sourceValues = derived.sourceFieldPaths.map((sourcePath) =>
+      readDirectFieldValue(normalized, sourcePath),
+    )
+    if (!sourceValues.every((value) => isPositiveFiniteNumber(value))) {
+      continue
+    }
+    const sum = (sourceValues as number[]).reduce((acc, value) => acc + value, 0)
+    candidates.push({
+      fieldPath: derived.fieldPath,
+      label: derived.label,
+      unit: derived.unit,
+      value: sum,
+      valueText: `档案值 ${formatNumber(sum)} ${derived.unit}（合并总量）`,
     })
   }
 

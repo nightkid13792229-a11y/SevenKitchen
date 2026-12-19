@@ -25,12 +25,10 @@ describe('营养档案 · 默认补剂目标营养素', () => {
     )
   })
 
-  it('只从独立营养字段选择，支持多选且不再提供派生组合字段', () => {
+  it('从独立营养字段及求和类派生字段（EPA + DHA）选择，排除比例类派生字段', () => {
     expect(editor).toContain('NUTRITION_FIELD_CATALOG')
-    expect(editor).not.toContain('DERIVED_NUTRITION_FIELD_CATALOG')
-    expect(editor).not.toContain('derived.formula')
-    expect(editor).not.toContain('组合')
-    expect(editor).not.toContain('派生字段')
+    expect(editor).toContain('DERIVED_NUTRITION_FIELD_CATALOG')
+    expect(editor).toContain('derived.formula !== "SUM"')
     expect(editor).toContain('v-model="selectedTargetFieldPaths"')
     expect(editor).toContain('multiple')
     expect(editor).toContain('filterable')

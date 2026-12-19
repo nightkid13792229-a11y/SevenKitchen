@@ -175,9 +175,15 @@ const showAll = ref(false)
 watch(
   () => nutrition.value.servingNutrients,
   (nutrients) => {
-    const stillPositive = (fieldPath: string): boolean => {
-      const value = nutrients[fieldPath]
+    const isPositive = (key: string): boolean => {
+      const value = nutrients[key]
       return typeof value === 'number' && Number.isFinite(value) && value > 0
+    }
+    const stillPositive = (fieldPath: string): boolean => {
+      if (fieldPath === 'derived.epaDha') {
+        return isPositive('fattyAcids.epa') && isPositive('fattyAcids.dha')
+      }
+      return isPositive(fieldPath)
     }
     const next = nutrition.value.defaultTargetFields.filter(stillPositive)
     if (next.length !== nutrition.value.defaultTargetFields.length) {
@@ -220,13 +226,24 @@ const visibleGroups = computed(() => {
     .filter((group) => group.fields.length > 0)
 })
 
-/** 默认目标只能选有值的营养素，避免选了标签上根本没有的项。 */
+/** 默认目标只能选有值的营养素；EPA 与 DHA 均有正值时提供合并总量选项。 */
 const targetOptions = computed(() => {
   const options: Array<{ value: string; label: string; unit: string }> = []
+  const nutrients = nutrition.value.servingNutrients
+  const isPositive = (key: string): boolean => {
+    const value = nutrients[key]
+    return typeof value === 'number' && Number.isFinite(value) && value > 0
+  }
+  if (isPositive('fattyAcids.epa') && isPositive('fattyAcids.dha')) {
+    options.push({
+      value: 'derived.epaDha',
+      label: '脂肪酸 · EPA + DHA（合并总量）',
+      unit: 'mg'
+    })
+  }
   for (const group of supplementNutrientGroups) {
     for (const field of group.fields) {
-      const value = nutrition.value.servingNutrients[field.fieldPath]
-      if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      if (isPositive(field.fieldPath)) {
         options.push({
           value: field.fieldPath,
           label: `${group.title} · ${field.label}`,

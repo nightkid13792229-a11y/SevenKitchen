@@ -12,7 +12,12 @@
  * - 面向人的 message 用中文；只有必要提示时才带原始字段路径（放在 fieldPath 里）。
  */
 
-import { findNutritionField } from '../../domain/ingredient/nutrition-field-catalog';
+import {
+  findAnyNutritionField,
+  findDerivedNutritionField,
+  findNutritionField,
+  isPositiveSupplementTargetInNutrients,
+} from '../../domain/ingredient/nutrition-field-catalog';
 import type { SupplementCatalogIssue } from '../supplement-shop/supplement-catalog-issues';
 import { isSupplementUnitOneToOne } from '../supplement-shop/supplement-unit.util';
 import type {
@@ -362,16 +367,18 @@ export function validateSupplementDraftBasics(
     });
   } else {
     for (const fieldPath of defaultTargetFields) {
-      const field = findNutritionField(fieldPath);
-      const value = servingNutrients[fieldPath];
-      if (!field) {
+      const field = findAnyNutritionField(fieldPath);
+      const derived = findDerivedNutritionField(fieldPath);
+      if (!field || (derived && derived.formula !== 'SUM')) {
         issues.push({
           code: 'DEFAULT_TARGET_INVALID',
           level: 'BLOCKER',
           message: `默认目标「${fieldPath}」不在允许目录内`,
           fieldPath: 'nutrition.defaultTargetFields',
         });
-      } else if (!Number.isFinite(value) || value <= 0) {
+      } else if (
+        !isPositiveSupplementTargetInNutrients(fieldPath, servingNutrients)
+      ) {
         issues.push({
           code: 'DEFAULT_TARGET_INVALID',
           level: 'BLOCKER',

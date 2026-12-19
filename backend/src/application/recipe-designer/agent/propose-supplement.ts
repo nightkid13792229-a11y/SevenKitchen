@@ -56,7 +56,11 @@ export const PROPOSE_SUPPLEMENT_TOOL: DeepSeekToolDefinition = {
               ingredientId: { type: 'string' },
               name: { type: 'string' },
               weightG: { type: 'number', minimum: 0.01 },
-              fieldPath: { type: 'string' },
+              fieldPath: {
+                type: 'string',
+                description:
+                  '营养素字段，如 minerals.zinc；同时含 EPA 和 DHA 的鱼油/藻油默认传 derived.epaDha（EPA+DHA 合并总量），仅临床特需时才单传 fattyAcids.epa 或 fattyAcids.dha',
+              },
               label: { type: 'string' },
               unit: { type: 'string' },
               reason: { type: 'string', maxLength: 300 },

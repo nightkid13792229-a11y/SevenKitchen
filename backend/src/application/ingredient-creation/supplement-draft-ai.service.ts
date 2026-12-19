@@ -27,7 +27,12 @@ import {
   Injectable,
   Logger,
 } from '@nestjs/common';
-import { listSupplementTargetFields } from '../../domain/ingredient/nutrition-field-catalog';
+import {
+  deriveDefaultSupplementTargetFields,
+  listAllowedSupplementDefaultTargetFieldPaths,
+  listSupplementTargetFields,
+  normalizeOmega3DefaultTargetFields,
+} from '../../domain/ingredient/nutrition-field-catalog';
 import {
   SUPPLEMENT_AI_DIY_PLATFORMS,
   parseSupplementAiDraft,
@@ -323,6 +328,7 @@ export class SupplementDraftAiService {
     const allowedFields = nutrientFields.map((field) => field.fieldPath);
     const parseContext: SupplementAiParseContext = {
       allowedFields,
+      allowedTargetFields: listAllowedSupplementDefaultTargetFieldPaths(),
       allowedTags: [...ALLOWED_TAGS],
       allowedTimings: [...ALLOWED_ADD_TIMINGS],
       allowedNoSaleReasons: [...ALLOWED_NO_SALE_REASONS],
@@ -530,8 +536,9 @@ export function mergeDraftAiResult(
       canWrite('nutrition.defaultTargetFields') &&
       decisions.defaultTargetFields.length > 0
     ) {
-      const targets = decisions.defaultTargetFields.filter((fieldPath) =>
-        Number.isFinite(payload.nutrition.servingNutrients[fieldPath]),
+      const targets = normalizeOmega3DefaultTargetFields(
+        decisions.defaultTargetFields,
+        payload.nutrition.servingNutrients,
       );
       if (targets.length > 0) {
         payload.nutrition.defaultTargetFields = uniqueStrings(targets);
@@ -596,12 +603,9 @@ export function mergeDraftAiResult(
     canWrite('nutrition.defaultTargetFields') &&
     payload.nutrition.defaultTargetFields.length === 0
   ) {
-    payload.nutrition.defaultTargetFields = Object.keys(
+    payload.nutrition.defaultTargetFields = deriveDefaultSupplementTargetFields(
       payload.nutrition.servingNutrients,
-    ).filter((fieldPath) => {
-      const value = payload.nutrition.servingNutrients[fieldPath];
-      return Number.isFinite(value) && value > 0;
-    });
+    );
   }
 
   return { payload: normalizeSupplementDraftPayload(payload), missing };

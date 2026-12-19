@@ -580,6 +580,101 @@ export function findAnyNutritionField(
   return findNutritionField(fieldPath) ?? findDerivedNutritionField(fieldPath);
 }
 
+/**
+ * 补剂默认目标营养素允许的 fieldPath 列表：
+ * 所有直接字段 + 可求和的派生字段（如 derived.epaDha），排除比例类派生字段（如 derived.caP）。
+ */
+export function listAllowedSupplementDefaultTargetFieldPaths(): string[] {
+  const direct = NUTRITION_FIELD_CATALOG.map((field) => field.fieldPath);
+  const sumDerived = DERIVED_NUTRITION_FIELD_CATALOG.filter(
+    (field) => field.formula === 'SUM',
+  ).map((field) => field.fieldPath);
+  return [...direct, ...sumDerived];
+}
+
+/**
+ * 判断某个目标营养素 fieldPath 在给定的营养数值表中是否有大于 0 的有效值。
+ * - 直接字段：要求该字段自身为有限正数；
+ * - 求和类派生字段（如 derived.epaDha）：要求所有来源字段均为有限正数；
+ * - 比例类派生字段或未知字段：返回 false。
+ */
+export function isPositiveSupplementTargetInNutrients(
+  fieldPath: string,
+  nutrients: Record<string, number | null | undefined>,
+): boolean {
+  if (!fieldPath) return false;
+  if (NUTRITION_FIELD_BY_PATH.has(fieldPath)) {
+    const value = Number(nutrients[fieldPath]);
+    return Number.isFinite(value) && value > 0;
+  }
+  const derived = findDerivedNutritionField(fieldPath);
+  if (derived && derived.formula === 'SUM') {
+    return derived.sourceFieldPaths.every((sourcePath) => {
+      const value = Number(nutrients[sourcePath]);
+      return Number.isFinite(value) && value > 0;
+    });
+  }
+  return false;
+}
+
+const EPA_FIELD_PATH = 'fattyAcids.epa';
+const DHA_FIELD_PATH = 'fattyAcids.dha';
+const EPA_DHA_DERIVED_FIELD_PATH = 'derived.epaDha';
+
+/**
+ * 把「同时含 EPA 和 DHA」的目标字段列表折叠为单一的 `derived.epaDha`。
+ * 只选中其中一项（如纯 DHA 或纯 EPA 临床特需）时原样保留。
+ */
+function collapseOmega3Pair(fieldPaths: string[]): string[] {
+  const hasEpa = fieldPaths.includes(EPA_FIELD_PATH);
+  const hasDha = fieldPaths.includes(DHA_FIELD_PATH);
+  const shouldMerge = hasEpa && hasDha;
+
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const fieldPath of fieldPaths) {
+    const mapped =
+      shouldMerge &&
+      (fieldPath === EPA_FIELD_PATH || fieldPath === DHA_FIELD_PATH)
+        ? EPA_DHA_DERIVED_FIELD_PATH
+        : fieldPath;
+    if (seen.has(mapped)) continue;
+    seen.add(mapped);
+    result.push(mapped);
+  }
+  return result;
+}
+
+/**
+ * 当补剂未显式指定默认目标时，从营养数值表自动推导默认目标字段。
+ * 若同时存在 EPA 与 DHA（均 > 0），合并为 `derived.epaDha`；其余正值字段保持不变。
+ */
+export function deriveDefaultSupplementTargetFields(
+  nutrients: Record<string, number | null | undefined>,
+): string[] {
+  const positiveFields = Object.keys(nutrients).filter((fieldPath) => {
+    const value = Number(nutrients[fieldPath]);
+    return Number.isFinite(value) && value > 0;
+  });
+  return collapseOmega3Pair(positiveFields);
+}
+
+/**
+ * 归一化显式给出的补剂默认目标字段列表：
+ * - 过滤掉当前营养数值表中无正值的无效目标；
+ * - 若同时包含 `fattyAcids.epa` 与 `fattyAcids.dha`，合并为 `derived.epaDha`；
+ * - 若仅指定 EPA 或 DHA 其中之一，原样保留以支持临床单项约束。
+ */
+export function normalizeOmega3DefaultTargetFields(
+  fieldPaths: string[],
+  nutrients: Record<string, number | null | undefined>,
+): string[] {
+  const valid = fieldPaths.filter((fieldPath) =>
+    isPositiveSupplementTargetInNutrients(fieldPath, nutrients),
+  );
+  return collapseOmega3Pair(valid);
+}
+
 export function getNutritionProfileFieldValue(
   nutritionProfile: NutritionProfile | null | undefined,
   fieldPath: string,

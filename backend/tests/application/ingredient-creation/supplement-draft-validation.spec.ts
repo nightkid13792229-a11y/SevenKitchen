@@ -382,5 +382,48 @@ describe('validateSupplementDraftBasics', () => {
         }),
       ).toEqual([]);
     });
+
+    it('同时填写 EPA 和 DHA 时允许使用 derived.epaDha 作为默认目标', () => {
+      expect(
+        issuesOf({
+          nutrition: {
+            servingNutrients: {
+              'fattyAcids.epa': 180,
+              'fattyAcids.dha': 120,
+            },
+            defaultTargetFields: ['derived.epaDha'],
+          },
+        }),
+      ).toEqual([]);
+    });
+
+    it('只填 EPA 时使用 derived.epaDha 会报 DEFAULT_TARGET_INVALID', () => {
+      expectIssue(
+        issuesOf({
+          nutrition: {
+            servingNutrients: { 'fattyAcids.epa': 180 },
+            defaultTargetFields: ['derived.epaDha'],
+          },
+        }),
+        'DEFAULT_TARGET_INVALID',
+        'BLOCKER',
+      );
+    });
+
+    it('比例类派生字段 derived.caP 不允许作为默认目标', () => {
+      expectIssue(
+        issuesOf({
+          nutrition: {
+            servingNutrients: {
+              'minerals.calcium': 300,
+              'minerals.phosphorus': 200,
+            },
+            defaultTargetFields: ['derived.caP'],
+          },
+        }),
+        'DEFAULT_TARGET_INVALID',
+        'BLOCKER',
+      );
+    });
   });
 });

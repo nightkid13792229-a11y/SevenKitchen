@@ -10,7 +10,11 @@ import {
   createEmptyNutritionProfile,
 } from '../../domain/ingredient/nutrition-profile.utils';
 import type { NutritionProfileV2 } from '../../domain/ingredient/types';
-import { findNutritionField } from '../../domain/ingredient/nutrition-field-catalog';
+import {
+  deriveDefaultSupplementTargetFields,
+  findAnyNutritionField,
+  isPositiveSupplementTargetInNutrients,
+} from '../../domain/ingredient/nutrition-field-catalog';
 
 /**
  * 补剂建档。
@@ -264,24 +268,22 @@ export class SupplementIngredientService {
       }
     });
 
-    // 默认目标营养素：显式给了就用，没给按档案里有值的营养素兜底；
+    // 默认目标营养素：显式给了就用，没给按档案里有值的营养素兜底（EPA+DHA 同时存在时合并为 derived.epaDha）；
     // 一个都没有就不让建档——否则设计器里加进去没有默认目标，等于白建。
-    const targetFields = (input.defaultTargetFields ?? []).filter(
-      (fieldPath) => Number(perUnitNutrients[fieldPath]) > 0,
+    const targetFields = (input.defaultTargetFields ?? []).filter((fieldPath) =>
+      isPositiveSupplementTargetInNutrients(fieldPath, perUnitNutrients),
     );
     const resolvedTargetFields =
       targetFields.length > 0
         ? targetFields
-        : Object.keys(perUnitNutrients).filter(
-            (fieldPath) => Number(perUnitNutrients[fieldPath]) > 0,
-          );
+        : deriveDefaultSupplementTargetFields(perUnitNutrients);
     if (resolvedTargetFields.length === 0) {
       throw new BadRequestException(
         '这条补剂没有任何营养素数值，无法确定默认目标营养素；请先把标签上的含量读出来或手填',
       );
     }
     const defaultSupplementTargets = resolvedTargetFields.map((fieldPath) => {
-      const field = findNutritionField(fieldPath);
+      const field = findAnyNutritionField(fieldPath);
       return {
         fieldPath,
         label: field?.label ?? null,

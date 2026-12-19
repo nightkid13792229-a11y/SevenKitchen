@@ -1,5 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { SupplementDosageService } from '../../../src/application/supplement-shop/supplement-dosage.service';
+import { roundUpPackAmount } from '../../../src/application/supplement-shop/supplement-pricing.service';
+import { SupplementTargetService } from '../../../src/application/recipe-designer/supplement-target.service';
 
 function profile(overrides: Record<string, any> = {}) {
   return {
@@ -419,5 +421,57 @@ describe('SupplementDosageService', () => {
         totalWeightG: 0,
       }),
     ).toThrow(BadRequestException);
+  });
+
+  it('converts algae oil to fish oil by combined derived.epaDha total (15 caps instead of 25)', () => {
+    const targetService = new SupplementTargetService({} as any);
+    const algaeProfile = profile({
+      meta: {
+        rawBasisType: 'PER_1_ML',
+        amountUnitLabel: 'ml',
+        servingUnitLabel: 'ml',
+      },
+      fattyAcids: { epa: 142.5, dha: 287.5 },
+    });
+
+    // 王小白·牛里脊紫薯餐：食材净重 930g，藻油 3.9ml → EPA+DHA = 1803.23 mg/kg
+    const computedTargets = targetService.computeTargets(
+      algaeProfile as any,
+      [{ fieldPath: 'derived.epaDha', label: 'EPA + DHA', unit: 'mg' }],
+      3.9,
+      930,
+    );
+    expect(computedTargets).toEqual([
+      {
+        fieldPath: 'derived.epaDha',
+        label: 'EPA + DHA',
+        unit: 'mg',
+        targetValuePerKg: 1803.23,
+      },
+    ]);
+
+    const fishOil = ingredient({
+      name: '鱼油',
+      baseUnit: 'PCS',
+      unitDisplayLabel: '粒',
+      nutritionProfile: profile({
+        meta: {
+          rawBasisType: 'PER_SERVING',
+          amountUnitLabel: '粒',
+          servingUnitLabel: '粒',
+        },
+        fattyAcids: { epa: 180, dha: 120 },
+      }),
+    });
+
+    const dosage = service.computeDosage({
+      ingredient: fishOil,
+      targets: computedTargets,
+      totalWeightG: 2408,
+    });
+
+    expect(dosage.status).toBe('OK');
+    expect(dosage.amount).toBeCloseTo(14.4739, 3);
+    expect(roundUpPackAmount(dosage.amount as number, dosage.unit, true)).toBe(15);
   });
 });

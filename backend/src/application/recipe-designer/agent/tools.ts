@@ -453,7 +453,8 @@ export const AGENT_TOOLS: DeepSeekToolDefinition[] = [
                     properties: {
                       fieldPath: {
                         type: 'string',
-                        description: '营养素字段，如 minerals.zinc',
+                        description:
+                          '营养素字段，如 minerals.zinc；同时含 EPA 和 DHA 的鱼油/藻油默认传 derived.epaDha（合并总量），仅临床明确只盯单项时才传 fattyAcids.epa 或 fattyAcids.dha',
                       },
                       unit: { type: 'string' },
                     },

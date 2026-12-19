@@ -339,7 +339,11 @@ import {
   getIngredientNutritionUnitPrecision,
   getIngredientNutritionUnitStep,
 } from "@/utils/ingredientNutritionUnits";
-import { NUTRITION_FIELD_CATALOG } from "@/utils/recipeDesigner/nutritionFieldCatalog";
+import {
+  DERIVED_NUTRITION_FIELD_CATALOG,
+  NUTRITION_FIELD_CATALOG,
+  findNutritionField,
+} from "@/utils/recipeDesigner/nutritionFieldCatalog";
 import {
   normalizeSupplementTargetDefinitions,
   resolveSupplementTargetDefinition,
@@ -405,8 +409,8 @@ function formatTargetValue(value: number): string {
 }
 
 /**
- * 只列出当前档案中「已填写且大于 0」的直接字段。
- * 不再提供派生字段；历史默认目标仍可被归一化并提示为失效项。
+ * 列出当前档案中「已填写且大于 0」的直接字段及求和类派生字段（如 EPA + DHA）。
+ * 比例类派生字段（如钙磷比）仍然排除，避免保存非法目标。
  */
 const supplementTargetOptions = computed<SupplementTargetOption[]>(() => {
   if (!isSupplementProfile.value) {
@@ -429,6 +433,34 @@ const supplementTargetOptions = computed<SupplementTargetOption[]>(() => {
       label: field.label,
       unit: field.unit,
       valueText: `档案值 ${formatTargetValue(value)} ${field.unit}`,
+    });
+  }
+
+  for (const derived of DERIVED_NUTRITION_FIELD_CATALOG) {
+    if (derived.formula !== "SUM") {
+      continue;
+    }
+    const sourceValues = derived.sourceFieldPaths.map((sourcePath) => {
+      const sourceField = findNutritionField(sourcePath);
+      if (!sourceField) return null;
+      const tabValues = formValue[sourceField.tabKey] as Record<
+        string,
+        number | null | undefined
+      >;
+      const value = tabValues?.[sourceField.fieldKey];
+      return typeof value === "number" && Number.isFinite(value) && value > 0
+        ? value
+        : null;
+    });
+    if (!sourceValues.every((value): value is number => value !== null)) {
+      continue;
+    }
+    const sum = sourceValues.reduce((acc, value) => acc + value, 0);
+    options.push({
+      fieldPath: derived.fieldPath,
+      label: derived.label,
+      unit: derived.unit,
+      valueText: `档案值 ${formatTargetValue(sum)} ${derived.unit}（合并总量）`,
     });
   }
 

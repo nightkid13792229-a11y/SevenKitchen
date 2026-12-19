@@ -285,7 +285,7 @@ export function buildSupplementDraftPrompt(
     '',
     '决定项要求：',
     '- labelNames：只能写【两本目录的规范名】里完全同名的条目；',
-    '- defaultTargetFields：只能从【允许的营养字段】里选，且必须是有值的营养素；',
+    '- defaultTargetFields：只能从【允许的营养字段】里选，且必须是有值的营养素；若同时含 EPA（fattyAcids.epa）和 DHA（fattyAcids.dha），默认填 ["derived.epaDha"]（EPA + DHA 合并总量），不要拆成两条；',
     '- tagNames：只能从【允许的标签词表】里选；',
     '- addTiming：只能从【允许的添加时机】里选，或 null；',
     '- noSaleReason：只能从【允许的不上架原因】里选，或 null；',

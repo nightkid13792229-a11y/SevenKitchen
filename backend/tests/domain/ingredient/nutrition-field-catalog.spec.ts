@@ -1,8 +1,12 @@
 import {
+  deriveDefaultSupplementTargetFields,
   findNutritionField,
   getNutritionProfileFieldValue,
+  isPositiveSupplementTargetInNutrients,
+  listAllowedSupplementDefaultTargetFieldPaths,
   listDerivedNutritionFields,
   listSupplementTargetFields,
+  normalizeOmega3DefaultTargetFields,
 } from '../../../src/domain/ingredient/nutrition-field-catalog';
 
 describe('nutrition field catalog', () => {
@@ -164,5 +168,59 @@ describe('nutrition field catalog', () => {
     expect(
       getNutritionProfileFieldValue(profile, 'fattyAcids.unknown'),
     ).toBeUndefined();
+  });
+
+  it('allows derived.epaDha as a default target but excludes derived.caP', () => {
+    const allowed = listAllowedSupplementDefaultTargetFieldPaths();
+    expect(allowed).toContain('derived.epaDha');
+    expect(allowed).not.toContain('derived.caP');
+
+    expect(
+      isPositiveSupplementTargetInNutrients('derived.epaDha', {
+        'fattyAcids.epa': 180,
+        'fattyAcids.dha': 120,
+      }),
+    ).toBe(true);
+    expect(
+      isPositiveSupplementTargetInNutrients('derived.epaDha', {
+        'fattyAcids.epa': 180,
+      }),
+    ).toBe(false);
+    expect(
+      isPositiveSupplementTargetInNutrients('derived.caP', {
+        'minerals.calcium': 100,
+        'minerals.phosphorus': 80,
+      }),
+    ).toBe(false);
+  });
+
+  it('merges EPA and DHA into derived.epaDha when deriving or normalizing default targets', () => {
+    expect(
+      deriveDefaultSupplementTargetFields({
+        'fattyAcids.epa': 180,
+        'fattyAcids.dha': 120,
+        'vitamins.vitaminE': 10,
+      }),
+    ).toEqual(['derived.epaDha', 'vitamins.vitaminE']);
+
+    expect(
+      deriveDefaultSupplementTargetFields({
+        'fattyAcids.dha': 200,
+      }),
+    ).toEqual(['fattyAcids.dha']);
+
+    expect(
+      normalizeOmega3DefaultTargetFields(
+        ['fattyAcids.epa', 'fattyAcids.dha'],
+        { 'fattyAcids.epa': 180, 'fattyAcids.dha': 120 },
+      ),
+    ).toEqual(['derived.epaDha']);
+
+    expect(
+      normalizeOmega3DefaultTargetFields(['fattyAcids.dha'], {
+        'fattyAcids.epa': 180,
+        'fattyAcids.dha': 120,
+      }),
+    ).toEqual(['fattyAcids.dha']);
   });
 });

@@ -113,6 +113,8 @@ export type SupplementAiSnapshot = SupplementAiDraft & {
 /** 解析上下文：所有允许值都由调用方（审核服务/目录）给出。 */
 export interface SupplementAiParseContext {
   allowedFields: string[];
+  /** 可作为默认目标的字段（直接字段 + 求和派生字段如 derived.epaDha）；不传则回退 allowedFields */
+  allowedTargetFields?: string[];
   allowedTags: string[];
   allowedTimings: string[];
   allowedNoSaleReasons: string[];
@@ -434,7 +436,12 @@ function normalizeFieldValue(
         : invalidFieldValue(warnings, path, value, context.allowedPlatforms);
     case 'nutrition.defaultTargetFields':
       return Array.isArray(value)
-        ? ok(filterAllowed(value, context.allowedFields))
+        ? ok(
+            filterAllowed(
+              value,
+              context.allowedTargetFields ?? context.allowedFields,
+            ),
+          )
         : INVALID;
     case 'label.labelNames':
       return Array.isArray(value) ? ok(asStringArray(value)) : INVALID;
@@ -549,7 +556,10 @@ function normalizeDecisions(
       ? asStringArray(source.labelNames)
       : [],
     defaultTargetFields: Array.isArray(source.defaultTargetFields)
-      ? filterAllowed(source.defaultTargetFields, context.allowedFields)
+      ? filterAllowed(
+          source.defaultTargetFields,
+          context.allowedTargetFields ?? context.allowedFields,
+        )
       : [],
     tagNames: Array.isArray(source.tagNames)
       ? filterAllowed(source.tagNames, context.allowedTags)

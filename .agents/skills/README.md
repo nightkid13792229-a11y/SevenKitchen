@@ -16,7 +16,7 @@
 | `sevenkitchen-refactor` | SevenKitchen 模块重构纪律 |
 | `recipe-editor-content-fill` | SevenKitchen 后台食谱编辑页按草稿补齐内容 |
 | `supplement-product-selection` | 补剂选品：查本地知识库定形态 + iHerb 中国站比价 |
-| `sf-express-shipping` | 平板顺丰存根核对、选券与电脑端官方接口发货 |
+| `sf-express-shipping` | 顺丰发货闭环：待发统计、发货助手确认、小程序下单与官方接口回填扣包材 |
 
 已移除：
 

@@ -1,6 +1,10 @@
-# 发货接口与已知坑
+# 发货接口、微信汇报与已知坑
 
-凭据文件里 `apiBaseUrl` 已含 `/api/v1`，下面路径都接在它后面。
+凭据文件 `~/.config/sevenkitchen/shipping-auth.json`（仓库外，权限 `0600`）：
+- `apiBaseUrl` 已含 `/api/v1`，下面业务路径都接在它后面。
+- `wecom` 字段存独立的 **「七号厨房发货助手」** 企业微信配置（`corpid` / `agentid` / `secret` / `touser`），与采购助手分离。
+
+## 1. 官方发货接口
 
 | 步骤 | 接口 | 要点 |
 | :-- | :-- | :-- |
@@ -8,8 +12,8 @@
 | 箱型 | `GET /admin/order-shipments/box-options` | 返回泡沫箱 id；名字含「3号箱」「4号箱」 |
 | 传存根 | `POST /staff/shipping/upload-receipt` | `multipart/form-data`，字段 `file`，返回 `data.url` |
 | 识别核对 | `POST /staff/shipping/receipt-recognize` | `{imageUrl, orderIds}`；`data.match.status` 必须是 `match` |
-| 一票发货 | `POST /admin/order-shipments` | 见下方 body；成功后后端自动发通知并同步微信，不要再手动补传 |
-| 补剂发货 | `POST /admin/supplement-shop/orders/:id/ship` | 补剂单先停下问用户 |
+| 一票发货 | `POST /admin/order-shipments` | 见下方 body；成功后后端自动扣包材、发通知并同步微信，不要再手动补传 |
+| 补剂发货 | `POST /admin/supplement-shop/orders/:id/ship` | 补剂单先确认已分装并停下问用户 |
 
 一票发货 body：
 ```json
@@ -18,21 +22,29 @@
     {
       "carrierCode": "SF",
       "trackingNumber": "SF...",
-      "actualShippingFee": 77.00,
+      "actualShippingFee": 82.80,
       "boxIngredientId": "<泡沫箱 id>",
-      "items": [{ "orderId": "<订单 id>", "specG": 160, "bags": 14 }]
+      "items": [{ "orderId": "<订单 id>", "specG": 90, "bags": 60 }]
     }
   ],
-  "note": null
+  "note": "2026-12-19 顺丰次日｜原价¥92，9折券后¥82.80"
 }
 ```
 
-已知坑：
+## 2. 「七号厨房发货助手」微信汇报通道
+
+- 家用/本地宽带 IP 不在企业微信白名单内，统一通过生产服务器 `1.14.3.2` 中继调用企业微信 `gettoken` + `message/send`。
+- 先按 `production-ssh` 技能校验连接；将 `wecom` 配置与消息正文通过标准输入管道传给远端 `python3`，**不要把 secret 拼进命令行或回显到输出**。
+- 远端 Python 版本较低时，避免在 f-string `{}` 内使用反斜杠。
+- 汇报文本中手机号只保留后 4 位，不放完整手机号、卡号或密码。
+
+## 3. 已知坑
+
 - **不要传 `skipWaybillCheck`**（管理员身份会因此跳过存根硬锁）。
 - 单笔发货接口 `POST /admin/orders/:id/ship` **不扣包材、不绑箱型**，鲜食不要用。
 - 一票发货接口**不核销试吃袋库存**，试吃装订单先停下问用户。
 - 识别结果 `duplicate` = 这个单号已用在别的订单上，先查是否已发过，别重复发。
-- 识别结果 `unknown`：通常是图太糊或读到了寄件人信息，按规则裁切重传一次。
+- 识别结果 `unknown`：通常是普通截图字太小或读到了寄件人/形近字误识。优先在顺丰电子存根页点 **「保存到手机」** 拉取官方高清原图重传（用完删掉平板 `/sdcard/Pictures/` 里的临时图）。
 - 地址判定看地址记录 id 或地址快照是否完全一致，文字一样也可能被拒。
 - 袋数必须与分装方案完全一致（每单每种规格全部分配）。
-- 运费最多两位小数。
+- 运费填券后运单应付金额（最多两位小数，如 `82.80`），不要填存根原价；`inventory_ledger_entry`（注意表名不是 `inventory_ledger`）可核验 `PACKAGING_CONSUMPTION` 流水。

@@ -222,6 +222,33 @@
           }
         },
         {
+          "path": "reimbursement/offline",
+          "style": {
+            "navigationBarTitleText": "线下现买报销",
+            "navigationBarBackgroundColor": "#1E3A2F",
+            "navigationBarTextStyle": "white",
+            "backgroundColor": "#FBFCF7"
+          }
+        },
+        {
+          "path": "reimbursement/purchase",
+          "style": {
+            "navigationBarTitleText": "采购报销",
+            "navigationBarBackgroundColor": "#1E3A2F",
+            "navigationBarTextStyle": "white",
+            "backgroundColor": "#FBFCF7"
+          }
+        },
+        {
+          "path": "reimbursement/operating",
+          "style": {
+            "navigationBarTitleText": "经营费用报销",
+            "navigationBarBackgroundColor": "#1E3A2F",
+            "navigationBarTextStyle": "white",
+            "backgroundColor": "#FBFCF7"
+          }
+        },
+        {
           "path": "reimbursement/list",
           "style": {
             "navigationBarTitleText": "我的报销申请",

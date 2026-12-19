@@ -73,6 +73,8 @@ export interface OfflineReimbursementItemDto {
   quantity: number;
   unit: string;
   actualCost: number;
+  /** 临时容量按净含量（g/ml）直接录入，不绑定网购包装 SKU，防止串价 */
+  directNetContent?: boolean;
 }
 
 export interface SubmitOfflineReimbursementDto {
@@ -708,10 +710,61 @@ export class ReimbursementService {
         throw new BadRequestException(`第 ${i + 1} 项对应的原料不存在`);
       }
 
+      const baseUnitUpper = String(ingredient.baseUnit || '').toUpperCase();
+      const normalizedUnit = unitInput.toLowerCase();
+
+      if (raw.directNetContent === true) {
+        if (baseUnitUpper !== 'G' && baseUnitUpper !== 'ML') {
+          throw new BadRequestException(
+            '按个/件计量的商品不支持按克或毫升录入',
+          );
+        }
+        const isValidDirectUnit =
+          baseUnitUpper === 'G'
+            ? normalizedUnit === 'g' || normalizedUnit === '克'
+            : normalizedUnit === 'ml' || normalizedUnit === '毫升';
+        if (!isValidDirectUnit) {
+          throw new BadRequestException(
+            baseUnitUpper === 'G'
+              ? `「${ingredient.name}」按净含量录入时单位须为克(g)`
+              : `「${ingredient.name}」按净含量录入时单位须为毫升(ml)`,
+          );
+        }
+        const canonicalUnit = baseUnitUpper === 'ML' ? 'ml' : 'g';
+        const directQty = round3(quantity);
+        lines.push({
+          ingredientId: ingredient.id,
+          ingredientName: ingredient.name,
+          ingredientType: ingredient.type,
+          baseUnit: ingredient.baseUnit,
+          procurementSkuId: null,
+          procurementSkuName: ingredient.name,
+          productModel:
+            baseUnitUpper === 'ML'
+              ? '临时规格'
+              : ingredient.type === 'FOOD'
+                ? '散称'
+                : '临时规格',
+          purchaseChannel: channelCode,
+          purchaseChannelName: channelLabel,
+          quantityNeeded: directQty,
+          quantityUnit: canonicalUnit,
+          actualPackageCount: directQty,
+          actualPackageSize: 1,
+          actualPackageUnit: canonicalUnit,
+          actualBaseQuantity: directQty,
+          actualCost,
+          packagingTextSnapshot: '按净含量录入',
+          purchasedAt: purchaseDateAt,
+        });
+        totalActualCost = round2(totalActualCost + actualCost);
+        continue;
+      }
+
       const weightRatio = weightUnitToBaseRatio(unitInput);
       const isWeightFood =
         ingredient.type === 'FOOD' &&
-        String(ingredient.baseUnit).toUpperCase() === 'G' &&
+        baseUnitUpper === 'G' &&
         weightRatio !== undefined;
 
       let sku: any = null;
@@ -1945,14 +1998,7 @@ export class ReimbursementService {
       throw new BadRequestException('只能重新提交本人创建的报销单');
     }
 
-    if (
-      dto.receiptUrls.length !== reimbursement.receiptUrls.length ||
-      dto.receiptUrls.some((url, index) => reimbursement.receiptUrls[index] !== url)
-    ) {
-      throw new BadRequestException(
-        '重新提交时请通过凭证管理单独增删凭证，不能直接替换凭证链接',
-      );
-    }
+    const previousReceiptUrls = reimbursement.receiptUrls || [];
 
     this.logger.log(`Resubmitting reimbursement ${id}`);
 
@@ -1980,6 +2026,9 @@ export class ReimbursementService {
         dto.receiptKeys !== undefined
           ? preparedReceiptKeys
           : reimbursement.receiptKeys,
+      receiptHashes: reimbursement.receiptHashes,
+      notes: reimbursement.notes,
+      clientRequestId: reimbursement.clientRequestId,
       voucherAmount: voucherAmount ?? undefined,
       differenceAmount: differenceAmount ?? undefined,
       differenceNote: dto.differenceNote?.trim() || undefined,
@@ -2027,6 +2076,17 @@ export class ReimbursementService {
       );
     }
 
+    const removedUrls = previousReceiptUrls.filter(
+      (url) => !dto.receiptUrls.includes(url),
+    );
+    for (const url of removedUrls) {
+      await this.cosService.deleteImageByUrlStrict(url).catch((error: any) => {
+        this.logger.warn(
+          `Failed to clean up removed receipt URL on resubmit (${id}): ${error?.message}`,
+        );
+      });
+    }
+
     await this.recordReviewEvent(this.prisma, {
       reimbursementId: saved.id,
       action: 'RESUBMIT',
@@ -2044,6 +2104,9 @@ export class ReimbursementService {
    */
   async getReimbursements(params: {
     status?: ReimbursementStatus;
+    statuses?: ReimbursementStatus[];
+    sceneType?: 'OFFLINE' | 'PURCHASE' | 'OPERATING';
+    keyword?: string;
     submittedById?: string;
     startDate?: string;
     endDate?: string;
@@ -2052,6 +2115,9 @@ export class ReimbursementService {
   }): Promise<{ list: any[]; total: number; pendingCount: number }> {
     const {
       status,
+      statuses,
+      sceneType,
+      keyword,
       submittedById,
       startDate,
       endDate,
@@ -2060,7 +2126,13 @@ export class ReimbursementService {
     } = params;
 
     const query: any = { page, pageSize };
-    if (status) query.status = status;
+    if (statuses && statuses.length > 0) {
+      query.statuses = statuses;
+    } else if (status) {
+      query.status = status;
+    }
+    if (sceneType) query.sceneType = sceneType;
+    if (keyword?.trim()) query.keyword = keyword.trim();
     if (submittedById) query.submittedById = submittedById;
     if (startDate) query.startDate = new Date(startDate);
     if (endDate) query.endDate = new Date(endDate);
@@ -3007,6 +3079,9 @@ export class ReimbursementService {
       totalEstimatedCost: reimbursement.totalEstimatedCost,
       receiptUrls: updatedUrls,
       receiptKeys: updatedKeys,
+      receiptHashes: reimbursement.receiptHashes,
+      notes: reimbursement.notes,
+      clientRequestId: reimbursement.clientRequestId,
       voucherAmount: reimbursement.voucherAmount,
       differenceAmount: reimbursement.differenceAmount,
       differenceNote: reimbursement.differenceNote,
@@ -3129,6 +3204,9 @@ export class ReimbursementService {
       totalEstimatedCost: reimbursement.totalEstimatedCost,
       receiptUrls: updatedUrls,
       receiptKeys: updatedKeys,
+      receiptHashes: reimbursement.receiptHashes,
+      notes: reimbursement.notes,
+      clientRequestId: reimbursement.clientRequestId,
       voucherAmount: reimbursement.voucherAmount,
       differenceAmount: reimbursement.differenceAmount,
       differenceNote: reimbursement.differenceNote,

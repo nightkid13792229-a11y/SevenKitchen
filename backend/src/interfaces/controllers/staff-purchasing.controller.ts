@@ -1837,8 +1837,26 @@ export class StaffPurchasingController {
   @ApiQuery({
     name: 'status',
     required: false,
-    enum: ['PENDING_REVIEW', 'REIMBURSED', 'REJECTED', 'REQUIRES_RESUBMIT'],
-    description: '筛选状态',
+    enum: [
+      'PENDING_REVIEW',
+      'REIMBURSED',
+      'REJECTED',
+      'REQUIRES_RESUBMIT',
+      'REJECTED_ALL',
+    ],
+    description: '筛选状态（REJECTED_ALL 合并已驳回与需重新提交）',
+  })
+  @ApiQuery({
+    name: 'sceneType',
+    required: false,
+    enum: ['OFFLINE', 'PURCHASE', 'OPERATING'],
+    description: '筛选报销场景类型',
+  })
+  @ApiQuery({
+    name: 'keyword',
+    required: false,
+    type: String,
+    description: '搜索单号、备注、提交人或商品名称',
   })
   @ApiQuery({
     name: 'startDate',
@@ -1871,8 +1889,10 @@ export class StaffPurchasingController {
     description: '报销申请列表',
   })
   async getMyReimbursements(
-    @Query('status') status?: ReimbursementStatus,
+    @Query('status') status?: string,
     @Query('scope') scope?: 'PENDING_ALL' | 'ALL' | 'MINE',
+    @Query('sceneType') sceneType?: 'OFFLINE' | 'PURCHASE' | 'OPERATING',
+    @Query('keyword') keyword?: string,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('page') page?: string,
@@ -1881,18 +1901,41 @@ export class StaffPurchasingController {
     @UserRole() role?: string,
   ): Promise<ApiResponseDto<any>> {
     const isAdmin = role === 'ADMIN';
-    let effectiveStatus = status;
+    let effectiveStatus: ReimbursementStatus | undefined = status as
+      | ReimbursementStatus
+      | undefined;
+    let effectiveStatuses: ReimbursementStatus[] | undefined;
     let submittedById: string | undefined = isAdmin ? undefined : userId;
 
     if (isAdmin && scope === 'PENDING_ALL') {
       effectiveStatus = ReimbursementStatus.PENDING_REVIEW;
+      effectiveStatuses = undefined;
       submittedById = undefined;
-    } else if (isAdmin && scope === 'MINE') {
-      submittedById = userId;
+    } else {
+      if (isAdmin && scope === 'MINE') {
+        submittedById = userId;
+      }
+      if (status === 'REJECTED_ALL') {
+        effectiveStatus = undefined;
+        effectiveStatuses = [
+          ReimbursementStatus.REJECTED,
+          ReimbursementStatus.REQUIRES_RESUBMIT,
+        ];
+      }
     }
+
+    const validSceneType =
+      sceneType === 'OFFLINE' ||
+      sceneType === 'PURCHASE' ||
+      sceneType === 'OPERATING'
+        ? sceneType
+        : undefined;
 
     const result = await this.reimbursementService.getReimbursements({
       status: effectiveStatus,
+      statuses: effectiveStatuses,
+      sceneType: validSceneType,
+      keyword,
       submittedById,
       startDate,
       endDate,

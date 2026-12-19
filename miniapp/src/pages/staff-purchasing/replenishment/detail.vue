@@ -552,7 +552,7 @@ const goEdit = () => {
 
 const goReimburse = () => {
   uni.navigateTo({
-    url: `/pages/staff-purchasing/reimbursement/submit?purchaseListId=${recordId.value}`,
+    url: `/pages/staff-purchasing/reimbursement/purchase?purchaseListId=${recordId.value}`,
   });
 };
 

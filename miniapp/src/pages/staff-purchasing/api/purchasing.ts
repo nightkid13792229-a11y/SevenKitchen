@@ -682,6 +682,9 @@ export function getPurchaseChannelOptions() {
 export interface SubmitReimbursementParams {
   purchaseListIds?: string[];
   receiptUrls: string[];
+  receiptKeys?: string[];
+  voucherAmount?: number;
+  differenceNote?: string;
   totalActualCost: number;
   platformShippingFee?: number;
   platformPackagingFee?: number;
@@ -793,6 +796,8 @@ export function submitReimbursement(data: SubmitReimbursementParams) {
 export function getMyReimbursements(params: {
   status?: string;
   scope?: 'PENDING_ALL' | 'ALL' | 'MINE';
+  sceneType?: 'OFFLINE' | 'PURCHASE' | 'OPERATING';
+  keyword?: string;
   startDate?: string;
   endDate?: string;
   page?: number;
@@ -814,6 +819,7 @@ export interface SubmitOfflineReimbursementParams {
     quantity: number;
     unit: string;
     actualCost: number;
+    directNetContent?: boolean;
   }>;
   receiptUrls: string[];
   receiptKeys?: string[];

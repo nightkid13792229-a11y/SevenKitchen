@@ -322,6 +322,9 @@ export class PrismaReimbursementRepository implements ReimbursementRepository {
 
   async findMany(params: {
     status?: ReimbursementStatus;
+    statuses?: ReimbursementStatus[];
+    sceneType?: 'OFFLINE' | 'PURCHASE' | 'OPERATING';
+    keyword?: string;
     submittedById?: string;
     startDate?: Date;
     endDate?: Date;
@@ -330,6 +333,9 @@ export class PrismaReimbursementRepository implements ReimbursementRepository {
   }): Promise<{ list: Reimbursement[]; total: number }> {
     const {
       status,
+      statuses,
+      sceneType,
+      keyword,
       submittedById,
       startDate,
       endDate,
@@ -338,8 +344,40 @@ export class PrismaReimbursementRepository implements ReimbursementRepository {
     } = params;
 
     const where: any = {};
-    if (status) where.status = status;
+    if (statuses && statuses.length > 0) {
+      where.status = { in: statuses };
+    } else if (status) {
+      where.status = status;
+    }
     if (submittedById) where.submittedById = submittedById;
+    if (sceneType === 'OFFLINE') {
+      where.purchaseLists = { some: { kind: 'OFFLINE_REIMBURSEMENT' } };
+    } else if (sceneType === 'PURCHASE') {
+      where.purchaseLists = {
+        some: { kind: { not: 'OFFLINE_REIMBURSEMENT' } },
+      };
+    } else if (sceneType === 'OPERATING') {
+      where.purchaseLists = { none: {} };
+    }
+    const kw = keyword?.trim();
+    if (kw) {
+      where.OR = [
+        { claimNumber: { contains: kw, mode: 'insensitive' } },
+        { notes: { contains: kw, mode: 'insensitive' } },
+        { submittedBy: { nickname: { contains: kw, mode: 'insensitive' } } },
+        {
+          purchaseLists: {
+            some: {
+              items: {
+                some: {
+                  ingredientName: { contains: kw, mode: 'insensitive' },
+                },
+              },
+            },
+          },
+        },
+      ];
+    }
     if (startDate || endDate) {
       where.submittedAt = {};
       if (startDate) where.submittedAt.gte = startDate;

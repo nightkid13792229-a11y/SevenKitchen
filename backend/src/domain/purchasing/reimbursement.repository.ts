@@ -47,6 +47,9 @@ export interface ReimbursementRepository {
    */
   findMany(params: {
     status?: ReimbursementStatus;
+    statuses?: ReimbursementStatus[];
+    sceneType?: 'OFFLINE' | 'PURCHASE' | 'OPERATING';
+    keyword?: string;
     submittedById?: string;
     startDate?: Date;
     endDate?: Date;

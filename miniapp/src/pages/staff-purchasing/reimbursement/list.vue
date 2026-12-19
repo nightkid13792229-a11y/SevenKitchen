@@ -32,6 +32,31 @@
       </view>
     </view>
 
+    <!-- 搜索与类型筛选 -->
+    <view class="filter-bar">
+      <view class="search-box">
+        <input
+          v-model="searchKeyword"
+          class="search-input"
+          placeholder="搜单号 / 提交人 / 商品"
+          confirm-type="search"
+          @confirm="onSearchConfirm"
+        />
+        <text v-if="searchKeyword" class="search-clear" @tap="clearSearch">×</text>
+      </view>
+      <view class="scene-tabs">
+        <view
+          v-for="tab in sceneTabs"
+          :key="tab.value"
+          class="scene-tab"
+          :class="{ active: currentSceneType === tab.value }"
+          @tap="onSceneTypeChange(tab.value)"
+        >
+          <text>{{ tab.label }}</text>
+        </view>
+      </view>
+    </view>
+
     <!-- 报销单列表 -->
     <view class="reimbursement-list">
       <view v-if="loading" class="loading-state">
@@ -70,14 +95,6 @@
                 :label="getStatusText(item.status)"
                 :tone="getStatusTone(item.status)"
               />
-              <!-- 删除按钮（仅可删除状态显示） -->
-              <view
-                v-if="canDelete(item)"
-                class="delete-btn"
-                @tap.stop="confirmDelete(item)()"
-              >
-                <text class="delete-icon">🗑️</text>
-              </view>
             </view>
           </view>
 
@@ -134,7 +151,7 @@ import { onShow } from '@dcloudio/uni-app';
 import StaffStatusBadge from '../../../components/staff/StaffStatusBadge.vue';
 import StaffEmptyState from '../../../components/staff/StaffEmptyState.vue';
 import StaffBottomBar from '../../../components/staff/StaffBottomBar.vue';
-import { getMyReimbursements, deleteReimbursement } from '../api/purchasing';
+import { getMyReimbursements } from '../api/purchasing';
 import { summarizeReimbursementCustomFees } from '../constants/reimbursement';
 import { getStoredUser } from '../../../utils/account';
 
@@ -153,17 +170,26 @@ const adminScopeTabs: Array<{ label: string; value: AdminScope }> = [
 const currentScope = ref<AdminScope>(isAdmin.value ? 'PENDING_ALL' : 'MINE');
 const pendingCount = ref(0);
 
-// 状态筛选标签
+// 状态筛选标签（合并已驳回与需重提，与电脑端保持一致）
 const statusTabs = [
   { label: '全部', value: '' },
   { label: '待审核', value: 'PENDING_REVIEW' },
   { label: '已报销', value: 'REIMBURSED' },
-  { label: '已驳回', value: 'REJECTED' },
-  { label: '需重提', value: 'REQUIRES_RESUBMIT' },
+  { label: '已驳回', value: 'REJECTED_ALL' },
+];
+
+type SceneFilter = '' | 'OFFLINE' | 'PURCHASE' | 'OPERATING';
+const sceneTabs: Array<{ label: string; value: SceneFilter }> = [
+  { label: '全部类型', value: '' },
+  { label: '线下现买', value: 'OFFLINE' },
+  { label: '网购采购', value: 'PURCHASE' },
+  { label: '经营费用', value: 'OPERATING' },
 ];
 
 // 状态管理
 const currentStatus = ref('');
+const currentSceneType = ref<SceneFilter>('');
+const searchKeyword = ref('');
 const reimbursements = ref<any[]>([]);
 const loading = ref(false);
 const currentPage = ref(1);
@@ -211,6 +237,14 @@ const loadReimbursements = async (refresh = false) => {
       params.status = currentStatus.value;
     }
 
+    if (currentSceneType.value) {
+      params.sceneType = currentSceneType.value;
+    }
+
+    if (searchKeyword.value.trim()) {
+      params.keyword = searchKeyword.value.trim();
+    }
+
     const res: any = await getMyReimbursements(params);
 
     if (res.code === 0) {
@@ -252,6 +286,20 @@ const onStatusChange = (status: string) => {
 const onScopeChange = (scope: AdminScope) => {
   currentScope.value = scope;
   currentStatus.value = '';
+  loadReimbursements(true);
+};
+
+const onSceneTypeChange = (sceneType: SceneFilter) => {
+  currentSceneType.value = sceneType;
+  loadReimbursements(true);
+};
+
+const onSearchConfirm = () => {
+  loadReimbursements(true);
+};
+
+const clearSearch = () => {
+  searchKeyword.value = '';
   loadReimbursements(true);
 };
 
@@ -362,50 +410,6 @@ const getExpenseSummary = (item: any) => {
 
   return parts.join('、');
 };
-
-// 判断是否可以删除（只有待审核、已驳回、需重新提交状态可以删除）
-const canDelete = (item: any) => {
-  return ['PENDING_REVIEW', 'REJECTED', 'REQUIRES_RESUBMIT'].includes(item.status);
-};
-
-// 删除报销单
-const confirmDelete = (item: any) => {
-  // 阻止冒泡，避免触发查看详情
-  return () => {
-    uni.showModal({
-      title: '确认删除',
-      content: '确认删除该报销单？',
-      success: async (res) => {
-        if (res.confirm) {
-          try {
-            const response: any = await deleteReimbursement(item.id);
-
-            if (response.code === 0) {
-              uni.showToast({
-                title: '删除成功',
-                icon: 'success',
-              });
-
-              // 刷新列表
-              loadReimbursements(true);
-            } else {
-              uni.showToast({
-                title: response.message || '删除失败',
-                icon: 'none',
-              });
-            }
-          } catch (error: any) {
-            console.error('删除报销单失败', error);
-            uni.showToast({
-              title: error.message || '删除失败',
-              icon: 'none',
-            });
-          }
-        }
-      },
-    });
-  };
-};
 </script>
 
 <style scoped lang="scss">
@@ -453,10 +457,63 @@ const confirmDelete = (item: any) => {
 .status-tabs {
   display: flex;
   background-color: #fbfcf7;
-  margin: 0 32rpx 24rpx;
+  margin: 0 32rpx 16rpx;
   border-radius: 16rpx;
   overflow: hidden;
   padding: 8rpx;
+}
+
+.filter-bar {
+  margin: 0 32rpx 20rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  background-color: #eef2e4;
+  border-radius: 12rpx;
+  padding: 0 20rpx;
+  height: 70rpx;
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 25rpx;
+  color: #26261f;
+}
+
+.search-clear {
+  font-size: 32rpx;
+  color: #6b6653;
+  padding: 4rpx 8rpx;
+}
+
+.scene-tabs {
+  display: flex;
+  gap: 10rpx;
+}
+
+.scene-tab {
+  flex: 1;
+  height: 56rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10rpx;
+  background-color: #eef2e4;
+  color: #26261f;
+  font-size: 22rpx;
+  font-weight: 600;
+
+  &.active {
+    background-color: #1e3a2f;
+    color: #f3eddd;
+  }
 }
 
 .scope-tabs {

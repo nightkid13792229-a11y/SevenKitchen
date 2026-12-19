@@ -18,6 +18,9 @@ const previewSource = readPage('staff-purchasing/preview.vue');
 const reimbursementListSource = readPage('staff-purchasing/reimbursement/list.vue');
 const reimbursementDetailSource = readPage('staff-purchasing/reimbursement/detail.vue');
 const reimbursementSubmitSource = readPage('staff-purchasing/reimbursement/submit.vue');
+const reimbursementOfflineSource = readPage('staff-purchasing/reimbursement/offline.vue');
+const reimbursementPurchaseSource = readPage('staff-purchasing/reimbursement/purchase.vue');
+const reimbursementOperatingSource = readPage('staff-purchasing/reimbursement/operating.vue');
 const reimbursementConstantsSource = readPage('staff-purchasing/constants/reimbursement.ts');
 const purchasingApiSource = readPage('staff-purchasing/api/purchasing.ts');
 
@@ -194,60 +197,82 @@ describe('staff reimbursement detail guardrails', () => {
 });
 
 describe('staff reimbursement employee flow', () => {
-  it('uses two employee-facing reimbursement types without a separate multi-list entry', () => {
+  it('uses unified direct-tap hub entries without a separate multi-list entry', () => {
+    expect(reimbursementSubmitSource).toContain('线下现买报销');
     expect(reimbursementSubmitSource).toContain('采购报销');
     expect(reimbursementSubmitSource).toContain('经营费用报销');
-    expect(reimbursementSubmitSource).toContain('flowType');
+    expect(reimbursementSubmitSource).toContain("uni.navigateTo({ url: '/pages/staff-purchasing/reimbursement/offline' })");
+    expect(reimbursementSubmitSource).toContain("uni.navigateTo({ url: '/pages/staff-purchasing/reimbursement/purchase' })");
+    expect(reimbursementSubmitSource).toContain("uni.navigateTo({ url: '/pages/staff-purchasing/reimbursement/operating' })");
     expect(reimbursementSubmitSource).not.toContain('多张采购清单合并报销');
+    expect(reimbursementSubmitSource).not.toContain('下一步');
   });
 
   it('keeps packaging in purchase reimbursement and out of operating categories', () => {
-    expect(reimbursementSubmitSource).toContain('包材');
-    expect(reimbursementSubmitSource).toContain('包材清单');
+    expect(reimbursementPurchaseSource).toContain('包材');
+    expect(reimbursementPurchaseSource).toContain('包材清单');
     expect(reimbursementConstantsSource).not.toContain("{ value: 'PACKAGING'");
   });
 
-  it('narrows operating categories and sends water/rent/payroll to fixed bills', () => {
+  it('narrows operating categories and notes fixed bills are excluded', () => {
     const expected = ['TOOLS', 'SUNDRIES', 'OTHER'];
     expect(reimbursementCategoryOptions.map((option) => option.value)).toEqual(
       expected,
     );
-    // 水电和房租/工资一样只做历史只读，不能再从新增入口选
     expect(reimbursementConstantsSource).not.toContain("{ value: 'UTILITIES'");
     expect(reimbursementConstantsSource).not.toContain("{ value: 'RENT'");
     expect(reimbursementConstantsSource).not.toContain("{ value: 'PAYROLL'");
-    expect(reimbursementSubmitSource).not.toContain("category: 'UTILITIES'");
-    expect(reimbursementSubmitSource).toContain(
-      '水电、房租、工资、社保、税费请到『财务 → 固定费用』里设',
+    expect(reimbursementOperatingSource).not.toContain("category: 'UTILITIES'");
+    expect(reimbursementOperatingSource).toContain(
+      '房租、水电、工资等固定费用不在此报销',
     );
   });
 
-  it('makes multi-item operating expenses and confirmation explicit', () => {
-    expect(reimbursementSubmitSource).toContain('费用 1');
-    expect(reimbursementSubmitSource).toContain('添加一项费用');
-    expect(reimbursementSubmitSource).toContain('确认提交');
-    expect(reimbursementSubmitSource).toContain('提交成功');
+  it('makes multi-item operating expenses one-page with editable receipts', () => {
+    expect(reimbursementOperatingSource).toContain('费用 {{ index + 1 }}');
+    expect(reimbursementOperatingSource).toContain('添加一项费用');
+    expect(reimbursementOperatingSource).toContain('提交报销');
+    expect(reimbursementOperatingSource).toContain('提交成功');
+    expect(reimbursementOperatingSource).not.toContain('重新提交时凭证不能在此修改');
   });
 
-  it('locks receipt changes while resubmitting so they use receipt management', () => {
-    expect(reimbursementSubmitSource).toContain(
-      'v-if="!resubmitId"\n            class="delete-photo"',
-    );
-    expect(reimbursementSubmitSource).toContain(
-      'v-if="!resubmitId" class="upload-tile"',
-    );
-    expect(reimbursementSubmitSource).toContain('重新提交时凭证不能在此修改');
+  it('keeps offline item entry grams-only without unit-price mode and supports direct net content', () => {
+    expect(reimbursementOfflineSource).not.toContain('改按单价填');
+    expect(reimbursementOfflineSource).not.toContain('公斤(kg)');
+    expect(reimbursementOfflineSource).toContain('formatOfflineSkuSpec');
+    expect(reimbursementOfflineSource).toContain('directNetContent');
+    expect(reimbursementOfflineSource).toContain('keyboardheightchange');
+  });
+
+  it('merges rejected and requires-resubmit tabs and removes list delete icons', () => {
+    expect(reimbursementListSource).toContain("value: 'REJECTED_ALL'");
+    expect(reimbursementListSource).not.toContain('confirmDelete');
+    expect(reimbursementListSource).toContain('onSceneTypeChange');
+  });
+
+  it('allows receipt changes on resubmit for purchase and operating pages', () => {
+    expect(reimbursementPurchaseSource).not.toContain('重新提交时凭证不能在此修改');
+    expect(reimbursementPurchaseSource).toContain('确认重新提交');
+    expect(reimbursementOperatingSource).toContain('重新提交 · ¥');
   });
 
   it('does not ask employees for finance allocation fields or expose debug URLs', () => {
-    expect(reimbursementSubmitSource).not.toContain('debug-url');
-    expect(reimbursementSubmitSource).not.toContain('归属月份');
-    expect(reimbursementSubmitSource).not.toContain('均摊周期');
-    expect(reimbursementSubmitSource).not.toContain('是否均摊');
+    [
+      reimbursementSubmitSource,
+      reimbursementOfflineSource,
+      reimbursementPurchaseSource,
+      reimbursementOperatingSource,
+    ].forEach((source) => {
+      expect(source).not.toContain('debug-url');
+      expect(source).not.toContain('归属月份');
+      expect(source).not.toContain('均摊周期');
+      expect(source).not.toContain('是否均摊');
+    });
   });
 
   it('supports direct reimbursement from a completed purchase list', () => {
     expect(reimbursementSubmitSource).toContain('purchaseListId');
+    expect(reimbursementPurchaseSource).toContain('purchaseListId');
     expect(detailSource).toContain('goToReimbursementAfterCompletion');
   });
 });

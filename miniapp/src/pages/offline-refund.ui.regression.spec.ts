@@ -38,7 +38,7 @@ const reimbursementConstantsSource = readPage(
   'staff-purchasing/constants/reimbursement.ts',
 )
 const reimbursementSubmitSource = readPage(
-  'staff-purchasing/reimbursement/submit.vue',
+  'staff-purchasing/reimbursement/operating.vue',
 )
 
 describe('订单详情 · 登记线下退款', () => {
@@ -208,11 +208,11 @@ describe('报销 · 自定义费用收窄', () => {
     )
   })
 
-  it('默认费用项是工具，并提示水电房租工资去固定费用', () => {
+  it('默认费用项是工具，并提示房租水电工资不在此报销', () => {
     expect(reimbursementSubmitSource).toContain("category: 'TOOLS'")
     expect(reimbursementSubmitSource).not.toContain("category: 'UTILITIES'")
     expect(reimbursementSubmitSource).toContain(
-      '水电、房租、工资、社保、税费请到『财务 → 固定费用』里设',
+      '房租、水电、工资等固定费用不在此报销',
     )
   })
 })

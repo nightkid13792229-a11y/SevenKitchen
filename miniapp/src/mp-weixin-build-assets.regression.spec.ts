@@ -166,6 +166,9 @@ describe('mp-weixin build asset regressions', () => {
       'src/pages/staff-purchasing/reimbursement/detail.vue',
       'src/pages/staff-purchasing/reimbursement/list.vue',
       'src/pages/staff-purchasing/reimbursement/submit.vue',
+      'src/pages/staff-purchasing/reimbursement/offline.vue',
+      'src/pages/staff-purchasing/reimbursement/purchase.vue',
+      'src/pages/staff-purchasing/reimbursement/operating.vue',
     ].map(readSource)
     const staffProductionPages = [
       'src/pages/staff-production/index.vue',

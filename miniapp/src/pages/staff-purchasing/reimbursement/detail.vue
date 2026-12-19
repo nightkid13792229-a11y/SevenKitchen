@@ -38,11 +38,11 @@
         </view>
 
         <view class="summary-grid">
-          <view class="summary-cell">
+          <view v-if="isOnlinePurchase" class="summary-cell">
             <text class="cell-label">凭证金额</text>
             <text class="cell-value">{{ voucherAmountText }}</text>
           </view>
-          <view class="summary-cell">
+          <view v-if="isOnlinePurchase" class="summary-cell">
             <text class="cell-label">差额</text>
             <text class="cell-value" :class="differenceClass">{{ differenceText }}</text>
           </view>
@@ -88,7 +88,7 @@
           <text class="section-title">金额构成</text>
         </view>
         <view class="breakdown">
-          <view class="breakdown-row">
+          <view v-if="!isOperating" class="breakdown-row">
             <text class="breakdown-label">采购 {{ auditPurchaseRecords.length }} 条</text>
             <text class="breakdown-value">¥{{ purchaseRecordsTotal }}</text>
           </view>
@@ -116,82 +116,8 @@
         <text v-if="breakdownMismatchText" class="breakdown-hint">{{ breakdownMismatchText }}</text>
       </view>
 
-      <!-- ④ 付款凭证（审核员自己的证据，前置） -->
-      <view class="section">
-        <view class="section-header">
-          <text class="section-title">报销转账凭证</text>
-          <text class="section-hint">{{ proofPhotos.length }} 张</text>
-        </view>
-
-        <view v-if="proofPhotos.length > 0" class="photos-grid">
-          <view
-            v-for="(url, index) in proofPhotos"
-            :key="`proof-${index}`"
-            class="photo-item"
-            @tap="previewPaymentProof(url)"
-          >
-            <image :src="url" mode="aspectFill" />
-          </view>
-        </view>
-
-        <view v-else class="empty-block">
-          <text class="empty-text">还没有上传报销转账凭证</text>
-          <text v-if="canReview" class="empty-sub">付款后把转账截图传上来，再点「审核通过」才算完成</text>
-        </view>
-
-        <view v-if="canManageProof" class="inline-actions">
-          <button
-            class="ghost-btn"
-            :loading="uploading"
-            :disabled="uploading"
-            @tap="uploadProof"
-          >
-            {{ proofPhotos.length > 0 ? '继续添加' : '上传报销转账凭证' }}
-          </button>
-          <button
-            v-if="proofPhotos.length > 0"
-            class="ghost-btn danger"
-            :disabled="uploading"
-            @tap="clearProof"
-          >
-            清空
-          </button>
-        </view>
-      </view>
-
-      <!-- ⑤ 采购付款凭证（员工付给商家的发票 / 订单截图） -->
-      <view v-if="receiptPhotos.length > 0" class="section">
-        <view class="section-header">
-          <text class="section-title">采购付款凭证</text>
-          <text class="section-hint">{{ receiptPhotos.length }} 张</text>
-        </view>
-        <view class="photos-grid">
-          <view
-            v-for="(photo, index) in receiptPhotos"
-            :key="`receipt-${index}`"
-            class="photo-item-wrapper"
-          >
-            <view class="photo-item" @tap="previewReceipt(photo)">
-              <image :src="photo.url" mode="aspectFill" />
-            </view>
-            <view
-              v-if="canEditReceipts && photo.removableIndex >= 0"
-              class="delete-btn"
-              @tap.stop="removeReceiptPhoto(photo.removableIndex)"
-            >
-              <text>×</text>
-            </view>
-          </view>
-        </view>
-        <view v-if="canEditReceipts" class="inline-actions">
-          <button class="ghost-btn" :disabled="uploadingReceipts" @tap="appendReceiptPhotos">
-            补充发票 / 截图
-          </button>
-        </view>
-      </view>
-
-      <!-- ⑥ 采购明细 -->
-      <view class="section">
+      <!-- ④ 采购明细（经营费用报销不展示） -->
+      <view v-if="!isOperating" class="section">
         <view class="section-header">
           <text class="section-title">采购明细</text>
           <text class="section-hint">{{ auditPurchaseRecords.length }} 条 · ¥{{ purchaseRecordsTotal }}</text>
@@ -223,7 +149,7 @@
               <text class="meta-chip">{{ record.purchaseChannelName || record.purchaseChannel || '未填渠道' }}</text>
               <text class="meta-chip">{{ formatShortDate(record.purchasedAt) }}</text>
               <text v-if="record.productModel" class="meta-chip">{{ record.productModel }}</text>
-              <text v-if="isManualRecord(record)" class="meta-chip warn">无订单截图</text>
+              <text v-if="isOnlinePurchase && isManualRecord(record)" class="meta-chip warn">无订单截图</text>
               <text
                 v-if="recordPriceTag(record)"
                 class="meta-chip"
@@ -304,6 +230,88 @@
               />
             </view>
           </view>
+        </view>
+      </view>
+
+      <!-- ⑤ 采购付款凭证（可编辑时即使删光 0 张也保留上传入口） -->
+      <view v-if="receiptPhotos.length > 0 || canEditReceipts" class="section">
+        <view class="section-header">
+          <text class="section-title">采购付款凭证</text>
+          <text class="section-hint">{{ receiptPhotos.length }} 张</text>
+        </view>
+        <view v-if="receiptPhotos.length > 0" class="photos-grid">
+          <view
+            v-for="(photo, index) in receiptPhotos"
+            :key="`receipt-${index}`"
+            class="photo-item-wrapper"
+          >
+            <view class="photo-item" @tap="previewReceipt(photo)">
+              <image :src="photo.url" mode="aspectFill" />
+            </view>
+            <view
+              v-if="canEditReceipts && photo.removableIndex >= 0"
+              class="delete-btn"
+              @tap.stop="removeReceiptPhoto(photo.removableIndex)"
+            >
+              <text>×</text>
+            </view>
+          </view>
+        </view>
+        <view v-else class="empty-block">
+          <text class="empty-text">暂无采购付款凭证</text>
+        </view>
+        <view v-if="canEditReceipts" class="inline-actions">
+          <button class="ghost-btn" :disabled="uploadingReceipts" @tap="appendReceiptPhotos">
+            {{ receiptPhotos.length > 0 ? '补充发票 / 截图' : '上传凭证' }}
+          </button>
+        </view>
+      </view>
+
+      <!-- ⑥ 报销转账凭证（紧贴底部审核按钮，顺应看明细→看图→转账→审核顺序） -->
+      <view class="section">
+        <view class="section-header">
+          <text class="section-title">报销转账凭证</text>
+          <text class="section-hint">{{ proofPhotos.length }} 张</text>
+        </view>
+
+        <view v-if="proofPhotos.length > 0" class="photos-grid">
+          <view
+            v-for="(url, index) in proofPhotos"
+            :key="`proof-${index}`"
+            class="photo-item"
+            @tap="previewPaymentProof(url)"
+          >
+            <image :src="url" mode="aspectFill" />
+          </view>
+        </view>
+
+        <view v-else class="empty-block">
+          <template v-if="canReview && isSelfReview">
+            <text class="empty-text">本人提单，无需上传转账凭证</text>
+          </template>
+          <template v-else>
+            <text class="empty-text">还没有上传报销转账凭证</text>
+            <text v-if="canReview" class="empty-sub">付款后把转账截图传上来，再点「审核通过」才算完成</text>
+          </template>
+        </view>
+
+        <view v-if="canManageProof" class="inline-actions">
+          <button
+            class="ghost-btn"
+            :loading="uploading"
+            :disabled="uploading"
+            @tap="uploadProof"
+          >
+            {{ proofPhotos.length > 0 ? '继续添加' : '上传报销转账凭证' }}
+          </button>
+          <button
+            v-if="proofPhotos.length > 0"
+            class="ghost-btn danger"
+            :disabled="uploading"
+            @tap="clearProof"
+          >
+            清空
+          </button>
         </view>
       </view>
 
@@ -484,8 +492,9 @@
       <view class="sheet" @tap.stop>
         <text class="sheet-title">撤销审核？</text>
         <text class="sheet-sub">
-          单据会回到待审核；{{ revertedPriceChangeCount }} 项已生效的价格会回退成变更前，
-          员工也能看到这次撤销。
+          单据会回到待审核；{{ revertedPriceChangeCount }} 项已生效的价格会回退成变更前{{
+            isOfflineDirect ? '，已同步入库的库存也会一并冲红退回（入库后已盘点的项会跳过并提醒）' : ''
+          }}。
         </text>
 
         <textarea
@@ -609,6 +618,7 @@ import {
 } from '../api/purchasing';
 import { formatStaffQuantity } from '../../../utils/staff-quantity';
 import { formatReimbursementCustomFeeTitle } from '../constants/reimbursement';
+import { writeOfflineDraft } from './offline-draft';
 
 const REVERT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -683,8 +693,8 @@ const canRevert = computed(() => {
   return Number.isFinite(elapsed) && elapsed >= 0 && elapsed <= REVERT_WINDOW_MS;
 });
 
-const canResubmit = computed(() =>
-  ['REJECTED', 'REQUIRES_RESUBMIT'].includes(status.value),
+const canResubmit = computed(
+  () => isOwner.value && ['REJECTED', 'REQUIRES_RESUBMIT'].includes(status.value),
 );
 
 const canWithdraw = computed(() => {
@@ -1453,10 +1463,15 @@ const manualRecordCount = computed(
   () => auditPurchaseRecords.value.filter((record: any) => isManualRecord(record)).length,
 );
 
+const isOperating = computed(
+  () => !isOfflineDirect.value && (reimbursement.value?.purchaseLists?.length || 0) === 0,
+);
+const isOnlinePurchase = computed(() => !isOfflineDirect.value && !isOperating.value);
+
 const summaryAlerts = computed<Array<{ tone: string; text: string }>>(() => {
   const alerts: Array<{ tone: string; text: string }> = [];
 
-  if (isPending.value && isAdmin.value && !hasPaymentProof.value) {
+  if (isPending.value && isAdmin.value && !hasPaymentProof.value && !isSelfReview.value) {
     alerts.push({ tone: 'warn', text: '还没有付款凭证，暂不能审核通过' });
   }
 
@@ -1480,7 +1495,7 @@ const summaryAlerts = computed<Array<{ tone: string; text: string }>>(() => {
     });
   }
 
-  if (manualRecordCount.value > 0) {
+  if (isOnlinePurchase.value && manualRecordCount.value > 0) {
     alerts.push({
       tone: 'info',
       text: `${manualRecordCount.value} 条记录没有订单截图（手填或旧记录），请核对支付凭证/转账记录`,
@@ -1488,12 +1503,12 @@ const summaryAlerts = computed<Array<{ tone: string; text: string }>>(() => {
   }
 
   const voucherAmount = reimbursement.value?.voucherAmount;
-  if (voucherAmount === null || voucherAmount === undefined) {
+  if (isOnlinePurchase.value && (voucherAmount === null || voucherAmount === undefined)) {
     alerts.push({ tone: 'info', text: '没有填凭证金额，差额没法自动核对' });
   }
 
   const differenceAmount = Number(reimbursement.value?.differenceAmount || 0);
-  if (differenceAmount > 0.01) {
+  if (isOnlinePurchase.value && differenceAmount > 0.01) {
     alerts.push({ tone: 'info', text: `凭证比报销多 ¥${money(differenceAmount)}` });
   }
 
@@ -1726,7 +1741,11 @@ const submitReject = async () => {
     }
     closeSheet();
     uni.showToast({ title: '已驳回', icon: 'success' });
-    await loadDetail();
+    if (getCurrentPages().length > 1) {
+      setTimeout(() => uni.navigateBack(), 700);
+    } else {
+      await loadDetail();
+    }
   } catch (error: any) {
     uni.showToast({ title: error?.message || '驳回失败', icon: 'none' });
   } finally {
@@ -1824,7 +1843,11 @@ const submitApprove = async () => {
         ? `已通过并入库${selectedInboundCount.value}项`
         : '已通过';
     uni.showToast({ title: toastTitle, icon: 'success' });
-    await loadDetail();
+    if (getCurrentPages().length > 1) {
+      setTimeout(() => uni.navigateBack(), 700);
+    } else {
+      await loadDetail();
+    }
   } catch (error: any) {
     uni.showToast({ title: error?.message || '审核失败', icon: 'none' });
   } finally {
@@ -1967,9 +1990,15 @@ const removeReceiptPhoto = (index: number) => {
 const withdrawReimbursement = () => {
   if (!canWithdraw.value || withdrawing.value) return;
 
+  const content = isOfflineDirect.value
+    ? '撤回后这张报销单会删除，已填的商品明细会自动存回「线下现买」草稿，方便您修改后再提交。'
+    : isOperating.value
+      ? '撤回后这张报销单会删除，您可以重新填写提交。'
+      : '撤回后这张报销单会删除，采购清单解锁，可以改完采购记录再重新提交。';
+
   uni.showModal({
     title: '撤回报销？',
-    content: '撤回后这张报销单会删除，采购清单解锁，可以改完采购记录再重新提交。',
+    content,
     confirmText: '撤回',
     confirmColor: '#a8402f',
     success: async (res) => {
@@ -1977,11 +2006,53 @@ const withdrawReimbursement = () => {
 
       withdrawing.value = true;
       try {
+        const snapshot = reimbursement.value;
         const result: any = await deleteReimbursementApi(reimbursementId.value);
         if (result.code !== 0) {
           throw new Error(result.message || '撤回失败');
         }
-        uni.showToast({ title: '已撤回', icon: 'success' });
+        if (isOfflineDirect.value && snapshot?.offlineInboundSummary) {
+          const summary = snapshot.offlineInboundSummary;
+          const draftItems = (summary.items || []).map((it: any, idx: number) => {
+            const baseUnit = String(it.baseUnit || 'G').toUpperCase();
+            const purchaseUnitLower = String(it.purchaseUnit || '').toLowerCase();
+            const isDirect =
+              !it.procurementSkuId &&
+              (baseUnit === 'ML' || baseUnit === 'G') &&
+              (purchaseUnitLower === 'ml' || purchaseUnitLower === 'g');
+            const isWeight = !isDirect && baseUnit === 'G' && purchaseUnitLower === 'kg';
+            return {
+              localId: `wd-${idx}-${it.recordId}`,
+              ingredientId: it.ingredientId,
+              ingredientName: it.ingredientName,
+              ingredientType: 'FOOD',
+              baseUnit,
+              procurementSkuId: it.procurementSkuId || null,
+              procurementSkuName: it.procurementSkuName || null,
+              isWeight,
+              directNetContent: isDirect,
+              quantity: isWeight || isDirect ? Number(it.baseQuantity) : Number(it.quantity),
+              unit: isWeight ? 'g' : isDirect ? (baseUnit === 'ML' ? 'ml' : 'g') : it.purchaseUnit || '件',
+              actualCost: Number(it.actualCost),
+              baseQuantity: Number(it.baseQuantity),
+            };
+          });
+          writeOfflineDraft({
+            channelCode: summary.channelCode || '农贸市场',
+            date: summary.purchaseDate || undefined,
+            items: draftItems,
+            receipts: (snapshot.receiptUrls || []).map((url: string, idx: number) => ({
+              url,
+              key: '',
+              hash: Array.isArray(snapshot.receiptHashes) ? snapshot.receiptHashes[idx] : undefined,
+            })),
+            notes: snapshot.notes || '',
+          });
+        }
+        uni.showToast({
+          title: isOfflineDirect.value ? '已撤回并存回草稿' : '已撤回',
+          icon: 'success',
+        });
         uni.navigateBack();
       } catch (error: any) {
         withdrawing.value = false;
@@ -1994,22 +2065,18 @@ const withdrawReimbursement = () => {
 const resubmit = () => {
   if (isOfflineDirect.value) {
     uni.navigateTo({
-      url: `/pages/staff-purchasing/reimbursement/submit?resubmitId=${reimbursementId.value}&mode=offline`,
+      url: `/pages/staff-purchasing/reimbursement/offline?resubmitId=${reimbursementId.value}`,
     });
     return;
   }
-  uni.showModal({
-    title: '重新提交',
-    content: '重新提交需要重新确认采购清单和发票照片',
-    confirmText: '继续',
-    cancelText: '取消',
-    success: (res) => {
-      if (res.confirm) {
-        uni.navigateTo({
-          url: `/pages/staff-purchasing/reimbursement/submit?resubmitId=${reimbursementId.value}`,
-        });
-      }
-    },
+  if (isOperating.value) {
+    uni.navigateTo({
+      url: `/pages/staff-purchasing/reimbursement/operating?resubmitId=${reimbursementId.value}`,
+    });
+    return;
+  }
+  uni.navigateTo({
+    url: `/pages/staff-purchasing/reimbursement/purchase?resubmitId=${reimbursementId.value}`,
   });
 };
 </script>

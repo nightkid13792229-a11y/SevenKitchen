@@ -2315,7 +2315,7 @@ const dismissItemCovered = (item: any) => {
 
 const goToReimbursementAfterCompletion = () => {
   uni.navigateTo({
-    url: `/pages/staff-purchasing/reimbursement/submit?purchaseListId=${purchaseListId.value}`,
+    url: `/pages/staff-purchasing/reimbursement/purchase?purchaseListId=${purchaseListId.value}`,
   });
 };
 

@@ -242,12 +242,22 @@ describe('staff reimbursement employee flow', () => {
     expect(reimbursementOfflineSource).toContain('formatOfflineSkuSpec');
     expect(reimbursementOfflineSource).toContain('directNetContent');
     expect(reimbursementOfflineSource).toContain('keyboardheightchange');
+    expect(reimbursementOfflineSource).toContain('packagedSkus');
+    expect(reimbursementOfflineSource).toContain('fallbackRatio');
   });
 
-  it('merges rejected and requires-resubmit tabs and removes list delete icons', () => {
+  it('merges rejected and requires-resubmit tabs, removes list delete icons, and supports search button + debounce', () => {
     expect(reimbursementListSource).toContain("value: 'REJECTED_ALL'");
     expect(reimbursementListSource).not.toContain('confirmDelete');
     expect(reimbursementListSource).toContain('onSceneTypeChange');
+    expect(reimbursementListSource).toContain('onSearchInput');
+    expect(reimbursementListSource).toContain('search-btn');
+  });
+
+  it('guards against overwriting existing offline draft on withdrawal and restores voucherAmount on purchase resubmit', () => {
+    expect(reimbursementDetailSource).toContain('readOfflineDraft');
+    expect(reimbursementPurchaseSource).toContain('hydratingExisting');
+    expect(reimbursementPurchaseSource).toContain('data.voucherAmount');
   });
 
   it('allows receipt changes on resubmit for purchase and operating pages', () => {

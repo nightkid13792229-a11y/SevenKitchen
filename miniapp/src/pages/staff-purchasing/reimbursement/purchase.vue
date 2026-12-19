@@ -231,7 +231,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { onLoad } from '@dcloudio/uni-app';
 import {
   deleteReceiptPhoto,
@@ -270,6 +270,7 @@ const platformPackagingFee = ref('');
 const shippingTouched = ref(false);
 const packagingTouched = ref(false);
 const restoredFromDraft = ref(false);
+const hydratingExisting = ref(false);
 const voucherInput = ref('');
 const voucherTouched = ref(false);
 
@@ -426,10 +427,12 @@ const loadOrderImports = async () => {
 watch(
   () => selectedListIds.value.join(','),
   () => {
-    voucherTouched.value = false;
-    voucherInput.value = '';
-    shippingTouched.value = false;
-    packagingTouched.value = false;
+    if (!hydratingExisting.value) {
+      voucherTouched.value = false;
+      voucherInput.value = '';
+      shippingTouched.value = false;
+      packagingTouched.value = false;
+    }
     void loadOrderImports();
   },
 );
@@ -635,6 +638,7 @@ const submitClaim = async () => {
 
 const loadExisting = async (id: string) => {
   uni.setNavigationBarTitle({ title: '修改采购报销' });
+  hydratingExisting.value = true;
   try {
     uni.showLoading({ title: '加载中...' });
     const res: any = await getReimbursementDetail(id);
@@ -646,13 +650,23 @@ const loadExisting = async (id: string) => {
     selectedListIds.value = existingLists.map((list: any) => list.id);
     platformShippingFee.value = data.platformShippingFee?.toString() || '';
     platformPackagingFee.value = data.platformPackagingFee?.toString() || '';
+    if (
+      data.voucherAmount !== null &&
+      data.voucherAmount !== undefined &&
+      Number.isFinite(Number(data.voucherAmount))
+    ) {
+      voucherTouched.value = true;
+      voucherInput.value = Number(data.voucherAmount).toFixed(2);
+    }
     receiptUrls.value = Array.isArray(data.receiptUrls)
       ? data.receiptUrls.map((url: string, idx: number) => ({ url, key: `existing_${idx}` }))
       : [];
     await loadCompletedPurchaseLists(existingLists);
+    await nextTick();
   } catch (e: any) {
     uni.showToast({ title: e?.message || '加载失败', icon: 'none' });
   } finally {
+    hydratingExisting.value = false;
     uni.hideLoading();
   }
 };

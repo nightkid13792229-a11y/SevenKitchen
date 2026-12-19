@@ -34,15 +34,21 @@
 
     <!-- 搜索与类型筛选 -->
     <view class="filter-bar">
-      <view class="search-box">
-        <input
-          v-model="searchKeyword"
-          class="search-input"
-          placeholder="搜单号 / 提交人 / 商品"
-          confirm-type="search"
-          @confirm="onSearchConfirm"
-        />
-        <text v-if="searchKeyword" class="search-clear" @tap="clearSearch">×</text>
+      <view class="search-row">
+        <view class="search-box">
+          <input
+            v-model="searchKeyword"
+            class="search-input"
+            placeholder="搜单号 / 提交人 / 商品"
+            confirm-type="search"
+            @input="onSearchInput"
+            @confirm="onSearchConfirm"
+          />
+          <text v-if="searchKeyword" class="search-clear" @tap="clearSearch">×</text>
+        </view>
+        <view class="search-btn" @tap="onSearchConfirm">
+          <text>搜索</text>
+        </view>
       </view>
       <view class="scene-tabs">
         <view
@@ -294,11 +300,28 @@ const onSceneTypeChange = (sceneType: SceneFilter) => {
   loadReimbursements(true);
 };
 
+let searchTimer: any = null;
+const onSearchInput = () => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    searchTimer = null;
+    loadReimbursements(true);
+  }, 350);
+};
+
 const onSearchConfirm = () => {
+  if (searchTimer) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
   loadReimbursements(true);
 };
 
 const clearSearch = () => {
+  if (searchTimer) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
   searchKeyword.value = '';
   loadReimbursements(true);
 };
@@ -470,7 +493,15 @@ const getExpenseSummary = (item: any) => {
   gap: 12rpx;
 }
 
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
 .search-box {
+  flex: 1;
+  min-width: 0;
   position: relative;
   display: flex;
   align-items: center;
@@ -478,6 +509,20 @@ const getExpenseSummary = (item: any) => {
   border-radius: 12rpx;
   padding: 0 20rpx;
   height: 70rpx;
+}
+
+.search-btn {
+  flex-shrink: 0;
+  height: 70rpx;
+  padding: 0 24rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12rpx;
+  background-color: #1e3a2f;
+  color: #f3eddd;
+  font-size: 24rpx;
+  font-weight: 700;
 }
 
 .search-input {

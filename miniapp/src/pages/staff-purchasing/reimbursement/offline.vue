@@ -204,9 +204,9 @@
             <view class="box-head">
               <text class="box-label">选择规格</text>
             </view>
-            <view v-if="draftSkus.length > 0" class="sku-list">
+            <view v-if="packagedSkus.length > 0" class="sku-list">
               <view
-                v-for="sku in draftSkus"
+                v-for="sku in packagedSkus"
                 :key="sku.id"
                 class="sku-chip"
                 :class="{ active: draft.procurementSkuId === sku.id }"
@@ -495,6 +495,13 @@ const nonLooseSkus = computed(() =>
   draftSkus.value.filter((s: any) => String(s.purchaseUnit || '').toLowerCase() !== 'kg'),
 );
 
+const packagedSkus = computed(() =>
+  draft.value.ingredientType === 'FOOD' &&
+  String(draft.value.baseUnit).toUpperCase() === 'G'
+    ? nonLooseSkus.value
+    : draftSkus.value,
+);
+
 const canToggleWeightVsPackaged = computed(
   () =>
     draft.value.ingredientType === 'FOOD' &&
@@ -507,7 +514,7 @@ const canToggleDirectNetContent = computed(() => {
   const base = String(draft.value.baseUnit).toUpperCase();
   if (base !== 'G' && base !== 'ML') return false;
   if (draftMode.value === 'WEIGHT') return false;
-  if (draftSkus.value.length === 0) return false;
+  if (packagedSkus.value.length === 0) return false;
   return true;
 });
 
@@ -616,10 +623,11 @@ const openItemEditor = async (index: number) => {
   if (!row) return;
   editingIndex.value = index;
   keyboardHeight.value = 0;
+  const catalogIng = catalog.value.find((c) => c.id === row.ingredientId);
   draft.value = {
     ingredientId: row.ingredientId,
     ingredientName: row.ingredientName,
-    ingredientType: row.ingredientType,
+    ingredientType: catalogIng?.type || row.ingredientType || 'FOOD',
     baseUnit: row.baseUnit,
     procurementSkuId: row.procurementSkuId,
     procurementSkuName: row.procurementSkuName,
@@ -740,7 +748,7 @@ const toggleDirectNetContent = () => {
   if (draftMode.value === 'DIRECT') {
     draftMode.value = 'PACKAGED';
     const firstSku =
-      draftSkus.value.find((s: any) => s.isDefault) || draftSkus.value[0];
+      packagedSkus.value.find((s: any) => s.isDefault) || packagedSkus.value[0];
     if (firstSku) pickSku(firstSku);
     draft.value.quantityText = '1';
   } else {
@@ -775,8 +783,11 @@ const computeDraft = () => {
       ratio: 1,
     };
   }
-  const sku = draftSkus.value.find((s: any) => s.id === draft.value.procurementSkuId);
-  const ratio = Number(sku?.purchaseToBaseRatio || 1);
+  const sku = packagedSkus.value.find((s: any) => s.id === draft.value.procurementSkuId);
+  const catalogIng = catalog.value.find((c) => c.id === draft.value.ingredientId);
+  const skuRatio = Number(sku?.purchaseToBaseRatio || 0);
+  const fallbackRatio = Number(catalogIng?.purchaseToBaseRatio || 0);
+  const ratio = skuRatio > 0 ? skuRatio : fallbackRatio > 0 ? fallbackRatio : 1;
   return {
     qty: Math.round(qty * 1000) / 1000,
     baseQty: Math.round(qty * ratio * 100) / 100,
@@ -957,6 +968,7 @@ const loadForResubmit = async (id: string) => {
       key: '',
       hash: Array.isArray(detail.receiptHashes) ? detail.receiptHashes[idx] : undefined,
     }));
+    const catalogMap = new Map(catalog.value.map((c) => [c.id, c]));
     items.value = (summary?.items || []).map((it: any, idx: number) => {
       const baseUnit = String(it.baseUnit || 'G').toUpperCase();
       const purchaseUnitLower = String(it.purchaseUnit || '').toLowerCase();
@@ -970,7 +982,7 @@ const loadForResubmit = async (id: string) => {
         localId: `resub-${idx}-${it.recordId}`,
         ingredientId: it.ingredientId,
         ingredientName: it.ingredientName,
-        ingredientType: isDirect && baseUnit === 'ML' ? 'FOOD' : 'FOOD',
+        ingredientType: catalogMap.get(it.ingredientId)?.type || 'FOOD',
         baseUnit,
         procurementSkuId: it.procurementSkuId || null,
         procurementSkuName: it.procurementSkuName || null,

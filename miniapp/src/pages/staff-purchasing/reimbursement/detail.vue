@@ -618,7 +618,7 @@ import {
 } from '../api/purchasing';
 import { formatStaffQuantity } from '../../../utils/staff-quantity';
 import { formatReimbursementCustomFeeTitle } from '../constants/reimbursement';
-import { writeOfflineDraft } from './offline-draft';
+import { readOfflineDraft, writeOfflineDraft } from './offline-draft';
 
 const REVERT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -2037,7 +2037,7 @@ const withdrawReimbursement = () => {
               baseQuantity: Number(it.baseQuantity),
             };
           });
-          writeOfflineDraft({
+          const nextDraft = {
             channelCode: summary.channelCode || '农贸市场',
             date: summary.purchaseDate || undefined,
             items: draftItems,
@@ -2047,7 +2047,33 @@ const withdrawReimbursement = () => {
               hash: Array.isArray(snapshot.receiptHashes) ? snapshot.receiptHashes[idx] : undefined,
             })),
             notes: snapshot.notes || '',
-          });
+          };
+          const existing = readOfflineDraft();
+          const hasExistingDraft = Boolean(
+            existing &&
+              (existing.items.length > 0 ||
+                existing.receipts.length > 0 ||
+                existing.notes.trim().length > 0),
+          );
+          if (hasExistingDraft) {
+            uni.showModal({
+              title: '本地已有未提交草稿',
+              content: '手机里已有一份未提交的线下现买草稿，是否用刚撤回的明细替换它？',
+              confirmText: '替换草稿',
+              cancelText: '保留原草稿',
+              success: (m) => {
+                if (m.confirm) {
+                  writeOfflineDraft(nextDraft);
+                  uni.showToast({ title: '已替换草稿', icon: 'success' });
+                } else {
+                  uni.showToast({ title: '已撤回，原草稿已保留', icon: 'none' });
+                }
+                uni.navigateBack();
+              },
+            });
+            return;
+          }
+          writeOfflineDraft(nextDraft);
         }
         uni.showToast({
           title: isOfflineDirect.value ? '已撤回并存回草稿' : '已撤回',

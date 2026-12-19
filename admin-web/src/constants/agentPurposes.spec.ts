@@ -89,11 +89,14 @@ describe('AI 用途清单 · AI 添加原料', () => {
     expect(agentPurposeLabel('INGREDIENT_INTAKE')).toContain('原料')
   })
 
-  it('排在营养复核之前（后台列表按清单顺序展示）', () => {
+  it('补剂标签识图与链接抓取独立在清单中，默认使用视觉模型 deepseek-flash，且不再包含死孤儿 NUTRITION_REVIEW', () => {
     const purposes = AGENT_PURPOSES.map((item) => item.purpose)
+    const supplementLabel = find('SUPPLEMENT_LABEL')
 
-    expect(purposes.indexOf('INGREDIENT_INTAKE')).toBeGreaterThan(-1)
-    expect(purposes.indexOf('INGREDIENT_INTAKE')).toBeLessThan(purposes.indexOf('NUTRITION_REVIEW'))
+    expect(purposes).not.toContain('NUTRITION_REVIEW')
+    expect(supplementLabel).toBeTruthy()
+    expect(supplementLabel?.defaultModel).toBe('deepseek-flash')
+    expect(supplementLabel?.label).toContain('补剂标签')
   })
 })
 

@@ -6,9 +6,11 @@ import {
   Get,
   HttpCode,
   Logger,
+  Optional,
   Param,
   Patch,
   Post,
+  Query,
   Res,
   UseGuards,
   UsePipes,
@@ -20,6 +22,19 @@ import {
   IngredientCreationAuditService,
   type IngredientCreationAuditView,
 } from '../../application/ingredient-creation/ingredient-creation-audit.service';
+import {
+  FoodDirectCreationService,
+  type ValidateDirectFoodResult,
+} from '../../application/ingredient-creation/food-direct-creation.service';
+import type { CommitDirectFoodResult } from '../../application/ingredient-creation/ingredient-creation-commit.service';
+import {
+  DirectCommitFoodDto,
+  DirectMergeFoodDto,
+  DirectProcurementSkuDraftDto,
+  DirectSearchCandidatesDto,
+  DirectSearchOnlineDto,
+  DirectValidateFoodDto,
+} from '../dto/ingredient-creation/food-direct.dto';
 import {
   decideRequestedLine,
   type RequestedLineDecision,
@@ -150,6 +165,8 @@ export class IngredientCreationController {
     private readonly supplementIngredientService: SupplementIngredientService,
     private readonly supplementLinkPreviewService: SupplementLinkPreviewService,
     private readonly procurementSkuDraftService: ProcurementSkuDraftService,
+    @Optional()
+    private readonly foodDirectService?: FoodDirectCreationService,
   ) {}
 
   /**
@@ -360,12 +377,18 @@ export class IngredientCreationController {
 
   @Get('drafts')
   @ApiOperation({
-    summary: '列出当前登录人未完成草稿（按最近编辑倒序，最多 20 条）',
+    summary: '列出未完成草稿（默认当前登录人，传 scope=all 列出全部管理员草稿，最多 20 条）',
   })
   async listDrafts(
     @CurrentUser() user: RequestUser,
+    @Query('scope') scope?: string,
   ): Promise<ApiResponseDto<IngredientCreationDraftSummary[]>> {
-    const drafts = await this.draftService.listUnfinished(user.userId);
+    const drafts =
+      scope === 'all'
+        ? await this.draftService.listUnfinished(user.userId, undefined, {
+            scope: 'all',
+          })
+        : await this.draftService.listUnfinished(user.userId);
     return new ApiResponseDto(0, 'Success', drafts);
   }
 
@@ -655,6 +678,173 @@ export class IngredientCreationController {
       procurementSku: dto.procurementSku,
     });
 
+    return new ApiResponseDto(0, 'Success', result);
+  }
+
+  // ==================== Step 2B: 食材线无状态直通官方 API ====================
+
+  @Post('foods/search-candidates')
+  @ApiOperation({
+    summary:
+      '7 大权威营养库无状态检索（支持 mode=ranked / raw / library，不依赖 draftId）',
+  })
+  async searchFoodCandidatesDirect(
+    @Body() dto: DirectSearchCandidatesDto,
+  ): Promise<ApiResponseDto<unknown>> {
+    const mode = dto.mode ?? 'ranked';
+    if (mode === 'library') {
+      const library = String(dto.library ?? '').trim();
+      const terms = Array.isArray(dto.terms)
+        ? dto.terms.map((t) => String(t ?? '').trim()).filter(Boolean)
+        : [];
+      if (!library || terms.length === 0) {
+        throw new BadRequestException(
+          'mode=library 时必须提供 library 与非空 terms 数组',
+        );
+      }
+      const res = await this.candidateService.searchByLibrary({
+        library,
+        terms,
+        ...(dto.limit ? { limit: dto.limit } : {}),
+      });
+      return new ApiResponseDto(0, 'Success', res);
+    }
+
+    if (mode === 'raw') {
+      const terms = Array.isArray(dto.terms) ? dto.terms : [];
+      if (terms.length === 0) {
+        throw new BadRequestException('mode=raw 时必须提供非空 terms 数组');
+      }
+      const res = await this.candidateService.searchRawByLanguage({
+        terms: terms as any,
+      });
+      return new ApiResponseDto(0, 'Success', res);
+    }
+
+    const name = String(dto.name ?? '').trim();
+    if (!name) {
+      throw new BadRequestException('mode=ranked 时必须提供食材名称 name');
+    }
+    const res = await this.candidateService.findCandidates(
+      {
+        name,
+        ...(dto.nameEn ? { nameEn: dto.nameEn } : {}),
+        state: dto.state ?? 'RAW',
+      },
+      dto.limit,
+    );
+    return new ApiResponseDto(0, 'Success', res);
+  }
+
+  @Post('foods/search-online')
+  @ApiOperation({
+    summary:
+      '白名单权威营养网站无状态检索并入库 nutrition_source_record（不依赖 draftId）',
+  })
+  async searchFoodOnlineDirect(
+    @Body() dto: DirectSearchOnlineDto,
+  ): Promise<ApiResponseDto<unknown>> {
+    const res = await this.onlineService.searchOnline({
+      name: dto.name,
+      ...(dto.nameEn ? { nameEn: dto.nameEn } : {}),
+      state: dto.state ?? 'RAW',
+    });
+    return new ApiResponseDto(0, 'Success', res);
+  }
+
+  @Post('foods/merge')
+  @ApiOperation({
+    summary:
+      '无状态多源营养合并，直接产出含逐项证据账本的 ProfileDraft（不依赖 draftId）',
+  })
+  async mergeFoodDirect(
+    @Body() dto: DirectMergeFoodDto,
+  ): Promise<ApiResponseDto<unknown>> {
+    const res = await this.mergeService.mergeStateless({
+      primarySourceRecordId: dto.primarySourceRecordId,
+      supplementalSourceRecordIds: dto.supplementalSourceRecordIds,
+      preparationState: dto.preparationState,
+      resolutions: dto.resolutions,
+      notes: dto.notes ?? null,
+    });
+    return new ApiResponseDto(0, 'Success', res);
+  }
+
+  @Post('foods/procurement-sku-draft')
+  @ApiOperation({
+    summary: '无状态商品截图识图生成采购商品初稿（按指定 baseUnit，不依赖 draftId）',
+  })
+  async draftFoodProcurementSkuDirect(
+    @Body() dto: DirectProcurementSkuDraftDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<
+    ApiResponseDto<{ draft: ProcurementSkuDraft | null; degraded: boolean }>
+  > {
+    const imageUrl = dto.imageUrl.trim();
+    const baseUnit = dto.baseUnit ?? 'G';
+    try {
+      const result =
+        await this.procurementSkuDraftService.draftFromScreenshotForBaseUnit({
+          imageUrl,
+          baseUnit,
+          userId: user.userId,
+        });
+      return new ApiResponseDto(0, 'Success', {
+        draft: result,
+        degraded: false,
+      });
+    } catch (error) {
+      if (error instanceof ProcurementSkuDraftNoticeException) {
+        throw error;
+      }
+      this.logger.warn(
+        `直通采购商品识别失败，降级为手填：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return new ApiResponseDto(0, 'Success', { draft: null, degraded: true });
+    }
+  }
+
+  @Post('foods/validate')
+  @ApiOperation({
+    summary:
+      '食材建档无副作用预检（100% 对齐 foods/commit：12 项食材卡、重名、营养一致性、采购单位字典、来源记录、例外覆盖）',
+  })
+  async validateFoodDirect(
+    @Body() dto: DirectValidateFoodDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<ValidateDirectFoodResult>> {
+    if (!this.foodDirectService) {
+      throw new BadRequestException('食材直通校验服务暂未就绪');
+    }
+    const result = await this.foodDirectService.validateDirectFood(
+      dto,
+      user.userId,
+    );
+    return new ApiResponseDto(0, 'Success', result);
+  }
+
+  @Post('foods/commit')
+  @ApiOperation({
+    summary:
+      '食材官方 API 一步校验 + 单事务原子入库（严禁绕过闸门；自动写入归档草稿、两域核验、采购 SKU、VERIFIED 营养档案与审计）',
+  })
+  async commitFoodDirect(
+    @Body() dto: DirectCommitFoodDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<
+    ApiResponseDto<
+      CommitDirectFoodResult & { validation: ValidateDirectFoodResult }
+    >
+  > {
+    if (!this.foodDirectService) {
+      throw new BadRequestException('食材直通建档服务暂未就绪');
+    }
+    const result = await this.foodDirectService.commitDirectFood(
+      dto,
+      user.userId,
+    );
     return new ApiResponseDto(0, 'Success', result);
   }
 

@@ -1,10 +1,16 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   AgentProviderConfigService,
-  type DeepSeekRuntimeConfig
+  SUPPLEMENT_LABEL_AGENT_PURPOSE,
+  type DeepSeekRuntimeConfig,
 } from '../nutrition-governance/agent-provider-config.service';
-import { INGREDIENT_INTAKE_AGENT_PURPOSE } from './ingredient-creation-intake.service';
 import { extractServingUnits } from '../../domain/ingredient/supplement-label-parser';
+
+/** Step 2C 过渡期双兼容：优先 SUPPLEMENT_LABEL，未迁移前兼容旧 INGREDIENT_INTAKE。 */
+const SUPPLEMENT_LINK_PREVIEW_PURPOSES = [
+  SUPPLEMENT_LABEL_AGENT_PURPOSE,
+  'INGREDIENT_INTAKE',
+] as const;
 
 /**
  * 贴一个商品链接，把它读成补剂档案的初稿。
@@ -560,15 +566,18 @@ export class SupplementLinkPreviewService {
   }
 
   private async loadRuntime(): Promise<DeepSeekRuntimeConfig> {
-    try {
-      return await this.providerConfig.getEnabledDeepSeekRuntimeConfig({
-        purpose: INGREDIENT_INTAKE_AGENT_PURPOSE,
-        fallbackToDefault: false
-      });
-    } catch {
-      // 没有模型配置=抓取通道不可用：按"读不出来"报，别把内部配置错误漏给页面
-      throw new BadRequestException('抓取通道不可用，可以换成手动填');
+    for (const purpose of SUPPLEMENT_LINK_PREVIEW_PURPOSES) {
+      try {
+        return await this.providerConfig.getEnabledDeepSeekRuntimeConfig({
+          purpose,
+          fallbackToDefault: false,
+        });
+      } catch {
+        // 继续尝试下一用途
+      }
     }
+    // 没有模型配置=抓取通道不可用：按"读不出来"报，别把内部配置错误漏给页面
+    throw new BadRequestException('抓取通道不可用，可以换成手动填');
   }
 
   /**

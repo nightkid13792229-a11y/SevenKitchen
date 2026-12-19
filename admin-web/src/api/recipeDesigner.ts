@@ -799,6 +799,70 @@ export const recipeDesignerApi = {
       decision,
       ...(itemIndexes !== undefined ? { itemIndexes } : {}),
     }),
+  /** 读取草稿独立的临床/特殊营养目标（草稿优先 → CLEARED 返回空 → UNSET 兼容旧会话）。 */
+  getDraftClinicalPlan: (
+    draftId: string,
+  ): Promise<{
+    draftId: string;
+    state: "ACTIVE" | "CLEARED" | "UNSET";
+    source: "DRAFT" | "LEGACY_AGENT" | "NONE";
+    clinicalPlan: AgentNutritionPlan | null;
+    updatedAt: string | null;
+    clearedAt: string | null;
+    fediafBaselineSummary: unknown;
+  }> => api.get(`/recipe-designer/drafts/${draftId}/clinical-plan`),
+  /** 写入/更新草稿独立的临床/特殊营养目标（含 FEDIAF 安全红线与禁药校验）。 */
+  upsertDraftClinicalPlan: (
+    draftId: string,
+    payload: {
+      summary: string;
+      rationale?: string;
+      notes?: string;
+      constraints: Array<Partial<AgentPlanConstraint>>;
+      nonNutrient: Array<Partial<AgentPlanNonNutrientConstraint>>;
+      planSource?: "EXTERNAL_AGENT" | "HUMAN" | "INHERITED" | "LEGACY_AGENT";
+    },
+  ): Promise<{
+    clinicalPlan: AgentNutritionPlan;
+    warnings: Array<{ key: string; message: string }>;
+    assessment: unknown;
+  }> => api.put(`/recipe-designer/drafts/${draftId}/clinical-plan`, payload),
+  /** 显式清空草稿的特殊营养目标，恢复标准 FEDIAF 基准。 */
+  clearDraftClinicalPlan: (
+    draftId: string,
+  ): Promise<{
+    cleared: true;
+    clearedAt: string;
+    assessment: unknown;
+  }> => api.delete(`/recipe-designer/drafts/${draftId}/clinical-plan`),
+  /** 确定性补剂配比求解（只读试算，不修改草稿）。 */
+  solveDraftSupplements: (
+    draftId: string,
+    payload?: {
+      adjustSalt?: boolean;
+      candidateIngredientIds?: string[];
+      planConstraints?: Array<{
+        key: string;
+        label: string;
+        min: number | null;
+        max: number | null;
+        unit: string;
+      }>;
+    },
+  ): Promise<{
+    draftId: string;
+    contentRevision: number;
+    feasible: boolean;
+    overallStatusBefore: string;
+    overallStatusAfter: string;
+    actions: unknown[];
+    unsolvableGaps: unknown[];
+    notes: string[];
+  }> =>
+    api.post(
+      `/recipe-designer/drafts/${draftId}/solve-supplements`,
+      payload ?? {},
+    ),
 };
 
 /** AI 食谱设计会话（2026-10-31 极简版；2026-11-20 增加三阶段） */

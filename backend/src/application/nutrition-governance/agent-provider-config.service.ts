@@ -26,6 +26,8 @@ export const ARK_PROVIDER = 'ARK';
 export const RECIPE_COVER_IMAGE_PURPOSE = 'RECIPE_COVER_IMAGE';
 /** 食谱封面提示词生成（DeepSeek）：独立于全局默认 */
 export const RECIPE_COVER_PROMPT_PURPOSE = 'RECIPE_COVER_PROMPT';
+/** 补剂标签双图识图与电商链接抓取（需视觉可用模型，如 deepseek-flash） */
+export const SUPPLEMENT_LABEL_AGENT_PURPOSE = 'SUPPLEMENT_LABEL';
 export const ZHIPU_PROVIDER = 'ZHIPU';
 
 /** 智谱封面图的默认值：只用于「还没配过」时的展示与创建 */

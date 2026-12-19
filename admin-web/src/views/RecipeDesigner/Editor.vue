@@ -522,6 +522,7 @@
               :lock-reference-dog="Boolean(route.query.orderId)"
               :energy-density-kcal-per-kg="assessment?.energyDensityKcalPerKg ?? null"
               @dog-changed="(dogId: string | null) => (referenceDogId = dogId)"
+              @clinical-plan-updated="handleClinicalPlanUpdated"
             />
             <CatalogSeriesInsightPanel
               v-else
@@ -540,6 +541,7 @@
               @open-series-release="openSeriesReleaseDrawerInEditor"
               @dog-changed="(dogId: string | null) => (referenceDogId = dogId)"
               @taxonomy-updated="handleCatalogTaxonomyUpdated"
+              @clinical-plan-updated="handleClinicalPlanUpdated"
             />
           </div>
         </div>
@@ -1312,6 +1314,12 @@ function handleAgentSessionUpdated(payload: {
 async function handleCatalogTaxonomyUpdated() {
   agentCatalogMode.value = null
   await agentDrawerRef.value?.refresh()
+}
+
+async function handleClinicalPlanUpdated() {
+  const targetId = draft.value?.id || currentDraftId.value
+  if (!targetId) return
+  await loadDraft(targetId)
 }
 
 function handleAgentTaxonomyChanged() {

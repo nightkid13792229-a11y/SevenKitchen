@@ -10,7 +10,8 @@
     <div class="page-header">
       <h2>原料管理</h2>
       <div class="header-actions">
-        <el-button :icon="Plus" @click="openSupplementDialog">新增补剂</el-button>
+        <el-button :icon="Plus" @click="goToSupplementDrafts">补剂标准建档</el-button>
+        <el-button :icon="Plus" @click="openSupplementDialog">快捷新增补剂</el-button>
         <el-button type="primary" @click="handleCreate" :icon="Plus">
           新增标准原料
         </el-button>
@@ -762,6 +763,11 @@ const handleCreate = () => {
   copySourceName.value = ''
   currentIngredient.value = undefined
   dialogVisible.value = true
+}
+
+/** 「补剂标准建档」：进入独立的 8 分区补剂草稿与 7 项入库体检流程。 */
+const goToSupplementDrafts = () => {
+  void router.push({ name: 'SupplementDraftCreation' })
 }
 
 /** 「AI 添加原料」：进入 Agent 页，由 AI 在草稿上连续调工具。 */

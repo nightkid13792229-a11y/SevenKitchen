@@ -251,6 +251,7 @@ import { IngredientSearchPlanService } from './application/ingredient-creation/i
 import { IngredientSkillService } from './application/ingredient-creation/ingredient-skill.service';
 import { IngredientCreationCheckService } from './application/ingredient-creation/ingredient-creation-check.service';
 import { IngredientCreationCommitService } from './application/ingredient-creation/ingredient-creation-commit.service';
+import { FoodDirectCreationService } from './application/ingredient-creation/food-direct-creation.service';
 import { SupplementIngredientService } from './application/ingredient-creation/supplement-ingredient.service';
 import { SupplementDraftService } from './application/ingredient-creation/supplement-draft.service';
 import { SupplementDraftAiService } from './application/ingredient-creation/supplement-draft-ai.service';
@@ -1136,6 +1137,7 @@ validatePrismaConfig();
     IngredientSkillService,
     IngredientCreationAuthorizeService,
     IngredientCreationCommitService,
+    FoodDirectCreationService,
     SupplementIngredientService,
     SupplementLinkPreviewService,
     FeedAdditiveCatalogService,

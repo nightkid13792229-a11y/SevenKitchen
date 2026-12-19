@@ -94,6 +94,12 @@ const routes: RouteRecordRaw[] = [
         redirect: { name: "IngredientAiAgent" },
       },
       {
+        path: "ingredients/supplement-drafts",
+        name: "SupplementDraftCreation",
+        component: () => import("@/views/Ingredients/SupplementDraftPage.vue"),
+        meta: { title: "补剂标准建档" },
+      },
+      {
         path: "ingredients/ai-agent",
         name: "IngredientAiAgent",
         component: () => import("@/views/Ingredients/ai-agent/index.vue"),

@@ -4882,6 +4882,12 @@ model DesignRecipe {
   ingredientsRevision       Int                        @default(0) @map("ingredients_revision")
   /// 最近一次收尾内容同步对应的原料版本（null 表示尚未走过一键收尾）
   wrapupIngredientsRevision Int?                       @map("wrapup_ingredients_revision")
+  /// 独立于内置 AI 会话的临床/特殊营养目标方案（外部 Agent / 人工写入；权威真源）
+  clinicalPlanJson          Json?                      @map("clinical_plan_json")
+  /// 特殊营养目标最近更新时间
+  clinicalPlanUpdatedAt     DateTime?                  @map("clinical_plan_updated_at")
+  /// 主动清空特殊营养目标的时间（非 null 时禁止回退读取旧 AI 会话 plan）
+  clinicalPlanClearedAt     DateTime?                  @map("clinical_plan_cleared_at")
   createdBy              String                        @map("created_by")
   publishedAt            DateTime?                     @map("published_at")
   publishedRecipeId      String?                       @map("published_recipe_id")

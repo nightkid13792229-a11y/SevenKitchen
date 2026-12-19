@@ -302,6 +302,18 @@ export class IngredientCheckRunService {
     return { INGREDIENT: ingredient, NUTRITION: nutrition };
   }
 
+  /**
+   * 针对内存构造的草稿对象直接跑两域核验（不依赖 DB draftId，供直通官方 API
+   * `foods/validate` 与 `foods/commit` 共用，确保 100% 同构口径）。
+   */
+  async previewDraftObject(
+    draft: IngredientCreationDraft,
+  ): Promise<Record<CheckDomain, FinalCheckResult>> {
+    const ingredient = await this.evaluateDomain(draft, 'INGREDIENT');
+    const nutrition = await this.evaluateDomain(draft, 'NUTRITION');
+    return { INGREDIENT: ingredient, NUTRITION: nutrition };
+  }
+
   /** 两域各自的最新报告；没有跑过就是 null（页面据此显示「未核验」）。 */
   async latestRuns(
     draftId: string,

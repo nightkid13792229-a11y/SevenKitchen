@@ -24,6 +24,16 @@
             >
               方案总览
             </el-button>
+            <el-button
+              v-if="props.draftId"
+              size="small"
+              text
+              type="primary"
+              data-testid="edit-clinical-plan-btn"
+              @click="clinicalPlanDialogVisible = true"
+            >
+              编辑目标
+            </el-button>
           </div>
         </div>
         <div class="fact-value">{{ activePlan.summary }}</div>
@@ -65,6 +75,30 @@
           </div>
         </div>
       </div>
+
+      <div
+        v-else-if="props.draftId"
+        class="panel-section clinical-plan-empty-bar"
+      >
+        <span class="clinical-plan-empty-label">当前按标准 FEDIAF 评估</span>
+        <el-button
+          size="small"
+          text
+          type="primary"
+          data-testid="create-clinical-plan-btn"
+          @click="clinicalPlanDialogVisible = true"
+        >
+          + 设置特殊营养目标
+        </el-button>
+      </div>
+
+      <ClinicalPlanEditorDialog
+        v-if="props.draftId"
+        v-model="clinicalPlanDialogVisible"
+        :draft-id="props.draftId"
+        :initial-plan="activePlan"
+        @updated="handleClinicalPlanUpdated"
+      />
 
       <div class="panel-section dog-profile">
         <div class="section-title">
@@ -655,6 +689,7 @@ import {
   type GroundingBadgeSpec,
   type PlanCitationAudit,
 } from '@/utils/recipeDesigner/planGroundingBadges'
+import ClinicalPlanEditorDialog from './ClinicalPlanEditorDialog.vue'
 
 const props = defineProps<{
   dogId?: string | null
@@ -667,7 +702,14 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'dog-changed', dogId: string | null): void
+  (e: 'clinical-plan-updated'): void
 }>()
+
+const clinicalPlanDialogVisible = ref(false)
+function handleClinicalPlanUpdated() {
+  void loadInsight()
+  emit('clinical-plan-updated')
+}
 
 const loading = ref(false)
 const insight = ref<DogDesignInsight | null>(null)

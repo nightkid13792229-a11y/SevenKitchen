@@ -73,20 +73,15 @@ export const AGENT_PURPOSES: AgentPurposeMeta[] = [
   },
   {
     purpose: 'INGREDIENT_INTAKE',
-    label: 'AI 添加原料',
-    description: '原料识别、营养词条匹配与草稿起草（对话式 Agent）',
-    defaultModel: 'deepseek-v4-pro',
-  },
-  {
-    purpose: 'NUTRITION_REVIEW',
-    label: '营养复核',
-    description: '配方营养校验、复杂来源与人工升级复核',
+    label: 'AI 添加原料（过渡期，待下线）',
+    description: '旧版原料对话式 Agent 配置；补剂识图与链接抓取已迁至「补剂标签识图与链接抓取」',
     defaultModel: 'deepseek-v4-pro',
   },
   {
     purpose: 'SUPPLEMENT_LABEL',
-    label: '补剂标签识别',
-    description: '从补剂图片提取标签信息',
+    label: '补剂标签识图与链接抓取',
+    description:
+      '补剂双图标签识别（正面+成分表）与电商链接抓取。必须用**能读图**的模型（deepseek-flash）；deepseek-v4-pro 不支持读图',
     defaultModel: 'deepseek-flash',
   },
   {

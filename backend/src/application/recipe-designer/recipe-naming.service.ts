@@ -21,14 +21,9 @@ import { getForbiddenClaimPatterns, scanForbiddenClaims } from './recipe-copywri
 export const RECIPE_NAMING_AGENT_PURPOSE = 'RECIPE_NAMING';
 
 /**
- * 命名没有单独配置时，复用这些用途的模型配置。
- *
- * 为什么不是回退到 `DEFAULT`：`DEFAULT_AGENT_PURPOSE = 'DEFAULT'` 只是一个
- * 名义上的兜底，生产库**从来没有这一行**（只有 RECIPE_DESIGN / RECIPE_COPYWRITING
- * 等具名用途）。所以"回退到默认"实际上等于"没有配置"，按钮永远是灰的。
- * 这里按顺序找一个**确实存在**的文本模型用途。
+ * 命名没有单独配置时，依次复用文案用途与全局默认（已解除对即将退场的 RECIPE_DESIGN 的借用）。
  */
-const RECIPE_NAMING_FALLBACK_PURPOSES = ['RECIPE_COPYWRITING', 'RECIPE_DESIGN'];
+const RECIPE_NAMING_FALLBACK_PURPOSES = ['RECIPE_COPYWRITING', 'DEFAULT'];
 
 /** 名称硬上限：与生产标签的单行宽度对齐。 */
 export const RECIPE_NAME_MAX_LENGTH = 12;

@@ -15,6 +15,11 @@ import {
   denormalizeNutritionProfileForPersistence,
   normalizeNutritionProfileForRead,
 } from '../../domain/ingredient/nutrition-profile.utils';
+import {
+  acquireIngredientNameLock,
+  normalizeIngredientName,
+  normalizeOptionalIdentityText,
+} from '../../domain/ingredient/ingredient-name-lock';
 import { PrismaService } from '../prisma.service';
 
 const isIngredientIdentityUniqueError = (error: unknown): boolean => {
@@ -92,14 +97,20 @@ export class PrismaIngredientRepository implements IngredientRepository {
   }
 
   async save(ingredient: Ingredient, tagIds?: string[]): Promise<Ingredient> {
+    const normalizedName = normalizeIngredientName(ingredient.name);
+    const normalizedBrand = normalizeOptionalIdentityText(ingredient.brand);
+    const normalizedProductModel = normalizeOptionalIdentityText(
+      ingredient.productModel,
+    );
+
     const data = {
-      name: ingredient.name,
+      name: normalizedName || ingredient.name,
       type: ingredient.type as any,
       procurementStrategy: ingredient.procurementStrategy as any,
       diyEnabled: ingredient.diyEnabled,
       procurementEnabled: ingredient.procurementEnabled,
-      brand: ingredient.brand,
-      productModel: ingredient.productModel,
+      brand: normalizedBrand,
+      productModel: normalizedProductModel,
       purchaseChannel: ingredient.purchaseChannel,
       notes: ingredient.notes,
       baseUnit: ingredient.baseUnit as any,
@@ -118,29 +129,69 @@ export class PrismaIngredientRepository implements IngredientRepository {
       ) as any,
     };
 
-    this.logger.debug(`Saving ingredient ${ingredient.id}: ${ingredient.name}`);
+    this.logger.debug(`Saving ingredient ${ingredient.id}: ${data.name}`);
 
-    let saved: Awaited<ReturnType<typeof this.prisma.ingredient.upsert>>;
-    try {
-      saved = await this.prisma.ingredient.upsert({
-        where: { id: ingredient.id },
-        update: data,
-        create: { id: ingredient.id, ...data },
-      });
-    } catch (error) {
-      if (isIngredientIdentityUniqueError(error)) {
-        throw new BadRequestException(
-          `已存在名称、品牌、规格相同的标准原料：${ingredient.name}。请合并已有原料，或调整名称/品牌/规格后再保存。`,
-        );
+    const duplicateMessage = `已存在名称、品牌、规格相同的标准原料：${data.name}。请合并已有原料，或调整名称/品牌/规格后再保存。`;
+
+    const runSave = async (client: any) => {
+      const existingById =
+        typeof client.ingredient?.findUnique === 'function'
+          ? await client.ingredient.findUnique({
+              where: { id: ingredient.id },
+              select: { id: true, name: true, brand: true, productModel: true },
+            })
+          : null;
+
+      const identityChanged =
+        !existingById ||
+        normalizeIngredientName(existingById.name) !== data.name ||
+        normalizeOptionalIdentityText(existingById.brand) !== normalizedBrand ||
+        normalizeOptionalIdentityText(existingById.productModel) !==
+          normalizedProductModel;
+
+      if (identityChanged && data.name) {
+        await acquireIngredientNameLock(client, data.name);
+        if (typeof client.ingredient?.findFirst === 'function') {
+          const duplicate = await client.ingredient.findFirst({
+            where: {
+              name: data.name,
+              brand: normalizedBrand,
+              productModel: normalizedProductModel,
+              id: { not: ingredient.id },
+            },
+            select: { id: true },
+          });
+          if (duplicate) {
+            throw new BadRequestException(duplicateMessage);
+          }
+        }
       }
 
-      throw error;
-    }
+      let savedRecord: Awaited<ReturnType<typeof this.prisma.ingredient.upsert>>;
+      try {
+        savedRecord = await client.ingredient.upsert({
+          where: { id: ingredient.id },
+          update: data,
+          create: { id: ingredient.id, ...data },
+        });
+      } catch (error) {
+        if (isIngredientIdentityUniqueError(error)) {
+          throw new BadRequestException(duplicateMessage);
+        }
+        throw error;
+      }
 
-    // Save tag associations if provided
-    if (tagIds !== undefined) {
-      await this.setTags(ingredient.id, tagIds);
-    }
+      if (tagIds !== undefined) {
+        await this.replaceTagsWithClient(client, ingredient.id, tagIds);
+      }
+
+      return savedRecord;
+    };
+
+    const saved =
+      typeof this.prisma.$transaction === 'function'
+        ? await this.prisma.$transaction((tx) => runSave(tx))
+        : await runSave(this.prisma);
 
     this.logger.debug(`Ingredient ${ingredient.id} saved successfully`);
     return this.mapToDomain(saved);
@@ -185,22 +236,33 @@ export class PrismaIngredientRepository implements IngredientRepository {
   }
 
   async setTags(ingredientId: string, tagIds: string[]): Promise<void> {
+    await this.replaceTagsWithClient(this.prisma, ingredientId, tagIds);
+  }
+
+  private async replaceTagsWithClient(
+    client: any,
+    ingredientId: string,
+    tagIds: string[],
+  ): Promise<void> {
     this.logger.debug(
       `Setting tags for ingredient ${ingredientId}: ${tagIds.length} tags`,
     );
 
-    // Delete existing associations
-    await this.prisma.ingredientTagAssignment.deleteMany({
-      where: { ingredientId },
-    });
+    if (typeof client.ingredientTagAssignment?.deleteMany === 'function') {
+      await client.ingredientTagAssignment.deleteMany({
+        where: { ingredientId },
+      });
+    }
 
-    // Create new associations
-    if (tagIds.length > 0) {
+    if (
+      tagIds.length > 0 &&
+      typeof client.ingredientTagAssignment?.createMany === 'function'
+    ) {
       const assignments = tagIds.map((tagId) => ({
         ingredientId,
         tagId,
       }));
-      await this.prisma.ingredientTagAssignment.createMany({
+      await client.ingredientTagAssignment.createMany({
         data: assignments,
       });
     }

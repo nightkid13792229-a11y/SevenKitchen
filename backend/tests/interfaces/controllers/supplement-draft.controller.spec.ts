@@ -107,8 +107,8 @@ describe('SupplementDraftController', () => {
   /* 每个路由：当前用户 + DTO 透传 + 统一响应包                          */
   /* ---------------------------------------------------------------- */
 
-  it('GET / 只查当前用户的草稿', async () => {
-    const drafts = [{ id: 'draft-1', name: '鱼油' }];
+  it('GET / 默认查共享草稿，传 mineOnly=true 仅查本人', async () => {
+    const drafts = [{ id: 'draft-1', createdBy: 'admin-1', name: '鱼油' }];
     mocks.draftService.list.mockResolvedValue(drafts);
 
     await expect(controller.list(user)).resolves.toEqual({
@@ -117,6 +117,15 @@ describe('SupplementDraftController', () => {
       data: drafts,
     });
     expect(mocks.draftService.list).toHaveBeenCalledWith('admin-1');
+
+    await expect(controller.list(user, 'true')).resolves.toEqual({
+      code: 0,
+      message: 'Success',
+      data: drafts,
+    });
+    expect(mocks.draftService.list).toHaveBeenCalledWith('admin-1', {
+      mineOnly: true,
+    });
   });
 
   it('POST / 用当前用户新建草稿', async () => {

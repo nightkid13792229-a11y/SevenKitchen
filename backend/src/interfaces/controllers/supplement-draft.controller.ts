@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
   UsePipes,
   ValidationPipe,
@@ -53,9 +54,16 @@ export class SupplementDraftController {
   // ---------- 草稿 CRUD ----------
 
   @Get()
-  @ApiOperation({ summary: '我的补剂草稿列表（DRAFT，最近编辑在前）' })
-  async list(@CurrentUser() user: RequestUser) {
-    return ApiResponseDto.success(await this.draftService.list(user.userId));
+  @ApiOperation({ summary: '补剂草稿列表（默认全部管理员共享 DRAFT；mineOnly=true 仅看本人）' })
+  async list(
+    @CurrentUser() user: RequestUser,
+    @Query('mineOnly') mineOnly?: string,
+  ) {
+    const onlyMine = mineOnly === 'true' || mineOnly === '1';
+    const result = onlyMine
+      ? await this.draftService.list(user.userId, { mineOnly: true })
+      : await this.draftService.list(user.userId);
+    return ApiResponseDto.success(result);
   }
 
   @Post()

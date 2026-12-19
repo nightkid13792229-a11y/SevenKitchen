@@ -1,6 +1,15 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { AgentProviderConfigService } from '../nutrition-governance/agent-provider-config.service';
-import { INGREDIENT_INTAKE_AGENT_PURPOSE } from './ingredient-creation-intake.service';
+import {
+  AgentProviderConfigService,
+  SUPPLEMENT_LABEL_AGENT_PURPOSE,
+  type DeepSeekRuntimeConfig,
+} from '../nutrition-governance/agent-provider-config.service';
+
+/** Step 2C 过渡期双兼容：优先 SUPPLEMENT_LABEL，未迁移前兼容旧 INGREDIENT_INTAKE。 */
+const SUPPLEMENT_LABEL_VISION_PURPOSES = [
+  SUPPLEMENT_LABEL_AGENT_PURPOSE,
+  'INGREDIENT_INTAKE',
+] as const;
 
 /**
  * 标签图识别：把管理员传上来的标签照片读成文字。
@@ -44,6 +53,24 @@ export class SupplementLabelVisionService {
 
   constructor(private readonly providerConfig: AgentProviderConfigService) {}
 
+  private async resolveRuntimeConfig(): Promise<DeepSeekRuntimeConfig> {
+    let lastError: unknown = null;
+    for (const purpose of SUPPLEMENT_LABEL_VISION_PURPOSES) {
+      try {
+        return await this.providerConfig.getEnabledDeepSeekRuntimeConfig({
+          purpose,
+          fallbackToDefault: false,
+        });
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (lastError) {
+      throw lastError;
+    }
+    throw new BadRequestException('补剂标签识图模型未启用');
+  }
+
   /** 标签图：沿用同一套提示词。 */
   async read(imageUrl: string): Promise<SupplementLabelVisionResult> {
     return this.readWithPrompt(imageUrl, PROMPT);
@@ -59,10 +86,7 @@ export class SupplementLabelVisionService {
       throw new BadRequestException('标签图必须是 http/https 的图片地址');
     }
 
-    const runtime = await this.providerConfig.getEnabledDeepSeekRuntimeConfig({
-      purpose: INGREDIENT_INTAKE_AGENT_PURPOSE,
-      fallbackToDefault: false
-    });
+    const runtime = await this.resolveRuntimeConfig();
     const base = runtime.baseUrl.replace(/\/+$/, '');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -135,10 +159,7 @@ export class SupplementLabelVisionService {
   async analyze(
     prompt: string,
   ): Promise<{ text: string; model: string; truncated?: boolean } | null> {
-    const runtime = await this.providerConfig.getEnabledDeepSeekRuntimeConfig({
-      purpose: INGREDIENT_INTAKE_AGENT_PURPOSE,
-      fallbackToDefault: false
-    });
+    const runtime = await this.resolveRuntimeConfig();
     const base = runtime.baseUrl.replace(/\/+$/, '');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);

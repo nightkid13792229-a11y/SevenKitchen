@@ -206,5 +206,40 @@ export const ingredientCreationApi = {
   runAgent: (
     input: RunIngredientAgentInput
   ): Promise<IngredientAgentRunResult> =>
-    api.post(`${BASE}/agent/run`, input, { timeout: 190000 })
+    api.post(`${BASE}/agent/run`, input, { timeout: 190000 }),
+
+  /** Step 2B：7 大权威营养库无状态检索（mode = ranked / raw / library，不依赖 draftId）。 */
+  searchFoodCandidatesDirect: (input: {
+    mode?: 'ranked' | 'raw' | 'library'
+    name?: string
+    nameEn?: string
+    state?: 'RAW' | 'COOKED'
+    library?: string
+    terms?: unknown[]
+    limit?: number
+  }): Promise<unknown> => api.post(`${BASE}/foods/search-candidates`, input),
+
+  /** Step 2B：白名单权威营养网站无状态检索。 */
+  searchFoodOnlineDirect: (input: {
+    name: string
+    nameEn?: string
+    state?: 'RAW' | 'COOKED'
+  }): Promise<unknown> => api.post(`${BASE}/foods/search-online`, input),
+
+  /** Step 2B：无状态多源营养合并，产出含逐项证据账本的 ProfileDraft。 */
+  mergeFoodDirect: (input: {
+    primarySourceRecordId: string
+    supplementalSourceRecordIds?: string[]
+    preparationState?: 'RAW' | 'COOKED'
+    resolutions?: Array<{ fieldPath: string; sourceRecordId: string }>
+    notes?: string
+  }): Promise<unknown> => api.post(`${BASE}/foods/merge`, input),
+
+  /** Step 2B：食材直通无副作用预检（与 foods/commit 100% 同构）。 */
+  validateFoodDirect: (input: Record<string, unknown>): Promise<unknown> =>
+    api.post(`${BASE}/foods/validate`, input),
+
+  /** Step 2B：食材官方 API 一步校验 + 单事务原子入库。 */
+  commitFoodDirect: (input: Record<string, unknown>): Promise<unknown> =>
+    api.post(`${BASE}/foods/commit`, input)
 }

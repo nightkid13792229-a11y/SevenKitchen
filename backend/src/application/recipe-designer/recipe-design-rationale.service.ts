@@ -10,7 +10,11 @@ import type {
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { AgentPromptConfigService } from '../nutrition-governance/agent-prompt-config.service';
 import { AgentProviderConfigService } from '../nutrition-governance/agent-provider-config.service';
-import type { AgentNutritionPlan, AgentSelection } from './agent/propose-plan';
+import {
+  resolveDraftClinicalPlanState,
+  type AgentNutritionPlan,
+  type AgentSelection,
+} from './clinical-plan/clinical-plan.types';
 import { callDeepSeekJson } from './deepseek-chat';
 import {
   buildDefaultDesignRationaleSystemPrompt,
@@ -636,12 +640,47 @@ export class RecipeDesignRationaleService {
   }
 
   /**
-   * 取该草稿最近一条 plan 与 selection 都非空的 Agent 会话。
+   * 优先读取草稿独立的 clinicalPlanJson（三态：ACTIVE 生效 / CLEARED 返回空 / UNSET 回退旧 AI 会话）；
+   * 允许仅提供 plan 而无 selection（外部 Agent / 人工独立设定场景）。
    */
   private async loadConfirmedDesign(draftId: string): Promise<{
     plan: AgentNutritionPlan | null;
     selection: AgentSelection | null;
   }> {
+    if (typeof this.prisma.designRecipe?.findUnique === 'function') {
+      const draftRow = await this.prisma.designRecipe.findUnique({
+        where: { id: draftId },
+        select: {
+          clinicalPlanJson: true,
+          clinicalPlanClearedAt: true,
+        },
+      });
+      if (draftRow) {
+        const state = resolveDraftClinicalPlanState(draftRow);
+        if (state === 'ACTIVE') {
+          let latestSelection: AgentSelection | null = null;
+          if (typeof this.prisma.recipeDesignAgentSession?.findMany === 'function') {
+            const sessions = await this.prisma.recipeDesignAgentSession.findMany({
+              where: { designRecipeId: draftId },
+              orderBy: { startedAt: 'desc' },
+              take: 3,
+              select: { selection: true },
+            });
+            const hit = sessions.find((s) => s.selection !== null);
+            latestSelection =
+              (hit?.selection as unknown as AgentSelection | null) ?? null;
+          }
+          return {
+            plan: draftRow.clinicalPlanJson as unknown as AgentNutritionPlan,
+            selection: latestSelection,
+          };
+        }
+        if (state === 'CLEARED') {
+          return { plan: null, selection: null };
+        }
+      }
+    }
+
     const sessions = await this.prisma.recipeDesignAgentSession.findMany({
       where: { designRecipeId: draftId },
       orderBy: { startedAt: 'desc' },

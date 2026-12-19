@@ -222,6 +222,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
+import { useUserStore } from '@/store/user'
 import {
   supplementDraftsApi,
   type SupplementDraftAcknowledgedWarning,
@@ -371,7 +372,7 @@ async function openDraft(id: string): Promise<void> {
 async function handleListDiscard(
   target: SupplementDraftSummary
 ): Promise<void> {
-  if (!(await confirmDiscard(target.name))) return
+  if (!(await confirmDiscard(target.name, isCreatedByOtherAdmin(target.createdBy)))) return
   try {
     await supplementDraftsApi.discard(target.id)
     await refreshList()
@@ -380,19 +381,34 @@ async function handleListDiscard(
   }
 }
 
-/** 放弃前的二次确认：文案说清「只删草稿」。 */
-async function confirmDiscard(name: string): Promise<boolean> {
-  const title = name.trim() || '未命名补剂'
+function isCreatedByOtherAdmin(createdBy?: string | null): boolean {
+  if (!createdBy) return false
   try {
-    await ElMessageBox.confirm(
-      `只删除草稿「${title}」，不影响正式原料库。确定放弃吗？`,
-      '放弃草稿',
-      {
-        confirmButtonText: '放弃草稿',
-        cancelButtonText: '取消',
-        type: 'warning'
-      }
-    )
+    const userStore = useUserStore()
+    const currentId = String(
+      userStore.userInfo?.userId ?? userStore.userInfo?.id ?? ''
+    ).trim()
+    return Boolean(currentId && currentId !== createdBy)
+  } catch {
+    return false
+  }
+}
+
+/** 放弃前的二次确认：文案说清「只删草稿」；他人/外部 Agent 草稿额外提示。 */
+async function confirmDiscard(
+  name: string,
+  isOtherCreator = false
+): Promise<boolean> {
+  const title = name.trim() || '未命名补剂'
+  const message = isOtherCreator
+    ? `该草稿「${title}」由其他管理员或外部 Agent 创建，放弃后将软删除且不影响正式原料库。确认作废吗？`
+    : `只删除草稿「${title}」，不影响正式原料库。确定放弃吗？`
+  try {
+    await ElMessageBox.confirm(message, '放弃草稿', {
+      confirmButtonText: '放弃草稿',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
     return true
   } catch (err) {
     if (!isUserCancel(err)) {

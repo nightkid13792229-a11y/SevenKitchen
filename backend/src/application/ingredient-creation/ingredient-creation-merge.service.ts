@@ -10,7 +10,23 @@ import { IngredientCreationDraftService } from './ingredient-creation-draft.serv
 import type {
   IngredientCreationDraft,
   MergePlan,
+  NutritionEvidenceEntry,
+  ProfileDraft,
 } from './ingredient-creation.types';
+import type { PreparationState } from '../../domain/ingredient-creation/preparation-state';
+
+export interface StatelessMergeInput {
+  primarySourceRecordId: string;
+  supplementalSourceRecordIds?: string[];
+  preparationState?: PreparationState;
+  resolutions?: ResolveMergeConflictInput[];
+  notes?: string | null;
+}
+
+export interface StatelessMergeResult {
+  mergePlan: MergePlan;
+  profileDraft: ProfileDraft;
+}
 
 /** 选中主来源与补位来源，生成缝合方案。 */
 export interface CreateMergePlanInput {
@@ -233,6 +249,87 @@ export class IngredientCreationMergeService {
     await this.draftService.patch(draftId, draft.step, { mergePlan: resolved });
 
     return resolved;
+  }
+
+  /**
+   * 无状态多源营养合并（不依赖 draftId），直接产出可传给 `foods/validate` 与 `foods/commit`
+   * 的结构化 `ProfileDraft`（含逐项 `NutritionEvidenceEntry` 证据账本）。
+   */
+  async mergeStateless(
+    input: StatelessMergeInput,
+  ): Promise<StatelessMergeResult> {
+    const primaryId = readNonEmptyString(input.primarySourceRecordId);
+    if (!primaryId) {
+      throw new BadRequestException('必须指定主营养来源 primarySourceRecordId');
+    }
+
+    const supplementalIds = (input.supplementalSourceRecordIds ?? [])
+      .map((id) => readNonEmptyString(id))
+      .filter((id): id is string => Boolean(id) && id !== primaryId);
+
+    const records = await this.loadSourceRecords([
+      primaryId,
+      ...supplementalIds,
+    ]);
+    const primaryRecord = records.get(primaryId);
+    if (!primaryRecord) {
+      throw new BadRequestException(
+        `营养来源记录 ${primaryId} 不存在，不能参与缝合`,
+      );
+    }
+
+    const supplementals: SourceNutrition[] = supplementalIds.map((id) => {
+      const rec = records.get(id);
+      if (!rec) {
+        throw new BadRequestException(`营养来源记录 ${id} 不存在，不能参与缝合`);
+      }
+      return toSourceNutrition(rec.id, rec.normalizedNutrition);
+    });
+
+    let plan: MergePlan = buildMergePlan({
+      primary: toSourceNutrition(
+        primaryRecord.id,
+        primaryRecord.normalizedNutrition,
+      ),
+      supplementals,
+    });
+
+    for (const resolution of input.resolutions ?? []) {
+      try {
+        plan = applyManualResolution(plan, resolution.fieldPath, {
+          sourceRecordId: resolution.sourceRecordId,
+        });
+      } catch (error) {
+        throw new BadRequestException(
+          error instanceof Error ? error.message : '冲突裁决失败',
+        );
+      }
+    }
+
+    const entries: NutritionEvidenceEntry[] = plan.rows.map((row) => ({
+      fieldPath: row.fieldPath,
+      finalValue: row.value,
+      unit: row.unit,
+      status: row.status === 'CONFLICT' ? 'MANUAL' : row.status,
+      sourceRecordId: row.sourceRecordId,
+      sourceValue: row.sourceValue ?? row.value,
+      sourceUnit: row.sourceUnit ?? row.unit,
+      formula: null,
+      confirmedBy: null,
+      confirmedAt: null,
+    }));
+
+    const profileDraft: ProfileDraft = {
+      preparationState: input.preparationState ?? 'RAW',
+      sourceRecordId: primaryRecord.id,
+      entries,
+      notes: input.notes ?? null,
+    };
+
+    return {
+      mergePlan: plan,
+      profileDraft,
+    };
   }
 
   private requireMergePlan(draft: IngredientCreationDraft): MergePlan {

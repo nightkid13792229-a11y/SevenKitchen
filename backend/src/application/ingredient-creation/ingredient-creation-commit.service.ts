@@ -11,6 +11,10 @@ import type {
 } from '@prisma/client';
 import { createEmptyNutritionProfile } from '../../domain/ingredient/nutrition-profile.utils';
 import {
+  acquireIngredientNameLock,
+  normalizeIngredientName,
+} from '../../domain/ingredient/ingredient-name-lock';
+import {
   loadPurchaseUnitOptions,
   resolvePurchaseUnitCode,
   unitsForBaseUnit,
@@ -80,6 +84,31 @@ export interface CommitIngredientCreationInput {
    * 不传时退回提交时的 `new Date()`（旧调用方 / 直接调用 commit 的场景）。
    */
   authorizedAt?: string;
+}
+
+export interface CommitDirectFoodInput {
+  userId: string;
+  ingredient: IngredientDraft;
+  profiles: ProfileDraft[];
+  primaryProfileIndex: number;
+  procurementSku: CommitProcurementSkuInput;
+  exceptions?: ExceptionRecord[];
+  coverageCategory?: 'MEAT_ORGAN' | 'STARCHY_VEGETABLE' | 'OTHER';
+  source?: 'EXTERNAL_AGENT' | 'MANUAL_FORM';
+  reportAcknowledgedAt: string;
+  authorizedAt: string;
+  checkRuns: Array<{
+    domain: 'INGREDIENT' | 'NUTRITION';
+    payloadHash: string;
+    rulesVersion: string;
+    blocking: unknown[];
+    exceptionable: unknown[];
+    warnings: unknown[];
+  }>;
+}
+
+export interface CommitDirectFoodResult extends CommitIngredientCreationResult {
+  draftId: string;
 }
 
 export interface CommitIngredientCreationResult {
@@ -178,6 +207,7 @@ interface AuditChanges {
     verifiedAt: string;
     verifiedBy: string;
     reportAcknowledgedAt: string | null;
+    source?: 'EXTERNAL_AGENT' | 'MANUAL_FORM' | 'DRAFT_WIZARD';
   };
 }
 
@@ -248,13 +278,7 @@ function hasValue<T>(value: T | null | undefined): value is T {
  *
  * 查重、咨询锁、入库都用这一份：否则 `"鸡肝 "` 能绕过查重建出第二条。
  */
-function normalizeIngredientName(raw: unknown): string {
-  if (typeof raw !== 'string') {
-    return '';
-  }
-
-  return raw.normalize('NFKC').replace(/\s+/g, ' ').trim();
-}
+// normalizeIngredientName 已抽至 domain/ingredient/ingredient-name-lock.ts 共用。
 
 /** `nutrition_food.external_id` 是 VarChar(100)，来源编号是 VarChar(200)。 */
 const EXTERNAL_ID_MAX_LENGTH = 100;
@@ -643,13 +667,213 @@ export class IngredientCreationCommitService {
     return canonicalChannelCode(value, toChannelOptions(items));
   }
 
+  /**
+   * 校验并归一化采购商品的采购单位到平台字典（供 commit 与 foods/validate 共用，确保 100% 同构）。
+   */
+  async resolveValidatedProcurementSku(
+    procurementSku: CommitProcurementSkuInput,
+    baseUnitRaw: string | undefined,
+  ): Promise<CommitProcurementSkuInput> {
+    assertCommitProcurementSku(procurementSku);
+    const skuBaseUnit = String(baseUnitRaw ?? 'G').toUpperCase();
+    const skuUnits = unitsForBaseUnit(
+      await loadPurchaseUnitOptions(this.prisma as any),
+      skuBaseUnit,
+    );
+    if (procurementSku?.purchaseUnit) {
+      const resolvedSkuUnit = resolvePurchaseUnitCode(
+        skuUnits,
+        procurementSku.purchaseUnit,
+        skuBaseUnit,
+      );
+      if (!resolvedSkuUnit) {
+        throw new BadRequestException(
+          `采购单位「${procurementSku.purchaseUnit}」不在字典里，只能选：${skuUnits
+            .map((item) => item.code)
+            .join('、')}`,
+        );
+      }
+      return {
+        ...procurementSku,
+        purchaseUnit: resolvedSkuUnit,
+      };
+    }
+    return procurementSku;
+  }
+
+  /**
+   * 直通官方 API 一步原子建档（Step 2B，不依赖预先存在的草稿）：
+   * 1. 事务外完成入参、采购单位字典、渠道与营养来源记录预检；
+   * 2. 单一 Prisma `$transaction` 内原子写入：
+   *    归档草稿（step = 'COMMIT'）+ 两条域核验记录 + 同名咨询锁 + Ingredient + Tags
+   *    + ProcurementSku + 价格历史 + VERIFIED NutritionFood + Mapping + Audit。
+   *    任意一步失败整体回滚，绝不泄漏脏草稿。
+   */
+  async commitDirect(
+    input: CommitDirectFoodInput,
+  ): Promise<CommitDirectFoodResult> {
+    const tempDraftId = randomUUID();
+    const validatedSku = await this.resolveValidatedProcurementSku(
+      input.procurementSku,
+      input.ingredient?.baseUnit,
+    );
+    const commitShape: CommitIngredientCreationInput = {
+      draftId: tempDraftId,
+      userId: input.userId,
+      ingredient: input.ingredient,
+      profiles: input.profiles,
+      primaryProfileIndex: input.primaryProfileIndex,
+      procurementSku: validatedSku,
+      reportAcknowledgedAt: input.reportAcknowledgedAt,
+      authorizedAt: input.authorizedAt,
+    };
+    const { primaryProfileIndex, ingredientName } = this.assertInput(commitShape);
+    const ingredient: IngredientDraft = {
+      ...input.ingredient,
+      name: ingredientName,
+    };
+    const sourceRecords = await this.loadSourceRecords(input.profiles);
+    const preparedProfiles = input.profiles.map((profile): PreparedProfile => {
+      const sourceRecord = sourceRecords.get(profile.sourceRecordId)!;
+      return {
+        profile,
+        sourceRecord,
+        nutritionData: buildNutritionData(profile, sourceRecord),
+      };
+    });
+
+    const verifiedAt = new Date(input.authorizedAt);
+    const syntheticDraft: IngredientCreationDraft = {
+      id: tempDraftId,
+      name: ingredientName,
+      type: 'FOOD',
+      step: 'COMMIT',
+      createdBy: input.userId,
+      payload: {
+        ...(input.coverageCategory
+          ? {
+              intake: {
+                name: ingredientName,
+                nameEn: null,
+                aliases: [],
+                confusables: [],
+                category: input.coverageCategory,
+                requiredStates: [],
+                suggestedStates: [],
+                notes: null,
+              },
+            }
+          : {}),
+        ingredient,
+        profiles: input.profiles,
+        verify: {
+          exceptions: Array.isArray(input.exceptions) ? input.exceptions : [],
+        },
+      },
+      createdAt: verifiedAt,
+      updatedAt: verifiedAt,
+    };
+    const changes: AuditChanges = {
+      ...buildAuditChanges(syntheticDraft, input.profiles, {
+        verifiedAt: verifiedAt.toISOString(),
+        verifiedBy: input.userId,
+        reportAcknowledgedAt: input.reportAcknowledgedAt,
+      }),
+      confirmation: {
+        mode: 'AUTHORIZE_WRITES_VERIFIED',
+        verifiedAt: verifiedAt.toISOString(),
+        verifiedBy: input.userId,
+        reportAcknowledgedAt: input.reportAcknowledgedAt,
+        source: input.source ?? 'EXTERNAL_AGENT',
+      },
+    };
+    const primaryNutritionData =
+      preparedProfiles[primaryProfileIndex].nutritionData;
+    const skuPurchaseChannel = await this.resolveChannelForCommit(
+      validatedSku.purchaseChannel ?? null,
+    );
+    const skuBaseUnit = String(input.ingredient?.baseUnit ?? 'G').toUpperCase();
+
+    return this.prisma.$transaction(async (tx) => {
+      await acquireIngredientNameLock(tx, ingredientName);
+
+      const existing = await tx.ingredient.findFirst({
+        where: { name: ingredientName, brand: null, productModel: null },
+        select: { id: true },
+      });
+      if (existing) {
+        throw new ConflictException(
+          `原料「${ingredientName}」已存在，请到原料列表处理`,
+        );
+      }
+
+      const archivedDraft = await tx.ingredientCreationDraft.create({
+        data: {
+          id: tempDraftId,
+          name: ingredientName,
+          type: 'FOOD',
+          step: 'COMMIT',
+          createdBy: input.userId,
+          payload: syntheticDraft.payload as unknown as Prisma.InputJsonValue,
+        },
+        select: { id: true },
+      });
+
+      for (const run of input.checkRuns) {
+        await tx.ingredientCheckRun.create({
+          data: {
+            draftId: archivedDraft.id,
+            domain: run.domain,
+            trigger: 'USER',
+            payloadHash: run.payloadHash,
+            rulesVersion: run.rulesVersion,
+            result: {
+              blocking: run.blocking,
+              exceptionable: run.exceptionable,
+              warnings: run.warnings,
+            } as unknown as Prisma.InputJsonValue,
+            blockingCount: run.blocking.length,
+            exceptionableCount: run.exceptionable.length,
+            warningCount: run.warnings.length,
+            createdBy: input.userId,
+          },
+        });
+      }
+
+      const result = await this.writeCommittedIngredientGraph(tx, {
+        draftId: archivedDraft.id,
+        userId: input.userId,
+        ingredient,
+        ingredientName,
+        preparedProfiles,
+        primaryProfileIndex,
+        primaryNutritionData,
+        procurementSku: validatedSku,
+        skuBaseUnit,
+        skuPurchaseChannel,
+        proposals: [],
+        changes,
+        verifiedAt,
+      });
+
+      return {
+        ...result,
+        draftId: archivedDraft.id,
+      };
+    });
+  }
+
   async commit(
     input: CommitIngredientCreationInput,
   ): Promise<CommitIngredientCreationResult> {
     const { primaryProfileIndex, ingredientName } = this.assertInput(input);
     // 采购商品是硬门禁，先判再进事务（2026-11-08）：判在事务里的话，
     // 缺了它也会先建一条原料、再整体回滚——白干活，而且报错时机也晚。
-    assertCommitProcurementSku(input.procurementSku);
+    const validatedSku = await this.resolveValidatedProcurementSku(
+      input.procurementSku,
+      input.ingredient?.baseUnit,
+    );
+    input.procurementSku = validatedSku;
     const draft = await this.draftService.get(input.draftId);
     // 幂等：同一草稿已经提交过就不再建第二套数据。并发下由事务里的条件更新再兜一道。
     if (draft.step === 'COMMIT') {
@@ -689,45 +913,14 @@ export class IngredientCreationCommitService {
     // 采购商品的「在哪买的」只能落后台维护的字典码（2026-11-08）：
     // 认不出来就当没填，绝不因为一个渠道把整批建档拦住。
     const skuPurchaseChannel = await this.resolveChannelForCommit(
-      input.procurementSku?.purchaseChannel ?? null,
+      validatedSku?.purchaseChannel ?? null,
     );
-
-    /**
-     * 采购单位必须先归一到字典（2026-11-11）。
-     *
-     * 这条路径是**直写库**的：以前只判"单位非空"，于是 AI 写成「提/枚」也能落库，
-     * 而之后后台任何带单位的编辑都会被服务层 400 卡死 —— 商品从此改不了。
-     */
     const skuBaseUnit = String(input.ingredient?.baseUnit ?? 'G').toUpperCase();
-    const skuUnits = unitsForBaseUnit(
-      await loadPurchaseUnitOptions(this.prisma as any),
-      skuBaseUnit,
-    );
-    if (input.procurementSku?.purchaseUnit) {
-      const resolvedSkuUnit = resolvePurchaseUnitCode(
-        skuUnits,
-        input.procurementSku.purchaseUnit,
-        skuBaseUnit,
-      );
-      if (!resolvedSkuUnit) {
-        throw new BadRequestException(
-          `采购单位「${input.procurementSku.purchaseUnit}」不在字典里，只能选：${skuUnits
-            .map((item) => item.code)
-            .join('、')}`,
-        );
-      }
-      input.procurementSku = {
-        ...input.procurementSku,
-        purchaseUnit: resolvedSkuUnit,
-      };
-    }
-
-    let createdProcurementSkuId: string | null = null;
 
     return this.prisma.$transaction(async (tx) => {
       // Postgres 唯一索引把 NULL 当互不相等，而向导提交的 brand/productModel 都是 NULL：
       // `findFirst` 与唯一键都挡不住并发同名提交，用同名咨询锁把它们串行化。
-      await this.acquireIngredientNameLock(tx, ingredientName);
+      await acquireIngredientNameLock(tx, ingredientName);
 
       // 认领草稿：条件更新在行锁下原子生效，并发提交时只有一方能拿到 count = 1。
       const claimed = await tx.ingredientCreationDraft.updateMany({
@@ -748,139 +941,167 @@ export class IngredientCreationCommitService {
         );
       }
 
-      const createdIngredient = await this.createIngredient(
-        tx,
+      return this.writeCommittedIngredientGraph(tx, {
+        draftId: input.draftId,
+        userId: input.userId,
         ingredient,
-        input.draftId,
+        ingredientName,
+        preparedProfiles,
+        primaryProfileIndex,
         primaryNutritionData,
-      );
-      await this.createTagAssignments(tx, createdIngredient.id, ingredient);
-
-      // 建档必须同时落一条采购商品（2026-11-07 硬门禁）：
-      // 成本的第一个来源就在这里，缺席的话这条原料一进食谱就是 0 元。
-      const commitSku = buildCommitProcurementSku({
-        ...input.procurementSku,
-        fallbackName: ingredientName,
-        baseUnit: skuBaseUnit,
+        procurementSku: validatedSku,
+        skuBaseUnit,
+        skuPurchaseChannel,
+        proposals,
+        changes,
+        verifiedAt,
       });
-      const createdSku = await tx.procurementSku.create({
-        data: {
-          ingredientId: createdIngredient.id,
-          name: commitSku.name,
-          // 「在哪买的」只存字典码；识别用的截图留着，方便追这个价从哪来（2026-11-08）
-          purchaseChannel: skuPurchaseChannel,
-          purchaseUnit: commitSku.purchaseUnit,
-          purchaseToBaseRatio: commitSku.purchaseToBaseRatio,
-          packaging: commitSku.packaging as any,
-          // 2026-11-11：以前这里不写规格，订单截图匹配只能按名字挂，容易挂错包装
-          productModel: commitSku.productModel,
-          currentPurchasePrice: commitSku.currentPurchasePrice,
-          referencePurchasePrice: null,
-          referencePricePerPurchaseUnit: null,
-          sourceScreenshotUrl: commitSku.sourceScreenshotUrl,
-          isDefault: false,
-          isActive: true,
-          sortOrder: 0,
-        },
-        select: { id: true },
-      });
+    });
+  }
 
-      // 采购商品价格历史的第一条：建档时填的价就是这条 SKU 的初始价。
-      // 手工新增 SKU 时 ProcurementSkuService 会写这一条；AI 建档走的是
-      // 这里的直写事务，漏了它 SKU 的「价格历史」就是空表（2026-11-08）。
-      // source 沿用 MANUAL：价格是人在草稿审核页填的，只是没有单独枚举。
-      await tx.procurementSkuPriceHistory.create({
-        data: {
-          procurementSkuId: createdSku.id,
-          ingredientId: createdIngredient.id,
-          oldPrice: null,
-          newPrice: commitSku.currentPurchasePrice,
-          source: 'MANUAL',
-          operatorId: input.userId,
-          note: '建档时初始采购价',
-        },
-      });
+  private async writeCommittedIngredientGraph(
+    tx: Prisma.TransactionClient,
+    params: {
+      draftId: string;
+      userId: string;
+      ingredient: IngredientDraft;
+      ingredientName: string;
+      preparedProfiles: PreparedProfile[];
+      primaryProfileIndex: number;
+      primaryNutritionData: NutritionProfileV2;
+      procurementSku: CommitProcurementSkuInput;
+      skuBaseUnit: string;
+      skuPurchaseChannel: string | null;
+      proposals: unknown[];
+      changes: AuditChanges;
+      verifiedAt: Date;
+    },
+  ): Promise<CommitIngredientCreationResult> {
+    const createdIngredient = await this.createIngredient(
+      tx,
+      params.ingredient,
+      params.draftId,
+      params.primaryNutritionData,
+    );
+    await this.createTagAssignments(tx, createdIngredient.id, params.ingredient);
 
-      const initialCost =
-        Math.round(
-          (commitSku.currentPurchasePrice / commitSku.purchaseToBaseRatio) *
-            1e6,
-        ) / 1e6;
-      await tx.ingredient.update({
-        where: { id: createdIngredient.id },
-        data: {
-          currentPricePerPurchaseUnit: initialCost,
-          purchaseToBaseRatio: 1,
-        },
-      });
-      await tx.ingredientPriceHistory.create({
-        data: {
-          ingredientId: createdIngredient.id,
-          oldCostPerBaseUnit: null,
-          newCostPerBaseUnit: initialCost,
-          source: 'INIT_FROM_SKU',
-          procurementSkuId: createdSku.id,
-          note: '建档时同时新增的采购商品',
-        },
-      });
-      createdProcurementSkuId = createdSku.id;
-      const stateCounts = new Map<string, number>();
-      for (const prepared of preparedProfiles) {
-        const state = prepared.profile.preparationState;
-        stateCounts.set(state, (stateCounts.get(state) ?? 0) + 1);
-      }
+    // 建档必须同时落一条采购商品（2026-11-07 硬门禁）：
+    // 成本的第一个来源就在这里，缺席的话这条原料一进食谱就是 0 元。
+    const commitSku = buildCommitProcurementSku({
+      ...params.procurementSku,
+      fallbackName: params.ingredientName,
+      baseUnit: params.skuBaseUnit,
+    });
+    const createdSku = await tx.procurementSku.create({
+      data: {
+        ingredientId: createdIngredient.id,
+        name: commitSku.name,
+        purchaseChannel: params.skuPurchaseChannel,
+        purchaseUnit: commitSku.purchaseUnit,
+        purchaseToBaseRatio: commitSku.purchaseToBaseRatio,
+        packaging: commitSku.packaging as any,
+        productModel: commitSku.productModel,
+        currentPurchasePrice: commitSku.currentPurchasePrice,
+        referencePurchasePrice: null,
+        referencePricePerPurchaseUnit: null,
+        sourceScreenshotUrl: commitSku.sourceScreenshotUrl,
+        isDefault: false,
+        isActive: true,
+        sortOrder: 0,
+      },
+      select: { id: true },
+    });
 
-      const nutritionFoodIds: string[] = [];
-      for (const [index, prepared] of preparedProfiles.entries()) {
-        let nutritionFood: { id: string };
-        try {
-          nutritionFood = await tx.nutritionFood.create({
-            data: this.buildNutritionFoodData(
-              ingredient,
-              prepared,
-              input.draftId,
-              input.userId,
-              stateCounts,
-              verifiedAt,
-            ),
-          });
-        } catch (error) {
-          if (isPrismaUniqueViolation(error)) {
-            throw new ConflictException('同名营养档案已存在（同来源同版本）');
-          }
-          throw error;
-        }
-        nutritionFoodIds.push(nutritionFood.id);
+    await tx.procurementSkuPriceHistory.create({
+      data: {
+        procurementSkuId: createdSku.id,
+        ingredientId: createdIngredient.id,
+        oldPrice: null,
+        newPrice: commitSku.currentPurchasePrice,
+        source: 'MANUAL',
+        operatorId: params.userId,
+        note: '建档时初始采购价',
+      },
+    });
 
-        await tx.nutritionFoodMapping.create({
-          data: {
-            ingredientId: createdIngredient.id,
-            nutritionFoodId: nutritionFood.id,
-            yieldRate: 1,
-            isPrimary: index === primaryProfileIndex,
-            notes: `由 AI 辅助新建原料向导提交（草稿 ${input.draftId}）`,
-          },
+    const initialCost =
+      Math.round(
+        (commitSku.currentPurchasePrice / commitSku.purchaseToBaseRatio) * 1e6,
+      ) / 1e6;
+    await tx.ingredient.update({
+      where: { id: createdIngredient.id },
+      data: {
+        currentPricePerPurchaseUnit: initialCost,
+        purchaseToBaseRatio: 1,
+      },
+    });
+    await tx.ingredientPriceHistory.create({
+      data: {
+        ingredientId: createdIngredient.id,
+        oldCostPerBaseUnit: null,
+        newCostPerBaseUnit: initialCost,
+        source: 'INIT_FROM_SKU',
+        procurementSkuId: createdSku.id,
+        note: '建档时同时新增的采购商品',
+      },
+    });
+
+    const stateCounts = new Map<string, number>();
+    for (const prepared of params.preparedProfiles) {
+      const state = prepared.profile.preparationState;
+      stateCounts.set(state, (stateCounts.get(state) ?? 0) + 1);
+    }
+
+    const nutritionFoodIds: string[] = [];
+    for (const [index, prepared] of params.preparedProfiles.entries()) {
+      let nutritionFood: { id: string };
+      try {
+        nutritionFood = await tx.nutritionFood.create({
+          data: this.buildNutritionFoodData(
+            params.ingredient,
+            prepared,
+            params.draftId,
+            params.userId,
+            stateCounts,
+            params.verifiedAt,
+          ),
         });
+      } catch (error) {
+        if (isPrismaUniqueViolation(error)) {
+          throw new ConflictException('同名营养档案已存在（同来源同版本）');
+        }
+        throw error;
       }
+      nutritionFoodIds.push(nutritionFood.id);
 
-      const audit = await tx.ingredientCreationAudit.create({
+      await tx.nutritionFoodMapping.create({
         data: {
-          draftId: input.draftId,
           ingredientId: createdIngredient.id,
-          nutritionFoodIds,
-          proposals: proposals as unknown as Prisma.InputJsonValue,
-          changes: changes as unknown as Prisma.InputJsonValue,
-          committedBy: input.userId,
+          nutritionFoodId: nutritionFood.id,
+          yieldRate: 1,
+          isPrimary: index === params.primaryProfileIndex,
+          notes: `由原料建档通道提交（草稿 ${params.draftId}）`,
         },
       });
+    }
 
-      return {
+    const audit = await tx.ingredientCreationAudit.create({
+      data: {
+        draftId: params.draftId,
         ingredientId: createdIngredient.id,
         nutritionFoodIds,
-        auditId: audit.id,
-        procurementSkuId: createdProcurementSkuId!,
-      };
+        proposals: params.proposals as unknown as Prisma.InputJsonValue,
+        changes: params.changes as unknown as Prisma.InputJsonValue,
+        committedBy: params.userId,
+      },
     });
+
+    return {
+      ingredientId: createdIngredient.id,
+      nutritionFoodIds,
+      auditId: audit.id,
+      procurementSkuId: createdSku.id,
+    };
   }
 
   /**

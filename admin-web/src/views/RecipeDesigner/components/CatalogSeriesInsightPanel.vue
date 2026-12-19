@@ -212,6 +212,16 @@
             >
               方案总览
             </el-button>
+            <el-button
+              v-if="props.draftId"
+              size="small"
+              text
+              type="primary"
+              data-testid="edit-clinical-plan-btn"
+              @click="clinicalPlanDialogVisible = true"
+            >
+              编辑目标
+            </el-button>
           </div>
         </div>
         <div class="fact-value">{{ activePlan.summary }}</div>
@@ -253,6 +263,30 @@
           </div>
         </div>
       </div>
+
+      <div
+        v-else-if="props.draftId"
+        class="panel-section clinical-plan-empty-bar"
+      >
+        <span class="clinical-plan-empty-label">当前按标准 FEDIAF 评估</span>
+        <el-button
+          size="small"
+          text
+          type="primary"
+          data-testid="create-clinical-plan-btn"
+          @click="clinicalPlanDialogVisible = true"
+        >
+          + 设置特殊营养目标
+        </el-button>
+      </div>
+
+      <ClinicalPlanEditorDialog
+        v-if="props.draftId"
+        v-model="clinicalPlanDialogVisible"
+        :draft-id="props.draftId"
+        :initial-plan="activePlan"
+        @updated="handleClinicalPlanUpdated"
+      />
 
       <!-- 区块 2B：内部配比微调目标（与正式当前营养方案物理隔离，绝不写入 C 端报告） -->
       <div
@@ -704,6 +738,7 @@ import {
 } from '@/utils/recipeDesigner/catalogSeriesDisplay'
 import PeerIngredientCompareDialog from './PeerIngredientCompareDialog.vue'
 import TaxonomyClassifyDialog from './TaxonomyClassifyDialog.vue'
+import ClinicalPlanEditorDialog from './ClinicalPlanEditorDialog.vue'
 import type {
   CatalogSeriesInsight,
   CatalogSeriesInsightStage,
@@ -739,7 +774,14 @@ const emit = defineEmits<{
   (e: 'open-series-release'): void
   (e: 'dog-changed', dogId: string | null): void
   (e: 'taxonomy-updated'): void
+  (e: 'clinical-plan-updated'): void
 }>()
+
+const clinicalPlanDialogVisible = ref(false)
+function handleClinicalPlanUpdated() {
+  void loadInsight()
+  emit('clinical-plan-updated')
+}
 
 const loading = ref(false)
 const insight = ref<CatalogSeriesInsight | null>(null)

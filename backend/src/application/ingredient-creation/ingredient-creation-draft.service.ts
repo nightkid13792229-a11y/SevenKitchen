@@ -85,19 +85,33 @@ export class IngredientCreationDraftService {
   async listUnfinished(
     createdBy: string,
     limit: number = DRAFT_LIST_LIMIT,
+    options?: { scope?: 'mine' | 'all' },
   ): Promise<IngredientCreationDraftSummary[]> {
-    const rows = await this.prisma.$queryRaw<RawDraftSummaryRow[]>`
-      SELECT id,
-             name,
-             step,
-             updated_at,
-             payload->'intake'->>'nameEn' AS intake_name_en
-      FROM "ingredient_creation_draft"
-      WHERE created_by = ${createdBy}
-        AND step <> 'COMMIT'
-      ORDER BY updated_at DESC
-      LIMIT ${limit}
-    `;
+    const rows =
+      options?.scope === 'all'
+        ? await this.prisma.$queryRaw<RawDraftSummaryRow[]>`
+            SELECT id,
+                   name,
+                   step,
+                   updated_at,
+                   payload->'intake'->>'nameEn' AS intake_name_en
+            FROM "ingredient_creation_draft"
+            WHERE step <> 'COMMIT'
+            ORDER BY updated_at DESC
+            LIMIT ${limit}
+          `
+        : await this.prisma.$queryRaw<RawDraftSummaryRow[]>`
+            SELECT id,
+                   name,
+                   step,
+                   updated_at,
+                   payload->'intake'->>'nameEn' AS intake_name_en
+            FROM "ingredient_creation_draft"
+            WHERE created_by = ${createdBy}
+              AND step <> 'COMMIT'
+            ORDER BY updated_at DESC
+            LIMIT ${limit}
+          `;
 
     return rows.map((row) => ({
       draftId: row.id,

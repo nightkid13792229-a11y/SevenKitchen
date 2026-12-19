@@ -42,6 +42,7 @@ export interface SupplementDraftView {
 /** 列表摘要：不带 payload，只给列表页需要的东西。 */
 export interface SupplementDraftSummary {
   id: string;
+  createdBy: string;
   name: string;
   updatedAt: Date;
   completeness: DraftCompleteness;
@@ -106,20 +107,32 @@ export class SupplementDraftService {
   }
 
   /**
-   * 我的未完成草稿，按最近编辑倒序。
-   *
-   * 列表要算完成度所以必须取 payload，但返回值只给摘要 —— 调用方（HTTP 层）
-   * 不会把整份草稿带进列表响应。
+   * 补剂未完成草稿列表，按最近编辑倒序。
+   * 2026-12-20（Step 2B）：管理员之间共享可见（外部 Agent 与运营人员可无缝协作），
+   * 支持 `mineOnly: true` 仅看自己创建的草稿。
    */
-  async list(createdBy: string): Promise<SupplementDraftSummary[]> {
+  async list(
+    createdBy: string,
+    options?: { mineOnly?: boolean },
+  ): Promise<SupplementDraftSummary[]> {
+    const where: Prisma.SupplementCreationDraftWhereInput = options?.mineOnly
+      ? { createdBy, status: 'DRAFT' }
+      : { status: 'DRAFT' };
     const drafts = await this.prisma.supplementCreationDraft.findMany({
-      where: { createdBy, status: 'DRAFT' },
+      where,
       orderBy: { updatedAt: 'desc' },
-      select: { id: true, name: true, updatedAt: true, payload: true },
+      select: {
+        id: true,
+        createdBy: true,
+        name: true,
+        updatedAt: true,
+        payload: true,
+      },
     });
 
     return drafts.map((draft) => ({
       id: draft.id,
+      createdBy: draft.createdBy,
       name: draft.name,
       updatedAt: draft.updatedAt,
       completeness: computeDraftCompleteness(
@@ -128,23 +141,23 @@ export class SupplementDraftService {
     }));
   }
 
-  /** 读自己的草稿；别人的草稿 404。 */
-  async get(id: string, createdBy: string): Promise<SupplementDraftView> {
-    return this.toView(await this.requireOwned(id, createdBy));
+  /** 读取补剂草稿（所有 ADMIN 共享访问，不存在返回 404）。 */
+  async get(id: string, _operatorId: string): Promise<SupplementDraftView> {
+    return this.toView(await this.requireDraft(id));
   }
 
   /**
    * 自动保存：只写 name/payload/manualFields/aiSnapshot。
    *
    * `expectedUpdatedAt` 是乐观锁：与库里 `updatedAt` 的 ISO 时间不一致就 409，
-   * 避免两个页面（或自动保存与 AI 重填）互相覆盖。
+   * 避免两个页面（或人机协同并发编辑）互相覆盖。
    */
   async update(
     id: string,
-    createdBy: string,
+    _operatorId: string,
     input: UpdateSupplementDraftInput,
   ): Promise<SupplementDraftView> {
-    const draft = await this.requireOwned(id, createdBy);
+    const draft = await this.requireDraft(id);
 
     if (
       input.expectedUpdatedAt !== undefined &&
@@ -183,8 +196,8 @@ export class SupplementDraftService {
    * 只有 DRAFT 能放弃；重复放弃直接返回当前状态（幂等，不重复写库）。
    * 已写入（FINALIZED）的草稿不能再放弃 —— 它已经产生正式记录，放弃会误导人。
    */
-  async discard(id: string, createdBy: string): Promise<SupplementDraftView> {
-    const draft = await this.requireOwned(id, createdBy);
+  async discard(id: string, _operatorId: string): Promise<SupplementDraftView> {
+    const draft = await this.requireDraft(id);
 
     if (draft.status === 'DISCARDED') {
       return this.toView(draft);
@@ -232,11 +245,11 @@ export class SupplementDraftService {
    */
   async saveVerification(
     id: string,
-    createdBy: string,
+    _operatorId: string,
     verification: unknown,
   ): Promise<SupplementDraftView> {
     const draft = await this.prisma.supplementCreationDraft.findFirst({
-      where: { id, createdBy, status: 'FINALIZED' },
+      where: { id, status: 'FINALIZED' },
     });
     if (!draft) {
       throw new NotFoundException('草稿不存在');
@@ -250,12 +263,9 @@ export class SupplementDraftService {
     return this.toView(updated);
   }
 
-  private async requireOwned(
-    id: string,
-    createdBy: string,
-  ): Promise<PrismaSupplementCreationDraft> {
+  private async requireDraft(id: string): Promise<PrismaSupplementCreationDraft> {
     const draft = await this.prisma.supplementCreationDraft.findFirst({
-      where: { id, createdBy },
+      where: { id },
     });
     if (!draft) {
       throw new NotFoundException('草稿不存在');

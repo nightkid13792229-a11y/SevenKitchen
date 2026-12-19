@@ -166,6 +166,7 @@ export interface SupplementDraftView {
 /** 列表摘要（后端 `SupplementDraftSummary`）：不带 payload。 */
 export interface SupplementDraftSummary {
   id: string
+  createdBy?: string
   name: string
   updatedAt: string
   completeness: SupplementDraftCompleteness
@@ -373,8 +374,11 @@ export interface FinalizeSupplementDraftInput {
  * 别人的 id 一律 404），前端不需要额外传用户。
  */
 export const supplementDraftsApi = {
-  /** 我的未完成草稿，按最近编辑倒序。 */
-  list: (): Promise<SupplementDraftSummary[]> => api.get(BASE),
+  /** 补剂未完成草稿（默认全部管理员共享，传 mineOnly=true 仅看本人）。 */
+  list: (options?: { mineOnly?: boolean }): Promise<SupplementDraftSummary[]> =>
+    options?.mineOnly
+      ? api.get(BASE, { params: { mineOnly: 'true' } })
+      : api.get(BASE),
 
   /** 新建一张空草稿（名称可后补）。 */
   create: (

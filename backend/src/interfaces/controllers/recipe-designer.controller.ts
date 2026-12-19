@@ -168,6 +168,55 @@ class AutofillSeriesReleaseDto {
   fields?: CatalogReleaseWrapupField[];
 }
 
+class UpsertDraftClinicalPlanDto {
+  @IsString()
+  @MaxLength(200)
+  summary!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  rationale?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  notes?: string;
+
+  @IsOptional()
+  @IsArray()
+  constraints?: Array<Record<string, unknown>>;
+
+  @IsOptional()
+  @IsArray()
+  nonNutrient?: Array<Record<string, unknown>>;
+
+  @IsOptional()
+  @IsString()
+  planSource?: 'EXTERNAL_AGENT' | 'HUMAN' | 'INHERITED' | 'LEGACY_AGENT';
+}
+
+class SolveDraftSupplementsDto {
+  @IsOptional()
+  @IsBoolean()
+  adjustSalt?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  candidateIngredientIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  planConstraints?: Array<{
+    key: string;
+    label: string;
+    min: number | null;
+    max: number | null;
+    unit: string;
+  }>;
+}
+
 @ApiTags('Recipe Designer')
 @ApiBearerAuth()
 @ApiSecurity('wechat-auth')
@@ -1392,6 +1441,78 @@ export class RecipeDesignerController {
   ): Promise<ApiResponseDto<any>> {
     const result = await this.recipeDesignerService.batchUpdateItemOrder(
       dto.order,
+      toRecipeDesignerAccessContext(user),
+    );
+    return ApiResponseDto.success(result);
+  }
+
+  @Get('drafts/:id/clinical-plan')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary:
+      'Get effective clinical/special nutrition plan for a recipe draft (draft-owned first, legacy agent fallback)',
+  })
+  async getDraftClinicalPlan(
+    @Param('id') id: string,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.recipeDesignerService.getDraftClinicalPlan(
+      id,
+      toRecipeDesignerAccessContext(user),
+    );
+    return ApiResponseDto.success(result);
+  }
+
+  @Put('drafts/:id/clinical-plan')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary:
+      'Upsert draft-owned clinical/special nutrition targets with FEDIAF safety & medication checks',
+  })
+  async upsertDraftClinicalPlan(
+    @Param('id') id: string,
+    @Body() dto: UpsertDraftClinicalPlanDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.recipeDesignerService.upsertDraftClinicalPlan(
+      id,
+      dto as any,
+      toRecipeDesignerAccessContext(user),
+    );
+    return ApiResponseDto.success(result);
+  }
+
+  @Delete('drafts/:id/clinical-plan')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary:
+      'Explicitly clear clinical/special nutrition targets on a draft and restore FEDIAF baseline',
+  })
+  async clearDraftClinicalPlan(
+    @Param('id') id: string,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.recipeDesignerService.clearDraftClinicalPlan(
+      id,
+      toRecipeDesignerAccessContext(user),
+    );
+    return ApiResponseDto.success(result);
+  }
+
+  @Post('drafts/:id/solve-supplements')
+  @UseGuards(StaffGuard)
+  @ApiOperation({
+    summary:
+      'Run deterministic supplement solver in read-only dry-run mode for a draft',
+  })
+  async solveDraftSupplements(
+    @Param('id') id: string,
+    @Body() dto: SolveDraftSupplementsDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.recipeDesignerService.solveDraftSupplements(
+      id,
+      dto,
       toRecipeDesignerAccessContext(user),
     );
     return ApiResponseDto.success(result);

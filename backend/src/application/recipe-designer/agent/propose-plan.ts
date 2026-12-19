@@ -10,99 +10,30 @@
  * 这里只做形状校验与归一化，不判断营养学对错。
  */
 import type { DeepSeekToolDefinition } from '../deepseek-tools-chat';
-import { normalizeNutrientUnit } from '../../../domain/recipe-designer/unit-conversion';
+import {
+  canonicalNutrientKey,
+  getMisusedPercentDmError,
+  type AgentNutritionPlan,
+  type AgentPlanConstraint,
+  type AgentPlanInheritedFrom,
+  type AgentPlanNonNutrientConstraint,
+  type AgentSelection,
+  type AgentSelectionItem,
+} from '../clinical-plan/clinical-plan.types';
 import { AgentToolError } from './agent-types';
 import { stripEmptyPendingSectionFromRationale } from './ask-questions';
 import { isMedicationItem } from './medication';
 import type { ValueSourceGrade } from './citation-audit';
 
-const CANONICAL_NUTRIENT_KEYS: Record<string, string> = {
-  fat: 'fat',
-  crudefat: 'fat',
-  protein: 'protein',
-  crudeprotein: 'protein',
-  fiber: 'fiber',
-  crudefiber: 'fiber',
-  solublefiber: 'solubleFiber',
-  insolublefiber: 'insolubleFiber',
-  carbohydrate: 'carbohydrate',
-  carbohydrates: 'carbohydrate',
-  nfe: 'carbohydrate',
-  calcium: 'calcium',
-  phosphorus: 'phosphorus',
-  sodium: 'sodium',
-  potassium: 'potassium',
-  magnesium: 'magnesium',
-  chloride: 'chloride',
-  iron: 'iron',
-  copper: 'copper',
-  zinc: 'zinc',
-  manganese: 'manganese',
-  selenium: 'selenium',
-  seleniumwetdiet: 'seleniumWetDiet',
-  seleniumdrydiet: 'seleniumDryDiet',
-  iodine: 'iodine',
-  vitamina: 'vitaminA',
-  vitamind: 'vitaminD',
-  vitamind3: 'vitaminD',
-  vitd: 'vitaminD',
-  vitd3: 'vitaminD',
-  vitamine: 'vitaminE',
-  vite: 'vitaminE',
-  vitamink: 'vitaminK',
-  vitaminc: 'vitaminC',
-  vitaminb1: 'vitaminB1',
-  vitaminb2: 'vitaminB2',
-  vitaminb3: 'vitaminB3',
-  vitaminb5: 'vitaminB5',
-  vitaminb6: 'vitaminB6',
-  vitaminb7: 'vitaminB7',
-  vitaminb9: 'vitaminB9',
-  vitaminb12: 'vitaminB12',
-  choline: 'choline',
-  taurine: 'taurine',
-  capratio: 'caPRatio',
-  calciumphosphorusratio: 'caPRatio',
-  linoleicacid: 'linoleicAcid',
-  alphalinolenicacid: 'alphaLinolenicAcid',
-  arachidonicacid: 'arachidonicAcid',
-  epadha: 'epaDha',
-  omega3: 'epaDha',
-  omega6omega3ratio: 'omega6Omega3Ratio',
-  methioninecystine: 'methionineCystine',
-  phenylalaninetyrosine: 'phenylalanineTyrosine',
+export {
+  canonicalNutrientKey,
+  type AgentNutritionPlan,
+  type AgentPlanConstraint,
+  type AgentPlanInheritedFrom,
+  type AgentPlanNonNutrientConstraint,
+  type AgentSelection,
+  type AgentSelectionItem,
 };
-
-const TRACE_OR_VITAMIN_CANONICAL_KEYS = new Set([
-  'zinc',
-  'copper',
-  'iron',
-  'manganese',
-  'selenium',
-  'seleniumWetDiet',
-  'seleniumDryDiet',
-  'iodine',
-  'choline',
-  'vitaminA',
-  'vitaminD',
-  'vitaminE',
-  'vitaminK',
-  'vitaminC',
-  'vitaminB1',
-  'vitaminB2',
-  'vitaminB3',
-  'vitaminB5',
-  'vitaminB6',
-  'vitaminB7',
-  'vitaminB9',
-  'vitaminB12',
-]);
-
-export function canonicalNutrientKey(key: string): string {
-  const raw = String(key ?? '').trim();
-  const compact = raw.toLowerCase().replace(/[\s_-]+/g, '');
-  return CANONICAL_NUTRIENT_KEYS[compact] ?? (compact || raw);
-}
 
 export function assertNoMisusedPercentDm(constraint: {
   key: string;
@@ -110,137 +41,10 @@ export function assertNoMisusedPercentDm(constraint: {
   unit: string;
   nutrientUnit?: string;
 }): void {
-  if (String(constraint.unit ?? '').trim().toUpperCase() !== 'PERCENT_DM') {
-    return;
+  const err = getMisusedPercentDmError(constraint);
+  if (err) {
+    throw new AgentToolError('INVALID_ARGUMENT', err);
   }
-  const normNutrientUnit = normalizeNutrientUnit(constraint.nutrientUnit);
-  const canon = canonicalNutrientKey(constraint.key);
-  const isMicronutrientUnit =
-    normNutrientUnit === 'mg' ||
-    normNutrientUnit === 'ug' ||
-    normNutrientUnit === 'iu';
-  const isTraceOrVitamin =
-    TRACE_OR_VITAMIN_CANONICAL_KEYS.has(canon) || /^vitamin/i.test(canon);
-  if (isMicronutrientUnit || isTraceOrVitamin) {
-    throw new AgentToolError(
-      'INVALID_ARGUMENT',
-      `「${constraint.label}（${constraint.key}）」属于微量矿物质/维生素或以 ${constraint.nutrientUnit || 'mg/ug/IU'} 计量，严禁使用 PERCENT_DM（% DM 会把每千克数值错放成每百克 10 倍）；请改用 PER_KG_DM（每千克干物质，如 mg/kg DM）或 PER_1000_KCAL。`,
-    );
-  }
-}
-
-export interface AgentPlanConstraint {
-  key: string;
-  label: string;
-  min: number | null;
-  max: number | null;
-  /** PERCENT_DM / PER_KG_DM / PER_1000_KCAL / PER_MJ / G_PER_DAY / OTHER */
-  unit: string;
-  /**
-   * 约束值的计量单位（g / mg / ug / IU）。
-   * 不填时按评估目标自己的单位解释；填了且与目标单位不同，评估前换算。
-   */
-  nutrientUnit?: string;
-  /** 人读的依据说明，如 FEDIAF 2025 Table III-3a */
-  basis: string;
-  /** 来源文件/机构，如 FEDIAF 2025 / SACN5 */
-  source: string;
-  /** 知识库引用 id（可选）；阶段 2 用它把约束落到评估目标 */
-  citationId?: string;
-  /** 设立依据：为什么设立该约束，明确对应狗狗档案、本单订单信息或营养师指定 */
-  establishmentBasis?: string;
-  /** 结论依据：结合本单情况最终如何定出该数值/做法（与文献原文分开） */
-  conclusionBasis?: string;
-  /** 知识库具体来源：材料名称、章节与页码/表号（如《小动物临床营养学（第5版）》（SACN5）第68章《肝胆疾病》p.16） */
-  sourceReference?: string;
-  /** 知识库原文摘录：直接摘自 kb_read 原文的关键句（英文文献保留英文原句） */
-  sourceQuote?: string;
-  /** 知识库原文的中文直译（若原文已是中文可留空） */
-  sourceQuoteZh?: string;
-  /** 来源类型：本地知识库 / 学术联网 / 营养师指定 */
-  sourceType?: 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED';
-  /** 学术联网来源的可点击原始链接 */
-  sourceUrl?: string;
-  /** 数值来源分级（结构化诚实声明，供前端展示徽章）：文献原值 / 文献换算 / 临床综合建议值 / 人工指定 */
-  valueSourceGrade?: ValueSourceGrade;
-  /** 下限低于 FEDIAF 常规维持基准时的临床确认提示 */
-  safetyWarning?: string;
-  hard: boolean;
-}
-
-export interface AgentPlanNonNutrientConstraint {
-  key: string;
-  label: string;
-  value: string;
-  unit?: string;
-  note?: string;
-  /** 设立依据：为什么设立该约束，明确对应狗狗档案、本单订单信息或营养师指定 */
-  establishmentBasis?: string;
-  /** 结论依据：结合本单情况最终如何定出该做法（与文献原文分开） */
-  conclusionBasis?: string;
-  /** 知识库具体来源：材料名称、章节与页码/表号 */
-  sourceReference?: string;
-  /** 知识库原文摘录：直接摘自 kb_read 原文的关键句（英文文献保留英文原句） */
-  sourceQuote?: string;
-  /** 知识库原文的中文直译（若原文已是中文可留空） */
-  sourceQuoteZh?: string;
-  /** 来源类型：本地知识库 / 学术联网 / 营养师指定 */
-  sourceType?: 'KB' | 'ACADEMIC_WEB' | 'USER_SPECIFIED';
-  /** 学术联网来源的可点击原始链接 */
-  sourceUrl?: string;
-  /** 来源分级（结构化诚实声明）：文献原值 / 文献换算 / 临床综合建议值 / 人工指定 */
-  valueSourceGrade?: ValueSourceGrade;
-  hard: boolean;
-}
-
-/** 两组约束沿用的来源：同订单里一份已确认方案（2026-11-29）。 */
-export interface AgentPlanInheritedFrom {
-  draftId: string;
-  name: string;
-  /** ISO 时间；来源方案确认或定稿的那一刻。 */
-  confirmedAt: string;
-  /** 沿用当时两组约束的内容指纹；来源改过后提示“同步最新”。 */
-  fingerprint?: string;
-}
-
-export interface AgentNutritionPlan {
-  /** 方案定位，简短；不要复述档案里的年龄/体重/品种/BCS。 */
-  summary: string;
-  /** 方案制定的理由与建议；纯文本。 */
-  rationale?: string;
-  /** 只放疾病特异性/比默认评估更严的数值约束；通用项不要放。 */
-  constraints: AgentPlanConstraint[];
-  /** 非数值约束，文案形式，展示在约束表格后面。 */
-  nonNutrient: AgentPlanNonNutrientConstraint[];
-  notes?: string;
-  /** 有值时表示两组约束沿用自该方案；摘要/理由仍是本份自己的。 */
-  inheritedFrom?: AgentPlanInheritedFrom;
-  /**
-   * 定制单（ORDER）已有已确认方案时，revise_plan 提交的待确认修订版：
-   * 挂在这里不覆盖当前生效的 constraints/nonNutrient，等人工点「确认覆盖更新」后再正式生效。
-   */
-  pendingRevision?: Omit<AgentNutritionPlan, 'pendingRevision'>;
-}
-
-export interface AgentSelectionItem {
-  /** 选材阶段只允许 FOOD；SUPPLEMENT 兼容旧数据展示。 */
-  kind: 'FOOD' | 'SUPPLEMENT';
-  name: string;
-  /** 旧数据的 CFCT 类型；新选材不再要求填，也不展示。 */
-  foodCategory?: string;
-  ingredientId?: string;
-  nutritionFoodId?: string;
-  reason: string;
-  /** AVAILABLE = 库内有可用档案；MISSING = 库内没有；NEEDS_PROFILE = 有原料但档案不全 */
-  dataStatus: 'AVAILABLE' | 'MISSING' | 'NEEDS_PROFILE';
-}
-
-export interface AgentSelection {
-  summary: string;
-  items: AgentSelectionItem[];
-  /** 用户口头确认时由模型置 true；仅作记录，阶段推进只认人工确认按钮。 */
-  confirmed?: boolean;
-  notes?: string;
 }
 
 const PROPOSE_PLAN_DESCRIPTION =

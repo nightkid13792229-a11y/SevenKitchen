@@ -836,9 +836,55 @@ export interface LibrarySearchInput {
  * - 熟查询里认不出做法（如 `simmered`）的词条保留，但排在可接受做法之后，
  *   并标 `COOKING_METHOD_UNKNOWN`，由人来判断能不能用。
  */
+const LOCAL_METADATA_CACHE_TTL_MS = 5 * 60 * 1000;
+
 @Injectable()
 export class IngredientCreationCandidateService {
+  private localMetadataCache: {
+    expiresAt: number;
+    records: SourceRecordMeta[];
+  } | null = null;
+
   constructor(private readonly prisma: PrismaService) {}
+
+  /** 外部 L1 源库导入后可主动失效元数据缓存。 */
+  invalidateMetadataCache(): void {
+    this.localMetadataCache = null;
+  }
+
+  private async loadLocalCandidateMetadata(): Promise<SourceRecordMeta[]> {
+    const canCache = process.env.NODE_ENV !== 'test';
+    const now = Date.now();
+    if (
+      canCache &&
+      this.localMetadataCache &&
+      this.localMetadataCache.expiresAt > now
+    ) {
+      return this.localMetadataCache.records;
+    }
+
+    const records = await this.prisma.nutritionSourceRecord.findMany({
+      where: {
+        status: 'ACTIVE',
+        sourceType: { in: [...CANDIDATE_SEARCH_SOURCE_TYPES] },
+      },
+      select: {
+        id: true,
+        sourceType: true,
+        foodName: true,
+        foodNameEn: true,
+      },
+    });
+
+    if (canCache) {
+      this.localMetadataCache = {
+        expiresAt: now + LOCAL_METADATA_CACHE_TTL_MS,
+        records,
+      };
+    }
+
+    return records;
+  }
 
   /**
    * 按**指定库**检索：模型给「库 + 该库的词组」，代码只负责按库查、打分、截断。
@@ -926,18 +972,7 @@ export class IngredientCreationCandidateService {
       [],
     );
 
-    const records = await this.prisma.nutritionSourceRecord.findMany({
-      where: {
-        status: 'ACTIVE',
-        sourceType: { in: [...CANDIDATE_SEARCH_SOURCE_TYPES] },
-      },
-      select: {
-        id: true,
-        sourceType: true,
-        foodName: true,
-        foodNameEn: true,
-      },
-    });
+    const records = await this.loadLocalCandidateMetadata();
 
     const matched: Array<{ record: SourceRecordMeta; score: number }> = [];
     for (const record of records) {
@@ -1028,18 +1063,7 @@ export class IngredientCreationCandidateService {
 
     // 第一段只取元数据：库里有约 1.96 万条来源，整份 normalizedNutrition 是
     // 200MB 量级，必须先按名字筛完，再去取营养档案（见下一段）。
-    const records = await this.prisma.nutritionSourceRecord.findMany({
-      where: {
-        status: 'ACTIVE',
-        sourceType: { in: [...CANDIDATE_SEARCH_SOURCE_TYPES] },
-      },
-      select: {
-        id: true,
-        sourceType: true,
-        foodName: true,
-        foodNameEn: true,
-      },
-    });
+    const records = await this.loadLocalCandidateMetadata();
 
     const matched: Array<{ record: SourceRecordMeta; match: MatchOutcome }> =
       [];

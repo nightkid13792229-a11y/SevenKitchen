@@ -66,10 +66,12 @@ import {
   sortRecipeItemsByDisplayOrder,
   type FoodCategory,
 } from '../../domain/recipe-designer/food-category-map';
-import type {
-  SolverCandidateSupplementInput,
-  SolverEdibleSaltCandidate,
-  SolverExistingItemInput,
+import {
+  solveSupplementPlan,
+  type SolverCandidateSupplementInput,
+  type SolverEdibleSaltCandidate,
+  type SolverExistingItemInput,
+  type SolverPlanConstraintLimit,
 } from '../../domain/recipe-designer/supplement-solver';
 import type { RecipeEditOp } from './agent/agent-types';
 import { buildFoodWeightRatioMap } from '../../domain/recipe/food-ratio-normalization';
@@ -195,12 +197,27 @@ import {
   toAgentDogRecipeHistory,
 } from './agent/dog-history';
 import type { AgentDogRecipeHistoryContext } from './agent/dog-history';
-import { mergePlanAndWorkingTargetOverrides } from './agent/plan-target-overrides';
+import {
+  buildCompactAssessmentBaselineSummary,
+  buildPlanTargetOverrides,
+  mergePlanAndWorkingTargetOverrides,
+} from './clinical-plan/plan-target-overrides';
+import {
+  ClinicalPlanValidationError,
+  validatePlanConstraintsAgainstFediaf,
+  type PlanSafetyWarning,
+} from './clinical-plan/plan-safety-validator';
 import { buildPublishedClinicalAdjustments } from '../../domain/recipe-designer/published-nutrition-report';
-import type {
-  AgentNutritionPlan,
-  AgentPlanConstraint,
-} from './agent/propose-plan';
+import {
+  resolveDraftClinicalPlanState,
+  type AgentNutritionPlan,
+  type AgentPlanConstraint,
+  type DraftClinicalPlanState,
+} from './clinical-plan/clinical-plan.types';
+import {
+  normalizeDraftClinicalPlanInput,
+  type UpsertDraftClinicalPlanInput,
+} from './clinical-plan/clinical-plan.validator';
 import { AllergenVocabularyService } from '../health/allergen-vocabulary.service';
 import { IngredientPreparationHistoryService } from '../recipe/ingredient-preparation-history.service';
 import { isPreparationRequiredFoodCategory } from '../../domain/recipe-designer/preparation-field.constants';
@@ -7699,6 +7716,58 @@ export class RecipeDesignerService {
       source.productionStepsJson,
     );
 
+    // 2026-12-20：修订已发布食谱时自动继承特殊营养目标（含历史旧会话方案物化），防止修订处方食谱丢目标
+    let revisionClinicalPlanData: {
+      clinicalPlanJson?: Prisma.InputJsonValue;
+      clinicalPlanUpdatedAt?: Date;
+      clinicalPlanClearedAt?: Date;
+    } = {};
+    const sourcePlanState = resolveDraftClinicalPlanState(source as any);
+    if (sourcePlanState === 'ACTIVE') {
+      revisionClinicalPlanData = {
+        clinicalPlanJson: this.toJsonValue((source as any).clinicalPlanJson),
+        clinicalPlanUpdatedAt: new Date(),
+      };
+    } else if (sourcePlanState === 'CLEARED') {
+      revisionClinicalPlanData = {
+        clinicalPlanClearedAt:
+          (source as any).clinicalPlanClearedAt instanceof Date
+            ? (source as any).clinicalPlanClearedAt
+            : new Date(),
+      };
+    } else if (
+      typeof this.prisma.recipeDesignAgentSession?.findFirst === 'function'
+    ) {
+      try {
+        const legacySession =
+          await this.prisma.recipeDesignAgentSession.findFirst({
+            where: { designRecipeId: source.id },
+            orderBy: { startedAt: 'desc' },
+            select: { plan: true, planConfirmedAt: true, phase: true },
+          });
+        const legacyPlan = legacySession?.plan as Record<string, any> | null;
+        if (
+          legacyPlan &&
+          typeof legacyPlan === 'object' &&
+          legacyPlan.summary &&
+          (legacySession?.planConfirmedAt || legacySession?.phase === 'DESIGN')
+        ) {
+          revisionClinicalPlanData = {
+            clinicalPlanJson: this.toJsonValue({
+              ...legacyPlan,
+              planSource: 'INHERITED',
+              confirmedAt:
+                legacySession?.planConfirmedAt?.toISOString() ??
+                new Date().toISOString(),
+            }),
+            clinicalPlanUpdatedAt: new Date(),
+          };
+        }
+      } catch {
+        // 忽略旧会话读取失败，不阻断发起修订
+      }
+    }
+
     return this.prisma.designRecipe.create({
       data: {
         name: revisionName,
@@ -7720,6 +7789,7 @@ export class RecipeDesignerService {
         ...(revisionProductionSteps.length > 0
           ? { productionStepsJson: this.toJsonValue(revisionProductionSteps) }
           : {}),
+        ...revisionClinicalPlanData,
         createdBy: context.userId,
         totalWeightG: source.totalWeightG ?? 0,
         energyDensityKcalPerKg: null,
@@ -10203,10 +10273,11 @@ export class RecipeDesignerService {
   }
 
   /**
-   * 按草稿绑定 AI 会话的生效临床方案，把疾病特异性约束叠加到 FEDIAF 基线目标上。
-   * - `mode = 'DESIGN'`（默认）：叠加已生效正式 `plan` 以及设计期 `workingTargets`（正式方案优先，不覆盖同营养素硬约束）；
-   * - `mode = 'PUBLISH_REPORT'`：仅叠加已生效正式 `plan`，严格忽略 `workingTargets`，保证 C 端营养报告纯净。
-   * 未绑定会话、方案尚未确认或换算异常时安全退回基线目标，不阻断编辑与评估。
+   * 按草稿独立临床方案（优先）或历史 AI 会话方案，把疾病特异性约束叠加到 FEDIAF 基线目标上。
+   * 三态解析：
+   * - ACTIVE：草稿已保存 clinicalPlanJson，直接生效且不再读旧会话；
+   * - CLEARED：草稿已主动清空（clinicalPlanClearedAt != null），直接回标准 FEDIAF；
+   * - UNSET：兼容回退读取历史 RecipeDesignAgentSession.plan（及 DESIGN 期 workingTargets）。
    */
   async resolveEffectiveTargetsForDraft(
     draftId: string | undefined | null,
@@ -10214,11 +10285,52 @@ export class RecipeDesignerService {
     options?: { mode?: 'DESIGN' | 'PUBLISH_REPORT' },
   ): Promise<FediafAssessmentTarget[]> {
     const id = String(draftId ?? '').trim();
-    if (!id || typeof this.prisma.recipeDesignAgentSession?.findFirst !== 'function') {
+    if (!id) {
       return baseTargets;
     }
     const mode = options?.mode ?? 'DESIGN';
     try {
+      if (typeof this.prisma.designRecipe?.findUnique === 'function') {
+        const draftRow = await this.prisma.designRecipe.findUnique({
+          where: { id },
+          select: {
+            clinicalPlanJson: true,
+            clinicalPlanClearedAt: true,
+            series: { select: { designMode: true } },
+          },
+        });
+        if (draftRow) {
+          const state = resolveDraftClinicalPlanState(draftRow);
+          const designMode = draftRow.series?.designMode;
+          const flow: 'ORDER' | 'CATALOG' | undefined =
+            designMode === 'ORDER' || designMode === 'CATALOG'
+              ? designMode
+              : undefined;
+          if (state === 'ACTIVE') {
+            const plan =
+              draftRow.clinicalPlanJson as unknown as AgentNutritionPlan;
+            if (Array.isArray(plan?.constraints) && plan.constraints.length > 0) {
+              const { overrides } = buildPlanTargetOverrides(plan, baseTargets);
+              if (overrides.length > 0) {
+                return this.applyAssessmentTargetOverrides(
+                  baseTargets,
+                  overrides,
+                  { flow },
+                );
+              }
+            }
+            return baseTargets;
+          }
+          if (state === 'CLEARED') {
+            return baseTargets;
+          }
+        }
+      }
+
+      if (typeof this.prisma.recipeDesignAgentSession?.findFirst !== 'function') {
+        return baseTargets;
+      }
+
       const session = await this.prisma.recipeDesignAgentSession.findFirst({
         where: { designRecipeId: id },
         orderBy: { startedAt: 'desc' },
@@ -10283,6 +10395,302 @@ export class RecipeDesignerService {
       );
       return baseTargets;
     }
+  }
+
+  /**
+   * 读取草稿当前生效的特殊营养目标（草稿独立字段优先 → CLEARED 返回空 → UNSET 回退旧会话）
+   * 及对应 FEDIAF 基准摘要，供外部 Agent 与后台弹窗使用。
+   */
+  async getDraftClinicalPlan(
+    id: string,
+    access: RecipeDesignerAccessInput,
+  ): Promise<{
+    draftId: string;
+    state: DraftClinicalPlanState;
+    source: 'DRAFT' | 'LEGACY_AGENT' | 'NONE';
+    clinicalPlan: AgentNutritionPlan | null;
+    updatedAt: string | null;
+    clearedAt: string | null;
+    fediafBaselineSummary: ReturnType<typeof buildCompactAssessmentBaselineSummary>;
+  }> {
+    const draft = await this.getDraft(id, access);
+    const baseTargets = draft.fediafDogScenario
+      ? await this.targetProvider.getTargets(draft.fediafDogScenario)
+      : [];
+    const fediafBaselineSummary = buildCompactAssessmentBaselineSummary(
+      baseTargets,
+      draft.fediafDogScenario ?? null,
+    );
+
+    const state = resolveDraftClinicalPlanState(draft as any);
+    if (state === 'ACTIVE') {
+      return {
+        draftId: draft.id,
+        state,
+        source: 'DRAFT',
+        clinicalPlan: (draft as any).clinicalPlanJson as AgentNutritionPlan,
+        updatedAt:
+          (draft as any).clinicalPlanUpdatedAt?.toISOString?.() ?? null,
+        clearedAt: null,
+        fediafBaselineSummary,
+      };
+    }
+    if (state === 'CLEARED') {
+      return {
+        draftId: draft.id,
+        state,
+        source: 'NONE',
+        clinicalPlan: null,
+        updatedAt:
+          (draft as any).clinicalPlanUpdatedAt?.toISOString?.() ?? null,
+        clearedAt:
+          (draft as any).clinicalPlanClearedAt?.toISOString?.() ?? null,
+        fediafBaselineSummary,
+      };
+    }
+
+    if (typeof this.prisma.recipeDesignAgentSession?.findFirst === 'function') {
+      try {
+        const session = await this.prisma.recipeDesignAgentSession.findFirst({
+          where: { designRecipeId: draft.id },
+          orderBy: { startedAt: 'desc' },
+          select: { plan: true, planConfirmedAt: true, phase: true },
+        });
+        const legacyPlan = session?.plan as unknown as AgentNutritionPlan | null;
+        if (
+          legacyPlan &&
+          typeof legacyPlan === 'object' &&
+          legacyPlan.summary &&
+          (session?.planConfirmedAt || session?.phase === 'DESIGN')
+        ) {
+          return {
+            draftId: draft.id,
+            state: 'UNSET',
+            source: 'LEGACY_AGENT',
+            clinicalPlan: {
+              ...legacyPlan,
+              planSource: legacyPlan.planSource ?? 'LEGACY_AGENT',
+              confirmedAt:
+                session?.planConfirmedAt?.toISOString() ??
+                legacyPlan.confirmedAt,
+            },
+            updatedAt: session?.planConfirmedAt?.toISOString() ?? null,
+            clearedAt: null,
+            fediafBaselineSummary,
+          };
+        }
+      } catch {
+        // 忽略旧会话读取异常
+      }
+    }
+
+    return {
+      draftId: draft.id,
+      state: 'UNSET',
+      source: 'NONE',
+      clinicalPlan: null,
+      updatedAt: null,
+      clearedAt: null,
+      fediafBaselineSummary,
+    };
+  }
+
+  /**
+   * 写入/更新草稿的独立临床/特殊营养目标，执行 FEDIAF 安全红线与禁药校验，
+   * 递增 contentRevision、清理过期营养报告并重算评估。
+   */
+  async upsertDraftClinicalPlan(
+    id: string,
+    input: UpsertDraftClinicalPlanInput,
+    access: RecipeDesignerAccessInput,
+  ): Promise<{
+    clinicalPlan: AgentNutritionPlan;
+    warnings: PlanSafetyWarning[];
+    assessment: Awaited<ReturnType<RecipeDesignerService['assessDraft']>>;
+  }> {
+    const context = normalizeRecipeDesignerAccessContext(access);
+    const draft = await this.getDraft(id, context);
+    if (this.isPublishedDraft(draft)) {
+      throw new BadRequestException('已发布草稿不能修改特殊营养目标');
+    }
+
+    let normalizedPlan: AgentNutritionPlan;
+    try {
+      normalizedPlan = normalizeDraftClinicalPlanInput(input, {
+        updatedBy: context.userId,
+      });
+    } catch (error) {
+      if (error instanceof ClinicalPlanValidationError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
+
+    const baseTargets = draft.fediafDogScenario
+      ? await this.targetProvider.getTargets(draft.fediafDogScenario)
+      : [];
+    const flow: 'ORDER' | 'CATALOG' =
+      draft.series?.designMode === 'ORDER' ? 'ORDER' : 'CATALOG';
+
+    let warnings: PlanSafetyWarning[] = [];
+    try {
+      const safetyResult = validatePlanConstraintsAgainstFediaf({
+        constraints: normalizedPlan.constraints,
+        baseTargets,
+        flow,
+        scenario: draft.fediafDogScenario as FediafDogScenarioCode | undefined,
+      });
+      warnings = safetyResult.warnings;
+    } catch (error) {
+      if (error instanceof ClinicalPlanValidationError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
+
+    const now = new Date();
+    await this.prisma.designRecipe.update({
+      where: { id: draft.id },
+      data: {
+        clinicalPlanJson: this.toJsonValue(normalizedPlan),
+        clinicalPlanUpdatedAt: now,
+        clinicalPlanClearedAt: null,
+        contentRevision: { increment: 1 },
+        nutritionReportJson: Prisma.DbNull,
+        nutritionReportRevision: null,
+        nutritionReportGeneratedAt: null,
+      },
+    });
+
+    const assessment = await this.assessDraft(draft.id, context);
+    return {
+      clinicalPlan: normalizedPlan,
+      warnings,
+      assessment,
+    };
+  }
+
+  /**
+   * 显式清空草稿的特殊营养目标（写入 clinicalPlanClearedAt 防止回退旧 AI 会话），
+   * 恢复标准 FEDIAF 评估基准并清理过期报告缓存。
+   */
+  async clearDraftClinicalPlan(
+    id: string,
+    access: RecipeDesignerAccessInput,
+  ): Promise<{
+    cleared: true;
+    clearedAt: string;
+    assessment: Awaited<ReturnType<RecipeDesignerService['assessDraft']>>;
+  }> {
+    const context = normalizeRecipeDesignerAccessContext(access);
+    const draft = await this.getDraft(id, context);
+    if (this.isPublishedDraft(draft)) {
+      throw new BadRequestException('已发布草稿不能清空特殊营养目标');
+    }
+
+    const now = new Date();
+    await this.prisma.designRecipe.update({
+      where: { id: draft.id },
+      data: {
+        clinicalPlanJson: Prisma.DbNull,
+        clinicalPlanClearedAt: now,
+        clinicalPlanUpdatedAt: now,
+        contentRevision: { increment: 1 },
+        nutritionReportJson: Prisma.DbNull,
+        nutritionReportRevision: null,
+        nutritionReportGeneratedAt: null,
+      },
+    });
+
+    const assessment = await this.assessDraft(draft.id, context);
+    return {
+      cleared: true,
+      clearedAt: now.toISOString(),
+      assessment,
+    };
+  }
+
+  /**
+   * 确定性补剂配比求解（纯只读试算，不自动修改草稿），供外部 Agent 与后台直调。
+   */
+  async solveDraftSupplements(
+    id: string,
+    input: {
+      adjustSalt?: boolean;
+      candidateIngredientIds?: string[];
+      planConstraints?: SolverPlanConstraintLimit[];
+    },
+    access: RecipeDesignerAccessInput,
+  ): Promise<{
+    draftId: string;
+    contentRevision: number;
+    feasible: boolean;
+    overallStatusBefore: string;
+    overallStatusAfter: string;
+    actions: ReturnType<typeof solveSupplementPlan>['actions'];
+    unsolvableGaps: ReturnType<typeof solveSupplementPlan>['unsolvableGaps'];
+    notes: string[];
+  }> {
+    const ctx = await this.getSupplementSolverContext(id, access);
+
+    const candidateAllowSet =
+      Array.isArray(input?.candidateIngredientIds) &&
+      input.candidateIngredientIds.length > 0
+        ? new Set(
+            input.candidateIngredientIds
+              .map((cid) => String(cid ?? '').trim())
+              .filter(Boolean),
+          )
+        : null;
+
+    const catalogSupplements = candidateAllowSet
+      ? ctx.catalogSupplements.filter((sup) =>
+          candidateAllowSet.has(sup.ingredientId),
+        )
+      : ctx.catalogSupplements;
+
+    let planConstraints: SolverPlanConstraintLimit[];
+    if (Array.isArray(input?.planConstraints)) {
+      planConstraints = input.planConstraints.map((c) => ({
+        key: String(c.key),
+        label: String(c.label ?? c.key),
+        min: c.min ?? null,
+        max: c.max ?? null,
+        unit: String(c.unit ?? ''),
+      }));
+    } else {
+      const effectivePlan = await this.getDraftClinicalPlan(id, access);
+      planConstraints = Array.isArray(effectivePlan.clinicalPlan?.constraints)
+        ? effectivePlan.clinicalPlan!.constraints.map((c) => ({
+            key: String(c.key),
+            label: String(c.label ?? c.key),
+            min: c.min ?? null,
+            max: c.max ?? null,
+            unit: String(c.unit ?? ''),
+          }))
+        : [];
+    }
+
+    const solved = solveSupplementPlan({
+      scenario: ctx.scenario,
+      targets: ctx.targets,
+      draftItems: ctx.draftItems,
+      catalogSupplements,
+      planConstraints,
+      adjustSalt: input?.adjustSalt !== false,
+      edibleSaltCandidate: ctx.edibleSaltCandidate ?? null,
+    });
+
+    return {
+      draftId: ctx.draftId,
+      contentRevision: ctx.contentRevision,
+      feasible: solved.feasible,
+      overallStatusBefore: solved.overallStatusBefore,
+      overallStatusAfter: solved.overallStatusAfter,
+      actions: solved.actions,
+      unsolvableGaps: solved.unsolvableGaps,
+      notes: solved.notes,
+    };
   }
 
   /** 给 Agent 读取当前草稿的通用评估目标（只读，不写回）。 */
@@ -15517,44 +15925,94 @@ export class RecipeDesignerService {
     }
 
     let activeNutritionPlan: DogDesignInsight['activeNutritionPlan'] = null;
-    if (
-      draftId &&
-      typeof this.prisma.recipeDesignAgentSession?.findFirst === 'function'
-    ) {
+    if (draftId) {
       try {
-        const agentSession =
-          await this.prisma.recipeDesignAgentSession.findFirst({
-            where: { designRecipeId: draftId },
-            orderBy: { startedAt: 'desc' },
-            select: { plan: true, planConfirmedAt: true, citationAudit: true },
+        let draftPlanState: DraftClinicalPlanState = 'UNSET';
+        let draftPlanRow: {
+          clinicalPlanJson: unknown;
+          clinicalPlanUpdatedAt: Date | null;
+          clinicalPlanClearedAt: Date | null;
+        } | null = null;
+
+        if (typeof this.prisma.designRecipe?.findUnique === 'function') {
+          draftPlanRow = await this.prisma.designRecipe.findUnique({
+            where: { id: draftId },
+            select: {
+              clinicalPlanJson: true,
+              clinicalPlanUpdatedAt: true,
+              clinicalPlanClearedAt: true,
+            },
           });
-        const plan = agentSession?.plan as Record<string, any> | null;
-        if (plan && typeof plan === 'object' && plan.summary) {
-          activeNutritionPlan = {
-            summary: String(plan.summary),
-            rationale:
-              typeof plan.rationale === 'string' ? plan.rationale : null,
-            constraints: Array.isArray(plan.constraints)
-              ? plan.constraints
-              : [],
-            nonNutrient: Array.isArray(plan.nonNutrient)
-              ? plan.nonNutrient
-              : [],
-            confirmedAt: agentSession?.planConfirmedAt
-              ? agentSession.planConfirmedAt.toISOString()
-              : null,
-            ...(agentSession?.citationAudit
-              ? { citationAudit: agentSession.citationAudit }
-              : {}),
-            inheritedFrom:
-              plan.inheritedFrom && typeof plan.inheritedFrom === 'object'
-                ? {
-                    draftId: String(plan.inheritedFrom.draftId ?? ''),
-                    name: String(plan.inheritedFrom.name ?? ''),
-                    confirmedAt: String(plan.inheritedFrom.confirmedAt ?? ''),
-                  }
+          draftPlanState = resolveDraftClinicalPlanState(draftPlanRow);
+        }
+
+        if (draftPlanState === 'ACTIVE' && draftPlanRow?.clinicalPlanJson) {
+          const plan = draftPlanRow.clinicalPlanJson as Record<string, any>;
+          if (plan && typeof plan === 'object' && plan.summary) {
+            activeNutritionPlan = {
+              summary: String(plan.summary),
+              rationale:
+                typeof plan.rationale === 'string' ? plan.rationale : null,
+              constraints: Array.isArray(plan.constraints)
+                ? plan.constraints
+                : [],
+              nonNutrient: Array.isArray(plan.nonNutrient)
+                ? plan.nonNutrient
+                : [],
+              confirmedAt:
+                typeof plan.confirmedAt === 'string' && plan.confirmedAt
+                  ? plan.confirmedAt
+                  : draftPlanRow.clinicalPlanUpdatedAt
+                    ? draftPlanRow.clinicalPlanUpdatedAt.toISOString()
+                    : null,
+              inheritedFrom:
+                plan.inheritedFrom && typeof plan.inheritedFrom === 'object'
+                  ? {
+                      draftId: String(plan.inheritedFrom.draftId ?? ''),
+                      name: String(plan.inheritedFrom.name ?? ''),
+                      confirmedAt: String(plan.inheritedFrom.confirmedAt ?? ''),
+                    }
+                  : null,
+            };
+          }
+        } else if (
+          draftPlanState === 'UNSET' &&
+          typeof this.prisma.recipeDesignAgentSession?.findFirst === 'function'
+        ) {
+          const agentSession =
+            await this.prisma.recipeDesignAgentSession.findFirst({
+              where: { designRecipeId: draftId },
+              orderBy: { startedAt: 'desc' },
+              select: { plan: true, planConfirmedAt: true, citationAudit: true },
+            });
+          const plan = agentSession?.plan as Record<string, any> | null;
+          if (plan && typeof plan === 'object' && plan.summary) {
+            activeNutritionPlan = {
+              summary: String(plan.summary),
+              rationale:
+                typeof plan.rationale === 'string' ? plan.rationale : null,
+              constraints: Array.isArray(plan.constraints)
+                ? plan.constraints
+                : [],
+              nonNutrient: Array.isArray(plan.nonNutrient)
+                ? plan.nonNutrient
+                : [],
+              confirmedAt: agentSession?.planConfirmedAt
+                ? agentSession.planConfirmedAt.toISOString()
                 : null,
-          };
+              ...(agentSession?.citationAudit
+                ? { citationAudit: agentSession.citationAudit }
+                : {}),
+              inheritedFrom:
+                plan.inheritedFrom && typeof plan.inheritedFrom === 'object'
+                  ? {
+                      draftId: String(plan.inheritedFrom.draftId ?? ''),
+                      name: String(plan.inheritedFrom.name ?? ''),
+                      confirmedAt: String(plan.inheritedFrom.confirmedAt ?? ''),
+                    }
+                  : null,
+            };
+          }
         }
       } catch {
         activeNutritionPlan = null;
@@ -16299,9 +16757,9 @@ export class RecipeDesignerService {
     return null;
   }
 
-  /** 为老客复购差异语义复核选取最轻量的可用模型配置（优先命名/文案用途，兜底默认配置）。 */
+  /** 为老客复购差异语义复核选取最轻量的可用模型配置（优先命名/文案用途，兜底全局默认）。 */
   private async resolveLightweightReviewModelConfig() {
-    const purposes = ['RECIPE_NAMING', 'RECIPE_COPYWRITING', 'RECIPE_DESIGN_ORDER'];
+    const purposes = ['RECIPE_NAMING', 'RECIPE_COPYWRITING', 'DEFAULT'];
     for (const purpose of purposes) {
       try {
         return await this.agentProviderConfig!.getEnabledDeepSeekRuntimeConfig({
@@ -16859,6 +17317,9 @@ export class RecipeDesignerService {
           updatedAt: true,
           totalWeightG: true,
           isCompliant: true,
+          clinicalPlanJson: true,
+          clinicalPlanUpdatedAt: true,
+          clinicalPlanClearedAt: true,
           items: {
             orderBy: { sortOrder: 'asc' },
             select: {
@@ -17004,9 +17465,35 @@ export class RecipeDesignerService {
       };
     };
 
-    const activeNutritionPlan = draftId
-      ? toActivePlan(sessionsByDraftId.get(draftId))
-      : null;
+    const resolveDraftActivePlan = (
+      targetDraftId: string | null | undefined,
+    ): DogDesignInsight['activeNutritionPlan'] => {
+      if (!targetDraftId) return null;
+      const draftRow = drafts.find((row) => row.id === targetDraftId);
+      if (draftRow) {
+        const state = resolveDraftClinicalPlanState(draftRow as any);
+        if (state === 'ACTIVE') {
+          const rawPlan = (draftRow as any).clinicalPlanJson as Record<
+            string,
+            any
+          >;
+          const confirmedAt =
+            typeof rawPlan?.confirmedAt === 'string' && rawPlan.confirmedAt
+              ? new Date(rawPlan.confirmedAt)
+              : ((draftRow as any).clinicalPlanUpdatedAt ?? new Date());
+          return toActivePlan({
+            plan: rawPlan,
+            planConfirmedAt: confirmedAt,
+          });
+        }
+        if (state === 'CLEARED') {
+          return null;
+        }
+      }
+      return toActivePlan(sessionsByDraftId.get(targetDraftId));
+    };
+
+    const activeNutritionPlan = resolveDraftActivePlan(draftId);
 
     const recommendedTemplateStage =
       getRecommendedTemplateStage(currentLifeStage);
@@ -17089,7 +17576,7 @@ export class RecipeDesignerService {
         .filter(Boolean);
 
       const stagePlan = editableDraft
-        ? toActivePlan(sessionsByDraftId.get(editableDraft.id))
+        ? resolveDraftActivePlan(editableDraft.id)
         : null;
       const confirmedPlan =
         stagePlan && stagePlan.confirmedAt ? stagePlan : null;

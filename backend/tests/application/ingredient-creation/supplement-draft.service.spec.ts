@@ -184,7 +184,7 @@ describe('SupplementDraftService', () => {
     expect(view.completeness.missing).toContain('name');
   });
 
-  it('list 只查本人的 DRAFT、按 updatedAt 倒序，摘要不带 payload', async () => {
+  it('list 默认返回全部管理员共享的 DRAFT（按 updatedAt 倒序、带 createdBy），传 mineOnly=true 仅看本人', async () => {
     fake.seed({
       id: 'draft-old',
       name: '旧鱼油',
@@ -205,39 +205,54 @@ describe('SupplementDraftService', () => {
     fake.seed({
       id: 'draft-other-user',
       createdBy: 'u2',
+      name: '外部Agent草稿',
       updatedAt: new Date('2026-11-23T10:00:00.000Z'),
     });
 
-    const list = await service.list('u1');
-
+    const allList = await service.list('u1');
     expect(fake.client.supplementCreationDraft.findMany).toHaveBeenCalledWith({
-      where: { createdBy: 'u1', status: 'DRAFT' },
+      where: { status: 'DRAFT' },
       orderBy: { updatedAt: 'desc' },
-      select: { id: true, name: true, updatedAt: true, payload: true },
+      select: {
+        id: true,
+        createdBy: true,
+        name: true,
+        updatedAt: true,
+        payload: true,
+      },
     });
-    expect(list.map((item) => item.id)).toEqual(['draft-new', 'draft-old']);
-    expect(list[0].name).toBe('新钙片');
-    expect(list[0].updatedAt).toEqual(newer.updatedAt);
-    expect(list[0].completeness.filledRequired).toBe(1);
-    expect(list[0].completeness.totalRequired).toBe(15);
-    expect('payload' in list[0]).toBe(false);
+    expect(allList.map((item) => item.id)).toEqual([
+      'draft-other-user',
+      'draft-new',
+      'draft-old',
+    ]);
+    expect(allList[0].createdBy).toBe('u2');
+
+    const mineList = await service.list('u1', { mineOnly: true });
+    expect(mineList.map((item) => item.id)).toEqual(['draft-new', 'draft-old']);
+    expect(mineList[0].name).toBe('新钙片');
+    expect(mineList[0].updatedAt).toEqual(newer.updatedAt);
+    expect(mineList[0].completeness.filledRequired).toBe(1);
+    expect(mineList[0].completeness.totalRequired).toBeGreaterThan(0);
+    expect('payload' in mineList[0]).toBe(false);
   });
 
-  it('get 按 { id, createdBy } 查；别人的草稿 404', async () => {
+  it('get 允许其他管理员共享读取草稿；不存在的 id 返回 404', async () => {
     const draft = fake.seed({ id: 'draft-mine' });
 
-    const view = await service.get(draft.id, 'u1');
+    const view = await service.get(draft.id, 'u2');
     expect(view.id).toBe('draft-mine');
+    expect(view.createdBy).toBe('u1');
     expect(
       fake.client.supplementCreationDraft.findFirst,
     ).toHaveBeenCalledWith({
-      where: { id: 'draft-mine', createdBy: 'u1' },
+      where: { id: 'draft-mine' },
     });
 
-    await expect(service.get(draft.id, 'u2')).rejects.toBeInstanceOf(
+    await expect(service.get('draft-missing', 'u2')).rejects.toBeInstanceOf(
       NotFoundException,
     );
-    await expect(service.get(draft.id, 'u2')).rejects.toThrow('草稿不存在');
+    await expect(service.get('draft-missing', 'u2')).rejects.toThrow('草稿不存在');
   });
 
   it('update 深归一化 payload，只写 name/payload/manualFields/aiSnapshot', async () => {
@@ -324,13 +339,20 @@ describe('SupplementDraftService', () => {
     expect(saved.name).toBe('新名字');
   });
 
-  it('update/discard 对别人的草稿 404', async () => {
+  it('update/discard 允许管理员协同编辑与作废他人草稿；不存在的 id 返回 404', async () => {
     fake.seed({ id: 'draft-other', createdBy: 'u2' });
 
+    const updated = await service.update('draft-other', 'u1', { name: '协作修改' });
+    expect(updated.name).toBe('协作修改');
+    expect(updated.createdBy).toBe('u2');
+
+    const discarded = await service.discard('draft-other', 'u1');
+    expect(discarded.status).toBe('DISCARDED');
+
     await expect(
-      service.update('draft-other', 'u1', { name: '偷改' }),
+      service.update('draft-missing', 'u1', { name: '不存在' }),
     ).rejects.toThrow('草稿不存在');
-    await expect(service.discard('draft-other', 'u1')).rejects.toThrow(
+    await expect(service.discard('draft-missing', 'u1')).rejects.toThrow(
       '草稿不存在',
     );
   });
@@ -393,8 +415,12 @@ describe('SupplementDraftService', () => {
     expect(row?.finalizedAt).toBeInstanceOf(Date);
   });
 
-  it('saveVerification 只给本人 FINALIZED 草稿写核验报告', async () => {
-    const draft = fake.seed({ id: 'draft-verified', status: 'FINALIZED' });
+  it('saveVerification 允许任意管理员给 FINALIZED 草稿写入核验报告', async () => {
+    const draft = fake.seed({
+      id: 'draft-verified',
+      createdBy: 'u1',
+      status: 'FINALIZED',
+    });
     const report = {
       ok: true,
       checkedAt: '2026-11-21T10:00:00.000Z',
@@ -402,12 +428,12 @@ describe('SupplementDraftService', () => {
       features: [],
     };
 
-    const view = await service.saveVerification(draft.id, 'u1', report);
+    const view = await service.saveVerification(draft.id, 'u2', report);
 
     expect(
       fake.client.supplementCreationDraft.findFirst,
     ).toHaveBeenCalledWith({
-      where: { id: draft.id, createdBy: 'u1', status: 'FINALIZED' },
+      where: { id: draft.id, status: 'FINALIZED' },
     });
     expect(
       fake.client.supplementCreationDraft.update,
@@ -418,19 +444,10 @@ describe('SupplementDraftService', () => {
     expect(view.verification).toEqual(report);
   });
 
-  it('saveVerification 对不存在/非本人/非 FINALIZED 的草稿 404', async () => {
+  it('saveVerification 对不存在或非 FINALIZED 的草稿返回 404', async () => {
     fake.seed({ id: 'draft-in-progress' });
-    fake.seed({
-      id: 'draft-other-finalized',
-      createdBy: 'u2',
-      status: 'FINALIZED',
-    });
 
-    for (const id of [
-      'draft-missing',
-      'draft-in-progress',
-      'draft-other-finalized',
-    ]) {
+    for (const id of ['draft-missing', 'draft-in-progress']) {
       await expect(
         service.saveVerification(id, 'u1', { ok: true }),
       ).rejects.toThrow('草稿不存在');

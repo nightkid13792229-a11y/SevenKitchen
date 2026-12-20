@@ -38,53 +38,78 @@
         </view>
       </view>
 
+      <!-- 第一层：大类主标签（下划线样式，与下方筛选胶囊明确区分） -->
+      <view class="type-tabs">
+        <view
+          v-for="item in typeFilters"
+          :key="item.value"
+          class="type-tab"
+          :class="{ active: typeFilter === item.value }"
+          @tap="typeFilter = item.value"
+        >
+          <text class="type-tab-text">{{ item.label }}</text>
+          <view v-if="typeFilter === item.value" class="type-tab-bar" />
+        </view>
+      </view>
+
       <view class="toolbar">
-        <view class="search">
+        <view class="search-box">
           <input
             v-model="keyword"
             class="search-input"
             placeholder="搜原料 / 品牌 / 规格"
             confirm-type="search"
           />
-        </view>
-
-        <view class="filters scope-filters">
-          <view
-            v-for="item in scopeFilters"
-            :key="item.value"
-            class="chip"
-            :class="{ active: scopeFilter === item.value }"
-            @tap="scopeFilter = item.value"
+          <text
+            v-if="keyword"
+            class="search-clear"
+            @tap="keyword = ''"
           >
-            {{ item.label }}{{ item.value === 'NO_STORAGE' && noStorageLinesCount > 0 ? ' ' + noStorageLinesCount : '' }}
-          </view>
+            ×
+          </text>
         </view>
 
-        <view class="filters-row-compact">
-          <view class="chip-group">
+        <view class="filter-panel">
+          <view class="filter-row">
+            <text class="filter-label">进度</text>
             <view
-              v-for="item in filters"
-              :key="item.value"
-              class="chip sm"
-              :class="{ active: filter === item.value }"
-              @tap="filter = item.value"
+              class="seg-control"
+              :class="{ disabled: scopeFilter === 'NO_STORAGE' }"
             >
-              {{ item.label }}
-            </view>
-          </view>
-          <scroll-view scroll-x class="type-scroll" show-scrollbar="false">
-            <view class="type-group">
               <view
-                v-for="item in typeFilters"
+                v-for="item in filters"
                 :key="item.value"
-                class="chip sm type-chip"
-                :class="{ active: typeFilter === item.value }"
-                @tap="typeFilter = item.value"
+                class="seg-item"
+                :class="{
+                  active: scopeFilter !== 'NO_STORAGE' && filter === item.value,
+                }"
+                @tap="scopeFilter !== 'NO_STORAGE' && (filter = item.value)"
               >
                 {{ item.label }}
               </view>
             </view>
-          </scroll-view>
+            <text class="filter-count">共 {{ visibleLines.length }} 项</text>
+          </view>
+
+          <view class="filter-row">
+            <text class="filter-label">范围</text>
+            <scroll-view scroll-x class="scope-scroll" show-scrollbar="false">
+              <view class="scope-group">
+                <view
+                  v-for="item in scopeFilters"
+                  :key="item.value"
+                  class="scope-pill"
+                  :class="{
+                    active: scopeFilter === item.value,
+                    warm: item.value === 'NO_STORAGE',
+                  }"
+                  @tap="scopeFilter = item.value"
+                >
+                  {{ item.label }}{{ item.value === 'NO_STORAGE' && noStorageLinesCount > 0 ? ' ' + noStorageLinesCount : '' }}
+                </view>
+              </view>
+            </scroll-view>
+          </view>
         </view>
       </view>
 
@@ -715,7 +740,7 @@ const filters = [
 ] as const;
 
 const typeFilters = [
-  { value: 'ALL', label: '全部类型' },
+  { value: 'ALL', label: '全部' },
   { value: 'FOOD', label: '食材' },
   { value: 'SUPPLEMENT', label: '补剂' },
   { value: 'PACKAGING', label: '包材' },
@@ -2126,89 +2151,152 @@ const onCancel = async () => {
 .bar { margin-top: 12rpx; height: 10rpx; border-radius: 999rpx; background: #eef2ec; overflow: hidden; }
 .bar-fill { height: 100%; background: #1e3a2f; transition: width 0.2s ease; }
 
+.type-tabs {
+  display: flex;
+  background: #fff;
+  border-bottom: 1rpx solid #e8ede7;
+  padding: 0 12rpx;
+}
+.type-tab {
+  position: relative;
+  flex: 1;
+  height: 70rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.type-tab-text {
+  font-size: 28rpx;
+  color: #6b7a70;
+  font-weight: 500;
+}
+.type-tab.active .type-tab-text {
+  color: #1e3a2f;
+  font-weight: 600;
+}
+.type-tab-bar {
+  position: absolute;
+  bottom: 0;
+  width: 48rpx;
+  height: 6rpx;
+  border-radius: 999rpx;
+  background: #1e3a2f;
+}
+
 .toolbar {
-  padding: 14rpx 24rpx 8rpx;
+  padding: 14rpx 24rpx 10rpx;
   background: #fbfcf7;
 }
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
 .search-input {
-  height: 68rpx;
-  padding: 0 24rpx;
+  flex: 1;
+  height: 64rpx;
+  padding: 0 64rpx 0 24rpx;
   border-radius: 999rpx;
   background: #fff;
   border: 1rpx solid #e4ebe2;
   font-size: 26rpx;
   color: #1e3a2f;
 }
-.filters {
+.search-clear {
+  position: absolute;
+  right: 16rpx;
+  width: 44rpx;
+  height: 44rpx;
+  line-height: 44rpx;
+  text-align: center;
+  border-radius: 999rpx;
+  background: #eef2ec;
+  color: #6b7a70;
+  font-size: 28rpx;
+}
+.filter-panel {
+  margin-top: 12rpx;
   display: flex;
-  gap: 12rpx;
-  padding-top: 12rpx;
-  flex-wrap: wrap;
-}
-.scope-filters .chip {
-  background: #fff;
-  border: 1rpx solid #dde5da;
-}
-.scope-filters .chip.active {
-  background: #1e3a2f;
-  border-color: #1e3a2f;
-  color: #fbfcf7;
-}
-.filters-row-compact {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12rpx;
-  margin-top: 10rpx;
-}
-.chip-group {
-  display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 10rpx;
+}
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+.filter-label {
+  width: 52rpx;
+  flex-shrink: 0;
+  font-size: 22rpx;
+  color: #7a8a80;
+  font-weight: 500;
+}
+.seg-control {
+  display: inline-flex;
+  align-items: center;
+  padding: 4rpx;
+  border-radius: 16rpx;
+  background: #edf2ec;
+  gap: 4rpx;
   flex-shrink: 0;
 }
-.type-scroll {
+.seg-control.disabled {
+  opacity: 0.45;
+}
+.seg-item {
+  height: 44rpx;
+  line-height: 44rpx;
+  padding: 0 22rpx;
+  border-radius: 12rpx;
+  font-size: 24rpx;
+  color: #55665c;
+  font-weight: 500;
+}
+.seg-item.active {
+  background: #fff;
+  color: #1e3a2f;
+  font-weight: 600;
+  box-shadow: 0 2rpx 6rpx rgba(30, 58, 47, 0.08);
+}
+.filter-count {
+  margin-left: auto;
+  font-size: 22rpx;
+  color: #7a8a80;
+  flex-shrink: 0;
+}
+.scope-scroll {
   flex: 1;
   min-width: 0;
   white-space: nowrap;
 }
-.type-group {
+.scope-group {
   display: inline-flex;
   align-items: center;
-  gap: 8rpx;
-  padding-left: 4rpx;
+  gap: 10rpx;
 }
-.chip {
-  height: 54rpx;
-  padding: 0 24rpx;
-  display: flex;
-  align-items: center;
-  border-radius: 28rpx;
-  background: #eff3ed;
-  color: #4b5b51;
+.scope-pill {
+  height: 48rpx;
+  line-height: 48rpx;
+  padding: 0 20rpx;
+  border-radius: 999rpx;
+  background: #fff;
+  border: 1rpx solid #dde5da;
+  color: #55665c;
   font-size: 24rpx;
   flex-shrink: 0;
+  box-sizing: border-box;
 }
-.chip.sm {
-  height: 48rpx;
-  padding: 0 18rpx;
-  font-size: 24rpx;
-}
-.chip.active {
-  background: #1e3a2f;
-  color: #fbfcf7;
-  font-weight: 500;
-}
-.chip.type-chip {
-  background: #fff;
-  border: 1rpx solid #e4ebe2;
-  color: #5e6e64;
-}
-.chip.type-chip.active {
-  background: #e8f2ec;
-  border-color: #9ec2ad;
+.scope-pill.active {
+  background: #e4f0e8;
+  border-color: #8cb59c;
   color: #1e3a2f;
   font-weight: 600;
+}
+.scope-pill.warm.active {
+  background: #f5ebe0;
+  border-color: #d6b696;
+  color: #8a5a44;
 }
 
 .list {

@@ -113,6 +113,15 @@ describe('staff inventory stocktake entry (C5)', () => {
     expect(page).toContain("else if (scopeFilter.value === 'INACTIVE')");
     expect(page).toContain('line.inventoryTracked === false || isLineCounted(line)');
   });
+
+  it('separates type tabs, progress segmented control, and labeled scope pills cleanly', () => {
+    expect(page).toContain('class="type-tabs"');
+    expect(page).toContain('class="seg-control"');
+    expect(page).toContain('class="scope-pill"');
+    expect(page).toContain('进度');
+    expect(page).toContain('范围');
+    expect(page).toContain('共 {{ visibleLines.length }} 项');
+  });
 });
 
 describe('staff inventory stocktake result and records (C6)', () => {

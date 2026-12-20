@@ -85,7 +85,7 @@
         </view>
       </view>
 
-      <scroll-view :scroll-y="!retailFillSheet.visible" class="list">
+      <scroll-view :scroll-y="!retailFillSheet.visible && !labelPrintSheet.visible" class="list">
         <view
           v-for="line in visibleLines"
           :key="line.id"
@@ -232,9 +232,18 @@
                 >
                   + 新增存放处
                 </text>
-                <text v-if="line.portions.length > 1" class="portion-count-hint">
-                  共 {{ line.portions.length }} 处存放
-                </text>
+                <view class="portion-footer-right">
+                  <text v-if="line.portions.length > 1" class="portion-count-hint">
+                    共 {{ line.portions.length }} 处
+                  </text>
+                  <view
+                    v-if="canPrintLabel(line)"
+                    class="print-label-btn"
+                    @tap.stop="openLabelPrintSheet(line)"
+                  >
+                    <text class="print-label-btn-text">打印标签</text>
+                  </view>
+                </view>
               </view>
             </template>
 
@@ -281,6 +290,15 @@
                 <text class="add-location-btn" @tap.stop="addPortion(line)">
                   + 新增存放处
                 </text>
+                <view class="portion-footer-right">
+                  <view
+                    v-if="canPrintLabel(line)"
+                    class="print-label-btn"
+                    @tap.stop="openLabelPrintSheet(line)"
+                  >
+                    <text class="print-label-btn-text">打印标签</text>
+                  </view>
+                </view>
               </view>
             </template>
           </view>
@@ -435,15 +453,163 @@
         </view>
       </view>
     </view>
+
+    <!-- 原料 40×60mm 竖版标签打印抽屉 -->
+    <view
+      v-if="labelPrintSheet.visible"
+      class="sheet-mask"
+      @tap="closeLabelPrintSheet"
+    >
+      <view class="sheet-card" @tap.stop>
+        <view class="sheet-head">
+          <view class="sheet-title-group">
+            <text class="sheet-title">打印标签 · {{ labelPrintSheet.ingredientName }}</text>
+            <text class="sheet-subtitle">
+              {{ labelPrintSheet.ingredientType === 'FOOD' ? '40×60mm 竖版 · 食材仅印原料名称' : '40×60mm 竖版 · 补剂瓶身找货贴' }}
+            </text>
+          </view>
+          <text class="sheet-close" @tap="closeLabelPrintSheet">×</text>
+        </view>
+
+        <!-- 蓝牙打印机状态行 -->
+        <view class="printer-bar">
+          <view class="printer-bar-info">
+            <text class="printer-bar-label">标签机</text>
+            <text
+              class="printer-bar-name"
+              :class="{ connected: Boolean(printerName) }"
+            >
+              {{ printerName || '未连接' }}
+            </text>
+          </view>
+          <button
+            class="printer-connect-btn"
+            :disabled="labelPrintSheet.printing"
+            @tap="handleConnectPrinter"
+          >
+            {{ printerName ? '切换' : '连接打印机' }}
+          </button>
+        </view>
+
+        <view v-if="showPrinterList" class="printer-picker">
+          <view class="printer-picker-head">
+            <text class="printer-picker-title">选择蓝牙标签机</text>
+            <text class="printer-picker-close" @tap="showPrinterList = false">关闭</text>
+          </view>
+          <view
+            v-for="(printer, pIdx) in availablePrinters"
+            :key="pIdx"
+            class="printer-option"
+            @tap="selectPrinter(printer)"
+          >
+            <text class="printer-option-name">{{ printer.name }}</text>
+            <text class="printer-option-go">连接 →</text>
+          </view>
+        </view>
+
+        <!-- 实时标签预览 -->
+        <view class="label-preview-box">
+          <view v-if="labelPrintSheet.loading" class="label-preview-state">
+            <text>正在生成标签预览…</text>
+          </view>
+          <view v-else-if="labelPrintSheet.error" class="label-preview-state">
+            <text class="label-preview-err">{{ labelPrintSheet.error }}</text>
+            <button class="retry-preview-btn" @tap="refreshLabelPreview">重新生成</button>
+          </view>
+          <image
+            v-else-if="labelPrintSheet.previewSrc"
+            class="label-preview-img"
+            :src="labelPrintSheet.previewSrc"
+            mode="aspectFit"
+          />
+        </view>
+
+        <!-- 补剂专属：到期日（选填，留空打手写线） -->
+        <view v-if="labelPrintSheet.ingredientType === 'SUPPLEMENT'" class="sheet-field">
+          <text class="sheet-label">
+            到期日
+            <text class="sheet-tip">（选填，例如 2027-08；留空自动打手写横线）</text>
+          </text>
+          <input
+            v-model="labelPrintSheet.expiryDate"
+            class="sheet-input"
+            type="text"
+            maxlength="30"
+            placeholder="例如 2027-08-31 或留空"
+            cursor-spacing="24"
+            @input="onLabelExpiryInput"
+          />
+        </view>
+
+        <!-- 份数选择 -->
+        <view class="copies-row">
+          <text class="sheet-label">打印份数</text>
+          <view class="copies-stepper">
+            <view
+              class="step-btn"
+              :class="{ disabled: labelPrintSheet.copies <= 1 }"
+              @tap="changeLabelCopies(-1)"
+            >
+              −
+            </view>
+            <text class="copies-val">{{ labelPrintSheet.copies }} 张</text>
+            <view
+              class="step-btn"
+              :class="{ disabled: labelPrintSheet.copies >= 10 }"
+              @tap="changeLabelCopies(1)"
+            >
+              +
+            </view>
+          </view>
+        </view>
+
+        <view class="sheet-actions">
+          <button
+            class="sheet-btn ghost"
+            :disabled="labelPrintSheet.printing"
+            @tap="closeLabelPrintSheet"
+          >
+            关闭
+          </button>
+          <button
+            class="sheet-btn primary"
+            :loading="labelPrintSheet.printing"
+            :disabled="labelPrintSheet.printing || labelPrintSheet.loading"
+            @tap="handlePrintIngredientLabel"
+          >
+            {{ labelPrintSheet.printing ? '打印中…' : '一键打印' }}
+          </button>
+        </view>
+      </view>
+    </view>
+
+    <!-- 隐藏画布：精臣蓝牙 SDK 渲染 40×60mm 标签图必用 -->
+    <canvas
+      canvas-id="stocktakeLabelCanvas"
+      :style="{
+        width: '320px',
+        height: '480px',
+        position: 'fixed',
+        left: '-9999px',
+        top: '0',
+      }"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, getCurrentInstance, ref } from 'vue';
 import { onHide, onLoad, onUnload } from '@dcloudio/uni-app';
 import { getStoredUser } from '../../utils/account';
+import jcPrinter from './utils/jcing-printer';
+import {
+  classifyLabelPrintError,
+  describeLabelLoadError,
+  describeLabelPrintFailure,
+} from '../../utils/supplement-label-print';
 import {
   cancelStocktake,
+  getIngredientLabelImage,
   getStocktakeDraft,
   previewStocktake,
   saveStocktakeLines,
@@ -522,6 +688,47 @@ const removingIds = ref(new Set<string>());
 const confirmedPortions = ref(new Set<string>());
 const confirmedLines = ref(new Set<string>());
 const confirmingIds = ref(new Set<string>());
+
+const LABEL_CANVAS_ID = 'stocktakeLabelCanvas';
+const componentProxy = ref<any>(null);
+const currentInstance = getCurrentInstance();
+if (currentInstance) {
+  componentProxy.value = currentInstance.proxy;
+}
+
+const printerName = ref('');
+const availablePrinters = ref<any[]>([]);
+const showPrinterList = ref(false);
+let labelPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+let labelFetchSeq = 0;
+
+const labelPrintSheet = ref<{
+  visible: boolean;
+  loading: boolean;
+  printing: boolean;
+  error: string;
+  ingredientId: string;
+  ingredientName: string;
+  ingredientType: 'SUPPLEMENT' | 'FOOD';
+  expiryDate: string;
+  loadedExpiryDate: string;
+  copies: number;
+  imageBase64: string;
+  previewSrc: string;
+}>({
+  visible: false,
+  loading: false,
+  printing: false,
+  error: '',
+  ingredientId: '',
+  ingredientName: '',
+  ingredientType: 'SUPPLEMENT',
+  expiryDate: '',
+  loadedExpiryDate: '',
+  copies: 1,
+  imageBase64: '',
+  previewSrc: '',
+});
 
 const retailFillSheet = ref<{
   visible: boolean;
@@ -704,6 +911,10 @@ const canRemovePortion = (
   return siblings.length > 1;
 };
 
+/** 补剂和食材开放 40×60mm 标签打印；包材不打印标签。 */
+const canPrintLabel = (line: DraftLine) =>
+  line.ingredientType === 'SUPPLEMENT' || line.ingredientType === 'FOOD';
+
 const retailToggleLabel = (line: DraftLine) => {
   if (line.supplementRetailEnabled) return '商城在售';
   if (line.retailReadyStatus === 'UNSUPPORTED') return '不可分装';
@@ -862,6 +1073,10 @@ onHide(() => {
 });
 
 onUnload(() => {
+  if (labelPreviewTimer) {
+    clearTimeout(labelPreviewTimer);
+    labelPreviewTimer = null;
+  }
   void flushSave();
 });
 
@@ -1428,6 +1643,222 @@ const submitRetailFillSheet = async () => {
   }
 };
 
+const base64ToPreviewSrc = (base64: string, tag: string): string => {
+  try {
+    const fs = uni.getFileSystemManager();
+    const filePath = `${wx.env.USER_DATA_PATH}/stocktake_preview_${tag}_${Date.now()}.png`;
+    fs.writeFileSync(filePath, uni.base64ToArrayBuffer(base64), 'binary');
+    return filePath;
+  } catch {
+    return `data:image/png;base64,${base64}`;
+  }
+};
+
+const syncPrinterStatus = () => {
+  if (jcPrinter.isConnectedPrinter()) {
+    printerName.value = jcPrinter.getConnName() || printerName.value || '已连接';
+  }
+};
+
+const tryAutoConnectPrinter = async () => {
+  if (jcPrinter.isConnectedPrinter()) {
+    syncPrinterStatus();
+    return;
+  }
+  try {
+    const ok = await jcPrinter.autoConnect();
+    if (ok) {
+      printerName.value = jcPrinter.getConnName() || '已连接';
+    }
+  } catch {
+    // 未连过打印机或蓝牙未开时静默跳过，等用户手动点连接
+  }
+};
+
+const refreshLabelPreview = async (): Promise<boolean> => {
+  const sheet = labelPrintSheet.value;
+  if (!sheet.ingredientId) return false;
+  const seq = ++labelFetchSeq;
+  const requestedExpiry =
+    sheet.ingredientType === 'SUPPLEMENT' ? sheet.expiryDate.trim() : '';
+
+  sheet.loading = true;
+  sheet.error = '';
+  try {
+    const res = await getIngredientLabelImage(
+      sheet.ingredientId,
+      requestedExpiry || undefined,
+    );
+    if (seq !== labelFetchSeq) return false;
+    sheet.imageBase64 = res.imageBase64;
+    sheet.loadedExpiryDate = requestedExpiry;
+    sheet.previewSrc = base64ToPreviewSrc(res.imageBase64, sheet.ingredientId);
+    return true;
+  } catch (err: any) {
+    if (seq !== labelFetchSeq) return false;
+    sheet.imageBase64 = '';
+    sheet.previewSrc = '';
+    sheet.error = describeLabelLoadError(err);
+    return false;
+  } finally {
+    if (seq === labelFetchSeq) {
+      sheet.loading = false;
+    }
+  }
+};
+
+const openLabelPrintSheet = (line: DraftLine) => {
+  if (!canPrintLabel(line)) return;
+  const type = line.ingredientType === 'FOOD' ? 'FOOD' : 'SUPPLEMENT';
+  showPrinterList.value = false;
+  labelPrintSheet.value = {
+    visible: true,
+    loading: true,
+    printing: false,
+    error: '',
+    ingredientId: line.ingredientId,
+    ingredientName: line.ingredientName,
+    ingredientType: type,
+    expiryDate: '',
+    loadedExpiryDate: '',
+    copies: 1,
+    imageBase64: '',
+    previewSrc: '',
+  };
+  void tryAutoConnectPrinter();
+  void refreshLabelPreview();
+};
+
+const closeLabelPrintSheet = () => {
+  if (labelPrintSheet.value.printing) return;
+  if (labelPreviewTimer) {
+    clearTimeout(labelPreviewTimer);
+    labelPreviewTimer = null;
+  }
+  showPrinterList.value = false;
+  labelPrintSheet.value.visible = false;
+};
+
+const onLabelExpiryInput = () => {
+  if (labelPreviewTimer) clearTimeout(labelPreviewTimer);
+  labelPreviewTimer = setTimeout(() => {
+    labelPreviewTimer = null;
+    if (labelPrintSheet.value.visible) {
+      void refreshLabelPreview();
+    }
+  }, 450);
+};
+
+const changeLabelCopies = (delta: number) => {
+  const next = labelPrintSheet.value.copies + delta;
+  if (next < 1 || next > 10) return;
+  labelPrintSheet.value.copies = next;
+};
+
+const selectPrinter = async (printer: any) => {
+  const name = printer?.name;
+  if (!name) return;
+  showPrinterList.value = false;
+  const ok = await jcPrinter.connect(name);
+  if (ok) {
+    printerName.value = jcPrinter.getConnName() || name;
+  } else {
+    uni.showToast({ title: '连接失败，请确认标签机已开机', icon: 'none' });
+  }
+};
+
+const handleConnectPrinter = async () => {
+  try {
+    const printers = await jcPrinter.scanPrinter();
+    if (!printers || printers.length === 0) {
+      uni.showModal({
+        title: '没搜到标签机',
+        content: '请确认手机蓝牙已开启、精臣标签机已开机且在 2 米以内，再试一次。',
+        showCancel: false,
+        confirmText: '知道了',
+      });
+      return;
+    }
+    if (printers.length === 1) {
+      await selectPrinter(printers[0]);
+      return;
+    }
+    availablePrinters.value = printers;
+    showPrinterList.value = true;
+  } catch (err: any) {
+    uni.showModal({
+      title: '搜索失败',
+      content: err?.message || '请检查蓝牙权限后重试',
+      showCancel: false,
+      confirmText: '知道了',
+    });
+  }
+};
+
+const handlePrintIngredientLabel = async () => {
+  const sheet = labelPrintSheet.value;
+  if (sheet.printing) return;
+
+  if (!jcPrinter.isConnectedPrinter()) {
+    const autoOk = await jcPrinter.autoConnect();
+    if (autoOk) {
+      printerName.value = jcPrinter.getConnName() || '已连接';
+    } else {
+      uni.showModal({
+        title: '打印机未连接',
+        content: '请先点上方「连接打印机」连上精臣标签机，再点击一键打印。',
+        showCancel: false,
+        confirmText: '知道了',
+      });
+      return;
+    }
+  }
+
+  const desiredExpiry =
+    sheet.ingredientType === 'SUPPLEMENT' ? sheet.expiryDate.trim() : '';
+  if (!sheet.imageBase64 || sheet.loadedExpiryDate !== desiredExpiry) {
+    const ok = await refreshLabelPreview();
+    if (!ok || !sheet.imageBase64) return;
+  }
+
+  sheet.printing = true;
+  uni.showLoading({ title: `正在打印 ${sheet.copies} 张…`, mask: true });
+  const startedAt = Date.now();
+  try {
+    await jcPrinter.printLabelFromImage(
+      sheet.imageBase64,
+      sheet.copies,
+      LABEL_CANVAS_ID,
+      componentProxy.value,
+    );
+    const kind = classifyLabelPrintError(null, Date.now() - startedAt);
+    uni.hideLoading();
+    if (kind === 'timeout') {
+      const failure = describeLabelPrintFailure('timeout', 0, sheet.copies);
+      uni.showModal({
+        title: failure.title,
+        content: failure.hint,
+        showCancel: false,
+        confirmText: '知道了',
+      });
+      return;
+    }
+    uni.showToast({ title: `已打印 ${sheet.copies} 张标签`, icon: 'success' });
+  } catch (err: any) {
+    uni.hideLoading();
+    const kind = classifyLabelPrintError(err, Date.now() - startedAt);
+    const failure = describeLabelPrintFailure(kind, 0, sheet.copies, err?.message);
+    uni.showModal({
+      title: failure.title,
+      content: failure.hint,
+      showCancel: false,
+      confirmText: '知道了',
+    });
+  } finally {
+    sheet.printing = false;
+  }
+};
+
 const onNext = async () => {
   if (saving.value) return;
   const filledLinesCount = lines.value.filter((line) => hasLineValue(line)).length;
@@ -1909,7 +2340,14 @@ const onCancel = async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 10rpx;
+  gap: 16rpx;
+  margin-top: 12rpx;
+}
+.portion-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  flex-shrink: 0;
 }
 .add-location-btn {
   padding: 8rpx 16rpx 4rpx 0;
@@ -1919,7 +2357,17 @@ const onCancel = async () => {
 }
 .portion-count-hint {
   font-size: 24rpx;
-  color: #8a9a90;
+  color: #56665c;
+}
+.print-label-btn {
+  padding: 8rpx 20rpx;
+  border-radius: 14rpx;
+  background: #1e3a2f;
+}
+.print-label-btn-text {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #fbfcf7;
 }
 
 /* 第三层：管理员底部开关条 */
@@ -2137,5 +2585,167 @@ const onCancel = async () => {
   background: #1e3a2f;
   color: #fbfcf7;
   font-weight: 600;
+}
+
+/* 原料标签打印弹窗样式 */
+.printer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 16rpx 20rpx;
+  border-radius: 18rpx;
+  background: #f6f8f4;
+  border: 1rpx solid #dde5da;
+  margin-bottom: 20rpx;
+}
+.printer-bar-info {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  min-width: 0;
+  flex: 1;
+}
+.printer-bar-label {
+  font-size: 24rpx;
+  color: #4b5b51;
+  flex-shrink: 0;
+}
+.printer-bar-name {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #8a5a44;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.printer-bar-name.connected {
+  color: #1e3a2f;
+}
+.printer-connect-btn {
+  flex: 0 0 auto;
+  height: 60rpx;
+  line-height: 60rpx;
+  margin: 0;
+  padding: 0 24rpx;
+  border-radius: 999rpx;
+  background: #1e3a2f;
+  color: #fbfcf7;
+  font-size: 24rpx;
+  font-weight: 500;
+}
+.printer-connect-btn::after,
+.retry-preview-btn::after {
+  border: none;
+}
+.printer-picker {
+  margin-bottom: 20rpx;
+  padding: 16rpx 20rpx;
+  border-radius: 18rpx;
+  background: #f9fbf8;
+  border: 1rpx solid #dde5da;
+}
+.printer-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12rpx;
+}
+.printer-picker-title {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+.printer-picker-close {
+  font-size: 24rpx;
+  color: #4b5b51;
+}
+.printer-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14rpx 0;
+  border-top: 1rpx solid #edf1ec;
+}
+.printer-option-name {
+  font-size: 26rpx;
+  color: #1e3a2f;
+  font-weight: 500;
+}
+.printer-option-go {
+  font-size: 24rpx;
+  color: #1e3a2f;
+  font-weight: 600;
+}
+.label-preview-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20rpx;
+  margin-bottom: 22rpx;
+  border-radius: 20rpx;
+  background: #f1f4ee;
+  border: 1rpx dashed #cbd7cf;
+  min-height: 360rpx;
+}
+.label-preview-img {
+  width: 240rpx;
+  height: 360rpx;
+  border-radius: 12rpx;
+  background: #fff;
+  box-shadow: 0 8rpx 20rpx rgba(30, 58, 47, 0.14);
+}
+.label-preview-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16rpx;
+  font-size: 24rpx;
+  color: #4b5b51;
+}
+.label-preview-err {
+  color: #a63a31;
+  text-align: center;
+}
+.retry-preview-btn {
+  height: 60rpx;
+  line-height: 60rpx;
+  padding: 0 28rpx;
+  border-radius: 999rpx;
+  background: #1e3a2f;
+  color: #fbfcf7;
+  font-size: 24rpx;
+}
+.copies-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 20rpx;
+}
+.copies-stepper {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+}
+.step-btn {
+  width: 60rpx;
+  height: 60rpx;
+  line-height: 60rpx;
+  text-align: center;
+  border-radius: 14rpx;
+  background: #e8f2ec;
+  color: #1e3a2f;
+  font-size: 32rpx;
+  font-weight: 600;
+}
+.step-btn.disabled {
+  opacity: 0.45;
+}
+.copies-val {
+  min-width: 72rpx;
+  text-align: center;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1e3a2f;
 }
 </style>

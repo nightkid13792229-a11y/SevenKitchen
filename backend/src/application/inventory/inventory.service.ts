@@ -3192,6 +3192,83 @@ export class InventoryService {
     };
   }
 
+  /**
+   * 获取盘点页原料打印标签所需的最小信息（盲盘安全：不读取库存余额）。
+   * 仅支持补剂（名称 + 类型 + 规格 + 到期日）和食材（仅名称）；包材不支持打印。
+   */
+  async getIngredientLabelPayload(
+    ingredientId: string,
+    expiryDate?: string,
+  ): Promise<{
+    ingredientId: string;
+    ingredientName: string;
+    ingredientType: 'SUPPLEMENT' | 'FOOD';
+    physicalForm: 'POWDER' | 'TABLET' | 'CAPSULE' | 'LIQUID' | null;
+    specText: string | null;
+    expiryDate: string | null;
+  }> {
+    const ingredient = await this.prisma.ingredient.findUnique({
+      where: { id: ingredientId },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        brand: true,
+        productModel: true,
+        baseUnit: true,
+        unitDisplayLabel: true,
+        purchaseUnit: true,
+        physicalForm: true,
+        properties: true,
+      },
+    });
+    if (!ingredient) {
+      throw new NotFoundException(`Ingredient not found: ${ingredientId}`);
+    }
+    if (ingredient.type !== 'SUPPLEMENT' && ingredient.type !== 'FOOD') {
+      throw new BadRequestException('包材暂不支持打印标签');
+    }
+
+    if (ingredient.type === 'FOOD') {
+      return {
+        ingredientId: ingredient.id,
+        ingredientName: ingredient.name,
+        ingredientType: 'FOOD',
+        physicalForm: null,
+        specText: null,
+        expiryDate: null,
+      };
+    }
+
+    const { displayUnit } = resolveSupplementDisplayUnit(ingredient);
+    const rawForm =
+      ingredient.physicalForm === 'POWDER' ||
+      ingredient.physicalForm === 'TABLET' ||
+      ingredient.physicalForm === 'CAPSULE' ||
+      ingredient.physicalForm === 'LIQUID'
+        ? (ingredient.physicalForm as 'POWDER' | 'TABLET' | 'CAPSULE' | 'LIQUID')
+        : suggestSupplementPhysicalForm(
+            ingredient.baseUnit || 'G',
+            ingredient.unitDisplayLabel ?? null,
+            displayUnit,
+          );
+
+    const specText =
+      (ingredient.productModel || '').trim() ||
+      (ingredient.brand || '').trim() ||
+      null;
+    const cleanedExpiry = (expiryDate || '').trim().slice(0, 30) || null;
+
+    return {
+      ingredientId: ingredient.id,
+      ingredientName: ingredient.name,
+      ingredientType: 'SUPPLEMENT',
+      physicalForm: rawForm ?? null,
+      specText,
+      expiryDate: cleanedExpiry,
+    };
+  }
+
   /** 批量取采购商品名与采购渠道（明细点用）。 */
   private async loadProcurementSkuNames(
     ids: Array<string | null | undefined>,

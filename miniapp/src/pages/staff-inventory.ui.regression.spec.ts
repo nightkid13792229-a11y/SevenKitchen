@@ -80,6 +80,18 @@ describe('staff inventory stocktake entry (C5)', () => {
     expect(page).toContain('+ 新增存放处');
     expect(page).toContain('card-admin-footer');
   });
+
+  it('supports 40x60mm ingredient label printing for SUPPLEMENT and FOOD via subpackage printer', () => {
+    expect(page).toContain("import jcPrinter from './utils/jcing-printer'");
+    expect(page).not.toContain("from '../../utils/jcing-printer'");
+    expect(page).toContain('canPrintLabel');
+    expect(page).toContain('打印标签');
+    expect(page).toContain('getIngredientLabelImage');
+    expect(page).toContain('openLabelPrintSheet');
+    expect(page).toContain('handlePrintIngredientLabel');
+    expect(page).toContain('stocktakeLabelCanvas');
+    expect(page).toContain('到期日');
+  });
 });
 
 describe('staff inventory stocktake result and records (C6)', () => {

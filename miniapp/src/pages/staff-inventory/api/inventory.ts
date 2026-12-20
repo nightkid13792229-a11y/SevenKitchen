@@ -430,6 +430,30 @@ export function toggleIngredientRetailEnabled(
   });
 }
 
+export interface IngredientLabelImageResult {
+  ingredientId: string;
+  ingredientName: string;
+  ingredientType: 'SUPPLEMENT' | 'FOOD';
+  physicalFormLabel: string | null;
+  specText: string | null;
+  expiryDate: string | null;
+  widthMm: number;
+  heightMm: number;
+  imageBase64: string;
+}
+
+export function getIngredientLabelImage(
+  ingredientId: string,
+  expiryDate?: string,
+) {
+  const trimmed = (expiryDate || '').trim();
+  return requestData<IngredientLabelImageResult>({
+    url: `/staff/inventory/ingredients/${ingredientId}/label-image`,
+    method: 'GET',
+    data: trimmed ? { expiryDate: trimmed } : {},
+  });
+}
+
 export function getInventoryHome() {
   return requestData<InventoryHome>({
     url: '/staff/inventory/home',

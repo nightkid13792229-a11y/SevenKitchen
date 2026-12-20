@@ -22,6 +22,11 @@ import { PurchasingService } from '../../application/purchasing/purchasing.servi
 import { InventoryService } from '../../application/inventory/inventory.service';
 import { InventoryHomeService } from '../../application/inventory/inventory-home.service';
 import {
+  formatPhysicalFormLabel,
+  INGREDIENT_LABEL_LAYOUT,
+  IngredientLabelService,
+} from '../../label/ingredient-label.service';
+import {
   InventoryAdjustmentCategory,
   InventoryAdjustmentMode,
 } from '../../domain/inventory';
@@ -91,6 +96,7 @@ export class StaffInventoryController {
     private readonly purchasingService: PurchasingService,
     private readonly inventoryService: InventoryService,
     private readonly inventoryHomeService: InventoryHomeService,
+    private readonly ingredientLabelService: IngredientLabelService,
   ) {}
 
   @Get('overview')
@@ -396,6 +402,42 @@ export class StaffInventoryController {
           ? '请先补齐上架资料'
           : '请确认后再关闭',
     );
+  }
+
+  @Get('ingredients/:ingredientId/label-image')
+  @ApiOperation({ summary: '生成盘点/库房原料 40×60mm 竖版找货标签图片（补剂 4 项 / 食材仅名称）' })
+  @ApiQuery({
+    name: 'expiryDate',
+    required: false,
+    type: String,
+    description: '补剂瓶身到期日（选填，例如 2027-08 或 2027-08-31；留空打印手写横线）',
+  })
+  async getIngredientLabelImage(
+    @Param('ingredientId') ingredientId: string,
+    @Query('expiryDate') expiryDate?: string,
+  ): Promise<ApiResponseDto<any>> {
+    const payload = await this.inventoryService.getIngredientLabelPayload(
+      ingredientId,
+      expiryDate,
+    );
+    const imageBase64 = this.ingredientLabelService.generateLabelImage({
+      ingredientName: payload.ingredientName,
+      ingredientType: payload.ingredientType,
+      physicalForm: payload.physicalForm,
+      specText: payload.specText,
+      expiryDate: payload.expiryDate,
+    });
+    return ApiResponseDto.success({
+      ingredientId: payload.ingredientId,
+      ingredientName: payload.ingredientName,
+      ingredientType: payload.ingredientType,
+      physicalFormLabel: formatPhysicalFormLabel(payload.physicalForm),
+      specText: payload.specText,
+      expiryDate: payload.expiryDate,
+      widthMm: INGREDIENT_LABEL_LAYOUT.widthMm,
+      heightMm: INGREDIENT_LABEL_LAYOUT.heightMm,
+      imageBase64,
+    });
   }
 
   @Get('stocktakes/:id/preview')

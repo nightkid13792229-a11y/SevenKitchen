@@ -633,4 +633,71 @@ describe('InventoryService - Stage 1 stocktake enhancements', () => {
       });
     });
   });
+
+  describe('getIngredientLabelPayload', () => {
+    it('rejects PACKAGING ingredients', async () => {
+      const { service, prisma } = makeInventoryService();
+      prisma.ingredient.findUnique.mockResolvedValue({
+        id: 'pkg-1',
+        name: '铝箔袋',
+        type: 'PACKAGING',
+      });
+
+      await expect(
+        service.getIngredientLabelPayload('pkg-1'),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('returns name-only payload for FOOD ingredients and ignores expiryDate', async () => {
+      const { service, prisma } = makeInventoryService();
+      prisma.ingredient.findUnique.mockResolvedValue({
+        id: 'food-1',
+        name: '鸡胸肉',
+        type: 'FOOD',
+        brand: '圣农',
+        productModel: '1kg/袋',
+        baseUnit: 'G',
+        unitDisplayLabel: 'g',
+        purchaseUnit: '袋',
+        physicalForm: null,
+        properties: {},
+      });
+
+      const res = await service.getIngredientLabelPayload('food-1', '2027-08-31');
+      expect(res).toEqual({
+        ingredientId: 'food-1',
+        ingredientName: '鸡胸肉',
+        ingredientType: 'FOOD',
+        physicalForm: null,
+        specText: null,
+        expiryDate: null,
+      });
+    });
+
+    it('returns 4-item payload for SUPPLEMENT with fallback physicalForm suggestion', async () => {
+      const { service, prisma } = makeInventoryService();
+      prisma.ingredient.findUnique.mockResolvedValue({
+        id: 'supp-1',
+        name: '海带粉',
+        type: 'SUPPLEMENT',
+        brand: 'NOW FOODS',
+        productModel: '325mcg碘/粒，250粒/瓶',
+        baseUnit: 'PCS',
+        unitDisplayLabel: '粒',
+        purchaseUnit: '瓶',
+        physicalForm: null,
+        properties: {},
+      });
+
+      const res = await service.getIngredientLabelPayload('supp-1', '2027-08');
+      expect(res).toEqual({
+        ingredientId: 'supp-1',
+        ingredientName: '海带粉',
+        ingredientType: 'SUPPLEMENT',
+        physicalForm: 'CAPSULE',
+        specText: '325mcg碘/粒，250粒/瓶',
+        expiryDate: '2027-08',
+      });
+    });
+  });
 });

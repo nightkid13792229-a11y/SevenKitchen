@@ -101,6 +101,12 @@ describe('staff inventory stocktake entry (C5)', () => {
     expect(page).toContain('NO_STORAGE');
     expect(page).toContain("line.ingredientType !== 'FOOD'");
   });
+
+  it('displays live current stock on tracked ingredient cards for all staff', () => {
+    expect(page).toContain('当前库存');
+    expect(page).toContain('line.currentStock');
+    expect(page).toContain('stock-meta-row');
+  });
 });
 
 describe('staff inventory stocktake result and records (C6)', () => {

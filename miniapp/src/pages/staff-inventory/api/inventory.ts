@@ -160,6 +160,7 @@ export interface StocktakeDraftItem {
     hasPurchaseSpec?: boolean;
     equivalenceGroupId?: string | null;
     equivalenceGroupName?: string | null;
+    currentStock?: number;
     countedQuantityG: number | null;
     isCounted: boolean;
     countedAt?: string | null;

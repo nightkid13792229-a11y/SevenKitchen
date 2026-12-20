@@ -1685,7 +1685,7 @@ export class InventoryService {
     if (existing) {
       if (existing.createdBy === params.userId) {
         await this.normalizeFoodDraftPortions(existing.id);
-        return this.toBlindStocktakeDto(
+        return this.toDraftStocktakeDto(
           await this.getStocktakeById(existing.id),
         );
       }
@@ -1751,7 +1751,10 @@ export class InventoryService {
       await tx.inventoryStocktakePortion.createMany({ data: portionRows });
     });
 
-    return this.toBlindStocktakeDto(await this.getStocktakeById(stocktakeId));
+    return this.toBlindStocktakeDto(
+      await this.getStocktakeById(stocktakeId),
+      balances,
+    );
   }
 
   /** 当前草稿（只看自己的）。 */
@@ -1764,10 +1767,10 @@ export class InventoryService {
       return null;
     }
     await this.normalizeFoodDraftPortions(draft.id);
-    return this.toBlindStocktakeDto(await this.getStocktakeById(draft.id));
+    return this.toDraftStocktakeDto(await this.getStocktakeById(draft.id));
   }
 
-  /** 员工查看：草稿盲盘（仅本人），提交后可见差异。 */
+  /** 员工查看：草稿带实时当前库存（仅本人），提交后可见差异。 */
   async getStocktakeForStaff(id: string, userId: string) {
     const header = await this.prisma.inventoryStocktake.findUnique({
       where: { id },
@@ -1782,7 +1785,7 @@ export class InventoryService {
     }
     const dto = await this.getStocktakeById(id);
     return header.status === ('DRAFT' as any)
-      ? this.toBlindStocktakeDto(dto)
+      ? this.toDraftStocktakeDto(dto)
       : dto;
   }
 
@@ -2074,7 +2077,7 @@ export class InventoryService {
       }
     });
 
-    return this.toBlindStocktakeDto(await this.getStocktakeById(id));
+    return this.toDraftStocktakeDto(await this.getStocktakeById(id));
   }
 
   /**
@@ -2420,7 +2423,23 @@ export class InventoryService {
     return this.getStocktakeById(id);
   }
 
-  private toBlindStocktakeDto(dto: InventoryStocktakeDto) {
+  private async toDraftStocktakeDto(dto: InventoryStocktakeDto) {
+    let liveBalances: Map<string, number> | undefined;
+    if (
+      dto.lines.length > 0 &&
+      typeof this.prisma?.inventoryLedgerEntry?.groupBy === 'function'
+    ) {
+      liveBalances = await this.getBalancesByIngredientIds(
+        dto.lines.map((line) => line.ingredientId),
+      );
+    }
+    return this.toBlindStocktakeDto(dto, liveBalances);
+  }
+
+  private toBlindStocktakeDto(
+    dto: InventoryStocktakeDto,
+    liveBalances?: Map<string, number>,
+  ) {
     return {
       id: dto.id,
       type: dto.type,
@@ -2446,6 +2465,12 @@ export class InventoryService {
         hasPurchaseSpec: line.hasPurchaseSpec ?? true,
         equivalenceGroupId: line.equivalenceGroupId ?? null,
         equivalenceGroupName: line.equivalenceGroupName ?? null,
+        currentStock: this.roundNumber(
+          liveBalances?.has(line.ingredientId)
+            ? (liveBalances.get(line.ingredientId) ?? 0)
+            : Number(line.expectedQuantityG ?? 0),
+          3,
+        ),
         countedQuantityG: line.countedQuantityG,
         isCounted: line.isCounted,
         countedAt: line.countedAt,
@@ -2566,11 +2591,13 @@ export class InventoryService {
     return enriched.map((stocktake) => this.mapStocktake(stocktake));
   }
 
-  /** 员工端列表：草稿只返回盲盘字段，避免盲盘期间读到账面/差异。 */
+  /** 员工端列表：草稿带实时当前库存，提交后可见差异。 */
   async listStocktakesForStaff(limit = 20): Promise<any[]> {
     const rows = await this.listStocktakes(limit);
-    return rows.map((row) =>
-      row.status === 'DRAFT' ? this.toBlindStocktakeDto(row) : row,
+    return Promise.all(
+      rows.map((row) =>
+        row.status === 'DRAFT' ? this.toDraftStocktakeDto(row) : row,
+      ),
     );
   }
 

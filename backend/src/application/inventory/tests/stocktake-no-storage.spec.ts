@@ -336,4 +336,64 @@ describe('InventoryService - non-stocked ingredients & merged food stocktake', (
       expect(preview.lines[0].ingredientId).toBe('ing-beef');
     });
   });
+
+  describe('draft stocktake live currentStock', () => {
+    it('returns live currentStock on draft lines refreshed from ledger balances', async () => {
+      const { service, prisma } = createMockHarness();
+      prisma.inventoryStocktake.findFirst.mockResolvedValue({
+        id: 'draft-live-1',
+        createdBy: 'u-1',
+      });
+      prisma.inventoryStocktakeLine.findMany.mockResolvedValue([]);
+      prisma.inventoryLedgerEntry.groupBy.mockResolvedValue([
+        { ingredientId: 'ing-beef', _sum: { deltaG: 750.5 } },
+        { ingredientId: 'ing-egg', _sum: { deltaG: -20 } },
+      ]);
+      jest.spyOn(service as any, 'getStocktakeById').mockResolvedValue({
+        id: 'draft-live-1',
+        type: 'ROUTINE',
+        status: 'DRAFT',
+        note: null,
+        createdBy: 'u-1',
+        createdAt: '2026-12-20T00:00:00.000Z',
+        lineCount: 2,
+        lines: [
+          {
+            id: 'l1',
+            ingredientId: 'ing-beef',
+            ingredientName: '牛里脊',
+            ingredientType: 'FOOD',
+            stockUnitLabel: 'g',
+            expectedQuantityG: 1000,
+            countedQuantityG: null,
+            deltaG: null,
+            isCounted: false,
+            countedAt: null,
+            withinTolerance: null,
+            portions: [],
+          },
+          {
+            id: 'l2',
+            ingredientId: 'ing-egg',
+            ingredientName: '鸡蛋',
+            ingredientType: 'FOOD',
+            stockUnitLabel: 'g',
+            expectedQuantityG: 100,
+            countedQuantityG: null,
+            deltaG: null,
+            isCounted: false,
+            countedAt: null,
+            withinTolerance: null,
+            portions: [],
+          },
+        ],
+      });
+
+      const draft: any = await service.getDraftStocktake('u-1');
+
+      expect(draft.lines[0].currentStock).toBe(750.5);
+      expect(draft.lines[1].currentStock).toBe(-20);
+      expect(draft.lines[0]).not.toHaveProperty('deltaG');
+    });
+  });
 });

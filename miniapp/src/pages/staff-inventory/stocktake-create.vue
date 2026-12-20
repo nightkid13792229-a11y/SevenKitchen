@@ -125,6 +125,19 @@
               </view>
             </view>
 
+            <view v-if="line.inventoryTracked" class="stock-meta-row">
+              <text class="stock-meta-label">当前库存</text>
+              <text
+                class="stock-meta-value"
+                :class="{
+                  negative: Number(line.currentStock || 0) < 0,
+                  zero: Number(line.currentStock || 0) === 0,
+                }"
+              >
+                {{ fmt(line.currentStock) }} {{ line.stockUnitLabel }}
+              </text>
+            </view>
+
             <view
               v-if="line.ingredientType !== 'FOOD' && !hasMultiSkuPortions(line)"
               class="spec-line"
@@ -681,6 +694,7 @@ type DraftLine = {
   hasPurchaseSpec?: boolean;
   equivalenceGroupId?: string | null;
   equivalenceGroupName?: string | null;
+  currentStock: number;
   countedQuantityG: number | null;
   confirmedAt?: string | null;
   isConfirmed?: boolean;
@@ -1044,6 +1058,7 @@ const hydrate = (draft: StocktakeDraftItem) => {
     hasPurchaseSpec: line.hasPurchaseSpec ?? true,
     equivalenceGroupId: line.equivalenceGroupId ?? null,
     equivalenceGroupName: line.equivalenceGroupName ?? null,
+    currentStock: Number(line.currentStock ?? 0),
     countedQuantityG: line.countedQuantityG,
     confirmedAt: line.confirmedAt ?? null,
     isConfirmed: Boolean(line.isConfirmed || line.confirmedAt),
@@ -1548,6 +1563,7 @@ const onToggleInventoryTracked = async (line: DraftLine) => {
     if (result.updated) {
       line.inventoryTracked = result.inventoryTracked;
       if (!result.inventoryTracked) {
+        line.currentStock = 0;
         // 清空该行本地未提交/已录入的实称数，与服务端保持一致
         const nextValues = { ...values.value };
         const nextConfirmedPortions = new Set(confirmedPortions.value);
@@ -2262,6 +2278,31 @@ const onCancel = async () => {
 .state-badge.todo {
   background: #eef2ec;
   color: #4b5b51;
+}
+.stock-meta-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10rpx;
+  margin-top: 8rpx;
+  padding: 4rpx 14rpx;
+  border-radius: 10rpx;
+  background: #f2f6f2;
+}
+.stock-meta-label {
+  font-size: 22rpx;
+  color: #5b6d62;
+}
+.stock-meta-value {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+.stock-meta-value.zero {
+  color: #7a8a80;
+  font-weight: 500;
+}
+.stock-meta-value.negative {
+  color: #b2433a;
 }
 .state-badge.no-storage {
   background: #f5eee6;

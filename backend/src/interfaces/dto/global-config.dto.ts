@@ -162,3 +162,23 @@ export class UpdateGlobalConfigDto {
   @Max(1)
   cycle30DiscountRate?: number;
 }
+
+export class UpdateLabelPrinterSlotDto {
+  /** 蓝牙广播名称（如 B3S-Hxxxxxxxxx）；传 null 或空串表示解绑；不传则仅改名称 */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  bluetoothName?: string | null;
+
+  /** 自定义中文备注名（如“生产区-鲜食大标签”） */
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  alias?: string | null;
+
+  /** 可选设备 ID（仅作参考记录） */
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  deviceId?: string | null;
+}

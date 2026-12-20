@@ -15,6 +15,13 @@ import {
 import type { GlobalConfig } from '../../domain/pricing/pricing.service';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { TencentCosService } from '../../infrastructure/services/tencent-cos.service';
+import {
+  applyLabelPrinterSlotUpdate,
+  isLabelPrinterSlotKey,
+  normalizeLabelPrintersConfig,
+  type LabelPrintersConfig,
+  type UpdateLabelPrinterSlotInput,
+} from './label-printers';
 
 /**
  * 识别（每次都要调模型）的每日上限默认值：500 次/天（2026-10-16 B5）。
@@ -192,6 +199,64 @@ export class GlobalConfigService {
     });
 
     return this.normalizeDailyLimit((row as any)?.healthExtractionDailyLimit);
+  }
+
+  /**
+   * 获取门店共用蓝牙标签打印机配置（按纸张规格/工作区分槽位）
+   */
+  async getLabelPrintersConfig(): Promise<LabelPrintersConfig> {
+    const row = await this.prisma.globalConfig.findUnique({
+      where: { id: 'singleton' },
+      select: { labelPrinters: true } as any,
+    });
+    return normalizeLabelPrintersConfig((row as any)?.labelPrinters);
+  }
+
+  /**
+   * 更新指定规格槽位的门店共用标签打印机绑定或名称
+   */
+  async updateLabelPrinterSlot(
+    slot: string,
+    input: UpdateLabelPrinterSlotInput,
+  ): Promise<LabelPrintersConfig> {
+    if (!isLabelPrinterSlotKey(slot)) {
+      throw new BadRequestException(
+        '不支持的打印机规格槽位（仅支持 production_70x100 或 small_40x60）',
+      );
+    }
+
+    const row = await this.prisma.globalConfig.findUnique({
+      where: { id: 'singleton' },
+      select: { labelPrinters: true } as any,
+    });
+
+    const { next, error } = applyLabelPrinterSlotUpdate(
+      (row as any)?.labelPrinters,
+      slot,
+      input,
+    );
+    if (error) {
+      throw new BadRequestException(error);
+    }
+
+    await this.prisma.globalConfig.upsert({
+      where: { id: 'singleton' },
+      update: { labelPrinters: next as any },
+      create: {
+        id: 'singleton',
+        ...this.getDefaultConfig(),
+        labelPrinters: next as any,
+      },
+    });
+
+    return next;
+  }
+
+  /**
+   * 解除指定规格槽位的标签打印机绑定
+   */
+  async clearLabelPrinterSlot(slot: string): Promise<LabelPrintersConfig> {
+    return this.updateLabelPrinterSlot(slot, { bluetoothName: null });
   }
 
   /**

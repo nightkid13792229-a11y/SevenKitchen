@@ -7,12 +7,17 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
+  Param,
   Put,
   UseGuards,
 } from '@nestjs/common';
 import { GlobalConfigService } from '../../application/config/global-config.service';
-import { UpdateGlobalConfigDto } from '../dto/global-config.dto';
+import {
+  UpdateGlobalConfigDto,
+  UpdateLabelPrinterSlotDto,
+} from '../dto/global-config.dto';
 import { AuthGuard } from '../auth/auth.guard';
 import { StaffGuard } from '../guards/role.guard';
 import { ApiResponseDto } from '../dto/common/response.dto';
@@ -66,6 +71,42 @@ export class GlobalConfigController {
       id: 'singleton',
       ...updated,
     });
+  }
+
+  /**
+   * 获取全店共用蓝牙标签打印机配置（按规格分槽位）
+   * GET /api/v1/admin/global-config/label-printers
+   */
+  @Get('label-printers')
+  async getLabelPrinters() {
+    const printers = await this.globalConfigService.getLabelPrintersConfig();
+    return ApiResponseDto.success(printers);
+  }
+
+  /**
+   * 绑定或重命名指定规格槽位的标签打印机
+   * PUT /api/v1/admin/global-config/label-printers/:slot
+   */
+  @Put('label-printers/:slot')
+  async updateLabelPrinterSlot(
+    @Param('slot') slot: string,
+    @Body() dto: UpdateLabelPrinterSlotDto,
+  ) {
+    const printers = await this.globalConfigService.updateLabelPrinterSlot(
+      slot,
+      dto,
+    );
+    return ApiResponseDto.success(printers);
+  }
+
+  /**
+   * 解除指定规格槽位的标签打印机绑定
+   * DELETE /api/v1/admin/global-config/label-printers/:slot
+   */
+  @Delete('label-printers/:slot')
+  async clearLabelPrinterSlot(@Param('slot') slot: string) {
+    const printers = await this.globalConfigService.clearLabelPrinterSlot(slot);
+    return ApiResponseDto.success(printers);
   }
 
   /**

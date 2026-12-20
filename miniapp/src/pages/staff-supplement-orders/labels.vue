@@ -54,31 +54,72 @@
         <text class="summary-printed">已打印 {{ printedCount }}/{{ labels.length }}</text>
       </view>
 
-      <!-- 打印机 + 打印入口 -->
+      <!-- 打印机 + 打印入口（40×60mm 补剂/盘点小标签专用槽位，全店共享） -->
       <view class="card">
+        <view class="printer-zone-bar">
+          <text class="printer-zone-pill">40×60mm 小标签专用 · 全店共享</text>
+          <text v-if="boundPrinter" class="printer-zone-id">{{ boundPrinter.bluetoothName }}</text>
+        </view>
         <view class="printer-row">
           <text class="printer-label">打印机</text>
-          <text class="printer-name" :class="{ 'printer-name--off': !printerName }">
-            {{ printerName || '未连接' }}
-          </text>
-          <button class="link-btn" @tap="connectPrinter">连接打印机</button>
+          <view class="printer-name-box">
+            <text
+              class="printer-dot"
+              :class="{
+                'printer-dot--on': isPrinterConnected,
+                'printer-dot--wait': isAutoConnecting,
+              }"
+            ></text>
+            <text class="printer-name" :class="{ 'printer-name--off': !isPrinterConnected }">
+              {{ printerDisplayText }}
+            </text>
+          </view>
+          <view class="printer-btns">
+            <button
+              v-if="boundPrinter && !isPrinterConnected"
+              class="link-btn"
+              @tap="reconnectBoundPrinter"
+            >
+              重连
+            </button>
+            <button
+              v-if="boundPrinter"
+              class="link-btn"
+              @tap="openRenameModal"
+            >
+              改名
+            </button>
+            <button class="link-btn" @tap="connectPrinter">
+              {{ boundPrinter ? '切换' : '绑定打印机' }}
+            </button>
+          </view>
         </view>
 
-        <!-- 搜到多台就在这里选；只有一台时 connectPrinter 会直接连，不弹这个列表 -->
+        <!-- 搜到多台或搜到另一规格打印机时展示列表，标明绑定状态防止误连 -->
         <view v-if="showPrinterList" class="printer-list-inline">
           <view class="printer-list-header">
+            <text class="printer-list-title">选择要绑定到「分装区 40×60mm」的打印机</text>
             <text class="close-btn" @tap="closePrinterList">×</text>
           </view>
           <scroll-view scroll-y class="printer-list">
             <view
               v-for="(printer, index) in availablePrinters"
-              :key="index"
+              :key="printer.name || index"
               class="printer-item"
               @tap="selectPrinter(printer)"
             >
               <view class="printer-info">
-                <text class="printer-item-name">{{ printer.name || '未命名设备' }}</text>
-                <text class="printer-item-id">设备ID: {{ printer.deviceId || '未知' }}</text>
+                <view class="printer-item-top">
+                  <text class="printer-item-name">{{ printer.displayName || printer.name || '未命名设备' }}</text>
+                  <text
+                    v-if="printer.badgeText"
+                    class="printer-slot-badge"
+                    :class="{ 'printer-slot-badge--warn': printer.isOtherSlot }"
+                  >
+                    {{ printer.badgeText }}
+                  </text>
+                </view>
+                <text class="printer-item-id">蓝牙编号: {{ printer.name || '未知' }}</text>
               </view>
               <text class="select-icon">→</text>
             </view>
@@ -134,6 +175,41 @@
       canvas-id="labelCanvas"
       :style="{ width: CANVAS_WIDTH + 'px', height: CANVAS_HEIGHT + 'px', position: 'fixed', left: '-9999px', top: '0' }"
     ></canvas>
+
+    <!-- 打印机自定义命名弹窗（全店同步） -->
+    <view v-if="showRenameModal" class="rename-modal-mask" @tap="closeRenameModal">
+      <view class="rename-modal-card" @tap.stop>
+        <view class="rename-modal-title">命名「分装区小标签机」</view>
+        <text class="rename-modal-sub">
+          蓝牙编号：{{ boundPrinter?.bluetoothName || printerName || '—' }}（补剂与库存盘点共用，修改后全店手机自动同步）
+        </text>
+        <input
+          v-model="renameDraft"
+          class="rename-modal-input"
+          type="text"
+          maxlength="30"
+          placeholder="如：分装区-补剂盘点小标签"
+        />
+        <view class="rename-modal-actions">
+          <button
+            v-if="boundPrinter"
+            class="rename-unbind-btn"
+            :disabled="savingAlias"
+            @tap="handleUnbindPrinter"
+          >
+            解除绑定
+          </button>
+          <view class="rename-right-btns">
+            <button class="rename-cancel-btn" :disabled="savingAlias" @tap="closeRenameModal">
+              取消
+            </button>
+            <button class="rename-save-btn" :disabled="savingAlias" @tap="savePrinterAlias">
+              {{ savingAlias ? '保存中…' : '保存' }}
+            </button>
+          </view>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -144,6 +220,20 @@ import { onLoad, onReady, onUnload } from '@dcloudio/uni-app'
 // 它是员工打标签才用得到的能力，不该让每个顾客在首次打开时下载。
 // 鲜食那边（staff-production）也是同样的做法。
 import jcPrinter from './utils/jcing-printer'
+import {
+  buildCrossSlotRebindWarning,
+  buildSlotConnectGuideText,
+  clearStoreLabelPrinterSlot,
+  decorateScannedPrinters,
+  fetchStoreLabelPrinters,
+  formatPrinterDisplayName,
+  getCachedStoreLabelPrinters,
+  isSameBluetoothName,
+  LABEL_PRINTER_SLOT_META,
+  saveStoreLabelPrinterSlot,
+  type LabelPrintersConfig,
+  type ScannedPrinterDisplayItem,
+} from '../../utils/store-label-printers'
 import {
   staffSupplementOrderApi,
   type StaffSupplementLabelImage,
@@ -197,9 +287,35 @@ function labelStateKey(label: StaffSupplementLabelImage, index: number): string 
   return label.revisionKey || label.labelId || String(index)
 }
 
+const PRINTER_SLOT = 'small_40x60' as const
+const storePrintersConfig = ref<LabelPrintersConfig>(getCachedStoreLabelPrinters())
 const printerName = ref('')
-const availablePrinters = ref<any[]>([])
+const isPrinterConnected = ref(false)
+const isAutoConnecting = ref(false)
+const availablePrinters = ref<ScannedPrinterDisplayItem[]>([])
 const showPrinterList = ref(false)
+const showRenameModal = ref(false)
+const renameDraft = ref('')
+const savingAlias = ref(false)
+let stopDisconnectWatch: (() => void) | null = null
+
+const boundPrinter = computed(() => storePrintersConfig.value[PRINTER_SLOT])
+const printerDisplayText = computed(() => {
+  if (isPrinterConnected.value) {
+    const alias =
+      boundPrinter.value?.alias ||
+      formatPrinterDisplayName(printerName.value, storePrintersConfig.value) ||
+      '已连接'
+    return `${alias}（已连接）`
+  }
+  if (isAutoConnecting.value && boundPrinter.value) {
+    return `${boundPrinter.value.alias}（连接中…）`
+  }
+  if (boundPrinter.value) {
+    return `${boundPrinter.value.alias}（未连接）`
+  }
+  return '未绑定 40×60mm 打印机'
+})
 
 const printedCount = computed(
   () => printStates.value.filter((state) => state === 'done').length,
@@ -398,17 +514,45 @@ function clearPreviewFiles() {
 /* ============================ 打印机 ============================ */
 
 async function autoConnectPrinter() {
-  // 仓库基本固定用同一台打印机，连过一次后进页面自动接上，省一步
+  // 全店共享 40×60mm 小标签机配置：进页面自动连上对应那台机器
+  isAutoConnecting.value = true
   try {
+    storePrintersConfig.value = await fetchStoreLabelPrinters({ force: true })
     const connected = await jcPrinter.autoConnect()
-    if (connected) printerName.value = jcPrinter.getConnName()
+    isPrinterConnected.value = connected
+    printerName.value = connected ? jcPrinter.getConnName() : ''
   } catch (error) {
+    isPrinterConnected.value = false
+    printerName.value = ''
     console.error('[SupplementLabels] 自动连接打印机失败:', error)
+  } finally {
+    isAutoConnecting.value = false
+  }
+}
+
+async function reconnectBoundPrinter() {
+  if (!boundPrinter.value) {
+    await connectPrinter()
+    return
+  }
+  const ok = await jcPrinter.connect(boundPrinter.value.bluetoothName)
+  isPrinterConnected.value = ok
+  if (ok) {
+    printerName.value = jcPrinter.getConnName() || boundPrinter.value.bluetoothName
+  } else {
+    printerName.value = ''
+    uni.showModal({
+      title: '未连上打印机',
+      content: buildSlotConnectGuideText(PRINTER_SLOT, storePrintersConfig.value),
+      showCancel: false,
+      confirmText: '知道了',
+    })
   }
 }
 
 async function connectPrinter() {
   try {
+    storePrintersConfig.value = await fetchStoreLabelPrinters({ force: true })
     // 直接搜索：蓝牙初始化交给 SDK，提前调蓝牙接口反而报 not init
     const printers = await jcPrinter.scanPrinter()
 
@@ -417,12 +561,15 @@ async function connectPrinter() {
       return
     }
 
-    availablePrinters.value = printers
+    const decorated = decorateScannedPrinters(
+      printers,
+      PRINTER_SLOT,
+      storePrintersConfig.value,
+    )
+    availablePrinters.value = decorated
 
-    if (printers.length === 1) {
-      if (await jcPrinter.connect(printers[0].name)) {
-        printerName.value = printers[0].name
-      }
+    if (decorated.length === 1 && !decorated[0].isOtherSlot) {
+      await selectPrinter(decorated[0])
       return
     }
 
@@ -446,14 +593,103 @@ function closePrinterList() {
   showPrinterList.value = false
 }
 
-async function selectPrinter(printer: any) {
+function confirmCrossSlotRebind(printer: ScannedPrinterDisplayItem): Promise<boolean> {
+  return new Promise((resolve) => {
+    uni.showModal({
+      title: '确认改绑打印机？',
+      content: buildCrossSlotRebindWarning(printer, PRINTER_SLOT),
+      confirmText: '确认改绑',
+      cancelText: '取消',
+      success: (res) => resolve(Boolean(res.confirm)),
+      fail: () => resolve(false),
+    })
+  })
+}
+
+async function selectPrinter(printer: ScannedPrinterDisplayItem) {
   closePrinterList()
+  if (printer.isOtherSlot) {
+    const confirmed = await confirmCrossSlotRebind(printer)
+    if (!confirmed) return
+  }
+  const prevBluetoothName = boundPrinter.value?.bluetoothName || ''
   const success = await jcPrinter.connect(printer.name)
+  isPrinterConnected.value = success
   if (success) {
-    printerName.value = printer.name
+    printerName.value = jcPrinter.getConnName() || printer.name
+    const isNewBinding = !isSameBluetoothName(prevBluetoothName, printer.name)
+    try {
+      storePrintersConfig.value = await saveStoreLabelPrinterSlot(PRINTER_SLOT, {
+        bluetoothName: printer.name,
+        deviceId: printer.deviceId || null,
+      })
+      if (isNewBinding) {
+        openRenameModal()
+      }
+    } catch {
+      uni.showToast({ title: '已连接，但同步全店配置失败', icon: 'none' })
+    }
   } else {
+    printerName.value = ''
     uni.showToast({ title: '连接失败，请重试', icon: 'none' })
   }
+}
+
+function openRenameModal() {
+  renameDraft.value =
+    boundPrinter.value?.alias || LABEL_PRINTER_SLOT_META[PRINTER_SLOT].defaultAlias
+  showRenameModal.value = true
+}
+
+function closeRenameModal() {
+  if (savingAlias.value) return
+  showRenameModal.value = false
+}
+
+async function savePrinterAlias() {
+  const nextAlias = renameDraft.value.trim()
+  if (!nextAlias) {
+    uni.showToast({ title: '请输入打印机名称', icon: 'none' })
+    return
+  }
+  savingAlias.value = true
+  try {
+    storePrintersConfig.value = await saveStoreLabelPrinterSlot(PRINTER_SLOT, {
+      alias: nextAlias,
+    })
+    showRenameModal.value = false
+    uni.showToast({ title: '已命名并全店同步', icon: 'success' })
+  } catch (err: any) {
+    uni.showToast({ title: err?.message || '保存名称失败', icon: 'none' })
+  } finally {
+    savingAlias.value = false
+  }
+}
+
+function handleUnbindPrinter() {
+  if (!boundPrinter.value || savingAlias.value) return
+  uni.showModal({
+    title: '解除绑定？',
+    content: `确定解除「${boundPrinter.value.alias}」与 40×60mm 小标签（补剂/盘点）的绑定吗？解除后全店手机将不再自动连接它。`,
+    confirmText: '解除绑定',
+    cancelText: '取消',
+    success: async (res) => {
+      if (!res.confirm) return
+      savingAlias.value = true
+      try {
+        storePrintersConfig.value = await clearStoreLabelPrinterSlot(PRINTER_SLOT)
+        jcPrinter.disconnect()
+        isPrinterConnected.value = false
+        printerName.value = ''
+        showRenameModal.value = false
+        uni.showToast({ title: '已解除绑定', icon: 'success' })
+      } catch (err: any) {
+        uni.showToast({ title: err?.message || '解除失败', icon: 'none' })
+      } finally {
+        savingAlias.value = false
+      }
+    },
+  })
 }
 
 function showPairingGuide() {
@@ -470,11 +706,15 @@ function showPairingGuide() {
 
 /* ============================ 打印 ============================ */
 
-function ensurePrinter(): boolean {
+async function ensurePrinter(): Promise<boolean> {
   if (jcPrinter.isConnectedPrinter()) return true
+  if (boundPrinter.value) {
+    await autoConnectPrinter()
+    if (jcPrinter.isConnectedPrinter()) return true
+  }
   uni.showModal({
     title: '打印机未连接',
-    content: '先点「连接打印机」把打印机连上，再打印。',
+    content: buildSlotConnectGuideText(PRINTER_SLOT, storePrintersConfig.value),
     showCancel: false,
     confirmText: '知道了',
   })
@@ -493,9 +733,9 @@ async function recordPrinted(indexes: number[]) {
   }
 }
 
-function handlePrintAll() {
+async function handlePrintAll() {
   if (printing.value || labels.value.length === 0) return
-  if (!ensurePrinter()) return
+  if (!(await ensurePrinter())) return
 
   const pending = pendingIndexes.value
 
@@ -553,9 +793,9 @@ async function runPrintQueue(indexes: number[]) {
   }
 }
 
-function handleReprint(index: number) {
+async function handleReprint(index: number) {
   if (printing.value) return
-  if (!ensurePrinter()) return
+  if (!(await ensurePrinter())) return
   void runSingleReprint(index)
 }
 
@@ -653,11 +893,23 @@ onLoad((options) => {
 })
 
 onReady(() => {
+  stopDisconnectWatch = jcPrinter.onDisconnect(() => {
+    isPrinterConnected.value = false
+    printerName.value = ''
+  })
   // 页面渲染完再自动连：打印前组件代理和 canvas 都已就位
   void autoConnectPrinter()
 })
 
 onUnload(() => {
+  if (stopDisconnectWatch) {
+    stopDisconnectWatch()
+    stopDisconnectWatch = null
+  }
+  // 退出打印页面自动释放蓝牙，不占用门店打印机
+  jcPrinter.disconnect()
+  isPrinterConnected.value = false
+  printerName.value = ''
   clearPreviewFiles()
 })
 </script>
@@ -798,32 +1050,90 @@ onUnload(() => {
   color: #a97c33;
 }
 
+.printer-zone-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 14rpx;
+}
+
+.printer-zone-pill {
+  font-size: 21rpx;
+  color: #1e3a2f;
+  background-color: #eef1e2;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+}
+
+.printer-zone-id {
+  font-size: 21rpx;
+  color: #8c8568;
+}
+
 .printer-row {
   display: flex;
   align-items: center;
+  gap: 10rpx;
   margin-bottom: 20rpx;
 }
 
 .printer-label {
-  width: 120rpx;
+  width: 96rpx;
   font-size: 26rpx;
   color: #968f6d;
+  flex-shrink: 0;
+}
+
+.printer-name-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.printer-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+  background-color: #c7c3b2;
+  flex-shrink: 0;
+}
+
+.printer-dot--on {
+  background-color: #2f7d4d;
+}
+
+.printer-dot--wait {
+  background-color: #c68d2e;
 }
 
 .printer-name {
   flex: 1;
+  min-width: 0;
   font-size: 26rpx;
+  font-weight: 600;
   color: #26261f;
+  word-break: break-all;
 }
 
 .printer-name--off {
   color: #a97c33;
+  font-weight: 500;
+}
+
+.printer-btns {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-shrink: 0;
 }
 
 .link-btn {
-  padding: 0 20rpx;
-  height: 60rpx;
-  line-height: 60rpx;
+  padding: 0 18rpx;
+  height: 58rpx;
+  line-height: 58rpx;
   border: none;
   border-radius: 10rpx;
   background-color: #f2f4ea;
@@ -841,8 +1151,15 @@ onUnload(() => {
 
 .printer-list-header {
   display: flex;
-  justify-content: flex-end;
-  padding: 8rpx 20rpx;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12rpx 20rpx;
+  border-bottom: 1rpx solid #ecefe2;
+}
+
+.printer-list-title {
+  font-size: 23rpx;
+  color: #6b6653;
 }
 
 .close-btn {
@@ -1008,5 +1325,119 @@ onUnload(() => {
 .label-image-missing-text {
   font-size: 26rpx;
   color: #a97c33;
+}
+.printer-item-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.printer-slot-badge {
+  font-size: 20rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  background-color: #e6f2eb;
+  color: #1e6b3b;
+}
+
+.printer-slot-badge--warn {
+  background-color: #fdf0dd;
+  color: #a15c13;
+}
+
+.rename-modal-mask {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(20, 26, 22, 0.5);
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40rpx;
+}
+
+.rename-modal-card {
+  width: 100%;
+  max-width: 620rpx;
+  background-color: #fbfcf7;
+  border-radius: 20rpx;
+  padding: 36rpx 32rpx 28rpx;
+  box-sizing: border-box;
+}
+
+.rename-modal-title {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.rename-modal-sub {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #6b6653;
+  line-height: 1.5;
+}
+
+.rename-modal-input {
+  margin-top: 24rpx;
+  height: 80rpx;
+  padding: 0 24rpx;
+  border-radius: 12rpx;
+  border: 2rpx solid #d7dcc4;
+  background-color: #ffffff;
+  font-size: 28rpx;
+  color: #26261f;
+}
+
+.rename-modal-actions {
+  margin-top: 28rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.rename-right-btns {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  margin-left: auto;
+}
+
+.rename-unbind-btn {
+  padding: 0 18rpx;
+  height: 68rpx;
+  line-height: 68rpx;
+  font-size: 24rpx;
+  color: #b43c2c;
+  background-color: transparent;
+  border: none;
+  margin: 0;
+}
+
+.rename-cancel-btn {
+  padding: 0 28rpx;
+  height: 68rpx;
+  line-height: 68rpx;
+  font-size: 26rpx;
+  color: #6b6653;
+  background-color: #eef1e2;
+  border: none;
+  border-radius: 10rpx;
+  margin: 0;
+}
+
+.rename-save-btn {
+  padding: 0 32rpx;
+  height: 68rpx;
+  line-height: 68rpx;
+  font-size: 26rpx;
+  color: #f3eddd;
+  background-color: #1e3a2f;
+  border: none;
+  border-radius: 10rpx;
+  margin: 0;
 }
 </style>

@@ -2233,6 +2233,7 @@ export class AdminController {
       trackingNumber?: string;
       actualShippingFee?: number | string | null;
       shippingType?: 'NORMAL' | 'NOT_REQUIRED';
+      boxIngredientId?: string | null;
       /**
        * 硬锁（2026-11-10；2026-11-11 复审后**改成默认强制**）。
        * 只有管理员在后台网页显式 `skipWaybillCheck: true` 才放行；
@@ -2284,6 +2285,7 @@ export class AdminController {
           carrierCode,
           trackingNumber,
           actualShippingFee,
+          boxIngredientId: body.boxIngredientId ?? null,
           enforceWaybillCheck: shouldEnforceWaybill(body, request?.user?.role),
         },
         null, // Admin ID not available in current implementation

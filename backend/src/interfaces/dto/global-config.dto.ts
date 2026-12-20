@@ -64,6 +64,25 @@ export class UpdateGlobalConfigDto {
   productionLossRate?: number;
 
   @IsOptional()
+  @IsBoolean()
+  autoDeductInventoryOnProduction?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  packagingDeductionEnabled?: boolean;
+
+  @IsOptional()
+  packagingDeductionConfig?: any;
+
+  @IsOptional()
+  @IsBoolean()
+  dailyNetOrderingEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  inventoryNetShadowEnabled?: boolean;
+
+  @IsOptional()
   @IsString()
   defaultProductLabelId?: string | null;
 

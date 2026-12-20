@@ -4,8 +4,7 @@
       <div>
         <h2>补剂包材</h2>
         <p class="page-desc">
-          只维护“哪种袋/标签/干燥剂”；包材主数据仍在原料管理里建 PACKAGING 档案。
-          本轮只算需求量，不扣包材库存。
+          补剂包材自动扣减已统一在「全局配置 → 包材自动扣减」管理，并于补剂订单确认发货时自动扣除；这里的自定义规则作为特殊规格补充兜底。
         </p>
       </div>
       <el-button type="primary" @click="openCreate">新增规则</el-button>

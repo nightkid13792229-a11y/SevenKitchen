@@ -1057,12 +1057,27 @@ export class StaffProductionService {
 
     this.logger.log(`[KitchenService] Completed production task ${unitId}`);
 
-    // 备货锅（试吃装）分装完工时扣包材；失败了只记日志，不阻断完工
+    // 备货锅（试吃装）分装完工时扣真空袋 + 产品标签（每袋 1 张）；优先按实际产出袋数扣，失败只记日志不阻断完工
     if (this.packagingConsumption) {
+      const stockPlan = (updated as any).stockPortionPlan as
+        | { packageSpecG?: number; packageCount?: number }
+        | null
+        | undefined;
+      const specG = Number(stockPlan?.packageSpecG) || 100;
+      const defaultBags =
+        Number(stockPlan?.packageCount) ||
+        Math.max(1, Math.round((updated.actualOutputG ?? updated.totalProductionG) / specG));
+      const actualBags =
+        typeof (dto as any).actualBags === 'number' &&
+        Number.isFinite((dto as any).actualBags) &&
+        (dto as any).actualBags >= 1
+          ? Math.floor((dto as any).actualBags)
+          : defaultBags;
       try {
         await this.packagingConsumption.consumeForPackagingUnit(
           updated,
           actorId,
+          { actualBags },
         );
       } catch (error) {
         this.logger.error(
@@ -1204,12 +1219,38 @@ export class StaffProductionService {
                   },
                 );
               }
+              if (this.packagingConsumption) {
+                try {
+                  await this.packagingConsumption.consumeFreshInnerPackagingForOrder(
+                    order.id,
+                    actorId ?? null,
+                  );
+                } catch (pkgErr) {
+                  this.logger.error(
+                    `[KitchenService] 鲜食自用订单 ${order.id} 完工扣内包装失败`,
+                    pkgErr as any,
+                  );
+                }
+              }
               transitionedCount++;
               this.logger.log(
                 `[KitchenService] Self-use order ${orderId} auto-completed (FREEZING → COMPLETED)`,
               );
             } else {
               await this.orderRepository.save(order);
+              if (this.packagingConsumption) {
+                try {
+                  await this.packagingConsumption.consumeFreshInnerPackagingForOrder(
+                    order.id,
+                    actorId ?? null,
+                  );
+                } catch (pkgErr) {
+                  this.logger.error(
+                    `[KitchenService] 鲜食订单 ${order.id} 完工扣内包装失败`,
+                    pkgErr as any,
+                  );
+                }
+              }
               transitionedCount++;
               this.logger.log(
                 `[KitchenService] Order ${orderId} transitioned to FREEZING`,

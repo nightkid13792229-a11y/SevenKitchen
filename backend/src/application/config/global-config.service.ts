@@ -22,6 +22,15 @@ import {
   type LabelPrintersConfig,
   type UpdateLabelPrinterSlotInput,
 } from './label-printers';
+import {
+  checkPackagingConfigCompleteness,
+  createDefaultPackagingDeductionConfig,
+  normalizePackagingDeductionConfig,
+  suggestPackagingDeductionConfig,
+  type PackagingCompletenessIssue,
+  type PackagingDeductionConfig,
+  type PackagingIngredientOption,
+} from './packaging-deduction-config';
 
 /**
  * 识别（每次都要调模型）的每日上限默认值：500 次/天（2026-10-16 B5）。
@@ -116,6 +125,9 @@ export class GlobalConfigService {
         (config as any).autoDeductInventoryOnProduction ?? true,
       packagingDeductionEnabled:
         (config as any).packagingDeductionEnabled ?? false,
+      packagingDeductionConfig: normalizePackagingDeductionConfig(
+        (config as any).packagingDeductionConfig,
+      ),
       dailyNetOrderingEnabled:
         (config as any).dailyNetOrderingEnabled ?? false,
       inventoryNetShadowEnabled:
@@ -260,6 +272,64 @@ export class GlobalConfigService {
   }
 
   /**
+   * 后台「包材自动扣减」配置页所需的包材档案清单、一键智能匹配建议与体检结果。
+   */
+  async getPackagingConfigOptions(): Promise<{
+    ingredients: PackagingIngredientOption[];
+    suggestions: {
+      defaultProductLabelId: string | null;
+      defaultIcePackId: string | null;
+      packagingDeductionConfig: PackagingDeductionConfig;
+    };
+    issues: PackagingCompletenessIssue[];
+  }> {
+    const [rawIngredients, config] = await Promise.all([
+      this.prisma.ingredient.findMany({
+        where: { type: 'PACKAGING' as any },
+        select: {
+          id: true,
+          name: true,
+          brand: true,
+          productModel: true,
+          baseUnit: true,
+          unitDisplayLabel: true,
+          weightG: true,
+          maxCapacityG: true,
+        },
+        orderBy: [{ name: 'asc' }, { productModel: 'asc' }],
+      }),
+      this.getGlobalConfig(),
+    ]);
+
+    const ingredients: PackagingIngredientOption[] = rawIngredients.map((row) => ({
+      id: row.id,
+      name: row.name,
+      brand: row.brand,
+      productModel: row.productModel,
+      baseUnit: row.baseUnit,
+      unitDisplayLabel: row.unitDisplayLabel,
+      weightG: row.weightG !== null && row.weightG !== undefined ? Number(row.weightG) : null,
+      maxCapacityG:
+        row.maxCapacityG !== null && row.maxCapacityG !== undefined
+          ? Number(row.maxCapacityG)
+          : null,
+    }));
+
+    const suggestions = suggestPackagingDeductionConfig(ingredients);
+    const normalized = normalizePackagingDeductionConfig(
+      (config as any).packagingDeductionConfig,
+    );
+    const issues = checkPackagingConfigCompleteness({
+      config: normalized,
+      defaultProductLabelId: config.defaultProductLabelId ?? null,
+      defaultIcePackId: config.defaultIcePackId ?? null,
+      validIngredientIds: new Set(ingredients.map((item) => item.id)),
+    });
+
+    return { ingredients, suggestions, issues };
+  }
+
+  /**
    * 上限归一化：读不到 / 不是数字 → 用默认 500；
    * 负数 → 0（= 不限量，与"把关掉"同一个方向，不会变成"全部拒绝" ✗）。
    */
@@ -289,6 +359,7 @@ export class GlobalConfigService {
       productionLossRate: number;
       autoDeductInventoryOnProduction: boolean;
       packagingDeductionEnabled: boolean;
+      packagingDeductionConfig: PackagingDeductionConfig;
       dailyNetOrderingEnabled: boolean;
       inventoryNetShadowEnabled: boolean;
       defaultVacuumBagId: string | null;
@@ -339,6 +410,10 @@ export class GlobalConfigService {
     if ((dto as any).packagingDeductionEnabled !== undefined)
       updateData.packagingDeductionEnabled = (dto as any)
         .packagingDeductionEnabled;
+    if ((dto as any).packagingDeductionConfig !== undefined)
+      updateData.packagingDeductionConfig = normalizePackagingDeductionConfig(
+        (dto as any).packagingDeductionConfig,
+      );
     if ((dto as any).dailyNetOrderingEnabled !== undefined)
       updateData.dailyNetOrderingEnabled = (dto as any)
         .dailyNetOrderingEnabled;
@@ -371,9 +446,9 @@ export class GlobalConfigService {
       updateData.productionLossRate = value;
     }
     if (dto.defaultProductLabelId !== undefined)
-      updateData.defaultProductLabelId = dto.defaultProductLabelId;
+      updateData.defaultProductLabelId = dto.defaultProductLabelId || null;
     if (dto.defaultIcePackId !== undefined)
-      updateData.defaultIcePackId = dto.defaultIcePackId;
+      updateData.defaultIcePackId = dto.defaultIcePackId || null;
     if (dto.defaultShippingTemplateId !== undefined)
       // 后台下拉框 clearable 会把"清空"发成空串；列是 nullable，统一存 null
       updateData.defaultShippingTemplateId = dto.defaultShippingTemplateId || null;
@@ -527,6 +602,9 @@ export class GlobalConfigService {
         (config as any).autoDeductInventoryOnProduction ?? true,
       packagingDeductionEnabled:
         (config as any).packagingDeductionEnabled ?? false,
+      packagingDeductionConfig: normalizePackagingDeductionConfig(
+        (config as any).packagingDeductionConfig,
+      ),
       dailyNetOrderingEnabled:
         (config as any).dailyNetOrderingEnabled ?? false,
       inventoryNetShadowEnabled:
@@ -577,6 +655,7 @@ export class GlobalConfigService {
       minOrderWeightG: 1000,
       autoDeductInventoryOnProduction: true,
       packagingDeductionEnabled: false,
+      packagingDeductionConfig: createDefaultPackagingDeductionConfig(),
       dailyNetOrderingEnabled: false,
       inventoryNetShadowEnabled: false,
       defaultBatchCapacityG: 5000,

@@ -140,6 +140,7 @@ import {
   OrderOfflineRefundService,
   type OfflineRefundMethod,
 } from './order-offline-refund.service';
+import { PackagingConsumptionService } from '../inventory/packaging-consumption.service';
 
 const MAX_ORDER_SEARCH_EXPANSION_TERMS = 8;
 
@@ -462,6 +463,8 @@ export class OrderService {
     private readonly tastingPackAutoProductionService?: TastingPackAutoProductionService,
     @Optional()
     private readonly orderOfflineRefundService?: OrderOfflineRefundService,
+    @Optional()
+    private readonly packagingConsumption?: PackagingConsumptionService,
   ) {}
 
   /**
@@ -5217,6 +5220,8 @@ export class OrderService {
       trackingNumber?: string;
       carrierCode?: string;
       actualShippingFee?: number | null;
+      /** 发货人手选泡沫箱原料 ID；不传按总重自动推荐 */
+      boxIngredientId?: string | null;
       /** 小程序发货要求先验存根（2026-11-10 硬锁） */
       enforceWaybillCheck?: boolean;
     },
@@ -5296,6 +5301,24 @@ export class OrderService {
         ...(typeof actualShippingFee === 'number' ? { actualShippingFee } : {}),
       },
     );
+
+    // 单笔发货同步扣减外包装（泡沫箱 + 保温袋 + 冰袋；试吃装另扣每食谱 1 个鲜食自封袋）
+    if (this.packagingConsumption) {
+      try {
+        await this.packagingConsumption.consumeShippingPackagingForSingleOrder(
+          savedOrder.id,
+          {
+            boxIngredientId: options.boxIngredientId ?? null,
+            actorId: actorId ?? null,
+          },
+        );
+      } catch (error) {
+        this.logger.error(
+          `[OrderService] 单笔发货 ${savedOrder.id} 扣外包装失败`,
+          error as any,
+        );
+      }
+    }
 
     await this.sendShippingNotificationSafely(savedOrder.id);
 

@@ -132,15 +132,6 @@
           </div>
         </el-form-item>
 
-        <el-form-item label="发货自动扣减包材">
-          <el-switch v-model="form.packagingDeductionEnabled" />
-          <div class="form-tip form-tip-block">
-            发货确认时按包裹扣真空袋/标签/泡沫箱/保温袋/冰袋；备货锅在分装完工时扣。
-            <br />
-            <strong>开启前请先做一次包材期初</strong>，否则第一次扣完会全是负数。
-          </div>
-        </el-form-item>
-
         <el-form-item label="日采也按净额下单">
           <el-switch v-model="form.dailyNetOrderingEnabled" />
           <div class="form-tip form-tip-block">
@@ -210,27 +201,405 @@
           <span class="form-tip">未支付订单超时自动取消时间（建议30分钟）</span>
         </el-form-item>
 
-        <el-divider content-position="left">包材配置</el-divider>
+        <el-divider content-position="left">包材自动扣减与配套配置</el-divider>
 
-        <el-form-item label="默认产品标签ID" prop="defaultProductLabelId">
-          <el-input
-            v-model="form.defaultProductLabelId"
-            placeholder="输入产品标签SKU ID"
-            style="width: 300px"
-            clearable
-          />
-          <span class="form-tip">默认使用的产品标签包材</span>
+        <el-form-item label="启用包材自动扣减">
+          <div class="pkg-master-row">
+            <el-switch v-model="form.packagingDeductionEnabled" />
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :loading="packagingOptionsLoading"
+              @click="handleAutoMatchPackaging"
+            >
+              一键智能匹配现有包材档案
+            </el-button>
+          </div>
+          <div class="form-tip form-tip-block">
+            总开关：开启前请先完成包材期初盘点，并确认下方各项包材档案已选齐。
+          </div>
         </el-form-item>
 
-        <el-form-item label="默认冰袋ID" prop="defaultIcePackId">
-          <el-input
-            v-model="form.defaultIcePackId"
-            placeholder="输入冰袋SKU ID"
-            style="width: 300px"
-            clearable
+        <el-form-item label="配置体检">
+          <el-alert
+            v-if="livePackagingIssues.length === 0"
+            type="success"
+            :closable="false"
+            show-icon
+            title="全部包材档案已配置完整，可随时开启自动扣减"
           />
-          <span class="form-tip">默认使用的冰袋包材</span>
+          <el-alert
+            v-else
+            type="warning"
+            :closable="false"
+            show-icon
+            :title="`还有 ${livePackagingIssues.length} 项包材未绑定档案（可点上方「一键智能匹配」自动填好再核对）`"
+          >
+            <template #default>
+              <div class="pkg-issue-list">
+                <div v-for="(issue, idx) in livePackagingIssues" :key="idx">
+                  · {{ issue.label }}：{{ issue.message }}
+                </div>
+              </div>
+            </template>
+          </el-alert>
         </el-form-item>
+
+        <el-form-item label="分场景开关">
+          <div class="pkg-sub-switches">
+            <label class="pkg-switch-item">
+              <el-switch
+                v-model="pkgConfig.freshProductionEnabled"
+                :disabled="!form.packagingDeductionEnabled"
+              />
+              <span>鲜食 / 试吃装生产完工扣内包装</span>
+            </label>
+            <label class="pkg-switch-item">
+              <el-switch
+                v-model="pkgConfig.freshShippingEnabled"
+                :disabled="!form.packagingDeductionEnabled"
+              />
+              <span>鲜食 / 试吃装确认发货扣外包装（含试吃装自封袋）</span>
+            </label>
+            <label class="pkg-switch-item">
+              <el-switch
+                v-model="pkgConfig.supplementShippingEnabled"
+                :disabled="!form.packagingDeductionEnabled"
+              />
+              <span>补剂商城确认发货扣全套包材</span>
+            </label>
+          </div>
+        </el-form-item>
+
+        <!-- 1. 鲜食 / 试吃装内包装 -->
+        <div class="pkg-section-box">
+          <div class="pkg-section-title">
+            一、鲜食 / 试吃装内包装（生产完工自动扣）
+          </div>
+          <div class="pkg-section-desc">
+            鲜食订单全部锅完工时：按「每道菜 × 每种规格」扣对应真空袋，自封袋与产品标签按下方比例向上取整同步扣减；试吃装备货锅完工时扣真空袋 + 每袋 1 张产品标签，发货时再按每个食谱扣 1 个 20×30cm 鲜食自封袋。
+          </div>
+
+          <el-table
+            :data="pkgConfig.vacuumBagTiers"
+            border
+            size="small"
+            class="pkg-table"
+          >
+            <el-table-column label="单袋规格区间" prop="label" width="180" />
+            <el-table-column label="对应食品真空袋档案" min-width="260">
+              <template #default="{ row }">
+                <el-select
+                  v-model="row.vacuumBagIngredientId"
+                  filterable
+                  clearable
+                  placeholder="请选择食品真空袋"
+                  style="width: 100%"
+                >
+                  <el-option
+                    v-for="item in packagingIngredients"
+                    :key="item.id"
+                    :label="formatPackagingOption(item)"
+                    :value="item.id"
+                  />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column label="每多少袋扣 1 个自封袋+1 张标签" width="230">
+              <template #default="{ row }">
+                <div class="pkg-inline-num">
+                  <span>每</span>
+                  <el-input-number
+                    v-model="row.bagsPerZipAndLabel"
+                    :min="1"
+                    :max="100"
+                    :precision="0"
+                    size="small"
+                    style="width: 100px"
+                  />
+                  <span>袋（向上取整）</span>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <el-form-item label="鲜食自封袋（20×30cm）" class="pkg-sub-item">
+            <el-select
+              v-model="pkgConfig.freshZipBagIngredientId"
+              filterable
+              clearable
+              placeholder="请选择 20×30cm 鲜食自封袋"
+              style="width: 360px"
+            >
+              <el-option
+                v-for="item in packagingIngredients"
+                :key="item.id"
+                :label="formatPackagingOption(item)"
+                :value="item.id"
+              />
+            </el-select>
+            <span class="form-tip">鲜食完工按档位比例扣；试吃装发货按每食谱 1 个扣</span>
+          </el-form-item>
+
+          <el-form-item label="产品标签（70×100mm）" prop="defaultProductLabelId" class="pkg-sub-item">
+            <el-select
+              v-model="form.defaultProductLabelId"
+              filterable
+              clearable
+              placeholder="请选择 70×100mm 产品标签"
+              style="width: 360px"
+            >
+              <el-option
+                v-for="item in packagingIngredients"
+                :key="item.id"
+                :label="formatPackagingOption(item)"
+                :value="item.id"
+              />
+            </el-select>
+            <span class="form-tip">鲜食与自封袋 1:1 扣；试吃装每袋扣 1 张</span>
+          </el-form-item>
+        </div>
+
+        <!-- 2. 外箱与冷链配套 -->
+        <div class="pkg-section-box">
+          <div class="pkg-section-title">
+            二、外箱与冷链配套（确认发货自动扣 · 鲜食与补剂共用）
+          </div>
+          <div class="pkg-section-desc">
+            鲜食单笔发货与一票发货均按此表扣减泡沫箱、保温袋和冰袋（自用/无需发货单不扣）。若某种箱型不需要保温袋（如 6 号箱），将「配套保温袋」留空即可。
+          </div>
+
+          <el-form-item label="默认冰袋档案" prop="defaultIcePackId" class="pkg-sub-item">
+            <el-select
+              v-model="form.defaultIcePackId"
+              filterable
+              clearable
+              placeholder="请选择冰袋包材档案"
+              style="width: 360px"
+            >
+              <el-option
+                v-for="item in packagingIngredients"
+                :key="item.id"
+                :label="formatPackagingOption(item)"
+                :value="item.id"
+              />
+            </el-select>
+          </el-form-item>
+
+          <el-table
+            :data="pkgConfig.boxPairings"
+            border
+            size="small"
+            class="pkg-table"
+            empty-text="尚未添加泡沫箱配套，可点「新增箱型配套」或上方「一键智能匹配」"
+          >
+            <el-table-column label="泡沫箱档案" min-width="220">
+              <template #default="{ row }">
+                <el-select
+                  v-model="row.boxIngredientId"
+                  filterable
+                  placeholder="请选择泡沫箱"
+                  style="width: 100%"
+                >
+                  <el-option
+                    v-for="item in foamBoxOptions"
+                    :key="item.id"
+                    :label="formatPackagingOption(item)"
+                    :value="item.id"
+                  />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column label="配套保温袋（留空 = 不套保温袋）" min-width="220">
+              <template #default="{ row }">
+                <el-select
+                  v-model="row.thermalBagIngredientId"
+                  filterable
+                  clearable
+                  placeholder="不套保温袋"
+                  style="width: 100%"
+                >
+                  <el-option
+                    v-for="item in thermalBagOptions"
+                    :key="item.id"
+                    :label="formatPackagingOption(item)"
+                    :value="item.id"
+                  />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column label="标配冰袋数" width="140">
+              <template #default="{ row }">
+                <el-input-number
+                  v-model="row.icePacks"
+                  :min="0"
+                  :max="20"
+                  :precision="0"
+                  size="small"
+                  style="width: 110px"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="80" align="center">
+              <template #default="{ $index }">
+                <el-button link type="danger" size="small" @click="removeBoxPairing($index)">
+                  删除
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div style="margin-top: 8px">
+            <el-button size="small" @click="addBoxPairing">+ 新增箱型配套</el-button>
+          </div>
+        </div>
+
+        <!-- 3. 补剂商城包材 -->
+        <div class="pkg-section-box">
+          <div class="pkg-section-title">
+            三、补剂商城包材（确认发货统一扣减）
+          </div>
+          <div class="pkg-section-desc">
+            正常快递发货扣全套内包装 + 6 号泡沫箱（不套保温袋）+ 冰袋；无需发货（自用单）只扣内包装、不扣泡沫箱和冰袋。
+          </div>
+
+          <el-form-item label="6×8cm 铝箔分装袋" class="pkg-sub-item">
+            <el-select
+              v-model="pkgConfig.supplementPouchTiers.small6x8IngredientId"
+              filterable
+              clearable
+              placeholder="请选择 6×8cm 铝箔分装袋"
+              style="width: 360px"
+            >
+              <el-option
+                v-for="item in packagingIngredients"
+                :key="item.id"
+                :label="formatPackagingOption(item)"
+                :value="item.id"
+              />
+            </el-select>
+            <span class="form-tip">粉剂 &lt; 10g ｜ 胶囊 ≤ 2 粒 ｜ 片剂 ≤ 3 片</span>
+          </el-form-item>
+
+          <el-form-item label="8×11cm 铝箔分装袋" class="pkg-sub-item">
+            <el-select
+              v-model="pkgConfig.supplementPouchTiers.medium8x11IngredientId"
+              filterable
+              clearable
+              placeholder="请选择 8×11cm 铝箔分装袋"
+              style="width: 360px"
+            >
+              <el-option
+                v-for="item in packagingIngredients"
+                :key="item.id"
+                :label="formatPackagingOption(item)"
+                :value="item.id"
+              />
+            </el-select>
+            <span class="form-tip">粉剂 10～25g（含）｜ 胶囊 3～5 粒 ｜ 片剂 4～15 片</span>
+          </el-form-item>
+
+          <el-form-item label="10×15cm 铝箔分装袋" class="pkg-sub-item">
+            <el-select
+              v-model="pkgConfig.supplementPouchTiers.large10x15IngredientId"
+              filterable
+              clearable
+              placeholder="请选择 10×15cm 铝箔分装袋"
+              style="width: 360px"
+            >
+              <el-option
+                v-for="item in packagingIngredients"
+                :key="item.id"
+                :label="formatPackagingOption(item)"
+                :value="item.id"
+              />
+            </el-select>
+            <span class="form-tip">粉剂 &gt; 25g ｜ 胶囊 &gt; 5 粒 ｜ 片剂 &gt; 15 片</span>
+          </el-form-item>
+
+          <el-form-item label="补剂标签（40×60mm）" class="pkg-sub-item">
+            <el-select
+              v-model="pkgConfig.supplementLabelIngredientId"
+              filterable
+              clearable
+              placeholder="请选择 40×60mm 补剂标签"
+              style="width: 360px"
+            >
+              <el-option
+                v-for="item in packagingIngredients"
+                :key="item.id"
+                :label="formatPackagingOption(item)"
+                :value="item.id"
+              />
+            </el-select>
+            <span class="form-tip">每个铝箔分装袋扣 1 张</span>
+          </el-form-item>
+
+          <el-form-item label="补剂自封袋（10×20cm）" class="pkg-sub-item">
+            <el-select
+              v-model="pkgConfig.supplementZipBagIngredientId"
+              filterable
+              clearable
+              placeholder="请选择 10×20cm 补剂分装自封袋"
+              style="width: 360px"
+            >
+              <el-option
+                v-for="item in packagingIngredients"
+                :key="item.id"
+                :label="formatPackagingOption(item)"
+                :value="item.id"
+              />
+            </el-select>
+            <span class="form-tip">每份扣 1 个（装该份全部铝箔分装袋）</span>
+          </el-form-item>
+
+          <el-form-item label="干燥剂档案" class="pkg-sub-item">
+            <el-select
+              v-model="pkgConfig.supplementDesiccantIngredientId"
+              filterable
+              clearable
+              placeholder="请选择干燥剂"
+              style="width: 360px"
+            >
+              <el-option
+                v-for="item in packagingIngredients"
+                :key="item.id"
+                :label="formatPackagingOption(item)"
+                :value="item.id"
+              />
+            </el-select>
+            <span class="form-tip">每个补剂自封袋扣 1 包（即每份 1 包）</span>
+          </el-form-item>
+
+          <el-form-item label="补剂默认外箱" class="pkg-sub-item">
+            <el-select
+              v-model="pkgConfig.supplementBoxIngredientId"
+              filterable
+              clearable
+              placeholder="请选择 6 号泡沫箱"
+              style="width: 260px"
+            >
+              <el-option
+                v-for="item in foamBoxOptions"
+                :key="item.id"
+                :label="formatPackagingOption(item)"
+                :value="item.id"
+              />
+            </el-select>
+            <span class="form-tip" style="margin-right: 8px">每箱冰袋数：</span>
+            <el-input-number
+              v-model="pkgConfig.supplementIcePacksPerBox"
+              :min="0"
+              :max="10"
+              :precision="0"
+              size="small"
+              style="width: 100px"
+            />
+            <span class="form-tip">6 号箱不套保温袋，默认每单 1 箱 + 2 个冰袋</span>
+          </el-form-item>
+        </div>
+
+        <el-divider content-position="left">图片与视觉素材</el-divider>
 
         <el-form-item label="食品真空袋示例图" prop="packageExampleImageUrl">
           <div class="image-upload-container">
@@ -632,10 +1001,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Picture } from '@element-plus/icons-vue'
-import { globalConfigApi, type GlobalConfig, type EquipmentRecommendation } from '@/api/globalConfig'
+import {
+  globalConfigApi,
+  type GlobalConfig,
+  type EquipmentRecommendation,
+  type PackagingDeductionConfig,
+  type PackagingIngredientOption,
+} from '@/api/globalConfig'
 import { shippingTemplateApi, type ShippingTemplate, type CreateShippingTemplateDto, type ShippingFeeResult } from '@/api/shippingTemplates'
 
 const formRef = ref<FormInstance>()
@@ -677,12 +1052,62 @@ const defaultEquipments = [
   { id: 'vacuum-bag', name: '真空袋' },
 ]
 
+const createDefaultPkgConfig = (): PackagingDeductionConfig => ({
+  freshProductionEnabled: true,
+  freshShippingEnabled: true,
+  supplementShippingEnabled: true,
+  vacuumBagTiers: [
+    { key: 'lt70', label: '小于 70g（10×15cm）', minSpecG: null, maxSpecG: 70, vacuumBagIngredientId: null, bagsPerZipAndLabel: 20 },
+    { key: '70_119', label: '70g ～ 119g（12×17cm）', minSpecG: 70, maxSpecG: 120, vacuumBagIngredientId: null, bagsPerZipAndLabel: 10 },
+    { key: '120_199', label: '120g ～ 199g（15×20cm）', minSpecG: 120, maxSpecG: 200, vacuumBagIngredientId: null, bagsPerZipAndLabel: 5 },
+    { key: 'gte200', label: '200g 及以上（20×25cm）', minSpecG: 200, maxSpecG: null, vacuumBagIngredientId: null, bagsPerZipAndLabel: 3 },
+  ],
+  freshZipBagIngredientId: null,
+  boxPairings: [],
+  supplementPouchTiers: {
+    small6x8IngredientId: null,
+    medium8x11IngredientId: null,
+    large10x15IngredientId: null,
+  },
+  supplementLabelIngredientId: null,
+  supplementZipBagIngredientId: null,
+  supplementDesiccantIngredientId: null,
+  supplementBoxIngredientId: null,
+  supplementIcePacksPerBox: 2,
+})
+
+const packagingOptionsLoading = ref(false)
+const packagingIngredients = ref<PackagingIngredientOption[]>([])
+const packagingSuggestions = ref<{
+  defaultProductLabelId: string | null
+  defaultIcePackId: string | null
+  packagingDeductionConfig: PackagingDeductionConfig
+} | null>(null)
+
+const foamBoxOptions = computed(() => {
+  const boxes = packagingIngredients.value.filter((item) => item.name.includes('泡沫箱'))
+  return boxes.length > 0 ? boxes : packagingIngredients.value
+})
+
+const thermalBagOptions = computed(() => {
+  const bags = packagingIngredients.value.filter((item) => item.name.includes('保温袋'))
+  return bags.length > 0 ? bags : packagingIngredients.value
+})
+
+const formatPackagingOption = (item: PackagingIngredientOption) => {
+  const parts = [item.name]
+  if (item.productModel) parts.push(item.productModel)
+  if (item.brand) parts.push(item.brand)
+  return parts.join(' · ')
+}
+
 const form = ref<GlobalConfig>({
   id: 'singleton',
   laborHourlyRate: 30.0,
   minOrderWeightG: 1000,
   autoDeductInventoryOnProduction: true,
   packagingDeductionEnabled: false,
+  packagingDeductionConfig: createDefaultPkgConfig(),
   dailyNetOrderingEnabled: false,
   inventoryNetShadowEnabled: false,
   defaultBatchCapacityG: 5000,
@@ -710,6 +1135,142 @@ const form = ref<GlobalConfig>({
   wechatTemplateFollowUpReminder: null,
   wechatTemplateWeightReminder: null,
 })
+
+const pkgConfig = computed<PackagingDeductionConfig>(() => {
+  if (!form.value.packagingDeductionConfig) {
+    form.value.packagingDeductionConfig = createDefaultPkgConfig()
+  }
+  return form.value.packagingDeductionConfig
+})
+
+const livePackagingIssues = computed(() => {
+  const validIds = new Set(packagingIngredients.value.map((item) => item.id))
+  const cfg = pkgConfig.value
+  const missing = (id?: string | null) => !id || (validIds.size > 0 && !validIds.has(id))
+  const list: Array<{ label: string; message: string }> = []
+
+  for (const tier of cfg.vacuumBagTiers || []) {
+    if (missing(tier.vacuumBagIngredientId)) {
+      list.push({ label: `食品真空袋（${tier.label}）`, message: '未选择对应真空袋档案' })
+    }
+  }
+  if (missing(cfg.freshZipBagIngredientId)) {
+    list.push({ label: '鲜食自封袋（20×30cm）', message: '未选择档案' })
+  }
+  if (missing(form.value.defaultProductLabelId)) {
+    list.push({ label: '产品标签（70×100mm）', message: '未选择档案' })
+  }
+  if (missing(form.value.defaultIcePackId)) {
+    list.push({ label: '默认冰袋', message: '未选择档案' })
+  }
+  if (!cfg.boxPairings || cfg.boxPairings.length === 0) {
+    list.push({ label: '泡沫箱配套表', message: '未配置泡沫箱与冰袋配套' })
+  }
+  if (missing(cfg.supplementPouchTiers?.small6x8IngredientId)) {
+    list.push({ label: '6×8cm 补剂铝箔袋', message: '未选择档案' })
+  }
+  if (missing(cfg.supplementPouchTiers?.medium8x11IngredientId)) {
+    list.push({ label: '8×11cm 补剂铝箔袋', message: '未选择档案' })
+  }
+  if (missing(cfg.supplementPouchTiers?.large10x15IngredientId)) {
+    list.push({ label: '10×15cm 补剂铝箔袋', message: '未选择档案' })
+  }
+  if (missing(cfg.supplementLabelIngredientId)) {
+    list.push({ label: '补剂标签（40×60mm）', message: '未选择档案' })
+  }
+  if (missing(cfg.supplementZipBagIngredientId)) {
+    list.push({ label: '补剂自封袋（10×20cm）', message: '未选择档案' })
+  }
+  if (missing(cfg.supplementDesiccantIngredientId)) {
+    list.push({ label: '干燥剂', message: '未选择档案' })
+  }
+  if (missing(cfg.supplementBoxIngredientId)) {
+    list.push({ label: '补剂默认外箱（6 号泡沫箱）', message: '未选择档案' })
+  }
+  return list
+})
+
+const loadPackagingOptions = async () => {
+  packagingOptionsLoading.value = true
+  try {
+    const res = await globalConfigApi.getPackagingOptions()
+    packagingIngredients.value = res.ingredients || []
+    packagingSuggestions.value = res.suggestions || null
+  } catch (error) {
+    console.error('加载包材档案选项失败', error)
+  } finally {
+    packagingOptionsLoading.value = false
+  }
+}
+
+const handleAutoMatchPackaging = async () => {
+  if (!packagingSuggestions.value) {
+    await loadPackagingOptions()
+  }
+  const sug = packagingSuggestions.value
+  if (!sug) {
+    ElMessage.warning('暂未加载到包材档案，请刷新重试')
+    return
+  }
+  const cur = pkgConfig.value
+  const next = sug.packagingDeductionConfig
+  form.value.defaultProductLabelId =
+    form.value.defaultProductLabelId || sug.defaultProductLabelId
+  form.value.defaultIcePackId =
+    form.value.defaultIcePackId || sug.defaultIcePackId
+  form.value.packagingDeductionConfig = {
+    ...cur,
+    vacuumBagTiers: next.vacuumBagTiers.map((tier) => {
+      const existing = cur.vacuumBagTiers.find((t) => t.key === tier.key)
+      return {
+        ...tier,
+        vacuumBagIngredientId:
+          existing?.vacuumBagIngredientId || tier.vacuumBagIngredientId,
+        bagsPerZipAndLabel:
+          existing?.bagsPerZipAndLabel || tier.bagsPerZipAndLabel,
+      }
+    }),
+    freshZipBagIngredientId:
+      cur.freshZipBagIngredientId || next.freshZipBagIngredientId,
+    boxPairings:
+      cur.boxPairings.length > 0 ? cur.boxPairings : next.boxPairings,
+    supplementPouchTiers: {
+      small6x8IngredientId:
+        cur.supplementPouchTiers.small6x8IngredientId ||
+        next.supplementPouchTiers.small6x8IngredientId,
+      medium8x11IngredientId:
+        cur.supplementPouchTiers.medium8x11IngredientId ||
+        next.supplementPouchTiers.medium8x11IngredientId,
+      large10x15IngredientId:
+        cur.supplementPouchTiers.large10x15IngredientId ||
+        next.supplementPouchTiers.large10x15IngredientId,
+    },
+    supplementLabelIngredientId:
+      cur.supplementLabelIngredientId || next.supplementLabelIngredientId,
+    supplementZipBagIngredientId:
+      cur.supplementZipBagIngredientId || next.supplementZipBagIngredientId,
+    supplementDesiccantIngredientId:
+      cur.supplementDesiccantIngredientId ||
+      next.supplementDesiccantIngredientId,
+    supplementBoxIngredientId:
+      cur.supplementBoxIngredientId || next.supplementBoxIngredientId,
+    supplementIcePacksPerBox:
+      cur.supplementIcePacksPerBox ?? next.supplementIcePacksPerBox,
+  }
+  ElMessage.success('已按现有包材档案自动填充空白项，请核对后点击底部「保存配置」')
+}
+
+const addBoxPairing = () => {
+  pkgConfig.value.boxPairings.push({
+    boxIngredientId: '',
+    thermalBagIngredientId: null,
+    icePacks: 3,
+  })
+}
+
+const removeBoxPairing = (index: number) => {
+  pkgConfig.value.boxPairings.splice(index, 1)
+}
 
 const rules: FormRules = {
   laborHourlyRate: [
@@ -771,6 +1332,19 @@ const loadConfig = async () => {
     form.value = {
       ...form.value,
       ...data,
+      packagingDeductionConfig: {
+        ...createDefaultPkgConfig(),
+        ...(data?.packagingDeductionConfig || {}),
+        vacuumBagTiers:
+          data?.packagingDeductionConfig?.vacuumBagTiers?.length
+            ? data.packagingDeductionConfig.vacuumBagTiers
+            : createDefaultPkgConfig().vacuumBagTiers,
+        boxPairings: data?.packagingDeductionConfig?.boxPairings ?? [],
+        supplementPouchTiers: {
+          ...createDefaultPkgConfig().supplementPouchTiers,
+          ...(data?.packagingDeductionConfig?.supplementPouchTiers || {}),
+        },
+      },
       productionLossRate: Number(data?.productionLossRate ?? 1.07),
       cycle15DiscountRate: Number(data?.cycle15DiscountRate ?? 0.98),
       cycle30DiscountRate: Number(data?.cycle30DiscountRate ?? 0.95),
@@ -1269,6 +1843,7 @@ const handleRemoveEquipmentImage = () => {
 
 onMounted(() => {
   loadConfig()
+  loadPackagingOptions()
   loadShippingTemplates()
 })
 </script>
@@ -1292,7 +1867,70 @@ onMounted(() => {
 }
 
 .config-card {
-  max-width: 900px;
+  max-width: 1020px;
+}
+
+.pkg-master-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.pkg-sub-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pkg-switch-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: #303133;
+}
+
+.pkg-issue-list {
+  font-size: 12px;
+  line-height: 1.7;
+  margin-top: 4px;
+}
+
+.pkg-section-box {
+  margin: 12px 0 20px;
+  padding: 16px 18px;
+  border: 1px solid #e4e7ed;
+  border-radius: 8px;
+  background: #fafafa;
+}
+
+.pkg-section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 6px;
+}
+
+.pkg-section-desc {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #606266;
+  margin-bottom: 14px;
+}
+
+.pkg-table {
+  margin-bottom: 14px;
+}
+
+.pkg-inline-num {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.pkg-sub-item {
+  margin-bottom: 14px;
 }
 
 .form-tip {

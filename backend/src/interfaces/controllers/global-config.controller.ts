@@ -74,6 +74,16 @@ export class GlobalConfigController {
   }
 
   /**
+   * 获取包材自动扣减配置页所需的包材档案清单、智能匹配建议与体检结果
+   * GET /api/v1/admin/global-config/packaging-options
+   */
+  @Get('packaging-options')
+  async getPackagingOptions() {
+    const options = await this.globalConfigService.getPackagingConfigOptions();
+    return ApiResponseDto.success(options);
+  }
+
+  /**
    * 获取全店共用蓝牙标签打印机配置（按规格分槽位）
    * GET /api/v1/admin/global-config/label-printers
    */

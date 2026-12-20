@@ -104,7 +104,16 @@ const shortageCount = computed(
 )
 
 function roleLabel(role: string) {
-  return ({ POUCH: '分装袋', DESICCANT: '干燥剂', LABEL: '标签' } as Record<string, string>)[role] || role
+  return (
+    ({
+      POUCH: '铝箔分装袋',
+      LABEL: '补剂标签',
+      ZIP_BAG: '补剂自封袋',
+      DESICCANT: '干燥剂',
+      BOX: '泡沫箱',
+      ICE_PACK: '冰袋',
+    } as Record<string, string>)[role] || role
+  )
 }
 
 async function load() {

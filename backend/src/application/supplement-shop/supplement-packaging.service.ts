@@ -1,19 +1,33 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { GlobalConfigService } from '../config/global-config.service';
+import {
+  extractBoxNumber,
+  normalizePackagingDeductionConfig,
+  selectSupplementPouchTierKey,
+  type PackagingDeductionConfig,
+  type SupplementPouchTierKey,
+} from '../config/packaging-deduction-config';
+import { ICE_PACK_INGREDIENT_ID } from '../../domain/packaging/packaging.service';
 import { TimezoneUtil } from '../../utils/timezone.util';
 
-export type PackagingRoleCode = 'POUCH' | 'DESICCANT' | 'LABEL';
+export type PackagingRoleCode =
+  | 'POUCH'
+  | 'DESICCANT'
+  | 'LABEL'
+  | 'ZIP_BAG'
+  | 'BOX'
+  | 'ICE_PACK';
 
 export interface PackagingRuleDto {
   id: string;
-  role: PackagingRoleCode;
+  role: 'POUCH' | 'DESICCANT' | 'LABEL';
   ingredientId: string;
   ingredientName: string;
   /** 包材规格/型号，用于区分同名不同尺寸的袋/标签 */
@@ -30,7 +44,7 @@ export interface PackagingRuleDto {
 
 export interface UpsertPackagingRuleInput {
   id?: string;
-  role: PackagingRoleCode;
+  role: 'POUCH' | 'DESICCANT' | 'LABEL';
   ingredientId: string;
   physicalForm?: string | null;
   unitPattern?: string | null;
@@ -42,13 +56,19 @@ export interface UpsertPackagingRuleInput {
 }
 
 /**
- * 补剂包材规则 + 分装汇总（2026-10-20 P5/P7）
+ * 补剂包材规则 + 分装汇总 + 发货自动扣减（2026-12-21 重定口径）
  *
- * 包材主数据仍用 Ingredient(type=PACKAGING)；这里只维护“选哪只袋/哪张标签/哪包干燥剂”。
- * 本轮不扣包材库存，只算需求量；未配置不阻塞分装，但汇总/上线检查会标红。
+ * 扣减节点统一在「确认发货」：
+ * - 铝箔分装袋（6×8 / 8×11 / 10×15cm）：按每项形态与单袋装量匹配，每项扣 bags 个
+ * - 40×60mm 标签：每个铝箔分装袋 1 张
+ * - 10×20cm 补剂分装自封袋：每份 1 个（按订单 portionMultiplier）
+ * - 干燥剂：每个补剂自封袋 1 包（按订单 portionMultiplier）
+ * - 外包装（仅正常快递发货扣，自用/无需发货不扣）：6 号泡沫箱 × 箱数(默认1) + 冰袋 × 2/箱（不套保温袋）
  */
 @Injectable()
 export class SupplementPackagingService {
+  private readonly logger = new Logger(SupplementPackagingService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly inventoryService: InventoryService,
@@ -126,14 +146,18 @@ export class SupplementPackagingService {
           where: { id: input.id },
           data,
           include: {
-        ingredient: { select: { name: true, brand: true, productModel: true } },
-      },
+            ingredient: {
+              select: { name: true, brand: true, productModel: true },
+            },
+          },
         })
       : await this.prisma.supplementPackagingRule.create({
           data,
           include: {
-        ingredient: { select: { name: true, brand: true, productModel: true } },
-      },
+            ingredient: {
+              select: { name: true, brand: true, productModel: true },
+            },
+          },
         });
     return this.toDto(row as any);
   }
@@ -148,57 +172,198 @@ export class SupplementPackagingService {
     return { deleted: true };
   }
 
+  private normText(item: { name?: string | null; productModel?: string | null }) {
+    return `${item.name || ''} ${item.productModel || ''}`
+      .toLowerCase()
+      .replace(/[×xX＊]/g, '*');
+  }
+
+  private hasDim(text: string, a: number, b: number): boolean {
+    const re = new RegExp(`(?:^|[^0-9])(${a}\\*${b}|${b}\\*${a})(?:[^0-9]|$)`);
+    return re.test(text);
+  }
+
+  private resolveConfiguredPouchId(
+    ruleConfig: PackagingDeductionConfig,
+    tierKey: SupplementPouchTierKey | null,
+  ): string | null {
+    if (!tierKey) return null;
+    if (tierKey === 'small6x8') {
+      return ruleConfig.supplementPouchTiers.small6x8IngredientId;
+    }
+    if (tierKey === 'medium8x11') {
+      return ruleConfig.supplementPouchTiers.medium8x11IngredientId;
+    }
+    return ruleConfig.supplementPouchTiers.large10x15IngredientId;
+  }
+
+  private findFallbackPouchByTier(
+    packagingIngredients: Array<{
+      id: string;
+      name: string;
+      productModel: string | null;
+    }>,
+    tierKey: SupplementPouchTierKey | null,
+  ) {
+    if (!tierKey) return null;
+    const candidates = packagingIngredients.filter((item) => {
+      const text = this.normText(item);
+      if (text.includes('食品真空袋') || text.includes('保温袋')) return false;
+      return text.includes('铝箔') || text.includes('分装袋');
+    });
+    const dims: Record<SupplementPouchTierKey, [number, number]> = {
+      small6x8: [6, 8],
+      medium8x11: [8, 11],
+      large10x15: [10, 15],
+    };
+    const [a, b] = dims[tierKey];
+    return (
+      candidates.find((item) => this.hasDim(this.normText(item), a, b)) ?? null
+    );
+  }
+
+  private findFallbackZipBag(
+    packagingIngredients: Array<{
+      id: string;
+      name: string;
+      productModel: string | null;
+    }>,
+  ) {
+    return (
+      packagingIngredients.find((item) => {
+        const text = this.normText(item);
+        return text.includes('自封袋') && this.hasDim(text, 10, 20);
+      }) ??
+      packagingIngredients.find((item) => {
+        const text = this.normText(item);
+        return text.includes('补剂') && text.includes('自封袋');
+      }) ??
+      null
+    );
+  }
+
+  private findFallbackLabel(
+    packagingIngredients: Array<{
+      id: string;
+      name: string;
+      productModel: string | null;
+    }>,
+  ) {
+    return (
+      packagingIngredients.find((item) => {
+        const text = this.normText(item);
+        return text.includes('标签') && this.hasDim(text, 40, 60);
+      }) ?? null
+    );
+  }
+
+  private findFallbackDesiccant(
+    packagingIngredients: Array<{
+      id: string;
+      name: string;
+      productModel: string | null;
+    }>,
+  ) {
+    return (
+      packagingIngredients.find((item) => item.name.includes('干燥剂')) ?? null
+    );
+  }
+
+  private findFallbackBox6(
+    packagingIngredients: Array<{
+      id: string;
+      name: string;
+      productModel: string | null;
+    }>,
+  ) {
+    return (
+      packagingIngredients.find(
+        (item) =>
+          item.name.includes('泡沫箱') && extractBoxNumber(item) === '6',
+      ) ?? null
+    );
+  }
+
   async getPackingSummary(dateInput?: string) {
     const date = dateInput
       ? TimezoneUtil.parseDateOnly(dateInput)
       : TimezoneUtil.toShanghaiDateOnly(new Date());
-    const config = await this.prisma.supplementShopConfig.findUnique({
-      where: { id: 'singleton' },
-      select: { dailyPackingCapacity: true },
-    });
-    const orders = await this.prisma.supplementOrder.findMany({
-      where: {
-        packingDate: date,
-        status: { in: ['PAID', 'PACKING', 'PACKED'] },
-      },
-      select: {
-        id: true,
-        orderNo: true,
-        status: true,
-        bagCount: true,
-        shippingAddressSnapshot: true,
-        items: {
-          select: {
-            ingredientId: true,
-            name: true,
-            unit: true,
-            physicalForm: true,
-            packedAmount: true,
-            bags: true,
+    const [config, globalConfig, orders, rules, packagingIngredients] =
+      await Promise.all([
+        this.prisma.supplementShopConfig.findUnique({
+          where: { id: 'singleton' },
+          select: { dailyPackingCapacity: true },
+        }),
+        this.globalConfigService.getGlobalConfig(),
+        this.prisma.supplementOrder.findMany({
+          where: {
+            packingDate: date,
+            status: { in: ['PAID', 'PACKING', 'PACKED'] },
           },
-        },
-      },
-      orderBy: { orderNo: 'asc' },
-    });
+          select: {
+            id: true,
+            orderNo: true,
+            status: true,
+            bagCount: true,
+            portionMultiplier: true,
+            shippingAddressSnapshot: true,
+            items: {
+              select: {
+                ingredientId: true,
+                name: true,
+                unit: true,
+                physicalForm: true,
+                packedAmount: true,
+                bags: true,
+              },
+            },
+          },
+          orderBy: { orderNo: 'asc' },
+        }),
+        this.prisma.supplementPackagingRule.findMany({
+          where: { enabled: true },
+          include: {
+            ingredient: {
+              select: { id: true, name: true, brand: true, productModel: true },
+            },
+          },
+          orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
+        }),
+        this.prisma.ingredient.findMany({
+          where: { type: 'PACKAGING' },
+          select: { id: true, name: true, productModel: true },
+        }),
+      ]);
 
-    const rules = await this.prisma.supplementPackagingRule.findMany({
-      where: { enabled: true },
-      include: {
-        ingredient: { select: { name: true, brand: true, productModel: true } },
-      },
-      orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
-    });
+    const ruleConfig = normalizePackagingDeductionConfig(
+      (globalConfig as any).packagingDeductionConfig,
+    );
+    const ingredientById = new Map(
+      packagingIngredients.map((item) => [item.id, item]),
+    );
 
     const ingredientTotals = new Map<
       string,
-      { ingredientId: string; name: string; unit: string; quantity: number; orders: Set<string> }
+      {
+        ingredientId: string;
+        name: string;
+        unit: string;
+        quantity: number;
+        orders: Set<string>;
+      }
     >();
     const packagingNeeds = new Map<
       string,
-      { role: PackagingRoleCode; name: string; quantity: number; configured: boolean }
+      {
+        role: PackagingRoleCode;
+        name: string;
+        quantity: number;
+        configured: boolean;
+      }
     >();
     const missingRules: string[] = [];
     let bagCount = 0;
+    let totalPortions = 0;
 
     const addNeed = (
       key: string,
@@ -207,15 +372,20 @@ export class SupplementPackagingService {
       quantity: number,
       configured: boolean,
     ) => {
+      if (quantity <= 0) return;
       const current = packagingNeeds.get(key);
       if (current) current.quantity += quantity;
       else packagingNeeds.set(key, { role, name, quantity, configured });
     };
 
     for (const order of orders) {
-      bagCount += order.bagCount;
+      const orderPortions = Math.max(1, Number(order.portionMultiplier) || 1);
+      totalPortions += orderPortions;
+
       for (const item of order.items) {
-        const quantity = Number(item.packedAmount) * Math.max(1, item.bags);
+        const itemBags = Math.max(1, Number(item.bags) || 1);
+        bagCount += itemBags;
+        const quantity = Number(item.packedAmount) * itemBags;
         const key = `${item.ingredientId}::${item.unit}`;
         const current = ingredientTotals.get(key);
         if (current) {
@@ -231,6 +401,30 @@ export class SupplementPackagingService {
           });
         }
 
+        const tierKey = selectSupplementPouchTierKey(
+          item.physicalForm,
+          Number(item.packedAmount),
+          item.unit,
+        );
+        const configuredPouchId = this.resolveConfiguredPouchId(
+          ruleConfig,
+          tierKey,
+        );
+        const configuredPouch = configuredPouchId
+          ? ingredientById.get(configuredPouchId)
+          : null;
+
+        if (configuredPouch) {
+          addNeed(
+            `POUCH:${configuredPouch.id}`,
+            'POUCH',
+            configuredPouch.name,
+            itemBags,
+            true,
+          );
+          continue;
+        }
+
         const rule = this.resolveRule(
           rules,
           'POUCH',
@@ -243,26 +437,95 @@ export class SupplementPackagingService {
             `POUCH:${rule.id}`,
             'POUCH',
             rule.ingredient.name,
-            item.bags,
+            itemBags,
             true,
           );
         } else {
-          missingRules.push(
-            `${item.name}（${item.physicalForm ?? '未填形态'} / ${item.unit} / ${item.packedAmount}）`,
+          const fallback = this.findFallbackPouchByTier(
+            packagingIngredients,
+            tierKey,
           );
+          if (fallback) {
+            addNeed(
+              `POUCH:${fallback.id}`,
+              'POUCH',
+              fallback.name,
+              itemBags,
+              true,
+            );
+          } else {
+            missingRules.push(
+              `${item.name}（${item.physicalForm ?? '未填形态'} / ${item.unit} / ${item.packedAmount}）`,
+            );
+          }
         }
       }
     }
 
-    for (const role of ['DESICCANT', 'LABEL'] as const) {
-      const rule = rules.find((row) => row.role === role);
+    // 40×60mm 标签：每铝箔袋 1 张
+    const labelIng =
+      (ruleConfig.supplementLabelIngredientId
+        ? ingredientById.get(ruleConfig.supplementLabelIngredientId)
+        : null) ??
+      rules.find((r) => r.role === 'LABEL')?.ingredient ??
+      this.findFallbackLabel(packagingIngredients);
+    addNeed(
+      `LABEL:${labelIng?.id ?? 'default'}`,
+      'LABEL',
+      labelIng?.name ?? '40×60 标签',
+      bagCount,
+      Boolean(labelIng),
+    );
+
+    // 10×20cm 补剂自封袋：每份 1 个
+    const zipIng =
+      (ruleConfig.supplementZipBagIngredientId
+        ? ingredientById.get(ruleConfig.supplementZipBagIngredientId)
+        : null) ?? this.findFallbackZipBag(packagingIngredients);
+    addNeed(
+      `ZIP_BAG:${zipIng?.id ?? 'default'}`,
+      'ZIP_BAG',
+      zipIng?.name ?? '10×20cm 补剂分装自封袋',
+      totalPortions,
+      Boolean(zipIng),
+    );
+
+    // 干燥剂：每个自封袋 1 包
+    const desiccantIng =
+      (ruleConfig.supplementDesiccantIngredientId
+        ? ingredientById.get(ruleConfig.supplementDesiccantIngredientId)
+        : null) ??
+      rules.find((r) => r.role === 'DESICCANT')?.ingredient ??
+      this.findFallbackDesiccant(packagingIngredients);
+    addNeed(
+      `DESICCANT:${desiccantIng?.id ?? 'default'}`,
+      'DESICCANT',
+      desiccantIng?.name ?? '干燥剂',
+      totalPortions,
+      Boolean(desiccantIng),
+    );
+
+    // 6 号泡沫箱 & 冰袋（按待发订单数预估）
+    if (orders.length > 0) {
+      const box6 =
+        (ruleConfig.supplementBoxIngredientId
+          ? ingredientById.get(ruleConfig.supplementBoxIngredientId)
+          : null) ?? this.findFallbackBox6(packagingIngredients);
       addNeed(
-        `${role}:${rule?.id ?? 'default'}`,
-        role,
-        rule?.ingredient.name ??
-          (role === 'DESICCANT' ? '干燥剂' : '40×60 标签'),
-        bagCount,
-        Boolean(rule),
+        `BOX:${box6?.id ?? 'default'}`,
+        'BOX',
+        box6?.name ?? '6号泡沫箱',
+        orders.length,
+        Boolean(box6),
+      );
+      const iceId = globalConfig.defaultIcePackId || ICE_PACK_INGREDIENT_ID;
+      const iceIng = ingredientById.get(iceId);
+      addNeed(
+        `ICE_PACK:${iceId}`,
+        'ICE_PACK',
+        iceIng?.name ?? '冰袋',
+        orders.length * ruleConfig.supplementIcePacksPerBox,
+        Boolean(iceIng),
       );
     }
 
@@ -270,15 +533,14 @@ export class SupplementPackagingService {
       (item) => item.ingredientId,
     );
     const availability =
-      await this.inventoryService.getAvailabilityByIngredientIds(
-        ingredientIds,
-      );
+      await this.inventoryService.getAvailabilityByIngredientIds(ingredientIds);
 
     return {
       date: TimezoneUtil.shanghaiDateKey(date),
       capacity: Math.max(1, config?.dailyPackingCapacity ?? 30),
       orderCount: orders.length,
       bagCount,
+      portionCount: totalPortions,
       ingredientTotals: Array.from(ingredientTotals.values()).map((item) => {
         const stock = availability.get(item.ingredientId);
         const onHand = Number(stock?.onHandQuantityG ?? 0);
@@ -299,6 +561,7 @@ export class SupplementPackagingService {
         orderNo: order.orderNo,
         status: order.status,
         bagCount: order.bagCount,
+        portionMultiplier: order.portionMultiplier,
         receiverName:
           (order.shippingAddressSnapshot as any)?.recipientName || '',
       })),
@@ -306,18 +569,42 @@ export class SupplementPackagingService {
   }
 
   /**
-   * 补剂分装/发货时扣包材：袋按件数、标签和干燥剂按总袋数。
-   * 与原料扣减同一个 sourceId 规则（orderId:supplement），重复调用靠唯一键幂等。
+   * 补剂订单「确认发货」时统一扣减全套包材：
+   * 1. 补剂铝箔分装袋（6×8 / 8×11 / 10×15cm）：按每项形态 + 单袋装量匹配，扣 bags 个；
+   * 2. 40×60mm 补剂标签：每个铝箔袋 1 张；
+   * 3. 10×20cm 补剂分装自封袋：每份 1 个（portionMultiplier）；
+   * 4. 干燥剂：每个补剂自封袋 1 包（portionMultiplier）；
+   * 5. 外包装（仅正常快递发货扣，自用/无需发货不扣）：6 号泡沫箱 × 箱数(默认1) + 冰袋 × 2/箱（不套保温袋）。
+   * 幂等：同一个 sourceId = `${orderId}:supplement` + skipDuplicates 防重。
    */
   async consumePackagingForOrder(
     tx: any,
     orderId: string,
+    options?: {
+      shippingType?: 'NORMAL' | 'NOT_REQUIRED';
+      boxCount?: number | null;
+    },
   ): Promise<{ entryCount: number }> {
+    const config = await this.globalConfigService.getGlobalConfig();
+    const ruleConfig = normalizePackagingDeductionConfig(
+      (config as any).packagingDeductionConfig,
+    );
+    if (
+      !config.packagingDeductionEnabled ||
+      !ruleConfig.supplementShippingEnabled
+    ) {
+      this.logger.log(
+        `[SupplementPackaging] 补剂包材自动扣减开关关闭，跳过订单 ${orderId}`,
+      );
+      return { entryCount: 0 };
+    }
+
     const order = await tx.supplementOrder.findUnique({
       where: { id: orderId },
       select: {
         id: true,
         bagCount: true,
+        portionMultiplier: true,
         items: {
           select: {
             ingredientId: true,
@@ -332,49 +619,122 @@ export class SupplementPackagingService {
     });
     if (!order) return { entryCount: 0 };
 
-    const rules = await tx.supplementPackagingRule.findMany({
-      where: { enabled: true },
-      include: { ingredient: { select: { id: true, name: true } } },
-      orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
-    });
+    const [rules, packagingIngredients] = await Promise.all([
+      tx.supplementPackagingRule.findMany({
+        where: { enabled: true },
+        include: { ingredient: { select: { id: true, name: true } } },
+        orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
+      }),
+      tx.ingredient.findMany({
+        where: { type: 'PACKAGING' },
+        select: { id: true, name: true, productModel: true },
+      }),
+    ]);
 
     const totals = new Map<string, number>();
-    const bump = (ingredientId: string | undefined, quantity: number) => {
+    const bump = (ingredientId: string | null | undefined, quantity: number) => {
       if (!ingredientId || quantity <= 0) return;
       totals.set(ingredientId, (totals.get(ingredientId) ?? 0) + quantity);
     };
 
+    let totalFoilBags = 0;
+
+    // 1. 补剂铝箔分装袋（每项按 bags 扣）
     for (const item of order.items) {
-      const rule = this.resolveRule(
-        rules as any,
-        'POUCH',
+      const bags = Math.max(1, Number(item.bags) || 1);
+      totalFoilBags += bags;
+
+      const tierKey = selectSupplementPouchTierKey(
         item.physicalForm,
-        item.unit,
         Number(item.packedAmount),
+        item.unit,
       );
-      if (rule) {
-        bump(
-          (rule as any).ingredientId ?? (rule as any).ingredient?.id,
-          Math.max(1, Number(item.bags) || 1),
+      let pouchId = this.resolveConfiguredPouchId(ruleConfig, tierKey);
+
+      if (!pouchId) {
+        const rule = this.resolveRule(
+          rules as any,
+          'POUCH',
+          item.physicalForm,
+          item.unit,
+          Number(item.packedAmount),
         );
+        if (rule) {
+          pouchId = (rule as any).ingredientId ?? (rule as any).ingredient?.id;
+        }
+      }
+      if (!pouchId) {
+        pouchId =
+          this.findFallbackPouchByTier(packagingIngredients, tierKey)?.id ??
+          null;
+      }
+
+      if (pouchId) {
+        bump(pouchId, bags);
       } else {
-        console.warn(
-          `[SupplementPackaging] 没有匹配的袋型规则：${item.name}（${item.unit}）`,
+        this.logger.warn(
+          `[SupplementPackaging] 没有匹配的铝箔分装袋：${item.name}（${item.physicalForm ?? '未填形态'} / ${item.packedAmount}${item.unit}）`,
         );
       }
     }
 
-    for (const role of ['DESICCANT', 'LABEL'] as const) {
-      const rule = rules.find((row: any) => row.role === role);
-      if (rule) bump((rule as any).ingredientId, order.bagCount);
+    const effectiveBagCount =
+      totalFoilBags > 0 ? totalFoilBags : Math.max(0, Number(order.bagCount) || 0);
+    const portionCount = Math.max(1, Number(order.portionMultiplier) || 1);
+
+    // 2. 40×60mm 标签：每个铝箔分装袋 1 张
+    const labelId =
+      ruleConfig.supplementLabelIngredientId ??
+      (rules.find((row: any) => row.role === 'LABEL') as any)?.ingredientId ??
+      this.findFallbackLabel(packagingIngredients)?.id ??
+      null;
+    bump(labelId, effectiveBagCount);
+
+    // 3. 10×20cm 补剂分装自封袋：每份 1 个
+    const zipBagId =
+      ruleConfig.supplementZipBagIngredientId ??
+      this.findFallbackZipBag(packagingIngredients)?.id ??
+      null;
+    if (zipBagId) {
+      bump(zipBagId, portionCount);
+    } else {
+      this.logger.warn(
+        `[SupplementPackaging] 未配置 10×20cm 补剂分装自封袋，订单 ${orderId} 跳过自封袋扣减`,
+      );
     }
 
-    const config = await this.globalConfigService.getGlobalConfig();
-    if (!config.packagingDeductionEnabled) {
-      console.log(
-        `[SupplementPackaging] 包材扣减开关关闭，跳过订单 ${orderId}（应扣 ${totals.size} 行）`,
-      );
-      return { entryCount: 0 };
+    // 4. 干燥剂：每个补剂自封袋 1 包（= 份数）
+    const desiccantId =
+      ruleConfig.supplementDesiccantIngredientId ??
+      (rules.find((row: any) => row.role === 'DESICCANT') as any)
+        ?.ingredientId ??
+      this.findFallbackDesiccant(packagingIngredients)?.id ??
+      null;
+    bump(desiccantId, portionCount);
+
+    // 5. 外包装（仅正常快递发货扣，自用/无需发货不扣）：6 号泡沫箱 + 2 个冰袋，不套保温袋
+    const shippingType = options?.shippingType ?? 'NORMAL';
+    if (shippingType !== 'NOT_REQUIRED') {
+      const boxCount =
+        typeof options?.boxCount === 'number' &&
+        Number.isFinite(options.boxCount)
+          ? Math.max(0, Math.floor(options.boxCount))
+          : 1;
+      if (boxCount > 0) {
+        const box6Id =
+          ruleConfig.supplementBoxIngredientId ??
+          this.findFallbackBox6(packagingIngredients)?.id ??
+          null;
+        if (box6Id) {
+          bump(box6Id, boxCount);
+        } else {
+          this.logger.warn(
+            `[SupplementPackaging] 未配置 6 号泡沫箱，订单 ${orderId} 跳过外箱扣减`,
+          );
+        }
+        const icePackId = config.defaultIcePackId || ICE_PACK_INGREDIENT_ID;
+        bump(icePackId, boxCount * ruleConfig.supplementIcePacksPerBox);
+      }
     }
 
     const rows = Array.from(totals.entries()).map(
@@ -395,6 +755,9 @@ export class SupplementPackagingService {
         skipDuplicates: true,
       });
     }
+    this.logger.log(
+      `[SupplementPackaging] 补剂订单 ${orderId} 发货扣包材 ${rows.length} 行（${effectiveBagCount} 铝箔袋 / ${portionCount} 份 / ${shippingType}）`,
+    );
     return { entryCount: rows.length };
   }
 
@@ -409,7 +772,7 @@ export class SupplementPackagingService {
       priority: number;
       ingredient: { name: string };
     }>,
-    role: PackagingRoleCode,
+    role: 'POUCH' | 'DESICCANT' | 'LABEL',
     physicalForm: string | null,
     unit: string,
     amount: number,
@@ -445,11 +808,15 @@ export class SupplementPackagingService {
     priority: number;
     enabled: boolean;
     note: string | null;
-    ingredient: { name: string; brand: string | null; productModel: string | null };
+    ingredient: {
+      name: string;
+      brand: string | null;
+      productModel: string | null;
+    };
   }): PackagingRuleDto {
     return {
       id: row.id,
-      role: row.role as PackagingRoleCode,
+      role: row.role as 'POUCH' | 'DESICCANT' | 'LABEL',
       ingredientId: row.ingredientId,
       ingredientName: row.ingredient.name,
       ingredientSpec: row.ingredient.productModel,

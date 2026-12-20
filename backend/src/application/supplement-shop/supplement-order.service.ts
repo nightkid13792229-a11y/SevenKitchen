@@ -1015,10 +1015,7 @@ export class SupplementOrderService {
         // 当前阶段不因库存/预占缺失阻断分装；缺料在响应和事件中提示
         allowMissing: true,
       });
-      await this.supplementPackagingService?.consumePackagingForOrder(
-        tx,
-        orderId,
-      );
+      // 2026-12-21：补剂包材扣除节点统一移至「确认发货」，分装时不再扣包材
       if (typeof (tx.supplementOrder as any).updateMany !== 'function') {
         await tx.supplementOrder.update({
           where: { id: orderId },
@@ -1104,6 +1101,8 @@ export class SupplementOrderService {
       trackingNumber?: string;
       carrierCode?: string;
       actualShippingFee?: number | null;
+      /** 补剂外箱个数（默认 1；合寄可传 0，大单可传 2；无需发货忽略） */
+      shippingBoxCount?: number | null;
       /** 小程序发货要求先验存根（2026-11-10 硬锁） */
       enforceWaybillCheck?: boolean;
     },
@@ -1176,6 +1175,10 @@ export class SupplementOrderService {
       await this.supplementPackagingService?.consumePackagingForOrder(
         tx,
         orderId,
+        {
+          shippingType,
+          boxCount: dto.shippingBoxCount,
+        },
       );
 
       if (shippingType === 'NOT_REQUIRED') {

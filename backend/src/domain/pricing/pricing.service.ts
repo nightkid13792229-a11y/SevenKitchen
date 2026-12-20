@@ -48,6 +48,7 @@ export interface GlobalConfig {
   /** 车间完工时是否自动按配方扣减原料库存（默认关闭，需先盘点） */
   autoDeductInventoryOnProduction?: boolean;
   packagingDeductionEnabled?: boolean;
+  packagingDeductionConfig?: any;
   dailyNetOrderingEnabled?: boolean;
   inventoryNetShadowEnabled?: boolean;
   defaultProductLabelId: string | null;

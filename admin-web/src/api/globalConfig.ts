@@ -3,6 +3,70 @@
  */
 import api from './index';
 
+export interface VacuumBagTierConfig {
+  key: 'lt70' | '70_119' | '120_199' | 'gte200';
+  label: string;
+  minSpecG: number | null;
+  maxSpecG: number | null;
+  vacuumBagIngredientId: string | null;
+  bagsPerZipAndLabel: number;
+}
+
+export interface ShippingBoxPairingConfig {
+  boxIngredientId: string;
+  thermalBagIngredientId: string | null;
+  icePacks: number;
+}
+
+export interface SupplementPouchTiersConfig {
+  small6x8IngredientId: string | null;
+  medium8x11IngredientId: string | null;
+  large10x15IngredientId: string | null;
+}
+
+export interface PackagingDeductionConfig {
+  freshProductionEnabled: boolean;
+  freshShippingEnabled: boolean;
+  supplementShippingEnabled: boolean;
+  vacuumBagTiers: VacuumBagTierConfig[];
+  freshZipBagIngredientId: string | null;
+  boxPairings: ShippingBoxPairingConfig[];
+  supplementPouchTiers: SupplementPouchTiersConfig;
+  supplementLabelIngredientId: string | null;
+  supplementZipBagIngredientId: string | null;
+  supplementDesiccantIngredientId: string | null;
+  supplementBoxIngredientId: string | null;
+  supplementIcePacksPerBox: number;
+}
+
+export interface PackagingIngredientOption {
+  id: string;
+  name: string;
+  brand?: string | null;
+  productModel?: string | null;
+  baseUnit?: string | null;
+  unitDisplayLabel?: string | null;
+  weightG?: number | null;
+  maxCapacityG?: number | null;
+}
+
+export interface PackagingCompletenessIssue {
+  scenario: 'fresh_production' | 'fresh_shipping' | 'supplement_shipping';
+  field: string;
+  label: string;
+  message: string;
+}
+
+export interface PackagingConfigOptionsResponse {
+  ingredients: PackagingIngredientOption[];
+  suggestions: {
+    defaultProductLabelId: string | null;
+    defaultIcePackId: string | null;
+    packagingDeductionConfig: PackagingDeductionConfig;
+  };
+  issues: PackagingCompletenessIssue[];
+}
+
 export interface GlobalConfig {
   id: string;
   laborHourlyRate: number;
@@ -11,8 +75,10 @@ export interface GlobalConfig {
   /** 车间完工时是否自动按配方扣减原料库存（默认关闭，需先盘点） */
 
   autoDeductInventoryOnProduction?: boolean;
-  /** 发货/备货分装时是否自动扣包材（默认关闭，需先做包材期初） */
+  /** 包材自动扣减总开关（默认关闭，需先做包材期初） */
   packagingDeductionEnabled?: boolean;
+  /** 包材自动扣减明细规则与档案绑定 */
+  packagingDeductionConfig?: PackagingDeductionConfig;
   /** 日采也按净额下单（默认关） */
   dailyNetOrderingEnabled?: boolean;
   /** 净额影子模式：只记日志不改下单（默认关） */
@@ -81,6 +147,12 @@ export const globalConfigApi = {
    */
   update: (data: GlobalConfigUpdate): Promise<GlobalConfig> =>
     api.put('/admin/global-config', data),
+
+  /**
+   * 获取包材自动扣减配置所需的包材档案、一键匹配建议与体检结果
+   */
+  getPackagingOptions: (): Promise<PackagingConfigOptionsResponse> =>
+    api.get('/admin/global-config/packaging-options'),
 
   /**
    * 上传食品真空袋示例图

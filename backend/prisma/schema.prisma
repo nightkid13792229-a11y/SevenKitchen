@@ -2510,6 +2510,8 @@ model GlobalConfig {
   cycle30DiscountRate                  Decimal  @default(0.95) @map("cycle_30_discount_rate") @db.Decimal(5, 4)
   /// 门店共用蓝牙标签打印机配置（按规格/区域分槽位绑定，如 production_70x100 / small_40x60，全店员工手机共享）
   labelPrinters                        Json?    @map("label_printers")
+  /// 包材自动扣减与配套规则配置（鲜食/试吃内包装、外箱配套表、补剂包材映射与分场景开关）
+  packagingDeductionConfig             Json?    @map("packaging_deduction_config")
 
   @@map("global_config")
 }

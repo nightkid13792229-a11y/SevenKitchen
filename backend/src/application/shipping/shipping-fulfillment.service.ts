@@ -34,6 +34,7 @@ import {
 import { enforceWaybillLock } from './waybill-lock';
 // ⚠️ 值导入（不是 `import type`）：@Optional 参数的类型要靠 design:paramtypes 暴露给 Nest
 import { WaybillReceiptGuardService } from './waybill-receipt-guard.service';
+import { PackagingConsumptionService } from '../inventory/packaging-consumption.service';
 
 export interface OrderReadyForShipmentDto {
   id: string;
@@ -80,6 +81,8 @@ export class ShippingFulfillmentService {
      */
     @Optional()
     private readonly waybillReceiptGuard?: WaybillReceiptGuardService,
+    @Optional()
+    private readonly packagingConsumption?: PackagingConsumptionService,
   ) {}
 
   /**
@@ -154,6 +157,21 @@ export class ShippingFulfillmentService {
 
     // Persist the order
     const savedOrder = await this.orderRepository.save(order);
+
+    // 老单笔发货入口同样补齐外包装扣减（防重由 single-ship:<orderId> 唯一键保证）
+    if (this.packagingConsumption) {
+      try {
+        await this.packagingConsumption.consumeShippingPackagingForSingleOrder(
+          savedOrder.id,
+          { actorId: actorId ?? null },
+        );
+      } catch (error) {
+        this.logger.error(
+          `[ShippingFulfillment] 单笔发货 ${savedOrder.id} 扣外包装失败`,
+          error as any,
+        );
+      }
+    }
 
     // Log status transition with shipping metadata
     try {

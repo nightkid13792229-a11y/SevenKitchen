@@ -275,6 +275,15 @@ export class ShipSupplementOrderDto {
   @IsNumber()
   @Min(0)
   actualShippingFee?: number;
+
+  @ApiPropertyOptional({
+    description: '补剂外箱个数（默认 1；合寄可传 0，大单可传 2；无需发货忽略）',
+    example: 1,
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  shippingBoxCount?: number;
 }
 
 export class ConfirmSupplementPaymentDto {

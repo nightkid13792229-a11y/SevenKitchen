@@ -67,10 +67,11 @@ export interface PackagingCost {
 export const ICE_PACK_INGREDIENT_ID =
   '1e3d5990-e553-44fb-8bb9-6144593b6899';
 
-/** 箱号 → 冰袋个数；4 号 3 个、3 号 5 个，其它按 3 个兜底。 */
+/** 箱号 → 冰袋个数；4 号 3 个、3 号 5 个、6 号 2 个，其它按 3 个兜底。 */
 export const ICE_PACKS_BY_BOX_NUMBER: Record<string, number> = {
   '4': 3,
   '3': 5,
+  '6': 2,
 };
 
 interface GlobalConfig {
@@ -130,14 +131,53 @@ export class PackagingService {
    */
   /**
    * 给发货时手选的箱型配对应的保温袋和冰袋数。
-   * 找不到保温袋直接抛错——宁可不发，也不扣一半。
+   * - 优先读全局配置里的 `boxPairings`（允许不套保温袋，例如 6 号箱）；
+   * - 未在 `boxPairings` 中配置时：6 号箱默认不套保温袋 + 2 个冰袋，
+   *   其它箱型按「适配X号」匹配保温袋（找不到直接抛错——宁可不发，也不扣一半）。
    */
-  async resolveBoxContainer(box: Ingredient): Promise<{
-    thermalBag: Ingredient;
+  async resolveBoxContainer(
+    box: Ingredient,
+    options?: {
+      boxPairings?: Array<{
+        boxIngredientId: string;
+        thermalBagIngredientId: string | null;
+        icePacks: number;
+      }>;
+    },
+  ): Promise<{
+    thermalBag: Ingredient | null;
+    thermalBagIngredientId: string | null;
     icePacks: number;
   }> {
-    const boxNumMatch = box.productModel?.match(/(\d+)号/);
+    const pairing = options?.boxPairings?.find(
+      (row) => row.boxIngredientId === box.id,
+    );
+    if (pairing) {
+      let thermalBag: Ingredient | null = null;
+      if (pairing.thermalBagIngredientId) {
+        thermalBag = await this.ingredientRepo.findById(
+          pairing.thermalBagIngredientId,
+        );
+      }
+      return {
+        thermalBag,
+        thermalBagIngredientId: pairing.thermalBagIngredientId,
+        icePacks: Math.max(0, Math.floor(Number(pairing.icePacks) || 0)),
+      };
+    }
+
+    const combined = `${box.productModel || ''} ${box.name || ''}`;
+    const boxNumMatch = combined.match(/(\d+)\s*号/);
     const boxNum = boxNumMatch ? boxNumMatch[1] : '';
+
+    // 6 号泡沫箱默认不套保温袋，配 2 个冰袋
+    if (boxNum === '6') {
+      return {
+        thermalBag: null,
+        thermalBagIngredientId: null,
+        icePacks: ICE_PACKS_BY_BOX_NUMBER['6'] ?? 2,
+      };
+    }
 
     const allPackaging = await this.ingredientRepo.findByType(
       IngredientType.PACKAGING,
@@ -146,7 +186,9 @@ export class PackagingService {
       item.name.includes('保温袋'),
     );
     const thermalBag = thermalBags.find((item) =>
-      item.productModel?.includes(`适配${boxNum}号`),
+      `${item.productModel || ''} ${item.name || ''}`.includes(
+        `适配${boxNum}号`,
+      ),
     );
     if (!thermalBag) {
       throw new NotFoundException(
@@ -156,6 +198,7 @@ export class PackagingService {
 
     return {
       thermalBag,
+      thermalBagIngredientId: thermalBag.id,
       icePacks: ICE_PACKS_BY_BOX_NUMBER[boxNum] ?? 3,
     };
   }

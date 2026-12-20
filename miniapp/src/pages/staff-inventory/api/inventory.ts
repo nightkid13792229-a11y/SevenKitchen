@@ -106,6 +106,7 @@ export interface InventoryStocktakeLineItem {
   procurementSkuName?: string | null;
   stockUnitLabel: string;
   procurementEnabled?: boolean;
+  inventoryTracked?: boolean;
   supplementRetailEnabled?: boolean;
   retailReadyStatus?: 'ON' | 'READY' | 'MISSING_FIELDS' | 'UNSUPPORTED' | null;
   hasPurchaseSpec?: boolean;
@@ -154,6 +155,7 @@ export interface StocktakeDraftItem {
     ingredientType?: string | null;
     stockUnitLabel: string;
     procurementEnabled?: boolean;
+    inventoryTracked?: boolean;
     supplementRetailEnabled?: boolean;
     hasPurchaseSpec?: boolean;
     equivalenceGroupId?: string | null;
@@ -451,6 +453,25 @@ export function getIngredientLabelImage(
     url: `/staff/inventory/ingredients/${ingredientId}/label-image`,
     method: 'GET',
     data: trimmed ? { expiryDate: trimmed } : {},
+  });
+}
+
+export interface ToggleIngredientInventoryTrackedResult {
+  updated: boolean;
+  ingredientId: string;
+  inventoryTracked: boolean;
+  clearedStockG: number;
+  stockUnitLabel: string;
+}
+
+export function toggleIngredientInventoryTracked(
+  ingredientId: string,
+  data: { tracked: boolean },
+) {
+  return requestData<ToggleIngredientInventoryTrackedResult>({
+    url: `/staff/inventory/ingredients/${ingredientId}/inventory-tracked`,
+    method: 'PATCH',
+    data,
   });
 }
 

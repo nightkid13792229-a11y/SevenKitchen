@@ -109,6 +109,7 @@ export class PrismaIngredientRepository implements IngredientRepository {
       procurementStrategy: ingredient.procurementStrategy as any,
       diyEnabled: ingredient.diyEnabled,
       procurementEnabled: ingredient.procurementEnabled,
+      inventoryTracked: ingredient.inventoryTracked,
       brand: normalizedBrand,
       productModel: normalizedProductModel,
       purchaseChannel: ingredient.purchaseChannel,
@@ -313,6 +314,7 @@ export class PrismaIngredientRepository implements IngredientRepository {
       record.supplementRetailEnabled ?? false,
       // 2026-11-06：创建价不再参与算价，读出来只当留档
       null,
+      record.inventoryTracked ?? true,
     );
   }
 }

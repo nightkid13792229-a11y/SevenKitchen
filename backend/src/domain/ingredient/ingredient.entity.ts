@@ -61,6 +61,8 @@ export class Ingredient {
      * 参数保留只为兼容既有构造调用，阶段 C 会连同数据库列一起删除。
      */
     public readonly initialPricePerPurchaseUnit: number | null = null,
+    /** 是否需要入库/记库存（false = 当日采买用不完即弃、无需入库） */
+    public readonly inventoryTracked: boolean = true,
   ) {
     this.validateInvariants();
   }

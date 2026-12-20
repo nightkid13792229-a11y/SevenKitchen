@@ -74,6 +74,7 @@ export class InMemoryIngredientRepository implements IngredientRepository {
       existing.nutritionProfile,
       existing.supplementRetailEnabled,
       null,
+      data.inventoryTracked ?? existing.inventoryTracked,
     );
 
     this.ingredients.set(id, updated);
@@ -115,6 +116,7 @@ export class InMemoryIngredientRepository implements IngredientRepository {
       existing.nutritionProfile,
       existing.supplementRetailEnabled,
       null,
+      existing.inventoryTracked,
     );
 
     this.ingredients.set(id, updated);

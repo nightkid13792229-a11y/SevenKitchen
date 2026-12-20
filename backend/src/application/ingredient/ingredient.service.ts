@@ -25,6 +25,7 @@ export interface CreateIngredientDto {
   procurementStrategy?: IngredientProcurementStrategy;
   diyEnabled?: boolean;
   procurementEnabled?: boolean;
+  inventoryTracked?: boolean;
   brand?: string | null;
   productModel?: string | null;
   purchaseChannel?: string | null;
@@ -51,6 +52,7 @@ export interface UpdateIngredientDto {
   procurementStrategy?: IngredientProcurementStrategy;
   diyEnabled?: boolean;
   procurementEnabled?: boolean;
+  inventoryTracked?: boolean;
   brand?: string | null;
   productModel?: string | null;
   purchaseChannel?: string | null;
@@ -267,6 +269,7 @@ export class IngredientService {
       normalizedProfile,
       false,
       null,
+      dto.inventoryTracked ?? true,
     );
 
     return this.ingredientRepository.save(ingredient, dto.tagIds);
@@ -414,6 +417,9 @@ export class IngredientService {
       nextNutritionProfile,
       existing.supplementRetailEnabled,
       existing.initialPricePerPurchaseUnit,
+      dto.inventoryTracked !== undefined
+        ? dto.inventoryTracked
+        : existing.inventoryTracked,
     );
 
     // Update tag associations if provided

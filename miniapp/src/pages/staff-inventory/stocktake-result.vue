@@ -46,11 +46,11 @@
 
           <view v-if="line.portions && line.portions.length > 1" class="portions">
             <text
-              v-for="portion in line.portions"
+              v-for="(portion, pIdx) in line.portions"
               :key="portion.id"
               class="portion"
             >
-              {{ portionLabel(portion) }} {{ fmt(portion.countedQuantityG) }}{{ line.stockUnitLabel }}
+              {{ portionLabel(portion, pIdx) }} {{ fmt(portion.countedQuantityG) }}{{ line.stockUnitLabel }}
             </text>
           </view>
 
@@ -242,9 +242,13 @@ const backToRecords = () => {
   uni.redirectTo({ url: '/pages/staff-inventory/stocktake-records' });
 };
 
-const portionLabel = (portion: InventoryStocktakePortion) => {
-  const name = portion.procurementSkuName || '整件';
-  return portion.locationLabel ? `${name} · ${portion.locationLabel}` : name;
+const portionLabel = (portion: InventoryStocktakePortion, index = 0) => {
+  if (portion.procurementSkuName) {
+    return portion.locationLabel
+      ? `${portion.procurementSkuName} · ${portion.locationLabel}`
+      : portion.procurementSkuName;
+  }
+  return portion.locationLabel || `第 ${index + 1} 处`;
 };
 
 /** 不调此项 = 丢弃这一项的实盘（按未盘处理，不改库存）。 */

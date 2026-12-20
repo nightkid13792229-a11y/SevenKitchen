@@ -116,7 +116,7 @@ describe('InventoryService stocktake portions', () => {
     service = module.get(InventoryService);
   });
 
-  it('食材按商品各生成一个明细点，补剂/包材只有一个点', async () => {
+  it('所有原料（含多渠道食材）统一按原料本身生成一个基础明细点，不再按采购渠道拆分', async () => {
     prisma.ingredient.findMany.mockResolvedValue([
       ingredient({ id: 'i1', name: '鸡胸肉', type: 'FOOD' }),
       ingredient({
@@ -153,10 +153,8 @@ describe('InventoryService stocktake portions', () => {
       (row: any) => row.lineId === oilLine.id,
     );
 
-    expect(chickenPortions).toHaveLength(2);
-    expect(chickenPortions.map((row: any) => row.procurementSkuId).sort()).toEqual(
-      ['sku-a', 'sku-b'],
-    );
+    expect(chickenPortions).toHaveLength(1);
+    expect(chickenPortions[0].procurementSkuId).toBeNull();
     expect(oilPortions).toHaveLength(1);
     expect(oilPortions[0].procurementSkuId).toBeNull();
 

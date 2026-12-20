@@ -1097,6 +1097,8 @@ model Ingredient {
   procurementStrategy           IngredientProcurementStrategy @default(DAILY_PURCHASE) @map("procurement_strategy")
   diyEnabled                    Boolean                       @default(false) @map("diy_enabled")
   procurementEnabled            Boolean                       @default(false) @map("procurement_enabled")
+  /// 是否需要入库/记库存（false = 当日采买用不完即弃、无需入库）
+  inventoryTracked              Boolean                       @default(true) @map("inventory_tracked")
   brand                         String?                       @db.VarChar(100)
   productModel                  String?                       @map("product_model") @db.VarChar(100)
   purchaseChannel               String?                       @map("purchase_channel") @db.VarChar(200)

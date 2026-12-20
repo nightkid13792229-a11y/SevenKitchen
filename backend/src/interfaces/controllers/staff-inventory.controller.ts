@@ -54,6 +54,11 @@ class ToggleIngredientProcurementEnabledDto {
   confirmForce?: boolean;
 }
 
+class ToggleIngredientInventoryTrackedDto {
+  @IsBoolean()
+  tracked!: boolean;
+}
+
 class ToggleIngredientRetailEnabledDto {
   @IsBoolean()
   enabled!: boolean;
@@ -373,6 +378,30 @@ export class StaffInventoryController {
           : '已关闭用于采购/生产'
         : '请确认后再关闭',
     );
+  }
+
+  @Patch('ingredients/:ingredientId/inventory-tracked')
+  @UseGuards(AdminGuard)
+  @ApiOperation({
+    summary: '管理员快捷切换原料「需入库 / 无需入库」状态（无需入库时自动清零残留库存）',
+  })
+  async toggleIngredientInventoryTracked(
+    @Param('ingredientId') ingredientId: string,
+    @Body() body: ToggleIngredientInventoryTrackedDto,
+    @UserId() userId: string,
+  ): Promise<ApiResponseDto<any>> {
+    const result =
+      await this.inventoryService.toggleIngredientInventoryTracked(
+        ingredientId,
+        { tracked: body.tracked },
+        userId,
+      );
+    const message = result.inventoryTracked
+      ? '已恢复为需入库'
+      : Math.abs(result.clearedStockG) > 0.0001
+        ? `已设为无需入库，已自动清零残留库存 ${result.clearedStockG}${result.stockUnitLabel}`
+        : '已设为无需入库';
+    return ApiResponseDto.success(result, message);
   }
 
   @Patch('ingredients/:ingredientId/retail-enabled')

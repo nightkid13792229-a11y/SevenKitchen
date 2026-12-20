@@ -890,6 +890,9 @@ export class PurchasingService {
   }
 
   private usesInventoryForRequirement(ingredient: any): boolean {
+    if (ingredient?.inventoryTracked === false) {
+      return false;
+    }
     return (
       ingredient?.procurementStrategy ===
         IngredientProcurementStrategy.STOCK_REPLENISHMENT ||
@@ -920,8 +923,10 @@ export class PurchasingService {
       grossQuantity,
     );
     const usesInventory =
-      params.usesInventoryOverride ??
-      this.usesInventoryForRequirement(params.ingredient);
+      params.ingredient?.inventoryTracked === false
+        ? false
+        : params.usesInventoryOverride ??
+          this.usesInventoryForRequirement(params.ingredient);
     const unitCost =
       grossQuantity > 0
         ? Number(params.requirement.estimatedCost || 0) / grossQuantity
@@ -2039,6 +2044,7 @@ export class PurchasingService {
     type?: 'FOOD' | 'SUPPLEMENT' | 'PACKAGING';
     onlyNeedsReplenishment?: boolean;
     includeDaily?: boolean;
+    includeUntracked?: boolean;
     /** 预取好的余额（员工端首页一次 groupBy），传了就不再逐个原料查 */
     balances?: Map<string, number>;
   }): Promise<StockReplenishmentInsight[]> {
@@ -2050,6 +2056,11 @@ export class PurchasingService {
       ingredients.map((ingredient) => ingredient.id),
     );
     const filteredIngredients = ingredients
+      .filter(
+        (ingredient) =>
+          params?.includeUntracked === true ||
+          ingredient.inventoryTracked !== false,
+      )
       .filter(
         (ingredient) =>
           params?.includeDaily !== false ||

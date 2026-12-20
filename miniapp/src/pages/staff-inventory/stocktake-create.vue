@@ -24,8 +24,11 @@
         <view class="top-line">
           <view class="progress-group">
             <text class="progress-text">在用已盘 {{ activeCountedLines }} / {{ activeLinesCount }}</text>
-            <text v-if="activeLinesCount !== lines.length" class="progress-sub">
-              全部 {{ countedLines }} / {{ lines.length }}
+            <text v-if="activeLinesCount !== countableLines.length" class="progress-sub">
+              全部 {{ countedLines }} / {{ countableLines.length }}
+            </text>
+            <text v-if="noStorageLinesCount > 0" class="progress-sub">
+              · 无需入库 {{ noStorageLinesCount }}
             </text>
           </view>
           <text class="cancel" @tap="onCancel">取消盘点</text>
@@ -53,7 +56,7 @@
             :class="{ active: scopeFilter === item.value }"
             @tap="scopeFilter = item.value"
           >
-            {{ item.label }}
+            {{ item.label }}<text v-if="item.value === 'NO_STORAGE' && noStorageLinesCount > 0"> {{ noStorageLinesCount }}</text>
           </view>
         </view>
 
@@ -91,8 +94,9 @@
           :key="line.id"
           class="row"
           :class="{
-            done: isLineConfirmed(line),
-            pending: isLinePending(line),
+            done: line.inventoryTracked && isLineConfirmed(line),
+            pending: line.inventoryTracked && isLinePending(line),
+            untracked: !line.inventoryTracked,
           }"
         >
           <!-- 第一层：认货区 -->
@@ -100,10 +104,16 @@
             <view class="row-head">
               <text class="name">{{ line.ingredientName }}</text>
               <view class="head-right">
-                <text v-if="portionCount(line) > 1" class="line-total">
+                <text
+                  v-if="line.inventoryTracked && portionCount(line) > 1"
+                  class="line-total"
+                >
                   合计 {{ fmt(lineTotal(line)) }} {{ line.stockUnitLabel }}
                 </text>
-                <text v-if="isLineConfirmed(line)" class="state-badge done">
+                <text v-if="!line.inventoryTracked" class="state-badge no-storage">
+                  无需入库
+                </text>
+                <text v-else-if="isLineConfirmed(line)" class="state-badge done">
                   ✓ 已盘
                 </text>
                 <text v-else-if="isLinePending(line)" class="state-badge pending">
@@ -115,7 +125,10 @@
               </view>
             </view>
 
-            <view v-if="!hasMultiSkuPortions(line)" class="spec-line">
+            <view
+              v-if="line.ingredientType !== 'FOOD' && !hasMultiSkuPortions(line)"
+              class="spec-line"
+            >
               <text v-if="headBrand(line)" class="spec-brand">
                 {{ headBrand(line) }} ·
               </text>
@@ -131,6 +144,12 @@
                 {{ line.procurementEnabled ? '用于生产' : '未用于生产' }}
               </text>
               <text
+                v-if="line.ingredientType === 'FOOD' && !line.inventoryTracked"
+                class="no-storage-tag"
+              >
+                无需入库
+              </text>
+              <text
                 v-if="line.ingredientType === 'SUPPLEMENT' && line.supplementRetailEnabled"
                 class="retail-tag"
               >
@@ -141,7 +160,13 @@
 
           <!-- 第二层：录入区 -->
           <view class="card-body">
-            <template v-if="line.portions && line.portions.length > 0">
+            <view v-if="!line.inventoryTracked" class="no-storage-body">
+              <text class="no-storage-hint">
+                当日采买不入库，无需盘点（采买不入账、生产不扣库）
+              </text>
+            </view>
+
+            <template v-else-if="line.portions && line.portions.length > 0">
               <view
                 v-for="(portion, index) in line.portions"
                 :key="portion.id"
@@ -340,7 +365,24 @@
                 <view class="switch-thumb" />
               </view>
             </view>
-            <text v-else class="non-retail-hint">非补剂无商城零售</text>
+            <view
+              v-else-if="line.ingredientType === 'FOOD'"
+              class="admin-toggle storage"
+              :class="{
+                on: line.inventoryTracked,
+                'no-storage': !line.inventoryTracked,
+                busy: storageTogglingIds.has(line.ingredientId),
+              }"
+              @tap.stop="onToggleInventoryTracked(line)"
+            >
+              <text class="admin-toggle-text">
+                {{ line.inventoryTracked ? '需入库' : '无需入库' }}
+              </text>
+              <view class="switch-track">
+                <view class="switch-thumb" />
+              </view>
+            </view>
+            <text v-else class="non-retail-hint">包材统一记库存</text>
           </view>
         </view>
 
@@ -614,6 +656,7 @@ import {
   previewStocktake,
   saveStocktakeLines,
   startStocktake,
+  toggleIngredientInventoryTracked,
   toggleIngredientProcurementEnabled,
   toggleIngredientRetailEnabled,
   type InventoryStocktakePortion,
@@ -632,6 +675,7 @@ type DraftLine = {
   productModel?: string | null;
   purchaseChannel?: string | null;
   procurementEnabled?: boolean;
+  inventoryTracked: boolean;
   supplementRetailEnabled?: boolean;
   retailReadyStatus?: RetailReadyStatus | null;
   hasPurchaseSpec?: boolean;
@@ -647,6 +691,7 @@ const scopeFilters = [
   { value: 'ALL', label: '全部' },
   { value: 'ACTIVE', label: '生产与在售' },
   { value: 'INACTIVE', label: '未启用' },
+  { value: 'NO_STORAGE', label: '无需入库' },
 ] as const;
 
 const filters = [
@@ -683,6 +728,7 @@ const scopeFilter = ref<(typeof scopeFilters)[number]['value']>('ALL');
 const filter = ref<(typeof filters)[number]['value']>('ALL');
 const typeFilter = ref<(typeof typeFilters)[number]['value']>('ALL');
 const togglingIds = ref(new Set<string>());
+const storageTogglingIds = ref(new Set<string>());
 const retailTogglingIds = ref(new Set<string>());
 const removingIds = ref(new Set<string>());
 const confirmedPortions = ref(new Set<string>());
@@ -821,18 +867,27 @@ const isLinePending = (line: DraftLine) => {
 
 const isLineCounted = (line: DraftLine) => isLineConfirmed(line);
 
+const countableLines = computed(() =>
+  lines.value.filter((line) => line.inventoryTracked !== false),
+);
+
+const noStorageLinesCount = computed(
+  () => lines.value.filter((line) => line.inventoryTracked === false).length,
+);
+
 const pendingLinesCount = computed(
-  () => lines.value.filter((line) => isLinePending(line)).length,
+  () => countableLines.value.filter((line) => isLinePending(line)).length,
 );
 
 const isLineActive = (line: DraftLine) =>
   Boolean(
-    line.procurementEnabled ||
-      (line.ingredientType === 'SUPPLEMENT' && line.supplementRetailEnabled),
+    line.inventoryTracked !== false &&
+      (line.procurementEnabled ||
+        (line.ingredientType === 'SUPPLEMENT' && line.supplementRetailEnabled)),
   );
 
 const activeLines = computed(() =>
-  lines.value.filter((line) => isLineActive(line)),
+  countableLines.value.filter((line) => isLineActive(line)),
 );
 
 const activeLinesCount = computed(() => activeLines.value.length);
@@ -842,15 +897,15 @@ const activeCountedLines = computed(
 );
 
 const countedLines = computed(
-  () => lines.value.filter((line) => isLineCounted(line)).length,
+  () => countableLines.value.filter((line) => isLineCounted(line)).length,
 );
 
 const progressPercent = computed(() => {
   if (activeLinesCount.value > 0) {
     return Math.round((activeCountedLines.value / activeLinesCount.value) * 100);
   }
-  return lines.value.length
-    ? Math.round((countedLines.value / lines.value.length) * 100)
+  return countableLines.value.length
+    ? Math.round((countedLines.value / countableLines.value.length) * 100)
     : 0;
 });
 
@@ -931,17 +986,24 @@ const lineTotal = (line: DraftLine) =>
 const visibleLines = computed(() => {
   const term = keyword.value.trim().toLowerCase();
   return lines.value.filter((line) => {
-    if (scopeFilter.value === 'ACTIVE' && !isLineActive(line)) {
-      return false;
-    }
-    if (scopeFilter.value === 'INACTIVE' && isLineActive(line)) {
-      return false;
+    if (scopeFilter.value === 'NO_STORAGE') {
+      if (line.inventoryTracked !== false) return false;
+    } else {
+      if (line.inventoryTracked === false) return false;
+      if (scopeFilter.value === 'ACTIVE' && !isLineActive(line)) {
+        return false;
+      }
+      if (scopeFilter.value === 'INACTIVE' && isLineActive(line)) {
+        return false;
+      }
     }
     if (typeFilter.value !== 'ALL' && line.ingredientType !== typeFilter.value) {
       return false;
     }
-    if (filter.value === 'TODO' && isLineCounted(line)) return false;
-    if (filter.value === 'DONE' && !isLineCounted(line)) return false;
+    if (scopeFilter.value !== 'NO_STORAGE') {
+      if (filter.value === 'TODO' && isLineCounted(line)) return false;
+      if (filter.value === 'DONE' && !isLineCounted(line)) return false;
+    }
     if (!term) return true;
     const haystack = [
       line.ingredientName,
@@ -976,6 +1038,7 @@ const hydrate = (draft: StocktakeDraftItem) => {
     productModel: line.productModel,
     purchaseChannel: line.purchaseChannel,
     procurementEnabled: Boolean(line.procurementEnabled),
+    inventoryTracked: line.inventoryTracked !== false,
     supplementRetailEnabled: Boolean(line.supplementRetailEnabled),
     retailReadyStatus: line.retailReadyStatus ?? null,
     hasPurchaseSpec: line.hasPurchaseSpec ?? true,
@@ -1471,6 +1534,69 @@ const onToggleProcurement = async (line: DraftLine) => {
   }
 };
 
+const onToggleInventoryTracked = async (line: DraftLine) => {
+  if (!isAdmin || storageTogglingIds.value.has(line.ingredientId)) return;
+  const nextTracked = !line.inventoryTracked;
+  const nextSet = new Set(storageTogglingIds.value);
+  nextSet.add(line.ingredientId);
+  storageTogglingIds.value = nextSet;
+
+  try {
+    const result = await toggleIngredientInventoryTracked(line.ingredientId, {
+      tracked: nextTracked,
+    });
+    if (result.updated) {
+      line.inventoryTracked = result.inventoryTracked;
+      if (!result.inventoryTracked) {
+        // 清空该行本地未提交/已录入的实称数，与服务端保持一致
+        const nextValues = { ...values.value };
+        const nextConfirmedPortions = new Set(confirmedPortions.value);
+        for (const portion of line.portions || []) {
+          nextValues[portion.id] = '';
+          nextConfirmedPortions.delete(portion.id);
+          dirtyPortions.delete(portion.id);
+          pendingConfirmPortions.delete(portion.id);
+        }
+        values.value = nextValues;
+        confirmedPortions.value = nextConfirmedPortions;
+
+        const nextLineValues = { ...lineValues.value, [line.id]: '' };
+        lineValues.value = nextLineValues;
+        const nextConfirmedLines = new Set(confirmedLines.value);
+        nextConfirmedLines.delete(line.id);
+        confirmedLines.value = nextConfirmedLines;
+        dirtyLines.delete(line.id);
+        pendingConfirmLines.delete(line.id);
+
+        if (Math.abs(result.clearedStockG) > 0.0001) {
+          uni.showToast({
+            title: `已设为无需入库，已清零残留 ${fmt(result.clearedStockG)}${result.stockUnitLabel}`,
+            icon: 'none',
+          });
+        } else {
+          uni.showToast({
+            title: '已设为无需入库（可在「无需入库」查看）',
+            icon: 'none',
+          });
+        }
+      } else {
+        uni.showToast({ title: '已恢复为需入库', icon: 'none' });
+      }
+    }
+  } catch (err: any) {
+    uni.showModal({
+      title: '暂时无法切换',
+      content: err?.message || '操作失败，请稍后再试',
+      showCancel: false,
+      confirmText: '知道了',
+    });
+  } finally {
+    const updatedSet = new Set(storageTogglingIds.value);
+    updatedSet.delete(line.ingredientId);
+    storageTogglingIds.value = updatedSet;
+  }
+};
+
 const closeRetailFillSheet = () => {
   if (retailFillSheet.value.submitting) return;
   retailFillSheet.value.visible = false;
@@ -1861,7 +1987,9 @@ const handlePrintIngredientLabel = async () => {
 
 const onNext = async () => {
   if (saving.value) return;
-  const filledLinesCount = lines.value.filter((line) => hasLineValue(line)).length;
+  const filledLinesCount = countableLines.value.filter((line) =>
+    hasLineValue(line),
+  ).length;
   if (filledLinesCount === 0) {
     uni.showToast({ title: '先填至少一项实称', icon: 'none' });
     return;
@@ -1880,7 +2008,7 @@ const onNext = async () => {
     if (!confirmedPending) return;
   }
   const skippedActive = activeLinesCount.value - activeCountedLines.value;
-  const totalSkipped = lines.value.length - filledLinesCount;
+  const totalSkipped = countableLines.value.length - filledLinesCount;
   if (skippedActive > 0 && pendingCount === 0 && !isOpening.value) {
     const confirmed = await new Promise<boolean>((resolve) => {
       uni.showModal({
@@ -2134,6 +2262,32 @@ const onCancel = async () => {
 .state-badge.todo {
   background: #eef2ec;
   color: #4b5b51;
+}
+.state-badge.no-storage {
+  background: #f5eee6;
+  color: #8a5a44;
+}
+.row.untracked {
+  background: #fafaf7;
+  border-color: #e8e6de;
+}
+.no-storage-tag {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  background: #f5eee6;
+  color: #8a5a44;
+  border: 1rpx solid #e7d5c3;
+}
+.no-storage-body {
+  padding: 14rpx 18rpx;
+  border-radius: 16rpx;
+  background: #f5f4ef;
+}
+.no-storage-hint {
+  font-size: 24rpx;
+  color: #726c62;
+  line-height: 1.5;
 }
 .spec-line {
   margin-top: 8rpx;
@@ -2399,6 +2553,9 @@ const onCancel = async () => {
 }
 .admin-toggle.retail-on .admin-toggle-text {
   color: #995c14;
+}
+.admin-toggle.no-storage .admin-toggle-text {
+  color: #8a5a44;
 }
 .switch-track {
   width: 68rpx;

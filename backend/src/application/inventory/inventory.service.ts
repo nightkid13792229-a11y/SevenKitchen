@@ -159,6 +159,8 @@ export interface InventoryStocktakeLineDto {
   withinTolerance: boolean | null;
   /** 是否用于采购/生产 */
   procurementEnabled?: boolean;
+  /** 是否需要入库/记库存（false = 当日采买即用即弃、无需入库） */
+  inventoryTracked?: boolean;
   /** 补剂商城是否已上架（独立于生产池） */
   supplementRetailEnabled?: boolean;
   /** 补剂商城上架准备状态（仅补剂有值；非盲盘敏感字段） */
@@ -310,9 +312,16 @@ export class InventoryService {
       }
     }
 
+    const untrackedIds = await this.loadUntrackedIngredientIds(ingredientIds);
     const ledgerEntries: InventoryLedgerEntry[] = [];
 
     for (const [ingredientId, usage] of Object.entries(snapshot)) {
+      if (untrackedIds.has(ingredientId)) {
+        this.logger.log(
+          `Skipping ingredient ${ingredientId}: marked as non-stocked (inventoryTracked=false)`,
+        );
+        continue;
+      }
       if (usage.actual_g <= 0) {
         this.logger.warn(
           `Skipping ingredient ${ingredientId}: actual_g is ${usage.actual_g} (must be positive)`,
@@ -374,8 +383,19 @@ export class InventoryService {
       let skippedCount = 0;
       const rows: any[] = [];
       const versions: Array<{ id: string; version: number }> = [];
+      const untrackedIds = await this.loadUntrackedIngredientIds(
+        purchaseRecords.map((record) => record.ingredientId),
+        client,
+      );
 
       for (const record of purchaseRecords) {
+        if (untrackedIds.has(record.ingredientId)) {
+          this.logger.log(
+            `Skipping purchase record ${record.id}: ingredient ${record.ingredientId} is marked as non-stocked (inventoryTracked=false)`,
+          );
+          skippedCount++;
+          continue;
+        }
         const baseQuantity = Number(record.actualBaseQuantity || 0);
         if (!Number.isFinite(baseQuantity) || baseQuantity <= 0) {
           this.logger.warn(
@@ -908,8 +928,16 @@ export class InventoryService {
     batchId: string,
     lines: RecordProductionSurplusLineDto[],
   ): Promise<{ ledgerEntryCount: number; totalSurplusQuantityG: number }> {
+    const untrackedIds = await this.loadUntrackedIngredientIds(
+      lines.map((line) => line.ingredientId),
+    );
     const validLines = lines
-      .filter((line) => Number.isFinite(line.quantityG) && line.quantityG > 0)
+      .filter(
+        (line) =>
+          !untrackedIds.has(line.ingredientId) &&
+          Number.isFinite(line.quantityG) &&
+          line.quantityG > 0,
+      )
       .map((line) => ({
         id: randomUUID(),
         ingredientId: line.ingredientId,
@@ -1656,6 +1684,7 @@ export class InventoryService {
     });
     if (existing) {
       if (existing.createdBy === params.userId) {
+        await this.normalizeFoodDraftPortions(existing.id);
         return this.toBlindStocktakeDto(
           await this.getStocktakeById(existing.id),
         );
@@ -1677,22 +1706,8 @@ export class InventoryService {
     const now = new Date();
     const type = params.type === 'OPENING' ? 'OPENING' : 'ROUTINE';
 
-    // 食材按采购商品各生成一个明细点；补剂/包材本身即商品，只有一个点。
-    const skus = await this.prisma.procurementSku.findMany({
-      where: {
-        ingredientId: { in: ingredients.map((ingredient) => ingredient.id) },
-        isActive: true,
-      },
-      select: { id: true, ingredientId: true },
-      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
-    });
-    const skuMap = new Map<string, string[]>();
-    for (const sku of skus) {
-      const list = skuMap.get(sku.ingredientId) ?? [];
-      list.push(sku.id);
-      skuMap.set(sku.ingredientId, list);
-    }
-
+    // 所有原料统一按原料本身生成一个基础存放点（不再按食材采购渠道拆分，
+    // 粗加工分装后无法区分采购渠道，多位置盘点靠「+ 新增存放处」按需拆分）。
     const lineRows = ingredients.map((ingredient) => ({
       id: randomUUID(),
       stocktakeId,
@@ -1709,28 +1724,16 @@ export class InventoryService {
     const portionRows = ingredients.flatMap((ingredient) => {
       const line = lineByIngredient.get(ingredient.id);
       if (!line) return [];
-      const ingredientSkus =
-        ingredient.type === 'FOOD' ? skuMap.get(ingredient.id) ?? [] : [];
-      if (ingredientSkus.length === 0) {
-        return [
-          {
-            id: randomUUID(),
-            lineId: line.id,
-            procurementSkuId: null as string | null,
-            locationLabel: null as string | null,
-            countedQuantityG: null as number | null,
-            countedAt: null as Date | null,
-          },
-        ];
-      }
-      return ingredientSkus.map((skuId) => ({
-        id: randomUUID(),
-        lineId: line.id,
-        procurementSkuId: skuId as string | null,
-        locationLabel: null as string | null,
-        countedQuantityG: null as number | null,
-        countedAt: null as Date | null,
-      }));
+      return [
+        {
+          id: randomUUID(),
+          lineId: line.id,
+          procurementSkuId: null as string | null,
+          locationLabel: null as string | null,
+          countedQuantityG: null as number | null,
+          countedAt: null as Date | null,
+        },
+      ];
     });
 
     await this.prisma.$transaction(async (tx) => {
@@ -1760,6 +1763,7 @@ export class InventoryService {
     if (!draft || draft.createdBy !== userId) {
       return null;
     }
+    await this.normalizeFoodDraftPortions(draft.id);
     return this.toBlindStocktakeDto(await this.getStocktakeById(draft.id));
   }
 
@@ -2107,6 +2111,7 @@ export class InventoryService {
             brand: true,
             productModel: true,
             purchaseChannel: true,
+            inventoryTracked: true,
           },
         },
         portions: { orderBy: { createdAt: 'asc' } },
@@ -2114,7 +2119,10 @@ export class InventoryService {
       orderBy: { ingredientId: 'asc' },
     });
 
-    const skipped = lines.filter(
+    const trackedLines = lines.filter(
+      (line) => line.ingredient?.inventoryTracked !== false,
+    );
+    const skipped = trackedLines.filter(
       (line) => line.countedQuantityG === null,
     ).length;
     if (skipped > 0 && !opts.confirmPartial) {
@@ -2124,11 +2132,11 @@ export class InventoryService {
     }
 
     const skuNames = await this.loadProcurementSkuNames(
-      lines.flatMap((line) =>
+      trackedLines.flatMap((line) =>
         (line.portions || []).map((portion) => portion.procurementSkuId),
       ),
     );
-    const previewLines = lines.map((line) => {
+    const previewLines = trackedLines.map((line) => {
       const counted = line.countedQuantityG;
       const delta =
         counted === null ? null : Number(counted) - Number(line.expectedQuantityG);
@@ -2220,9 +2228,15 @@ export class InventoryService {
 
     const lines = await this.prisma.inventoryStocktakeLine.findMany({
       where: { stocktakeId: id },
-      include: { ingredient: { select: { baseUnit: true } } },
+      include: {
+        ingredient: { select: { baseUnit: true, inventoryTracked: true } },
+      },
     });
-    const counted = lines.filter((line) => line.countedQuantityG !== null);
+    const counted = lines.filter(
+      (line) =>
+        line.ingredient?.inventoryTracked !== false &&
+        line.countedQuantityG !== null,
+    );
     if (counted.length === 0) {
       throw new BadRequestException('至少盘一项才能提交');
     }
@@ -2426,6 +2440,7 @@ export class InventoryService {
         productModel: line.productModel ?? null,
         purchaseChannel: line.purchaseChannel ?? null,
         procurementEnabled: Boolean(line.procurementEnabled),
+        inventoryTracked: line.inventoryTracked !== false,
         supplementRetailEnabled: Boolean(line.supplementRetailEnabled),
         retailReadyStatus: line.retailReadyStatus ?? null,
         hasPurchaseSpec: line.hasPurchaseSpec ?? true,
@@ -2527,6 +2542,7 @@ export class InventoryService {
                 productModel: true,
                 purchaseChannel: true,
                 procurementEnabled: true,
+                inventoryTracked: true,
                 supplementRetailEnabled: true,
                 purchaseUnit: true,
                 purchaseToBaseRatio: true,
@@ -2580,6 +2596,7 @@ export class InventoryService {
                 productModel: true,
                 purchaseChannel: true,
                 procurementEnabled: true,
+                inventoryTracked: true,
                 supplementRetailEnabled: true,
                 purchaseUnit: true,
                 purchaseToBaseRatio: true,
@@ -2625,6 +2642,7 @@ export class InventoryService {
       productModel: line.ingredient?.productModel ?? null,
       purchaseChannel: line.ingredient?.purchaseChannel ?? null,
       procurementEnabled: Boolean(line.ingredient?.procurementEnabled),
+      inventoryTracked: line.ingredient?.inventoryTracked !== false,
       supplementRetailEnabled: Boolean(
         line.ingredient?.supplementRetailEnabled,
       ),
@@ -3267,6 +3285,228 @@ export class InventoryService {
       specText,
       expiryDate: cleanedExpiry,
     };
+  }
+
+  /**
+   * 管理员在盘点页快捷切换原料「需入库 / 无需入库」状态。
+   * 切换为「无需入库」时：
+   *  1. 若账面仍有残留库存，自动写入手工调平记录并清零余额；
+   *  2. 若有进行中的盘点草稿，清空该原料在草稿中已填的实盘数字，防止误提交入账；
+   *  3. 后续采购入库、生产完工扣料、日采库存抵扣均自动跳过该原料。
+   */
+  async toggleIngredientInventoryTracked(
+    ingredientId: string,
+    params: { tracked: boolean },
+    operatorId?: string | null,
+  ): Promise<{
+    updated: boolean;
+    ingredientId: string;
+    inventoryTracked: boolean;
+    clearedStockG: number;
+    stockUnitLabel: string;
+  }> {
+    const ingredient = await this.prisma.ingredient.findUnique({
+      where: { id: ingredientId },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        baseUnit: true,
+        unitDisplayLabel: true,
+        inventoryTracked: true,
+      },
+    });
+    if (!ingredient) {
+      throw new NotFoundException(`Ingredient not found: ${ingredientId}`);
+    }
+
+    const tracked = Boolean(params.tracked);
+    let clearedStockG = 0;
+    const now = new Date();
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.ingredient.update({
+        where: { id: ingredient.id },
+        data: { inventoryTracked: tracked },
+      });
+
+      if (!tracked) {
+        const balanceAgg = await tx.inventoryLedgerEntry.aggregate({
+          where: { ingredientId: ingredient.id },
+          _sum: { deltaG: true },
+        });
+        const currentBalance = this.roundNumber(
+          Number(balanceAgg._sum?.deltaG ?? 0),
+          3,
+        );
+        if (Math.abs(currentBalance) > 0.0001) {
+          const deltaG = this.roundNumber(-currentBalance, 3);
+          const adjustmentId = randomUUID();
+          await tx.inventoryAdjustment.create({
+            data: {
+              id: adjustmentId,
+              ingredientId: ingredient.id,
+              procurementSkuId: null,
+              adjustmentMode: InventoryAdjustmentMode.SET as any,
+              quantityBeforeG: currentBalance,
+              quantityAfterG: 0,
+              deltaG,
+              reason: '标记无需入库，自动清零残留库存',
+              note: '当日采买用不完即弃，切换为无需入库时自动清零',
+              category: InventoryAdjustmentCategory.OTHER as any,
+              reviewStatus: InventoryAdjustmentReviewStatus.NONE as any,
+              costAmount: null,
+              createdBy: operatorId ?? null,
+              createdAt: now,
+            },
+          });
+          await tx.inventoryLedgerEntry.create({
+            data: {
+              id: randomUUID(),
+              ingredientId: ingredient.id,
+              procurementSkuId: null,
+              deltaG,
+              sourceType: InventorySourceType.MANUAL_ADJUSTMENT as any,
+              sourceId: adjustmentId,
+              createdAt: now,
+            },
+          });
+          clearedStockG = currentBalance;
+        }
+
+        // 清空进行中草稿里该原料已录的实盘数，避免误提交产生盘点流水
+        if (typeof tx.inventoryStocktakeLine?.findMany === 'function') {
+          const draftLines = await tx.inventoryStocktakeLine.findMany({
+            where: {
+              ingredientId: ingredient.id,
+              stocktake: { status: 'DRAFT' as any },
+            },
+            select: { id: true },
+          });
+          const draftLineIds = draftLines.map((row) => row.id);
+          if (draftLineIds.length > 0) {
+            if (typeof tx.inventoryStocktakePortion?.updateMany === 'function') {
+              await tx.inventoryStocktakePortion.updateMany({
+                where: { lineId: { in: draftLineIds } },
+                data: {
+                  countedQuantityG: null,
+                  countedAt: null,
+                  confirmedAt: null,
+                },
+              });
+            }
+            if (typeof tx.inventoryStocktakeLine?.updateMany === 'function') {
+              await tx.inventoryStocktakeLine.updateMany({
+                where: { id: { in: draftLineIds } },
+                data: {
+                  countedQuantityG: null,
+                  deltaG: null,
+                  countedAt: null,
+                  confirmedAt: null,
+                },
+              });
+            }
+          }
+        }
+      }
+    });
+
+    return {
+      updated: true,
+      ingredientId: ingredient.id,
+      inventoryTracked: tracked,
+      clearedStockG,
+      stockUnitLabel: this.resolveStockUnitLabel(ingredient),
+    };
+  }
+
+  /**
+   * 兼容已打开的旧盘点草稿：把食材行上按采购渠道拆出的多个明细点合并为原料级明细点，
+   * 保留所有已录入实盘数（零数据丢失），删掉未录入的多余渠道空行。
+   */
+  private async normalizeFoodDraftPortions(stocktakeId: string): Promise<void> {
+    if (
+      typeof this.prisma?.inventoryStocktakeLine?.findMany !== 'function' ||
+      typeof this.prisma?.$transaction !== 'function'
+    ) {
+      return;
+    }
+
+    const legacyLines = await this.prisma.inventoryStocktakeLine.findMany({
+      where: {
+        stocktakeId,
+        ingredient: { type: 'FOOD' as any },
+        portions: { some: { procurementSkuId: { not: null } } },
+      },
+      select: {
+        id: true,
+        portions: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            procurementSkuId: true,
+            countedQuantityG: true,
+          },
+        },
+      },
+    });
+    if (legacyLines.length === 0) return;
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const line of legacyLines) {
+        const portions = line.portions || [];
+        if (portions.length === 0) continue;
+        const counted = portions.filter(
+          (p) => p.countedQuantityG !== null && p.countedQuantityG !== undefined,
+        );
+        const keepIds = new Set<string>(
+          counted.length > 0 ? counted.map((p) => p.id) : [portions[0].id],
+        );
+        const removeIds = portions
+          .filter((p) => !keepIds.has(p.id))
+          .map((p) => p.id);
+        const clearSkuIds = portions
+          .filter((p) => keepIds.has(p.id) && p.procurementSkuId !== null)
+          .map((p) => p.id);
+
+        if (clearSkuIds.length > 0) {
+          await tx.inventoryStocktakePortion.updateMany({
+            where: { id: { in: clearSkuIds } },
+            data: { procurementSkuId: null },
+          });
+        }
+        if (removeIds.length > 0) {
+          await tx.inventoryStocktakePortion.deleteMany({
+            where: { id: { in: removeIds } },
+          });
+        }
+      }
+    });
+  }
+
+  private async loadUntrackedIngredientIds(
+    ingredientIds: string[],
+    client: any = this.prisma,
+  ): Promise<Set<string>> {
+    const uniqueIds = Array.from(new Set(ingredientIds.filter(Boolean)));
+    if (
+      uniqueIds.length === 0 ||
+      typeof client?.ingredient?.findMany !== 'function'
+    ) {
+      return new Set();
+    }
+    const rows = await client.ingredient.findMany({
+      where: {
+        id: { in: uniqueIds },
+        inventoryTracked: false,
+      },
+      select: { id: true, inventoryTracked: true },
+    });
+    return new Set(
+      (Array.isArray(rows) ? rows : [])
+        .filter((row: any) => row && row.inventoryTracked === false)
+        .map((row: any) => row.id),
+    );
   }
 
   /** 批量取采购商品名与采购渠道（明细点用）。 */

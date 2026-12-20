@@ -92,6 +92,15 @@ describe('staff inventory stocktake entry (C5)', () => {
     expect(page).toContain('stocktakeLabelCanvas');
     expect(page).toContain('到期日');
   });
+
+  it('supports marking food ingredients as non-stocked and hides channel spec on food cards', () => {
+    expect(page).toContain('toggleIngredientInventoryTracked');
+    expect(page).toContain('onToggleInventoryTracked');
+    expect(page).toContain('无需入库');
+    expect(page).toContain('需入库');
+    expect(page).toContain('NO_STORAGE');
+    expect(page).toContain("line.ingredientType !== 'FOOD'");
+  });
 });
 
 describe('staff inventory stocktake result and records (C6)', () => {

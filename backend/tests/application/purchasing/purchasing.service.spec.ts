@@ -402,24 +402,28 @@ describe('PurchasingService procurement sku separation', () => {
     ]);
   });
 
-  it('计算在途和扣掉在途后的净缺口', async () => {
+  it('只按补货在途抵扣净缺口，不把当日待买日采清单算作安全库存在途', async () => {
     const service = await createPurchasingServiceForStockSearch({
       ingredients: [stockIngredient()],
       searchGovernance: {
         expandQuery: jest.fn().mockResolvedValue([]),
         recordSearchEvent: jest.fn().mockResolvedValue({ id: 'q1' }),
       },
+      replenishmentInTransit: { 'ingredient-chicken': 500 },
     });
+    // 即使当日日采待买清单里有 3000g，也不能覆盖安全库存缺口
     (service as any).inventoryService.getInTransitByIngredientIds = jest
       .fn()
-      .mockResolvedValue(new Map([['ingredient-chicken', 500]]));
+      .mockResolvedValue(new Map([['ingredient-chicken', 3000]]));
 
     const [row] = await service.getStockReplenishmentIngredients({
       includeDaily: true,
     });
 
-    expect(row.suggestedPurchaseQuantity).toBe(2000);
-    expect(row.inTransitQuantity).toBe(500);
+    expect(row.stockStatus).toBe('NEEDS_REPLENISHMENT');
+    expect(row.inTransitBaseQuantity).toBe(0);
+    expect(row.replenishmentInTransitBaseQuantity).toBe(500);
+    expect(row.suggestedPurchaseQuantity).toBe(1500);
     expect(row.netShortageQuantity).toBe(1500);
   });
 

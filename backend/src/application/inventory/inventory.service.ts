@@ -3358,83 +3358,12 @@ export class InventoryService {
       });
 
       if (!tracked) {
-        const balanceAgg = await tx.inventoryLedgerEntry.aggregate({
-          where: { ingredientId: ingredient.id },
-          _sum: { deltaG: true },
-        });
-        const currentBalance = this.roundNumber(
-          Number(balanceAgg._sum?.deltaG ?? 0),
-          3,
+        clearedStockG = await this.clearNonStockedResidualInTx(
+          tx,
+          ingredient.id,
+          operatorId,
+          now,
         );
-        if (Math.abs(currentBalance) > 0.0001) {
-          const deltaG = this.roundNumber(-currentBalance, 3);
-          const adjustmentId = randomUUID();
-          await tx.inventoryAdjustment.create({
-            data: {
-              id: adjustmentId,
-              ingredientId: ingredient.id,
-              procurementSkuId: null,
-              adjustmentMode: InventoryAdjustmentMode.SET as any,
-              quantityBeforeG: currentBalance,
-              quantityAfterG: 0,
-              deltaG,
-              reason: '标记无需入库，自动清零残留库存',
-              note: '当日采买用不完即弃，切换为无需入库时自动清零',
-              category: InventoryAdjustmentCategory.OTHER as any,
-              reviewStatus: InventoryAdjustmentReviewStatus.NONE as any,
-              costAmount: null,
-              createdBy: operatorId ?? null,
-              createdAt: now,
-            },
-          });
-          await tx.inventoryLedgerEntry.create({
-            data: {
-              id: randomUUID(),
-              ingredientId: ingredient.id,
-              procurementSkuId: null,
-              deltaG,
-              sourceType: InventorySourceType.MANUAL_ADJUSTMENT as any,
-              sourceId: adjustmentId,
-              createdAt: now,
-            },
-          });
-          clearedStockG = currentBalance;
-        }
-
-        // 清空进行中草稿里该原料已录的实盘数，避免误提交产生盘点流水
-        if (typeof tx.inventoryStocktakeLine?.findMany === 'function') {
-          const draftLines = await tx.inventoryStocktakeLine.findMany({
-            where: {
-              ingredientId: ingredient.id,
-              stocktake: { status: 'DRAFT' as any },
-            },
-            select: { id: true },
-          });
-          const draftLineIds = draftLines.map((row) => row.id);
-          if (draftLineIds.length > 0) {
-            if (typeof tx.inventoryStocktakePortion?.updateMany === 'function') {
-              await tx.inventoryStocktakePortion.updateMany({
-                where: { lineId: { in: draftLineIds } },
-                data: {
-                  countedQuantityG: null,
-                  countedAt: null,
-                  confirmedAt: null,
-                },
-              });
-            }
-            if (typeof tx.inventoryStocktakeLine?.updateMany === 'function') {
-              await tx.inventoryStocktakeLine.updateMany({
-                where: { id: { in: draftLineIds } },
-                data: {
-                  countedQuantityG: null,
-                  deltaG: null,
-                  countedAt: null,
-                  confirmedAt: null,
-                },
-              });
-            }
-          }
-        }
       }
     });
 
@@ -3445,6 +3374,101 @@ export class InventoryService {
       clearedStockG,
       stockUnitLabel: this.resolveStockUnitLabel(ingredient),
     };
+  }
+
+  /**
+   * 在外部已有事务内执行「标记无需入库」的连带清理：
+   *  1. 若账面仍有残留库存，写入手工调平记录并清零余额；
+   *  2. 若有进行中的盘点草稿，清空该原料已录的实盘数与明细数。
+   * 供盘点页快捷开关与后台标准原料表单保存共用，保证更新与清零同事务原子提交。
+   */
+  async clearNonStockedResidualInTx(
+    tx: any,
+    ingredientId: string,
+    operatorId?: string | null,
+    now: Date = new Date(),
+  ): Promise<number> {
+    let clearedStockG = 0;
+
+    const balanceAgg = await tx.inventoryLedgerEntry.aggregate({
+      where: { ingredientId },
+      _sum: { deltaG: true },
+    });
+    const currentBalance = this.roundNumber(
+      Number(balanceAgg._sum?.deltaG ?? 0),
+      3,
+    );
+    if (Math.abs(currentBalance) > 0.0001) {
+      const deltaG = this.roundNumber(-currentBalance, 3);
+      const adjustmentId = randomUUID();
+      await tx.inventoryAdjustment.create({
+        data: {
+          id: adjustmentId,
+          ingredientId,
+          procurementSkuId: null,
+          adjustmentMode: InventoryAdjustmentMode.SET as any,
+          quantityBeforeG: currentBalance,
+          quantityAfterG: 0,
+          deltaG,
+          reason: '标记无需入库，自动清零残留库存',
+          note: '当日采买用不完即弃，切换为无需入库时自动清零',
+          category: InventoryAdjustmentCategory.OTHER as any,
+          reviewStatus: InventoryAdjustmentReviewStatus.NONE as any,
+          costAmount: null,
+          createdBy: operatorId ?? null,
+          createdAt: now,
+        },
+      });
+      await tx.inventoryLedgerEntry.create({
+        data: {
+          id: randomUUID(),
+          ingredientId,
+          procurementSkuId: null,
+          deltaG,
+          sourceType: InventorySourceType.MANUAL_ADJUSTMENT as any,
+          sourceId: adjustmentId,
+          createdAt: now,
+        },
+      });
+      clearedStockG = currentBalance;
+    }
+
+    // 清空进行中草稿里该原料已录的实盘数，避免误提交产生盘点流水
+    if (typeof tx.inventoryStocktakeLine?.findMany === 'function') {
+      const draftLines = await tx.inventoryStocktakeLine.findMany({
+        where: {
+          ingredientId,
+          stocktake: { status: 'DRAFT' as any },
+        },
+        select: { id: true },
+      });
+      const draftLineIds = draftLines.map((row: any) => row.id);
+      if (draftLineIds.length > 0) {
+        if (typeof tx.inventoryStocktakePortion?.updateMany === 'function') {
+          await tx.inventoryStocktakePortion.updateMany({
+            where: { lineId: { in: draftLineIds } },
+            data: {
+              countedQuantityG: null,
+              countedAt: null,
+              confirmedAt: null,
+            },
+          });
+        }
+        if (typeof tx.inventoryStocktakeLine?.updateMany === 'function') {
+          await tx.inventoryStocktakeLine.updateMany({
+            where: { id: { in: draftLineIds } },
+            data: {
+              countedQuantityG: null,
+              deltaG: null,
+              countedAt: null,
+              confirmedAt: null,
+            },
+          });
+        }
+      }
+    }
+
+    return clearedStockG;
   }
 
   /**

@@ -2106,20 +2106,9 @@ export class PurchasingService {
           }),
         );
     const currentStockMap = new Map(currentStocks);
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayEnd = new Date();
-    todayEnd.setHours(23, 59, 59, 999);
-    const inTransitMap =
-      typeof (this.inventoryService as any).getInTransitByIngredientIds ===
-      'function'
-        ? await this.inventoryService.getInTransitByIngredientIds(
-            filteredIngredients.map((ingredient) => ingredient.id),
-            { start: todayStart, end: todayEnd },
-            undefined,
-            true,
-          )
-        : new Map<string, number>();
+    // 2026-12-21：安全库存与备货提醒只认「已下单未到货的补货记录」（replenishmentInTransit），
+    // 不再把当天给顾客订单准备的待买日采清单（getInTransitByIngredientIds）算作库存补货在途，
+    // 避免订单用料掩盖安全库存缺口。
     const replenishmentInTransitMap =
       typeof (this.inventoryService as any)
         .getReplenishmentInTransitByIngredientIds === 'function'
@@ -2162,18 +2151,11 @@ export class PurchasingService {
           baseRatio > 0
             ? this.roundNumber(availableBaseQuantity / baseRatio, 3)
             : 0;
-        const inTransitBaseQuantity = this.roundNumber(
-          inTransitMap.get(ingredient.id) ?? 0,
-          3,
-        );
-        const totalInTransitBaseQuantity = this.roundNumber(
-          replenishmentInTransitBaseQuantity + inTransitBaseQuantity,
-          3,
-        );
+        const inTransitBaseQuantity = 0;
         const stockStatus = this.getStockLevelStatus({
           currentStock,
           safetyStock: profile.safetyStock,
-          inTransitBaseQuantity: totalInTransitBaseQuantity,
+          inTransitBaseQuantity: replenishmentInTransitBaseQuantity,
         });
         const targetBaseQuantity = profile.safetyStock ?? null;
         const suggestedBaseQuantity =
@@ -2190,24 +2172,8 @@ export class PurchasingService {
                 3,
               )
             : 0;
-        const netShortageBaseQuantity =
-          stockStatus === 'NEEDS_REPLENISHMENT' && targetBaseQuantity !== null
-            ? this.roundNumber(
-                Math.max(
-                  targetBaseQuantity -
-                    (currentStock + totalInTransitBaseQuantity),
-                  0,
-                ),
-                3,
-              )
-            : 0;
-        const inTransitQuantity =
-          profile.purchaseToBaseRatio > 0
-            ? this.roundNumber(
-                inTransitBaseQuantity / profile.purchaseToBaseRatio,
-                3,
-              )
-            : 0;
+        const netShortageBaseQuantity = suggestedBaseQuantity;
+        const inTransitQuantity = 0;
         const netShortageQuantity =
           profile.purchaseToBaseRatio > 0
             ? this.roundNumber(

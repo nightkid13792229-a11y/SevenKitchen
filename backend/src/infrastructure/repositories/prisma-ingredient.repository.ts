@@ -96,7 +96,13 @@ export class PrismaIngredientRepository implements IngredientRepository {
     return records.map((r) => this.mapToDomain(r));
   }
 
-  async save(ingredient: Ingredient, tagIds?: string[]): Promise<Ingredient> {
+  async save(
+    ingredient: Ingredient,
+    tagIds?: string[],
+    options?: {
+      afterSaveInTx?: (tx: any) => Promise<void>;
+    },
+  ): Promise<Ingredient> {
     const normalizedName = normalizeIngredientName(ingredient.name);
     const normalizedBrand = normalizeOptionalIdentityText(ingredient.brand);
     const normalizedProductModel = normalizeOptionalIdentityText(
@@ -184,6 +190,10 @@ export class PrismaIngredientRepository implements IngredientRepository {
 
       if (tagIds !== undefined) {
         await this.replaceTagsWithClient(client, ingredient.id, tagIds);
+      }
+
+      if (options?.afterSaveInTx) {
+        await options.afterSaveInTx(client);
       }
 
       return savedRecord;

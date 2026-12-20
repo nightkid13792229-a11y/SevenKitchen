@@ -5,6 +5,8 @@ jest.mock('uuid', () => ({
 import { BadRequestException } from '@nestjs/common';
 import { IngredientService } from '../ingredient.service';
 import { PurchasingService } from '../../purchasing/purchasing.service';
+import { PrismaIngredientRepository } from '../../../infrastructure/repositories/prisma-ingredient.repository';
+import { InventoryService } from '../../inventory/inventory.service';
 import { Ingredient } from '../../../domain/ingredient';
 import {
   BaseUnit,
@@ -166,6 +168,135 @@ describe('安全库存统一规则（标准原料校验 + 备货提醒）', () =
       });
       expect(updatedNutrition.safetyStock).toBeNull();
     });
+
+    it('由需入库切为无需入库时，通过同一事务回调原子执行库存清零与草稿清理', async () => {
+      const existing = buildIngredient({
+        id: 'ing-spinach',
+        name: '菠菜',
+        type: IngredientType.FOOD,
+        procurementEnabled: true,
+        inventoryTracked: true,
+        safetyStock: 200,
+      });
+      const fakeTx = { kind: 'fake-tx' };
+      const afterSaveSpy = jest.fn(async () => undefined);
+      const repo = {
+        findById: jest.fn(async () => existing),
+        save: jest.fn(
+          async (
+            ing: Ingredient,
+            _tagIds?: string[],
+            options?: { afterSaveInTx?: (tx: any) => Promise<void> },
+          ) => {
+            if (options?.afterSaveInTx) {
+              await options.afterSaveInTx(fakeTx);
+            }
+            return ing;
+          },
+        ),
+      } as any;
+      const service = new IngredientService(repo);
+
+      const updated = await service.updateIngredient(
+        'ing-spinach',
+        { inventoryTracked: false },
+        { onBecameUntrackedInTx: afterSaveSpy },
+      );
+
+      expect(updated.inventoryTracked).toBe(false);
+      expect(updated.safetyStock).toBeNull();
+      expect(afterSaveSpy).toHaveBeenCalledTimes(1);
+      expect(afterSaveSpy).toHaveBeenCalledWith(fakeTx, updated);
+
+      // 保持需入库时不触发清零回调
+      afterSaveSpy.mockClear();
+      await service.updateIngredient(
+        'ing-spinach',
+        { safetyStock: 300 },
+        { onBecameUntrackedInTx: afterSaveSpy },
+      );
+      expect(afterSaveSpy).not.toHaveBeenCalled();
+    });
+
+    it('PrismaIngredientRepository.save 在同一个 $transaction 内执行 afterSaveInTx，清理失败时整体回滚', async () => {
+      const txIngredientUpsert = jest.fn(async ({ create }) => ({
+        ...create,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }));
+      const txObj = {
+        $executeRaw: jest.fn(async () => 0),
+        ingredient: {
+          findUnique: jest.fn(async () => ({
+            id: 'ing-spinach',
+            name: '菠菜',
+            brand: null,
+            productModel: null,
+          })),
+          upsert: txIngredientUpsert,
+        },
+        inventoryLedgerEntry: {
+          aggregate: jest.fn(async () => ({ _sum: { deltaG: 120 } })),
+          create: jest.fn(async () => ({})),
+        },
+        inventoryAdjustment: {
+          create: jest.fn(async () => ({})),
+        },
+        inventoryStocktakeLine: {
+          findMany: jest.fn(async () => [{ id: 'line-1' }]),
+          updateMany: jest.fn(async () => ({ count: 1 })),
+        },
+        inventoryStocktakePortion: {
+          updateMany: jest.fn(async () => ({ count: 1 })),
+        },
+      };
+      const prismaMock = {
+        $transaction: jest.fn(async (cb: (tx: any) => Promise<any>) => cb(txObj)),
+      } as any;
+
+      const repo = new PrismaIngredientRepository(prismaMock);
+      const inventoryService = new InventoryService(prismaMock);
+      const ingredient = buildIngredient({
+        id: 'ing-spinach',
+        name: '菠菜',
+        inventoryTracked: false,
+        safetyStock: null,
+      });
+
+      await repo.save(ingredient, undefined, {
+        afterSaveInTx: async (tx) => {
+          const cleared = await inventoryService.clearNonStockedResidualInTx(
+            tx,
+            ingredient.id,
+            'admin-1',
+          );
+          expect(cleared).toBe(120);
+        },
+      });
+
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+      expect(txIngredientUpsert).toHaveBeenCalledTimes(1);
+      expect(txObj.inventoryAdjustment.create).toHaveBeenCalledTimes(1);
+      expect(txObj.inventoryLedgerEntry.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            ingredientId: 'ing-spinach',
+            deltaG: -120,
+          }),
+        }),
+      );
+      expect(txObj.inventoryStocktakePortion.updateMany).toHaveBeenCalledTimes(1);
+      expect(txObj.inventoryStocktakeLine.updateMany).toHaveBeenCalledTimes(1);
+
+      // 若事务内清理失败，异常会向外抛出，由 $transaction 触发整笔回滚
+      await expect(
+        repo.save(ingredient, undefined, {
+          afterSaveInTx: async () => {
+            throw new Error('simulated cleanup failure');
+          },
+        }),
+      ).rejects.toThrow('simulated cleanup failure');
+    });
   });
 
   describe('PurchasingService 备货提醒（方案B：现存 + 在途 < 安全库存）', () => {
@@ -297,6 +428,8 @@ describe('安全库存统一规则（标准原料校验 + 备货提醒）', () =
           ['inactive', 0],
           ['retail-only', 5],
         ]),
+        // 即使当日待买日采单里有很多牛肉，也不应算作安全库存在途或掩盖提醒
+        inTransit: new Map([['low', 500]]),
         replenishmentInTransit: new Map([
           ['covered', 40],
           ['partial-transit', 15],
@@ -328,6 +461,7 @@ describe('安全库存统一规则（标准原料校验 + 备货提醒）', () =
       expect(byId.has('retail-only')).toBe(true);
 
       expect(byId.get('low')?.stockStatus).toBe('NEEDS_REPLENISHMENT');
+      expect(byId.get('low')?.inTransitBaseQuantity).toBe(0);
       expect(byId.get('low')?.netShortageBaseQuantity).toBe(40);
 
       expect(byId.get('covered')?.stockStatus).toBe('SUFFICIENT');

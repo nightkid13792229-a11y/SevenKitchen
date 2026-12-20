@@ -322,6 +322,9 @@ export class IngredientService {
   async updateIngredient(
     id: string,
     dto: UpdateIngredientDto,
+    options?: {
+      onBecameUntrackedInTx?: (tx: any, ingredient: Ingredient) => Promise<void>;
+    },
   ): Promise<Ingredient> {
     const existing = await this.ingredientRepository.findById(id);
     if (!existing) {
@@ -483,11 +486,17 @@ export class IngredientService {
       nextInventoryTracked,
     );
 
-    // Update tag associations if provided
-    return this.ingredientRepository.save(
-      updated,
-      dto.tagIds !== undefined ? dto.tagIds : undefined,
-    );
+    const becameUntracked =
+      existing.inventoryTracked !== false && updated.inventoryTracked === false;
+    const tagIdsArg = dto.tagIds !== undefined ? dto.tagIds : undefined;
+
+    // Update tag associations if provided; 若本次由需入库切为无需入库，在同一事务内执行清零清理
+    if (becameUntracked && options?.onBecameUntrackedInTx) {
+      return this.ingredientRepository.save(updated, tagIdsArg, {
+        afterSaveInTx: (tx) => options.onBecameUntrackedInTx!(tx, updated),
+      });
+    }
+    return this.ingredientRepository.save(updated, tagIdsArg);
   }
 
   /**

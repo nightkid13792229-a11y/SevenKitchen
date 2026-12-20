@@ -791,22 +791,19 @@ export class AdminController {
     @CurrentUser() user?: RequestUser,
   ): Promise<ApiResponseDto<any>> {
     try {
-      const previous =
-        dto.inventoryTracked === false
-          ? await this.ingredientService.getIngredientById(id)
-          : null;
-      const ingredient = await this.ingredientService.updateIngredient(id, dto);
-      if (
-        previous &&
-        previous.inventoryTracked !== false &&
-        ingredient.inventoryTracked === false
-      ) {
-        await this.inventoryService.toggleIngredientInventoryTracked(
-          id,
-          { tracked: false },
-          user?.userId ?? null,
-        );
-      }
+      const ingredient = await this.ingredientService.updateIngredient(
+        id,
+        dto,
+        {
+          onBecameUntrackedInTx: async (tx, updated) => {
+            await this.inventoryService.clearNonStockedResidualInTx(
+              tx,
+              updated.id,
+              user?.userId ?? null,
+            );
+          },
+        },
+      );
       return ApiResponseDto.success(
         await this.buildIngredientDetailResponse(ingredient),
       );

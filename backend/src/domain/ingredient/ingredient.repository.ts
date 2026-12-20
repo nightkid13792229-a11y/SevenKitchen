@@ -11,7 +11,13 @@ export interface IngredientRepository {
   findByIds(ids: string[]): Promise<Ingredient[]>;
   findAll(): Promise<Ingredient[]>;
   findByType(type: IngredientType): Promise<Ingredient[]>;
-  save(ingredient: Ingredient, tagIds?: string[]): Promise<Ingredient>;
+  save(
+    ingredient: Ingredient,
+    tagIds?: string[],
+    options?: {
+      afterSaveInTx?: (tx: any) => Promise<void>;
+    },
+  ): Promise<Ingredient>;
   update(id: string, data: Partial<any>): Promise<Ingredient>;
   updatePrice(
     id: string,

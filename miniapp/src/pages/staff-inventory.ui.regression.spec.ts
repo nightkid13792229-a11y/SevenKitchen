@@ -68,6 +68,15 @@ describe('staff inventory stocktake entry (C5)', () => {
     expect(page).toContain('pendingConfirmLines');
   });
 
+  it('uses the versioned save queue and ignores no-op duplicate input events so confirms are never swallowed', () => {
+    expect(page).toContain('createStocktakeSaveQueue');
+    expect(page).toContain('saveQueue.markPortionDirty(portion.id, true)');
+    expect(page).toContain('saveQueue.markLineDirty(line.id, true)');
+    expect(page).toContain('if (nextValue === prevValue) return;');
+    expect(page).not.toContain('dirtyPortions.clear()');
+    expect(page).not.toContain('pendingConfirmPortions.clear()');
+  });
+
   it('supports admin retail toggle with inline missing-field sheet, close confirmation, and portion deletion', () => {
     expect(page).toContain('toggleIngredientRetailEnabled');
     expect(page).toContain('onToggleRetail');

@@ -683,6 +683,10 @@ import { onHide, onLoad, onUnload } from '@dcloudio/uni-app';
 import { getStoredUser } from '../../utils/account';
 import jcPrinter from './utils/jcing-printer';
 import {
+  createStocktakeSaveQueue,
+  type StocktakeSaveBatch,
+} from './utils/stocktake-save-queue';
+import {
   classifyLabelPrintError,
   describeLabelLoadError,
   describeLabelPrintFailure,
@@ -848,13 +852,12 @@ const retailFillSheet = ref<{
 });
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
-/** 只把改动过的点发上去，避免一次全量提交几百个明细点。 */
-const dirtyPortions = new Set<string>();
-const dirtyLines = new Set<string>();
-const pendingConfirmPortions = new Set<string>();
-const pendingConfirmLines = new Set<string>();
-/** 正在进行的保存；点“下一步”时先等它落地，避免核对到旧数据。 */
-let inFlight: Promise<boolean> | null = null;
+/** 只把改动过的点按项版本号发上去，避免自动保存和点「确认」互相覆盖。 */
+const saveQueue = createStocktakeSaveQueue();
+const dirtyPortions = saveQueue.dirtyPortions;
+const dirtyLines = saveQueue.dirtyLines;
+const pendingConfirmPortions = saveQueue.pendingConfirmPortions;
+const pendingConfirmLines = saveQueue.pendingConfirmLines;
 
 const isOpening = computed(() => stocktakeType.value === 'OPENING');
 
@@ -1125,10 +1128,7 @@ const hydrate = (draft: StocktakeDraftItem) => {
   confirmedPortions.value = nextConfirmedPortions;
   confirmedLines.value = nextConfirmedLines;
   confirmingIds.value = new Set<string>();
-  pendingConfirmPortions.clear();
-  pendingConfirmLines.clear();
-  dirtyPortions.clear();
-  dirtyLines.clear();
+  saveQueue.reset();
 };
 
 const bootstrap = async () => {
@@ -1187,37 +1187,41 @@ onUnload(() => {
   void flushSave();
 });
 
-const buildPortionPayload = () =>
-  lines.value.flatMap((line) =>
+const buildPortionPayload = (batch: StocktakeSaveBatch) => {
+  const idSet = new Set(batch.portionIds);
+  return lines.value.flatMap((line) =>
     (line.portions || [])
-      .filter((portion) => dirtyPortions.has(portion.id))
+      .filter((portion) => idSet.has(portion.id))
       .map((portion) => {
         const text = (values.value[portion.id] || '').trim();
         return {
           id: portion.id,
           countedQuantityG: text === '' ? null : Number(text),
           confirmed:
-            text !== '' && pendingConfirmPortions.has(portion.id)
+            text !== '' && batch.portionConfirmed.has(portion.id)
               ? true
               : false,
         };
       }),
   );
+};
 
-const buildLinePayload = () =>
-  lines.value
-    .filter((line) => (line.portions || []).length === 0 && dirtyLines.has(line.id))
+const buildLinePayload = (batch: StocktakeSaveBatch) => {
+  const idSet = new Set(batch.lineIds);
+  return lines.value
+    .filter((line) => (line.portions || []).length === 0 && idSet.has(line.id))
     .map((line) => {
       const text = (lineValues.value[line.id] || '').trim();
       return {
         ingredientId: line.ingredientId,
         countedQuantityG: text === '' ? null : Number(text),
         confirmed:
-          text !== '' && pendingConfirmLines.has(line.id)
+          text !== '' && batch.lineConfirmed.has(line.id)
             ? true
             : false,
       };
     });
+};
 
 const tooBigNumber = () =>
   Object.values(values.value).some(
@@ -1228,27 +1232,24 @@ const tooBigNumber = () =>
   );
 
 const saveNow = async (): Promise<boolean> => {
-  if (inFlight) {
-    await inFlight;
-  }
   if (!stocktakeId.value) return true;
-  if (dirtyPortions.size === 0 && dirtyLines.size === 0) return true;
   if (tooBigNumber()) {
     uni.showToast({ title: '数量只能填数字', icon: 'none' });
     return false;
   }
 
-  const task = (async () => {
+  return saveQueue.flush(async (batch) => {
+    if (!stocktakeId.value) return true;
+    if (tooBigNumber()) {
+      uni.showToast({ title: '数量只能填数字', icon: 'none' });
+      return false;
+    }
     saving.value = true;
     try {
       await saveStocktakeLines(stocktakeId.value, {
-        portions: buildPortionPayload(),
-        lines: buildLinePayload(),
+        portions: buildPortionPayload(batch),
+        lines: buildLinePayload(batch),
       });
-      dirtyPortions.clear();
-      dirtyLines.clear();
-      pendingConfirmPortions.clear();
-      pendingConfirmLines.clear();
       const now = new Date();
       savedAt.value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
       return true;
@@ -1260,12 +1261,8 @@ const saveNow = async (): Promise<boolean> => {
       return false;
     } finally {
       saving.value = false;
-      inFlight = null;
     }
-  })();
-
-  inFlight = task;
-  return task;
+  });
 };
 
 /** 输入停止 800ms 后自动保存（不是每次按键都发请求）。 */
@@ -1277,41 +1274,46 @@ const scheduleSave = () => {
   }, 800);
 };
 
-const flushSave = async () => {
+const flushSave = async (): Promise<boolean> => {
   if (saveTimer) {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
-  if (stocktakeId.value) await saveNow();
+  if (!stocktakeId.value) return true;
+  return saveNow();
 };
 
 const onPortionInput = (portion: InventoryStocktakePortion, event: any) => {
+  const nextValue = String(event?.detail?.value ?? '');
+  const prevValue = values.value[portion.id] ?? '';
+  if (nextValue === prevValue) return;
   values.value = {
     ...values.value,
-    [portion.id]: event?.detail?.value ?? '',
+    [portion.id]: nextValue,
   };
   if (confirmedPortions.value.has(portion.id)) {
     const nextConfirmed = new Set(confirmedPortions.value);
     nextConfirmed.delete(portion.id);
     confirmedPortions.value = nextConfirmed;
   }
-  pendingConfirmPortions.delete(portion.id);
-  dirtyPortions.add(portion.id);
+  saveQueue.markPortionDirty(portion.id, false);
   scheduleSave();
 };
 
 const onLineInput = (line: DraftLine, event: any) => {
+  const nextValue = String(event?.detail?.value ?? '');
+  const prevValue = lineValues.value[line.id] ?? '';
+  if (nextValue === prevValue) return;
   lineValues.value = {
     ...lineValues.value,
-    [line.id]: event?.detail?.value ?? '',
+    [line.id]: nextValue,
   };
   if (confirmedLines.value.has(line.id)) {
     const nextConfirmed = new Set(confirmedLines.value);
     nextConfirmed.delete(line.id);
     confirmedLines.value = nextConfirmed;
   }
-  pendingConfirmLines.delete(line.id);
-  dirtyLines.add(line.id);
+  saveQueue.markLineDirty(line.id, false);
   scheduleSave();
 };
 
@@ -1338,11 +1340,14 @@ const confirmPortion = async (portion: InventoryStocktakePortion) => {
   nextBusy.add(portion.id);
   confirmingIds.value = nextBusy;
   try {
-    pendingConfirmPortions.add(portion.id);
-    dirtyPortions.add(portion.id);
-    await flushSave();
-    if (dirtyPortions.has(portion.id)) {
-      pendingConfirmPortions.delete(portion.id);
+    const confirmVersion = saveQueue.markPortionDirty(portion.id, true);
+    const saved = await flushSave();
+    if (
+      !saved ||
+      dirtyPortions.has(portion.id) ||
+      saveQueue.getPortionVersion(portion.id) !== confirmVersion
+    ) {
+      saveQueue.cancelPortionConfirm(portion.id, confirmVersion);
       return;
     }
     const nextConfirmed = new Set(confirmedPortions.value);
@@ -1373,11 +1378,14 @@ const confirmLine = async (line: DraftLine) => {
   nextBusy.add(line.id);
   confirmingIds.value = nextBusy;
   try {
-    pendingConfirmLines.add(line.id);
-    dirtyLines.add(line.id);
-    await flushSave();
-    if (dirtyLines.has(line.id)) {
-      pendingConfirmLines.delete(line.id);
+    const confirmVersion = saveQueue.markLineDirty(line.id, true);
+    const saved = await flushSave();
+    if (
+      !saved ||
+      dirtyLines.has(line.id) ||
+      saveQueue.getLineVersion(line.id) !== confirmVersion
+    ) {
+      saveQueue.cancelLineConfirm(line.id, confirmVersion);
       return;
     }
     const nextConfirmed = new Set(confirmedLines.value);
@@ -1441,8 +1449,7 @@ const removePortion = async (
   nextBusy.add(portion.id);
   removingIds.value = nextBusy;
   try {
-    dirtyPortions.delete(portion.id);
-    pendingConfirmPortions.delete(portion.id);
+    saveQueue.forgetPortion(portion.id);
     await flushSave();
     const draft = await saveStocktakeLines(stocktakeId.value, {
       portions: [{ id: portion.id, remove: true }],
@@ -1599,8 +1606,7 @@ const onToggleInventoryTracked = async (line: DraftLine) => {
         for (const portion of line.portions || []) {
           nextValues[portion.id] = '';
           nextConfirmedPortions.delete(portion.id);
-          dirtyPortions.delete(portion.id);
-          pendingConfirmPortions.delete(portion.id);
+          saveQueue.forgetPortion(portion.id);
         }
         values.value = nextValues;
         confirmedPortions.value = nextConfirmedPortions;
@@ -1610,8 +1616,7 @@ const onToggleInventoryTracked = async (line: DraftLine) => {
         const nextConfirmedLines = new Set(confirmedLines.value);
         nextConfirmedLines.delete(line.id);
         confirmedLines.value = nextConfirmedLines;
-        dirtyLines.delete(line.id);
-        pendingConfirmLines.delete(line.id);
+        saveQueue.forgetLine(line.id);
 
         if (Math.abs(result.clearedStockG) > 0.0001) {
           uni.showToast({
@@ -2067,7 +2072,7 @@ const onNext = async () => {
     if (!confirmed) return;
   }
 
-  const saved = await saveNow();
+  const saved = await flushSave();
   if (!saved) {
     uni.showToast({ title: '没保存上，检查网络后重试', icon: 'none' });
     return;

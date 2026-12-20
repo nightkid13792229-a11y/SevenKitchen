@@ -87,6 +87,14 @@ export interface OrderCenterTodoCounts {
     aftersale: number;
     needsRefundReview: number;
   };
+  foodRegular?: {
+    todayReadyToShip: number;
+    aftersale: number;
+  };
+  tasting?: {
+    todayReadyToShip: number;
+    aftersale: number;
+  };
   custom: {
     paid: number;
     making: number;
@@ -2094,6 +2102,7 @@ export class OrderCenterService {
       foodProducing,
       foodToShip,
       foodAftersale,
+      foodTastingAftersale,
       foodNeedsRefundReview,
       foodUrgent,
       customPaid,
@@ -2128,6 +2137,9 @@ export class OrderCenterService {
       }),
       this.prisma.order.count({
         where: { ...foodInternal, status: 'AFTERSALE' },
+      }),
+      this.prisma.order.count({
+        where: { ...foodInternal, status: 'AFTERSALE', type: 'TASTING_PACK' },
       }),
       this.prisma.order.count({
         where: {
@@ -2213,11 +2225,19 @@ export class OrderCenterService {
 
     const customUrgent = customOverdue + customSoon;
     const customTodo = customPaid + customMaking;
-    const { foodTodayReady, suppTodayReady } =
-      await this.computeTodayReadyCounts(foodInternal, suppInternal, {
-        wantFood: ctx.wantTodayFood !== false,
-        wantSupp: ctx.wantTodaySupp !== false,
-      });
+    const {
+      foodTodayReady,
+      foodRegularTodayReady,
+      tastingTodayReady,
+      suppTodayReady,
+    } = await this.computeTodayReadyCounts(foodInternal, suppInternal, {
+      wantFood: ctx.wantTodayFood !== false,
+      wantSupp: ctx.wantTodaySupp !== false,
+    });
+    const foodRegularAftersale = Math.max(
+      0,
+      foodAftersale - foodTastingAftersale,
+    );
 
     return {
       all: {
@@ -2242,6 +2262,14 @@ export class OrderCenterService {
         todayReadyToShip: foodTodayReady,
         aftersale: foodAftersale,
         needsRefundReview: foodNeedsRefundReview,
+      },
+      foodRegular: {
+        todayReadyToShip: foodRegularTodayReady,
+        aftersale: foodRegularAftersale,
+      },
+      tasting: {
+        todayReadyToShip: tastingTodayReady,
+        aftersale: foodTastingAftersale,
       },
       custom: {
         paid: customPaid,
@@ -2268,14 +2296,24 @@ export class OrderCenterService {
       wantFood: true,
       wantSupp: true,
     },
-  ): Promise<{ foodTodayReady: number; suppTodayReady: number }> {
+  ): Promise<{
+    foodTodayReady: number;
+    foodRegularTodayReady: number;
+    tastingTodayReady: number;
+    suppTodayReady: number;
+  }> {
     const orderFindMany = this.prisma.order?.findMany;
     const suppFindMany = this.prisma.supplementOrder?.findMany;
     if (
       (!opts.wantFood || typeof orderFindMany !== 'function') &&
       (!opts.wantSupp || typeof suppFindMany !== 'function')
     ) {
-      return { foodTodayReady: 0, suppTodayReady: 0 };
+      return {
+        foodTodayReady: 0,
+        foodRegularTodayReady: 0,
+        tastingTodayReady: 0,
+        suppTodayReady: 0,
+      };
     }
     const now = new Date();
     const [candFood, candSupp, cutoffTime] = await Promise.all([
@@ -2339,6 +2377,8 @@ export class OrderCenterService {
     ]);
 
     let foodTodayReady = 0;
+    let foodRegularTodayReady = 0;
+    let tastingTodayReady = 0;
     for (const row of candFood as any[]) {
       const ref = this.resolveRefundState(
         Number(row.amountTotal ?? 0),
@@ -2362,7 +2402,14 @@ export class OrderCenterService {
         },
         now,
       );
-      if (res.shippingReadiness === 'READY_TODAY') foodTodayReady += 1;
+      if (res.shippingReadiness === 'READY_TODAY') {
+        foodTodayReady += 1;
+        if (row.type === 'TASTING_PACK') {
+          tastingTodayReady += 1;
+        } else {
+          foodRegularTodayReady += 1;
+        }
+      }
     }
 
     let suppTodayReady = 0;
@@ -2398,7 +2445,12 @@ export class OrderCenterService {
       if (res.shippingReadiness === 'READY_TODAY') suppTodayReady += 1;
     }
 
-    return { foodTodayReady, suppTodayReady };
+    return {
+      foodTodayReady,
+      foodRegularTodayReady,
+      tastingTodayReady,
+      suppTodayReady,
+    };
   }
 
   private async computeSummary(

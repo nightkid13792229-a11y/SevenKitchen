@@ -316,4 +316,53 @@ describe('OrderCenterService (2026-12-09 overhaul)', () => {
       expect.arrayContaining([{ isSelfUse: false }]),
     );
   });
+
+  it('todoCounts 拆分 foodRegular 与 tasting 的今日可发与售后计数', async () => {
+    const prisma = createMockPrisma();
+    prisma.order.count.mockImplementation(async (args?: any) => {
+      const w = args?.where ?? {};
+      if (w.status === 'AFTERSALE' && w.type === 'TASTING_PACK') return 2;
+      if (w.status === 'AFTERSALE') return 5;
+      return 0;
+    });
+    // First findMany = activeFoodRows (empty), second findMany = computeTodayReadyCounts candFood
+    prisma.order.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          id: 'reg-ready-1',
+          type: 'REGULAR',
+          status: 'FREEZING',
+          amountTotal: 320,
+          isSelfUse: false,
+          noShippingRequired: false,
+          aftersaleType: null,
+          targetProductionDate: new Date('2026-12-18'),
+          promisedShippingDate: null,
+          freezingSince: new Date('2026-12-19T10:00:00Z'),
+        },
+        {
+          id: 'tasting-ready-1',
+          type: 'TASTING_PACK',
+          status: 'PAID',
+          amountTotal: 89,
+          isSelfUse: false,
+          noShippingRequired: false,
+          aftersaleType: null,
+          targetProductionDate: null,
+          promisedShippingDate: null,
+          freezingSince: null,
+        },
+      ]);
+
+    const service = new OrderCenterService(prisma as any);
+    const res = await service.list({ type: 'FOOD' }, { role: 'ADMIN' });
+
+    expect(res.todoCounts.food.aftersale).toBe(5);
+    expect(res.todoCounts.foodRegular?.aftersale).toBe(3);
+    expect(res.todoCounts.tasting?.aftersale).toBe(2);
+    expect(res.todoCounts.food.todayReadyToShip).toBe(2);
+    expect(res.todoCounts.foodRegular?.todayReadyToShip).toBe(1);
+    expect(res.todoCounts.tasting?.todayReadyToShip).toBe(1);
+  });
 });

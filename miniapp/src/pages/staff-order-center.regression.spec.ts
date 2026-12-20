@@ -466,3 +466,33 @@ describe('staff order center · 退款一眼可见', () => {
     expect(orderCenter).toContain('内部自用 ¥0.00')
   })
 })
+
+describe('staff order center · 筛选区两层精简与卡片单行时间条（2026-12-21）', () => {
+  it('第 1 层五项并列（全部/鲜食/试吃装/定制/补剂），不再单独占一行鲜食子筛选或自用单行', () => {
+    expect(orderCenter).toContain("label: '试吃装'")
+    expect(orderCenter).toContain('PRIMARY_TABS')
+    expect(orderCenter).not.toContain('class="food-subtype-row"')
+    expect(orderCenter).not.toContain('class="self-use-scope-row"')
+  })
+
+  it('低频单据归属收进底部筛选抽屉，选中后在工具条可一键清除', () => {
+    expect(orderCenter).toContain('filterDrawerVisible')
+    expect(orderCenter).toContain('class="drawer-sheet"')
+    expect(orderCenter).toContain('class="active-scope-chip"')
+  })
+
+  it('今日可发与售后按钮展示后端 todoCounts 实时单数小数字', () => {
+    expect(orderCenter).toContain('res.data?.todoCounts')
+    expect(orderCenter).toContain('readyTodayCount')
+    expect(orderCenter).toContain('aftersaleCount')
+    expect(orderCenter).toContain('class="quick-count"')
+  })
+
+  it('卡片上「下单时间」「预计发货」「今日可发/发货状态标签」合并到同一行', () => {
+    const scheduleBlock =
+      orderCenter.match(/<view class="schedule-row">[\s\S]*?<\/view>\s*\n\s*<!-- 入口/)?.[0] || ''
+    expect(scheduleBlock).toContain('class="time-label"')
+    expect(scheduleBlock).toContain('expectedShippingDate')
+    expect(scheduleBlock).toContain('shippingBadgeFor(item)')
+  })
+})

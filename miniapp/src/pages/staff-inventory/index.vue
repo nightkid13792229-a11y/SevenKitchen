@@ -14,7 +14,7 @@
       @tap="goReplenishPage"
     >
       <text class="warning-text">
-        {{ summary.needsReplenishment + summary.lowStock }} 项该补货
+        备货提醒：{{ summary.needsReplenishment + summary.lowStock }} 项低于安全库存
       </text>
       <text class="arrow">›</text>
     </view>
@@ -69,7 +69,10 @@
         <view class="card-main">
           <text class="big">{{ fmt(item.currentStock) }}</text>
           <text class="unit">{{ item.stockUnitLabel }}</text>
-          <view v-if="hasStockHint(item)" class="suggest">
+          <view v-if="hasStockHint(item) || hasSafetyStock(item)" class="suggest">
+            <text v-if="hasSafetyStock(item)" class="safety-line">
+              安全库存 {{ fmt(item.safetyStock) }}{{ item.stockUnitLabel }}
+            </text>
             <text v-if="totalInTransit(item) > 0">
               在途 {{ fmt(totalInTransit(item)) }}{{ item.stockUnitLabel }}
             </text>
@@ -245,6 +248,9 @@ const shortageCost = (item: InventoryHomeItem) =>
 
 const hasStockHint = (item: InventoryHomeItem) =>
   totalInTransit(item) > 0 || shortageBase(item) > 0;
+
+const hasSafetyStock = (item: InventoryHomeItem) =>
+  item.safetyStock !== null && item.safetyStock !== undefined;
 
 const fmt = (value: number | null | undefined) => {
   if (value === null || value === undefined) return '0';
@@ -516,6 +522,9 @@ const goStocktake = () => {
 }
 .suggest-cost {
   color: #7a8a80;
+}
+.safety-line {
+  color: #5f6f64;
 }
 .last {
   display: flex;

@@ -101,26 +101,6 @@ export class Ingredient {
       );
     }
 
-    if (
-      this.safetyStock !== null &&
-      this.reorderPoint !== null &&
-      this.reorderPoint < this.safetyStock
-    ) {
-      throw new ValidationError(
-        `reorder_point must be greater than or equal to safety_stock, got: ${this.reorderPoint} < ${this.safetyStock}`,
-      );
-    }
-
-    if (
-      this.reorderPoint !== null &&
-      this.targetStock !== null &&
-      this.targetStock < this.reorderPoint
-    ) {
-      throw new ValidationError(
-        `target_stock must be greater than or equal to reorder_point, got: ${this.targetStock} < ${this.reorderPoint}`,
-      );
-    }
-
     // Validate type-specific properties
     if (this.type === IngredientType.FOOD) {
       const foodProps = this.properties as FoodProperties;

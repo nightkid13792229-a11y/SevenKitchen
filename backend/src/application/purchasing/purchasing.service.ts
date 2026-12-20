@@ -182,6 +182,8 @@ export interface StockReplenishmentInsight {
   name: string;
   type: 'FOOD' | 'SUPPLEMENT' | 'PACKAGING';
   procurementStrategy: IngredientProcurementStrategy;
+  procurementEnabled: boolean;
+  inventoryTracked: boolean;
   baseUnit: BaseUnit;
   stockUnitLabel: string;
   purchaseUnit: string;
@@ -754,12 +756,9 @@ export class PurchasingService {
         null,
       currentPricePerPurchaseUnit,
       effectivePricePerPurchaseUnit,
-      safetyStock:
-        procurementSku?.safetyStock ?? ingredient?.safetyStock ?? null,
-      reorderPoint:
-        procurementSku?.reorderPoint ?? ingredient?.reorderPoint ?? null,
-      targetStock:
-        procurementSku?.targetStock ?? ingredient?.targetStock ?? null,
+      safetyStock: ingredient?.safetyStock ?? null,
+      reorderPoint: null,
+      targetStock: null,
     };
   }
 
@@ -1227,36 +1226,26 @@ export class PurchasingService {
   private getStockLevelStatus(params: {
     currentStock: number;
     safetyStock?: number | null;
+    inTransitBaseQuantity?: number;
     reorderPoint?: number | null;
     targetStock?: number | null;
   }): StockLevelStatus {
-    const { currentStock, safetyStock, reorderPoint, targetStock } = params;
+    const { currentStock, safetyStock, inTransitBaseQuantity = 0 } = params;
 
-    if (
-      reorderPoint !== null &&
-      reorderPoint !== undefined &&
-      currentStock < reorderPoint
-    ) {
+    if (safetyStock === null || safetyStock === undefined) {
+      return 'NO_POLICY';
+    }
+
+    // 2026-12-21：只保留「安全库存」单一阈值，且按「现存 + 在途 < 安全库存」判定备货提醒
+    const effectiveStock = this.roundNumber(
+      currentStock + Math.max(Number(inTransitBaseQuantity || 0), 0),
+      3,
+    );
+    if (effectiveStock < safetyStock) {
       return 'NEEDS_REPLENISHMENT';
     }
 
-    if (
-      safetyStock !== null &&
-      safetyStock !== undefined &&
-      currentStock < safetyStock
-    ) {
-      return 'LOW_STOCK';
-    }
-
-    if (
-      (safetyStock !== null && safetyStock !== undefined) ||
-      (reorderPoint !== null && reorderPoint !== undefined) ||
-      (targetStock !== null && targetStock !== undefined)
-    ) {
-      return 'SUFFICIENT';
-    }
-
-    return 'NO_POLICY';
+    return 'SUFFICIENT';
   }
 
   private normalizeMeasurementUnit(unit?: string | null): string {
@@ -2045,6 +2034,8 @@ export class PurchasingService {
     onlyNeedsReplenishment?: boolean;
     includeDaily?: boolean;
     includeUntracked?: boolean;
+    /** 是否包含未开启用于采购/生产且非补剂商城在售的原料（默认不包含） */
+    includeInactive?: boolean;
     /** 预取好的余额（员工端首页一次 groupBy），传了就不再逐个原料查 */
     balances?: Map<string, number>;
   }): Promise<StockReplenishmentInsight[]> {
@@ -2056,6 +2047,13 @@ export class PurchasingService {
       ingredients.map((ingredient) => ingredient.id),
     );
     const filteredIngredients = ingredients
+      .filter(
+        (ingredient) =>
+          params?.includeInactive === true ||
+          ingredient.procurementEnabled === true ||
+          (ingredient.type === 'SUPPLEMENT' &&
+            ingredient.supplementRetailEnabled === true),
+      )
       .filter(
         (ingredient) =>
           params?.includeUntracked === true ||
@@ -2164,17 +2162,20 @@ export class PurchasingService {
           baseRatio > 0
             ? this.roundNumber(availableBaseQuantity / baseRatio, 3)
             : 0;
+        const inTransitBaseQuantity = this.roundNumber(
+          inTransitMap.get(ingredient.id) ?? 0,
+          3,
+        );
+        const totalInTransitBaseQuantity = this.roundNumber(
+          replenishmentInTransitBaseQuantity + inTransitBaseQuantity,
+          3,
+        );
         const stockStatus = this.getStockLevelStatus({
           currentStock,
           safetyStock: profile.safetyStock,
-          reorderPoint: profile.reorderPoint,
-          targetStock: profile.targetStock,
+          inTransitBaseQuantity: totalInTransitBaseQuantity,
         });
-        const targetBaseQuantity =
-          profile.targetStock ??
-          profile.reorderPoint ??
-          profile.safetyStock ??
-          null;
+        const targetBaseQuantity = profile.safetyStock ?? null;
         const suggestedBaseQuantity =
           stockStatus === 'NEEDS_REPLENISHMENT' && targetBaseQuantity !== null
             ? this.roundNumber(
@@ -2189,14 +2190,17 @@ export class PurchasingService {
                 3,
               )
             : 0;
-        const inTransitBaseQuantity = this.roundNumber(
-          inTransitMap.get(ingredient.id) ?? 0,
-          3,
-        );
-        const netShortageBaseQuantity = this.roundNumber(
-          Math.max(suggestedBaseQuantity - inTransitBaseQuantity, 0),
-          3,
-        );
+        const netShortageBaseQuantity =
+          stockStatus === 'NEEDS_REPLENISHMENT' && targetBaseQuantity !== null
+            ? this.roundNumber(
+                Math.max(
+                  targetBaseQuantity -
+                    (currentStock + totalInTransitBaseQuantity),
+                  0,
+                ),
+                3,
+              )
+            : 0;
         const inTransitQuantity =
           profile.purchaseToBaseRatio > 0
             ? this.roundNumber(
@@ -2226,6 +2230,8 @@ export class PurchasingService {
           name: ingredient.name,
           type: ingredient.type,
           procurementStrategy: ingredient.procurementStrategy,
+          procurementEnabled: Boolean(ingredient.procurementEnabled),
+          inventoryTracked: ingredient.inventoryTracked !== false,
           baseUnit: ingredient.baseUnit,
           stockUnitLabel:
             ingredient.unitDisplayLabel || resolveBaseUnitLabel(ingredient.baseUnit),

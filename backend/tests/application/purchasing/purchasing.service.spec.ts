@@ -108,15 +108,17 @@ describe('PurchasingService procurement sku separation', () => {
       id: 'ingredient-chicken',
       name: '鸡胸',
       type: 'FOOD',
+      procurementEnabled: true,
+      inventoryTracked: true,
       procurementStrategy: 'STOCK_REPLENISHMENT',
       baseUnit: 'G',
       unitDisplayLabel: 'g',
       purchaseUnit: 'kg',
       purchaseToBaseRatio: 1000,
       currentPricePerPurchaseUnit: 40,
-      safetyStock: 500,
-      reorderPoint: 800,
-      targetStock: 2000,
+      safetyStock: 2000,
+      reorderPoint: null,
+      targetStock: null,
       ...overrides,
     };
   }
@@ -340,7 +342,7 @@ describe('PurchasingService procurement sku separation', () => {
 
   it('counts replenishment in-transit in available stock and suggests less', async () => {
     const service = await createPurchasingServiceForStockSearch({
-      ingredients: [stockIngredient({ targetStock: 2000 })],
+      ingredients: [stockIngredient({ safetyStock: 2000 })],
       searchGovernance: {
         expandQuery: jest.fn().mockResolvedValue([]),
         recordSearchEvent: jest.fn().mockResolvedValue({ id: 'query-log-1' }),

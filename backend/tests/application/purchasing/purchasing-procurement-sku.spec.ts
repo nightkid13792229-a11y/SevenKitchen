@@ -33,17 +33,18 @@ describe('PurchasingService stock replenishment procurement sku flow', () => {
     name: '猪里脊',
     type: 'FOOD',
     procurementStrategy: IngredientProcurementStrategy.STOCK_REPLENISHMENT,
+    procurementEnabled: true,
+    inventoryTracked: true,
     baseUnit: 'G',
     unitDisplayLabel: '克',
     purchaseUnit: '袋',
     purchaseToBaseRatio: 1,
     currentPricePerPurchaseUnit: 40,
-    currentPricePerPurchaseUnit: null,
     purchaseChannel: '旧渠道',
     productModel: '旧规格',
-    safetyStock: 5,
-    reorderPoint: 8,
-    targetStock: 10,
+    safetyStock: 30,
+    reorderPoint: null,
+    targetStock: null,
   };
 
   const higherCostDefaultProcurementSku = {

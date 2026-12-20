@@ -19,6 +19,37 @@ import type { NutritionProfile, SupplementProperties } from '../../domain/ingred
 
 export const INGREDIENT_REPOSITORY = Symbol('INGREDIENT_REPOSITORY');
 
+/**
+ * 该原料是否进入日常库存/备货体系：
+ * 开启「用于采购/生产」，或属于「补剂商城在售」。
+ */
+export function isIngredientInventoryActive(params: {
+  type: IngredientType | string;
+  procurementEnabled?: boolean | null;
+  supplementRetailEnabled?: boolean | null;
+}): boolean {
+  return Boolean(
+    params.procurementEnabled ||
+      (params.type === IngredientType.SUPPLEMENT &&
+        params.supplementRetailEnabled),
+  );
+}
+
+/**
+ * 该原料是否必须填写安全库存（允许填 0，不能为空）：
+ * 仅「用于采购/生产（或补剂商城在售）」且「需要入库」的原料必填。
+ */
+export function requiresIngredientSafetyStock(params: {
+  type: IngredientType | string;
+  procurementEnabled?: boolean | null;
+  supplementRetailEnabled?: boolean | null;
+  inventoryTracked?: boolean | null;
+}): boolean {
+  return (
+    params.inventoryTracked !== false && isIngredientInventoryActive(params)
+  );
+}
+
 export interface CreateIngredientDto {
   name: string;
   type: IngredientType;
@@ -241,6 +272,16 @@ export class IngredientService {
     const purchaseToBaseRatio = dto.purchaseToBaseRatio ?? 1;
     this.assertFoodPurchaseRatioInvariant(dto.type, purchaseToBaseRatio);
     const currentPricePerPurchaseUnit = dto.currentPricePerPurchaseUnit ?? 0;
+    const procurementEnabled = dto.procurementEnabled ?? false;
+    const inventoryTracked = dto.inventoryTracked ?? true;
+    const normalizedSafetyStock = this.resolveSafetyStockForPersistence({
+      type: dto.type,
+      procurementEnabled,
+      supplementRetailEnabled: false,
+      inventoryTracked,
+      safetyStock: dto.safetyStock ?? null,
+      enforceRequired: true,
+    });
 
     const ingredient = new Ingredient(
       crypto.randomUUID(),
@@ -248,7 +289,7 @@ export class IngredientService {
       dto.type,
       dto.procurementStrategy ?? IngredientProcurementStrategy.DAILY_PURCHASE,
       dto.diyEnabled ?? false,
-      dto.procurementEnabled ?? false,
+      procurementEnabled,
       dto.brand ?? null,
       dto.productModel ?? null,
       dto.purchaseChannel ?? null,
@@ -262,14 +303,14 @@ export class IngredientService {
       currentPricePerPurchaseUnit,
       dto.weightG ?? null,
       dto.maxCapacityG ?? null,
-      dto.safetyStock ?? null,
-      dto.reorderPoint ?? null,
-      dto.targetStock ?? null,
+      normalizedSafetyStock,
+      null,
+      null,
       normalizedProperties,
       normalizedProfile,
       false,
       null,
-      dto.inventoryTracked ?? true,
+      inventoryTracked,
     );
 
     return this.ingredientRepository.save(ingredient, dto.tagIds);
@@ -381,6 +422,32 @@ export class IngredientService {
       nextPrice: nextCurrentPricePerPurchaseUnit,
     });
 
+    const nextProcurementEnabled =
+      dto.procurementEnabled !== undefined
+        ? dto.procurementEnabled
+        : existing.procurementEnabled;
+    const nextInventoryTracked =
+      dto.inventoryTracked !== undefined
+        ? dto.inventoryTracked
+        : existing.inventoryTracked;
+    const rawNextSafetyStock =
+      dto.safetyStock !== undefined ? dto.safetyStock : existing.safetyStock;
+    // 仅当本次请求来自标准原料表单或直接变更库存/采购/安全库存字段时校验必填，
+    // 避免营养数据编辑、补剂图片上传等局部更新被历史未补填安全库存阻断。
+    const shouldEnforceSafetyStock =
+      dto.name !== undefined ||
+      dto.procurementEnabled !== undefined ||
+      dto.inventoryTracked !== undefined ||
+      dto.safetyStock !== undefined;
+    const nextSafetyStock = this.resolveSafetyStockForPersistence({
+      type: nextType,
+      procurementEnabled: nextProcurementEnabled,
+      supplementRetailEnabled: existing.supplementRetailEnabled,
+      inventoryTracked: nextInventoryTracked,
+      safetyStock: rawNextSafetyStock,
+      enforceRequired: shouldEnforceSafetyStock,
+    });
+
     const updated = new Ingredient(
       existing.id,
       dto.name !== undefined ? dto.name : existing.name,
@@ -389,9 +456,7 @@ export class IngredientService {
         ? dto.procurementStrategy
         : existing.procurementStrategy,
       dto.diyEnabled !== undefined ? dto.diyEnabled : existing.diyEnabled,
-      dto.procurementEnabled !== undefined
-        ? dto.procurementEnabled
-        : existing.procurementEnabled,
+      nextProcurementEnabled,
       dto.brand !== undefined ? dto.brand : existing.brand,
       dto.productModel !== undefined
         ? dto.productModel
@@ -408,18 +473,14 @@ export class IngredientService {
       nextEffectivePricePerPurchaseUnit,
       dto.weightG !== undefined ? dto.weightG : existing.weightG,
       dto.maxCapacityG !== undefined ? dto.maxCapacityG : existing.maxCapacityG,
-      dto.safetyStock !== undefined ? dto.safetyStock : existing.safetyStock,
-      dto.reorderPoint !== undefined
-        ? dto.reorderPoint
-        : existing.reorderPoint,
-      dto.targetStock !== undefined ? dto.targetStock : existing.targetStock,
+      nextSafetyStock,
+      null,
+      null,
       nextProperties,
       nextNutritionProfile,
       existing.supplementRetailEnabled,
       existing.initialPricePerPurchaseUnit,
-      dto.inventoryTracked !== undefined
-        ? dto.inventoryTracked
-        : existing.inventoryTracked,
+      nextInventoryTracked,
     );
 
     // Update tag associations if provided
@@ -692,6 +753,51 @@ export class IngredientService {
         });
       }
     });
+  }
+
+  /**
+   * 统一校验与标准化标准原料的安全库存（2026-12-21）：
+   * - 无需入库（inventoryTracked=false）：免填，落库置空；
+   * - 未用于采购/生产且非补剂商城在售：免填，允许留空或保留已填值（>= 0）；
+   * - 需要入库且用于采购/生产（或补剂商城在售）：必填，允许填 0。
+   */
+  private resolveSafetyStockForPersistence(params: {
+    type: IngredientType;
+    procurementEnabled: boolean;
+    supplementRetailEnabled: boolean;
+    inventoryTracked: boolean;
+    safetyStock?: number | null;
+    enforceRequired: boolean;
+  }): number | null {
+    if (!params.inventoryTracked) {
+      return null;
+    }
+
+    const hasValue =
+      params.safetyStock !== null && params.safetyStock !== undefined;
+    if (hasValue) {
+      const numeric = Number(params.safetyStock);
+      if (!Number.isFinite(numeric) || numeric < 0) {
+        throw new BadRequestException('安全库存必须为大于或等于 0 的数字');
+      }
+      return numeric;
+    }
+
+    if (
+      params.enforceRequired &&
+      requiresIngredientSafetyStock({
+        type: params.type,
+        procurementEnabled: params.procurementEnabled,
+        supplementRetailEnabled: params.supplementRetailEnabled,
+        inventoryTracked: params.inventoryTracked,
+      })
+    ) {
+      throw new BadRequestException(
+        '需要入库的原料必须填写安全库存（可填 0）',
+      );
+    }
+
+    return null;
   }
 }
 

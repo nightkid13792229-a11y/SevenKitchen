@@ -692,38 +692,48 @@
           固定资产：重复使用，不计入单笔成本（如保温箱、密封盒）
         </div>
       </el-form-item>
+    </template>
 
-      <el-form-item v-if="showPackagingStockPolicyFields" label="安全库存">
+    <!-- 库存与安全库存设置（食材 / 补剂 / 包材统一收口到标准原料） -->
+    <template v-if="showStockPolicySection">
+      <div class="section-title">库存设置</div>
+
+      <el-form-item label="是否需要入库">
+        <el-switch
+          v-model="formData.inventoryTracked"
+          active-text="需要入库"
+          inactive-text="无需入库"
+        />
+        <span class="hint-text">
+          开启后纳入库存入库、盘点与备货提醒；关闭表示当日采买用不完即弃、无需入库（保存后如有残留库存会自动清零）
+        </span>
+      </el-form-item>
+
+      <el-form-item
+        v-if="formData.inventoryTracked !== false"
+        label="安全库存"
+        prop="safetyStock"
+        required
+      >
         <el-input-number
           v-model="formData.safetyStock"
           :min="0"
           :precision="2"
-          :step="0.1"
+          :step="1"
           controls-position="right"
-          style="width: 180px"
+          placeholder="请输入安全库存（可填 0）"
+          style="width: 200px"
         />
+        <span class="unit-label">{{ stockUnitDisplayLabel }}</span>
+        <span class="hint-text">
+          必填（允许填 0）；按基准单位填写，现存 + 在途低于此值时在小程序库存首页触发备货提醒
+        </span>
       </el-form-item>
 
-      <el-form-item v-if="showPackagingStockPolicyFields" label="补货点">
-        <el-input-number
-          v-model="formData.reorderPoint"
-          :min="0"
-          :precision="2"
-          :step="0.1"
-          controls-position="right"
-          style="width: 180px"
-        />
-      </el-form-item>
-
-      <el-form-item v-if="showPackagingStockPolicyFields" label="目标库存">
-        <el-input-number
-          v-model="formData.targetStock"
-          :min="0"
-          :precision="2"
-          :step="0.1"
-          controls-position="right"
-          style="width: 180px"
-        />
+      <el-form-item v-else label="安全库存">
+        <span class="hint-text">
+          已设为无需入库，免填安全库存，且不出现在小程序库存管理首页与备货提醒中。
+        </span>
       </el-form-item>
     </template>
 
@@ -1274,35 +1284,6 @@
           >按采购单位填写；没有就填 0 或留空。之后入库、领用会继续累加</span
         >
       </el-form-item>
-      <template v-if="procurementEditingId">
-      <el-form-item label="安全库存">
-        <el-input-number
-          v-model="procurementForm.safetyStock"
-          :min="0"
-          :precision="2"
-          :step="0.1"
-          style="width: 180px"
-        />
-      </el-form-item>
-      <el-form-item label="补货点">
-        <el-input-number
-          v-model="procurementForm.reorderPoint"
-          :min="0"
-          :precision="2"
-          :step="0.1"
-          style="width: 180px"
-        />
-      </el-form-item>
-      <el-form-item label="目标库存">
-        <el-input-number
-          v-model="procurementForm.targetStock"
-          :min="0"
-          :precision="2"
-          :step="0.1"
-          style="width: 180px"
-        />
-      </el-form-item>
-      </template>
       <el-form-item label="启用状态">
         <el-switch v-model="procurementForm.isActive" />
       </el-form-item>
@@ -1450,7 +1431,8 @@ import {
   getDefaultProcurementStrategyForType,
   getIngredientTypeCapabilities,
   shouldLoadChildSkuData,
-  shouldShowPackagingStockPolicyFields as resolvePackagingStockPolicyVisibility,
+  isIngredientInventoryActive,
+  requiresIngredientSafetyStock,
   shouldShowSupplementPurchaseFields as resolveSupplementPurchaseFieldsVisibility,
   shouldShowSupplementPurchaseLinkField as resolveSupplementPurchaseLinkVisibility,
 } from '@/utils/ingredientTypeCapabilities'
@@ -1651,6 +1633,8 @@ const formData = reactive<IngredientForm>({
   purchaseChannel: props.ingredient?.purchaseChannel || '',
   diyEnabled: props.ingredient?.diyEnabled ?? false,
   procurementEnabled: props.ingredient?.procurementEnabled ?? false,
+  supplementRetailEnabled: props.ingredient?.supplementRetailEnabled ?? false,
+  inventoryTracked: props.ingredient?.inventoryTracked ?? true,
   notes: props.ingredient?.notes || '',
   baseUnit: props.ingredient?.baseUnit || BaseUnit.G,
   baseUnitDisplayName:
@@ -1659,6 +1643,7 @@ const formData = reactive<IngredientForm>({
     '',
   weightG: props.ingredient?.weightG ?? undefined,
   maxCapacityG: props.ingredient?.maxCapacityG ?? undefined,
+  safetyStock: props.ingredient?.safetyStock ?? undefined,
   properties:
     props.ingredient?.properties || getDefaultProperties(IngredientType.FOOD),
   nutritionProfile: props.ingredient?.nutritionProfile || null,
@@ -1906,12 +1891,23 @@ watch(
     }
   },
 )
-const showPackagingStockPolicyFields = computed(() =>
-  resolvePackagingStockPolicyVisibility({
+const showStockPolicySection = computed(() =>
+  isIngredientInventoryActive({
     type: formData.type,
     procurementEnabled: !!formData.procurementEnabled,
-    procurementStrategy: formData.procurementStrategy,
+    supplementRetailEnabled: !!formData.supplementRetailEnabled,
   }),
+)
+const requiresSafetyStock = computed(() =>
+  requiresIngredientSafetyStock({
+    type: formData.type,
+    procurementEnabled: !!formData.procurementEnabled,
+    supplementRetailEnabled: !!formData.supplementRetailEnabled,
+    inventoryTracked: formData.inventoryTracked !== false,
+  }),
+)
+const stockUnitDisplayLabel = computed(
+  () => formData.baseUnitDisplayName?.trim() || baseUnitLabel.value,
 )
 const showSupplementPurchaseLinkField = computed(() =>
   resolveSupplementPurchaseLinkVisibility({
@@ -2234,9 +2230,6 @@ function sanitizeTopLevelFieldsForFood() {
   formData.diyEnabled = false
   formData.purchaseUnit = getResolvedFoodPurchaseUnit()
   // 2026-11-07：成本与换算归采购结算管，表单既不改也不下发（见 buildSubmitPayload）
-  formData.safetyStock = undefined
-  formData.reorderPoint = undefined
-  formData.targetStock = undefined
 }
 
 function sanitizeTypeSpecificPayload() {
@@ -2246,9 +2239,6 @@ function sanitizeTypeSpecificPayload() {
   }
 
   if (formData.type === IngredientType.SUPPLEMENT) {
-    formData.safetyStock = undefined
-    formData.reorderPoint = undefined
-    formData.targetStock = undefined
     return
   }
 
@@ -2274,10 +2264,6 @@ function handleTypeChange() {
   }
   if (formData.type === IngredientType.FOOD) {
     sanitizeTopLevelFieldsForFood()
-  } else if (formData.type === IngredientType.SUPPLEMENT) {
-    formData.safetyStock = undefined
-    formData.reorderPoint = undefined
-    formData.targetStock = undefined
   }
 
   // 更新响应式对象
@@ -2554,6 +2540,8 @@ watch(
       formData.purchaseChannel = ''
       formData.diyEnabled = false
       formData.procurementEnabled = false
+      formData.supplementRetailEnabled = false
+      formData.inventoryTracked = true
       formData.notes = ''
       formData.baseUnit = BaseUnit.G
       formData.baseUnitDisplayName = ''
@@ -2563,8 +2551,6 @@ watch(
       formData.weightG = undefined
       formData.maxCapacityG = undefined
       formData.safetyStock = undefined
-      formData.reorderPoint = undefined
-      formData.targetStock = undefined
       formData.properties = getDefaultProperties(IngredientType.FOOD)
       formData.nutritionProfile = null
       formData.tagIds = []
@@ -2591,6 +2577,10 @@ watch(
       similarIngredients.value = []
 
       Object.assign(formData, newIngredient)
+      formData.inventoryTracked = newIngredient.inventoryTracked ?? true
+      formData.supplementRetailEnabled =
+        newIngredient.supplementRetailEnabled ?? false
+      formData.safetyStock = newIngredient.safetyStock ?? undefined
       // priceBasis 只在详情接口返回，表单类型里没有
       priceInfo.value = (newIngredient as Ingredient).priceBasis ?? null
       formData.baseUnitDisplayName =
@@ -3236,9 +3226,6 @@ const saveProcurementSku = async () => {
       : { openingStock: procurementForm.openingStock ?? null }),
     notes: normalizeProcurementSkuOptionalText(procurementForm.notes),
     isActive: procurementForm.isActive,
-    safetyStock: procurementForm.safetyStock ?? null,
-    reorderPoint: procurementForm.reorderPoint ?? null,
-    targetStock: procurementForm.targetStock ?? null,
   }
 
   procurementSaving.value = true
@@ -3351,6 +3338,26 @@ const formRules: FormRules = {
       },
     },
   ],
+  safetyStock: [
+    {
+      trigger: ['blur', 'change'],
+      validator: (_rule, value, callback) => {
+        if (!requiresSafetyStock.value) {
+          callback()
+          return
+        }
+        if (value === null || value === undefined || value === '') {
+          callback(new Error('需要入库的原料必须填写安全库存（可填 0）'))
+          return
+        }
+        if (Number(value) < 0) {
+          callback(new Error('安全库存不能小于 0'))
+          return
+        }
+        callback()
+      },
+    },
+  ],
 }
 
 /**
@@ -3377,6 +3384,7 @@ function buildSubmitPayload(): IngredientForm {
     purchaseChannel: formData.purchaseChannel,
     diyEnabled: formData.diyEnabled,
     procurementEnabled: formData.procurementEnabled,
+    inventoryTracked: formData.inventoryTracked !== false,
     procurementStrategy: formData.procurementStrategy,
     notes: formData.notes,
     baseUnit: formData.baseUnit,
@@ -3388,9 +3396,12 @@ function buildSubmitPayload(): IngredientForm {
     purchaseUnit: formData.purchaseUnit,
     purchaseToBaseRatio: formData.purchaseToBaseRatio,
     currentPricePerPurchaseUnit: formData.currentPricePerPurchaseUnit,
-    safetyStock: formData.safetyStock,
-    reorderPoint: formData.reorderPoint,
-    targetStock: formData.targetStock,
+    safetyStock:
+      formData.inventoryTracked === false
+        ? null
+        : formData.safetyStock !== undefined
+          ? formData.safetyStock
+          : null,
   }
 
   if (!formData.id) {
@@ -3415,24 +3426,18 @@ const handleSubmit = async () => {
     // 基础验证
     await formRef.value.validate()
 
-    // 库存阈值必须满足后端领域规则，避免提交后只看到 500
-    if (
-      formData.safetyStock !== null &&
-      formData.safetyStock !== undefined &&
-      formData.reorderPoint !== null &&
-      formData.reorderPoint !== undefined &&
-      formData.reorderPoint < formData.safetyStock
-    ) {
-      throw new Error('补货点必须大于或等于安全库存')
-    }
-    if (
-      formData.reorderPoint !== null &&
-      formData.reorderPoint !== undefined &&
-      formData.targetStock !== null &&
-      formData.targetStock !== undefined &&
-      formData.targetStock < formData.reorderPoint
-    ) {
-      throw new Error('目标库存必须大于或等于补货点')
+    // 安全库存统一校验：开启采购/生产（或补剂商城在售）且需要入库时必填，允许填 0
+    if (requiresSafetyStock.value) {
+      if (
+        formData.safetyStock === null ||
+        formData.safetyStock === undefined ||
+        !Number.isFinite(Number(formData.safetyStock))
+      ) {
+        throw new Error('需要入库的原料必须填写安全库存（可填 0）')
+      }
+      if (Number(formData.safetyStock) < 0) {
+        throw new Error('安全库存不能小于 0')
+      }
     }
 
     // 标签信息（合规）验证：包材不参与

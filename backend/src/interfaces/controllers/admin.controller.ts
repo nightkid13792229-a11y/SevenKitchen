@@ -368,6 +368,7 @@ export class AdminController {
       purchaseChannel: ingredient.purchaseChannel,
       diyEnabled: ingredient.diyEnabled,
       procurementEnabled: ingredient.procurementEnabled,
+      supplementRetailEnabled: ingredient.supplementRetailEnabled,
       inventoryTracked: ingredient.inventoryTracked,
       notes: ingredient.notes,
       baseUnit: ingredient.baseUnit,
@@ -703,6 +704,7 @@ export class AdminController {
       purchaseChannel: ing.purchaseChannel,
       diyEnabled: ing.diyEnabled,
       procurementEnabled: ing.procurementEnabled,
+      supplementRetailEnabled: ing.supplementRetailEnabled,
       inventoryTracked: ing.inventoryTracked,
       notes: ing.notes,
       baseUnit: ing.baseUnit,
@@ -786,9 +788,25 @@ export class AdminController {
   async updateIngredient(
     @Param('id') id: string,
     @Body() dto: UpdateIngredientDto,
+    @CurrentUser() user?: RequestUser,
   ): Promise<ApiResponseDto<any>> {
     try {
+      const previous =
+        dto.inventoryTracked === false
+          ? await this.ingredientService.getIngredientById(id)
+          : null;
       const ingredient = await this.ingredientService.updateIngredient(id, dto);
+      if (
+        previous &&
+        previous.inventoryTracked !== false &&
+        ingredient.inventoryTracked === false
+      ) {
+        await this.inventoryService.toggleIngredientInventoryTracked(
+          id,
+          { tracked: false },
+          user?.userId ?? null,
+        );
+      }
       return ApiResponseDto.success(
         await this.buildIngredientDetailResponse(ingredient),
       );

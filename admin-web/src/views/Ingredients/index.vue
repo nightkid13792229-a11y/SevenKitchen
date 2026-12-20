@@ -62,6 +62,12 @@
         @change="handleFilter"
       />
 
+      <el-checkbox
+        v-model="filterMissingSafetyStock"
+        label="只看待补安全库存"
+        @change="handleFilter"
+      />
+
       <el-input
         v-model="searchText"
         placeholder="搜索标准原料名称"
@@ -329,6 +335,23 @@
         </el-table-column>
 
 
+        <el-table-column label="安全库存" width="140" align="center">
+          <template #default="{ row }">
+            <template v-if="!isRowInventoryActive(row)">
+              <span style="color: #909399;">不参与库存</span>
+            </template>
+            <template v-else-if="row.inventoryTracked === false">
+              <el-tag type="info" size="small">无需入库</el-tag>
+            </template>
+            <template v-else-if="row.safetyStock !== null && row.safetyStock !== undefined">
+              <span>{{ row.safetyStock }} {{ row.unitDisplayLabel || BaseUnitLabels[row.baseUnit] || row.baseUnit }}</span>
+            </template>
+            <template v-else>
+              <el-tag type="warning" size="small">待补安全库存</el-tag>
+            </template>
+          </template>
+        </el-table-column>
+
         <el-table-column label="操作" width="380" fixed="right">
           <template #default="{ row }">
             <el-button
@@ -538,7 +561,11 @@ import IngredientNutritionGovernancePanel from './components/IngredientNutrition
 import IngredientTagsPanel from './components/IngredientTagsPanel.vue'
 import SupplementOptionForm from './components/SupplementOptionForm.vue'
 import IngredientBatchReplaceDialog from './components/IngredientBatchReplaceDialog.vue'
-import { getIngredientTypeCapabilities } from '@/utils/ingredientTypeCapabilities'
+import {
+  getIngredientTypeCapabilities,
+  isIngredientInventoryActive,
+  requiresIngredientSafetyStock
+} from '@/utils/ingredientTypeCapabilities'
 
 // Data
 type IngredientCenterTab = 'standard' | 'nutrition' | 'tags'
@@ -558,6 +585,7 @@ const filterTypes = ref<string[]>([])
  * 这批原料还没法采购，成本是 0，进食谱会按「免费」算 —— 必须能一把筛出来。
  */
 const filterMissingProcurementSku = ref(false)
+const filterMissingSafetyStock = ref(false)
 const filterStrategies = ref<string[]>([])
 const dateRange = ref<[Date, Date] | null>(null)
 const dialogVisible = ref(false)
@@ -629,6 +657,21 @@ const typeStats = computed(() => ({
 const isPendingProcurementSku = (item: any): boolean =>
   item?.type === IngredientType.FOOD && !item?.hasActiveProcurementSku
 
+const isRowInventoryActive = (item: Ingredient): boolean =>
+  isIngredientInventoryActive({
+    type: item.type,
+    procurementEnabled: item.procurementEnabled,
+    supplementRetailEnabled: item.supplementRetailEnabled
+  })
+
+const isPendingSafetyStock = (item: Ingredient): boolean =>
+  requiresIngredientSafetyStock({
+    type: item.type,
+    procurementEnabled: item.procurementEnabled,
+    supplementRetailEnabled: item.supplementRetailEnabled,
+    inventoryTracked: item.inventoryTracked
+  }) && (item.safetyStock === null || item.safetyStock === undefined)
+
 const missingRecommendedSkuCount = computed(() => (
   ingredients.value.filter(
     item => item.type === IngredientType.FOOD && !item.hasActiveRecommendedProduct
@@ -649,6 +692,8 @@ const hasActiveFilters = computed(() => {
     searchText.value ||
     (filterTypes.value && filterTypes.value.length > 0) ||
     (filterStrategies.value && filterStrategies.value.length > 0) ||
+    filterMissingProcurementSku.value ||
+    filterMissingSafetyStock.value ||
     dateRange.value
   )
 })
@@ -680,6 +725,10 @@ const filteredData = computed(() => {
 
   if (filterMissingProcurementSku.value) {
     result = result.filter((item) => isPendingProcurementSku(item))
+  }
+
+  if (filterMissingSafetyStock.value) {
+    result = result.filter((item) => isPendingSafetyStock(item))
   }
 
   // 日期范围筛选
@@ -754,6 +803,8 @@ const handleSizeChange = (size: number) => {
 const resetFilters = () => {
   filterTypes.value = []
   filterStrategies.value = []
+  filterMissingProcurementSku.value = false
+  filterMissingSafetyStock.value = false
   searchText.value = ''
   dateRange.value = null
   currentPage.value = 1
@@ -868,6 +919,7 @@ const buildDuplicateDraft = (ingredient: Ingredient): IngredientForm => ({
   purchaseChannel: ingredient.purchaseChannel || '',
   diyEnabled: ingredient.diyEnabled ?? false,
   procurementEnabled: ingredient.procurementEnabled ?? false,
+  inventoryTracked: ingredient.inventoryTracked ?? true,
   notes: ingredient.notes || '',
   baseUnit: ingredient.baseUnit,
   baseUnitDisplayName: ingredient.baseUnitDisplayName || ingredient.unitDisplayLabel || '',
@@ -881,8 +933,6 @@ const buildDuplicateDraft = (ingredient: Ingredient): IngredientForm => ({
   purchaseToBaseRatio: ingredient.purchaseToBaseRatio ?? undefined,
   currentPricePerPurchaseUnit: ingredient.currentPricePerPurchaseUnit ?? undefined,
   safetyStock: ingredient.safetyStock ?? undefined,
-  reorderPoint: ingredient.reorderPoint ?? undefined,
-  targetStock: ingredient.targetStock ?? undefined
 })
 
 const canEditNutrition = (type: IngredientType) =>

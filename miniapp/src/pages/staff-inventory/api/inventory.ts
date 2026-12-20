@@ -32,6 +32,8 @@ export interface InventoryOverviewItem {
   name: string;
   type: InventoryIngredientType;
   procurementStrategy: 'DAILY_PURCHASE' | 'STOCK_REPLENISHMENT' | 'HYBRID';
+  procurementEnabled?: boolean;
+  inventoryTracked?: boolean;
   baseUnit: 'G' | 'ML' | 'PCS';
   stockUnitLabel: string;
   purchaseUnit: string;

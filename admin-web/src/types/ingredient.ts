@@ -80,10 +80,10 @@ export enum InventoryStocktakeStatus {
 }
 
 export const StockLevelStatusLabels: Record<StockLevelStatus, string> = {
-  NO_POLICY: "未设置阈值",
+  NO_POLICY: "未设安全库存",
   SUFFICIENT: "库存充足",
   LOW_STOCK: "低于安全库存",
-  NEEDS_REPLENISHMENT: "需要补货",
+  NEEDS_REPLENISHMENT: "需备货",
 };
 
 export const InventorySourceTypeLabels: Record<string, string> = {
@@ -475,6 +475,8 @@ export interface Ingredient {
   purchaseChannel?: string | null;
   diyEnabled?: boolean;
   procurementEnabled?: boolean;
+  supplementRetailEnabled?: boolean;
+  inventoryTracked?: boolean;
   notes: string | null;
   baseUnit: BaseUnit;
   baseUnitDisplayName: string | null;
@@ -520,6 +522,8 @@ export interface IngredientForm {
   purchaseChannel?: string | null;
   diyEnabled?: boolean;
   procurementEnabled?: boolean;
+  supplementRetailEnabled?: boolean;
+  inventoryTracked?: boolean;
   notes?: string;
   baseUnit: BaseUnit;
   baseUnitDisplayName?: string;
@@ -533,9 +537,9 @@ export interface IngredientForm {
   purchaseUnit?: string;
   purchaseToBaseRatio?: number;
   currentPricePerPurchaseUnit?: number;
-  safetyStock?: number;
-  reorderPoint?: number;
-  targetStock?: number;
+  safetyStock?: number | null;
+  reorderPoint?: number | null;
+  targetStock?: number | null;
 }
 
 export interface InventoryOverviewItem extends Ingredient {

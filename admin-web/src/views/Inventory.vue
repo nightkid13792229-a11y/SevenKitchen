@@ -6,15 +6,11 @@
         <div class="summary-value">{{ inventory.length }}</div>
       </el-card>
       <el-card shadow="hover" class="summary-card danger">
-        <div class="summary-label">需要补货</div>
+        <div class="summary-label">低于安全库存（需备货）</div>
         <div class="summary-value">{{ replenishmentCount }}</div>
       </el-card>
-      <el-card shadow="hover" class="summary-card warning">
-        <div class="summary-label">低于安全库存</div>
-        <div class="summary-value">{{ lowStockCount }}</div>
-      </el-card>
       <el-card shadow="hover">
-        <div class="summary-label">未设阈值</div>
+        <div class="summary-label">未设安全库存</div>
         <div class="summary-value">{{ noPolicyCount }}</div>
       </el-card>
     </div>
@@ -77,7 +73,7 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="阈值设置" min-width="220">
+            <el-table-column label="安全库存" min-width="160">
               <template #default="{ row }">
                 <span v-if="formatThresholds(row)">
                   {{ formatThresholds(row) }}
@@ -511,11 +507,9 @@ const displayInventory = computed(() => {
 })
 
 const replenishmentCount = computed(() => (
-  inventory.value.filter((item) => item.stockStatus === 'NEEDS_REPLENISHMENT').length
-))
-
-const lowStockCount = computed(() => (
-  inventory.value.filter((item) => item.stockStatus === 'LOW_STOCK').length
+  inventory.value.filter(
+    (item) => item.stockStatus === 'NEEDS_REPLENISHMENT' || item.stockStatus === 'LOW_STOCK'
+  ).length
 ))
 
 const noPolicyCount = computed(() => (
@@ -605,13 +599,10 @@ const formatDateTime = (value: string) => {
 }
 
 const formatThresholds = (item: InventoryOverviewItem) => {
-  const segments = [
-    item.safetyStock !== null ? `安全 ${formatQuantity(item.safetyStock)} ${item.stockUnitLabel}` : '',
-    item.reorderPoint !== null ? `补货 ${formatQuantity(item.reorderPoint)} ${item.stockUnitLabel}` : '',
-    item.targetStock !== null ? `目标 ${formatQuantity(item.targetStock)} ${item.stockUnitLabel}` : ''
-  ].filter(Boolean)
-
-  return segments.join(' / ')
+  if (item.safetyStock === null || item.safetyStock === undefined) {
+    return ''
+  }
+  return `${formatQuantity(item.safetyStock)} ${item.stockUnitLabel}`
 }
 
 const formatLedgerQuantities = (item: InventoryLedgerItem) => {
@@ -971,7 +962,7 @@ onMounted(async () => {
 
 .summary-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 

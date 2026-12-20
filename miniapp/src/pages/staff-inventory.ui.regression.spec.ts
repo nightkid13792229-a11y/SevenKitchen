@@ -192,6 +192,8 @@ describe('staff inventory home (C8)', () => {
   it('shows freshness, warning, search and three filters', () => {
     expect(page).toContain('截至');
     expect(page).toContain('上次盘点');
+    expect(page).toContain('备货提醒');
+    expect(page).toContain('安全库存');
     expect(page).toContain('该补货');
     expect(page).toContain('没设安全线');
     expect(page).toContain('全部');

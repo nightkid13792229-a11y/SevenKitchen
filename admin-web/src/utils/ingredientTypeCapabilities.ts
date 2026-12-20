@@ -79,6 +79,26 @@ export function getDefaultProcurementStrategyForType(
   return type === 'FOOD' ? 'DAILY_PURCHASE' : 'STOCK_REPLENISHMENT'
 }
 
+export function isIngredientInventoryActive(params: {
+  type: IngredientTypeCapabilityKey
+  procurementEnabled?: boolean | null
+  supplementRetailEnabled?: boolean | null
+}): boolean {
+  return Boolean(
+    params.procurementEnabled ||
+      (params.type === 'SUPPLEMENT' && params.supplementRetailEnabled)
+  )
+}
+
+export function requiresIngredientSafetyStock(params: {
+  type: IngredientTypeCapabilityKey
+  procurementEnabled?: boolean | null
+  supplementRetailEnabled?: boolean | null
+  inventoryTracked?: boolean | null
+}): boolean {
+  return params.inventoryTracked !== false && isIngredientInventoryActive(params)
+}
+
 export function shouldShowPackagingStockPolicyFields(params: {
   type: IngredientTypeCapabilityKey
   procurementEnabled: boolean

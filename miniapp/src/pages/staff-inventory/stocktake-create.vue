@@ -56,7 +56,7 @@
             :class="{ active: scopeFilter === item.value }"
             @tap="scopeFilter = item.value"
           >
-            {{ item.label }}<text v-if="item.value === 'NO_STORAGE' && noStorageLinesCount > 0"> {{ noStorageLinesCount }}</text>
+            {{ item.label }}{{ item.value === 'NO_STORAGE' && noStorageLinesCount > 0 ? ' ' + noStorageLinesCount : '' }}
           </view>
         </view>
 
@@ -1002,12 +1002,12 @@ const visibleLines = computed(() => {
   return lines.value.filter((line) => {
     if (scopeFilter.value === 'NO_STORAGE') {
       if (line.inventoryTracked !== false) return false;
-    } else {
-      if (line.inventoryTracked === false) return false;
-      if (scopeFilter.value === 'ACTIVE' && !isLineActive(line)) {
+    } else if (scopeFilter.value === 'ACTIVE') {
+      if (line.inventoryTracked === false || !isLineActive(line)) {
         return false;
       }
-      if (scopeFilter.value === 'INACTIVE' && isLineActive(line)) {
+    } else if (scopeFilter.value === 'INACTIVE') {
+      if (line.inventoryTracked === false || isLineActive(line)) {
         return false;
       }
     }
@@ -1015,8 +1015,12 @@ const visibleLines = computed(() => {
       return false;
     }
     if (scopeFilter.value !== 'NO_STORAGE') {
-      if (filter.value === 'TODO' && isLineCounted(line)) return false;
-      if (filter.value === 'DONE' && !isLineCounted(line)) return false;
+      if (filter.value === 'TODO') {
+        if (line.inventoryTracked === false || isLineCounted(line)) return false;
+      }
+      if (filter.value === 'DONE') {
+        if (line.inventoryTracked === false || !isLineCounted(line)) return false;
+      }
     }
     if (!term) return true;
     const haystack = [
@@ -1591,7 +1595,7 @@ const onToggleInventoryTracked = async (line: DraftLine) => {
           });
         } else {
           uni.showToast({
-            title: '已设为无需入库（可在「无需入库」查看）',
+            title: '已设为无需入库',
             icon: 'none',
           });
         }

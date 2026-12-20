@@ -107,6 +107,12 @@ describe('staff inventory stocktake entry (C5)', () => {
     expect(page).toContain('line.currentStock');
     expect(page).toContain('stock-meta-row');
   });
+
+  it('keeps non-stocked items visible under ALL scope while hiding them under ACTIVE/INACTIVE and TODO/DONE', () => {
+    expect(page).toContain("else if (scopeFilter.value === 'ACTIVE')");
+    expect(page).toContain("else if (scopeFilter.value === 'INACTIVE')");
+    expect(page).toContain('line.inventoryTracked === false || isLineCounted(line)');
+  });
 });
 
 describe('staff inventory stocktake result and records (C6)', () => {

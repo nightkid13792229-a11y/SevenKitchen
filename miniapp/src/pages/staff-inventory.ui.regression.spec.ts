@@ -67,6 +67,19 @@ describe('staff inventory stocktake entry (C5)', () => {
     expect(page).toContain('pendingConfirmPortions');
     expect(page).toContain('pendingConfirmLines');
   });
+
+  it('supports admin retail toggle with inline missing-field sheet, close confirmation, and portion deletion', () => {
+    expect(page).toContain('toggleIngredientRetailEnabled');
+    expect(page).toContain('onToggleRetail');
+    expect(page).toContain('确认关闭「商城在售」？');
+    expect(page).toContain('补齐上架资料');
+    expect(page).toContain('保存并上架');
+    expect(page).toContain('removePortion');
+    expect(page).toContain('canRemovePortion');
+    expect(page).toContain('remove: true');
+    expect(page).toContain('+ 新增存放处');
+    expect(page).toContain('card-admin-footer');
+  });
 });
 
 describe('staff inventory stocktake result and records (C6)', () => {

@@ -13,7 +13,12 @@ import { PrismaService } from '../../infrastructure/prisma.service';
 import { SupplementDosageService } from './supplement-dosage.service';
 import { perBaseUnitCost } from '../../domain/ingredient/unit-price';
 import {
+  DEFAULT_SUPPLEMENT_STORAGE_CONDITION,
   evaluateSupplementIssues,
+  resolveSupplementDisplayUnit,
+  suggestSupplementOilBased,
+  suggestSupplementPhysicalForm,
+  suggestSupplementShelfLifeMonths,
   type SupplementCatalogIssue,
 } from './supplement-catalog-issues';
 
@@ -104,20 +109,8 @@ export interface UpdateSupplementCatalogItemDto {
   openedShelfLifeDays?: number | null;
 }
 
-/** 统一储存条件默认值：三类形态都怕潮，粉剂/部分片剂还怕光 */
-const DEFAULT_STORAGE_CONDITION = '避光、密封、阴凉干燥处保存';
-
-/** 品牌通用原厂保质期（月），仅作后台预填建议，实际以瓶身到期日为准 */
-const BRAND_DEFAULT_SHELF_LIFE_MONTHS: Array<{ keyword: string; months: number }> = [
-  { keyword: 'NOW', months: 24 },
-  { keyword: "NATURE'S WAY", months: 36 },
-  { keyword: 'NATURES WAY', months: 36 },
-  { keyword: 'SOLGAR', months: 36 },
-  { keyword: 'JARROW', months: 24 },
-  { keyword: 'KAL', months: 24 },
-  { keyword: 'SWANSON', months: 24 },
-  { keyword: 'NUTRICOLOGY', months: 24 },
-];
+/** 统一储存条件默认值：沿用纯函数模块的单一定义 */
+const DEFAULT_STORAGE_CONDITION = DEFAULT_SUPPLEMENT_STORAGE_CONDITION;
 
 const PHYSICAL_FORM_CODES: IngredientPhysicalFormCode[] = [
   'POWDER',
@@ -450,18 +443,8 @@ export class SupplementCatalogService {
       producible: boolean;
     },
   ): SupplementCatalogItem {
-    const properties = (ingredient.properties || {}) as Record<string, unknown>;
-    const rawPropertiesDisplayUnit =
-      typeof properties.display_unit === 'string' && properties.display_unit.trim()
-        ? properties.display_unit.trim()
-        : null;
-
-    // 与 recipe-designer.service 的 resolveIngredientDisplayUnit / resolveRecipeDesignerIngredientUnit 保持一致
-    const displayUnit =
-      (ingredient.unitDisplayLabel || '').trim() ||
-      rawPropertiesDisplayUnit ||
-      (ingredient.purchaseUnit || '').trim() ||
-      ingredient.baseUnit;
+    const { displayUnit, propertiesDisplayUnit: rawPropertiesDisplayUnit } =
+      resolveSupplementDisplayUnit(ingredient);
 
     const price = Number(ingredient.currentPricePerPurchaseUnit || 0);
     const ratio = Number(ingredient.purchaseToBaseRatio || 0);
@@ -577,15 +560,7 @@ export class SupplementCatalogService {
     unitDisplayLabel: string | null,
     displayUnit: string,
   ): IngredientPhysicalFormCode | null {
-    const label = (unitDisplayLabel || displayUnit || '').trim();
-
-    if (label.includes('平勺') || label.includes('勺')) return 'POWDER';
-    if (label.includes('片')) return 'TABLET';
-    if (label.includes('粒') || label.includes('胶囊')) return 'CAPSULE';
-    if (baseUnit === 'G' || baseUnit === 'ML') return 'POWDER';
-    if (baseUnit === 'PCS') return null;
-
-    return null;
+    return suggestSupplementPhysicalForm(baseUnit, unitDisplayLabel, displayUnit);
   }
 
   /**
@@ -594,17 +569,11 @@ export class SupplementCatalogService {
    * （维生素E 这类实际是油性软胶囊但名字看不出来的，需要人工打开）。
    */
   private suggestOilBased(name: string): boolean {
-    const normalized = (name || '').trim();
-    return normalized.includes('油');
+    return suggestSupplementOilBased(name);
   }
 
   private suggestShelfLifeMonths(brand: string | null): number | null {
-    if (!brand) return null;
-    const normalized = brand.trim().toUpperCase();
-    const matched = BRAND_DEFAULT_SHELF_LIFE_MONTHS.find((row) =>
-      normalized.includes(row.keyword),
-    );
-    return matched ? matched.months : null;
+    return suggestSupplementShelfLifeMonths(brand);
   }
 
   private buildSummary(items: SupplementCatalogItem[]): SupplementCatalogSummary {

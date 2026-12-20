@@ -201,3 +201,82 @@ export function evaluateSupplementIssues(
 
   return issues;
 }
+
+/** 统一储存条件默认值：三类形态都怕潮，粉剂/部分片剂还怕光 */
+export const DEFAULT_SUPPLEMENT_STORAGE_CONDITION =
+  '避光、密封、阴凉干燥处保存';
+
+/** 品牌通用原厂保质期（月），仅作预填建议，实际以瓶身到期日为准 */
+export const BRAND_DEFAULT_SHELF_LIFE_MONTHS: Array<{
+  keyword: string;
+  months: number;
+}> = [
+  { keyword: 'NOW', months: 24 },
+  { keyword: "NATURE'S WAY", months: 36 },
+  { keyword: 'NATURES WAY', months: 36 },
+  { keyword: 'SOLGAR', months: 36 },
+  { keyword: 'JARROW', months: 24 },
+  { keyword: 'KAL', months: 24 },
+  { keyword: 'SWANSON', months: 24 },
+  { keyword: 'NUTRICOLOGY', months: 24 },
+];
+
+export function resolveSupplementDisplayUnit(input: {
+  unitDisplayLabel?: string | null;
+  purchaseUnit?: string | null;
+  baseUnit: string;
+  properties?: unknown;
+}): { displayUnit: string; propertiesDisplayUnit: string | null } {
+  const properties = (input.properties || {}) as Record<string, unknown>;
+  const propertiesDisplayUnit =
+    typeof properties.display_unit === 'string' && properties.display_unit.trim()
+      ? properties.display_unit.trim()
+      : null;
+
+  const displayUnit =
+    (input.unitDisplayLabel || '').trim() ||
+    propertiesDisplayUnit ||
+    (input.purchaseUnit || '').trim() ||
+    input.baseUnit;
+
+  return { displayUnit, propertiesDisplayUnit };
+}
+
+/**
+ * 按单位口径推断形态：
+ * - 平勺 → 粉剂（例如海藻粉按勺计量）
+ * - 片   → 片剂
+ * - 粒   → 胶囊
+ * - 按克/毫升计量的 → 粉剂（液体补剂需人工改判）
+ */
+export function suggestSupplementPhysicalForm(
+  baseUnit: string,
+  unitDisplayLabel: string | null,
+  displayUnit: string,
+): SupplementIssuePhysicalForm | null {
+  const label = (unitDisplayLabel || displayUnit || '').trim();
+
+  if (label.includes('平勺') || label.includes('勺')) return 'POWDER';
+  if (label.includes('片')) return 'TABLET';
+  if (label.includes('粒') || label.includes('胶囊')) return 'CAPSULE';
+  if (baseUnit === 'G' || baseUnit === 'ML') return 'POWDER';
+  if (baseUnit === 'PCS') return null;
+
+  return null;
+}
+
+export function suggestSupplementOilBased(name: string): boolean {
+  const normalized = (name || '').trim();
+  return normalized.includes('油');
+}
+
+export function suggestSupplementShelfLifeMonths(
+  brand: string | null,
+): number | null {
+  if (!brand) return null;
+  const normalized = brand.trim().toUpperCase();
+  const matched = BRAND_DEFAULT_SHELF_LIFE_MONTHS.find((row) =>
+    normalized.includes(row.keyword),
+  );
+  return matched ? matched.months : null;
+}

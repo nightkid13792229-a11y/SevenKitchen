@@ -33,6 +33,15 @@ import { assertRejectNote, canEdit, isWithinTolerance } from './stocktake-rules'
 import { PackagingUnitStatus } from '../../domain/production/enums';
 import { PRODUCTION_BATCH_REPOSITORY } from '../production/production.service';
 import { resolveBaseUnitLabel } from '../../domain/ingredient/unit-label';
+import {
+  DEFAULT_SUPPLEMENT_STORAGE_CONDITION,
+  evaluateSupplementIssues,
+  resolveSupplementDisplayUnit,
+  suggestSupplementOilBased,
+  suggestSupplementPhysicalForm,
+  suggestSupplementShelfLifeMonths,
+  type SupplementIssuePhysicalForm,
+} from '../supplement-shop/supplement-catalog-issues';
 export interface PurchaseInboundRecord {
   id: string;
   ingredientId: string;
@@ -152,6 +161,8 @@ export interface InventoryStocktakeLineDto {
   procurementEnabled?: boolean;
   /** 补剂商城是否已上架（独立于生产池） */
   supplementRetailEnabled?: boolean;
+  /** 补剂商城上架准备状态（仅补剂有值；非盲盘敏感字段） */
+  retailReadyStatus?: 'ON' | 'READY' | 'MISSING_FIELDS' | 'UNSUPPORTED' | null;
   /** 补剂是否已补齐采购单位与换算倍数（非补剂恒为 true） */
   hasPurchaseSpec?: boolean;
   /** 所属补剂等价组（仅补剂可能有值） */
@@ -1858,11 +1869,22 @@ export class InventoryService {
     const existingPortions =
       await this.prisma.inventoryStocktakePortion.findMany({
         where: { line: { stocktakeId: id } },
-        select: { id: true, lineId: true },
+        select: { id: true, lineId: true, procurementSkuId: true },
       });
     const portionMap = new Map(
       existingPortions.map((portion) => [portion.id, portion]),
     );
+    const portionGroupKey = (lineId: string, skuId?: string | null) =>
+      `${lineId}::${skuId ?? ''}`;
+    const portionGroupCounts = new Map<string, number>();
+    for (const portion of existingPortions) {
+      const key = portionGroupKey(portion.lineId, portion.procurementSkuId);
+      portionGroupCounts.set(key, (portionGroupCounts.get(key) ?? 0) + 1);
+    }
+    for (const draft of newPortions) {
+      const key = portionGroupKey(draft.lineId, draft.procurementSkuId ?? null);
+      portionGroupCounts.set(key, (portionGroupCounts.get(key) ?? 0) + 1);
+    }
 
     const normalizeCounted = (value: number | null | undefined) => {
       const counted = value ?? null;
@@ -1913,6 +1935,12 @@ export class InventoryService {
         }
         touchedLineIds.add(portion.lineId);
         if (draft.remove) {
+          const key = portionGroupKey(portion.lineId, portion.procurementSkuId);
+          const remaining = portionGroupCounts.get(key) ?? 0;
+          if (remaining <= 1) {
+            throw new BadRequestException('至少保留一处存放点，无法删除最后一项');
+          }
+          portionGroupCounts.set(key, remaining - 1);
           await tx.inventoryStocktakePortion.delete({
             where: { id: draft.id },
           });
@@ -2399,6 +2427,7 @@ export class InventoryService {
         purchaseChannel: line.purchaseChannel ?? null,
         procurementEnabled: Boolean(line.procurementEnabled),
         supplementRetailEnabled: Boolean(line.supplementRetailEnabled),
+        retailReadyStatus: line.retailReadyStatus ?? null,
         hasPurchaseSpec: line.hasPurchaseSpec ?? true,
         equivalenceGroupId: line.equivalenceGroupId ?? null,
         equivalenceGroupName: line.equivalenceGroupName ?? null,
@@ -2501,6 +2530,11 @@ export class InventoryService {
                 supplementRetailEnabled: true,
                 purchaseUnit: true,
                 purchaseToBaseRatio: true,
+                currentPricePerPurchaseUnit: true,
+                physicalForm: true,
+                shelfLifeMonths: true,
+                storageCondition: true,
+                properties: true,
                 equivalenceGroupId: true,
                 equivalenceGroup: {
                   select: { name: true },
@@ -2549,6 +2583,11 @@ export class InventoryService {
                 supplementRetailEnabled: true,
                 purchaseUnit: true,
                 purchaseToBaseRatio: true,
+                currentPricePerPurchaseUnit: true,
+                physicalForm: true,
+                shelfLifeMonths: true,
+                storageCondition: true,
+                properties: true,
                 equivalenceGroupId: true,
                 equivalenceGroup: {
                   select: { name: true },
@@ -2589,6 +2628,7 @@ export class InventoryService {
       supplementRetailEnabled: Boolean(
         line.ingredient?.supplementRetailEnabled,
       ),
+      retailReadyStatus: this.resolveRetailReadyStatus(line.ingredient),
       hasPurchaseSpec:
         line.ingredient?.type !== 'SUPPLEMENT' ||
         (Boolean(String(line.ingredient?.purchaseUnit ?? '').trim()) &&
@@ -2837,6 +2877,318 @@ export class InventoryService {
       hasStockBalance,
       affectedRecipeCount,
       affectedRecipeNames,
+    };
+  }
+
+  private resolveRetailReadyStatus(
+    ingredient: any,
+  ): 'ON' | 'READY' | 'MISSING_FIELDS' | 'UNSUPPORTED' | null {
+    if (!ingredient || ingredient.type !== 'SUPPLEMENT') {
+      return null;
+    }
+    if (ingredient.supplementRetailEnabled) {
+      return 'ON';
+    }
+    const { displayUnit, propertiesDisplayUnit } =
+      resolveSupplementDisplayUnit(ingredient);
+    const physicalForm =
+      ingredient.physicalForm === 'POWDER' ||
+      ingredient.physicalForm === 'TABLET' ||
+      ingredient.physicalForm === 'CAPSULE' ||
+      ingredient.physicalForm === 'LIQUID'
+        ? (ingredient.physicalForm as SupplementIssuePhysicalForm)
+        : null;
+    const issues = evaluateSupplementIssues({
+      price: Number(ingredient.currentPricePerPurchaseUnit || 0),
+      purchaseToBaseRatio: Number(ingredient.purchaseToBaseRatio || 0),
+      physicalForm,
+      baseUnit: ingredient.baseUnit || 'G',
+      unitDisplayLabel: ingredient.unitDisplayLabel ?? null,
+      displayUnit,
+      propertiesDisplayUnit,
+      shelfLifeMonths: ingredient.shelfLifeMonths ?? null,
+      storageCondition: ingredient.storageCondition ?? null,
+      sameNameCount: 1,
+      equivalenceGroup: null,
+      concentration: null,
+    });
+    const errors = issues.filter((issue) => issue.level === 'ERROR');
+    if (
+      errors.some(
+        (issue) =>
+          issue.code === 'LIQUID_UNSUPPORTED' ||
+          issue.code === 'UNIT_INCOMPATIBLE',
+      )
+    ) {
+      return 'UNSUPPORTED';
+    }
+    if (errors.length > 0) {
+      return 'MISSING_FIELDS';
+    }
+    return 'READY';
+  }
+
+  /**
+   * 管理员在盘点页快捷切换补剂「商城在售」状态。
+   * 含三道保护：
+   *  1. 仅支持补剂类原料；
+   *  2. 开启时复用补剂商城体检规则：液体或单位不兼容直接阻断；缺进货价/形态/保质期则返回 missingFields 与参考建议，支持弹窗补齐后一次落库上架；
+   *  3. 关闭时统一先返回二次确认信息（含是否同类最后一款在售补剂、以及盲盘安全的库存余额布尔值），确认后再下架。
+   */
+  async toggleIngredientRetailEnabled(
+    ingredientId: string,
+    params: {
+      enabled: boolean;
+      confirmForce?: boolean;
+      pricePerPurchaseUnit?: number;
+      physicalForm?: 'POWDER' | 'TABLET' | 'CAPSULE';
+      shelfLifeMonths?: number;
+    },
+  ): Promise<{
+    updated: boolean;
+    requiresConfirmation?: boolean;
+    requiresMissingFields?: boolean;
+    ingredientId: string;
+    procurementEnabled: boolean;
+    supplementRetailEnabled: boolean;
+    retailReadyStatus: 'ON' | 'READY' | 'MISSING_FIELDS' | 'UNSUPPORTED';
+    hasStockBalance?: boolean;
+    isLastRetailInGroup?: boolean;
+    equivalenceGroupName?: string | null;
+    missingFields?: {
+      pricePerPurchaseUnit: boolean;
+      physicalForm: boolean;
+      shelfLifeMonths: boolean;
+    };
+    suggestions?: {
+      purchaseUnit: string;
+      physicalForm: 'POWDER' | 'TABLET' | 'CAPSULE' | null;
+      shelfLifeMonths: number | null;
+    };
+    blockingMessages?: string[];
+  }> {
+    const ingredient = await this.prisma.ingredient.findUnique({
+      where: { id: ingredientId },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        brand: true,
+        baseUnit: true,
+        unitDisplayLabel: true,
+        purchaseUnit: true,
+        purchaseToBaseRatio: true,
+        currentPricePerPurchaseUnit: true,
+        physicalForm: true,
+        isOilBased: true,
+        procurementEnabled: true,
+        supplementRetailEnabled: true,
+        shelfLifeMonths: true,
+        storageCondition: true,
+        properties: true,
+        equivalenceGroupId: true,
+        equivalenceGroup: { select: { id: true, name: true } },
+      },
+    });
+    if (!ingredient) {
+      throw new NotFoundException(`Ingredient not found: ${ingredientId}`);
+    }
+    if (ingredient.type !== 'SUPPLEMENT') {
+      throw new BadRequestException('只有补剂类原料支持切换商城在售状态');
+    }
+
+    if (params.enabled) {
+      const { displayUnit, propertiesDisplayUnit } =
+        resolveSupplementDisplayUnit(ingredient);
+      const effectivePrice =
+        params.pricePerPurchaseUnit !== undefined
+          ? Number(params.pricePerPurchaseUnit)
+          : Number(ingredient.currentPricePerPurchaseUnit || 0);
+      const rawExistingForm =
+        ingredient.physicalForm === 'POWDER' ||
+        ingredient.physicalForm === 'TABLET' ||
+        ingredient.physicalForm === 'CAPSULE' ||
+        ingredient.physicalForm === 'LIQUID'
+          ? (ingredient.physicalForm as SupplementIssuePhysicalForm)
+          : null;
+      const effectiveForm: SupplementIssuePhysicalForm | null =
+        params.physicalForm !== undefined ? params.physicalForm : rawExistingForm;
+      const effectiveShelfLife =
+        params.shelfLifeMonths !== undefined
+          ? Number(params.shelfLifeMonths)
+          : ingredient.shelfLifeMonths ?? null;
+
+      if (
+        params.pricePerPurchaseUnit !== undefined &&
+        (!Number.isFinite(effectivePrice) || effectivePrice <= 0)
+      ) {
+        throw new BadRequestException('进货价必须大于 0');
+      }
+      if (
+        params.shelfLifeMonths !== undefined &&
+        (!Number.isInteger(effectiveShelfLife) || (effectiveShelfLife ?? 0) <= 0)
+      ) {
+        throw new BadRequestException('原厂保质期（月）必须为正整数');
+      }
+
+      const issues = evaluateSupplementIssues({
+        price: effectivePrice,
+        purchaseToBaseRatio: Number(ingredient.purchaseToBaseRatio || 0),
+        physicalForm: effectiveForm,
+        baseUnit: ingredient.baseUnit || 'G',
+        unitDisplayLabel: ingredient.unitDisplayLabel ?? null,
+        displayUnit,
+        propertiesDisplayUnit,
+        shelfLifeMonths: effectiveShelfLife,
+        storageCondition:
+          ingredient.storageCondition || DEFAULT_SUPPLEMENT_STORAGE_CONDITION,
+        sameNameCount: 1,
+        equivalenceGroup: null,
+        concentration: null,
+      });
+
+      const errors = issues.filter((issue) => issue.level === 'ERROR');
+      const nonFillable = errors.filter(
+        (issue) =>
+          issue.code === 'LIQUID_UNSUPPORTED' ||
+          issue.code === 'UNIT_INCOMPATIBLE',
+      );
+      if (nonFillable.length > 0) {
+        throw new BadRequestException(
+          nonFillable.map((issue) => issue.message).join('；'),
+        );
+      }
+
+      if (errors.length > 0) {
+        const errorCodes = new Set(errors.map((issue) => issue.code));
+        const rawSuggestedForm = suggestSupplementPhysicalForm(
+          ingredient.baseUnit || 'G',
+          ingredient.unitDisplayLabel ?? null,
+          displayUnit,
+        );
+        const suggestedForm =
+          rawSuggestedForm === 'POWDER' ||
+          rawSuggestedForm === 'TABLET' ||
+          rawSuggestedForm === 'CAPSULE'
+            ? rawSuggestedForm
+            : null;
+        return {
+          updated: false,
+          requiresConfirmation: false,
+          requiresMissingFields: true,
+          ingredientId: ingredient.id,
+          procurementEnabled: Boolean(ingredient.procurementEnabled),
+          supplementRetailEnabled: Boolean(ingredient.supplementRetailEnabled),
+          retailReadyStatus: 'MISSING_FIELDS',
+          missingFields: {
+            pricePerPurchaseUnit: errorCodes.has('NO_PRICE'),
+            physicalForm: errorCodes.has('FORM_MISSING'),
+            shelfLifeMonths: errorCodes.has('SHELF_LIFE_MISSING'),
+          },
+          suggestions: {
+            purchaseUnit: (ingredient.purchaseUnit || '').trim() || '瓶',
+            physicalForm: suggestedForm,
+            shelfLifeMonths: suggestSupplementShelfLifeMonths(
+              ingredient.brand ?? null,
+            ),
+          },
+          blockingMessages: errors.map((issue) => issue.message),
+        };
+      }
+
+      const updateData: Record<string, any> = {
+        supplementRetailEnabled: true,
+      };
+      if (params.pricePerPurchaseUnit !== undefined) {
+        updateData.currentPricePerPurchaseUnit = new Prisma.Decimal(
+          effectivePrice,
+        );
+      }
+      if (params.physicalForm !== undefined) {
+        updateData.physicalForm = params.physicalForm;
+      }
+      if (params.shelfLifeMonths !== undefined) {
+        updateData.shelfLifeMonths = effectiveShelfLife;
+      }
+      if (!ingredient.storageCondition) {
+        updateData.storageCondition = DEFAULT_SUPPLEMENT_STORAGE_CONDITION;
+      }
+      if (!ingredient.isOilBased && suggestSupplementOilBased(ingredient.name)) {
+        updateData.isOilBased = true;
+      }
+
+      await this.prisma.ingredient.update({
+        where: { id: ingredient.id },
+        data: updateData,
+      });
+
+      return {
+        updated: true,
+        requiresConfirmation: false,
+        requiresMissingFields: false,
+        ingredientId: ingredient.id,
+        procurementEnabled: Boolean(ingredient.procurementEnabled),
+        supplementRetailEnabled: true,
+        retailReadyStatus: 'ON',
+      };
+    }
+
+    let isLastRetailInGroup = false;
+    const equivalenceGroupName = ingredient.equivalenceGroup?.name ?? null;
+    if (ingredient.supplementRetailEnabled && ingredient.equivalenceGroupId) {
+      const otherRetailCount = await this.prisma.ingredient.count({
+        where: {
+          equivalenceGroupId: ingredient.equivalenceGroupId,
+          id: { not: ingredient.id },
+          supplementRetailEnabled: true,
+        },
+      });
+      isLastRetailInGroup = otherRetailCount === 0;
+    }
+
+    const balanceAgg = await this.prisma.inventoryLedgerEntry.aggregate({
+      where: { ingredientId: ingredient.id },
+      _sum: { deltaG: true },
+    });
+    const hasStockBalance = Math.abs(Number(balanceAgg._sum?.deltaG ?? 0)) > 0.001;
+
+    if (!params.confirmForce) {
+      return {
+        updated: false,
+        requiresConfirmation: true,
+        requiresMissingFields: false,
+        ingredientId: ingredient.id,
+        procurementEnabled: Boolean(ingredient.procurementEnabled),
+        supplementRetailEnabled: Boolean(ingredient.supplementRetailEnabled),
+        retailReadyStatus: ingredient.supplementRetailEnabled ? 'ON' : 'READY',
+        hasStockBalance,
+        isLastRetailInGroup,
+        equivalenceGroupName,
+      };
+    }
+
+    await this.prisma.ingredient.update({
+      where: { id: ingredient.id },
+      data: { supplementRetailEnabled: false },
+    });
+
+    const nextReadyStatus =
+      this.resolveRetailReadyStatus({
+        ...ingredient,
+        supplementRetailEnabled: false,
+      }) ?? 'READY';
+
+    return {
+      updated: true,
+      requiresConfirmation: false,
+      requiresMissingFields: false,
+      ingredientId: ingredient.id,
+      procurementEnabled: Boolean(ingredient.procurementEnabled),
+      supplementRetailEnabled: false,
+      retailReadyStatus: nextReadyStatus,
+      hasStockBalance,
+      isLastRetailInGroup,
+      equivalenceGroupName,
     };
   }
 

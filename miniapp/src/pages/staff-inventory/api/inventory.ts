@@ -107,6 +107,7 @@ export interface InventoryStocktakeLineItem {
   stockUnitLabel: string;
   procurementEnabled?: boolean;
   supplementRetailEnabled?: boolean;
+  retailReadyStatus?: 'ON' | 'READY' | 'MISSING_FIELDS' | 'UNSUPPORTED' | null;
   hasPurchaseSpec?: boolean;
   equivalenceGroupId?: string | null;
   equivalenceGroupName?: string | null;
@@ -383,6 +384,47 @@ export function toggleIngredientProcurementEnabled(
 ) {
   return requestData<ToggleIngredientProcurementResult>({
     url: `/staff/inventory/ingredients/${ingredientId}/procurement-enabled`,
+    method: 'PATCH',
+    data,
+  });
+}
+
+export interface ToggleIngredientRetailResult {
+  updated: boolean;
+  requiresConfirmation?: boolean;
+  requiresMissingFields?: boolean;
+  ingredientId: string;
+  procurementEnabled: boolean;
+  supplementRetailEnabled: boolean;
+  retailReadyStatus: 'ON' | 'READY' | 'MISSING_FIELDS' | 'UNSUPPORTED';
+  hasStockBalance?: boolean;
+  isLastRetailInGroup?: boolean;
+  equivalenceGroupName?: string | null;
+  missingFields?: {
+    pricePerPurchaseUnit: boolean;
+    physicalForm: boolean;
+    shelfLifeMonths: boolean;
+  };
+  suggestions?: {
+    purchaseUnit: string;
+    physicalForm: 'POWDER' | 'TABLET' | 'CAPSULE' | null;
+    shelfLifeMonths: number | null;
+  };
+  blockingMessages?: string[];
+}
+
+export function toggleIngredientRetailEnabled(
+  ingredientId: string,
+  data: {
+    enabled: boolean;
+    confirmForce?: boolean;
+    pricePerPurchaseUnit?: number;
+    physicalForm?: 'POWDER' | 'TABLET' | 'CAPSULE';
+    shelfLifeMonths?: number;
+  },
+) {
+  return requestData<ToggleIngredientRetailResult>({
+    url: `/staff/inventory/ingredients/${ingredientId}/retail-enabled`,
     method: 'PATCH',
     data,
   });

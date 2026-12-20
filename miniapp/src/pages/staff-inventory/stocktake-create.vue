@@ -35,52 +35,57 @@
         </view>
       </view>
 
-      <view class="search">
-        <input
-          v-model="keyword"
-          class="search-input"
-          placeholder="搜原料 / 商品"
-          confirm-type="search"
-        />
-      </view>
+      <view class="toolbar">
+        <view class="search">
+          <input
+            v-model="keyword"
+            class="search-input"
+            placeholder="搜原料 / 品牌 / 规格"
+            confirm-type="search"
+          />
+        </view>
 
-      <view class="filters scope-filters">
-        <view
-          v-for="item in scopeFilters"
-          :key="item.value"
-          class="chip"
-          :class="{ active: scopeFilter === item.value }"
-          @tap="scopeFilter = item.value"
-        >
-          {{ item.label }}
+        <view class="filters scope-filters">
+          <view
+            v-for="item in scopeFilters"
+            :key="item.value"
+            class="chip"
+            :class="{ active: scopeFilter === item.value }"
+            @tap="scopeFilter = item.value"
+          >
+            {{ item.label }}
+          </view>
+        </view>
+
+        <view class="filters-row-compact">
+          <view class="chip-group">
+            <view
+              v-for="item in filters"
+              :key="item.value"
+              class="chip sm"
+              :class="{ active: filter === item.value }"
+              @tap="filter = item.value"
+            >
+              {{ item.label }}
+            </view>
+          </view>
+          <scroll-view scroll-x class="type-scroll" show-scrollbar="false">
+            <view class="type-group">
+              <view
+                v-for="item in typeFilters"
+                :key="item.value"
+                class="chip sm type-chip"
+                :class="{ active: typeFilter === item.value }"
+                @tap="typeFilter = item.value"
+              >
+                {{ item.label }}
+              </view>
+            </view>
+          </scroll-view>
         </view>
       </view>
 
-      <view class="filters">
-        <view
-          v-for="item in filters"
-          :key="item.value"
-          class="chip"
-          :class="{ active: filter === item.value }"
-          @tap="filter = item.value"
-        >
-          {{ item.label }}
-        </view>
-      </view>
-
-      <view class="filters type-filters">
-        <view
-          v-for="item in typeFilters"
-          :key="item.value"
-          class="chip"
-          :class="{ active: typeFilter === item.value }"
-          @tap="typeFilter = item.value"
-        >
-          {{ item.label }}
-        </view>
-      </view>
-
-      <scroll-view scroll-y class="list">
+      <scroll-view :scroll-y="!retailFillSheet.visible" class="list">
         <view
           v-for="line in visibleLines"
           :key="line.id"
@@ -90,14 +95,40 @@
             pending: isLinePending(line),
           }"
         >
-          <view class="row-head">
-            <view class="head-left">
+          <!-- 第一层：认货区 -->
+          <view class="card-head">
+            <view class="row-head">
               <text class="name">{{ line.ingredientName }}</text>
-              <text v-if="isLineConfirmed(line)" class="state-badge done">
-                ✓ 已盘
+              <view class="head-right">
+                <text v-if="portionCount(line) > 1" class="line-total">
+                  合计 {{ fmt(lineTotal(line)) }} {{ line.stockUnitLabel }}
+                </text>
+                <text v-if="isLineConfirmed(line)" class="state-badge done">
+                  ✓ 已盘
+                </text>
+                <text v-else-if="isLinePending(line)" class="state-badge pending">
+                  待确认
+                </text>
+                <text v-else class="state-badge todo">
+                  未盘
+                </text>
+              </view>
+            </view>
+
+            <view v-if="!hasMultiSkuPortions(line)" class="spec-line">
+              <text v-if="headBrand(line)" class="spec-brand">
+                {{ headBrand(line) }} ·
               </text>
-              <text v-else-if="isLinePending(line)" class="state-badge pending">
-                待确认
+              <text class="spec-text">{{ headSpec(line) }}</text>
+            </view>
+
+            <!-- 普通员工只读状态小标签 -->
+            <view v-if="!isAdmin" class="staff-tags">
+              <text
+                class="staff-tag"
+                :class="{ on: line.procurementEnabled }"
+              >
+                {{ line.procurementEnabled ? '用于生产' : '未用于生产' }}
               </text>
               <text
                 v-if="line.ingredientType === 'SUPPLEMENT' && line.supplementRetailEnabled"
@@ -106,131 +137,192 @@
                 商城在售
               </text>
             </view>
-            <view class="head-right">
-              <text v-if="portionCount(line) > 1" class="line-total">
-                合计 {{ fmt(lineTotal(line)) }}
-              </text>
+          </view>
+
+          <!-- 第二层：录入区 -->
+          <view class="card-body">
+            <template v-if="line.portions && line.portions.length > 0">
               <view
-                v-if="isAdmin"
-                class="proc-toggle"
-                :class="{
-                  on: line.procurementEnabled,
-                  busy: togglingIds.has(line.ingredientId),
-                }"
-                @tap.stop="onToggleProcurement(line)"
+                v-for="(portion, index) in line.portions"
+                :key="portion.id"
+                class="portion-block"
+                :class="{ multi: line.portions.length > 1 }"
               >
-                <text class="proc-toggle-text">
-                  {{ line.procurementEnabled ? '用于生产' : '未用于生产' }}
-                </text>
-                <view class="proc-switch-track">
-                  <view class="proc-switch-thumb" />
+                <view v-if="line.portions.length > 1" class="portion-meta">
+                  <view class="portion-meta-left">
+                    <text class="loc-no">第 {{ index + 1 }} 处</text>
+                    <text
+                      class="loc-text"
+                      :class="{ empty: !portion.locationLabel }"
+                      @tap="setLocation(portion, index)"
+                    >
+                      {{ portion.locationLabel || '点击设置位置（可选）' }}
+                    </text>
+                  </view>
+                  <view class="portion-meta-actions">
+                    <text
+                      v-if="hasMultiSkuPortions(line)"
+                      class="portion-action-add"
+                      @tap.stop="addPortion(line, portion)"
+                    >
+                      + 加一处
+                    </text>
+                    <text
+                      v-if="canRemovePortion(line, portion)"
+                      class="portion-delete"
+                      :class="{
+                        empty: !hasPortionValue(portion),
+                        busy: removingIds.has(portion.id),
+                      }"
+                      @tap.stop="removePortion(line, portion)"
+                    >
+                      {{ removingIds.has(portion.id) ? '删除中' : '删除' }}
+                    </text>
+                  </view>
+                </view>
+
+                <view v-if="hasMultiSkuPortions(line)" class="portion-sku-line">
+                  <text v-if="brandOf(line, portion)" class="spec-brand">
+                    {{ brandOf(line, portion) }} ·
+                  </text>
+                  <text class="spec-text">{{ portionSkuSummary(line, portion) }}</text>
+                </view>
+
+                <view class="portion-input-row">
+                  <input
+                    class="input"
+                    :class="{
+                      confirmed: isPortionConfirmed(portion),
+                      pending: isPortionPending(portion),
+                    }"
+                    type="digit"
+                    :value="values[portion.id] || ''"
+                    confirm-type="next"
+                    placeholder="输入实称数量"
+                    @input="onPortionInput(portion, $event)"
+                    @confirm="confirmPortion(portion)"
+                  />
+                  <text class="unit-inline">{{ line.stockUnitLabel }}</text>
+                  <button
+                    v-if="isPortionPending(portion)"
+                    class="confirm-btn"
+                    :disabled="confirmingIds.has(portion.id)"
+                    @tap.stop="confirmPortion(portion)"
+                  >
+                    {{ confirmingIds.has(portion.id) ? '保存中' : '确认' }}
+                  </button>
+                  <button
+                    v-else-if="isPortionConfirmed(portion)"
+                    class="confirmed-btn"
+                    :disabled="confirmingIds.has(portion.id)"
+                    @tap.stop="confirmPortion(portion)"
+                  >
+                    ✓ 已确认
+                  </button>
+                  <view v-else class="confirm-placeholder">
+                    填数后确认
+                  </view>
                 </view>
               </view>
-              <text
-                v-else
-                class="proc-readonly"
-                :class="{ on: line.procurementEnabled }"
-              >
+
+              <view class="portion-footer">
+                <text
+                  class="add-location-btn"
+                  @tap.stop="addPortion(line, line.portions[line.portions.length - 1])"
+                >
+                  + 新增存放处
+                </text>
+                <text v-if="line.portions.length > 1" class="portion-count-hint">
+                  共 {{ line.portions.length }} 处存放
+                </text>
+              </view>
+            </template>
+
+            <template v-else>
+              <view class="portion-block">
+                <view class="portion-input-row">
+                  <input
+                    class="input"
+                    :class="{
+                      confirmed: isLineConfirmed(line),
+                      pending: isLinePending(line),
+                    }"
+                    type="digit"
+                    :value="lineValues[line.id] || ''"
+                    confirm-type="next"
+                    placeholder="输入实称数量"
+                    @input="onLineInput(line, $event)"
+                    @confirm="confirmLine(line)"
+                  />
+                  <text class="unit-inline">{{ line.stockUnitLabel }}</text>
+                  <button
+                    v-if="isLinePending(line)"
+                    class="confirm-btn"
+                    :disabled="confirmingIds.has(line.id)"
+                    @tap.stop="confirmLine(line)"
+                  >
+                    {{ confirmingIds.has(line.id) ? '保存中' : '确认' }}
+                  </button>
+                  <button
+                    v-else-if="isLineConfirmed(line)"
+                    class="confirmed-btn"
+                    :disabled="confirmingIds.has(line.id)"
+                    @tap.stop="confirmLine(line)"
+                  >
+                    ✓ 已确认
+                  </button>
+                  <view v-else class="confirm-placeholder">
+                    填数后确认
+                  </view>
+                </view>
+              </view>
+
+              <view class="portion-footer">
+                <text class="add-location-btn" @tap.stop="addPortion(line)">
+                  + 新增存放处
+                </text>
+              </view>
+            </template>
+          </view>
+
+          <!-- 第三层：管理员底部开关条 -->
+          <view v-if="isAdmin" class="card-admin-footer">
+            <view
+              class="admin-toggle"
+              :class="{
+                on: line.procurementEnabled,
+                busy: togglingIds.has(line.ingredientId),
+              }"
+              @tap.stop="onToggleProcurement(line)"
+            >
+              <text class="admin-toggle-text">
                 {{ line.procurementEnabled ? '用于生产' : '未用于生产' }}
               </text>
+              <view class="switch-track">
+                <view class="switch-thumb" />
+              </view>
             </view>
-          </view>
 
-          <view
-            v-for="(portion, index) in line.portions || []"
-            :key="portion.id"
-            class="portion-block"
-          >
-          <view class="portion">
-            <text
-              class="p-label"
-              :class="{ expanded: expanded.has(portion.id) }"
-              @tap="toggleLabel(portion)"
+            <view
+              v-if="line.ingredientType === 'SUPPLEMENT'"
+              class="admin-toggle retail"
+              :class="{
+                'retail-on': line.supplementRetailEnabled,
+                unsupported:
+                  !line.supplementRetailEnabled &&
+                  line.retailReadyStatus === 'UNSUPPORTED',
+                busy: retailTogglingIds.has(line.ingredientId),
+              }"
+              @tap.stop="onToggleRetail(line)"
             >
-              <text v-if="brandOf(line, portion)" class="p-brand">
-                {{ brandOf(line, portion) }} ·
+              <text class="admin-toggle-text">
+                {{ retailToggleLabel(line) }}
               </text>
-              {{ portionLabel(line, portion) }}
-            </text>
-            <input
-              class="input"
-              :class="{
-                confirmed: isPortionConfirmed(portion),
-                pending: isPortionPending(portion),
-              }"
-              type="digit"
-              :value="values[portion.id] || ''"
-              confirm-type="next"
-              placeholder="未盘"
-              @input="onPortionInput(portion, $event)"
-              @confirm="confirmPortion(portion)"
-            />
-            <text class="unit-inline">{{ line.stockUnitLabel }}</text>
-            <button
-              v-if="isPortionPending(portion)"
-              class="confirm-btn"
-              :disabled="confirmingIds.has(portion.id)"
-              @tap.stop="confirmPortion(portion)"
-            >
-              {{ confirmingIds.has(portion.id) ? '保存中' : '确认' }}
-            </button>
-            <text
-              v-else-if="isPortionConfirmed(portion)"
-              class="confirmed-pill"
-              @tap.stop="confirmPortion(portion)"
-            >
-              ✓
-            </text>
-            <text class="add-one" @tap.stop="addPortion(line, portion)">＋</text>
-          </view>
-
-          <view v-if="(line.portions || []).length > 1" class="portion-loc">
-            <text class="loc-no">第 {{ index + 1 }} 处</text>
-            <text class="loc-text" @tap="setLocation(portion, index)">
-              {{ portion.locationLabel || '设置位置（可选）' }}
-            </text>
-          </view>
-          </view>
-
-          <view v-if="!line.portions || line.portions.length === 0" class="portion">
-            <text
-              class="p-label"
-              :class="{ expanded: expanded.has(line.id) }"
-              @tap="toggleLabel({ id: line.id } as any)"
-            >
-              <text v-if="line.brand" class="p-brand">{{ line.brand }} ·</text>
-              {{ lineLabel(line) }}
-            </text>
-            <input
-              class="input"
-              :class="{
-                confirmed: isLineConfirmed(line),
-                pending: isLinePending(line),
-              }"
-              type="digit"
-              :value="lineValues[line.id] || ''"
-              confirm-type="next"
-              placeholder="未盘"
-              @input="onLineInput(line, $event)"
-              @confirm="confirmLine(line)"
-            />
-            <text class="unit-inline">{{ line.stockUnitLabel }}</text>
-            <button
-              v-if="isLinePending(line)"
-              class="confirm-btn"
-              :disabled="confirmingIds.has(line.id)"
-              @tap.stop="confirmLine(line)"
-            >
-              {{ confirmingIds.has(line.id) ? '保存中' : '确认' }}
-            </button>
-            <text
-              v-else-if="isLineConfirmed(line)"
-              class="confirmed-pill"
-              @tap.stop="confirmLine(line)"
-            >
-              ✓
-            </text>
-            <text class="add-one" @tap.stop="addPortion(line)">＋</text>
+              <view class="switch-track">
+                <view class="switch-thumb" />
+              </view>
+            </view>
+            <text v-else class="non-retail-hint">非补剂无商城零售</text>
           </view>
         </view>
 
@@ -252,6 +344,97 @@
         </button>
       </view>
     </template>
+
+    <!-- 商城上架缺资料补录底栏 -->
+    <view
+      v-if="retailFillSheet.visible"
+      class="sheet-mask"
+      @tap="closeRetailFillSheet"
+    >
+      <view class="sheet-card" @tap.stop>
+        <view class="sheet-head">
+          <view class="sheet-title-group">
+            <text class="sheet-title">补齐上架资料 · {{ retailFillSheet.ingredientName }}</text>
+            <text class="sheet-subtitle">补齐下面缺失项即可直接上架，系统已预填参考值</text>
+          </view>
+          <text class="sheet-close" @tap="closeRetailFillSheet">×</text>
+        </view>
+
+        <view class="sheet-fields">
+          <view v-if="retailFillSheet.missing.pricePerPurchaseUnit" class="sheet-field">
+            <text class="sheet-label">
+              进货价（元 / {{ retailFillSheet.purchaseUnit }}）
+              <text class="sheet-req">*</text>
+            </text>
+            <input
+              v-model="retailFillSheet.price"
+              class="sheet-input"
+              type="digit"
+              placeholder="请输入大于 0 的进货价，例如 68"
+              cursor-spacing="24"
+            />
+          </view>
+
+          <view v-if="retailFillSheet.missing.physicalForm" class="sheet-field">
+            <text class="sheet-label">
+              物理形态
+              <text class="sheet-req">*</text>
+              <text class="sheet-tip">（液体补剂暂不支持分装）</text>
+            </text>
+            <view class="form-picker">
+              <view
+                v-for="opt in physicalFormOptions"
+                :key="opt.value"
+                class="form-pill"
+                :class="{ active: retailFillSheet.physicalForm === opt.value }"
+                @tap="retailFillSheet.physicalForm = opt.value"
+              >
+                {{ opt.label }}
+              </view>
+            </view>
+          </view>
+
+          <view v-if="retailFillSheet.missing.shelfLifeMonths" class="sheet-field">
+            <text class="sheet-label">
+              原厂保质期（月）
+              <text class="sheet-req">*</text>
+              <text v-if="retailFillSheet.suggestedShelfLifeMonths" class="sheet-tip">
+                （已按品牌预填建议）
+              </text>
+            </text>
+            <input
+              v-model="retailFillSheet.shelfLifeMonths"
+              class="sheet-input"
+              type="number"
+              placeholder="例如 24"
+              cursor-spacing="24"
+            />
+          </view>
+
+          <view class="sheet-note">
+            储存条件若空白，将自动补齐默认值「避光、密封、阴凉干燥处保存」。
+          </view>
+        </view>
+
+        <view class="sheet-actions">
+          <button
+            class="sheet-btn ghost"
+            :disabled="retailFillSheet.submitting"
+            @tap="closeRetailFillSheet"
+          >
+            先不上架
+          </button>
+          <button
+            class="sheet-btn primary"
+            :loading="retailFillSheet.submitting"
+            :disabled="retailFillSheet.submitting"
+            @tap="submitRetailFillSheet"
+          >
+            保存并上架
+          </button>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -266,9 +449,12 @@ import {
   saveStocktakeLines,
   startStocktake,
   toggleIngredientProcurementEnabled,
+  toggleIngredientRetailEnabled,
   type InventoryStocktakePortion,
   type StocktakeDraftItem,
 } from './api/inventory';
+
+type RetailReadyStatus = 'ON' | 'READY' | 'MISSING_FIELDS' | 'UNSUPPORTED';
 
 type DraftLine = {
   id: string;
@@ -281,6 +467,7 @@ type DraftLine = {
   purchaseChannel?: string | null;
   procurementEnabled?: boolean;
   supplementRetailEnabled?: boolean;
+  retailReadyStatus?: RetailReadyStatus | null;
   hasPurchaseSpec?: boolean;
   equivalenceGroupId?: string | null;
   equivalenceGroupName?: string | null;
@@ -309,6 +496,12 @@ const typeFilters = [
   { value: 'PACKAGING', label: '包材' },
 ] as const;
 
+const physicalFormOptions = [
+  { value: 'POWDER' as const, label: '粉剂' },
+  { value: 'TABLET' as const, label: '片剂' },
+  { value: 'CAPSULE' as const, label: '胶囊' },
+];
+
 const loading = ref(true);
 const error = ref('');
 const saving = ref(false);
@@ -324,11 +517,44 @@ const scopeFilter = ref<(typeof scopeFilters)[number]['value']>('ALL');
 const filter = ref<(typeof filters)[number]['value']>('ALL');
 const typeFilter = ref<(typeof typeFilters)[number]['value']>('ALL');
 const togglingIds = ref(new Set<string>());
+const retailTogglingIds = ref(new Set<string>());
+const removingIds = ref(new Set<string>());
 const confirmedPortions = ref(new Set<string>());
 const confirmedLines = ref(new Set<string>());
 const confirmingIds = ref(new Set<string>());
-/** 名称太长时点一下展开（默认单行省略）。 */
-const expanded = ref(new Set<string>());
+
+const retailFillSheet = ref<{
+  visible: boolean;
+  submitting: boolean;
+  line: DraftLine | null;
+  ingredientName: string;
+  purchaseUnit: string;
+  missing: {
+    pricePerPurchaseUnit: boolean;
+    physicalForm: boolean;
+    shelfLifeMonths: boolean;
+  };
+  price: string;
+  physicalForm: 'POWDER' | 'TABLET' | 'CAPSULE' | '';
+  shelfLifeMonths: string;
+  suggestedShelfLifeMonths: number | null;
+}>({
+  visible: false,
+  submitting: false,
+  line: null,
+  ingredientName: '',
+  purchaseUnit: '瓶',
+  missing: {
+    pricePerPurchaseUnit: false,
+    physicalForm: false,
+    shelfLifeMonths: false,
+  },
+  price: '',
+  physicalForm: '',
+  shelfLifeMonths: '',
+  suggestedShelfLifeMonths: null,
+});
+
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 /** 只把改动过的点发上去，避免一次全量提交几百个明细点。 */
 const dirtyPortions = new Set<string>();
@@ -431,24 +657,58 @@ const brandOf = (
 const joinLabel = (...parts: Array<string | null | undefined>) =>
   parts.filter((part) => !!part && String(part).trim() !== '').join(' · ');
 
-const portionLabel = (line: DraftLine, portion: InventoryStocktakePortion) => {
-  const base = portion.procurementSkuName
-    ? joinLabel(portion.procurementSkuName, portion.purchaseChannel)
-    : lineLabel(line);
-  return portion.locationLabel ? joinLabel(base, portion.locationLabel) : base;
-};
-
-/** 补剂/包材没有商品层：显示规格 + 采购渠道，不再写“整件”。 */
+/** 补剂/包材没有商品层：显示规格 + 采购渠道。 */
 const lineLabel = (line: DraftLine) => {
   const parts = joinLabel(line.productModel, line.purchaseChannel);
   return parts || '规格 / 渠道未填';
 };
 
-const toggleLabel = (item: { id: string }) => {
-  const next = new Set(expanded.value);
-  if (next.has(item.id)) next.delete(item.id);
-  else next.add(item.id);
-  expanded.value = next;
+/** 食材按多个不同采购商品拆分时，每个商品在各自子块内展示完整商品名与渠道。 */
+const hasMultiSkuPortions = (line: DraftLine) => {
+  const skuKeys = new Set(
+    (line.portions || [])
+      .map((p) => p.procurementSkuId || p.procurementSkuName || '')
+      .filter(Boolean),
+  );
+  return skuKeys.size > 1;
+};
+
+const headBrand = (line: DraftLine) => {
+  const firstPortion = line.portions?.[0];
+  return brandOf(line, firstPortion);
+};
+
+const headSpec = (line: DraftLine) => {
+  const firstPortion = line.portions?.[0];
+  if (firstPortion?.procurementSkuName) {
+    return joinLabel(firstPortion.procurementSkuName, firstPortion.purchaseChannel);
+  }
+  return lineLabel(line);
+};
+
+const portionSkuSummary = (line: DraftLine, portion: InventoryStocktakePortion) => {
+  if (portion.procurementSkuName) {
+    return joinLabel(portion.procurementSkuName, portion.purchaseChannel);
+  }
+  return lineLabel(line);
+};
+
+const canRemovePortion = (
+  line: DraftLine,
+  portion: InventoryStocktakePortion,
+) => {
+  const targetKey = portion.procurementSkuId ?? '';
+  const siblings = (line.portions || []).filter(
+    (p) => (p.procurementSkuId ?? '') === targetKey,
+  );
+  return siblings.length > 1;
+};
+
+const retailToggleLabel = (line: DraftLine) => {
+  if (line.supplementRetailEnabled) return '商城在售';
+  if (line.retailReadyStatus === 'UNSUPPORTED') return '不可分装';
+  if (line.retailReadyStatus === 'MISSING_FIELDS') return '商城未售·缺资料';
+  return '商城未售';
 };
 
 const lineTotal = (line: DraftLine) =>
@@ -472,8 +732,19 @@ const visibleLines = computed(() => {
     if (filter.value === 'TODO' && isLineCounted(line)) return false;
     if (filter.value === 'DONE' && !isLineCounted(line)) return false;
     if (!term) return true;
-    const haystack = [line.ingredientName]
-      .concat((line.portions || []).map((p) => p.procurementSkuName || ''))
+    const haystack = [
+      line.ingredientName,
+      line.brand || '',
+      line.productModel || '',
+      line.purchaseChannel || '',
+    ]
+      .concat(
+        (line.portions || []).flatMap((p) => [
+          p.procurementSkuName || '',
+          p.brand || '',
+          p.purchaseChannel || '',
+        ]),
+      )
       .join(' ')
       .toLowerCase();
     return haystack.includes(term);
@@ -495,6 +766,7 @@ const hydrate = (draft: StocktakeDraftItem) => {
     purchaseChannel: line.purchaseChannel,
     procurementEnabled: Boolean(line.procurementEnabled),
     supplementRetailEnabled: Boolean(line.supplementRetailEnabled),
+    retailReadyStatus: line.retailReadyStatus ?? null,
     hasPurchaseSpec: line.hasPurchaseSpec ?? true,
     equivalenceGroupId: line.equivalenceGroupId ?? null,
     equivalenceGroupName: line.equivalenceGroupName ?? null,
@@ -598,16 +870,16 @@ const buildPortionPayload = () =>
     (line.portions || [])
       .filter((portion) => dirtyPortions.has(portion.id))
       .map((portion) => {
-      const text = (values.value[portion.id] || '').trim();
-      return {
-        id: portion.id,
-        countedQuantityG: text === '' ? null : Number(text),
-        confirmed:
-          text !== '' && pendingConfirmPortions.has(portion.id)
-            ? true
-            : false,
-      };
-    }),
+        const text = (values.value[portion.id] || '').trim();
+        return {
+          id: portion.id,
+          countedQuantityG: text === '' ? null : Number(text),
+          confirmed:
+            text !== '' && pendingConfirmPortions.has(portion.id)
+              ? true
+              : false,
+        };
+      }),
   );
 
 const buildLinePayload = () =>
@@ -799,7 +1071,7 @@ const confirmLine = async (line: DraftLine) => {
   }
 };
 
-/** ＋：直接给这个商品再加一处录入，不再弹窗问位置（位置在行下单独设置）。 */
+/** 新增一处存放点，位置可在该处标题栏按需设置。 */
 const addPortion = async (
   line: DraftLine,
   portion?: InventoryStocktakePortion,
@@ -818,6 +1090,55 @@ const addPortion = async (
     hydrate(draft as any);
   } catch (err: any) {
     uni.showToast({ title: err?.message || '加不上，稍后再试', icon: 'none' });
+  }
+};
+
+/** 删除多余存放处：未填数字直接删；已填数字先二次确认。 */
+const removePortion = async (
+  line: DraftLine,
+  portion: InventoryStocktakePortion,
+) => {
+  if (!canRemovePortion(line, portion) || removingIds.value.has(portion.id)) {
+    return;
+  }
+  const hasVal = hasPortionValue(portion);
+  if (hasVal) {
+    const confirmed = await new Promise<boolean>((resolve) => {
+      uni.showModal({
+        title: '删除这个存放处？',
+        content: `这处已经录入了 ${values.value[portion.id]} ${line.stockUnitLabel}，删除后该数字会一并移除。确认删除吗？`,
+        confirmText: '确认删除',
+        success: (res) => resolve(Boolean(res.confirm)),
+        fail: () => resolve(false),
+      });
+    });
+    if (!confirmed) return;
+  }
+
+  const nextBusy = new Set(removingIds.value);
+  nextBusy.add(portion.id);
+  removingIds.value = nextBusy;
+  try {
+    dirtyPortions.delete(portion.id);
+    pendingConfirmPortions.delete(portion.id);
+    await flushSave();
+    const draft = await saveStocktakeLines(stocktakeId.value, {
+      portions: [{ id: portion.id, remove: true }],
+    });
+    hydrate(draft as any);
+    uni.showToast({
+      title: hasVal ? '已删除该存放处' : '已删除空白存放处',
+      icon: 'none',
+    });
+  } catch (err: any) {
+    uni.showToast({
+      title: err?.message || '删除失败，请重试',
+      icon: 'none',
+    });
+  } finally {
+    const doneBusy = new Set(removingIds.value);
+    doneBusy.delete(portion.id);
+    removingIds.value = doneBusy;
   }
 };
 
@@ -935,6 +1256,178 @@ const onToggleProcurement = async (line: DraftLine) => {
   }
 };
 
+const closeRetailFillSheet = () => {
+  if (retailFillSheet.value.submitting) return;
+  retailFillSheet.value.visible = false;
+  retailFillSheet.value.line = null;
+};
+
+const onToggleRetail = async (line: DraftLine) => {
+  if (
+    !isAdmin ||
+    line.ingredientType !== 'SUPPLEMENT' ||
+    retailTogglingIds.value.has(line.ingredientId)
+  ) {
+    return;
+  }
+  const nextEnabled = !line.supplementRetailEnabled;
+  const nextSet = new Set(retailTogglingIds.value);
+  nextSet.add(line.ingredientId);
+  retailTogglingIds.value = nextSet;
+
+  try {
+    let result = await toggleIngredientRetailEnabled(line.ingredientId, {
+      enabled: nextEnabled,
+    });
+
+    if (!result.updated && result.requiresMissingFields && result.missingFields) {
+      retailFillSheet.value = {
+        visible: true,
+        submitting: false,
+        line,
+        ingredientName: line.ingredientName,
+        purchaseUnit: result.suggestions?.purchaseUnit || '瓶',
+        missing: { ...result.missingFields },
+        price: '',
+        physicalForm: result.suggestions?.physicalForm || '',
+        shelfLifeMonths: result.suggestions?.shelfLifeMonths
+          ? String(result.suggestions.shelfLifeMonths)
+          : '',
+        suggestedShelfLifeMonths: result.suggestions?.shelfLifeMonths ?? null,
+      };
+      return;
+    }
+
+    if (!result.updated && result.requiresConfirmation) {
+      const reasons: string[] = [];
+      if (result.isLastRetailInGroup) {
+        const groupLabel = result.equivalenceGroupName
+          ? `「${result.equivalenceGroupName}」`
+          : '同类替代组';
+        reasons.push(
+          `它是${groupLabel}里最后一款在售补剂，关掉后顾客将暂时买不到这类补剂`,
+        );
+      }
+      if (result.hasStockBalance) {
+        reasons.push('该补剂当前还有库存余额，建议先盘一下（没有就填 0）再下架');
+      }
+      const content =
+        reasons.length > 0
+          ? `${reasons.join('；')}。已下单的订单不受影响，仍要下架吗？`
+          : `关闭后，顾客在商城和 DIY 补剂包里将不能选购「${line.ingredientName}」（已下单的订单不受影响）。确认下架吗？`;
+      const confirmed = await new Promise<boolean>((resolve) => {
+        uni.showModal({
+          title: '确认关闭「商城在售」？',
+          content,
+          confirmText: '确认下架',
+          success: (res) => resolve(Boolean(res.confirm)),
+          fail: () => resolve(false),
+        });
+      });
+      if (!confirmed) return;
+
+      result = await toggleIngredientRetailEnabled(line.ingredientId, {
+        enabled: false,
+        confirmForce: true,
+      });
+    }
+
+    if (result.updated) {
+      line.supplementRetailEnabled = result.supplementRetailEnabled;
+      line.retailReadyStatus = result.retailReadyStatus;
+      if (result.supplementRetailEnabled) {
+        uni.showToast({ title: '已开启商城在售', icon: 'none' });
+      } else if (line.procurementEnabled) {
+        uni.showToast({ title: '已下架，用于生产不受影响', icon: 'none' });
+      } else {
+        uni.showToast({ title: '已下架，该原料已归入「未启用」', icon: 'none' });
+      }
+    }
+  } catch (err: any) {
+    uni.showModal({
+      title: '暂不支持商城在售',
+      content: err?.message || '操作失败，请稍后再试',
+      showCancel: false,
+      confirmText: '知道了',
+    });
+  } finally {
+    const updatedSet = new Set(retailTogglingIds.value);
+    updatedSet.delete(line.ingredientId);
+    retailTogglingIds.value = updatedSet;
+  }
+};
+
+const submitRetailFillSheet = async () => {
+  const sheet = retailFillSheet.value;
+  if (!sheet.line || sheet.submitting) return;
+
+  const payload: {
+    enabled: true;
+    pricePerPurchaseUnit?: number;
+    physicalForm?: 'POWDER' | 'TABLET' | 'CAPSULE';
+    shelfLifeMonths?: number;
+  } = { enabled: true };
+
+  if (sheet.missing.pricePerPurchaseUnit) {
+    const price = Number((sheet.price || '').trim());
+    if (!Number.isFinite(price) || price <= 0) {
+      uni.showToast({ title: '请填写大于 0 的进货价', icon: 'none' });
+      return;
+    }
+    payload.pricePerPurchaseUnit = price;
+  }
+
+  if (sheet.missing.physicalForm) {
+    if (!sheet.physicalForm) {
+      uni.showToast({ title: '请选择物理形态', icon: 'none' });
+      return;
+    }
+    payload.physicalForm = sheet.physicalForm;
+  }
+
+  if (sheet.missing.shelfLifeMonths) {
+    const months = Number((sheet.shelfLifeMonths || '').trim());
+    if (!Number.isInteger(months) || months <= 0 || months > 120) {
+      uni.showToast({ title: '请填写正确的保质期月数（1-120）', icon: 'none' });
+      return;
+    }
+    payload.shelfLifeMonths = months;
+  }
+
+  sheet.submitting = true;
+  try {
+    const result = await toggleIngredientRetailEnabled(
+      sheet.line.ingredientId,
+      payload,
+    );
+    if (result.updated) {
+      sheet.line.supplementRetailEnabled = true;
+      sheet.line.retailReadyStatus = 'ON';
+      sheet.visible = false;
+      sheet.line = null;
+      uni.showToast({ title: '资料已补齐，已开启商城在售', icon: 'none' });
+      return;
+    }
+    if (result.blockingMessages?.length) {
+      uni.showModal({
+        title: '还差一点资料',
+        content: result.blockingMessages.join('；'),
+        showCancel: false,
+        confirmText: '知道了',
+      });
+    }
+  } catch (err: any) {
+    uni.showModal({
+      title: '暂无法上架',
+      content: err?.message || '保存失败，请稍后重试',
+      showCancel: false,
+      confirmText: '知道了',
+    });
+  } finally {
+    sheet.submitting = false;
+  }
+};
+
 const onNext = async () => {
   if (saving.value) return;
   const filledLinesCount = lines.value.filter((line) => hasLineValue(line)).length;
@@ -948,7 +1441,7 @@ const onNext = async () => {
       uni.showModal({
         title: '还有待确认项',
         content: `有 ${pendingCount} 项已填数量但未点「确认」，继续将会一并保存并进入核对。继续吗？`,
-        confirmText: '保存并继续',
+        confirmText: '保存继续',
         success: (res) => resolve(Boolean(res.confirm)),
         fail: () => resolve(false),
       });
@@ -1042,7 +1535,7 @@ const onCancel = async () => {
 .state-hint { text-align: center; line-height: 1.6; }
 
 .top {
-  padding: 24rpx 32rpx 16rpx;
+  padding: 20rpx 28rpx 14rpx;
   background: #fff;
   border-bottom: 1rpx solid #e8ede7;
 }
@@ -1050,267 +1543,446 @@ const onCancel = async () => {
 .progress-group { display: flex; align-items: baseline; gap: 12rpx; }
 .progress-text { font-size: 30rpx; font-weight: 600; color: #1e3a2f; }
 .progress-sub { font-size: 24rpx; color: #7a8a80; }
-.cancel { font-size: 24rpx; color: #8a5a44; padding: 8rpx 0 8rpx 16rpx; }
-.bar { margin-top: 14rpx; height: 10rpx; border-radius: 999rpx; background: #eef2ec; overflow: hidden; }
+.cancel { font-size: 24rpx; color: #8a5a44; padding: 6rpx 0 6rpx 16rpx; }
+.bar { margin-top: 12rpx; height: 10rpx; border-radius: 999rpx; background: #eef2ec; overflow: hidden; }
 .bar-fill { height: 100%; background: #1e3a2f; transition: width 0.2s ease; }
-.hint { display: block; margin-top: 12rpx; font-size: 24rpx; color: #7a8a80; }
 
-.search { margin: 16rpx 24rpx 0; }
+.toolbar {
+  padding: 14rpx 24rpx 8rpx;
+  background: #fbfcf7;
+}
 .search-input {
   height: 68rpx;
   padding: 0 24rpx;
   border-radius: 999rpx;
   background: #fff;
-  border: 1rpx solid #e8ede7;
+  border: 1rpx solid #e4ebe2;
   font-size: 26rpx;
+  color: #1e3a2f;
 }
-.filters { display: flex; gap: 16rpx; padding: 12rpx 24rpx 4rpx; flex-wrap: wrap; }
-.scope-filters { padding-top: 16rpx; }
-.scope-filters .chip { background: #fff; border: 1rpx solid #dde5da; }
-.scope-filters .chip.active { background: #1e3a2f; border-color: #1e3a2f; color: #fbfcf7; }
-.type-filters { padding-top: 6rpx; }
-.type-filters .chip { background: #fff; border: 1rpx solid #e8ede7; }
-.type-filters .chip.active { background: #1e3a2f; border-color: #1e3a2f; }
+.filters {
+  display: flex;
+  gap: 12rpx;
+  padding-top: 12rpx;
+  flex-wrap: wrap;
+}
+.scope-filters .chip {
+  background: #fff;
+  border: 1rpx solid #dde5da;
+}
+.scope-filters .chip.active {
+  background: #1e3a2f;
+  border-color: #1e3a2f;
+  color: #fbfcf7;
+}
+.filters-row-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-top: 10rpx;
+}
+.chip-group {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex-shrink: 0;
+}
+.type-scroll {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+.type-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  padding-left: 4rpx;
+}
 .chip {
-  height: 56rpx;
-  padding: 0 26rpx;
+  height: 54rpx;
+  padding: 0 24rpx;
   display: flex;
   align-items: center;
   border-radius: 28rpx;
-  background: #f1f4ee;
+  background: #eff3ed;
   color: #4b5b51;
   font-size: 24rpx;
+  flex-shrink: 0;
 }
-.chip.active { background: #1e3a2f; color: #fbfcf7; }
-
-.list { flex: 1; height: 0; padding: 12rpx 24rpx; box-sizing: border-box; }
-.row {
-  padding: 16rpx 16rpx 8rpx;
-  margin-bottom: 10rpx;
-  border-radius: 20rpx;
+.chip.sm {
+  height: 48rpx;
+  padding: 0 18rpx;
+  font-size: 24rpx;
+}
+.chip.active {
+  background: #1e3a2f;
+  color: #fbfcf7;
+  font-weight: 500;
+}
+.chip.type-chip {
   background: #fff;
-  border: 1rpx solid #e8ede7;
-  border-left: 8rpx solid transparent;
+  border: 1rpx solid #e4ebe2;
+  color: #5e6e64;
+}
+.chip.type-chip.active {
+  background: #e8f2ec;
+  border-color: #9ec2ad;
+  color: #1e3a2f;
+  font-weight: 600;
+}
+
+.list {
+  flex: 1;
+  height: 0;
+  padding: 8rpx 24rpx 16rpx;
+  box-sizing: border-box;
+}
+.row {
+  margin-bottom: 18rpx;
+  border-radius: 24rpx;
+  background: #fff;
+  border: 1rpx solid #e4ebe2;
+  border-left: 8rpx solid #cbd7cf;
+  overflow: hidden;
+  box-shadow: 0 2rpx 8rpx rgba(30, 58, 47, 0.04);
 }
 .row.done {
-  border-color: #9ec2ad;
-  border-left-color: #1e3a2f;
-  background: #edf5ee;
+  border-color: #a6c9b4;
+  border-left: 8rpx solid #1e3a2f;
+  background: #f2f8f3;
 }
 .row.pending {
-  border-color: #e4c788;
-  border-left-color: #d49635;
-  background: #fffcf4;
+  border-color: #e6c67e;
+  border-left: 8rpx solid #d4922a;
+  background: #fffcf3;
+}
+
+/* 第一层：认货区 */
+.card-head {
+  padding: 20rpx 24rpx 14rpx;
 }
 .row-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12rpx;
-  margin-bottom: 8rpx;
 }
-.head-left {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  min-width: 0;
-  flex-wrap: wrap;
+.name {
+  font-size: 32rpx;
+  color: #1e3a2f;
+  font-weight: 600;
+  line-height: 1.35;
 }
 .head-right {
   display: flex;
   align-items: center;
-  gap: 12rpx;
+  gap: 10rpx;
   flex-shrink: 0;
 }
-.name { font-size: 28rpx; color: #1e3a2f; font-weight: 500; }
+.line-total {
+  font-size: 24rpx;
+  color: #4b5b51;
+  font-weight: 500;
+}
 .state-badge {
-  padding: 2rpx 10rpx;
-  border-radius: 8rpx;
+  padding: 4rpx 12rpx;
+  border-radius: 10rpx;
   font-size: 24rpx;
   font-weight: 500;
   flex-shrink: 0;
 }
 .state-badge.done {
-  background: #d8eadc;
+  background: #d6eadb;
   color: #1e3a2f;
 }
 .state-badge.pending {
-  background: #fdecc8;
+  background: #fdebc6;
   color: #8a5600;
 }
+.state-badge.todo {
+  background: #eef2ec;
+  color: #4b5b51;
+}
+.spec-line {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  line-height: 1.5;
+  color: #4b5b51;
+  word-break: break-word;
+}
+.spec-brand {
+  color: #1e3a2f;
+  font-weight: 600;
+}
+.spec-text {
+  color: #4b5b51;
+}
+.staff-tags {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex-wrap: wrap;
+  margin-top: 10rpx;
+}
+.staff-tag {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  background: #f2f4f0;
+  color: #4b5b51;
+}
+.staff-tag.on {
+  background: #e8f2ec;
+  color: #1e3a2f;
+}
 .retail-tag {
-  padding: 2rpx 10rpx;
-  border-radius: 8rpx;
-  font-size: 22rpx;
-  background: #fff7e6;
-  color: #8a5a18;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  background: #fff4df;
+  color: #8a5210;
   border: 1rpx solid #f0d7a8;
   flex-shrink: 0;
 }
-.proc-toggle {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  padding: 6rpx 8rpx 6rpx 14rpx;
-  border-radius: 999rpx;
-  background: #f5f6f3;
-  border: 1rpx solid #dde5da;
-}
-.proc-toggle.on {
-  background: #e8f2ec;
-  border-color: #9ec2ad;
-}
-.proc-toggle.busy {
-  opacity: 0.6;
-}
-.proc-toggle-text {
-  font-size: 22rpx;
-  color: #6b7a70;
-}
-.proc-toggle.on .proc-toggle-text {
-  color: #1e3a2f;
-  font-weight: 500;
-}
-.proc-switch-track {
-  width: 52rpx;
-  height: 30rpx;
-  border-radius: 999rpx;
-  background: #cbd5cd;
-  padding: 3rpx;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-}
-.proc-toggle.on .proc-switch-track {
-  background: #1e3a2f;
-  justify-content: flex-end;
-}
-.proc-switch-thumb {
-  width: 24rpx;
-  height: 24rpx;
-  border-radius: 999rpx;
-  background: #fff;
-}
-.proc-readonly {
-  padding: 4rpx 12rpx;
-  border-radius: 999rpx;
-  font-size: 22rpx;
-  background: #f5f6f3;
-  color: #7a8a80;
-}
-.proc-readonly.on {
-  background: #e8f2ec;
-  color: #1e3a2f;
-}
-.unit-inline {
-  flex: 0 0 auto;
-  min-width: 30rpx;
-  font-size: 24rpx;
-  color: #7a8a80;
-}
-.line-total { font-size: 24rpx; color: #4b5b51; }
 
-.portion-block { padding: 2rpx 0; }
-.portion { display: flex; align-items: center; gap: 10rpx; padding: 6rpx 0; }
-.portion-loc {
+/* 第二层：录入区 */
+.card-body {
+  padding: 0 24rpx 18rpx;
+}
+.portion-block {
+  padding: 4rpx 0;
+}
+.portion-block.multi {
+  padding: 14rpx 16rpx;
+  margin-bottom: 12rpx;
+  border-radius: 18rpx;
+  background: rgba(246, 249, 245, 0.9);
+  border: 1rpx solid #e6ede5;
+}
+.portion-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 12rpx;
+  font-size: 24rpx;
+}
+.portion-meta-left {
   display: flex;
   align-items: center;
   gap: 10rpx;
-  padding: 0 0 8rpx 4rpx;
-  /* 2026-11-14：22rpx 低于员工端最小字号（24rpx），提一档 */
-  font-size: 24rpx;
-  color: #7a8a80;
+  min-width: 0;
+  flex: 1;
 }
 .loc-no {
   padding: 2rpx 10rpx;
   border-radius: 8rpx;
-  background: #eef2ec;
-  color: #5f6f64;
+  background: #e7eee8;
+  color: #4a5d51;
+  font-weight: 500;
+  flex-shrink: 0;
 }
-.loc-text { color: #1e3a2f; }
-.p-label {
-  flex: 1;
-  min-width: 0;
-  font-size: 24rpx;
-  color: #4b5b51;
+.loc-text {
+  color: #1e3a2f;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1.4;
 }
-.p-brand {
+.loc-text.empty {
+  color: #7a8a80;
+}
+.portion-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  flex-shrink: 0;
+}
+.portion-action-add {
+  padding: 4rpx 12rpx;
+  border-radius: 10rpx;
+  background: #e8f2ec;
   color: #1e3a2f;
-  font-weight: 500;
+  font-size: 24rpx;
 }
-.p-label.expanded {
-  white-space: normal;
-  word-break: break-all;
+.portion-delete {
+  padding: 4rpx 14rpx;
+  border-radius: 10rpx;
+  background: #f4f5f3;
+  color: #8a5a44;
+  font-size: 24rpx;
+}
+.portion-delete.empty {
+  background: #fbeceb;
+  color: #b2433a;
+}
+.portion-delete.busy {
+  opacity: 0.5;
+}
+.portion-sku-line {
+  margin-bottom: 10rpx;
+  font-size: 24rpx;
+  line-height: 1.45;
+  color: #4b5b51;
+  word-break: break-word;
+}
+.portion-input-row {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
 }
 .input {
-  width: 128rpx;
-  height: 60rpx;
-  padding: 0 12rpx;
-  border-radius: 12rpx;
-  background: #f7f9f5;
-  border: 1rpx solid #dde5da;
-  font-size: 28rpx;
+  flex: 1;
+  min-width: 0;
+  height: 80rpx;
+  padding: 0 20rpx;
+  border-radius: 16rpx;
+  background: #f6f8f4;
+  border: 2rpx solid #d7e1d5;
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #1e3a2f;
   text-align: right;
   box-sizing: border-box;
 }
 .input.pending {
   background: #fff;
-  border-color: #d49635;
+  border-color: #d4922a;
 }
 .input.confirmed {
   background: #fff;
-  border-color: #7ea88f;
+  border-color: #88b49a;
   color: #1e3a2f;
-  font-weight: 600;
+}
+.unit-inline {
+  flex: 0 0 auto;
+  min-width: 36rpx;
+  font-size: 26rpx;
+  font-weight: 500;
+  color: #4b5b51;
 }
 .confirm-btn {
   flex: 0 0 auto;
-  height: 60rpx;
-  line-height: 60rpx;
+  height: 80rpx;
+  line-height: 80rpx;
   margin: 0;
-  padding: 0 18rpx;
-  border-radius: 12rpx;
-  background: #1e3a2f;
-  color: #fbfcf7;
-  font-size: 24rpx;
-  font-weight: 500;
-}
-.confirm-btn::after {
-  border: none;
-}
-.confirm-btn[disabled] {
-  opacity: 0.65;
-}
-.confirmed-pill {
-  flex: 0 0 auto;
-  width: 52rpx;
-  height: 52rpx;
-  line-height: 52rpx;
-  text-align: center;
-  border-radius: 999rpx;
+  padding: 0 30rpx;
+  border-radius: 16rpx;
   background: #1e3a2f;
   color: #fbfcf7;
   font-size: 26rpx;
   font-weight: 600;
 }
-.add-one {
-  width: 40rpx;
-  height: 60rpx;
-  line-height: 60rpx;
-  text-align: center;
-  font-size: 30rpx;
+.confirm-btn::after,
+.confirmed-btn::after {
+  border: none;
+}
+.confirm-btn[disabled],
+.confirmed-btn[disabled] {
+  opacity: 0.65;
+}
+.confirmed-btn {
+  flex: 0 0 auto;
+  height: 80rpx;
+  line-height: 76rpx;
+  margin: 0;
+  padding: 0 22rpx;
+  border-radius: 16rpx;
+  background: #e2f0e6;
+  color: #1e3a2f;
+  border: 2rpx solid #9ec2ad;
+  font-size: 26rpx;
+  font-weight: 500;
+  box-sizing: border-box;
+}
+.confirm-placeholder {
+  flex: 0 0 auto;
+  height: 80rpx;
+  line-height: 80rpx;
+  padding: 0 20rpx;
+  border-radius: 16rpx;
+  background: #f1f4ee;
+  color: #56665c;
+  font-size: 24rpx;
+}
+.portion-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10rpx;
+}
+.add-location-btn {
+  padding: 8rpx 16rpx 4rpx 0;
+  font-size: 24rpx;
+  font-weight: 500;
+  color: #2d5a47;
+}
+.portion-count-hint {
+  font-size: 24rpx;
+  color: #8a9a90;
+}
+
+/* 第三层：管理员底部开关条 */
+.card-admin-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 14rpx 24rpx;
+  background: rgba(244, 247, 242, 0.78);
+  border-top: 1rpx dashed #dde5da;
+}
+.admin-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding: 4rpx 0;
+}
+.admin-toggle.busy {
+  opacity: 0.55;
+}
+.admin-toggle-text {
+  font-size: 24rpx;
+  font-weight: 500;
+  color: #6c7c71;
+}
+.admin-toggle.on .admin-toggle-text {
   color: #1e3a2f;
 }
-.add {
-  margin-top: 4rpx;
-  padding: 8rpx 0 6rpx;
+.admin-toggle.retail-on .admin-toggle-text {
+  color: #995c14;
+}
+.switch-track {
+  width: 68rpx;
+  height: 38rpx;
+  border-radius: 999rpx;
+  background: #ccd5ce;
+  padding: 4rpx;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+.admin-toggle.on .switch-track {
+  background: #1e3a2f;
+  justify-content: flex-end;
+}
+.admin-toggle.retail-on .switch-track {
+  background: #c57b24;
+  justify-content: flex-end;
+}
+.admin-toggle.unsupported .switch-track {
+  opacity: 0.45;
+}
+.switch-thumb {
+  width: 30rpx;
+  height: 30rpx;
+  border-radius: 999rpx;
+  background: #fff;
+}
+.non-retail-hint {
   font-size: 24rpx;
-  color: #5f6f64;
+  color: #6b7a70;
 }
 
 .autosave { text-align: center; font-size: 24rpx; color: #7a8a80; padding: 6rpx 0; }
@@ -1331,4 +2003,139 @@ const onCancel = async () => {
 }
 .btn.ghost { background: #f1f4ee; color: #1e3a2f; }
 .btn.primary { background: #1e3a2f; color: #fbfcf7; }
+
+/* 补齐上架资料底部抽屉 */
+.sheet-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 29, 23, 0.52);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  z-index: 999;
+}
+.sheet-card {
+  background: #fff;
+  border-radius: 32rpx 32rpx 0 0;
+  padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
+  max-height: 82vh;
+  overflow-y: auto;
+}
+.sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16rpx;
+  margin-bottom: 24rpx;
+}
+.sheet-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.sheet-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+.sheet-subtitle {
+  font-size: 24rpx;
+  color: #6c7c71;
+}
+.sheet-close {
+  font-size: 44rpx;
+  line-height: 1;
+  color: #8a9a90;
+  padding: 0 8rpx;
+}
+.sheet-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 24rpx;
+}
+.sheet-field {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+.sheet-label {
+  font-size: 26rpx;
+  font-weight: 500;
+  color: #1e3a2f;
+}
+.sheet-req {
+  color: #c94a3f;
+  margin-left: 4rpx;
+}
+.sheet-tip {
+  font-size: 24rpx;
+  font-weight: 400;
+  color: #6b7a70;
+}
+.sheet-input {
+  height: 80rpx;
+  padding: 0 24rpx;
+  border-radius: 18rpx;
+  background: #f6f8f4;
+  border: 2rpx solid #d7e1d5;
+  font-size: 28rpx;
+  color: #1e3a2f;
+  box-sizing: border-box;
+}
+.form-picker {
+  display: flex;
+  gap: 16rpx;
+}
+.form-pill {
+  flex: 1;
+  height: 76rpx;
+  line-height: 76rpx;
+  text-align: center;
+  border-radius: 18rpx;
+  background: #f4f7f2;
+  border: 2rpx solid #dde5da;
+  color: #4b5b51;
+  font-size: 26rpx;
+  font-weight: 500;
+  box-sizing: border-box;
+}
+.form-pill.active {
+  background: #1e3a2f;
+  border-color: #1e3a2f;
+  color: #fbfcf7;
+}
+.sheet-note {
+  padding: 18rpx 20rpx;
+  border-radius: 16rpx;
+  background: #f7f9f5;
+  font-size: 24rpx;
+  color: #5e6e64;
+  line-height: 1.5;
+}
+.sheet-actions {
+  display: flex;
+  gap: 20rpx;
+  margin-top: 32rpx;
+}
+.sheet-btn {
+  height: 84rpx;
+  line-height: 84rpx;
+  border-radius: 999rpx;
+  font-size: 28rpx;
+  margin: 0;
+}
+.sheet-btn::after {
+  border: none;
+}
+.sheet-btn.ghost {
+  flex: 1;
+  background: #eff3ed;
+  color: #4b5b51;
+}
+.sheet-btn.primary {
+  flex: 1.6;
+  background: #1e3a2f;
+  color: #fbfcf7;
+  font-weight: 600;
+}
 </style>

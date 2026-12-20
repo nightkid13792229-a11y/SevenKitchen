@@ -25,7 +25,16 @@ import {
   InventoryAdjustmentCategory,
   InventoryAdjustmentMode,
 } from '../../domain/inventory';
-import { IsBoolean, IsOptional } from 'class-validator';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  Max,
+  Min,
+} from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiResponseDto } from '../dto/common/response.dto';
 import { AuthGuard } from '../auth/auth.guard';
 import { AdminGuard, StaffGuard } from '../guards/role.guard';
@@ -38,6 +47,32 @@ class ToggleIngredientProcurementEnabledDto {
   @IsOptional()
   @IsBoolean()
   confirmForce?: boolean;
+}
+
+class ToggleIngredientRetailEnabledDto {
+  @IsBoolean()
+  enabled!: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  confirmForce?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0.0001)
+  pricePerPurchaseUnit?: number;
+
+  @IsOptional()
+  @IsIn(['POWDER', 'TABLET', 'CAPSULE'])
+  physicalForm?: 'POWDER' | 'TABLET' | 'CAPSULE';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  shelfLifeMonths?: number;
 }
 
 @ApiTags('Staff Inventory')
@@ -331,6 +366,35 @@ export class StaffInventoryController {
           ? '已开启用于采购/生产'
           : '已关闭用于采购/生产'
         : '请确认后再关闭',
+    );
+  }
+
+  @Patch('ingredients/:ingredientId/retail-enabled')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '管理员快捷切换补剂「商城在售」状态（盘点页用，支持补齐缺项）' })
+  async toggleIngredientRetailEnabled(
+    @Param('ingredientId') ingredientId: string,
+    @Body() body: ToggleIngredientRetailEnabledDto,
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.inventoryService.toggleIngredientRetailEnabled(
+      ingredientId,
+      {
+        enabled: body.enabled,
+        confirmForce: Boolean(body.confirmForce),
+        pricePerPurchaseUnit: body.pricePerPurchaseUnit,
+        physicalForm: body.physicalForm,
+        shelfLifeMonths: body.shelfLifeMonths,
+      },
+    );
+    return ApiResponseDto.success(
+      result,
+      result.updated
+        ? result.supplementRetailEnabled
+          ? '已开启商城在售'
+          : '已关闭商城在售'
+        : result.requiresMissingFields
+          ? '请先补齐上架资料'
+          : '请确认后再关闭',
     );
   }
 

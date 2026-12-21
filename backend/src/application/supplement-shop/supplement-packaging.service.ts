@@ -15,6 +15,7 @@ import {
   type SupplementPouchTierKey,
 } from '../config/packaging-deduction-config';
 import { ICE_PACK_INGREDIENT_ID } from '../../domain/packaging/packaging.service';
+import { perBaseUnitCost } from '../../domain/ingredient/unit-price';
 import { TimezoneUtil } from '../../utils/timezone.util';
 
 export type PackagingRoleCode =
@@ -24,6 +25,36 @@ export type PackagingRoleCode =
   | 'ZIP_BAG'
   | 'BOX'
   | 'ICE_PACK';
+
+export interface SupplementPackagingCostLineInput {
+  name?: string;
+  unit: string;
+  physicalForm: string | null;
+  packedAmount: number;
+  bags: number;
+}
+
+export interface SupplementPackagingCostItem {
+  role: PackagingRoleCode;
+  ingredientId: string;
+  name: string;
+  spec: string | null;
+  quantity: number;
+  unitCost: number;
+  cost: number;
+}
+
+export interface SupplementPackagingCostEstimate {
+  /** 内部包材总成本（元，四舍五入至 2 位小数） */
+  totalCost: number;
+  /** 内包装成本小计（铝箔袋 + 标签 + 补剂自封袋 + 干燥剂） */
+  innerCost: number;
+  /** 外包装成本小计（6 号泡沫箱 + 冰袋；无需发货/自用为 0） */
+  outerCost: number;
+  shippingType: 'NORMAL' | 'NOT_REQUIRED';
+  boxCount: number;
+  items: SupplementPackagingCostItem[];
+}
 
 export interface PackagingRuleDto {
   id: string;
@@ -798,6 +829,221 @@ export class SupplementPackagingService {
       `[SupplementPackaging] 补剂订单 ${orderId} 发货扣包材 ${rows.length} 行（${effectiveBagCount} 铝箔袋 / ${portionCount} 份 / ${shippingType}）`,
     );
     return { entryCount: rows.length };
+  }
+
+  /**
+   * 按 2026-12-21 包材自动扣减新规则，核算补剂订单/试算的真实内部包材成本（仅后台/毛利分析使用，不展示给顾客）。
+   * - 内包装：铝箔分装袋（3 档 + 单位专属规则）+ 40×60mm 标签（每袋 1 张）+ 10×20cm 补剂自封袋（每份 1 个）+ 干燥剂（每份 1 包）
+   * - 外包装：正常快递为 6 号泡沫箱 × boxCount（默认 1）+ 冰袋 × supplementIcePacksPerBox/箱（不套保温袋）；自用/无需发货为 0
+   */
+  async estimatePackagingCost(
+    input: {
+      items: SupplementPackagingCostLineInput[];
+      portionMultiplier?: number;
+      bagCount?: number;
+      shippingType?: 'NORMAL' | 'NOT_REQUIRED';
+      boxCount?: number | null;
+    },
+    client: Pick<PrismaService, 'supplementPackagingRule' | 'ingredient'> = this.prisma,
+  ): Promise<SupplementPackagingCostEstimate> {
+    const config = await this.globalConfigService.getGlobalConfig();
+    const ruleConfig = normalizePackagingDeductionConfig(
+      (config as any).packagingDeductionConfig,
+    );
+
+    const [rules, packagingIngredients] = await Promise.all([
+      (client as any).supplementPackagingRule?.findMany?.({
+        where: { enabled: true },
+        include: { ingredient: { select: { id: true, name: true } } },
+        orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
+      }) ?? [],
+      (client as any).ingredient?.findMany?.({
+        where: { type: 'PACKAGING' },
+        select: {
+          id: true,
+          name: true,
+          productModel: true,
+          currentPricePerPurchaseUnit: true,
+          purchaseToBaseRatio: true,
+        },
+      }) ?? [],
+    ]);
+
+    const byId = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        productModel: string | null;
+        currentPricePerPurchaseUnit: unknown;
+        purchaseToBaseRatio: number;
+      }
+    >(packagingIngredients.map((item: any) => [item.id, item]));
+
+    const roundMoney = (v: number) => Math.round(v * 100) / 100;
+    const roundUnit = (v: number) => Math.round(v * 10000) / 10000;
+
+    const aggregated = new Map<
+      string,
+      { role: PackagingRoleCode; ingredientId: string; quantity: number }
+    >();
+    const bump = (
+      role: PackagingRoleCode,
+      ingredientId: string | null | undefined,
+      quantity: number,
+    ) => {
+      if (!ingredientId || quantity <= 0) return;
+      const key = `${role}|${ingredientId}`;
+      const existing = aggregated.get(key);
+      if (existing) {
+        existing.quantity += quantity;
+      } else {
+        aggregated.set(key, { role, ingredientId, quantity });
+      }
+    };
+
+    const unitSpecificPouchRules = (rules as any[]).filter(
+      (r) =>
+        r.role === 'POUCH' &&
+        Boolean(r.unitPattern && String(r.unitPattern).trim()),
+    );
+
+    let totalFoilBags = 0;
+    for (const item of input.items || []) {
+      const bags = Math.max(1, Math.floor(Number(item.bags) || 1));
+      totalFoilBags += bags;
+
+      const unitRule = this.resolveRule(
+        unitSpecificPouchRules as any,
+        'POUCH',
+        item.physicalForm,
+        item.unit,
+        Number(item.packedAmount),
+      );
+      let pouchId: string | null = unitRule
+        ? ((unitRule as any).ingredientId ?? (unitRule as any).ingredient?.id ?? null)
+        : null;
+
+      const tierKey = selectSupplementPouchTierKey(
+        item.physicalForm,
+        Number(item.packedAmount),
+        item.unit,
+      );
+      if (!pouchId) {
+        pouchId = this.resolveConfiguredPouchId(ruleConfig, tierKey);
+      }
+      if (!pouchId) {
+        const rule = this.resolveRule(
+          rules as any,
+          'POUCH',
+          item.physicalForm,
+          item.unit,
+          Number(item.packedAmount),
+        );
+        if (rule) {
+          pouchId = (rule as any).ingredientId ?? (rule as any).ingredient?.id;
+        }
+      }
+      if (!pouchId) {
+        pouchId =
+          this.findFallbackPouchByTier(packagingIngredients, tierKey)?.id ??
+          null;
+      }
+      bump('POUCH', pouchId, bags);
+    }
+
+    const effectiveBagCount =
+      totalFoilBags > 0
+        ? totalFoilBags
+        : Math.max(0, Math.floor(Number(input.bagCount) || 0));
+    const portionCount = Math.max(
+      1,
+      Math.floor(Number(input.portionMultiplier) || 1),
+    );
+
+    const labelId =
+      ruleConfig.supplementLabelIngredientId ??
+      (rules.find((row: any) => row.role === 'LABEL') as any)?.ingredientId ??
+      this.findFallbackLabel(packagingIngredients)?.id ??
+      null;
+    bump('LABEL', labelId, effectiveBagCount);
+
+    const zipBagId =
+      ruleConfig.supplementZipBagIngredientId ??
+      this.findFallbackZipBag(packagingIngredients)?.id ??
+      null;
+    bump('ZIP_BAG', zipBagId, portionCount);
+
+    const desiccantId =
+      ruleConfig.supplementDesiccantIngredientId ??
+      (rules.find((row: any) => row.role === 'DESICCANT') as any)
+        ?.ingredientId ??
+      this.findFallbackDesiccant(packagingIngredients)?.id ??
+      null;
+    bump('DESICCANT', desiccantId, portionCount);
+
+    const shippingType = input.shippingType ?? 'NORMAL';
+    const effectiveBoxCount =
+      shippingType === 'NOT_REQUIRED'
+        ? 0
+        : typeof input.boxCount === 'number' && Number.isFinite(input.boxCount)
+          ? Math.max(0, Math.floor(input.boxCount))
+          : 1;
+
+    if (effectiveBoxCount > 0) {
+      const box6Id =
+        ruleConfig.supplementBoxIngredientId ??
+        this.findFallbackBox6(packagingIngredients)?.id ??
+        null;
+      bump('BOX', box6Id, effectiveBoxCount);
+
+      const icePackId = config.defaultIcePackId || ICE_PACK_INGREDIENT_ID;
+      bump(
+        'ICE_PACK',
+        icePackId,
+        effectiveBoxCount * ruleConfig.supplementIcePacksPerBox,
+      );
+    }
+
+    const items: SupplementPackagingCostItem[] = [];
+    let innerRaw = 0;
+    let outerRaw = 0;
+
+    for (const entry of aggregated.values()) {
+      const ing = byId.get(entry.ingredientId);
+      if (!ing) continue;
+      const unitCostRaw =
+        perBaseUnitCost(
+          ing.currentPricePerPurchaseUnit != null
+            ? Number(ing.currentPricePerPurchaseUnit)
+            : null,
+          ing.purchaseToBaseRatio,
+        ) ?? 0;
+      const costRaw = unitCostRaw * entry.quantity;
+      if (entry.role === 'BOX' || entry.role === 'ICE_PACK') {
+        outerRaw += costRaw;
+      } else {
+        innerRaw += costRaw;
+      }
+      items.push({
+        role: entry.role,
+        ingredientId: ing.id,
+        name: ing.name,
+        spec: ing.productModel ?? null,
+        quantity: entry.quantity,
+        unitCost: roundUnit(unitCostRaw),
+        cost: roundUnit(costRaw),
+      });
+    }
+
+    return {
+      totalCost: roundMoney(innerRaw + outerRaw),
+      innerCost: roundMoney(innerRaw),
+      outerCost: roundMoney(outerRaw),
+      shippingType,
+      boxCount: effectiveBoxCount,
+      items,
+    };
   }
 
   private resolveRule(

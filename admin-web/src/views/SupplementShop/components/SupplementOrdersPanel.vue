@@ -154,6 +154,32 @@
               ¥{{ current.amountShipping.toFixed(2) }} = 实付
               <strong>¥{{ current.amountTotal.toFixed(2) }}</strong>
             </el-descriptions-item>
+            <el-descriptions-item
+              v-if="isAdmin && (current.supplementCost !== undefined || current.packagingCost !== undefined)"
+              label="内部成本（仅管理员）"
+              :span="2"
+            >
+              <div>
+                补剂成本 ¥{{ (current.supplementCost ?? 0).toFixed(2) }} + 真实包材成本
+                <strong>¥{{ (current.packagingCost ?? 0).toFixed(2) }}</strong>
+                <span v-if="current.packagingCostBreakdown" class="muted">
+                  （内包装 ¥{{ current.packagingCostBreakdown.innerCost.toFixed(2) }} + 外包装 ¥{{ current.packagingCostBreakdown.outerCost.toFixed(2) }}）
+                </span>
+              </div>
+              <div
+                v-if="current.packagingCostBreakdown?.items?.length"
+                class="muted"
+                style="margin-top: 4px; font-size: 12px; line-height: 1.6"
+              >
+                <span
+                  v-for="(pkg, idx) in current.packagingCostBreakdown.items"
+                  :key="`${pkg.role}-${pkg.ingredientId}-${idx}`"
+                  style="margin-right: 10px"
+                >
+                  {{ pkg.name }} × {{ pkg.quantity }} = ¥{{ pkg.cost.toFixed(2) }}
+                </span>
+              </div>
+            </el-descriptions-item>
             <el-descriptions-item label="狗狗 / 来源" :span="2">
               {{ current.dogName || '—' }}
               <span v-if="current.recipeName" class="muted"> · {{ current.recipeName }}</span>
@@ -696,6 +722,31 @@
             {{ current.amountPackaging.toFixed(2) }} + 运费
             {{ current.amountShipping.toFixed(2) }} = 实付
             <strong>{{ current.amountTotal.toFixed(2) }} 元</strong>
+          </el-descriptions-item>
+          <el-descriptions-item
+            v-if="isAdmin && (current.supplementCost !== undefined || current.packagingCost !== undefined)"
+            label="内部成本"
+          >
+            <div>
+              补剂成本 ¥{{ (current.supplementCost ?? 0).toFixed(2) }} + 真实包材成本
+              <strong>¥{{ (current.packagingCost ?? 0).toFixed(2) }}</strong>
+              <span v-if="current.packagingCostBreakdown" class="muted">
+                （内 ¥{{ current.packagingCostBreakdown.innerCost.toFixed(2) }} + 外 ¥{{ current.packagingCostBreakdown.outerCost.toFixed(2) }}）
+              </span>
+            </div>
+            <div
+              v-if="current.packagingCostBreakdown?.items?.length"
+              class="muted"
+              style="margin-top: 4px; font-size: 12px; line-height: 1.6"
+            >
+              <span
+                v-for="(pkg, idx) in current.packagingCostBreakdown.items"
+                :key="`${pkg.role}-${pkg.ingredientId}-${idx}`"
+                style="margin-right: 10px"
+              >
+                {{ pkg.name }} × {{ pkg.quantity }} = ¥{{ pkg.cost.toFixed(2) }}
+              </span>
+            </div>
           </el-descriptions-item>
           <el-descriptions-item label="运费说明">
             {{ current.shippingDescription || '—' }}

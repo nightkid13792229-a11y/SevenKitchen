@@ -285,16 +285,21 @@ export interface IngredientCostItem {
 export interface PackagingPerPackConsumables {
   vacuumBagName: string;
   vacuumBagSpec: string; // 真空袋规格
+  zipBagName?: string; // 鲜食自封袋名称
+  zipBagSpec?: string; // 鲜食自封袋规格
   labelName: string;
   labelSpec: string; // 标签规格
   vacuumBagCostPerPack: number; // 真空袋每袋成本
-  labelCostPerPack: number; // 标签每袋成本
+  zipBagUnitCost?: number; // 鲜食自封袋单价
+  labelCostPerPack: number; // 标签分摊每袋成本
   vacuumBagTotalCost: number; // 真空袋总成本
+  zipBagTotalCost?: number; // 鲜食自封袋总成本
   labelTotalCost: number; // 标签总成本
   totalCost: number; // 小计（总成本）
   weightPerPack: number;
   calculation: string;
   vacuumBagsCount: number; // 真空袋总数量
+  zipBagsCount?: number; // 鲜食自封袋总数量
   labelsCount: number; // 标签总数量
 }
 
@@ -572,16 +577,24 @@ export class PricingService {
 
     // --- D. 包材成本与重量 (Packaging Cost & Weight) ---
     // Use PackagingService to calculate packaging costs
+    const freshPackagingOptions = {
+      mode: 'FRESH' as const,
+      ruleConfig: globalConfig.packagingDeductionConfig,
+      icePackId: globalConfig.defaultIcePackId,
+    };
     const packagingResult = packagePlan
       ? await this.packagingService.calculatePackagingCostForPlan(
           packagePlan,
           totalNetFoodWeightG,
           globalConfig.defaultProductLabelId,
+          freshPackagingOptions,
         )
       : await this.packagingService.calculatePackagingCost(
           totalPacks,
           singlePackSpecG,
           totalNetFoodWeightG,
+          globalConfig.defaultProductLabelId,
+          freshPackagingOptions,
         );
 
     const costPackaging = packagingResult.cost;
@@ -782,13 +795,20 @@ export class PricingService {
     // 制造费用：按总投料毛重算一次
     costOverhead = rawInputWeightKg * globalConfig.overheadCostPerKg;
 
-    // 包材：各菜袋规格合并后只算一次，冷链箱按整套总净重算一次
+    // 包材：试吃装按每袋 1 真空袋 + 每袋 1 张标签 + 每食谱 1 个鲜食自封袋，
+    // 外箱按 4 号泡沫箱 + 配套保温袋 + 3 个冰袋（受后台 boxPairings 配置控制）算一次
     const mergedPackagePlan = mergePackagePlanRows(rawPackagePlan);
     const packagingResult =
       await this.packagingService.calculatePackagingCostForPlan(
         mergedPackagePlan,
         totalNetFoodWeightG,
         globalConfig.defaultProductLabelId,
+        {
+          mode: 'TASTING',
+          ruleConfig: globalConfig.packagingDeductionConfig,
+          icePackId: globalConfig.defaultIcePackId,
+          tastingRecipeCount: recipes.length,
+        },
       );
     const costPackaging = packagingResult.cost;
     const weightPackagingG = packagingResult.weightG;
@@ -849,6 +869,7 @@ export class PricingService {
     const round2 = (v: number) => Math.round(v * 100) / 100;
     const ingredientDetails: IngredientCostItem[] = [];
     const rawPackagePlan: OrderPackagePlanItem[] = [];
+    const recipePackageGroups: OrderPackagePlanItem[][] = [];
 
     const intermediate: Array<{
       entry: MultiRecipeFreshFoodItemInput;
@@ -909,6 +930,7 @@ export class PricingService {
               },
             ];
       rawPackagePlan.push(...planRows);
+      recipePackageGroups.push(planRows);
 
       intermediate.push({
         entry,
@@ -922,23 +944,34 @@ export class PricingService {
     const minOrderWeightG = globalConfig.minOrderWeightG;
     const minOrderMet = totalNetFoodWeightG >= minOrderWeightG;
 
-    // 合并包材计算 1 次（同规格真空袋合并袋数，冷链泡沫箱/冰袋按整单总净重匹配）
+    // 合并包材计算 1 次：
+    // - 真空袋/鲜食自封袋/产品标签按「每道菜 × 每种规格」分别向上取整（与生产完工扣减口径一致）
+    // - 冷链泡沫箱/保温袋/冰袋按整单总净重匹配 1 次，按净重占比分摊给每道食谱
     const mergedPackagePlan = mergePackagePlanRows(rawPackagePlan);
     const packagingResult =
       await this.packagingService.calculatePackagingCostForPlan(
         mergedPackagePlan,
         totalNetFoodWeightG,
         globalConfig.defaultProductLabelId,
+        {
+          mode: 'FRESH',
+          ruleConfig: globalConfig.packagingDeductionConfig,
+          icePackId: globalConfig.defaultIcePackId,
+          recipePackageGroups,
+        },
       );
     const costPackaging = packagingResult.cost;
     const weightPackagingG = packagingResult.weightG || 0;
     const totalWeightWithPackagingG = totalNetFoodWeightG + weightPackagingG;
 
     const perPackConsumables = packagingResult.breakdown.perPackConsumables;
+    const groupInnerCosts = perPackConsumables.groupInnerCosts;
     const perPackUnitCost =
+      perPackConsumables.costPerPack ??
       (perPackConsumables.vacuumBagCostPerPack || 0) +
-      (perPackConsumables.labelCostPerPack || 0);
-    const totalPerPackCost = perPackUnitCost * totalPacks;
+        (perPackConsumables.labelCostPerPack || 0);
+    const totalPerPackCost =
+      perPackConsumables.totalCost ?? perPackUnitCost * totalPacks;
     const sharedBoxCost = Math.max(0, costPackaging - totalPerPackCost);
 
     const amountShipping = calculateShippingFee
@@ -949,10 +982,15 @@ export class PricingService {
     let totalDiscountAmount = 0;
     const itemResults: MultiRecipeFreshFoodPricingItemResult[] = [];
 
-    for (const row of intermediate) {
+    for (let idx = 0; idx < intermediate.length; idx += 1) {
+      const row = intermediate[idx]!;
       const weightShare = row.entry.quantityG / totalNetFoodWeightG;
+      const itemInnerPackagingCost =
+        groupInnerCosts && Number.isFinite(groupInnerCosts[idx])
+          ? groupInnerCosts[idx]!
+          : perPackUnitCost * row.entry.packageCount;
       const costPackagingShare =
-        perPackUnitCost * row.entry.packageCount + sharedBoxCost * weightShare;
+        itemInnerPackagingCost + sharedBoxCost * weightShare;
       const itemCost =
         row.costIngredients +
         row.costLabor +
@@ -1050,24 +1088,36 @@ export class PricingService {
     const vacuumBagTotalCost =
       perPackConsumables.vacuumBagTotalCost ??
       perPackConsumables.vacuumBagCostPerPack * totalPacks;
+    const zipBagTotalCost = perPackConsumables.zipBagTotalCost ?? 0;
     const labelTotalCost =
       perPackConsumables.labelTotalCost ??
       perPackConsumables.labelCostPerPack * totalPacks;
     const totalPerPackConsumablesCost =
       perPackConsumables.totalCost ??
-      (perPackConsumables.vacuumBagCostPerPack +
-        perPackConsumables.labelCostPerPack) *
-        totalPacks;
+      vacuumBagTotalCost + zipBagTotalCost + labelTotalCost;
 
     return {
       perPackConsumables: {
         vacuumBagName: perPackConsumables.vacuumBagName,
         vacuumBagSpec: perPackConsumables.vacuumBagSpec,
+        ...(perPackConsumables.zipBagName
+          ? {
+              zipBagName: perPackConsumables.zipBagName,
+              zipBagSpec: perPackConsumables.zipBagSpec,
+              zipBagUnitCost: perPackConsumables.zipBagUnitCost,
+            }
+          : {}),
         labelName: perPackConsumables.labelName,
         labelSpec: perPackConsumables.labelSpec,
         vacuumBagCostPerPack: perPackConsumables.vacuumBagCostPerPack,
         labelCostPerPack: perPackConsumables.labelCostPerPack,
         vacuumBagTotalCost,
+        ...(perPackConsumables.zipBagsCount !== undefined
+          ? {
+              zipBagTotalCost,
+              zipBagsCount: perPackConsumables.zipBagsCount,
+            }
+          : {}),
         labelTotalCost,
         totalCost: totalPerPackConsumablesCost,
         weightPerPack: perPackConsumables.weightPerPack,

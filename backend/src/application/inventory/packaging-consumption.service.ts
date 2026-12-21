@@ -592,7 +592,7 @@ export class PackagingConsumptionService {
     }
     return {
       boxIngredientId: first.boxItem.id,
-      thermalBagIngredientId: first.thermalItem.id,
+      thermalBagIngredientId: first.thermalItem?.id ?? null,
       icePacks: first.icePacks,
     };
   }

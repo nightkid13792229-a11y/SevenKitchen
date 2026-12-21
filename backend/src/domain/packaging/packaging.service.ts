@@ -13,11 +13,33 @@ import {
   summarizePackagePlan,
   type OrderPackagePlanItem,
 } from '../order';
+import {
+  calcFreshZipAndLabelCount,
+  normalizePackagingDeductionConfig,
+  selectVacuumBagTier,
+  type PackagingDeductionConfig,
+} from '../../application/config/packaging-deduction-config';
 
 export interface ShippingContainer {
   boxItem: Ingredient;
-  thermalItem: Ingredient;
+  thermalItem: Ingredient | null;
   icePacks: number;
+}
+
+export interface PackagingCostOptions {
+  /** 订单场景：鲜食（默认）或试吃装 */
+  mode?: 'FRESH' | 'TASTING';
+  /** 后台「包材自动扣减规则」配置；未传时按默认规则兜底 */
+  ruleConfig?: PackagingDeductionConfig | unknown;
+  /** 全局默认冰袋原料 ID */
+  icePackId?: string | null;
+  /**
+   * 鲜食多食谱合单时，按「每道菜 × 每种规格」独立分组计算自封袋与标签（分别向上取整），
+   * 保证算价与生产完工扣减口径 100% 一致。
+   */
+  recipePackageGroups?: OrderPackagePlanItem[][];
+  /** 试吃装包含的食谱道数（每道菜 1 个 20×30cm 鲜食自封袋） */
+  tastingRecipeCount?: number;
 }
 
 export interface PackagingCost {
@@ -27,17 +49,24 @@ export interface PackagingCost {
     perPackConsumables: {
       vacuumBagName: string;
       vacuumBagSpec: string; // 真空袋规格
+      zipBagName?: string; // 20×30cm 鲜食自封袋名称
+      zipBagSpec?: string; // 20×30cm 鲜食自封袋规格
       labelName: string;
       labelSpec: string; // 标签规格
       vacuumBagCostPerPack: number; // 真空袋每袋成本
-      labelCostPerPack: number; // 标签每袋成本
-      costPerPack: number; // 每袋总成本
+      zipBagUnitCost?: number; // 鲜食自封袋单价
+      labelCostPerPack: number; // 标签分摊每袋成本（按实际总标签费 ÷ 总袋数）
+      costPerPack: number; // 每袋总成本（含真空袋、自封袋与标签分摊）
       weightPerPack: number;
       vacuumBagTotalCost?: number;
+      zipBagTotalCost?: number;
       labelTotalCost?: number;
       totalCost?: number;
       vacuumBagsCount?: number;
+      zipBagsCount?: number;
       labelsCount?: number;
+      /** 多食谱合单时，按 recipePackageGroups 顺序返回每道菜精确归属的内包装成本 */
+      groupInnerCosts?: number[];
       calculation?: string;
       packageRows?: Array<{
         packageSpecG: number;
@@ -46,6 +75,9 @@ export interface PackagingCost {
         vacuumBagSpec: string;
         vacuumBagCostPerPack: number;
         vacuumBagTotalCost: number;
+        zipBagsCount?: number;
+        zipBagTotalCost?: number;
+        labelsCount?: number;
         labelCostPerPack: number;
         labelTotalCost: number;
         totalCost: number;
@@ -217,31 +249,161 @@ export class PackagingService {
     };
   }
 
+  private selectVacuumBagFromCatalog(
+    allPackaging: Ingredient[],
+    packSpecG: number,
+    ruleConfig?: PackagingDeductionConfig | null,
+  ): { bag: Ingredient; bagsPerZipAndLabel: number } {
+    const tier = selectVacuumBagTier(
+      ruleConfig?.vacuumBagTiers ?? [],
+      packSpecG,
+    );
+    if (tier.vacuumBagIngredientId) {
+      const configured = allPackaging.find(
+        (item) => item.id === tier.vacuumBagIngredientId,
+      );
+      if (configured) {
+        return {
+          bag: configured,
+          bagsPerZipAndLabel: tier.bagsPerZipAndLabel,
+        };
+      }
+    }
+
+    const bags = allPackaging
+      .filter((item) => item.name.includes('食品真空袋'))
+      .sort((a, b) => (a.weightG || 0) - (b.weightG || 0));
+
+    if (bags.length < 4) {
+      throw new NotFoundException(
+        'Insufficient vacuum bag SKUs in database. Expected 4 different sizes.',
+      );
+    }
+
+    let selected: Ingredient;
+    if (packSpecG < 70) selected = bags[0];
+    else if (packSpecG < 120) selected = bags[1];
+    else if (packSpecG < 200) selected = bags[2];
+    else selected = bags[3];
+
+    return {
+      bag: selected,
+      bagsPerZipAndLabel: tier.bagsPerZipAndLabel,
+    };
+  }
+
+  private resolveFreshZipBagFromCatalog(
+    allPackaging: Ingredient[],
+    ruleConfig?: PackagingDeductionConfig | null,
+  ): Ingredient | null {
+    if (ruleConfig?.freshZipBagIngredientId) {
+      const configured = allPackaging.find(
+        (item) => item.id === ruleConfig.freshZipBagIngredientId,
+      );
+      if (configured) return configured;
+    }
+
+    const candidates = allPackaging.filter((item) =>
+      item.name.includes('自封袋'),
+    );
+    const norm = (s: string) => s.toLowerCase().replace(/[×xX＊]/g, '*');
+    const byDim = candidates.find((item) => {
+      const text = norm(`${item.name} ${item.productModel || ''}`);
+      return /(?:^|[^0-9])(20\*30|30\*20)(?:[^0-9]|$)/.test(text);
+    });
+    if (byDim) return byDim;
+    return candidates.find((item) => item.name.includes('鲜食')) ?? null;
+  }
+
   async calculateShippingContainers(
     foodWeightG: number,
+    options?: {
+      ruleConfig?: PackagingDeductionConfig | unknown;
+      icePackId?: string | null;
+      mode?: 'FRESH' | 'TASTING';
+    },
   ): Promise<ShippingContainer[]> {
     const allPackaging = await this.ingredientRepo.findByType(
       IngredientType.PACKAGING,
     );
-    // Query all thermal bags first so auto-selection only picks cold-chain boxes that pair with a thermal bag
-    // (excludes supplement-only 6号箱 which has no thermal bag)
+    const ruleConfig = options?.ruleConfig
+      ? normalizePackagingDeductionConfig(options.ruleConfig)
+      : null;
+
     const thermalBags = allPackaging.filter((item) =>
       item.name.includes('保温袋'),
     );
-    const boxes = allPackaging
-      .filter((item) => item.name.includes('泡沫箱'))
-      .filter((item) => {
-        const boxNum = extractBoxNumber(item);
-        if (boxNum === '6') return false;
-        if (!boxNum) return false;
-        return thermalBags.some((bag) =>
-          matchesThermalBagForBoxNumber(bag, boxNum),
-        );
-      })
-      .sort((a, b) => (a.maxCapacityG || 0) - (b.maxCapacityG || 0)); // Sort by capacity ascending (smallest first)
 
-    if (boxes.length === 0) {
+    const byId = new Map(allPackaging.map((item) => [item.id, item]));
+    const configuredCandidates: Array<{
+      boxItem: Ingredient;
+      thermalItem: Ingredient;
+      icePacks: number;
+    }> = [];
+
+    if (ruleConfig && ruleConfig.boxPairings.length > 0) {
+      for (const pairing of ruleConfig.boxPairings) {
+        if (!pairing.thermalBagIngredientId) continue; // 排除不套保温袋的补剂箱（如 6 号箱）
+        const boxItem = byId.get(pairing.boxIngredientId);
+        const thermalItem = byId.get(pairing.thermalBagIngredientId);
+        if (!boxItem || !thermalItem) continue;
+        if (extractBoxNumber(boxItem) === '6') continue;
+        configuredCandidates.push({
+          boxItem,
+          thermalItem,
+          icePacks: Math.max(0, Math.floor(Number(pairing.icePacks) || 0)),
+        });
+      }
+      configuredCandidates.sort(
+        (a, b) => (a.boxItem.maxCapacityG || 0) - (b.boxItem.maxCapacityG || 0),
+      );
+    }
+
+    const fallbackCandidates =
+      configuredCandidates.length > 0
+        ? []
+        : allPackaging
+            .filter((item) => item.name.includes('泡沫箱'))
+            .map((item) => {
+              const boxNum = extractBoxNumber(item);
+              if (boxNum === '6' || !boxNum) return null;
+              const thermalItem = thermalBags.find((bag) =>
+                matchesThermalBagForBoxNumber(bag, boxNum),
+              );
+              if (!thermalItem) return null;
+              return {
+                boxItem: item,
+                thermalItem,
+                icePacks: ICE_PACKS_BY_BOX_NUMBER[boxNum] ?? 3,
+              };
+            })
+            .filter(
+              (
+                entry,
+              ): entry is {
+                boxItem: Ingredient;
+                thermalItem: Ingredient;
+                icePacks: number;
+              } => entry !== null,
+            )
+            .sort(
+              (a, b) =>
+                (a.boxItem.maxCapacityG || 0) - (b.boxItem.maxCapacityG || 0),
+            );
+
+    const candidates =
+      configuredCandidates.length > 0
+        ? configuredCandidates
+        : fallbackCandidates;
+
+    if (candidates.length === 0) {
       throw new NotFoundException('No foam box SKUs found in database');
+    }
+
+    const icePackId = options?.icePackId || ICE_PACK_INGREDIENT_ID;
+    const ice = await this.ingredientRepo.findById(icePackId);
+    if (!ice) {
+      throw new NotFoundException('Ice pack not found');
     }
 
     const containers: ShippingContainer[] = [];
@@ -250,10 +412,12 @@ export class PackagingService {
 
     console.log('[PackagingService] Starting bin packing algorithm:', {
       foodWeightG,
-      boxesAvailable: boxes.map((b) => ({
-        name: b.name,
-        model: b.productModel,
-        capacityG: b.maxCapacityG,
+      mode: options?.mode ?? 'FRESH',
+      boxesAvailable: candidates.map((c) => ({
+        name: c.boxItem.name,
+        model: c.boxItem.productModel,
+        capacityG: c.boxItem.maxCapacityG,
+        icePacks: c.icePacks,
       })),
     });
 
@@ -263,49 +427,37 @@ export class PackagingService {
         `[PackagingService] Iteration ${iteration}: remainingWeight = ${remainingWeight}g`,
       );
 
-      // Greedy strategy: select smallest box that can fit remaining weight
-      const selectedBox =
-        boxes.find(
-          (b) => b.maxCapacityG && b.maxCapacityG >= remainingWeight,
-        ) || boxes[boxes.length - 1]; // Fallback: use largest box
+      // 试吃装若在 4 号箱容量范围内，优先匹配 4 号泡沫箱（+ 配套保温袋 + 3 冰袋）
+      let selected =
+        options?.mode === 'TASTING'
+          ? candidates.find(
+              (c) =>
+                extractBoxNumber(c.boxItem) === '4' &&
+                (!c.boxItem.maxCapacityG ||
+                  c.boxItem.maxCapacityG >= remainingWeight),
+            )
+          : undefined;
+
+      if (!selected) {
+        selected =
+          candidates.find(
+            (c) =>
+              c.boxItem.maxCapacityG &&
+              c.boxItem.maxCapacityG >= remainingWeight,
+          ) || candidates[candidates.length - 1];
+      }
 
       console.log(
-        `[PackagingService] Selected box: ${selectedBox.name} (${selectedBox.productModel || '-'}, capacity: ${selectedBox.maxCapacityG}g)`,
+        `[PackagingService] Selected box: ${selected.boxItem.name} (${selected.boxItem.productModel || '-'}, capacity: ${selected.boxItem.maxCapacityG}g, icePacks: ${selected.icePacks})`,
       );
-
-      // Find matching thermal bag using combined productModel + name (e.g. "4号泡沫箱" -> "4")
-      const boxNum = extractBoxNumber(selectedBox);
-
-      const bag = thermalBags.find((b) =>
-        matchesThermalBagForBoxNumber(b, boxNum),
-      );
-
-      if (!bag) {
-        throw new NotFoundException(
-          `No matching thermal bag found for ${selectedBox.name}`,
-        );
-      }
-
-      // Get ice pack
-      const ice = await this.ingredientRepo.findById(
-        ICE_PACK_INGREDIENT_ID, // Ice pack
-      );
-
-      if (!ice) {
-        throw new NotFoundException('Ice pack not found');
-      }
-
-      // Calculate ice packs based on box number
-      // 4号箱: 3个冰袋, 3号箱: 5个冰袋
-      const icePacks = ICE_PACKS_BY_BOX_NUMBER[boxNum] ?? 3;
 
       containers.push({
-        boxItem: selectedBox,
-        thermalItem: bag,
-        icePacks: icePacks,
+        boxItem: selected.boxItem,
+        thermalItem: selected.thermalItem,
+        icePacks: selected.icePacks,
       });
 
-      remainingWeight -= selectedBox.maxCapacityG || foodWeightG;
+      remainingWeight -= selected.boxItem.maxCapacityG || foodWeightG;
       console.log(
         `[PackagingService] After packing: remainingWeight = ${remainingWeight}g`,
       );
@@ -323,62 +475,231 @@ export class PackagingService {
      * 传了就用配置值，没传（且配置为空）继续用原来的默认值，行为不变。
      */
     productLabelId?: string | null,
+    options?: PackagingCostOptions,
   ): Promise<PackagingCost> {
+    const mode = options?.mode ?? 'FRESH';
+    const ruleConfig = normalizePackagingDeductionConfig(options?.ruleConfig);
     const packagePlan = normalizePackagePlan(packagePlanInput);
     const summary = summarizePackagePlan(packagePlan);
-    const productLabel = await this.ingredientRepo.findById(
-      productLabelId || DEFAULT_PRODUCT_LABEL_INGREDIENT_ID,
+    const allPackaging = await this.ingredientRepo.findByType(
+      IngredientType.PACKAGING,
     );
+
+    const effectiveLabelId =
+      productLabelId || DEFAULT_PRODUCT_LABEL_INGREDIENT_ID;
+    const productLabel =
+      (await this.ingredientRepo.findById(effectiveLabelId)) ??
+      allPackaging.find((item) => item.id === effectiveLabelId) ??
+      null;
 
     if (!productLabel) {
       throw new NotFoundException(
-        `产品标签原料不存在：${productLabelId || DEFAULT_PRODUCT_LABEL_INGREDIENT_ID}（请到全局配置里指定「默认产品标签」）`,
+        `产品标签原料不存在：${effectiveLabelId}（请到全局配置里指定「默认产品标签」）`,
       );
     }
+
+    const zipBag = this.resolveFreshZipBagFromCatalog(allPackaging, ruleConfig);
+    const zipBagUnitCost = zipBag ? zipBag.getUnitCost() : 0;
+    const zipBagWeightG = zipBag?.weightG || 0;
+    const labelUnitCost = productLabel.getUnitCost();
+    const labelWeightG = productLabel.weightG || 0;
 
     let cost = 0;
     let weight = 0;
     let vacuumBagTotalCost = 0;
+    let zipBagTotalCost = 0;
     let labelTotalCost = 0;
+    let totalZipBagsCount = 0;
+    let totalLabelsCount = 0;
     let perPackWeightTotal = 0;
-    const labelCostPerPack = productLabel.getUnitCost();
+
     const packageRows: NonNullable<
       PackagingCost['breakdown']['perPackConsumables']['packageRows']
     > = [];
+    let groupInnerCosts: number[] | undefined;
 
-    for (const row of packagePlan) {
-      const vacuumBag = await this.selectVacuumBag(row.packageSpecG);
-      const vacuumBagCostPerPack = vacuumBag.getUnitCost();
-      const rowVacuumBagTotalCost = row.packageCount * vacuumBagCostPerPack;
-      const rowLabelTotalCost = row.packageCount * labelCostPerPack;
-      const rowWeight =
-        row.packageCount *
-        ((vacuumBag.weightG || 0) + (productLabel.weightG || 0));
+    if (mode === 'TASTING') {
+      // 试吃装新规则（2026-12-21）：
+      // - 真空袋：每袋 1 个
+      // - 70×100mm 产品标签：每袋 1 张（备货锅完工时扣）
+      // - 20×30cm 鲜食自封袋：每个食谱 1 个（发货时扣）
+      const recipeCount = Math.max(
+        0,
+        Math.floor(
+          Number(options?.tastingRecipeCount ?? packagePlan.length) || 0,
+        ),
+      );
+      totalZipBagsCount = zipBag ? recipeCount : 0;
+      zipBagTotalCost = totalZipBagsCount * zipBagUnitCost;
+      const totalZipWeight = totalZipBagsCount * zipBagWeightG;
 
-      vacuumBagTotalCost += rowVacuumBagTotalCost;
-      labelTotalCost += rowLabelTotalCost;
-      perPackWeightTotal += rowWeight;
-      cost += rowVacuumBagTotalCost + rowLabelTotalCost;
-      weight += rowWeight;
+      for (const row of packagePlan) {
+        const { bag: vacuumBag } = this.selectVacuumBagFromCatalog(
+          allPackaging,
+          row.packageSpecG,
+          ruleConfig,
+        );
+        const vacuumBagCostPerPack = vacuumBag.getUnitCost();
+        const rowVacuumBagTotalCost = row.packageCount * vacuumBagCostPerPack;
+        const rowLabelsCount = row.packageCount;
+        const rowLabelTotalCost = rowLabelsCount * labelUnitCost;
+        const rowWeight =
+          row.packageCount * ((vacuumBag.weightG || 0) + labelWeightG);
 
-      packageRows.push({
-        packageSpecG: row.packageSpecG,
-        packageCount: row.packageCount,
-        vacuumBagName: vacuumBag.name,
-        vacuumBagSpec: vacuumBag.productModel || vacuumBag.name,
-        vacuumBagCostPerPack,
-        vacuumBagTotalCost: rowVacuumBagTotalCost,
-        labelCostPerPack,
-        labelTotalCost: rowLabelTotalCost,
-        totalCost: rowVacuumBagTotalCost + rowLabelTotalCost,
-        weightG: rowWeight,
-      });
+        vacuumBagTotalCost += rowVacuumBagTotalCost;
+        totalLabelsCount += rowLabelsCount;
+        labelTotalCost += rowLabelTotalCost;
+        perPackWeightTotal += rowWeight;
+
+        packageRows.push({
+          packageSpecG: row.packageSpecG,
+          packageCount: row.packageCount,
+          vacuumBagName: vacuumBag.name,
+          vacuumBagSpec: vacuumBag.productModel || vacuumBag.name,
+          vacuumBagCostPerPack,
+          vacuumBagTotalCost: rowVacuumBagTotalCost,
+          labelsCount: rowLabelsCount,
+          labelCostPerPack: labelUnitCost,
+          labelTotalCost: rowLabelTotalCost,
+          totalCost: rowVacuumBagTotalCost + rowLabelTotalCost,
+          weightG: rowWeight,
+        });
+      }
+
+      perPackWeightTotal += totalZipWeight;
+      cost += vacuumBagTotalCost + zipBagTotalCost + labelTotalCost;
+      weight += perPackWeightTotal;
+    } else {
+      // 鲜食订单新规则（2026-12-21）：
+      // - 真空袋：按每道菜 × 每种规格克数选档，按袋数算
+      // - 20×30cm 鲜食自封袋：按「每道菜 × 每种规格」分别向上取整（每 20/10/5/3 袋 1 个）
+      // - 70×100mm 产品标签：每个自封袋 × freshLabelsPerZipBag（默认 1 张）
+      const groups: OrderPackagePlanItem[][] =
+        options?.recipePackageGroups && options.recipePackageGroups.length > 0
+          ? options.recipePackageGroups.map((g) => normalizePackagePlan(g))
+          : [packagePlan];
+
+      const perGroupCosts: number[] = [];
+      const aggregatedRows = new Map<
+        number,
+        {
+          packageSpecG: number;
+          packageCount: number;
+          vacuumBagName: string;
+          vacuumBagSpec: string;
+          vacuumBagCostPerPack: number;
+          vacuumBagTotalCost: number;
+          zipBagsCount: number;
+          zipBagTotalCost: number;
+          labelsCount: number;
+          labelTotalCost: number;
+          totalCost: number;
+          weightG: number;
+        }
+      >();
+
+      for (const groupRows of groups) {
+        let groupCost = 0;
+        for (const row of groupRows) {
+          const { bag: vacuumBag, bagsPerZipAndLabel } =
+            this.selectVacuumBagFromCatalog(
+              allPackaging,
+              row.packageSpecG,
+              ruleConfig,
+            );
+          const vacuumBagCostPerPack = vacuumBag.getUnitCost();
+          const rowVacuumBagTotalCost = row.packageCount * vacuumBagCostPerPack;
+          const rowZipBagsCount = calcFreshZipAndLabelCount(
+            row.packageCount,
+            bagsPerZipAndLabel,
+          );
+          const effectiveRowZipBagsCount = zipBag ? rowZipBagsCount : 0;
+          const rowZipBagTotalCost = effectiveRowZipBagsCount * zipBagUnitCost;
+          const rowLabelsCount =
+            rowZipBagsCount * ruleConfig.freshLabelsPerZipBag;
+          const rowLabelTotalCost = rowLabelsCount * labelUnitCost;
+          const rowTotalCost =
+            rowVacuumBagTotalCost + rowZipBagTotalCost + rowLabelTotalCost;
+          const rowWeight =
+            row.packageCount * (vacuumBag.weightG || 0) +
+            effectiveRowZipBagsCount * zipBagWeightG +
+            rowLabelsCount * labelWeightG;
+
+          vacuumBagTotalCost += rowVacuumBagTotalCost;
+          totalZipBagsCount += effectiveRowZipBagsCount;
+          zipBagTotalCost += rowZipBagTotalCost;
+          totalLabelsCount += rowLabelsCount;
+          labelTotalCost += rowLabelTotalCost;
+          perPackWeightTotal += rowWeight;
+          groupCost += rowTotalCost;
+
+          const existing = aggregatedRows.get(row.packageSpecG);
+          if (existing) {
+            existing.packageCount += row.packageCount;
+            existing.vacuumBagTotalCost += rowVacuumBagTotalCost;
+            existing.zipBagsCount += effectiveRowZipBagsCount;
+            existing.zipBagTotalCost += rowZipBagTotalCost;
+            existing.labelsCount += rowLabelsCount;
+            existing.labelTotalCost += rowLabelTotalCost;
+            existing.totalCost += rowTotalCost;
+            existing.weightG += rowWeight;
+          } else {
+            aggregatedRows.set(row.packageSpecG, {
+              packageSpecG: row.packageSpecG,
+              packageCount: row.packageCount,
+              vacuumBagName: vacuumBag.name,
+              vacuumBagSpec: vacuumBag.productModel || vacuumBag.name,
+              vacuumBagCostPerPack,
+              vacuumBagTotalCost: rowVacuumBagTotalCost,
+              zipBagsCount: effectiveRowZipBagsCount,
+              zipBagTotalCost: rowZipBagTotalCost,
+              labelsCount: rowLabelsCount,
+              labelTotalCost: rowLabelTotalCost,
+              totalCost: rowTotalCost,
+              weightG: rowWeight,
+            });
+          }
+        }
+        perGroupCosts.push(groupCost);
+      }
+
+      if (options?.recipePackageGroups && options.recipePackageGroups.length > 0) {
+        groupInnerCosts = perGroupCosts;
+      }
+
+      for (const row of aggregatedRows.values()) {
+        packageRows.push({
+          packageSpecG: row.packageSpecG,
+          packageCount: row.packageCount,
+          vacuumBagName: row.vacuumBagName,
+          vacuumBagSpec: row.vacuumBagSpec,
+          vacuumBagCostPerPack: row.vacuumBagCostPerPack,
+          vacuumBagTotalCost: row.vacuumBagTotalCost,
+          zipBagsCount: row.zipBagsCount,
+          zipBagTotalCost: row.zipBagTotalCost,
+          labelsCount: row.labelsCount,
+          labelCostPerPack:
+            row.packageCount > 0 ? row.labelTotalCost / row.packageCount : 0,
+          labelTotalCost: row.labelTotalCost,
+          totalCost: row.totalCost,
+          weightG: row.weightG,
+        });
+      }
+
+      cost += vacuumBagTotalCost + zipBagTotalCost + labelTotalCost;
+      weight += perPackWeightTotal;
     }
 
-    const containers = await this.calculateShippingContainers(totalFoodWeightG);
-    const ice = await this.ingredientRepo.findById(
-      ICE_PACK_INGREDIENT_ID,
-    );
+    const icePackId = options?.icePackId || ICE_PACK_INGREDIENT_ID;
+    const containers = await this.calculateShippingContainers(totalFoodWeightG, {
+      ruleConfig,
+      icePackId,
+      mode,
+    });
+    const ice =
+      (await this.ingredientRepo.findById(icePackId)) ??
+      allPackaging.find((item) => item.id === icePackId) ??
+      null;
 
     if (!ice) {
       throw new NotFoundException('Ice pack not found');
@@ -388,14 +709,14 @@ export class PackagingService {
 
     for (const c of containers) {
       const boxCost = c.boxItem.getUnitCost();
-      const bagCost = c.thermalItem.getUnitCost();
+      const bagCost = c.thermalItem ? c.thermalItem.getUnitCost() : 0;
       const iceCost = c.icePacks * ice.getUnitCost();
 
       const containerCost = boxCost + bagCost + iceCost;
       cost += containerCost;
 
       const boxWeight = c.boxItem.weightG || 0;
-      const bagWeight = c.thermalItem.weightG || 0;
+      const bagWeight = c.thermalItem?.weightG || 0;
       const iceWeight = c.icePacks * (ice.weightG || 0);
 
       const containerWeight = boxWeight + bagWeight + iceWeight;
@@ -406,8 +727,9 @@ export class PackagingService {
         boxSpec: c.boxItem.maxCapacityG
           ? `容量${(c.boxItem.maxCapacityG / 1000).toFixed(1)}kg`
           : c.boxItem.productModel || c.boxItem.name,
-        thermalBagName: c.thermalItem.name,
-        thermalBagSpec: c.thermalItem.productModel || c.thermalItem.name,
+        thermalBagName: c.thermalItem?.name ?? '无保温袋',
+        thermalBagSpec:
+          c.thermalItem?.productModel || c.thermalItem?.name || '无',
         icePacks: c.icePacks,
         cost: containerCost,
         weight: containerWeight,
@@ -416,16 +738,27 @@ export class PackagingService {
 
     const firstRow = packageRows[0]!;
     const hasMultipleSpecs = packageRows.length > 1;
-    const totalPerPackCost = vacuumBagTotalCost + labelTotalCost;
+    const totalPerPackCost =
+      vacuumBagTotalCost + zipBagTotalCost + labelTotalCost;
     const averageVacuumBagCostPerPack =
       vacuumBagTotalCost / summary.totalPackageCount;
     const averageLabelCostPerPack = labelTotalCost / summary.totalPackageCount;
 
+    const parts = [
+      `真空袋${summary.totalPackageCount}个`,
+      ...(totalZipBagsCount > 0 ? [`自封袋${totalZipBagsCount}个`] : []),
+      `标签${totalLabelsCount}张`,
+    ];
+
     console.log('[PackagingService] Package plan consumables:', {
+      mode,
       packagePlan,
       totalPacks: summary.totalPackageCount,
+      totalZipBagsCount,
+      totalLabelsCount,
       totalFoodWeightG,
       vacuumBagTotalCost,
+      zipBagTotalCost,
       labelTotalCost,
       totalPerPackCost,
     });
@@ -441,6 +774,13 @@ export class PackagingService {
           vacuumBagSpec: hasMultipleSpecs
             ? summary.packageSpecSummary
             : firstRow.vacuumBagSpec,
+          ...(zipBag
+            ? {
+                zipBagName: zipBag.name,
+                zipBagSpec: zipBag.productModel || zipBag.name,
+                zipBagUnitCost,
+              }
+            : {}),
           labelName: productLabel.name,
           labelSpec: productLabel.productModel || productLabel.name,
           vacuumBagCostPerPack: averageVacuumBagCostPerPack,
@@ -448,11 +788,14 @@ export class PackagingService {
           costPerPack: totalPerPackCost / summary.totalPackageCount,
           weightPerPack: perPackWeightTotal / summary.totalPackageCount,
           vacuumBagTotalCost,
+          zipBagTotalCost,
           labelTotalCost,
           totalCost: totalPerPackCost,
           vacuumBagsCount: summary.totalPackageCount,
-          labelsCount: summary.totalPackageCount,
-          calculation: `${summary.packageSpecSummary} 包材小计 = ¥${totalPerPackCost.toFixed(2)}`,
+          zipBagsCount: totalZipBagsCount,
+          labelsCount: totalLabelsCount,
+          ...(groupInnerCosts ? { groupInnerCosts } : {}),
+          calculation: `${summary.packageSpecSummary}（${parts.join(' + ')}）= ¥${totalPerPackCost.toFixed(2)}`,
           packageRows,
         },
         shippingContainers: shippingContainersBreakdown,
@@ -461,126 +804,21 @@ export class PackagingService {
   }
 
   /**
-   * Calculate total packaging cost
-   * D1: Per-pack consumables (vacuum bag + label)
-   * D2: Shipping containers (box + thermal bag + ice pack + label)
+   * Calculate total packaging cost (legacy single-spec wrapper)
+   * Delegates to calculatePackagingCostForPlan so all rules stay in sync.
    */
   async calculatePackagingCost(
     totalPacks: number,
     singlePackSpecG: number,
     totalFoodWeightG: number,
+    productLabelId?: string | null,
+    options?: PackagingCostOptions,
   ): Promise<PackagingCost> {
-    let cost = 0;
-    let weight = 0;
-
-    // ==========================================
-    // D1. Per-pack consumables (each pack)
-    // ==========================================
-    const vacuumBag = await this.selectVacuumBag(singlePackSpecG);
-    const productLabel = await this.ingredientRepo.findById(
-      DEFAULT_PRODUCT_LABEL_INGREDIENT_ID,
-    );
-
-    if (!productLabel) {
-      throw new NotFoundException(
-        `产品标签原料不存在：${DEFAULT_PRODUCT_LABEL_INGREDIENT_ID}`,
-      );
-    }
-
-    const vacuumBagCostPerPack = vacuumBag.getUnitCost();
-    const labelCostPerPack = productLabel.getUnitCost();
-    const perPackCost = vacuumBagCostPerPack + labelCostPerPack;
-    const perPackWeight =
-      (vacuumBag.weightG || 0) + (productLabel.weightG || 0);
-
-    cost += totalPacks * perPackCost;
-    weight += totalPacks * perPackWeight;
-
-    console.log('[PackagingService] Per-pack consumables:', {
-      totalPacks,
-      singlePackSpecG,
-      vacuumBagName: vacuumBag.name,
-      labelName: productLabel.name,
-      vacuumBagCostPerPack: vacuumBagCostPerPack.toFixed(4),
-      labelCostPerPack: labelCostPerPack.toFixed(4),
-      perPackCost: perPackCost.toFixed(4),
-      perPackWeight,
-    });
-
-    // ==========================================
-    // D2. Shipping containers (bin packing)
-    // ==========================================
-    const containers = await this.calculateShippingContainers(totalFoodWeightG);
-    const ice = await this.ingredientRepo.findById(
-      ICE_PACK_INGREDIENT_ID,
-    );
-
-    if (!ice) {
-      throw new NotFoundException('Ice pack not found in database');
-    }
-
-    const shippingContainersBreakdown = [];
-
-    for (const c of containers) {
-      const boxCost = c.boxItem.getUnitCost();
-      const bagCost = c.thermalItem.getUnitCost();
-      const iceCost = c.icePacks * ice.getUnitCost();
-
-      const containerCost = boxCost + bagCost + iceCost;
-      cost += containerCost;
-
-      const boxWeight = c.boxItem.weightG || 0;
-      const bagWeight = c.thermalItem.weightG || 0;
-      const iceWeight = c.icePacks * (ice.weightG || 0);
-
-      const containerWeight = boxWeight + bagWeight + iceWeight;
-      weight += containerWeight;
-
-      shippingContainersBreakdown.push({
-        boxName: c.boxItem.name,
-        boxSpec: c.boxItem.maxCapacityG
-          ? `容量${(c.boxItem.maxCapacityG / 1000).toFixed(1)}kg`
-          : c.boxItem.productModel || c.boxItem.name,
-        thermalBagName: c.thermalItem.name,
-        thermalBagSpec: c.thermalItem.productModel || c.thermalItem.name,
-        icePacks: c.icePacks,
-        cost: containerCost,
-        weight: containerWeight,
-      });
-    }
-
-    // Calculate total ice packs
-    const totalIcePacks = containers.reduce((sum, c) => sum + c.icePacks, 0);
-
-    console.log('[PackagingService] Shipping containers:', {
+    return this.calculatePackagingCostForPlan(
+      [{ packageSpecG: singlePackSpecG, packageCount: totalPacks }],
       totalFoodWeightG,
-      containersCount: containers.length,
-      totalIcePacks,
-      containersBreakdown: containers.map((c) => ({
-        boxName: c.boxItem.name,
-        boxSpec: c.boxItem.productModel,
-        icePacks: c.icePacks,
-      })),
-      totalCost: cost.toFixed(2),
-      totalWeightG: weight.toFixed(0),
-    });
-
-    return {
-      cost,
-      weightG: weight,
-      breakdown: {
-        perPackConsumables: {
-          vacuumBagName: vacuumBag.name,
-          vacuumBagSpec: vacuumBag.productModel || vacuumBag.name,
-          labelName: productLabel.name,
-          labelSpec: productLabel.productModel || productLabel.name,
-          vacuumBagCostPerPack,
-          labelCostPerPack,
-          costPerPack: perPackCost,
-          weightPerPack: perPackWeight,
-        },
-        shippingContainers: shippingContainersBreakdown,
-      },
-    };
+      productLabelId,
+      options,
+    );
   }
 }

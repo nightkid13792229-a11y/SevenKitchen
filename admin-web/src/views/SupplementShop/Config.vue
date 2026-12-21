@@ -469,13 +469,23 @@
           <el-descriptions-item label="补剂成本">
             {{ quote.supplementCost.toFixed(2) }} 元
           </el-descriptions-item>
+          <el-descriptions-item label="真实包材成本（内部）">
+            <span>{{ (quote.packagingCost ?? 0).toFixed(2) }} 元</span>
+            <span
+              v-if="quote.packagingCostBreakdown"
+              style="margin-left: 6px; font-size: 12px; color: #909399"
+            >
+              内 {{ quote.packagingCostBreakdown.innerCost.toFixed(2) }} + 外
+              {{ quote.packagingCostBreakdown.outerCost.toFixed(2) }}（不对顾客展示）
+            </span>
+          </el-descriptions-item>
           <el-descriptions-item label="补剂费（对用户）">
             {{ quote.supplementPrice.toFixed(2) }} 元
           </el-descriptions-item>
           <el-descriptions-item :label="`分装服务费（${form.serviceFeeMode === 'PER_ORDER' ? '按单' : '按袋'}）`">
             {{ quote.serviceFee.toFixed(2) }} 元
           </el-descriptions-item>
-          <el-descriptions-item label="包材费">
+          <el-descriptions-item label="包材费（对用户）">
             {{ quote.packagingFee.toFixed(2) }} 元
           </el-descriptions-item>
           <el-descriptions-item label="商品小计">
@@ -492,6 +502,20 @@
           </el-descriptions-item>
           <el-descriptions-item label="分装袋数">{{ quote.bagCount }} 袋</el-descriptions-item>
         </el-descriptions>
+
+        <div
+          v-if="quote.packagingCostBreakdown?.items?.length"
+          style="margin-top: 10px; font-size: 12px; color: #606266; line-height: 1.7"
+        >
+          <strong>内部包材成本明细（不向顾客展示）：</strong>
+          <span
+            v-for="(pkg, idx) in quote.packagingCostBreakdown.items"
+            :key="`${pkg.role}-${pkg.ingredientId}-${idx}`"
+            style="margin-right: 12px"
+          >
+            {{ pkg.name }}{{ pkg.spec ? `(${pkg.spec})` : '' }} × {{ pkg.quantity }} = ¥{{ pkg.cost.toFixed(2) }}
+          </span>
+        </div>
 
         <el-table :data="quote.lines" size="small" border style="margin-top: 14px">
           <el-table-column prop="name" label="补剂" min-width="140" />

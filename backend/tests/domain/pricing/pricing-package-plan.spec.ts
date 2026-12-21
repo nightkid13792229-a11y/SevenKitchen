@@ -95,6 +95,8 @@ describe('PricingService package plan validation', () => {
       4,
       300,
       1000,
+      null,
+      expect.objectContaining({ mode: 'FRESH' }),
     );
   });
 

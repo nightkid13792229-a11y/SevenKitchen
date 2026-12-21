@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
@@ -27,6 +28,7 @@ import {
   SupplementOrderService,
   type SupplementOrderView,
 } from './supplement-order.service';
+import { SupplementPackagingService } from './supplement-packaging.service';
 
 const DEFAULT_STORAGE_CONDITION = '避光、密封、阴凉干燥处保存';
 const ADJUSTABLE_ORDER_STATUSES = ['PENDING_PAYMENT', 'PAID', 'PACKING', 'PACKED'];
@@ -196,6 +198,8 @@ export class SupplementOrderAdjustmentService {
     private readonly dosageService: SupplementDosageService,
     private readonly configService: SupplementShopConfigService,
     private readonly supplementOrderService: SupplementOrderService,
+    @Optional()
+    private readonly supplementPackagingService?: SupplementPackagingService,
   ) {}
 
   /** 获取某笔补剂订单各行的可替换候选（同营养等价组优先 + 全部上架可分装补剂） */
@@ -518,6 +522,52 @@ export class SupplementOrderAdjustmentService {
         adjustedById: anyItemDiffersFromOriginal ? adminId : null,
         supplementCost: preview.newSupplementCost,
       };
+
+      if (this.supplementPackagingService) {
+        try {
+          const latestItems = await tx.supplementOrderItem.findMany({
+            where: { orderId },
+            select: {
+              name: true,
+              unit: true,
+              physicalForm: true,
+              packedAmount: true,
+              bags: true,
+            },
+          });
+          const pkgEstimate =
+            await this.supplementPackagingService.estimatePackagingCost(
+              {
+                items: latestItems.map((item) => ({
+                  name: item.name,
+                  unit: item.unit,
+                  physicalForm: item.physicalForm,
+                  packedAmount: Number(item.packedAmount),
+                  bags: item.bags,
+                })),
+                portionMultiplier: order.portionMultiplier ?? 1,
+                bagCount: order.bagCount,
+                shippingType:
+                  order.carrierCode === 'NONE' ? 'NOT_REQUIRED' : 'NORMAL',
+                boxCount: 1,
+              },
+              tx as any,
+            );
+          const prevSnap =
+            order.pricingSnapshot &&
+            typeof order.pricingSnapshot === 'object' &&
+            !Array.isArray(order.pricingSnapshot)
+              ? (order.pricingSnapshot as Record<string, unknown>)
+              : {};
+          orderUpdateData.packagingCost = pkgEstimate.totalCost;
+          orderUpdateData.pricingSnapshot = {
+            ...prevSnap,
+            packagingCostBreakdown: pkgEstimate,
+          } as unknown as Prisma.InputJsonValue;
+        } catch {
+          // 调价时包材成本重算失败不阻断调价保存
+        }
+      }
 
       if (!isPaid) {
         // 未付款订单直接更新应付金额

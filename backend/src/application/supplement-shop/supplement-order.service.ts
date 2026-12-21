@@ -30,7 +30,10 @@ import {
 import type { IngredientPhysicalFormCode } from './supplement-catalog.service';
 import { SupplementSchedulingService } from './supplement-scheduling.service';
 import { SupplementInventoryService } from './supplement-inventory.service';
-import { SupplementPackagingService } from './supplement-packaging.service';
+import {
+  SupplementPackagingService,
+  type SupplementPackagingCostEstimate,
+} from './supplement-packaging.service';
 import { SupplementSnapshotService } from './supplement-snapshot.service';
 import { SupplementNotificationService } from './supplement-notification.service';
 import { SupplementPlanService } from './supplement-plan.service';
@@ -184,6 +187,12 @@ export interface SupplementOrderView {
   amountGoods: number;
   amountShipping: number;
   amountTotal: number;
+  /** 内部补剂成本（仅管理员可见，不对顾客和脱敏员工展示） */
+  supplementCost?: number;
+  /** 内部包材成本（按包材自动扣减新规则核算，仅管理员可见，不对顾客和脱敏员工展示） */
+  packagingCost?: number;
+  /** 内部包材成本明细（仅管理员可见，不对顾客和脱敏员工展示） */
+  packagingCostBreakdown?: SupplementPackagingCostEstimate | null;
   /** 员工端：金额字段已被后端脱敏，前端不要展示金额区 */
   amountsRedacted?: boolean;
   /** 是否有未完结补剂售后（新 case，不依赖订单旧 aftersaleType） */
@@ -413,6 +422,31 @@ export class SupplementOrderService {
       detail: address.detail,
     };
 
+    let packagingCostEstimate: SupplementPackagingCostEstimate | null = null;
+    if (this.supplementPackagingService) {
+      try {
+        packagingCostEstimate =
+          await this.supplementPackagingService.estimatePackagingCost({
+            items: quote.lines.map((line) => ({
+              name: line.name,
+              unit: line.unit,
+              physicalForm: line.physicalForm,
+              packedAmount: line.packedAmount,
+              bags: line.bags,
+            })),
+            portionMultiplier: quote.portionMultiplier,
+            bagCount: quote.bagCount,
+            shippingType: 'NORMAL',
+            boxCount: 1,
+          });
+      } catch (error) {
+        console.warn(
+          '[SupplementOrderService] 计算补剂内部包材成本失败（不阻断下单）:',
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }
+
     const orderId = await this.prisma.$transaction(async (tx) => {
       const orderNo = await this.generateOrderNo(tx);
 
@@ -429,8 +463,12 @@ export class SupplementOrderService {
           amountShipping: quote.shippingFee,
           amountTotal: quote.total,
           supplementCost: quote.supplementCost,
+          packagingCost: packagingCostEstimate?.totalCost ?? 0,
           shippingDescription: quote.shippingDescription,
-          pricingSnapshot: this.buildPricingSnapshot(config),
+          pricingSnapshot: this.buildPricingSnapshot(
+            config,
+            packagingCostEstimate,
+          ),
           shippingAddressSnapshot,
           recipeId: request.recipeId ?? null,
           recipeName: request.recipeName ?? null,
@@ -646,8 +684,9 @@ export class SupplementOrderService {
       this.prisma.supplementOrder.count({ where }),
     ]);
 
+    const isStaff = actor.role === 'STAFF';
     const items = await this.decorateOpenAftersale(
-      rows.map((row) => this.toOrderView(row, actor.role === 'STAFF')),
+      rows.map((row) => this.toOrderView(row, isStaff, !isStaff)),
     );
     return { items, total, page, pageSize };
   }
@@ -663,12 +702,41 @@ export class SupplementOrderService {
     if (!order) {
       throw new NotFoundException(`补剂订单不存在: ${orderId}`);
     }
+    const isStaff = actor.role === 'STAFF';
     const [view] = await this.decorateOpenAftersale([
-      this.toOrderView(order, actor.role === 'STAFF'),
+      this.toOrderView(order, isStaff, !isStaff),
     ]);
+    if (
+      !isStaff &&
+      !view.packagingCostBreakdown &&
+      this.supplementPackagingService &&
+      order.items.length > 0
+    ) {
+      try {
+        const estimated =
+          await this.supplementPackagingService.estimatePackagingCost({
+            items: order.items.map((item) => ({
+              name: item.name,
+              unit: item.unit,
+              physicalForm: item.physicalForm,
+              packedAmount: Number(item.packedAmount),
+              bags: item.bags,
+            })),
+            portionMultiplier: order.portionMultiplier ?? 1,
+            bagCount: order.bagCount,
+            shippingType:
+              order.carrierCode === 'NONE' ? 'NOT_REQUIRED' : 'NORMAL',
+            boxCount: 1,
+          });
+        view.packagingCost = estimated.totalCost;
+        view.packagingCostBreakdown = estimated;
+      } catch {
+        // 历史单实时估算失败不影响订单详情打开
+      }
+    }
     view.aftersaleCases = await this.loadAftersaleCases(
       orderId,
-      actor.role === 'STAFF',
+      isStaff,
     );
     view.unprintedAdjustedBags = await this.countUnprintedAdjustedBags(
       orderId,
@@ -1233,6 +1301,56 @@ export class SupplementOrderService {
             boxCount: dto.shippingBoxCount,
           },
         );
+        // 同步按实际发货方式与箱数刷新内部包材成本（如自用/无需发货不计外箱，多箱按实发箱数计）
+        const shippedOrder = await this.prisma.supplementOrder.findUnique({
+          where: { id: orderId },
+          select: {
+            bagCount: true,
+            portionMultiplier: true,
+            pricingSnapshot: true,
+            items: {
+              select: {
+                name: true,
+                unit: true,
+                physicalForm: true,
+                packedAmount: true,
+                bags: true,
+              },
+            },
+          },
+        });
+        if (shippedOrder && shippedOrder.items.length > 0) {
+          const actualEstimate =
+            await this.supplementPackagingService.estimatePackagingCost({
+              items: shippedOrder.items.map((item) => ({
+                name: item.name,
+                unit: item.unit,
+                physicalForm: item.physicalForm,
+                packedAmount: Number(item.packedAmount),
+                bags: item.bags,
+              })),
+              portionMultiplier: shippedOrder.portionMultiplier ?? 1,
+              bagCount: shippedOrder.bagCount,
+              shippingType,
+              boxCount: dto.shippingBoxCount,
+            });
+          const prevSnap =
+            shippedOrder.pricingSnapshot &&
+            typeof shippedOrder.pricingSnapshot === 'object' &&
+            !Array.isArray(shippedOrder.pricingSnapshot)
+              ? (shippedOrder.pricingSnapshot as Record<string, unknown>)
+              : {};
+          await this.prisma.supplementOrder.update({
+            where: { id: orderId },
+            data: {
+              packagingCost: actualEstimate.totalCost,
+              pricingSnapshot: {
+                ...prevSnap,
+                packagingCostBreakdown: actualEstimate,
+              } as unknown as Prisma.InputJsonValue,
+            },
+          });
+        }
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         console.error(
@@ -2429,6 +2547,7 @@ export class SupplementOrderService {
           amountShipping: 0,
           amountTotal: 0,
           supplementCost: original.supplementCost,
+          packagingCost: (original as any).packagingCost ?? 0,
           shippingDescription: '免费补发，不收运费',
           pricingSnapshot: (original.pricingSnapshot ??
             undefined) as Prisma.InputJsonValue | undefined,
@@ -2557,6 +2676,7 @@ export class SupplementOrderService {
           amountShipping: 0,
           amountTotal: 0,
           supplementCost: original.supplementCost,
+          packagingCost: (original as any).packagingCost ?? 0,
           shippingDescription: '免费补发，不收运费',
           pricingSnapshot: (original.pricingSnapshot ??
             undefined) as Prisma.InputJsonValue | undefined,
@@ -3104,7 +3224,10 @@ export class SupplementOrderService {
     return Math.max(Math.round(BAG_OVERHEAD_G + body), BAG_OVERHEAD_G);
   }
 
-  private buildPricingSnapshot(config: SupplementShopConfigDto) {
+  private buildPricingSnapshot(
+    config: SupplementShopConfigDto,
+    packagingCostBreakdown?: SupplementPackagingCostEstimate | null,
+  ) {
     return {
       // 2 = 商品小计只算补剂商品；服务费/包邮门槛都按商品小计
       pricingVersion: 2,
@@ -3126,6 +3249,7 @@ export class SupplementOrderService {
       dailyPackingCapacity: config.dailyPackingCapacity,
       aftersaleWindowDays: config.aftersaleWindowDays,
       autoCompleteDays: config.autoCompleteDays,
+      ...(packagingCostBreakdown ? { packagingCostBreakdown } : {}),
     } as unknown as Prisma.InputJsonValue;
   }
 
@@ -3249,6 +3373,9 @@ export class SupplementOrderService {
     amountGoods: unknown;
     amountShipping: unknown;
     amountTotal: unknown;
+    supplementCost?: unknown;
+    packagingCost?: unknown;
+    pricingSnapshot?: unknown;
     shippingDescription: string | null;
     shippingAddressSnapshot: unknown;
     recipeId: string | null;
@@ -3310,6 +3437,7 @@ export class SupplementOrderService {
     }>;
   },
   redact = false,
+  includeInternalCosts = false,
   ): SupplementOrderView {
     const address = (row.shippingAddressSnapshot || {}) as {
       recipientName?: string;
@@ -3318,6 +3446,16 @@ export class SupplementOrderService {
       detail?: string;
     };
     const region = address.region || {};
+    const snapshotObj =
+      row.pricingSnapshot &&
+      typeof row.pricingSnapshot === 'object' &&
+      !Array.isArray(row.pricingSnapshot)
+        ? (row.pricingSnapshot as Record<string, unknown>)
+        : null;
+    const packagingCostBreakdown =
+      includeInternalCosts && !redact && snapshotObj?.packagingCostBreakdown
+        ? (snapshotObj.packagingCostBreakdown as SupplementPackagingCostEstimate)
+        : null;
 
     return {
       id: row.id,
@@ -3330,6 +3468,19 @@ export class SupplementOrderService {
       amountGoods: redact ? 0 : Number(row.amountGoods),
       amountShipping: redact ? 0 : Number(row.amountShipping),
       amountTotal: redact ? 0 : Number(row.amountTotal),
+      ...(includeInternalCosts && !redact
+        ? {
+            supplementCost:
+              row.supplementCost !== undefined && row.supplementCost !== null
+                ? Number(row.supplementCost)
+                : 0,
+            packagingCost:
+              row.packagingCost !== undefined && row.packagingCost !== null
+                ? Number(row.packagingCost)
+                : 0,
+            packagingCostBreakdown,
+          }
+        : {}),
       amountsRedacted: redact || undefined,
       shippingDescription: row.shippingDescription,
       receiverName: address.recipientName ?? '',

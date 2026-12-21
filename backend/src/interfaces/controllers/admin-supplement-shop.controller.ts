@@ -177,14 +177,42 @@ export class AdminSupplementShopController {
     body: {
       lines: SupplementQuoteLineInput[];
       totalWeightG?: number;
+      portionMultiplier?: number;
     },
   ) {
-    return ApiResponseDto.success(
-      await this.supplementPricingService.previewQuote({
-        lines: body.lines || [],
-        totalWeightG: body.totalWeightG,
-      }),
-    );
+    const quote = await this.supplementPricingService.previewQuote({
+      lines: body.lines || [],
+      totalWeightG: body.totalWeightG,
+      portionMultiplier: body.portionMultiplier,
+    });
+    let packagingCost = 0;
+    let packagingCostBreakdown = null;
+    if (this.supplementPackagingService) {
+      try {
+        packagingCostBreakdown =
+          await this.supplementPackagingService.estimatePackagingCost({
+            items: quote.lines.map((line) => ({
+              name: line.name,
+              unit: line.unit,
+              physicalForm: line.physicalForm,
+              packedAmount: line.packedAmount,
+              bags: line.bags,
+            })),
+            portionMultiplier: quote.portionMultiplier,
+            bagCount: quote.bagCount,
+            shippingType: 'NORMAL',
+            boxCount: 1,
+          });
+        packagingCost = packagingCostBreakdown.totalCost;
+      } catch {
+        // 试算页包材成本估算失败不阻断报价预览
+      }
+    }
+    return ApiResponseDto.success({
+      ...quote,
+      packagingCost,
+      packagingCostBreakdown,
+    });
   }
 
   // ---------- 补剂订单（后台） ----------

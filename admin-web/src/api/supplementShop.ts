@@ -223,10 +223,32 @@ export interface SupplementQuoteLineResult extends SupplementQuoteLineInput {
   shelfLifeMonths: number;
 }
 
+export interface SupplementPackagingCostItem {
+  role: 'POUCH' | 'DESICCANT' | 'LABEL' | 'ZIP_BAG' | 'BOX' | 'ICE_PACK';
+  ingredientId: string;
+  name: string;
+  spec: string | null;
+  quantity: number;
+  unitCost: number;
+  cost: number;
+}
+
+export interface SupplementPackagingCostEstimate {
+  totalCost: number;
+  innerCost: number;
+  outerCost: number;
+  shippingType: 'NORMAL' | 'NOT_REQUIRED';
+  boxCount: number;
+  items: SupplementPackagingCostItem[];
+}
+
 export interface SupplementQuote {
   lines: SupplementQuoteLineResult[];
   bagCount: number;
   supplementCost: number;
+  /** 内部真实包材成本（按包材自动扣减新规则计算，不对顾客展示） */
+  packagingCost?: number;
+  packagingCostBreakdown?: SupplementPackagingCostEstimate | null;
   supplementPrice: number;
   serviceFee: number;
   packagingFee: number;
@@ -323,6 +345,11 @@ export interface SupplementOrder {
   amountGoods: number;
   amountShipping: number;
   amountTotal: number;
+  /** 内部补剂成本（仅管理员可见，不对顾客展示） */
+  supplementCost?: number;
+  /** 内部真实包材成本（按包材自动扣减新规则计算，仅管理员可见，不对顾客展示） */
+  packagingCost?: number;
+  packagingCostBreakdown?: SupplementPackagingCostEstimate | null;
   shippingDescription: string | null;
   receiverName: string;
   receiverPhone: string;

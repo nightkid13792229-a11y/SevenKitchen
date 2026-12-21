@@ -168,7 +168,15 @@ describe('PricingService.calculateTastingPackPrice (目标利润率)', () => {
     );
     expect(
       packagingService.calculatePackagingCostForPlan,
-    ).toHaveBeenCalledWith([{ packageSpecG: 100, packageCount: 2 }], 200, null);
+    ).toHaveBeenCalledWith(
+      [{ packageSpecG: 100, packageCount: 2 }],
+      200,
+      null,
+      expect.objectContaining({
+        mode: 'TASTING',
+        tastingRecipeCount: 2,
+      }),
+    );
   });
 
   it('targetMargin = 0 时 productPrice 等于成本 51', async () => {

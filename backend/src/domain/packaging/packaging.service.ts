@@ -88,6 +88,24 @@ interface GlobalConfig {
 export const DEFAULT_PRODUCT_LABEL_INGREDIENT_ID =
   '22831322-3463-49c7-8346-f5cc14277943';
 
+function extractBoxNumber(
+  item: Pick<Ingredient, 'name' | 'productModel'>,
+): string {
+  const combined = `${item.productModel || ''} ${item.name || ''}`;
+  const match = combined.match(/(\d+)\s*号/);
+  return match ? match[1] : '';
+}
+
+function matchesThermalBagForBoxNumber(
+  bag: Pick<Ingredient, 'name' | 'productModel'>,
+  boxNum: string,
+): boolean {
+  if (!boxNum) return false;
+  return `${bag.productModel || ''} ${bag.name || ''}`.includes(
+    `适配${boxNum}号`,
+  );
+}
+
 @Injectable()
 export class PackagingService {
   constructor(
@@ -166,9 +184,7 @@ export class PackagingService {
       };
     }
 
-    const combined = `${box.productModel || ''} ${box.name || ''}`;
-    const boxNumMatch = combined.match(/(\d+)\s*号/);
-    const boxNum = boxNumMatch ? boxNumMatch[1] : '';
+    const boxNum = extractBoxNumber(box);
 
     // 6 号泡沫箱默认不套保温袋，配 2 个冰袋
     if (boxNum === '6') {
@@ -186,9 +202,7 @@ export class PackagingService {
       item.name.includes('保温袋'),
     );
     const thermalBag = thermalBags.find((item) =>
-      `${item.productModel || ''} ${item.name || ''}`.includes(
-        `适配${boxNum}号`,
-      ),
+      matchesThermalBagForBoxNumber(item, boxNum),
     );
     if (!thermalBag) {
       throw new NotFoundException(
@@ -217,15 +231,11 @@ export class PackagingService {
     const boxes = allPackaging
       .filter((item) => item.name.includes('泡沫箱'))
       .filter((item) => {
-        const combined = `${item.productModel || ''} ${item.name || ''}`;
-        const match = combined.match(/(\d+)\s*号/);
-        const boxNum = match ? match[1] : '';
+        const boxNum = extractBoxNumber(item);
         if (boxNum === '6') return false;
         if (!boxNum) return false;
         return thermalBags.some((bag) =>
-          `${bag.productModel || ''} ${bag.name || ''}`.includes(
-            `适配${boxNum}号`,
-          ),
+          matchesThermalBagForBoxNumber(bag, boxNum),
         );
       })
       .sort((a, b) => (a.maxCapacityG || 0) - (b.maxCapacityG || 0)); // Sort by capacity ascending (smallest first)
@@ -241,7 +251,8 @@ export class PackagingService {
     console.log('[PackagingService] Starting bin packing algorithm:', {
       foodWeightG,
       boxesAvailable: boxes.map((b) => ({
-        name: b.productModel,
+        name: b.name,
+        model: b.productModel,
         capacityG: b.maxCapacityG,
       })),
     });
@@ -259,15 +270,14 @@ export class PackagingService {
         ) || boxes[boxes.length - 1]; // Fallback: use largest box
 
       console.log(
-        `[PackagingService] Selected box: ${selectedBox.productModel} (capacity: ${selectedBox.maxCapacityG}g)`,
+        `[PackagingService] Selected box: ${selectedBox.name} (${selectedBox.productModel || '-'}, capacity: ${selectedBox.maxCapacityG}g)`,
       );
 
-      // Find matching thermal bag (extract box number: "3号箱" -> "3")
-      const boxNumMatch = selectedBox.productModel?.match(/(\d+)号/);
-      const boxNum = boxNumMatch ? boxNumMatch[1] : '';
+      // Find matching thermal bag using combined productModel + name (e.g. "4号泡沫箱" -> "4")
+      const boxNum = extractBoxNumber(selectedBox);
 
       const bag = thermalBags.find((b) =>
-        b.productModel?.includes(`适配${boxNum}号`),
+        matchesThermalBagForBoxNumber(b, boxNum),
       );
 
       if (!bag) {

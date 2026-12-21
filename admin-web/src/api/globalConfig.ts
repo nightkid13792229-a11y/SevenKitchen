@@ -4,7 +4,7 @@
 import api from './index';
 
 export interface VacuumBagTierConfig {
-  key: 'lt70' | '70_119' | '120_199' | 'gte200';
+  key: string;
   label: string;
   minSpecG: number | null;
   maxSpecG: number | null;
@@ -30,6 +30,7 @@ export interface PackagingDeductionConfig {
   supplementShippingEnabled: boolean;
   vacuumBagTiers: VacuumBagTierConfig[];
   freshZipBagIngredientId: string | null;
+  freshLabelsPerZipBag: number;
   boxPairings: ShippingBoxPairingConfig[];
   supplementPouchTiers: SupplementPouchTiersConfig;
   supplementLabelIngredientId: string | null;

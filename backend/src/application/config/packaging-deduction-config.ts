@@ -24,19 +24,19 @@
  *      · 外包装（仅正常快递发货扣，自用单不扣）：6 号泡沫箱 × 箱数(默认1) + 冰袋 × 2/箱（不套保温袋）
  */
 
-export type VacuumBagTierKey = 'lt70' | '70_119' | '120_199' | 'gte200';
+export type VacuumBagTierKey = string;
 export type SupplementPouchTierKey = 'small6x8' | 'medium8x11' | 'large10x15';
 
 export interface VacuumBagTierConfig {
   key: VacuumBagTierKey;
   label: string;
-  /** 单袋最小克数（含），null 表示不设下限 */
+  /** 单袋最小克数（含），null 表示不设下限（0g 起） */
   minSpecG: number | null;
-  /** 单袋最大克数（不含），null 表示不设上限 */
+  /** 单袋最大克数（不含），null 表示不设上限（及以上） */
   maxSpecG: number | null;
   /** 对应的食品真空袋原料 ID */
   vacuumBagIngredientId: string | null;
-  /** 每多少个真空袋配 1 个 20×30cm 鲜食自封袋 + 1 张产品标签（向上取整） */
+  /** 每多少个真空袋扣 1 个 20×30cm 鲜食自封袋（向上取整） */
   bagsPerZipAndLabel: number;
 }
 
@@ -61,10 +61,12 @@ export interface PackagingDeductionConfig {
   freshShippingEnabled: boolean;
   supplementShippingEnabled: boolean;
 
-  /** 鲜食 / 试吃装：4 档食品真空袋及自封袋/标签换算比例 */
+  /** 鲜食 / 试吃装：4 档（可自定义增删与修改区间）食品真空袋及自封袋换算比例 */
   vacuumBagTiers: VacuumBagTierConfig[];
   /** 鲜食 / 试吃装：20×30cm 鲜食自封袋原料 ID */
   freshZipBagIngredientId: string | null;
+  /** 鲜食订单：每个 20×30cm 鲜食自封袋配几张 70×100mm 产品标签（默认 1 张，即 1:1） */
+  freshLabelsPerZipBag: number;
 
   /** 外箱与冷链配套表（泡沫箱 → 保温袋(可空) + 冰袋个数） */
   boxPairings: ShippingBoxPairingConfig[];
@@ -104,7 +106,7 @@ export interface PackagingCompletenessIssue {
 export const DEFAULT_VACUUM_BAG_TIERS: readonly VacuumBagTierConfig[] = [
   {
     key: 'lt70',
-    label: '小于 70g（10×15cm）',
+    label: '小于 70g',
     minSpecG: null,
     maxSpecG: 70,
     vacuumBagIngredientId: null,
@@ -112,7 +114,7 @@ export const DEFAULT_VACUUM_BAG_TIERS: readonly VacuumBagTierConfig[] = [
   },
   {
     key: '70_119',
-    label: '70g ～ 119g（12×17cm）',
+    label: '70g ～ 119g',
     minSpecG: 70,
     maxSpecG: 120,
     vacuumBagIngredientId: null,
@@ -120,7 +122,7 @@ export const DEFAULT_VACUUM_BAG_TIERS: readonly VacuumBagTierConfig[] = [
   },
   {
     key: '120_199',
-    label: '120g ～ 199g（15×20cm）',
+    label: '120g ～ 199g',
     minSpecG: 120,
     maxSpecG: 200,
     vacuumBagIngredientId: null,
@@ -128,13 +130,28 @@ export const DEFAULT_VACUUM_BAG_TIERS: readonly VacuumBagTierConfig[] = [
   },
   {
     key: 'gte200',
-    label: '200g 及以上（20×25cm）',
+    label: '200g 及以上',
     minSpecG: 200,
     maxSpecG: null,
     vacuumBagIngredientId: null,
     bagsPerZipAndLabel: 3,
   },
 ];
+
+export function formatVacuumBagTierLabel(
+  minSpecG: number | null,
+  maxSpecG: number | null,
+): string {
+  if (minSpecG === null && maxSpecG === null) return '全部规格';
+  if (minSpecG === null && maxSpecG !== null) return `小于 ${maxSpecG}g`;
+  if (minSpecG !== null && maxSpecG === null) return `${minSpecG}g 及以上`;
+  const min = minSpecG as number;
+  const max = maxSpecG as number;
+  if (Number.isInteger(min) && Number.isInteger(max) && max - min >= 1) {
+    return `${min}g ～ ${max - 1}g`;
+  }
+  return `${min}g ～ <${max}g`;
+}
 
 export const DEFAULT_BOX_ICE_PACKS_BY_NUMBER: Record<string, number> = {
   '3': 5,
@@ -149,6 +166,7 @@ export function createDefaultPackagingDeductionConfig(): PackagingDeductionConfi
     supplementShippingEnabled: true,
     vacuumBagTiers: DEFAULT_VACUUM_BAG_TIERS.map((tier) => ({ ...tier })),
     freshZipBagIngredientId: null,
+    freshLabelsPerZipBag: 1,
     boxPairings: [],
     supplementPouchTiers: {
       small6x8IngredientId: null,
@@ -181,6 +199,26 @@ function cleanNonNegativeInt(value: unknown, fallback: number): number {
   return parsed;
 }
 
+function cleanNullableSpecG(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Math.floor(Number(value));
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+  return parsed;
+}
+
+export function sortVacuumBagTiers(
+  tiers: readonly VacuumBagTierConfig[],
+): VacuumBagTierConfig[] {
+  return [...tiers].sort((a, b) => {
+    const aMin = a.minSpecG ?? -Infinity;
+    const bMin = b.minSpecG ?? -Infinity;
+    if (aMin !== bMin) return aMin - bMin;
+    const aMax = a.maxSpecG ?? Infinity;
+    const bMax = b.maxSpecG ?? Infinity;
+    return aMax - bMax;
+  });
+}
+
 export function normalizePackagingDeductionConfig(
   raw: unknown,
 ): PackagingDeductionConfig {
@@ -191,27 +229,54 @@ export function normalizePackagingDeductionConfig(
   const obj = raw as Record<string, unknown>;
 
   const rawTiers = Array.isArray(obj.vacuumBagTiers) ? obj.vacuumBagTiers : [];
-  const tierByKey = new Map<string, Record<string, unknown>>();
-  for (const item of rawTiers) {
-    if (item && typeof item === 'object' && typeof (item as any).key === 'string') {
-      tierByKey.set((item as any).key, item as Record<string, unknown>);
-    }
-  }
-
-  const vacuumBagTiers: VacuumBagTierConfig[] = DEFAULT_VACUUM_BAG_TIERS.map(
-    (def) => {
-      const saved = tierByKey.get(def.key);
-      return {
-        ...def,
-        vacuumBagIngredientId: saved
-          ? cleanId(saved.vacuumBagIngredientId)
-          : null,
-        bagsPerZipAndLabel: saved
-          ? cleanPositiveInt(saved.bagsPerZipAndLabel, def.bagsPerZipAndLabel)
-          : def.bagsPerZipAndLabel,
-      };
-    },
+  const defaultByKey = new Map(
+    DEFAULT_VACUUM_BAG_TIERS.map((tier) => [tier.key, tier]),
   );
+
+  let vacuumBagTiers: VacuumBagTierConfig[];
+  if (rawTiers.length > 0) {
+    const seenKeys = new Set<string>();
+    const parsedTiers: VacuumBagTierConfig[] = [];
+    for (let idx = 0; idx < rawTiers.length; idx += 1) {
+      const item = rawTiers[idx];
+      if (!item || typeof item !== 'object') continue;
+      const row = item as Record<string, unknown>;
+      const rawKey =
+        typeof row.key === 'string' && row.key.trim()
+          ? row.key.trim()
+          : `tier_${idx + 1}`;
+      const key = seenKeys.has(rawKey) ? `${rawKey}_${idx + 1}` : rawKey;
+      seenKeys.add(key);
+
+      const fallbackDef = defaultByKey.get(rawKey);
+      const hasMin = 'minSpecG' in row;
+      const hasMax = 'maxSpecG' in row;
+      const minSpecG = hasMin
+        ? cleanNullableSpecG(row.minSpecG)
+        : (fallbackDef?.minSpecG ?? null);
+      const maxSpecG = hasMax
+        ? cleanNullableSpecG(row.maxSpecG)
+        : (fallbackDef?.maxSpecG ?? null);
+
+      parsedTiers.push({
+        key,
+        label: formatVacuumBagTierLabel(minSpecG, maxSpecG),
+        minSpecG,
+        maxSpecG,
+        vacuumBagIngredientId: cleanId(row.vacuumBagIngredientId),
+        bagsPerZipAndLabel: cleanPositiveInt(
+          row.bagsPerZipAndLabel,
+          fallbackDef?.bagsPerZipAndLabel ?? 10,
+        ),
+      });
+    }
+    vacuumBagTiers =
+      parsedTiers.length > 0
+        ? sortVacuumBagTiers(parsedTiers)
+        : defaults.vacuumBagTiers;
+  } else {
+    vacuumBagTiers = defaults.vacuumBagTiers;
+  }
 
   const rawPairings = Array.isArray(obj.boxPairings) ? obj.boxPairings : [];
   const seenBoxes = new Set<string>();
@@ -249,6 +314,13 @@ export function normalizePackagingDeductionConfig(
         : defaults.supplementShippingEnabled,
     vacuumBagTiers,
     freshZipBagIngredientId: cleanId(obj.freshZipBagIngredientId),
+    freshLabelsPerZipBag: Math.min(
+      10,
+      cleanNonNegativeInt(
+        obj.freshLabelsPerZipBag,
+        defaults.freshLabelsPerZipBag,
+      ),
+    ),
     boxPairings,
     supplementPouchTiers: {
       small6x8IngredientId: cleanId(rawPouches.small6x8IngredientId),
@@ -268,18 +340,118 @@ export function normalizePackagingDeductionConfig(
   };
 }
 
-/** 按单袋克数匹配真空袋档位：`<70` / `70~119` / `120~199` / `>=200` */
+/** 按单袋克数匹配真空袋档位（支持自定义规格区间，自动按克重升序匹配） */
 export function selectVacuumBagTier(
   tiers: readonly VacuumBagTierConfig[],
   specG: number,
 ): VacuumBagTierConfig {
-  const list = tiers.length > 0 ? tiers : DEFAULT_VACUUM_BAG_TIERS;
+  const list = sortVacuumBagTiers(
+    tiers.length > 0 ? tiers : DEFAULT_VACUUM_BAG_TIERS,
+  );
   const matched = list.find((tier) => {
     const geMin = tier.minSpecG === null || specG >= tier.minSpecG;
     const ltMax = tier.maxSpecG === null || specG < tier.maxSpecG;
     return geMin && ltMax;
   });
-  return matched ?? list[list.length - 1]!;
+  if (matched) return matched;
+  // 若人工改区间时留下了空档，兜底挑最接近且上限能盖住的档位，避免报错卡住完工
+  const nearestAbove = list.find(
+    (tier) => tier.maxSpecG === null || specG < tier.maxSpecG,
+  );
+  return nearestAbove ?? list[list.length - 1]!;
+}
+
+/** 校验单袋规格区间是否连续、无重叠、无空档、首尾全覆盖 */
+export function validateVacuumBagTiers(
+  tiers: readonly VacuumBagTierConfig[],
+): PackagingCompletenessIssue[] {
+  const issues: PackagingCompletenessIssue[] = [];
+  if (!tiers || tiers.length === 0) {
+    issues.push({
+      scenario: 'fresh_production',
+      field: 'vacuumBagTiers',
+      label: '单袋规格区间',
+      message: '至少需要配置 1 个单袋规格区间',
+    });
+    return issues;
+  }
+
+  const sorted = sortVacuumBagTiers(tiers);
+  for (const tier of sorted) {
+    const label = formatVacuumBagTierLabel(tier.minSpecG, tier.maxSpecG);
+    if (
+      tier.minSpecG !== null &&
+      tier.maxSpecG !== null &&
+      tier.minSpecG >= tier.maxSpecG
+    ) {
+      issues.push({
+        scenario: 'fresh_production',
+        field: `vacuumBagTiers.${tier.key}`,
+        label: `单袋规格区间（${label}）`,
+        message: `最小克数（${tier.minSpecG}g）必须小于最大克数（${tier.maxSpecG}g）`,
+      });
+    }
+    if (!Number.isFinite(tier.bagsPerZipAndLabel) || tier.bagsPerZipAndLabel < 1) {
+      issues.push({
+        scenario: 'fresh_production',
+        field: `vacuumBagTiers.${tier.key}`,
+        label: `鲜食自封袋比例（${label}）`,
+        message: '每多少袋扣 1 个自封袋必须为大于等于 1 的整数',
+      });
+    }
+  }
+
+  const first = sorted[0]!;
+  if (first.minSpecG !== null && first.minSpecG > 0) {
+    issues.push({
+      scenario: 'fresh_production',
+      field: 'vacuumBagTiers.lowerBound',
+      label: '单袋规格区间',
+      message: `最小档位从 ${first.minSpecG}g 起，0g ～ ${first.minSpecG - 1}g 存在空档（建议第一档最小克数留空）`,
+    });
+  }
+
+  const last = sorted[sorted.length - 1]!;
+  if (last.maxSpecG !== null) {
+    issues.push({
+      scenario: 'fresh_production',
+      field: 'vacuumBagTiers.upperBound',
+      label: '单袋规格区间',
+      message: `最大档位止于 ${last.maxSpecG}g，${last.maxSpecG}g 及以上存在空档（建议最后一档最大克数留空）`,
+    });
+  }
+
+  for (let i = 1; i < sorted.length; i += 1) {
+    const prev = sorted[i - 1]!;
+    const curr = sorted[i]!;
+    const prevLabel = formatVacuumBagTierLabel(prev.minSpecG, prev.maxSpecG);
+    const currLabel = formatVacuumBagTierLabel(curr.minSpecG, curr.maxSpecG);
+
+    if (prev.maxSpecG === null) {
+      issues.push({
+        scenario: 'fresh_production',
+        field: `vacuumBagTiers.${curr.key}`,
+        label: '单袋规格区间重叠',
+        message: `「${prevLabel}」未设上限，与「${currLabel}」重叠`,
+      });
+    } else if (curr.minSpecG === null || curr.minSpecG < prev.maxSpecG) {
+      issues.push({
+        scenario: 'fresh_production',
+        field: `vacuumBagTiers.${curr.key}`,
+        label: '单袋规格区间重叠',
+        message: `「${prevLabel}」与「${currLabel}」存在重叠`,
+      });
+    } else if (curr.minSpecG > prev.maxSpecG) {
+      issues.push({
+        scenario: 'fresh_production',
+        field: `vacuumBagTiers.${curr.key}`,
+        label: '单袋规格区间空档',
+        message: `${prev.maxSpecG}g ～ ${curr.minSpecG - 1}g 存在空档，没有匹配档位`,
+      });
+    }
+  }
+
+  return issues;
 }
 
 /** 计算自封袋 / 产品标签数量（向上取整） */
@@ -512,14 +684,17 @@ export function checkPackagingConfigCompleteness(input: {
   const isMissing = (id: string | null | undefined) =>
     !id || !validIngredientIds.has(id);
 
-  // 1. 鲜食 / 试吃装生产完工内包装
+  // 1. 鲜食 / 试吃装生产完工内包装（先检区间连续性与比例合法性）
+  issues.push(...validateVacuumBagTiers(config.vacuumBagTiers));
+
   for (const tier of config.vacuumBagTiers) {
     if (isMissing(tier.vacuumBagIngredientId)) {
+      const label = formatVacuumBagTierLabel(tier.minSpecG, tier.maxSpecG);
       issues.push({
         scenario: 'fresh_production',
         field: `vacuumBagTiers.${tier.key}`,
-        label: `食品真空袋（${tier.label}）`,
-        message: `未绑定 ${tier.label} 对应的食品真空袋档案`,
+        label: `食品真空袋（${label}）`,
+        message: `未绑定 ${label} 对应的食品真空袋档案`,
       });
     }
   }

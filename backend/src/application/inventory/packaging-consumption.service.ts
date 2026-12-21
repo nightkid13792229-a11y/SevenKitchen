@@ -255,13 +255,14 @@ export class PackagingConsumptionService {
             row.packageSpecG,
             state.ruleConfig,
           );
-          const zipAndLabelCount = calcFreshZipAndLabelCount(
+          const zipCount = calcFreshZipAndLabelCount(
             row.packageCount,
             tier.bagsPerZipAndLabel,
           );
+          const labelCount = zipCount * state.ruleConfig.freshLabelsPerZipBag;
           bump(bagId, row.packageCount);
-          bump(zipBagId, zipAndLabelCount);
-          bump(state.defaultProductLabelId, zipAndLabelCount);
+          bump(zipBagId, zipCount);
+          bump(state.defaultProductLabelId, labelCount);
         }
       }
 

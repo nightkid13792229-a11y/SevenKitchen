@@ -6,6 +6,7 @@ import {
   selectSupplementPouchTierKey,
   selectVacuumBagTier,
   suggestPackagingDeductionConfig,
+  validateVacuumBagTiers,
   type PackagingIngredientOption,
 } from '../packaging-deduction-config';
 
@@ -108,5 +109,46 @@ describe('packaging-deduction-config', () => {
       validIngredientIds: new Set(ingredients.map((item) => item.id)),
     });
     expect(issues).toEqual([]);
+  });
+
+  it('preserves custom vacuum bag weight ranges, adds/deletes tiers, and validates gaps or overlaps', () => {
+    const custom = normalizePackagingDeductionConfig({
+      freshLabelsPerZipBag: 2,
+      vacuumBagTiers: [
+        { key: 'custom_1', minSpecG: null, maxSpecG: 80, vacuumBagIngredientId: 'vac-1', bagsPerZipAndLabel: 15 },
+        { key: 'custom_2', minSpecG: 80, maxSpecG: 160, vacuumBagIngredientId: 'vac-2', bagsPerZipAndLabel: 8 },
+        { key: 'custom_3', minSpecG: 160, maxSpecG: null, vacuumBagIngredientId: 'vac-3', bagsPerZipAndLabel: 4 },
+      ],
+    });
+    expect(custom.freshLabelsPerZipBag).toBe(2);
+    expect(custom.vacuumBagTiers).toHaveLength(3);
+    expect(custom.vacuumBagTiers[0].label).toBe('小于 80g');
+    expect(custom.vacuumBagTiers[1].label).toBe('80g ～ 159g');
+    expect(custom.vacuumBagTiers[2].label).toBe('160g 及以上');
+    expect(validateVacuumBagTiers(custom.vacuumBagTiers)).toEqual([]);
+
+    expect(selectVacuumBagTier(custom.vacuumBagTiers, 75).key).toBe('custom_1');
+    expect(selectVacuumBagTier(custom.vacuumBagTiers, 80).key).toBe('custom_2');
+    expect(selectVacuumBagTier(custom.vacuumBagTiers, 160).key).toBe('custom_3');
+
+    // Gap detection: 80g ~ 99g uncovered
+    const gapped = normalizePackagingDeductionConfig({
+      vacuumBagTiers: [
+        { key: 'g1', minSpecG: null, maxSpecG: 80, vacuumBagIngredientId: 'vac-1', bagsPerZipAndLabel: 20 },
+        { key: 'g2', minSpecG: 100, maxSpecG: null, vacuumBagIngredientId: 'vac-2', bagsPerZipAndLabel: 10 },
+      ],
+    });
+    const gapIssues = validateVacuumBagTiers(gapped.vacuumBagTiers);
+    expect(gapIssues.some((i) => i.message.includes('80g ～ 99g 存在空档'))).toBe(true);
+
+    // Overlap detection: <90g and 80~120g overlap
+    const overlapped = normalizePackagingDeductionConfig({
+      vacuumBagTiers: [
+        { key: 'o1', minSpecG: null, maxSpecG: 90, vacuumBagIngredientId: 'vac-1', bagsPerZipAndLabel: 20 },
+        { key: 'o2', minSpecG: 80, maxSpecG: null, vacuumBagIngredientId: 'vac-2', bagsPerZipAndLabel: 10 },
+      ],
+    });
+    const overlapIssues = validateVacuumBagTiers(overlapped.vacuumBagTiers);
+    expect(overlapIssues.some((i) => i.message.includes('重叠'))).toBe(true);
   });
 });

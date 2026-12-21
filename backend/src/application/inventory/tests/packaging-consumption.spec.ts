@@ -91,6 +91,56 @@ describe('PackagingConsumptionService (new 2026-12-21 rules)', () => {
     expect(byIng.get('lbl-70x100')).toBe(-5);
   });
 
+  it('respects custom freshLabelsPerZipBag ratio (e.g. 2 labels per zip bag)', async () => {
+    const createdRows: any[] = [];
+    const tx = {
+      order: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'ord-fresh-2',
+          type: 'FRESH_FOOD',
+          items: [
+            {
+              id: 'item-1',
+              tastingPackId: null,
+              packagePlan: [{ packageSpecG: 100, packageCount: 12 }],
+              packageSpecG: 100,
+              packageCount: 12,
+            },
+          ],
+        }),
+      },
+      inventoryLedgerEntry: {
+        createMany: jest.fn().mockImplementation(({ data }) => {
+          createdRows.push(...data);
+          return Promise.resolve({ count: data.length });
+        }),
+      },
+    };
+    const prisma = { $transaction: jest.fn((fn: any) => fn(tx)) } as any;
+    const cfg = makeRuleConfig();
+    cfg.freshLabelsPerZipBag = 2;
+    const globalConfigService = {
+      getGlobalConfig: jest.fn().mockResolvedValue({
+        packagingDeductionEnabled: true,
+        defaultProductLabelId: 'lbl-70x100',
+        defaultIcePackId: 'ice-1',
+        packagingDeductionConfig: cfg,
+      }),
+    } as any;
+
+    const svc = new PackagingConsumptionService(
+      prisma,
+      {} as any,
+      globalConfigService,
+    );
+    await svc.consumeFreshInnerPackagingForOrder('ord-fresh-2', 'staff-1');
+
+    const byIng = new Map(createdRows.map((r) => [r.ingredientId, r.deltaG]));
+    expect(byIng.get('vac-12x17')).toBe(-12);
+    expect(byIng.get('zip-20x30')).toBe(-2);
+    expect(byIng.get('lbl-70x100')).toBe(-4);
+  });
+
   it('deducts vacuum bag + 1 label per actual bag on tasting stock-prep pot completion without zip bag', async () => {
     const createdRows: any[] = [];
     const tx = {

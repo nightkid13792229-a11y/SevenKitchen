@@ -287,8 +287,40 @@
             size="small"
             class="pkg-table"
           >
-            <el-table-column label="单袋规格区间" prop="label" width="180" />
-            <el-table-column label="对应食品真空袋档案" min-width="260">
+            <el-table-column label="单袋规格区间（g，可修改）" width="250">
+              <template #default="{ row }">
+                <div class="pkg-range-edit">
+                  <el-input-number
+                    v-model="row.minSpecG"
+                    :min="0"
+                    :max="5000"
+                    :precision="0"
+                    :controls="false"
+                    size="small"
+                    placeholder="不限(0起)"
+                    style="width: 84px"
+                    @change="refreshTierLabel(row)"
+                  />
+                  <span class="pkg-range-sep">～</span>
+                  <el-input-number
+                    v-model="row.maxSpecG"
+                    :min="1"
+                    :max="5000"
+                    :precision="0"
+                    :controls="false"
+                    size="small"
+                    placeholder="不限(以上)"
+                    style="width: 84px"
+                    @change="refreshTierLabel(row)"
+                  />
+                </div>
+                <div class="pkg-range-preview">
+                  生效范围：<strong>{{ formatTierRange(row.minSpecG, row.maxSpecG) }}</strong>
+                  <span class="pkg-range-hint">（含下限、不含上限）</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="对应食品真空袋档案" min-width="220">
               <template #default="{ row }">
                 <el-select
                   v-model="row.vacuumBagIngredientId"
@@ -306,23 +338,49 @@
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column label="每多少袋扣 1 个自封袋+1 张标签" width="230">
+            <el-table-column label="鲜食自封袋扣减比例" width="195">
               <template #default="{ row }">
                 <div class="pkg-inline-num">
                   <span>每</span>
                   <el-input-number
                     v-model="row.bagsPerZipAndLabel"
                     :min="1"
-                    :max="100"
+                    :max="200"
                     :precision="0"
                     size="small"
-                    style="width: 100px"
+                    style="width: 92px"
                   />
-                  <span>袋（向上取整）</span>
+                  <span>袋扣 1 个</span>
                 </div>
               </template>
             </el-table-column>
+            <el-table-column label="自封袋 & 标签换算一览" width="185">
+              <template #default="{ row }">
+                <div class="pkg-ratio-summary">
+                  每 {{ row.bagsPerZipAndLabel || 1 }} 袋 → 1 自封袋 + {{ pkgConfig.freshLabelsPerZipBag ?? 1 }} 标签
+                </div>
+                <div class="pkg-range-hint">按每道菜×规格向上取整</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="66" align="center">
+              <template #default="{ $index }">
+                <el-button
+                  link
+                  type="danger"
+                  size="small"
+                  :disabled="pkgConfig.vacuumBagTiers.length <= 1"
+                  @click="removeVacuumBagTier($index)"
+                >
+                  删除
+                </el-button>
+              </template>
+            </el-table-column>
           </el-table>
+
+          <div class="pkg-tier-actions">
+            <el-button size="small" @click="addVacuumBagTier">+ 新增规格区间</el-button>
+            <el-button size="small" plain @click="resetDefaultVacuumBagTiers">恢复默认 4 档（70 / 120 / 200g）</el-button>
+          </div>
 
           <el-form-item label="鲜食自封袋（20×30cm）" class="pkg-sub-item">
             <el-select
@@ -339,7 +397,7 @@
                 :value="item.id"
               />
             </el-select>
-            <span class="form-tip">鲜食完工按档位比例扣；试吃装发货按每食谱 1 个扣</span>
+            <span class="form-tip">鲜食完工按上方各规格比例向上取整扣；试吃装发货按每食谱 1 个扣</span>
           </el-form-item>
 
           <el-form-item label="产品标签（70×100mm）" prop="defaultProductLabelId" class="pkg-sub-item">
@@ -357,8 +415,71 @@
                 :value="item.id"
               />
             </el-select>
-            <span class="form-tip">鲜食与自封袋 1:1 扣；试吃装每袋扣 1 张</span>
           </el-form-item>
+
+          <el-form-item label="鲜食标签扣减比例" class="pkg-sub-item">
+            <div class="pkg-inline-num">
+              <span>每 1 个鲜食自封袋配</span>
+              <el-input-number
+                v-model="pkgConfig.freshLabelsPerZipBag"
+                :min="0"
+                :max="10"
+                :precision="0"
+                size="small"
+                style="width: 100px"
+              />
+              <span>张 70×100mm 产品标签</span>
+            </div>
+            <span class="form-tip">默认 1:1（每个自封袋贴 1 张）；试吃装固定每 1 袋扣 1 张</span>
+          </el-form-item>
+
+          <!-- 实时试算看检 -->
+          <div class="pkg-preview-box">
+            <div class="pkg-preview-header">
+              <span class="pkg-preview-title">鲜食内包装扣减 · 实时试算看检</span>
+              <div class="pkg-preview-inputs">
+                <span>单袋</span>
+                <el-input-number
+                  v-model="freshPreviewSpecG"
+                  :min="1"
+                  :max="5000"
+                  :precision="0"
+                  size="small"
+                  style="width: 105px"
+                />
+                <span>g ×</span>
+                <el-input-number
+                  v-model="freshPreviewBags"
+                  :min="1"
+                  :max="1000"
+                  :precision="0"
+                  size="small"
+                  style="width: 105px"
+                />
+                <span>袋</span>
+              </div>
+            </div>
+            <div v-if="freshPreviewResult" class="pkg-preview-result">
+              <div class="pkg-preview-item">
+                <span class="pkg-preview-k">命中档位：</span>
+                <el-tag size="small" type="info">{{ freshPreviewResult.tierLabel }}</el-tag>
+              </div>
+              <div class="pkg-preview-item">
+                <span class="pkg-preview-k">食品真空袋：</span>
+                <strong>{{ freshPreviewResult.vacuumBagName }}</strong> × {{ freshPreviewResult.vacuumBagCount }} 个
+              </div>
+              <div class="pkg-preview-item">
+                <span class="pkg-preview-k">鲜食自封袋：</span>
+                <strong>{{ freshPreviewResult.zipBagName }}</strong> × {{ freshPreviewResult.zipBagCount }} 个
+                <span class="pkg-range-hint">（每 {{ freshPreviewResult.bagsPerZip }} 袋扣 1 个，向上取整）</span>
+              </div>
+              <div class="pkg-preview-item">
+                <span class="pkg-preview-k">产品标签：</span>
+                <strong>{{ freshPreviewResult.labelName }}</strong> × {{ freshPreviewResult.labelCount }} 张
+                <span class="pkg-range-hint">（每自封袋配 {{ freshPreviewResult.labelsPerZip }} 张）</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- 2. 外箱与冷链配套 -->
@@ -1052,17 +1173,36 @@ const defaultEquipments = [
   { id: 'vacuum-bag', name: '真空袋' },
 ]
 
+const toNullableSpecG = (val?: number | string | null): number | null => {
+  if (val === null || val === undefined || val === '') return null
+  const num = Number(val)
+  return Number.isFinite(num) ? Math.floor(num) : null
+}
+
+const formatTierRange = (minSpecG?: number | null, maxSpecG?: number | null) => {
+  const min = toNullableSpecG(minSpecG)
+  const max = toNullableSpecG(maxSpecG)
+  if (min === null && max === null) return '全部规格'
+  if (min === null && max !== null) return `小于 ${max}g`
+  if (min !== null && max === null) return `${min}g 及以上`
+  if (Number.isInteger(min) && Number.isInteger(max) && (max as number) - (min as number) >= 1) {
+    return `${min}g ～ ${(max as number) - 1}g`
+  }
+  return `${min}g ～ <${max}g`
+}
+
 const createDefaultPkgConfig = (): PackagingDeductionConfig => ({
   freshProductionEnabled: true,
   freshShippingEnabled: true,
   supplementShippingEnabled: true,
   vacuumBagTiers: [
-    { key: 'lt70', label: '小于 70g（10×15cm）', minSpecG: null, maxSpecG: 70, vacuumBagIngredientId: null, bagsPerZipAndLabel: 20 },
-    { key: '70_119', label: '70g ～ 119g（12×17cm）', minSpecG: 70, maxSpecG: 120, vacuumBagIngredientId: null, bagsPerZipAndLabel: 10 },
-    { key: '120_199', label: '120g ～ 199g（15×20cm）', minSpecG: 120, maxSpecG: 200, vacuumBagIngredientId: null, bagsPerZipAndLabel: 5 },
-    { key: 'gte200', label: '200g 及以上（20×25cm）', minSpecG: 200, maxSpecG: null, vacuumBagIngredientId: null, bagsPerZipAndLabel: 3 },
+    { key: 'lt70', label: '小于 70g', minSpecG: null, maxSpecG: 70, vacuumBagIngredientId: null, bagsPerZipAndLabel: 20 },
+    { key: '70_119', label: '70g ～ 119g', minSpecG: 70, maxSpecG: 120, vacuumBagIngredientId: null, bagsPerZipAndLabel: 10 },
+    { key: '120_199', label: '120g ～ 199g', minSpecG: 120, maxSpecG: 200, vacuumBagIngredientId: null, bagsPerZipAndLabel: 5 },
+    { key: 'gte200', label: '200g 及以上', minSpecG: 200, maxSpecG: null, vacuumBagIngredientId: null, bagsPerZipAndLabel: 3 },
   ],
   freshZipBagIngredientId: null,
+  freshLabelsPerZipBag: 1,
   boxPairings: [],
   supplementPouchTiers: {
     small6x8IngredientId: null,
@@ -1149,9 +1289,65 @@ const livePackagingIssues = computed(() => {
   const missing = (id?: string | null) => !id || (validIds.size > 0 && !validIds.has(id))
   const list: Array<{ label: string; message: string }> = []
 
-  for (const tier of cfg.vacuumBagTiers || []) {
-    if (missing(tier.vacuumBagIngredientId)) {
-      list.push({ label: `食品真空袋（${tier.label}）`, message: '未选择对应真空袋档案' })
+  // 单袋规格区间连续性与合法性校验
+  const tiers = cfg.vacuumBagTiers || []
+  if (tiers.length === 0) {
+    list.push({ label: '单袋规格区间', message: '至少需要配置 1 个规格档位' })
+  } else {
+    const sorted = tiers
+      .map((t) => ({
+        ...t,
+        minSpecG: toNullableSpecG(t.minSpecG),
+        maxSpecG: toNullableSpecG(t.maxSpecG),
+      }))
+      .sort((a, b) => {
+        const aMin = a.minSpecG ?? -Infinity
+        const bMin = b.minSpecG ?? -Infinity
+        if (aMin !== bMin) return aMin - bMin
+        return (a.maxSpecG ?? Infinity) - (b.maxSpecG ?? Infinity)
+      })
+    for (const tier of sorted) {
+      const rangeLabel = formatTierRange(tier.minSpecG, tier.maxSpecG)
+      if (tier.minSpecG !== null && tier.maxSpecG !== null && tier.minSpecG >= tier.maxSpecG) {
+        list.push({
+          label: `单袋规格区间（${rangeLabel}）`,
+          message: `最小克数（${tier.minSpecG}g）必须小于最大克数（${tier.maxSpecG}g）`,
+        })
+      }
+      if (missing(tier.vacuumBagIngredientId)) {
+        list.push({ label: `食品真空袋（${rangeLabel}）`, message: '未选择对应真空袋档案' })
+      }
+    }
+    const first = sorted[0]!
+    if (first.minSpecG !== null && first.minSpecG > 0) {
+      list.push({
+        label: '单袋规格区间',
+        message: `最小档位从 ${first.minSpecG}g 起，0g ～ ${first.minSpecG - 1}g 存在空档（建议第一档最小克数留空）`,
+      })
+    }
+    const last = sorted[sorted.length - 1]!
+    if (last.maxSpecG !== null) {
+      list.push({
+        label: '单袋规格区间',
+        message: `最大档位止于 ${last.maxSpecG}g，${last.maxSpecG}g 及以上存在空档（建议最后一档最大克数留空）`,
+      })
+    }
+    for (let i = 1; i < sorted.length; i += 1) {
+      const prev = sorted[i - 1]!
+      const curr = sorted[i]!
+      const prevLabel = formatTierRange(prev.minSpecG, prev.maxSpecG)
+      const currLabel = formatTierRange(curr.minSpecG, curr.maxSpecG)
+      if (prev.maxSpecG === null || curr.minSpecG === null || curr.minSpecG < prev.maxSpecG) {
+        list.push({
+          label: '单袋规格区间重叠',
+          message: `「${prevLabel}」与「${currLabel}」存在重叠`,
+        })
+      } else if (curr.minSpecG > prev.maxSpecG) {
+        list.push({
+          label: '单袋规格区间空档',
+          message: `${prev.maxSpecG}g ～ ${curr.minSpecG - 1}g 存在空档，没有匹配档位`,
+        })
+      }
     }
   }
   if (missing(cfg.freshZipBagIngredientId)) {
@@ -1220,16 +1416,27 @@ const handleAutoMatchPackaging = async () => {
     form.value.defaultIcePackId || sug.defaultIcePackId
   form.value.packagingDeductionConfig = {
     ...cur,
-    vacuumBagTiers: next.vacuumBagTiers.map((tier) => {
-      const existing = cur.vacuumBagTiers.find((t) => t.key === tier.key)
-      return {
-        ...tier,
-        vacuumBagIngredientId:
-          existing?.vacuumBagIngredientId || tier.vacuumBagIngredientId,
-        bagsPerZipAndLabel:
-          existing?.bagsPerZipAndLabel || tier.bagsPerZipAndLabel,
-      }
-    }),
+    freshLabelsPerZipBag: cur.freshLabelsPerZipBag ?? 1,
+    vacuumBagTiers:
+      cur.vacuumBagTiers.length > 0
+        ? cur.vacuumBagTiers.map((tier, idx) => {
+            const matchedSug =
+              next.vacuumBagTiers.find((t) => t.key === tier.key) ??
+              next.vacuumBagTiers[idx]
+            return {
+              ...tier,
+              label: formatTierRange(tier.minSpecG, tier.maxSpecG),
+              vacuumBagIngredientId:
+                tier.vacuumBagIngredientId ||
+                matchedSug?.vacuumBagIngredientId ||
+                null,
+              bagsPerZipAndLabel:
+                tier.bagsPerZipAndLabel ||
+                matchedSug?.bagsPerZipAndLabel ||
+                10,
+            }
+          })
+        : next.vacuumBagTiers,
     freshZipBagIngredientId:
       cur.freshZipBagIngredientId || next.freshZipBagIngredientId,
     boxPairings:
@@ -1258,6 +1465,97 @@ const handleAutoMatchPackaging = async () => {
       cur.supplementIcePacksPerBox ?? next.supplementIcePacksPerBox,
   }
   ElMessage.success('已按现有包材档案自动填充空白项，请核对后点击底部「保存配置」')
+}
+
+const freshPreviewSpecG = ref(100)
+const freshPreviewBags = ref(12)
+
+const getPackagingNameById = (id?: string | null, fallback = '未绑定档案') => {
+  if (!id) return fallback
+  const found = packagingIngredients.value.find((item) => item.id === id)
+  return found ? formatPackagingOption(found) : fallback
+}
+
+const freshPreviewResult = computed(() => {
+  const tiers = pkgConfig.value.vacuumBagTiers || []
+  if (tiers.length === 0) return null
+  const specG = Math.max(1, Math.floor(Number(freshPreviewSpecG.value) || 1))
+  const bags = Math.max(1, Math.floor(Number(freshPreviewBags.value) || 1))
+  const sorted = tiers
+    .map((t) => ({
+      ...t,
+      minSpecG: toNullableSpecG(t.minSpecG),
+      maxSpecG: toNullableSpecG(t.maxSpecG),
+    }))
+    .sort((a, b) => {
+      const aMin = a.minSpecG ?? -Infinity
+      const bMin = b.minSpecG ?? -Infinity
+      if (aMin !== bMin) return aMin - bMin
+      return (a.maxSpecG ?? Infinity) - (b.maxSpecG ?? Infinity)
+    })
+  const matched =
+    sorted.find(
+      (t) =>
+        (t.minSpecG === null || specG >= t.minSpecG) &&
+        (t.maxSpecG === null || specG < t.maxSpecG),
+    ) ??
+    sorted.find((t) => t.maxSpecG === null || specG < t.maxSpecG) ??
+    sorted[sorted.length - 1]!
+  const bagsPerZip = Math.max(1, Math.floor(Number(matched.bagsPerZipAndLabel) || 1))
+  const labelsPerZip = Math.max(0, Math.floor(Number(pkgConfig.value.freshLabelsPerZipBag ?? 1)))
+  const zipBagCount = Math.ceil(bags / bagsPerZip)
+  const labelCount = zipBagCount * labelsPerZip
+
+  return {
+    tierLabel: formatTierRange(matched.minSpecG, matched.maxSpecG),
+    vacuumBagName: getPackagingNameById(matched.vacuumBagIngredientId, '未选真空袋'),
+    vacuumBagCount: bags,
+    zipBagName: getPackagingNameById(pkgConfig.value.freshZipBagIngredientId, '未选鲜食自封袋'),
+    zipBagCount,
+    bagsPerZip,
+    labelName: getPackagingNameById(form.value.defaultProductLabelId, '未选产品标签'),
+    labelCount,
+    labelsPerZip,
+  }
+})
+
+const refreshTierLabel = (row: { minSpecG: number | null; maxSpecG: number | null; label: string }) => {
+  row.minSpecG = toNullableSpecG(row.minSpecG)
+  row.maxSpecG = toNullableSpecG(row.maxSpecG)
+  row.label = formatTierRange(row.minSpecG, row.maxSpecG)
+}
+
+const addVacuumBagTier = () => {
+  const tiers = pkgConfig.value.vacuumBagTiers
+  const last = tiers[tiers.length - 1]
+  const nextMin = last?.maxSpecG ?? (last?.minSpecG ? last.minSpecG + 50 : 200)
+  tiers.push({
+    key: `tier_${Date.now()}`,
+    label: formatTierRange(nextMin, null),
+    minSpecG: nextMin,
+    maxSpecG: null,
+    vacuumBagIngredientId: null,
+    bagsPerZipAndLabel: 3,
+  })
+}
+
+const removeVacuumBagTier = (index: number) => {
+  if (pkgConfig.value.vacuumBagTiers.length <= 1) return
+  pkgConfig.value.vacuumBagTiers.splice(index, 1)
+}
+
+const resetDefaultVacuumBagTiers = () => {
+  const defaults = createDefaultPkgConfig().vacuumBagTiers
+  const sugTiers = packagingSuggestions.value?.packagingDeductionConfig?.vacuumBagTiers || []
+  pkgConfig.value.vacuumBagTiers = defaults.map((def) => {
+    const sug = sugTiers.find((t) => t.key === def.key)
+    const cur = pkgConfig.value.vacuumBagTiers.find((t) => t.key === def.key)
+    return {
+      ...def,
+      vacuumBagIngredientId: cur?.vacuumBagIngredientId || sug?.vacuumBagIngredientId || null,
+    }
+  })
+  ElMessage.success('已恢复默认 4 档规格区间（70g / 120g / 200g）')
 }
 
 const addBoxPairing = () => {
@@ -1931,6 +2229,83 @@ onMounted(() => {
 
 .pkg-sub-item {
   margin-bottom: 14px;
+}
+
+.pkg-range-edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pkg-range-sep {
+  color: #909399;
+}
+
+.pkg-range-preview {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #606266;
+}
+
+.pkg-range-hint {
+  font-size: 12px;
+  color: #909399;
+}
+
+.pkg-ratio-summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.pkg-tier-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.pkg-preview-box {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: #f0f9eb;
+  border: 1px solid #c2e7b0;
+}
+
+.pkg-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.pkg-preview-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #2f6f23;
+}
+
+.pkg-preview-inputs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #303133;
+}
+
+.pkg-preview-result {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: #303133;
+}
+
+.pkg-preview-k {
+  color: #606266;
 }
 
 .form-tip {

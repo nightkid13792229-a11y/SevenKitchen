@@ -20,6 +20,10 @@ export interface StaffShipPayload {
   trackingNumber?: string;
   carrierCode?: string;
   actualShippingFee?: number;
+  /** 鲜食/试吃单笔发货手选泡沫箱原料 ID（不传按总重自动推荐） */
+  boxIngredientId?: string | null;
+  /** 补剂单发货 6 号箱个数（默认 1；合寄传 0，大单传 2） */
+  shippingBoxCount?: number;
 }
 
 /** 微信发货信息同步的结果：成功 / 失败 / 不用同步（自用单） */
@@ -29,6 +33,8 @@ export interface StaffShipResult {
   wechat: WechatShipSync;
   /** 失败/跳过时给一句可读的原因，页面只在需要时展示 */
   wechatMessage?: string;
+  /** 包材自动扣减失败时的非阻断提醒 */
+  packagingWarning?: string;
 }
 
 /**
@@ -54,8 +60,9 @@ export async function submitStaffShipment(
     if (response.code !== 0) {
       throw new Error(response.message || '发货失败');
     }
+    const packagingWarning = (response.data as any)?.packagingWarning || undefined;
     if (payload.shippingType === 'NOT_REQUIRED') {
-      return { wechat: 'skipped' };
+      return { wechat: 'skipped', ...(packagingWarning ? { packagingWarning } : {}) };
     }
     /**
      * 补剂单的微信上报由后台在发货那一刻做完（2026-11-11），
@@ -66,9 +73,16 @@ export async function submitStaffShipment(
       | undefined;
     if (upload) {
       if (upload.success === false) {
-        return { wechat: 'failed', wechatMessage: upload.message };
+        return {
+          wechat: 'failed',
+          wechatMessage: upload.message,
+          ...(packagingWarning ? { packagingWarning } : {}),
+        };
       }
-      return { wechat: upload.skipped ? 'skipped' : 'ok' };
+      return {
+        wechat: upload.skipped ? 'skipped' : 'ok',
+        ...(packagingWarning ? { packagingWarning } : {}),
+      };
     }
     /**
      * 后台没带这个字段（老版本 / 降级）：**不许**在这里补一次上报 ——
@@ -79,17 +93,19 @@ export async function submitStaffShipment(
     return {
       wechat: 'failed',
       wechatMessage: '后台没有返回微信同步结果，请到网页后台补同步',
+      ...(packagingWarning ? { packagingWarning } : {}),
     };
-  } else {
-    await request({
-      url: `/admin/orders/${orderId}/ship`,
-      method: 'POST',
-      data,
-    });
   }
 
+  const shipRes = await request({
+    url: `/admin/orders/${orderId}/ship`,
+    method: 'POST',
+    data,
+  });
+  const packagingWarning = (shipRes?.data as any)?.packagingWarning || undefined;
+
   if (payload.shippingType === 'NOT_REQUIRED') {
-    return { wechat: 'skipped' };
+    return { wechat: 'skipped', ...(packagingWarning ? { packagingWarning } : {}) };
   }
 
   try {
@@ -98,11 +114,12 @@ export async function submitStaffShipment(
       method: 'POST',
       suppressErrorToast: true,
     });
-    return { wechat: 'ok' };
+    return { wechat: 'ok', ...(packagingWarning ? { packagingWarning } : {}) };
   } catch (error: any) {
     return {
       wechat: 'failed',
       wechatMessage: error?.message || '微信发货信息同步失败',
+      ...(packagingWarning ? { packagingWarning } : {}),
     };
   }
 }

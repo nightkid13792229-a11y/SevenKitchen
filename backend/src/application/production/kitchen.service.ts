@@ -970,6 +970,19 @@ export class StaffProductionService {
             }
             order.markAsFreezing();
             await this.orderRepository.save(order);
+            if (this.packagingConsumption) {
+              try {
+                await this.packagingConsumption.consumeFreshInnerPackagingForOrder(
+                  order.id,
+                  null,
+                );
+              } catch (pkgErr) {
+                this.logger.error(
+                  `[KitchenService] 上传照片推进急冻后，鲜食订单 ${order.id} 扣内包装失败`,
+                  pkgErr as any,
+                );
+              }
+            }
             transitionedCount++;
             this.logger.log(
               `[KitchenService] Order ${orderId} transitioned to FREEZING`,
@@ -1256,6 +1269,30 @@ export class StaffProductionService {
                 `[KitchenService] Order ${orderId} transitioned to FREEZING`,
               );
             }
+          } else if (
+            order.status === OrderStatus.FREEZING &&
+            !order.isSelfUse &&
+            this.packagingConsumption
+          ) {
+            // 兜底：若订单在上传照片或手工标记急冻时已进入 FREEZING，完工时幂等补扣内包装（唯一约束防重）
+            const allDone = await this.areAllOrderItemsCompletedAcrossBatches(
+              order,
+              batch,
+            );
+            if (allDone) {
+              try {
+                await this.packagingConsumption.consumeFreshInnerPackagingForOrder(
+                  order.id,
+                  actorId ?? null,
+                );
+              } catch (pkgErr) {
+                this.logger.error(
+                  `[KitchenService] 鲜食订单 ${order.id} 完工兜底扣内包装失败`,
+                  pkgErr as any,
+                );
+              }
+            }
+            skippedCount++;
           } else {
             skippedCount++;
             this.logger.log(

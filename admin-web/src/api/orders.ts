@@ -122,8 +122,22 @@ export const orderApi = {
   /**
    * 发货
    */
-  ship: (id: string, data: ShipRequest): Promise<void> => {
+  ship: (
+    id: string,
+    data: ShipRequest & {
+      boxIngredientId?: string | null
+      actualShippingFee?: number
+      skipWaybillCheck?: boolean
+    }
+  ): Promise<{ packagingWarning?: string } | void> => {
     return api.post(`/admin/orders/${id}/ship`, data)
+  },
+
+  /**
+   * 发货箱型选项（所有泡沫箱原料）
+   */
+  getBoxOptions: (): Promise<Array<{ id: string; name: string; productModel?: string | null }>> => {
+    return api.get('/admin/order-shipments/box-options')
   },
 
   /**

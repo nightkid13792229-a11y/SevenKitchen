@@ -611,6 +611,12 @@
             <el-option label="顺丰 SF" value="SF" />
           </el-select>
         </el-form-item>
+        <el-form-item label="6号箱数量">
+          <el-input-number v-model="shipForm.shippingBoxCount" :min="0" :max="10" :precision="0" style="width: 140px" />
+          <div style="margin-top: 4px; font-size: 12px; color: #909399; line-height: 1.4;">
+            默认 1 箱（每箱扣 6 号泡沫箱×1 + 冰袋×2，不套保温袋）；若多单合寄可改 0
+          </div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="shipVisible = false">取消</el-button>
@@ -927,7 +933,7 @@ const scheduleForm = ref({
   reason: '',
 });
 const shipVisible = ref(false);
-const shipForm = ref({ trackingNumber: '', carrierCode: '' });
+const shipForm = ref({ trackingNumber: '', carrierCode: '', shippingBoxCount: 1 });
 const aftersaleVisible = ref(false);
 const aftersaleForm = ref<{
   type: 'REFUND' | 'RESHIP' | 'RECORD_ONLY';
@@ -1217,7 +1223,7 @@ async function completeOrder(order: SupplementOrder) {
 
 function openShip(order: SupplementOrder) {
   current.value = order;
-  shipForm.value = { trackingNumber: '', carrierCode: '' };
+  shipForm.value = { trackingNumber: '', carrierCode: '', shippingBoxCount: 1 };
   shipVisible.value = true;
 }
 
@@ -1229,14 +1235,19 @@ async function submitShip() {
 
   submitting.value = true;
   try {
-    await supplementOrderApi.ship(current.value!.id, {
+    const res = await supplementOrderApi.ship(current.value!.id, {
       trackingNumber: shipForm.value.trackingNumber.trim(),
       carrierCode: shipForm.value.carrierCode || undefined,
+      shippingBoxCount: shipForm.value.shippingBoxCount,
       // 后台没有「上传快递存根」的入口，这里由管理员显式跳过核对。
       // 小程序端默认一定校验，只有管理员显式传这个开关才放行（2026-11-11）。
       skipWaybillCheck: true,
     });
-    ElMessage.success('已发货');
+    if ((res as any)?.packagingWarning) {
+      ElMessage.warning((res as any).packagingWarning);
+    } else {
+      ElMessage.success('已发货');
+    }
     shipVisible.value = false;
     await loadAll();
   } finally {

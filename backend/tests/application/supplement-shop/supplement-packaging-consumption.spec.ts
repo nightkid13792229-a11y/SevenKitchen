@@ -1,6 +1,6 @@
 import { SupplementPackagingService } from 'src/application/supplement-shop/supplement-packaging.service';
 
-describe('SupplementPackagingService consumption (D3)', () => {
+describe('SupplementPackagingService consumption (2026-12-21 rules)', () => {
   const rules = [
     {
       id: 'r-pouch',
@@ -12,7 +12,7 @@ describe('SupplementPackagingService consumption (D3)', () => {
       maxAmount: null,
       priority: 0,
       enabled: true,
-      ingredient: { id: 'pouch-1', name: '自封袋' },
+      ingredient: { id: 'pouch-1', name: '铝箔分装袋' },
     },
     {
       id: 'r-label',
@@ -24,7 +24,7 @@ describe('SupplementPackagingService consumption (D3)', () => {
       maxAmount: null,
       priority: 0,
       enabled: true,
-      ingredient: { id: 'label-1', name: '标签' },
+      ingredient: { id: 'label-1', name: '40×60标签' },
     },
     {
       id: 'r-desiccant',
@@ -46,6 +46,7 @@ describe('SupplementPackagingService consumption (D3)', () => {
         findUnique: jest.fn().mockResolvedValue({
           id: 'so-1',
           bagCount: 3,
+          portionMultiplier: 3,
           items: [
             {
               ingredientId: 'ing-1',
@@ -59,6 +60,7 @@ describe('SupplementPackagingService consumption (D3)', () => {
         }),
       },
       supplementPackagingRule: { findMany: jest.fn().mockResolvedValue(rules) },
+      ingredient: { findMany: jest.fn().mockResolvedValue([]) },
       inventoryLedgerEntry: {
         createMany: jest.fn().mockImplementation(async ({ data }) => ({
           count: data.length,
@@ -70,6 +72,7 @@ describe('SupplementPackagingService consumption (D3)', () => {
     const globalConfigService: any = {
       getGlobalConfig: jest.fn().mockResolvedValue({
         packagingDeductionEnabled: true,
+        defaultIcePackId: 'ice-1',
         ...config,
       }),
     };
@@ -84,18 +87,21 @@ describe('SupplementPackagingService consumption (D3)', () => {
     };
   };
 
-  it('一单 3 袋扣 3 只袋、3 张标签、3 个干燥剂', async () => {
+  it('一单 3 份 3 袋：正常发货扣 3 铝箔袋、3 标签、3 干燥剂(每份1包) 及 2 冰袋', async () => {
     const { service, tx } = createService();
 
-    const result = await service.consumePackagingForOrder(tx, 'so-1');
+    const result = await service.consumePackagingForOrder(tx, 'so-1', {
+      shippingType: 'NORMAL',
+    });
 
-    expect(result.entryCount).toBe(3);
+    expect(result.entryCount).toBe(4);
     const rows = tx.inventoryLedgerEntry.createMany.mock.calls[0][0].data;
     expect(rows).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ ingredientId: 'pouch-1', deltaG: -3 }),
         expect.objectContaining({ ingredientId: 'label-1', deltaG: -3 }),
         expect.objectContaining({ ingredientId: 'desiccant-1', deltaG: -3 }),
+        expect.objectContaining({ ingredientId: 'ice-1', deltaG: -2 }),
       ]),
     );
     expect(rows[0]).toEqual(
@@ -106,14 +112,16 @@ describe('SupplementPackagingService consumption (D3)', () => {
     );
   });
 
-  it('没有袋型规则时只扣标签和干燥剂', async () => {
+  it('自用单没有袋型规则时只扣标签和干燥剂，不扣外箱和冰袋', async () => {
     const { service, tx } = createService();
     tx.supplementPackagingRule.findMany.mockResolvedValue([
       rules[1],
       rules[2],
     ]);
 
-    const result = await service.consumePackagingForOrder(tx, 'so-1');
+    const result = await service.consumePackagingForOrder(tx, 'so-1', {
+      shippingType: 'NOT_REQUIRED',
+    });
 
     expect(result.entryCount).toBe(2);
   });

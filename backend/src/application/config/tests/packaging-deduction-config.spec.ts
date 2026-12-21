@@ -56,6 +56,13 @@ describe('packaging-deduction-config', () => {
     expect(selectSupplementPouchTierKey('TABLET', 4, '片')).toBe('medium8x11');
     expect(selectSupplementPouchTierKey('TABLET', 15, '片')).toBe('medium8x11');
     expect(selectSupplementPouchTierKey('TABLET', 16, '片')).toBe('large10x15');
+
+    // 平勺（海藻粉 1平勺=90mg=0.09g）与毫克自动换算
+    expect(selectSupplementPouchTierKey('POWDER', 15, '平勺')).toBe('small6x8');
+    expect(selectSupplementPouchTierKey('POWDER', 100, '平勺')).toBe('small6x8');
+    expect(selectSupplementPouchTierKey('POWDER', 120, '平勺')).toBe('medium8x11');
+    expect(selectSupplementPouchTierKey('POWDER', 5000, 'mg')).toBe('small6x8');
+    expect(selectSupplementPouchTierKey('POWDER', 15000, 'mg')).toBe('medium8x11');
   });
 
   it('suggests matching packaging IDs including 6号 box with no thermal bag and 2 ice packs', () => {

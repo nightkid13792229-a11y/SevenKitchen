@@ -35,6 +35,24 @@
           clearable
         />
       </el-form-item>
+
+      <el-form-item label="泡沫箱型">
+        <el-select
+          v-model="formData.boxIngredientId"
+          placeholder="默认按总重自动推荐"
+          clearable
+          filterable
+          style="width: 100%"
+        >
+          <el-option
+            v-for="box in boxOptions"
+            :key="box.id"
+            :label="box.productModel ? `${box.name}（${box.productModel}）` : box.name"
+            :value="box.id"
+          />
+        </el-select>
+        <div class="box-hint">不选则按订单总重自动推荐箱型并同步扣减保温袋与冰袋</div>
+      </el-form-item>
     </el-form>
 
     <template #footer>
@@ -49,6 +67,7 @@
 <script setup lang="ts">
 import { ref, reactive, watch } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
+import { orderApi } from '@/api/orders'
 
 interface Props {
   modelValue: boolean
@@ -57,7 +76,10 @@ interface Props {
 
 interface Emits {
   (e: 'update:modelValue', value: boolean): void
-  (e: 'submit', data: { carrierCode: string; trackingNumber: string }): void
+  (
+    e: 'submit',
+    data: { carrierCode: string; trackingNumber: string; boxIngredientId?: string | null }
+  ): void
 }
 
 const props = defineProps<Props>()
@@ -65,12 +87,23 @@ const emit = defineEmits<Emits>()
 
 const formRef = ref<FormInstance>()
 const loading = ref(false)
+const boxOptions = ref<Array<{ id: string; name: string; productModel?: string | null }>>([])
 
 const visible = ref(false)
 const formData = reactive({
   carrierCode: '',
-  trackingNumber: ''
+  trackingNumber: '',
+  boxIngredientId: null as string | null
 })
+
+const loadBoxOptions = async () => {
+  if (boxOptions.value.length > 0) return
+  try {
+    boxOptions.value = (await orderApi.getBoxOptions()) || []
+  } catch {
+    boxOptions.value = []
+  }
+}
 
 // 常用快递公司列表
 const carriers = [
@@ -98,7 +131,9 @@ watch(
   () => props.modelValue,
   (val) => {
     visible.value = val
-    if (!val) {
+    if (val) {
+      loadBoxOptions()
+    } else {
       resetForm()
     }
   }
@@ -111,6 +146,7 @@ watch(visible, (val) => {
 const resetForm = () => {
   formData.carrierCode = ''
   formData.trackingNumber = ''
+  formData.boxIngredientId = null
   formRef.value?.clearValidate()
 }
 
@@ -127,7 +163,8 @@ const handleSubmit = async () => {
 
     emit('submit', {
       carrierCode: formData.carrierCode,
-      trackingNumber: formData.trackingNumber
+      trackingNumber: formData.trackingNumber,
+      boxIngredientId: formData.boxIngredientId || null
     })
 
     loading.value = false
@@ -142,5 +179,11 @@ const handleSubmit = async () => {
 <style scoped>
 :deep(.el-dialog__body) {
   padding-top: 20px;
+}
+.box-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.4;
 }
 </style>

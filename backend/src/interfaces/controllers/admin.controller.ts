@@ -2315,6 +2315,9 @@ export class AdminController {
         completedAt: order.completedAt ? order.completedAt.toISOString() : null,
         cancelledAt: order.cancelledAt ? order.cancelledAt.toISOString() : null,
         cancellationReason: order.cancellationReason ?? null,
+        ...((order as any).__packagingWarning
+          ? { packagingWarning: (order as any).__packagingWarning }
+          : {}),
         cancelledBy: order.cancelledBy ?? null,
         createdAt: order.createdAt.toISOString(),
       };
@@ -2553,6 +2556,9 @@ export class AdminController {
         completedAt: order.completedAt ? order.completedAt.toISOString() : null,
         cancelledAt: order.cancelledAt ? order.cancelledAt.toISOString() : null,
         cancellationReason: order.cancellationReason ?? null,
+        ...((order as any).__packagingWarning
+          ? { packagingWarning: (order as any).__packagingWarning }
+          : {}),
         cancelledBy: order.cancelledBy ?? null,
         createdAt: order.createdAt.toISOString(),
       };
@@ -2779,6 +2785,9 @@ export class AdminController {
         completedAt: order.completedAt ? order.completedAt.toISOString() : null,
         cancelledAt: order.cancelledAt ? order.cancelledAt.toISOString() : null,
         cancellationReason: order.cancellationReason ?? null,
+        ...((order as any).__packagingWarning
+          ? { packagingWarning: (order as any).__packagingWarning }
+          : {}),
         cancelledBy: order.cancelledBy ?? null,
         createdAt: order.createdAt.toISOString(),
       };

@@ -401,6 +401,28 @@ export class SupplementPackagingService {
           });
         }
 
+        // 1. 优先命中带专属「单位匹配」（如 平勺）的自定义规则，确保特殊单位能精确覆盖默认 3 档
+        const unitSpecificRules = rules.filter(
+          (r) => r.role === 'POUCH' && Boolean(r.unitPattern && r.unitPattern.trim()),
+        );
+        const unitRule = this.resolveRule(
+          unitSpecificRules,
+          'POUCH',
+          item.physicalForm,
+          item.unit,
+          Number(item.packedAmount),
+        );
+        if (unitRule) {
+          addNeed(
+            `POUCH:${unitRule.id}`,
+            'POUCH',
+            unitRule.ingredient.name,
+            itemBags,
+            true,
+          );
+          continue;
+        }
+
         const tierKey = selectSupplementPouchTierKey(
           item.physicalForm,
           Number(item.packedAmount),
@@ -620,15 +642,15 @@ export class SupplementPackagingService {
     if (!order) return { entryCount: 0 };
 
     const [rules, packagingIngredients] = await Promise.all([
-      tx.supplementPackagingRule.findMany({
+      tx.supplementPackagingRule?.findMany?.({
         where: { enabled: true },
         include: { ingredient: { select: { id: true, name: true } } },
         orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
-      }),
-      tx.ingredient.findMany({
+      }) ?? [],
+      tx.ingredient?.findMany?.({
         where: { type: 'PACKAGING' },
         select: { id: true, name: true, productModel: true },
-      }),
+      }) ?? [],
     ]);
 
     const totals = new Map<string, number>();
@@ -639,17 +661,34 @@ export class SupplementPackagingService {
 
     let totalFoilBags = 0;
 
-    // 1. 补剂铝箔分装袋（每项按 bags 扣）
+    // 1. 补剂铝箔分装袋（每项按 bags 扣）：
+    //    先查带专属「单位匹配」（如平勺）的自定义规则，再走全局 3 档规则，最后兜底通用规则/名称匹配
+    const unitSpecificPouchRules = (rules as any[]).filter(
+      (r) => r.role === 'POUCH' && Boolean(r.unitPattern && String(r.unitPattern).trim()),
+    );
     for (const item of order.items) {
       const bags = Math.max(1, Number(item.bags) || 1);
       totalFoilBags += bags;
+
+      const unitRule = this.resolveRule(
+        unitSpecificPouchRules as any,
+        'POUCH',
+        item.physicalForm,
+        item.unit,
+        Number(item.packedAmount),
+      );
+      let pouchId: string | null = unitRule
+        ? ((unitRule as any).ingredientId ?? (unitRule as any).ingredient?.id ?? null)
+        : null;
 
       const tierKey = selectSupplementPouchTierKey(
         item.physicalForm,
         Number(item.packedAmount),
         item.unit,
       );
-      let pouchId = this.resolveConfiguredPouchId(ruleConfig, tierKey);
+      if (!pouchId) {
+        pouchId = this.resolveConfiguredPouchId(ruleConfig, tierKey);
+      }
 
       if (!pouchId) {
         const rule = this.resolveRule(

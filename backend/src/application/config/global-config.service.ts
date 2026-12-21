@@ -27,6 +27,7 @@ import {
   createDefaultPackagingDeductionConfig,
   normalizePackagingDeductionConfig,
   suggestPackagingDeductionConfig,
+  validateVacuumBagTiers,
   type PackagingCompletenessIssue,
   type PackagingDeductionConfig,
   type PackagingIngredientOption,
@@ -410,10 +411,38 @@ export class GlobalConfigService {
     if ((dto as any).packagingDeductionEnabled !== undefined)
       updateData.packagingDeductionEnabled = (dto as any)
         .packagingDeductionEnabled;
-    if ((dto as any).packagingDeductionConfig !== undefined)
-      updateData.packagingDeductionConfig = normalizePackagingDeductionConfig(
+    if ((dto as any).packagingDeductionConfig !== undefined) {
+      const normalizedPkg = normalizePackagingDeductionConfig(
         (dto as any).packagingDeductionConfig,
       );
+      // 任何时候都不允许保存物理上矛盾的区间（最小克数 ≥ 最大克数）
+      for (const tier of normalizedPkg.vacuumBagTiers) {
+        if (
+          tier.minSpecG !== null &&
+          tier.maxSpecG !== null &&
+          tier.minSpecG >= tier.maxSpecG
+        ) {
+          throw new BadRequestException(
+            `单袋规格区间配置错误：最小克数（${tier.minSpecG}g）必须小于最大克数（${tier.maxSpecG}g）`,
+          );
+        }
+      }
+      // 如果本次保存后处于「开启包材自动扣减且开启鲜食生产完工扣内包装」，拦截区间空档/重叠
+      const currentCfg = await this.getGlobalConfig();
+      const willBeEnabled =
+        (dto as any).packagingDeductionEnabled !== undefined
+          ? Boolean((dto as any).packagingDeductionEnabled)
+          : Boolean(currentCfg.packagingDeductionEnabled);
+      if (willBeEnabled && normalizedPkg.freshProductionEnabled) {
+        const tierIssues = validateVacuumBagTiers(normalizedPkg.vacuumBagTiers);
+        if (tierIssues.length > 0) {
+          throw new BadRequestException(
+            `单袋规格区间存在冲突，请先修正：${tierIssues[0]!.message}`,
+          );
+        }
+      }
+      updateData.packagingDeductionConfig = normalizedPkg;
+    }
     if ((dto as any).dailyNetOrderingEnabled !== undefined)
       updateData.dailyNetOrderingEnabled = (dto as any)
         .dailyNetOrderingEnabled;

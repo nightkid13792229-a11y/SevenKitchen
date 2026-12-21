@@ -465,9 +465,14 @@ export function calcFreshZipAndLabelCount(
   return Math.ceil(safeBags / divisor);
 }
 
+/** 粉剂按「平勺」计量时的默认单勺克重（目前唯一使用平勺的海藻粉：1 平勺 = 90mg = 0.09g） */
+export const DEFAULT_POWDER_SCOOP_GRAMS = 0.09;
+
 /**
  * 补剂铝箔袋 3 档匹配规则（无重叠连续区间）：
  * - 粉剂（POWDER）：< 10g → 6×8；10g ~ 25g（含）→ 8×11；> 25g → 10×15
+ *   · 单位为 mg/毫克 时自动换算为克（÷1000）
+ *   · 单位为 平勺/勺 时按默认单勺克重（0.09g，海藻粉 90mg/平勺）换算为克
  * - 胶囊（CAPSULE）：≤ 2 粒 → 6×8；> 2 且 ≤ 5 粒 → 8×11；> 5 粒 → 10×15
  * - 片剂（TABLET）：≤ 3 片 → 6×8；> 3 且 ≤ 15 片 → 8×11；> 15 片 → 10×15
  */
@@ -491,13 +496,22 @@ export function selectSupplementPouchTierKey(
         ? 'CAPSULE'
         : normalizedUnit.includes('片')
           ? 'TABLET'
-          : normalizedUnit === 'g' || normalizedUnit.includes('克')
+          : normalizedUnit === 'g' ||
+              normalizedUnit === 'mg' ||
+              normalizedUnit.includes('克') ||
+              normalizedUnit.includes('勺')
             ? 'POWDER'
             : null;
 
   if (effectiveForm === 'POWDER') {
-    if (amount < 10) return 'small6x8';
-    if (amount <= 25) return 'medium8x11';
+    let grams = amount;
+    if (normalizedUnit === 'mg' || normalizedUnit.includes('毫克')) {
+      grams = amount / 1000;
+    } else if (normalizedUnit.includes('勺')) {
+      grams = amount * DEFAULT_POWDER_SCOOP_GRAMS;
+    }
+    if (grams < 10) return 'small6x8';
+    if (grams <= 25) return 'medium8x11';
     return 'large10x15';
   }
   if (effectiveForm === 'CAPSULE') {

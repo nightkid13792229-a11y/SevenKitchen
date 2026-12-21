@@ -135,4 +135,34 @@ describe('单笔发货提交', () => {
     expect(requestMock).toHaveBeenCalledTimes(1);
     expect(requestMock.mock.calls[0][0].url).toBe('/admin/orders/ord-1/ship');
   });
+
+  it('透传鲜食箱型、补剂箱数与包材扣减异常提示', async () => {
+    requestMock
+      .mockResolvedValueOnce({ code: 0, data: { packagingWarning: '包材配置缺失' } } as any)
+      .mockResolvedValueOnce({ code: 0 } as any);
+
+    const foodRes = await submitStaffShipment('food', 'ord-2', {
+      ...BASE,
+      boxIngredientId: 'box-3',
+    });
+    expect((requestMock.mock.calls[0][0] as any).data.boxIngredientId).toBe('box-3');
+    expect(foodRes.packagingWarning).toBe('包材配置缺失');
+
+    supplementShipMock.mockResolvedValue({
+      code: 0,
+      data: {
+        wechatShippingUpload: { success: true },
+        packagingWarning: '6号箱未绑定',
+      },
+    } as any);
+    const suppRes = await submitStaffShipment('supplement', 'sup-2', {
+      ...BASE,
+      shippingBoxCount: 0,
+    });
+    expect(supplementShipMock).toHaveBeenCalledWith(
+      'sup-2',
+      expect.objectContaining({ shippingBoxCount: 0 }),
+    );
+    expect(suppRes.packagingWarning).toBe('6号箱未绑定');
+  });
 });

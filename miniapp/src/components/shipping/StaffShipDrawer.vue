@@ -75,6 +75,35 @@
             :maxlength="8"
           />
         </view>
+        <view v-if="kind === 'food'" class="form-item">
+          <text class="form-label">泡沫箱型</text>
+          <picker
+            mode="selector"
+            :range="boxPickerLabels"
+            :value="selectedBoxIndex"
+            @change="onBoxChange"
+          >
+            <view class="form-picker">
+              <text>{{ boxPickerLabels[selectedBoxIndex] || '按总重自动推荐' }}</text>
+              <text class="picker-arrow">▼</text>
+            </view>
+          </picker>
+        </view>
+        <view v-else class="form-item">
+          <text class="form-label">6 号泡沫箱数量</text>
+          <picker
+            mode="selector"
+            :range="supplementBoxCountOptions"
+            range-key="label"
+            :value="selectedSupplementBoxIndex"
+            @change="onSupplementBoxCountChange"
+          >
+            <view class="form-picker">
+              <text>{{ supplementBoxCountOptions[selectedSupplementBoxIndex].label }}</text>
+              <text class="picker-arrow">▼</text>
+            </view>
+          </picker>
+        </view>
       </block>
 
       <text v-else class="address-lock-hint">
@@ -119,6 +148,7 @@ import {
 import { type OrderAddressLike } from '../../utils/order-address'
 import { parseShipFee } from '../../utils/ship-fee'
 import { submitStaffShipment } from '../../api/ship-submit'
+import { request } from '../../utils/api'
 
 const props = withDefaults(
   defineProps<{
@@ -181,6 +211,37 @@ const trackingNumber = ref('')
 const actualShippingFeeDraft = ref('')
 const shippingType = ref<'NORMAL' | 'NOT_REQUIRED'>('NORMAL')
 const isShipping = ref(false)
+const boxOptions = ref<Array<{ id: string; label: string }>>([
+  { id: '', label: '按总重自动推荐' },
+])
+const selectedBoxIndex = ref(0)
+const boxPickerLabels = computed(() => boxOptions.value.map((b) => b.label))
+const supplementBoxCountOptions = [
+  { count: 1, label: '1 箱（默认：6号箱×1 + 冰袋×2）' },
+  { count: 0, label: '0 箱（合寄不扣外箱与冰袋）' },
+  { count: 2, label: '2 箱（6号箱×2 + 冰袋×4）' },
+  { count: 3, label: '3 箱（6号箱×3 + 冰袋×6）' },
+]
+const selectedSupplementBoxIndex = ref(0)
+
+async function loadBoxOptions() {
+  if (props.kind !== 'food' || boxOptions.value.length > 1) return
+  try {
+    const res: any = await request({ url: '/staff/shipping/box-options', method: 'GET' })
+    const list = Array.isArray(res?.data) ? res.data : []
+    if (list.length > 0) {
+      boxOptions.value = [
+        { id: '', label: '按总重自动推荐' },
+        ...list.map((b: any) => ({
+          id: b.id,
+          label: b.productModel ? `${b.name}（${b.productModel}）` : b.name,
+        })),
+      ]
+    }
+  } catch {
+    // 拿不到箱型列表时继续按总重自动推荐，不阻断发货
+  }
+}
 
 /**
  * 快递存根识别：状态、结论、手动确认都在这一块。
@@ -200,7 +261,10 @@ function resetForOrder() {
     typeof props.initialActualShippingFee === 'number'
       ? props.initialActualShippingFee.toFixed(2)
       : ''
+  selectedBoxIndex.value = 0
+  selectedSupplementBoxIndex.value = 0
   resetReceiptState(receipt)
+  void loadBoxOptions()
 }
 
 watch(
@@ -226,6 +290,14 @@ function handleClose() {
 
 function onCarrierChange(event: any) {
   selectedCarrierIndex.value = Number(event.detail.value || 0)
+}
+
+function onBoxChange(event: any) {
+  selectedBoxIndex.value = Number(event.detail.value || 0)
+}
+
+function onSupplementBoxCountChange(event: any) {
+  selectedSupplementBoxIndex.value = Number(event.detail.value || 0)
 }
 
 /** 存根识别结果 → 表单三项。对不上时一个都不填。 */
@@ -358,11 +430,23 @@ async function confirmShipping() {
   isShipping.value = true
   try {
     // 鲜食 / 补剂走各自的发货接口；正常发货都会顺带把物流上报微信
+    const chosenBoxId =
+      props.kind === 'food' && !isNoShipping
+        ? boxOptions.value[selectedBoxIndex.value]?.id || undefined
+        : undefined
+    const chosenSupplementBoxCount =
+      props.kind === 'supplement' && !isNoShipping
+        ? supplementBoxCountOptions[selectedSupplementBoxIndex.value]?.count ?? 1
+        : undefined
     const result = await submitStaffShipment(props.kind, orderId, {
       shippingType: isNoShipping ? 'NOT_REQUIRED' : 'NORMAL',
       carrierCode: isNoShipping ? undefined : carriers[selectedCarrierIndex.value].code,
       trackingNumber: isNoShipping ? undefined : tracking,
       actualShippingFee: isNoShipping ? undefined : actualShippingFee,
+      ...(chosenBoxId ? { boxIngredientId: chosenBoxId } : {}),
+      ...(chosenSupplementBoxCount !== undefined
+        ? { shippingBoxCount: chosenSupplementBoxCount }
+        : {}),
     })
 
     if (isNoShipping) {
@@ -373,12 +457,17 @@ async function confirmShipping() {
         trackingNumber: '',
         coverImageUrl: props.coverImageUrl || '',
       })
-      uni.showToast({ title: '已结案（无需发货）', icon: 'success' })
+      uni.showToast({
+        title: result.packagingWarning || '已结案（无需发货）',
+        icon: result.packagingWarning ? 'none' : 'success',
+      })
       emit('close')
       return
     }
 
-    if (result.wechat === 'ok') {
+    if (result.packagingWarning) {
+      uni.showToast({ title: result.packagingWarning.slice(0, 48), icon: 'none' })
+    } else if (result.wechat === 'ok') {
       uni.showToast({ title: '发货成功，已同步微信', icon: 'success' })
     } else if (result.wechat === 'failed') {
       console.error('[StaffShipDrawer] WeChat shipping sync error:', result.wechatMessage)

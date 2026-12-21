@@ -1210,9 +1210,19 @@ const handleShip = () => {
 }
 
 // 发货提交
-const handleShippingSubmit = async (data: { carrierCode: string; trackingNumber: string }) => {
+const handleShippingSubmit = async (data: {
+  carrierCode: string
+  trackingNumber: string
+  boxIngredientId?: string | null
+}) => {
   try {
-    await orderApi.ship(orderId.value, data)
+    const shipRes = await orderApi.ship(orderId.value, {
+      ...data,
+      skipWaybillCheck: true,
+    })
+    if (shipRes && (shipRes as any).packagingWarning) {
+      ElMessage.warning((shipRes as any).packagingWarning)
+    }
     try {
       const result = await orderApi.uploadWechatShippingInfo(orderId.value)
       if (result.success) {

@@ -473,10 +473,12 @@ export const supplementOrderApi = {
     data: {
       trackingNumber: string;
       carrierCode?: string;
+      /** 补剂外箱个数（默认 1；合寄传 0，大单传 2） */
+      shippingBoxCount?: number;
       /** 管理员显式跳过存根核对（后台没有上传存根的入口） */
       skipWaybillCheck?: boolean;
     },
-  ): Promise<SupplementOrder> =>
+  ): Promise<SupplementOrder & { packagingWarning?: string }> =>
     api.post(`/admin/supplement-shop/orders/${id}/ship`, data),
 
   getCancelPreview: (

@@ -377,4 +377,66 @@ describe('SupplementPackagingService (new 2026-12-21 shipping rules)', () => {
     expect(byIng.has('box-6')).toBe(false);
     expect(byIng.has('ice-1')).toBe(false);
   });
+
+  it('prioritizes explicit unitPattern rule (e.g. 平勺) over default 3-tier rules', async () => {
+    const createdRows: any[] = [];
+    const tx = {
+      supplementOrder: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'supp-ord-scoop',
+          bagCount: 2,
+          portionMultiplier: 1,
+          items: [
+            { ingredientId: 's-kelp', name: '海藻粉', unit: '平勺', physicalForm: 'POWDER', packedAmount: 30, bags: 2 },
+          ],
+        }),
+      },
+      supplementPackagingRule: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'r-scoop',
+            role: 'POUCH',
+            ingredientId: 'pouch-custom-scoop',
+            physicalForm: 'POWDER',
+            unitPattern: '平勺',
+            minAmount: 1,
+            maxAmount: 100,
+            priority: 10,
+            enabled: true,
+            ingredient: { id: 'pouch-custom-scoop', name: '海藻粉专用袋' },
+          },
+        ]),
+      },
+      ingredient: { findMany: jest.fn().mockResolvedValue([]) },
+      inventoryLedgerEntry: {
+        createMany: jest.fn().mockImplementation(({ data }) => {
+          createdRows.push(...data);
+          return Promise.resolve({ count: data.length });
+        }),
+      },
+    };
+    const globalConfigService = {
+      getGlobalConfig: jest.fn().mockResolvedValue({
+        packagingDeductionEnabled: true,
+        defaultIcePackId: 'ice-1',
+        packagingDeductionConfig: makeRuleConfig(),
+      }),
+    } as any;
+
+    const svc = new SupplementPackagingService(
+      {} as any,
+      {} as any,
+      globalConfigService,
+    );
+    await svc.consumePackagingForOrder(tx, 'supp-ord-scoop', {
+      shippingType: 'NORMAL',
+      boxCount: 0, // 合寄不扣外箱
+    });
+
+    const byIng = new Map(createdRows.map((r) => [r.ingredientId, r.deltaG]));
+    expect(byIng.get('pouch-custom-scoop')).toBe(-2);
+    expect(byIng.has('pouch-6x8')).toBe(false);
+    expect(byIng.has('box-6')).toBe(false);
+    expect(byIng.has('ice-1')).toBe(false);
+  });
 });

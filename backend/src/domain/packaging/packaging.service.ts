@@ -206,22 +206,33 @@ export class PackagingService {
   async calculateShippingContainers(
     foodWeightG: number,
   ): Promise<ShippingContainer[]> {
-    // Query all packaging materials and filter for foam boxes
     const allPackaging = await this.ingredientRepo.findByType(
       IngredientType.PACKAGING,
     );
+    // Query all thermal bags first so auto-selection only picks cold-chain boxes that pair with a thermal bag
+    // (excludes supplement-only 6号箱 which has no thermal bag)
+    const thermalBags = allPackaging.filter((item) =>
+      item.name.includes('保温袋'),
+    );
     const boxes = allPackaging
       .filter((item) => item.name.includes('泡沫箱'))
+      .filter((item) => {
+        const combined = `${item.productModel || ''} ${item.name || ''}`;
+        const match = combined.match(/(\d+)\s*号/);
+        const boxNum = match ? match[1] : '';
+        if (boxNum === '6') return false;
+        if (!boxNum) return false;
+        return thermalBags.some((bag) =>
+          `${bag.productModel || ''} ${bag.name || ''}`.includes(
+            `适配${boxNum}号`,
+          ),
+        );
+      })
       .sort((a, b) => (a.maxCapacityG || 0) - (b.maxCapacityG || 0)); // Sort by capacity ascending (smallest first)
 
     if (boxes.length === 0) {
       throw new NotFoundException('No foam box SKUs found in database');
     }
-
-    // Query all thermal bags for later matching
-    const thermalBags = allPackaging.filter((item) =>
-      item.name.includes('铝箔保温袋'),
-    );
 
     const containers: ShippingContainer[] = [];
     let remainingWeight = foodWeightG;

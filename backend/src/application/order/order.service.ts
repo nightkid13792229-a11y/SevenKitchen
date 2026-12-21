@@ -5313,10 +5313,12 @@ export class OrderService {
           },
         );
       } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
         this.logger.error(
           `[OrderService] 单笔发货 ${savedOrder.id} 扣外包装失败`,
           error as any,
         );
+        (savedOrder as any).__packagingWarning = `已发货，但包材自动扣减失败：${msg}`;
       }
     }
 
@@ -5604,6 +5606,21 @@ export class OrderService {
         actorId ?? null,
         { triggeredBy: 'self_use_auto_complete', source: 'mark_as_freezing' },
       );
+    }
+
+    // 手工标记急冻同样触发鲜食内包装扣减（按订单号幂等防重，试吃装内部自动跳过）
+    if (this.packagingConsumption) {
+      try {
+        await this.packagingConsumption.consumeFreshInnerPackagingForOrder(
+          savedOrder.id,
+          actorId ?? null,
+        );
+      } catch (pkgErr) {
+        this.logger.error(
+          `[OrderService] 手工标记急冻 ${savedOrder.id} 扣内包装失败`,
+          pkgErr as any,
+        );
+      }
     }
 
     return savedOrder;

@@ -1172,14 +1172,6 @@ export class SupplementOrderService {
       await this.inventoryService?.consumeForOrder(tx, orderId, {
         allowMissing: true,
       });
-      await this.supplementPackagingService?.consumePackagingForOrder(
-        tx,
-        orderId,
-        {
-          shippingType,
-          boxCount: dto.shippingBoxCount,
-        },
-      );
 
       if (shippingType === 'NOT_REQUIRED') {
         await tx.supplementOrder.update({
@@ -1229,6 +1221,28 @@ export class SupplementOrderService {
       }
     });
 
+    // 补剂包材扣减（统一在确认发货执行；出错不回滚发货，把告警带回响应便于立刻排查）
+    let packagingWarning: string | null = null;
+    if (this.supplementPackagingService) {
+      try {
+        await this.supplementPackagingService.consumePackagingForOrder(
+          this.prisma,
+          orderId,
+          {
+            shippingType,
+            boxCount: dto.shippingBoxCount,
+          },
+        );
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        console.error(
+          `[SupplementOrderService] 补剂订单 ${orderId} 发货扣包材失败:`,
+          error,
+        );
+        packagingWarning = `已发货，但包材自动扣减失败：${msg}`;
+      }
+    }
+
     // 发货后立刻自动退差价（2026-12-19：微信支付立刻发起原路部分退款，线下收款标记待线下退还）
     await this.triggerPriceDiffRefundAfterShip(orderId, actor.id ?? null, postShipHooks);
 
@@ -1251,7 +1265,11 @@ export class SupplementOrderService {
       }
     }
 
-    return this.getOrderById(orderId);
+    const view = await this.getOrderById(orderId);
+    if (packagingWarning) {
+      (view as any).packagingWarning = packagingWarning;
+    }
+    return view;
   }
 
   /** 发货后立即自动处理调品退差：微信单自动发起原路部分退，线下单标为 OFFLINE_PENDING */

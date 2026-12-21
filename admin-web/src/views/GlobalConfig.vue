@@ -1667,13 +1667,53 @@ const handleSubmit = async () => {
   await formRef.value.validate(async (valid) => {
     if (!valid) return
 
+    // 保存前统一把清空的最小/最大克数归一化为 null（避免 undefined 被 JSON 丢弃导致后端回弹旧默认值）
+    if (form.value.packagingDeductionConfig?.vacuumBagTiers) {
+      form.value.packagingDeductionConfig.vacuumBagTiers =
+        form.value.packagingDeductionConfig.vacuumBagTiers.map((tier) => {
+          const minSpecG = toNullableSpecG(tier.minSpecG)
+          const maxSpecG = toNullableSpecG(tier.maxSpecG)
+          return {
+            ...tier,
+            minSpecG,
+            maxSpecG,
+            label: formatTierRange(minSpecG, maxSpecG),
+          }
+        })
+
+      // 任何时候都拦截「最小克数 >= 最大克数」的矛盾区间
+      const invalidRange = form.value.packagingDeductionConfig.vacuumBagTiers.find(
+        (t) => t.minSpecG !== null && t.maxSpecG !== null && t.minSpecG >= t.maxSpecG,
+      )
+      if (invalidRange) {
+        ElMessage.error(
+          `单袋规格区间有误：最小克数（${invalidRange.minSpecG}g）必须小于最大克数（${invalidRange.maxSpecG}g）`,
+        )
+        return
+      }
+
+      // 开启自动扣减且开启鲜食生产完工扣内包装时，拦截重叠/空档区间
+      if (
+        form.value.packagingDeductionEnabled &&
+        form.value.packagingDeductionConfig.freshProductionEnabled
+      ) {
+        const rangeIssue = livePackagingIssues.value.find(
+          (i) => i.label.includes('单袋规格区间'),
+        )
+        if (rangeIssue) {
+          ElMessage.error(`单袋规格区间存在冲突，请先修正：${rangeIssue.message}`)
+          return
+        }
+      }
+    }
+
     saving.value = true
     try {
       await globalConfigApi.update(form.value)
       ElMessage.success('配置保存成功')
       await loadConfig()
-    } catch (error) {
-      ElMessage.error('保存配置失败')
+    } catch (error: any) {
+      ElMessage.error(error?.response?.data?.message || error?.message || '保存配置失败')
       console.error(error)
     } finally {
       saving.value = false

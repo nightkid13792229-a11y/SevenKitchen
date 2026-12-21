@@ -151,6 +151,46 @@
             </view>
           </view>
         </view>
+
+        <!-- 本锅已记录的顺手自用（追溯展示） -->
+        <view v-if="recordedSelfUseItems.length > 0" class="self-use-recorded-box">
+          <view class="self-use-recorded-head">
+            <text class="self-use-recorded-title">本锅顺手自用记录</text>
+            <text class="self-use-recorded-meta">免审批 · 不进顾客成本</text>
+          </view>
+          <view
+            v-for="item in recordedSelfUseItems"
+            :key="item.id"
+            class="self-use-recorded-row"
+          >
+            <text class="self-use-recorded-name">{{ item.ingredientName }}</text>
+            <text class="self-use-recorded-delta">{{ item.deltaG }}{{ item.stockUnitLabel }}</text>
+          </view>
+        </view>
+
+        <!-- 完工成功但顺手自用提交失败时的重试区（保留原数字、防重幂等） -->
+        <view v-if="selfUseRetryPending && selectedSelfUseEntries.length > 0" class="self-use-retry-box">
+          <view class="self-use-retry-title">顺手自用暂未记上，数字已保留</view>
+          <view class="self-use-retry-desc">
+            {{ selfUseRetryError || '网络波动导致内部领用未提交，点击下方重试不会重复扣减。' }}
+          </view>
+          <view class="self-use-retry-list">
+            <text
+              v-for="entry in selectedSelfUseEntries"
+              :key="'retry-' + entry.ingredientId"
+              class="self-use-retry-chip"
+            >
+              {{ entry.name }} -{{ entry.quantity }}{{ entry.unit }}
+            </text>
+          </view>
+          <button
+            class="self-use-retry-btn"
+            :disabled="retryingSelfUse"
+            @tap="retryPendingSelfUse"
+          >
+            {{ retryingSelfUse ? '重试提交中...' : '重试提交顺手自用' }}
+          </button>
+        </view>
       </view>
 
       <!-- 原料清单 -->
@@ -337,6 +377,149 @@
               <text class="completion-input-unit">g</text>
             </view>
           </view>
+
+          <!-- 顺手自用了原料？（可选，默认收起，不影响正常完工节奏） -->
+          <view class="self-use-card" :class="{ active: selfUseOpen || selectedSelfUseCount > 0 }">
+            <view class="self-use-header" @tap="toggleSelfUsePanel">
+              <view class="self-use-header-left">
+                <text class="self-use-title">顺手自用了原料？（可选）</text>
+                <text v-if="selectedSelfUseCount > 0" class="self-use-badge">
+                  已记 {{ selectedSelfUseCount }} 项
+                </text>
+              </view>
+              <text class="self-use-toggle">{{ selfUseOpen ? '收起 ▲' : '展开 ▼' }}</text>
+            </view>
+
+            <view v-if="!selfUseOpen" class="self-use-collapsed-hint">
+              没拿直接忽略点下方完工即可；展开可记本锅或锅外其他原料。
+            </view>
+
+            <view v-else class="self-use-body">
+              <text class="self-use-desc">
+                只列本锅食材（免找直接点）；若顺手拿了鸡蛋等锅外原料，点下方「添加其他原料」即可（免审批 · 不进顾客成本）。
+              </text>
+
+              <view v-if="potSelfUseItems.length > 0" class="self-use-group">
+                <text class="self-use-group-title">本锅食材</text>
+                <view
+                  v-for="item in potSelfUseItems"
+                  :key="'pot-' + item.ingredientId"
+                  class="self-use-item-card"
+                >
+                  <view class="self-use-item-top">
+                    <text class="self-use-item-name">{{ item.name }}</text>
+                    <view class="self-use-input-wrap">
+                      <input
+                        class="self-use-input"
+                        type="digit"
+                        :value="selfUseAmounts[item.ingredientId] || ''"
+                        placeholder="0"
+                        @input="onSelfUseAmountInput(item.ingredientId, $event)"
+                      />
+                      <text class="self-use-unit">{{ item.unit }}</text>
+                    </view>
+                  </view>
+                  <view class="self-use-quick-row">
+                    <text class="self-use-quick-label">快填：</text>
+                    <view
+                      v-for="qVal in item.quickVals"
+                      :key="'pq-' + item.ingredientId + '-' + qVal"
+                      class="self-use-quick-chip"
+                      @tap="setSelfUseAmount(item.ingredientId, qVal)"
+                    >
+                      <text>{{ qVal }}{{ item.unit }}</text>
+                    </view>
+                  </view>
+                </view>
+              </view>
+
+              <view v-if="extraSelfUseItems.length > 0" class="self-use-group">
+                <text class="self-use-group-title extra">非本锅顺手拿的其他原料</text>
+                <view
+                  v-for="item in extraSelfUseItems"
+                  :key="'extra-' + item.ingredientId"
+                  class="self-use-item-card extra"
+                >
+                  <view class="self-use-item-top">
+                    <view class="self-use-extra-name-wrap">
+                      <text class="self-use-item-name">{{ item.name }}</text>
+                      <text class="self-use-remove" @tap="removeExtraSelfUseItem(item.ingredientId)">删除</text>
+                    </view>
+                    <view class="self-use-input-wrap">
+                      <input
+                        class="self-use-input"
+                        type="digit"
+                        :value="selfUseAmounts[item.ingredientId] || ''"
+                        placeholder="0"
+                        @input="onSelfUseAmountInput(item.ingredientId, $event)"
+                      />
+                      <text class="self-use-unit">{{ item.unit }}</text>
+                    </view>
+                  </view>
+                  <view class="self-use-quick-row">
+                    <text class="self-use-quick-label">快填：</text>
+                    <view
+                      v-for="qVal in item.quickVals"
+                      :key="'eq-' + item.ingredientId + '-' + qVal"
+                      class="self-use-quick-chip"
+                      @tap="setSelfUseAmount(item.ingredientId, qVal)"
+                    >
+                      <text>{{ qVal }}{{ item.unit }}</text>
+                    </view>
+                  </view>
+                </view>
+              </view>
+
+              <button class="self-use-add-btn" @tap="openSelfUsePicker">
+                ＋ 添加非本锅的其他原料（如鸡蛋、胡萝卜等）
+              </button>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 锅外其他原料选择器半屏抽屉 -->
+      <view v-if="selfUsePickerOpen" class="picker-mask" @tap="closeSelfUsePicker">
+        <view class="picker-drawer" @tap.stop>
+          <view class="picker-head">
+            <text class="picker-title">选择其他顺手拿的原料</text>
+            <text class="picker-close" @tap="closeSelfUsePicker">关闭</text>
+          </view>
+          <input
+            v-model="selfUsePickerKeyword"
+            class="picker-search"
+            placeholder="搜索全部在用原料（如：鸡蛋、胡萝卜、三文鱼…）"
+          />
+          <view class="picker-tabs">
+            <view
+              v-for="tab in selfUsePickerTypes"
+              :key="tab.value"
+              class="picker-tab"
+              :class="{ active: selfUsePickerType === tab.value }"
+              @tap="selfUsePickerType = tab.value"
+            >
+              <text>{{ tab.label }}</text>
+            </view>
+          </view>
+          <scroll-view scroll-y class="picker-list">
+            <view v-if="selfUseCatalogLoading" class="picker-empty">正在加载原料目录…</view>
+            <view v-else-if="selfUsePickerCandidates.length === 0" class="picker-empty">没找到匹配原料</view>
+            <view
+              v-else
+              v-for="item in selfUsePickerCandidates"
+              :key="'pick-' + item.ingredientId"
+              class="picker-row"
+              @tap="pickExtraSelfUseItem(item)"
+            >
+              <view class="picker-row-left">
+                <text class="picker-type-tag">{{ formatQuickUseTypeLabel(item.type) }}</text>
+                <text class="picker-name">{{ item.name }}</text>
+              </view>
+              <text class="picker-stock">
+                在库 {{ formatSelfUseStock(item.onHandQuantityG) }}{{ item.stockUnitLabel }} ＋
+              </text>
+            </view>
+          </scroll-view>
         </view>
       </view>
 
@@ -358,7 +541,13 @@
             :disabled="!canSubmitCompletion"
             @tap="completeTask"
           >
-            {{ isCompleting ? '提交中...' : '完成制作' }}
+            {{
+              isCompleting
+                ? '提交中...'
+                : selectedSelfUseCount > 0
+                  ? `完成制作（含 ${selectedSelfUseCount} 项顺手自用）`
+                  : '完成制作'
+            }}
           </button>
           <button v-else class="bar-primary" @tap="printLabel">打印标签</button>
 
@@ -393,6 +582,16 @@ import { calculateSupplementAmountForProduction } from '../../utils/supplement-n
 import { hasAllergyText as isAllergyNote } from './utils/note';
 import { formatWeightG } from './utils/format';
 import { resolveUploadErrorMessage } from './utils/upload-error';
+import {
+  createInternalUseBatch,
+  formatQuickUseTypeLabel,
+  generateInternalUseRequestId,
+  getPackagingUnitInternalUse,
+  getQuickFillValues,
+  getQuickUseCatalog,
+  type InternalUseRecordItem,
+  type QuickUseCatalogItem,
+} from '../../utils/staff-internal-use';
 
 // 格式化函数
 function formatDecimal(value: number | null | undefined, decimals: number = 2): string {
@@ -517,6 +716,242 @@ const isCompleting = ref(false);
 // 生产完成结果
 const completionResultStatus = ref<ProductionResultStatus>('NORMAL');
 const completionDeltaG = ref('');
+
+// 顺手自用（完工页可选模块，默认收起）
+const selfUseOpen = ref(false);
+const selfUseAmounts = ref<Record<string, string>>({});
+const extraSelfUseIds = ref<string[]>([]);
+const selfUseCatalog = ref<QuickUseCatalogItem[]>([]);
+const selfUseCatalogLoading = ref(false);
+const selfUseCatalogLoaded = ref(false);
+const selfUsePickerOpen = ref(false);
+const selfUsePickerKeyword = ref('');
+const selfUsePickerType = ref<'ALL' | 'FOOD' | 'SUPPLEMENT' | 'PACKAGING'>('ALL');
+const selfUseRequestId = ref('');
+const selfUseRetryPending = ref(false);
+const selfUseRetryError = ref('');
+const retryingSelfUse = ref(false);
+const recordedSelfUseItems = ref<InternalUseRecordItem[]>([]);
+
+const selfUsePickerTypes: Array<{
+  value: 'ALL' | 'FOOD' | 'SUPPLEMENT' | 'PACKAGING';
+  label: string;
+}> = [
+  { value: 'ALL', label: '全部' },
+  { value: 'FOOD', label: '食材' },
+  { value: 'SUPPLEMENT', label: '补剂' },
+  { value: 'PACKAGING', label: '包材' },
+];
+
+const catalogById = computed(() => {
+  const map = new Map<string, QuickUseCatalogItem>();
+  for (const item of selfUseCatalog.value) {
+    map.set(item.ingredientId, item);
+  }
+  return map;
+});
+
+// 本锅食材（只列本锅 FOOD 类，单位跟随库存原料单位）
+const potSelfUseItems = computed(() => {
+  const items = taskDetail.value?.recipeSnapshot?.items || [];
+  const seen = new Set<string>();
+  const result: Array<{
+    ingredientId: string;
+    name: string;
+    unit: string;
+    quickVals: number[];
+  }> = [];
+
+  for (const raw of items) {
+    const id = String(raw.ingredient_id || raw.ingredientId || '').trim();
+    if (!id || seen.has(id)) continue;
+    const rawType = String(raw.ingredient_type || raw.type || '').toUpperCase();
+    if (rawType && rawType !== 'FOOD') continue;
+    seen.add(id);
+    const catalogItem = catalogById.value.get(id);
+    const unit = catalogItem?.stockUnitLabel || 'g';
+    result.push({
+      ingredientId: id,
+      name: catalogItem?.name || raw.standardIngredientName || raw.name || '未知食材',
+      unit,
+      quickVals: getQuickFillValues(unit, catalogItem?.baseUnit || 'G'),
+    });
+  }
+  return result;
+});
+
+const extraSelfUseItems = computed(() =>
+  extraSelfUseIds.value
+    .map((id) => catalogById.value.get(id))
+    .filter((item): item is QuickUseCatalogItem => Boolean(item))
+    .map((item) => ({
+      ingredientId: item.ingredientId,
+      name: item.name,
+      unit: item.stockUnitLabel,
+      quickVals: getQuickFillValues(item.stockUnitLabel, item.baseUnit),
+    })),
+);
+
+const selectedSelfUseEntries = computed(() => {
+  const all = [...potSelfUseItems.value, ...extraSelfUseItems.value];
+  const entries: Array<{ ingredientId: string; name: string; unit: string; quantity: number }> = [];
+  for (const item of all) {
+    const qty = Number(selfUseAmounts.value[item.ingredientId]);
+    if (Number.isFinite(qty) && qty > 0) {
+      entries.push({
+        ingredientId: item.ingredientId,
+        name: item.name,
+        unit: item.unit,
+        quantity: qty,
+      });
+    }
+  }
+  return entries;
+});
+
+const selectedSelfUseCount = computed(() => selectedSelfUseEntries.value.length);
+
+const selfUsePickerCandidates = computed(() => {
+  const existingIds = new Set([
+    ...potSelfUseItems.value.map((i) => i.ingredientId),
+    ...extraSelfUseIds.value,
+  ]);
+  const kw = selfUsePickerKeyword.value.trim().toLowerCase();
+  return selfUseCatalog.value.filter((item) => {
+    if (existingIds.has(item.ingredientId)) return false;
+    if (selfUsePickerType.value !== 'ALL' && item.type !== selfUsePickerType.value) {
+      return false;
+    }
+    if (kw) {
+      const hay = `${item.name} ${item.brand || ''} ${item.productModel || ''}`.toLowerCase();
+      return hay.includes(kw);
+    }
+    return true;
+  });
+});
+
+const formatSelfUseStock = (value: number) => {
+  const num = Number(value || 0);
+  return Number.isInteger(num) ? String(num) : num.toFixed(1);
+};
+
+const ensureSelfUseCatalog = async () => {
+  if (selfUseCatalogLoaded.value || selfUseCatalogLoading.value) return;
+  selfUseCatalogLoading.value = true;
+  try {
+    const data = await getQuickUseCatalog();
+    selfUseCatalog.value = data.items || [];
+    selfUseCatalogLoaded.value = true;
+  } catch (error) {
+    console.error('[StaffProduction] Failed to load quick use catalog:', error);
+  } finally {
+    selfUseCatalogLoading.value = false;
+  }
+};
+
+const toggleSelfUsePanel = () => {
+  selfUseOpen.value = !selfUseOpen.value;
+  if (selfUseOpen.value) {
+    ensureSelfUseCatalog();
+  }
+};
+
+const onSelfUseAmountInput = (ingredientId: string, event: any) => {
+  const raw = String(event?.detail?.value ?? '').trim();
+  selfUseAmounts.value = {
+    ...selfUseAmounts.value,
+    [ingredientId]: raw,
+  };
+};
+
+// 快填 = 设为这个数（不累加）
+const setSelfUseAmount = (ingredientId: string, val: number) => {
+  selfUseAmounts.value = {
+    ...selfUseAmounts.value,
+    [ingredientId]: String(val),
+  };
+};
+
+const openSelfUsePicker = async () => {
+  selfUsePickerOpen.value = true;
+  await ensureSelfUseCatalog();
+};
+
+const closeSelfUsePicker = () => {
+  selfUsePickerOpen.value = false;
+};
+
+const pickExtraSelfUseItem = (item: QuickUseCatalogItem) => {
+  if (!extraSelfUseIds.value.includes(item.ingredientId)) {
+    extraSelfUseIds.value = [...extraSelfUseIds.value, item.ingredientId];
+  }
+  const presets = getQuickFillValues(item.stockUnitLabel, item.baseUnit);
+  if (!selfUseAmounts.value[item.ingredientId]) {
+    selfUseAmounts.value = {
+      ...selfUseAmounts.value,
+      [item.ingredientId]: String(presets[1] ?? presets[0] ?? ''),
+    };
+  }
+  selfUsePickerOpen.value = false;
+  selfUsePickerKeyword.value = '';
+};
+
+const removeExtraSelfUseItem = (ingredientId: string) => {
+  extraSelfUseIds.value = extraSelfUseIds.value.filter((id) => id !== ingredientId);
+  const next = { ...selfUseAmounts.value };
+  delete next[ingredientId];
+  selfUseAmounts.value = next;
+};
+
+const loadRecordedSelfUse = async () => {
+  if (!taskId.value) return;
+  try {
+    recordedSelfUseItems.value = await getPackagingUnitInternalUse(taskId.value);
+  } catch (error) {
+    console.error('[StaffProduction] Failed to load unit internal use:', error);
+  }
+};
+
+const submitPendingSelfUseBatch = async (): Promise<boolean> => {
+  const entries = selectedSelfUseEntries.value;
+  if (entries.length === 0) return true;
+  if (!selfUseRequestId.value) {
+    selfUseRequestId.value = generateInternalUseRequestId(`pot-${taskId.value}`);
+  }
+  await createInternalUseBatch({
+    clientRequestId: selfUseRequestId.value,
+    packagingUnitId: taskId.value,
+    reason: '完工顺手自用',
+    items: entries.map((entry) => ({
+      ingredientId: entry.ingredientId,
+      quantity: entry.quantity,
+    })),
+  });
+  selfUseRetryPending.value = false;
+  selfUseRetryError.value = '';
+  selfUseAmounts.value = {};
+  extraSelfUseIds.value = [];
+  selfUseRequestId.value = '';
+  await loadRecordedSelfUse();
+  return true;
+};
+
+const retryPendingSelfUse = async () => {
+  if (retryingSelfUse.value) return;
+  retryingSelfUse.value = true;
+  uni.showLoading({ title: '重试记账中...' });
+  try {
+    await submitPendingSelfUseBatch();
+    uni.hideLoading();
+    uni.showToast({ title: '顺手自用已补记成功', icon: 'success' });
+  } catch (error: any) {
+    uni.hideLoading();
+    selfUseRetryError.value = error?.message || '重试失败，请检查网络后再次点击';
+    uni.showToast({ title: selfUseRetryError.value, icon: 'none' });
+  } finally {
+    retryingSelfUse.value = false;
+  }
+};
 
 // 计算属性：状态文本
 const statusText = computed(() => {
@@ -878,6 +1313,9 @@ async function loadTaskDetail() {
         Math.max(1, Math.round(Number(task.totalProductionG || 4000) / specG));
       actualBagsInput.value = String(planned);
     }
+    if (task.status === 'COMPLETED') {
+      await loadRecordedSelfUse();
+    }
   } catch (error: any) {
     console.error('Failed to load task detail:', error);
     taskDetail.value = null;
@@ -1178,13 +1616,20 @@ const buildCompletionPayload = (): CompleteProductionTaskPayload => {
 };
 
 const completionConfirmText = computed(() => {
-  if (completionResultStatus.value === 'NORMAL') {
-    return '确认完成制作任务？';
+  const baseText =
+    completionResultStatus.value === 'NORMAL'
+      ? '确认完成制作任务？'
+      : `确认记录${completionInputLabel.value}${completionDeltaValue.value}g，并完成制作任务？`;
+  if (selectedSelfUseEntries.value.length === 0) {
+    return baseText;
   }
-  return `确认记录${completionInputLabel.value}${completionDeltaValue.value}g，并完成制作任务？`;
+  const summary = selectedSelfUseEntries.value
+    .map((item) => `${item.name} -${item.quantity}${item.unit}`)
+    .join('、');
+  return `${baseText}\n同时记录顺手自用：${summary}（免审批、不计入顾客成本）`;
 });
 
-// 完成制作
+// 完成制作（先完成制作，成功后再记顺手自用；若领用失败保留已填数字可重试且幂等）
 const completeTask = async () => {
   if (!canSubmitCompletion.value) {
     uni.showToast({
@@ -1208,9 +1653,28 @@ const completeTask = async () => {
           taskId.value,
           buildCompletionPayload()
         );
+
+        let selfUseFailedMsg = '';
+        if (selectedSelfUseEntries.value.length > 0) {
+          try {
+            await submitPendingSelfUseBatch();
+          } catch (selfUseErr: any) {
+            selfUseFailedMsg =
+              selfUseErr?.message || '网络波动，请点击页面上的「重试提交顺手自用」';
+            selfUseRetryPending.value = true;
+            selfUseRetryError.value = selfUseFailedMsg;
+          }
+        }
+
         uni.hideLoading();
 
-        if (completeResult.deduction?.status === 'FAILED') {
+        if (selfUseFailedMsg) {
+          uni.showModal({
+            title: '完工成功，顺手自用待重试',
+            content: `本锅已完成制作，但顺手自用暂未记上（${selfUseFailedMsg}）。已保留您填的数字，点击下方按钮重试即可，不会重复扣账。`,
+            showCancel: false,
+          });
+        } else if (completeResult.deduction?.status === 'FAILED') {
           uni.showModal({
             title: '完工成功，但扣料失败',
             content: `${completeResult.deduction.message || '未知原因'}。请在后台「未扣料」里补扣。`,
@@ -1218,7 +1682,10 @@ const completeTask = async () => {
           });
         } else {
           uni.showToast({
-            title: '已完成制作',
+            title:
+              recordedSelfUseItems.value.length > 0
+                ? '已完工并记入内部领用'
+                : '已完成制作',
             icon: 'success',
           });
         }
@@ -2069,6 +2536,398 @@ function printLabel() {
 .actual-bags-unit {
   font-size: 26rpx;
   color: #6b6653;
+}
+
+/* 顺手自用卡片（完工页可选模块） */
+.self-use-card {
+  margin-top: 20rpx;
+  background-color: #ffffff;
+  border: 1rpx solid #dfe5da;
+  border-radius: 18rpx;
+  overflow: hidden;
+
+  &.active {
+    background-color: #fffbf2;
+    border-color: #e7c88d;
+  }
+}
+
+.self-use-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 22rpx 24rpx;
+}
+
+.self-use-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.self-use-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.self-use-badge {
+  padding: 2rpx 14rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #ffffff;
+  background-color: #8e5210;
+  border-radius: 999rpx;
+}
+
+.self-use-toggle {
+  font-size: 22rpx;
+  color: #7a8a80;
+}
+
+.self-use-collapsed-hint {
+  padding: 0 24rpx 20rpx;
+  margin-top: -6rpx;
+  font-size: 22rpx;
+  color: #7a8a80;
+  line-height: 1.5;
+}
+
+.self-use-body {
+  padding: 16rpx 24rpx 24rpx;
+  border-top: 1rpx solid #f1dfba;
+}
+
+.self-use-desc {
+  display: block;
+  margin-bottom: 16rpx;
+  font-size: 22rpx;
+  color: #6b6653;
+  line-height: 1.5;
+}
+
+.self-use-group {
+  margin-bottom: 18rpx;
+}
+
+.self-use-group-title {
+  display: block;
+  margin-bottom: 10rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+
+  &.extra {
+    color: #8e5a1d;
+  }
+}
+
+.self-use-item-card {
+  padding: 16rpx 18rpx;
+  margin-bottom: 12rpx;
+  background-color: #ffffff;
+  border: 1rpx solid #efe0bf;
+  border-radius: 14rpx;
+
+  &.extra {
+    border-color: #e6bf78;
+  }
+}
+
+.self-use-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.self-use-extra-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.self-use-item-name {
+  font-size: 26rpx;
+  font-weight: 500;
+  color: #1e3a2f;
+}
+
+.self-use-remove {
+  font-size: 22rpx;
+  color: #c0392b;
+}
+
+.self-use-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.self-use-input {
+  width: 130rpx;
+  height: 58rpx;
+  padding: 0 14rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+  text-align: right;
+  background-color: #fbfcf7;
+  border: 1rpx solid #cfd8cc;
+  border-radius: 10rpx;
+}
+
+.self-use-unit {
+  font-size: 22rpx;
+  color: #7a8a80;
+}
+
+.self-use-quick-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 12rpx;
+}
+
+.self-use-quick-label {
+  font-size: 22rpx;
+  color: #7a8a80;
+}
+
+.self-use-quick-chip {
+  padding: 6rpx 16rpx;
+  font-size: 22rpx;
+  color: #1e3a2f;
+  background-color: #eef2ec;
+  border-radius: 10rpx;
+}
+
+.self-use-add-btn {
+  width: 100%;
+  height: 74rpx;
+  line-height: 74rpx;
+  font-size: 24rpx;
+  font-weight: 500;
+  color: #8e5a1d;
+  background-color: #ffffff;
+  border: 1rpx dashed #dca856;
+  border-radius: 14rpx;
+}
+
+.self-use-recorded-box {
+  margin-top: 18rpx;
+  padding: 18rpx 20rpx;
+  background-color: #fffbf2;
+  border: 1rpx solid #eedcb6;
+  border-radius: 16rpx;
+}
+
+.self-use-recorded-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10rpx;
+}
+
+.self-use-recorded-title {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #8e5a1d;
+}
+
+.self-use-recorded-meta {
+  font-size: 20rpx;
+  color: #9b8864;
+}
+
+.self-use-recorded-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8rpx 0;
+  border-top: 1rpx solid #f4e8cd;
+}
+
+.self-use-recorded-name {
+  font-size: 24rpx;
+  color: #26261f;
+}
+
+.self-use-recorded-delta {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #b4553f;
+}
+
+.self-use-retry-box {
+  margin-top: 18rpx;
+  padding: 20rpx;
+  background-color: #fff4e5;
+  border: 1rpx solid #e4a951;
+  border-radius: 16rpx;
+}
+
+.self-use-retry-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #9e5308;
+}
+
+.self-use-retry-desc {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #7c582b;
+  line-height: 1.5;
+}
+
+.self-use-retry-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 12rpx;
+}
+
+.self-use-retry-chip {
+  padding: 4rpx 14rpx;
+  font-size: 22rpx;
+  color: #8e5a1d;
+  background-color: #ffffff;
+  border: 1rpx solid #e6c68a;
+  border-radius: 999rpx;
+}
+
+.self-use-retry-btn {
+  margin-top: 16rpx;
+  height: 76rpx;
+  line-height: 76rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #ffffff;
+  background-color: #8e5210;
+  border-radius: 999rpx;
+}
+
+.picker-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background-color: rgba(18, 28, 22, 0.45);
+}
+
+.picker-drawer {
+  display: flex;
+  flex-direction: column;
+  max-height: 78vh;
+  padding: 26rpx 26rpx calc(26rpx + env(safe-area-inset-bottom));
+  background-color: #fbfcf7;
+  border-radius: 32rpx 32rpx 0 0;
+  box-sizing: border-box;
+}
+
+.picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16rpx;
+}
+
+.picker-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.picker-close {
+  font-size: 24rpx;
+  color: #7a8a80;
+}
+
+.picker-search {
+  height: 68rpx;
+  padding: 0 24rpx;
+  margin-bottom: 14rpx;
+  font-size: 26rpx;
+  background-color: #ffffff;
+  border: 1rpx solid #dfe5da;
+  border-radius: 999rpx;
+}
+
+.picker-tabs {
+  display: flex;
+  gap: 12rpx;
+  margin-bottom: 14rpx;
+}
+
+.picker-tab {
+  padding: 8rpx 22rpx;
+  font-size: 24rpx;
+  color: #4b5b51;
+  background-color: #eef2ec;
+  border-radius: 999rpx;
+
+  &.active {
+    color: #fbfcf7;
+    background-color: #1e3a2f;
+  }
+}
+
+.picker-list {
+  flex: 1;
+  min-height: 240rpx;
+  max-height: 520rpx;
+  padding: 0 14rpx;
+  background-color: #ffffff;
+  border: 1rpx solid #e4e9df;
+  border-radius: 18rpx;
+  box-sizing: border-box;
+}
+
+.picker-empty {
+  padding: 60rpx 0;
+  font-size: 24rpx;
+  color: #8d9991;
+  text-align: center;
+}
+
+.picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20rpx 6rpx;
+  border-bottom: 1rpx solid #eef2ec;
+
+  &:last-child {
+    border-bottom: none;
+  }
+}
+
+.picker-row-left {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.picker-type-tag {
+  padding: 2rpx 10rpx;
+  font-size: 20rpx;
+  color: #4b5b51;
+  background-color: #eef2ec;
+  border-radius: 8rpx;
+}
+
+.picker-name {
+  font-size: 26rpx;
+  font-weight: 500;
+  color: #1e3a2f;
+}
+
+.picker-stock {
+  font-size: 22rpx;
+  color: #7a8a80;
 }
 
 </style>

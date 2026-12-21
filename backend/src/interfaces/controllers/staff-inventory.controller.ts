@@ -31,13 +31,18 @@ import {
   InventoryAdjustmentMode,
 } from '../../domain/inventory';
 import {
+  ArrayMinSize,
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
+  IsNotEmpty,
   IsNumber,
   IsOptional,
+  IsString,
   Max,
   Min,
+  ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiResponseDto } from '../dto/common/response.dto';
@@ -83,6 +88,53 @@ class ToggleIngredientRetailEnabledDto {
   @Min(1)
   @Max(120)
   shelfLifeMonths?: number;
+}
+
+class InternalUseBatchItemDto {
+  @IsString()
+  @IsNotEmpty()
+  ingredientId!: string;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0.001)
+  quantity!: number;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
+class CreateInternalUseBatchBodyDto {
+  @IsString()
+  @IsNotEmpty()
+  clientRequestId!: string;
+
+  @IsOptional()
+  @IsString()
+  packagingUnitId?: string;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => InternalUseBatchItemDto)
+  items!: InternalUseBatchItemDto[];
+}
+
+class ConfirmStocktakeLineFactorBodyDto {
+  @IsIn(['APPLY', 'DISMISS'])
+  action!: 'APPLY' | 'DISMISS';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0.2)
+  @Max(3.0)
+  factor?: number;
 }
 
 @ApiTags('Staff Inventory')
@@ -482,6 +534,47 @@ export class StaffInventoryController {
     return ApiResponseDto.success(preview);
   }
 
+  @Get('quick-use-catalog')
+  @ApiOperation({ summary: '获取顺手记领用可选原料目录与今日记录' })
+  async getQuickUseCatalog(): Promise<ApiResponseDto<any>> {
+    const catalog = await this.inventoryService.getQuickUseCatalog();
+    return ApiResponseDto.success(catalog);
+  }
+
+  @Post('internal-use/batch')
+  @ApiOperation({ summary: '批量记录顺手自用/内部领用（幂等防重、免审批）' })
+  async createInternalUseBatch(
+    @Body() body: CreateInternalUseBatchBodyDto,
+    @UserId() userId: string,
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.inventoryService.createInternalUseBatch(
+      {
+        clientRequestId: body.clientRequestId,
+        packagingUnitId: body.packagingUnitId ?? null,
+        reason: body.reason ?? null,
+        items: body.items.map((item) => ({
+          ingredientId: item.ingredientId,
+          quantity: item.quantity,
+          note: item.note ?? null,
+        })),
+      },
+      userId,
+    );
+    return ApiResponseDto.success(result, '已记录内部领用');
+  }
+
+  @Get('packaging-units/:packagingUnitId/internal-use')
+  @ApiOperation({ summary: '查询指定生产锅次关联的顺手自用记录' })
+  async getPackagingUnitInternalUse(
+    @Param('packagingUnitId') packagingUnitId: string,
+  ): Promise<ApiResponseDto<any[]>> {
+    const rows =
+      await this.inventoryService.listInternalUseByPackagingUnit(
+        packagingUnitId,
+      );
+    return ApiResponseDto.success(rows);
+  }
+
   @Post('stocktakes/:id/submit')
   @ApiOperation({ summary: '提交盘点复核' })
   async submitStocktake(
@@ -495,5 +588,27 @@ export class StaffInventoryController {
       body?.note ?? null,
     );
     return ApiResponseDto.success(stocktake, '盘点已提交');
+  }
+
+  @Post('stocktakes/:id/lines/:lineId/confirm-factor')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '确认或忽略盘点结果中的大幅实耗系数变动' })
+  async confirmStocktakeLineFactor(
+    @Param('id') id: string,
+    @Param('lineId') lineId: string,
+    @Body() body: ConfirmStocktakeLineFactorBodyDto,
+  ): Promise<ApiResponseDto<any>> {
+    const stocktake = await this.inventoryService.confirmStocktakeLineFactor(
+      id,
+      lineId,
+      {
+        action: body.action,
+        factor: body.factor ?? null,
+      },
+    );
+    return ApiResponseDto.success(
+      stocktake,
+      body.action === 'APPLY' ? '已采纳新实耗系数' : '已忽略本次系数变动',
+    );
   }
 }

@@ -325,6 +325,10 @@ export class PrismaIngredientRepository implements IngredientRepository {
       // 2026-11-06：创建价不再参与算价，读出来只当留档
       null,
       record.inventoryTracked ?? true,
+      Number(record.consumptionFactor ?? 1),
+      Number(record.calibrationCount ?? 0),
+      record.netOrderingEnabled ?? false,
+      record.lastCalibratedAt ?? null,
     );
   }
 }

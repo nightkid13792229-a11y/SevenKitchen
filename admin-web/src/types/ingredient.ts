@@ -555,6 +555,11 @@ export interface InventoryOverviewItem extends Ingredient {
   suggestedEstimatedCost: number;
   suggestedProductId?: string;
   suggestedProductName?: string;
+  inventoryTracked?: boolean;
+  consumptionFactor?: number;
+  calibrationCount?: number;
+  netOrderingEnabled?: boolean;
+  lastCalibratedAt?: string | null;
 }
 
 export interface InventoryLedgerItem {
@@ -582,6 +587,17 @@ export interface InventoryStocktakeLineItem {
   expectedQuantityG: number;
   countedQuantityG: number;
   deltaG: number;
+  periodRecipeUsageG?: number | null;
+  periodActualUsageG?: number | null;
+  previousConsumptionFactor?: number | null;
+  observedConsumptionFactor?: number | null;
+  suggestedConsumptionFactor?: number | null;
+  appliedConsumptionFactor?: number | null;
+  factorChangeStatus?: string | null;
+  factorChangeNote?: string | null;
+  currentConsumptionFactor?: number | null;
+  calibrationCount?: number | null;
+  netOrderingEnabled?: boolean;
 }
 
 export interface InventoryStocktakeItem {
@@ -593,6 +609,8 @@ export interface InventoryStocktakeItem {
   lineCount: number;
   varianceCount: number;
   totalAbsDeltaG: number;
+  pendingFactorConfirmCount?: number;
+  autoCalibratedCount?: number;
   lines: InventoryStocktakeLineItem[];
 }
 

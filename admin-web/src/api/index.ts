@@ -175,6 +175,17 @@ export const inventoryApi = {
     api.post(`/admin/inventory/adjustments/${id}/review`, data),
   reviewStocktake: (id: string, data: { approve: boolean; note?: string }): Promise<any> =>
     api.post(`/admin/inventory/stocktakes/${id}/review`, data),
+  confirmStocktakeLineFactor: (
+    stocktakeId: string,
+    lineId: string,
+    data: { action: 'APPLY' | 'DISMISS'; factor?: number }
+  ): Promise<any> =>
+    api.post(`/admin/inventory/stocktakes/${stocktakeId}/lines/${lineId}/confirm-factor`, data),
+  updateIngredientCalibration: (
+    ingredientId: string,
+    data: { consumptionFactor?: number; netOrderingEnabled?: boolean }
+  ): Promise<any> =>
+    api.patch(`/admin/inventory/ingredients/${ingredientId}/calibration`, data),
   updatePrice: (id: string, price: number): Promise<any> =>
     api.put(`/admin/ingredients/${id}/price`, { currentPricePerPurchaseUnit: price })
 }

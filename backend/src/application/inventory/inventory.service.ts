@@ -30,6 +30,12 @@ import {
 } from '../../domain/inventory';
 import type { ProductionBatchRepository } from '../../domain/production/production.repository';
 import { assertRejectNote, canEdit, isWithinTolerance } from './stocktake-rules';
+import {
+  evaluateConsumptionFactorCalibration,
+  normalizeConsumptionFactor,
+  shouldEnableNetOrderingAfterCalibration,
+  type FactorChangeStatus,
+} from '../../domain/inventory/consumption-factor';
 import { PackagingUnitStatus } from '../../domain/production/enums';
 import { PRODUCTION_BATCH_REPOSITORY } from '../production/production.service';
 import { resolveBaseUnitLabel } from '../../domain/ingredient/unit-label';
@@ -85,6 +91,40 @@ export interface CreateInventoryAdjustmentDto {
   note?: string | null;
   /** 报废/领用分类；不传 = 后台普通调整，不进复核 */
   category?: InventoryAdjustmentCategory;
+  /** 关联的生产锅次 ID（完工顺手自用记录时写入） */
+  packagingUnitId?: string | null;
+  /** 客户端幂等键（同一次批量提交重试绝不重复记账） */
+  clientRequestId?: string | null;
+}
+
+export interface InternalUseBatchItemInput {
+  ingredientId: string;
+  quantity: number;
+  note?: string | null;
+}
+
+export interface CreateInternalUseBatchDto {
+  clientRequestId: string;
+  packagingUnitId?: string | null;
+  reason?: string | null;
+  items: InternalUseBatchItemInput[];
+}
+
+export interface QuickUseCatalogItemDto {
+  ingredientId: string;
+  name: string;
+  type: 'FOOD' | 'SUPPLEMENT' | 'PACKAGING';
+  baseUnit: string;
+  stockUnitLabel: string;
+  brand: string | null;
+  productModel: string | null;
+  onHandQuantityG: number;
+  recentInternalUseCount: number;
+}
+
+export interface QuickUseCatalogDto {
+  items: QuickUseCatalogItemDto[];
+  todayRecords: InventoryAdjustmentDto[];
 }
 
 export interface InventoryAdjustmentDto {
@@ -102,6 +142,8 @@ export interface InventoryAdjustmentDto {
   category: InventoryAdjustmentCategory;
   reviewStatus: InventoryAdjustmentReviewStatus;
   costAmount: number | null;
+  packagingUnitId?: string | null;
+  clientRequestId?: string | null;
   reviewedBy: string | null;
   reviewedAt: string | null;
   reviewNote: string | null;
@@ -170,6 +212,19 @@ export interface InventoryStocktakeLineDto {
   /** 所属补剂等价组（仅补剂可能有值） */
   equivalenceGroupId?: string | null;
   equivalenceGroupName?: string | null;
+  /** 实耗系数学习与校准信息 */
+  periodRecipeUsageG?: number | null;
+  periodDeductedG?: number | null;
+  periodActualUsageG?: number | null;
+  previousConsumptionFactor?: number | null;
+  observedConsumptionFactor?: number | null;
+  suggestedConsumptionFactor?: number | null;
+  appliedConsumptionFactor?: number | null;
+  factorChangeStatus?: FactorChangeStatus | null;
+  factorChangeNote?: string | null;
+  currentConsumptionFactor?: number | null;
+  calibrationCount?: number | null;
+  netOrderingEnabled?: boolean;
   /** 明细点：食材按商品/位置拆开录入；汇总结果写回本行的 countedQuantityG */
   portions: InventoryStocktakePortionDto[];
 }
@@ -206,6 +261,8 @@ export interface InventoryStocktakeDto {
   lineCount: number;
   varianceCount: number;
   totalAbsDeltaG: number;
+  pendingFactorConfirmCount?: number;
+  autoCalibratedCount?: number;
   lines: InventoryStocktakeLineDto[];
 }
 
@@ -1256,6 +1313,8 @@ export class InventoryService {
           category: category as any,
           reviewStatus: reviewStatus as any,
           costAmount,
+          packagingUnitId: dto.packagingUnitId?.trim() || null,
+          clientRequestId: dto.clientRequestId?.trim() || null,
           createdBy: createdBy ?? null,
           createdAt: adjustment.createdAt,
         },
@@ -1288,12 +1347,317 @@ export class InventoryService {
       category,
       reviewStatus,
       costAmount,
+      packagingUnitId: dto.packagingUnitId?.trim() || null,
+      clientRequestId: dto.clientRequestId?.trim() || null,
       reviewedBy: null,
       reviewedAt: null,
       reviewNote: null,
       reversesAdjustmentId: null,
       createdAt: adjustment.createdAt.toISOString(),
     };
+  }
+
+  /**
+   * 员工端「顺手记领用 / 完工顺手自用」可选原料目录与今日领用记录。
+   * 只返回跟踪库存且在用（用于生产、商城在售或当前有库存）的原料，按近 30 天内部领用频次优先排序。
+   */
+  async getQuickUseCatalog(): Promise<QuickUseCatalogDto> {
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const nowUtc8 = new Date(Date.now() + 8 * 60 * 60 * 1000);
+    const todayStartUtc = new Date(
+      Date.UTC(
+        nowUtc8.getUTCFullYear(),
+        nowUtc8.getUTCMonth(),
+        nowUtc8.getUTCDate(),
+      ) -
+        8 * 60 * 60 * 1000,
+    );
+
+    const [ingredients, balanceGroups, recentUseGroups, todayRows] =
+      await Promise.all([
+        this.prisma.ingredient.findMany({
+          where: { inventoryTracked: true },
+          select: {
+            id: true,
+            name: true,
+            type: true,
+            baseUnit: true,
+            unitDisplayLabel: true,
+            brand: true,
+            productModel: true,
+            procurementEnabled: true,
+            supplementRetailEnabled: true,
+          },
+          orderBy: [{ type: 'asc' }, { name: 'asc' }],
+        }),
+        this.prisma.inventoryLedgerEntry.groupBy({
+          by: ['ingredientId'],
+          _sum: { deltaG: true },
+        }),
+        this.prisma.inventoryAdjustment.groupBy({
+          by: ['ingredientId'],
+          where: {
+            category: InventoryAdjustmentCategory.INTERNAL_USE as any,
+            reversesAdjustmentId: null,
+            createdAt: { gte: thirtyDaysAgo },
+          },
+          _count: { _all: true },
+        }),
+        this.prisma.inventoryAdjustment.findMany({
+          where: {
+            category: InventoryAdjustmentCategory.INTERNAL_USE as any,
+            reversesAdjustmentId: null,
+            createdAt: { gte: todayStartUtc },
+          },
+          include: {
+            ingredient: {
+              select: { name: true, baseUnit: true, unitDisplayLabel: true },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 30,
+        }),
+      ]);
+
+    const balanceMap = new Map(
+      balanceGroups.map((row: any) => [
+        row.ingredientId,
+        this.roundNumber(Number(row._sum?.deltaG ?? 0), 3),
+      ]),
+    );
+    const freqMap = new Map(
+      recentUseGroups.map((row: any) => [
+        row.ingredientId,
+        Number(row._count?._all ?? 0),
+      ]),
+    );
+
+    const items: QuickUseCatalogItemDto[] = ingredients
+      .filter((ing: any) => {
+        const onHand = balanceMap.get(ing.id) ?? 0;
+        return (
+          Boolean(ing.procurementEnabled) ||
+          Boolean(ing.supplementRetailEnabled) ||
+          onHand > 0.0001
+        );
+      })
+      .map((ing: any) => ({
+        ingredientId: ing.id,
+        name: ing.name,
+        type: ing.type,
+        baseUnit: ing.baseUnit,
+        stockUnitLabel: this.resolveStockUnitLabel(ing),
+        brand: ing.brand ?? null,
+        productModel: ing.productModel ?? null,
+        onHandQuantityG: balanceMap.get(ing.id) ?? 0,
+        recentInternalUseCount: freqMap.get(ing.id) ?? 0,
+      }))
+      .sort((a, b) => {
+        if (b.recentInternalUseCount !== a.recentInternalUseCount) {
+          return b.recentInternalUseCount - a.recentInternalUseCount;
+        }
+        const typeOrder: Record<string, number> = {
+          FOOD: 1,
+          SUPPLEMENT: 2,
+          PACKAGING: 3,
+        };
+        const tDiff = (typeOrder[a.type] ?? 9) - (typeOrder[b.type] ?? 9);
+        if (tDiff !== 0) return tDiff;
+        return a.name.localeCompare(b.name, 'zh-CN');
+      });
+
+    return {
+      items,
+      todayRecords: todayRows.map((row: any) => this.mapAdjustmentRow(row)),
+    };
+  }
+
+  /**
+   * 批量记录顺手自用 / 内部领用（免审批、不计入顾客成本、支持关联锅次与幂等防重）。
+   */
+  async createInternalUseBatch(
+    dto: CreateInternalUseBatchDto,
+    createdBy?: string,
+  ): Promise<{
+    items: InventoryAdjustmentDto[];
+    createdCount: number;
+    duplicateCount: number;
+  }> {
+    const clientRequestId = String(dto.clientRequestId || '').trim();
+    if (!clientRequestId) {
+      throw new BadRequestException('缺少防重请求号 clientRequestId');
+    }
+    if (!Array.isArray(dto.items) || dto.items.length === 0) {
+      throw new BadRequestException('至少填写一项顺手自用原料');
+    }
+
+    // 同一请求内若出现相同 ingredientId，合并数量，避免自撞唯一约束
+    const mergedMap = new Map<
+      string,
+      { ingredientId: string; quantity: number; note: string | null }
+    >();
+    for (const raw of dto.items) {
+      const ingredientId = String(raw?.ingredientId || '').trim();
+      const quantity = Math.abs(Number(raw?.quantity));
+      if (!ingredientId) {
+        throw new BadRequestException('原料 ID 不能为空');
+      }
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        throw new BadRequestException('领用数量必须大于 0');
+      }
+      const prev = mergedMap.get(ingredientId);
+      const cleanNote = raw?.note?.trim() || null;
+      if (prev) {
+        prev.quantity = this.roundNumber(prev.quantity + quantity, 3);
+        if (!prev.note && cleanNote) prev.note = cleanNote;
+      } else {
+        mergedMap.set(ingredientId, {
+          ingredientId,
+          quantity: this.roundNumber(quantity, 3),
+          note: cleanNote,
+        });
+      }
+    }
+
+    const mergedItems = Array.from(mergedMap.values());
+    const ingredientIds = mergedItems.map((item) => item.ingredientId);
+    const ingredients = await this.prisma.ingredient.findMany({
+      where: { id: { in: ingredientIds } },
+      select: {
+        id: true,
+        name: true,
+        baseUnit: true,
+        unitDisplayLabel: true,
+        purchaseToBaseRatio: true,
+        currentPricePerPurchaseUnit: true,
+        inventoryTracked: true,
+      },
+    });
+    const ingredientMap = new Map(ingredients.map((ing: any) => [ing.id, ing]));
+    for (const item of mergedItems) {
+      if (!ingredientMap.has(item.ingredientId)) {
+        throw new NotFoundException(`原料不存在：${item.ingredientId}`);
+      }
+    }
+
+    const packagingUnitId = dto.packagingUnitId?.trim() || null;
+    const reason =
+      dto.reason?.trim() || (packagingUnitId ? '完工顺手自用' : '员工自用');
+    const results: InventoryAdjustmentDto[] = [];
+    let createdCount = 0;
+    let duplicateCount = 0;
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const item of mergedItems) {
+        const ingredient = ingredientMap.get(item.ingredientId)!;
+        const existing = await tx.inventoryAdjustment.findUnique({
+          where: {
+            clientRequestId_ingredientId: {
+              clientRequestId,
+              ingredientId: item.ingredientId,
+            },
+          },
+          include: {
+            ingredient: {
+              select: { name: true, baseUnit: true, unitDisplayLabel: true },
+            },
+          },
+        });
+        if (existing) {
+          duplicateCount += 1;
+          results.push(this.mapAdjustmentRow(existing));
+          continue;
+        }
+
+        const balanceAgg = await tx.inventoryLedgerEntry.aggregate({
+          where: { ingredientId: item.ingredientId },
+          _sum: { deltaG: true },
+        });
+        const currentBalance = this.roundNumber(
+          Number(balanceAgg._sum?.deltaG ?? 0),
+          3,
+        );
+        const deltaG = -item.quantity;
+        const quantityAfterG = this.roundNumber(currentBalance + deltaG, 3);
+        const ratio = Number(ingredient.purchaseToBaseRatio ?? 0);
+        const price = Number(ingredient.currentPricePerPurchaseUnit ?? 0);
+        const costAmount =
+          ratio > 0 && price > 0
+            ? this.roundNumber((item.quantity / ratio) * price, 2)
+            : null;
+        const now = new Date();
+        const adjustmentId = randomUUID();
+
+        const created = await tx.inventoryAdjustment.create({
+          data: {
+            id: adjustmentId,
+            ingredientId: item.ingredientId,
+            procurementSkuId: null,
+            adjustmentMode: InventoryAdjustmentMode.DELTA as any,
+            quantityBeforeG: currentBalance,
+            quantityAfterG,
+            deltaG,
+            reason,
+            note: item.note,
+            category: InventoryAdjustmentCategory.INTERNAL_USE as any,
+            reviewStatus: InventoryAdjustmentReviewStatus.NONE as any,
+            costAmount,
+            packagingUnitId,
+            clientRequestId,
+            createdBy: createdBy ?? null,
+            createdAt: now,
+          },
+          include: {
+            ingredient: {
+              select: { name: true, baseUnit: true, unitDisplayLabel: true },
+            },
+          },
+        });
+
+        if (ingredient.inventoryTracked !== false) {
+          await tx.inventoryLedgerEntry.create({
+            data: {
+              id: randomUUID(),
+              ingredientId: item.ingredientId,
+              procurementSkuId: null,
+              deltaG,
+              sourceType: InventorySourceType.MANUAL_ADJUSTMENT as any,
+              sourceId: adjustmentId,
+              createdAt: now,
+            },
+          });
+        }
+
+        createdCount += 1;
+        results.push(this.mapAdjustmentRow(created));
+      }
+    });
+
+    return { items: results, createdCount, duplicateCount };
+  }
+
+  /**
+   * 查询挂在某一锅上的内部领用记录（供生产详情页回显与追溯）。
+   */
+  async listInternalUseByPackagingUnit(
+    packagingUnitId: string,
+  ): Promise<InventoryAdjustmentDto[]> {
+    const id = String(packagingUnitId || '').trim();
+    if (!id) return [];
+    const rows = await this.prisma.inventoryAdjustment.findMany({
+      where: {
+        packagingUnitId: id,
+        category: InventoryAdjustmentCategory.INTERNAL_USE as any,
+        reversesAdjustmentId: null,
+      },
+      include: {
+        ingredient: {
+          select: { name: true, baseUnit: true, unitDisplayLabel: true },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map((row: any) => this.mapAdjustmentRow(row));
   }
 
   /**
@@ -1500,6 +1864,8 @@ export class InventoryService {
         row.costAmount === null || row.costAmount === undefined
           ? null
           : Number(row.costAmount),
+      packagingUnitId: row.packagingUnitId ?? null,
+      clientRequestId: row.clientRequestId ?? null,
       reviewedBy: row.reviewedBy ?? null,
       reviewedAt: row.reviewedAt?.toISOString() ?? null,
       reviewNote: row.reviewNote ?? null,
@@ -2232,7 +2598,16 @@ export class InventoryService {
     const lines = await this.prisma.inventoryStocktakeLine.findMany({
       where: { stocktakeId: id },
       include: {
-        ingredient: { select: { baseUnit: true, inventoryTracked: true } },
+        ingredient: {
+          select: {
+            type: true,
+            baseUnit: true,
+            inventoryTracked: true,
+            consumptionFactor: true,
+            calibrationCount: true,
+            netOrderingEnabled: true,
+          },
+        },
       },
     });
     const counted = lines.filter(
@@ -2318,6 +2693,25 @@ export class InventoryService {
           skipDuplicates: true,
         });
       }
+
+      // 日常盘点：对容差内立即入账的行学习并更新实耗系数（期初盘点作为基准起点，不学习系数）
+      if (!isOpening) {
+        const appliedItems = evaluated
+          .filter((item) => item.within)
+          .map((item) => ({
+            lineId: item.line.id,
+            ingredientId: item.line.ingredientId,
+            deltaG: item.delta,
+            countedAt: item.line.countedAt ?? now,
+            ingredient: item.line.ingredient,
+          }));
+        await this.calibrateConsumptionFactorsInTx(tx, {
+          stocktakeId: id,
+          stocktakeCreatedAt: now,
+          now,
+          items: appliedItems,
+        });
+      }
     });
 
     return this.getStocktakeById(id);
@@ -2335,7 +2729,7 @@ export class InventoryService {
 
     const header = await this.prisma.inventoryStocktake.findUnique({
       where: { id },
-      select: { id: true, status: true },
+      select: { id: true, status: true, type: true, createdAt: true },
     });
     if (!header) throw new NotFoundException(`Stocktake not found: ${id}`);
     if (header.status !== ('SUBMITTED' as any)) {
@@ -2390,11 +2784,24 @@ export class InventoryService {
             skipDuplicates: true,
           });
         }
+        await this.rollbackConsumptionFactorsInTx(tx, id);
         return;
       }
 
       const lines = await tx.inventoryStocktakeLine.findMany({
         where: { stocktakeId: id, countedQuantityG: { not: null } },
+        include: {
+          ingredient: {
+            select: {
+              type: true,
+              baseUnit: true,
+              inventoryTracked: true,
+              consumptionFactor: true,
+              calibrationCount: true,
+              netOrderingEnabled: true,
+            },
+          },
+        },
       });
       const ledgerRows = lines
         .filter(
@@ -2418,9 +2825,421 @@ export class InventoryService {
           skipDuplicates: true,
         });
       }
+
+      // 对复核后新入账的超容差行（尚未做过系数评估的行）计算实耗系数
+      if ((header as any).type !== 'OPENING') {
+        const uncalibratedLines = lines
+          .filter(
+            (line: any) =>
+              line.ingredient?.inventoryTracked !== false &&
+              !line.factorChangeStatus,
+          )
+          .map((line: any) => ({
+            lineId: line.id,
+            ingredientId: line.ingredientId,
+            deltaG: Number(line.deltaG ?? 0),
+            countedAt: line.countedAt ?? now,
+            ingredient: line.ingredient,
+          }));
+        await this.calibrateConsumptionFactorsInTx(tx, {
+          stocktakeId: id,
+          stocktakeCreatedAt: (header as any).createdAt ?? now,
+          now,
+          items: uncalibratedLines,
+        });
+      }
     });
 
     return this.getStocktakeById(id);
+  }
+
+  /**
+   * 在盘点入账事务内，按「(上次已入账盘点, 本次盘点]」区间内的生产标准用量与实际扣减量，
+   * 计算并更新每项原料的实耗系数；大幅变动（> ±30%）留待盘点结果页人工确认。
+   */
+  private async calibrateConsumptionFactorsInTx(
+    tx: any,
+    params: {
+      stocktakeId: string;
+      stocktakeCreatedAt: Date;
+      now: Date;
+      items: Array<{
+        lineId: string;
+        ingredientId: string;
+        deltaG: number;
+        countedAt: Date;
+        ingredient?: {
+          type?: string;
+          baseUnit?: string;
+          inventoryTracked?: boolean;
+          consumptionFactor?: number | null;
+          calibrationCount?: number | null;
+          netOrderingEnabled?: boolean | null;
+        } | null;
+      }>;
+    },
+  ): Promise<void> {
+    if (
+      params.items.length === 0 ||
+      typeof tx?.inventoryStocktakeLine?.findFirst !== 'function' ||
+      typeof tx?.inventoryLedgerEntry?.findMany !== 'function' ||
+      typeof tx?.packagingUnit?.findMany !== 'function' ||
+      typeof tx?.ingredient?.update !== 'function'
+    ) {
+      return;
+    }
+
+    for (const item of params.items) {
+      const ing = item.ingredient;
+      if (!ing || ing.inventoryTracked === false) {
+        continue;
+      }
+
+      const prevLine = await tx.inventoryStocktakeLine.findFirst({
+        where: {
+          ingredientId: item.ingredientId,
+          stocktakeId: { not: params.stocktakeId },
+          countedQuantityG: { not: null },
+          stocktake: {
+            status: 'APPLIED' as any,
+          },
+        },
+        include: {
+          stocktake: {
+            select: { appliedAt: true, createdAt: true },
+          },
+        },
+        orderBy: [{ countedAt: 'desc' }, { stocktake: { appliedAt: 'desc' } }],
+      });
+
+      if (!prevLine) {
+        continue;
+      }
+
+      const periodStart: Date =
+        prevLine.countedAt ??
+        prevLine.stocktake?.appliedAt ??
+        prevLine.stocktake?.createdAt;
+      const periodEnd: Date = item.countedAt ?? params.now;
+      if (!periodStart || periodEnd.getTime() <= periodStart.getTime()) {
+        continue;
+      }
+
+      const kitchenEntries = await tx.inventoryLedgerEntry.findMany({
+        where: {
+          ingredientId: item.ingredientId,
+          sourceType: InventorySourceType.KITCHEN_TASK as any,
+          createdAt: {
+            gt: periodStart,
+            lte: periodEnd,
+          },
+        },
+        select: {
+          sourceId: true,
+          deltaG: true,
+        },
+      });
+
+      const unitIds: string[] = Array.from(
+        new Set(
+          kitchenEntries
+            .map((entry: any) => String(entry.sourceId || '').trim())
+            .filter(Boolean),
+        ),
+      );
+
+      let periodDeductedG = 0;
+      for (const entry of kitchenEntries) {
+        const consumed = -Number(entry.deltaG ?? 0);
+        if (consumed > 0) {
+          periodDeductedG += consumed;
+        }
+      }
+
+      let periodRecipeUsageG = 0;
+      if (unitIds.length > 0) {
+        const units = await tx.packagingUnit.findMany({
+          where: { id: { in: unitIds } },
+          select: { id: true, ingredientsUsageSnapshot: true },
+        });
+        const unitMap = new Map(
+          units.map((u: any) => [u.id, u.ingredientsUsageSnapshot]),
+        );
+        for (const entry of kitchenEntries) {
+          const consumed = -Number(entry.deltaG ?? 0);
+          if (consumed <= 0) continue;
+          const snap = unitMap.get(entry.sourceId) as Record<
+            string,
+            { required_g?: number; actual_g?: number }
+          > | null;
+          const required = Number(snap?.[item.ingredientId]?.required_g ?? 0);
+          periodRecipeUsageG += required > 0 ? required : consumed;
+        }
+      }
+
+      const evaluation = evaluateConsumptionFactorCalibration({
+        ingredientType: ing.type ?? 'FOOD',
+        baseUnit: ing.baseUnit ?? 'G',
+        currentFactor: Number(ing.consumptionFactor ?? 1),
+        periodRecipeUsageG,
+        periodDeductedG,
+        stocktakeDeltaG: item.deltaG,
+      });
+
+      await tx.inventoryStocktakeLine.update({
+        where: { id: item.lineId },
+        data: {
+          periodRecipeUsageG: evaluation.periodRecipeUsageG,
+          periodDeductedG: evaluation.periodDeductedG,
+          periodActualUsageG: evaluation.periodActualUsageG,
+          previousConsumptionFactor: evaluation.previousFactor,
+          observedConsumptionFactor: evaluation.observedFactor,
+          suggestedConsumptionFactor: evaluation.suggestedFactor,
+          appliedConsumptionFactor: evaluation.appliedFactor,
+          factorChangeStatus: evaluation.status,
+          factorChangeNote: evaluation.note,
+        },
+      });
+
+      if (
+        evaluation.status === 'AUTO_APPLIED' &&
+        evaluation.appliedFactor !== null
+      ) {
+        const nextCalibrationCount = Number(ing.calibrationCount ?? 0) + 1;
+        await tx.ingredient.update({
+          where: { id: item.ingredientId },
+          data: {
+            consumptionFactor: evaluation.appliedFactor,
+            calibrationCount: nextCalibrationCount,
+            netOrderingEnabled: shouldEnableNetOrderingAfterCalibration(
+              Boolean(ing.netOrderingEnabled),
+              nextCalibrationCount,
+            ),
+            lastCalibratedAt: params.now,
+          },
+        });
+      }
+    }
+  }
+
+  /**
+   * 盘点单被驳回时，回滚该盘点单已自动/确认生效的实耗系数，防止脏数据污染后续扣料。
+   */
+  private async rollbackConsumptionFactorsInTx(
+    tx: any,
+    stocktakeId: string,
+  ): Promise<void> {
+    if (
+      typeof tx?.inventoryStocktakeLine?.findMany !== 'function' ||
+      typeof tx?.ingredient?.findUnique !== 'function' ||
+      typeof tx?.ingredient?.update !== 'function'
+    ) {
+      return;
+    }
+    const calibratedLines = await tx.inventoryStocktakeLine.findMany({
+      where: {
+        stocktakeId,
+        factorChangeStatus: { in: ['AUTO_APPLIED', 'CONFIRMED'] },
+      },
+      select: {
+        id: true,
+        ingredientId: true,
+        previousConsumptionFactor: true,
+      },
+    });
+    for (const line of calibratedLines) {
+      const ing = await tx.ingredient.findUnique({
+        where: { id: line.ingredientId },
+        select: { calibrationCount: true },
+      });
+      if (ing) {
+        const nextCount = Math.max(Number(ing.calibrationCount ?? 0) - 1, 0);
+        await tx.ingredient.update({
+          where: { id: line.ingredientId },
+          data: {
+            consumptionFactor: normalizeConsumptionFactor(
+              line.previousConsumptionFactor ?? 1,
+            ),
+            calibrationCount: nextCount,
+          },
+        });
+      }
+      await tx.inventoryStocktakeLine.update({
+        where: { id: line.id },
+        data: {
+          appliedConsumptionFactor: null,
+          factorChangeStatus: 'DISMISSED',
+          factorChangeNote: '盘点单已驳回，已回滚本次实耗系数校准',
+        },
+      });
+    }
+  }
+
+  /**
+   * 管理员在盘点结果页确认或忽略「大幅变动（> ±30%）」的实耗系数建议。
+   */
+  async confirmStocktakeLineFactor(
+    stocktakeId: string,
+    lineId: string,
+    input: { action: 'APPLY' | 'DISMISS'; factor?: number | null },
+  ): Promise<InventoryStocktakeDto> {
+    const line = await this.prisma.inventoryStocktakeLine.findFirst({
+      where: { id: lineId, stocktakeId },
+      include: {
+        ingredient: {
+          select: {
+            id: true,
+            name: true,
+            consumptionFactor: true,
+            calibrationCount: true,
+            netOrderingEnabled: true,
+          },
+        },
+      },
+    });
+    if (!line) {
+      throw new NotFoundException('找不到对应的盘点明细行');
+    }
+    if ((line as any).factorChangeStatus !== 'PENDING_CONFIRM') {
+      throw new ConflictException('该原料当前不在待确认系数状态');
+    }
+
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      if (input.action === 'DISMISS') {
+        await tx.inventoryStocktakeLine.update({
+          where: { id: lineId },
+          data: {
+            factorChangeStatus: 'DISMISSED',
+            factorChangeNote: '已忽略本次大幅变动，保持原实耗系数',
+          },
+        });
+        return;
+      }
+
+      const rawFactor =
+        input.factor !== undefined && input.factor !== null
+          ? Number(input.factor)
+          : Number((line as any).suggestedConsumptionFactor);
+      if (!Number.isFinite(rawFactor) || rawFactor <= 0) {
+        throw new BadRequestException('请输入有效的实耗系数');
+      }
+      const appliedFactor = normalizeConsumptionFactor(rawFactor);
+      const nextCalibrationCount =
+        Number((line.ingredient as any)?.calibrationCount ?? 0) + 1;
+
+      await tx.ingredient.update({
+        where: { id: line.ingredientId },
+        data: {
+          consumptionFactor: appliedFactor,
+          calibrationCount: nextCalibrationCount,
+          netOrderingEnabled: shouldEnableNetOrderingAfterCalibration(
+            Boolean((line.ingredient as any)?.netOrderingEnabled),
+            nextCalibrationCount,
+          ),
+          lastCalibratedAt: now,
+        },
+      });
+      await tx.inventoryStocktakeLine.update({
+        where: { id: lineId },
+        data: {
+          appliedConsumptionFactor: appliedFactor,
+          factorChangeStatus: 'CONFIRMED',
+          factorChangeNote: `已确认采纳新系数 ×${appliedFactor}`,
+        },
+      });
+    });
+
+    return this.getStocktakeById(stocktakeId);
+  }
+
+  /**
+   * 批量读取原料当前生效的实耗系数（默认 1.0）。
+   */
+  async getConsumptionFactorMap(
+    ingredientIds: string[],
+  ): Promise<Map<string, number>> {
+    const uniqueIds = Array.from(new Set(ingredientIds.filter(Boolean)));
+    if (
+      uniqueIds.length === 0 ||
+      typeof this.prisma?.ingredient?.findMany !== 'function'
+    ) {
+      return new Map();
+    }
+    const rows = await this.prisma.ingredient.findMany({
+      where: { id: { in: uniqueIds } },
+      select: { id: true, consumptionFactor: true },
+    });
+    return new Map(
+      rows.map((row: any) => [
+        row.id,
+        normalizeConsumptionFactor(row.consumptionFactor),
+      ]),
+    );
+  }
+
+  /**
+   * 管理员在后台直接微调原料的实耗系数或手动开关「净额下单」。
+   */
+  async updateIngredientCalibration(
+    ingredientId: string,
+    input: {
+      consumptionFactor?: number;
+      netOrderingEnabled?: boolean;
+    },
+  ) {
+    const existing = await this.prisma.ingredient.findUnique({
+      where: { id: ingredientId },
+      select: {
+        id: true,
+        name: true,
+        inventoryTracked: true,
+        consumptionFactor: true,
+        calibrationCount: true,
+        netOrderingEnabled: true,
+        lastCalibratedAt: true,
+      },
+    });
+    if (!existing) {
+      throw new NotFoundException(`原料不存在：${ingredientId}`);
+    }
+    if (
+      input.netOrderingEnabled === true &&
+      existing.inventoryTracked === false
+    ) {
+      throw new BadRequestException('标记为无需入库的原料不支持开启净额下单');
+    }
+
+    const data: Record<string, any> = {};
+    if (input.consumptionFactor !== undefined) {
+      const raw = Number(input.consumptionFactor);
+      if (!Number.isFinite(raw) || raw < 0.2 || raw > 3.0) {
+        throw new BadRequestException('实耗系数须在 0.2 至 3.0 之间');
+      }
+      data.consumptionFactor = normalizeConsumptionFactor(raw);
+      data.lastCalibratedAt = new Date();
+    }
+    if (input.netOrderingEnabled !== undefined) {
+      data.netOrderingEnabled = Boolean(input.netOrderingEnabled);
+    }
+
+    if (Object.keys(data).length === 0) {
+      return existing;
+    }
+
+    return this.prisma.ingredient.update({
+      where: { id: ingredientId },
+      data,
+      select: {
+        id: true,
+        name: true,
+        inventoryTracked: true,
+        consumptionFactor: true,
+        calibrationCount: true,
+        netOrderingEnabled: true,
+        lastCalibratedAt: true,
+      },
+    });
   }
 
   private async toDraftStocktakeDto(dto: InventoryStocktakeDto) {
@@ -2568,6 +3387,9 @@ export class InventoryService {
                 purchaseChannel: true,
                 procurementEnabled: true,
                 inventoryTracked: true,
+                consumptionFactor: true,
+                calibrationCount: true,
+                netOrderingEnabled: true,
                 supplementRetailEnabled: true,
                 purchaseUnit: true,
                 purchaseToBaseRatio: true,
@@ -2624,6 +3446,9 @@ export class InventoryService {
                 purchaseChannel: true,
                 procurementEnabled: true,
                 inventoryTracked: true,
+                consumptionFactor: true,
+                calibrationCount: true,
+                netOrderingEnabled: true,
                 supplementRetailEnabled: true,
                 purchaseUnit: true,
                 purchaseToBaseRatio: true,
@@ -2680,6 +3505,47 @@ export class InventoryService {
           Number(line.ingredient?.purchaseToBaseRatio) > 0),
       equivalenceGroupId: line.ingredient?.equivalenceGroupId ?? null,
       equivalenceGroupName: line.ingredient?.equivalenceGroup?.name ?? null,
+      periodRecipeUsageG:
+        line.periodRecipeUsageG !== undefined && line.periodRecipeUsageG !== null
+          ? Number(line.periodRecipeUsageG)
+          : null,
+      periodDeductedG:
+        line.periodDeductedG !== undefined && line.periodDeductedG !== null
+          ? Number(line.periodDeductedG)
+          : null,
+      periodActualUsageG:
+        line.periodActualUsageG !== undefined && line.periodActualUsageG !== null
+          ? Number(line.periodActualUsageG)
+          : null,
+      previousConsumptionFactor:
+        line.previousConsumptionFactor !== undefined &&
+        line.previousConsumptionFactor !== null
+          ? Number(line.previousConsumptionFactor)
+          : null,
+      observedConsumptionFactor:
+        line.observedConsumptionFactor !== undefined &&
+        line.observedConsumptionFactor !== null
+          ? Number(line.observedConsumptionFactor)
+          : null,
+      suggestedConsumptionFactor:
+        line.suggestedConsumptionFactor !== undefined &&
+        line.suggestedConsumptionFactor !== null
+          ? Number(line.suggestedConsumptionFactor)
+          : null,
+      appliedConsumptionFactor:
+        line.appliedConsumptionFactor !== undefined &&
+        line.appliedConsumptionFactor !== null
+          ? Number(line.appliedConsumptionFactor)
+          : null,
+      factorChangeStatus: (line.factorChangeStatus ?? null) as FactorChangeStatus | null,
+      factorChangeNote: line.factorChangeNote ?? null,
+      currentConsumptionFactor:
+        line.ingredient?.consumptionFactor !== undefined &&
+        line.ingredient?.consumptionFactor !== null
+          ? Number(line.ingredient.consumptionFactor)
+          : 1,
+      calibrationCount: Number(line.ingredient?.calibrationCount ?? 0),
+      netOrderingEnabled: Boolean(line.ingredient?.netOrderingEnabled),
       expectedQuantityG: line.expectedQuantityG,
       countedQuantityG: line.countedQuantityG ?? null,
       deltaG: line.deltaG ?? null,
@@ -2735,6 +3601,14 @@ export class InventoryService {
         (sum, line) => sum + Math.abs(line.deltaG ?? 0),
         0,
       ),
+      pendingFactorConfirmCount: lines.filter(
+        (line) => line.factorChangeStatus === 'PENDING_CONFIRM',
+      ).length,
+      autoCalibratedCount: lines.filter(
+        (line) =>
+          line.factorChangeStatus === 'AUTO_APPLIED' ||
+          line.factorChangeStatus === 'CONFIRMED',
+      ).length,
       lines,
     };
   }

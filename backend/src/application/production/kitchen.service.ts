@@ -177,13 +177,25 @@ export class StaffProductionService {
       supplementLossRate: config.supplementLossRate,
     });
 
+    const ingredientIds = usage.items.map((item) => item.ingredientId);
+    const factorMap =
+      typeof (this.inventoryService as any)?.getConsumptionFactorMap ===
+      'function'
+        ? await this.inventoryService.getConsumptionFactorMap(ingredientIds)
+        : new Map<string, number>();
+
     const snapshot: IngredientsUsageSnapshot = {};
     for (const item of usage.items) {
-      // 车间界面不收集逐样实际重量，因此按理论用量落账；
-      // 实体层要求 required_g > 0，所以 0 的原料在 calculateProductionUsage 里已被排除
+      // 保留配方标准量 required_g 供后续盘点学习实耗系数；
+      // 实际扣减量 actual_g = required_g × 实耗系数（默认 1.0）。
+      const rawFactor = Number(factorMap.get(item.ingredientId) ?? 1);
+      const factor =
+        Number.isFinite(rawFactor) && rawFactor > 0 ? rawFactor : 1;
+      const actualAmount = Number((item.requiredAmount * factor).toFixed(3));
       snapshot[item.ingredientId] = {
         required_g: item.requiredAmount,
-        actual_g: item.requiredAmount,
+        actual_g: actualAmount > 0 ? actualAmount : item.requiredAmount,
+        consumption_factor: factor,
       };
     }
 

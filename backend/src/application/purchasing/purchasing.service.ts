@@ -184,6 +184,10 @@ export interface StockReplenishmentInsight {
   procurementStrategy: IngredientProcurementStrategy;
   procurementEnabled: boolean;
   inventoryTracked: boolean;
+  consumptionFactor?: number;
+  calibrationCount?: number;
+  netOrderingEnabled?: boolean;
+  lastCalibratedAt?: string | null;
   baseUnit: BaseUnit;
   stockUnitLabel: string;
   purchaseUnit: string;
@@ -1023,14 +1027,16 @@ export class PurchasingService {
     const shadow = !useNet && flags?.inventoryNetShadowEnabled === true;
 
     const candidateIds = requirements
-      .filter(
-        (requirement) =>
+      .filter((requirement) => {
+        const ingredient = ingredientLookup.get(requirement.ingredientId);
+        return (
           useNet ||
           shadow ||
-          this.usesInventoryForRequirement(
-            ingredientLookup.get(requirement.ingredientId),
-          ),
-      )
+          (ingredient?.inventoryTracked !== false &&
+            ingredient?.netOrderingEnabled === true) ||
+          this.usesInventoryForRequirement(ingredient)
+        );
+      })
       .map((requirement) => requirement.ingredientId);
 
     const availabilityMap =
@@ -1079,14 +1085,18 @@ export class PurchasingService {
             ),
           }
         : undefined;
+      const useNetForIngredient =
+        useNet ||
+        (ingredient?.inventoryTracked !== false &&
+          ingredient?.netOrderingEnabled === true);
       const usesInventory =
-        useNet || this.usesInventoryForRequirement(ingredient);
+        useNetForIngredient || this.usesInventoryForRequirement(ingredient);
       const result = this.applyInventoryOffset({
         requirement,
         ingredient,
         availability,
         usesInventoryOverride: usesInventory,
-        useInTransit: useNet,
+        useInTransit: useNetForIngredient,
       });
 
       const deductedBaseQuantity =
@@ -1795,6 +1805,20 @@ export class PurchasingService {
     );
   }
 
+  private applyConsumptionFactorToPurchaseQuantity(
+    quantity: number,
+    ingredient: any,
+  ): number {
+    if (ingredient?.inventoryTracked === false) {
+      return quantity;
+    }
+    const factor = Number(ingredient?.consumptionFactor ?? 1);
+    if (!Number.isFinite(factor) || factor <= 0 || Math.abs(factor - 1) < 0.0005) {
+      return quantity;
+    }
+    return this.roundNumber(quantity * factor, 3);
+  }
+
   private resolveSnapshotPurchaseQuantity(
     detail: any,
     ingredientType?: string,
@@ -1906,9 +1930,14 @@ export class PurchasingService {
         }
 
         const type = recipeItem.ingredient_type || detail.type || 'FOOD';
-        const purchaseQuantity = this.resolveSnapshotPurchaseQuantity(
+        const ingredient = ingredientLookup.get(ingredientId);
+        const basePurchaseQuantity = this.resolveSnapshotPurchaseQuantity(
           detail,
           type,
+        );
+        const purchaseQuantity = this.applyConsumptionFactorToPurchaseQuantity(
+          basePurchaseQuantity,
+          ingredient,
         );
         if (purchaseQuantity <= 0) {
           this.logger.warn(
@@ -1920,7 +1949,7 @@ export class PurchasingService {
         // 采购预估按「当前原料价」重算，不再沿用订单下单时的成本快照：
         // 快照可能是几周前、甚至带着历史错误的价格（2026-11-04 小米事故）。
         const totalCost = this.resolveRequirementCostFromCurrentPrice({
-          ingredient: ingredientLookup.get(ingredientId),
+          ingredient,
           type,
           quantity: purchaseQuantity,
           fallbackCost: Number(detail.cost) || 0,
@@ -2198,6 +2227,12 @@ export class PurchasingService {
           procurementStrategy: ingredient.procurementStrategy,
           procurementEnabled: Boolean(ingredient.procurementEnabled),
           inventoryTracked: ingredient.inventoryTracked !== false,
+          consumptionFactor: Number((ingredient as any).consumptionFactor ?? 1),
+          calibrationCount: Number((ingredient as any).calibrationCount ?? 0),
+          netOrderingEnabled: Boolean((ingredient as any).netOrderingEnabled),
+          lastCalibratedAt: (ingredient as any).lastCalibratedAt
+            ? new Date((ingredient as any).lastCalibratedAt).toISOString()
+            : null,
           baseUnit: ingredient.baseUnit,
           stockUnitLabel:
             ingredient.unitDisplayLabel || resolveBaseUnitLabel(ingredient.baseUnit),
@@ -2592,9 +2627,14 @@ export class PurchasingService {
       const type = String(
         detail.type || ingredientLookup.get(ingredientId)?.type || 'FOOD',
       ).toUpperCase() as PurchaseRequirement['type'];
-      const purchaseQuantity = this.resolveSnapshotPurchaseQuantity(
+      const ingredient = ingredientLookup.get(ingredientId);
+      const basePurchaseQuantity = this.resolveSnapshotPurchaseQuantity(
         detail,
         type,
+      );
+      const purchaseQuantity = this.applyConsumptionFactorToPurchaseQuantity(
+        basePurchaseQuantity,
+        ingredient,
       );
       if (purchaseQuantity <= 0) continue;
 
@@ -2603,7 +2643,12 @@ export class PurchasingService {
         ingredientId,
         procurementSkuId,
       );
-      const totalCost = Number(detail.cost) || 0;
+      const totalCost = this.resolveRequirementCostFromCurrentPrice({
+        ingredient,
+        type,
+        quantity: purchaseQuantity,
+        fallbackCost: Number(detail.cost) || 0,
+      });
 
       if (ingredientMap.has(key)) {
         const existing = ingredientMap.get(key)!;
@@ -2611,8 +2656,6 @@ export class PurchasingService {
         existing.estimatedCost += totalCost;
         continue;
       }
-
-      const ingredient = ingredientLookup.get(ingredientId);
       const demandUnit =
         type === 'SUPPLEMENT'
           ? ingredient?.unitDisplayLabel ||
@@ -3052,9 +3095,14 @@ export class PurchasingService {
         }
 
         const type = recipeItem.ingredient_type || detail.type || 'FOOD';
-        const purchaseQuantity = this.resolveSnapshotPurchaseQuantity(
+        const ingredientForCalc = ingredientLookup.get(ingredientId);
+        const basePurchaseQuantity = this.resolveSnapshotPurchaseQuantity(
           detail,
           type,
+        );
+        const purchaseQuantity = this.applyConsumptionFactorToPurchaseQuantity(
+          basePurchaseQuantity,
+          ingredientForCalc,
         );
 
         // 调试日志

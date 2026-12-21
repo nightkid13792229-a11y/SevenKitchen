@@ -168,8 +168,29 @@ export interface StocktakeDraftItem {
     countedAt?: string | null;
     confirmedAt?: string | null;
     isConfirmed?: boolean;
+    periodRecipeUsageG?: number | null;
+    periodDeductedG?: number | null;
+    periodActualUsageG?: number | null;
+    previousConsumptionFactor?: number | null;
+    observedConsumptionFactor?: number | null;
+    suggestedConsumptionFactor?: number | null;
+    appliedConsumptionFactor?: number | null;
+    factorChangeStatus?:
+      | 'AUTO_APPLIED'
+      | 'PENDING_CONFIRM'
+      | 'CONFIRMED'
+      | 'DISMISSED'
+      | 'SKIPPED_LOW_USAGE'
+      | 'SKIPPED_INVALID'
+      | null;
+    factorChangeNote?: string | null;
+    currentConsumptionFactor?: number | null;
+    calibrationCount?: number | null;
+    netOrderingEnabled?: boolean;
     portions?: InventoryStocktakePortion[];
   }>;
+  pendingFactorConfirmCount?: number;
+  autoCalibratedCount?: number;
 }
 
 export interface StocktakePreviewItem {
@@ -482,5 +503,17 @@ export function getInventoryHome() {
   return requestData<InventoryHome>({
     url: '/staff/inventory/home',
     method: 'GET',
+  });
+}
+
+export function confirmStocktakeLineFactor(
+  stocktakeId: string,
+  lineId: string,
+  payload: { action: 'APPLY' | 'DISMISS'; factor?: number },
+) {
+  return requestData<InventoryStocktakeItem>({
+    url: `/staff/inventory/stocktakes/${stocktakeId}/lines/${lineId}/confirm-factor`,
+    method: 'POST',
+    data: payload,
   });
 }

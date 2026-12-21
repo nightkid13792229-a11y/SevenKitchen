@@ -557,6 +557,50 @@ export class AdminController {
     return ApiResponseDto.success(stocktake, '复核完成');
   }
 
+  @Post('inventory/stocktakes/:id/lines/:lineId/confirm-factor')
+  @UseGuards(AuthGuard, AdminGuard)
+  @ApiOperation({ summary: 'Confirm or dismiss a large consumption factor change' })
+  async confirmInventoryStocktakeLineFactor(
+    @Param('id') id: string,
+    @Param('lineId') lineId: string,
+    @Body() body: { action: 'APPLY' | 'DISMISS'; factor?: number },
+  ): Promise<ApiResponseDto<any>> {
+    const action = body?.action === 'DISMISS' ? 'DISMISS' : 'APPLY';
+    const stocktake = await this.inventoryService.confirmStocktakeLineFactor(
+      id,
+      lineId,
+      {
+        action,
+        factor: body?.factor ?? null,
+      },
+    );
+    return ApiResponseDto.success(
+      stocktake,
+      action === 'APPLY' ? '已采纳新实耗系数' : '已忽略本次系数变动',
+    );
+  }
+
+  @Patch('inventory/ingredients/:ingredientId/calibration')
+  @UseGuards(AuthGuard, AdminGuard)
+  @ApiOperation({ summary: 'Update ingredient consumption factor or net ordering switch' })
+  async updateIngredientCalibration(
+    @Param('ingredientId') ingredientId: string,
+    @Body()
+    body: {
+      consumptionFactor?: number;
+      netOrderingEnabled?: boolean;
+    },
+  ): Promise<ApiResponseDto<any>> {
+    const updated = await this.inventoryService.updateIngredientCalibration(
+      ingredientId,
+      {
+        consumptionFactor: body?.consumptionFactor,
+        netOrderingEnabled: body?.netOrderingEnabled,
+      },
+    );
+    return ApiResponseDto.success(updated, '校准设置已更新');
+  }
+
   @Get('ingredients')
   @ApiOperation({ summary: 'Get all ingredients' })
   @ApiResponse({

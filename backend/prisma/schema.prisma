@@ -1099,6 +1099,14 @@ model Ingredient {
   procurementEnabled            Boolean                       @default(false) @map("procurement_enabled")
   /// 是否需要入库/记库存（false = 当日采买用不完即弃、无需入库）
   inventoryTracked              Boolean                       @default(true) @map("inventory_tracked")
+  /// 实耗系数（默认 1.0；盘点校准后用于扣料与采购毛需求校准）
+  consumptionFactor             Float                         @default(1) @map("consumption_factor")
+  /// 有效盘点校准次数（≥ 2 次后自动开启逐原料净额下单）
+  calibrationCount              Int                           @default(0) @map("calibration_count")
+  /// 是否开启逐原料净额下单（扣掉可用库存再买）
+  netOrderingEnabled            Boolean                       @default(false) @map("net_ordering_enabled")
+  /// 最近一次盘点校准时间
+  lastCalibratedAt              DateTime?                     @map("last_calibrated_at")
   brand                         String?                       @db.VarChar(100)
   productModel                  String?                       @map("product_model") @db.VarChar(100)
   purchaseChannel               String?                       @map("purchase_channel") @db.VarChar(200)
@@ -1583,11 +1591,17 @@ model InventoryAdjustment {
   reviewNote       String?                 @map("review_note")
   /// 驳回冲回时指向原调整单
   reversesAdjustmentId String?             @map("reverses_adjustment_id") @db.VarChar(36)
+  /// 关联的生产锅次 ID（完工页顺手自用记录时写入，方便追查）
+  packagingUnitId      String?             @map("packaging_unit_id") @db.VarChar(36)
+  /// 客户端幂等键（同一次批量提交重试绝不重复记账）
+  clientRequestId      String?             @map("client_request_id") @db.VarChar(80)
   createdAt        DateTime                @default(now()) @map("created_at")
   ingredient       Ingredient              @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
 
+  @@unique([clientRequestId, ingredientId], map: "inventory_adjustment_client_req_ing_key")
   @@index([ingredientId])
   @@index([procurementSkuId])
+  @@index([packagingUnitId])
   @@index([createdAt])
   @@index([category])
   @@index([reviewStatus])
@@ -1626,8 +1640,26 @@ model InventoryStocktakeLine {
   /// 实盘；null = 未盘（不生成流水）
   countedQuantityG  Float?             @map("counted_quantity_g")
   deltaG            Float?             @map("delta_g")
-  countedAt         DateTime?          @map("counted_at")
-  confirmedAt       DateTime?          @map("confirmed_at")
+  countedAt                  DateTime?          @map("counted_at")
+  confirmedAt                DateTime?          @map("confirmed_at")
+  /// 周期内配方标准总用量（学习实耗系数用）
+  periodRecipeUsageG         Float?             @map("period_recipe_usage_g")
+  /// 周期内生产已扣减总量
+  periodDeductedG            Float?             @map("period_deducted_g")
+  /// 周期内推算真实消耗量（= 已扣减量 - 盘点差异）
+  periodActualUsageG         Float?             @map("period_actual_usage_g")
+  /// 本次校准前的实耗系数
+  previousConsumptionFactor  Float?             @map("previous_consumption_factor")
+  /// 本次观测实耗系数（= 真实消耗 / 配方标准用量）
+  observedConsumptionFactor  Float?             @map("observed_consumption_factor")
+  /// 建议的新实耗系数
+  suggestedConsumptionFactor Float?             @map("suggested_consumption_factor")
+  /// 本次盘点实际生效的实耗系数（待确认或跳过时为空）
+  appliedConsumptionFactor   Float?             @map("applied_consumption_factor")
+  /// 实耗系数校准状态：AUTO_APPLIED | PENDING_CONFIRM | CONFIRMED | DISMISSED | SKIPPED_LOW_USAGE | SKIPPED_INVALID
+  factorChangeStatus         String?            @map("factor_change_status") @db.VarChar(32)
+  /// 实耗系数校准说明
+  factorChangeNote           String?            @map("factor_change_note") @db.VarChar(200)
   stocktake         InventoryStocktake @relation(fields: [stocktakeId], references: [id], onDelete: Cascade)
   ingredient        Ingredient         @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
   portions          InventoryStocktakePortion[]

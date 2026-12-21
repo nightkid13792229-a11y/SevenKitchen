@@ -107,6 +107,37 @@
                 {{ formatInventoryCost(row) }}
               </template>
             </el-table-column>
+            <el-table-column label="实耗系数 / 净额下单" min-width="200">
+              <template #default="{ row }">
+                <div v-if="row.inventoryTracked === false" class="placeholder">无需入库</div>
+                <div v-else class="calibration-cell">
+                  <div class="calibration-top">
+                    <el-tag
+                      size="small"
+                      :type="Math.abs(Number(row.consumptionFactor ?? 1) - 1) > 0.005 ? 'warning' : 'info'"
+                    >
+                      实耗 ×{{ Number(row.consumptionFactor ?? 1).toFixed(2) }}
+                    </el-tag>
+                    <span class="calibration-count">
+                      {{ Number(row.calibrationCount ?? 0) > 0 ? `已校准 ${row.calibrationCount} 次` : '未校准' }}
+                    </span>
+                  </div>
+                  <div class="calibration-bottom">
+                    <el-switch
+                      :model-value="Boolean(row.netOrderingEnabled)"
+                      size="small"
+                      inline-prompt
+                      active-text="净额"
+                      inactive-text="全量"
+                      @change="(val: any) => toggleIngredientNetOrdering(row, Boolean(val))"
+                    />
+                    <el-button link type="primary" size="small" @click="editConsumptionFactor(row)">
+                      改系数
+                    </el-button>
+                  </div>
+                </div>
+              </template>
+            </el-table-column>
             <el-table-column label="操作" width="240" fixed="right">
               <template #default="{ row }">
                 <div class="row-actions">
@@ -209,6 +240,38 @@
                         <span v-else class="placeholder">-</span>
                       </template>
                     </el-table-column>
+                    <el-table-column label="实耗系数校准" min-width="260">
+                      <template #default="{ row: line }">
+                        <div v-if="line.factorChangeStatus === 'PENDING_CONFIRM'" class="factor-confirm-row">
+                          <el-tag type="warning" size="small">
+                            变动超 ±30%：×{{ Number(line.previousConsumptionFactor ?? 1).toFixed(2) }} → ×{{ Number(line.suggestedConsumptionFactor ?? 1).toFixed(2) }}
+                          </el-tag>
+                          <div class="factor-confirm-actions">
+                            <el-button
+                              type="primary"
+                              size="small"
+                              @click="confirmStocktakeFactor(row, line, 'APPLY')"
+                            >
+                              采纳新系数
+                            </el-button>
+                            <el-button
+                              size="small"
+                              @click="confirmStocktakeFactor(row, line, 'DISMISS')"
+                            >
+                              忽略
+                            </el-button>
+                          </div>
+                        </div>
+                        <div v-else-if="line.factorChangeStatus === 'AUTO_APPLIED' || line.factorChangeStatus === 'CONFIRMED'">
+                          <el-tag type="success" size="small">
+                            已校准 ×{{ Number(line.appliedConsumptionFactor ?? 1).toFixed(2) }}
+                          </el-tag>
+                          <span v-if="line.netOrderingEnabled" class="factor-net-hint"> · 净额下单已开</span>
+                        </div>
+                        <span v-else-if="line.factorChangeNote" class="placeholder">{{ line.factorChangeNote }}</span>
+                        <span v-else class="placeholder">-</span>
+                      </template>
+                    </el-table-column>
                   </el-table>
                 </div>
               </template>
@@ -218,10 +281,18 @@
                 {{ formatDateTime(row.createdAt) }}
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="120">
+            <el-table-column label="状态" width="140">
               <template #default="{ row }">
                 <el-tag :type="stocktakeTagType(row.status)">
                   {{ getStocktakeStatusText(row.status) }}
+                </el-tag>
+                <el-tag
+                  v-if="Number(row.pendingFactorConfirmCount || 0) > 0"
+                  type="warning"
+                  size="small"
+                  style="margin-left: 6px"
+                >
+                  {{ row.pendingFactorConfirmCount }} 项系数待确认
                 </el-tag>
               </template>
             </el-table-column>
@@ -728,6 +799,66 @@ const rejectAdjustment = async (row: any) => {
   }
 }
 
+const toggleIngredientNetOrdering = async (row: InventoryOverviewItem, enabled: boolean) => {
+  try {
+    await inventoryApi.updateIngredientCalibration(row.id, { netOrderingEnabled: enabled })
+    row.netOrderingEnabled = enabled
+    ElMessage.success(enabled ? `「${row.name}」已开启净额下单` : `「${row.name}」已切回全量下单`)
+  } catch (error: any) {
+    ElMessage.error(error?.message || '更新净额下单开关失败')
+    await loadInventory()
+  }
+}
+
+const editConsumptionFactor = async (row: InventoryOverviewItem) => {
+  try {
+    const current = Number(row.consumptionFactor ?? 1).toFixed(2)
+    const { value } = await ElMessageBox.prompt(
+      `输入「${row.name}」的实耗系数（范围 0.20 ~ 3.00，例如去皮南瓜 1.20、熟重大米 0.40）。`,
+      '调整实耗系数',
+      {
+        inputValue: current,
+        inputValidator: (v: string) => {
+          const num = Number(v)
+          if (!Number.isFinite(num) || num < 0.2 || num > 3.0) {
+            return '请输入 0.20 至 3.00 之间的数字'
+          }
+          return true
+        }
+      }
+    )
+    const updated = await inventoryApi.updateIngredientCalibration(row.id, {
+      consumptionFactor: Number(value)
+    })
+    row.consumptionFactor = updated?.consumptionFactor ?? Number(value)
+    ElMessage.success(`「${row.name}」实耗系数已更新为 ×${Number(row.consumptionFactor).toFixed(2)}`)
+  } catch (error: any) {
+    if (error === 'cancel' || error?.message === 'cancel') return
+    ElMessage.error(error?.message || '更新实耗系数失败')
+  }
+}
+
+const confirmStocktakeFactor = async (
+  stocktake: InventoryStocktakeItem,
+  line: any,
+  action: 'APPLY' | 'DISMISS'
+) => {
+  try {
+    const title = action === 'APPLY' ? '采纳新实耗系数' : '忽略本次变动'
+    const message =
+      action === 'APPLY'
+        ? `确认将「${line.ingredientName}」实耗系数从 ×${Number(line.previousConsumptionFactor ?? 1).toFixed(2)} 校准为 ×${Number(line.suggestedConsumptionFactor ?? 1).toFixed(2)}？`
+        : `确认忽略「${line.ingredientName}」本次大幅变动并保持原系数？`
+    await ElMessageBox.confirm(message, title, { type: 'warning' })
+    await inventoryApi.confirmStocktakeLineFactor(stocktake.id, line.id, { action })
+    ElMessage.success(action === 'APPLY' ? '已采纳新实耗系数' : '已忽略本次变动')
+    await Promise.all([loadStocktakes(), loadInventory()])
+  } catch (error: any) {
+    if (error === 'cancel' || error?.message === 'cancel') return
+    ElMessage.error(error?.message || '操作失败')
+  }
+}
+
 const refreshActiveTab = async () => {
   if (activeTab.value === 'overview') {
     await loadInventory()
@@ -1162,5 +1293,37 @@ onMounted(async () => {
 .summary-cell strong {
   font-size: 22px;
   color: #1e3a2f;
+}
+.calibration-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.calibration-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.calibration-count {
+  font-size: 12px;
+  color: #7a8a80;
+}
+.calibration-bottom {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.factor-confirm-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.factor-confirm-actions {
+  display: flex;
+  gap: 6px;
+}
+.factor-net-hint {
+  font-size: 12px;
+  color: #1f6b3a;
 }
 </style>

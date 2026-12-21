@@ -10,10 +10,11 @@ import type { RecipeSnapshot } from '../recipe/types';
 import { PackagingUnitStatus } from './enums';
 
 export interface IngredientsUsageSnapshot {
-  // Key: ingredientId, Value: { required_g: number, actual_g: number }
+  // Key: ingredientId, Value: { required_g: 配方标准量, actual_g: 按实耗系数扣减量 }
   [ingredientId: string]: {
     required_g: number;
     actual_g: number;
+    consumption_factor?: number;
   };
 }
 

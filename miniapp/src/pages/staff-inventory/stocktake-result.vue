@@ -17,6 +17,77 @@
             ? '期初盘点：提交后全部按实称入账。'
             : '提交后：容差内的差异立即入账，超出的等管理员复核。' }}
         </text>
+        <text v-else-if="pendingFactorLines.length > 0 || calibratedFactorLines.length > 0" class="sub">
+          实耗系数：自动校准 {{ calibratedFactorLines.length }} 项
+          <text v-if="pendingFactorLines.length > 0"> · {{ pendingFactorLines.length }} 项大幅变动待确认</text>
+        </text>
+      </view>
+
+      <!-- 大幅变动的实耗系数提醒（超 ±30%）：盘点结果页提示老板确认 -->
+      <view v-if="mode === 'result' && pendingFactorLines.length > 0" class="factor-section warn">
+        <view class="factor-section-head">
+          <text class="factor-section-title">实耗系数大幅变动（超 ±30%），请确认</text>
+          <text class="factor-section-count">{{ pendingFactorLines.length }}</text>
+        </view>
+        <text class="factor-section-hint">
+          确认采纳后会同步用于后续扣料和采购计算；如怀疑本次盘点或入库漏记，可先忽略。
+        </text>
+
+        <view
+          v-for="line in pendingFactorLines"
+          :key="'pf-' + line.id"
+          class="factor-card"
+        >
+          <view class="factor-card-top">
+            <text class="factor-name">{{ line.ingredientName }}</text>
+            <text class="factor-change-pill">
+              ×{{ fmtFactor(line.previousConsumptionFactor) }} → ×{{ fmtFactor(line.suggestedConsumptionFactor) }}
+            </text>
+          </view>
+          <view class="factor-meta-line">
+            <text>周期配方用量 {{ fmt(line.periodRecipeUsageG) }}{{ line.stockUnitLabel }}</text>
+            <text>推算真实消耗 {{ fmt(line.periodActualUsageG) }}{{ line.stockUnitLabel }}</text>
+          </view>
+          <text v-if="line.factorChangeNote" class="factor-note">{{ line.factorChangeNote }}</text>
+          <view v-if="isAdmin" class="factor-actions">
+            <button
+              class="factor-btn dismiss"
+              :disabled="confirmingLineId === line.id"
+              @tap="handleConfirmFactor(line, 'DISMISS')"
+            >
+              忽略本次
+            </button>
+            <button
+              class="factor-btn apply"
+              :disabled="confirmingLineId === line.id"
+              @tap="handleConfirmFactor(line, 'APPLY')"
+            >
+              {{ confirmingLineId === line.id ? '处理中...' : `采纳 ×${fmtFactor(line.suggestedConsumptionFactor)}` }}
+            </button>
+          </view>
+          <text v-else class="factor-wait-admin">等管理员确认后生效</text>
+        </view>
+      </view>
+
+      <!-- 本次已自动校准/已确认生效的实耗系数摘要 -->
+      <view v-if="mode === 'result' && calibratedFactorLines.length > 0" class="factor-section ok">
+        <view class="factor-section-head">
+          <text class="factor-section-title">本次已校准实耗系数</text>
+          <text class="factor-section-count ok">{{ calibratedFactorLines.length }}</text>
+        </view>
+        <view
+          v-for="line in calibratedFactorLines"
+          :key="'cf-' + line.id"
+          class="factor-ok-row"
+        >
+          <view class="factor-ok-left">
+            <text class="factor-ok-name">{{ line.ingredientName }}</text>
+            <text v-if="line.netOrderingEnabled" class="factor-net-tag">净额下单已开</text>
+          </view>
+          <text class="factor-ok-val">
+            ×{{ fmtFactor(line.previousConsumptionFactor) }} → ×{{ fmtFactor(line.appliedConsumptionFactor) }}
+          </text>
+        </view>
       </view>
 
       <view v-for="group in groups" :key="group.key" class="group">
@@ -94,14 +165,17 @@
 import { computed, ref } from 'vue';
 import { onLoad } from '@dcloudio/uni-app';
 import {
+  confirmStocktakeLineFactor,
   getStocktake,
   previewStocktake,
   saveStocktakeLines,
   submitStocktake,
   type InventoryStocktakePortion,
 } from './api/inventory';
+import { getStoredUser } from '../../utils/account';
 
 type Line = {
+  id: string;
   ingredientId: string;
   ingredientName: string;
   stockUnitLabel: string;
@@ -110,17 +184,47 @@ type Line = {
   deltaG: number | null;
   isCounted: boolean;
   withinTolerance: boolean | null;
+  periodRecipeUsageG?: number | null;
+  periodActualUsageG?: number | null;
+  previousConsumptionFactor?: number | null;
+  observedConsumptionFactor?: number | null;
+  suggestedConsumptionFactor?: number | null;
+  appliedConsumptionFactor?: number | null;
+  factorChangeStatus?: string | null;
+  factorChangeNote?: string | null;
+  calibrationCount?: number | null;
+  netOrderingEnabled?: boolean;
   portions: InventoryStocktakePortion[];
 };
 
 const loading = ref(true);
 const submitting = ref(false);
+const confirmingLineId = ref('');
 const error = ref('');
 const mode = ref<'preview' | 'result'>('result');
 const isOpening = ref(false);
 const stocktakeId = ref('');
 const note = ref('');
 const lines = ref<Line[]>([]);
+const isAdmin = computed(() => getStoredUser()?.role === 'ADMIN');
+
+const pendingFactorLines = computed(() =>
+  lines.value.filter((line) => line.factorChangeStatus === 'PENDING_CONFIRM'),
+);
+
+const calibratedFactorLines = computed(() =>
+  lines.value.filter(
+    (line) =>
+      line.factorChangeStatus === 'AUTO_APPLIED' ||
+      line.factorChangeStatus === 'CONFIRMED',
+  ),
+);
+
+const fmtFactor = (value: number | null | undefined) => {
+  const num = Number(value ?? 1);
+  if (!Number.isFinite(num)) return '1.00';
+  return num.toFixed(2);
+};
 
 const countedCount = computed(() => lines.value.filter((line) => line.isCounted).length);
 const skippedCount = computed(() => lines.value.length - countedCount.value);
@@ -196,6 +300,7 @@ const load = async () => {
       const preview: any = await previewStocktake(stocktakeId.value, true);
       isOpening.value = preview.type === 'OPENING';
       lines.value = preview.lines.map((line: any) => ({
+        id: line.id || line.ingredientId,
         ingredientId: line.ingredientId,
         ingredientName: line.ingredientName,
         stockUnitLabel: line.stockUnitLabel,
@@ -209,6 +314,7 @@ const load = async () => {
     } else {
       const detail: any = await getStocktake(stocktakeId.value);
       lines.value = (detail.lines || []).map((line: any) => ({
+        id: line.id || line.ingredientId,
         ingredientId: line.ingredientId,
         ingredientName: line.ingredientName,
         stockUnitLabel: line.stockUnitLabel,
@@ -217,6 +323,16 @@ const load = async () => {
         deltaG: line.deltaG,
         isCounted: line.isCounted,
         withinTolerance: line.withinTolerance,
+        periodRecipeUsageG: line.periodRecipeUsageG ?? null,
+        periodActualUsageG: line.periodActualUsageG ?? null,
+        previousConsumptionFactor: line.previousConsumptionFactor ?? null,
+        observedConsumptionFactor: line.observedConsumptionFactor ?? null,
+        suggestedConsumptionFactor: line.suggestedConsumptionFactor ?? null,
+        appliedConsumptionFactor: line.appliedConsumptionFactor ?? null,
+        factorChangeStatus: line.factorChangeStatus ?? null,
+        factorChangeNote: line.factorChangeNote ?? null,
+        calibrationCount: line.calibrationCount ?? 0,
+        netOrderingEnabled: Boolean(line.netOrderingEnabled),
         portions: line.portions || [],
       }));
     }
@@ -287,20 +403,62 @@ const onSubmit = async () => {
   if (submitting.value) return;
   submitting.value = true;
   try {
-    const result = await submitStocktake(stocktakeId.value, note.value.trim() || undefined);
+    const result: any = await submitStocktake(stocktakeId.value, note.value.trim() || undefined);
+    const hasFactorUpdates =
+      Number(result?.pendingFactorConfirmCount || 0) > 0 ||
+      Number(result?.autoCalibratedCount || 0) > 0;
     uni.showToast({
       title:
         result.status === 'APPLIED'
           ? isOpening.value
             ? '期初已入账'
-            : '已自动入账'
+            : hasFactorUpdates
+              ? '已入账并更新系数'
+              : '已自动入账'
           : '已提交复核',
       icon: 'success',
     });
+    if (hasFactorUpdates) {
+      mode.value = 'result';
+      submitting.value = false;
+      await load();
+      return;
+    }
     setTimeout(backToRecords, 600);
   } catch (err: any) {
     uni.showToast({ title: err?.message || '提交失败', icon: 'none' });
     submitting.value = false;
+  }
+};
+
+const handleConfirmFactor = async (line: Line, action: 'APPLY' | 'DISMISS') => {
+  if (confirmingLineId.value) return;
+  const confirmed = await new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: action === 'APPLY' ? '采纳新实耗系数' : '忽略本次变动',
+      content:
+        action === 'APPLY'
+          ? `确认将「${line.ingredientName}」实耗系数校准为 ×${fmtFactor(line.suggestedConsumptionFactor)}？`
+          : `确认忽略「${line.ingredientName}」本次大幅变动并保持原系数？`,
+      confirmText: action === 'APPLY' ? '采纳' : '忽略',
+      success: (res) => resolve(Boolean(res.confirm)),
+      fail: () => resolve(false),
+    });
+  });
+  if (!confirmed) return;
+
+  confirmingLineId.value = line.id;
+  try {
+    await confirmStocktakeLineFactor(stocktakeId.value, line.id, { action });
+    uni.showToast({
+      title: action === 'APPLY' ? '已采纳新系数' : '已忽略本次变动',
+      icon: 'success',
+    });
+    await load();
+  } catch (err: any) {
+    uni.showToast({ title: err?.message || '操作失败', icon: 'none' });
+  } finally {
+    confirmingLineId.value = '';
   }
 };
 
@@ -476,5 +634,143 @@ const goRecords = () => {
 .btn.primary {
   background: #1e3a2f;
   color: #fbfcf7;
+}
+.factor-section {
+  margin-top: 22rpx;
+  padding: 20rpx;
+  border-radius: 20rpx;
+}
+.factor-section.warn {
+  background: #fff9ee;
+  border: 1rpx solid #eccb8d;
+}
+.factor-section.ok {
+  background: #f2f7f1;
+  border: 1rpx solid #d4e3d2;
+}
+.factor-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8rpx;
+}
+.factor-section-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+.factor-section-count {
+  padding: 2rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #7c4a12;
+  background: #f8e5c0;
+}
+.factor-section-count.ok {
+  color: #1f6b3a;
+  background: #dfeee1;
+}
+.factor-section-hint {
+  display: block;
+  margin-bottom: 14rpx;
+  font-size: 24rpx;
+  color: #6b4b22;
+  line-height: 1.5;
+}
+.factor-card {
+  padding: 16rpx 18rpx;
+  margin-top: 10rpx;
+  border-radius: 16rpx;
+  background: #ffffff;
+  border: 1rpx solid #f0dcba;
+}
+.factor-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+}
+.factor-name {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+.factor-change-pill {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #7c4a12;
+  background: #fdf1dc;
+}
+.factor-meta-line {
+  display: flex;
+  gap: 20rpx;
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: #4b5b51;
+}
+.factor-note {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 24rpx;
+  color: #7c4a12;
+}
+.factor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 14rpx;
+  margin-top: 14rpx;
+}
+.factor-btn {
+  margin: 0;
+  height: 60rpx;
+  line-height: 60rpx;
+  padding: 0 24rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+}
+.factor-btn.dismiss {
+  background: #f1f4ee;
+  color: #3c4b42;
+}
+.factor-btn.apply {
+  background: #1e3a2f;
+  color: #fbfcf7;
+}
+.factor-wait-admin {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #7c4a12;
+}
+.factor-ok-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10rpx 0;
+  border-top: 1rpx solid #e1ece0;
+}
+.factor-ok-left {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+.factor-ok-name {
+  font-size: 24rpx;
+  color: #1e3a2f;
+}
+.factor-net-tag {
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  color: #1f6b3a;
+  background: #dfeee1;
+}
+.factor-ok-val {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #1f6b3a;
 }
 </style>

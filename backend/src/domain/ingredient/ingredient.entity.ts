@@ -63,6 +63,14 @@ export class Ingredient {
     public readonly initialPricePerPurchaseUnit: number | null = null,
     /** 是否需要入库/记库存（false = 当日采买用不完即弃、无需入库） */
     public readonly inventoryTracked: boolean = true,
+    /** 实耗系数（默认 1.0；盘点校准后用于扣料与采购毛需求校准） */
+    public readonly consumptionFactor: number = 1,
+    /** 有效盘点校准次数（≥ 2 次后自动开启逐原料净额下单） */
+    public readonly calibrationCount: number = 0,
+    /** 是否开启逐原料净额下单（扣掉可用库存再买） */
+    public readonly netOrderingEnabled: boolean = false,
+    /** 最近一次盘点校准时间 */
+    public readonly lastCalibratedAt: Date | null = null,
   ) {
     this.validateInvariants();
   }

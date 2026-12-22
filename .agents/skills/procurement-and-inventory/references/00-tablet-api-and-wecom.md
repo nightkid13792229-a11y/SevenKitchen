@@ -14,7 +14,7 @@
 
 ### 设备与常用 App 包名
 
-- 平板：USB 直连 `vivo Pad5 Pro`（设备号见 `config.json` / `pad_ctl.py`，当前为 `400F4AF1XX00000`）。
+- 平板：USB 直连 `vivo Pad5 Pro`（设备号统一从 `~/.sevenkitchen-auto-buy/config.json` 的 `tablet.serial` 或 `pad_ctl.py` 读取，不硬编码进仓库）。
 - 商超当日达：山姆 `cn.samsclub.app`｜盒马 `com.wudaokou.hippo`｜沃尔玛 `cn.walmart.app`｜永辉 `cn.yonghui.hyd`
 - 线上备货与补剂：淘宝 `com.taobao.taobao`｜拼多多 `com.xunmeng.pinduoduo`｜iHerb `com.iherb.cn`
 - 收尾切回：米家 `com.xiaomi.smarthome`
@@ -58,8 +58,8 @@
 | :--- | :--- | :--- |
 | 库存总览与安全库存 | `GET /admin/inventory`、`GET /staff/inventory/overview`、`GET /staff/inventory/home` | 查现存量、安全库存、在途量、库存状态 |
 | 可补货原料状态 | `GET /staff/purchasing/stock-ingredients`（或 `/admin/purchasing/stock-ingredients`） | 查 `stockStatus`（`NEEDS_REPLENISHMENT` / `SUFFICIENT`） |
-| 库存流水 | `GET /staff/inventory/ledger` | 查入库/消耗/调整流水，用于动态安全库存复盘 |
-| 报损 / 退货扣减 / 手动调整 | `POST /staff/inventory/adjustments` | 记录盘盈/盘亏/报损/已入库退货扣减并写明原因 |
+| 库存流水 | `GET /staff/inventory/ledger?ingredientId=<id>&limit=200` | 单次上限 200 条；复盘消耗时**必须按单原料逐个查询**避免全局截断 |
+| 报损 / 领用 / 退货负向扣减 | `POST /staff/inventory/adjustments` | **仅支持负向扣减**（正数会自动取负），`category` 仅允许 `INTERNAL_USE` / `EXPIRED` / `DAMAGED` / `OTHER`；**正向盘盈必须走盘点 `stocktakes`** |
 | 内部领用 / 耗材批量出库 | `GET /staff/inventory/quick-use-catalog`、`POST /staff/inventory/internal-use/batch` | 厨房日常领用与非订单包材出库 |
 | 周期盘点 | `POST /staff/inventory/stocktakes` → `PATCH /staff/inventory/stocktakes/:id/lines` → `POST /staff/inventory/stocktakes/:id/submit` | 发起、录入实盘并提交 |
 | 更新原料与安全库存 | `PUT /admin/ingredients/:id` | 改安全库存、价格、名称、三开关等 |
@@ -82,7 +82,7 @@
 | :--- | :--- | :--- |
 | 查在途补货单 | `GET /staff/purchasing/replenishment?arrival=IN_TRANSIT&pageSize=50` | 拉全部在途包裹 |
 | 新建在途补货单（一包裹一单） | `POST /staff/purchasing/replenishment/drafts` → `POST /staff/purchasing/replenishment/drafts/:id/manual-import` → `PATCH /staff/purchasing/order-imports/:id` → `POST /staff/purchasing/order-imports/:id/lines` → `POST /staff/purchasing/replenishment/:id/save` | **全面支持 `FOOD` / `SUPPLEMENT` / `PACKAGING`**；`FOOD` 须绑定有效采购商品，单层补剂/包材可直接按采购单位或基准/展示单位入行 |
-| 修正实收（少发/破损） | `PATCH /staff/purchasing/replenishment/:id` | 拆箱数量不符时先改实收再入库 |
+| 修正实收（少发/破损） | `GET /staff/purchasing/replenishment/:id` → `PATCH /staff/purchasing/replenishment/:id` | 先查出明细 `itemId`，再传 `items: [{ itemId, quantity, unitPrice, unit? }]` 及运费/包装费/实付总额（不支持顶层备注字段）；修正后再入库 |
 | 确认拆箱入库 | `POST /staff/purchasing/replenishment/:id/arrive` | 仅在用户拆箱确认后调用 |
 | 撤销入库 / 作废在途单 | `POST /staff/purchasing/replenishment/:id/unarrive`、`POST /staff/purchasing/replenishment/:id/void` | 用于在途取消/拒收或刚入库整单退货 |
 
@@ -97,8 +97,12 @@
 
 ---
 
-## 4. 「七号厨房采购助手」微信汇报通道
+## 4. 「七号厨房采购助手」微信双向通道
 
-- 家用宽带出口 IP 动态轮换（直连企业微信会报 `errcode: 60020`），统一通过已入白名单的生产服务器 `1.14.3.2`（`~/.ssh/claude_deploy`）中继调用企业微信 `gettoken` + `message/send`。
-- 发送前按 `production-ssh` 规范校验 SSH；**配置与消息正文必须通过标准输入管道传给远端 `python3`**，严禁把密钥拼进命令行或回显输出。
+- **首选官方后端接口（已走生产服务器白名单出口）**：
+  - 推送文本：`POST /admin/purchasing-assistant/send`（传 `content`，可选 `touser`）；
+  - 本机心跳与拉取收件箱：`POST /admin/purchasing-assistant/worker/poll`（传 `workerId`、`hostName`）；
+  - 处理完回执与释放互斥锁：`POST /admin/purchasing-assistant/worker/messages/:id/complete`（传 `workerId`、`status`、`replySummary`、`sendWecomReply: true`）；
+  - 企业微信接收消息回调 URL：`https://api.sevenkitchen.cloud/api/v1/purchasing-assistant/wecom/callback`（后端使用 `WECOM_PURCHASING_*` 环境变量验签解密）。
+- **兜底 SSH 中继**：若后端尚未配齐 `WECOM_PURCHASING_*` 环境变量，可回退经 `1.14.3.2`（`~/.ssh/claude_deploy`）标准输入管道调用企业微信 `gettoken` + `message/send`；严禁把密钥拼进命令行或回显输出。
 - 汇报文案遵守非技术业务语言规范：讲清结论、金额、包裹/原料名和需要用户拍板或操作的动作，不堆接口名和代码字段。

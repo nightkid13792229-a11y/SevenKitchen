@@ -6818,3 +6818,42 @@ model ShippingAssistantWorkerHeartbeat {
 
   @@map("shipping_assistant_worker_heartbeat")
 }
+
+/// 企业微信「七号厨房采购助手」接收消息收件箱（2026-12-22）
+model PurchasingAssistantInboxMessage {
+  id             String    @id @default(uuid()) @map("id")
+  wecomMsgId     String    @unique @map("wecom_msg_id") @db.VarChar(128)
+  fromUserId     String    @map("from_user_id") @db.VarChar(128)
+  msgType        String    @default("text") @map("msg_type") @db.VarChar(32)
+  content        String    @map("content")
+  rawXml         String?   @map("raw_xml")
+  dailyDateKey   String    @map("daily_date_key") @db.VarChar(10)
+  status         String    @default("PENDING") @map("status") @db.VarChar(24)
+  conversationId String?   @map("conversation_id") @db.VarChar(128)
+  replySummary   String?   @map("reply_summary")
+  errorMessage   String?   @map("error_message")
+  receivedAt     DateTime  @default(now()) @map("received_at")
+  expiresAt      DateTime  @map("expires_at")
+  handledAt      DateTime? @map("handled_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, receivedAt])
+  @@index([dailyDateKey, status])
+  @@map("purchasing_assistant_inbox_message")
+}
+
+/// 本机采购助手在线心跳与跨消息执行互斥锁（2026-12-22）
+model PurchasingAssistantWorkerHeartbeat {
+  id                  String    @id @default("singleton") @map("id") @db.VarChar(32)
+  workerId            String?   @map("worker_id") @db.VarChar(128)
+  hostName            String?   @map("host_name") @db.VarChar(128)
+  lastSeenAt          DateTime  @default(now()) @map("last_seen_at")
+  activeLockHolder    String?   @map("active_lock_holder") @db.VarChar(128)
+  activeLockMessageId String?   @map("active_lock_message_id") @db.VarChar(64)
+  activeLockUntil     DateTime? @map("active_lock_until")
+  activeRunReason     String?   @map("active_run_reason") @db.VarChar(200)
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  @@map("purchasing_assistant_worker_heartbeat")
+}

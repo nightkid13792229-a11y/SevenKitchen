@@ -42,7 +42,8 @@ description: >-
 
 ## 3. 自动化节拍与留档位置
 
-- **每日 08:00**（`daily-fresh-procurement-0800`）：经轻量脚本预检当日生产日采需求；无单静默跳过、零额度消耗；有单自动唤醒执行手册 `02`。
-- **每日 09:30**（`daily-stock-logistics-patrol`）：执行手册 `01` + `05`，巡检全部在途单与安全库存红/黄灯、核查平板快递节点、写入留档并推送「七号厨房采购助手」。
-- **每月 1 日与 15 日 10:00**（`biweekly-dynamic-safety-stock-review`）：执行手册 `01` 动态安全库存复盘，输出调高/调低建议表供用户确认。
+- **每日 08:00**（`daily-fresh-procurement-0800`）：经轻量脚本预检当日生产日采需求（自动排除今日已建单/已完成，无单静默跳过、零额度消耗；有单唤醒执行手册 `02`）。
+- **每日 09:30**（`daily-stock-logistics-patrol`）：经轻量脚本预检在途包裹与安全库存红/黄灯；平稳期（零在途且零预警）直接由脚本写留档并发 3 行平安报、零模型消耗；有在途或预警则唤醒执行手册 `01` + `05`。
+- **每月 1 日与 15 日 10:00**（`biweekly-dynamic-safety-stock-review`）：执行手册 `01` 动态安全库存复盘（按单个原料逐一拉取流水，防 200 条截断），输出调高/调低建议表供用户确认。
+- **每分钟轻量监听**（`purchasing-wecom-inbox-listener`）：监听企业微信「七号厨房采购助手」安全收件箱并上报电脑在线心跳；无新消息零额度消耗，有老板消息自动送入当日采购会话按路由表处理并回复微信。
 - **巡检与复盘留档目录**：`/Users/zhaochen/.sevenkitchen-auto-buy/patrol_logs/`；**经验记忆库**：`/Users/zhaochen/.sevenkitchen-auto-buy/memory.json`。

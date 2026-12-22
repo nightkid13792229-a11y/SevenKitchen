@@ -7,7 +7,7 @@
 ## 1. 在途物流巡检（每日 09:30 自动执行 / 随时按指令查件）
 
 1. 调用 `GET /staff/purchasing/replenishment?arrival=IN_TRANSIT&pageSize=50` 拉取生产后台全部在途补货单（渠道、单号、商品明细、实付金额、预计送达日期）。
-2. 当存在在途单且 USB 平板（`400F4AF1XX00000`）已连接时，使用 `/Users/zhaochen/.sevenkitchen-auto-buy/venv/bin/python` + `uiautomator2` 检查对应平台 App（淘宝 `com.taobao.taobao`、拼多多 `com.xunmeng.pinduoduo`、iHerb `com.iherb.cn`）最新物流节点：
+2. 当存在在途单且 USB 平板（设备号从 `~/.sevenkitchen-auto-buy/config.json` 读取）已连接时，使用 `/Users/zhaochen/.sevenkitchen-auto-buy/venv/bin/python` + `uiautomator2` 检查对应平台 App（淘宝 `com.taobao.taobao`、拼多多 `com.xunmeng.pinduoduo`、iHerb `com.iherb.cn`）最新物流节点：
    - 重点提取：**运输中最新节点**、**已到驿站/快递柜（必提完整取件码与站点名）**、**已签收待拆箱验货**、以及**物流异常/滞留/清关拦截**；
    - 如拼多多提示被其他设备顶下线，可直接点页面上的「登录」恢复；
    - **严禁点击确认收货或自动入库**；查完立即切回米家监控画面（`com.xiaomi.smarthome`）；
@@ -27,7 +27,7 @@
    - 回查该原料最新库存余额与状态，并确认剩余在途单数准确；
    - 若该包裹属于之前计划的「新补剂到货后切换主力」（如新维 E 到货），顺带提醒用户是否安排旧款耗尽与食谱切换。
 2. **拆箱发现少发 / 部分破损 / 称重差异**：
-   - 先核清实际完好可入库数量，调用 `PATCH /staff/purchasing/replenishment/:id` 修正实收数量与金额（保留差异备注）；
+   - 先调 `GET /staff/purchasing/replenishment/:id` 获取各商品明细的 `itemId`，再调 `PATCH /staff/purchasing/replenishment/:id` 传入修改后的 `items: [{ itemId, quantity, unitPrice, unit? }]` 与实付金额 `paidAmount`（该接口不接收顶层备注字段，差异原因记录在汇报和留档中）；
    - 再调用 `POST /staff/purchasing/replenishment/:id/arrive` 仅将完好部分入库；
    - 转入下方「场景 3」跟进退款或补发。
 
@@ -41,7 +41,7 @@
 | :--- | :--- | :--- | :--- |
 | **场景 1：商超称重退差 / 单品缺货退款** | 平板核对商超订单退款详情与最终实付净额 | 按手册 `02` 订单识别自动扣减行级退差，报销单填清 `weightRefundAmount`，确保净额一致 | 若缺货影响当日/次日生产，提示立即补买 |
 | **场景 2：快递在途取消 / 拒收 / 卖家缺货退款** | 平板核实订单已取消或退款状态（截图/金额留底） | 调用 `POST /staff/purchasing/replenishment/:id/void` **作废该笔在途补货单**，释放虚高的在途数量 | 立刻复查安全库存，如触发红灯立即按手册 `03` 切替代店铺/渠道补采 |
-| **场景 3：拆箱少发 / 部分破损（部分退款或补发）** | 核清实际完好数量、破损/短缺数、以及走「部分退款」还是「卖家补发」 | ① 先 `PATCH /staff/purchasing/replenishment/:id` 改为实际完好数，再调 `/arrive` 入库；<br>② 若卖家补发且有新单号，可为补发包裹单建一条在途补货单跟踪 | 入库后复核安全库存，如仍低于安全线则提醒补采 |
+| **场景 3：拆箱少发 / 部分破损（部分退款或补发）** | 核清实际完好数量、破损/短缺数、以及走「部分退款」还是「卖家补发」 | ① 先 `GET /staff/purchasing/replenishment/:id` 取 `itemId`，再 `PATCH /staff/purchasing/replenishment/:id` 按 `items` 数组改为实际完好数与实付额，随后调 `/arrive` 入库；<br>② 若卖家补发且有新单号，可为补发包裹单建一条在途补货单跟踪 | 入库后复核安全库存，如仍低于安全线则提醒补采 |
 | **场景 4：已入库后发现变质 / 效期不符 / 退货** | 核清实际退回或报废数量、是否已部分消耗、以及售后退款金额 | ① 若该笔**整单刚入库且未消耗**：先调 `POST /staff/purchasing/replenishment/:id/unarrive` 撤销入库，再调 `/void` 作废；<br>② 若**已部分消耗或仅退其中部分**：走手册 `01` 的 `POST /staff/inventory/adjustments` 记负向扣减（注明「退货扣减」或「质量报损」及单号） | 扣减后立刻核对是否触发安全库存红灯，必要时启动手册 `03` 补采 |
 
 ### 退换货收尾汇报要求

@@ -28,7 +28,10 @@
 
 ### 双周动态安全库存复盘（每月 1 日、15 日 10:00 自动执行）
 
-1. 读取过去 14～30 天的库存消耗流水（`GET /staff/inventory/ledger`）、近期已到货补货单的实际「下单日 → 签收/入库日」物流天数，以及 `~/.sevenkitchen-auto-buy/patrol_logs/` 历史记录。
+1. **防 200 条截断的数据拉取方式**：
+   - 先调 `GET /admin/inventory` 筛出所有 `inventoryTracked = true` 且 `safetyStock > 0` 的常备原料/补剂/包材；
+   - **逐个原料**调用 `GET /staff/inventory/ledger?ingredientId=<id>&limit=200` 拉取该原料近 14～30 天的真实消耗流水（绝不只查一次全局流水，防止 200 条上限截断早期记录）；
+   - 调用 `GET /staff/purchasing/replenishment?arrival=ARRIVED&pageSize=50` 拉取近期已到货补货单，结合 `orderPlacedAt` / `createdAt` 与 `arrivedAt` 计算真实物流天数，并参考 `~/.sevenkitchen-auto-buy/patrol_logs/` 历史记录。
 2. 对每一项安全库存 > 0 的常备原料/补剂/包材计算：
    - **近 14 天日均消耗量**（剔除单次盘点/报损异常干扰）；
    - **近 30 天实际平均到货天数**（对比原预估天数是否拉长或渠道曾断货）；
@@ -48,8 +51,8 @@
    - 查目录 `GET /staff/inventory/quick-use-catalog` → 提交 `POST /staff/inventory/internal-use/batch`；
    - 提交后回查余额，若触及安全库存红灯，顺手提示是否进入手册 `03` 补货。
 2. **原料变质 / 破损报损 / 已入库退货扣减**：
-   - 先向用户确认原料名、扣减数量、单位与具体原因（如「解冻发现变质报损」「效期不符退回卖家」）；
-   - 调用 `POST /staff/inventory/adjustments` 记负向调整并填清备注；
+   - 先向用户确认原料名、扣减数量、单位与分类（`INTERNAL_USE` 内部领用 / `EXPIRED` 过期报废 / `DAMAGED` 破损污染 / `OTHER` 其他，如「效期不符退回卖家」）；
+   - 调用 `POST /staff/inventory/adjustments` 记负向扣减（该接口**仅支持负向扣减**；若需**正向盘盈加库存**，必须走下方周期盘点 `stocktakes`）；
    - 扣减后立刻复核 `stockStatus`，如跌破安全线同步提醒补采。
 
 ---

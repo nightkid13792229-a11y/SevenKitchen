@@ -261,9 +261,315 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       expect(lineUpdates[0].data.factorChangeStatus).toBe('CONFIRMED');
       expect(lineUpdates[0].data.appliedConsumptionFactor).toBe(0.4);
     });
+
+    it('rolls back netOrderingEnabled (2->1) and dismisses PENDING_CONFIRM lines when stocktake is rejected', async () => {
+      const ingredientUpdates: any[] = [];
+      const lineUpdates: any[] = [];
+      const lineUpdateManyCalls: any[] = [];
+
+      const prisma: any = {
+        inventoryStocktake: {
+          findUnique: jest.fn(async () => ({
+            id: 'st-rej',
+            status: 'SUBMITTED',
+            type: 'ROUTINE',
+            createdAt: new Date(),
+          })),
+        },
+        $transaction: jest.fn(async (cb: any) =>
+          cb({
+            inventoryStocktake: {
+              updateMany: jest.fn(async () => ({ count: 1 })),
+            },
+            inventoryLedgerEntry: {
+              findMany: jest.fn(async () => []),
+              createMany: jest.fn(async () => ({ count: 0 })),
+            },
+            inventoryStocktakeLine: {
+              findMany: jest.fn(async () => [
+                {
+                  id: 'line-auto',
+                  ingredientId: 'ing-pumpkin',
+                  previousConsumptionFactor: 1.0,
+                },
+              ]),
+              update: jest.fn(async ({ where, data }: any) => {
+                lineUpdates.push({ id: where.id, data });
+                return data;
+              }),
+              updateMany: jest.fn(async (args: any) => {
+                lineUpdateManyCalls.push(args);
+                return { count: 1 };
+              }),
+            },
+            ingredient: {
+              findUnique: jest.fn(async () => ({
+                calibrationCount: 2,
+                netOrderingEnabled: true,
+              })),
+              update: jest.fn(async ({ where, data }: any) => {
+                ingredientUpdates.push({ id: where.id, data });
+                return data;
+              }),
+            },
+          }),
+        ),
+      };
+
+      const service = new InventoryService({} as any, {} as any, prisma);
+      jest
+        .spyOn(service as any, 'getStocktakeById')
+        .mockResolvedValue({ id: 'st-rej', status: 'REJECTED', lines: [] });
+
+      await service.reviewStocktake(
+        'st-rej',
+        { approve: false, note: '现场漏称整箱冻肉' },
+        'admin-1',
+      );
+
+      expect(ingredientUpdates).toHaveLength(1);
+      expect(ingredientUpdates[0].data.consumptionFactor).toBe(1);
+      expect(ingredientUpdates[0].data.calibrationCount).toBe(1);
+      expect(ingredientUpdates[0].data.netOrderingEnabled).toBe(false);
+      expect(lineUpdateManyCalls).toHaveLength(1);
+      expect(lineUpdateManyCalls[0].where).toEqual({
+        stocktakeId: 'st-rej',
+        factorChangeStatus: 'PENDING_CONFIRM',
+      });
+      expect(lineUpdateManyCalls[0].data.factorChangeStatus).toBe('DISMISSED');
+    });
+
+    it('rejects confirmStocktakeLineFactor when parent stocktake is REJECTED', async () => {
+      const prisma: any = {
+        inventoryStocktakeLine: {
+          findFirst: jest.fn(async () => ({
+            id: 'line-rice',
+            stocktakeId: 'st-rej',
+            ingredientId: 'ing-rice',
+            factorChangeStatus: 'PENDING_CONFIRM',
+            suggestedConsumptionFactor: 0.4,
+            stocktake: { status: 'REJECTED' },
+            ingredient: {
+              id: 'ing-rice',
+              name: '大米',
+              consumptionFactor: 1.0,
+              calibrationCount: 1,
+              netOrderingEnabled: false,
+            },
+          })),
+        },
+      };
+
+      const service = new InventoryService({} as any, {} as any, prisma);
+      await expect(
+        service.confirmStocktakeLineFactor('st-rej', 'line-rice', {
+          action: 'APPLY',
+        }),
+      ).rejects.toThrow('已驳回或尚未提交');
+    });
+
+    it('blocks starting a new stocktake while a SUBMITTED stocktake is still awaiting review', async () => {
+      const prisma: any = {
+        inventoryStocktake: {
+          findFirst: jest
+            .fn()
+            .mockResolvedValueOnce(null) // no DRAFT
+            .mockResolvedValueOnce({
+              id: 'st-pending',
+              createdAt: new Date(),
+            }), // has SUBMITTED
+        },
+      };
+
+      const service = new InventoryService({} as any, {} as any, prisma);
+      await expect(
+        service.startStocktake({ userId: 'staff-1', type: 'ROUTINE' }),
+      ).rejects.toThrow('尚待管理员复核');
+    });
+
+    it('skips factor calibration when the latest prior counted stocktake is still SUBMITTED', async () => {
+      const updatedLines: any[] = [];
+      const ingredientUpdates: any[] = [];
+      const prevTime = new Date('2026-12-10T08:00:00Z');
+      const countTime = new Date('2026-12-20T08:00:00Z');
+
+      const prisma: any = {
+        inventoryStocktake: {
+          findUnique: jest.fn(async () => ({
+            id: 'st-3',
+            status: 'DRAFT',
+            createdBy: 'admin-1',
+            type: 'ROUTINE',
+          })),
+        },
+        inventoryStocktakeLine: {
+          findMany: jest.fn(async () => [
+            {
+              id: 'line-pumpkin',
+              stocktakeId: 'st-3',
+              ingredientId: 'ing-pumpkin',
+              procurementSkuId: null,
+              expectedQuantityG: 1000,
+              countedQuantityG: 980,
+              countedAt: countTime,
+              ingredient: {
+                type: 'FOOD',
+                baseUnit: 'G',
+                inventoryTracked: true,
+                consumptionFactor: 1.0,
+                calibrationCount: 1,
+                netOrderingEnabled: false,
+              },
+            },
+          ]),
+        },
+        $transaction: jest.fn(async (cb: any) =>
+          cb({
+            inventoryStocktake: {
+              updateMany: jest.fn(async () => ({ count: 1 })),
+            },
+            inventoryStocktakeLine: {
+              update: jest.fn(async ({ where, data }: any) => {
+                updatedLines.push({ id: where.id, data });
+                return data;
+              }),
+              findFirst: jest.fn(async () => ({
+                id: 'line-prev-submitted',
+                countedAt: prevTime,
+                stocktake: {
+                  status: 'SUBMITTED',
+                  appliedAt: null,
+                  createdAt: prevTime,
+                },
+              })),
+            },
+            inventoryLedgerEntry: {
+              createMany: jest.fn(async () => ({ count: 1 })),
+              findMany: jest.fn(async () => []),
+            },
+            packagingUnit: {
+              findMany: jest.fn(async () => []),
+            },
+            ingredient: {
+              update: jest.fn(async (args: any) => {
+                ingredientUpdates.push(args);
+                return args;
+              }),
+            },
+          }),
+        ),
+      };
+
+      const service = new InventoryService({} as any, {} as any, prisma);
+      jest
+        .spyOn(service as any, 'getStocktakeById')
+        .mockResolvedValue({ id: 'st-3', lines: [] });
+
+      await service.submitStocktake('st-3', 'admin-1');
+
+      expect(ingredientUpdates).toHaveLength(0);
+      expect(
+        updatedLines.some(
+          (item) => item.data.factorChangeStatus === 'SKIPPED_INVALID',
+        ),
+      ).toBe(true);
+    });
   });
 
   describe('PurchasingService per-ingredient net ordering & factor scaling', () => {
+    it('applies consumptionFactor and current price symmetrically when removing orders from a purchase list', async () => {
+      const savedLists: any[] = [];
+      const purchaseList: any = {
+        id: 'pl-1',
+        status: 'PENDING',
+        targetDate: new Date('2026-12-22T00:00:00Z'),
+        sourceOrderIds: ['order-1', 'order-2'],
+        itemCount: 1,
+        totalEstimatedCost: 48,
+        items: [
+          {
+            ingredientId: 'ing-pumpkin',
+            ingredientName: '南瓜',
+            procurementSkuId: undefined,
+            quantityNeeded: 2.4, // 2 orders * 1kg * 1.2 factor
+            estimatedCost: 48, // 2.4kg * 20元/kg
+          },
+        ],
+      };
+
+      const orderRepo: any = {
+        findById: jest.fn(async (id: string) => ({
+          id,
+          status: 'PAID',
+          items: [],
+          pricingBreakdownSnapshot: {
+            ingredientDetails: [
+              {
+                ingredientId: 'ing-pumpkin',
+                name: '南瓜',
+                type: 'FOOD',
+                amount: 1.0, // kg
+                cost: 20,
+              },
+            ],
+          },
+        })),
+      };
+      const ingredientRepo: any = {
+        findByIds: jest.fn(async () => [
+          {
+            id: 'ing-pumpkin',
+            name: '南瓜',
+            type: 'FOOD',
+            baseUnit: 'G',
+            inventoryTracked: true,
+            consumptionFactor: 1.2,
+            getUnitCost: () => 0.02, // 20 元/kg
+          },
+        ]),
+      };
+      const purchaseListRepo: any = {
+        findById: jest.fn(async () => purchaseList),
+        save: jest.fn(async (pl: any) => {
+          savedLists.push(pl);
+          return pl;
+        }),
+      };
+      const inventoryService: any = {
+        releaseAllocationsForPurchaseList: jest.fn(async () => undefined),
+      };
+
+      const purchasingService = new PurchasingService(
+        orderRepo,
+        {} as any,
+        ingredientRepo,
+        {} as any,
+        inventoryService,
+        {} as any,
+        purchaseListRepo,
+        {} as any,
+        {} as any,
+        {} as any,
+      );
+      jest
+        .spyOn(purchasingService as any, 'calculatePurchaseRequirementsFromOrders')
+        .mockResolvedValue([]);
+      jest
+        .spyOn(purchasingService as any, 'createInventoryAllocationForRequirements')
+        .mockResolvedValue(undefined);
+
+      const res = await purchasingService.removeOrdersFromPurchaseList(
+        'pl-1',
+        ['order-1'],
+        'admin-1',
+      );
+
+      expect(res.affectedItems).toHaveLength(1);
+      expect(res.affectedItems[0].oldQuantity).toBeCloseTo(2.4, 3);
+      expect(res.affectedItems[0].newQuantity).toBeCloseTo(1.2, 3);
+      expect(purchaseList.items[0].estimatedCost).toBeCloseTo(24, 2);
+      expect(savedLists).toHaveLength(1);
+    });
     it('deducts inventory for calibrated ingredient with netOrderingEnabled=true while keeping uncalibrated ingredient gross', async () => {
       const prisma: any = {
         globalConfig: {

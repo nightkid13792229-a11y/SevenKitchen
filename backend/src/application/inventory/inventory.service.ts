@@ -32,6 +32,7 @@ import type { ProductionBatchRepository } from '../../domain/production/producti
 import { assertRejectNote, canEdit, isWithinTolerance } from './stocktake-rules';
 import {
   evaluateConsumptionFactorCalibration,
+  NET_ORDERING_CALIBRATION_THRESHOLD,
   normalizeConsumptionFactor,
   shouldEnableNetOrderingAfterCalibration,
   type FactorChangeStatus,
@@ -125,6 +126,8 @@ export interface QuickUseCatalogItemDto {
 export interface QuickUseCatalogDto {
   items: QuickUseCatalogItemDto[];
   todayRecords: InventoryAdjustmentDto[];
+  /** 标记为无需入库（inventoryTracked = false）的原料 ID，供完工页过滤饮用水等不跟踪库存的食材 */
+  untrackedIngredientIds: string[];
 }
 
 export interface InventoryAdjustmentDto {
@@ -1373,7 +1376,7 @@ export class InventoryService {
         8 * 60 * 60 * 1000,
     );
 
-    const [ingredients, balanceGroups, recentUseGroups, todayRows] =
+    const [ingredients, untrackedRows, balanceGroups, recentUseGroups, todayRows] =
       await Promise.all([
         this.prisma.ingredient.findMany({
           where: { inventoryTracked: true },
@@ -1389,6 +1392,10 @@ export class InventoryService {
             supplementRetailEnabled: true,
           },
           orderBy: [{ type: 'asc' }, { name: 'asc' }],
+        }),
+        this.prisma.ingredient.findMany({
+          where: { inventoryTracked: false },
+          select: { id: true },
         }),
         this.prisma.inventoryLedgerEntry.groupBy({
           by: ['ingredientId'],
@@ -1469,6 +1476,7 @@ export class InventoryService {
     return {
       items,
       todayRecords: todayRows.map((row: any) => this.mapAdjustmentRow(row)),
+      untrackedIngredientIds: untrackedRows.map((row: any) => row.id),
     };
   }
 
@@ -2057,6 +2065,16 @@ export class InventoryService {
       }
       throw new ConflictException(
         `已有未完成的盘点（${existing.createdBy ?? '未知'} / ${existing.createdAt.toLocaleString('zh-CN')}）`,
+      );
+    }
+
+    const pendingReview = await this.prisma.inventoryStocktake.findFirst({
+      where: { status: 'SUBMITTED' as any },
+      select: { id: true, createdAt: true },
+    });
+    if (pendingReview) {
+      throw new ConflictException(
+        '上一张盘点单尚待管理员复核，请先在「盘点记录」中通过或驳回后再开始新盘点',
       );
     }
 
@@ -2901,18 +2919,29 @@ export class InventoryService {
           stocktakeId: { not: params.stocktakeId },
           countedQuantityG: { not: null },
           stocktake: {
-            status: 'APPLIED' as any,
+            status: { in: ['APPLIED', 'SUBMITTED'] as any },
           },
         },
         include: {
           stocktake: {
-            select: { appliedAt: true, createdAt: true },
+            select: { status: true, appliedAt: true, createdAt: true },
           },
         },
-        orderBy: [{ countedAt: 'desc' }, { stocktake: { appliedAt: 'desc' } }],
+        orderBy: [{ countedAt: 'desc' }, { stocktake: { createdAt: 'desc' } }],
       });
 
       if (!prevLine) {
+        continue;
+      }
+
+      if (prevLine.stocktake?.status === 'SUBMITTED') {
+        await tx.inventoryStocktakeLine.update({
+          where: { id: item.lineId },
+          data: {
+            factorChangeStatus: 'SKIPPED_INVALID',
+            factorChangeNote: '存在待复核的旧盘点单，暂跳过实耗系数自动校准',
+          },
+        });
         continue;
       }
 
@@ -3050,10 +3079,14 @@ export class InventoryService {
     for (const line of calibratedLines) {
       const ing = await tx.ingredient.findUnique({
         where: { id: line.ingredientId },
-        select: { calibrationCount: true },
+        select: { calibrationCount: true, netOrderingEnabled: true },
       });
       if (ing) {
-        const nextCount = Math.max(Number(ing.calibrationCount ?? 0) - 1, 0);
+        const prevCount = Number(ing.calibrationCount ?? 0);
+        const nextCount = Math.max(prevCount - 1, 0);
+        const shouldRevertNetOrdering =
+          prevCount >= NET_ORDERING_CALIBRATION_THRESHOLD &&
+          nextCount < NET_ORDERING_CALIBRATION_THRESHOLD;
         await tx.ingredient.update({
           where: { id: line.ingredientId },
           data: {
@@ -3061,6 +3094,7 @@ export class InventoryService {
               line.previousConsumptionFactor ?? 1,
             ),
             calibrationCount: nextCount,
+            ...(shouldRevertNetOrdering ? { netOrderingEnabled: false } : {}),
           },
         });
       }
@@ -3070,6 +3104,20 @@ export class InventoryService {
           appliedConsumptionFactor: null,
           factorChangeStatus: 'DISMISSED',
           factorChangeNote: '盘点单已驳回，已回滚本次实耗系数校准',
+        },
+      });
+    }
+
+    // 同步作废该盘点单下尚未确认的 PENDING_CONFIRM 建议，防止驳回后仍可误点采纳
+    if (typeof tx?.inventoryStocktakeLine?.updateMany === 'function') {
+      await tx.inventoryStocktakeLine.updateMany({
+        where: {
+          stocktakeId,
+          factorChangeStatus: 'PENDING_CONFIRM',
+        },
+        data: {
+          factorChangeStatus: 'DISMISSED',
+          factorChangeNote: '盘点单已驳回，本次实耗系数建议已作废',
         },
       });
     }
@@ -3086,6 +3134,9 @@ export class InventoryService {
     const line = await this.prisma.inventoryStocktakeLine.findFirst({
       where: { id: lineId, stocktakeId },
       include: {
+        stocktake: {
+          select: { status: true },
+        },
         ingredient: {
           select: {
             id: true,
@@ -3099,6 +3150,10 @@ export class InventoryService {
     });
     if (!line) {
       throw new NotFoundException('找不到对应的盘点明细行');
+    }
+    const parentStatus = (line as any).stocktake?.status;
+    if (parentStatus === 'REJECTED' || parentStatus === 'DRAFT') {
+      throw new ConflictException('该盘点单已驳回或尚未提交，无法确认实耗系数');
     }
     if ((line as any).factorChangeStatus !== 'PENDING_CONFIRM') {
       throw new ConflictException('该原料当前不在待确认系数状态');

@@ -722,6 +722,7 @@ const selfUseOpen = ref(false);
 const selfUseAmounts = ref<Record<string, string>>({});
 const extraSelfUseIds = ref<string[]>([]);
 const selfUseCatalog = ref<QuickUseCatalogItem[]>([]);
+const untrackedIngredientIds = ref<string[]>([]);
 const selfUseCatalogLoading = ref(false);
 const selfUseCatalogLoaded = ref(false);
 const selfUsePickerOpen = ref(false);
@@ -751,7 +752,11 @@ const catalogById = computed(() => {
   return map;
 });
 
-// 本锅食材（只列本锅 FOOD 类，单位跟随库存原料单位）
+const untrackedIngredientIdSet = computed(
+  () => new Set(untrackedIngredientIds.value),
+);
+
+// 本锅食材（只列本锅跟踪库存的 FOOD 类，过滤饮用水等无需入库原料，单位跟随库存原料单位）
 const potSelfUseItems = computed(() => {
   const items = taskDetail.value?.recipeSnapshot?.items || [];
   const seen = new Set<string>();
@@ -765,6 +770,7 @@ const potSelfUseItems = computed(() => {
   for (const raw of items) {
     const id = String(raw.ingredient_id || raw.ingredientId || '').trim();
     if (!id || seen.has(id)) continue;
+    if (untrackedIngredientIdSet.value.has(id)) continue;
     const rawType = String(raw.ingredient_type || raw.type || '').toUpperCase();
     if (rawType && rawType !== 'FOOD') continue;
     seen.add(id);
@@ -841,6 +847,9 @@ const ensureSelfUseCatalog = async () => {
   try {
     const data = await getQuickUseCatalog();
     selfUseCatalog.value = data.items || [];
+    untrackedIngredientIds.value = Array.isArray(data.untrackedIngredientIds)
+      ? data.untrackedIngredientIds
+      : [];
     selfUseCatalogLoaded.value = true;
   } catch (error) {
     console.error('[StaffProduction] Failed to load quick use catalog:', error);
@@ -1283,9 +1292,12 @@ onMounted(async () => {
 });
 
 // 加载任务详情
-async function loadTaskDetail() {
-  loading.value = true;
-  loadError.value = '';
+async function loadTaskDetail(options?: { preserveOnError?: boolean }) {
+  const preserveOnError = Boolean(options?.preserveOnError && taskDetail.value);
+  if (!preserveOnError) {
+    loading.value = true;
+    loadError.value = '';
+  }
   try {
     const res = await getPackagingUnits({
       status: undefined,
@@ -1298,8 +1310,10 @@ async function loadTaskDetail() {
 
     const task = res.data.list.find((t: any) => t.id === taskId.value);
     if (!task) {
-      taskDetail.value = null;
-      loadError.value = '任务不存在或已被删除';
+      if (!preserveOnError) {
+        taskDetail.value = null;
+        loadError.value = '任务不存在或已被删除';
+      }
       return;
     }
 
@@ -1313,15 +1327,21 @@ async function loadTaskDetail() {
         Math.max(1, Math.round(Number(task.totalProductionG || 4000) / specG));
       actualBagsInput.value = String(planned);
     }
-    if (task.status === 'COMPLETED') {
+    if (task.status === 'IN_PROGRESS') {
+      void ensureSelfUseCatalog();
+    } else if (task.status === 'COMPLETED') {
       await loadRecordedSelfUse();
     }
   } catch (error: any) {
     console.error('Failed to load task detail:', error);
-    taskDetail.value = null;
-    loadError.value = error.message || '加载失败，请重试';
+    if (!preserveOnError) {
+      taskDetail.value = null;
+      loadError.value = error.message || '加载失败，请重试';
+    }
   } finally {
-    loading.value = false;
+    if (!preserveOnError) {
+      loading.value = false;
+    }
   }
 }
 
@@ -1344,6 +1364,7 @@ const startProduction = () => {
         if (result.code === 0) {
           // 就地切状态，避免再走「最近 100 条」回查把老任务查丢。
           taskDetail.value.status = 'IN_PROGRESS';
+          void ensureSelfUseCatalog();
           uni.showToast({ title: '已开始制作', icon: 'success' });
         } else {
           uni.showToast({ title: result.message || '操作失败', icon: 'none' });
@@ -1653,6 +1674,10 @@ const completeTask = async () => {
           taskId.value,
           buildCompletionPayload()
         );
+        // 立刻切到本地已完成状态：即便随后顺手自用或刷新因断网失败，重试卡片也能稳定留在屏幕上
+        if (taskDetail.value) {
+          taskDetail.value.status = 'COMPLETED';
+        }
 
         let selfUseFailedMsg = '';
         if (selectedSelfUseEntries.value.length > 0) {
@@ -1690,8 +1715,8 @@ const completeTask = async () => {
           });
         }
 
-        // 完成后留在详情页：结果、照片和打印入口都在这里，不自动跳走。
-        await loadTaskDetail();
+        // 完成后留在详情页：结果、照片和打印入口都在这里，不自动跳走；断网时保留当前页，不遮挡重试按钮
+        await loadTaskDetail({ preserveOnError: true });
       } catch (error: any) {
         uni.hideLoading();
         console.error('Complete task failed:', error);

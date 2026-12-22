@@ -139,6 +139,8 @@ export interface InventoryStocktakeItem {
   countedCount?: number;
   varianceCount: number;
   totalAbsDeltaG: number;
+  pendingFactorConfirmCount?: number;
+  autoCalibratedCount?: number;
   lines: InventoryStocktakeLineItem[];
 }
 

@@ -202,6 +202,7 @@ const submitting = ref(false);
 const confirmingLineId = ref('');
 const error = ref('');
 const mode = ref<'preview' | 'result'>('result');
+const stocktakeStatus = ref('');
 const isOpening = ref(false);
 const stocktakeId = ref('');
 const note = ref('');
@@ -209,7 +210,9 @@ const lines = ref<Line[]>([]);
 const isAdmin = computed(() => getStoredUser()?.role === 'ADMIN');
 
 const pendingFactorLines = computed(() =>
-  lines.value.filter((line) => line.factorChangeStatus === 'PENDING_CONFIRM'),
+  stocktakeStatus.value === 'REJECTED'
+    ? []
+    : lines.value.filter((line) => line.factorChangeStatus === 'PENDING_CONFIRM'),
 );
 
 const calibratedFactorLines = computed(() =>
@@ -313,6 +316,7 @@ const load = async () => {
       }));
     } else {
       const detail: any = await getStocktake(stocktakeId.value);
+      stocktakeStatus.value = String(detail.status || '');
       lines.value = (detail.lines || []).map((line: any) => ({
         id: line.id || line.ingredientId,
         ingredientId: line.ingredientId,

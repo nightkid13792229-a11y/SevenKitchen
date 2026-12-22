@@ -51,6 +51,22 @@
             <text v-if="item.countedCount !== undefined">
               已盘 {{ item.countedCount }} / {{ item.lineCount }}
             </text>
+            <text
+              v-if="item.status !== 'REJECTED' && Number(item.autoCalibratedCount || 0) > 0"
+              class="meta-calibrated"
+            >
+              已校准 {{ item.autoCalibratedCount }} 项系数
+            </text>
+          </view>
+
+          <view
+            v-if="item.status !== 'REJECTED' && Number(item.pendingFactorConfirmCount || 0) > 0"
+            class="factor-pending-banner"
+          >
+            <text class="factor-pending-text">
+              有 {{ item.pendingFactorConfirmCount }} 项实耗系数大幅变动待确认
+            </text>
+            <text class="factor-pending-arrow">去确认 ›</text>
           </view>
 
           <text v-if="item.reviewNote" class="review-note">
@@ -177,9 +193,28 @@ const approve = async (item: InventoryStocktakeItem) => {
   if (!confirmed) return;
 
   try {
-    await reviewStocktake(item.id, { approve: true });
-    uni.showToast({ title: '已通过并入账', icon: 'success' });
+    const reviewed: any = await reviewStocktake(item.id, { approve: true });
     await load();
+    const pendingCount = Number(reviewed?.pendingFactorConfirmCount || 0);
+    if (pendingCount > 0) {
+      const goConfirm = await new Promise<boolean>((resolve) => {
+        uni.showModal({
+          title: '已通过并入账',
+          content: `本次盘点有 ${pendingCount} 项原料的实耗系数变动超过 ±30%，是否立即前往确认？`,
+          confirmText: '去确认',
+          cancelText: '稍后',
+          success: (res) => resolve(Boolean(res.confirm)),
+          fail: () => resolve(false),
+        });
+      });
+      if (goConfirm) {
+        uni.navigateTo({
+          url: `/pages/staff-inventory/stocktake-result?id=${item.id}&mode=result`,
+        });
+      }
+    } else {
+      uni.showToast({ title: '已通过并入账', icon: 'success' });
+    }
   } catch (error: any) {
     uni.showToast({ title: error?.message || '复核失败', icon: 'none' });
   }
@@ -346,10 +381,35 @@ const restart = () => {
 }
 .meta {
   display: flex;
-  gap: 20rpx;
+  flex-wrap: wrap;
+  gap: 16rpx 20rpx;
   margin-top: 10rpx;
   font-size: 24rpx;
   color: #7a8a80;
+}
+.meta-calibrated {
+  color: #1f6b3a;
+  font-weight: 500;
+}
+.factor-pending-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 12rpx;
+  background: #fdf3e7;
+  border: 1rpx solid #efc996;
+}
+.factor-pending-text {
+  font-size: 24rpx;
+  color: #7c4a12;
+  font-weight: 500;
+}
+.factor-pending-arrow {
+  font-size: 24rpx;
+  color: #7c4a12;
+  font-weight: 600;
 }
 .review-note {
   display: block;

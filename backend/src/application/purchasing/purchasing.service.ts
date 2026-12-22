@@ -3123,8 +3123,13 @@ export class PurchasingService {
           continue;
         }
 
-        // 使用订单的总成本
-        const totalCost = detail.cost || 0;
+        // 按实耗系数缩放后的需求量与当前单价重算预估成本，避免与订单快照脱节
+        const totalCost = this.resolveRequirementCostFromCurrentPrice({
+          ingredient: ingredientForCalc,
+          type,
+          quantity: purchaseQuantity,
+          fallbackCost: Number(detail.cost) || 0,
+        });
         const preparationMethods = resolvePreparationMethodTokens(
           (detail as any).preparationMethod,
           new Map(),
@@ -3785,7 +3790,8 @@ export class PurchasingService {
     const orderResults = await Promise.all(orderPromises);
     const orders = orderResults.filter((o) => o !== null);
 
-    // 4. 计算被剔除订单的原料需求（用于扣减）
+    // 4. 计算被剔除订单的原料需求（用于扣减，同步乘实耗系数与当前单价保持加减对称）
+    const ingredientLookup = await this.buildIngredientLookupFromOrders(orders);
     const ingredientDeductionMap = new Map<string, number>();
     const ingredientCostMap = new Map<string, number>();
 
@@ -3802,11 +3808,22 @@ export class PurchasingService {
           detail.ingredientId,
           detail.procurementSkuId,
         );
-        const purchaseQuantity = this.resolveSnapshotPurchaseQuantity(
+        const ingredient = ingredientLookup.get(detail.ingredientId);
+        const type = detail.type || ingredient?.type || 'FOOD';
+        const basePurchaseQuantity = this.resolveSnapshotPurchaseQuantity(
           detail,
-          detail.type,
+          type,
         );
-        const cost = detail.cost || 0;
+        const purchaseQuantity = this.applyConsumptionFactorToPurchaseQuantity(
+          basePurchaseQuantity,
+          ingredient,
+        );
+        const cost = this.resolveRequirementCostFromCurrentPrice({
+          ingredient,
+          type,
+          quantity: purchaseQuantity,
+          fallbackCost: Number(detail.cost) || 0,
+        });
 
         if (purchaseQuantity <= 0) continue;
 
@@ -3849,8 +3866,13 @@ export class PurchasingService {
           });
           // 不添加到 itemsToKeep，相当于删除
         } else {
-          item.estimatedCost =
-            Number(item.estimatedCost) - (ingredientCostMap.get(itemKey) || 0);
+          item.estimatedCost = Math.max(
+            this.roundNumber(
+              Number(item.estimatedCost) - (ingredientCostMap.get(itemKey) || 0),
+              2,
+            ),
+            0,
+          );
           affectedItems.push({
             ingredientId: item.ingredientId,
             ingredientName: item.ingredientName,

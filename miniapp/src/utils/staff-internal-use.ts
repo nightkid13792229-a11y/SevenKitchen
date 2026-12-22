@@ -29,6 +29,7 @@ export interface InternalUseRecordItem {
 export interface QuickUseCatalogResponse {
   items: QuickUseCatalogItem[];
   todayRecords: InternalUseRecordItem[];
+  untrackedIngredientIds?: string[];
 }
 
 export interface InternalUseBatchItemPayload {
@@ -50,7 +51,7 @@ export async function getQuickUseCatalog(): Promise<QuickUseCatalogResponse> {
     method: 'GET',
     quiet: true,
   });
-  return res.data || { items: [], todayRecords: [] };
+  return res.data || { items: [], todayRecords: [], untrackedIngredientIds: [] };
 }
 
 export async function createInternalUseBatch(

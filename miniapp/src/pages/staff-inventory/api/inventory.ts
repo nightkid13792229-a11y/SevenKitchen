@@ -389,6 +389,7 @@ export interface InventoryHome {
     needsReplenishment: number;
     lowStock: number;
     noPolicy: number;
+    untracked?: number;
     lastStocktakeAt: string | null;
   };
   items: InventoryHomeItem[];
@@ -496,6 +497,24 @@ export function toggleIngredientInventoryTracked(
 ) {
   return requestData<ToggleIngredientInventoryTrackedResult>({
     url: `/staff/inventory/ingredients/${ingredientId}/inventory-tracked`,
+    method: 'PATCH',
+    data,
+  });
+}
+
+export interface UpdateIngredientSafetyStockResult {
+  updated: boolean;
+  ingredientId: string;
+  safetyStock: number;
+  stockUnitLabel: string;
+}
+
+export function updateIngredientSafetyStock(
+  ingredientId: string,
+  data: { safetyStock: number },
+) {
+  return requestData<UpdateIngredientSafetyStockResult>({
+    url: `/staff/inventory/ingredients/${ingredientId}/safety-stock`,
     method: 'PATCH',
     data,
   });

@@ -117,7 +117,12 @@ describe('InventoryService - non-stocked ingredients & merged food stocktake', (
       });
       expect(tx.ingredient.update).toHaveBeenCalledWith({
         where: { id: 'ing-spinach' },
-        data: { inventoryTracked: false },
+        data: {
+          inventoryTracked: false,
+          safetyStock: null,
+          reorderPoint: null,
+          targetStock: null,
+        },
       });
       expect(tx.inventoryAdjustment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -174,6 +179,74 @@ describe('InventoryService - non-stocked ingredients & merged food stocktake', (
       expect(res.clearedStockG).toBe(0);
       expect(tx.inventoryAdjustment.create).not.toHaveBeenCalled();
       expect(tx.inventoryLedgerEntry.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('updateIngredientSafetyStock', () => {
+    it('updates safetyStock (including 0) and clears legacy thresholds for tracked ingredients', async () => {
+      const { service, prisma } = createMockHarness();
+      prisma.ingredient.findUnique.mockResolvedValue({
+        id: 'ing-beef',
+        name: '牛肉',
+        type: 'FOOD',
+        baseUnit: 'G',
+        unitDisplayLabel: 'g',
+        inventoryTracked: true,
+      });
+      prisma.ingredient.update = jest.fn().mockResolvedValue({});
+
+      const res = await service.updateIngredientSafetyStock('ing-beef', {
+        safetyStock: 500,
+      });
+
+      expect(res).toEqual({
+        updated: true,
+        ingredientId: 'ing-beef',
+        safetyStock: 500,
+        stockUnitLabel: 'g',
+      });
+      expect(prisma.ingredient.update).toHaveBeenCalledWith({
+        where: { id: 'ing-beef' },
+        data: {
+          safetyStock: 500,
+          reorderPoint: null,
+          targetStock: null,
+        },
+      });
+
+      const zeroRes = await service.updateIngredientSafetyStock('ing-beef', {
+        safetyStock: 0,
+      });
+      expect(zeroRes.safetyStock).toBe(0);
+    });
+
+    it('rejects editing safetyStock on non-stocked ingredients or negative numbers', async () => {
+      const { service, prisma } = createMockHarness();
+      prisma.ingredient.findUnique.mockResolvedValueOnce({
+        id: 'ing-spinach',
+        name: '菠菜',
+        type: 'FOOD',
+        baseUnit: 'G',
+        unitDisplayLabel: 'g',
+        inventoryTracked: false,
+      });
+
+      await expect(
+        service.updateIngredientSafetyStock('ing-spinach', { safetyStock: 100 }),
+      ).rejects.toThrow('无需入库');
+
+      prisma.ingredient.findUnique.mockResolvedValueOnce({
+        id: 'ing-beef',
+        name: '牛肉',
+        type: 'FOOD',
+        baseUnit: 'G',
+        unitDisplayLabel: 'g',
+        inventoryTracked: true,
+      });
+
+      await expect(
+        service.updateIngredientSafetyStock('ing-beef', { safetyStock: -5 }),
+      ).rejects.toThrow('大于或等于 0');
     });
   });
 

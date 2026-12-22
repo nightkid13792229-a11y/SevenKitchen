@@ -198,17 +198,38 @@ describe('staff inventory adjustment create (C7)', () => {
 describe('staff inventory home (C8)', () => {
   const page = readPage('staff-inventory/index.vue');
   const drawer = readPage('staff-inventory/components/InventoryDrawer.vue');
+  const settingSheet = readPage(
+    'staff-inventory/components/IngredientStockSettingSheet.vue',
+  );
 
-  it('shows freshness, warning, search and three filters', () => {
+  it('shows freshness, warning, search, type filters, and status filters including untracked', () => {
     expect(page).toContain('截至');
     expect(page).toContain('上次盘点');
     expect(page).toContain('备货提醒');
     expect(page).toContain('安全库存');
+    expect(page).toContain('食材');
+    expect(page).toContain('补剂');
+    expect(page).toContain('包材');
     expect(page).toContain('该补货');
-    expect(page).toContain('没设安全线');
+    expect(page).toContain('无安全线');
+    expect(page).toContain('无需入库');
     expect(page).toContain('全部');
     expect(page).toContain('搜原料 / 渠道 / 规格');
+    expect(page).not.toContain('没设安全线');
     expect(page).not.toContain('快用完');
+  });
+
+  it('supports editing ingredient safety stock and inventory tracked status via setting sheet', () => {
+    expect(page).toContain('IngredientStockSettingSheet');
+    expect(page).toContain('库存设置');
+    expect(page).toContain('openSetting');
+    expect(settingSheet).toContain('是否需要入库');
+    expect(settingSheet).toContain('需要入库');
+    expect(settingSheet).toContain('无需入库');
+    expect(settingSheet).toContain('安全库存');
+    expect(settingSheet).toContain('toggleIngredientInventoryTracked');
+    expect(settingSheet).toContain('updateIngredientSafetyStock');
+    expect(settingSheet).toContain('确认设为无需入库？');
   });
 
   it('shows last movement, negative-stock flag and both actions', () => {

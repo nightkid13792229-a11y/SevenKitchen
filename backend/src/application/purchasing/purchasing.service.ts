@@ -2165,15 +2165,23 @@ export class PurchasingService {
           baseRatio > 0
             ? this.roundNumber(availableBaseQuantity / baseRatio, 3)
             : 0;
+        const isTracked = ingredient.inventoryTracked !== false;
+        const effectiveSafetyStock = isTracked
+          ? (profile.safetyStock ?? null)
+          : null;
         const inTransitBaseQuantity = 0;
-        const stockStatus = this.getStockLevelStatus({
-          currentStock,
-          safetyStock: profile.safetyStock,
-          inTransitBaseQuantity: replenishmentInTransitBaseQuantity,
-        });
-        const targetBaseQuantity = profile.safetyStock ?? null;
+        const stockStatus: StockLevelStatus = isTracked
+          ? this.getStockLevelStatus({
+              currentStock,
+              safetyStock: effectiveSafetyStock,
+              inTransitBaseQuantity: replenishmentInTransitBaseQuantity,
+            })
+          : 'NO_POLICY';
+        const targetBaseQuantity = effectiveSafetyStock;
         const suggestedBaseQuantity =
-          stockStatus === 'NEEDS_REPLENISHMENT' && targetBaseQuantity !== null
+          isTracked &&
+          stockStatus === 'NEEDS_REPLENISHMENT' &&
+          targetBaseQuantity !== null
             ? this.roundNumber(
                 Math.max(targetBaseQuantity - availableBaseQuantity, 0),
                 3,
@@ -2232,7 +2240,7 @@ export class PurchasingService {
           unitCost,
           effectivePricePerPurchaseUnit: profile.effectivePricePerPurchaseUnit,
           currentStock,
-          safetyStock: profile.safetyStock,
+          safetyStock: effectiveSafetyStock,
           reorderPoint: profile.reorderPoint,
           targetStock: profile.targetStock,
           stockStatus,
@@ -2304,7 +2312,8 @@ export class PurchasingService {
       .filter(
         (item) =>
           !params?.onlyNeedsReplenishment ||
-          item.stockStatus === 'NEEDS_REPLENISHMENT',
+          (item.inventoryTracked !== false &&
+            item.stockStatus === 'NEEDS_REPLENISHMENT'),
       )
       .sort((left, right) => {
         const statusOrder: Record<StockLevelStatus, number> = {
@@ -2318,8 +2327,12 @@ export class PurchasingService {
           [IngredientProcurementStrategy.HYBRID]: 2,
           [IngredientProcurementStrategy.DAILY_PURCHASE]: 3,
         };
-        if (statusOrder[left.stockStatus] !== statusOrder[right.stockStatus]) {
-          return statusOrder[left.stockStatus] - statusOrder[right.stockStatus];
+        const leftRank =
+          left.inventoryTracked === false ? 5 : statusOrder[left.stockStatus];
+        const rightRank =
+          right.inventoryTracked === false ? 5 : statusOrder[right.stockStatus];
+        if (leftRank !== rightRank) {
+          return leftRank - rightRank;
         }
         if (left.procurementStrategy !== right.procurementStrategy) {
           return (

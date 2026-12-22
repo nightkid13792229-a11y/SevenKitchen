@@ -28,12 +28,28 @@
       />
     </view>
 
+    <view class="type-tabs">
+      <view
+        v-for="item in typeFilters"
+        :key="item.value"
+        class="type-tab"
+        :class="{ active: typeFilter === item.value }"
+        @tap="typeFilter = item.value"
+      >
+        <text class="type-tab-text">{{ item.label }}</text>
+        <text v-if="item.count > 0" class="type-tab-count">{{ item.count }}</text>
+      </view>
+    </view>
+
     <view class="filters">
       <view
         v-for="item in filters"
         :key="item.value"
         class="chip"
-        :class="{ active: filter === item.value }"
+        :class="{
+          active: filter === item.value,
+          warm: item.value === 'UNTRACKED' && filter === item.value,
+        }"
         @tap="filter = item.value"
       >
         {{ item.label }}
@@ -59,19 +75,37 @@
         v-for="item in filteredItems"
         :key="item.id"
         class="card"
-        :class="{ negative: item.currentStock < 0 }"
+        :class="{
+          negative: isTracked(item) && item.currentStock < 0,
+          untracked: !isTracked(item),
+        }"
       >
         <view class="card-head">
           <text class="name">{{ item.name }}</text>
           <text class="badge" :class="badgeClass(item)">{{ badgeText(item) }}</text>
         </view>
 
-        <view class="card-main">
+        <view v-if="isTracked(item)" class="card-main">
           <text class="big">{{ fmt(item.currentStock) }}</text>
           <text class="unit">{{ item.stockUnitLabel }}</text>
-          <view v-if="hasStockHint(item) || hasSafetyStock(item)" class="suggest">
-            <text v-if="hasSafetyStock(item)" class="safety-line">
-              安全库存 {{ fmt(item.safetyStock) }}{{ item.stockUnitLabel }}
+          <view
+            v-if="hasStockHint(item) || hasSafetyStock(item) || isAdmin"
+            class="suggest"
+          >
+            <text
+              v-if="hasSafetyStock(item)"
+              class="safety-line"
+              :class="{ editable: isAdmin }"
+              @tap="isAdmin && openSetting(item)"
+            >
+              安全库存 {{ fmt(item.safetyStock) }}{{ item.stockUnitLabel }}{{ isAdmin ? ' ›' : '' }}
+            </text>
+            <text
+              v-else-if="isAdmin"
+              class="safety-line editable muted"
+              @tap="openSetting(item)"
+            >
+              安全库存 未设 · 去设置 ›
             </text>
             <text v-if="totalInTransit(item) > 0">
               在途 {{ fmt(totalInTransit(item)) }}{{ item.stockUnitLabel }}
@@ -93,6 +127,9 @@
             </text>
           </view>
         </view>
+        <view v-else class="untracked-note">
+          <text>当日采买用不完即弃，不计入库存与补货提醒</text>
+        </view>
 
         <view v-if="item.lastMovement" class="last">
           <text class="last-text">
@@ -107,17 +144,43 @@
         </view>
 
         <view class="actions">
-          <text class="link" @tap="openDrawer('ledger', item)">看流水</text>
-          <text v-if="isNeeds(item)" class="link" @tap="openAdjust(item)">领用/报废</text>
+          <view class="action-links">
+            <text class="link" @tap="openDrawer('ledger', item)">看流水</text>
+            <text
+              v-if="isAdmin && isTracked(item)"
+              class="link"
+              @tap="openSetting(item)"
+            >
+              库存设置
+            </text>
+            <text
+              v-if="isTracked(item) && isNeeds(item)"
+              class="link"
+              @tap="openAdjust(item)"
+            >
+              领用/报废
+            </text>
+          </view>
           <button
-            v-if="isNeeds(item)"
+            v-if="isTracked(item) && isNeeds(item)"
             class="btn primary"
             @tap="goReplenish(item)"
           >
             去补货
           </button>
-          <button v-else class="btn ghost" @tap="openAdjust(item)">
+          <button
+            v-else-if="isTracked(item)"
+            class="btn ghost"
+            @tap="openAdjust(item)"
+          >
             领用/报废
+          </button>
+          <button
+            v-else-if="isAdmin"
+            class="btn ghost"
+            @tap="openSetting(item)"
+          >
+            库存设置
           </button>
         </view>
       </view>
@@ -137,6 +200,13 @@
       @submitted="onAdjustSubmitted"
     />
 
+    <IngredientStockSettingSheet
+      :visible="settingVisible"
+      :ingredient="settingIngredient"
+      @close="settingVisible = false"
+      @saved="onSettingSaved"
+    />
+
     <InventoryDrawer
       :visible="drawerVisible"
       :tab="drawerTab"
@@ -152,26 +222,36 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
+import { getStoredUser } from '../../utils/account';
 import InventoryDrawer from './components/InventoryDrawer.vue';
 import AdjustmentSheet from './components/AdjustmentSheet.vue';
+import IngredientStockSettingSheet from './components/IngredientStockSettingSheet.vue';
 import {
   getInventoryHome,
   type InventoryHome,
   type InventoryHomeItem,
+  type InventoryIngredientType,
 } from './api/inventory';
+
+type TypeFilterValue = 'ALL' | InventoryIngredientType;
+type StatusFilterValue = 'ALL' | 'NEEDS' | 'NO_POLICY' | 'UNTRACKED';
 
 const home = ref<InventoryHome | null>(null);
 const loading = ref(true);
 const error = ref('');
 const keyword = ref('');
-const filter = ref<'ALL' | 'NEEDS' | 'NO_POLICY'>('ALL');
+const typeFilter = ref<TypeFilterValue>('ALL');
+const filter = ref<StatusFilterValue>('ALL');
 const asOf = ref('');
+const isAdmin = ref(getStoredUser()?.role === 'ADMIN');
 const drawerVisible = ref(false);
 const drawerTab = ref<'needs' | 'ledger'>('needs');
 const drawerIngredientId = ref<string | undefined>(undefined);
 const drawerIngredientName = ref<string | undefined>(undefined);
 const adjustVisible = ref(false);
 const adjustIngredient = ref<InventoryHomeItem | null>(null);
+const settingVisible = ref(false);
+const settingIngredient = ref<InventoryHomeItem | null>(null);
 
 const summary = computed(
   () =>
@@ -179,11 +259,22 @@ const summary = computed(
       needsReplenishment: 0,
       lowStock: 0,
       noPolicy: 0,
+      untracked: 0,
       lastStocktakeAt: null,
     },
 );
 
 const items = computed(() => home.value?.items ?? []);
+
+const isTracked = (item: InventoryHomeItem) => item.inventoryTracked !== false;
+
+const isNeeds = (item: InventoryHomeItem) =>
+  isTracked(item) &&
+  (item.stockStatus === 'NEEDS_REPLENISHMENT' ||
+    item.stockStatus === 'LOW_STOCK');
+
+const isNoPolicy = (item: InventoryHomeItem) =>
+  isTracked(item) && item.stockStatus === 'NO_POLICY';
 
 const keywordItems = computed(() => {
   const term = keyword.value.trim().toLowerCase();
@@ -195,29 +286,56 @@ const keywordItems = computed(() => {
   );
 });
 
-const filters = computed(() => [
+const typeFilters = computed(() => [
   { value: 'ALL' as const, label: '全部', count: keywordItems.value.length },
   {
-    value: 'NEEDS' as const,
-    label: '该补货',
-    count: keywordItems.value.filter((item) => isNeeds(item)).length,
+    value: 'FOOD' as const,
+    label: '食材',
+    count: keywordItems.value.filter((item) => item.type === 'FOOD').length,
   },
   {
-    value: 'NO_POLICY' as const,
-    label: '没设安全线',
-    count: keywordItems.value.filter((item) => item.stockStatus === 'NO_POLICY')
+    value: 'SUPPLEMENT' as const,
+    label: '补剂',
+    count: keywordItems.value.filter((item) => item.type === 'SUPPLEMENT')
+      .length,
+  },
+  {
+    value: 'PACKAGING' as const,
+    label: '包材',
+    count: keywordItems.value.filter((item) => item.type === 'PACKAGING')
       .length,
   },
 ]);
 
-const isNeeds = (item: InventoryHomeItem) =>
-  item.stockStatus === 'NEEDS_REPLENISHMENT' ||
-  item.stockStatus === 'LOW_STOCK';
+const typeItems = computed(() => {
+  if (typeFilter.value === 'ALL') return keywordItems.value;
+  return keywordItems.value.filter((item) => item.type === typeFilter.value);
+});
+
+const filters = computed(() => [
+  { value: 'ALL' as const, label: '全部', count: typeItems.value.length },
+  {
+    value: 'NEEDS' as const,
+    label: '该补货',
+    count: typeItems.value.filter((item) => isNeeds(item)).length,
+  },
+  {
+    value: 'NO_POLICY' as const,
+    label: '无安全线',
+    count: typeItems.value.filter((item) => isNoPolicy(item)).length,
+  },
+  {
+    value: 'UNTRACKED' as const,
+    label: '无需入库',
+    count: typeItems.value.filter((item) => !isTracked(item)).length,
+  },
+]);
 
 const filteredItems = computed(() =>
-  keywordItems.value.filter((item) => {
+  typeItems.value.filter((item) => {
     if (filter.value === 'NEEDS') return isNeeds(item);
-    if (filter.value === 'NO_POLICY') return item.stockStatus === 'NO_POLICY';
+    if (filter.value === 'NO_POLICY') return isNoPolicy(item);
+    if (filter.value === 'UNTRACKED') return !isTracked(item);
     return true;
   }),
 );
@@ -250,7 +368,9 @@ const hasStockHint = (item: InventoryHomeItem) =>
   totalInTransit(item) > 0 || shortageBase(item) > 0;
 
 const hasSafetyStock = (item: InventoryHomeItem) =>
-  item.safetyStock !== null && item.safetyStock !== undefined;
+  isTracked(item) &&
+  item.safetyStock !== null &&
+  item.safetyStock !== undefined;
 
 const fmt = (value: number | null | undefined) => {
   if (value === null || value === undefined) return '0';
@@ -268,13 +388,15 @@ const formatTime = (value: string) => {
 };
 
 const badgeText = (item: InventoryHomeItem) => {
+  if (!isTracked(item)) return '无需入库';
   if (item.currentStock < 0) return '数量为负';
   if (isNeeds(item)) return '该补货';
-  if (item.stockStatus === 'NO_POLICY') return '没设安全线';
+  if (item.stockStatus === 'NO_POLICY') return '无安全线';
   return '够用';
 };
 
 const badgeClass = (item: InventoryHomeItem) => {
+  if (!isTracked(item)) return 'warm';
   if (item.currentStock < 0) return 'danger';
   if (item.stockStatus === 'NEEDS_REPLENISHMENT') return 'danger';
   if (item.stockStatus === 'LOW_STOCK') return 'warn';
@@ -301,6 +423,7 @@ const load = async () => {
 };
 
 onShow(() => {
+  isAdmin.value = getStoredUser()?.role === 'ADMIN';
   load();
 });
 
@@ -335,6 +458,16 @@ const openAdjust = (item?: InventoryHomeItem) => {
 
 const onAdjustSubmitted = async () => {
   adjustVisible.value = false;
+  await load();
+};
+
+const openSetting = (item: InventoryHomeItem) => {
+  if (!isAdmin.value) return;
+  settingIngredient.value = item;
+  settingVisible.value = true;
+};
+
+const onSettingSaved = async () => {
   await load();
 };
 
@@ -400,15 +533,55 @@ const goStocktake = () => {
   border: 1rpx solid #e8ede7;
   font-size: 26rpx;
 }
+.type-tabs {
+  display: flex;
+  margin-top: 16rpx;
+  border-bottom: 1rpx solid #e8ede7;
+}
+.type-tab {
+  position: relative;
+  flex: 1;
+  height: 68rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6rpx;
+}
+.type-tab-text {
+  font-size: 26rpx;
+  color: #6b7a70;
+  font-weight: 500;
+}
+.type-tab-count {
+  font-size: 22rpx;
+  color: #8b9990;
+}
+.type-tab.active .type-tab-text {
+  color: #1e3a2f;
+  font-weight: 600;
+}
+.type-tab.active .type-tab-count {
+  color: #1e3a2f;
+}
+.type-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 24%;
+  right: 24%;
+  bottom: 0;
+  height: 4rpx;
+  border-radius: 999rpx;
+  background: #1e3a2f;
+}
 .filters {
   display: flex;
-  gap: 12rpx;
-  margin-top: 16rpx;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 14rpx;
 }
 .chip {
   flex-shrink: 0;
-  padding: 10rpx 22rpx;
+  padding: 10rpx 20rpx;
   border-radius: 999rpx;
   background: #f1f4ee;
   color: #4b5b51;
@@ -416,6 +589,10 @@ const goStocktake = () => {
 }
 .chip.active {
   background: #1e3a2f;
+  color: #fbfcf7;
+}
+.chip.active.warm {
+  background: #8a5a44;
   color: #fbfcf7;
 }
 .chip-count {
@@ -462,6 +639,10 @@ const goStocktake = () => {
   border-color: #e6b8ae;
   background: #fffaf8;
 }
+.card.untracked {
+  background: #fafbf8;
+  border-color: #e6e2dc;
+}
 .card-head {
   display: flex;
   align-items: center;
@@ -474,6 +655,7 @@ const goStocktake = () => {
   color: #1e3a2f;
 }
 .badge {
+  flex-shrink: 0;
   padding: 4rpx 14rpx;
   border-radius: 999rpx;
   font-size: 24rpx;
@@ -494,6 +676,10 @@ const goStocktake = () => {
   background: #eef1ec;
   color: #5b6b60;
 }
+.badge.warm {
+  background: #f3ece6;
+  color: #7c513c;
+}
 .card-main {
   display: flex;
   align-items: baseline;
@@ -511,11 +697,11 @@ const goStocktake = () => {
 }
 .suggest {
   margin-left: auto;
-  max-width: 55%;
+  max-width: 58%;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 2rpx;
+  gap: 4rpx;
   font-size: 24rpx;
   color: #4b5b51;
   text-align: right;
@@ -525,6 +711,17 @@ const goStocktake = () => {
 }
 .safety-line {
   color: #5f6f64;
+}
+.safety-line.editable {
+  color: #1e3a2f;
+}
+.safety-line.editable.muted {
+  color: #6b7a70;
+}
+.untracked-note {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #7a8a80;
 }
 .last {
   display: flex;
@@ -543,25 +740,28 @@ const goStocktake = () => {
 }
 .actions {
   display: flex;
-  gap: 10rpx;
+  align-items: center;
+  gap: 12rpx;
   margin-top: 18rpx;
 }
-.actions {
+.action-links {
+  display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 20rpx;
+  margin-right: auto;
 }
 .actions .btn {
   flex: 0 0 auto;
-  min-width: 200rpx;
+  min-width: 190rpx;
   padding: 0 24rpx;
   font-size: 24rpx;
 }
 .link {
-  margin-right: auto;
   font-size: 24rpx;
   color: #5f6f64;
-  padding: 12rpx 12rpx 12rpx 0;
+  padding: 12rpx 0;
 }
-.link + .link { margin-right: 0; margin-left: 8rpx; }
 .btn {
   flex: 1;
   height: 72rpx;

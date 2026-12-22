@@ -64,6 +64,13 @@ class ToggleIngredientInventoryTrackedDto {
   tracked!: boolean;
 }
 
+class UpdateIngredientSafetyStockDto {
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  safetyStock!: number;
+}
+
 class ToggleIngredientRetailEnabledDto {
   @IsBoolean()
   enabled!: boolean;
@@ -454,6 +461,25 @@ export class StaffInventoryController {
         ? `已设为无需入库，已自动清零残留库存 ${result.clearedStockG}${result.stockUnitLabel}`
         : '已设为无需入库';
     return ApiResponseDto.success(result, message);
+  }
+
+  @Patch('ingredients/:ingredientId/safety-stock')
+  @UseGuards(AdminGuard)
+  @ApiOperation({
+    summary: '管理员快捷编辑原料安全库存（库存列表页用）',
+  })
+  async updateIngredientSafetyStock(
+    @Param('ingredientId') ingredientId: string,
+    @Body() body: UpdateIngredientSafetyStockDto,
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.inventoryService.updateIngredientSafetyStock(
+      ingredientId,
+      { safetyStock: body.safetyStock },
+    );
+    return ApiResponseDto.success(
+      result,
+      `安全库存已更新为 ${result.safetyStock}${result.stockUnitLabel}`,
+    );
   }
 
   @Patch('ingredients/:ingredientId/retail-enabled')

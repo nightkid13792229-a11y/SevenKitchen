@@ -4354,7 +4354,14 @@ export class InventoryService {
     await this.prisma.$transaction(async (tx) => {
       await tx.ingredient.update({
         where: { id: ingredient.id },
-        data: { inventoryTracked: tracked },
+        data: tracked
+          ? { inventoryTracked: true }
+          : {
+              inventoryTracked: false,
+              safetyStock: null,
+              reorderPoint: null,
+              targetStock: null,
+            },
       });
 
       if (!tracked) {
@@ -4372,6 +4379,61 @@ export class InventoryService {
       ingredientId: ingredient.id,
       inventoryTracked: tracked,
       clearedStockG,
+      stockUnitLabel: this.resolveStockUnitLabel(ingredient),
+    };
+  }
+
+  /**
+   * 管理员在库存首页快捷编辑原料安全库存（允许填 0；无需入库的原料不可设置）。
+   */
+  async updateIngredientSafetyStock(
+    ingredientId: string,
+    params: { safetyStock: number },
+  ): Promise<{
+    updated: boolean;
+    ingredientId: string;
+    safetyStock: number;
+    stockUnitLabel: string;
+  }> {
+    const ingredient = await this.prisma.ingredient.findUnique({
+      where: { id: ingredientId },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        baseUnit: true,
+        unitDisplayLabel: true,
+        inventoryTracked: true,
+      },
+    });
+    if (!ingredient) {
+      throw new NotFoundException(`Ingredient not found: ${ingredientId}`);
+    }
+    if (ingredient.inventoryTracked === false) {
+      throw new BadRequestException(
+        '该原料当前为无需入库，请先改为需要入库后再设置安全库存',
+      );
+    }
+
+    const numeric = Number(params.safetyStock);
+    if (!Number.isFinite(numeric) || numeric < 0) {
+      throw new BadRequestException('安全库存必须为大于或等于 0 的数字');
+    }
+    const normalized = this.roundNumber(numeric, 3);
+
+    await this.prisma.ingredient.update({
+      where: { id: ingredient.id },
+      data: {
+        safetyStock: normalized,
+        reorderPoint: null,
+        targetStock: null,
+      },
+    });
+
+    return {
+      updated: true,
+      ingredientId: ingredient.id,
+      safetyStock: normalized,
       stockUnitLabel: this.resolveStockUnitLabel(ingredient),
     };
   }

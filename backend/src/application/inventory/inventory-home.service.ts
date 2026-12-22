@@ -35,6 +35,7 @@ export class InventoryHomeService {
 
     const items = await this.purchasing.getStockReplenishmentIngredients({
       includeDaily: true,
+      includeUntracked: true,
       balances,
     });
 
@@ -73,15 +74,19 @@ export class InventoryHomeService {
       select: { createdAt: true, appliedAt: true, status: true },
     });
 
+    const trackedItems = items.filter((item) => item.inventoryTracked !== false);
+    const untrackedCount = items.length - trackedItems.length;
+
     return {
       summary: {
-        needsReplenishment: items.filter(
+        needsReplenishment: trackedItems.filter(
           (item) => item.stockStatus === 'NEEDS_REPLENISHMENT',
         ).length,
-        lowStock: items.filter((item) => item.stockStatus === 'LOW_STOCK')
+        lowStock: trackedItems.filter((item) => item.stockStatus === 'LOW_STOCK')
           .length,
-        noPolicy: items.filter((item) => item.stockStatus === 'NO_POLICY')
+        noPolicy: trackedItems.filter((item) => item.stockStatus === 'NO_POLICY')
           .length,
+        untracked: untrackedCount,
         lastStocktakeAt:
           (lastStocktake?.appliedAt ?? lastStocktake?.createdAt)?.toISOString() ??
           null,

@@ -20,6 +20,7 @@ describe('维生素 E 动态抗氧化提醒（轨道几何 + 界面契约）', (
     expect(geom.minLinePct).toBeCloseTo(100 / 3, 2)
     expect(geom.barPos).toBeCloseTo((15 / 10.4) * (100 / 3), 2)
     expect(geom.advisoryLinePct).toBeCloseTo((25.4 / 10.4) * (100 / 3), 2)
+    expect(geom.advisoryGapStartPct).toBeCloseTo(geom.barPos, 2)
     expect(geom.advisoryGapWidthPct).toBeCloseTo(
       ((25.4 - 15) / 10.4) * (100 / 3),
       2
@@ -28,6 +29,28 @@ describe('维生素 E 动态抗氧化提醒（轨道几何 + 界面契约）', (
     expect(geom.tooltipText).toContain('抗氧化建议：≥ 25.40 IU/1000千卡')
     // 原有合规文案仍按标准下限计算
     expect(geom.deviationTone).toBe('success')
+  })
+
+  it('回归修复 3：同时低于标准下限和抗氧化建议值时，琥珀缺口从标准下限起画，不覆盖红色缺口', () => {
+    const geom = buildAssessmentBar({
+      minValue: 10.4,
+      maxValue: null,
+      currentValue: 6.0,
+      unit: 'IU',
+      expressionBasis: 'PER_1000_KCAL_ME',
+      basisLabel: '1000千卡',
+      advisoryMinValue: 25.4,
+      showAdvisoryMarker: true
+    })
+
+    // 红缺口：barPos → minLinePct
+    expect(geom.gapWidthPct).toBeCloseTo(geom.minLinePct! - geom.barPos, 2)
+    // 琥珀缺口：从 minLinePct 起画 → advisoryLinePct（互不重叠）
+    expect(geom.advisoryGapStartPct).toBeCloseTo(geom.minLinePct!, 2)
+    expect(geom.advisoryGapWidthPct).toBeCloseTo(
+      geom.advisoryLinePct! - geom.minLinePct!,
+      2
+    )
   })
 
   it('已满足抗氧化建议值时：保留橙色参考刻度，缺口斜纹宽度为 0', () => {

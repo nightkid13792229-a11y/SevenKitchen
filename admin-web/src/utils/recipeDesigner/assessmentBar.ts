@@ -44,7 +44,9 @@ export interface AssessmentBarGeometry {
   maxLinePct: number | null
   /** 动态抗氧化建议刻度位置（轨道百分比 0–100） */
   advisoryLinePct: number | null
-  /** 当前含量到抗氧化建议线之间的斜纹缺口宽度（轨道百分比） */
+  /** 抗氧化建议缺口起点（轨道百分比 0–100；当同时低于标准下限时从标准下限起画，避免与红缺口重叠） */
+  advisoryGapStartPct: number
+  /** 当前含量（或标准下限）到抗氧化建议线之间的斜纹缺口宽度（轨道百分比） */
   advisoryGapWidthPct: number
   /** 抗氧化建议值是否超出轨道刻度 */
   advisorySaturated: boolean
@@ -130,6 +132,7 @@ export function buildAssessmentBar(entry: AssessmentBarInput): AssessmentBarGeom
       minLinePct: null,
       maxLinePct: null,
       advisoryLinePct: null,
+      advisoryGapStartPct: 0,
       advisoryGapWidthPct: 0,
       advisorySaturated: false,
       overWidthPct: 0,
@@ -197,6 +200,7 @@ export function buildAssessmentBar(entry: AssessmentBarInput): AssessmentBarGeom
   }
 
   let advisoryLinePct: number | null = null
+  let advisoryGapStartPct = 0
   let advisoryGapWidthPct = 0
   let advisorySaturated = false
   if (advisoryMin != null && baseline > 0) {
@@ -204,7 +208,15 @@ export function buildAssessmentBar(entry: AssessmentBarInput): AssessmentBarGeom
     advisorySaturated = trackMaxValue > 0 && advisoryMin > trackMaxValue
     advisoryLinePct = Math.min(Math.max(rawAdvPos, 0), 100)
     if (cur != null && cur < advisoryMin && advisoryLinePct > clampedBarPos) {
-      advisoryGapWidthPct = advisoryLinePct - clampedBarPos
+      // 当同时存在低于标准下限的红色缺口时，琥珀色建议缺口从标准下限起画，两段衔接互不遮挡
+      const gapStart =
+        min != null && cur < min && minLinePct != null
+          ? Math.max(clampedBarPos, minLinePct)
+          : clampedBarPos
+      if (advisoryLinePct > gapStart) {
+        advisoryGapStartPct = gapStart
+        advisoryGapWidthPct = advisoryLinePct - gapStart
+      }
     }
   }
 
@@ -255,6 +267,7 @@ export function buildAssessmentBar(entry: AssessmentBarInput): AssessmentBarGeom
     minLinePct,
     maxLinePct,
     advisoryLinePct,
+    advisoryGapStartPct,
     advisoryGapWidthPct,
     advisorySaturated,
     overWidthPct,

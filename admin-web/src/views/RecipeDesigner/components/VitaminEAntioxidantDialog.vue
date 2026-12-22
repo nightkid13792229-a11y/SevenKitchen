@@ -78,8 +78,8 @@
           <div class="rule-math">
             {{ formatNum(advisory.otherPufaPerBasis, 2) }} g × {{ advisory.otherPufaFactorIuPerG }}
             + {{ formatNum(advisory.longChainOmega3PerBasis, 2) }} g × {{ advisory.longChainFactorIuPerG }}
-            = {{ formatNum(advisory.otherPufaPerBasis * advisory.otherPufaFactorIuPerG, 1) }}
-            + {{ formatNum(advisory.longChainOmega3PerBasis * advisory.longChainFactorIuPerG, 1) }}
+            = {{ formatNum(otherPufaContributionIu, 1) }}
+            + {{ formatNum(longChainContributionIu, 1) }}
             = <b>{{ formatNum(advisory.totalPufaRuleValue, 1) }} IU</b>
           </div>
         </div>
@@ -162,6 +162,16 @@ const isFishOilDominant = computed(
   () => props.advisory?.dominantRule === 'FISH_OIL_LINE'
 )
 const hasGap = computed(() => (props.advisory?.gapPerBasis ?? 0) > 0)
+const otherPufaContributionIu = computed(() => {
+  const adv = props.advisory
+  if (!adv) return 0
+  return Math.round(adv.otherPufaPerBasis * adv.otherPufaFactorIuPerG * 10) / 10
+})
+const longChainContributionIu = computed(() => {
+  const adv = props.advisory
+  if (!adv) return 0
+  return Math.round(adv.longChainOmega3PerBasis * adv.longChainFactorIuPerG * 10) / 10
+})
 
 const gapSubText = computed(() => {
   const adv = props.advisory

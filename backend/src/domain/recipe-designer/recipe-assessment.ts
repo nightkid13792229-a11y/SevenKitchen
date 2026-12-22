@@ -1196,6 +1196,100 @@ function getVitaminEBasisScale(
   }
 }
 
+/** 粗脂肪低于该值（g/100g）视为零脂食材（如食盐、饮用水等），不报脂肪酸缺失 */
+const ZERO_FAT_FOOD_MAX_CRUDE_FAT_G_PER_100G = 0.1;
+
+function readItemFieldGrams(
+  item: DesignRecipeAssessmentItemInput,
+  fieldPath: string,
+): number {
+  const field = findNutritionField(fieldPath);
+  if (!field || !canConvertUnit(field.unit, 'g')) {
+    return 0;
+  }
+  const read = readProfileFieldAmount(
+    item.nutritionProfile,
+    fieldPath,
+    item.weightG,
+    { missingValueAsZero: true },
+  );
+  if (read.missing || read.amount === null) {
+    return 0;
+  }
+  const grams = convertUnitValue(read.amount, field.unit, 'g');
+  return Number.isFinite(grams) && grams > 0 ? grams : 0;
+}
+
+interface RecipePufaAggregation {
+  longChainG: number;
+  reportedTotalPufaG: number;
+  singlePufaSumG: number;
+  effectiveTotalPufaG: number;
+  otherPufaG: number;
+}
+
+/**
+ * 逐个原料先计算「有效总 PUFA = max(录入总 PUFA, 单项之和)」再全配方累加，
+ * 避免“食材只填总 PUFA + 鱼油只填 EPA/DHA”时全配方合并取 max 导致互相吞掉克数。
+ */
+function aggregateRecipePufaTotals(
+  items: DesignRecipeAssessmentItemInput[],
+): RecipePufaAggregation {
+  let longChainG = 0;
+  let reportedTotalPufaG = 0;
+  let singlePufaSumG = 0;
+  let effectiveTotalPufaG = 0;
+  let otherPufaG = 0;
+
+  for (const item of items) {
+    if (item.weightG <= 0) continue;
+
+    let itemLongChainG = 0;
+    for (const fieldPath of LONG_CHAIN_OMEGA_3_FIELD_PATHS) {
+      itemLongChainG += readItemFieldGrams(item, fieldPath);
+    }
+
+    const itemReportedPufaG = readItemFieldGrams(item, TOTAL_PUFA_FIELD_PATH);
+
+    let itemSinglePufaG = 0;
+    for (const fieldPath of SINGLE_PUFA_FIELD_PATHS) {
+      itemSinglePufaG += readItemFieldGrams(item, fieldPath);
+    }
+
+    const itemEffectivePufaG = Math.max(itemReportedPufaG, itemSinglePufaG);
+    const itemOtherPufaG = Math.max(0, itemEffectivePufaG - itemLongChainG);
+
+    longChainG += itemLongChainG;
+    reportedTotalPufaG += itemReportedPufaG;
+    singlePufaSumG += itemSinglePufaG;
+    effectiveTotalPufaG += itemEffectivePufaG;
+    otherPufaG += itemOtherPufaG;
+  }
+
+  return {
+    longChainG,
+    reportedTotalPufaG,
+    singlePufaSumG,
+    effectiveTotalPufaG,
+    otherPufaG,
+  };
+}
+
+function isZeroFatFoodItem(item: DesignRecipeAssessmentItemInput): boolean {
+  const effectiveWeightG = getItemEffectiveWeightG(item);
+  if (effectiveWeightG <= 0) return true;
+  const read = readProfileFieldAmount(
+    item.nutritionProfile,
+    MACRO_METRIC_FIELD_PATHS.crudeFat,
+    item.weightG,
+  );
+  if (read.missing || read.amount === null || !Number.isFinite(read.amount)) {
+    return false;
+  }
+  const fatPer100g = (read.amount / effectiveWeightG) * 100;
+  return fatPer100g < ZERO_FAT_FOOD_MAX_CRUDE_FAT_G_PER_100G;
+}
+
 function collectMissingFattyAcidItems(
   items: DesignRecipeAssessmentItemInput[],
 ): string[] {
@@ -1204,8 +1298,9 @@ function collectMissingFattyAcidItems(
 
   for (const item of items) {
     if (getItemEffectiveWeightG(item) <= 0) continue;
-    // 矿物质/维生素等常规补剂不含脂肪，不列入缺失提示
+    // 矿物质/维生素等常规补剂及零脂食材（如食盐、饮用水）不含脂肪，不列入缺失提示
     if (isSupplementIngredient(item)) continue;
+    if (isZeroFatFoodItem(item)) continue;
 
     let hasAnyReadable = false;
     for (const fieldPath of checkPaths) {
@@ -1239,21 +1334,7 @@ function applyVitaminEAntioxidantAdvisory(
     return entries;
   }
 
-  const longChainTotal = getMixedUnitFieldGroupTotal(
-    items,
-    LONG_CHAIN_OMEGA_3_FIELD_PATHS,
-    'g',
-    { missingValueAsZero: true },
-  );
-  const reportedTotalPufa = getFieldTotal(items, TOTAL_PUFA_FIELD_PATH, {
-    missingValueAsZero: true,
-  });
-  const singlePufaSum = getMixedUnitFieldGroupTotal(
-    items,
-    SINGLE_PUFA_FIELD_PATHS,
-    'g',
-    { missingValueAsZero: true },
-  );
+  const pufaTotals = aggregateRecipePufaTotals(items);
   const missingFattyAcidItems = collectMissingFattyAcidItems(items);
   const hasPartialFattyAcidData = missingFattyAcidItems.length > 0;
 
@@ -1279,19 +1360,20 @@ function applyVitaminEAntioxidantAdvisory(
       return entry;
     }
 
-    const longChainG = longChainTotal.missing ? 0 : Math.max(0, longChainTotal.total);
-    const reportedPufaG = reportedTotalPufa.missing
-      ? 0
-      : Math.max(0, reportedTotalPufa.total);
-    const singlePufaG = singlePufaSum.missing ? 0 : Math.max(0, singlePufaSum.total);
-    const effectiveTotalPufaG = Math.max(reportedPufaG, singlePufaG);
-    const otherPufaG = Math.max(0, effectiveTotalPufaG - longChainG);
-
-    const longChainOmega3PerBasis = roundTo(longChainG * basisScale, 2);
-    const reportedTotalPufaPerBasis = roundTo(reportedPufaG * basisScale, 2);
-    const singlePufaSumPerBasis = roundTo(singlePufaG * basisScale, 2);
-    const effectiveTotalPufaPerBasis = roundTo(effectiveTotalPufaG * basisScale, 2);
-    const otherPufaPerBasis = roundTo(otherPufaG * basisScale, 2);
+    const longChainOmega3PerBasis = roundTo(pufaTotals.longChainG * basisScale, 2);
+    const reportedTotalPufaPerBasis = roundTo(
+      pufaTotals.reportedTotalPufaG * basisScale,
+      2,
+    );
+    const singlePufaSumPerBasis = roundTo(
+      pufaTotals.singlePufaSumG * basisScale,
+      2,
+    );
+    const effectiveTotalPufaPerBasis = roundTo(
+      pufaTotals.effectiveTotalPufaG * basisScale,
+      2,
+    );
+    const otherPufaPerBasis = roundTo(pufaTotals.otherPufaG * basisScale, 2);
 
     const baseMinValue =
       entry.overriddenByPlan && entry.baseMinValue != null
@@ -1299,15 +1381,25 @@ function applyVitaminEAntioxidantAdvisory(
         : entry.minValue;
     const effectiveMinValue = entry.minValue;
 
-    const rawFishOilRule =
-      (baseMinValue ?? 0) +
-      longChainG * basisScale * VITAMIN_E_LONG_CHAIN_FACTOR_IU_PER_G;
-    const rawTotalPufaRule =
-      otherPufaG * basisScale * VITAMIN_E_OTHER_PUFA_FACTOR_IU_PER_G +
-      longChainG * basisScale * VITAMIN_E_LONG_CHAIN_FACTOR_IU_PER_G;
+    // 按展示口径（0.1 IU）计算两项贡献，确保弹窗算式左侧与等号右侧严格一致、零 0.1 尾差
+    const longChainContributionIu = roundTo(
+      longChainOmega3PerBasis * VITAMIN_E_LONG_CHAIN_FACTOR_IU_PER_G,
+      1,
+    );
+    const otherPufaContributionIu = roundTo(
+      otherPufaPerBasis * VITAMIN_E_OTHER_PUFA_FACTOR_IU_PER_G,
+      1,
+    );
+    const roundedBaseMin = baseMinValue != null ? roundTo(baseMinValue, 1) : 0;
 
-    const fishOilRuleValue = roundTo(rawFishOilRule, 2);
-    const totalPufaRuleValue = roundTo(rawTotalPufaRule, 2);
+    const fishOilRuleValue = roundTo(
+      roundedBaseMin + longChainContributionIu,
+      1,
+    );
+    const totalPufaRuleValue = roundTo(
+      otherPufaContributionIu + longChainContributionIu,
+      1,
+    );
     const advisoryMinValue = Math.max(fishOilRuleValue, totalPufaRuleValue);
     const dominantRule =
       fishOilRuleValue >= totalPufaRuleValue

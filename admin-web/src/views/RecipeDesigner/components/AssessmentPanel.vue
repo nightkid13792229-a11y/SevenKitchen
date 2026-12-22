@@ -85,11 +85,11 @@
                       class="bar-gap"
                       :style="{ left: row.barWidth + '%', width: row.gapWidthPct + '%' }"
                     ></div>
-                    <!-- 维生素 E 动态抗氧化建议缺口（柱尾到建议线之间的琥珀斜纹） -->
+                    <!-- 维生素 E 动态抗氧化建议缺口（柱尾/标准下限到建议线之间的琥珀斜纹，与红缺口衔接不重叠） -->
                     <div
                       v-if="row.advisoryGapWidthPct > 0"
                       class="bar-advisory-gap"
-                      :style="{ left: row.barWidth + '%', width: row.advisoryGapWidthPct + '%' }"
+                      :style="{ left: row.advisoryGapStartPct + '%', width: row.advisoryGapWidthPct + '%' }"
                     ></div>
                     <div v-if="row.minLinePct != null" class="bar-min-line" :style="{ left: row.minLinePct + '%' }"></div>
                     <div v-if="row.maxLinePct != null" class="bar-max-line" :style="{ left: row.maxLinePct + '%' }"></div>
@@ -195,7 +195,7 @@
             <div
               v-if="detailBar.advisoryGapWidthPct > 0"
               class="bar-advisory-gap"
-              :style="{ left: detailBar.barPos + '%', width: detailBar.advisoryGapWidthPct + '%' }"
+              :style="{ left: detailBar.advisoryGapStartPct + '%', width: detailBar.advisoryGapWidthPct + '%' }"
             ></div>
             <div v-if="detailBar.minLinePct != null" class="bar-min-line" :style="{ left: detailBar.minLinePct + '%' }"></div>
             <div v-if="detailBar.maxLinePct != null" class="bar-max-line" :style="{ left: detailBar.maxLinePct + '%' }"></div>
@@ -497,6 +497,7 @@ interface DisplayRow {
   minLinePct: number | null
   maxLinePct: number | null
   advisoryLinePct: number | null
+  advisoryGapStartPct: number
   advisoryGapWidthPct: number
   advisoryMarkerTitle: string
   showAdvisoryStrip: boolean
@@ -667,6 +668,7 @@ const displayGroups = computed<DisplayGroup[]>(() => {
         minLinePct: geom.minLinePct,
         maxLinePct: geom.maxLinePct,
         advisoryLinePct: geom.advisoryLinePct,
+        advisoryGapStartPct: geom.advisoryGapStartPct,
         advisoryGapWidthPct: geom.advisoryGapWidthPct,
         advisoryMarkerTitle: entry.antioxidantAdvisory?.showMarker
           ? `动态抗氧化建议：≥ ${entry.antioxidantAdvisory.advisoryMinValue.toFixed(1)} IU/${basisLabel(entry) || '1000千卡'}`
@@ -936,6 +938,7 @@ const detailBar = computed(() => {
     minLinePct: geom.minLinePct,
     maxLinePct: geom.maxLinePct,
     advisoryLinePct: geom.advisoryLinePct,
+    advisoryGapStartPct: geom.advisoryGapStartPct,
     advisoryGapWidthPct: geom.advisoryGapWidthPct,
     overWidthPct: geom.overWidthPct,
     gapWidthPct: geom.gapWidthPct,

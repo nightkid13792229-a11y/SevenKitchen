@@ -295,4 +295,116 @@ describe('维生素 E 动态抗氧化建议', () => {
     expect(adv.hasPartialFattyAcidData).toBe(true);
     expect(adv.missingFattyAcidItems).toEqual(['神秘肉']);
   });
+
+  it('回归修复 1（两张小票场景）：食材仅填总 PUFA + 鱼油仅填 EPA/DHA 时逐原料算账不互相吞掉克数', () => {
+    // 原料 1（肉+植物油）：总能量 1000 kcal，总 PUFA = 18g（未填单项），维E = 15 IU
+    // 原料 2（鱼油补剂，0 kcal 简化换算）：总 PUFA 未填，仅填 EPA 2000mg + DHA 1000mg = 3g
+    // 正确结果：effectiveTotalPufa = 18 + 3 = 21g，otherPufa = 18g（绝不是 15g！）
+    // 总油脂保护线 = 18*0.9 + 3*5 = 16.2 + 15.0 = 31.2 IU（高于鱼油强化线 10.4 + 15.0 = 25.4 IU）
+    const result = assessRecipeDraft({
+      scenario: 'ADULT_MER_95',
+      targets: [makeVitaminETarget()],
+      items: [
+        makeFixedEnergyFood({ polyunsaturatedFattyAcids: 18 }, 15),
+        {
+          id: 'fish-oil-only-epa-dha',
+          name: 'rTG 鱼油',
+          weightG: 1,
+          ingredientType: 'SUPPLEMENT',
+          nutritionProfile: {
+            meta: { rawBasisType: 'PER_1_G' },
+            macros: { energyKcal: 0 },
+            minerals: {},
+            vitamins: {},
+            fattyAcids: { epa: 2000, dha: 1000 },
+            aminoAcids: {},
+            customItems: [],
+          } as any,
+        },
+      ],
+    });
+
+    const adv = result.groupedEntries.find((e) => e.nutrientKey === 'vitaminE')!
+      .antioxidantAdvisory!;
+    expect(adv.longChainOmega3PerBasis).toBeCloseTo(3.0, 2);
+    expect(adv.otherPufaPerBasis).toBeCloseTo(18.0, 2);
+    expect(adv.effectiveTotalPufaPerBasis).toBeCloseTo(21.0, 2);
+    expect(adv.fishOilRuleValue).toBeCloseTo(25.4, 1);
+    expect(adv.totalPufaRuleValue).toBeCloseTo(31.2, 1);
+    expect(adv.advisoryMinValue).toBeCloseTo(31.2, 1);
+    expect(adv.dominantRule).toBe('TOTAL_PUFA_LINE');
+  });
+
+  it('回归修复 2：零脂肪食材（食盐、饮用水）缺脂肪酸时不误报缺失', () => {
+    const result = assessRecipeDraft({
+      scenario: 'ADULT_MER_95',
+      targets: [makeVitaminETarget()],
+      items: [
+        makeItem('meat', '鸡胸肉', 100, {
+          vitamins: { vitaminE: 2 },
+          fattyAcids: { polyunsaturatedFattyAcids: 1.5 },
+        }),
+        makeItem('salt', '食用盐', 1, {
+          macros: {
+            moisture: 0,
+            crudeProtein: 0,
+            crudeFat: 0,
+            ash: 100,
+            fiber: 0,
+            carbohydrate: 0,
+          },
+          fattyAcids: {},
+        }),
+        makeItem('water', '饮用水', 50, {
+          macros: {
+            moisture: 100,
+            crudeProtein: 0,
+            crudeFat: 0,
+            ash: 0,
+            fiber: 0,
+            carbohydrate: 0,
+          },
+          fattyAcids: {},
+        }),
+        makeItem('fatty-missing', '未填脂肪酸的鸭肉', 50, {
+          macros: { crudeFat: 8 },
+          fattyAcids: {},
+        }),
+      ],
+    });
+
+    const adv = result.groupedEntries.find((e) => e.nutrientKey === 'vitaminE')!
+      .antioxidantAdvisory!;
+    expect(adv.missingFattyAcidItems).toEqual(['未填脂肪酸的鸭肉']);
+    expect(adv.missingFattyAcidItems).not.toContain('食用盐');
+    expect(adv.missingFattyAcidItems).not.toContain('饮用水');
+  });
+
+  it('回归修复 4：算式中间项与最终结果按 0.1 IU 严格对齐，零 0.1 尾差', () => {
+    // otherPufa = 8.85g => 8.85 * 0.9 = 7.965 => 8.0；longChain = 2.01g => 2.01 * 5 = 10.05 => 10.1
+    // 严格对齐：8.0 + 10.1 = 18.1（不会出现 8.0 + 10.1 = 18.0）
+    const result = assessRecipeDraft({
+      scenario: 'ADULT_MER_95',
+      targets: [makeVitaminETarget()],
+      items: [
+        makeFixedEnergyFood(
+          {
+            polyunsaturatedFattyAcids: 10.86,
+            epa: 2010,
+          },
+          15,
+        ),
+      ],
+    });
+
+    const adv = result.groupedEntries.find((e) => e.nutrientKey === 'vitaminE')!
+      .antioxidantAdvisory!;
+    const leftOther = Math.round(adv.otherPufaPerBasis * 0.9 * 10) / 10;
+    const leftOmega = Math.round(adv.longChainOmega3PerBasis * 5 * 10) / 10;
+    expect(adv.totalPufaRuleValue).toBeCloseTo(leftOther + leftOmega, 5);
+    expect(adv.fishOilRuleValue).toBeCloseTo(
+      Math.round((adv.baseMinValue ?? 0) * 10) / 10 + leftOmega,
+      5,
+    );
+  });
 });

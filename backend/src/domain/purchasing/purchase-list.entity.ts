@@ -65,6 +65,8 @@ export interface PurchaseListConstructor {
   records?: any[]; // PurchaseRecord array for calculating aggregates
   recordsCount?: number; // Computed field: number of purchase records
   totalActualCost?: number; // Computed field: total actual cost from records
+  reimbursementStatus?: string | null; // Computed field: status of linked reimbursement
+  pendingShortfallCount?: number; // Computed field: unhandled shortfall items
 }
 
 export class PurchaseList {
@@ -111,6 +113,8 @@ export class PurchaseList {
   public items: PurchaseItem[];
   public recordsCount?: number; // Computed field: number of purchase records
   public totalActualCost?: number; // Computed field: total actual cost from records
+  public reimbursementStatus?: string | null; // Computed field: status of linked reimbursement
+  public pendingShortfallCount?: number; // Computed field: unhandled shortfall items
   /** 列表接口附加：这张清单已导入几笔订单截图（非持久化） */
   public orderImportCount?: number;
 
@@ -160,6 +164,8 @@ export class PurchaseList {
     this.items = data.items || [];
     this.recordsCount = data.recordsCount;
     this.totalActualCost = data.totalActualCost;
+    this.reimbursementStatus = data.reimbursementStatus ?? null;
+    this.pendingShortfallCount = data.pendingShortfallCount;
 
     this.validateInvariants();
   }
@@ -339,13 +345,31 @@ export class PurchaseList {
     // Calculate purchase record aggregates if records are included
     let recordsCount: number | undefined;
     let totalActualCost: number | undefined;
+    const recordedItemIds = new Set<string>();
 
     if (data.records && Array.isArray(data.records)) {
       recordsCount = data.records.length;
       totalActualCost = data.records.reduce((sum: number, record: any) => {
+        if (record?.purchaseItemId) {
+          recordedItemIds.add(record.purchaseItemId);
+        }
         return sum + Number(record.actualCost);
       }, 0);
     }
+
+    const pendingShortfallCount = items.filter((item: PurchaseItem) => {
+      const shortage = Number(
+        item.purchaseShortageQuantity ?? item.quantityNeeded ?? 0,
+      );
+      return (
+        shortage > 0.001 &&
+        !item.noPurchaseNeeded &&
+        !recordedItemIds.has(item.id)
+      );
+    }).length;
+
+    const reimbursementStatus =
+      data.reimbursement?.status ?? data.reimbursementStatus ?? null;
 
     return new PurchaseList({
       id: data.id,
@@ -385,6 +409,8 @@ export class PurchaseList {
       items,
       recordsCount,
       totalActualCost,
+      reimbursementStatus,
+      pendingShortfallCount,
     });
   }
 }

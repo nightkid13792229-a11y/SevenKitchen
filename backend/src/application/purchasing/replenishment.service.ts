@@ -41,6 +41,8 @@ import {
 import { PurchaseOrderImportService } from './purchase-order-import.service';
 import { weightUnitToBaseRatio } from './purchase-order-weight-units';
 import { buildStaleDraftWhere } from './replenishment-draft-cleanup';
+import { PURCHASE_CHANNEL_SET } from '../platform-options/option-sets.registry';
+import { resolveChannelCode, toChannelOptions } from './channel-catalog';
 
 export interface SaveReplenishmentRecordDto {
   /** 订单实付；不传则用识别结果 */
@@ -148,7 +150,8 @@ export class ReplenishmentService {
     const ingredientId = String(dto.ingredientId || '').trim();
     const quantity = Number(dto.quantity);
     const actualCost = round2(Number(dto.actualCost ?? 0));
-    const channel = String(dto.channel || '').trim() || '盒马';
+    const rawChannel = String(dto.channel || '').trim() || '盒马';
+    const channel = await this.normalizeChannelName(rawChannel);
     const notes = dto.notes ? String(dto.notes).trim() : undefined;
 
     if (!ingredientId) {
@@ -163,23 +166,18 @@ export class ReplenishmentService {
 
     const ingredient = await this.prisma.ingredient.findUnique({
       where: { id: ingredientId },
-      include: {
-        procurementSkus: {
-          where: { isActive: true },
-          orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
-          take: 1,
-        },
-      },
     });
     if (!ingredient) {
       throw new NotFoundException('原料不存在');
     }
 
-    const defaultSku = ingredient.procurementSkus?.[0] ?? null;
     const baseUnit = String(ingredient.baseUnit || 'G').toUpperCase();
     const unitLabel =
-      ingredient.unitDisplayLabel ||
-      (baseUnit === 'ML' ? 'ml' : baseUnit === 'PCS' ? '个' : 'g');
+      baseUnit === 'ML'
+        ? 'ml'
+        : baseUnit === 'G'
+          ? 'g'
+          : ingredient.unitDisplayLabel || '个';
     const isExpress = /淘宝|天猫|京东|iherb|跨境|拼多多|考拉|网易严选|快递/i.test(
       channel,
     );
@@ -190,12 +188,14 @@ export class ReplenishmentService {
       ? this.defaultExpectedDeliveryAt(channel, now)
       : null;
 
+    // 备货提醒快捷录入按基准单位直接记账（1 录入单位 = 1 基准单位），
+    // 不强行绑定包/袋/盒口径的采购商品，避免事后修改数量/金额时被商品包装单位校验拦截或乘以错误倍数。
     const listId = randomUUID();
     const item = new PurchaseItem({
       purchaseListId: listId,
       ingredientId: ingredient.id,
-      procurementSkuId: defaultSku?.id,
-      procurementSkuName: defaultSku?.name || ingredient.name,
+      procurementSkuId: undefined,
+      procurementSkuName: ingredient.name,
       ingredientName: ingredient.name,
       type: ingredient.type as any,
       quantityNeeded: quantity,
@@ -238,14 +238,14 @@ export class ReplenishmentService {
       purchaseListId: savedList.id,
       purchaseItemId: savedItemId,
       ingredientId: ingredient.id,
-      procurementSkuId: defaultSku?.id,
-      procurementSkuName: defaultSku?.name || ingredient.name,
+      procurementSkuId: undefined,
+      procurementSkuName: ingredient.name,
       ingredientName: ingredient.name,
       purchaseChannel: channel,
       purchaseChannelName: channel,
       actualQuantity: quantity,
-      actualPackageCount: 1,
-      actualPackageSize: quantity,
+      actualPackageCount: quantity,
+      actualPackageSize: 1,
       actualPackageUnit: unitLabel,
       actualBaseQuantity: quantity,
       actualBaseUnit: baseUnit,
@@ -953,6 +953,7 @@ export class ReplenishmentService {
     return {
       list: rows.map((row) => ({
         id: row.id,
+        createdById: row.createdById,
         channel: row.channel,
         orderNo: row.orderNo,
         orderPlacedAt: row.orderPlacedAt,
@@ -1001,6 +1002,29 @@ export class ReplenishmentService {
       reimbursement,
       createdBy,
     };
+  }
+
+  private async normalizeChannelName(rawChannel: string): Promise<string> {
+    const trimmed = String(rawChannel || '').trim();
+    if (!trimmed) return '盒马鲜生';
+    try {
+      const optionDelegate = (this.prisma as any)?.platformOptionItem;
+      if (!optionDelegate || typeof optionDelegate.findMany !== 'function') {
+        return trimmed;
+      }
+      const items = await optionDelegate.findMany({
+        where: { setId: PURCHASE_CHANNEL_SET },
+        select: { code: true, label: true, enabled: true, extra: true },
+      });
+      if (!Array.isArray(items) || items.length === 0) {
+        return trimmed;
+      }
+      const enabled = toChannelOptions(items.filter((item: any) => item.enabled));
+      const known = new Set<string>(items.map((item: any) => String(item.code)));
+      return resolveChannelCode(trimmed, enabled, known) || trimmed;
+    } catch {
+      return trimmed;
+    }
   }
 
   private assertCanOperate(

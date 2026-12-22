@@ -100,8 +100,8 @@
           </view>
         </view>
 
-        <view class="shortcut-strip" @tap="goToReplenishmentImport">
-          <text>网购订单还没录进系统？去 AI 识图补录 ›</text>
+        <view class="shortcut-strip" @tap="goToPurchasingCenter">
+          <text>还有采购或备货没录进系统？去采购中心补录 ›</text>
         </view>
 
         <view v-if="voucherEffective !== null" class="voucher-card">
@@ -543,8 +543,8 @@ const togglePurchaseList = (id: string) => {
   selectedListIds.value = [...selectedListIds.value, id];
 };
 
-const goToReplenishmentImport = () => {
-  uni.navigateTo({ url: '/pages/staff-purchasing/replenishment/index' });
+const goToPurchasingCenter = () => {
+  uni.navigateTo({ url: '/pages/staff-purchasing/index' });
 };
 
 const goReceipts = () => {

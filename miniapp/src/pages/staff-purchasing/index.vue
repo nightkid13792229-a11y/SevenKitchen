@@ -447,6 +447,15 @@
             </view>
           </view>
         </view>
+
+        <view v-if="hasMoreRecords" class="load-more-bar" @tap="loadMoreUnifiedRecords">
+          <text class="load-more-text">
+            {{ loadingMoreRecords ? '正在加载更多记录...' : '加载更多采购记录' }}
+          </text>
+        </view>
+        <view v-else class="load-more-bar muted">
+          <text class="load-more-text">已显示全部采购记录</text>
+        </view>
       </view>
     </view>
 
@@ -455,7 +464,7 @@
       <template v-if="isSelectedDateCompleted">
         <view class="bottom-dual-actions">
           <button
-            v-if="activeOrderList && !activeOrderList.reimbursementId"
+            v-if="activeOrderList && !activeOrderList.reimbursementId && totalRecordedCost > 0"
             class="bottom-btn secondary"
             @tap="goSubmitReimbursement(activeOrderList.id)"
           >
@@ -680,7 +689,7 @@
         </view>
         <view class="bottom-dual-actions">
           <button
-            v-if="completedListIdForDone"
+            v-if="completedListIdForDone && completedCostForDone > 0"
             class="bottom-btn secondary"
             @tap="goSubmitReimbursement(completedListIdForDone)"
           >
@@ -697,7 +706,8 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
-import { onLoad, onShow } from '@dcloudio/uni-app';
+import { onLoad, onReachBottom, onShow } from '@dcloudio/uni-app';
+import { getStoredUser } from '../../utils/account';
 import {
   addOrdersToList,
   addPurchaseRecord,
@@ -788,9 +798,9 @@ interface UnifiedRecordItem {
   statusKey: 'PENDING' | 'IN_TRANSIT' | 'COMPLETED';
   statusLabel: string;
   statusClass: 'pending' | 'transit' | 'done';
-  claimKey: 'UNSUBMITTED' | 'REIMBURSED';
+  claimKey: 'UNSUBMITTED' | 'SUBMITTED' | 'REIMBURSED';
   claimLabel: string;
-  claimClass: 'warn' | 'muted';
+  claimClass: 'warn' | 'pending' | 'muted';
   isOverdue: boolean;
   overdueDays: number;
   expectedText: string;
@@ -865,14 +875,29 @@ const ordersDrawerVisible = ref(false);
 const completeConfirmVisible = ref(false);
 const completeDoneVisible = ref(false);
 const completedListIdForDone = ref('');
+const completedCostForDone = ref(0);
 const completingDay = ref(false);
 
 const needsLoading = ref(false);
 const rawNeeds = ref<InventoryNeedItem[]>([]);
 
 const recordsLoading = ref(false);
+const loadingMoreRecords = ref(false);
 const orderDemandLists = ref<any[]>([]);
 const replenishmentRecords = ref<any[]>([]);
+const inTransitReplenishmentRecords = ref<any[]>([]);
+const odPage = ref(1);
+const odTotal = ref(0);
+const repPage = ref(1);
+const repTotal = ref(0);
+const RECORDS_PAGE_SIZE = 30;
+
+const storedUser = getStoredUser();
+const currentUserId = String(storedUser?.id || storedUser?.user?.id || '');
+const currentRole = String(
+  storedUser?.role || storedUser?.user?.role || '',
+).toUpperCase();
+const isAdminUser = currentRole === 'ADMIN';
 
 const savingManual = ref(false);
 const manualSheet = reactive<{
@@ -901,16 +926,27 @@ const manualSheet = reactive<{
 
 // ==================== 基准单位转换与列表归一化 ====================
 
+const formatCanonicalUnitLabel = (unit?: string | null): string => {
+  const text = String(unit || '').trim();
+  if (!text) return 'g';
+  const lower = text.toLowerCase();
+  if (lower === '克' || lower === 'g') return 'g';
+  if (lower === '毫升' || lower === 'ml') return 'ml';
+  return text;
+};
+
 const normalizeUnitLabel = (item: any): string => {
-  if (item?.baseUnitLabel) return String(item.baseUnitLabel);
+  if (item?.baseUnitLabel) return formatCanonicalUnitLabel(item.baseUnitLabel);
   const type = String(item?.type || 'FOOD').toUpperCase();
   const baseUnit = String(item?.ingredientBaseUnit || item?.ingredient?.baseUnit || '').toUpperCase();
   if (type === 'FOOD') {
     if (baseUnit === 'ML') return 'ml';
-    if (baseUnit === 'PCS') return item?.displayUnit || '个';
+    if (baseUnit === 'PCS') return formatCanonicalUnitLabel(item?.displayUnit || '个');
     return 'g';
   }
-  return String(item?.displayUnit || item?.quantityUnit || (baseUnit === 'ML' ? 'ml' : baseUnit === 'PCS' ? '个' : 'g'));
+  return formatCanonicalUnitLabel(
+    item?.displayUnit || item?.quantityUnit || (baseUnit === 'ML' ? 'ml' : baseUnit === 'PCS' ? '个' : 'g'),
+  );
 };
 
 const toBaseFallback = (item: any, qty: number): number => {
@@ -952,7 +988,7 @@ const normalizedDayItems = computed<DisplayShortfallItem[]>(() => {
       Number(raw.productionLossRate) > 0
         ? Number(raw.productionLossRate)
         : type === 'FOOD'
-          ? 1.07
+          ? 1.05
           : 1;
     const consumptionFactor =
       Number(raw.consumptionFactor) > 0 ? Number(raw.consumptionFactor) : 1;
@@ -971,9 +1007,12 @@ const normalizedDayItems = computed<DisplayShortfallItem[]>(() => {
     const recordedBaseQty = records.reduce((s, r) => s + r.baseQty, 0);
     const recordedCost = records.reduce((s, r) => s + r.actualCost, 0);
 
+    // 预览态与建单态保持一致：补剂走下方「备货提醒」长期管理，在日采清单中默认按无需采购处理，避免建单瞬间状态跳变
     let status: 'PENDING' | 'RECORDED' | 'NO_PURCHASE' = 'PENDING';
     if (records.length > 0) status = 'RECORDED';
-    else if (raw.noPurchaseNeeded) status = 'NO_PURCHASE';
+    else if (raw.noPurchaseNeeded || (!activeOrderList.value && type === 'SUPPLEMENT' && shortageBaseQty > 0.001)) {
+      status = 'NO_PURCHASE';
+    }
 
     return {
       rowKey: raw.id || `${raw.ingredientId}-${index}`,
@@ -1104,7 +1143,7 @@ const stockupItems = computed<DisplayStockupItem[]>(() =>
       return {
         id: item.id,
         name: item.name,
-        unitLabel: item.stockUnitLabel || 'g',
+        unitLabel: formatCanonicalUnitLabel(item.stockUnitLabel || 'g'),
         currentStock,
         inTransitQty,
         safetyStock,
@@ -1120,13 +1159,52 @@ const todoBadgeCount = computed(
 
 // ==================== 统一采购记录时间线 ====================
 
-const unifiedRecords = computed<UnifiedRecordItem[]>(() => {
+const resolveClaimBadge = (
+  reimbursementId?: string | null,
+  reimbursementStatus?: string | null,
+): {
+  claimKey: 'UNSUBMITTED' | 'SUBMITTED' | 'REIMBURSED';
+  claimLabel: string;
+  claimClass: 'warn' | 'pending' | 'muted';
+} => {
+  const status = String(reimbursementStatus || '').toUpperCase();
+  if (!reimbursementId && !status) {
+    return { claimKey: 'UNSUBMITTED', claimLabel: '未报销', claimClass: 'warn' };
+  }
+  if (status === 'REIMBURSED') {
+    return { claimKey: 'REIMBURSED', claimLabel: '已报销', claimClass: 'muted' };
+  }
+  if (status === 'REJECTED' || status === 'REQUIRES_RESUBMIT') {
+    return { claimKey: 'SUBMITTED', claimLabel: '需重提', claimClass: 'warn' };
+  }
+  return { claimKey: 'SUBMITTED', claimLabel: '报销中', claimClass: 'pending' };
+};
+
+const computeOverdueDays = (expectedDeliveryAt?: string | null): number => {
+  if (!expectedDeliveryAt) return 0;
+  const expected = new Date(expectedDeliveryAt);
+  if (Number.isNaN(expected.getTime())) return 0;
+  // 与详情页口径一致：超过预计到货当天 24:00 才算超期
+  const endOfDay = new Date(
+    expected.getFullYear(),
+    expected.getMonth(),
+    expected.getDate() + 1,
+    0,
+    0,
+    0,
+    0,
+  ).getTime();
   const nowTs = Date.now();
+  if (nowTs < endOfDay) return 0;
+  return Math.max(1, Math.floor((nowTs - endOfDay) / (24 * 3600 * 1000)) + 1);
+};
+
+const unifiedRecords = computed<UnifiedRecordItem[]>(() => {
   const listA: UnifiedRecordItem[] = (orderDemandLists.value || [])
     .map((l: any) => {
       const isTasting = Boolean(l.isTastingPack || l.sourceTastingPackPlanId);
       const isPending = l.status === 'PENDING';
-      const isReimbursed = Boolean(l.reimbursementId);
+      const claim = resolveClaimBadge(l.reimbursementId, l.reimbursementStatus);
       const dateStr = formatDateOnly(l.targetDate || l.createdAt);
       const ts = new Date(l.createdAt || l.targetDate || 0).getTime();
       const amount = Number(l.totalActualCost ?? 0);
@@ -1142,9 +1220,9 @@ const unifiedRecords = computed<UnifiedRecordItem[]>(() => {
         statusKey: isPending ? 'PENDING' : 'COMPLETED',
         statusLabel: isPending ? '进行中' : '已入库',
         statusClass: isPending ? 'pending' : 'done',
-        claimKey: isReimbursed ? 'REIMBURSED' : 'UNSUBMITTED',
-        claimLabel: isReimbursed ? '已报销' : '未报销',
-        claimClass: isReimbursed ? 'muted' : 'warn',
+        claimKey: claim.claimKey,
+        claimLabel: claim.claimLabel,
+        claimClass: claim.claimClass,
         isOverdue: false,
         overdueDays: 0,
         expectedText: '',
@@ -1152,56 +1230,70 @@ const unifiedRecords = computed<UnifiedRecordItem[]>(() => {
         amount,
         itemCount: Number(l.itemCount || 0),
         canConfirmArrival: false,
-        canSubmitReimbursement: !isPending && !isReimbursed && amount > 0,
+        canSubmitReimbursement:
+          !isPending && claim.claimKey === 'UNSUBMITTED' && amount > 0,
       };
     });
 
-  const listB: UnifiedRecordItem[] = (replenishmentRecords.value || [])
-    .filter((r: any) => !r.voidedAt)
-    .map((r: any) => {
-      const isInTransit = !r.arrivedAt;
-      const expectedTs = r.expectedDeliveryAt ? new Date(r.expectedDeliveryAt).getTime() : 0;
-      const isOverdue = isInTransit && expectedTs > 0 && expectedTs < nowTs;
-      const overdueDays = isOverdue
-        ? Math.max(1, Math.floor((nowTs - expectedTs) / (24 * 3600 * 1000)))
-        : 0;
-      const channel = r.channel || '备货采购';
-      const express = isExpressChannel(channel) || isInTransit;
-      const isReimbursed = Boolean(r.reimbursementId || r.claimStatus === 'REIMBURSED' || r.claimStatus === 'SUBMITTED');
-      const dateStr = formatDateOnly(r.orderPlacedAt || r.createdAt);
-      const ts = new Date(r.createdAt || r.orderPlacedAt || 0).getTime();
-      const amount = Number(r.paidAmount ?? r.reimbursementAmount ?? 0);
-      return {
-        uid: `rep-${r.id}`,
-        id: r.id,
-        source: 'REPLENISHMENT',
-        kindLabel: express ? '网购' : '现买',
-        kindClass: express ? 'express' : 'instant',
-        title: channel,
-        dateText: dateStr,
-        sortTs: Number.isFinite(ts) ? ts : 0,
-        statusKey: isInTransit ? 'IN_TRANSIT' : 'COMPLETED',
-        statusLabel: isInTransit ? '快递在途' : '已入库',
-        statusClass: isInTransit ? 'transit' : 'done',
-        claimKey: isReimbursed ? 'REIMBURSED' : 'UNSUBMITTED',
-        claimLabel: isReimbursed ? '已报销' : '未报销',
-        claimClass: isReimbursed ? 'muted' : 'warn',
-        isOverdue,
-        overdueDays,
-        expectedText:
-          isInTransit && !isOverdue && r.expectedDeliveryAt
-            ? `预计 ${formatDateOnly(r.expectedDeliveryAt)} 到`
-            : '',
-        summaryText: `${Number(r.itemCount || 0)} 项备货原料${r.orderNo ? ` · #${String(r.orderNo).slice(-6)}` : ''}`,
-        amount,
-        itemCount: Number(r.itemCount || 0),
-        canConfirmArrival: isInTransit,
-        canSubmitReimbursement: !isInTransit && !isReimbursed && amount > 0,
-      };
-    });
+  // 合并全量在途包裹 + 分页历史补货记录，确保超期跨国包裹不会因排在 30 条外被漏计
+  const repMap = new Map<string, any>();
+  for (const r of replenishmentRecords.value || []) {
+    if (r?.id && !r.voidedAt) repMap.set(r.id, r);
+  }
+  for (const r of inTransitReplenishmentRecords.value || []) {
+    if (r?.id && !r.voidedAt) repMap.set(r.id, r);
+  }
+
+  const listB: UnifiedRecordItem[] = Array.from(repMap.values()).map((r: any) => {
+    const isInTransit = !r.arrivedAt;
+    const overdueDays = isInTransit ? computeOverdueDays(r.expectedDeliveryAt) : 0;
+    const isOverdue = overdueDays > 0;
+    const channel = r.channel || '备货采购';
+    const express = isExpressChannel(channel) || isInTransit;
+    const claim = resolveClaimBadge(r.reimbursementId, r.reimbursementStatus);
+    const dateStr = formatDateOnly(r.orderPlacedAt || r.createdAt);
+    const ts = new Date(r.createdAt || r.orderPlacedAt || 0).getTime();
+    const amount = Number(r.paidAmount ?? r.reimbursementAmount ?? 0);
+    const canOperateRow =
+      isAdminUser || !r.createdById || r.createdById === currentUserId;
+    return {
+      uid: `rep-${r.id}`,
+      id: r.id,
+      source: 'REPLENISHMENT',
+      kindLabel: express ? '网购' : '现买',
+      kindClass: express ? 'express' : 'instant',
+      title: channel,
+      dateText: dateStr,
+      sortTs: Number.isFinite(ts) ? ts : 0,
+      statusKey: isInTransit ? 'IN_TRANSIT' : 'COMPLETED',
+      statusLabel: isInTransit ? '快递在途' : '已入库',
+      statusClass: isInTransit ? 'transit' : 'done',
+      claimKey: claim.claimKey,
+      claimLabel: claim.claimLabel,
+      claimClass: claim.claimClass,
+      isOverdue,
+      overdueDays,
+      expectedText:
+        isInTransit && !isOverdue && r.expectedDeliveryAt
+          ? `预计 ${formatDateOnly(r.expectedDeliveryAt)} 到`
+          : '',
+      summaryText: `${Number(r.itemCount || 0)} 项备货原料${r.orderNo ? ` · #${String(r.orderNo).slice(-6)}` : ''}`,
+      amount,
+      itemCount: Number(r.itemCount || 0),
+      canConfirmArrival: isInTransit && canOperateRow,
+      canSubmitReimbursement:
+        !isInTransit && claim.claimKey === 'UNSUBMITTED' && amount > 0 && canOperateRow,
+    };
+  });
 
   return [...listA, ...listB].sort((a, b) => b.sortTs - a.sortTs);
 });
+
+const hasMoreRecords = computed(
+  () =>
+    orderDemandLists.value.length < odTotal.value ||
+    replenishmentRecords.value.length < repTotal.value,
+);
 
 const inTransitCount = computed(
   () => unifiedRecords.value.filter((r) => r.statusKey === 'IN_TRANSIT').length,
@@ -1253,17 +1345,23 @@ const loadDateSummary = async (dateStr: string) => {
     const previewItems = (prevRes as any)?.data?.items || [];
 
     if (pendingList) {
+      const pendingCount =
+        typeof pendingList.pendingShortfallCount === 'number'
+          ? pendingList.pendingShortfallCount
+          : Number(pendingList.itemCount || 0);
       dateSummaries.value = {
         ...dateSummaries.value,
         [dateStr]: {
           state: 'PENDING',
           orderCount: (pendingList.sourceOrderIds || []).length || previewOrders.length,
-          pendingCount: Number(pendingList.itemCount || 0),
+          pendingCount,
         },
       };
     } else if (previewOrders.length > 0) {
       const shortageCount = previewItems.filter(
-        (i: any) => Number(i.shortageBaseQuantity ?? i.purchaseShortageQuantity ?? i.quantityNeeded ?? 0) > 0.001,
+        (i: any) =>
+          String(i.type || 'FOOD').toUpperCase() !== 'SUPPLEMENT' &&
+          Number(i.shortageBaseQuantity ?? i.purchaseShortageQuantity ?? i.quantityNeeded ?? 0) > 0.001,
       ).length;
       dateSummaries.value = {
         ...dateSummaries.value,
@@ -1368,16 +1466,76 @@ const loadStockupNeeds = async () => {
 const loadUnifiedRecords = async () => {
   recordsLoading.value = true;
   try {
-    const [odRes, repRes] = await Promise.all([
-      getPurchaseLists({ kind: 'ORDER_DEMAND', page: 1, pageSize: 30 }),
-      listReplenishmentRecords({ page: 1, pageSize: 30 }),
+    odPage.value = 1;
+    repPage.value = 1;
+    const [odRes, repRes, transitRes] = await Promise.all([
+      getPurchaseLists({ kind: 'ORDER_DEMAND', page: 1, pageSize: RECORDS_PAGE_SIZE }),
+      listReplenishmentRecords({ page: 1, pageSize: RECORDS_PAGE_SIZE }),
+      listReplenishmentRecords({ arrival: 'IN_TRANSIT', page: 1, pageSize: 100 }),
     ]);
     orderDemandLists.value = (odRes as any)?.data?.list || [];
+    odTotal.value = Number((odRes as any)?.data?.total ?? orderDemandLists.value.length);
     replenishmentRecords.value = (repRes as any)?.data?.list || [];
+    repTotal.value = Number((repRes as any)?.data?.total ?? replenishmentRecords.value.length);
+    inTransitReplenishmentRecords.value = (transitRes as any)?.data?.list || [];
   } catch (error) {
     console.error('加载采购记录失败', error);
   } finally {
     recordsLoading.value = false;
+  }
+};
+
+const loadMoreUnifiedRecords = async () => {
+  if (loadingMoreRecords.value || !hasMoreRecords.value) return;
+  loadingMoreRecords.value = true;
+  try {
+    const tasks: Promise<void>[] = [];
+    if (orderDemandLists.value.length < odTotal.value) {
+      const nextPage = odPage.value + 1;
+      tasks.push(
+        getPurchaseLists({
+          kind: 'ORDER_DEMAND',
+          page: nextPage,
+          pageSize: RECORDS_PAGE_SIZE,
+        }).then((res: any) => {
+          const rows = res?.data?.list || [];
+          if (rows.length > 0) {
+            const existing = new Set(orderDemandLists.value.map((i: any) => i.id));
+            orderDemandLists.value = [
+              ...orderDemandLists.value,
+              ...rows.filter((i: any) => !existing.has(i.id)),
+            ];
+            odPage.value = nextPage;
+          }
+          odTotal.value = Number(res?.data?.total ?? orderDemandLists.value.length);
+        }),
+      );
+    }
+    if (replenishmentRecords.value.length < repTotal.value) {
+      const nextPage = repPage.value + 1;
+      tasks.push(
+        listReplenishmentRecords({
+          page: nextPage,
+          pageSize: RECORDS_PAGE_SIZE,
+        }).then((res: any) => {
+          const rows = res?.data?.list || [];
+          if (rows.length > 0) {
+            const existing = new Set(replenishmentRecords.value.map((i: any) => i.id));
+            replenishmentRecords.value = [
+              ...replenishmentRecords.value,
+              ...rows.filter((i: any) => !existing.has(i.id)),
+            ];
+            repPage.value = nextPage;
+          }
+          repTotal.value = Number(res?.data?.total ?? replenishmentRecords.value.length);
+        }),
+      );
+    }
+    await Promise.all(tasks);
+  } catch (error) {
+    console.error('加载更多采购记录失败', error);
+  } finally {
+    loadingMoreRecords.value = false;
   }
 };
 
@@ -1497,8 +1655,11 @@ const submitManualRecord = async () => {
       manualSheet.visible = false;
       const arrived = Boolean(res?.data?.arrived);
       uni.showToast({
-        title: arrived ? '已保存并写入库存' : '已记为快递在途',
-        icon: 'success',
+        title: arrived
+          ? '已入库，可在采购记录提交报销'
+          : '已记在途，可在采购记录跟踪收货',
+        icon: 'none',
+        duration: 2400,
       });
       await Promise.all([loadStockupNeeds(), loadUnifiedRecords(), loadSelectedDayData()]);
     }
@@ -1587,6 +1748,7 @@ const executeCompleteDay = async (skipRemaining: boolean) => {
     await completePurchase(list.id, {});
     completeConfirmVisible.value = false;
     completedListIdForDone.value = list.id;
+    completedCostForDone.value = totalRecordedCost.value;
     completeDoneVisible.value = true;
     await Promise.all([loadSelectedDayData(), loadStockupNeeds(), loadUnifiedRecords()]);
   } catch (error: any) {
@@ -1758,6 +1920,12 @@ onLoad((options: any) => {
 onShow(() => {
   todayString.value = getLocalDateString(0);
   void refreshAll();
+});
+
+onReachBottom(() => {
+  if (activeTab.value === 'records') {
+    void loadMoreUnifiedRecords();
+  }
 });
 </script>
 
@@ -2521,6 +2689,22 @@ onShow(() => {
 .record-detail-link {
   font-size: 24rpx;
   color: $staff-ink-2;
+}
+
+.load-more-bar {
+  padding: 24rpx 0 12rpx;
+  text-align: center;
+
+  &.muted .load-more-text {
+    color: $staff-ink-2;
+    font-weight: 400;
+  }
+}
+
+.load-more-text {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: $staff-brand;
 }
 
 /* 吸底操作栏 */

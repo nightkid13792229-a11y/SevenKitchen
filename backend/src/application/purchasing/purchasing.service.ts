@@ -158,6 +158,8 @@ export interface PurchaseRequirement {
   inTransitDeductedBaseQuantity?: number;
   /** 基准单位展示口径（供统一采购中心直接渲染四列：净用量 · 生产损耗率 · 实耗率 · 当前库存） */
   baseUnitLabel?: string;
+  /** 聚合中的纯订单净需求（单位同 quantityUnit，用于推导 netBaseQuantity） */
+  netQuantity?: number;
   netBaseQuantity?: number;
   productionLossRate?: number;
   consumptionFactor?: number;
@@ -985,23 +987,54 @@ export class PurchasingService {
       params.requirement.type,
       params.requirement.displayUnit || params.requirement.quantityUnit,
     );
-    const factor =
+    const storedFactor =
       params.ingredient?.inventoryTracked === false
         ? 1
         : Number(params.ingredient?.consumptionFactor ?? 1) > 0
           ? Number(params.ingredient?.consumptionFactor ?? 1)
           : 1;
+    const hasCustomFactor =
+      params.ingredient?.inventoryTracked !== false &&
+      (Number(params.ingredient?.calibrationCount ?? 0) > 0 ||
+        Math.abs(storedFactor - 1) > 0.0005);
     const lossRate =
       Number(params.requirement.productionLossRate ?? 0) > 0
         ? Number(params.requirement.productionLossRate)
         : params.requirement.type === 'FOOD'
-          ? 1.07
+          ? 1.05
           : 1;
+    const convertedNetFromReq =
+      params.requirement.netQuantity !== undefined &&
+      params.requirement.netQuantity > 0
+        ? this.convertRequirementQuantityToInventoryBase(
+            params.requirement,
+            params.ingredient,
+            params.requirement.netQuantity,
+          )
+        : 0;
     const netBaseQuantity =
       params.requirement.netBaseQuantity !== undefined &&
       params.requirement.netBaseQuantity > 0
         ? this.roundNumber(params.requirement.netBaseQuantity, 3)
-        : this.roundNumber(grossBaseQuantity / Math.max(lossRate * factor, 0.0001), 3);
+        : convertedNetFromReq > 0
+          ? this.roundNumber(convertedNetFromReq, 3)
+          : this.roundNumber(
+              grossBaseQuantity / Math.max(lossRate * storedFactor, 0.0001),
+              3,
+            );
+    // 方案 A：未校准且未自定义系数的食材过渡期沿用老出成率时，界面上的「实耗率」如实展示当前生效系数（如 1/0.90 = 1.11），
+    // 确保 净用量 × 生产损耗率 × 实耗率 = 采购毛需求 100% 透明对账。
+    const factor =
+      !hasCustomFactor &&
+      params.requirement.type === 'FOOD' &&
+      netBaseQuantity > 0 &&
+      grossBaseQuantity > 0 &&
+      lossRate > 0
+        ? this.roundNumber(
+            grossBaseQuantity / (netBaseQuantity * lossRate),
+            4,
+          )
+        : this.roundNumber(storedFactor, 4);
 
     return {
       ...params.requirement,
@@ -3157,8 +3190,13 @@ export class PurchasingService {
         );
         const itemLossRate =
           type === 'FOOD'
-            ? recipeLossRateByIngredient.get(ingredientId) || 1.07
+            ? recipeLossRateByIngredient.get(ingredientId) || 1.05
             : Number((recipeItem?.properties as any)?.production_loss_rate) || 1;
+        const itemNetQuantity = this.extractOrderDetailNetQuantity(
+          detail,
+          type,
+          itemLossRate,
+        );
 
         // 调试日志
         this.logger.debug(`Ingredient calculation: ${detail.name}`, {
@@ -3194,14 +3232,15 @@ export class PurchasingService {
         if (ingredientMap.has(key)) {
           // 累加数量和成本
           const existing = ingredientMap.get(key)!;
-          const prevQty = existing.quantityNeeded;
+          const prevNet = existing.netQuantity ?? 0;
           existing.quantityNeeded += purchaseQuantity;
+          existing.netQuantity = prevNet + itemNetQuantity;
           existing.estimatedCost += totalCost;
-          if (prevQty + purchaseQuantity > 0) {
+          if (prevNet + itemNetQuantity > 0) {
             existing.productionLossRate = this.roundNumber(
-              ((existing.productionLossRate ?? itemLossRate) * prevQty +
-                itemLossRate * purchaseQuantity) /
-                (prevQty + purchaseQuantity),
+              ((existing.productionLossRate ?? itemLossRate) * prevNet +
+                itemLossRate * itemNetQuantity) /
+                (prevNet + itemNetQuantity),
               4,
             );
           }
@@ -3235,6 +3274,7 @@ export class PurchasingService {
             ingredientName: detail.name,
             type: type,
             quantityNeeded: purchaseQuantity,
+            netQuantity: itemNetQuantity,
             quantityUnit: demandUnit,
             estimatedCost: totalCost,
             productionLossRate: itemLossRate,
@@ -4524,6 +4564,161 @@ export class PurchasingService {
     return this.purchaseListRepository.findMany(query);
   }
 
+  private extractOrderDetailNetQuantity(
+    detail: any,
+    type: string,
+    itemLossRate: number,
+  ): number {
+    const rawNet = Number(detail?.netAmount ?? 0);
+    if (Number.isFinite(rawNet) && rawNet > 0) {
+      return rawNet;
+    }
+    const purchaseAmount = Number(detail?.purchaseAmount ?? 0);
+    if (Number.isFinite(purchaseAmount) && purchaseAmount > 0) {
+      return purchaseAmount / Math.max(itemLossRate, 0.0001);
+    }
+    return (
+      this.resolveSnapshotPurchaseQuantity(detail, type) /
+      Math.max(itemLossRate, 0.0001)
+    );
+  }
+
+  private async extractSourceOrderNetMetrics(
+    sourceOrderIds: string[],
+    ingredientLookup: Map<string, any>,
+  ): Promise<
+    Map<string, { netBaseQty: number; weightedLossSum: number; netWeightForLoss: number }>
+  > {
+    const metricsByKey = new Map<
+      string,
+      { netBaseQty: number; weightedLossSum: number; netWeightForLoss: number }
+    >();
+    if (!sourceOrderIds || sourceOrderIds.length === 0) {
+      return metricsByKey;
+    }
+
+    const orderDelegate = (this.prisma as any)?.order;
+    if (!orderDelegate || typeof orderDelegate.findMany !== 'function') {
+      return metricsByKey;
+    }
+
+    const orders = await orderDelegate.findMany({
+      where: { id: { in: sourceOrderIds } },
+      select: {
+        id: true,
+        remakeFromOrderId: true,
+        pricingBreakdownSnapshot: true,
+        items: { select: { recipeSnapshot: true } },
+      },
+    });
+
+    const missingRemakeIds = Array.from(
+      new Set(
+        orders
+          .filter((o: any) => !o.pricingBreakdownSnapshot && o.remakeFromOrderId)
+          .map((o: any) => String(o.remakeFromOrderId)),
+      ),
+    );
+    const originalSnapshotMap = new Map<string, any>();
+    if (missingRemakeIds.length > 0) {
+      const originals = await orderDelegate.findMany({
+        where: { id: { in: missingRemakeIds } },
+        select: { id: true, pricingBreakdownSnapshot: true },
+      });
+      for (const orig of originals) {
+        if (orig.pricingBreakdownSnapshot) {
+          originalSnapshotMap.set(orig.id, orig.pricingBreakdownSnapshot);
+        }
+      }
+    }
+
+    const accumulate = (key: string, netBaseQty: number, lossRate: number) => {
+      const prev = metricsByKey.get(key);
+      if (prev) {
+        prev.netBaseQty += netBaseQty;
+        prev.weightedLossSum += netBaseQty * lossRate;
+        prev.netWeightForLoss += netBaseQty;
+      } else {
+        metricsByKey.set(key, {
+          netBaseQty,
+          weightedLossSum: netBaseQty * lossRate,
+          netWeightForLoss: netBaseQty,
+        });
+      }
+    };
+
+    for (const order of orders) {
+      const breakdown =
+        (order.pricingBreakdownSnapshot as any) ||
+        (order.remakeFromOrderId
+          ? originalSnapshotMap.get(order.remakeFromOrderId)
+          : null);
+      const ingredientDetails = Array.isArray(breakdown?.ingredientDetails)
+        ? breakdown.ingredientDetails
+        : [];
+      const recipeSnapshotMap = new Map<string, any>();
+      const recipeLossRateByIngredient = new Map<string, number>();
+      for (const orderItem of order.items || []) {
+        const orderLossRate = Number(
+          (orderItem.recipeSnapshot as any)?.production_loss_rate ?? 0,
+        );
+        const snapItems = (orderItem.recipeSnapshot as any)?.items || [];
+        for (const snapItem of snapItems) {
+          recipeSnapshotMap.set(snapItem.ingredient_id, snapItem);
+          if (Number.isFinite(orderLossRate) && orderLossRate > 0) {
+            recipeLossRateByIngredient.set(
+              snapItem.ingredient_id,
+              orderLossRate,
+            );
+          }
+        }
+      }
+
+      for (const detail of ingredientDetails) {
+        const ingredientId = detail?.ingredientId;
+        if (!ingredientId) continue;
+        const recipeItem = recipeSnapshotMap.get(ingredientId);
+        const ingredient = ingredientLookup.get(ingredientId);
+        const type = String(
+          recipeItem?.ingredient_type || detail?.type || ingredient?.type || 'FOOD',
+        ).toUpperCase();
+        const lossRate =
+          type === 'FOOD'
+            ? recipeLossRateByIngredient.get(ingredientId) || 1.05
+            : Number((recipeItem?.properties as any)?.production_loss_rate) || 1;
+        const rawNetQty = this.extractOrderDetailNetQuantity(detail, type, lossRate);
+        if (!Number.isFinite(rawNetQty) || rawNetQty <= 0) continue;
+
+        const baseUnit = String(ingredient?.baseUnit || '').toUpperCase();
+        const density = Number(
+          (ingredient?.properties as any)?.density_g_per_ml ?? 0,
+        );
+        const detailUnit = String(detail?.unit || '').toLowerCase();
+        let netBaseQty = rawNetQty;
+        if (
+          type === 'FOOD' &&
+          (detailUnit === 'kg' || detailUnit === '千克' || detailUnit === '公斤')
+        ) {
+          const grams = rawNetQty * 1000;
+          netBaseQty =
+            baseUnit === 'ML' && Number.isFinite(density) && density > 0
+              ? grams / density
+              : grams;
+        }
+        const skuKey = this.buildPurchaseRequirementKey(
+          ingredientId,
+          detail?.procurementSkuId || undefined,
+        );
+        accumulate(skuKey, netBaseQty, lossRate);
+        if (skuKey !== ingredientId) {
+          accumulate(ingredientId, netBaseQty, lossRate);
+        }
+      }
+    }
+
+    return metricsByKey;
+  }
+
   private resolveCanonicalBaseUnitLabel(
     ingredient: any,
     type: string,
@@ -4581,6 +4776,10 @@ export class PurchasingService {
     const ingredientLookup = new Map(
       ingredientsForDetail.map((ing) => [ing.id, ing]),
     );
+    const sourceOrderMetrics = await this.extractSourceOrderNetMetrics(
+      purchaseList.sourceOrderIds || [],
+      ingredientLookup,
+    );
 
     for (const item of purchaseList.items || []) {
       const ingredient = ingredientLookup.get(item.ingredientId);
@@ -4608,17 +4807,51 @@ export class PurchasingService {
         Number(availability?.onHandQuantityG ?? 0),
         3,
       );
-      const consumptionFactor =
+      const storedFactor =
         ingredient?.inventoryTracked === false
           ? 1
           : Number(ingredient?.consumptionFactor ?? 1) > 0
             ? Number(ingredient?.consumptionFactor ?? 1)
             : 1;
-      const productionLossRate = itemType === 'FOOD' ? 1.07 : 1;
-      const netBaseQuantity = this.roundNumber(
-        grossBaseQuantity / Math.max(productionLossRate * consumptionFactor, 0.0001),
-        3,
+      const hasCustomFactor =
+        ingredient?.inventoryTracked !== false &&
+        (Number(ingredient?.calibrationCount ?? 0) > 0 ||
+          Math.abs(storedFactor - 1) > 0.0005);
+
+      const metricKey = this.buildPurchaseRequirementKey(
+        item.ingredientId,
+        item.procurementSkuId || undefined,
       );
+      const metric =
+        sourceOrderMetrics.get(metricKey) ||
+        sourceOrderMetrics.get(item.ingredientId);
+
+      const productionLossRate =
+        metric && metric.netWeightForLoss > 0
+          ? this.roundNumber(metric.weightedLossSum / metric.netWeightForLoss, 4)
+          : itemType === 'FOOD'
+            ? 1.05
+            : 1;
+      const netBaseQuantity =
+        metric && metric.netBaseQty > 0
+          ? this.roundNumber(metric.netBaseQty, 3)
+          : this.roundNumber(
+              grossBaseQuantity /
+                Math.max(productionLossRate * storedFactor, 0.0001),
+              3,
+            );
+      const consumptionFactor =
+        !hasCustomFactor &&
+        itemType === 'FOOD' &&
+        netBaseQuantity > 0 &&
+        grossBaseQuantity > 0 &&
+        productionLossRate > 0
+          ? this.roundNumber(
+              grossBaseQuantity / (netBaseQuantity * productionLossRate),
+              4,
+            )
+          : this.roundNumber(storedFactor, 4);
+
       Object.assign(item as any, {
         baseUnitLabel: this.resolveCanonicalBaseUnitLabel(
           ingredient,
@@ -4627,7 +4860,7 @@ export class PurchasingService {
         ),
         netBaseQuantity,
         productionLossRate,
-        consumptionFactor: this.roundNumber(consumptionFactor, 4),
+        consumptionFactor,
         grossBaseQuantity,
         onHandBaseQuantity,
         shortageBaseQuantity,
@@ -5097,9 +5330,12 @@ export class PurchasingService {
       resolvedDto,
     );
 
-    // 渠道跟着商品档案走；统一采购中心快捷录入显式传渠道时优先使用所选渠道
+    // 只要员工在录入时显式选择了购买渠道，优先使用员工所选渠道；未显式填写时回退商品档案默认渠道
+    const hasExplicitChannel = Boolean(
+      dto.purchaseChannel && dto.purchaseChannel.trim().length > 0,
+    );
     const recordChannel = await this.resolveRecordChannel({
-      skuChannel: skuWasAutoResolved
+      skuChannel: hasExplicitChannel
         ? undefined
         : selectedProcurementSku?.purchaseChannel,
       requested: dto.purchaseChannel || selectedProcurementSku?.purchaseChannel,

@@ -36,6 +36,13 @@ const purchaseItemDetailInclude = {
 const purchaseListDetailInclude = {
   items: purchaseItemDetailInclude,
   records: true,
+  reimbursement: {
+    select: {
+      id: true,
+      status: true,
+      claimNumber: true,
+    },
+  },
   createdBy: {
     select: {
       id: true,
@@ -52,6 +59,13 @@ const purchaseListFallbackInclude = {
     },
   },
   records: true,
+  reimbursement: {
+    select: {
+      id: true,
+      status: true,
+      claimNumber: true,
+    },
+  },
   createdBy: {
     select: {
       id: true,

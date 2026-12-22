@@ -653,6 +653,30 @@ export class StaffPurchasingController {
     return ApiResponseDto.success(purchaseList, '库存补货采购单创建成功');
   }
 
+  @Post('replenishment/quick-manual')
+  @ApiOperation({ summary: '备货提醒快捷手动录入（按渠道自动入库或记在途）' })
+  async quickManualReplenishment(
+    @Body()
+    dto: {
+      ingredientId: string;
+      quantity: number;
+      actualCost: number;
+      channel: string;
+      notes?: string;
+    },
+    @UserId() userId: string,
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.replenishmentService.quickManualRecord(
+      dto,
+      userId,
+    );
+
+    return ApiResponseDto.success(
+      result,
+      result.arrived ? '采购记录已保存并入库' : '已记为快递在途',
+    );
+  }
+
   /**
    * 补货改版（2026-11-10）：开始记一笔。
    * 先建一条对用户不可见的草稿，识别成功后在保存时转正。

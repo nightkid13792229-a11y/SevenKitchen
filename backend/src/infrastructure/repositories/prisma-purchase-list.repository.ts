@@ -327,8 +327,9 @@ export class PrismaPurchaseListRepository implements PurchaseListRepository {
       select: {
         id: true,
         orderNo: true,
+        status: true,
         dog: { select: { name: true } },
-        items: { select: { recipeSnapshot: true } },
+        items: { select: { recipeSnapshot: true, quantityG: true } },
       },
     });
 
@@ -349,11 +350,16 @@ export class PrismaPurchaseListRepository implements PurchaseListRepository {
           })
           .filter((name): name is string => typeof name === 'string' && name.trim().length > 0)
           .map((name) => name.trim());
+        const totalNetWeightG = Math.round(
+          row.items.reduce((sum, item) => sum + Number(item.quantityG || 0), 0),
+        );
         return {
           id: row.id,
           orderNo: row.orderNo ?? null,
           dogName: row.dog?.name ?? null,
           recipeNames: Array.from(new Set(recipeNames)),
+          totalNetWeightG,
+          status: row.status ? String(row.status) : null,
         };
       });
   }

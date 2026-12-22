@@ -1,1625 +1,2781 @@
 <template>
-  <view class="purchasing-page">
-    <view class="planning-card">
-      <view class="planning-head">
-        <text class="section-title">日采</text>
-        <text class="planning-hint">先选制作日期</text>
-      </view>
-
-      <view class="date-chip-group">
+  <view class="purchasing-page" :class="{ 'has-bottom-bar': showBottomBar }">
+    <!-- 顶部双视角切换：今日待买 / 采购记录 -->
+    <view class="top-tab-wrap">
+      <view class="top-tab-bar">
         <view
-          v-for="option in quickDateOptions"
-          :key="option.date"
-          class="date-chip"
-          :class="{
-            active: selectedTargetDate === option.date,
-            muted: getDateOverview(option.date).state === 'EMPTY',
-          }"
-          @tap="selectTargetDate(option.date)"
+          class="top-tab-item"
+          :class="{ active: activeTab === 'todo' }"
+          @tap="switchTab('todo')"
         >
-          <text class="chip-label">{{ option.label }}</text>
-          <text class="chip-date">{{ option.dayText }}</text>
-          <text class="chip-meta">{{ getDateOverview(option.date).chipText }}</text>
+          <text class="top-tab-label">今日待买</text>
+          <text v-if="todoBadgeCount > 0" class="top-tab-badge">
+            {{ todoBadgeCount }}
+          </text>
         </view>
+        <view
+          class="top-tab-item"
+          :class="{ active: activeTab === 'records' }"
+          @tap="switchTab('records')"
+        >
+          <text class="top-tab-label">采购记录</text>
+          <text
+            v-if="inTransitCount > 0"
+            class="top-tab-badge"
+            :class="{ alert: activeTab !== 'records' }"
+          >
+            待收 {{ inTransitCount }}
+          </text>
+        </view>
+      </view>
+    </view>
 
-        <picker class="date-chip-picker" mode="date" :start="todayString" :value="selectedTargetDate" @change="onTargetDateChange">
-          <view class="date-chip more-date-chip" :class="{ active: isCustomDateSelected }">
-            <text class="chip-label">更多日期</text>
-            <text class="chip-date">{{ customDateDisplay }}</text>
-            <text class="chip-meta">{{ customDateMetaText }}</text>
+    <!-- ==================== Tab 1：今日待买 ==================== -->
+    <view v-if="activeTab === 'todo'" class="tab-content">
+      <!-- ① 制作日期切换条 -->
+      <view class="date-strip-section">
+        <scroll-view scroll-x class="date-chip-scroll" :show-scrollbar="false">
+          <view class="date-chip-group">
+            <view
+              v-for="option in quickDateOptions"
+              :key="option.date"
+              class="date-chip"
+              :class="{
+                active: selectedTargetDate === option.date,
+                muted: getDateChipState(option.date) === 'EMPTY',
+              }"
+              @tap="selectTargetDate(option.date)"
+            >
+              <view class="date-chip-top">
+                <text class="chip-label">{{ option.label }}</text>
+                <text class="chip-date">{{ option.dayText }}</text>
+              </view>
+              <text class="chip-meta">{{ getDateChipMeta(option.date) }}</text>
+            </view>
+
+            <picker
+              class="date-chip-picker"
+              mode="date"
+              :start="minPickerDate"
+              :value="selectedTargetDate"
+              @change="onTargetDateChange"
+            >
+              <view class="date-chip more-date-chip" :class="{ active: isCustomDateSelected }">
+                <text class="chip-label">更多日期</text>
+                <text class="chip-meta">{{ customDateDisplay }}</text>
+              </view>
+            </picker>
           </view>
-        </picker>
+        </scroll-view>
       </view>
 
-      <view class="date-summary-card">
-        <view class="summary-header">
-          <view class="summary-date-block">
-            <text class="summary-date">{{ formatSummaryDate(selectedTargetDate) }}</text>
-            <text class="summary-status" :class="getSummaryStatusClass(selectedDateOverview.state)">
-              {{ selectedDateOverview.statusText }}
+      <!-- ② 关联订单轻入口（日期条正下方，占一行，点开看订单明细抽屉） -->
+      <view
+        v-if="sourceOrders.length > 0"
+        class="orders-entry-card"
+        @tap="ordersDrawerVisible = true"
+      >
+        <view class="orders-entry-left">
+          <text class="orders-entry-title">关联订单 {{ sourceOrders.length }} 笔</text>
+          <text class="orders-entry-sub">{{ sourceOrdersSummaryText }}</text>
+        </view>
+        <text class="orders-entry-link">查看 ›</text>
+      </view>
+
+      <!-- 同日新增订单待合并提示 -->
+      <view
+        v-if="pendingAppendOrders.length > 0 && activeOrderList && activeOrderList.status === 'PENDING'"
+        class="append-orders-card"
+      >
+        <view class="append-orders-copy">
+          <text class="append-orders-title">
+            同日新增 {{ pendingAppendOrders.length }} 笔已付款订单
+          </text>
+          <text class="append-orders-sub">合并后自动重算今日生产采购净缺口</text>
+        </view>
+        <button
+          class="append-orders-btn"
+          :loading="appendingOrders"
+          :disabled="appendingOrders"
+          @tap="handleAppendOrders"
+        >
+          一键合并
+        </button>
+      </view>
+
+      <!-- ③ 快递在途待收货提醒条（仅有在途时显示，点此直达采购记录待收货） -->
+      <view
+        v-if="inTransitCount > 0"
+        class="transit-banner"
+        @tap="goRecordsInTransit"
+      >
+        <view class="transit-banner-copy">
+          <view class="transit-banner-top">
+            <text class="transit-banner-title">有 {{ inTransitCount }} 笔快递在途待收货</text>
+            <text v-if="overdueTransitCount > 0" class="transit-overdue-tag">
+              {{ overdueTransitCount }} 笔超期
             </text>
           </view>
-          <text v-if="selectedTargetDate && selectedTargetDate !== todayString" class="summary-tag">
-            非当天需确认
-          </text>
+          <text class="transit-banner-sub">点此前往采购记录确认到货入库</text>
         </view>
-
-        <view v-if="selectedOverviewLoading" class="summary-loading">
-          <text>正在加载该日期的日采信息...</text>
-        </view>
-
-        <view v-else class="summary-body">
-          <text class="summary-line">{{ selectedDateOverview.summaryLine }}</text>
-          <text v-if="selectedDateOverview.actionType === 'none'" class="summary-hint">
-            {{ selectedDateOverview.hintText }}
-          </text>
-        </view>
-
-        <view class="summary-actions" :class="{ 'single-action': !shouldShowPreviewButton }">
-          <button
-            v-if="shouldShowPreviewButton"
-            class="summary-btn secondary"
-            @tap="previewSelectedDate"
-          >
-            {{ previewActionText }}
-          </button>
-          <button
-            class="summary-btn primary"
-            :disabled="selectedOverviewLoading || selectedDateOverview.actionType === 'none'"
-            :loading="generating && selectedDateOverview.actionType === 'generate'"
-            @tap="handlePrimaryAction"
-          >
-            {{ primaryActionText }}
-          </button>
-        </view>
+        <text class="transit-banner-arrow">›</text>
       </view>
-    </view>
 
-    <view class="quick-entry-card" @tap="goToStockCreate">
-      <view class="quick-entry-copy">
-        <view class="quick-entry-title-row">
-          <text class="quick-entry-title">补货</text>
-          <text
-            v-if="replenishmentPending > 0"
-            class="quick-entry-badge"
-            :class="{ overdue: replenishmentOverdue }"
-          >
-            待收货 {{ replenishmentPending }}
-          </text>
-        </view>
-        <text class="quick-entry-subtitle">提前备货，到货点一下入库</text>
-      </view>
-      <text class="quick-entry-arrow">›</text>
-    </view>
-
-    <view class="purchase-lists">
-      <view class="list-heading">
-        <text class="section-title">采购清单</text>
-        <view class="status-filter-group compact">
-          <view
-            v-for="option in statusOptions"
-            :key="option.value || 'ALL'"
-            class="status-filter-chip"
-            :class="{ active: selectedStatus === option.value }"
-            @tap="selectStatus(option.value)"
-          >
-            <text>{{ option.label }}</text>
+      <!-- ④ 板块 1：今日生产采购净缺口 -->
+      <view class="section-block">
+        <view class="section-head">
+          <view class="section-title-wrap">
+            <text class="section-title">今日生产采购净缺口（{{ shortfallItems.length }} 项）</text>
+            <text v-if="isSelectedDateCompleted" class="section-done-tag">已完成</text>
           </view>
+          <text
+            v-if="shortfallItems.length > 0"
+            class="section-action-link"
+            @tap="copyShortfallList"
+          >
+            复制清单
+          </text>
         </view>
-      </view>
 
-      <view v-if="loading" class="loading-state">
-        <text>加载中...</text>
-      </view>
+        <view v-if="dayLoading" class="state-card">
+          <text class="state-sub">正在加载当日采购数据...</text>
+        </view>
 
-      <StaffEmptyState
-        v-else-if="purchaseLists.length === 0"
-        card
-        icon="📋"
-        title="暂无采购清单"
-        hint="可以先在上方选择日期，生成第一张日采清单"
-      />
+        <view v-else-if="shortfallItems.length === 0" class="state-card">
+          <text class="state-title">
+            {{ hasOrdersForDate ? '本日生产所需原料库存已全部覆盖' : '该日期暂无生产订单净缺口' }}
+          </text>
+          <text class="state-sub">
+            {{
+              hasOrdersForDate
+                ? '可在下方展开核对库存覆盖明细，确认后直接进入生产'
+                : '如需给常备原料补货，可在下方备货提醒录入采购记录'
+            }}
+          </text>
+        </view>
 
-      <view v-else class="list-items">
-        <view
-          v-for="list in purchaseLists"
-          :key="list.id"
-          class="list-item"
-          @tap="goToDetail(list.id)"
-        >
-          <view class="item-top">
-            <view class="target-line">
-              <text class="target-date">{{ formatDate(list.targetDate) }}</text>
-              <text class="kind-badge" :class="getListKindClass(list)">
-                {{ getListKindText(list) }}
+        <view v-else class="card-list">
+          <view
+            v-for="item in shortfallItems"
+            :key="item.rowKey"
+            class="purchase-card"
+            :class="{ muted: item.status === 'NO_PURCHASE' }"
+          >
+            <!-- 第 1 行：原料名 + 采购状态标签 + 基准单位需买量 -->
+            <view class="card-top-row">
+              <view class="card-name-wrap">
+                <text class="card-name">{{ item.ingredientName }}</text>
+                <text class="status-pill" :class="statusPillClass(item.status)">
+                  {{ statusPillLabel(item.status) }}
+                </text>
+              </view>
+              <text class="card-main-qty">
+                {{
+                  item.status === 'RECORDED'
+                    ? `实买 ${fmtQty(item.recordedBaseQty)} ${item.baseUnitLabel}`
+                    : `需买 ${fmtQty(item.shortageBaseQty)} ${item.baseUnitLabel}`
+                }}
               </text>
             </view>
-            <StaffStatusBadge
-              :label="getStatusText(list.status)"
-              :tone="getStatusTone(list.status)"
-              size="sm"
-            />
-          </view>
 
-          <view class="item-metrics">
-            <text class="metric">{{ list.itemCount }} 种原料</text>
-            <text v-if="list.recordsCount !== undefined" class="metric">
-              {{ list.recordsCount }} 条记录
-            </text>
-            <text v-if="list.orderImportCount > 0" class="metric import-metric">
-              含截图 {{ list.orderImportCount }} 笔
-            </text>
-            <text
-              v-if="list.totalActualCost !== undefined && list.totalActualCost > 0"
-              class="amount"
+            <!-- 第 2 行：从左到右严格四列「净用量 · 生产损耗率 · 实耗率 · 当前库存」 -->
+            <view class="metrics-grid">
+              <view class="metric-cell">
+                <text class="metric-label">净用量</text>
+                <text class="metric-value">{{ fmtQty(item.netBaseQty) }} {{ item.baseUnitLabel }}</text>
+              </view>
+              <view class="metric-cell">
+                <text class="metric-label">生产损耗率</text>
+                <text class="metric-value">{{ fmtRate(item.productionLossRate) }}</text>
+              </view>
+              <view class="metric-cell">
+                <text class="metric-label">实耗率</text>
+                <text class="metric-value">{{ fmtRate(item.consumptionFactor) }}</text>
+              </view>
+              <view class="metric-cell align-right">
+                <text class="metric-label">当前库存</text>
+                <text class="metric-value">{{ fmtQty(item.onHandBaseQty) }} {{ item.baseUnitLabel }}</text>
+              </view>
+            </view>
+
+            <!-- 第 3 行：记录摘要 / 手动录入与无需采购 -->
+            <view class="card-action-row">
+              <view class="card-action-left">
+                <text
+                  v-if="item.records.length > 0"
+                  class="record-toggle-link"
+                  @tap="toggleItemRecords(item.rowKey)"
+                >
+                  已录 {{ item.records.length }} 条 · ¥{{ item.recordedCost.toFixed(2) }}（{{ expandedRecordKeys[item.rowKey] ? '收起' : '明细' }}）
+                </text>
+                <text v-else class="record-empty-hint">
+                  {{ item.status === 'NO_PURCHASE' ? '已标记无需采购' : '尚未录入采购记录' }}
+                </text>
+              </view>
+
+              <view v-if="!isSelectedDateCompleted" class="card-action-right">
+                <text
+                  v-if="item.status === 'NO_PURCHASE'"
+                  class="ghost-chip-btn"
+                  @tap="handleToggleNoPurchase(item)"
+                >
+                  取消标记
+                </text>
+                <template v-else>
+                  <text
+                    v-if="item.records.length === 0"
+                    class="text-action-btn"
+                    @tap="handleToggleNoPurchase(item)"
+                  >
+                    无需采购
+                  </text>
+                  <text
+                    class="soft-chip-btn"
+                    @tap="openManualSheet('shortfall', item)"
+                  >
+                    {{ item.records.length > 0 ? '补录' : '手动录入' }}
+                  </text>
+                </template>
+              </view>
+            </view>
+
+            <!-- 展开后的已录记录明细 -->
+            <view
+              v-if="expandedRecordKeys[item.rowKey] && item.records.length > 0"
+              class="record-sublist"
             >
-              ¥{{ Number(list.totalActualCost).toFixed(2) }}
+              <view
+                v-for="rec in item.records"
+                :key="rec.id"
+                class="record-subrow"
+              >
+                <text class="record-subtext">
+                  {{ rec.channelLabel }} · {{ fmtQty(rec.baseQty) }} {{ item.baseUnitLabel }} · ¥{{ Number(rec.actualCost || 0).toFixed(2) }}
+                </text>
+                <text
+                  v-if="!isSelectedDateCompleted"
+                  class="record-del-btn"
+                  @tap="handleDeleteRecord(rec.id)"
+                >
+                  删除
+                </text>
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- ⑤ 板块 2：库存已覆盖（紧跟今日生产采购净缺口正下方，默认折叠） -->
+      <view v-if="coveredItems.length > 0" class="covered-card">
+        <view class="covered-head" @tap="coveredExpanded = !coveredExpanded">
+          <text class="covered-title">库存已覆盖（{{ coveredItems.length }} 项 · 无需购买）</text>
+          <text class="covered-toggle">{{ coveredExpanded ? '收起' : '展开核对' }}</text>
+        </view>
+
+        <view v-if="coveredExpanded" class="covered-list">
+          <view
+            v-for="item in coveredItems"
+            :key="item.rowKey"
+            class="covered-row-card"
+          >
+            <view class="covered-row-top">
+              <text class="covered-row-name">{{ item.ingredientName }}</text>
+              <text class="status-pill done">库存足够</text>
+            </view>
+            <view class="metrics-grid compact">
+              <view class="metric-cell">
+                <text class="metric-label">净用量</text>
+                <text class="metric-value">{{ fmtQty(item.netBaseQty) }} {{ item.baseUnitLabel }}</text>
+              </view>
+              <view class="metric-cell">
+                <text class="metric-label">生产损耗率</text>
+                <text class="metric-value">{{ fmtRate(item.productionLossRate) }}</text>
+              </view>
+              <view class="metric-cell">
+                <text class="metric-label">实耗率</text>
+                <text class="metric-value">{{ fmtRate(item.consumptionFactor) }}</text>
+              </view>
+              <view class="metric-cell align-right">
+                <text class="metric-label">当前库存</text>
+                <text class="metric-value highlight">{{ fmtQty(item.onHandBaseQty) }} {{ item.baseUnitLabel }}</text>
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- ⑥ 板块 3：备货提醒（纯基准单位极简版，涵盖所有设了安全库存的原料） -->
+      <view class="section-block stockup-section">
+        <view class="section-head">
+          <text class="section-title">备货提醒（{{ stockupItems.length }} 项）</text>
+          <text class="section-sub-hint">低于安全库存 · 不卡今日排产</text>
+        </view>
+
+        <view v-if="needsLoading && stockupItems.length === 0" class="state-card">
+          <text class="state-sub">正在检查常备库存...</text>
+        </view>
+
+        <view v-else-if="stockupItems.length === 0" class="state-card">
+          <text class="state-sub">当前已设安全库存的常备原料均充足</text>
+        </view>
+
+        <view v-else class="card-list">
+          <view
+            v-for="item in stockupItems"
+            :key="item.id"
+            class="purchase-card"
+          >
+            <view class="card-top-row">
+              <view class="card-name-wrap">
+                <text class="card-name">{{ item.name }}</text>
+                <text
+                  class="status-pill"
+                  :class="item.inTransitQty > 0 ? 'pending' : 'stockup'"
+                >
+                  {{ item.inTransitQty > 0 ? '在途待收' : '待备货' }}
+                </text>
+              </view>
+              <text class="card-main-qty">
+                差 {{ fmtQty(item.shortageQty) }} {{ item.unitLabel }}
+              </text>
+            </view>
+
+            <view class="stockup-metrics-grid">
+              <view class="metric-cell">
+                <text class="metric-label">当前库存</text>
+                <text class="metric-value">{{ fmtQty(item.currentStock) }} {{ item.unitLabel }}</text>
+              </view>
+              <view class="metric-cell">
+                <text class="metric-label">在途数量</text>
+                <text class="metric-value">{{ fmtQty(item.inTransitQty) }} {{ item.unitLabel }}</text>
+              </view>
+              <view class="metric-cell align-right">
+                <text class="metric-label">安全库存</text>
+                <text class="metric-value">{{ fmtQty(item.safetyStock) }} {{ item.unitLabel }}</text>
+              </view>
+            </view>
+
+            <view class="card-action-row end-only">
+              <text
+                class="soft-chip-btn"
+                @tap="openManualSheet('stockup', item)"
+              >
+                手动录入
+              </text>
+            </view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- ==================== Tab 2：采购记录（极简只读查看、确认到货、提交报销） ==================== -->
+    <view v-else class="tab-content">
+      <view class="record-filters">
+        <scroll-view scroll-x class="record-filter-scroll" :show-scrollbar="false">
+          <view class="record-filter-group">
+            <view
+              v-for="opt in recordFilterOptions"
+              :key="opt.key"
+              class="record-filter-chip"
+              :class="{ active: recordFilter === opt.key }"
+              @tap="recordFilter = opt.key"
+            >
+              <text>{{ opt.label }}</text>
+            </view>
+          </view>
+        </scroll-view>
+      </view>
+
+      <view v-if="recordsLoading && unifiedRecords.length === 0" class="state-card">
+        <text class="state-sub">正在加载采购记录...</text>
+      </view>
+
+      <view v-else-if="filteredUnifiedRecords.length === 0" class="state-card">
+        <text class="state-title">当前筛选下暂无采购记录</text>
+        <text class="state-sub">生产采购单与快递备货记录都会统一汇总在这里</text>
+      </view>
+
+      <view v-else class="card-list">
+        <view
+          v-for="rec in filteredUnifiedRecords"
+          :key="rec.uid"
+          class="record-card"
+          :class="{ overdue: rec.isOverdue }"
+          @tap="openRecordDetail(rec)"
+        >
+          <view class="record-top">
+            <view class="record-title-wrap">
+              <text class="record-kind-tag" :class="rec.kindClass">{{ rec.kindLabel }}</text>
+              <text class="record-title">{{ rec.title }}</text>
+            </view>
+            <text class="record-date">{{ rec.dateText }}</text>
+          </view>
+
+          <view class="record-badges">
+            <text class="status-pill" :class="rec.statusClass">{{ rec.statusLabel }}</text>
+            <text class="status-pill" :class="rec.claimClass">{{ rec.claimLabel }}</text>
+            <text v-if="rec.isOverdue" class="transit-overdue-tag">
+              超期 {{ rec.overdueDays }} 天
+            </text>
+            <text v-else-if="rec.expectedText" class="record-expect-text">
+              {{ rec.expectedText }}
             </text>
           </view>
 
-          <view class="item-meta">
-            <text class="create-time">创建于 {{ formatDateTime(list.createdAt) }}</text>
-            <view class="item-meta-right">
-              <text v-if="list.completedAt" class="done-time">
-                {{ formatDate(list.completedAt) }} 完成
+          <text class="record-summary">{{ rec.summaryText }}</text>
+
+          <view class="record-bottom">
+            <text class="record-amount">
+              {{ rec.amount > 0 ? `¥${rec.amount.toFixed(2)}` : `${rec.itemCount} 项原料` }}
+            </text>
+            <view class="record-bottom-actions">
+              <text
+                v-if="rec.canConfirmArrival"
+                class="primary-mini-btn"
+                @tap.stop="handleConfirmArrival(rec)"
+              >
+                确认到货入库
               </text>
               <text
-                v-if="list.status === 'PENDING' && !list.reimbursementId"
-                class="delete-link"
-                @tap.stop="confirmDeletePurchaseList(list.id)"
+                v-else-if="rec.canSubmitReimbursement"
+                class="outline-mini-btn"
+                @tap.stop="goSubmitReimbursement(rec.id)"
               >
-                删除
+                提交报销
               </text>
+              <text v-else class="record-detail-link">查看详情 ›</text>
             </view>
           </view>
         </view>
       </view>
+    </view>
 
-      <view v-if="hasMore && !loading && purchaseLists.length > 0" class="load-more" @tap="loadMore">
-        <text>加载更多</text>
+    <!-- ==================== 吸底主操作栏（仅今日待买且当日有订单时展示） ==================== -->
+    <view v-if="showBottomBar" class="bottom-bar">
+      <template v-if="isSelectedDateCompleted">
+        <view class="bottom-dual-actions">
+          <button
+            v-if="activeOrderList && !activeOrderList.reimbursementId"
+            class="bottom-btn secondary"
+            @tap="goSubmitReimbursement(activeOrderList.id)"
+          >
+            去提交报销
+          </button>
+          <button
+            v-else-if="activeOrderList"
+            class="bottom-btn secondary"
+            @tap="goPurchaseListDetail(activeOrderList.id)"
+          >
+            查看采购明细
+          </button>
+          <button class="bottom-btn primary" @tap="goProductionPage">
+            去生产排单 ›
+          </button>
+        </view>
+      </template>
+
+      <template v-else>
+        <view class="bottom-progress-row">
+          <text class="bottom-progress-text">
+            {{
+              shortfallItems.length === 0
+                ? `本日 ${sourceOrders.length} 笔订单库存已全部够用`
+                : `已处理 ${handledShortfallCount}/${shortfallItems.length} 项`
+            }}
+          </text>
+          <text class="bottom-spent-text">
+            已录实付 ¥{{ totalRecordedCost.toFixed(2) }}
+          </text>
+        </view>
+        <view class="bottom-progress-track">
+          <view class="bottom-progress-fill" :style="{ width: handledPercent + '%' }"></view>
+        </view>
+        <button
+          class="bottom-btn"
+          :class="pendingShortfallCount === 0 ? 'primary' : 'warn'"
+          :loading="completingDay"
+          :disabled="completingDay"
+          @tap="handleCompleteDayTap"
+        >
+          {{
+            shortfallItems.length === 0
+              ? '确认库存已够 · 进入生产'
+              : pendingShortfallCount === 0
+                ? '确认采购到位 · 入库并进入生产'
+                : `确认采购到位 · 进入生产（还差 ${pendingShortfallCount} 项）`
+          }}
+        </button>
+      </template>
+    </view>
+
+    <!-- ==================== 抽屉 1：今日关联订单明细 ==================== -->
+    <view
+      v-if="ordersDrawerVisible"
+      class="sheet-mask"
+      @tap="ordersDrawerVisible = false"
+    >
+      <view class="sheet-panel" @tap.stop>
+        <view class="sheet-head">
+          <view class="sheet-head-copy">
+            <text class="sheet-title">{{ selectedDateLabel }}关联订单（{{ sourceOrders.length }} 笔）</text>
+            <text class="sheet-sub">合计净重 {{ fmtQty(totalSourceOrderWeightG) }} g · 本页原料缺口由以下订单汇总</text>
+          </view>
+          <text class="sheet-close" @tap="ordersDrawerVisible = false">关闭</text>
+        </view>
+
+        <scroll-view scroll-y class="sheet-scroll">
+          <view class="orders-drawer-list">
+            <view
+              v-for="order in sourceOrders"
+              :key="order.id"
+              class="order-drawer-card"
+            >
+              <view class="order-drawer-top">
+                <text class="order-drawer-no">{{ order.orderNo || formatShortOrderId(order.id) }}</text>
+                <text class="status-pill done">{{ formatOrderStatus(order.status) }}</text>
+              </view>
+              <view class="order-drawer-bottom">
+                <text class="order-drawer-info">
+                  狗狗：{{ order.dogName || '未命名' }} · {{ (order.recipeNames || []).join('、') || '鲜食食谱' }}
+                </text>
+                <text v-if="order.totalNetWeightG" class="order-drawer-weight">
+                  {{ fmtQty(order.totalNetWeightG) }} g
+                </text>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+      </view>
+    </view>
+
+    <!-- ==================== 抽屉 2：手动录入采购记录（共用：生产净缺口 + 备货提醒） ==================== -->
+    <view
+      v-if="manualSheet.visible"
+      class="sheet-mask"
+      @tap="closeManualSheet"
+    >
+      <view class="sheet-panel" @tap.stop>
+        <view class="sheet-head">
+          <view class="sheet-head-copy">
+            <text class="sheet-title">手动录入 · {{ manualSheet.ingredientName }}</text>
+            <text class="sheet-sub">按基准单位（{{ manualSheet.unitLabel }}）填写实际采购数量与金额</text>
+          </view>
+          <text class="sheet-close" @tap="closeManualSheet">关闭</text>
+        </view>
+
+        <view class="manual-form">
+          <view class="manual-input-grid">
+            <view class="manual-field">
+              <text class="manual-label">实买数量（{{ manualSheet.unitLabel }}）</text>
+              <input
+                v-model="manualSheet.quantity"
+                class="manual-input"
+                type="digit"
+                placeholder="填写数量"
+              />
+            </view>
+            <view class="manual-field">
+              <text class="manual-label">实付金额（元）</text>
+              <input
+                v-model="manualSheet.actualCost"
+                class="manual-input"
+                type="digit"
+                placeholder="填写金额"
+              />
+            </view>
+          </view>
+
+          <view class="manual-channel-section">
+            <text class="manual-label">购买渠道</text>
+            <view class="channel-chip-group">
+              <view
+                v-for="ch in quickChannels"
+                :key="ch"
+                class="channel-chip"
+                :class="{ active: manualSheet.channel === ch }"
+                @tap="manualSheet.channel = ch"
+              >
+                <text>{{ ch }}</text>
+              </view>
+            </view>
+          </view>
+
+          <view
+            class="channel-flow-note"
+            :class="isExpressChannel(manualSheet.channel) ? 'express' : 'instant'"
+          >
+            <text>
+              {{
+                manualSheet.source === 'shortfall'
+                  ? '保存后该原料状态将变为「已采购」，确认采购到位后统一入库'
+                  : isExpressChannel(manualSheet.channel)
+                    ? '快递渠道：保存后先记为「快递在途」，签收后再写入库存'
+                    : '现买渠道：保存后立即按实买数量写入库存'
+              }}
+            </text>
+          </view>
+
+          <button
+            class="bottom-btn primary"
+            :loading="savingManual"
+            :disabled="savingManual"
+            @tap="submitManualRecord"
+          >
+            保存采购记录
+          </button>
+        </view>
+      </view>
+    </view>
+
+    <!-- ==================== 抽屉 3：存在未处理项时的确认完成弹窗 ==================== -->
+    <view
+      v-if="completeConfirmVisible"
+      class="sheet-mask"
+      @tap="completeConfirmVisible = false"
+    >
+      <view class="sheet-panel" @tap.stop>
+        <view class="sheet-head">
+          <view class="sheet-head-copy">
+            <text class="sheet-title">还有 {{ pendingShortfallCount }} 项未录入采购记录</text>
+            <text class="sheet-sub">
+              待采购原料：{{ pendingShortfallNames }}。如实际无需购买可直接跳过并进入生产，否则建议先补录。
+            </text>
+          </view>
+          <text class="sheet-close" @tap="completeConfirmVisible = false">关闭</text>
+        </view>
+        <view class="bottom-dual-actions">
+          <button
+            class="bottom-btn secondary"
+            @tap="completeConfirmVisible = false"
+          >
+            回去补录
+          </button>
+          <button
+            class="bottom-btn primary"
+            :loading="completingDay"
+            :disabled="completingDay"
+            @tap="executeCompleteDay(true)"
+          >
+            跳过未录项并进生产
+          </button>
+        </view>
+      </view>
+    </view>
+
+    <!-- ==================== 抽屉 4：完成采购进入生产后的快捷指引 ==================== -->
+    <view
+      v-if="completeDoneVisible"
+      class="sheet-mask"
+      @tap="completeDoneVisible = false"
+    >
+      <view class="sheet-panel" @tap.stop>
+        <view class="sheet-head">
+          <view class="sheet-head-copy">
+            <text class="sheet-title">今日采购已到位，已解锁生产</text>
+            <text class="sheet-sub">
+              已完成采购入库并解除生产排单门禁，你可以直接去排产或提交本次报销。
+            </text>
+          </view>
+          <text class="sheet-close" @tap="completeDoneVisible = false">关闭</text>
+        </view>
+        <view class="bottom-dual-actions">
+          <button
+            v-if="completedListIdForDone"
+            class="bottom-btn secondary"
+            @tap="goSubmitReimbursement(completedListIdForDone)"
+          >
+            去提交报销
+          </button>
+          <button class="bottom-btn primary" @tap="goProductionPage">
+            去生产排单 ›
+          </button>
+        </view>
       </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { onShow } from '@dcloudio/uni-app';
-import StaffStatusBadge from '../../components/staff/StaffStatusBadge.vue';
-import StaffEmptyState from '../../components/staff/StaffEmptyState.vue';
+import { computed, reactive, ref } from 'vue';
+import { onLoad, onShow } from '@dcloudio/uni-app';
 import {
-  deletePurchaseList,
+  addOrdersToList,
+  addPurchaseRecord,
+  batchMarkPurchaseItemsNoPurchase,
+  clearPurchaseItemNoPurchase,
+  completePurchase,
+  confirmReplenishmentArrival,
+  deletePurchaseRecord,
   generatePurchaseList,
+  getPurchaseListDetail,
   getPurchaseLists,
+  listInventoryNeeds,
   listReplenishmentRecords,
+  markPurchaseItemNoPurchase,
   previewPurchaseList,
+  quickManualReplenishment,
+  startPurchase,
+  type InventoryNeedItem,
 } from './api/purchasing';
 
 interface DateOption {
   label: string;
   date: string;
-  shortDate: string;
   dayText: string;
 }
 
-interface DateOverview {
-  date: string;
-  state: 'GENERATE' | 'SUPPLEMENT' | 'EXISTING' | 'EMPTY' | 'PAST';
-  actionType: 'generate' | 'view' | 'none';
-  generateMode: 'initial' | 'supplement' | 'none';
-  statusText: string;
-  chipText: string;
-  summaryLine: string;
-  hintText: string;
+interface DateChipSummary {
+  state: 'EMPTY' | 'PREVIEW' | 'PENDING' | 'COMPLETED';
   orderCount: number;
-  itemCount: number;
-  estimatedCost: number;
-  pendingAppendOrderCount: number;
-  pendingAppendEstimatedCost: number;
-  listCount: number;
-  completedListCount: number;
-  pendingListCount: number;
-  existingList: any | null;
+  pendingCount: number;
 }
 
-const statusOptions = [
-  { label: '全部', value: '' },
-  { label: '待采购', value: 'PENDING' },
-  { label: '已完成', value: 'COMPLETED' },
-];
+interface SourceOrderItem {
+  id: string;
+  orderNo: string | null;
+  dogName: string | null;
+  recipeNames: string[];
+  totalNetWeightG?: number;
+  status?: string | null;
+}
 
-const selectedStatus = ref('');
-const purchaseLists = ref<any[]>([]);
-const loading = ref(false);
-const replenishmentPending = ref(0);
-const replenishmentOverdue = ref(false);
-const generating = ref(false);
-const currentPage = ref(1);
-const pageSize = 20;
-const total = ref(0);
-const hasMore = computed(() => purchaseLists.value.length < total.value);
-const isMounted = ref(false);
+interface DisplayRecord {
+  id: string;
+  channelLabel: string;
+  baseQty: number;
+  actualCost: number;
+}
 
-const todayString = ref('');
-const selectedTargetDate = ref('');
-const dateOverviewMap = ref<Record<string, DateOverview>>({});
-const overviewLoadingMap = ref<Record<string, boolean>>({});
+interface DisplayShortfallItem {
+  rowKey: string;
+  purchaseItemId?: string;
+  ingredientId: string;
+  ingredientName: string;
+  procurementSkuId?: string;
+  type: 'FOOD' | 'SUPPLEMENT' | 'PACKAGING';
+  baseUnitLabel: string;
+  netBaseQty: number;
+  productionLossRate: number;
+  consumptionFactor: number;
+  grossBaseQty: number;
+  onHandBaseQty: number;
+  shortageBaseQty: number;
+  status: 'PENDING' | 'RECORDED' | 'NO_PURCHASE';
+  records: DisplayRecord[];
+  recordedBaseQty: number;
+  recordedCost: number;
+}
 
-const getLocalDateString = (date = new Date()) => {
+interface DisplayStockupItem {
+  id: string;
+  name: string;
+  unitLabel: string;
+  currentStock: number;
+  inTransitQty: number;
+  safetyStock: number;
+  shortageQty: number;
+}
+
+interface UnifiedRecordItem {
+  uid: string;
+  id: string;
+  source: 'ORDER_DEMAND' | 'REPLENISHMENT';
+  kindLabel: string;
+  kindClass: 'instant' | 'express' | 'tasting';
+  title: string;
+  dateText: string;
+  sortTs: number;
+  statusKey: 'PENDING' | 'IN_TRANSIT' | 'COMPLETED';
+  statusLabel: string;
+  statusClass: 'pending' | 'transit' | 'done';
+  claimKey: 'UNSUBMITTED' | 'REIMBURSED';
+  claimLabel: string;
+  claimClass: 'warn' | 'muted';
+  isOverdue: boolean;
+  overdueDays: number;
+  expectedText: string;
+  summaryText: string;
+  amount: number;
+  itemCount: number;
+  canConfirmArrival: boolean;
+  canSubmitReimbursement: boolean;
+}
+
+type RecordFilterKey = 'ALL' | 'PENDING' | 'IN_TRANSIT' | 'UNSUBMITTED' | 'COMPLETED';
+
+const quickChannels = ['盒马', '山姆', '永辉', '沃尔玛', '菜场', '淘宝', '京东', 'iHerb'];
+
+const getLocalDateString = (offsetDays = 0): string => {
+  const date = new Date();
+  date.setDate(date.getDate() + offsetDays);
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 };
 
-const createDateByOffset = (offset: number) => {
-  const date = new Date();
-  date.setDate(date.getDate() + offset);
-  return date;
+const formatShortDay = (dateStr: string): string => {
+  const parts = String(dateStr || '').split('-');
+  return parts.length === 3 ? `${parts[1]}/${parts[2]}` : dateStr;
 };
 
-const compareDateStrings = (left: string, right: string) => left.localeCompare(right);
-
-const formatShortMonthDay = (dateStr: string) => {
-  if (!dateStr) {
-    return '--';
-  }
-  const date = new Date(dateStr);
-  return `${date.getMonth() + 1}/${date.getDate()}`;
+const formatDateOnly = (value?: string | null): string => {
+  if (!value) return '';
+  return String(value).slice(0, 10);
 };
 
-const formatWeekday = (dateStr: string) => {
-  if (!dateStr) {
-    return '';
-  }
-  const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-  return weekdays[new Date(dateStr).getDay()];
+const isExpressChannel = (channel: string): boolean => {
+  return /淘宝|天猫|京东|iherb|跨境|拼多多|考拉|网易严选|快递/i.test(channel || '');
 };
 
-const formatSummaryDate = (dateStr: string) => {
-  if (!dateStr) {
-    return '请选择生产日期';
-  }
-  return `${dateStr} ${formatWeekday(dateStr)}`;
-};
+const todayString = ref(getLocalDateString(0));
+const minPickerDate = computed(() => getLocalDateString(-30));
+const selectedTargetDate = ref(todayString.value);
+const activeTab = ref<'todo' | 'records'>('todo');
+const recordFilter = ref<RecordFilterKey>('ALL');
 
-const formatCurrency = (amount: number) => `¥${amount.toFixed(2)}`;
+const quickDateOptions = computed<DateOption[]>(() => [
+  { label: '今天', date: getLocalDateString(0), dayText: formatShortDay(getLocalDateString(0)) },
+  { label: '明天', date: getLocalDateString(1), dayText: formatShortDay(getLocalDateString(1)) },
+  { label: '后天', date: getLocalDateString(2), dayText: formatShortDay(getLocalDateString(2)) },
+]);
 
-const normalizeAmount = (value: unknown) => {
-  const amount = Number(value);
-  return Number.isFinite(amount) ? amount : 0;
-};
-
-const sortPurchaseListsByCreatedAtDesc = (lists: any[]) =>
-  [...lists].sort(
-    (left, right) =>
-      new Date(right.createdAt || 0).getTime() - new Date(left.createdAt || 0).getTime(),
-  );
-
-const quickDateOptions = computed<DateOption[]>(() => {
-  const labels = ['今天', '明天', '后天'];
-  return labels.map((label, index) => {
-    const date = createDateByOffset(index);
-    const dateStr = getLocalDateString(date);
-    return {
-      label,
-      date: dateStr,
-      shortDate: `${formatShortMonthDay(dateStr)} ${formatWeekday(dateStr)}`,
-      dayText: formatShortMonthDay(dateStr),
-    };
-  });
+const isCustomDateSelected = computed(() => {
+  return !quickDateOptions.value.some((opt) => opt.date === selectedTargetDate.value);
 });
-
-const isCustomDateSelected = computed(
-  () =>
-    !!selectedTargetDate.value &&
-    !quickDateOptions.value.some((option) => option.date === selectedTargetDate.value),
-);
 
 const customDateDisplay = computed(() => {
-  if (!selectedTargetDate.value) {
-    return '选择';
-  }
-
-  return isCustomDateSelected.value
-    ? formatShortMonthDay(selectedTargetDate.value)
-    : '选择';
+  return isCustomDateSelected.value ? formatShortDay(selectedTargetDate.value) : '选日期';
 });
 
-const createFallbackOverview = (date: string): DateOverview => {
-  const isPast = !!date && compareDateStrings(date, todayString.value) < 0;
-
-  if (isPast) {
-    return {
-      date,
-      state: 'PAST',
-      actionType: 'none',
-      generateMode: 'none',
-      statusText: '过去日期不可生成',
-      chipText: '不可生成',
-      summaryLine: '过去日期不支持生成日采清单',
-      hintText: '请选择今天或未来日期进行采购安排',
-      orderCount: 0,
-      itemCount: 0,
-      estimatedCost: 0,
-      pendingAppendOrderCount: 0,
-      pendingAppendEstimatedCost: 0,
-      listCount: 0,
-      completedListCount: 0,
-      pendingListCount: 0,
-      existingList: null,
-    };
-  }
-
-  return {
-    date,
-    state: 'EMPTY',
-    actionType: 'none',
-    generateMode: 'none',
-    statusText: '暂无待采购订单',
-    chipText: '无订单',
-    summaryLine: '暂无待采购订单',
-    hintText: '可以切换其他日期，或先确认该日期是否已有付款订单',
-    orderCount: 0,
-    itemCount: 0,
-    estimatedCost: 0,
-    pendingAppendOrderCount: 0,
-    pendingAppendEstimatedCost: 0,
-    listCount: 0,
-    completedListCount: 0,
-    pendingListCount: 0,
-    existingList: null,
-  };
-};
-
-const buildSummaryLine = (orderCount: number, itemCount: number) => {
-  // 采购管理页不展示预估金额，只展示订单/原料数
-  return [`${orderCount}个待采购订单`, `${itemCount}种原料`].join(' · ');
-};
-
-const buildExistingSummaryLine = (
-  orderCount: number,
-  itemCount: number,
-  amount: number,
-  amountLabel: string,
-) => {
-  const parts = [`${orderCount}个关联订单`, `${itemCount}种原料`];
-  if (amount > 0) {
-    parts.push(`${amountLabel} ${formatCurrency(amount)}`);
-  }
-  return parts.join(' · ');
-};
-
-const buildExistingSummaryWithPendingAppend = (
-  orderCount: number,
-  itemCount: number,
-  amount: number,
-  amountLabel: string,
-  pendingAppendOrderCount: number,
-) => {
-  const parts = [buildExistingSummaryLine(orderCount, itemCount, amount, amountLabel)];
-  if (pendingAppendOrderCount > 0) {
-    parts.push(`新增${pendingAppendOrderCount}单待合并`);
-  }
-  return parts.join(' · ');
-};
-
-const buildCompletedSummaryLine = (
-  completedListCount: number,
-  orderCount: number,
-  amount: number,
-  amountLabel: string,
-) => {
-  const parts = [
-    completedListCount > 1 ? `${completedListCount}张已完成日采清单` : '已完成日采清单',
-    `${orderCount}个关联订单`,
-  ];
-  if (amount > 0) {
-    parts.push(`${amountLabel} ${formatCurrency(amount)}`);
-  }
-  return parts.join(' · ');
-};
-
-const buildSupplementSummaryLine = (
-  completedListCount: number,
-  pendingOrderCount: number,
-  itemCount: number,
-) => {
-  return [
-    completedListCount > 1 ? `已有${completedListCount}张已完成日采清单` : '已有已完成日采清单',
-    `新增${pendingOrderCount}个订单`,
-    `${itemCount}种原料`,
-  ].join(' · ');
-};
-
-const buildDateOverview = (date: string, existingLists: any[], preview: any | null): DateOverview => {
-  if (compareDateStrings(date, todayString.value) < 0) {
-    return createFallbackOverview(date);
-  }
-
-  const sortedLists = sortPurchaseListsByCreatedAtDesc(existingLists || []);
-  const pendingList = sortedLists.find((list) => list.status === 'PENDING') || null;
-  const completedLists = sortedLists.filter((list) => list.status === 'COMPLETED');
-  const latestCompletedList = completedLists[0] || null;
-  const listCount = sortedLists.length;
-  const completedListCount = completedLists.length;
-  const pendingListCount = pendingList ? 1 : 0;
-
-  if (pendingList) {
-    const orderCount = Array.isArray(pendingList.sourceOrderIds)
-      ? pendingList.sourceOrderIds.length
-      : 0;
-    const itemCount = Number(pendingList.itemCount || 0);
-    const actualAmount = normalizeAmount(pendingList.totalActualCost);
-    const displayAmount = actualAmount;
-    const displayAmountLabel = '采购';
-    const pendingAppendOrderCount = Array.isArray(preview?.affectedOrders)
-      ? preview.affectedOrders.length
-      : 0;
-    const pendingAppendEstimatedCost = normalizeAmount(preview?.totalEstimatedCost);
-    const hasPendingAppendOrders = pendingAppendOrderCount > 0;
-
-    return {
-      date,
-      state: 'EXISTING',
-      actionType: 'view',
-      generateMode: 'none',
-      statusText: hasPendingAppendOrders ? '有新增订单待合并' : '已有日采清单',
-      chipText: hasPendingAppendOrders ? `${pendingAppendOrderCount}单待合并` : '已有清单',
-      summaryLine: hasPendingAppendOrders
-        ? buildExistingSummaryWithPendingAppend(
-            orderCount,
-            itemCount,
-            displayAmount,
-            displayAmountLabel,
-            pendingAppendOrderCount,
-          )
-        : buildExistingSummaryLine(orderCount, itemCount, displayAmount, displayAmountLabel),
-      hintText: hasPendingAppendOrders
-        ? '该日期已有待采购日采清单，但新增了已付款订单。进入详情后可一键合并，无需新建第二张清单。'
-        : '该日期已有待采购日采清单，可直接进入详情继续采购。',
-      orderCount,
-      itemCount,
-      estimatedCost: displayAmount,
-      pendingAppendOrderCount,
-      pendingAppendEstimatedCost,
-      listCount,
-      completedListCount,
-      pendingListCount,
-      existingList: pendingList,
-    };
-  }
-
-  const orderCount = Array.isArray(preview?.affectedOrders) ? preview.affectedOrders.length : 0;
-  const itemCount = Number(preview?.itemCount || 0);
-  const estimatedCost = normalizeAmount(preview?.totalEstimatedCost);
-
-  if (completedListCount > 0) {
-    const totalCompletedOrders = completedLists.reduce((sum, list) => {
-      return sum + (Array.isArray(list.sourceOrderIds) ? list.sourceOrderIds.length : 0);
-    }, 0);
-    const totalCompletedAmount = completedLists.reduce((sum, list) => {
-      return sum + normalizeAmount(list.totalActualCost);
-    }, 0);
-
-    if (orderCount > 0) {
-      return {
-        date,
-        state: 'SUPPLEMENT',
-        actionType: 'generate',
-        generateMode: 'supplement',
-        statusText: '可生成增量清单',
-        chipText: `${orderCount}单待补采`,
-        summaryLine: buildSupplementSummaryLine(
-          completedListCount,
-          orderCount,
-          itemCount,
-        ),
-        hintText:
-          '该日期已有已完成日采清单。本次会新建一张独立的增量日采清单，只处理新增订单，不影响原已完成清单。',
-        orderCount,
-        itemCount,
-        estimatedCost,
-        pendingAppendOrderCount: 0,
-        pendingAppendEstimatedCost: 0,
-        listCount,
-        completedListCount,
-        pendingListCount,
-        existingList: latestCompletedList,
-      };
-    }
-
-    return {
-      date,
-      state: 'EXISTING',
-      actionType: 'view',
-      generateMode: 'none',
-      statusText: completedListCount > 1 ? `已有${completedListCount}张日采清单` : '已有日采清单',
-      chipText: completedListCount > 1 ? `${completedListCount}张已完成` : '已完成',
-      summaryLine: buildCompletedSummaryLine(
-        completedListCount,
-        totalCompletedOrders,
-        totalCompletedAmount,
-        '累计采购',
-      ),
-      hintText:
-        completedListCount > 1
-          ? '该日期采购已完成，下方列表可查看当天全部日采清单。'
-          : '该日期采购已完成，可进入清单查看记录或继续报销流程。',
-      orderCount: totalCompletedOrders,
-      itemCount: completedLists.reduce((sum, list) => sum + Number(list.itemCount || 0), 0),
-      estimatedCost: totalCompletedAmount,
-      pendingAppendOrderCount: 0,
-      pendingAppendEstimatedCost: 0,
-      listCount,
-      completedListCount,
-      pendingListCount,
-      existingList: latestCompletedList,
-    };
-  }
-
-  if (orderCount > 0) {
-    return {
-      date,
-      state: 'GENERATE',
-      actionType: 'generate',
-      generateMode: 'initial',
-      statusText: '可生成日采清单',
-      chipText: `${orderCount}单待采购`,
-      summaryLine: buildSummaryLine(orderCount, itemCount),
-      hintText:
-        date === todayString.value
-          ? '当天清单可直接生成，便于员工马上开始采购'
-          : '这不是当天生产清单，生成前会再次确认，避免误选日期',
-      orderCount,
-      itemCount,
-      estimatedCost,
-      pendingAppendOrderCount: 0,
-      pendingAppendEstimatedCost: 0,
-      listCount,
-      completedListCount,
-      pendingListCount,
-      existingList: null,
-    };
-  }
-
-  return createFallbackOverview(date);
-};
-
-const getDateOverview = (date: string) => {
-  if (!date) {
-    return createFallbackOverview(todayString.value);
-  }
-  return dateOverviewMap.value[date] || createFallbackOverview(date);
-};
-
-const selectedDateOverview = computed(() => getDateOverview(selectedTargetDate.value));
-const selectedOverviewLoading = computed(() => !!overviewLoadingMap.value[selectedTargetDate.value]);
-
-const customDateMetaText = computed(() => {
-  if (!selectedTargetDate.value || !isCustomDateSelected.value) {
-    return '手动选择';
-  }
-  return getDateOverview(selectedTargetDate.value).chipText;
+const selectedDateLabel = computed(() => {
+  const match = quickDateOptions.value.find((opt) => opt.date === selectedTargetDate.value);
+  return match ? `${match.label}（${match.dayText}）` : `${selectedTargetDate.value} `;
 });
 
-const shouldShowPreviewButton = computed(() => selectedDateOverview.value.actionType === 'generate');
+const dateSummaries = ref<Record<string, DateChipSummary>>({});
+const dayLoading = ref(false);
+const activeOrderList = ref<any>(null);
+const previewData = ref<any>(null);
+const pendingAppendOrders = ref<Array<{ orderId: string; targetProductionDate: string }>>([]);
+const appendingOrders = ref(false);
+const coveredExpanded = ref(false);
+const expandedRecordKeys = reactive<Record<string, boolean>>({});
+const ordersDrawerVisible = ref(false);
+const completeConfirmVisible = ref(false);
+const completeDoneVisible = ref(false);
+const completedListIdForDone = ref('');
+const completingDay = ref(false);
 
-const previewActionText = computed(() =>
-  selectedDateOverview.value.generateMode === 'supplement' ? '预览新增日采需求' : '预览日采需求',
+const needsLoading = ref(false);
+const rawNeeds = ref<InventoryNeedItem[]>([]);
+
+const recordsLoading = ref(false);
+const orderDemandLists = ref<any[]>([]);
+const replenishmentRecords = ref<any[]>([]);
+
+const savingManual = ref(false);
+const manualSheet = reactive<{
+  visible: boolean;
+  source: 'shortfall' | 'stockup';
+  ingredientId: string;
+  ingredientName: string;
+  purchaseItemId?: string;
+  procurementSkuId?: string;
+  unitLabel: string;
+  quantity: string;
+  actualCost: string;
+  channel: string;
+}>({
+  visible: false,
+  source: 'shortfall',
+  ingredientId: '',
+  ingredientName: '',
+  purchaseItemId: undefined,
+  procurementSkuId: undefined,
+  unitLabel: 'g',
+  quantity: '',
+  actualCost: '',
+  channel: '盒马',
+});
+
+// ==================== 基准单位转换与列表归一化 ====================
+
+const normalizeUnitLabel = (item: any): string => {
+  if (item?.baseUnitLabel) return String(item.baseUnitLabel);
+  const type = String(item?.type || 'FOOD').toUpperCase();
+  const baseUnit = String(item?.ingredientBaseUnit || item?.ingredient?.baseUnit || '').toUpperCase();
+  if (type === 'FOOD') {
+    if (baseUnit === 'ML') return 'ml';
+    if (baseUnit === 'PCS') return item?.displayUnit || '个';
+    return 'g';
+  }
+  return String(item?.displayUnit || item?.quantityUnit || (baseUnit === 'ML' ? 'ml' : baseUnit === 'PCS' ? '个' : 'g'));
+};
+
+const toBaseFallback = (item: any, qty: number): number => {
+  const num = Number(qty || 0);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  const type = String(item?.type || 'FOOD').toUpperCase();
+  const unit = String(item?.quantityUnit || '').toLowerCase();
+  if (type === 'FOOD' && (unit === 'kg' || unit === '千克' || unit === '公斤')) {
+    const grams = num * 1000;
+    const baseUnit = String(item?.ingredientBaseUnit || item?.ingredient?.baseUnit || '').toUpperCase();
+    const density = Number(item?.foodDensityGPerMl || item?.ingredient?.properties?.density_g_per_ml || 0);
+    if (baseUnit === 'ML' && density > 0) return Math.round((grams / density) * 10) / 10;
+    return Math.round(grams * 10) / 10;
+  }
+  return Math.round(num * 10) / 10;
+};
+
+const normalizedDayItems = computed<DisplayShortfallItem[]>(() => {
+  const sourceItems: any[] = activeOrderList.value
+    ? activeOrderList.value.items || []
+    : previewData.value?.items || [];
+
+  return sourceItems.map((raw: any, index: number) => {
+    const type = String(raw.type || 'FOOD').toUpperCase() as 'FOOD' | 'SUPPLEMENT' | 'PACKAGING';
+    const baseUnitLabel = normalizeUnitLabel(raw);
+    const grossBaseQty =
+      raw.grossBaseQuantity !== undefined
+        ? Number(raw.grossBaseQuantity)
+        : toBaseFallback(raw, Number(raw.grossQuantityNeeded ?? raw.quantityNeeded ?? 0));
+    const shortageBaseQty =
+      raw.shortageBaseQuantity !== undefined
+        ? Number(raw.shortageBaseQuantity)
+        : toBaseFallback(raw, Number(raw.purchaseShortageQuantity ?? raw.quantityNeeded ?? 0));
+    const onHandBaseQty =
+      raw.onHandBaseQuantity !== undefined
+        ? Number(raw.onHandBaseQuantity)
+        : toBaseFallback(raw, Number(raw.onHandQuantity ?? 0));
+    const productionLossRate =
+      Number(raw.productionLossRate) > 0
+        ? Number(raw.productionLossRate)
+        : type === 'FOOD'
+          ? 1.07
+          : 1;
+    const consumptionFactor =
+      Number(raw.consumptionFactor) > 0 ? Number(raw.consumptionFactor) : 1;
+    const netBaseQty =
+      raw.netBaseQuantity !== undefined
+        ? Number(raw.netBaseQuantity)
+        : Math.round((grossBaseQty / Math.max(productionLossRate * consumptionFactor, 0.0001)) * 10) / 10;
+
+    const rawRecords: any[] = Array.isArray(raw.records) ? raw.records : [];
+    const records: DisplayRecord[] = rawRecords.map((r: any) => ({
+      id: r.id,
+      channelLabel: r.purchaseChannelName || r.purchaseChannel || '现买',
+      baseQty: Number(r.actualBaseQuantity ?? r.actualQuantity ?? 0),
+      actualCost: Number(r.actualCost ?? 0),
+    }));
+    const recordedBaseQty = records.reduce((s, r) => s + r.baseQty, 0);
+    const recordedCost = records.reduce((s, r) => s + r.actualCost, 0);
+
+    let status: 'PENDING' | 'RECORDED' | 'NO_PURCHASE' = 'PENDING';
+    if (records.length > 0) status = 'RECORDED';
+    else if (raw.noPurchaseNeeded) status = 'NO_PURCHASE';
+
+    return {
+      rowKey: raw.id || `${raw.ingredientId}-${index}`,
+      purchaseItemId: raw.id,
+      ingredientId: raw.ingredientId,
+      ingredientName: raw.ingredientName || raw.ingredient?.name || '未知原料',
+      procurementSkuId: raw.procurementSkuId || undefined,
+      type,
+      baseUnitLabel,
+      netBaseQty,
+      productionLossRate,
+      consumptionFactor,
+      grossBaseQty,
+      onHandBaseQty,
+      shortageBaseQty,
+      status,
+      records,
+      recordedBaseQty,
+      recordedCost,
+    };
+  });
+});
+
+const shortfallItems = computed(() =>
+  normalizedDayItems.value.filter(
+    (item) =>
+      item.shortageBaseQty > 0.001 ||
+      item.records.length > 0 ||
+      item.status === 'NO_PURCHASE',
+  ),
 );
 
-const primaryActionText = computed(() => {
-  if (selectedOverviewLoading.value) {
-    return '加载中...';
-  }
+const coveredItems = computed(() =>
+  normalizedDayItems.value.filter(
+    (item) =>
+      item.shortageBaseQty <= 0.001 &&
+      item.records.length === 0 &&
+      item.status !== 'NO_PURCHASE',
+  ),
+);
 
-  switch (selectedDateOverview.value.actionType) {
-    case 'view':
-      if (
-        selectedDateOverview.value.pendingAppendOrderCount === 0 &&
-        selectedDateOverview.value.completedListCount > 1 &&
-        selectedDateOverview.value.pendingListCount === 0
-      ) {
-        return '查看最新日采清单';
-      }
-      return selectedDateOverview.value.pendingAppendOrderCount > 0
-        ? '查看并合并订单'
-        : '查看日采清单';
-    case 'generate':
-      return selectedDateOverview.value.generateMode === 'supplement'
-        ? '生成增量日采清单'
-        : '生成日采清单';
-    default:
-      return '暂无待采购订单';
+const sourceOrders = computed<SourceOrderItem[]>(() => {
+  if (activeOrderList.value && Array.isArray(activeOrderList.value.sourceOrders)) {
+    return activeOrderList.value.sourceOrders;
   }
+  if (previewData.value && Array.isArray(previewData.value.sourceOrders)) {
+    return previewData.value.sourceOrders;
+  }
+  const fallbackIds: string[] =
+    activeOrderList.value?.sourceOrderIds ||
+    (previewData.value?.affectedOrders || []).map((o: any) => o.orderId) ||
+    [];
+  return fallbackIds.map((id) => ({
+    id,
+    orderNo: null,
+    dogName: null,
+    recipeNames: [],
+  }));
 });
 
-const fetchDateOverview = async (date: string) => {
-  if (!date) {
-    return;
-  }
+const totalSourceOrderWeightG = computed(() =>
+  sourceOrders.value.reduce((s, o) => s + Number(o.totalNetWeightG || 0), 0),
+);
 
-  overviewLoadingMap.value = {
-    ...overviewLoadingMap.value,
-    [date]: true,
-  };
+const sourceOrdersSummaryText = computed(() => {
+  const names = sourceOrders.value
+    .map((o) => o.dogName)
+    .filter((n): n is string => Boolean(n));
+  const weightText =
+    totalSourceOrderWeightG.value > 0
+      ? `合计净重 ${fmtQty(totalSourceOrderWeightG.value)} g`
+      : '';
+  const dogText =
+    names.length > 0
+      ? `${names.slice(0, 2).join('、')}${names.length > 2 ? '等' : ''}`
+      : '';
+  return [weightText, dogText].filter(Boolean).join(' · ') || '点此查看订单列表';
+});
 
+const hasOrdersForDate = computed(() => sourceOrders.value.length > 0);
+const isSelectedDateCompleted = computed(
+  () => activeOrderList.value?.status === 'COMPLETED' && pendingAppendOrders.value.length === 0,
+);
+
+const handledShortfallCount = computed(
+  () =>
+    shortfallItems.value.filter(
+      (i) => i.status === 'RECORDED' || i.status === 'NO_PURCHASE',
+    ).length,
+);
+
+const pendingShortfallCount = computed(
+  () => shortfallItems.value.length - handledShortfallCount.value,
+);
+
+const pendingShortfallNames = computed(() =>
+  shortfallItems.value
+    .filter((i) => i.status === 'PENDING')
+    .map((i) => i.ingredientName)
+    .join('、'),
+);
+
+const totalRecordedCost = computed(() =>
+  shortfallItems.value.reduce((s, i) => s + i.recordedCost, 0),
+);
+
+const handledPercent = computed(() => {
+  if (shortfallItems.value.length === 0) return 100;
+  return Math.round((handledShortfallCount.value / shortfallItems.value.length) * 100);
+});
+
+const showBottomBar = computed(
+  () => activeTab.value === 'todo' && !dayLoading.value && hasOrdersForDate.value,
+);
+
+// ==================== 备货提醒（纯基准单位极简版） ====================
+
+const stockupItems = computed<DisplayStockupItem[]>(() =>
+  rawNeeds.value
+    .map((item) => {
+      const currentStock = Number(item.currentStock ?? 0);
+      const inTransitQty = Number(item.replenishmentInTransitBaseQuantity ?? 0);
+      const safetyStock = Number(item.safetyStock ?? item.reorderPoint ?? item.targetStock ?? 0);
+      const shortageQty = Number(
+        item.netShortageBaseQuantity ??
+          Math.max(0, safetyStock - currentStock - inTransitQty),
+      );
+      return {
+        id: item.id,
+        name: item.name,
+        unitLabel: item.stockUnitLabel || 'g',
+        currentStock,
+        inTransitQty,
+        safetyStock,
+        shortageQty,
+      };
+    })
+    .filter((item) => item.shortageQty > 0.001),
+);
+
+const todoBadgeCount = computed(
+  () => pendingShortfallCount.value + stockupItems.value.length,
+);
+
+// ==================== 统一采购记录时间线 ====================
+
+const unifiedRecords = computed<UnifiedRecordItem[]>(() => {
+  const nowTs = Date.now();
+  const listA: UnifiedRecordItem[] = (orderDemandLists.value || [])
+    .map((l: any) => {
+      const isTasting = Boolean(l.isTastingPack || l.sourceTastingPackPlanId);
+      const isPending = l.status === 'PENDING';
+      const isReimbursed = Boolean(l.reimbursementId);
+      const dateStr = formatDateOnly(l.targetDate || l.createdAt);
+      const ts = new Date(l.createdAt || l.targetDate || 0).getTime();
+      const amount = Number(l.totalActualCost ?? 0);
+      return {
+        uid: `od-${l.id}`,
+        id: l.id,
+        source: 'ORDER_DEMAND',
+        kindLabel: isTasting ? '试吃装采购' : '现买',
+        kindClass: isTasting ? 'tasting' : 'instant',
+        title: isTasting ? `${dateStr} 试吃装采购` : `${dateStr} 生产采购`,
+        dateText: dateStr,
+        sortTs: Number.isFinite(ts) ? ts : 0,
+        statusKey: isPending ? 'PENDING' : 'COMPLETED',
+        statusLabel: isPending ? '进行中' : '已入库',
+        statusClass: isPending ? 'pending' : 'done',
+        claimKey: isReimbursed ? 'REIMBURSED' : 'UNSUBMITTED',
+        claimLabel: isReimbursed ? '已报销' : '未报销',
+        claimClass: isReimbursed ? 'muted' : 'warn',
+        isOverdue: false,
+        overdueDays: 0,
+        expectedText: '',
+        summaryText: `${Number(l.itemCount || 0)} 项原料${Number(l.recordsCount || 0) > 0 ? ` · 已录 ${l.recordsCount} 条` : ''}`,
+        amount,
+        itemCount: Number(l.itemCount || 0),
+        canConfirmArrival: false,
+        canSubmitReimbursement: !isPending && !isReimbursed && amount > 0,
+      };
+    });
+
+  const listB: UnifiedRecordItem[] = (replenishmentRecords.value || [])
+    .filter((r: any) => !r.voidedAt)
+    .map((r: any) => {
+      const isInTransit = !r.arrivedAt;
+      const expectedTs = r.expectedDeliveryAt ? new Date(r.expectedDeliveryAt).getTime() : 0;
+      const isOverdue = isInTransit && expectedTs > 0 && expectedTs < nowTs;
+      const overdueDays = isOverdue
+        ? Math.max(1, Math.floor((nowTs - expectedTs) / (24 * 3600 * 1000)))
+        : 0;
+      const channel = r.channel || '备货采购';
+      const express = isExpressChannel(channel) || isInTransit;
+      const isReimbursed = Boolean(r.reimbursementId || r.claimStatus === 'REIMBURSED' || r.claimStatus === 'SUBMITTED');
+      const dateStr = formatDateOnly(r.orderPlacedAt || r.createdAt);
+      const ts = new Date(r.createdAt || r.orderPlacedAt || 0).getTime();
+      const amount = Number(r.paidAmount ?? r.reimbursementAmount ?? 0);
+      return {
+        uid: `rep-${r.id}`,
+        id: r.id,
+        source: 'REPLENISHMENT',
+        kindLabel: express ? '网购' : '现买',
+        kindClass: express ? 'express' : 'instant',
+        title: channel,
+        dateText: dateStr,
+        sortTs: Number.isFinite(ts) ? ts : 0,
+        statusKey: isInTransit ? 'IN_TRANSIT' : 'COMPLETED',
+        statusLabel: isInTransit ? '快递在途' : '已入库',
+        statusClass: isInTransit ? 'transit' : 'done',
+        claimKey: isReimbursed ? 'REIMBURSED' : 'UNSUBMITTED',
+        claimLabel: isReimbursed ? '已报销' : '未报销',
+        claimClass: isReimbursed ? 'muted' : 'warn',
+        isOverdue,
+        overdueDays,
+        expectedText:
+          isInTransit && !isOverdue && r.expectedDeliveryAt
+            ? `预计 ${formatDateOnly(r.expectedDeliveryAt)} 到`
+            : '',
+        summaryText: `${Number(r.itemCount || 0)} 项备货原料${r.orderNo ? ` · #${String(r.orderNo).slice(-6)}` : ''}`,
+        amount,
+        itemCount: Number(r.itemCount || 0),
+        canConfirmArrival: isInTransit,
+        canSubmitReimbursement: !isInTransit && !isReimbursed && amount > 0,
+      };
+    });
+
+  return [...listA, ...listB].sort((a, b) => b.sortTs - a.sortTs);
+});
+
+const inTransitCount = computed(
+  () => unifiedRecords.value.filter((r) => r.statusKey === 'IN_TRANSIT').length,
+);
+
+const overdueTransitCount = computed(
+  () => unifiedRecords.value.filter((r) => r.isOverdue).length,
+);
+
+const recordFilterOptions = computed<Array<{ key: RecordFilterKey; label: string }>>(() => [
+  { key: 'ALL', label: '全部' },
+  { key: 'PENDING', label: '进行中' },
+  { key: 'IN_TRANSIT', label: `待收货(${inTransitCount.value})` },
+  { key: 'UNSUBMITTED', label: '未报销' },
+  { key: 'COMPLETED', label: '已入库' },
+]);
+
+const filteredUnifiedRecords = computed(() =>
+  unifiedRecords.value.filter((r) => {
+    if (recordFilter.value === 'ALL') return true;
+    if (recordFilter.value === 'PENDING') return r.statusKey === 'PENDING';
+    if (recordFilter.value === 'IN_TRANSIT') return r.statusKey === 'IN_TRANSIT';
+    if (recordFilter.value === 'UNSUBMITTED') return r.claimKey === 'UNSUBMITTED';
+    if (recordFilter.value === 'COMPLETED') return r.statusKey === 'COMPLETED';
+    return true;
+  }),
+);
+
+// ==================== 数据加载 ====================
+
+const loadDateSummary = async (dateStr: string) => {
   try {
-    const [listRes, previewRes]: any = await Promise.all([
+    const [listsRes, prevRes] = await Promise.all([
       getPurchaseLists({
         kind: 'ORDER_DEMAND',
-        startDate: date,
-        endDate: date,
+        startDate: dateStr,
+        endDate: dateStr,
         page: 1,
-        pageSize: 20,
+        pageSize: 10,
       }),
-      previewPurchaseList({
-        startDate: date,
-      }),
+      previewPurchaseList({ startDate: dateStr }),
     ]);
-
-    const existingLists =
-      listRes?.code === 0 && Array.isArray(listRes.data?.list) ? listRes.data.list : [];
-    const preview = previewRes?.code === 0 ? previewRes.data : null;
-
-    dateOverviewMap.value = {
-      ...dateOverviewMap.value,
-      [date]: buildDateOverview(date, existingLists, preview),
-    };
-  } catch (error) {
-    console.error('加载日期采购概览失败', date, error);
-    dateOverviewMap.value = {
-      ...dateOverviewMap.value,
-      [date]: createFallbackOverview(date),
-    };
-  } finally {
-    overviewLoadingMap.value = {
-      ...overviewLoadingMap.value,
-      [date]: false,
-    };
-  }
-};
-
-const refreshDateOverviews = async () => {
-  const dates = new Set<string>(quickDateOptions.value.map((option) => option.date));
-  if (selectedTargetDate.value) {
-    dates.add(selectedTargetDate.value);
-  }
-
-  await Promise.all(Array.from(dates).map((date) => fetchDateOverview(date)));
-
-  if (selectedTargetDate.value && !dateOverviewMap.value[selectedTargetDate.value]) {
-    await fetchDateOverview(selectedTargetDate.value);
-  }
-};
-
-const loadPurchaseLists = async (refresh = false) => {
-  if (refresh) {
-    currentPage.value = 1;
-    purchaseLists.value = [];
-  }
-
-  loading.value = true;
-
-  try {
-    const params: any = {
-      kind: 'ORDER_DEMAND',
-      page: currentPage.value,
-      pageSize,
-    };
-
-    if (selectedStatus.value) {
-      params.status = selectedStatus.value;
-    }
-
-    const res: any = await getPurchaseLists(params);
-
-    if (res.code === 0) {
-      if (refresh) {
-        purchaseLists.value = res.data.list;
-      } else {
-        purchaseLists.value.push(...res.data.list);
-      }
-      total.value = res.data.total;
-    } else {
-      uni.showToast({ title: res.message || '加载失败', icon: 'none' });
-    }
-  } catch (error) {
-    console.error('加载采购清单失败', error);
-    uni.showToast({ title: '加载失败', icon: 'none' });
-  } finally {
-    loading.value = false;
-  }
-};
-
-const loadMore = () => {
-  if (!loading.value && hasMore.value) {
-    currentPage.value++;
-    loadPurchaseLists();
-  }
-};
-
-const selectStatus = (status: string) => {
-  if (selectedStatus.value === status) {
-    return;
-  }
-
-  selectedStatus.value = status;
-  loadPurchaseLists(true);
-};
-
-const selectTargetDate = async (date: string) => {
-  if (selectedTargetDate.value === date) {
-    return;
-  }
-
-  selectedTargetDate.value = date;
-  if (!dateOverviewMap.value[date]) {
-    await fetchDateOverview(date);
-  }
-};
-
-const onTargetDateChange = async (e: any) => {
-  const nextDate = e.detail.value;
-  if (!nextDate) {
-    return;
-  }
-
-  selectedTargetDate.value = nextDate;
-  await fetchDateOverview(nextDate);
-};
-
-const previewSelectedDate = () => {
-  if (!selectedTargetDate.value) {
-    uni.showToast({ title: '请先选择制作日期', icon: 'none' });
-    return;
-  }
-
-  uni.navigateTo({
-    url: `/pages/staff-purchasing/preview?startDate=${selectedTargetDate.value}`,
-  });
-};
-
-const generateList = async () => {
-  if (!selectedTargetDate.value) {
-    uni.showToast({ title: '请选择制作日期', icon: 'none' });
-    return;
-  }
-
-  const today = todayString.value;
-  const isSupplemental = selectedDateOverview.value.generateMode === 'supplement';
-
-  if (compareDateStrings(selectedTargetDate.value, today) < 0) {
-    uni.showToast({ title: '不能生成过去日期的日采清单', icon: 'none' });
-    return;
-  }
-
-  const submitGenerateRequest = async () => {
-    generating.value = true;
-
-    try {
-      const response: any = await generatePurchaseList({
-        startDate: selectedTargetDate.value,
-      });
-
-      if (response.code === 0) {
-        const result = response.data || {};
-        const fullyCoveredByInventory = result.fullyCoveredByInventory === true;
-        uni.showToast({
-          title: fullyCoveredByInventory
-            ? '库存已分配'
-            : isSupplemental
-              ? '增量清单已生成'
-              : '生成成功',
-          icon: 'success',
-        });
-        await Promise.all([
-          loadPurchaseLists(true),
-          refreshDateOverviews(),
-        ]);
-      } else {
-        uni.showToast({ title: response.message || '生成失败', icon: 'none' });
-      }
-    } catch (error: any) {
-      console.error('生成日采清单失败', error);
-      uni.showToast({ title: error.message || '生成失败', icon: 'none' });
-    } finally {
-      generating.value = false;
-    }
-  };
-
-  const showFinalConfirm = (title: string, content: string) => {
-    uni.showModal({
-      title,
-      content,
-      confirmText: '确认生成',
-      success: async (res) => {
-        if (res.confirm) {
-          await submitGenerateRequest();
-        }
-      },
-    });
-  };
-
-  if (selectedTargetDate.value !== today) {
-    showFinalConfirm(
-      '非当天采购提醒',
-      isSupplemental
-        ? `当前日期是 ${today}，你选择为 ${selectedTargetDate.value} 生成增量日采清单。系统只会处理这一天新增的已付款订单，不会影响已完成清单，请确认是否继续。`
-        : `当前日期是 ${today}，你选择生成的是 ${selectedTargetDate.value} 的日采清单。这不是当天生产清单，请确认是否继续。`,
+    const regularLists = ((listsRes as any)?.data?.list || []).filter(
+      (l: any) => !l.sourceTastingPackPlanId && !l.isTastingPack,
     );
-    return;
-  }
+    const pendingList = regularLists.find((l: any) => l.status === 'PENDING');
+    const completedList = regularLists.find((l: any) => l.status === 'COMPLETED');
+    const previewOrders = (prevRes as any)?.data?.affectedOrders || [];
+    const previewItems = (prevRes as any)?.data?.items || [];
 
-  showFinalConfirm(
-    isSupplemental ? '生成增量日采清单' : '生成日采清单',
-    isSupplemental
-      ? `该日期已有已完成日采清单。本次只会把 ${selectedTargetDate.value} 新增的已付款订单生成一张独立的增量日采清单，不会影响原已完成清单，确认继续？`
-      : `将根据 ${selectedTargetDate.value} 制作日期的已付款订单生成日采清单，确认继续？`,
-  );
+    if (pendingList) {
+      dateSummaries.value = {
+        ...dateSummaries.value,
+        [dateStr]: {
+          state: 'PENDING',
+          orderCount: (pendingList.sourceOrderIds || []).length || previewOrders.length,
+          pendingCount: Number(pendingList.itemCount || 0),
+        },
+      };
+    } else if (previewOrders.length > 0) {
+      const shortageCount = previewItems.filter(
+        (i: any) => Number(i.shortageBaseQuantity ?? i.purchaseShortageQuantity ?? i.quantityNeeded ?? 0) > 0.001,
+      ).length;
+      dateSummaries.value = {
+        ...dateSummaries.value,
+        [dateStr]: {
+          state: 'PREVIEW',
+          orderCount: previewOrders.length,
+          pendingCount: shortageCount,
+        },
+      };
+    } else if (completedList) {
+      dateSummaries.value = {
+        ...dateSummaries.value,
+        [dateStr]: {
+          state: 'COMPLETED',
+          orderCount: (completedList.sourceOrderIds || []).length,
+          pendingCount: 0,
+        },
+      };
+    } else {
+      dateSummaries.value = {
+        ...dateSummaries.value,
+        [dateStr]: { state: 'EMPTY', orderCount: 0, pendingCount: 0 },
+      };
+    }
+  } catch (error) {
+    console.error('加载日期概览失败', dateStr, error);
+  }
 };
 
-const handlePrimaryAction = () => {
-  const overview = selectedDateOverview.value;
-
-  if (overview.actionType === 'view' && overview.existingList?.id) {
-    goToDetail(overview.existingList.id);
-    return;
-  }
-
-  if (overview.actionType === 'generate') {
-    generateList();
-  }
-};
-
-const goToDetail = (id: string) => {
-  uni.navigateTo({
-    url: `/pages/staff-purchasing/detail?id=${id}`,
-  });
-};
-
-const loadReplenishmentBadge = async () => {
+const loadSelectedDayData = async () => {
+  dayLoading.value = true;
+  const targetDate = selectedTargetDate.value;
   try {
-    const res: any = await listReplenishmentRecords({
-      arrival: 'IN_TRANSIT',
-      page: 1,
-      pageSize: 50,
-    });
-    if (res?.code === 0) {
-      const list = Array.isArray(res.data?.list) ? res.data.list : [];
-      replenishmentPending.value = Number(res.data?.total || 0);
-      replenishmentOverdue.value = list.some((record: any) => {
-        if (!record.expectedDeliveryAt) return false;
-        const expected = new Date(record.expectedDeliveryAt);
-        if (Number.isNaN(expected.getTime())) return false;
-        const endOfDay = new Date(
-          expected.getFullYear(),
-          expected.getMonth(),
-          expected.getDate() + 1,
-          0,
-          0,
-          0,
-          0,
-        ).getTime();
-        return Date.now() >= endOfDay;
-      });
+    const [listsRes, prevRes] = await Promise.all([
+      getPurchaseLists({
+        kind: 'ORDER_DEMAND',
+        startDate: targetDate,
+        endDate: targetDate,
+        page: 1,
+        pageSize: 10,
+      }),
+      previewPurchaseList({ startDate: targetDate }),
+    ]);
+    const regularLists = ((listsRes as any)?.data?.list || []).filter(
+      (l: any) => !l.sourceTastingPackPlanId && !l.isTastingPack,
+    );
+    const pendingList = regularLists.find((l: any) => l.status === 'PENDING');
+    const completedList = regularLists.find((l: any) => l.status === 'COMPLETED');
+    const prev = (prevRes as any)?.data || null;
+    previewData.value = prev;
+
+    if (pendingList) {
+      const detailRes: any = await getPurchaseListDetail(pendingList.id);
+      activeOrderList.value = detailRes?.data || null;
+      const existingOrderIds = new Set(activeOrderList.value?.sourceOrderIds || []);
+      pendingAppendOrders.value = (prev?.affectedOrders || []).filter(
+        (o: any) => o?.orderId && !existingOrderIds.has(o.orderId),
+      );
+    } else if ((prev?.affectedOrders || []).length > 0) {
+      activeOrderList.value = null;
+      pendingAppendOrders.value = [];
+    } else if (completedList) {
+      const detailRes: any = await getPurchaseListDetail(completedList.id);
+      activeOrderList.value = detailRes?.data || null;
+      pendingAppendOrders.value = [];
+    } else {
+      activeOrderList.value = null;
+      pendingAppendOrders.value = [];
     }
-  } catch {
-    // 角标失败不影响主列表
+
+    // 同步当前日期胶囊状态
+    const orderCount = sourceOrders.value.length;
+    dateSummaries.value = {
+      ...dateSummaries.value,
+      [targetDate]: isSelectedDateCompleted.value
+        ? { state: 'COMPLETED', orderCount, pendingCount: 0 }
+        : activeOrderList.value
+          ? { state: 'PENDING', orderCount, pendingCount: pendingShortfallCount.value }
+          : orderCount > 0
+            ? { state: 'PREVIEW', orderCount, pendingCount: pendingShortfallCount.value }
+            : { state: 'EMPTY', orderCount: 0, pendingCount: 0 },
+    };
+  } catch (error) {
+    console.error('加载当日采购失败', error);
+    uni.showToast({ title: '加载当日采购失败', icon: 'none' });
+  } finally {
+    dayLoading.value = false;
   }
 };
 
-const goToStockCreate = () => {
-  uni.navigateTo({
-    url: '/pages/staff-purchasing/replenishment/index',
+const loadStockupNeeds = async () => {
+  needsLoading.value = true;
+  try {
+    rawNeeds.value = await listInventoryNeeds();
+  } catch (error) {
+    console.error('加载备货提醒失败', error);
+  } finally {
+    needsLoading.value = false;
+  }
+};
+
+const loadUnifiedRecords = async () => {
+  recordsLoading.value = true;
+  try {
+    const [odRes, repRes] = await Promise.all([
+      getPurchaseLists({ kind: 'ORDER_DEMAND', page: 1, pageSize: 30 }),
+      listReplenishmentRecords({ page: 1, pageSize: 30 }),
+    ]);
+    orderDemandLists.value = (odRes as any)?.data?.list || [];
+    replenishmentRecords.value = (repRes as any)?.data?.list || [];
+  } catch (error) {
+    console.error('加载采购记录失败', error);
+  } finally {
+    recordsLoading.value = false;
+  }
+};
+
+const refreshAll = async () => {
+  await Promise.all([
+    loadSelectedDayData(),
+    loadStockupNeeds(),
+    loadUnifiedRecords(),
+    ...quickDateOptions.value
+      .filter((opt) => opt.date !== selectedTargetDate.value)
+      .map((opt) => loadDateSummary(opt.date)),
+  ]);
+};
+
+// ==================== 核心业务交互 ====================
+
+const ensureActiveOrderPurchaseList = async (): Promise<any> => {
+  if (activeOrderList.value && activeOrderList.value.status === 'PENDING') {
+    if (!activeOrderList.value.startedAt) {
+      await startPurchase(activeOrderList.value.id);
+      const refreshed: any = await getPurchaseListDetail(activeOrderList.value.id);
+      activeOrderList.value = refreshed?.data || activeOrderList.value;
+    }
+    return activeOrderList.value;
+  }
+
+  const createdRes: any = await generatePurchaseList({
+    startDate: selectedTargetDate.value,
   });
+  const createdId = createdRes?.data?.id;
+  if (!createdId) {
+    throw new Error('自动创建当日采购单失败');
+  }
+  await startPurchase(createdId);
+  const detailRes: any = await getPurchaseListDetail(createdId);
+  activeOrderList.value = detailRes?.data || null;
+  return activeOrderList.value;
 };
 
-const isTastingPurchaseList = (list?: any) => {
-  return Boolean(list?.isTastingPack || list?.sourceTastingPackPlanId);
+const openManualSheet = (
+  source: 'shortfall' | 'stockup',
+  item: DisplayShortfallItem | DisplayStockupItem,
+) => {
+  manualSheet.source = source;
+  if (source === 'shortfall') {
+    const sf = item as DisplayShortfallItem;
+    manualSheet.ingredientId = sf.ingredientId;
+    manualSheet.ingredientName = sf.ingredientName;
+    manualSheet.purchaseItemId = sf.purchaseItemId;
+    manualSheet.procurementSkuId = sf.procurementSkuId;
+    manualSheet.unitLabel = sf.baseUnitLabel;
+    manualSheet.quantity = sf.shortageBaseQty > 0 ? String(fmtRawNumber(sf.shortageBaseQty)) : '';
+    manualSheet.actualCost = '';
+    manualSheet.channel = '盒马';
+  } else {
+    const su = item as DisplayStockupItem;
+    manualSheet.ingredientId = su.id;
+    manualSheet.ingredientName = su.name;
+    manualSheet.purchaseItemId = undefined;
+    manualSheet.procurementSkuId = undefined;
+    manualSheet.unitLabel = su.unitLabel;
+    manualSheet.quantity = su.shortageQty > 0 ? String(fmtRawNumber(su.shortageQty)) : '';
+    manualSheet.actualCost = '';
+    manualSheet.channel = '山姆';
+  }
+  manualSheet.visible = true;
 };
 
-const getListKindText = (listOrKind?: any) => {
-  if (typeof listOrKind === 'object' && listOrKind !== null) {
-    if (isTastingPurchaseList(listOrKind)) {
-      return listOrKind.purchaseTagLabel || '试吃装采购';
+const closeManualSheet = () => {
+  if (savingManual.value) return;
+  manualSheet.visible = false;
+};
+
+const submitManualRecord = async () => {
+  const qty = Number(manualSheet.quantity);
+  const cost = Number(manualSheet.actualCost);
+  if (!Number.isFinite(qty) || qty <= 0) {
+    uni.showToast({ title: '请填写大于 0 的数量', icon: 'none' });
+    return;
+  }
+  if (!Number.isFinite(cost) || cost < 0 || manualSheet.actualCost.trim() === '') {
+    uni.showToast({ title: '请填写实付金额', icon: 'none' });
+    return;
+  }
+
+  savingManual.value = true;
+  try {
+    if (manualSheet.source === 'shortfall') {
+      const list = await ensureActiveOrderPurchaseList();
+      const matchedItem = (list?.items || []).find(
+        (i: any) =>
+          (manualSheet.purchaseItemId && i.id === manualSheet.purchaseItemId) ||
+          i.ingredientId === manualSheet.ingredientId,
+      );
+      if (!matchedItem) {
+        throw new Error('未找到对应的采购明细行');
+      }
+      await addPurchaseRecord(list.id, {
+        purchaseItemId: matchedItem.id,
+        procurementSkuId: matchedItem.procurementSkuId || manualSheet.procurementSkuId,
+        purchaseChannel: manualSheet.channel,
+        actualPackageCount: 1,
+        actualPackageSize: qty,
+        actualPackageUnit: manualSheet.unitLabel,
+        actualCost: cost,
+      });
+      manualSheet.visible = false;
+      uni.showToast({ title: '已录入采购记录', icon: 'success' });
+      await Promise.all([loadSelectedDayData(), loadUnifiedRecords()]);
+    } else {
+      const res: any = await quickManualReplenishment({
+        ingredientId: manualSheet.ingredientId,
+        quantity: qty,
+        actualCost: cost,
+        channel: manualSheet.channel,
+      });
+      manualSheet.visible = false;
+      const arrived = Boolean(res?.data?.arrived);
+      uni.showToast({
+        title: arrived ? '已保存并写入库存' : '已记为快递在途',
+        icon: 'success',
+      });
+      await Promise.all([loadStockupNeeds(), loadUnifiedRecords(), loadSelectedDayData()]);
     }
-    const kind = listOrKind.kind || 'ORDER_DEMAND';
-    return kind === 'STOCK_REPLENISHMENT' ? '补货' : '鲜食日采';
+  } catch (error: any) {
+    console.error('手动录入失败', error);
+    uni.showToast({ title: error?.message || '保存失败，请重试', icon: 'none' });
+  } finally {
+    savingManual.value = false;
   }
-  const kindMap: Record<string, string> = {
-    ORDER_DEMAND: '鲜食日采',
-    STOCK_REPLENISHMENT: '补货',
-  };
-  return kindMap[listOrKind || 'ORDER_DEMAND'] || '鲜食日采';
 };
 
-const getListKindClass = (listOrKind?: any) => {
-  if (typeof listOrKind === 'object' && listOrKind !== null) {
-    if (isTastingPurchaseList(listOrKind)) return 'tasting';
-    return listOrKind.kind === 'STOCK_REPLENISHMENT' ? 'stock' : 'order';
+const handleToggleNoPurchase = async (item: DisplayShortfallItem) => {
+  try {
+    const list = await ensureActiveOrderPurchaseList();
+    const matchedItem = (list?.items || []).find(
+      (i: any) =>
+        (item.purchaseItemId && i.id === item.purchaseItemId) ||
+        i.ingredientId === item.ingredientId,
+    );
+    if (!matchedItem) return;
+
+    if (item.status === 'NO_PURCHASE') {
+      await clearPurchaseItemNoPurchase(list.id, matchedItem.id);
+      uni.showToast({ title: '已取消无需采购', icon: 'none' });
+    } else {
+      await markPurchaseItemNoPurchase(list.id, matchedItem.id, {
+        reason: '实际无需采购',
+      });
+      uni.showToast({ title: '已标为无需采购', icon: 'none' });
+    }
+    await loadSelectedDayData();
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '操作失败', icon: 'none' });
   }
-  return listOrKind === 'STOCK_REPLENISHMENT' ? 'stock' : 'order';
 };
 
-const getStatusText = (status: string) => {
-  const statusMap: Record<string, string> = {
-    PENDING: '待采购',
-    COMPLETED: '已完成',
-  };
-  return statusMap[status] || status;
-};
-
-const getStatusClass = (status: string) => {
-  const classMap: Record<string, string> = {
-    DRAFT: 'draft',
-    PENDING: 'pending',
-    COMPLETED: 'completed',
-  };
-  return classMap[status] || '';
-};
-
-const getStatusTone = (status: string): 'pending' | 'done' | 'danger' | 'neutral' => {
-  if (status === 'PENDING') return 'pending';
-  if (status === 'COMPLETED') return 'done';
-  return 'neutral';
-};
-
-const getSummaryStatusClass = (state: DateOverview['state']) => {
-  const classMap: Record<DateOverview['state'], string> = {
-    GENERATE: 'generate',
-    SUPPLEMENT: 'supplement',
-    EXISTING: 'existing',
-    EMPTY: 'empty',
-    PAST: 'past',
-  };
-  return classMap[state];
-};
-
-const formatDate = (dateStr: string) => {
-  const date = new Date(dateStr);
-  const month = date.getMonth() + 1;
-  const day = date.getDate();
-  return `${month}月${day}日`;
-};
-
-const formatDateTime = (dateStr: string) => {
-  const date = new Date(dateStr);
-  const month = date.getMonth() + 1;
-  const day = date.getDate();
-  const hours = date.getHours().toString().padStart(2, '0');
-  const minutes = date.getMinutes().toString().padStart(2, '0');
-  return `${month}/${day} ${hours}:${minutes}`;
-};
-
-const confirmDeletePurchaseList = (id: string) => {
+const handleDeleteRecord = async (recordId: string) => {
+  if (!activeOrderList.value?.id) return;
   uni.showModal({
-    title: '删除采购清单',
-    content: '确认删除该采购清单？删除后所有关联订单将回退到"已付款"状态',
-    confirmColor: '#ff4d4f',
+    title: '删除采购记录',
+    content: '确认删除这条采购记录？删除后该原料会回到待采购状态。',
     success: async (res) => {
-      if (res.confirm) {
-        try {
-          const response: any = await deletePurchaseList(id);
-
-          if (response.code === 0) {
-            uni.showToast({ title: '删除成功', icon: 'success' });
-            await Promise.all([
-              loadPurchaseLists(true),
-              refreshDateOverviews(),
-            ]);
-          } else {
-            uni.showToast({ title: response.message || '删除失败', icon: 'none' });
-          }
-        } catch (error: any) {
-          console.error('删除采购清单失败', error);
-          uni.showToast({ title: error.message || '删除失败', icon: 'none' });
-        }
+      if (!res.confirm) return;
+      try {
+        await deletePurchaseRecord(activeOrderList.value.id, recordId);
+        uni.showToast({ title: '已删除', icon: 'none' });
+        await Promise.all([loadSelectedDayData(), loadUnifiedRecords()]);
+      } catch (error: any) {
+        uni.showToast({ title: error?.message || '删除失败', icon: 'none' });
       }
     },
   });
 };
 
-onMounted(() => {
-  // 进入页面固定落在「今天」，不再自动跳到其他有订单的日期
-  todayString.value = getLocalDateString();
-  selectedTargetDate.value = todayString.value;
-  loadPurchaseLists();
-  refreshDateOverviews();
-  isMounted.value = true;
+const handleAppendOrders = async () => {
+  if (!activeOrderList.value?.id || pendingAppendOrders.value.length === 0) return;
+  appendingOrders.value = true;
+  try {
+    await addOrdersToList(activeOrderList.value.id, {
+      orderIds: pendingAppendOrders.value.map((o) => o.orderId),
+    });
+    uni.showToast({ title: '已合并新增订单', icon: 'success' });
+    await loadSelectedDayData();
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '合并失败', icon: 'none' });
+  } finally {
+    appendingOrders.value = false;
+  }
+};
+
+const handleCompleteDayTap = () => {
+  if (pendingShortfallCount.value > 0) {
+    completeConfirmVisible.value = true;
+    return;
+  }
+  void executeCompleteDay(false);
+};
+
+const executeCompleteDay = async (skipRemaining: boolean) => {
+  completingDay.value = true;
+  try {
+    const list = await ensureActiveOrderPurchaseList();
+    if (skipRemaining) {
+      await batchMarkPurchaseItemsNoPurchase(list.id);
+    }
+    await completePurchase(list.id, {});
+    completeConfirmVisible.value = false;
+    completedListIdForDone.value = list.id;
+    completeDoneVisible.value = true;
+    await Promise.all([loadSelectedDayData(), loadStockupNeeds(), loadUnifiedRecords()]);
+  } catch (error: any) {
+    console.error('确认采购到位失败', error);
+    uni.showToast({ title: error?.message || '完成采购失败', icon: 'none' });
+  } finally {
+    completingDay.value = false;
+  }
+};
+
+const handleConfirmArrival = (rec: UnifiedRecordItem) => {
+  uni.showModal({
+    title: '确认到货入库',
+    content: `确认「${rec.title}」已签收？确认后将把采购数量写入库存账。`,
+    success: async (res) => {
+      if (!res.confirm) return;
+      try {
+        await confirmReplenishmentArrival(rec.id);
+        uni.showToast({ title: '已确认到货并入库', icon: 'success' });
+        await Promise.all([loadUnifiedRecords(), loadStockupNeeds(), loadSelectedDayData()]);
+      } catch (error: any) {
+        uni.showToast({ title: error?.message || '确认到货失败', icon: 'none' });
+      }
+    },
+  });
+};
+
+const copyShortfallList = () => {
+  const pending = shortfallItems.value.filter((i) => i.status === 'PENDING');
+  const targets = pending.length > 0 ? pending : shortfallItems.value;
+  if (targets.length === 0) {
+    uni.showToast({ title: '暂无待买原料', icon: 'none' });
+    return;
+  }
+  const lines = [
+    `${selectedTargetDate.value} 生产采购待买清单（共 ${targets.length} 项）`,
+    ...targets.map(
+      (i) => `- ${i.ingredientName}：${fmtQty(i.shortageBaseQty)} ${i.baseUnitLabel}`,
+    ),
+  ];
+  uni.setClipboardData({
+    data: lines.join('\n'),
+    success: () => {
+      uni.showToast({ title: `已复制 ${targets.length} 项待买清单`, icon: 'success' });
+    },
+  });
+};
+
+// ==================== 导航与格式工具 ====================
+
+const switchTab = (tab: 'todo' | 'records') => {
+  activeTab.value = tab;
+};
+
+const goRecordsInTransit = () => {
+  activeTab.value = 'records';
+  recordFilter.value = 'IN_TRANSIT';
+};
+
+const selectTargetDate = (dateStr: string) => {
+  if (selectedTargetDate.value === dateStr) return;
+  selectedTargetDate.value = dateStr;
+  coveredExpanded.value = false;
+  void loadSelectedDayData();
+};
+
+const onTargetDateChange = (e: any) => {
+  const nextDate = e?.detail?.value;
+  if (!nextDate) return;
+  selectedTargetDate.value = nextDate;
+  coveredExpanded.value = false;
+  void loadSelectedDayData();
+};
+
+const toggleItemRecords = (rowKey: string) => {
+  expandedRecordKeys[rowKey] = !expandedRecordKeys[rowKey];
+};
+
+const openRecordDetail = (rec: UnifiedRecordItem) => {
+  if (rec.source === 'REPLENISHMENT') {
+    uni.navigateTo({ url: `/pages/staff-purchasing/replenishment/detail?id=${rec.id}` });
+  } else {
+    uni.navigateTo({ url: `/pages/staff-purchasing/detail?id=${rec.id}` });
+  }
+};
+
+const goPurchaseListDetail = (id: string) => {
+  uni.navigateTo({ url: `/pages/staff-purchasing/detail?id=${id}` });
+};
+
+const goSubmitReimbursement = (listId: string) => {
+  completeDoneVisible.value = false;
+  uni.navigateTo({
+    url: `/pages/staff-purchasing/reimbursement/purchase?purchaseListId=${listId}`,
+  });
+};
+
+const goProductionPage = () => {
+  completeDoneVisible.value = false;
+  uni.navigateTo({ url: '/pages/staff-production/index' });
+};
+
+const getDateChipState = (dateStr: string): DateChipSummary['state'] => {
+  return dateSummaries.value[dateStr]?.state || 'EMPTY';
+};
+
+const getDateChipMeta = (dateStr: string): string => {
+  const summary = dateSummaries.value[dateStr];
+  if (!summary) return '加载中';
+  if (summary.state === 'COMPLETED') return `${summary.orderCount}单 · 已完成`;
+  if (summary.state === 'EMPTY' || summary.orderCount === 0) return '无订单';
+  if (summary.pendingCount === 0) return `${summary.orderCount}单 · 库存够`;
+  return `${summary.orderCount}单 · 待买${summary.pendingCount}`;
+};
+
+const statusPillLabel = (status: DisplayShortfallItem['status']): string => {
+  if (status === 'RECORDED') return '已采购';
+  if (status === 'NO_PURCHASE') return '无需采购';
+  return '待采购';
+};
+
+const statusPillClass = (status: DisplayShortfallItem['status']): string => {
+  if (status === 'RECORDED') return 'done';
+  if (status === 'NO_PURCHASE') return 'muted';
+  return 'pending';
+};
+
+const formatOrderStatus = (status?: string | null): string => {
+  const map: Record<string, string> = {
+    PAID: '待采购',
+    PURCHASING: '采购中',
+    IN_PRODUCTION: '制作中',
+    FREEZING: '急冻中',
+    SHIPPED: '已发货',
+    COMPLETED: '已完成',
+  };
+  return map[String(status || '').toUpperCase()] || '待生产';
+};
+
+const formatShortOrderId = (id: string): string => {
+  return id ? id.slice(-8).toUpperCase() : '-';
+};
+
+const fmtRawNumber = (n: number): number => {
+  const v = Number(n || 0);
+  if (!Number.isFinite(v)) return 0;
+  return Math.abs(v - Math.round(v)) < 0.05 ? Math.round(v) : Math.round(v * 10) / 10;
+};
+
+const fmtQty = (n: number): string => {
+  const v = fmtRawNumber(n);
+  return v.toLocaleString('en-US');
+};
+
+const fmtRate = (n: number): string => {
+  const v = Number(n || 1);
+  return Number.isFinite(v) ? v.toFixed(2) : '1.00';
+};
+
+onLoad((options: any) => {
+  if (options?.tab === 'records') {
+    activeTab.value = 'records';
+  }
+  if (options?.filter === 'IN_TRANSIT') {
+    recordFilter.value = 'IN_TRANSIT';
+  }
 });
 
 onShow(() => {
-  void loadReplenishmentBadge();
-  if (isMounted.value) {
-    todayString.value = getLocalDateString();
-    loadPurchaseLists(true);
-    refreshDateOverviews();
-  }
+  todayString.value = getLocalDateString(0);
+  void refreshAll();
 });
 </script>
 
 <style scoped lang="scss">
+@import '../../styles/staff-tokens.scss';
+
 .purchasing-page {
   min-height: 100vh;
-  background-color: #fbfcf7;
-  padding-top: 24rpx;
+  background-color: $staff-bg;
   padding-bottom: 48rpx;
+
+  &.has-bottom-bar {
+    padding-bottom: calc(220rpx + env(safe-area-inset-bottom));
+  }
 }
 
-.planning-card,
-.filters,
-.purchase-lists {
-  margin: 0 32rpx 24rpx;
+.top-tab-wrap {
+  padding: 20rpx $staff-gutter 16rpx;
+  background-color: $staff-bg;
+  border-bottom: 1rpx solid $staff-line;
 }
 
-.quick-entry-card {
-  margin: 0 32rpx 24rpx;
-  padding: 28rpx;
-  border-radius: 24rpx;
-  background: linear-gradient(135deg, #1e3a2f 0%, #173026 100%);
+.top-tab-bar {
+  display: flex;
+  gap: 12rpx;
+  padding: 8rpx;
+  border-radius: 20rpx;
+  background-color: $staff-brand-soft;
+}
+
+.top-tab-item {
+  flex: 1;
+  height: 68rpx;
+  border-radius: 14rpx;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 24rpx;
-  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.12);
-}
-
-.quick-entry-copy {
-  display: flex;
-  flex-direction: column;
+  justify-content: center;
   gap: 10rpx;
+  color: $staff-ink-2;
+  font-size: 28rpx;
+  font-weight: 600;
+
+  &.active {
+    background-color: $staff-brand;
+    color: $staff-cream;
+  }
 }
 
-.quick-entry-title {
-  font-size: 30rpx;
-  font-weight: 700;
-  color: #f3eddd;
+.top-tab-label {
+  font-size: 28rpx;
+  font-weight: 600;
 }
 
-.quick-entry-subtitle {
+.top-tab-badge {
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
   font-size: 24rpx;
-  color: rgba(243, 237, 221, 0.78);
-  line-height: 1.5;
+  font-weight: 600;
+  background-color: rgba(243, 237, 221, 0.22);
+  color: $staff-cream;
+
+  &.alert {
+    background-color: $staff-danger-soft;
+    color: $staff-danger;
+  }
 }
 
-.quick-entry-arrow {
-  font-size: 40rpx;
-  color: rgba(243, 237, 221, 0.6);
+.top-tab-item:not(.active) .top-tab-badge:not(.alert) {
+  background-color: $staff-surface;
+  color: $staff-brand;
 }
 
-.planning-card,
-.filters {
-  background-color: #fbfcf7;
-  border-radius: 24rpx;
-  padding: 28rpx;
-  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.04);
-}
-
-.section-heading {
+.tab-content {
+  padding: 20rpx $staff-gutter 0;
   display: flex;
   flex-direction: column;
-  gap: 8rpx;
-  margin-bottom: 24rpx;
+  gap: 24rpx;
 }
 
-.section-title {
-  font-size: 30rpx;
-  font-weight: 700;
-  color: #26261f;
-}
-
-.section-subtitle {
-  font-size: 24rpx;
-  color: #6b6653;
-  line-height: 1.5;
-}
-
-.planning-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16rpx;
-  margin-bottom: 12rpx;
-}
-
-.planning-hint {
-  font-size: 22rpx;
-  color: #6b6653;
+/* 日期条 */
+.date-chip-scroll {
+  width: 100%;
+  white-space: nowrap;
 }
 
 .date-chip-group {
-  display: flex;
-  gap: 10rpx;
-  overflow-x: auto;
+  display: inline-flex;
+  gap: 14rpx;
 }
 
 .date-chip-picker {
-  flex: 0 0 148rpx;
+  display: inline-flex;
 }
 
 .date-chip {
-  width: 148rpx;
-  flex: 0 0 148rpx;
-  border-radius: 16rpx;
-  padding: 14rpx 16rpx;
-  background: #f6efe0;
+  width: 176rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 18rpx;
+  background-color: $staff-gold-soft;
   border: 2rpx solid #eadfc6;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 6rpx;
+  gap: 8rpx;
   box-sizing: border-box;
 
   &.active {
-    border-color: #1e3a2f;
-    background: #1e3a2f;
-    box-shadow: 0 10rpx 24rpx rgba(30, 46, 36, 0.18);
+    background-color: $staff-brand;
+    border-color: $staff-brand;
 
     .chip-label,
-    .chip-date {
-      color: #f3eddd;
-    }
-
+    .chip-date,
     .chip-meta {
-      color: rgba(243, 237, 221, 0.8);
+      color: $staff-cream;
     }
   }
 
   &.muted:not(.active) {
-    background: #ffffff;
-    border-color: #eef1e2;
+    background-color: $staff-surface;
+    border-color: $staff-line;
   }
 }
 
 .more-date-chip {
-  background: linear-gradient(135deg, #eef2e4 0%, #e2e8d4 100%);
+  width: 148rpx;
+  background-color: $staff-brand-soft;
+  border-color: $staff-line-strong;
+}
+
+.date-chip-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
 }
 
 .chip-label {
-  font-size: 24rpx;
-  font-weight: 600;
-  color: #26261f;
+  font-size: 26rpx;
+  font-weight: 700;
+  color: $staff-ink;
 }
 
 .chip-date {
   font-size: 24rpx;
-  font-weight: 700;
-  color: #26261f;
+  color: $staff-ink-2;
 }
 
 .chip-meta {
-  font-size: 20rpx;
-  color: #6b6653;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 24rpx;
+  color: $staff-ink-2;
+  @include staff-ellipsis;
 }
 
-.date-summary-card {
-  margin-top: 24rpx;
-  border-radius: 24rpx;
-  background: linear-gradient(180deg, #f6efe0 0%, #ecdfc6 100%);
-  padding: 24rpx;
-}
-
-.summary-header {
+/* 关联订单一行入口 */
+.orders-entry-card {
+  @include staff-card;
+  padding: 22rpx 26rpx;
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16rpx;
-  margin-bottom: 20rpx;
-}
-
-.summary-date-block {
-  display: flex;
-  flex-direction: row;
   align-items: center;
-  flex-wrap: wrap;
+  justify-content: space-between;
   gap: 16rpx;
 }
 
-.summary-date {
-  font-size: 30rpx;
-  font-weight: 700;
-  color: #26261f;
-}
-
-.summary-status {
-  align-self: center;
-  padding: 8rpx 18rpx;
-  border-radius: 999rpx;
-  font-size: 22rpx;
-  font-weight: 600;
-
-  &.generate {
-    background: rgba(176, 141, 79, 0.14);
-    color: #7a5c28;
-  }
-
-  &.supplement {
-    background: rgba(176, 141, 79, 0.14);
-    color: #7a5c28;
-  }
-
-  &.existing {
-    background: rgba(30, 58, 47, 0.12);
-    color: #7a5c28;
-  }
-
-  &.empty {
-    background: rgba(0, 0, 0, 0.06);
-    color: #26261f;
-  }
-
-  &.past {
-    background: rgba(180, 85, 63, 0.12);
-    color: #b4553f;
-  }
-}
-
-.summary-tag {
-  font-size: 22rpx;
-  color: #7a5c28;
-  background: rgba(176, 141, 79, 0.16);
-  padding: 8rpx 16rpx;
-  border-radius: 999rpx;
-}
-
-.summary-loading {
-  padding: 24rpx 0;
-
-  text {
-    font-size: 26rpx;
-    color: #6b6653;
-  }
-}
-
-.summary-body {
+.orders-entry-left {
   display: flex;
   flex-direction: column;
+  gap: 4rpx;
+  min-width: 0;
+  flex: 1;
+}
+
+.orders-entry-title {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: $staff-brand;
+}
+
+.orders-entry-sub {
+  font-size: 24rpx;
+  color: $staff-ink-2;
+  @include staff-ellipsis;
+}
+
+.orders-entry-link {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: $staff-brand;
+  flex-shrink: 0;
+}
+
+/* 同日新增订单提示 */
+.append-orders-card {
+  padding: 22rpx 24rpx;
+  border-radius: $staff-radius-card;
+  background-color: $staff-brand-soft;
+  border: 1rpx solid $staff-line-strong;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.append-orders-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  flex: 1;
+}
+
+.append-orders-title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: $staff-brand;
+}
+
+.append-orders-sub {
+  font-size: 24rpx;
+  color: $staff-ink-2;
+}
+
+.append-orders-btn {
+  margin: 0;
+  padding: 0 24rpx;
+  height: 60rpx;
+  line-height: 60rpx;
+  border-radius: $staff-radius-pill;
+  background-color: $staff-brand;
+  color: $staff-cream;
+  font-size: 24rpx;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* 待收货提醒黄条 */
+.transit-banner {
+  padding: 22rpx 26rpx;
+  border-radius: $staff-radius-card;
+  background-color: #fff8e6;
+  border: 1rpx solid #f0dca8;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.transit-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  flex: 1;
+}
+
+.transit-banner-top {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  flex-wrap: wrap;
+}
+
+.transit-banner-title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: $staff-gold-ink;
+}
+
+.transit-banner-sub {
+  font-size: 24rpx;
+  color: $staff-gold-ink;
+}
+
+.transit-banner-arrow {
+  font-size: 36rpx;
+  color: $staff-gold-ink;
+}
+
+.transit-overdue-tag {
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  background-color: $staff-danger-soft;
+  color: $staff-danger;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+/* 通用分区头 */
+.section-block {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 0 4rpx;
+}
+
+.section-title-wrap {
+  display: flex;
+  align-items: center;
   gap: 12rpx;
 }
 
-.summary-line {
+.section-title {
   font-size: 28rpx;
-  color: #26261f;
+  font-weight: 700;
+  color: $staff-ink;
+}
+
+.section-done-tag {
+  font-size: 24rpx;
   font-weight: 600;
+  color: $staff-brand;
+}
+
+.section-action-link {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: $staff-brand;
+}
+
+.section-sub-hint {
+  font-size: 24rpx;
+  color: $staff-ink-2;
+}
+
+.state-card {
+  @include staff-card;
+  padding: 36rpx 28rpx;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.state-title {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: $staff-brand;
+}
+
+.state-sub {
+  font-size: 24rpx;
+  color: $staff-ink-2;
   line-height: 1.5;
 }
 
-.summary-hint {
-  font-size: 24rpx;
-  color: #7a5c28;
-  line-height: 1.6;
-}
-
-.summary-actions {
+.card-list {
   display: flex;
+  flex-direction: column;
   gap: 16rpx;
-  margin-top: 24rpx;
-
-  &.single-action {
-    .summary-btn {
-      width: 100%;
-    }
-  }
 }
 
-.summary-btn {
-  flex: 1;
-  height: 88rpx;
-  line-height: 88rpx;
-  border-radius: 44rpx;
-  border: none;
-  font-size: 28rpx;
-  font-weight: 600;
+/* 待买卡片 */
+.purchase-card {
+  @include staff-card;
+  padding: 24rpx 26rpx;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
+  gap: 18rpx;
 
-  &.secondary {
-    background: #fbfcf7;
-    color: #7a5c28;
-    border: 1rpx solid rgba(176, 141, 79, 0.35);
-  }
-
-  &.primary {
-    background: linear-gradient(135deg, #1e3a2f 0%, #173026 100%);
-    color: #f3eddd;
-    box-shadow: 0 10rpx 24rpx rgba(30, 46, 36, 0.24);
-  }
-
-  &[disabled] {
-    background: #f0f3e9;
-    color: #6b6653;
-    box-shadow: none;
+  &.muted {
+    opacity: 0.72;
   }
 }
 
-.filter-item {
+.card-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24rpx;
-}
-
-.filter-item-stack {
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-.filter-label {
-  font-size: 28rpx;
-  color: #26261f;
-  font-weight: 600;
-}
-
-.status-filter-group {
-  display: flex;
-  flex-wrap: wrap;
   gap: 16rpx;
-  width: 100%;
 }
 
-.status-filter-group.compact {
-  width: auto;
-  flex: 0 1 auto;
-  flex-wrap: nowrap;
+.card-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  min-width: 0;
+  flex: 1;
+}
+
+.card-name {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: $staff-ink;
+  @include staff-ellipsis;
+}
+
+.card-main-qty {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: $staff-brand;
+  flex-shrink: 0;
+}
+
+.status-pill {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  flex-shrink: 0;
+
+  &.pending,
+  &.transit,
+  &.stockup,
+  &.warn {
+    background-color: #fff8e6;
+    color: $staff-gold-ink;
+  }
+
+  &.done {
+    background-color: $staff-brand-soft;
+    color: $staff-brand;
+  }
+
+  &.muted {
+    background-color: #f1f2ec;
+    color: $staff-ink-2;
+  }
+}
+
+/* 四列数据条：净用量 · 生产损耗率 · 实耗率 · 当前库存 */
+.metrics-grid {
+  display: flex;
+  padding: 16rpx 18rpx;
+  border-radius: 14rpx;
+  background-color: #f7f9f4;
   gap: 8rpx;
 }
 
-.status-filter-chip {
-  min-width: 132rpx;
-  height: 64rpx;
-  padding: 0 24rpx;
-  flex-shrink: 0;
-  border-radius: 999rpx;
-  background-color: #fbfcf7;
-  color: #26261f;
+.stockup-metrics-grid {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
+  padding: 16rpx 18rpx;
+  border-radius: 14rpx;
+  background-color: #faf8f1;
+  gap: 12rpx;
+}
 
-  text {
-    font-size: 26rpx;
-    font-weight: 500;
-  }
+.metric-cell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  min-width: 0;
 
-  .status-filter-group.compact & {
-    min-width: 0;
-    height: 54rpx;
-    padding: 0 16rpx;
-
-    text {
-      font-size: 22rpx;
-    }
-  }
-
-  &.active {
-    background: #1e3a2f;
-    color: #f3eddd;
-    box-shadow: 0 8rpx 18rpx rgba(30, 46, 36, 0.25);
+  &.align-right {
+    align-items: flex-end;
+    text-align: right;
   }
 }
 
-.purchase-lists {
-  padding: 0;
+.metric-label {
+  font-size: 24rpx;
+  color: $staff-ink-2;
 }
 
-.list-heading {
+.metric-value {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: $staff-ink;
+
+  &.highlight {
+    color: $staff-brand;
+  }
+}
+
+.card-action-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16rpx;
-  margin: 0 0 18rpx;
 
-  .section-title {
-    font-size: 30rpx;
-    white-space: nowrap;
+  &.end-only {
+    justify-content: flex-end;
   }
 }
 
-.loading-state,
-.empty-state {
+.card-action-left {
+  flex: 1;
+  min-width: 0;
+}
+
+.record-toggle-link {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: $staff-brand;
+}
+
+.record-empty-hint {
+  font-size: 24rpx;
+  color: $staff-ink-2;
+}
+
+.card-action-right {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  padding: 80rpx 32rpx;
-  background: #fbfcf7;
-  border-radius: 24rpx;
-
-  text {
-    font-size: 28rpx;
-    color: #6b6653;
-  }
-
-  .empty-icon {
-    font-size: 120rpx;
-    margin-bottom: 24rpx;
-  }
-
-  .empty-text {
-    font-size: 28rpx;
-    color: #26261f;
-    margin-bottom: 12rpx;
-  }
-
-  .empty-hint {
-    font-size: 24rpx;
-    color: #6b6653;
-    text-align: center;
-    line-height: 1.6;
-  }
+  gap: 16rpx;
+  flex-shrink: 0;
 }
 
-.list-items {
+.text-action-btn {
+  font-size: 26rpx;
+  color: $staff-ink-2;
+  padding: 8rpx 6rpx;
+}
+
+.soft-chip-btn {
+  padding: 10rpx 24rpx;
+  border-radius: 999rpx;
+  background-color: $staff-brand-soft;
+  color: $staff-brand;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.ghost-chip-btn {
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid $staff-line-strong;
+  background-color: $staff-surface;
+  color: $staff-ink-2;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+.record-sublist {
+  padding-top: 14rpx;
+  border-top: 1rpx solid $staff-line;
   display: flex;
   flex-direction: column;
+  gap: 10rpx;
+}
+
+.record-subrow {
+  padding: 12rpx 18rpx;
+  border-radius: 12rpx;
+  background-color: $staff-bg;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.record-subtext {
+  font-size: 24rpx;
+  color: $staff-ink;
+}
+
+.record-del-btn {
+  font-size: 24rpx;
+  color: $staff-danger;
+  font-weight: 600;
+}
+
+/* 库存已覆盖（折叠块） */
+.covered-card {
+  @include staff-card;
+  overflow: hidden;
+}
+
+.covered-head {
+  padding: 24rpx 26rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 16rpx;
 }
 
-.list-item {
-  background-color: #fbfcf7;
-  border-radius: 20rpx;
-  padding: 22rpx 24rpx;
-  box-shadow: 0 6rpx 18rpx rgba(30, 46, 36, 0.04);
+.covered-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: $staff-brand;
+}
 
-  .item-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12rpx;
+.covered-toggle {
+  font-size: 24rpx;
+  color: $staff-ink-2;
+}
 
-    .target-line {
-      display: flex;
-      align-items: center;
-      gap: 12rpx;
-      flex-wrap: wrap;
-    }
+.covered-list {
+  padding: 0 24rpx 24rpx;
+  border-top: 1rpx solid $staff-line;
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+  padding-top: 16rpx;
+}
 
-    .target-date {
-      font-size: 30rpx;
-      font-weight: bold;
-      color: #26261f;
-    }
+.covered-row-card {
+  padding: 18rpx 20rpx;
+  border-radius: 14rpx;
+  background-color: #f7f9f4;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
 
-    .kind-badge {
-      padding: 4rpx 12rpx;
-      border-radius: 999rpx;
-      font-size: 22rpx;
-      font-weight: 600;
+.covered-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
 
-      &.order {
-        background: #eef2e4;
-        color: #1e3a2f;
-      }
+.covered-row-name {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: $staff-ink;
+}
 
-      &.stock {
-        background: rgba(30, 58, 47, 0.14);
-        color: #1e3a2f;
-      }
+.metrics-grid.compact {
+  padding: 10rpx 0 0;
+  background-color: transparent;
+  border-top: 1rpx solid $staff-line;
+}
 
-      &.tasting {
-        background: #f6efe0;
-        color: #7a5c28;
-        border: 1rpx solid #e8d5b0;
-      }
-    }
+/* Tab 2：采购记录 */
+.record-filter-scroll {
+  width: 100%;
+  white-space: nowrap;
+}
 
-    .status-badge {
-      flex-shrink: 0;
-      padding: 6rpx 14rpx;
-      border-radius: 8rpx;
-      font-size: 22rpx;
-      font-weight: bold;
+.record-filter-group {
+  display: inline-flex;
+  gap: 12rpx;
+}
 
-      &.draft {
-        background-color: #f0f3e9;
-        color: #26261f;
-      }
+.record-filter-chip {
+  padding: 12rpx 26rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid $staff-line-strong;
+  background-color: $staff-surface;
+  color: $staff-ink-2;
+  font-size: 26rpx;
+  font-weight: 500;
 
-      &.pending {
-        background-color: #f6efe0;
-        color: #7a5c28;
-      }
-
-      &.completed {
-        background-color: #eef2e4;
-        color: #1e3a2f;
-      }
-    }
-  }
-
-  .item-metrics {
-    display: flex;
-    align-items: baseline;
-    gap: 16rpx;
-    margin-top: 10rpx;
-
-    .metric {
-      font-size: 24rpx;
-      color: #6b6653;
-    }
-
-    .amount {
-      margin-left: auto;
-      font-size: 30rpx;
-      font-weight: 800;
-      color: #26261f;
-      font-variant-numeric: tabular-nums;
-
-      &.estimated {
-        font-size: 26rpx;
-        font-weight: 700;
-        color: #6b6653;
-      }
-    }
-  }
-
-  .item-meta {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12rpx;
-    margin-top: 6rpx;
-
-    .create-time {
-      font-size: 22rpx;
-      color: #6b6653;
-    }
-
-    .item-meta-right {
-      display: flex;
-      align-items: center;
-      gap: 16rpx;
-    }
-
-    .done-time {
-      font-size: 22rpx;
-      color: #6b6653;
-    }
-
-    .delete-link {
-      font-size: 22rpx;
-      color: #b4453a;
-      padding: 10rpx 0 10rpx 8rpx;
-    }
+  &.active {
+    background-color: $staff-brand;
+    border-color: $staff-brand;
+    color: $staff-cream;
+    font-weight: 600;
   }
 }
 
-.load-more {
-  text-align: center;
-  padding: 32rpx;
+.record-card {
+  @include staff-card;
+  padding: 26rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
 
-  text {
-    font-size: 26rpx;
-    color: #7a5c28;
+  &.overdue {
+    border-color: #e8b4ad;
+    background-color: #fffbfa;
   }
 }
 
-.import-metric {
-  color: #2f6b4f;
+.record-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
 }
 
-.quick-entry-title-row {
+.record-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  min-width: 0;
+  flex: 1;
+}
+
+.record-kind-tag {
+  padding: 4rpx 14rpx;
+  border-radius: 8rpx;
+  font-size: 24rpx;
+  font-weight: 700;
+  flex-shrink: 0;
+
+  &.instant {
+    background-color: $staff-brand;
+    color: $staff-cream;
+  }
+
+  &.express,
+  &.tasting {
+    background-color: $staff-gold-soft;
+    color: $staff-gold-ink;
+  }
+}
+
+.record-title {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: $staff-ink;
+  @include staff-ellipsis;
+}
+
+.record-date {
+  font-size: 24rpx;
+  color: $staff-ink-2;
+  flex-shrink: 0;
+}
+
+.record-badges {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex-wrap: wrap;
+}
+
+.record-expect-text {
+  font-size: 24rpx;
+  color: $staff-ink-2;
+}
+
+.record-summary {
+  font-size: 26rpx;
+  color: $staff-ink-2;
+  @include staff-ellipsis;
+}
+
+.record-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 14rpx;
+  border-top: 1rpx solid $staff-line;
+}
+
+.record-amount {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: $staff-ink;
+}
+
+.record-bottom-actions {
   display: flex;
   align-items: center;
   gap: 12rpx;
 }
 
-.quick-entry-badge {
-  padding: 2rpx 12rpx;
+.primary-mini-btn {
+  padding: 10rpx 24rpx;
   border-radius: 999rpx;
-  background: #eef3e8;
-  color: #2f6b4f;
-  font-size: 20rpx;
+  background-color: $staff-brand;
+  color: $staff-cream;
+  font-size: 24rpx;
+  font-weight: 600;
 }
 
-.quick-entry-badge.overdue {
-  background: #fdecea;
-  color: #a12a26;
+.outline-mini-btn {
+  padding: 10rpx 24rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid $staff-brand;
+  background-color: $staff-surface;
+  color: $staff-brand;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+.record-detail-link {
+  font-size: 24rpx;
+  color: $staff-ink-2;
+}
+
+/* 吸底操作栏 */
+.bottom-bar {
+  @include staff-bottom-bar;
+  border-top: 1rpx solid $staff-line-strong;
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+  z-index: 30;
+}
+
+.bottom-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.bottom-progress-text {
+  font-size: 24rpx;
+  color: $staff-ink-2;
+}
+
+.bottom-spent-text {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: $staff-ink;
+}
+
+.bottom-progress-track {
+  height: 10rpx;
+  border-radius: 999rpx;
+  background-color: $staff-line;
+  overflow: hidden;
+}
+
+.bottom-progress-fill {
+  height: 100%;
+  background-color: $staff-brand;
+}
+
+.bottom-dual-actions {
+  display: flex;
+  gap: 16rpx;
+}
+
+.bottom-btn {
+  flex: 1;
+  width: 100%;
+  height: 84rpx;
+  line-height: 84rpx;
+  border-radius: 999rpx;
+  font-size: 28rpx;
+  font-weight: 700;
+  margin: 0;
+  padding: 0 24rpx;
+
+  &.primary {
+    background-color: $staff-brand;
+    color: $staff-cream;
+  }
+
+  &.secondary {
+    background-color: $staff-surface;
+    color: $staff-brand;
+    border: 2rpx solid $staff-brand;
+  }
+
+  &.warn {
+    background-color: $staff-gold-soft;
+    color: $staff-gold-ink;
+    border: 2rpx solid #e3d2ab;
+  }
+}
+
+/* 半屏抽屉 */
+.sheet-mask {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(23, 48, 38, 0.45);
+  display: flex;
+  align-items: flex-end;
+  z-index: 60;
+}
+
+.sheet-panel {
+  width: 100%;
+  background-color: $staff-bg;
+  border-top-left-radius: 32rpx;
+  border-top-right-radius: 32rpx;
+  padding: 32rpx $staff-gutter calc(32rpx + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 24rpx;
+  max-height: 80vh;
+  box-sizing: border-box;
+}
+
+.sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.sheet-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  flex: 1;
+}
+
+.sheet-title {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: $staff-ink;
+}
+
+.sheet-sub {
+  font-size: 24rpx;
+  color: $staff-ink-2;
+  line-height: 1.5;
+}
+
+.sheet-close {
+  font-size: 26rpx;
+  color: $staff-ink-2;
+  padding: 4rpx 8rpx;
+  flex-shrink: 0;
+}
+
+.sheet-scroll {
+  max-height: 55vh;
+}
+
+.orders-drawer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+}
+
+.order-drawer-card {
+  @include staff-card;
+  padding: 22rpx 24rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.order-drawer-top,
+.order-drawer-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.order-drawer-no {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: $staff-ink;
+}
+
+.order-drawer-info {
+  font-size: 24rpx;
+  color: $staff-ink-2;
+  flex: 1;
+}
+
+.order-drawer-weight {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: $staff-ink;
+  flex-shrink: 0;
+}
+
+/* 手动录入表单 */
+.manual-form {
+  display: flex;
+  flex-direction: column;
+  gap: 22rpx;
+}
+
+.manual-input-grid {
+  display: flex;
+  gap: 16rpx;
+}
+
+.manual-field {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.manual-label {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: $staff-ink-2;
+}
+
+.manual-input {
+  height: 80rpx;
+  padding: 0 20rpx;
+  border-radius: 14rpx;
+  background-color: $staff-surface;
+  border: 1rpx solid $staff-line-strong;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: $staff-ink;
+}
+
+.manual-channel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.channel-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.channel-chip {
+  padding: 12rpx 24rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid $staff-line-strong;
+  background-color: $staff-surface;
+  color: $staff-ink-2;
+  font-size: 26rpx;
+  font-weight: 500;
+
+  &.active {
+    background-color: $staff-brand;
+    border-color: $staff-brand;
+    color: $staff-cream;
+    font-weight: 600;
+  }
+}
+
+.channel-flow-note {
+  padding: 18rpx 22rpx;
+  border-radius: 14rpx;
+  font-size: 24rpx;
+  line-height: 1.5;
+
+  &.instant {
+    background-color: $staff-brand-soft;
+    color: $staff-brand;
+  }
+
+  &.express {
+    background-color: #fff8e6;
+    color: $staff-gold-ink;
+  }
 }
 </style>

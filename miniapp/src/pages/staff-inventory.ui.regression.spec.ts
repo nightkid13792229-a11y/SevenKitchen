@@ -238,9 +238,9 @@ describe('staff inventory home (C8)', () => {
     expect(page).toContain('去补货');
   });
 
-  it('sends users straight to the replenishment page (no needs drawer)', () => {
+  it('sends users straight to the unified purchasing center (no needs drawer)', () => {
     expect(page).toContain('goReplenishPage');
-    expect(page).toContain('/pages/staff-purchasing/replenishment/index');
+    expect(page).toContain('/pages/staff-purchasing/index');
     expect(page).not.toContain("openDrawer('needs')");
     expect(drawer).toContain('最近流水');
   });
@@ -269,11 +269,11 @@ describe('staff inventory in-transit display (D5)', () => {
   });
 });
 
-describe('staff inventory replenishment entry (2026-11-10)', () => {
+describe('staff inventory replenishment entry (2026-12-23 Phase 3)', () => {
   const page = readPage('staff-inventory/index.vue');
 
-  it('opens the new replenishment page instead of the legacy plan page', () => {
-    expect(page).toContain('/pages/staff-purchasing/replenishment/index');
+  it('opens the unified purchasing center instead of the legacy plan page', () => {
+    expect(page).toContain('/pages/staff-purchasing/index');
     expect(page).not.toContain('stock-create?ingredientId=');
   });
 });

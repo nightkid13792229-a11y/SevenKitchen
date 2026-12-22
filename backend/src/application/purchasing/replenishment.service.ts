@@ -27,6 +27,7 @@ import type { PurchaseListRepository } from '../../domain/purchasing/purchase-li
 import type { PurchaseRecordRepository } from '../../domain/purchasing/purchase-record.repository';
 import { PurchaseList } from '../../domain/purchasing/purchase-list.entity';
 import { PurchaseItem } from '../../domain/purchasing/purchase-item.entity';
+import { PurchaseRecord } from '../../domain/purchasing/purchase-record.entity';
 import {
   PurchaseListKind,
   PurchaseListStatus,
@@ -60,6 +61,17 @@ export interface UpdateReplenishmentRecordDto {
   shippingFee?: number;
   packagingFee?: number;
   paidAmount?: number;
+}
+
+export interface QuickManualReplenishmentDto {
+  ingredientId: string;
+  /** 按基准单位（g / ml / 粒 / 个）录入的实买数量 */
+  quantity: number;
+  /** 实付金额（元） */
+  actualCost: number;
+  /** 购买渠道：盒马/山姆/永辉/沃尔玛/菜场 自动现买入库；淘宝/京东/iHerb 自动记快递在途 */
+  channel: string;
+  notes?: string;
 }
 
 export interface ListReplenishmentRecordsParams {
@@ -116,6 +128,149 @@ export class ReplenishmentService {
     });
 
     return this.purchaseListRepository.save(draft);
+  }
+
+  /**
+   * 备货提醒快捷手动录入（阶段三统一采购中心）：
+   * - 现买渠道（山姆/盒马/永辉/沃尔玛/菜场/线下）：直接创建已到货补货记录并立即入库；
+   * - 快递渠道（淘宝/京东/iHerb/拼多多等）：创建在途补货记录，签收后点「确认到货入库」入账。
+   */
+  async quickManualRecord(
+    dto: QuickManualReplenishmentDto,
+    userId: string,
+  ): Promise<{
+    id: string;
+    arrived: boolean;
+    channel: string;
+    expectedDeliveryAt: string | null;
+    inboundedCount: number;
+  }> {
+    const ingredientId = String(dto.ingredientId || '').trim();
+    const quantity = Number(dto.quantity);
+    const actualCost = round2(Number(dto.actualCost ?? 0));
+    const channel = String(dto.channel || '').trim() || '盒马';
+    const notes = dto.notes ? String(dto.notes).trim() : undefined;
+
+    if (!ingredientId) {
+      throw new BadRequestException('请选择原料');
+    }
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new BadRequestException('请填写大于 0 的实买数量');
+    }
+    if (!Number.isFinite(actualCost) || actualCost < 0) {
+      throw new BadRequestException('实付金额不能为负数');
+    }
+
+    const ingredient = await this.prisma.ingredient.findUnique({
+      where: { id: ingredientId },
+      include: {
+        procurementSkus: {
+          where: { isActive: true },
+          orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+          take: 1,
+        },
+      },
+    });
+    if (!ingredient) {
+      throw new NotFoundException('原料不存在');
+    }
+
+    const defaultSku = ingredient.procurementSkus?.[0] ?? null;
+    const baseUnit = String(ingredient.baseUnit || 'G').toUpperCase();
+    const unitLabel =
+      ingredient.unitDisplayLabel ||
+      (baseUnit === 'ML' ? 'ml' : baseUnit === 'PCS' ? '个' : 'g');
+    const isExpress = /淘宝|天猫|京东|iherb|跨境|拼多多|考拉|网易严选|快递/i.test(
+      channel,
+    );
+    const now = new Date();
+    const targetDate = new Date(now);
+    targetDate.setHours(12, 0, 0, 0);
+    const expectedDeliveryAt = isExpress
+      ? this.defaultExpectedDeliveryAt(channel, now)
+      : null;
+
+    const listId = randomUUID();
+    const item = new PurchaseItem({
+      purchaseListId: listId,
+      ingredientId: ingredient.id,
+      procurementSkuId: defaultSku?.id,
+      procurementSkuName: defaultSku?.name || ingredient.name,
+      ingredientName: ingredient.name,
+      type: ingredient.type as any,
+      quantityNeeded: quantity,
+      quantityUnit: unitLabel,
+      displayUnit: unitLabel,
+      estimatedCost: actualCost,
+      purchaseChannel: channel,
+    });
+
+    const list = new PurchaseList({
+      id: listId,
+      targetDate,
+      kind: PurchaseListKind.STOCK_REPLENISHMENT,
+      status: PurchaseListStatus.COMPLETED,
+      totalEstimatedCost: actualCost,
+      itemCount: 1,
+      items: [item],
+      createdById: userId,
+      updatedById: userId,
+      sourceOrderIds: [],
+      isDraft: false,
+      channel,
+      orderPlacedAt: now,
+      expectedDeliveryAt,
+      subtotalAmount: actualCost,
+      shippingFee: 0,
+      packagingFee: 0,
+      discountAmount: 0,
+      paidAmount: actualCost,
+      personalAmount: 0,
+      reimbursementAmount: actualCost,
+      completedAt: now,
+      arrivedAt: isExpress ? null : now,
+      arrivedById: isExpress ? null : userId,
+    });
+    const savedList = await this.purchaseListRepository.save(list);
+    const savedItemId = savedList.items?.[0]?.id || item.id;
+
+    const record = new PurchaseRecord({
+      purchaseListId: savedList.id,
+      purchaseItemId: savedItemId,
+      ingredientId: ingredient.id,
+      procurementSkuId: defaultSku?.id,
+      procurementSkuName: defaultSku?.name || ingredient.name,
+      ingredientName: ingredient.name,
+      purchaseChannel: channel,
+      purchaseChannelName: channel,
+      actualQuantity: quantity,
+      actualPackageCount: 1,
+      actualPackageSize: quantity,
+      actualPackageUnit: unitLabel,
+      actualBaseQuantity: quantity,
+      actualBaseUnit: baseUnit,
+      actualCost,
+      notes,
+    });
+    const savedRecord = await this.purchaseRecordRepository.save(record);
+
+    let inboundedCount = 0;
+    if (!isExpress) {
+      const inbound = await this.inventoryService.inboundFromPurchaseRecords([
+        savedRecord,
+      ]);
+      inboundedCount = inbound.createdCount;
+    }
+
+    return {
+      id: savedList.id,
+      arrived: !isExpress,
+      channel,
+      expectedDeliveryAt: expectedDeliveryAt
+        ? expectedDeliveryAt.toISOString()
+        : null,
+      inboundedCount,
+    };
   }
 
   /**

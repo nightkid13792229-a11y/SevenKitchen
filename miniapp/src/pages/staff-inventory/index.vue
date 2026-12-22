@@ -442,7 +442,7 @@ const openDrawer = (tab: 'needs' | 'ledger', item?: InventoryHomeItem) => {
 const goReplenishPage = () => {
   drawerVisible.value = false;
   uni.navigateTo({
-    url: '/pages/staff-purchasing/replenishment/index',
+    url: '/pages/staff-purchasing/index',
   });
 };
 

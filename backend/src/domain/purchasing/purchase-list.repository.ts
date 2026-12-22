@@ -11,6 +11,8 @@ export interface SourceOrderSummary {
   orderNo: string | null;
   dogName: string | null;
   recipeNames: string[];
+  totalNetWeightG?: number;
+  status?: string | null;
 }
 
 export interface PurchaseListRepository {

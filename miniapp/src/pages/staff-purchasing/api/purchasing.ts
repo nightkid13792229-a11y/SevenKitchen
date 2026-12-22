@@ -585,7 +585,7 @@ export function clearPurchaseItemNoPurchase(
 export function addPurchaseRecord(purchaseListId: string, data: {
   purchaseItemId: string;
   purchaseChannel: string;
-  procurementSkuId: string;
+  procurementSkuId?: string;
   suggestedProductId?: string;
   suggestedProductName?: string;
   actualQuantity?: number;
@@ -1518,7 +1518,12 @@ export function saveReplenishmentRecord(
 export interface InventoryNeedItem {
   id: string;
   name: string;
+  type?: 'FOOD' | 'SUPPLEMENT' | 'PACKAGING';
   stockUnitLabel: string;
+  currentStock?: number;
+  safetyStock?: number | null;
+  reorderPoint?: number | null;
+  targetStock?: number | null;
   procurementSkuId?: string | null;
   purchaseToBaseRatio?: number | null;
   suggestedBaseQuantity?: number | null;
@@ -1526,6 +1531,20 @@ export interface InventoryNeedItem {
   netShortageEstimatedCost?: number | null;
   inTransitBaseQuantity?: number | null;
   replenishmentInTransitBaseQuantity?: number | null;
+}
+
+export function quickManualReplenishment(data: {
+  ingredientId: string;
+  quantity: number;
+  actualCost: number;
+  channel: string;
+  notes?: string;
+}) {
+  return request({
+    url: '/staff/purchasing/replenishment/quick-manual',
+    method: 'POST',
+    data,
+  });
 }
 
 export async function listInventoryNeeds(): Promise<InventoryNeedItem[]> {

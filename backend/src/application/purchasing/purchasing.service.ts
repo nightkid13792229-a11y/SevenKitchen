@@ -156,6 +156,14 @@ export interface PurchaseRequirement {
   availableQuantity?: number;
   inTransitQuantity?: number;
   inTransitDeductedBaseQuantity?: number;
+  /** 基准单位展示口径（供统一采购中心直接渲染四列：净用量 · 生产损耗率 · 实耗率 · 当前库存） */
+  baseUnitLabel?: string;
+  netBaseQuantity?: number;
+  productionLossRate?: number;
+  consumptionFactor?: number;
+  grossBaseQuantity?: number;
+  onHandBaseQuantity?: number;
+  shortageBaseQuantity?: number;
   usesInventory?: boolean;
   allocationRequired?: boolean;
   preparationMethods?: string[];
@@ -972,6 +980,29 @@ export class PurchasingService {
       shortageBaseQuantity,
     );
 
+    const baseUnitLabel = this.resolveCanonicalBaseUnitLabel(
+      params.ingredient,
+      params.requirement.type,
+      params.requirement.displayUnit || params.requirement.quantityUnit,
+    );
+    const factor =
+      params.ingredient?.inventoryTracked === false
+        ? 1
+        : Number(params.ingredient?.consumptionFactor ?? 1) > 0
+          ? Number(params.ingredient?.consumptionFactor ?? 1)
+          : 1;
+    const lossRate =
+      Number(params.requirement.productionLossRate ?? 0) > 0
+        ? Number(params.requirement.productionLossRate)
+        : params.requirement.type === 'FOOD'
+          ? 1.07
+          : 1;
+    const netBaseQuantity =
+      params.requirement.netBaseQuantity !== undefined &&
+      params.requirement.netBaseQuantity > 0
+        ? this.roundNumber(params.requirement.netBaseQuantity, 3)
+        : this.roundNumber(grossBaseQuantity / Math.max(lossRate * factor, 0.0001), 3);
+
     return {
       ...params.requirement,
       grossQuantityNeeded: grossQuantity,
@@ -1000,6 +1031,16 @@ export class PurchasingService {
         inTransit,
       ),
       inTransitDeductedBaseQuantity,
+      baseUnitLabel,
+      netBaseQuantity,
+      productionLossRate: this.roundNumber(lossRate, 4),
+      consumptionFactor: this.roundNumber(factor, 4),
+      grossBaseQuantity: this.roundNumber(grossBaseQuantity, 3),
+      onHandBaseQuantity: this.roundNumber(
+        Number(params.availability?.onHandQuantityG ?? 0),
+        3,
+      ),
+      shortageBaseQuantity: this.roundNumber(shortageBaseQuantity, 3),
       usesInventory,
       allocationRequired: stockDeductedBaseQuantity > 0,
     };
@@ -3072,12 +3113,19 @@ export class PurchasingService {
 
       const ingredientDetails = pricingBreakdown.ingredientDetails || [];
 
-      // 创建recipeSnapshot的映射，用于获取sort_order
+      // 创建recipeSnapshot的映射，用于获取sort_order与食谱生产损耗率
       const recipeSnapshotMap = new Map<string, any>();
+      const recipeLossRateByIngredient = new Map<string, number>();
       for (const orderItem of order.items) {
+        const orderLossRate = Number(
+          orderItem.recipeSnapshot?.production_loss_rate ?? 0,
+        );
         if (orderItem.recipeSnapshot?.items) {
           for (const item of orderItem.recipeSnapshot.items) {
             recipeSnapshotMap.set(item.ingredient_id, item);
+            if (Number.isFinite(orderLossRate) && orderLossRate > 0) {
+              recipeLossRateByIngredient.set(item.ingredient_id, orderLossRate);
+            }
           }
         }
       }
@@ -3107,6 +3155,10 @@ export class PurchasingService {
           type,
           ingredientForCalc,
         );
+        const itemLossRate =
+          type === 'FOOD'
+            ? recipeLossRateByIngredient.get(ingredientId) || 1.07
+            : Number((recipeItem?.properties as any)?.production_loss_rate) || 1;
 
         // 调试日志
         this.logger.debug(`Ingredient calculation: ${detail.name}`, {
@@ -3142,8 +3194,17 @@ export class PurchasingService {
         if (ingredientMap.has(key)) {
           // 累加数量和成本
           const existing = ingredientMap.get(key)!;
+          const prevQty = existing.quantityNeeded;
           existing.quantityNeeded += purchaseQuantity;
           existing.estimatedCost += totalCost;
+          if (prevQty + purchaseQuantity > 0) {
+            existing.productionLossRate = this.roundNumber(
+              ((existing.productionLossRate ?? itemLossRate) * prevQty +
+                itemLossRate * purchaseQuantity) /
+                (prevQty + purchaseQuantity),
+              4,
+            );
+          }
           existing.preparationMethods = this.mergePreparationMethods(
             existing.preparationMethods,
             preparationMethods,
@@ -3176,6 +3237,7 @@ export class PurchasingService {
             quantityNeeded: purchaseQuantity,
             quantityUnit: demandUnit,
             estimatedCost: totalCost,
+            productionLossRate: itemLossRate,
             preparationMethods:
               preparationMethods.length > 0 ? preparationMethods : undefined,
             purchaseChannel: detail.purchaseChannel,
@@ -3244,6 +3306,13 @@ export class PurchasingService {
       onHandQuantity?: number;
       allocatedQuantity?: number;
       availableQuantity?: number;
+      baseUnitLabel?: string;
+      netBaseQuantity?: number;
+      productionLossRate?: number;
+      consumptionFactor?: number;
+      grossBaseQuantity?: number;
+      onHandBaseQuantity?: number;
+      shortageBaseQuantity?: number;
       usesInventory?: boolean;
       allocationRequired?: boolean;
       type: 'FOOD' | 'SUPPLEMENT' | 'PACKAGING';
@@ -3262,6 +3331,7 @@ export class PurchasingService {
       orderId: string;
       targetProductionDate: string;
     }>;
+    sourceOrders: SourceOrderSummary[];
   }> {
     const end = endDate || startDate;
 
@@ -3291,12 +3361,16 @@ export class PurchasingService {
       'previewPurchaseRequirements',
     );
 
-    // 3. 组装订单信息
+    // 3. 组装订单信息（含关联订单摘要供「今日待买」直接查看）
     const affectedOrders = orders.map((order) => ({
       orderId: order.id,
       targetProductionDate:
         order.targetProductionDate?.toISOString().split('T')[0] || '',
     }));
+    const sourceOrders =
+      await this.purchaseListRepository.findSourceOrderSummaries(
+        orders.map((order) => order.id),
+      );
 
     // 4. 组装返回数据（只返回必要的信息）
     const items = enrichedRequirements.map((req) => ({
@@ -3312,6 +3386,13 @@ export class PurchasingService {
       onHandQuantity: req.onHandQuantity ?? 0,
       allocatedQuantity: req.allocatedQuantity ?? 0,
       availableQuantity: req.availableQuantity ?? 0,
+      baseUnitLabel: req.baseUnitLabel,
+      netBaseQuantity: req.netBaseQuantity,
+      productionLossRate: req.productionLossRate,
+      consumptionFactor: req.consumptionFactor,
+      grossBaseQuantity: req.grossBaseQuantity,
+      onHandBaseQuantity: req.onHandBaseQuantity,
+      shortageBaseQuantity: req.shortageBaseQuantity,
       usesInventory: req.usesInventory ?? false,
       allocationRequired: req.allocationRequired ?? false,
       type: req.type,
@@ -3338,6 +3419,7 @@ export class PurchasingService {
       itemCount: enrichedRequirements.length,
       items,
       affectedOrders,
+      sourceOrders,
     };
   }
 
@@ -4442,6 +4524,26 @@ export class PurchasingService {
     return this.purchaseListRepository.findMany(query);
   }
 
+  private resolveCanonicalBaseUnitLabel(
+    ingredient: any,
+    type: string,
+    fallbackUnit?: string | null,
+  ): string {
+    const baseUnit = String(ingredient?.baseUnit || '').toUpperCase();
+    if (type === 'FOOD') {
+      if (baseUnit === 'ML') return 'ml';
+      if (baseUnit === 'PCS') return ingredient?.unitDisplayLabel || '个';
+      return 'g';
+    }
+    if (ingredient?.unitDisplayLabel) {
+      return String(ingredient.unitDisplayLabel);
+    }
+    if (baseUnit === 'ML') return 'ml';
+    if (baseUnit === 'G') return 'g';
+    if (baseUnit === 'PCS') return '个';
+    return fallbackUnit || 'g';
+  }
+
   /**
    * 查询采购清单详情
    */
@@ -4459,6 +4561,78 @@ export class PurchasingService {
       await this.purchaseListRepository.findSourceOrderSummaries(
         purchaseList.sourceOrderIds || [],
       );
+
+    // 为每条明细补齐基准单位四列口径（净用量 · 生产损耗率 · 实耗率 · 当前库存）
+    const ingredientIds = Array.from(
+      new Set(
+        (purchaseList.items || [])
+          .map((item) => item.ingredientId)
+          .filter(Boolean),
+      ),
+    );
+    const [ingredientsForDetail, availabilityMap] = await Promise.all([
+      ingredientIds.length > 0
+        ? this.ingredientRepository.findByIds(ingredientIds)
+        : Promise.resolve([]),
+      ingredientIds.length > 0
+        ? this.inventoryService.getAvailabilityByIngredientIds(ingredientIds)
+        : Promise.resolve(new Map()),
+    ]);
+    const ingredientLookup = new Map(
+      ingredientsForDetail.map((ing) => [ing.id, ing]),
+    );
+
+    for (const item of purchaseList.items || []) {
+      const ingredient = ingredientLookup.get(item.ingredientId);
+      const availability = availabilityMap.get(item.ingredientId);
+      const itemType = String(item.type || ingredient?.type || 'FOOD').toUpperCase();
+      const baseUnit = String(ingredient?.baseUnit || '').toUpperCase();
+      const density = Number((ingredient?.properties as any)?.density_g_per_ml ?? 0);
+      const toBase = (qty: number) => {
+        if (!Number.isFinite(qty) || qty <= 0) return 0;
+        const unit = String(item.quantityUnit || '').toLowerCase();
+        if (itemType === 'FOOD' && (unit === 'kg' || unit === '千克' || unit === '公斤')) {
+          const grams = qty * 1000;
+          if (baseUnit === 'ML' && Number.isFinite(density) && density > 0) {
+            return this.roundNumber(grams / density, 3);
+          }
+          return this.roundNumber(grams, 3);
+        }
+        return this.roundNumber(qty, 3);
+      };
+      const grossQty = Number(item.grossQuantityNeeded ?? item.quantityNeeded ?? 0);
+      const shortageQty = Number(item.purchaseShortageQuantity ?? item.quantityNeeded ?? 0);
+      const grossBaseQuantity = toBase(grossQty);
+      const shortageBaseQuantity = toBase(shortageQty);
+      const onHandBaseQuantity = this.roundNumber(
+        Number(availability?.onHandQuantityG ?? 0),
+        3,
+      );
+      const consumptionFactor =
+        ingredient?.inventoryTracked === false
+          ? 1
+          : Number(ingredient?.consumptionFactor ?? 1) > 0
+            ? Number(ingredient?.consumptionFactor ?? 1)
+            : 1;
+      const productionLossRate = itemType === 'FOOD' ? 1.07 : 1;
+      const netBaseQuantity = this.roundNumber(
+        grossBaseQuantity / Math.max(productionLossRate * consumptionFactor, 0.0001),
+        3,
+      );
+      Object.assign(item as any, {
+        baseUnitLabel: this.resolveCanonicalBaseUnitLabel(
+          ingredient,
+          itemType,
+          item.displayUnit || item.quantityUnit,
+        ),
+        netBaseQuantity,
+        productionLossRate,
+        consumptionFactor: this.roundNumber(consumptionFactor, 4),
+        grossBaseQuantity,
+        onHandBaseQuantity,
+        shortageBaseQuantity,
+      });
+    }
 
     return Object.assign(purchaseList, { sourceOrders });
   }
@@ -4877,16 +5051,34 @@ export class PurchasingService {
       throw new BadRequestException('该原料已标记无需采购，请先取消标记');
     }
 
-    if (!dto.procurementSkuId || dto.procurementSkuId.trim().length === 0) {
-      throw new BadRequestException('请选择已配置的采购 SKU 后再记录采购');
+    let selectedProcurementSku = dto.procurementSkuId?.trim()
+      ? await this.procurementSkuService.findById(dto.procurementSkuId.trim())
+      : undefined;
+    let skuWasAutoResolved = false;
+
+    if (!selectedProcurementSku && !dto.procurementSkuId?.trim()) {
+      const candidateSkuId = purchaseItem.procurementSkuId?.trim();
+      if (candidateSkuId) {
+        selectedProcurementSku =
+          await this.procurementSkuService.findById(candidateSkuId);
+        skuWasAutoResolved = Boolean(selectedProcurementSku);
+      }
+      if (!selectedProcurementSku) {
+        const activeSkuMap = await this.procurementSkuService.batchFindActive([
+          purchaseItem.ingredientId,
+        ]);
+        const activeSkus = activeSkuMap[purchaseItem.ingredientId] || [];
+        selectedProcurementSku =
+          activeSkus.find((sku) => sku.isDefault) || activeSkus[0];
+        skuWasAutoResolved = Boolean(selectedProcurementSku);
+      }
     }
 
-    const selectedProcurementSku = dto.procurementSkuId
-      ? await this.procurementSkuService.findById(dto.procurementSkuId)
-      : undefined;
+    const isSingleLayer =
+      purchaseItem.type === 'SUPPLEMENT' || purchaseItem.type === 'PACKAGING';
 
-    if (!selectedProcurementSku) {
-      throw new BadRequestException('所选生产/采购SKU 不存在');
+    if (!selectedProcurementSku && !isSingleLayer) {
+      throw new BadRequestException('请选择已配置的采购 SKU 后再记录采购');
     }
 
     if (
@@ -4896,15 +5088,21 @@ export class PurchasingService {
       throw new BadRequestException('所选生产/采购SKU 与采购明细原料不匹配');
     }
 
+    const resolvedDto = {
+      ...dto,
+      procurementSkuId: selectedProcurementSku?.id,
+    };
     const normalizedRecordData = await this.buildNormalizedPurchaseRecordData(
       purchaseItem,
-      dto,
+      resolvedDto,
     );
 
-    // 渠道跟着商品档案走；商品没填时才用这次传上来的值兜底（第二步 D7）
+    // 渠道跟着商品档案走；统一采购中心快捷录入显式传渠道时优先使用所选渠道
     const recordChannel = await this.resolveRecordChannel({
-      skuChannel: selectedProcurementSku.purchaseChannel,
-      requested: dto.purchaseChannel,
+      skuChannel: skuWasAutoResolved
+        ? undefined
+        : selectedProcurementSku?.purchaseChannel,
+      requested: dto.purchaseChannel || selectedProcurementSku?.purchaseChannel,
     });
 
     // 创建采购记录
@@ -4912,8 +5110,9 @@ export class PurchasingService {
       purchaseListId,
       purchaseItemId: dto.purchaseItemId,
       ingredientId: purchaseItem.ingredientId,
-      procurementSkuId: selectedProcurementSku.id,
-      procurementSkuName: selectedProcurementSku.name,
+      procurementSkuId: selectedProcurementSku?.id,
+      procurementSkuName:
+        selectedProcurementSku?.name || purchaseItem.ingredientName,
       ingredientName: purchaseItem.ingredientName,
       purchaseChannel: recordChannel.code,
       purchaseChannelName: recordChannel.name,

@@ -25,30 +25,29 @@ const reimbursementConstantsSource = readPage('staff-purchasing/constants/reimbu
 const purchasingApiSource = readPage('staff-purchasing/api/purchasing.ts');
 
 describe('staff purchasing wording', () => {
-  it('uses daily purchase wording for order-demand actions', () => {
-    expect(indexSource).toContain('section-title">日采</text>');
-    expect(indexSource).toContain('生成日采清单');
-    expect(indexSource).toContain('预览日采需求');
-    expect(indexSource).toContain('可生成日采清单');
-    expect(indexSource).not.toContain('待日采日期');
+  it('unifies daily purchasing and replenishment into 今日待买 and 采购记录 (Phase 3)', () => {
+    expect(indexSource).toContain('今日待买');
+    expect(indexSource).toContain('采购记录');
+    expect(indexSource).toContain('今日生产采购净缺口');
+    expect(indexSource).toContain('库存已覆盖');
+    expect(indexSource).toContain('备货提醒');
+    expect(indexSource).toContain('关联订单');
+    expect(indexSource).toContain('净用量');
+    expect(indexSource).toContain('生产损耗率');
+    expect(indexSource).toContain('实耗率');
+    expect(indexSource).toContain('当前库存');
+    expect(indexSource).toContain('复制清单');
+    expect(indexSource).toContain('确认采购到位');
     expect(indexSource).not.toContain('生成采购清单');
-    expect(indexSource).not.toContain('预览该日期需求');
+    expect(indexSource).not.toContain('剩余无需采购');
+    expect(indexSource).not.toContain('截图记采购');
   });
 
-  it('labels list kinds as daily purchase and replenishment', () => {
-    expect(indexSource).toContain("ORDER_DEMAND: '日采'");
-    expect(indexSource).toContain("STOCK_REPLENISHMENT: '补货'");
+  it('keeps detail page list kind wording clear', () => {
     expect(detailSource).toContain("'日采清单详情'");
     expect(detailSource).toContain("'补货清单详情'");
-    expect(indexSource).not.toContain("ORDER_DEMAND: '订单采购'");
-    expect(indexSource).not.toContain("STOCK_REPLENISHMENT: '库存补货'");
     expect(detailSource).not.toContain("ORDER_DEMAND: '订单采购'");
     expect(detailSource).not.toContain("STOCK_REPLENISHMENT: '库存补货'");
-  });
-
-  it('uses concise replenishment entry wording', () => {
-    expect(indexSource).toContain('quick-entry-title">补货');
-    expect(indexSource).not.toContain('创建补货采购单');
   });
 
   it('uses daily purchase wording on the preview page', () => {

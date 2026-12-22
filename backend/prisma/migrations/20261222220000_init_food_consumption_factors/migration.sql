@@ -100,7 +100,22 @@ WHERE "id" = '6b33a5c9-eb93-499b-9c76-ebe07a37530d'
     WHERE ing."id" = '29c41b2f-f5f4-4930-9edc-4c70e8d8ebd2'
   );
 
--- 3. 安全删除未被任何食谱/采购单/库存流水引用的冗余「羊肚菌(干)」档案
+-- 3. 先清理该冗余档案的营养表映射（线上外键为 RESTRICT），再安全删除未被任何食谱/采购单/库存流水引用的冗余「羊肚菌(干)」档案
+DELETE FROM "nutrition_food_mapping"
+WHERE "ingredient_id" = '3e082f08-c90c-4a45-bca7-a27e91943484'
+  AND NOT EXISTS (
+    SELECT 1 FROM "recipe_item" ri
+    WHERE ri."ingredient_id" = '3e082f08-c90c-4a45-bca7-a27e91943484'
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM "purchase_item" pi
+    WHERE pi."ingredient_id" = '3e082f08-c90c-4a45-bca7-a27e91943484'
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM "inventory_ledger_entry" le
+    WHERE le."ingredient_id" = '3e082f08-c90c-4a45-bca7-a27e91943484'
+  );
+
 DELETE FROM "ingredient"
 WHERE "id" = '3e082f08-c90c-4a45-bca7-a27e91943484'
   AND NOT EXISTS (

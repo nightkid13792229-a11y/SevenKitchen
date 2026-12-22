@@ -140,7 +140,7 @@ describe('ReplenishmentService · 保存', () => {
     expect(repository.save).toHaveBeenCalledTimes(1);
   });
 
-  it('按重量买但没有挂商品的行，保存时被拦住', async () => {
+  it('按重量买但没有挂商品的食材行，保存时仍被拦住', async () => {
     const draft = createDraft();
     const importRow = createImport([
       {
@@ -160,11 +160,191 @@ describe('ReplenishmentService · 保存', () => {
     importRow.packagingFee = 0;
     importRow.paid = 37.39;
     const { service, prisma } = createService({ draft, importRow });
+    prisma.ingredient.findUnique.mockResolvedValue({
+      id: 'ing-2',
+      name: '羊心',
+      type: 'FOOD',
+      baseUnit: 'G',
+      purchaseUnit: '斤',
+      purchaseToBaseRatio: 500,
+      unitDisplayLabel: 'g',
+      purchaseChannel: '菜市场',
+      productModel: null,
+      properties: null,
+    });
 
     await expect(service.saveRecord('draft-1', {}, 'user-1')).rejects.toThrow(
       /缺少采购商品/,
     );
     expect(prisma.purchaseItem.create).not.toHaveBeenCalled();
+  });
+
+  it('单层补剂（SUPPLEMENT）不挂采购商品也可保存补货记录', async () => {
+    const draft = createDraft();
+    const importRow = createImport([
+      {
+        id: 'line-1',
+        rawName: 'NOW Foods 碳酸钙粉 340g',
+        spec: '340g/罐',
+        qty: 2,
+        unit: '罐',
+        lineTotal: 166.37,
+        isPersonal: false,
+        ingredientId: 'supp-1',
+        procurementSkuId: null,
+        purchaseItemId: null,
+      },
+    ]);
+    importRow.channel = 'iHerb';
+    importRow.subtotal = 166.37;
+    importRow.packagingFee = 0;
+    importRow.paid = 166.37;
+    const { service, prisma, importService } = createService({
+      draft,
+      importRow,
+      itemRows: [
+        {
+          id: 'item-1',
+          purchaseListId: 'draft-1',
+          ingredientId: 'supp-1',
+          procurementSkuId: null,
+          ingredientName: '碳酸钙粉',
+          type: 'SUPPLEMENT',
+          quantityNeeded: 2,
+          quantityUnit: '罐',
+          estimatedCost: 166.37,
+        },
+      ],
+    });
+    prisma.ingredient.findUnique.mockResolvedValue({
+      id: 'supp-1',
+      name: '碳酸钙粉',
+      type: 'SUPPLEMENT',
+      baseUnit: 'G',
+      purchaseUnit: '罐',
+      purchaseToBaseRatio: 340,
+      unitDisplayLabel: 'g',
+      purchaseChannel: 'iHerb',
+      productModel: '340g/罐',
+      properties: null,
+    });
+
+    const saved = await service.saveRecord('draft-1', {}, 'user-1');
+
+    expect(prisma.purchaseItem.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        ingredientId: 'supp-1',
+        procurementSkuId: null,
+        type: 'SUPPLEMENT',
+        quantityNeeded: 2,
+        quantityUnit: '罐',
+      }),
+    });
+    expect(importService.confirm).toHaveBeenCalledWith(['import-1'], 'user-1');
+    expect(saved.isDraft).toBe(false);
+    expect(saved.paidAmount).toBe(166.37);
+  });
+
+  it('单层包材（PACKAGING）按展示单位直接录入数量也可保存', async () => {
+    const draft = createDraft();
+    const importRow = createImport([
+      {
+        id: 'line-1',
+        rawName: '臣咚热敏标签纸 40*60 5卷',
+        spec: '40*60*130张/卷*5卷',
+        qty: 650,
+        unit: '张',
+        lineTotal: 29.8,
+        isPersonal: false,
+        ingredientId: 'pkg-1',
+        procurementSkuId: null,
+        purchaseItemId: null,
+      },
+    ]);
+    importRow.channel = '拼多多';
+    importRow.subtotal = 29.8;
+    importRow.packagingFee = 0;
+    importRow.paid = 29.8;
+    const { service, prisma } = createService({
+      draft,
+      importRow,
+      itemRows: [
+        {
+          id: 'item-1',
+          purchaseListId: 'draft-1',
+          ingredientId: 'pkg-1',
+          procurementSkuId: null,
+          ingredientName: '产品热敏标签纸40*60mm',
+          type: 'PACKAGING',
+          quantityNeeded: 650,
+          quantityUnit: '张',
+          estimatedCost: 29.8,
+        },
+      ],
+    });
+    prisma.ingredient.findUnique.mockResolvedValue({
+      id: 'pkg-1',
+      name: '产品热敏标签纸40*60mm',
+      type: 'PACKAGING',
+      baseUnit: 'PCS',
+      purchaseUnit: '份',
+      purchaseToBaseRatio: 260,
+      unitDisplayLabel: '张',
+      purchaseChannel: '拼多多',
+      productModel: '40*60,130张*2卷',
+      properties: null,
+    });
+
+    const saved = await service.saveRecord('draft-1', {}, 'user-1');
+
+    expect(prisma.purchaseItem.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        ingredientId: 'pkg-1',
+        procurementSkuId: null,
+        type: 'PACKAGING',
+        quantityNeeded: 650,
+        quantityUnit: '张',
+      }),
+    });
+    expect(saved.paidAmount).toBe(29.8);
+  });
+
+  it('单层包材写了不认识的单位（箱 vs 组）会被门禁拦截', async () => {
+    const draft = createDraft();
+    const importRow = createImport([
+      {
+        id: 'line-1',
+        rawName: '3号泡沫箱',
+        spec: '12个',
+        qty: 1,
+        unit: '箱',
+        lineTotal: 60.3,
+        isPersonal: false,
+        ingredientId: 'pkg-2',
+        procurementSkuId: null,
+        purchaseItemId: null,
+      },
+    ]);
+    importRow.subtotal = 60.3;
+    importRow.packagingFee = 0;
+    importRow.paid = 60.3;
+    const { service, prisma } = createService({ draft, importRow });
+    prisma.ingredient.findUnique.mockResolvedValue({
+      id: 'pkg-2',
+      name: '3号泡沫箱',
+      type: 'PACKAGING',
+      baseUnit: 'PCS',
+      purchaseUnit: '组',
+      purchaseToBaseRatio: 12,
+      unitDisplayLabel: '个',
+      purchaseChannel: '拼多多',
+      productModel: '12个',
+      properties: null,
+    });
+
+    await expect(service.saveRecord('draft-1', {}, 'user-1')).rejects.toThrow(
+      /按「组」买/,
+    );
   });
 
   it('散称挂「按克卖」的商品：明细按 600 克记，商品一起落库', async () => {

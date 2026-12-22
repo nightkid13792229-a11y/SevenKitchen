@@ -78,3 +78,121 @@ export function describeQuantityUnitMissing(input: {
     `请先把数量单位填成「${input.skuPurchaseUnit}」，确认买几${input.skuPurchaseUnit}再生成`
   );
 }
+
+/**
+ * 单层原料（补剂 SUPPLEMENT / 包材 PACKAGING）本身不建采购 SKU，
+ * 直接使用原料档案自带的采购单位与换算倍数（2026-12-22）。
+ */
+export function isSingleLayerIngredientType(
+  type: string | null | undefined,
+): boolean {
+  const normalized = String(type ?? '').trim().toUpperCase();
+  return normalized === 'SUPPLEMENT' || normalized === 'PACKAGING';
+}
+
+export type SingleLayerUnitResolution =
+  | { ok: true; unit: string; ratio: number }
+  | { ok: false; message: string };
+
+const BASE_WEIGHT_RATIOS: Record<string, number> = {
+  g: 1,
+  克: 1,
+  kg: 1000,
+  公斤: 1000,
+  千克: 1000,
+  斤: 500,
+  两: 50,
+};
+
+const BASE_VOLUME_RATIOS: Record<string, number> = {
+  ml: 1,
+  毫升: 1,
+  l: 1000,
+  升: 1000,
+};
+
+/**
+ * 解析单层原料（补剂/包材）的采购行单位与换算倍数：
+ *  1) 单位为空或占位「件」：按原料采购单位折算；
+ *  2) 单位匹配原料采购单位（瓶/罐/组/份…）：按原料 purchaseToBaseRatio 折算；
+ *  3) 单位匹配原料基准/展示单位（粒/片/滴/个/张/g/ml…或克/公斤/毫升）：按直接基准单位折算；
+ *  4) 其他不认识的单位：直接拦截并给出明确提示。
+ */
+export function resolveSingleLayerLineUnitAndRatio(input: {
+  lineName: string;
+  lineUnit: string | null | undefined;
+  purchaseUnit: string | null | undefined;
+  purchaseToBaseRatio: number | null | undefined;
+  baseUnit: string | null | undefined;
+  displayUnit?: string | null | undefined;
+}): SingleLayerUnitResolution {
+  const rawLineUnit = String(input.lineUnit ?? '').trim();
+  const purchaseUnit = String(input.purchaseUnit ?? '').trim();
+  const displayUnit = String(input.displayUnit ?? '').trim();
+  const baseUnit = String(input.baseUnit ?? '').trim().toUpperCase();
+  const normLine = normalize(rawLineUnit);
+  const normPurchase = normalize(purchaseUnit);
+  const normDisplay = normalize(displayUnit);
+  const normBase = normalize(baseUnit);
+
+  const archiveRatio = Number(input.purchaseToBaseRatio ?? 0);
+
+  // 空单位或占位「件」跟随档案采购单位
+  if (!normLine || normLine === '件') {
+    if (purchaseUnit && Number.isFinite(archiveRatio) && archiveRatio > 0) {
+      return { ok: true, unit: purchaseUnit, ratio: archiveRatio };
+    }
+    if (Number.isFinite(archiveRatio) && archiveRatio > 0) {
+      return {
+        ok: true,
+        unit: displayUnit || baseUnit || '件',
+        ratio: archiveRatio,
+      };
+    }
+    return {
+      ok: false,
+      message: `「${input.lineName}」缺少采购换算比例，请先在原料档案补全换算倍数`,
+    };
+  }
+
+  // 1. 匹配档案采购单位（瓶/罐/组/份…）
+  if (normPurchase && normLine === normPurchase) {
+    if (!Number.isFinite(archiveRatio) || archiveRatio <= 0) {
+      return {
+        ok: false,
+        message: `「${input.lineName}」缺少采购换算比例，请先在原料档案补全换算倍数`,
+      };
+    }
+    return { ok: true, unit: rawLineUnit, ratio: archiveRatio };
+  }
+
+  // 2. 匹配展示单位或基准单位（粒/片/滴/个/张/pcs/g/ml…）
+  if (
+    (normDisplay && normLine === normDisplay) ||
+    (normBase && normLine === normBase)
+  ) {
+    return { ok: true, unit: rawLineUnit, ratio: 1 };
+  }
+
+  if (baseUnit === 'G' && normLine in BASE_WEIGHT_RATIOS) {
+    return { ok: true, unit: rawLineUnit, ratio: BASE_WEIGHT_RATIOS[normLine] };
+  }
+
+  if (baseUnit === 'ML' && normLine in BASE_VOLUME_RATIOS) {
+    return { ok: true, unit: rawLineUnit, ratio: BASE_VOLUME_RATIOS[normLine] };
+  }
+
+  // 没有配置采购单位的老数据：有有效倍数则放行
+  if (!normPurchase && Number.isFinite(archiveRatio) && archiveRatio > 0) {
+    return { ok: true, unit: rawLineUnit, ratio: archiveRatio };
+  }
+
+  return {
+    ok: false,
+    message: describeQuantityUnitMismatch({
+      lineName: input.lineName,
+      lineUnit: rawLineUnit,
+      skuPurchaseUnit: purchaseUnit || displayUnit || baseUnit || '件',
+    }),
+  };
+}

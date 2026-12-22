@@ -30,6 +30,8 @@ import {
   checkQuantityUnitMatches,
   describeQuantityUnitMismatch,
   describeQuantityUnitMissing,
+  isSingleLayerIngredientType,
+  resolveSingleLayerLineUnitAndRatio,
 } from '../../domain/purchasing/purchase-unit-guard';
 import { TencentCosService } from '../../infrastructure/services/tencent-cos.service';
 import {
@@ -1031,11 +1033,39 @@ export class PurchaseOrderImportService {
 
     const channels = await this.loadChannelOptions();
     const unitOptions = await loadPurchaseUnitOptions(this.prisma as any);
+    const singleLayerCandidateIds = Array.from(
+      new Set(
+        imports.flatMap((row) =>
+          row.lines
+            .filter(
+              (line) =>
+                !line.isPersonal && line.ingredientId && !line.procurementSkuId,
+            )
+            .map((line) => line.ingredientId as string),
+        ),
+      ),
+    );
+    const singleLayerIngredientIds = new Set<string>();
+    if (
+      singleLayerCandidateIds.length > 0 &&
+      typeof this.prisma.ingredient?.findMany === 'function'
+    ) {
+      const candidateIngredients = await this.prisma.ingredient.findMany({
+        where: { id: { in: singleLayerCandidateIds } },
+        select: { id: true, type: true },
+      });
+      for (const ing of candidateIngredients) {
+        if (isSingleLayerIngredientType(ing.type)) {
+          singleLayerIngredientIds.add(ing.id);
+        }
+      }
+    }
+
     for (const row of imports) {
       if (row.status !== 'DRAFT') {
         throw new BadRequestException('有识别记录已经确认过了，请刷新后重试');
       }
-      this.assertImportReady(row);
+      this.assertImportReady(row, singleLayerIngredientIds);
     }
 
     const result = await this.prisma
@@ -1087,9 +1117,119 @@ export class PurchaseOrderImportService {
             }
 
             if (!line.procurementSkuId) {
-              throw new BadRequestException(
-                `「${line.rawName}」缺少采购商品，请先新建商品`,
-              );
+              const singleIng = line.ingredientId
+                ? await tx.ingredient.findUnique({
+                    where: { id: line.ingredientId },
+                    select: {
+                      id: true,
+                      name: true,
+                      type: true,
+                      baseUnit: true,
+                      purchaseUnit: true,
+                      purchaseToBaseRatio: true,
+                      unitDisplayLabel: true,
+                      purchaseChannel: true,
+                      productModel: true,
+                      properties: true,
+                    },
+                  })
+                : null;
+              if (!singleIng || !isSingleLayerIngredientType(singleIng.type)) {
+                throw new BadRequestException(
+                  `「${line.rawName}」缺少采购商品，请先新建商品`,
+                );
+              }
+
+              const singleDisplayUnit =
+                singleIng.unitDisplayLabel ||
+                String(
+                  (singleIng.properties as any)?.display_unit ?? '',
+                ).trim() ||
+                null;
+              const resolved = resolveSingleLayerLineUnitAndRatio({
+                lineName: line.rawName,
+                lineUnit: line.unit,
+                purchaseUnit: singleIng.purchaseUnit,
+                purchaseToBaseRatio: toNum(singleIng.purchaseToBaseRatio),
+                baseUnit: singleIng.baseUnit,
+                displayUnit: singleDisplayUnit,
+              });
+              if (!resolved.ok) {
+                throw new BadRequestException(resolved.message);
+              }
+              if (resolved.unit && resolved.unit !== line.unit) {
+                await tx.purchaseOrderImportLine.update({
+                  where: { id: line.id },
+                  data: { unit: resolved.unit },
+                });
+              }
+
+              const purchaseItemId =
+                line.purchaseItemId ??
+                (
+                  await tx.purchaseItem.findFirst({
+                    where: {
+                      purchaseListId: row.purchaseListId,
+                      ingredientId: singleIng.id,
+                    },
+                    select: { id: true },
+                  })
+                )?.id;
+              if (!purchaseItemId) {
+                throw new BadRequestException(
+                  `「${line.rawName}」在清单里找不到对应原料`,
+                );
+              }
+
+              await tx.purchaseItem.updateMany({
+                where: { id: purchaseItemId, noPurchaseNeeded: true },
+                data: {
+                  noPurchaseNeeded: false,
+                  noPurchaseReason: null,
+                  noPurchaseMarkedAt: null,
+                  noPurchaseMarkedById: null,
+                },
+              });
+
+              const recordChannelCode =
+                row.channel ||
+                canonicalChannelCode(singleIng.purchaseChannel, channels) ||
+                '';
+              const recordChannelName =
+                channels.find((item) => item.code === recordChannelCode)
+                  ?.label ?? recordChannelCode;
+
+              const record = await tx.purchaseRecord.create({
+                data: {
+                  purchaseListId: row.purchaseListId,
+                  purchaseItemId,
+                  ingredientId: singleIng.id,
+                  procurementSkuId: null,
+                  procurementSkuName: null,
+                  ingredientName: singleIng.name,
+                  purchaseChannel: recordChannelCode,
+                  purchaseChannelName: recordChannelName,
+                  actualQuantity: qty,
+                  actualPackageCount: qty,
+                  actualPackageSize: resolved.ratio,
+                  actualPackageUnit: resolved.unit,
+                  actualBaseQuantity: qty * resolved.ratio,
+                  actualBaseUnit: singleIng.baseUnit,
+                  actualCost: amount,
+                  productModel: line.spec ?? singleIng.productModel,
+                  purchasedAt: row.orderTime ?? new Date(),
+                  sourceImportId: row.id,
+                  sourceImportLineId: line.id,
+                  sourceImageKey: row.imageKeys?.[0] ?? null,
+                },
+              });
+
+              await tx.purchaseOrderImportLine.update({
+                where: { id: line.id },
+                data: { purchaseRecordId: record.id },
+              });
+              createdCount += 1;
+              continue;
             }
 
             const sku = await tx.procurementSku.findUnique({
@@ -1953,18 +2093,21 @@ ingredient 必须是“允许的原料”里的原文；不确定时 ingredient 
     return buffer;
   }
 
-  private assertImportReady(row: {
-    channel: string | null;
-    lines: Array<{
-      rawName: string;
-      isPersonal: boolean;
-      ingredientId: string | null;
-      procurementSkuId: string | null;
-      unit?: string | null;
-      lineTotal: unknown;
-      qty: unknown;
-    }>;
-  }): void {
+  private assertImportReady(
+    row: {
+      channel: string | null;
+      lines: Array<{
+        rawName: string;
+        isPersonal: boolean;
+        ingredientId: string | null;
+        procurementSkuId: string | null;
+        unit?: string | null;
+        lineTotal: unknown;
+        qty: unknown;
+      }>;
+    },
+    singleLayerIngredientIds?: Set<string>,
+  ): void {
     // 渠道必须先确认：商品是按渠道匹配的，渠道不对，下面的行级检查只会误导员工。
     if (!row.channel) {
       throw new BadRequestException('这笔订单还没确认渠道，请先选一下在哪买的');
@@ -1986,7 +2129,10 @@ ingredient 必须是“允许的原料”里的原文；不确定时 ingredient 
 
     const missingSku = row.lines.filter(
       (line) =>
-        !line.isPersonal && line.ingredientId && !line.procurementSkuId,
+        !line.isPersonal &&
+        line.ingredientId &&
+        !line.procurementSkuId &&
+        !singleLayerIngredientIds?.has(line.ingredientId),
     );
     if (missingSku.length > 0) {
       throw new BadRequestException(
@@ -2037,8 +2183,37 @@ ingredient 必须是“允许的原料”里的原文；不确定时 ingredient 
     const rawItems = Array.isArray((row.rawResult as any)?.items)
       ? ((row.rawResult as any).items as any[])
       : [];
+    const noSkuIngredientIds: string[] = Array.from(
+      new Set<string>(
+        (row.lines || [])
+          .filter(
+            (line: any) =>
+              !line.isPersonal && line.ingredientId && !line.procurementSkuId,
+          )
+          .map((line: any) => String(line.ingredientId)),
+      ),
+    );
+    const singleLayerIds = new Set<string>();
+    if (
+      noSkuIngredientIds.length > 0 &&
+      typeof this.prisma.ingredient?.findMany === 'function'
+    ) {
+      const ings = await this.prisma.ingredient.findMany({
+        where: { id: { in: noSkuIngredientIds } },
+        select: { id: true, type: true },
+      });
+      for (const ing of ings) {
+        if (isSingleLayerIngredientType(ing.type)) {
+          singleLayerIds.add(ing.id);
+        }
+      }
+    }
     const lines = (row.lines || []).map((line: any) =>
-      this.toLineView(line, rawItems[line.lineNo - 1]),
+      this.toLineView(
+        line,
+        rawItems[line.lineNo - 1],
+        Boolean(line.ingredientId && singleLayerIds.has(line.ingredientId)),
+      ),
     );
     const rawDraft = (row.rawResult ?? {}) as Record<string, unknown>;
     // 历史草稿可能存的是旧写法（「山姆」「盒马」）甚至「其他」：
@@ -2103,13 +2278,17 @@ ingredient 必须是“允许的原料”里的原文；不确定时 ingredient 
     };
   }
 
-  private toLineView(line: any, rawItem?: any): any {
+  private toLineView(
+    line: any,
+    rawItem?: any,
+    isSingleLayer = false,
+  ): any {
     const ingredientId = line.ingredientId ?? null;
     const state = line.isPersonal
       ? 'PERSONAL'
       : !ingredientId
         ? 'UNMATCHED'
-        : !line.procurementSkuId
+        : !line.procurementSkuId && !isSingleLayer
           ? 'NEEDS_SKU'
           : 'MATCHED';
     const rawLineTotal = numOrNull(rawItem?.lineTotal ?? rawItem?.total);

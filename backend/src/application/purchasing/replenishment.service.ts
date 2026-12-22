@@ -11,6 +11,8 @@ import { randomUUID } from 'crypto';
 import {
   checkQuantityUnitMatches,
   describeQuantityUnitMismatch,
+  isSingleLayerIngredientType,
+  resolveSingleLayerLineUnitAndRatio,
 } from '../../domain/purchasing/purchase-unit-guard';
 import {
   BadRequestException,
@@ -894,9 +896,64 @@ export class ReplenishmentService {
     }
 
     if (!line.procurementSkuId) {
-      throw new BadRequestException(
-        `「${line.rawName}」缺少采购商品，请先新建商品`,
-      );
+      if (!line.ingredientId) {
+        throw new BadRequestException(
+          `「${line.rawName}」缺少采购商品，请先新建商品`,
+        );
+      }
+      const ingredient = await this.prisma.ingredient.findUnique({
+        where: { id: line.ingredientId },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          baseUnit: true,
+          purchaseUnit: true,
+          purchaseToBaseRatio: true,
+          unitDisplayLabel: true,
+          purchaseChannel: true,
+          productModel: true,
+          properties: true,
+        },
+      });
+      if (!ingredient || !isSingleLayerIngredientType(ingredient.type)) {
+        throw new BadRequestException(
+          `「${line.rawName}」缺少采购商品，请先新建商品`,
+        );
+      }
+
+      const displayUnit =
+        ingredient.unitDisplayLabel ||
+        String((ingredient.properties as any)?.display_unit ?? '').trim() ||
+        null;
+      const resolved = resolveSingleLayerLineUnitAndRatio({
+        lineName: line.rawName,
+        lineUnit: unit,
+        purchaseUnit: ingredient.purchaseUnit,
+        purchaseToBaseRatio: toNumberOrNull(ingredient.purchaseToBaseRatio),
+        baseUnit: ingredient.baseUnit,
+        displayUnit,
+      });
+      if (!resolved.ok) {
+        throw new BadRequestException(resolved.message);
+      }
+
+      return this.prisma.purchaseItem.create({
+        data: {
+          purchaseListId: listId,
+          ingredientId: ingredient.id,
+          procurementSkuId: null,
+          procurementSkuName: null,
+          ingredientName: ingredient.name,
+          type: ingredient.type,
+          quantityNeeded: quantity,
+          quantityUnit: resolved.unit,
+          estimatedCost: amount,
+          purchaseChannel: channel ?? ingredient.purchaseChannel,
+          productModel: line.spec ?? ingredient.productModel,
+          displayUnit: resolved.unit,
+        },
+      });
     }
 
     const sku = await this.prisma.procurementSku.findUnique({

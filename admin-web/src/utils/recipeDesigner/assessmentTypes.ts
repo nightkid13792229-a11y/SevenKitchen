@@ -74,6 +74,37 @@ export interface AssessmentNutrientContributor {
   missingAsZero?: boolean;
 }
 
+export type VitaminEAntioxidantDominantRule =
+  | 'FISH_OIL_LINE'
+  | 'TOTAL_PUFA_LINE';
+
+export interface VitaminEAntioxidantAdvisory {
+  basis: AssessmentExpressionBasis;
+  unit: 'IU';
+  baseMinValue: number | null;
+  effectiveMinValue: number | null;
+  currentValue: number;
+  longChainOmega3PerBasis: number;
+  reportedTotalPufaPerBasis: number;
+  singlePufaSumPerBasis: number;
+  effectiveTotalPufaPerBasis: number;
+  otherPufaPerBasis: number;
+  longChainFactorIuPerG: number;
+  otherPufaFactorIuPerG: number;
+  noiseThreshold: number;
+  fishOilRuleValue: number;
+  totalPufaRuleValue: number;
+  advisoryMinValue: number;
+  dominantRule: VitaminEAntioxidantDominantRule;
+  showMarker: boolean;
+  coveredByEffectiveMin: boolean;
+  shouldWarn: boolean;
+  gapPerBasis: number;
+  totalRecipeGapIu: number | null;
+  missingFattyAcidItems: string[];
+  hasPartialFattyAcidData: boolean;
+}
+
 export interface AssessmentEntry {
   nutrientKey: string;
   label: string;
@@ -98,6 +129,7 @@ export interface AssessmentEntry {
   baseMaxValue?: number | null;
   planSource?: string | null;
   planBasis?: string | null;
+  antioxidantAdvisory?: VitaminEAntioxidantAdvisory;
 }
 
 /**

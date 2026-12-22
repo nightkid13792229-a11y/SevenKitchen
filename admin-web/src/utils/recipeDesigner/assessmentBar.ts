@@ -29,6 +29,9 @@ export interface AssessmentBarInput {
   baseMaxValue?: number | null
   planSource?: string | null
   planBasis?: string | null
+  /** 维生素 E 动态抗氧化建议值（仅当 showMarker 为 true 时绘制橙色建议刻度） */
+  advisoryMinValue?: number | null
+  showAdvisoryMarker?: boolean
 }
 
 export interface AssessmentBarGeometry {
@@ -39,6 +42,12 @@ export interface AssessmentBarGeometry {
   minLinePct: number | null
   /** 标准上限所在位置（有上限时固定 2/3） */
   maxLinePct: number | null
+  /** 动态抗氧化建议刻度位置（轨道百分比 0–100） */
+  advisoryLinePct: number | null
+  /** 当前含量到抗氧化建议线之间的斜纹缺口宽度（轨道百分比） */
+  advisoryGapWidthPct: number
+  /** 抗氧化建议值是否超出轨道刻度 */
+  advisorySaturated: boolean
   /** 超出上限那一段的宽度（轨道百分比），用于画斜纹 */
   overWidthPct: number
   /** 低于下限的缺口段宽度（轨道百分比），用于画斜纹 */
@@ -106,12 +115,23 @@ export function buildAssessmentBar(entry: AssessmentBarInput): AssessmentBarGeom
     )
   }
 
+  const advisoryMin =
+    entry.showAdvisoryMarker === true
+      ? toFiniteOrNull(entry.advisoryMinValue)
+      : null
+  if (advisoryMin != null) {
+    tooltipLines.push(`抗氧化建议：≥ ${fmtNum(advisoryMin)} ${unitSuffix}`)
+  }
+
   if (min == null && max == null) {
     return {
       hasBar: false,
       barPos: 0,
       minLinePct: null,
       maxLinePct: null,
+      advisoryLinePct: null,
+      advisoryGapWidthPct: 0,
+      advisorySaturated: false,
       overWidthPct: 0,
       gapWidthPct: 0,
       saturated: false,
@@ -161,6 +181,33 @@ export function buildAssessmentBar(entry: AssessmentBarInput): AssessmentBarGeom
   const minLinePct = min != null ? TRACK_THIRD : null
   const maxLinePct = max != null ? TRACK_THIRD * 2 : null
 
+  const mapValueToTrackPct = (val: number): number => {
+    if (baseline <= 0) return 0
+    if (min != null && max != null) {
+      if (val < min) return (val / min) * TRACK_THIRD
+      if (val <= max) return TRACK_THIRD + ((val - min) / (max - min)) * TRACK_THIRD
+      return TRACK_THIRD * 2 + ((val - max) / max) * TRACK_THIRD
+    }
+    if (min != null) return (val / min) * TRACK_THIRD
+    if (max != null) {
+      if (val <= max) return (val / max) * TRACK_THIRD * 2
+      return TRACK_THIRD * 2 + ((val - max) / max) * TRACK_THIRD
+    }
+    return 0
+  }
+
+  let advisoryLinePct: number | null = null
+  let advisoryGapWidthPct = 0
+  let advisorySaturated = false
+  if (advisoryMin != null && baseline > 0) {
+    const rawAdvPos = mapValueToTrackPct(advisoryMin)
+    advisorySaturated = trackMaxValue > 0 && advisoryMin > trackMaxValue
+    advisoryLinePct = Math.min(Math.max(rawAdvPos, 0), 100)
+    if (cur != null && cur < advisoryMin && advisoryLinePct > clampedBarPos) {
+      advisoryGapWidthPct = advisoryLinePct - clampedBarPos
+    }
+  }
+
   // 超出上限（虚线右侧）与低于下限（柱尾到实线之间）的段落宽度
   const overWidthPct =
     cur != null && max != null && cur > max && maxLinePct != null
@@ -207,6 +254,9 @@ export function buildAssessmentBar(entry: AssessmentBarInput): AssessmentBarGeom
     barPos: clampedBarPos,
     minLinePct,
     maxLinePct,
+    advisoryLinePct,
+    advisoryGapWidthPct,
+    advisorySaturated,
     overWidthPct,
     gapWidthPct,
     saturated,

@@ -10,6 +10,7 @@
       <div class="bar-legend">
         <span class="legend-item"><i class="legend-line legend-min"></i>标准下限</span>
         <span class="legend-item"><i class="legend-line legend-max"></i>标准上限</span>
+        <span v-if="hasAnyAdvisoryMarker" class="legend-item"><i class="legend-line legend-advisory"></i>抗氧化建议</span>
         <span class="legend-item"><i class="legend-swatch legend-over"></i>超出量</span>
         <span class="legend-item"><i class="legend-swatch legend-gap"></i>缺口</span>
       </div>
@@ -43,7 +44,7 @@
               v-for="row in group.rows"
               :key="row.key"
               class="entry-row"
-              :class="'status-' + row.status.toLowerCase()"
+              :class="['status-' + row.status.toLowerCase(), { 'has-advisory-warn': row.showAdvisoryStrip }]"
               @click="openDetail(row)"
             >
               <div class="entry-row-top">
@@ -84,14 +85,43 @@
                       class="bar-gap"
                       :style="{ left: row.barWidth + '%', width: row.gapWidthPct + '%' }"
                     ></div>
+                    <!-- 维生素 E 动态抗氧化建议缺口（柱尾到建议线之间的琥珀斜纹） -->
+                    <div
+                      v-if="row.advisoryGapWidthPct > 0"
+                      class="bar-advisory-gap"
+                      :style="{ left: row.barWidth + '%', width: row.advisoryGapWidthPct + '%' }"
+                    ></div>
                     <div v-if="row.minLinePct != null" class="bar-min-line" :style="{ left: row.minLinePct + '%' }"></div>
                     <div v-if="row.maxLinePct != null" class="bar-max-line" :style="{ left: row.maxLinePct + '%' }"></div>
+                    <div
+                      v-if="row.advisoryLinePct != null"
+                      class="bar-advisory-line"
+                      :style="{ left: row.advisoryLinePct + '%' }"
+                      :title="row.advisoryMarkerTitle"
+                    >
+                      <span class="bar-advisory-dot"></span>
+                    </div>
                     <div v-if="row.saturated" class="bar-saturated" title="含量已超出本轨道刻度（柱长按刻度截断）">›</div>
                   </div>
                 </el-tooltip>
                 <span class="bar-pct" :class="'tone-' + row.deviationTone">{{ row.deviationText }}</span>
               </div>
               <div v-else class="bar-line bar-none">{{ row.noneText }}</div>
+              <div
+                v-if="row.showAdvisoryStrip"
+                class="advisory-strip"
+                @click.stop
+              >
+                <div class="advisory-left">
+                  <span class="advisory-icon">!</span>
+                  <span class="advisory-text">{{ row.advisoryStripText }}</span>
+                </div>
+                <button
+                  type="button"
+                  class="advisory-link"
+                  @click.stop="openAdvisoryDialog(row.entry)"
+                >查看计算说明 ›</button>
+              </div>
             </div>
           </div>
 
@@ -133,6 +163,17 @@
             </template>
           </span>
         </div>
+        <div v-if="detailAdvisorySummary" class="detail-row detail-advisory-row">
+          <span>抗氧化建议</span>
+          <b :class="'detail-advisory-value tone-' + detailAdvisorySummary.tone">{{ detailAdvisorySummary.text }}</b>
+          <el-button
+            text
+            size="small"
+            type="primary"
+            class="detail-advisory-btn"
+            @click="openAdvisoryDialog(activeEntry)"
+          >查看公式与原理 ›</el-button>
+        </div>
         <div v-if="detailPctText" class="detail-row">
           <span>与标准对比</span>
           <b :class="'detail-deviation tone-' + detailPctTone">{{ detailPctText }}</b>
@@ -151,8 +192,20 @@
               class="bar-gap"
               :style="{ left: detailBar.barPos + '%', width: detailBar.gapWidthPct + '%' }"
             ></div>
+            <div
+              v-if="detailBar.advisoryGapWidthPct > 0"
+              class="bar-advisory-gap"
+              :style="{ left: detailBar.barPos + '%', width: detailBar.advisoryGapWidthPct + '%' }"
+            ></div>
             <div v-if="detailBar.minLinePct != null" class="bar-min-line" :style="{ left: detailBar.minLinePct + '%' }"></div>
             <div v-if="detailBar.maxLinePct != null" class="bar-max-line" :style="{ left: detailBar.maxLinePct + '%' }"></div>
+            <div
+              v-if="detailBar.advisoryLinePct != null"
+              class="bar-advisory-line"
+              :style="{ left: detailBar.advisoryLinePct + '%' }"
+            >
+              <span class="bar-advisory-dot"></span>
+            </div>
           </div>
           <div class="detail-bar-bounds">
             <span>{{ detailMinBoundText }}</span>
@@ -276,6 +329,14 @@
         </div>
       </div>
     </el-dialog>
+
+    <VitaminEAntioxidantDialog
+      v-model="advisoryVisible"
+      :advisory="activeAdvisory"
+      :basis-label="activeAdvisoryBasisLabel"
+      @open-contributors="openContributorsFromAdvisory"
+      @open-picker="openPickerFromAdvisory"
+    />
   </div>
 </template>
 
@@ -288,6 +349,7 @@ import type { AssessmentNutrientContributor } from '@/utils/recipeDesigner/asses
 import { formatNutrientAmount } from '@/utils/nutrientAmount'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
 import { buildAssessmentBar } from '@/utils/recipeDesigner/assessmentBar'
+import VitaminEAntioxidantDialog from './VitaminEAntioxidantDialog.vue'
 import type {
   FediafDogScenario,
   IngredientNutritionProfileOption,
@@ -434,6 +496,11 @@ interface DisplayRow {
   saturated: boolean
   minLinePct: number | null
   maxLinePct: number | null
+  advisoryLinePct: number | null
+  advisoryGapWidthPct: number
+  advisoryMarkerTitle: string
+  showAdvisoryStrip: boolean
+  advisoryStripText: string
   tooltipText: string
   noneText: string
   overriddenByPlan: boolean
@@ -530,6 +597,7 @@ function barStatusClass(status: string): string {
  * utils/recipeDesigner/assessmentBar.ts 里实现（带单测）。
  */
 function buildBar(entry: GroupedAssessmentEntry) {
+  const advisory = entry.antioxidantAdvisory
   return buildAssessmentBar({
     minValue: entry.minValue,
     maxValue: entry.maxValue,
@@ -543,8 +611,24 @@ function buildBar(entry: GroupedAssessmentEntry) {
     baseMaxValue: entry.baseMaxValue,
     planSource: entry.planSource,
     planBasis: entry.planBasis,
+    advisoryMinValue: advisory?.advisoryMinValue ?? null,
+    showAdvisoryMarker: advisory?.showMarker === true,
   })
 }
+
+function buildAdvisoryStripText(entry: GroupedAssessmentEntry): string {
+  const adv = entry.antioxidantAdvisory
+  if (!adv) return ''
+  const reason =
+    adv.dominantRule === 'FISH_OIL_LINE'
+      ? `含长链 Omega-3 ${adv.longChainOmega3PerBasis.toFixed(1)}g`
+      : `多不饱和脂肪酸较高（共 ${adv.effectiveTotalPufaPerBasis.toFixed(1)}g）`
+  return `抗氧化建议：${reason}，建议维 E ≥ ${adv.advisoryMinValue.toFixed(1)} IU（还差 ${adv.gapPerBasis.toFixed(1)} IU）`
+}
+
+const hasAnyAdvisoryMarker = computed(() =>
+  visibleGroupedEntries.value.some((entry) => entry.antioxidantAdvisory?.showMarker === true)
+)
 
 
 
@@ -582,6 +666,13 @@ const displayGroups = computed<DisplayGroup[]>(() => {
         saturated: geom.saturated,
         minLinePct: geom.minLinePct,
         maxLinePct: geom.maxLinePct,
+        advisoryLinePct: geom.advisoryLinePct,
+        advisoryGapWidthPct: geom.advisoryGapWidthPct,
+        advisoryMarkerTitle: entry.antioxidantAdvisory?.showMarker
+          ? `动态抗氧化建议：≥ ${entry.antioxidantAdvisory.advisoryMinValue.toFixed(1)} IU/${basisLabel(entry) || '1000千卡'}`
+          : '',
+        showAdvisoryStrip: entry.antioxidantAdvisory?.shouldWarn === true,
+        advisoryStripText: buildAdvisoryStripText(entry),
         tooltipText: geom.tooltipText,
         noneText: geom.noneText,
         overriddenByPlan: entry.overriddenByPlan === true,
@@ -622,6 +713,69 @@ function toggleGroup(key: string) {
 
 const detailVisible = ref(false)
 const activeEntry = ref<GroupedAssessmentEntry | null>(null)
+const advisoryVisible = ref(false)
+const advisoryEntry = ref<GroupedAssessmentEntry | null>(null)
+
+const activeAdvisory = computed(() => {
+  const entry = advisoryEntry.value
+  if (!entry) return null
+  const fresh = findEntryByKey(entry)
+  return (fresh ?? entry).antioxidantAdvisory ?? null
+})
+
+const activeAdvisoryBasisLabel = computed(() => {
+  const entry = advisoryEntry.value
+  return entry ? basisLabel(entry) || '1000千卡' : '1000千卡'
+})
+
+function openAdvisoryDialog(entry: GroupedAssessmentEntry | null) {
+  if (!entry?.antioxidantAdvisory) return
+  advisoryEntry.value = entry
+  advisoryVisible.value = true
+}
+
+function openContributorsFromAdvisory() {
+  const entry = advisoryEntry.value
+  advisoryVisible.value = false
+  if (!entry) return
+  const fresh = findEntryByKey(entry) ?? entry
+  activeEntry.value = fresh
+  clearWeightDrafts()
+  detailVisible.value = true
+  if (fresh.contributors?.length || !props.loadContributors) return
+  void fetchContributors(fresh.nutrientKey)
+}
+
+function openPickerFromAdvisory() {
+  const entry = advisoryEntry.value
+  advisoryVisible.value = false
+  if (!entry) return
+  activeEntry.value = findEntryByKey(entry) ?? entry
+  openNutrientPicker()
+}
+
+const detailAdvisorySummary = computed(() => {
+  const entry = activeEntry.value
+  const adv = entry?.antioxidantAdvisory
+  if (!entry || !adv) return null
+  const basis = basisLabel(entry) || '1000千卡'
+  if (adv.shouldWarn) {
+    return {
+      tone: 'warning' as const,
+      text: `≥ ${adv.advisoryMinValue.toFixed(1)} IU/${basis}（还差 ${adv.gapPerBasis.toFixed(1)} IU）`
+    }
+  }
+  if (adv.coveredByEffectiveMin) {
+    return {
+      tone: 'info' as const,
+      text: `≥ ${adv.advisoryMinValue.toFixed(1)} IU/${basis}（已被当前下限覆盖）`
+    }
+  }
+  return {
+    tone: 'success' as const,
+    text: `≥ ${adv.advisoryMinValue.toFixed(1)} IU/${basis}（已满足）`
+  }
+})
 
 /**
  * 贡献明细的加载态。
@@ -781,6 +935,8 @@ const detailBar = computed(() => {
     barPos: geom.barPos,
     minLinePct: geom.minLinePct,
     maxLinePct: geom.maxLinePct,
+    advisoryLinePct: geom.advisoryLinePct,
+    advisoryGapWidthPct: geom.advisoryGapWidthPct,
     overWidthPct: geom.overWidthPct,
     gapWidthPct: geom.gapWidthPct,
     hasZones: entry.minValue != null && entry.maxValue != null,
@@ -1018,15 +1174,21 @@ interface SmartAddInfo {
   /** 弹窗确认文案中的用量描述，如「12.5 g」「2 片」 */
   amountDisplay: string
   gapDisplay: string
+  /** 是否按维生素 E 动态抗氧化建议值计算缺口 */
+  isAntioxidantAdvisoryTarget: boolean
 }
 
-/** 计算补足当前营养素最低需求所需的该原料用量；已达标或数据缺失时返回 null */
+/** 计算补足当前营养素最低需求（或维生素 E 抗氧化建议目标）所需的该原料用量；已达标或数据缺失时返回 null */
 function smartAddInfo(option: RecipeDesignerIngredientOption): SmartAddInfo | null {
   const entry = activeEntry.value
   const match = option.nutrientMatch
   const assessment = props.assessment
   if (!entry || !match || !assessment) return null
-  const min = entry.minValue
+  const advisory = entry.antioxidantAdvisory
+  const isAntioxidantAdvisoryTarget =
+    advisory?.shouldWarn === true &&
+    (entry.minValue == null || advisory.advisoryMinValue > entry.minValue)
+  const min = isAntioxidantAdvisoryTarget ? advisory!.advisoryMinValue : entry.minValue
   const cur = entry.currentValue
   if (min == null || cur == null || min <= cur) return null
 
@@ -1074,7 +1236,8 @@ function smartAddInfo(option: RecipeDesignerIngredientOption): SmartAddInfo | nu
     weightG,
     unitLabel,
     amountDisplay: `${fmt(weightG)} ${unitLabel}`,
-    gapDisplay: `${Number(totalGap).toFixed(2)} ${match.unit}`
+    gapDisplay: `${Number(totalGap).toFixed(2)} ${match.unit}`,
+    isAntioxidantAdvisoryTarget
   }
 }
 
@@ -1091,8 +1254,9 @@ async function handleSmartAdd(option: RecipeDesignerIngredientOption) {
   const entry = activeEntry.value
   if (!info || !entry) return
   try {
+    const targetDesc = info.isAntioxidantAdvisoryTarget ? '抗氧化建议目标' : '最低需求'
     await ElMessageBox.confirm(
-      `将添加「${option.name}」${info.amountDisplay}，用于补足${entry.label}（当前缺口 ${info.gapDisplay}）的最低需求。确认添加？`,
+      `将添加「${option.name}」${info.amountDisplay}，用于补足${entry.label}（当前缺口 ${info.gapDisplay}）的${targetDesc}。确认添加？`,
       '智能添加',
       {
         type: 'warning',
@@ -1436,6 +1600,116 @@ async function openDetail(row: DisplayRow) {
 }
 .legend-max {
   border-left: 2px dashed #b1b3b8;
+}
+.legend-advisory {
+  border-left: 2px dashed #e6a23c;
+}
+.bar-advisory-line {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  border-left: 2px dashed #e6a23c;
+  z-index: 3;
+}
+.bar-advisory-dot {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e6a23c;
+}
+.bar-advisory-gap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 0 6px 6px 0;
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(230, 162, 60, 0.35) 0,
+    rgba(230, 162, 60, 0.35) 3px,
+    rgba(255, 255, 255, 0.45) 3px,
+    rgba(255, 255, 255, 0.45) 6px
+  );
+  border: 1px dashed rgba(230, 162, 60, 0.7);
+  z-index: 1;
+}
+.entry-row.has-advisory-warn {
+  background: #fffdf9;
+  padding: 6px 6px 7px;
+  margin: 2px -6px;
+  border: 1px solid #f5e6cc;
+  border-radius: 6px;
+}
+.advisory-strip {
+  margin-top: 7px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #fdf6ec;
+  border: 1px solid #f3d19e;
+  border-left: 3px solid #e6a23c;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: default;
+}
+.advisory-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.advisory-icon {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border-radius: 50%;
+  background: #e6a23c;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.advisory-text {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #8a5a10;
+}
+.advisory-link {
+  flex: 0 0 auto;
+  border: none;
+  background: rgba(230, 162, 60, 0.14);
+  color: #b86f00;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.advisory-link:hover {
+  background: rgba(230, 162, 60, 0.28);
+}
+.detail-advisory-row {
+  align-items: center;
+}
+.detail-advisory-value.tone-warning {
+  color: #b86f00;
+}
+.detail-advisory-value.tone-success {
+  color: #529b2e;
+}
+.detail-advisory-value.tone-info {
+  color: #606266;
+}
+.detail-advisory-btn {
+  padding: 0 4px;
+  font-size: 12px;
 }
 .legend-swatch {
   display: inline-block;

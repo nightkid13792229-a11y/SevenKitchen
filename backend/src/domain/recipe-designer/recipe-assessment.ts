@@ -17,6 +17,7 @@ import type {
   DesignRecipeAssessmentItemInput,
   FediafAssessmentTarget,
   FediafDogScenarioCode,
+  VitaminEAntioxidantAdvisory,
 } from './types';
 
 export interface DesignRecipeAssessmentInput {
@@ -235,6 +236,31 @@ const OMEGA_3_FIELD_PATHS = [
   'fattyAcids.dha',
 ] as const;
 
+const VITAMIN_E_NUTRIENT_KEY = 'vitaminE';
+const LONG_CHAIN_OMEGA_3_FIELD_PATHS = [
+  'fattyAcids.epa',
+  'fattyAcids.dpa',
+  'fattyAcids.dha',
+] as const;
+const TOTAL_PUFA_FIELD_PATH = 'fattyAcids.polyunsaturatedFattyAcids';
+const SINGLE_PUFA_FIELD_PATHS = [
+  'fattyAcids.linoleicAcid',
+  'fattyAcids.alphaLinolenicAcid',
+  'fattyAcids.arachidonicAcid',
+  'fattyAcids.epa',
+  'fattyAcids.dpa',
+  'fattyAcids.dha',
+] as const;
+/**
+ * 维生素 E 动态抗氧化系数（依据设计稿评审版）：
+ * - 长链 Omega-3（EPA+DPA+DHA）：5 IU/g（NRC 2006 表 8-2 最低底线 2.24~2.68 IU/g 的约 2 倍鲜食余量）
+ * - 其余 PUFA（扣除长链 Omega-3 后，零重复）：0.9 IU/g（NRC 2006 0.6 mg/g × FEDIAF 1.49 IU/mg）
+ * - 防噪音阈值：相对当前生效下限抬高不足 1.0 IU/1000kcal 时不弹黄色提醒
+ */
+const VITAMIN_E_LONG_CHAIN_FACTOR_IU_PER_G = 5;
+const VITAMIN_E_OTHER_PUFA_FACTOR_IU_PER_G = 0.9;
+const VITAMIN_E_ADVISORY_NOISE_THRESHOLD_PER_1000_KCAL = 1.0;
+
 export function assessRecipeDraft(
   input: DesignRecipeAssessmentInput,
 ): DesignRecipeAssessmentResult {
@@ -296,11 +322,17 @@ export function assessRecipeDraft(
     totalWeightG,
     moistureTotal,
   );
-  const baseEntries = appendOmegaFattyAcidRatioEntry(
+  const omegaEntries = appendOmegaFattyAcidRatioEntry(
     standardEntries,
     input.items,
   );
-  const entries = baseEntries;
+  const entries = applyVitaminEAntioxidantAdvisory(
+    omegaEntries,
+    input.items,
+    energyTotal,
+    moistureTotal,
+    dryMatterG,
+  );
   const fiberSubtypeEntries = FIBER_SUBTYPE_TARGETS.map((target) =>
     assessTarget(
       target,
@@ -1133,6 +1165,219 @@ function createOmegaFattyAcidRatioEntry(
     excludeFromAttention: true,
     ...(missingAsZero ? { missingAsZero: true } : {}),
   };
+}
+
+function roundTo(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}
+
+function getVitaminEBasisScale(
+  entry: AssessmentEntry,
+  energyTotal: FieldTotal,
+  moistureTotal: FieldTotal,
+  dryMatterG: number | null,
+): number | null {
+  switch (entry.expressionBasis) {
+    case 'PER_1000_KCAL_ME':
+      return !energyTotal.missing && isPositiveFiniteNumber(energyTotal.total)
+        ? 1000 / energyTotal.total
+        : null;
+    case 'PER_MJ_ME':
+      return !energyTotal.missing && isPositiveFiniteNumber(energyTotal.total)
+        ? 1 / (energyTotal.total * KCAL_TO_MJ)
+        : null;
+    case 'PER_100G_DRY_MATTER':
+      return !moistureTotal.missing && dryMatterG !== null && dryMatterG > 0
+        ? 100 / dryMatterG
+        : null;
+    default:
+      return null;
+  }
+}
+
+function collectMissingFattyAcidItems(
+  items: DesignRecipeAssessmentItemInput[],
+): string[] {
+  const missingNames: string[] = [];
+  const checkPaths = [TOTAL_PUFA_FIELD_PATH, ...SINGLE_PUFA_FIELD_PATHS];
+
+  for (const item of items) {
+    if (getItemEffectiveWeightG(item) <= 0) continue;
+    // 矿物质/维生素等常规补剂不含脂肪，不列入缺失提示
+    if (isSupplementIngredient(item)) continue;
+
+    let hasAnyReadable = false;
+    for (const fieldPath of checkPaths) {
+      const read = readProfileFieldAmount(
+        item.nutritionProfile,
+        fieldPath,
+        item.weightG,
+      );
+      if (!read.missing && read.amount !== null) {
+        hasAnyReadable = true;
+        break;
+      }
+    }
+
+    if (!hasAnyReadable && item.name && !missingNames.includes(item.name)) {
+      missingNames.push(item.name);
+    }
+  }
+
+  return missingNames;
+}
+
+function applyVitaminEAntioxidantAdvisory(
+  entries: AssessmentEntry[],
+  items: DesignRecipeAssessmentItemInput[],
+  energyTotal: FieldTotal,
+  moistureTotal: FieldTotal,
+  dryMatterG: number | null,
+): AssessmentEntry[] {
+  if (!entries.some((entry) => entry.nutrientKey === VITAMIN_E_NUTRIENT_KEY)) {
+    return entries;
+  }
+
+  const longChainTotal = getMixedUnitFieldGroupTotal(
+    items,
+    LONG_CHAIN_OMEGA_3_FIELD_PATHS,
+    'g',
+    { missingValueAsZero: true },
+  );
+  const reportedTotalPufa = getFieldTotal(items, TOTAL_PUFA_FIELD_PATH, {
+    missingValueAsZero: true,
+  });
+  const singlePufaSum = getMixedUnitFieldGroupTotal(
+    items,
+    SINGLE_PUFA_FIELD_PATHS,
+    'g',
+    { missingValueAsZero: true },
+  );
+  const missingFattyAcidItems = collectMissingFattyAcidItems(items);
+  const hasPartialFattyAcidData = missingFattyAcidItems.length > 0;
+
+  return entries.map((entry) => {
+    if (entry.nutrientKey !== VITAMIN_E_NUTRIENT_KEY) {
+      return entry;
+    }
+    if (
+      String(entry.unit || '').trim().toUpperCase() !== 'IU' ||
+      entry.currentValue === null ||
+      !Number.isFinite(entry.currentValue)
+    ) {
+      return entry;
+    }
+
+    const basisScale = getVitaminEBasisScale(
+      entry,
+      energyTotal,
+      moistureTotal,
+      dryMatterG,
+    );
+    if (basisScale === null || !isPositiveFiniteNumber(basisScale)) {
+      return entry;
+    }
+
+    const longChainG = longChainTotal.missing ? 0 : Math.max(0, longChainTotal.total);
+    const reportedPufaG = reportedTotalPufa.missing
+      ? 0
+      : Math.max(0, reportedTotalPufa.total);
+    const singlePufaG = singlePufaSum.missing ? 0 : Math.max(0, singlePufaSum.total);
+    const effectiveTotalPufaG = Math.max(reportedPufaG, singlePufaG);
+    const otherPufaG = Math.max(0, effectiveTotalPufaG - longChainG);
+
+    const longChainOmega3PerBasis = roundTo(longChainG * basisScale, 2);
+    const reportedTotalPufaPerBasis = roundTo(reportedPufaG * basisScale, 2);
+    const singlePufaSumPerBasis = roundTo(singlePufaG * basisScale, 2);
+    const effectiveTotalPufaPerBasis = roundTo(effectiveTotalPufaG * basisScale, 2);
+    const otherPufaPerBasis = roundTo(otherPufaG * basisScale, 2);
+
+    const baseMinValue =
+      entry.overriddenByPlan && entry.baseMinValue != null
+        ? entry.baseMinValue
+        : entry.minValue;
+    const effectiveMinValue = entry.minValue;
+
+    const rawFishOilRule =
+      (baseMinValue ?? 0) +
+      longChainG * basisScale * VITAMIN_E_LONG_CHAIN_FACTOR_IU_PER_G;
+    const rawTotalPufaRule =
+      otherPufaG * basisScale * VITAMIN_E_OTHER_PUFA_FACTOR_IU_PER_G +
+      longChainG * basisScale * VITAMIN_E_LONG_CHAIN_FACTOR_IU_PER_G;
+
+    const fishOilRuleValue = roundTo(rawFishOilRule, 2);
+    const totalPufaRuleValue = roundTo(rawTotalPufaRule, 2);
+    const advisoryMinValue = Math.max(fishOilRuleValue, totalPufaRuleValue);
+    const dominantRule =
+      fishOilRuleValue >= totalPufaRuleValue
+        ? 'FISH_OIL_LINE'
+        : 'TOTAL_PUFA_LINE';
+
+    const noiseThreshold =
+      entry.expressionBasis === 'PER_MJ_ME'
+        ? roundTo(VITAMIN_E_ADVISORY_NOISE_THRESHOLD_PER_1000_KCAL / 4.184, 2)
+        : entry.expressionBasis === 'PER_100G_DRY_MATTER' &&
+            !energyTotal.missing &&
+            isPositiveFiniteNumber(energyTotal.total) &&
+            dryMatterG !== null &&
+            dryMatterG > 0
+          ? roundTo(
+              VITAMIN_E_ADVISORY_NOISE_THRESHOLD_PER_1000_KCAL *
+                ((energyTotal.total / 1000) / (dryMatterG / 100)),
+              2,
+            )
+          : VITAMIN_E_ADVISORY_NOISE_THRESHOLD_PER_1000_KCAL;
+
+    const coveredByEffectiveMin =
+      effectiveMinValue !== null && advisoryMinValue <= effectiveMinValue;
+    const exceedsEffectiveMin =
+      effectiveMinValue !== null
+        ? advisoryMinValue - effectiveMinValue >= noiseThreshold - 1e-9
+        : advisoryMinValue >= noiseThreshold - 1e-9;
+
+    const showMarker = exceedsEffectiveMin;
+    const gapPerBasis =
+      entry.currentValue < advisoryMinValue
+        ? roundTo(advisoryMinValue - entry.currentValue, 2)
+        : 0;
+    const shouldWarn = showMarker && gapPerBasis > 0;
+    const totalRecipeGapIu =
+      gapPerBasis > 0 ? roundTo(gapPerBasis / basisScale, 2) : 0;
+
+    const advisory: VitaminEAntioxidantAdvisory = {
+      basis: entry.expressionBasis,
+      unit: 'IU',
+      baseMinValue: baseMinValue != null ? roundTo(baseMinValue, 2) : null,
+      effectiveMinValue:
+        effectiveMinValue != null ? roundTo(effectiveMinValue, 2) : null,
+      currentValue: roundTo(entry.currentValue, 2),
+      longChainOmega3PerBasis,
+      reportedTotalPufaPerBasis,
+      singlePufaSumPerBasis,
+      effectiveTotalPufaPerBasis,
+      otherPufaPerBasis,
+      longChainFactorIuPerG: VITAMIN_E_LONG_CHAIN_FACTOR_IU_PER_G,
+      otherPufaFactorIuPerG: VITAMIN_E_OTHER_PUFA_FACTOR_IU_PER_G,
+      noiseThreshold,
+      fishOilRuleValue,
+      totalPufaRuleValue,
+      advisoryMinValue,
+      dominantRule,
+      showMarker,
+      coveredByEffectiveMin,
+      shouldWarn,
+      gapPerBasis,
+      totalRecipeGapIu,
+      missingFattyAcidItems,
+      hasPartialFattyAcidData,
+    };
+
+    return {
+      ...entry,
+      antioxidantAdvisory: advisory,
+    };
+  });
 }
 
 function getMixedUnitFieldGroupTotal(

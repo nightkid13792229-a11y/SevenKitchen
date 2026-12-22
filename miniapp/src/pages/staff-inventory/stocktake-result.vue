@@ -17,7 +17,10 @@
             ? '期初盘点：提交后全部按实称入账。'
             : '提交后：容差内的差异立即入账，超出的等管理员复核。' }}
         </text>
-        <text v-else-if="pendingFactorLines.length > 0 || calibratedFactorLines.length > 0" class="sub">
+        <text v-else-if="resultStatusSummary" class="sub">
+          {{ resultStatusSummary }}
+        </text>
+        <text v-if="mode === 'result' && (pendingFactorLines.length > 0 || calibratedFactorLines.length > 0)" class="sub">
           实耗系数：自动校准 {{ calibratedFactorLines.length }} 项
           <text v-if="pendingFactorLines.length > 0"> · {{ pendingFactorLines.length }} 项大幅变动待确认</text>
         </text>
@@ -175,6 +178,11 @@ import {
   type InventoryStocktakePortion,
 } from './api/inventory';
 import { getStoredUser } from '../../utils/account';
+import {
+  buildStocktakeResultGroups,
+  getStocktakeLineBadge,
+  getStocktakeResultStatusSummary,
+} from './utils/stocktake-result-display';
 
 type Line = {
   id: string;
@@ -208,6 +216,7 @@ const stocktakeStatus = ref('');
 const isOpening = ref(false);
 const stocktakeId = ref('');
 const note = ref('');
+const reviewNote = ref('');
 const lines = ref<Line[]>([]);
 const isAdmin = computed(() => getStoredUser()?.role === 'ADMIN');
 
@@ -247,28 +256,23 @@ const overCount = computed(
   () => lines.value.filter((line) => line.isCounted && line.withinTolerance === false).length,
 );
 
-const groups = computed(() => {
-  const over = lines.value.filter((line) => line.isCounted && line.withinTolerance === false);
-  const auto = lines.value.filter((line) => line.isCounted && line.withinTolerance === true);
-  const skipped = lines.value.filter((line) => !line.isCounted);
-  return [
-    {
-      key: 'over',
-      title: mode.value === 'preview' ? '大差异，待复核' : '待复核',
-      lines: over,
-    },
-    {
-      key: 'auto',
-      title: mode.value === 'preview' ? '小差异，自动入账' : '已自动入账',
-      lines: auto,
-    },
-    {
-      key: 'skipped',
-      title: '未盘',
-      lines: skipped,
-    },
-  ].filter((group) => group.lines.length > 0);
-});
+const displayContext = computed(() => ({
+  mode: mode.value,
+  status: stocktakeStatus.value,
+  isOpening: isOpening.value,
+}));
+
+const resultStatusSummary = computed(() =>
+  getStocktakeResultStatusSummary({
+    ...displayContext.value,
+    overCount: overCount.value,
+    reviewNote: reviewNote.value,
+  }),
+);
+
+const groups = computed(() =>
+  buildStocktakeResultGroups(lines.value, displayContext.value),
+);
 
 const fmt = (value: number | null) => {
   if (value === null || value === undefined) return '-';
@@ -282,15 +286,11 @@ const signed = (value: number | null) => {
   return `${number > 0 ? '+' : ''}${fmt(number)}`;
 };
 
-const badgeText = (line: Line) => {
-  if (!line.isCounted) return '未盘';
-  return line.withinTolerance ? '自动入账' : '待复核';
-};
+const badgeText = (line: Line) =>
+  getStocktakeLineBadge(line, displayContext.value).text;
 
-const badgeClass = (line: Line) => {
-  if (!line.isCounted) return 'muted';
-  return line.withinTolerance ? 'ok' : 'warn';
-};
+const badgeClass = (line: Line) =>
+  getStocktakeLineBadge(line, displayContext.value).tone;
 
 const deltaClass = (line: Line) => {
   if (line.deltaG === null) return 'muted';
@@ -303,7 +303,9 @@ const load = async () => {
   try {
     if (mode.value === 'preview') {
       const preview: any = await previewStocktake(stocktakeId.value, true);
+      stocktakeStatus.value = String(preview.status || 'DRAFT');
       isOpening.value = preview.type === 'OPENING';
+      reviewNote.value = '';
       lines.value = preview.lines.map((line: any) => ({
         id: line.id || line.ingredientId,
         ingredientId: line.ingredientId,
@@ -319,6 +321,8 @@ const load = async () => {
     } else {
       const detail: any = await getStocktake(stocktakeId.value);
       stocktakeStatus.value = String(detail.status || '');
+      isOpening.value = detail.type === 'OPENING';
+      reviewNote.value = String(detail.reviewNote || '');
       lines.value = (detail.lines || []).map((line: any) => ({
         id: line.id || line.ingredientId,
         ingredientId: line.ingredientId,
@@ -556,6 +560,10 @@ const goRecords = () => {
 .badge.warn {
   background: #f6ead9;
   color: #8a5a1e;
+}
+.badge.danger {
+  background: #fbeae7;
+  color: #a33a2a;
 }
 .badge.muted {
   background: #eef1ec;

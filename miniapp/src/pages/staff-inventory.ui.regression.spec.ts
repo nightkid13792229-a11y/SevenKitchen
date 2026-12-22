@@ -135,17 +135,27 @@ describe('staff inventory stocktake entry (C5)', () => {
 
 describe('staff inventory stocktake result and records (C6)', () => {
   const result = readPage('staff-inventory/stocktake-result.vue');
+  const resultDisplay = readPage(
+    'staff-inventory/utils/stocktake-result-display.ts',
+  );
   const records = readPage('staff-inventory/stocktake-records.vue');
   const pagesJson = readFileSync(
     resolve(__dirname, '../pages.json'),
     'utf8',
   );
 
-  it('separates auto-applied and pending review lines', () => {
+  it('separates auto-applied and pending review lines and reflects final review status', () => {
+    expect(result).toContain('buildStocktakeResultGroups');
+    expect(result).toContain('getStocktakeLineBadge');
+    expect(result).toContain('getStocktakeResultStatusSummary');
+    expect(result).toContain("isOpening.value = detail.type === 'OPENING'");
     expect(result).toContain('自动入账');
-    expect(result).toContain('待复核');
     expect(result).toContain('未盘');
     expect(result).toContain('提交复核');
+    expect(resultDisplay).toContain('待复核');
+    expect(resultDisplay).toContain('已复核入账');
+    expect(resultDisplay).toContain('期初已入账');
+    expect(resultDisplay).toContain('已驳回（未生效）');
   });
 
   it('does not sum absolute deltas as a number', () => {

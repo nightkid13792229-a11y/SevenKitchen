@@ -703,11 +703,7 @@ export class InventoryService {
           quantityG: true,
         },
       }),
-      this.getInTransitByIngredientIds(
-        uniqueIds,
-        dateRange,
-        excludePurchaseListId,
-      ),
+      this.getReplenishmentInTransitByIngredientIds(uniqueIds),
     ]);
 
     const balanceMap = new Map(balances);
@@ -945,7 +941,45 @@ export class InventoryService {
       });
 
       const now = new Date();
-      const allocationIds = allocations.map((allocation: any) => allocation.id);
+      // 跨批次保护：若一张采购单里的多个订单被拆到不同生产批次，
+      // 只有当该预占单下所有关联订单均已完工（或取消/退款）时才标为 CONSUMED，
+      // 避免第一批完工就把另一批尚未生产的订单预占提前释放。
+      const allReferencedOrderIds = Array.from(
+        new Set(
+          allocations
+            .flatMap((allocation: any) => allocation.sourceOrderIds || [])
+            .filter((id: string) => id && !uniqueOrderIds.includes(id)),
+        ),
+      );
+      const stillPendingOrderIdSet = new Set<string>();
+      if (
+        allReferencedOrderIds.length > 0 &&
+        typeof tx?.order?.findMany === 'function'
+      ) {
+        const otherOrders = await tx.order.findMany({
+          where: { id: { in: allReferencedOrderIds } },
+          select: { id: true, status: true },
+        });
+        for (const order of otherOrders) {
+          if (
+            order.status === 'PAID' ||
+            order.status === 'PURCHASING' ||
+            order.status === 'IN_PRODUCTION'
+          ) {
+            stillPendingOrderIdSet.add(order.id);
+          }
+        }
+      }
+
+      const readyAllocations = allocations.filter((allocation: any) => {
+        const refs: string[] = Array.isArray(allocation.sourceOrderIds)
+          ? allocation.sourceOrderIds
+          : [];
+        return !refs.some((id) => stillPendingOrderIdSet.has(id));
+      });
+      const allocationIds = readyAllocations.map(
+        (allocation: any) => allocation.id,
+      );
 
       if (allocationIds.length > 0) {
         await tx.inventoryAllocation.updateMany({
@@ -965,7 +999,7 @@ export class InventoryService {
       // 预占只负责"占用"：消耗时只改状态，不再写第二笔扣减。
       // 汇总数仍按预占行算，供成本快照展示。
       const totalConsumedQuantityG = this.roundNumber(
-        allocations
+        readyAllocations
           .flatMap((allocation: any) => allocation.lines || [])
           .reduce(
             (sum: number, line: any) =>
@@ -3214,6 +3248,28 @@ export class InventoryService {
   async getConsumptionFactorMap(
     ingredientIds: string[],
   ): Promise<Map<string, number>> {
+    const metaMap = await this.getDeductionMetaMap(ingredientIds);
+    return new Map(
+      Array.from(metaMap.entries()).map(([id, meta]) => [
+        id,
+        meta.consumptionFactor,
+      ]),
+    );
+  }
+
+  /**
+   * 批量读取生产扣料所需的实耗系数、基准单位与密度（按 mL 管理的油类/液体食材需先按密度换算为 mL）。
+   */
+  async getDeductionMetaMap(ingredientIds: string[]): Promise<
+    Map<
+      string,
+      {
+        consumptionFactor: number;
+        baseUnit: string;
+        densityGPerMl: number | null;
+      }
+    >
+  > {
     const uniqueIds = Array.from(new Set(ingredientIds.filter(Boolean)));
     if (
       uniqueIds.length === 0 ||
@@ -3223,13 +3279,28 @@ export class InventoryService {
     }
     const rows = await this.prisma.ingredient.findMany({
       where: { id: { in: uniqueIds } },
-      select: { id: true, consumptionFactor: true },
+      select: {
+        id: true,
+        baseUnit: true,
+        properties: true,
+        consumptionFactor: true,
+      },
     });
     return new Map(
-      rows.map((row: any) => [
-        row.id,
-        normalizeConsumptionFactor(row.consumptionFactor),
-      ]),
+      rows.map((row: any) => {
+        const rawDensity = Number(row.properties?.density_g_per_ml ?? 0);
+        return [
+          row.id,
+          {
+            consumptionFactor: normalizeConsumptionFactor(
+              row.consumptionFactor,
+            ),
+            baseUnit: String(row.baseUnit || 'G').toUpperCase(),
+            densityGPerMl:
+              Number.isFinite(rawDensity) && rawDensity > 0 ? rawDensity : null,
+          },
+        ];
+      }),
     );
   }
 

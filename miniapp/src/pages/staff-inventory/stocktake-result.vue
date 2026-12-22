@@ -82,7 +82,9 @@
         >
           <view class="factor-ok-left">
             <text class="factor-ok-name">{{ line.ingredientName }}</text>
-            <text v-if="line.netOrderingEnabled" class="factor-net-tag">净额下单已开</text>
+            <text v-if="Number(line.calibrationCount || 0) > 0" class="factor-net-tag">
+              已校准 {{ line.calibrationCount }} 次
+            </text>
           </view>
           <text class="factor-ok-val">
             ×{{ fmtFactor(line.previousConsumptionFactor) }} → ×{{ fmtFactor(line.appliedConsumptionFactor) }}

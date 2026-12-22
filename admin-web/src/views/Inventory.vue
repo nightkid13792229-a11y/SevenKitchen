@@ -107,9 +107,9 @@
                 {{ formatInventoryCost(row) }}
               </template>
             </el-table-column>
-            <el-table-column label="实耗系数 / 净额下单" min-width="200">
+            <el-table-column label="实耗系数 / 库存抵扣" min-width="200">
               <template #default="{ row }">
-                <div v-if="row.inventoryTracked === false" class="placeholder">无需入库</div>
+                <div v-if="row.inventoryTracked === false" class="placeholder">无需入库（不扣库存）</div>
                 <div v-else class="calibration-cell">
                   <div class="calibration-top">
                     <el-tag
@@ -123,14 +123,7 @@
                     </span>
                   </div>
                   <div class="calibration-bottom">
-                    <el-switch
-                      :model-value="Boolean(row.netOrderingEnabled)"
-                      size="small"
-                      inline-prompt
-                      active-text="净额"
-                      inactive-text="全量"
-                      @change="(val: any) => toggleIngredientNetOrdering(row, Boolean(val))"
-                    />
+                    <el-tag size="small" type="success" effect="plain">自动扣库存</el-tag>
                     <el-button link type="primary" size="small" @click="editConsumptionFactor(row)">
                       改系数
                     </el-button>
@@ -266,7 +259,6 @@
                           <el-tag type="success" size="small">
                             已校准 ×{{ Number(line.appliedConsumptionFactor ?? 1).toFixed(2) }}
                           </el-tag>
-                          <span v-if="line.netOrderingEnabled" class="factor-net-hint"> · 净额下单已开</span>
                         </div>
                         <span v-else-if="line.factorChangeNote" class="placeholder">{{ line.factorChangeNote }}</span>
                         <span v-else class="placeholder">-</span>

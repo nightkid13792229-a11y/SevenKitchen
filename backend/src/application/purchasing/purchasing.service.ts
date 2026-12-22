@@ -893,14 +893,9 @@ export class PurchasingService {
   }
 
   private usesInventoryForRequirement(ingredient: any): boolean {
-    if (ingredient?.inventoryTracked === false) {
-      return false;
-    }
-    return (
-      ingredient?.procurementStrategy ===
-        IngredientProcurementStrategy.STOCK_REPLENISHMENT ||
-      ingredient?.procurementStrategy === IngredientProcurementStrategy.HYBRID
-    );
+    // 2026-12-22 统一规则（方案 A）：只要需要入库（inventoryTracked !== false）就参与库存抵扣，
+    // 只有标记为「无需入库」的原料才不扣库存，不再受老三选一策略与多层开关干扰。
+    return ingredient?.inventoryTracked !== false;
   }
 
   private applyInventoryOffset(params: {
@@ -1016,27 +1011,12 @@ export class PurchasingService {
     dateRange?: { start: Date; end: Date },
     excludePurchaseListId?: string,
   ): Promise<PurchaseRequirement[]> {
-    const flags = await this.prisma.globalConfig.findUnique({
-      where: { id: 'singleton' },
-      select: {
-        dailyNetOrderingEnabled: true,
-        inventoryNetShadowEnabled: true,
-      },
-    });
-    const useNet = flags?.dailyNetOrderingEnabled === true;
-    const shadow = !useNet && flags?.inventoryNetShadowEnabled === true;
-
     const candidateIds = requirements
-      .filter((requirement) => {
-        const ingredient = ingredientLookup.get(requirement.ingredientId);
-        return (
-          useNet ||
-          shadow ||
-          (ingredient?.inventoryTracked !== false &&
-            ingredient?.netOrderingEnabled === true) ||
-          this.usesInventoryForRequirement(ingredient)
-        );
-      })
+      .filter((requirement) =>
+        this.usesInventoryForRequirement(
+          ingredientLookup.get(requirement.ingredientId),
+        ),
+      )
       .map((requirement) => requirement.ingredientId);
 
     const availabilityMap =
@@ -1085,18 +1065,13 @@ export class PurchasingService {
             ),
           }
         : undefined;
-      const useNetForIngredient =
-        useNet ||
-        (ingredient?.inventoryTracked !== false &&
-          ingredient?.netOrderingEnabled === true);
-      const usesInventory =
-        useNetForIngredient || this.usesInventoryForRequirement(ingredient);
+      const usesInventory = this.usesInventoryForRequirement(ingredient);
       const result = this.applyInventoryOffset({
         requirement,
         ingredient,
         availability,
         usesInventoryOverride: usesInventory,
-        useInTransit: useNetForIngredient,
+        useInTransit: usesInventory,
       });
 
       const deductedBaseQuantity =
@@ -1129,32 +1104,6 @@ export class PurchasingService {
             0,
           ),
         );
-      }
-
-      // 影子模式：开关没开时也算一遍净额，只记日志不改结果。
-      // 库存策略原料「只差在途」、以及日采原料，都要能看见差异。
-      if (
-        shadow &&
-        availability &&
-        (!this.usesInventoryForRequirement(ingredient) ||
-          Number(availability.inTransitQuantityG ?? 0) > 0)
-      ) {
-        const shadowResult = this.applyInventoryOffset({
-          requirement,
-          ingredient,
-          availability,
-          usesInventoryOverride: true,
-          useInTransit: true,
-        });
-        const oldShortage = Number(result.purchaseShortageQuantity ?? 0);
-        const netShortage = Number(
-          shadowResult.purchaseShortageQuantity ?? 0,
-        );
-        if (Math.abs(oldShortage - netShortage) > 0.001) {
-          this.logger.warn(
-            `[Net-Shadow] ${ingredient?.name ?? requirement.ingredientId} 旧缺口 ${oldShortage} / 净额缺口 ${netShortage}（在途 ${availability.inTransitQuantityG}）`,
-          );
-        }
       }
 
       return result;
@@ -1805,6 +1754,45 @@ export class PurchasingService {
     );
   }
 
+  /**
+   * 计算单条订单原料的采购毛需求（避免「手填出成率」与「盘点实耗系数」双重叠加）：
+   * - 未校准且系数为默认 1.00 时：沿用订单快照里的 detail.amount（含手填出成率 × 配方损耗率），过渡期不突变；
+   * - 一旦校准过（calibrationCount > 0）或手动调整过系数（factor ≠ 1）：
+   *   食材改用不含手填出成率的 detail.purchaseAmount（净需求 × 配方损耗率）× 实耗系数，与生产扣料 100% 同口径。
+   */
+  private resolveCalibratedPurchaseQuantity(
+    detail: any,
+    ingredientType: string | undefined,
+    ingredient: any,
+  ): number {
+    const type = String(ingredientType || detail?.type || '').toUpperCase();
+    const factor = Number(ingredient?.consumptionFactor ?? 1);
+    const hasCustomFactor =
+      ingredient?.inventoryTracked !== false &&
+      (Number(ingredient?.calibrationCount ?? 0) > 0 ||
+        (Number.isFinite(factor) &&
+          factor > 0 &&
+          Math.abs(factor - 1) > 0.0005));
+
+    if (type === 'FOOD' && hasCustomFactor) {
+      const purchaseAmount = Number(detail?.purchaseAmount || 0);
+      const baseWithoutYield =
+        Number.isFinite(purchaseAmount) && purchaseAmount > 0
+          ? purchaseAmount
+          : this.resolveSnapshotPurchaseQuantity(detail, type);
+      return this.applyConsumptionFactorToPurchaseQuantity(
+        baseWithoutYield,
+        ingredient,
+      );
+    }
+
+    const baseQuantity = this.resolveSnapshotPurchaseQuantity(detail, type);
+    return this.applyConsumptionFactorToPurchaseQuantity(
+      baseQuantity,
+      ingredient,
+    );
+  }
+
   private applyConsumptionFactorToPurchaseQuantity(
     quantity: number,
     ingredient: any,
@@ -1931,12 +1919,9 @@ export class PurchasingService {
 
         const type = recipeItem.ingredient_type || detail.type || 'FOOD';
         const ingredient = ingredientLookup.get(ingredientId);
-        const basePurchaseQuantity = this.resolveSnapshotPurchaseQuantity(
+        const purchaseQuantity = this.resolveCalibratedPurchaseQuantity(
           detail,
           type,
-        );
-        const purchaseQuantity = this.applyConsumptionFactorToPurchaseQuantity(
-          basePurchaseQuantity,
           ingredient,
         );
         if (purchaseQuantity <= 0) {
@@ -2601,6 +2586,17 @@ export class PurchasingService {
     });
 
     if (mergeResult.merged) {
+      const mergedAllocationLines =
+        this.buildInventoryAllocationLines(purchaseRequirements);
+      if (mergedAllocationLines.length > 0) {
+        await this.inventoryService.createAllocationForOrderDemand({
+          targetDate: new Date(`${params.targetDate}T12:00:00`),
+          purchaseListId: mergeResult.id,
+          sourceOrderIds: [],
+          createdById: params.createdById,
+          lines: mergedAllocationLines,
+        });
+      }
       this.logger.log(
         `[TastingPackPlan] 备货单 ${params.planId} 合并进同日试吃装采购清单 ${mergeResult.id}`,
       );
@@ -2628,12 +2624,9 @@ export class PurchasingService {
         detail.type || ingredientLookup.get(ingredientId)?.type || 'FOOD',
       ).toUpperCase() as PurchaseRequirement['type'];
       const ingredient = ingredientLookup.get(ingredientId);
-      const basePurchaseQuantity = this.resolveSnapshotPurchaseQuantity(
+      const purchaseQuantity = this.resolveCalibratedPurchaseQuantity(
         detail,
         type,
-      );
-      const purchaseQuantity = this.applyConsumptionFactorToPurchaseQuantity(
-        basePurchaseQuantity,
         ingredient,
       );
       if (purchaseQuantity <= 0) continue;
@@ -3096,12 +3089,9 @@ export class PurchasingService {
 
         const type = recipeItem.ingredient_type || detail.type || 'FOOD';
         const ingredientForCalc = ingredientLookup.get(ingredientId);
-        const basePurchaseQuantity = this.resolveSnapshotPurchaseQuantity(
+        const purchaseQuantity = this.resolveCalibratedPurchaseQuantity(
           detail,
           type,
-        );
-        const purchaseQuantity = this.applyConsumptionFactorToPurchaseQuantity(
-          basePurchaseQuantity,
           ingredientForCalc,
         );
 
@@ -3783,125 +3773,156 @@ export class PurchasingService {
       throw new BadRequestException('这些订单不在当前采购清单中');
     }
 
-    // 3. 查询被剔除的订单
-    const orderPromises = validOrderIds.map((id) =>
-      this.orderRepository.findById(id),
+    // 3. 查询被剔除的订单与剩余订单
+    const removedOrders = (
+      await Promise.all(
+        validOrderIds.map((id) => this.orderRepository.findById(id)),
+      )
+    ).filter((o): o is Order => o !== null);
+
+    const remainingOrderIds = purchaseList.sourceOrderIds.filter(
+      (id) => !validOrderIds.includes(id),
     );
-    const orderResults = await Promise.all(orderPromises);
-    const orders = orderResults.filter((o) => o !== null);
+    const remainingOrders = (
+      await Promise.all(
+        remainingOrderIds.map((id) => this.orderRepository.findById(id)),
+      )
+    ).filter((o): o is Order => o !== null);
 
-    // 4. 计算被剔除订单的原料需求（用于扣减，同步乘实耗系数与当前单价保持加减对称）
-    const ingredientLookup = await this.buildIngredientLookupFromOrders(orders);
-    const ingredientDeductionMap = new Map<string, number>();
-    const ingredientCostMap = new Map<string, number>();
+    // 4. 先释放旧预占，再对剩余订单完整重算需求与库存抵扣，
+    // 确保 grossQuantityNeeded / stockDeductedQuantity / purchaseShortageQuantity / quantityNeeded 四项完全同步。
+    await this.inventoryService.releaseAllocationsForPurchaseList(
+      purchaseListId,
+    );
+    const remainingRequirements =
+      remainingOrders.length > 0
+        ? await this.calculatePurchaseRequirementsFromOrders(
+            remainingOrders,
+            purchaseListId,
+          )
+        : [];
 
-    for (const order of orders) {
-      const pricingBreakdown = await this.resolveOrderPricingBreakdown(order);
-      if (!pricingBreakdown) {
-        continue;
-      }
-
-      const ingredientDetails = pricingBreakdown.ingredientDetails || [];
-
-      for (const detail of ingredientDetails) {
-        const key = this.buildPurchaseRequirementKey(
-          detail.ingredientId,
-          detail.procurementSkuId,
-        );
-        const ingredient = ingredientLookup.get(detail.ingredientId);
-        const type = detail.type || ingredient?.type || 'FOOD';
-        const basePurchaseQuantity = this.resolveSnapshotPurchaseQuantity(
-          detail,
-          type,
-        );
-        const purchaseQuantity = this.applyConsumptionFactorToPurchaseQuantity(
-          basePurchaseQuantity,
-          ingredient,
-        );
-        const cost = this.resolveRequirementCostFromCurrentPrice({
-          ingredient,
-          type,
-          quantity: purchaseQuantity,
-          fallbackCost: Number(detail.cost) || 0,
-        });
-
-        if (purchaseQuantity <= 0) continue;
-
-        ingredientDeductionMap.set(
-          key,
-          (ingredientDeductionMap.get(key) || 0) + purchaseQuantity,
-        );
-        ingredientCostMap.set(key, (ingredientCostMap.get(key) || 0) + cost);
+    const existingItemByKey = new Map<string, PurchaseItem>();
+    for (const item of purchaseList.items) {
+      const key = this.buildPurchaseRequirementKey(
+        item.ingredientId,
+        item.procurementSkuId,
+      );
+      if (!existingItemByKey.has(key)) {
+        existingItemByKey.set(key, item);
       }
     }
 
-    // 5. 更新采购清单项
+    const manualItems = purchaseList.items.filter(
+      (item) => item.ingredientId && item.ingredientId.startsWith('manual-'),
+    );
+    const nextItemByKey = new Map<string, PurchaseItem>();
+
+    for (const req of remainingRequirements) {
+      const key = this.buildPurchaseRequirementKey(
+        req.ingredientId,
+        req.procurementSkuId,
+      );
+      const prev = existingItemByKey.get(key);
+      if (prev) {
+        const updatedItem = new PurchaseItem({
+          id: prev.id,
+          purchaseListId,
+          ingredientId: req.ingredientId,
+          procurementSkuId: req.procurementSkuId ?? prev.procurementSkuId,
+          procurementSkuName: req.procurementSkuName ?? prev.procurementSkuName,
+          suggestedProductId: req.suggestedProductId ?? prev.suggestedProductId,
+          suggestedProductName:
+            req.suggestedProductName ?? prev.suggestedProductName,
+          ingredientName: req.ingredientName,
+          type: req.type,
+          quantityNeeded: req.quantityNeeded,
+          quantityUnit: req.quantityUnit,
+          estimatedCost: req.estimatedCost,
+          grossQuantityNeeded: req.grossQuantityNeeded,
+          stockDeductedQuantity: req.stockDeductedQuantity,
+          purchaseShortageQuantity: req.purchaseShortageQuantity,
+          onHandQuantity: req.onHandQuantity,
+          allocatedQuantity: req.allocatedQuantity,
+          availableQuantity: req.availableQuantity,
+          usesInventory: req.usesInventory,
+          noPurchaseNeeded: prev.noPurchaseNeeded,
+          noPurchaseReason: prev.noPurchaseReason,
+          noPurchaseMarkedAt: prev.noPurchaseMarkedAt,
+          noPurchaseMarkedById: prev.noPurchaseMarkedById,
+          purchaseChannel: req.purchaseChannel ?? prev.purchaseChannel,
+          productModel: req.productModel ?? prev.productModel,
+          displayUnit: req.displayUnit ?? prev.displayUnit,
+          notes: prev.notes,
+        });
+        nextItemByKey.set(key, updatedItem);
+      } else {
+        nextItemByKey.set(
+          key,
+          this.createPurchaseItemFromRequirement(purchaseListId, req),
+        );
+      }
+    }
+
+    for (const manual of manualItems) {
+      const key = this.buildPurchaseRequirementKey(
+        manual.ingredientId,
+        manual.procurementSkuId,
+      );
+      if (!nextItemByKey.has(key)) {
+        nextItemByKey.set(key, manual);
+      }
+    }
+
+    const itemsToKeep = Array.from(nextItemByKey.values());
+    const keptIds = new Set(itemsToKeep.map((item) => item.id));
+    const removedItemIds = purchaseList.items
+      .filter((item) => !keptIds.has(item.id))
+      .map((item) => item.id);
+
     const affectedItems: Array<{
       ingredientId: string;
       ingredientName: string;
       oldQuantity: number;
       newQuantity: number;
     }> = [];
-
-    const itemsToKeep: PurchaseItem[] = [];
-
-    for (const item of purchaseList.items) {
-      const itemKey = this.buildPurchaseRequirementKey(
-        item.ingredientId,
-        item.procurementSkuId,
+    for (const prev of purchaseList.items) {
+      const key = this.buildPurchaseRequirementKey(
+        prev.ingredientId,
+        prev.procurementSkuId,
       );
-      const deduction = ingredientDeductionMap.get(itemKey) || 0;
-
-      if (deduction > 0) {
-        const oldQuantity = item.quantityNeeded;
-        item.quantityNeeded -= deduction;
-
-        // 如果数量为0或负数，删除该项
-        if (item.quantityNeeded <= 0.01) {
-          affectedItems.push({
-            ingredientId: item.ingredientId,
-            ingredientName: item.ingredientName,
-            oldQuantity,
-            newQuantity: 0,
-          });
-          // 不添加到 itemsToKeep，相当于删除
-        } else {
-          item.estimatedCost = Math.max(
-            this.roundNumber(
-              Number(item.estimatedCost) - (ingredientCostMap.get(itemKey) || 0),
-              2,
-            ),
-            0,
-          );
-          affectedItems.push({
-            ingredientId: item.ingredientId,
-            ingredientName: item.ingredientName,
-            oldQuantity,
-            newQuantity: item.quantityNeeded,
-          });
-          itemsToKeep.push(item);
-        }
-      } else {
-        itemsToKeep.push(item);
+      const next = nextItemByKey.get(key);
+      const oldQty = Number(
+        prev.purchaseShortageQuantity ?? prev.quantityNeeded ?? 0,
+      );
+      const newQty = next
+        ? Number(next.purchaseShortageQuantity ?? next.quantityNeeded ?? 0)
+        : 0;
+      if (Math.abs(oldQty - newQty) > 0.0005 || !next) {
+        affectedItems.push({
+          ingredientId: prev.ingredientId,
+          ingredientName: prev.ingredientName,
+          oldQuantity: oldQty,
+          newQuantity: newQty,
+        });
       }
     }
 
     purchaseList.items = itemsToKeep;
-
-    // 6. 更新采购清单汇总
     purchaseList.itemCount = purchaseList.items.length;
-    purchaseList.totalEstimatedCost = purchaseList.items.reduce(
-      (sum, item) => sum + Number(item.estimatedCost),
-      0,
+    purchaseList.totalEstimatedCost = this.roundNumber(
+      purchaseList.items.reduce(
+        (sum, item) => sum + Number(item.estimatedCost || 0),
+        0,
+      ),
+      2,
     );
-    purchaseList.sourceOrderIds = purchaseList.sourceOrderIds.filter(
-      (id) => !validOrderIds.includes(id),
-    );
+    purchaseList.sourceOrderIds = remainingOrderIds;
     purchaseList.updatedAt = new Date();
 
-    // 7. 回退订单状态
+    // 5. 回退被剔除订单状态（PURCHASING → PAID）
     let restoredCount = 0;
-    for (const order of orders) {
+    for (const order of removedOrders) {
       if (order.status === OrderStatus.PURCHASING) {
         try {
           order.transitionTo(OrderStatus.PAID);
@@ -3918,38 +3939,35 @@ export class PurchasingService {
       }
     }
 
-    // 8. 保存采购清单
+    // 6. 删除不再需要的明细行，保存清单并重建剩余订单的库存预占
+    if (
+      removedItemIds.length > 0 &&
+      typeof this.prisma?.purchaseItem?.deleteMany === 'function'
+    ) {
+      await this.prisma.purchaseItem.deleteMany({
+        where: {
+          purchaseListId,
+          id: { in: removedItemIds },
+        },
+      });
+    }
     const saved = await this.purchaseListRepository.save(purchaseList);
-    await this.inventoryService.releaseAllocationsForPurchaseList(
-      purchaseListId,
-    );
-    const remainingOrderResults = await Promise.all(
-      purchaseList.sourceOrderIds.map((id) =>
-        this.orderRepository.findById(id),
-      ),
-    );
-    const remainingOrders = remainingOrderResults.filter(
-      (order): order is Order => order !== null,
-    );
-    const remainingRequirements =
-      await this.calculatePurchaseRequirementsFromOrders(
-        remainingOrders,
+    if (remainingRequirements.length > 0) {
+      await this.createInventoryAllocationForRequirements({
+        requirements: remainingRequirements,
+        targetDate: new Date(purchaseList.targetDate),
         purchaseListId,
-      );
-    await this.createInventoryAllocationForRequirements({
-      requirements: remainingRequirements,
-      targetDate: new Date(purchaseList.targetDate),
-      purchaseListId,
-      sourceOrderIds: purchaseList.sourceOrderIds,
-      createdById: operatorId,
-    });
+        sourceOrderIds: remainingOrderIds,
+        createdById: operatorId,
+      });
+    }
 
     this.logger.log(
-      `Removed ${orders.length} orders from purchase list ${purchaseListId}`,
+      `Removed ${removedOrders.length} orders from purchase list ${purchaseListId} (restored ${restoredCount})`,
     );
 
     return {
-      removedCount: orders.length,
+      removedCount: removedOrders.length,
       affectedItems,
       purchaseList: saved,
     };

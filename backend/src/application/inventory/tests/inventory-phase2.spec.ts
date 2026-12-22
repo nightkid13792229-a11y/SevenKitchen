@@ -476,9 +476,52 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
     });
   });
 
-  describe('PurchasingService per-ingredient net ordering & factor scaling', () => {
-    it('applies consumptionFactor and current price symmetrically when removing orders from a purchase list', async () => {
+  describe('PurchasingService unified stock deduction (Option A) & factor calibration', () => {
+    it('does not double-count manual yieldRate once calibrated: uses purchaseAmount * factor instead of amount * factor', () => {
+      const purchasingService = new PurchasingService(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+      );
+
+      const detail = {
+        ingredientId: 'ing-pumpkin',
+        type: 'FOOD',
+        amount: 1.338, // 含手填出成率 0.80: (1.0 / 0.80) * 1.07 = 1.3375
+        purchaseAmount: 1.07, // 不含手填出成率: 1.0 * 1.07 = 1.07
+      };
+
+      // 未校准且系数为 1.00 时，沿用老口径 detail.amount
+      const beforeCalib = (
+        purchasingService as any
+      ).resolveCalibratedPurchaseQuantity(detail, 'FOOD', {
+        inventoryTracked: true,
+        consumptionFactor: 1.0,
+        calibrationCount: 0,
+      });
+      expect(beforeCalib).toBeCloseTo(1.338, 3);
+
+      // 校准出实耗系数 1.25 后，改用 purchaseAmount * 1.25（绝不再除一次手填出成率！）
+      const afterCalib = (
+        purchasingService as any
+      ).resolveCalibratedPurchaseQuantity(detail, 'FOOD', {
+        inventoryTracked: true,
+        consumptionFactor: 1.25,
+        calibrationCount: 1,
+      });
+      expect(afterCalib).toBeCloseTo(1.338, 3); // 1.07 * 1.25 = 1.3375 => 1.338（而非 1.338 * 1.25 = 1.673）
+    });
+
+    it('recalculates gross/deducted/shortage in sync when removing orders from a purchase list', async () => {
       const savedLists: any[] = [];
+      const deletedItemIds: any[] = [];
       const purchaseList: any = {
         id: 'pl-1',
         status: 'PENDING',
@@ -488,11 +531,15 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
         totalEstimatedCost: 48,
         items: [
           {
+            id: 'item-pumpkin',
             ingredientId: 'ing-pumpkin',
             ingredientName: '南瓜',
             procurementSkuId: undefined,
-            quantityNeeded: 2.4, // 2 orders * 1kg * 1.2 factor
-            estimatedCost: 48, // 2.4kg * 20元/kg
+            quantityNeeded: 1.9,
+            grossQuantityNeeded: 2.4,
+            stockDeductedQuantity: 0.5,
+            purchaseShortageQuantity: 1.9,
+            estimatedCost: 38,
           },
         ],
       };
@@ -500,33 +547,11 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       const orderRepo: any = {
         findById: jest.fn(async (id: string) => ({
           id,
-          status: 'PAID',
+          status: 'PURCHASING',
           items: [],
-          pricingBreakdownSnapshot: {
-            ingredientDetails: [
-              {
-                ingredientId: 'ing-pumpkin',
-                name: '南瓜',
-                type: 'FOOD',
-                amount: 1.0, // kg
-                cost: 20,
-              },
-            ],
-          },
+          transitionTo: jest.fn(),
         })),
-      };
-      const ingredientRepo: any = {
-        findByIds: jest.fn(async () => [
-          {
-            id: 'ing-pumpkin',
-            name: '南瓜',
-            type: 'FOOD',
-            baseUnit: 'G',
-            inventoryTracked: true,
-            consumptionFactor: 1.2,
-            getUnitCost: () => 0.02, // 20 元/kg
-          },
-        ]),
+        save: jest.fn(async (o: any) => o),
       };
       const purchaseListRepo: any = {
         findById: jest.fn(async () => purchaseList),
@@ -537,26 +562,48 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       };
       const inventoryService: any = {
         releaseAllocationsForPurchaseList: jest.fn(async () => undefined),
+        createAllocationForOrderDemand: jest.fn(async () => ({ id: 'alloc-2' })),
+      };
+      const prisma: any = {
+        purchaseItem: {
+          deleteMany: jest.fn(async (args: any) => {
+            deletedItemIds.push(args);
+            return { count: 0 };
+          }),
+        },
       };
 
       const purchasingService = new PurchasingService(
         orderRepo,
         {} as any,
-        ingredientRepo,
+        {} as any,
         {} as any,
         inventoryService,
         {} as any,
         purchaseListRepo,
         {} as any,
         {} as any,
-        {} as any,
+        prisma,
       );
       jest
         .spyOn(purchasingService as any, 'calculatePurchaseRequirementsFromOrders')
-        .mockResolvedValue([]);
-      jest
-        .spyOn(purchasingService as any, 'createInventoryAllocationForRequirements')
-        .mockResolvedValue(undefined);
+        .mockResolvedValue([
+          {
+            ingredientId: 'ing-pumpkin',
+            ingredientName: '南瓜',
+            type: 'FOOD',
+            quantityNeeded: 0.7,
+            grossQuantityNeeded: 1.2,
+            stockDeductedQuantity: 0.5,
+            purchaseShortageQuantity: 0.7,
+            onHandQuantity: 0.5,
+            allocatedQuantity: 0,
+            availableQuantity: 0.5,
+            usesInventory: true,
+            quantityUnit: 'kg',
+            estimatedCost: 14,
+          },
+        ]);
 
       const res = await purchasingService.removeOrdersFromPurchaseList(
         'pl-1',
@@ -565,31 +612,30 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       );
 
       expect(res.affectedItems).toHaveLength(1);
-      expect(res.affectedItems[0].oldQuantity).toBeCloseTo(2.4, 3);
-      expect(res.affectedItems[0].newQuantity).toBeCloseTo(1.2, 3);
-      expect(purchaseList.items[0].estimatedCost).toBeCloseTo(24, 2);
+      expect(res.affectedItems[0].oldQuantity).toBeCloseTo(1.9, 3);
+      expect(res.affectedItems[0].newQuantity).toBeCloseTo(0.7, 3);
+      expect(purchaseList.items[0].id).toBe('item-pumpkin');
+      expect(purchaseList.items[0].grossQuantityNeeded).toBeCloseTo(1.2, 3);
+      expect(purchaseList.items[0].stockDeductedQuantity).toBeCloseTo(0.5, 3);
+      expect(purchaseList.items[0].purchaseShortageQuantity).toBeCloseTo(0.7, 3);
+      expect(purchaseList.items[0].quantityNeeded).toBeCloseTo(0.7, 3);
+      expect(purchaseList.items[0].estimatedCost).toBeCloseTo(14, 2);
       expect(savedLists).toHaveLength(1);
+      expect(deletedItemIds).toHaveLength(0);
     });
-    it('deducts inventory for calibrated ingredient with netOrderingEnabled=true while keeping uncalibrated ingredient gross', async () => {
-      const prisma: any = {
-        globalConfig: {
-          findUnique: jest.fn(async () => ({
-            dailyNetOrderingEnabled: false,
-            inventoryNetShadowEnabled: false,
-          })),
-        },
-      };
+
+    it('deducts inventory & replenishment in-transit for ALL tracked ingredients and skips ONLY inventoryTracked=false (Option A)', async () => {
       const inventoryService: any = {
         getAvailabilityByIngredientIds: jest.fn(async () =>
           new Map([
             [
-              'ing-calibrated',
+              'ing-tracked-daily',
               {
-                ingredientId: 'ing-calibrated',
+                ingredientId: 'ing-tracked-daily',
                 onHandQuantityG: 500,
                 allocatedQuantityG: 0,
                 availableQuantityG: 500,
-                inTransitQuantityG: 0,
+                inTransitQuantityG: 100,
               },
             ],
           ]),
@@ -606,28 +652,15 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
         {} as any,
         {} as any,
         {} as any,
-        prisma,
+        {} as any,
       );
 
       const ingredientLookup = new Map<string, any>([
         [
-          'ing-calibrated',
+          'ing-tracked-daily',
           {
-            id: 'ing-calibrated',
+            id: 'ing-tracked-daily',
             name: '南瓜',
-            baseUnit: 'G',
-            inventoryTracked: true,
-            procurementStrategy: IngredientProcurementStrategy.DAILY_PURCHASE,
-            consumptionFactor: 1.2,
-            calibrationCount: 2,
-            netOrderingEnabled: true,
-          },
-        ],
-        [
-          'ing-uncalibrated',
-          {
-            id: 'ing-uncalibrated',
-            name: '胡萝卜',
             baseUnit: 'G',
             inventoryTracked: true,
             procurementStrategy: IngredientProcurementStrategy.DAILY_PURCHASE,
@@ -636,55 +669,75 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
             netOrderingEnabled: false,
           },
         ],
+        [
+          'ing-untracked',
+          {
+            id: 'ing-untracked',
+            name: '饮用水',
+            baseUnit: 'ML',
+            inventoryTracked: false,
+            procurementStrategy: IngredientProcurementStrategy.DAILY_PURCHASE,
+            consumptionFactor: 1.0,
+            calibrationCount: 0,
+            netOrderingEnabled: false,
+          },
+        ],
       ]);
 
-      // 验证毛需求乘实耗系数
-      const scaledPumpkin = (
-        purchasingService as any
-      ).applyConsumptionFactorToPurchaseQuantity(
-        1000,
-        ingredientLookup.get('ing-calibrated'),
-      );
-      expect(scaledPumpkin).toBe(1200);
-
-      // 验证逐原料净额下单：南瓜已校准扣掉 500g 剩 700g；胡萝卜未校准维持全量 800g
       const result = await (purchasingService as any).applyInventoryAvailability(
         [
           {
-            ingredientId: 'ing-calibrated',
+            ingredientId: 'ing-tracked-daily',
             ingredientName: '南瓜',
             type: 'FOOD',
-            quantityNeeded: 1200,
+            quantityNeeded: 1000,
             quantityUnit: 'G',
-            estimatedCost: 12,
+            estimatedCost: 10,
           },
           {
-            ingredientId: 'ing-uncalibrated',
-            ingredientName: '胡萝卜',
+            ingredientId: 'ing-untracked',
+            ingredientName: '饮用水',
             type: 'FOOD',
-            quantityNeeded: 800,
-            quantityUnit: 'G',
-            estimatedCost: 8,
+            quantityNeeded: 500,
+            quantityUnit: 'ML',
+            estimatedCost: 1,
           },
         ],
         ingredientLookup,
       );
 
+      // 需要入库的原料默认扣库存（500g）+ 扣补货在途（100g）= 买 400g
       expect(result[0].usesInventory).toBe(true);
       expect(result[0].stockDeductedQuantity).toBe(500);
-      expect(result[0].quantityNeeded).toBe(700);
+      expect(result[0].inTransitQuantity).toBe(100);
+      expect(result[0].quantityNeeded).toBe(400);
 
+      // 无需入库的原料不扣库存
       expect(result[1].usesInventory).toBe(false);
       expect(result[1].stockDeductedQuantity).toBe(0);
-      expect(result[1].quantityNeeded).toBe(800);
+      expect(result[1].quantityNeeded).toBe(500);
     });
   });
 
-  describe('KitchenService consumption-factor deduction snapshot', () => {
-    it('keeps required_g as standard recipe weight while scaling actual_g by consumptionFactor', async () => {
+  describe('KitchenService consumption-factor & ML liquid deduction snapshot', () => {
+    it('converts ML liquid food ingredients from grams to mL using density and scales by consumptionFactor', async () => {
       const inventoryService: any = {
-        getConsumptionFactorMap: jest.fn(
-          async () => new Map([['ing-pumpkin', 1.2], ['ing-rice', 0.4]]),
+        getDeductionMetaMap: jest.fn(
+          async () =>
+            new Map([
+              [
+                'ing-pumpkin',
+                { consumptionFactor: 1.2, baseUnit: 'G', densityGPerMl: null },
+              ],
+              [
+                'ing-rice',
+                { consumptionFactor: 0.4, baseUnit: 'G', densityGPerMl: null },
+              ],
+              [
+                'ing-flax-oil',
+                { consumptionFactor: 1.0, baseUnit: 'ML', densityGPerMl: 0.93 },
+              ],
+            ]),
         ),
       };
       const globalConfigService: any = {
@@ -715,13 +768,19 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
               ingredient_id: 'ing-pumpkin',
               name: '南瓜',
               ingredient_type: 'FOOD',
-              ratio: 60,
+              ratio: 50,
             },
             {
               ingredient_id: 'ing-rice',
               name: '大米',
               ingredient_type: 'FOOD',
-              ratio: 40,
+              ratio: 40.7,
+            },
+            {
+              ingredient_id: 'ing-flax-oil',
+              name: '亚麻籽油',
+              ingredient_type: 'FOOD',
+              ratio: 9.3, // 93g / 0.93 = 100 mL
             },
           ],
         },
@@ -730,13 +789,56 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       const built = await (kitchenService as any).buildIngredientsUsageSnapshot(
         unit,
       );
-      expect(built.snapshot['ing-pumpkin'].required_g).toBeCloseTo(600, 1);
-      expect(built.snapshot['ing-pumpkin'].actual_g).toBeCloseTo(720, 1);
+      expect(built.snapshot['ing-pumpkin'].required_g).toBeCloseTo(500, 1);
+      expect(built.snapshot['ing-pumpkin'].actual_g).toBeCloseTo(600, 1);
       expect(built.snapshot['ing-pumpkin'].consumption_factor).toBe(1.2);
 
-      expect(built.snapshot['ing-rice'].required_g).toBeCloseTo(400, 1);
-      expect(built.snapshot['ing-rice'].actual_g).toBeCloseTo(160, 1);
+      expect(built.snapshot['ing-rice'].required_g).toBeCloseTo(407, 1);
+      expect(built.snapshot['ing-rice'].actual_g).toBeCloseTo(162.8, 1);
       expect(built.snapshot['ing-rice'].consumption_factor).toBe(0.4);
+
+      // 亚麻籽油 93g 按密度 0.93 折算为 100 mL
+      expect(built.snapshot['ing-flax-oil'].required_g).toBeCloseTo(100, 1);
+      expect(built.snapshot['ing-flax-oil'].actual_g).toBeCloseTo(100, 1);
+    });
+  });
+
+  describe('Cross-batch allocation protection', () => {
+    it('keeps allocation ACTIVE if another order sharing the same allocation is still IN_PRODUCTION', async () => {
+      const updateManyCalls: any[] = [];
+      const prisma: any = {
+        $transaction: jest.fn(async (cb: any) =>
+          cb({
+            inventoryAllocation: {
+              findMany: jest.fn(async () => [
+                {
+                  id: 'alloc-shared',
+                  sourceOrderIds: ['order-A', 'order-B'],
+                  lines: [{ quantityG: 500 }],
+                },
+              ]),
+              updateMany: jest.fn(async (args: any) => {
+                updateManyCalls.push(args);
+                return { count: 0 };
+              }),
+            },
+            order: {
+              findMany: jest.fn(async () => [
+                { id: 'order-B', status: 'IN_PRODUCTION' },
+              ]),
+            },
+          }),
+        ),
+      };
+
+      const service = new InventoryService({} as any, {} as any, prisma);
+      const res = await service.consumeAllocationsForOrderIds(
+        ['order-A'],
+        'batch-1',
+      );
+
+      expect(res.consumedAllocationCount).toBe(0);
+      expect(updateManyCalls).toHaveLength(0);
     });
   });
 });

@@ -312,14 +312,44 @@ export class TastingPackAutoProductionService {
     }
 
     if (params.productionPlanId) {
-      await this.prisma.tastingPackProductionPlan.update({
+      const stockedPlan = await this.prisma.tastingPackProductionPlan.update({
         where: { id: params.productionPlanId },
         data: {
           status: 'STOCKED' as any,
           stockedSets: params.actualBags,
           stockedAt: now,
         },
+        select: { id: true, purchaseListId: true },
       });
+
+      // 试吃装采购单没有 sourceOrderIds，完工后必须按 purchaseListId 释放库存预占，
+      // 否则该笔预占会永远保持 ACTIVE 锁死可用库存。
+      if (
+        stockedPlan?.purchaseListId &&
+        typeof (this.prisma as any).inventoryAllocation?.updateMany === 'function'
+      ) {
+        const remainingUnstockedCount =
+          typeof this.prisma.tastingPackProductionPlan?.count === 'function'
+            ? await this.prisma.tastingPackProductionPlan.count({
+                where: {
+                  purchaseListId: stockedPlan.purchaseListId,
+                  status: { notIn: ['STOCKED', 'CANCELLED'] as any },
+                },
+              })
+            : 0;
+        if (remainingUnstockedCount === 0) {
+          await (this.prisma as any).inventoryAllocation.updateMany({
+            where: {
+              purchaseListId: stockedPlan.purchaseListId,
+              status: 'ACTIVE',
+            },
+            data: {
+              status: 'CONSUMED',
+              consumedAt: now,
+            },
+          });
+        }
+      }
     }
 
     return {

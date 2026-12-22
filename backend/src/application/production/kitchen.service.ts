@@ -178,23 +178,46 @@ export class StaffProductionService {
     });
 
     const ingredientIds = usage.items.map((item) => item.ingredientId);
-    const factorMap =
+    const metaMap =
+      typeof (this.inventoryService as any)?.getDeductionMetaMap === 'function'
+        ? await this.inventoryService.getDeductionMetaMap(ingredientIds)
+        : new Map<
+            string,
+            {
+              consumptionFactor: number;
+              baseUnit: string;
+              densityGPerMl: number | null;
+            }
+          >();
+    const fallbackFactorMap =
+      metaMap.size === 0 &&
       typeof (this.inventoryService as any)?.getConsumptionFactorMap ===
-      'function'
+        'function'
         ? await this.inventoryService.getConsumptionFactorMap(ingredientIds)
         : new Map<string, number>();
 
     const snapshot: IngredientsUsageSnapshot = {};
     for (const item of usage.items) {
       // 保留配方标准量 required_g 供后续盘点学习实耗系数；
-      // 实际扣减量 actual_g = required_g × 实耗系数（默认 1.0）。
-      const rawFactor = Number(factorMap.get(item.ingredientId) ?? 1);
+      // 按 mL 管理的液体食材（如亚麻籽油）先按密度把克折算为 mL，确保入库、扣料、盘点与采购同单位不叠算密度；
+      // 实际扣减量 actual_g = baseRequired × 实耗系数（默认 1.0）。
+      const meta = metaMap.get(item.ingredientId);
+      const baseRequired =
+        item.type === 'FOOD' &&
+        meta?.baseUnit === 'ML' &&
+        meta.densityGPerMl &&
+        meta.densityGPerMl > 0
+          ? Number((item.requiredAmount / meta.densityGPerMl).toFixed(3))
+          : item.requiredAmount;
+      const rawFactor = Number(
+        meta?.consumptionFactor ?? fallbackFactorMap.get(item.ingredientId) ?? 1,
+      );
       const factor =
         Number.isFinite(rawFactor) && rawFactor > 0 ? rawFactor : 1;
-      const actualAmount = Number((item.requiredAmount * factor).toFixed(3));
+      const actualAmount = Number((baseRequired * factor).toFixed(3));
       snapshot[item.ingredientId] = {
-        required_g: item.requiredAmount,
-        actual_g: actualAmount > 0 ? actualAmount : item.requiredAmount,
+        required_g: baseRequired,
+        actual_g: actualAmount > 0 ? actualAmount : baseRequired,
         consumption_factor: factor,
       };
     }

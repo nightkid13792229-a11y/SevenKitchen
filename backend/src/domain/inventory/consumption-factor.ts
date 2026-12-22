@@ -54,6 +54,48 @@ export function normalizeConsumptionFactor(value?: number | null): number {
   return round(clamp(num, MIN_CONSUMPTION_FACTOR, MAX_CONSUMPTION_FACTOR), 3);
 }
 
+/**
+ * 解析原料当前实际生效的实耗系数（与采购方案 A 口径完全一致）：
+ * - 无需库存管理（inventoryTracked === false）：固定 1
+ * - 已完成过盘点校准（calibrationCount > 0）或已手动设置过非 1.0 系数：使用 consumptionFactor
+ * - 过渡期未校准食材（type === 'FOOD'，calibrationCount === 0，consumptionFactor === 1.0）
+ *   且原料档案配置了老出成率 0 < edible_yield_rate < 1：
+ *   生效系数 = 1 / edible_yield_rate（如鸡胸出成率 0.90 → 生效系数 1.1111），
+ *   确保「采购毛重入库」与「生产完工扣库」同口径，不产生账面虚盈。
+ */
+export function resolveEffectiveConsumptionFactor(params: {
+  ingredientType?: string | null;
+  inventoryTracked?: boolean | null;
+  consumptionFactor?: number | null;
+  calibrationCount?: number | null;
+  edibleYieldRate?: number | null;
+}): number {
+  if (params.inventoryTracked === false) {
+    return 1;
+  }
+  const storedFactor = normalizeConsumptionFactor(params.consumptionFactor);
+  const calibrationCount = Number(params.calibrationCount ?? 0);
+  const hasCustomFactor =
+    calibrationCount > 0 || Math.abs(storedFactor - 1) > 0.0005;
+  if (hasCustomFactor) {
+    return storedFactor;
+  }
+  const type = String(params.ingredientType || 'FOOD').toUpperCase();
+  const yieldRate = Number(params.edibleYieldRate ?? 0);
+  if (
+    type === 'FOOD' &&
+    Number.isFinite(yieldRate) &&
+    yieldRate > 0 &&
+    yieldRate < 1
+  ) {
+    return round(
+      clamp(1 / yieldRate, MIN_CONSUMPTION_FACTOR, MAX_CONSUMPTION_FACTOR),
+      4,
+    );
+  }
+  return storedFactor;
+}
+
 export function minRecipeUsageForCalibration(
   ingredientType: string,
   baseUnit: string,

@@ -568,4 +568,222 @@ describe('Phase 3 unified purchasing — audit fixes', () => {
     expect(completedList.pendingShortfallCount).toBe(0);
     expect(completedList.reimbursementStatus).toBe('PENDING_REVIEW');
   });
+
+  it('preserves snapshot onHandBaseQuantity in getPurchaseListDetail instead of overwriting with post-inbound live stock (P1-2)', async () => {
+    const purchaseList = PurchaseList.fromPrisma({
+      id: 'pl-snap',
+      targetDate: new Date('2026-12-23T12:00:00Z'),
+      kind: PurchaseListKind.ORDER_DEMAND,
+      status: PurchaseListStatus.COMPLETED,
+      totalEstimatedCost: 30,
+      itemCount: 1,
+      createdById: 'user-1',
+      sourceOrderIds: ['order-1'],
+      items: [
+        {
+          id: 'item-chicken',
+          purchaseListId: 'pl-snap',
+          ingredientId: 'ing-chicken',
+          ingredientName: '鸡胸',
+          type: 'FOOD',
+          quantityNeeded: 0.779,
+          grossQuantityNeeded: 0.779,
+          stockDeductedQuantity: 0,
+          purchaseShortageQuantity: 0.779,
+          onHandQuantity: 0, // 生成清单时库存为 0
+          quantityUnit: 'kg',
+          estimatedCost: 30,
+        },
+      ],
+    });
+
+    const purchaseListRepository: any = {
+      findById: jest.fn(async () => purchaseList),
+      findSourceOrderSummaries: jest.fn(async () => []),
+    };
+    const ingredientRepository: any = {
+      findByIds: jest.fn(async () => [
+        {
+          id: 'ing-chicken',
+          name: '鸡胸',
+          type: 'FOOD',
+          baseUnit: 'G',
+          inventoryTracked: true,
+          consumptionFactor: 1,
+          calibrationCount: 0,
+          properties: { edible_yield_rate: 0.9 },
+        },
+      ]),
+    };
+    const inventoryService: any = {
+      // 模拟采购入库后实时库存涨到了 800g
+      getAvailabilityByIngredientIds: jest.fn(async () =>
+        new Map([
+          [
+            'ing-chicken',
+            {
+              ingredientId: 'ing-chicken',
+              onHandQuantityG: 800,
+              allocatedQuantityG: 0,
+              availableQuantityG: 800,
+              inTransitQuantityG: 0,
+            },
+          ],
+        ]),
+      ),
+    };
+    const prisma: any = {
+      order: {
+        findMany: jest.fn(async () => [
+          {
+            id: 'order-1',
+            remakeFromOrderId: null,
+            items: [
+              {
+                recipeSnapshot: {
+                  production_loss_rate: 1.05,
+                  items: [
+                    {
+                      ingredient_id: 'ing-chicken',
+                      ingredient_type: 'FOOD',
+                    },
+                  ],
+                },
+              },
+            ],
+            pricingBreakdownSnapshot: {
+              ingredientDetails: [
+                {
+                  ingredientId: 'ing-chicken',
+                  name: '鸡胸',
+                  type: 'FOOD',
+                  netAmount: 0.6679,
+                  purchaseAmount: 0.7013,
+                  amount: 0.7792,
+                  unit: 'kg',
+                  cost: 30,
+                },
+              ],
+            },
+          },
+        ]),
+      },
+    };
+
+    const purchasingService = new PurchasingService(
+      {} as any,
+      {} as any,
+      ingredientRepository,
+      {} as any,
+      inventoryService,
+      {} as any,
+      purchaseListRepository,
+      {} as any,
+      {} as any,
+      prisma,
+    );
+
+    const detail = await purchasingService.getPurchaseListDetail('pl-snap');
+    const item = detail.items[0] as any;
+    expect(item.onHandBaseQuantity).toBe(0);
+    expect(item.grossBaseQuantity).toBeCloseTo(779, 0);
+    expect(item.shortageBaseQuantity).toBeCloseTo(779, 0);
+  });
+
+  it('extracts pure netQuantity and real recipe productionLossRate in calculatePurchaseRequirementsFromOrders (P1-1)', async () => {
+    const ingredientRepository: any = {
+      findByIds: jest.fn(async () => [
+        {
+          id: 'ing-chicken',
+          name: '鸡胸',
+          type: 'FOOD',
+          baseUnit: 'G',
+          inventoryTracked: true,
+          consumptionFactor: 1,
+          calibrationCount: 0,
+          properties: { edible_yield_rate: 0.9 },
+        },
+      ]),
+    };
+    const inventoryService: any = {
+      getAvailabilityByIngredientIds: jest.fn(async () =>
+        new Map([
+          [
+            'ing-chicken',
+            {
+              ingredientId: 'ing-chicken',
+              onHandQuantityG: 100,
+              allocatedQuantityG: 0,
+              availableQuantityG: 100,
+              inTransitQuantityG: 500, // 在途不抵扣日采
+            },
+          ],
+        ]),
+      ),
+    };
+    const recommendedProductService: any = {
+      batchFindActive: jest.fn(async () => ({})),
+    };
+    const procurementSkuService: any = {
+      batchFindActive: jest.fn(async () => ({})),
+    };
+
+    const purchasingService = new PurchasingService(
+      {} as any,
+      {} as any,
+      ingredientRepository,
+      recommendedProductService,
+      inventoryService,
+      procurementSkuService,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+
+    const reqs = await (
+      purchasingService as any
+    ).calculatePurchaseRequirementsFromOrders([
+      {
+        id: 'order-append-1',
+        targetProductionDate: new Date('2026-12-23T12:00:00Z'),
+        items: [
+          {
+            recipeSnapshot: {
+              production_loss_rate: 1.07,
+              items: [
+                {
+                  ingredient_id: 'ing-chicken',
+                  ingredient_type: 'FOOD',
+                  sort_order: 1,
+                },
+              ],
+            },
+          },
+        ],
+        pricingBreakdownSnapshot: {
+          ingredientDetails: [
+            {
+              ingredientId: 'ing-chicken',
+              name: '鸡胸',
+              type: 'FOOD',
+              netAmount: 1.0,
+              purchaseAmount: 1.07, // net 1.00 kg * 1.07
+              amount: 1.1889, // 1.07 / 0.90
+              unit: 'kg',
+              cost: 40,
+            },
+          ],
+        },
+      },
+    ]);
+
+    expect(reqs).toHaveLength(1);
+    expect(reqs[0].productionLossRate).toBe(1.07);
+    expect(reqs[0].netBaseQuantity).toBeCloseTo(1000, 1);
+    expect(reqs[0].consumptionFactor).toBeCloseTo(1.1111, 3);
+    // 1189g - 100g 现货 = 1089g（在途 500g 不抵扣）
+    expect(reqs[0].inTransitDeductedBaseQuantity).toBe(0);
+    expect(reqs[0].shortageBaseQuantity).toBeCloseTo(1089, 0);
+  });
 });

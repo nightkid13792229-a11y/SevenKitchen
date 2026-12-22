@@ -4276,7 +4276,90 @@ export class OrderService {
     // 否则货被占着却没人买，库存会越用越少
     await this.releaseTastingPackStockIfNeeded(savedOrder, reason);
 
+    // 兜底释放孤立的 ACTIVE 生产原料预占：若该订单被取消后，某条无采购单挂载的生产预占下
+    // 已没有任何待生产/进行中订单，自动释放避免永久锁死可用库存。
+    await this.releaseOrphanProductionAllocationsIfNeeded(savedOrder.id);
+
     return savedOrder;
+  }
+
+  private async releaseOrphanProductionAllocationsIfNeeded(
+    cancelledOrderId: string,
+  ): Promise<void> {
+    if (
+      typeof this.prisma?.inventoryAllocation?.findMany !== 'function' ||
+      typeof this.prisma?.inventoryAllocation?.updateMany !== 'function'
+    ) {
+      return;
+    }
+
+    const allocations = await this.prisma.inventoryAllocation.findMany({
+      where: {
+        status: 'ACTIVE',
+        sourceType: 'PRODUCTION',
+        purchaseListId: null,
+        sourceOrderIds: { has: cancelledOrderId },
+      },
+      select: {
+        id: true,
+        sourceOrderIds: true,
+      },
+    });
+
+    if (!allocations.length) {
+      return;
+    }
+
+    const otherOrderIds = Array.from(
+      new Set(
+        allocations
+          .flatMap((allocation: any) => allocation.sourceOrderIds || [])
+          .filter((id: string) => id && id !== cancelledOrderId),
+      ),
+    );
+    const activeOtherOrderIds = new Set<string>();
+    if (
+      otherOrderIds.length > 0 &&
+      typeof this.prisma?.order?.findMany === 'function'
+    ) {
+      const otherOrders = await this.prisma.order.findMany({
+        where: {
+          id: { in: otherOrderIds },
+          status: { in: ['PAID', 'PURCHASING', 'IN_PRODUCTION'] as any },
+        },
+        select: { id: true },
+      });
+      for (const item of otherOrders) {
+        activeOtherOrderIds.add(item.id);
+      }
+    }
+
+    const releasableIds = allocations
+      .filter((allocation: any) => {
+        const refs: string[] = Array.isArray(allocation.sourceOrderIds)
+          ? allocation.sourceOrderIds
+          : [];
+        return !refs.some(
+          (id) => id !== cancelledOrderId && activeOtherOrderIds.has(id),
+        );
+      })
+      .map((allocation: any) => allocation.id);
+
+    if (releasableIds.length > 0) {
+      await this.prisma.inventoryAllocation.updateMany({
+        where: {
+          id: { in: releasableIds },
+          status: 'ACTIVE',
+        },
+        data: {
+          status: 'RELEASED',
+          releasedAt: new Date(),
+        },
+      });
+      this.logger.log(
+        `[OrderService] 订单 ${cancelledOrderId} 取消后自动释放 ${releasableIds.length} 条孤立生产库存预占`,
+      );
+    }
   }
 
   /**

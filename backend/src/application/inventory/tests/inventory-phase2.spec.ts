@@ -863,7 +863,7 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       expect(deletedItemIds).toHaveLength(0);
     });
 
-    it('deducts inventory & replenishment in-transit for ALL tracked ingredients and skips ONLY inventoryTracked=false (Option A)', async () => {
+    it('deducts ONLY physical available stock (NOT undelivered replenishment in-transit) for tracked ingredients and skips inventoryTracked=false', async () => {
       const inventoryService: any = {
         getAvailabilityByIngredientIds: jest.fn(async () =>
           new Map([
@@ -945,11 +945,12 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
         ingredientLookup,
       );
 
-      // 需要入库的原料默认扣库存（500g）+ 扣补货在途（100g）= 买 400g
+      // 需要入库的原料只扣厨房现货可用库存（500g），不把未到货的补货在途（100g）当现货抵扣 → 仍需买 500g
       expect(result[0].usesInventory).toBe(true);
       expect(result[0].stockDeductedQuantity).toBe(500);
-      expect(result[0].inTransitQuantity).toBe(100);
-      expect(result[0].quantityNeeded).toBe(400);
+      expect(result[0].inTransitQuantity).toBe(0);
+      expect(result[0].inTransitDeductedBaseQuantity).toBe(0);
+      expect(result[0].quantityNeeded).toBe(500);
 
       // 无需入库的原料不扣库存
       expect(result[1].usesInventory).toBe(false);
@@ -1039,6 +1040,71 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       // 亚麻籽油 93g 按密度 0.93 折算为 100 mL
       expect(built.snapshot['ing-flax-oil'].required_g).toBeCloseTo(100, 1);
       expect(built.snapshot['ing-flax-oil'].actual_g).toBeCloseTo(100, 1);
+    });
+
+    it('aligns uncalibrated FOOD deduction factor with Option A (1 / edible_yield_rate) via getDeductionMetaMap', async () => {
+      const prisma: any = {
+        ingredient: {
+          findMany: jest.fn(async () => [
+            {
+              id: 'ing-chicken',
+              type: 'FOOD',
+              baseUnit: 'G',
+              inventoryTracked: true,
+              consumptionFactor: 1.0,
+              calibrationCount: 0,
+              properties: { edible_yield_rate: 0.9 },
+            },
+            {
+              id: 'ing-mussel',
+              type: 'FOOD',
+              baseUnit: 'G',
+              inventoryTracked: true,
+              consumptionFactor: 1.8,
+              calibrationCount: 0,
+              properties: { edible_yield_rate: 0.75 },
+            },
+            {
+              id: 'ing-banana',
+              type: 'FOOD',
+              baseUnit: 'G',
+              inventoryTracked: false,
+              consumptionFactor: 1.0,
+              calibrationCount: 0,
+              properties: { edible_yield_rate: 0.7 },
+            },
+            {
+              id: 'ing-vit-e',
+              type: 'SUPPLEMENT',
+              baseUnit: 'PCS',
+              inventoryTracked: true,
+              consumptionFactor: 1.0,
+              calibrationCount: 0,
+              properties: { edible_yield_rate: 0.9 },
+            },
+          ]),
+        },
+      };
+
+      const invService = new InventoryService({} as any, {} as any, prisma);
+      const metaMap = await invService.getDeductionMetaMap([
+        'ing-chicken',
+        'ing-mussel',
+        'ing-banana',
+        'ing-vit-e',
+      ]);
+
+      // 未校准且系数 1.0 的入库食材鸡胸（出成率 0.90）：生效扣库系数 = 1/0.90 = 1.1111，与采购毛重完全对齐
+      expect(metaMap.get('ing-chicken')?.consumptionFactor).toBeCloseTo(
+        1.1111,
+        4,
+      );
+      // 已初始化系数 1.80 的青口贝：直接使用 1.80，不叠加老出成率
+      expect(metaMap.get('ing-mussel')?.consumptionFactor).toBe(1.8);
+      // 无需入库的香蕉：固定 1
+      expect(metaMap.get('ing-banana')?.consumptionFactor).toBe(1);
+      // 补剂不适用 FOOD 老出成率
+      expect(metaMap.get('ing-vit-e')?.consumptionFactor).toBe(1);
     });
   });
 

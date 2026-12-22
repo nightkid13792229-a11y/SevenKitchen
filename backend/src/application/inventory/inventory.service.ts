@@ -34,6 +34,7 @@ import {
   evaluateConsumptionFactorCalibration,
   NET_ORDERING_CALIBRATION_THRESHOLD,
   normalizeConsumptionFactor,
+  resolveEffectiveConsumptionFactor,
   shouldEnableNetOrderingAfterCalibration,
   type FactorChangeStatus,
 } from '../../domain/inventory/consumption-factor';
@@ -2983,6 +2984,7 @@ export class InventoryService {
             consumptionFactor: true,
             calibrationCount: true,
             netOrderingEnabled: true,
+            properties: true,
           },
         },
       },
@@ -3176,6 +3178,7 @@ export class InventoryService {
               consumptionFactor: true,
               calibrationCount: true,
               netOrderingEnabled: true,
+              properties: true,
             },
           },
         },
@@ -3252,6 +3255,7 @@ export class InventoryService {
           consumptionFactor?: number | null;
           calibrationCount?: number | null;
           netOrderingEnabled?: boolean | null;
+          properties?: any;
         } | null;
       }>;
     },
@@ -3365,10 +3369,18 @@ export class InventoryService {
         }
       }
 
+      const effectiveCurrentFactor = resolveEffectiveConsumptionFactor({
+        ingredientType: ing.type ?? 'FOOD',
+        inventoryTracked: ing.inventoryTracked,
+        consumptionFactor: ing.consumptionFactor,
+        calibrationCount: ing.calibrationCount,
+        edibleYieldRate: (ing.properties as any)?.edible_yield_rate,
+      });
+
       const evaluation = evaluateConsumptionFactorCalibration({
         ingredientType: ing.type ?? 'FOOD',
         baseUnit: ing.baseUnit ?? 'G',
-        currentFactor: Number(ing.consumptionFactor ?? 1),
+        currentFactor: effectiveCurrentFactor,
         periodRecipeUsageG,
         periodDeductedG,
         stocktakeDeltaG: item.deltaG,
@@ -3606,20 +3618,28 @@ export class InventoryService {
       where: { id: { in: uniqueIds } },
       select: {
         id: true,
+        type: true,
         baseUnit: true,
+        inventoryTracked: true,
         properties: true,
         consumptionFactor: true,
+        calibrationCount: true,
       },
     });
     return new Map(
       rows.map((row: any) => {
         const rawDensity = Number(row.properties?.density_g_per_ml ?? 0);
+        const effectiveFactor = resolveEffectiveConsumptionFactor({
+          ingredientType: row.type ?? 'FOOD',
+          inventoryTracked: row.inventoryTracked,
+          consumptionFactor: row.consumptionFactor,
+          calibrationCount: row.calibrationCount,
+          edibleYieldRate: row.properties?.edible_yield_rate,
+        });
         return [
           row.id,
           {
-            consumptionFactor: normalizeConsumptionFactor(
-              row.consumptionFactor,
-            ),
+            consumptionFactor: effectiveFactor,
             baseUnit: String(row.baseUnit || 'G').toUpperCase(),
             densityGPerMl:
               Number.isFinite(rawDensity) && rawDensity > 0 ? rawDensity : null,

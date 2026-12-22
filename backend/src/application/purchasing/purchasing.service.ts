@@ -1140,12 +1140,14 @@ export class PurchasingService {
           }
         : undefined;
       const usesInventory = this.usesInventoryForRequirement(ingredient);
+      // 日常生产采购（ORDER_DEMAND）只扣减厨房现货可用库存，绝不把尚未到货的网购补货在途包裹当现货抵扣，
+      // 避免今天要生产的订单因快递还在路上而漏买（补货在途仅用于「备货提醒」安全库存防重买）。
       const result = this.applyInventoryOffset({
         requirement,
         ingredient,
         availability,
         usesInventoryOverride: usesInventory,
-        useInTransit: usesInventory,
+        useInTransit: false,
       });
 
       const deductedBaseQuantity =
@@ -1968,10 +1970,17 @@ export class PurchasingService {
       const ingredientDetails = pricingBreakdown.ingredientDetails || [];
 
       const recipeSnapshotMap = new Map<string, any>();
+      const recipeLossRateByIngredient = new Map<string, number>();
       for (const orderItem of order.items) {
+        const orderLossRate = Number(
+          orderItem.recipeSnapshot?.production_loss_rate ?? 0,
+        );
         if (orderItem.recipeSnapshot?.items) {
           for (const item of orderItem.recipeSnapshot.items) {
             recipeSnapshotMap.set(item.ingredient_id, item);
+            if (Number.isFinite(orderLossRate) && orderLossRate > 0) {
+              recipeLossRateByIngredient.set(item.ingredient_id, orderLossRate);
+            }
           }
         }
       }
@@ -1998,6 +2007,15 @@ export class PurchasingService {
           type,
           ingredient,
         );
+        const itemLossRate =
+          type === 'FOOD'
+            ? recipeLossRateByIngredient.get(ingredientId) || 1.05
+            : Number((recipeItem?.properties as any)?.production_loss_rate) || 1;
+        const itemNetQuantity = this.extractOrderDetailNetQuantity(
+          detail,
+          type,
+          itemLossRate,
+        );
         if (purchaseQuantity <= 0) {
           this.logger.warn(
             `Skipping ingredient ${detail.name} due to non-positive quantity: ${purchaseQuantity}`,
@@ -2021,8 +2039,18 @@ export class PurchasingService {
 
         if (ingredientMap.has(key)) {
           const existing = ingredientMap.get(key)!;
+          const prevNet = existing.netQuantity ?? 0;
           existing.quantityNeeded += purchaseQuantity;
+          existing.netQuantity = prevNet + itemNetQuantity;
           existing.estimatedCost += totalCost;
+          if (prevNet + itemNetQuantity > 0) {
+            existing.productionLossRate = this.roundNumber(
+              ((existing.productionLossRate ?? itemLossRate) * prevNet +
+                itemLossRate * itemNetQuantity) /
+                (prevNet + itemNetQuantity),
+              4,
+            );
+          }
           existing.preparationMethods = this.mergePreparationMethods(
             existing.preparationMethods,
             preparationMethods,
@@ -2051,8 +2079,10 @@ export class PurchasingService {
             ingredientName: detail.name,
             type,
             quantityNeeded: purchaseQuantity,
+            netQuantity: itemNetQuantity,
             quantityUnit: demandUnit,
             estimatedCost: totalCost,
+            productionLossRate: itemLossRate,
             preparationMethods:
               preparationMethods.length > 0 ? preparationMethods : undefined,
             purchaseChannel: detail.purchaseChannel,
@@ -4803,10 +4833,12 @@ export class PurchasingService {
       const shortageQty = Number(item.purchaseShortageQuantity ?? item.quantityNeeded ?? 0);
       const grossBaseQuantity = toBase(grossQty);
       const shortageBaseQuantity = toBase(shortageQty);
-      const onHandBaseQuantity = this.roundNumber(
-        Number(availability?.onHandQuantityG ?? 0),
-        3,
-      );
+      // 优先使用采购单生成/重算时锁定的库存快照（onHandQuantity），避免入库后再回看清单时
+      // 被最新实时库存覆盖而导致「采购毛需求 - 当时库存 = 需买量」对不上账；仅历史老单缺快照时回退实时库存。
+      const onHandBaseQuantity =
+        item.onHandQuantity !== undefined && item.onHandQuantity !== null
+          ? toBase(Number(item.onHandQuantity))
+          : this.roundNumber(Number(availability?.onHandQuantityG ?? 0), 3);
       const storedFactor =
         ingredient?.inventoryTracked === false
           ? 1

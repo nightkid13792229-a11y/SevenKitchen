@@ -205,6 +205,7 @@
             <text v-if="ingredient.type" class="ingredient-type" :class="getTypeClass(ingredient.type)">[{{ ingredient.type }}]</text>
             <view class="ingredient-main">
               <text class="ingredient-name">{{ ingredient.name }} {{ ingredient.amount }}{{ ingredient.unit }}</text>
+              <text v-if="ingredient.rawPrepHint" class="ingredient-prep-hint">备料：{{ ingredient.rawPrepHint }}</text>
               <text v-if="ingredient.standardIngredientName" class="ingredient-standard-name">标准：{{ ingredient.standardIngredientName }}</text>
             </view>
             <text v-if="ingredient.method" class="ingredient-method">（{{ ingredient.method }}）</text>
@@ -988,7 +989,12 @@ const parsedIngredients = computed(() => {
   // 后端已经算好的用量表优先（按克数推导，不受快照里过期配比影响）；
   // 老版本后端没有这个字段时，仍走下面的本地计算。
   const plannedUsage = (taskDetail.value as any)?.plannedIngredientsUsage as
-    | Array<{ ingredientId: string; requiredAmount: number; unit?: string }>
+    | Array<{
+        ingredientId: string;
+        requiredAmount: number;
+        unit?: string;
+        rawPrepHint?: string;
+      }>
     | undefined;
   const plannedById = new Map(
     (plannedUsage || []).map((entry) => [entry.ingredientId, entry]),
@@ -1048,6 +1054,7 @@ const parsedIngredients = computed(() => {
       unit, // 单位
       type, // 原料类型
       method: preparationMethods, // 部位 / 状态 / 预处理
+      rawPrepHint: planned?.rawPrepHint || '',
     };
   });
 });
@@ -2135,6 +2142,19 @@ function printLabel() {
     font-size: 24rpx;
     color: #6b6653;
     word-break: break-all;
+  }
+
+  .ingredient-prep-hint {
+    align-self: flex-start;
+    margin-top: 4rpx;
+    padding: 4rpx 12rpx;
+    border-radius: 8rpx;
+    background-color: #fff7ed;
+    border: 1rpx solid #fdba74;
+    font-size: 24rpx;
+    font-weight: 600;
+    color: #9a3412;
+    line-height: 1.4;
   }
 
   .ingredient-method {

@@ -55,7 +55,10 @@ import { PdfGeneratorService } from '../../infrastructure/services/pdf-generator
 import { InventoryService } from '../inventory/inventory.service';
 import { GlobalConfigService } from '../config/global-config.service';
 import { PackagingConsumptionService } from '../inventory/packaging-consumption.service';
-import { calculateProductionUsage } from './production-ingredient-usage';
+import {
+  attachRawPrepHints,
+  calculateProductionUsage,
+} from './production-ingredient-usage';
 
 export type InventoryDeductionStatus = 'DEDUCTED' | 'SKIPPED_OFF' | 'FAILED';
 export interface InventoryDeductionResult {
@@ -401,6 +404,40 @@ export class StaffProductionService {
 
     // Convert to DTOs with order information
     const globalConfig = await this.globalConfigService.getGlobalConfig();
+    const allIngredientIds = Array.from(
+      new Set(
+        paginatedUnits.flatMap((unit: PackagingUnit) => {
+          const items = Array.isArray((unit.recipeSnapshot as any)?.items)
+            ? (unit.recipeSnapshot as any).items
+            : [];
+          return items
+            .map((item: any) => item?.ingredient_id || item?.ingredientId)
+            .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0);
+        }),
+      ),
+    );
+    const factorByIngredientId = new Map<string, number>();
+    if (allIngredientIds.length > 0) {
+      if (typeof (this.inventoryService as any)?.getDeductionMetaMap === 'function') {
+        const metaMap =
+          await this.inventoryService.getDeductionMetaMap(allIngredientIds);
+        for (const [id, meta] of metaMap.entries()) {
+          if (Number.isFinite(meta.consumptionFactor) && meta.consumptionFactor > 0) {
+            factorByIngredientId.set(id, meta.consumptionFactor);
+          }
+        }
+      } else if (
+        typeof (this.inventoryService as any)?.getConsumptionFactorMap === 'function'
+      ) {
+        const factorMap =
+          await this.inventoryService.getConsumptionFactorMap(allIngredientIds);
+        for (const [id, factor] of factorMap.entries()) {
+          if (Number.isFinite(factor) && factor > 0) {
+            factorByIngredientId.set(id, factor);
+          }
+        }
+      }
+    }
     const list = await Promise.all(
       paginatedUnits.map(async (unit: PackagingUnit) => {
         const recipeSnapshot = unit.recipeSnapshot as any;
@@ -430,6 +467,10 @@ export class StaffProductionService {
           totalProductionG: unit.totalProductionG,
           supplementLossRate: globalConfig.supplementLossRate,
         });
+        const plannedUsageItems = attachRawPrepHints(
+          plannedUsage.items,
+          factorByIngredientId,
+        );
 
         const siblingPhotos = resolveSiblingPotPhotos({
           unit,
@@ -481,7 +522,7 @@ export class StaffProductionService {
             siblingPhotos.sharedPhotoSourcePotNumbers,
           photosSatisfiedBySibling: siblingPhotos.photosSatisfiedBySibling,
           ingredientsUsageSnapshot: unit.ingredientsUsageSnapshot,
-          plannedIngredientsUsage: plannedUsage.items,
+          plannedIngredientsUsage: plannedUsageItems,
           plannedFoodInputWeightG: plannedUsage.foodInputWeightG,
           recipeSnapshot: productionRecipeSnapshot, // 添加完整的食谱快照（包含原料列表和生产/采购SKU）
         } as PackagingUnitDetailDto;

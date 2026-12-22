@@ -37,6 +37,14 @@ export interface ProductionUsageItem {
   unit: string;
   /** 可读的算式，便于车间与后台核对 */
   calculation: string;
+  /** 食材实耗系数（仅在 < 0.95 需要生/干货换算备料时附带） */
+  consumptionFactor?: number;
+  /** 备料应取生/干货量（= 应投量 × 实耗系数，供谷物/豆类/干菌备料参考） */
+  rawPrepAmount?: number;
+  /** 备料单位（默认同 unit） */
+  rawPrepUnit?: string;
+  /** 制作单直接展示给员工的备料提示，如「取干货约 10g 泡发」「取生/干货约 42.8g 煮熟」 */
+  rawPrepHint?: string;
 }
 
 export interface ProductionUsageResult {
@@ -263,4 +271,55 @@ function round2(value: number): number {
 
 function round4(value: number): number {
   return Math.round(value * 10000) / 10000;
+}
+
+const REHYDRATE_NAME_PATTERN = /菌|木耳|银耳|干货|干贝|海米|虾皮/;
+
+function formatHintAmount(value: number): string {
+  const rounded =
+    value >= 1 ? Math.round(value * 10) / 10 : Math.round(value * 100) / 100;
+  return String(rounded);
+}
+
+/**
+ * 为「配方按熟重/鲜重、仓库按生/干货入库」（实耗系数 < 0.95）的食材附带制作单备料提示，
+ * 让员工一眼知道应取多少生米、干豆或干菌去煮熟/泡发；
+ * 去皮/去壳类（系数 >= 1）仍按去皮后净重称量入锅，不附带此提示以免误称毛重。
+ */
+export function attachRawPrepHints(
+  items: ProductionUsageItem[],
+  factorByIngredientId: Map<string, number>,
+): ProductionUsageItem[] {
+  if (!items.length || !factorByIngredientId.size) {
+    return items;
+  }
+
+  return items.map((item) => {
+    if (item.type !== 'FOOD' || !(item.requiredAmount > 0)) {
+      return item;
+    }
+    const factor = Number(factorByIngredientId.get(item.ingredientId));
+    if (!Number.isFinite(factor) || factor <= 0 || factor >= 0.95) {
+      return item;
+    }
+
+    const rawPrepAmount = round2(item.requiredAmount * factor);
+    if (!(rawPrepAmount > 0)) {
+      return item;
+    }
+
+    const amountText = formatHintAmount(rawPrepAmount);
+    const isRehydrate = REHYDRATE_NAME_PATTERN.test(item.name || '');
+    const rawPrepHint = isRehydrate
+      ? `取干货约 ${amountText}${item.unit} 泡发`
+      : `取生/干货约 ${amountText}${item.unit} 煮熟`;
+
+    return {
+      ...item,
+      consumptionFactor: factor,
+      rawPrepAmount,
+      rawPrepUnit: item.unit,
+      rawPrepHint,
+    };
+  });
 }

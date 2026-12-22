@@ -88,6 +88,10 @@ export class PrintTaskIngredientDto {
   @IsOptional()
   method?: string;
 
+  @IsString()
+  @IsOptional()
+  rawPrepHint?: string;
+
   @IsOptional()
   isTotalWeight?: boolean;
 }

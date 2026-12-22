@@ -24,6 +24,7 @@ export interface TaskDetail {
     ingredientId: string;
     requiredAmount: number;
     unit?: string;
+    rawPrepHint?: string;
   }>;
   createdBy?: string; // 创建人
 }
@@ -532,13 +533,20 @@ function parseIngredients(taskDetail: TaskDetail): ParsedIngredient[] {
       unit = 'g';
     }
 
+    const rawPrepHint = (planned?.rawPrepHint || '').trim();
+    const methodText = rawPrepHint
+      ? preparationMethods
+        ? `【${rawPrepHint}】${preparationMethods}`
+        : `【${rawPrepHint}】`
+      : preparationMethods;
+
     return {
       id: item.ingredient_id,
       name: item.name,
       amount: formatDecimal(amount),
       unit,
       type,
-      method: preparationMethods,
+      method: methodText,
     };
   });
 }

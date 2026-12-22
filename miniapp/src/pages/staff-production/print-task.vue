@@ -94,6 +94,7 @@
                   </view>
                   <view class="table-cell amount">{{ row.ingredient.amount }}{{ row.ingredient.unit }}</view>
                   <view class="table-cell method">
+                    <view v-if="row.ingredient.rawPrepHint" class="prep-hint-text">【{{ row.ingredient.rawPrepHint }}】</view>
                     <view class="method-text">{{ displayMethod(row.ingredient) }}</view>
                   </view>
                 </view>
@@ -171,7 +172,12 @@ const parsedIngredients = computed(() => {
 
   // 后端已经算好的用量表优先（按克数推导，不受快照里过期配比影响）
   const plannedUsage = (printData.value as any)?.plannedIngredientsUsage as
-    | Array<{ ingredientId: string; requiredAmount: number; unit?: string }>
+    | Array<{
+        ingredientId: string;
+        requiredAmount: number;
+        unit?: string;
+        rawPrepHint?: string;
+      }>
     | undefined;
   const plannedById = new Map(
     (plannedUsage || []).map((entry) => [entry.ingredientId, entry]),
@@ -247,6 +253,7 @@ const parsedIngredients = computed(() => {
       typeLabel: typeInfo?.label || '',
       typeClass: typeInfo?.class || '',
       method: preparationMethods,
+      rawPrepHint: planned?.rawPrepHint || '',
       isTotalWeight: false,
     };
   });
@@ -273,6 +280,7 @@ const parsedIngredients = computed(() => {
       typeLabel: '',
       typeClass: '',
       method: '',
+      rawPrepHint: '',
       isTotalWeight: true,
     });
   }
@@ -911,6 +919,14 @@ const handlePrint = async () => {
   font-size: 15rpx;
 }
 
+
+.prep-hint-text {
+  display: block;
+  font-weight: 700;
+  color: #000000;
+  margin-bottom: 4rpx;
+  word-break: break-all;
+}
 
 .method-text {
   color: #000000;

@@ -170,6 +170,10 @@ export class PackagingUnitDetailDto {
     requiredAmount: number;
     unit: string;
     calculation: string;
+    consumptionFactor?: number;
+    rawPrepAmount?: number;
+    rawPrepUnit?: string;
+    rawPrepHint?: string;
   }>;
 
   @IsOptional()

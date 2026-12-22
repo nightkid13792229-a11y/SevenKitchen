@@ -34,6 +34,7 @@ interface IngredientItem {
   typeLabel: string;
   typeClass: string;
   method?: string;
+  rawPrepHint?: string;
   isTotalWeight?: boolean;
 }
 
@@ -408,7 +409,13 @@ export class PdfGeneratorService {
       const namePart = this.getIngredientNamePart(ingredient);
       const detailPart = this.getIngredientDetailPart(ingredient);
       const amountText = `${ingredient.amount}${ingredient.unit}`;
-      const methodText = ingredient.method || '';
+      const rawPrepHint = (ingredient.rawPrepHint || '').trim();
+      const rawMethod = (ingredient.method || '').trim();
+      const methodText = rawPrepHint
+        ? rawMethod
+          ? `【${rawPrepHint}】\n${rawMethod}`
+          : `【${rawPrepHint}】`
+        : rawMethod;
       const rowHeight = this.measureRowHeight(
         doc,
         namePart,

@@ -145,10 +145,7 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
         ),
       };
 
-      const inventoryRepo: any = {
-        getCurrentBalanceByIngredient: jest.fn(async () => 2000),
-      };
-      const service = new InventoryService(inventoryRepo, {} as any, prisma);
+      const service = new InventoryService({} as any, {} as any, prisma);
       const res = await service.createInternalUseBatch(
         {
           clientRequestId: 'wb-expired-1',
@@ -165,9 +162,10 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       expect(res.items[0].createdByName).toBe('小陈');
     });
 
-    it('restores stock when undoing a same-day adjustment and rejects duplicate undo', async () => {
+    it('restores stock when undoing a same-day adjustment with tx lock and rejects duplicate undo', async () => {
       const createdReversals: any[] = [];
       const createdLedgers: any[] = [];
+      const lockCalls: any[] = [];
       const now = new Date();
       let reversed = false;
 
@@ -186,18 +184,20 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
             reversesAdjustmentId: null,
             createdAt: now,
             ingredient: {
+              id: 'ing-salmon',
               name: '三文鱼',
               baseUnit: 'G',
               unitDisplayLabel: 'g',
               inventoryTracked: true,
             },
           })),
-          findFirst: jest.fn(async () =>
-            reversed ? { id: 'rev-1' } : null,
-          ),
         },
         $transaction: jest.fn(async (cb: any) =>
           cb({
+            $executeRawUnsafe: jest.fn(async (...args: any[]) => {
+              lockCalls.push(args);
+              return 1;
+            }),
             inventoryLedgerEntry: {
               aggregate: jest.fn(async () => ({ _sum: { deltaG: 300 } })),
               create: jest.fn(async ({ data }: any) => {
@@ -206,6 +206,9 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
               }),
             },
             inventoryAdjustment: {
+              findFirst: jest.fn(async () =>
+                reversed ? { id: 'rev-1' } : null,
+              ),
               create: jest.fn(async ({ data }: any) => {
                 reversed = true;
                 createdReversals.push(data);
@@ -216,13 +219,12 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
         ),
       };
 
-      const inventoryRepo: any = {
-        getCurrentBalanceByIngredient: jest.fn(async () => 2000),
-      };
-      const service = new InventoryService(inventoryRepo, {} as any, prisma);
+      const service = new InventoryService({} as any, {} as any, prisma);
       const undone = await service.undoAdjustment('adj-1', 'staff-1', false);
 
       expect(undone.restoredQuantity).toBe(200);
+      expect(lockCalls).toHaveLength(1);
+      expect(lockCalls[0][1]).toBe('undo_adj_adj-1');
       expect(createdReversals).toHaveLength(1);
       expect(createdReversals[0].reversesAdjustmentId).toBe('adj-1');
       expect(createdReversals[0].deltaG).toBe(200);
@@ -231,6 +233,69 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       await expect(
         service.undoAdjustment('adj-1', 'staff-1', false),
       ).rejects.toThrow('已撤销');
+    });
+
+    it('excludes reversed adjustments from summary and packaging-unit self-use list', async () => {
+      const prisma: any = {
+        inventoryAdjustment: {
+          findMany: jest
+            .fn()
+            // 1) getAdjustmentSummary main rows
+            .mockResolvedValueOnce([
+              { id: 'adj-ok', category: 'INTERNAL_USE', reviewStatus: 'NONE', costAmount: 10 },
+              { id: 'adj-rev', category: 'DAMAGED', reviewStatus: 'NONE', costAmount: 80 },
+            ])
+            // 2) getAdjustmentSummary reversals
+            .mockResolvedValueOnce([{ reversesAdjustmentId: 'adj-rev' }])
+            // 3) listInternalUseByPackagingUnit main rows
+            .mockResolvedValueOnce([
+              {
+                id: 'pot-1',
+                ingredientId: 'ing-egg',
+                adjustmentMode: 'DELTA',
+                quantityBeforeG: 10,
+                quantityAfterG: 8,
+                deltaG: -2,
+                reason: '完工顺手自用',
+                note: null,
+                category: 'INTERNAL_USE',
+                reviewStatus: 'NONE',
+                costAmount: 3,
+                createdAt: new Date(),
+                ingredient: { name: '鸡蛋', baseUnit: 'PCS', unitDisplayLabel: '个' },
+              },
+              {
+                id: 'pot-2',
+                ingredientId: 'ing-egg',
+                adjustmentMode: 'DELTA',
+                quantityBeforeG: 8,
+                quantityAfterG: 6,
+                deltaG: -2,
+                reason: '完工顺手自用',
+                note: null,
+                category: 'INTERNAL_USE',
+                reviewStatus: 'NONE',
+                costAmount: 3,
+                createdAt: new Date(),
+                ingredient: { name: '鸡蛋', baseUnit: 'PCS', unitDisplayLabel: '个' },
+              },
+            ])
+            // 4) listInternalUseByPackagingUnit reversals
+            .mockResolvedValueOnce([{ reversesAdjustmentId: 'pot-2' }]),
+        },
+        inventoryStocktakeLine: {
+          findMany: jest.fn(async () => []),
+        },
+      };
+
+      const service = new InventoryService({} as any, {} as any, prisma);
+      const summary = await service.getAdjustmentSummary({});
+      expect(summary.internalUseCount).toBe(1);
+      expect(summary.scrapCount).toBe(0);
+
+      const potList = await service.listInternalUseByPackagingUnit('unit-1');
+      expect(potList).toHaveLength(1);
+      expect(potList[0].id).toBe('pot-1');
     });
 
     it('exempts manual adjustment scrap over ¥50 from pending review', async () => {
@@ -361,10 +426,7 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
         ),
       };
 
-      const inventoryRepo: any = {
-        getCurrentBalanceByIngredient: jest.fn(async () => 2000),
-      };
-      const service = new InventoryService(inventoryRepo, {} as any, prisma);
+      const service = new InventoryService({} as any, {} as any, prisma);
       jest
         .spyOn(service as any, 'getStocktakeById')
         .mockResolvedValue({ id: 'st-2', lines: [] });
@@ -423,10 +485,7 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
         ),
       };
 
-      const inventoryRepo: any = {
-        getCurrentBalanceByIngredient: jest.fn(async () => 2000),
-      };
-      const service = new InventoryService(inventoryRepo, {} as any, prisma);
+      const service = new InventoryService({} as any, {} as any, prisma);
       jest
         .spyOn(service as any, 'getStocktakeById')
         .mockResolvedValue({ id: 'st-3', lines: [] });
@@ -496,10 +555,7 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
         ),
       };
 
-      const inventoryRepo: any = {
-        getCurrentBalanceByIngredient: jest.fn(async () => 2000),
-      };
-      const service = new InventoryService(inventoryRepo, {} as any, prisma);
+      const service = new InventoryService({} as any, {} as any, prisma);
       jest
         .spyOn(service as any, 'getStocktakeById')
         .mockResolvedValue({ id: 'st-rej', status: 'REJECTED', lines: [] });
@@ -543,10 +599,7 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
         },
       };
 
-      const inventoryRepo: any = {
-        getCurrentBalanceByIngredient: jest.fn(async () => 2000),
-      };
-      const service = new InventoryService(inventoryRepo, {} as any, prisma);
+      const service = new InventoryService({} as any, {} as any, prisma);
       await expect(
         service.confirmStocktakeLineFactor('st-rej', 'line-rice', {
           action: 'APPLY',
@@ -567,10 +620,7 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
         },
       };
 
-      const inventoryRepo: any = {
-        getCurrentBalanceByIngredient: jest.fn(async () => 2000),
-      };
-      const service = new InventoryService(inventoryRepo, {} as any, prisma);
+      const service = new InventoryService({} as any, {} as any, prisma);
       await expect(
         service.startStocktake({ userId: 'staff-1', type: 'ROUTINE' }),
       ).rejects.toThrow('尚待管理员复核');
@@ -649,10 +699,7 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
         ),
       };
 
-      const inventoryRepo: any = {
-        getCurrentBalanceByIngredient: jest.fn(async () => 2000),
-      };
-      const service = new InventoryService(inventoryRepo, {} as any, prisma);
+      const service = new InventoryService({} as any, {} as any, prisma);
       jest
         .spyOn(service as any, 'getStocktakeById')
         .mockResolvedValue({ id: 'st-3', lines: [] });
@@ -1023,10 +1070,7 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
         ),
       };
 
-      const inventoryRepo: any = {
-        getCurrentBalanceByIngredient: jest.fn(async () => 2000),
-      };
-      const service = new InventoryService(inventoryRepo, {} as any, prisma);
+      const service = new InventoryService({} as any, {} as any, prisma);
       const res = await service.consumeAllocationsForOrderIds(
         ['order-A'],
         'batch-1',

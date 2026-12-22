@@ -324,16 +324,16 @@
             </el-table-column>
           </el-table>
         </el-tab-pane>
-        <el-tab-pane label="报废/领用" name="adjustments">
+        <el-tab-pane label="领用登记" name="adjustments">
           <div class="tab-toolbar">
-            <div class="muted-text">报废单笔 ≥50 元进待复核；内部领用免批。驳回会写一笔反向调整，把扣掉的加回来。</div>
+            <div class="muted-text">自用 / 废料 / 过期 / 其它均直接扣减库存、免审批，且不计入生产实耗率与顾客成本；当天误记可在小程序工作台撤销回补。</div>
             <el-button size="small" @click="loadAdjustments">刷新</el-button>
           </div>
 
           <div class="adjust-summary">
-            <div class="summary-cell"><span>内部领用</span><strong>{{ adjustmentSummary.internalUseCount }}</strong></div>
-            <div class="summary-cell"><span>报废</span><strong>{{ adjustmentSummary.scrapCount }}</strong></div>
-            <div class="summary-cell"><span>待复核金额</span><strong>¥{{ formatQuantity(adjustmentSummary.pendingAmount) }}</strong></div>
+            <div class="summary-cell"><span>自用笔数</span><strong>{{ adjustmentSummary.internalUseCount }}</strong></div>
+            <div class="summary-cell"><span>废料/过期/其它</span><strong>{{ adjustmentSummary.scrapCount }}</strong></div>
+            <div v-if="adjustmentSummary.pendingAmount > 0" class="summary-cell"><span>历史待复核金额</span><strong>¥{{ formatQuantity(adjustmentSummary.pendingAmount) }}</strong></div>
             <div class="summary-cell"><span>本期盘亏</span><strong>{{ formatQuantity(adjustmentSummary.stocktakeLoss) }}</strong></div>
           </div>
 
@@ -342,7 +342,7 @@
               <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
             </el-table-column>
             <el-table-column prop="ingredientName" label="原料" min-width="140" />
-            <el-table-column label="分类" width="110">
+            <el-table-column label="用途" width="100">
               <template #default="{ row }">{{ adjustmentCategoryText(row.category) }}</template>
             </el-table-column>
             <el-table-column label="数量" width="140" align="right">
@@ -355,16 +355,28 @@
                 {{ row.costAmount === null ? '-' : '¥' + formatQuantity(row.costAmount) }}
               </template>
             </el-table-column>
+            <el-table-column label="操作人" width="110">
+              <template #default="{ row }">
+                {{ row.createdByName || '-' }}
+              </template>
+            </el-table-column>
+            <el-table-column label="备注" min-width="140" show-overflow-tooltip>
+              <template #default="{ row }">
+                {{ row.note || '-' }}
+              </template>
+            </el-table-column>
             <el-table-column label="状态" width="100">
               <template #default="{ row }">
-                <el-tag :type="adjustmentTagType(row.reviewStatus)">
+                <el-tag v-if="row.reversesAdjustmentId" type="info">撤销回补</el-tag>
+                <el-tag v-else-if="row.reversed" type="warning">已撤销</el-tag>
+                <el-tag v-else :type="adjustmentTagType(row.reviewStatus)">
                   {{ adjustmentStatusText(row.reviewStatus) }}
                 </el-tag>
               </template>
             </el-table-column>
             <el-table-column label="操作" width="170" fixed="right">
               <template #default="{ row }">
-                <template v-if="row.reviewStatus === 'PENDING'">
+                <template v-if="row.reviewStatus === 'PENDING' && !row.reversed && !row.reversesAdjustmentId">
                   <el-button type="success" size="small" @click="approveAdjustment(row)">通过</el-button>
                   <el-button type="danger" size="small" @click="rejectAdjustment(row)">驳回</el-button>
                 </template>
@@ -742,16 +754,16 @@ const loadAdjustments = async () => {
 
 const adjustmentCategoryText = (category: string) =>
   ({
-    INTERNAL_USE: '内部领用',
-    EXPIRED: '过期报废',
-    DAMAGED: '破损污染',
-    OTHER: '其他'
+    INTERNAL_USE: '自用',
+    DAMAGED: '废料',
+    EXPIRED: '过期',
+    OTHER: '其它'
   })[category] || category
 
 const adjustmentStatusText = (status: string) =>
   ({
-    NONE: '已入账',
-    PENDING: '待复核',
+    NONE: '已登记',
+    PENDING: '历史待复核',
     APPROVED: '已通过',
     REJECTED: '已驳回'
   })[status] || status
@@ -759,7 +771,7 @@ const adjustmentStatusText = (status: string) =>
 const adjustmentTagType = (status: string) => {
   if (status === 'PENDING') return 'warning'
   if (status === 'REJECTED') return 'danger'
-  if (status === 'APPROVED') return 'success'
+  if (status === 'APPROVED' || status === 'NONE') return 'success'
   return 'info'
 }
 

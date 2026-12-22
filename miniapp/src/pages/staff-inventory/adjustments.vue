@@ -72,7 +72,7 @@ import {
 } from './api/inventory';
 import { formatUsePurposeLabel } from '../../utils/staff-internal-use';
 
-type RecordFilter = 'ALL' | 'INTERNAL_USE' | 'DAMAGED' | 'EXPIRED';
+type RecordFilter = 'ALL' | 'INTERNAL_USE' | 'DAMAGED' | 'EXPIRED' | 'OTHER';
 
 const items = ref<InventoryAdjustmentItem[]>([]);
 const loading = ref(true);
@@ -84,6 +84,7 @@ const filterTabs: Array<{ value: RecordFilter; label: string }> = [
   { value: 'INTERNAL_USE', label: '自用' },
   { value: 'DAMAGED', label: '废料' },
   { value: 'EXPIRED', label: '过期' },
+  { value: 'OTHER', label: '其它' },
 ];
 
 const visibleItems = computed(() => {
@@ -153,18 +154,18 @@ onShow(() => {
   box-sizing: border-box;
   background: #fbfcf7;
 }
-.top { display: flex; align-items: center; justify-content: space-between; }
-.total { font-size: 24rpx; color: #7a8a80; }
-.tabs { display: flex; gap: 10rpx; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; flex-wrap: wrap; }
+.total { font-size: 24rpx; color: #7a8a80; flex-shrink: 0; }
+.tabs { display: flex; gap: 8rpx; flex-wrap: wrap; }
 .tab {
-  height: 52rpx;
-  padding: 0 22rpx;
+  height: 50rpx;
+  padding: 0 18rpx;
   display: flex;
   align-items: center;
   border-radius: 26rpx;
   background: #eef2ec;
   color: #4b5b51;
-  font-size: 24rpx;
+  font-size: 23rpx;
 }
 .tab.active { background: #1e3a2f; color: #fbfcf7; }
 .hint {

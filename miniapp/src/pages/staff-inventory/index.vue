@@ -158,7 +158,7 @@
               class="link"
               @tap="openAdjust(item)"
             >
-              领用/报废
+              领用登记
             </text>
           </view>
           <button
@@ -173,7 +173,7 @@
             class="btn ghost"
             @tap="openAdjust(item)"
           >
-            领用/报废
+            领用登记
           </button>
           <button
             v-else-if="isAdmin"

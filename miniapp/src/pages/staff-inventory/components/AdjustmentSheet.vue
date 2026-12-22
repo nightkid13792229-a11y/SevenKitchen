@@ -193,12 +193,6 @@ const estimatedAmount = computed(() => {
   );
 });
 
-const needsReview = computed(
-  () =>
-    category.value !== 'INTERNAL_USE' &&
-    (estimatedAmount.value === null || estimatedAmount.value >= 50),
-);
-
 const willGoNegative = computed(
   () =>
     Boolean(selected.value) &&

@@ -58,8 +58,9 @@
             <text
               v-if="canUndoRecord(record)"
               class="quick-use-undo-btn"
+              :class="{ loading: undoingRecordId === record.id }"
               @tap="confirmUndoRecord(record)"
-            >撤销</text>
+            >{{ undoingRecordId === record.id ? '撤销中...' : '撤销' }}</text>
             <text v-else class="quick-use-recorded-tag">已入账</text>
           </view>
         </view>
@@ -189,7 +190,6 @@
                 class="drawer-amount-input"
                 type="digit"
                 placeholder="请输入数量"
-                :focus="quickUseStep === 'fill'"
               />
               <text class="drawer-unit">{{ selectedQuickUseItem.stockUnitLabel }}</text>
             </view>
@@ -336,6 +336,7 @@ const quickUseReason = ref('自用')
 const quickUseNote = ref('')
 const quickUseRequestId = ref('')
 const quickUseSessionCount = ref(0)
+const undoingRecordId = ref('')
 
 const quickUseTypeOptions: Array<{
   value: 'ALL' | 'FOOD' | 'SUPPLEMENT' | 'PACKAGING'
@@ -568,6 +569,7 @@ const submitQuickUse = async (keepOpen = false) => {
 }
 
 const confirmUndoRecord = (record: InternalUseRecordItem) => {
+  if (undoingRecordId.value) return
   const purpose = getRecordPurposeLabel(record)
   const restoreQty = Math.abs(Number(record.deltaG || 0))
   uni.showModal({
@@ -577,7 +579,8 @@ const confirmUndoRecord = (record: InternalUseRecordItem) => {
     confirmColor: '#a33a2a',
     cancelText: '先不撤',
     success: async (res) => {
-      if (!res.confirm) return
+      if (!res.confirm || undoingRecordId.value) return
+      undoingRecordId.value = record.id
       try {
         await undoInventoryAdjustment(record.id)
         uni.showToast({
@@ -590,6 +593,8 @@ const confirmUndoRecord = (record: InternalUseRecordItem) => {
           title: error?.message || '撤销失败，请重试',
           icon: 'none',
         })
+      } finally {
+        undoingRecordId.value = ''
       }
     },
   })
@@ -1035,6 +1040,10 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
   background: #faf2e3;
   border: 1rpx solid #ebd7b4;
   border-radius: 999rpx;
+
+  &.loading {
+    opacity: 0.55;
+  }
 }
 
 .quick-use-recorded-tag {

@@ -1419,7 +1419,6 @@ export class InventoryService {
       balanceGroups,
       recentUseRows,
       todayRows,
-      reversalRows,
     ] = await Promise.all([
       this.prisma.ingredient.findMany({
         where: { inventoryTracked: true },
@@ -1484,15 +1483,26 @@ export class InventoryService {
           },
         },
         orderBy: { createdAt: 'desc' },
-        take: 30,
-      }),
-      this.prisma.inventoryAdjustment.findMany({
-        where: {
-          reversesAdjustmentId: { not: null },
-        },
-        select: { reversesAdjustmentId: true },
+        take: 50,
       }),
     ]);
+
+    // 仅按本次候选 ID 集合精准查撤销记录，避免全表扫描历史撤销表
+    const candidateIds = Array.from(
+      new Set([
+        ...(recentUseRows || []).map((row: any) => row.id),
+        ...(todayRows || []).map((row: any) => row.id),
+      ].filter(Boolean)),
+    );
+    const reversalRows =
+      candidateIds.length > 0
+        ? await this.prisma.inventoryAdjustment.findMany({
+            where: {
+              reversesAdjustmentId: { in: candidateIds },
+            },
+            select: { reversesAdjustmentId: true },
+          })
+        : [];
 
     const reversedIdSet = new Set(
       (reversalRows || [])
@@ -1792,14 +1802,6 @@ export class InventoryService {
       throw new ConflictException('撤销记录本身不能再次撤销');
     }
 
-    const existingReversal = await this.prisma.inventoryAdjustment.findFirst({
-      where: { reversesAdjustmentId: id },
-      select: { id: true },
-    });
-    if (existingReversal) {
-      throw new ConflictException('该记录已撤销，请勿重复操作');
-    }
-
     // 非管理员仅允许撤销本人当天的记录
     if (!isAdmin) {
       if (original.createdBy && original.createdBy !== operatorId) {
@@ -1824,6 +1826,22 @@ export class InventoryService {
     const now = new Date();
 
     await this.prisma.$transaction(async (tx) => {
+      // 事务级互斥锁 + 事务内防重检查，彻底杜绝并发连点重复回补库存
+      if (typeof (tx as any).$executeRawUnsafe === 'function') {
+        await (tx as any).$executeRawUnsafe(
+          'SELECT pg_advisory_xact_lock(hashtext($1))',
+          `undo_adj_${id}`,
+        );
+      }
+
+      const existingReversal = await tx.inventoryAdjustment.findFirst({
+        where: { reversesAdjustmentId: id },
+        select: { id: true },
+      });
+      if (existingReversal) {
+        throw new ConflictException('该记录已撤销，请勿重复操作');
+      }
+
       const balanceAgg = await tx.inventoryLedgerEntry.aggregate({
         where: { ingredientId: original.ingredientId },
         _sum: { deltaG: true },
@@ -1886,7 +1904,7 @@ export class InventoryService {
   }
 
   /**
-   * 查询挂在某一锅上的内部领用记录（供生产详情页回显与追溯）。
+   * 查询挂在某一锅上的内部领用记录（供生产详情页回显与追溯，自动剔除已撤销记录）。
    */
   async listInternalUseByPackagingUnit(
     packagingUnitId: string,
@@ -1906,7 +1924,24 @@ export class InventoryService {
       },
       orderBy: { createdAt: 'asc' },
     });
-    return rows.map((row: any) => this.mapAdjustmentRow(row));
+    const ids = rows.map((row: any) => row.id);
+    let reversedSet = new Set<string>();
+    if (
+      ids.length > 0 &&
+      typeof this.prisma?.inventoryAdjustment?.findMany === 'function'
+    ) {
+      const reversals = await this.prisma.inventoryAdjustment.findMany({
+        where: { reversesAdjustmentId: { in: ids } },
+        select: { reversesAdjustmentId: true },
+      });
+      reversedSet = new Set(
+        (reversals || [])
+          .map((row: any) => String(row.reversesAdjustmentId || '').trim())
+          .filter(Boolean),
+      );
+    }
+    const activeRows = rows.filter((row: any) => !reversedSet.has(row.id));
+    return activeRows.map((row: any) => this.mapAdjustmentRow(row));
   }
 
   /**
@@ -2013,6 +2048,11 @@ export class InventoryService {
     if (query.from) createdAt.gte = query.from;
     if (query.to) createdAt.lte = query.to;
 
+    const limit = Math.min(Math.max(query.limit ?? 100, 1), 200);
+    const fetchLimit = query.excludeReversed
+      ? Math.min(limit * 2, 300)
+      : limit;
+
     const rows = await this.prisma.inventoryAdjustment.findMany({
       where: {
         ...(Object.keys(createdAt).length ? { createdAt } : {}),
@@ -2027,7 +2067,7 @@ export class InventoryService {
         },
       },
       orderBy: { createdAt: 'desc' },
-      take: Math.min(Math.max(query.limit ?? 100, 1), 200),
+      take: fetchLimit,
     });
 
     const ids = rows.map((row: any) => row.id);
@@ -2047,9 +2087,11 @@ export class InventoryService {
       );
     }
 
-    const visibleRows = query.excludeReversed
-      ? rows.filter((row: any) => !reversedSet.has(row.id))
-      : rows;
+    const visibleRows = (
+      query.excludeReversed
+        ? rows.filter((row: any) => !reversedSet.has(row.id))
+        : rows
+    ).slice(0, limit);
     const operatorNameMap = await this.resolveOperatorNames(
       visibleRows.map((row: any) => row.createdBy),
     );
@@ -2068,21 +2110,39 @@ export class InventoryService {
       where: {
         ...(Object.keys(createdAt).length ? { createdAt } : {}),
         reversesAdjustmentId: null,
+        NOT: { reason: { contains: '无需入库' } },
       },
       select: {
+        id: true,
         category: true,
         reviewStatus: true,
         costAmount: true,
       },
     });
 
-    const internalUseCount = rows.filter(
+    // 剔除已被撤销的原记录，防止错账污染汇总笔数与金额
+    const rowIds = rows.map((row: any) => row.id).filter(Boolean);
+    let reversedSet = new Set<string>();
+    if (rowIds.length > 0) {
+      const reversals = await this.prisma.inventoryAdjustment.findMany({
+        where: { reversesAdjustmentId: { in: rowIds } },
+        select: { reversesAdjustmentId: true },
+      });
+      reversedSet = new Set(
+        (reversals || [])
+          .map((row: any) => String(row.reversesAdjustmentId || '').trim())
+          .filter(Boolean),
+      );
+    }
+    const activeRows = rows.filter((row: any) => !reversedSet.has(row.id));
+
+    const internalUseCount = activeRows.filter(
       (row) => row.category === 'INTERNAL_USE',
     ).length;
-    const scrapCount = rows.filter(
+    const scrapCount = activeRows.filter(
       (row) => row.category !== 'INTERNAL_USE',
     ).length;
-    const pendingAmount = rows
+    const pendingAmount = activeRows
       .filter((row) => row.reviewStatus === 'PENDING')
       .reduce((sum, row) => sum + Number(row.costAmount ?? 0), 0);
 

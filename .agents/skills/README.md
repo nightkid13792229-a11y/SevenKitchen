@@ -15,11 +15,12 @@
 | `production-ssh` | 生产服务器 SSH 操作规范 |
 | `sevenkitchen-refactor` | SevenKitchen 模块重构纪律 |
 | `recipe-editor-content-fill` | SevenKitchen 后台食谱编辑页按草稿补齐内容 |
-| `supplement-product-selection` | 补剂选品与自动建档闭环：分场景定形态（知识库）+ iHerb 实读比价排雷 + 自动抓图 + 后台建档、开关配置与等价组审核 |
+| `procurement-and-inventory` | 库存、采购与原料建档全闭环（按需加载 6 本子手册）：安全库存预警与动态复盘、出库与盘点、四商超当日达日采与报销、淘宝/拼多多/iHerb 多渠道备货记在途、新原料建档与补剂选品建档等价组、在途物流追踪、拆箱验收入库与退换货 |
 | `sf-express-shipping` | 顺丰发货闭环：待发统计、发货助手确认、小程序下单与官方接口回填扣包材 |
-| `daily-auto-procurement` | 每日自动采购与报销闭环：日采清单、四商超实时比价加购、称重退差核单、自动建品入库与提交报销 |
 
-已移除：
+已移除 / 已合并：
+
+- `daily-auto-procurement`、`supplement-product-selection`：2026-12-22 统一合并重构进 `procurement-and-inventory`（总纲 + 按需加载子手册 + 3 个营养检索算价脚本）。
 
 - `adding-standard-ingredients`：新增标准原料的半自动流程，2026-11-03 确认不再使用后删除。
   如以后需要恢复，从 git 历史里找回该目录。

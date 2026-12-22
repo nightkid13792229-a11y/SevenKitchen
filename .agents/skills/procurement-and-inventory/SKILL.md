@@ -1,0 +1,48 @@
+---
+name: procurement-and-inventory
+description: >-
+  SevenKitchen's single unified skill for end-to-end inventory management, daily fresh procurement,
+  multi-channel safety-stock replenishment, ingredient & supplement selection/onboarding, in-transit
+  logistics tracking, unboxing-confirmed inbound receiving, outbound/stocktake adjustments, returns/refunds,
+  and reimbursement (例如「帮我生成今天的日采清单」「按我勾的食材帮我加购」「帮我核实盒马订单并提交报销」
+  「看看哪些原料触发安全库存预警」「帮我制定补货计划并加购/收藏」「我已经下单了，帮我记在途」「查一下在途快递」
+  「某某包裹到了帮我验收入库」「某原料退货/报损/领用出库」「给狗补铜/维E用哪种形态」「帮我选一款低剂量藻油或维E」
+  「把这款新原料/新补剂建档入库并归入等价组」「做一次动态安全库存复盘」).
+---
+
+# 七号厨房 · 库存、采购与原料建档全闭环
+
+本技能是七号厨房**唯一**的库存管理、多渠道采购、原料/补剂选品建档、在途追踪、退换货与出入库统一体系。采用**按需加载**设计：先守住下方红线，再按当前场景只打开对应的 1～2 份子手册执行，避免一次加载全部流程导致串台。
+
+## 1. 场景路由表（按需只读对应子手册）
+
+| 当前要办的事 | 必读子手册 | 常用配合 |
+| :--- | :--- | :--- |
+| 库存预警巡检、动态安全库存复盘、厨房领用/报损出库、周期盘点、开关切换 | [01-inventory-alert-and-outbound.md](references/01-inventory-alert-and-outbound.md) | 底座 `00` |
+| 当日生产订单的商超当日达买菜（山姆/盒马/永辉/沃尔玛比价加购、称重退差、入库、报销） | [02-daily-fresh-procurement.md](references/02-daily-fresh-procurement.md) | 底座 `00` |
+| 触及安全库存的多渠道备货（先查商超能否当日达、淘宝/拼多多/iHerb 选品加购收藏、按包裹记在途） | [03-multi-channel-replenishment.md](references/03-multi-channel-replenishment.md) | 底座 `00`、`01` |
+| 新原料建档（换品牌自动建采购商品 / 补剂全闭环选品+抓图+AI建档+等价组 / 全新食材或包材建档） | [04-ingredient-and-sku-onboarding.md](references/04-ingredient-and-sku-onboarding.md) | `scripts/`、底座 `00` |
+| 查在途快递节点与取件码、到货拆箱验收入库、4 类退换货与退款闭环 | [05-logistics-receiving-and-returns.md](references/05-logistics-receiving-and-returns.md) | 底座 `00`、`01` |
+| 平板操控避坑、App 包名、后台官方接口速查、企业微信「采购助手」中继、本地记忆库 | [00-tablet-api-and-wecom.md](references/00-tablet-api-and-wecom.md) | — |
+
+> **分工原则**：
+> - USB 直连安卓平板（`vivo Pad5 Pro`）负责各购物 App 实时查货、比价、加购物车/选款式收藏、核单查物流与退差；
+> - 电脑端负责生产后台只读分析、官方接口写入、管理后台建档核验、每日留档与汇报；
+> - 微信推送统一走独立的 **「七号厨房采购助手」**（读取本机 `~/.sevenkitchen-auto-buy/config.json`，经 `1.14.3.2` 中继发送），**绝不**与「发货助手」混用。
+
+## 2. 全链路 7 条硬性底线（任何场景不可违背）
+
+1. **绝不代付、绝不代点确认收货、绝不代提交售后退款**：只加购物车/收藏、核对信息并处理七号厨房后台单据；所有购物 App 里的结算、付款、输密码、选送达时段、确认收货、最终点击提交退货/退款按钮，一律留给用户本人操作。
+2. **绝不未拆箱自动入库**：物流显示「已签收」或「到驿站」只能提醒取件验货；**必须等用户实际拆箱确认数量完好后**，再调用正式入库接口（少发/破损先修正实收再入库）。
+3. **绝不破坏原购物车**：绝不清空或删除用户原购物车商品；日采加购前先取消勾选原商品，只勾选本次采购商品；同名商品数量叠加时必须调回本次应买数量。
+4. **宠物鲜食原料安全红线**：肉类/鱼类必须原切、原味、优先冰鲜，严禁腌制/调理/薄盐/调味/含添加剂；坚果籽类必须 100% 原味无盐无油；补剂严格排查木糖醇/人工甜味剂/甜菊糖/柑橘柠檬甜橙精油/葡萄籽油/肠溶衣/多余复方维生素。
+5. **严禁直接改库**：所有建档、补货、入库、撤销、作废、库存调整、等价组与报销操作一律走官方 HTTP 接口或生产管理后台流程；涉及新建标准原料、改等价组、大额退货扣库存、批量改安全库存前，先给清单由用户确认。
+6. **凭据与隐私安全**：账号、密码、企业微信密钥、平板锁屏码仅存于仓库外 `~/.sevenkitchen-auto-buy/config.json`（权限 `0600`），严禁写入仓库文件、拼入命令行参数或回显到对话。
+7. **平板收尾复原**：每次操作完平板，清理留在平板的临时图片并**切回米家监控画面**（`com.xiaomi.smarthome`）。
+
+## 3. 自动化节拍与留档位置
+
+- **每日 08:00**（`daily-fresh-procurement-0800`）：经轻量脚本预检当日生产日采需求；无单静默跳过、零额度消耗；有单自动唤醒执行手册 `02`。
+- **每日 09:30**（`daily-stock-logistics-patrol`）：执行手册 `01` + `05`，巡检全部在途单与安全库存红/黄灯、核查平板快递节点、写入留档并推送「七号厨房采购助手」。
+- **每月 1 日与 15 日 10:00**（`biweekly-dynamic-safety-stock-review`）：执行手册 `01` 动态安全库存复盘，输出调高/调低建议表供用户确认。
+- **巡检与复盘留档目录**：`/Users/zhaochen/.sevenkitchen-auto-buy/patrol_logs/`；**经验记忆库**：`/Users/zhaochen/.sevenkitchen-auto-buy/memory.json`。

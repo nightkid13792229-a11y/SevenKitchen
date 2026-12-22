@@ -20,7 +20,7 @@
 | [通知矩阵](notification-matrix.md) | 订阅消息/站内消息规则 |
 | [时区处理](TIMEZONE_HANDLING.md) | 时间口径 |
 | [补剂用量口径](supplement-amount-rules.md) | 补剂损耗/添加量规则 |
-| [补剂 AI 三步（历史设计）](superpowers/specs/2026-11-20-supplement-ai-three-steps-design.md) | 形态建议与比价已迁至 `.agents/skills/supplement-product-selection`，后台仅保留两张图识图与草稿建档 |
+| [补剂 AI 三步（历史设计）](superpowers/specs/2026-11-20-supplement-ai-three-steps-design.md) | 形态建议与比价已合并至 `.agents/skills/procurement-and-inventory`（手册 04），后台仅保留两张图识图与草稿建档 |
 | [AI 添加原料 · 食材线](ai-ingredient-food-line.md) | 食材线核验、写入即确认与采购价口径（正按 2026-12-20 方案向非对话直通官方 API 演进） |
 | [双内置 Agent 精简与解耦方案](superpowers/specs/2026-12-20-web-agent-slimming-design.md) | Web 端食谱设计/原料建档内置 Agent 三步退场与外部 Agent 官方 API 能力解耦 |
 | [原料批量替换](ingredient-batch-replace.md) | 后台批量替换行为 |

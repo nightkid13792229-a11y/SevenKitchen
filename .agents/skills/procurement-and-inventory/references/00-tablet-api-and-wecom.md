@@ -1,0 +1,104 @@
+# 00 · 公共底座：平板操控避坑、官方接口速查与微信采购助手
+
+所有子手册（`01`～`05`）共用本底座；如遇平板、接口或推送变更，只改这一份文件即可全局生效。
+
+---
+
+## 1. 本机配置、Python 环境与记忆文件（仓库外）
+
+路径：`~/.sevenkitchen-auto-buy/`（权限 `0700`）：
+- `venv/bin/python`：**唯一含 `uiautomator2` 的 Python 环境**（系统 `python3` 没有 `uiautomator2`，操控平板必须调用 `/Users/zhaochen/.sevenkitchen-auto-buy/venv/bin/python`）。
+- `config.json`（权限 `0600`）：保存 `sevenkitchen`（后台地址与管理端账号）、`wecom`（采购助手配置）、`tablet`（设备号、锁屏码、切回应用）。**只读使用，严禁写入仓库或打印到终端/对话。**
+- `memory.json`：AI 自行沉淀每次实测的免运门槛、早间补货规律、优质单品、常复购店铺与踩坑观察（作为参考而非死规则）。
+- `pad_ctl.py`：平板基础控制脚本；`patrol_logs/`：每日巡检与双周安全库存复盘留档目录。
+
+### 设备与常用 App 包名
+
+- 平板：USB 直连 `vivo Pad5 Pro`（设备号见 `config.json` / `pad_ctl.py`，当前为 `400F4AF1XX00000`）。
+- 商超当日达：山姆 `cn.samsclub.app`｜盒马 `com.wudaokou.hippo`｜沃尔玛 `cn.walmart.app`｜永辉 `cn.yonghui.hyd`
+- 线上备货与补剂：淘宝 `com.taobao.taobao`｜拼多多 `com.xunmeng.pinduoduo`｜iHerb `com.iherb.cn`
+- 收尾切回：米家 `com.xiaomi.smarthome`
+
+---
+
+## 2. 平板与购物 App 实战避坑
+
+1. **OriginOS 文字输入铁律（防 ATX 安装弹窗）**：
+   - **严禁**使用 `d.xpath(...).set_text(...)`、`d.send_keys()`、`d.clear_text()`——均会在 OriginOS 上触发不需要的 ATX APK 安装弹窗；
+   - 统一使用原生 `d(resourceId=...).set_text(...)` 或 `d(className="android.widget.EditText").set_text(...)`；必要时改用 `d.set_clipboard("...")` + `adb shell input keyevent 279` 粘贴。
+2. **防顶部通知横幅劫持**：操作顶部搜索栏前校验当前前台包名（曾遇抖音开播横幅劫持点击跳出购物 App）。
+3. **登录态失效分级处理**：
+   - **拼多多等购物 App 被其他设备顶下线**（页面直接给出「登录」按钮）：用户已明确授权，可直接点击「登录」恢复登录态；
+   - **需要输入密码/短信验证码/刷脸的登录页**（如盒马 `UserLoginActivity`）：严禁绕过或猜测凭据，暂停该平台查询并如实告知用户。
+4. **盒马实操要点**：
+   - 搜索框固定用 `com.wudaokou.hippo:id/input_bar_edittext`，避免通用 `EditText` 误撞购物车数量弹窗；
+   - 购物车调整数量（>1）：点击数量框后用内置弹窗 `et_input` + `tv_confirm` 一次设定，避免连点加号误触进详情页；
+   - 取消勾选原购物车商品：优先双击底部「全选」再逐个勾选本次采购商品，绝不删除原商品；
+   - 订单入口：「我的」页最右侧竖排标签 **「全部订单」**（横屏平板约 `x≈2000, y≈1560`）。
+5. **淘宝实操要点**：
+   - 规格弹窗常带「领券购买 / 确认」组合按钮，加购时务必精确匹配规格页确定按钮，确认进入购物车而非立刻下单页；
+   - 选品前先查「我的淘宝 → 全部订单」核实历史已购店铺与款式。
+6. **拼多多实操要点**：
+   - 不放购物车，统一加入**收藏菜单**；
+   - **收藏时必须点选具体的规格/款式（SKU）**，不能只收藏商品主页。
+7. **iHerb 精准直达商品页**：
+   - 不要在 App 里盲搜易混中英文名，直接用深度链接精准拉起商品页：
+     `adb -s <设备号> shell am start -a android.intent.action.VIEW -d "<iHerb商品URL>" com.iherb.cn`
+   - 用于核实中国区实时库存、到手价以及是否存在**顺丰跨境直邮（SF PCR）禁运拦截**。
+
+---
+
+## 3. 七号厨房官方生产接口速查
+
+统一前缀：`https://api.sevenkitchen.cloud/api/v1`；鉴权：`POST /auth/admin-login` 取 `data.token`（Bearer Token）。
+
+### 3.1 库存、安全库存、出库与盘点
+
+| 用途 | 接口 | 要点 |
+| :--- | :--- | :--- |
+| 库存总览与安全库存 | `GET /admin/inventory`、`GET /staff/inventory/overview`、`GET /staff/inventory/home` | 查现存量、安全库存、在途量、库存状态 |
+| 可补货原料状态 | `GET /staff/purchasing/stock-ingredients`（或 `/admin/purchasing/stock-ingredients`） | 查 `stockStatus`（`NEEDS_REPLENISHMENT` / `SUFFICIENT`） |
+| 库存流水 | `GET /staff/inventory/ledger` | 查入库/消耗/调整流水，用于动态安全库存复盘 |
+| 报损 / 退货扣减 / 手动调整 | `POST /staff/inventory/adjustments` | 记录盘盈/盘亏/报损/已入库退货扣减并写明原因 |
+| 内部领用 / 耗材批量出库 | `GET /staff/inventory/quick-use-catalog`、`POST /staff/inventory/internal-use/batch` | 厨房日常领用与非订单包材出库 |
+| 周期盘点 | `POST /staff/inventory/stocktakes` → `PATCH /staff/inventory/stocktakes/:id/lines` → `POST /staff/inventory/stocktakes/:id/submit` | 发起、录入实盘并提交 |
+| 更新原料与安全库存 | `PUT /admin/ingredients/:id` | 改安全库存、价格、名称、三开关等 |
+| 快捷切换追踪/用途开关 | `PATCH /staff/inventory/ingredients/:ingredientId/procurement-enabled`（及 `inventory-tracked`、`retail-enabled`） | 单项开关切换 |
+
+### 3.2 商超当日达日采与报销
+
+| 用途 | 接口 | 要点 |
+| :--- | :--- | :--- |
+| 预览当日采购需求 | `GET /admin/purchasing/preview?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD` | 轻量预检当日是否有生产日采需求 |
+| 日采清单管理 | `GET/POST /admin/purchasing/lists`、`GET/DELETE /admin/purchasing/lists/:id` | 订单变动时先删旧清单再重建 |
+| 上传订单长图与识别 | `POST /staff/purchasing/upload-order-screenshot` → `POST /staff/purchasing/lists/:id/order-imports` | 自动开始 `PENDING` 清单、识别并扣减行级称重退差、拦截单位冲突 |
+| 调整与确认导入草稿 | `PUT /staff/purchasing/order-imports/:id/lines/:lineId`、`PATCH /staff/purchasing/order-imports/:id`、`POST /staff/purchasing/order-imports/confirm` | 核对每行净额后生成正式采购记录 |
+| 一键无需采购 & 自动入库 | `POST /admin/purchasing/lists/:id/items/batch-no-purchase` → `POST /admin/purchasing/lists/:id/complete` | 清理未采项并触发自动入库 |
+| 报销凭证与提交 | `POST /staff/purchasing/upload-receipt-photo` → `POST /staff/purchasing/reimbursements` | 传入 `voucherAmount`、`weightRefundAmount`、`platformShippingFee`、`platformPackagingFee`；**严禁调用已停用的 `agent-review`** |
+
+### 3.3 多渠道补货在途、到货入库与退单
+
+| 用途 | 接口 | 要点 |
+| :--- | :--- | :--- |
+| 查在途补货单 | `GET /staff/purchasing/replenishment?arrival=IN_TRANSIT&pageSize=50` | 拉全部在途包裹 |
+| 新建在途补货单（一包裹一单） | `POST /staff/purchasing/replenishment/drafts` → `POST /staff/purchasing/replenishment/drafts/:id/manual-import` → `PATCH /staff/purchasing/order-imports/:id` → `POST /staff/purchasing/order-imports/:id/lines` → `POST /staff/purchasing/replenishment/:id/save` | **全面支持 `FOOD` / `SUPPLEMENT` / `PACKAGING`**；`FOOD` 须绑定有效采购商品，单层补剂/包材可直接按采购单位或基准/展示单位入行 |
+| 修正实收（少发/破损） | `PATCH /staff/purchasing/replenishment/:id` | 拆箱数量不符时先改实收再入库 |
+| 确认拆箱入库 | `POST /staff/purchasing/replenishment/:id/arrive` | 仅在用户拆箱确认后调用 |
+| 撤销入库 / 作废在途单 | `POST /staff/purchasing/replenishment/:id/unarrive`、`POST /staff/purchasing/replenishment/:id/void` | 用于在途取消/拒收或刚入库整单退货 |
+
+### 3.4 新原料建档、采购商品建品与等价组
+
+| 用途 | 接口 / 后台入口 | 要点 |
+| :--- | :--- | :--- |
+| 已有原料新建采购商品 | `GET /staff/purchasing/ingredients/:ingredientId/procurement-skus`、`GET /staff/purchasing/procurement-sku-form-options?ingredientId=...`、`POST /staff/purchasing/ingredients/:ingredientId/procurement-skus` | 换品牌/规格/渠道时自动建品 |
+| 补剂标准建档与等价组 | 生产管理后台 `https://sevenkitchen.cloud/ingredients/supplement-drafts` 与 `/supplement-shop/equivalence-groups` | 走官方 AI 识图草稿 + 等价组同事务审核 |
+| 食材标准原料建档 | `POST /admin/ingredient-creation/foods/*`（或管理后台原料建档页） | 全新标准食材/包材走官方创建校验落库 |
+| 补剂批量替换 | `GET/POST /admin/ingredients/:id/batch-replace/*` | 切换新主力补剂时先预览受影响食谱再执行 |
+
+---
+
+## 4. 「七号厨房采购助手」微信汇报通道
+
+- 家用宽带出口 IP 动态轮换（直连企业微信会报 `errcode: 60020`），统一通过已入白名单的生产服务器 `1.14.3.2`（`~/.ssh/claude_deploy`）中继调用企业微信 `gettoken` + `message/send`。
+- 发送前按 `production-ssh` 规范校验 SSH；**配置与消息正文必须通过标准输入管道传给远端 `python3`**，严禁把密钥拼进命令行或回显输出。
+- 汇报文案遵守非技术业务语言规范：讲清结论、金额、包裹/原料名和需要用户拍板或操作的动作，不堆接口名和代码字段。

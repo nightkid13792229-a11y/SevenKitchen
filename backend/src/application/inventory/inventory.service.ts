@@ -107,6 +107,7 @@ export interface InternalUseBatchItemInput {
 export interface CreateInternalUseBatchDto {
   clientRequestId: string;
   packagingUnitId?: string | null;
+  category?: InventoryAdjustmentCategory | null;
   reason?: string | null;
   items: InternalUseBatchItemInput[];
 }
@@ -120,6 +121,7 @@ export interface QuickUseCatalogItemDto {
   brand: string | null;
   productModel: string | null;
   onHandQuantityG: number;
+  unitCostPerBase?: number | null;
   recentInternalUseCount: number;
 }
 
@@ -147,6 +149,9 @@ export interface InventoryAdjustmentDto {
   costAmount: number | null;
   packagingUnitId?: string | null;
   clientRequestId?: string | null;
+  createdBy?: string | null;
+  createdByName?: string | null;
+  reversed?: boolean;
   reviewedBy: string | null;
   reviewedAt: string | null;
   reviewNote: string | null;
@@ -1314,13 +1319,8 @@ export class InventoryService {
       deltaG < 0 && ratio > 0 && price > 0
         ? this.roundNumber((Math.abs(deltaG) / ratio) * price, 2)
         : null;
-    const isScrap = dto.category !== undefined;
-    const reviewStatus =
-      isScrap &&
-      category !== InventoryAdjustmentCategory.INTERNAL_USE &&
-      (costAmount === null || costAmount >= 50)
-        ? InventoryAdjustmentReviewStatus.PENDING
-        : InventoryAdjustmentReviewStatus.NONE;
+    // 2026-12-22 老板拍板：领用登记（自用/废料/过期/其它）一律直接扣减、免审批，不再沿用满 ¥50 复核规则
+    const reviewStatus = InventoryAdjustmentReviewStatus.NONE;
 
     const adjustment = new InventoryAdjustment(
       randomUUID(),
@@ -1386,6 +1386,9 @@ export class InventoryService {
       costAmount,
       packagingUnitId: dto.packagingUnitId?.trim() || null,
       clientRequestId: dto.clientRequestId?.trim() || null,
+      createdBy: createdBy ?? null,
+      createdByName: null,
+      reversed: false,
       reviewedBy: null,
       reviewedAt: null,
       reviewNote: null,
@@ -1395,8 +1398,8 @@ export class InventoryService {
   }
 
   /**
-   * 员工端「顺手记领用 / 完工顺手自用」可选原料目录与今日领用记录。
-   * 只返回跟踪库存且在用（用于生产、商城在售或当前有库存）的原料，按近 30 天内部领用频次优先排序。
+   * 员工端「领用登记 / 完工顺手自用」可选原料目录与今日领用记录。
+   * 只返回跟踪库存且在用（用于生产、商城在售或当前有库存）的原料，按近 30 天真实登记频次优先排序。
    */
   async getQuickUseCatalog(): Promise<QuickUseCatalogDto> {
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -1410,55 +1413,98 @@ export class InventoryService {
         8 * 60 * 60 * 1000,
     );
 
-    const [ingredients, untrackedRows, balanceGroups, recentUseGroups, todayRows] =
-      await Promise.all([
-        this.prisma.ingredient.findMany({
-          where: { inventoryTracked: true },
-          select: {
-            id: true,
-            name: true,
-            type: true,
-            baseUnit: true,
-            unitDisplayLabel: true,
-            brand: true,
-            productModel: true,
-            procurementEnabled: true,
-            supplementRetailEnabled: true,
+    const [
+      ingredients,
+      untrackedRows,
+      balanceGroups,
+      recentUseRows,
+      todayRows,
+      reversalRows,
+    ] = await Promise.all([
+      this.prisma.ingredient.findMany({
+        where: { inventoryTracked: true },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          baseUnit: true,
+          unitDisplayLabel: true,
+          brand: true,
+          productModel: true,
+          procurementEnabled: true,
+          supplementRetailEnabled: true,
+          purchaseToBaseRatio: true,
+          currentPricePerPurchaseUnit: true,
+        },
+        orderBy: [{ type: 'asc' }, { name: 'asc' }],
+      }),
+      this.prisma.ingredient.findMany({
+        where: { inventoryTracked: false },
+        select: { id: true },
+      }),
+      this.prisma.inventoryLedgerEntry.groupBy({
+        by: ['ingredientId'],
+        _sum: { deltaG: true },
+      }),
+      this.prisma.inventoryAdjustment.findMany({
+        where: {
+          category: {
+            in: [
+              InventoryAdjustmentCategory.INTERNAL_USE,
+              InventoryAdjustmentCategory.DAMAGED,
+              InventoryAdjustmentCategory.EXPIRED,
+              InventoryAdjustmentCategory.OTHER,
+            ] as any,
           },
-          orderBy: [{ type: 'asc' }, { name: 'asc' }],
-        }),
-        this.prisma.ingredient.findMany({
-          where: { inventoryTracked: false },
-          select: { id: true },
-        }),
-        this.prisma.inventoryLedgerEntry.groupBy({
-          by: ['ingredientId'],
-          _sum: { deltaG: true },
-        }),
-        this.prisma.inventoryAdjustment.groupBy({
-          by: ['ingredientId'],
-          where: {
-            category: InventoryAdjustmentCategory.INTERNAL_USE as any,
-            reversesAdjustmentId: null,
-            createdAt: { gte: thirtyDaysAgo },
+          deltaG: { lt: 0 },
+          reversesAdjustmentId: null,
+          NOT: { reason: { contains: '无需入库' } },
+          createdAt: { gte: thirtyDaysAgo },
+        },
+        select: { id: true, ingredientId: true },
+      }),
+      this.prisma.inventoryAdjustment.findMany({
+        where: {
+          category: {
+            in: [
+              InventoryAdjustmentCategory.INTERNAL_USE,
+              InventoryAdjustmentCategory.DAMAGED,
+              InventoryAdjustmentCategory.EXPIRED,
+              InventoryAdjustmentCategory.OTHER,
+            ] as any,
           },
-          _count: { _all: true },
-        }),
-        this.prisma.inventoryAdjustment.findMany({
-          where: {
-            category: InventoryAdjustmentCategory.INTERNAL_USE as any,
-            reversesAdjustmentId: null,
-            createdAt: { gte: todayStartUtc },
+          deltaG: { lt: 0 },
+          reversesAdjustmentId: null,
+          NOT: { reason: { contains: '无需入库' } },
+          createdAt: { gte: todayStartUtc },
+        },
+        include: {
+          ingredient: {
+            select: { name: true, baseUnit: true, unitDisplayLabel: true },
           },
-          include: {
-            ingredient: {
-              select: { name: true, baseUnit: true, unitDisplayLabel: true },
-            },
-          },
-          orderBy: { createdAt: 'desc' },
-          take: 30,
-        }),
-      ]);
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 30,
+      }),
+      this.prisma.inventoryAdjustment.findMany({
+        where: {
+          reversesAdjustmentId: { not: null },
+        },
+        select: { reversesAdjustmentId: true },
+      }),
+    ]);
+
+    const reversedIdSet = new Set(
+      (reversalRows || [])
+        .map((row: any) => String(row.reversesAdjustmentId || '').trim())
+        .filter(Boolean),
+    );
+    const activeTodayRows = (todayRows || []).filter(
+      (row: any) => !reversedIdSet.has(row.id),
+    );
+    const operatorNameMap = await this.resolveOperatorNames(
+      activeTodayRows.map((row: any) => row.createdBy),
+    );
 
     const balanceMap = new Map(
       balanceGroups.map((row: any) => [
@@ -1466,12 +1512,14 @@ export class InventoryService {
         this.roundNumber(Number(row._sum?.deltaG ?? 0), 3),
       ]),
     );
-    const freqMap = new Map(
-      recentUseGroups.map((row: any) => [
+    const freqMap = new Map<string, number>();
+    for (const row of recentUseRows || []) {
+      if (reversedIdSet.has(row.id)) continue;
+      freqMap.set(
         row.ingredientId,
-        Number(row._count?._all ?? 0),
-      ]),
-    );
+        (freqMap.get(row.ingredientId) ?? 0) + 1,
+      );
+    }
 
     const items: QuickUseCatalogItemDto[] = ingredients
       .filter((ing: any) => {
@@ -1482,17 +1530,23 @@ export class InventoryService {
           onHand > 0.0001
         );
       })
-      .map((ing: any) => ({
-        ingredientId: ing.id,
-        name: ing.name,
-        type: ing.type,
-        baseUnit: ing.baseUnit,
-        stockUnitLabel: this.resolveStockUnitLabel(ing),
-        brand: ing.brand ?? null,
-        productModel: ing.productModel ?? null,
-        onHandQuantityG: balanceMap.get(ing.id) ?? 0,
-        recentInternalUseCount: freqMap.get(ing.id) ?? 0,
-      }))
+      .map((ing: any) => {
+        const ratio = Number(ing.purchaseToBaseRatio ?? 0);
+        const price = Number(ing.currentPricePerPurchaseUnit ?? 0);
+        return {
+          ingredientId: ing.id,
+          name: ing.name,
+          type: ing.type,
+          baseUnit: ing.baseUnit,
+          stockUnitLabel: this.resolveStockUnitLabel(ing),
+          brand: ing.brand ?? null,
+          productModel: ing.productModel ?? null,
+          onHandQuantityG: balanceMap.get(ing.id) ?? 0,
+          unitCostPerBase:
+            ratio > 0 && price > 0 ? this.roundNumber(price / ratio, 4) : null,
+          recentInternalUseCount: freqMap.get(ing.id) ?? 0,
+        };
+      })
       .sort((a, b) => {
         if (b.recentInternalUseCount !== a.recentInternalUseCount) {
           return b.recentInternalUseCount - a.recentInternalUseCount;
@@ -1509,13 +1563,15 @@ export class InventoryService {
 
     return {
       items,
-      todayRecords: todayRows.map((row: any) => this.mapAdjustmentRow(row)),
+      todayRecords: activeTodayRows.map((row: any) =>
+        this.mapAdjustmentRow(row, operatorNameMap),
+      ),
       untrackedIngredientIds: untrackedRows.map((row: any) => row.id),
     };
   }
 
   /**
-   * 批量记录顺手自用 / 内部领用（免审批、不计入顾客成本、支持关联锅次与幂等防重）。
+   * 批量记录领用登记（自用/废料/过期/其它，免审批、不计入顾客成本与实耗率、支持关联锅次与幂等防重）。
    */
   async createInternalUseBatch(
     dto: CreateInternalUseBatchDto,
@@ -1530,7 +1586,7 @@ export class InventoryService {
       throw new BadRequestException('缺少防重请求号 clientRequestId');
     }
     if (!Array.isArray(dto.items) || dto.items.length === 0) {
-      throw new BadRequestException('至少填写一项顺手自用原料');
+      throw new BadRequestException('至少填写一项领用原料');
     }
 
     // 同一请求内若出现相同 ingredientId，合并数量，避免自撞唯一约束
@@ -1582,9 +1638,30 @@ export class InventoryService {
       }
     }
 
+    const allowedCategories: InventoryAdjustmentCategory[] = [
+      InventoryAdjustmentCategory.INTERNAL_USE,
+      InventoryAdjustmentCategory.DAMAGED,
+      InventoryAdjustmentCategory.EXPIRED,
+      InventoryAdjustmentCategory.OTHER,
+    ];
+    const category =
+      dto.category && allowedCategories.includes(dto.category)
+        ? dto.category
+        : InventoryAdjustmentCategory.INTERNAL_USE;
+    const defaultReasonByCategory: Record<InventoryAdjustmentCategory, string> =
+      {
+        [InventoryAdjustmentCategory.INTERNAL_USE]: '自用',
+        [InventoryAdjustmentCategory.DAMAGED]: '废料',
+        [InventoryAdjustmentCategory.EXPIRED]: '过期',
+        [InventoryAdjustmentCategory.OTHER]: '其它',
+      };
     const packagingUnitId = dto.packagingUnitId?.trim() || null;
     const reason =
-      dto.reason?.trim() || (packagingUnitId ? '完工顺手自用' : '员工自用');
+      dto.reason?.trim() ||
+      (packagingUnitId && category === InventoryAdjustmentCategory.INTERNAL_USE
+        ? '完工顺手自用'
+        : defaultReasonByCategory[category]);
+    const operatorNameMap = await this.resolveOperatorNames([createdBy]);
     const results: InventoryAdjustmentDto[] = [];
     let createdCount = 0;
     let duplicateCount = 0;
@@ -1607,7 +1684,7 @@ export class InventoryService {
         });
         if (existing) {
           duplicateCount += 1;
-          results.push(this.mapAdjustmentRow(existing));
+          results.push(this.mapAdjustmentRow(existing, operatorNameMap));
           continue;
         }
 
@@ -1641,7 +1718,8 @@ export class InventoryService {
             deltaG,
             reason,
             note: item.note,
-            category: InventoryAdjustmentCategory.INTERNAL_USE as any,
+            category: category as any,
+            // 自用/废料/过期/其它一律免审批直接扣减
             reviewStatus: InventoryAdjustmentReviewStatus.NONE as any,
             costAmount,
             packagingUnitId,
@@ -1671,11 +1749,140 @@ export class InventoryService {
         }
 
         createdCount += 1;
-        results.push(this.mapAdjustmentRow(created));
+        results.push(this.mapAdjustmentRow(created, operatorNameMap));
       }
     });
 
     return { items: results, createdCount, duplicateCount };
+  }
+
+  /**
+   * 撤销当天的领用登记，写入反向调整单与库存流水并回补账面库存。
+   */
+  async undoAdjustment(
+    id: string,
+    operatorId: string,
+    isAdmin = false,
+  ): Promise<{
+    reversedId: string;
+    reversalId: string;
+    ingredientId: string;
+    ingredientName: string;
+    restoredQuantity: number;
+    stockUnitLabel: string;
+  }> {
+    const original = await this.prisma.inventoryAdjustment.findUnique({
+      where: { id },
+      include: {
+        ingredient: {
+          select: {
+            id: true,
+            name: true,
+            baseUnit: true,
+            unitDisplayLabel: true,
+            inventoryTracked: true,
+          },
+        },
+      },
+    });
+    if (!original) {
+      throw new NotFoundException(`未找到对应的领用记录：${id}`);
+    }
+    if (original.reversesAdjustmentId) {
+      throw new ConflictException('撤销记录本身不能再次撤销');
+    }
+
+    const existingReversal = await this.prisma.inventoryAdjustment.findFirst({
+      where: { reversesAdjustmentId: id },
+      select: { id: true },
+    });
+    if (existingReversal) {
+      throw new ConflictException('该记录已撤销，请勿重复操作');
+    }
+
+    // 非管理员仅允许撤销本人当天的记录
+    if (!isAdmin) {
+      if (original.createdBy && original.createdBy !== operatorId) {
+        throw new ConflictException('仅可撤销自己登记的记录，如需撤销请联系管理员');
+      }
+      const nowUtc8 = new Date(Date.now() + 8 * 60 * 60 * 1000);
+      const todayStartUtc = new Date(
+        Date.UTC(
+          nowUtc8.getUTCFullYear(),
+          nowUtc8.getUTCMonth(),
+          nowUtc8.getUTCDate(),
+        ) -
+          8 * 60 * 60 * 1000,
+      );
+      if (original.createdAt < todayStartUtc) {
+        throw new ConflictException('仅支持撤销当天登记的记录，如需调整请联系管理员');
+      }
+    }
+
+    const deltaToRestore = this.roundNumber(-Number(original.deltaG), 3);
+    const reversalId = randomUUID();
+    const now = new Date();
+
+    await this.prisma.$transaction(async (tx) => {
+      const balanceAgg = await tx.inventoryLedgerEntry.aggregate({
+        where: { ingredientId: original.ingredientId },
+        _sum: { deltaG: true },
+      });
+      const currentBalance = this.roundNumber(
+        Number(balanceAgg._sum?.deltaG ?? 0),
+        3,
+      );
+      const quantityAfterG = this.roundNumber(
+        currentBalance + deltaToRestore,
+        3,
+      );
+
+      await tx.inventoryAdjustment.create({
+        data: {
+          id: reversalId,
+          ingredientId: original.ingredientId,
+          procurementSkuId: original.procurementSkuId,
+          adjustmentMode: InventoryAdjustmentMode.DELTA as any,
+          quantityBeforeG: currentBalance,
+          quantityAfterG,
+          deltaG: deltaToRestore,
+          reason: `撤销领用登记：${original.reason}`,
+          note: original.note,
+          category: original.category,
+          reviewStatus: InventoryAdjustmentReviewStatus.NONE as any,
+          costAmount:
+            original.costAmount === null || original.costAmount === undefined
+              ? null
+              : -Math.abs(Number(original.costAmount)),
+          createdBy: operatorId,
+          reversesAdjustmentId: id,
+          createdAt: now,
+        },
+      });
+
+      if (original.ingredient?.inventoryTracked !== false) {
+        await tx.inventoryLedgerEntry.create({
+          data: {
+            id: randomUUID(),
+            ingredientId: original.ingredientId,
+            procurementSkuId: original.procurementSkuId,
+            deltaG: deltaToRestore,
+            sourceType: InventorySourceType.MANUAL_ADJUSTMENT as any,
+            sourceId: reversalId,
+            createdAt: now,
+          },
+        });
+      }
+    });
+
+    return {
+      reversedId: id,
+      reversalId,
+      ingredientId: original.ingredientId,
+      ingredientName: original.ingredient?.name ?? original.ingredientId,
+      restoredQuantity: Math.abs(deltaToRestore),
+      stockUnitLabel: this.resolveStockUnitLabel(original.ingredient),
+    };
   }
 
   /**
@@ -1800,6 +2007,7 @@ export class InventoryService {
     category?: string;
     pending?: boolean;
     limit?: number;
+    excludeReversed?: boolean;
   }) {
     const createdAt: Record<string, Date> = {};
     if (query.from) createdAt.gte = query.from;
@@ -1810,6 +2018,8 @@ export class InventoryService {
         ...(Object.keys(createdAt).length ? { createdAt } : {}),
         ...(query.category ? { category: query.category as any } : {}),
         ...(query.pending ? { reviewStatus: 'PENDING' as any } : {}),
+        ...(query.excludeReversed ? { reversesAdjustmentId: null } : {}),
+        NOT: { reason: { contains: '无需入库' } },
       },
       include: {
         ingredient: {
@@ -1820,7 +2030,33 @@ export class InventoryService {
       take: Math.min(Math.max(query.limit ?? 100, 1), 200),
     });
 
-    return rows.map((row: any) => this.mapAdjustmentRow(row));
+    const ids = rows.map((row: any) => row.id);
+    let reversedSet = new Set<string>();
+    if (
+      ids.length > 0 &&
+      typeof this.prisma?.inventoryAdjustment?.findMany === 'function'
+    ) {
+      const reversals = await this.prisma.inventoryAdjustment.findMany({
+        where: { reversesAdjustmentId: { in: ids } },
+        select: { reversesAdjustmentId: true },
+      });
+      reversedSet = new Set(
+        (reversals || [])
+          .map((row: any) => String(row.reversesAdjustmentId || '').trim())
+          .filter(Boolean),
+      );
+    }
+
+    const visibleRows = query.excludeReversed
+      ? rows.filter((row: any) => !reversedSet.has(row.id))
+      : rows;
+    const operatorNameMap = await this.resolveOperatorNames(
+      visibleRows.map((row: any) => row.createdBy),
+    );
+
+    return visibleRows.map((row: any) =>
+      this.mapAdjustmentRow(row, operatorNameMap, reversedSet.has(row.id)),
+    );
   }
 
   async getAdjustmentSummary(query: { from?: Date; to?: Date } = {}) {
@@ -1887,7 +2123,33 @@ export class InventoryService {
     return this.mapAdjustmentRow(row);
   }
 
-  private mapAdjustmentRow(row: any) {
+  private async resolveOperatorNames(
+    userIds: Array<string | null | undefined>,
+  ): Promise<Map<string, string>> {
+    const ids = Array.from(
+      new Set(userIds.map((id) => String(id || '').trim()).filter(Boolean)),
+    );
+    const map = new Map<string, string>();
+    if (ids.length === 0 || typeof this.prisma?.user?.findMany !== 'function') {
+      return map;
+    }
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, nickname: true, phone: true },
+    });
+    for (const user of users || []) {
+      const label = user.nickname?.trim() || user.phone?.trim() || '员工';
+      map.set(user.id, label);
+    }
+    return map;
+  }
+
+  private mapAdjustmentRow(
+    row: any,
+    operatorNameMap?: Map<string, string>,
+    reversed = false,
+  ) {
+    const createdBy = row.createdBy ?? null;
     return {
       id: row.id,
       ingredientId: row.ingredientId,
@@ -1908,6 +2170,9 @@ export class InventoryService {
           : Number(row.costAmount),
       packagingUnitId: row.packagingUnitId ?? null,
       clientRequestId: row.clientRequestId ?? null,
+      createdBy,
+      createdByName: createdBy ? (operatorNameMap?.get(createdBy) ?? null) : null,
+      reversed,
       reviewedBy: row.reviewedBy ?? null,
       reviewedAt: row.reviewedAt?.toISOString() ?? null,
       reviewNote: row.reviewNote ?? null,

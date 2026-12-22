@@ -122,6 +122,10 @@ class CreateInternalUseBatchBodyDto {
   packagingUnitId?: string;
 
   @IsOptional()
+  @IsIn(['INTERNAL_USE', 'EXPIRED', 'DAMAGED', 'OTHER'])
+  category?: InventoryAdjustmentCategory;
+
+  @IsOptional()
   @IsString()
   reason?: string;
 
@@ -265,10 +269,10 @@ export class StaffInventoryController {
     @UserId() userId: string,
   ): Promise<ApiResponseDto<any>> {
     const labels: Record<string, string> = {
-      INTERNAL_USE: '内部领用',
-      EXPIRED: '过期报废',
-      DAMAGED: '破损污染',
-      OTHER: '其他',
+      INTERNAL_USE: '自用',
+      EXPIRED: '过期',
+      DAMAGED: '废料',
+      OTHER: '其它',
     };
     const allowedCategories = [
       InventoryAdjustmentCategory.INTERNAL_USE,
@@ -321,8 +325,24 @@ export class StaffInventoryController {
       limit: limit ? Number(limit) : 50,
       pending: pending === 'true' || pending === '1',
       category,
+      excludeReversed: true,
     });
     return ApiResponseDto.success(rows);
+  }
+
+  @Post('adjustments/:id/undo')
+  @ApiOperation({ summary: '撤销当天领用登记并回补库存' })
+  async undoAdjustment(
+    @Param('id') id: string,
+    @UserId() userId: string,
+    @UserRole() role: string,
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.inventoryService.undoAdjustment(
+      id,
+      userId,
+      role === 'ADMIN',
+    );
+    return ApiResponseDto.success(result, '已撤销并回补库存');
   }
 
   @Get('stocktakes/draft')
@@ -568,7 +588,7 @@ export class StaffInventoryController {
   }
 
   @Post('internal-use/batch')
-  @ApiOperation({ summary: '批量记录顺手自用/内部领用（幂等防重、免审批）' })
+  @ApiOperation({ summary: '批量记录领用登记（自用/废料/过期/其它，幂等防重、免审批）' })
   async createInternalUseBatch(
     @Body() body: CreateInternalUseBatchBodyDto,
     @UserId() userId: string,
@@ -577,6 +597,7 @@ export class StaffInventoryController {
       {
         clientRequestId: body.clientRequestId,
         packagingUnitId: body.packagingUnitId ?? null,
+        category: body.category ?? InventoryAdjustmentCategory.INTERNAL_USE,
         reason: body.reason ?? null,
         items: body.items.map((item) => ({
           ingredientId: item.ingredientId,
@@ -586,7 +607,7 @@ export class StaffInventoryController {
       },
       userId,
     );
-    return ApiResponseDto.success(result, '已记录内部领用');
+    return ApiResponseDto.success(result, '已完成领用登记');
   }
 
   @Get('packaging-units/:packagingUnitId/internal-use')

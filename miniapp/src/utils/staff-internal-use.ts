@@ -1,6 +1,11 @@
 import { request } from './api';
 
 export type QuickUseIngredientType = 'FOOD' | 'SUPPLEMENT' | 'PACKAGING';
+export type InventoryUseCategory =
+  | 'INTERNAL_USE'
+  | 'DAMAGED'
+  | 'EXPIRED'
+  | 'OTHER';
 
 export interface QuickUseCatalogItem {
   ingredientId: string;
@@ -11,6 +16,7 @@ export interface QuickUseCatalogItem {
   brand: string | null;
   productModel: string | null;
   onHandQuantityG: number;
+  unitCostPerBase?: number | null;
   recentInternalUseCount: number;
 }
 
@@ -22,8 +28,37 @@ export interface InternalUseRecordItem {
   deltaG: number;
   reason: string;
   note: string | null;
+  category?: InventoryUseCategory;
+  costAmount?: number | null;
+  createdBy?: string | null;
+  createdByName?: string | null;
+  reversed?: boolean;
   packagingUnitId?: string | null;
   createdAt: string;
+}
+
+export const USE_PURPOSES: Array<{
+  key: '自用' | '废料' | '过期' | '其它';
+  category: InventoryUseCategory;
+}> = [
+  { key: '自用', category: 'INTERNAL_USE' },
+  { key: '废料', category: 'DAMAGED' },
+  { key: '过期', category: 'EXPIRED' },
+  { key: '其它', category: 'OTHER' },
+];
+
+export function formatUsePurposeLabel(
+  category?: string | null,
+  reason?: string | null,
+): '自用' | '废料' | '过期' | '其它' {
+  if (category === 'DAMAGED') return '废料';
+  if (category === 'EXPIRED') return '过期';
+  if (category === 'OTHER') return '其它';
+  if (category === 'INTERNAL_USE') return '自用';
+  if (reason?.includes('废料') || reason?.includes('破损')) return '废料';
+  if (reason?.includes('过期')) return '过期';
+  if (reason?.includes('其他') || reason?.includes('其它')) return '其它';
+  return '自用';
 }
 
 export interface QuickUseCatalogResponse {
@@ -41,6 +76,7 @@ export interface InternalUseBatchItemPayload {
 export interface CreateInternalUseBatchPayload {
   clientRequestId: string;
   packagingUnitId?: string;
+  category?: InventoryUseCategory;
   reason?: string;
   items: InternalUseBatchItemPayload[];
 }
@@ -71,6 +107,28 @@ export async function createInternalUseBatch(
     data: payload,
   });
   return res.data || { items: [], createdCount: 0, duplicateCount: 0 };
+}
+
+export async function undoInventoryAdjustment(id: string): Promise<{
+  reversedId: string;
+  reversalId: string;
+  ingredientId: string;
+  ingredientName: string;
+  restoredQuantity: number;
+  stockUnitLabel: string;
+}> {
+  const res = await request<{
+    reversedId: string;
+    reversalId: string;
+    ingredientId: string;
+    ingredientName: string;
+    restoredQuantity: number;
+    stockUnitLabel: string;
+  }>({
+    url: `/staff/inventory/adjustments/${id}/undo`,
+    method: 'POST',
+  });
+  return res.data;
 }
 
 export async function getPackagingUnitInternalUse(

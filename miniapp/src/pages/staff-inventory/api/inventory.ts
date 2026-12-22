@@ -357,9 +357,13 @@ export interface InventoryAdjustmentItem {
   stockUnitLabel: string;
   deltaG: number;
   category: InventoryAdjustmentCategory;
+  reason?: string;
   reviewStatus: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
   costAmount: number | null;
   note: string | null;
+  createdBy?: string | null;
+  createdByName?: string | null;
+  reversed?: boolean;
   createdAt: string;
 }
 

@@ -24,16 +24,16 @@
         </view>
       </view>
 
-      <!-- 今日顺手领用记录摘要（有记录时展示，免打扰） -->
+      <!-- 今日领用记录摘要（无记录时不显示，不占首屏空间） -->
       <view v-if="todayInternalUseRecords.length > 0" class="quick-use-summary-card">
         <view class="quick-use-summary-head">
           <view class="quick-use-summary-title-wrap">
-            <text class="quick-use-summary-title">今日顺手领用</text>
+            <text class="quick-use-summary-title">今日领用</text>
             <text class="quick-use-summary-count">{{ todayInternalUseRecords.length }} 笔</text>
           </view>
           <view class="quick-use-summary-actions">
             <text class="quick-use-link" @tap="openQuickUseDrawer">+ 记一笔</text>
-            <text class="quick-use-link muted" @tap="goToAdjustments">全部</text>
+            <text class="quick-use-link muted" @tap="goToAdjustments">全部 ›</text>
           </view>
         </view>
         <view class="quick-use-summary-list">
@@ -42,144 +42,234 @@
             :key="record.id"
             class="quick-use-summary-row"
           >
-            <text class="quick-use-summary-text">
-              {{ record.ingredientName }} {{ record.deltaG }}{{ record.stockUnitLabel }}（{{ record.reason }}）
-            </text>
-            <text class="quick-use-summary-time">{{ formatRecordTime(record.createdAt) }}</text>
+            <view class="quick-use-summary-left">
+              <view class="quick-use-summary-top">
+                <text class="quick-use-summary-name">{{ record.ingredientName }}</text>
+                <text class="quick-use-summary-delta">{{ formatDeltaQty(record.deltaG) }}{{ record.stockUnitLabel }}</text>
+              </view>
+              <view class="quick-use-summary-meta">
+                <text class="quick-use-purpose-badge" :class="purposeBadgeClass(record)">
+                  {{ getRecordPurposeLabel(record) }}
+                </text>
+                <text v-if="record.createdByName" class="quick-use-summary-op">{{ record.createdByName }}</text>
+                <text class="quick-use-summary-time">· {{ formatRecordTime(record.createdAt) }}</text>
+              </view>
+            </view>
+            <text
+              v-if="canUndoRecord(record)"
+              class="quick-use-undo-btn"
+              @tap="confirmUndoRecord(record)"
+            >撤销</text>
+            <text v-else class="quick-use-recorded-tag">已入账</text>
           </view>
         </view>
       </view>
     </view>
 
-    <!-- 顺手记一笔内部领用：半屏抽屉 -->
+    <!-- 领用登记：两段式半屏抽屉（第一步宽敞选料 → 第二步专注填数量与用途） -->
     <view v-if="quickUseDrawerOpen" class="quick-use-mask" @tap="closeQuickUseDrawer">
       <view class="quick-use-drawer" @tap.stop>
+        <view class="drawer-grabber" />
         <view class="drawer-head">
-          <view>
-            <text class="drawer-title">顺手记一笔内部领用</text>
-            <text class="drawer-sub">免审批 · 不进顾客成本，常用一键点选</text>
+          <view class="drawer-head-left">
+            <view class="drawer-title-row">
+              <text class="drawer-title">领用登记</text>
+              <text v-if="quickUseSessionCount > 0" class="drawer-session-badge">
+                本次已记 {{ quickUseSessionCount }} 笔
+              </text>
+            </view>
+            <text class="drawer-sub">直接扣库存 · 免审批 · 不影响实耗率</text>
           </view>
           <text class="drawer-close" @tap="closeQuickUseDrawer">关闭</text>
         </view>
 
-        <view class="drawer-search-box">
-          <input
-            v-model="quickUseKeyword"
-            class="drawer-search-input"
-            placeholder="搜索全部原料（如：鸡蛋、三文鱼、大米…）"
-            confirm-type="search"
-          />
-        </view>
-
-        <view class="drawer-type-tabs">
-          <view
-            v-for="tab in quickUseTypeOptions"
-            :key="tab.value"
-            class="drawer-type-chip"
-            :class="{ active: quickUseTypeFilter === tab.value }"
-            @tap="quickUseTypeFilter = tab.value"
-          >
-            <text>{{ tab.label }}</text>
+        <!-- 第一步：选原料（打开时不默认选中，给列表最大空间） -->
+        <template v-if="quickUseStep === 'select'">
+          <view class="drawer-search-box">
+            <input
+              v-model="quickUseKeyword"
+              class="drawer-search-input"
+              placeholder="搜原料名、品牌或规格（如：鸡蛋、三文鱼）"
+              confirm-type="search"
+            />
+            <text
+              v-if="quickUseKeyword"
+              class="drawer-search-clear"
+              @tap="quickUseKeyword = ''"
+            >×</text>
           </view>
-        </view>
 
-        <view
-          v-if="!quickUseKeyword.trim() && quickUseTypeFilter === 'ALL' && frequentQuickUseItems.length > 0"
-          class="drawer-frequent"
-        >
-          <text class="drawer-section-label">高频常用：</text>
-          <view class="drawer-frequent-tags">
+          <view class="drawer-type-tabs">
             <view
-              v-for="item in frequentQuickUseItems"
-              :key="'freq-' + item.ingredientId"
-              class="drawer-freq-chip"
-              :class="{ active: selectedQuickUseId === item.ingredientId }"
+              v-for="tab in quickUseTypeOptions"
+              :key="tab.value"
+              class="drawer-type-chip"
+              :class="{ active: quickUseTypeFilter === tab.value }"
+              @tap="quickUseTypeFilter = tab.value"
+            >
+              <text>{{ tab.label }}</text>
+            </view>
+          </view>
+
+          <!-- 仅在近 30 天有真实领用频次数据时展示，冷启动不凑数 -->
+          <view
+            v-if="!quickUseKeyword.trim() && quickUseTypeFilter === 'ALL' && frequentQuickUseItems.length > 0"
+            class="drawer-frequent"
+          >
+            <text class="drawer-section-label">高频常用（近 30 天）</text>
+            <view class="drawer-frequent-tags">
+              <view
+                v-for="item in frequentQuickUseItems"
+                :key="'freq-' + item.ingredientId"
+                class="drawer-freq-chip"
+                @tap="selectQuickUseItem(item)"
+              >
+                <text>{{ item.name }}</text>
+              </view>
+            </view>
+          </view>
+
+          <scroll-view scroll-y class="drawer-catalog-list">
+            <view v-if="quickUseLoading" class="drawer-empty">正在加载原料目录…</view>
+            <view v-else-if="filteredQuickUseItems.length === 0" class="drawer-empty">没有找到匹配的原料</view>
+            <view
+              v-else
+              v-for="item in filteredQuickUseItems"
+              :key="item.ingredientId"
+              class="drawer-catalog-row"
               @tap="selectQuickUseItem(item)"
             >
-              <text>{{ item.name }}</text>
+              <view class="catalog-row-left">
+                <view class="catalog-row-main">
+                  <text class="catalog-type-tag">{{ formatQuickUseTypeLabel(item.type) }}</text>
+                  <text class="catalog-name">{{ item.name }}</text>
+                </view>
+                <text v-if="formatItemSpec(item)" class="catalog-spec">{{ formatItemSpec(item) }}</text>
+              </view>
+              <view class="catalog-row-right">
+                <text class="catalog-stock" :class="{ negative: Number(item.onHandQuantityG) <= 0 }">
+                  余 {{ formatStockQty(item.onHandQuantityG) }}{{ item.stockUnitLabel }}
+                </text>
+                <text class="catalog-chevron">›</text>
+              </view>
             </view>
-          </view>
-        </view>
+          </scroll-view>
+        </template>
 
-        <scroll-view scroll-y class="drawer-catalog-list">
-          <view v-if="quickUseLoading" class="drawer-empty">正在加载原料目录…</view>
-          <view v-else-if="filteredQuickUseItems.length === 0" class="drawer-empty">没有匹配的原料</view>
-          <view
-            v-else
-            v-for="item in filteredQuickUseItems"
-            :key="item.ingredientId"
-            class="drawer-catalog-row"
-            :class="{ active: selectedQuickUseId === item.ingredientId }"
-            @tap="selectQuickUseItem(item)"
-          >
-            <view class="catalog-row-left">
-              <text class="catalog-type-tag">{{ formatQuickUseTypeLabel(item.type) }}</text>
-              <text class="catalog-name">{{ item.name }}</text>
+        <!-- 第二步：专注填数量与用途 -->
+        <scroll-view v-else-if="selectedQuickUseItem" scroll-y class="drawer-fill-body">
+          <view class="drawer-selected-card">
+            <view class="drawer-selected-info">
+              <view class="catalog-row-main">
+                <text class="catalog-type-tag selected">{{ formatQuickUseTypeLabel(selectedQuickUseItem.type) }}</text>
+                <text class="drawer-selected-name">{{ selectedQuickUseItem.name }}</text>
+              </view>
+              <view class="drawer-selected-meta">
+                <text v-if="formatItemSpec(selectedQuickUseItem)" class="drawer-selected-spec">
+                  {{ formatItemSpec(selectedQuickUseItem) }} ·
+                </text>
+                <text class="drawer-selected-stock">
+                  当前余 {{ formatStockQty(selectedQuickUseItem.onHandQuantityG) }}{{ selectedQuickUseItem.stockUnitLabel }}
+                </text>
+              </view>
             </view>
-            <text
-              class="catalog-stock"
-              :class="{ selected: selectedQuickUseId === item.ingredientId }"
-            >
-              {{
-                selectedQuickUseId === item.ingredientId
-                  ? '✓ 已选'
-                  : `余 ${formatStockQty(item.onHandQuantityG)}${item.stockUnitLabel}`
-              }}
-            </text>
+            <text class="drawer-change-btn" @tap="backToQuickUseSelect">换一个</text>
           </view>
-        </scroll-view>
 
-        <view v-if="selectedQuickUseItem" class="drawer-footer">
-          <view class="drawer-amount-row">
-            <text class="drawer-selected-name">{{ selectedQuickUseItem.name }}</text>
-            <view class="drawer-amount-input-wrap">
+          <view class="drawer-field-block">
+            <view class="drawer-field-head">
+              <text class="drawer-field-label">登记数量（基准单位：{{ selectedQuickUseItem.stockUnitLabel }}）</text>
+              <text v-if="estimatedQuickUseCost !== null" class="drawer-cost-hint">
+                参考成本约 ¥{{ estimatedQuickUseCost.toFixed(2) }}
+              </text>
+            </view>
+            <view class="drawer-qty-shell" :class="{ warn: willQuickUseGoNegative }">
               <input
                 v-model="quickUseAmount"
                 class="drawer-amount-input"
                 type="digit"
-                placeholder="0"
+                placeholder="请输入数量"
+                :focus="quickUseStep === 'fill'"
               />
               <text class="drawer-unit">{{ selectedQuickUseItem.stockUnitLabel }}</text>
             </view>
-          </view>
+            <view v-if="willQuickUseGoNegative" class="drawer-neg-warn">
+              <text class="drawer-neg-warn-icon">!</text>
+              <text class="drawer-neg-warn-text">
+                扣完后账面将变成 {{ formatStockQty(quickUseBalanceAfter) }}{{ selectedQuickUseItem.stockUnitLabel }}（将标红待核实，仍可提交）
+              </text>
+            </view>
 
-          <view class="drawer-quick-vals">
-            <text class="drawer-quick-label">快填：</text>
-            <view
-              v-for="val in selectedQuickFillValues"
-              :key="'qv-' + val"
-              class="drawer-quick-btn"
-              @tap="setQuickUseAmount(val)"
-            >
-              <text>{{ val }}{{ selectedQuickUseItem.stockUnitLabel }}</text>
+            <view class="drawer-quick-vals">
+              <text class="drawer-quick-label">快填：</text>
+              <view
+                v-for="val in selectedQuickFillValues"
+                :key="'qv-' + val"
+                class="drawer-quick-btn"
+                :class="{ active: isQuickFillActive(val) }"
+                @tap="setQuickUseAmount(val)"
+              >
+                <text>{{ val }}{{ selectedQuickUseItem.stockUnitLabel }}</text>
+              </view>
             </view>
           </view>
 
-          <view class="drawer-reason-row">
-            <text class="drawer-quick-label">用途：</text>
-            <view
-              v-for="reason in quickUseReasons"
-              :key="reason"
-              class="drawer-reason-chip"
-              :class="{ active: quickUseReason === reason }"
-              @tap="quickUseReason = reason"
-            >
-              <text>{{ reason }}</text>
+          <view class="drawer-field-block">
+            <view class="drawer-field-head">
+              <text class="drawer-field-label">领用用途</text>
+              <text class="drawer-field-sub">均直接扣减，免审批</text>
+            </view>
+            <view class="drawer-purpose-grid">
+              <view
+                v-for="purpose in USE_PURPOSES"
+                :key="purpose.key"
+                class="drawer-reason-chip"
+                :class="{ active: quickUseCategory === purpose.category }"
+                @tap="selectQuickUsePurpose(purpose)"
+              >
+                <text>{{ purpose.key }}</text>
+              </view>
             </view>
           </view>
 
-          <button
-            class="drawer-submit-btn"
-            :disabled="quickUseSubmitting || !(Number(quickUseAmount) > 0)"
-            @tap="submitQuickUse"
-          >
-            {{
-              quickUseSubmitting
-                ? '记账中...'
-                : `确认扣减（${selectedQuickUseItem.name} -${quickUseAmount || 0}${selectedQuickUseItem.stockUnitLabel}）`
-            }}
-          </button>
-        </view>
+          <view class="drawer-field-block">
+            <view class="drawer-field-head">
+              <text class="drawer-field-label">备注（选填）</text>
+              <text class="drawer-field-sub">
+                {{ quickUseCategory === 'OTHER' ? '建议写明具体去向' : '有特殊说明可补一句' }}
+              </text>
+            </view>
+            <input
+              v-model="quickUseNote"
+              class="drawer-note-input"
+              maxlength="40"
+              placeholder="例如：掉落地面报损、临期处理、研发试菜…"
+            />
+          </view>
+
+          <view class="drawer-actions-row">
+            <button
+              class="drawer-continue-btn"
+              :disabled="quickUseSubmitting || !isQuickUseAmountValid"
+              @tap="submitQuickUse(true)"
+            >
+              登记并继续
+            </button>
+            <button
+              class="drawer-submit-btn"
+              :disabled="quickUseSubmitting || !isQuickUseAmountValid"
+              @tap="submitQuickUse(false)"
+            >
+              {{
+                quickUseSubmitting
+                  ? '登记中...'
+                  : isQuickUseAmountValid
+                    ? `确认登记（-${formatStockQty(Number(quickUseAmount))}${selectedQuickUseItem.stockUnitLabel}）`
+                    : '确认登记'
+              }}
+            </button>
+          </view>
+        </scroll-view>
       </view>
     </view>
   </view>
@@ -194,10 +284,14 @@ import { refreshCurrentTabBar } from '../../utils/tabbar'
 import {
   createInternalUseBatch,
   formatQuickUseTypeLabel,
+  formatUsePurposeLabel,
   generateInternalUseRequestId,
   getQuickFillValues,
   getQuickUseCatalog,
+  undoInventoryAdjustment,
+  USE_PURPOSES,
   type InternalUseRecordItem,
+  type InventoryUseCategory,
   type QuickUseCatalogItem,
 } from '../../utils/staff-internal-use'
 
@@ -226,8 +320,9 @@ interface WorkbenchSummary {
 
 const todoCounts = ref<Partial<WorkbenchBadges>>({})
 
-// 顺手记领用状态
+// 领用登记状态
 const quickUseDrawerOpen = ref(false)
+const quickUseStep = ref<'select' | 'fill'>('select')
 const quickUseLoading = ref(false)
 const quickUseSubmitting = ref(false)
 const quickUseCatalog = ref<QuickUseCatalogItem[]>([])
@@ -236,8 +331,11 @@ const quickUseKeyword = ref('')
 const quickUseTypeFilter = ref<'ALL' | 'FOOD' | 'SUPPLEMENT' | 'PACKAGING'>('ALL')
 const selectedQuickUseId = ref('')
 const quickUseAmount = ref('')
-const quickUseReason = ref('员工自用')
+const quickUseCategory = ref<InventoryUseCategory>('INTERNAL_USE')
+const quickUseReason = ref('自用')
+const quickUseNote = ref('')
 const quickUseRequestId = ref('')
+const quickUseSessionCount = ref(0)
 
 const quickUseTypeOptions: Array<{
   value: 'ALL' | 'FOOD' | 'SUPPLEMENT' | 'PACKAGING'
@@ -249,19 +347,12 @@ const quickUseTypeOptions: Array<{
   { value: 'PACKAGING', label: '包材' },
 ]
 
-const quickUseReasons = ['员工自用', '狗狗临时加餐', '研发试菜']
-
-const frequentQuickUseItems = computed(() => {
-  const withHistory = quickUseCatalog.value.filter(
-    (item) => item.recentInternalUseCount > 0,
-  )
-  if (withHistory.length > 0) {
-    return withHistory.slice(0, 6)
-  }
-  return quickUseCatalog.value
-    .filter((item) => item.type === 'FOOD')
-    .slice(0, 6)
-})
+// 只有真正产生近 30 天领用频次数据才展示高频常用，冷启动不凑数
+const frequentQuickUseItems = computed(() =>
+  quickUseCatalog.value
+    .filter((item) => item.recentInternalUseCount > 0)
+    .slice(0, 6),
+)
 
 const filteredQuickUseItems = computed(() => {
   const kw = quickUseKeyword.value.trim().toLowerCase()
@@ -281,13 +372,11 @@ const filteredQuickUseItems = computed(() => {
 })
 
 const selectedQuickUseItem = computed(() => {
-  if (!selectedQuickUseId.value) return quickUseCatalog.value[0] || null
+  if (!selectedQuickUseId.value) return null
   return (
     quickUseCatalog.value.find(
       (item) => item.ingredientId === selectedQuickUseId.value,
-    ) ||
-    quickUseCatalog.value[0] ||
-    null
+    ) || null
   )
 })
 
@@ -298,9 +387,69 @@ const selectedQuickFillValues = computed(() =>
   ),
 )
 
+const isQuickUseAmountValid = computed(() => {
+  const num = Number(quickUseAmount.value)
+  return Number.isFinite(num) && num > 0
+})
+
+const estimatedQuickUseCost = computed(() => {
+  const item = selectedQuickUseItem.value
+  const unitCost = Number(item?.unitCostPerBase ?? 0)
+  const qty = Number(quickUseAmount.value)
+  if (!item || !Number.isFinite(unitCost) || unitCost <= 0 || !Number.isFinite(qty) || qty <= 0) {
+    return null
+  }
+  return unitCost * qty
+})
+
+const willQuickUseGoNegative = computed(() => {
+  const item = selectedQuickUseItem.value
+  const qty = Number(quickUseAmount.value)
+  if (!item || !Number.isFinite(qty) || qty <= 0) return false
+  return qty > Number(item.onHandQuantityG || 0)
+})
+
+const quickUseBalanceAfter = computed(() => {
+  const item = selectedQuickUseItem.value
+  if (!item) return 0
+  return Number(item.onHandQuantityG || 0) - Number(quickUseAmount.value || 0)
+})
+
+const isQuickFillActive = (val: number) => {
+  if (!isQuickUseAmountValid.value) return false
+  return Number(quickUseAmount.value) === Number(val)
+}
+
+const formatItemSpec = (item: QuickUseCatalogItem) =>
+  [item.brand, item.productModel].filter(Boolean).join(' · ')
+
 const formatStockQty = (value: number) => {
   const num = Number(value || 0)
   return Number.isInteger(num) ? String(num) : num.toFixed(1)
+}
+
+const formatDeltaQty = (value: number) => {
+  const num = Number(value || 0)
+  const text = Number.isInteger(num) ? String(num) : num.toFixed(1)
+  return num > 0 ? `+${text}` : text
+}
+
+const getRecordPurposeLabel = (record: InternalUseRecordItem) =>
+  formatUsePurposeLabel(record.category, record.reason)
+
+const purposeBadgeClass = (record: InternalUseRecordItem) => {
+  const label = getRecordPurposeLabel(record)
+  if (label === '自用') return 'self'
+  if (label === '废料') return 'waste'
+  if (label === '过期') return 'expired'
+  return 'other'
+}
+
+const canUndoRecord = (record: InternalUseRecordItem) => {
+  const currentUser = getStoredUser()
+  if (!currentUser) return false
+  if (currentUser.role === 'ADMIN') return true
+  return !record.createdBy || record.createdBy === currentUser.id
 }
 
 const formatRecordTime = (iso: string) => {
@@ -316,9 +465,6 @@ const loadQuickUseCatalog = async () => {
     const data = await getQuickUseCatalog()
     quickUseCatalog.value = data.items || []
     todayInternalUseRecords.value = data.todayRecords || []
-    if (!selectedQuickUseId.value && quickUseCatalog.value.length > 0) {
-      selectQuickUseItem(quickUseCatalog.value[0])
-    }
   } catch (error) {
     console.error('[StaffWorkbench] Failed to load quick use catalog:', error)
   } finally {
@@ -326,9 +472,22 @@ const loadQuickUseCatalog = async () => {
   }
 }
 
+const resetQuickUseForm = () => {
+  quickUseStep.value = 'select'
+  quickUseKeyword.value = ''
+  quickUseTypeFilter.value = 'ALL'
+  selectedQuickUseId.value = ''
+  quickUseAmount.value = ''
+  quickUseCategory.value = 'INTERNAL_USE'
+  quickUseReason.value = '自用'
+  quickUseNote.value = ''
+}
+
 const openQuickUseDrawer = async () => {
-  quickUseDrawerOpen.value = true
+  resetQuickUseForm()
+  quickUseSessionCount.value = 0
   quickUseRequestId.value = generateInternalUseRequestId('wb')
+  quickUseDrawerOpen.value = true
   await loadQuickUseCatalog()
 }
 
@@ -338,8 +497,23 @@ const closeQuickUseDrawer = () => {
 
 const selectQuickUseItem = (item: QuickUseCatalogItem) => {
   selectedQuickUseId.value = item.ingredientId
-  const presets = getQuickFillValues(item.stockUnitLabel, item.baseUnit)
-  quickUseAmount.value = String(presets[1] ?? presets[0] ?? '')
+  quickUseAmount.value = ''
+  quickUseNote.value = ''
+  quickUseStep.value = 'fill'
+}
+
+const backToQuickUseSelect = () => {
+  quickUseStep.value = 'select'
+  selectedQuickUseId.value = ''
+  quickUseAmount.value = ''
+}
+
+const selectQuickUsePurpose = (purpose: {
+  key: '自用' | '废料' | '过期' | '其它'
+  category: InventoryUseCategory
+}) => {
+  quickUseCategory.value = purpose.category
+  quickUseReason.value = purpose.key
 }
 
 // 快填 = 设为这个数（不累加，防止连点出错）
@@ -347,7 +521,7 @@ const setQuickUseAmount = (val: number) => {
   quickUseAmount.value = String(val)
 }
 
-const submitQuickUse = async () => {
+const submitQuickUse = async (keepOpen = false) => {
   const item = selectedQuickUseItem.value
   const qty = Number(quickUseAmount.value)
   if (!item || !Number.isFinite(qty) || qty <= 0) {
@@ -361,29 +535,64 @@ const submitQuickUse = async () => {
   try {
     await createInternalUseBatch({
       clientRequestId: quickUseRequestId.value,
+      category: quickUseCategory.value,
       reason: quickUseReason.value,
       items: [
         {
           ingredientId: item.ingredientId,
           quantity: qty,
+          note: quickUseNote.value.trim() || undefined,
         },
       ],
     })
     uni.showToast({
-      title: `已记账：${item.name} -${qty}${item.stockUnitLabel}`,
+      title: `已登记（${quickUseReason.value}）：${item.name} -${formatStockQty(qty)}${item.stockUnitLabel}`,
       icon: 'success',
     })
+    quickUseSessionCount.value += 1
     quickUseRequestId.value = generateInternalUseRequestId('wb')
-    quickUseDrawerOpen.value = false
+    if (keepOpen) {
+      resetQuickUseForm()
+    } else {
+      quickUseDrawerOpen.value = false
+    }
     await loadQuickUseCatalog()
   } catch (error: any) {
     uni.showToast({
-      title: error?.message || '记账失败，请重试',
+      title: error?.message || '登记失败，请重试',
       icon: 'none',
     })
   } finally {
     quickUseSubmitting.value = false
   }
+}
+
+const confirmUndoRecord = (record: InternalUseRecordItem) => {
+  const purpose = getRecordPurposeLabel(record)
+  const restoreQty = Math.abs(Number(record.deltaG || 0))
+  uni.showModal({
+    title: '撤销这笔领用登记？',
+    content: `撤销「${record.ingredientName} ${formatDeltaQty(record.deltaG)}${record.stockUnitLabel}（${purpose}）」后，系统会自动把 ${formatStockQty(restoreQty)}${record.stockUnitLabel} 加回账面库存。`,
+    confirmText: '确认撤销',
+    confirmColor: '#a33a2a',
+    cancelText: '先不撤',
+    success: async (res) => {
+      if (!res.confirm) return
+      try {
+        await undoInventoryAdjustment(record.id)
+        uni.showToast({
+          title: `已撤销，库存已回补`,
+          icon: 'success',
+        })
+        await loadQuickUseCatalog()
+      } catch (error: any) {
+        uni.showToast({
+          title: error?.message || '撤销失败，请重试',
+          icon: 'none',
+        })
+      }
+    },
+  })
 }
 
 function goToAdjustments() {
@@ -581,8 +790,8 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
   },
   {
     key: 'quick-use',
-    title: '顺手记领用',
-    icon: '/static/ui-icons/inventory.png',
+    title: '领用登记',
+    icon: '/static/ui-icons/use-register.png',
     accent: true,
     onTap: openQuickUseDrawer,
   },
@@ -746,18 +955,92 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10rpx 0;
+  gap: 16rpx;
+  padding: 14rpx 0;
   border-top: 1rpx solid #eef1e6;
 }
 
-.quick-use-summary-text {
-  font-size: 24rpx;
-  color: #2c3a32;
+.quick-use-summary-left {
+  min-width: 0;
+  flex: 1;
 }
 
+.quick-use-summary-top {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.quick-use-summary-name {
+  font-size: 25rpx;
+  font-weight: 500;
+  color: #1e3a2f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quick-use-summary-delta {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #a33a2a;
+  flex-shrink: 0;
+}
+
+.quick-use-summary-meta {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  margin-top: 6rpx;
+}
+
+.quick-use-purpose-badge {
+  padding: 2rpx 10rpx;
+  font-size: 20rpx;
+  font-weight: 500;
+  border-radius: 6rpx;
+
+  &.self {
+    color: #1e5c35;
+    background: #e8f2ea;
+  }
+
+  &.waste {
+    color: #8e5a1d;
+    background: #fdf0dc;
+  }
+
+  &.expired {
+    color: #a33a2a;
+    background: #fbe9e6;
+  }
+
+  &.other {
+    color: #4b5b51;
+    background: #eef2ec;
+  }
+}
+
+.quick-use-summary-op,
 .quick-use-summary-time {
-  font-size: 22rpx;
-  color: #8d9991;
+  font-size: 21rpx;
+  color: #7a8a80;
+}
+
+.quick-use-undo-btn {
+  flex-shrink: 0;
+  padding: 6rpx 18rpx;
+  font-size: 21rpx;
+  color: #8d6b43;
+  background: #faf2e3;
+  border: 1rpx solid #ebd7b4;
+  border-radius: 999rpx;
+}
+
+.quick-use-recorded-tag {
+  flex-shrink: 0;
+  font-size: 21rpx;
+  color: #9aa69e;
 }
 
 .quick-use-mask {
@@ -774,10 +1057,19 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
   display: flex;
   flex-direction: column;
   max-height: 84vh;
-  padding: 28rpx 26rpx calc(28rpx + env(safe-area-inset-bottom));
+  padding: 16rpx 26rpx calc(28rpx + env(safe-area-inset-bottom));
   background: #fbfcf7;
-  border-radius: 32rpx 32rpx 0 0;
+  border-radius: 36rpx 36rpx 0 0;
   box-sizing: border-box;
+}
+
+.drawer-grabber {
+  align-self: center;
+  width: 72rpx;
+  height: 8rpx;
+  margin-bottom: 14rpx;
+  background: #d9dfd2;
+  border-radius: 999rpx;
 }
 
 .drawer-head {
@@ -787,16 +1079,34 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
   margin-bottom: 18rpx;
 }
 
+.drawer-head-left {
+  min-width: 0;
+}
+
+.drawer-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
 .drawer-title {
-  display: block;
   font-size: 32rpx;
   font-weight: 600;
   color: #1e3a2f;
 }
 
+.drawer-session-badge {
+  padding: 2rpx 14rpx;
+  font-size: 20rpx;
+  font-weight: 500;
+  color: #1f6b3a;
+  background: #e4f0e6;
+  border-radius: 999rpx;
+}
+
 .drawer-sub {
   display: block;
-  margin-top: 4rpx;
+  margin-top: 6rpx;
   font-size: 22rpx;
   color: #7a8a80;
 }
@@ -808,17 +1118,33 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
 }
 
 .drawer-search-box {
+  position: relative;
   margin-bottom: 14rpx;
 }
 
 .drawer-search-input {
-  height: 68rpx;
-  padding: 0 24rpx;
+  height: 70rpx;
+  padding: 0 64rpx 0 24rpx;
   font-size: 26rpx;
   color: #1e3a2f;
   background: #fff;
   border: 1rpx solid #dfe5da;
   border-radius: 999rpx;
+}
+
+.drawer-search-clear {
+  position: absolute;
+  top: 50%;
+  right: 18rpx;
+  width: 38rpx;
+  height: 38rpx;
+  line-height: 36rpx;
+  text-align: center;
+  font-size: 26rpx;
+  color: #5f6f64;
+  background: #e5eae2;
+  border-radius: 999rpx;
+  transform: translateY(-50%);
 }
 
 .drawer-type-tabs {
@@ -828,7 +1154,7 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
 }
 
 .drawer-type-chip {
-  padding: 8rpx 22rpx;
+  padding: 8rpx 24rpx;
   font-size: 24rpx;
   color: #4b5b51;
   background: #eef2ec;
@@ -836,6 +1162,7 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
 
   &.active {
     color: #fbfcf7;
+    font-weight: 500;
     background: #1e3a2f;
   }
 }
@@ -858,34 +1185,27 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
 }
 
 .drawer-freq-chip {
-  padding: 8rpx 18rpx;
-  font-size: 24rpx;
+  padding: 8rpx 20rpx;
+  font-size: 23rpx;
   color: #1e3a2f;
   background: #fff;
   border: 1rpx solid #d9e1d5;
   border-radius: 999rpx;
-
-  &.active {
-    color: #fbfcf7;
-    background: #1e3a2f;
-    border-color: #1e3a2f;
-  }
 }
 
 .drawer-catalog-list {
   flex: 1;
-  min-height: 220rpx;
-  max-height: 380rpx;
-  margin-bottom: 16rpx;
-  padding: 0 18rpx;
+  min-height: 420rpx;
+  max-height: 54vh;
+  padding: 0 20rpx;
   background: #fff;
   border: 1rpx solid #e4e9df;
-  border-radius: 20rpx;
+  border-radius: 24rpx;
   box-sizing: border-box;
 }
 
 .drawer-empty {
-  padding: 60rpx 0;
+  padding: 80rpx 0;
   font-size: 24rpx;
   color: #8d9991;
   text-align: center;
@@ -895,22 +1215,24 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18rpx 6rpx;
+  gap: 12rpx;
+  padding: 20rpx 4rpx;
   border-bottom: 1rpx solid #eef2ec;
 
   &:last-child {
     border-bottom: none;
   }
-
-  &.active {
-    background: #f3f7f0;
-  }
 }
 
 .catalog-row-left {
+  min-width: 0;
+  flex: 1;
+}
+
+.catalog-row-main {
   display: flex;
   align-items: center;
-  gap: 12rpx;
+  gap: 10rpx;
   min-width: 0;
 }
 
@@ -921,74 +1243,187 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
   background: #eef2ec;
   border-radius: 8rpx;
   flex-shrink: 0;
-}
-
-.catalog-name {
-  font-size: 26rpx;
-  font-weight: 500;
-  color: #1e3a2f;
-}
-
-.catalog-stock {
-  font-size: 22rpx;
-  color: #7a8a80;
-  flex-shrink: 0;
 
   &.selected {
-    font-weight: 600;
-    color: #1e3a2f;
+    color: #355444;
+    background: #e3ece0;
   }
 }
 
-.drawer-footer {
-  padding-top: 14rpx;
-  border-top: 1rpx solid #e5e8d4;
+.catalog-name {
+  font-size: 27rpx;
+  font-weight: 500;
+  color: #1e3a2f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.drawer-amount-row {
+.catalog-spec {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 21rpx;
+  color: #86948a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catalog-row-right {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+  flex-shrink: 0;
+}
+
+.catalog-stock {
+  font-size: 23rpx;
+  color: #6c7c71;
+
+  &.negative {
+    font-weight: 600;
+    color: #a33a2a;
+  }
+}
+
+.catalog-chevron {
+  font-size: 28rpx;
+  color: #b5bfb8;
+}
+
+.drawer-fill-body {
+  max-height: 68vh;
+}
+
+.drawer-selected-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12rpx;
+  gap: 16rpx;
+  padding: 22rpx;
+  margin-bottom: 22rpx;
+  background: #f3f7f0;
+  border: 1rpx solid #dce6d8;
+  border-radius: 22rpx;
+}
+
+.drawer-selected-info {
+  min-width: 0;
+  flex: 1;
 }
 
 .drawer-selected-name {
-  font-size: 28rpx;
+  font-size: 29rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawer-selected-meta {
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: #64756a;
+}
+
+.drawer-selected-stock {
   font-weight: 600;
   color: #1e3a2f;
 }
 
-.drawer-amount-input-wrap {
+.drawer-change-btn {
+  flex-shrink: 0;
+  padding: 8rpx 22rpx;
+  font-size: 22rpx;
+  font-weight: 500;
+  color: #1e3a2f;
+  background: #fff;
+  border: 1rpx solid #d6dfd2;
+  border-radius: 999rpx;
+}
+
+.drawer-field-block {
+  margin-bottom: 22rpx;
+}
+
+.drawer-field-head {
   display: flex;
   align-items: center;
-  gap: 10rpx;
+  justify-content: space-between;
+  margin-bottom: 10rpx;
 }
 
-.drawer-amount-input {
-  width: 170rpx;
-  height: 64rpx;
-  padding: 0 18rpx;
-  font-size: 28rpx;
-  font-weight: 600;
-  color: #1e3a2f;
-  text-align: right;
-  background: #fff;
-  border: 1rpx solid #cfd8cc;
-  border-radius: 14rpx;
-}
-
-.drawer-unit {
-  font-size: 24rpx;
+.drawer-field-label {
+  font-size: 23rpx;
+  font-weight: 500;
   color: #5f6f64;
 }
 
-.drawer-quick-vals,
-.drawer-reason-row {
+.drawer-field-sub,
+.drawer-cost-hint {
+  font-size: 21rpx;
+  color: #7a8a80;
+}
+
+.drawer-qty-shell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 88rpx;
+  padding: 0 24rpx;
+  background: #fff;
+  border: 1rpx solid #cfd8cc;
+  border-radius: 20rpx;
+
+  &.warn {
+    border: 2rpx solid #c85a4a;
+  }
+}
+
+.drawer-amount-input {
+  flex: 1;
+  font-size: 38rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.drawer-unit {
+  margin-left: 12rpx;
+  font-size: 26rpx;
+  font-weight: 500;
+  color: #5f6f64;
+}
+
+.drawer-neg-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8rpx;
+  margin-top: 10rpx;
+  padding: 12rpx 18rpx;
+  background: #fdf1ef;
+  border: 1rpx solid #f2cbc4;
+  border-radius: 16rpx;
+}
+
+.drawer-neg-warn-icon {
+  font-size: 22rpx;
+  font-weight: 700;
+  color: #a33a2a;
+}
+
+.drawer-neg-warn-text {
+  font-size: 22rpx;
+  line-height: 1.45;
+  color: #a33a2a;
+}
+
+.drawer-quick-vals {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10rpx;
-  margin-bottom: 14rpx;
+  margin-top: 14rpx;
 }
 
 .drawer-quick-label {
@@ -997,16 +1432,34 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
 }
 
 .drawer-quick-btn {
-  padding: 8rpx 18rpx;
-  font-size: 22rpx;
-  color: #1e3a2f;
+  padding: 10rpx 20rpx;
+  font-size: 23rpx;
+  font-weight: 500;
+  color: #45564b;
   background: #eef2ec;
+  border: 1rpx solid transparent;
   border-radius: 12rpx;
+
+  &.active {
+    font-weight: 600;
+    color: #1e3a2f;
+    background: #e6f0e8;
+    border-color: #1e3a2f;
+  }
+}
+
+.drawer-purpose-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12rpx;
 }
 
 .drawer-reason-chip {
-  padding: 8rpx 20rpx;
-  font-size: 22rpx;
+  height: 64rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24rpx;
   color: #5f6f64;
   background: #f3f6f0;
   border: 1rpx solid #dfe5da;
@@ -1020,18 +1473,53 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
   }
 }
 
+.drawer-note-input {
+  height: 70rpx;
+  padding: 0 20rpx;
+  font-size: 24rpx;
+  color: #1e3a2f;
+  background: #fff;
+  border: 1rpx solid #dfe5da;
+  border-radius: 16rpx;
+}
+
+.drawer-actions-row {
+  display: flex;
+  gap: 16rpx;
+  padding-top: 8rpx;
+  padding-bottom: 10rpx;
+}
+
+.drawer-continue-btn {
+  width: 38%;
+  height: 84rpx;
+  line-height: 82rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+  background: #fbfcf7;
+  border: 2rpx solid #1e3a2f;
+  border-radius: 999rpx;
+  margin: 0;
+
+  &[disabled] {
+    opacity: 0.4;
+  }
+}
+
 .drawer-submit-btn {
-  width: 100%;
+  flex: 1;
   height: 84rpx;
   line-height: 84rpx;
-  font-size: 28rpx;
+  font-size: 27rpx;
   font-weight: 600;
   color: #fbfcf7;
   background: #1e3a2f;
   border-radius: 999rpx;
+  margin: 0;
 
   &[disabled] {
-    opacity: 0.45;
+    opacity: 0.4;
   }
 }
 

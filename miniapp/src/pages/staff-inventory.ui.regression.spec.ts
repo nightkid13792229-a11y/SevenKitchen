@@ -179,13 +179,12 @@ describe('staff inventory stocktake result and records (C6)', () => {
 describe('staff inventory adjustment create (C7)', () => {
   const page = readPage('staff-inventory/components/AdjustmentSheet.vue');
 
-  it('offers the four categories and explains approval', () => {
-    expect(page).toContain('内部领用');
-    expect(page).toContain('过期报废');
-    expect(page).toContain('破损污染');
-    expect(page).toContain('其他');
-    expect(page).toContain('领用不用批');
-    expect(page).toContain('管理员确认');
+  it('offers the four categories and explains exemption from approval', () => {
+    expect(page).toContain('自用');
+    expect(page).toContain('废料');
+    expect(page).toContain('过期');
+    expect(page).toContain('其它');
+    expect(page).toContain('免审批');
   });
 
   it('shows the estimated amount and posts a positive quantity', () => {

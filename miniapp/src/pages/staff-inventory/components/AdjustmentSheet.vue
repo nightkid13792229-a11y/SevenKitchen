@@ -2,13 +2,13 @@
   <view v-if="visible" class="mask" @tap="close">
     <view class="sheet" @tap.stop>
       <view class="sheet-head">
-        <text class="sheet-title">领用 / 报废</text>
+        <text class="sheet-title">领用登记</text>
         <view class="head-right">
           <text class="records" @tap="goRecords">记录 ›</text>
           <text class="close" @tap="close">关闭</text>
         </view>
       </view>
-      <text class="hint">领用不用批；报废满 50 元要管理员确认。</text>
+      <text class="hint">直接扣库存 · 免审批 · 不影响实耗率</text>
 
       <scroll-view scroll-y class="body">
         <view class="block">
@@ -56,8 +56,7 @@
             placeholder="拿走多少"
           />
           <text v-if="estimatedAmount !== null" class="meta">
-            约 ¥{{ estimatedAmount.toFixed(2) }}
-            <text v-if="needsReview">，会进待复核</text>
+            参考成本约 ¥{{ estimatedAmount.toFixed(2) }}
           </text>
           <text v-if="willGoNegative" class="warn">
             提交后账面会变成 {{ fmt(negativeAfter) }}{{ selected?.stockUnitLabel }}（待核实）
@@ -135,10 +134,10 @@ const emit = defineEmits<{
 }>();
 
 const categories = [
-  { value: 'INTERNAL_USE', label: '内部领用' },
-  { value: 'EXPIRED', label: '过期报废' },
-  { value: 'DAMAGED', label: '破损污染' },
-  { value: 'OTHER', label: '其他' },
+  { value: 'INTERNAL_USE', label: '自用' },
+  { value: 'DAMAGED', label: '废料' },
+  { value: 'EXPIRED', label: '过期' },
+  { value: 'OTHER', label: '其它' },
 ] as const;
 
 const overview = ref<InventoryOverviewItem[]>([]);

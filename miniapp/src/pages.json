@@ -153,7 +153,7 @@
         {
           "path": "adjustments",
           "style": {
-            "navigationBarTitleText": "领用 / 报废记录",
+            "navigationBarTitleText": "领用登记记录",
             "navigationBarBackgroundColor": "#1E3A2F",
             "navigationBarTextStyle": "white"
           }

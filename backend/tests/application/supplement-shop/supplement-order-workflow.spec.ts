@@ -474,6 +474,30 @@ describe('补剂订单 · 分装发货售后', () => {
       expect(kelp.sourceProduct).toContain('NOW FOODS');
       expect(kelp.disclaimer).toContain('非直接食用');
       expect(kelp.disclaimer).toContain('干燥剂');
+      expect(kelp.usageText).not.toContain('每日');
+      expect(kelp.usageText).toContain('本批需用');
+    });
+
+    it('标签用法文案区分「袋内含取整余量」与「整袋加入」，不误写成每日用量', async () => {
+      store.status = 'PACKED';
+      const packedAt = new Date('2026-09-18T02:00:00Z');
+      store.items[0].packedAt = packedAt;
+      store.items[0].packedExpiryDate = new Date('2027-03-18T00:00:00Z');
+      store.items[0].requestedAmount = 1.5;
+      store.items[0].packedAmount = 2;
+      store.items[0].unit = '粒';
+      store.items[1].packedAt = packedAt;
+      store.items[1].packedExpiryDate = new Date('2027-06-18T00:00:00Z');
+      store.items[1].requestedAmount = 4.6;
+      store.items[1].packedAmount = 4.6;
+      store.items[1].unit = 'g';
+
+      const result = await service.getOrderLabels('order-1');
+
+      expect(result.labels[0].usageText).toBe(
+        '本批需用 1.5粒（袋内含取整余量）',
+      );
+      expect(result.labels[1].usageText).toBe('本批需用 4.6g（整袋加入）');
     });
 
     it('加量后按袋展开：买 3 份就出 3 张，并带「第几袋 / 共几袋」', async () => {

@@ -30,7 +30,7 @@ function createLabel(
     sourceProduct: 'NOW FOODS · 227g/瓶',
     sourceExpiryDate: '2027-09-18',
     recipeSpecText: '经典牛肉鲜食 · 150g×14袋(共2100g)',
-    usageText: '每日 23平勺',
+    usageText: '本批需用 23平勺（整袋加入）',
     packerName: '赛文的食堂',
     disclaimer: REAL_DISCLAIMER,
     ...overrides,

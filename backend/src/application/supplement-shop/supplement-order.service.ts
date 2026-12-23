@@ -297,7 +297,7 @@ export interface SupplementLabel {
   sourceExpiryDate: string;
   /** 关联食谱名称与饭量规格（2026-12-19 老板要求显示在订单号下方） */
   recipeSpecText?: string;
-  /** 标签「用法」：按制作单的每日用量生成 */
+  /** 标签「用法」：本制作单实际需用量（与分装取整量区分，避免误导为每日用量） */
   usageText: string;
   /** 标签「分装者」：第一版用品牌名，后续可接操作人 */
   packerName: string;
@@ -2328,7 +2328,10 @@ export class SupplementOrderService {
           sourceExpiryDate: this.toDateText(item.sourceExpiryDate),
           recipeSpecText,
           adjusted: Boolean((item as any).adjustedAt),
-          usageText: `每日 ${formatAmount(item.requestedAmount)}${item.unit}`,
+          usageText:
+            Number(item.packedAmount) - Number(item.requestedAmount) > 0.001
+              ? `本批需用 ${formatAmount(item.requestedAmount)}${item.unit}（袋内含取整余量）`
+              : `本批需用 ${formatAmount(item.requestedAmount)}${item.unit}（整袋加入）`,
           packerName,
           disclaimer: config.labelIncludeDesiccantNotice
             ? `${LABEL_DISCLAIMER}；${LABEL_DESICCANT_NOTICE}`

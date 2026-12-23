@@ -21,9 +21,17 @@ export interface JcSdkDebugDiagnostics {
   platform?: string;
   agreement?: number | null;
   protoVer?: number | null;
+  printerType?: number | null;
+  sVer?: string;
+  hVer?: string;
   cutByteSize?: number | null;
   maxCacheRows?: number | null;
   maxOnceSendRows?: number | null;
+  needCMD?: number | null;
+  chunkIndex?: number | null;
+  chunkTotal?: number | null;
+  pktIndex?: number | null;
+  printErrorCode?: number | null;
   zipMode?: string;
   printerClass?: string;
   deviceId?: string;
@@ -379,17 +387,24 @@ async function syncAndroidBleMtuAndCapChunk(
     });
   }
 
-  // ATT 载荷上限 = MTU - 3；若拿不到真实 MTU 或停留在默认 23，回退到 20 字节避免丢包截断导致 0x06 数据错误
+  // ATT 载荷上限 = MTU - 3；老协议固件（protoVer < 0x300）在安卓 writeNoResponse 高速连发下
+  // 单包 220 字节容易撑爆打印机蓝牙接收缓存报 0x06 数据错误，钳制到 100 字节兼顾稳定与速度。
+  const protocolMaxChunk = (diag.protoVer ?? 0) >= 0x300 ? 220 : 100;
   const safeCutByteSize =
     negotiatedMtu !== null
-      ? Math.max(20, Math.min(220, negotiatedMtu - 3))
+      ? Math.max(20, Math.min(protocolMaxChunk, negotiatedMtu - 3))
       : 20;
 
   jcApi.capCutByteSize?.(safeCutByteSize);
   console.log(
-    `${logPrefix} Android BLE MTU 校验: negotiated=${negotiatedMtu ?? 'unknown'}, capCutByteSize=${safeCutByteSize}`,
+    `${logPrefix} Android BLE MTU 校验: negotiated=${negotiatedMtu ?? 'unknown'}, protoVer=${diag.protoVer ?? '?'}, capCutByteSize=${safeCutByteSize}`,
   );
   return { negotiatedMtu, safeCutByteSize };
+}
+
+function formatHexByteOrWord(val: number | null | undefined, width: number): string {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return '?';
+  return val.toString(16).toUpperCase().padStart(width, '0');
 }
 
 function buildCompactDiagTag(
@@ -400,16 +415,27 @@ function buildCompactDiagTag(
 ): string {
   const diag = jcApi.getDebugDiagnostics?.();
   if (!diag) return `${widthPx}x${heightPx}`;
-  const cls = (diag.printerClass || 'unknown').replace(/Printer$/, '');
+  const modelTag =
+    typeof diag.printerType === 'number'
+      ? `t${formatHexByteOrWord(diag.printerType, 4)}`
+      : (diag.printerClass || 'unknown').replace(/Printer$/, '');
   const parts = [
-    cls,
+    modelTag,
+    diag.sVer ? `fw${diag.sVer}` : '',
     `a${diag.agreement ?? '?'}`,
     `v${diag.protoVer ?? '?'}`,
+    `r${diag.maxOnceSendRows ?? '?'}c${diag.maxCacheRows ?? '?'}`,
     `mtu${negotiatedMtu ?? '?'}`,
     `pkt${diag.cutByteSize ?? '?'}`,
-    diag.zipMode || 'raw',
+    typeof diag.needCMD === 'number'
+      ? `cmd${formatHexByteOrWord(diag.needCMD, 2)}${
+          typeof diag.chunkIndex === 'number' && typeof diag.chunkTotal === 'number'
+            ? `@${diag.chunkIndex}/${diag.chunkTotal}`
+            : ''
+        }`
+      : '',
     `${widthPx}x${heightPx}`,
-  ];
+  ].filter(Boolean);
   return parts.join('/');
 }
 
@@ -578,13 +604,21 @@ export async function printImageWithJCSDK(
         }
 
         printTimeoutTimer = setTimeout(() => {
+          const diagTag = buildCompactDiagTag(
+            jcApi,
+            negotiatedMtu,
+            imageData.width,
+            imageData.height,
+          );
           try {
             jcApi.cancelPrint?.(() => {});
           } catch {
             // ignore cancel errors
           }
           failOnce(
-            new Error('打印超时：未收到打印机出纸确认，请检查是否缺纸、合盖或卡纸'),
+            new Error(
+              `打印超时：未收到打印机出纸确认（${diagTag}），请检查是否缺纸、合盖或卡纸`,
+            ),
           );
         }, printTimeoutMs);
 

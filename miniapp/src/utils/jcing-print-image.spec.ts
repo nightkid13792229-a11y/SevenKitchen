@@ -309,4 +309,112 @@ describe('jcing-print-image unified printing engine', () => {
     expect(getBLEMTU).toHaveBeenCalledTimes(1);
     expect(capCutByteSize).toHaveBeenCalledWith(20);
   });
+
+  it('caps v0 Android printer packets to 100 bytes even when MTU is 240, and keeps 220 for v>=0x300', async () => {
+    const pixels = makeValidLabelPixels(320, 480);
+    canvasGetImageData.mockImplementation(({ success }: any) => {
+      success?.({ width: 320, height: 480, data: pixels });
+    });
+
+    (globalThis as any).wx = {
+      env: { USER_DATA_PATH: '/usr' },
+      setBLEMTU: vi.fn(({ complete }: any) => complete?.()),
+      getBLEMTU: vi.fn(({ success }: any) => success?.({ mtu: 240 })),
+    };
+
+    const runWithProtoVer = async (protoVer: number) => {
+      let countCb: ((info: { count?: number }) => void) | null = null;
+      const capCutByteSize = vi.fn();
+      const jcApi: JcApiLike = {
+        getConnName: () => ({ name: 'B3S_P-IC05070774' }),
+        getMultiple: () => 8,
+        getDebugDiagnostics: () => ({
+          platform: 'android',
+          agreement: 3,
+          protoVer,
+          printerType: 0x0110,
+          sVer: '3.10',
+          cutByteSize: 220,
+          maxOnceSendRows: 200,
+          maxCacheRows: 400,
+          deviceId: 'AA:BB:CC:DD:EE:FF',
+        }),
+        capCutByteSize,
+        didReadPrintCountInfo: (cb) => {
+          countCb = cb;
+        },
+        didReadPrintErrorInfo: vi.fn(),
+        startJob: (_gap, _dark, _count, cb) => {
+          cb();
+          setTimeout(() => countCb?.({ count: 1 }), 20);
+        },
+        printImageData: vi.fn(),
+      };
+
+      const p = printImageWithJCSDK({
+        jcApi,
+        imageBase64: 'AAAA',
+        count: 1,
+        widthMm: 40,
+        heightMm: 60,
+        canvasId: 'stocktakeLabelCanvas',
+        finishSettleMs: 50,
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      await p;
+      return capCutByteSize;
+    };
+
+    const capV0 = await runWithProtoVer(0);
+    expect(capV0).toHaveBeenCalledWith(100);
+
+    const capV3 = await runWithProtoVer(0x300);
+    expect(capV3).toHaveBeenCalledWith(220);
+  });
+
+  it('includes model hex, firmware, row/cache limits, and protocol command in timeout & printer errors', async () => {
+    const pixels = makeValidLabelPixels(320, 480);
+    canvasGetImageData.mockImplementation(({ success }: any) => {
+      success?.({ width: 320, height: 480, data: pixels });
+    });
+
+    const jcApi: JcApiLike = {
+      getConnName: () => ({ name: 'B3S_P-IC05070774' }),
+      getMultiple: () => 8,
+      getDebugDiagnostics: () => ({
+        platform: 'android',
+        agreement: 3,
+        protoVer: 0,
+        printerType: 0x0110,
+        sVer: '3.10',
+        cutByteSize: 100,
+        maxOnceSendRows: 100,
+        maxCacheRows: 400,
+        needCMD: 0xd3,
+        chunkIndex: 0,
+        chunkTotal: 5,
+        deviceId: 'AA:BB:CC:DD:EE:FF',
+      }),
+      didReadPrintCountInfo: vi.fn(),
+      didReadPrintErrorInfo: vi.fn(),
+      cancelPrint: vi.fn(),
+      startJob: (_gap, _dark, _count, cb) => cb(),
+      printImageData: vi.fn(),
+    };
+
+    const promise = printImageWithJCSDK({
+      jcApi,
+      imageBase64: 'AAAA',
+      count: 1,
+      widthMm: 40,
+      heightMm: 60,
+      canvasId: 'stocktakeLabelCanvas',
+      printTimeoutMs: 1000,
+    });
+    const expectation = expect(promise).rejects.toThrow(
+      't0110/fw3.10/a3/v0/r100c400/mtu?/pkt100/cmdD3@0/5/320x480',
+    );
+    await vi.advanceTimersByTimeAsync(1500);
+    await expectation;
+  });
 });

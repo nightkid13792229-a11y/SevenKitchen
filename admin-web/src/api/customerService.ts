@@ -1,5 +1,7 @@
 import api from './index'
 
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1'
+
 export interface CustomerServiceMessage {
   id: string
   conversationId: string
@@ -13,12 +15,28 @@ export interface CustomerServiceMessage {
   createdAt: string
 }
 
+export interface CustomerServiceDogSummary {
+  id: string
+  name: string
+  breedName: string | null
+  currentWeightKg: number | null
+}
+
+export interface CustomerServiceCustomerSummary {
+  id: string
+  nickname: string | null
+  phone: string | null
+  avatarUrl: string | null
+  dogs: CustomerServiceDogSummary[]
+}
+
 export interface CustomerServiceConversation {
   id: string
   provider: string
   externalConversationId: string | null
   openKfid: string | null
   externalUserId: string | null
+  customerUnionid: string | null
   customerId: string | null
   orderId: string | null
   productId: string | null
@@ -31,6 +49,13 @@ export interface CustomerServiceConversation {
   metadata: Record<string, unknown> | null
   createdAt: string
   updatedAt: string
+  isRealChat?: boolean
+  messageCount?: number
+  wechatProfile?: {
+    nickname: string | null
+    avatar: string | null
+  } | null
+  customerSummary?: CustomerServiceCustomerSummary | null
   messages?: CustomerServiceMessage[]
 }
 
@@ -45,8 +70,38 @@ export interface CustomerServiceConversationQuery {
   status?: string
   orderId?: string
   sourceType?: string
+  keyword?: string
+  onlyRealChat?: boolean
   page?: number
   pageSize?: number
+}
+
+export interface CustomerServiceSyncResult {
+  ok: boolean
+  syncedMessages: number
+  skippedDuplicates: number
+  syncedConversations: number
+  autoAssignedCount: number
+  nextCursor: string | null
+  lastSyncedAt: string | null
+  error?: string
+}
+
+export interface WecomServicerItem {
+  userid: string
+  status: number
+  departmentId?: number
+}
+
+export interface CustomerSearchOption {
+  id: string
+  nickname: string | null
+  phone: string | null
+  dogs: Array<{
+    id: string
+    name: string
+    breedName: string | null
+  }>
 }
 
 export const customerServiceApi = {
@@ -62,7 +117,73 @@ export const customerServiceApi = {
     id: string,
     status: 'OPEN' | 'IN_PROGRESS' | 'CLOSED'
   ): Promise<CustomerServiceConversation> =>
-    api.patch(`/admin/customer-service/conversations/${id}/status`, { status })
+    api.patch(`/admin/customer-service/conversations/${id}/status`, { status }),
+
+  bindCustomer: (
+    conversationId: string,
+    customerId: string
+  ): Promise<CustomerServiceConversation> =>
+    api.post(`/admin/customer-service/conversations/${conversationId}/bind-customer`, {
+      customerId
+    }),
+
+  syncMessages: (params?: {
+    openKfid?: string
+    resetCursor?: boolean
+  }): Promise<CustomerServiceSyncResult> =>
+    api.post('/admin/customer-service/sync', params || {}),
+
+  listServicers: (openKfid?: string): Promise<{ items: WecomServicerItem[] }> =>
+    api.get('/admin/customer-service/servicers', {
+      params: openKfid ? { openKfid } : undefined
+    }),
+
+  searchCustomers: (keyword: string): Promise<CustomerSearchOption[]> =>
+    api.get('/staff/customer-service/customers/search', {
+      params: { keyword }
+    }),
+
+  exportCsv: async (params?: {
+    conversationId?: string
+    startDate?: string
+    endDate?: string
+    onlyRealChat?: boolean
+  }): Promise<void> => {
+    const query = new URLSearchParams()
+    if (params?.conversationId) query.set('conversationId', params.conversationId)
+    if (params?.startDate) query.set('startDate', params.startDate)
+    if (params?.endDate) query.set('endDate', params.endDate)
+    if (params?.onlyRealChat !== undefined) {
+      query.set('onlyRealChat', String(params.onlyRealChat))
+    }
+
+    const token = localStorage.getItem('admin_token')
+    const headers: Record<string, string> = {}
+    if (token) {
+      headers.Authorization = `Bearer ${token}`
+    } else {
+      headers['X-Customer-Id'] = 'admin-system'
+    }
+
+    const url = `${API_BASE_URL}/admin/customer-service/export${
+      query.toString() ? `?${query.toString()}` : ''
+    }`
+    const response = await fetch(url, { headers })
+    if (!response.ok) {
+      throw new Error(`导出失败（HTTP ${response.status}）`)
+    }
+    const blob = await response.blob()
+    const downloadUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = downloadUrl
+    link.download = params?.conversationId
+      ? `customer-service-${params.conversationId.slice(0, 8)}.csv`
+      : `customer-service-chats-${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(downloadUrl)
+  }
 }
 
 export default customerServiceApi

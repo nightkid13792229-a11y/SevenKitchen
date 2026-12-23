@@ -102,6 +102,76 @@
           <div class="field-help">全部显示“已填”后，客服代码侧才算可以进入真实联调。</div>
         </el-form-item>
 
+        <el-divider content-position="left">聊天记录同步与自动转人工</el-divider>
+
+        <el-form-item label="同步状态">
+          <div class="checklist">
+            <el-tag :type="config?.customerServiceSecretConfigured ? 'success' : 'warning'" effect="plain">
+              {{ config?.customerServiceSecretConfigured ? '已填' : '缺少' }}：客服 Secret
+            </el-tag>
+            <el-tag :type="config?.tokenConfigured ? 'success' : 'warning'" effect="plain">
+              {{ config?.tokenConfigured ? '已填' : '缺少' }}：回调 Token
+            </el-tag>
+            <el-tag :type="config?.encodingAesKeyConfigured ? 'success' : 'warning'" effect="plain">
+              {{ config?.encodingAesKeyConfigured ? '已填' : '缺少' }}：EncodingAESKey
+            </el-tag>
+            <el-tag v-if="config?.lastSyncedAt" type="success" effect="plain">
+              最近同步：{{ formatSyncTime(config.lastSyncedAt) }}
+            </el-tag>
+            <el-tag v-else type="info" effect="plain">
+              尚未同步过聊天记录
+            </el-tag>
+          </div>
+          <div v-if="config?.lastSyncError" class="sync-error-text">
+            最近同步提示：{{ config.lastSyncError }}
+          </div>
+          <div class="sync-action-row">
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :loading="syncing"
+              @click="handleTestSync"
+            >
+              立即测试同步聊天记录
+            </el-button>
+            <el-button
+              size="small"
+              :loading="loadingServicers"
+              @click="handleFetchServicers"
+            >
+              读取企微接待人
+            </el-button>
+          </div>
+          <div class="field-help">
+            先保存下方的客服 Secret、回调 Token 和 EncodingAESKey，再到企业微信「通过 API 管理微信客服」里填上方回调 URL 并启用；开启后新咨询会自动秒转到您的企业微信人工窗口，聊天记录同步永久保存。
+          </div>
+        </el-form-item>
+
+        <el-form-item label="默认企微接待人">
+          <el-input
+            v-model="form.defaultServicerUserId"
+            class="field-control"
+            placeholder="留空则自动读取企业微信里的第一位接待人员"
+            clearable
+            autocomplete="off"
+          />
+          <div v-if="servicerOptions.length > 0" class="servicer-chips">
+            <el-tag
+              v-for="item in servicerOptions"
+              :key="item.userid"
+              class="servicer-chip"
+              :type="form.defaultServicerUserId === item.userid ? 'success' : 'info'"
+              @click="form.defaultServicerUserId = item.userid"
+            >
+              {{ item.userid }}（{{ item.status === 0 ? '接待中' : '停止接待' }}）
+            </el-tag>
+          </div>
+          <div class="field-help">
+            选填。当前只有您 1 人接待时，留空即可自动识别；也可以点上方“读取企微接待人”后点选确认。
+          </div>
+        </el-form-item>
+
         <el-divider content-position="left">回调安全参数</el-divider>
 
         <el-form-item label="客服 Secret">
@@ -311,10 +381,17 @@ import {
   type CustomerServiceConfig,
   type CustomerServiceConfigUpdate,
 } from '@/api/platformConfig';
+import {
+  customerServiceApi,
+  type WecomServicerItem,
+} from '@/api/customerService';
 
 const loading = ref(false);
 const saving = ref(false);
 const iconUploading = ref(false);
+const syncing = ref(false);
+const loadingServicers = ref(false);
+const servicerOptions = ref<WecomServicerItem[]>([]);
 const config = ref<CustomerServiceConfig | null>(null);
 const customerServiceIconInput = ref<HTMLInputElement | null>(null);
 
@@ -345,6 +422,7 @@ const form = reactive({
   autoAssignEnabled: true,
   sameCustomerPriority: true,
   serviceTimeoutMinutes: 10,
+  defaultServicerUserId: '',
 });
 
 const secretForm = reactive({
@@ -411,6 +489,7 @@ const applyConfig = (data: CustomerServiceConfig) => {
   form.autoAssignEnabled = data.autoAssignEnabled;
   form.sameCustomerPriority = data.sameCustomerPriority;
   form.serviceTimeoutMinutes = data.serviceTimeoutMinutes;
+  form.defaultServicerUserId = data.defaultServicerUserId || '';
   secretForm.customerServiceSecret = '';
   secretForm.token = '';
   secretForm.encodingAesKey = '';
@@ -440,6 +519,7 @@ const saveConfig = async () => {
       orderDetailDeliveryNote: form.orderDetailDeliveryNote || null,
       orderDetailAftersaleNote: form.orderDetailAftersaleNote || null,
       orderDetailMerchantNote: form.orderDetailMerchantNote || null,
+      defaultServicerUserId: form.defaultServicerUserId || null,
     };
 
     if (secretForm.customerServiceSecret.trim()) {
@@ -546,6 +626,56 @@ const copyCallbackUrl = async () => {
   }
 };
 
+const formatSyncTime = (value?: string | null) => {
+  if (!value) return '-';
+  return new Date(value).toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
+const handleTestSync = async () => {
+  syncing.value = true;
+  try {
+    const res = await customerServiceApi.syncMessages();
+    ElMessage.success(
+      `同步成功：新增 ${res.syncedMessages} 条消息，涉及 ${res.syncedConversations} 个会话`,
+    );
+    await loadConfig();
+  } catch (error: any) {
+    ElMessage.error(error?.message || '同步失败，请检查配置');
+    await loadConfig();
+  } finally {
+    syncing.value = false;
+  }
+};
+
+const handleFetchServicers = async () => {
+  loadingServicers.value = true;
+  try {
+    const res = await customerServiceApi.listServicers(form.openKfid || undefined);
+    servicerOptions.value = res.items || [];
+    if (servicerOptions.value.length === 0) {
+      ElMessage.warning('当前客服账号暂未配置接待人员');
+    } else {
+      const firstActive =
+        servicerOptions.value.find((item) => item.status === 0) ||
+        servicerOptions.value[0];
+      if (!form.defaultServicerUserId && firstActive) {
+        form.defaultServicerUserId = firstActive.userid;
+      }
+      ElMessage.success(`已读取到 ${servicerOptions.value.length} 位企微接待人员`);
+    }
+  } catch (error: any) {
+    ElMessage.error(error?.message || '读取企微接待人员失败');
+  } finally {
+    loadingServicers.value = false;
+  }
+};
+
 onMounted(loadConfig);
 </script>
 
@@ -617,6 +747,34 @@ onMounted(loadConfig);
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.sync-error-text {
+  flex: 0 0 100%;
+  margin-top: 8px;
+  color: #dc2626;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.sync-action-row {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.servicer-chips {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.servicer-chip {
+  cursor: pointer;
 }
 
 .unit {

@@ -77,7 +77,9 @@ async function bootstrap() {
   app.useStaticAssets(join(process.cwd(), 'public'));
   app.use(
     '/api/v1/customer-service/wechat/callback',
-    express.text({ type: ['text/*', 'application/xml', 'application/*+xml'] }),
+    express.text({
+      type: ['text/*', 'application/xml', 'application/*+xml', '*/*'],
+    }),
   );
   app.use(
     '/api/v1/shipping-assistant/wecom/callback',

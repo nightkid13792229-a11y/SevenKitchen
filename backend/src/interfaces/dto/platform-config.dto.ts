@@ -184,4 +184,8 @@ export class UpdateCustomerServiceConfigDto {
   @Min(1)
   @Max(1440)
   serviceTimeoutMinutes?: number;
+
+  @IsOptional()
+  @IsString()
+  defaultServicerUserId?: string | null;
 }

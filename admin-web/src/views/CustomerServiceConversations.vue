@@ -3,16 +3,34 @@
     <div class="page-header">
       <div>
         <h2>客服会话</h2>
-        <p>记录客户从小程序发起客服咨询的来源、订单/商品线索和回调消息。</p>
+        <p>永久保存微信客服真实聊天记录，自动关联顾客、狗狗档案与订单线索，支持随时检索和导出。</p>
       </div>
       <div class="header-actions">
+        <el-button :loading="exporting" @click="handleExportAll">导出聊天记录</el-button>
+        <el-button type="success" plain :loading="syncing" @click="handleSyncNow">立即同步</el-button>
         <el-button @click="resetFilters">重置</el-button>
         <el-button type="primary" :loading="loading" @click="loadConversations">刷新</el-button>
       </div>
     </div>
 
     <el-card class="filter-card" shadow="never">
+      <div class="view-mode-bar">
+        <el-radio-group v-model="viewMode" @change="search">
+          <el-radio-button label="real">真实微信对话</el-radio-button>
+          <el-radio-button label="all">全部记录（含小程序入口线索）</el-radio-button>
+        </el-radio-group>
+      </div>
+
       <el-form :inline="true" :model="filters" class="filter-form">
+        <el-form-item label="关键词">
+          <el-input
+            v-model="filters.keyword"
+            clearable
+            placeholder="顾客昵称/手机号/狗狗名/聊天内容"
+            class="keyword-input"
+            @keyup.enter="search"
+          />
+        </el-form-item>
         <el-form-item label="状态">
           <el-select v-model="filters.status" clearable placeholder="全部状态" class="filter-control">
             <el-option label="待处理" value="OPEN" />
@@ -38,26 +56,69 @@
     </el-card>
 
     <el-card class="table-card" shadow="never">
-      <el-table :data="conversations" v-loading="loading" stripe>
-        <el-table-column label="来源" width="120">
-          <template #default="{ row }">
-            <el-tag :type="getSourceTagType(row.sourceType)">
-              {{ getSourceText(row.sourceType) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="咨询内容" min-width="260" show-overflow-tooltip>
+      <el-table
+        :data="conversations"
+        v-loading="loading"
+        stripe
+        :empty-text="viewMode === 'real' ? '暂无真实微信对话记录；完成微信客服同步开启后，聊天内容会自动永久保存在这里（也可点上方切换查看小程序入口线索）' : '暂无记录'"
+      >
+        <el-table-column label="顾客与狗狗" min-width="220">
           <template #default="{ row }">
             <div class="stack">
-              <span class="primary-text">{{ row.sourceTitle || latestMessage(row)?.content || '客户咨询' }}</span>
-              <span class="muted-text">{{ row.sourcePath || row.externalConversationId || '-' }}</span>
+              <div class="customer-title-row">
+                <span class="primary-text">
+                  {{ formatCustomerDisplayName(row) }}
+                </span>
+                <el-tag
+                  v-if="row.customerSummary"
+                  size="small"
+                  type="success"
+                  effect="plain"
+                >
+                  已识别
+                </el-tag>
+                <el-tag
+                  v-else-if="row.isRealChat"
+                  size="small"
+                  type="info"
+                  effect="plain"
+                >
+                  待关联
+                </el-tag>
+              </div>
+              <span v-if="row.customerSummary?.phone" class="muted-text">
+                {{ row.customerSummary.phone }}
+              </span>
+              <span v-if="row.customerSummary?.dogs?.length" class="dogs-text">
+                狗狗：{{ formatDogsText(row.customerSummary.dogs) }}
+              </span>
+              <span v-else-if="row.externalUserId" class="muted-text">
+                访客：{{ row.externalUserId }}
+              </span>
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="关联业务" min-width="210">
+
+        <el-table-column label="最新消息" min-width="280" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="stack">
-              <router-link v-if="row.orderId" class="link" :to="`/orders/${row.orderId}`">
+              <span class="primary-text">
+                {{ latestMessage(row)?.content || row.sourceTitle || '客户咨询' }}
+              </span>
+              <div class="meta-inline">
+                <el-tag size="small" :type="getSourceTagType(row.sourceType)" effect="plain">
+                  {{ getSourceText(row.sourceType) }}
+                </el-tag>
+                <span class="muted-text">共 {{ row.messageCount ?? row.messages?.length ?? 0 }} 条消息</span>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="关联业务" min-width="190">
+          <template #default="{ row }">
+            <div class="stack">
+              <router-link v-if="row.orderId" class="link" :to="resolveOrderLink(row.orderId)">
                 订单：{{ row.orderId }}
               </router-link>
               <router-link v-if="row.productId" class="link" to="/recipe-designer">
@@ -67,32 +128,28 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="客户标识" min-width="190" show-overflow-tooltip>
-          <template #default="{ row }">
-            <div class="stack">
-              <span class="primary-text">{{ row.customerId || '未匹配系统客户' }}</span>
-              <span class="muted-text">{{ row.externalUserId || '-' }}</span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="处理人" min-width="150" show-overflow-tooltip>
+
+        <el-table-column label="接待人" width="130" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{ row.assignedStaffId || '未接手' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+
+        <el-table-column label="状态" width="96">
           <template #default="{ row }">
             <el-tag :type="getStatusTagType(row.status)">
               {{ getStatusText(row.status) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="最近消息" width="170">
+
+        <el-table-column label="最近消息时间" width="165">
           <template #default="{ row }">{{ formatTime(row.lastMessageAt || row.updatedAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="260" fixed="right">
+
+        <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" @click="openDetail(row.id)">查看</el-button>
+            <el-button size="small" type="primary" plain @click="openDetail(row.id)">查看对话</el-button>
             <el-button
               v-if="row.status === 'OPEN'"
               size="small"
@@ -110,12 +167,6 @@
               @click="updateStatus(row, 'CLOSED')"
             >
               关闭
-            </el-button>
-            <el-button v-if="row.orderId" size="small" type="primary" @click="goOrder(row.orderId)">
-              订单
-            </el-button>
-            <el-button v-if="row.productId" size="small" type="primary" @click="goRecipe(row.productId)">
-              商品
             </el-button>
           </template>
         </el-table-column>
@@ -136,126 +187,215 @@
 
     <el-drawer
       v-model="detailVisible"
-      title="客服会话详情"
-      size="720px"
+      title="客服对话详情"
+      size="740px"
       :destroy-on-close="true"
     >
-      <template v-if="currentConversation">
-        <div class="detail-section">
-          <div class="section-title">业务来源</div>
-          <div class="detail-actions">
-            <el-button
-              v-if="currentConversation.status === 'OPEN'"
-              type="success"
-              :loading="statusUpdatingId === currentConversation.id"
-              @click="updateStatus(currentConversation, 'IN_PROGRESS')"
-            >
-              标记处理中
-            </el-button>
-            <el-button
-              v-if="currentConversation.status !== 'CLOSED'"
-              type="warning"
-              :loading="statusUpdatingId === currentConversation.id"
-              @click="updateStatus(currentConversation, 'CLOSED')"
-            >
-              关闭会话
-            </el-button>
-            <el-button
-              v-if="currentConversation.status === 'CLOSED'"
-              :loading="statusUpdatingId === currentConversation.id"
-              @click="updateStatus(currentConversation, 'OPEN')"
-            >
-              重新打开
-            </el-button>
-          </div>
-          <el-descriptions :column="2" border>
-            <el-descriptions-item label="来源">
-              {{ getSourceText(currentConversation.sourceType) }}
-            </el-descriptions-item>
-            <el-descriptions-item label="状态">
-              {{ getStatusText(currentConversation.status) }}
-            </el-descriptions-item>
-            <el-descriptions-item label="订单号">
-              <router-link
-                v-if="currentConversation.orderId"
-                class="link"
-                :to="`/orders/${currentConversation.orderId}`"
-              >
-                {{ currentConversation.orderId }}
-              </router-link>
-              <span v-else>-</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="商品">
-              <router-link
-                v-if="currentConversation.productId"
-                class="link"
-                to="/recipe-designer"
-              >
-                {{ currentConversation.sourceType === 'PRODUCT' && currentConversation.sourceTitle
-                  ? currentConversation.sourceTitle
-                  : currentConversation.productId }}
-              </router-link>
-              <span v-else>-</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="页面路径" :span="2">
-              {{ currentConversation.sourcePath || '-' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="客户标识" :span="2">
-              {{ currentConversation.externalUserId || currentConversation.customerId || '-' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="处理人" :span="2">
-              {{ currentConversation.assignedStaffId || '未接手' }}
-            </el-descriptions-item>
-          </el-descriptions>
-        </div>
+      <div v-loading="detailLoading" class="drawer-body">
+        <template v-if="currentConversation">
+          <div class="detail-section">
+            <div class="section-header">
+              <div class="section-title">顾客与关联信息</div>
+              <div class="detail-actions">
+                <el-button
+                  size="small"
+                  :loading="exporting"
+                  @click="handleExportSingle(currentConversation.id)"
+                >
+                  导出本段对话
+                </el-button>
+                <el-button
+                  v-if="currentConversation.status === 'OPEN'"
+                  size="small"
+                  type="success"
+                  :loading="statusUpdatingId === currentConversation.id"
+                  @click="updateStatus(currentConversation, 'IN_PROGRESS')"
+                >
+                  标记处理中
+                </el-button>
+                <el-button
+                  v-if="currentConversation.status !== 'CLOSED'"
+                  size="small"
+                  type="warning"
+                  :loading="statusUpdatingId === currentConversation.id"
+                  @click="updateStatus(currentConversation, 'CLOSED')"
+                >
+                  关闭会话
+                </el-button>
+                <el-button
+                  v-if="currentConversation.status === 'CLOSED'"
+                  size="small"
+                  :loading="statusUpdatingId === currentConversation.id"
+                  @click="updateStatus(currentConversation, 'OPEN')"
+                >
+                  重新打开
+                </el-button>
+              </div>
+            </div>
 
-        <div class="detail-section">
-          <div class="section-title">消息记录</div>
-          <el-empty
-            v-if="!currentConversation.messages?.length"
-            description="暂无回调消息"
-          />
-          <div v-else class="message-list">
-            <div
-              v-for="message in currentConversation.messages"
-              :key="message.id"
-              class="message-item"
-            >
-              <div class="message-head">
-                <span>{{ message.direction === 'INBOUND' ? '客户消息' : '客服消息' }}</span>
-                <span>{{ formatTime(message.createdAt) }}</span>
+            <el-descriptions :column="2" border size="small">
+              <el-descriptions-item label="微信访客">
+                {{ currentConversation.wechatProfile?.nickname || currentConversation.externalUserId || '-' }}
+              </el-descriptions-item>
+              <el-descriptions-item label="系统顾客">
+                <template v-if="currentConversation.customerSummary">
+                  <span>
+                    {{ currentConversation.customerSummary.nickname || '未命名顾客' }}
+                    <span v-if="currentConversation.customerSummary.phone">
+                      （{{ currentConversation.customerSummary.phone }}）
+                    </span>
+                  </span>
+                </template>
+                <span v-else class="muted-text">暂未自动识别</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="名下狗狗" :span="2">
+                <template v-if="currentConversation.customerSummary?.dogs?.length">
+                  <div class="dog-tags">
+                    <el-tag
+                      v-for="dog in currentConversation.customerSummary.dogs"
+                      :key="dog.id"
+                      size="small"
+                      type="success"
+                      effect="plain"
+                    >
+                      {{ dog.name }}
+                      <template v-if="dog.breedName"> · {{ dog.breedName }}</template>
+                      <template v-if="dog.currentWeightKg"> · {{ dog.currentWeightKg }}kg</template>
+                    </el-tag>
+                  </div>
+                </template>
+                <span v-else class="muted-text">-</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="订单号">
+                <router-link
+                  v-if="currentConversation.orderId"
+                  class="link"
+                  :to="resolveOrderLink(currentConversation.orderId)"
+                >
+                  {{ currentConversation.orderId }}
+                </router-link>
+                <span v-else>-</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="接待人 / 状态">
+                {{ currentConversation.assignedStaffId || '未接手' }} ·
+                {{ getStatusText(currentConversation.status) }}
+              </el-descriptions-item>
+            </el-descriptions>
+
+            <div v-if="!currentConversation.customerSummary" class="bind-customer-box">
+              <span class="bind-label">手动关联小程序顾客（绑一次后同访客永久自动识别）：</span>
+              <div class="bind-controls">
+                <el-select
+                  v-model="selectedCustomerId"
+                  filterable
+                  remote
+                  clearable
+                  placeholder="输入手机号、微信昵称或狗狗名搜索"
+                  :remote-method="handleSearchCustomers"
+                  :loading="searchingCustomers"
+                  class="bind-select"
+                >
+                  <el-option
+                    v-for="item in customerOptions"
+                    :key="item.id"
+                    :label="formatSearchCustomerLabel(item)"
+                    :value="item.id"
+                  />
+                </el-select>
+                <el-button
+                  type="primary"
+                  size="small"
+                  :disabled="!selectedCustomerId"
+                  :loading="bindingCustomer"
+                  @click="handleBindCustomer"
+                >
+                  确认关联
+                </el-button>
               </div>
-              <div class="message-content">
-                {{ message.content || message.eventType || message.messageType || '事件回调' }}
-              </div>
-              <pre class="raw-payload">{{ formatRawPayload(message.rawPayload) }}</pre>
             </div>
           </div>
-        </div>
-      </template>
+
+          <div class="detail-section">
+            <div class="section-header">
+              <div class="section-title">
+                聊天记录（{{ currentConversation.messages?.length || 0 }} 条）
+              </div>
+              <el-switch
+                v-model="showRawPayload"
+                inline-prompt
+                active-text="显示技术明细"
+                inactive-text="仅看对话"
+              />
+            </div>
+
+            <el-empty
+              v-if="!currentConversation.messages?.length"
+              description="暂无消息记录"
+            />
+
+            <div v-else class="chat-stream">
+              <div
+                v-for="message in currentConversation.messages"
+                :key="message.id"
+                class="chat-row"
+                :class="`chat-row--${message.direction.toLowerCase()}`"
+              >
+                <template v-if="message.direction === 'SYSTEM'">
+                  <div class="chat-system-pill">
+                    <span>{{ message.content || message.eventType || '系统事件' }}</span>
+                    <span class="chat-system-time">{{ formatTime(message.createdAt) }}</span>
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="chat-bubble-wrap">
+                    <div class="chat-meta">
+                      <span>{{ message.direction === 'INBOUND' ? '顾客' : '客服回复' }}</span>
+                      <span>{{ formatTime(message.createdAt) }}</span>
+                    </div>
+                    <div class="chat-bubble">
+                      {{ message.content || message.messageType || '消息' }}
+                    </div>
+                    <pre v-if="showRawPayload" class="raw-payload">{{ formatRawPayload(message.rawPayload) }}</pre>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </div>
+        </template>
+      </div>
     </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   customerServiceApi,
+  type CustomerSearchOption,
   type CustomerServiceConversation,
+  type CustomerServiceDogSummary,
   type CustomerServiceMessage
 } from '@/api/customerService'
 
-const router = useRouter()
 const loading = ref(false)
 const detailLoading = ref(false)
+const syncing = ref(false)
+const exporting = ref(false)
 const statusUpdatingId = ref('')
 const detailVisible = ref(false)
+const showRawPayload = ref(false)
+const viewMode = ref<'real' | 'all'>('real')
 const conversations = ref<CustomerServiceConversation[]>([])
 const currentConversation = ref<CustomerServiceConversation | null>(null)
 
+const searchingCustomers = ref(false)
+const bindingCustomer = ref(false)
+const selectedCustomerId = ref('')
+const customerOptions = ref<CustomerSearchOption[]>([])
+
 const filters = reactive({
+  keyword: '',
   status: '',
   sourceType: '',
   orderId: ''
@@ -273,9 +413,11 @@ async function loadConversations() {
   loading.value = true
   try {
     const data = await customerServiceApi.listConversations({
+      keyword: filters.keyword.trim() || undefined,
       status: filters.status || undefined,
       sourceType: filters.sourceType || undefined,
-      orderId: filters.orderId || undefined,
+      orderId: filters.orderId.trim() || undefined,
+      onlyRealChat: viewMode.value === 'real',
       page: pagination.page,
       pageSize: pagination.pageSize
     })
@@ -294,15 +436,62 @@ function search() {
 }
 
 function resetFilters() {
+  filters.keyword = ''
   filters.status = ''
   filters.sourceType = ''
   filters.orderId = ''
   search()
 }
 
+async function handleSyncNow() {
+  syncing.value = true
+  try {
+    const res = await customerServiceApi.syncMessages()
+    ElMessage.success(
+      `同步完成：新增 ${res.syncedMessages} 条消息，自动转人工 ${res.autoAssignedCount} 次`
+    )
+    await loadConversations()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '同步失败，请检查客服配置')
+  } finally {
+    syncing.value = false
+  }
+}
+
+async function handleExportAll() {
+  exporting.value = true
+  try {
+    await customerServiceApi.exportCsv({
+      onlyRealChat: viewMode.value === 'real'
+    })
+    ElMessage.success('聊天记录已开始下载')
+  } catch (error: any) {
+    ElMessage.error(error?.message || '导出失败')
+  } finally {
+    exporting.value = false
+  }
+}
+
+async function handleExportSingle(conversationId: string) {
+  exporting.value = true
+  try {
+    await customerServiceApi.exportCsv({
+      conversationId,
+      onlyRealChat: false
+    })
+    ElMessage.success('本段对话已开始下载')
+  } catch (error: any) {
+    ElMessage.error(error?.message || '导出失败')
+  } finally {
+    exporting.value = false
+  }
+}
+
 async function openDetail(id: string) {
   detailVisible.value = true
   detailLoading.value = true
+  selectedCustomerId.value = ''
+  customerOptions.value = []
   try {
     currentConversation.value = await customerServiceApi.getConversation(id)
   } catch (error: any) {
@@ -312,12 +501,39 @@ async function openDetail(id: string) {
   }
 }
 
-function goOrder(orderId: string) {
-  router.push(`/orders/${orderId}`)
+async function handleSearchCustomers(keyword: string) {
+  const trimmed = keyword.trim()
+  if (!trimmed) {
+    customerOptions.value = []
+    return
+  }
+  searchingCustomers.value = true
+  try {
+    customerOptions.value = await customerServiceApi.searchCustomers(trimmed)
+  } catch {
+    customerOptions.value = []
+  } finally {
+    searchingCustomers.value = false
+  }
 }
 
-function goRecipe(_productId: string) {
-  router.push('/recipe-designer')
+async function handleBindCustomer() {
+  if (!currentConversation.value || !selectedCustomerId.value) return
+  bindingCustomer.value = true
+  try {
+    const updated = await customerServiceApi.bindCustomer(
+      currentConversation.value.id,
+      selectedCustomerId.value
+    )
+    currentConversation.value = updated
+    selectedCustomerId.value = ''
+    ElMessage.success('已关联顾客，后续该访客会自动识别')
+    await loadConversations()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '关联顾客失败')
+  } finally {
+    bindingCustomer.value = false
+  }
 }
 
 async function updateStatus(
@@ -347,6 +563,35 @@ async function updateStatus(
   }
 }
 
+function resolveOrderLink(orderId: string): string {
+  if (orderId.startsWith('CR')) {
+    return `/custom-recipes/orders/${orderId}`
+  }
+  return `/orders/${orderId}`
+}
+
+function formatCustomerDisplayName(row: CustomerServiceConversation): string {
+  if (row.customerSummary?.nickname) return row.customerSummary.nickname
+  if (row.wechatProfile?.nickname) return row.wechatProfile.nickname
+  if (row.customerId) return `顾客 ${row.customerId.slice(0, 8)}`
+  return '微信访客'
+}
+
+function formatDogsText(dogs: CustomerServiceDogSummary[]): string {
+  return dogs
+    .map((dog) => (dog.breedName ? `${dog.name}(${dog.breedName})` : dog.name))
+    .join('、')
+}
+
+function formatSearchCustomerLabel(item: CustomerSearchOption): string {
+  const parts = [
+    item.nickname || '未命名顾客',
+    item.phone || '',
+    item.dogs?.length ? `狗：${item.dogs.map((d) => d.name).join('/')}` : ''
+  ].filter(Boolean)
+  return parts.join(' · ')
+}
+
 function latestMessage(row: CustomerServiceConversation): CustomerServiceMessage | null {
   return row.messages?.[0] || null
 }
@@ -356,6 +601,7 @@ function getSourceText(sourceType: string): string {
     ORDER: '订单咨询',
     PRODUCT: '商品咨询',
     AFTERSALE: '售后咨询',
+    REFUND: '退款咨询',
     GENERAL: '普通咨询'
   }
   return sourceMap[sourceType] || sourceType
@@ -363,7 +609,7 @@ function getSourceText(sourceType: string): string {
 
 function getSourceTagType(sourceType: string): 'success' | 'warning' | 'info' | 'danger' {
   if (sourceType === 'ORDER') return 'success'
-  if (sourceType === 'AFTERSALE') return 'warning'
+  if (sourceType === 'AFTERSALE' || sourceType === 'REFUND') return 'warning'
   if (sourceType === 'PRODUCT') return 'info'
   return 'info'
 }
@@ -425,6 +671,7 @@ function formatRawPayload(payload?: Record<string, unknown> | null): string {
 
   .header-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
   }
 
@@ -437,16 +684,24 @@ function formatRawPayload(payload?: Record<string, unknown> | null): string {
     margin-bottom: 16px;
   }
 
+  .view-mode-bar {
+    margin-bottom: 14px;
+  }
+
   .filter-form {
     margin-bottom: -18px;
   }
 
+  .keyword-input {
+    width: 240px;
+  }
+
   .filter-control {
-    width: 160px;
+    width: 140px;
   }
 
   .order-input {
-    width: 230px;
+    width: 200px;
   }
 
   .stack {
@@ -456,6 +711,18 @@ function formatRawPayload(payload?: Record<string, unknown> | null): string {
     line-height: 1.4;
   }
 
+  .customer-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .meta-inline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
   .primary-text {
     color: #1f2937;
     font-weight: 500;
@@ -463,6 +730,11 @@ function formatRawPayload(payload?: Record<string, unknown> | null): string {
 
   .muted-text {
     color: #667085;
+    font-size: 12px;
+  }
+
+  .dogs-text {
+    color: #1e3a2f;
     font-size: 12px;
   }
 
@@ -482,62 +754,157 @@ function formatRawPayload(payload?: Record<string, unknown> | null): string {
     padding-top: 16px;
   }
 
+  .drawer-body {
+    min-height: 200px;
+  }
+
   .detail-section {
     margin-bottom: 22px;
+  }
+
+  .section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
   }
 
   .detail-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-bottom: 12px;
   }
 
   .section-title {
-    margin-bottom: 10px;
     color: #1f2937;
     font-size: 15px;
     font-weight: 700;
   }
 
-  .message-list {
+  .dog-tags {
     display: flex;
-    flex-direction: column;
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
-  .message-item {
-    padding: 14px;
-    border: 1px solid #e5e7eb;
+  .bind-customer-box {
+    margin-top: 12px;
+    padding: 12px 14px;
+    border: 1px dashed #d1d5db;
     border-radius: 8px;
-    background: #fafafa;
+    background: #f9fafb;
   }
 
-  .message-head {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
+  .bind-label {
+    display: block;
     margin-bottom: 8px;
-    color: #667085;
+    color: #4b5563;
     font-size: 13px;
   }
 
-  .message-content {
-    color: #1f2937;
+  .bind-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .bind-select {
+    flex: 1;
+  }
+
+  .chat-stream {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 14px;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+    background: #f8fafc;
+    max-height: 58vh;
+    overflow-y: auto;
+  }
+
+  .chat-row {
+    display: flex;
+  }
+
+  .chat-row--inbound {
+    justify-content: flex-start;
+
+    .chat-bubble {
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      color: #1f2937;
+    }
+  }
+
+  .chat-row--outbound {
+    justify-content: flex-end;
+
+    .chat-meta {
+      justify-content: flex-end;
+    }
+
+    .chat-bubble {
+      background: #dcfce7;
+      border: 1px solid #bbf7d0;
+      color: #14532d;
+    }
+  }
+
+  .chat-row--system {
+    justify-content: center;
+  }
+
+  .chat-system-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: #e5e7eb;
+    color: #4b5563;
+    font-size: 12px;
+  }
+
+  .chat-system-time {
+    color: #6b7280;
+    font-size: 11px;
+  }
+
+  .chat-bubble-wrap {
+    max-width: 82%;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .chat-meta {
+    display: flex;
+    gap: 8px;
+    font-size: 12px;
+    color: #6b7280;
+  }
+
+  .chat-bubble {
+    padding: 10px 14px;
+    border-radius: 10px;
     line-height: 1.6;
     white-space: pre-wrap;
+    word-break: break-word;
   }
 
   .raw-payload {
-    max-height: 220px;
-    margin: 10px 0 0;
-    padding: 10px;
+    max-height: 180px;
+    margin: 6px 0 0;
+    padding: 8px;
     overflow: auto;
     border-radius: 6px;
     background: #111827;
     color: #d1d5db;
-    font-size: 12px;
-    line-height: 1.5;
+    font-size: 11px;
+    line-height: 1.45;
   }
 }
 </style>

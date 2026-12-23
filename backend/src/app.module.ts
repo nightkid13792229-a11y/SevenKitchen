@@ -405,6 +405,7 @@ import {
 } from './interfaces/controllers/customer-service.controller';
 import { StaffCustomerServiceController } from './interfaces/controllers/staff-customer-service.controller';
 import { CustomerServiceService } from './application/customer-service/customer-service.service';
+import { WecomKfClient } from './application/customer-service/wecom-kf.client';
 import {
   AdminWechatRefundController,
   WechatPayController,
@@ -1161,6 +1162,7 @@ validatePrismaConfig();
       useClass: PrismaFediafTargetProvider,
     },
     PlatformConfigService,
+    WecomKfClient,
     CustomerServiceService,
     WechatPaymentService,
   ],

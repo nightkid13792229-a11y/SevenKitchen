@@ -66,6 +66,10 @@ export interface CustomerServiceConfigResponse {
   autoAssignEnabled: boolean;
   sameCustomerPriority: boolean;
   serviceTimeoutMinutes: number;
+  defaultServicerUserId: string | null;
+  lastSyncedAt: Date | null;
+  lastSyncError: string | null;
+  syncCursorConfigured: boolean;
   customerServiceSecretConfigured: boolean;
   tokenConfigured: boolean;
   encodingAesKeyConfigured: boolean;
@@ -103,6 +107,7 @@ export interface UpdateCustomerServiceConfigInput {
   autoAssignEnabled?: boolean;
   sameCustomerPriority?: boolean;
   serviceTimeoutMinutes?: number;
+  defaultServicerUserId?: string | null;
 }
 
 @Injectable()
@@ -284,6 +289,11 @@ export class PlatformConfigService {
       'serviceTimeoutMinutes',
       input.serviceTimeoutMinutes,
     );
+    this.assignIfDefined(
+      data,
+      'defaultServicerUserId',
+      this.normalizeNullable(input.defaultServicerUserId),
+    );
 
     const config = await this.prisma.customerServiceConfig.upsert({
       where: { id: 'singleton' },
@@ -371,6 +381,10 @@ export class PlatformConfigService {
       autoAssignEnabled: config.autoAssignEnabled,
       sameCustomerPriority: config.sameCustomerPriority,
       serviceTimeoutMinutes: config.serviceTimeoutMinutes,
+      defaultServicerUserId: config.defaultServicerUserId ?? null,
+      lastSyncedAt: config.lastSyncedAt ?? null,
+      lastSyncError: config.lastSyncError ?? null,
+      syncCursorConfigured: Boolean(config.syncCursor),
       customerServiceSecretConfigured: Boolean(config.customerServiceSecret),
       tokenConfigured: Boolean(config.token),
       encodingAesKeyConfigured: Boolean(config.encodingAesKey),

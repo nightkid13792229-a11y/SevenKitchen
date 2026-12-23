@@ -65,6 +65,10 @@ export interface CustomerServiceConfig {
   autoAssignEnabled: boolean;
   sameCustomerPriority: boolean;
   serviceTimeoutMinutes: number;
+  defaultServicerUserId: string | null;
+  lastSyncedAt: string | null;
+  lastSyncError: string | null;
+  syncCursorConfigured: boolean;
   customerServiceSecretConfigured: boolean;
   tokenConfigured: boolean;
   encodingAesKeyConfigured: boolean;
@@ -102,6 +106,7 @@ export interface CustomerServiceConfigUpdate {
   autoAssignEnabled?: boolean;
   sameCustomerPriority?: boolean;
   serviceTimeoutMinutes?: number;
+  defaultServicerUserId?: string | null;
 }
 
 export const platformConfigApi = {

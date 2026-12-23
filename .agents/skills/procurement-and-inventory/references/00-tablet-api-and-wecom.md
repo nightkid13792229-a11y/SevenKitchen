@@ -10,7 +10,7 @@
 - `venv/bin/python`：**唯一含 `uiautomator2` 的 Python 环境**（系统 `python3` 没有 `uiautomator2`，操控平板必须调用 `/Users/zhaochen/.sevenkitchen-auto-buy/venv/bin/python`）。
 - `config.json`（权限 `0600`）：保存 `sevenkitchen`（后台地址与管理端账号）、`wecom`（采购助手配置）、`tablet`（设备号、锁屏码、切回应用）。**只读使用，严禁写入仓库或打印到终端/对话。**
 - `memory.json`：AI 自行沉淀每次实测的免运门槛、早间补货规律、优质单品、常复购店铺与踩坑观察（作为参考而非死规则）。
-- `pad_ctl.py`：平板基础控制脚本（内置拟人化随机停顿、自然划屏、登录/验证页熔断与阿里系 15 分钟操作频控保护，所有平板点击/划屏/输入统一优先调用其 `safe_tap` / `safe_swipe` / `safe_back` / `safe_text`）；`patrol_logs/`：每日巡检与双周安全库存复盘留档目录。
+- `pad_ctl.py`：平板基础控制脚本（与发货助手共用；内置锁屏检测与 `ensure_unlocked()` / `pad_ctl.py unlock` 单次安全自动解锁、拟人化随机停顿、自然划屏、登录/验证页熔断与阿里系 15 分钟操作频控保护；`conn()` 默认自动亮屏并解锁，所有平板点击/划屏/输入统一优先调用其 `safe_tap` / `safe_swipe` / `safe_back` / `safe_text`）；`patrol_logs/`：每日巡检与双周安全库存复盘留档目录。
 
 ### 设备与常用 App 包名
 

@@ -100,6 +100,16 @@
 | 食材标准原料建档 | `POST /admin/ingredient-creation/foods/*`（或管理后台原料建档页） | 全新标准食材/包材走官方创建校验落库 |
 | 补剂批量替换 | `GET/POST /admin/ingredients/:id/batch-replace/*` | 切换新主力补剂时先预览受影响食谱再执行 |
 
+### 3.5 财务记账、固定费用与支出类别（仅 ADMIN）
+
+| 用途 | 接口 | 要点 |
+| :--- | :--- | :--- |
+| 财务首页 / 月报汇总 | `GET /admin/finance/dashboard?month=YYYY-MM` | 核对收支总额、按类别支出分布与调整前后一致性 |
+| 收支明细查询 | `GET /admin/finance/entries?month=YYYY-MM&direction=EXPENSE&pageSize=100` | 查手工条目、报销、固定费用与采购支出明细（含 `sourceId`） |
+| 记一笔 / 改一笔 / 作废 | `POST /admin/finance/manual-entries`、`PATCH /admin/finance/manual-entries/:id`、`POST /admin/finance/manual-entries/:id/void` | 记一次性非原料支出（设备、厨具、水电、宽带、单次软件会员等）；账户取 `MERCHANT` / `PERSONAL_WECHAT` / `PERSONAL_ALIPAY` / `PERSONAL_BANK` / `CASH` |
+| 支出类别字典与治理 | `GET /admin/finance/categories?includeInactive=true`、`POST /admin/finance/categories`、`PATCH /admin/finance/categories/:id`、`POST /admin/finance/categories/:id/merge`、`POST /admin/finance/categories/:id/deactivate` | 系统类别仅可改名；清理重叠类别优先用 `merge`（历史记录迁移且报销映射自动跟随目标类别） |
+| 固定费用模板与账单 | `GET/POST /admin/finance/templates`、`PATCH /admin/finance/templates/:id`、`POST /admin/finance/templates/:id/deactivate`、`GET /admin/finance/bills?month=YYYY-MM`、`POST /admin/finance/bills/:id/pay` | 周期性费用（房租、工资、年付软件/服务器等）按服务期月数均摊；改模板只影响后续新生成账单 |
+
 ---
 
 ## 4. 「七号厨房采购助手」微信双向通道

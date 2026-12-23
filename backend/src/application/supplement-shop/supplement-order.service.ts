@@ -83,7 +83,7 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const DEFAULT_STORAGE_CONDITION = '避光、密封、阴凉干燥处保存';
 
 /** 标签上的合规声明 */
-const LABEL_DISCLAIMER = '分装小样，非直接食用，请按食谱用量添加';
+const LABEL_DISCLAIMER = '分装小样，非直接食用，按本批需用添加';
 
 /** 袋内含食品级硅胶干燥剂时的提示 */
 const LABEL_DESICCANT_NOTICE = '内含干燥剂，请勿食用';
@@ -2601,6 +2601,8 @@ export class SupplementOrderService {
           items: {
             create: original.items.map((item) => ({
               ingredientId: item.ingredientId,
+              recipeItemId: item.recipeItemId,
+              sourceIngredientId: item.sourceIngredientId,
               name: item.name,
               brand: item.brand,
               productModel: item.productModel,
@@ -2729,6 +2731,8 @@ export class SupplementOrderService {
           items: {
             create: original.items.map((item) => ({
               ingredientId: item.ingredientId,
+              recipeItemId: item.recipeItemId,
+              sourceIngredientId: item.sourceIngredientId,
               name: item.name,
               brand: item.brand,
               productModel: item.productModel,

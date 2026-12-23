@@ -761,7 +761,11 @@ export class PrintCanvasBuilder {
     this.currentY += 8
     const noticeX = this.pagePadding
     const noticeWidth = this.canvasWidth - this.pagePadding * 2
-    const noticeHeight = 58
+    const fontSize = this.FONT_SIZES.SMALL
+    const lineHeight = 20
+    const maxUnits = Math.max(10, (noticeWidth - 28) / fontSize)
+    const lines = this.wrapTableCellText(text, maxUnits).slice(0, 3)
+    const noticeHeight = Math.max(54, lines.length * lineHeight + 24)
 
     this.ctx.setFillStyle('#fff8e8')
     this.ctx.fillRect(noticeX, this.currentY, noticeWidth, noticeHeight)
@@ -770,8 +774,11 @@ export class PrintCanvasBuilder {
 
     this.ctx.setTextAlign('left')
     this.ctx.setFillStyle('#7b5b1f')
-    this.ctx.setFontSize(this.FONT_SIZES.SMALL)
-    this.fillWrappedText(text, noticeX + 14, this.currentY + 24, noticeWidth - 28, 18, 2)
+    this.ctx.setFontSize(fontSize)
+    const startY = this.currentY + (noticeHeight - lines.length * lineHeight) / 2 + fontSize * 0.85
+    lines.forEach((line, index) => {
+      this.ctx.fillText(line, noticeX + 14, startY + index * lineHeight)
+    })
 
     this.currentY += noticeHeight + 12
   }

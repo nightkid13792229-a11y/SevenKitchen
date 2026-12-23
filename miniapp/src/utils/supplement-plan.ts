@@ -161,11 +161,15 @@ function extractVitaminSuffix(label: string): string | null {
   return match ? match[1].toUpperCase() : null
 }
 
-function formatTargetNumber(raw: number): string {
+export function formatSupplementTargetNumber(raw: number): string {
   if (!Number.isFinite(raw)) return String(raw ?? '')
   if (raw >= 10) return String(Math.round(raw))
-  const rounded = Math.round(raw * 10) / 10
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+  if (raw >= 1) {
+    const rounded = Math.round(raw * 10) / 10
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+  }
+  const rounded2 = Math.round(raw * 100) / 100
+  return String(rounded2)
 }
 
 /**
@@ -261,7 +265,7 @@ export function formatSupplementTargetsForPrint(
     const compact = valid.map((target) => {
       const rawLabel = String(target.label ?? '').trim()
       const shortLabel = extractVitaminBCode(rawLabel) || rawLabel
-      const val = formatTargetNumber(Number(target.targetValuePerKg))
+      const val = formatSupplementTargetNumber(Number(target.targetValuePerKg))
       const unit = String(target.unit ?? '').trim()
       return `${shortLabel}：${val}${unit}`
     })
@@ -277,7 +281,7 @@ export function formatSupplementTargetsForPrint(
   return valid
     .map((target) => {
       const label = String(target.label ?? '').trim()
-      const val = formatTargetNumber(Number(target.targetValuePerKg))
+      const val = formatSupplementTargetNumber(Number(target.targetValuePerKg))
       const unit = String(target.unit ?? '').trim()
       return `${label}：${val}${unit}`
     })

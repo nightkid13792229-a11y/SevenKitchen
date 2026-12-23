@@ -132,13 +132,17 @@ export function buildSupplementLabelLines(
 
   // 2. 核心视觉区：补剂品名（最大加粗，一眼辨识）
   const productName = (label.productName ?? '').trim() || '补剂';
+  const hasUsageBox = Boolean((label.actualUsageText ?? '').trim());
+  /** 超长品名（易折成 2 行）叠加需用框时启用紧凑行距，确保底部干燥剂安全警示不被裁切 */
+  const compact = hasUsageBox && productName.length >= 10;
+
   lines.push({
     kind: 'text',
     text: productName,
     fontSizeMm: productName.length >= 7 ? 3.0 : FONT_SIZE_MM.productName,
     bold: true,
     align: 'left',
-    advanceMm: 4.3,
+    advanceMm: compact ? 3.9 : 4.3,
     maxLines: 2,
   });
 
@@ -159,7 +163,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: FONT_SIZE_MM.amountBadge,
     bold: true,
     align: 'left',
-    advanceMm: 5.0,
+    advanceMm: compact ? 4.5 : 5.0,
     maxLines: 1,
   });
 
@@ -174,7 +178,7 @@ export function buildSupplementLabelLines(
       fontSizeMm: FONT_SIZE_MM.usageTitle,
       bold: true,
       align: 'left',
-      advanceMm: 1.3,
+      advanceMm: compact ? 1.0 : 1.3,
       maxLines: 1,
     });
   }
@@ -188,7 +192,7 @@ export function buildSupplementLabelLines(
       fontSizeMm: FONT_SIZE_MM.source,
       bold: false,
       align: 'left',
-      advanceMm: 2.8,
+      advanceMm: compact ? 2.5 : 2.8,
       maxLines: 2,
     });
   }
@@ -200,7 +204,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: 0,
     bold: false,
     align: 'left',
-    advanceMm: 1.5,
+    advanceMm: compact ? 1.2 : 1.5,
     divider: true,
     dashed: true,
   });
@@ -213,7 +217,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: FONT_SIZE_MM.expiry,
     bold: true,
     align: 'left',
-    advanceMm: 3.6,
+    advanceMm: compact ? 3.2 : 3.6,
     maxLines: 1,
   });
 
@@ -224,7 +228,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: FONT_SIZE_MM.packedDate,
     bold: false,
     align: 'left',
-    advanceMm: 3.1,
+    advanceMm: compact ? 2.7 : 3.1,
     maxLines: 1,
   });
 
@@ -237,7 +241,7 @@ export function buildSupplementLabelLines(
       fontSizeMm: FONT_SIZE_MM.info,
       bold: false,
       align: 'left',
-      advanceMm: 2.8,
+      advanceMm: compact ? 2.4 : 2.8,
       maxLines: 2,
     });
   }
@@ -249,7 +253,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: FONT_SIZE_MM.info,
     bold: false,
     align: 'left',
-    advanceMm: 2.8,
+    advanceMm: compact ? 2.4 : 2.8,
     maxLines: 1,
   });
 
@@ -262,7 +266,7 @@ export function buildSupplementLabelLines(
       fontSizeMm: FONT_SIZE_MM.info,
       bold: false,
       align: 'left',
-      advanceMm: 2.8,
+      advanceMm: compact ? 2.4 : 2.8,
       maxLines: 2,
     });
   }
@@ -274,7 +278,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: 0,
     bold: false,
     align: 'left',
-    advanceMm: 1.5,
+    advanceMm: compact ? 1.2 : 1.5,
     divider: true,
   });
 
@@ -287,7 +291,7 @@ export function buildSupplementLabelLines(
       fontSizeMm: FONT_SIZE_MM.disclaimer,
       bold: false,
       align: 'left',
-      advanceMm: 2.5,
+      advanceMm: compact ? 2.3 : 2.5,
       maxLines: 2,
     });
   }

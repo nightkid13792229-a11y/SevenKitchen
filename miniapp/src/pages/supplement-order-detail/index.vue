@@ -251,11 +251,12 @@ function itemActualUsageText(item: any): string {
   const req = Number(item?.requestedAmount)
   if (!Number.isFinite(req) || req <= 0) return ''
   const unit = item?.unit || ''
+  const prefix = Number(item?.bags) > 1 ? '每袋需用' : '本批需用'
   if (itemHasExtraPack(item)) {
     const extra = Number((Number(item.packedAmount) - req).toFixed(2))
-    return `本批需用：${formatAmount(req)}${unit}（袋内含 ${formatAmount(extra)}${unit} 整装余量）`
+    return `${prefix}：${formatAmount(req)}${unit}（袋内含 ${formatAmount(extra)}${unit} 整装余量）`
   }
-  return `本批需用：${formatAmount(req)}${unit}（整袋加入）`
+  return `${prefix}：${formatAmount(req)}${unit}（整袋加入）`
 }
 function formatTime(value: string) {
   return value ? value.replace('T', ' ').slice(0, 16) : '—'

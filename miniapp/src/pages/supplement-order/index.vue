@@ -662,7 +662,7 @@ function lineShippingNote(line: any): string {
   return `分装寄送：${selected.name}${spec ? ` ${spec}` : ''}`
 }
 
-/** 右侧实需量副行提示：多发了取整余量时标出实需量，完全相等时标「整袋加入」 */
+/** 右侧实需量副行提示：多发了取整余量时标出实需量，多袋时明确「每袋实需」，完全相等时标「整袋加入」 */
 function lineNeededHint(line: QuoteLineState): string {
   const needed = Number(line.amount)
   const packed = Number(line.packedAmount)
@@ -670,7 +670,8 @@ function lineNeededHint(line: QuoteLineState): string {
     return ''
   }
   if (packed - needed > 0.001) {
-    return `实需 ${formatAmount(needed)}${line.unit || ''}`
+    const prefix = portionMultiplier.value > 1 ? '每袋实需' : '实需'
+    return `${prefix} ${formatAmount(needed)}${line.unit || ''}`
   }
   return '整袋加入'
 }
@@ -827,7 +828,8 @@ async function applyPlan() {
       saveSupplementPurchaseDraft(draft.value)
     }
     if (res.data) sheet.value = res.data
-    await retry()
+    // 切换备餐天数/分装后，报价与参考款计划同步刷新，避免换款对照里的参考款用量停留在旧天数
+    await Promise.all([retry(), loadRepackOptions()])
   } catch (error) {
     uni.showToast({
       title: error instanceof Error && error.message ? error.message : '分装没更新成功',

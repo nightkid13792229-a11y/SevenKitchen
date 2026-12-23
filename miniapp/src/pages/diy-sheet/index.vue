@@ -695,6 +695,7 @@ import {
 import {
   buildSupplementPlanRows,
   buildSupplementPurchaseLines,
+  formatSupplementTargetNumber,
   formatSupplementTargetsForPrint,
   selectionsFromSaved,
   type SupplementPlanResponse
@@ -2503,12 +2504,7 @@ function showNutritionInfoModal(item: any) {
   const targetItems = rawTargets
     .filter((target: any) => target?.label && Number(target?.targetValuePerKg) > 0)
     .map((target: any) => {
-      const raw = Number(target.targetValuePerKg)
-      const val = raw >= 10
-        ? String(Math.round(raw))
-        : Number.isInteger(Math.round(raw * 10) / 10)
-          ? String(Math.round(raw * 10) / 10)
-          : (Math.round(raw * 10) / 10).toFixed(1)
+      const val = formatSupplementTargetNumber(Number(target.targetValuePerKg))
       return {
         label: String(target.label).trim(),
         valueText: `每公斤添加 ${val}${target.unit || ''}`

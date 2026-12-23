@@ -3,6 +3,7 @@ import {
   buildSupplementPlanRows,
   buildSupplementPurchaseLines,
   formatSupplementNutrientDisplay,
+  formatSupplementTargetNumber,
   formatSupplementTargetsForPrint,
 } from './supplement-plan'
 
@@ -257,5 +258,11 @@ describe('复合营养补剂统一归纳与长图排版（2026-12-23）', () => 
         { label: '维生素 B12', unit: 'μg', targetValuePerKg: 9.11 },
       ]),
     ).toBe('B1：3mg  B2：3mg\nB3：15mg  B6：3mg\nB9：329μg  B12：9.1μg')
+
+    // 小于 1 的微量目标（如铜 0.18mg）保留最多 2 位小数，不丢失精度
+    expect(formatSupplementTargetNumber(0.18)).toBe('0.18')
+    expect(formatSupplementTargetNumber(0.5)).toBe('0.5')
+    expect(formatSupplementTargetNumber(3.04)).toBe('3')
+    expect(formatSupplementTargetNumber(18.2)).toBe('18')
   })
 })

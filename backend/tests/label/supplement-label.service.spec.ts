@@ -11,7 +11,7 @@ const MM_TO_PX = DPI / 25.4;
 const mmToPx = (mm: number): number => Math.round(mm * MM_TO_PX);
 
 const REAL_DISCLAIMER =
-  '分装小样，非直接食用，请按食谱用量添加；内含干燥剂，请勿食用';
+  '分装小样，非直接食用，按本批需用添加；内含干燥剂，请勿食用';
 
 function createLabel(
   overrides: Partial<SupplementLabel> = {},
@@ -252,7 +252,7 @@ describe('补剂分装标签 · 图片渲染（2026-12-19 改版）', () => {
         sourceProduct: 'Jarrow Formulas · B-Right Optimized B-Complex 100 veggie capsules 超长规格说明',
         recipeSpecText: '定制老年低脂护肾牛肉三文鱼均衡鲜食 · 120g×10袋+80g×4袋(共1520g)',
         disclaimer:
-          '分装小样，非直接食用，请按食谱用量添加；内含干燥剂，请勿食用；请放在儿童与宠物接触不到的地方',
+          '分装小样，非直接食用，按本批需用添加；内含干燥剂，请勿食用',
       }),
       'SO202612180012',
       '赛文的食堂',

@@ -517,4 +517,26 @@ JCAPI.getPrintSpeedQualityWay = function (callback) {
 JCAPI.getPageInfos = function (callback) {
   manager.getPageInfos(callback);
 };
+JCAPI.getDebugDiagnostics = function () {
+  var p = manager && manager.printer;
+  var infos = (manager && manager.printerInfos) || {};
+  return {
+    platform: (manager && manager.platform) || '',
+    agreement: manager ? manager.agreement : null,
+    protoVer: manager ? manager.protoVer : null,
+    cutByteSize: manager ? manager.cutByteSize : null,
+    maxCacheRows: manager ? manager.maxCacheRows : null,
+    maxOnceSendRows: manager ? manager.maxOnceSendRows : null,
+    zipMode: (infos[0x22] || 0) > 0 ? 'totalZip' : (infos[0x1e] || 0) > 0 ? 'rowZip' : 'raw',
+    printerClass: (p && p.constructor && p.constructor.name) || '',
+    deviceId: (manager && manager.ble && manager.ble.bleDevice && manager.ble.bleDevice.deviceId) || '',
+  };
+};
+JCAPI.capCutByteSize = function (maxBytes) {
+  if (!manager || !maxBytes || maxBytes < 20) return;
+  var current = Number(manager.cutByteSize || 0);
+  if (current <= 0 || current > maxBytes) {
+    manager.cutByteSize = Math.floor(maxBytes);
+  }
+};
 export default JCAPI;

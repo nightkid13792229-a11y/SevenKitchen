@@ -17,9 +17,23 @@
 
 export const JC_BUILD_PLATFORM_UNI = 'Uni环境编译';
 
+export interface JcSdkDebugDiagnostics {
+  platform?: string;
+  agreement?: number | null;
+  protoVer?: number | null;
+  cutByteSize?: number | null;
+  maxCacheRows?: number | null;
+  maxOnceSendRows?: number | null;
+  zipMode?: string;
+  printerClass?: string;
+  deviceId?: string;
+}
+
 export interface JcApiLike {
   getConnName?: () => { name?: string } | null | undefined;
   getMultiple?: () => number;
+  getDebugDiagnostics?: () => JcSdkDebugDiagnostics;
+  capCutByteSize?: (maxBytes: number) => void;
   startJob: (
     gapType: number,
     darkness: number,
@@ -281,6 +295,124 @@ async function renderImageToPixelData(
   throw new Error(`画布读取图片失败：${lastError}`);
 }
 
+async function syncAndroidBleMtuAndCapChunk(
+  jcApi: JcApiLike,
+  logPrefix: string,
+): Promise<{ negotiatedMtu: number | null; safeCutByteSize: number | null }> {
+  const diag = jcApi.getDebugDiagnostics?.();
+  if (!diag || diag.platform !== 'android' || !diag.deviceId) {
+    return { negotiatedMtu: null, safeCutByteSize: null };
+  }
+  const wxRuntime = typeof wx !== 'undefined' ? (wx as any) : null;
+  if (!wxRuntime) {
+    return { negotiatedMtu: null, safeCutByteSize: null };
+  }
+
+  // 在服务与特征值均已就绪后重新协商一次 MTU（避开连接瞬间与 getBLEDeviceServices 的竞态失败）
+  if (typeof wxRuntime.setBLEMTU === 'function') {
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (!done) {
+          done = true;
+          resolve();
+        }
+      }, 1500);
+      try {
+        wxRuntime.setBLEMTU({
+          deviceId: diag.deviceId,
+          mtu: 240,
+          complete: () => {
+            if (!done) {
+              done = true;
+              clearTimeout(timer);
+              resolve();
+            }
+          },
+        });
+      } catch {
+        clearTimeout(timer);
+        if (!done) {
+          done = true;
+          resolve();
+        }
+      }
+    });
+  }
+
+  let negotiatedMtu: number | null = null;
+  if (typeof wxRuntime.getBLEMTU === 'function') {
+    negotiatedMtu = await new Promise<number | null>((resolve) => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (!done) {
+          done = true;
+          resolve(null);
+        }
+      }, 1500);
+      try {
+        wxRuntime.getBLEMTU({
+          deviceId: diag.deviceId,
+          success: (res: any) => {
+            if (!done) {
+              done = true;
+              clearTimeout(timer);
+              const mtu = Number(res?.mtu);
+              resolve(Number.isFinite(mtu) && mtu >= 23 ? Math.floor(mtu) : null);
+            }
+          },
+          fail: () => {
+            if (!done) {
+              done = true;
+              clearTimeout(timer);
+              resolve(null);
+            }
+          },
+        });
+      } catch {
+        clearTimeout(timer);
+        if (!done) {
+          done = true;
+          resolve(null);
+        }
+      }
+    });
+  }
+
+  // ATT 载荷上限 = MTU - 3；若拿不到真实 MTU 或停留在默认 23，回退到 20 字节避免丢包截断导致 0x06 数据错误
+  const safeCutByteSize =
+    negotiatedMtu !== null
+      ? Math.max(20, Math.min(220, negotiatedMtu - 3))
+      : 20;
+
+  jcApi.capCutByteSize?.(safeCutByteSize);
+  console.log(
+    `${logPrefix} Android BLE MTU 校验: negotiated=${negotiatedMtu ?? 'unknown'}, capCutByteSize=${safeCutByteSize}`,
+  );
+  return { negotiatedMtu, safeCutByteSize };
+}
+
+function buildCompactDiagTag(
+  jcApi: JcApiLike,
+  negotiatedMtu: number | null,
+  widthPx: number,
+  heightPx: number,
+): string {
+  const diag = jcApi.getDebugDiagnostics?.();
+  if (!diag) return `${widthPx}x${heightPx}`;
+  const cls = (diag.printerClass || 'unknown').replace(/Printer$/, '');
+  const parts = [
+    cls,
+    `a${diag.agreement ?? '?'}`,
+    `v${diag.protoVer ?? '?'}`,
+    `mtu${negotiatedMtu ?? '?'}`,
+    `pkt${diag.cutByteSize ?? '?'}`,
+    diag.zipMode || 'raw',
+    `${widthPx}x${heightPx}`,
+  ];
+  return parts.join('/');
+}
+
 export async function printImageWithJCSDK(
   params: PrintImageWithJCSDKParams,
 ): Promise<void> {
@@ -301,8 +433,6 @@ export async function printImageWithJCSDK(
   } = params;
 
   const targetCount = Math.max(1, Math.floor(Number(params.count) || 1));
-  const printTimeoutMs =
-    params.printTimeoutMs ?? Math.max(20000, targetCount * 8000);
 
   const conn = typeof jcApi.getConnName === 'function' ? jcApi.getConnName() : null;
   if (typeof jcApi.getConnName === 'function' && !conn?.name) {
@@ -346,6 +476,17 @@ export async function printImageWithJCSDK(
       component,
       logPrefix,
     );
+
+    // 步骤 1.5：安卓真机协商并读取实际 BLE MTU，将单包上限钳制在 MTU-3 以内防止截断报 0x06 数据错误
+    const { negotiatedMtu, safeCutByteSize } = await syncAndroidBleMtuAndCapChunk(
+      jcApi,
+      logPrefix,
+    );
+    const printTimeoutMs =
+      params.printTimeoutMs ??
+      (safeCutByteSize !== null && safeCutByteSize <= 40
+        ? Math.max(35000, targetCount * 20000)
+        : Math.max(20000, targetCount * 8000));
 
     // 步骤 2：绑定真实打印机错误 & 出纸张数回执，再发打印任务
     await new Promise<void>((resolve, reject) => {
@@ -398,8 +539,14 @@ export async function printImageWithJCSDK(
 
       jcApi.didReadPrintErrorInfo?.((sdkErr: any) => {
         const msg = formatJcSdkError(sdkErr);
-        console.error(`${logPrefix} 打印机回报异常:`, sdkErr);
-        failOnce(new Error(`打印机报错：${msg}`));
+        const diagTag = buildCompactDiagTag(
+          jcApi,
+          negotiatedMtu,
+          imageData.width,
+          imageData.height,
+        );
+        console.error(`${logPrefix} 打印机回报异常 (${diagTag}):`, sdkErr);
+        failOnce(new Error(`打印机报错：${msg}（${diagTag}）`));
       });
 
       jcApi.didReadPrintCountInfo?.((info: { count?: number }) => {

@@ -252,4 +252,61 @@ describe('jcing-print-image unified printing engine', () => {
       }),
     ).rejects.toThrow('打印机未连接');
   });
+
+  it('caps cutByteSize to negotiated Android BLE MTU - 3 before sending image packets', async () => {
+    let countCb: ((info: { count?: number }) => void) | null = null;
+    const pixels = makeValidLabelPixels(320, 480);
+    canvasGetImageData.mockImplementation(({ success }: any) => {
+      success?.({ width: 320, height: 480, data: pixels });
+    });
+
+    const setBLEMTU = vi.fn(({ complete }: any) => complete?.());
+    const getBLEMTU = vi.fn(({ success }: any) => success?.({ mtu: 23 }));
+    (globalThis as any).wx = {
+      env: { USER_DATA_PATH: '/usr' },
+      setBLEMTU,
+      getBLEMTU,
+    };
+
+    const capCutByteSize = vi.fn();
+    const jcApi: JcApiLike = {
+      getConnName: () => ({ name: 'B3S_P-IC05070774' }),
+      getMultiple: () => 8,
+      getDebugDiagnostics: () => ({
+        platform: 'android',
+        agreement: 3,
+        protoVer: 0x200,
+        cutByteSize: 220,
+        zipMode: 'raw',
+        printerClass: 'QB3SPPrinter',
+        deviceId: 'AA:BB:CC:DD:EE:FF',
+      }),
+      capCutByteSize,
+      didReadPrintCountInfo: (cb) => {
+        countCb = cb;
+      },
+      didReadPrintErrorInfo: vi.fn(),
+      startJob: (_gap, _dark, _count, cb) => {
+        cb();
+        setTimeout(() => countCb?.({ count: 1 }), 20);
+      },
+      printImageData: vi.fn(),
+    };
+
+    const promise = printImageWithJCSDK({
+      jcApi,
+      imageBase64: 'AAAA',
+      count: 1,
+      widthMm: 40,
+      heightMm: 60,
+      canvasId: 'stocktakeLabelCanvas',
+      finishSettleMs: 50,
+    });
+
+    await vi.advanceTimersByTimeAsync(500);
+    await promise;
+    expect(setBLEMTU).toHaveBeenCalledTimes(1);
+    expect(getBLEMTU).toHaveBeenCalledTimes(1);
+    expect(capCutByteSize).toHaveBeenCalledWith(20);
+  });
 });

@@ -299,6 +299,12 @@ export interface SupplementLabel {
   recipeSpecText?: string;
   /** 标签「用法」：本制作单实际需用量（与分装取整量区分，避免误导为每日用量） */
   usageText: string;
+  /** 热敏标签显著提示：本批实际需用文案（如「本批需用：1.5粒」或「本批需用：4.6g（整袋加入）」） */
+  actualUsageText?: string;
+  /** 热敏标签显著提示副行：存在取整余量时的说明（如「含0.5粒整装余量，请按需用添加」） */
+  actualUsageHint?: string;
+  /** 是否与食谱参考款不同（自动换款或管理员调品时为 true） */
+  isSubstituted?: boolean;
   /** 标签「分装者」：第一版用品牌名，后续可接操作人 */
   packerName: string;
   disclaimer: string;
@@ -2310,6 +2316,29 @@ export class SupplementOrderService {
       labels: order.items.flatMap((item) => {
         const bagTotal = Math.max(1, item.bags ?? 1);
         const expiryDate = this.toDateText(item.packedExpiryDate);
+        const requestedNum = Number(item.requestedAmount);
+        const packedNum = Number(item.packedAmount);
+        const extraNum =
+          Number.isFinite(requestedNum) && Number.isFinite(packedNum)
+            ? Number((packedNum - requestedNum).toFixed(2))
+            : 0;
+        const hasExtra =
+          Number.isFinite(requestedNum) && requestedNum > 0 && extraNum > 0.001;
+        const isSubstituted = Boolean(
+          (item.sourceIngredientId &&
+            item.sourceIngredientId !== item.ingredientId) ||
+            (item as any).adjustedAt ||
+            (item as any).originalItem,
+        );
+        const actualUsageText =
+          Number.isFinite(requestedNum) && requestedNum > 0
+            ? hasExtra
+              ? `本批需用：${formatAmount(requestedNum)}${item.unit}`
+              : `本批需用：${formatAmount(requestedNum)}${item.unit}（整袋加入）`
+            : undefined;
+        const actualUsageHint = hasExtra
+          ? `含${formatAmount(extraNum)}${item.unit}整装余量，请按需用添加`
+          : '';
         const shared = {
           itemId: item.id,
           productName: item.name,
@@ -2328,10 +2357,12 @@ export class SupplementOrderService {
           sourceExpiryDate: this.toDateText(item.sourceExpiryDate),
           recipeSpecText,
           adjusted: Boolean((item as any).adjustedAt),
-          usageText:
-            Number(item.packedAmount) - Number(item.requestedAmount) > 0.001
-              ? `本批需用 ${formatAmount(item.requestedAmount)}${item.unit}（袋内含取整余量）`
-              : `本批需用 ${formatAmount(item.requestedAmount)}${item.unit}（整袋加入）`,
+          isSubstituted,
+          actualUsageText,
+          actualUsageHint,
+          usageText: hasExtra
+            ? `本批需用 ${formatAmount(requestedNum)}${item.unit}（袋内含取整余量）`
+            : `本批需用 ${formatAmount(requestedNum)}${item.unit}（整袋加入）`,
           packerName,
           disclaimer: config.labelIncludeDesiccantNotice
             ? `${LABEL_DISCLAIMER}；${LABEL_DESICCANT_NOTICE}`

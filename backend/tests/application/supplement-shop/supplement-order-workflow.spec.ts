@@ -497,7 +497,15 @@ describe('补剂订单 · 分装发货售后', () => {
       expect(result.labels[0].usageText).toBe(
         '本批需用 1.5粒（袋内含取整余量）',
       );
+      expect(result.labels[0].actualUsageText).toBe('本批需用：1.5粒');
+      expect(result.labels[0].actualUsageHint).toBe(
+        '含0.5粒整装余量，请按需用添加',
+      );
       expect(result.labels[1].usageText).toBe('本批需用 4.6g（整袋加入）');
+      expect(result.labels[1].actualUsageText).toBe(
+        '本批需用：4.6g（整袋加入）',
+      );
+      expect(result.labels[1].actualUsageHint).toBe('');
     });
 
     it('加量后按袋展开：买 3 份就出 3 张，并带「第几袋 / 共几袋」', async () => {

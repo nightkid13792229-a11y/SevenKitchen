@@ -105,6 +105,7 @@ export interface SupplementOrderItemOriginal {
 export interface SupplementOrderItem {
   id: string
   ingredientId: string
+  sourceIngredientId?: string | null
   originalItem?: SupplementOrderItemOriginal | null
   adjustedAt?: string | null
   name: string

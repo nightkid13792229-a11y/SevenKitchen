@@ -146,6 +146,49 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
     expect(lines[0]).toMatchObject({ text: '预分装补剂', align: 'center' });
     expect(textsOf(lines).some((t) => t.startsWith('食谱：'))).toBe(false);
   });
+
+  it('换款且有取整余量时展示「已换款」徽标、「本批需用」框与 [已换款] 原品前缀', () => {
+    const lines = buildSupplementLabelLines(
+      createLabel({
+        productName: '复合B族维生素',
+        amountText: '2粒',
+        isSubstituted: true,
+        actualUsageText: '本批需用：1.5粒',
+        actualUsageHint: '含0.5粒整装余量，请按需用添加',
+        sourceProduct: 'Jarrow Formulas · B-Right',
+      }),
+      'SO202612230008',
+      '赛文的食堂',
+    );
+
+    expect(lines.find((l) => l.kind === 'badgeRow')).toMatchObject({
+      text: '每袋 2粒',
+      rightText: '已换款',
+    });
+    expect(lines.find((l) => l.kind === 'usageBox')).toMatchObject({
+      text: '本批需用：1.5粒',
+      subText: '含0.5粒整装余量，请按需用添加',
+    });
+    expect(textsOf(lines)).toContain('[已换款] 原品：Jarrow Formulas · B-Right');
+  });
+
+  it('实需量与分装量一致时展示单行「整袋加入」提示框', () => {
+    const lines = buildSupplementLabelLines(
+      createLabel({
+        productName: '碳酸钙粉',
+        amountText: '4.6g',
+        actualUsageText: '本批需用：4.6g（整袋加入）',
+        actualUsageHint: '',
+      }),
+      'SO202612230008',
+      '赛文的食堂',
+    );
+
+    expect(lines.find((l) => l.kind === 'usageBox')).toMatchObject({
+      text: '本批需用：4.6g（整袋加入）',
+      subText: undefined,
+    });
+  });
 });
 
 describe('补剂分装标签 · 图片渲染（2026-12-19 改版）', () => {
@@ -197,11 +240,15 @@ describe('补剂分装标签 · 图片渲染（2026-12-19 改版）', () => {
     expect(secondBag).not.toBe(firstBag);
   });
 
-  it('长品名 + 长原品规格 + 长食谱名 + 长警示语极端场景仍不越过底部 4mm 安全区', async () => {
+  it('长品名 + 换款 + 本批需用框 + 长原品规格 + 长食谱名 + 长警示语极端场景仍不越过底部 4mm 安全区', async () => {
     const service = new SupplementLabelService();
     const imageBase64 = service.generateLabelImage(
       createLabel({
         productName: '高浓度复合海洋磷脂深海鱼油软胶囊与南极磷虾油',
+        amountText: '2粒',
+        isSubstituted: true,
+        actualUsageText: '本批需用：1.5粒',
+        actualUsageHint: '含0.5粒整装余量，请按需用添加',
         sourceProduct: 'Jarrow Formulas · B-Right Optimized B-Complex 100 veggie capsules 超长规格说明',
         recipeSpecText: '定制老年低脂护肾牛肉三文鱼均衡鲜食 · 120g×10袋+80g×4袋(共1520g)',
         disclaimer:

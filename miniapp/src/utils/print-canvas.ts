@@ -597,57 +597,58 @@ export class PrintCanvasBuilder {
 
     // 绘制表格行
     displayRows.forEach((row, rowIndex) => {
-      // 计算每行需要的最大高度（考虑换行）
+      const fontSize = this.FONT_SIZES.NORMAL - 2
+      const lineHeight = fontSize * 1.42
+      // 预计算每个单元格的实际折行结果，确保行高与绘制完全一致
       let maxLinesInRow = 1
-      const lineCounts: number[] = []
-
-      row.forEach((cell, cellIndex) => {
+      const wrappedCells: string[][] = row.map((cell, cellIndex) => {
+        const text = String(cell ?? '')
         if (wrapColumns[cellIndex]) {
-          const colWidth = colWidths[cellIndex] - 20  // 减去左右padding
-          const fontSize = this.FONT_SIZES.NORMAL - 2
-          const charWidth = fontSize * 0.6  // 估算字符宽度
-          const maxChars = Math.floor(colWidth / charWidth)
-          const lines = Math.ceil(cell.length / maxChars)
-          lineCounts.push(lines)
-          maxLinesInRow = Math.max(maxLinesInRow, lines)
-        } else {
-          lineCounts.push(1)
+          const colWidth = Math.max(40, colWidths[cellIndex] - 24)
+          const maxUnits = Math.max(3, colWidth / fontSize)
+          const lines = this.wrapTableCellText(text, maxUnits)
+          maxLinesInRow = Math.max(maxLinesInRow, lines.length)
+          return lines
         }
+        const explicitLines = text.split('\n')
+        maxLinesInRow = Math.max(maxLinesInRow, explicitLines.length)
+        return explicitLines
       })
 
       // 动态行高
-      const lineHeight = (this.FONT_SIZES.NORMAL - 2) * 1.4
-      const rowHeight = Math.max(baseRowHeight, maxLinesInRow * lineHeight + 20)
+      const rowHeight = Math.max(baseRowHeight, maxLinesInRow * lineHeight + 22)
 
       this.ctx.setStrokeStyle(this.COLORS.BORDER)
       this.ctx.setLineWidth(0.5)
       this.ctx.strokeRect(this.pagePadding, this.currentY, tableWidth, rowHeight)
 
       currentX = this.pagePadding
-      row.forEach((cell, cellIndex) => {
+      wrappedCells.forEach((lines, cellIndex) => {
         this.ctx.setFillStyle(this.COLORS.TEXT)
-        this.ctx.setFontSize(this.FONT_SIZES.NORMAL - 2)
+        this.ctx.setFontSize(fontSize)
 
-        if (wrapColumns[cellIndex] && lineCounts[cellIndex] > 1) {
-          // 支持换行
-          this.ctx.setTextAlign('left')
-          const colWidth = colWidths[cellIndex] - 20
-          const fontSize = this.FONT_SIZES.NORMAL - 2
-          const charWidth = fontSize * 0.6
-          const maxChars = Math.floor(colWidth / charWidth)
+        const totalTextHeight = lines.length * lineHeight
+        const startY =
+          this.currentY + (rowHeight - totalTextHeight) / 2 + fontSize * 0.85
 
-          const lines = this.wrapTableCellText(cell, maxChars)
+        if (lines.length > 1) {
+          // 多行单元格：第 0 列（目标营养素/原料）居中更美观，其余说明列左对齐
+          const alignCenter = cellIndex === 0
+          this.ctx.setTextAlign(alignCenter ? 'center' : 'left')
+          const textX = alignCenter
+            ? currentX + colWidths[cellIndex] / 2
+            : currentX + 12
           lines.forEach((line, lineIndex) => {
-            this.ctx.fillText(line, currentX + 10, this.currentY + 20 + lineIndex * lineHeight)
+            this.ctx.fillText(line, textX, startY + lineIndex * lineHeight)
           })
         } else {
-          // 不换行，居中显示
+          // 单行居中显示（不再粗暴按 8 字符硬截断第 0 列）
           this.ctx.setTextAlign('center')
-          let displayText = cell
-          if (cell.length > 8 && cellIndex === 0) {
-            displayText = cell.substring(0, 8) + '..'
-          }
-          this.ctx.fillText(displayText, currentX + colWidths[cellIndex] / 2, this.currentY + rowHeight / 2 + 6)
+          this.ctx.fillText(
+            lines[0] ?? '',
+            currentX + colWidths[cellIndex] / 2,
+            this.currentY + rowHeight / 2 + 6
+          )
         }
 
         currentX += colWidths[cellIndex]
@@ -888,14 +889,41 @@ export class PrintCanvasBuilder {
   }
 
   /**
-   * 表格单元格文本换行处理
+   * 表格单元格文本换行处理（支持 \n 显式换行 + 按全角/半角视觉宽度折行）
    */
-  private wrapTableCellText(text: string, maxCharsPerLine: number): string[] {
+  private wrapTableCellText(text: string, maxUnitsPerLine: number): string[] {
+    const safeLimit = Math.max(3, maxUnitsPerLine)
+    const paragraphs = String(text ?? '').split('\n')
     const lines: string[] = []
-    for (let i = 0; i < text.length; i += maxCharsPerLine) {
-      lines.push(text.substring(i, i + maxCharsPerLine))
+
+    const charUnits = (ch: string): number => {
+      const code = ch.charCodeAt(0)
+      if (code <= 0x7f) return 0.56
+      return 1
     }
-    return lines
+
+    for (const paragraph of paragraphs) {
+      if (!paragraph) {
+        lines.push('')
+        continue
+      }
+      let current = ''
+      let units = 0
+      for (const ch of Array.from(paragraph)) {
+        const w = charUnits(ch)
+        if (current && units + w > safeLimit) {
+          lines.push(current)
+          current = ch
+          units = w
+        } else {
+          current += ch
+          units += w
+        }
+      }
+      if (current) lines.push(current)
+    }
+
+    return lines.length > 0 ? lines : ['']
   }
 
   /**

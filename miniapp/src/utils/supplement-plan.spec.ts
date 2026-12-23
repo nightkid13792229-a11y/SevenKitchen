@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { buildSupplementPlanRows, buildSupplementPurchaseLines } from './supplement-plan'
+import {
+  buildSupplementPlanRows,
+  buildSupplementPurchaseLines,
+  formatSupplementNutrientDisplay,
+  formatSupplementTargetsForPrint,
+} from './supplement-plan'
 
 function diyOption(overrides: Record<string, any> = {}) {
   return {
@@ -174,5 +179,83 @@ describe('buildSupplementPurchaseLines · 预分装口径', () => {
       items: [item({ repackPool: [repackOption({ available: false, amount: null })] })],
     }
     expect(buildSupplementPurchaseLines(plan)).toEqual([])
+  })
+})
+
+describe('复合营养补剂统一归纳与长图排版（2026-12-23）', () => {
+  it('覆盖全库 6 类复合营养补剂的页面与长图显示规则', () => {
+    expect(
+      formatSupplementNutrientDisplay(
+        [{ label: '维生素 B1' }, { label: '维生素 B2' }],
+        'B族维生素',
+      ),
+    ).toEqual({
+      main: '复合B族',
+      sub: 'B1 · B2',
+      printLabel: '复合B族\n(B1/B2)',
+    })
+
+    expect(
+      formatSupplementNutrientDisplay(
+        [
+          { label: '维生素 B9' },
+          { label: '维生素 B3' },
+          { label: '维生素 B12' },
+          { label: '维生素 B1' },
+          { label: '维生素 B2' },
+          { label: '维生素 B6' },
+        ],
+        '营养酵母粉',
+      ),
+    ).toEqual({
+      main: '复合B族',
+      sub: '含 6 项 ▾',
+      printLabel: '复合B族\n(B1/B2/B3/B6/B9/B12)',
+    })
+
+    expect(
+      formatSupplementNutrientDisplay([{ label: '钙' }, { label: '磷' }], '骨粉'),
+    ).toEqual({ main: '钙 · 磷', sub: '', printLabel: '钙 · 磷' })
+    expect(
+      formatSupplementNutrientDisplay([{ label: '碘' }, { label: '钾' }], '碘化钾'),
+    ).toEqual({ main: '碘 · 钾', sub: '', printLabel: '碘 · 钾' })
+    expect(
+      formatSupplementNutrientDisplay([{ label: '锌' }, { label: '铜' }], '蛋氨酸锌'),
+    ).toEqual({ main: '锌 · 铜', sub: '', printLabel: '锌 · 铜' })
+
+    expect(
+      formatSupplementNutrientDisplay(
+        [{ label: '维生素 A' }, { label: '维生素 D' }],
+        '鱼肝油',
+      ),
+    ).toEqual({ main: '维生素 A/D', sub: '', printLabel: '维生素 A/D' })
+
+    expect(
+      formatSupplementNutrientDisplay([{ label: 'EPA + DHA' }], '鱼油'),
+    ).toEqual({
+      main: 'EPA+DHA',
+      sub: 'Omega-3',
+      printLabel: 'EPA+DHA\n(Omega-3)',
+    })
+  })
+
+  it('长图目标补充量按每项独立换行，4 项及以上自动两项一行紧凑排列', () => {
+    expect(
+      formatSupplementTargetsForPrint([
+        { label: '维生素 B1', unit: 'mg', targetValuePerKg: 18 },
+        { label: '维生素 B2', unit: 'mg', targetValuePerKg: 18 },
+      ]),
+    ).toBe('维生素 B1：18mg\n维生素 B2：18mg')
+
+    expect(
+      formatSupplementTargetsForPrint([
+        { label: '维生素 B1', unit: 'mg', targetValuePerKg: 3.04 },
+        { label: '维生素 B2', unit: 'mg', targetValuePerKg: 3.04 },
+        { label: '维生素 B3', unit: 'mg', targetValuePerKg: 15.18 },
+        { label: '维生素 B6', unit: 'mg', targetValuePerKg: 3.04 },
+        { label: '维生素 B9', unit: 'μg', targetValuePerKg: 328.87 },
+        { label: '维生素 B12', unit: 'μg', targetValuePerKg: 9.11 },
+      ]),
+    ).toBe('B1：3mg  B2：3mg\nB3：15mg  B6：3mg\nB9：329μg  B12：9.1μg')
   })
 })

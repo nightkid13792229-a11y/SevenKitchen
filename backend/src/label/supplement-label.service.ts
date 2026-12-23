@@ -42,6 +42,7 @@ export type SupplementLabelLineKind =
   | 'header'
   | 'text'
   | 'badgeRow'
+  | 'usageBox'
   | 'keyValue'
   | 'divider';
 
@@ -54,6 +55,8 @@ export interface SupplementLabelLine {
   text: string;
   /** header / keyValue / badgeRow 右侧辅助文字 */
   rightText?: string;
+  /** usageBox 第二行补充提示（如「含0.5粒整装余量，请按需用添加」） */
+  subText?: string;
   fontSizeMm: number;
   bold: boolean;
   align: SupplementLabelAlign;
@@ -68,15 +71,17 @@ export interface SupplementLabelLine {
 }
 
 const FONT_SIZE_MM = {
-  header: 2.1,
-  productName: 3.7,
-  amountBadge: 2.6,
-  bagTag: 2.0,
-  source: 1.95,
-  expiry: 2.7,
-  packedDate: 2.15,
-  info: 1.95,
-  disclaimer: 1.85,
+  header: 2.0,
+  productName: 3.5,
+  amountBadge: 2.5,
+  bagTag: 1.9,
+  usageTitle: 2.1,
+  usageHint: 1.7,
+  source: 1.85,
+  expiry: 2.55,
+  packedDate: 2.05,
+  info: 1.85,
+  disclaimer: 1.75,
 } as const;
 
 /**
@@ -99,7 +104,7 @@ export function buildSupplementLabelLines(
       fontSizeMm: FONT_SIZE_MM.header,
       bold: true,
       align: 'left',
-      advanceMm: 4.1,
+      advanceMm: 3.8,
       maxLines: 1,
     });
   } else {
@@ -109,7 +114,7 @@ export function buildSupplementLabelLines(
       fontSizeMm: FONT_SIZE_MM.header,
       bold: true,
       align: 'center',
-      advanceMm: 4.1,
+      advanceMm: 3.8,
       maxLines: 1,
     });
   }
@@ -121,7 +126,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: 0,
     bold: false,
     align: 'left',
-    advanceMm: 1.6,
+    advanceMm: 1.5,
     divider: true,
   });
 
@@ -130,37 +135,60 @@ export function buildSupplementLabelLines(
   lines.push({
     kind: 'text',
     text: productName,
-    fontSizeMm: productName.length >= 7 ? 3.2 : FONT_SIZE_MM.productName,
+    fontSizeMm: productName.length >= 7 ? 3.0 : FONT_SIZE_MM.productName,
     bold: true,
     align: 'left',
-    advanceMm: 4.7,
+    advanceMm: 4.3,
     maxLines: 2,
   });
 
-  // 3. 每袋分装量反白高亮块 + 多袋标号（第 X/Y 袋；单袋不显示）
+  // 3. 每袋分装量反白高亮块 + 多袋标号 / 单袋换款徽标
   const bagTotal = Math.max(1, Number(label.bagTotal || 1));
   const bagIndex = Math.max(1, Number(label.bagIndex || 1));
+  const isSubstituted = Boolean(label.isSubstituted || label.adjusted);
+  const badgeRightText =
+    bagTotal > 1
+      ? `第 ${bagIndex}/${bagTotal} 袋`
+      : isSubstituted
+        ? '已换款'
+        : '';
   lines.push({
     kind: 'badgeRow',
     text: `每袋 ${label.amountText}`,
-    rightText: bagTotal > 1 ? `第 ${bagIndex}/${bagTotal} 袋` : '',
+    rightText: badgeRightText,
     fontSizeMm: FONT_SIZE_MM.amountBadge,
     bold: true,
     align: 'left',
-    advanceMm: 5.5,
+    advanceMm: 5.0,
     maxLines: 1,
   });
 
-  // 4. 原品品牌与规格（帮助顾客核对实物与审核替换后的产品）
+  // 3.5 本批实际需用醒目框（解决顾客收货后不知按袋内整装量还是按实需量添加的痛点）
+  const actualUsageText = (label.actualUsageText ?? '').trim();
+  const actualUsageHint = (label.actualUsageHint ?? '').trim();
+  if (actualUsageText) {
+    lines.push({
+      kind: 'usageBox',
+      text: actualUsageText,
+      subText: actualUsageHint || undefined,
+      fontSizeMm: FONT_SIZE_MM.usageTitle,
+      bold: true,
+      align: 'left',
+      advanceMm: 1.3,
+      maxLines: 1,
+    });
+  }
+
+  // 4. 原品品牌与规格（帮助顾客核对实物；换款时加注 [已换款]）
   const sourceProduct = (label.sourceProduct ?? '').trim();
   if (sourceProduct) {
     lines.push({
       kind: 'text',
-      text: `原品：${sourceProduct}`,
+      text: isSubstituted ? `[已换款] 原品：${sourceProduct}` : `原品：${sourceProduct}`,
       fontSizeMm: FONT_SIZE_MM.source,
       bold: false,
       align: 'left',
-      advanceMm: 3.1,
+      advanceMm: 2.8,
       maxLines: 2,
     });
   }
@@ -172,7 +200,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: 0,
     bold: false,
     align: 'left',
-    advanceMm: 1.8,
+    advanceMm: 1.5,
     divider: true,
     dashed: true,
   });
@@ -185,7 +213,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: FONT_SIZE_MM.expiry,
     bold: true,
     align: 'left',
-    advanceMm: 3.9,
+    advanceMm: 3.6,
     maxLines: 1,
   });
 
@@ -196,7 +224,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: FONT_SIZE_MM.packedDate,
     bold: false,
     align: 'left',
-    advanceMm: 3.4,
+    advanceMm: 3.1,
     maxLines: 1,
   });
 
@@ -209,7 +237,7 @@ export function buildSupplementLabelLines(
       fontSizeMm: FONT_SIZE_MM.info,
       bold: false,
       align: 'left',
-      advanceMm: 3.1,
+      advanceMm: 2.8,
       maxLines: 2,
     });
   }
@@ -221,7 +249,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: FONT_SIZE_MM.info,
     bold: false,
     align: 'left',
-    advanceMm: 3.0,
+    advanceMm: 2.8,
     maxLines: 1,
   });
 
@@ -234,7 +262,7 @@ export function buildSupplementLabelLines(
       fontSizeMm: FONT_SIZE_MM.info,
       bold: false,
       align: 'left',
-      advanceMm: 3.0,
+      advanceMm: 2.8,
       maxLines: 2,
     });
   }
@@ -246,7 +274,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: 0,
     bold: false,
     align: 'left',
-    advanceMm: 1.8,
+    advanceMm: 1.5,
     divider: true,
   });
 
@@ -259,8 +287,8 @@ export function buildSupplementLabelLines(
       fontSizeMm: FONT_SIZE_MM.disclaimer,
       bold: false,
       align: 'left',
-      advanceMm: 2.8,
-      maxLines: 3,
+      advanceMm: 2.5,
+      maxLines: 2,
     });
   }
 
@@ -444,6 +472,67 @@ export class SupplementLabelService {
 
         ctx.fillStyle = '#000000';
         baselineY = badgeBottom;
+        return;
+      }
+
+      if (line.kind === 'usageBox') {
+        const hasSub = Boolean((line.subText || '').trim());
+        const boxHeight = mmToPx(hasSub ? 6.2 : 3.8);
+        const boxTop = baselineY + mmToPx(line.advanceMm);
+        const boxBottom = boxTop + boxHeight;
+        if (boxBottom > safeBottomY) return;
+
+        const padX = mmToPx(1.2);
+        const innerMaxWidth = contentWidth - padX * 2;
+        this.drawRoundedRect(
+          ctx,
+          contentLeft,
+          boxTop,
+          contentWidth,
+          boxHeight,
+          mmToPx(0.7),
+        );
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = hasSub ? 1.5 : 1;
+        ctx.stroke();
+
+        // 主行：本批需用：1.5粒
+        let titleFontPx = mmToPx(line.fontSizeMm);
+        ctx.fillStyle = '#000000';
+        ctx.font = `bold ${titleFontPx}px "${BOLD_FONT_FAMILY}"`;
+        const minTitlePx = Math.max(10, Math.floor(titleFontPx * 0.68));
+        while (
+          ctx.measureText(line.text).width > innerMaxWidth &&
+          titleFontPx > minTitlePx
+        ) {
+          titleFontPx -= 1;
+          ctx.font = `bold ${titleFontPx}px "${BOLD_FONT_FAMILY}"`;
+        }
+        ctx.textAlign = 'left';
+        const titleBaselineY = hasSub
+          ? boxTop + mmToPx(2.6)
+          : boxTop + Math.round((boxHeight + titleFontPx * 0.72) / 2);
+        ctx.fillText(line.text, contentLeft + padX, titleBaselineY);
+
+        // 副行：含0.5粒整装余量，请按需用添加
+        if (hasSub && line.subText) {
+          let subFontPx = mmToPx(FONT_SIZE_MM.usageHint);
+          ctx.font = `${subFontPx}px "${REGULAR_FONT_FAMILY}"`;
+          const minSubPx = Math.max(9, Math.floor(subFontPx * 0.68));
+          while (
+            ctx.measureText(line.subText).width > innerMaxWidth &&
+            subFontPx > minSubPx
+          ) {
+            subFontPx -= 1;
+            ctx.font = `${subFontPx}px "${REGULAR_FONT_FAMILY}"`;
+          }
+          const subBaselineY = boxTop + mmToPx(5.2);
+          ctx.fillText(line.subText, contentLeft + padX, subBaselineY);
+        }
+
+        baselineY = boxBottom;
         return;
       }
 

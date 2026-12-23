@@ -100,6 +100,11 @@
             {{ allSelectableSelected ? '全不选' : '全选' }}
           </text>
         </view>
+        <view class="pack-guide-banner">
+          <text class="pack-guide-text">
+            分装说明：胶囊/片剂/平勺按整粒发出，粉剂按 0.1g 进位；做饭时请按每行标注的「实需量」加入，多出部分为整装余量。
+          </text>
+        </view>
         <view
           v-for="line in lines"
           :key="line.ingredientId"
@@ -120,7 +125,10 @@
           </view>
 
           <view class="line-main">
-            <text class="line-name">{{ line.name }}</text>
+            <view class="line-name-row">
+              <text class="line-name">{{ line.name }}</text>
+              <text v-if="isLineSubstituted(line)" class="line-switched-badge">已换在售款 · 已按浓度重算</text>
+            </view>
             <text v-if="line.specText" class="line-extra">{{ line.specText }}</text>
             <text v-if="lineShippingNote(line)" class="line-shipping">
               {{ lineShippingNote(line) }}
@@ -135,13 +143,19 @@
             </text>
           </view>
 
-          <text
-            v-if="!line.unavailableReason"
-            class="line-packed"
-          >
-            <text v-if="portionMultiplier === 1">{{ lineAmount(line) }}</text>
-            <text v-else>{{ lineAmount(line) }} × {{ portionMultiplier }} 袋</text>
-          </text>
+          <view v-if="!line.unavailableReason" class="line-amount-col">
+            <text class="line-packed">
+              <text v-if="portionMultiplier === 1">{{ lineAmount(line) }}</text>
+              <text v-else>{{ lineAmount(line) }} × {{ portionMultiplier }} 袋</text>
+            </text>
+            <text
+              v-if="lineNeededHint(line)"
+              class="line-needed"
+              :class="{ 'line-needed--exact': lineNeededHint(line) === '整袋加入' }"
+            >
+              {{ lineNeededHint(line) }}
+            </text>
+          </view>
           <text v-else class="line-packed line-packed-disabled">—</text>
         </view>
 
@@ -604,7 +618,18 @@ function planItemFor(line: any) {
   )
 }
 
-/** 分装寄送的款和配方参考款不同时，下单前说清楚 */
+/** 是否与食谱参考款不同（换成了在售预分装款） */
+function isLineSubstituted(line: any): boolean {
+  const item = planItemFor(line)
+  if (!item) return false
+  const selected = item.repackPool.find(
+    (option) => option.ingredientId === line.ingredientId
+  )
+  if (!selected) return false
+  return selected.ingredientId !== item.reference.ingredientId
+}
+
+/** 分装寄送的款和配方参考款不同时，下单前把换款与浓度重算说清楚 */
 function lineShippingNote(line: any): string {
   const item = planItemFor(line)
   if (!item) return ''
@@ -613,11 +638,41 @@ function lineShippingNote(line: any): string {
   )
   if (!selected) return ''
   if (selected.ingredientId === item.reference.ingredientId) return ''
+
+  const refBrand = [item.reference.brand, item.reference.name]
+    .map((value) => String(value || '').trim())
+    .filter((value) => value && value !== '-')
+    .join(' ')
+  const refAmt =
+    Number(item.reference.amount) > 0
+      ? `${formatAmount(Number(item.reference.amount))}${item.reference.displayUnit || item.reference.unit || ''}`
+      : ''
+  const curAmt =
+    Number(line.amount) > 0
+      ? `${formatAmount(Number(line.amount))}${line.unit || ''}`
+      : ''
+
+  if (refBrand && refAmt && curAmt) {
+    return `食谱参考款 ${refBrand}（${refAmt}）→ 本款实需 ${curAmt}`
+  }
   const spec = [selected.brand, selected.productModel]
     .map((value) => String(value || '').trim())
     .filter((value) => value && value !== '-')
     .join(' / ')
   return `分装寄送：${selected.name}${spec ? ` ${spec}` : ''}`
+}
+
+/** 右侧实需量副行提示：多发了取整余量时标出实需量，完全相等时标「整袋加入」 */
+function lineNeededHint(line: QuoteLineState): string {
+  const needed = Number(line.amount)
+  const packed = Number(line.packedAmount)
+  if (!Number.isFinite(needed) || needed <= 0 || !Number.isFinite(packed) || packed <= 0) {
+    return ''
+  }
+  if (packed - needed > 0.001) {
+    return `实需 ${formatAmount(needed)}${line.unit || ''}`
+  }
+  return '整袋加入'
 }
 
 /** 这一单有几项补剂只用于生产、不单独出售 */
@@ -1220,10 +1275,41 @@ function readErrorMessage(error: unknown): string {
   flex-direction: column;
 }
 
+.pack-guide-banner {
+  margin-bottom: 12rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 12rpx;
+  background-color: #f4f7ec;
+  border: 1rpx solid #dbe5c8;
+}
+
+.pack-guide-text {
+  display: block;
+  font-size: 22rpx;
+  color: #2c4a3c;
+  line-height: 1.5;
+}
+
+.line-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+
 .line-name {
   font-size: 28rpx;
   color: #303133;
   font-weight: 500;
+}
+
+.line-switched-badge {
+  padding: 2rpx 12rpx;
+  border-radius: 8rpx;
+  background-color: #fdf3e3;
+  color: #a97c33;
+  font-size: 20rpx;
+  font-weight: 600;
 }
 
 .line-extra {
@@ -1233,9 +1319,14 @@ function readErrorMessage(error: unknown): string {
 }
 
 .line-shipping {
-  margin-top: 4rpx;
-  font-size: 22rpx;
-  color: #8a6b33;
+  margin-top: 8rpx;
+  padding: 8rpx 12rpx;
+  border-radius: 8rpx;
+  background-color: #fffaf0;
+  border: 1rpx solid #f5e1b7;
+  font-size: 21rpx;
+  color: #7b5b1f;
+  line-height: 1.45;
 }
 
 .production-only-note {
@@ -1247,7 +1338,7 @@ function readErrorMessage(error: unknown): string {
 
 .line-switch {
   align-self: flex-start;
-  margin-top: 4rpx;
+  margin-top: 8rpx;
   padding: 4rpx 14rpx;
   border: 1rpx solid #d9c9a3;
   border-radius: 999rpx;
@@ -1261,13 +1352,32 @@ function readErrorMessage(error: unknown): string {
   color: #e6a23c;
 }
 
-.line-packed {
+.line-amount-col {
   flex-shrink: 0;
   margin-left: 16rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.line-packed {
+  flex-shrink: 0;
   font-size: 26rpx;
-  color: #303133;
+  color: #1e3a2f;
   font-weight: 600;
   padding-top: 2rpx;
+}
+
+.line-needed {
+  margin-top: 4rpx;
+  font-size: 21rpx;
+  color: #a97c33;
+  font-weight: 500;
+}
+
+.line-needed--exact {
+  color: #909399;
+  font-weight: 400;
 }
 
 .line-packed-disabled {

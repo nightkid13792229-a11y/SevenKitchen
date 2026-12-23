@@ -173,8 +173,12 @@
               <text class="header-item dosage-col">制作单总量</text>
             </view>
             <view v-for="(item, idx) in supplementItemsDetailed" :key="'supp-' + idx" class="table-row supplement-table">
-              <view class="row-item product-col">
-                <text>{{ item.name }}</text>
+              <view
+                class="row-item product-col nutrient-cell-clickable"
+                @tap.stop="showNutritionInfoModal(item)"
+              >
+                <text class="nutrient-main-label">{{ item.displayMainName || item.name }}</text>
+                <text v-if="item.displaySubName" class="nutrient-sub-label">{{ item.displaySubName }}</text>
               </view>
               <view
                 v-if="item.hasSpecDetail"
@@ -579,14 +583,25 @@
         <view class="spec-body">
           <view class="spec-row">
             <text class="spec-label">目标营养素：</text>
-            <text class="spec-value">{{ currentNutritionInfo.name }}</text>
+            <text class="spec-value">{{ currentNutritionInfo.displayMainName || currentNutritionInfo.name }}</text>
           </view>
           <view class="spec-row">
             <text class="spec-label">制作单总量：</text>
             <text class="spec-value">{{ currentNutritionInfo.amountStr }}</text>
           </view>
-          <view v-if="currentNutritionInfo.targetSummary" class="spec-divider"></view>
-          <view v-if="currentNutritionInfo.targetSummary" class="spec-row">
+          <view v-if="(currentNutritionInfo.targetItems && currentNutritionInfo.targetItems.length > 0) || currentNutritionInfo.targetSummary" class="spec-divider"></view>
+          <view v-if="currentNutritionInfo.targetItems && currentNutritionInfo.targetItems.length > 0" class="nutrition-target-list">
+            <text class="nutrition-target-list-title">营养目标（每公斤食材）：</text>
+            <view
+              v-for="(targetItem, tIdx) in currentNutritionInfo.targetItems"
+              :key="'nt-' + tIdx"
+              class="nutrition-target-item"
+            >
+              <text class="nutrition-target-name">{{ targetItem.label }}</text>
+              <text class="nutrition-target-val">{{ targetItem.valueText }}</text>
+            </view>
+          </view>
+          <view v-else-if="currentNutritionInfo.targetSummary" class="spec-row">
             <text class="spec-label">营养目标：</text>
             <text class="spec-value">{{ currentNutritionInfo.targetSummary }}</text>
           </view>
@@ -680,6 +695,7 @@ import {
 import {
   buildSupplementPlanRows,
   buildSupplementPurchaseLines,
+  formatSupplementTargetsForPrint,
   selectionsFromSaved,
   type SupplementPlanResponse
 } from '../../utils/supplement-plan'
@@ -1203,6 +1219,8 @@ function getFoodPrepAmountHeaderForPrint(): string {
 }
 
 function formatSupplementTargetForPrint(item: any): string {
+  const fromTargets = formatSupplementTargetsForPrint(item?.supplementTargets || item?.targets)
+  if (fromTargets && fromTargets !== '-') return fromTargets
   return formatSupplementTargets(item) || '-'
 }
 
@@ -2094,25 +2112,25 @@ async function handlePrint() {
       if (supplementItemsDetailed.value.length > 0) {
         builder.drawSectionTitle('营养补充剂')
 
-        // 目标补充量 在 添加总量 之前
+        // 目标补充量（单位放到表头，每项独立换行防溢出）排在 制作单总量 之前
         const supplementRows = supplementItemsDetailed.value.map(item => [
-          item.name,
+          item.printNutrientLabel || item.displayMainName || item.name,
           item.recommendedSpecPrintText,
           formatSupplementTargetForPrint(item),
           item.amountStr
         ])
 
         builder.drawTable(
-          ['目标营养素', '产品 / 规格', '目标补充量', '制作单总量'],
+          ['目标营养素', '产品 / 规格', '目标补充量（每kg食材）', '制作单总量'],
           supplementRows,
           {
-            colWidths: [180, 490, 250, 200],
-            wrapColumns: [false, true, false, false]
+            colWidths: [200, 420, 320, 180],
+            wrapColumns: [true, true, true, false]
           }
         )
 
         builder.drawSupplementNotice(
-          '营养补充剂的制作单总量与产品严格匹配。由于不同营养补剂营养浓度不同，如果要选择其它产品，须按目标补充量自行换算制作单总量。'
+          '营养补充剂的制作单总量与产品严格匹配。若购买本店预分装补剂且遇品牌换款，系统已按发货品牌浓度重算，做饭时请以分装袋标签的「本批需用」为准。'
         )
       }
 
@@ -2476,9 +2494,29 @@ function getSpecPurchaseChannelDisplay(target: any): string {
 
 // 显示营养信息弹窗
 function showNutritionInfoModal(item: any) {
-  // 营养信息只回答"补什么、每公斤加多少"；不再算营养素总量
+  // 营养信息只回答"补什么、每公斤加多少"；复合补剂按条目逐行展示
+  const rawTargets = Array.isArray(item?.supplementTargets)
+    ? item.supplementTargets
+    : Array.isArray(item?.targets)
+      ? item.targets
+      : []
+  const targetItems = rawTargets
+    .filter((target: any) => target?.label && Number(target?.targetValuePerKg) > 0)
+    .map((target: any) => {
+      const raw = Number(target.targetValuePerKg)
+      const val = raw >= 10
+        ? String(Math.round(raw))
+        : Number.isInteger(Math.round(raw * 10) / 10)
+          ? String(Math.round(raw * 10) / 10)
+          : (Math.round(raw * 10) / 10).toFixed(1)
+      return {
+        label: String(target.label).trim(),
+        valueText: `每公斤添加 ${val}${target.unit || ''}`
+      }
+    })
   currentNutritionInfo.value = {
     ...item,
+    targetItems,
     targetSummary: formatSupplementTargets(item)
   }
 
@@ -3156,6 +3194,59 @@ onShareTimeline(() => {
   flex: 1;
   justify-content: center;
   text-align: center;
+}
+
+.nutrient-cell-clickable {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.nutrient-main-label {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+  line-height: 1.3;
+}
+
+.nutrient-sub-label {
+  margin-top: 4rpx;
+  font-size: 20rpx;
+  color: #7c8570;
+  line-height: 1.2;
+}
+
+.nutrition-target-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.nutrition-target-list-title {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.nutrition-target-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12rpx 18rpx;
+  border-radius: 10rpx;
+  background: #f6f8f1;
+}
+
+.nutrition-target-name {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.nutrition-target-val {
+  font-size: 24rpx;
+  color: #55594c;
 }
 
 .supplement-table .brand-col {

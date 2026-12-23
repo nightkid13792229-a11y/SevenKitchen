@@ -25,7 +25,10 @@
       </view>
 
       <view class="card">
-        <view class="card-title">补剂明细</view>
+        <view class="card-title-row">
+          <text class="card-title">补剂明细</text>
+          <text class="card-title-tip">做饭请按「本批需用」添加</text>
+        </view>
         <view v-if="hasAdjustment" class="adjust-banner">
           <text class="adjust-banner-title">Seven爸爸已为您审核并调整补剂</text>
           <text v-if="order.adjustmentNote" class="adjust-banner-note">
@@ -39,11 +42,21 @@
               <text v-if="item.adjustedAt || item.originalItem" class="item-adjusted-tag">
                 已调整
               </text>
+              <text v-else-if="isItemSubstituted(item)" class="item-switched-tag">
+                已换在售款
+              </text>
             </view>
             <text class="item-sub">{{ formatAmount(item.packedAmount) }}{{ item.unit }} / 袋 · 共 {{ item.bags }} 袋</text>
             <text v-if="item.brand || item.productModel" class="item-source">
               {{ [item.brand, item.productModel].filter(Boolean).join(' · ') }}
             </text>
+            <view
+              v-if="itemActualUsageText(item)"
+              class="item-usage-pill"
+              :class="{ 'item-usage-pill--exact': !itemHasExtraPack(item) }"
+            >
+              <text class="item-usage-pill-text">{{ itemActualUsageText(item) }}</text>
+            </view>
             <text v-if="item.originalItem" class="item-orig">
               原下单：{{ item.originalItem.name }}（每袋 {{ formatAmount(item.originalItem.packedAmount) }}{{ item.originalItem.unit }}）
             </text>
@@ -226,6 +239,24 @@ function money(value: number | null | undefined) {
 function formatAmount(value: number) {
   return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100)
 }
+function isItemSubstituted(item: any): boolean {
+  return Boolean(item?.sourceIngredientId && item.sourceIngredientId !== item.ingredientId)
+}
+function itemHasExtraPack(item: any): boolean {
+  const req = Number(item?.requestedAmount)
+  const packed = Number(item?.packedAmount)
+  return Number.isFinite(req) && req > 0 && Number.isFinite(packed) && packed - req > 0.001
+}
+function itemActualUsageText(item: any): string {
+  const req = Number(item?.requestedAmount)
+  if (!Number.isFinite(req) || req <= 0) return ''
+  const unit = item?.unit || ''
+  if (itemHasExtraPack(item)) {
+    const extra = Number((Number(item.packedAmount) - req).toFixed(2))
+    return `本批需用：${formatAmount(req)}${unit}（袋内含 ${formatAmount(extra)}${unit} 整装余量）`
+  }
+  return `本批需用：${formatAmount(req)}${unit}（整袋加入）`
+}
 function formatTime(value: string) {
   return value ? value.replace('T', ' ').slice(0, 16) : '—'
 }
@@ -406,16 +437,25 @@ onUnload(() => uni.$off('address-selected', onAddressSelected))
 .status--aftersale { background: #d98d2b; color: #2b1a00; font-weight: 600; }
 .hero-date, .hero-hint { display: block; margin-top: 12rpx; color: #cad6c9; font-size: 23rpx; }
 .card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 20rpx; }
+.card-title-row { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16rpx; }
+.card-title-row .card-title { margin-bottom: 0; }
+.card-title-tip { font-size: 21rpx; color: #a97c33; }
 .card-title { font-size: 28rpx; font-weight: 600; margin-bottom: 16rpx; }
-.item { display: flex; justify-content: space-between; padding: 12rpx 0; border-bottom: 1rpx solid #f0f2f5; }
+.item { display: flex; justify-content: space-between; padding: 14rpx 0; border-bottom: 1rpx solid #f0f2f5; }
+.item-main { flex: 1; }
 .adjust-banner { margin-bottom: 16rpx; padding: 16rpx 18rpx; border-radius: 12rpx; background: #f4f7f1; border: 1rpx solid #dce5d5; }
 .adjust-banner-title { display: block; font-size: 25rpx; font-weight: 600; color: #1e3a2f; }
 .adjust-banner-note { display: block; margin-top: 8rpx; font-size: 23rpx; line-height: 1.5; color: #4a554c; }
 .item-head { display: flex; align-items: center; gap: 10rpx; flex-wrap: wrap; }
 .item-adjusted-tag { padding: 2rpx 12rpx; border-radius: 999rpx; font-size: 20rpx; font-weight: 600; background: #eef3ea; color: #2b5040; }
-.item-name { display: block; font-size: 27rpx; }
-.item-sub { display: block; color: #909399; font-size: 23rpx; margin-top: 4rpx; }
+.item-switched-tag { padding: 2rpx 12rpx; border-radius: 8rpx; font-size: 20rpx; font-weight: 600; background: #fdf3e3; color: #a97c33; }
+.item-name { display: block; font-size: 27rpx; font-weight: 600; color: #26261f; }
+.item-sub { display: block; color: #1e3a2f; font-size: 23rpx; font-weight: 500; margin-top: 4rpx; }
 .item-source { display: block; color: #7a8078; font-size: 22rpx; margin-top: 4rpx; }
+.item-usage-pill { display: inline-block; margin-top: 8rpx; padding: 6rpx 14rpx; border-radius: 8rpx; background: #f4f7ec; }
+.item-usage-pill--exact { background: #f5f6f8; }
+.item-usage-pill-text { font-size: 22rpx; color: #1e3a2f; font-weight: 500; }
+.item-usage-pill--exact .item-usage-pill-text { color: #606266; font-weight: 400; }
 .item-orig { display: block; color: #a19b82; font-size: 21rpx; margin-top: 4rpx; }
 .fee-line { display: flex; justify-content: space-between; padding: 10rpx 0; font-size: 25rpx; color: #606266; }
 .fee-line--refund { color: #2b5040; font-weight: 600; }

@@ -27,7 +27,7 @@
       <view class="card">
         <view class="card-title-row">
           <text class="card-title">补剂明细</text>
-          <text class="card-title-tip">做饭请按「本批需用」添加</text>
+          <text class="card-title-tip">标有「整袋加入」直接全倒即可</text>
         </view>
         <view v-if="hasAdjustment" class="adjust-banner">
           <text class="adjust-banner-title">Seven爸爸已为您审核并调整补剂</text>
@@ -169,6 +169,7 @@ import {
   type SupplementOrder,
 } from '../../api/supplements'
 import { runSupplementPayment } from '../../utils/supplement-payment'
+import { resolveSupplementUsageDisplay } from '../../utils/supplement-plan'
 import { carrierNameOf } from '../../constants/carriers'
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
 
@@ -243,20 +244,27 @@ function isItemSubstituted(item: any): boolean {
   return Boolean(item?.sourceIngredientId && item.sourceIngredientId !== item.ingredientId)
 }
 function itemHasExtraPack(item: any): boolean {
-  const req = Number(item?.requestedAmount)
-  const packed = Number(item?.packedAmount)
-  return Number.isFinite(req) && req > 0 && Number.isFinite(packed) && packed - req > 0.001
+  return resolveSupplementUsageDisplay(
+    Number(item?.requestedAmount),
+    Number(item?.packedAmount),
+    item?.unit,
+  ).showApproxUsage
 }
 function itemActualUsageText(item: any): string {
-  const req = Number(item?.requestedAmount)
-  if (!Number.isFinite(req) || req <= 0) return ''
+  const packed = Number(item?.packedAmount)
+  if (!Number.isFinite(packed) || packed <= 0) return ''
   const unit = item?.unit || ''
-  const prefix = Number(item?.bags) > 1 ? '每袋需用' : '本批需用'
-  if (itemHasExtraPack(item)) {
-    const extra = Number((Number(item.packedAmount) - req).toFixed(2))
-    return `${prefix}：${formatAmount(req)}${unit}（袋内含 ${formatAmount(extra)}${unit} 整装余量）`
+  const usage = resolveSupplementUsageDisplay(
+    Number(item?.requestedAmount),
+    packed,
+    unit,
+  )
+  if (usage.showApproxUsage) {
+    const prefix = Number(item?.bags) > 1 ? '每袋约用' : '本批约用'
+    return `${prefix}：${usage.approxAmountText}${unit}（其余为整装余量）`
   }
-  return `${prefix}：${formatAmount(req)}${unit}（整袋加入）`
+  const prefix = Number(item?.bags) > 1 ? '每袋需用' : '本批需用'
+  return `${prefix}：整袋加入`
 }
 function formatTime(value: string) {
   return value ? value.replace('T', ' ').slice(0, 16) : '—'

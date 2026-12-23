@@ -11,7 +11,7 @@ const MM_TO_PX = DPI / 25.4;
 const mmToPx = (mm: number): number => Math.round(mm * MM_TO_PX);
 
 const REAL_DISCLAIMER =
-  '分装小样，非直接食用，按本批需用添加；内含干燥剂，请勿食用';
+  '分装小样，非直接食用，按标示用量添加；内含干燥剂，请勿食用';
 
 function createLabel(
   overrides: Partial<SupplementLabel> = {},
@@ -30,7 +30,7 @@ function createLabel(
     sourceProduct: 'NOW FOODS · 227g/瓶',
     sourceExpiryDate: '2027-09-18',
     recipeSpecText: '经典牛肉鲜食 · 150g×14袋(共2100g)',
-    usageText: '本批需用 23平勺（整袋加入）',
+    usageText: '本批需用：整袋加入',
     packerName: '赛文的食堂',
     disclaimer: REAL_DISCLAIMER,
     ...overrides,
@@ -147,14 +147,14 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
     expect(textsOf(lines).some((t) => t.startsWith('食谱：'))).toBe(false);
   });
 
-  it('换款且有取整余量时展示「已换款」徽标、「本批需用」框与 [已换款] 原品前缀', () => {
+  it('换款且有明显取整余量时展示「已换款」徽标、「本批约用」框与 [已换款] 原品前缀', () => {
     const lines = buildSupplementLabelLines(
       createLabel({
         productName: '复合B族维生素',
         amountText: '2粒',
         isSubstituted: true,
-        actualUsageText: '本批需用：1.5粒',
-        actualUsageHint: '含0.5粒整装余量，请按需用添加',
+        actualUsageText: '本批约用：1.5粒',
+        actualUsageHint: '其余为整装余量，大概投放即可',
         sourceProduct: 'Jarrow Formulas · B-Right',
       }),
       'SO202612230008',
@@ -166,18 +166,18 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
       rightText: '已换款',
     });
     expect(lines.find((l) => l.kind === 'usageBox')).toMatchObject({
-      text: '本批需用：1.5粒',
-      subText: '含0.5粒整装余量，请按需用添加',
+      text: '本批约用：1.5粒',
+      subText: '其余为整装余量，大概投放即可',
     });
     expect(textsOf(lines)).toContain('[已换款] 原品：Jarrow Formulas · B-Right');
   });
 
-  it('实需量与分装量一致时展示单行「整袋加入」提示框', () => {
+  it('粉剂或容差内胶囊展示单行「整袋加入」提示框', () => {
     const lines = buildSupplementLabelLines(
       createLabel({
         productName: '碳酸钙粉',
         amountText: '4.6g',
-        actualUsageText: '本批需用：4.6g（整袋加入）',
+        actualUsageText: '本批需用：整袋加入',
         actualUsageHint: '',
       }),
       'SO202612230008',
@@ -185,7 +185,7 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
     );
 
     expect(lines.find((l) => l.kind === 'usageBox')).toMatchObject({
-      text: '本批需用：4.6g（整袋加入）',
+      text: '本批需用：整袋加入',
       subText: undefined,
     });
   });
@@ -247,12 +247,12 @@ describe('补剂分装标签 · 图片渲染（2026-12-19 改版）', () => {
         productName: '高浓度复合海洋磷脂深海鱼油软胶囊与南极磷虾油',
         amountText: '2粒',
         isSubstituted: true,
-        actualUsageText: '本批需用：1.5粒',
-        actualUsageHint: '含0.5粒整装余量，请按需用添加',
+        actualUsageText: '本批约用：1.5粒',
+        actualUsageHint: '其余为整装余量，大概投放即可',
         sourceProduct: 'Jarrow Formulas · B-Right Optimized B-Complex 100 veggie capsules 超长规格说明',
         recipeSpecText: '定制老年低脂护肾牛肉三文鱼均衡鲜食 · 120g×10袋+80g×4袋(共1520g)',
         disclaimer:
-          '分装小样，非直接食用，按本批需用添加；内含干燥剂，请勿食用',
+          '分装小样，非直接食用，按标示用量添加；内含干燥剂，请勿食用',
       }),
       'SO202612180012',
       '赛文的食堂',

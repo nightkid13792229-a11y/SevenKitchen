@@ -172,6 +172,95 @@ export function formatSupplementTargetNumber(raw: number): string {
   return String(rounded2)
 }
 
+/** 按「个数」计量的单位（与服务端 supplement-pricing.service.ts 保持一致） */
+const COUNTABLE_UNIT_KEYWORDS = ['片', '粒', '平勺', '勺', '颗', '袋', '包', '支', '滴', '胶囊']
+
+export function isCountableSupplementUnit(unit: string | null | undefined): boolean {
+  const label = String(unit ?? '').trim()
+  if (!label) return false
+  return COUNTABLE_UNIT_KEYWORDS.some((keyword) => label.includes(keyword))
+}
+
+export interface SupplementUsageDisplay {
+  /** 是否需要向顾客提示「约用 X（其余为整装余量）」；false 表示直接「整袋加入」 */
+  showApproxUsage: boolean
+  /** 面向厨房实操的约用量数值（最多 1 位小数） */
+  approxAmount: number
+  /** 格式化后的约用量文本（不含多余尾零，如「1.5」「0.4」） */
+  approxAmountText: string
+}
+
+/**
+ * 面向顾客实操的预分装用量展示口径（2026-12-24，与服务端严格同源）：
+ *   1. 粉剂/液体（克、毫升等非计数单位）：一律直接「整袋加入」，不展示 0.0Xg 差异；
+ *   2. 胶囊/片剂等计数单位：多出 ≤ 0.25 粒 且 占比 ≤ 20% 时直接「整袋加入」；
+ *      仅明显多备余量时按最多 1 位小数提示「约用 X」。
+ */
+export function resolveSupplementUsageDisplay(
+  requestedAmount: number,
+  packedAmount: number,
+  unit: string | null | undefined,
+): SupplementUsageDisplay {
+  const requested = Number(requestedAmount)
+  const packed = Number(packedAmount)
+  const formatCompact = (value: number): string => {
+    const rounded = Math.round(value * 10) / 10
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+  }
+
+  if (!Number.isFinite(requested) || requested <= 0 || !Number.isFinite(packed) || packed <= 0) {
+    return {
+      showApproxUsage: false,
+      approxAmount: Number.isFinite(packed) && packed > 0 ? packed : 0,
+      approxAmountText: Number.isFinite(packed) && packed > 0 ? formatCompact(packed) : '0',
+    }
+  }
+
+  if (!isCountableSupplementUnit(unit)) {
+    return {
+      showApproxUsage: false,
+      approxAmount: packed,
+      approxAmountText: formatCompact(packed),
+    }
+  }
+
+  const extra = Number((packed - requested).toFixed(6))
+  if (extra <= 0.001) {
+    return {
+      showApproxUsage: false,
+      approxAmount: packed,
+      approxAmountText: formatCompact(packed),
+    }
+  }
+
+  const extraRatio = extra / requested
+  if (
+    (extra <= 0.25 + 1e-6 && extraRatio <= 0.2 + 1e-6) ||
+    extraRatio <= 0.1 + 1e-6
+  ) {
+    return {
+      showApproxUsage: false,
+      approxAmount: packed,
+      approxAmountText: formatCompact(packed),
+    }
+  }
+
+  const approxAmount = Math.max(0.1, Math.round(requested * 10) / 10)
+  if (approxAmount >= packed - 1e-6) {
+    return {
+      showApproxUsage: false,
+      approxAmount: packed,
+      approxAmountText: formatCompact(packed),
+    }
+  }
+
+  return {
+    showApproxUsage: true,
+    approxAmount,
+    approxAmountText: formatCompact(approxAmount),
+  }
+}
+
 /**
  * 复合营养补剂统一归纳规则（2026-12-23）：
  *   1. 全为 B 族（≥2 项）：主词「复合B族」，≤3 项副标写「B1 · B2」，≥4 项写「含 N 项 ▾」；

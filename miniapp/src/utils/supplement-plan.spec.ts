@@ -5,6 +5,7 @@ import {
   formatSupplementNutrientDisplay,
   formatSupplementTargetNumber,
   formatSupplementTargetsForPrint,
+  resolveSupplementUsageDisplay,
 } from './supplement-plan'
 
 function diyOption(overrides: Record<string, any> = {}) {
@@ -264,5 +265,42 @@ describe('复合营养补剂统一归纳与长图排版（2026-12-23）', () => 
     expect(formatSupplementTargetNumber(0.5)).toBe('0.5')
     expect(formatSupplementTargetNumber(3.04)).toBe('3')
     expect(formatSupplementTargetNumber(18.2)).toBe('18')
+  })
+})
+
+describe('resolveSupplementUsageDisplay · 预分装实操用量去焦虑口径（2026-12-24）', () => {
+  it('粉剂/液体无论 0.1g 进位差多少，一律直接整袋加入', () => {
+    expect(resolveSupplementUsageDisplay(9.32, 9.4, 'g').showApproxUsage).toBe(false)
+    expect(resolveSupplementUsageDisplay(4.54, 4.6, 'g').showApproxUsage).toBe(false)
+    expect(resolveSupplementUsageDisplay(3.12, 3.2, 'ml').showApproxUsage).toBe(false)
+  })
+
+  it('胶囊/片剂在静默容差内（余量 ≤ 0.25 粒 且 ≤ 20%，或大份数占比 ≤ 10%）一律直接整袋加入', () => {
+    expect(resolveSupplementUsageDisplay(4.98, 5, '粒').showApproxUsage).toBe(false)
+    expect(resolveSupplementUsageDisplay(3.8, 4, '粒').showApproxUsage).toBe(false)
+    expect(resolveSupplementUsageDisplay(2.81, 3, '粒').showApproxUsage).toBe(false)
+    expect(resolveSupplementUsageDisplay(1.75, 2, '粒').showApproxUsage).toBe(false)
+    expect(resolveSupplementUsageDisplay(0.85, 1, '片').showApproxUsage).toBe(false)
+    expect(resolveSupplementUsageDisplay(22.7, 23, '粒').showApproxUsage).toBe(false)
+    expect(resolveSupplementUsageDisplay(10.1, 11, '粒').showApproxUsage).toBe(false)
+  })
+
+  it('胶囊/片剂明显多备余量时按最多 1 位小数提示约用量', () => {
+    expect(resolveSupplementUsageDisplay(1.5, 2, '粒')).toMatchObject({
+      showApproxUsage: true,
+      approxAmountText: '1.5',
+    })
+    expect(resolveSupplementUsageDisplay(0.75, 1, '片')).toMatchObject({
+      showApproxUsage: true,
+      approxAmountText: '0.8',
+    })
+    expect(resolveSupplementUsageDisplay(0.38, 1, '粒')).toMatchObject({
+      showApproxUsage: true,
+      approxAmountText: '0.4',
+    })
+    expect(resolveSupplementUsageDisplay(0.04, 1, '粒')).toMatchObject({
+      showApproxUsage: true,
+      approxAmountText: '0.1',
+    })
   })
 })

@@ -155,6 +155,105 @@ export const MAX_PURCHASABLE_PORTIONS = 99;
 /** 按"个数"计量的单位，分装量直接向上取整到整数 */
 const COUNTABLE_UNIT_KEYWORDS = ['片', '粒', '平勺', '勺', '颗', '袋', '包', '支', '滴', '胶囊'];
 
+/** 判断展示单位是否属于按个数计量的补剂（胶囊/片剂/平勺等） */
+export function isCountableSupplementUnit(unit: string | null | undefined): boolean {
+  const label = String(unit ?? '').trim();
+  if (!label) return false;
+  return COUNTABLE_UNIT_KEYWORDS.some((keyword) => label.includes(keyword));
+}
+
+export interface SupplementUsageDisplay {
+  /** 是否需要向顾客提示「约用 X（其余为整装余量）」；false 表示直接「整袋加入」 */
+  showApproxUsage: boolean;
+  /** 面向厨房实操的约用量数值（最多 1 位小数，如 0.4 / 0.8 / 1.5）；整袋加入时等于 packedAmount */
+  approxAmount: number;
+  /** 格式化后的约用量文本（不含多余尾零，如「1.5」「0.4」） */
+  approxAmountText: string;
+}
+
+/** 面向顾客实操的用量展示口径（2026-12-24 去过度精确、去焦虑化）：
+ *  1. 粉剂/液体（克、毫升等非计数单位）：0.1g 进位属于分装精度与挂壁损耗，一律直接「整袋加入」；
+ *  2. 胶囊/片剂等计数单位：
+ *     - 当多备余量 ≤ 0.25 粒 且 占比 ≤ 20%（如 4.98→5、3.8→4、2.81→3、1.75→2、0.85→1），
+ *       在 FEDIAF 安全冗余窗口内可忽略，一律直接「整袋加入」；
+ *     - 仅当多备余量确实明显（如 1.5→2、0.75→1、0.38→1）时，按最多 1 位小数提示「约用 X」。
+ */
+export function resolveSupplementUsageDisplay(
+  requestedAmount: number,
+  packedAmount: number,
+  unit: string | null | undefined,
+): SupplementUsageDisplay {
+  const requested = Number(requestedAmount);
+  const packed = Number(packedAmount);
+  const formatCompact = (value: number): string => {
+    const rounded = Math.round(value * 10) / 10;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  };
+
+  if (
+    !Number.isFinite(requested) ||
+    requested <= 0 ||
+    !Number.isFinite(packed) ||
+    packed <= 0
+  ) {
+    return {
+      showApproxUsage: false,
+      approxAmount: Number.isFinite(packed) && packed > 0 ? packed : 0,
+      approxAmountText:
+        Number.isFinite(packed) && packed > 0 ? formatCompact(packed) : '0',
+    };
+  }
+
+  // 粉剂/液体称重类：直接整袋加入，不暴露 0.0Xg 差异
+  if (!isCountableSupplementUnit(unit)) {
+    return {
+      showApproxUsage: false,
+      approxAmount: packed,
+      approxAmountText: formatCompact(packed),
+    };
+  }
+
+  const extra = guardFloat(packed - requested);
+  if (extra <= 0.001) {
+    return {
+      showApproxUsage: false,
+      approxAmount: packed,
+      approxAmountText: formatCompact(packed),
+    };
+  }
+
+  // 计数类微小余量静默容差：
+  //   · 差额 ≤ 0.25 粒 且 占比 ≤ 20%（如 4.98→5、3.8→4、2.81→3、1.75→2、0.85→1），或
+  //   · 整体多出占比 ≤ 10%（大份数如 22.7→23、10.1→11 无需为了不到一成的进位拆最后一粒）
+  const extraRatio = extra / requested;
+  if (
+    (extra <= 0.25 + 1e-6 && extraRatio <= 0.2 + 1e-6) ||
+    extraRatio <= 0.1 + 1e-6
+  ) {
+    return {
+      showApproxUsage: false,
+      approxAmount: packed,
+      approxAmountText: formatCompact(packed),
+    };
+  }
+
+  const approxAmount = Math.max(0.1, Math.round(requested * 10) / 10);
+  // 兜底：若约用量取整后已等于分装量，不再自相矛盾地提示含余量
+  if (approxAmount >= packed - 1e-6) {
+    return {
+      showApproxUsage: false,
+      approxAmount: packed,
+      approxAmountText: formatCompact(packed),
+    };
+  }
+
+  return {
+    showApproxUsage: true,
+    approxAmount,
+    approxAmountText: formatCompact(approxAmount),
+  };
+}
+
 /** 浮点误差护栏：先把中间值收敛到 6 位小数，再取整 */
 function guardFloat(value: number): number {
   return Number(value.toFixed(6));

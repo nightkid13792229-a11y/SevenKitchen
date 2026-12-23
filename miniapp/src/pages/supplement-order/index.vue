@@ -102,7 +102,7 @@
         </view>
         <view class="pack-guide-banner">
           <text class="pack-guide-text">
-            分装说明：胶囊/片剂/平勺按整粒发出，粉剂按 0.1g 进位；做饭时请按每行标注的「实需量」加入，多出部分为整装余量。
+            分装说明：已按本批用量配好，标有「整袋加入」的直接全倒即可；个别胶囊/片剂因整粒封装多备了余量，做饭时按标注大概用量添加即可，无需苛求精准。
           </text>
         </view>
         <view
@@ -380,9 +380,10 @@ import {
 import { runSupplementPayment } from '../../utils/supplement-payment'
 import { fetchMyDiySheets, updateDiySheetPlan, type DIYSheetSummary } from '../../api/diy-sheets'
 import { buildPurchaseLineOptions } from './line-options'
-import type {
-  SupplementPlanResponse,
-  SupplementRepackOption
+import {
+  resolveSupplementUsageDisplay,
+  type SupplementPlanResponse,
+  type SupplementRepackOption
 } from '../../utils/supplement-plan'
 import { usePackagePlan } from '../../composables/usePackagePlan'
 import { inferPackagePlanMode } from '../../utils/package-plan-mode'
@@ -647,13 +648,19 @@ function lineShippingNote(line: any): string {
     Number(item.reference.amount) > 0
       ? `${formatAmount(Number(item.reference.amount))}${item.reference.displayUnit || item.reference.unit || ''}`
       : ''
-  const curAmt =
-    Number(line.amount) > 0
-      ? `${formatAmount(Number(line.amount))}${line.unit || ''}`
+  const usage = resolveSupplementUsageDisplay(
+    Number(line.amount),
+    Number(line.packedAmount),
+    line.unit
+  )
+  const curPart = usage.showApproxUsage
+    ? `本款约用 ${usage.approxAmountText}${line.unit || ''}`
+    : Number(line.packedAmount) > 0
+      ? `本款整袋 ${formatAmount(Number(line.packedAmount))}${line.unit || ''}`
       : ''
 
-  if (refBrand && refAmt && curAmt) {
-    return `食谱参考款 ${refBrand}（${refAmt}）→ 本款实需 ${curAmt}`
+  if (refBrand && refAmt && curPart) {
+    return `食谱参考款 ${refBrand}（${refAmt}）→ ${curPart}`
   }
   const spec = [selected.brand, selected.productModel]
     .map((value) => String(value || '').trim())
@@ -662,16 +669,17 @@ function lineShippingNote(line: any): string {
   return `分装寄送：${selected.name}${spec ? ` ${spec}` : ''}`
 }
 
-/** 右侧实需量副行提示：多发了取整余量时标出实需量，多袋时明确「每袋实需」，完全相等时标「整袋加入」 */
+/** 右侧实操用量副行提示：粉剂与容差内的胶囊/片剂一律标「整袋加入」，仅明显多备余量时标「约用 X」 */
 function lineNeededHint(line: QuoteLineState): string {
   const needed = Number(line.amount)
   const packed = Number(line.packedAmount)
   if (!Number.isFinite(needed) || needed <= 0 || !Number.isFinite(packed) || packed <= 0) {
     return ''
   }
-  if (packed - needed > 0.001) {
-    const prefix = portionMultiplier.value > 1 ? '每袋实需' : '实需'
-    return `${prefix} ${formatAmount(needed)}${line.unit || ''}`
+  const usage = resolveSupplementUsageDisplay(needed, packed, line.unit)
+  if (usage.showApproxUsage) {
+    const prefix = portionMultiplier.value > 1 ? '每袋约用' : '约用'
+    return `${prefix} ${usage.approxAmountText}${line.unit || ''}`
   }
   return '整袋加入'
 }

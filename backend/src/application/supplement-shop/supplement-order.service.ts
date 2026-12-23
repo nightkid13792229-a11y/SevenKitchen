@@ -20,6 +20,7 @@ import { IngredientType } from '../../domain/ingredient/enums';
 import {
   SupplementPricingService,
   resolveMaxPortionMultiplier,
+  resolveSupplementUsageDisplay,
   type SupplementQuote,
   type SupplementQuoteLineInput,
 } from './supplement-pricing.service';
@@ -83,7 +84,7 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const DEFAULT_STORAGE_CONDITION = '避光、密封、阴凉干燥处保存';
 
 /** 标签上的合规声明 */
-const LABEL_DISCLAIMER = '分装小样，非直接食用，按本批需用添加';
+const LABEL_DISCLAIMER = '分装小样，非直接食用，按标示用量添加';
 
 /** 袋内含食品级硅胶干燥剂时的提示 */
 const LABEL_DESICCANT_NOTICE = '内含干燥剂，请勿食用';
@@ -2318,12 +2319,11 @@ export class SupplementOrderService {
         const expiryDate = this.toDateText(item.packedExpiryDate);
         const requestedNum = Number(item.requestedAmount);
         const packedNum = Number(item.packedAmount);
-        const extraNum =
-          Number.isFinite(requestedNum) && Number.isFinite(packedNum)
-            ? Number((packedNum - requestedNum).toFixed(2))
-            : 0;
-        const hasExtra =
-          Number.isFinite(requestedNum) && requestedNum > 0 && extraNum > 0.001;
+        const usageDisplay = resolveSupplementUsageDisplay(
+          requestedNum,
+          packedNum,
+          item.unit,
+        );
         const isSubstituted = Boolean(
           (item.sourceIngredientId &&
             item.sourceIngredientId !== item.ingredientId) ||
@@ -2331,13 +2331,13 @@ export class SupplementOrderService {
             (item as any).originalItem,
         );
         const actualUsageText =
-          Number.isFinite(requestedNum) && requestedNum > 0
-            ? hasExtra
-              ? `本批需用：${formatAmount(requestedNum)}${item.unit}`
-              : `本批需用：${formatAmount(requestedNum)}${item.unit}（整袋加入）`
+          Number.isFinite(packedNum) && packedNum > 0
+            ? usageDisplay.showApproxUsage
+              ? `本批约用：${usageDisplay.approxAmountText}${item.unit}`
+              : '本批需用：整袋加入'
             : undefined;
-        const actualUsageHint = hasExtra
-          ? `含${formatAmount(extraNum)}${item.unit}整装余量，请按需用添加`
+        const actualUsageHint = usageDisplay.showApproxUsage
+          ? '其余为整装余量，大概投放即可'
           : '';
         const shared = {
           itemId: item.id,
@@ -2360,9 +2360,9 @@ export class SupplementOrderService {
           isSubstituted,
           actualUsageText,
           actualUsageHint,
-          usageText: hasExtra
-            ? `本批需用 ${formatAmount(requestedNum)}${item.unit}（袋内含取整余量）`
-            : `本批需用 ${formatAmount(requestedNum)}${item.unit}（整袋加入）`,
+          usageText: usageDisplay.showApproxUsage
+            ? `本批约用 ${usageDisplay.approxAmountText}${item.unit}（其余为整装余量）`
+            : '本批需用：整袋加入',
           packerName,
           disclaimer: config.labelIncludeDesiccantNotice
             ? `${LABEL_DISCLAIMER}；${LABEL_DESICCANT_NOTICE}`

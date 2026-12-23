@@ -478,34 +478,61 @@ describe('补剂订单 · 分装发货售后', () => {
       expect(kelp.usageText).toContain('本批需用');
     });
 
-    it('标签用法文案区分「袋内含取整余量」与「整袋加入」，不误写成每日用量', async () => {
+    it('标签用法文案区分粉剂整袋加入、容差内整粒整袋加入与明显多备余量的约用提示', async () => {
       store.status = 'PACKED';
       const packedAt = new Date('2026-09-18T02:00:00Z');
+      // 1) 胶囊明显多备余量（1.5 → 2粒）：提示「本批约用：1.5粒」+ 温和余量提示
       store.items[0].packedAt = packedAt;
       store.items[0].packedExpiryDate = new Date('2027-03-18T00:00:00Z');
       store.items[0].requestedAmount = 1.5;
       store.items[0].packedAmount = 2;
       store.items[0].unit = '粒';
+      // 2) 粉剂即使有 0.08g 进位差值（9.32g → 9.4g）：一律「整袋加入」，不暴露微量差值
       store.items[1].packedAt = packedAt;
       store.items[1].packedExpiryDate = new Date('2027-06-18T00:00:00Z');
-      store.items[1].requestedAmount = 4.6;
-      store.items[1].packedAmount = 4.6;
+      store.items[1].requestedAmount = 9.32;
+      store.items[1].packedAmount = 9.4;
       store.items[1].unit = 'g';
+      // 3) 胶囊接近整数（4.98 → 5粒 / 2.81 → 3粒）：在容差内直接「整袋加入」
+      store.items.push({
+        ...store.items[0],
+        id: 'item-near-int',
+        name: '胆碱胶囊',
+        requestedAmount: 4.98,
+        packedAmount: 5,
+        unit: '粒',
+      });
+      // 4) 极小剂量胶囊（0.38 → 1粒）：最多 1 位小数，显示「本批约用：0.4粒」
+      store.items.push({
+        ...store.items[0],
+        id: 'item-small-dose',
+        name: '柠檬酸镁',
+        requestedAmount: 0.38,
+        packedAmount: 1,
+        unit: '粒',
+      });
 
       const result = await service.getOrderLabels('order-1');
 
-      expect(result.labels[0].usageText).toBe(
-        '本批需用 1.5粒（袋内含取整余量）',
-      );
-      expect(result.labels[0].actualUsageText).toBe('本批需用：1.5粒');
+      expect(result.labels[0].usageText).toBe('本批约用 1.5粒（其余为整装余量）');
+      expect(result.labels[0].actualUsageText).toBe('本批约用：1.5粒');
       expect(result.labels[0].actualUsageHint).toBe(
-        '含0.5粒整装余量，请按需用添加',
+        '其余为整装余量，大概投放即可',
       );
-      expect(result.labels[1].usageText).toBe('本批需用 4.6g（整袋加入）');
-      expect(result.labels[1].actualUsageText).toBe(
-        '本批需用：4.6g（整袋加入）',
-      );
+
+      expect(result.labels[1].usageText).toBe('本批需用：整袋加入');
+      expect(result.labels[1].actualUsageText).toBe('本批需用：整袋加入');
       expect(result.labels[1].actualUsageHint).toBe('');
+
+      expect(result.labels[2].usageText).toBe('本批需用：整袋加入');
+      expect(result.labels[2].actualUsageText).toBe('本批需用：整袋加入');
+      expect(result.labels[2].actualUsageHint).toBe('');
+
+      expect(result.labels[3].usageText).toBe('本批约用 0.4粒（其余为整装余量）');
+      expect(result.labels[3].actualUsageText).toBe('本批约用：0.4粒');
+      expect(result.labels[3].actualUsageHint).toBe(
+        '其余为整装余量，大概投放即可',
+      );
     });
 
     it('加量后按袋展开：买 3 份就出 3 张，并带「第几袋 / 共几袋」', async () => {

@@ -47,6 +47,9 @@ describe('store-wide dual label printers regression guards', () => {
   it('supports store-wide custom naming, per-device rename in scan list, and cross-slot rebind protection on all three print pages', () => {
     [prodPrinter, suppPrinter, invPrinter].forEach((src) => {
       expect(src).toContain('dedupeScannedPrinters');
+      expect(src).toContain('JC_BUILD_PLATFORM_UNI');
+      expect(src).toContain('printImageWithJCSDK');
+      expect(src).not.toContain("setBuildPlatform('uniapp')");
     });
     [prodPage, suppPage, invPage].forEach((src) => {
       expect(src).toContain('saveStoreLabelPrinterSlot');

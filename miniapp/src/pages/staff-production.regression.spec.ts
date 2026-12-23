@@ -251,8 +251,9 @@ describe('staff production scheduling guardrails', () => {
     [jcingPrinterSource].forEach((source) => {
       expect(source).toContain('const LABEL_PAPER_WIDTH_MM = 70');
       expect(source).toContain('const LABEL_PAPER_HEIGHT_MM = 100');
-      expect(source).toContain('JCAPI.startDrawLabel(canvasId, component, LABEL_PAPER_WIDTH_MM, LABEL_PAPER_HEIGHT_MM, 0, null)');
-      expect(source).toContain('JCAPI.drawImage(tempFilePath, 0, 0, LABEL_PAPER_WIDTH_MM, LABEL_PAPER_HEIGHT_MM, 0)');
+      expect(source).toContain('printImageWithJCSDK({');
+      expect(source).toContain('widthMm: LABEL_PAPER_WIDTH_MM');
+      expect(source).toContain('heightMm: LABEL_PAPER_HEIGHT_MM');
       expect(source).not.toContain('JCAPI.startDrawLabel(canvasId, component, 75, 100, 0, null)');
       expect(source).not.toContain('JCAPI.drawImage(tempFilePath, 0, 0, 75, 100, 0)');
     });

@@ -11,6 +11,7 @@ export type LabelPrintFailureKind =
   | 'image-missing'
   | 'timeout'
   | 'printer-busy'
+  | 'printer-error'
   | 'canvas-missing'
   | 'unknown'
 
@@ -92,11 +93,12 @@ export function classifyLabelPrintError(
       || (error as { message?: unknown })?.message
       || '')
 
-  if (message.includes('打印机未连接')) return 'not-connected'
-  if (message.includes('Canvas参数缺失')) return 'canvas-missing'
+  if (message.includes('打印机未连接') || message.includes('蓝牙断开')) return 'not-connected'
+  if (message.includes('打印机报错：')) return 'printer-error'
+  if (message.includes('Canvas参数缺失') || message.includes('画布读取图片失败')) return 'canvas-missing'
   if (message.includes('保存图片文件失败')) return 'image-missing'
   if (message.includes('SDK忙') || message.includes('startJob回调未触发')) return 'printer-busy'
-  if (elapsedMs >= PRINT_TIMEOUT_MS) return 'timeout'
+  if (message.includes('打印超时') || elapsedMs >= PRINT_TIMEOUT_MS) return 'timeout'
   return 'unknown'
 }
 
@@ -137,11 +139,22 @@ export function describeLabelPrintFailure(
         hint: '上一个任务还没结束。等几秒再点「补打这一张」。',
         detail,
       }
+    case 'printer-error': {
+      const reason = detail?.replace(/^打印机报错：/, '').trim() || '设备异常'
+      return {
+        kind,
+        title: '打印机异常',
+        hint: `打印机回报「${reason}」。请先检查纸卷、合盖或电量后重新打印。`,
+        detail,
+      }
+    }
     case 'canvas-missing':
       return {
         kind,
         title: '打印组件没准备好',
-        hint: '退出本页重新进来一次再打。',
+        hint: detail && detail.includes('画布读取图片失败')
+          ? `${detail}。请退出本页重新进入后再试。`
+          : '退出本页重新进来一次再打。',
         detail,
       }
     default:

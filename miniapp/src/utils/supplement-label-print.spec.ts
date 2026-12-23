@@ -47,7 +47,14 @@ describe('supplement label print failures', () => {
     expect(classifyLabelPrintError(new Error('Canvas参数缺失，请刷新页面后重试'), 100)).toBe(
       'canvas-missing',
     )
-    // 精臣 SDK 20 秒兜底超时是 resolve 而不是 reject，只能靠耗时认出来
+    expect(classifyLabelPrintError(new Error('画布读取图片失败：画布像素为空'), 100)).toBe(
+      'canvas-missing',
+    )
+    expect(classifyLabelPrintError(new Error('打印机报错：缺纸'), 100)).toBe('printer-error')
+    expect(classifyLabelPrintError(new Error('打印超时：未收到打印机出纸确认'), 100)).toBe('timeout')
+    expect(classifyLabelPrintError(new Error('打印中途打印机蓝牙断开，请重连后重试'), 100)).toBe(
+      'not-connected',
+    )
     expect(classifyLabelPrintError(null, PRINT_TIMEOUT_MS)).toBe('timeout')
     expect(classifyLabelPrintError(new Error('未知错误'), 500)).toBe('unknown')
   })
@@ -56,6 +63,7 @@ describe('supplement label print failures', () => {
     const notConnected = describeLabelPrintFailure('not-connected', 0, 12)
     const imageMissing = describeLabelPrintFailure('image-missing', 0, 12)
     const timeout = describeLabelPrintFailure('timeout', 0, 12)
+    const printerError = describeLabelPrintFailure('printer-error', 0, 12, '打印机报错：缺纸')
 
     expect(notConnected.title).toBe('打印机未连接')
     expect(notConnected.hint).toContain('连接打印机')
@@ -67,6 +75,9 @@ describe('supplement label print failures', () => {
     // 超时的关键动作：先看出纸没有，而不是无脑重打
     expect(timeout.hint).toContain('出纸')
     expect(timeout.hint).toContain('补打这一张')
+
+    expect(printerError.title).toBe('打印机异常')
+    expect(printerError.hint).toContain('缺纸')
   })
 
   it('带上第几张和原始错误，方便定位是哪一张、为什么', () => {

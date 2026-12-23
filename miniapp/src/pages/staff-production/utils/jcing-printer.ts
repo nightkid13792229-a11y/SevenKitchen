@@ -6,6 +6,10 @@
 import JCAPI from './jcing-sdk/JCAPI';
 import { drawProductionLabelWithJCSDK, LabelData } from './label-renderer';
 import {
+  JC_BUILD_PLATFORM_UNI,
+  printImageWithJCSDK,
+} from '../../../utils/jcing-print-image';
+import {
   dedupeScannedPrinters,
   fetchStoreLabelPrinters,
   isSameBluetoothName,
@@ -21,8 +25,8 @@ const LABEL_PAPER_WIDTH_MM = 70;
 const LABEL_PAPER_HEIGHT_MM = 100;
 const SELF_SWITCH_SETTLE_MS = 350;
 
-// 初始化SDK: 设置编译平台为uniapp（必须在SDK使用前调用）
-JCAPI.setBuildPlatform('uniapp');
+// 初始化SDK: 设置编译平台为 Uni环境编译（必须在SDK使用前调用）
+JCAPI.setBuildPlatform(JC_BUILD_PLATFORM_UNI);
 console.log('[JCPrinter] SDK已初始化,编译平台: uniapp');
 
 export interface PrinterInfo {
@@ -73,7 +77,15 @@ export function getConnName(): string {
  * 检查打印机是否已连接
  */
 export function isConnectedPrinter(): boolean {
-  return connected;
+  if (!connected) return false;
+  const conn = JCAPI.getConnName();
+  if (!conn?.name) {
+    connected = false;
+    currentPrinter = null;
+    unregisterActivePrinterSession(OWNER_ID);
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -316,70 +328,20 @@ export async function printLabelFromImage(
   canvasId?: string,
   component?: any,
 ): Promise<void> {
-  if (!connected) {
+  if (!isConnectedPrinter()) {
     throw new Error('打印机未连接');
   }
-
-  if (!canvasId || !component) {
-    console.error('[JCPrinter] Canvas参数缺失，无法使用canvas绘制流程');
-    throw new Error('Canvas参数缺失，请刷新页面后重试');
-  }
-
-  return new Promise((resolve, reject) => {
-    let completed = false;
-
-    const timeoutId = setTimeout(() => {
-      if (!completed) {
-        completed = true;
-        console.warn('[JCPrinter] 打印任务超时');
-        resolve();
-      }
-    }, 20000);
-
-    const fs = uni.getFileSystemManager();
-    const tempFilePath = `${wx.env.USER_DATA_PATH}/label_${Date.now()}.png`;
-
-    try {
-      const buffer = uni.base64ToArrayBuffer(imageBase64);
-      fs.writeFileSync(tempFilePath, buffer, 'binary');
-    } catch (err) {
-      console.error('[JCPrinter] 保存临时文件失败:', err);
-      clearTimeout(timeoutId);
-      reject(new Error('保存图片文件失败'));
-      return;
-    }
-
-    JCAPI.startJob(1, 3, count, () => {
-      JCAPI.startDrawLabel(canvasId, component, LABEL_PAPER_WIDTH_MM, LABEL_PAPER_HEIGHT_MM, 0, null);
-      JCAPI.drawImage(tempFilePath, 0, 0, LABEL_PAPER_WIDTH_MM, LABEL_PAPER_HEIGHT_MM, 0);
-      JCAPI.endDrawLabel(() => {
-        JCAPI.print(count, () => {
-          if (!completed) {
-            completed = true;
-            clearTimeout(timeoutId);
-            try {
-              fs.unlinkSync(tempFilePath);
-            } catch {
-              // ignore
-            }
-            resolve();
-          }
-        });
-
-        setTimeout(() => {
-          if (!completed) {
-            completed = true;
-            clearTimeout(timeoutId);
-            try {
-              fs.unlinkSync(tempFilePath);
-            } catch {
-              // ignore
-            }
-            resolve();
-          }
-        }, 5000);
-      });
-    });
+  await printImageWithJCSDK({
+    jcApi: JCAPI,
+    imageBase64,
+    count,
+    widthMm: LABEL_PAPER_WIDTH_MM,
+    heightMm: LABEL_PAPER_HEIGHT_MM,
+    canvasId,
+    component,
+    tempFilePrefix: 'prod_label',
+    onDisconnect,
+    logPrefix: '[ProductionJCPrinter]',
   });
 }
 

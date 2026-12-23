@@ -1341,13 +1341,28 @@ async function printSingleOrder(order: OrderPrintConfig) {
         } else if (errorMessage.includes('SDK忙') || errorMessage.includes('startJob回调未触发')) {
           uni.showModal({
             title: '打印机忙碌',
-            content: '打印机正在处理任务，请稍等几秒后重试。',
+            content: '打印机正在处理任务或未响应，请稍等几秒或重连后重试。',
+            showCancel: false,
+            confirmText: '知道了'
+          });
+        } else if (errorMessage.includes('打印机报错：')) {
+          const reason = errorMessage.replace(/^打印机报错：/, '').trim() || '设备异常';
+          uni.showModal({
+            title: '打印机异常',
+            content: `打印机回报「${reason}」，请先检查纸卷、合盖或电量后再重试。`,
+            showCancel: false,
+            confirmText: '知道了'
+          });
+        } else if (errorMessage.includes('打印超时') || errorMessage.includes('画布读取图片失败') || errorMessage.includes('蓝牙断开') || errorMessage.includes('打印机未连接')) {
+          uni.showModal({
+            title: '未能出纸',
+            content: errorMessage,
             showCancel: false,
             confirmText: '知道了'
           });
         } else {
           uni.showToast({
-            title: '打印失败',
+            title: errorMessage || '打印失败',
             icon: 'none'
           });
         }

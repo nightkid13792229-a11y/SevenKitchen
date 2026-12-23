@@ -7,6 +7,10 @@
 
 import JCAPI from './jcing-sdk/JCAPI';
 import {
+  JC_BUILD_PLATFORM_UNI,
+  printImageWithJCSDK,
+} from '../../../utils/jcing-print-image';
+import {
   dedupeScannedPrinters,
   fetchStoreLabelPrinters,
   isSameBluetoothName,
@@ -22,7 +26,7 @@ const LABEL_PAPER_WIDTH_MM = 40;
 const LABEL_PAPER_HEIGHT_MM = 60;
 const SELF_SWITCH_SETTLE_MS = 350;
 
-JCAPI.setBuildPlatform('uniapp');
+JCAPI.setBuildPlatform(JC_BUILD_PLATFORM_UNI);
 
 export interface PrinterInfo {
   name: string;
@@ -164,81 +168,20 @@ export async function printLabelFromImage(
   canvasId?: string,
   component?: any,
 ): Promise<void> {
-  if (!connected) {
+  if (!isConnectedPrinter()) {
     throw new Error('打印机未连接');
   }
-  if (!canvasId || !component) {
-    throw new Error('Canvas参数缺失，请刷新页面后重试');
-  }
-
-  return new Promise((resolve, reject) => {
-    let completed = false;
-
-    const timeoutId = setTimeout(() => {
-      if (!completed) {
-        completed = true;
-        resolve();
-      }
-    }, 20000);
-
-    const fs = uni.getFileSystemManager();
-    const tempFilePath = `${wx.env.USER_DATA_PATH}/inv_label_${Date.now()}.png`;
-
-    try {
-      const buffer = uni.base64ToArrayBuffer(imageBase64);
-      fs.writeFileSync(tempFilePath, buffer, 'binary');
-    } catch (err) {
-      clearTimeout(timeoutId);
-      console.error('[InventoryJCPrinter] 保存临时文件失败:', err);
-      reject(new Error('保存图片文件失败'));
-      return;
-    }
-
-    JCAPI.startJob(1, 3, count, () => {
-      JCAPI.startDrawLabel(
-        canvasId,
-        component,
-        LABEL_PAPER_WIDTH_MM,
-        LABEL_PAPER_HEIGHT_MM,
-        0,
-        null,
-      );
-      JCAPI.drawImage(
-        tempFilePath,
-        0,
-        0,
-        LABEL_PAPER_WIDTH_MM,
-        LABEL_PAPER_HEIGHT_MM,
-        0,
-      );
-      JCAPI.endDrawLabel(() => {
-        JCAPI.print(count, () => {
-          if (!completed) {
-            completed = true;
-            clearTimeout(timeoutId);
-            try {
-              fs.unlinkSync(tempFilePath);
-            } catch {
-              // ignore cleanup errors
-            }
-            resolve();
-          }
-        });
-
-        setTimeout(() => {
-          if (!completed) {
-            completed = true;
-            clearTimeout(timeoutId);
-            try {
-              fs.unlinkSync(tempFilePath);
-            } catch {
-              // ignore cleanup errors
-            }
-            resolve();
-          }
-        }, 5000);
-      });
-    });
+  await printImageWithJCSDK({
+    jcApi: JCAPI,
+    imageBase64,
+    count,
+    widthMm: LABEL_PAPER_WIDTH_MM,
+    heightMm: LABEL_PAPER_HEIGHT_MM,
+    canvasId,
+    component,
+    tempFilePrefix: 'inv_label',
+    onDisconnect,
+    logPrefix: '[InventoryJCPrinter]',
   });
 }
 
@@ -263,7 +206,15 @@ export function getConnName(): string {
 }
 
 export function isConnectedPrinter(): boolean {
-  return connected;
+  if (!connected) return false;
+  const conn = JCAPI.getConnName();
+  if (!conn?.name) {
+    connected = false;
+    currentPrinter = null;
+    unregisterActivePrinterSession(OWNER_ID);
+    return false;
+  }
+  return true;
 }
 
 const inventoryJcPrinter = {

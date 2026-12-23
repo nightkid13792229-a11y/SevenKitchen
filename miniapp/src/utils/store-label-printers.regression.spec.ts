@@ -44,12 +44,17 @@ describe('store-wide dual label printers regression guards', () => {
     expect(invPage).toContain('jcPrinter.disconnect()');
   });
 
-  it('supports store-wide custom naming and cross-slot rebind protection on all three print pages', () => {
+  it('supports store-wide custom naming, per-device rename in scan list, and cross-slot rebind protection on all three print pages', () => {
+    [prodPrinter, suppPrinter, invPrinter].forEach((src) => {
+      expect(src).toContain('dedupeScannedPrinters');
+    });
     [prodPage, suppPage, invPage].forEach((src) => {
       expect(src).toContain('saveStoreLabelPrinterSlot');
+      expect(src).toContain('saveStoreLabelPrinterAlias');
       expect(src).toContain('clearStoreLabelPrinterSlot');
       expect(src).toContain('buildCrossSlotRebindWarning');
       expect(src).toContain('openRenameModal');
+      expect(src).toContain('openRenameForPrinter');
       expect(src).toContain('savePrinterAlias');
     });
   });

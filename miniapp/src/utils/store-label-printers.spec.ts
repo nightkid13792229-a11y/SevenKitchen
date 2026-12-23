@@ -13,6 +13,7 @@ import {
   buildSlotConnectGuideText,
   clearStoreLabelPrinterSlot,
   decorateScannedPrinters,
+  dedupeScannedPrinters,
   fetchStoreLabelPrinters,
   findSlotByBluetoothName,
   formatPrinterDisplayName,
@@ -21,6 +22,7 @@ import {
   registerActivePrinterSession,
   releaseOtherPrinterSessions,
   resetStoreLabelPrintersMemoryCacheForTests,
+  saveStoreLabelPrinterAlias,
   saveStoreLabelPrinterSlot,
   unregisterActivePrinterSession,
   type LabelPrintersConfig,
@@ -45,12 +47,17 @@ describe('store-label-printers helpers', () => {
       deviceId: null,
       updatedAt: '2026-12-21T02:00:00.000Z',
     },
+    aliases: {
+      'B3S-H1000001': '生产区-鲜食大标签',
+      'B3S-H2000002': '分装区-补剂小标签',
+    },
   };
 
   it('normalizes malformed payloads safely', () => {
     expect(normalizeStoreLabelPrinters(null)).toEqual({
       production_70x100: null,
       small_40x60: null,
+      aliases: {},
     });
     const parsed = normalizeStoreLabelPrinters({
       production_70x100: { bluetoothName: 'B3S-H999' },
@@ -106,6 +113,57 @@ describe('store-label-printers helpers', () => {
     });
     const cleared = await clearStoreLabelPrinterSlot('small_40x60');
     expect(cleared.small_40x60).toBeNull();
+
+    requestMock.mockResolvedValueOnce({
+      code: 0,
+      message: 'Success',
+      data: {
+        production_70x100: null,
+        small_40x60: null,
+        aliases: {
+          'B3S_P-H205012021': '鲜食大标签机',
+        },
+      },
+    });
+    const aliased = await saveStoreLabelPrinterAlias(
+      'B3S_P-H205012021',
+      '鲜食大标签机',
+    );
+    expect(aliased.aliases['B3S_P-H205012021']).toBe('鲜食大标签机');
+  });
+
+  it('deduplicates repeated Bluetooth scan entries and resolves unbound aliases', () => {
+    const raw = [
+      { name: 'B3S_P-IC05070774', deviceId: '' },
+      { name: 'b3s_p-ic05070774', deviceId: 'dev-ic' },
+      { name: 'B3S_P-H205012021', deviceId: 'dev-h2' },
+      { name: '未知设备', deviceId: 'dev-x' },
+    ];
+    expect(dedupeScannedPrinters(raw)).toEqual([
+      { name: 'b3s_p-ic05070774', deviceId: 'dev-ic' },
+      { name: 'B3S_P-H205012021', deviceId: 'dev-h2' },
+    ]);
+
+    const config: LabelPrintersConfig = {
+      production_70x100: null,
+      small_40x60: {
+        bluetoothName: 'B3S_P-IC05070774',
+        alias: '补剂分装&原料储存标签',
+        deviceId: 'dev-ic',
+        updatedAt: '2026-12-23T14:00:00.000Z',
+      },
+      aliases: {
+        'B3S_P-IC05070774': '补剂分装&原料储存标签',
+        'B3S_P-H205012021': '生产区-鲜食大标签',
+      },
+    };
+    const decorated = decorateScannedPrinters(raw, 'small_40x60', config);
+    expect(decorated).toHaveLength(2);
+    expect(decorated[0].displayName).toBe('补剂分装&原料储存标签');
+    expect(decorated[0].hasCustomAlias).toBe(true);
+    expect(decorated[1].displayName).toBe('生产区-鲜食大标签');
+    expect(decorated[1].hasCustomAlias).toBe(true);
+    expect(decorated[1].boundSlot).toBeNull();
   });
 
   it('resolves slot and display alias case-insensitively by bluetoothName', () => {

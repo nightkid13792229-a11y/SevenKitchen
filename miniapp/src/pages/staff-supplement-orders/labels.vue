@@ -121,7 +121,17 @@
                 </view>
                 <text class="printer-item-id">蓝牙编号: {{ printer.name || '未知' }}</text>
               </view>
-              <text class="select-icon">→</text>
+              <view class="printer-item-actions">
+                <button
+                  class="printer-item-rename-btn"
+                  @tap.stop="openRenameForPrinter(printer)"
+                >
+                  {{ printer.hasCustomAlias ? '改名' : '命名' }}
+                </button>
+                <text class="select-icon">
+                  {{ printer.isCurrentSlot && isPrinterConnected ? '已连' : '→' }}
+                </text>
+              </view>
             </view>
           </scroll-view>
         </view>
@@ -176,23 +186,23 @@
       :style="{ width: CANVAS_WIDTH + 'px', height: CANVAS_HEIGHT + 'px', position: 'fixed', left: '-9999px', top: '0' }"
     ></canvas>
 
-    <!-- 打印机自定义命名弹窗（全店同步） -->
+    <!-- 打印机自定义命名弹窗（全店同步，支持列表内任意机器逐台命名/改名） -->
     <view v-if="showRenameModal" class="rename-modal-mask" @tap="closeRenameModal">
       <view class="rename-modal-card" @tap.stop>
-        <view class="rename-modal-title">命名「分装区小标签机」</view>
+        <view class="rename-modal-title">{{ renameModalTitle }}</view>
         <text class="rename-modal-sub">
-          蓝牙编号：{{ boundPrinter?.bluetoothName || printerName || '—' }}（补剂与库存盘点共用，修改后全店手机自动同步）
+          蓝牙编号：{{ renameTargetBluetoothName || boundPrinter?.bluetoothName || printerName || '—' }}（修改后全店手机自动同步）
         </text>
         <input
           v-model="renameDraft"
           class="rename-modal-input"
           type="text"
           maxlength="30"
-          placeholder="如：分装区-补剂盘点小标签"
+          placeholder="如：分装区-补剂盘点小标签 / 生产区-鲜食大标签"
         />
         <view class="rename-modal-actions">
           <button
-            v-if="boundPrinter"
+            v-if="isRenamingCurrentBoundPrinter"
             class="rename-unbind-btn"
             :disabled="savingAlias"
             @tap="handleUnbindPrinter"
@@ -230,6 +240,7 @@ import {
   getCachedStoreLabelPrinters,
   isSameBluetoothName,
   LABEL_PRINTER_SLOT_META,
+  saveStoreLabelPrinterAlias,
   saveStoreLabelPrinterSlot,
   type LabelPrintersConfig,
   type ScannedPrinterDisplayItem,
@@ -295,11 +306,25 @@ const isAutoConnecting = ref(false)
 const availablePrinters = ref<ScannedPrinterDisplayItem[]>([])
 const showPrinterList = ref(false)
 const showRenameModal = ref(false)
+const renameTargetBluetoothName = ref('')
 const renameDraft = ref('')
 const savingAlias = ref(false)
 let stopDisconnectWatch: (() => void) | null = null
 
 const boundPrinter = computed(() => storePrintersConfig.value[PRINTER_SLOT])
+const isRenamingCurrentBoundPrinter = computed(
+  () =>
+    Boolean(boundPrinter.value) &&
+    isSameBluetoothName(
+      boundPrinter.value?.bluetoothName,
+      renameTargetBluetoothName.value || boundPrinter.value?.bluetoothName,
+    ),
+)
+const renameModalTitle = computed(() =>
+  isRenamingCurrentBoundPrinter.value
+    ? '命名「分装区小标签机」'
+    : '命名标签打印机',
+)
 const printerDisplayText = computed(() => {
   if (isPrinterConnected.value) {
     const alias =
@@ -623,8 +648,13 @@ async function selectPrinter(printer: ScannedPrinterDisplayItem) {
         bluetoothName: printer.name,
         deviceId: printer.deviceId || null,
       })
-      if (isNewBinding) {
+      if (isNewBinding && !printer.hasCustomAlias) {
         openRenameModal()
+      } else if (isNewBinding) {
+        uni.showToast({
+          title: `已绑定「${boundPrinter.value?.alias || printer.displayName}」`,
+          icon: 'success',
+        })
       }
     } catch {
       uni.showToast({ title: '已连接，但同步全店配置失败', icon: 'none' })
@@ -636,14 +666,23 @@ async function selectPrinter(printer: ScannedPrinterDisplayItem) {
 }
 
 function openRenameModal() {
+  renameTargetBluetoothName.value =
+    boundPrinter.value?.bluetoothName || printerName.value || ''
   renameDraft.value =
     boundPrinter.value?.alias || LABEL_PRINTER_SLOT_META[PRINTER_SLOT].defaultAlias
+  showRenameModal.value = true
+}
+
+function openRenameForPrinter(printer: ScannedPrinterDisplayItem) {
+  renameTargetBluetoothName.value = printer.name
+  renameDraft.value = printer.hasCustomAlias ? printer.displayName : ''
   showRenameModal.value = true
 }
 
 function closeRenameModal() {
   if (savingAlias.value) return
   showRenameModal.value = false
+  renameTargetBluetoothName.value = ''
 }
 
 async function savePrinterAlias() {
@@ -652,12 +691,24 @@ async function savePrinterAlias() {
     uni.showToast({ title: '请输入打印机名称', icon: 'none' })
     return
   }
+  const targetBluetoothName =
+    renameTargetBluetoothName.value || boundPrinter.value?.bluetoothName || ''
   savingAlias.value = true
   try {
-    storePrintersConfig.value = await saveStoreLabelPrinterSlot(PRINTER_SLOT, {
-      alias: nextAlias,
-    })
+    storePrintersConfig.value = targetBluetoothName
+      ? await saveStoreLabelPrinterAlias(targetBluetoothName, nextAlias)
+      : await saveStoreLabelPrinterSlot(PRINTER_SLOT, {
+          alias: nextAlias,
+        })
+    if (availablePrinters.value.length > 0) {
+      availablePrinters.value = decorateScannedPrinters(
+        availablePrinters.value.map((item) => item.raw),
+        PRINTER_SLOT,
+        storePrintersConfig.value,
+      )
+    }
     showRenameModal.value = false
+    renameTargetBluetoothName.value = ''
     uni.showToast({ title: '已命名并全店同步', icon: 'success' })
   } catch (err: any) {
     uni.showToast({ title: err?.message || '保存名称失败', icon: 'none' })
@@ -1196,8 +1247,31 @@ onUnload(() => {
   color: #968f6d;
 }
 
+.printer-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  flex-shrink: 0;
+}
+
+.printer-item-rename-btn {
+  margin: 0;
+  padding: 0 18rpx;
+  height: 48rpx;
+  line-height: 48rpx;
+  font-size: 22rpx;
+  color: #2b5040;
+  background: #edf4ef;
+  border-radius: 999rpx;
+  border: none;
+}
+
+.printer-item-rename-btn::after {
+  border: none;
+}
+
 .select-icon {
-  font-size: 32rpx;
+  font-size: 28rpx;
   color: #2b5040;
 }
 

@@ -16,6 +16,7 @@ import {
 import { GlobalConfigService } from '../../application/config/global-config.service';
 import {
   UpdateGlobalConfigDto,
+  UpdateLabelPrinterAliasDto,
   UpdateLabelPrinterSlotDto,
 } from '../dto/global-config.dto';
 import { AuthGuard } from '../auth/auth.guard';
@@ -90,6 +91,16 @@ export class GlobalConfigController {
   @Get('label-printers')
   async getLabelPrinters() {
     const printers = await this.globalConfigService.getLabelPrintersConfig();
+    return ApiResponseDto.success(printers);
+  }
+
+  /**
+   * 按蓝牙编号直接命名/改名任意标签打印机（必须声明在 :slot 路由之前）
+   * PUT /api/v1/admin/global-config/label-printers/alias
+   */
+  @Put('label-printers/alias')
+  async updateLabelPrinterAlias(@Body() dto: UpdateLabelPrinterAliasDto) {
+    const printers = await this.globalConfigService.updateLabelPrinterAlias(dto);
     return ApiResponseDto.success(printers);
   }
 

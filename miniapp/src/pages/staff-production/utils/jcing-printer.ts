@@ -6,6 +6,7 @@
 import JCAPI from './jcing-sdk/JCAPI';
 import { drawProductionLabelWithJCSDK, LabelData } from './label-renderer';
 import {
+  dedupeScannedPrinters,
   fetchStoreLabelPrinters,
   isSameBluetoothName,
   registerActivePrinterSession,
@@ -227,13 +228,9 @@ export function scanPrinter(): Promise<any[]> {
     console.log('[JCPrinter] 开始搜索打印机');
     JCAPI.scanedPrinters((printers: any[]) => {
       uni.hideLoading();
-      const filtered = (printers || []).filter((p) => {
-        const hasName = p?.name && String(p.name).trim() !== '';
-        const notUnknown = !p?.name || String(p.name).indexOf('未知') < 0;
-        return hasName && notUnknown;
-      });
-      console.log('[JCPrinter] 过滤后返回', filtered.length, '台可用打印机');
-      resolve(filtered);
+      const deduped = dedupeScannedPrinters(printers);
+      console.log('[JCPrinter] 去重过滤后返回', deduped.length, '台可用打印机');
+      resolve(deduped);
     });
   });
 }

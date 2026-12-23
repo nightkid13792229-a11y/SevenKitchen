@@ -16,10 +16,12 @@ import type { GlobalConfig } from '../../domain/pricing/pricing.service';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { TencentCosService } from '../../infrastructure/services/tencent-cos.service';
 import {
+  applyLabelPrinterAliasUpdate,
   applyLabelPrinterSlotUpdate,
   isLabelPrinterSlotKey,
   normalizeLabelPrintersConfig,
   type LabelPrintersConfig,
+  type UpdateLabelPrinterAliasInput,
   type UpdateLabelPrinterSlotInput,
 } from './label-printers';
 import {
@@ -270,6 +272,38 @@ export class GlobalConfigService {
    */
   async clearLabelPrinterSlot(slot: string): Promise<LabelPrintersConfig> {
     return this.updateLabelPrinterSlot(slot, { bluetoothName: null });
+  }
+
+  /**
+   * 按蓝牙编号直接命名/改名任意打印机（不影响槽位绑定，若已绑定则同步更新槽位别名）
+   */
+  async updateLabelPrinterAlias(
+    input: UpdateLabelPrinterAliasInput,
+  ): Promise<LabelPrintersConfig> {
+    const row = await this.prisma.globalConfig.findUnique({
+      where: { id: 'singleton' },
+      select: { labelPrinters: true } as any,
+    });
+
+    const { next, error } = applyLabelPrinterAliasUpdate(
+      (row as any)?.labelPrinters,
+      input,
+    );
+    if (error) {
+      throw new BadRequestException(error);
+    }
+
+    await this.prisma.globalConfig.upsert({
+      where: { id: 'singleton' },
+      update: { labelPrinters: next as any },
+      create: {
+        id: 'singleton',
+        ...this.getDefaultConfig(),
+        labelPrinters: next as any,
+      },
+    });
+
+    return next;
   }
 
   /**

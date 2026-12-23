@@ -7,6 +7,7 @@
 
 import JCAPI from './jcing-sdk/JCAPI';
 import {
+  dedupeScannedPrinters,
   fetchStoreLabelPrinters,
   isSameBluetoothName,
   registerActivePrinterSession,
@@ -79,12 +80,7 @@ export function scanPrinter(): Promise<any[]> {
     uni.showLoading({ title: '搜索中...', mask: true });
     JCAPI.scanedPrinters((printers: any[]) => {
       uni.hideLoading();
-      const filtered = (printers || []).filter((p) => {
-        const hasName = p?.name && String(p.name).trim() !== '';
-        const notUnknown = !p?.name || String(p.name).indexOf('未知') < 0;
-        return hasName && notUnknown;
-      });
-      resolve(filtered);
+      resolve(dedupeScannedPrinters(printers));
     });
   });
 }

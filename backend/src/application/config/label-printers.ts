@@ -28,6 +28,15 @@ export interface LabelPrinterSlotConfig {
 export interface LabelPrintersConfig {
   production_70x100: LabelPrinterSlotConfig | null;
   small_40x60: LabelPrinterSlotConfig | null;
+  /** 按蓝牙广播名保存的全店自定义名称（未绑定到槽位的打印机也可提前命名/改名） */
+  aliases: Record<string, string>;
+}
+
+export interface UpdateLabelPrinterAliasInput {
+  /** 打印机蓝牙广播名称（如 B3S_P-H205012021） */
+  bluetoothName: string;
+  /** 自定义中文备注名 */
+  alias: string;
 }
 
 export interface UpdateLabelPrinterSlotInput {
@@ -104,14 +113,82 @@ function normalizeSlotEntry(
   };
 }
 
+function findAliasInMap(
+  aliases: Record<string, string>,
+  bluetoothName: string,
+): string | null {
+  const needle = bluetoothName.trim().toLowerCase();
+  if (!needle) return null;
+  for (const [key, val] of Object.entries(aliases)) {
+    if (key.trim().toLowerCase() === needle && val.trim()) {
+      return val.trim();
+    }
+  }
+  return null;
+}
+
+function setAliasInMap(
+  aliases: Record<string, string>,
+  bluetoothName: string,
+  alias: string,
+): Record<string, string> {
+  const cleanKey = bluetoothName.trim().slice(0, MAX_PRINTER_BLUETOOTH_NAME_LEN);
+  const cleanVal = alias.trim().slice(0, MAX_PRINTER_ALIAS_LEN);
+  if (!cleanKey || !cleanVal) return { ...aliases };
+  const needle = cleanKey.toLowerCase();
+  const next: Record<string, string> = {};
+  for (const [key, val] of Object.entries(aliases)) {
+    if (key.trim().toLowerCase() === needle) continue;
+    next[key] = val;
+  }
+  next[cleanKey] = cleanVal;
+  return next;
+}
+
+function normalizeAliasesMap(
+  rawAliases: unknown,
+  slots: {
+    production_70x100: LabelPrinterSlotConfig | null;
+    small_40x60: LabelPrinterSlotConfig | null;
+  },
+): Record<string, string> {
+  let result: Record<string, string> = {};
+  if (rawAliases && typeof rawAliases === 'object' && !Array.isArray(rawAliases)) {
+    for (const [rawKey, rawVal] of Object.entries(
+      rawAliases as Record<string, unknown>,
+    )) {
+      if (typeof rawKey !== 'string' || typeof rawVal !== 'string') continue;
+      const key = rawKey.trim().slice(0, MAX_PRINTER_BLUETOOTH_NAME_LEN);
+      const val = rawVal.trim().slice(0, MAX_PRINTER_ALIAS_LEN);
+      if (!key || !val) continue;
+      result = setAliasInMap(result, key, val);
+    }
+  }
+  // 保证已绑定槽位的打印机名称同步出现在 aliases 字典里
+  for (const slotKey of LABEL_PRINTER_SLOT_KEYS) {
+    const entry = slots[slotKey];
+    if (entry?.bluetoothName && entry.alias) {
+      result = setAliasInMap(result, entry.bluetoothName, entry.alias);
+    }
+  }
+  return result;
+}
+
 export function normalizeLabelPrintersConfig(raw: unknown): LabelPrintersConfig {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const production_70x100 = normalizeSlotEntry(
+    obj.production_70x100,
+    'production_70x100',
+  );
+  const small_40x60 = normalizeSlotEntry(obj.small_40x60, 'small_40x60');
+  const aliases = normalizeAliasesMap(obj.aliases, {
+    production_70x100,
+    small_40x60,
+  });
   return {
-    production_70x100: normalizeSlotEntry(
-      obj.production_70x100,
-      'production_70x100',
-    ),
-    small_40x60: normalizeSlotEntry(obj.small_40x60, 'small_40x60'),
+    production_70x100,
+    small_40x60,
+    aliases,
   };
 }
 
@@ -158,6 +235,7 @@ export function applyLabelPrinterSlotUpdate(
   }
 
   let targetAlias: string;
+  const savedDeviceAlias = findAliasInMap(current.aliases, targetBluetoothName);
   if (input.alias !== undefined) {
     if (input.alias !== null && typeof input.alias !== 'string') {
       return { next: current, error: '打印机名称格式不正确' };
@@ -170,10 +248,16 @@ export function applyLabelPrinterSlotUpdate(
       };
     }
     targetAlias = trimmedAlias || LABEL_PRINTER_SLOT_DEFAULTS[slot].defaultAlias;
-  } else if (existingSlot && existingSlot.bluetoothName === targetBluetoothName) {
+  } else if (
+    existingSlot &&
+    existingSlot.bluetoothName.toLowerCase() === targetBluetoothName.toLowerCase()
+  ) {
     targetAlias = existingSlot.alias;
+  } else if (savedDeviceAlias) {
+    // 若这台物理打印机此前已单独命名，绑定到槽位时自动沿用它的名称
+    targetAlias = savedDeviceAlias;
   } else {
-    // 若换绑到另一台机器，沿用本槽位原本起好的名称或默认名
+    // 若换绑到未命名的新机器，沿用本槽位原本起好的名称或默认名
     targetAlias = existingSlot?.alias || LABEL_PRINTER_SLOT_DEFAULTS[slot].defaultAlias;
   }
 
@@ -196,6 +280,7 @@ export function applyLabelPrinterSlotUpdate(
       deviceId: targetDeviceId,
       updatedAt: nowIso,
     },
+    aliases: setAliasInMap(current.aliases, targetBluetoothName, targetAlias),
   };
 
   // 同一台物理打印机不能同时绑定两个不同纸张规格槽位：自动从另一槽位解除
@@ -207,6 +292,62 @@ export function applyLabelPrinterSlotUpdate(
       otherEntry.bluetoothName.toLowerCase() === targetBluetoothName.toLowerCase()
     ) {
       next[otherSlot] = null;
+    }
+  }
+
+  return { next };
+}
+
+/**
+ * 按物理蓝牙编号直接命名/改名任意打印机（不改变任何规格槽位的绑定关系）。
+ * 若该打印机当前已绑定某个槽位，同步更新对应槽位的显示名称。
+ */
+export function applyLabelPrinterAliasUpdate(
+  currentRaw: unknown,
+  input: UpdateLabelPrinterAliasInput,
+  nowIso: string = new Date().toISOString(),
+): { next: LabelPrintersConfig; error?: string } {
+  const current = normalizeLabelPrintersConfig(currentRaw);
+
+  if (typeof input?.bluetoothName !== 'string' || !input.bluetoothName.trim()) {
+    return { next: current, error: '请指定要命名的打印机蓝牙编号' };
+  }
+  const bluetoothName = input.bluetoothName.trim();
+  if (bluetoothName.length > MAX_PRINTER_BLUETOOTH_NAME_LEN) {
+    return {
+      next: current,
+      error: `打印机蓝牙名称不能超过 ${MAX_PRINTER_BLUETOOTH_NAME_LEN} 个字符`,
+    };
+  }
+
+  if (typeof input?.alias !== 'string' || !input.alias.trim()) {
+    return { next: current, error: '请输入打印机名称' };
+  }
+  const alias = input.alias.trim();
+  if (alias.length > MAX_PRINTER_ALIAS_LEN) {
+    return {
+      next: current,
+      error: `打印机名称不能超过 ${MAX_PRINTER_ALIAS_LEN} 个字`,
+    };
+  }
+
+  const next: LabelPrintersConfig = {
+    production_70x100: current.production_70x100
+      ? { ...current.production_70x100 }
+      : null,
+    small_40x60: current.small_40x60 ? { ...current.small_40x60 } : null,
+    aliases: setAliasInMap(current.aliases, bluetoothName, alias),
+  };
+
+  const needle = bluetoothName.toLowerCase();
+  for (const slotKey of LABEL_PRINTER_SLOT_KEYS) {
+    const entry = next[slotKey];
+    if (entry && entry.bluetoothName.toLowerCase() === needle) {
+      next[slotKey] = {
+        ...entry,
+        alias,
+        updatedAt: nowIso,
+      };
     }
   }
 

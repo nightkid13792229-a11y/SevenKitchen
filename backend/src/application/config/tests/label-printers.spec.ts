@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { GlobalConfigService } from '../global-config.service';
 import {
+  applyLabelPrinterAliasUpdate,
   applyLabelPrinterSlotUpdate,
   LABEL_PRINTER_SLOT_DEFAULTS,
   normalizeLabelPrintersConfig,
@@ -11,6 +12,7 @@ describe('label-printers config helpers', () => {
     expect(normalizeLabelPrintersConfig(null)).toEqual({
       production_70x100: null,
       small_40x60: null,
+      aliases: {},
     });
     expect(
       normalizeLabelPrintersConfig({
@@ -20,6 +22,7 @@ describe('label-printers config helpers', () => {
     ).toEqual({
       production_70x100: null,
       small_40x60: null,
+      aliases: {},
     });
   });
 
@@ -113,6 +116,45 @@ describe('label-printers config helpers', () => {
     expect(cleared.error).toBeUndefined();
     expect(cleared.next.small_40x60).toBeNull();
   });
+
+  it('names an unbound printer without affecting bound slots, and inherits its name when later bound', () => {
+    const initial = applyLabelPrinterSlotUpdate(
+      null,
+      'small_40x60',
+      { bluetoothName: 'B3S_P-IC05070774', alias: '补剂分装&原料储存标签' },
+      '2026-12-23T14:00:00.000Z',
+    ).next;
+
+    const namedSecond = applyLabelPrinterAliasUpdate(
+      initial,
+      { bluetoothName: 'B3S_P-H205012021', alias: '生产区-鲜食大标签机' },
+      '2026-12-23T14:05:00.000Z',
+    );
+    expect(namedSecond.error).toBeUndefined();
+    expect(namedSecond.next.small_40x60?.bluetoothName).toBe('B3S_P-IC05070774');
+    expect(namedSecond.next.production_70x100).toBeNull();
+    expect(namedSecond.next.aliases['B3S_P-H205012021']).toBe('生产区-鲜食大标签机');
+
+    // Later binding the second printer to production_70x100 inherits its saved name automatically
+    const boundSecond = applyLabelPrinterSlotUpdate(
+      namedSecond.next,
+      'production_70x100',
+      { bluetoothName: 'B3S_P-H205012021' },
+      '2026-12-23T14:10:00.000Z',
+    );
+    expect(boundSecond.error).toBeUndefined();
+    expect(boundSecond.next.production_70x100?.alias).toBe('生产区-鲜食大标签机');
+
+    // Renaming an already-bound printer via applyLabelPrinterAliasUpdate syncs both aliases and slot
+    const renamedFirst = applyLabelPrinterAliasUpdate(
+      boundSecond.next,
+      { bluetoothName: 'b3s_p-ic05070774', alias: '盘点小标签机' },
+      '2026-12-23T14:15:00.000Z',
+    );
+    expect(renamedFirst.error).toBeUndefined();
+    expect(renamedFirst.next.small_40x60?.alias).toBe('盘点小标签机');
+    expect(renamedFirst.next.production_70x100?.alias).toBe('生产区-鲜食大标签机');
+  });
 });
 
 describe('GlobalConfigService label printer methods', () => {
@@ -151,5 +193,14 @@ describe('GlobalConfigService label printer methods', () => {
 
     const cleared = await service.clearLabelPrinterSlot('production_70x100');
     expect(cleared.production_70x100).toBeNull();
+
+    const aliased = await service.updateLabelPrinterAlias({
+      bluetoothName: 'B3S-H222',
+      alias: '分装区2号机',
+    });
+    expect(aliased.aliases['B3S-H222']).toBe('分装区2号机');
+    await expect(
+      service.updateLabelPrinterAlias({ bluetoothName: 'B3S-H222', alias: '   ' }),
+    ).rejects.toThrow(BadRequestException);
   });
 });

@@ -23,6 +23,7 @@ export interface LabelPrinterSlotConfig {
 export interface LabelPrintersConfig {
   production_70x100: LabelPrinterSlotConfig | null;
   small_40x60: LabelPrinterSlotConfig | null;
+  aliases: Record<string, string>;
 }
 
 export interface LabelPrinterSlotMeta {
@@ -37,6 +38,7 @@ export interface ScannedPrinterDisplayItem {
   name: string;
   deviceId: string;
   displayName: string;
+  hasCustomAlias: boolean;
   tailText: string;
   boundSlot: LabelPrinterSlotKey | null;
   isCurrentSlot: boolean;
@@ -88,6 +90,7 @@ function emptyConfig(): LabelPrintersConfig {
   return {
     production_70x100: null,
     small_40x60: null,
+    aliases: {},
   };
 }
 
@@ -130,15 +133,60 @@ function unwrapApiEnvelope(raw: unknown): unknown {
   return raw;
 }
 
+function normalizeAliasesMap(
+  rawAliases: unknown,
+  slots: {
+    production_70x100: LabelPrinterSlotConfig | null;
+    small_40x60: LabelPrinterSlotConfig | null;
+  },
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  const put = (keyRaw: string, valRaw: string) => {
+    const key = keyRaw.trim();
+    const val = valRaw.trim();
+    if (!key || !val) return;
+    const needle = key.toLowerCase();
+    for (const existing of Object.keys(result)) {
+      if (existing.toLowerCase() === needle) {
+        delete result[existing];
+      }
+    }
+    result[key] = val;
+  };
+  if (rawAliases && typeof rawAliases === 'object' && !Array.isArray(rawAliases)) {
+    for (const [k, v] of Object.entries(rawAliases as Record<string, unknown>)) {
+      if (typeof k === 'string' && typeof v === 'string') {
+        put(k, v);
+      }
+    }
+  }
+  if (slots.production_70x100?.bluetoothName && slots.production_70x100.alias) {
+    put(slots.production_70x100.bluetoothName, slots.production_70x100.alias);
+  }
+  if (slots.small_40x60?.bluetoothName && slots.small_40x60.alias) {
+    put(slots.small_40x60.bluetoothName, slots.small_40x60.alias);
+  }
+  return result;
+}
+
 export function normalizeStoreLabelPrinters(raw: unknown): LabelPrintersConfig {
   const payload = unwrapApiEnvelope(raw);
   const obj =
     payload && typeof payload === 'object'
       ? (payload as Record<string, unknown>)
       : {};
+  const production_70x100 = normalizeSlot(
+    obj.production_70x100,
+    'production_70x100',
+  );
+  const small_40x60 = normalizeSlot(obj.small_40x60, 'small_40x60');
   return {
-    production_70x100: normalizeSlot(obj.production_70x100, 'production_70x100'),
-    small_40x60: normalizeSlot(obj.small_40x60, 'small_40x60'),
+    production_70x100,
+    small_40x60,
+    aliases: normalizeAliasesMap(obj.aliases, {
+      production_70x100,
+      small_40x60,
+    }),
   };
 }
 
@@ -237,6 +285,23 @@ export async function clearStoreLabelPrinterSlot(
   return normalized;
 }
 
+/**
+ * 按蓝牙编号直接命名/改名任意打印机（不影响槽位绑定，全店同步）
+ */
+export async function saveStoreLabelPrinterAlias(
+  bluetoothName: string,
+  alias: string,
+): Promise<LabelPrintersConfig> {
+  const res = await request<LabelPrintersConfig>({
+    url: '/admin/global-config/label-printers/alias',
+    method: 'PUT',
+    data: { bluetoothName, alias },
+  });
+  const normalized = normalizeStoreLabelPrinters(res?.data ?? res);
+  writeLocalCache(normalized);
+  return normalized;
+}
+
 export function isSameBluetoothName(
   a?: string | null,
   b?: string | null,
@@ -260,6 +325,25 @@ export function findSlotByBluetoothName(
   return null;
 }
 
+export function findAliasByBluetoothName(
+  config: LabelPrintersConfig | null | undefined,
+  bluetoothName?: string | null,
+): string | null {
+  if (!config || !bluetoothName) return null;
+  const slot = findSlotByBluetoothName(config, bluetoothName);
+  if (slot && config[slot]?.alias) {
+    return config[slot]!.alias;
+  }
+  const needle = String(bluetoothName).trim().toLowerCase();
+  if (!needle || !config.aliases) return null;
+  for (const [key, val] of Object.entries(config.aliases)) {
+    if (key.trim().toLowerCase() === needle && val.trim()) {
+      return val.trim();
+    }
+  }
+  return null;
+}
+
 export function formatPrinterTail(bluetoothName?: string | null): string {
   const trimmed = String(bluetoothName || '').trim();
   if (!trimmed) return '';
@@ -276,32 +360,50 @@ export function formatPrinterDisplayName(
 ): string {
   const trimmed = String(bluetoothName || '').trim();
   if (!trimmed) return '';
-  const slot = findSlotByBluetoothName(config, trimmed);
-  if (slot && config?.[slot]?.alias) {
-    return config[slot]!.alias;
-  }
-  return trimmed;
+  return findAliasByBluetoothName(config, trimmed) || trimmed;
 }
 
 /**
- * 为扫描到的蓝牙打印机补充中文备注名、已绑定状态与排序（当前规格已绑定的排第一）
+ * 对蓝牙扫描返回的打印机按蓝牙编号去重（Android/微信常对已连接或双模广播设备重复上报同一台机器）
+ */
+export function dedupeScannedPrinters<T extends { name?: string; deviceId?: string }>(
+  rawPrinters: T[] | null | undefined,
+): T[] {
+  const byName = new Map<string, T>();
+  for (const printer of rawPrinters || []) {
+    const rawName = typeof printer?.name === 'string' ? printer.name.trim() : '';
+    if (!rawName || rawName.includes('未知')) continue;
+    const key = rawName.toLowerCase();
+    const existing = byName.get(key);
+    if (!existing) {
+      byName.set(key, printer);
+      continue;
+    }
+    const existingDeviceId = String(existing.deviceId || '').trim();
+    const nextDeviceId = String(printer.deviceId || '').trim();
+    if (!existingDeviceId && nextDeviceId) {
+      byName.set(key, printer);
+    }
+  }
+  return Array.from(byName.values());
+}
+
+/**
+ * 为扫描到的蓝牙打印机去重并补充中文备注名、已绑定状态与排序（当前规格已绑定的排第一）
  */
 export function decorateScannedPrinters(
   rawPrinters: any[],
   currentSlot: LabelPrinterSlotKey,
   config: LabelPrintersConfig | null | undefined,
 ): ScannedPrinterDisplayItem[] {
-  const list = (rawPrinters || [])
-    .filter((p) => p && typeof p.name === 'string' && p.name.trim() !== '')
-    .map((p): ScannedPrinterDisplayItem => {
+  const list = dedupeScannedPrinters(rawPrinters).map(
+    (p): ScannedPrinterDisplayItem => {
       const name = String(p.name).trim();
       const boundSlot = findSlotByBluetoothName(config, name);
       const isCurrentSlot = boundSlot === currentSlot;
       const isOtherSlot = boundSlot !== null && boundSlot !== currentSlot;
-      const displayName =
-        boundSlot && config?.[boundSlot]?.alias
-          ? config[boundSlot]!.alias
-          : name;
+      const savedAlias = findAliasByBluetoothName(config, name);
+      const displayName = savedAlias || name;
 
       let badgeText = '';
       if (isCurrentSlot) {
@@ -314,6 +416,7 @@ export function decorateScannedPrinters(
         name,
         deviceId: String(p.deviceId || ''),
         displayName,
+        hasCustomAlias: Boolean(savedAlias),
         tailText: name,
         boundSlot,
         isCurrentSlot,
@@ -321,7 +424,8 @@ export function decorateScannedPrinters(
         badgeText,
         raw: p,
       };
-    });
+    },
+  );
 
   return list.sort((a, b) => {
     const rank = (item: ScannedPrinterDisplayItem) => {

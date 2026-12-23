@@ -201,3 +201,15 @@ export class UpdateLabelPrinterSlotDto {
   @MaxLength(120)
   deviceId?: string | null;
 }
+
+export class UpdateLabelPrinterAliasDto {
+  /** 打印机蓝牙广播名称（如 B3S_P-H205012021） */
+  @IsString()
+  @MaxLength(80)
+  bluetoothName!: string;
+
+  /** 自定义中文备注名（如“生产区-鲜食大标签”） */
+  @IsString()
+  @MaxLength(30)
+  alias!: string;
+}

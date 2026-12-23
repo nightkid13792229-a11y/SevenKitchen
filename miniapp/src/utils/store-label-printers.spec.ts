@@ -1,8 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { requestMock } = vi.hoisted(() => ({
+  requestMock: vi.fn(),
+}));
+
+vi.mock('./api', () => ({
+  request: requestMock,
+}));
+
 import {
   buildCrossSlotRebindWarning,
   buildSlotConnectGuideText,
+  clearStoreLabelPrinterSlot,
   decorateScannedPrinters,
+  fetchStoreLabelPrinters,
   findSlotByBluetoothName,
   formatPrinterDisplayName,
   getActivePrinterSession,
@@ -10,6 +21,7 @@ import {
   registerActivePrinterSession,
   releaseOtherPrinterSessions,
   resetStoreLabelPrintersMemoryCacheForTests,
+  saveStoreLabelPrinterSlot,
   unregisterActivePrinterSession,
   type LabelPrintersConfig,
 } from './store-label-printers';
@@ -17,6 +29,7 @@ import {
 describe('store-label-printers helpers', () => {
   beforeEach(() => {
     resetStoreLabelPrintersMemoryCacheForTests();
+    requestMock.mockReset();
   });
 
   const sampleConfig: LabelPrintersConfig = {
@@ -45,6 +58,54 @@ describe('store-label-printers helpers', () => {
     });
     expect(parsed.production_70x100?.alias).toBe('生产区-鲜食大标签');
     expect(parsed.small_40x60).toBeNull();
+  });
+
+  it('unwraps ApiResponse { code, message, data } envelope on fetch, save, and clear', async () => {
+    requestMock.mockResolvedValueOnce({
+      code: 0,
+      message: 'Success',
+      data: {
+        production_70x100: null,
+        small_40x60: {
+          bluetoothName: 'B3S_P-IC05070774',
+          alias: '盘点小标签机',
+          deviceId: 'dev-1',
+          updatedAt: '2026-12-23T14:00:00.000Z',
+        },
+      },
+    });
+    const fetched = await fetchStoreLabelPrinters({ force: true });
+    expect(fetched.small_40x60?.bluetoothName).toBe('B3S_P-IC05070774');
+    expect(fetched.small_40x60?.alias).toBe('盘点小标签机');
+
+    requestMock.mockResolvedValueOnce({
+      code: 0,
+      message: 'Success',
+      data: {
+        production_70x100: null,
+        small_40x60: {
+          bluetoothName: 'B3S_P-IC05070774',
+          alias: '补剂架小打印机',
+          deviceId: 'dev-1',
+          updatedAt: '2026-12-23T14:01:00.000Z',
+        },
+      },
+    });
+    const saved = await saveStoreLabelPrinterSlot('small_40x60', {
+      alias: '补剂架小打印机',
+    });
+    expect(saved.small_40x60?.alias).toBe('补剂架小打印机');
+
+    requestMock.mockResolvedValueOnce({
+      code: 0,
+      message: 'Success',
+      data: {
+        production_70x100: null,
+        small_40x60: null,
+      },
+    });
+    const cleared = await clearStoreLabelPrinterSlot('small_40x60');
+    expect(cleared.small_40x60).toBeNull();
   });
 
   it('resolves slot and display alias case-insensitively by bluetoothName', () => {

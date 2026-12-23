@@ -117,9 +117,25 @@ function normalizeSlot(
   return { bluetoothName, alias, deviceId, updatedAt };
 }
 
+function unwrapApiEnvelope(raw: unknown): unknown {
+  if (
+    raw &&
+    typeof raw === 'object' &&
+    'data' in raw &&
+    !('production_70x100' in raw) &&
+    !('small_40x60' in raw)
+  ) {
+    return (raw as { data?: unknown }).data;
+  }
+  return raw;
+}
+
 export function normalizeStoreLabelPrinters(raw: unknown): LabelPrintersConfig {
+  const payload = unwrapApiEnvelope(raw);
   const obj =
-    raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+    payload && typeof payload === 'object'
+      ? (payload as Record<string, unknown>)
+      : {};
   return {
     production_70x100: normalizeSlot(obj.production_70x100, 'production_70x100'),
     small_40x60: normalizeSlot(obj.small_40x60, 'small_40x60'),
@@ -177,7 +193,7 @@ export async function fetchStoreLabelPrinters(options?: {
       method: 'GET',
       suppressErrorToast: true,
     });
-    const normalized = normalizeStoreLabelPrinters(res);
+    const normalized = normalizeStoreLabelPrinters(res?.data ?? res);
     writeLocalCache(normalized);
     return normalized;
   } catch {
@@ -201,7 +217,7 @@ export async function saveStoreLabelPrinterSlot(
     method: 'PUT',
     data: payload,
   });
-  const normalized = normalizeStoreLabelPrinters(res);
+  const normalized = normalizeStoreLabelPrinters(res?.data ?? res);
   writeLocalCache(normalized);
   return normalized;
 }
@@ -216,7 +232,7 @@ export async function clearStoreLabelPrinterSlot(
     url: `/admin/global-config/label-printers/${slot}`,
     method: 'DELETE',
   });
-  const normalized = normalizeStoreLabelPrinters(res);
+  const normalized = normalizeStoreLabelPrinters(res?.data ?? res);
   writeLocalCache(normalized);
   return normalized;
 }

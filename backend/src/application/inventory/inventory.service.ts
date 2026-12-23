@@ -4584,7 +4584,7 @@ export class InventoryService {
 
   /**
    * 获取盘点页原料打印标签所需的最小信息（盲盘安全：不读取库存余额）。
-   * 仅支持补剂（名称 + 类型 + 规格 + 到期日）和食材（仅名称）；包材不支持打印。
+   * 仅支持补剂（名称 + 类型 + 品牌 + 规格 + 到期日）和食材（仅名称）；包材不支持打印。
    */
   async getIngredientLabelPayload(
     ingredientId: string,
@@ -4593,6 +4593,7 @@ export class InventoryService {
     ingredientId: string;
     ingredientName: string;
     ingredientType: 'SUPPLEMENT' | 'FOOD';
+    brand: string | null;
     physicalForm: 'POWDER' | 'TABLET' | 'CAPSULE' | 'LIQUID' | null;
     specText: string | null;
     expiryDate: string | null;
@@ -4624,6 +4625,7 @@ export class InventoryService {
         ingredientId: ingredient.id,
         ingredientName: ingredient.name,
         ingredientType: 'FOOD',
+        brand: null,
         physicalForm: null,
         specText: null,
         expiryDate: null,
@@ -4643,16 +4645,15 @@ export class InventoryService {
             displayUnit,
           );
 
-    const specText =
-      (ingredient.productModel || '').trim() ||
-      (ingredient.brand || '').trim() ||
-      null;
+    const brand = (ingredient.brand || '').trim() || null;
+    const specText = (ingredient.productModel || '').trim() || null;
     const cleanedExpiry = (expiryDate || '').trim().slice(0, 30) || null;
 
     return {
       ingredientId: ingredient.id,
       ingredientName: ingredient.name,
       ingredientType: 'SUPPLEMENT',
+      brand,
       physicalForm: rawForm ?? null,
       specText,
       expiryDate: cleanedExpiry,

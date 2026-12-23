@@ -6,8 +6,8 @@ import * as path from 'path';
 /**
  * 盘点/库房原料找货标签（40×60mm 竖版，精臣 B3S 203dpi）图片渲染。
  *
- * 2026-12-20 老板确认版式 A1：
- * - 补剂（SUPPLEMENT）：白底超大中文名 + 黑底反白类型胶囊（片剂/粉末/胶囊/液体） + 粗分隔线 + 规格 + 虚线 + 到期日（机打或留空手写横线）
+ * 2026-12-20 老板确认版式 A1（2026-12-23 增补补剂品牌栏）：
+ * - 补剂（SUPPLEMENT）：白底超大中文名 + 黑底反白类型胶囊（片剂/粉末/胶囊/液体） + 粗分隔线 + 品牌（有则印，留空自动隐藏） + 规格 + 虚线 + 到期日（机打或留空手写横线）
  * - 食材（FOOD）：仅显示超大居中加粗原料名称，远距离一眼看清
  * - 底部严守 4.5mm 热敏防切边安全区
  */
@@ -37,6 +37,7 @@ export type IngredientLabelPhysicalForm =
 export interface IngredientLabelInput {
   ingredientName: string;
   ingredientType: 'SUPPLEMENT' | 'FOOD';
+  brand?: string | null;
   physicalForm?: IngredientLabelPhysicalForm | null;
   specText?: string | null;
   expiryDate?: string | null;
@@ -154,7 +155,7 @@ export class IngredientLabelService {
   }
 
   /**
-   * 补剂标签（版式 A1）：原料名称 + 类型黑胶囊 + 粗线 + 规格 + 虚线 + 到期日。
+   * 补剂标签（版式 A1）：原料名称 + 类型黑胶囊 + 粗线 + 品牌（可选） + 规格 + 虚线 + 到期日。
    */
   private drawSupplementLabel(
     ctx: CanvasRenderingContext2D,
@@ -168,6 +169,7 @@ export class IngredientLabelService {
     const safeBottomY = height - mmToPx(INGREDIENT_LABEL_LAYOUT.safeBottomMm); // 444
 
     const name = (input.ingredientName || '').trim() || '补剂';
+    const brand = (input.brand || '').trim();
     const formLabel = formatPhysicalFormLabel(input.physicalForm);
     const specText = (input.specText || '').trim() || '—';
     const expiryDate = (input.expiryDate || '').trim();
@@ -236,23 +238,73 @@ export class IngredientLabelService {
     const expiryAreaHeight = 78; // 标题 + 日期/手写线
     const dashedLineY = safeBottomY - expiryAreaHeight - 14;
 
-    // ── 4. 中部：规格 ──
+    // ── 4. 中部：品牌（有则印，留空自动隐藏）+ 规格 ──
     ctx.fillStyle = '#000000';
-    ctx.font = `bold 15px "${BOLD_FONT_FAMILY}"`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText('规格', marginLeft, cursorY);
-    cursorY += 24;
 
-    const specAvailableHeight = Math.max(40, dashedLineY - cursorY - 12);
-    const specSizes = [22, 20, 18];
-    let specSize = 18;
+    if (brand) {
+      ctx.font = `bold 15px "${BOLD_FONT_FAMILY}"`;
+      ctx.fillText('品牌', marginLeft, cursorY);
+      cursorY += 22;
+
+      let brandSize = 16;
+      let brandLines = [brand];
+      let matchedBrand = false;
+
+      // 优先单行清晰展示，常见中英文品牌（如 NOW FOODS / Nordic Naturals）一行放得下
+      for (const size of [22, 20, 18]) {
+        ctx.font = `bold ${size}px "${BOLD_FONT_FAMILY}"`;
+        const wrapped = this.wrapTextByWidth(ctx, brand, maxWidth);
+        if (wrapped.length === 1) {
+          brandSize = size;
+          brandLines = wrapped;
+          matchedBrand = true;
+          break;
+        }
+      }
+      // 较长品牌名回退到最多两行
+      if (!matchedBrand) {
+        for (const size of [20, 18, 16]) {
+          ctx.font = `bold ${size}px "${BOLD_FONT_FAMILY}"`;
+          const wrapped = this.wrapTextByWidth(ctx, brand, maxWidth);
+          if (wrapped.length <= 2) {
+            brandSize = size;
+            brandLines = wrapped;
+            matchedBrand = true;
+            break;
+          }
+        }
+      }
+      if (!matchedBrand) {
+        ctx.font = `bold ${brandSize}px "${BOLD_FONT_FAMILY}"`;
+        brandLines = this.wrapTextByWidth(ctx, brand, maxWidth).slice(0, 2);
+        const last = brandLines[brandLines.length - 1];
+        brandLines[brandLines.length - 1] =
+          last.length > 1 ? `${last.slice(0, -1)}…` : '…';
+      }
+
+      ctx.font = `bold ${brandSize}px "${BOLD_FONT_FAMILY}"`;
+      const brandLineH = Math.round(brandSize * 1.25);
+      brandLines.forEach((segment, idx) => {
+        ctx.fillText(segment, marginLeft, cursorY + idx * brandLineH);
+      });
+      cursorY += brandLines.length * brandLineH + 14;
+    }
+
+    ctx.font = `bold 15px "${BOLD_FONT_FAMILY}"`;
+    ctx.fillText('规格', marginLeft, cursorY);
+    cursorY += brand ? 22 : 24;
+
+    const specAvailableHeight = Math.max(36, dashedLineY - cursorY - 10);
+    const specSizes = [22, 20, 18, 16];
+    let specSize = 16;
     let specLines = [specText];
 
     for (const size of specSizes) {
       ctx.font = `bold ${size}px "${BOLD_FONT_FAMILY}"`;
       const wrapped = this.wrapTextByWidth(ctx, specText, maxWidth);
-      const lineH = Math.round(size * 1.3);
+      const lineH = Math.round(size * 1.28);
       if (wrapped.length * lineH <= specAvailableHeight) {
         specSize = size;
         specLines = wrapped;
@@ -261,7 +313,7 @@ export class IngredientLabelService {
     }
 
     ctx.font = `bold ${specSize}px "${BOLD_FONT_FAMILY}"`;
-    const specLineH = Math.round(specSize * 1.3);
+    const specLineH = Math.round(specSize * 1.28);
     const maxSpecLines = Math.max(1, Math.floor(specAvailableHeight / specLineH));
     if (specLines.length > maxSpecLines) {
       specLines = specLines.slice(0, maxSpecLines);

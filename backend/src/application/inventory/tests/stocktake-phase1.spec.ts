@@ -668,13 +668,14 @@ describe('InventoryService - Stage 1 stocktake enhancements', () => {
         ingredientId: 'food-1',
         ingredientName: '鸡胸肉',
         ingredientType: 'FOOD',
+        brand: null,
         physicalForm: null,
         specText: null,
         expiryDate: null,
       });
     });
 
-    it('returns 4-item payload for SUPPLEMENT with fallback physicalForm suggestion', async () => {
+    it('returns 5-item payload with brand for SUPPLEMENT and fallback physicalForm suggestion', async () => {
       const { service, prisma } = makeInventoryService();
       prisma.ingredient.findUnique.mockResolvedValue({
         id: 'supp-1',
@@ -694,9 +695,37 @@ describe('InventoryService - Stage 1 stocktake enhancements', () => {
         ingredientId: 'supp-1',
         ingredientName: '海带粉',
         ingredientType: 'SUPPLEMENT',
+        brand: 'NOW FOODS',
         physicalForm: 'CAPSULE',
         specText: '325mcg碘/粒，250粒/瓶',
         expiryDate: '2027-08',
+      });
+    });
+
+    it('keeps brand separate and does not duplicate it into specText when productModel is empty', async () => {
+      const { service, prisma } = makeInventoryService();
+      prisma.ingredient.findUnique.mockResolvedValue({
+        id: 'supp-2',
+        name: '藻油',
+        type: 'SUPPLEMENT',
+        brand: 'Nordic Naturals',
+        productModel: '',
+        baseUnit: 'PCS',
+        unitDisplayLabel: '粒',
+        purchaseUnit: '瓶',
+        physicalForm: 'CAPSULE',
+        properties: {},
+      });
+
+      const res = await service.getIngredientLabelPayload('supp-2');
+      expect(res).toEqual({
+        ingredientId: 'supp-2',
+        ingredientName: '藻油',
+        ingredientType: 'SUPPLEMENT',
+        brand: 'Nordic Naturals',
+        physicalForm: 'CAPSULE',
+        specText: null,
+        expiryDate: null,
       });
     });
   });

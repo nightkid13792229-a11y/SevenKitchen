@@ -24,25 +24,36 @@ describe('IngredientLabelService (40x60mm portrait A1)', () => {
     expect(formatPhysicalFormLabel(null)).toBeNull();
   });
 
-  it('renders a 320x480 PNG for SUPPLEMENT with printed expiry date', () => {
-    const base64 = service.generateLabelImage({
+  it('renders a 320x480 PNG for SUPPLEMENT with printed brand and expiry date', () => {
+    const withBrand = service.generateLabelImage({
       ingredientName: '碘化钾',
       ingredientType: 'SUPPLEMENT',
+      brand: 'NOW FOODS',
+      physicalForm: 'TABLET',
+      specText: '180片/瓶，225mcg碘/片',
+      expiryDate: '2027-08-31',
+    });
+    const withoutBrand = service.generateLabelImage({
+      ingredientName: '碘化钾',
+      ingredientType: 'SUPPLEMENT',
+      brand: null,
       physicalForm: 'TABLET',
       specText: '180片/瓶，225mcg碘/片',
       expiryDate: '2027-08-31',
     });
 
-    const dims = readPngDimensions(base64);
-    expect(dims).toEqual({ width: 320, height: 480 });
+    expect(readPngDimensions(withBrand)).toEqual({ width: 320, height: 480 });
+    expect(readPngDimensions(withoutBrand)).toEqual({ width: 320, height: 480 });
+    expect(withBrand).not.toBe(withoutBrand);
   });
 
-  it('renders a 320x480 PNG for SUPPLEMENT with blank expiry (handwrite line) and long name', () => {
+  it('renders a 320x480 PNG for SUPPLEMENT with blank expiry (handwrite line), long name, and long brand', () => {
     const base64 = service.generateLabelImage({
       ingredientName: '维生素E软胶囊',
       ingredientType: 'SUPPLEMENT',
+      brand: 'California Gold Nutrition',
       physicalForm: 'CAPSULE',
-      specText: '200IU/粒，100粒/瓶（NOW FOODS）',
+      specText: '200IU/粒，100粒/瓶（Vegan Omega-3 EPA+DHA）',
       expiryDate: null,
     });
 

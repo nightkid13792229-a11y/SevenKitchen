@@ -532,7 +532,7 @@ export class StaffInventoryController {
   }
 
   @Get('ingredients/:ingredientId/label-image')
-  @ApiOperation({ summary: '生成盘点/库房原料 40×60mm 竖版找货标签图片（补剂 4 项 / 食材仅名称）' })
+  @ApiOperation({ summary: '生成盘点/库房原料 40×60mm 竖版找货标签图片（补剂含品牌 5 项 / 食材仅名称）' })
   @ApiQuery({
     name: 'expiryDate',
     required: false,
@@ -550,6 +550,7 @@ export class StaffInventoryController {
     const imageBase64 = this.ingredientLabelService.generateLabelImage({
       ingredientName: payload.ingredientName,
       ingredientType: payload.ingredientType,
+      brand: payload.brand,
       physicalForm: payload.physicalForm,
       specText: payload.specText,
       expiryDate: payload.expiryDate,
@@ -558,6 +559,7 @@ export class StaffInventoryController {
       ingredientId: payload.ingredientId,
       ingredientName: payload.ingredientName,
       ingredientType: payload.ingredientType,
+      brand: payload.brand,
       physicalFormLabel: formatPhysicalFormLabel(payload.physicalForm),
       specText: payload.specText,
       expiryDate: payload.expiryDate,

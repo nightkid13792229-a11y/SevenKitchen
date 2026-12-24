@@ -2,10 +2,9 @@ import { describe, expect, it } from 'vitest'
 import editorSource from '@/views/RecipeDesigner/Editor.vue?raw'
 import catalogPanelSource from '@/views/RecipeDesigner/components/CatalogSeriesInsightPanel.vue?raw'
 import releaseDrawerSource from '@/views/RecipeDesigner/components/SeriesReleaseDrawer.vue?raw'
-import wrapupConfigSource from '@/views/RecipeDesigner/components/WrapupAgentConfigDrawer.vue?raw'
 import agentConfigPageSource from '@/views/AgentConfig/index.vue?raw'
 
-describe('通用食谱（CATALOG）AI 与编辑器一体化升级回归契约', () => {
+describe('通用食谱（CATALOG）工作台与外部 Agent 基座回归契约', () => {
   it('Editor.vue 已移除内嵌 AI 对话栏，右侧动态挂载「爱犬信息 / 系列与定位」与就地「系列发布」抽屉', () => {
     expect(editorSource).toContain('CatalogSeriesInsightPanel')
     expect(editorSource).toContain('SeriesReleaseDrawer')
@@ -27,31 +26,25 @@ describe('通用食谱（CATALOG）AI 与编辑器一体化升级回归契约', 
     expect(catalogPanelSource).toContain("emit('open-series-release')")
   })
 
-  it('SeriesReleaseDrawer.vue 提供一键 AI 补齐、单张封面重生成与三处管理员配置小齿轮', () => {
-    expect(releaseDrawerSource).toContain('AI 一键补齐展示资料')
-    expect(releaseDrawerSource).toContain('autofillSeriesRelease')
-    expect(releaseDrawerSource).toContain('含 1 张 AI 封面')
-    expect(releaseDrawerSource).toContain('按最新原料生成 1 张封面')
-    expect(releaseDrawerSource).toContain('generateSeriesCopywriting')
-    expect(releaseDrawerSource).toContain(':show-config-gear="isAdmin"')
-    expect(releaseDrawerSource).toContain('WrapupAgentConfigDrawer')
-    expect(releaseDrawerSource).toContain('RecipeCoverConfigDrawer')
-    expect(releaseDrawerSource).toContain("openReleaseAgentConfig('copywriting')")
-    expect(releaseDrawerSource).toContain("openReleaseAgentConfig('name')")
+  it('SeriesReleaseDrawer.vue 仅保留纯粹人工发布与封面上传，不包含任何内嵌 AI 按钮或配置抽屉', () => {
+    expect(releaseDrawerSource).toContain('handleCoverUpload')
+    expect(releaseDrawerSource).toContain('saveSeriesReleaseDraft')
+    expect(releaseDrawerSource).toContain('handleRelease')
+    expect(releaseDrawerSource).toContain('handleUnpublish')
+    expect(releaseDrawerSource).not.toContain('autofillSeriesRelease')
+    expect(releaseDrawerSource).not.toContain('generateSeriesCopywriting')
+    expect(releaseDrawerSource).not.toContain('generateSeriesAiCover')
+    expect(releaseDrawerSource).not.toContain('WrapupAgentConfigDrawer')
+    expect(releaseDrawerSource).not.toContain('RecipeCoverConfigDrawer')
   })
 
-  it('WrapupAgentConfigDrawer.vue 与 AgentConfig/index.vue 完整打通 RECIPE_COPYWRITING 与各专项提示词入口', () => {
-    expect(wrapupConfigSource).toContain("promptPurpose === 'RECIPE_COPYWRITING'")
-    expect(wrapupConfigSource).toContain('sellingPointMaxLength')
-    expect(wrapupConfigSource).toContain('forbiddenClaims')
-    expect(wrapupConfigSource).toContain('forbiddenInternalTerms')
-    expect(wrapupConfigSource).toContain('showRegenerate')
-
-    expect(agentConfigPageSource).toContain('RECIPE_NAMING_CATALOG')
-    expect(agentConfigPageSource).toContain('RECIPE_NAMING_ORDER')
-    expect(agentConfigPageSource).toContain('RECIPE_COPYWRITING')
-    expect(agentConfigPageSource).toContain('RECIPE_DESIGN_RATIONALE')
-    expect(agentConfigPageSource).toContain('RECIPE_PRODUCTION_STEPS')
-    expect(agentConfigPageSource).toContain('<WrapupAgentConfigDrawer')
+  it('AgentConfig/index.vue 不再包含食谱单点 AI 与封面生成配置入口', () => {
+    expect(agentConfigPageSource).not.toContain('RECIPE_NAMING')
+    expect(agentConfigPageSource).not.toContain('RECIPE_COPYWRITING')
+    expect(agentConfigPageSource).not.toContain('RECIPE_DESIGN_RATIONALE')
+    expect(agentConfigPageSource).not.toContain('RECIPE_PRODUCTION_STEPS')
+    expect(agentConfigPageSource).not.toContain('RECIPE_COVER_IMAGE')
+    expect(agentConfigPageSource).not.toContain('WrapupAgentConfigDrawer')
+    expect(agentConfigPageSource).not.toContain('RecipeCoverConfigDrawer')
   })
 })

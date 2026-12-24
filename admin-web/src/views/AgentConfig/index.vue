@@ -53,31 +53,9 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="210" align="right">
+        <el-table-column label="操作" width="120" align="right">
           <template #default="{ row }">
             <template v-if="!row.composite">
-              <el-dropdown
-                v-if="row.purpose === 'RECIPE_NAMING'"
-                trigger="click"
-                @command="(cmd: string) => openPromptConfig(cmd, 'RECIPE_NAMING')"
-              >
-                <el-button size="small" text type="primary">提示词 ▾</el-button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="RECIPE_NAMING_CATALOG">产品线食谱命名提示词</el-dropdown-item>
-                    <el-dropdown-item command="RECIPE_NAMING_ORDER">定制食谱命名提示词</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-              <el-button
-                v-else-if="hasPromptEditor(row.purpose)"
-                size="small"
-                text
-                type="primary"
-                @click="openPromptConfig(row.purpose, row.purpose)"
-              >
-                提示词与参数
-              </el-button>
               <el-button
                 size="small"
                 text
@@ -96,53 +74,6 @@
       </div>
     </el-card>
 
-    <!--
-      AI 食谱封面（2026-10-28）：DeepSeek 写提示词、Seedream 5.0 Pro 生图。
-      与上面的 DeepSeek 文本配置、智谱旧配置都是独立的 Key/用途。
-      真正生成在「发布 / 更新 → 封面图」和「上线检查 → 订单展示」。
-    -->
-    <el-card shadow="never" class="section">
-      <template #header>
-        <div class="card-header">
-          <span>AI 食谱封面</span>
-          <el-tag :type="recipeCoverStatus.type" effect="plain">
-            {{ recipeCoverStatus.label }}
-          </el-tag>
-        </div>
-      </template>
-
-      <p class="zhipu-hint">
-        DeepSeek 负责把配方食材写成摄影提示词，火山方舟 Seedream 5.0 Pro 负责生图。
-        两个模型都启用、保存 Key，且系统提示词非空时，两个页面的 AI 生成按钮才可用。
-        生成一张约 0.2 元。
-      </p>
-
-      <div class="recipe-cover-status">
-        <span>DeepSeek：{{ recipeCoverConfig?.deepseek.configured ? '已配置' : '未配置' }}</span>
-        <span>Seedream：{{ recipeCoverConfig?.ark.configured ? '已配置' : '未配置' }}</span>
-        <span>提示词：{{ recipeCoverConfig?.promptTemplate ? '已配置' : '使用默认' }}</span>
-      </div>
-
-      <el-button type="primary" @click="recipeCoverDrawerVisible = true">
-        配置
-      </el-button>
-    </el-card>
-
-    <RecipeCoverConfigDrawer
-      v-model="recipeCoverDrawerVisible"
-      @saved="loadRecipeCoverConfig"
-    />
-
-    <!-- 提示词与结构化参数调试抽屉（与编辑器/发布弹窗小齿轮共用） -->
-    <WrapupAgentConfigDrawer
-      v-model="promptDrawerVisible"
-      :prompt-purpose="promptDrawerPurpose"
-      :provider-purpose="promptDrawerProviderPurpose"
-      :title="promptDrawerTitle"
-      :show-regenerate="false"
-      @saved="loadAll"
-    />
-
     <!-- 配置抽屉（可复用，按用途传参） -->
     <AgentSettingsDrawer
       v-model="drawerVisible"
@@ -159,28 +90,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { nutritionGovernanceApi } from '@/api/nutritionGovernance'
 import {
   AGENT_DEFAULT_PURPOSE,
-  AGENT_PURPOSES,
-  agentPurposeLabel
+  AGENT_PURPOSES
 } from '@/constants/agentPurposes'
 import AgentSettingsDrawer from './components/AgentSettingsDrawer.vue'
-import RecipeCoverConfigDrawer from './RecipeCoverConfigDrawer.vue'
-import WrapupAgentConfigDrawer from '@/views/RecipeDesigner/components/WrapupAgentConfigDrawer.vue'
-import {
-  buildZhipuImageSettingsPayload,
-  resolveZhipuImageStatus,
-  validateZhipuImageForm,
-  type ZhipuImageForm
-} from '@/utils/agentConfig/zhipuImage'
 import type {
   AgentProviderSettings,
-  RecipeCoverConfig,
-  UpdateAgentProviderSettingsPayload,
-  ZhipuImageSettings
+  UpdateAgentProviderSettingsPayload
 } from '@/types/nutritionGovernance'
 
 interface PurposeRow {
@@ -199,21 +119,6 @@ interface PurposeRow {
 const loading = ref(false)
 const rows = ref<Record<string, PurposeRow>>({})
 
-const recipeCoverDrawerVisible = ref(false)
-const recipeCoverConfig = ref<RecipeCoverConfig | null>(null)
-const recipeCoverStatus = computed(() => ({
-  label: recipeCoverConfig.value?.ready ? '可用' : '未就绪',
-  type: recipeCoverConfig.value?.ready ? 'success' : 'info'
-}))
-
-async function loadRecipeCoverConfig() {
-  try {
-    recipeCoverConfig.value = await nutritionGovernanceApi.getRecipeCoverConfig()
-  } catch {
-    recipeCoverConfig.value = null
-  }
-}
-
 const drawerVisible = ref(false)
 const drawerPurpose = ref('')
 const drawerPurposeLabel = ref('')
@@ -222,142 +127,11 @@ const drawerLoading = ref(false)
 const drawerSaving = ref(false)
 const drawerTesting = ref(false)
 
-const promptDrawerVisible = ref(false)
-const promptDrawerPurpose = ref('')
-const promptDrawerProviderPurpose = ref('')
-const promptDrawerTitle = ref('')
-
-const PROMPT_EDITABLE_PURPOSES = new Set([
-  'RECIPE_COPYWRITING',
-  'RECIPE_DESIGN_RATIONALE',
-  'RECIPE_PRODUCTION_STEPS'
-])
-
-const PROMPT_TITLES: Record<string, string> = {
-  RECIPE_NAMING_CATALOG: '产品线食谱命名配置',
-  RECIPE_NAMING_ORDER: '定制食谱命名配置',
-  RECIPE_COPYWRITING: '产品线食谱文案配置',
-  RECIPE_DESIGN_RATIONALE: '定制食谱设计思路配置',
-  RECIPE_PRODUCTION_STEPS: '食谱制作步骤配置'
-}
-
-function hasPromptEditor(purpose: string): boolean {
-  return PROMPT_EDITABLE_PURPOSES.has(purpose)
-}
-
-function openPromptConfig(promptPurpose: string, providerPurpose: string): void {
-  promptDrawerPurpose.value = promptPurpose
-  promptDrawerProviderPurpose.value = providerPurpose
-  promptDrawerTitle.value = PROMPT_TITLES[promptPurpose] || 'Agent 提示词配置'
-  promptDrawerVisible.value = true
-}
-
-/** 生图用途走下面的「智谱封面图」卡片；DeepSeek 列表里不再出现，避免点错配置抽屉 */
 const purposeRows = computed(() =>
-  AGENT_PURPOSES.filter((meta) => meta.purpose !== 'RECIPE_COVER_IMAGE')
+  AGENT_PURPOSES
     .map((meta) => rows.value[meta.purpose] ?? null)
     .filter((row): row is PurposeRow => Boolean(row))
 )
-
-const zhipuSettings = ref<ZhipuImageSettings | null>(null)
-const zhipuForm = reactive<ZhipuImageForm>({
-  enabled: false,
-  baseUrl: 'https://open.bigmodel.cn',
-  model: 'glm-image',
-  apiKey: ''
-})
-const zhipuSaving = ref(false)
-const zhipuTesting = ref(false)
-
-const zhipuStatus = computed(() => resolveZhipuImageStatus(zhipuSettings.value))
-const zhipuKeyPlaceholder = computed(() =>
-  zhipuSettings.value?.apiKeyConfigured
-    ? `已配置（末四位 ${zhipuSettings.value.apiKeyLast4 ?? '****'}），留空不修改`
-    : '粘贴智谱开放平台（bigmodel.cn）的 API Key'
-)
-
-/** 服务器永远只回末四位；输入框每次都用空串，绝不回填明文 */
-function applyZhipuForm(settings: ZhipuImageSettings | null) {
-  zhipuForm.enabled = Boolean(settings?.enabled)
-  zhipuForm.baseUrl = settings?.baseUrl || 'https://open.bigmodel.cn'
-  zhipuForm.model = settings?.model || 'glm-image'
-  zhipuForm.apiKey = ''
-}
-
-async function loadZhipuSettings() {
-  try {
-    const settings = await nutritionGovernanceApi.getZhipuImageSettings()
-    zhipuSettings.value = settings
-    applyZhipuForm(settings)
-  } catch {
-    // 拦截器已提示
-  }
-}
-
-async function saveZhipuSettings() {
-  const invalid = validateZhipuImageForm(zhipuForm, zhipuSettings.value)
-  if (invalid) {
-    ElMessage.warning(invalid)
-    return
-  }
-
-  zhipuSaving.value = true
-  try {
-    const saved = await nutritionGovernanceApi.updateZhipuImageSettings(
-      buildZhipuImageSettingsPayload(zhipuForm)
-    )
-    zhipuSettings.value = saved
-    applyZhipuForm(saved)
-    ElMessage.success('智谱封面图配置已保存')
-  } catch {
-    // 拦截器已提示
-  } finally {
-    zhipuSaving.value = false
-  }
-}
-
-async function testZhipuSettings() {
-  zhipuTesting.value = true
-  try {
-    const result = await nutritionGovernanceApi.testZhipuImageSettings()
-    ElMessage.success(result?.message || '智谱 Key 有效')
-  } catch {
-    // 拦截器已提示
-  } finally {
-    zhipuTesting.value = false
-  }
-}
-
-async function clearZhipuKey() {
-  try {
-    await ElMessageBox.confirm(
-      '清除后，AI 封面会暂时用不了，直到重新填写 Key。确定清除？',
-      '清除智谱 API Key',
-      {
-        type: 'warning',
-        confirmButtonText: '清除',
-        cancelButtonText: '取消'
-      }
-    )
-  } catch {
-    return
-  }
-
-  zhipuSaving.value = true
-  try {
-    const saved = await nutritionGovernanceApi.updateZhipuImageSettings({
-      enabled: false,
-      clearApiKey: true
-    })
-    zhipuSettings.value = saved
-    applyZhipuForm(saved)
-    ElMessage.success('已清除智谱 API Key')
-  } catch {
-    // 拦截器已提示
-  } finally {
-    zhipuSaving.value = false
-  }
-}
 
 async function loadAll() {
   loading.value = true
@@ -438,7 +212,6 @@ async function handleTest(payload: UpdateAgentProviderSettingsPayload) {
 }
 
 onMounted(() => {
-  void loadRecipeCoverConfig()
   void loadAll()
 })
 </script>

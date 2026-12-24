@@ -58,7 +58,7 @@ describe('产品展示 · API 与类型契约', () => {
 describe('产品展示 · 面板（极简自动保存版）', () => {
   const panel = clean(panelSource)
 
-  it('使用 AI 封面组件，支持管理员小齿轮配置，并去掉冗余规格小字', () => {
+  it('使用封面上传组件，保留纯手工上传/预览/移除，不包含 AI 选图与配置小齿轮', () => {
     expect(panel).toContain("import AICoverField from './AICoverField.vue'")
     expect(panel).toContain('<AICoverField')
     expect(panel).toContain(':entity-id="draftId"')
@@ -66,9 +66,10 @@ describe('产品展示 · 面板（极简自动保存版）', () => {
     expect(panel).not.toContain('form.coverTitle')
     expect(panel).not.toContain('封面标题')
     const field = clean(fieldSource)
-    expect(field).toContain('AI 选图')
-    expect(field).toContain('showConfigGear')
-    expect(field).toContain('AI 封面候选')
+    expect(field).toContain('recipeApi.uploadImage')
+    expect(field).not.toContain('AI 选图')
+    expect(field).not.toContain('showConfigGear')
+    expect(field).not.toContain('AI 封面候选')
     expect(field).not.toContain('建议 16:9 横图')
   })
 
@@ -81,13 +82,13 @@ describe('产品展示 · 面板（极简自动保存版）', () => {
     expect(panel).toContain('RECIPE_PRESENTATION_LIMITS.sellingPoint')
   })
 
-  it('订单展示含高度自适应设计思路、按意见重写、小齿轮配置与可折叠顾客端分段预览', () => {
+  it('订单展示含高度自适应设计思路与可折叠顾客端分段预览，不再内嵌 AI 重写或配置入口', () => {
     expect(panel).toContain('设计思路')
     expect(panel).toContain('designRationale')
-    expect(panel).toContain('generateDesignRationale')
+    expect(panel).not.toContain('generateDesignRationale')
     expect(panel).toContain(':autosize="{ minRows: 4 }"')
-    expect(panel).toContain("emit('open-rationale-config')")
-    expect(panel).toContain('rewriteInstruction')
+    expect(panel).not.toContain('open-rationale-config')
+    expect(panel).not.toContain('rewriteInstruction')
     expect(panel).toContain('顾客端分段预览')
     expect(panel).not.toContain('订单信息来自本单，只读')
   })

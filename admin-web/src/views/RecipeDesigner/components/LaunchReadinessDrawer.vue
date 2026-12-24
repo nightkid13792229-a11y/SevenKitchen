@@ -181,15 +181,7 @@
                 <span>{{ warning.message }}</span>
               </div>
               <el-button
-                v-if="warning.code === 'WRAPUP_CONTENT_STALE' && isOrderMode"
-                size="small"
-                link
-                type="warning"
-                class="lr-issue__jump"
-                @click="openRegenerateDialog"
-              >重新生成 →</el-button>
-              <el-button
-                v-else-if="warning.code === 'DESIGN_RATIONALE_MISSING' && isOrderMode"
+                v-if="warning.code === 'DESIGN_RATIONALE_MISSING' && isOrderMode"
                 size="small"
                 link
                 type="warning"
@@ -281,43 +273,8 @@
           </div>
         </section>
 
-        <!-- 区块 2（订单模式）：AI 单入口 + 名称 / 封面 / 设计思路 -->
+        <!-- 区块 2（订单模式）：名称 / 封面 / 设计思路 -->
         <section v-if="isOrderMode" class="lr-card lr-card--wrapup">
-          <div class="lr-ai-bar">
-            <span class="lr-ai-bar__title">
-              <template v-if="hasMissingWrapup">有空缺的收尾项，可一次生成</template>
-              <template v-else-if="isWrapupStale">原料刚有变动，可一键同步更新收尾内容</template>
-              <template v-else>4 项收尾内容已齐备</template>
-            </span>
-            <div class="lr-ai-bar__actions">
-              <template v-if="hasMissingWrapup">
-                <el-button
-                  type="primary"
-                  size="small"
-                  :loading="autofilling"
-                  :disabled="loading || staging || delivering"
-                  @click="handleAutofillWrapup"
-                >✦ AI 一键生成收尾内容</el-button>
-                <el-button
-                  size="small"
-                  link
-                  :disabled="autofilling || loading || staging || delivering"
-                  @click="openRegenerateDialog"
-                >重生成指定项</el-button>
-              </template>
-              <template v-else>
-                <el-button
-                  type="primary"
-                  :plain="!isWrapupStale"
-                  size="small"
-                  :loading="autofilling"
-                  :disabled="loading || staging || delivering"
-                  @click="openRegenerateDialog"
-                >✦ 按最新配方重新生成</el-button>
-              </template>
-            </div>
-          </div>
-
           <!-- ① 食谱名称 -->
           <div
             v-if="readiness.seriesId"
@@ -327,19 +284,25 @@
             <label class="lr-field__label">
               食谱名称 <span class="is-required">*</span>
             </label>
-            <AiNameField
-              ref="aiNameFieldRef"
-              v-model="nameDraft"
-              :series-id="readiness.seriesId"
-              :placeholder="
-                isOrderMode
-                  ? '例如：牛肉小米南瓜、低脂鸡肉红薯'
-                  : '例如：均衡营养｜三文鱼南瓜'
-              "
-              :show-config-gear="isAdmin"
-              @saved="handleNameSaved"
-              @open-config="openWrapupAgentConfig('name')"
-            />
+            <div class="lr-name-row">
+              <el-input
+                v-model="nameDraft"
+                :placeholder="
+                  isOrderMode
+                    ? '例如：牛肉小米南瓜、低脂鸡肉红薯'
+                    : '例如：均衡营养｜三文鱼南瓜'
+                "
+                clearable
+                @blur="saveOrderNameDraft"
+                @keyup.enter="saveOrderNameDraft"
+              />
+              <span class="lr-name-counter" :class="{ 'is-over': isNameOverLimit }">
+                {{ nameCharLength }} / {{ RECIPE_NAME_MAX_LENGTH }}
+              </span>
+            </div>
+            <div v-if="isNameOverLimit" class="lr-name-over-tip">
+              超过 {{ RECIPE_NAME_MAX_LENGTH }} 个字，标签是一行不换行的，请精简后再保存。
+            </div>
           </div>
 
           <!-- ② 封面图 & ③ 设计思路 -->
@@ -352,8 +315,6 @@
             @dirty-change="(value: boolean) => (presentationDirty = value)"
             @saving-change="(value: boolean) => (presentationSaving = value)"
             @state-change="handlePresentationStateChange"
-            @open-cover-config="coverConfigDrawerVisible = true"
-            @open-rationale-config="openWrapupAgentConfig('rationale')"
           />
         </section>
 
@@ -362,11 +323,9 @@
           <ProductionStepsEditor
             ref="stepsEditorRef"
             :draft-id="draftId"
-            :show-config-gear="isAdmin"
             @saved="handleStepsSaved"
             @dirty-change="(value: boolean) => (stepsDirty = value)"
             @saving-change="(value: boolean) => (stepsSaving = value)"
-            @open-config="openWrapupAgentConfig('steps')"
           />
         </section>
       </div>
@@ -466,66 +425,6 @@
     :error="reportError"
     @retry="retryNutritionReport"
   />
-
-  <!-- 按最新配方重新生成勾选弹窗 -->
-  <el-dialog
-    v-model="regenerateDialogVisible"
-    title="按最新配方重新生成"
-    width="460px"
-    append-to-body
-    :close-on-click-modal="!autofilling"
-  >
-    <div class="wrapup-regen-body">
-      <p class="wrapup-regen-tip">
-        将根据当前已保存的最新原料，重新生成并覆盖勾选项目；未勾选项目保持不变。
-      </p>
-      <el-checkbox-group v-model="regenerateFields" class="wrapup-regen-list">
-        <el-checkbox value="name" class="wrapup-regen-item">
-          <span class="wrapup-regen-item__title">食谱名称</span>
-          <span class="wrapup-regen-item__desc">按最新主蛋白与辅材重新拟定 12 字以内名称</span>
-        </el-checkbox>
-        <el-checkbox value="coverImage" class="wrapup-regen-item">
-          <span class="wrapup-regen-item__title">AI 封面图</span>
-          <span class="wrapup-regen-item__desc">按最新原料生成 1 张封面并自动保存</span>
-        </el-checkbox>
-        <el-checkbox value="designRationale" class="wrapup-regen-item">
-          <span class="wrapup-regen-item__title">设计思路</span>
-          <span class="wrapup-regen-item__desc">按最新食材搭配与补剂方案重写说明</span>
-        </el-checkbox>
-        <el-checkbox value="productionSteps" class="wrapup-regen-item">
-          <span class="wrapup-regen-item__title">制作步骤</span>
-          <span class="wrapup-regen-item__desc">按最新原料、克重与预处理方式重写步骤</span>
-        </el-checkbox>
-      </el-checkbox-group>
-    </div>
-    <template #footer>
-      <el-button :disabled="autofilling" @click="regenerateDialogVisible = false">取消</el-button>
-      <el-button
-        type="primary"
-        :loading="autofilling"
-        :disabled="regenerateFields.length === 0 || autofilling"
-        @click="confirmRegenerateWrapup"
-      >确认重新生成</el-button>
-    </template>
-  </el-dialog>
-
-  <!-- 管理员专属：轻量收尾 Agent 配置抽屉（命名 / 设计思路 / 制作步骤） -->
-  <WrapupAgentConfigDrawer
-    v-if="isAdmin"
-    v-model="agentConfigVisible"
-    :prompt-purpose="agentConfigState.promptPurpose"
-    :provider-purpose="agentConfigState.providerPurpose"
-    :title="agentConfigState.title"
-    @saved-and-regenerate="handleAgentConfigSavedAndRegenerate"
-  />
-
-  <!-- 管理员专属：AI 食谱封面配置抽屉 -->
-  <RecipeCoverConfigDrawer
-    v-if="isAdmin"
-    v-model="coverConfigDrawerVisible"
-    :show-regenerate="true"
-    @saved-and-regenerate="handleCoverConfigSavedAndRegenerate"
-  />
 </template>
 
 <script setup lang="ts">
@@ -541,12 +440,9 @@ import { recipeDesignerApi } from '@/api/recipeDesigner'
 import { orderRecipeDesignApi } from '@/api/orderRecipeDesign'
 import { customRecipeApi } from '@/api/customRecipe'
 import { useUserStore } from '@/store/user'
-import AiNameField from './AiNameField.vue'
 import ProductionStepsEditor from './ProductionStepsEditor.vue'
 import NutritionReportDrawer from './NutritionReportDrawer.vue'
 import PresentationPanel from './PresentationPanel.vue'
-import WrapupAgentConfigDrawer from './WrapupAgentConfigDrawer.vue'
-import RecipeCoverConfigDrawer from '@/views/AgentConfig/RecipeCoverConfigDrawer.vue'
 import type { OrderDesignWorkspace } from '@/types/orderRecipeDesign'
 import type {
   DraftLaunchReadiness,
@@ -592,14 +488,22 @@ const visible = computed({
 const userStore = useUserStore()
 const isAdmin = computed(() => userStore.userInfo?.role === 'ADMIN')
 
+const RECIPE_NAME_MAX_LENGTH = 12
 const nameDraft = ref('')
+const savedName = ref('')
+const savingName = ref(false)
 watch(
   () => props.draftName,
   (value) => {
-    nameDraft.value = value ?? ''
+    const next = value ?? ''
+    nameDraft.value = next
+    savedName.value = next.trim()
   },
   { immediate: true }
 )
+
+const nameCharLength = computed(() => [...(nameDraft.value || '').trim()].length)
+const isNameOverLimit = computed(() => nameCharLength.value > RECIPE_NAME_MAX_LENGTH)
 
 const loading = ref(false)
 const error = ref('')
@@ -623,43 +527,15 @@ const publishing = ref(false)
 const staging = ref(false)
 const delivering = ref(false)
 const redelivering = ref(false)
-const autofilling = ref(false)
 const creatingBlankSlot = ref(false)
 const manualReviewNote = ref('')
-
-type OrderWrapupField = 'name' | 'productionSteps' | 'designRationale' | 'coverImage'
-const ALL_WRAPUP_FIELDS: OrderWrapupField[] = [
-  'name',
-  'coverImage',
-  'designRationale',
-  'productionSteps'
-]
-const regenerateDialogVisible = ref(false)
-const regenerateFields = ref<OrderWrapupField[]>([...ALL_WRAPUP_FIELDS])
 
 const reportDrawerVisible = ref(false)
 const reportSnapshot = ref<DraftNutritionReportEnvelope | null>(null)
 const reportLoading = ref(false)
 const reportError = ref('')
 
-// 管理员小齿轮配置抽屉状态
-type WrapupConfigTarget = 'name' | 'rationale' | 'steps'
-const agentConfigVisible = ref(false)
-const coverConfigDrawerVisible = ref(false)
-const agentConfigState = reactive<{
-  target: WrapupConfigTarget
-  promptPurpose: string
-  providerPurpose: string
-  title: string
-}>({
-  target: 'name',
-  promptPurpose: 'RECIPE_NAMING_ORDER',
-  providerPurpose: 'RECIPE_NAMING',
-  title: '定制食谱命名配置'
-})
-
 const nameFieldBlockRef = ref<HTMLElement | null>(null)
-const aiNameFieldRef = ref<InstanceType<typeof AiNameField> | null>(null)
 const presentationPanelRef = ref<InstanceType<typeof PresentationPanel> | null>(null)
 const stepsEditorRef = ref<InstanceType<typeof ProductionStepsEditor> | null>(null)
 const reviewBoxRef = ref<HTMLElement | null>(null)
@@ -869,40 +745,27 @@ function handleBlockerJump(blocker: LaunchReadinessBlocker): void {
   ElMessage.info(`已返回编辑器：${blocker.message}`)
 }
 
-function openWrapupAgentConfig(target: WrapupConfigTarget): void {
-  agentConfigState.target = target
-  if (target === 'name') {
-    agentConfigState.promptPurpose = isOrderMode.value
-      ? 'RECIPE_NAMING_ORDER'
-      : 'RECIPE_NAMING_CATALOG'
-    agentConfigState.providerPurpose = 'RECIPE_NAMING'
-    agentConfigState.title = isOrderMode.value
-      ? '定制食谱命名配置'
-      : '产品线食谱命名配置'
-  } else if (target === 'rationale') {
-    agentConfigState.promptPurpose = 'RECIPE_DESIGN_RATIONALE'
-    agentConfigState.providerPurpose = 'RECIPE_DESIGN_RATIONALE'
-    agentConfigState.title = '定制食谱设计思路配置'
-  } else {
-    agentConfigState.promptPurpose = 'RECIPE_PRODUCTION_STEPS'
-    agentConfigState.providerPurpose = 'RECIPE_PRODUCTION_STEPS'
-    agentConfigState.title = '食谱制作步骤配置'
+async function saveOrderNameDraft(): Promise<void> {
+  const seriesId = readiness.value?.seriesId || props.seriesId
+  const name = nameDraft.value.trim()
+  if (!seriesId || !name || name === savedName.value || savingName.value) return
+  if ([...name].length > RECIPE_NAME_MAX_LENGTH) {
+    ElMessage.warning(`食谱名称不能超过 ${RECIPE_NAME_MAX_LENGTH} 个字`)
+    return
   }
-  agentConfigVisible.value = true
-}
-
-function handleAgentConfigSavedAndRegenerate(): void {
-  if (agentConfigState.target === 'name') {
-    aiNameFieldRef.value?.triggerGenerate?.()
-  } else if (agentConfigState.target === 'rationale') {
-    void presentationPanelRef.value?.triggerGenerateRationale?.()
-  } else {
-    void stepsEditorRef.value?.triggerGenerate?.()
+  savingName.value = true
+  try {
+    await recipeDesignerApi.renameSeries(seriesId, { name })
+    savedName.value = name
+    ElMessage.success('名称已保存')
+    handleNameSaved(name)
+  } catch (error: any) {
+    if (!(error as { __apiErrorToasted?: boolean })?.__apiErrorToasted) {
+      ElMessage.error(error?.message || '保存名称失败，请重试')
+    }
+  } finally {
+    savingName.value = false
   }
-}
-
-function handleCoverConfigSavedAndRegenerate(): void {
-  presentationPanelRef.value?.triggerGenerateCover?.()
 }
 
 function handleNameSaved(name: string): void {
@@ -1062,81 +925,6 @@ function ensureInlineReviewNote(): string | undefined | null {
     return null
   }
   return note
-}
-
-async function runOrderWrapup(options: {
-  overwrite: boolean
-  fields: OrderWrapupField[]
-}): Promise<boolean> {
-  if (!props.draftId || autofilling.value) return false
-  autofilling.value = true
-  try {
-    const result = await recipeDesignerApi.autofillOrderWrapup(props.draftId, {
-      overwrite: options.overwrite,
-      fields: options.fields
-    })
-    if (result.name) {
-      nameDraft.value = result.name
-      if (result.filledFields.includes('name')) {
-        emit('name-updated', result.name)
-      }
-    }
-    await Promise.all([
-      presentationPanelRef.value?.reload?.(),
-      stepsEditorRef.value?.reload?.(),
-      loadReadiness()
-    ])
-    const labels: Record<string, string> = {
-      name: '食谱名称',
-      productionSteps: '制作步骤',
-      designRationale: '设计思路',
-      coverImage: 'AI 封面图'
-    }
-    if (result.filledFields.length > 0) {
-      ElMessage.success(
-        `${options.overwrite ? '已重新生成' : '已一键生成'}：${result.filledFields
-          .map((f) => labels[f] ?? f)
-          .join('、')}`
-      )
-    } else if (result.errors.length === 0) {
-      ElMessage.info('收尾内容均已齐备，如需刷新请点「按最新配方重新生成」')
-    }
-    if (result.errors.length > 0) {
-      ElMessage.warning(
-        result.errors
-          .map((e) => `${labels[e.field] ?? e.field}：${e.message}`)
-          .join('；')
-      )
-    }
-    return true
-  } catch {
-    return false
-  } finally {
-    autofilling.value = false
-  }
-}
-
-async function handleAutofillWrapup(): Promise<void> {
-  await runOrderWrapup({
-    overwrite: false,
-    fields: [...ALL_WRAPUP_FIELDS]
-  })
-}
-
-function openRegenerateDialog(): void {
-  regenerateFields.value = [...ALL_WRAPUP_FIELDS]
-  regenerateDialogVisible.value = true
-}
-
-async function confirmRegenerateWrapup(): Promise<void> {
-  if (regenerateFields.value.length === 0) return
-  const ok = await runOrderWrapup({
-    overwrite: true,
-    fields: [...regenerateFields.value]
-  })
-  if (ok) {
-    regenerateDialogVisible.value = false
-  }
 }
 
 async function createBlankOrderSlotInDrawer(): Promise<void> {
@@ -1681,6 +1469,31 @@ watch(
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.lr-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lr-name-counter {
+  font-size: 11px;
+  color: #a8b0bb;
+  white-space: nowrap;
+  min-width: 46px;
+  text-align: right;
+}
+
+.lr-name-counter.is-over {
+  color: #f56c6c;
+  font-weight: 600;
+}
+
+.lr-name-over-tip {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #f56c6c;
 }
 
 .lr-field {

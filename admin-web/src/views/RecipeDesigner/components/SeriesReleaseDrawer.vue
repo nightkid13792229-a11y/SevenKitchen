@@ -29,45 +29,6 @@
     </div>
 
     <div v-else-if="readiness" v-loading="loading" class="sr">
-      <!-- 管理员一键 AI 补齐系列展示资料（名称 / 卖点 / 健康标签 / 封面角标 / AI 封面 1 张） -->
-      <div v-if="isAdmin" class="sr-ai-bar">
-        <span class="sr-ai-bar__title">
-          <template v-if="hasMissingReleasePresentation">
-            有空缺的系列展示资料，可一次生成（含 1 张 AI 封面）
-          </template>
-          <template v-else>
-            系列展示资料已齐备，可按最新配方重新生成指定项
-          </template>
-        </span>
-        <div class="sr-ai-bar__actions">
-          <template v-if="hasMissingReleasePresentation">
-            <el-button
-              type="primary"
-              size="small"
-              :loading="autofillingRelease"
-              :disabled="loading || publishing || uploading || aiCoverGenerating"
-              @click="handleAutofillRelease"
-            >✦ AI 一键补齐展示资料</el-button>
-            <el-button
-              size="small"
-              link
-              :disabled="autofillingRelease || loading || publishing"
-              @click="openRegenerateReleaseDialog"
-            >重生成指定项</el-button>
-          </template>
-          <template v-else>
-            <el-button
-              type="primary"
-              plain
-              size="small"
-              :loading="autofillingRelease"
-              :disabled="loading || publishing || uploading || aiCoverGenerating"
-              @click="openRegenerateReleaseDialog"
-            >✦ 按最新配方重新生成</el-button>
-          </template>
-        </div>
-      </div>
-
       <!-- 差什么：只在真有问题时出现，一行说清 -->
       <div v-if="readiness.blockers.length" class="sr-notice">
         <el-icon class="sr-notice__icon"><WarningFilled /></el-icon>
@@ -187,7 +148,7 @@
                   type="danger"
                   @click="expandedStepsStageCode = row.stage.stageCode"
                 >
-                  立即填写 / AI 生成 →
+                  立即填写 →
                 </el-button>
                 <el-button
                   v-else
@@ -237,9 +198,7 @@
             >
               <ProductionStepsEditor
                 :draft-id="row.stage.designDraftId"
-                :show-config-gear="isAdmin"
                 @saved="reloadSingleStageReadiness(row.stage)"
-                @open-config="openReleaseAgentConfig('steps')"
               />
             </div>
           </div>
@@ -259,7 +218,7 @@
               class="sr-cover-upload"
               :show-file-list="false"
               :before-upload="handleCoverUpload"
-              :disabled="uploading || aiCoverGenerating"
+              :disabled="uploading"
               accept="image/jpeg,image/png,image/webp"
             >
               <div class="sr-cover" :class="{ 'is-empty': !form.coverImageUrl }">
@@ -271,8 +230,8 @@
                 />
                 <span v-else class="sr-cover__empty">上传封面图</span>
                 <span v-if="badgeText" class="sr-cover__badge">{{ badgeText }}</span>
-                <span v-if="uploading || aiCoverGenerating" class="sr-cover__mask">
-                  {{ aiCoverGenerating ? 'AI 正在生成 3 张候选…（约 40–70 秒）' : '上传中…' }}
+                <span v-if="uploading" class="sr-cover__mask">
+                  上传中…
                 </span>
               </div>
             </el-upload>
@@ -280,29 +239,11 @@
               v-if="form.coverImageUrl"
               :show-file-list="false"
               :before-upload="handleCoverUpload"
-              :disabled="uploading || aiCoverGenerating"
+              :disabled="uploading"
               accept="image/jpeg,image/png,image/webp"
             >
               <span class="sr-link sr-cover__change">更换封面</span>
             </el-upload>
-            <div v-if="isAdmin" class="series-release__ai-cover-actions">
-              <el-button
-                size="small"
-                :loading="aiCoverGenerating"
-                :disabled="autofillingRelease || aiCoverGenerating || !!aiCoverUnavailableReason"
-                @click="handleGenerateAiCover"
-              >
-                {{ aiCoverButtonLabel }}
-              </el-button>
-              <el-button
-                :icon="Setting"
-                circle
-                size="small"
-                title="配置 AI 封面模型与摄影提示词"
-                @click="coverConfigDrawerVisible = true"
-              />
-            </div>
-            <span v-if="aiCoverHint" class="sr-hint">{{ aiCoverHint }}</span>
           </div>
           <div class="sr-look__info">
             <div class="sr-look__name">{{ effectiveName }}</div>
@@ -321,48 +262,6 @@
               </el-tag>
             </div>
           </div>
-        </div>
-
-        <div v-if="aiCoverCandidates.length > 0" class="series-release__ai-preview">
-          <div class="series-release__ai-candidates">
-            <div
-              v-for="(candidate, index) in aiCoverCandidates"
-              :key="candidate.url"
-              class="series-release__ai-candidate"
-              :class="{ 'is-active': aiCoverSelectedUrl === candidate.url }"
-              @click="aiCoverSelectedUrl = candidate.url"
-            >
-              <span
-                v-if="index === 0 && typeof candidate.qcScore === 'number'"
-                class="series-release__ai-candidate-badge"
-              >AI 优选</span>
-              <img
-                :src="candidate.url"
-                alt="AI 生成封面候选"
-                class="series-release__ai-candidate-image"
-                @click.stop="openCoverPreview(candidate.url)"
-              />
-              <span class="series-release__ai-candidate-label">
-                {{ candidate.presetLabel }}
-                <template v-if="candidate.skeletonLabel"> · {{ candidate.skeletonLabel }}</template>
-                <template v-if="typeof candidate.qcScore === 'number'"> · {{ candidate.qcScore }}分</template>
-              </span>
-            </div>
-          </div>
-          <div class="series-release__ai-preview-actions">
-            <el-button
-              size="small"
-              type="primary"
-              :disabled="!aiCoverSelectedUrl"
-              @click="applyAiCoverPreview"
-            >用这张</el-button>
-            <el-button size="small" @click="discardAiCoverPreview">都不要</el-button>
-          </div>
-          <span class="sr-hint">点「用这张」会存进发布草稿，发布后才替换顾客看到的封面；没选中的会自动丢弃。</span>
-        </div>
-        <div v-if="aiCoverError" class="series-release__ai-error">
-          <span>{{ aiCoverError }}</span>
-          <el-button link type="primary" @click="handleGenerateAiCover">重试</el-button>
         </div>
 
         <div v-if="editing" class="sr-edit">
@@ -411,15 +310,21 @@
           <div class="sr-field">
             <label class="sr-field__label">食谱名称</label>
             <div class="sr-field__body">
-              <AiNameField
-                ref="aiNameFieldRef"
-                v-model="nameDraft"
-                :series-id="seriesId"
-                :persist-name="persistNameDraft"
-                :show-config-gear="isAdmin"
-                @saved="onNameAdopted"
-                @open-config="openReleaseAgentConfig('name')"
-              />
+              <div class="sr-name-row">
+                <el-input
+                  v-model="nameDraft"
+                  placeholder="例如：均衡营养｜三文鱼南瓜"
+                  clearable
+                  @blur="commitNameDraft"
+                  @keyup.enter="commitNameDraft"
+                />
+                <span class="sr-name-counter" :class="{ 'is-over': isNameOverLimit }">
+                  {{ nameCharLength }} / {{ RECIPE_NAME_MAX_LENGTH }}
+                </span>
+              </div>
+              <div v-if="isNameOverLimit" class="sr-name-over-tip">
+                超过 {{ RECIPE_NAME_MAX_LENGTH }} 个字，保存不了——标签是一行不换行的，多一个字印不下。
+              </div>
               <div class="sr-hint">价值点在前、食材在后，最多 12 个字——多了标签印不下。</div>
             </div>
           </div>
@@ -440,23 +345,6 @@
           <div class="sr-field">
             <label class="sr-field__label">一句话卖点</label>
             <div class="sr-field__body">
-              <div v-if="isAdmin" class="sr-copy-actions">
-                <el-button
-                  size="small"
-                  :loading="generatingCopywriting"
-                  :disabled="generatingCopywriting || autofillingRelease"
-                  @click="handleClickGenerateCopywriting"
-                >
-                  {{ sellingDraft.trim() ? '✦ AI 重写卖点' : '✦ AI 生成卖点与标签' }}
-                </el-button>
-                <el-button
-                  :icon="Setting"
-                  circle
-                  size="small"
-                  title="配置产品线文案模型、提示词与合规词表"
-                  @click="openReleaseAgentConfig('copywriting')"
-                />
-              </div>
               <el-input
                 v-model="sellingDraft"
                 type="textarea"
@@ -523,7 +411,7 @@
       </div>
     </template>
 
-    <!-- 点封面缩略图看大图（含 AI 候选） -->
+    <!-- 点封面缩略图看大图 -->
     <el-dialog v-model="coverPreviewVisible" title="封面图预览" width="720px" append-to-body>
       <img
         v-if="coverPreviewUrl"
@@ -532,101 +420,6 @@
         class="series-release__cover-preview-large"
       />
     </el-dialog>
-
-    <!-- 按最新配方勾选重新生成系列展示资料弹窗 -->
-    <el-dialog
-      v-model="regenerateDialogVisible"
-      title="按最新配方重新生成展示资料"
-      width="460px"
-      append-to-body
-      :close-on-click-modal="!autofillingRelease"
-    >
-      <div class="sr-regen-body">
-        <p class="sr-regen-tip">
-          将按当前系列最新配方重新生成并覆盖勾选的展示资料（写入发布草稿，不会直接改动线上）；未勾选项保持不变。
-        </p>
-        <el-checkbox-group v-model="regenerateFields" class="sr-regen-list">
-          <el-checkbox value="name" class="sr-regen-item">
-            <span class="sr-regen-item__title">食谱名称</span>
-            <span class="sr-regen-item__desc">按「价值点｜食材」规范拟定 12 字以内货架名</span>
-          </el-checkbox>
-          <el-checkbox value="sellingPoint" class="sr-regen-item">
-            <span class="sr-regen-item__title">一句话卖点</span>
-            <span class="sr-regen-item__desc">按最新主料与营养标准撰写合规卖点</span>
-          </el-checkbox>
-          <el-checkbox value="healthTags" class="sr-regen-item">
-            <span class="sr-regen-item__title">健康标签</span>
-            <span class="sr-regen-item__desc">从合规叶子标签库推荐匹配标签</span>
-          </el-checkbox>
-          <el-checkbox value="coverBadges" class="sr-regen-item">
-            <span class="sr-regen-item__title">封面角标</span>
-            <span class="sr-regen-item__desc">从合规角标白名单推荐最多 2 个角标</span>
-          </el-checkbox>
-          <el-checkbox value="coverImage" class="sr-regen-item">
-            <span class="sr-regen-item__title">AI 封面图</span>
-            <span class="sr-regen-item__desc">按最新原料生成 1 张封面并自动写入草稿</span>
-          </el-checkbox>
-        </el-checkbox-group>
-      </div>
-      <template #footer>
-        <el-button :disabled="autofillingRelease" @click="regenerateDialogVisible = false">取消</el-button>
-        <el-button
-          type="primary"
-          :loading="autofillingRelease"
-          :disabled="regenerateFields.length === 0 || autofillingRelease"
-          @click="confirmRegenerateRelease"
-        >确认重新生成</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- AI 重写卖点弹窗（支持选填临时意见） -->
-    <el-dialog
-      v-model="copyRewriteDialogVisible"
-      title="AI 重写一句话卖点"
-      width="460px"
-      append-to-body
-      :close-on-click-modal="!generatingCopywriting"
-    >
-      <div class="sr-regen-body">
-        <p class="sr-regen-tip">
-          将按当前配方与合规词表重新撰写一句话卖点；如需定向微调，可填一句临时意见。
-        </p>
-        <el-input
-          v-model="copyRewriteInstruction"
-          type="textarea"
-          :rows="3"
-          maxlength="500"
-          show-word-limit
-          placeholder="临时修改意见（选填）：例如突出单一动物蛋白、强调鲜肉现制与成犬维持（留空直接重写）"
-        />
-      </div>
-      <template #footer>
-        <el-button :disabled="generatingCopywriting" @click="copyRewriteDialogVisible = false">取消</el-button>
-        <el-button
-          type="primary"
-          :loading="generatingCopywriting"
-          @click="confirmRewriteCopywriting"
-        >确认重写</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 管理员专属：产品线命名 / 文案 Agent 配置抽屉 -->
-    <WrapupAgentConfigDrawer
-      v-if="isAdmin"
-      v-model="releaseAgentConfigVisible"
-      :prompt-purpose="releaseAgentConfigState.promptPurpose"
-      :provider-purpose="releaseAgentConfigState.providerPurpose"
-      :title="releaseAgentConfigState.title"
-      @saved-and-regenerate="handleReleaseAgentConfigSavedAndRegenerate"
-    />
-
-    <!-- 管理员专属：AI 食谱封面配置抽屉 -->
-    <RecipeCoverConfigDrawer
-      v-if="isAdmin"
-      v-model="coverConfigDrawerVisible"
-      :show-regenerate="true"
-      @saved-and-regenerate="handleCoverConfigSavedAndRegenerate"
-    />
 
     <!-- 阶段营养报告预览抽屉 -->
     <NutritionReportDrawer
@@ -643,8 +436,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadProps } from 'element-plus'
-import { Setting, WarningFilled } from '@element-plus/icons-vue'
-import { nutritionGovernanceApi } from '@/api/nutritionGovernance'
+import { WarningFilled } from '@element-plus/icons-vue'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
 import { recipeApi } from '@/api/recipes'
 import { recipeHealthTagApi, type RecipeHealthTag } from '@/api/recipeHealthTags'
@@ -652,26 +444,14 @@ import {
   RECIPE_PRESENTATION_LIMITS,
   validatePresentationCoverFile
 } from '@/utils/recipeDesigner/presentation'
-import {
-  SERIES_AI_COVER_TIMEOUT_MESSAGE,
-  resolveSeriesAiCoverButtonLabel,
-  resolveSeriesAiCoverHint,
-  resolveSeriesAiCoverUnavailableReason,
-  type SeriesAiCoverContext
-} from '@/utils/recipeDesigner/seriesAiCover'
 import { isTemporarySeriesName } from '@/utils/recipeDesigner/seriesName'
 import { getApiErrorMessage } from '@/utils/apiError'
 import { useIsAdmin } from '@/composables/useAdminRole'
-import AiNameField from './AiNameField.vue'
 import NutritionReportDrawer from './NutritionReportDrawer.vue'
 import ProductionStepsEditor from './ProductionStepsEditor.vue'
 import QuickTaxonomyPicker from './QuickTaxonomyPicker.vue'
-import WrapupAgentConfigDrawer from './WrapupAgentConfigDrawer.vue'
-import RecipeCoverConfigDrawer from '@/views/AgentConfig/RecipeCoverConfigDrawer.vue'
 import { resolveNutritionReportAction } from '@/utils/recipeDesigner/nutritionReport'
 import type {
-  AiCoverCandidate,
-  CatalogReleaseWrapupField,
   DraftLaunchReadiness,
   DraftNutritionReportEnvelope,
   SeriesReleaseDraftField,
@@ -750,51 +530,14 @@ const draftSavedAt = ref<Date | null>(null)
  */
 const expectedUpdatedAt = ref<string | null>(null)
 
+const RECIPE_NAME_MAX_LENGTH = 12
 const nameDraft = ref('')
 const sellingDraft = ref('')
 const badgeDraft = ref<string[]>([])
 const tagDraft = ref<string[]>([])
-const aiNameFieldRef = ref<InstanceType<typeof AiNameField> | null>(null)
 
-// 一键 AI 补齐与按项重生成状态
-const autofillingRelease = ref(false)
-const generatingCopywriting = ref(false)
-const regenerateDialogVisible = ref(false)
-const ALL_RELEASE_FIELDS: CatalogReleaseWrapupField[] = [
-  'name',
-  'sellingPoint',
-  'healthTags',
-  'coverBadges',
-  'coverImage'
-]
-const regenerateFields = ref<CatalogReleaseWrapupField[]>([...ALL_RELEASE_FIELDS])
-const copyRewriteDialogVisible = ref(false)
-const copyRewriteInstruction = ref('')
-
-// 管理员小齿轮配置抽屉状态
-const releaseAgentConfigVisible = ref(false)
-const coverConfigDrawerVisible = ref(false)
-const releaseAgentConfigState = reactive<{
-  target: 'name' | 'copywriting' | 'steps'
-  promptPurpose: string
-  providerPurpose: string
-  title: string
-}>({
-  target: 'name',
-  promptPurpose: 'RECIPE_NAMING_CATALOG',
-  providerPurpose: 'RECIPE_NAMING',
-  title: '产品线食谱命名配置'
-})
-
-const hasMissingReleasePresentation = computed(() => {
-  if (!readiness.value) return false
-  return (
-    isTemporarySeriesName(effectiveName.value) ||
-    !String(readiness.value.presentation.sellingPoint ?? '').trim() ||
-    !(readiness.value.presentation.targetHealthTags ?? []).length ||
-    !String(readiness.value.presentation.coverImageUrl ?? '').trim()
-  )
-})
+const nameCharLength = computed(() => [...(nameDraft.value || '').trim()].length)
+const isNameOverLimit = computed(() => nameCharLength.value > RECIPE_NAME_MAX_LENGTH)
 
 const healthTags = ref<RecipeHealthTag[]>([])
 const healthTagsLoading = ref(false)
@@ -808,20 +551,10 @@ const leafHealthTags = computed(() => {
   return healthTags.value.filter((tag) => !parentIds.has(tag.id))
 })
 
-/** AI 系列封面（2026-11-08 恢复，采用后写发布草稿） */
-const aiCoverAvailable = ref<boolean | null>(null)
-const aiCoverGenerating = ref(false)
-const aiCoverCandidates = ref<AiCoverCandidate[]>([])
-const aiCoverSelectedUrl = ref('')
-const aiCoverError = ref('')
-let aiCoverRequestSeq = 0
-/** 本次会话里上传 / 采用、但还没被发布固化的封面，换掉时要回收 */
+/** 本次会话里上传、但还没被发布固化的封面，换掉时要回收 */
 const pendingCoverUrl = ref('')
-const pendingCoverReason = ref<'PREVIEW_DISCARDED' | 'UPLOAD_DISCARDED'>(
-  'PREVIEW_DISCARDED'
-)
 
-/** 点封面缩略图看大图：主封面 / AI 候选共用同一个弹窗 */
+/** 点封面缩略图看大图 */
 const coverPreviewUrl = ref('')
 const coverPreviewVisible = computed({
   get: () => Boolean(coverPreviewUrl.value),
@@ -1079,29 +812,6 @@ const eligibleHealthTags = computed(() =>
   healthTags.value.filter((tag) => tag.coverBadgeEligible === true)
 )
 
-/** AI 封面按钮状态：生成中不阻断其它字段保存，只避免两个写封面的动作打架 */
-const aiCoverContext = computed<SeriesAiCoverContext>(() => ({
-  isAdmin: isAdmin.value,
-  available: aiCoverAvailable.value,
-  generating: aiCoverGenerating.value,
-  busy: uploading.value || publishing.value || unpublishing.value,
-  savedSeriesName: nameDraft.value || readiness.value?.name || '',
-  hasCover: Boolean(form.value.coverImageUrl),
-  isLive: hasLive.value
-}))
-const aiCoverUnavailableReason = computed(() =>
-  resolveSeriesAiCoverUnavailableReason(aiCoverContext.value)
-)
-const aiCoverHint = computed(() =>
-  resolveSeriesAiCoverHint(aiCoverContext.value)
-)
-const aiCoverButtonLabel = computed(() =>
-  resolveSeriesAiCoverButtonLabel(
-    aiCoverContext.value.hasCover,
-    aiCoverGenerating.value
-  )
-)
-
 function formatTime(value: string | Date): string {
   const date = value instanceof Date ? value : new Date(value)
   if (Number.isNaN(date.getTime())) return '—'
@@ -1343,13 +1053,25 @@ function toggleEditing(): void {
   editing.value = !editing.value
   if (editing.value) {
     void loadHealthTags()
-    void loadAiCoverAvailability()
   }
 }
 
-/** AI 起名：采用 / 失焦都写发布草稿，随发布生效 */
-async function persistNameDraft(name: string): Promise<void> {
-  await enqueueDraftPatch({ name })
+/** 手动改名：失焦 / 回车写入发布草稿，随发布生效 */
+async function commitNameDraft(): Promise<void> {
+  const name = nameDraft.value.trim()
+  if (!name) return
+  if ([...name].length > RECIPE_NAME_MAX_LENGTH) {
+    ElMessage.warning(`食谱名称不能超过 ${RECIPE_NAME_MAX_LENGTH} 个字`)
+    return
+  }
+  if (name === (readiness.value?.name ?? '').trim()) return
+  try {
+    await enqueueDraftPatch({ name })
+    ElMessage.success('名称已存进发布草稿，发布后生效')
+    onNameAdopted(name)
+  } catch {
+    // 队列内已提示
+  }
 }
 
 /** 快速归类也走同一个保存队列，避免和名字/卖点并发时把乐观锁基线冲掉 */
@@ -1413,11 +1135,10 @@ const handleCoverUpload: UploadProps['beforeUpload'] = async (file) => {
       previous !== readiness.value?.presentation.coverImageUrl
     ) {
       void recipeDesignerApi
-        .discardAiCoverPreview(previous, pendingCoverReason.value)
+        .discardAiCoverPreview(previous, 'UPLOAD_DISCARDED')
         .catch(() => undefined)
     }
     pendingCoverUrl.value = result.url
-    pendingCoverReason.value = 'UPLOAD_DISCARDED'
     ElMessage.success('封面已存进草稿，发布后生效')
   } catch (uploadError) {
     if (!(uploadError as { __apiErrorToasted?: boolean })?.__apiErrorToasted) {
@@ -1429,123 +1150,6 @@ const handleCoverUpload: UploadProps['beforeUpload'] = async (file) => {
   return false
 }
 
-/**
- * AI 生图能不能用（2026-10-27）。
- * 查失败按「不可用」处理，不弹错 —— 入口不该因为一次查询失败就报红。
- */
-async function loadAiCoverAvailability(): Promise<void> {
-  if (!isAdmin.value) {
-    aiCoverAvailable.value = null
-    return
-  }
-  try {
-    const config = await nutritionGovernanceApi.getRecipeCoverConfig()
-    aiCoverAvailable.value = Boolean(config?.ready)
-  } catch {
-    aiCoverAvailable.value = false
-  }
-}
-
-/**
- * AI 生成系列封面（一次 3 张）：只出候选，点「用这张」才写进发布草稿。
- * 失败 / 超时保留原封面，只记错误 + 提供重试，不自动重试。
- */
-async function handleGenerateAiCover(): Promise<void> {
-  if (!props.seriesId || aiCoverGenerating.value) return
-  if (aiCoverUnavailableReason.value) return
-
-  if (form.value.coverImageUrl) {
-    try {
-      await ElMessageBox.confirm(
-        '重新生成需要再调用一次 AI（一次 3 张，约 0.6 元）。生成后挑一张，点「用这张」才会替换当前封面。继续？',
-        '重新生成封面',
-        {
-          type: 'warning',
-          confirmButtonText: '继续生成',
-          cancelButtonText: '取消'
-        }
-      )
-    } catch {
-      return
-    }
-  }
-
-  if (aiCoverCandidates.value.length > 0) {
-    discardAiCoverPreview()
-  }
-  const seq = ++aiCoverRequestSeq
-  aiCoverGenerating.value = true
-  aiCoverError.value = ''
-  try {
-    const result = await recipeDesignerApi.generateSeriesAiCover(
-      props.seriesId,
-      3
-    )
-    if (seq !== aiCoverRequestSeq) return
-    aiCoverCandidates.value =
-      result.candidates && result.candidates.length > 0
-        ? result.candidates
-        : [
-            {
-              url: result.url,
-              preset: '',
-              presetLabel: '默认',
-              skeleton: '',
-              skeletonLabel: ''
-            }
-          ]
-    aiCoverSelectedUrl.value = aiCoverCandidates.value[0]?.url ?? ''
-    ElMessage.success('已生成 3 张候选，挑一张再采用')
-  } catch (error: any) {
-    if (seq !== aiCoverRequestSeq) return
-    // 全局拦截器已经弹过一次；这里只保留可回看的红字
-    aiCoverError.value =
-      error?.code === 'ECONNABORTED'
-        ? SERIES_AI_COVER_TIMEOUT_MESSAGE
-        : `AI 生成失败：${getApiErrorMessage(error, '请点重试')}`
-  } finally {
-    if (seq === aiCoverRequestSeq) {
-      aiCoverGenerating.value = false
-    }
-  }
-}
-
-/** 丢弃全部候选：未采用的图进回收站，不留孤儿 */
-function discardAiCoverPreview(): void {
-  const urls = aiCoverCandidates.value.map((item) => item.url)
-  aiCoverCandidates.value = []
-  aiCoverSelectedUrl.value = ''
-  for (const url of urls) {
-    void recipeDesignerApi
-      .discardAiCoverPreview(url, 'PREVIEW_DISCARDED')
-      .catch(() => undefined)
-  }
-}
-
-/** 用选中的候选替换草稿封面；没选中的候选直接回收。 */
-async function applyAiCoverPreview(): Promise<void> {
-  const chosen = aiCoverSelectedUrl.value
-  if (!chosen) return
-  try {
-    await enqueueDraftPatch({ coverImageUrl: chosen })
-  } catch {
-    // 保存失败：候选保留，方便直接重试
-    return
-  }
-  for (const candidate of aiCoverCandidates.value) {
-    if (candidate.url === chosen) continue
-    void recipeDesignerApi
-      .discardAiCoverPreview(candidate.url, 'PREVIEW_DISCARDED')
-      .catch(() => undefined)
-  }
-  pendingCoverUrl.value = chosen
-  pendingCoverReason.value = 'PREVIEW_DISCARDED'
-  aiCoverCandidates.value = []
-  aiCoverSelectedUrl.value = ''
-  aiCoverError.value = ''
-  ElMessage.success('封面已存进发布草稿，发布后生效')
-}
-
 function openCoverPreview(url?: string | null): void {
   const target = String(url ?? '').trim()
   if (!target) return
@@ -1555,164 +1159,6 @@ function openCoverPreview(url?: string | null): void {
 function openStageDesigner(stage: { stageCode: string }): void {
   visible.value = false
   emit('design-stage', stage.stageCode)
-}
-
-function openReleaseAgentConfig(target: 'name' | 'copywriting' | 'steps'): void {
-  releaseAgentConfigState.target = target
-  if (target === 'name') {
-    releaseAgentConfigState.promptPurpose = 'RECIPE_NAMING_CATALOG'
-    releaseAgentConfigState.providerPurpose = 'RECIPE_NAMING'
-    releaseAgentConfigState.title = '产品线食谱命名配置'
-  } else if (target === 'steps') {
-    releaseAgentConfigState.promptPurpose = 'RECIPE_PRODUCTION_STEPS'
-    releaseAgentConfigState.providerPurpose = 'RECIPE_PRODUCTION_STEPS'
-    releaseAgentConfigState.title = '制作步骤生成配置'
-  } else {
-    releaseAgentConfigState.promptPurpose = 'RECIPE_COPYWRITING'
-    releaseAgentConfigState.providerPurpose = 'RECIPE_COPYWRITING'
-    releaseAgentConfigState.title = '产品线食谱文案配置'
-  }
-  releaseAgentConfigVisible.value = true
-}
-
-function handleReleaseAgentConfigSavedAndRegenerate(): void {
-  if (releaseAgentConfigState.target === 'name') {
-    aiNameFieldRef.value?.triggerGenerate?.()
-  } else if (releaseAgentConfigState.target === 'copywriting') {
-    void runGenerateCopywriting()
-  }
-}
-
-async function handleCoverConfigSavedAndRegenerate(): Promise<void> {
-  void loadAiCoverAvailability()
-  if (!props.seriesId || autofillingRelease.value) return
-  autofillingRelease.value = true
-  try {
-    await flushDraftSaves().catch(() => undefined)
-    const res = await recipeDesignerApi.autofillSeriesRelease(props.seriesId, {
-      overwrite: true,
-      fields: ['coverImage']
-    })
-    await loadReadiness()
-    emit('saved')
-    if (res.errors.length > 0) {
-      ElMessage.warning(res.errors.map((e) => e.message).join('；'))
-    } else {
-      ElMessage.success('已按新配置重新生成 1 张封面图并写入发布草稿')
-    }
-  } catch (err) {
-    ElMessage.error(getApiErrorMessage(err, '重新生成封面图失败'))
-  } finally {
-    autofillingRelease.value = false
-  }
-}
-
-function handleClickGenerateCopywriting(): void {
-  if (sellingDraft.value.trim()) {
-    copyRewriteInstruction.value = ''
-    copyRewriteDialogVisible.value = true
-    return
-  }
-  void runGenerateCopywriting()
-}
-
-async function confirmRewriteCopywriting(): Promise<void> {
-  const instruction = copyRewriteInstruction.value.trim()
-  copyRewriteDialogVisible.value = false
-  await runGenerateCopywriting(instruction || undefined)
-}
-
-async function runGenerateCopywriting(editInstruction?: string): Promise<void> {
-  if (!props.seriesId || generatingCopywriting.value) return
-  generatingCopywriting.value = true
-  try {
-    await flushDraftSaves().catch(() => undefined)
-    const result = await recipeDesignerApi.generateSeriesCopywriting(
-      props.seriesId,
-      editInstruction ? { editInstruction } : undefined
-    )
-    const patch: Record<string, unknown> = {}
-    if (result.sellingPoint) {
-      sellingDraft.value = result.sellingPoint
-      patch.sellingPoint = result.sellingPoint
-    }
-    if (tagDraft.value.length === 0 && result.suggestedTagIds.length > 0) {
-      tagDraft.value = [...result.suggestedTagIds]
-      patch.targetHealthTags = [...result.suggestedTagIds]
-    }
-    if (badgeDraft.value.length === 0 && result.suggestedCoverBadgeIds.length > 0) {
-      badgeDraft.value = [...result.suggestedCoverBadgeIds]
-      patch.badgeHealthTagIds = [...result.suggestedCoverBadgeIds]
-    }
-    if (Object.keys(patch).length > 0) {
-      await enqueueDraftPatch(patch)
-    }
-    ElMessage.success('已生成合规卖点并存入发布草稿')
-  } catch (err) {
-    ElMessage.error(getApiErrorMessage(err, 'AI 生成卖点失败，请重试'))
-  } finally {
-    generatingCopywriting.value = false
-  }
-}
-
-function openRegenerateReleaseDialog(): void {
-  regenerateFields.value = [...ALL_RELEASE_FIELDS]
-  regenerateDialogVisible.value = true
-}
-
-async function handleAutofillRelease(): Promise<void> {
-  if (!props.seriesId || autofillingRelease.value) return
-  autofillingRelease.value = true
-  try {
-    await flushDraftSaves().catch(() => undefined)
-    const res = await recipeDesignerApi.autofillSeriesRelease(props.seriesId, {
-      overwrite: false
-    })
-    await loadReadiness()
-    emit('saved')
-    const filled = res.filledFields.length
-    if (res.errors.length > 0) {
-      ElMessage.warning(
-        `已补齐 ${filled} 项，另有 ${res.errors.length} 项失败：${res.errors.map((e) => e.message).join('；')}`
-      )
-    } else if (filled > 0) {
-      ElMessage.success(`已一键补齐 ${filled} 项系列展示资料并存入草稿`)
-    } else {
-      ElMessage.info('系列展示资料已齐备，无需补齐')
-    }
-  } catch (err) {
-    ElMessage.error(getApiErrorMessage(err, '一键补齐系列资料失败'))
-  } finally {
-    autofillingRelease.value = false
-  }
-}
-
-async function confirmRegenerateRelease(): Promise<void> {
-  if (!props.seriesId || autofillingRelease.value || regenerateFields.value.length === 0) {
-    return
-  }
-  autofillingRelease.value = true
-  try {
-    await flushDraftSaves().catch(() => undefined)
-    const res = await recipeDesignerApi.autofillSeriesRelease(props.seriesId, {
-      overwrite: true,
-      fields: [...regenerateFields.value]
-    })
-    regenerateDialogVisible.value = false
-    await loadReadiness()
-    emit('saved')
-    if (res.errors.length > 0) {
-      ElMessage.warning(
-        `已重新生成 ${res.filledFields.length} 项，失败 ${res.errors.length} 项：${res.errors.map((e) => e.message).join('；')}`
-      )
-    } else {
-      ElMessage.success(`已按最新配方重新生成 ${res.filledFields.length} 项并写入草稿`)
-    }
-  } catch (err) {
-    ElMessage.error(getApiErrorMessage(err, '按最新配方重新生成失败'))
-  } finally {
-    autofillingRelease.value = false
-  }
 }
 
 async function handleRelease(): Promise<void> {
@@ -1840,21 +1286,6 @@ async function handleBeforeClose(done: () => void): Promise<void> {
 watch(
   () => [props.modelValue, props.seriesId] as const,
   ([open]) => {
-    // AI 封面的状态只在「当前这一次打开 / 这个系列」内有效：
-    // 关闭、重新打开、切换系列都要清掉旧预览 / 旧错误。
-    aiCoverRequestSeq += 1
-    aiCoverGenerating.value = false
-    if (aiCoverCandidates.value.length > 0) {
-      for (const candidate of aiCoverCandidates.value) {
-        void recipeDesignerApi
-          .discardAiCoverPreview(candidate.url, 'PREVIEW_DISCARDED')
-          .catch(() => undefined)
-      }
-    }
-    aiCoverCandidates.value = []
-    aiCoverSelectedUrl.value = ''
-    aiCoverError.value = ''
-    aiCoverAvailable.value = null
     coverPreviewUrl.value = ''
     pendingCoverUrl.value = ''
 
@@ -1881,7 +1312,6 @@ watch(
     for (const k of Object.keys(stageDraftReadinessMap)) delete stageDraftReadinessMap[k]
     for (const k of Object.keys(stageCheckSelectedMap)) delete stageCheckSelectedMap[k]
     void loadReadiness()
-    if (isAdmin.value) void loadAiCoverAvailability()
   },
   { immediate: true }
 )
@@ -2001,6 +1431,10 @@ defineExpose({ loadReadiness })
   display: flex; align-items: center; gap: 10px; margin-top: 8px;
   font-size: 12px; color: #f56c6c;
 }
+.sr-name-row { display: flex; align-items: center; gap: 8px; }
+.sr-name-counter { font-size: 11px; color: #a8b0bb; white-space: nowrap; min-width: 46px; text-align: right; }
+.sr-name-counter.is-over { color: #f56c6c; font-weight: 600; }
+.sr-name-over-tip { margin-top: 4px; font-size: 11px; color: #f56c6c; }
 .sr-sec__title-row { display: flex; align-items: baseline; gap: 10px; }
 .sr-sec__sub { font-size: 12px; color: #909399; }
 .sr-stages-empty {

@@ -24,22 +24,6 @@
       <div class="ai-cover-field__actions">
         <div class="ai-cover-field__btn-row">
           <el-button
-            v-if="isAdmin"
-            type="primary"
-            plain
-            size="small"
-            :loading="generating"
-            @click="generate"
-          >✦ AI 选图</el-button>
-          <el-button
-            v-if="isAdmin && showConfigGear"
-            :icon="Setting"
-            circle
-            size="small"
-            title="配置 AI 封面模型与提示词"
-            @click="emit('open-config')"
-          />
-          <el-button
             v-if="modelValue"
             link
             type="danger"
@@ -50,47 +34,6 @@
       </div>
     </div>
 
-    <el-dialog
-      v-model="previewVisible"
-      title="AI 封面候选（挑一张）"
-      width="980px"
-      :close-on-click-modal="false"
-      @closed="discardPreview"
-    >
-      <div class="ai-cover-candidates">
-        <div
-          v-for="(candidate, index) in candidates"
-          :key="candidate.url"
-          class="ai-cover-candidate"
-          :class="{ 'is-active': selectedUrl === candidate.url }"
-          @click="selectedUrl = candidate.url"
-        >
-          <span
-            v-if="index === 0 && typeof candidate.qcScore === 'number'"
-            class="ai-cover-candidate__badge"
-          >AI 优选</span>
-          <img :src="candidate.url" class="ai-cover-candidate__img" />
-          <div class="ai-cover-candidate__label">
-            {{ candidate.presetLabel }}
-            <span v-if="candidate.skeletonLabel">· {{ candidate.skeletonLabel }}</span>
-            <span
-              v-if="typeof candidate.qcScore === 'number'"
-              class="ai-cover-candidate__score"
-            >· {{ candidate.qcScore }}分</span>
-          </div>
-        </div>
-      </div>
-      <div class="ai-cover-candidates__hint">
-        3 种不同构图与光影，已自动质检择优并按推荐顺序排列；没选中的会自动丢弃。
-      </div>
-      <template #footer>
-        <el-button @click="discardPreview">都不要</el-button>
-        <el-button type="primary" :disabled="!selectedUrl" @click="applyPreview">
-          用这张
-        </el-button>
-      </template>
-    </el-dialog>
-
     <el-dialog v-model="largeVisible" title="封面预览" width="760px">
       <img v-if="modelValue" :src="modelValue" class="ai-cover-field__preview" />
     </el-dialog>
@@ -100,10 +43,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Plus, Setting } from '@element-plus/icons-vue'
+import { Plus } from '@element-plus/icons-vue'
 import { recipeApi } from '@/api/recipes'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
-import type { AiCoverCandidate } from '@/types/recipeDesigner'
 
 const props = defineProps<{
   modelValue: string
@@ -111,92 +53,20 @@ const props = defineProps<{
   entityId: string
   isAdmin?: boolean
   baselineValue?: string
-  showConfigGear?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
-  (e: 'open-config'): void
 }>()
 
-const generating = ref(false)
 const uploading = ref(false)
-const previewVisible = ref(false)
-const candidates = ref<AiCoverCandidate[]>([])
-const selectedUrl = ref('')
 const largeVisible = ref(false)
 const pendingUrl = ref('')
-const pendingReason = ref<'PREVIEW_DISCARDED' | 'UPLOAD_DISCARDED'>(
-  'PREVIEW_DISCARDED'
-)
-
-async function generate() {
-  if (!props.isAdmin || generating.value) return
-  generating.value = true
-  try {
-    const result =
-      props.entityType === 'design'
-        ? await recipeDesignerApi.generateDraftAiCover(props.entityId)
-        : await recipeDesignerApi.generateSeriesAiCover(props.entityId)
-    candidates.value =
-      result.candidates && result.candidates.length > 0
-        ? result.candidates
-        : [
-            {
-              url: result.url,
-              preset: '',
-              presetLabel: '默认',
-              skeleton: '',
-              skeletonLabel: ''
-            }
-          ]
-    selectedUrl.value = candidates.value[0]?.url ?? ''
-    previewVisible.value = true
-  } catch (error: any) {
-    if (!error?.__apiErrorToasted) {
-      ElMessage.error(error?.message || 'AI 生成封面失败')
-    }
-  } finally {
-    generating.value = false
-  }
-}
-
-function discardUrls(urls: string[]) {
-  for (const url of urls) {
-    void recipeDesignerApi
-      .discardAiCoverPreview(url, 'PREVIEW_DISCARDED')
-      .catch(() => undefined)
-  }
-}
-
-function applyPreview() {
-  const chosen = selectedUrl.value
-  if (!chosen) return
-  pendingUrl.value = chosen
-  pendingReason.value = 'PREVIEW_DISCARDED'
-  emit('update:modelValue', chosen)
-  // 没选中的候选直接丢弃，别在 COS 里堆垃圾
-  discardUrls(
-    candidates.value.map((item) => item.url).filter((url) => url !== chosen)
-  )
-  candidates.value = []
-  selectedUrl.value = ''
-  previewVisible.value = false
-  ElMessage.success('封面已替换')
-}
-
-function discardPreview() {
-  const urls = candidates.value.map((item) => item.url)
-  candidates.value = []
-  selectedUrl.value = ''
-  previewVisible.value = false
-  discardUrls(urls)
-}
 
 function remove() {
   if (pendingUrl.value && props.modelValue === pendingUrl.value) {
     void recipeDesignerApi
-      .discardAiCoverPreview(pendingUrl.value, pendingReason.value)
+      .discardAiCoverPreview(pendingUrl.value, 'UPLOAD_DISCARDED')
       .catch(() => undefined)
     pendingUrl.value = ''
   }
@@ -204,14 +74,13 @@ function remove() {
 }
 
 onBeforeUnmount(() => {
-  if (candidates.value.length > 0) discardPreview()
   if (
     pendingUrl.value &&
     props.modelValue === pendingUrl.value &&
     props.baselineValue !== pendingUrl.value
   ) {
     void recipeDesignerApi
-      .discardAiCoverPreview(pendingUrl.value, pendingReason.value)
+      .discardAiCoverPreview(pendingUrl.value, 'UPLOAD_DISCARDED')
       .catch(() => undefined)
   }
 })
@@ -229,7 +98,6 @@ async function handleUpload(file: File) {
   try {
     const result = await recipeApi.uploadImage(file)
     pendingUrl.value = result.url
-    pendingReason.value = 'UPLOAD_DISCARDED'
     emit('update:modelValue', result.url)
     ElMessage.success('封面图上传成功')
   } catch (error: any) {
@@ -241,10 +109,6 @@ async function handleUpload(file: File) {
   }
   return false
 }
-
-defineExpose({
-  triggerGenerate: generate
-})
 </script>
 
 <style scoped>

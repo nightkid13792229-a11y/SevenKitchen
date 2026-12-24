@@ -1,6 +1,5 @@
 import api from './index'
 import type {
-  AgentPromptConfig,
   AgentProviderSettings,
   AgentSettingsTestResult,
   ApplyIngredientCandidateConfigurationPayload,
@@ -20,12 +19,7 @@ import type {
   NutritionSourceRecord,
   RankFoodCandidatesWithAgentPayload,
   SupplementNutritionDraft,
-  UpdateAgentProviderSettingsPayload,
-  UpdateZhipuImageSettingsPayload,
-  RecipeCoverConfig,
-  UpdateRecipeCoverConfigPayload,
-  ZhipuImageSettings,
-  ZhipuImageTestResult
+  UpdateAgentProviderSettingsPayload
 } from '@/types/nutritionGovernance'
 
 export const nutritionGovernanceApi = {
@@ -77,57 +71,6 @@ export const nutritionGovernanceApi = {
     api.put('/admin/nutrition-governance/agent-settings', data, {
       params: purpose ? { purpose } : {}
     }),
-
-  getAgentPrompt: (purpose: string): Promise<AgentPromptConfig> =>
-    api.get('/admin/nutrition-governance/agent-prompts', {
-      params: { purpose }
-    }),
-
-  updateAgentPrompt: (
-    purpose: string,
-    systemPrompt: string,
-    settings?: Record<string, unknown>
-  ): Promise<AgentPromptConfig> =>
-    api.put(
-      '/admin/nutrition-governance/agent-prompts',
-      {
-        systemPrompt,
-        ...(settings ? { settings } : {})
-      },
-      { params: { purpose } }
-    ),
-
-  resetAgentPrompt: (purpose: string): Promise<AgentPromptConfig> =>
-    api.delete('/admin/nutrition-governance/agent-prompts', {
-      params: { purpose }
-    }),
-
-  /** 智谱封面图配置：只读写 provider=ZHIPU / purpose=RECIPE_COVER_IMAGE 这一行 */
-  getRecipeCoverConfig: (): Promise<RecipeCoverConfig> =>
-    api.get('/admin/nutrition-governance/agent-providers/recipe-cover'),
-
-  updateRecipeCoverConfig: (
-    data: UpdateRecipeCoverConfigPayload
-  ): Promise<RecipeCoverConfig> =>
-    api.put('/admin/nutrition-governance/agent-providers/recipe-cover', data),
-
-  getZhipuImageSettings: (): Promise<ZhipuImageSettings> =>
-    api.get('/admin/nutrition-governance/agent-providers/zhipu-image'),
-
-  updateZhipuImageSettings: (
-    data: UpdateZhipuImageSettingsPayload
-  ): Promise<ZhipuImageSettings> =>
-    api.put('/admin/nutrition-governance/agent-providers/zhipu-image', data),
-
-  /**
-   * 连接测试只 ping 文本模型：验证 Key 通不通，不生成图片、不花 0.1 元。
-   */
-  testZhipuImageSettings: (): Promise<ZhipuImageTestResult> =>
-    api.post(
-      '/admin/nutrition-governance/agent-providers/zhipu-image/test',
-      {},
-      { timeout: 30000 }
-    ),
 
   /**
    * 测试连接（会用配置里的模型真跑一次调用）。

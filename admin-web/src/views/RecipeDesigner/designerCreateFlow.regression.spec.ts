@@ -5,7 +5,6 @@ import designer from '@/views/RecipeDesigner/index.vue?raw'
 import editor from '@/views/RecipeDesigner/Editor.vue?raw'
 import catalogPanorama from '@/views/RecipeDesigner/components/CatalogPanoramaView.vue?raw'
 import releaseDrawer from '@/views/RecipeDesigner/components/SeriesReleaseDrawer.vue?raw'
-import nameField from '@/views/RecipeDesigner/components/AiNameField.vue?raw'
 
 describe('食谱设计器 · 新建食谱（一键创建 + 空白退出自动不保存）', () => {
   it('按钮叫「新建食谱」，不再有创建弹窗，直接一键创建并记录新建追踪', () => {
@@ -51,8 +50,8 @@ describe('系列发布 · 临时系列名称守卫', () => {
     expect(releaseDrawer).toContain('还是临时名称，不能发布')
   })
 
-  it('命名组件在失焦时自动保存，不再有单独的「保存名称」按钮', () => {
-    expect(nameField).toContain('commitTypedName')
+  it('系列发布名称输入在失焦或回车时自动保存草稿，不再有单独的「保存名称」按钮', () => {
+    expect(releaseDrawer).toContain('commitNameDraft')
     expect(releaseDrawer).not.toContain('保存名称')
   })
 })

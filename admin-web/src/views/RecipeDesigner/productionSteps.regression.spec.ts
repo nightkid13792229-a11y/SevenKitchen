@@ -26,20 +26,16 @@ describe('设计器 · 制作步骤纯文本编辑器（极简自适应版）', 
   const editor = clean(editorSource)
   const launchDrawer = clean(launchReadinessSource)
 
-  it('按草稿加载步骤，保存走 PATCH production-steps，支持 AI 重写与小齿轮配置', () => {
+  it('按草稿加载步骤，保存走 PATCH production-steps，已移除 AI 生成与配置入口', () => {
     expect(component).toContain('recipeDesignerApi.getDraftProductionSteps')
     expect(component).toContain('recipeDesignerApi.updateDraftProductionSteps')
-    expect(component).toContain('recipeDesignerApi.generateDraftProductionSteps')
-    expect(component).toContain('editInstruction')
-    expect(component).toContain('fallbackReason')
-    expect(component).toContain('showConfigGear')
-    expect(component).toContain("emit('open-config')")
+    expect(component).not.toContain('generateDraftProductionSteps')
+    expect(component).not.toContain('showConfigGear')
+    expect(component).not.toContain('open-config')
     expect(designerApiSource).toContain(
       '`/recipe-designer/drafts/${draftId}/production-steps`'
     )
-    expect(designerApiSource).toContain(
-      '`/recipe-designer/drafts/${draftId}/production-steps/generate`'
-    )
+    expect(designerApiSource).not.toContain('production-steps/generate')
   })
 
   it('以高度自适应纯文本区编辑并自动保存，按行自动编号兼容小程序展示', () => {

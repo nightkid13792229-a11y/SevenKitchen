@@ -3,14 +3,8 @@
  * 对应 backend /api/v1/recipe-designer/*
  */
 import api from "./index";
-import {
-  SERIES_AI_COVER_TIMEOUT_MESSAGE,
-  SERIES_AI_COVER_TIMEOUT_MS,
-} from "@/utils/recipeDesigner/seriesAiCover";
 import type {
   AssessmentTarget,
-  AutofillSeriesReleaseResult,
-  CatalogReleaseWrapupField,
   CatalogSeriesInsight,
   CreateRecipeSeriesPayload,
   CrossFamilyPlanNotice,
@@ -23,7 +17,6 @@ import type {
   DraftNutritionReportEnvelope,
   DraftPresentationSnapshot,
   FediafDogScenario,
-  GenerateSeriesCopywritingResult,
   IngredientOptionListResponse,
   RecipeDesignerIngredientOption,
   RecipeDesignerSeriesCard,
@@ -31,8 +24,6 @@ import type {
   RecipeDesignerSeriesListSummary,
   RecipeDesignerSeriesSortBy,
   RecipeDesignerSeriesStatusFilter,
-  AiCoverCandidate,
-  SeriesAiCoverResult,
   SeriesReleaseDraftField,
   SeriesReleasePresentation,
   SeriesReleaseReadiness,
@@ -277,46 +268,6 @@ export const recipeDesignerApi = {
    */
   unpublishSeries: (seriesId: string): Promise<SeriesUnpublishResult> =>
     api.post(`/recipe-designer/series/${seriesId}/unpublish`),
-  /**
-   * AI 生成产品线封面（2026-10-27，仅管理员）。
-   *
-   * `save` 由前端按「封面为空 + 系列未上线」决定；后端仍会兜底：
-   * 已上线系列即使传 true 也不落库（响应 saved=false，前端转预览）。
-   * 生图约 20–40 秒，超时放宽到 120 秒，避免默认 30 秒误判失败。
-   */
-  generateSeriesAiCover: (
-    seriesId: string,
-    variants = 3,
-  ): Promise<SeriesAiCoverResult> =>
-    api.post(
-      `/admin/recipe-series/${seriesId}/ai-cover`,
-      {},
-      {
-        params: { variants },
-        timeout: SERIES_AI_COVER_TIMEOUT_MS,
-        timeoutErrorMessage: SERIES_AI_COVER_TIMEOUT_MESSAGE,
-      },
-    ),
-
-  generateDraftAiCover: (
-    draftId: string,
-    variants = 3,
-  ): Promise<{
-    url: string;
-    provider: string;
-    model: string;
-    foodNames: string[];
-    candidates: AiCoverCandidate[];
-  }> =>
-    api.post(
-      `/recipe-designer/drafts/${draftId}/ai-cover`,
-      {},
-      {
-        params: { variants },
-        timeout: SERIES_AI_COVER_TIMEOUT_MS,
-        timeoutErrorMessage: SERIES_AI_COVER_TIMEOUT_MESSAGE,
-      },
-    ),
 
   discardAiCoverPreview: (
     url: string,
@@ -347,56 +298,6 @@ export const recipeDesignerApi = {
     data: UpdateDraftPresentationPayload,
   ): Promise<DraftPresentationSnapshot> =>
     api.patch(`/recipe-designer/drafts/${draftId}/presentation`, data),
-  /**
-   * 让 Agent 写一版「设计思路」（订单定制专属）。
-   * 只生成、不落库：拿到文本填进输入框，老板确认后再走展示资料保存。
-   *
-   * 服务端一次调用最多 60 秒、失败还带纠错重试一次：前端超时要覆盖
-   * 两次模型调用 + 校验，放宽到 300 秒，避免后端还在生成、按钮先报失败。
-   */
-  generateDesignRationale: (
-    draftId: string,
-    options?: { instruction?: string },
-  ): Promise<{ designRationale: string; provider: string }> =>
-    api.post(
-      `/recipe-designer/drafts/${draftId}/design-rationale`,
-      options?.instruction?.trim()
-        ? { instruction: options.instruction.trim() }
-        : {},
-      {
-        timeout: 300_000,
-        timeoutErrorMessage: '设计思路生成超时，请重试',
-      },
-    ),
-  /** 定制食谱手动收尾：支持补齐空项（含直填 1 张 AI 封面）或按最新配方勾选覆盖重生成 */
-  autofillOrderWrapup: (
-    draftId: string,
-    options?: {
-      overwrite?: boolean;
-      fields?: Array<'name' | 'productionSteps' | 'designRationale' | 'coverImage'>;
-    },
-  ): Promise<{
-    draftId: string;
-    name: string;
-    productionSteps: DesignerProductionStep[];
-    designRationale: string | null;
-    coverImageUrl: string | null;
-    filledFields: Array<'name' | 'productionSteps' | 'designRationale' | 'coverImage'>;
-    skippedFields: Array<'name' | 'productionSteps' | 'designRationale' | 'coverImage'>;
-    errors: Array<{ field: string; message: string }>;
-    contentRevision: number;
-  }> =>
-    api.post(
-      `/recipe-designer/drafts/${draftId}/autofill-order-wrapup`,
-      {
-        ...(options?.overwrite ? { overwrite: true } : {}),
-        ...(options?.fields ? { fields: options.fields } : {}),
-      },
-      {
-        timeout: 300_000,
-        timeoutErrorMessage: "收尾生成超时，请重试或分项填写",
-      },
-    ),
   /** 定制食谱入仓并在本单全部就绪时直接交付 */
   stageAndDeliverOrderDesign: (
     orderId: string,
@@ -447,22 +348,6 @@ export const recipeDesignerApi = {
     payload: UpdateDesignRecipeProductionStepsPayload,
   ): Promise<DesignRecipeProductionStepsResult> =>
     api.patch(`/recipe-designer/drafts/${draftId}/production-steps`, payload),
-  /** AI 生成最新制作步骤并保存（支持可选修改要求） */
-  generateDraftProductionSteps: (
-    draftId: string,
-    payload?: { editInstruction?: string },
-  ): Promise<
-    DesignRecipeProductionStepsResult & {
-      source?: 'AI' | 'RULE' | string;
-      provider?: string | null;
-      fallbackReason?: string | null;
-    }
-  > =>
-    api.post(
-      `/recipe-designer/drafts/${draftId}/production-steps/generate`,
-      payload ?? {},
-      { timeout: 130000 },
-    ),
   /** 售后改稿：重新打开已交付的一份设计 */
   reopenAftersaleDesign: (
     aftersaleId: string,
@@ -621,24 +506,6 @@ export const recipeDesignerApi = {
     api.get(`/recipe-designer/series/${seriesId}/catalog-insight`, {
       params: draftId ? { draftId } : undefined,
     }),
-  generateSeriesCopywriting: (
-    seriesId: string,
-    payload?: { editInstruction?: string },
-  ): Promise<GenerateSeriesCopywritingResult> =>
-    api.post(
-      `/recipe-designer/series/${seriesId}/ai-copywriting`,
-      payload ?? {},
-      { timeout: 120000 },
-    ),
-  autofillSeriesRelease: (
-    seriesId: string,
-    payload?: { overwrite?: boolean; fields?: CatalogReleaseWrapupField[] },
-  ): Promise<AutofillSeriesReleaseResult> =>
-    api.post(
-      `/recipe-designer/series/${seriesId}/autofill-release`,
-      payload ?? {},
-      { timeout: 180000 },
-    ),
   updateDogDesignNotes: (
     dogId: string,
     data: UpdateDogDesignNotesPayload,

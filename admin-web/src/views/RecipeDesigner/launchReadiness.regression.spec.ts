@@ -115,19 +115,12 @@ describe('收尾与交付抽屉 · 极简结构与交互', () => {
     expect(drawer).toContain('footerStatusText')
   })
 
-  it('管理员可在收尾 Agent 旁打开配置调试抽屉，支持保存并重新生成', () => {
-    expect(drawer).toContain('WrapupAgentConfigDrawer')
-    expect(drawer).toContain('RecipeCoverConfigDrawer')
-    expect(drawer).toContain(':show-config-gear="isAdmin"')
-    expect(drawer).toContain('@saved-and-regenerate=')
-  })
-
-  it('定制单 AI 收尾入口合二为一，支持一键生成空缺与按最新配方重新生成', () => {
-    expect(drawer).toContain('AI 一键生成收尾内容')
-    expect(drawer).toContain('按最新配方重新生成')
-    expect(drawer).toContain('confirmRegenerateWrapup')
-    expect(drawer).toContain('value="coverImage"')
-    expect(drawer).toContain('overwrite: true')
+  it('收尾与交付抽屉已移除所有单点 AI 生成与配置入口，保留纯粹人工编辑与交付', () => {
+    expect(drawer).not.toContain('WrapupAgentConfigDrawer')
+    expect(drawer).not.toContain('RecipeCoverConfigDrawer')
+    expect(drawer).not.toContain('autofillOrderWrapup')
+    expect(drawer).not.toContain('AiNameField')
+    expect(drawer).toContain('saveOrderNameDraft')
   })
 })
 

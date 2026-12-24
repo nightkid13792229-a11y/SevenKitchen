@@ -74,6 +74,11 @@ describe('AI 用途清单 · 补剂标签与退场项', () => {
     expect(purposes).not.toContain('RECIPE_DESIGN_CATALOG')
     expect(purposes).not.toContain('RECIPE_DESIGN_ORDER')
     expect(purposes).not.toContain('INGREDIENT_INTAKE')
+    expect(purposes).not.toContain('RECIPE_COPYWRITING')
+    expect(purposes).not.toContain('RECIPE_NAMING')
+    expect(purposes).not.toContain('RECIPE_DESIGN_RATIONALE')
+    expect(purposes).not.toContain('RECIPE_PRODUCTION_STEPS')
+    expect(purposes).not.toContain('RECIPE_COVER_IMAGE')
   })
 })
 

@@ -26,8 +26,6 @@
           :entity-id="draftId"
           :is-admin="isAdmin"
           :baseline-value="baseline.coverImageUrl"
-          :show-config-gear="isAdmin"
-          @open-config="emit('open-cover-config')"
         />
       </div>
 
@@ -51,24 +49,6 @@
       <div v-else ref="rationaleBlockRef" class="presentation-field">
         <div class="presentation-field__head">
           <label class="presentation-field__label">设计思路</label>
-          <div class="presentation-field__actions">
-            <el-button
-              size="small"
-              :loading="generating"
-              :disabled="generating || saving"
-              @click="generateRationale"
-            >
-              {{ form.designRationale.trim() ? '✦ AI 重写' : '✦ AI 撰写' }}
-            </el-button>
-            <el-button
-              v-if="isAdmin"
-              :icon="Setting"
-              circle
-              size="small"
-              title="配置设计思路模型与提示词"
-              @click="emit('open-rationale-config')"
-            />
-          </div>
         </div>
         <el-input
           ref="rationaleInputRef"
@@ -77,7 +57,6 @@
           :autosize="{ minRows: 4 }"
           :maxlength="RECIPE_PRESENTATION_LIMITS.designRationale"
           show-word-limit
-          :disabled="generating"
           placeholder="写给顾客看的搭配说明（未填不影响交付）"
           @blur="flushAutoSave"
         />
@@ -100,44 +79,12 @@
         </div>
       </div>
     </template>
-
-    <!-- AI 重写弹窗：支持选填临时修改意见 -->
-    <el-dialog
-      v-model="rewriteDialogVisible"
-      title="AI 重写设计思路"
-      width="460px"
-      append-to-body
-      :close-on-click-modal="!generating"
-    >
-      <div class="rewrite-dialog-body">
-        <p class="rewrite-dialog-tip">
-          将按当前配置重新生成并覆盖现有设计思路；如需定向调整，可填写一句临时修改意见。
-        </p>
-        <el-input
-          v-model="rewriteInstruction"
-          type="textarea"
-          :rows="3"
-          maxlength="500"
-          show-word-limit
-          placeholder="临时修改意见（选填）：例如把控脂原因放第一段、语气再温和一点、强调和鹿肉餐交替喂（留空则整篇重写）"
-        />
-      </div>
-      <template #footer>
-        <el-button :disabled="generating" @click="rewriteDialogVisible = false">取消</el-button>
-        <el-button
-          type="primary"
-          :loading="generating"
-          @click="confirmRewriteRationale"
-        >确认重写</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Setting } from '@element-plus/icons-vue'
 import AICoverField from './AICoverField.vue'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
 import type {
@@ -170,8 +117,6 @@ const emit = defineEmits<{
   (e: 'dirty-change', dirty: boolean): void
   (e: 'saving-change', saving: boolean): void
   (e: 'state-change', state: { hasCover: boolean; hasRationale: boolean }): void
-  (e: 'open-cover-config'): void
-  (e: 'open-rationale-config'): void
 }>()
 
 const draft = ref<DesignRecipeDraftDetail | null>(null)
@@ -179,10 +124,7 @@ const form = reactive<RecipePresentationForm>(emptyPresentationForm())
 const baseline = ref<RecipePresentationForm>(emptyPresentationForm())
 const loading = ref(false)
 const saving = ref(false)
-const generating = ref(false)
 const error = ref('')
-const rewriteDialogVisible = ref(false)
-const rewriteInstruction = ref('')
 const customerPreviewOpen = ref(false)
 
 const coverFieldRef = ref<InstanceType<typeof AICoverField> | null>(null)
@@ -230,7 +172,7 @@ function scheduleAutoSave(delayMs = 800) {
   clearAutoSaveTimer()
   autoSaveTimer = setTimeout(() => {
     autoSaveTimer = null
-    if (dirty.value && !saving.value && !generating.value) {
+    if (dirty.value && !saving.value) {
       void savePresentation(true)
     }
   }, delayMs)
@@ -238,7 +180,7 @@ function scheduleAutoSave(delayMs = 800) {
 
 function flushAutoSave() {
   clearAutoSaveTimer()
-  if (dirty.value && !saving.value && !generating.value) {
+  if (dirty.value && !saving.value) {
     void savePresentation(true)
   }
 }
@@ -341,42 +283,6 @@ async function loadDraft(): Promise<void> {
   }
 }
 
-async function runGenerateRationale(instruction?: string): Promise<void> {
-  if (!props.draftId || generating.value) return
-
-  clearAutoSaveTimer()
-  generating.value = true
-  try {
-    const result = await recipeDesignerApi.generateDesignRationale(
-      props.draftId,
-      instruction?.trim() ? { instruction: instruction.trim() } : undefined
-    )
-    form.designRationale = result.designRationale
-    await savePresentation(true)
-    ElMessage.success('设计思路已生成并自动保存')
-  } catch {
-    // 错误提示由拦截器统一处理
-  } finally {
-    generating.value = false
-  }
-}
-
-async function generateRationale(skipConfirm = false): Promise<void> {
-  if (!props.draftId || generating.value) return
-  if (!skipConfirm && form.designRationale.trim()) {
-    rewriteInstruction.value = ''
-    rewriteDialogVisible.value = true
-    return
-  }
-  await runGenerateRationale()
-}
-
-async function confirmRewriteRationale(): Promise<void> {
-  const instruction = rewriteInstruction.value.trim()
-  rewriteDialogVisible.value = false
-  await runGenerateRationale(instruction || undefined)
-}
-
 async function savePresentation(silent = false): Promise<boolean> {
   clearAutoSaveTimer()
   if (!draft.value) return true
@@ -437,9 +343,7 @@ defineExpose({
   reload: loadDraft,
   save: () => savePresentation(true),
   isDirty: dirty,
-  focusField,
-  triggerGenerateCover: () => coverFieldRef.value?.triggerGenerate?.(),
-  triggerGenerateRationale: () => generateRationale(true)
+  focusField
 })
 </script>
 

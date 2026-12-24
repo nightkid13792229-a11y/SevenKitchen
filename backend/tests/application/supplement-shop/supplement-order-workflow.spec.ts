@@ -669,4 +669,69 @@ describe('补剂订单 · 分装发货售后', () => {
       expect(result.items[0].refundAmount).toBe(28.7);
     });
   });
+
+  describe('管理员一键拆套（splitOrderSets）', () => {
+    it('将未发货的单套订单平均拆为 3 套：更新每套用量、套数、总袋数与标签重量，且顾客实付金额不变', async () => {
+      store.status = 'PAID';
+      store.portionMultiplier = 1;
+      store.bagCount = 2;
+      store.amountTotal = 134;
+      store.items[0].requestedAmount = 12.0524;
+      store.items[0].packedAmount = 13;
+      store.items[0].unit = '粒';
+      store.items[0].bags = 1;
+      (store.items[0] as any).dosageSnapshot = {
+        totalWeightG: 8940,
+        lines: [{ calculatedAmount: 12.0524 }],
+      };
+      store.items[1].requestedAmount = 39.951;
+      store.items[1].packedAmount = 40;
+      store.items[1].unit = 'g';
+      store.items[1].bags = 1;
+      (store.items[1] as any).dosageSnapshot = {
+        totalWeightG: 8940,
+        lines: [{ calculatedAmount: 39.951 }],
+      };
+
+      const updated = await service.splitOrderSets(
+        'order-1',
+        { targetSets: 3 },
+        'admin-1',
+      );
+
+      expect(updated.portionMultiplier).toBe(3);
+      expect(updated.bagCount).toBe(6);
+      expect(updated.amountTotal).toBe(134);
+      expect(updated.items[0].bags).toBe(3);
+      expect(updated.items[0].packedAmount).toBe(5);
+      expect(updated.items[1].bags).toBe(3);
+      expect(updated.items[1].packedAmount).toBe(13.4);
+      expect((updated.items[0].dosageSnapshot as any).totalWeightG).toBe(2980);
+      expect((updated.items[0].dosageSnapshot as any).splitToSets).toBe(3);
+
+      // 生成标签应自动产出 6 张小袋标签 + 3 张外袋套装封面贴，且每套食材重量为 2980g
+      const labelRes = await service.getOrderLabels('order-1');
+      const itemLabels = labelRes.labels.filter((l) => l.labelType !== 'SET_COVER');
+      const coverLabels = labelRes.labels.filter((l) => l.labelType === 'SET_COVER');
+      expect(itemLabels).toHaveLength(6);
+      expect(coverLabels).toHaveLength(3);
+      expect(itemLabels[0].recipeSpecText).toContain('每套配2980g食材');
+      expect(coverLabels[0].totalWeightG).toBe(2980);
+      expect(coverLabels[0].coverItems).toHaveLength(2);
+    });
+
+    it('已经是多套或已发货订单拒绝重复拆套', async () => {
+      store.status = 'PAID';
+      store.portionMultiplier = 3;
+      await expect(
+        service.splitOrderSets('order-1', { targetSets: 3 }, 'admin-1'),
+      ).rejects.toThrow('已经是多套分装');
+
+      store.portionMultiplier = 1;
+      store.status = 'SHIPPED';
+      await expect(
+        service.splitOrderSets('order-1', { targetSets: 3 }, 'admin-1'),
+      ).rejects.toThrow('仅未发货订单支持');
+    });
+  });
 });

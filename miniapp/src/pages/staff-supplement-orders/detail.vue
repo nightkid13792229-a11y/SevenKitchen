@@ -153,11 +153,20 @@
       <view class="card">
         <view class="section-head">
           <text class="section-title">补剂清单</text>
-          <text class="section-sub">
-            {{ (order.items || []).length }} 种 · 共 {{ order.bagCount }} 袋<text
-              v-if="order.portionMultiplier > 1"
-            >（{{ order.portionMultiplier }} 份）</text>
-          </text>
+          <view class="section-head-right">
+            <text class="section-sub">
+              {{ (order.items || []).length }} 种 · 共 {{ order.bagCount }} 袋<text
+                v-if="order.portionMultiplier > 1"
+              >（{{ order.portionMultiplier }} 套）</text>
+            </text>
+            <text
+              v-if="canSplitSets"
+              class="split-sets-btn"
+              @tap="openSplitSetsPicker"
+            >
+              拆分为多套
+            </text>
+          </view>
         </view>
 
         <view v-for="item in order.items || []" :key="item.id" class="item-row">
@@ -1263,6 +1272,58 @@ async function submitAdjustment() {
   }
 }
 
+const canSplitSets = computed(() =>
+  Boolean(
+    canAdjustItems.value &&
+      !hasDraftAdjustments.value &&
+      (order.value?.portionMultiplier || 1) === 1 &&
+      (order.value?.items || []).length > 0 &&
+      (order.value?.items || []).every((item) => (item.bags || 1) === 1),
+  ),
+)
+
+const splittingSets = ref(false)
+
+function openSplitSetsPicker() {
+  if (!canSplitSets.value || splittingSets.value || !order.value) return
+  const options = [2, 3, 4]
+  uni.showActionSheet({
+    itemList: options.map((n) => `拆分为 ${n} 套独立分装`),
+    success: ({ tapIndex }) => {
+      const targetSets = options[tapIndex]
+      if (!targetSets) return
+      uni.showModal({
+        title: `拆分为 ${targetSets} 套？`,
+        content: `每项补剂用量与对应食材重量将按比例平均拆成 ${targetSets} 套（共 ${(order.value?.items?.length || 0) * targetSets} 袋，并自动生成 ${targetSets} 张外袋套装封面贴）。顾客实付金额不变，确认拆分？`,
+        confirmText: '确认拆分',
+        success: (res) => {
+          if (res.confirm) void executeSplitSets(targetSets)
+        },
+      })
+    },
+  })
+}
+
+async function executeSplitSets(targetSets: number) {
+  if (splittingSets.value || !orderId.value) return
+  splittingSets.value = true
+  try {
+    const res = await staffSupplementOrderApi.splitSets(orderId.value, {
+      targetSets,
+    })
+    if (res.code === 0) {
+      uni.showToast({ title: `已拆分为 ${targetSets} 套`, icon: 'success' })
+      await fetchOrder()
+    } else {
+      uni.showToast({ title: res.message || '拆分失败', icon: 'none' })
+    }
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '拆分失败', icon: 'none' })
+  } finally {
+    splittingSets.value = false
+  }
+}
+
 function openNoteEditor() {
   noteEditorText.value = order.value?.adjustmentNote || ''
   noteEditorVisible.value = true
@@ -1944,6 +2005,26 @@ onShow(() => {
 
 .section-head {
   margin-bottom: 18rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.section-head-right {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.split-sets-btn {
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+  background-color: #eef4ea;
+  border: 1rpx solid #c8d9bf;
 }
 
 .section-title {

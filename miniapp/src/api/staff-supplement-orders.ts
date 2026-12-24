@@ -554,6 +554,18 @@ export const staffSupplementOrderApi = {
     });
   },
 
+  /** 管理员一键将单套未发货订单拆分为多套独立分装（仅管理员，不退不补款） */
+  splitSets(
+    orderId: string,
+    payload: { targetSets: number; note?: string | null },
+  ) {
+    return request<StaffSupplementOrder>({
+      url: `/admin/supplement-shop/orders/${orderId}/split-sets`,
+      method: 'POST',
+      data: payload,
+    });
+  },
+
   /** 管理员录入或修改补剂调整说明（仅管理员） */
   updateAdjustmentNote(orderId: string, adjustmentNote: string | null) {
     return request<StaffSupplementOrder>({

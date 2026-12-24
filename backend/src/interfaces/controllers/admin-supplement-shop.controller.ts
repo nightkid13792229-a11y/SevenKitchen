@@ -549,6 +549,23 @@ export class AdminSupplementShopController {
     );
   }
 
+  @Post('orders/:id/split-sets')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '管理员一键将单套未发货订单拆分为多套独立分装（仅管理员，不退不补款）' })
+  async splitOrderSets(
+    @Param('id') id: string,
+    @Body() dto: { targetSets: number; note?: string | null },
+    @Req() request: { user?: { userId?: string } },
+  ) {
+    return ApiResponseDto.success(
+      await this.supplementOrderService.splitOrderSets(
+        id,
+        dto,
+        request.user?.userId ?? null,
+      ),
+    );
+  }
+
   @Patch('orders/:id/adjustment-note')
   @UseGuards(AdminGuard)
   @ApiOperation({ summary: '管理员在详情页录入或修改补剂调整说明（仅管理员）' })

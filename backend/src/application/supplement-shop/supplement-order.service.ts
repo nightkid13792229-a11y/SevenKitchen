@@ -21,6 +21,7 @@ import {
   SupplementPricingService,
   resolveMaxPortionMultiplier,
   resolveSupplementUsageDisplay,
+  roundUpPackAmount,
   type SupplementQuote,
   type SupplementQuoteLineInput,
 } from './supplement-pricing.service';
@@ -2460,7 +2461,196 @@ export class SupplementOrderService {
   }
 
   /**
+   * 管理员一键拆套：把未发货的单套（1 套）补剂订单按比例拆分为 N 套独立分装（2~10 套）。
+   * 顾客实付金额保持不变（不退不补款），同步更新每套用量、套数、总袋数、包材估算与标签食材重量。
+   */
+  async splitOrderSets(
+    orderId: string,
+    input: { targetSets: number; note?: string | null },
+    adminId?: string | null,
+  ): Promise<SupplementOrderView> {
+    const targetSets = Math.floor(Number(input?.targetSets));
+    if (!Number.isFinite(targetSets) || targetSets < 2 || targetSets > 10) {
+      throw new BadRequestException('拆分套数必须是 2~10 的整数');
+    }
+
+    const order = await this.prisma.supplementOrder.findUnique({
+      where: { id: orderId },
+      include: { items: { orderBy: { createdAt: 'asc' } } },
+    });
+    if (!order) {
+      throw new NotFoundException(`补剂订单不存在: ${orderId}`);
+    }
+    if (!['PENDING_PAYMENT', 'PAID', 'PACKING', 'PACKED'].includes(order.status)) {
+      throw new BadRequestException('仅未发货订单支持拆分为多套');
+    }
+    if (order.items.length === 0) {
+      throw new BadRequestException('订单没有补剂明细，无法拆分');
+    }
+    if (
+      (order.portionMultiplier ?? 1) > 1 ||
+      order.items.some((item) => (item.bags ?? 1) > 1)
+    ) {
+      throw new BadRequestException('当前订单已经是多套分装，不能重复拆分');
+    }
+
+    const config = await this.configService.getConfig();
+    const recipeMeta = await this.buildLabelRecipeMeta(order);
+    const baseTotalWeightG = recipeMeta.totalWeightG;
+    const perSetWeightG =
+      baseTotalWeightG && baseTotalWeightG > 0
+        ? Math.round(baseTotalWeightG / targetSets)
+        : null;
+
+    const updatedItemPayloads = order.items.map((item) => {
+      const oldRequested = Number(item.requestedAmount);
+      const newRequested = Number((oldRequested / targetSets).toFixed(6));
+      const newPacked = roundUpPackAmount(
+        newRequested,
+        item.unit,
+        config.roundUpUsage,
+      );
+      const newCost =
+        Math.round(
+          Number((newPacked * Number(item.unitCost) * targetSets).toFixed(6)) *
+            100,
+        ) / 100;
+
+      const oldSnap =
+        item.dosageSnapshot && typeof item.dosageSnapshot === 'object'
+          ? { ...(item.dosageSnapshot as Record<string, any>) }
+          : {};
+      const snapOldWeight =
+        Number(oldSnap.totalWeightG) > 0
+          ? Number(oldSnap.totalWeightG)
+          : baseTotalWeightG;
+      const snapPerSetWeight =
+        snapOldWeight && snapOldWeight > 0
+          ? Math.round(snapOldWeight / targetSets)
+          : perSetWeightG;
+      const nextLines = Array.isArray(oldSnap.lines)
+        ? oldSnap.lines.map((ln: any) =>
+            ln && typeof ln === 'object' && Number.isFinite(Number(ln.calculatedAmount))
+              ? {
+                  ...ln,
+                  calculatedAmount: Number(
+                    (Number(ln.calculatedAmount) / targetSets).toFixed(6),
+                  ),
+                }
+              : ln,
+          )
+        : oldSnap.lines;
+
+      const nextSnapshot: Record<string, any> = {
+        ...oldSnap,
+        ...(snapPerSetWeight ? { totalWeightG: snapPerSetWeight } : {}),
+        ...(snapOldWeight ? { originalTotalWeightG: Math.round(snapOldWeight) } : {}),
+        splitFromSets: 1,
+        splitToSets: targetSets,
+        ...(nextLines !== undefined ? { lines: nextLines } : {}),
+      };
+
+      return {
+        id: item.id,
+        name: item.name,
+        unit: item.unit,
+        physicalForm: item.physicalForm,
+        requestedAmount: newRequested,
+        packedAmount: newPacked,
+        bags: targetSets,
+        cost: newCost,
+        dosageSnapshot: nextSnapshot as Prisma.InputJsonValue,
+      };
+    });
+
+    const newBagCount = updatedItemPayloads.reduce((sum, it) => sum + it.bags, 0);
+    const newSupplementCost =
+      Math.round(
+        updatedItemPayloads.reduce((sum, it) => sum + it.cost, 0) * 100,
+      ) / 100;
+
+    let newPackagingCost: number | undefined;
+    if (this.supplementPackagingService) {
+      try {
+        const estimated =
+          await this.supplementPackagingService.estimatePackagingCost({
+            items: updatedItemPayloads.map((it) => ({
+              name: it.name,
+              unit: it.unit,
+              physicalForm: it.physicalForm,
+              packedAmount: it.packedAmount,
+              bags: it.bags,
+            })),
+            portionMultiplier: targetSets,
+            bagCount: newBagCount,
+            shippingType:
+              order.carrierCode === 'NONE' ? 'NOT_REQUIRED' : 'NORMAL',
+            boxCount: 1,
+          });
+        newPackagingCost = estimated.totalCost;
+      } catch {
+        // 包材估算失败不阻断拆套
+      }
+    }
+
+    const reasonText =
+      (input.note || '').trim() ||
+      `已按顾客需求由 1 套拆分为 ${targetSets} 套独立分装（不退不补款）`;
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const item of updatedItemPayloads) {
+        await tx.supplementOrderItem.update({
+          where: { id: item.id },
+          data: {
+            requestedAmount: item.requestedAmount,
+            packedAmount: item.packedAmount,
+            bags: item.bags,
+            cost: item.cost,
+            dosageSnapshot: item.dosageSnapshot,
+          },
+        });
+      }
+
+      await tx.supplementOrder.update({
+        where: { id: orderId },
+        data: {
+          portionMultiplier: targetSets,
+          bagCount: newBagCount,
+          supplementCost: newSupplementCost,
+          ...(typeof newPackagingCost === 'number'
+            ? { packagingCost: newPackagingCost }
+            : {}),
+        },
+      });
+
+      if ((tx as any).supplementOrderEvent?.create) {
+        await (tx as any).supplementOrderEvent.create({
+          data: {
+            orderId,
+            type: 'ITEMS_ADJUSTED',
+            fromValue: '1',
+            toValue: String(targetSets),
+            actorType: 'ADMIN',
+            actorId: adminId ?? null,
+            reason: reasonText,
+            metadata: {
+              action: 'SPLIT_SETS',
+              fromSets: 1,
+              toSets: targetSets,
+              originalTotalWeightG: baseTotalWeightG,
+              perSetWeightG,
+            },
+          },
+        });
+      }
+    });
+
+    return this.getOrderById(orderId);
+  }
+
+  /**
    * 提取标签所需的食谱名与单套适配食材总重（克）。
+   * 若订单已由管理员拆分为多套，优先读取拆套后写入的每套食材重量，避免回退到未拆前的制作单总重。
    */
   private async buildLabelRecipeMeta(order: {
     recipeName: string | null;
@@ -2469,6 +2659,15 @@ export class SupplementOrderService {
   }): Promise<{ recipeName: string; totalWeightG: number | null }> {
     let recipeName = (order.recipeName || '').trim();
     let totalWeightG: number | null = null;
+
+    const firstSnap = order.items?.[0]?.dosageSnapshot as any;
+    const splitWeight =
+      Number(firstSnap?.splitToSets) > 1
+        ? Number(firstSnap?.totalWeightG ?? 0)
+        : 0;
+    if (Number.isFinite(splitWeight) && splitWeight > 0) {
+      totalWeightG = Math.round(splitWeight);
+    }
 
     if (order.diySheetId) {
       try {
@@ -2486,26 +2685,28 @@ export class SupplementOrderService {
           if (!recipeName && sheet.recipeName) {
             recipeName = sheet.recipeName.trim();
           }
-          const snapSheet = (sheet.snapshot as any)?.sheet;
-          const plan = Array.isArray(sheet.packagePlan)
-            ? sheet.packagePlan
-            : Array.isArray(snapSheet?.packagePlan)
-              ? snapSheet.packagePlan
-              : null;
-          if (Array.isArray(plan) && plan.length > 0) {
-            let totalG = 0;
-            for (const row of plan) {
-              const spec = Math.round(Number((row as any)?.packageSpecG));
-              const count = Math.round(Number((row as any)?.packageCount));
-              if (Number.isFinite(spec) && spec > 0 && Number.isFinite(count) && count > 0) {
-                totalG += spec * count;
-              }
-            }
-            if (totalG > 0) totalWeightG = totalG;
-          }
           if (!totalWeightG) {
-            const computed = Math.round(computeSheetTotalWeightG(sheet));
-            if (computed > 0) totalWeightG = computed;
+            const snapSheet = (sheet.snapshot as any)?.sheet;
+            const plan = Array.isArray(sheet.packagePlan)
+              ? sheet.packagePlan
+              : Array.isArray(snapSheet?.packagePlan)
+                ? snapSheet.packagePlan
+                : null;
+            if (Array.isArray(plan) && plan.length > 0) {
+              let totalG = 0;
+              for (const row of plan) {
+                const spec = Math.round(Number((row as any)?.packageSpecG));
+                const count = Math.round(Number((row as any)?.packageCount));
+                if (Number.isFinite(spec) && spec > 0 && Number.isFinite(count) && count > 0) {
+                  totalG += spec * count;
+                }
+              }
+              if (totalG > 0) totalWeightG = totalG;
+            }
+            if (!totalWeightG) {
+              const computed = Math.round(computeSheetTotalWeightG(sheet));
+              if (computed > 0) totalWeightG = computed;
+            }
           }
         }
       } catch {
@@ -2514,9 +2715,7 @@ export class SupplementOrderService {
     }
 
     if (!totalWeightG) {
-      const snapTotal = Number(
-        (order.items?.[0]?.dosageSnapshot as any)?.totalWeightG ?? 0,
-      );
+      const snapTotal = Number(firstSnap?.totalWeightG ?? 0);
       if (Number.isFinite(snapTotal) && snapTotal > 0) {
         totalWeightG = Math.round(snapTotal);
       }

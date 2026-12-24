@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import configSrc from '../Config.vue?raw';
 import listSrc from '../List.vue?raw';
+import pricingPageSrc from '../../Settings/Pricing.vue?raw';
 
 describe('AdminWeb TastingPack Config.vue (Task 7)', () => {
   it('使用「试吃装目标利润率」与中文公式说明，包含截单时间与缺货自动制作袋数', () => {
@@ -18,6 +19,11 @@ describe('AdminWeb TastingPack Config.vue (Task 7)', () => {
     expect(configSrc).not.toContain('立省');
     expect(configSrc).not.toContain('成本基数');
     expect(configSrc).not.toContain('costBasisMode');
+  });
+
+  it('Pricing.vue 试吃装 Tab 副标题使用「目标利润率」且移除「试吃倍率」', () => {
+    expect(pricingPageSrc).toContain('目标利润率');
+    expect(pricingPageSrc).not.toContain('试吃倍率');
   });
 });
 

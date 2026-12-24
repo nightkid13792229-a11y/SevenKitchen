@@ -45,7 +45,7 @@ const descriptions: Record<(typeof tabs)[number], string> = {
   global: '成本、生产、订单、包材、运费、图片等公共参数；改一次，三个端一起生效。',
   recipe: '定制费、交付周期、每日接单上限，改完即时生效。',
   supplement: '加价倍率、分装服务费、运费策略和分装有效期，不受鲜食成本影响。',
-  tasting: '试吃倍率与合并成本规则；试吃装售价由这套参数自动算。',
+  tasting: '目标利润率、截单时间与缺货自动备货规则；试吃装售价由这套参数自动算。',
 }
 
 const activeDesc = computed(() => descriptions[tab.value])

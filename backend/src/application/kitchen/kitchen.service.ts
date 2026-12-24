@@ -22,6 +22,7 @@ import {
   PRODUCTION_BATCH_REPOSITORY,
   ProductionService,
 } from '../production/production.service';
+import { calculateProductionUsage } from '../production/production-ingredient-usage';
 import { InventoryService } from '../inventory/inventory.service';
 
 // UpdateTaskDto is now defined in interfaces/dto/kitchen/update-task.dto.ts
@@ -288,6 +289,31 @@ export class KitchenService {
         );
       }
 
+      // 对齐新版车间投料口径：复用 calculateProductionUsage（含烹饪损耗率与营养目标补剂），
+      // 同一原料在配方中多次出现时累加应投量；若为按 ML 管理的液体食材且可查到密度则按密度折算为 mL。
+      const usageResult = calculateProductionUsage({
+        recipeSnapshot: unit.recipeSnapshot,
+        totalProductionG: unit.totalProductionG,
+      });
+      const requiredAmountByIngredientId = new Map<string, { amount: number; type: string }>();
+      for (const usage of usageResult.items) {
+        const prev = requiredAmountByIngredientId.get(usage.ingredientId);
+        requiredAmountByIngredientId.set(usage.ingredientId, {
+          amount: (prev?.amount ?? 0) + usage.requiredAmount,
+          type: usage.type,
+        });
+      }
+      const deductionMetaMap =
+        typeof (this.inventoryService as any)?.getDeductionMetaMap === 'function'
+          ? await (this.inventoryService as any).getDeductionMetaMap(
+              Array.from(requiredAmountByIngredientId.keys()),
+            )
+          : new Map();
+      const lossRate =
+        Number(unit.recipeSnapshot?.production_loss_rate) > 0
+          ? Number(unit.recipeSnapshot.production_loss_rate)
+          : 1.07;
+
       for (const actualEntry of dto.ingredientsActual) {
         // Validate ingredientId
         if (
@@ -324,16 +350,40 @@ export class KitchenService {
           );
         }
 
-        // Calculate required weight based on totalProductionG and ratio
-        // Formula: required_g = totalProductionG * (ratio / 100)
-        // RecipeSnapshotItem.ratio is already a percentage (0-100)
-        const ratio = recipeItem.ratio || 0;
-        if (ratio <= 0 || ratio > 100) {
+        if (
+          typeof recipeItem.ratio === 'number' &&
+          recipeItem.ratio > 100
+        ) {
           throw new BadRequestException(
-            `Invalid ratio for ingredient ${actualEntry.ingredientId}: ${ratio}. Ratio must be between 0 and 100.`,
+            `Invalid ratio for ingredient ${actualEntry.ingredientId}: ${recipeItem.ratio}. Ratio must be between 0 and 100.`,
           );
         }
-        const requiredG = (unit.totalProductionG * ratio) / 100;
+
+        const computed = requiredAmountByIngredientId.get(actualEntry.ingredientId);
+        let requiredG: number;
+        if (
+          computed &&
+          Number.isFinite(computed.amount) &&
+          computed.amount > 0
+        ) {
+          requiredG = computed.amount;
+          const meta = deductionMetaMap.get(actualEntry.ingredientId);
+          if (
+            computed.type === 'FOOD' &&
+            String(meta?.baseUnit ?? '').toUpperCase() === 'ML' &&
+            Number(meta?.densityGPerMl) > 0
+          ) {
+            requiredG = requiredG / Number(meta.densityGPerMl);
+          }
+        } else {
+          const ratio = recipeItem.ratio || 0;
+          if (ratio <= 0 || ratio > 100) {
+            throw new BadRequestException(
+              `Invalid ratio for ingredient ${actualEntry.ingredientId}: ${ratio}. Ratio must be between 0 and 100.`,
+            );
+          }
+          requiredG = (unit.totalProductionG * lossRate * ratio) / 100;
+        }
 
         ingredientsUsageSnapshot[actualEntry.ingredientId] = {
           required_g: requiredG,

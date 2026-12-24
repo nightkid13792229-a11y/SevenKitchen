@@ -1549,13 +1549,40 @@ describe('recipe designer assessment', () => {
     const result = assessRecipeDraft(input);
 
     expect(result.totalEnergyKcal).toBeCloseTo(1339.5, 3);
-    expect(result.energyDensityKcalPerKg).toBeCloseTo(1486.681, 3);
+    // 能量密度分母对齐纯食材有效重量（900g），与下单拆重 100% 分配给纯食材口径一致：1339.5 / 900 * 1000 = 1488.333
+    expect(result.energyDensityKcalPerKg).toBeCloseTo(1488.333, 3);
     expect(result.entries[0]).toMatchObject({
       nutrientKey: 'crudeProtein',
       status: 'COMPLIANT',
     });
     expect(result.entries[0].currentValue).toBeCloseTo(69.056, 3);
     expect(result.nutrients.crudeProtein.per1000Kcal).toBeCloseTo(69.056, 3);
+  });
+
+  it('uses pure food weight as energyDensityKcalPerKg denominator while keeping supplement calories in numerator', () => {
+    const input = makeInput(); // 900g 纯食材 → 1339.5 kcal
+    input.items.push({
+      id: 'item-fish-oil',
+      name: '鱼油补剂',
+      ingredientType: 'SUPPLEMENT',
+      weightG: 20, // 20g 补剂提供 180 kcal，总热量 1519.5 kcal
+      nutritionProfile: {
+        meta: { rawBasisType: 'PER_100_G' },
+        macros: { energyKcal: 900 },
+        minerals: {},
+        vitamins: {},
+        fattyAcids: {},
+        aminoAcids: {},
+        customItems: [],
+      } as any,
+    });
+
+    const result = assessRecipeDraft(input);
+
+    // totalWeightG 仍保留整餐重量（920g），但能量密度按每 kg 纯食材（900g）承载的整餐总热量计算
+    expect(result.totalWeightG).toBe(920);
+    expect(result.totalEnergyKcal).toBeCloseTo(1519.5, 3);
+    expect(result.energyDensityKcalPerKg).toBeCloseTo((1519.5 / 900) * 1000, 3);
   });
 
   it('uses dog Atwater macro fields when source energy is missing', () => {

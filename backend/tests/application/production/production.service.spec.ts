@@ -1489,4 +1489,64 @@ describe('ProductionService - Phase 8.10', () => {
       ).toHaveBeenCalledWith('batch-1');
     });
   });
+
+  describe('Batch 3 边界修复：试吃备货拆锅容量与订单明细缺字段拦截', () => {
+    it('createStockProductionBatch 拆锅容量上限补乘食谱烹饪损耗率，与普通订单排产口径一致', async () => {
+      const recipeSnapshot: RecipeSnapshot = {
+        ...createMockRecipeSnapshot('recipe-tasting-pot'),
+        production_loss_rate: 1.07,
+      };
+      productionRepository.save.mockImplementation(async (batch) => batch);
+
+      // maxCapacityG = 5000g，5% 容差 → 单锅最大成品净重 5250g（生料上限 5000 * 1.05 * 1.07 = 5617.5g）
+      // 备货 5100g 净重（生料 5457g）应在 1 锅内完成，不再因漏乘损耗率被误拆为 2 锅
+      const batch = await service.createStockProductionBatch({
+        planId: 'plan-stock-1',
+        productionDate: new Date('2026-12-25T12:00:00'),
+        dishes: [
+          {
+            recipeSnapshot,
+            netWeightG: 5100,
+            packageCount: 51,
+            packageSpecG: 100,
+          },
+        ],
+      });
+
+      expect(batch.packagingUnits).toHaveLength(1);
+      expect(batch.packagingUnits[0].totalProductionG).toBeCloseTo(5100, 2);
+    });
+
+    it('createProductionBatch 遇到任意未排产明细缺少 dailyIntakeG 时报错拦截，不静默跳过并推进整单', async () => {
+      const recipeSnapshot = createMockRecipeSnapshot('recipe-guard');
+      const validItem = createMockOrderItem('item-ok', recipeSnapshot, 300, 1000);
+      const brokenItem = new OrderItem(
+        'item-missing-intake',
+        'order-1',
+        'dog-id-1',
+        recipeSnapshot,
+        1000,
+        5,
+        200,
+        null,
+        null as any, // 缺少 dailyIntakeG
+        null,
+        null,
+      );
+      const order = createMockPurchasingOrder('order-1', [
+        validItem,
+        brokenItem,
+      ]);
+      orderRepository.findByTargetProductionDateRange.mockResolvedValue({
+        list: [order],
+        total: 1,
+      });
+
+      await expect(
+        service.createProductionBatch({ productionDate: '2025-01-20' }),
+      ).rejects.toThrow('缺少有效的日喂食量');
+      expect(productionRepository.save).not.toHaveBeenCalled();
+      expect(orderRepository.save).not.toHaveBeenCalled();
+    });
+  });
 });

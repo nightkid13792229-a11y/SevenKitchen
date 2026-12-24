@@ -264,6 +264,42 @@ describe('DIYSheetStorageService package plans', () => {
       expect(data.purchaseList[1].netAmountStr).toBe('25.0g');
     });
 
+    it('缩放采购清单时保留补剂与液体的原始展示单位（片/粒/ml/平勺）并正确缩放跨量级单位（mg/L）与千分位/约数', async () => {
+      const sheet = sheetRow({
+        purchaseList: [
+          { name: '亚麻籽油', type: 'FOOD', netAmount: 15, netAmountStr: '15ml' },
+          { name: '碘化钾', type: 'SUPPLEMENT', netAmount: 7, netAmountStr: '7片' },
+          { name: '维生素E', type: 'SUPPLEMENT', netAmount: 2.5, netAmountStr: '2.5粒' },
+          { name: '海藻粉', type: 'SUPPLEMENT', netAmount: 1.5, netAmountStr: '1.5平勺' },
+          // 小程序存库跨量级场景：基数按 g（0.25g），展示已换算为 mg（250.0mg）
+          { name: '维生素B1', type: 'SUPPLEMENT', netAmount: 0.25, displayUnit: 'mg', netAmountStr: '250.0mg' },
+          // 小程序存库跨量级场景：基数按 ml（1200ml），展示已换算为 L（1.20L）
+          { name: '饮用水', type: 'FOOD', netAmount: 1200, displayUnit: 'ml', netAmountStr: '1.20L' },
+          // 千分位逗号与「约」前缀
+          { name: '鸡胸肉', type: 'FOOD', netAmount: 1200, netAmountStr: '1,200g' },
+          { name: '锌片', type: 'SUPPLEMENT', netAmount: 14, netAmountStr: '约14片' },
+        ],
+      });
+      const prisma = prismaMock(sheet);
+      const service = new DIYSheetStorageService(prisma);
+
+      // 1000g → 2000g（2 倍）
+      await service.updatePlan('user-1', 'sheet-1', [
+        { packageSpecG: 200, packageCount: 10 },
+      ]);
+
+      const scaled = prisma.dIYSheet.update.mock.calls[0][0].data.purchaseList;
+      expect(scaled[0].netAmountStr).toBe('30ml');
+      expect(scaled[1].netAmountStr).toBe('14.0片');
+      expect(scaled[2].netAmountStr).toBe('5.0粒');
+      expect(scaled[3].netAmountStr).toBe('3.0平勺');
+      expect(scaled[4].netAmount).toBe(0.5);
+      expect(scaled[4].netAmountStr).toBe('500.0mg');
+      expect(scaled[5].netAmountStr).toBe('2.40L');
+      expect(scaled[6].netAmountStr).toBe('2400g');
+      expect(scaled[7].netAmountStr).toBe('约28.0片');
+    });
+
     it('已冻结：新建一张制作单，不覆盖旧快照', async () => {
       const sheet = sheetRow({ snapshot: { version: 1 }, snapshotAt: new Date() });
       const prisma = prismaMock(sheet);

@@ -218,12 +218,26 @@ export class ProductionService {
           continue;
         }
 
-        // dailyIntakeG is already persisted (Phase 8.9)
-        if (!item.dailyIntakeG) {
-          this.logger.warn(
-            `OrderItem ${item.id} has no dailyIntakeG. Skipping.`,
+        // 订单排产遇到明细缺少日喂食量或订单克重时直接报错拦截，
+        // 绝不允许静默跳过该明细却仍把整张订单推进为制作中（漏做一道菜）。
+        const dailyIntakeG = item.dailyIntakeG;
+        if (
+          dailyIntakeG === null ||
+          dailyIntakeG === undefined ||
+          !Number.isFinite(dailyIntakeG) ||
+          dailyIntakeG <= 0
+        ) {
+          throw new BadRequestException(
+            `订单 ${order.id} 的菜品明细 ${item.id} 缺少有效的日喂食量（dailyIntakeG），无法排产，请先核实订单数据`,
           );
-          continue;
+        }
+        if (
+          !Number.isFinite(Number(item.quantityG)) ||
+          Number(item.quantityG) <= 0
+        ) {
+          throw new BadRequestException(
+            `订单 ${order.id} 的菜品明细 ${item.id} 缺少有效的制作重量（quantityG），无法排产`,
+          );
         }
 
         // Use recipeSnapshot.id as the grouping key
@@ -238,7 +252,7 @@ export class ProductionService {
           recipeSnapshotId,
           productionGroupKey,
           recipeSnapshot: item.recipeSnapshot,
-          dailyIntakeG: item.dailyIntakeG,
+          dailyIntakeG,
           quantityG: item.quantityG,
         });
       }
@@ -749,8 +763,8 @@ export class ProductionService {
       }
 
       const totalRawWeightG = netWeightG * lossRate;
-      // 均分到几口锅：每锅都不超过产能（含 5% 溢出容差）
-      const potCapacityRawG = maxCapacityG * 1.05;
+      // 均分到几口锅：与普通鲜食排产保持同一口径，单锅生料容量上限 = 单锅净重上限 × 1.05 × 烹饪损耗率
+      const potCapacityRawG = maxCapacityG * 1.05 * lossRate;
       const potCount = Math.max(
         1,
         Math.ceil(totalRawWeightG / potCapacityRawG),

@@ -270,6 +270,15 @@ export function assessRecipeDraft(
     (sum, item) => sum + getItemEffectiveWeightG(item),
     0,
   );
+  // 能量密度（kcal/kg）用于顾客下单拆重与报价：下单净重 100% 分配给纯食材、补剂另按每公斤纯食材添加，
+  // 因此分母对齐纯食材有效重量（即每公斤纯食材携带的整餐总热量）；全补剂无食材时回落到 totalWeightG 防除零。
+  const foodWeightG = input.items.reduce(
+    (sum, item) =>
+      sum + (isSupplementIngredient(item) ? 0 : getItemEffectiveWeightG(item)),
+    0,
+  );
+  const energyDensityBasisWeightG =
+    foodWeightG > 0 ? foodWeightG : totalWeightG;
   const energyTotal = getDogAtwaterEnergyTotal(input.items);
   const moistureTotal = getFieldTotal(input.items, 'macros.moisture', {
     missingValueAsZeroForSupplements: true,
@@ -288,8 +297,8 @@ export function assessRecipeDraft(
       ? finiteOrNull((totalEnergyKcal / dryMatterG) * 100)
       : null;
   const energyDensityKcalPerKg =
-    totalWeightG > 0 && totalEnergyKcal !== null
-      ? finiteOrNull((totalEnergyKcal / totalWeightG) * 1000)
+    energyDensityBasisWeightG > 0 && totalEnergyKcal !== null
+      ? finiteOrNull((totalEnergyKcal / energyDensityBasisWeightG) * 1000)
       : null;
   const crudeProteinDryMatterPercent = calculateFieldDryMatterPercent(
     input.items,

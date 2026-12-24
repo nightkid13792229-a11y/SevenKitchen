@@ -334,14 +334,15 @@ describe('KitchenService - Phase 8.12', () => {
       expect(result.photosCooked).toEqual(['cooked1.jpg']);
       expect(result.ingredientsUsageSnapshot).toBeDefined();
       
-      // Verify required weights calculated from recipeSnapshot
+      // Verify required weights aligned with calculateProductionUsage (totalProductionG * lossRate * ratio):
+      // 1000 * 1.07 * 70% = 749g, 1000 * 1.07 * 30% = 321g
       const snapshot = result.ingredientsUsageSnapshot!;
       expect(snapshot['ingredient-1']).toBeDefined();
-      expect(snapshot['ingredient-1'].required_g).toBeCloseTo(700, 0); // 1000 * 70% = 700
+      expect(snapshot['ingredient-1'].required_g).toBeCloseTo(749, 2);
       expect(snapshot['ingredient-1'].actual_g).toBe(720);
       
       expect(snapshot['ingredient-2']).toBeDefined();
-      expect(snapshot['ingredient-2'].required_g).toBeCloseTo(300, 0); // 1000 * 30% = 300
+      expect(snapshot['ingredient-2'].required_g).toBeCloseTo(321, 2);
       expect(snapshot['ingredient-2'].actual_g).toBe(310);
 
       expect(productionRepository.updatePackagingUnit).toHaveBeenCalled();
@@ -367,11 +368,69 @@ describe('KitchenService - Phase 8.12', () => {
         ingredientsActual: [{ ingredientId: 'ingredient-1', actual_g: 750 }],
       });
 
-      // Assert: Required weight calculated from recipeSnapshot.items[0].ratio (70%)
-      // totalProductionG = 1000, ratio = 70, required_g = 1000 * 70 / 100 = 700
+      // Assert: Required weight aligns with calculateProductionIngredientUsages:
+      // totalProductionG = 1000, production_loss_rate = 1.07, ratio = 70% → 1000 * 1.07 * 0.7 = 749g
       const snapshot = result.ingredientsUsageSnapshot!;
-      expect(snapshot['ingredient-1'].required_g).toBeCloseTo(700, 0);
+      expect(snapshot['ingredient-1'].required_g).toBeCloseTo(749, 2);
       expect(snapshot['ingredient-1'].actual_g).toBe(750);
+    });
+
+    it('should compute required_g for nutrient-target supplements with ratio=0 using production-ingredient-usage', async () => {
+      const recipeSnapshot: RecipeSnapshot = {
+        id: 'recipe-supp',
+        version: 1,
+        name: '鸡肉含补剂',
+        production_loss_rate: 1.07,
+        energy_density_kcal_per_kg: 1450,
+        nutrition_standard: 'FEDIAF_2021',
+        items: [
+          {
+            ingredient_id: 'ing-chicken',
+            name: '鸡胸肉',
+            ingredient_type: 'FOOD',
+            ratio: 100,
+          } as any,
+          {
+            ingredient_id: 'ing-ca',
+            name: '碳酸钙粉',
+            ingredient_type: 'SUPPLEMENT',
+            ratio: 0,
+            supplement_targets: [
+              {
+                fieldPath: 'minerals.calcium',
+                label: '钙',
+                targetValuePerKg: 1000,
+                unit: 'mg',
+              },
+            ],
+            nutrition_profile_snapshot: {
+              meta: { rawBasisType: 'PER_1_G' },
+              minerals: { calcium: 400 },
+            },
+          } as any,
+        ],
+      };
+      const unit = createMockPackagingUnit(
+        'unit-supp',
+        'batch-1',
+        recipeSnapshot,
+        PackagingUnitStatus.IN_PROGRESS,
+      );
+      productionRepository.findPackagingUnitById.mockResolvedValue(unit);
+      productionRepository.updatePackagingUnit.mockImplementation(
+        async (u) => u,
+      );
+
+      const result = await service.updateTask('unit-supp', {
+        ingredientsActual: [{ ingredientId: 'ing-ca', actual_g: 2.7 }],
+      });
+
+      // 本锅生料总重 = 1000 * 1.07 = 1070g = 1.07kg → 需钙 1070mg / (400mg/g) = 2.675g
+      expect(result.ingredientsUsageSnapshot!['ing-ca'].required_g).toBeCloseTo(
+        2.675,
+        3,
+      );
+      expect(result.ingredientsUsageSnapshot!['ing-ca'].actual_g).toBe(2.7);
     });
 
     it('should validate status transitions (PENDING -> IN_PROGRESS without data)', async () => {

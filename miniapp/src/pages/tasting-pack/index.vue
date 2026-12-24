@@ -79,7 +79,7 @@
         </view>
         <view class="spec-row">
           <text class="spec-label">保存方式</text>
-          <text class="spec-value">-18℃ 冷冻，保质期 6 个月</text>
+          <text class="spec-value">-18℃ 冷冻，保质期 {{ pack.shelfLifeMonths || 6 }} 个月</text>
         </view>
       </view>
 
@@ -181,7 +181,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { onLoad, onShareAppMessage } from '@dcloudio/uni-app';
+import { onLoad, onShareAppMessage, onShow } from '@dcloudio/uni-app';
 import {
   fetchTastingPackDetail,
   formatEstimatedShippingText,
@@ -322,6 +322,14 @@ async function changeSets(delta: number) {
     }
   }
 }
+
+onShow(() => {
+  if (pack.value && hasAuthSession() && !quote.value) {
+    void refreshQuote().catch(() => {
+      // 静默失败，用户点立即购买时仍会重试
+    });
+  }
+});
 
 async function buyNow() {
   if (!pack.value || submitting.value) return;

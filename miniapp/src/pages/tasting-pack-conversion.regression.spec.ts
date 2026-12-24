@@ -100,4 +100,12 @@ describe('Task 10 · 定制食谱问卷页承接试吃偏好', () => {
     expect(customSrc).toContain('【试吃装偏好参考】');
     expect(customSrc).toContain('additionalNotes');
   });
+
+  it('Task 5：在 draftHydrating 解除锁并校验 token 后再写入试吃偏好并保存草稿', () => {
+    const finallyMatch =
+      customSrc.match(/finally \{\s*if \(token !== dogLoadToken\.value\) return;[\s\S]*?draftHydrating\.value = false;([\s\S]*?)\n  \}/)?.[1] || '';
+    expect(finallyMatch).toContain('formData.value.dogId === dogId');
+    expect(finallyMatch).toContain('applyPendingTastingHandoffToNotes()');
+    expect(finallyMatch).toContain('scheduleDraftSave()');
+  });
 });

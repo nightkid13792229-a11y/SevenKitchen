@@ -56,6 +56,16 @@ describe('试吃装 · 列表页与详情页（16:9 封面、纯预计发货日�
     expect(detailSource).toContain('mode=stockBuy');
     expect(detailSource).toContain('onShareAppMessage');
   });
+
+  it('Task 5：详情页读取动态 shelfLifeMonths，并在 onShow 登录返回后自动刷价', () => {
+    const apiSource = read('src/api/tastingPack.ts');
+    expect(apiSource).toContain('shelfLifeMonths?: number');
+    expect(detailSource).toContain('pack.shelfLifeMonths || 6');
+    expect(detailSource).not.toContain('-18℃ 冷冻，保质期 6 个月');
+    expect(detailSource).toContain('onShow');
+    expect(detailSource).toContain('hasAuthSession() && !quote.value');
+    expect(detailSource).toContain('refreshQuote()');
+  });
 });
 
 describe('试吃装 · 结算页（stockBuy 模式）', () => {

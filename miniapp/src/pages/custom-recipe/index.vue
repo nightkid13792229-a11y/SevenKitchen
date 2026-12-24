@@ -2177,7 +2177,6 @@ function readTastingCustomHandoff() {
         .map((n: unknown) => String(n || '').trim())
         .filter(Boolean);
       uni.removeStorageSync('tasting_pack_custom_handoff');
-      applyPendingTastingHandoffToNotes();
     }
   } catch {
     // 忽略本地存储读取异常
@@ -2593,6 +2592,10 @@ const loadDogArchiveInfo = async (dogId: string) => {
     if (token !== dogLoadToken.value) return;
     healthSummaryLoading.value = false;
     draftHydrating.value = false;
+    if (formData.value.dogId === dogId && pendingTastingHandoffNames.value.length > 0) {
+      applyPendingTastingHandoffToNotes();
+      scheduleDraftSave();
+    }
     // 读档案失败且没有草稿时不要落一份空草稿，否则下次进来也不会再从档案预填
     if (summaryLoaded || draft) {
       flushDraftNow();

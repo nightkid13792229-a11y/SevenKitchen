@@ -236,6 +236,9 @@ const quoting = ref(false);
 const recipeRows = ref<MultiRecipeRow[]>([]);
 const quoteResult = ref<MultiRecipeQuoteResponse | null>(null);
 const initialRecipeIds = ref<string[]>([]);
+const recipesMatchedDogId = ref('');
+const initialLoadDone = ref(false);
+let recipeLoadToken = 0;
 
 const selectedDog = computed(
   () => dogs.value.find((d) => d.id === selectedDogId.value) || null,
@@ -344,7 +347,7 @@ async function refreshQuote(allowResync = true) {
           // 自定义分装行严禁被服务端重算覆盖归零
           if (row.mode === 'custom') continue;
           const authoritativeSpecG = Math.max(
-            50,
+            30,
             Math.round(quoted.dailyIntakeG / meals),
           );
           if (Math.abs(authoritativeSpecG - row.packageSpecG) > 2) {
@@ -399,8 +402,15 @@ async function loadDogs(options: { silent?: boolean; preferredDogId?: string } =
     }
     dogPanelState.value = 'ready';
     if (!options.silent && recipeRows.value.length > 0) {
-      recomputeAllRowWeights();
-      await refreshQuote();
+      if (selectedDogId.value && recipesMatchedDogId.value !== selectedDogId.value) {
+        await loadRecipes(
+          recipeRows.value.map((r) => r.baseRecipeId),
+          true,
+        );
+      } else {
+        recomputeAllRowWeights();
+        await refreshQuote();
+      }
     }
   } catch {
     if (!options.silent) {
@@ -410,6 +420,8 @@ async function loadDogs(options: { silent?: boolean; preferredDogId?: string } =
 }
 
 async function loadRecipes(ids: string[], preserveUserChoice = false) {
+  const token = ++recipeLoadToken;
+  const targetDogId = selectedDogId.value;
   loadingRecipes.value = true;
   try {
     const previousByBaseId = new Map(
@@ -418,8 +430,8 @@ async function loadRecipes(ids: string[], preserveUserChoice = false) {
     const rows: MultiRecipeRow[] = [];
     for (const baseRecipeId of ids) {
       try {
-        const queryData = selectedDogId.value
-          ? { dogId: selectedDogId.value, manual: 'false' }
+        const queryData = targetDogId
+          ? { dogId: targetDogId, manual: 'false' }
           : undefined;
         const res = await request<any>({
           url: `/recipes/${encodeURIComponent(baseRecipeId)}`,
@@ -427,6 +439,7 @@ async function loadRecipes(ids: string[], preserveUserChoice = false) {
           data: queryData,
           suppressErrorToast: true,
         });
+        if (token !== recipeLoadToken) return;
         if (res.code === 0 && res.data) {
           const prev = preserveUserChoice ? previousByBaseId.get(baseRecipeId) : undefined;
           rows.push({
@@ -453,11 +466,15 @@ async function loadRecipes(ids: string[], preserveUserChoice = false) {
         // 单个已下架食谱自动跳过
       }
     }
+    if (token !== recipeLoadToken) return;
     recipeRows.value = rows;
+    recipesMatchedDogId.value = targetDogId;
     recomputeAllRowWeights();
     await refreshQuote();
   } finally {
-    loadingRecipes.value = false;
+    if (token === recipeLoadToken) {
+      loadingRecipes.value = false;
+    }
   }
 }
 
@@ -611,14 +628,16 @@ onLoad(async (options: any) => {
   initialRecipeIds.value = ids;
   await loadDogs({ preferredDogId });
   await loadRecipes(ids);
+  initialLoadDone.value = true;
 });
 
 onShow(() => {
+  if (!initialLoadDone.value) return;
   const loggedIn = Boolean(
     uni.getStorageSync('customer_id') || uni.getStorageSync('token'),
   );
   if (loggedIn) {
-    void loadDogs({ silent: dogs.value.length > 0 });
+    void loadDogs({ silent: dogs.value.length > 0 && Boolean(recipesMatchedDogId.value) });
   }
 });
 </script>

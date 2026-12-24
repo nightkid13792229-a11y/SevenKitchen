@@ -102,6 +102,14 @@ describe('Task 10 · 多食谱合并预定页（multi-order.vue）与结算页�
     expect(multiSrc).not.toContain('if (dogs.value.length === 0) {\n    void loadDogs();');
   });
 
+  it('Review Fix：multi-order.vue 防止登录/建档返回跳过生命阶段匹配、首屏重复请求与快速换狗竞态，并对齐 30g 下限', () => {
+    expect(multiSrc).toContain('recipesMatchedDogId');
+    expect(multiSrc).toContain('initialLoadDone');
+    expect(multiSrc).toContain('recipeLoadToken');
+    expect(multiSrc).toContain('if (token !== recipeLoadToken) return');
+    expect(multiSrc).toContain('Math.max(\n            30,');
+  });
+
   it('Task 6：checkout/index.vue 多食谱去重分装明细、隐藏 0g 每日食量、续价调 quoteMultiRecipeFreshFood、同步跨截单 ETA、16:9 封面与专属取消说明', () => {
     expect(checkoutSrc).toContain('v-if="!isMultiFreshOrder && orderConfig.packagePlan.length"');
     expect(checkoutSrc).toContain('多食谱按各菜能量密度独立计算');

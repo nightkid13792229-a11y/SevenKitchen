@@ -88,6 +88,18 @@ export interface PlanStepDto {
   titerFail?: {
     testedAt: string;
   };
+  /** 抗体不合格补打后满 4 周复测闭环（P0-4） */
+  titerRecheck?: {
+    failedAt: string;
+    boosterDate: string;
+    recheckAfter: string;
+  };
+  /** 连续两次规范检测均不合格：疑似免疫无应答犬（P0-4） */
+  titerNonResponder?: {
+    firstFailedAt: string;
+    boosterDate: string;
+    secondFailedAt: string;
+  };
   /** 这一步为什么在这个时间 */
   basis?: string;
   /** 这一项能不能用抗体检测替代 */
@@ -235,6 +247,8 @@ export function toStepDto(
     hint: step.hint,
     ...(step.titer ? { titer: step.titer } : {}),
     ...(step.titerFail ? { titerFail: step.titerFail } : {}),
+    ...(step.titerRecheck ? { titerRecheck: step.titerRecheck } : {}),
+    ...(step.titerNonResponder ? { titerNonResponder: step.titerNonResponder } : {}),
     basis: step.basis,
     /**
      * 能不能用抗体检测替代（需求 R9：**20 周龄之前不做**）。
@@ -435,7 +449,7 @@ export function buildConflicts(input: {
        * 以前这里什么都不说，家长记了 5 周那一针却像没记。
        */
       if (
-        item.date.getTime() > minimumAge.getTime() &&
+        item.date.getTime() >= minimumAge.getTime() &&
         item.date.getTime() < suggestedStart.getTime()
       ) {
         conflicts.push({
@@ -445,7 +459,7 @@ export function buildConflicts(input: {
           vaccineName: item.record.vaccineName,
           reason: `这一针打在建议起始周龄（${CORE_SCHEDULE.startWeeks} 周）之前`,
           suggestion:
-            '本程序未把它计入核心首免；请把记录带给兽医看，由他判断这一针是否计数、后续怎么排。',
+            '常规核心苗建议满 6 周龄再起针，这一针先不计入首免针次，记得问下医生。',
         });
       }
       continue;
@@ -475,7 +489,92 @@ export function buildConflicts(input: {
     });
   }
 
-  // ③ 狂犬两针间隔不足一年
+  // ②b 核心苗两针间隔不满 14 天（P1-5 漏报补齐）
+  const coreDoses = prepared
+    .filter((item) => item.kinds.includes('core'))
+    .sort((a, b) => a.date.getTime() - b.date.getTime());
+  for (let index = 1; index < coreDoses.length; index += 1) {
+    const previous = coreDoses[index - 1];
+    const current = coreDoses[index];
+    const daysApart =
+      (current.date.getTime() - previous.date.getTime()) / 86400000;
+    if (daysApart >= 14) continue;
+    conflicts.push({
+      kind: 'core',
+      recordId: current.record.id,
+      recordDate: toDateText(current.date),
+      vaccineName: current.record.vaccineName,
+      reason: `离上一针核心疫苗只隔了 ${Math.max(0, Math.round(daysApart))} 天（不满 2 周）`,
+      suggestion: '两针隔太近，这一针可能没起到作用，先不算进计划，记得问下医生。',
+    });
+  }
+
+  // ②c 钩端苗打在 8 周龄前 / 早于生日 / 间隔不满 14 天（P1-5 漏报补齐）
+  const leptoMinimumAge = addWeeks(birthday, 8);
+  const leptoDoses = prepared
+    .filter((item) => item.kinds.includes('lepto'))
+    .sort((a, b) => a.date.getTime() - b.date.getTime());
+  for (const item of leptoDoses) {
+    if (item.date.getTime() < birthday.getTime()) {
+      conflicts.push({
+        kind: 'lepto',
+        recordId: item.record.id,
+        recordDate: toDateText(item.date),
+        vaccineName: item.record.vaccineName,
+        reason: `这一针的接种日期（${toDateText(item.date)}）比狗狗生日还早`,
+        suggestion: '多半是年份写错了，对着本子改一下日期就行。',
+      });
+      continue;
+    }
+    if (item.date.getTime() < leptoMinimumAge.getTime()) {
+      conflicts.push({
+        kind: 'lepto',
+        recordId: item.record.id,
+        recordDate: toDateText(item.date),
+        vaccineName: item.record.vaccineName,
+        reason: '这一针的钩端部分打在满 8 周龄之前',
+        suggestion: '不满 8 周打的钩端不算数，钩端后面还要打满 2 针（如含核心成分，核心部分照常算数）。',
+      });
+    }
+  }
+  for (let index = 1; index < leptoDoses.length; index += 1) {
+    const previous = leptoDoses[index - 1];
+    const current = leptoDoses[index];
+    const daysApart =
+      (current.date.getTime() - previous.date.getTime()) / 86400000;
+    if (daysApart >= 14) continue;
+    conflicts.push({
+      kind: 'lepto',
+      recordId: current.record.id,
+      recordDate: toDateText(current.date),
+      vaccineName: current.record.vaccineName,
+      reason: `离上一针钩端只隔了 ${Math.max(0, Math.round(daysApart))} 天（不满 2 周）`,
+      suggestion: '两针隔太近，这一针钩端可能没起到作用，记得问下医生。',
+    });
+  }
+
+  // ②d 其他疫苗日期早于生日（P1-5 漏报补齐）
+  for (const item of prepared) {
+    if (
+      item.kinds.includes('core') ||
+      item.kinds.includes('rabies') ||
+      item.kinds.includes('lepto')
+    ) {
+      continue;
+    }
+    if (item.date.getTime() < birthday.getTime()) {
+      conflicts.push({
+        kind: item.kinds[0] ?? 'other',
+        recordId: item.record.id,
+        recordDate: toDateText(item.date),
+        vaccineName: item.record.vaccineName,
+        reason: `这一针的接种日期（${toDateText(item.date)}）比狗狗生日还早`,
+        suggestion: '多半是年份写错了，对着本子改一下日期就行。',
+      });
+    }
+  }
+
+  // ③ 狂犬两针间隔不足 300 天（P1-5：放宽正常提前续打，不再误报提前 1~65 天）
   const rabiesDoses = prepared
     .filter((item) => item.kinds.includes('rabies'))
     .sort((a, b) => a.date.getTime() - b.date.getTime());
@@ -484,15 +583,15 @@ export function buildConflicts(input: {
     const current = rabiesDoses[index];
     const daysApart =
       (current.date.getTime() - previous.date.getTime()) / 86400000;
-    if (daysApart >= 365) continue;
+    if (daysApart >= 300) continue;
     conflicts.push({
       kind: 'rabies',
       recordId: current.record.id,
       recordDate: toDateText(current.date),
       vaccineName: current.record.vaccineName,
-      reason: `与上一针狂犬相隔约 ${Math.max(1, Math.round(daysApart / 30))} 个月，短于一年`,
+      reason: `与上一针狂犬相隔约 ${Math.max(1, Math.round(daysApart / 30))} 个月（不足 10 个月）`,
       suggestion:
-        '国内狂犬通常每年一次。这次间隔偏短，建议与兽医确认是否按当地要求执行。',
+        '年度狂犬提前半个月到一个月打都正常。这次间隔确实偏短，如非疑似咬伤后的应急加强，请与医生确认。',
     });
   }
 
@@ -577,8 +676,8 @@ export function buildConflicts(input: {
         vaccineName: '抗体检测（核心三项）',
         reason: '这份抗体检测是在 20 周龄之前做的',
         suggestion:
-          'WSAVA 2024：20 周龄以上犬只血清中有抗体才被认为指示保护。' +
-          '这一份先不作为"可以不打"的依据，建议 20 周龄后复查，或直接按计划接种。',
+          '20 周龄前幼犬体内还有来自妈妈的保护抗体，这时候测的结果不准。' +
+          '先不作为免打依据，建议满 20 周后再测，或按计划接种。',
       });
       continue;
     }

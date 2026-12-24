@@ -178,6 +178,39 @@
             <text v-if="uploadingPhoto" class="vk-editor__hint">正在上传…</text>
           </view>
 
+          <!-- 打完后反应（P0-3：默认选中「没异常」，零负担；过敏才展开标签） -->
+          <view class="vk-editor__block">
+            <view class="vk-editor__row-head">
+              <text class="vk-editor__label">打完后反应</text>
+              <text class="vk-editor__hint">默认没异常，不用改</text>
+            </view>
+            <view class="vk-editor__reaction-grid">
+              <text
+                v-for="opt in REACTION_OPTIONS"
+                :key="opt.value"
+                class="vk-editor__reaction-pill"
+                :class="{
+                  'vk-editor__reaction-pill--on': reactionLevel === opt.value,
+                  'vk-editor__reaction-pill--warn': reactionLevel === opt.value && opt.value === 'MILD',
+                  'vk-editor__reaction-pill--danger': reactionLevel === opt.value && opt.value === 'SEVERE',
+                }"
+                @tap="pickReaction(opt.value)"
+              >{{ opt.label }}</text>
+            </view>
+            <view v-if="reactionLevel === 'SEVERE'" class="vk-editor__reaction-tags">
+              <text class="vk-editor__reaction-hint">点一下当时情况（下次打针前会自动置顶提醒你告诉医生）：</text>
+              <view class="vk-editor__chips">
+                <text
+                  v-for="tag in REACTION_TAGS"
+                  :key="tag"
+                  class="vk-editor__chip"
+                  :class="{ 'vk-editor__chip--danger': reactionTags.indexOf(tag) >= 0 }"
+                  @tap="toggleReactionTag(tag)"
+                >{{ tag }}</text>
+              </view>
+            </view>
+          </view>
+
           <!-- 备注（选填：医院名、接种后反应等，查看/编辑已有记录也能看到） -->
           <view class="vk-editor__block">
             <text class="vk-editor__label">备注（选填）</text>
@@ -253,46 +286,106 @@
             </text>
           </view>
 
-          <view class="vk-editor__block">
-            <text class="vk-editor__label">报告写的是</text>
-            <view class="vk-editor__options">
-              <view
-                v-for="option in resultOptions"
-                :key="option.value"
-                class="vk-editor__option-row"
-                @tap="pickResult(option.value)"
-              >
-                <view class="vk-editor__radio" :class="{ 'vk-editor__radio--on': result === option.value }" />
-                <text class="vk-editor__option-name">{{ option.label }}</text>
+          <template v-if="target === 'CORE'">
+            <view class="vk-editor__block">
+              <text class="vk-editor__label">报告结论是？（三项都合格才能省一针）</text>
+              <view class="vk-editor__options">
+                <view
+                  v-for="option in CORE_OUTCOME_OPTIONS"
+                  :key="option.value"
+                  class="vk-editor__option-row vk-editor__option-row--col"
+                  :class="{ 'vk-editor__option-row--on': coreOutcome === option.value }"
+                  @tap="pickCoreOutcome(option.value)"
+                >
+                  <view class="vk-editor__option-main">
+                    <view class="vk-editor__radio" :class="{ 'vk-editor__radio--on': coreOutcome === option.value }" />
+                    <view class="vk-editor__option-copy">
+                      <text class="vk-editor__option-name">{{ option.label }}</text>
+                      <text class="vk-editor__option-sub">{{ option.sub }}</text>
+                    </view>
+                  </view>
+                </view>
+              </view>
+              <view v-if="coreOutcome === 'ANY_FAIL'" class="vk-editor__fail-pick">
+                <text class="vk-editor__reaction-hint">哪一项没合格？（选填，方便给医生看）</text>
+                <view class="vk-editor__chips">
+                  <text
+                    v-for="item in CORE_ANTIGEN_LIST"
+                    :key="item.key"
+                    class="vk-editor__chip"
+                    :class="{ 'vk-editor__chip--danger': antigenFailed[item.key] }"
+                    @tap="toggleAntigenFail(item.key)"
+                  >{{ item.label }}</text>
+                </view>
               </view>
             </view>
-            <text v-if="antibodyHint" class="vk-editor__hint">{{ antibodyHint }}</text>
-          </view>
 
-          <!-- 报告上的滴度数值与单位（选填；识别结果自动带入，原样留档不设合格线） -->
-          <view class="vk-editor__block">
-            <text class="vk-editor__label">报告数值与单位（选填，照抄报告即可）</text>
-            <view class="vk-editor__pair">
-              <view class="vk-editor__field vk-editor__field--half">
-                <input
-                  class="vk-editor__input"
-                  :value="antibodyValue"
-                  placeholder="如 S5 / 1:128 / 2.4"
-                  placeholder-class="vk-editor__ph"
-                  @input="onAntibodyValueInput"
-                />
-              </view>
-              <view class="vk-editor__field vk-editor__field--half">
-                <input
-                  class="vk-editor__input"
-                  :value="antibodyUnit"
-                  placeholder="单位（如 IU/mL）"
-                  placeholder-class="vk-editor__ph"
-                  @input="onAntibodyUnitInput"
-                />
+            <!-- 照抄三项数字（默认收起，手填零负担；识别结果自动展开填入） -->
+            <view class="vk-editor__block">
+              <view class="vk-editor__collapse-card">
+                <view class="vk-editor__collapse-head" @tap="antigenDetailsOpen = !antigenDetailsOpen">
+                  <text class="vk-editor__label" style="margin:0">照抄报告上的三项数字（选填）</text>
+                  <text class="vk-editor__pick">{{ antigenDetailsOpen ? '收起' : '展开 ›' }}</text>
+                </view>
+                <view v-if="antigenDetailsOpen" class="vk-editor__antigen-grid">
+                  <view class="vk-editor__antigen-row">
+                    <text class="vk-editor__antigen-name">犬瘟</text>
+                    <input class="vk-editor__input" :value="cdvValue" placeholder="照抄报告原数字，如 S5 或 1234" placeholder-class="vk-editor__ph" @input="onCdvInput" />
+                  </view>
+                  <view class="vk-editor__antigen-row">
+                    <text class="vk-editor__antigen-name">细小</text>
+                    <input class="vk-editor__input" :value="cpvValue" placeholder="照抄报告原数字，如 S5 或 1936" placeholder-class="vk-editor__ph" @input="onCpvInput" />
+                  </view>
+                  <view class="vk-editor__antigen-row">
+                    <text class="vk-editor__antigen-name">腺病毒</text>
+                    <input class="vk-editor__input" :value="cavValue" placeholder="照抄报告原数字，如 S4 或 5144" placeholder-class="vk-editor__ph" @input="onCavInput" />
+                  </view>
+                </view>
               </view>
             </view>
-          </view>
+          </template>
+
+          <template v-else>
+            <view class="vk-editor__block">
+              <text class="vk-editor__hint vk-editor__hint--block">
+                狂犬抗体仅作留档（出国/出行用）。狂犬不能靠测抗体免打，存好后也不会错算「1 年后复查」。
+              </text>
+              <view class="vk-editor__options">
+                <view
+                  v-for="option in resultOptions"
+                  :key="option.value"
+                  class="vk-editor__option-row"
+                  @tap="pickResult(option.value)"
+                >
+                  <view class="vk-editor__radio" :class="{ 'vk-editor__radio--on': result === option.value }" />
+                  <text class="vk-editor__option-name">{{ option.label }}</text>
+                </view>
+              </view>
+            </view>
+            <view class="vk-editor__block">
+              <text class="vk-editor__label">报告数值与单位（选填，照抄报告即可）</text>
+              <view class="vk-editor__pair">
+                <view class="vk-editor__field vk-editor__field--half">
+                  <input
+                    class="vk-editor__input"
+                    :value="antibodyValue"
+                    placeholder="如 2.4"
+                    placeholder-class="vk-editor__ph"
+                    @input="onAntibodyValueInput"
+                  />
+                </view>
+                <view class="vk-editor__field vk-editor__field--half">
+                  <input
+                    class="vk-editor__input"
+                    :value="antibodyUnit"
+                    placeholder="单位（如 IU/mL）"
+                    placeholder-class="vk-editor__ph"
+                    @input="onAntibodyUnitInput"
+                  />
+                </view>
+              </view>
+            </view>
+          </template>
         </template>
 
         <text v-if="errorText" class="vk-editor__error">{{ errorText }}</text>
@@ -323,6 +416,8 @@ import type {
   AntibodyTarget,
   AntibodyTest,
   AntibodyTestPayload,
+  CoreAntibodyOutcome,
+  CoreAntigenDetails,
   VaccineCatalogProduct,
   VaccineDisambiguationPreset,
   VaccineRecord,
@@ -370,6 +465,8 @@ const props = withDefaults(defineProps<{
     testedAt: string
     target: 'CORE' | 'RABIES'
     result: 'PASS' | 'FAIL' | 'UNKNOWN'
+    coreOutcome?: CoreAntibodyOutcome | null
+    antigenDetails?: CoreAntigenDetails | null
     value: string
     unit: string
     attachments: string[]
@@ -418,6 +515,31 @@ const antibodyUnit = ref('')
 const reportPhotos = ref<string[]>([])
 const recordPhotos = ref<string[]>([])
 const uploadingPhoto = ref(false)
+const reactionLevel = ref<'NONE' | 'MILD' | 'SEVERE'>('NONE')
+const reactionTags = ref<string[]>([])
+const coreOutcome = ref<CoreAntibodyOutcome>('ALL_PASS')
+const antigenDetailsOpen = ref(false)
+const antigenFailed = ref<Record<'cdv' | 'cpv' | 'cav', boolean>>({ cdv: false, cpv: false, cav: false })
+const cdvValue = ref('')
+const cpvValue = ref('')
+const cavValue = ref('')
+
+const REACTION_OPTIONS: { value: 'NONE' | 'MILD' | 'SEVERE'; label: string }[] = [
+  { value: 'NONE', label: '没异常' },
+  { value: 'MILD', label: '有点蔫/微肿' },
+  { value: 'SEVERE', label: '过敏/不舒服' },
+]
+const REACTION_TAGS = ['肿脸', '全身起包', '一直呕吐', '喘气急/站不稳']
+const CORE_ANTIGEN_LIST: { key: 'cdv' | 'cpv' | 'cav'; label: string }[] = [
+  { key: 'cdv', label: '犬瘟' },
+  { key: 'cpv', label: '细小' },
+  { key: 'cav', label: '腺病毒' },
+]
+const CORE_OUTCOME_OPTIONS: { value: CoreAntibodyOutcome; label: string; sub: string }[] = [
+  { value: 'ALL_PASS', label: '三项都测了，全部合格', sub: '满 20 周且距上针满 4 周，这次可以不用打核心' },
+  { value: 'ANY_FAIL', label: '有任意一项不合格', sub: '建议补打一针核心，满 4 周后再复测确认' },
+  { value: 'PARTIAL_OR_UNKNOWN', label: '只测了一两项 / 报告没写结论', sub: '帮你留档给医生看，这次不免打核心疫苗' },
+]
 
 const DEFAULT_MANUAL_QUICK_PRODUCTS = [
   '卫佳伍',
@@ -562,6 +684,21 @@ function resetForOpen() {
         ? test.targets[0]
         : (preset?.target || 'CORE')
     result.value = test?.result || preset?.result || 'UNKNOWN'
+    const existingOutcome = test?.coreOutcome ?? preset?.coreOutcome ?? null
+    if (existingOutcome) coreOutcome.value = existingOutcome
+    else if (result.value === 'PASS') coreOutcome.value = 'ALL_PASS'
+    else if (result.value === 'FAIL') coreOutcome.value = 'ANY_FAIL'
+    else coreOutcome.value = 'PARTIAL_OR_UNKNOWN'
+    const d = test?.antigenDetails ?? preset?.antigenDetails ?? null
+    cdvValue.value = String(d?.cdv?.value || '')
+    cpvValue.value = String(d?.cpv?.value || '')
+    cavValue.value = String(d?.cav?.value || '')
+    antigenFailed.value = {
+      cdv: d?.cdv?.result === 'FAIL',
+      cpv: d?.cpv?.result === 'FAIL',
+      cav: d?.cav?.result === 'FAIL',
+    }
+    antigenDetailsOpen.value = Boolean(cdvValue.value || cpvValue.value || cavValue.value)
     antibodyValue.value = String(test?.value ?? preset?.value ?? '')
     antibodyUnit.value = String(test?.unit ?? preset?.unit ?? '')
     return
@@ -578,6 +715,10 @@ function resetForOpen() {
       ? [...record.components]
       : [...(props.presetComponents || [])]
   notes.value = String(record?.notes || '')
+  const lvl = String(record?.reactionLevel || 'NONE').toUpperCase()
+  reactionLevel.value = lvl === 'SEVERE' ? 'SEVERE' : lvl === 'MILD' ? 'MILD' : 'NONE'
+  reactionTags.value =
+    record && Array.isArray(record.reactionTags) ? [...record.reactionTags] : []
   recordPhotos.value =
     record && Array.isArray(record.attachments)
       ? record.attachments.map(String)
@@ -713,6 +854,35 @@ function pickResult(value: AntibodyResult) {
   errorText.value = ''
 }
 
+function pickReaction(value: 'NONE' | 'MILD' | 'SEVERE') {
+  reactionLevel.value = value
+  if (value !== 'SEVERE') reactionTags.value = []
+}
+
+function toggleReactionTag(tag: string) {
+  const list = [...reactionTags.value]
+  const idx = list.indexOf(tag)
+  if (idx >= 0) list.splice(idx, 1)
+  else list.push(tag)
+  reactionTags.value = list
+}
+
+function pickCoreOutcome(value: CoreAntibodyOutcome) {
+  coreOutcome.value = value
+  if (value === 'ALL_PASS') result.value = 'PASS'
+  else if (value === 'ANY_FAIL') result.value = 'FAIL'
+  else result.value = 'UNKNOWN'
+  errorText.value = ''
+}
+
+function toggleAntigenFail(key: 'cdv' | 'cpv' | 'cav') {
+  antigenFailed.value = { ...antigenFailed.value, [key]: !antigenFailed.value[key] }
+}
+
+function onCdvInput(event: any) { cdvValue.value = String(event?.detail?.value || '') }
+function onCpvInput(event: any) { cpvValue.value = String(event?.detail?.value || '') }
+function onCavInput(event: any) { cavValue.value = String(event?.detail?.value || '') }
+
 function previewPhotos(list: string[], index: number) {
   if (list.length === 0) return
   uni.previewImage({ urls: [...list], current: list[index] })
@@ -786,6 +956,8 @@ function buildRecordPayload(): VaccineRecordPayload | null {
     vaccineName: trimmed,
     vaccinationDate: date.value,
     productVerified: true,
+    reactionLevel: reactionLevel.value,
+    reactionTags: reactionLevel.value === 'SEVERE' ? [...reactionTags.value] : [],
   }
   if (components.value.length > 0) payload.components = [...components.value]
   const trimmedNotes = notes.value.trim()
@@ -812,10 +984,41 @@ function onSave() {
   if (!isRecordMode.value) {
     const trimmedVal = antibodyValue.value.trim()
     const trimmedUnit = antibodyUnit.value.trim()
+    const isCore = target.value === 'CORE'
+    const resolvedResult: AntibodyResult = isCore
+      ? coreOutcome.value === 'ALL_PASS'
+        ? 'PASS'
+        : coreOutcome.value === 'ANY_FAIL'
+          ? 'FAIL'
+          : 'UNKNOWN'
+      : result.value
+    const antigenDetails: CoreAntigenDetails = {}
+    if (isCore) {
+      for (const [k, rawVal] of [
+        ['cdv', cdvValue.value.trim()],
+        ['cpv', cpvValue.value.trim()],
+        ['cav', cavValue.value.trim()],
+      ] as const) {
+        const failed = coreOutcome.value === 'ANY_FAIL' && antigenFailed.value[k]
+        const res = failed
+          ? 'FAIL'
+          : coreOutcome.value === 'ALL_PASS'
+            ? 'PASS'
+            : undefined
+        if (rawVal || res) {
+          antigenDetails[k] = {
+            ...(rawVal ? { value: rawVal } : {}),
+            ...(res ? { result: res } : {}),
+          }
+        }
+      }
+    }
     const payload: AntibodyTestPayload = {
       testedAt: date.value,
       targets: [target.value],
-      result: result.value,
+      result: resolvedResult,
+      ...(isCore ? { coreOutcome: coreOutcome.value } : {}),
+      ...(isCore && Object.keys(antigenDetails).length > 0 ? { antigenDetails } : {}),
       ...(trimmedVal ? { value: trimmedVal } : props.test?.id ? { value: '' } : {}),
       ...(trimmedUnit ? { unit: trimmedUnit } : props.test?.id ? { unit: '' } : {}),
       ...(reportPhotos.value.length > 0 ? { attachments: [...reportPhotos.value] } : {}),
@@ -1311,5 +1514,134 @@ function onCancel() {
 
 .vk-editor__btn--disabled {
   opacity: 0.6;
+}
+
+.vk-editor__row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10rpx;
+}
+
+.vk-editor__reaction-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12rpx;
+}
+
+.vk-editor__reaction-pill {
+  text-align: center;
+  padding: 12rpx 8rpx;
+  border-radius: 16rpx;
+  font-size: $vk-font-badge;
+  font-weight: 600;
+  background: $vk-page-bg;
+  color: $vk-text-body;
+  border: 1px solid $vk-field-border;
+}
+
+.vk-editor__reaction-pill--on {
+  background: $vk-due-bg;
+  border-color: $vk-brand;
+  color: $vk-brand;
+}
+
+.vk-editor__reaction-pill--warn {
+  background: $vk-check-bg;
+  border-color: $vk-next-amber-strip;
+  color: $vk-warning;
+}
+
+.vk-editor__reaction-pill--danger {
+  background: $vk-over-solid-bg;
+  border-color: $vk-over-solid-bg;
+  color: $vk-white;
+}
+
+.vk-editor__reaction-tags,
+.vk-editor__fail-pick {
+  margin-top: 12rpx;
+  padding: 14rpx;
+  border-radius: 16rpx;
+  background: $vk-over-bg;
+}
+
+.vk-editor__reaction-hint {
+  display: block;
+  font-size: $vk-font-badge;
+  color: $vk-danger;
+  font-weight: 600;
+  margin-bottom: 10rpx;
+}
+
+.vk-editor__chip--danger {
+  background: $vk-over-solid-bg;
+  color: $vk-white;
+  border-color: $vk-over-solid-bg;
+}
+
+.vk-editor__option-row--col {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.vk-editor__option-row--on {
+  border-color: $vk-brand;
+  background: $vk-next-soft-bg;
+}
+
+.vk-editor__option-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 14rpx;
+}
+
+.vk-editor__option-copy {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.vk-editor__option-sub {
+  font-size: $vk-font-badge;
+  color: $vk-text-muted;
+  margin-top: 4rpx;
+}
+
+.vk-editor__collapse-card {
+  border: 1px solid $vk-field-border;
+  border-radius: 18rpx;
+  overflow: hidden;
+  background: $vk-card-footer-bg;
+}
+
+.vk-editor__collapse-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16rpx 18rpx;
+}
+
+.vk-editor__antigen-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+  padding: 14rpx 18rpx 18rpx;
+  border-top: 1px solid $vk-line;
+  background: $vk-white;
+}
+
+.vk-editor__antigen-row {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.vk-editor__antigen-name {
+  width: 96rpx;
+  flex-shrink: 0;
+  font-size: $vk-font-sub;
+  font-weight: 600;
+  color: $vk-text-muted;
 }
 </style>

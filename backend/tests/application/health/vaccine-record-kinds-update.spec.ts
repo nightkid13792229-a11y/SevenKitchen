@@ -177,7 +177,7 @@ describe('疫苗记录 · 类别由后端算（2026-10-15）', () => {
     );
 
     expect(vaccineRepo.update.mock.calls[0][1].kinds).toBeUndefined();
-    expect(result.kinds).toEqual(['core_early']);
+    expect(result.kinds).toEqual(['other']);
   });
 
   it('名字改成认不出的那种、又没勾病种 → 拒掉，不落库', async () => {

@@ -18,6 +18,9 @@
         <text class="vk-ignore__name">{{ option.label }}</text>
         <text class="vk-ignore__hint">{{ option.hint }}</text>
       </view>
+      <view v-if="stoppedRiskText" class="vk-ignore__risk" :class="`vk-ignore__risk--${stoppedRiskTone}`">
+        <text class="vk-ignore__risk-text">{{ stoppedRiskText }}</text>
+      </view>
       <view class="vk-ignore__acts">
         <text class="vk-ignore__btn vk-ignore__btn--ghost" @tap="onCancel">取消</text>
         <text
@@ -31,15 +34,41 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 const props = withDefaults(defineProps<{
   visible: boolean
   /** 正在保存（确定键置忙，避免连点存两次） */
   saving?: boolean
+  /** 目标疫苗类别（core / rabies / lepto / ...），用于分品类温和风险确认 */
+  kind?: string
+  /** 狗狗当前周龄（<20 周幼犬关闭核心时不引导测抗体） */
+  ageWeeks?: number
 }>(), {
   saving: false,
+  kind: '',
+  ageWeeks: 0,
 })
+
+const stoppedRiskText = computed(() => {
+  if (reason.value !== 'STOPPED') return ''
+  if (props.kind === 'rabies') {
+    return '小提醒：狂犬关系到养犬年审和人宠安全，除非医生明确说身体不能打，一般不建议长期停掉。'
+  }
+  if (props.kind === 'core') {
+    if (props.ageWeeks > 0 && props.ageWeeks < 20) {
+      return '小提醒：幼犬还没打满基础核心针，传染病风险较高，停打前请务必先问医生。'
+    }
+    return '小建议：如果是担心年纪大或身体弱不想直接打，可以先问医生测一次抗体，合格就能放心免打。'
+  }
+  return ''
+})
+
+const stoppedRiskTone = computed(() =>
+  props.kind === 'rabies' || (props.kind === 'core' && props.ageWeeks > 0 && props.ageWeeks < 20)
+    ? 'warn'
+    : 'amber',
+)
 
 const emit = defineEmits<{
   (event: 'confirm', reason: 'NOT_NOW' | 'STOPPED'): void
@@ -170,6 +199,29 @@ function onConfirm() {
   margin-left: auto;
   font-size: $vk-font-sub;
   color: $vk-text-faint;
+}
+
+.vk-ignore__risk {
+  margin-top: 16rpx;
+  padding: 16rpx 20rpx;
+  border-radius: 16rpx;
+  border: 2rpx solid $vk-amber-border;
+  background: $vk-amber-bg;
+}
+
+.vk-ignore__risk--warn {
+  border-color: $vk-next-warn-border;
+  background: $vk-over-bg;
+}
+
+.vk-ignore__risk-text {
+  font-size: $vk-font-badge;
+  line-height: 1.5;
+  color: $vk-amber-fg;
+}
+
+.vk-ignore__risk--warn .vk-ignore__risk-text {
+  color: $vk-danger;
 }
 
 .vk-ignore__acts {

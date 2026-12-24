@@ -4,80 +4,141 @@
        2. 核心主体：精简短标题 + 去重防病与窗口副行 + 最多 1 行轻提示（合打或补录）
        3. 行动底栏：左「查看说明与常见苗 ›」（+ 满20周「先测抗体 ›」），右「记录这一针」
        详情与提醒均以底部抽屉承接，主卡高度永远稳定、不再原地撑爆。 -->
-  <view class="vk-next" :class="`vk-next--${tone}`">
-    <view class="vk-next__head">
-      <view class="vk-next__badges">
-        <text class="vk-next__badge" :class="`vk-next__badge--${tone}`">{{ badgeLabel }}</text>
-        <text
-          v-if="next"
-          class="vk-next__layer"
-          :class="{ 'vk-next__layer--suggest': next.layer === 'SUGGEST' }"
-        >{{ layerText }}</text>
-      </view>
-      <view
-        v-if="next"
-        class="vk-next__remind"
-        :class="{ 'vk-next__remind--on': reminderQuota > 0 }"
-        @tap="openRemindSheet"
-      >
-        <text class="vk-next__remind-text">
-          {{ reminderQuota > 0 ? '🔔 提醒已开 ›' : '🔔 设置提醒 ›' }}
-        </text>
-      </view>
+  <view class="vk-next-wrap">
+    <!-- 跨针次疫苗过敏史置顶警示（P0-3：仅记录过中重度过敏才出现，健康狗零打扰） -->
+    <view v-if="latestAllergy" class="vk-safety-banner">
+      <text class="vk-safety-banner__title">重要提醒：之前打针过敏过</text>
+      <text class="vk-safety-banner__desc">
+        {{ formatFullDate(latestAllergy.date) }} 打完「{{ latestAllergy.vaccineName }}」曾{{ allergySymptomText }}。这次打针前一定先告诉医生，可以商量分天打，或者核心先测抗体。
+      </text>
     </view>
 
-    <template v-if="next">
-      <text class="vk-next__what">{{ shortTitle }}</text>
-      <text class="vk-next__when">{{ subtitleText }}</text>
-
-      <!-- 条件轻提示：抗体不合格原因永远优先露面，不被合打提示盖掉 -->
-      <view
-        v-if="next.titerFail"
-        class="vk-next__tip vk-next__tip--warn"
-        @tap="next.combo ? onRecordCombo() : onRecord()"
-      >
-        <text class="vk-next__tip-text">{{ titerFailTipText }}</text>
-      </view>
-      <view
-        v-else-if="showBackfillPrompt"
-        class="vk-next__tip vk-next__tip--amber"
-        @tap="onBackfill"
-      >
-        <text class="vk-next__tip-text">以前打过？点此拍照导入或补记老针 ›</text>
-      </view>
-      <view
-        v-else-if="next.combo"
-        class="vk-next__tip vk-next__tip--green"
-        @tap="onRecordCombo"
-      >
-        <text class="vk-next__tip-text">
-          💡 可选{{ comboShortProducts || '八联' }}，与{{ next.combo.withLabel }}一针合打省一趟 ›
-        </text>
-      </view>
-      <text v-else-if="shortHint" class="vk-next__hint">{{ shortHint }}</text>
-
-      <!-- 行动底栏 -->
-      <view class="vk-next__foot">
-        <view class="vk-next__links">
-          <text class="vk-next__link" @tap="openDetailSheet">
-            {{ next.titer ? '查看复查说明 ›' : '查看说明与常见苗 ›' }}
-          </text>
-          <text v-if="canTiter" class="vk-next__link vk-next__link--titer" @tap="openTiterGuide">
-            先测抗体 ›
-          </text>
-          <text v-else-if="next.titer" class="vk-next__link vk-next__link--titer" @tap="onRecord">
-            直接补打一针 ›
+    <view class="vk-next" :class="`vk-next--${tone}`">
+      <view class="vk-next__head">
+        <view class="vk-next__badges">
+          <text class="vk-next__badge" :class="`vk-next__badge--${tone}`">{{ badgeLabel }}</text>
+          <text
+            v-if="next"
+            class="vk-next__layer"
+            :class="{ 'vk-next__layer--suggest': next.layer === 'SUGGEST' }"
+          >{{ layerText }}</text>
+          <text
+            v-if="showSeniorTag"
+            class="vk-next__layer vk-next__layer--amber"
+          >老狗评估</text>
+        </view>
+        <view
+          v-if="next"
+          class="vk-next__remind"
+          :class="{ 'vk-next__remind--on': reminderQuota > 0 }"
+          @tap="openRemindSheet"
+        >
+          <text class="vk-next__remind-text">
+            {{ reminderQuota > 0 ? '提醒已开 ›' : '设置提醒 ›' }}
           </text>
         </view>
-        <text v-if="next.titer" class="vk-next__cta" @tap="onGoAntibody">记复查报告</text>
-        <text v-else class="vk-next__cta" @tap="onRecord">记录这一针</text>
       </view>
-    </template>
 
-    <template v-else>
-      <text class="vk-next__what">暂无需要接种的项目</text>
-      <text class="vk-next__when">{{ idleText }}</text>
-    </template>
+      <template v-if="next">
+        <text class="vk-next__what">{{ shortTitle }}</text>
+        <text class="vk-next__when">{{ subtitleText }}</text>
+
+        <!-- 做法 B：仅最近 30 天内在治/疗程内/有未到期复诊的病历才轻联动提醒，并带「已康复」收起出口 -->
+        <view v-if="showMedicalAlert" class="vk-next__tip vk-next__tip--amber">
+          <text class="vk-next__tip-text">
+            近期看病/用药提醒：档案里记着 {{ formatFullDate(recentMedical!.date) }}「{{ recentMedical!.diagnosis }}」，如果还没完全好，或在吃激素类、大病治疗药，请等医生确认后再打针。
+          </text>
+          <text class="vk-next__tip-dismiss" @tap.stop="onDismissMedical">已康复，不再提示</text>
+        </view>
+
+        <!-- 小型犬多针撞期提醒（P0-3：与合打推荐互斥，避免建议互相打架） -->
+        <view v-if="showSmallMultiAlert" class="vk-next__tip vk-next__tip--neutral">
+          <text class="vk-next__tip-text">
+            小型犬提醒：近期几针窗口撞在一起，不用同一天全打完，可问医生隔 1~2 周分开打。
+          </text>
+        </view>
+
+        <!-- 连续两次复测仍不合格（P0-4 严谨判定） -->
+        <view v-if="next.titerNonResponder" class="vk-next__tip vk-next__tip--amber">
+          <text class="vk-next__tip-text">
+            补打满 4 周复测后依然不合格。极少数狗狗不容易产生抗体，建议带两份报告请医生评估防护方案。
+          </text>
+        </view>
+        <!-- 补打后满 4 周复测（P0-4） -->
+        <view v-else-if="next.titerRecheck" class="vk-next__tip vk-next__tip--green">
+          <text class="vk-next__tip-text">
+            已记好 {{ formatFullDate(next.titerRecheck.boosterDate) }} 补打核心疫苗。满 4 周后（{{ formatFullDate(next.titerRecheck.recheckAfter) }} 起）再测一次，确认这针真的起效了。
+          </text>
+        </view>
+        <!-- 抗体不合格待补一针 -->
+        <view
+          v-else-if="next.titerFail"
+          class="vk-next__tip vk-next__tip--warn"
+          @tap="next.combo && !suppressCombo ? onRecordCombo() : onRecord()"
+        >
+          <text class="vk-next__tip-text">{{ titerFailTipText }}</text>
+        </view>
+        <view
+          v-else-if="showBackfillPrompt"
+          class="vk-next__tip vk-next__tip--amber"
+          @tap="onBackfill"
+        >
+          <text class="vk-next__tip-text">以前打过？点此拍照导入或补记老针 ›</text>
+        </view>
+        <view
+          v-else-if="next.combo && !suppressCombo"
+          class="vk-next__tip vk-next__tip--green"
+          @tap="onRecordCombo"
+        >
+          <text class="vk-next__tip-text">
+            可选{{ comboShortProducts || '含钩端多联苗' }}，与{{ next.combo.withLabel }}一针合打省一趟 ›
+          </text>
+        </view>
+        <text v-else-if="shortHint" class="vk-next__hint">{{ shortHint }}</text>
+
+        <!-- 高龄犬温和关怀（P2-1） -->
+        <view v-if="showSeniorHint" class="vk-next__tip vk-next__tip--amber">
+          <text class="vk-next__tip-text">
+            老狗温和建议：年纪大了既怕抗体掉得快，又怕直接打针身体吃不消。建议体检时先测一次抗体，够了就能省一针。
+          </text>
+        </view>
+
+        <!-- 远期安心态联动年度体检（P2-4） -->
+        <view v-if="showCheckupLink" class="vk-next__checkup" @tap="onGoCheckup">
+          <text class="vk-next__checkup-text">疫苗可以少打，但每年一次常规体检别落下</text>
+          <text class="vk-next__checkup-act">去体检 ›</text>
+        </view>
+
+        <!-- 行动底栏 -->
+        <view class="vk-next__foot">
+          <view class="vk-next__links">
+            <text class="vk-next__link" @tap="openDetailSheet">
+              {{ next.titer ? '查看复查说明 ›' : showPuppyGuide ? '幼犬贴士与说明 ›' : '查看说明与常见苗 ›' }}
+            </text>
+            <text v-if="canTiter && !next.titerRecheck" class="vk-next__link vk-next__link--titer" @tap="openTiterGuide">
+              先测抗体 ›
+            </text>
+            <text v-else-if="next.titerRecheck" class="vk-next__link" @tap="onSkipRecheck">
+              暂不复测 ›
+            </text>
+            <text v-else-if="next.titer" class="vk-next__link vk-next__link--titer" @tap="onRecord">
+              直接补打一针 ›
+            </text>
+          </view>
+          <text v-if="next.titer || next.titerRecheck" class="vk-next__cta" @tap="onGoAntibody">记复测报告</text>
+          <text v-else-if="next.titerNonResponder" class="vk-next__cta" @tap="onGoAntibody">记新报告</text>
+          <text v-else class="vk-next__cta" @tap="onRecord">记录这一针</text>
+        </view>
+      </template>
+
+      <template v-else>
+        <text class="vk-next__what">暂无需要接种的项目</text>
+        <text class="vk-next__when">{{ idleText }}</text>
+        <view class="vk-next__checkup" @tap="onGoCheckup">
+          <text class="vk-next__checkup-text">疫苗可以少打，但每年一次常规体检别落下</text>
+          <text class="vk-next__checkup-act">去体检 ›</text>
+        </view>
+      </template>
 
     <!-- ── 统一「疫苗提醒抽屉」（手机日历 + 微信到期提醒）────────────────── -->
     <view v-if="remindSheetOpen && next" class="vk-sheet-mask" @tap="closeRemindSheet">
@@ -94,7 +155,7 @@
           <view class="vk-remind-item" @tap="onSubscribeFromSheet">
             <view class="vk-remind-item__body">
               <view class="vk-remind-item__title-row">
-                <text class="vk-remind-item__title">🔔 微信到期提醒</text>
+                <text class="vk-remind-item__title">微信到期提醒</text>
                 <text
                   v-if="reminderQuota > 0"
                   class="vk-remind-item__tag vk-remind-item__tag--on"
@@ -115,7 +176,7 @@
 
           <view class="vk-remind-item" @tap="onAddCalendarFromSheet">
             <view class="vk-remind-item__body">
-              <text class="vk-remind-item__title">📅 加进手机日历</text>
+              <text class="vk-remind-item__title">加进手机日历</text>
               <text class="vk-remind-item__desc">
                 写入手机日程表，不打开微信也会准点弹闹钟提醒。
               </text>
@@ -144,12 +205,37 @@
             <text class="vk-detail-block__text">{{ productText }}</text>
           </view>
 
+          <view v-if="showPuppyGuide" class="vk-detail-block vk-detail-block--amber">
+            <text class="vk-detail-block__label">幼犬首免期贴士</text>
+            <text class="vk-detail-block__text">
+              1. 刚到家：先在家观察 7~14 天，吃喝拉撒都正常再打第一针。
+              2. 出门遛弯：满 16 周那针打完 1~2 周再下地踩草地；之前可抱着出门见见世面。
+              3. 洗澡驱虫：打针前后 1 周先别洗澡；驱虫和打针尽量错开 3~7 天。
+            </text>
+          </view>
+
           <view v-if="basisText" class="vk-detail-block">
-            <text class="vk-detail-block__label">接种依据</text>
+            <text class="vk-detail-block__label">为什么这样排时间</text>
             <text class="vk-detail-block__text">{{ basisText }}</text>
           </view>
 
-          <view v-if="next.combo" class="vk-detail-combo">
+          <view v-if="next.kind === 'core' && !showPuppyGuide" class="vk-detail-block">
+            <text class="vk-detail-block__label">常去寄养 / 美容提醒</text>
+            <text class="vk-detail-block__text">
+              核心疫苗 3 年打一次够用，但常去寄养、美容或狗聚会的狗，每年可问问医生要不要防犬窝咳。
+            </text>
+          </view>
+
+          <view v-if="isPreVacNoteNeeded" class="vk-detail-block">
+            <text class="vk-detail-block__label">打针前确认 3 件事</text>
+            <text class="vk-detail-block__text">
+              1. 吃喝拉撒精神正常，不发烧、不拉稀呕吐；
+              2. 没怀孕，也没在吃激素类或大病治疗药；
+              3. 之前打针过敏过，务必先告诉医生。
+            </text>
+          </view>
+
+          <view v-if="next.combo && !suppressCombo" class="vk-detail-combo">
             <text class="vk-detail-combo__title">
               省一趟医院：可和{{ next.combo.withLabel }}一针合打
             </text>
@@ -226,12 +312,17 @@
         </view>
       </view>
     </view>
+    </view>
   </view>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { VaccineIgnoredStep, VaccineStep } from '../../domain/vaccine/types'
+import type {
+  VaccineIgnoredStep,
+  VaccineSafetyAlerts,
+  VaccineStep,
+} from '../../domain/vaccine/types'
 import {
   formatFullDate,
   isStepCalmFar,
@@ -256,6 +347,10 @@ const props = withDefaults(defineProps<{
   recordsCount?: number
   /** 当前微信订阅提醒剩余次数 */
   reminderQuota?: number
+  /** 条件触发的安全护航与生命阶段信息（健康常态下不打扰） */
+  safetyAlerts?: VaccineSafetyAlerts | null
+  /** 家长已点击「已康复，不再提示」的看病记录 ID */
+  dismissedMedicalId?: string
 }>(), {
   next: null,
   ageWeeks: 0,
@@ -263,6 +358,8 @@ const props = withDefaults(defineProps<{
   ignoredCount: 0,
   recordsCount: 0,
   reminderQuota: 0,
+  safetyAlerts: null,
+  dismissedMedicalId: '',
 })
 
 const emit = defineEmits<{
@@ -270,6 +367,9 @@ const emit = defineEmits<{
   (event: 'record-combo', products: string[], step: VaccineStep | null): void
   (event: 'antibody', step: VaccineStep | null): void
   (event: 'ignore', step: VaccineStep): void
+  (event: 'skip-recheck', step: VaccineStep): void
+  (event: 'dismiss-medical', recordId: string): void
+  (event: 'go-checkup'): void
   (event: 'add-calendar', step: VaccineStep): void
   (event: 'subscribe'): void
   (event: 'backfill'): void
@@ -281,10 +381,48 @@ const titerGuideOpen = ref(false)
 
 const today = computed(() => todayDateText())
 
-/** 满 20 周龄且当前为核心可测抗体步骤（非抗体复查行本身）时显示温和引导 */
+/** 满 20 周龄且当前为核心可测抗体步骤（绝不在狂犬主卡上出现） */
 const canTiter = computed(
-  () => Boolean(props.next?.titerable) && !props.next?.titer && (props.ageWeeks || 0) >= 20,
+  () =>
+    props.next?.kind === 'core' &&
+    Boolean(props.next?.titerable) &&
+    !props.next?.titer &&
+    (props.ageWeeks || 0) >= 20,
 )
+
+const latestAllergy = computed(() => props.safetyAlerts?.allergyHistory?.[0] || null)
+const allergySymptomText = computed(() => {
+  const tags = latestAllergy.value?.reactionTags || []
+  return tags.length > 0 ? tags.join('、') : '发生严重不良反应'
+})
+const recentMedical = computed(() => props.safetyAlerts?.recentMedical || null)
+const showMedicalAlert = computed(
+  () =>
+    Boolean(recentMedical.value) &&
+    recentMedical.value!.recordId !== props.dismissedMedicalId &&
+    !isStepCalmFar(props.next, today.value),
+)
+const showSmallMultiAlert = computed(
+  () =>
+    Boolean(props.safetyAlerts?.isSmallDog) &&
+    Boolean(props.safetyAlerts?.hasOverlappingDue) &&
+    !props.next?.titer &&
+    !props.next?.titerRecheck &&
+    !isStepCalmFar(props.next, today.value),
+)
+// 过敏史或小型犬撞期提醒触发时，隐藏“一针合打”推荐，避免两条建议互相打架
+const suppressCombo = computed(() => Boolean(latestAllergy.value) || showSmallMultiAlert.value)
+const showPuppyGuide = computed(() => (props.ageWeeks || 0) > 0 && (props.ageWeeks || 0) < 20)
+const showSeniorTag = computed(
+  () => Boolean(props.safetyAlerts?.isSenior) && props.next?.kind === 'core' && !props.next?.titer,
+)
+const showSeniorHint = computed(
+  () => showSeniorTag.value && !props.next?.titerFail && !props.next?.titerRecheck,
+)
+const showCheckupLink = computed(
+  () => isStepCalmFar(props.next, today.value) && !props.next?.titerFail && !props.next?.titerRecheck,
+)
+const isPreVacNoteNeeded = computed(() => !props.next?.titer && !props.next?.titerRecheck)
 
 /** 0 记录成犬且被判逾期时，改为温和琥珀补录引导（抗体复查或抗体不合格绝不降级成待补录） */
 const showBackfillPrompt = computed(
@@ -445,6 +583,20 @@ function onSubscribeFromSheet() {
 
 function onBackfill() {
   emit('backfill')
+}
+
+function onDismissMedical() {
+  if (!recentMedical.value?.recordId) return
+  emit('dismiss-medical', recentMedical.value.recordId)
+}
+
+function onSkipRecheck() {
+  if (!props.next) return
+  emit('skip-recheck', props.next)
+}
+
+function onGoCheckup() {
+  emit('go-checkup')
 }
 </script>
 
@@ -914,5 +1066,83 @@ function onBackfill() {
 .vk-sheet__btn--primary {
   background: $vk-brand;
   color: $vk-white;
+}
+
+.vk-next-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+}
+
+.vk-safety-banner {
+  padding: 18rpx 20rpx;
+  border-radius: 20rpx;
+  background: $vk-over-bg;
+  border: 2rpx solid $vk-over-solid-bg;
+}
+
+.vk-safety-banner__title {
+  display: block;
+  font-size: $vk-font-sub;
+  font-weight: 800;
+  color: $vk-danger;
+}
+
+.vk-safety-banner__desc {
+  display: block;
+  margin-top: 6rpx;
+  font-size: $vk-font-badge;
+  line-height: 1.5;
+  color: $vk-danger-deep;
+}
+
+.vk-next__layer--amber {
+  background: $vk-check-bg;
+  color: $vk-warning;
+}
+
+.vk-next__tip--neutral {
+  background: $vk-chip-soft-bg;
+  border: 1px solid $vk-chip-soft-border;
+  color: $vk-must-fg;
+}
+
+.vk-next__tip-dismiss {
+  display: inline-block;
+  margin-top: 8rpx;
+  font-size: $vk-font-badge;
+  font-weight: 700;
+  color: $vk-amber-fg;
+  text-decoration: underline;
+}
+
+.vk-next__checkup {
+  margin-top: 14rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 16rpx;
+  border: 1px solid $vk-next-soft-border;
+  background: $vk-white;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.vk-next__checkup-text {
+  font-size: $vk-font-badge;
+  font-weight: 600;
+  color: $vk-next-soft-text;
+}
+
+.vk-next__checkup-act {
+  flex-shrink: 0;
+  font-size: $vk-font-badge;
+  font-weight: 700;
+  color: $vk-brand;
+}
+
+.vk-detail-block--amber {
+  background: $vk-amber-bg;
+  border: 1px solid $vk-amber-border;
 }
 </style>

@@ -94,15 +94,59 @@
 
         <view v-if="summary.vaccines" class="section">
           <text class="section__title">疫苗</text>
-          <!-- 2026-10-16：原来这里按记录上人工填的"下次到期日"显示「即将到期」。
-               那个字段整个不用了（疫苗的下一次由免疫计划算），后端也不再返回 upcoming。 -->
+          <!-- 过敏史置顶红色警示（P1-1） -->
+          <view
+            v-if="summary.vaccines.allergyAlerts && summary.vaccines.allergyAlerts.length > 0"
+            class="vaccine-allergy-alert"
+          >
+            <text class="vaccine-allergy-alert__title">重要警示 · 既往疫苗过敏史</text>
+            <text
+              v-for="alert in summary.vaccines.allergyAlerts"
+              :key="`va-${alert.id}`"
+              class="vaccine-allergy-alert__text"
+            >
+              {{ alert.date }} 接种「{{ alert.vaccineName }}」{{ alert.reactionTags?.length ? `出现 ${alert.reactionTags.join('、')}` : '出现严重过敏反应' }}{{ alert.notes ? `（${alert.notes}）` : '' }}
+            </text>
+          </view>
+
+          <!-- 按类别汇总最新有效记录，永不截断（P1-1） -->
+          <view v-if="summary.vaccines.latestByCategory" class="vaccine-summary-grid">
+            <view v-if="summary.vaccines.latestByCategory.core" class="vaccine-cat-row vaccine-cat-row--core">
+              <text class="vaccine-cat-row__title">核心疫苗（犬瘟、细小、腺病毒）</text>
+              <text class="vaccine-cat-row__val">{{ summary.vaccines.latestByCategory.core.date }} · {{ summary.vaccines.latestByCategory.core.name }}</text>
+            </view>
+            <view v-if="summary.vaccines.latestByCategory.rabies" class="vaccine-cat-row vaccine-cat-row--rabies">
+              <text class="vaccine-cat-row__title">狂犬疫苗</text>
+              <text class="vaccine-cat-row__val">{{ summary.vaccines.latestByCategory.rabies.date }} · {{ summary.vaccines.latestByCategory.rabies.name }}</text>
+            </view>
+            <view v-if="summary.vaccines.latestByCategory.lepto" class="vaccine-cat-row vaccine-cat-row--lepto">
+              <text class="vaccine-cat-row__title">钩端螺旋体</text>
+              <text class="vaccine-cat-row__val">{{ summary.vaccines.latestByCategory.lepto.date }} · {{ summary.vaccines.latestByCategory.lepto.name }}</text>
+            </view>
+            <view v-if="summary.vaccines.latestByCategory.coreTiter" class="vaccine-cat-row vaccine-cat-row--titer">
+              <text class="vaccine-cat-row__title">最近核心抗体（{{ summary.vaccines.latestByCategory.coreTiter.date }}）</text>
+              <text class="vaccine-cat-row__val">{{ summary.vaccines.latestByCategory.coreTiter.resultLabel }}{{ formatAntigenDetails(summary.vaccines.latestByCategory.coreTiter.antigenDetails) }}</text>
+            </view>
+          </view>
+
           <view
             v-if="summary.vaccines.latest.length === 0 && (!summary.vaccines.antibodyTests || summary.vaccines.antibodyTests.length === 0)"
             class="section__empty"
           >没有疫苗记录</view>
-          <view v-for="item in summary.vaccines.latest" :key="item.id" class="row">
-            <text class="row__head">{{ item.date }}</text>
+          <view
+            v-for="item in summary.vaccines.latest"
+            :key="item.id"
+            class="row"
+            :class="{ 'row--danger': item.reactionLevel === 'SEVERE' }"
+          >
+            <text class="row__head">
+              {{ item.date }}{{ item.productVerified === false ? ' · 待核对' : '' }}{{ item.reactionLevel === 'SEVERE' ? ' · 严重过敏' : item.reactionLevel === 'MILD' ? ' · 轻微反应' : '' }}
+            </text>
             <text class="row__title">{{ item.name }}</text>
+            <text v-if="item.componentLabels && item.componentLabels.length" class="row__detail">
+              防护：{{ item.componentLabels.join('、') }}
+            </text>
+            <text v-if="item.notes" class="row__detail">备注：{{ item.notes }}</text>
           </view>
           <view
             v-for="test in summary.vaccines.antibodyTests || []"
@@ -111,7 +155,10 @@
           >
             <text class="row__head">{{ test.date }} · 抗体检测</text>
             <text class="row__title">{{ test.targetsLabel }}：{{ test.resultLabel }}</text>
-            <text v-if="test.valueText" class="row__detail">检测数值：{{ test.valueText }}</text>
+            <text v-if="formatAntigenDetails(test.antigenDetails)" class="row__detail">
+              分项明细{{ formatAntigenDetails(test.antigenDetails) }}
+            </text>
+            <text v-else-if="test.valueText" class="row__detail">检测数值：{{ test.valueText }}</text>
           </view>
         </view>
 
@@ -259,6 +306,22 @@ async function load() {
   } finally {
     isLoading.value = false
   }
+}
+
+function formatAntigenDetails(details: Record<string, { result?: string; value?: string }> | null | undefined): string {
+  if (!details || typeof details !== 'object') return ''
+  const parts: string[] = []
+  for (const [key, label] of [
+    ['cdv', '犬瘟'],
+    ['cpv', '细小'],
+    ['cav', '腺病毒'],
+  ] as const) {
+    const entry = details[key]
+    if (!entry || (!entry.value && !entry.result)) continue
+    const res = entry.result === 'PASS' ? '合格' : entry.result === 'FAIL' ? '不合格' : ''
+    parts.push(`${label}${res ? `（${res}）` : ''}${entry.value ? ` ${entry.value}` : ''}`)
+  }
+  return parts.length > 0 ? `：${parts.join(' · ')}` : ''
 }
 
 async function previewAttachment(index: number) {
@@ -550,5 +613,77 @@ async function previewAttachment(index: number) {
   font-size: 22rpx;
   line-height: 1.6;
   color: #8a968a;
+}
+
+.vaccine-allergy-alert {
+  margin-bottom: 18rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 16rpx;
+  background: #fbeceb;
+  border: 2rpx solid #c94a3d;
+}
+
+.vaccine-allergy-alert__title {
+  display: block;
+  font-size: 24rpx;
+  font-weight: 800;
+  color: #b4453a;
+}
+
+.vaccine-allergy-alert__text {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  line-height: 1.5;
+  color: #6f2c25;
+}
+
+.vaccine-summary-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+  margin-bottom: 18rpx;
+}
+
+.vaccine-cat-row {
+  padding: 14rpx 18rpx;
+  border-radius: 12rpx;
+  border-left: 6rpx solid #0f7b49;
+  background: #f5faf6;
+}
+
+.vaccine-cat-row--rabies {
+  border-left-color: #9a5a2c;
+  background: #faf7f3;
+}
+
+.vaccine-cat-row--lepto {
+  border-left-color: #0d6e7a;
+  background: #f2f8f9;
+}
+
+.vaccine-cat-row--titer {
+  border-left-color: #c98a1a;
+  background: #fffdf8;
+}
+
+.vaccine-cat-row__title {
+  display: block;
+  font-size: 22rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.vaccine-cat-row__val {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #5a6b60;
+}
+
+.row--danger {
+  background: rgba(251, 236, 235, 0.55);
+  border-radius: 12rpx;
+  padding: 14rpx 16rpx;
 }
 </style>

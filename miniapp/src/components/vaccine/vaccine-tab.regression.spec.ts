@@ -150,7 +150,7 @@ describe('疫苗 · 下一针（NextCard，2026-12-14 全选 A 降密 3 层轻�
 
   it('本针详情抽屉里的「接种依据」是长文 basis（与主卡短话分工明确）', () => {
     const detail = card.slice(card.indexOf('v-if="detailSheetOpen && next"'))
-    expect(detail).toContain('接种依据')
+    expect(detail).toContain('为什么这样排时间')
     expect(card).toContain("const basisText = computed(() => String(props.next?.basis || '').trim())")
   })
 
@@ -159,7 +159,7 @@ describe('疫苗 · 下一针（NextCard，2026-12-14 全选 A 降密 3 层轻�
     expect(detail).not.toContain('免疫流程')
     expect(card).toContain('record-combo')
     expect(detail).toContain('常见产品')
-    expect(detail).toContain('接种依据')
+    expect(detail).toContain('为什么这样排时间')
     expect(card).toContain('@tap="openTiterGuide"')
     expect(detail).toContain('@tap="onIgnoreFromSheet"')
     expect(detail).toContain('next.combo')
@@ -167,7 +167,7 @@ describe('疫苗 · 下一针（NextCard，2026-12-14 全选 A 降密 3 层轻�
   })
 
   it('抗体检测入口只对能被替代的那一类出现（核心 = titerable）', () => {
-    expect(card).toContain('v-if="canTiter"')
+    expect(card).toContain('canTiter && !next.titerRecheck')
     expect(card).toContain('titerable')
   })
 
@@ -498,7 +498,7 @@ describe('疫苗 · 识别结果页（老板 2026-10-16 的三个问题）', () 
 
   it('轻核对台：顶栏「原图(N) ▾」默认收起、正常项紧凑折叠、待核对高亮展开并提供大白话分流', () => {
     expect(scan).toContain('原图({{ scanPages.length }})')
-    expect(scan).toContain('✓ 已识别')
+    expect(scan).toContain('已识别')
     expect(scan).toContain('needsInlineDisambiguation')
     expect(scan).toContain('hasUrgentPhotoNotice')
   })
@@ -655,7 +655,7 @@ describe('疫苗 · 抗体检测的入口位置（需求 R9：能记录、不主
 
   it('需要它的那一处仍然明说：「下一针」里的「先测抗体」（核心那一针能省掉）', () => {
     expect(card).toContain('先测抗体')
-    expect(card).toContain('v-if="canTiter"')
+    expect(card).toContain('canTiter && !next.titerRecheck')
   })
 });
 
@@ -1030,9 +1030,9 @@ describe('疫苗 · 2026-12-10 老板拍板五项优化守卫', () => {
     expect(card).toContain('!props.next?.titerFail')
     // UI-2：抗体不合格原因永远优先于合打轻提示露面
     const cardTpl = templateOf(card)
-    expect(cardTpl.indexOf('v-if="next.titerFail"')).toBeGreaterThan(-1)
-    expect(cardTpl.indexOf('v-if="next.titerFail"')).toBeLessThan(
-      cardTpl.indexOf('v-else-if="next.combo"'),
+    expect(cardTpl.indexOf('v-else-if="next.titerFail"')).toBeGreaterThan(-1)
+    expect(cardTpl.indexOf('v-else-if="next.titerFail"')).toBeLessThan(
+      cardTpl.indexOf('v-else-if="next.combo && !suppressCombo"'),
     )
     // UI-3：时间表如实展示近期总项数，并在详情抽屉补齐「暂不打 / 忽略」「去记复查报告」与直接补打备选入口
     expect(timeline).toContain('allOtherNearSteps')

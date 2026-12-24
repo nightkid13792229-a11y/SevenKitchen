@@ -1777,8 +1777,13 @@ model AntibodyTestRecord {
   targets      String[]            @default([]) @map("targets")
   result       AntibodyTestResult  @default(UNKNOWN) @map("result")
   /// 报告上的原始数值与单位（可空，不强求）
-  value        String?             @map("value")
-  unit         String?             @map("unit")
+  value          String?             @map("value")
+  unit           String?             @map("unit")
+  /// 核心三项判定口径（2026-12-25 临床升级新增，可空兼容老记录）：
+  /// ALL_PASS（三项全合格）/ ANY_FAIL（任一项不合格）/ PARTIAL_OR_UNKNOWN（只测一两项或未判读）
+  coreOutcome    String?             @map("core_outcome")
+  /// 核心三项分项明细（2026-12-25 新增）：{ cdv?: { result?, value? }, cpv?: {...}, cav?: {...} }
+  antigenDetails Json?               @map("antigen_details")
   /// 下次评估时间（合格 = 检测日 + 1 年；与引擎共用 CORE_TITER_REVIEW_YEARS）。
   /// 2026-10-30（#1）：**读取时不再用这一列**，按 1 年重算；老数据可能存着 3 年，
   /// 保留只为审计，不再展示。
@@ -2035,6 +2040,10 @@ model VaccineRecord {
    * 才落成 false，等顾客点一下「我已对照本子核对」再算数 ✓。
    */
   productVerified Boolean       @default(true) @map("product_verified")
+  /// 接种后反应等级（2026-12-25 临床升级新增）：NONE / MILD / SEVERE
+  reactionLevel   String        @default("NONE") @map("reaction_level")
+  /// 过敏/不良反应标签（如 肿脸、全身起包、一直呕吐、喘气急/站不稳）
+  reactionTags    String[]      @default([]) @map("reaction_tags")
   createdAt       DateTime      @default(now()) @map("created_at")
   updatedAt       DateTime      @updatedAt @map("updated_at")
   dog             Dog           @relation(fields: [dogId], references: [id], onDelete: Cascade)

@@ -567,9 +567,10 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
     '',
     '5. **产品名要逐字照抄，不要替换成相近的别的产品**。',
     '   兽药里长得很像的名字很多，而且都是真实存在的产品，特别容易串：',
-    '     · 「**宠必威**」（硕腾/Zoetis 的犬苗系列）≠「**英特威**」（另一个品牌）',
+    '     · 「**宠必威**」（Nobivac）本身就是**英特威 / 默沙东动保（Intervet / MSD）**的犬苗系列（不是硕腾！）',
+    '     · 「**卫佳**」（卫佳伍、卫佳捌、卫佳细）与「**迪安适**」才是**硕腾（Zoetis）**的犬苗系列',
     '     · 宠必威系列内部也有四个长得很像的名字：幼犬保 / 优免康 / 乐必妥 / 锐必威',
-    '       （锐必威是狂犬苗，优免康是联苗，**完全不是一回事**）',
+    '       （锐必威是狂犬苗，优免康是联苗，乐必妥是钩端单苗，**完全不是一回事**）',
     '   **逐字照抄贴纸上的产品名**，不要用你更熟悉的那个名字代替。',
     '   ⚠️ 品牌名**不用单独输出**，但它是产品名的一部分，照抄不要漏、也不要改。',
     '',
@@ -745,6 +746,10 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
     '  分级条只是**报告印的刻度**，不是报告的结论；**数值落在哪一档只有兽医能解读**，',
     '  我们不设阈值、不替兽医判读 ✗。',
     '',
+    '· **同时抄全核心三项数值（如有）**：输出可选字段 antigenDetails: { cdv?: { result?: "PASS"|"FAIL"|"UNKNOWN", value?: "1234.47" }, cpv?: {...}, cav?: {...} }；',
+    '  同时输出 coreOutcome：若犬瘟/细小/腺病毒三项都测了且报告明确写全部合格 → "ALL_PASS"；',
+    '  若任意一项报告明确写不合格 → "ANY_FAIL"；',
+    '  若只测了一两项（如只测了细小），或报告只给数值没写结论 → 填 "PARTIAL_OR_UNKNOWN"（且 result 填 "UNKNOWN"），绝不能把单项检测当成核心三项全合格。',
     '· value 照抄报告上的**原始数值**（例如 "1:80"、"0.5"、"S3"），一个字符都不要改：',
     '  **不要换算、不要四舍五入、不要按数值分档、不要加你自己的解释**；报告没写数值就留空。',
     '· unit 只放**单位本身**（例如 "滴度"、"IU/ml"）；数值里已经带着单位的',
@@ -1602,18 +1607,78 @@ export function normalizeDrafts(
   //     报告只有数值时绝不允许被"顺推"成 PASS（我们不设阈值，老板定的）
   if (documentType === 'ANTIBODY_REPORT') {
     return raw
-      .map((item: any) => ({
-        testedAt: normalizeDraftDate(item?.testedAt),
-        targets: resolveAntibodyTargets(readAntibodyTargetsFrom(item)).targets,
-        result: resolveAntibodyResult(item?.result),
-        // 数值与单位照抄（1:80 / 0.5 IU/ml 这类），系统不换算、不分档
-        value: normalizeDraftText(item?.value, 40),
-        unit: normalizeDraftText(item?.unit, 20),
-        notes: normalizeDraftText(item?.notes, 200),
-      }))
-      // 认内容、不认空壳：日期 / 检测项目 / 原始数值 任一有值才算一条
-      // （三个都没有 → 这一页没读出东西，交给"未识别到可用内容"那句）
-      .filter((draft) => draft.testedAt || draft.targets.length > 0 || draft.value)
+      .map((item: any) => {
+        const targets = resolveAntibodyTargets(readAntibodyTargetsFrom(item)).targets;
+        let result = resolveAntibodyResult(item?.result);
+        const rawDetails =
+          item?.antigenDetails && typeof item.antigenDetails === 'object'
+            ? item.antigenDetails
+            : null;
+        const antigenDetails: Record<string, { result?: string; value?: string }> = {};
+        if (rawDetails) {
+          for (const key of ['cdv', 'cpv', 'cav'] as const) {
+            const entry = rawDetails[key];
+            if (!entry || typeof entry !== 'object') continue;
+            const val = normalizeDraftText(entry.value, 40);
+            const res = entry.result ? resolveAntibodyResult(entry.result) : undefined;
+            if (val || res) {
+              antigenDetails[key] = {
+                ...(val ? { value: val } : {}),
+                ...(res ? { result: res } : {}),
+              };
+            }
+          }
+        }
+        const detailKeys = Object.keys(antigenDetails);
+        const isCore = targets.includes('CORE');
+        let coreOutcome: 'ALL_PASS' | 'ANY_FAIL' | 'PARTIAL_OR_UNKNOWN' | null = null;
+        if (isCore) {
+          const explicit = String(item?.coreOutcome || '').trim().toUpperCase();
+          if (
+            explicit === 'ALL_PASS' ||
+            explicit === 'ANY_FAIL' ||
+            explicit === 'PARTIAL_OR_UNKNOWN'
+          ) {
+            coreOutcome = explicit;
+          } else if (detailKeys.length > 0 && detailKeys.length < 3) {
+            const anyFail = detailKeys.some((k) => antigenDetails[k].result === 'FAIL');
+            coreOutcome = anyFail ? 'ANY_FAIL' : 'PARTIAL_OR_UNKNOWN';
+          } else if (result === 'FAIL') {
+            coreOutcome = 'ANY_FAIL';
+          } else if (result === 'PASS' && detailKeys.length === 3) {
+            const allPass = (['cdv', 'cpv', 'cav'] as const).every(
+              (k) => antigenDetails[k]?.result === 'PASS',
+            );
+            const anyFail = (['cdv', 'cpv', 'cav'] as const).some(
+              (k) => antigenDetails[k]?.result === 'FAIL',
+            );
+            coreOutcome = anyFail ? 'ANY_FAIL' : allPass ? 'ALL_PASS' : 'PARTIAL_OR_UNKNOWN';
+          } else if (result === 'UNKNOWN') {
+            coreOutcome = 'PARTIAL_OR_UNKNOWN';
+          }
+          const rawTargetText = String(readAntibodyTargetsFrom(item) ?? '');
+          const hasCdv = /犬瘟|CDV/i.test(rawTargetText);
+          const hasCpv = /细小|CPV/i.test(rawTargetText);
+          const hasCav = /腺病毒|肝炎|CAV|ICH/i.test(rawTargetText);
+          const namedCount = [hasCdv, hasCpv, hasCav].filter(Boolean).length;
+          if (namedCount === 1 && result === 'PASS' && detailKeys.length < 3) {
+            coreOutcome = 'PARTIAL_OR_UNKNOWN';
+          }
+          if (coreOutcome === 'PARTIAL_OR_UNKNOWN') result = 'UNKNOWN';
+          if (coreOutcome === 'ANY_FAIL') result = 'FAIL';
+        }
+        return {
+          testedAt: normalizeDraftDate(item?.testedAt),
+          targets,
+          result,
+          coreOutcome,
+          ...(detailKeys.length > 0 ? { antigenDetails } : {}),
+          value: normalizeDraftText(item?.value, 40),
+          unit: normalizeDraftText(item?.unit, 20),
+          notes: normalizeDraftText(item?.notes, 200),
+        };
+      })
+      .filter((draft) => draft.testedAt || draft.targets.length > 0 || draft.value || draft.antigenDetails)
       .slice(0, 1);
   }
 

@@ -146,6 +146,11 @@ export interface VaccineRecordLike {
    * **false = 不参与匹配**（照旧显示在记录列表里，只是不算作"这一针打过了"）。
    */
   productVerified?: boolean;
+  /** 接种后反应等级（2026-12-25）：NONE / MILD / SEVERE */
+  reactionLevel?: string;
+  /** 过敏/不良反应标签 */
+  reactionTags?: string[];
+  notes?: string | null;
 }
 
 /** 一条抗体检测记录 */
@@ -156,6 +161,10 @@ export interface AntibodyTestLike {
   /** CORE / RABIES */
   targets: string[];
   result: 'PASS' | 'FAIL' | 'UNKNOWN';
+  /** 核心三项判定（2026-12-25，可空兼容老记录）：ALL_PASS / ANY_FAIL / PARTIAL_OR_UNKNOWN */
+  coreOutcome?: string | null;
+  /** 核心三项分项明细 */
+  antigenDetails?: Record<string, { result?: string; value?: string }> | null;
   /** YYYY-MM-DD */
   nextReviewAt?: string | null;
 }
@@ -223,8 +232,46 @@ export interface MatchedStep extends MaterializedStep {
   titerFail?: {
     testedAt: string;
   };
+  /** 抗体不合格补打后满 4 周复测闭环（P0-4） */
+  titerRecheck?: {
+    failedAt: string;
+    boosterDate: string;
+    recheckAfter: string;
+  };
+  /** 连续两次规范检测均不合格：疑似免疫无应答犬（P0-4） */
+  titerNonResponder?: {
+    firstFailedAt: string;
+    boosterDate: string;
+    secondFailedAt: string;
+  };
   /** 顾客点过"不做"（`VaccineDecision.decision === 'SKIP'`） */
   skipped: boolean;
+}
+
+export interface VaccineSafetyAlerts {
+  /** 既往疫苗中重度过敏/不良反应史（跨针次红色置顶） */
+  allergyHistory: Array<{
+    recordId: string;
+    date: string;
+    vaccineName: string;
+    reactionTags: string[];
+    notes: string | null;
+  }>;
+  /** 做法 B：最近 30 天内在治/用药中/有未到期复诊的看病记录（不含陈年旧病） */
+  recentMedical: {
+    recordId: string;
+    date: string;
+    diagnosis: string;
+    status: string;
+    hasActiveMedication: boolean;
+    followUpDate: string | null;
+  } | null;
+  /** 小型犬（<10kg）且近期多针窗口重叠 */
+  isSmallDog: boolean;
+  hasOverlappingDue: boolean;
+  /** 生命阶段分层（P2-1 / P2-2） */
+  isSenior: boolean;
+  isPuppy: boolean;
 }
 
 export interface VaccinePlanView {
@@ -256,6 +303,8 @@ export interface VaccinePlanView {
     suggestion: string;
   }>;
   noRecordAtAll: boolean;
+  /** 条件触发的安全护航与生命阶段信息（健康常态下不打扰） */
+  safetyAlerts?: VaccineSafetyAlerts;
 }
 
 export interface BuildPlanViewInput {
@@ -265,6 +314,9 @@ export interface BuildPlanViewInput {
   decisions?: Record<string, VaccineDecisionLike>;
   antibodyTests?: AntibodyTestLike[];
   today?: Date;
+  /** 做法 B 可选输入：档案当前体重（kg）与近期看病/用药提示 */
+  currentWeightKg?: number | null;
+  recentMedicalAlert?: VaccineSafetyAlerts['recentMedical'];
 }
 
 /* ===========================================================================
@@ -1399,27 +1451,58 @@ const TITER_AFTER_DOSE_DAYS = 28;
 /** 抗体复查前多少天起提前进入近期视野（与小程序近期安排 60 天一致） */
 const TITER_APPROACHING_DAYS = 60;
 
+/**
+ * 抗体检测是否满足「核心三项全合格」口径（P0-1 + 老记录兼容）。
+ *   · coreOutcome === 'PARTIAL_OR_UNKNOWN' → 绝不能替代核心疫苗
+ *   · coreOutcome === 'ANY_FAIL' → 视为不合格
+ *   · coreOutcome === 'ALL_PASS' → 合格
+ *   · coreOutcome == null / undefined（历史老记录）→ 兼容回退看 result
+ */
+function isCoreTiterPass(test: AntibodyTestLike): boolean {
+  if (!Array.isArray(test.targets) || !test.targets.includes('CORE')) return false;
+  if (test.coreOutcome === 'PARTIAL_OR_UNKNOWN') return false;
+  if (test.coreOutcome === 'ANY_FAIL') return false;
+  if (test.coreOutcome === 'ALL_PASS') return test.result === 'PASS';
+  return test.result === 'PASS';
+}
+
+function isCoreTiterFail(test: AntibodyTestLike): boolean {
+  if (!Array.isArray(test.targets) || !test.targets.includes('CORE')) return false;
+  if (test.coreOutcome === 'PARTIAL_OR_UNKNOWN') return false;
+  if (test.coreOutcome === 'ANY_FAIL') return true;
+  return test.result === 'FAIL';
+}
+
+function coreTiterTestsSortedAsc(
+  tests: AntibodyTestLike[],
+  today: Date,
+): Array<{ test: AntibodyTestLike; date: Date }> {
+  const limit = startOfDay(today).getTime();
+  return tests
+    .filter(
+      (test) =>
+        Array.isArray(test.targets) &&
+        test.targets.includes('CORE') &&
+        test.coreOutcome !== 'PARTIAL_OR_UNKNOWN',
+    )
+    .map((test) => ({ test, date: parseDateText(test.testedAt) }))
+    .filter(
+      (item): item is { test: AntibodyTestLike; date: Date } =>
+        Boolean(item.date) && (item.date as Date).getTime() <= limit,
+    )
+    .sort(
+      (a, b) =>
+        a.date.getTime() - b.date.getTime() ||
+        String(a.test.id).localeCompare(String(b.test.id)),
+    );
+}
+
 function latestCoreTiterTest(
   tests: AntibodyTestLike[],
   today: Date,
 ): { test: AntibodyTestLike; date: Date } | null {
-  const limit = startOfDay(today).getTime();
-  return (
-    tests
-      .filter(
-        (test) => Array.isArray(test.targets) && test.targets.includes('CORE'),
-      )
-      .map((test) => ({ test, date: parseDateText(test.testedAt) }))
-      .filter(
-        (item): item is { test: AntibodyTestLike; date: Date } =>
-          Boolean(item.date) && (item.date as Date).getTime() <= limit,
-      )
-      .sort(
-        (a, b) =>
-          b.date.getTime() - a.date.getTime() ||
-          String(b.test.id).localeCompare(String(a.test.id)),
-      )[0] ?? null
-  );
+  const list = coreTiterTestsSortedAsc(tests, today);
+  return list.length > 0 ? list[list.length - 1] : null;
 }
 
 function lastCoreDoseTime(records: PreparedRecord[]): number | undefined {
@@ -1429,10 +1512,17 @@ function lastCoreDoseTime(records: PreparedRecord[]): number | undefined {
     .sort((a, b) => b - a)[0];
 }
 
+function coreDosesSortedAsc(records: PreparedRecord[]): Date[] {
+  return records
+    .filter((item) => item.kinds.includes('core'))
+    .map((item) => item.date)
+    .sort((a, b) => a.getTime() - b.getTime());
+}
+
 /**
  * 检测证据是否成立（#1）：
  *   ① 检测时狗已满 20 周龄（20 周前 MDA 可能还在）；
- *   ② 最后一针核心疫苗之后至少 4 周（刚打完就测，测到的是刚打进去的抗体）。
+ *   ② 检测日**之前**最近一针核心疫苗之后至少 4 周（避免补打后把旧检测误判成无效）。
  */
 function isTiterEvidenceValid(
   date: Date,
@@ -1440,19 +1530,17 @@ function isTiterEvidenceValid(
   records: PreparedRecord[],
 ): boolean {
   if (date.getTime() < addWeeks(birthday, 20).getTime()) return false;
-  const lastCoreDose = lastCoreDoseTime(records);
+  const priorCoreDose = coreDosesSortedAsc(records)
+    .filter((d) => d.getTime() <= date.getTime())
+    .pop();
   return (
-    lastCoreDose === undefined ||
-    date.getTime() >= lastCoreDose + TITER_AFTER_DOSE_DAYS * DAY_MS
+    priorCoreDose === undefined ||
+    date.getTime() >= priorCoreDose.getTime() + TITER_AFTER_DOSE_DAYS * DAY_MS
   );
 }
 
 /**
- * 最近一次 CORE 检测是 PASS、且证据成立 → 抗体替代核心。
- *
- * ⚠️ 2026-10-30（#1）：**只看最近一次 CORE 检测**。
- *    以前是“在所有 PASS 里找最近的”，于是一条旧的 PASS 会盖过一条新的 FAIL。
- *    Q2 的口径是“只对最新一份生效”，所以先取最新，再看它是 PASS 还是 FAIL。
+ * 最近一次 CORE 检测是 PASS、且在之后没有更新的核心接种 → 抗体替代核心。
  */
 function findCoreTiterCover(
   tests: AntibodyTestLike[],
@@ -1461,8 +1549,10 @@ function findCoreTiterCover(
   today: Date,
 ): { testedAt: Date; nextReviewAt: Date } | null {
   const latest = latestCoreTiterTest(tests, today);
-  if (!latest || latest.test.result !== 'PASS') return null;
+  if (!latest || !isCoreTiterPass(latest.test)) return null;
   if (!isTiterEvidenceValid(latest.date, birthday, records)) return null;
+  const lastCore = lastCoreDoseTime(records);
+  if (lastCore !== undefined && lastCore > latest.date.getTime()) return null;
   return {
     testedAt: latest.date,
     nextReviewAt: addYears(latest.date, CORE_TITER_REVIEW_YEARS),
@@ -1470,18 +1560,77 @@ function findCoreTiterCover(
 }
 
 /**
- * 最近一次 CORE 检测是 FAIL、且证据成立 → 核心补一针（Q2 已定，2026-10-29）。
+ * 判断是否存在「连续两次规范检测均不合格」（P0-4 严格限定）：
+ * 第一次不合格 → 中间确实补打过一针核心 → 补打满 4 周后再次测核心仍不合格。
+ */
+function findCoreTiterNonResponder(
+  tests: AntibodyTestLike[],
+  birthday: Date,
+  records: PreparedRecord[],
+  today: Date,
+): { firstFailedAt: Date; boosterDate: Date; secondFailedAt: Date } | null {
+  const coreTests = coreTiterTestsSortedAsc(tests, today).filter((item) =>
+    isTiterEvidenceValid(item.date, birthday, records),
+  );
+  if (coreTests.length < 2) return null;
+  const latest = coreTests[coreTests.length - 1];
+  if (!isCoreTiterFail(latest.test)) return null;
+  const doses = coreDosesSortedAsc(records);
+  for (let i = coreTests.length - 2; i >= 0; i -= 1) {
+    const earlier = coreTests[i];
+    if (!isCoreTiterFail(earlier.test)) continue;
+    const booster = doses.find(
+      (d) =>
+        d.getTime() > earlier.date.getTime() &&
+        latest.date.getTime() >= d.getTime() + TITER_AFTER_DOSE_DAYS * DAY_MS,
+    );
+    if (booster) {
+      return {
+        firstFailedAt: earlier.date,
+        boosterDate: booster,
+        secondFailedAt: latest.date,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * 最近一次 CORE 检测是不合格（P0-4）：
+ *   · 如果其后还没有补打核心疫苗 → 催补一针（titerFail）
+ *   · 如果其后已补打核心疫苗、且尚未做满 4 周后的复测 → 排入「满 4 周后复测」（titerRecheck）
  */
 function findCoreTiterFail(
   tests: AntibodyTestLike[],
   birthday: Date,
   records: PreparedRecord[],
   today: Date,
-): { testedAt: Date } | null {
+): {
+  testedAt: Date;
+  boosterDate?: Date;
+  recheckAfter?: Date;
+  nonResponder?: { firstFailedAt: Date; boosterDate: Date; secondFailedAt: Date };
+} | null {
   const latest = latestCoreTiterTest(tests, today);
-  if (!latest || latest.test.result !== 'FAIL') return null;
+  if (!latest || !isCoreTiterFail(latest.test)) return null;
   if (!isTiterEvidenceValid(latest.date, birthday, records)) return null;
-  return { testedAt: latest.date };
+
+  const boosterAfterFail = coreDosesSortedAsc(records).find(
+    (d) => d.getTime() > latest.date.getTime(),
+  );
+  if (boosterAfterFail) {
+    return {
+      testedAt: latest.date,
+      boosterDate: boosterAfterFail,
+      recheckAfter: addDays(boosterAfterFail, TITER_AFTER_DOSE_DAYS),
+    };
+  }
+
+  const nonResponder = findCoreTiterNonResponder(tests, birthday, records, today);
+  return {
+    testedAt: latest.date,
+    ...(nonResponder ? { nonResponder } : {}),
+  };
 }
 
 /**
@@ -1511,12 +1660,12 @@ function makeTiterReviewStep(
   const statusLabel = status === 'DONE' ? '已完成' : '建议复查';
   const hint =
     status === 'OVERDUE'
-      ? `该复查抗体了（上次检测 ${toDateText(cover.testedAt)}）`
+      ? `可以复查抗体了（上次检测 ${toDateText(cover.testedAt)}）`
       : status === 'DUE'
-        ? `今天起可以复查抗体了（上次检测 ${toDateText(cover.testedAt)}）`
+        ? `到了复查时间（上次检测 ${toDateText(cover.testedAt)}）`
         : status === 'UPCOMING'
           ? `快到抗体复查时间了（上次检测 ${toDateText(cover.testedAt)}）`
-          : `这次不用打：抗体检测合格（${toDateText(cover.testedAt)}）`;
+          : `这次不用打：三项抗体都合格（${toDateText(cover.testedAt)}）`;
   return {
     ...base,
     key: 'core-titer-review',
@@ -1534,23 +1683,58 @@ function makeTiterReviewStep(
       nextReviewAt: toDateText(cover.nextReviewAt),
     },
     titerFail: undefined,
+    titerRecheck: undefined,
+    titerNonResponder: undefined,
     basis:
-      `已用抗体检测替代：${toDateText(cover.testedAt)} 的抗体检测结果为合格，` +
-      `核心疫苗这一针不用打；建议复查 ${toDateText(cover.nextReviewAt)}。` +
-      `是否接种请以执业兽医的意见为准。`,
+      `上次检测（${toDateText(cover.testedAt)}）核心三项都合格，本次核心疫苗可免打。` +
+      `系统默认在 ${toDateText(cover.nextReviewAt)} 温和提醒复查（年轻健康犬一般 1~3 年测一次都行，老狗建议每年看一次，具体听主治医生安排）。`,
     matchedRecordId: null,
     matchedRecordDate: null,
     skipped,
   };
 }
 
-/** 抗体不合格 → 计划里只留**一个**“补一针”行（V3） */
+/** 抗体不合格 → 计划里只留**一个**“补一针”行（V3 + P0-4） */
 function makeTiterFailStep(
   base: MatchedStep,
-  fail: { testedAt: Date },
+  fail: {
+    testedAt: Date;
+    nonResponder?: { firstFailedAt: Date; boosterDate: Date; secondFailedAt: Date };
+  },
   today: Date,
   skipped = false,
 ): MatchedStep {
+  if (fail.nonResponder) {
+    return {
+      ...base,
+      key: 'core-titer-fail-catchup',
+      label: '需医生评估',
+      windowStart: today,
+      windowEnd: addWeeks(today, 2),
+      missedWindowStart: undefined,
+      missedWindowEnd: undefined,
+      movedToToday: false,
+      status: 'OVERDUE',
+      statusLabel: '建议问医生',
+      hint: `连续两次复测没达标，建议带报告请医生评估`,
+      basis:
+        `狗狗在 ${toDateText(fail.nonResponder.firstFailedAt)} 不合格后已补打过核心疫苗，` +
+        `但在 ${toDateText(fail.nonResponder.secondFailedAt)} 满 4 周复测依然不合格。` +
+        `极少数狗狗属于不容易产生抗体的体质，光反复打针未必管用，建议带上两份报告请医生评估换牌子或日常防护方式。`,
+      titer: undefined,
+      titerFail: { testedAt: toDateText(fail.testedAt) },
+      titerRecheck: undefined,
+      titerNonResponder: {
+        firstFailedAt: toDateText(fail.nonResponder.firstFailedAt),
+        boosterDate: toDateText(fail.nonResponder.boosterDate),
+        secondFailedAt: toDateText(fail.nonResponder.secondFailedAt),
+      },
+      titerable: false,
+      matchedRecordId: null,
+      matchedRecordDate: null,
+      skipped,
+    };
+  }
   return {
     ...base,
     key: 'core-titer-fail-catchup',
@@ -1562,13 +1746,66 @@ function makeTiterFailStep(
     movedToToday: false,
     status: 'OVERDUE',
     statusLabel: '尽快补种',
-    hint: `上次抗体不合格（${toDateText(fail.testedAt)}），补一针`,
+    hint: `上次抗体不合格（${toDateText(fail.testedAt)}），补打后满 4 周再复测`,
     basis:
-      `${toDateText(fail.testedAt)} 的核心抗体检测结果为不合格，` +
-      `建议补一针核心疫苗；之后是否再测，请以执业兽医的意见为准。`,
+      `${toDateText(fail.testedAt)} 的核心抗体检测有项不合格。` +
+      `三项只要有一项不够，就建议尽快补打一针核心疫苗，并在打完满 4 周后再复测一次，确认这一针确实起效。`,
     titer: undefined,
     titerFail: { testedAt: toDateText(fail.testedAt) },
+    titerRecheck: undefined,
+    titerNonResponder: undefined,
     titerable: false,
+    matchedRecordId: null,
+    matchedRecordDate: null,
+    skipped,
+  };
+}
+
+/** 抗体不合格且已补打 → 满 4 周后复测抗体闭环（P0-4） */
+function makeTiterRecheckStep(
+  base: MatchedStep,
+  info: { testedAt: Date; boosterDate: Date; recheckAfter: Date },
+  today: Date,
+  skipped = false,
+): MatchedStep {
+  const daysUntil = Math.round(
+    (info.recheckAfter.getTime() - today.getTime()) / DAY_MS,
+  );
+  const status: StepStatus =
+    daysUntil < 0
+      ? 'OVERDUE'
+      : daysUntil === 0
+        ? 'DUE'
+        : 'UPCOMING';
+  const statusLabel = status === 'UPCOMING' ? '满 4 周后复测' : '建议复测';
+  const hint =
+    status === 'UPCOMING'
+      ? `已记好补打（${toDateText(info.boosterDate)}），满 4 周后再测一次确认起效`
+      : `补打已满 4 周，建议复测一次核心抗体确认起效`;
+  return {
+    ...base,
+    key: 'core-titer-recheck-4w',
+    label: '复测抗体',
+    windowStart: info.recheckAfter,
+    windowEnd: addDays(info.recheckAfter, 14),
+    missedWindowStart: undefined,
+    missedWindowEnd: undefined,
+    movedToToday: false,
+    status,
+    statusLabel,
+    hint,
+    basis:
+      `之前（${toDateText(info.testedAt)}）核心抗体不合格，已于 ${toDateText(info.boosterDate)} 补打。` +
+      `建议在 ${toDateText(info.recheckAfter)} 后再测一次抗体，确认这一针真的起效了；如果暂不打算抽血复测，也可以点「暂不复测」按常规 3 年周期走。`,
+    titer: undefined,
+    titerFail: undefined,
+    titerRecheck: {
+      failedAt: toDateText(info.testedAt),
+      boosterDate: toDateText(info.boosterDate),
+      recheckAfter: toDateText(info.recheckAfter),
+    },
+    titerNonResponder: undefined,
+    titerable: true,
     matchedRecordId: null,
     matchedRecordDate: null,
     skipped,
@@ -1606,7 +1843,7 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
   // 计划：每一类的**当前一步**（核心首免系列整段展开）—— 见 plan-view 的说明
   const planned = selectPlanSteps(steps);
 
-  // 抗体检测替代/补一针（需求 R9；#1 V1/V3/V11；2026-12-15 同步遵守 core 忽略决定）
+  // 抗体检测替代/补一针/补打后满 4 周复测（需求 R9；#1 V1/V3/V11；P0-4）
   const titerCover = findCoreTiterCover(tests, birthday, prepared, today);
   const titerFail = titerCover
     ? null
@@ -1618,13 +1855,12 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
     Object.entries(decisions).some(
       ([key, value]) => value?.reason === 'STOPPED' && kindOfStepKey(key) === 'core',
     );
+  const recheckDecisionActive =
+    isDecisionActive(decisions['core_titer_recheck'], today) ||
+    isDecisionActive(decisions['core-titer-recheck-4w'], today);
   const titerCoveredKeys = new Set<string>();
   let planWithTiter = planned;
   if (titerCover && !coreDecisionActive) {
-    /*
-     * V11：只留**一个**“评估”行。
-     * 以前是 planned.map，把核心首免的每一步都换成“评估”，出现多行重复。
-     */
     const base = planned.find((step) => step.kind === 'core');
     if (base) {
       const review = makeTiterReviewStep(base, titerCover, today, false);
@@ -1635,13 +1871,32 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
       ];
     }
   } else if (titerFail && !coreDecisionActive) {
-    // V3：最新一次 CORE 抗体不合格 → 补一针（只留一个“补一针”行）
     const base = planned.find((step) => step.kind === 'core');
     if (base) {
-      planWithTiter = [
-        ...planned.filter((step) => step.kind !== 'core'),
-        makeTiterFailStep(base, titerFail, today, false),
-      ];
+      if (titerFail.boosterDate && titerFail.recheckAfter) {
+        if (!recheckDecisionActive) {
+          const recheckStep = makeTiterRecheckStep(
+            base,
+            {
+              testedAt: titerFail.testedAt,
+              boosterDate: titerFail.boosterDate,
+              recheckAfter: titerFail.recheckAfter,
+            },
+            today,
+            false,
+          );
+          titerCoveredKeys.add(recheckStep.key);
+          planWithTiter = [
+            ...planned.filter((step) => step.kind !== 'core'),
+            recheckStep,
+          ];
+        }
+      } else {
+        planWithTiter = [
+          ...planned.filter((step) => step.kind !== 'core'),
+          makeTiterFailStep(base, titerFail, today, false),
+        ];
+      }
     }
   }
 
@@ -1650,13 +1905,6 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
   );
 
   const planSteps = [...planWithTiter].sort((a, b) => {
-    /*
-     * `plan` 由后端按时间从近到远排好（前端不再排序）。
-     *
-     * 时间**相同**时（典型：三件事都被挪到今天"尽快补种"）：
-     * 必打（MUST）排在强烈建议（SUGGEST）前面 —— 原型 B 的顺序就是
-     * 核心 → 狂犬 → 钩端，而不是按窗口长度排。
-     */
     const byTime = a.windowStart.getTime() - b.windowStart.getTime();
     if (byTime !== 0) return byTime;
     const byLayer = (a.layer === 'MUST' ? 0 : 1) - (b.layer === 'MUST' ? 0 : 1);
@@ -1670,10 +1918,10 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
     toStepDto(step, {
       weeksAtStep: weeksBetween(birthday, step.windowStart),
       preferredBrand,
-      // 只有"这段时间本来就有另一类真要打针"时才推联苗；抗体复查行不参与合打推荐（否则会给测抗体的狗推八联）
       allowCombo:
         !titerCoveredKeys.has(step.key) &&
         !step.titer &&
+        !step.titerRecheck &&
         planSteps.some(
           (other) =>
             other.kind !== step.kind &&
@@ -1681,6 +1929,7 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
             !other.skipped &&
             !titerCoveredKeys.has(other.key) &&
             !other.titer &&
+            !other.titerRecheck &&
             other.windowStart.getTime() <= step.windowEnd.getTime() &&
             other.windowEnd.getTime() >= step.windowStart.getTime(),
         ),
@@ -1688,21 +1937,22 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
     }),
   );
 
-  // combo：两个异类、都未完成、均非抗体复查行、窗口**真的重叠**、且存在同时含两类且都够龄的联苗
+  // combo：两个异类、都未完成、均非抗体复查行、窗口真的重叠、且存在同时含两类且都够龄的联苗
   const planByKey = new Map(plan.map((dto) => [dto.key, dto]));
+  let hasOverlappingDue = false;
   for (const dto of plan) {
     const self = planSteps.find((step) => step.key === dto.key);
-    if (!self || self.status === 'DONE' || self.skipped || self.titer) continue;
+    if (!self || self.status === 'DONE' || self.skipped || self.titer || self.titerRecheck) continue;
     for (const other of planSteps) {
       if (other.key === self.key || other.kind === self.kind) continue;
-      if (other.status === 'DONE' || other.skipped || other.titer) continue;
+      if (other.status === 'DONE' || other.skipped || other.titer || other.titerRecheck) continue;
       const overlapStart = laterOf(self.windowStart, other.windowStart);
       const overlapEnd =
         self.windowEnd.getTime() <= other.windowEnd.getTime()
           ? self.windowEnd
           : other.windowEnd;
-      // 只挨着一天不算"重叠"（原型 A 的核心第 1 针与钩端第 1 针正是这种）
       if (overlapStart.getTime() >= overlapEnd.getTime()) continue;
+      hasOverlappingDue = true;
 
       const products = findComboProducts(
         self.kind,
@@ -1717,18 +1967,34 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
         products,
       });
       planByKey.set(dto.key, { ...dto, combo });
-      break; // 每步最多一个 combo
+      break;
     }
   }
 
-  const nextStep = pickNext(planWithTiter);
+  const nextStep = pickNext(planSteps);
   const next = nextStep ? (planByKey.get(nextStep.key) ?? null) : null;
   const ignoredCount = buildIgnored(steps, decisions).count;
+  const ageWeeks = weeksBetween(birthday, today);
+
+  // 汇总条件触发的安全提醒（健康常态下不打扰）
+  const allergyHistory = input.records
+    .filter((r) => r.reactionLevel === 'SEVERE')
+    .sort((a, b) => String(b.vaccinationDate).localeCompare(String(a.vaccinationDate)))
+    .map((r) => ({
+      recordId: r.id,
+      date: r.vaccinationDate,
+      vaccineName: r.vaccineName,
+      reactionTags: Array.isArray(r.reactionTags) ? r.reactionTags : [],
+      notes: r.notes ?? null,
+    }));
+
+  const currentWeightKg = Number(input.currentWeightKg || 0);
+  const isSmallDog = currentWeightKg > 0 && currentWeightKg < 10;
 
   return {
     dogId: input.dogId,
     birthday: toDateText(birthday),
-    ageWeeks: weeksBetween(birthday, today),
+    ageWeeks,
     next,
     plan: plan.map((dto) => planByKey.get(dto.key) ?? dto),
     ignored: buildIgnored(steps, decisions),
@@ -1748,6 +2014,14 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
       today,
     }),
     noRecordAtAll: input.records.length === 0,
+    safetyAlerts: {
+      allergyHistory,
+      recentMedical: input.recentMedicalAlert ?? null,
+      isSmallDog,
+      hasOverlappingDue,
+      isSenior: ageWeeks >= 364,
+      isPuppy: ageWeeks < 20,
+    },
   };
 }
 

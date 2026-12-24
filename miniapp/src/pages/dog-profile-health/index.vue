@@ -154,6 +154,7 @@
             :reminder-template-id="vaccineReminderTemplateId"
             :initial-reminder-quota="currentDogVaccineQuota"
             @records-changed="onVaccineRecordsChanged"
+            @go-checkup="selectHealthTab('checkup')"
           />
         </template>
 

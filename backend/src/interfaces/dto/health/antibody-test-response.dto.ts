@@ -40,6 +40,12 @@ export class AntibodyTestResponseDto {
   @Expose()
   unit!: string | null;
 
+  @Expose()
+  coreOutcome!: string | null;
+
+  @Expose()
+  antigenDetails!: Record<string, { result?: string; value?: string }> | null;
+
   /**
    * 下次评估时间（合格 = 检测日 + 1 年；与免疫计划共用同一个常量；
    * 不合格 / 未判读为空）。2026-10-30（#1）：不再读记录上存的值，

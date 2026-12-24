@@ -70,13 +70,15 @@ describe('B7 · 已完成步骤下发实际接种日', () => {
 });
 
 describe('B5 · 狂犬 36 个月 / 钩端“部分地区”', () => {
-  it('狂犬：保留每年提醒，说明 36 个月是说明书免疫期', () => {
+  it('狂犬：保留每年提醒，区分 12/36 个月说明书免疫期', () => {
     expect(RABIES_SCHEDULE.basis).toContain('36 个月');
-    expect(RABIES_SCHEDULE.basis).toContain('本程序仍按每年');
+    expect(RABIES_SCHEDULE.basis).toContain('12 个月');
+    expect(RABIES_SCHEDULE.basis).toContain('统一按每年提醒');
   });
 
-  it('钩端：改成“我国部分地区”，不再说全国都是流行地区', () => {
-    expect(LEPTO_SCHEDULE.basis).toContain('我国部分地区');
+  it('钩端：覆盖城市公园草地、雨后积水与人兽共患风险', () => {
+    expect(LEPTO_SCHEDULE.basis).toContain('城市公园草地');
+    expect(LEPTO_SCHEDULE.basis).toContain('雨后积水');
     expect(LEPTO_SCHEDULE.basis).not.toContain('中国属钩端螺旋体流行地区');
   });
 });

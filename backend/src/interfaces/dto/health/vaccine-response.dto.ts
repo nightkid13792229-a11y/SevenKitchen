@@ -70,6 +70,12 @@ export class VaccineRecordResponseDto {
   productVerified!: boolean;
 
   @Expose()
+  reactionLevel!: string;
+
+  @Expose()
+  reactionTags!: string[];
+
+  @Expose()
   createdAt!: string;
 
   @Expose()

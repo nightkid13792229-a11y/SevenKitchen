@@ -87,6 +87,18 @@ export interface VaccineStep {
   titerFail?: {
     testedAt: string
   }
+  /** 抗体不合格补打后满 4 周复测闭环（P0-4） */
+  titerRecheck?: {
+    failedAt: string
+    boosterDate: string
+    recheckAfter: string
+  }
+  /** 连续两次规范检测均不合格：疑似免疫无应答犬（P0-4） */
+  titerNonResponder?: {
+    firstFailedAt: string
+    boosterDate: string
+    secondFailedAt: string
+  }
   /** 展开时的**依据**（带指南引注的整段，比 hint 长得多） */
   basis?: string
   /** 这一项能不能用抗体检测替代（核心 = true；狂犬/钩端 = false） */
@@ -127,10 +139,30 @@ export interface VaccinePlanResponse {
   pendingReview: number
   /** 冲突提示（保留字段，界面按条数展示） */
   conflicts: VaccineConflict[]
-  /*
-   * ⚠️ 2026-10-16 自检 V39：这里原来还有一个 `noRecordAtAll`
-   *    （后端算了、前端从不读 —— 记录区那条空态是记录列表自己说的），已删。
-   */
+  /** 条件触发的安全护航与生命阶段信息（健康常态下不打扰） */
+  safetyAlerts?: VaccineSafetyAlerts
+}
+
+export interface VaccineSafetyAlerts {
+  allergyHistory: {
+    recordId: string
+    date: string
+    vaccineName: string
+    reactionTags: string[]
+    notes: string | null
+  }[]
+  recentMedical: {
+    recordId: string
+    date: string
+    diagnosis: string
+    status: string
+    hasActiveMedication: boolean
+    followUpDate: string | null
+  } | null
+  isSmallDog: boolean
+  hasOverlappingDue: boolean
+  isSenior: boolean
+  isPuppy: boolean
 }
 
 /**
@@ -171,6 +203,10 @@ export interface VaccineRecord {
   kindLabels?: string[]
   /** 名称有没有被人工核对过（R7：待核对不算数） */
   productVerified?: boolean
+  /** 接种后反应等级（2026-12-25）：NONE / MILD / SEVERE */
+  reactionLevel?: 'NONE' | 'MILD' | 'SEVERE' | string
+  /** 过敏/不良反应标签 */
+  reactionTags?: string[]
   /** 这条记录是**什么时候录进来的**（附件区要显示"上传时间"） */
   createdAt?: string
 }
@@ -191,6 +227,8 @@ export interface VaccineRecordPayload {
   /** 家长勾的"含哪些疫苗"（病种）—— 归不了类时靠它，由后端推类别 */
   components?: string[]
   productVerified?: boolean
+  reactionLevel?: 'NONE' | 'MILD' | 'SEVERE'
+  reactionTags?: string[]
 }
 
 /** 抗体检测的项目（狂犬能记录、不影响计划、不主动提示） */
@@ -199,15 +237,27 @@ export type AntibodyTarget = 'CORE' | 'RABIES'
 /** 结果：合格 / 不合格 / 报告没给结论（界面写「未判读」） */
 export type AntibodyResult = 'PASS' | 'FAIL' | 'UNKNOWN'
 
+/** 核心三项判定（2026-12-25）：ALL_PASS / ANY_FAIL / PARTIAL_OR_UNKNOWN */
+export type CoreAntibodyOutcome = 'ALL_PASS' | 'ANY_FAIL' | 'PARTIAL_OR_UNKNOWN'
+
+/** 核心三项分项明细 */
+export type CoreAntigenDetails = {
+  cdv?: { result?: string; value?: string }
+  cpv?: { result?: string; value?: string }
+  cav?: { result?: string; value?: string }
+}
+
 /** 一条抗体检测记录 */
 export interface AntibodyTest {
   id: string
   testedAt: string
   targets: AntibodyTarget[]
   result: AntibodyResult
+  coreOutcome?: CoreAntibodyOutcome | null
+  antigenDetails?: CoreAntigenDetails | null
   value?: string | null
   unit?: string | null
-  /** 下次评估时间（合格时后端算：检测日 + 3 年） */
+  /** 下次评估时间（仅 CORE 合格时后端计算；狂犬抗体恒为 null） */
   nextReviewAt?: string | null
   attachments?: string[]
 }
@@ -216,6 +266,8 @@ export interface AntibodyTestPayload {
   testedAt: string
   targets: AntibodyTarget[]
   result: AntibodyResult
+  coreOutcome?: CoreAntibodyOutcome | null
+  antigenDetails?: CoreAntigenDetails | null
   value?: string | null
   unit?: string | null
   nextReviewAt?: string | null

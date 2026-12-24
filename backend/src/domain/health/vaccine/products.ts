@@ -223,6 +223,7 @@ const RAW_VACCINE_PRODUCTS: Omit<VaccineProduct, 'kinds'>[] = [
      */
     aliases: [
       'intervet 四联',
+      'nobivac dhppi',
       '优免康',
       '犬瘟热、传染性肝炎、细小病毒病、副流感四联活疫苗',
     ],
@@ -281,8 +282,8 @@ const RAW_VACCINE_PRODUCTS: Omit<VaccineProduct, 'kinds'>[] = [
   },
   {
     name: '宠必威幼犬保',
-    // 短名别名，同上（贴纸上常只写「幼犬保」）
-    aliases: ['幼犬保'],
+    // 短名别名，同上（贴纸上常只写「幼犬保」或英文原瓶名）
+    aliases: ['幼犬保', 'nobivac puppy dp', 'puppy dp'],
     manufacturer: '英特威 Intervet（荷兰，默沙东）',
     brand: '英特威（默沙东）',
     diseases: ['犬瘟热', '犬细小病毒病'],
@@ -301,7 +302,7 @@ const RAW_VACCINE_PRODUCTS: Omit<VaccineProduct, 'kinds'>[] = [
   },
   {
     name: '优乐康',
-    aliases: [],
+    aliases: ['eurican', 'eurican dhppi2-l', 'eurican l', '梅里亚六联', '梅里亚'],
     manufacturer: '勃林格殷格翰（法国厂）',
     brand: '勃林格',
     diseases: [
@@ -325,7 +326,7 @@ const RAW_VACCINE_PRODUCTS: Omit<VaccineProduct, 'kinds'>[] = [
      * 通用名逐字来源：默沙东动物保健中国官网产品列表页 ——
      * 「宠必威®乐必妥（NOBIVAC® LEPTO）｜犬钩端螺旋体病（犬型、黄疸出血型）二价灭活疫苗」。
      */
-    aliases: ['乐必妥', '犬钩端螺旋体病（犬型、黄疸出血型）二价灭活疫苗'],
+    aliases: ['乐必妥', 'nobivac lepto', '犬钩端螺旋体病（犬型、黄疸出血型）二价灭活疫苗'],
     manufacturer: '英特威 Intervet（荷兰，默沙东）',
     brand: '英特威（默沙东）',
     diseases: ['犬钩端螺旋体病（犬型）', '黄疸出血型钩端螺旋体病'],
@@ -347,6 +348,7 @@ const RAW_VACCINE_PRODUCTS: Omit<VaccineProduct, 'kinds'>[] = [
      */
     aliases: [
       'hipra 四联',
+      'hipradog',
       '海博莱四联',
       '犬瘟热、腺病毒病、细小病毒病、副流感四联活疫苗',
     ],
@@ -374,7 +376,7 @@ const RAW_VACCINE_PRODUCTS: Omit<VaccineProduct, 'kinds'>[] = [
   },
   {
     name: '维克犬四联加钩端',
-    aliases: ['virbac 四联'],
+    aliases: ['virbac 四联', 'canigen'],
     manufacturer: '法国维克 VIRBAC',
     brand: '维克',
     /*
@@ -410,7 +412,7 @@ const RAW_VACCINE_PRODUCTS: Omit<VaccineProduct, 'kinds'>[] = [
      * ⚠️ 通用名「犬、猫狂犬病灭活疫苗」**故意不放**：好几支狂犬苗共用它，
      *    放进来会把瑞比克/迪安适的写法吸到锐必威上 ✗。
      */
-    aliases: ['锐必威', 'pasteur riv株'],
+    aliases: ['锐必威', 'nobivac rabies', 'pasteur riv株'],
     manufacturer: '英特威 Intervet（荷兰，默沙东）',
     brand: '英特威（默沙东）',
     diseases: ['狂犬病'],
@@ -465,7 +467,7 @@ const RAW_VACCINE_PRODUCTS: Omit<VaccineProduct, 'kinds'>[] = [
   {
     name: '迪安适',
     // 毒株别名（2026-10-16 补）：SVR-289（≥1.0 IU），来源同 3.2 表（A 级）。只有迪安适用它 ✓。
-    aliases: ['svr289株'],
+    aliases: ['svr289株', 'defensor', 'defensor 1', 'defensor 3'],
     manufacturer: '硕腾 Zoetis（美国林肯厂）',
     brand: '硕腾',
     diseases: ['狂犬病'],
@@ -478,7 +480,7 @@ const RAW_VACCINE_PRODUCTS: Omit<VaccineProduct, 'kinds'>[] = [
   {
     name: '维克狂犬',
     // 毒株别名（2026-10-16 补）：VP12 株，来源同 3.2 表（A 级）。只有维克狂犬用 VP12 ✓。
-    aliases: ['virbac 狂犬', 'vp12', 'vp12株'],
+    aliases: ['virbac 狂犬', 'rabigen', 'vp12', 'vp12株'],
     manufacturer: '法国维克 VIRBAC',
     brand: '维克',
     diseases: ['狂犬病'],
@@ -533,8 +535,7 @@ export function kindsOfComponents(product: {
    * 以前 `!hasRabies` 这个条件就是为它留的。
    */
   const kinds: VaccineKind[] = [];
-  const isEarlySeries =
-    product.earlySeries || (hasEarlyPair && !hasAllCore && !hasRabies);
+  const isEarlySeries = Boolean(product.earlySeries);
   if (isEarlySeries) {
     kinds.push('core_early');
   } else if (hasAllCore) {
@@ -1679,13 +1680,25 @@ export function classifyRecordKinds(record: {
     return kindsOfComponents({ components: storedComponents });
   }
 
-  // ② 没勾成分：产品库认得出就按真实成分（不是手写 kinds）
-  const product = findProductByText(name);
-  if (product && product.components.length > 0) {
-    return kindsOfComponents({
-      components: product.components,
-      earlySeries: product.earlySeries,
-    });
+  // ② 没勾成分：先看一行里是否合记了多支产品（如「优免康+乐必妥」「卫佳伍+狂犬」），合并保留全部成分
+  const matchedProducts = findProductsInName(name);
+  if (matchedProducts.length > 0) {
+    const combinedComponents = Array.from(
+      new Set(matchedProducts.flatMap((p) => p.components)),
+    );
+    const lower = name.toLowerCase();
+    const mergedKinds = new Set<VaccineKind>(
+      kindsOfComponents({
+        components: combinedComponents,
+        earlySeries: matchedProducts.some((p) => Boolean(p.earlySeries)),
+      }),
+    );
+    // 合并行可能写「卫佳伍+狂犬」「优免康+钩端」这类“商品名 + 通用词”
+    if (/狂犬|rabies/.test(lower)) mergedKinds.add('rabies');
+    if (LEPTO_NAME_PATTERN.test(lower)) mergedKinds.add('lepto');
+    // 有明确有效类时去掉占位的 other
+    if (mergedKinds.size > 1) mergedKinds.delete('other');
+    return [...mergedKinds];
   }
 
   // ③ 都没有：名字只保留低歧义的单病种，不猜 core
@@ -1759,6 +1772,29 @@ export function buildProductMatchReference(): string {
 export function kindsOfProductName(name: string): VaccineKind[] {
   const hit = VACCINE_PRODUCTS.find((product) => product.name === name);
   return hit ? [...hit.kinds] : [];
+}
+
+/**
+ * 从文本里合并识别所有命中的已知产品成分（P1-3：解决「优免康+乐必妥」「卫佳伍+狂犬」丢成分问题）。
+ */
+export function resolveCombinedComponentsFromText(
+  text: string,
+): VaccineComponent[] {
+  const raw = String(text || '').trim();
+  if (!raw || NON_DOG_VACCINE_PATTERN.test(raw)) return [];
+  const matched = findProductsInName(raw);
+  const components = new Set<VaccineComponent>();
+  for (const product of matched) {
+    for (const c of product.components) {
+      components.add(c);
+    }
+  }
+  if (matched.length > 0) {
+    const lower = raw.toLowerCase();
+    if (/狂犬|rabies/.test(lower)) components.add('rabies');
+    if (LEPTO_NAME_PATTERN.test(lower)) components.add('lepto');
+  }
+  return [...components];
 }
 
 /**

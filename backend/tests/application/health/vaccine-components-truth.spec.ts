@@ -70,7 +70,7 @@ describe('四块地基 #3 · 成分是唯一事实', () => {
         kinds: ['core'],
         components: ['cdv', 'cpv'],
       }),
-    ).toEqual(['core_early']);
+    ).toEqual(['other']);
   });
 
   it('组合苗里的钩端/狂犬不因“早期苗”被吞掉', () => {
@@ -79,7 +79,7 @@ describe('四块地基 #3 · 成分是唯一事实', () => {
         vaccineName: '某支苗',
         components: ['cdv', 'cpv', 'lepto'],
       }),
-    ).toEqual(['core_early', 'lepto']);
+    ).toEqual(['lepto']);
 
     // 带狂犬的二联是狂犬组合，不是 4 周龄抢跑苗（汪倍护）
     expect(

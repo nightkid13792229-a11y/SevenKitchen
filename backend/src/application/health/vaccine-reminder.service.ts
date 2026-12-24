@@ -295,20 +295,67 @@ export function buildDogUrgencySummary(input: {
     };
   }
 
-  // 抗体复查（提前 7 天 / 当天 / 逾期）：文案说“复查抗体”，不说“补打”
+  // 抗体不合格补打后满 4 周复测（P0-4）
+  if (next.titerRecheck) {
+    if (next.status === 'OVERDUE' || next.status === 'DUE' || daysUntilWindow <= 0) {
+      return {
+        dogId,
+        dogName,
+        urgency: 'DUE',
+        needsAttention: true,
+        daysUntilWindow: Math.max(daysUntilWindow, 0),
+        daysPastEnd: Math.max(daysPastEnd, 0),
+        next,
+        bannerTitle: `${dogName}补打已满 4 周，建议复测核心抗体`,
+        bannerDetail: `补打日期 ${next.titerRecheck.boosterDate}，复测一下确认这针确实起效`,
+        remainingQuota,
+        hasRecords,
+      };
+    }
+    if (daysUntilWindow >= 1 && daysUntilWindow <= 7) {
+      return {
+        dogId,
+        dogName,
+        urgency: 'UPCOMING_7D',
+        needsAttention: true,
+        daysUntilWindow,
+        daysPastEnd,
+        next,
+        bannerTitle: `${dogName}还有 ${daysUntilWindow} 天该复测核心抗体`,
+        bannerDetail: `建议 ${next.titerRecheck.recheckAfter.slice(5)} 后复测，确认补打已经起效`,
+        remainingQuota,
+        hasRecords,
+      };
+    }
+    return {
+      dogId,
+      dogName,
+      urgency: 'UPCOMING',
+      needsAttention: false,
+      daysUntilWindow,
+      daysPastEnd,
+      next,
+      bannerTitle: null,
+      bannerDetail: null,
+      remainingQuota,
+      hasRecords,
+    };
+  }
+
+  // 抗体复查（常规 1 年温和提醒）：文案说“复查抗体”，不说“逾期”
   if (next.titer) {
     if (next.status === 'OVERDUE') {
       const overdueDays = Math.max(daysPastEnd, 1);
       return {
         dogId,
         dogName,
-        urgency: 'OVERDUE',
+        urgency: 'DUE',
         needsAttention: true,
         daysUntilWindow,
         daysPastEnd: overdueDays,
         next,
-        bannerTitle: `${dogName}的核心抗体该复查了`,
-        bannerDetail: `上次检测 ${next.titer.testedAt}，建议尽快复查抗体（或咨询兽医是否补打）`,
+        bannerTitle: `${dogName}的核心抗体可以复查了`,
+        bannerDetail: `上次检测 ${next.titer.testedAt}，可结合体检安排复查抗体（年轻健康犬一般 1~3 年弹性评估）`,
         remainingQuota,
         hasRecords,
       };
@@ -478,13 +525,42 @@ export function buildReminderCopy(input: {
       ? `（另有 ${extraDueCount} 项疫苗待安排，进入疫苗页可一并查看）`
       : '';
 
+  if (trigger.step.titerRecheck) {
+    if (trigger.triggerType === 'BEFORE_7D') {
+      const days = Math.max(trigger.daysUntilWindow, 1);
+      return {
+        title: `【${dogName}】还有 ${days} 天该复测核心抗体了`,
+        body: `已于 ${trigger.step.titerRecheck.boosterDate} 补打核心疫苗，建议 ${trigger.step.titerRecheck.recheckAfter} 后复测一次，确认这一针确实起效${extraSuffix}。`,
+        wechatType: '补打后复测提醒'.slice(0, 20),
+        wechatTime: `${trigger.step.titerRecheck.recheckAfter} 09:00:00`,
+        wechatNote: '补打满4周，确认是否起效'.slice(0, 20),
+      };
+    }
+    return {
+      title: `【${dogName}】补打已满 4 周，记得复测核心抗体`,
+      body: `已于 ${trigger.step.titerRecheck.boosterDate} 补打核心疫苗，现在满 4 周了，建议带去复测一次确认已经产生保护力${extraSuffix}。`,
+      wechatType: '补打后复测提醒'.slice(0, 20),
+      wechatTime: `${trigger.step.titerRecheck.recheckAfter} 09:00:00`,
+      wechatNote: '补打满4周，建议复测确认'.slice(0, 20),
+    };
+  }
+
   if (trigger.step.titerFail) {
+    if (trigger.step.titerNonResponder) {
+      return {
+        title: `【${dogName}】两次抗体复测未达标，建议咨询医生`,
+        body: `${dogName}补打满 4 周复测后核心抗体依然不合格，建议带上两份报告请兽医评估后续防护方案${extraSuffix}。`,
+        wechatType: '抗体复测评估提醒'.slice(0, 20),
+        wechatTime: `${targetDate} 09:00:00`,
+        wechatNote: '建议带报告咨询主治兽医'.slice(0, 20),
+      };
+    }
     return {
       title: `【${dogName}】核心抗体检测不合格，记得安排补打`,
-      body: `${dogName}在 ${trigger.step.titerFail.testedAt} 的核心抗体检测结果为不合格，建议尽快补打一针核心疫苗${extraSuffix}。`,
+      body: `${dogName}在 ${trigger.step.titerFail.testedAt} 的核心抗体检测结果为不合格，建议尽快补打一针核心疫苗，并在满 4 周后复测${extraSuffix}。`,
       wechatType: '核心疫苗补打提醒'.slice(0, 20),
       wechatTime: `${targetDate} 09:00:00`,
-      wechatNote: '抗体不合格，建议尽快补打'.slice(0, 20),
+      wechatNote: '抗体不合格，补打后4周复测'.slice(0, 20),
     };
   }
 
@@ -660,6 +736,7 @@ export class VaccineReminderService {
           testedAt: toDateText(t.testedAt),
           targets: t.targets || [],
           result: t.result,
+          coreOutcome: (t as { coreOutcome?: string | null }).coreOutcome ?? null,
           nextReviewAt: t.nextReviewAt ? toDateText(t.nextReviewAt) : null,
         })),
         today: todayDate,
@@ -836,6 +913,7 @@ export class VaccineReminderService {
             testedAt: toDateText(t.testedAt),
             targets: t.targets || [],
             result: t.result,
+            coreOutcome: (t as { coreOutcome?: string | null }).coreOutcome ?? null,
             nextReviewAt: t.nextReviewAt ? toDateText(t.nextReviewAt) : null,
           })),
           today: todayDate,

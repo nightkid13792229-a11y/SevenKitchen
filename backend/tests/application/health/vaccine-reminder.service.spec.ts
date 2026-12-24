@@ -444,7 +444,7 @@ describe('VaccineReminderService（三次提醒节奏与触达闭环）', () => 
         new Date('2026-12-10T01:30:00.000Z'),
       );
       expect(summary.dogs[0].hasRecords).toBe(true);
-      expect(summary.dogs[0].bannerTitle).toContain('核心抗体该复查了');
+      expect(summary.dogs[0].bannerTitle).toContain('核心抗体可以复查了');
       expect(summary.dogs[0].bannerDetail).toContain('复查抗体');
       expect(summary.dogs[0].bannerDetail).not.toContain('带去补打');
     });

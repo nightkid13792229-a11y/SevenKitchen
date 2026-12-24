@@ -53,7 +53,7 @@ export class VaccinePlanService {
   async getPlan(customerId: string, dogId: string): Promise<VaccinePlanView> {
     const dog = await this.requireOwnedDog(customerId, dogId);
 
-    const [records, decisions, antibodyTests] = await Promise.all([
+    const [records, decisions, antibodyTests, recentMedicals] = await Promise.all([
       this.prisma.vaccineRecord.findMany({
         where: { dogId },
         orderBy: { vaccinationDate: 'desc' },
@@ -63,7 +63,56 @@ export class VaccinePlanService {
         where: { dogId },
         orderBy: { testedAt: 'desc' },
       }),
+      // 做法 B：仅读最近 30 天内在治 / 有未到期复诊 / 疗程内的看病记录，杜绝陈年旧病误报
+      this.prisma.medicalRecord?.findMany
+        ? this.prisma.medicalRecord.findMany({
+            where: {
+              dogId,
+              visitDate: { gte: new Date(Date.now() - 45 * DAY_MS) },
+            },
+            orderBy: { visitDate: 'desc' },
+            take: 10,
+          })
+        : Promise.resolve([]),
     ]);
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const thirtyDaysAgoMs = today.getTime() - 30 * DAY_MS;
+
+    const recentMedicalAlert = (() => {
+      for (const m of recentMedicals) {
+        const visitDateText = toDateText(m.visitDate);
+        const visitMs = m.visitDate.getTime();
+        const followUpDateText = m.followUpDate ? toDateText(m.followUpDate) : null;
+        const hasUpcomingFollowUp = Boolean(m.followUpDate && m.followUpDate.getTime() >= today.getTime());
+        const hasActiveMedication = (() => {
+          if (!Array.isArray(m.medicationItems)) return false;
+          return m.medicationItems.some((item: any) => {
+            if (!item || typeof item !== 'object') return false;
+            const days = Number(item.days || 0);
+            const start = parseDateText(item.startDate || visitDateText);
+            if (!start || days <= 0) return false;
+            const endMs = start.getTime() + days * DAY_MS;
+            return endMs >= today.getTime();
+          });
+        })();
+        const isRecentTreating =
+          String(m.status || '').toUpperCase() === 'TREATING' &&
+          visitMs >= thirtyDaysAgoMs;
+        if (isRecentTreating || hasActiveMedication || hasUpcomingFollowUp) {
+          return {
+            recordId: m.id,
+            date: visitDateText,
+            diagnosis: String(m.diagnosis || '近期就诊').trim(),
+            status: String(m.status || ''),
+            hasActiveMedication,
+            followUpDate: followUpDateText,
+          };
+        }
+      }
+      return null;
+    })();
 
     return buildPlanView({
       dogId,
@@ -75,8 +124,14 @@ export class VaccinePlanService {
         testedAt: toDateText(test.testedAt),
         targets: test.targets,
         result: test.result,
+        coreOutcome: (test as { coreOutcome?: string | null }).coreOutcome ?? null,
+        antigenDetails:
+          ((test as { antigenDetails?: Record<string, { result?: string; value?: string }> | null }).antigenDetails) ??
+          null,
         nextReviewAt: test.nextReviewAt ? toDateText(test.nextReviewAt) : null,
       })),
+      currentWeightKg: dog.currentWeightKg,
+      recentMedicalAlert,
     });
   }
 
@@ -120,6 +175,10 @@ export class VaccinePlanService {
       today: todayNow,
     }).find((item) => item.key === stepKey);
     let kind = step?.kind ?? null;
+    // P0-4：允许独立跳过「补打满 4 周复测」待办，回退到常规 3 年周期而不关停整个核心疫苗类别
+    if (stepKey === 'core-titer-recheck-4w') {
+      kind = 'core_titer_recheck' as typeof kind;
+    }
     if (!kind && (stepKey === 'core-titer-review' || stepKey === 'core-titer-fail-catchup')) {
       const planView = buildPlanView({
         dogId,
@@ -130,6 +189,7 @@ export class VaccinePlanService {
           testedAt: toDateText(test.testedAt),
           targets: test.targets,
           result: test.result,
+          coreOutcome: (test as { coreOutcome?: string | null }).coreOutcome ?? null,
           nextReviewAt: test.nextReviewAt ? toDateText(test.nextReviewAt) : null,
         })),
         today: todayNow,
@@ -194,7 +254,10 @@ export class VaccinePlanService {
       records: records.map((record) => this.toRecordLike(record)),
       today: new Date(),
     }).find((item) => item.key === stepKey);
-    const kind = step?.kind ?? kindOfStepKey(stepKey);
+    const kind =
+      stepKey === 'core-titer-recheck-4w'
+        ? 'core_titer_recheck'
+        : (step?.kind ?? kindOfStepKey(stepKey));
     if (!kind) {
       throw new BadRequestException('这一步不在当前免疫程序里');
     }
@@ -248,6 +311,9 @@ export class VaccinePlanService {
     components: string[];
     kinds: string[];
     productVerified: boolean;
+    reactionLevel?: string;
+    reactionTags?: string[];
+    notes?: string | null;
   }) {
     return {
       id: record.id,
@@ -259,6 +325,9 @@ export class VaccinePlanService {
       kinds: record.kinds,
       // 没核对过的（识别出来且我们有理由怀疑的）不算进计划
       productVerified: record.productVerified,
+      reactionLevel: record.reactionLevel || 'NONE',
+      reactionTags: Array.isArray(record.reactionTags) ? record.reactionTags : [],
+      notes: record.notes ?? null,
     };
   }
 

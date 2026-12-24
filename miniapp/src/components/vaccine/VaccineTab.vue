@@ -29,10 +29,15 @@
         :ignored-count="ignoredCount"
         :records-count="records.length + tests.length"
         :reminder-quota="reminderQuota"
+        :safety-alerts="safetyAlerts"
+        :dismissed-medical-id="dismissedMedicalId"
         @record="onRecordStep"
         @record-combo="onRecordCombo"
         @antibody="onAntibody"
         @ignore="onIgnore"
+        @skip-recheck="onSkipRecheck"
+        @dismiss-medical="onDismissMedical"
+        @go-checkup="onGoCheckup"
         @add-calendar="onAddCalendar"
         @subscribe="onSubscribeReminder"
         @backfill="onBackfillOrScan"
@@ -125,6 +130,8 @@
     <IgnoreSheet
       :visible="Boolean(ignoreStep)"
       :saving="saving"
+      :kind="ignoreStep?.kind || ''"
+      :age-weeks="planData?.ageWeeks || 0"
       @confirm="onIgnoreConfirm"
       @cancel="ignoreStep = null"
     />
@@ -157,6 +164,8 @@ import {
 import type {
   AntibodyTest,
   AntibodyTestPayload,
+  CoreAntibodyOutcome,
+  CoreAntigenDetails,
   VaccineCatalogResponse,
   VaccinePlanResponse,
   VaccineRecord,
@@ -182,6 +191,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   (event: 'records-changed'): void
+  (event: 'go-checkup'): void
 }>()
 
 const loading = ref(false)
@@ -213,6 +223,43 @@ const ignoredItems = computed(() => planData.value?.ignored?.items || [])
 const ignoredCount = computed(() => planData.value?.ignored?.count || 0)
 const pendingReviewCount = computed(() => planData.value?.pendingReview || 0)
 const planConflicts = computed(() => planData.value?.conflicts || [])
+const safetyAlerts = computed(() => planData.value?.safetyAlerts || null)
+const dismissedMedicalId = ref('')
+const dismissKey = (dogId: string) => `vk_dismiss_med_${dogId}`
+watch(
+  () => props.dogId,
+  (id) => {
+    try {
+      dismissedMedicalId.value = id ? String(uni.getStorageSync(dismissKey(id)) || '') : ''
+    } catch {
+      dismissedMedicalId.value = ''
+    }
+  },
+  { immediate: true },
+)
+function onDismissMedical(recordId: string) {
+  dismissedMedicalId.value = recordId
+  try {
+    if (props.dogId) uni.setStorageSync(dismissKey(props.dogId), recordId)
+  } catch { /* ignore storage errors */ }
+  uni.showToast({ title: '已标记为已康复，本次不再提醒', icon: 'none' })
+}
+function onGoCheckup() {
+  emit('go-checkup')
+}
+async function onSkipRecheck(step: VaccineStep) {
+  if (!props.dogId || !step?.key || saving.value) return
+  saving.value = true
+  try {
+    await vaccineApi.setDecision(props.dogId, step.key, { decision: 'SKIP', reason: 'STOPPED' })
+    uni.showToast({ title: '已暂不复测，将按常规 3 年周期走', icon: 'none' })
+    await refreshAfterWrite()
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '没设成功，再试一次', icon: 'none' })
+  } finally {
+    saving.value = false
+  }
+}
 const catalogProducts = computed(() => readCatalogProducts(catalog.value))
 const componentOptions = computed(() => readComponentOptions(catalog.value))
 const disambiguationPresets = computed(() => readDisambiguationPresets(catalog.value))
@@ -391,6 +438,8 @@ function onAntibodyScanned(payload: {
     testedAt: String(draft.testedAt || ''),
     target: targets[0] === 'RABIES' ? 'RABIES' : 'CORE',
     result: draft.result === 'PASS' || draft.result === 'FAIL' ? draft.result : 'UNKNOWN',
+    coreOutcome: (draft.coreOutcome as CoreAntibodyOutcome) || null,
+    antigenDetails: (draft.antigenDetails as CoreAntigenDetails) || null,
     value: String(draft.value || ''),
     unit: String(draft.unit || ''),
     attachments: Array.isArray(draft.attachments) ? draft.attachments.map(String) : [],
@@ -447,6 +496,8 @@ const antibodyPreset = ref<{
   testedAt: string
   target: 'CORE' | 'RABIES'
   result: 'PASS' | 'FAIL' | 'UNKNOWN'
+  coreOutcome?: CoreAntibodyOutcome | null
+  antigenDetails?: CoreAntigenDetails | null
   value: string
   unit: string
   attachments: string[]
@@ -475,6 +526,8 @@ function onAntibodyPreset(preset: {
   testedAt: string
   target: 'CORE' | 'RABIES'
   result: 'PASS' | 'FAIL' | 'UNKNOWN'
+  coreOutcome?: CoreAntibodyOutcome | null
+  antigenDetails?: CoreAntigenDetails | null
   value: string
   unit: string
   attachments: string[]
@@ -603,7 +656,25 @@ async function onSaveRecord(
     })
     await refreshAfterWrite()
     if (!options?.keepOpen) {
-      promptSubscribeIfNeeded('接种记录已记好')
+      const isTodayShot = !recordId && payload.vaccinationDate === todayDateText()
+      if (isTodayShot) {
+        const extra =
+          payload.reactionLevel === 'SEVERE'
+            ? '\n\n已记下过敏史，下次打针前和分享给医生时都会自动置顶提醒。'
+            : ''
+        uni.showModal({
+          title: '打完针注意 3 件事',
+          content:
+            '1. 刚打完建议在医院多待 15~30 分钟再走；\n' +
+            '2. 回家 1~2 天留意有没有肿脸、起包、一直吐；\n' +
+            '3. 一周内先别洗澡，别剧烈疯跑。' + extra,
+          showCancel: false,
+          confirmText: '知道了',
+          success: () => promptSubscribeIfNeeded('接种记录已记好'),
+        })
+      } else {
+        promptSubscribeIfNeeded('接种记录已记好')
+      }
     }
   } catch (error: any) {
     uni.showToast({ title: error?.message || '没保存成功，再试一次', icon: 'none' })

@@ -407,6 +407,16 @@ export function diffCalendarDays(dateA: string | null | undefined, dateB: string
  */
 export function stepCountdownText(step: VaccineStep | null | undefined, todayText: string): string {
   if (!step || !todayText) return ''
+  if (step.titerNonResponder) {
+    return '连续两次没达标 · 建议问医生'
+  }
+  if (step.titerRecheck) {
+    if (step.status === 'UPCOMING') {
+      const wait = diffCalendarDays(step.titerRecheck.recheckAfter, todayText)
+      return wait !== null && wait > 0 ? `满 4 周后复测 · 还有 ${wait} 天` : '满 4 周后再复测'
+    }
+    return '补打已满 4 周 · 建议复测确认'
+  }
   if (step.titerFail) {
     return '抗体检测不合格 · 建议尽快补打'
   }

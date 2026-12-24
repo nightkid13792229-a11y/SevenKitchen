@@ -46,6 +46,8 @@ export class PrismaVaccineRecordRepository implements VaccineRecordRepository {
         // 2026-10-09 安全默认值：字段清单漏一个，写库就静默丢掉 ✗
         // （这个仓储是**逐字段映射**的，不是整个 data 透传 —— 实测踩过一次）
         productVerified: data.productVerified,
+        reactionLevel: data.reactionLevel ?? 'NONE',
+        reactionTags: data.reactionTags ?? [],
       },
     });
     return this.mapToDomain(record);
@@ -68,6 +70,8 @@ export class PrismaVaccineRecordRepository implements VaccineRecordRepository {
         components: data.components,
         // 同上：逐字段映射，漏一个就静默丢掉
         productVerified: data.productVerified,
+        reactionLevel: data.reactionLevel,
+        reactionTags: data.reactionTags,
       },
     });
     return this.mapToDomain(record);
@@ -93,6 +97,10 @@ export class PrismaVaccineRecordRepository implements VaccineRecordRepository {
       components: record.components ?? [],
       // 2026-10-09 安全默认值：迁移前的行读到 undefined 也算 true ✓
       productVerified: (record as { productVerified?: boolean }).productVerified !== false,
+      reactionLevel: (record as { reactionLevel?: string }).reactionLevel || 'NONE',
+      reactionTags: Array.isArray((record as { reactionTags?: string[] }).reactionTags)
+        ? (record as { reactionTags?: string[] }).reactionTags
+        : [],
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     };

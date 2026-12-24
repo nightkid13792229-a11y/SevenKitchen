@@ -60,7 +60,7 @@
           <text
             v-if="entryAttachmentCount(entry) > 0"
             class="vk-records__attach"
-          >📎 {{ entryAttachmentCount(entry) }}张原件</text>
+          >{{ entryAttachmentCount(entry) }}张原件</text>
         </view>
       </view>
 
@@ -127,6 +127,13 @@
                 <text class="vk-detail__label">防护范围</text>
                 <text class="vk-detail__val">{{ detailRecordComponents }}</text>
               </view>
+              <view class="vk-detail__row">
+                <text class="vk-detail__label">打完反应</text>
+                <text
+                  class="vk-detail__val"
+                  :class="{ 'vk-detail__val--danger': detailEntry.record.reactionLevel === 'SEVERE' }"
+                >{{ detailReactionText }}</text>
+              </view>
               <view v-if="detailEntry.record.notes" class="vk-detail__row">
                 <text class="vk-detail__label">备注</text>
                 <text class="vk-detail__val">{{ detailEntry.record.notes }}</text>
@@ -138,13 +145,21 @@
                 <text class="vk-detail__label">报告结论</text>
                 <text class="vk-detail__val">{{ detailAntibodyResultText }}</text>
               </view>
+              <view v-if="detailAntigenSummary" class="vk-detail__row">
+                <text class="vk-detail__label">三项明细</text>
+                <text class="vk-detail__val">{{ detailAntigenSummary }}</text>
+              </view>
               <view v-if="detailAntibodyValue" class="vk-detail__row">
                 <text class="vk-detail__label">报告数值</text>
                 <text class="vk-detail__val">{{ detailAntibodyValue }}</text>
               </view>
-              <view v-if="detailEntry.test.nextReviewAt" class="vk-detail__row">
+              <view v-if="detailEntry.test.nextReviewAt && detailIsCoreTest" class="vk-detail__row">
                 <text class="vk-detail__label">建议复查</text>
                 <text class="vk-detail__val">{{ formatFullDate(detailEntry.test.nextReviewAt) }}</text>
+              </view>
+              <view v-else-if="!detailIsCoreTest" class="vk-detail__row">
+                <text class="vk-detail__label">用途说明</text>
+                <text class="vk-detail__val">仅作留档（出国/出行用，不设 1 年复查）</text>
               </view>
             </template>
           </view>
@@ -316,10 +331,50 @@ const detailRecordComponents = computed(() => {
 
 const detailAntibodyResultText = computed(() => {
   if (!detailEntry.value || detailEntry.value.type !== 'test') return ''
-  const res = detailEntry.value.test.result
+  const test = detailEntry.value.test
+  if (test.coreOutcome === 'ALL_PASS') return '三项都测了，全部合格'
+  if (test.coreOutcome === 'ANY_FAIL') return '有任意一项不合格'
+  if (test.coreOutcome === 'PARTIAL_OR_UNKNOWN') return '只测了一两项 / 没写结论（不替代核心）'
+  const res = test.result
   if (res === 'PASS') return '合格（照报告记录）'
   if (res === 'FAIL') return '不合格（照报告记录）'
   return '未判读（请以兽医判读为准）'
+})
+
+const detailIsCoreTest = computed(
+  () =>
+    detailEntry.value?.type === 'test' &&
+    Array.isArray(detailEntry.value.test.targets) &&
+    detailEntry.value.test.targets.includes('CORE'),
+)
+
+const detailReactionText = computed(() => {
+  if (!detailEntry.value || detailEntry.value.type !== 'record') return '没异常'
+  const level = detailEntry.value.record.reactionLevel || 'NONE'
+  if (level === 'SEVERE') {
+    const tags = detailEntry.value.record.reactionTags || []
+    return tags.length > 0 ? `过敏/严重反应（${tags.join('、')}）` : '过敏/严重反应'
+  }
+  if (level === 'MILD') return '有点蔫/微肿'
+  return '没异常'
+})
+
+const detailAntigenSummary = computed(() => {
+  if (!detailEntry.value || detailEntry.value.type !== 'test') return ''
+  const d = detailEntry.value.test.antigenDetails
+  if (!d || typeof d !== 'object') return ''
+  const parts: string[] = []
+  for (const [key, label] of [
+    ['cdv', '犬瘟'],
+    ['cpv', '细小'],
+    ['cav', '腺病毒'],
+  ] as const) {
+    const item = d[key]
+    if (!item || (!item.value && !item.result)) continue
+    const res = item.result === 'PASS' ? '合格' : item.result === 'FAIL' ? '不合格' : ''
+    parts.push(`${label}${res ? ` ${res}` : ''}${item.value ? ` ${item.value}` : ''}`)
+  }
+  return parts.join(' · ')
 })
 
 const detailAntibodyValue = computed(() => {
@@ -403,10 +458,16 @@ function entryTitle(entry: VaccineTimelineEntry): string {
 
 function entryBadge(entry: VaccineTimelineEntry): { label: string; tone: string } {
   if (entry.type === 'test') {
+    if (entry.test.coreOutcome === 'PARTIAL_OR_UNKNOWN') {
+      return { label: '不替代核心', tone: 'amber' }
+    }
     const res = antibodyResultBadge(entry.test.result)
     if (res.tone === 'pass') return { label: res.label, tone: 'green' }
     if (res.tone === 'fail') return { label: res.label, tone: 'red' }
     return { label: res.label, tone: 'amber' }
+  }
+  if (entry.record.reactionLevel === 'SEVERE') {
+    return { label: '打完曾过敏', tone: 'red' }
   }
   const tag = recordShortTag(entry.record)
   if (!tag) return { label: '', tone: 'green' }
@@ -800,6 +861,11 @@ function onVerifyFromDetail() {
   font-size: $vk-font-body;
   color: $vk-text;
   line-height: 1.45;
+}
+
+.vk-detail__val--danger {
+  color: $vk-danger;
+  font-weight: 700;
 }
 
 .vk-detail__photos {

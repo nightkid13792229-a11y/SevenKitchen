@@ -2,6 +2,7 @@ import {
   IsArray,
   IsDateString,
   IsIn,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -48,6 +49,16 @@ export class CreateAntibodyTestDto {
   @IsOptional()
   @IsString()
   unit?: string;
+
+  /** 核心三项判定（2026-12-25）：ALL_PASS / ANY_FAIL / PARTIAL_OR_UNKNOWN */
+  @IsOptional()
+  @IsIn(['ALL_PASS', 'ANY_FAIL', 'PARTIAL_OR_UNKNOWN'])
+  coreOutcome?: 'ALL_PASS' | 'ANY_FAIL' | 'PARTIAL_OR_UNKNOWN';
+
+  /** 核心三项分项明细：{ cdv?: { result?, value? }, cpv?: {...}, cav?: {...} } */
+  @IsOptional()
+  @IsObject()
+  antigenDetails?: Record<string, { result?: string; value?: string }>;
 
   /**
    * ⚠️ 已废弃（2026-10-30 · 四块地基 #1）：复查日由系统按

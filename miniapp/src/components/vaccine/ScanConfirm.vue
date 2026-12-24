@@ -41,7 +41,7 @@
                     mode="aspectFill"
                   />
                   <view v-else class="vk-scan__photo vk-scan__photo--doc">
-                    <text class="vk-scan__photo-doc-icon">📄</text>
+                    <text class="vk-scan__photo-doc-icon">文件</text>
                   </view>
                   <text
                     class="vk-scan__photo-badge"
@@ -49,7 +49,7 @@
                       'vk-scan__photo-badge--ok': page.status === 'ok',
                       'vk-scan__photo-badge--fail': page.status === 'empty' || page.status === 'error',
                     }"
-                  >{{ page.status === 'ok' ? '✓' : page.status === 'empty' ? '✗' : '！' }}</text>
+                  >{{ page.status === 'ok' ? '好' : page.status === 'empty' ? '空' : '!' }}</text>
                 </view>
                 <text class="vk-scan__photo-status">
                   {{ page.status === 'ok' ? (page.label || `第${page.index}页`) : page.status === 'empty' ? '没读到字' : '识别失败' }}
@@ -96,7 +96,7 @@
             class="vk-scan__compact"
             @tap="toggleRowExpand(row.key)"
           >
-            <text class="vk-scan__ok-badge">✓ 已识别</text>
+            <text class="vk-scan__ok-badge">已识别</text>
             <text class="vk-scan__compact-name">{{ row.name }}</text>
             <text class="vk-scan__compact-date">{{ formatFullDate(row.date) }}</text>
             <text class="vk-scan__compact-edit">修改 ›</text>

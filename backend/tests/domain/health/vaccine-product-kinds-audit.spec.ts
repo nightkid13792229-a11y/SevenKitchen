@@ -169,9 +169,9 @@ describe('分类推导 · 与改造前手写值逐一等价（2026-10-06）', ()
     '狂犬病灭活疫苗（Flury LEP株）': ['rabies'],
     科旺福: ['core'],
     宠安士佳: ['core'],
-    犬特威: ['core_early'],
-    汪幼保: ['core_early'],
-    金倍安: ['core_early'],
+    犬特威: ['other'],
+    汪幼保: ['other'],
+    金倍安: ['other'],
     汪倍护: ['rabies'],
   };
 

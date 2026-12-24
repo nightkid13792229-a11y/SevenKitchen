@@ -30,6 +30,7 @@ import {
   inferSingleAntigenComponents,
   kindsOfComponents,
   normalizeVaccineComponent,
+  resolveCombinedComponentsFromText,
   type VaccineComponent,
 } from '../../domain/health/vaccine/products';
 import {
@@ -570,6 +571,11 @@ export class HealthService {
       // 小程序显式传 false —— 在顾客点「我已对照本子核对」之前不算进计划 ✓
       productVerified:
         (dto as { productVerified?: boolean }).productVerified ?? true,
+      reactionLevel: dto.reactionLevel ?? 'NONE',
+      reactionTags:
+        dto.reactionLevel === 'SEVERE'
+          ? Array.from(new Set((dto.reactionTags ?? []).map((t) => String(t).trim()).filter(Boolean)))
+          : [],
     });
 
     return this.mapVaccineRecordToDto(record);
@@ -646,6 +652,13 @@ export class HealthService {
         (dto as { productVerified?: boolean }).productVerified === undefined
           ? undefined
           : (dto as { productVerified?: boolean }).productVerified,
+      reactionLevel: dto.reactionLevel,
+      reactionTags:
+        dto.reactionLevel === 'NONE' || dto.reactionLevel === 'MILD'
+          ? []
+          : dto.reactionTags === undefined
+            ? undefined
+            : Array.from(new Set(dto.reactionTags.map((t) => String(t).trim()).filter(Boolean))),
       // 病种/类别：顾客手动改过就以他为准（闭集校验在 resolve* 里）。
       // 不传 = 别动它，不重判 —— 免得改个备注把人家自己选的冲掉。
       // 传了病种就由它重新推导类别（两处必须一起更新，否则会打架）。
@@ -729,7 +742,15 @@ export class HealthService {
   private computeAntibodyNextReviewAt(
     result: string,
     testedAt: string,
+    targets: string[] = ['CORE'],
+    coreOutcome?: string | null,
   ): Date | null {
+    // P1-2：狂犬抗体只作留档（出行/出国用），绝不计算“1 年后复查”
+    if (!Array.isArray(targets) || !targets.includes('CORE')) return null;
+    // P0-1：核心三项没测全或结论不明时，不生成复查日
+    if (coreOutcome === 'PARTIAL_OR_UNKNOWN' || coreOutcome === 'ANY_FAIL') {
+      return null;
+    }
     const normalized = String(result || '').trim().toUpperCase();
     if (normalized !== 'PASS') return null;
     const base = new Date(testedAt);
@@ -746,16 +767,30 @@ export class HealthService {
     await this.verifyDogOwnership(dto.dogId, customerId);
     this.assertDateNotFuture(dto.testedAt, '检测日期不能晚于今天');
 
-    const result = String(dto.result || 'UNKNOWN').trim().toUpperCase();
+    const targets = this.resolveAntibodyTargets(dto.targets);
+    const isCore = targets.includes('CORE');
+    const coreOutcome = isCore ? (dto.coreOutcome ?? null) : null;
+    let result = String(dto.result || 'UNKNOWN').trim().toUpperCase();
+    if (coreOutcome === 'ALL_PASS') result = 'PASS';
+    else if (coreOutcome === 'ANY_FAIL') result = 'FAIL';
+    else if (coreOutcome === 'PARTIAL_OR_UNKNOWN') result = 'UNKNOWN';
+
     const record = await this.prisma.antibodyTestRecord.create({
       data: {
         dogId: dto.dogId,
         testedAt: new Date(dto.testedAt),
-        targets: this.resolveAntibodyTargets(dto.targets),
+        targets,
         result: result as 'PASS' | 'FAIL' | 'UNKNOWN',
+        coreOutcome,
+        antigenDetails: dto.antigenDetails ?? undefined,
         value: dto.value ?? null,
         unit: dto.unit ?? null,
-        nextReviewAt: this.computeAntibodyNextReviewAt(result, dto.testedAt),
+        nextReviewAt: this.computeAntibodyNextReviewAt(
+          result,
+          dto.testedAt,
+          targets,
+          coreOutcome,
+        ),
         notes: dto.notes ?? null,
         attachments: dto.attachments ?? [],
       },
@@ -815,21 +850,52 @@ export class HealthService {
     const testedAtText =
       dto.testedAt ??
       `${record.testedAt.getFullYear()}-${String(record.testedAt.getMonth() + 1).padStart(2, '0')}-${String(record.testedAt.getDate()).padStart(2, '0')}`;
-    const result = String(dto.result ?? record.result).trim().toUpperCase();
+    const targets =
+      dto.targets === undefined
+        ? record.targets ?? []
+        : this.resolveAntibodyTargets(dto.targets);
+    const isCore = targets.includes('CORE');
+    const nextCoreOutcome =
+      dto.coreOutcome !== undefined
+        ? isCore
+          ? dto.coreOutcome
+          : null
+        : isCore
+          ? (record as { coreOutcome?: string | null }).coreOutcome ?? null
+          : null;
+    let result = String(dto.result ?? record.result).trim().toUpperCase();
+    if (dto.coreOutcome === 'ALL_PASS') result = 'PASS';
+    else if (dto.coreOutcome === 'ANY_FAIL') result = 'FAIL';
+    else if (dto.coreOutcome === 'PARTIAL_OR_UNKNOWN') result = 'UNKNOWN';
+
     const nextReviewAt =
-      dto.result !== undefined || dto.testedAt !== undefined
-        ? this.computeAntibodyNextReviewAt(result, testedAtText)
+      dto.result !== undefined ||
+      dto.testedAt !== undefined ||
+      dto.targets !== undefined ||
+      dto.coreOutcome !== undefined
+        ? this.computeAntibodyNextReviewAt(
+            result,
+            testedAtText,
+            targets,
+            nextCoreOutcome,
+          )
         : undefined;
 
     const updated = await this.prisma.antibodyTestRecord.update({
       where: { id },
       data: {
         testedAt: dto.testedAt ? new Date(dto.testedAt) : undefined,
-        targets:
-          dto.targets === undefined
+        targets: dto.targets === undefined ? undefined : targets,
+        result:
+          dto.result === undefined && dto.coreOutcome === undefined
             ? undefined
-            : this.resolveAntibodyTargets(dto.targets),
-        result: dto.result === undefined ? undefined : (result as 'PASS' | 'FAIL' | 'UNKNOWN'),
+            : (result as 'PASS' | 'FAIL' | 'UNKNOWN'),
+        coreOutcome:
+          dto.coreOutcome === undefined && dto.targets === undefined
+            ? undefined
+            : nextCoreOutcome,
+        antigenDetails:
+          dto.antigenDetails === undefined ? undefined : dto.antigenDetails,
         value: dto.value === undefined ? undefined : (dto.value ?? null),
         unit: dto.unit === undefined ? undefined : (dto.unit ?? null),
         nextReviewAt,
@@ -864,18 +930,22 @@ export class HealthService {
     result: string;
     value: string | null;
     unit: string | null;
+    coreOutcome?: string | null;
+    antigenDetails?: unknown;
     nextReviewAt: Date | null;
     notes: string | null;
     attachments: string[];
     createdAt: Date;
     updatedAt: Date;
   }): AntibodyTestResponseDto {
+    const targets = record.targets ?? [];
+    const coreOutcome = record.coreOutcome ?? null;
     return plainToInstance(AntibodyTestResponseDto, {
       id: record.id,
       dogId: record.dogId,
       testedAt: record.testedAt,
-      targets: record.targets ?? [],
-      targetLabels: (record.targets ?? []).map(
+      targets,
+      targetLabels: targets.map(
         (target) => HealthService.ANTIBODY_TARGET_LABELS[target] || target,
       ),
       result: record.result,
@@ -883,15 +953,17 @@ export class HealthService {
         HealthService.ANTIBODY_RESULT_LABELS[record.result] || record.result,
       value: record.value,
       unit: record.unit,
+      coreOutcome,
+      antigenDetails: (record.antigenDetails as Record<string, { result?: string; value?: string }> | null) ?? null,
       /*
-       * 2026-10-30（#1）：复查日**不再读 record.nextReviewAt**。
-       * 老记录里可能存着当年按 3 年算的日期；读它就会出现
-       * “记录区 2029 / 计划区 2027” 两个日期。这里按同一个常量重算，
-       * 记录区与计划区永远同一个值。字段保留只为审计，不再展示。
+       * 2026-10-30（#1）+ 2026-12-25（P1-2）：复查日只对 CORE + 合格（非 PARTIAL_OR_UNKNOWN）计算，
+       * 狂犬抗体绝不显示“建议 1 年后复查”。
        */
       nextReviewAt: this.computeAntibodyNextReviewAt(
         record.result,
         this.toDayText(record.testedAt),
+        targets,
+        coreOutcome,
       ),
       notes: record.notes,
       attachments: record.attachments ?? [],
@@ -1668,6 +1740,11 @@ export class HealthService {
       return Array.from(new Set(given));
     }
 
+    const combined = resolveCombinedComponentsFromText(vaccineName);
+    if (combined.length > 0) {
+      return combined;
+    }
+
     const product = findProductByText(vaccineName);
     if (product) {
       return [...product.components];
@@ -1814,6 +1891,8 @@ export class HealthService {
       // **不是 false 就算 true**（与 prisma-health.repository.ts 同一口径），
       // 别写成 Boolean(...)：那会把 undefined 变成 false，老记录全成"待核对"。
       productVerified: record.productVerified !== false,
+      reactionLevel: record.reactionLevel || 'NONE',
+      reactionTags: Array.isArray(record.reactionTags) ? record.reactionTags : [],
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     });

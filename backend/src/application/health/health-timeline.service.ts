@@ -6,6 +6,12 @@ import {
   type StructuredLabItem,
 } from '../../domain/health/structured-lab';
 import { isCustomOrderPlaceholderMedicalRecord } from './health.service';
+import {
+  VACCINE_COMPONENT_LABELS,
+  classifyRecordKinds,
+  normalizeVaccineComponent,
+  type VaccineComponent,
+} from '../../domain/health/vaccine/products';
 
 /**
  * 健康时间线与就诊前摘要（2026-10-01，第二期）。
@@ -145,17 +151,51 @@ export interface HealthVisitSummaryResponse {
     attachmentOnly?: boolean
   }[]
   vaccines: {
-    latest: { id: string; name: string; date: string }[]
+    latest: {
+      id: string;
+      name: string;
+      date: string;
+      components?: string[];
+      componentLabels?: string[];
+      kinds?: string[];
+      notes?: string;
+      reactionLevel?: string;
+      reactionTags?: string[];
+      productVerified?: boolean;
+    }[];
+    /** 既往严重过敏史（置顶红色警示给医生看，P1-1） */
+    allergyAlerts?: {
+      id: string;
+      date: string;
+      vaccineName: string;
+      reactionTags: string[];
+      notes: string;
+    }[];
+    /** 按类别汇总最新有效记录，永不被截断（P1-1） */
+    latestByCategory?: {
+      core?: { id: string; name: string; date: string; componentLabels: string[] } | null;
+      rabies?: { id: string; name: string; date: string } | null;
+      lepto?: { id: string; name: string; date: string } | null;
+      coreTiter?: {
+        id: string;
+        date: string;
+        resultLabel: string;
+        coreOutcome?: string | null;
+        antigenDetails?: Record<string, { result?: string; value?: string }> | null;
+      } | null;
+    };
     /** 近期抗体检测记录（2026-12-10 同步纳入摘要与时间线） */
     antibodyTests?: {
-      id: string
-      date: string
-      targetsLabel: string
-      resultLabel: string
-      valueText: string
-    }[]
+      id: string;
+      date: string;
+      targetsLabel: string;
+      resultLabel: string;
+      valueText: string;
+      coreOutcome?: string | null;
+      antigenDetails?: Record<string, { result?: string; value?: string }> | null;
+    }[];
     /** 已逾期或 60 天内到期 */
-    upcoming: { id: string; name: string; nextDueDate: string; overdue: boolean }[]
+    upcoming: { id: string; name: string; nextDueDate: string; overdue: boolean }[];
   }
   weight: {
     current: number
@@ -530,25 +570,88 @@ export class HealthTimelineService {
           attachmentOnly,
         }
       }),
-      vaccines: {
-        latest: vaccines.slice(0, SUMMARY_RECENT_LIMIT).map((record) => ({
-          id: record.id,
-          name: record.vaccineName,
-          date: toDateText(record.vaccinationDate),
-        })),
-        antibodyTests: antibodyTests.slice(0, SUMMARY_RECENT_LIMIT).map((record: any) => ({
-          id: record.id,
-          date: toDateText(record.testedAt),
-          targetsLabel: formatAntibodyTargetsLabel(record.targets),
-          resultLabel: formatAntibodyResultLabel(record.result),
-          valueText: record.value
-            ? `${record.value}${record.unit ? ` ${record.unit}` : ''}`
-            : '',
-        })),
-        // 「即将到期」整块撤掉：它原来是按人工填的到期日算的，
-        // 现在这个字段不用了；疫苗的"下一次"只由免疫计划回答。
-        upcoming: [],
-      },
+      vaccines: (() => {
+        const mappedVaccines = vaccines.map((record: any) => {
+          const kinds = classifyRecordKinds(record);
+          const comps = Array.isArray(record.components)
+            ? record.components
+                .map((c: unknown) => normalizeVaccineComponent(c))
+                .filter((c: VaccineComponent | null): c is VaccineComponent => c !== null)
+            : [];
+          return {
+            id: record.id,
+            name: record.vaccineName,
+            date: toDateText(record.vaccinationDate),
+            kinds,
+            components: comps,
+            componentLabels: comps.map((c: VaccineComponent) => VACCINE_COMPONENT_LABELS[c] || c),
+            notes: record.notes || '',
+            reactionLevel: record.reactionLevel || 'NONE',
+            reactionTags: Array.isArray(record.reactionTags) ? record.reactionTags : [],
+            productVerified: record.productVerified !== false,
+          };
+        });
+        const verified = mappedVaccines.filter((v) => v.productVerified);
+        const allergyAlerts = mappedVaccines
+          .filter((v) => v.reactionLevel === 'SEVERE')
+          .map((v) => ({
+            id: v.id,
+            date: v.date,
+            vaccineName: v.name,
+            reactionTags: v.reactionTags,
+            notes: v.notes,
+          }));
+        const latestCore = verified.find((v) => v.kinds.includes('core')) ?? null;
+        const latestRabies = verified.find((v) => v.kinds.includes('rabies')) ?? null;
+        const latestLepto = verified.find((v) => v.kinds.includes('lepto')) ?? null;
+        const latestCoreTiterRaw =
+          antibodyTests.find(
+            (t: any) => Array.isArray(t.targets) && t.targets.includes('CORE'),
+          ) ?? null;
+
+        return {
+          // 医生摘要展示最多 20 条（避免 3 年一次的核心疫苗被每年狂犬+钩端挤丢）
+          latest: mappedVaccines.slice(0, 20),
+          allergyAlerts,
+          latestByCategory: {
+            core: latestCore
+              ? {
+                  id: latestCore.id,
+                  name: latestCore.name,
+                  date: latestCore.date,
+                  componentLabels: latestCore.componentLabels,
+                }
+              : null,
+            rabies: latestRabies
+              ? { id: latestRabies.id, name: latestRabies.name, date: latestRabies.date }
+              : null,
+            lepto: latestLepto
+              ? { id: latestLepto.id, name: latestLepto.name, date: latestLepto.date }
+              : null,
+            coreTiter: latestCoreTiterRaw
+              ? {
+                  id: latestCoreTiterRaw.id,
+                  date: toDateText(latestCoreTiterRaw.testedAt),
+                  resultLabel: formatAntibodyResultLabel(latestCoreTiterRaw.result),
+                  coreOutcome: (latestCoreTiterRaw as any).coreOutcome ?? null,
+                  antigenDetails: (latestCoreTiterRaw as any).antigenDetails ?? null,
+                }
+              : null,
+          },
+          antibodyTests: antibodyTests.slice(0, 15).map((record: any) => ({
+            id: record.id,
+            date: toDateText(record.testedAt),
+            targetsLabel: formatAntibodyTargetsLabel(record.targets),
+            resultLabel: formatAntibodyResultLabel(record.result),
+            valueText: record.value
+              ? `${record.value}${record.unit ? ` ${record.unit}` : ''}`
+              : '',
+            coreOutcome: record.coreOutcome ?? null,
+            antigenDetails: record.antigenDetails ?? null,
+          })),
+          upcoming: [],
+        };
+      })(),
       weight: {
         current: dog.currentWeightKg,
         records: weightRecords.slice(0, SUMMARY_RECENT_LIMIT),

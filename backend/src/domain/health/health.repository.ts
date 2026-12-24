@@ -27,6 +27,10 @@ export interface VaccineRecord {
    * 错算成"打了"会让狗真的漏打 ✗✗。
    */
   productVerified: boolean;
+  /** 接种后反应等级（2026-12-25 新增）：NONE / MILD / SEVERE */
+  reactionLevel?: string;
+  /** 过敏/不良反应标签（如 肿脸、全身起包、一直呕吐、喘气急/站不稳） */
+  reactionTags?: string[];
   createdAt: Date;
   updatedAt: Date;
 }

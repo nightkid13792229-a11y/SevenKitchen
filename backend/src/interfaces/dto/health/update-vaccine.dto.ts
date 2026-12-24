@@ -1,4 +1,4 @@
-import { IsArray, IsBoolean, IsDateString, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
 
 export class UpdateVaccineDto {
   @IsOptional()
@@ -47,4 +47,15 @@ export class UpdateVaccineDto {
   @IsOptional()
   @IsBoolean()
   productVerified?: boolean;
+
+  /** 接种后反应等级（2026-12-25 新增）：NONE / MILD / SEVERE */
+  @IsOptional()
+  @IsIn(['NONE', 'MILD', 'SEVERE'])
+  reactionLevel?: 'NONE' | 'MILD' | 'SEVERE';
+
+  /** 过敏/不良反应表现标签 */
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  reactionTags?: string[];
 }

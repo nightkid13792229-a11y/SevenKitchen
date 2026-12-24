@@ -86,7 +86,7 @@ describe('B4 · V5 钩端重启 / V10 太早记录', () => {
       (item) => item.recordId === 'r1',
     );
     expect(coreConflict?.reason).toContain('6 周');
-    expect(coreConflict?.suggestion).toContain('未把它计入核心首免');
+    expect(coreConflict?.suggestion).toContain('不计入首免针次');
 
     const rabiesConflict = view.conflicts.find(
       (item) => item.recordId === 'r2',
@@ -103,7 +103,7 @@ describe('B4 · V5 钩端重启 / V10 太早记录', () => {
     );
   });
 
-  it('V10：4 周龄那一针不报“早于建议起始周龄”（正规 4 周产品）', () => {
+  it('V10+P1-5：卫佳伍打在满 4 周龄当天也会提示早于 6 周', () => {
     const view = buildPlanView({
       dogId: 'dog-1',
       birthday: '2026-08-01',
@@ -116,6 +116,6 @@ describe('B4 · V5 钩端重启 / V10 太早记录', () => {
       ],
       today: new Date('2026-10-28T00:00:00'),
     });
-    expect(view.conflicts.some((item) => item.recordId === 'r1')).toBe(false);
+    expect(view.conflicts.some((item) => item.recordId === 'r1')).toBe(true);
   });
 });

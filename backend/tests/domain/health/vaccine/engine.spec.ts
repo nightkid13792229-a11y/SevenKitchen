@@ -312,7 +312,7 @@ describe('引擎 · 抗体检测（需求 R9 / 技术方案 1.2）', () => {
     expect(coreStep!.status).toBe('DONE');
     expect(coreStep!.label).toBe('评估');
     expect(coreStep!.windowStart).toBe(toDateText(addYears(TODAY, 1)));
-    expect(coreStep!.basis).toContain('抗体检测');
+    expect(coreStep!.basis).toContain('核心三项都合格');
     // 狂犬与钩端不受影响
     expect(view.plan.find((step) => step.kind === 'rabies')!.status).not.toBe(
       'DONE',
@@ -398,11 +398,11 @@ describe('引擎 · 冲突提示（需求 R13 / R15 / 冲突 A7）', () => {
     expect(conflict?.suggestion).toContain('兽医');
   });
 
-  it('正好 4 周龄那一针不报"过早"（指南里的正规产品就从 4 周起）', () => {
+  it('正好 4 周龄那一针卫佳伍也会提示早于 6 周（P1-5 修复）', () => {
     const birthday = dog(20);
     const early = record('r1', '卫佳伍', addWeeks(birthday, 4));
     const view = build(birthday, [early]);
-    expect(view.conflicts.some((item) => item.recordId === 'r1')).toBe(false);
+    expect(view.conflicts.some((item) => item.recordId === 'r1')).toBe(true);
   });
 
   it('接种日早于生日 → 说"比生日还早"（多半是年份写错）', () => {
@@ -413,19 +413,22 @@ describe('引擎 · 冲突提示（需求 R13 / R15 / 冲突 A7）', () => {
     expect(conflict?.reason).toContain('比狗狗生日还早');
   });
 
-  it('狂犬两针间隔不足一年 → 提示（11 个月也要报）', () => {
+  it('狂犬两针间隔不足 300 天 → 提示；提前 15 天（350天）不误报（P1-5 修复）', () => {
     const birthday = dog(160);
     const first = record('r1', '狂犬疫苗', addWeeks(TODAY, -59));
-    const second = record('r2', '狂犬疫苗', addWeeks(TODAY, -11));
-    const view = build(birthday, [first, second]);
+    const tooClose = record('r2', '狂犬疫苗', addWeeks(TODAY, -20)); // ~273天
+    const normalEarly = record('r3', '狂犬疫苗', addWeeks(TODAY, -9)); // ~350天
+    const view = build(birthday, [first, tooClose]);
     const conflict = view.conflicts.find((item) => item.recordId === 'r2');
-    expect(conflict?.reason).toContain('短于一年');
+    expect(conflict?.reason).toContain('不足 10 个月');
+    const viewOk = build(birthday, [first, normalEarly]);
+    expect(viewOk.conflicts.some((item) => item.recordId === 'r3')).toBe(false);
   });
 
   it('冲突的 kind 按记录自己的归类填（不再硬编码）', () => {
     const birthday = dog(160);
     const first = record('r1', '狂犬疫苗', addWeeks(TODAY, -59));
-    const second = record('r2', '狂犬疫苗', addWeeks(TODAY, -11));
+    const second = record('r2', '狂犬疫苗', addWeeks(TODAY, -20));
     const view = build(birthday, [first, second]);
     expect(view.conflicts.find((item) => item.recordId === 'r2')?.kind).toBe(
       'rabies',
@@ -664,7 +667,7 @@ describe('引擎 · 抗体检测替代那一针（原型 F）', () => {
     const covered = view.plan.find((step) => step.key.includes('core'));
     expect(covered).toBeDefined();
     // ⚠️ 这条最容易漏：换了 basis 忘了换 hint，界面上就会继续写"幼犬从 6~8 周开始…"
-    expect(covered!.hint).toContain('抗体检测合格');
+    expect(covered!.hint).toContain('三项抗体都合格');
     expect(covered!.hint).not.toContain('6~8 周');
     expect(covered!.titer).toBeDefined();
     expect(covered!.titer!.testedAt).toBe('2026-10-15');

@@ -221,7 +221,7 @@ describe('原型 F · 录了抗体检测之后（同一只 3 岁的狗）', () =
     expect(core!.label).toBe('评估');
     expect(core!.status).toBe('DONE');
     expect(core!.windowStart).toBe('2027-10-15');
-    expect(core!.basis).toContain('抗体检测');
+    expect(core!.basis).toContain('核心三项都合格');
   });
 
   it('狂犬与钩端不受影响；节奏那句话改成"核心疫苗每年复查抗体"', () => {

@@ -1042,6 +1042,70 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       expect(built.snapshot['ing-flax-oil'].actual_g).toBeCloseTo(100, 1);
     });
 
+    it('accumulates duplicate ingredient_id rows instead of overwriting in StaffProductionService.buildIngredientsUsageSnapshot', async () => {
+      const mockInventoryService: any = {
+        getDeductionMetaMap: jest.fn().mockResolvedValue(
+          new Map([
+            [
+              'ing-chicken',
+              {
+                baseUnit: 'G',
+                densityGPerMl: null,
+                consumptionFactor: 1.1,
+              },
+            ],
+          ]),
+        ),
+        getConsumptionFactorMap: jest.fn().mockResolvedValue(new Map()),
+      };
+      const mockGlobalConfigService: any = {
+        getGlobalConfig: jest.fn(async () => ({
+          supplementLossRate: 0.05,
+        })),
+      };
+      const kitchenService = new StaffProductionService(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        mockInventoryService,
+        mockGlobalConfigService,
+      );
+
+      // 同一种鸡胸肉因不同切配工艺分两行（40% + 20% = 60%），应累加为 600g × 1.1 = 660g
+      const unit: any = {
+        id: 'unit-dup-1',
+        totalProductionG: 1000,
+        recipeSnapshot: {
+          production_loss_rate: 1.0,
+          items: [
+            {
+              ingredient_id: 'ing-chicken',
+              name: '鸡胸肉（切丁）',
+              ingredient_type: 'FOOD',
+              ratio: 40,
+            },
+            {
+              ingredient_id: 'ing-chicken',
+              name: '鸡胸肉（打泥）',
+              ingredient_type: 'FOOD',
+              ratio: 20,
+            },
+          ],
+        },
+      };
+
+      const built = await (kitchenService as any).buildIngredientsUsageSnapshot(
+        unit,
+      );
+      expect(built.snapshot['ing-chicken'].required_g).toBeCloseTo(600, 3);
+      expect(built.snapshot['ing-chicken'].actual_g).toBeCloseTo(660, 3);
+      expect(built.snapshot['ing-chicken'].consumption_factor).toBe(1.1);
+    });
+
     it('aligns uncalibrated FOOD deduction factor with Option A (1 / edible_yield_rate) via getDeductionMetaMap', async () => {
       const prisma: any = {
         ingredient: {

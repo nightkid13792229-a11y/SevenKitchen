@@ -10573,23 +10573,23 @@ export class RecipeDesignerService {
     }
 
     /**
-     * 模板复制出来的草稿 `energyDensityKcalPerKg` 初始为 null；编辑器里的评估
-     * 是异步回写的，保存队列又可能改 contentRevision，导致回写被跳过。
-     * 加入待提交是服务端动作，不能相信这个可能为空的缓存值：
-     * 缺失时用当前评估结果补上，并写回草稿。
+     * 模板复制或口径升级前的草稿，`energyDensityKcalPerKg` / `totalWeightG` 可能为空或停留在旧缓存值；
+     * 加入待提交是服务端权威动作，一律用当前最新评估结果刷新并回写草稿，避免私密食谱主表与营养报告口径打架。
      */
-    let publishableDraft = draft;
-    if (!(Number(draft.energyDensityKcalPerKg) > 0)) {
-      const energyDensityKcalPerKg = assessment.energyDensityKcalPerKg;
-      if (!(Number(energyDensityKcalPerKg) > 0)) {
-        throw new BadRequestException('缺少能量数据，暂时无法进入下一步');
-      }
-      const totalWeightG = assessment.totalWeightG;
-      publishableDraft = {
-        ...draft,
-        energyDensityKcalPerKg,
-        totalWeightG,
-      };
+    const energyDensityKcalPerKg = assessment.energyDensityKcalPerKg;
+    if (!(Number(energyDensityKcalPerKg) > 0)) {
+      throw new BadRequestException('缺少能量数据，暂时无法进入下一步');
+    }
+    const totalWeightG = assessment.totalWeightG;
+    const publishableDraft: DesignRecipeWithItems = {
+      ...draft,
+      energyDensityKcalPerKg,
+      totalWeightG,
+    };
+    if (
+      draft.energyDensityKcalPerKg !== energyDensityKcalPerKg ||
+      draft.totalWeightG !== totalWeightG
+    ) {
       await this.prisma.designRecipe.update({
         where: { id: draft.id },
         data: { energyDensityKcalPerKg, totalWeightG },
@@ -10611,6 +10611,7 @@ export class RecipeDesignerService {
         customerOwnerId: input.customerId,
         customOrderId: null,
         displayName: publishableDraft.name,
+        energyDensityKcalPerKg: energyDensityKcalPerKg as number,
       },
     );
 
@@ -10642,6 +10643,7 @@ export class RecipeDesignerService {
       customerOwnerId: string | null;
       customOrderId: string | null;
       displayName?: string | null;
+      energyDensityKcalPerKg?: number | null;
     },
   ) {
     /**
@@ -10691,13 +10693,34 @@ export class RecipeDesignerService {
     );
     // 2026-11-29：订单定制不写卖点；草稿里残留的旧值也不复制进快照。
     const isOrderDesign = draft.series?.designMode === RecipeDesignMode.ORDER;
+    /**
+     * 先计算完整营养报告快照，优先采用本次实时评估出来的能量密度（纯食材分母口径），
+     * 防止旧草稿上的过期缓存值导致 Recipe.energyDensityKcalPerKg 与 nutritionDetailedData 口径不一致。
+     */
+    const nutritionDetailedData =
+      await this.buildPrivateSnapshotNutritionData(draft);
+    const freshSummaryEnergyDensity = Number(
+      (
+        nutritionDetailedData as {
+          summary?: { energy_density_kcal_per_kg?: unknown };
+        } | null
+      )?.summary?.energy_density_kcal_per_kg,
+    );
+    const optionEnergyDensity = Number(options.energyDensityKcalPerKg);
+    const resolvedEnergyDensityKcalPerKg =
+      Number.isFinite(optionEnergyDensity) && optionEnergyDensity > 0
+        ? optionEnergyDensity
+        : Number.isFinite(freshSummaryEnergyDensity) &&
+            freshSummaryEnergyDensity > 0
+          ? freshSummaryEnergyDensity
+          : Number(draft.energyDensityKcalPerKg);
     const baseData = {
       name: this.resolvePrivateRecipeSnapshotDisplayName(
         draft,
         options.displayName,
       ),
       status: RecipeStatus.PRIVATE_CUSTOM,
-      energyDensityKcalPerKg: Number(draft.energyDensityKcalPerKg),
+      energyDensityKcalPerKg: resolvedEnergyDensityKcalPerKg,
       productionLossRate: await this.resolveProductionLossRate(),
       batchLaborHours: PUBLISHED_RECIPE_BATCH_LABOR_HOURS,
       applicableLifeStages: this.resolvePublishedLifeStages(draft),
@@ -10706,9 +10729,7 @@ export class RecipeDesignerService {
        * 此前只写 legacy nutrients，导致小程序营养报告页只读
        * `nutritionDetailedData.report`，除能量密度外整页算不出来。
        */
-      nutritionDetailedData: this.toJsonValue(
-        await this.buildPrivateSnapshotNutritionData(draft),
-      ),
+      nutritionDetailedData: this.toJsonValue(nutritionDetailedData),
       nutritionStandard: draft.nutritionStandard ?? 'FEDIAF_2025',
       // draft.notes 是后台内部营养师备注，禁止在 draft.description 为空时静默透出到 C 端 Recipe.description
       description: draft.description ?? null,

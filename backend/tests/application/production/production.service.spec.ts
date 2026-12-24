@@ -1548,5 +1548,61 @@ describe('ProductionService - Phase 8.10', () => {
       expect(productionRepository.save).not.toHaveBeenCalled();
       expect(orderRepository.save).not.toHaveBeenCalled();
     });
+
+    it('createStockProductionBatch 超过单锅上限（5250g）时正确均分拆为 2 锅', async () => {
+      const recipeSnapshot: RecipeSnapshot = {
+        ...createMockRecipeSnapshot('recipe-tasting-2pots'),
+        production_loss_rate: 1.07,
+      };
+      productionRepository.save.mockImplementation(async (batch) => batch);
+
+      // 5400g > 5000 * 1.05 (5250g) → 均分为 2 锅，每锅 2700g
+      const batch = await service.createStockProductionBatch({
+        planId: 'plan-stock-2',
+        productionDate: new Date('2026-12-25T12:00:00'),
+        dishes: [
+          {
+            recipeSnapshot,
+            netWeightG: 5400,
+            packageCount: 54,
+            packageSpecG: 100,
+          },
+        ],
+      });
+
+      expect(batch.packagingUnits).toHaveLength(2);
+      expect(batch.packagingUnits[0].totalProductionG).toBeCloseTo(2700, 2);
+      expect(batch.packagingUnits[1].totalProductionG).toBeCloseTo(2700, 2);
+    });
+
+    it('createProductionBatch 拦截 dailyIntakeG <= 0 或 quantityG <= 0 的异常明细', async () => {
+      const recipeSnapshot = createMockRecipeSnapshot('recipe-guard-zero');
+      const zeroIntakeItem = {
+        ...createMockOrderItem('item-zero-intake', recipeSnapshot, 200, 1000),
+        dailyIntakeG: 0,
+      } as any;
+      orderRepository.findByTargetProductionDateRange.mockResolvedValue({
+        list: [createMockPurchasingOrder('order-zero-1', [zeroIntakeItem])],
+        total: 1,
+      });
+
+      await expect(
+        service.createProductionBatch({ productionDate: '2025-01-20' }),
+      ).rejects.toThrow('缺少有效的日喂食量');
+
+      const zeroQtyItem = {
+        ...createMockOrderItem('item-zero-qty', recipeSnapshot, 200, 1000),
+        quantityG: 0,
+      } as any;
+      orderRepository.findByTargetProductionDateRange.mockResolvedValue({
+        list: [createMockPurchasingOrder('order-zero-2', [zeroQtyItem])],
+        total: 1,
+      });
+
+      await expect(
+        service.createProductionBatch({ productionDate: '2025-01-20' }),
+      ).rejects.toThrow('缺少有效的制作重量');
+      expect(productionRepository.save).not.toHaveBeenCalled();
+    });
   });
 });

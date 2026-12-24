@@ -1585,6 +1585,35 @@ describe('recipe designer assessment', () => {
     expect(result.energyDensityKcalPerKg).toBeCloseTo((1519.5 / 900) * 1000, 3);
   });
 
+  it('falls back to totalWeightG denominator when a draft contains only supplement items', () => {
+    const result = assessRecipeDraft({
+      scenario: 'ADULT_MER_95',
+      targets: [adultProteinTarget],
+      items: [
+        {
+          id: 'item-only-oil',
+          name: '纯鱼油',
+          ingredientType: 'SUPPLEMENT',
+          weightG: 20,
+          nutritionProfile: {
+            meta: { rawBasisType: 'PER_100_G' },
+            macros: { energyKcal: 900 },
+            minerals: {},
+            vitamins: {},
+            fattyAcids: {},
+            aminoAcids: {},
+            customItems: [],
+          } as any,
+        },
+      ],
+    });
+
+    expect(result.totalWeightG).toBe(20);
+    expect(result.totalEnergyKcal).toBeCloseTo(180, 3);
+    // 无普通食材时分母安全回落到 totalWeightG（20g），不除零：180 / 20 * 1000 = 9000
+    expect(result.energyDensityKcalPerKg).toBeCloseTo(9000, 3);
+  });
+
   it('uses dog Atwater macro fields when source energy is missing', () => {
     const input = makeInput();
     const riceProfile = input.items[1].nutritionProfile as any;

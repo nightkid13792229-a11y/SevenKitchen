@@ -1,8 +1,10 @@
 import {
   BadRequestException,
   NotFoundException,
+  ValidationPipe,
 } from '@nestjs/common';
 import { DIYSheetStorageService } from '../../src/application/diy-sheet/diy-sheet-storage.service';
+import { CreateDIYSheetDto } from '../../src/interfaces/dto/diy-sheets.dto';
 
 describe('DIYSheetStorageService package plans', () => {
   const packagePlan = [
@@ -290,14 +292,229 @@ describe('DIYSheetStorageService package plans', () => {
 
       const scaled = prisma.dIYSheet.update.mock.calls[0][0].data.purchaseList;
       expect(scaled[0].netAmountStr).toBe('30ml');
-      expect(scaled[1].netAmountStr).toBe('14.0片');
-      expect(scaled[2].netAmountStr).toBe('5.0粒');
+      expect(scaled[1].netAmountStr).toBe('14片');
+      expect(scaled[2].netAmountStr).toBe('5粒');
       expect(scaled[3].netAmountStr).toBe('3.0平勺');
       expect(scaled[4].netAmount).toBe(0.5);
       expect(scaled[4].netAmountStr).toBe('500.0mg');
       expect(scaled[5].netAmountStr).toBe('2.40L');
       expect(scaled[6].netAmountStr).toBe('2400g');
-      expect(scaled[7].netAmountStr).toBe('约28.0片');
+      expect(scaled[7].netAmountStr).toBe('约28片');
+    });
+
+    it('微量补剂缩小不归零、从历史 0.0g 可恢复、多次来回改分装不漂移，且同步缩放无同名数字字段的 theoreticalAmountStr 与区间/分数文本', async () => {
+      const sheet = sheetRow({
+        purchaseList: [
+          // 缩小到 0.4 倍：0.08 * 0.4 = 0.032g，不得显示 0.0g
+          {
+            name: '微量硒粉',
+            type: 'SUPPLEMENT',
+            netAmount: 0.08,
+            displayUnit: 'g',
+            netAmountStr: '0.1g',
+            theoreticalAmountStr: '0.1g',
+          },
+          // 历史已被旧版抹成 '0.0g'，底层仍保留 0.032，再放大应能恢复而非永久锁死 0g
+          {
+            name: '历史微量补剂',
+            type: 'SUPPLEMENT',
+            netAmount: 0.032,
+            displayUnit: 'g',
+            netAmountStr: '0.0g',
+          },
+          // 粒/片来回缩放（1.25粒 → 0.5x → 2x）无累计漂移
+          {
+            name: '维生素E',
+            type: 'SUPPLEMENT',
+            netAmount: 1.25,
+            displayUnit: '粒',
+            netAmountStr: '1.25粒',
+            theoreticalAmountStr: '1.25粒',
+          },
+          // 食材无 theoreticalAmount 数字字段，仅存 theoreticalAmountStr（小程序真实结构）
+          {
+            name: '鸡胸肉',
+            type: 'FOOD',
+            netAmount: 500,
+            displayUnit: 'g',
+            netAmountStr: '500g',
+            theoreticalAmountStr: '500g',
+          },
+          // 区间与分数文本
+          {
+            name: '益生菌',
+            type: 'SUPPLEMENT',
+            netAmount: 1.5,
+            displayUnit: '片',
+            netAmountStr: '1-2片',
+          },
+          {
+            name: '钙片',
+            type: 'SUPPLEMENT',
+            netAmount: 0.5,
+            displayUnit: '片',
+            netAmountStr: '1/2片',
+          },
+        ],
+      });
+      const prisma1 = prismaMock(sheet);
+      const service1 = new DIYSheetStorageService(prisma1);
+
+      // Step 1: 1000g → 400g（0.4 倍）
+      await service1.updatePlan('user-1', 'sheet-1', [
+        { packageSpecG: 100, packageCount: 4 },
+      ]);
+      const shrunk = prisma1.dIYSheet.update.mock.calls[0][0].data.purchaseList;
+      expect(shrunk[0].netAmount).toBe(0.032);
+      expect(shrunk[0].netAmountStr).toBe('0.032g');
+      expect(shrunk[0].theoreticalAmountStr).toBe('0.032g');
+      expect(shrunk[3].netAmountStr).toBe('200g');
+      expect(shrunk[3].theoreticalAmountStr).toBe('200g');
+
+      // Step 2: 400g → 4000g（10 倍），历史 '0.0g' 与微量补剂均正确恢复
+      const sheetAfterShrink = sheetRow({
+        packagePlan: [{ packageSpecG: 100, packageCount: 4 }],
+        purchaseList: shrunk,
+      });
+      // 人为把第 2 项重置为旧版残留的 '0.0g' + netAmount 0.032，验证恢复能力
+      sheetAfterShrink.purchaseList[1] = {
+        name: '历史微量补剂',
+        type: 'SUPPLEMENT',
+        netAmount: 0.032,
+        displayUnit: 'g',
+        netAmountStr: '0.0g',
+      };
+      const prisma2 = prismaMock(sheetAfterShrink);
+      const service2 = new DIYSheetStorageService(prisma2);
+      await service2.updatePlan('user-1', 'sheet-1', [
+        { packageSpecG: 200, packageCount: 20 },
+      ]);
+      const expanded = prisma2.dIYSheet.update.mock.calls[0][0].data.purchaseList;
+      expect(expanded[0].netAmount).toBe(0.32);
+      expect(expanded[0].netAmountStr).toBe('0.32g');
+      expect(expanded[1].netAmount).toBe(0.32);
+      expect(expanded[1].netAmountStr).toBe('0.32g');
+
+      // 单独验证 1.25粒 来回切换（1000g → 500g → 1000g）零漂移，以及 1-2片 / 1/2片 翻倍
+      const roundTripSheet = sheetRow({
+        purchaseList: [
+          {
+            name: '维生素E',
+            type: 'SUPPLEMENT',
+            netAmount: 1.25,
+            displayUnit: '粒',
+            netAmountStr: '1.25粒',
+            theoreticalAmountStr: '1.25粒',
+          },
+          {
+            name: '益生菌',
+            type: 'SUPPLEMENT',
+            netAmount: 1.5,
+            displayUnit: '片',
+            netAmountStr: '1-2片',
+          },
+          {
+            name: '钙片',
+            type: 'SUPPLEMENT',
+            netAmount: 0.5,
+            displayUnit: '片',
+            netAmountStr: '1/2片',
+          },
+        ],
+      });
+      const prismaHalf = prismaMock(roundTripSheet);
+      const serviceHalf = new DIYSheetStorageService(prismaHalf);
+      await serviceHalf.updatePlan('user-1', 'sheet-1', [
+        { packageSpecG: 100, packageCount: 5 },
+      ]);
+      const halved = prismaHalf.dIYSheet.update.mock.calls[0][0].data.purchaseList;
+      expect(halved[0].netAmount).toBe(0.625);
+      expect(halved[0].netAmountStr).toBe('0.63粒');
+
+      const prismaBack = prismaMock(
+        sheetRow({
+          packagePlan: [{ packageSpecG: 100, packageCount: 5 }],
+          purchaseList: halved,
+        }),
+      );
+      const serviceBack = new DIYSheetStorageService(prismaBack);
+      await serviceBack.updatePlan('user-1', 'sheet-1', [
+        { packageSpecG: 100, packageCount: 10 },
+      ]);
+      const restored = prismaBack.dIYSheet.update.mock.calls[0][0].data.purchaseList;
+      expect(restored[0].netAmount).toBe(1.25);
+      expect(restored[0].netAmountStr).toBe('1.25粒');
+      expect(restored[0].theoreticalAmountStr).toBe('1.25粒');
+
+      const prismaDouble = prismaMock(roundTripSheet);
+      const serviceDouble = new DIYSheetStorageService(prismaDouble);
+      await serviceDouble.updatePlan('user-1', 'sheet-1', [
+        { packageSpecG: 200, packageCount: 10 },
+      ]);
+      const doubled = prismaDouble.dIYSheet.update.mock.calls[0][0].data.purchaseList;
+      expect(doubled[1].netAmountStr).toBe('2-4片');
+      expect(doubled[2].netAmountStr).toBe('1片');
+    });
+
+    it('CreateDIYSheetDto 在控制器 ValidationPipe(whitelist: true) 下完整保留小程序上传的 purchaseList 字段而不被洗成 {}', async () => {
+      const pipe = new ValidationPipe({ transform: true, whitelist: true });
+      const payload = {
+        recipeId: '11111111-1111-4111-8111-111111111111',
+        recipeName: '牛肉南瓜鲜食',
+        dogId: '22222222-2222-4222-8222-222222222222',
+        perMealG: 100,
+        dailyIntakeG: 200,
+        packagePlan: [{ packageSpecG: 100, packageCount: 10 }],
+        purchaseList: [
+          {
+            name: '牛肉',
+            type: 'FOOD',
+            netAmount: 600,
+            displayUnit: 'g',
+            nutritionStateLabel: '生重',
+            preparationMethod: '切丁',
+            theoreticalAmountStr: '600g',
+            netAmountStr: '600g',
+          },
+          {
+            name: '维生素E',
+            type: 'SUPPLEMENT',
+            netAmount: 2.5,
+            displayUnit: '粒',
+            nutritionStateLabel: '',
+            preparationMethod: null,
+            theoreticalAmountStr: '2.5粒',
+            netAmountStr: '2.5粒',
+          },
+        ],
+      };
+
+      const transformed = (await pipe.transform(payload, {
+        type: 'body',
+        metatype: CreateDIYSheetDto,
+      })) as CreateDIYSheetDto;
+
+      expect(transformed.purchaseList).toHaveLength(2);
+      expect(transformed.purchaseList[0]).toMatchObject({
+        name: '牛肉',
+        type: 'FOOD',
+        netAmount: 600,
+        displayUnit: 'g',
+        nutritionStateLabel: '生重',
+        preparationMethod: '切丁',
+        theoreticalAmountStr: '600g',
+        netAmountStr: '600g',
+      });
+      expect(transformed.purchaseList[1]).toMatchObject({
+        name: '维生素E',
+        type: 'SUPPLEMENT',
+        netAmount: 2.5,
+        displayUnit: '粒',
+        nutritionStateLabel: '',
+        preparationMethod: null,
+        theoreticalAmountStr: '2.5粒',
+        netAmountStr: '2.5粒',
+      });
     });
 
     it('已冻结：新建一张制作单，不覆盖旧快照', async () => {

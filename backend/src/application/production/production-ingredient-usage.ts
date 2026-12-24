@@ -85,7 +85,9 @@ export function calculateProductionUsage(
    * 没有克数的老数据才退回存着的配比。
    */
   const foodWeightTotalG = recipeItems.reduce((sum, item) => {
-    const rawType = String(item?.ingredient_type || 'FOOD').toUpperCase();
+    const rawType = String(
+      item?.ingredient_type || item?.ingredientType || 'FOOD',
+    ).toUpperCase();
     if (rawType === 'SUPPLEMENT' || rawType === 'PACKAGING') return sum;
     const weight = Number(item?.example_weight ?? item?.exampleWeight);
     return Number.isFinite(weight) && weight > 0 ? sum + weight : sum;

@@ -19,37 +19,90 @@ import { Type } from 'class-transformer';
 
 /**
  * 采购清单项DTO
+ *
+ * 注意：DIYSheetsController 启用了 `ValidationPipe({ transform: true, whitelist: true })`，
+ * 所有需保留的字段都必须带 class-validator 校验装饰器，否则会被白名单剥离成空对象 `{}`。
  */
 export class PurchaseListItemDto {
-  @ApiProperty({ description: '原料名称' })
-  name!: string;
+  @ApiPropertyOptional({ description: '原料名称' })
+  @IsOptional()
+  @IsString()
+  name?: string;
 
-  @ApiProperty({ description: '类型', enum: ['FOOD', 'SUPPLEMENT'] })
-  type!: string;
+  @ApiPropertyOptional({ description: '类型', enum: ['FOOD', 'SUPPLEMENT'] })
+  @IsOptional()
+  @IsString()
+  type?: string;
 
-  @ApiProperty({ description: '理论用量(克)' })
-  theoreticalAmount!: number;
+  @ApiPropertyOptional({ description: '原料 ID' })
+  @IsOptional()
+  @IsString()
+  ingredientId?: string;
 
-  @ApiProperty({ description: '实际用量(克)' })
-  actualAmount!: number;
+  @ApiPropertyOptional({ description: '分类标签' })
+  @IsOptional()
+  @IsString()
+  category?: string;
 
-  @ApiProperty({ description: '损耗率' })
-  lossRate!: number;
+  @ApiPropertyOptional({ description: '净用量（小程序端主存字段，食材为克、补剂为对应展示单位数值）' })
+  @IsOptional()
+  @IsNumber()
+  netAmount?: number;
 
-  @ApiProperty({ description: '显示单位' })
-  displayUnit!: string;
+  @ApiPropertyOptional({ description: '理论用量(克)' })
+  @IsOptional()
+  @IsNumber()
+  theoreticalAmount?: number;
+
+  @ApiPropertyOptional({ description: '实际用量(克)' })
+  @IsOptional()
+  @IsNumber()
+  actualAmount?: number;
+
+  @ApiPropertyOptional({ description: '损耗率' })
+  @IsOptional()
+  @IsNumber()
+  lossRate?: number;
+
+  @ApiPropertyOptional({ description: '基础单位' })
+  @IsOptional()
+  @IsString()
+  unit?: string;
+
+  @ApiPropertyOptional({ description: '显示单位' })
+  @IsOptional()
+  @IsString()
+  displayUnit?: string;
+
+  @ApiPropertyOptional({ description: '营养状态标签（如生重/熟重）' })
+  @IsOptional()
+  @IsString()
+  nutritionStateLabel?: string;
 
   @ApiPropertyOptional({ description: '部位 / 状态 / 预处理' })
-  preparationMethod?: string;
+  @IsOptional()
+  @IsString()
+  preparationMethod?: string | null;
 
-  @ApiProperty({ description: '格式化显示 - 理论用量' })
-  theoreticalAmountStr!: string;
+  @ApiPropertyOptional({ description: '格式化显示 - 净用量' })
+  @IsOptional()
+  @IsString()
+  netAmountStr?: string;
 
-  @ApiProperty({ description: '格式化显示 - 实际用量' })
-  actualAmountStr!: string;
+  @ApiPropertyOptional({ description: '格式化显示 - 理论用量' })
+  @IsOptional()
+  @IsString()
+  theoreticalAmountStr?: string;
 
-  @ApiProperty({ description: '损耗率显示' })
-  lossRateStr!: string;
+  @ApiPropertyOptional({ description: '格式化显示 - 实际用量' })
+  @IsOptional()
+  @IsString()
+  actualAmountStr?: string;
+
+  @ApiPropertyOptional({ description: '损耗率显示' })
+  @IsOptional()
+  @IsString()
+  lossRateStr?: string;
 }
 
 export class DIYSheetPackagePlanItemDto {

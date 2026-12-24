@@ -287,4 +287,41 @@ describe('原料用量 · 整体', () => {
     expect(result.items).toHaveLength(0);
     expect(result.skipped).toHaveLength(0);
   });
+
+  it('驼峰命名的 ingredientType=SUPPLEMENT 不计入纯食材分母，避免稀释食材配比', () => {
+    const result = calculateProductionUsage({
+      recipeSnapshot: {
+        production_loss_rate: 1.0,
+        items: [
+          {
+            ingredientId: 'food-1',
+            name: '鸡胸肉',
+            ingredientType: 'FOOD',
+            exampleWeight: 500,
+            ratio: 50,
+          },
+          {
+            ingredientId: 'food-2',
+            name: '南瓜',
+            ingredientType: 'FOOD',
+            exampleWeight: 500,
+            ratio: 50,
+          },
+          {
+            ingredientId: 'supp-1',
+            name: '鱼油',
+            ingredientType: 'SUPPLEMENT',
+            exampleWeight: 200, // 若被错算进食材分母，鸡胸肉会从 50% 被稀释到 41.67%
+            ratio: 2,
+          },
+        ],
+      },
+      totalProductionG: 1000,
+    });
+
+    const chicken = result.items.find((i) => i.ingredientId === 'food-1');
+    const pumpkin = result.items.find((i) => i.ingredientId === 'food-2');
+    expect(chicken?.requiredAmount).toBeCloseTo(500, 3);
+    expect(pumpkin?.requiredAmount).toBeCloseTo(500, 3);
+  });
 });

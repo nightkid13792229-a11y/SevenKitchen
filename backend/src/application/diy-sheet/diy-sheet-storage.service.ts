@@ -266,13 +266,15 @@ export class DIYSheetStorageService {
         const num = Number(value);
         if (!Number.isFinite(num)) return null;
         const scaled = num * ratio;
-        // 微量补剂（如 0.04g）保留更多小数避免被 1 位小数四舍五入归零
-        const digits = !isFood && Math.abs(scaled) > 0 && Math.abs(scaled) < 1 ? 3 : 1;
+        // 非食材（补剂/粒/片/微量粉剂）保留 3 位小数，避免反复改分装漂移或小于 0.05 归零
+        const digits = !isFood ? 3 : 1;
         return Number(scaled.toFixed(digits));
       };
 
+      const oldAmounts: Record<string, number> = {};
       for (const key of ['netAmount', 'theoreticalAmount', 'actualAmount']) {
-        if (typeof row[key] === 'number') {
+        if (typeof row[key] === 'number' && Number.isFinite(row[key] as number)) {
+          oldAmounts[key] = row[key] as number;
           const scaled = scaleNumber(row[key]);
           if (scaled !== null) row[key] = scaled;
         }
@@ -288,42 +290,134 @@ export class DIYSheetStorageService {
         'theoreticalAmountStr',
         'actualAmountStr',
       ]) {
+        if (typeof row[key] !== 'string') continue;
         const amountKey = key.replace('Str', '');
-        if (typeof row[key] === 'string' && typeof row[amountKey] === 'number') {
-          row[key] = this.scaleSheetAmountString(
-            row[key] as string,
-            row[amountKey] as number,
-            ratio,
-            isFood,
-            fallbackUnit,
-          );
-        }
+        // 小程序真实保存的清单里 theoreticalAmountStr 没有同名数字字段（实际与 netAmount 同源）
+        const anchorKey =
+          typeof row[amountKey] === 'number'
+            ? amountKey
+            : key === 'theoreticalAmountStr' && typeof row.netAmount === 'number'
+              ? 'netAmount'
+              : null;
+        const oldBaseAmount = anchorKey ? oldAmounts[anchorKey] ?? null : null;
+        const scaledBaseAmount =
+          anchorKey && typeof row[anchorKey] === 'number'
+            ? (row[anchorKey] as number)
+            : null;
+        row[key] = this.scaleSheetAmountString(
+          row[key] as string,
+          oldBaseAmount,
+          scaledBaseAmount,
+          ratio,
+          isFood,
+          fallbackUnit,
+        );
       }
       return row;
     });
   }
 
   /**
-   * 缩放已存档的展示文字（如 '250.0mg'、'1.20L'、'14片'、'1,200g'、'约14片'）。
+   * 缩放已存档的展示文字（如 '250.0mg'、'1.20L'、'14片'、'1,200g'、'约14片'、'1-2片'、'1/2片'）。
    *
-   * 关键：小程序存库时 netAmount 可能按基数单位存（如 0.25g），但 netAmountStr 已换算为
-   * 展示单位（如 '250.0mg'、'1.20L'）。直接从原字符串解析“原展示数值 + 单位”再乘 ratio，
-   * 避免用 netAmount 数值硬拼展示单位造成 1000 倍偏差。
+   * 关键规则：
+   * 1. 同单位（如底层 netAmount 与展示文字均为 'g' 或均为 '粒'）时，优先锚定高精度底层数值，
+   *    彻底消除“微量被抹成 0.0g 后再改大锁死 0g”和“反复改天数越改越偏”的舍入漂移；
+   * 2. 跨量级展示单位（如底层 0.25g 对应展示 '250.0mg'，底层 1200ml 对应 '1.20L'）时，
+   *    直接按原展示数值乘 ratio，避免硬拼展示单位造成 1000 倍偏差；
+   * 3. 兼容区间（'1-2片'）与分数（'1/2片'）文本。
    */
   private scaleSheetAmountString(
     rawText: string,
-    scaledBaseAmount: number,
+    oldBaseAmount: number | null,
+    scaledBaseAmount: number | null,
     ratio: number,
     isFood: boolean,
     fallbackUnit: string,
   ): string {
     const cleaned = rawText.trim().replace(/,/g, '');
+    const resolvedFallbackUnit = fallbackUnit || 'g';
+
+    // 1. 区间：如 '1-2片'、'约1.5~2粒'
+    const rangeMatch = cleaned.match(
+      /^([约~≈]?)\s*(-?\d+(?:\.\d+)?)\s*([-~～至])\s*(-?\d+(?:\.\d+)?)\s*([^\d,\s].*)?$/,
+    );
+    if (rangeMatch) {
+      const prefix = rangeMatch[1] ?? '';
+      const low = Number(rangeMatch[2]);
+      const separator = rangeMatch[3] ?? '-';
+      const high = Number(rangeMatch[4]);
+      const unitSuffix = (rangeMatch[5] ?? '').trim() || resolvedFallbackUnit;
+      if (Number.isFinite(low) && Number.isFinite(high)) {
+        const lowText = this.formatSheetAmountValue(low * ratio, isFood, unitSuffix);
+        const highText = this.formatSheetAmountValue(high * ratio, isFood, unitSuffix);
+        return `${prefix}${lowText}${separator}${highText}${unitSuffix}`;
+      }
+    }
+
+    // 2. 分数：如 '1/2片'、'约3/4粒'
+    const fractionMatch = cleaned.match(
+      /^([约~≈]?)\s*(-?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*([^\d,\s].*)?$/,
+    );
+    if (fractionMatch) {
+      const prefix = fractionMatch[1] ?? '';
+      const numerator = Number(fractionMatch[2]);
+      const denominator = Number(fractionMatch[3]);
+      const unitSuffix = (fractionMatch[4] ?? '').trim() || resolvedFallbackUnit;
+      if (Number.isFinite(numerator) && Number.isFinite(denominator) && denominator > 0) {
+        return `${prefix}${this.formatSheetAmount(
+          (numerator / denominator) * ratio,
+          isFood,
+          unitSuffix,
+        )}`;
+      }
+    }
+
+    // 3. 单数值：如 '250.0mg'、'1.20L'、'14片'、'0.0g'
     const parsed = cleaned.match(/^([约~≈]?)\s*(-?\d+(?:\.\d+)?)\s*([^\d,\s].*)?$/);
     if (parsed) {
       const prefix = parsed[1] ?? '';
       const originalDisplayValue = Number(parsed[2]);
-      const unitSuffix = (parsed[3] ?? '').trim() || fallbackUnit || 'g';
+      const unitSuffix = (parsed[3] ?? '').trim() || resolvedFallbackUnit;
       if (Number.isFinite(originalDisplayValue)) {
+        const isSameUnit =
+          unitSuffix.toLowerCase() === resolvedFallbackUnit.toLowerCase();
+        if (
+          isSameUnit &&
+          scaledBaseAmount !== null &&
+          Number.isFinite(scaledBaseAmount) &&
+          scaledBaseAmount > 0 &&
+          (originalDisplayValue === 0 ||
+            (oldBaseAmount !== null &&
+              oldBaseAmount > 0 &&
+              Math.abs(originalDisplayValue - oldBaseAmount) / oldBaseAmount <= 0.5))
+        ) {
+          return `${prefix}${this.formatSheetAmount(
+            scaledBaseAmount,
+            isFood,
+            unitSuffix,
+          )}`;
+        }
+        // 跨量级展示文字若意外已被旧版本抹成 0，尝试用常见换算倍率从底层非零值恢复
+        if (
+          originalDisplayValue === 0 &&
+          scaledBaseAmount !== null &&
+          Number.isFinite(scaledBaseAmount) &&
+          scaledBaseAmount > 0
+        ) {
+          const converted = this.convertBetweenKnownUnits(
+            scaledBaseAmount,
+            resolvedFallbackUnit,
+            unitSuffix,
+          );
+          if (converted !== null) {
+            return `${prefix}${this.formatSheetAmount(
+              converted,
+              isFood,
+              unitSuffix,
+            )}`;
+          }
+        }
         const scaledDisplayValue = originalDisplayValue * ratio;
         return `${prefix}${this.formatSheetAmount(
           scaledDisplayValue,
@@ -332,20 +426,66 @@ export class DIYSheetStorageService {
         )}`;
       }
     }
-    return this.formatSheetAmount(scaledBaseAmount, isFood, fallbackUnit || 'g');
+    if (scaledBaseAmount !== null && Number.isFinite(scaledBaseAmount)) {
+      return this.formatSheetAmount(scaledBaseAmount, isFood, resolvedFallbackUnit);
+    }
+    return rawText;
   }
 
-  /** 与小程序 `formatNetAmount` 同一套规则：食材按好买的量取整，补剂保留 1 位小数（L 保留 2 位），并保留原始单位 */
+  private convertBetweenKnownUnits(
+    amount: number,
+    fromUnit: string,
+    toUnit: string,
+  ): number | null {
+    const from = fromUnit.trim().toLowerCase();
+    const to = toUnit.trim().toLowerCase();
+    if (from === to) return amount;
+    if (from === 'g' && to === 'mg') return amount * 1000;
+    if (from === 'mg' && to === 'g') return amount / 1000;
+    if (from === 'ml' && to === 'l') return amount / 1000;
+    if (from === 'l' && to === 'ml') return amount * 1000;
+    return null;
+  }
+
+  private formatFlexibleDecimal(value: number, maxFractionDigits: number): string {
+    return value.toFixed(maxFractionDigits).replace(/\.?0+$/, '');
+  }
+
+  private formatSheetAmountValue(
+    amount: number,
+    isFood: boolean,
+    unit = 'g',
+  ): string {
+    if (!Number.isFinite(amount) || amount <= 0) return '0';
+    if (unit === 'L') return amount.toFixed(2);
+    if (!isFood) {
+      if (unit === '粒' || unit === '片' || unit === '颗') {
+        if (amount < 0.01) {
+          const text = this.formatFlexibleDecimal(amount, 3);
+          return Number(text) > 0 ? text : String(Number(amount.toPrecision(2)));
+        }
+        return this.formatFlexibleDecimal(amount, 2);
+      }
+      if (amount < 0.1) {
+        const text = this.formatFlexibleDecimal(amount, 3);
+        return Number(text) > 0 ? text : String(Number(amount.toPrecision(2)));
+      }
+      if (amount < 1) {
+        return this.formatFlexibleDecimal(amount, 2);
+      }
+      return amount.toFixed(1);
+    }
+    if (amount < 10) return amount.toFixed(1);
+    return String(Math.round(amount));
+  }
+
+  /** 与小程序 `formatNetAmount` / `diy-sheet-format` 同一套规则，并避免微量非零补剂被抹成 0.0 */
   private formatSheetAmount(
     amount: number,
     isFood: boolean,
     unit = 'g',
   ): string {
-    if (!Number.isFinite(amount) || amount <= 0) return `0${unit}`;
-    if (unit === 'L') return `${amount.toFixed(2)}${unit}`;
-    if (!isFood) return `${amount.toFixed(1)}${unit}`;
-    if (amount < 10) return `${amount.toFixed(1)}${unit}`;
-    return `${Math.round(amount)}${unit}`;
+    return `${this.formatSheetAmountValue(amount, isFood, unit)}${unit}`;
   }
 
   /**

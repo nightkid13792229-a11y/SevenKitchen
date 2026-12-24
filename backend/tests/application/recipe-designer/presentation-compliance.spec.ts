@@ -340,4 +340,103 @@ describe('人工保存 C 端展示字段合规校验（封堵漏口 B / C）', (
     expect(runtimePrompt).toContain('抗生素');
     expect(runtimePrompt).toContain('转译为温和、合规的日常膳食');
   });
+
+  it('私密食谱快照与订单加入待提交一律采用实时评估能量密度，不沿用旧草稿过期缓存值', async () => {
+    const createMock = jest.fn().mockResolvedValue({
+      id: 'recipe-private-1',
+      recipeId: 'recipe-biz-1',
+    });
+    const draftUpdateMock = jest.fn().mockResolvedValue({ id: 'draft-stale-1' });
+    const prisma = {
+      recipe: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: createMock,
+        update: jest.fn(),
+      },
+      designRecipe: {
+        update: draftUpdateMock,
+      },
+    };
+    const service = new RecipeDesignerService(prisma as any, {} as any);
+
+    jest
+      .spyOn(service as any, 'resolveProductionLossRate')
+      .mockResolvedValue(1.07);
+    jest
+      .spyOn(service as any, 'buildPrivateSnapshotSupplementTargetMap')
+      .mockResolvedValue(new Map());
+    jest
+      .spyOn(service as any, 'buildPrivateSnapshotNutritionData')
+      .mockResolvedValue({
+        summary: { energy_density_kcal_per_kg: 1688 },
+      });
+
+    // 1. 直接走 createOrUpdatePrivateRecipeSnapshot（如 createPrivateRecipeSnapshot）：
+    //    草稿上残存旧口径缓存 1651，应优先写入实时评估生成的 1688
+    await (service as any).createOrUpdatePrivateRecipeSnapshot(
+      {
+        id: 'draft-stale-1',
+        name: '定制鱼油鲜食',
+        energyDensityKcalPerKg: 1651,
+        totalWeightG: 920,
+        nutritionStandard: 'FEDIAF_2025',
+        detailImages: null,
+        productionStepsJson: null,
+        targetHealthTags: [],
+        applicableLifeStages: ['ADULT'],
+        customerDogId: 'dog-1',
+        series: { designMode: 'ORDER' },
+        items: [],
+      },
+      { customerOwnerId: 'user-1', customOrderId: null },
+    );
+
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(createMock.mock.calls[0][0].data.energyDensityKcalPerKg).toBe(1688);
+
+    // 2. publishOrderDesignSlot：即使旧草稿已有正数缓存 1651，也必须用最新 assessment 的 1688.33 覆盖写回草稿和私密食谱
+    createMock.mockClear();
+    draftUpdateMock.mockClear();
+    jest.spyOn(service as any, 'loadDraft').mockResolvedValue({
+      id: 'draft-stale-2',
+      name: '定制槽位鲜食',
+      energyDensityKcalPerKg: 1651,
+      totalWeightG: 920,
+      contentRevision: 4,
+      customerDogId: 'dog-2',
+      nutritionStandard: 'FEDIAF_2025',
+      detailImages: null,
+      productionStepsJson: null,
+      targetHealthTags: [],
+      applicableLifeStages: ['ADULT'],
+      series: { designMode: 'ORDER' },
+      items: [],
+    });
+    jest.spyOn(service as any, 'evaluateDraftLaunchReadiness').mockResolvedValue({
+      readiness: { canPublish: true, blockers: [] },
+      assessment: {
+        overallStatus: 'COMPLIANT',
+        energyDensityKcalPerKg: 1688.33,
+        totalWeightG: 920,
+      },
+    });
+    jest.spyOn(service as any, 'assertLaunchReadinessReady').mockReturnValue(undefined);
+    jest
+      .spyOn(service as any, 'getCustomerDraftSnapshotReadiness')
+      .mockReturnValue({ canCreateSnapshot: true });
+
+    await service.publishOrderDesignSlot({
+      draftId: 'draft-stale-2',
+      customerId: 'user-2',
+      dogId: 'dog-2',
+      operatorId: 'admin-1',
+    });
+
+    expect(draftUpdateMock).toHaveBeenCalledWith({
+      where: { id: 'draft-stale-2' },
+      data: { energyDensityKcalPerKg: 1688.33, totalWeightG: 920 },
+    });
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(createMock.mock.calls[0][0].data.energyDensityKcalPerKg).toBe(1688.33);
+  });
 });

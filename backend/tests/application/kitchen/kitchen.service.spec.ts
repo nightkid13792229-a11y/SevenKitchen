@@ -754,5 +754,84 @@ describe('KitchenService - Phase 8.12', () => {
       expect(productionService.checkAndCompleteBatch).toHaveBeenCalledWith('batch-1');
       // Task completion should not be affected by batch check failure
     });
+
+    it('supports duplicate ingredient_id accumulation, FOOD ML density conversion, and rejects ratio > 100', async () => {
+      const snapshotWithDupAndOil: RecipeSnapshot = {
+        id: 'recipe-dup-oil',
+        version: 1,
+        name: '鸡肉亚麻籽油餐',
+        production_loss_rate: 1.0,
+        energy_density_kcal_per_kg: 1400,
+        nutrition_standard: 'FEDIAF_2025',
+        items: [
+          {
+            ingredient_id: 'ing-chicken',
+            name: '鸡胸肉（切丁）',
+            ingredient_type: 'FOOD',
+            ratio: 40,
+          },
+          {
+            ingredient_id: 'ing-chicken',
+            name: '鸡胸肉（打泥）',
+            ingredient_type: 'FOOD',
+            ratio: 20,
+          },
+          {
+            ingredient_id: 'ing-oil',
+            name: '亚麻籽油',
+            ingredient_type: 'FOOD',
+            ratio: 9.3, // 1000 * 9.3% = 93g / 0.93 = 100 mL
+          },
+        ] as any,
+      };
+      const unit = createMockPackagingUnit(
+        'unit-dup-oil',
+        'batch-1',
+        snapshotWithDupAndOil,
+        PackagingUnitStatus.IN_PROGRESS,
+      );
+      productionRepository.findPackagingUnitById.mockResolvedValue(unit);
+      productionRepository.updatePackagingUnit.mockImplementation(async (u) => u);
+      (inventoryService as any).getDeductionMetaMap = jest.fn().mockResolvedValue(
+        new Map([
+          ['ing-oil', { baseUnit: 'ML', densityGPerMl: 0.93 }],
+        ]),
+      );
+
+      const result = await service.updateTask('unit-dup-oil', {
+        ingredientsActual: [
+          { ingredientId: 'ing-chicken', actual_g: 605 },
+          { ingredientId: 'ing-oil', actual_g: 100 },
+        ],
+      });
+
+      expect(result.ingredientsUsageSnapshot?.['ing-chicken'].required_g).toBeCloseTo(600, 3);
+      expect(result.ingredientsUsageSnapshot?.['ing-oil'].required_g).toBeCloseTo(100, 3);
+
+      // ratio > 100 必须拦截
+      const badRatioSnapshot: RecipeSnapshot = {
+        ...createMockRecipeSnapshot('recipe-bad-ratio'),
+        items: [
+          {
+            ingredient_id: 'ing-bad',
+            name: '异常配比肉',
+            ratio: 120,
+          },
+        ],
+      };
+      const badUnit = createMockPackagingUnit(
+        'unit-bad-ratio',
+        'batch-1',
+        badRatioSnapshot,
+        PackagingUnitStatus.IN_PROGRESS,
+      );
+      productionRepository.findPackagingUnitById.mockResolvedValue(badUnit);
+
+      await expect(
+        service.updateTask('unit-bad-ratio', {
+          ingredientsActual: [{ ingredientId: 'ing-bad', actual_g: 500 }],
+        }),
+      ).rejects.toThrow('Invalid ratio');
+    });
   });
 });

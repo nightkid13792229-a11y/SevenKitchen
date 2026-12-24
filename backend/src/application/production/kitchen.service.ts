@@ -218,10 +218,15 @@ export class StaffProductionService {
       );
       const factor =
         Number.isFinite(rawFactor) && rawFactor > 0 ? rawFactor : 1;
-      const actualAmount = Number((baseRequired * factor).toFixed(3));
+      const existing = snapshot[item.ingredientId];
+      // 同一原料在食谱快照中因不同切配/工艺分两行出现时必须累加，避免后行覆盖前行导致完工漏扣库存
+      const mergedRequired = existing
+        ? Number((existing.required_g + baseRequired).toFixed(3))
+        : baseRequired;
+      const actualAmount = Number((mergedRequired * factor).toFixed(3));
       snapshot[item.ingredientId] = {
-        required_g: baseRequired,
-        actual_g: actualAmount > 0 ? actualAmount : baseRequired,
+        required_g: mergedRequired,
+        actual_g: actualAmount > 0 ? actualAmount : mergedRequired,
         consumption_factor: factor,
       };
     }

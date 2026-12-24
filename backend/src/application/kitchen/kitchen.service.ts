@@ -373,7 +373,7 @@ export class KitchenService {
             String(meta?.baseUnit ?? '').toUpperCase() === 'ML' &&
             Number(meta?.densityGPerMl) > 0
           ) {
-            requiredG = requiredG / Number(meta.densityGPerMl);
+            requiredG = Number((requiredG / Number(meta.densityGPerMl)).toFixed(3));
           }
         } else {
           const ratio = recipeItem.ratio || 0;

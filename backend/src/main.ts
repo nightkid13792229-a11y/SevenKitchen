@@ -93,6 +93,12 @@ async function bootstrap() {
       type: ['text/*', 'application/xml', 'application/*+xml', '*/*'],
     }),
   );
+  app.use(
+    '/api/v1/inquiry-assistant/wecom/callback',
+    express.text({
+      type: ['text/*', 'application/xml', 'application/*+xml', '*/*'],
+    }),
+  );
 
   // Enable CORS for cross-origin requests
   app.enableCors({

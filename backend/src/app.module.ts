@@ -161,6 +161,7 @@ import { ShippingNotificationService } from './application/shipping/shipping-not
 import { OrderShipmentService } from './application/shipping/order-shipment.service';
 import { ShippingAssistantService } from './application/shipping/shipping-assistant.service';
 import { PurchasingAssistantService } from './application/purchasing/purchasing-assistant.service';
+import { InquiryAssistantService } from './application/inquiry/inquiry-assistant.service';
 import { InMemoryShippingTemplateRepository } from './infrastructure/repositories/in-memory-shipping-template.repository';
 import { PrismaShippingTemplateRepository } from './infrastructure/repositories/prisma-shipping-template.repository';
 import { SHIPPING_TEMPLATE_REPOSITORY } from './application/shipping/shipping.service.tokens';
@@ -353,6 +354,10 @@ import {
   AdminPurchasingAssistantController,
   PurchasingAssistantWecomController,
 } from './interfaces/controllers/purchasing-assistant.controller';
+import {
+  AdminInquiryAssistantController,
+  InquiryAssistantWecomController,
+} from './interfaces/controllers/inquiry-assistant.controller';
 import { SupplementDashboardController } from './interfaces/controllers/supplement-dashboard.controller';
 import { IngredientSuggestionsController } from './interfaces/controllers/ingredient-suggestions.controller';
 import { NutritionCalculationController } from './interfaces/controllers/nutrition-calculation.controller';
@@ -558,6 +563,8 @@ validatePrismaConfig();
     AdminShippingAssistantController,
     PurchasingAssistantWecomController,
     AdminPurchasingAssistantController,
+    InquiryAssistantWecomController,
+    AdminInquiryAssistantController,
     SupplementDashboardController,
     IngredientSuggestionsController,
     NutritionCalculationController,
@@ -758,6 +765,7 @@ validatePrismaConfig();
     OrderShipmentService,
     ShippingAssistantService,
     PurchasingAssistantService,
+    InquiryAssistantService,
     {
       provide: PRODUCTION_BATCH_REPOSITORY,
       useFactory: (prismaService?: PrismaService) => {

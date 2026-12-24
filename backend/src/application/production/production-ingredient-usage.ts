@@ -12,16 +12,15 @@
  * 结果是"员工看到的数字"和"系统要扣的数字"可能不是同一个数。
  * 这里按**车间界面一致的口径**实现，供扣减原料库存使用：
  *
- *   投料毛重 = 锅净产出 × 损耗率
+ *   投料毛重（生料下锅总重） = 锅净产出 × 损耗率
  *   食材/包材：**克数 ÷ 食材克数合计**（没有克数才退回存着的配比%）× 投料毛重
- *   补剂：按营养素目标定量（与成本核算同一个函数），没有目标时才回退到配比
+ *   补剂：按营养素目标定量（与成本核算同一个函数），**以本锅生料下锅总重为基数、不乘补剂损耗率**（2026-12-24 老板确认口径）
  *
  * 为什么食材优先用克数：快照里的 `ratio` 是发布时写死的，分母一旦过期
  * （2026-10-28：克数合计 311g、配比按 385.2g 算），车间就会少投料 20%。
  * 克数不随分母变化，所以有克数就一定能算对。
  *
- * 补剂损耗率取「该补剂自己的损耗率」，没设时才用全局配置值 ——
- * 与成本核算保持一致（实测 33 种补剂里 30 种已显式设过）。
+ * 补剂损耗率只用于采购备货与成本计价，绝不进入车间制作单与打印单实际投料量。
  */
 
 import type { SupplementTarget } from '../../domain/ingredient/types';
@@ -88,8 +87,8 @@ export function calculateProductionUsage(
   const foodWeightTotalG = recipeItems.reduce((sum, item) => {
     const rawType = String(item?.ingredient_type || 'FOOD').toUpperCase();
     if (rawType === 'SUPPLEMENT' || rawType === 'PACKAGING') return sum;
-    const weight = Number(item?.example_weight ?? item?.exampleWeight);
-    return Number.isFinite(weight) && weight > 0 ? sum + weight : sum;
+    const weight = resolveFoodExampleWeightG(item);
+    return weight !== null ? sum + weight : sum;
   }, 0);
 
   for (const item of recipeItems) {
@@ -111,8 +110,7 @@ export function calculateProductionUsage(
         item,
         name,
         ingredientId,
-        totalProductionG,
-        defaultLossRate: params.supplementLossRate,
+        foodInputWeightG,
       });
       if (resolved) {
         items.push(resolved);
@@ -130,7 +128,7 @@ export function calculateProductionUsage(
       continue;
     }
 
-    const exampleWeightG = Number(item?.example_weight ?? item?.exampleWeight);
+    const exampleWeightG = resolveFoodExampleWeightG(item) ?? Number.NaN;
     const derivedRatio =
       type === 'FOOD' &&
       foodWeightTotalG > 0 &&
@@ -180,29 +178,45 @@ export function calculateProductionUsage(
   return { foodInputWeightG, lossRate, items, skipped };
 }
 
+function resolveFoodExampleWeightG(item: any): number | null {
+  const rawWeight = Number(item?.example_weight ?? item?.exampleWeight);
+  if (!Number.isFinite(rawWeight) || rawWeight <= 0) {
+    return null;
+  }
+  const rawBasisType = String(
+    item?.nutrition_profile_snapshot?.meta?.rawBasisType ?? '',
+  ).toUpperCase();
+  if (rawBasisType === 'PER_1_ML' || rawBasisType === 'PER_100_ML') {
+    const density = positive(
+      item?.properties?.density_g_per_ml ??
+        item?.nutrition_profile_snapshot?.meta?.densityGPerMl,
+    );
+    if (density) {
+      return rawWeight * density;
+    }
+  }
+  return rawWeight;
+}
+
 function resolveSupplementUsage(params: {
   item: any;
   name: string;
   ingredientId: string;
-  totalProductionG: number;
-  defaultLossRate: number;
+  foodInputWeightG: number;
 }): ProductionUsageItem | null {
-  const { item, name, ingredientId, totalProductionG } = params;
+  const { item, name, ingredientId, foodInputWeightG } = params;
 
   const targets = normalizeTargets(item?.supplement_targets);
-  const lossRate =
-    positive(item?.properties?.production_loss_rate) ??
-    positive(params.defaultLossRate) ??
-    1;
 
   if (targets.length > 0 && item?.nutrition_profile_snapshot) {
     try {
       const dose = calculateSupplementDose({
         nutritionProfile: item.nutrition_profile_snapshot,
         targets,
-        // 与成本核算同一口径：基准是净产出，损耗单独乘
-        basisWeightG: totalProductionG,
-        lossRate,
+        // 车间实际投料：以本锅生料下锅总重为基数，且不乘补剂损耗率（避免过量投料与双算损耗）
+        basisWeightG: foodInputWeightG,
+        baseUnit: item?.base_unit ?? item?.baseUnit ?? null,
+        lossRate: 1,
       });
       const requiredAmount = round4(dose.amount);
       if (requiredAmount > 0) {
@@ -213,9 +227,9 @@ function resolveSupplementUsage(params: {
           type: 'SUPPLEMENT',
           requiredAmount,
           unit,
-          calculation: `按营养素目标：净产出 ${round2(
-            totalProductionG,
-          )}g ÷ 1000 × 每 kg 目标量 ÷ 浓度 × 损耗率 ${lossRate} = ${requiredAmount}${unit}`,
+          calculation: `按营养素目标：生料下锅总重 ${round2(
+            foodInputWeightG,
+          )}g ÷ 1000 × 每 kg 目标量 ÷ 浓度 = ${requiredAmount}${unit}（不含补剂损耗余量）`,
         };
       }
     } catch {
@@ -223,13 +237,10 @@ function resolveSupplementUsage(params: {
     }
   }
 
-  // 回退：按配比（补剂里也有按比例加的，例如某些粉剂）
+  // 回退：按配比（补剂里也有按比例加的，例如某些粉剂）；同样以生料下锅总重为准，不乘补剂损耗率
   const ratio = positive(item?.ratio);
   if (!ratio) return null;
-  const lossRateForRatio = positive(item?.properties?.production_loss_rate) ?? 1;
-  const requiredAmount = round4(
-    totalProductionG * lossRateForRatio * (ratio / 100),
-  );
+  const requiredAmount = round4(foodInputWeightG * (ratio / 100));
   if (requiredAmount <= 0) return null;
 
   return {
@@ -238,9 +249,9 @@ function resolveSupplementUsage(params: {
     type: 'SUPPLEMENT',
     requiredAmount,
     unit: resolveSupplementUnit(item),
-    calculation: `按配比：净产出 ${round2(
-      totalProductionG,
-    )}g × 损耗率 ${lossRateForRatio} × 配比 ${ratio}% = ${requiredAmount}`,
+    calculation: `按配比：生料下锅总重 ${round2(
+      foodInputWeightG,
+    )}g × 配比 ${ratio}% = ${requiredAmount}（不含补剂损耗余量）`,
   };
 }
 

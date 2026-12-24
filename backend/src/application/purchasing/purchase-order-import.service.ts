@@ -2264,6 +2264,11 @@ ingredient 必须是“允许的原料”里的原文；不确定时 ingredient 
       paid: numOrNull(row.paid),
       /** 本单识别到的称重补差退款总额（元，正数）；未发生时为 null */
       weightRefundAmount,
+      /** 发生称重退差时提示员工或 AI 采购助手核对实收克重，勿仅减金额不减重量 */
+      weightRefundReviewHint:
+        weightRefundAmount !== null && weightRefundAmount > 0
+          ? '本单存在称重退差，请员工或 AI 采购助手核对实收克重后再确认入库'
+          : null,
       incomplete: row.incomplete,
       incompleteReason: row.incompleteReason,
       status: row.status,
@@ -2315,6 +2320,10 @@ ingredient 必须是“允许的原料”里的原文；不确定时 ingredient 
       // 模型当时读到的净金额（已扣该行称重退差），用于「和原图对照」；员工改过之后 lineTotal 会变。
       aiLineTotal,
       weightRefund,
+      weightRefundReviewHint:
+        weightRefund !== null && weightRefund > 0
+          ? `发生称重退差 ¥${weightRefund}，请核对实收克重并按实收折算数量后再入库`
+          : null,
       ingredientId,
       procurementSkuId: line.procurementSkuId ?? null,
       isPersonal: line.isPersonal,

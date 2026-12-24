@@ -7,7 +7,7 @@
  *
  * 所以下面把三种原料的口径逐条钉死：
  *   食材   = 净产出 × 损耗率 × 配比%
- *   补剂   = 按营养素目标定量（与成本核算同一个函数），没有目标时回退配比
+ *   补剂   = 按营养素目标定量（**以生料下锅总重为基数、不乘补剂损耗率**），没有目标时回退配比
  *   算不出的原料要**明确报出来**，不能静默丢掉
  */
 import { calculateProductionUsage } from '../../../src/application/production/production-ingredient-usage';
@@ -140,6 +140,38 @@ describe('原料用量 · 食材', () => {
     expect(result.items[0].requiredAmount).toBeCloseTo(1070, 4);
   });
 
+  it('营养素档案显式按 mL 计（PER_100_ML / PER_1_ML）时，示例用量先乘密度折成克再算占比', () => {
+    const result = calculateProductionUsage({
+      recipeSnapshot: buildSnapshot(
+        [
+          foodItem({
+            ingredient_id: 'ing-meat',
+            name: '鸡胸',
+            ratio: 90.8,
+            example_weight: 908,
+          }),
+          foodItem({
+            ingredient_id: 'ing-oil',
+            name: '亚麻籽油',
+            ratio: 9.2,
+            example_weight: 100,
+            properties: { density_g_per_ml: 0.92 },
+            nutrition_profile_snapshot: { meta: { rawBasisType: 'PER_100_ML' } },
+          }),
+        ],
+        1.0,
+      ),
+      totalProductionG: 1000,
+      supplementLossRate: 1.02,
+    });
+
+    const oil = result.items.find((item) => item.ingredientId === 'ing-oil');
+    const meat = result.items.find((item) => item.ingredientId === 'ing-meat');
+    // 100 mL × 0.92 = 92 g，总重 = 908 + 92 = 1000 g → 油 92 g，鸡胸 908 g
+    expect(oil?.requiredAmount).toBeCloseTo(92, 4);
+    expect(meat?.requiredAmount).toBeCloseTo(908, 4);
+  });
+
   it('没有配比的原料要报出来，而不是静默按 0 处理', () => {
     const result = calculateProductionUsage({
       recipeSnapshot: buildSnapshot([foodItem({ ratio: 0 })]),
@@ -153,8 +185,8 @@ describe('原料用量 · 食材', () => {
   });
 });
 
-describe('原料用量 · 补剂（按营养素目标定量）', () => {
-  it('按营养素目标算，而不是按配比 —— 这类补剂的配比本来就是 0', () => {
+describe('原料用量 · 补剂（按营养素目标定量 · 2026-12-24 确认口径）', () => {
+  it('以本锅生料下锅总重为基数，且不乘补剂自身损耗率', () => {
     const result = calculateProductionUsage({
       recipeSnapshot: buildSnapshot([supplementItem()]),
       totalProductionG: 1000,
@@ -163,31 +195,32 @@ describe('原料用量 · 补剂（按营养素目标定量）', () => {
 
     expect(result.items).toHaveLength(1);
     const item = result.items[0];
-    // 每 kg 目标 1250mg ÷ 浓度 400mg/g（40000mg/100g）= 3.125g/kg × 1kg × 损耗 1.02
-    expect(item.requiredAmount).toBeCloseTo(3.1875, 4);
+    // 生料下锅总重 1000g × 1.07 = 1070g；每 kg 目标 1250mg ÷ 浓度 400mg/g = 3.125g/kg × 1.07kg = 3.34375g（不乘 1.02 补剂损耗）
+    expect(item.requiredAmount).toBeCloseTo(3.3438, 4);
     expect(item.type).toBe('SUPPLEMENT');
-    expect(item.calculation).toContain('营养素目标');
+    expect(item.calculation).toContain('生料下锅总重');
+    expect(item.calculation).toContain('不含补剂损耗余量');
     expect(result.skipped).toHaveLength(0);
   });
 
-  it('补剂自己设了损耗率就用它自己的', () => {
+  it('补剂自己设了损耗率也不进入车间实际投料量', () => {
     const result = calculateProductionUsage({
       recipeSnapshot: buildSnapshot([
-        supplementItem({ properties: { production_loss_rate: 1.05 } }),
+        supplementItem({ properties: { production_loss_rate: 1.15 } }),
       ]),
       totalProductionG: 1000,
       supplementLossRate: 1.02,
     });
-    expect(result.items[0].requiredAmount).toBeCloseTo(3.28125, 4);
+    expect(result.items[0].requiredAmount).toBeCloseTo(3.3438, 4);
   });
 
-  it('没设损耗率时才用全局值', () => {
+  it('全局补剂损耗率变动不影响车间实际投料量', () => {
     const result = calculateProductionUsage({
       recipeSnapshot: buildSnapshot([supplementItem({ properties: {} })]),
       totalProductionG: 1000,
       supplementLossRate: 1.5,
     });
-    expect(result.items[0].requiredAmount).toBeCloseTo(4.6875, 4);
+    expect(result.items[0].requiredAmount).toBeCloseTo(3.3438, 4);
   });
 
   it('既没有营养素目标也没有配比时，明确报出来（这正是原先抛错的地方）', () => {
@@ -204,14 +237,14 @@ describe('原料用量 · 补剂（按营养素目标定量）', () => {
     expect(result.skipped[0].reason).toContain('营养素目标');
   });
 
-  it('浓度缺失导致算不出来时，回退到配比而不是让整锅失败', () => {
+  it('浓度缺失导致算不出来时，回退到配比（按生料下锅总重、不乘补剂损耗）', () => {
     const result = calculateProductionUsage({
       recipeSnapshot: buildSnapshot([
         supplementItem({
           // 有目标但快照里没有浓度
           nutrition_profile_snapshot: null,
           ratio: 1,
-          properties: { production_loss_rate: 1 },
+          properties: { production_loss_rate: 1.2 },
         }),
       ]),
       totalProductionG: 1000,
@@ -219,8 +252,10 @@ describe('原料用量 · 补剂（按营养素目标定量）', () => {
     });
 
     expect(result.items).toHaveLength(1);
-    expect(result.items[0].requiredAmount).toBeCloseTo(10, 4);
+    // 1000 × 1.07 × 1% = 10.7（不乘 1.2 补剂损耗）
+    expect(result.items[0].requiredAmount).toBeCloseTo(10.7, 4);
     expect(result.items[0].calculation).toContain('按配比');
+    expect(result.items[0].calculation).toContain('生料下锅总重');
   });
 });
 

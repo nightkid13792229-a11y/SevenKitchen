@@ -43,10 +43,10 @@
 
 用户确认已付款约 **1 小时**（或确认已送达）后执行：
 
-1. **核实送达与称重退差**：打开平板对应商超 App 的订单详情页与退款详情页，确认已送达，逐项核对是否有**称重退差**或缺货退款及最终实付净额。
+1. **核实送达与称重退差（必核实收克重）**：打开平板对应商超 App 的订单详情页与退款详情页，确认已送达，逐项核对是否有**称重退差**或缺货退款及最终实付净额。**凡出现称重退差，绝不能只扣退款金额不改重量**：务必核对小票/订单页或到货实称克重，按实收克重折算采购数量（例如拍下 2 份×500g=¥40，实收 850g 退 ¥6，数量应填 `1.7` 份），防止账面虚增库存和拉低后续原料单价。
 2. **上传订单长图触发识别**：截取并无缝拼接完整订单详情长图，调用 `POST /staff/purchasing/upload-order-screenshot` → `POST /staff/purchasing/lists/:id/order-imports`（系统自动开始采购清单、自动识别并扣减行级称重退差、拦截单位与品种冲突）。
 3. **自动新建缺失采购商品**：若草稿提示某行匹配不到现有采购商品（`needsNewSku`），按手册 `04` 第一条线直接调用官方接口按实买规格/包装/渠道自动建品并绑定。
-4. **复核草稿并生成正式采购记录**：逐行核对商品、数量、单位与退差后实付金额（确保各行之和与订单商品净额一致），调用 `POST /staff/purchasing/order-imports/confirm`。
+4. **复核草稿并生成正式采购记录**：逐行核对商品、数量、单位与退差后实付金额（确保各行之和与订单商品净额一致；若草稿提示 `weightRefundReviewHint`，先按步骤 1 核实并修正该行实收折算数量），调用 `POST /staff/purchasing/order-imports/confirm`。
 5. **一键清理未采项并完成入库**：调用 `POST /admin/purchasing/lists/:id/items/batch-no-purchase` 将未采购的剩余项标为「无需采购」，再调用 `POST /admin/purchasing/lists/:id/complete` 触发自动入库。
 6. **提交待审报销单**：调用 `POST /staff/purchasing/upload-receipt-photo` 上传订单长图与称重退差凭证，调用 `POST /staff/purchasing/reimbursements` 提交报销单，填齐 `voucherAmount`、`weightRefundAmount`、`platformShippingFee`、`platformPackagingFee`，确认净额与实付一致、状态为「待审核」。**严禁调用已停用的 `agent-review` 接口**。
 7. **收尾汇报**：清理平板临时图片并切回米家监控；通过 **「七号厨房采购助手」** 发送闭环汇报（原付/退差/实付、自动新建商品、入库状态、报销单号），提醒用户在管理后台做最终审批。

@@ -172,6 +172,9 @@ export function buildProductionRecipeSnapshot(
         preparation_method: preparationMethodText,
         preparation_methods:
           preparationMethodNames.length > 0 ? preparationMethodNames : undefined,
+        ...(ingredient?.type === IngredientType.SUPPLEMENT && ingredient?.baseUnit
+          ? { base_unit: ingredient.baseUnit }
+          : {}),
         unit_display_label: ingredient?.unitDisplayLabel ?? undefined,
       };
     }),

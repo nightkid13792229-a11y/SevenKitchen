@@ -43,6 +43,7 @@ export interface RecipeSnapshotItem {
   /** 部位 / 状态 / 预处理原话（2026-11-07，制作单按这个印，标点/顺序不改写） */
   preparation_method?: string;
   sort_order?: number; // 原料在食谱中的顺序
+  base_unit?: string; // 补剂库存基准单位（G/ML/PCS），用于 PER_SERVING 浓度换算校验
   unit_display_label?: string; // 补剂类型：单位显示标签（如"粒"、"片"、"g"）
 }
 

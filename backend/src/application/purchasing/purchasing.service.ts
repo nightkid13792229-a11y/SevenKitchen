@@ -1862,6 +1862,18 @@ export class PurchasingService {
       );
     }
 
+    if (type === 'SUPPLEMENT' && hasCustomFactor) {
+      const netAmount = Number(detail?.netAmount || 0);
+      const baseWithoutLoss =
+        Number.isFinite(netAmount) && netAmount > 0
+          ? netAmount
+          : this.resolveSnapshotPurchaseQuantity(detail, type);
+      return this.applyConsumptionFactorToPurchaseQuantity(
+        baseWithoutLoss,
+        ingredient,
+      );
+    }
+
     const baseQuantity = this.resolveSnapshotPurchaseQuantity(detail, type);
     return this.applyConsumptionFactorToPurchaseQuantity(
       baseQuantity,

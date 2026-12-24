@@ -934,6 +934,29 @@ export class InventoryService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      // 防提前释放预占：如果本批次仍有未完成账面扣料的锅次（例如自动扣料失败或开关被关闭），
+      // 保留库存预占单，避免同一笔现存库存次日被采购单重复抵扣造成断料。
+      if (_batchId && typeof tx?.packagingUnit?.findMany === 'function') {
+        const undeductedUnits = await tx.packagingUnit.findMany({
+          where: {
+            productionBatchId: _batchId,
+            inventoryDeductedAt: null,
+          },
+          select: { id: true },
+        });
+        if (undeductedUnits.length > 0) {
+          this.logger.warn(
+            `[consumeAllocationsForOrderIds] 批次 ${_batchId} 仍有 ${undeductedUnits.length} 锅未完成原料账面扣减，暂不释放库存预占单`,
+          );
+          return {
+            consumedAllocationCount: 0,
+            ledgerEntryCount: 0,
+            totalConsumedQuantityG: 0,
+            totalInventoryCost: 0,
+          };
+        }
+      }
+
       const allocations = await tx.inventoryAllocation.findMany({
         where: {
           status: 'ACTIVE',

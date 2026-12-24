@@ -19,6 +19,7 @@ export interface CalculateSupplementDoseInput {
   nutritionProfile: NutritionProfile | null | undefined;
   targets: SupplementTarget[];
   basisWeightG: number;
+  baseUnit?: string | null;
   displayUnit?: string | null;
   lossRate?: number;
 }
@@ -74,6 +75,7 @@ export function calculateSupplementDose(
     const resolution = resolveSupplementConcentration(
       input.nutritionProfile,
       target.fieldPath,
+      { baseUnit: input.baseUnit },
     );
 
     if (!resolution) {

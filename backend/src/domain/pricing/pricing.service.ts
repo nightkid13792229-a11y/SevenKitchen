@@ -1335,6 +1335,7 @@ export class PricingService {
               nutritionProfile: ingredient.nutritionProfile,
               targets,
               basisWeightG: totalNetFoodWeightG,
+              baseUnit: ingredient.baseUnit,
               displayUnit: ingredient.unitDisplayLabel,
               lossRate: customLoss,
             });

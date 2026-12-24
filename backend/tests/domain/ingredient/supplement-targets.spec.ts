@@ -185,6 +185,63 @@ describe('supplement targets v2 dosing', () => {
     expect(result.limitingTarget.totalNutrientNeeded).toBe(370);
   });
 
+  it('converts per-serving profiles by servingWeightG when baseUnit is G', () => {
+    const result = calculateSupplementDose({
+      nutritionProfile: {
+        meta: { rawBasisType: 'PER_SERVING', servingWeightG: 5 },
+        macros: {},
+        minerals: { calcium: 500 },
+        vitamins: {},
+        fattyAcids: {},
+        aminoAcids: {},
+        customItems: [],
+      } as any,
+      targets: [
+        {
+          fieldPath: 'minerals.calcium',
+          label: '钙',
+          targetValuePerKg: 1000,
+          unit: 'mg',
+        },
+      ],
+      basisWeightG: 1000,
+      baseUnit: 'G',
+      lossRate: 1,
+    });
+
+    // 500mg / 5g = 100mg/g → 1000mg / 100mg/g = 10g
+    expect(result.amount).toBeCloseTo(10, 6);
+    expect(result.unit).toBe('g');
+    expect(result.limitingTarget.concentration).toBe(100);
+  });
+
+  it('rejects per-serving profiles without servingWeightG when baseUnit is G', () => {
+    expect(() =>
+      calculateSupplementDose({
+        nutritionProfile: {
+          meta: { rawBasisType: 'PER_SERVING' },
+          macros: {},
+          minerals: { calcium: 500 },
+          vitamins: {},
+          fattyAcids: {},
+          aminoAcids: {},
+          customItems: [],
+        } as any,
+        targets: [
+          {
+            fieldPath: 'minerals.calcium',
+            label: '钙',
+            targetValuePerKg: 1000,
+            unit: 'mg',
+          },
+        ],
+        basisWeightG: 1000,
+        baseUnit: 'G',
+        lossRate: 1,
+      }),
+    ).toThrow('Missing concentration for supplement target: minerals.calcium');
+  });
+
   it('rejects EPA+DHA as a field path', () => {
     expect(() =>
       validateSupplementTargets([

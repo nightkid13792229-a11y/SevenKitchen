@@ -20,6 +20,7 @@ const SUPPORTED_RAW_BASIS_TYPES = new Set([
 export function resolveSupplementConcentration(
   nutritionProfile: NutritionProfile | null | undefined,
   fieldPath: string,
+  options?: { baseUnit?: string | null },
 ): SupplementConcentrationResolution | undefined {
   const explicitRawBasisType = (nutritionProfile as any)?.meta?.rawBasisType;
   if (
@@ -53,6 +54,20 @@ export function resolveSupplementConcentration(
         profile.meta.servingWeightG && profile.meta.servingWeightG > 0
           ? profile.meta.servingWeightG
           : undefined;
+      const baseUnit = String(options?.baseUnit ?? '').trim().toUpperCase();
+      // 若标签按「每份」录入但原料按「克」计价与管库存，必须除以每份克重得到每克浓度；缺每份克重时拒绝猜数
+      if (baseUnit === 'G') {
+        if (!servingWeightG) {
+          return undefined;
+        }
+        const perGram = value / servingWeightG;
+        return {
+          concentrationPerUnit: perGram,
+          doseUnit: 'g',
+          servingWeightG,
+          concentrationPerG: perGram,
+        };
+      }
       return {
         concentrationPerUnit: value,
         doseUnit: 'serving',

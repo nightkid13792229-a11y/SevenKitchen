@@ -425,17 +425,26 @@ describe('补剂订单 · 分装发货售后', () => {
   });
 
   describe('分装标签', () => {
-    it('已付款未分装也可以直接打标签，自动补分装日期/效期，批号留空', async () => {
-      // 2026-11-02：不再填原瓶到期日和批号。
+    it('已付款未发货打标签：单套也附带 1 张外袋封面贴，分装日期按当天打印日期，真正打印后落库', async () => {
       const result = await service.getOrderLabels('order-1');
 
-      expect(result.labels).toHaveLength(2);
-      for (const label of result.labels) {
+      const itemLabels = result.labels.filter((l) => l.labelType !== 'SET_COVER');
+      const coverLabels = result.labels.filter((l) => l.labelType === 'SET_COVER');
+      expect(itemLabels).toHaveLength(2);
+      expect(coverLabels).toHaveLength(1);
+      expect(coverLabels[0].labelId).toBe('cover#1');
+      for (const label of itemLabels) {
         expect(label.packedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
         expect(label.expiryDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
         expect(label.batchNo).toBeNull();
       }
-      // 首次打标签就把分装日期落库，补打不会重新起算
+      // 仅预览时不提前锁死旧日期；真正打印后才把分装日期与效期落库
+      expect(store.items[0].packedAt).toBeNull();
+
+      await service.recordLabelsPrinted(
+        'order-1',
+        result.labels.map((l) => l.labelId),
+      );
       expect(store.items[0].packedAt).not.toBeNull();
       expect(store.items[0].packedExpiryDate).not.toBeNull();
     });
@@ -448,8 +457,8 @@ describe('补剂订单 · 分装发货售后', () => {
       );
     });
 
-    it('分装后每个补剂出标签，含效期、批号与储存条件', async () => {
-      store.status = 'PACKED';
+    it('已发货订单保留当时冻结的分装日期与效期，含批号与储存条件', async () => {
+      store.status = 'SHIPPED';
       const packedAt = new Date('2026-09-18T02:00:00Z');
       store.items[0].packedAt = packedAt;
       store.items[0].packedExpiryDate = new Date('2027-03-18T00:00:00Z');
@@ -462,7 +471,8 @@ describe('补剂订单 · 分装发货售后', () => {
       expect(result.orderNo).toBe('SP20260918-001');
       expect(result.brandName).toBe('赛文的食堂');
       expect(result.receiverName).toBe('赵晨');
-      expect(result.labels).toHaveLength(2);
+      // 2 张小袋 + 1 张单套外袋封面贴
+      expect(result.labels).toHaveLength(3);
 
       const kelp = result.labels[0];
       expect(kelp.productName).toBe('海藻粉');

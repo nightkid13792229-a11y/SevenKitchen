@@ -92,7 +92,7 @@ description: >-
 3. **提交发货**：登录 → 查箱型 → `POST /admin/order-shipments`（鲜食 1 单 1 包也走这里，不传 `skipWaybillCheck`）。见 [api-contract.md](references/api-contract.md)。
 4. **回查与收尾汇报**：
    - 只读复核订单变「已发货」、运单号与分摊运费（真实本金）准确、`inventory_ledger_entry` 已生成 `PACKAGING_CONSUMPTION` 包材流水（开关开时；补剂标签应为 `总铝箔袋数 + 套数`）；
-   - **补剂单必查原料扣减对账**：逐项核对 `SUPPLEMENT_PACK_CONSUMPTION` 扣减量与订单最新 `supplement_order_item`（`packed_amount × bags`）完全一致，发现任何偏差立即标红报警；
+   - **补剂单必查原料扣减对账**：逐项核对 `SUPPLEMENT_PACK_CONSUMPTION` 净扣减量与订单最新 `supplement_order_item`（按基准单位换算 `mg→g / kg→g / L→ml` 并按同原料合并 `packed_amount × bags`）完全一致，发现任何偏差立即标红报警；
    - **微信同步与订阅消息巡检**：确认微信商户物流上传日志成功（线下收款单无需上传）；顺手查最近几分钟后端日志是否有非 `43101`（用户未订阅）的微信订阅消息报错（如 `47003` 模板字段不匹配），有异常绝不报“全部正常”；
    - 若账单已付，核对 `待支付 0` 以及新速运通卡余额变化（`总扣款 = 本金扣款 + 赠金扣款`，9:1 核验），**并留存本次发货后的「剩余本金 + 剩余赠金」**供月度微信充值对账；
    - 清理平板临时图片并切回米家监控画面；通过 **「七号厨房发货助手」** 汇报发货明细、扣包材/原料核对汇总、实扣本金与剩余本金、微信同步状态、剩余待发单数及异常单提示。

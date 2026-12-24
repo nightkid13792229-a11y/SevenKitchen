@@ -71,9 +71,10 @@ export function addMonths(date: Date, months: number): Date {
 export function resolvePackedExpiryDate(
   packedAt: Date,
   shelfLifeMonths: number,
-  sourceExpiryDate: Date,
+  sourceExpiryDate?: Date | null,
 ): Date {
   const byRule = addMonths(packedAt, shelfLifeMonths);
+  if (!sourceExpiryDate) return byRule;
   return sourceExpiryDate.getTime() < byRule.getTime()
     ? sourceExpiryDate
     : byRule;
@@ -2195,7 +2196,7 @@ export class SupplementOrderService {
    * 分装标签数据。
    * 一个补剂一袋，一袋一张标签；效期在分装环节已算好，未分装不允许打印。
    */
-  /** 标签补打留痕；同一张多次打印会累计 printCount */
+  /** 标签打印/补打留痕；未发货订单同步把本次打印日期写入分装日期与效期（2026-12-24 修复） */
   async recordLabelsPrinted(
     orderId: string,
     labelIds: string[],
@@ -2203,29 +2204,70 @@ export class SupplementOrderService {
   ): Promise<{ printCount: number; reprint: boolean }> {
     const order = await this.prisma.supplementOrder.findUnique({
       where: { id: orderId },
-      select: { id: true },
+      include: { items: true },
     });
     if (!order) throw new NotFoundException('补剂订单不存在');
 
-    const previous = await this.prisma.supplementOrderEvent.count({
-      where: { orderId, type: 'LABEL_PRINTED' },
-    });
+    const previous = (this.prisma as any).supplementOrderEvent?.count
+      ? await this.prisma.supplementOrderEvent.count({
+          where: { orderId, type: 'LABEL_PRINTED' },
+        })
+      : 0;
     const cleanIds = Array.from(new Set(labelIds.filter(Boolean))).slice(0, 100);
-    await this.prisma.supplementOrderEvent.create({
-      data: {
-        orderId,
-        type: 'LABEL_PRINTED',
-        actorType: actor.type,
-        actorId: actor.id ?? null,
-        reason: previous > 0 ? '标签补打' : '标签打印',
-        metadata: {
-          labelIds: cleanIds,
-          labelCount: cleanIds.length,
-          printCount: previous + 1,
-          reprint: previous > 0,
+    const now = new Date();
+
+    // 未发货订单打印标签时，以实际打标签日期更新分装日期与效期，避免沿用历史预览日或发货日
+    if (
+      !['SHIPPED', 'COMPLETED', 'CANCELLED'].includes(order.status) &&
+      Array.isArray(order.items) &&
+      order.items.length > 0
+    ) {
+      const includesCoverOrAll =
+        cleanIds.length === 0 ||
+        cleanIds.some((id) => id.startsWith('cover#'));
+      const printedItemIds = new Set(
+        cleanIds
+          .filter((id) => !id.startsWith('cover#'))
+          .map((id) => id.split('#')[0])
+          .filter(Boolean),
+      );
+      const targetItems = includesCoverOrAll
+        ? order.items
+        : order.items.filter((item) => printedItemIds.has(item.id));
+
+      for (const item of targetItems) {
+        const packedExpiryDate = resolvePackedExpiryDate(
+          now,
+          item.shelfLifeMonths,
+          item.sourceExpiryDate,
+        );
+        await this.prisma.supplementOrderItem.update({
+          where: { id: item.id },
+          data: {
+            packedAt: now,
+            packedExpiryDate,
+          },
+        });
+      }
+    }
+
+    if ((this.prisma as any).supplementOrderEvent?.create) {
+      await this.prisma.supplementOrderEvent.create({
+        data: {
+          orderId,
+          type: 'LABEL_PRINTED',
+          actorType: actor.type,
+          actorId: actor.id ?? null,
+          reason: previous > 0 ? '标签补打' : '标签打印',
+          metadata: {
+            labelIds: cleanIds,
+            labelCount: cleanIds.length,
+            printCount: previous + 1,
+            reprint: previous > 0,
+          },
         },
-      },
-    });
+      });
+    }
     return { printCount: previous + 1, reprint: previous > 0 };
   }
 
@@ -2289,15 +2331,17 @@ export class SupplementOrderService {
       throw new BadRequestException('订单已取消，不能打印标签');
     }
 
-    // 还没走过分装工单的单：第一次打标签时补日期/效期，不再要求员工填写。
+    // 2026-12-24 老板确认：未发货订单打标签时，分装日期与效期始终跟着当天打标签日期走
+    // （预览不提前锁死旧日期；真正点击打印时由 recordLabelsPrinted 落库，发货时保留打印日期）；
+    // 已发货/已完成订单展示当时冻结的历史分装日期。
+    const isUnshipped = !['SHIPPED', 'COMPLETED'].includes(order.status);
+    const labelNow = new Date();
     if (
-      order.items.some(
-        (item) => !item.packedAt || !item.packedExpiryDate,
-      )
+      !isUnshipped &&
+      order.items.some((item) => !item.packedAt || !item.packedExpiryDate)
     ) {
-      const now = new Date();
       await this.prisma.$transaction(async (tx) => {
-        await this.ensurePackingSnapshot(tx, order, now);
+        await this.ensurePackingSnapshot(tx, order, labelNow);
       });
     }
 
@@ -2334,7 +2378,22 @@ export class SupplementOrderService {
 
     const itemLabels: SupplementLabel[] = order.items.flatMap((item) => {
       const bagTotal = Math.max(1, item.bags ?? 1);
-      const expiryDate = this.toDateText(item.packedExpiryDate);
+      const effectivePackedAt = isUnshipped
+        ? labelNow
+        : (item.packedAt ?? labelNow);
+      const effectiveExpiry = isUnshipped
+        ? resolvePackedExpiryDate(
+            labelNow,
+            item.shelfLifeMonths,
+            item.sourceExpiryDate,
+          )
+        : (item.packedExpiryDate ??
+          resolvePackedExpiryDate(
+            effectivePackedAt,
+            item.shelfLifeMonths,
+            item.sourceExpiryDate,
+          ));
+      const expiryDate = this.toDateText(effectiveExpiry);
       const requestedNum = Number(item.requestedAmount);
       const packedNum = Number(item.packedAmount);
       const usageDisplay = resolveSupplementUsageDisplay(
@@ -2363,9 +2422,7 @@ export class SupplementOrderService {
         itemId: item.id,
         productName: item.name,
         amountText: `${formatAmount(item.packedAmount)}${item.unit}`,
-        packedDate: item.packedAt
-          ? TimezoneUtil.shanghaiDateKey(item.packedAt)
-          : '',
+        packedDate: TimezoneUtil.shanghaiDateKey(effectivePackedAt),
         expiryDate,
         batchNo: item.batchNo,
         storageCondition: item.storageCondition || DEFAULT_STORAGE_CONDITION,
@@ -2401,12 +2458,12 @@ export class SupplementOrderService {
       }));
     });
 
-    // 多套订单（>= 2 套）为每套外层大自封袋自动生成 1 张「外袋套装封面贴」
+    // 2026-12-24 老板确认：单套与多套订单统一为每套外层自封袋生成 1 张「外袋套装封面贴」
     const coverLabels: SupplementLabel[] = [];
-    if (setTotal > 1) {
+    if (order.items.length > 0 && setTotal >= 1) {
       const packedDate =
         itemLabels.find((l) => l.packedDate)?.packedDate ||
-        TimezoneUtil.shanghaiDateKey(new Date());
+        TimezoneUtil.shanghaiDateKey(labelNow);
       for (let setIndex = 1; setIndex <= setTotal; setIndex += 1) {
         // 仅列出实际装入本套的补剂（兼容人工调品/局部补发导致各补剂袋数不一致的边界场景）
         const setItems = order.items.filter(
@@ -2439,7 +2496,7 @@ export class SupplementOrderService {
           storageCondition: '',
           sourceProduct: '',
           sourceExpiryDate: '',
-          recipeSpecText: this.formatLabelRecipeSpecText(recipeMeta, true),
+          recipeSpecText: this.formatLabelRecipeSpecText(recipeMeta, setTotal > 1),
           recipeName: recipeMeta.recipeName,
           totalWeightG: recipeMeta.totalWeightG,
           coverItems: coverBaseItems,

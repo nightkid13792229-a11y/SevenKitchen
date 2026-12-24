@@ -795,14 +795,14 @@ export class SupplementLabelService {
       }
     }
 
-    // 5. 内含补剂双列装箱核对清单
+    // 5. 内含补剂双列清单（2026-12-24 老板确认去掉勾选框）
     const items = label.coverItems || [];
     if (items.length > 0) {
       cursorY += mmToPx(3.3);
       ctx.font = `bold ${mmToPx(1.9)}px "${BOLD_FONT_FAMILY}"`;
       ctx.textAlign = 'left';
       ctx.fillText(
-        `内含 ${items.length} 袋补剂（装箱核对）：`,
+        `内含 ${items.length} 袋补剂：`,
         contentLeft,
         cursorY,
       );
@@ -831,7 +831,7 @@ export class SupplementLabelService {
         const y = listTop + row * rowStep + itemFontPx;
         if (y + Math.ceil(itemFontPx * DESCENT_RATIO) > listBottom) return;
 
-        let text = `[ ] ${item.name} ${item.amountText}`;
+        let text = `${item.name} ${item.amountText}`;
         if (idx === maxVisibleItems - 1 && items.length > maxVisibleItems) {
           text = `等共 ${items.length} 袋`;
         }

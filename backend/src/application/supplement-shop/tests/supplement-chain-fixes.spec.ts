@@ -261,4 +261,103 @@ describe('Supplement chain regression fixes (2026-12-24)', () => {
       },
     });
   });
+
+  it('reconciles ledger delta with next sourceVersion when a PACKED order is adjusted before shipping', async () => {
+    const createManyLedger = jest.fn().mockResolvedValue({ count: 2 });
+    const tx: any = {
+      inventoryAllocation: {
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      supplementOrder: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'ord-packed-1',
+          items: [
+            {
+              ingredientId: 'ing-algae',
+              name: '藻油',
+              unit: '粒',
+              packedAmount: 15,
+              bags: 3,
+            },
+          ],
+        }),
+      },
+      ingredient: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'ing-algae', name: '藻油', baseUnit: 'PCS', unitDisplayLabel: '粒' },
+        ]),
+      },
+      inventoryLedgerEntry: {
+        findMany: jest.fn().mockResolvedValue([
+          { ingredientId: 'ing-fish', deltaG: -75, sourceVersion: 1 },
+        ]),
+        createMany: createManyLedger,
+      },
+    };
+
+    const service = new SupplementInventoryService({} as any);
+    await service.consumeForOrder(tx, 'ord-packed-1', { allowMissing: true });
+
+    expect(createManyLedger).toHaveBeenCalledTimes(1);
+    const rows = createManyLedger.mock.calls[0][0].data;
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ingredientId: 'ing-fish',
+          deltaG: 75,
+          sourceVersion: 2,
+          sourceType: 'SUPPLEMENT_PACK_CONSUMPTION',
+        }),
+        expect.objectContaining({
+          ingredientId: 'ing-algae',
+          deltaG: -45,
+          sourceVersion: 2,
+          sourceType: 'SUPPLEMENT_PACK_CONSUMPTION',
+        }),
+      ]),
+    );
+  });
+
+  it('skips WeChat SHIPPED/COMPLETED subscription push when trackingNumber is empty (e.g. self-use order)', async () => {
+    const sendSubscriptionMessage = jest.fn();
+    const prisma: any = {
+      supplementOrder: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'ord-self-1',
+          orderNo: 'SP20261224-002',
+          userId: 'user-1',
+          packingDate: new Date('2026-12-24T00:00:00.000Z'),
+          trackingNumber: null,
+          carrierCode: null,
+          shippedAt: null,
+          paymentMethod: 'WECHAT_PAY',
+          adjustedAt: null,
+          adjustmentNote: null,
+          priceDiffRefundAmount: null,
+          priceDiffSubsidyAmount: null,
+          priceDiffRefundStatus: null,
+          items: [],
+        }),
+      },
+      customerMessage: { create: jest.fn().mockResolvedValue({}) },
+      supplementShopConfig: {
+        findUnique: jest.fn().mockResolvedValue({
+          wechatTemplateScheduled: 'tpl-sched',
+          wechatTemplateShipped: 'tpl-ship',
+          wechatTemplateDelay: 'tpl-delay',
+          wechatTemplateAftersale: 'tpl-after',
+        }),
+      },
+      user: {
+        findUnique: jest.fn().mockResolvedValue({ wechatOpenid: 'openid-1' }),
+      },
+    };
+
+    const service = new SupplementNotificationService(prisma, {
+      sendSubscriptionMessage,
+    } as any);
+    await service.notify('ord-self-1', 'COMPLETED');
+
+    expect(sendSubscriptionMessage).not.toHaveBeenCalled();
+  });
 });

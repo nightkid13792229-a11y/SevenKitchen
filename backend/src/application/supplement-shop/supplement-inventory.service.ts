@@ -134,21 +134,13 @@ export class SupplementInventoryService {
   }
 
   /**
-   * 订单改品或拆套后同步刷新 ACTIVE 预占行（2026-12-24 修复）。
-   * 仅当订单已有 ACTIVE 预占时原地替换 allocation_line，避免改单后预占与实发明细脱节。
+   * 订单改品或拆套后同步刷新库存预占 / 已扣料流水（2026-12-24 审查加固）。
+   * - 有 ACTIVE 预占时：原地替换 allocation_line；
+   * - 若旧流程已提前写过 SUPPLEMENT_PACK_CONSUMPTION（例如 PACKED 态改品/拆套）：
+   *   自动按差额写入下一版本冲正流水，避免发货时重复扣旧品或跳过新品数量变更。
    */
   async syncReservationForOrder(tx: Tx, orderId: string): Promise<void> {
     if (!this.enabled) return;
-
-    const allocation = await tx.inventoryAllocation.findFirst({
-      where: {
-        status: 'ACTIVE',
-        sourceType: 'SUPPLEMENT_PACK',
-        sourceOrderIds: { has: orderId },
-      },
-      select: { id: true },
-    });
-    if (!allocation) return;
 
     const order = await tx.supplementOrder.findUnique({
       where: { id: orderId },
@@ -168,16 +160,40 @@ export class SupplementInventoryService {
     if (!order || order.items.length === 0) return;
 
     const lines = await this.buildAllocationLines(tx, order.items);
-    await tx.inventoryAllocationLine.deleteMany({
-      where: { allocationId: allocation.id },
+
+    const allocation = await tx.inventoryAllocation.findFirst({
+      where: {
+        status: 'ACTIVE',
+        sourceType: 'SUPPLEMENT_PACK',
+        sourceOrderIds: { has: orderId },
+      },
+      select: { id: true },
     });
-    await tx.inventoryAllocationLine.createMany({
-      data: lines.map((line) => ({
-        allocationId: allocation.id,
-        ingredientId: line.ingredientId,
-        quantityG: line.quantity,
-      })),
-    });
+    if (allocation) {
+      await tx.inventoryAllocationLine.deleteMany({
+        where: { allocationId: allocation.id },
+      });
+      await tx.inventoryAllocationLine.createMany({
+        data: lines.map((line) => ({
+          allocationId: allocation.id,
+          ingredientId: line.ingredientId,
+          quantityG: line.quantity,
+        })),
+      });
+    }
+
+    if (typeof (tx.inventoryLedgerEntry as any)?.findMany === 'function') {
+      const existing = await tx.inventoryLedgerEntry.findMany({
+        where: {
+          sourceType: 'SUPPLEMENT_PACK_CONSUMPTION',
+          sourceId: orderId,
+        },
+        select: { ingredientId: true, deltaG: true, sourceVersion: true },
+      });
+      if (existing.length > 0) {
+        await this.reconcileConsumptionLedger(tx, orderId, lines, existing);
+      }
+    }
   }
 
   /**
@@ -209,7 +225,29 @@ export class SupplementInventoryService {
     });
 
     let requiredByIngredient = new Map<string, number>();
-    if (allocation) {
+    const order =
+      typeof (tx.supplementOrder as any)?.findUnique === 'function'
+        ? await tx.supplementOrder.findUnique({
+            where: { id: orderId },
+            select: {
+              items: {
+                select: {
+                  ingredientId: true,
+                  name: true,
+                  unit: true,
+                  packedAmount: true,
+                  bags: true,
+                },
+              },
+            },
+          })
+        : null;
+    if (order && order.items.length > 0) {
+      const lines = await this.buildAllocationLines(tx, order.items);
+      requiredByIngredient = new Map(
+        lines.map((line) => [line.ingredientId, line.quantity]),
+      );
+    } else if (allocation) {
       for (const line of allocation.lines) {
         requiredByIngredient.set(
           line.ingredientId,
@@ -218,25 +256,7 @@ export class SupplementInventoryService {
         );
       }
     } else {
-      const order = await tx.supplementOrder.findUnique({
-        where: { id: orderId },
-        select: {
-          items: {
-            select: {
-              ingredientId: true,
-              name: true,
-              unit: true,
-              packedAmount: true,
-              bags: true,
-            },
-          },
-        },
-      });
-      if (!order) return [];
-      const lines = await this.buildAllocationLines(tx, order.items);
-      requiredByIngredient = new Map(
-        lines.map((line) => [line.ingredientId, line.quantity]),
-      );
+      return [];
     }
 
     const ids = Array.from(requiredByIngredient.keys());
@@ -345,9 +365,24 @@ export class SupplementInventoryService {
     if (!order) throw new BadRequestException('补剂订单不存在');
 
     const lines = await this.buildAllocationLines(tx, order.items);
-    await this.writeConsumptionLedger(tx, orderId, lines);
+    await this.reconcileConsumptionLedger(tx, orderId, lines);
 
     if (allocation) {
+      if (
+        typeof (tx.inventoryAllocationLine as any)?.deleteMany === 'function' &&
+        typeof (tx.inventoryAllocationLine as any)?.createMany === 'function'
+      ) {
+        await tx.inventoryAllocationLine.deleteMany({
+          where: { allocationId: allocation.id },
+        });
+        await tx.inventoryAllocationLine.createMany({
+          data: lines.map((line) => ({
+            allocationId: allocation.id,
+            ingredientId: line.ingredientId,
+            quantityG: line.quantity,
+          })),
+        });
+      }
       await tx.inventoryAllocation.update({
         where: { id: allocation.id },
         data: { status: 'CONSUMED', consumedAt: new Date() },
@@ -399,6 +434,82 @@ export class SupplementInventoryService {
     return Array.from(totalsByIngredient.entries()).map(
       ([ingredientId, quantity]) => ({ ingredientId, quantity }),
     );
+  }
+
+  private async reconcileConsumptionLedger(
+    tx: Tx,
+    orderId: string,
+    lines: Array<{ ingredientId: string; quantity: number }>,
+    prefetchedExisting?: Array<{
+      ingredientId: string;
+      deltaG: number;
+      sourceVersion: number;
+    }>,
+  ): Promise<void> {
+    const existing =
+      prefetchedExisting ??
+      (typeof (tx.inventoryLedgerEntry as any)?.findMany === 'function'
+        ? await tx.inventoryLedgerEntry.findMany({
+            where: {
+              sourceType: 'SUPPLEMENT_PACK_CONSUMPTION',
+              sourceId: orderId,
+            },
+            select: { ingredientId: true, deltaG: true, sourceVersion: true },
+          })
+        : []);
+
+    if (existing.length === 0) {
+      await this.writeConsumptionLedger(tx, orderId, lines);
+      return;
+    }
+
+    const currentByIng = new Map<string, number>();
+    let maxVersion = 1;
+    for (const row of existing) {
+      currentByIng.set(
+        row.ingredientId,
+        round3((currentByIng.get(row.ingredientId) ?? 0) + Number(row.deltaG)),
+      );
+      if (Number(row.sourceVersion) > maxVersion) {
+        maxVersion = Number(row.sourceVersion);
+      }
+    }
+
+    const desiredByIng = new Map<string, number>();
+    for (const line of lines) {
+      desiredByIng.set(line.ingredientId, -Math.abs(line.quantity));
+    }
+
+    const allIngIds = new Set<string>([
+      ...currentByIng.keys(),
+      ...desiredByIng.keys(),
+    ]);
+    const diffs: Array<{ ingredientId: string; deltaG: number }> = [];
+    for (const ingId of allIngIds) {
+      const currentDelta = currentByIng.get(ingId) ?? 0;
+      const desiredDelta = desiredByIng.get(ingId) ?? 0;
+      const diff = round3(desiredDelta - currentDelta);
+      if (Math.abs(diff) > 1e-6) {
+        diffs.push({ ingredientId: ingId, deltaG: diff });
+      }
+    }
+
+    if (diffs.length === 0) return;
+
+    const now = new Date();
+    const nextVersion = maxVersion + 1;
+    await tx.inventoryLedgerEntry.createMany({
+      data: diffs.map((item) => ({
+        ingredientId: item.ingredientId,
+        deltaG: item.deltaG,
+        sourceType: 'SUPPLEMENT_PACK_CONSUMPTION',
+        sourceId: orderId,
+        sourceVersion: nextVersion,
+        costAmount: 0,
+        createdAt: now,
+      })),
+      skipDuplicates: true,
+    });
   }
 
   private async writeConsumptionLedger(

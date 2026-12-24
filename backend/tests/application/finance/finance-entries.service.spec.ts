@@ -1001,8 +1001,8 @@ describe('FinanceEntriesService', () => {
       id: 'o-ship:shipping',
       direction: 'EXPENSE',
       amount: 86,
-      payerAccount: 'MERCHANT',
-      payerAccountLabel: '微信商户号',
+      payerAccount: 'PERSONAL_WECHAT',
+      payerAccountLabel: '我的微信',
     });
 
     // 按支付宝筛：只有那笔线下退款（订单本身收在现金）
@@ -1026,9 +1026,17 @@ describe('FinanceEntriesService', () => {
       ]),
     );
     expect(merchant.items.some((item) => item.sourceType === 'SHIPPING')).toBe(
-      true,
+      false,
     );
     expect(merchant.items.some((item) => item.id === 'o-offline')).toBe(false);
+
+    const personalWechat = await new FinanceEntriesService(prisma).list({
+      month: '2026-11',
+      account: 'PERSONAL_WECHAT',
+    });
+    expect(
+      personalWechat.items.some((item) => item.sourceType === 'SHIPPING'),
+    ).toBe(true);
   });
 
   it('direction 与 category 在分页前过滤', async () => {

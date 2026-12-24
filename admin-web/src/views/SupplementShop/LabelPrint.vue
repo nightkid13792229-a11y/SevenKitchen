@@ -28,7 +28,7 @@
 
     <div v-loading="loading" class="label-sheet">
       <template v-for="label in data?.labels || []" :key="label.labelId">
-        <!-- 外袋套装封面贴（多套订单每套 1 张） -->
+        <!-- 外袋套装封面贴（每套 1 张，单套与多套统一生成） -->
         <div v-if="label.labelType === 'SET_COVER'" class="label-card label-card-cover">
           <div class="cover-header">
             <span class="cover-brand">{{ data?.brandName }}</span>
@@ -44,14 +44,14 @@
           <div v-if="label.totalWeightG && label.totalWeightG > 0" class="cover-weight">
             本套适配食材：{{ Math.round(label.totalWeightG) }}g（约 {{ (label.totalWeightG / 500).toFixed(1) }} 斤）
           </div>
-          <div class="cover-list-title">内含 {{ (label.coverItems || []).length }} 袋补剂（装箱核对）：</div>
+          <div class="cover-list-title">内含 {{ (label.coverItems || []).length }} 袋补剂：</div>
           <div class="cover-list-grid">
             <div
               v-for="(item, idx) in label.coverItems || []"
               :key="idx"
               class="cover-list-item"
             >
-              [ ] {{ item.name }} {{ item.amountText }}
+              {{ item.name }} {{ item.amountText }}
             </div>
           </div>
           <div class="cover-footer">

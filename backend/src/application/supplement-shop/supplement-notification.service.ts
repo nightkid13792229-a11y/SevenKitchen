@@ -463,6 +463,12 @@ export class SupplementNotificationService {
         select: { wechatOpenid: true },
       });
       if (!user?.wechatOpenid) return;
+      if (
+        (type === 'SHIPPED' || type === 'COMPLETED') &&
+        !(order.trackingNumber || '').trim()
+      ) {
+        return;
+      }
       const result = await this.wechatService.sendSubscriptionMessage({
         touser: user.wechatOpenid,
         template_id: templateId,

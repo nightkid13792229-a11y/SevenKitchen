@@ -1572,9 +1572,10 @@ function buildStoredSupplementTargets(
     fieldPath: definition.fieldPath,
     label: definition.label,
     unit: definition.unit,
-    nutrientTargetKey:
-      definition.fieldPath.slice(definition.fieldPath.lastIndexOf('.') + 1) ||
-      null,
+    nutrientTargetKey: definition.fieldPath.startsWith('custom:')
+      ? definition.fieldPath
+      : definition.fieldPath.slice(definition.fieldPath.lastIndexOf('.') + 1) ||
+        null,
     targetValuePerKg: null
   }))
 }

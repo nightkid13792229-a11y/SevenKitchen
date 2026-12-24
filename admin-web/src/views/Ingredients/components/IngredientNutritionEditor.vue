@@ -464,6 +464,31 @@ const supplementTargetOptions = computed<SupplementTargetOption[]>(() => {
     });
   }
 
+  const seenCustomFieldPaths = new Set<string>();
+  for (const item of formValue.customItems ?? []) {
+    if ((item as { canonicalFieldPath?: string | null }).canonicalFieldPath) {
+      continue;
+    }
+    const name = String(item.name ?? "").trim();
+    const unit = String(item.unit ?? "").trim();
+    const value = Number(item.value);
+    if (!name || !unit || !Number.isFinite(value) || value <= 0) {
+      continue;
+    }
+    const normalizedName = name.replace(/\s+/g, "").toLowerCase();
+    const fieldPath = `custom:${normalizedName}`;
+    if (seenCustomFieldPaths.has(fieldPath)) {
+      continue;
+    }
+    seenCustomFieldPaths.add(fieldPath);
+    options.push({
+      fieldPath,
+      label: name,
+      unit,
+      valueText: `档案值 ${formatTargetValue(value)} ${unit}`,
+    });
+  }
+
   return options;
 });
 

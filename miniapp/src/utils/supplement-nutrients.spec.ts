@@ -758,4 +758,66 @@ describe('buildSupplementNutrientRowsFromItems · 详情页接线', () => {
       unit: 'g',
     });
   });
+
+  it('uses g display unit when customItem overrides basis to PER_SERVING on a base_unit=G ingredient', () => {
+    const item = {
+      base_unit: 'G',
+      unit_display_label: '勺',
+      supplement_targets: [
+        {
+          fieldPath: 'custom:硫酸软骨素',
+          label: '硫酸软骨素',
+          targetValuePerKg: 500,
+          unit: 'mg',
+        },
+      ],
+      nutrition_profile_snapshot: {
+        meta: { rawBasisType: 'PER_100_G', servingWeightG: 4 },
+        customItems: [
+          {
+            name: '硫酸软骨素',
+            value: 400, // 400mg / 4g = 100mg/g
+            unit: 'mg',
+            rawBasisType: 'PER_SERVING',
+          },
+        ],
+      },
+    };
+
+    expect(calculateSupplementAmountForProduction(item, 1000)).toEqual({
+      amount: 5,
+      unit: 'g',
+    });
+  });
+
+  it('returns 0 instead of guessing when customItem has unsupported rawBasisType', () => {
+    const item = {
+      base_unit: 'G',
+      unit_display_label: 'g',
+      supplement_targets: [
+        {
+          fieldPath: 'custom:硫酸软骨素',
+          label: '硫酸软骨素',
+          targetValuePerKg: 500,
+          unit: 'mg',
+        },
+      ],
+      nutrition_profile_snapshot: {
+        meta: { rawBasisType: 'PER_100_G' },
+        customItems: [
+          {
+            name: '硫酸软骨素',
+            value: 400,
+            unit: 'mg',
+            rawBasisType: 'PER_100_KCAL',
+          },
+        ],
+      },
+    };
+
+    expect(calculateSupplementAmountForProduction(item, 1000)).toEqual({
+      amount: 0,
+      unit: 'g',
+    });
+  });
 });

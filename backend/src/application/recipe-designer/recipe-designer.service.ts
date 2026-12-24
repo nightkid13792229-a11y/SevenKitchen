@@ -12398,9 +12398,10 @@ export class RecipeDesignerService {
       if (!customName) {
         return null;
       }
+      const canonicalCustomPath = `custom:${customName.replace(/\s+/g, '').toLowerCase()}`;
       return {
-        fieldPath: normalizedKey,
-        fieldKey: normalizedKey,
+        fieldPath: canonicalCustomPath,
+        fieldKey: canonicalCustomPath,
         label: this.normalizeOptionalTargetText(fallback?.label) ?? customName,
         unit: this.normalizeOptionalTargetText(fallback?.unit) ?? '',
       };

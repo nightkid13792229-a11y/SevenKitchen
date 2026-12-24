@@ -317,6 +317,8 @@ export class SupplementDosageService {
           rawUnit: item.unit,
           rawBasis: item.rawBasisType ?? profile.meta?.rawBasisType,
           target,
+          requireActualUnit: true,
+          allowMassConversion: true,
         });
         if (resolved.status === 'OK' || resolved.status === 'UNIT_MISMATCH') {
           return resolved;
@@ -399,6 +401,7 @@ export class SupplementDosageService {
 
     const kg = totalWeightG / 1000;
     let maxAmount = 0;
+    let limitingConvertedFromServing = false;
     let hasMismatch = false;
     let hasMissing = false;
     const concentrations: SupplementDosageResult['concentrations'] = [];
@@ -421,7 +424,12 @@ export class SupplementDosageService {
         continue;
       }
 
-      maxAmount = Math.max(maxAmount, amount);
+      if (amount >= maxAmount) {
+        maxAmount = amount;
+        limitingConvertedFromServing = Boolean(
+          (resolution as any).convertedFromServing,
+        );
+      }
       concentrations.push({
         fieldPath: target.fieldPath,
         value: resolution.value,
@@ -438,7 +446,7 @@ export class SupplementDosageService {
     return {
       status,
       amount: status === 'OK' ? maxAmount : null,
-      unit,
+      unit: status === 'OK' && limitingConvertedFromServing ? 'g' : unit,
       targets: targets.map((target) => ({
         fieldPath: target.fieldPath,
         label: target.label || target.fieldPath,
@@ -458,6 +466,8 @@ export class SupplementDosageService {
     rawBasis: unknown;
     target: SupplementTargetInput;
     skipBasisCheck?: boolean;
+    requireActualUnit?: boolean;
+    allowMassConversion?: boolean;
   }): ConcentrationResolution {
     if (!Number.isFinite(input.rawValue) || input.rawValue <= 0) {
       return { status: 'MISSING' };
@@ -490,6 +500,11 @@ export class SupplementDosageService {
           input.rawValue / servingWeightG,
           input.rawUnit,
           input.target,
+          {
+            requireActualUnit: input.requireActualUnit,
+            allowMassConversion: input.allowMassConversion,
+            convertedFromServing: true,
+          },
         );
       }
 
@@ -503,18 +518,55 @@ export class SupplementDosageService {
     }
 
     const value = input.rawValue * factor;
-    return this.matchUnit(value, input.rawUnit, input.target);
+    return this.matchUnit(value, input.rawUnit, input.target, {
+      requireActualUnit: input.requireActualUnit,
+      allowMassConversion: input.allowMassConversion,
+    });
   }
 
   private matchUnit(
     value: number,
     unit: string,
     target: SupplementTargetInput,
+    options?: {
+      requireActualUnit?: boolean;
+      allowMassConversion?: boolean;
+      convertedFromServing?: boolean;
+    },
   ): ConcentrationResolution {
     const actualUnit = normalizeSupplementUnit(unit);
     const expectedUnit = normalizeSupplementUnit(target.unit);
 
+    if (options?.requireActualUnit && !actualUnit) {
+      return { status: 'UNIT_MISMATCH', actualUnit: '', reason: 'UNIT_LABEL' };
+    }
+
     if (expectedUnit && actualUnit && expectedUnit !== actualUnit) {
+      if (options?.allowMassConversion) {
+        const massFactorToMg: Record<string, number> = {
+          g: 1000,
+          mg: 1,
+          μg: 0.001,
+          ug: 0.001,
+          mcg: 0.001,
+        };
+        const fromKey = actualUnit.toLowerCase().replace(/[μµ]/g, 'u');
+        const toKey = expectedUnit.toLowerCase().replace(/[μµ]/g, 'u');
+        if (massFactorToMg[fromKey] && massFactorToMg[toKey]) {
+          const converted =
+            (value * massFactorToMg[fromKey]) / massFactorToMg[toKey];
+          if (Number.isFinite(converted) && converted > 0) {
+            return {
+              status: 'OK',
+              value: converted,
+              unit: expectedUnit,
+              ...(options?.convertedFromServing
+                ? { convertedFromServing: true }
+                : {}),
+            } as ConcentrationResolution;
+          }
+        }
+      }
       return { status: 'UNIT_MISMATCH', actualUnit, reason: 'UNIT_LABEL' };
     }
 
@@ -522,6 +574,7 @@ export class SupplementDosageService {
       status: 'OK',
       value,
       unit: actualUnit || expectedUnit || '',
-    };
+      ...(options?.convertedFromServing ? { convertedFromServing: true } : {}),
+    } as ConcentrationResolution;
   }
 }

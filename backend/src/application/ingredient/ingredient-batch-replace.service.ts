@@ -158,6 +158,7 @@ interface LoadedRecipe {
       type: IngredientType;
       brand: string | null;
       productModel: string | null;
+      baseUnit?: string | null;
       unitDisplayLabel: string | null;
       purchaseUnit: string;
       nutritionProfile: Prisma.JsonValue;
@@ -184,6 +185,7 @@ interface IngredientOption {
   type: IngredientType;
   brand: string | null;
   productModel: string | null;
+  baseUnit?: string | null;
   unitDisplayLabel: string | null;
   purchaseUnit: string;
   nutritionProfile: Prisma.JsonValue;
@@ -704,6 +706,7 @@ export class IngredientBatchReplaceService {
                 type: true,
                 brand: true,
                 productModel: true,
+                baseUnit: true,
                 unitDisplayLabel: true,
                 purchaseUnit: true,
                 nutritionProfile: true,
@@ -752,6 +755,7 @@ export class IngredientBatchReplaceService {
         type: true,
         brand: true,
         productModel: true,
+        baseUnit: true,
         unitDisplayLabel: true,
         purchaseUnit: true,
         nutritionProfile: true,
@@ -1035,6 +1039,7 @@ export class IngredientBatchReplaceService {
           oldProfile,
           basisWeightG,
           {
+            baseUnit: item.ingredient.baseUnit,
             unitDisplayLabel: item.ingredient.unitDisplayLabel,
             properties: item.ingredient.properties,
           },
@@ -1042,8 +1047,8 @@ export class IngredientBatchReplaceService {
         if (oldDose !== null) {
           beforeAmount = oldDose.amount;
           beforeDoseUnit =
-            normalizeText(item.ingredient.unitDisplayLabel) ||
             oldDose.unit ||
+            normalizeText(item.ingredient.unitDisplayLabel) ||
             null;
         }
       }
@@ -1059,8 +1064,8 @@ export class IngredientBatchReplaceService {
           if (dose !== null) {
             amount = dose.amount;
             doseUnit =
-              normalizeText(toIngredient.unitDisplayLabel) ||
               dose.unit ||
+              normalizeText(toIngredient.unitDisplayLabel) ||
               doseUnit;
             supplementDoses.push({
               recipeItemId: item.id,
@@ -1079,6 +1084,7 @@ export class IngredientBatchReplaceService {
           profile,
           basisWeightG,
           {
+            baseUnit: item.ingredient.baseUnit,
             unitDisplayLabel: item.ingredient.unitDisplayLabel,
             properties: item.ingredient.properties,
           },
@@ -1086,8 +1092,8 @@ export class IngredientBatchReplaceService {
         if (dose !== null) {
           amount = dose.amount;
           doseUnit =
-            normalizeText(item.ingredient.unitDisplayLabel) ||
             dose.unit ||
+            normalizeText(item.ingredient.unitDisplayLabel) ||
             doseUnit;
         }
       }

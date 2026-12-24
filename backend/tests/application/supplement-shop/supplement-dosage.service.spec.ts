@@ -581,4 +581,63 @@ describe('SupplementDosageService', () => {
     // 合计 900 mg ÷ (180 + 120) mg/粒 = 3 粒
     expect(dosage.amount).toBeCloseTo(3, 6);
   });
+
+  it('converts mass units (g <-> mg) for custom targets, enforces unit presence, and outputs g when PER_SERVING converted on baseUnit=G', () => {
+    const powder = ingredient({
+      name: '软骨素粉',
+      baseUnit: 'G',
+      unitDisplayLabel: '勺',
+      nutritionProfile: {
+        meta: { rawBasisType: 'PER_SERVING', servingWeightG: 4 },
+        customItems: [
+          {
+            name: '硫酸软骨素',
+            value: 0.4, // 0.4g = 400mg / 4g = 100mg/g
+            unit: 'g',
+            rawBasisType: 'PER_SERVING',
+          },
+        ],
+      },
+    });
+
+    const dosage = service.computeDosage({
+      ingredient: powder,
+      targets: [
+        target({
+          fieldPath: 'custom:硫酸软骨素',
+          label: '硫酸软骨素',
+          unit: 'mg',
+          targetValuePerKg: 500,
+        }),
+      ],
+      totalWeightG: 1000,
+    });
+    expect(dosage.status).toBe('OK');
+    expect(dosage.amount).toBeCloseTo(5, 6);
+    expect(dosage.unit).toBe('g');
+
+    // 空单位 customItem 必须拦截，不得跳过校验
+    const missingUnitPowder = ingredient({
+      name: '无单位软骨素粉',
+      baseUnit: 'G',
+      unitDisplayLabel: 'g',
+      nutritionProfile: {
+        meta: { rawBasisType: 'PER_1_G' },
+        customItems: [{ name: '硫酸软骨素', value: 100, unit: '' }],
+      },
+    });
+    const bad = service.computeDosage({
+      ingredient: missingUnitPowder,
+      targets: [
+        target({
+          fieldPath: 'custom:硫酸软骨素',
+          label: '硫酸软骨素',
+          unit: 'mg',
+          targetValuePerKg: 500,
+        }),
+      ],
+      totalWeightG: 1000,
+    });
+    expect(bad.status).toBe('UNIT_MISMATCH');
+  });
 });

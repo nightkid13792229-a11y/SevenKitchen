@@ -282,7 +282,8 @@ export class SupplementTargetService {
       const normalized = normalizeNutritionProfile(nutritionProfile);
       const item = (normalized?.customItems ?? []).find(
         (candidate) =>
-          normalizeCustomTargetName(candidate.name) === wanted,
+          normalizeCustomTargetName(candidate.name) === wanted ||
+          candidate.canonicalFieldPath === rawFieldPath,
       );
       if (!item) return null;
       return {
@@ -325,10 +326,20 @@ export class SupplementTargetService {
     }
 
     const meta = (normalized.meta ?? {}) as Record<string, any>;
+    const normalizedDirectUnitLabel = String(
+      meta.servingUnitLabel || meta.amountUnitLabel || meta.usageUnit || '',
+    )
+      .trim()
+      .toLowerCase();
     const usesDirectMl =
-      meta.amountUnitLabel === 'ml' || meta.usageUnit === 'ml';
+      String(meta.amountUnitLabel ?? '').trim().toLowerCase() === 'ml' ||
+      String(meta.usageUnit ?? '').trim().toLowerCase() === 'ml';
+    const isExplicitGramOrMlUnit =
+      normalizedDirectUnitLabel === 'g' || normalizedDirectUnitLabel === 'ml';
+    // 只有非 g / 非 ml 的份数标签（如 粒/片/勺/袋）才算按份直录；
+    // 写着 g/ml 的补剂输入 amount 是克或毫升，必须按 servingWeightG 折算，不可当份数直乘。
     const usesDirectServing = Boolean(
-      meta.servingUnitLabel || meta.amountUnitLabel || meta.usageUnit,
+      normalizedDirectUnitLabel && !isExplicitGramOrMlUnit,
     );
     const servingWeightG = Number(meta.servingWeightG);
     const densityGPerMl = Number(meta.densityGPerMl);
@@ -368,6 +379,11 @@ export class SupplementTargetService {
         if (Number.isFinite(servingWeightG) && servingWeightG > 0) {
           return { amount: (value / servingWeightG) * amount, missing: false };
         }
+        // 明确按克/毫升录入但缺每份克重时，绝不把克当份数猜，直接报缺失
+        if (isExplicitGramOrMlUnit) {
+          return { amount: null, missing: true };
+        }
+        // 兼容未写单位标签且无 servingWeightG 的老片剂档案（如每粒营养表）
         return { amount: value * amount, missing: false };
       default:
         return { amount: null, missing: true };
@@ -467,7 +483,7 @@ function resolveTargetUnit(
 }
 
 function normalizeUnit(unit: string): string {
-  const normalized = unit.trim().toLowerCase().replace(/μ/g, 'u');
+  const normalized = unit.trim().toLowerCase().replace(/[μµ]/g, 'u');
 
   return normalized === 'mcg' ? 'ug' : normalized;
 }

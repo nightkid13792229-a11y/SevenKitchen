@@ -236,4 +236,38 @@ describe('补剂添加浓度 · 每 kg 配方', () => {
       )
     ).toBe('膳食纤维 缺数据')
   })
+
+  it('保留并归一化 custom:... 自定义功能营养素目标并准确计算浓度', () => {
+    const normalized = normalizeSupplementTargetDefinitions([
+      { fieldPath: 'custom:硫酸软骨素', label: '硫酸软骨素', unit: 'mg' },
+      { fieldPath: 'custom: 硫酸软骨素 ', label: '硫酸软骨素', unit: 'mg' },
+    ])
+    expect(normalized).toEqual([
+      { fieldPath: 'custom:硫酸软骨素', label: '硫酸软骨素', unit: 'mg' },
+    ])
+
+    const profile = buildProfile((draft) => {
+      draft.meta.rawBasisType = 'PER_100_G'
+      ;(draft.meta as any).amountUnitLabel = 'g'
+      draft.meta.servingWeightG = 4
+      draft.customItems = [
+        {
+          name: '硫酸软骨素',
+          value: 400,
+          unit: 'mg',
+          rawBasisType: 'PER_SERVING',
+        },
+      ]
+    })
+
+    // 5g 粉剂 → (400 / 4) * 5 = 500mg；配方总重 1000g → 500 mg/kg
+    expect(
+      computeSupplementTargetConcentration(
+        profile,
+        'custom:硫酸软骨素',
+        5,
+        1000
+      )
+    ).toBe(500)
+  })
 })

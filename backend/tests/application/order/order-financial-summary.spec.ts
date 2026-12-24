@@ -112,7 +112,6 @@ describe('Order financial summary', () => {
       include: {
         costSettlements: {
           orderBy: { createdAt: 'desc' },
-          take: 1,
           include: {
             productionBatchSettlement: true,
           },
@@ -352,5 +351,79 @@ describe('Order financial summary', () => {
     expect(summary.actualCost).toBe(66.5);
     expect(summary.estimatedMargin).toBeNull();
     expect(summary.actualMargin).toBeNull();
+  });
+
+  it('aggregates actualCost, actualMargin, and output across multiple batches for a split order', async () => {
+    const prisma = {
+      order: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'order-split',
+          amountTotal: 1200,
+          isSelfUse: false,
+          pricingBreakdownSnapshot: { totalProductCost: 900 },
+          costSettlements: [
+            {
+              id: 'order-settlement-2',
+              productionBatchSettlementId: 'batch-settlement-2',
+              plannedOutputG: 2000,
+              actualOutputG: 2000,
+              shortageG: 0,
+              estimatedCost: 360,
+              actualCost: 400,
+              revenue: 480,
+              actualMargin: 80,
+              suggestedAdjustmentAmount: 0,
+              requiresCustomerPayment: false,
+              createdAt: new Date('2026-12-24T12:00:00.000Z'),
+              productionBatchSettlement: {
+                id: 'batch-settlement-2',
+                productionBatchId: 'batch-2',
+                plannedOutputG: 2000,
+                surplusG: 100,
+                settledAt: new Date('2026-12-24T12:00:00.000Z'),
+              },
+            },
+            {
+              id: 'order-settlement-1',
+              productionBatchSettlementId: 'batch-settlement-1',
+              plannedOutputG: 3000,
+              actualOutputG: 3000,
+              shortageG: 0,
+              estimatedCost: 540,
+              actualCost: 600,
+              revenue: 720,
+              actualMargin: 120,
+              suggestedAdjustmentAmount: 0,
+              requiresCustomerPayment: false,
+              createdAt: new Date('2026-12-24T10:00:00.000Z'),
+              productionBatchSettlement: {
+                id: 'batch-settlement-1',
+                productionBatchId: 'batch-1',
+                plannedOutputG: 3000,
+                surplusG: 50,
+                settledAt: new Date('2026-12-24T10:00:00.000Z'),
+              },
+            },
+          ],
+          settlementAdjustments: [],
+        }),
+      },
+    };
+    const service = createService(prisma);
+
+    const summary = await service.getOrderFinancialSummary('order-split');
+    expect(summary.revenue).toBe(1200);
+    expect(summary.actualCost).toBe(1000);
+    expect(summary.actualMargin).toBe(200);
+    expect(summary.latestSettlement).toEqual(
+      expect.objectContaining({
+        id: 'order-settlement-2',
+        productionBatchId: 'batch-2',
+        plannedOutputG: 5000,
+        actualOutputG: 5000,
+        surplusG: 150,
+        shortageG: 0,
+      }),
+    );
   });
 });

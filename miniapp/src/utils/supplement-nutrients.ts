@@ -15,6 +15,7 @@ export interface SupplementTargetBreakdown {
   concentration: number
   totalNutrientNeeded: number
   amount: number
+  convertedFromServing?: boolean
 }
 
 export interface CalculateSupplementAmountOptions {
@@ -133,6 +134,32 @@ function normalizeNutritionKey(value: unknown): string {
     .replace(/[.\s_-]+/g, '')
 }
 
+function normalizeCustomTargetKey(value: unknown): string {
+  return String(value || '')
+    .trim()
+    .replace(/\s+/g, '')
+    .toLowerCase()
+}
+
+function resolveStrictCustomBasisType(value: unknown): string | undefined {
+  const normalized = String(value ?? '').trim().toUpperCase()
+  if (normalized === 'PER_1_PCS') {
+    return 'PER_SERVING'
+  }
+  if (
+    [
+      'PER_100_G',
+      'PER_100_ML',
+      'PER_1_G',
+      'PER_1_ML',
+      'PER_SERVING',
+    ].includes(normalized)
+  ) {
+    return normalized
+  }
+  return undefined
+}
+
 function mapLegacyBasisType(value: unknown): string {
   if (value === 'PER_1_PCS') {
     return 'PER_SERVING'
@@ -247,23 +274,28 @@ function resolveLegacyNutritionItemConcentration(
   return resolveValueByBasis(value, mapLegacyBasisType(item?.basisType))
 }
 
-function resolveNutritionProfileConcentration(
+interface ConcentrationLookupResult {
+  value: number
+  convertedFromServing?: boolean
+}
+
+function resolveNutritionProfileConcentrationDetail(
   nutritionProfile: any,
   target: SupplementTarget,
   item?: any
-): number | undefined {
+): ConcentrationLookupResult | undefined {
   const baseUnit = getItemBaseUnit(item)
   const servingWeightG = Number(nutritionProfile?.meta?.servingWeightG)
 
   if (target.fieldPath.startsWith('custom:')) {
-    const wanted = normalizeNutritionKey(target.fieldPath.slice('custom:'.length))
+    const wanted = normalizeCustomTargetKey(target.fieldPath.slice('custom:'.length))
     const customItems = Array.isArray(nutritionProfile?.customItems)
       ? nutritionProfile.customItems
       : []
     const customItem = wanted
       ? customItems.find(
           (candidate: any) =>
-            normalizeNutritionKey(candidate?.name) === wanted ||
+            normalizeCustomTargetKey(candidate?.name) === wanted ||
             candidate?.canonicalFieldPath === target.fieldPath
         )
       : undefined
@@ -271,9 +303,12 @@ function resolveNutritionProfileConcentration(
     if (!customItem || !Number.isFinite(rawValue) || rawValue <= 0) {
       return undefined
     }
-    const rawBasis = mapLegacyBasisType(
-      customItem.rawBasisType || nutritionProfile?.meta?.rawBasisType || 'PER_100_G'
+    const rawBasis = resolveStrictCustomBasisType(
+      customItem.rawBasisType ?? nutritionProfile?.meta?.rawBasisType ?? 'PER_100_G'
     )
+    if (!rawBasis) {
+      return undefined
+    }
     const perUnit = resolveValueByBasis(rawValue, rawBasis, {
       baseUnit,
       servingWeightG,
@@ -285,10 +320,14 @@ function resolveNutritionProfileConcentration(
     if (!sourceUnit) {
       return undefined
     }
+    const convertedFromServing = rawBasis === 'PER_SERVING' && baseUnit === 'G'
     if (target.unit) {
-      return convertMassUnitValue(perUnit, sourceUnit, target.unit)
+      const converted = convertMassUnitValue(perUnit, sourceUnit, target.unit)
+      return converted === undefined
+        ? undefined
+        : { value: converted, convertedFromServing }
     }
-    return perUnit
+    return { value: perUnit, convertedFromServing }
   }
 
   const value = getNutritionProfileFieldValue(nutritionProfile, target.fieldPath)
@@ -299,25 +338,35 @@ function resolveNutritionProfileConcentration(
   const rawBasisType =
     nutritionProfile?.meta?.rawBasisType || 'PER_100_G'
 
-  return resolveValueByBasis(value, rawBasisType, {
+  const perUnit = resolveValueByBasis(value, rawBasisType, {
     baseUnit,
     servingWeightG,
   })
+  if (perUnit === undefined) {
+    return undefined
+  }
+  return {
+    value: perUnit,
+    convertedFromServing: rawBasisType === 'PER_SERVING' && baseUnit === 'G',
+  }
 }
 
-function getSupplementConcentration(item: any, target: SupplementTarget): number | undefined {
+function getSupplementConcentrationDetail(
+  item: any,
+  target: SupplementTarget
+): ConcentrationLookupResult | undefined {
   const nutritionProfile = getNutritionProfile(item)
   if (hasUnsupportedExplicitRawBasisType(nutritionProfile)) {
     return undefined
   }
 
-  const nutritionProfileValue = resolveNutritionProfileConcentration(
+  const nutritionProfileResult = resolveNutritionProfileConcentrationDetail(
     nutritionProfile,
     target,
     item
   )
-  if (nutritionProfileValue !== undefined) {
-    return nutritionProfileValue
+  if (nutritionProfileResult !== undefined) {
+    return nutritionProfileResult
   }
 
   const legacyNutritionProfileValue = resolveLegacyNutritionItemConcentration(
@@ -325,7 +374,7 @@ function getSupplementConcentration(item: any, target: SupplementTarget): number
     target
   )
   if (legacyNutritionProfileValue !== undefined) {
-    return legacyNutritionProfileValue
+    return { value: legacyNutritionProfileValue }
   }
 
   const activeNutrients = getLegacyActiveNutrients(item)
@@ -338,7 +387,11 @@ function getSupplementConcentration(item: any, target: SupplementTarget): number
     activeNutrients[target.label]
   const value = Number(activeNutrient?.value)
 
-  return Number.isFinite(value) ? value : undefined
+  return Number.isFinite(value) ? { value } : undefined
+}
+
+function getSupplementConcentration(item: any, target: SupplementTarget): number | undefined {
+  return getSupplementConcentrationDetail(item, target)?.value
 }
 
 export function getSupplementTargetBreakdowns(
@@ -349,7 +402,8 @@ export function getSupplementTargetBreakdowns(
 
   return getSupplementTargets(item)
     .map((target) => {
-      const concentration = getSupplementConcentration(item, target)
+      const detail = getSupplementConcentrationDetail(item, target)
+      const concentration = detail?.value
 
       if (!concentration || concentration <= 0) {
         return null
@@ -360,7 +414,8 @@ export function getSupplementTargetBreakdowns(
         target,
         concentration,
         totalNutrientNeeded,
-        amount: totalNutrientNeeded / concentration
+        amount: totalNutrientNeeded / concentration,
+        convertedFromServing: Boolean(detail?.convertedFromServing),
       }
     })
     .filter((item): item is SupplementTargetBreakdown => !!item)
@@ -699,6 +754,6 @@ export function calculateSupplementAmountForProduction(
     amount: options.includeProductionLoss
       ? limitingBreakdown.amount * getProductionLossRate(item)
       : limitingBreakdown.amount,
-    unit
+    unit: limitingBreakdown.convertedFromServing ? 'g' : unit
   }
 }

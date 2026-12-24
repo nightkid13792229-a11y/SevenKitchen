@@ -108,18 +108,49 @@ function readDirectFieldValue(
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
+const CUSTOM_TARGET_PREFIX = 'custom:'
+
+export function isCustomSupplementTargetPath(
+  fieldPath: string | null | undefined,
+): boolean {
+  return (
+    typeof fieldPath === 'string' &&
+    fieldPath.trim().startsWith(CUSTOM_TARGET_PREFIX) &&
+    fieldPath.trim().slice(CUSTOM_TARGET_PREFIX.length).trim().length > 0
+  )
+}
+
 /**
  * 解析目标字段定义。
  *
- * 直接字段用于新增选择；派生字段仅用于兼容历史草稿 / 默认目标，
- * 不再出现在候选列表里。
+ * 支持标准直接字段、历史派生字段与自定义功能营养素（`custom:...`）。
  */
 export function resolveSupplementTargetDefinition(
   fieldPath: string | null | undefined,
+  fallback?: { label?: string | null; unit?: string | null },
 ): SupplementTargetDefinition | null {
   const path = typeof fieldPath === 'string' ? fieldPath.trim() : ''
   if (!path) {
     return null
+  }
+
+  if (isCustomSupplementTargetPath(path)) {
+    const rawName = path.slice(CUSTOM_TARGET_PREFIX.length).trim()
+    const normalizedName = normalizeCustomName(rawName)
+    if (!normalizedName) {
+      return null
+    }
+    const label =
+      typeof fallback?.label === 'string' && fallback.label.trim()
+        ? fallback.label.trim()
+        : rawName
+    const unit =
+      typeof fallback?.unit === 'string' ? fallback.unit.trim() : ''
+    return {
+      fieldPath: `${CUSTOM_TARGET_PREFIX}${normalizedName}`,
+      label,
+      unit,
+    }
   }
 
   const directField = NUTRITION_FIELD_CATALOG.find(
@@ -148,7 +179,7 @@ export function resolveSupplementTargetDefinition(
 }
 
 /**
- * 把存档 / 接口返回的目标定义归一化为字段目录定义。
+ * 把存档 / 接口返回的目标定义归一化为字段目录定义（含 `custom:...`）。
  *
  * 未知字段直接忽略（不静默显示 `-`，由调用方给出明确提示）；
  * 重复 fieldPath 只保留第一次，保证「一个目标对应一个 fieldPath」。
@@ -170,8 +201,22 @@ export function normalizeSupplementTargetDefinitions(
         : target && typeof target === 'object'
           ? (target as { fieldPath?: unknown }).fieldPath
           : null
+    const fallback =
+      target && typeof target === 'object'
+        ? {
+            label:
+              typeof (target as { label?: unknown }).label === 'string'
+                ? ((target as { label?: string }).label ?? null)
+                : null,
+            unit:
+              typeof (target as { unit?: unknown }).unit === 'string'
+                ? ((target as { unit?: string }).unit ?? null)
+                : null,
+          }
+        : undefined
     const definition = resolveSupplementTargetDefinition(
       typeof rawPath === 'string' ? rawPath : null,
+      fallback,
     )
     if (!definition || seenFieldPaths.has(definition.fieldPath)) {
       continue
@@ -289,6 +334,14 @@ function normalizeLookupKey(value: string | null | undefined): string {
 export function resolveSupplementTargetFieldPath(
   nutrientKey: string | null | undefined,
 ): string | null {
+  const raw = typeof nutrientKey === 'string' ? nutrientKey.trim() : ''
+  if (isCustomSupplementTargetPath(raw)) {
+    const normalizedName = normalizeCustomName(
+      raw.slice(CUSTOM_TARGET_PREFIX.length),
+    )
+    return normalizedName ? `${CUSTOM_TARGET_PREFIX}${normalizedName}` : null
+  }
+
   const key = normalizeLookupKey(nutrientKey)
   if (!key) {
     return null
@@ -324,6 +377,75 @@ export function resolveSupplementTargetFieldPath(
  * 直接字段按字段读取；历史派生字段（如 derived.epaDha）按来源字段
  * 逐个读取后求和，任一来源字段缺失即视为缺数据，不按 0 静默处理。
  */
+function readCustomTargetAmount(
+  normalized: NutritionProfileV2,
+  fieldPath: string,
+  amount: number,
+): number | null {
+  const wanted = normalizeCustomName(
+    fieldPath.slice(CUSTOM_TARGET_PREFIX.length),
+  )
+  if (!wanted) {
+    return null
+  }
+  const item = (normalized.customItems ?? []).find(
+    (candidate) =>
+      normalizeCustomName(String(candidate.name ?? '')) === wanted ||
+      candidate.canonicalFieldPath === fieldPath,
+  )
+  const value = Number(item?.value)
+  if (!item || !Number.isFinite(value) || value <= 0) {
+    return null
+  }
+
+  const meta = (normalized.meta ?? {}) as Record<string, any>
+  const normalizedDirectUnitLabel = String(
+    meta.servingUnitLabel || meta.amountUnitLabel || meta.usageUnit || '',
+  )
+    .trim()
+    .toLowerCase()
+  const usesDirectMl =
+    String(meta.amountUnitLabel ?? '').trim().toLowerCase() === 'ml' ||
+    String(meta.usageUnit ?? '').trim().toLowerCase() === 'ml'
+  const isExplicitGramOrMlUnit =
+    normalizedDirectUnitLabel === 'g' || normalizedDirectUnitLabel === 'ml'
+  const usesDirectServing = Boolean(
+    normalizedDirectUnitLabel && !isExplicitGramOrMlUnit,
+  )
+  const servingWeightG = Number(meta.servingWeightG)
+  const densityGPerMl = Number(meta.densityGPerMl)
+
+  const basis = String(
+    item.rawBasisType ?? normalized.meta?.rawBasisType ?? 'PER_100_G',
+  )
+    .trim()
+    .toUpperCase()
+  switch (basis) {
+    case 'PER_1_G':
+      return value * amount
+    case 'PER_100_G':
+      return (value * amount) / 100
+    case 'PER_1_ML':
+      if (usesDirectMl) return value * amount
+      if (!Number.isFinite(densityGPerMl) || densityGPerMl <= 0) return null
+      return (value / densityGPerMl) * amount
+    case 'PER_100_ML':
+      if (usesDirectMl) return (value * amount) / 100
+      if (!Number.isFinite(densityGPerMl) || densityGPerMl <= 0) return null
+      return (value / (100 * densityGPerMl)) * amount
+    case 'PER_SERVING':
+    case 'PER_1_PCS':
+      if (usesDirectServing) return value * amount
+      if (Number.isFinite(servingWeightG) && servingWeightG > 0) {
+        return (value / servingWeightG) * amount
+      }
+      if (isExplicitGramOrMlUnit) return null
+      return value * amount
+    default:
+      return null
+  }
+}
+
 export function readSupplementTargetAmount(
   profile: unknown,
   fieldPath: string,
@@ -332,6 +454,13 @@ export function readSupplementTargetAmount(
   const normalized = toReadableProfile(profile)
   if (!normalized || !Number.isFinite(weightG) || weightG <= 0) {
     return null
+  }
+
+  if (isCustomSupplementTargetPath(fieldPath)) {
+    const customAmount = readCustomTargetAmount(normalized, fieldPath, weightG)
+    return customAmount !== null && Number.isFinite(customAmount)
+      ? customAmount
+      : null
   }
 
   const derived = DERIVED_NUTRITION_FIELD_CATALOG.find(

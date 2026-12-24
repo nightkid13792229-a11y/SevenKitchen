@@ -4,6 +4,7 @@ import type { NutritionProfile, SupplementTarget } from './types';
 export interface SupplementIngredientCandidateAuditItem {
   ingredientId?: string | null;
   ingredientName: string;
+  baseUnit?: string | null;
   nutritionProfile?: NutritionProfile | null;
 }
 
@@ -13,6 +14,7 @@ export interface SupplementConcentrationAuditItem {
   recipeItemId: string;
   ingredientId?: string | null;
   ingredientName: string;
+  baseUnit?: string | null;
   supplementTargets?: SupplementTarget[] | null;
   nutritionProfile?: NutritionProfile | null;
   alternativeIngredients?: SupplementIngredientCandidateAuditItem[];
@@ -30,16 +32,56 @@ export interface MissingSupplementConcentrationFinding {
   unit: string;
 }
 
+const AUDIT_MASS_UNITS = new Set(['g', 'mg', 'ug']);
+
+function normalizeAuditUnit(unit: string | null | undefined): string {
+  const normalized = String(unit ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[μµ]/g, 'u');
+  return normalized === 'mcg' ? 'ug' : normalized;
+}
+
+function areAuditUnitsCompatible(
+  sourceUnit: string | null | undefined,
+  targetUnit: string | null | undefined,
+): boolean {
+  const source = normalizeAuditUnit(sourceUnit);
+  const target = normalizeAuditUnit(targetUnit);
+  if (!source || !target) return false;
+  if (source === target) return true;
+  return AUDIT_MASS_UNITS.has(source) && AUDIT_MASS_UNITS.has(target);
+}
+
 function hasValidConcentration(
   nutritionProfile: NutritionProfile | null | undefined,
-  fieldPath: string,
+  target: SupplementTarget,
+  baseUnit?: string | null,
 ): boolean {
-  const resolution = resolveSupplementConcentration(nutritionProfile, fieldPath);
-  return (
-    resolution !== undefined &&
-    Number.isFinite(resolution.concentrationPerUnit) &&
-    resolution.concentrationPerUnit > 0
+  const resolution = resolveSupplementConcentration(
+    nutritionProfile,
+    target.fieldPath,
+    { baseUnit },
   );
+  if (
+    resolution === undefined ||
+    !Number.isFinite(resolution.concentrationPerUnit) ||
+    resolution.concentrationPerUnit <= 0
+  ) {
+    return false;
+  }
+  if (target.fieldPath.startsWith('custom:')) {
+    if (!resolution.sourceUnit) {
+      return false;
+    }
+    if (
+      target.unit &&
+      !areAuditUnitsCompatible(resolution.sourceUnit, target.unit)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function auditMissingSupplementConcentrations(
@@ -54,7 +96,7 @@ export function auditMissingSupplementConcentrations(
     }
 
     for (const target of targets) {
-      if (!hasValidConcentration(item.nutritionProfile, target.fieldPath)) {
+      if (!hasValidConcentration(item.nutritionProfile, target, item.baseUnit)) {
         findings.push({
           recipeId: item.recipeId,
           recipeName: item.recipeName,
@@ -72,7 +114,8 @@ export function auditMissingSupplementConcentrations(
         if (
           !hasValidConcentration(
             alternative.nutritionProfile,
-            target.fieldPath,
+            target,
+            alternative.baseUnit,
           )
         ) {
           findings.push({

@@ -54,7 +54,10 @@ export function validateSupplementTargets(targets: SupplementTarget[]): void {
         `Unsupported supplement target fieldPath: ${target.fieldPath}`,
       );
     }
-    if (seen.has(target.fieldPath)) {
+    const dedupKey = isCustom
+      ? `custom:${target.fieldPath.slice('custom:'.length).trim().replace(/\s+/g, '').toLowerCase()}`
+      : target.fieldPath;
+    if (seen.has(dedupKey)) {
       throw new Error(
         `Duplicate supplement target fieldPath: ${target.fieldPath}`,
       );
@@ -75,7 +78,7 @@ export function validateSupplementTargets(targets: SupplementTarget[]): void {
         `Unit mismatch for ${target.fieldPath}: expected ${field!.unit}, got ${target.unit}`,
       );
     }
-    seen.add(target.fieldPath);
+    seen.add(dedupKey);
   }
 }
 
@@ -189,8 +192,8 @@ function convertFieldUnitValue(
 }
 
 function normalizeUnit(unit: string | null | undefined): string {
-  const normalized = (unit ?? '').trim().toLowerCase();
-  if (normalized === 'μg' || normalized === 'ug' || normalized === 'mcg') {
+  const normalized = (unit ?? '').trim().toLowerCase().replace(/[μµ]/g, 'u');
+  if (normalized === 'ug' || normalized === 'mcg') {
     return 'ug';
   }
   return normalized;

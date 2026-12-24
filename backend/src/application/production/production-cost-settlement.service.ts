@@ -187,10 +187,19 @@ export class ProductionCostSettlementService {
       },
     });
 
+    const orderTotalWeightByOrderId = await this.loadOrderTotalWeights(orderIds);
     let orderSettlementCount = 0;
     for (const order of orders.values()) {
+      const orderTotalWeightG = orderTotalWeightByOrderId.get(order.orderId) ?? 0;
+      const batchFraction =
+        orderTotalWeightG > 0 &&
+        order.plannedOutputG > 0 &&
+        order.plannedOutputG < orderTotalWeightG - 0.01
+          ? Math.min(1, order.plannedOutputG / orderTotalWeightG)
+          : 1;
       await this.upsertOrderSettlement({
         order,
+        batchFraction,
         settlementId: settlement.id,
         totalPlannedOutputG: plannedOutputG,
         totalShortageG: shortageG,
@@ -484,6 +493,36 @@ export class ProductionCostSettlementService {
     );
   }
 
+  private async loadOrderTotalWeights(
+    orderIds: string[],
+  ): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (
+      orderIds.length === 0 ||
+      typeof (this.prisma as any)?.order?.findMany !== 'function'
+    ) {
+      return map;
+    }
+
+    const rows = await this.prisma.order.findMany({
+      where: { id: { in: orderIds } },
+      select: {
+        id: true,
+        items: { select: { quantityG: true } },
+      },
+    });
+    for (const row of rows) {
+      const totalWeightG = (row.items || []).reduce(
+        (sum, item) => sum + Number(item.quantityG || 0),
+        0,
+      );
+      if (totalWeightG > 0) {
+        map.set(row.id, totalWeightG);
+      }
+    }
+    return map;
+  }
+
   private async upsertOrderSettlement(input: {
     order: {
       orderId: string;
@@ -492,6 +531,7 @@ export class ProductionCostSettlementService {
       revenue: number;
       orderItemIds: string[];
     };
+    batchFraction: number;
     settlementId: string;
     totalPlannedOutputG: number;
     totalShortageG: number;
@@ -501,15 +541,29 @@ export class ProductionCostSettlementService {
       input.totalPlannedOutputG > 0
         ? input.order.plannedOutputG / input.totalPlannedOutputG
         : 0;
+    const batchFraction =
+      Number.isFinite(input.batchFraction) &&
+      input.batchFraction > 0 &&
+      input.batchFraction < 1
+        ? input.batchFraction
+        : 1;
+    const allocatedRevenue = this.roundNumber(
+      input.order.revenue * batchFraction,
+      2,
+    );
+    const allocatedEstimatedCost = this.roundNumber(
+      input.order.estimatedCost * batchFraction,
+      2,
+    );
     const shortageG = this.roundNumber(input.totalShortageG * share, 3);
     const actualOutputG = this.roundNumber(
       Math.max(input.order.plannedOutputG - shortageG, 0),
       3,
     );
     const actualCost = this.roundNumber(input.totalActualCost * share, 2);
-    const actualMargin = this.roundNumber(input.order.revenue - actualCost, 2);
+    const actualMargin = this.roundNumber(allocatedRevenue - actualCost, 2);
     const suggestedAdjustmentAmount = -this.calculateShortageAdjustment(
-      input.order.revenue,
+      allocatedRevenue,
       shortageG,
       input.order.plannedOutputG,
     );
@@ -517,11 +571,14 @@ export class ProductionCostSettlementService {
       orderId: input.order.orderId,
       orderItemIds: input.order.orderItemIds,
       share,
+      batchFraction,
+      orderTotalRevenue: input.order.revenue,
       plannedOutputG: input.order.plannedOutputG,
       actualOutputG,
       shortageG,
+      estimatedCost: allocatedEstimatedCost,
       actualCost,
-      revenue: input.order.revenue,
+      revenue: allocatedRevenue,
       actualMargin,
       suggestedAdjustmentAmount,
     };
@@ -539,9 +596,9 @@ export class ProductionCostSettlementService {
         plannedOutputG: input.order.plannedOutputG,
         actualOutputG,
         shortageG,
-        estimatedCost: input.order.estimatedCost,
+        estimatedCost: allocatedEstimatedCost,
         actualCost,
-        revenue: input.order.revenue,
+        revenue: allocatedRevenue,
         actualMargin,
         suggestedAdjustmentAmount,
         requiresCustomerPayment: suggestedAdjustmentAmount > 0,
@@ -551,9 +608,9 @@ export class ProductionCostSettlementService {
         plannedOutputG: input.order.plannedOutputG,
         actualOutputG,
         shortageG,
-        estimatedCost: input.order.estimatedCost,
+        estimatedCost: allocatedEstimatedCost,
         actualCost,
-        revenue: input.order.revenue,
+        revenue: allocatedRevenue,
         actualMargin,
         suggestedAdjustmentAmount,
         requiresCustomerPayment: suggestedAdjustmentAmount > 0,

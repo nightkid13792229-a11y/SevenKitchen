@@ -523,5 +523,72 @@ describe('SupplementTargetService', () => {
         ),
       ).toThrow(BadRequestException);
     });
+
+    it('treats amountUnitLabel=g as gram input (not direct serving) and divides PER_SERVING customItem by servingWeightG', () => {
+      const profile = createEmptyNutritionProfile();
+      profile.meta.rawBasisType = 'PER_100_G';
+      (profile.meta as any).amountUnitLabel = 'g';
+      profile.meta.servingWeightG = 4;
+      profile.customItems.push({
+        name: '硫酸软骨素',
+        value: 400, // 400mg / 4g = 100mg/g
+        unit: 'mg',
+        rawBasisType: 'PER_SERVING',
+      });
+
+      const targets = service.computeTargets(
+        normalizeNutritionProfile(profile)!,
+        [{ fieldPath: 'custom:硫酸软骨素' }],
+        5, // 5g → 500mg / 1kg = 500mg/kg（绝不可误判成 5 勺 = 2000mg/kg）
+        1000,
+      );
+
+      expect(targets).toEqual([
+        {
+          fieldPath: 'custom:硫酸软骨素',
+          label: '硫酸软骨素',
+          unit: 'mg',
+          targetValuePerKg: 500,
+        },
+      ]);
+    });
+
+    it('rejects gram-entered PER_SERVING customItem when servingWeightG is missing', () => {
+      const profile = createEmptyNutritionProfile();
+      profile.meta.rawBasisType = 'PER_100_G';
+      (profile.meta as any).amountUnitLabel = 'g';
+      profile.customItems.push({
+        name: '硫酸软骨素',
+        value: 400,
+        unit: 'mg',
+        rawBasisType: 'PER_SERVING',
+      });
+
+      expect(() =>
+        service.computeTargets(
+          normalizeNutritionProfile(profile)!,
+          [{ fieldPath: 'custom:硫酸软骨素' }],
+          5,
+          1000,
+        ),
+      ).toThrow(BadRequestException);
+    });
+
+    it('accepts micro sign µg (\\u00B5) identically to Greek mu μg', () => {
+      const profile = createEmptyNutritionProfile();
+      profile.meta.rawBasisType = 'PER_1_G';
+      profile.customItems.push({
+        name: '生物素',
+        value: 100,
+        unit: 'μg',
+        rawBasisType: 'PER_1_G',
+      });
+
+      expect(
+        service.validateTargets(normalizeNutritionProfile(profile)!, [
+          { fieldPath: 'custom:生物素', unit: '\u00B5g' },
+        ]),
+      ).toEqual([{ fieldPath: 'custom:生物素', label: '生物素', unit: 'μg' }]);
+    });
   });
 });

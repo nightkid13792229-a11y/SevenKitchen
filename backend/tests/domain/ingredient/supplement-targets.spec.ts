@@ -355,4 +355,46 @@ describe('supplement targets v2 dosing', () => {
       }),
     ).toThrow('Missing source unit for supplement target: custom:硫酸软骨素');
   });
+
+  it('deduplicates custom targets case-insensitively and handles micro sign µg', () => {
+    expect(() =>
+      validateSupplementTargets([
+        {
+          fieldPath: 'custom:CoQ10',
+          label: '辅酶 Q10',
+          targetValuePerKg: 10,
+          unit: 'mg',
+        },
+        {
+          fieldPath: 'custom:coq 10',
+          label: '辅酶 Q10',
+          targetValuePerKg: 20,
+          unit: 'mg',
+        },
+      ]),
+    ).toThrow('Duplicate supplement target fieldPath');
+
+    const result = calculateSupplementDose({
+      nutritionProfile: {
+        meta: { rawBasisType: 'PER_1_G' },
+        macros: {},
+        minerals: {},
+        vitamins: {},
+        fattyAcids: {},
+        aminoAcids: {},
+        customItems: [{ name: '生物素', value: 100, unit: '\u00B5g' }],
+      } as any,
+      targets: [
+        {
+          fieldPath: 'custom:生物素',
+          label: '生物素',
+          targetValuePerKg: 200,
+          unit: 'μg',
+        },
+      ],
+      basisWeightG: 1000,
+      lossRate: 1,
+    });
+    expect(result.amount).toBeCloseTo(2, 6);
+  });
 });

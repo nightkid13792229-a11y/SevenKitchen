@@ -943,8 +943,10 @@ export class InventoryService {
 
   async releaseAllocationsForPurchaseList(
     purchaseListId: string,
+    tx?: Prisma.TransactionClient,
   ): Promise<void> {
-    await this.prisma.inventoryAllocation.updateMany({
+    const client = tx ?? this.prisma;
+    await client.inventoryAllocation.updateMany({
       where: {
         purchaseListId,
         status: 'ACTIVE',
@@ -3402,8 +3404,12 @@ export class InventoryService {
         continue;
       }
 
-      // 补剂类原料可能同时服务鲜食车间（KITCHEN_TASK）与补剂商城分装（SUPPLEMENT_PACK_CONSUMPTION），
-      // 盘点反推实耗系数时必须把两条渠道的同期消耗一并纳入分子与分母，避免商城分装损耗被全额放大到鲜食实耗系数上。
+      // 补剂类原料可能同时服务鲜食车间（KITCHEN_TASK，扣料乘实耗系数）与补剂商城分装
+      // （SUPPLEMENT_PACK_CONSUMPTION，1:1 实数扣料，不乘实耗系数）。
+      // 方案 A：保持补剂商城 1:1 扣料，盘点实耗系数仅校准鲜食车间口径：
+      // 1) 纯补剂商城分装周期（本周期鲜食车间理论用量为 0）：跳过自动校准，不洗掉也不污染鲜食系数；
+      // 2) 双渠道同期均有消耗：按账面扣减占比把盘点盈亏分摊给鲜食渠道，再只用鲜食数据算系数，
+      //    保证零盘差时不向 1.0 漂移，且不把商城分装损耗全额放大到鲜食实耗系数上。
       const isSupplement =
         String(ing.type ?? '').toUpperCase() === 'SUPPLEMENT';
       const consumptionEntries = await tx.inventoryLedgerEntry.findMany({
@@ -3447,15 +3453,23 @@ export class InventoryService {
         ),
       );
 
-      let periodDeductedG = 0;
-      for (const entry of consumptionEntries) {
+      let kitchenDeductedG = 0;
+      for (const entry of kitchenEntries) {
         const consumed = -Number(entry.deltaG ?? 0);
         if (consumed > 0) {
-          periodDeductedG += consumed;
+          kitchenDeductedG += consumed;
         }
       }
 
-      let periodRecipeUsageG = 0;
+      let supplementPackConsumedG = 0;
+      for (const entry of supplementPackEntries) {
+        const consumed = -Number(entry.deltaG ?? 0);
+        if (consumed > 0) {
+          supplementPackConsumedG += consumed;
+        }
+      }
+
+      let kitchenRecipeUsageG = 0;
       if (unitIds.length > 0) {
         const units = await tx.packagingUnit.findMany({
           where: { id: { in: unitIds } },
@@ -3472,13 +3486,7 @@ export class InventoryService {
             { required_g?: number; actual_g?: number }
           > | null;
           const required = Number(snap?.[item.ingredientId]?.required_g ?? 0);
-          periodRecipeUsageG += required > 0 ? required : consumed;
-        }
-      }
-      for (const entry of supplementPackEntries) {
-        const consumed = -Number(entry.deltaG ?? 0);
-        if (consumed > 0) {
-          periodRecipeUsageG += consumed;
+          kitchenRecipeUsageG += required > 0 ? required : consumed;
         }
       }
 
@@ -3490,14 +3498,39 @@ export class InventoryService {
         edibleYieldRate: (ing.properties as any)?.edible_yield_rate,
       });
 
+      const isSupplementPackOnlyPeriod =
+        isSupplement &&
+        kitchenRecipeUsageG <= 0 &&
+        supplementPackConsumedG > 0;
+
+      const totalDeductedG = kitchenDeductedG + supplementPackConsumedG;
+      const kitchenDeltaShare =
+        isSupplement &&
+        kitchenRecipeUsageG > 0 &&
+        supplementPackConsumedG > 0 &&
+        totalDeductedG > 0
+          ? kitchenDeductedG / totalDeductedG
+          : 1;
+      const effectiveStocktakeDeltaG = isSupplementPackOnlyPeriod
+        ? 0
+        : item.deltaG * kitchenDeltaShare;
+
       const evaluation = evaluateConsumptionFactorCalibration({
         ingredientType: ing.type ?? 'FOOD',
         baseUnit: ing.baseUnit ?? 'G',
         currentFactor: effectiveCurrentFactor,
-        periodRecipeUsageG,
-        periodDeductedG,
-        stocktakeDeltaG: item.deltaG,
+        periodRecipeUsageG: isSupplementPackOnlyPeriod ? 0 : kitchenRecipeUsageG,
+        periodDeductedG: isSupplementPackOnlyPeriod ? 0 : kitchenDeductedG,
+        stocktakeDeltaG: effectiveStocktakeDeltaG,
       });
+
+      const roundedPackConsumed =
+        Math.round(supplementPackConsumedG * 1000) / 1000;
+      const factorChangeNote = isSupplementPackOnlyPeriod
+        ? `本周期仅补剂商城分装消耗 ${roundedPackConsumed}（无鲜食车间消耗），跳过自动校准鲜食实耗系数`
+        : isSupplement && supplementPackConsumedG > 0 && evaluation.note
+          ? `${evaluation.note}（同期补剂商城分装消耗 ${roundedPackConsumed}，盘差已按扣减占比分摊）`
+          : evaluation.note;
 
       await tx.inventoryStocktakeLine.update({
         where: { id: item.lineId },
@@ -3510,7 +3543,7 @@ export class InventoryService {
           suggestedConsumptionFactor: evaluation.suggestedFactor,
           appliedConsumptionFactor: evaluation.appliedFactor,
           factorChangeStatus: evaluation.status,
-          factorChangeNote: evaluation.note,
+          factorChangeNote,
         },
       });
 

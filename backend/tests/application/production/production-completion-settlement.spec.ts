@@ -407,12 +407,14 @@ describe('production completion result', () => {
       }),
     };
 
+    const prisma1 = buildSplitPrisma('batch-1', 3000);
+    const prisma2 = buildSplitPrisma('batch-2', 2000);
     const batch1 = await new ProductionCostSettlementService(
-      buildSplitPrisma('batch-1', 3000) as any,
+      prisma1 as any,
       inventoryService as any,
     ).settleCompletedBatch('batch-1');
     const batch2 = await new ProductionCostSettlementService(
-      buildSplitPrisma('batch-2', 2000) as any,
+      prisma2 as any,
       inventoryService as any,
     ).settleCompletedBatch('batch-2');
 
@@ -420,5 +422,17 @@ describe('production completion result', () => {
     expect(batch1.purchaseCost).toBe(600);
     expect(batch2.purchaseCost).toBe(400);
     expect(batch1.purchaseCost + batch2.purchaseCost).toBe(1000);
+
+    // 订单级结算也按 batchFraction（60% / 40%）折算收入与毛利，两批相加等于整单真实口径
+    const orderSettle1 = prisma1.orderCostSettlement.upsert.mock.calls[0][0].create;
+    const orderSettle2 = prisma2.orderCostSettlement.upsert.mock.calls[0][0].create;
+    expect(orderSettle1.revenue).toBe(720);
+    expect(orderSettle1.actualCost).toBe(600);
+    expect(orderSettle1.actualMargin).toBe(120);
+    expect(orderSettle2.revenue).toBe(480);
+    expect(orderSettle2.actualCost).toBe(400);
+    expect(orderSettle2.actualMargin).toBe(80);
+    expect(orderSettle1.revenue + orderSettle2.revenue).toBe(1200);
+    expect(orderSettle1.actualMargin + orderSettle2.actualMargin).toBe(200);
   });
 });

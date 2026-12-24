@@ -652,7 +652,6 @@ export class OrderService {
       include: {
         costSettlements: {
           orderBy: { createdAt: 'desc' },
-          take: 1,
           include: {
             productionBatchSettlement: true,
           },
@@ -668,17 +667,30 @@ export class OrderService {
     }
 
     const isSelfUse = Boolean((order as any).isSelfUse);
-    const latestSettlement = order.costSettlements[0] ?? null;
+    const settlements = order.costSettlements ?? [];
+    const latestSettlement = settlements[0] ?? null;
     const revenue = this.roundMoney(this.toNumber(order.amountTotal));
     const estimatedCost = this.extractEstimatedCost(
       order.pricingBreakdownSnapshot,
     );
-    const actualCost = latestSettlement
-      ? this.roundMoney(this.toNumber(latestSettlement.actualCost))
-      : null;
-    const rawActualMargin = latestSettlement
-      ? this.roundMoney(this.toNumber(latestSettlement.actualMargin))
-      : null;
+    const actualCost =
+      settlements.length > 0
+        ? this.roundMoney(
+            settlements.reduce(
+              (sum, settlement) => sum + this.toNumber(settlement.actualCost),
+              0,
+            ),
+          )
+        : null;
+    const rawActualMargin =
+      settlements.length > 0
+        ? this.roundMoney(
+            settlements.reduce(
+              (sum, settlement) => sum + this.toNumber(settlement.actualMargin),
+              0,
+            ),
+          )
+        : null;
     const estimatedMargin = isSelfUse
       ? null
       : this.roundMoney(revenue - estimatedCost);
@@ -689,18 +701,52 @@ export class OrderService {
       revenue,
     );
     const refundStatus = this.getWechatRefundStatus(adjustments);
-    const batchSettlement = latestSettlement?.productionBatchSettlement;
-    const batchPlannedOutputG = this.toNumber(
-      batchSettlement?.plannedOutputG,
-    );
     const orderSurplusG =
-      latestSettlement && batchPlannedOutputG > 0
+      settlements.length > 0
         ? Math.round(
-            ((this.toNumber(batchSettlement?.surplusG) *
-              this.toNumber(latestSettlement.plannedOutputG)) /
-              batchPlannedOutputG) *
-              1000,
+            settlements.reduce((sum, settlement) => {
+              const bs = settlement.productionBatchSettlement;
+              const batchPlanned = this.toNumber(bs?.plannedOutputG);
+              if (batchPlanned <= 0) return sum;
+              return (
+                sum +
+                (this.toNumber(bs?.surplusG) *
+                  this.toNumber(settlement.plannedOutputG)) /
+                  batchPlanned
+              );
+            }, 0) * 1000,
           ) / 1000
+        : 0;
+    const totalPlannedOutputG =
+      Math.round(
+        settlements.reduce(
+          (sum, settlement) => sum + this.toNumber(settlement.plannedOutputG),
+          0,
+        ) * 1000,
+      ) / 1000;
+    const totalActualOutputG =
+      Math.round(
+        settlements.reduce(
+          (sum, settlement) => sum + this.toNumber(settlement.actualOutputG),
+          0,
+        ) * 1000,
+      ) / 1000;
+    const totalShortageG =
+      Math.round(
+        settlements.reduce(
+          (sum, settlement) => sum + this.toNumber(settlement.shortageG),
+          0,
+        ) * 1000,
+      ) / 1000;
+    const shortageAdjustmentAmount =
+      settlements.length > 0
+        ? this.roundMoney(
+            settlements.reduce(
+              (sum, settlement) =>
+                sum + this.toNumber(settlement.suggestedAdjustmentAmount),
+              0,
+            ),
+          )
         : 0;
 
     return {
@@ -713,14 +759,11 @@ export class OrderService {
       estimatedMargin,
       actualCost,
       actualMargin,
-      shortageAdjustmentAmount: latestSettlement
-        ? this.roundMoney(
-            this.toNumber(latestSettlement.suggestedAdjustmentAmount),
-          )
-        : 0,
+      shortageAdjustmentAmount,
       requiresCustomerPayment:
-        (latestSettlement?.requiresCustomerPayment ?? false) ||
-        adjustmentSummary.pendingExtraPaymentAmount > 0,
+        settlements.some((settlement) =>
+          Boolean(settlement.requiresCustomerPayment),
+        ) || adjustmentSummary.pendingExtraPaymentAmount > 0,
       refundStatus,
       adjustmentSummary,
       adjustments: adjustments.map((adjustment: any) =>
@@ -734,10 +777,10 @@ export class OrderService {
               latestSettlement.productionBatchSettlement.productionBatchId,
             productionBatchSettlementId:
               latestSettlement.productionBatchSettlementId,
-            plannedOutputG: latestSettlement.plannedOutputG,
-            actualOutputG: latestSettlement.actualOutputG,
+            plannedOutputG: totalPlannedOutputG,
+            actualOutputG: totalActualOutputG,
             surplusG: orderSurplusG,
-            shortageG: latestSettlement.shortageG,
+            shortageG: totalShortageG,
             settledAt:
               latestSettlement.productionBatchSettlement.settledAt?.toISOString() ??
               null,

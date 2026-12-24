@@ -2551,73 +2551,159 @@ export class PurchasingService {
       requirements,
       ingredientLookup,
     );
-    const purchaseRequirements = await this.applyInventoryAvailability(
-      enriched,
-      ingredientLookup,
-    );
 
-    const totalEstimatedCost = purchaseRequirements.reduce(
-      (sum, requirement) => sum + requirement.estimatedCost,
-      0,
-    );
-
-    const items = purchaseRequirements.map(
-      (req) =>
-        new PurchaseItem({
-          purchaseListId: '',
-          ingredientId: req.ingredientId,
-          procurementSkuId: req.procurementSkuId,
-          procurementSkuName: req.procurementSkuName,
-          suggestedProductId: req.suggestedProductId,
-          suggestedProductName: req.suggestedProductName,
-          ingredientName: req.ingredientName,
-          type: req.type,
-          quantityNeeded: req.quantityNeeded,
-          quantityUnit: req.quantityUnit,
-          estimatedCost: req.estimatedCost,
-          grossQuantityNeeded: req.grossQuantityNeeded,
-          stockDeductedQuantity: req.stockDeductedQuantity,
-          purchaseShortageQuantity: req.purchaseShortageQuantity,
-          onHandQuantity: req.onHandQuantity,
-          allocatedQuantity: req.allocatedQuantity,
-          availableQuantity: req.availableQuantity,
-          usesInventory: req.usesInventory,
-          purchaseChannel: req.purchaseChannel,
-          productModel: req.productModel,
-          displayUnit: req.displayUnit,
-          ...this.getSupplementNoPurchaseDefaults(req.type),
-        }),
-    );
-
-    const purchaseList = new PurchaseList({
-      targetDate,
-      kind: PurchaseListKind.ORDER_DEMAND,
-      status: PurchaseListStatus.PENDING,
-      totalEstimatedCost,
-      itemCount: items.length,
-      createdById: params.createdById,
-      sourceOrderIds: [],
-      sourceTastingPackPlanId: params.planId,
-      orderDateSnapshot: {},
-      items,
-    });
-
-    const saved = await this.purchaseListRepository.save(purchaseList);
-
-    const allocationLines =
-      this.buildInventoryAllocationLines(purchaseRequirements);
-    if (allocationLines.length > 0) {
-      await this.inventoryService.createAllocationForOrderDemand({
+    const buildSavedPurchaseList = (
+      id: string,
+      purchaseRequirements: PurchaseRequirement[],
+    ) => {
+      const totalEstimatedCost = purchaseRequirements.reduce(
+        (sum, requirement) => sum + requirement.estimatedCost,
+        0,
+      );
+      const items = purchaseRequirements.map(
+        (req) =>
+          new PurchaseItem({
+            purchaseListId: id,
+            ingredientId: req.ingredientId,
+            procurementSkuId: req.procurementSkuId,
+            procurementSkuName: req.procurementSkuName,
+            suggestedProductId: req.suggestedProductId,
+            suggestedProductName: req.suggestedProductName,
+            ingredientName: req.ingredientName,
+            type: req.type,
+            quantityNeeded: req.quantityNeeded,
+            quantityUnit: req.quantityUnit,
+            estimatedCost: req.estimatedCost,
+            grossQuantityNeeded: req.grossQuantityNeeded,
+            stockDeductedQuantity: req.stockDeductedQuantity,
+            purchaseShortageQuantity: req.purchaseShortageQuantity,
+            onHandQuantity: req.onHandQuantity,
+            allocatedQuantity: req.allocatedQuantity,
+            availableQuantity: req.availableQuantity,
+            usesInventory: req.usesInventory,
+            purchaseChannel: req.purchaseChannel,
+            productModel: req.productModel,
+            displayUnit: req.displayUnit,
+            ...this.getSupplementNoPurchaseDefaults(req.type),
+          }),
+      );
+      return new PurchaseList({
+        id,
         targetDate,
-        purchaseListId: saved.id,
-        sourceOrderIds: [],
+        kind: PurchaseListKind.ORDER_DEMAND,
+        status: PurchaseListStatus.PENDING,
+        totalEstimatedCost,
+        itemCount: items.length,
         createdById: params.createdById,
-        lines: allocationLines,
+        sourceOrderIds: [],
+        sourceTastingPackPlanId: params.planId,
+        orderDateSnapshot: {},
+        items,
       });
+    };
+
+    let saved: PurchaseList;
+    if (typeof (this.prisma as any)?.$transaction === 'function') {
+      saved = await this.prisma.$transaction(async (tx) => {
+        // 与自动试吃合并采购共用同一把按日期串行化的锁，防止手工与自动并发重复抵扣同一笔现货
+        if (typeof (tx as any).$executeRaw === 'function') {
+          await (tx as any).$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`tasting_purchase_list:${params.targetDate}`}))`;
+        }
+
+        const purchaseRequirements = await this.applyInventoryAvailability(
+          enriched,
+          ingredientLookup,
+          undefined,
+          undefined,
+          tx,
+        );
+        const totalEstimatedCost = purchaseRequirements.reduce(
+          (sum, requirement) => sum + requirement.estimatedCost,
+          0,
+        );
+
+        const createdList = await tx.purchaseList.create({
+          data: {
+            targetDate,
+            kind: PurchaseListKind.ORDER_DEMAND as any,
+            status: PurchaseListStatus.PENDING as any,
+            totalEstimatedCost,
+            itemCount: purchaseRequirements.length,
+            createdById: params.createdById,
+            payerAccount: 'PERSONAL_WECHAT',
+            sourceOrderIds: [],
+            sourceTastingPackPlanId: params.planId,
+            orderDateSnapshot: {},
+            items: {
+              create: purchaseRequirements.map((req) => ({
+                ingredientId: req.ingredientId,
+                procurementSkuId: req.procurementSkuId ?? null,
+                procurementSkuName: req.procurementSkuName ?? null,
+                suggestedProductId: req.suggestedProductId ?? null,
+                suggestedProductName: req.suggestedProductName ?? null,
+                ingredientName: req.ingredientName,
+                type: req.type as any,
+                quantityNeeded: req.quantityNeeded,
+                quantityUnit: req.quantityUnit,
+                estimatedCost: req.estimatedCost,
+                grossQuantityNeeded:
+                  req.grossQuantityNeeded ?? req.quantityNeeded,
+                stockDeductedQuantity: req.stockDeductedQuantity ?? 0,
+                purchaseShortageQuantity:
+                  req.purchaseShortageQuantity ?? req.quantityNeeded,
+                onHandQuantity: req.onHandQuantity ?? 0,
+                allocatedQuantity: req.allocatedQuantity ?? 0,
+                availableQuantity: req.availableQuantity ?? 0,
+                usesInventory: req.usesInventory ?? false,
+                purchaseChannel: req.purchaseChannel ?? null,
+                productModel: req.productModel ?? null,
+                displayUnit: req.displayUnit ?? null,
+                ...this.getSupplementNoPurchaseDefaults(req.type),
+              })),
+            },
+          },
+          select: { id: true },
+        });
+
+        const allocationLines =
+          this.buildInventoryAllocationLines(purchaseRequirements);
+        if (allocationLines.length > 0) {
+          await this.inventoryService.createAllocationForOrderDemand(
+            {
+              targetDate,
+              purchaseListId: createdList.id,
+              sourceOrderIds: [],
+              createdById: params.createdById,
+              lines: allocationLines,
+            },
+            tx,
+          );
+        }
+
+        return buildSavedPurchaseList(createdList.id, purchaseRequirements);
+      });
+    } else {
+      const purchaseRequirements = await this.applyInventoryAvailability(
+        enriched,
+        ingredientLookup,
+      );
+      const purchaseList = buildSavedPurchaseList('', purchaseRequirements);
+      saved = await this.purchaseListRepository.save(purchaseList);
+      const allocationLines =
+        this.buildInventoryAllocationLines(purchaseRequirements);
+      if (allocationLines.length > 0) {
+        await this.inventoryService.createAllocationForOrderDemand({
+          targetDate,
+          purchaseListId: saved.id,
+          sourceOrderIds: [],
+          createdById: params.createdById,
+          lines: allocationLines,
+        });
+      }
     }
 
     this.logger.log(
-      `备货采购清单 ${saved.id} 已生成：${items.length} 项，来自备货单 ${params.planId}`,
+      `备货采购清单 ${saved.id} 已生成：${saved.items.length} 项，来自备货单 ${params.planId}`,
     );
     return saved;
   }
@@ -2676,11 +2762,15 @@ export class PurchasingService {
         undefined,
         tx,
       );
+      if (purchaseRequirements.length === 0) {
+        throw new BadRequestException('备货单用料换算后没有任何有效需求');
+      }
 
       const existing = await (tx.purchaseList ?? this.prisma.purchaseList).findFirst({
         where: {
           kind: PurchaseListKind.ORDER_DEMAND as any,
           status: PurchaseListStatus.PENDING as any,
+          voidedAt: null,
           sourceTastingPackPlanId: { not: null },
           targetDate: { gte: startOfDay, lte: endOfDay },
         },
@@ -2689,9 +2779,6 @@ export class PurchasingService {
       });
 
       if (!existing) {
-        if (purchaseRequirements.length === 0) {
-          throw new BadRequestException('备货单用料换算后没有任何有效需求');
-        }
         const totalEstimatedCost = purchaseRequirements.reduce(
           (sum, req) => sum + req.estimatedCost,
           0,
@@ -2766,6 +2853,19 @@ export class PurchasingService {
         const match = existingByIngredient.get(req.ingredientId);
         addedCost += req.estimatedCost;
         if (match) {
+          const priorDeducted = Number(match.stockDeductedQuantity ?? 0);
+          // 合并口径对账：req.allocatedQuantity 包含了本清单上一次合并刚建的预占，
+          // 必须扣除 priorDeducted 才代表“除本单外的其他占用”，确保页面展示 available >= stockDeducted；
+          // 若本次 req.usesInventory=false，则保留原有库存快照不被 0 覆盖。
+          const nextOnHand = req.usesInventory
+            ? (req.onHandQuantity ?? 0)
+            : Number(match.onHandQuantity ?? 0);
+          const nextAllocated = req.usesInventory
+            ? Math.max(0, (req.allocatedQuantity ?? 0) - priorDeducted)
+            : Number(match.allocatedQuantity ?? 0);
+          const nextAvailable = req.usesInventory
+            ? Math.max(0, nextOnHand - nextAllocated)
+            : Number(match.availableQuantity ?? 0);
           await tx.purchaseItem.update({
             where: { id: match.id },
             data: {
@@ -2775,18 +2875,15 @@ export class PurchasingService {
                 Number(match.grossQuantityNeeded ?? 0) +
                 (req.grossQuantityNeeded ?? req.quantityNeeded),
               stockDeductedQuantity:
-                Number(match.stockDeductedQuantity ?? 0) +
-                (req.stockDeductedQuantity ?? 0),
+                priorDeducted + (req.stockDeductedQuantity ?? 0),
               purchaseShortageQuantity:
                 Number(match.purchaseShortageQuantity ?? 0) +
                 (req.purchaseShortageQuantity ?? req.quantityNeeded),
               usesInventory:
                 Boolean(match.usesInventory) || Boolean(req.usesInventory),
-              onHandQuantity: req.onHandQuantity ?? match.onHandQuantity ?? 0,
-              allocatedQuantity:
-                req.allocatedQuantity ?? match.allocatedQuantity ?? 0,
-              availableQuantity:
-                req.availableQuantity ?? match.availableQuantity ?? 0,
+              onHandQuantity: nextOnHand,
+              allocatedQuantity: nextAllocated,
+              availableQuantity: nextAvailable,
             },
           });
         } else {
@@ -4613,38 +4710,84 @@ export class PurchasingService {
       }
     }
 
-    // 删除采购清单前先释放库存分配，避免分配记录因外键置空后仍保持占用
-    await this.inventoryService.releaseAllocationsForPurchaseList(
-      purchaseListId,
-    );
-    // 若关联了试吃装备货计划（可有多条同日合并计划指向同一采购清单），
-    // 同步解绑并把仍处于 PURCHASING 的计划回退为 PLANNED，防止删单后备货计划永久卡死
-    if (
-      typeof (this.prisma as any)?.tastingPackProductionPlan?.updateMany ===
-      'function'
-    ) {
-      const revertedPlans =
-        await this.prisma.tastingPackProductionPlan.updateMany({
-          where: {
-            purchaseListId,
-            status: 'PURCHASING' as any,
-          },
-          data: {
-            purchaseListId: null,
-            status: 'PLANNED' as any,
-          },
-        });
-      await this.prisma.tastingPackProductionPlan.updateMany({
-        where: { purchaseListId },
-        data: { purchaseListId: null },
-      });
-      if (revertedPlans.count > 0) {
-        this.logger.log(
-          `[deletePurchaseList] 已解绑并回退 ${revertedPlans.count} 条试吃装备货计划为 PLANNED`,
-        );
+    // 删除采购清单时把“（试吃单先取同日 advisory lock）→ 释放预占 → 解绑回退试吃备货计划 → 删单”
+    // 放进同一个事务，避免并发合并采购单时出现“已释放/解绑后又被挂入新预占再删单导致永久锁库存或计划卡死”。
+    const runDeleteInClient = async (client: any, inTx: boolean) => {
+      if (
+        inTx &&
+        purchaseList.sourceTastingPackPlanId &&
+        purchaseList.targetDate instanceof Date &&
+        !isNaN(purchaseList.targetDate.getTime()) &&
+        typeof client?.$executeRaw === 'function'
+      ) {
+        const chinaDateKey = new Date(
+          purchaseList.targetDate.getTime() + 8 * 60 * 60 * 1000,
+        )
+          .toISOString()
+          .slice(0, 10);
+        await client.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`tasting_purchase_list:${chinaDateKey}`}))`;
       }
+
+      if (inTx && typeof client?.purchaseList?.findUnique === 'function') {
+        const latest = await client.purchaseList.findUnique({
+          where: { id: purchaseListId },
+          select: { id: true, status: true, reimbursementId: true },
+        });
+        if (!latest) {
+          throw new BadRequestException('采购清单不存在');
+        }
+        if (latest.reimbursementId) {
+          throw new BadRequestException('已关联报销单的采购清单不能删除');
+        }
+        if (latest.status === PurchaseListStatus.COMPLETED) {
+          throw new BadRequestException('已完成的采购清单不能删除');
+        }
+      }
+
+      // 删除采购清单前先释放库存分配，避免分配记录因外键置空后仍保持占用
+      await this.inventoryService.releaseAllocationsForPurchaseList(
+        purchaseListId,
+        inTx ? client : undefined,
+      );
+      // 若关联了试吃装备货计划（可有多条同日合并计划指向同一采购清单），
+      // 同步解绑并把仍处于 PURCHASING 的计划回退为 PLANNED，防止删单后备货计划永久卡死
+      if (
+        typeof client?.tastingPackProductionPlan?.updateMany === 'function'
+      ) {
+        const revertedPlans =
+          await client.tastingPackProductionPlan.updateMany({
+            where: {
+              purchaseListId,
+              status: 'PURCHASING' as any,
+            },
+            data: {
+              purchaseListId: null,
+              status: 'PLANNED' as any,
+            },
+          });
+        await client.tastingPackProductionPlan.updateMany({
+          where: { purchaseListId },
+          data: { purchaseListId: null },
+        });
+        if (revertedPlans.count > 0) {
+          this.logger.log(
+            `[deletePurchaseList] 已解绑并回退 ${revertedPlans.count} 条试吃装备货计划为 PLANNED`,
+          );
+        }
+      }
+
+      if (inTx && typeof client?.purchaseList?.delete === 'function') {
+        await client.purchaseList.delete({ where: { id: purchaseListId } });
+      } else {
+        await this.purchaseListRepository.delete(purchaseListId);
+      }
+    };
+
+    if (typeof (this.prisma as any)?.$transaction === 'function') {
+      await this.prisma.$transaction((tx) => runDeleteInClient(tx, true));
+    } else {
+      await runDeleteInClient(this.prisma, false);
     }
-    await this.purchaseListRepository.delete(purchaseListId);
 
     this.logger.log(
       `Deleted purchase list ${purchaseListId}, restored ${restoredCount} orders`,

@@ -1283,8 +1283,88 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
     });
   });
 
-  describe('盘点实耗系数校准纳入补剂商城分装消耗', () => {
-    it('双渠道共用补剂盘点时，把 SUPPLEMENT_PACK_CONSUMPTION 一并纳入分母，不把商城损耗全摊给鲜食车间', async () => {
+  describe('盘点实耗系数校准纳入补剂商城分装消耗（方案 A：商城 1:1 扣料，盘点仅校准鲜食系数）', () => {
+    it('双渠道共用补剂且零盘差时，保持已校准的鲜食实耗系数不变（零漂移）', async () => {
+      const stocktakeLineUpdates: any[] = [];
+      const ingredientUpdates: any[] = [];
+      const prevTime = new Date('2026-12-01T00:00:00.000Z');
+      const now = new Date('2026-12-24T00:00:00.000Z');
+
+      const tx: any = {
+        inventoryStocktakeLine: {
+          findFirst: jest.fn(async () => ({
+            countedAt: prevTime,
+            stocktake: { status: 'APPLIED', appliedAt: prevTime, createdAt: prevTime },
+          })),
+          update: jest.fn(async (args: any) => {
+            stocktakeLineUpdates.push(args);
+            return args;
+          }),
+        },
+        inventoryLedgerEntry: {
+          findMany: jest.fn(async () => [
+            // 鲜食理论 100g，按 f=1.15 扣减 115g；补剂商城 1:1 扣减 200g
+            { sourceType: 'KITCHEN_TASK', sourceId: 'unit-1', deltaG: -115 },
+            {
+              sourceType: 'SUPPLEMENT_PACK_CONSUMPTION',
+              sourceId: 'sp-order-1',
+              deltaG: -200,
+            },
+          ]),
+        },
+        packagingUnit: {
+          findMany: jest.fn(async () => [
+            {
+              id: 'unit-1',
+              ingredientsUsageSnapshot: {
+                'supp-ca': { required_g: 100, actual_g: 115 },
+              },
+            },
+          ]),
+        },
+        ingredient: {
+          update: jest.fn(async (args: any) => {
+            ingredientUpdates.push(args);
+            return args;
+          }),
+        },
+      };
+
+      const service = new InventoryService({} as any, {} as any, {} as any);
+      await (service as any).calibrateConsumptionFactorsInTx(tx, {
+        stocktakeId: 'st-zero-diff',
+        now,
+        items: [
+          {
+            lineId: 'line-zero',
+            ingredientId: 'supp-ca',
+            deltaG: 0, // 零盘差
+            countedAt: now,
+            ingredient: {
+              id: 'supp-ca',
+              type: 'SUPPLEMENT',
+              baseUnit: 'G',
+              inventoryTracked: true,
+              consumptionFactor: 1.15,
+              calibrationCount: 2,
+              netOrderingEnabled: true,
+              properties: {},
+            },
+          },
+        ],
+      });
+
+      const data = stocktakeLineUpdates[0].data;
+      expect(data.periodRecipeUsageG).toBe(100);
+      expect(data.periodDeductedG).toBe(115);
+      expect(data.periodActualUsageG).toBe(115);
+      expect(data.observedConsumptionFactor).toBeCloseTo(1.15, 4);
+      expect(data.appliedConsumptionFactor).toBeCloseTo(1.15, 3);
+      expect(ingredientUpdates).toHaveLength(1);
+      expect(ingredientUpdates[0].data.consumptionFactor).toBeCloseTo(1.15, 3);
+    });
+
+    it('双渠道共用补剂发生盘亏时，按账面扣减占比把盘差分摊给鲜食渠道，不把商城损耗全摊给鲜食', async () => {
       const stocktakeLineUpdates: any[] = [];
       const ingredientUpdates: any[] = [];
       const prevTime = new Date('2026-12-01T00:00:00.000Z');
@@ -1337,7 +1417,7 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
           {
             lineId: 'line-1',
             ingredientId: 'supp-ca',
-            deltaG: -6, // 盘亏 6g（总用量 300g → 真实损耗 2%，即 1.02）
+            deltaG: -6, // 总盘亏 6g，鲜食占 100/(100+200)=1/3 → 分摊盘亏 -2g → 鲜食实耗 102g → 1.02
             countedAt: now,
             ingredient: {
               id: 'supp-ca',
@@ -1365,15 +1445,17 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       );
       expect(stocktakeLineUpdates).toHaveLength(1);
       const data = stocktakeLineUpdates[0].data;
-      expect(data.periodDeductedG).toBe(300);
-      expect(data.periodRecipeUsageG).toBe(300);
-      expect(data.periodActualUsageG).toBe(306);
+      expect(data.periodDeductedG).toBe(100);
+      expect(data.periodRecipeUsageG).toBe(100);
+      expect(data.periodActualUsageG).toBe(102);
       expect(data.observedConsumptionFactor).toBeCloseTo(1.02, 4);
+      expect(data.factorChangeNote).toContain('补剂商城分装消耗');
       expect(ingredientUpdates).toHaveLength(1);
     });
 
-    it('仅发生补剂商城分装（0 条 KITCHEN_TASK）时也能正确纳入分母校准', async () => {
+    it('仅发生补剂商城分装（0 条 KITCHEN_TASK）时跳过自动校准，不洗掉也不污染鲜食实耗系数', async () => {
       const stocktakeLineUpdates: any[] = [];
+      const ingredientUpdates: any[] = [];
       const prevTime = new Date('2026-12-01T00:00:00.000Z');
       const now = new Date('2026-12-24T00:00:00.000Z');
 
@@ -1401,7 +1483,10 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
           findMany: jest.fn(async () => []),
         },
         ingredient: {
-          update: jest.fn(async (args: any) => args),
+          update: jest.fn(async (args: any) => {
+            ingredientUpdates.push(args);
+            return args;
+          }),
         },
       };
 
@@ -1413,15 +1498,15 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
           {
             lineId: 'line-2',
             ingredientId: 'supp-ca',
-            deltaG: -4,
+            deltaG: -20, // 即使商城分装盘亏 20g，也不能写进鲜食实耗系数或递增校准次数
             countedAt: now,
             ingredient: {
               id: 'supp-ca',
               type: 'SUPPLEMENT',
               baseUnit: 'G',
               inventoryTracked: true,
-              consumptionFactor: 1,
-              calibrationCount: 0,
+              consumptionFactor: 1.15,
+              calibrationCount: 1,
               netOrderingEnabled: false,
               properties: {},
             },
@@ -1430,9 +1515,14 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       });
 
       expect(tx.packagingUnit.findMany).not.toHaveBeenCalled();
-      expect(stocktakeLineUpdates[0].data.periodDeductedG).toBe(200);
-      expect(stocktakeLineUpdates[0].data.periodRecipeUsageG).toBe(200);
-      expect(stocktakeLineUpdates[0].data.observedConsumptionFactor).toBeCloseTo(1.02, 4);
+      expect(stocktakeLineUpdates[0].data.factorChangeStatus).toBe(
+        'SKIPPED_LOW_USAGE',
+      );
+      expect(stocktakeLineUpdates[0].data.appliedConsumptionFactor).toBeNull();
+      expect(stocktakeLineUpdates[0].data.factorChangeNote).toContain(
+        '仅补剂商城分装消耗',
+      );
+      expect(ingredientUpdates).toHaveLength(0);
     });
 
     it('getAvailabilityByIngredientIds 传入 tx 时全部三个查询均走 tx，避免连接池死锁', async () => {

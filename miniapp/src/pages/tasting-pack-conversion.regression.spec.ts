@@ -90,6 +90,28 @@ describe('Task 10 · 多食谱合并预定页（multi-order.vue）与结算页�
     expect(checkoutSrc).toContain('multiFreshBuy');
     expect(checkoutSrc).toContain('isMultiFreshOrder');
   });
+
+  it('Task 6：multi-order.vue 串行先狗后菜、生命阶段匹配与高风险确认、自定义分装防归零、onShow 刷新狗狗与传 multiQuoteItems', () => {
+    expect(multiSrc).toContain('await loadDogs({ preferredDogId })');
+    expect(multiSrc).toContain('manual:');
+    expect(multiSrc).toContain('confirmLifeStageMismatch');
+    expect(multiSrc).toContain("mode: 'cycle' | 'custom'");
+    expect(multiSrc).toContain("row.mode === 'custom'");
+    expect(multiSrc).toContain('estimatedFeedDays');
+    expect(multiSrc).toContain('multiQuoteItems');
+    expect(multiSrc).not.toContain('if (dogs.value.length === 0) {\n    void loadDogs();');
+  });
+
+  it('Task 6：checkout/index.vue 多食谱去重分装明细、隐藏 0g 每日食量、续价调 quoteMultiRecipeFreshFood、同步跨截单 ETA、16:9 封面与专属取消说明', () => {
+    expect(checkoutSrc).toContain('v-if="!isMultiFreshOrder && orderConfig.packagePlan.length"');
+    expect(checkoutSrc).toContain('多食谱按各菜能量密度独立计算');
+    expect(checkoutSrc).toContain('quoteMultiRecipeFreshFood');
+    expect(checkoutSrc).toContain('orderConfig.value.estimatedShippingDate = res.data.estimatedShippingDate');
+    expect(checkoutSrc).toContain('aspect-ratio: 16 / 9');
+    expect(checkoutSrc).toContain('付款后在发货准备前可自助取消并全额退款');
+    expect(checkoutSrc).not.toContain('现货商品');
+    expect(checkoutSrc).not.toContain('已在库冷冻保存');
+  });
 });
 
 describe('Task 10 · 定制食谱问卷页承接试吃偏好', () => {

@@ -176,9 +176,13 @@
             <text class="config-label">每日餐数</text>
             <text class="config-value">{{ orderConfig.mealsPerDay }}餐</text>
           </view>
-          <view class="config-item">
+          <view v-if="!isMultiFreshOrder" class="config-item">
             <text class="config-label">每日食量</text>
             <text class="config-value">{{ orderConfig.dailyIntakeG }}g</text>
+          </view>
+          <view v-else class="config-item">
+            <text class="config-label">食量计算</text>
+            <text class="config-value">多食谱按各菜能量密度独立计算</text>
           </view>
         </view>
       </view>
@@ -229,7 +233,7 @@
         </view>
 
         <view
-          v-if="orderConfig.packagePlan.length"
+          v-if="!isMultiFreshOrder && orderConfig.packagePlan.length"
           class="package-plan-section"
         >
           <text class="info-card-subtitle">分装明细</text>
@@ -338,7 +342,10 @@
       -->
       <view class="checkout-cancel-policy">
         <text class="checkout-cancel-policy-title">关于取消</text>
-        <text class="checkout-cancel-policy-text">
+        <text v-if="isStockOrder" class="checkout-cancel-policy-text">
+          付款后在发货准备前可自助取消并全额退款；进入备货/发货流程后如需修改或取消，请联系客服协助处理。
+        </text>
+        <text v-else class="checkout-cancel-policy-text">
           支付后到进入采购前，可以随时取消并全额退款。
           我们按您的预约日期当天采买、当天制作，一旦开始采购与制作，食材已单独投入，无法取消。
         </text>
@@ -452,7 +459,11 @@ import { onShow } from '@dcloudio/uni-app';
 import { request } from '../../utils/api'
 import { createWechatPayment } from '../../api/orders';
 import { requestWechatOrderPayment } from '../../utils/wechat-payment';
-import { quoteTastingPack } from '../../api/tastingPack';
+import {
+  quoteMultiRecipeFreshFood,
+  quoteTastingPack,
+  type MultiRecipeQuoteItemInput,
+} from '../../api/tastingPack';
 import { ensurePhoneBound } from '../../utils/account';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
 import { trackFunnelEvent } from '../../utils/funnel';
@@ -544,6 +555,7 @@ interface OrderConfig {
     packageSpecG: number;
     discountTag?: string;
   }>;
+  multiQuoteItems?: MultiRecipeQuoteItemInput[];
   /** 是否撤回了体重计划覆盖 */
   useBaselineEnergy?: boolean;
   /** 复购撤回上次时的原单 ID */
@@ -673,6 +685,10 @@ const bottomPriceTitle = computed(() => {
 });
 
 const bottomPricePerPackageText = computed(() => {
+  if (isMultiFreshOrder.value && orderConfig.value.totalPackages > 0) {
+    return `均价 ¥${averagePricePerPackage.value.toFixed(2)}/袋`;
+  }
+
   if (
     orderConfig.value.totalPackages <= 0 ||
     orderConfig.value.packagePlan.length === 0
@@ -1044,6 +1060,9 @@ function buildDirectBuyOrderConfig(
     multiItems: Array.isArray(storedConfig.multiItems)
       ? storedConfig.multiItems
       : [],
+    multiQuoteItems: Array.isArray(storedConfig.multiQuoteItems)
+      ? storedConfig.multiQuoteItems
+      : [],
     useBaselineEnergy: Boolean(storedConfig.useBaselineEnergy),
     repurchaseOrderId: readTextValue(storedConfig.repurchaseOrderId) || undefined,
   };
@@ -1325,6 +1344,8 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
       }
 
       pricingSnapshotId.value = res.data.snapshotId;
+      orderConfig.value.estimatedShippingDate = res.data.estimatedShippingDate;
+      orderConfig.value.isShipsToday = res.data.isShipsToday;
       directBuyPrice.value = {
         amountProduct: res.data.amountProduct,
         originalAmountProduct: res.data.amountProduct,
@@ -1340,6 +1361,8 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
       uni.setStorageSync('direct_buy_order_config', {
         ...storedConfig,
         snapshotId: pricingSnapshotId.value,
+        estimatedShippingDate: res.data.estimatedShippingDate,
+        isShipsToday: res.data.isShipsToday,
         amountProduct: res.data.amountProduct,
         amountShipping: res.data.amountShipping,
         amountTotal: res.data.amountTotal,
@@ -1352,6 +1375,67 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
       };
     } catch (error: any) {
       console.error('Refresh tasting pack quote error:', error);
+      uni.showToast({
+        title: error?.message || '价格已过期，请返回重新下单',
+        icon: 'none',
+      });
+      return { success: false, priceChanged: false };
+    } finally {
+      uni.hideLoading();
+    }
+  }
+
+  if (isMultiFreshOrder.value) {
+    const items = orderConfig.value.multiQuoteItems || [];
+    if (!orderConfig.value.dogId || items.length === 0) {
+      uni.showToast({ title: '价格已过期，请返回重新下单', icon: 'none' });
+      return { success: false, priceChanged: false };
+    }
+
+    const previousAmount = directBuyPrice.value.amountTotal;
+    try {
+      uni.showLoading({ title: '更新价格...' });
+      const res = await quoteMultiRecipeFreshFood({
+        dogId: orderConfig.value.dogId,
+        addressId: selectedAddress.value?.id,
+        items,
+      });
+      if (res.code !== 0 || !res.data?.snapshotId) {
+        throw new Error(res.message || '价格刷新失败');
+      }
+      pricingSnapshotId.value = res.data.snapshotId;
+      orderConfig.value.multiItems = res.data.items;
+      directBuyPrice.value = {
+        amountProduct: res.data.amountProduct,
+        originalAmountProduct:
+          res.data.amountProduct + (res.data.totalDiscountAmount || 0),
+        amountShipping: res.data.amountShipping,
+        amountTotal: res.data.amountTotal,
+        originalAmountTotal:
+          res.data.amountTotal + (res.data.totalDiscountAmount || 0),
+        discountRate: 1,
+        discountAmount: res.data.totalDiscountAmount || 0,
+      };
+
+      const storedConfig = (uni.getStorageSync('direct_buy_order_config') ||
+        {}) as Record<string, any>;
+      uni.setStorageSync('direct_buy_order_config', {
+        ...storedConfig,
+        snapshotId: pricingSnapshotId.value,
+        multiItems: res.data.items,
+        amountProduct: res.data.amountProduct,
+        amountShipping: res.data.amountShipping,
+        amountTotal: res.data.amountTotal,
+        discountAmount: res.data.totalDiscountAmount || 0,
+      });
+
+      return {
+        success: true,
+        priceChanged:
+          Math.abs(res.data.amountTotal - previousAmount) >= 0.01,
+      };
+    } catch (error: any) {
+      console.error('Refresh multi fresh quote error:', error);
       uni.showToast({
         title: error?.message || '价格已过期，请返回重新下单',
         icon: 'none',
@@ -2243,15 +2327,15 @@ function goToEditAddress(addressId: string) {
 }
 
 .recipe-cover-small {
-  width: 80rpx;
-  height: 80rpx;
+  width: 128rpx;
+  aspect-ratio: 16 / 9;
   border-radius: 8rpx;
   flex-shrink: 0;
 }
 
 .recipe-cover-placeholder {
-  width: 80rpx;
-  height: 80rpx;
+  width: 128rpx;
+  aspect-ratio: 16 / 9;
   border-radius: 8rpx;
   background: linear-gradient(135deg, #1e3a2f 0%, #173026 100%);
   display: flex;

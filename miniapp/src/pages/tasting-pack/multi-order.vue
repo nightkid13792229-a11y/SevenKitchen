@@ -51,7 +51,10 @@
           </view>
           <view class="recipe-info">
             <view class="recipe-name-row">
-              <text class="recipe-name">{{ row.name }}</text>
+              <view class="recipe-title-group">
+                <text class="recipe-name">{{ row.name }}</text>
+                <text v-if="row.selectedLifeStageLabel" class="stage-tag">{{ row.selectedLifeStageLabel }}</text>
+              </view>
               <text
                 v-if="recipeRows.length > 1"
                 class="remove-btn"
@@ -59,13 +62,36 @@
               >移除</text>
             </view>
             <text class="recipe-meta">
-              约 {{ row.dailyIntakeG }}g/天 · 每餐 {{ row.packageSpecG }}g（{{ row.energyDensityKcalPerKg }} kcal/kg）
+              约 {{ row.dailyIntakeG }}g/天 · 每袋 {{ row.packageSpecG }}g（{{ row.energyDensityKcalPerKg }} kcal/kg）
             </text>
           </view>
         </view>
 
+        <view
+          v-if="row.lifeStageMatch?.riskLevel === 'HIGH'"
+          class="stage-risk-banner"
+        >
+          <text class="stage-risk-text">
+            当前版本为「{{ row.selectedLifeStageLabel || '当前生命阶段' }}」，与所选爱犬年龄阶段差异较大，提交结算前将再次确认。
+          </text>
+        </view>
+
+        <!-- 分装模式切换：按天数 / 自定义分装 -->
+        <view class="mode-switch">
+          <view
+            class="mode-chip"
+            :class="{ active: row.mode === 'cycle' }"
+            @tap="setRowMode(idx, 'cycle')"
+          >按天数</view>
+          <view
+            class="mode-chip"
+            :class="{ active: row.mode === 'custom' }"
+            @tap="setRowMode(idx, 'custom')"
+          >自定义分装</view>
+        </view>
+
         <!-- 单道独立周期档位（15天 98折 / 30天 95折 仅作用于该道自身） -->
-        <view class="cycle-row">
+        <view v-if="row.mode === 'cycle'" class="cycle-row">
           <view
             v-for="opt in CYCLE_OPTIONS"
             :key="opt.days"
@@ -75,6 +101,30 @@
           >
             <text class="cycle-days">{{ opt.label }}</text>
             <text v-if="opt.tag" class="cycle-tag">{{ opt.tag }}</text>
+          </view>
+        </view>
+
+        <!-- 自定义分装：每袋 50~600g × 袋数 -->
+        <view v-else class="custom-spec-row">
+          <view class="custom-input-group">
+            <text class="custom-label">每袋克重</text>
+            <input
+              type="number"
+              class="custom-input"
+              :value="String(row.customPackageSpecG)"
+              @blur="onCustomSpecChange(idx, $event)"
+            />
+            <text class="custom-unit">g</text>
+          </view>
+          <view class="custom-input-group">
+            <text class="custom-label">袋数</text>
+            <input
+              type="number"
+              class="custom-input"
+              :value="String(row.customPackageCount)"
+              @blur="onCustomCountChange(idx, $event)"
+            />
+            <text class="custom-unit">袋</text>
           </view>
         </view>
 
@@ -143,19 +193,31 @@ import DogContextPanel from '../../components/dog/DogContextPanel.vue';
 import { request } from '../../utils/api';
 import {
   quoteMultiRecipeFreshFood,
+  type MultiRecipeQuoteItemInput,
   type MultiRecipeQuoteResponse,
 } from '../../api/tastingPack';
+import {
+  confirmLifeStageMismatch,
+  type LifeStageMatchVerdict,
+} from '../../utils/life-stage-match';
 
 interface MultiRecipeRow {
+  baseRecipeId: string;
   recipeId: string;
   name: string;
   coverImageUrl: string | null;
   energyDensityKcalPerKg: number;
+  mode: 'cycle' | 'custom';
   cycleDays: number;
+  customPackageSpecG: number;
+  customPackageCount: number;
   dailyIntakeG: number;
   packageSpecG: number;
   packageCount: number;
   quantityG: number;
+  selectedLifeStage?: string | null;
+  selectedLifeStageLabel?: string | null;
+  lifeStageMatch?: LifeStageMatchVerdict | null;
 }
 
 const CYCLE_OPTIONS = [
@@ -222,6 +284,19 @@ function recomputeAllRowWeights() {
   recipeRows.value = recipeRows.value.map((row) => {
     const density = Math.max(400, Number(row.energyDensityKcalPerKg) || 1200);
     const dailyIntakeG = Math.max(60, Math.round((kcal / density) * 1000));
+    if (row.mode === 'custom') {
+      const packageSpecG = Math.min(600, Math.max(50, Math.round(Number(row.customPackageSpecG) || 100)));
+      const packageCount = Math.min(200, Math.max(1, Math.round(Number(row.customPackageCount) || 1)));
+      return {
+        ...row,
+        dailyIntakeG,
+        customPackageSpecG: packageSpecG,
+        customPackageCount: packageCount,
+        packageSpecG,
+        packageCount,
+        quantityG: packageSpecG * packageCount,
+      };
+    }
     const packageSpecG = Math.max(30, Math.round(dailyIntakeG / meals));
     const packageCount = meals * row.cycleDays;
     return {
@@ -234,6 +309,19 @@ function recomputeAllRowWeights() {
   });
 }
 
+function buildQuoteItemsPayload(): MultiRecipeQuoteItemInput[] {
+  return recipeRows.value.map((r) => ({
+    recipeId: r.recipeId,
+    cycleDays: r.mode === 'custom' ? null : r.cycleDays,
+    quantityG: r.quantityG,
+    packageCount: r.packageCount,
+    packageSpecG: r.packageSpecG,
+    packagePlan: [
+      { packageSpecG: r.packageSpecG, packageCount: r.packageCount },
+    ],
+  }));
+}
+
 async function refreshQuote(allowResync = true) {
   if (!selectedDogId.value || recipeRows.value.length === 0) {
     quoteResult.value = null;
@@ -243,16 +331,7 @@ async function refreshQuote(allowResync = true) {
   try {
     const res = await quoteMultiRecipeFreshFood({
       dogId: selectedDogId.value,
-      items: recipeRows.value.map((r) => ({
-        recipeId: r.recipeId,
-        cycleDays: r.cycleDays,
-        quantityG: r.quantityG,
-        packageCount: r.packageCount,
-        packageSpecG: r.packageSpecG,
-        packagePlan: [
-          { packageSpecG: r.packageSpecG, packageCount: r.packageCount },
-        ],
-      })),
+      items: buildQuoteItemsPayload(),
     });
     if (res.code === 0 && res.data) {
       if (allowResync && Array.isArray(res.data.items)) {
@@ -261,12 +340,14 @@ async function refreshQuote(allowResync = true) {
         for (const quoted of res.data.items) {
           const row = recipeRows.value.find((r) => r.recipeId === quoted.recipeId);
           if (!row || !quoted.dailyIntakeG || quoted.dailyIntakeG <= 0) continue;
+          row.dailyIntakeG = Math.round(quoted.dailyIntakeG);
+          // 自定义分装行严禁被服务端重算覆盖归零
+          if (row.mode === 'custom') continue;
           const authoritativeSpecG = Math.max(
             50,
             Math.round(quoted.dailyIntakeG / meals),
           );
           if (Math.abs(authoritativeSpecG - row.packageSpecG) > 2) {
-            row.dailyIntakeG = Math.round(quoted.dailyIntakeG);
             row.packageSpecG = authoritativeSpecG;
             row.packageCount = row.cycleDays * meals;
             row.quantityG = row.packageSpecG * row.packageCount;
@@ -291,7 +372,7 @@ async function refreshQuote(allowResync = true) {
   }
 }
 
-async function loadDogs() {
+async function loadDogs(options: { silent?: boolean; preferredDogId?: string } = {}) {
   isLoggedIn.value = Boolean(
     uni.getStorageSync('customer_id') || uni.getStorageSync('token'),
   );
@@ -299,7 +380,9 @@ async function loadDogs() {
     dogPanelState.value = 'empty';
     return;
   }
-  dogPanelState.value = 'loading';
+  if (!options.silent) {
+    dogPanelState.value = 'loading';
+  }
   try {
     const res = await request<any[]>({ url: '/dogs', method: 'GET' });
     const list = Array.isArray(res.data) ? res.data : [];
@@ -308,40 +391,62 @@ async function loadDogs() {
       dogPanelState.value = 'empty';
       return;
     }
-    if (!selectedDogId.value || !list.some((d) => d.id === selectedDogId.value)) {
+    const preferred = options.preferredDogId;
+    if (preferred && list.some((d) => d.id === preferred)) {
+      selectedDogId.value = preferred;
+    } else if (!selectedDogId.value || !list.some((d) => d.id === selectedDogId.value)) {
       selectedDogId.value = list[0].id;
     }
     dogPanelState.value = 'ready';
-    recomputeAllRowWeights();
-    await refreshQuote();
+    if (!options.silent && recipeRows.value.length > 0) {
+      recomputeAllRowWeights();
+      await refreshQuote();
+    }
   } catch {
-    dogPanelState.value = 'error';
+    if (!options.silent) {
+      dogPanelState.value = 'error';
+    }
   }
 }
 
-async function loadRecipes(ids: string[]) {
+async function loadRecipes(ids: string[], preserveUserChoice = false) {
   loadingRecipes.value = true;
   try {
+    const previousByBaseId = new Map(
+      recipeRows.value.map((r) => [r.baseRecipeId, r]),
+    );
     const rows: MultiRecipeRow[] = [];
-    for (const recipeId of ids) {
+    for (const baseRecipeId of ids) {
       try {
+        const queryData = selectedDogId.value
+          ? { dogId: selectedDogId.value, manual: 'false' }
+          : undefined;
         const res = await request<any>({
-          url: `/recipes/${encodeURIComponent(recipeId)}`,
+          url: `/recipes/${encodeURIComponent(baseRecipeId)}`,
           method: 'GET',
+          data: queryData,
           suppressErrorToast: true,
         });
         if (res.code === 0 && res.data) {
+          const prev = preserveUserChoice ? previousByBaseId.get(baseRecipeId) : undefined;
           rows.push({
-            recipeId: res.data.recipeId || res.data.id || recipeId,
-            name: res.data.name || recipeId,
+            baseRecipeId,
+            recipeId: res.data.selectedRecipeId || res.data.recipeId || res.data.id || baseRecipeId,
+            name: res.data.name || baseRecipeId,
             coverImageUrl: res.data.coverImageUrl || null,
             energyDensityKcalPerKg:
               Number(res.data.energyDensityKcalPerKg) || 1200,
-            cycleDays: 7,
-            dailyIntakeG: 200,
-            packageSpecG: 100,
-            packageCount: 14,
-            quantityG: 1400,
+            mode: prev?.mode || 'cycle',
+            cycleDays: prev?.cycleDays || 7,
+            customPackageSpecG: prev?.customPackageSpecG || 150,
+            customPackageCount: prev?.customPackageCount || 10,
+            dailyIntakeG: prev?.dailyIntakeG || 200,
+            packageSpecG: prev?.packageSpecG || 100,
+            packageCount: prev?.packageCount || 14,
+            quantityG: prev?.quantityG || 1400,
+            selectedLifeStage: res.data.selectedLifeStage ?? null,
+            selectedLifeStageLabel: res.data.selectedLifeStageLabel ?? null,
+            lifeStageMatch: res.data.lifeStageMatch ?? null,
           });
         }
       } catch {
@@ -356,8 +461,40 @@ async function loadRecipes(ids: string[]) {
   }
 }
 
-function onSelectDog(dogId: string) {
+async function onSelectDog(dogId: string) {
   selectedDogId.value = dogId;
+  const activeBaseIds = recipeRows.value.map((r) => r.baseRecipeId);
+  if (activeBaseIds.length > 0) {
+    await loadRecipes(activeBaseIds, true);
+  }
+}
+
+function setRowMode(index: number, mode: 'cycle' | 'custom') {
+  const row = recipeRows.value[index];
+  if (!row || row.mode === mode) return;
+  row.mode = mode;
+  if (mode === 'custom') {
+    row.customPackageSpecG = Math.min(600, Math.max(50, Math.round(row.packageSpecG || 150)));
+    row.customPackageCount = Math.min(200, Math.max(1, Math.round(row.packageCount || 10)));
+  }
+  recomputeAllRowWeights();
+  void refreshQuote();
+}
+
+function onCustomSpecChange(index: number, event: any) {
+  const row = recipeRows.value[index];
+  if (!row) return;
+  const raw = Math.round(Number(event?.detail?.value || row.customPackageSpecG));
+  row.customPackageSpecG = Math.min(600, Math.max(50, Number.isFinite(raw) ? raw : 100));
+  recomputeAllRowWeights();
+  void refreshQuote();
+}
+
+function onCustomCountChange(index: number, event: any) {
+  const row = recipeRows.value[index];
+  if (!row) return;
+  const raw = Math.round(Number(event?.detail?.value || row.customPackageCount));
+  row.customPackageCount = Math.min(200, Math.max(1, Number.isFinite(raw) ? raw : 1));
   recomputeAllRowWeights();
   void refreshQuote();
 }
@@ -384,10 +521,51 @@ function goCreateDog() {
   uni.navigateTo({ url: '/pages/dog-profile/create' });
 }
 
-function goCheckout() {
+async function goCheckout() {
   if (!canProceed.value || !quoteResult.value?.snapshotId) return;
+
+  const highRiskRows = recipeRows.value.filter(
+    (r) => r.lifeStageMatch?.riskLevel === 'HIGH',
+  );
+  if (highRiskRows.length > 0) {
+    const dog = selectedDog.value;
+    const dishNames = highRiskRows.map((r) => r.name).join('、');
+    const proceedNotice = await new Promise<boolean>((resolve) => {
+      uni.showModal({
+        title: '生命阶段差异提醒',
+        content: `以下食谱版本与「${dog?.name || '当前狗狗'}」年龄阶段差异较大：${dishNames}。接下来将逐道确认后继续结算。`,
+        confirmText: '继续确认',
+        cancelText: '返回调整',
+        success: (res) => resolve(Boolean(res.confirm)),
+        fail: () => resolve(false),
+      });
+    });
+    if (!proceedNotice) return;
+
+    for (const row of highRiskRows) {
+      const ok = await confirmLifeStageMismatch({
+        recipeId: row.recipeId,
+        dogId: selectedDogId.value,
+        verdict: row.lifeStageMatch ?? null,
+        source: 'order',
+        dogName: dog?.name,
+        currentVersionLabel: row.selectedLifeStageLabel || undefined,
+      });
+      if (!ok) return;
+    }
+  }
+
   const dog = selectedDog.value;
   const first = recipeRows.value[0];
+  const estimatedFeedDays = String(
+    recipeRows.value.reduce((sum, r) => {
+      if (r.mode === 'custom') {
+        return sum + Math.max(1, Math.round(r.quantityG / Math.max(1, r.dailyIntakeG)));
+      }
+      return sum + r.cycleDays;
+    }, 0),
+  );
+  const multiQuoteItems = buildQuoteItemsPayload();
   uni.setStorageSync('direct_buy_order_config', {
     orderKind: 'FRESH_FOOD',
     isMultiFresh: true,
@@ -405,10 +583,9 @@ function goCheckout() {
     recipeCoverImage: first?.coverImageUrl || '',
     totalGrams: quoteResult.value.totalNetFoodWeightG,
     totalPackages: totalPacks.value,
-    estimatedFeedDays: String(
-      recipeRows.value.reduce((sum, r) => sum + r.cycleDays, 0),
-    ),
+    estimatedFeedDays,
     multiItems: quoteResult.value.items,
+    multiQuoteItems,
     amountProduct: quoteResult.value.amountProduct,
     amountShipping: quoteResult.value.amountShipping,
     amountTotal: quoteResult.value.amountTotal,
@@ -422,7 +599,7 @@ function goCheckout() {
   });
 }
 
-onLoad((options: any) => {
+onLoad(async (options: any) => {
   const rawIds = String(options?.recipeIds || '').trim();
   const ids = rawIds
     ? rawIds
@@ -430,14 +607,18 @@ onLoad((options: any) => {
         .map((s) => decodeURIComponent(s).trim())
         .filter(Boolean)
     : [];
+  const preferredDogId = String(options?.dogId || '').trim() || undefined;
   initialRecipeIds.value = ids;
-  void loadDogs();
-  void loadRecipes(ids);
+  await loadDogs({ preferredDogId });
+  await loadRecipes(ids);
 });
 
 onShow(() => {
-  if (dogs.value.length === 0) {
-    void loadDogs();
+  const loggedIn = Boolean(
+    uni.getStorageSync('customer_id') || uni.getStorageSync('token'),
+  );
+  if (loggedIn) {
+    void loadDogs({ silent: dogs.value.length > 0 });
   }
 });
 </script>
@@ -551,6 +732,92 @@ onShow(() => {
   font-size: 28rpx;
   font-weight: 600;
   color: #1e3a2f;
+}
+
+.recipe-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.stage-tag {
+  font-size: 20rpx;
+  color: #2f5c48;
+  background: #eaf2ec;
+  padding: 2rpx 10rpx;
+  border-radius: 6rpx;
+}
+
+.stage-risk-banner {
+  padding: 10rpx 14rpx;
+  border-radius: 10rpx;
+  background: #fdf6ec;
+  border: 1rpx solid #e7cfa1;
+}
+
+.stage-risk-text {
+  font-size: 22rpx;
+  color: #8c5a1a;
+  line-height: 1.4;
+}
+
+.mode-switch {
+  display: flex;
+  gap: 12rpx;
+}
+
+.mode-chip {
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  color: #5e675c;
+  background: #f3f5ee;
+  border: 1rpx solid transparent;
+}
+
+.mode-chip.active {
+  color: #1e3a2f;
+  font-weight: 600;
+  background: #e9f1e4;
+  border-color: #1e3a2f;
+}
+
+.custom-spec-row {
+  display: flex;
+  gap: 16rpx;
+}
+
+.custom-input-group {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 10rpx 14rpx;
+  border-radius: 12rpx;
+  background: #fafbf7;
+  border: 2rpx solid #e4e8dc;
+}
+
+.custom-label {
+  font-size: 22rpx;
+  color: #6b7269;
+  flex-shrink: 0;
+}
+
+.custom-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+  text-align: right;
+}
+
+.custom-unit {
+  font-size: 22rpx;
+  color: #6b7269;
 }
 
 .remove-btn {

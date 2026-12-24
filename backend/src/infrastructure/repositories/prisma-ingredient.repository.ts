@@ -115,7 +115,13 @@ export class PrismaIngredientRepository implements IngredientRepository {
       procurementStrategy: ingredient.procurementStrategy as any,
       diyEnabled: ingredient.diyEnabled,
       procurementEnabled: ingredient.procurementEnabled,
+      supplementRetailEnabled: ingredient.supplementRetailEnabled,
       inventoryTracked: ingredient.inventoryTracked,
+      physicalForm: (ingredient.physicalForm as any) ?? null,
+      isOilBased: ingredient.isOilBased ?? false,
+      shelfLifeMonths: ingredient.shelfLifeMonths ?? null,
+      storageCondition: ingredient.storageCondition ?? null,
+      openedShelfLifeDays: ingredient.openedShelfLifeDays ?? null,
       brand: normalizedBrand,
       productModel: normalizedProductModel,
       purchaseChannel: ingredient.purchaseChannel,
@@ -329,6 +335,13 @@ export class PrismaIngredientRepository implements IngredientRepository {
       Number(record.calibrationCount ?? 0),
       record.netOrderingEnabled ?? false,
       record.lastCalibratedAt ?? null,
+      {
+        physicalForm: record.physicalForm ?? null,
+        isOilBased: record.isOilBased ?? false,
+        shelfLifeMonths: record.shelfLifeMonths ?? null,
+        storageCondition: record.storageCondition ?? null,
+        openedShelfLifeDays: record.openedShelfLifeDays ?? null,
+      },
     );
   }
 }

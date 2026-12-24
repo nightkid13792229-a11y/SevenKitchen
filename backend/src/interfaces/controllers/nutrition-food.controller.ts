@@ -41,13 +41,13 @@ import { ApiResponseDto } from '../dto/common/response.dto';
 import { NutritionFoodCategory, NutritionFoodStatus } from '@prisma/client';
 import { AuthGuard, CurrentUser } from '../auth';
 import type { RequestUser } from '../auth';
-import { AdminGuard } from '../guards/role.guard';
+import { AdminGuard, StaffGuard } from '../guards/role.guard';
 
 @ApiTags('Nutrition Food')
 @ApiBearerAuth()
 @ApiSecurity('wechat-auth')
 @Controller('api/v1/nutrition-foods')
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, StaffGuard)
 @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
 export class NutritionFoodController {
   constructor(private readonly nutritionFoodService: NutritionFoodService) {}
@@ -103,6 +103,7 @@ export class NutritionFoodController {
   }
 
   @Post()
+  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: '创建营养原料' })
   @ApiResponse({ status: 201, description: '创建成功' })
@@ -123,6 +124,7 @@ export class NutritionFoodController {
   }
 
   @Patch(':id')
+  @UseGuards(AdminGuard)
   @ApiOperation({ summary: '更新营养原料' })
   @ApiParam({ name: 'id', description: '营养原料ID' })
   @ApiResponse({ status: 200, description: '更新成功' })
@@ -147,6 +149,7 @@ export class NutritionFoodController {
   }
 
   @Delete(':id')
+  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: '删除营养原料' })
   @ApiParam({ name: 'id', description: '营养原料ID' })
@@ -186,6 +189,7 @@ export class NutritionFoodController {
   }
 
   @Patch(':id/deprecate')
+  @UseGuards(AdminGuard)
   @ApiOperation({ summary: '废弃营养原料' })
   @ApiParam({ name: 'id', description: '营养原料ID' })
   @ApiResponse({ status: 200, description: '废弃成功' })
@@ -223,6 +227,7 @@ export class NutritionFoodController {
   }
 
   @Post('usda/import')
+  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: '从USDA导入营养数据' })
   @ApiResponse({ status: 201, description: '导入成功' })
@@ -250,6 +255,7 @@ export class NutritionFoodController {
   // === 映射关系管理 ===
 
   @Post(':id/mappings')
+  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: '创建营养原料与采购原料的映射' })
   @ApiParam({ name: 'id', description: '营养原料ID' })
@@ -271,6 +277,7 @@ export class NutritionFoodController {
   }
 
   @Patch(':id/mappings/:ingredientId')
+  @UseGuards(AdminGuard)
   @ApiOperation({ summary: '更新营养原料与采购原料的映射' })
   @ApiParam({ name: 'id', description: '营养原料ID' })
   @ApiParam({ name: 'ingredientId', description: '采购原料ID' })
@@ -296,6 +303,7 @@ export class NutritionFoodController {
   }
 
   @Delete(':id/mappings/:ingredientId')
+  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: '删除营养原料与采购原料的映射' })
   @ApiParam({ name: 'id', description: '营养原料ID' })

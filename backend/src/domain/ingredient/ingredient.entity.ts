@@ -24,7 +24,21 @@ export interface IngredientProperties
     Partial<SupplementProperties>,
     Partial<PackagingProperties> {}
 
+export interface IngredientSupplementMeta {
+  physicalForm?: string | null;
+  isOilBased?: boolean;
+  shelfLifeMonths?: number | null;
+  storageCondition?: string | null;
+  openedShelfLifeDays?: number | null;
+}
+
 export class Ingredient {
+  public readonly physicalForm: string | null;
+  public readonly isOilBased: boolean;
+  public readonly shelfLifeMonths: number | null;
+  public readonly storageCondition: string | null;
+  public readonly openedShelfLifeDays: number | null;
+
   constructor(
     public readonly id: string,
     public readonly name: string,
@@ -71,7 +85,14 @@ export class Ingredient {
     public readonly netOrderingEnabled: boolean = false,
     /** 最近一次盘点校准时间 */
     public readonly lastCalibratedAt: Date | null = null,
+    /** 补剂扩展元数据（尾部可选对象参数，避免破坏现有 30 参数位置构造） */
+    supplementMeta?: IngredientSupplementMeta,
   ) {
+    this.physicalForm = supplementMeta?.physicalForm ?? null;
+    this.isOilBased = supplementMeta?.isOilBased ?? false;
+    this.shelfLifeMonths = supplementMeta?.shelfLifeMonths ?? null;
+    this.storageCondition = supplementMeta?.storageCondition ?? null;
+    this.openedShelfLifeDays = supplementMeta?.openedShelfLifeDays ?? null;
     this.validateInvariants();
   }
 

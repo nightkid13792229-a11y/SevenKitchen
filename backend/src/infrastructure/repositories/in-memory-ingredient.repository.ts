@@ -72,9 +72,33 @@ export class InMemoryIngredientRepository implements IngredientRepository {
       data.targetStock ?? existing.targetStock,
       data.properties ?? existing.properties,
       existing.nutritionProfile,
-      existing.supplementRetailEnabled,
+      data.supplementRetailEnabled ?? existing.supplementRetailEnabled,
       null,
       data.inventoryTracked ?? existing.inventoryTracked,
+      existing.consumptionFactor,
+      existing.calibrationCount,
+      existing.netOrderingEnabled,
+      existing.lastCalibratedAt,
+      {
+        physicalForm:
+          data.physicalForm !== undefined
+            ? data.physicalForm
+            : existing.physicalForm,
+        isOilBased:
+          data.isOilBased !== undefined ? data.isOilBased : existing.isOilBased,
+        shelfLifeMonths:
+          data.shelfLifeMonths !== undefined
+            ? data.shelfLifeMonths
+            : existing.shelfLifeMonths,
+        storageCondition:
+          data.storageCondition !== undefined
+            ? data.storageCondition
+            : existing.storageCondition,
+        openedShelfLifeDays:
+          data.openedShelfLifeDays !== undefined
+            ? data.openedShelfLifeDays
+            : existing.openedShelfLifeDays,
+      },
     );
 
     this.ingredients.set(id, updated);
@@ -117,6 +141,17 @@ export class InMemoryIngredientRepository implements IngredientRepository {
       existing.supplementRetailEnabled,
       null,
       existing.inventoryTracked,
+      existing.consumptionFactor,
+      existing.calibrationCount,
+      existing.netOrderingEnabled,
+      existing.lastCalibratedAt,
+      {
+        physicalForm: existing.physicalForm,
+        isOilBased: existing.isOilBased,
+        shelfLifeMonths: existing.shelfLifeMonths,
+        storageCondition: existing.storageCondition,
+        openedShelfLifeDays: existing.openedShelfLifeDays,
+      },
     );
 
     this.ingredients.set(id, updated);

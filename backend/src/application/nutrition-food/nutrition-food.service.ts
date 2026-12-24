@@ -34,6 +34,8 @@ import {
   mapUsdaNutrientsToNutritionProfile,
 } from '../../domain/nutrition-governance/nutrition-governance.utils';
 import { SearchGovernanceService } from '../search-governance/search-governance.service';
+import { SupplementEquivalenceService } from '../supplement-shop/supplement-equivalence.service';
+import { acquireIngredientNameLock } from '../../domain/ingredient/ingredient-name-lock';
 
 const MANUAL_DISPLAY_NAME_SOURCE = 'MANUAL';
 const MAX_SEARCH_EXPANSION_TERMS = 8;
@@ -72,6 +74,8 @@ export class NutritionFoodService {
     private readonly prisma: PrismaService,
     @Optional()
     private readonly searchGovernanceService?: SearchGovernanceService,
+    @Optional()
+    private readonly supplementEquivalenceService?: SupplementEquivalenceService,
   ) {}
 
   private async expandSearchTerms(search?: string) {
@@ -284,62 +288,297 @@ export class NutritionFoodService {
       throw new NotFoundException(`营养原料 ${id} 不存在`);
     }
 
-    const item = await this.prisma.nutritionFood.update({
-      where: { id },
-      data: {
-        ...(dto.nameEn !== undefined && { nameEn: dto.nameEn }),
-        ...buildChineseDisplayNameWrite(dto.displayNameZh, userId),
-        ...(dto.category !== undefined && { category: dto.category }),
-        ...(dto.preparationState !== undefined && {
-          preparationState: dto.preparationState,
-        }),
-        ...(dto.preparationStateLabel !== undefined && {
-          preparationStateLabel: dto.preparationStateLabel,
-        }),
-        ...(dto.ediblePortionLabel !== undefined && {
-          ediblePortionLabel: dto.ediblePortionLabel,
-        }),
-        ...(dto.processingLabel !== undefined && {
-          processingLabel: dto.processingLabel,
-        }),
-        ...(dto.nutritionData !== undefined && {
-          nutritionData: dto.nutritionData as any,
-        }),
-        ...(dto.defaultSupplementTargets !== undefined && {
-          defaultSupplementTargets: dto.defaultSupplementTargets as any,
-        }),
-        ...(dto.notes !== undefined && { notes: dto.notes }),
-      },
-      include: {
-        mappings: {
-          include: {
-            ingredient: {
-              select: {
-                id: true,
-                name: true,
-                type: true,
-                purchaseUnit: true,
+    const runUpdate = async (client: Prisma.TransactionClient) => {
+      const updated = await client.nutritionFood.update({
+        where: { id },
+        data: {
+          ...(dto.nameEn !== undefined && { nameEn: dto.nameEn }),
+          ...buildChineseDisplayNameWrite(dto.displayNameZh, userId),
+          ...(dto.category !== undefined && { category: dto.category }),
+          ...(dto.preparationState !== undefined && {
+            preparationState: dto.preparationState,
+          }),
+          ...(dto.preparationStateLabel !== undefined && {
+            preparationStateLabel: dto.preparationStateLabel,
+          }),
+          ...(dto.ediblePortionLabel !== undefined && {
+            ediblePortionLabel: dto.ediblePortionLabel,
+          }),
+          ...(dto.processingLabel !== undefined && {
+            processingLabel: dto.processingLabel,
+          }),
+          ...(dto.nutritionData !== undefined && {
+            nutritionData: dto.nutritionData as any,
+          }),
+          ...(dto.defaultSupplementTargets !== undefined && {
+            defaultSupplementTargets: dto.defaultSupplementTargets as any,
+          }),
+          ...(dto.notes !== undefined && { notes: dto.notes }),
+        },
+        include: {
+          mappings: {
+            include: {
+              ingredient: {
+                select: {
+                  id: true,
+                  name: true,
+                  type: true,
+                  purchaseUnit: true,
+                },
               },
             },
           },
         },
+      });
+
+      if (dto.nutritionData !== undefined) {
+        const primaryMappings = (updated.mappings || []).filter(
+          (mapping: any) => mapping.isPrimary,
+        );
+        const primaryIngredientIds = primaryMappings.map(
+          (mapping: any) => mapping.ingredientId,
+        );
+
+        if (primaryIngredientIds.length > 0) {
+          await client.ingredient.updateMany({
+            where: { id: { in: primaryIngredientIds } },
+            data: { nutritionProfile: updated.nutritionData as any },
+          });
+
+          const nutritionChanged =
+            JSON.stringify(existing.nutritionData ?? null) !==
+            JSON.stringify(updated.nutritionData ?? null);
+
+          if (nutritionChanged && this.supplementEquivalenceService) {
+            for (const mapping of primaryMappings) {
+              if (mapping.ingredient?.type === 'SUPPLEMENT') {
+                await this.supplementEquivalenceService.demoteForMemberNutritionChangeInTx(
+                  client,
+                  mapping.ingredientId,
+                  { id: userId ?? 'system' },
+                  '主营养档案数据变更',
+                );
+              }
+            }
+          }
+        }
+      }
+
+      return updated;
+    };
+
+    const item =
+      dto.nutritionData !== undefined &&
+      typeof this.prisma.$transaction === 'function'
+        ? await this.prisma.$transaction((tx) => runUpdate(tx))
+        : await runUpdate(this.prisma as unknown as Prisma.TransactionClient);
+
+    return this.toResponseDto(item);
+  }
+
+  /**
+   * 事务内把原料的 nutritionProfile 双向同步到主 NutritionFood：
+   * - PACKAGING 或空营养档案：跳过
+   * - 0 条主映射：加锁创建专属 MANUAL / VERIFIED 档案并建立主映射
+   * - 1 条主映射且未被其他原料共享（mappingCount === 1）：原位更新 nutritionData
+   * - 共享档案（mappingCount > 1）：Copy-on-Write 拆分，生成 version+1 新档案、
+   *   旧映射降级为 isPrimary: false（绝不物理删除）、平滑迁移 DRAFT DesignRecipeItem 与历史偏好
+   */
+  async syncIngredientNutritionToPrimaryFoodInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      ingredientId: string;
+      ingredientName: string;
+      ingredientType: string;
+      nutritionProfile: unknown;
+      actorId?: string | null;
+      preparationState?: string | null;
+    },
+  ): Promise<{
+    action: 'SKIPPED' | 'CREATED' | 'UPDATED' | 'FORKED';
+    nutritionFoodId?: string;
+    previousNutritionFoodId?: string;
+    migratedDraftItemCount?: number;
+  }> {
+    if (params.ingredientType === 'PACKAGING' || !params.nutritionProfile) {
+      return { action: 'SKIPPED' };
+    }
+
+    const primary = await tx.nutritionFoodMapping.findFirst({
+      where: { ingredientId: params.ingredientId, isPrimary: true },
+      include: { nutritionFood: true },
+    });
+
+    if (!primary) {
+      const baseName = (params.ingredientName || params.ingredientId)
+        .trim()
+        .slice(0, 200);
+      await acquireIngredientNameLock(tx, `nf:${baseName}:MANUAL`);
+
+      const maxAgg = await tx.nutritionFood.aggregate({
+        where: { name: baseName, dataSource: 'MANUAL' },
+        _max: { version: true },
+      });
+      const nextVersion = (maxAgg._max?.version ?? 0) + 1;
+      const category =
+        params.ingredientType === 'SUPPLEMENT'
+          ? NutritionFoodCategory.SUPPLEMENT
+          : NutritionFoodCategory.OTHER;
+
+      const created = await tx.nutritionFood.create({
+        data: {
+          name: baseName,
+          category,
+          dataSource: 'MANUAL',
+          version: nextVersion,
+          status: NutritionFoodStatus.VERIFIED,
+          verifiedBy: params.actorId ?? null,
+          verifiedAt: new Date(),
+          createdBy: params.actorId ?? null,
+          preparationState: params.preparationState ?? null,
+          nutritionData: params.nutritionProfile as Prisma.InputJsonValue,
+        },
+        select: { id: true },
+      });
+
+      await tx.nutritionFoodMapping.create({
+        data: {
+          nutritionFoodId: created.id,
+          ingredientId: params.ingredientId,
+          yieldRate: 1.0,
+          isPrimary: true,
+        },
+      });
+
+      return { action: 'CREATED', nutritionFoodId: created.id };
+    }
+
+    const mappingCount = await tx.nutritionFoodMapping.count({
+      where: { nutritionFoodId: primary.nutritionFoodId },
+    });
+
+    if (mappingCount <= 1) {
+      await tx.nutritionFood.update({
+        where: { id: primary.nutritionFoodId },
+        data: {
+          nutritionData: params.nutritionProfile as Prisma.InputJsonValue,
+        },
+      });
+      return { action: 'UPDATED', nutritionFoodId: primary.nutritionFoodId };
+    }
+
+    // Copy-on-Write 拆分：保留旧映射为 isPrimary: false，绝不物理删除
+    const sourceFood = primary.nutritionFood;
+    const forkName = (sourceFood.name || params.ingredientName)
+      .trim()
+      .slice(0, 200);
+    const dataSource = sourceFood.dataSource || 'MANUAL';
+
+    await acquireIngredientNameLock(tx, `nf:${forkName}:${dataSource}`);
+    const maxAgg = await tx.nutritionFood.aggregate({
+      where: { name: forkName, dataSource },
+      _max: { version: true },
+    });
+    const nextVersion = (maxAgg._max?.version ?? 0) + 1;
+
+    const forked = await tx.nutritionFood.create({
+      data: {
+        name: forkName,
+        nameEn: sourceFood.nameEn,
+        displayNameZh: sourceFood.displayNameZh,
+        category: sourceFood.category,
+        dataSource,
+        externalId: sourceFood.externalId,
+        version: nextVersion,
+        status: NutritionFoodStatus.VERIFIED,
+        verifiedBy: params.actorId ?? null,
+        verifiedAt: new Date(),
+        createdBy: params.actorId ?? null,
+        preparationState:
+          params.preparationState !== undefined
+            ? params.preparationState
+            : sourceFood.preparationState,
+        preparationStateLabel: sourceFood.preparationStateLabel,
+        ediblePortionLabel: sourceFood.ediblePortionLabel,
+        processingLabel: sourceFood.processingLabel,
+        defaultSupplementTargets:
+          sourceFood.defaultSupplementTargets as Prisma.InputJsonValue,
+        notes: sourceFood.notes,
+        nutritionData: params.nutritionProfile as Prisma.InputJsonValue,
+      },
+      select: { id: true },
+    });
+
+    await tx.nutritionFoodMapping.update({
+      where: { id: primary.id },
+      data: { isPrimary: false },
+    });
+
+    await tx.nutritionFoodMapping.create({
+      data: {
+        nutritionFoodId: forked.id,
+        ingredientId: params.ingredientId,
+        yieldRate: primary.yieldRate,
+        isPrimary: true,
+        notes: primary.notes,
       },
     });
 
-    if (dto.nutritionData !== undefined) {
-      const primaryIngredientIds = (item.mappings || [])
-        .filter((mapping: any) => mapping.isPrimary)
-        .map((mapping: any) => mapping.ingredientId);
+    let migratedDraftItemCount = 0;
+    if (typeof tx.designRecipeItem?.updateMany === 'function') {
+      const migrated = await tx.designRecipeItem.updateMany({
+        where: {
+          ingredientId: params.ingredientId,
+          nutritionFoodId: primary.nutritionFoodId,
+          designRecipe: { status: 'DRAFT' },
+        },
+        data: { nutritionFoodId: forked.id },
+      });
+      migratedDraftItemCount = migrated?.count ?? 0;
+    }
 
-      if (primaryIngredientIds.length > 0) {
-        await this.prisma.ingredient.updateMany({
-          where: { id: { in: primaryIngredientIds } },
-          data: { nutritionProfile: item.nutritionData as any },
+    if (typeof tx.ingredientNutritionProfileHistory?.updateMany === 'function') {
+      await tx.ingredientNutritionProfileHistory.updateMany({
+        where: {
+          ingredientId: params.ingredientId,
+          nutritionFoodId: primary.nutritionFoodId,
+        },
+        data: { nutritionFoodId: forked.id },
+      });
+    }
+
+    if (
+      typeof tx.ingredientNutritionPreparationHistory?.findUnique ===
+        'function' &&
+      typeof tx.ingredientNutritionPreparationHistory?.updateMany === 'function'
+    ) {
+      const existingTarget =
+        await tx.ingredientNutritionPreparationHistory.findUnique({
+          where: {
+            ingredientId_nutritionFoodId: {
+              ingredientId: params.ingredientId,
+              nutritionFoodId: forked.id,
+            },
+          },
+          select: { id: true },
+        });
+      if (!existingTarget) {
+        await tx.ingredientNutritionPreparationHistory.updateMany({
+          where: {
+            ingredientId: params.ingredientId,
+            nutritionFoodId: primary.nutritionFoodId,
+          },
+          data: { nutritionFoodId: forked.id },
         });
       }
     }
 
-    return this.toResponseDto(item);
+    return {
+      action: 'FORKED',
+      previousNutritionFoodId: primary.nutritionFoodId,
+      nutritionFoodId: forked.id,
+      migratedDraftItemCount,
+    };
   }
 
   /**

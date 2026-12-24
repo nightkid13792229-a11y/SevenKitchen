@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { splitAllergyKeywords } from '../../domain/dog/allergy-keywords';
 import {
@@ -118,6 +119,198 @@ export class AllergenVocabularyService {
   async listCommonAllergens(limit?: number): Promise<AllergenVocabularyEntry[]> {
     const vocabulary = await this.getVocabulary();
     return listAllergensByCommonRank(vocabulary, limit);
+  }
+
+  /** 管理后台/提案工作台：返回全部启用中的过敏原标签字典 */
+  async listEnabledTags(): Promise<
+    Array<{
+      id: string;
+      code: string;
+      name: string;
+      aliases: string[];
+      category: string;
+      commonRank: number;
+    }>
+  > {
+    return this.prisma.allergenTag.findMany({
+      where: { enabled: true },
+      orderBy: [{ commonRank: 'asc' }, { name: 'asc' }],
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        aliases: true,
+        category: true,
+        commonRank: true,
+      },
+    });
+  }
+
+  /** 根据原料名匹配疑似命中的启用过敏原标签（只读提示，不阻断） */
+  async suggestAllergensForName(
+    name: string,
+    preloadedTags?: ReadonlyArray<{
+      id: string;
+      code: string;
+      name: string;
+      aliases: string[];
+      category: string;
+      commonRank: number;
+    }>,
+  ): Promise<
+    Array<{
+      id: string;
+      code: string;
+      name: string;
+      matchedTerm: string;
+    }>
+  > {
+    const normalizedName = normalizeAllergenTerm(name);
+    if (!normalizedName) return [];
+
+    const tags = preloadedTags ?? (await this.listEnabledTags());
+    const hits: Array<{
+      id: string;
+      code: string;
+      name: string;
+      matchedTerm: string;
+    }> = [];
+
+    for (const tag of tags) {
+      const candidates = [tag.name, ...(tag.aliases ?? [])]
+        .map((term) => term?.trim())
+        .filter((term): term is string => Boolean(term));
+      const matched = candidates.find((term) => {
+        const normalizedTerm = normalizeAllergenTerm(term);
+        return normalizedTerm.length > 0 && normalizedName.includes(normalizedTerm);
+      });
+      if (matched) {
+        hits.push({
+          id: tag.id,
+          code: tag.code,
+          name: tag.name,
+          matchedTerm: matched,
+        });
+      }
+    }
+
+    return hits;
+  }
+
+  /**
+   * 管理员设置某条原料的过敏原标签（差量更新）。
+   * - 未传外部 tx 时：内部开启事务，并在提交后立即 invalidate() 刷新 5 分钟缓存。
+   * - 传入外部 tx 时：调用方必须在事务提交后自行调用 invalidate()。
+   */
+  async setIngredientAllergenTags(
+    ingredientId: string,
+    allergenTagIds: string[],
+    source: 'MANUAL' | 'AUTO' = 'MANUAL',
+    tx?: Prisma.TransactionClient,
+  ): Promise<
+    Array<{
+      id: string;
+      allergenTagId: string;
+      code: string;
+      name: string;
+      category: string;
+      source: string;
+    }>
+  > {
+    const uniqueTagIds = Array.from(
+      new Set(
+        (allergenTagIds ?? [])
+          .map((item) => String(item ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
+
+    const run = async (client: Prisma.TransactionClient) => {
+      const ingredient = await client.ingredient.findUnique({
+        where: { id: ingredientId },
+        select: { id: true },
+      });
+      if (!ingredient) {
+        throw new NotFoundException(`原料不存在: ${ingredientId}`);
+      }
+
+      if (uniqueTagIds.length > 0) {
+        const foundTags = await client.allergenTag.findMany({
+          where: { id: { in: uniqueTagIds }, enabled: true },
+          select: { id: true },
+        });
+        const validSet = new Set(foundTags.map((tag) => tag.id));
+        const invalidIds = uniqueTagIds.filter((id) => !validSet.has(id));
+        if (invalidIds.length > 0) {
+          throw new BadRequestException(
+            `以下过敏原标签不存在或已停用：${invalidIds.join('、')}`,
+          );
+        }
+      }
+
+      const existingLinks = await client.ingredientAllergenTag.findMany({
+        where: { ingredientId },
+        select: { id: true, allergenTagId: true },
+      });
+      const existingSet = new Set(existingLinks.map((link) => link.allergenTagId));
+      const targetSet = new Set(uniqueTagIds);
+
+      const toRemoveIds = existingLinks
+        .filter((link) => !targetSet.has(link.allergenTagId))
+        .map((link) => link.id);
+      const toAddTagIds = uniqueTagIds.filter((id) => !existingSet.has(id));
+
+      if (toRemoveIds.length > 0) {
+        await client.ingredientAllergenTag.deleteMany({
+          where: { id: { in: toRemoveIds } },
+        });
+      }
+
+      if (toAddTagIds.length > 0) {
+        await client.ingredientAllergenTag.createMany({
+          data: toAddTagIds.map((allergenTagId) => ({
+            ingredientId,
+            allergenTagId,
+            source,
+          })),
+        });
+      }
+
+      const updatedLinks = await client.ingredientAllergenTag.findMany({
+        where: { ingredientId },
+        include: {
+          allergenTag: {
+            select: {
+              code: true,
+              name: true,
+              category: true,
+              commonRank: true,
+            },
+          },
+        },
+        orderBy: [{ allergenTag: { commonRank: 'asc' } }],
+      });
+
+      return updatedLinks.map((link) => ({
+        id: link.id,
+        allergenTagId: link.allergenTagId,
+        code: link.allergenTag.code,
+        name: link.allergenTag.name,
+        category: link.allergenTag.category,
+        source: link.source,
+      }));
+    };
+
+    if (tx) {
+      return run(tx);
+    }
+
+    const result =
+      typeof this.prisma.$transaction === 'function'
+        ? await this.prisma.$transaction((client) => run(client))
+        : await run(this.prisma as unknown as Prisma.TransactionClient);
+    this.invalidate();
+    return result;
   }
 
   /**

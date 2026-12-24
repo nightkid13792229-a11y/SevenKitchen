@@ -26,6 +26,17 @@ describe('IngredientService.deleteIngredient', () => {
   const purchaseItemCount = jest.fn();
   const recipeSupplementAlternativeCount = jest.fn();
   const supplementPackagingRuleCount = jest.fn();
+  const inventoryLedgerEntryCount = jest.fn();
+  const inventoryAllocationLineCount = jest.fn();
+  const inventoryStocktakeLineCount = jest.fn();
+  const inventoryAdjustmentCount = jest.fn();
+  const purchaseRecordCount = jest.fn();
+  const purchaseOrderImportLineCount = jest.fn();
+  const purchaseOrderMatchAliasCount = jest.fn();
+  const ingredientPriceChangeCount = jest.fn();
+  const supplementOrderItemCount = jest.fn();
+  const orderShipmentPackageCount = jest.fn();
+  const globalConfigFindFirst = jest.fn();
 
   const mappingFindMany = jest.fn();
   const mappingDeleteMany = jest.fn();
@@ -38,6 +49,17 @@ describe('IngredientService.deleteIngredient', () => {
     purchaseItem: { count: purchaseItemCount },
     recipeSupplementAlternative: { count: recipeSupplementAlternativeCount },
     supplementPackagingRule: { count: supplementPackagingRuleCount },
+    inventoryLedgerEntry: { count: inventoryLedgerEntryCount },
+    inventoryAllocationLine: { count: inventoryAllocationLineCount },
+    inventoryStocktakeLine: { count: inventoryStocktakeLineCount },
+    inventoryAdjustment: { count: inventoryAdjustmentCount },
+    purchaseRecord: { count: purchaseRecordCount },
+    purchaseOrderImportLine: { count: purchaseOrderImportLineCount },
+    purchaseOrderMatchAlias: { count: purchaseOrderMatchAliasCount },
+    ingredientPriceChange: { count: ingredientPriceChangeCount },
+    supplementOrderItem: { count: supplementOrderItemCount },
+    orderShipmentPackage: { count: orderShipmentPackageCount },
+    globalConfig: { findFirst: globalConfigFindFirst },
     nutritionFoodMapping: {
       findMany: mappingFindMany,
       deleteMany: mappingDeleteMany,
@@ -61,6 +83,17 @@ describe('IngredientService.deleteIngredient', () => {
     purchaseItemCount.mockResolvedValue(0);
     recipeSupplementAlternativeCount.mockResolvedValue(0);
     supplementPackagingRuleCount.mockResolvedValue(0);
+    inventoryLedgerEntryCount.mockResolvedValue(0);
+    inventoryAllocationLineCount.mockResolvedValue(0);
+    inventoryStocktakeLineCount.mockResolvedValue(0);
+    inventoryAdjustmentCount.mockResolvedValue(0);
+    purchaseRecordCount.mockResolvedValue(0);
+    purchaseOrderImportLineCount.mockResolvedValue(0);
+    purchaseOrderMatchAliasCount.mockResolvedValue(0);
+    ingredientPriceChangeCount.mockResolvedValue(0);
+    supplementOrderItemCount.mockResolvedValue(0);
+    orderShipmentPackageCount.mockResolvedValue(0);
+    globalConfigFindFirst.mockResolvedValue(null);
     mappingFindMany.mockResolvedValue([]);
     mappingDeleteMany.mockResolvedValue({ count: 0 });
     nutritionFoodFindMany.mockResolvedValue([]);
@@ -152,6 +185,85 @@ describe('IngredientService.deleteIngredient', () => {
 
     await expect(service.deleteIngredient(ingredientId)).rejects.toThrow(
       /2 条采购记录.*1 条补剂包装规则/,
+    );
+    expect(deleteIngredient).not.toHaveBeenCalled();
+  });
+
+  it('被库存流水/盘点/预占/调整/采购实买/截图行/别名/调价引用时逐项拦截', async () => {
+    inventoryLedgerEntryCount.mockResolvedValue(5);
+    inventoryAllocationLineCount.mockResolvedValue(1);
+    inventoryStocktakeLineCount.mockResolvedValue(2);
+    inventoryAdjustmentCount.mockResolvedValue(3);
+    purchaseRecordCount.mockResolvedValue(4);
+    purchaseOrderImportLineCount.mockResolvedValue(6);
+    purchaseOrderMatchAliasCount.mockResolvedValue(7);
+    ingredientPriceChangeCount.mockResolvedValue(8);
+
+    await expect(service.deleteIngredient(ingredientId)).rejects.toThrow(
+      /5 条库存流水.*1 条库存预占明细.*2 条盘点明细.*3 条库存调整记录.*4 条采购实买记录.*6 条采购截图匹配行.*7 条采购别名学习记录.*8 条调价审批记录/,
+    );
+    expect(deleteIngredient).not.toHaveBeenCalled();
+  });
+
+  it('被补剂订单（含 sourceIngredientId）与发货包裹（含 thermalBagIngredientId）双列引用时拦截', async () => {
+    supplementOrderItemCount.mockResolvedValue(2);
+    orderShipmentPackageCount.mockResolvedValue(1);
+
+    await expect(service.deleteIngredient(ingredientId)).rejects.toThrow(
+      /2 条补剂订单明细.*1 个发货包裹/,
+    );
+    expect(supplementOrderItemCount).toHaveBeenCalledWith({
+      where: {
+        OR: [{ ingredientId }, { sourceIngredientId: ingredientId }],
+      },
+    });
+    expect(orderShipmentPackageCount).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { boxIngredientId: ingredientId },
+          { thermalBagIngredientId: ingredientId },
+        ],
+      },
+    });
+  });
+
+  it('被 GlobalConfig 顶层默认列或 packagingDeductionConfig JSON 槽位引用时拦截', async () => {
+    globalConfigFindFirst.mockResolvedValue({
+      defaultProductLabelId: ingredientId,
+      defaultIcePackId: 'other-ice',
+      packagingDeductionConfig: {
+        vacuumBagTiers: [
+          {
+            key: 'lt70',
+            label: '小于 70g',
+            minSpecG: null,
+            maxSpecG: 70,
+            vacuumBagIngredientId: ingredientId,
+            bagsPerZipAndLabel: 20,
+          },
+        ],
+        freshZipBagIngredientId: ingredientId,
+        boxPairings: [
+          {
+            boxIngredientId: 'box-3',
+            thermalBagIngredientId: ingredientId,
+            icePacks: 5,
+          },
+        ],
+        supplementPouchTiers: {
+          small6x8IngredientId: ingredientId,
+          medium8x11IngredientId: null,
+          large10x15IngredientId: null,
+        },
+        supplementLabelIngredientId: ingredientId,
+        supplementZipBagIngredientId: null,
+        supplementDesiccantIngredientId: ingredientId,
+        supplementBoxIngredientId: null,
+      },
+    });
+
+    await expect(service.deleteIngredient(ingredientId)).rejects.toThrow(
+      /全局包材配置.*全局默认鲜食产品标签.*鲜食真空袋档位.*鲜食自封袋.*外箱冷链配套.*补剂铝箔分装袋.*补剂标签.*补剂干燥剂/,
     );
     expect(deleteIngredient).not.toHaveBeenCalled();
   });

@@ -370,6 +370,11 @@ export class AdminController {
       procurementEnabled: ingredient.procurementEnabled,
       supplementRetailEnabled: ingredient.supplementRetailEnabled,
       inventoryTracked: ingredient.inventoryTracked,
+      physicalForm: ingredient.physicalForm,
+      isOilBased: ingredient.isOilBased,
+      shelfLifeMonths: ingredient.shelfLifeMonths,
+      storageCondition: ingredient.storageCondition,
+      openedShelfLifeDays: ingredient.openedShelfLifeDays,
       notes: ingredient.notes,
       baseUnit: ingredient.baseUnit,
       baseUnitDisplayName: ingredient.baseUnitDisplayName,
@@ -750,6 +755,11 @@ export class AdminController {
       procurementEnabled: ing.procurementEnabled,
       supplementRetailEnabled: ing.supplementRetailEnabled,
       inventoryTracked: ing.inventoryTracked,
+      physicalForm: ing.physicalForm,
+      isOilBased: ing.isOilBased,
+      shelfLifeMonths: ing.shelfLifeMonths,
+      storageCondition: ing.storageCondition,
+      openedShelfLifeDays: ing.openedShelfLifeDays,
       notes: ing.notes,
       baseUnit: ing.baseUnit,
       baseUnitDisplayName: ing.baseUnitDisplayName,
@@ -804,6 +814,7 @@ export class AdminController {
   }
 
   @Post('ingredients')
+  @UseGuards(AdminGuard)
   @ApiOperation({ summary: 'Create ingredient' })
   @ApiBody({ schema: { type: 'object' } })
   @ApiResponse({
@@ -820,6 +831,7 @@ export class AdminController {
   }
 
   @Put('ingredients/:id')
+  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Update ingredient' })
   @ApiParam({ name: 'id', description: 'Ingredient ID' })
@@ -837,7 +849,10 @@ export class AdminController {
     try {
       const ingredient = await this.ingredientService.updateIngredient(
         id,
-        dto,
+        {
+          ...dto,
+          operatorId: user?.userId ?? dto?.operatorId ?? null,
+        },
         {
           onBecameUntrackedInTx: async (tx, updated) => {
             await this.inventoryService.clearNonStockedResidualInTx(
@@ -860,6 +875,7 @@ export class AdminController {
   }
 
   @Put('ingredients/:id/price')
+  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Update ingredient price' })
   @ApiParam({ name: 'id', description: 'Ingredient ID' })
@@ -935,6 +951,7 @@ export class AdminController {
   }
 
   @Delete('ingredients/:id')
+  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete ingredient' })
   @ApiParam({ name: 'id', description: 'Ingredient ID' })

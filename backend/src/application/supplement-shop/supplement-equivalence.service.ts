@@ -1247,6 +1247,92 @@ export class SupplementEquivalenceService {
     };
   }
 
+  /**
+   * 成员营养档案发生变更时，将其所在等价组（APPROVED / PENDING_REVIEW）退回 DRAFT，
+   * 清空审核信息并写入审计日志（保持 isActive: true）。
+   */
+  async demoteForMemberNutritionChangeInTx(
+    tx: Prisma.TransactionClient,
+    ingredientId: string,
+    operator: EquivalenceOperator,
+    reason: string,
+  ): Promise<{
+    demoted: boolean;
+    groupId?: string;
+    groupName?: string;
+    previousStatus?: string;
+  }> {
+    if (!tx?.ingredient?.findUnique || !tx?.supplementEquivalenceGroup?.update) {
+      return { demoted: false };
+    }
+
+    const ingredient = await tx.ingredient.findUnique({
+      where: { id: ingredientId },
+      select: {
+        id: true,
+        name: true,
+        equivalenceGroupId: true,
+        equivalenceGroup: {
+          select: {
+            id: true,
+            name: true,
+            status: true,
+            isActive: true,
+          },
+        },
+      },
+    });
+
+    const group = ingredient?.equivalenceGroup;
+    if (!group) {
+      return { demoted: false };
+    }
+    if (group.status !== 'APPROVED' && group.status !== 'PENDING_REVIEW') {
+      return {
+        demoted: false,
+        groupId: group.id,
+        groupName: group.name,
+        previousStatus: group.status,
+      };
+    }
+
+    await tx.supplementEquivalenceGroup.update({
+      where: { id: group.id },
+      data: {
+        status: 'DRAFT',
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewNote: null,
+        isActive: true,
+      },
+    });
+
+    if (typeof tx.supplementEquivalenceGroupAudit?.create === 'function') {
+      await tx.supplementEquivalenceGroupAudit.create({
+        data: {
+          groupId: group.id,
+          action: 'STATUS_CHANGE',
+          changes: {
+            before: { status: group.status },
+            after: { status: 'DRAFT' },
+            reason,
+            ingredientId,
+            ingredientName: ingredient.name,
+          } as Prisma.InputJsonValue,
+          operatorId: operator.id,
+          operatorName: operator.name ?? operator.id,
+        },
+      });
+    }
+
+    return {
+      demoted: true,
+      groupId: group.id,
+      groupName: group.name,
+      previousStatus: group.status,
+    };
+  }
+
   private pickAuditFields(group: any) {
     return {
       code: group.code,

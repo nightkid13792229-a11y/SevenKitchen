@@ -126,6 +126,10 @@ import {
   IngredientService,
   INGREDIENT_REPOSITORY,
 } from './application/ingredient/ingredient.service';
+import { IngredientHealthAuditService } from './application/ingredient/ingredient-health-audit.service';
+import { IngredientFullProfileService } from './application/ingredient/ingredient-full-profile.service';
+import { IngredientWorkbenchReadController } from './interfaces/controllers/ingredient-workbench-read.controller';
+import { IngredientToolsController } from './interfaces/controllers/ingredient-tools.controller';
 import { IngredientPricingService } from './application/ingredient/ingredient-pricing.service';
 import { IngredientPriceAnchorService } from './application/ingredient/ingredient-price-anchor.service';
 import { OrderProcurementDisclosureService } from './application/order/order-procurement-disclosure.service';
@@ -482,6 +486,15 @@ validatePrismaConfig();
      * 同理：以后往 `api/v1/admin/dogs/<字面量>` 加新接口，都要排在这里。
      */
     StaffDogHealthController,
+    /**
+     * ⚠️ 路由顺序：IngredientWorkbenchReadController 必须排在 AdminController 之前。
+     *
+     * AdminController 的 `GET api/v1/admin/ingredients/:id` 是通配路由；
+     * 若本控制器排在后面，`GET api/v1/admin/ingredients/health-audit` 会被当成
+     * 原料 ID 返回 404。
+     */
+    IngredientWorkbenchReadController,
+    IngredientToolsController,
     AdminController,
     AdminFinanceController,
     ShippingController,
@@ -665,6 +678,8 @@ validatePrismaConfig();
     JwtAuthService,
     AuthGuard,
     IngredientService,
+    IngredientHealthAuditService,
+    IngredientFullProfileService,
     IngredientPricingService,
     IngredientPriceAnchorService,
     OrderProcurementDisclosureService,

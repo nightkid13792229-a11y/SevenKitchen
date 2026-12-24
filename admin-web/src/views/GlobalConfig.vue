@@ -653,7 +653,7 @@
                 :value="item.id"
               />
             </el-select>
-            <span class="form-tip">每个铝箔分装袋扣 1 张</span>
+            <span class="form-tip">每个铝箔分装袋扣 1 张，每套自封袋额外扣 1 张封面标签</span>
           </el-form-item>
 
           <el-form-item label="补剂自封袋（10×20cm）" class="pkg-sub-item">

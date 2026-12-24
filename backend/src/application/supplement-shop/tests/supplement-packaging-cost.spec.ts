@@ -101,7 +101,7 @@ describe('SupplementPackagingService.estimatePackagingCost (2026-12-21 rules)', 
     // - 粉剂 5g → 6x8 × 2
     // - 粉剂 15g → 8x11 × 2
     // - 胶囊 8 粒 → 10x15 × 2
-    // + 6 张 40x60 标签 + 2 个 10x20 自封袋 + 2 包干燥剂
+    // + (6 铝箔袋 + 2 套封面 = 8) 张 40x60 标签 + 2 个 10x20 自封袋 + 2 包干燥剂
     // + 1 个 6 号泡沫箱 + 2 个 200ml 冰袋（不套保温袋）
     const estimate = await service.estimatePackagingCost({
       items: [
@@ -119,7 +119,7 @@ describe('SupplementPackagingService.estimatePackagingCost (2026-12-21 rules)', 
       2 * (3.1 / 50) +
       2 * (6.78 / 50) +
       2 * (11.74 / 50) +
-      6 * (11 / 260) +
+      8 * (11 / 260) +
       2 * (45.85 / 500) +
       2 * (12.6 / 100);
     const expectedOuter = 15.77 / 9 + 2 * (58.8 / 500);

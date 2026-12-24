@@ -22,12 +22,12 @@
     {
       "carrierCode": "SF",
       "trackingNumber": "SF...",
-      "actualShippingFee": 82.80,
+      "actualShippingFee": 74.52,
       "boxIngredientId": "<泡沫箱 id>",
       "items": [{ "orderId": "<订单 id>", "specG": 90, "bags": 60 }]
     }
   ],
-  "note": "2026-12-19 顺丰次日｜原价¥92，9折券后¥82.80"
+  "note": "2026-12-19 顺丰次日｜原价¥92｜9折券后¥82.80｜实扣本金¥74.52+赠金¥8.28"
 }
 ```
 
@@ -47,4 +47,4 @@
 - 识别结果 `unknown`：通常是普通截图字太小或读到了寄件人/形近字误识。优先在顺丰电子存根页点 **「保存到手机」** 拉取官方高清原图重传（用完删掉平板 `/sdcard/Pictures/` 里的临时图）。
 - 地址判定看地址记录 id 或地址快照是否完全一致，文字一样也可能被拒。
 - 袋数必须与分装方案完全一致（每单每种规格全部分配）。
-- 运费填券后运单应付金额（最多两位小数，如 `82.80`），不要填存根原价；`inventory_ledger_entry`（注意表名不是 `inventory_ledger`）可核验 `PACKAGING_CONSUMPTION` 流水。
+- 运费统一填**新速运通卡实扣本金金额**（最多两位小数，如 `74.52`，不填存根原价、也不把赠送金算作支出），并在 `note` 写明「原价 / 券后 / 实扣本金 + 赠金」；`inventory_ledger_entry`（注意表名不是 `inventory_ledger`）可核验 `PACKAGING_CONSUMPTION` 与 `SUPPLEMENT_PACK_CONSUMPTION` 流水。

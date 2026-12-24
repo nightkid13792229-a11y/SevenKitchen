@@ -50,6 +50,23 @@ function formatAmountShort(value: number): string {
     : String(Math.round(value * 100) / 100);
 }
 
+/** 微信订阅消息 time 字段要求北京时间 YYYY-MM-DD HH:mm:ss */
+function formatShanghaiWechatTime(input: Date): string {
+  const shifted = new Date(input.getTime() + 8 * 60 * 60 * 1000);
+  const year = shifted.getUTCFullYear();
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(shifted.getUTCDate()).padStart(2, '0');
+  const hour = String(shifted.getUTCHours()).padStart(2, '0');
+  const minute = String(shifted.getUTCMinutes()).padStart(2, '0');
+  const second = String(shifted.getUTCSeconds()).padStart(2, '0');
+  return `${year}-${month}-${day} ${hour}:${minute}:${second}`;
+}
+
+function formatShanghaiDateAtNine(input: Date): string {
+  const datePart = input.toISOString().slice(0, 10);
+  return `${datePart} 09:00:00`;
+}
+
 @Injectable()
 export class SupplementNotificationService {
   private readonly logger = new Logger(SupplementNotificationService.name);
@@ -341,12 +358,11 @@ export class SupplementNotificationService {
   }
 
   /**
-   * 按各模板选中的关键词拼 data。
-   * 模板是在微信公众平台按固定关键词顺序创建的：
-   * - 养宠日历提醒：宠物名称 thing1 / 提醒类型 thing2 / 计划时间 time3 / 备注 thing4
-   * - 订单完成通知：订单编号 character_string1 / 订单状态 phrase2 / 温馨提示 thing3
-   * - 发货提醒：商品信息 thing1 / 快递公司 phrase2 / 快递单号 character_string3 / 发货时间 time4 / 备注 thing5
-   * - 订单售后通知：商品名称 thing1 / 售后类型 thing2 / 处理结果 thing3 / 订单编号 character_string4 / 备注 thing5
+   * 按各模板在微信公众平台实际绑定的关键词拼 data（2026-12-24 对齐线上模板）：
+   * - 排期提醒（养宠日历提醒）：thing1 / thing2 / time3 / thing4
+   * - 发货提醒（与鲜食共用发货通知模板）：thing2(订单名称) / thing5(快递公司) / character_string1(快递单号) / time4(发货时间) / thing6(温馨提示)
+   * - 延迟提醒（与定制食谱共用订单通知模板）：character_string1(订单编号) / thing1(状态) / thing2(温馨提示)
+   * - 售后通知：thing1 / thing2 / thing3 / character_string4 / thing5
    */
   private buildSubscriptionData(
     order: {
@@ -359,34 +375,41 @@ export class SupplementNotificationService {
     content: { title: string; body: string },
     type: SupplementNoticeType,
   ): Record<string, { value: string }> {
-    const date = order.packingDate
-      ? `${new Date(order.packingDate).toISOString().slice(0, 16).replace('T', ' ')}:00`
-      : '待排期';
-    const shippedAt = order.shippedAt
-      ? `${new Date(order.shippedAt).toISOString().slice(0, 16).replace('T', ' ')}:00`
-      : date;
+    const packingDateText = order.packingDate
+      ? formatShanghaiDateAtNine(new Date(order.packingDate))
+      : formatShanghaiWechatTime(new Date());
+    const shippedAtText = order.shippedAt
+      ? formatShanghaiWechatTime(new Date(order.shippedAt))
+      : formatShanghaiWechatTime(new Date());
     if (type === 'SCHEDULED' || type === 'RESCHEDULED') {
       return {
         thing1: { value: '补剂订单' },
         thing2: { value: type === 'SCHEDULED' ? '预计发货' : '发货调整' },
-        time3: { value: date },
+        time3: { value: packingDateText },
         thing4: { value: content.body.slice(0, 20) },
       };
     }
     if (type === 'DELAY') {
       return {
         character_string1: { value: order.orderNo.slice(0, 32) },
-        phrase2: { value: '延迟发货' },
-        thing3: { value: content.body.slice(0, 20) },
+        thing1: { value: '发货时间调整' },
+        thing2: { value: content.body.slice(0, 20) },
       };
     }
     if (type === 'SHIPPED' || type === 'COMPLETED') {
       return {
-        thing1: { value: '补剂订单' },
-        phrase2: { value: (order.carrierCode || '快递').slice(0, 5) },
-        character_string3: { value: (order.trackingNumber || '待更新').slice(0, 32) },
-        time4: { value: shippedAt },
-        thing5: { value: content.body.slice(0, 20) },
+        thing2: { value: 'Setar赛文的食堂补剂单' },
+        thing5: { value: resolveCarrierLabel(order.carrierCode).slice(0, 20) },
+        character_string1: {
+          value: (order.trackingNumber || '待更新').slice(0, 32),
+        },
+        time4: { value: shippedAtText },
+        thing6: {
+          value:
+            type === 'COMPLETED'
+              ? '订单已完成，可进小程序查看'
+              : '点击查看补剂清单与物流',
+        },
       };
     }
     return {
@@ -440,12 +463,20 @@ export class SupplementNotificationService {
         select: { wechatOpenid: true },
       });
       if (!user?.wechatOpenid) return;
-      await this.wechatService.sendSubscriptionMessage({
+      const result = await this.wechatService.sendSubscriptionMessage({
         touser: user.wechatOpenid,
         template_id: templateId,
         page: `pages/supplement-order-detail/index?orderId=${order.id}`,
         data: this.buildSubscriptionData(order, content, type),
       });
+      if (result && result.success === false) {
+        const err = String(result.error || '');
+        if (!err.includes('43101')) {
+          this.logger.warn(
+            `[SupplementNotification] 订阅消息发送失败（非用户拒收）order=${order.orderNo} type=${type}: ${err}`,
+          );
+        }
+      }
     } catch (error) {
       this.logger.log(
         `[SupplementNotification] 订阅消息未发送（未授权/模板不符）order=${order.orderNo}: ${

@@ -71,7 +71,7 @@ describe('SupplementInventoryService', () => {
     });
   });
 
-  it('扣减：写 SUPPLEMENT_PACK_CONSUMPTION ledger 并把 allocation 置 CONSUMED', async () => {
+  it('扣减：按最新订单行写 SUPPLEMENT_PACK_CONSUMPTION ledger 并把 allocation 置 CONSUMED', async () => {
     const tx: any = {
       inventoryAllocation: {
         findFirst: jest.fn().mockResolvedValue({
@@ -79,6 +79,25 @@ describe('SupplementInventoryService', () => {
           lines: [{ ingredientId: 'i1', quantityG: 2 }],
         }),
         update: jest.fn().mockResolvedValue({}),
+      },
+      supplementOrder: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'o1',
+          items: [
+            {
+              ingredientId: 'i1',
+              name: '海藻粉',
+              unit: '平勺',
+              packedAmount: 1,
+              bags: 2,
+            },
+          ],
+        }),
+      },
+      ingredient: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'i1', name: '海藻粉', baseUnit: 'PCS', unitDisplayLabel: '平勺' },
+        ]),
       },
       inventoryLedgerEntry: { createMany: jest.fn().mockResolvedValue({}) },
     };

@@ -134,6 +134,53 @@ export class SupplementInventoryService {
   }
 
   /**
+   * 订单改品或拆套后同步刷新 ACTIVE 预占行（2026-12-24 修复）。
+   * 仅当订单已有 ACTIVE 预占时原地替换 allocation_line，避免改单后预占与实发明细脱节。
+   */
+  async syncReservationForOrder(tx: Tx, orderId: string): Promise<void> {
+    if (!this.enabled) return;
+
+    const allocation = await tx.inventoryAllocation.findFirst({
+      where: {
+        status: 'ACTIVE',
+        sourceType: 'SUPPLEMENT_PACK',
+        sourceOrderIds: { has: orderId },
+      },
+      select: { id: true },
+    });
+    if (!allocation) return;
+
+    const order = await tx.supplementOrder.findUnique({
+      where: { id: orderId },
+      select: {
+        id: true,
+        items: {
+          select: {
+            ingredientId: true,
+            name: true,
+            unit: true,
+            packedAmount: true,
+            bags: true,
+          },
+        },
+      },
+    });
+    if (!order || order.items.length === 0) return;
+
+    const lines = await this.buildAllocationLines(tx, order.items);
+    await tx.inventoryAllocationLine.deleteMany({
+      where: { allocationId: allocation.id },
+    });
+    await tx.inventoryAllocationLine.createMany({
+      data: lines.map((line) => ({
+        allocationId: allocation.id,
+        ingredientId: line.ingredientId,
+        quantityG: line.quantity,
+      })),
+    });
+  }
+
+  /**
    * 分装前缺料检查：返回缺口（数量按 baseUnit）。
    * 判断口径：实物账面 < 全部 ACTIVE 预占 = 缺料；当前订单的预占也算在内。
    * 强制分装由调用方决定是否忽略。
@@ -252,9 +299,11 @@ export class SupplementInventoryService {
   }
 
   /**
-   * 分装完成时扣减。
-   * - 正常分装：必须有 ACTIVE allocation；没有就拒绝（防止静默不扣库存）。
-   * - 强制分装：allowMissing=true，允许直接写 ledger，事件由调用方留痕。
+   * 分装/发货完成时扣减。
+   * - 正常路径：必须有 ACTIVE allocation；没有就拒绝（防止静默不扣库存）。
+   * - 兜底路径：allowMissing=true，允许无预占直接写 ledger。
+   * - 2026-12-24 根治口径：实际扣减数量一律按订单当下最新的 `supplement_order_item`
+   *   实时计算，不再盲信下单时冻结的旧 allocation.lines，彻底杜绝换品/拆套/后续改单扣错库存。
    */
   async consumeForOrder(
     tx: Tx,
@@ -269,46 +318,41 @@ export class SupplementInventoryService {
         sourceType: 'SUPPLEMENT_PACK',
         sourceOrderIds: { has: orderId },
       },
-      include: { lines: true },
+      select: { id: true },
     });
 
-    if (!allocation) {
-      if (!opts.allowMissing) {
-        throw new BadRequestException(
-          '该订单没有有效的库存预占；请先排期预占，或由管理员强制分装并留痕',
-        );
-      }
-      // 强制分装兜底：按订单行直接写 ledger
-      const order = await tx.supplementOrder.findUnique({
-        where: { id: orderId },
-        select: {
-          id: true,
-          items: {
-            select: {
-              ingredientId: true,
-              name: true,
-              unit: true,
-              packedAmount: true,
-              bags: true,
-            },
-          },
-        },
-      });
-      if (!order) throw new BadRequestException('补剂订单不存在');
-      const lines = await this.buildAllocationLines(tx, order.items);
-      await this.writeConsumptionLedger(tx, orderId, lines);
-      return;
+    if (!allocation && !opts.allowMissing) {
+      throw new BadRequestException(
+        '该订单没有有效的库存预占；请先排期预占，或由管理员强制分装并留痕',
+      );
     }
 
-    const lines = allocation.lines.map((line) => ({
-      ingredientId: line.ingredientId,
-      quantity: Number(line.quantityG),
-    }));
-    await this.writeConsumptionLedger(tx, orderId, lines);
-    await tx.inventoryAllocation.update({
-      where: { id: allocation.id },
-      data: { status: 'CONSUMED', consumedAt: new Date() },
+    const order = await tx.supplementOrder.findUnique({
+      where: { id: orderId },
+      select: {
+        id: true,
+        items: {
+          select: {
+            ingredientId: true,
+            name: true,
+            unit: true,
+            packedAmount: true,
+            bags: true,
+          },
+        },
+      },
     });
+    if (!order) throw new BadRequestException('补剂订单不存在');
+
+    const lines = await this.buildAllocationLines(tx, order.items);
+    await this.writeConsumptionLedger(tx, orderId, lines);
+
+    if (allocation) {
+      await tx.inventoryAllocation.update({
+        where: { id: allocation.id },
+        data: { status: 'CONSUMED', consumedAt: new Date() },
+      });
+    }
   }
 
   /** 单位 → baseUnit 1:1 数量；规则集中在 supplement-unit.util */
@@ -334,7 +378,7 @@ export class SupplementInventoryService {
     });
     const byId = new Map(ingredients.map((item) => [item.id, item]));
 
-    const result: Array<{ ingredientId: string; quantity: number }> = [];
+    const totalsByIngredient = new Map<string, number>();
     for (const item of items) {
       const ingredient = byId.get(item.ingredientId);
       if (!ingredient) {
@@ -347,9 +391,14 @@ export class SupplementInventoryService {
         ingredient.name || item.name,
       );
       const quantity = round3(perBag * Math.max(1, Number(item.bags) || 1));
-      result.push({ ingredientId: item.ingredientId, quantity });
+      totalsByIngredient.set(
+        item.ingredientId,
+        round3((totalsByIngredient.get(item.ingredientId) ?? 0) + quantity),
+      );
     }
-    return result;
+    return Array.from(totalsByIngredient.entries()).map(
+      ([ingredientId, quantity]) => ({ ingredientId, quantity }),
+    );
   }
 
   private async writeConsumptionLedger(

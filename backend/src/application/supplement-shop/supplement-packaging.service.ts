@@ -91,7 +91,7 @@ export interface UpsertPackagingRuleInput {
  *
  * 扣减节点统一在「确认发货」：
  * - 铝箔分装袋（6×8 / 8×11 / 10×15cm）：按每项形态与单袋装量匹配，每项扣 bags 个
- * - 40×60mm 标签：每个铝箔分装袋 1 张
+ * - 40×60mm 标签：每个铝箔分装袋 1 张 + 每套自封袋封面 1 张（bagCount + portionMultiplier）
  * - 10×20cm 补剂分装自封袋：每份 1 个（按订单 portionMultiplier）
  * - 干燥剂：每个补剂自封袋 1 包（按订单 portionMultiplier）
  * - 外包装（仅正常快递发货扣，自用/无需发货不扣）：6 号泡沫箱 × 箱数(默认1) + 冰袋 × 2/箱（不套保温袋）
@@ -515,7 +515,7 @@ export class SupplementPackagingService {
       }
     }
 
-    // 40×60mm 标签：每铝箔袋 1 张
+    // 40×60mm 标签：每铝箔袋 1 张 + 每套自封袋封面 1 张
     const labelIng =
       (ruleConfig.supplementLabelIngredientId
         ? ingredientById.get(ruleConfig.supplementLabelIngredientId)
@@ -526,7 +526,7 @@ export class SupplementPackagingService {
       `LABEL:${labelIng?.id ?? 'default'}`,
       'LABEL',
       labelIng?.name ?? '40×60 标签',
-      bagCount,
+      bagCount + totalPortions,
       Boolean(labelIng),
     );
 
@@ -752,13 +752,13 @@ export class SupplementPackagingService {
       totalFoilBags > 0 ? totalFoilBags : Math.max(0, Number(order.bagCount) || 0);
     const portionCount = Math.max(1, Number(order.portionMultiplier) || 1);
 
-    // 2. 40×60mm 标签：每个铝箔分装袋 1 张
+    // 2. 40×60mm 标签：每个铝箔分装袋 1 张 + 每套自封袋封面 1 张
     const labelId =
       ruleConfig.supplementLabelIngredientId ??
       (rules.find((row: any) => row.role === 'LABEL') as any)?.ingredientId ??
       this.findFallbackLabel(packagingIngredients)?.id ??
       null;
-    bump(labelId, effectiveBagCount);
+    bump(labelId, effectiveBagCount + portionCount);
 
     // 3. 10×20cm 补剂分装自封袋：每份 1 个
     const zipBagId =
@@ -966,7 +966,7 @@ export class SupplementPackagingService {
       (rules.find((row: any) => row.role === 'LABEL') as any)?.ingredientId ??
       this.findFallbackLabel(packagingIngredients)?.id ??
       null;
-    bump('LABEL', labelId, effectiveBagCount);
+    bump('LABEL', labelId, effectiveBagCount + portionCount);
 
     const zipBagId =
       ruleConfig.supplementZipBagIngredientId ??

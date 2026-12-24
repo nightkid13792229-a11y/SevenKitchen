@@ -87,7 +87,7 @@ describe('SupplementPackagingService consumption (2026-12-21 rules)', () => {
     };
   };
 
-  it('一单 3 份 3 袋：正常发货扣 3 铝箔袋、3 标签、3 干燥剂(每份1包) 及 2 冰袋', async () => {
+  it('一单 3 份 3 袋：正常发货扣 3 铝箔袋、6 标签(3袋+3套封面)、3 干燥剂(每份1包) 及 2 冰袋', async () => {
     const { service, tx } = createService();
 
     const result = await service.consumePackagingForOrder(tx, 'so-1', {
@@ -99,7 +99,7 @@ describe('SupplementPackagingService consumption (2026-12-21 rules)', () => {
     expect(rows).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ ingredientId: 'pouch-1', deltaG: -3 }),
-        expect.objectContaining({ ingredientId: 'label-1', deltaG: -3 }),
+        expect.objectContaining({ ingredientId: 'label-1', deltaG: -6 }),
         expect.objectContaining({ ingredientId: 'desiccant-1', deltaG: -3 }),
         expect.objectContaining({ ingredientId: 'ice-1', deltaG: -2 }),
       ]),

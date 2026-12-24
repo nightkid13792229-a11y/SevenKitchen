@@ -21,6 +21,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import type { PurchaseListRepository } from '../../domain/purchasing/purchase-list.repository';
@@ -43,6 +44,17 @@ import { weightUnitToBaseRatio } from './purchase-order-weight-units';
 import { buildStaleDraftWhere } from './replenishment-draft-cleanup';
 import { PURCHASE_CHANNEL_SET } from '../platform-options/option-sets.registry';
 import { resolveChannelCode, toChannelOptions } from './channel-catalog';
+import { IngredientCostHistoryService } from '../ingredient/ingredient-cost-history.service';
+import { resolvePurchaseRecordBaseQuantity } from '../../domain/ingredient/unit-price';
+
+export interface ReplenishmentPriceChangeSummary {
+  ingredientId: string;
+  ingredientName: string;
+  purchaseUnit: string | null;
+  oldPrice: number;
+  newPrice: number;
+  changePct: number | null;
+}
 
 export interface SaveReplenishmentRecordDto {
   /** 订单实付；不传则用识别结果 */
@@ -106,6 +118,8 @@ export class ReplenishmentService {
     private readonly prisma: PrismaService,
     private readonly purchaseOrderImportService: PurchaseOrderImportService,
     private readonly inventoryService: InventoryService,
+    @Optional()
+    private readonly costHistory?: IngredientCostHistoryService,
   ) {}
 
   /**
@@ -146,6 +160,7 @@ export class ReplenishmentService {
     channel: string;
     expectedDeliveryAt: string | null;
     inboundedCount: number;
+    priceChanges: ReplenishmentPriceChangeSummary[];
   }> {
     const ingredientId = String(dto.ingredientId || '').trim();
     const quantity = Number(dto.quantity);
@@ -255,11 +270,17 @@ export class ReplenishmentService {
     const savedRecord = await this.purchaseRecordRepository.save(record);
 
     let inboundedCount = 0;
+    let priceChanges: ReplenishmentPriceChangeSummary[] = [];
     if (!isExpress) {
       const inbound = await this.inventoryService.inboundFromPurchaseRecords([
         savedRecord,
       ]);
       inboundedCount = inbound.createdCount;
+      priceChanges = await this.syncPricesFromPurchaseRecords(
+        [savedRecord],
+        userId,
+        savedList.id,
+      );
     }
 
     return {
@@ -270,6 +291,7 @@ export class ReplenishmentService {
         ? expectedDeliveryAt.toISOString()
         : null,
       inboundedCount,
+      priceChanges,
     };
   }
 
@@ -428,14 +450,18 @@ export class ReplenishmentService {
   }
 
   /**
-   * 确认到货：整单入库。
-   * 幂等：已经到货的记录再次调用直接返回 0，不会重复入库。
+   * 确认到货：整单入库，并按最新实付价自动同步原料参考价与采购商品价（2026-12-24 老板方案 B）。
+   * 幂等：已经到货的记录再次调用直接返回 0，不会重复入库或重复写改价流水。
    */
   async confirmArrival(
     listId: string,
     userId: string,
     role: string,
-  ): Promise<{ createdCount: number; skippedCount: number }> {
+  ): Promise<{
+    createdCount: number;
+    skippedCount: number;
+    priceChanges: ReplenishmentPriceChangeSummary[];
+  }> {
     const list = await this.purchaseListRepository.findById(listId);
     if (!list || list.isDraft) {
       throw new NotFoundException('补货记录不存在');
@@ -446,7 +472,7 @@ export class ReplenishmentService {
     this.assertCanOperate(list, userId, role);
 
     if (list.arrivedAt) {
-      return { createdCount: 0, skippedCount: 0 };
+      return { createdCount: 0, skippedCount: 0, priceChanges: [] };
     }
 
     const records =
@@ -460,10 +486,230 @@ export class ReplenishmentService {
     list.updatedAt = new Date();
     await this.purchaseListRepository.save(list);
 
+    const priceChanges = await this.syncPricesFromPurchaseRecords(
+      records,
+      userId,
+      listId,
+    );
+
     return {
       createdCount: inbound.createdCount,
       skippedCount: inbound.skippedCount,
+      priceChanges,
     };
+  }
+
+  /**
+   * 补货确认到货后，按实付单价自动同步更新原料参考价（`currentPricePerPurchaseUnit`）
+   * 与关联采购商品的当前价，并写入 `ingredient_price_history` / `procurement_sku_price_history` 留痕。
+   * 单个原料同步失败只记警告，不回滚已完成的入库。
+   */
+  private async syncPricesFromPurchaseRecords(
+    records: PurchaseRecord[],
+    operatorId: string | null,
+    listId: string,
+  ): Promise<ReplenishmentPriceChangeSummary[]> {
+    if (!records || records.length === 0) return [];
+    if (!this.prisma?.ingredient?.findMany) return [];
+
+    const ingredientIds = Array.from(
+      new Set(
+        records
+          .map((r) => r.ingredientId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    if (ingredientIds.length === 0) return [];
+
+    const ingredients = await this.prisma.ingredient.findMany({
+      where: { id: { in: ingredientIds } },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        purchaseUnit: true,
+        purchaseToBaseRatio: true,
+        currentPricePerPurchaseUnit: true,
+      },
+    });
+    const byId = new Map(ingredients.map((item) => [item.id, item]));
+
+    // 按 ingredientId 汇总本批实付金额与基准数量（同原料多行时加权平均）
+    const accum = new Map<
+      string,
+      {
+        totalCost: number;
+        totalBaseQty: number;
+        lastRecordId: string;
+        lastSkuId: string | null;
+      }
+    >();
+
+    for (const record of records) {
+      const ing = byId.get(record.ingredientId);
+      if (!ing) continue;
+      const actualCost = Number(record.actualCost ?? 0);
+      if (!Number.isFinite(actualCost) || actualCost <= 0) continue;
+
+      const baseQty = resolvePurchaseRecordBaseQuantity(
+        {
+          actualQuantity: record.actualQuantity,
+          actualBaseQuantity: record.actualBaseQuantity,
+        },
+        {
+          purchaseToBaseRatio: ing.purchaseToBaseRatio,
+          type: ing.type,
+        },
+      );
+      if (!baseQty || !Number.isFinite(baseQty) || baseQty <= 0) continue;
+
+      const prev = accum.get(ing.id);
+      if (prev) {
+        prev.totalCost += actualCost;
+        prev.totalBaseQty += baseQty;
+        prev.lastRecordId = record.id;
+        prev.lastSkuId = record.procurementSkuId ?? prev.lastSkuId;
+      } else {
+        accum.set(ing.id, {
+          totalCost: actualCost,
+          totalBaseQty: baseQty,
+          lastRecordId: record.id,
+          lastSkuId: record.procurementSkuId ?? null,
+        });
+      }
+    }
+
+    const changes: ReplenishmentPriceChangeSummary[] = [];
+
+    for (const [ingredientId, data] of accum.entries()) {
+      const ing = byId.get(ingredientId);
+      if (!ing) continue;
+
+      const ratio =
+        Number.isFinite(Number(ing.purchaseToBaseRatio)) &&
+        Number(ing.purchaseToBaseRatio) > 0
+          ? Number(ing.purchaseToBaseRatio)
+          : 1;
+      const baseUnitCost = data.totalCost / data.totalBaseQty;
+      const nextPrice = Number((baseUnitCost * ratio).toFixed(6));
+      const oldPrice = Number(
+        Number(ing.currentPricePerPurchaseUnit ?? 0).toFixed(6),
+      );
+
+      if (!Number.isFinite(nextPrice) || nextPrice <= 0) continue;
+      if (Math.abs(nextPrice - oldPrice) < 1e-6) continue;
+
+      try {
+        await this.prisma.ingredient.update({
+          where: { id: ingredientId },
+          data: { currentPricePerPurchaseUnit: nextPrice },
+        });
+
+        const note = `补货到货入库自动按实付价同步（补货单 ${listId.slice(0, 8)}）`;
+        if (this.costHistory) {
+          await this.costHistory.record({
+            ingredientId,
+            oldCost: oldPrice > 0 ? oldPrice : null,
+            newCost: nextPrice,
+            source: 'REIMBURSEMENT',
+            procurementSkuId: data.lastSkuId,
+            purchaseRecordId: data.lastRecordId,
+            operatorId,
+            note,
+          });
+        } else if ((this.prisma as any).ingredientPriceHistory?.create) {
+          await (this.prisma as any).ingredientPriceHistory.create({
+            data: {
+              ingredientId,
+              oldCostPerBaseUnit: oldPrice > 0 ? oldPrice : null,
+              newCostPerBaseUnit: nextPrice,
+              source: 'REIMBURSEMENT',
+              procurementSkuId: data.lastSkuId,
+              purchaseRecordId: data.lastRecordId,
+              operatorId,
+              note,
+            },
+          });
+        }
+
+        const changePct =
+          oldPrice > 0
+            ? Number((((nextPrice - oldPrice) / oldPrice) * 100).toFixed(2))
+            : null;
+        changes.push({
+          ingredientId,
+          ingredientName: ing.name,
+          purchaseUnit: ing.purchaseUnit ?? null,
+          oldPrice: round2(oldPrice),
+          newPrice: round2(nextPrice),
+          changePct,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `[ReplenishmentService] 到货自动同步原料参考价失败 ingredientId=${ingredientId}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    // 若补货明细绑定了采购商品 SKU，同步刷新 SKU 当前价并记历史
+    for (const record of records) {
+      if (!record.procurementSkuId) continue;
+      const actualCost = Number(record.actualCost ?? 0);
+      const actualQty = Number(record.actualQuantity ?? 0);
+      if (
+        !Number.isFinite(actualCost) ||
+        actualCost <= 0 ||
+        !Number.isFinite(actualQty) ||
+        actualQty <= 0
+      ) {
+        continue;
+      }
+      if (!this.prisma?.procurementSku?.findUnique) continue;
+
+      try {
+        const sku = await this.prisma.procurementSku.findUnique({
+          where: { id: record.procurementSkuId },
+          select: { id: true, currentPurchasePrice: true },
+        });
+        if (!sku) continue;
+        const nextSkuPrice = round2(actualCost / actualQty);
+        const oldSkuPrice =
+          sku.currentPurchasePrice != null
+            ? round2(Number(sku.currentPurchasePrice))
+            : null;
+        if (oldSkuPrice !== null && Math.abs(nextSkuPrice - oldSkuPrice) < 0.01) {
+          continue;
+        }
+        await this.prisma.procurementSku.update({
+          where: { id: sku.id },
+          data: { currentPurchasePrice: nextSkuPrice },
+        });
+        if ((this.prisma as any).procurementSkuPriceHistory?.create) {
+          await (this.prisma as any).procurementSkuPriceHistory.create({
+            data: {
+              procurementSkuId: sku.id,
+              ingredientId: record.ingredientId,
+              oldPrice: oldSkuPrice,
+              newPrice: nextSkuPrice,
+              source: 'REIMBURSEMENT',
+              purchaseRecordId: record.id,
+              operatorId,
+              note: `补货到货入库自动按实付价同步（补货单 ${listId.slice(0, 8)}）`,
+            },
+          });
+        }
+      } catch (error) {
+        this.logger.warn(
+          `[ReplenishmentService] 到货同步采购商品价失败 skuId=${record.procurementSkuId}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    return changes;
   }
 
   /**

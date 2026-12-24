@@ -2623,6 +2623,8 @@ export class SupplementOrderService {
         },
       });
 
+      await this.inventoryService?.syncReservationForOrder(tx, orderId);
+
       if ((tx as any).supplementOrderEvent?.create) {
         await (tx as any).supplementOrderEvent.create({
           data: {

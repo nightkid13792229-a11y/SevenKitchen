@@ -124,7 +124,9 @@ type ExpensePrisma = Pick<
   | 'expenseBill'
   | 'reimbursement'
   | 'financeManualEntry'
->;
+> & {
+  supplementOrder?: Pick<PrismaService['supplementOrder'], 'findMany'>;
+};
 
 /** 采购分摊用的明细行：商品行按类型归并，运费/包装费单独成行 */
 type ExpenseLine = {
@@ -523,32 +525,76 @@ const SHIPPING_ORDER_SELECT = {
   shippedAt: true,
 } satisfies Prisma.OrderSelect;
 
-/** 订单真实快递费：按发货时间归月，取人工录入的 `actualShippingFee` */
+/** 补剂订单真实快递费的取数条件（与鲜食同口径：按发货时间归月，排除无需发货自用单） */
+export const SUPPLEMENT_SHIPPING_EXPENSE_WHERE = (
+  period: FinancePeriod,
+): Prisma.SupplementOrderWhereInput => ({
+  shippedAt: { gte: period.from, lte: period.to },
+  actualShippingFee: { not: null },
+  noShippingRequired: false,
+});
+
+/** 补剂快递费取数的最小字段 */
+const SUPPLEMENT_SHIPPING_ORDER_SELECT = {
+  id: true,
+  orderNo: true,
+  actualShippingFee: true,
+  shippedAt: true,
+} satisfies Prisma.SupplementOrderSelect;
+
+/**
+ * 订单真实快递费：鲜食单 + 补剂单统一按发货时间归月，取实扣本金 `actualShippingFee`。
+ * 2026-12-24 老板确认：顺丰新速运通卡充值全部来自「我的微信」，因此出账账户统一归 `PERSONAL_WECHAT`。
+ */
 export async function loadShippingExpenseLines(
   prisma: ExpensePrisma,
   period: FinancePeriod,
 ): Promise<FinanceExpenseLine[]> {
-  const orders = await prisma.order.findMany({
-    where: SHIPPING_EXPENSE_WHERE(period),
-    select: SHIPPING_ORDER_SELECT,
+  const [orders, supplementOrders] = await Promise.all([
+    prisma.order.findMany({
+      where: SHIPPING_EXPENSE_WHERE(period),
+      select: SHIPPING_ORDER_SELECT,
+    }),
+    prisma.supplementOrder?.findMany
+      ? prisma.supplementOrder.findMany({
+          where: SUPPLEMENT_SHIPPING_EXPENSE_WHERE(period),
+          select: SUPPLEMENT_SHIPPING_ORDER_SELECT,
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const freshLines = orders.map((order): FinanceExpenseLine => {
+    const orderNo = order.orderNo ?? undefined;
+    return {
+      categoryCode: 'LOGISTICS_DELIVERY',
+      amountCents: toCents(order.actualShippingFee),
+      occurredAt: order.shippedAt as Date,
+      sourceType: 'SHIPPING',
+      sourceId: order.id,
+      sourceNo: orderNo,
+      title: orderNo ? `订单快递费 ${orderNo}` : '订单快递费',
+      payerAccount: 'PERSONAL_WECHAT',
+    };
   });
 
-  return orders
-    .map((order): FinanceExpenseLine => {
-      const orderNo = order.orderNo ?? undefined;
-      return {
-        categoryCode: 'LOGISTICS_DELIVERY',
-        amountCents: toCents(order.actualShippingFee),
-        occurredAt: order.shippedAt as Date,
-        sourceType: 'SHIPPING',
-        sourceId: order.id,
-        sourceNo: orderNo,
-        title: orderNo ? `订单快递费 ${orderNo}` : '订单快递费',
-        // 运费从微信商户号付给快递（不是员工垫付）
-        payerAccount: 'MERCHANT',
-      };
-    })
-    .filter((line) => line.amountCents !== 0);
+  const supplementLines = supplementOrders.map((order): FinanceExpenseLine => {
+    const orderNo = order.orderNo ?? undefined;
+    return {
+      categoryCode: 'LOGISTICS_DELIVERY',
+      amountCents: toCents(order.actualShippingFee),
+      occurredAt: order.shippedAt as Date,
+      sourceType: 'SHIPPING',
+      sourceId: order.id,
+      rowId: `${order.id}:supplement-shipping`,
+      sourceNo: orderNo,
+      title: orderNo ? `补剂快递费 ${orderNo}` : '补剂快递费',
+      payerAccount: 'PERSONAL_WECHAT',
+    };
+  });
+
+  return [...freshLines, ...supplementLines].filter(
+    (line) => line.amountCents !== 0,
+  );
 }
 
 /** 固定费用账单取数的最小字段 */

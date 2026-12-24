@@ -29,6 +29,7 @@ import {
   type SupplementOrderView,
 } from './supplement-order.service';
 import { SupplementPackagingService } from './supplement-packaging.service';
+import { SupplementInventoryService } from './supplement-inventory.service';
 
 const DEFAULT_STORAGE_CONDITION = '避光、密封、阴凉干燥处保存';
 const ADJUSTABLE_ORDER_STATUSES = ['PENDING_PAYMENT', 'PAID', 'PACKING', 'PACKED'];
@@ -200,6 +201,8 @@ export class SupplementOrderAdjustmentService {
     private readonly supplementOrderService: SupplementOrderService,
     @Optional()
     private readonly supplementPackagingService?: SupplementPackagingService,
+    @Optional()
+    private readonly inventoryService?: SupplementInventoryService,
   ) {}
 
   /** 获取某笔补剂订单各行的可替换候选（同营养等价组优先 + 全部上架可分装补剂） */
@@ -608,6 +611,8 @@ export class SupplementOrderAdjustmentService {
         where: { id: orderId },
         data: orderUpdateData,
       });
+
+      await this.inventoryService?.syncReservationForOrder(tx, orderId);
 
       await tx.supplementOrderEvent.create({
         data: {

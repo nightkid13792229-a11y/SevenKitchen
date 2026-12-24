@@ -23,8 +23,9 @@
 仅在用户明确回复已拆箱验货后执行：
 
 1. **数量与品相完全相符**：
-   - 找到对应包裹的在途补货单 ID，调用 `POST /staff/purchasing/replenishment/:id/arrive` 完成一键入库；
+   - 找到对应包裹的在途补货单 ID，调用 `POST /staff/purchasing/replenishment/:id/arrive` 完成一键入库（底层会同步按本次实付单价自动更新原料参考价并记入改价流水，响应体返回 `priceChanges`）；
    - 回查该原料最新库存余额与状态，并确认剩余在途单数准确；
+   - **必报参考价变动**：若接口返回的 `priceChanges` 非空，在采购助手汇报中明确列出「原料名：原参考价 → 新参考价（变动 %）」，方便老板在遇到临时异常特价时随时要求回退或修正；
    - 若该包裹属于之前计划的「新补剂到货后切换主力」（如新维 E 到货），顺带提醒用户是否安排旧款耗尽与食谱切换。
 2. **拆箱发现少发 / 部分破损 / 称重差异**：
    - 先调 `GET /staff/purchasing/replenishment/:id` 获取各商品明细的 `itemId`，再调 `PATCH /staff/purchasing/replenishment/:id` 传入修改后的 `items: [{ itemId, quantity, unitPrice, unit? }]` 与实付金额 `paidAmount`（该接口不接收顶层备注字段，差异原因记录在汇报和留档中）；

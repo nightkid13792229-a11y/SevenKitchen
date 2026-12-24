@@ -181,6 +181,75 @@ function findActiveNutrient(
   return null;
 }
 
+const EPA_FIELD_PATH = 'fattyAcids.epa';
+const DHA_FIELD_PATH = 'fattyAcids.dha';
+const EPA_DHA_DERIVED_FIELD_PATH = 'derived.epaDha';
+
+/**
+ * 历史订单快照或未回填食谱可能把 Omega-3 拆成 `fattyAcids.epa` 与 `fattyAcids.dha` 两条目标。
+ * 换用不同 EPA/DHA 比例的产品（例如高 DHA 滴剂 → 高 EPA 胶囊）时，两条分别卡下限会导致用量翻倍。
+ * 当同一条补剂同时存在正值 EPA 与 DHA 目标且单位一致时，合并为单一 `derived.epaDha`（EPA + DHA 总量）；
+ * 仅指定单项 EPA 或单项 DHA（临床特需）时原样保留。
+ */
+export function coalesceLegacyOmega3Targets(
+  targets: SupplementTargetInput[],
+): SupplementTargetInput[] {
+  if (!Array.isArray(targets) || targets.length < 2) {
+    return targets ?? [];
+  }
+  if (targets.some((t) => t.fieldPath === EPA_DHA_DERIVED_FIELD_PATH)) {
+    return targets;
+  }
+
+  const epa = targets.find(
+    (t) =>
+      t.fieldPath === EPA_FIELD_PATH &&
+      Number.isFinite(Number(t.targetValuePerKg)) &&
+      Number(t.targetValuePerKg) > 0,
+  );
+  const dha = targets.find(
+    (t) =>
+      t.fieldPath === DHA_FIELD_PATH &&
+      Number.isFinite(Number(t.targetValuePerKg)) &&
+      Number(t.targetValuePerKg) > 0,
+  );
+  if (!epa || !dha) {
+    return targets;
+  }
+
+  const epaUnit = normalizeSupplementUnit(epa.unit);
+  const dhaUnit = normalizeSupplementUnit(dha.unit);
+  if (epaUnit && dhaUnit && epaUnit !== dhaUnit) {
+    return targets;
+  }
+
+  const combinedTarget: SupplementTargetInput = {
+    fieldPath: EPA_DHA_DERIVED_FIELD_PATH,
+    label: 'EPA + DHA',
+    unit: epaUnit || dhaUnit || 'mg',
+    targetValuePerKg: Number(
+      (Number(epa.targetValuePerKg) + Number(dha.targetValuePerKg)).toFixed(6),
+    ),
+  };
+
+  const result: SupplementTargetInput[] = [];
+  let inserted = false;
+  for (const target of targets) {
+    if (
+      target.fieldPath === EPA_FIELD_PATH ||
+      target.fieldPath === DHA_FIELD_PATH
+    ) {
+      if (!inserted) {
+        result.push(combinedTarget);
+        inserted = true;
+      }
+      continue;
+    }
+    result.push(target);
+  }
+  return result;
+}
+
 @Injectable()
 export class SupplementDosageService {
   /**
@@ -278,10 +347,12 @@ export class SupplementDosageService {
       throw new BadRequestException('批次总重必须大于 0');
     }
 
-    const targets = (input.targets ?? []).filter(
-      (target) =>
-        Number.isFinite(Number(target?.targetValuePerKg)) &&
-        Number(target.targetValuePerKg) > 0,
+    const targets = coalesceLegacyOmega3Targets(
+      (input.targets ?? []).filter(
+        (target) =>
+          Number.isFinite(Number(target?.targetValuePerKg)) &&
+          Number(target.targetValuePerKg) > 0,
+      ),
     );
 
     const unit = resolveDisplayUnit(input.ingredient);

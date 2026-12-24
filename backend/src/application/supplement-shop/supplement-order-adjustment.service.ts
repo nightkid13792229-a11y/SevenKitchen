@@ -10,7 +10,11 @@ import { IngredientType } from '../../domain/ingredient/enums';
 import { perBaseUnitCost } from '../../domain/ingredient/unit-price';
 import { TimezoneUtil } from '../../utils/timezone.util';
 import { normalizeFinanceAccount } from '../finance/finance-accounts';
-import { SupplementDosageService, type SupplementTargetInput } from './supplement-dosage.service';
+import {
+  coalesceLegacyOmega3Targets,
+  SupplementDosageService,
+  type SupplementTargetInput,
+} from './supplement-dosage.service';
 import {
   SupplementShopConfigService,
   type SupplementPriceRoundingMode,
@@ -145,6 +149,7 @@ export interface AdjustmentLinePreview {
     productModel: string | null;
     physicalForm: IngredientPhysicalFormCode | null;
     unit: string;
+    requestedAmount?: number | null;
     packedAmount: number | null;
     bags: number;
     unitCost: number;
@@ -499,7 +504,7 @@ export class SupplementOrderAdjustmentService {
             unit: plan.after.unit,
             requestedAmount: revertedToOriginal
               ? baseOriginal.requestedAmount
-              : plan.after.packedAmount!,
+              : (plan.after.requestedAmount ?? plan.after.packedAmount!),
             packedAmount: revertedToOriginal
               ? baseOriginal.packedAmount
               : plan.after.packedAmount!,
@@ -902,20 +907,22 @@ export class SupplementOrderAdjustmentService {
     const totalWeightG = snapWeight > 0 ? snapWeight : fallbackWeightG;
     const lines = Array.isArray(snap?.lines) ? (snap.lines as any[]) : [];
     const rawTargets = Array.isArray(lines[0]?.targets) ? lines[0].targets : [];
-    const targets: SupplementTargetInput[] = rawTargets
-      .filter(
-        (t: any) =>
-          t &&
-          typeof t.fieldPath === 'string' &&
-          Number.isFinite(Number(t.targetValuePerKg)) &&
-          Number(t.targetValuePerKg) > 0,
-      )
-      .map((t: any) => ({
-        fieldPath: String(t.fieldPath),
-        label: t.label ? String(t.label) : undefined,
-        unit: String(t.unit || ''),
-        targetValuePerKg: Number(t.targetValuePerKg),
-      }));
+    const targets = coalesceLegacyOmega3Targets(
+      rawTargets
+        .filter(
+          (t: any) =>
+            t &&
+            typeof t.fieldPath === 'string' &&
+            Number.isFinite(Number(t.targetValuePerKg)) &&
+            Number(t.targetValuePerKg) > 0,
+        )
+        .map((t: any) => ({
+          fieldPath: String(t.fieldPath),
+          label: t.label ? String(t.label) : undefined,
+          unit: String(t.unit || ''),
+          targetValuePerKg: Number(t.targetValuePerKg),
+        })),
+    );
     return { targets, totalWeightG };
   }
 
@@ -959,9 +966,17 @@ export class SupplementOrderAdjustmentService {
     targets: SupplementTargetInput[],
     totalWeightG: number,
     roundUpUsage: boolean,
-  ): { packedAmount: number | null; reason: string | null } {
+  ): {
+    requestedAmount: number | null;
+    packedAmount: number | null;
+    reason: string | null;
+  } {
     if (targets.length === 0 || !(totalWeightG > 0)) {
-      return { packedAmount: null, reason: '原订单缺少营养目标，请手动输入每袋用量' };
+      return {
+        requestedAmount: null,
+        packedAmount: null,
+        reason: '原订单缺少营养目标，请手动输入每袋用量',
+      };
     }
     const dosage = this.dosageService.computeDosage({
       ingredient,
@@ -980,16 +995,18 @@ export class SupplementOrderAdjustmentService {
         NO_TARGETS: '原订单缺少营养目标，请手动输入每袋用量',
       };
       return {
+        requestedAmount: null,
         packedAmount: null,
         reason: reasonMap[dosage.status] || '无法自动换算，请手动输入每袋用量',
       };
     }
+    const requestedAmount = guardFloat(dosage.amount);
     const packedAmount = roundUpPackAmount(
       dosage.amount,
       displayUnit,
       roundUpUsage,
     );
-    return { packedAmount, reason: null };
+    return { requestedAmount, packedAmount, reason: null };
   }
 
   private calcLinePrice(
@@ -1080,7 +1097,7 @@ export class SupplementOrderAdjustmentService {
       needsManualAmount: boolean;
       manualAmountReason: string | null;
       before: AdjustmentLinePreview['before'];
-      after: AdjustmentLinePreview['after'];
+      after: AdjustmentLinePreview['after'] & { requestedAmount?: number | null };
       priceDelta: number | null;
     }> = [];
 
@@ -1209,6 +1226,7 @@ export class SupplementOrderAdjustmentService {
       let resolvedAmount: number | null = manualProvided
         ? roundMoney(manualAmount!)
         : null;
+      let resolvedRequestedAmount: number | null = resolvedAmount;
       let manualReason: string | null = null;
       if (resolvedAmount === null) {
         const { targets, totalWeightG } = this.extractItemDosageContext(
@@ -1223,6 +1241,7 @@ export class SupplementOrderAdjustmentService {
           pricing.roundUpUsage,
         );
         resolvedAmount = calc.packedAmount;
+        resolvedRequestedAmount = calc.requestedAmount;
         manualReason = calc.reason;
       }
 
@@ -1273,6 +1292,7 @@ export class SupplementOrderAdjustmentService {
           productModel: targetIng.productModel ?? null,
           physicalForm,
           unit: normalized.displayUnit,
+          requestedAmount: resolvedRequestedAmount,
           packedAmount: resolvedAmount,
           bags: orderItem.bags,
           unitCost: normalized.unitCost,

@@ -279,6 +279,96 @@ describe('SupplementOrderAdjustmentService（补剂手动替换 + 实时算价 +
     await postShipSvc.registerOfflinePriceDiffRefund('ord-1', { method: 'WECHAT' }, 'admin-1');
     expect(offlineCreate).toHaveBeenCalledTimes(1);
   });
+
+  it('旧订单快照把 EPA 与 DHA 拆开记录时：换用高 EPA 藻油自动合并为 EPA+DHA 总量换算（8 粒而非 15 粒），且保留真实实需量', async () => {
+    const algalOilIng = {
+      id: 'ing-algal-db',
+      name: '藻油',
+      brand: "Doctor's Best",
+      productModel: '60 粒/瓶（Vegan Omega-3 EPA+DHA）',
+      type: 'SUPPLEMENT',
+      baseUnit: 'PCS',
+      unitDisplayLabel: '粒',
+      purchaseUnit: '瓶',
+      purchaseToBaseRatio: 60,
+      currentPricePerPurchaseUnit: 299.82,
+      physicalForm: 'CAPSULE',
+      isOilBased: true,
+      storageCondition: '阴凉干燥处保存',
+      properties: {},
+      nutritionProfile: {
+        meta: { rawBasisType: 'PER_SERVING', servingUnitLabel: '粒' },
+        macros: { energyKcal: 10, crudeFat: 1 },
+        fattyAcids: { epa: 400, dha: 200 },
+      },
+    };
+
+    const { service, prisma, getUpdatedItems } = createService({
+      items: [
+        {
+          id: 'item-omega3',
+          ingredientId: 'ing-fish-old',
+          sourceIngredientId: 'ing-algal-drop',
+          dosageSnapshot: {
+            totalWeightG: 2408,
+            lines: [
+              {
+                targets: [
+                  {
+                    fieldPath: 'fattyAcids.epa',
+                    label: 'EPA',
+                    unit: 'mg',
+                    targetValuePerKg: 597.58,
+                  },
+                  {
+                    fieldPath: 'fattyAcids.dha',
+                    label: 'DHA',
+                    unit: 'mg',
+                    targetValuePerKg: 1205.65,
+                  },
+                ],
+              },
+            ],
+          },
+          name: '鱼油',
+          brand: 'NOW FOODS',
+          productModel: '180mgEPA+120mgDHA/粒',
+          physicalForm: 'CAPSULE',
+          unit: '粒',
+          requestedAmount: 24.19,
+          packedAmount: 25,
+          unitCost: 0.7,
+          cost: 52.5,
+          price: 131.5,
+          bags: 3,
+          shelfLifeMonths: 6,
+          storageCondition: '阴凉干燥处保存',
+          originalItemSnapshot: null,
+          adjustedAt: null,
+          packedAt: new Date('2026-12-19T00:00:00Z'),
+          packedExpiryDate: new Date('2027-06-19T00:00:00Z'),
+        },
+      ],
+    });
+    prisma.ingredient.findMany.mockResolvedValue([algalOilIng]);
+
+    const preview = await service.previewAdjustment('ord-1', {
+      items: [{ orderItemId: 'item-omega3', ingredientId: 'ing-algal-db' }],
+    });
+
+    // 2.408 × (597.58 + 1205.65) = 4342.18 mg；每粒 600 mg → 实需 7.237 粒 → 打包 8 粒
+    expect(preview.items[0].after.packedAmount).toBe(8);
+    expect(preview.items[0].after.requestedAmount).toBeCloseTo(7.237, 3);
+
+    await service.applyAdjustment(
+      'ord-1',
+      { items: [{ orderItemId: 'item-omega3', ingredientId: 'ing-algal-db' }] },
+      'admin-1',
+    );
+    const updated = getUpdatedItems()[0].data;
+    expect(updated.packedAmount).toBe(8);
+    expect(updated.requestedAmount).toBeCloseTo(7.237, 3);
+  });
 });
 
 describe('SupplementNotificationService（发货统一站内信终稿校验）', () => {

@@ -474,4 +474,83 @@ describe('SupplementDosageService', () => {
     expect(dosage.amount).toBeCloseTo(14.4739, 3);
     expect(roundUpPackAmount(dosage.amount as number, dosage.unit, true)).toBe(15);
   });
+
+  it('coalesces legacy split EPA + DHA targets into combined derived.epaDha (8 caps instead of 15 for high-EPA algal oil)', () => {
+    const algalOil = ingredient({
+      name: '藻油',
+      baseUnit: 'PCS',
+      unitDisplayLabel: '粒',
+      nutritionProfile: profile({
+        meta: {
+          rawBasisType: 'PER_SERVING',
+          amountUnitLabel: '粒',
+          servingUnitLabel: '粒',
+        },
+        fattyAcids: { epa: 400, dha: 200 },
+      }),
+    });
+
+    // 旧订单快照里保留了拆分的 EPA + DHA 目标（总计 1803.23 mg/kg）
+    const dosage = service.computeDosage({
+      ingredient: algalOil,
+      targets: [
+        target({
+          fieldPath: 'fattyAcids.epa',
+          label: 'EPA',
+          unit: 'mg',
+          targetValuePerKg: 597.58,
+        }),
+        target({
+          fieldPath: 'fattyAcids.dha',
+          label: 'DHA',
+          unit: 'mg',
+          targetValuePerKg: 1205.65,
+        }),
+      ],
+      totalWeightG: 2408,
+    });
+
+    expect(dosage.status).toBe('OK');
+    // 2.408 × 1803.23 = 4342.17784 mg；每粒 600 mg → 7.23696 粒 → 向上取整 8 粒（不再按 DHA 单项算成 15 粒）
+    expect(dosage.amount).toBeCloseTo(7.237, 3);
+    expect(roundUpPackAmount(dosage.amount as number, dosage.unit, true)).toBe(8);
+    expect(dosage.targets).toEqual([
+      {
+        fieldPath: 'derived.epaDha',
+        label: 'EPA + DHA',
+        unit: 'mg',
+        targetValuePerKg: 1803.23,
+      },
+    ]);
+  });
+
+  it('preserves single DHA-only clinical target without merging into derived.epaDha', () => {
+    const algalOil = ingredient({
+      name: '藻油',
+      baseUnit: 'PCS',
+      unitDisplayLabel: '粒',
+      nutritionProfile: profile({
+        meta: { rawBasisType: 'PER_SERVING' },
+        fattyAcids: { epa: 400, dha: 200 },
+      }),
+    });
+
+    const dosage = service.computeDosage({
+      ingredient: algalOil,
+      targets: [
+        target({
+          fieldPath: 'fattyAcids.dha',
+          label: 'DHA',
+          unit: 'mg',
+          targetValuePerKg: 1000,
+        }),
+      ],
+      totalWeightG: 1000,
+    });
+
+    expect(dosage.status).toBe('OK');
+    // 单项 DHA 约束：1000 / 200 = 5 粒，不被合并
+    expect(dosage.amount).toBeCloseTo(5, 6);
+    expect(dosage.targets[0].fieldPath).toBe('fattyAcids.dha');
+  });
 });

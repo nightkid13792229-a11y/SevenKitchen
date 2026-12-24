@@ -15,7 +15,7 @@
                           ├─ 微信支付 / 订阅消息
                           ├─ 腾讯云 COS / CDN
                           ├─ 标签打印机 (JCING)
-                          └─ AI 供应商（原料/食谱/封面）
+                          └─ AI 供应商（仅保留采购/补剂标签/健康报告提取等非食谱能力）
 ```
 
 三个客户端：
@@ -50,7 +50,7 @@
 | 域 | 主要代码 | 说明 |
 |---|---|---|
 | 狗狗档案 / 健康 | `domain/dog`、`domain/health`、`interfaces/controllers/dogs*`、`health-*`、`vaccine-*`、`allergy-*` | 档案、体重、体况、疫苗、过敏、健康记录、分享 |
-| 食谱 / 营养 | `domain/recipe`、`application/recipe*`、`recipe-designer`、`nutrition-*` | 食谱、设计器、营养计算、营养治理、标准 |
+| 食谱 / 营养 | `domain/recipe`、`application/recipe*`、`recipe-designer`、`nutrition-*` | 食谱、设计器确定性基座（评估、补剂求解、版本、入仓直交、上架）、营养计算与治理；AI 自动化设计、文案与封面生成已迁至外部 Agent 技能 `.agents/skills/recipe-design/`（2026-12-25） |
 | 订单 / 支付 / 售后 | `domain/order`、`application/order*`、`payments`、`aftersale*` | 下单、支付、订单中心、售后 |
 | 生产 | `domain/production`、`application/production*`、`staff-production` | 排产、生产批次、厨房任务、照片 |
 | 采购 / 库存 | `domain/purchasing`、`domain/inventory`、`staff-purchasing`、`admin-purchasing` | 采购单、收货、库存流水、SKU |

@@ -80,7 +80,7 @@ curl -s http://127.0.0.1:3011/api/docs-json > /tmp/sevenkitchen-openapi.json
 |---|---|---|
 | 认证 / 用户 / 基础 | `/auth`、`/users`、`/addresses`、`/messages`、`/feedback`、`/media`、`/favorites` | 登录、用户、地址、消息、反馈、媒体、收藏 |
 | 狗狗档案 / 健康 | `/dogs`、`/shared-health`、`/shared-photos`、`/allergen-vocabulary` | 档案、健康记录、疫苗、过敏、体重目标、时间线、分享 |
-| 食谱 / 营养 | `/recipes`、`/recipe-designer`、`/custom-recipe`、`/custom-recipe-config`、`/nutrition-foods` | 食谱、食谱设计器、定制食谱、营养库 |
+| 食谱 / 营养 | `/recipes`、`/recipe-designer`、`/custom-recipe`、`/custom-recipe-config`、`/nutrition-foods` | 食谱、食谱设计器基座（含 `GET /recipe-designer/catalog/ingredient-stats` 与 `POST /recipe-designer/orders/:orderId/designs/:designId/stage-and-deliver`）、定制食谱、营养库。食谱单点 AI 生成/生图/提示词配置接口已于 2026-12-25 下线，改由外部 Agent 技能 `recipe-design` 编排 |
 | 营养治理 / 标准 | `/admin/nutrition-governance`、`/admin/nutrition-standards`、`/admin/nutrition-calculation` | 营养治理、标准、计算 |
 | 订单 / 支付 / 售后 | `/orders`、`/payments/wechat`、`/aftersales`、`/admin/orders`、`/admin/order-center` | 下单、支付、售后、订单中心 |
 | 生产 / 采购 / 库存 / 物流 | `/staff/kitchen`、`/staff/production`、`/staff/purchasing`、`/staff/inventory`、`/staff/shipping`、`/shipping`、`/admin/purchasing`、`/admin/procurement-skus`、`/admin/shipping-templates` | 厨房、生产、采购、库存、发货 |
@@ -88,7 +88,7 @@ curl -s http://127.0.0.1:3011/api/docs-json > /tmp/sevenkitchen-openapi.json
 | 原料 / 知识库 | `/knowledge-source`、`/admin/ingredient-creation`、`/admin/ingredient-supplement-agent`、`/admin/ingredient-suggestions`、`/admin/ingredients` | 知识来源、原料建档/校验/建议、补剂标签双图识别（形态与比价已迁至外部技能）、批量替换 |
 | 员工工作台 / 客服 | `/staff/workbench`、`/staff/customer-service`、`/customer-service`、`/admin/customer-service` | 员工工作台、客服会话 |
 | 运营 / 分析 / 配置 | `/admin`、`/admin/global-config`、`/global-config`、`/admin/platform-config`、`/platform-config`、`/admin/options`、`/admin/search-governance`、`/admin/finance`、`/analytics/*`、`/admin/analytics/*` | 后台配置、搜索治理、财务（仅管理员，入口在小程序）、分析 |
-| 其他 | `/labels`、`/recommended-products`、`/admin/ai-covers`、`/admin/tasting-pack`、`/tasting-packs`、`/admin/recipe-taxonomy`、`/admin/recipe-series` | 标签、推荐商品、AI 封面、试吃装、食谱分类/系列 |
+| 其他 | `/labels`、`/recommended-products`、`/admin/ai-covers`（上传/清理）、`/admin/tasting-pack`、`/tasting-packs`、`/admin/recipe-taxonomy`、`/admin/recipe-series` | 标签、推荐商品、封面手工上传与废弃预览清理（AI 生图已于 2026-12-25 下线）、试吃装、食谱分类/系列 |
 
 ### 3.1 财务接口（2026-11-19 重做，全部仅管理员）
 

@@ -154,6 +154,11 @@ export class PackagingUnitDetailDto {
   @IsOptional()
   requiresPrepPhotos?: boolean;
 
+  /** 试吃装成品保质期（月，仅 STOCK 试吃装制作单透出） */
+  @IsOptional()
+  @IsNumber()
+  tastingShelfLifeMonths?: number;
+
   @IsOptional()
   ingredientsUsageSnapshot?: any; // 原料用量快照
 

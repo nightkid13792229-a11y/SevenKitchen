@@ -10,6 +10,7 @@ import {
 } from '../../../src/domain/order/enums';
 import { OrderItem } from '../../../src/domain/order/order-item.entity';
 import { OrderService } from '../../../src/application/order/order.service';
+import { OrdersController } from '../../../src/interfaces/controllers/orders.controller';
 
 function buildOrder(
   status: OrderStatus,
@@ -346,5 +347,176 @@ describe('试吃装智能下单 · 全现货与缺货排产联动', () => {
     ).rejects.toThrow('DB write error');
 
     expect(bagStockService.releaseForOrder).toHaveBeenCalled();
+  });
+});
+
+describe('试吃装与多食谱订单 · 摘要与详情接口透出', () => {
+  function buildOrdersController(params: {
+    tastingPackCover?: string | null;
+    shelfLifeMonths?: number;
+  } = {}) {
+    const prisma = {
+      recipe: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      tastingPack: {
+        findUnique: jest.fn().mockResolvedValue(
+          params.tastingPackCover !== undefined
+            ? { coverImageUrl: params.tastingPackCover }
+            : null,
+        ),
+      },
+      user: { findUnique: jest.fn().mockResolvedValue(null) },
+      dogBreed: { findUnique: jest.fn().mockResolvedValue(null) },
+    };
+
+    const configService = {
+      getConfig: jest.fn().mockResolvedValue({
+        shelfLifeMonths: params.shelfLifeMonths ?? 6,
+      }),
+    };
+
+    const controller = new OrdersController(
+      { getOrderRefundRecords: jest.fn().mockResolvedValue([]) } as any,
+      {
+        getPaymentWindowForOrder: jest.fn().mockResolvedValue({}),
+        getRefundStatusForOrder: jest.fn().mockResolvedValue(null),
+      } as any,
+      {} as any,
+      prisma as any,
+      {} as any,
+      { findById: jest.fn().mockResolvedValue(null) } as any,
+      {} as any,
+      {} as any,
+      { buildForOrder: jest.fn().mockResolvedValue(null) } as any,
+      undefined,
+      configService as any,
+    );
+
+    return { controller, prisma, configService };
+  }
+
+  it('mapOrderToSummaryDto 正确计算 2 套 5 味试吃单的 tastingPackSets、tastingPackCode、totalPackageCount 与封面回退', async () => {
+    const { controller } = buildOrdersController({
+      tastingPackCover: 'http://cdn.example.com/tp-cover.jpg',
+    });
+
+    const item = new OrderItem(
+      'item-tp',
+      'order-tp',
+      null,
+      {
+        id: 'pack-1',
+        kind: 'TASTING_PACK',
+        name: '成犬经典5味试吃装',
+        tastingPackCode: 'TP5MIX',
+        bagsPerRecipe: 1,
+        packSpecG: 100,
+        dishes: [
+          { recipeId: 'r1', name: '菜1', coverImageUrl: 'http://cdn/1.jpg' },
+          { recipeId: 'r2', name: '菜2', coverImageUrl: null },
+          { recipeId: 'r3', name: '菜3', coverImageUrl: null },
+          { recipeId: 'r4', name: '菜4', coverImageUrl: null },
+          { recipeId: 'r5', name: '菜5', coverImageUrl: null },
+        ],
+        items: [],
+      } as any,
+      1000,
+      10,
+      100,
+      null,
+      null,
+      null,
+      null,
+      null,
+      [{ packageSpecG: 100, packageCount: 10 }],
+      null,
+      'pack-1',
+    );
+    const order = buildOrder(OrderStatus.PAID, OrderType.TASTING_PACK, [item]);
+
+    const summary = await (controller as any).mapOrderToSummaryDto(order);
+
+    expect(summary.tastingPackCode).toBe('TP5MIX');
+    expect(summary.tastingPackSets).toBe(2);
+    expect(summary.totalPackageCount).toBe(10);
+    expect(summary.firstItem?.tastingPackId).toBe('pack-1');
+    expect(summary.firstItem?.recipeSnapshot?.coverImageUrl).toBe(
+      'https://cdn.example.com/tp-cover.jpg',
+    );
+  });
+
+  it('mapOrderToSummaryDto 对多食谱鲜食单返回 totalPackageCount、multiRecipeCount 与去重 multiRecipeIds（兼容 recipeId / id）', async () => {
+    const { controller } = buildOrdersController();
+
+    const item1 = new OrderItem(
+      'item-1',
+      'order-multi',
+      'dog-1',
+      { id: 'pk-1', recipeId: 'r-1', name: '菜一', items: [] } as any,
+      700,
+      7,
+      100,
+      null,
+      100,
+      null,
+      null,
+      null,
+      [{ packageSpecG: 100, packageCount: 7 }],
+    );
+    const item2 = new OrderItem(
+      'item-2',
+      'order-multi',
+      'dog-1',
+      { id: 'r-2', name: '菜二', items: [] } as any,
+      600,
+      4,
+      150,
+      null,
+      100,
+      null,
+      null,
+      null,
+      [{ packageSpecG: 150, packageCount: 4 }],
+    );
+    const item3 = new OrderItem(
+      'item-3',
+      'order-multi',
+      'dog-1',
+      { id: 'pk-1b', recipeId: 'r-1', name: '菜一重复', items: [] } as any,
+      300,
+      3,
+      100,
+      null,
+      100,
+      null,
+      null,
+      null,
+      [{ packageSpecG: 100, packageCount: 3 }],
+    );
+    const order = buildOrder(OrderStatus.PAID, OrderType.FRESH_FOOD, [
+      item1,
+      item2,
+      item3,
+    ]);
+
+    const summary = await (controller as any).mapOrderToSummaryDto(order);
+
+    expect(summary.totalPackageCount).toBe(14);
+    expect(summary.multiRecipeCount).toBe(3);
+    expect(summary.multiRecipeIds).toEqual(['r-1', 'r-2']);
+  });
+
+  it('mapOrderToDto 对试吃装订单透出配置的 tastingPackShelfLifeMonths', async () => {
+    const { controller } = buildOrdersController({ shelfLifeMonths: 9 });
+    const order = buildOrder(OrderStatus.PAID, OrderType.TASTING_PACK, [
+      buildPackItem(),
+    ]);
+
+    const dto = await (controller as any).mapOrderToDto(order);
+
+    expect(dto.tastingPackShelfLifeMonths).toBe(9);
   });
 });

@@ -55,6 +55,7 @@ import { PdfGeneratorService } from '../../infrastructure/services/pdf-generator
 import { InventoryService } from '../inventory/inventory.service';
 import { GlobalConfigService } from '../config/global-config.service';
 import { PackagingConsumptionService } from '../inventory/packaging-consumption.service';
+import { TastingPackConfigService } from '../tasting-pack/tasting-pack-config.service';
 import {
   attachRawPrepHints,
   calculateProductionUsage,
@@ -91,6 +92,8 @@ export class StaffProductionService {
     @Optional()
     @Inject(ORDER_STATUS_HISTORY_REPOSITORY)
     private readonly statusHistoryRepository?: OrderStatusHistoryRepository,
+    @Optional()
+    private readonly tastingPackConfigService?: TastingPackConfigService,
   ) {}
 
   /**
@@ -435,6 +438,20 @@ export class StaffProductionService {
         }
       }
     }
+    const hasStockTask = paginatedUnits.some(
+      (unit: PackagingUnit) =>
+        batchSourceByBatchId.get(unit.productionBatchId) === 'STOCK',
+    );
+    let tastingShelfLifeMonths: number | undefined;
+    if (hasStockTask && this.tastingPackConfigService) {
+      try {
+        const config = await this.tastingPackConfigService.getConfig();
+        tastingShelfLifeMonths = config.shelfLifeMonths ?? 6;
+      } catch {
+        tastingShelfLifeMonths = 6;
+      }
+    }
+
     const list = await Promise.all(
       paginatedUnits.map(async (unit: PackagingUnit) => {
         const recipeSnapshot = unit.recipeSnapshot as any;
@@ -497,6 +514,9 @@ export class StaffProductionService {
           isSelfUseOnlyTask,
           stockPortionPlan,
           requiresPrepPhotos,
+          ...(isTastingPackTask && tastingShelfLifeMonths !== undefined
+            ? { tastingShelfLifeMonths }
+            : {}),
           recipeName: recipeSnapshot.name,
           recipeVersion: recipeSnapshot.version,
           totalProductionG: unit.totalProductionG,

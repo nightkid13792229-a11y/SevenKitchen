@@ -79,6 +79,7 @@ import {
   type ShippingNotificationChoice,
 } from '../../application/shipping/shipping-notification.service';
 import { buildCookingAdviceForOrder } from '../../application/cooking/cooking-time';
+import { TastingPackConfigService } from '../../application/tasting-pack/tasting-pack-config.service';
 
 @ApiTags('Orders')
 @Controller('api/v1/orders')
@@ -103,6 +104,8 @@ export class OrdersController {
     private readonly procurementDisclosureService: OrderProcurementDisclosureService,
     @Optional()
     private readonly orderSummaryService?: OrderSummaryService,
+    @Optional()
+    private readonly tastingPackConfigService?: TastingPackConfigService,
   ) {}
 
   @Post()
@@ -1391,6 +1394,18 @@ export class OrdersController {
       order.type === OrderType.TASTING_PACK
         ? await this.buildTastingPackDishesForOrder(order)
         : undefined;
+    let tastingPackShelfLifeMonths: number | undefined;
+    if (
+      order.type === OrderType.TASTING_PACK &&
+      this.tastingPackConfigService
+    ) {
+      try {
+        const config = await this.tastingPackConfigService.getConfig();
+        tastingPackShelfLifeMonths = config.shelfLifeMonths ?? 6;
+      } catch {
+        tastingPackShelfLifeMonths = 6;
+      }
+    }
     const paymentWindow =
       order.status === OrderStatus.PENDING_PAYMENT
         ? await this.wechatPaymentService.getPaymentWindowForOrder(
@@ -1452,6 +1467,9 @@ export class OrdersController {
       pricingBreakdownSnapshot: order.pricingBreakdownSnapshot, // 新增：完整的定价快照
       productionPhotos, // 新增：原料照片
       ...(tastingPackDishes ? { tastingPackDishes } : {}),
+      ...(tastingPackShelfLifeMonths !== undefined
+        ? { tastingPackShelfLifeMonths }
+        : {}),
       // Phase 8.14: Shipping tracking fields
       trackingNumber: order.trackingNumber ?? null,
       carrierCode: order.carrierCode ?? null,
@@ -1635,10 +1653,46 @@ export class OrdersController {
   }
 
   private async mapOrderToSummaryDto(order: Order): Promise<OrderSummaryDto> {
+    const isTastingPack = order.type === OrderType.TASTING_PACK;
+    const totalPackageCount = (order.items ?? []).reduce(
+      (sum, it) => sum + (Number(it.packageCount) || 0),
+      0,
+    );
+    let tastingPackCode: string | null | undefined;
+    let tastingPackSets: number | null | undefined;
+    let multiRecipeIds: string[] | undefined;
+    let multiRecipeCount: number | undefined;
+
+    if (order.type === OrderType.FRESH_FOOD && order.items.length > 1) {
+      multiRecipeCount = order.items.length;
+      multiRecipeIds = Array.from(
+        new Set(
+          order.items
+            .map((it) => {
+              const snap = (it.recipeSnapshot ?? {}) as Record<string, any>;
+              return snap.recipeId || snap.id || null;
+            })
+            .filter((id): id is string => typeof id === 'string' && id.length > 0),
+        ),
+      );
+    }
+
     // Get first item with dog info if available
     let firstItem = undefined;
     if (order.items && order.items.length > 0) {
       const item = order.items[0];
+      const snap = (item.recipeSnapshot ?? {}) as Record<string, any>;
+
+      if (isTastingPack) {
+        const dishes = Array.isArray(snap.dishes) ? snap.dishes : [];
+        const bagsPerRecipe = Math.max(1, Number(snap.bagsPerRecipe) || 1);
+        const perSet = Math.max(1, dishes.length * bagsPerRecipe);
+        tastingPackCode = snap.tastingPackCode ?? null;
+        tastingPackSets =
+          dishes.length > 0
+            ? Math.max(1, Math.round((Number(item.packageCount) || 0) / perSet))
+            : 1;
+      }
 
       // Fetch dog information if dogId is present
       let dogInfo = undefined;
@@ -1656,9 +1710,30 @@ export class OrdersController {
         }
       }
 
-      // Fetch recipe cover image using Prisma directly
-      let coverImageUrl = undefined;
-      if (item.recipeSnapshot?.id) {
+      // Fetch cover image using Prisma directly
+      let coverImageUrl: string | undefined = undefined;
+      if (isTastingPack) {
+        const packId = item.tastingPackId || snap.id;
+        if (packId && this.prisma.tastingPack?.findUnique) {
+          try {
+            const pack = await this.prisma.tastingPack.findUnique({
+              where: { id: packId },
+              select: { coverImageUrl: true },
+            });
+            if (pack?.coverImageUrl) {
+              coverImageUrl = pack.coverImageUrl.replace('http://', 'https://');
+            }
+          } catch {
+            // Ignore lookup failure and fall back to dish snapshot cover
+          }
+        }
+        if (!coverImageUrl && Array.isArray(snap.dishes) && snap.dishes[0]?.coverImageUrl) {
+          coverImageUrl = String(snap.dishes[0].coverImageUrl).replace(
+            'http://',
+            'https://',
+          );
+        }
+      } else if (item.recipeSnapshot?.id) {
         try {
           let recipe = await this.prisma.recipe.findUnique({
             where: { id: item.recipeSnapshot.id },
@@ -1700,6 +1775,7 @@ export class OrdersController {
         packageSpecG: item.packageSpecG,
         packagePlan: item.packagePlan ?? null,
         dailyIntakeG: item.dailyIntakeG,
+        tastingPackId: item.tastingPackId ?? null,
       };
     }
 
@@ -1742,6 +1818,11 @@ export class OrdersController {
       carrierCode: order.carrierCode ?? null,
       totalAmount: order.totalAmount ?? order.amountTotal,
       itemCount: order.items.length,
+      totalPackageCount,
+      ...(tastingPackCode !== undefined ? { tastingPackCode } : {}),
+      ...(tastingPackSets !== undefined ? { tastingPackSets } : {}),
+      ...(multiRecipeIds ? { multiRecipeIds } : {}),
+      ...(multiRecipeCount !== undefined ? { multiRecipeCount } : {}),
       createdAt: order.createdAt.toISOString(),
       paymentDeadline: paymentWindow.paymentDeadline,
       paymentRemainingSeconds: paymentWindow.paymentRemainingSeconds,

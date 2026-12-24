@@ -261,11 +261,22 @@ describe('试吃装商品 · 顾客端极简视图与零库存照常下单', () 
     };
   }
 
-  it('listShelf() 和 getShelfItem() 不暴露 unitListPrice、availableSets、soldOut，而是返回 estimatedShippingDate 和 isShipsToday', async () => {
+  it('listShelf() 和 getShelfItem() 透出配置中的 shelfLifeMonths，不暴露 unitListPrice、availableSets、soldOut', async () => {
     const prisma = buildPrismaMock();
     prisma.tastingPack.findMany.mockResolvedValue([activePackRow()]);
     prisma.tastingPack.findFirst.mockResolvedValue(activePackRow());
-    const { service } = buildService({ prisma });
+    const { service } = buildService({
+      prisma,
+      config: {
+        enabled: true,
+        targetMargin: 0.25,
+        priceRoundingMode: 'CEIL_TO_1',
+        dailyCutoffTime: '18:00',
+        autoProduceBags: 40,
+        shelfLifeMonths: 9,
+        updatedAt: null,
+      },
+    });
 
     const list = await service.listShelf();
     const detail = await service.getShelfItem('TPABC123');
@@ -275,6 +286,7 @@ describe('试吃装商品 · 顾客端极简视图与零库存照常下单', () 
       expect(view.estimatedShippingDate).toBe('2026-12-15');
       expect(view.isShipsToday).toBe(true);
       expect(view.maxSetsPerOrder).toBe(10);
+      expect(view.shelfLifeMonths).toBe(9);
       expect((view as any).unitListPrice).toBeUndefined();
       expect((view as any).availableSets).toBeUndefined();
       expect((view as any).soldOut).toBeUndefined();

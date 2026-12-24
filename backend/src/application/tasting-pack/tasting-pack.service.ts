@@ -113,6 +113,8 @@ export interface TastingPackShelfView extends TastingPackAdminView {
   estimatedShippingDate: string;
   /** 是否今日发货（仅用于前端展示「预计 X月X日（今日）发货」） */
   isShipsToday: boolean;
+  /** 成品保质期（月），读取 TastingPackConfig.shelfLifeMonths */
+  shelfLifeMonths: number;
 }
 
 const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -495,9 +497,10 @@ export class TastingPackService {
 
   private async toShelfView(pack: any): Promise<TastingPackShelfView> {
     const recipeIds = (pack.items ?? []).map((item: any) => item.recipeId);
-    const [quote, shippingEstimate] = await Promise.all([
+    const [quote, shippingEstimate, config] = await Promise.all([
       this.buildQuote(pack, 1),
       this.estimateShipping(recipeIds, 1),
+      this.configService.getConfig(),
     ]);
 
     return {
@@ -506,6 +509,7 @@ export class TastingPackService {
       unitPrice: quote.unitPrice,
       estimatedShippingDate: shippingEstimate.estimatedShippingDate,
       isShipsToday: shippingEstimate.isShipsToday,
+      shelfLifeMonths: config.shelfLifeMonths ?? 6,
     };
   }
 

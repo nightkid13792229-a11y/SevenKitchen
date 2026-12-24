@@ -192,6 +192,93 @@ describe('Task 5 · 厨房 STOCK 试吃制作单免备料照片与自动入库',
       operatorId: 'chef-1',
     });
   });
+
+  it('getPackagingUnits 对 STOCK 试吃制作单透出 tastingShelfLifeMonths，常规 ORDER 锅次不读取配置', async () => {
+    const stockUnit: any = {
+      id: 'unit-stock-1',
+      productionBatchId: 'batch-stock-1',
+      status: PackagingUnitStatus.IN_PROGRESS,
+      totalProductionG: 4000,
+      sourceOrderItemIds: [],
+      photosRaw: [],
+      resultPhotoUrls: [],
+      stockPortionPlan: { packageSpecG: 100, packageCount: 40 },
+      recipeSnapshot: {
+        id: 'recipe-pk-1',
+        recipeId: 'recipe-1',
+        name: '小米鳕鱼鸡胸',
+        version: 1,
+        items: [],
+      },
+      createdAt: new Date('2026-12-16T01:00:00.000Z'),
+    };
+    const regularUnit: any = {
+      id: 'unit-order-1',
+      productionBatchId: 'batch-order-1',
+      status: PackagingUnitStatus.IN_PROGRESS,
+      totalProductionG: 2000,
+      sourceOrderItemIds: [],
+      photosRaw: [],
+      resultPhotoUrls: [],
+      recipeSnapshot: {
+        id: 'recipe-pk-2',
+        recipeId: 'recipe-2',
+        name: '牛肉南瓜',
+        version: 1,
+        items: [],
+      },
+      createdAt: new Date('2026-12-16T02:00:00.000Z'),
+    };
+
+    const productionRepo = {
+      findAll: jest.fn().mockResolvedValue([
+        {
+          id: 'batch-stock-1',
+          source: 'STOCK',
+          productionDate: new Date('2026-12-16T00:00:00.000Z'),
+          packagingUnits: [stockUnit],
+        },
+        {
+          id: 'batch-order-1',
+          source: 'ORDER',
+          productionDate: new Date('2026-12-16T00:00:00.000Z'),
+          packagingUnits: [regularUnit],
+        },
+      ]),
+    };
+
+    const purchaseListRepo = {
+      findMany: jest.fn().mockResolvedValue({ list: [] }),
+    };
+
+    const tastingConfigService = {
+      getConfig: jest.fn().mockResolvedValue({ shelfLifeMonths: 9 }),
+    };
+
+    const service = new StaffProductionService(
+      {} as any,
+      {} as any,
+      productionRepo as any,
+      purchaseListRepo as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      { getGlobalConfig: jest.fn().mockResolvedValue({ supplementLossRate: 1.05 }) } as any,
+      undefined,
+      undefined,
+      undefined,
+      tastingConfigService as any,
+    );
+
+    const res = await service.getPackagingUnits({ page: 1, pageSize: 20 });
+    const stockDto = res.list.find((u) => u.id === 'unit-stock-1');
+    const orderDto = res.list.find((u) => u.id === 'unit-order-1');
+
+    expect(tastingConfigService.getConfig).toHaveBeenCalledTimes(1);
+    expect(stockDto?.tastingShelfLifeMonths).toBe(9);
+    expect(orderDto?.tastingShelfLifeMonths).toBeUndefined();
+  });
 });
 
 describe('Task 5 · 订单中心鲜食子类型筛选与状态归类', () => {

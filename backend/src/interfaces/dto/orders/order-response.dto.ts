@@ -535,6 +535,13 @@ export class OrderDto {
     example: false,
   })
   noShippingRequired?: boolean;
+
+  @ApiPropertyOptional({
+    description: '试吃装成品保质期（月），仅 TASTING_PACK 订单返回',
+    example: 6,
+    nullable: true,
+  })
+  tastingPackShelfLifeMonths?: number;
 }
 
 export class AdminOrderDto extends OrderDto {
@@ -608,6 +615,38 @@ export class OrderSummaryDto {
 
   @ApiProperty({ example: 2 })
   itemCount!: number;
+
+  @ApiPropertyOptional({
+    description: '整单所有明细袋数之和',
+    example: 10,
+  })
+  totalPackageCount?: number;
+
+  @ApiPropertyOptional({
+    description: '试吃装商品编号（仅 TASTING_PACK 返回）',
+    example: 'TPABC123',
+    nullable: true,
+  })
+  tastingPackCode?: string | null;
+
+  @ApiPropertyOptional({
+    description: '试吃装套数（仅 TASTING_PACK 返回）',
+    example: 2,
+    nullable: true,
+  })
+  tastingPackSets?: number | null;
+
+  @ApiPropertyOptional({
+    description: '多食谱鲜食单去重后的逻辑食谱 ID 列表（仅 items.length > 1 的 FRESH_FOOD 返回）',
+    type: [String],
+  })
+  multiRecipeIds?: string[];
+
+  @ApiPropertyOptional({
+    description: '多食谱鲜食单食谱行数（仅 items.length > 1 的 FRESH_FOOD 返回）',
+    example: 2,
+  })
+  multiRecipeCount?: number;
 
   @ApiProperty({
     description: 'Order creation timestamp',

@@ -280,6 +280,8 @@ export interface IngredientCostItem {
   supplementTargets?: SupplementTarget[];
   /** 仅生产用的补剂不在商城售卖，DIY 页面据此过滤购买入口 */
   supplementRetailEnabled?: boolean;
+  /** 补剂用量基数标记：RAW_INPUT 表示 netAmount/amount 已按生料下锅总重计算，purchaseAmount 已含补剂损耗余量 */
+  supplementBasis?: 'RAW_INPUT';
 }
 
 export interface PackagingPerPackConsumables {
@@ -1303,7 +1305,7 @@ export class PricingService {
         costIngredients += itemCost;
       }
 
-      // --- B. 补剂 (Supplement - Custom Loss Logic) ---
+      // --- B. 补剂 (Supplement - Raw Input Basis + Buffer Loss) ---
       else if (ingredient.type === IngredientType.SUPPLEMENT) {
         console.log('[PricingService] Processing SUPPLEMENT:', {
           name: ingredient.name,
@@ -1319,6 +1321,9 @@ export class PricingService {
         const addTimingEnum = (ingredient.properties as any)?.add_timing;
         const finalPrepMethod = resolveSupplementAddTimingLabel(addTimingEnum);
         const supplementUnit = this.getSupplementUnit(ingredient);
+        // 车间实际投料与报价成本统一以生料下锅总重（净重 × 配方生产损耗率）为基数、不乘补剂损耗率；
+        // 采购备货量（purchaseAmount）再乘补剂损耗率作为称量/撒漏余量（2026-12-24 老板确认口径）。
+        const rawInputWeightG = rawInputWeightKg * 1000.0;
 
         console.log('[PricingService] SUPPLEMENT 添加时机:', {
           name: ingredient.name,
@@ -1334,21 +1339,27 @@ export class PricingService {
             const dose = calculateSupplementDose({
               nutritionProfile: ingredient.nutritionProfile,
               targets,
-              basisWeightG: totalNetFoodWeightG,
+              basisWeightG: rawInputWeightG,
               baseUnit: ingredient.baseUnit,
               displayUnit: ingredient.unitDisplayLabel,
-              lossRate: customLoss,
+              lossRate: 1,
             });
             const limitingTarget = dose.limitingTarget;
             const concentration = limitingTarget.concentration;
             const concentrationUnit = limitingTarget.concentrationUnit;
             const totalNutrientNeeded = limitingTarget.totalNutrientNeeded;
-            const unitsNeeded = dose.amount;
-            const unitsTheoretical =
-              customLoss > 0 ? unitsNeeded / customLoss : 0;
+            const unitsWorkshop = dose.amount;
+            const unitsPurchase = unitsWorkshop * customLoss;
             const targetVal = targets.find(
               (target) => target.fieldPath === limitingTarget.fieldPath,
             )!.targetValuePerKg;
+            const isPerServingByGram =
+              limitingTarget.doseUnit === 'g' &&
+              String(ingredient.baseUnit ?? '').toUpperCase() === 'G' &&
+              String(
+                (ingredient.nutritionProfile as any)?.meta?.rawBasisType ?? '',
+              ).toUpperCase() === 'PER_SERVING';
+            const effectiveUnit = isPerServingByGram ? 'g' : supplementUnit;
 
             console.log('[PricingService] SUPPLEMENT concentration lookup:', {
               name: ingredient.name,
@@ -1359,7 +1370,7 @@ export class PricingService {
               concentration,
             });
 
-            const itemCost = unitsNeeded * unitCost;
+            const itemCost = unitsWorkshop * unitCost;
 
             console.log('[PricingService] SUPPLEMENT cost:', {
               name: ingredient.name,
@@ -1368,9 +1379,9 @@ export class PricingService {
               totalFoodNetWeightKg: totalNetFoodWeightG / 1000.0,
               rawInputWeightKg,
               totalNutrientNeeded,
-              unitsTheoretical,
+              unitsWorkshop,
               customLoss,
-              unitsNeeded,
+              unitsPurchase,
               unitCost,
               itemCost,
             });
@@ -1379,19 +1390,20 @@ export class PricingService {
               recipeItemId: item.id,
               name: ingredient.name,
               type: 'SUPPLEMENT',
-              amount: unitsNeeded,
-              netAmount: unitsTheoretical,
-              purchaseAmount: unitsNeeded,
-              unit: supplementUnit,
+              amount: unitsWorkshop,
+              netAmount: unitsWorkshop,
+              purchaseAmount: unitsPurchase,
+              supplementBasis: 'RAW_INPUT',
+              unit: effectiveUnit,
               unitCost: unitCost,
               cost: itemCost,
-              calculation: `${limitingTarget.label}营养需求${totalNutrientNeeded.toFixed(3)}${concentrationUnit} ÷ 浓度${concentration}${concentrationUnit} = 理论用量${unitsTheoretical.toFixed(3)}${supplementUnit} × 损耗率${customLoss} = 实际用量${unitsNeeded.toFixed(3)}${supplementUnit} × ${unitCost.toFixed(4)}元/${supplementUnit} = ${itemCost.toFixed(2)}元`,
+              calculation: `${limitingTarget.label}营养需求${totalNutrientNeeded.toFixed(3)}${concentrationUnit}（生料重${rawInputWeightKg.toFixed(3)}kg）÷ 浓度${concentration}${concentrationUnit} = 理论用量${unitsWorkshop.toFixed(3)}${effectiveUnit} × ${unitCost.toFixed(4)}元/${effectiveUnit} = ${itemCost.toFixed(2)}元（备货含损耗率${customLoss}：${unitsPurchase.toFixed(3)}${effectiveUnit}）`,
               purchaseChannel: ingredient.purchaseChannel || undefined,
               brand: ingredient.brand || undefined,
               productModel: ingredient.productModel || undefined,
               preparationMethod: finalPrepMethod,
               ingredientId: ingredient.id,
-              displayUnit: supplementUnit,
+              displayUnit: effectiveUnit,
               properties: ingredient.properties,
               nutrientTargetKey: item.nutrientTargetKey || undefined,
               nutrientTargetValue: item.nutrientTargetValue || undefined,
@@ -1406,7 +1418,7 @@ export class PricingService {
         if (!supplementDetail) {
           const fixedDose = this.resolveFixedSupplementDose(
             item,
-            totalNetFoodWeightG,
+            rawInputWeightG,
             recipeFoodExampleWeightG,
             customLoss,
           );
@@ -1420,18 +1432,19 @@ export class PricingService {
             );
           }
 
-          const itemCost = fixedDose.unitsNeeded * unitCost;
+          const itemCost = fixedDose.unitsTheoretical * unitCost;
           supplementDetail = {
             recipeItemId: item.id,
             name: ingredient.name,
             type: 'SUPPLEMENT',
-            amount: fixedDose.unitsNeeded,
+            amount: fixedDose.unitsTheoretical,
             netAmount: fixedDose.unitsTheoretical,
             purchaseAmount: fixedDose.unitsNeeded,
+            supplementBasis: 'RAW_INPUT',
             unit: supplementUnit,
             unitCost: unitCost,
             cost: itemCost,
-            calculation: `按配方比例${fixedDose.ratioPercent.toFixed(3)}% × 食材净重${totalNetFoodWeightG.toFixed(1)}g = 理论用量${fixedDose.unitsTheoretical.toFixed(3)}${supplementUnit} × 损耗率${customLoss} = 实际用量${fixedDose.unitsNeeded.toFixed(3)}${supplementUnit} × ${unitCost.toFixed(4)}元/${supplementUnit} = ${itemCost.toFixed(2)}元`,
+            calculation: `按配方比例${fixedDose.ratioPercent.toFixed(3)}% × 生料投料重${rawInputWeightG.toFixed(1)}g = 车间用量${fixedDose.unitsTheoretical.toFixed(3)}${supplementUnit} × ${unitCost.toFixed(4)}元/${supplementUnit} = ${itemCost.toFixed(2)}元（备货含损耗率${customLoss}：${fixedDose.unitsNeeded.toFixed(3)}${supplementUnit}）`,
             purchaseChannel: ingredient.purchaseChannel || undefined,
             brand: ingredient.brand || undefined,
             productModel: ingredient.productModel || undefined,

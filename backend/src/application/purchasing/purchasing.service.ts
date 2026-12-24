@@ -1831,15 +1831,21 @@ export class PurchasingService {
   }
 
   /**
-   * 计算单条订单原料的采购毛需求（避免「手填出成率」与「盘点实耗系数」双重叠加）：
-   * - 未校准且系数为默认 1.00 时：沿用订单快照里的 detail.amount（含手填出成率 × 配方损耗率），过渡期不突变；
-   * - 一旦校准过（calibrationCount > 0）或手动调整过系数（factor ≠ 1）：
-   *   食材改用不含手填出成率的 detail.purchaseAmount（净需求 × 配方损耗率）× 实耗系数，与生产扣料 100% 同口径。
+   * 计算单条订单原料的采购毛需求（避免损耗/出成率与盘点实耗系数双重叠加，同时确保覆盖车间实际投料）：
+   * - 食材：
+   *   - 未校准且系数为默认 1.00 时：沿用订单快照里的 detail.amount（含手填出成率 × 配方损耗率）；
+   *   - 已校准或手调系数时：改用不含手填出成率的 detail.purchaseAmount（净需求 × 配方损耗率）× 实耗系数。
+   * - 补剂（2026-12-24 口径）：
+   *   - 车间以「生料下锅总重（净重 × 配方生产损耗率）」投料；
+   *   - 新订单快照（supplementBasis === 'RAW_INPUT'）的 netAmount 已是车间理论用量、purchaseAmount 已是车间用量 × 补剂损耗率；
+   *   - 旧订单快照尚未包含配方生产损耗率时，自动补乘 recipeLossRate 对齐口径；
+   *   - 未校准时按「车间用量 × 补剂损耗率」采购（留称量/撒漏余量）；已校准时按「车间用量 × 实耗系数」采购，不叠算补剂损耗率。
    */
   private resolveCalibratedPurchaseQuantity(
     detail: any,
     ingredientType: string | undefined,
     ingredient: any,
+    recipeLossRate?: number,
   ): number {
     const type = String(ingredientType || detail?.type || '').toUpperCase();
     const factor = Number(ingredient?.consumptionFactor ?? 1);
@@ -1862,14 +1868,39 @@ export class PurchasingService {
       );
     }
 
-    if (type === 'SUPPLEMENT' && hasCustomFactor) {
-      const netAmount = Number(detail?.netAmount || 0);
-      const baseWithoutLoss =
-        Number.isFinite(netAmount) && netAmount > 0
-          ? netAmount
-          : this.resolveSnapshotPurchaseQuantity(detail, type);
+    if (type === 'SUPPLEMENT') {
+      const isRawInputBasis = detail?.supplementBasis === 'RAW_INPUT';
+      const normalizedRecipeLossRate = Number(recipeLossRate);
+      const legacyRecipeLossMultiplier =
+        !isRawInputBasis &&
+        Number.isFinite(normalizedRecipeLossRate) &&
+        normalizedRecipeLossRate > 0
+          ? normalizedRecipeLossRate
+          : 1;
+
+      if (hasCustomFactor) {
+        const netAmount = Number(detail?.netAmount || 0);
+        const workshopBase =
+          Number.isFinite(netAmount) && netAmount > 0
+            ? netAmount * legacyRecipeLossMultiplier
+            : this.resolveSnapshotPurchaseQuantity(detail, type) *
+              legacyRecipeLossMultiplier;
+        return this.applyConsumptionFactorToPurchaseQuantity(
+          this.roundNumber(workshopBase, 4),
+          ingredient,
+        );
+      }
+
+      const snapshotPurchase = this.resolveSnapshotPurchaseQuantity(
+        detail,
+        type,
+      );
+      const baseWithBuffer =
+        legacyRecipeLossMultiplier !== 1
+          ? this.roundNumber(snapshotPurchase * legacyRecipeLossMultiplier, 4)
+          : snapshotPurchase;
       return this.applyConsumptionFactorToPurchaseQuantity(
-        baseWithoutLoss,
+        baseWithBuffer,
         ingredient,
       );
     }
@@ -2018,6 +2049,7 @@ export class PurchasingService {
           detail,
           type,
           ingredient,
+          recipeLossRateByIngredient.get(ingredientId),
         );
         const itemLossRate =
           type === 'FOOD'
@@ -3229,6 +3261,7 @@ export class PurchasingService {
           detail,
           type,
           ingredientForCalc,
+          recipeLossRateByIngredient.get(ingredientId),
         );
         const itemLossRate =
           type === 'FOOD'

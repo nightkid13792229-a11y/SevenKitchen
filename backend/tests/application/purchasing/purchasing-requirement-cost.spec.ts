@@ -134,3 +134,72 @@ describe('PurchasingService · 采购预估成本按当前原料价', () => {
     expect(withoutPrice).toBe(123.45);
   });
 });
+
+describe('PurchasingService · 补剂采购口径（车间生料基数 + 损耗余量 / 防校准双算）', () => {
+  it('新订单快照（RAW_INPUT）：未校准按车间用量×补剂损耗采购，已校准按车间用量×实耗系数采购', () => {
+    const service = buildService();
+    const detail = {
+      type: 'SUPPLEMENT',
+      supplementBasis: 'RAW_INPUT',
+      amount: 3.15, // 车间实际投料（1000g × 1.05 × 3g/kg）
+      netAmount: 3.15,
+      purchaseAmount: 3.213, // 3.15 × 1.02 备货余量
+    };
+
+    const uncalibrated = (service as any).resolveCalibratedPurchaseQuantity(
+      detail,
+      'SUPPLEMENT',
+      { inventoryTracked: true, consumptionFactor: 1, calibrationCount: 0 },
+      1.05,
+    );
+    expect(uncalibrated).toBeCloseTo(3.213, 4);
+
+    const calibratedDefaultFactor = (
+      service as any
+    ).resolveCalibratedPurchaseQuantity(
+      detail,
+      'SUPPLEMENT',
+      { inventoryTracked: true, consumptionFactor: 1, calibrationCount: 2 },
+      1.05,
+    );
+    expect(calibratedDefaultFactor).toBeCloseTo(3.15, 4);
+
+    const calibratedCustomFactor = (
+      service as any
+    ).resolveCalibratedPurchaseQuantity(
+      detail,
+      'SUPPLEMENT',
+      { inventoryTracked: true, consumptionFactor: 1.04, calibrationCount: 2 },
+      1.05,
+    );
+    expect(calibratedCustomFactor).toBeCloseTo(3.276, 3);
+  });
+
+  it('旧订单快照（无 RAW_INPUT 标记）：自动补乘配方生产损耗率，避免比车间少买', () => {
+    const service = buildService();
+    const legacyDetail = {
+      type: 'SUPPLEMENT',
+      amount: 3.06, // 旧口径：1000g × 3g/kg × 1.02（缺少 1.05 配方生产损耗率）
+      netAmount: 3.0, // 旧口径：1000g × 3g/kg
+      purchaseAmount: 3.06,
+    };
+
+    const uncalibrated = (service as any).resolveCalibratedPurchaseQuantity(
+      legacyDetail,
+      'SUPPLEMENT',
+      { inventoryTracked: true, consumptionFactor: 1, calibrationCount: 0 },
+      1.05,
+    );
+    // 3.06 × 1.05 = 3.213（与新口径完全一致）
+    expect(uncalibrated).toBeCloseTo(3.213, 4);
+
+    const calibrated = (service as any).resolveCalibratedPurchaseQuantity(
+      legacyDetail,
+      'SUPPLEMENT',
+      { inventoryTracked: true, consumptionFactor: 1.04, calibrationCount: 1 },
+      1.05,
+    );
+    // 3.0 × 1.05 × 1.04 = 3.276（与新口径完全一致）
+    expect(calibrated).toBeCloseTo(3.276, 3);
+  });
+});

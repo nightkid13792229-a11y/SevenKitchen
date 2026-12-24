@@ -68,11 +68,14 @@ describe('ProductionService - Phase 8.10', () => {
       findByOrderId: jest.fn(),
     };
 
-  const mockPrisma = {
+  const mockPrisma: any = {
     purchaseList: {
       findMany: jest
         .fn()
         .mockResolvedValue([{ id: 'pl-1', status: 'COMPLETED' }]),
+    },
+    productionBatch: {
+      findUnique: jest.fn(),
     },
   };
 
@@ -1422,6 +1425,68 @@ describe('ProductionService - Phase 8.10', () => {
           { userId: 'admin-1', role: 'ADMIN' },
         ),
       ).rejects.toThrow('No PURCHASING orders found');
+    });
+  });
+
+  describe('settleBatchAllocationsIfFullyDeducted', () => {
+    it('批次仍有未扣料锅次时不触发重结算', async () => {
+      mockProductionCostSettlementService.settleCompletedBatch.mockClear();
+      mockPrisma.productionBatch.findUnique.mockResolvedValueOnce({
+        id: 'batch-1',
+        status: ProductionBatchStatus.COMPLETED,
+        packagingUnits: [
+          {
+            id: 'u1',
+            status: PackagingUnitStatus.COMPLETED,
+            inventoryDeductedAt: new Date(),
+            ingredientsUsageSnapshot: { ing1: { actual_g: 100 } },
+          },
+          {
+            id: 'u2',
+            status: PackagingUnitStatus.COMPLETED,
+            inventoryDeductedAt: null,
+            ingredientsUsageSnapshot: { ing1: { actual_g: 200 } },
+          },
+        ],
+      });
+
+      const triggered = await service.settleBatchAllocationsIfFullyDeducted(
+        'batch-1',
+      );
+      expect(triggered).toBe(false);
+      expect(
+        mockProductionCostSettlementService.settleCompletedBatch,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('所有可扣料锅次都完成扣料后触发幂等结算以释放预占', async () => {
+      mockProductionCostSettlementService.settleCompletedBatch.mockClear();
+      mockPrisma.productionBatch.findUnique.mockResolvedValueOnce({
+        id: 'batch-1',
+        status: ProductionBatchStatus.COMPLETED,
+        packagingUnits: [
+          {
+            id: 'u1',
+            status: PackagingUnitStatus.COMPLETED,
+            inventoryDeductedAt: new Date(),
+            ingredientsUsageSnapshot: { ing1: { actual_g: 100 } },
+          },
+          {
+            id: 'u2',
+            status: PackagingUnitStatus.COMPLETED,
+            inventoryDeductedAt: new Date(),
+            ingredientsUsageSnapshot: { ing1: { actual_g: 200 } },
+          },
+        ],
+      });
+
+      const triggered = await service.settleBatchAllocationsIfFullyDeducted(
+        'batch-1',
+      );
+      expect(triggered).toBe(true);
+      expect(
+        mockProductionCostSettlementService.settleCompletedBatch,
+      ).toHaveBeenCalledWith('batch-1');
     });
   });
 });

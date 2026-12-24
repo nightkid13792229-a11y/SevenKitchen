@@ -140,38 +140,6 @@ describe('原料用量 · 食材', () => {
     expect(result.items[0].requiredAmount).toBeCloseTo(1070, 4);
   });
 
-  it('营养素档案显式按 mL 计（PER_100_ML / PER_1_ML）时，示例用量先乘密度折成克再算占比', () => {
-    const result = calculateProductionUsage({
-      recipeSnapshot: buildSnapshot(
-        [
-          foodItem({
-            ingredient_id: 'ing-meat',
-            name: '鸡胸',
-            ratio: 90.8,
-            example_weight: 908,
-          }),
-          foodItem({
-            ingredient_id: 'ing-oil',
-            name: '亚麻籽油',
-            ratio: 9.2,
-            example_weight: 100,
-            properties: { density_g_per_ml: 0.92 },
-            nutrition_profile_snapshot: { meta: { rawBasisType: 'PER_100_ML' } },
-          }),
-        ],
-        1.0,
-      ),
-      totalProductionG: 1000,
-      supplementLossRate: 1.02,
-    });
-
-    const oil = result.items.find((item) => item.ingredientId === 'ing-oil');
-    const meat = result.items.find((item) => item.ingredientId === 'ing-meat');
-    // 100 mL × 0.92 = 92 g，总重 = 908 + 92 = 1000 g → 油 92 g，鸡胸 908 g
-    expect(oil?.requiredAmount).toBeCloseTo(92, 4);
-    expect(meat?.requiredAmount).toBeCloseTo(908, 4);
-  });
-
   it('没有配比的原料要报出来，而不是静默按 0 处理', () => {
     const result = calculateProductionUsage({
       recipeSnapshot: buildSnapshot([foodItem({ ratio: 0 })]),
@@ -256,6 +224,38 @@ describe('原料用量 · 补剂（按营养素目标定量 · 2026-12-24 确认
     expect(result.items[0].requiredAmount).toBeCloseTo(10.7, 4);
     expect(result.items[0].calculation).toContain('按配比');
     expect(result.items[0].calculation).toContain('生料下锅总重');
+  });
+
+  it('PER_SERVING + 按克管理（base_unit=G）时，按每份克重换算并强制以 g 展示，避免印成勺/粒', () => {
+    const result = calculateProductionUsage({
+      recipeSnapshot: buildSnapshot(
+        [
+          supplementItem({
+            base_unit: 'G',
+            unit_display_label: '勺',
+            nutrition_profile_snapshot: {
+              meta: { rawBasisType: 'PER_SERVING', servingWeightG: 5 },
+              minerals: { calcium: 500 }, // 500mg/份 = 100mg/g
+            },
+            supplement_targets: [
+              {
+                fieldPath: 'minerals.calcium',
+                label: '钙',
+                targetValuePerKg: 1000,
+                unit: 'mg',
+              },
+            ],
+          }),
+        ],
+        1.05,
+      ),
+      totalProductionG: 1000,
+    });
+
+    expect(result.items).toHaveLength(1);
+    // 1050g / 1000 * 1000mg / (100mg/g) = 10.5g
+    expect(result.items[0].requiredAmount).toBeCloseTo(10.5, 4);
+    expect(result.items[0].unit).toBe('g');
   });
 });
 

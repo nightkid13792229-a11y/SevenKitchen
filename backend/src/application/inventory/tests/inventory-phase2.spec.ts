@@ -1145,5 +1145,141 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       expect(res.consumedAllocationCount).toBe(0);
       expect(updateManyCalls).toHaveLength(0);
     });
+
+    it('批次仍有未完成账面扣料的锅次（且开关开启）时，暂不释放预占并标记 deferred', async () => {
+      const updateManyCalls: any[] = [];
+      const prisma: any = {
+        $transaction: jest.fn(async (cb: any) =>
+          cb({
+            globalConfig: {
+              findFirst: jest.fn(async () => ({
+                autoDeductInventoryOnProduction: true,
+              })),
+            },
+            packagingUnit: {
+              findMany: jest.fn(async () => [
+                {
+                  id: 'unit-failed',
+                  status: 'COMPLETED',
+                  ingredientsUsageSnapshot: { ing1: { actual_g: 100 } },
+                },
+              ]),
+            },
+            inventoryAllocation: {
+              findMany: jest.fn(async () => [
+                {
+                  id: 'alloc-1',
+                  sourceOrderIds: ['order-A'],
+                  lines: [{ quantityG: 500 }],
+                },
+              ]),
+              updateMany: jest.fn(async (args: any) => {
+                updateManyCalls.push(args);
+                return { count: 1 };
+              }),
+            },
+          }),
+        ),
+      };
+
+      const service = new InventoryService({} as any, {} as any, prisma);
+      const res = await service.consumeAllocationsForOrderIds(
+        ['order-A'],
+        'batch-1',
+      );
+
+      expect(res.consumedAllocationCount).toBe(0);
+      expect(res.deferredDueToUndeductedUnits).toBe(true);
+      expect(res.undeductedUnitCount).toBe(1);
+      expect(updateManyCalls).toHaveLength(0);
+    });
+
+    it('完工自动扣料开关关闭时，不阻塞释放预占单', async () => {
+      const updateManyCalls: any[] = [];
+      const prisma: any = {
+        $transaction: jest.fn(async (cb: any) =>
+          cb({
+            globalConfig: {
+              findFirst: jest.fn(async () => ({
+                autoDeductInventoryOnProduction: false,
+              })),
+            },
+            packagingUnit: {
+              findMany: jest.fn(async () => [
+                {
+                  id: 'unit-off',
+                  status: 'COMPLETED',
+                  ingredientsUsageSnapshot: { ing1: { actual_g: 100 } },
+                },
+              ]),
+            },
+            inventoryAllocation: {
+              findMany: jest.fn(async () => [
+                {
+                  id: 'alloc-1',
+                  sourceOrderIds: ['order-A'],
+                  lines: [{ quantityG: 500 }],
+                },
+              ]),
+              updateMany: jest.fn(async (args: any) => {
+                updateManyCalls.push(args);
+                return { count: 1 };
+              }),
+            },
+          }),
+        ),
+      };
+
+      const service = new InventoryService({} as any, {} as any, prisma);
+      const res = await service.consumeAllocationsForOrderIds(
+        ['order-A'],
+        'batch-1',
+      );
+
+      expect(res.consumedAllocationCount).toBe(1);
+      expect(res.deferredDueToUndeductedUnits).toBeUndefined();
+      expect(updateManyCalls).toHaveLength(1);
+    });
+
+    it('全部锅次补扣完成后，再次调用可正常释放此前暂缓的预占单', async () => {
+      const updateManyCalls: any[] = [];
+      const prisma: any = {
+        $transaction: jest.fn(async (cb: any) =>
+          cb({
+            globalConfig: {
+              findFirst: jest.fn(async () => ({
+                autoDeductInventoryOnProduction: true,
+              })),
+            },
+            packagingUnit: {
+              findMany: jest.fn(async () => []),
+            },
+            inventoryAllocation: {
+              findMany: jest.fn(async () => [
+                {
+                  id: 'alloc-1',
+                  sourceOrderIds: ['order-A'],
+                  lines: [{ quantityG: 500 }],
+                },
+              ]),
+              updateMany: jest.fn(async (args: any) => {
+                updateManyCalls.push(args);
+                return { count: 1 };
+              }),
+            },
+          }),
+        ),
+      };
+
+      const service = new InventoryService({} as any, {} as any, prisma);
+      const res = await service.consumeAllocationsForOrderIds(
+        ['order-A'],
+        'batch-1',
+      );
+
+      expect(res.consumedAllocationCount).toBe(1);
+      expect(res.totalConsumedQuantityG).toBe(500);
+      expect(updateManyCalls).toHaveLength(1);
+    });
   });
 });

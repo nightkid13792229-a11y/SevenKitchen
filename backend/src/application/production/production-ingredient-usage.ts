@@ -20,7 +20,7 @@
  * （2026-10-28：克数合计 311g、配比按 385.2g 算），车间就会少投料 20%。
  * 克数不随分母变化，所以有克数就一定能算对。
  *
- * 补剂损耗率只用于采购备货与成本计价，绝不进入车间制作单与打印单实际投料量。
+ * 补剂损耗率只用于采购备货余量，绝不进入车间制作单、打印单与报价成本。
  */
 
 import type { SupplementTarget } from '../../domain/ingredient/types';
@@ -59,8 +59,8 @@ export interface CalculateProductionUsageParams {
   recipeSnapshot: any;
   /** 这一锅的净产出（g） */
   totalProductionG: number;
-  /** 全局补剂损耗率（后台可调），补剂自己没设时才用 */
-  supplementLossRate: number;
+  /** @deprecated 车间补剂不再乘补剂损耗率，保留可选参数以兼容旧调用方 */
+  supplementLossRate?: number;
 }
 
 export function calculateProductionUsage(
@@ -87,8 +87,8 @@ export function calculateProductionUsage(
   const foodWeightTotalG = recipeItems.reduce((sum, item) => {
     const rawType = String(item?.ingredient_type || 'FOOD').toUpperCase();
     if (rawType === 'SUPPLEMENT' || rawType === 'PACKAGING') return sum;
-    const weight = resolveFoodExampleWeightG(item);
-    return weight !== null ? sum + weight : sum;
+    const weight = Number(item?.example_weight ?? item?.exampleWeight);
+    return Number.isFinite(weight) && weight > 0 ? sum + weight : sum;
   }, 0);
 
   for (const item of recipeItems) {
@@ -128,7 +128,7 @@ export function calculateProductionUsage(
       continue;
     }
 
-    const exampleWeightG = resolveFoodExampleWeightG(item) ?? Number.NaN;
+    const exampleWeightG = Number(item?.example_weight ?? item?.exampleWeight);
     const derivedRatio =
       type === 'FOOD' &&
       foodWeightTotalG > 0 &&
@@ -178,26 +178,6 @@ export function calculateProductionUsage(
   return { foodInputWeightG, lossRate, items, skipped };
 }
 
-function resolveFoodExampleWeightG(item: any): number | null {
-  const rawWeight = Number(item?.example_weight ?? item?.exampleWeight);
-  if (!Number.isFinite(rawWeight) || rawWeight <= 0) {
-    return null;
-  }
-  const rawBasisType = String(
-    item?.nutrition_profile_snapshot?.meta?.rawBasisType ?? '',
-  ).toUpperCase();
-  if (rawBasisType === 'PER_1_ML' || rawBasisType === 'PER_100_ML') {
-    const density = positive(
-      item?.properties?.density_g_per_ml ??
-        item?.nutrition_profile_snapshot?.meta?.densityGPerMl,
-    );
-    if (density) {
-      return rawWeight * density;
-    }
-  }
-  return rawWeight;
-}
-
 function resolveSupplementUsage(params: {
   item: any;
   name: string;
@@ -220,7 +200,13 @@ function resolveSupplementUsage(params: {
       });
       const requiredAmount = round4(dose.amount);
       if (requiredAmount > 0) {
-        const unit = resolveSupplementUnit(item);
+        const isPerServingByGram =
+          dose.limitingTarget.doseUnit === 'g' &&
+          String(
+            item?.nutrition_profile_snapshot?.meta?.rawBasisType ?? '',
+          ).toUpperCase() === 'PER_SERVING' &&
+          String(item?.base_unit ?? item?.baseUnit ?? '').toUpperCase() === 'G';
+        const unit = isPerServingByGram ? 'g' : resolveSupplementUnit(item);
         return {
           ingredientId,
           name,

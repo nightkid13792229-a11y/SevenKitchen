@@ -292,9 +292,10 @@ describe('PricingService supplement nutrition resolver integration', () => {
     expect(supplementDetail).toEqual(
       expect.objectContaining({
         recipeItemId: 'recipe-item-supp-psyllium',
-        amount: 11,
+        amount: 10,
         netAmount: 10,
         purchaseAmount: 11,
+        supplementBasis: 'RAW_INPUT',
         unit: 'g',
         displayUnit: 'g',
         supplementTargets: [],
@@ -521,5 +522,219 @@ describe('PricingService supplement nutrition resolver integration', () => {
     expect(supplementDetail?.amount).toBeCloseTo(3, 6);
     expect(supplementDetail?.displayUnit).toBe('粒');
     expect(supplementDetail?.calculation).toContain('DHA');
+  });
+
+  it('prices supplement cost on raw input weight and reserves supplement loss in purchaseAmount (2026-12-24)', async () => {
+    const foodIngredient = new Ingredient(
+      'food-1',
+      '鸡胸肉',
+      IngredientType.FOOD,
+      IngredientProcurementStrategy.DAILY_PURCHASE,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      BaseUnit.G,
+      '克',
+      'kg',
+      1000,
+      20,
+      20,
+      null,
+      null,
+      null,
+      null,
+      null,
+      { edible_yield_rate: 1 },
+      null,
+    );
+
+    const calciumIngredient = new Ingredient(
+      'supp-ca',
+      '碳酸钙粉',
+      IngredientType.SUPPLEMENT,
+      IngredientProcurementStrategy.SAFETY_STOCK,
+      true,
+      true,
+      'NOW',
+      '340g/瓶',
+      '京东',
+      null,
+      BaseUnit.G,
+      'g',
+      '瓶',
+      100,
+      10, // 0.1 元/g
+      10,
+      null,
+      null,
+      null,
+      null,
+      null,
+      {
+        category_type: 'MINERAL',
+        add_timing: 'AFTER_COOKING',
+        production_loss_rate: 1.02,
+      },
+      {
+        meta: { rawBasisType: 'PER_1_G' },
+        macros: {},
+        minerals: { calcium: 400 },
+        vitamins: {},
+        fattyAcids: {},
+        aminoAcids: {},
+        customItems: [],
+      } as any,
+    );
+
+    const result = await service.calculateOrderPrice({
+      dog: { mealsPerDay: 2 },
+      recipe: {
+        id: 'recipe-1',
+        productionLossRate: 1.05,
+        batchLaborHours: 0,
+        items: [
+          {
+            id: 'recipe-item-food-1',
+            ingredientId: foodIngredient.id,
+            ingredient: foodIngredient,
+            ratioPercent: 100,
+          },
+          {
+            id: 'recipe-item-supp-ca',
+            ingredientId: calciumIngredient.id,
+            ingredient: calciumIngredient,
+            supplementTargets: [
+              {
+                fieldPath: 'minerals.calcium',
+                label: '钙',
+                targetValuePerKg: 1200, // 3 g/kg
+                unit: 'mg',
+              },
+            ],
+          },
+        ],
+      },
+      dailyG: 1000,
+      days: 1,
+      globalConfig: { ...baseGlobalConfig, supplementLossRate: 1.02 },
+      singlePackSpecG: 500,
+    });
+
+    const supplementDetail = result.ingredientDetails?.find(
+      (item) => item.type === 'SUPPLEMENT',
+    );
+    // 生料下锅总重 = 1000g × 1.05 = 1050g → 车间投料 = 1.05 × 3 = 3.15g
+    // 采购备货（含 1.02 补剂损耗余量） = 3.15 × 1.02 = 3.213g
+    // 报价补剂成本 = 3.15 × 0.1 = 0.315 元
+    expect(supplementDetail?.amount).toBeCloseTo(3.15, 6);
+    expect(supplementDetail?.netAmount).toBeCloseTo(3.15, 6);
+    expect(supplementDetail?.purchaseAmount).toBeCloseTo(3.213, 6);
+    expect(supplementDetail?.supplementBasis).toBe('RAW_INPUT');
+    expect(supplementDetail?.cost).toBeCloseTo(0.315, 6);
+  });
+
+  it('displays unit as g when PER_SERVING supplement is tracked in grams', async () => {
+    const foodIngredient = new Ingredient(
+      'food-1',
+      '鸡胸肉',
+      IngredientType.FOOD,
+      IngredientProcurementStrategy.DAILY_PURCHASE,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      BaseUnit.G,
+      '克',
+      'kg',
+      1000,
+      20,
+      20,
+      null,
+      null,
+      null,
+      null,
+      null,
+      { edible_yield_rate: 1 },
+      null,
+    );
+    const scoopPowder = new Ingredient(
+      'supp-scoop',
+      '按勺标示的钙粉',
+      IngredientType.SUPPLEMENT,
+      IngredientProcurementStrategy.SAFETY_STOCK,
+      true,
+      true,
+      'NOW',
+      '200g/罐',
+      '京东',
+      null,
+      BaseUnit.G,
+      '勺',
+      '罐',
+      200,
+      40,
+      40,
+      null,
+      null,
+      null,
+      null,
+      null,
+      { category_type: 'MINERAL', production_loss_rate: 1.02 },
+      {
+        meta: { rawBasisType: 'PER_SERVING', servingWeightG: 5 },
+        macros: {},
+        minerals: { calcium: 500 }, // 100 mg/g
+        vitamins: {},
+        fattyAcids: {},
+        aminoAcids: {},
+        customItems: [],
+      } as any,
+    );
+
+    const result = await service.calculateOrderPrice({
+      dog: { mealsPerDay: 2 },
+      recipe: {
+        id: 'recipe-1',
+        productionLossRate: 1.05,
+        batchLaborHours: 0,
+        items: [
+          {
+            id: 'recipe-item-food-1',
+            ingredientId: foodIngredient.id,
+            ingredient: foodIngredient,
+            ratioPercent: 100,
+          },
+          {
+            id: 'recipe-item-supp-scoop',
+            ingredientId: scoopPowder.id,
+            ingredient: scoopPowder,
+            supplementTargets: [
+              {
+                fieldPath: 'minerals.calcium',
+                label: '钙',
+                targetValuePerKg: 1000,
+                unit: 'mg',
+              },
+            ],
+          },
+        ],
+      },
+      dailyG: 1000,
+      days: 1,
+      globalConfig: baseGlobalConfig,
+      singlePackSpecG: 500,
+    });
+
+    const supplementDetail = result.ingredientDetails?.find(
+      (item) => item.type === 'SUPPLEMENT',
+    );
+    expect(supplementDetail?.amount).toBeCloseTo(10.5, 6);
+    expect(supplementDetail?.unit).toBe('g');
+    expect(supplementDetail?.displayUnit).toBe('g');
   });
 });

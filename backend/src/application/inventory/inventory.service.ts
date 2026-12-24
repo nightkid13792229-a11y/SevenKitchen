@@ -307,6 +307,9 @@ export interface ConsumeInventoryAllocationResult {
   ledgerEntryCount: number;
   totalConsumedQuantityG: number;
   totalInventoryCost: number;
+  /** 本次因仍有未完成账面扣料的锅次而暂缓释放预占 */
+  deferredDueToUndeductedUnits?: boolean;
+  undeductedUnitCount?: number;
 }
 
 export interface RecordProductionSurplusLineDto {
@@ -934,16 +937,39 @@ export class InventoryService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      // 防提前释放预占：如果本批次仍有未完成账面扣料的锅次（例如自动扣料失败或开关被关闭），
-      // 保留库存预占单，避免同一笔现存库存次日被采购单重复抵扣造成断料。
-      if (_batchId && typeof tx?.packagingUnit?.findMany === 'function') {
-        const undeductedUnits = await tx.packagingUnit.findMany({
+      // 防提前释放预占：仅在「完工自动扣减原料库存」开关开启时生效。
+      // 若本批次仍有未完成账面扣料的锅次（排除无用量快照且已完工、无法补扣的空锅），
+      // 保留库存预占单，待补扣成功后由批次结算回收预占，避免同一笔库存被重复抵扣。
+      let autoDeductEnabled = true;
+      if (typeof tx?.globalConfig?.findFirst === 'function') {
+        const cfg = await tx.globalConfig.findFirst({
+          select: { autoDeductInventoryOnProduction: true },
+        });
+        if (cfg && cfg.autoDeductInventoryOnProduction === false) {
+          autoDeductEnabled = false;
+        }
+      }
+
+      if (
+        autoDeductEnabled &&
+        _batchId &&
+        typeof tx?.packagingUnit?.findMany === 'function'
+      ) {
+        const rawUndeductedUnits = await tx.packagingUnit.findMany({
           where: {
             productionBatchId: _batchId,
             inventoryDeductedAt: null,
           },
-          select: { id: true },
+          select: {
+            id: true,
+            status: true,
+            ingredientsUsageSnapshot: true,
+          },
         });
+        const undeductedUnits = rawUndeductedUnits.filter(
+          (u: any) =>
+            u?.status !== 'COMPLETED' || u?.ingredientsUsageSnapshot !== null,
+        );
         if (undeductedUnits.length > 0) {
           this.logger.warn(
             `[consumeAllocationsForOrderIds] 批次 ${_batchId} 仍有 ${undeductedUnits.length} 锅未完成原料账面扣减，暂不释放库存预占单`,
@@ -953,6 +979,8 @@ export class InventoryService {
             ledgerEntryCount: 0,
             totalConsumedQuantityG: 0,
             totalInventoryCost: 0,
+            deferredDueToUndeductedUnits: true,
+            undeductedUnitCount: undeductedUnits.length,
           };
         }
       }

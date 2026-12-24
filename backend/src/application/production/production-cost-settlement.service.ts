@@ -137,6 +137,10 @@ export class ProductionCostSettlementService {
       ledgerEntryCount: inventoryResult.ledgerEntryCount,
       totalConsumedQuantityG: inventoryResult.totalConsumedQuantityG,
       totalInventoryCost: inventoryResult.totalInventoryCost,
+      deferredDueToUndeductedUnits: Boolean(
+        inventoryResult.deferredDueToUndeductedUnits,
+      ),
+      undeductedUnitCount: inventoryResult.undeductedUnitCount ?? 0,
     };
     const snapshot: Prisma.InputJsonObject = {
       batchId,
@@ -204,7 +208,7 @@ export class ProductionCostSettlementService {
         shortageG,
         actualCost: totalActualCost,
         costSettlementSnapshot: snapshot,
-        completedAt: new Date(),
+        completedAt: batch.completedAt ?? new Date(),
       },
     });
 

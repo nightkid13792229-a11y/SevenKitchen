@@ -1356,6 +1356,55 @@ export class ProductionService {
   }
 
   /**
+   * 补扣成功后调用：如果该已完工批次内所有可扣料锅次均已完成账面扣减，
+   * 重新跑一次幂等批次结算，回收此前暂缓释放的库存预占单并更新结算快照。
+   */
+  async settleBatchAllocationsIfFullyDeducted(
+    batchId: string,
+  ): Promise<boolean> {
+    if (!batchId || !this.productionCostSettlementService) {
+      return false;
+    }
+
+    const batch = await this.prisma.productionBatch.findUnique({
+      where: { id: batchId },
+      select: {
+        id: true,
+        status: true,
+        packagingUnits: {
+          select: {
+            id: true,
+            status: true,
+            inventoryDeductedAt: true,
+            ingredientsUsageSnapshot: true,
+          },
+        },
+      },
+    });
+    if (!batch || batch.status !== ProductionBatchStatus.COMPLETED) {
+      return false;
+    }
+
+    const units = batch.packagingUnits || [];
+    if (units.length === 0) {
+      return false;
+    }
+
+    const hasUndeducted = units.some(
+      (u) =>
+        !u.inventoryDeductedAt &&
+        (u.status !== PackagingUnitStatus.COMPLETED ||
+          u.ingredientsUsageSnapshot !== null),
+    );
+    if (hasUndeducted) {
+      return false;
+    }
+
+    await this.productionCostSettlementService.settleCompletedBatch(batchId);
+    return true;
+  }
+
+  /**
    * Delete production batch
    * Only allows deletion of IN_PRODUCTION status batches
    * Reverts order status to PURCHASING

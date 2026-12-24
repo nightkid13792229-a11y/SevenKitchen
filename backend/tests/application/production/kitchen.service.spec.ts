@@ -1033,4 +1033,51 @@ describe('StaffProductionService', () => {
       '只有已完工的锅可以补扣原料',
     );
   });
+
+  it('triggers batch allocation release reconciliation after retry deduction succeeds', async () => {
+    const unit = new PackagingUnit(
+      'unit-completed',
+      'batch-retry-1',
+      { id: 'recipe-1', name: 'x', version: 1, items: [] } as any,
+      1000,
+      ['item-1'],
+      new Date(),
+      PackagingUnitStatus.COMPLETED,
+    );
+    unit.ingredientsUsageSnapshot = {
+      'ing-1': { required_g: 500, actual_g: 500, consumption_factor: 1 },
+    };
+
+    const productionRepository = {
+      findPackagingUnitById: jest.fn().mockResolvedValue(unit),
+      updatePackagingUnit: jest.fn().mockImplementation(async (u) => u),
+    };
+    const inventoryService = {
+      deductFromKitchenTask: jest.fn().mockResolvedValue(undefined),
+    };
+    const globalConfigService = {
+      getGlobalConfig: jest.fn().mockResolvedValue({
+        autoDeductInventoryOnProduction: true,
+        supplementLossRate: 1.02,
+      }),
+    };
+    const settleBatchAllocationsIfFullyDeducted = jest
+      .fn()
+      .mockResolvedValue(true);
+
+    const service = await buildService({
+      productionRepository,
+      inventoryService,
+      globalConfigService,
+      productionService: { settleBatchAllocationsIfFullyDeducted },
+    } as any);
+
+    const result = await service.retryInventoryDeduction('unit-completed');
+
+    expect(result.deduction).toEqual({ status: 'DEDUCTED' });
+    expect(result.unit.inventoryDeductedAt).toBeInstanceOf(Date);
+    expect(settleBatchAllocationsIfFullyDeducted).toHaveBeenCalledWith(
+      'batch-retry-1',
+    );
+  });
 });

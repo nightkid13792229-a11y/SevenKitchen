@@ -154,8 +154,8 @@ export class StaffProductionService {
    * 按配方算出这一锅的原料应投量。
    *
    * 口径与车间界面一致（详见 production-ingredient-usage.ts）：
-   *   食材/包材 = 净产出 × 损耗率 × 配比%
-   *   补剂     = 按营养素目标定量（与成本核算同一个函数）
+   *   食材/包材 = 生料下锅总重（净产出 × 配方损耗率）× 配比%
+   *   补剂     = 以本锅生料下锅总重为基数按营养素目标定量（不含补剂损耗率）
    *
    * 为什么不问车间要实际用量：车间端界面本来就不收集逐样实际重量
    * （只报"正常/超出/短缺"），所以这里按配方理论用量落账；
@@ -173,11 +173,9 @@ export class StaffProductionService {
       return null;
     }
 
-    const config = await this.globalConfigService.getGlobalConfig();
     const usage = calculateProductionUsage({
       recipeSnapshot,
       totalProductionG: unit.totalProductionG,
-      supplementLossRate: config.supplementLossRate,
     });
 
     const ingredientIds = usage.items.map((item) => item.ingredientId);
@@ -403,7 +401,6 @@ export class StaffProductionService {
       );
 
     // Convert to DTOs with order information
-    const globalConfig = await this.globalConfigService.getGlobalConfig();
     const allIngredientIds = Array.from(
       new Set(
         paginatedUnits.flatMap((unit: PackagingUnit) => {
@@ -465,7 +462,6 @@ export class StaffProductionService {
         const plannedUsage = calculateProductionUsage({
           recipeSnapshot: productionRecipeSnapshot,
           totalProductionG: unit.totalProductionG,
-          supplementLossRate: globalConfig.supplementLossRate,
         });
         const plannedUsageItems = attachRawPrepHints(
           plannedUsage.items,
@@ -1424,8 +1420,23 @@ export class StaffProductionService {
     const refreshed =
       (await this.productionRepository.findPackagingUnitById(unitId)) ?? unit;
     if (deduction.status === 'DEDUCTED') {
-      refreshed.inventoryDeductedAt = new Date();
+      refreshed.inventoryDeductedAt = refreshed.inventoryDeductedAt ?? new Date();
       refreshed.inventoryDeductionError = null;
+      if (
+        refreshed.productionBatchId &&
+        typeof (this.productionService as any)
+          ?.settleBatchAllocationsIfFullyDeducted === 'function'
+      ) {
+        try {
+          await this.productionService.settleBatchAllocationsIfFullyDeducted(
+            refreshed.productionBatchId,
+          );
+        } catch (error) {
+          this.logger.warn(
+            `[KitchenService] 锅 ${unitId} 补扣后尝试回收批次 ${refreshed.productionBatchId} 库存预占失败：${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
     } else if (deduction.status === 'FAILED') {
       refreshed.inventoryDeductionError = deduction.message ?? null;
     }

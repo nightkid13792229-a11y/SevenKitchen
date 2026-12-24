@@ -1348,6 +1348,32 @@ export class AdminController {
       // Attempt deduction (idempotent - will skip if already exists)
       await this.inventoryService.deductFromKitchenTask(packagingUnitId);
 
+      // 标记本锅已完成账面扣料，并在整批全部扣完时回收此前暂缓释放的库存预占单
+      const existingUnit = await this.prisma.packagingUnit.findUnique({
+        where: { id: packagingUnitId },
+        select: { productionBatchId: true, inventoryDeductedAt: true },
+      });
+      if (existingUnit) {
+        if (!existingUnit.inventoryDeductedAt) {
+          await this.prisma.packagingUnit.update({
+            where: { id: packagingUnitId },
+            data: {
+              inventoryDeductedAt: new Date(),
+              inventoryDeductionError: null,
+            },
+          });
+        }
+        if (existingUnit.productionBatchId) {
+          try {
+            await this.productionService.settleBatchAllocationsIfFullyDeducted(
+              existingUnit.productionBatchId,
+            );
+          } catch {
+            // 不阻断补扣接口返回，由日志与结算快照留痕
+          }
+        }
+      }
+
       // Get entries after deduction
       const entriesAfter =
         await this.inventoryService.getEntriesByPackagingUnit(packagingUnitId);

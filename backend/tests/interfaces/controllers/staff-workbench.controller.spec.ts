@@ -50,6 +50,7 @@ describe('StaffWorkbenchController summary', () => {
       supplementOrders: 4,
       reimbursement: 1,
       inventory: 6,
+      ingredientProposals: 0,
     });
     expect(response.data.pendingTasks).toBe(26);
   });

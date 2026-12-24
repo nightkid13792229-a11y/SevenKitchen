@@ -705,6 +705,53 @@ export class AdminController {
     const auditedIngredientIds = new Set(
       auditRows.map((row) => row.ingredientId),
     );
+    const pendingProposalCountMap = new Map<string, number>();
+    if (
+      ingredientIds.length > 0 &&
+      typeof (this.prisma as any).ingredientProposal?.findMany === 'function'
+    ) {
+      const proposalRows: Array<{
+        action: string;
+        status: string;
+        targetIngredientId: string | null;
+        resultIngredientId: string | null;
+      }> = await (this.prisma as any).ingredientProposal.findMany({
+        where: {
+          OR: [
+            {
+              targetIngredientId: { in: ingredientIds },
+              status: 'PENDING_REVIEW',
+            },
+            {
+              resultIngredientId: { in: ingredientIds },
+              action: 'CREATE',
+              status: 'APPROVED',
+            },
+          ],
+        },
+        select: {
+          action: true,
+          status: true,
+          targetIngredientId: true,
+          resultIngredientId: true,
+        },
+      });
+      for (const row of proposalRows) {
+        if (row.status === 'PENDING_REVIEW' && row.targetIngredientId) {
+          pendingProposalCountMap.set(
+            row.targetIngredientId,
+            (pendingProposalCountMap.get(row.targetIngredientId) ?? 0) + 1,
+          );
+        }
+        if (
+          row.action === 'CREATE' &&
+          row.status === 'APPROVED' &&
+          row.resultIngredientId
+        ) {
+          auditedIngredientIds.add(row.resultIngredientId);
+        }
+      }
+    }
 
     const createdAtMap = new Map(
       prismaIngredients.map((p) => [p.id, p.createdAt.toISOString()]),
@@ -780,6 +827,7 @@ export class AdminController {
       hasActiveProcurementSku:
         (activeProcurementSkuCountMap.get(ing.id) || 0) > 0,
       hasCreationAudit: auditedIngredientIds.has(ing.id),
+      pendingProposalCount: pendingProposalCountMap.get(ing.id) || 0,
       weightG: ing.weightG,
       maxCapacityG: ing.maxCapacityG,
       safetyStock: ing.safetyStock,

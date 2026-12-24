@@ -6912,3 +6912,61 @@ model InquiryAssistantWorkerHeartbeat {
 
   @@map("inquiry_assistant_worker_heartbeat")
 }
+
+/// 统一原料提案动作（2026-12-25 方式 B 重构）
+enum IngredientProposalAction {
+  CREATE
+  UPDATE
+}
+
+/// 统一原料提案状态
+enum IngredientProposalStatus {
+  DRAFT
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  DISCARDED
+}
+
+/// 统一原料提案来源
+enum IngredientProposalSource {
+  EXTERNAL_AGENT
+  WEB_ADMIN
+  HEALTH_AUDIT
+}
+
+/// 统一原料待审核提案表（食材 / 补剂 / 包材 × 新增 / 修改）
+model IngredientProposal {
+  id                 String                   @id @default(uuid()) @map("id")
+  action             IngredientProposalAction @map("action")
+  ingredientType     IngredientType           @map("ingredient_type")
+  targetIngredientId String?                  @map("target_ingredient_id")
+  title              String                   @map("title") @db.VarChar(200)
+  status             IngredientProposalStatus @default(DRAFT) @map("status")
+  source             IngredientProposalSource @default(WEB_ADMIN) @map("source")
+  batchKey           String?                  @map("batch_key") @db.VarChar(100)
+  batchTitle         String?                  @map("batch_title") @db.VarChar(200)
+  schemaVersion      Int                      @default(1) @map("schema_version")
+  payload            Json                     @map("payload")
+  rationale          String?                  @map("rationale")
+  evidence           Json?                    @map("evidence")
+  baseSnapshot       Json?                    @map("base_snapshot")
+  baseUpdatedAt      DateTime?                @map("base_updated_at")
+  reviewNote         String?                  @map("review_note")
+  resultIngredientId String?                  @map("result_ingredient_id")
+  resultSummary      Json?                    @map("result_summary")
+  createdBy          String                   @map("created_by")
+  submittedBy        String?                  @map("submitted_by")
+  submittedAt        DateTime?                @map("submitted_at")
+  reviewedBy         String?                  @map("reviewed_by")
+  reviewedAt         DateTime?                @map("reviewed_at")
+  createdAt          DateTime                 @default(now()) @map("created_at")
+  updatedAt          DateTime                 @updatedAt @map("updated_at")
+
+  @@index([status, createdAt])
+  @@index([ingredientType, status])
+  @@index([targetIngredientId, status])
+  @@index([batchKey, status])
+  @@index([createdBy, status])
+  @@map("ingredient_proposal")
+}

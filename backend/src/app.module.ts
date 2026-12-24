@@ -130,6 +130,10 @@ import { IngredientHealthAuditService } from './application/ingredient/ingredien
 import { IngredientFullProfileService } from './application/ingredient/ingredient-full-profile.service';
 import { IngredientWorkbenchReadController } from './interfaces/controllers/ingredient-workbench-read.controller';
 import { IngredientToolsController } from './interfaces/controllers/ingredient-tools.controller';
+import { IngredientProposalController } from './interfaces/controllers/ingredient-proposal.controller';
+import { IngredientProposalService } from './application/ingredient-proposal/ingredient-proposal.service';
+import { IngredientProposalPreviewService } from './application/ingredient-proposal/ingredient-proposal-preview.service';
+import { IngredientProposalVerificationService } from './application/ingredient-proposal/ingredient-proposal-verification.service';
 import { IngredientPricingService } from './application/ingredient/ingredient-pricing.service';
 import { IngredientPriceAnchorService } from './application/ingredient/ingredient-price-anchor.service';
 import { OrderProcurementDisclosureService } from './application/order/order-procurement-disclosure.service';
@@ -495,6 +499,7 @@ validatePrismaConfig();
      */
     IngredientWorkbenchReadController,
     IngredientToolsController,
+    IngredientProposalController,
     AdminController,
     AdminFinanceController,
     ShippingController,
@@ -680,6 +685,9 @@ validatePrismaConfig();
     IngredientService,
     IngredientHealthAuditService,
     IngredientFullProfileService,
+    IngredientProposalService,
+    IngredientProposalPreviewService,
+    IngredientProposalVerificationService,
     IngredientPricingService,
     IngredientPriceAnchorService,
     OrderProcurementDisclosureService,

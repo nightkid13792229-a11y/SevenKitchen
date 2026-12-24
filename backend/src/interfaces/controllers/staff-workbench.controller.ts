@@ -29,6 +29,7 @@ interface StaffWorkbenchSummary {
     supplementOrders: number;
     reimbursement: number;
     inventory: number;
+    ingredientProposals: number;
   };
 }
 
@@ -143,6 +144,19 @@ export class StaffWorkbenchController {
         },
       })) ?? 0;
 
+    const ingredientProposalsPending =
+      (await (this.prisma as any).ingredientProposal?.count?.({
+        where:
+          role === 'ADMIN'
+            ? { status: 'PENDING_REVIEW' }
+            : {
+                OR: [
+                  { status: 'PENDING_REVIEW' },
+                  { createdBy: userId, status: 'REJECTED' },
+                ],
+              },
+      })) ?? 0;
+
     const ordersPending =
       orderPending +
       (role === 'ADMIN' ? refundPending + supplementAftersalePending : 0);
@@ -153,6 +167,7 @@ export class StaffWorkbenchController {
       supplementOrders: supplementPending,
       reimbursement: reimbursementPending,
       inventory: inventoryPending,
+      ingredientProposals: ingredientProposalsPending,
     };
 
     return ApiResponseDto.success({

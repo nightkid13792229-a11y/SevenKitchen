@@ -36,6 +36,7 @@ describe('IngredientService.deleteIngredient', () => {
   const ingredientPriceChangeCount = jest.fn();
   const supplementOrderItemCount = jest.fn();
   const orderShipmentPackageCount = jest.fn();
+  const ingredientProposalCount = jest.fn();
   const globalConfigFindFirst = jest.fn();
 
   const mappingFindMany = jest.fn();
@@ -59,6 +60,7 @@ describe('IngredientService.deleteIngredient', () => {
     ingredientPriceChange: { count: ingredientPriceChangeCount },
     supplementOrderItem: { count: supplementOrderItemCount },
     orderShipmentPackage: { count: orderShipmentPackageCount },
+    ingredientProposal: { count: ingredientProposalCount },
     globalConfig: { findFirst: globalConfigFindFirst },
     nutritionFoodMapping: {
       findMany: mappingFindMany,
@@ -93,6 +95,7 @@ describe('IngredientService.deleteIngredient', () => {
     ingredientPriceChangeCount.mockResolvedValue(0);
     supplementOrderItemCount.mockResolvedValue(0);
     orderShipmentPackageCount.mockResolvedValue(0);
+    ingredientProposalCount.mockResolvedValue(0);
     globalConfigFindFirst.mockResolvedValue(null);
     mappingFindMany.mockResolvedValue([]);
     mappingDeleteMany.mockResolvedValue({ count: 0 });
@@ -265,6 +268,21 @@ describe('IngredientService.deleteIngredient', () => {
     await expect(service.deleteIngredient(ingredientId)).rejects.toThrow(
       /全局包材配置.*全局默认鲜食产品标签.*鲜食真空袋档位.*鲜食自封袋.*外箱冷链配套.*补剂铝箔分装袋.*补剂标签.*补剂干燥剂/,
     );
+    expect(deleteIngredient).not.toHaveBeenCalled();
+  });
+
+  it('存在活跃 DRAFT/PENDING_REVIEW 原料提案时拒绝删除', async () => {
+    ingredientProposalCount.mockResolvedValue(2);
+
+    await expect(service.deleteIngredient(ingredientId)).rejects.toThrow(
+      /2 条待处理原料提案/,
+    );
+    expect(ingredientProposalCount).toHaveBeenCalledWith({
+      where: {
+        targetIngredientId: ingredientId,
+        status: { in: ['DRAFT', 'PENDING_REVIEW'] },
+      },
+    });
     expect(deleteIngredient).not.toHaveBeenCalled();
   });
 

@@ -1220,6 +1220,7 @@ export class IngredientService {
       priceChangeCount,
       supplementOrderItemCount,
       shipmentPackageCount,
+      activeProposalCount,
       globalConfig,
     ] = await Promise.all([
       safeCount('recipeItem', { where: { ingredientId: id } }),
@@ -1243,6 +1244,12 @@ export class IngredientService {
       safeCount('orderShipmentPackage', {
         where: {
           OR: [{ boxIngredientId: id }, { thermalBagIngredientId: id }],
+        },
+      }),
+      safeCount('ingredientProposal', {
+        where: {
+          targetIngredientId: id,
+          status: { in: ['DRAFT', 'PENDING_REVIEW'] },
         },
       }),
       typeof p?.globalConfig?.findFirst === 'function'
@@ -1274,6 +1281,7 @@ export class IngredientService {
     if (priceChangeCount > 0) blockers.push(`${priceChangeCount} 条调价审批记录`);
     if (supplementOrderItemCount > 0) blockers.push(`${supplementOrderItemCount} 条补剂订单明细`);
     if (shipmentPackageCount > 0) blockers.push(`${shipmentPackageCount} 个发货包裹`);
+    if (activeProposalCount > 0) blockers.push(`${activeProposalCount} 条待处理原料提案`);
     if (globalConfigRefs.length > 0) {
       blockers.push(
         `全局包材配置（${globalConfigRefs.map((ref) => ref.label).join('、')}）`,

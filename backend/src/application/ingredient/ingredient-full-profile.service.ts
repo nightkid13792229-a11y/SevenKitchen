@@ -101,6 +101,7 @@ export class IngredientFullProfileService {
       suggestedAllergens,
       healthAudit,
       sameNameCount,
+      pendingProposals,
     ] = await Promise.all([
       typeof this.prisma.inventoryLedgerEntry?.aggregate === 'function'
         ? this.prisma.inventoryLedgerEntry.aggregate({
@@ -167,6 +168,25 @@ export class IngredientFullProfileService {
             where: { type: 'SUPPLEMENT', name: ingredient.name },
           })
         : Promise.resolve(1),
+      typeof (this.prisma as any).ingredientProposal?.findMany === 'function'
+        ? (this.prisma as any).ingredientProposal.findMany({
+            where: {
+              targetIngredientId: ingredientId,
+              status: { in: ['DRAFT', 'PENDING_REVIEW', 'REJECTED'] },
+            },
+            select: {
+              id: true,
+              action: true,
+              title: true,
+              status: true,
+              source: true,
+              batchKey: true,
+              createdAt: true,
+              updatedAt: true,
+            },
+            orderBy: { updatedAt: 'desc' },
+          })
+        : Promise.resolve([]),
     ]);
 
     const price = Number(ingredient.currentPricePerPurchaseUnit ?? 0);
@@ -364,7 +384,7 @@ export class IngredientFullProfileService {
           weightG: item.weightG,
         })),
       },
-      pendingProposals: [] as any[],
+      pendingProposals,
       healthAudit,
     };
   }

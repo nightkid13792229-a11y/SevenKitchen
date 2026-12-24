@@ -92,14 +92,16 @@ describe('supplement purchase regressions', () => {
       expect(template).not.toContain('prepack-collapse')
     })
 
-    it('袋数选项显示的是含运费的合计，且包邮档带角标', () => {
+    it('套数选项显示含运费合计，并按达标状态打上「免人工 / 包邮」角标', () => {
       expect(template).toContain('portionOptionCards')
       expect(template).toContain('portion-option-price')
-      // 2026-11-02：卡片金额改成"合计"（含服务费/运费），不是商品金额
+      // 卡片金额为服务端算好的合计（含服务费/运费）
       expect(source).toContain('opt.total')
       expect(source).not.toContain('opt.goodsSubtotal')
       expect(template).toContain('portion-badge')
-      expect(template).toContain('已包邮')
+      expect(source).toContain('免人工 · 包邮')
+      expect(source).toContain('免人工')
+      expect(source).toContain('包邮')
       // 前端不做乘法
       expect(source).not.toMatch(/summary\.value\.supplementPrice\s*\*/)
     })
@@ -249,11 +251,14 @@ describe('supplement order page redesign (2026-11-01)', () => {
   const source = readPage('src/pages/supplement-order/index.vue')
   const template = source.slice(0, source.indexOf('<script setup'))
 
-  it('清单只写每袋用量，多袋时带 ×N 袋', () => {
+  it('清单用「分装 X / 使用 Y」区分分装量与实际用量，粉剂保持整袋加入', () => {
     expect(template).toContain('lineAmount(line)')
-    expect(template).toContain('× {{ portionMultiplier }} 袋')
+    expect(template).toContain('分装 {{ lineAmount(line) }} × {{ portionMultiplier }} 套')
+    expect(template).toContain('已换在售款 · 已重新换算用量')
+    expect(template).not.toContain('lineShippingNote(line)')
     expect(template).not.toContain('整单')
-    // 2026-11-02：袋数合计与下方小字说明按老板要求删除
+    expect(source).toContain('每套使用')
+    expect(source).toContain('整袋加入')
     expect(template).not.toContain('这个量是按你制作单里')
   })
 
@@ -264,17 +269,18 @@ describe('supplement order page redesign (2026-11-01)', () => {
     expect(template).not.toContain('改用量')
   })
 
-  it('袋数：只保留 1/2/3 三个按钮，贴在补剂清单下方', () => {
+  it('套数选择上移到首屏两步配置卡（紧贴单次制作量），并包含 4kg 可忽略轻提醒', () => {
     expect(template).toContain('portionOptionCards')
-    expect(template).toContain('袋数')
-    expect(template).not.toContain('选择套数')
-    expect(template).not.toContain('自定义')
+    expect(template).toContain('1. 每次做饭的量')
+    expect(template).toContain('2. 这次买几套（按每次做饭独立分装）')
+    expect(template).toContain('轻提醒')
+    expect(template).toContain('忽略')
     expect(template).not.toContain('showCustomPortion')
-    const iList = template.indexOf('本制作单需要的补剂')
+    const iPlan = template.indexOf('1. 每次做饭的量')
     const iPortion = template.indexOf('class="portion-block"')
-    const iAddress = template.indexOf('收货地址')
-    expect(iPortion).toBeGreaterThan(iList)
-    expect(iPortion).toBeLessThan(iAddress)
+    const iList = template.indexOf('本制作单需要的补剂')
+    expect(iPortion).toBeGreaterThan(iPlan)
+    expect(iPortion).toBeLessThan(iList)
   })
 
   it('费用明细只出现一个商品金额，包材费按需出现', () => {

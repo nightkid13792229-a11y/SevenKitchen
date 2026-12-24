@@ -85,13 +85,13 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
     expect(textsOf(lines)).toEqual([
       '赛文的食堂',
       '海藻粉',
-      '每袋 23平勺',
-      '原品：NOW FOODS · 227g/瓶',
+      '分装 23平勺',
+      'NOW FOODS · 227g/瓶',
       '有效期至',
       '分装日期',
       '储存：避光、密封、阴凉干燥处保存',
       '订单：SO202612180012',
-      '食谱：经典牛肉鲜食 · 150g×14袋(共2100g)',
+      '适配：经典牛肉鲜食 · 150g×14袋(共2100g)',
       REAL_DISCLAIMER,
     ]);
 
@@ -104,23 +104,23 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
     expect(lines[2]).toMatchObject({ text: '海藻粉', bold: true });
     expect(lines[3]).toMatchObject({
       kind: 'badgeRow',
-      text: '每袋 23平勺',
-      rightText: '',
+      text: '分装 23平勺',
+      rightText: '单套全量',
     });
     const textList = textsOf(lines);
-    expect(textList.indexOf('食谱：经典牛肉鲜食 · 150g×14袋(共2100g)')).toBe(
+    expect(textList.indexOf('适配：经典牛肉鲜食 · 150g×14袋(共2100g)')).toBe(
       textList.indexOf('订单：SO202612180012') + 1,
     );
   });
 
-  it('多袋补剂显示「第 X/Y 袋」标号，单袋不显示', () => {
+  it('多套补剂显示「第 X/Y 套」标号，单套显示「单套全量」', () => {
     const single = buildSupplementLabelLines(
       createLabel({ bagIndex: 1, bagTotal: 1 }),
       'SO202612180012',
       '赛文的食堂',
     );
     const singleBadge = single.find((l) => l.kind === 'badgeRow');
-    expect(singleBadge?.rightText).toBe('');
+    expect(singleBadge?.rightText).toBe('单套全量');
 
     const first = buildSupplementLabelLines(
       createLabel({ bagIndex: 1, bagTotal: 3 }),
@@ -132,8 +132,8 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
       'SO202612180012',
       '赛文的食堂',
     );
-    expect(first.find((l) => l.kind === 'badgeRow')?.rightText).toBe('第 1/3 袋');
-    expect(third.find((l) => l.kind === 'badgeRow')?.rightText).toBe('第 3/3 袋');
+    expect(first.find((l) => l.kind === 'badgeRow')?.rightText).toBe('第 1/3 套');
+    expect(third.find((l) => l.kind === 'badgeRow')?.rightText).toBe('第 3/3 套');
   });
 
   it('品牌名缺失时居中显示「预分装补剂」，无食谱规格时不留空行', () => {
@@ -144,17 +144,17 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
     );
 
     expect(lines[0]).toMatchObject({ text: '预分装补剂', align: 'center' });
-    expect(textsOf(lines).some((t) => t.startsWith('食谱：'))).toBe(false);
+    expect(textsOf(lines).some((t) => t.startsWith('适配：'))).toBe(false);
   });
 
-  it('换款且有明显取整余量时展示「已换款」徽标、「本批约用」框与 [已换款] 原品前缀', () => {
+  it('换款与余量标签纸不印「已换款」与「原品」，仅印单行「使用 X」', () => {
     const lines = buildSupplementLabelLines(
       createLabel({
         productName: '复合B族维生素',
         amountText: '2粒',
         isSubstituted: true,
-        actualUsageText: '本批约用：1.5粒',
-        actualUsageHint: '其余为整装余量，大概投放即可',
+        actualUsageText: '使用 1.5粒',
+        actualUsageHint: '',
         sourceProduct: 'Jarrow Formulas · B-Right',
       }),
       'SO202612230008',
@@ -162,14 +162,15 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
     );
 
     expect(lines.find((l) => l.kind === 'badgeRow')).toMatchObject({
-      text: '每袋 2粒',
-      rightText: '已换款',
+      text: '分装 2粒',
+      rightText: '单套全量',
     });
-    expect(lines.find((l) => l.kind === 'usageBox')).toMatchObject({
-      text: '本批约用：1.5粒',
-      subText: '其余为整装余量，大概投放即可',
-    });
-    expect(textsOf(lines)).toContain('[已换款] 原品：Jarrow Formulas · B-Right');
+    const usageBox = lines.find((l) => l.kind === 'usageBox');
+    expect(usageBox).toMatchObject({ text: '使用 1.5粒' });
+    expect(usageBox?.subText).toBeUndefined();
+    const list = textsOf(lines);
+    expect(list).toContain('Jarrow Formulas · B-Right');
+    expect(list.some((t) => t.includes('已换款') || t.includes('原品'))).toBe(false);
   });
 
   it('粉剂或容差内胶囊展示单行「整袋加入」提示框', () => {
@@ -177,17 +178,16 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
       createLabel({
         productName: '碳酸钙粉',
         amountText: '4.6g',
-        actualUsageText: '本批需用：整袋加入',
+        actualUsageText: '整袋加入',
         actualUsageHint: '',
       }),
       'SO202612230008',
       '赛文的食堂',
     );
 
-    expect(lines.find((l) => l.kind === 'usageBox')).toMatchObject({
-      text: '本批需用：整袋加入',
-      subText: undefined,
-    });
+    const usageBox = lines.find((l) => l.kind === 'usageBox');
+    expect(usageBox).toMatchObject({ text: '整袋加入' });
+    expect(usageBox?.subText).toBeUndefined();
   });
 });
 
@@ -240,17 +240,17 @@ describe('补剂分装标签 · 图片渲染（2026-12-19 改版）', () => {
     expect(secondBag).not.toBe(firstBag);
   });
 
-  it('长品名 + 换款 + 本批需用框 + 长原品规格 + 长食谱名 + 长警示语极端场景仍不越过底部 4mm 安全区', async () => {
+  it('长品名 + 换款 + 用法框 + 长规格 + 长食谱名 + 长警示语极端场景仍不越过底部 4mm 安全区', async () => {
     const service = new SupplementLabelService();
     const imageBase64 = service.generateLabelImage(
       createLabel({
         productName: '高浓度复合海洋磷脂深海鱼油软胶囊与南极磷虾油',
         amountText: '2粒',
         isSubstituted: true,
-        actualUsageText: '本批约用：1.5粒',
-        actualUsageHint: '其余为整装余量，大概投放即可',
+        actualUsageText: '使用 1.5粒',
+        actualUsageHint: '',
         sourceProduct: 'Jarrow Formulas · B-Right Optimized B-Complex 100 veggie capsules 超长规格说明',
-        recipeSpecText: '定制老年低脂护肾牛肉三文鱼均衡鲜食 · 120g×10袋+80g×4袋(共1520g)',
+        recipeSpecText: '定制老年低脂护肾牛肉三文鱼均衡鲜食 · 每套配1520g食材',
         disclaimer:
           '分装小样，非直接食用，按标示用量添加；内含干燥剂，请勿食用',
       }),
@@ -259,6 +259,37 @@ describe('补剂分装标签 · 图片渲染（2026-12-19 改版）', () => {
     );
 
     const ink = await measureInk(imageBase64);
+    expect(ink.inkCount).toBeGreaterThan(0);
+    expect(ink.maxY + 1).toBeLessThanOrEqual(mmToPx(56));
+  });
+
+  it('外袋套装封面贴（SET_COVER）在 12 种补剂清单场景下仍严守底部 4mm 安全区', async () => {
+    const service = new SupplementLabelService();
+    const coverItems = Array.from({ length: 12 }, (_, idx) => ({
+      name: `补剂名称${idx + 1}`,
+      amountText: `${idx + 1}粒`,
+    }));
+    const imageBase64 = service.generateLabelImage(
+      createLabel({
+        labelId: 'cover#1',
+        labelType: 'SET_COVER',
+        setIndex: 1,
+        setTotal: 3,
+        bagIndex: 1,
+        bagTotal: 3,
+        recipeName: '兔里脊大米土豆',
+        totalWeightG: 2086,
+        coverItems,
+      }),
+      'SP20261224-008',
+      '赛文的食堂',
+      '尼莫',
+    );
+
+    expect(imageBase64.startsWith('iVBORw0KGgo')).toBe(true);
+    const ink = await measureInk(imageBase64);
+    expect(ink.width).toBe(320);
+    expect(ink.height).toBe(480);
     expect(ink.inkCount).toBeGreaterThan(0);
     expect(ink.maxY + 1).toBeLessThanOrEqual(mmToPx(56));
   });

@@ -39,13 +39,16 @@
     </view>
 
     <view v-if="isCustom" class="package-plan-mode-hint">
-      <text class="package-plan-mode-hint-text">已启用自定义分装，上方天数选择暂不生效</text>
+      <text class="package-plan-mode-hint-text">{{ customModeHint }}</text>
     </view>
 
     <view class="package-plan-toolbar">
-      <text class="package-plan-inline-summary">{{ summaryText }}</text>
+      <view class="package-plan-summary-col">
+        <text class="package-plan-inline-summary">{{ summaryText }}</text>
+        <text v-if="secondarySummaryText" class="package-plan-secondary-summary">{{ secondarySummaryText }}</text>
+      </view>
       <button class="package-edit-button" @tap="toggleCustom">
-        {{ editorOpen ? '取消自定义' : '自己定分装' }}
+        {{ editorOpen ? cancelCustomLabel : customButtonLabel }}
       </button>
     </view>
 
@@ -55,7 +58,7 @@
       进入自定义后就不必再显示 —— 那时已有常驻模式说明。
     -->
     <text v-if="!isCustom" class="package-plan-entry-hint">
-      自己定每袋克数和总袋数，不再按天数自动计算
+      {{ entryHint }}
     </text>
 
     <!--
@@ -138,6 +141,16 @@ const props = withDefaults(
     editorOpen?: boolean
     /** 摘要文案（由 composable 统一算，避免两页各写一份） */
     summaryText?: string
+    /** 摘要辅助行（如 DIY / 补剂页的「每餐 Xg × Y 袋」） */
+    secondarySummaryText?: string
+    /** 自定义按钮文案（默认保持成品页「自己定分装」） */
+    customButtonLabel?: string
+    /** 取消自定义按钮文案 */
+    cancelCustomLabel?: string
+    /** 自定义入口说明文案 */
+    entryHint?: string
+    /** 自定义模式常驻说明 */
+    customModeHint?: string
     /** 当前的问题列表（每袋不足、未达起订量…），有几条列几条 */
     warnings?: string[]
   }>(),
@@ -148,6 +161,11 @@ const props = withDefaults(
     isCustom: false,
     editorOpen: false,
     summaryText: '',
+    secondarySummaryText: '',
+    customButtonLabel: '自己定分装',
+    cancelCustomLabel: '取消自定义',
+    entryHint: '自己定每袋克数和总袋数，不再按天数自动计算',
+    customModeHint: '已启用自定义分装，上方天数选择暂不生效',
     warnings: () => [],
   },
 )
@@ -321,13 +339,25 @@ defineExpose({ commitAll })
   color: #6b6653;
 }
 
-.package-plan-inline-summary {
+.package-plan-summary-col {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.package-plan-inline-summary {
   font-size: 26rpx;
   font-weight: 700;
   color: #26261f;
   line-height: 1.45;
+}
+
+.package-plan-secondary-summary {
+  font-size: 22rpx;
+  color: #6b6653;
+  line-height: 1.4;
 }
 
 .package-edit-button {

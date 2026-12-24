@@ -425,22 +425,35 @@ export const SUPPLEMENT_ORDER_STATUS_TYPES: Record<
   AFTERSALE: 'danger',
 };
 
+export interface SupplementCoverChecklistItem {
+  name: string;
+  amountText: string;
+}
+
 export interface SupplementLabel {
   /** 标签唯一标识：同一个补剂有多袋时各不相同，列表 key 用它 */
   labelId: string;
+  /** 标签类型：ITEM=小袋补剂标签；SET_COVER=多套外层自封袋套装封面贴 */
+  labelType?: 'ITEM' | 'SET_COVER';
   itemId: string;
   productName: string;
   amountText: string;
-  /** 该补剂的第几袋（从 1 开始） */
+  /** 该补剂的第几套/袋（从 1 开始） */
   bagIndex: number;
-  /** 该补剂一共几袋；加量后 > 1，此时每袋都要贴一张 */
+  /** 该补剂一共几套/袋；加量后 > 1，此时每套都要贴一张 */
   bagTotal: number;
+  setIndex?: number;
+  setTotal?: number;
   packedDate: string;
   expiryDate: string;
   batchNo: string | null;
   storageCondition: string;
   sourceProduct: string;
   sourceExpiryDate: string;
+  recipeSpecText?: string;
+  recipeName?: string;
+  totalWeightG?: number | null;
+  coverItems?: SupplementCoverChecklistItem[];
   usageText?: string;
   packerName?: string;
   disclaimer: string;

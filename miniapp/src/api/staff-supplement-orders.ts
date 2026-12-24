@@ -176,8 +176,16 @@ export interface StaffSupplementOrderLabels {
 export interface StaffSupplementLabelImage {
   /** 与 labels() 返回的 labelId 一一对应，列表 key 用它 */
   labelId: string;
-  /** 内容指纹：包含补剂/每袋量/单位/效期/袋号，用于替换后精准识别哪几张需重打 */
+  /** 内容指纹：包含补剂/每袋量/单位/效期/套号，用于替换后精准识别哪几张需重打 */
   revisionKey?: string;
+  /** ITEM=小袋补剂标签；SET_COVER=多套外层自封袋套装封面贴 */
+  labelType?: 'ITEM' | 'SET_COVER';
+  productName?: string;
+  amountText?: string;
+  bagIndex?: number;
+  bagTotal?: number;
+  setIndex?: number;
+  setTotal?: number;
   /** 该补剂是否经管理员调整过 */
   adjusted?: boolean;
   /** PNG 的 base64；**不含** `data:image/png;base64,` 前缀 */

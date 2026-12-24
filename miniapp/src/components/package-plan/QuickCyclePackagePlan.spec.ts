@@ -74,9 +74,11 @@ describe('QuickCyclePackagePlan · 共享分装组件', () => {
     expect(source).not.toContain('buildDefaultPackagePlan')
   })
 
-  it('★ 自定义入口说清"接管的是什么"', () => {
-    expect(template).toContain('自己定分装')
-    expect(template).toContain('自己定每袋克数和总袋数')
+  it('★ 自定义入口说清"接管的是什么"（默认成品口径，支持页面传入自定义文案）', () => {
+    expect(source).toContain("customButtonLabel: '自己定分装'")
+    expect(source).toContain("entryHint: '自己定每袋克数和总袋数，不再按天数自动计算'")
+    expect(template).toContain('{{ editorOpen ? cancelCustomLabel : customButtonLabel }}')
+    expect(template).toContain('{{ entryHint }}')
     // 进入自定义后有常驻模式说明，入口这句就收起来
     expect(template).toContain('v-if="!isCustom"')
   })

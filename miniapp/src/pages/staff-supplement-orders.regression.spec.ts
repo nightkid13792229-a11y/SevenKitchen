@@ -219,11 +219,14 @@ describe('工作台补剂订单 · 标签打印页', () => {
     expect(printUtilSource).toContain('打印超时')
   })
 
-  it('每张都能单张补打，并标出是第几张', () => {
+  it('每张都能单张补打，并标出是第几张（支持按补剂连打 / 按套成组打）', () => {
     expect(labelsSource).toContain('补打这一张')
     expect(labelsSource).toContain('handleReprint')
-    expect(labelsSource).toContain('{{ index + 1 }} / {{ labels.length }}')
+    expect(labelsSource).toContain('{{ pos + 1 }} / {{ labels.length }}')
     expect(labelsSource).toContain('共 {{ labels.length }} 张标签')
+    expect(labelsSource).toContain('按补剂连打（称重快）')
+    expect(labelsSource).toContain('按套成组打（核对快）')
+    expect(labelsSource).toContain('外袋套装封面')
   })
 
   it('加载中 / 加载失败可重试；不再要求先分装才能打标签', () => {
@@ -236,7 +239,7 @@ describe('工作台补剂订单 · 标签打印页', () => {
   })
 
   it('预览用后端返回的图片，不新增任何图片资源', () => {
-    expect(labelsSource).toContain('previewSrcs[index]')
+    expect(labelsSource).toContain('previewSrcs[entry.originalIndex]')
     expect(labelsSource).toContain('mode="widthFix"')
     expect(labelsSource).not.toContain('/static/')
   })

@@ -139,22 +139,39 @@
         <button class="primary-btn" :disabled="printing" @tap="handlePrintAll">
           {{ printing ? '打印中…' : printAllButtonText }}
         </button>
+        <view v-if="hasMultiSet" class="print-order-switch">
+          <view
+            class="print-order-option"
+            :class="{ 'print-order-option--active': printOrderMode === 'by_item' }"
+            @tap="setPrintOrderMode('by_item')"
+          >
+            按补剂连打（称重快）
+          </view>
+          <view
+            class="print-order-option"
+            :class="{ 'print-order-option--active': printOrderMode === 'by_set' }"
+            @tap="setPrintOrderMode('by_set')"
+          >
+            按套成组打（核对快）
+          </view>
+        </view>
         <text class="action-hint">
           一张标签一次出纸；打坏某一张，用下面那张的「补打这一张」。
         </text>
       </view>
 
-      <!-- 预览：顺序就是打印顺序，一张一张列出来，跟着后端返回的袋子顺序走 -->
+      <!-- 预览：顺序就是打印顺序，支持按补剂连打或按套成组打 -->
       <view class="label-list">
         <view
-          v-for="(label, index) in labels"
-          :key="label.labelId || index"
+          v-for="(entry, pos) in orderedLabelEntries"
+          :key="entry.label.labelId || entry.originalIndex"
           class="label-card"
+          :class="{ 'label-card--cover': entry.label.labelType === 'SET_COVER' }"
         >
           <image
-            v-if="previewSrcs[index]"
+            v-if="previewSrcs[entry.originalIndex]"
             class="label-image"
-            :src="previewSrcs[index]"
+            :src="previewSrcs[entry.originalIndex]"
             mode="widthFix"
           />
           <view v-else class="label-image-missing">
@@ -163,15 +180,21 @@
 
           <!-- 第几张标在图下面：刚打完一张时，眼神落在纸和这张图之间，核对有没有漏打最顺 -->
           <view class="label-foot">
-            <text class="label-index">{{ index + 1 }} / {{ labels.length }}</text>
-            <text v-if="label.adjusted && printStates[index] !== 'done'" class="label-adjusted-pill">
+            <text class="label-index">{{ pos + 1 }} / {{ labels.length }}</text>
+            <text v-if="entry.label.labelType === 'SET_COVER'" class="label-cover-pill">
+              外袋套装封面
+            </text>
+            <text v-else-if="(entry.label.bagTotal || 1) > 1" class="label-set-pill">
+              第 {{ entry.label.setIndex || entry.label.bagIndex }}/{{ entry.label.setTotal || entry.label.bagTotal }} 套
+            </text>
+            <text v-if="entry.label.adjusted && printStates[entry.originalIndex] !== 'done'" class="label-adjusted-pill">
               已更换 · 待打
             </text>
-            <text class="label-state" :class="stateClass(index)">{{ stateText(index) }}</text>
+            <text class="label-state" :class="stateClass(entry.originalIndex)">{{ stateText(entry.originalIndex) }}</text>
             <button
               class="secondary-btn label-reprint"
               :disabled="printing"
-              @tap="handleReprint(index)"
+              @tap="handleReprint(entry.originalIndex)"
             >
               补打这一张
             </button>
@@ -342,19 +365,58 @@ const printerDisplayText = computed(() => {
   return '未绑定 40×60mm 打印机'
 })
 
+const printOrderMode = ref<'by_item' | 'by_set'>('by_item')
+
+const hasMultiSet = computed(() =>
+  labels.value.some((label) => (label.setTotal || label.bagTotal || 1) > 1),
+)
+
+const orderedLabelEntries = computed(() => {
+  const entries = labels.value.map((label, originalIndex) => ({ label, originalIndex }))
+  if (!hasMultiSet.value || printOrderMode.value === 'by_item') {
+    return entries
+  }
+  const coverEntries = entries.filter((e) => e.label.labelType === 'SET_COVER')
+  const itemEntries = entries.filter((e) => e.label.labelType !== 'SET_COVER')
+  const maxSet = entries.reduce(
+    (max, e) => Math.max(max, Math.max(1, e.label.setTotal || e.label.bagTotal || 1)),
+    1,
+  )
+  const grouped: typeof entries = []
+  for (let s = 1; s <= maxSet; s += 1) {
+    grouped.push(
+      ...coverEntries.filter((e) => (e.label.setIndex || e.label.bagIndex || 1) === s),
+    )
+    grouped.push(
+      ...itemEntries.filter((e) => (e.label.setIndex || e.label.bagIndex || 1) === s),
+    )
+  }
+  return grouped
+})
+
+function setPrintOrderMode(mode: 'by_item' | 'by_set') {
+  printOrderMode.value = mode
+}
+
 const printedCount = computed(
   () => printStates.value.filter((state) => state === 'done').length,
 )
 
 const summarySubText = computed(() => {
   const who = [brandName.value, receiverName.value].filter(Boolean).join(' · ')
-  return who ? `${who} · 每个补剂几袋就打几张` : '每个补剂几袋就打几张'
+  const coverCount = labels.value.filter((l) => l.labelType === 'SET_COVER').length
+  const itemCount = labels.value.length - coverCount
+  const countDesc =
+    coverCount > 0
+      ? `${itemCount} 张小袋 + ${coverCount} 张外袋套装封面`
+      : '每袋 1 张标签'
+  return who ? `${who} · ${countDesc}` : countDesc
 })
 
-/** 还没打的（含上次打失败的）剩几张 */
+/** 还没打的（含上次打失败的）按当前出纸顺序排列 */
 const pendingIndexes = computed(() =>
-  labels.value
-    .map((_, index) => index)
+  orderedLabelEntries.value
+    .map((entry) => entry.originalIndex)
     .filter((index) => printStates.value[index] !== 'done'),
 )
 
@@ -798,7 +860,7 @@ async function handlePrintAll() {
       confirmText: '整批重打',
       success: (res) => {
         if (res.confirm) {
-          void runPrintQueue(labels.value.map((_, index) => index))
+          void runPrintQueue(orderedLabelEntries.value.map((entry) => entry.originalIndex))
         }
       },
     })
@@ -1371,6 +1433,53 @@ onUnload(() => {
 .label-state--failed {
   background-color: #fdf4e3;
   color: #a97c33;
+}
+
+.print-order-switch {
+  display: flex;
+  margin-top: 16rpx;
+  border: 1rpx solid #dce2d2;
+  border-radius: 10rpx;
+  overflow: hidden;
+}
+
+.print-order-option {
+  flex: 1;
+  text-align: center;
+  padding: 14rpx 8rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #4a554c;
+  background-color: #f7f8f2;
+}
+
+.print-order-option--active {
+  color: #ffffff;
+  background-color: #1e3a2f;
+}
+
+.label-card--cover {
+  border: 2rpx solid #1e3a2f;
+}
+
+.label-cover-pill {
+  margin-right: 10rpx;
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+  background-color: #1e3a2f;
+  color: #f2dfb5;
+}
+
+.label-set-pill {
+  margin-right: 10rpx;
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+  background-color: #eef3ea;
+  color: #1e3a2f;
 }
 
 .label-adjusted-pill {

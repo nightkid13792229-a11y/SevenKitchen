@@ -63,11 +63,14 @@
         </view>
       </view>
 
-      <!-- 快速改分装：直接改这张制作单的分装，不用跳回配置页 -->
+      <!-- 两步配置卡：1. 每次做饭的量（7/15/30天 + 自定义规格 + 4kg 可忽略轻提醒） + 2. 这次买几套 -->
       <view class="section plan-section">
-        <view class="section-title">
-          <text class="title-text">快速选择备餐天数</text>
-          <text v-if="replanning" class="plan-pending">更新中…</text>
+        <view class="section-title section-title-col">
+          <view class="section-title-row-inline">
+            <text class="title-text">1. 每次做饭的量（决定每小袋装多少）</text>
+            <text v-if="replanning" class="plan-pending">更新中…</text>
+          </view>
+          <text class="section-sub-inline">按您打算一次下锅制作的量选择</text>
         </view>
         <QuickCyclePackagePlan
           v-if="canQuickAdjust"
@@ -75,7 +78,12 @@
           :package-plan="planRows"
           :is-custom="isCustomPackagePlan"
           :editor-open="showPackageEditor"
-          :summary-text="inlineSummaryText"
+          :summary-text="prepackSingleBatchSummaryText"
+          :secondary-summary-text="prepackSecondarySummaryText"
+          custom-button-label="自定义规格"
+          cancel-custom-label="恢复按天数"
+          entry-hint="按每袋克数与袋数自定义单次制作量，不再按天数自动计算"
+          custom-mode-hint="已启用自定义规格，上方天数按钮暂不生效"
           :warnings="planWarnings"
           @select-cycle="onSelectCycle"
           @toggle-custom="togglePackageEditor"
@@ -84,8 +92,70 @@
           @remove-row="removePackagePlanRow"
         />
         <text v-else class="plan-unavailable">
-          这张制作单缺少饭量信息，暂时不能在这里改分装，请回制作单里修改。
+          这张制作单缺少饭量信息，暂时不能在这里改规格，请回制作单里修改。
         </text>
+
+        <!-- 4 公斤温和轻提醒：不武断、不阻断、可一键忽略 -->
+        <view v-if="showBigBatchLightHint" class="big-batch-hint">
+          <view class="big-batch-hint-head">
+            <view class="big-batch-hint-title-wrap">
+              <text class="big-batch-pill">轻提醒</text>
+              <text class="big-batch-title">单次食材约 {{ formatKgText(currentBatchGrams) }} 公斤（约 {{ formatJinText(currentBatchGrams) }} 斤）</text>
+            </view>
+            <text class="big-batch-dismiss" @tap="dismissBigBatchHint">忽略</text>
+          </view>
+          <text class="big-batch-desc">
+            如果您平时一次就是做这个量，直接下单即可；若打算分几次做，可调小上方单次制作量，并在下方选择 2 套 / 3 套，我们会按每次用量独立分装好。
+          </text>
+          <view class="big-batch-actions">
+            <button
+              v-if="sevenDayBatchGrams > 0 && sevenDayBatchGrams <= BIG_BATCH_HINT_THRESHOLD_G"
+              class="big-batch-btn-primary"
+              @tap="applyQuickSplitSevenByThree"
+            >
+              切为 7 天 × 3 套独立分装
+            </button>
+            <button
+              v-if="!isCustomPackagePlan && canQuickAdjust"
+              class="big-batch-btn-ghost"
+              @tap="togglePackageEditor"
+            >
+              自定义单次规格
+            </button>
+          </view>
+        </view>
+
+        <!-- 第 2 步：这次买几套（从清单底部上移到这里，紧贴单次制作量） -->
+        <view v-if="selectableLines.length > 0" class="portion-block">
+          <view class="portion-header">
+            <text class="portion-title">2. 这次买几套（按每次做饭独立分装）</text>
+            <text class="portion-sub">多套会分成多组独立套装，每套外袋贴有清点封面，做一次拆一套</text>
+          </view>
+          <view class="portion-options">
+            <view
+              v-for="opt in portionOptionCards"
+              :key="opt.multiplier"
+              class="portion-option"
+              :class="{ 'portion-option-active': opt.multiplier === portionMultiplier }"
+              @tap="selectPortion(opt.multiplier)"
+            >
+              <text
+                v-if="opt.badgeText"
+                class="portion-badge"
+                :class="{ 'portion-badge-combo': opt.isComboBadge }"
+              >{{ opt.badgeText }}</text>
+              <text class="portion-option-num">{{ opt.multiplier }} 套</text>
+              <text class="portion-option-meta">{{ opt.batchMeta }}</text>
+              <text class="portion-option-price">{{ opt.priceLabel }}</text>
+              <text v-if="opt.totalWeightLabel" class="portion-option-weight">{{ opt.totalWeightLabel }}</text>
+            </view>
+          </view>
+
+          <!-- 打包方式大白话总结条 -->
+          <view v-if="summary && summary.goodsSubtotal > 0" class="pack-summary-strip">
+            <text class="pack-summary-text">{{ packSummaryStripText }}</text>
+          </view>
+        </view>
       </view>
 
       <!-- 补剂清单 -->
@@ -102,7 +172,7 @@
         </view>
         <view class="pack-guide-banner">
           <text class="pack-guide-text">
-            分装说明：已按本批用量配好，标有「整袋加入」的直接全倒即可；个别胶囊/片剂因整粒封装多备了余量，做饭时按标注大概用量添加即可，无需苛求精准。
+            分装说明：标有「整袋加入」直接全倒即可；个别胶囊/片剂按整粒封装，做饭时按「使用」标注大概添加即可。
           </text>
         </view>
         <view
@@ -127,12 +197,9 @@
           <view class="line-main">
             <view class="line-name-row">
               <text class="line-name">{{ line.name }}</text>
-              <text v-if="isLineSubstituted(line)" class="line-switched-badge">已换在售款 · 已按浓度重算</text>
+              <text v-if="isLineSubstituted(line)" class="line-switched-badge">已换在售款 · 已重新换算用量</text>
             </view>
             <text v-if="line.specText" class="line-extra">{{ line.specText }}</text>
-            <text v-if="lineShippingNote(line)" class="line-shipping">
-              {{ lineShippingNote(line) }}
-            </text>
             <text
               v-if="lineRepackOptions(line).length > 1"
               class="line-switch"
@@ -145,13 +212,13 @@
 
           <view v-if="!line.unavailableReason" class="line-amount-col">
             <text class="line-packed">
-              <text v-if="portionMultiplier === 1">{{ lineAmount(line) }}</text>
-              <text v-else>{{ lineAmount(line) }} × {{ portionMultiplier }} 袋</text>
+              <text v-if="portionMultiplier === 1">分装 {{ lineAmount(line) }}</text>
+              <text v-else>分装 {{ lineAmount(line) }} × {{ portionMultiplier }} 套</text>
             </text>
             <text
               v-if="lineNeededHint(line)"
               class="line-needed"
-              :class="{ 'line-needed--exact': lineNeededHint(line) === '整袋加入' }"
+              :class="{ 'line-needed--exact': lineNeededHint(line).includes('整袋加入') }"
             >
               {{ lineNeededHint(line) }}
             </text>
@@ -162,24 +229,6 @@
         <text v-if="productionOnlyCount > 0" class="production-only-note">
           本单有 {{ productionOnlyCount }} 项补剂仅用于生产，不单独出售。
         </text>
-
-        <!-- 袋数：贴在清单下方，只保留 1/2/3 -->
-        <view v-if="selectableLines.length > 0" class="portion-block">
-          <text class="portion-title">袋数</text>
-          <view class="portion-options">
-            <view
-              v-for="opt in portionOptionCards"
-              :key="opt.multiplier"
-              class="portion-option"
-              :class="{ 'portion-option-active': opt.multiplier === portionMultiplier }"
-              @tap="selectPortion(opt.multiplier)"
-            >
-              <text v-if="opt.freeShipping" class="portion-badge">已包邮</text>
-              <text class="portion-option-num">{{ opt.multiplier }} 袋</text>
-              <text class="portion-option-price">{{ opt.priceLabel }}</text>
-            </view>
-          </view>
-        </view>
       </view>
 
       <!-- 收货地址 -->
@@ -221,7 +270,7 @@
 
         <view class="fee-row">
           <text class="fee-label">分装服务费</text>
-          <text v-if="summary.serviceFeeWaived" class="fee-value fee-value-free">已免</text>
+          <text v-if="summary.serviceFeeWaived" class="fee-value fee-value-free">免人工</text>
           <text v-else class="fee-value">¥{{ money(summary.serviceFee) }}</text>
         </view>
 
@@ -284,6 +333,7 @@
         />
         <view class="footer-main">
           <view class="footer-total">
+            <text v-if="footerMetaText" class="footer-meta">{{ footerMetaText }}</text>
             <text v-if="!isAmountReady" class="footer-amount footer-amount-pending">更新中</text>
             <text v-else class="footer-amount">¥{{ money(summary?.total) }}</text>
           </view>
@@ -304,6 +354,20 @@
       <view class="sheet sheet-tall" @tap.stop>
         <text class="sheet-title">确认订单</text>
 
+        <!-- 客观清晰的打包方式确认卡 -->
+        <view
+          class="confirm-pack-card"
+          :class="{ 'confirm-pack-card--warn': isConfirmBigSingleSet }"
+        >
+          <view class="confirm-pack-head">
+            <text class="confirm-pack-title">
+              {{ portionMultiplier > 1 ? `打包方式：独立分装 ${portionMultiplier} 套` : '打包方式：合并装 1 套' }}
+            </text>
+            <text class="confirm-pack-count">共 {{ bagCount }} 袋</text>
+          </view>
+          <text class="confirm-pack-desc">{{ confirmPackDescText }}</text>
+        </view>
+
         <view class="confirm-row">
           <text class="confirm-label">收货地址</text>
           <text class="confirm-value">{{ selectedAddress ? `${selectedAddress.recipientName} ${selectedAddress.phone}` : '' }}</text>
@@ -322,7 +386,7 @@
         </view>
         <view class="confirm-row">
           <text class="confirm-label">分装服务费</text>
-          <text class="confirm-value">{{ summary?.serviceFeeWaived ? '已免' : `¥${money(summary?.serviceFee)}` }}</text>
+          <text class="confirm-value">{{ summary?.serviceFeeWaived ? '免人工' : `¥${money(summary?.serviceFee)}` }}</text>
         </view>
         <view class="confirm-row">
           <text class="confirm-label">运费</text>
@@ -385,6 +449,7 @@ import {
   type SupplementPlanResponse,
   type SupplementRepackOption
 } from '../../utils/supplement-plan'
+import { buildDefaultPackagePlan, getPackagePlanTotal } from '../../utils/order-package-plan'
 import { usePackagePlan } from '../../composables/usePackagePlan'
 import { inferPackagePlanMode } from '../../utils/package-plan-mode'
 import QuickCyclePackagePlan from '../../components/package-plan/QuickCyclePackagePlan.vue'
@@ -517,21 +582,146 @@ const canSubmit = computed(
 )
 
 
-/** 三张卡的金额来自服务端 portionOptions；接口没给时留空，不猜价格 */
+const BIG_BATCH_HINT_THRESHOLD_G = 4000
+const dismissedBigBatchKey = ref('')
+
+const currentBatchGrams = computed(() =>
+  getPackagePlanTotal(normalizedPackagePlan.value).totalGrams,
+)
+
+const currentBatchBags = computed(() =>
+  getPackagePlanTotal(normalizedPackagePlan.value).totalPackages,
+)
+
+const sevenDayBatchGrams = computed(() => {
+  const intake = Number(sheet.value?.dailyIntakeG) || 0
+  if (intake <= 0) return 0
+  return getPackagePlanTotal(
+    buildDefaultPackagePlan({
+      dailyIntakeG: intake,
+      mealsPerDay: resolveMealsPerDay(),
+      days: 7,
+    }),
+  ).totalGrams
+})
+
+const bigBatchHintKey = computed(
+  () => `${draft.value?.diySheetId || ''}:${Math.round(currentBatchGrams.value)}`,
+)
+
+const showBigBatchLightHint = computed(
+  () =>
+    canQuickAdjust.value &&
+    currentBatchGrams.value > BIG_BATCH_HINT_THRESHOLD_G &&
+    dismissedBigBatchKey.value !== bigBatchHintKey.value,
+)
+
+function formatKgText(grams: number): string {
+  return (grams / 1000).toFixed(2)
+}
+
+function formatJinText(grams: number): string {
+  return (grams / 500).toFixed(1)
+}
+
+const prepackSingleBatchSummaryText = computed(() => {
+  if (currentBatchGrams.value <= 0) return inlineSummaryText.value
+  return `单次约 ${formatKgText(currentBatchGrams.value)} 公斤（约 ${formatJinText(currentBatchGrams.value)} 斤）`
+})
+
+const prepackSecondarySummaryText = computed(() => {
+  const rows = normalizedPackagePlan.value
+  if (!rows.length || currentBatchGrams.value <= 0) return ''
+  if (rows.length === 1) {
+    return `每餐 ${rows[0].packageSpecG}g × ${rows[0].packageCount} 袋`
+  }
+  return `共 ${currentBatchBags.value} 袋（${rows.map((r) => `${r.packageSpecG}g×${r.packageCount}`).join(' + ')}）`
+})
+
+function dismissBigBatchHint() {
+  dismissedBigBatchKey.value = bigBatchHintKey.value
+}
+
+function applyQuickSplitSevenByThree() {
+  dismissedBigBatchKey.value = ''
+  isCustomPackagePlan.value = false
+  showPackageEditor.value = false
+  selectedCycleDays.value = 7
+  rebuildPackagePlan()
+  void setPortion(3)
+}
+
+/** 三张套数卡：金额与「免人工 / 包邮」角标均来自服务端 portionOptions */
 const portionOptionCards = computed(() => {
   const list = summary.value?.portionOptions ?? []
+  const batchG = currentBatchGrams.value
   if (list.length === 0) {
     return [1, 2, 3].map((multiplier) => ({
       multiplier,
       priceLabel: '',
-      freeShipping: false
+      badgeText: '',
+      isComboBadge: false,
+      batchMeta: multiplier === 1 ? '单次 1 批' : `独立装 ${multiplier} 批`,
+      totalWeightLabel: batchG > 0 ? `总配 ${formatKgText(batchG * multiplier)}kg` : '',
     }))
   }
-  return list.map((opt) => ({
-    multiplier: opt.multiplier,
-    priceLabel: `¥${Number(opt.total).toFixed(2)}`,
-    freeShipping: opt.freeShipping
-  }))
+  return list.map((opt) => {
+    const waived = Boolean(opt.serviceFeeWaived)
+    const freeShip = Boolean(opt.freeShipping)
+    const badgeText =
+      waived && freeShip
+        ? '免人工 · 包邮'
+        : waived
+          ? '免人工'
+          : freeShip
+            ? '包邮'
+            : ''
+    return {
+      multiplier: opt.multiplier,
+      priceLabel: `¥${Number(opt.total).toFixed(2)}`,
+      badgeText,
+      isComboBadge: waived && freeShip,
+      batchMeta: opt.multiplier === 1 ? '单次 1 批' : `独立装 ${opt.multiplier} 批`,
+      totalWeightLabel: batchG > 0 ? `总配 ${formatKgText(batchG * opt.multiplier)}kg` : '',
+    }
+  })
+})
+
+const packSummaryStripText = computed(() => {
+  const m = portionMultiplier.value
+  const weightPart =
+    currentBatchGrams.value > 0
+      ? `约 ${formatKgText(currentBatchGrams.value)}kg 食材`
+      : '当前制作单'
+  if (m > 1) {
+    return `打包方式：独立分装 ${m} 套（每种各 ${m} 袋，共 ${bagCount.value} 袋，另配 ${m} 张外袋套装封面贴）。每次做饭${weightPart}拆用 1 套。`
+  }
+  return `打包方式：合并装 1 套（每种 1 袋，共 ${bagCount.value} 袋），适配单次做饭${weightPart}。`
+})
+
+const footerMetaText = computed(() => {
+  if (!summary.value || summary.value.goodsSubtotal <= 0) return ''
+  const parts = [`${portionMultiplier.value} 套`, `共 ${bagCount.value} 袋`]
+  if (summary.value.serviceFeeWaived) parts.push('免人工')
+  if (summary.value.freeShipping) parts.push('包邮')
+  return parts.join(' · ')
+})
+
+const isConfirmBigSingleSet = computed(
+  () => portionMultiplier.value === 1 && currentBatchGrams.value > BIG_BATCH_HINT_THRESHOLD_G,
+)
+
+const confirmPackDescText = computed(() => {
+  const m = portionMultiplier.value
+  const batchG = currentBatchGrams.value
+  const weightText = batchG > 0 ? `约 ${formatKgText(batchG)} 公斤（约 ${formatJinText(batchG)} 斤）` : '当前制作单'
+  if (m > 1) {
+    return `每套适配${weightText}食材，共 ${selectedLines.value.length} 种 × ${m} 套。外层自封袋与内部小袋均标明「第 1/${m} 套」，做一次拆一套。`
+  }
+  if (isConfirmBigSingleSet.value) {
+    return `本单按单次${weightText}食材合并装成 1 套。若打算分批次制作，可点「再看看」调小单次量并选多套独立分装。`
+  }
+  return `按单次${weightText}食材配好，每种补剂装 1 袋。`
 })
 
 const bulkWarning = computed(
@@ -630,46 +820,9 @@ function isLineSubstituted(line: any): boolean {
   return selected.ingredientId !== item.reference.ingredientId
 }
 
-/** 分装寄送的款和配方参考款不同时，下单前把换款与浓度重算说清楚 */
-function lineShippingNote(line: any): string {
-  const item = planItemFor(line)
-  if (!item) return ''
-  const selected = item.repackPool.find(
-    (option) => option.ingredientId === line.ingredientId
-  )
-  if (!selected) return ''
-  if (selected.ingredientId === item.reference.ingredientId) return ''
+/** 每一行是否与食谱参考款不同（仅保留徽标提示，不再显示对照小字） */
 
-  const refBrand = [item.reference.brand, item.reference.name]
-    .map((value) => String(value || '').trim())
-    .filter((value) => value && value !== '-')
-    .join(' ')
-  const refAmt =
-    Number(item.reference.amount) > 0
-      ? `${formatAmount(Number(item.reference.amount))}${item.reference.displayUnit || item.reference.unit || ''}`
-      : ''
-  const usage = resolveSupplementUsageDisplay(
-    Number(line.amount),
-    Number(line.packedAmount),
-    line.unit
-  )
-  const curPart = usage.showApproxUsage
-    ? `本款约用 ${usage.approxAmountText}${line.unit || ''}`
-    : Number(line.packedAmount) > 0
-      ? `本款整袋 ${formatAmount(Number(line.packedAmount))}${line.unit || ''}`
-      : ''
-
-  if (refBrand && refAmt && curPart) {
-    return `食谱参考款 ${refBrand}（${refAmt}）→ ${curPart}`
-  }
-  const spec = [selected.brand, selected.productModel]
-    .map((value) => String(value || '').trim())
-    .filter((value) => value && value !== '-')
-    .join(' / ')
-  return `分装寄送：${selected.name}${spec ? ` ${spec}` : ''}`
-}
-
-/** 右侧实操用量副行提示：粉剂与容差内的胶囊/片剂一律标「整袋加入」，仅明显多备余量时标「约用 X」 */
+/** 右侧实操用量副行提示：有明显余量时写「使用 X / 每套使用 X」，粉剂与容差内项保持「整袋加入 / 每套整袋加入」 */
 function lineNeededHint(line: QuoteLineState): string {
   const needed = Number(line.amount)
   const packed = Number(line.packedAmount)
@@ -678,10 +831,10 @@ function lineNeededHint(line: QuoteLineState): string {
   }
   const usage = resolveSupplementUsageDisplay(needed, packed, line.unit)
   if (usage.showApproxUsage) {
-    const prefix = portionMultiplier.value > 1 ? '每袋约用' : '约用'
+    const prefix = portionMultiplier.value > 1 ? '每套使用' : '使用'
     return `${prefix} ${usage.approxAmountText}${line.unit || ''}`
   }
-  return '整袋加入'
+  return portionMultiplier.value > 1 ? '每套整袋加入' : '整袋加入'
 }
 
 /** 这一单有几项补剂只用于生产、不单独出售 */
@@ -1142,6 +1295,113 @@ function readErrorMessage(error: unknown): string {
   margin-bottom: 12rpx;
 }
 
+.section-title-col {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6rpx;
+}
+
+.section-title-row-inline {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.section-sub-inline {
+  font-size: 22rpx;
+  color: #6b6653;
+}
+
+.big-batch-hint {
+  margin-top: 18rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 14rpx;
+  background-color: #faf7f0;
+  border: 1rpx solid #e3d7be;
+}
+
+.big-batch-hint-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.big-batch-hint-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.big-batch-pill {
+  flex-shrink: 0;
+  padding: 2rpx 10rpx;
+  border-radius: 6rpx;
+  background-color: #efe4cc;
+  color: #6f5220;
+  font-size: 20rpx;
+  font-weight: 700;
+}
+
+.big-batch-title {
+  font-size: 22rpx;
+  font-weight: 700;
+  color: #5c451c;
+}
+
+.big-batch-dismiss {
+  flex-shrink: 0;
+  font-size: 22rpx;
+  color: #8a8370;
+  padding: 4rpx 8rpx;
+}
+
+.big-batch-desc {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 21rpx;
+  line-height: 1.55;
+  color: #6d5935;
+}
+
+.big-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 12rpx;
+}
+
+.big-batch-btn-primary,
+.big-batch-btn-ghost {
+  margin: 0;
+  height: 54rpx;
+  line-height: 54rpx;
+  padding: 0 20rpx;
+  border-radius: 10rpx;
+  font-size: 21rpx;
+  font-weight: 600;
+}
+
+.big-batch-btn-primary::after,
+.big-batch-btn-ghost::after {
+  border: none;
+}
+
+.big-batch-btn-primary {
+  background-color: #1e3a2f;
+  color: #ffffff;
+}
+
+.big-batch-btn-ghost {
+  background-color: #ffffff;
+  color: #6f5220;
+  border: 1rpx solid #d6c5a3;
+}
+
 .title-text {
   font-size: 28rpx;
   font-weight: 600;
@@ -1397,11 +1657,17 @@ function readErrorMessage(error: unknown): string {
 
 
 
-/* ---- 袋数 ---- */
+/* ---- 套数 ---- */
 .portion-block {
   margin-top: 24rpx;
-  padding-top: 20rpx;
-  border-top: 1rpx solid #f2f3f5;
+  padding-top: 22rpx;
+  border-top: 1rpx dashed #e3e7db;
+}
+
+.portion-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
 }
 
 .portion-title {
@@ -1411,37 +1677,56 @@ function readErrorMessage(error: unknown): string {
   font-weight: 600;
 }
 
+.portion-sub {
+  display: block;
+  font-size: 21rpx;
+  color: #6b6653;
+  line-height: 1.45;
+}
+
 .portion-options {
   display: flex;
   gap: 12rpx;
-  margin-top: 16rpx;
+  margin-top: 22rpx;
 }
 
 .portion-option {
   flex: 1;
-  padding: 18rpx 6rpx;
+  padding: 26rpx 8rpx 16rpx;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  border-radius: 12rpx;
-  border: 2rpx solid #e5e0d0;
-  background-color: #fbfcf7;
+  border-radius: 14rpx;
+  border: 2rpx solid #e3e7db;
+  background-color: #fbfcf8;
   position: relative;
-  overflow: hidden;
-  min-height: 96rpx;
+  min-height: 132rpx;
 }
 
 .portion-option-num {
-  font-size: 26rpx;
-  color: #26261f;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.portion-option-meta {
+  margin-top: 4rpx;
+  font-size: 20rpx;
+  color: #7c7e74;
 }
 
 .portion-option-price {
   margin-top: 8rpx;
   font-size: 26rpx;
-  font-weight: 600;
+  font-weight: 700;
   color: #26261f;
+}
+
+.portion-option-weight {
+  margin-top: 4rpx;
+  font-size: 19rpx;
+  color: #90938a;
 }
 
 .portion-option-active {
@@ -1452,21 +1737,49 @@ function readErrorMessage(error: unknown): string {
 .portion-option-active .portion-option-num,
 .portion-option-active .portion-option-price {
   color: #fbfcf7;
-  font-weight: 600;
 }
 
-/* 包邮角标：贴在卡片右上角，不占正文位置 */
+.portion-option-active .portion-option-meta,
+.portion-option-active .portion-option-weight {
+  color: #d6e2d0;
+}
+
+/* 免人工 / 包邮 角标：居中悬浮在卡片顶边，避免被裁切 */
 .portion-badge {
   position: absolute;
-  top: 0;
-  right: 0;
-  padding: 0 8rpx;
-  font-size: 17rpx;
+  top: -14rpx;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 2rpx 12rpx;
+  font-size: 18rpx;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #1e3a2f;
+  background-color: #e8f0e4;
+  border: 1rpx solid #c6dac0;
+  border-radius: 999rpx;
+}
+
+.portion-badge-combo {
+  color: #f2dfb5;
+  background-color: #1e3a2f;
+  border-color: #d8bc85;
+}
+
+.pack-summary-strip {
+  margin-top: 16rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 12rpx;
+  background-color: #eef4ea;
+  border: 1rpx solid #d6e4cd;
+}
+
+.pack-summary-text {
+  display: block;
+  font-size: 21rpx;
+  color: #1e3a2f;
   line-height: 1.5;
-  color: #fbfcf7;
-  background-color: #b08d4f;
-  border-top-right-radius: 12rpx;
-  border-bottom-left-radius: 8rpx;
 }
 
 /* ---- 地址 ---- */
@@ -1683,6 +1996,12 @@ function readErrorMessage(error: unknown): string {
   align-items: flex-end;
 }
 
+.footer-meta {
+  font-size: 20rpx;
+  color: #7c8078;
+  margin-bottom: 2rpx;
+}
+
 .footer-amount {
   font-size: 36rpx;
   color: #e6641e;
@@ -1797,6 +2116,58 @@ function readErrorMessage(error: unknown): string {
 
 .sheet-btn-disabled {
   background-color: #c0c4cc;
+}
+
+.confirm-pack-card {
+  margin-top: 20rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 14rpx;
+  background-color: #f2f7ef;
+  border: 1rpx solid #cfe0c6;
+}
+
+.confirm-pack-card--warn {
+  background-color: #faf7f0;
+  border-color: #dfd3bc;
+}
+
+.confirm-pack-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.confirm-pack-title {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.confirm-pack-card--warn .confirm-pack-title {
+  color: #6e5324;
+}
+
+.confirm-pack-count {
+  font-size: 22rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.confirm-pack-card--warn .confirm-pack-count {
+  color: #6e5324;
+}
+
+.confirm-pack-desc {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  line-height: 1.5;
+  color: #2c4a3c;
+}
+
+.confirm-pack-card--warn .confirm-pack-desc {
+  color: #6b5632;
 }
 
 .confirm-row {

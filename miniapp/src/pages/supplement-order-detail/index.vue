@@ -25,6 +25,20 @@
       </view>
 
       <view class="card">
+        <!-- 分装方案摘要卡 -->
+        <view
+          class="pack-plan-summary"
+          :class="{ 'pack-plan-summary--multi': (order.portionMultiplier || 1) > 1 }"
+        >
+          <view class="pack-plan-summary-head">
+            <text class="pack-plan-summary-title">
+              {{ (order.portionMultiplier || 1) > 1 ? `分装方案：独立分装 ${order.portionMultiplier} 套` : '分装方案：合并装 1 套' }}
+            </text>
+            <text class="pack-plan-summary-count">共 {{ order.bagCount }} 袋</text>
+          </view>
+          <text v-if="orderPackSummarySub" class="pack-plan-summary-sub">{{ orderPackSummarySub }}</text>
+        </view>
+
         <view class="card-title-row">
           <text class="card-title">补剂明细</text>
           <text class="card-title-tip">标有「整袋加入」直接全倒即可</text>
@@ -43,10 +57,12 @@
                 已调整
               </text>
               <text v-else-if="isItemSubstituted(item)" class="item-switched-tag">
-                已换在售款
+                已换在售款 · 已重新换算用量
               </text>
             </view>
-            <text class="item-sub">{{ formatAmount(item.packedAmount) }}{{ item.unit }} / 袋 · 共 {{ item.bags }} 袋</text>
+            <text class="item-sub">
+              分装 {{ formatAmount(item.packedAmount) }}{{ item.unit }}<template v-if="item.bags > 1"> × {{ item.bags }} 套</template>
+            </text>
             <text v-if="item.brand || item.productModel" class="item-source">
               {{ [item.brand, item.productModel].filter(Boolean).join(' · ') }}
             </text>
@@ -58,7 +74,7 @@
               <text class="item-usage-pill-text">{{ itemActualUsageText(item) }}</text>
             </view>
             <text v-if="item.originalItem" class="item-orig">
-              原下单：{{ item.originalItem.name }}（每袋 {{ formatAmount(item.originalItem.packedAmount) }}{{ item.originalItem.unit }}）
+              原下单：{{ item.originalItem.name }}（分装 {{ formatAmount(item.originalItem.packedAmount) }}{{ item.originalItem.unit }}）
             </text>
           </view>
         </view>
@@ -250,6 +266,25 @@ function itemHasExtraPack(item: any): boolean {
     item?.unit,
   ).showApproxUsage
 }
+const orderPackSummarySub = computed(() => {
+  if (!order.value) return ''
+  const parts: string[] = []
+  if (order.value.recipeName) {
+    parts.push(`适配「${order.value.recipeName}」`)
+  }
+  const snapWeight = Number(
+    (order.value.items?.[0] as any)?.dosageSnapshot?.totalWeightG ?? 0,
+  )
+  if (Number.isFinite(snapWeight) && snapWeight > 0) {
+    parts.push(`每套配约 ${(snapWeight / 1000).toFixed(2)} 公斤食材`)
+  }
+  const base = parts.join(' · ')
+  if ((order.value.portionMultiplier || 1) > 1) {
+    return base ? `${base}，做一次拆 1 套` : '独立分装，做一次拆 1 套'
+  }
+  return base
+})
+
 function itemActualUsageText(item: any): string {
   const packed = Number(item?.packedAmount)
   if (!Number.isFinite(packed) || packed <= 0) return ''
@@ -260,10 +295,10 @@ function itemActualUsageText(item: any): string {
     unit,
   )
   if (usage.showApproxUsage) {
-    const prefix = Number(item?.bags) > 1 ? '每袋约用' : '本批约用'
+    const prefix = Number(item?.bags) > 1 ? '每套使用' : '使用'
     return `${prefix}：${usage.approxAmountText}${unit}（其余为整装余量）`
   }
-  const prefix = Number(item?.bags) > 1 ? '每袋需用' : '本批需用'
+  const prefix = Number(item?.bags) > 1 ? '每套使用' : '单次使用'
   return `${prefix}：整袋加入`
 }
 function formatTime(value: string) {
@@ -447,6 +482,12 @@ onUnload(() => uni.$off('address-selected', onAddressSelected))
 .hero-date, .hero-hint { display: block; margin-top: 12rpx; color: #cad6c9; font-size: 23rpx; }
 .card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 20rpx; }
 .card-title-row { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16rpx; }
+.pack-plan-summary { margin-bottom: 18rpx; padding: 16rpx 18rpx; border-radius: 12rpx; background: #f5f6f8; border: 1rpx solid #e4e7ed; }
+.pack-plan-summary--multi { background: #eef4ea; border-color: #cfe0c6; }
+.pack-plan-summary-head { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
+.pack-plan-summary-title { font-size: 24rpx; font-weight: 700; color: #1e3a2f; }
+.pack-plan-summary-count { font-size: 22rpx; font-weight: 700; color: #1e3a2f; }
+.pack-plan-summary-sub { display: block; margin-top: 6rpx; font-size: 21rpx; color: #4a554c; line-height: 1.45; }
 .card-title-row .card-title { margin-bottom: 0; }
 .card-title-tip { font-size: 21rpx; color: #a97c33; }
 .card-title { font-size: 28rpx; font-weight: 600; margin-bottom: 16rpx; }

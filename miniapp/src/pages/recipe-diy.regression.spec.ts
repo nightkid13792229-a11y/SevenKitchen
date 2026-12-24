@@ -214,13 +214,16 @@ describe('recipe diy regressions', () => {
     expect(source).toContain('packagePlan: JSON.stringify(normalizedPackagePlan.value)')
     expect(source).toContain('packageCount: totalPackages.value')
     expect(source).toContain('packageSpecG: getPrimaryPackageSpecG(normalizedPackagePlan.value)')
-    expect(templateSource).toContain('快速选择备餐天数')
-    // 2026-11-01：界面搬进共享组件（两页同一份）
+    expect(templateSource).toContain('单次制作量（按备餐天数估算）')
+    expect(templateSource).toContain('custom-button-label="自定义规格"')
+    expect(templateSource).toContain('轻提醒')
+    // 2026-11-01：界面搬进共享组件（默认保持成品页文案，DIY/补剂页传入自定义文案）
     const packagePlanComponentSource = readFileSync(
       resolve(process.cwd(), 'src/components/package-plan/QuickCyclePackagePlan.vue'),
       'utf-8',
     )
-    expect(packagePlanComponentSource).toContain("{{ editorOpen ? '取消自定义' : '自己定分装' }}")
+    expect(packagePlanComponentSource).toContain("{{ editorOpen ? cancelCustomLabel : customButtonLabel }}")
+    expect(packagePlanComponentSource).toContain("customButtonLabel: '自己定分装'")
     expect(packagePlanComponentSource).toContain('v-for="(row, index) in packagePlan"')
     expect(packagePlanComponentSource).toContain('再加一种分装')
     expect(source).not.toContain('/orders/pricing/preview')

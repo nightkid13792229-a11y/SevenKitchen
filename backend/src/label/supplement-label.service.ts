@@ -146,19 +146,14 @@ export function buildSupplementLabelLines(
     maxLines: 2,
   });
 
-  // 3. 每袋分装量反白高亮块 + 多袋标号 / 单袋换款徽标
+  // 3. 分装量反白高亮块 + 多套「第 X/Y 套」/ 单套「单套全量」（标签纸不展示已换款）
   const bagTotal = Math.max(1, Number(label.bagTotal || 1));
   const bagIndex = Math.max(1, Number(label.bagIndex || 1));
-  const isSubstituted = Boolean(label.isSubstituted || label.adjusted);
   const badgeRightText =
-    bagTotal > 1
-      ? `第 ${bagIndex}/${bagTotal} 袋`
-      : isSubstituted
-        ? '已换款'
-        : '';
+    bagTotal > 1 ? `第 ${bagIndex}/${bagTotal} 套` : '单套全量';
   lines.push({
     kind: 'badgeRow',
-    text: `每袋 ${label.amountText}`,
+    text: `分装 ${label.amountText}`,
     rightText: badgeRightText,
     fontSizeMm: FONT_SIZE_MM.amountBadge,
     bold: true,
@@ -167,32 +162,30 @@ export function buildSupplementLabelLines(
     maxLines: 1,
   });
 
-  // 3.5 本批实际需用醒目框（解决顾客收货后不知按袋内整装量还是按实需量添加的痛点）
+  // 3.5 单行精简用法框（「整袋加入」或「使用 X」，不再显示「每套使用」及余量长句）
   const actualUsageText = (label.actualUsageText ?? '').trim();
-  const actualUsageHint = (label.actualUsageHint ?? '').trim();
   if (actualUsageText) {
     lines.push({
       kind: 'usageBox',
       text: actualUsageText,
-      subText: actualUsageHint || undefined,
       fontSizeMm: FONT_SIZE_MM.usageTitle,
       bold: true,
       align: 'left',
-      advanceMm: compact ? 1.0 : 1.3,
+      advanceMm: compact ? 1.1 : 1.4,
       maxLines: 1,
     });
   }
 
-  // 4. 原品品牌与规格（帮助顾客核对实物；换款时加注 [已换款]）
+  // 4. 品牌规格（去掉「原品：」与「[已换款]」前缀）
   const sourceProduct = (label.sourceProduct ?? '').trim();
   if (sourceProduct) {
     lines.push({
       kind: 'text',
-      text: isSubstituted ? `[已换款] 原品：${sourceProduct}` : `原品：${sourceProduct}`,
+      text: sourceProduct,
       fontSizeMm: FONT_SIZE_MM.source,
       bold: false,
       align: 'left',
-      advanceMm: compact ? 2.5 : 2.8,
+      advanceMm: compact ? 2.6 : 3.0,
       maxLines: 2,
     });
   }
@@ -204,7 +197,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: 0,
     bold: false,
     align: 'left',
-    advanceMm: compact ? 1.2 : 1.5,
+    advanceMm: compact ? 1.3 : 1.6,
     divider: true,
     dashed: true,
   });
@@ -217,7 +210,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: FONT_SIZE_MM.expiry,
     bold: true,
     align: 'left',
-    advanceMm: compact ? 3.2 : 3.6,
+    advanceMm: compact ? 3.3 : 3.7,
     maxLines: 1,
   });
 
@@ -228,7 +221,7 @@ export function buildSupplementLabelLines(
     fontSizeMm: FONT_SIZE_MM.packedDate,
     bold: false,
     align: 'left',
-    advanceMm: compact ? 2.7 : 3.1,
+    advanceMm: compact ? 2.8 : 3.2,
     maxLines: 1,
   });
 
@@ -241,7 +234,7 @@ export function buildSupplementLabelLines(
       fontSizeMm: FONT_SIZE_MM.info,
       bold: false,
       align: 'left',
-      advanceMm: compact ? 2.4 : 2.8,
+      advanceMm: compact ? 2.5 : 2.9,
       maxLines: 2,
     });
   }
@@ -253,20 +246,20 @@ export function buildSupplementLabelLines(
     fontSizeMm: FONT_SIZE_MM.info,
     bold: false,
     align: 'left',
-    advanceMm: compact ? 2.4 : 2.8,
+    advanceMm: compact ? 2.5 : 2.9,
     maxLines: 1,
   });
 
-  // 8. 关联食谱名称与饭量规格（2026-12-19 老板要求新增在订单号正下方）
+  // 8. 关联食谱与适配食材克重
   const recipeSpec = (label.recipeSpecText ?? '').trim();
   if (recipeSpec) {
     lines.push({
       kind: 'text',
-      text: `食谱：${recipeSpec}`,
+      text: `适配：${recipeSpec}`,
       fontSizeMm: FONT_SIZE_MM.info,
       bold: false,
       align: 'left',
-      advanceMm: compact ? 2.4 : 2.8,
+      advanceMm: compact ? 2.5 : 2.9,
       maxLines: 2,
     });
   }
@@ -337,7 +330,17 @@ export class SupplementLabelService {
     label: SupplementLabel,
     orderNo: string,
     brandName: string,
+    receiverName = '',
   ): string {
+    if (label.labelType === 'SET_COVER') {
+      return this.generateSetCoverLabelImage(
+        label,
+        orderNo,
+        brandName,
+        receiverName,
+      );
+    }
+
     const width = mmToPx(SUPPLEMENT_LABEL_LAYOUT.canvas.widthMm);
     const height = mmToPx(SUPPLEMENT_LABEL_LAYOUT.canvas.heightMm);
 
@@ -621,6 +624,207 @@ export class SupplementLabelService {
         baselineY = segmentBaselineY;
       });
     });
+
+    const buffer = canvas.toBuffer('image/png');
+    return buffer.toString('base64');
+  }
+
+  /**
+   * 渲染多套订单的外层自封袋「套装封面贴」（40×60mm 竖版，严守底部 4mm 安全区）。
+   */
+  private generateSetCoverLabelImage(
+    label: SupplementLabel,
+    orderNo: string,
+    brandName: string,
+    receiverName = '',
+  ): string {
+    const width = mmToPx(SUPPLEMENT_LABEL_LAYOUT.canvas.widthMm);
+    const height = mmToPx(SUPPLEMENT_LABEL_LAYOUT.canvas.heightMm);
+
+    const canvas = createCanvas(width, height);
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = '#000000';
+
+    const contentLeft = mmToPx(SUPPLEMENT_LABEL_LAYOUT.margin.leftMm);
+    const contentRight =
+      width - mmToPx(SUPPLEMENT_LABEL_LAYOUT.margin.rightMm);
+    const contentWidth = contentRight - contentLeft;
+    const safeBottomY =
+      height - mmToPx(SUPPLEMENT_LABEL_LAYOUT.margin.bottomMm);
+
+    // 1. 抬头：品牌（左加粗）+ 外袋套装封面（右加粗）
+    const headerFontPx = mmToPx(FONT_SIZE_MM.header);
+    const headerBaselineY = mmToPx(3.8);
+    const brand = (brandName || '').trim();
+    ctx.font = `bold ${headerFontPx}px "${BOLD_FONT_FAMILY}"`;
+    if (brand) {
+      ctx.textAlign = 'left';
+      ctx.fillText(brand, contentLeft, headerBaselineY);
+      ctx.textAlign = 'right';
+      ctx.fillText('外袋套装封面', contentRight, headerBaselineY);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillText('外袋套装封面', width / 2, headerBaselineY);
+    }
+    this.drawDividerLine(ctx, mmToPx(5.3), contentLeft, contentRight, false);
+
+    // 2. 黑底反白大号套次块
+    const setIndex = Math.max(1, Number(label.setIndex || label.bagIndex || 1));
+    const setTotal = Math.max(1, Number(label.setTotal || label.bagTotal || 1));
+    const heroTop = mmToPx(7.0);
+    const heroHeight = mmToPx(10.0);
+    this.drawRoundedRect(
+      ctx,
+      contentLeft,
+      heroTop,
+      contentWidth,
+      heroHeight,
+      mmToPx(1.0),
+    );
+    ctx.fillStyle = '#000000';
+    ctx.fill();
+
+    ctx.fillStyle = '#FFFFFF';
+    const heroTitlePx = mmToPx(3.5);
+    ctx.font = `bold ${heroTitlePx}px "${BOLD_FONT_FAMILY}"`;
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      setTotal > 1 ? `第 ${setIndex} / ${setTotal} 套` : '单套全量',
+      width / 2,
+      heroTop + mmToPx(5.2),
+    );
+
+    const heroSubPx = mmToPx(1.75);
+    ctx.font = `${heroSubPx}px "${REGULAR_FONT_FAMILY}"`;
+    ctx.fillText(
+      '每次做饭拆用本套全部小袋',
+      width / 2,
+      heroTop + mmToPx(8.5),
+    );
+
+    ctx.fillStyle = '#000000';
+    let cursorY = heroTop + heroHeight;
+
+    // 3. 食谱名
+    const recipeName = (label.recipeName || '').trim();
+    if (recipeName) {
+      let recipeFontPx = mmToPx(2.35);
+      ctx.font = `bold ${recipeFontPx}px "${BOLD_FONT_FAMILY}"`;
+      ctx.textAlign = 'left';
+      while (
+        ctx.measureText(recipeName).width > contentWidth &&
+        recipeFontPx > mmToPx(1.8)
+      ) {
+        recipeFontPx -= 1;
+        ctx.font = `bold ${recipeFontPx}px "${BOLD_FONT_FAMILY}"`;
+      }
+      const recipeText = this.wrapTextByWidth(ctx, recipeName, contentWidth)[0];
+      cursorY += mmToPx(3.7);
+      ctx.fillText(recipeText, contentLeft, cursorY);
+    }
+
+    // 4. 适配食材克重框
+    const totalWeightG = Number(label.totalWeightG || 0);
+    if (Number.isFinite(totalWeightG) && totalWeightG > 0) {
+      const boxTop = cursorY + mmToPx(1.6);
+      const boxHeight = mmToPx(4.8);
+      this.drawRoundedRect(
+        ctx,
+        contentLeft,
+        boxTop,
+        contentWidth,
+        boxHeight,
+        mmToPx(0.7),
+      );
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      const jin = (totalWeightG / 500).toFixed(1);
+      const weightLine = `本套适配食材：${Math.round(totalWeightG)}g（约 ${jin} 斤）`;
+      let weightFontPx = mmToPx(2.0);
+      const padX = mmToPx(1.2);
+      ctx.font = `bold ${weightFontPx}px "${BOLD_FONT_FAMILY}"`;
+      while (
+        ctx.measureText(weightLine).width > contentWidth - padX * 2 &&
+        weightFontPx > 10
+      ) {
+        weightFontPx -= 1;
+        ctx.font = `bold ${weightFontPx}px "${BOLD_FONT_FAMILY}"`;
+      }
+      ctx.textAlign = 'left';
+      ctx.fillText(
+        weightLine,
+        contentLeft + padX,
+        boxTop + Math.round((boxHeight + weightFontPx * 0.72) / 2),
+      );
+      cursorY = boxTop + boxHeight;
+    }
+
+    // 底部预留：分隔线 + 订单/收件人（严格在 4mm 安全区内）
+    const footerBaselineY = safeBottomY - mmToPx(0.6);
+    const footerLineY = footerBaselineY - mmToPx(3.2);
+    this.drawDividerLine(ctx, footerLineY, contentLeft, contentRight, false);
+
+    const footerFontPx = mmToPx(1.75);
+    ctx.font = `${footerFontPx}px "${REGULAR_FONT_FAMILY}"`;
+    ctx.textAlign = 'left';
+    ctx.fillText(orderNo || '', contentLeft, footerBaselineY);
+    if (receiverName) {
+      ctx.font = `bold ${footerFontPx}px "${BOLD_FONT_FAMILY}"`;
+      ctx.textAlign = 'right';
+      ctx.fillText(receiverName, contentRight, footerBaselineY);
+    }
+
+    // 5. 内含补剂双列装箱核对清单
+    const items = label.coverItems || [];
+    if (items.length > 0) {
+      cursorY += mmToPx(3.3);
+      ctx.font = `bold ${mmToPx(1.9)}px "${BOLD_FONT_FAMILY}"`;
+      ctx.textAlign = 'left';
+      ctx.fillText(
+        `内含 ${items.length} 袋补剂（装箱核对）：`,
+        contentLeft,
+        cursorY,
+      );
+
+      const listTop = cursorY + mmToPx(1.5);
+      const listBottom = footerLineY - mmToPx(1.4);
+      const availH = Math.max(mmToPx(4), listBottom - listTop);
+      const colGap = mmToPx(1.5);
+      const colWidth = (contentWidth - colGap) / 2;
+      const rows = Math.ceil(items.length / 2);
+      const rowStep = Math.min(mmToPx(3.2), Math.max(mmToPx(2.15), Math.floor(availH / Math.max(1, rows))));
+      const itemFontPx = Math.max(
+        10,
+        Math.min(mmToPx(1.75), Math.floor(rowStep * 0.72)),
+      );
+      const maxVisibleRows = Math.max(1, Math.floor(availH / rowStep));
+      const maxVisibleItems = maxVisibleRows * 2;
+
+      ctx.font = `${itemFontPx}px "${REGULAR_FONT_FAMILY}"`;
+      ctx.textAlign = 'left';
+
+      items.slice(0, maxVisibleItems).forEach((item, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const x = contentLeft + col * (colWidth + colGap);
+        const y = listTop + row * rowStep + itemFontPx;
+        if (y + Math.ceil(itemFontPx * DESCENT_RATIO) > listBottom) return;
+
+        let text = `[ ] ${item.name} ${item.amountText}`;
+        if (idx === maxVisibleItems - 1 && items.length > maxVisibleItems) {
+          text = `等共 ${items.length} 袋`;
+        }
+        while (ctx.measureText(text).width > colWidth && text.length > 2) {
+          text = `${text.slice(0, -2)}…`;
+        }
+        ctx.fillText(text, x, y);
+      });
+    }
 
     const buffer = canvas.toBuffer('image/png');
     return buffer.toString('base64');

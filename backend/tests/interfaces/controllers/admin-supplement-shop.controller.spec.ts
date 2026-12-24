@@ -181,14 +181,17 @@ describe('AdminSupplementShopController · 分装标签图片', () => {
     expect(response.data?.receiverName).toBe('赵晨');
 
     const images = response.data?.labels ?? [];
-    // 3 袋海藻粉 + 1 袋胆碱片
-    expect(images).toHaveLength(4);
-    expect(new Set(images.map((item) => item.labelId)).size).toBe(4);
+    // 3 袋海藻粉 + 1 袋胆碱片 + 3 张外袋套装封面贴
+    expect(images).toHaveLength(7);
+    expect(new Set(images.map((item) => item.labelId)).size).toBe(7);
     expect(images.map((item) => item.labelId)).toEqual([
       'item-kelp#1',
       'item-kelp#2',
       'item-kelp#3',
       'item-choline#1',
+      'cover#1',
+      'cover#2',
+      'cover#3',
     ]);
 
     images.forEach((item) => {

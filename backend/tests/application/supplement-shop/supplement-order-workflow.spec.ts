@@ -475,7 +475,7 @@ describe('补剂订单 · 分装发货售后', () => {
       expect(kelp.disclaimer).toContain('非直接食用');
       expect(kelp.disclaimer).toContain('干燥剂');
       expect(kelp.usageText).not.toContain('每日');
-      expect(kelp.usageText).toContain('本批需用');
+      expect(kelp.usageText).toBe('整袋加入');
     });
 
     it('标签用法文案区分粉剂整袋加入、容差内整粒整袋加入与明显多备余量的约用提示', async () => {
@@ -514,25 +514,21 @@ describe('补剂订单 · 分装发货售后', () => {
 
       const result = await service.getOrderLabels('order-1');
 
-      expect(result.labels[0].usageText).toBe('本批约用 1.5粒（其余为整装余量）');
-      expect(result.labels[0].actualUsageText).toBe('本批约用：1.5粒');
-      expect(result.labels[0].actualUsageHint).toBe(
-        '其余为整装余量，大概投放即可',
-      );
+      expect(result.labels[0].usageText).toBe('使用 1.5粒');
+      expect(result.labels[0].actualUsageText).toBe('使用 1.5粒');
+      expect(result.labels[0].actualUsageHint).toBe('');
 
-      expect(result.labels[1].usageText).toBe('本批需用：整袋加入');
-      expect(result.labels[1].actualUsageText).toBe('本批需用：整袋加入');
+      expect(result.labels[1].usageText).toBe('整袋加入');
+      expect(result.labels[1].actualUsageText).toBe('整袋加入');
       expect(result.labels[1].actualUsageHint).toBe('');
 
-      expect(result.labels[2].usageText).toBe('本批需用：整袋加入');
-      expect(result.labels[2].actualUsageText).toBe('本批需用：整袋加入');
+      expect(result.labels[2].usageText).toBe('整袋加入');
+      expect(result.labels[2].actualUsageText).toBe('整袋加入');
       expect(result.labels[2].actualUsageHint).toBe('');
 
-      expect(result.labels[3].usageText).toBe('本批约用 0.4粒（其余为整装余量）');
-      expect(result.labels[3].actualUsageText).toBe('本批约用：0.4粒');
-      expect(result.labels[3].actualUsageHint).toBe(
-        '其余为整装余量，大概投放即可',
-      );
+      expect(result.labels[3].usageText).toBe('使用 0.4粒');
+      expect(result.labels[3].actualUsageText).toBe('使用 0.4粒');
+      expect(result.labels[3].actualUsageHint).toBe('');
     });
 
     it('加量后按袋展开：买 3 份就出 3 张，并带「第几袋 / 共几袋」', async () => {
@@ -550,14 +546,20 @@ describe('补剂订单 · 分装发货售后', () => {
 
       const result = await service.getOrderLabels('order-1');
 
-      // 3 袋 + 1 袋
-      expect(result.labels).toHaveLength(4);
+      // 3 袋 + 1 袋 + 3 张外袋套装封面贴
+      const itemLabels = result.labels.filter((l) => l.labelType !== 'SET_COVER');
+      const coverLabels = result.labels.filter((l) => l.labelType === 'SET_COVER');
+      expect(itemLabels).toHaveLength(4);
+      expect(coverLabels).toHaveLength(3);
+      expect(result.labels).toHaveLength(7);
       // 列表 key 用它，必须唯一
-      expect(new Set(result.labels.map((l) => l.labelId)).size).toBe(4);
+      expect(new Set(result.labels.map((l) => l.labelId)).size).toBe(7);
 
-      const kelp = result.labels.filter((l) => l.productName === '海藻粉');
+      const kelp = itemLabels.filter((l) => l.productName === '海藻粉');
       expect(kelp.map((l) => l.bagIndex)).toEqual([1, 2, 3]);
       expect(kelp.every((l) => l.bagTotal === 3)).toBe(true);
+      expect(coverLabels.map((l) => l.setIndex)).toEqual([1, 2, 3]);
+      expect(coverLabels.every((l) => l.setTotal === 3)).toBe(true);
       // 每袋用量是同一个数：加量乘的是成本，不是量，袋子规格不变
       expect(new Set(kelp.map((l) => l.amountText)).size).toBe(1);
       expect(kelp[0].amountText).toBe('23平勺');

@@ -305,11 +305,19 @@ export class AdminSupplementShopController {
       labels: labelData.labels.map((label) => ({
         labelId: label.labelId,
         revisionKey: label.revisionKey,
+        labelType: label.labelType ?? 'ITEM',
+        productName: label.productName,
+        amountText: label.amountText,
+        bagIndex: label.bagIndex,
+        bagTotal: label.bagTotal,
+        setIndex: label.setIndex ?? label.bagIndex,
+        setTotal: label.setTotal ?? label.bagTotal,
         adjusted: label.adjusted ?? false,
         imageBase64: this.supplementLabelService.generateLabelImage(
           label,
           labelData.orderNo,
           labelData.brandName,
+          labelData.receiverName,
         ),
       })),
     });

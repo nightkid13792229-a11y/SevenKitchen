@@ -156,11 +156,11 @@
       </view>
     </view>
 
-    <!-- 配置天数与分装 -->
+    <!-- 配置单次制作量（7/15/30天 + 自定义规格 + 4kg 可忽略轻提醒） -->
     <view class="section cycle-section" v-if="selectedDog">
-      <view class="section-title">
-        <!-- 已有默认值（7 天），不再打红星，避免让人以为必须动它 -->
-        <text class="title-text">快速选择备餐天数</text>
+      <view class="section-title section-title-col">
+        <text class="title-text">单次制作量（按备餐天数估算）</text>
+        <text class="title-sub-text">一份制作单对应一次下锅的食材总量</text>
       </view>
 
       <QuickCyclePackagePlan
@@ -169,7 +169,12 @@
         :package-plan="packagePlan"
         :is-custom="isCustomPackagePlan"
         :editor-open="showPackageEditor"
-        :summary-text="packagePlanInlineSummaryText"
+        :summary-text="diySingleBatchSummaryText"
+        :secondary-summary-text="diySecondarySummaryText"
+        custom-button-label="自定义规格"
+        cancel-custom-label="恢复按天数"
+        entry-hint="按每袋克数与袋数自定义单次制作量，不再按天数自动计算"
+        custom-mode-hint="已启用自定义规格，上方天数按钮暂不生效"
         :warnings="packagePlanWarnings"
         @select-cycle="selectCycle"
         @toggle-custom="togglePackageEditor"
@@ -177,6 +182,43 @@
         @update-row="updatePackagePlanRow"
         @remove-row="removePackagePlanRow"
       />
+
+      <!-- 4 公斤温和轻提醒：不武断、不阻断、支持一键忽略 -->
+      <view v-if="showBigBatchLightHint" class="big-batch-hint">
+        <view class="big-batch-hint-head">
+          <view class="big-batch-hint-title-wrap">
+            <text class="big-batch-pill">轻提醒</text>
+            <text class="big-batch-title">单次食材约 {{ formatKgText(totalPackageGrams) }} 公斤（约 {{ formatJinText(totalPackageGrams) }} 斤）</text>
+          </view>
+          <text class="big-batch-dismiss" @tap="dismissBigBatchHint">忽略</text>
+        </view>
+        <text class="big-batch-desc">
+          如家里锅具容积充裕，可忽略此提示直接生成制作单；若打算分批制作，建议先按单次下锅的量生成，后续购买预分装补剂时可直接选多套独立分装。
+        </text>
+        <view class="big-batch-actions">
+          <button
+            v-if="sevenDayWeightG <= BIG_BATCH_HINT_THRESHOLD_G"
+            class="big-batch-btn-primary"
+            @tap="applySevenDaySingleBatch"
+          >
+            改按 7 天单次量（{{ formatKgText(sevenDayWeightG) }}kg）
+          </button>
+          <button
+            v-else
+            class="big-batch-btn-primary"
+            @tap="applySuggestedCustomBatch"
+          >
+            按单次约 3.5kg 自定义规格
+          </button>
+          <button
+            v-if="!isCustomPackagePlan"
+            class="big-batch-btn-ghost"
+            @tap="togglePackageEditor"
+          >
+            自定义单次规格
+          </button>
+        </view>
+      </view>
     </view>
 
     <!-- 底部操作按钮 -->
@@ -245,6 +287,7 @@ import {
   DEFAULT_ORDER_CYCLE_DAYS,
   ORDER_CYCLE_OPTIONS,
   buildDefaultPackagePlan,
+  getPackagePlanTotal,
   type PackagePlanItem,
 } from '../../utils/order-package-plan'
 
@@ -935,6 +978,86 @@ function toggleFeedingNote() {
   feedingNoteExpanded.value = !feedingNoteExpanded.value
 }
 
+const BIG_BATCH_HINT_THRESHOLD_G = 4000
+const dismissedBigBatchKey = ref('')
+
+const totalPackageGrams = computed(() =>
+  getPackagePlanTotal(normalizedPackagePlan.value).totalGrams,
+)
+
+const totalPackageBags = computed(() =>
+  getPackagePlanTotal(normalizedPackagePlan.value).totalPackages,
+)
+
+const sevenDayWeightG = computed(() => {
+  const intake = Number(displayDailyIntakeG.value) || 0
+  const meals = Math.max(1, Number(selectedDog.value?.mealsPerDay) || 2)
+  if (intake <= 0) return 0
+  return getPackagePlanTotal(
+    buildDefaultPackagePlan({ dailyIntakeG: intake, mealsPerDay: meals, days: 7 }),
+  ).totalGrams
+})
+
+const bigBatchHintKey = computed(
+  () => `${selectedDogId.value}:${Math.round(totalPackageGrams.value)}`,
+)
+
+const showBigBatchLightHint = computed(
+  () =>
+    totalPackageGrams.value > BIG_BATCH_HINT_THRESHOLD_G &&
+    dismissedBigBatchKey.value !== bigBatchHintKey.value,
+)
+
+function formatKgText(grams: number): string {
+  return (grams / 1000).toFixed(2)
+}
+
+function formatJinText(grams: number): string {
+  return (grams / 500).toFixed(1)
+}
+
+const diySingleBatchSummaryText = computed(() => {
+  if (totalPackageGrams.value <= 0) return packagePlanInlineSummaryText.value
+  return `单次约 ${formatKgText(totalPackageGrams.value)} 公斤（约 ${formatJinText(totalPackageGrams.value)} 斤）`
+})
+
+const diySecondarySummaryText = computed(() => {
+  const rows = normalizedPackagePlan.value
+  if (!rows.length || totalPackageGrams.value <= 0) return ''
+  if (rows.length === 1) {
+    return `每餐 ${rows[0].packageSpecG}g × ${rows[0].packageCount} 袋`
+  }
+  return `共 ${totalPackageBags.value} 袋（${rows.map((r) => `${r.packageSpecG}g×${r.packageCount}`).join(' + ')}）`
+})
+
+function dismissBigBatchHint() {
+  dismissedBigBatchKey.value = bigBatchHintKey.value
+}
+
+function applySevenDaySingleBatch() {
+  dismissedBigBatchKey.value = ''
+  isCustomPackagePlan.value = false
+  showPackageEditor.value = false
+  selectedCycleDays.value = 7
+  lastSelectedCycleDays.value = 7
+  rebuildPackagePlan()
+}
+
+function applySuggestedCustomBatch() {
+  dismissedBigBatchKey.value = ''
+  const meals = Math.max(1, Number(selectedDog.value?.mealsPerDay) || 2)
+  const spec = Math.max(
+    30,
+    Math.round(perMealG.value || (displayDailyIntakeG.value || 0) / meals || 150),
+  )
+  const count = Math.max(1, Math.floor(3500 / spec))
+  lastSelectedCycleDays.value = selectedCycleDays.value || lastSelectedCycleDays.value
+  selectedCycleDays.value = null
+  isCustomPackagePlan.value = true
+  showPackageEditor.value = true
+  packagePlan.value = [{ packageSpecG: spec, packageCount: count }]
+}
+
 function selectCycle(days: number) {
   if (isCustomPackagePlan.value) {
     uni.showToast({
@@ -1132,10 +1255,109 @@ function getHealthTagLabel(tagOrUuid: string): string {
   margin-bottom: 20rpx;
 }
 
+.section-title-col {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6rpx;
+}
+
 .title-text {
   font-size: 30rpx;
   font-weight: bold;
   color: #26261f;
+}
+
+.title-sub-text {
+  font-size: 22rpx;
+  color: #6b6653;
+}
+
+.big-batch-hint {
+  margin-top: 20rpx;
+  padding: 20rpx 22rpx;
+  border-radius: 14rpx;
+  background-color: #faf7f0;
+  border: 1rpx solid #e3d7be;
+}
+
+.big-batch-hint-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.big-batch-hint-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.big-batch-pill {
+  flex-shrink: 0;
+  padding: 2rpx 10rpx;
+  border-radius: 6rpx;
+  background-color: #efe4cc;
+  color: #6f5220;
+  font-size: 20rpx;
+  font-weight: 700;
+}
+
+.big-batch-title {
+  font-size: 23rpx;
+  font-weight: 700;
+  color: #5c451c;
+}
+
+.big-batch-dismiss {
+  flex-shrink: 0;
+  font-size: 22rpx;
+  color: #8a8370;
+  padding: 4rpx 8rpx;
+}
+
+.big-batch-desc {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 22rpx;
+  line-height: 1.55;
+  color: #6d5935;
+}
+
+.big-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 14rpx;
+}
+
+.big-batch-btn-primary,
+.big-batch-btn-ghost {
+  margin: 0;
+  height: 58rpx;
+  line-height: 58rpx;
+  padding: 0 20rpx;
+  border-radius: 10rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.big-batch-btn-primary::after,
+.big-batch-btn-ghost::after {
+  border: none;
+}
+
+.big-batch-btn-primary {
+  background-color: #1e3a2f;
+  color: #ffffff;
+}
+
+.big-batch-btn-ghost {
+  background-color: #ffffff;
+  color: #6f5220;
+  border: 1rpx solid #d6c5a3;
 }
 
 /* 食谱信息卡片 */

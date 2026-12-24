@@ -276,35 +276,54 @@ export interface SupplementOrderAftersaleCaseView {
   refundStatus?: string | null;
 }
 
+export type SupplementLabelType = 'ITEM' | 'SET_COVER';
+
+export interface SupplementCoverChecklistItem {
+  name: string;
+  amountText: string;
+}
+
 export interface SupplementLabel {
   /** 标签唯一标识：同一个补剂有多袋时各不相同，列表 key 用它 */
   labelId: string;
-  /** 内容指纹：包含补剂/每袋量/单位/效期/袋号，用于替换后精准识别哪几张需重打 */
+  /** 内容指纹：包含补剂/每袋量/单位/效期/套号，用于替换后精准识别哪几张需重打 */
   revisionKey?: string;
+  /** 标签类型：ITEM=小袋补剂标签；SET_COVER=多套外层自封袋套装封面贴 */
+  labelType?: SupplementLabelType;
   /** 该补剂是否经管理员手动调整过 */
   adjusted?: boolean;
   itemId: string;
   productName: string;
   amountText: string;
-  /** 这是该补剂的第几袋（从 1 开始） */
+  /** 这是该补剂的第几套/袋（从 1 开始） */
   bagIndex: number;
-  /** 该补剂一共几袋。加量后 > 1，此时每袋都要贴一张标签 */
+  /** 该补剂一共几套/袋。加量后 > 1，此时每套都要贴一张标签 */
   bagTotal: number;
+  /** 套装序号（从 1 开始） */
+  setIndex?: number;
+  /** 总套数 */
+  setTotal?: number;
   packedDate: string;
   expiryDate: string;
   batchNo: string | null;
   storageCondition: string;
   sourceProduct: string;
   sourceExpiryDate: string;
-  /** 关联食谱名称与饭量规格（2026-12-19 老板要求显示在订单号下方） */
+  /** 关联食谱名称与适配食材克重 */
   recipeSpecText?: string;
-  /** 标签「用法」：本制作单实际需用量（与分装取整量区分，避免误导为每日用量） */
+  /** 关联食谱名（供封面贴使用） */
+  recipeName?: string;
+  /** 单套适配食材总克重（供封面贴使用） */
+  totalWeightG?: number | null;
+  /** 封面贴内含补剂清单（供外袋装箱核对） */
+  coverItems?: SupplementCoverChecklistItem[];
+  /** 标签「用法」：精简为「整袋加入」或「使用 X」 */
   usageText: string;
-  /** 热敏标签显著提示：本批实际需用文案（如「本批需用：1.5粒」或「本批需用：4.6g（整袋加入）」） */
+  /** 热敏标签显著提示：「整袋加入」或「使用 X」 */
   actualUsageText?: string;
-  /** 热敏标签显著提示副行：存在取整余量时的说明（如「含0.5粒整装余量，请按需用添加」） */
+  /** 已精简去掉余量长句，保留可选字段兼容旧调用方 */
   actualUsageHint?: string;
-  /** 是否与食谱参考款不同（自动换款或管理员调品时为 true） */
+  /** 仅后台数据留痕；标签纸面不再展示已换款提示 */
   isSubstituted?: boolean;
   /** 标签「分装者」：第一版用品牌名，后续可接操作人 */
   packerName: string;
@@ -2282,7 +2301,8 @@ export class SupplementOrderService {
     }
 
     const config = await this.configService.getConfig();
-    const recipeSpecText = await this.buildLabelRecipeSpecText(order);
+    const recipeMeta = await this.buildLabelRecipeMeta(order);
+    const receiverName = this.readReceiverName(order.shippingAddressSnapshot);
 
     let packerName = config.labelBrandName;
     try {
@@ -2306,91 +2326,145 @@ export class SupplementOrderService {
       // 旧单/测试环境没有事件表时回退品牌名
     }
 
+    const setTotal = order.items.reduce(
+      (max, item) => Math.max(max, Math.max(1, item.bags ?? 1)),
+      1,
+    );
+
+    const itemLabels: SupplementLabel[] = order.items.flatMap((item) => {
+      const bagTotal = Math.max(1, item.bags ?? 1);
+      const expiryDate = this.toDateText(item.packedExpiryDate);
+      const requestedNum = Number(item.requestedAmount);
+      const packedNum = Number(item.packedAmount);
+      const usageDisplay = resolveSupplementUsageDisplay(
+        requestedNum,
+        packedNum,
+        item.unit,
+      );
+      const isSubstituted = Boolean(
+        (item.sourceIngredientId &&
+          item.sourceIngredientId !== item.ingredientId) ||
+          (item as any).adjustedAt ||
+          (item as any).originalItem,
+      );
+      const usageShortText =
+        Number.isFinite(packedNum) && packedNum > 0
+          ? usageDisplay.showApproxUsage
+            ? `使用 ${usageDisplay.approxAmountText}${item.unit}`
+            : '整袋加入'
+          : '整袋加入';
+      const recipeSpecText = this.formatLabelRecipeSpecText(
+        recipeMeta,
+        bagTotal > 1,
+      );
+      const shared = {
+        labelType: 'ITEM' as const,
+        itemId: item.id,
+        productName: item.name,
+        amountText: `${formatAmount(item.packedAmount)}${item.unit}`,
+        packedDate: item.packedAt
+          ? TimezoneUtil.shanghaiDateKey(item.packedAt)
+          : '',
+        expiryDate,
+        batchNo: item.batchNo,
+        storageCondition: item.storageCondition || DEFAULT_STORAGE_CONDITION,
+        sourceProduct: [item.brand, item.productModel]
+          .filter(Boolean)
+          .join(' · '),
+        sourceExpiryDate: this.toDateText(item.sourceExpiryDate),
+        recipeSpecText,
+        recipeName: recipeMeta.recipeName,
+        totalWeightG: recipeMeta.totalWeightG,
+        adjusted: Boolean((item as any).adjustedAt),
+        isSubstituted,
+        actualUsageText:
+          Number.isFinite(packedNum) && packedNum > 0
+            ? usageShortText
+            : undefined,
+        actualUsageHint: '',
+        usageText: usageShortText,
+        packerName,
+        disclaimer: config.labelIncludeDesiccantNotice
+          ? `${LABEL_DISCLAIMER}；${LABEL_DESICCANT_NOTICE}`
+          : LABEL_DISCLAIMER,
+      };
+
+      return Array.from({ length: bagTotal }, (_, index) => ({
+        ...shared,
+        labelId: `${item.id}#${index + 1}`,
+        revisionKey: `${item.id}:${item.ingredientId}:${formatAmount(item.packedAmount)}:${item.unit}:${expiryDate}#${index + 1}`,
+        bagIndex: index + 1,
+        bagTotal,
+        setIndex: index + 1,
+        setTotal: bagTotal,
+      }));
+    });
+
+    // 多套订单（>= 2 套）为每套外层大自封袋自动生成 1 张「外袋套装封面贴」
+    const coverLabels: SupplementLabel[] = [];
+    if (setTotal > 1) {
+      const packedDate =
+        itemLabels.find((l) => l.packedDate)?.packedDate ||
+        TimezoneUtil.shanghaiDateKey(new Date());
+      const coverBaseItems: SupplementCoverChecklistItem[] = order.items.map(
+        (item) => ({
+          name: item.name,
+          amountText: `${formatAmount(item.packedAmount)}${item.unit}`,
+        }),
+      );
+      const coverFingerprint = coverBaseItems
+        .map((it) => `${it.name}:${it.amountText}`)
+        .join('|');
+      for (let setIndex = 1; setIndex <= setTotal; setIndex += 1) {
+        coverLabels.push({
+          labelId: `cover#${setIndex}`,
+          revisionKey: `cover:${setIndex}/${setTotal}:${recipeMeta.totalWeightG ?? ''}:${coverFingerprint}`,
+          labelType: 'SET_COVER',
+          adjusted: order.items.some((item) => Boolean((item as any).adjustedAt)),
+          itemId: `cover-${setIndex}`,
+          productName: '外袋套装封面',
+          amountText: `内含 ${coverBaseItems.length} 袋`,
+          bagIndex: setIndex,
+          bagTotal: setTotal,
+          setIndex,
+          setTotal,
+          packedDate,
+          expiryDate: '',
+          batchNo: null,
+          storageCondition: '',
+          sourceProduct: '',
+          sourceExpiryDate: '',
+          recipeSpecText: this.formatLabelRecipeSpecText(recipeMeta, true),
+          recipeName: recipeMeta.recipeName,
+          totalWeightG: recipeMeta.totalWeightG,
+          coverItems: coverBaseItems,
+          usageText: '每次做饭拆用本套全部小袋',
+          actualUsageText: '',
+          actualUsageHint: '',
+          packerName,
+          disclaimer: '',
+        });
+      }
+    }
+
     return {
       orderNo: order.orderNo,
       brandName: config.labelBrandName,
-      receiverName: this.readReceiverName(order.shippingAddressSnapshot),
-      // 加量的语义是「同一个补剂多做几袋**同样规格**的小袋」，所以一个补剂
-      // 对应 bags 袋、需要 bags 张标签（内容相同，只差第几袋的序号）。
-      // 展开放在这里做，免得每个调用方各自实现一遍、然后有人漏掉 —— 之前
-      // 就是每个补剂只出一条记录，买 3 份的订单会有 2 袋没标签可贴。
-      labels: order.items.flatMap((item) => {
-        const bagTotal = Math.max(1, item.bags ?? 1);
-        const expiryDate = this.toDateText(item.packedExpiryDate);
-        const requestedNum = Number(item.requestedAmount);
-        const packedNum = Number(item.packedAmount);
-        const usageDisplay = resolveSupplementUsageDisplay(
-          requestedNum,
-          packedNum,
-          item.unit,
-        );
-        const isSubstituted = Boolean(
-          (item.sourceIngredientId &&
-            item.sourceIngredientId !== item.ingredientId) ||
-            (item as any).adjustedAt ||
-            (item as any).originalItem,
-        );
-        const actualUsageText =
-          Number.isFinite(packedNum) && packedNum > 0
-            ? usageDisplay.showApproxUsage
-              ? `本批约用：${usageDisplay.approxAmountText}${item.unit}`
-              : '本批需用：整袋加入'
-            : undefined;
-        const actualUsageHint = usageDisplay.showApproxUsage
-          ? '其余为整装余量，大概投放即可'
-          : '';
-        const shared = {
-          itemId: item.id,
-          productName: item.name,
-          // packedAmount 是**每袋**的量（加量乘的是成本，不是量），
-          // 所以同一补剂的每一袋标签写同一个数。
-          amountText: `${formatAmount(item.packedAmount)}${item.unit}`,
-          packedDate: item.packedAt
-            ? TimezoneUtil.shanghaiDateKey(item.packedAt)
-            : '',
-          expiryDate,
-          batchNo: item.batchNo,
-          storageCondition: item.storageCondition || DEFAULT_STORAGE_CONDITION,
-          sourceProduct: [item.brand, item.productModel]
-            .filter(Boolean)
-            .join(' · '),
-          sourceExpiryDate: this.toDateText(item.sourceExpiryDate),
-          recipeSpecText,
-          adjusted: Boolean((item as any).adjustedAt),
-          isSubstituted,
-          actualUsageText,
-          actualUsageHint,
-          usageText: usageDisplay.showApproxUsage
-            ? `本批约用 ${usageDisplay.approxAmountText}${item.unit}（其余为整装余量）`
-            : '本批需用：整袋加入',
-          packerName,
-          disclaimer: config.labelIncludeDesiccantNotice
-            ? `${LABEL_DISCLAIMER}；${LABEL_DESICCANT_NOTICE}`
-            : LABEL_DISCLAIMER,
-        };
-
-        return Array.from({ length: bagTotal }, (_, index) => ({
-          ...shared,
-          labelId: `${item.id}#${index + 1}`,
-          revisionKey: `${item.id}:${item.ingredientId}:${formatAmount(item.packedAmount)}:${item.unit}:${expiryDate}#${index + 1}`,
-          bagIndex: index + 1,
-          bagTotal,
-        }));
-      }),
+      receiverName,
+      labels: [...itemLabels, ...coverLabels],
     };
   }
 
   /**
-   * 拼出标签底部展示的「食谱名称 + 饭量规格」（2026-12-19 老板要求）。
-   * 例如：「经典牛肉鲜食 · 150g×14袋(共2100g)」。
+   * 提取标签所需的食谱名与单套适配食材总重（克）。
    */
-  private async buildLabelRecipeSpecText(order: {
+  private async buildLabelRecipeMeta(order: {
     recipeName: string | null;
     diySheetId: string | null;
     items: Array<{ dosageSnapshot?: unknown }>;
-  }): Promise<string> {
+  }): Promise<{ recipeName: string; totalWeightG: number | null }> {
     let recipeName = (order.recipeName || '').trim();
-    let mealSpec = '';
+    let totalWeightG: number | null = null;
 
     if (order.diySheetId) {
       try {
@@ -2415,28 +2489,19 @@ export class SupplementOrderService {
               ? snapSheet.packagePlan
               : null;
           if (Array.isArray(plan) && plan.length > 0) {
-            const parts: string[] = [];
             let totalG = 0;
             for (const row of plan) {
               const spec = Math.round(Number((row as any)?.packageSpecG));
               const count = Math.round(Number((row as any)?.packageCount));
               if (Number.isFinite(spec) && spec > 0 && Number.isFinite(count) && count > 0) {
-                parts.push(`${spec}g×${count}袋`);
                 totalG += spec * count;
               }
             }
-            if (parts.length > 0) {
-              mealSpec =
-                parts.length === 1
-                  ? `${parts[0]}(共${totalG}g)`
-                  : `${parts.join('+')}(共${totalG}g)`;
-            }
+            if (totalG > 0) totalWeightG = totalG;
           }
-          if (!mealSpec) {
-            const totalG = Math.round(computeSheetTotalWeightG(sheet));
-            if (totalG > 0) {
-              mealSpec = `共${totalG}g`;
-            }
+          if (!totalWeightG) {
+            const computed = Math.round(computeSheetTotalWeightG(sheet));
+            if (computed > 0) totalWeightG = computed;
           }
         }
       } catch {
@@ -2444,16 +2509,27 @@ export class SupplementOrderService {
       }
     }
 
-    if (!mealSpec) {
+    if (!totalWeightG) {
       const snapTotal = Number(
         (order.items?.[0]?.dosageSnapshot as any)?.totalWeightG ?? 0,
       );
       if (Number.isFinite(snapTotal) && snapTotal > 0) {
-        mealSpec = `共${Math.round(snapTotal)}g`;
+        totalWeightG = Math.round(snapTotal);
       }
     }
 
-    return [recipeName, mealSpec].filter(Boolean).join(' · ');
+    return { recipeName, totalWeightG };
+  }
+
+  private formatLabelRecipeSpecText(
+    meta: { recipeName: string; totalWeightG: number | null },
+    isMultiSet: boolean,
+  ): string {
+    const weightPart =
+      meta.totalWeightG && meta.totalWeightG > 0
+        ? `${isMultiSet ? '每套配' : '配'}${meta.totalWeightG}g食材`
+        : '';
+    return [meta.recipeName, weightPart].filter(Boolean).join(' · ');
   }
 
   private toDateText(value: Date | null): string {

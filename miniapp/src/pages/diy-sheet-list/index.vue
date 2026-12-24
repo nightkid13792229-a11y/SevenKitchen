@@ -93,6 +93,7 @@
               <view class="badge-row">
                 <text class="dog-badge">给 {{ sheet.dogName || '爱犬' }}</text>
                 <text v-if="isSheetArchived(sheet)" class="archive-badge">已下单存档</text>
+                <text v-if="sheet.recipeUnpublished" class="unpublished-badge">食谱已下架</text>
               </view>
             </view>
           </view>
@@ -137,6 +138,7 @@
 
             <view class="action-group">
               <button
+                v-if="!sheet.recipeUnpublished"
                 class="action-btn action-btn--secondary"
                 @tap.stop="adjustPortion(sheet)"
               >
@@ -719,6 +721,17 @@ onPullDownRefresh(async () => {
   background: #f2efe4;
   border: 1rpx solid #e3dcc7;
   color: #7b7359;
+  font-size: 22rpx;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.unpublished-badge {
+  padding: 4rpx 16rpx;
+  border-radius: 999rpx;
+  background: #efefe9;
+  border: 1rpx solid #dedcd2;
+  color: #7c7869;
   font-size: 22rpx;
   font-weight: 500;
   flex-shrink: 0;

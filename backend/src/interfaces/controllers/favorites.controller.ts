@@ -312,21 +312,86 @@ export class FavoritesController {
           id: true,
           recipeId: true,
           version: true,
+          status: true,
+          isCustomRecipe: true,
           name: true,
           coverImageUrl: true,
           description: true,
           energyDensityKcalPerKg: true,
           applicableLifeStages: true,
+          series: {
+            select: {
+              status: true,
+              businessStatus: true,
+              deletedAt: true,
+            },
+          },
         },
       });
+
+      // 检查同一业务食谱编号是否有任一已公开版本（收藏旧版本时，只要有新版上架就不算下架）
+      const bizRecipeIds = Array.from(
+        new Set(recipes.map((r) => r.recipeId).filter(Boolean)),
+      );
+      const publishedBizIdSet = new Set<string>();
+      if (bizRecipeIds.length > 0) {
+        const publishedSiblings = await this.prisma.recipe.findMany({
+          where: {
+            recipeId: { in: bizRecipeIds },
+            status: 'PUBLIC',
+            OR: [
+              { seriesId: null },
+              {
+                series: {
+                  is: {
+                    status: 'ACTIVE',
+                    businessStatus: 'PUBLIC',
+                    deletedAt: null,
+                  },
+                },
+              },
+            ],
+          },
+          select: { recipeId: true },
+        });
+        for (const sibling of publishedSiblings) {
+          publishedBizIdSet.add(sibling.recipeId);
+        }
+      }
 
       // 组合数据，按收藏时间排序
       const favoriteList = favorites.map((favorite) => {
         const recipe = recipes.find((r) => r.id === favorite.recipeId);
+        const isAvailable = recipe
+          ? Boolean(
+              recipe.isCustomRecipe ||
+                recipe.status === 'PRIVATE_CUSTOM' ||
+                publishedBizIdSet.has(recipe.recipeId) ||
+                (recipe.status === 'PUBLIC' &&
+                  (!recipe.series ||
+                    (recipe.series.status === 'ACTIVE' &&
+                      recipe.series.businessStatus === 'PUBLIC' &&
+                      !recipe.series.deletedAt))),
+            )
+          : false;
+        const isUnpublished = !isAvailable;
         return {
           id: favorite.id,
           recipeId: favorite.recipeId,
-          recipe: recipe || null,
+          isUnpublished,
+          recipe: recipe
+            ? {
+                id: recipe.id,
+                recipeId: recipe.recipeId,
+                version: recipe.version,
+                name: recipe.name,
+                coverImageUrl: recipe.coverImageUrl,
+                description: recipe.description,
+                energyDensityKcalPerKg: recipe.energyDensityKcalPerKg,
+                applicableLifeStages: recipe.applicableLifeStages,
+                isUnpublished,
+              }
+            : null,
           createdAt: favorite.createdAt,
         };
       });

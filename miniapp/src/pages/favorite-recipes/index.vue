@@ -35,7 +35,8 @@
         v-for="item in favorites"
         :key="item.id"
         class="recipe-card"
-        @tap="goToRecipeDetail(item.recipe?.recipeId)"
+        :class="{ 'recipe-card--unpublished': isItemUnpublished(item) }"
+        @tap="handleCardTap(item)"
       >
         <image
           v-if="item.recipe?.coverImageUrl"
@@ -49,7 +50,10 @@
         </view>
 
         <view class="recipe-info">
-          <text class="recipe-name">{{ item.recipe?.name || '未知食谱' }}</text>
+          <view class="recipe-name-row">
+            <text class="recipe-name">{{ item.recipe?.name || '未知食谱' }}</text>
+            <text v-if="isItemUnpublished(item)" class="unpublished-pill">已下架</text>
+          </view>
           <text v-if="item.recipe?.description" class="recipe-desc">
             {{ item.recipe.description }}
           </text>
@@ -70,7 +74,8 @@
         </view>
 
         <view class="recipe-action-row">
-          <text class="action-detail">查看详情 ›</text>
+          <text v-if="!isItemUnpublished(item)" class="action-detail">查看详情 ›</text>
+          <text v-else class="action-detail action-detail--muted">该食谱已下架</text>
           <view
             class="action-remove"
             @tap.stop="removeFavorite(item.recipeId, item.recipe?.name)"
@@ -116,6 +121,7 @@ import { normalizeImageUrl, CURRENT_SHARE_CONFIG } from '../../utils/config'
 interface FavoriteItem {
   id: string
   recipeId: string
+  isUnpublished?: boolean
   recipe: {
     id: string
     recipeId: string
@@ -125,6 +131,7 @@ interface FavoriteItem {
     description?: string
     energyDensityKcalPerKg: number
     targetHealthTags?: string[]
+    isUnpublished?: boolean
   } | null
   createdAt: string
 }
@@ -311,6 +318,21 @@ async function removeFavorite(recipeId: string, recipeName?: string): Promise<vo
       }
     },
   })
+}
+
+function isItemUnpublished(item: FavoriteItem): boolean {
+  return Boolean(item.isUnpublished || item.recipe?.isUnpublished || !item.recipe)
+}
+
+function handleCardTap(item: FavoriteItem): void {
+  if (isItemUnpublished(item)) {
+    uni.showToast({
+      title: '该食谱已下架，可取消收藏',
+      icon: 'none',
+    })
+    return
+  }
+  goToRecipeDetail(item.recipe?.recipeId)
 }
 
 // 跳转到食谱详情
@@ -525,13 +547,41 @@ onShareTimeline(() => {
   padding: 24rpx 26rpx 20rpx;
 }
 
+.recipe-card--unpublished {
+  opacity: 0.78;
+}
+
+.recipe-card--unpublished .recipe-cover {
+  filter: grayscale(40%);
+}
+
+.recipe-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 10rpx;
+}
+
 .recipe-name {
+  flex: 1;
+  min-width: 0;
   font-size: 32rpx;
   font-weight: 700;
   color: #26261f;
-  margin-bottom: 10rpx;
   display: block;
   line-height: 1.4;
+}
+
+.unpublished-pill {
+  flex-shrink: 0;
+  font-size: 22rpx;
+  color: #7c7869;
+  background: #efefe9;
+  border: 1rpx solid #dedcd2;
+  border-radius: 999rpx;
+  padding: 4rpx 16rpx;
+  line-height: 1.3;
 }
 
 .recipe-desc {
@@ -577,6 +627,11 @@ onShareTimeline(() => {
   font-size: 26rpx;
   font-weight: 600;
   color: #1e3a2f;
+}
+
+.action-detail--muted {
+  font-weight: 400;
+  color: #8c8670;
 }
 
 .action-remove {

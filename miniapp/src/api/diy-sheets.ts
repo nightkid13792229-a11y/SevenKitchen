@@ -25,6 +25,7 @@ export interface DIYSheetSummary {
   recipeId: string
   recipeName: string
   recipeCoverImageUrl?: string | null
+  recipeUnpublished?: boolean
   dogId: string
   dogName: string
   /** @deprecated 2026-11-01 起新单为 null；只用于还原没有 packagePlan 的老单 */

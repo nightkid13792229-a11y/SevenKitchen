@@ -151,4 +151,63 @@ describe('DIYSheetStorageService · 封面图补齐与单条查询', () => {
       NotFoundException,
     );
   });
+
+  it('findAllByUser 准确标记已下架食谱的 recipeUnpublished 状态（不影响定制食谱与公开食谱）', async () => {
+    const prisma = {
+      dIYSheet: {
+        findMany: jest.fn().mockResolvedValue([
+          makeSheetRow({ id: 's-pub', recipeId: 'r-pub' }),
+          makeSheetRow({ id: 's-unpub', recipeId: 'r-unpub' }),
+          makeSheetRow({ id: 's-series-draft', recipeId: 'r-series-draft' }),
+          makeSheetRow({ id: 's-custom', recipeId: 'r-custom' }),
+        ]),
+      },
+      recipe: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            recipeId: 'r-pub',
+            version: 2,
+            status: 'PUBLIC',
+            isCustomRecipe: false,
+            coverImageUrl: 'https://cdn.example.com/pub.jpg',
+            series: { status: 'ACTIVE', businessStatus: 'PUBLIC', deletedAt: null },
+          },
+          {
+            recipeId: 'r-unpub',
+            version: 3,
+            status: 'DRAFT',
+            isCustomRecipe: false,
+            coverImageUrl: 'https://cdn.example.com/unpub.jpg',
+            series: { status: 'ACTIVE', businessStatus: 'DRAFT', deletedAt: null },
+          },
+          {
+            recipeId: 'r-series-draft',
+            version: 1,
+            status: 'PUBLIC',
+            isCustomRecipe: false,
+            coverImageUrl: null,
+            series: { status: 'DELETED', businessStatus: 'DRAFT', deletedAt: new Date() },
+          },
+          {
+            recipeId: 'r-custom',
+            version: 1,
+            status: 'PRIVATE_CUSTOM',
+            isCustomRecipe: true,
+            coverImageUrl: null,
+            series: null,
+          },
+        ]),
+      },
+    };
+
+    const service = new DIYSheetStorageService(prisma as never);
+    const result = await service.findAllByUser('user-1');
+
+    expect(result.map((item) => [item.id, item.recipeUnpublished])).toEqual([
+      ['s-pub', false],
+      ['s-unpub', true],
+      ['s-series-draft', true],
+      ['s-custom', false],
+    ]);
+  });
 });

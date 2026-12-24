@@ -681,6 +681,7 @@ export class RecipesController {
     shareToken?: string,
     req?: any,
     orderNo?: string | null,
+    diySheetId?: string | null,
   ): Promise<Recipe | null> {
     // 合并掉的旧编号（2026-11-17）先换成正式编号
     const id = resolveMergedRecipeId(rawId);
@@ -752,6 +753,43 @@ export class RecipesController {
           recipe.customerOwnerId === (user.customerId || user.userId))
       ) {
         return recipe;
+      }
+    }
+
+    /**
+     * 已下架食谱的老顾客制作单兼容（2026-12-25）：
+     *
+     * 产品线食谱下架后，正式记录会退回 DRAFT（不会被物理删掉）。
+     * 若顾客从「我的制作单」带着本人的 diySheetId 回看，只要校验该制作单确实归属
+     * 当前登录顾客且食谱编号匹配，就允许只读查看当时绑定的版本（不向陌生人泄露）。
+     */
+    const trimmedDiySheetId = String(diySheetId ?? '').trim();
+    if (trimmedDiySheetId && this.prisma?.dIYSheet?.findFirst) {
+      const user = this.getRequestUser(req);
+      const customerId = user?.customerId || user?.userId;
+      if (user && customerId) {
+        const sheet = await this.prisma.dIYSheet.findFirst({
+          where: { id: trimmedDiySheetId, userId: customerId },
+          select: { recipeId: true, recipeVersion: true },
+        });
+        if (sheet) {
+          const sheetCanonicalId = resolveMergedRecipeId(sheet.recipeId);
+          if (
+            sheet.recipeId === rawId ||
+            sheet.recipeId === id ||
+            sheetCanonicalId === id
+          ) {
+            const pinnedVersion = Number(sheet.recipeVersion);
+            if (Number.isInteger(pinnedVersion) && pinnedVersion > 0) {
+              const pinned = await this.recipeRepository.findByIdAndVersion(
+                id,
+                pinnedVersion,
+              );
+              if (pinned) return pinned;
+            }
+            return recipe;
+          }
+        }
       }
     }
 
@@ -1782,7 +1820,14 @@ export class RecipesController {
       lifeStageMatch: RecipeLifeStageMatchDto;
       availableLifeStageVersions: RecipeLifeStageVersionDto[];
     },
+    options?: {
+      isUnpublished?: boolean;
+    },
   ): Promise<RecipeDetailDto> {
+    if (options?.isUnpublished) {
+      const detail = await this.buildRecipeDetail(recipe, seriesSelection);
+      return { ...detail, canBuyFinishedFood: false, isUnpublished: true };
+    }
     const [detail, canBuyFinishedFood] = await Promise.all([
       this.buildRecipeDetail(recipe, seriesSelection),
       this.resolveCanBuyFinishedFood(recipe),
@@ -2169,7 +2214,13 @@ export class RecipesController {
     @Query('shareToken') shareToken?: string,
     @Req() req?: any,
   ): Promise<ApiResponseDto<unknown>> {
-    const recipe = await this.getAccessibleRecipe(id, shareToken, req, orderId);
+    const recipe = await this.getAccessibleRecipe(
+      id,
+      shareToken,
+      req,
+      orderId,
+      diySheetId,
+    );
     if (!recipe) {
       throw new NotFoundException('Recipe not found');
     }
@@ -2235,7 +2286,13 @@ export class RecipesController {
     @Query('shareToken') shareToken?: string,
     @Req() req?: any,
   ): Promise<ApiResponseDto<unknown>> {
-    const recipe = await this.getAccessibleRecipe(id, shareToken, req, orderId);
+    const recipe = await this.getAccessibleRecipe(
+      id,
+      shareToken,
+      req,
+      orderId,
+      diySheetId,
+    );
     if (!recipe) {
       throw new NotFoundException('Recipe not found');
     }
@@ -2284,6 +2341,12 @@ export class RecipesController {
     description:
       '定制订单号：带上则按交付记录冻结的那一版取食谱（不带取最新版）',
   })
+  @ApiQuery({
+    name: 'diySheetId',
+    required: false,
+    description:
+      '本人已保存的 DIY 制作单 ID：用于回看已下架食谱的历史制作单',
+  })
   @ApiResponse({
     status: 200,
     description: 'Recipe detail',
@@ -2298,8 +2361,10 @@ export class RecipesController {
     @Query('manual') manual?: string,
     @Query('orderId') orderId?: string,
     @Req() req?: any,
+    @Query('diySheetId') diySheetId?: string,
   ): Promise<ApiResponseDto<RecipeDetailDto> | ApiResponseDto<null>> {
     const pinnedOrderId = String(orderId ?? '').trim();
+    const pinnedDiySheetId = String(diySheetId ?? '').trim();
     const manualSelection =
       manual === undefined ? Boolean(lifeStage) : manual === 'true';
     const accessibleRecipe = await this.getAccessibleRecipe(
@@ -2307,6 +2372,7 @@ export class RecipesController {
       shareToken,
       req,
       pinnedOrderId || null,
+      pinnedDiySheetId || null,
     );
 
     /**
@@ -2322,9 +2388,33 @@ export class RecipesController {
       );
     }
 
-    if (accessibleRecipe && accessibleRecipe.status !== 'PUBLIC') {
+    if (
+      pinnedDiySheetId &&
+      accessibleRecipe &&
+      !(await this.isPublicRecipeVisible(accessibleRecipe))
+    ) {
+      const isUnpublished =
+        !accessibleRecipe.isCustomRecipe &&
+        accessibleRecipe.status !== RecipeStatus.PRIVATE_CUSTOM;
       return ApiResponseDto.success(
-        await this.buildRecipeDetailWithOrderability(accessibleRecipe),
+        await this.buildRecipeDetailWithOrderability(
+          accessibleRecipe,
+          undefined,
+          { isUnpublished },
+        ),
+      );
+    }
+
+    if (accessibleRecipe && accessibleRecipe.status !== 'PUBLIC') {
+      const isUnpublished =
+        !accessibleRecipe.isCustomRecipe &&
+        accessibleRecipe.status !== RecipeStatus.PRIVATE_CUSTOM;
+      return ApiResponseDto.success(
+        await this.buildRecipeDetailWithOrderability(
+          accessibleRecipe,
+          undefined,
+          { isUnpublished },
+        ),
       );
     }
 

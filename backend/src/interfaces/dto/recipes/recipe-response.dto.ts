@@ -154,6 +154,12 @@ export class RecipeDetailDto extends RecipeSummaryDto {
   @ApiPropertyOptional({ example: true })
   canBuyFinishedFood?: boolean;
 
+  @ApiPropertyOptional({
+    description:
+      '该食谱是否已从公开产品线下架（仅在通过本人历史制作单等兼容入口回看时为 true）',
+  })
+  isUnpublished?: boolean;
+
   @ApiPropertyOptional({ example: '七厨房' })
   designSource?: string;
 

@@ -18,6 +18,13 @@
       @restore="restoreSheetWeightPlan"
     />
 
+    <!-- 已下架食谱的历史制作单温和提示（2026-12-25） -->
+    <view v-if="isRecipeUnpublished" class="unpublished-notice-bar">
+      <text class="unpublished-notice-text">
+        该食谱已下架升级，您仍可照本制作单查看原料与做法
+      </text>
+    </view>
+
     <!-- 1. 食谱信息卡片 -->
     <view class="section recipe-info-section">
       <view class="recipe-cover-wrapper">
@@ -927,9 +934,13 @@ const makingPurchaseFacts = computed(() => {
   ]
 })
 
+/** 该食谱是否已下架（老顾客通过本人已保存制作单回看时为 true） */
+const isRecipeUnpublished = computed(() => Boolean(recipe.value?.isUnpublished))
+
 /** 底部固定栏是否展示「购买预分装补剂」 */
 const canBuySupplements = computed(
   () =>
+    !isRecipeUnpublished.value &&
     supplementShopEnabled.value &&
     (supplementPlan.value?.items || []).some((item) =>
       (item.repackPool || []).some((option) => option.available)
@@ -1725,6 +1736,7 @@ async function autoSaveDiySheet(): Promise<string> {
    * 后端也会挡（食谱必须存在），这里先挡一道，省一次必然失败的请求。
    */
   if (!recipe.value?.id) return ''
+  if (isRecipeUnpublished.value) return currentDiySheetId.value || ''
   if (pendingSavePromise) return pendingSavePromise
 
   const task = (async (): Promise<string> => {
@@ -1832,7 +1844,8 @@ async function loadRecipe() {
       method: 'GET',
       data: {
         ...(orderId.value ? { orderId: orderId.value } : {}),
-        ...(shareToken.value ? { shareToken: shareToken.value } : {})
+        ...(shareToken.value ? { shareToken: shareToken.value } : {}),
+        ...(currentDiySheetId.value ? { diySheetId: currentDiySheetId.value } : {})
       }
     })
 
@@ -2288,6 +2301,26 @@ function saveImageToPhotosAlbum(filePath: string) {
  */
 function handleSaveMenu() {
   if (!isPageDataLoaded.value || isGeneratingImage.value) return
+
+  if (isRecipeUnpublished.value) {
+    uni.showActionSheet({
+      itemList: ['保存为图片'],
+      success: (res) => {
+        if (res.tapIndex === 0) {
+          if (!recipe.value.name || !dog.value) {
+            uni.showToast({
+              title: '制作单加载中',
+              icon: 'none'
+            })
+            return
+          }
+          void handlePrint()
+        }
+      },
+      fail: () => {},
+    })
+    return
+  }
 
   uni.showActionSheet({
     itemList: ['保存为图片', '保存到我的制作单'],
@@ -2818,6 +2851,21 @@ onShareTimeline(() => {
   min-height: 100vh;
   background-color: #fbfcf7;
   padding-bottom: 180rpx;
+}
+
+.unpublished-notice-bar {
+  margin: 16rpx 24rpx 0;
+  padding: 18rpx 22rpx;
+  border-radius: 16rpx;
+  background-color: #f4f1e6;
+  border: 1rpx solid #e3dcc7;
+}
+
+.unpublished-notice-text {
+  font-size: 24rpx;
+  line-height: 1.5;
+  color: #6f664d;
+  display: block;
 }
 
 .section {

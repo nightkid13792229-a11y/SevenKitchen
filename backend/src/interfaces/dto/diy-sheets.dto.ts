@@ -236,6 +236,11 @@ export class DIYSheetResponseDto {
   @ApiPropertyOptional({ description: '食谱封面图 URL（16:9 横图）' })
   recipeCoverImageUrl?: string | null;
 
+  @ApiPropertyOptional({
+    description: '对应食谱是否已从公开产品线下架（仅对非定制食谱生效）',
+  })
+  recipeUnpublished?: boolean;
+
   @ApiProperty({ description: '狗狗ID' })
   dogId!: string;
 

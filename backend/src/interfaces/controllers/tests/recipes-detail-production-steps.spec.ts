@@ -104,7 +104,6 @@ function createController(options: {
     {} as any, // allergenVocabulary
     deliveryService,
     {} as any, // supplementPlanService
-    {} as any, // recipeCoverImageService
     {} as any, // recipeService
   );
 

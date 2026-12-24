@@ -4,7 +4,6 @@ import {
   Controller,
   Delete,
   Get,
-  Optional,
   Param,
   Patch,
   Post,
@@ -31,15 +30,8 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { RecipeDesignerService } from '../../application/recipe-designer/recipe-designer.service';
-import { RecipeDesignRationaleService } from '../../application/recipe-designer/recipe-design-rationale.service';
 import { OrderRecipeDesignService } from '../../application/recipe-designer/order-recipe-design.service';
 import { OrderRecipeTemplateService } from '../../application/recipe-designer/order-recipe-template.service';
-import { RecipeOrderWrapupService } from '../../application/recipe-designer/recipe-order-wrapup.service';
-import {
-  RecipeCatalogWrapupService,
-  type CatalogReleaseWrapupField,
-} from '../../application/recipe-designer/recipe-catalog-wrapup.service';
-import { RecipeProductionStepsService } from '../../application/recipe-designer/recipe-production-steps.service';
 import { SupplementLabelExtractionService } from '../../application/recipe-designer/supplement-label-extraction.service';
 import { TencentCosService } from '../../infrastructure/services/tencent-cos.service';
 import { AuthGuard, CurrentUser, type RequestUser } from '../auth';
@@ -72,7 +64,6 @@ import {
   UpdateRecipeDesignPresentationDto,
   UpdateRecipeDesignItemDto,
   UpdateRecipeProductionStepsDto,
-  GenerateRecipeProductionStepsDto,
   UpdateRecipeSeriesReleaseSettingsDto,
   SaveSeriesReleaseDraftDto,
 } from '../dto/recipe-designer/recipe-designer.dto';
@@ -150,24 +141,6 @@ class StageAndDeliverOrderDesignDto {
   deliver?: boolean;
 }
 
-class GenerateSeriesCopywritingDto {
-  @IsOptional()
-  @IsString()
-  @MaxLength(500)
-  editInstruction?: string;
-}
-
-class AutofillSeriesReleaseDto {
-  @IsOptional()
-  @IsBoolean()
-  overwrite?: boolean;
-
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  fields?: CatalogReleaseWrapupField[];
-}
-
 class UpsertDraftClinicalPlanDto {
   @IsString()
   @MaxLength(200)
@@ -230,13 +203,6 @@ export class RecipeDesignerController {
     private readonly supplementLabelExtractionService: SupplementLabelExtractionService,
     private readonly orderRecipeTemplateService: OrderRecipeTemplateService,
     private readonly orderRecipeDesignService: OrderRecipeDesignService,
-    private readonly designRationaleService: RecipeDesignRationaleService,
-    @Optional()
-    private readonly orderWrapupService?: RecipeOrderWrapupService,
-    @Optional()
-    private readonly productionStepsService?: RecipeProductionStepsService,
-    @Optional()
-    private readonly catalogWrapupService?: RecipeCatalogWrapupService,
   ) {}
 
   @Get('ingredient-options')
@@ -398,16 +364,7 @@ export class RecipeDesignerController {
     @Body() dto: StageAndDeliverOrderDesignDto,
     @CurrentUser() user: RequestUser,
   ): Promise<ApiResponseDto<any>> {
-    if (!this.orderWrapupService) {
-      const staged = await this.orderRecipeDesignService.stageDraft(
-        orderId,
-        designId,
-        user.userId,
-        dto?.reviewNote,
-      );
-      return ApiResponseDto.success({ staged, delivered: false });
-    }
-    const result = await this.orderWrapupService.stageAndDeliverOrderDesign(
+    const result = await this.orderRecipeDesignService.stageAndDeliverOrderDesign(
       orderId,
       designId,
       user.userId,
@@ -683,52 +640,25 @@ export class RecipeDesignerController {
     return ApiResponseDto.success(insight);
   }
 
-  @Post('series/:seriesId/ai-copywriting')
+  @Get('catalog/ingredient-stats')
   @UseGuards(StaffGuard)
-  @Roles('ADMIN')
   @ApiOperation({
     summary:
-      'Generate compliant selling point, description, health tags and cover badges for a catalog series',
+      'Get 11-category ingredient usage frequency stats across catalog recipes for deduplication',
   })
-  async generateSeriesCopywriting(
-    @Param('seriesId') seriesId: string,
-    @Body() dto: GenerateSeriesCopywritingDto,
-    @CurrentUser() user: RequestUser,
+  async getCatalogIngredientStats(
+    @Query('seriesId') seriesId?: string,
+    @Query('excludeSeriesId') excludeSeriesId?: string,
+    @Query('includeDraftDays') includeDraftDays?: string,
   ): Promise<ApiResponseDto<any>> {
-    if (!this.catalogWrapupService) {
-      throw new BadRequestException('系列文案生成服务未启用');
-    }
-    const result = await this.catalogWrapupService.generateSeriesCopywriting(
-      seriesId,
-      toRecipeDesignerAccessContext(user),
-      { editInstruction: dto?.editInstruction },
-    );
-    return ApiResponseDto.success(result);
-  }
-
-  @Post('series/:seriesId/autofill-release')
-  @UseGuards(StaffGuard)
-  @Roles('ADMIN')
-  @ApiOperation({
-    summary:
-      'One-click AI autofill or selective regenerate for catalog series release presentation (1 cover image)',
-  })
-  async autofillSeriesRelease(
-    @Param('seriesId') seriesId: string,
-    @Body() dto: AutofillSeriesReleaseDto,
-    @CurrentUser() user: RequestUser,
-  ): Promise<ApiResponseDto<any>> {
-    if (!this.catalogWrapupService) {
-      throw new BadRequestException('系列一键补齐服务未启用');
-    }
-    const result = await this.catalogWrapupService.autofillSeriesRelease(
-      seriesId,
-      toRecipeDesignerAccessContext(user),
-      {
-        overwrite: dto?.overwrite === true,
-        fields: dto?.fields,
-      },
-    );
+    const parsedDays = includeDraftDays ? Number(includeDraftDays) : undefined;
+    const result = await this.recipeDesignerService.getCatalogIngredientStats({
+      seriesId: seriesId || excludeSeriesId || undefined,
+      includeDraftDays:
+        parsedDays !== undefined && Number.isFinite(parsedDays)
+          ? parsedDays
+          : undefined,
+    });
     return ApiResponseDto.success(result);
   }
 
@@ -921,61 +851,6 @@ export class RecipeDesignerController {
     return ApiResponseDto.success(presentation);
   }
 
-  /**
-   * 生成定制食谱的「设计思路」（2026-11-29）。
-   *
-   * 只生成、不落库：后台拿到文本填进输入框，老板确认后随展示资料一起保存。
-   * 非 ORDER 草稿、未绑定爱犬、模型未配置都由服务层报 400。
-   */
-  @Post('drafts/:id/design-rationale')
-  @ApiOperation({ summary: '生成定制食谱设计思路（只生成，不落库）' })
-  async generateDesignRationale(
-    @Param('id') id: string,
-    @CurrentUser() user: RequestUser,
-    @Body() body?: { instruction?: string },
-  ): Promise<ApiResponseDto<any>> {
-    const result = await this.designRationaleService.generateForDraft(
-      id,
-      toRecipeDesignerAccessContext(user),
-      body?.instruction ? { instruction: body.instruction } : undefined,
-    );
-    return ApiResponseDto.success(result);
-  }
-
-  /**
-   * 定制食谱手动一键收尾 / 按最新配方重新生成：
-   * 支持「命名 / 制作步骤 / 设计思路 / AI 封面图（直填 1 张）」，
-   * 默认仅补空缺项；传入 overwrite=true 与 fields 时按最新已保存配方覆盖刷新指定项。
-   */
-  @Post('drafts/:id/autofill-order-wrapup')
-  @UseGuards(StaffGuard)
-  @ApiOperation({
-    summary:
-      'Generate or regenerate wrapup fields (name, production steps, design rationale, AI cover) for an order draft',
-  })
-  async autofillOrderWrapup(
-    @Param('id') id: string,
-    @CurrentUser() user: RequestUser,
-    @Body()
-    body?: {
-      overwrite?: boolean;
-      fields?: Array<'name' | 'productionSteps' | 'designRationale' | 'coverImage'>;
-    },
-  ): Promise<ApiResponseDto<any>> {
-    if (!this.orderWrapupService) {
-      throw new BadRequestException('订单收尾补齐服务暂未就绪');
-    }
-    const result = await this.orderWrapupService.autofillOrderWrapup(
-      id,
-      toRecipeDesignerAccessContext(user),
-      {
-        overwrite: body?.overwrite === true,
-        fields: Array.isArray(body?.fields) ? body.fields : undefined,
-      },
-    );
-    return ApiResponseDto.success(result);
-  }
-
   @Get('drafts/:id/launch-readiness')
   @ApiOperation({
     summary:
@@ -1050,40 +925,6 @@ export class RecipeDesignerController {
       toRecipeDesignerAccessContext(user),
     );
     return ApiResponseDto.success(result);
-  }
-
-  @Post('drafts/:id/production-steps/generate')
-  @UseGuards(StaffGuard)
-  @ApiOperation({
-    summary: 'Generate production steps via AI for a draft and persist them',
-  })
-  async generateDraftProductionSteps(
-    @Param('id') id: string,
-    @Body() dto: GenerateRecipeProductionStepsDto,
-    @CurrentUser() user: RequestUser,
-  ): Promise<ApiResponseDto<any>> {
-    if (!this.productionStepsService) {
-      throw new BadRequestException('制作步骤生成服务暂未就绪');
-    }
-    const access = toRecipeDesignerAccessContext(user);
-    // 先校验草稿访问权限
-    await this.recipeDesignerService.getDraft(id, access);
-    const editInstruction = dto?.editInstruction?.trim() || undefined;
-    const generated = await this.productionStepsService.generateForDraft(
-      id,
-      editInstruction ? { editInstruction } : undefined,
-    );
-    const saved = await this.recipeDesignerService.updateDraftProductionSteps(
-      id,
-      { steps: generated.productionSteps } as any,
-      access,
-    );
-    return ApiResponseDto.success({
-      ...saved,
-      source: generated.source,
-      provider: generated.provider,
-      fallbackReason: generated.fallbackReason ?? null,
-    });
   }
 
   @Post('drafts/:id/private-recipe-snapshot')

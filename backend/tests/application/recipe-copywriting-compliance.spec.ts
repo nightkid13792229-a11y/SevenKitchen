@@ -7,7 +7,6 @@ import {
   normalizeCopywritingOutput,
   scanForbiddenClaims,
 } from '../../src/application/recipe-designer/recipe-copywriting-compliance';
-import { buildRecipeCopywritingSystemPrompt } from '../../src/application/recipe-designer/recipe-copywriting.service';
 
 describe('食谱文案合规校验', () => {
   describe('scanForbiddenClaims', () => {
@@ -137,19 +136,6 @@ describe('食谱文案合规校验', () => {
           basis: '依据配方原料',
         }),
       ).not.toThrow();
-    });
-  });
-
-  describe('系统提示词', () => {
-    it('内嵌合规红线与四层卖点维度', () => {
-      const prompt = buildRecipeCopywritingSystemPrompt();
-      expect(prompt).toContain('禁止对宠物饲料作具有预防或者治疗宠物疾病的说明或者宣传');
-      expect(prompt).toContain('原料事实');
-      expect(prompt).toContain('工艺特性');
-      expect(prompt).toContain('标准背书');
-      expect(prompt).toContain('allowedTags');
-      expect(prompt).toContain('sellingPoint');
-      expect(prompt).toContain('description');
     });
   });
 

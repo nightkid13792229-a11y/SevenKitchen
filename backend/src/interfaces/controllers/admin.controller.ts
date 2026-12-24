@@ -5449,63 +5449,6 @@ export class AdminController {
     }
   }
 
-  @Get('recipes/ai-copywriting/availability')
-  @ApiOperation({ summary: 'AI 文案生成是否可用' })
-  @ApiResponse({ status: 200, description: 'Availability' })
-  async getRecipeCopywritingAvailability(): Promise<ApiResponseDto<any>> {
-    const available = await this.recipeService.isRecipeCopywritingAvailable();
-    return ApiResponseDto.success({ available });
-  }
-
-  @Get('recipe-designer/naming/availability')
-  @ApiOperation({ summary: 'AI 命名为可用' })
-  async getRecipeNamingAvailability(): Promise<ApiResponseDto<any>> {
-    const available = await this.recipeService.isRecipeNamingAvailable();
-    return ApiResponseDto.success({ available });
-  }
-
-  @Post('recipe-designer/series/:seriesId/name-candidates')
-  @ApiOperation({ summary: 'AI 生成食谱名称候选（只生成，不落库）' })
-  async generateSeriesNameCandidates(
-    @Param('seriesId') seriesId: string,
-    @Body() body?: { excludeNames?: string[] },
-  ): Promise<ApiResponseDto<any>> {
-    try {
-      const excludeNames = Array.isArray(body?.excludeNames)
-        ? body.excludeNames
-            .filter((item): item is string => typeof item === 'string')
-            .map((item) => item.trim())
-            .filter(Boolean)
-            .slice(0, 20)
-        : [];
-      const result = await this.recipeService.generateSeriesNameCandidates(
-        seriesId,
-        { excludeNames },
-      );
-      return ApiResponseDto.success(result);
-    } catch (error) {
-      if (error instanceof BadRequestException) {
-        return ApiResponseDto.error(400, error.message);
-      }
-      if (error instanceof NotFoundException) {
-        return ApiResponseDto.error(404, error.message);
-      }
-      throw error;
-    }
-  }
-
-  @Post('recipes/:id/ai-copywriting')
-  @ApiOperation({ summary: 'AI 生成合规卖点与说明（只生成，不落库）' })
-  @ApiParam({ name: 'id', description: 'Recipe ID' })
-  @ApiResponse({ status: 200, description: 'Generated copywriting draft' })
-  @ApiResponse({ status: 400, description: '禁用表述 / 词表未初始化 / AI 不可用' })
-  async generateRecipeCopywriting(
-    @Param('id') id: string,
-  ): Promise<ApiResponseDto<any>> {
-    const result = await this.recipeService.generateRecipeCopywriting(id);
-    return ApiResponseDto.success(result);
-  }
-
   @Put('recipes/:id')
   // @UseGuards(AuthGuard, AdminGuard) // 暂时移除认证以便测试
   @ApiOperation({ summary: 'Update recipe (creates new version)' })

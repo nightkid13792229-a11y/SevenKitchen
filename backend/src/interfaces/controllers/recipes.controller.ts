@@ -1,4 +1,3 @@
-import { RecipeCoverImageService } from '../../application/recipe-designer/recipe-cover-image.service';
 /**
  * Recipes Controller
  * Handles recipe related endpoints
@@ -130,7 +129,6 @@ export class RecipesController {
     private readonly allergenVocabulary: AllergenVocabularyService,
     private readonly deliveryService: CustomRecipeDeliveryService,
     private readonly supplementPlanService: SupplementPlanService,
-    private readonly recipeCoverImageService: RecipeCoverImageService,
     private readonly recipeService: RecipeService,
   ) {}
 
@@ -2260,18 +2258,6 @@ export class RecipesController {
         userId,
       }),
     );
-  }
-
-  @Get('ai-cover-availability')
-  @UseGuards(AuthGuard, StaffGuard)
-  @ApiSecurity('bearer')
-  @ApiOperation({ summary: 'AI 封面图是否可用（未配置时按钮置灰）' })
-  async getAiCoverAvailability(): Promise<
-    ApiResponseDto<{ available: boolean }>
-  > {
-    return ApiResponseDto.success({
-      available: await this.recipeCoverImageService.isAvailable(),
-    });
   }
 
   @Get(':id')

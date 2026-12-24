@@ -18,6 +18,7 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   CustomRecipeStatus,
@@ -29,6 +30,7 @@ import {
   type FediafDogScenarioForSeries,
 } from '../../domain/recipe/recipe-series';
 import { CustomRecipeService } from '../custom-recipe/custom-recipe.service';
+import { OrderDesignSubmitService } from '../custom-recipe/order-design-submit.service';
 import { OrderRecipeTemplateService } from './order-recipe-template.service';
 import { RecipeDesignerService } from './recipe-designer.service';
 
@@ -101,6 +103,19 @@ export interface StageOrderDesignResult {
   readyCount: number;
 }
 
+export interface StageAndDeliverOrderDesignResult {
+  staged: {
+    status: string;
+    recipeId: string;
+    readyCount: number;
+  };
+  delivered: boolean;
+  readyCount?: number;
+  requiredCount?: number;
+  message?: string;
+  delivery?: unknown;
+}
+
 /**
  * 更换本单设计的生命阶段（2026-10-30）。
  *
@@ -151,6 +166,8 @@ export class OrderRecipeDesignService {
     private readonly customRecipeService: CustomRecipeService,
     private readonly recipeDesignerService: RecipeDesignerService,
     private readonly orderRecipeTemplateService: OrderRecipeTemplateService,
+    @Optional()
+    private readonly orderDesignSubmitService?: OrderDesignSubmitService,
   ) {}
 
   /**
@@ -640,6 +657,66 @@ export class OrderRecipeDesignService {
         normalizedSlot.status === OrderRecipeDesignStatus.READY
           ? counts.ready
           : counts.ready + 1,
+    };
+  }
+
+  async stageAndDeliverOrderDesign(
+    orderId: string,
+    designId: string,
+    operatorId: string,
+    options?: { reviewNote?: string; deliver?: boolean },
+  ): Promise<StageAndDeliverOrderDesignResult> {
+    const staged = await this.stageDraft(
+      orderId,
+      designId,
+      operatorId,
+      options?.reviewNote,
+    );
+
+    if (options?.deliver === false || !this.orderDesignSubmitService) {
+      return {
+        staged,
+        delivered: false,
+        readyCount: staged.readyCount,
+        message: '已加入本单待提交仓库',
+      };
+    }
+
+    const workspace = await this.getWorkspace(orderId);
+    if (workspace.orderStatus === 'DELIVERED') {
+      return {
+        staged,
+        delivered: false,
+        readyCount: workspace.readyCount,
+        requiredCount: workspace.quantity,
+        message: '已重新加入待提交（原订单已交付，请在售后单内完成重新交付）',
+      };
+    }
+
+    const hasPendingOrStale =
+      workspace.readyCount < workspace.quantity ||
+      workspace.slots.some((slot) => slot.status !== 'READY' || slot.stale);
+
+    if (hasPendingOrStale) {
+      return {
+        staged,
+        delivered: false,
+        readyCount: workspace.readyCount,
+        requiredCount: workspace.quantity,
+        message: `已加入待提交；本单共 ${workspace.quantity} 份，当前已有 ${workspace.readyCount} 份就绪，请补齐其余份数后再整批交付。`,
+      };
+    }
+
+    const delivery = await this.orderDesignSubmitService.submitOrderDesigns(
+      orderId,
+      operatorId,
+    );
+    return {
+      staged,
+      delivered: true,
+      readyCount: workspace.readyCount,
+      requiredCount: workspace.quantity,
+      delivery,
     };
   }
 

@@ -27,11 +27,146 @@ import {
   isEdibleSaltName,
   type OrderDiversityCategory,
 } from '../../domain/recipe-designer/food-category-map';
-import {
-  groupOrderNamingIngredients,
-  toCommonNamingFoodName,
-  type RecipeNamingFoodItem,
-} from './recipe-naming.service';
+
+interface RecipeNamingFoodItem {
+  name: string;
+  ratio: number | null;
+  category?: string | null;
+}
+
+const EXCLUDED_NAMING_CATEGORIES = new Set([
+  'ORGAN',
+  'OIL',
+  'NUTS',
+  'SEASONING',
+  'SUPPLEMENT',
+]);
+const NAMING_ORGAN_KEYWORDS = ['肝', '心', '胗', '肾', '肚', '肺', '脾', '脑', '胰', '腰', '肠'];
+const NAMING_OIL_OR_SEASONING_KEYWORDS = [
+  '油', '食盐', '海盐', '碘盐', '精盐', '低钠盐', '葵花籽', '亚麻籽', '奇亚籽',
+  '南瓜籽', '黑芝麻', '白芝麻', '芝麻', '核桃', '杏仁', '蛋壳粉', '海藻粉', '鱼油',
+];
+const NAMING_CARB_KEYWORDS = [
+  '米', '麦', '藜麦', '燕麦', '糙米', '小米', '大米', '玉米', '荞麦', '薏米',
+  '红薯', '紫薯', '土豆', '马铃薯', '山药', '芋头', '莲藕', '面',
+];
+const NAMING_STARCHY_VEG_KEYWORDS = [
+  '红薯', '紫薯', '土豆', '马铃薯', '山药', '南瓜', '芋头', '莲藕',
+];
+const NAMING_AQUATIC_KEYWORDS = [
+  '三文鱼', '鳕鱼', '青花鱼', '鲅鱼', '马鲛鱼', '秋刀鱼', '沙丁鱼', '龙利鱼',
+  '巴沙鱼', '鲈鱼', '多春鱼', '比目鱼', '带鱼', '黄鱼', '鲫鱼', '鲤鱼', '金枪鱼',
+  '凤尾鱼', '虾', '青口贝', '贻贝', '扇贝', '牡蛎', '生蚝', '花蛤', '蟹',
+];
+const NAMING_MEAT_RULES: Array<{ keywords: string[]; commonName: string }> = [
+  { keywords: ['火鸡'], commonName: '火鸡肉' },
+  { keywords: ['牛霖', '牛里脊', '牛腱', '牛腩', '牛腿', '牛肩', '牛上脑', '肥牛', '牛肉'], commonName: '牛肉' },
+  { keywords: ['鸡胸', '鸡小胸', '鸡腿', '鸡肉', '乌鸡', '鸡柳', '鸡翅'], commonName: '鸡肉' },
+  { keywords: ['鸭胸', '鸭腿', '鸭肉', '鸭脯'], commonName: '鸭肉' },
+  { keywords: ['猪里脊', '猪瘦肉', '猪腿', '猪梅花', '猪通脊', '猪肉', '猪排'], commonName: '猪肉' },
+  { keywords: ['羊腿', '羊里脊', '羊腩', '羊肉'], commonName: '羊肉' },
+  { keywords: ['兔里脊', '兔腿', '兔背', '兔排', '兔胸', '兔腰', '兔肉'], commonName: '兔肉' },
+  { keywords: ['鹿肉', '鹿腿', '鹿里脊'], commonName: '鹿肉' },
+  { keywords: ['鹅肉', '鹅胸', '鹅腿'], commonName: '鹅肉' },
+  { keywords: ['鸵鸟'], commonName: '鸵鸟肉' },
+  { keywords: ['袋鼠'], commonName: '袋鼠肉' },
+  { keywords: ['马肉'], commonName: '马肉' },
+  { keywords: ['鹌鹑'], commonName: '鹌鹑肉' },
+  { keywords: ['鸽子', '乳鸽'], commonName: '鸽肉' },
+];
+
+function toCommonNamingFoodName(rawName: string, category?: string | null): string {
+  const cleaned = String(rawName ?? '')
+    .replace(/（[^）]*）|\([^)]*\)/g, '')
+    .replace(
+      /生鲜|鲜活|熟制|蒸熟|煮熟|水煮|清蒸|烘烤|去皮|带皮|去骨|无骨|带骨|去脂|去筋|精瘦|冷冻|冷藏|冰鲜|鲜肉|切丁|切块|打碎|切碎|剁碎|成泥|肉糜|肉末|新鲜/g,
+      '',
+    )
+    .replace(/^鲜(?=.{2,})/, '')
+    .trim();
+  if (!cleaned) return '';
+  const upperCat = String(category ?? '').trim().toUpperCase();
+  const matchedAquatic = NAMING_AQUATIC_KEYWORDS.find((kw) => cleaned.includes(kw));
+  if (upperCat === 'AQUATIC' || matchedAquatic) {
+    if (matchedAquatic === '虾' && cleaned.includes('虾仁')) return '虾仁';
+    return matchedAquatic ?? cleaned;
+  }
+  if (
+    !cleaned.includes('羊肚菌') &&
+    !cleaned.includes('牛油果') &&
+    !cleaned.includes('鸡头米') &&
+    !cleaned.includes('蛋')
+  ) {
+    for (const rule of NAMING_MEAT_RULES) {
+      if (rule.keywords.some((kw) => cleaned.includes(kw))) return rule.commonName;
+    }
+  }
+  return cleaned;
+}
+
+function groupOrderNamingIngredients(foodItems: RecipeNamingFoodItem[]) {
+  const sorted = [...(foodItems ?? [])].sort(
+    (left, right) => Number(right.ratio ?? 0) - Number(left.ratio ?? 0),
+  );
+  const mainProteins: string[] = [];
+  const mainCarbs: string[] = [];
+  const vegetablesAndFruits: string[] = [];
+  const excluded: string[] = [];
+  const pushUnique = (target: string[], value: string) => {
+    if (value && !target.includes(value)) target.push(value);
+  };
+  for (const item of sorted) {
+    const upperCat = String(item.category ?? '').trim().toUpperCase();
+    const raw = String(item.name ?? '').trim();
+    const isExcluded =
+      !raw ||
+      (upperCat && EXCLUDED_NAMING_CATEGORIES.has(upperCat)) ||
+      NAMING_OIL_OR_SEASONING_KEYWORDS.some((kw) => raw.includes(kw)) ||
+      raw === '盐' ||
+      (!raw.includes('羊肚菌') &&
+        !raw.includes('香肠') &&
+        !raw.includes('火腿肠') &&
+        NAMING_ORGAN_KEYWORDS.some((kw) => raw.includes(kw)));
+    if (isExcluded) {
+      pushUnique(excluded, raw);
+      continue;
+    }
+    const commonName = toCommonNamingFoodName(item.name, item.category);
+    if (!commonName) continue;
+    let role: 'PROTEIN' | 'CARB' | 'VEG_FRUIT' | 'OTHER' = 'VEG_FRUIT';
+    if (upperCat === 'PROTEIN' || upperCat === 'AQUATIC') role = 'PROTEIN';
+    else if (upperCat === 'CARB') role = 'CARB';
+    else if (['VEGETABLE', 'MUSHROOM', 'FRUIT', 'LEGUME'].includes(upperCat)) role = 'VEG_FRUIT';
+    else if (upperCat === 'EGG' || upperCat === 'DAIRY') role = 'OTHER';
+    else if (NAMING_AQUATIC_KEYWORDS.some((kw) => raw.includes(kw))) role = 'PROTEIN';
+    else if (
+      !raw.includes('羊肚菌') &&
+      !raw.includes('牛油果') &&
+      !raw.includes('蛋') &&
+      NAMING_MEAT_RULES.some((rule) => rule.keywords.some((kw) => raw.includes(kw)))
+    ) {
+      role = 'PROTEIN';
+    } else if (NAMING_CARB_KEYWORDS.some((kw) => raw.includes(kw))) {
+      role = 'CARB';
+    }
+    if (role === 'PROTEIN') pushUnique(mainProteins, commonName);
+    else if (role === 'CARB') pushUnique(mainCarbs, commonName);
+    else if (role === 'VEG_FRUIT') pushUnique(vegetablesAndFruits, commonName);
+  }
+  if (mainCarbs.length === 0) {
+    for (const name of vegetablesAndFruits.filter((n) =>
+      NAMING_STARCHY_VEG_KEYWORDS.some((kw) => n.includes(kw)),
+    )) {
+      pushUnique(mainCarbs, name);
+    }
+  }
+  return {
+    mainProteins: mainProteins.slice(0, 3),
+    mainCarbs: mainCarbs.slice(0, 3),
+    vegetablesAndFruits: vegetablesAndFruits.slice(0, 4),
+    excluded,
+  };
+}
 
 export interface TaxonomyOverview {
   kinds: Array<{

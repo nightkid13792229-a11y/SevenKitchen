@@ -2,9 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
-  Delete,
   Get,
-  Optional,
   Param,
   Post,
   Put,
@@ -15,7 +13,6 @@ import {
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
-import { IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
@@ -30,7 +27,6 @@ import {
   NutritionMatchConfidence,
   SupplementNutritionDraftStatus,
 } from '@prisma/client';
-import { AgentPromptConfigService } from '../../application/nutrition-governance/agent-prompt-config.service';
 import { NutritionGovernanceService } from '../../application/nutrition-governance/nutrition-governance.service';
 import { AuthGuard, CurrentUser } from '../auth';
 import type { RequestUser } from '../auth';
@@ -51,7 +47,6 @@ import {
   RankFoodCandidatesWithAgentDto,
   ReviewCandidateWithAgentDto,
   UpdateAgentSettingsDto,
-  UpdateZhipuImageSettingsDto,
 } from '../dto/nutrition-governance/nutrition-governance.dto';
 
 const SUPPLEMENT_LABEL_MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
@@ -77,16 +72,6 @@ function supplementLabelFileFilter(
   callback(null, true);
 }
 
-class UpdateAgentPromptDto {
-  @IsString()
-  @MaxLength(20000)
-  systemPrompt!: string;
-
-  @IsOptional()
-  @IsObject()
-  settings?: Record<string, unknown>;
-}
-
 @ApiTags('Admin Nutrition Governance')
 @ApiBearerAuth()
 @Controller('api/v1/admin/nutrition-governance')
@@ -96,8 +81,6 @@ export class NutritionGovernanceController {
   constructor(
     private readonly nutritionGovernanceService: NutritionGovernanceService,
     private readonly cosService: TencentCosService,
-    @Optional()
-    private readonly agentPromptConfigService?: AgentPromptConfigService,
   ) {}
 
   @Get('overview')
@@ -241,85 +224,6 @@ export class NutritionGovernanceController {
       purpose,
     );
     return new ApiResponseDto(0, 'Agent 设置已保存', result);
-  }
-
-  @Get('agent-prompts')
-  @ApiOperation({ summary: '获取指定轻量 Agent 的系统提示词配置' })
-  async getAgentPrompt(
-    @Query('purpose') purpose: string,
-  ): Promise<ApiResponseDto<unknown>> {
-    if (!this.agentPromptConfigService) {
-      throw new BadRequestException('提示词配置服务暂未就绪');
-    }
-    const result = await this.agentPromptConfigService.getPromptConfig(purpose);
-    return new ApiResponseDto(0, 'Success', result);
-  }
-
-  @Put('agent-prompts')
-  @ApiOperation({ summary: '保存指定轻量 Agent 的系统提示词' })
-  async updateAgentPrompt(
-    @Query('purpose') purpose: string,
-    @Body() dto: UpdateAgentPromptDto,
-    @CurrentUser() user: RequestUser,
-  ): Promise<ApiResponseDto<unknown>> {
-    if (!this.agentPromptConfigService) {
-      throw new BadRequestException('提示词配置服务暂未就绪');
-    }
-    const result = await this.agentPromptConfigService.updatePromptConfig(
-      purpose,
-      dto.systemPrompt,
-      user.userId,
-      dto.settings,
-    );
-    return new ApiResponseDto(0, '配置已保存', result);
-  }
-
-  @Delete('agent-prompts')
-  @ApiOperation({ summary: '恢复指定轻量 Agent 的默认系统提示词' })
-  async resetAgentPrompt(
-    @Query('purpose') purpose: string,
-  ): Promise<ApiResponseDto<unknown>> {
-    if (!this.agentPromptConfigService) {
-      throw new BadRequestException('提示词配置服务暂未就绪');
-    }
-    const result = await this.agentPromptConfigService.resetPromptConfig(purpose);
-    return new ApiResponseDto(0, '已恢复默认系统提示词', result);
-  }
-
-  /**
-   * 智谱封面图配置（2026-10-27）：只读写 provider=ZHIPU / purpose=RECIPE_COVER_IMAGE。
-   * 和上面的 DeepSeek agent-settings 是两套配置，互不影响。
-   */
-  @Get('agent-providers/zhipu-image')
-  @ApiOperation({ summary: '获取智谱封面图配置' })
-  @ApiResponse({ status: 200, description: '智谱封面图配置' })
-  async getZhipuImageSettings(): Promise<ApiResponseDto<unknown>> {
-    const result = await this.nutritionGovernanceService.getZhipuImageSettings();
-    return new ApiResponseDto(0, 'Success', result);
-  }
-
-  @Put('agent-providers/zhipu-image')
-  @ApiOperation({ summary: '保存智谱封面图配置（只回末四位 Key）' })
-  @ApiResponse({ status: 200, description: '智谱封面图配置已保存' })
-  async updateZhipuImageSettings(
-    @Body() dto: UpdateZhipuImageSettingsDto,
-    @CurrentUser() user: RequestUser,
-  ): Promise<ApiResponseDto<unknown>> {
-    const result =
-      await this.nutritionGovernanceService.updateZhipuImageSettings(
-        dto,
-        user.userId,
-      );
-    return new ApiResponseDto(0, '智谱封面图配置已保存', result);
-  }
-
-  @Post('agent-providers/zhipu-image/test')
-  @ApiOperation({ summary: '测试智谱 Key（只 ping 文本模型，不生成图片）' })
-  @ApiResponse({ status: 201, description: '智谱连接测试完成' })
-  async testZhipuImageSettings(): Promise<ApiResponseDto<unknown>> {
-    const result =
-      await this.nutritionGovernanceService.testZhipuImageSettings();
-    return new ApiResponseDto(0, '智谱连接测试完成', result);
   }
 
   @Post('candidates/batch-agent-review')

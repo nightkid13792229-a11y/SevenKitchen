@@ -32,7 +32,6 @@ describe('RecipesController.getSupplementCandidates', () => {
       {} as any, // allergenVocabulary
       {} as any, // deliveryService
       planService as any, // supplementPlanService
-      {} as any, // recipeCoverImageService
       {} as any, // recipeService
     );
     jest

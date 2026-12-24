@@ -15705,6 +15705,18 @@ export class RecipeDesignerService {
   }
 
   /**
+   * 统计全产品线通用食谱（按系列去重）的 11 大类食材使用频次与差异化候选池。
+   * 供外部 Agent 制定通用食谱原料框架与去重时直接调用。
+   */
+  async getCatalogIngredientStats(input?: {
+    seriesId?: string;
+    includeDraftDays?: number;
+  }) {
+    const catalogPort = new RecipeCatalogPort(this.prisma);
+    return catalogPort.getCatalogIngredientStats(input);
+  }
+
+  /**
    * 产品线编辑页右侧「系列与定位信息」面板聚合接口（一次请求拉齐：
    * 当前阶段置顶方案 + 5 阶段进度与推荐样板 + 需求分类与同类主蛋白对照 + 健康标签）。
    */

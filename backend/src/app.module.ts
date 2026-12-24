@@ -53,9 +53,7 @@ import { CustomerMessageService } from './application/message/customer-message.s
 import { AdminPlatformOptionsController } from './interfaces/controllers/admin-platform-options.controller';
 import { PlatformOptionsService } from './application/platform-options/platform-options.service';
 import { RecipeTaxonomyService } from './application/recipe-taxonomy/recipe-taxonomy.service';
-import { RecipeNamingService } from './application/recipe-designer/recipe-naming.service';
 import { AdminRecipeTaxonomyController } from './interfaces/controllers/admin-recipe-taxonomy.controller';
-import { AdminRecipeSeriesCoverController } from './interfaces/controllers/admin-recipe-series-cover.controller';
 import { CustomRecipeViewService } from './application/custom-recipe/custom-recipe-view.service';
 import { OrderDesignSubmitService } from './application/custom-recipe/order-design-submit.service';
 import { CustomRecipeDeliveryService } from './application/custom-recipe/custom-recipe-delivery.service';
@@ -105,18 +103,9 @@ import { IngredientPreparationHistoryService } from './application/recipe/ingred
 import { RecipeService } from './application/recipe/recipe.service';
 import { CoverImageService } from './application/recipe/cover-image.service';
 import { AiCoverPreviewService } from './application/recipe-designer/ai-cover-preview.service';
-import { RecipeCoverSettingsService } from './application/recipe-designer/recipe-cover-settings.service';
-import { RecipeCoverConfigController } from './interfaces/controllers/recipe-cover-config.controller';
 import { AiCoverPreviewController } from './interfaces/controllers/ai-cover-preview.controller';
-import { DesignRecipeCoverImageService } from './application/recipe-designer/design-recipe-cover-image.service';
-import { DesignRecipeCoverController } from './interfaces/controllers/design-recipe-cover.controller';
 import { CoverReferenceService } from './application/recipe-designer/cover-reference.service';
 import { CoverTrashService } from './application/recipe-designer/cover-trash.service';
-import { RecipeCoverConfigService } from './application/recipe-designer/recipe-cover-config.service';
-import { RecipeCoverImageService } from './application/recipe-designer/recipe-cover-image.service';
-import { RecipeCoverQualityService } from './application/recipe-designer/recipe-cover-quality.service';
-import { RecipeCoverVisualBriefService } from './application/recipe-designer/recipe-cover-visual-brief.service';
-import { SeriesCoverImageService } from './application/recipe-designer/series-cover-image.service';
 import { InMemoryAddressRepository } from './infrastructure/repositories/in-memory-address.repository';
 import { PrismaAddressRepository } from './infrastructure/repositories/prisma-address.repository';
 import { RECIPE_REPOSITORY_TOKEN } from './interfaces/controllers/recipes.controller';
@@ -265,7 +254,6 @@ import { IngredientCreationMergeService } from './application/ingredient-creatio
 import { IngredientCreationOnlineService } from './application/ingredient-creation/ingredient-creation-online.service';
 import { SearchGovernanceController } from './interfaces/controllers/search-governance.controller';
 import { SearchGovernanceService } from './application/search-governance/search-governance.service';
-import { AgentPromptConfigService } from './application/nutrition-governance/agent-prompt-config.service';
 import { AgentProviderConfigService } from './application/nutrition-governance/agent-provider-config.service';
 import { TrustedNutritionWebSearchService } from './application/nutrition-governance/trusted-nutrition-web-search.service';
 import {
@@ -372,14 +360,9 @@ import { NutritionUnitNormalizerService } from './application/nutrition-calculat
 import { NutritionStandardService } from './application/nutrition-standard/nutrition-standard.service';
 import { IngredientCreationDraftService } from './application/ingredient-creation/ingredient-creation-draft.service';
 import { RecipeDesignerService } from './application/recipe-designer/recipe-designer.service';
-import { RecipeDesignRationaleService } from './application/recipe-designer/recipe-design-rationale.service';
-import { RecipeProductionStepsService } from './application/recipe-designer/recipe-production-steps.service';
-import { RecipeOrderWrapupService } from './application/recipe-designer/recipe-order-wrapup.service';
-import { RecipeCatalogWrapupService } from './application/recipe-designer/recipe-catalog-wrapup.service';
 import { SupplementTargetService } from './application/recipe-designer/supplement-target.service';
 import { OrderRecipeDesignService } from './application/recipe-designer/order-recipe-design.service';
 import { OrderRecipeTemplateService } from './application/recipe-designer/order-recipe-template.service';
-import { RecipeCopywritingService } from './application/recipe-designer/recipe-copywriting.service';
 import { KnowledgeCatalogService } from './application/knowledge-v3/knowledge-catalog.service';
 import { KnowledgeFindService } from './application/knowledge-v3/knowledge-find.service';
 import { KnowledgeGatewayService } from './application/knowledge-v3/knowledge-gateway.service';
@@ -474,14 +457,11 @@ validatePrismaConfig();
     LabelModule,
   ],
   controllers: [
-    DesignRecipeCoverController,
     AiCoverPreviewController,
-    RecipeCoverConfigController,
     CustomerMessageController,
     PlatformOptionsController,
     AdminPlatformOptionsController,
     AdminRecipeTaxonomyController,
-    AdminRecipeSeriesCoverController,
     DogsController,
     RecipesController,
     HealthController,
@@ -592,7 +572,6 @@ validatePrismaConfig();
     CustomerMessageService,
     PlatformOptionsService,
     RecipeTaxonomyService,
-    RecipeNamingService,
     CustomRecipeViewService,
     CustomRecipeDeliveryService,
     OrderDesignSubmitService,
@@ -664,13 +643,6 @@ validatePrismaConfig();
     CoverReferenceService,
     CoverTrashService,
     AiCoverPreviewService,
-    RecipeCoverSettingsService,
-    DesignRecipeCoverImageService,
-    RecipeCoverConfigService,
-    RecipeCoverImageService,
-    RecipeCoverQualityService,
-    RecipeCoverVisualBriefService,
-    SeriesCoverImageService,
     AddressService,
     {
       provide: ADDRESS_REPOSITORY,
@@ -1001,7 +973,6 @@ validatePrismaConfig();
     // Nutrition Food Service (Recipe Designer)
     NutritionFoodService,
     SupplementLabelExtractionService,
-    RecipeCopywritingService,
     // 知识库 v3：4 个数据服务 + 3 个动作的边界（本任务只注册，不接 Agent）
     KnowledgeCatalogService,
     KnowledgeFindService,
@@ -1023,7 +994,6 @@ validatePrismaConfig();
     // 它读 global_config.health_extraction_daily_limit（后台可改、即时生效），
     // 把用量写进 health_extraction_daily_usage。
     HealthExtractionQuotaService,
-    AgentPromptConfigService,
     AgentProviderConfigService,
     TrustedNutritionWebSearchService,
     NutritionGovernanceService,
@@ -1158,10 +1128,6 @@ validatePrismaConfig();
     IngredientBatchReplaceService,
     NutritionStandardService,
     RecipeDesignerService,
-    RecipeDesignRationaleService,
-    RecipeProductionStepsService,
-    RecipeOrderWrapupService,
-    RecipeCatalogWrapupService,
     SupplementTargetService,
     OrderRecipeDesignService,
     OrderRecipeTemplateService,

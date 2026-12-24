@@ -1228,21 +1228,29 @@ export class SupplementOrderAdjustmentService {
         : null;
       let resolvedRequestedAmount: number | null = resolvedAmount;
       let manualReason: string | null = null;
+      const { targets, totalWeightG } = this.extractItemDosageContext(
+        orderItem.dosageSnapshot,
+        sheetTotalWeightG,
+      );
+      const calc = this.computeSuggestedAmount(
+        targetIng,
+        normalized.displayUnit,
+        targets,
+        totalWeightG,
+        pricing.roundUpUsage,
+      );
       if (resolvedAmount === null) {
-        const { targets, totalWeightG } = this.extractItemDosageContext(
-          orderItem.dosageSnapshot,
-          sheetTotalWeightG,
-        );
-        const calc = this.computeSuggestedAmount(
-          targetIng,
-          normalized.displayUnit,
-          targets,
-          totalWeightG,
-          pricing.roundUpUsage,
-        );
         resolvedAmount = calc.packedAmount;
         resolvedRequestedAmount = calc.requestedAmount;
         manualReason = calc.reason;
+      } else if (
+        calc.packedAmount !== null &&
+        calc.requestedAmount !== null &&
+        Math.abs(resolvedAmount - calc.packedAmount) < 1e-6
+      ) {
+        // 兼容小程序或旧客户端在选中推荐候选后把建议分装量回传的场景：
+        // 若提交值与系统自动换算的取整分装量一致，仍保留精确实需量，避免标签误印「整袋加入」。
+        resolvedRequestedAmount = calc.requestedAmount;
       }
 
       if (resolvedAmount === null) {

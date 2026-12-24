@@ -368,6 +368,32 @@ describe('SupplementOrderAdjustmentService（补剂手动替换 + 实时算价 +
     const updated = getUpdatedItems()[0].data;
     expect(updated.packedAmount).toBe(8);
     expect(updated.requestedAmount).toBeCloseTo(7.237, 3);
+
+    // 兼容旧客户端或工作台回传与建议打包量一致的 packedAmount: 8 → 仍保留真实实需量 7.237
+    const echoedPreview = await service.previewAdjustment('ord-1', {
+      items: [
+        {
+          orderItemId: 'item-omega3',
+          ingredientId: 'ing-algal-db',
+          packedAmount: 8,
+        },
+      ],
+    });
+    expect(echoedPreview.items[0].after.packedAmount).toBe(8);
+    expect(echoedPreview.items[0].after.requestedAmount).toBeCloseTo(7.237, 3);
+
+    // 管理员确实手改成了不同的数量（如 10 粒）→ 尊重手填值
+    const manualPreview = await service.previewAdjustment('ord-1', {
+      items: [
+        {
+          orderItemId: 'item-omega3',
+          ingredientId: 'ing-algal-db',
+          packedAmount: 10,
+        },
+      ],
+    });
+    expect(manualPreview.items[0].after.packedAmount).toBe(10);
+    expect(manualPreview.items[0].after.requestedAmount).toBe(10);
   });
 });
 

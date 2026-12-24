@@ -553,4 +553,32 @@ describe('SupplementDosageService', () => {
     expect(dosage.amount).toBeCloseTo(5, 6);
     expect(dosage.targets[0].fieldPath).toBe('fattyAcids.dha');
   });
+
+  it('sums legacy active_nutrients EPA + DHA when profile is missing', () => {
+    const legacyFishOil = ingredient({
+      name: '旧档鱼油',
+      baseUnit: 'PCS',
+      unitDisplayLabel: '粒',
+      nutritionProfile: null,
+      properties: {
+        active_nutrients: {
+          EPA: { value: 180, unit: 'mg' },
+          DHA: { value: 120, unit: 'mg' },
+        },
+      },
+    });
+
+    const dosage = service.computeDosage({
+      ingredient: legacyFishOil,
+      targets: [
+        target({ fieldPath: 'fattyAcids.epa', label: 'EPA', unit: 'mg', targetValuePerKg: 300 }),
+        target({ fieldPath: 'fattyAcids.dha', label: 'DHA', unit: 'mg', targetValuePerKg: 600 }),
+      ],
+      totalWeightG: 1000,
+    });
+
+    expect(dosage.status).toBe('OK');
+    // 合计 900 mg ÷ (180 + 120) mg/粒 = 3 粒
+    expect(dosage.amount).toBeCloseTo(3, 6);
+  });
 });

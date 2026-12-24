@@ -1124,9 +1124,21 @@ async function openReplaceDrawer(item: StaffSupplementOrderItem) {
   replaceKeyword.value = ''
   const existingDraft = draftAdjustments.value[item.id]
   replaceSelectedId.value = existingDraft?.ingredientId || item.ingredientId
-  replaceAmountInput.value = existingDraft?.packedAmount
-    ? String(existingDraft.packedAmount)
-    : String(item.packedAmount)
+  if (existingDraft) {
+    if (existingDraft.packedAmount !== null) {
+      replaceAmountInput.value = String(existingDraft.packedAmount)
+    } else {
+      const previewRow = adjustmentPreview.value?.items.find(
+        (row) => row.orderItemId === item.id,
+      )
+      replaceAmountInput.value =
+        previewRow?.after.packedAmount != null
+          ? String(previewRow.after.packedAmount)
+          : ''
+    }
+  } else {
+    replaceAmountInput.value = String(item.packedAmount)
+  }
   if (!hasDraftAdjustments.value) {
     draftAdjustmentNote.value = order.value?.adjustmentNote || ''
   }
@@ -1210,6 +1222,14 @@ async function confirmStageReplace() {
     return
   }
 
+  // 换成新补剂且管理员未改动输入框里自动带出的建议分装量时，不作为手填覆盖提交，
+  // 交由后端按营养目标自动算量并保留精确实需量。
+  const matchedSuggested =
+    !sameIngredient &&
+    parsedAmt !== null &&
+    cand?.suggestedPackedAmount != null &&
+    Math.abs(parsedAmt - cand.suggestedPackedAmount) < 1e-6
+
   draftAdjustments.value = {
     ...draftAdjustments.value,
     [item.id]: {
@@ -1218,7 +1238,7 @@ async function confirmStageReplace() {
       brand: cand ? cand.brand : item.brand,
       productModel: cand ? cand.productModel : item.productModel,
       unit: cand?.unit || item.unit,
-      packedAmount: parsedAmt,
+      packedAmount: matchedSuggested ? null : parsedAmt,
     },
   }
   replaceDrawerVisible.value = false

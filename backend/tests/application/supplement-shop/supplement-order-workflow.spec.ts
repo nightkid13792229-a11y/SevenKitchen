@@ -732,6 +732,27 @@ describe('补剂订单 · 分装发货售后', () => {
       await expect(
         service.splitOrderSets('order-1', { targetSets: 3 }, 'admin-1'),
       ).rejects.toThrow('仅未发货订单支持');
+
+      store.status = 'PAID';
+      await expect(
+        service.splitOrderSets('order-1', { targetSets: 2.5 }, 'admin-1'),
+      ).rejects.toThrow('2~10 的整数');
+
+      (store as any).refundStatus = 'PROCESSING';
+      await expect(
+        service.splitOrderSets('order-1', { targetSets: 3 }, 'admin-1'),
+      ).rejects.toThrow('退款处理中');
+      (store as any).refundStatus = null;
+
+      (mockPrismaService as any).aftersaleCase = {
+        count: jest.fn().mockResolvedValue(1),
+      };
+      await expect(
+        service.splitOrderSets('order-1', { targetSets: 3 }, 'admin-1'),
+      ).rejects.toThrow('未完结退款售后');
+      (mockPrismaService as any).aftersaleCase = {
+        count: jest.fn().mockResolvedValue(0),
+      };
     });
   });
 });

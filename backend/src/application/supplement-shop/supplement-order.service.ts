@@ -2469,8 +2469,8 @@ export class SupplementOrderService {
     input: { targetSets: number; note?: string | null },
     adminId?: string | null,
   ): Promise<SupplementOrderView> {
-    const targetSets = Math.floor(Number(input?.targetSets));
-    if (!Number.isFinite(targetSets) || targetSets < 2 || targetSets > 10) {
+    const targetSets = Number(input?.targetSets);
+    if (!Number.isInteger(targetSets) || targetSets < 2 || targetSets > 10) {
       throw new BadRequestException('拆分套数必须是 2~10 的整数');
     }
 
@@ -2483,6 +2483,27 @@ export class SupplementOrderService {
     }
     if (!['PENDING_PAYMENT', 'PAID', 'PACKING', 'PACKED'].includes(order.status)) {
       throw new BadRequestException('仅未发货订单支持拆分为多套');
+    }
+    if (
+      ['PENDING', 'PROCESSING'].includes(
+        String(order.refundStatus || '').toUpperCase(),
+      )
+    ) {
+      throw new BadRequestException('该订单正在退款处理中，暂不可拆分为多套');
+    }
+    const openRefundCase =
+      (await (this.prisma as any).aftersaleCase
+        ?.count?.({
+          where: {
+            orderType: 'SUPPLEMENT',
+            orderId,
+            requestType: 'REFUND',
+            status: { in: ['PENDING', 'PROCESSING'] },
+          },
+        })
+        .catch(() => 0)) ?? 0;
+    if (openRefundCase > 0) {
+      throw new BadRequestException('该订单存在未完结退款售后，暂不可拆分为多套');
     }
     if (order.items.length === 0) {
       throw new BadRequestException('订单没有补剂明细，无法拆分');
@@ -2569,10 +2590,10 @@ export class SupplementOrderService {
         updatedItemPayloads.reduce((sum, it) => sum + it.cost, 0) * 100,
       ) / 100;
 
-    let newPackagingCost: number | undefined;
+    let newPackagingEstimate: SupplementPackagingCostEstimate | undefined;
     if (this.supplementPackagingService) {
       try {
-        const estimated =
+        newPackagingEstimate =
           await this.supplementPackagingService.estimatePackagingCost({
             items: updatedItemPayloads.map((it) => ({
               name: it.name,
@@ -2587,11 +2608,21 @@ export class SupplementOrderService {
               order.carrierCode === 'NONE' ? 'NOT_REQUIRED' : 'NORMAL',
             boxCount: 1,
           });
-        newPackagingCost = estimated.totalCost;
       } catch {
         // 包材估算失败不阻断拆套
       }
     }
+
+    const nextPricingSnapshot = newPackagingEstimate
+      ? ({
+          ...(order.pricingSnapshot &&
+          typeof order.pricingSnapshot === 'object' &&
+          !Array.isArray(order.pricingSnapshot)
+            ? (order.pricingSnapshot as Record<string, unknown>)
+            : {}),
+          packagingCostBreakdown: newPackagingEstimate,
+        } as unknown as Prisma.InputJsonValue)
+      : undefined;
 
     const reasonText =
       (input.note || '').trim() ||
@@ -2617,8 +2648,11 @@ export class SupplementOrderService {
           portionMultiplier: targetSets,
           bagCount: newBagCount,
           supplementCost: newSupplementCost,
-          ...(typeof newPackagingCost === 'number'
-            ? { packagingCost: newPackagingCost }
+          ...(newPackagingEstimate
+            ? {
+                packagingCost: newPackagingEstimate.totalCost,
+                pricingSnapshot: nextPricingSnapshot,
+              }
             : {}),
         },
       });

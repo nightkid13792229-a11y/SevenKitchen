@@ -178,6 +178,35 @@ function findActiveNutrient(
     };
   }
 
+  // 旧档兜底：若目标已合并为 derived.epaDha，而老补剂 active_nutrients 里只分开录了 EPA / DHA，
+  // 单位一致时自动相加返回总量。
+  if (target.fieldPath === EPA_DHA_DERIVED_FIELD_PATH) {
+    const epa = findActiveNutrient(activeNutrients, {
+      fieldPath: EPA_FIELD_PATH,
+      label: 'EPA',
+      unit: target.unit,
+      targetValuePerKg: target.targetValuePerKg,
+    });
+    const dha = findActiveNutrient(activeNutrients, {
+      fieldPath: DHA_FIELD_PATH,
+      label: 'DHA',
+      unit: target.unit,
+      targetValuePerKg: target.targetValuePerKg,
+    });
+    if (epa && dha) {
+      const epaUnit = normalizeSupplementUnit(epa.unit);
+      const dhaUnit = normalizeSupplementUnit(dha.unit);
+      if (!epaUnit || !dhaUnit || epaUnit === dhaUnit) {
+        return {
+          value: Number((epa.value + dha.value).toFixed(6)),
+          unit: epaUnit || dhaUnit || target.unit,
+        };
+      }
+    } else if (epa || dha) {
+      return epa ?? dha;
+    }
+  }
+
   return null;
 }
 

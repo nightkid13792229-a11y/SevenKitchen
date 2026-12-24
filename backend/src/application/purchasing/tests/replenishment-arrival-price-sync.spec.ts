@@ -435,4 +435,160 @@ describe('ReplenishmentService.confirmArrival auto price sync', () => {
       }),
     );
   });
+
+  it('prorates discount evenly across company + personal goods when personalAmount > 0', async () => {
+    // Company ¥100 + Personal ¥100, 20% off (-¥40) => paidAmount = 160 => company effective cost = ¥80 (NOT ¥60)
+    const list = new PurchaseList({
+      id: 'list-mixed-1',
+      targetDate: new Date('2026-12-24T04:00:00Z'),
+      kind: PurchaseListKind.STOCK_REPLENISHMENT,
+      status: PurchaseListStatus.COMPLETED,
+      totalEstimatedCost: 100,
+      paidAmount: 160,
+      personalAmount: 100,
+      shippingFee: 0,
+      packagingFee: 0,
+      itemCount: 1,
+      items: [
+        new PurchaseItem({
+          id: 'item-1',
+          purchaseListId: 'list-mixed-1',
+          ingredientId: 'ing-zn',
+          ingredientName: '葡萄糖酸锌',
+          type: 'SUPPLEMENT' as any,
+          quantityNeeded: 1,
+          quantityUnit: '瓶',
+          estimatedCost: 100,
+          purchaseChannel: '淘宝',
+        }),
+      ],
+      createdById: 'admin-1',
+      sourceOrderIds: [],
+      isDraft: false,
+      arrivedAt: null,
+    });
+    const record = new PurchaseRecord({
+      id: 'rec-mixed-1',
+      purchaseListId: 'list-mixed-1',
+      purchaseItemId: 'item-1',
+      ingredientId: 'ing-zn',
+      ingredientName: '葡萄糖酸锌',
+      purchaseChannel: '淘宝',
+      actualQuantity: 1,
+      actualBaseQuantity: 250,
+      actualBaseUnit: 'PCS',
+      actualCost: 100,
+    });
+
+    const ingredientUpdate = jest.fn().mockResolvedValue({});
+    const prisma: any = {
+      ingredient: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'ing-zn',
+            name: '葡萄糖酸锌',
+            type: 'SUPPLEMENT',
+            purchaseUnit: '瓶',
+            purchaseToBaseRatio: 250,
+            currentPricePerPurchaseUnit: 95,
+          },
+        ]),
+        update: ingredientUpdate,
+      },
+    };
+    const service = new ReplenishmentService(
+      { findById: jest.fn().mockResolvedValue(list), save: jest.fn().mockResolvedValue(list) } as any,
+      { findByPurchaseListId: jest.fn().mockResolvedValue([record]) } as any,
+      prisma,
+      {} as any,
+      { inboundFromPurchaseRecords: jest.fn().mockResolvedValue({ createdCount: 1, skippedCount: 0 }) } as any,
+      { record: jest.fn().mockResolvedValue(undefined) } as any,
+    );
+
+    const result = await service.confirmArrival('list-mixed-1', 'admin-1', 'ADMIN');
+    expect(ingredientUpdate).toHaveBeenCalledWith({
+      where: { id: 'ing-zn' },
+      data: { currentPricePerPurchaseUnit: 80 },
+    });
+    expect(result.priceChanges[0]).toMatchObject({
+      oldPrice: 95,
+      newPrice: 80,
+      status: 'APPLIED',
+    });
+  });
+
+  it('revokeArrival does NOT roll back when a newer price history record exists', async () => {
+    const list = new PurchaseList({
+      id: 'list-rev-stale',
+      targetDate: new Date('2026-12-24T04:00:00Z'),
+      kind: PurchaseListKind.STOCK_REPLENISHMENT,
+      status: PurchaseListStatus.COMPLETED,
+      totalEstimatedCost: 266.22,
+      paidAmount: 266.22,
+      itemCount: 1,
+      items: [
+        new PurchaseItem({
+          id: 'item-1',
+          purchaseListId: 'list-rev-stale',
+          ingredientId: 'ing-algae',
+          ingredientName: '藻油',
+          type: 'SUPPLEMENT' as any,
+          quantityNeeded: 1,
+          quantityUnit: '瓶',
+          estimatedCost: 266.22,
+          purchaseChannel: 'iHerb',
+        }),
+      ],
+      createdById: 'admin-1',
+      sourceOrderIds: [],
+      isDraft: false,
+      arrivedAt: new Date('2026-12-24T10:00:00Z'),
+    });
+    const record = new PurchaseRecord({
+      id: 'rec-rev-stale',
+      purchaseListId: 'list-rev-stale',
+      purchaseItemId: 'item-1',
+      ingredientId: 'ing-algae',
+      ingredientName: '藻油',
+      purchaseChannel: 'iHerb',
+      actualQuantity: 1,
+      actualBaseQuantity: 60,
+      actualBaseUnit: 'PCS',
+      actualCost: 266.22,
+    });
+    const ingredientUpdate = jest.fn().mockResolvedValue({});
+    const prisma: any = {
+      ingredientPriceHistory: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'h-old',
+            ingredientId: 'ing-algae',
+            oldCostPerBaseUnit: 299.82,
+            newCostPerBaseUnit: 266.22,
+            purchaseRecordId: 'rec-rev-stale',
+            procurementSkuId: null,
+          },
+        ]),
+        findFirst: jest.fn().mockResolvedValue({ id: 'h-newer-manual' }),
+      },
+      ingredient: {
+        findUnique: jest.fn().mockResolvedValue({ currentPricePerPurchaseUnit: 266.22 }),
+        update: ingredientUpdate,
+      },
+    };
+    const service = new ReplenishmentService(
+      { findById: jest.fn().mockResolvedValue(list), save: jest.fn().mockResolvedValue(list) } as any,
+      { findByPurchaseListId: jest.fn().mockResolvedValue([record]) } as any,
+      prisma,
+      {} as any,
+      {
+        getBalanceByIngredient: jest.fn().mockResolvedValue(60),
+        reversePurchaseRecordInboundsForPurchaseList: jest.fn().mockResolvedValue(undefined),
+      } as any,
+      { record: jest.fn().mockResolvedValue(undefined) } as any,
+    );
+
+    await service.revokeArrival('list-rev-stale', 'admin-1', 'ADMIN');
+    expect(ingredientUpdate).not.toHaveBeenCalled();
+  });
 });

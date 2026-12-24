@@ -53,19 +53,31 @@ import {
   resolveFinanceAccount,
 } from '../finance/finance-accounts';
 
-/** 分装结果的有效期：取「原瓶到期日」与「分装日 + 效期系数」的较小值 */
+/**
+ * 按北京日历日（Asia/Shanghai）加月并做月末截断（2026-12-24 审查修复）：
+ * 返回目标北京日历日的 UTC 零点，彻底消除 00:00~07:59 打印标签时
+ * packedDate（北京时间）与 expiryDate（toISOString UTC 日期）相差 1~4 天的跨时区 bug。
+ */
 export function addMonths(date: Date, months: number): Date {
-  const result = new Date(date.getTime());
-  const day = result.getDate();
-  result.setDate(1);
-  result.setMonth(result.getMonth() + months);
+  const shanghaiDateOnly = TimezoneUtil.toShanghaiDateOnly(date);
+  const baseYear = shanghaiDateOnly.getUTCFullYear();
+  const baseMonth = shanghaiDateOnly.getUTCMonth();
+  const baseDay = shanghaiDateOnly.getUTCDate();
+  const firstOfTarget = new Date(Date.UTC(baseYear, baseMonth + months, 1));
   const lastDay = new Date(
-    result.getFullYear(),
-    result.getMonth() + 1,
-    0,
-  ).getDate();
-  result.setDate(Math.min(day, lastDay));
-  return result;
+    Date.UTC(
+      firstOfTarget.getUTCFullYear(),
+      firstOfTarget.getUTCMonth() + 1,
+      0,
+    ),
+  ).getUTCDate();
+  return new Date(
+    Date.UTC(
+      firstOfTarget.getUTCFullYear(),
+      firstOfTarget.getUTCMonth(),
+      Math.min(baseDay, lastDay),
+    ),
+  );
 }
 
 export function resolvePackedExpiryDate(
@@ -75,10 +87,14 @@ export function resolvePackedExpiryDate(
 ): Date {
   const byRule = addMonths(packedAt, shelfLifeMonths);
   if (!sourceExpiryDate) return byRule;
-  return sourceExpiryDate.getTime() < byRule.getTime()
+  const sourceDateOnly = TimezoneUtil.toShanghaiDateOnly(sourceExpiryDate);
+  return sourceDateOnly.getTime() < byRule.getTime()
     ? sourceExpiryDate
     : byRule;
 }
+
+/** 只有仍处于未发货阶段的订单，打标签时才按当天北京日期动态起算分装日期（排除已发货/已完成/售后中/已取消） */
+const UNSHIPPED_LABEL_STATUSES = ['PAID', 'PACKING', 'PACKED'];
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -2213,25 +2229,25 @@ export class SupplementOrderService {
           where: { orderId, type: 'LABEL_PRINTED' },
         })
       : 0;
-    const cleanIds = Array.from(new Set(labelIds.filter(Boolean))).slice(0, 100);
+    const allCleanIds = Array.from(new Set(labelIds.filter(Boolean)));
+    const cleanIds = allCleanIds.slice(0, 100);
     const now = new Date();
 
-    // 未发货订单打印标签时，以实际打标签日期更新分装日期与效期，避免沿用历史预览日或发货日
+    // 未发货订单（白名单：PAID / PACKING / PACKED）打印标签时，以实际打标签日期更新分装日期与效期；
+    // 单独补打外袋封面贴（cover#N）不误刷已打小袋的分装日期，且大单提取 itemId 不受 100 条截断影响。
     if (
-      !['SHIPPED', 'COMPLETED', 'CANCELLED'].includes(order.status) &&
+      UNSHIPPED_LABEL_STATUSES.includes(order.status) &&
       Array.isArray(order.items) &&
       order.items.length > 0
     ) {
-      const includesCoverOrAll =
-        cleanIds.length === 0 ||
-        cleanIds.some((id) => id.startsWith('cover#'));
+      const updateAll = allCleanIds.length === 0;
       const printedItemIds = new Set(
-        cleanIds
+        allCleanIds
           .filter((id) => !id.startsWith('cover#'))
           .map((id) => id.split('#')[0])
           .filter(Boolean),
       );
-      const targetItems = includesCoverOrAll
+      const targetItems = updateAll
         ? order.items
         : order.items.filter((item) => printedItemIds.has(item.id));
 
@@ -2331,10 +2347,9 @@ export class SupplementOrderService {
       throw new BadRequestException('订单已取消，不能打印标签');
     }
 
-    // 2026-12-24 老板确认：未发货订单打标签时，分装日期与效期始终跟着当天打标签日期走
-    // （预览不提前锁死旧日期；真正点击打印时由 recordLabelsPrinted 落库，发货时保留打印日期）；
-    // 已发货/已完成订单展示当时冻结的历史分装日期。
-    const isUnshipped = !['SHIPPED', 'COMPLETED'].includes(order.status);
+    // 2026-12-24 老板确认：未发货订单（PAID / PACKING / PACKED）打标签时，分装日期与效期始终跟着当天打标签日期走；
+    // 已发货 / 已完成 / 售后中订单展示当时冻结的历史分装日期。
+    const isUnshipped = UNSHIPPED_LABEL_STATUSES.includes(order.status);
     const labelNow = new Date();
     if (
       !isUnshipped &&
@@ -2450,7 +2465,8 @@ export class SupplementOrderService {
       return Array.from({ length: bagTotal }, (_, index) => ({
         ...shared,
         labelId: `${item.id}#${index + 1}`,
-        revisionKey: `${item.id}:${item.ingredientId}:${formatAmount(item.packedAmount)}:${item.unit}:${expiryDate}#${index + 1}`,
+        // 指纹只绑定产品/用量/单位/总套数，不绑动态重算的当天效期，防止跨天继续打剩余标签时已打项被误重置
+        revisionKey: `${item.id}:${item.ingredientId}:${formatAmount(item.packedAmount)}:${item.unit}:${bagTotal}#${index + 1}`,
         bagIndex: index + 1,
         bagTotal,
         setIndex: index + 1,

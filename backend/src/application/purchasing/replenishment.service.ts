@@ -563,7 +563,8 @@ export class ReplenishmentService {
     });
     const byId = new Map(ingredients.map((item) => [item.id, item]));
 
-    // 整单满减/优惠券按比例分摊到各采购行（排除个人杂项、运费、包装费）
+    // 整单满减/优惠券按「全单商品总原价（店里原料 + 个人私买）」同比例分摊到各采购行，
+    // 避免含个人商品时把整单满减全部算到店里原料头上导致参考价虚低。
     const rawRecordsSubtotal = records.reduce(
       (sum, r) => sum + Math.max(0, Number(r.actualCost ?? 0)),
       0,
@@ -574,9 +575,14 @@ export class ReplenishmentService {
       const personal = Math.max(0, toNumberOrNull(list.personalAmount) ?? 0);
       const shipping = Math.max(0, toNumberOrNull(list.shippingFee) ?? 0);
       const packaging = Math.max(0, toNumberOrNull(list.packagingFee) ?? 0);
-      const netGoodsPaid = paidAmount - personal - shipping - packaging;
-      if (netGoodsPaid > 0 && Math.abs(netGoodsPaid - rawRecordsSubtotal) >= 0.01) {
-        costFactor = netGoodsPaid / rawRecordsSubtotal;
+      const totalGoodsPaid = paidAmount - shipping - packaging;
+      const allGoodsSubtotal = rawRecordsSubtotal + personal;
+      if (
+        totalGoodsPaid > 0 &&
+        allGoodsSubtotal > 0 &&
+        Math.abs(totalGoodsPaid - allGoodsSubtotal) >= 0.01
+      ) {
+        costFactor = totalGoodsPaid / allGoodsSubtotal;
       }
     }
 
@@ -803,23 +809,30 @@ export class ReplenishmentService {
         }
 
         const skuNote = `${REPLENISHMENT_PRICE_SYNC_NOTE_PREFIX}（补货单 ${listId.slice(0, 8)}）`;
-        await this.prisma.procurementSku.update({
-          where: { id: sku.id },
-          data: { currentPurchasePrice: nextSkuPrice },
-        });
-        if ((this.prisma as any).procurementSkuPriceHistory?.create) {
-          await (this.prisma as any).procurementSkuPriceHistory.create({
-            data: {
-              procurementSkuId: sku.id,
-              ingredientId: skuData.ingredientId,
-              oldPrice: oldSkuPrice,
-              newPrice: nextSkuPrice,
-              source: 'REIMBURSEMENT',
-              purchaseRecordId: skuData.lastRecordId,
-              operatorId,
-              note: skuNote,
-            },
+        const applySkuWrite = async (client: any) => {
+          await client.procurementSku.update({
+            where: { id: sku.id },
+            data: { currentPurchasePrice: nextSkuPrice },
           });
+          if (client.procurementSkuPriceHistory?.create) {
+            await client.procurementSkuPriceHistory.create({
+              data: {
+                procurementSkuId: sku.id,
+                ingredientId: skuData.ingredientId,
+                oldPrice: oldSkuPrice,
+                newPrice: nextSkuPrice,
+                source: 'REIMBURSEMENT',
+                purchaseRecordId: skuData.lastRecordId,
+                operatorId,
+                note: skuNote,
+              },
+            });
+          }
+        };
+        if (typeof (this.prisma as any).$transaction === 'function') {
+          await this.prisma.$transaction(async (tx) => applySkuWrite(tx));
+        } else {
+          await applySkuWrite(this.prisma);
         }
       } catch (error) {
         this.logger.warn(
@@ -868,24 +881,55 @@ export class ReplenishmentService {
             select: { currentPricePerPurchaseUnit: true },
           });
           const currentPrice = Number(current?.currentPricePerPurchaseUnit ?? 0);
-          if (Math.abs(currentPrice - syncedCost) > 1e-5) continue;
+          if (Math.abs(currentPrice - syncedCost) > 1e-6) continue;
+
+          // 仅当本次到货同步记录仍是该原料最新一条改价历史时才自动回退，防止误撤后续其他采购单/人工改价
+          if (typeof (this.prisma as any).ingredientPriceHistory?.findFirst === 'function') {
+            const latest = await (this.prisma as any).ingredientPriceHistory.findFirst({
+              where: { ingredientId: row.ingredientId },
+              orderBy: { createdAt: 'desc' },
+              select: { id: true },
+            });
+            if (latest && latest.id !== row.id) continue;
+          }
 
           const rollbackNote = `补货撤销到货自动回退参考价（补货单 ${listId.slice(0, 8)}）`;
-          await this.prisma.ingredient.update({
-            where: { id: row.ingredientId },
-            data: { currentPricePerPurchaseUnit: oldCost },
-          });
-          if (this.costHistory) {
-            await this.costHistory.record({
-              ingredientId: row.ingredientId,
-              oldCost: syncedCost,
-              newCost: oldCost,
-              source: 'MANUAL',
-              procurementSkuId: row.procurementSkuId ?? null,
-              purchaseRecordId: row.purchaseRecordId ?? null,
-              operatorId,
-              note: rollbackNote,
+          const applyIngRollback = async (client: any) => {
+            await client.ingredient.update({
+              where: { id: row.ingredientId },
+              data: { currentPricePerPurchaseUnit: oldCost },
             });
+            if (this.costHistory) {
+              await this.costHistory.record({
+                ingredientId: row.ingredientId,
+                oldCost: syncedCost,
+                newCost: oldCost,
+                source: 'MANUAL',
+                procurementSkuId: row.procurementSkuId ?? null,
+                purchaseRecordId: row.purchaseRecordId ?? null,
+                operatorId,
+                note: rollbackNote,
+                tx: client === this.prisma ? undefined : client,
+              });
+            } else if (client.ingredientPriceHistory?.create) {
+              await client.ingredientPriceHistory.create({
+                data: {
+                  ingredientId: row.ingredientId,
+                  oldCostPerBaseUnit: syncedCost,
+                  newCostPerBaseUnit: oldCost,
+                  source: 'MANUAL',
+                  procurementSkuId: row.procurementSkuId ?? null,
+                  purchaseRecordId: row.purchaseRecordId ?? null,
+                  operatorId,
+                  note: rollbackNote,
+                },
+              });
+            }
+          };
+          if (typeof (this.prisma as any).$transaction === 'function') {
+            await this.prisma.$transaction(async (tx) => applyIngRollback(tx));
+          } else {
+            await applyIngRollback(this.prisma);
           }
         }
       }
@@ -912,26 +956,44 @@ export class ReplenishmentService {
             where: { id: row.procurementSkuId },
             select: { currentPurchasePrice: true },
           });
-          if (Math.abs(Number(sku?.currentPurchasePrice ?? 0) - syncedPrice) > 0.01) {
+          if (Math.abs(Number(sku?.currentPurchasePrice ?? 0) - syncedPrice) >= 0.005) {
             continue;
           }
-          await this.prisma.procurementSku.update({
-            where: { id: row.procurementSkuId },
-            data: { currentPurchasePrice: oldPrice },
-          });
-          await (this.prisma as any).procurementSkuPriceHistory.create({
-            data: {
-              procurementSkuId: row.procurementSkuId,
-              ingredientId: row.ingredientId,
-              oldPrice: syncedPrice,
-              newPrice: oldPrice,
-              source: 'ROLLBACK',
-              purchaseRecordId: row.purchaseRecordId ?? null,
-              rollbackFromHistoryId: row.id,
-              operatorId,
-              note: `补货撤销到货自动回退商品价（补货单 ${listId.slice(0, 8)}）`,
-            },
-          });
+          if (typeof (this.prisma as any).procurementSkuPriceHistory?.findFirst === 'function') {
+            const latestSku = await (this.prisma as any).procurementSkuPriceHistory.findFirst({
+              where: { procurementSkuId: row.procurementSkuId },
+              orderBy: { createdAt: 'desc' },
+              select: { id: true },
+            });
+            if (latestSku && latestSku.id !== row.id) continue;
+          }
+
+          const applySkuRollback = async (client: any) => {
+            await client.procurementSku.update({
+              where: { id: row.procurementSkuId },
+              data: { currentPurchasePrice: oldPrice },
+            });
+            if (client.procurementSkuPriceHistory?.create) {
+              await client.procurementSkuPriceHistory.create({
+                data: {
+                  procurementSkuId: row.procurementSkuId,
+                  ingredientId: row.ingredientId,
+                  oldPrice: syncedPrice,
+                  newPrice: oldPrice,
+                  source: 'ROLLBACK',
+                  purchaseRecordId: row.purchaseRecordId ?? null,
+                  rollbackFromHistoryId: row.id,
+                  operatorId,
+                  note: `补货撤销到货自动回退商品价（补货单 ${listId.slice(0, 8)}）`,
+                },
+              });
+            }
+          };
+          if (typeof (this.prisma as any).$transaction === 'function') {
+            await this.prisma.$transaction(async (tx) => applySkuRollback(tx));
+          } else {
+            await applySkuRollback(this.prisma);
+          }
         }
       }
     } catch (error) {

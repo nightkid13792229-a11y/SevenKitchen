@@ -1,6 +1,7 @@
 import { SupplementInventoryService } from '../supplement-inventory.service';
 import { SupplementPackagingService } from '../supplement-packaging.service';
 import { SupplementNotificationService } from '../supplement-notification.service';
+import { addMonths } from '../supplement-order.service';
 import { createDefaultPackagingDeductionConfig } from '../../config/packaging-deduction-config';
 
 describe('Supplement chain regression fixes (2026-12-24)', () => {
@@ -359,5 +360,59 @@ describe('Supplement chain regression fixes (2026-12-24)', () => {
     await service.notify('ord-self-1', 'COMPLETED');
 
     expect(sendSubscriptionMessage).not.toHaveBeenCalled();
+  });
+
+  it('addMonths uses Shanghai calendar day so 00:00~07:59 Beijing printing matches expiry date exactly', () => {
+    // 2026-12-25 00:30:00+08:00 === 2026-12-24T16:30:00.000Z
+    expect(
+      addMonths(new Date('2026-12-24T16:30:00.000Z'), 6)
+        .toISOString()
+        .slice(0, 10),
+    ).toBe('2027-06-25');
+    // 2027-03-01 00:30:00+08:00 === 2027-02-28T16:30:00.000Z
+    expect(
+      addMonths(new Date('2027-02-28T16:30:00.000Z'), 6)
+        .toISOString()
+        .slice(0, 10),
+    ).toBe('2027-09-01');
+  });
+
+  it('getShortages does not double-count required when no active allocation exists', async () => {
+    const tx: any = {
+      inventoryAllocation: {
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      supplementOrder: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'ord-short-1',
+          items: [
+            {
+              ingredientId: 'ing-1',
+              name: '藻油',
+              unit: '粒',
+              packedAmount: 10,
+              bags: 1,
+            },
+          ],
+        }),
+      },
+      ingredient: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'ing-1', name: '藻油', baseUnit: 'PCS', unitDisplayLabel: '粒' },
+        ]),
+      },
+      inventoryLedgerEntry: {
+        groupBy: jest.fn().mockResolvedValue([
+          { ingredientId: 'ing-1', _sum: { deltaG: 10 } },
+        ]),
+      },
+      inventoryAllocationLine: {
+        groupBy: jest.fn().mockResolvedValue([]),
+      },
+    };
+
+    const service = new SupplementInventoryService({} as any);
+    const shortages = await service.getShortages(tx, 'ord-short-1');
+    expect(shortages).toEqual([]);
   });
 });

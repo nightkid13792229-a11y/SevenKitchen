@@ -488,6 +488,23 @@ describe('补剂订单 · 分装发货售后', () => {
       expect(kelp.usageText).toBe('整袋加入');
     });
 
+    it('售后中（AFTERSALE）历史单保留冻结分装日期，且单独补打封面贴不覆写小袋分装日期', async () => {
+      store.status = 'AFTERSALE';
+      const frozenAt = new Date('2026-10-01T02:00:00Z');
+      store.items[0].packedAt = frozenAt;
+      store.items[0].packedExpiryDate = new Date('2027-04-01T00:00:00Z');
+      store.items[1].packedAt = frozenAt;
+      store.items[1].packedExpiryDate = new Date('2027-07-01T00:00:00Z');
+
+      const aftersaleLabels = await service.getOrderLabels('order-1');
+      expect(aftersaleLabels.labels[0].packedDate).toBe('2026-10-01');
+
+      // 未发货单单独补打 cover#1 不改小袋 packedAt
+      store.status = 'PAID';
+      await service.recordLabelsPrinted('order-1', ['cover#1']);
+      expect(store.items[0].packedAt).toEqual(frozenAt);
+    });
+
     it('标签用法文案区分粉剂整袋加入、容差内整粒整袋加入与明显多备余量的约用提示', async () => {
       store.status = 'PACKED';
       const packedAt = new Date('2026-09-18T02:00:00Z');

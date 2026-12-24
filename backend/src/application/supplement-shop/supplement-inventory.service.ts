@@ -293,6 +293,19 @@ export class SupplementInventoryService {
     );
     const nameMap = new Map(ingredients.map((row) => [row.id, row.name]));
 
+    const ownAllocatedMap = new Map<string, number>();
+    if (allocation?.lines) {
+      for (const line of allocation.lines) {
+        ownAllocatedMap.set(
+          line.ingredientId,
+          round3(
+            (ownAllocatedMap.get(line.ingredientId) ?? 0) +
+              Number(line.quantityG),
+          ),
+        );
+      }
+    }
+
     const shortages: Array<{
       ingredientId: string;
       name: string;
@@ -302,9 +315,12 @@ export class SupplementInventoryService {
     }> = [];
     for (const [ingredientId, required] of requiredByIngredient) {
       const onHand = balanceMap.get(ingredientId) ?? 0;
-      const allocated = allocatedMap.get(ingredientId) ?? required;
-      // 没有预占的强制路径：把本单需求也算进占用
-      const claimed = allocation ? allocated : allocated + required;
+      const totalAllocated = allocatedMap.get(ingredientId) ?? 0;
+      const ownAllocated = ownAllocatedMap.get(ingredientId) ?? 0;
+      // 从全库 ACTIVE 占用中剥离本单旧预占行，再加上本单最新需求量：
+      // 既避免无预占时双倍计入，也确保换品/拆套后按最新实需准确判缺料
+      const otherAllocated = Math.max(0, round3(totalAllocated - ownAllocated));
+      const claimed = round3(otherAllocated + required);
       if (onHand < claimed) {
         shortages.push({
           ingredientId,

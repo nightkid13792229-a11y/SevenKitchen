@@ -194,7 +194,7 @@
             <button
               class="secondary-btn label-reprint"
               :disabled="printing"
-              @tap="handleReprint(entry.originalIndex)"
+              @tap="handleReprint(entry.originalIndex, pos)"
             >
               补打这一张
             </button>
@@ -882,10 +882,20 @@ async function runPrintQueue(indexes: number[]) {
   printing.value = true
 
   try {
+    const posByOriginal = new Map<number, number>()
+    orderedLabelEntries.value.forEach((entry, pos) => {
+      posByOriginal.set(entry.originalIndex, pos)
+    })
+
     for (let cursor = 0; cursor < indexes.length; cursor++) {
       const index = indexes[cursor]
-      // 进度用第几张/共几张（绝对位置），现场核对到第几张了一眼能对上
-      const failure = await printOne(index, buildPrintProgressTitle(index, labels.value.length))
+      const displayPos = posByOriginal.get(index) ?? cursor
+      // 进度按当前屏幕展示顺序报号，确保「按套成组打」时眼见第几张、提示就报第几张
+      const failure = await printOne(
+        index,
+        buildPrintProgressTitle(displayPos, labels.value.length),
+        displayPos,
+      )
 
       if (failure) {
         // 中断：后面的先不打，把原因说清楚，处理完再点「全部打印」会从没打的接着打
@@ -906,23 +916,34 @@ async function runPrintQueue(indexes: number[]) {
   }
 }
 
-async function handleReprint(index: number) {
+async function handleReprint(index: number, displayPos?: number) {
   if (printing.value) return
   if (!(await ensurePrinter())) return
-  void runSingleReprint(index)
+  const resolvedPos =
+    typeof displayPos === 'number'
+      ? displayPos
+      : Math.max(
+          0,
+          orderedLabelEntries.value.findIndex((entry) => entry.originalIndex === index),
+        )
+  void runSingleReprint(index, resolvedPos)
 }
 
-async function runSingleReprint(index: number) {
+async function runSingleReprint(index: number, displayPos: number) {
   printing.value = true
   try {
-    const failure = await printOne(index, `补打中 ${index + 1}/${labels.value.length}`)
+    const failure = await printOne(
+      index,
+      `补打中 ${displayPos + 1}/${labels.value.length}`,
+      displayPos,
+    )
     if (failure) {
       showPrintFailure(failure, 0)
       return
     }
     uni.hideLoading()
     await recordPrinted([index])
-    uni.showToast({ title: `第 ${index + 1} 张已补打`, icon: 'success' })
+    uni.showToast({ title: `第 ${displayPos + 1} 张已补打`, icon: 'success' })
   } finally {
     printing.value = false
     uni.hideLoading()
@@ -935,17 +956,21 @@ async function runSingleReprint(index: number) {
  * count 固定传 1：每张标签内容不同（第几袋/共几袋），
  * count 是"同一张打几份"的意思，合并传只会打出重复内容的纸。
  */
-async function printOne(index: number, progressTitle: string): Promise<LabelPrintFailure | null> {
+async function printOne(
+  index: number,
+  progressTitle: string,
+  displayPos = index,
+): Promise<LabelPrintFailure | null> {
   const label = labels.value[index]
 
   // 后端没给这张出图属于"图片生成失败"，跟打印机无关，别让人去折腾打印机
   if (!label?.imageBase64) {
     setPrintState(index, 'failed')
-    return describeLabelPrintFailure('image-missing', index, labels.value.length)
+    return describeLabelPrintFailure('image-missing', displayPos, labels.value.length)
   }
 
   if (!jcPrinter.isConnectedPrinter()) {
-    return describeLabelPrintFailure('not-connected', index, labels.value.length)
+    return describeLabelPrintFailure('not-connected', displayPos, labels.value.length)
   }
 
   setPrintState(index, 'printing')
@@ -963,7 +988,7 @@ async function printOne(index: number, progressTitle: string): Promise<LabelPrin
     const kind = classifyLabelPrintError(null, Date.now() - startedAt)
     if (kind === 'timeout') {
       setPrintState(index, 'failed')
-      return describeLabelPrintFailure('timeout', index, labels.value.length)
+      return describeLabelPrintFailure('timeout', displayPos, labels.value.length)
     }
 
     setPrintState(index, 'done')
@@ -972,7 +997,7 @@ async function printOne(index: number, progressTitle: string): Promise<LabelPrin
     console.error('[SupplementLabels] 打印失败:', error)
     setPrintState(index, 'failed')
     const kind = classifyLabelPrintError(error, Date.now() - startedAt)
-    return describeLabelPrintFailure(kind, index, labels.value.length, extractDetail(error))
+    return describeLabelPrintFailure(kind, displayPos, labels.value.length, extractDetail(error))
   }
 }
 

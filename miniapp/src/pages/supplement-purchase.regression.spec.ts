@@ -281,6 +281,11 @@ describe('supplement order page redesign (2026-11-01)', () => {
     const iList = template.indexOf('本制作单需要的补剂')
     expect(iPortion).toBeGreaterThan(iPlan)
     expect(iPortion).toBeLessThan(iList)
+    // 审核回归守卫：不留重复的 .portion-option 覆盖块（避免 overflow: hidden 裁切顶部角标），且一键切 7 天×3 套不走竞态闪价
+    const styleBlock = source.slice(source.indexOf('<style'))
+    expect(styleBlock.match(/\.portion-option\s*\{/g)?.length).toBe(1)
+    expect(styleBlock).not.toMatch(/\.portion-option\s*\{[^}]*overflow:\s*hidden/)
+    expect(source).toContain('void applyPlan(3)')
   })
 
   it('费用明细只出现一个商品金额，包材费按需出现', () => {

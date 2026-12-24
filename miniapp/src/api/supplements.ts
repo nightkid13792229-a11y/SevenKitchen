@@ -62,6 +62,8 @@ export interface SupplementPortionOption {
   /** @deprecated 2026-11-01 起不再计算天数，恒为 null */
   totalDays: number | null
   goodsSubtotal: number
+  /** 本档是否达到免分装服务费（免人工）门槛 */
+  serviceFeeWaived?: boolean
   shippingFee: number
   total: number
   freeShipping: boolean

@@ -283,7 +283,7 @@ describe('补剂分装标签 · 图片渲染（2026-12-19 改版）', () => {
       }),
       'SP20261224-008',
       '赛文的食堂',
-      '尼莫',
+      '北京朝阳区小豆包妈妈代收超长昵称测试',
     );
 
     expect(imageBase64.startsWith('iVBORw0KGgo')).toBe(true);

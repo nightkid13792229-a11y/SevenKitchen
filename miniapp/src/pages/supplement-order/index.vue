@@ -647,8 +647,14 @@ function applyQuickSplitSevenByThree() {
   isCustomPackagePlan.value = false
   showPackageEditor.value = false
   selectedCycleDays.value = 7
+  // 先生成 7 天规格，立刻取消防抖并直接同步落库，再一次性按「7 天 × 3 套」报价，
+  // 避免先发「30 天 × 3 套」请求导致短暂闪出 3 倍高价。
   rebuildPackagePlan()
-  void setPortion(3)
+  if (planTimer) {
+    clearTimeout(planTimer)
+    planTimer = null
+  }
+  void applyPlan(3)
 }
 
 /** 三张套数卡：金额与「免人工 / 包邮」角标均来自服务端 portionOptions */
@@ -971,7 +977,7 @@ function schedulePlanApply() {
   }, 700)
 }
 
-async function applyPlan() {
+async function applyPlan(targetPortion?: number) {
   if (!draft.value?.diySheetId) return
   const rows = normalizedPackagePlan.value
   if (rows.length === 0 || validationMessage.value) return
@@ -989,8 +995,12 @@ async function applyPlan() {
       saveSupplementPurchaseDraft(draft.value)
     }
     if (res.data) sheet.value = res.data
-    // 切换备餐天数/分装后，报价与参考款计划同步刷新，避免换款对照里的参考款用量停留在旧天数
-    await Promise.all([retry(), loadRepackOptions()])
+    // 切换备餐天数/规格后，报价与参考款计划同步刷新；若由「切为 7 天 × 3 套」触发，直接用新套数一次性报价
+    const quoteTask =
+      typeof targetPortion === 'number' && targetPortion >= 1
+        ? setPortion(targetPortion)
+        : retry()
+    await Promise.all([quoteTask, loadRepackOptions()])
   } catch (error) {
     uni.showToast({
       title: error instanceof Error && error.message ? error.message : '分装没更新成功',
@@ -1588,17 +1598,6 @@ function readErrorMessage(error: unknown): string {
   color: #909399;
 }
 
-.line-shipping {
-  margin-top: 8rpx;
-  padding: 8rpx 12rpx;
-  border-radius: 8rpx;
-  background-color: #fffaf0;
-  border: 1rpx solid #f5e1b7;
-  font-size: 21rpx;
-  color: #7b5b1f;
-  line-height: 1.45;
-}
-
 .production-only-note {
   display: block;
   margin-top: 12rpx;
@@ -1816,55 +1815,6 @@ function readErrorMessage(error: unknown): string {
   font-size: 26rpx;
   color: #a97c33;
   padding: 16rpx 8rpx 16rpx 24rpx;
-}
-
-/* ---- 套数 ---- */
-
-
-.portion-options {
-  display: flex;
-  gap: 12rpx;
-  margin-top: 20rpx;
-}
-
-.portion-option {
-  flex: 1;
-  padding: 18rpx 6rpx;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  border-radius: 12rpx;
-  border: 2rpx solid #e5e0d0;
-  background-color: #fbfcf7;
-  position: relative;
-  overflow: hidden;
-  min-height: 108rpx;
-}
-
-.portion-option-num {
-  font-size: 26rpx;
-  color: #26261f;
-}
-
-.portion-option-price {
-  margin-top: 8rpx;
-  font-size: 26rpx;
-  font-weight: 600;
-  color: #26261f;
-}
-
-
-
-.portion-option-active {
-  border-color: #1e3a2f;
-  background-color: #1e3a2f;
-}
-
-.portion-option-active .portion-option-num,
-.portion-option-active .portion-option-price {
-  color: #fbfcf7;
-  font-weight: 600;
 }
 
 /* ---- 费用 ---- */

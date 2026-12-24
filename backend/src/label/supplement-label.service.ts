@@ -770,13 +770,29 @@ export class SupplementLabelService {
     this.drawDividerLine(ctx, footerLineY, contentLeft, contentRight, false);
 
     const footerFontPx = mmToPx(1.75);
+    const orderNoText = (orderNo || '').trim();
     ctx.font = `${footerFontPx}px "${REGULAR_FONT_FAMILY}"`;
     ctx.textAlign = 'left';
-    ctx.fillText(orderNo || '', contentLeft, footerBaselineY);
-    if (receiverName) {
-      ctx.font = `bold ${footerFontPx}px "${BOLD_FONT_FAMILY}"`;
-      ctx.textAlign = 'right';
-      ctx.fillText(receiverName, contentRight, footerBaselineY);
+    ctx.fillText(orderNoText, contentLeft, footerBaselineY);
+    const receiverTrimmed = (receiverName || '').trim();
+    if (receiverTrimmed) {
+      const orderNoWidth = orderNoText ? ctx.measureText(orderNoText).width : 0;
+      const minGap = orderNoText ? mmToPx(1.5) : 0;
+      const maxReceiverWidth = Math.max(0, contentWidth - orderNoWidth - minGap);
+      if (maxReceiverWidth >= footerFontPx) {
+        ctx.font = `bold ${footerFontPx}px "${BOLD_FONT_FAMILY}"`;
+        let baseReceiver = receiverTrimmed;
+        let displayReceiver = baseReceiver;
+        while (
+          ctx.measureText(displayReceiver).width > maxReceiverWidth &&
+          baseReceiver.length > 1
+        ) {
+          baseReceiver = baseReceiver.slice(0, -1);
+          displayReceiver = `${baseReceiver}…`;
+        }
+        ctx.textAlign = 'right';
+        ctx.fillText(displayReceiver, contentRight, footerBaselineY);
+      }
     }
 
     // 5. 内含补剂双列装箱核对清单

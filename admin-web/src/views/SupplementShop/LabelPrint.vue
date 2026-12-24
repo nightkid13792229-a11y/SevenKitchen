@@ -5,7 +5,7 @@
         <h2>分装标签</h2>
         <p class="page-desc">
           订单 <strong>{{ data?.orderNo || '—' }}</strong> ·
-          共 <strong>{{ data?.labels.length || 0 }}</strong> 张标签。
+          共 <strong>{{ data?.labels.length || 0 }}</strong> 张标签<template v-if="coverLabelCount > 0">（含 <strong>{{ coverLabelCount }}</strong> 张外袋套装封面）</template>。
           点「打印标签」后用浏览器打印，A4 标签纸每页 20 张（5 列 × 4 行，40×60mm）。
         </p>
       </div>
@@ -117,7 +117,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { supplementOrderApi, type SupplementOrderLabels } from '@/api/supplementShop';
@@ -128,6 +128,9 @@ const router = useRouter();
 const loading = ref(false);
 const data = ref<SupplementOrderLabels | null>(null);
 const errorMessage = ref('');
+const coverLabelCount = computed(
+  () => (data.value?.labels || []).filter((label) => label.labelType === 'SET_COVER').length,
+);
 
 async function load() {
   const orderId = String(route.params.id || '');
@@ -324,8 +327,12 @@ onMounted(load);
 }
 
 .cover-list-grid {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
   gap: 0.5mm 1mm;
   margin-top: 0.6mm;
   font-size: 5.5pt;
@@ -339,16 +346,22 @@ onMounted(load);
 }
 
 .cover-footer {
+  flex-shrink: 0;
   margin-top: auto;
   padding-top: 0.6mm;
   border-top: 0.2mm solid #000000;
   display: flex;
   justify-content: space-between;
+  gap: 1.5mm;
   font-size: 5.8pt;
 }
 
 .cover-receiver {
   font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 16mm;
 }
 
 .label-divider {

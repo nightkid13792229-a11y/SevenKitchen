@@ -560,6 +560,10 @@ describe('补剂订单 · 分装发货售后', () => {
       expect(kelp.every((l) => l.bagTotal === 3)).toBe(true);
       expect(coverLabels.map((l) => l.setIndex)).toEqual([1, 2, 3]);
       expect(coverLabels.every((l) => l.setTotal === 3)).toBe(true);
+      // 局部套数不一致时：第 1 套含 2 袋（海藻粉 + 胆碱片），第 2/3 套仅含海藻粉 1 袋
+      expect(coverLabels[0].coverItems).toHaveLength(2);
+      expect(coverLabels[1].coverItems).toHaveLength(1);
+      expect(coverLabels[2].coverItems).toHaveLength(1);
       // 每袋用量是同一个数：加量乘的是成本，不是量，袋子规格不变
       expect(new Set(kelp.map((l) => l.amountText)).size).toBe(1);
       expect(kelp[0].amountText).toBe('23平勺');

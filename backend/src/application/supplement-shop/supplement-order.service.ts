@@ -2406,21 +2406,25 @@ export class SupplementOrderService {
       const packedDate =
         itemLabels.find((l) => l.packedDate)?.packedDate ||
         TimezoneUtil.shanghaiDateKey(new Date());
-      const coverBaseItems: SupplementCoverChecklistItem[] = order.items.map(
-        (item) => ({
-          name: item.name,
-          amountText: `${formatAmount(item.packedAmount)}${item.unit}`,
-        }),
-      );
-      const coverFingerprint = coverBaseItems
-        .map((it) => `${it.name}:${it.amountText}`)
-        .join('|');
       for (let setIndex = 1; setIndex <= setTotal; setIndex += 1) {
+        // 仅列出实际装入本套的补剂（兼容人工调品/局部补发导致各补剂袋数不一致的边界场景）
+        const setItems = order.items.filter(
+          (item) => Math.max(1, item.bags ?? 1) >= setIndex,
+        );
+        const coverBaseItems: SupplementCoverChecklistItem[] = setItems.map(
+          (item) => ({
+            name: item.name,
+            amountText: `${formatAmount(item.packedAmount)}${item.unit}`,
+          }),
+        );
+        const coverFingerprint = coverBaseItems
+          .map((it) => `${it.name}:${it.amountText}`)
+          .join('|');
         coverLabels.push({
           labelId: `cover#${setIndex}`,
           revisionKey: `cover:${setIndex}/${setTotal}:${recipeMeta.totalWeightG ?? ''}:${coverFingerprint}`,
           labelType: 'SET_COVER',
-          adjusted: order.items.some((item) => Boolean((item as any).adjustedAt)),
+          adjusted: setItems.some((item) => Boolean((item as any).adjustedAt)),
           itemId: `cover-${setIndex}`,
           productName: '外袋套装封面',
           amountText: `内含 ${coverBaseItems.length} 袋`,

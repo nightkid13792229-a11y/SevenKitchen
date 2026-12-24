@@ -895,7 +895,11 @@ export class HealthService {
             ? undefined
             : nextCoreOutcome,
         antigenDetails:
-          dto.antigenDetails === undefined ? undefined : dto.antigenDetails,
+          dto.antigenDetails === undefined
+            ? undefined
+            : dto.antigenDetails === null
+              ? Prisma.DbNull
+              : dto.antigenDetails,
         value: dto.value === undefined ? undefined : (dto.value ?? null),
         unit: dto.unit === undefined ? undefined : (dto.unit ?? null),
         nextReviewAt,

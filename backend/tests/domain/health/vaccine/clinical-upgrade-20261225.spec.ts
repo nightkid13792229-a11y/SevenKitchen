@@ -1,9 +1,15 @@
+jest.mock('../../../../src/application/health/pdf-page-renderer', () => ({
+  renderPdfPages: jest.fn(),
+}));
+
 import { buildPlanView } from '../../../../src/domain/health/vaccine/engine';
 import {
   classifyRecordKinds,
   findProductByText,
   resolveCombinedComponentsFromText,
 } from '../../../../src/domain/health/vaccine/products';
+import { normalizeDrafts } from '../../../../src/application/health/health-report-extraction.service';
+import { VaccinePlanService } from '../../../../src/application/health/vaccine-plan.service';
 
 describe('2026-12-25 疫苗板块临床升级回归测试', () => {
   it('P0-1: 核心抗体 PARTIAL_OR_UNKNOWN 不得免除核心疫苗；老记录 coreOutcome=null 保持兼容', () => {
@@ -90,6 +96,38 @@ describe('2026-12-25 疫苗板块临床升级回归测试', () => {
       today: new Date('2026-12-25T00:00:00'),
     });
     expect(skipped.plan.find((s) => s.key === 'core-titer-recheck-4w')).toBeUndefined();
+    expect(skipped.ignored.items.some((item) => item.key === 'core-titer-recheck-4w')).toBe(true);
+    expect(skipped.ignored.count).toBeGreaterThanOrEqual(1);
+
+    // 跳过 4 周复测不得把整个核心类别永久静音：后续拿到新的全合格抗体仍可替代核心
+    const laterPass = buildPlanView({
+      dogId: 'd2',
+      birthday: '2022-01-01',
+      records: [
+        { id: 'v1', vaccineName: '卫佳伍', vaccinationDate: '2026-12-20' },
+      ],
+      antibodyTests: [
+        {
+          id: 't1',
+          testedAt: '2026-11-28',
+          targets: ['CORE'],
+          result: 'FAIL',
+          coreOutcome: 'ANY_FAIL',
+        },
+        {
+          id: 't2',
+          testedAt: '2027-02-01',
+          targets: ['CORE'],
+          result: 'PASS',
+          coreOutcome: 'ALL_PASS',
+        },
+      ],
+      decisions: {
+        core_titer_recheck: { decision: 'SKIP', reason: 'STOPPED' },
+      },
+      today: new Date('2027-02-10T00:00:00'),
+    });
+    expect(laterPass.plan.find((s) => s.key === 'core-titer-review')).toBeDefined();
 
     // 两次规范检测（中间补打且满 4 周）仍不合格 -> 疑似无应答犬
     const nonResponder = buildPlanView({
@@ -152,5 +190,121 @@ describe('2026-12-25 疫苗板块临床升级回归测试', () => {
     expect(view.conflicts.some((c) => c.recordId === 'c2' && c.reason.includes('不满 2 周'))).toBe(true);
     expect(view.conflicts.some((c) => c.recordId === 'l1' && c.reason.includes('8 周龄之前'))).toBe(true);
     expect(view.conflicts.some((c) => c.recordId === 'l2' && c.reason.includes('比狗狗生日还早'))).toBe(true);
+  });
+
+  it('QA-1: 进口疫苗窄别名防误判（梅里亚狂犬、Eurican L、Eurican DHPPi2、Canigen DHPPi、Hipradog PV 不串类）', () => {
+    expect(classifyRecordKinds({ vaccineName: '梅里亚狂犬' })).toEqual(['rabies']);
+    expect(findProductByText('Eurican L')).toBeNull();
+    expect(findProductByText('Eurican DHPPi2')).toBeNull();
+    expect(findProductByText('Canigen DHPPi')).toBeNull();
+    expect(findProductByText('Hipradog PV')).toBeNull();
+    expect(findProductByText('Canigen DHPPi+L')?.name).toBe('维克犬四联加钩端');
+    expect(findProductByText('Hipradog 7')?.name).toBe('海博莱犬四联加钩端');
+  });
+
+  it('QA-2: 抗体报告识别少于 3 项时绝不能判为 ALL_PASS', () => {
+    const twoAntigens = normalizeDrafts('ANTIBODY_REPORT', {
+      drafts: [
+        {
+          testedAt: '2026-12-01',
+          targets: '犬瘟、细小',
+          result: 'PASS',
+          coreOutcome: 'ALL_PASS',
+          antigenDetails: {
+            cdv: { result: 'PASS', value: '1:160' },
+            cpv: { result: 'PASS', value: '1:320' },
+          },
+        },
+      ],
+    });
+    expect(twoAntigens).toHaveLength(1);
+    expect(twoAntigens[0].coreOutcome).toBe('PARTIAL_OR_UNKNOWN');
+    expect(twoAntigens[0].result).toBe('UNKNOWN');
+
+    const oneAntigenTextOnly = normalizeDrafts('ANTIBODY_REPORT', {
+      drafts: [
+        {
+          testedAt: '2026-12-01',
+          targets: 'CPV',
+          result: 'PASS',
+          coreOutcome: 'ALL_PASS',
+        },
+      ],
+    });
+    expect(oneAntigenTextOnly[0].coreOutcome).toBe('PARTIAL_OR_UNKNOWN');
+    expect(oneAntigenTextOnly[0].result).toBe('UNKNOWN');
+
+    const allThreePass = normalizeDrafts('ANTIBODY_REPORT', {
+      drafts: [
+        {
+          testedAt: '2026-12-01',
+          targets: ['CORE'],
+          result: 'PASS',
+          coreOutcome: 'ALL_PASS',
+          antigenDetails: {
+            cdv: { result: 'PASS', value: 'S5' },
+            cpv: { result: 'PASS', value: 'S5' },
+            cav: { result: 'PASS', value: 'S4' },
+          },
+        },
+      ],
+    });
+    expect(allThreePass[0].coreOutcome).toBe('ALL_PASS');
+    expect(allThreePass[0].result).toBe('PASS');
+  });
+
+  it('QA-3: 长疗程用药（超过 45 天前就诊但疗程未完）仍触发病史轻联动，且查询放宽到 OR(180天就诊 / 未到期复诊)', async () => {
+    const now = new Date();
+    const sixtyDaysAgo = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
+    const findManyMedical = jest.fn().mockResolvedValue([
+      {
+        id: 'm-chronic',
+        visitDate: sixtyDaysAgo,
+        diagnosis: '慢性皮肤病',
+        status: 'TREATING',
+        followUpDate: null,
+        medicationItems: [{ name: '口服药', days: 90 }],
+      },
+    ]);
+    const service = new VaccinePlanService({
+      dog: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'd-med',
+          ownerId: 'u1',
+          birthday: new Date('2023-01-01T00:00:00'),
+          currentWeightKg: 12,
+        }),
+      },
+      vaccineRecord: { findMany: jest.fn().mockResolvedValue([]) },
+      vaccineDecision: { findMany: jest.fn().mockResolvedValue([]) },
+      antibodyTestRecord: { findMany: jest.fn().mockResolvedValue([]) },
+      medicalRecord: { findMany: findManyMedical },
+    } as any);
+
+    const plan = await service.getPlan('u1', 'd-med');
+    expect(plan.safetyAlerts?.recentMedical?.recordId).toBe('m-chronic');
+    expect(plan.safetyAlerts?.recentMedical?.hasActiveMedication).toBe(true);
+    expect(findManyMedical).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          dogId: 'd-med',
+          OR: expect.any(Array),
+        }),
+      }),
+    );
+
+    // 60 天前单纯标了 TREATING、无在用药物且无未到期复诊 -> 不误报
+    findManyMedical.mockResolvedValueOnce([
+      {
+        id: 'm-stale',
+        visitDate: sixtyDaysAgo,
+        diagnosis: '旧病历',
+        status: 'TREATING',
+        followUpDate: null,
+        medicationItems: [],
+      },
+    ]);
+    const stalePlan = await service.getPlan('u1', 'd-med');
+    expect(stalePlan.safetyAlerts?.recentMedical).toBeNull();
   });
 });

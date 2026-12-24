@@ -1343,6 +1343,9 @@ function isDecisionActive(
  * 也用于把旧的 stepKey 决定回填到类别（#2）。
  */
 export function kindOfStepKey(key: string): VaccineKind | null {
+  if (key === 'core_titer_recheck' || key === 'core-titer-recheck-4w') {
+    return null;
+  }
   if (key.startsWith('core_early')) return 'core_early';
   if (key.startsWith('core')) return 'core';
   if (key.startsWith('rabies')) return 'rabies';
@@ -1853,7 +1856,11 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
     isDecisionActive(decisions['core-titer-review'], today) ||
     isDecisionActive(decisions['core-titer-fail-catchup'], today) ||
     Object.entries(decisions).some(
-      ([key, value]) => value?.reason === 'STOPPED' && kindOfStepKey(key) === 'core',
+      ([key, value]) =>
+        key !== 'core_titer_recheck' &&
+        key !== 'core-titer-recheck-4w' &&
+        value?.reason === 'STOPPED' &&
+        kindOfStepKey(key) === 'core',
     );
   const recheckDecisionActive =
     isDecisionActive(decisions['core_titer_recheck'], today) ||
@@ -1973,7 +1980,30 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
 
   const nextStep = pickNext(planSteps);
   const next = nextStep ? (planByKey.get(nextStep.key) ?? null) : null;
-  const ignoredCount = buildIgnored(steps, decisions).count;
+  const recheckDecision =
+    decisions['core_titer_recheck'] ?? decisions['core-titer-recheck-4w'];
+  const extraIgnored =
+    titerFail &&
+    !coreDecisionActive &&
+    titerFail.boosterDate &&
+    titerFail.recheckAfter &&
+    recheckDecisionActive
+      ? [
+          {
+            key: 'core-titer-recheck-4w',
+            kindLabel: VACCINE_KIND_LABELS.core,
+            label: '复测抗体',
+            reason: recheckDecision?.reason ?? 'STOPPED',
+            snoozeUntil: recheckDecision?.snoozeUntil
+              ? recheckDecision.snoozeUntil instanceof Date
+                ? toDateText(recheckDecision.snoozeUntil)
+                : String(recheckDecision.snoozeUntil).slice(0, 10)
+              : null,
+          },
+        ]
+      : [];
+  const ignored = buildIgnored(steps, decisions, extraIgnored);
+  const ignoredCount = ignored.count;
   const ageWeeks = weeksBetween(birthday, today);
 
   // 汇总条件触发的安全提醒（健康常态下不打扰）
@@ -1997,7 +2027,7 @@ export function buildPlanView(input: BuildPlanViewInput): VaccinePlanView {
     ageWeeks,
     next,
     plan: plan.map((dto) => planByKey.get(dto.key) ?? dto),
-    ignored: buildIgnored(steps, decisions),
+    ignored,
     rhythm: buildRhythm(
       plan,
       titerCover !== null && !coreDecisionActive,

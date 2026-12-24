@@ -774,6 +774,8 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
     '{',
     '  "drafts": [',
     '    { "testedAt": "2026-03-12", "targets": ["CORE"], "result": "UNKNOWN",',
+    '      "coreOutcome": "PARTIAL_OR_UNKNOWN",',
+    '      "antigenDetails": { "cdv": { "result": "UNKNOWN", "value": "1:80" }, "cpv": { "result": "UNKNOWN", "value": "1:160" }, "cav": { "result": "UNKNOWN", "value": "1:40" } },',
     '      "value": "1:80", "unit": "滴度", "notes": "" }',
     '  ],',
     '  "warnings": []',
@@ -1661,8 +1663,13 @@ export function normalizeDrafts(
           const hasCpv = /细小|CPV/i.test(rawTargetText);
           const hasCav = /腺病毒|肝炎|CAV|ICH/i.test(rawTargetText);
           const namedCount = [hasCdv, hasCpv, hasCav].filter(Boolean).length;
-          if (namedCount === 1 && result === 'PASS' && detailKeys.length < 3) {
-            coreOutcome = 'PARTIAL_OR_UNKNOWN';
+          // 少于 3 项的检测（只测 1~2 项）绝不允许判成核心三项全合格
+          if (
+            coreOutcome === 'ALL_PASS' &&
+            ((namedCount > 0 && namedCount < 3) || (detailKeys.length > 0 && detailKeys.length < 3))
+          ) {
+            const anyFail = detailKeys.some((k) => antigenDetails[k].result === 'FAIL');
+            coreOutcome = anyFail ? 'ANY_FAIL' : 'PARTIAL_OR_UNKNOWN';
           }
           if (coreOutcome === 'PARTIAL_OR_UNKNOWN') result = 'UNKNOWN';
           if (coreOutcome === 'ANY_FAIL') result = 'FAIL';

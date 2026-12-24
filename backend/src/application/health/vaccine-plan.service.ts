@@ -53,6 +53,10 @@ export class VaccinePlanService {
   async getPlan(customerId: string, dogId: string): Promise<VaccinePlanView> {
     const dog = await this.requireOwnedDog(customerId, dogId);
 
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const thirtyDaysAgoMs = today.getTime() - 30 * DAY_MS;
+
     const [records, decisions, antibodyTests, recentMedicals] = await Promise.all([
       this.prisma.vaccineRecord.findMany({
         where: { dogId },
@@ -63,22 +67,21 @@ export class VaccinePlanService {
         where: { dogId },
         orderBy: { testedAt: 'desc' },
       }),
-      // 做法 B：仅读最近 30 天内在治 / 有未到期复诊 / 疗程内的看病记录，杜绝陈年旧病误报
+      // 做法 B：兼顾 30 天内在治、未到期复诊、以及 180 天内开具的长疗程用药（超过 30 天且无有效疗程/复诊的旧病仍不触发）
       this.prisma.medicalRecord?.findMany
         ? this.prisma.medicalRecord.findMany({
             where: {
               dogId,
-              visitDate: { gte: new Date(Date.now() - 45 * DAY_MS) },
+              OR: [
+                { visitDate: { gte: new Date(today.getTime() - 180 * DAY_MS) } },
+                { followUpDate: { gte: today } },
+              ],
             },
             orderBy: { visitDate: 'desc' },
-            take: 10,
+            take: 30,
           })
         : Promise.resolve([]),
     ]);
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const thirtyDaysAgoMs = today.getTime() - 30 * DAY_MS;
 
     const recentMedicalAlert = (() => {
       for (const m of recentMedicals) {

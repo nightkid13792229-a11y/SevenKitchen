@@ -40,10 +40,10 @@ export class UpdateAntibodyTestDto {
   @IsIn(['ALL_PASS', 'ANY_FAIL', 'PARTIAL_OR_UNKNOWN'])
   coreOutcome?: 'ALL_PASS' | 'ANY_FAIL' | 'PARTIAL_OR_UNKNOWN';
 
-  /** 核心三项分项明细 */
+  /** 核心三项分项明细（传 null 可清空已保存的分项数字） */
   @IsOptional()
   @IsObject()
-  antigenDetails?: Record<string, { result?: string; value?: string }>;
+  antigenDetails?: Record<string, { result?: string; value?: string }> | null;
 
   /** ⚠️ 已废弃（2026-10-30 · #1）：复查日由系统按 1 年算；传了会被忽略。 */
   @IsOptional()

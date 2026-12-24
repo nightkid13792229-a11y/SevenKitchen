@@ -249,10 +249,16 @@ function onGoCheckup() {
 }
 async function onSkipRecheck(step: VaccineStep) {
   if (!props.dogId || !step?.key || saving.value) return
+  const confirmed = await confirmModal({
+    title: '暂不复测核心抗体？',
+    content: '跳过后会直接按常规 3 年核心疫苗周期走；之后如果想恢复复测提醒，可在下方时间表的「已忽略」里一键恢复。',
+    confirmText: '暂不复测',
+  })
+  if (!confirmed) return
   saving.value = true
   try {
     await vaccineApi.setDecision(props.dogId, step.key, { decision: 'SKIP', reason: 'STOPPED' })
-    uni.showToast({ title: '已暂不复测，将按常规 3 年周期走', icon: 'none' })
+    uni.showToast({ title: '已暂不复测，可在「已忽略」里恢复', icon: 'none' })
     await refreshAfterWrite()
   } catch (error: any) {
     uni.showToast({ title: error?.message || '没设成功，再试一次', icon: 'none' })

@@ -295,6 +295,13 @@ export function pickComboForStep(
 export function buildIgnored(
   steps: MatchedStep[],
   decisions: Record<string, VaccineDecisionLike>,
+  extraIgnored: Array<{
+    key: string;
+    kindLabel: string;
+    label: string;
+    reason: string | null;
+    snoozeUntil?: string | null;
+  }> = [],
 ): {
   count: number;
   items: Array<{
@@ -318,24 +325,27 @@ export function buildIgnored(
     }
   }
 
-  const items = [...byKind.values()]
-    .sort((a, b) => a.windowStart.getTime() - b.windowStart.getTime())
-    .map((step) => {
-      const decision = decisions[step.kind] ?? decisions[step.key];
-      const snooze = decision?.snoozeUntil;
-      return {
-        key: step.key,
-        kindLabel: VACCINE_KIND_LABELS[step.kind],
-        label: step.label,
-        // `reason` 原样带出：NOT_NOW（这次先不打）/ STOPPED（不再接种了）
-        reason: decision?.reason ?? null,
-        snoozeUntil: snooze
-          ? snooze instanceof Date
-            ? toDateText(snooze)
-            : String(snooze).slice(0, 10)
-          : null,
-      };
-    });
+  const items = [
+    ...[...byKind.values()]
+      .sort((a, b) => a.windowStart.getTime() - b.windowStart.getTime())
+      .map((step) => {
+        const decision = decisions[step.kind] ?? decisions[step.key];
+        const snooze = decision?.snoozeUntil;
+        return {
+          key: step.key,
+          kindLabel: VACCINE_KIND_LABELS[step.kind],
+          label: step.label,
+          // `reason` 原样带出：NOT_NOW（这次先不打）/ STOPPED（不再接种了）
+          reason: decision?.reason ?? null,
+          snoozeUntil: snooze
+            ? snooze instanceof Date
+              ? toDateText(snooze)
+              : String(snooze).slice(0, 10)
+            : null,
+        };
+      }),
+    ...extraIgnored,
+  ];
 
   return { count: items.length, items };
 }

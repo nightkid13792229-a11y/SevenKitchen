@@ -302,7 +302,7 @@ const RAW_VACCINE_PRODUCTS: Omit<VaccineProduct, 'kinds'>[] = [
   },
   {
     name: '优乐康',
-    aliases: ['eurican', 'eurican dhppi2-l', 'eurican l', '梅里亚六联', '梅里亚'],
+    aliases: ['eurican dhppi2-l', 'eurican dhppi2l', '梅里亚六联'],
     manufacturer: '勃林格殷格翰（法国厂）',
     brand: '勃林格',
     diseases: [
@@ -348,7 +348,7 @@ const RAW_VACCINE_PRODUCTS: Omit<VaccineProduct, 'kinds'>[] = [
      */
     aliases: [
       'hipra 四联',
-      'hipradog',
+      'hipradog 7',
       '海博莱四联',
       '犬瘟热、腺病毒病、细小病毒病、副流感四联活疫苗',
     ],
@@ -376,7 +376,7 @@ const RAW_VACCINE_PRODUCTS: Omit<VaccineProduct, 'kinds'>[] = [
   },
   {
     name: '维克犬四联加钩端',
-    aliases: ['virbac 四联', 'canigen'],
+    aliases: ['virbac 四联', 'canigen dhppi+l', 'canigen dhppil', 'canigen dhppi2-l'],
     manufacturer: '法国维克 VIRBAC',
     brand: '维克',
     /*

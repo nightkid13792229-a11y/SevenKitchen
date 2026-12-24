@@ -1018,7 +1018,15 @@ function onSave() {
       targets: [target.value],
       result: resolvedResult,
       ...(isCore ? { coreOutcome: coreOutcome.value } : {}),
-      ...(isCore && Object.keys(antigenDetails).length > 0 ? { antigenDetails } : {}),
+      ...(isCore
+        ? Object.keys(antigenDetails).length > 0
+          ? { antigenDetails }
+          : props.test?.id
+            ? { antigenDetails: null }
+            : {}
+        : props.test?.id && props.test.antigenDetails
+          ? { antigenDetails: null }
+          : {}),
       ...(trimmedVal ? { value: trimmedVal } : props.test?.id ? { value: '' } : {}),
       ...(trimmedUnit ? { unit: trimmedUnit } : props.test?.id ? { unit: '' } : {}),
       ...(reportPhotos.value.length > 0 ? { attachments: [...reportPhotos.value] } : {}),

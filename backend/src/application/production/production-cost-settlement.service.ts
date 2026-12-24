@@ -114,7 +114,7 @@ export class ProductionCostSettlementService {
       inventoryResult.totalInventoryCost,
       2,
     );
-    const purchaseCost = await this.calculatePurchaseCost(orderIds);
+    const purchaseCost = await this.calculatePurchaseCost(orderIds, orders);
     const totalActualCost = this.roundNumber(purchaseCost + inventoryCost, 2);
     const revenue = this.roundNumber(
       Array.from(orders.values()).reduce(
@@ -297,11 +297,21 @@ export class ProductionCostSettlementService {
     return orders;
   }
 
-  private async calculatePurchaseCost(orderIds: string[]): Promise<number> {
+  private async calculatePurchaseCost(
+    orderIds: string[],
+    batchOrders?: Map<
+      string,
+      {
+        orderId: string;
+        plannedOutputG: number;
+      }
+    >,
+  ): Promise<number> {
     if (orderIds.length === 0) {
       return 0;
     }
 
+    const batchOrderIdSet = new Set(orderIds);
     const purchaseLists = await this.prisma.purchaseList.findMany({
       where: {
         kind: PurchaseListKind.ORDER_DEMAND,
@@ -315,18 +325,162 @@ export class ProductionCostSettlementService {
       },
     });
 
-    return this.roundNumber(
-      purchaseLists.reduce(
-        (sum, list) =>
-          sum +
-          (list.records || []).reduce(
-            (recordSum, record) =>
-              recordSum + this.toNumber(record.actualCost),
-            0,
-          ),
+    // 收集所有涉及订单（既包含跨批次共享采购单，也覆盖同一订单内多条 OrderItem 拆入不同批次的情况）
+    const orderIdsToInspect = new Set<string>();
+    for (const list of purchaseLists) {
+      const allListOrderIds = Array.from(
+        new Set(((list as any).sourceOrderIds || []).filter(Boolean)),
+      ) as string[];
+      for (const id of allListOrderIds) {
+        orderIdsToInspect.add(id);
+      }
+    }
+
+    const orderWeightMetrics = new Map<
+      string,
+      { costIngredients: number; totalProductCost: number; totalWeightG: number }
+    >();
+    if (
+      orderIdsToInspect.size > 0 &&
+      typeof (this.prisma as any)?.order?.findMany === 'function'
+    ) {
+      const inspectedOrders = await this.prisma.order.findMany({
+        where: { id: { in: Array.from(orderIdsToInspect) } },
+        select: {
+          id: true,
+          pricingBreakdownSnapshot: true,
+          items: { select: { quantityG: true } },
+        },
+      });
+      for (const order of inspectedOrders) {
+        const snapshot = (order.pricingBreakdownSnapshot ?? {}) as Record<
+          string,
+          unknown
+        >;
+        const costIngredients = this.toNumber(snapshot.costIngredients);
+        const totalProductCost = this.toNumber(snapshot.totalProductCost);
+        const totalWeightG = (order.items || []).reduce(
+          (sum, item) => sum + Number(item.quantityG || 0),
+          0,
+        );
+        orderWeightMetrics.set(order.id, {
+          costIngredients,
+          totalProductCost,
+          totalWeightG,
+        });
+      }
+    }
+
+    let totalAllocatedPurchaseCost = 0;
+    for (const list of purchaseLists) {
+      const listActualCost = (list.records || []).reduce(
+        (recordSum, record) => recordSum + this.toNumber(record.actualCost),
         0,
-      ),
-      2,
+      );
+      if (listActualCost <= 0) continue;
+
+      const allListOrderIds = Array.from(
+        new Set(((list as any).sourceOrderIds || []).filter(Boolean)),
+      ) as string[];
+      const matchedOrderIds = allListOrderIds.filter((id) =>
+        batchOrderIdSet.has(id),
+      );
+
+      // 兼容单测未填 sourceOrderIds：按 100% 计入
+      if (allListOrderIds.length === 0) {
+        totalAllocatedPurchaseCost += listActualCost;
+        continue;
+      }
+      if (matchedOrderIds.length === 0) {
+        continue;
+      }
+
+      // 计算每个订单在本批次中的占比（若单张订单被拆成两个批次，按本批克重 / 订单总克重折算，防重复计费）
+      const batchFractionByOrderId = new Map<string, number>();
+      let hasPartialOrderInBatch = false;
+      for (const orderId of matchedOrderIds) {
+        const metric = orderWeightMetrics.get(orderId);
+        const batchPlannedG = Number(batchOrders?.get(orderId)?.plannedOutputG ?? 0);
+        const orderTotalWeightG = Number(metric?.totalWeightG ?? 0);
+        if (
+          orderTotalWeightG > 0 &&
+          batchPlannedG > 0 &&
+          batchPlannedG < orderTotalWeightG - 0.01
+        ) {
+          batchFractionByOrderId.set(
+            orderId,
+            Math.min(1, batchPlannedG / orderTotalWeightG),
+          );
+          hasPartialOrderInBatch = true;
+        } else {
+          batchFractionByOrderId.set(orderId, 1);
+        }
+      }
+
+      if (
+        matchedOrderIds.length >= allListOrderIds.length &&
+        !hasPartialOrderInBatch
+      ) {
+        totalAllocatedPurchaseCost += listActualCost;
+        continue;
+      }
+
+      const shareRatio = this.resolvePurchaseListShareRatio(
+        allListOrderIds,
+        matchedOrderIds,
+        orderWeightMetrics,
+        batchFractionByOrderId,
+      );
+      totalAllocatedPurchaseCost += listActualCost * shareRatio;
+    }
+
+    return this.roundNumber(totalAllocatedPurchaseCost, 2);
+  }
+
+  private resolvePurchaseListShareRatio(
+    allListOrderIds: string[],
+    matchedOrderIds: string[],
+    metrics: Map<
+      string,
+      { costIngredients: number; totalProductCost: number; totalWeightG: number }
+    >,
+    batchFractionByOrderId: Map<string, number>,
+  ): number {
+    const computeRatio = (
+      selector: (m: {
+        costIngredients: number;
+        totalProductCost: number;
+        totalWeightG: number;
+      }) => number,
+    ): number | null => {
+      let total = 0;
+      let matched = 0;
+      const matchedSet = new Set(matchedOrderIds);
+      for (const orderId of allListOrderIds) {
+        const m = metrics.get(orderId);
+        const value = m ? selector(m) : 0;
+        if (!(value > 0)) {
+          return null;
+        }
+        total += value;
+        if (matchedSet.has(orderId)) {
+          const fraction = batchFractionByOrderId.get(orderId) ?? 1;
+          matched += value * fraction;
+        }
+      }
+      return total > 0 ? Math.min(1, matched / total) : null;
+    };
+
+    const equalCountMatched = matchedOrderIds.reduce(
+      (sum, orderId) => sum + (batchFractionByOrderId.get(orderId) ?? 1),
+      0,
+    );
+
+    return (
+      computeRatio((m) => m.costIngredients) ??
+      computeRatio((m) => m.totalProductCost) ??
+      computeRatio((m) => m.totalWeightG) ??
+      Math.min(1, equalCountMatched / allListOrderIds.length)
     );
   }
 

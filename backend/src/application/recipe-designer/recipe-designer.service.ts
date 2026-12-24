@@ -11731,10 +11731,16 @@ export class RecipeDesignerService {
     return resolvedTargets.map((target) => {
       const targetField = this.resolveAnySupplementTargetField(
         target.fieldPath ?? target.nutrientTargetKey ?? '',
+        { label: target.label, unit: target.unit },
       );
       if (!targetField) {
         throw new BadRequestException(
           `补剂目标营养素 ${target.fieldPath ?? target.nutrientTargetKey ?? ''} 不在营养字段目录中，无法生成发布数据`,
+        );
+      }
+      if (!targetField.unit) {
+        throw new BadRequestException(
+          `补剂目标「${targetField.label}」缺少单位，无法生成发布数据`,
         );
       }
 
@@ -12077,10 +12083,18 @@ export class RecipeDesignerService {
   private toPublishedSupplementTarget(
     target: SupplementTarget,
   ): PublishedSupplementNutrientTarget {
-    const targetField = this.resolveAnySupplementTargetField(target.fieldPath);
+    const targetField = this.resolveAnySupplementTargetField(target.fieldPath, {
+      label: target.label,
+      unit: target.unit,
+    });
     if (!targetField) {
       throw new BadRequestException(
         `补剂目标营养素 ${target.fieldPath} 不在营养字段目录中，无法生成发布数据`,
+      );
+    }
+    if (!targetField.unit) {
+      throw new BadRequestException(
+        `补剂目标「${targetField.label}」缺少单位，无法生成发布数据`,
       );
     }
 
@@ -12245,7 +12259,10 @@ export class RecipeDesignerService {
       if (!targetKey) {
         continue;
       }
-      const targetField = this.resolveAnySupplementTargetField(targetKey);
+      const targetField = this.resolveAnySupplementTargetField(targetKey, {
+        label: this.normalizeOptionalTargetText(targetRecord.label),
+        unit: this.normalizeOptionalTargetText(targetRecord.unit),
+      });
       if (!targetField) {
         continue;
       }
@@ -12360,9 +12377,12 @@ export class RecipeDesignerService {
 
   /**
    * 先按完整营养字段目录（含 `derived.*`）解析 fieldPath，
-   * 再回落到历史遗留的短 key / 中文别名（`calcium`、`钙` 等）。
+   * 支持功能性补剂的自定义营养素（`custom:...`），再回落到历史遗留的短 key / 中文别名（`calcium`、`钙` 等）。
    */
-  private resolveAnySupplementTargetField(targetKey: string): {
+  private resolveAnySupplementTargetField(
+    targetKey: string,
+    fallback?: { label?: string | null; unit?: string | null },
+  ): {
     fieldPath: string;
     fieldKey: string;
     label: string;
@@ -12371,6 +12391,19 @@ export class RecipeDesignerService {
     const normalizedKey = this.normalizeOptionalTargetText(targetKey);
     if (!normalizedKey) {
       return null;
+    }
+
+    if (normalizedKey.startsWith('custom:')) {
+      const customName = normalizedKey.slice('custom:'.length).trim();
+      if (!customName) {
+        return null;
+      }
+      return {
+        fieldPath: normalizedKey,
+        fieldKey: normalizedKey,
+        label: this.normalizeOptionalTargetText(fallback?.label) ?? customName,
+        unit: this.normalizeOptionalTargetText(fallback?.unit) ?? '',
+      };
     }
 
     const direct = findAnyNutritionField(normalizedKey);
@@ -12387,6 +12420,9 @@ export class RecipeDesignerService {
   }
 
   private resolveFieldKeyFromPath(fieldPath: string): string {
+    if (fieldPath.startsWith('custom:')) {
+      return fieldPath;
+    }
     const separatorIndex = fieldPath.indexOf('.');
     return separatorIndex >= 0
       ? fieldPath.slice(separatorIndex + 1)

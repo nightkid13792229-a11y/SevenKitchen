@@ -1,4 +1,4 @@
-import { getNutritionProfileFieldValue } from './nutrition-field-catalog';
+import { resolveSupplementConcentration } from './supplement-concentration-resolver';
 import type { NutritionProfile, SupplementTarget } from './types';
 
 export interface SupplementIngredientCandidateAuditItem {
@@ -34,8 +34,12 @@ function hasValidConcentration(
   nutritionProfile: NutritionProfile | null | undefined,
   fieldPath: string,
 ): boolean {
-  const value = getNutritionProfileFieldValue(nutritionProfile, fieldPath);
-  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+  const resolution = resolveSupplementConcentration(nutritionProfile, fieldPath);
+  return (
+    resolution !== undefined &&
+    Number.isFinite(resolution.concentrationPerUnit) &&
+    resolution.concentrationPerUnit > 0
+  );
 }
 
 export function auditMissingSupplementConcentrations(

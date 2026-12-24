@@ -925,5 +925,40 @@ describe('补剂显式目标设计器流程（Task 3）', () => {
 
       expect(prisma.recipe.create).not.toHaveBeenCalled();
     });
+
+    it('allows publishing custom functional nutrient targets (custom:...) with valid unit', () => {
+      const published = (service as any).buildPublishedSupplementTargets([
+        {
+          nutrientTargetKey: 'custom:硫酸软骨素',
+          fieldPath: 'custom:硫酸软骨素',
+          label: '硫酸软骨素',
+          unit: 'mg',
+          nutrientTargetValue: 500,
+        },
+      ]);
+
+      expect(published).toEqual([
+        {
+          fieldPath: 'custom:硫酸软骨素',
+          label: '硫酸软骨素',
+          targetValuePerKg: 500,
+          unit: 'mg',
+        },
+      ]);
+    });
+
+    it('rejects publishing custom functional nutrient targets without a unit', () => {
+      expect(() =>
+        (service as any).buildPublishedSupplementTargets([
+          {
+            nutrientTargetKey: 'custom:硫酸软骨素',
+            fieldPath: 'custom:硫酸软骨素',
+            label: '硫酸软骨素',
+            unit: '',
+            nutrientTargetValue: 500,
+          },
+        ]),
+      ).toThrow('缺少单位');
+    });
   });
 });

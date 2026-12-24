@@ -254,4 +254,105 @@ describe('supplement targets v2 dosing', () => {
       ]),
     ).toThrow('Unsupported supplement target fieldPath: EPA+DHA');
   });
+
+  it('supports custom functional nutrient targets (custom:...) with unit conversion and PER_SERVING+G', () => {
+    const result = calculateSupplementDose({
+      nutritionProfile: {
+        meta: { rawBasisType: 'PER_SERVING', servingWeightG: 4 },
+        macros: {},
+        minerals: {},
+        vitamins: {},
+        fattyAcids: {},
+        aminoAcids: {},
+        customItems: [
+          {
+            name: '硫酸软骨素',
+            value: 0.4, // 0.4 g = 400 mg / 份（4g）= 100 mg/g
+            unit: 'g',
+          },
+        ],
+      } as any,
+      targets: [
+        {
+          fieldPath: 'custom:硫酸软骨素',
+          label: '硫酸软骨素',
+          targetValuePerKg: 500,
+          unit: 'mg',
+        },
+      ],
+      basisWeightG: 1000,
+      baseUnit: 'G',
+      lossRate: 1,
+    });
+
+    // 500mg / (100mg/g) = 5g
+    expect(result.amount).toBeCloseTo(5, 6);
+    expect(result.unit).toBe('g');
+    expect(result.limitingTarget.concentration).toBeCloseTo(100, 6);
+    expect(result.limitingTarget.label).toBe('硫酸软骨素');
+  });
+
+  it('rejects custom functional nutrient targets on unit mismatch without guessing', () => {
+    expect(() =>
+      calculateSupplementDose({
+        nutritionProfile: {
+          meta: { rawBasisType: 'PER_1_G' },
+          macros: {},
+          minerals: {},
+          vitamins: {},
+          fattyAcids: {},
+          aminoAcids: {},
+          customItems: [
+            {
+              name: '益生菌',
+              value: 10,
+              unit: '亿CFU',
+            },
+          ],
+        } as any,
+        targets: [
+          {
+            fieldPath: 'custom:益生菌',
+            label: '益生菌',
+            targetValuePerKg: 5,
+            unit: 'mg',
+          },
+        ],
+        basisWeightG: 1000,
+        lossRate: 1,
+      }),
+    ).toThrow('Unit mismatch for custom:益生菌');
+  });
+
+  it('rejects custom functional nutrient targets when source unit is missing on customItem', () => {
+    expect(() =>
+      calculateSupplementDose({
+        nutritionProfile: {
+          meta: { rawBasisType: 'PER_1_G' },
+          macros: {},
+          minerals: {},
+          vitamins: {},
+          fattyAcids: {},
+          aminoAcids: {},
+          customItems: [
+            {
+              name: '硫酸软骨素',
+              value: 0.4,
+              unit: '',
+            },
+          ],
+        } as any,
+        targets: [
+          {
+            fieldPath: 'custom:硫酸软骨素',
+            label: '硫酸软骨素',
+            targetValuePerKg: 500,
+            unit: 'mg',
+          },
+        ],
+        basisWeightG: 1000,
+        lossRate: 1,
+      }),
+    ).toThrow('Missing source unit for supplement target: custom:硫酸软骨素');
+  });
 });

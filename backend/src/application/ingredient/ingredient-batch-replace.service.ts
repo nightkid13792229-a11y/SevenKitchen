@@ -1222,6 +1222,7 @@ export class IngredientBatchReplaceService {
     profile: NutritionProfile | null,
     basisWeightG: number,
     ingredient: {
+      baseUnit?: string | null;
       unitDisplayLabel?: string | null;
       properties?: Prisma.JsonValue;
     },
@@ -1237,10 +1238,16 @@ export class IngredientBatchReplaceService {
           nutritionProfile: effectiveProfile,
           targets: goal.targets,
           basisWeightG,
+          baseUnit: ingredient.baseUnit ?? null,
           displayUnit,
           lossRate: 1,
         });
-        return { amount: dose.amount, unit: dose.unit ?? displayUnit ?? 'g' };
+        const unit =
+          dose.limitingTarget.convertedFromServing &&
+          dose.limitingTarget.doseUnit === 'g'
+            ? 'g'
+            : dose.unit ?? displayUnit ?? 'g';
+        return { amount: dose.amount, unit };
       }
 
       return calculateDerivedSupplementDose({

@@ -149,18 +149,72 @@ function mapLegacyBasisType(value: unknown): string {
     : 'PER_100_G'
 }
 
-function resolveValueByBasis(value: number, rawBasisType: string): number | undefined {
+function resolveValueByBasis(
+  value: number,
+  rawBasisType: string,
+  options?: { baseUnit?: string; servingWeightG?: number }
+): number | undefined {
   switch (rawBasisType) {
     case 'PER_100_G':
     case 'PER_100_ML':
       return value / 100
     case 'PER_1_G':
     case 'PER_1_ML':
-    case 'PER_SERVING':
       return value
+    case 'PER_SERVING': {
+      const baseUnit = String(options?.baseUnit ?? '').trim().toUpperCase()
+      if (baseUnit === 'G') {
+        const sw = Number(options?.servingWeightG)
+        if (!Number.isFinite(sw) || sw <= 0) {
+          return undefined
+        }
+        return value / sw
+      }
+      return value
+    }
     default:
       return undefined
   }
+}
+
+function normalizeMassUnit(unit: unknown): string {
+  const normalized = String(unit ?? '').trim().toLowerCase()
+  if (normalized === 'μg' || normalized === 'µg' || normalized === 'mcg') {
+    return 'ug'
+  }
+  return normalized
+}
+
+function convertMassUnitValue(
+  value: number,
+  fromUnit: string,
+  toUnit: string
+): number | undefined {
+  const from = normalizeMassUnit(fromUnit)
+  const to = normalizeMassUnit(toUnit)
+  if (!from || !to) return undefined
+  if (from === to) return value
+  const factorToMg: Record<string, number> = {
+    g: 1000,
+    mg: 1,
+    ug: 0.001,
+  }
+  if (factorToMg[from] && factorToMg[to]) {
+    return (value * factorToMg[from]) / factorToMg[to]
+  }
+  return undefined
+}
+
+function getItemBaseUnit(item: any): string {
+  return String(
+    item?.base_unit ??
+      item?.baseUnit ??
+      item?.ingredient?.baseUnit ??
+      item?.ingredient?.base_unit ??
+      ''
+  )
+    .trim()
+    .toUpperCase()
 }
 
 function resolveLegacyNutritionItemConcentration(
@@ -195,9 +249,49 @@ function resolveLegacyNutritionItemConcentration(
 
 function resolveNutritionProfileConcentration(
   nutritionProfile: any,
-  fieldPath: string
+  target: SupplementTarget,
+  item?: any
 ): number | undefined {
-  const value = getNutritionProfileFieldValue(nutritionProfile, fieldPath)
+  const baseUnit = getItemBaseUnit(item)
+  const servingWeightG = Number(nutritionProfile?.meta?.servingWeightG)
+
+  if (target.fieldPath.startsWith('custom:')) {
+    const wanted = normalizeNutritionKey(target.fieldPath.slice('custom:'.length))
+    const customItems = Array.isArray(nutritionProfile?.customItems)
+      ? nutritionProfile.customItems
+      : []
+    const customItem = wanted
+      ? customItems.find(
+          (candidate: any) =>
+            normalizeNutritionKey(candidate?.name) === wanted ||
+            candidate?.canonicalFieldPath === target.fieldPath
+        )
+      : undefined
+    const rawValue = Number(customItem?.value)
+    if (!customItem || !Number.isFinite(rawValue) || rawValue <= 0) {
+      return undefined
+    }
+    const rawBasis = mapLegacyBasisType(
+      customItem.rawBasisType || nutritionProfile?.meta?.rawBasisType || 'PER_100_G'
+    )
+    const perUnit = resolveValueByBasis(rawValue, rawBasis, {
+      baseUnit,
+      servingWeightG,
+    })
+    if (perUnit === undefined) {
+      return undefined
+    }
+    const sourceUnit = String(customItem.unit ?? '').trim()
+    if (!sourceUnit) {
+      return undefined
+    }
+    if (target.unit) {
+      return convertMassUnitValue(perUnit, sourceUnit, target.unit)
+    }
+    return perUnit
+  }
+
+  const value = getNutritionProfileFieldValue(nutritionProfile, target.fieldPath)
   if (value === undefined || value <= 0) {
     return undefined
   }
@@ -205,7 +299,10 @@ function resolveNutritionProfileConcentration(
   const rawBasisType =
     nutritionProfile?.meta?.rawBasisType || 'PER_100_G'
 
-  return resolveValueByBasis(value, rawBasisType)
+  return resolveValueByBasis(value, rawBasisType, {
+    baseUnit,
+    servingWeightG,
+  })
 }
 
 function getSupplementConcentration(item: any, target: SupplementTarget): number | undefined {
@@ -216,7 +313,8 @@ function getSupplementConcentration(item: any, target: SupplementTarget): number
 
   const nutritionProfileValue = resolveNutritionProfileConcentration(
     nutritionProfile,
-    target.fieldPath
+    target,
+    item
   )
   if (nutritionProfileValue !== undefined) {
     return nutritionProfileValue
@@ -292,6 +390,10 @@ export function getResolvedSupplementNutrientUnit(item: any): string {
 
 export function getResolvedSupplementDisplayUnit(item: any): string {
   const rawBasisType = getRawBasisType(item)
+  const baseUnit = getItemBaseUnit(item)
+  if (rawBasisType === 'PER_SERVING' && baseUnit === 'G') {
+    return 'g'
+  }
   const fallbackUnit =
     rawBasisType === 'PER_1_ML' || rawBasisType === 'PER_100_ML'
       ? 'ml'

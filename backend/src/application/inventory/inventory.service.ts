@@ -682,14 +682,39 @@ export class InventoryService {
     ingredientIds: string[],
     dateRange?: { start: Date; end: Date },
     excludePurchaseListId?: string,
+    tx?: any,
   ): Promise<Map<string, InventoryAvailabilitySnapshot>> {
     const uniqueIds = Array.from(new Set(ingredientIds.filter(Boolean)));
     if (uniqueIds.length === 0) {
       return new Map();
     }
 
-    const [balances, allocationLines, inTransitMap] = await Promise.all([
-      Promise.all(
+    const client = tx ?? this.prisma;
+    const loadBalances = async (): Promise<Array<readonly [string, number]>> => {
+      if (tx && typeof tx?.inventoryLedgerEntry?.groupBy === 'function') {
+        const grouped = await tx.inventoryLedgerEntry.groupBy({
+          by: ['ingredientId'],
+          where: {
+            ingredientId: {
+              in: uniqueIds,
+            },
+          },
+          _sum: {
+            deltaG: true,
+          },
+        });
+        const groupedMap = new Map(
+          grouped.map((row: any) => [
+            row.ingredientId,
+            Number(row._sum?.deltaG ?? 0),
+          ]),
+        );
+        return uniqueIds.map(
+          (ingredientId) =>
+            [ingredientId, Number(groupedMap.get(ingredientId) ?? 0)] as const,
+        );
+      }
+      return Promise.all(
         uniqueIds.map(
           async (ingredientId) =>
             [
@@ -697,8 +722,12 @@ export class InventoryService {
               await this.getBalanceByIngredient(ingredientId),
             ] as const,
         ),
-      ),
-      this.prisma.inventoryAllocationLine.groupBy({
+      );
+    };
+
+    const [balances, allocationLines, inTransitMap] = await Promise.all([
+      loadBalances(),
+      client.inventoryAllocationLine.groupBy({
         by: ['ingredientId'],
         where: {
           ingredientId: {
@@ -712,7 +741,7 @@ export class InventoryService {
           quantityG: true,
         },
       }),
-      this.getReplenishmentInTransitByIngredientIds(uniqueIds),
+      this.getReplenishmentInTransitByIngredientIds(uniqueIds, tx),
     ]);
 
     const balanceMap = new Map(balances);
@@ -828,13 +857,15 @@ export class InventoryService {
    */
   async getReplenishmentInTransitByIngredientIds(
     ingredientIds: string[],
+    tx?: any,
   ): Promise<Map<string, number>> {
     const result = new Map<string, number>();
     if (ingredientIds.length === 0) {
       return result;
     }
 
-    const rows = await this.prisma.purchaseRecord.findMany({
+    const client = tx ?? this.prisma;
+    const rows = await client.purchaseRecord.findMany({
       where: {
         ingredientId: { in: ingredientIds },
         purchaseList: {
@@ -863,6 +894,7 @@ export class InventoryService {
 
   async createAllocationForOrderDemand(
     dto: CreateInventoryAllocationDto,
+    tx?: any,
   ): Promise<{ id: string }> {
     if (Number.isNaN(dto.targetDate.getTime())) {
       throw new BadRequestException('targetDate must be valid');
@@ -882,8 +914,8 @@ export class InventoryService {
       throw new BadRequestException('库存分配至少需要一条有效明细');
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const allocation = await tx.inventoryAllocation.create({
+    const run = async (client: any) => {
+      const allocation = await client.inventoryAllocation.create({
         data: {
           targetDate: dto.targetDate,
           purchaseListId: dto.purchaseListId ?? null,
@@ -896,7 +928,7 @@ export class InventoryService {
         },
       });
 
-      await tx.inventoryAllocationLine.createMany({
+      await client.inventoryAllocationLine.createMany({
         data: validLines.map((line) => ({
           ...line,
           allocationId: allocation.id,
@@ -904,7 +936,9 @@ export class InventoryService {
       });
 
       return allocation;
-    });
+    };
+
+    return tx ? run(tx) : this.prisma.$transaction(run);
   }
 
   async releaseAllocationsForPurchaseList(
@@ -3368,20 +3402,42 @@ export class InventoryService {
         continue;
       }
 
-      const kitchenEntries = await tx.inventoryLedgerEntry.findMany({
+      // 补剂类原料可能同时服务鲜食车间（KITCHEN_TASK）与补剂商城分装（SUPPLEMENT_PACK_CONSUMPTION），
+      // 盘点反推实耗系数时必须把两条渠道的同期消耗一并纳入分子与分母，避免商城分装损耗被全额放大到鲜食实耗系数上。
+      const isSupplement =
+        String(ing.type ?? '').toUpperCase() === 'SUPPLEMENT';
+      const consumptionEntries = await tx.inventoryLedgerEntry.findMany({
         where: {
           ingredientId: item.ingredientId,
-          sourceType: InventorySourceType.KITCHEN_TASK as any,
+          sourceType: isSupplement
+            ? {
+                in: [
+                  InventorySourceType.KITCHEN_TASK as any,
+                  InventorySourceType.SUPPLEMENT_PACK_CONSUMPTION as any,
+                ],
+              }
+            : (InventorySourceType.KITCHEN_TASK as any),
           createdAt: {
             gt: periodStart,
             lte: periodEnd,
           },
         },
         select: {
+          sourceType: true,
           sourceId: true,
           deltaG: true,
         },
       });
+
+      const kitchenEntries = consumptionEntries.filter(
+        (entry: any) =>
+          !entry.sourceType ||
+          entry.sourceType === InventorySourceType.KITCHEN_TASK,
+      );
+      const supplementPackEntries = consumptionEntries.filter(
+        (entry: any) =>
+          entry.sourceType === InventorySourceType.SUPPLEMENT_PACK_CONSUMPTION,
+      );
 
       const unitIds: string[] = Array.from(
         new Set(
@@ -3392,7 +3448,7 @@ export class InventoryService {
       );
 
       let periodDeductedG = 0;
-      for (const entry of kitchenEntries) {
+      for (const entry of consumptionEntries) {
         const consumed = -Number(entry.deltaG ?? 0);
         if (consumed > 0) {
           periodDeductedG += consumed;
@@ -3417,6 +3473,12 @@ export class InventoryService {
           > | null;
           const required = Number(snap?.[item.ingredientId]?.required_g ?? 0);
           periodRecipeUsageG += required > 0 ? required : consumed;
+        }
+      }
+      for (const entry of supplementPackEntries) {
+        const consumed = -Number(entry.deltaG ?? 0);
+        if (consumed > 0) {
+          periodRecipeUsageG += consumed;
         }
       }
 

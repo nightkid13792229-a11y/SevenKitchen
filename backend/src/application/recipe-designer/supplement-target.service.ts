@@ -308,29 +308,67 @@ export class SupplementTargetService {
     amount: number,
   ): { amount: number | null; missing: boolean } {
     const normalized = normalizeNutritionProfile(nutritionProfile);
+    if (!normalized) {
+      return { amount: null, missing: true };
+    }
     const wanted = normalizeCustomTargetName(
       fieldPath.slice(CUSTOM_TARGET_PREFIX.length),
     );
-    const item = (normalized?.customItems ?? []).find(
-      (candidate) => normalizeCustomTargetName(candidate.name) === wanted,
+    const item = (normalized.customItems ?? []).find(
+      (candidate) =>
+        normalizeCustomTargetName(candidate.name) === wanted ||
+        candidate.canonicalFieldPath === fieldPath,
     );
     const value = Number(item?.value);
     if (!item || !Number.isFinite(value) || value <= 0) {
       return { amount: null, missing: true };
     }
 
+    const meta = (normalized.meta ?? {}) as Record<string, any>;
+    const usesDirectMl =
+      meta.amountUnitLabel === 'ml' || meta.usageUnit === 'ml';
+    const usesDirectServing = Boolean(
+      meta.servingUnitLabel || meta.amountUnitLabel || meta.usageUnit,
+    );
+    const servingWeightG = Number(meta.servingWeightG);
+    const densityGPerMl = Number(meta.densityGPerMl);
+
     const basis = String(
-      item.rawBasisType ?? normalized?.meta?.rawBasisType ?? 'PER_100_G',
+      item.rawBasisType ?? normalized.meta?.rawBasisType ?? 'PER_100_G',
     ).toUpperCase();
     switch (basis) {
       case 'PER_1_G':
-      case 'PER_1_ML':
-      case 'PER_SERVING':
-      case 'PER_1_PCS':
         return { amount: value * amount, missing: false };
       case 'PER_100_G':
-      case 'PER_100_ML':
         return { amount: (value * amount) / 100, missing: false };
+      case 'PER_1_ML':
+        if (usesDirectMl) {
+          return { amount: value * amount, missing: false };
+        }
+        if (!Number.isFinite(densityGPerMl) || densityGPerMl <= 0) {
+          return { amount: null, missing: true };
+        }
+        return { amount: (value / densityGPerMl) * amount, missing: false };
+      case 'PER_100_ML':
+        if (usesDirectMl) {
+          return { amount: (value * amount) / 100, missing: false };
+        }
+        if (!Number.isFinite(densityGPerMl) || densityGPerMl <= 0) {
+          return { amount: null, missing: true };
+        }
+        return {
+          amount: (value / (100 * densityGPerMl)) * amount,
+          missing: false,
+        };
+      case 'PER_SERVING':
+      case 'PER_1_PCS':
+        if (usesDirectServing) {
+          return { amount: value * amount, missing: false };
+        }
+        if (Number.isFinite(servingWeightG) && servingWeightG > 0) {
+          return { amount: (value / servingWeightG) * amount, missing: false };
+        }
+        return { amount: value * amount, missing: false };
       default:
         return { amount: null, missing: true };
     }

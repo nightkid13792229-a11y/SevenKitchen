@@ -200,12 +200,10 @@ function resolveSupplementUsage(params: {
       });
       const requiredAmount = round4(dose.amount);
       if (requiredAmount > 0) {
-        const isPerServingByGram =
-          dose.limitingTarget.doseUnit === 'g' &&
-          String(
-            item?.nutrition_profile_snapshot?.meta?.rawBasisType ?? '',
-          ).toUpperCase() === 'PER_SERVING' &&
-          String(item?.base_unit ?? item?.baseUnit ?? '').toUpperCase() === 'G';
+        const isPerServingByGram = Boolean(
+          dose.limitingTarget.convertedFromServing &&
+            dose.limitingTarget.doseUnit === 'g',
+        );
         const unit = isPerServingByGram ? 'g' : resolveSupplementUnit(item);
         return {
           ingredientId,

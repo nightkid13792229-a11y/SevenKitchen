@@ -1353,12 +1353,10 @@ export class PricingService {
             const targetVal = targets.find(
               (target) => target.fieldPath === limitingTarget.fieldPath,
             )!.targetValuePerKg;
-            const isPerServingByGram =
-              limitingTarget.doseUnit === 'g' &&
-              String(ingredient.baseUnit ?? '').toUpperCase() === 'G' &&
-              String(
-                (ingredient.nutritionProfile as any)?.meta?.rawBasisType ?? '',
-              ).toUpperCase() === 'PER_SERVING';
+            const isPerServingByGram = Boolean(
+              limitingTarget.convertedFromServing &&
+                limitingTarget.doseUnit === 'g',
+            );
             const effectiveUnit = isPerServingByGram ? 'g' : supplementUnit;
 
             console.log('[PricingService] SUPPLEMENT concentration lookup:', {

@@ -9,6 +9,7 @@ export interface SupplementDoseTargetBreakdown {
   concentration: number;
   concentrationUnit: string;
   doseUnit: 'g' | 'ml' | 'serving';
+  convertedFromServing?: boolean;
   concentrationPerG?: number;
   servingWeightG?: number;
   totalNutrientNeeded: number;
@@ -31,6 +32,14 @@ export interface SupplementDoseResult {
   targetBreakdown: SupplementDoseTargetBreakdown[];
 }
 
+function isCustomSupplementTargetPath(fieldPath: unknown): boolean {
+  return (
+    typeof fieldPath === 'string' &&
+    fieldPath.startsWith('custom:') &&
+    fieldPath.slice('custom:'.length).trim().length > 0
+  );
+}
+
 export function validateSupplementTargets(targets: SupplementTarget[]): void {
   if (!Array.isArray(targets) || targets.length === 0) {
     throw new Error('Supplement targets are required');
@@ -38,8 +47,9 @@ export function validateSupplementTargets(targets: SupplementTarget[]): void {
 
   const seen = new Set<string>();
   for (const target of targets) {
-    const field = findAnyNutritionField(target.fieldPath);
-    if (!field) {
+    const isCustom = isCustomSupplementTargetPath(target.fieldPath);
+    const field = isCustom ? undefined : findAnyNutritionField(target.fieldPath);
+    if (!isCustom && !field) {
       throw new Error(
         `Unsupported supplement target fieldPath: ${target.fieldPath}`,
       );
@@ -54,9 +64,15 @@ export function validateSupplementTargets(targets: SupplementTarget[]): void {
         `Supplement target must be greater than zero: ${target.fieldPath}`,
       );
     }
-    if (!canUseTargetUnit(field.unit, target.unit)) {
+    if (isCustom) {
+      if (!String(target.unit ?? '').trim()) {
+        throw new Error(
+          `Unit is required for custom supplement target: ${target.fieldPath}`,
+        );
+      }
+    } else if (!canUseTargetUnit(field!.unit, target.unit)) {
       throw new Error(
-        `Unit mismatch for ${target.fieldPath}: expected ${field.unit}, got ${target.unit}`,
+        `Unit mismatch for ${target.fieldPath}: expected ${field!.unit}, got ${target.unit}`,
       );
     }
     seen.add(target.fieldPath);
@@ -71,7 +87,8 @@ export function calculateSupplementDose(
   const basisWeightKg = input.basisWeightG / 1000;
   const lossRate = input.lossRate ?? 1;
   const targetBreakdown = input.targets.map((target) => {
-    const field = findAnyNutritionField(target.fieldPath)!;
+    const isCustom = isCustomSupplementTargetPath(target.fieldPath);
+    const field = isCustom ? undefined : findAnyNutritionField(target.fieldPath);
     const resolution = resolveSupplementConcentration(
       input.nutritionProfile,
       target.fieldPath,
@@ -84,9 +101,23 @@ export function calculateSupplementDose(
       );
     }
 
+    const sourceUnit = isCustom
+      ? resolution.sourceUnit
+      : field?.unit;
+    if (!sourceUnit) {
+      throw new Error(
+        `Missing source unit for supplement target: ${target.fieldPath}`,
+      );
+    }
+    if (!canUseTargetUnit(sourceUnit, target.unit)) {
+      throw new Error(
+        `Unit mismatch for ${target.fieldPath}: expected ${sourceUnit}, got ${target.unit}`,
+      );
+    }
+
     const concentrationPerUnit = convertFieldUnitValue(
       resolution.concentrationPerUnit,
-      field.unit,
+      sourceUnit,
       target.unit,
     );
     const concentrationPerG =
@@ -94,7 +125,7 @@ export function calculateSupplementDose(
         ? undefined
         : convertFieldUnitValue(
             resolution.concentrationPerG,
-            field.unit,
+            sourceUnit,
             target.unit,
           );
 
@@ -104,11 +135,15 @@ export function calculateSupplementDose(
 
     return {
       fieldPath: target.fieldPath,
-      label: target.label || field.label,
+      label:
+        target.label ||
+        field?.label ||
+        target.fieldPath.slice('custom:'.length).trim(),
       targetUnit: target.unit,
       concentration: concentrationPerUnit,
       concentrationUnit: target.unit,
       doseUnit: resolution.doseUnit,
+      convertedFromServing: resolution.convertedFromServing,
       concentrationPerG,
       servingWeightG: resolution.servingWeightG,
       totalNutrientNeeded,

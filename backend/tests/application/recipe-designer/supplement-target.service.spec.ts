@@ -302,6 +302,35 @@ describe('SupplementTargetService', () => {
       ]);
     });
 
+    it('divides by servingWeightG when PER_SERVING custom supplement is entered in grams (no direct serving unit)', () => {
+      const profile = createEmptyNutritionProfile();
+      profile.meta.rawBasisType = 'PER_SERVING';
+      profile.meta.servingWeightG = 4; // 1 勺 = 4g，每勺含 400mg 软骨素 → 100mg/g
+      profile.customItems.push({
+        name: '硫酸软骨素',
+        value: 400,
+        unit: 'mg',
+        rawBasisType: 'PER_SERVING',
+      });
+
+      // 录入 5g（配 1000g 食材）→ 5g × (400mg / 4g) = 500mg/kg（绝不是 5 × 400 = 2000mg/kg）
+      expect(
+        service.computeTargets(
+          normalizeNutritionProfile(profile)!,
+          [{ fieldPath: 'custom:硫酸软骨素' }],
+          5,
+          1000,
+        ),
+      ).toEqual([
+        {
+          fieldPath: 'custom:硫酸软骨素',
+          label: '硫酸软骨素',
+          unit: 'mg',
+          targetValuePerKg: 500,
+        },
+      ]);
+    });
+
     it('normalizes convertible mass units to the catalog unit', () => {
       const profile = buildProfile({
         values: { minerals: { zinc: 50 } },

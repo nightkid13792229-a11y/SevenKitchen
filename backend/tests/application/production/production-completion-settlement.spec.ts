@@ -239,4 +239,186 @@ describe('production completion result', () => {
       }),
     );
   });
+
+  it('allocates shared daily purchase list cost proportionally across split production batches', async () => {
+    const sharedPurchaseList = {
+      id: 'pl-shared',
+      sourceOrderIds: ['order-1', 'order-2'],
+      records: [{ actualCost: 2000 }],
+    };
+    const sharedOrders = [
+      {
+        id: 'order-1',
+        pricingBreakdownSnapshot: { costIngredients: 600, totalProductCost: 800 },
+        items: [{ quantityG: 3000 }],
+      },
+      {
+        id: 'order-2',
+        pricingBreakdownSnapshot: { costIngredients: 400, totalProductCost: 500 },
+        items: [{ quantityG: 2000 }],
+      },
+    ];
+
+    const buildBatchPrisma = (batchId: string, orderId: string, weightG: number) => ({
+      productionBatch: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: batchId,
+          completedAt: new Date('2026-12-24T10:00:00.000Z'),
+          packagingUnits: [
+            {
+              id: `unit-${batchId}`,
+              totalProductionG: weightG,
+              actualOutputG: weightG,
+              surplusG: 0,
+              shortageG: 0,
+              sourceOrderItemIds: [`oi-${orderId}`],
+            },
+          ],
+        }),
+        update: jest.fn(),
+      },
+      orderItem: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: `oi-${orderId}`,
+            orderId,
+            quantityG: weightG,
+            order: {
+              id: orderId,
+              amountTotal: 1500,
+              pricingBreakdownSnapshot: {
+                costIngredients: orderId === 'order-1' ? 600 : 400,
+                totalProductCost: 800,
+              },
+            },
+          },
+        ]),
+      },
+      order: {
+        findMany: jest.fn().mockResolvedValue(sharedOrders),
+      },
+      purchaseList: {
+        findMany: jest.fn().mockResolvedValue([sharedPurchaseList]),
+      },
+      productionBatchCostSettlement: {
+        upsert: jest.fn().mockResolvedValue({ id: `settlement-${batchId}` }),
+      },
+      orderCostSettlement: {
+        upsert: jest.fn().mockResolvedValue({ id: `order-settlement-${orderId}` }),
+      },
+      orderSettlementAdjustment: {
+        upsert: jest.fn(),
+        updateMany: jest.fn(),
+      },
+    });
+
+    const inventoryService = {
+      consumeAllocationsForOrderIds: jest.fn().mockResolvedValue({
+        consumedAllocationCount: 0,
+        ledgerEntryCount: 0,
+        totalConsumedQuantityG: 0,
+        totalInventoryCost: 0,
+      }),
+    };
+
+    const batchAResult = await new ProductionCostSettlementService(
+      buildBatchPrisma('batch-A', 'order-1', 3000) as any,
+      inventoryService as any,
+    ).settleCompletedBatch('batch-A');
+    const batchBResult = await new ProductionCostSettlementService(
+      buildBatchPrisma('batch-B', 'order-2', 2000) as any,
+      inventoryService as any,
+    ).settleCompletedBatch('batch-B');
+
+    // 共享采购单实付 ¥2000：按理论原料成本 600:400 分摊为 ¥1200 + ¥800 = ¥2000，绝不重复记成 ¥4000
+    expect(batchAResult.purchaseCost).toBe(1200);
+    expect(batchBResult.purchaseCost).toBe(800);
+    expect(batchAResult.purchaseCost + batchBResult.purchaseCost).toBe(2000);
+  });
+
+  it('allocates purchase cost proportionally when a single order is split across two batches or lacks cost snapshot', async () => {
+    const sharedPurchaseList = {
+      id: 'pl-single-order',
+      sourceOrderIds: ['order-split'],
+      records: [{ actualCost: 1000 }],
+    };
+    const splitOrder = {
+      id: 'order-split',
+      pricingBreakdownSnapshot: { costIngredients: 0, totalProductCost: 0 }, // 模拟重做单缺成本快照
+      items: [{ quantityG: 3000 }, { quantityG: 2000 }], // 总重 5000g
+    };
+
+    const buildSplitPrisma = (batchId: string, batchWeightG: number) => ({
+      productionBatch: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: batchId,
+          completedAt: new Date('2026-12-24T10:00:00.000Z'),
+          packagingUnits: [
+            {
+              id: `unit-${batchId}`,
+              totalProductionG: batchWeightG,
+              actualOutputG: batchWeightG,
+              surplusG: 0,
+              shortageG: 0,
+              sourceOrderItemIds: [`oi-${batchId}`],
+            },
+          ],
+        }),
+        update: jest.fn(),
+      },
+      orderItem: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: `oi-${batchId}`,
+            orderId: 'order-split',
+            quantityG: batchWeightG,
+            order: {
+              id: 'order-split',
+              amountTotal: 1200,
+              pricingBreakdownSnapshot: { costIngredients: 0, totalProductCost: 0 },
+            },
+          },
+        ]),
+      },
+      order: {
+        findMany: jest.fn().mockResolvedValue([splitOrder]),
+      },
+      purchaseList: {
+        findMany: jest.fn().mockResolvedValue([sharedPurchaseList]),
+      },
+      productionBatchCostSettlement: {
+        upsert: jest.fn().mockResolvedValue({ id: `settlement-${batchId}` }),
+      },
+      orderCostSettlement: {
+        upsert: jest.fn().mockResolvedValue({ id: `order-settlement-${batchId}` }),
+      },
+      orderSettlementAdjustment: {
+        upsert: jest.fn(),
+        updateMany: jest.fn(),
+      },
+    });
+
+    const inventoryService = {
+      consumeAllocationsForOrderIds: jest.fn().mockResolvedValue({
+        consumedAllocationCount: 0,
+        ledgerEntryCount: 0,
+        totalConsumedQuantityG: 0,
+        totalInventoryCost: 0,
+      }),
+    };
+
+    const batch1 = await new ProductionCostSettlementService(
+      buildSplitPrisma('batch-1', 3000) as any,
+      inventoryService as any,
+    ).settleCompletedBatch('batch-1');
+    const batch2 = await new ProductionCostSettlementService(
+      buildSplitPrisma('batch-2', 2000) as any,
+      inventoryService as any,
+    ).settleCompletedBatch('batch-2');
+
+    // 同一订单 5000g 拆成 3000g + 2000g 两个批次：按克重降级分摊为 ¥600 + ¥400 = ¥1000
+    expect(batch1.purchaseCost).toBe(600);
+    expect(batch2.purchaseCost).toBe(400);
+    expect(batch1.purchaseCost + batch2.purchaseCost).toBe(1000);
+  });
 });

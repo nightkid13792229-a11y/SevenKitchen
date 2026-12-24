@@ -698,4 +698,64 @@ describe('buildSupplementNutrientRowsFromItems · 详情页接线', () => {
       { nutrient: '碘', concentration: '每公斤食材添加 497 μg' },
     ]);
   });
+
+  it('supports custom functional nutrient targets (custom:...) with PER_SERVING + base_unit=G and unit conversion', () => {
+    const item = {
+      base_unit: 'G',
+      unit_display_label: '勺',
+      supplement_targets: [
+        {
+          fieldPath: 'custom:硫酸软骨素',
+          label: '硫酸软骨素',
+          targetValuePerKg: 500,
+          unit: 'mg',
+        },
+      ],
+      nutrition_profile_snapshot: {
+        meta: { rawBasisType: 'PER_SERVING', servingWeightG: 4 },
+        macros: {},
+        minerals: {},
+        vitamins: {},
+        fattyAcids: {},
+        aminoAcids: {},
+        customItems: [
+          {
+            name: '硫酸软骨素',
+            value: 0.4, // 400mg / 4g = 100mg/g
+            unit: 'g',
+          },
+        ],
+      },
+    };
+
+    expect(calculateSupplementAmountForProduction(item, 1000)).toEqual({
+      amount: 5,
+      unit: 'g',
+    });
+  });
+
+  it('returns 0 instead of guessing when custom functional nutrient units mismatch', () => {
+    const item = {
+      supplement_targets: [
+        {
+          fieldPath: 'custom:益生菌',
+          label: '益生菌',
+          targetValuePerKg: 5,
+          unit: 'mg',
+        },
+      ],
+      nutrition_profile_snapshot: {
+        meta: { rawBasisType: 'PER_1_G' },
+        customItems: [
+          { name: '益生菌', value: 10, unit: '亿CFU' },
+        ],
+      },
+      unit_display_label: 'g',
+    };
+
+    expect(calculateSupplementAmountForProduction(item, 1000)).toEqual({
+      amount: 0,
+      unit: 'g',
+    });
+  });
 });

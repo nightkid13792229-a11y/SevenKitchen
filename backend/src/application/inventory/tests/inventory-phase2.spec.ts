@@ -1282,4 +1282,202 @@ describe('Inventory Phase 2: quick internal use, factor calibration & per-ingred
       expect(updateManyCalls).toHaveLength(1);
     });
   });
+
+  describe('盘点实耗系数校准纳入补剂商城分装消耗', () => {
+    it('双渠道共用补剂盘点时，把 SUPPLEMENT_PACK_CONSUMPTION 一并纳入分母，不把商城损耗全摊给鲜食车间', async () => {
+      const stocktakeLineUpdates: any[] = [];
+      const ingredientUpdates: any[] = [];
+      const prevTime = new Date('2026-12-01T00:00:00.000Z');
+      const now = new Date('2026-12-24T00:00:00.000Z');
+
+      const tx: any = {
+        inventoryStocktakeLine: {
+          findFirst: jest.fn(async () => ({
+            countedAt: prevTime,
+            stocktake: { status: 'APPLIED', appliedAt: prevTime, createdAt: prevTime },
+          })),
+          update: jest.fn(async (args: any) => {
+            stocktakeLineUpdates.push(args);
+            return args;
+          }),
+        },
+        inventoryLedgerEntry: {
+          findMany: jest.fn(async () => [
+            { sourceType: 'KITCHEN_TASK', sourceId: 'unit-1', deltaG: -100 },
+            {
+              sourceType: 'SUPPLEMENT_PACK_CONSUMPTION',
+              sourceId: 'sp-order-1',
+              deltaG: -200,
+            },
+          ]),
+        },
+        packagingUnit: {
+          findMany: jest.fn(async () => [
+            {
+              id: 'unit-1',
+              ingredientsUsageSnapshot: {
+                'supp-ca': { required_g: 100, actual_g: 100 },
+              },
+            },
+          ]),
+        },
+        ingredient: {
+          update: jest.fn(async (args: any) => {
+            ingredientUpdates.push(args);
+            return args;
+          }),
+        },
+      };
+
+      const service = new InventoryService({} as any, {} as any, {} as any);
+      await (service as any).calibrateConsumptionFactorsInTx(tx, {
+        stocktakeId: 'st-2',
+        now,
+        items: [
+          {
+            lineId: 'line-1',
+            ingredientId: 'supp-ca',
+            deltaG: -6, // 盘亏 6g（总用量 300g → 真实损耗 2%，即 1.02）
+            countedAt: now,
+            ingredient: {
+              id: 'supp-ca',
+              type: 'SUPPLEMENT',
+              baseUnit: 'G',
+              inventoryTracked: true,
+              consumptionFactor: 1,
+              calibrationCount: 0,
+              netOrderingEnabled: false,
+              properties: {},
+            },
+          },
+        ],
+      });
+
+      expect(tx.inventoryLedgerEntry.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            ingredientId: 'supp-ca',
+            sourceType: {
+              in: ['KITCHEN_TASK', 'SUPPLEMENT_PACK_CONSUMPTION'],
+            },
+          }),
+        }),
+      );
+      expect(stocktakeLineUpdates).toHaveLength(1);
+      const data = stocktakeLineUpdates[0].data;
+      expect(data.periodDeductedG).toBe(300);
+      expect(data.periodRecipeUsageG).toBe(300);
+      expect(data.periodActualUsageG).toBe(306);
+      expect(data.observedConsumptionFactor).toBeCloseTo(1.02, 4);
+      expect(ingredientUpdates).toHaveLength(1);
+    });
+
+    it('仅发生补剂商城分装（0 条 KITCHEN_TASK）时也能正确纳入分母校准', async () => {
+      const stocktakeLineUpdates: any[] = [];
+      const prevTime = new Date('2026-12-01T00:00:00.000Z');
+      const now = new Date('2026-12-24T00:00:00.000Z');
+
+      const tx: any = {
+        inventoryStocktakeLine: {
+          findFirst: jest.fn(async () => ({
+            countedAt: prevTime,
+            stocktake: { status: 'APPLIED', appliedAt: prevTime, createdAt: prevTime },
+          })),
+          update: jest.fn(async (args: any) => {
+            stocktakeLineUpdates.push(args);
+            return args;
+          }),
+        },
+        inventoryLedgerEntry: {
+          findMany: jest.fn(async () => [
+            {
+              sourceType: 'SUPPLEMENT_PACK_CONSUMPTION',
+              sourceId: 'sp-order-2',
+              deltaG: -200,
+            },
+          ]),
+        },
+        packagingUnit: {
+          findMany: jest.fn(async () => []),
+        },
+        ingredient: {
+          update: jest.fn(async (args: any) => args),
+        },
+      };
+
+      const service = new InventoryService({} as any, {} as any, {} as any);
+      await (service as any).calibrateConsumptionFactorsInTx(tx, {
+        stocktakeId: 'st-3',
+        now,
+        items: [
+          {
+            lineId: 'line-2',
+            ingredientId: 'supp-ca',
+            deltaG: -4,
+            countedAt: now,
+            ingredient: {
+              id: 'supp-ca',
+              type: 'SUPPLEMENT',
+              baseUnit: 'G',
+              inventoryTracked: true,
+              consumptionFactor: 1,
+              calibrationCount: 0,
+              netOrderingEnabled: false,
+              properties: {},
+            },
+          },
+        ],
+      });
+
+      expect(tx.packagingUnit.findMany).not.toHaveBeenCalled();
+      expect(stocktakeLineUpdates[0].data.periodDeductedG).toBe(200);
+      expect(stocktakeLineUpdates[0].data.periodRecipeUsageG).toBe(200);
+      expect(stocktakeLineUpdates[0].data.observedConsumptionFactor).toBeCloseTo(1.02, 4);
+    });
+
+    it('getAvailabilityByIngredientIds 传入 tx 时全部三个查询均走 tx，避免连接池死锁', async () => {
+      const tx: any = {
+        inventoryLedgerEntry: {
+          groupBy: jest.fn(async () => [
+            { ingredientId: 'ing-1', _sum: { deltaG: 500 } },
+          ]),
+        },
+        inventoryAllocationLine: {
+          groupBy: jest.fn(async () => [
+            { ingredientId: 'ing-1', _sum: { quantityG: 120 } },
+          ]),
+        },
+        purchaseRecord: {
+          findMany: jest.fn(async () => [
+            { ingredientId: 'ing-1', actualBaseQuantity: 80 },
+          ]),
+        },
+      };
+      const prisma: any = {
+        inventoryAllocationLine: { groupBy: jest.fn() },
+        purchaseRecord: { findMany: jest.fn() },
+      };
+
+      const service = new InventoryService({} as any, {} as any, prisma);
+      const result = await service.getAvailabilityByIngredientIds(
+        ['ing-1'],
+        undefined,
+        undefined,
+        tx,
+      );
+
+      expect(result.get('ing-1')).toEqual({
+        ingredientId: 'ing-1',
+        onHandQuantityG: 500,
+        allocatedQuantityG: 120,
+        availableQuantityG: 380,
+        inTransitQuantityG: 80,
+      });
+      expect(tx.inventoryLedgerEntry.groupBy).toHaveBeenCalledTimes(1);
+      expect(tx.inventoryAllocationLine.groupBy).toHaveBeenCalledTimes(1);
+      expect(tx.purchaseRecord.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.inventoryAllocationLine.groupBy).not.toHaveBeenCalled();
+      expect(prisma.purchaseRecord.findMany).not.toHaveBeenCalled();
+    });
+  });
 });

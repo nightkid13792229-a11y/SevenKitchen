@@ -39,6 +39,35 @@ describe('Task 10 · 试吃装订单详情页快速定位与转化闭环', () =>
     expect(detailSrc).toContain('isAvailable === false');
     expect(detailSrc).toContain('已下架');
   });
+
+  it('Task 4：订单详情页增加试吃装徽标、进度/ETA 透传、隐藏申请重做、动态保质期与复购路由', () => {
+    expect(detailSrc).toContain('hero-tasting-tag');
+    expect(detailSrc).toContain(':is-tasting-pack="isStockOrder"');
+    expect(detailSrc).toContain("付款后安排发货");
+    expect(detailSrc).toContain('!isStockOrder && canApplyRemake');
+    expect(detailSrc).toContain('请申请全额退款或联系客服免费补发');
+    expect(detailSrc).toContain('tastingPackShelfLifeMonths');
+    expect(detailSrc).toContain('每套 1 袋 × 100g');
+    expect(detailSrc).toContain('canPickTastingDishes');
+    expect(detailSrc).toContain('/pages/tasting-pack/index?packId=');
+    expect(detailSrc).toContain('/pages/tasting-pack/multi-order?recipeIds=');
+  });
+
+  it('Task 4：我的订单列表增加试吃装徽标、鲜食子筛选、进度/ETA 透传、多食谱汇总与防重做/复购路由', () => {
+    const listSrc = read('src/pages/orders-list/index.vue');
+    expect(listSrc).toContain('order-type-tag--tasting');
+    expect(listSrc).toContain('selectedFoodSubtype');
+    expect(listSrc).toContain('全部鲜食');
+    expect(listSrc).toContain('常规鲜食');
+    expect(listSrc).toContain(":is-tasting-pack=\"order._orderType === 'food' && isStockOrderRow(order)\"");
+    expect(listSrc).toContain("isTastingPack:\n      order._orderType === 'food' && isStockOrderRow(order as FoodOrderRow)");
+    expect(listSrc).toContain('order.tastingPackSets');
+    expect(listSrc).toContain('multiRecipeIds');
+    expect(listSrc).toContain('totalPackageCount');
+    expect(listSrc).toContain('!isStockOrderRow(order) && canApplyRemake');
+    expect(listSrc).toContain('/pages/tasting-pack/index?packId=');
+    expect(listSrc).toContain('/pages/tasting-pack/multi-order?recipeIds=');
+  });
 });
 
 describe('Task 10 · 多食谱合并预定页（multi-order.vue）与结算页支持', () => {

@@ -22,6 +22,7 @@
         <view class="hero-top">
           <view class="hero-kind-wrap">
             <view class="hero-kind"><view class="hero-kind-dot" /><text>鲜食</text></view>
+            <text v-if="isStockOrder" class="hero-tasting-tag">试吃装</text>
             <text v-if="order.isSelfUse" class="hero-self-use-tag">内部自用</text>
           </view>
           <text
@@ -34,6 +35,7 @@
           class="hero-progress"
           kind="food"
           :status="order.status"
+          :is-tasting-pack="isStockOrder"
         />
 
         <view v-if="heroEtaText" class="hero-eta">
@@ -95,19 +97,26 @@
               </view>
             </view>
 
-            <!-- 试吃装：16:9 食谱卡片 + 勾选复购 / 去定制 -->
+            <!-- 试吃装：16:9 食谱卡片 + 勾选复购 / 去定制（未付款/已取消仅只读展示） -->
             <view v-if="isStockOrder && stockDishes.length" class="tasting-dishes-card">
               <view class="tasting-dishes-head">
-                <text class="tasting-dishes-title">包含 {{ stockDishes.length }} 道食谱（勾选喜爱的食谱可合并预定或定制）</text>
+                <text class="tasting-dishes-title">
+                  {{
+                    canPickTastingDishes
+                      ? `包含 ${stockDishes.length} 道食谱（勾选喜爱的食谱可合并预定或定制）`
+                      : `包含 ${stockDishes.length} 道食谱`
+                  }}
+                </text>
               </view>
               <view
                 v-for="dish in stockDishes"
                 :key="dish.recipeId"
                 class="tasting-dish-row"
                 :class="{ disabled: dish.isAvailable === false }"
-                @tap="toggleTastingDish(dish)"
+                @tap="canPickTastingDishes && toggleTastingDish(dish)"
               >
                 <view
+                  v-if="canPickTastingDishes"
                   class="dish-checkbox"
                   :class="{
                     checked: isTastingDishSelected(dish.recipeId),
@@ -129,20 +138,22 @@
                   <text v-if="dish.isAvailable === false" class="tasting-dish-off">
                     该食谱已下架
                   </text>
-                  <text v-else class="tasting-dish-spec">1 袋 × 100g</text>
+                  <text v-else class="tasting-dish-spec">{{
+                    tastingOrderSets > 1 ? '每套 1 袋 × 100g' : '1 袋 × 100g'
+                  }}</text>
                 </view>
                 <view
-                  v-if="dish.isAvailable !== false"
+                  v-if="canPickTastingDishes && dish.isAvailable !== false"
                   class="dish-book-btn"
                   @tap.stop="bookSingleTastingDish(dish)"
                 >
                   预定
                 </view>
-                <text v-else class="dish-off-pill">已下架</text>
+                <text v-else-if="dish.isAvailable === false" class="dish-off-pill">已下架</text>
               </view>
 
               <view
-                v-if="selectedTastingDishes.length > 0"
+                v-if="canPickTastingDishes && selectedTastingDishes.length > 0"
                 class="tasting-pick-bar"
               >
                 <view
@@ -672,7 +683,11 @@
         <view class="storage-grid">
           <view class="storage-card">
             <text class="storage-title">冷冻保存</text>
-            <text class="storage-desc">-18℃ 可保存 180 天。</text>
+            <text class="storage-desc">{{
+              isStockOrder
+                ? `-18℃ 可保存 ${(order as any).tastingPackShelfLifeMonths || 6} 个月。`
+                : '-18℃ 可保存 180 天。'
+            }}</text>
           </view>
           <view class="storage-card">
             <text class="storage-title">冷藏保存</text>
@@ -768,9 +783,11 @@
       -->
       <view class="section aftersale-section">
         <view class="section-title">售后与客服</view>
-        <view v-if="showDamageNote" class="damage-note"
-          >收到后，如有化冻、破损、变质。请申请全额退款或免费重做。</view
-        >
+        <view v-if="showDamageNote" class="damage-note">{{
+          isStockOrder
+            ? '收到后，如有化冻、破损、变质，请申请全额退款或联系客服免费补发。'
+            : '收到后，如有化冻、破损、变质。请申请全额退款或免费重做。'
+        }}</view>
         <view class="aftersale-buttons">
           <button
             v-if="!order.isSelfUse && canApplyRefund(order.status, order.completedAt)"
@@ -780,7 +797,7 @@
             <text class="btn-text">申请退款</text>
           </button>
           <button
-            v-if="!order.isSelfUse && canApplyRemake(order.status, order.completedAt)"
+            v-if="!order.isSelfUse && !isStockOrder && canApplyRemake(order.status, order.completedAt)"
             class="btn-aftersale"
             @tap="applyAftersaleType('REMAKE')"
           >
@@ -1706,6 +1723,28 @@ const ingredientTypeMap: Record<string, string> = {
  */
 const isStockOrder = computed(() => order.value?.type === 'TASTING_PACK');
 
+const canPickTastingDishes = computed(() => {
+  const status = order.value?.status || '';
+  return [
+    'PAID',
+    'PURCHASING',
+    'IN_PRODUCTION',
+    'FREEZING',
+    'SHIPPED',
+    'COMPLETED',
+    'AFTERSALE',
+  ].includes(status);
+});
+
+const tastingOrderSets = computed(() => {
+  const item = order.value?.items?.[0];
+  if (!item) return 1;
+  const snap = (item.recipeSnapshot ?? {}) as Record<string, any>;
+  const dishesCount = stockDishes.value.length || (Array.isArray(snap.dishes) ? snap.dishes.length : 0);
+  const perSet = Math.max(1, dishesCount * Math.max(1, Number(snap.bagsPerRecipe) || 1));
+  return dishesCount > 0 ? Math.max(1, Math.round((Number(item.packageCount) || 0) / perSet)) : 1;
+});
+
 /** 客服补发的 0 元补寄单：不收运费、不重复收费，展示时要说明白 */
 const isReshipOrder = computed(() => !!order.value?.reshipFromOrderId);
 
@@ -1949,10 +1988,12 @@ const heroEtaText = computed(() => {
   ) {
     return '';
   }
-  if (current.status === 'PENDING_PAYMENT') return '付款后开始制作';
+  if (current.status === 'PENDING_PAYMENT') {
+    return isStockOrder.value ? '付款后安排发货' : '付款后开始制作';
+  }
   if (current.status === 'SHIPPED') return '已发出，等待签收';
   const day = formatMonthDay(effectiveShippingDate.value);
-  return day ? `预计 ${day} 发出` : '等待排期';
+  return day ? `预计 ${day} 发出` : isStockOrder.value ? '等待安排发货' : '等待排期';
 });
 
 
@@ -3585,6 +3626,41 @@ async function buyAgain() {
   }
 
   const firstItem = order.value.items[0];
+  if (isStockOrder.value) {
+    const snap = (firstItem.recipeSnapshot ?? {}) as Record<string, any>;
+    const packKey =
+      snap.tastingPackCode || (firstItem as any).tastingPackId || snap.id;
+    if (!packKey) {
+      uni.showToast({ title: '试吃装信息不完整', icon: 'none' });
+      return;
+    }
+    uni.navigateTo({
+      url: `/pages/tasting-pack/index?packId=${encodeURIComponent(String(packKey))}`,
+    });
+    return;
+  }
+
+  if (order.value.type === 'FRESH_FOOD' && order.value.items.length > 1) {
+    const recipeIds = Array.from(
+      new Set(
+        order.value.items
+          .map((it) => {
+            const snap = (it.recipeSnapshot ?? {}) as Record<string, any>;
+            return snap.recipeId || snap.id || '';
+          })
+          .filter(Boolean),
+      ),
+    );
+    if (recipeIds.length > 1) {
+      const dogId = firstItem.dogId || firstItem.dog?.id || '';
+      const dogQuery = dogId ? `&dogId=${encodeURIComponent(String(dogId))}` : '';
+      uni.navigateTo({
+        url: `/pages/tasting-pack/multi-order?recipeIds=${encodeURIComponent(recipeIds.join(','))}${dogQuery}`,
+      });
+      return;
+    }
+  }
+
   const recipeId = firstItem.recipeSnapshot?.id;
 
   if (!recipeId) {
@@ -5836,6 +5912,16 @@ async function applyRefund() {
   display: flex;
   align-items: center;
   gap: 10rpx;
+}
+
+.hero-tasting-tag {
+  padding: 2rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+  color: #7a5c28;
+  background: #f6efe0;
+  border: 1rpx solid #e5d2a6;
 }
 
 .hero-self-use-tag {

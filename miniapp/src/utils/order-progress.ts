@@ -85,8 +85,12 @@ const PROGRESS_BY_STATUS: Record<OrderKind, Record<string, ProgressState>> = {
 export function resolveOrderProgress(input: {
   kind: OrderKind;
   status: string;
+  isTastingPack?: boolean;
 }): OrderProgress {
-  const labels = STEP_LABELS[input.kind] || STEP_LABELS.food;
+  const labels: [string, string, string, string] =
+    input.kind === 'food' && input.isTastingPack
+      ? ['已付款', '待发货', '已发货', '已签收']
+      : STEP_LABELS[input.kind] || STEP_LABELS.food;
   const isWaiting = input.status === 'PENDING_PAYMENT';
   const steps = STEP_KEYS.map((key, index) => ({
     key,
@@ -137,15 +141,17 @@ export function formatEtaText(input: {
   status: string;
   estimatedShippingDate?: string | null;
   scheduledDate?: string | null;
+  isTastingPack?: boolean;
 }): string {
-  const { kind, status } = input;
-  const progress = resolveOrderProgress({ kind, status });
+  const { kind, status, isTastingPack } = input;
+  const progress = resolveOrderProgress({ kind, status, isTastingPack });
 
   if (!progress.showProgress || status === 'COMPLETED') return '';
 
   if (status === 'PENDING_PAYMENT') {
     if (kind === 'custom') return '付款后开始定制';
     if (kind === 'supplement') return '付款后开始分装';
+    if (isTastingPack) return '付款后安排发货';
     return '付款后开始制作';
   }
 
@@ -160,5 +166,5 @@ export function formatEtaText(input: {
   const day = formatMonthDay(input.estimatedShippingDate);
   if (day) return `预计 ${day} 发出`;
 
-  return kind === 'supplement' ? '等待安排发货' : '等待排期';
+  return kind === 'supplement' || isTastingPack ? '等待安排发货' : '等待排期';
 }

@@ -38,10 +38,15 @@ import { resolveOrderProgress, type OrderKind } from '../utils/order-progress';
 const props = defineProps<{
   kind: OrderKind;
   status: string;
+  isTastingPack?: boolean;
 }>();
 
 const progress = computed(() =>
-  resolveOrderProgress({ kind: props.kind, status: props.status }),
+  resolveOrderProgress({
+    kind: props.kind,
+    status: props.status,
+    isTastingPack: props.isTastingPack,
+  }),
 );
 </script>
 

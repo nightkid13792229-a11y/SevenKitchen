@@ -71,6 +71,21 @@
         </view>
       </view>
 
+      <template v-if="selectedType === 'food'">
+        <text class="filter-sheet__label">鲜食细分</text>
+        <view class="filter-options">
+          <view
+            v-for="sub in FOOD_SUBTYPE_OPTIONS"
+            :key="`sub-${sub.value}`"
+            class="filter-option"
+            :class="{ on: selectedFoodSubtype === sub.value }"
+            @tap="selectFoodSubtype(sub.value)"
+          >
+            {{ sub.label }}
+          </view>
+        </view>
+      </template>
+
       <text class="filter-sheet__label">时间范围</text>
       <view class="filter-options">
         <view
@@ -147,6 +162,12 @@
                 {{ orderTypeLabel(order._orderType || 'food') }}
               </text>
             </view>
+            <text
+              v-if="order._orderType === 'food' && isStockOrderRow(order)"
+              class="order-type-tag order-type-tag--tasting"
+            >
+              试吃装
+            </text>
             <text
               v-if="order.isSelfUse"
               class="order-type-tag order-type-tag--self-use"
@@ -229,6 +250,7 @@
           v-if="orderProgressOf(order).showProgress"
           :kind="orderKindOf(order)"
           :status="order.status"
+          :is-tasting-pack="order._orderType === 'food' && isStockOrderRow(order)"
         />
         <view v-else class="status-strip">
           <text
@@ -515,6 +537,11 @@ interface Order {
   } | null;
   totalAmount?: number;
   itemCount?: number;
+  totalPackageCount?: number;
+  tastingPackCode?: string | null;
+  tastingPackSets?: number | null;
+  multiRecipeIds?: string[];
+  multiRecipeCount?: number;
   /** 可读订单号；2026 年前的老单为 null */
   orderNo?: string | null;
   /** 预计发货日（制作日 + 1 天），摘要接口 2026-10-30 起下发 */
@@ -549,6 +576,7 @@ interface Order {
     packageSpecG: number;
     packagePlan?: Array<{ packageSpecG: number; packageCount: number }>;
     dailyIntakeG?: number;
+    tastingPackId?: string | null;
   };
   address?: {
     recipientName: string;
@@ -608,11 +636,29 @@ const selectedRange = ref<RangeFilter>('ALL');
 const filterSheetOpen = ref(false);
 /** 首屏加载：只给骨架屏，不弹全屏「加载中」挡住页面 */
 const loadingFirst = ref(false);
-const typeFilterActive = computed(() => selectedType.value !== 'ALL');
+type FoodSubtypeFilter = 'ALL' | 'REGULAR' | 'TASTING_PACK';
+const FOOD_SUBTYPE_OPTIONS: Array<{ value: FoodSubtypeFilter; label: string }> = [
+  { value: 'ALL', label: '全部鲜食' },
+  { value: 'REGULAR', label: '常规鲜食' },
+  { value: 'TASTING_PACK', label: '试吃装' },
+];
+const selectedFoodSubtype = ref<FoodSubtypeFilter>('ALL');
+
+const typeFilterActive = computed(
+  () => selectedType.value !== 'ALL' || selectedFoodSubtype.value !== 'ALL',
+);
 const rangeFilterActive = computed(() => selectedRange.value !== 'ALL');
 
 function selectType(value: TypeFilter) {
   selectedType.value = value;
+  if (value !== 'food') {
+    selectedFoodSubtype.value = 'ALL';
+  }
+  filterOrders();
+}
+
+function selectFoodSubtype(value: FoodSubtypeFilter) {
+  selectedFoodSubtype.value = value;
   filterOrders();
 }
 
@@ -1175,6 +1221,7 @@ function selectRange(range: RangeFilter): void {
 
 function resetFilters(): void {
   selectedType.value = 'ALL';
+  selectedFoodSubtype.value = 'ALL';
   selectedRange.value = 'ALL';
   filterOrders();
 }
@@ -1182,6 +1229,7 @@ function resetFilters(): void {
 function resetAllFilters(): void {
   selectedStatus.value = 'ALL';
   selectedType.value = 'ALL';
+  selectedFoodSubtype.value = 'ALL';
   selectedRange.value = 'ALL';
   filterOrders();
 }
@@ -1195,7 +1243,16 @@ function getOrdersByTab(
   const sameTypeRaw =
     type === 'ALL'
       ? allOrders.value
-      : allOrders.value.filter((order) => order._orderType === type);
+      : allOrders.value.filter((order) => {
+          if (order._orderType !== type) return false;
+          if (type === 'food' && selectedFoodSubtype.value !== 'ALL') {
+            const isTasting = isStockOrderRow(order as FoodOrderRow);
+            return selectedFoodSubtype.value === 'TASTING_PACK'
+              ? isTasting
+              : !isTasting;
+          }
+          return true;
+        });
   // 时间范围在这里统一收口：Tab 上的数量和卡片用同一份数据，不会对不上
   const sameType = applyRangeFilter(sameTypeRaw);
 
@@ -1603,7 +1660,7 @@ function applyAftersale(order: FoodOrderRow) {
     });
     return;
   }
-  if (canApplyRemake(status, completedAt)) {
+  if (!isStockOrderRow(order) && canApplyRemake(status, completedAt)) {
     uni.navigateTo({
       url: `/pages/aftersale-apply/index?orderId=${order.id}&type=REMAKE`,
     });
@@ -1719,6 +1776,34 @@ function buildBuyAgainQueryPairs(
 }
 
 async function buyAgain(order: FoodOrderRow) {
+  if (isStockOrderRow(order)) {
+    const packKey =
+      order.tastingPackCode ||
+      order.firstItem?.tastingPackId ||
+      order.firstItem?.recipeSnapshot?.id;
+    if (!packKey) {
+      uni.showToast({ title: '试吃装信息不完整', icon: 'none' });
+      return;
+    }
+    uni.navigateTo({
+      url: `/pages/tasting-pack/index?packId=${encodeURIComponent(String(packKey))}`,
+    });
+    return;
+  }
+
+  if (
+    order.type === 'FRESH_FOOD' &&
+    Array.isArray(order.multiRecipeIds) &&
+    order.multiRecipeIds.length > 1
+  ) {
+    const dogId = order.firstItem?.dogId || order.firstItem?.dog?.id || '';
+    const dogQuery = dogId ? `&dogId=${encodeURIComponent(String(dogId))}` : '';
+    uni.navigateTo({
+      url: `/pages/tasting-pack/multi-order?recipeIds=${encodeURIComponent(order.multiRecipeIds.join(','))}${dogQuery}`,
+    });
+    return;
+  }
+
   const recipeId = order.firstItem?.recipeSnapshot?.id;
   if (!recipeId) {
     uni.showToast({
@@ -1951,6 +2036,9 @@ function isStockOrderRow(order: FoodOrderRow): boolean {
  * 拿不到分装明细时退化成总袋数，宁可显示得粗一点，也不要显示 0。
  */
 function getStockSets(order: FoodOrderRow): number {
+  if (Number(order.tastingPackSets) > 0) {
+    return Math.round(Number(order.tastingPackSets));
+  }
   const firstItem = order.firstItem;
   if (!firstItem) return 0;
   const plan = firstItem.packagePlan || [];
@@ -1976,10 +2064,15 @@ function formatDogInfo(order: FoodOrderRow): string {
 }
 
 function getRecipeName(order: FoodOrderRow): string {
-  if (!order.firstItem || !order.firstItem.recipeSnapshot) {
-    return '';
+  const baseName = order.firstItem?.recipeSnapshot?.name || '';
+  if (
+    !isStockOrderRow(order) &&
+    Number(order.multiRecipeCount || order.itemCount || 0) > 1
+  ) {
+    const count = Number(order.multiRecipeCount || order.itemCount);
+    return baseName ? `${baseName} 等${count}道` : `共${count}道食谱`;
   }
-  return order.firstItem.recipeSnapshot.name || '';
+  return baseName;
 }
 
 function getTotalMeals(order: FoodOrderRow): number {
@@ -2018,6 +2111,8 @@ function orderProgressOf(order: UnifiedOrder) {
   return resolveOrderProgress({
     kind: orderKindOf(order),
     status: order.status,
+    isTastingPack:
+      order._orderType === 'food' && isStockOrderRow(order as FoodOrderRow),
   });
 }
 
@@ -2039,6 +2134,8 @@ function etaTextOf(order: UnifiedOrder): string {
     status: order.status,
     estimatedShippingDate: date,
     scheduledDate: date,
+    isTastingPack:
+      order._orderType === 'food' && isStockOrderRow(order as FoodOrderRow),
   });
 }
 
@@ -2090,11 +2187,22 @@ function statusNote(order: UnifiedOrder): string {
 function foodMetaText(order: UnifiedOrder): string {
   const row = order as FoodOrderRow;
   if (isStockOrderRow(row)) {
-    return `${getStockSets(row)}套 · 共${getTotalMeals(row)}袋`;
+    const totalBags = Number(row.totalPackageCount) > 0
+      ? Number(row.totalPackageCount)
+      : getTotalMeals(row);
+    return `${getStockSets(row)}套 · 共${totalBags}袋`;
   }
   const parts: string[] = [];
   const dog = formatDogInfo(row);
   if (dog) parts.push(dog);
+  const itemCount = Number(row.multiRecipeCount || row.itemCount || 0);
+  if (itemCount > 1) {
+    const totalBags = Number(row.totalPackageCount) > 0
+      ? Number(row.totalPackageCount)
+      : getTotalMeals(row);
+    parts.push(`共${totalBags}袋（${itemCount}道食谱）`);
+    return parts.join(' · ');
+  }
   parts.push(`共${getTotalMeals(row)}餐`);
   parts.push(`${getMealWeight(row)}g/餐`);
   return parts.join(' · ');
@@ -3342,6 +3450,16 @@ onUnmounted(() => {
   background: #ccfbf1;
   color: #0f766e;
   border: 1rpx solid #5eead4;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+}
+
+.order-type-tag--tasting {
+  background: #f6efe0;
+  color: #7a5c28;
+  border: 1rpx solid #e5d2a6;
   padding: 2rpx 12rpx;
   border-radius: 999rpx;
   font-size: 20rpx;

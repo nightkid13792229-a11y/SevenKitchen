@@ -107,6 +107,25 @@ describe('resolveOrderProgress', () => {
       expect(progress.steps).toHaveLength(4);
     }
   });
+
+  it('uses 待发货 instead of 制作中 for tasting pack food orders', () => {
+    for (const status of ['PAID', 'PURCHASING', 'IN_PRODUCTION', 'FREEZING']) {
+      const progress = resolveOrderProgress({
+        kind: 'food',
+        status,
+        isTastingPack: true,
+      });
+      expect(progress.showProgress).toBe(true);
+      expect(progress.currentIndex).toBe(1);
+      expect(progress.doneCount).toBe(1);
+      expect(progress.steps.map((step) => step.label)).toEqual([
+        '已付款',
+        '待发货',
+        '已发货',
+        '已签收',
+      ]);
+    }
+  });
 });
 
 describe('formatEtaText', () => {
@@ -164,5 +183,23 @@ describe('formatEtaText', () => {
 
   it('returns nothing for finished orders so the line does not reserve space', () => {
     expect(formatEtaText({ kind: 'food', status: 'COMPLETED' })).toBe('');
+  });
+
+  it('uses shipping wording for tasting pack orders', () => {
+    expect(
+      formatEtaText({
+        kind: 'food',
+        status: 'PENDING_PAYMENT',
+        isTastingPack: true,
+      }),
+    ).toBe('付款后安排发货');
+    expect(
+      formatEtaText({
+        kind: 'food',
+        status: 'PAID',
+        isTastingPack: true,
+        estimatedShippingDate: null,
+      }),
+    ).toBe('等待安排发货');
   });
 });

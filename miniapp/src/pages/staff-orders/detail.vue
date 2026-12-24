@@ -1731,9 +1731,10 @@ const progressSteps = computed(() => {
   const paidDone =
     Boolean(o.paidAt) ||
     ['PAID', 'PURCHASING', 'IN_PRODUCTION', 'FREEZING', 'SHIPPED', 'COMPLETED'].includes(o.status)
-  // 试吃装是现货：没有「制作」这一步，直接算完成
+  // 试吃装现货直发（PAID）无制作环节；缺货自动排产单（PURCHASING / IN_PRODUCTION）不能提前打勾
+  const isTastingStockReady = isTastingPack.value && o.status === 'PAID'
   const madeDone =
-    isTastingPack.value ||
+    isTastingStockReady ||
     Boolean(o.shippedAt) ||
     ['FREEZING', 'SHIPPED', 'COMPLETED'].includes(o.status)
   const shippedDone = Boolean(o.shippedAt) || ['SHIPPED', 'COMPLETED'].includes(o.status)
@@ -1749,7 +1750,15 @@ const progressSteps = computed(() => {
       name: '制作',
       done: madeDone,
       time: isTastingPack.value
-        ? '无需制作'
+        ? o.status === 'PURCHASING'
+          ? '备货采购中'
+          : o.status === 'IN_PRODUCTION'
+            ? '备货制作中'
+            : o.status === 'PAID'
+              ? '无需制作'
+              : madeDone
+                ? '已完成'
+                : '—'
         : madeDone
           ? '已完成'
           : o.status === 'IN_PRODUCTION'

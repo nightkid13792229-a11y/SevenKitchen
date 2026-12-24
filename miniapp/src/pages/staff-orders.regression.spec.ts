@@ -308,6 +308,10 @@ describe('staff order detail · 状态改版', () => {
     expect(steps).toContain('无需制作');
     // 制作格子对试吃装直接算完成，下一步高亮「发货」
     expect(steps).toContain('isTastingPack.value');
+    // 缺货排产中（PURCHASING / IN_PRODUCTION）不能提前标记无需制作/已完成
+    expect(steps).toContain("o.status === 'PAID'");
+    expect(steps).toContain('备货采购中');
+    expect(steps).toContain('备货制作中');
     // PAID 不再提示去生产管理里开工
     expect(hint).toContain('试吃装是现货');
   });

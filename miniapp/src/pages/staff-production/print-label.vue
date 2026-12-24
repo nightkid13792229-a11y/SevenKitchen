@@ -226,7 +226,7 @@
               </view>
               <view v-if="order.isTastingPackLabel" class="info-row">
                 <text class="label">保质期：</text>
-                <text class="value">-18℃ 冷冻保存 6 个月</text>
+                <text class="value">-18℃ 冷冻保存 {{ order.tastingShelfLifeMonths || 6 }} 个月</text>
               </view>
 
               <view v-if="hasPackagePlan(order)" class="info-row">
@@ -415,6 +415,7 @@ interface OrderPrintBase {
   recipeSnapshot: any;
   createdAt: string;
   isTastingPackLabel?: boolean;
+  tastingShelfLifeMonths?: number;
 
   // 可编辑字段
   productionDate?: string;          // 制作日期
@@ -675,6 +676,10 @@ function initializeTastingPackLabels(taskData: any) {
       createdAt: taskData.createdAt || new Date().toISOString(),
       productionDate: taskData.productionDate || today,
       isTastingPackLabel: true,
+      tastingShelfLifeMonths:
+        Number(taskData.tastingShelfLifeMonths) > 0
+          ? Number(taskData.tastingShelfLifeMonths)
+          : 6,
     },
   ];
 
@@ -1197,7 +1202,12 @@ async function prepareLabelData(
       totalWeight,
       packagePlan: packagePlan.length > 0 ? packagePlan : undefined,
       nutritionAnalysis,
-      shelfLife: order.isTastingPackLabel ? '-18℃ 冷冻保存 6 个月' : getShelfLifeText(),
+      shelfLifeMonths: order.isTastingPackLabel
+        ? order.tastingShelfLifeMonths || 6
+        : undefined,
+      shelfLife: order.isTastingPackLabel
+        ? `-18℃ 冷冻保存 ${order.tastingShelfLifeMonths || 6} 个月`
+        : getShelfLifeText(),
       cookingMethod: '', // 不再使用真空袋规格
       productionTime: order.productionDate || formatDateTime(order.createdAt),
       // 只有这一单的原料全部带标签分类时，才按新口径输出「添加剂组成」

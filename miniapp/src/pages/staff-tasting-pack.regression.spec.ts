@@ -25,6 +25,13 @@ describe('试吃装 · 员工端采购清单区分（试吃装采购 vs 鲜食�
     expect(detailSource).toContain('sourceTastingPackPlanId');
     expect(detailSource).toContain('试吃装采购');
   });
+
+  it('采购首页在 Tab 1「今日待买」走 status: PENDING 专用查询展示「试吃装采购待办」且计入角标', () => {
+    expect(listSource).toContain('pendingTastingPurchaseLists');
+    expect(listSource).toContain("status: 'PENDING'");
+    expect(listSource).toContain('试吃装采购待办');
+    expect(listSource).toContain('pendingTastingPurchaseLists.value.length');
+  });
 });
 
 describe('试吃装 · 员工端厨房生产（试吃装制作单 · 100g×40袋 · 免备料拍照 · 实得袋数入库）', () => {
@@ -74,12 +81,21 @@ describe('试吃装 · 员工端标签打印（40 份试吃装 · 100g 标签，
     expect(detailSource).toContain('batchSource');
   });
 
-  it('标签打印页为试吃装任务生成 40 份「试吃装 · 100g」通用标签（不填狗名、不生成二维码、上限支持 >= 40 份）', () => {
+  it('标签打印页与渲染器为试吃装任务透传动态 shelfLifeMonths（不再写死 6 个月）', () => {
+    const labelApiSource = read('src/pages/staff-production/api/label.ts');
+    const rendererSource = read('src/pages/staff-production/utils/label-renderer.ts');
+
+    expect(detailSource).toContain('tastingShelfLifeMonths');
     expect(printSource).toContain('isTastingPackTask');
     expect(printSource).toContain('试吃装 · 100g');
     expect(printSource).toContain('stockPortionPlan');
     expect(printSource).toContain('isTastingPackLabel');
-    expect(printSource).toContain('6 个月');
+    expect(printSource).toContain('tastingShelfLifeMonths');
+    expect(printSource).toContain('shelfLifeMonths');
+    expect(printSource).not.toContain('-18℃ 冷冻保存 6 个月');
+    expect(labelApiSource).toContain('shelfLifeMonths?: number');
+    expect(rendererSource).toContain('labelData.shelfLifeMonths');
+    expect(rendererSource).not.toContain('保质期6个月');
   });
 });
 

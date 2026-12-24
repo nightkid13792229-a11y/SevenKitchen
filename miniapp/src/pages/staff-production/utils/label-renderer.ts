@@ -388,7 +388,7 @@ export async function drawProductionLabel(
       ctx.setFontSize(mmToPx(LABEL_ELEMENTS.shelfLife.contentFontSize));
       ctx.setFillStyle('#000000');
       ctx.setTextAlign('center');
-      ctx.fillText('● 冷冻保存，保质期6个月', centerX, y);
+      ctx.fillText(`● 冷冻保存，保质期${labelData.shelfLifeMonths ?? 6}个月`, centerX, y);
       y += mmToPx(LABEL_ELEMENTS.shelfLife.lineHeight);
       ctx.fillText('● 0-5℃冷藏保存，保质期3天', centerX, y);
       y += mmToPx(LABEL_ELEMENTS.shelfLife.lineHeight);
@@ -884,7 +884,7 @@ export async function drawProductionLabelWithJCSDK(
       y += LABEL_ELEMENTS.shelfLife.lineHeight * scale;
 
       // 保质期信息（两行显示）
-      JCAPI.drawText('● 冷冻保存，保质期6个月', centerX, y, LABEL_ELEMENTS.shelfLife.contentFontSize * scale, 0, {
+      JCAPI.drawText(`● 冷冻保存，保质期${labelData.shelfLifeMonths ?? 6}个月`, centerX, y, LABEL_ELEMENTS.shelfLife.contentFontSize * scale, 0, {
         align: 'center'
       });
       y += LABEL_ELEMENTS.shelfLife.lineHeight * scale;

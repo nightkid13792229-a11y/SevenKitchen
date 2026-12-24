@@ -49,6 +49,7 @@ export interface LabelData {
   packagePlan?: PackagePlanItem[];
   nutritionAnalysis?: NutritionAnalysis;
   shelfLife: string;
+  shelfLifeMonths?: number;
   cookingMethod?: CookingMethod | string;
   productionTime: string;
   /** 饲料添加剂（顿号分隔，只写目录规范名称）——传了才渲染独立「添加剂组成」段 */

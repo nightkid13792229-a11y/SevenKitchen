@@ -121,6 +121,36 @@
         <text class="transit-banner-arrow">›</text>
       </view>
 
+      <!-- ③ 试吃装采购待办（独立于常规鲜食净缺口，不受历史记录翻页截断） -->
+      <view
+        v-if="pendingTastingPurchaseLists.length > 0"
+        class="tasting-todo-section"
+      >
+        <view class="section-head">
+          <view class="section-title-wrap">
+            <text class="section-title tasting-todo-title">试吃装采购待办（{{ pendingTastingPurchaseLists.length }} 张）</text>
+            <text class="tasting-todo-tag">不占常规排产</text>
+          </view>
+        </view>
+        <view
+          v-for="tList in pendingTastingPurchaseLists"
+          :key="tList.id"
+          class="tasting-todo-card"
+          @tap="goPurchaseListDetail(tList.id)"
+        >
+          <view class="tasting-todo-copy">
+            <view class="tasting-todo-top">
+              <text class="tasting-todo-badge">试吃装采购</text>
+              <text class="tasting-todo-name">{{ formatDateOnly(tList.targetDate || tList.createdAt) }} 试吃备货采购</text>
+            </view>
+            <text class="tasting-todo-sub">
+              {{ Number(tList.itemCount || 0) }} 项原料 · 点此录采完成后自动生成 40 袋制作单
+            </text>
+          </view>
+          <text class="tasting-todo-arrow">›</text>
+        </view>
+      </view>
+
       <!-- ④ 板块 1：今日生产采购净缺口 -->
       <view class="section-block">
         <view class="section-head">
@@ -884,6 +914,7 @@ const rawNeeds = ref<InventoryNeedItem[]>([]);
 const recordsLoading = ref(false);
 const loadingMoreRecords = ref(false);
 const orderDemandLists = ref<any[]>([]);
+const pendingTastingPurchaseLists = ref<any[]>([]);
 const replenishmentRecords = ref<any[]>([]);
 const inTransitReplenishmentRecords = ref<any[]>([]);
 const odPage = ref(1);
@@ -1154,7 +1185,10 @@ const stockupItems = computed<DisplayStockupItem[]>(() =>
 );
 
 const todoBadgeCount = computed(
-  () => pendingShortfallCount.value + stockupItems.value.length,
+  () =>
+    pendingShortfallCount.value +
+    stockupItems.value.length +
+    pendingTastingPurchaseLists.value.length,
 );
 
 // ==================== 统一采购记录时间线 ====================
@@ -1539,9 +1573,27 @@ const loadMoreUnifiedRecords = async () => {
   }
 };
 
+const loadPendingTastingPurchaseLists = async () => {
+  try {
+    const res = await getPurchaseLists({
+      kind: 'ORDER_DEMAND',
+      status: 'PENDING',
+      page: 1,
+      pageSize: 50,
+    });
+    const rows = (res as any)?.data?.list || [];
+    pendingTastingPurchaseLists.value = rows.filter((l: any) =>
+      Boolean(l?.sourceTastingPackPlanId || l?.isTastingPack),
+    );
+  } catch (error) {
+    console.error('加载试吃装采购待办失败', error);
+  }
+};
+
 const refreshAll = async () => {
   await Promise.all([
     loadSelectedDayData(),
+    loadPendingTastingPurchaseLists(),
     loadStockupNeeds(),
     loadUnifiedRecords(),
     ...quickDateOptions.value
@@ -2206,6 +2258,77 @@ onReachBottom(() => {
   color: $staff-danger;
   font-size: 24rpx;
   font-weight: 600;
+}
+
+.tasting-todo-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.tasting-todo-title {
+  color: #7a5c28;
+}
+
+.tasting-todo-tag {
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  background-color: #f6efe0;
+  color: #7a5c28;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.tasting-todo-card {
+  @include staff-card;
+  background: #fdf9ef;
+  border: 1rpx solid #e5d2a6;
+  padding: 22rpx 26rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.tasting-todo-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.tasting-todo-top {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  flex-wrap: wrap;
+}
+
+.tasting-todo-badge {
+  padding: 2rpx 12rpx;
+  border-radius: 8rpx;
+  background-color: #f6efe0;
+  color: #7a5c28;
+  font-size: 22rpx;
+  font-weight: 700;
+}
+
+.tasting-todo-name {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #4f3b19;
+}
+
+.tasting-todo-sub {
+  font-size: 24rpx;
+  color: #7a5c28;
+  line-height: 1.4;
+}
+
+.tasting-todo-arrow {
+  font-size: 36rpx;
+  color: #7a5c28;
 }
 
 /* 通用分区头 */

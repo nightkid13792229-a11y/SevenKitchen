@@ -109,6 +109,7 @@ export function getPackagingUnits(params: {
         bagCount?: number;
       } | null;
       requiresPrepPhotos?: boolean;
+      tastingShelfLifeMonths?: number;
       orderItems: Array<{
         orderId: string;
         orderItemId: string;

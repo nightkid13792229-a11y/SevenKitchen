@@ -1797,6 +1797,9 @@ function printLabel() {
     isTastingPackTask: isTastingPackTask.value,
     stockPortionPlan: stockPortionPlan.value,
     actualBags: isTastingPackTask.value ? parsedActualBags.value : undefined,
+    tastingShelfLifeMonths: isTastingPackTask.value
+      ? taskDetail.value.tastingShelfLifeMonths
+      : undefined,
   };
 
   // 将数据编码后传递到标签打印页面

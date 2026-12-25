@@ -10,6 +10,7 @@
 - 临床营养限制（如胰腺炎低脂、慢性肾病控磷、慢性肝炎、尿石症、体重管理）：`kb_search.py find "<disease>" --doc acvim` 或 `--doc iris` / `--doc aaha`
 - 营养评估与体况：搜索 `wsava` 文档（BCS / MCS / Calorie Needs）
 - 引用原则：把真实命中的文档与页码写入 `clinical-plan` 的 `rationale` 与汇报中，不靠记忆编造阈值。
+- 检索技巧：FEDIAF / NRC / SACN5 以英文为主，部分 ACVIM / WSAVA 指南为中文，**建议中英文关键词结合检索**；`find` 已按文档标题、章节标题与词频加权排序，也可加 `--doc acvim` / `--doc iris` 精准定位。
 
 ---
 
@@ -49,10 +50,11 @@
 
 ## 5. 封面图（外部 Agent 制作与上传）
 
-1. 由外部 Agent 使用自身的绘图/图片工具或本地素材生成封面图（建议正方形或适合小程序卡片的 4:3/1:1 比例，干净餐具、自然光线、突出真实食材与色调，无文字水印或杂乱背景）。
-2. 上传到对象存储：
+1. 由外部 Agent 使用自身的绘图/图片工具或本地素材生成封面图：比例严格使用 **16:9 横图（建议 750×422 或同比例高清横图）**，与小程序卡片和后台封面框一致，避免使用 1:1 / 4:3 导致上下裁切；构图保持干净餐具、自然光线、突出真实食材，无文字水印或杂乱背景。
+2. **无内置生图工具时的退路**（如在 Codex / OpenCode / DSH 等纯文本环境）：直接向用户输出清晰的 **16:9 画面提示词/构图简报**，或请用户提供本地图片路径，再由脚本上传。
+3. 上传到对象存储：
    ```bash
    python3 .agents/skills/recipe-design/scripts/recipe_cli.py cover-upload /path/to/cover.png --pretty
    ```
-3. 取返回的 `data.url`（HTTPS），写入 `presentation-set`（定制/阶段草稿）或 `series-release-settings`（通用系列）的 `coverImageUrl`。
-4. 在停点 4（定制）或停点 5（通用）展示封面给用户确认后再上架/交付。
+4. 取返回的 `data.url`（HTTPS），写入 `presentation-set`（定制/阶段草稿）或 `series-release-draft`（通用系列）的 `coverImageUrl`。
+5. 在停点 4（定制）或停点 5（通用）展示封面给用户确认后再上架/交付。

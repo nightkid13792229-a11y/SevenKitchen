@@ -46,12 +46,15 @@ python3 .agents/skills/recipe-design/scripts/recipe_cli.py <子命令> [参数] 
 | `series-unpublish <seriesId>` | `POST /recipe-designer/series/:seriesId/unpublish` | 下架系列 |
 | `stage-drafts-create <seriesId>` | `POST /recipe-designer/series/:seriesId/stage-drafts` | 新增生命阶段草稿（`scenario`, `sourceDraftId`） |
 | `stage-copy-ingredients <seriesId> <lifeStage>` | `POST /recipe-designer/series/:seriesId/stages/:lifeStage/copy-ingredients` | 从另一生命阶段复制原料清单（`sourceLifeStage`） |
+| `stage-duplicate <seriesId> <lifeStage>` | `POST /recipe-designer/series/:seriesId/stages/:lifeStage/duplicate` | 复制生命阶段草稿 |
+| `health-tags` | `GET /admin/recipes/metadata/health-tags` | 拉取可用健康标签 ID 列表（供 `targetHealthTags` 与封面角标使用） |
+| `recipe-templates [--keyword KW] [--kind K]` | `GET /recipe-designer/recipe-templates` | 搜索可复用模板食谱 |
 
 ### 2.2 草稿、营养方案、原料与评估
 
 | 子命令 | 对应官方接口 | 用途 |
 | --- | --- | --- |
-| `ingredient-options [--q KW] [--type FOOD\|SUPPLEMENT] [--limit N]` | `GET /recipe-designer/ingredient-options` | 检索可选食材与补剂档案（含 `nutritionFoodId`、`ingredientId`） |
+| `ingredient-options [--q KW] [--type FOOD\|SUPPLEMENT] [--category C] [--nutrient-key K] [--scenario S] [--page P] [--page-size N]` | `GET /recipe-designer/ingredient-options` | 检索可选食材与补剂档案（含 `nutritionFoodId`、`ingredientId`；`--limit` 为 `--page-size` 别名） |
 | `draft-get <draftId>` | `GET /recipe-designer/drafts/:id` | 读取草稿详情（原料、修订号、评估、呈现、步骤） |
 | `draft-update <draftId>` | `PATCH /recipe-designer/drafts/:id` | 更新草稿元信息（场景、损耗率等） |
 | `items-sync <draftId>` | `PUT /recipe-designer/drafts/:id/items/sync` | 整表同步原料与克重（带 `expectedIngredientsRevision`） |
@@ -63,6 +66,9 @@ python3 .agents/skills/recipe-design/scripts/recipe_cli.py <子命令> [参数] 
 | `production-steps-get <draftId>` | `GET /recipe-designer/drafts/:id/production-steps` | 读取制作步骤 |
 | `production-steps-set <draftId>` | `PATCH /recipe-designer/drafts/:id/production-steps` | 保存制作步骤（body: `{"steps": [...]}`） |
 | `presentation-set <draftId>` | `PATCH /recipe-designer/drafts/:id/presentation` | 保存封面 URL、封面标题、描述、卖点、设计思路 |
+| `nutrition-report-generate <draftId>` | `POST /recipe-designer/drafts/:id/nutrition-report` | 生成/刷新正式营养报告 |
+| `nutrition-report-get <draftId>` | `GET /recipe-designer/drafts/:id/nutrition-report` | 读取已保存的营养报告 |
+| `draft-publish <draftId>` | `POST /recipe-designer/drafts/:id/publish` | **通用食谱必做**：把单个生命阶段草稿发布成待上架 `READY` 版本（再执行 `series-release`） |
 | `launch-readiness <draftId>` | `GET /recipe-designer/drafts/:id/launch-readiness` | 单份草稿发布/入仓前检查 |
 | `draft-revisions <draftId>` | `POST /recipe-designer/drafts/:id/revisions` | 基于正式版创建修订草稿 |
 | `draft-revert <draftId>` | `POST /recipe-designer/drafts/:id/revert-to-latest-official` | 回退草稿至最新正式版 |
@@ -77,7 +83,8 @@ python3 .agents/skills/recipe-design/scripts/recipe_cli.py <子命令> [参数] 
 | `dog-insight <dogId> [--draft-id ID] [--recent-days N]` | `GET /recipe-designer/dogs/:dogId/design-insight` | 读取犬只档案、健康、`historyRecipes`、`sameOrderRecipes` |
 | `dog-notes-set <dogId>` | `PATCH /recipe-designer/dogs/:dogId/design-notes` | 更新犬只设计备注 |
 | `order-design-blank <orderId>` | `POST /recipe-designer/orders/:orderId/designs/blank` | 为订单新建空白设计槽位 |
-| `order-design-from-template <orderId>` | `POST /recipe-designer/orders/:orderId/designs/from-template` | 从已有模板复制创建设计槽位 |
+| `order-design-from-template <orderId>` | `POST /recipe-designer/orders/:orderId/designs/from-template` | 从已有模板复制创建设计槽位（`sourceRecipeId`, `name?`） |
+| `order-design-stage-set <orderId> <designId>` | `PATCH /recipe-designer/orders/:orderId/designs/:designId/stage` | 原地切换定制槽位的生命阶段（`{"scenario": "..."}`） |
 | `order-design-delete <orderId> <designId>` | `DELETE /recipe-designer/orders/:orderId/designs/:designId` | 删除未交付槽位 |
 | `order-stage-ready <orderId> <designId>` | `POST /recipe-designer/orders/:orderId/designs/:designId/ready` | 加入本单待提交仓库 |
 | `order-stage-and-deliver <orderId> <designId>` | `POST /recipe-designer/orders/:orderId/designs/:designId/stage-and-deliver` | 入仓；若本单份数已齐且未指定 `deliver:false`，则直接交付 |
@@ -116,3 +123,58 @@ python3 .agents/skills/recipe-design/scripts/kb_search.py table "dry matter" --l
 ```
 
 > 查到依据后，引用时带上文档名称/docId 与页码（无页码时写章节），不要编造来源。
+
+## 4. 关键写接口最简 JSON 示例
+
+- **`clinical-plan-set <draftId>`**（`unit` 仅允许 `PERCENT_DM | PER_KG_DM | PER_1000_KCAL | PER_MJ | G_PER_DAY | OTHER`；`constraints` 与 `nonNutrient` 至少填 1 条；每条数值约束必须有 `label` 且 `min`/`max` 至少填一个）：
+  ```json
+  {
+    "summary": "成年犬温和低脂方案",
+    "planSource": "EXTERNAL_AGENT",
+    "rationale": "参考 FEDIAF 2025 与 ACVIM 指南……",
+    "constraints": [
+      { "key": "fat", "label": "脂肪", "unit": "PERCENT_DM", "min": 6, "max": 12 }
+    ],
+    "nonNutrient": [
+      { "rule": "避免高脂部位与动物内脏过量" }
+    ]
+  }
+  ```
+- **`items-sync <draftId>`**（`preparationMethod` 在 `launch-readiness` 中会校验，食材类务必填写）：
+  ```json
+  {
+    "expectedIngredientsRevision": 3,
+    "items": [
+      {
+        "nutritionFoodId": "<food-id>",
+        "ingredientId": "<ingredient-id>",
+        "weightG": 300,
+        "preparationMethod": "去皮去筋切丁",
+        "includeInAssessment": true
+      }
+    ]
+  }
+  ```
+- **`production-steps-set <draftId>`**：
+  ```json
+  {
+    "steps": [
+      { "sortOrder": 1, "instruction": "鸡胸肉按生重称量切小丁，不额外加热。", "durationMinutes": null, "temperatureC": null, "equipment": null }
+    ]
+  }
+  ```
+- **`series-release-draft <seriesId>`**（保存系列级待发布改动，含标签与最多 2 个封面角标）：
+  ```json
+  {
+    "expectedUpdatedAt": null,
+    "name": "低脂鸡肉餐",
+    "coverImageUrl": "https://...",
+    "coverTitle": "温和低脂",
+    "sellingPoint": "去皮鸡胸肉搭配南瓜燕麦",
+    "targetHealthTags": ["<health-tag-id>"],
+    "badgeHealthTagIds": ["<health-tag-id>"],
+    "taxonomy": [{ "kindId": "<kind-id>", "nodeId": "<node-id>" }]
+  }
+  ```
+- **`taxonomy-links-set <seriesId>`**：`{ "nodeIds": ["<node-id-1>"] }`
+- **`draft-publish <draftId>`**：`{ "name": "低脂鸡肉餐", "reviewNote": "如有非合规放行必传审核说明" }`

@@ -25,8 +25,9 @@
 2. 如为多份订单，说明各份之间的搭配定位（如主蛋白轮换、功能侧重）。
 3. **停点 2**：汇报营养方案与文献依据；确认后创建设计槽位：
    - 空白新建：`order-design-blank <orderId>`
-   - 或参考模板新建：`order-design-from-template <orderId>`
-   - 并通过 `clinical-plan-set <draftId>` 写入（`planSource: "EXTERNAL_AGENT"`）。
+   - 或先查模板 `recipe-templates --keyword <关键词>`，再参考模板新建：`order-design-from-template <orderId>`
+   - 如需切换模板带来的生命阶段，调用 `order-design-stage-set <orderId> <designId>`（原地换阶段，原料不动）
+   - 并通过 `clinical-plan-set <draftId>` 写入（`planSource: "EXTERNAL_AGENT"`，写法见 [00-api-and-tools.md](00-api-and-tools.md)）
 
 ---
 
@@ -49,7 +50,7 @@
    - **制作步骤**：`production-steps-set <draftId>`（无具体克重、区分生熟与胶囊剂型）
    - **设计思路**：`presentation-set <draftId>` 中的 `designRationale`（结合犬只档案与配方事实解释搭配逻辑，**严禁药物/治疗/处方等医疗用语**）
    - **封面图**：由外部 Agent 制作并经 `cover-upload <local-image-path>` 上传，再写入 `presentation-set` 的 `coverImageUrl`
-3. **发布前校验**：调用 `launch-readiness <draftId>` 检查 blocker/warning。
+3. **发布前校验**：按需调用 `nutrition-report-generate <draftId>` 刷新营养报告，并调用 `launch-readiness <draftId>` 检查 blocker/warning（常见阻断项：`PREPARATION_METHOD_REQUIRED`、`INGREDIENT_COST_MISSING`、`SUPPLEMENT_TARGETS_REQUIRED`、`DESIGN_RATIONALE_MISSING`、`COVER_IMAGE_REQUIRED`）。
 4. **停点 4**：向用户展示食谱名、评估摘要、关键营养指标、设计思路、制作步骤、封面预览及 `launch-readiness` 结果（若存在需人工放行的非合规项，明确列出并请用户确认 `reviewNote`）。
 5. 确认后执行入仓/交付：
    - 推荐：`order-stage-and-deliver <orderId> <designId>`（后端自动入仓；若本单全部份数齐备则直接交付，若多份仍缺份数则仅入仓；如需强制只入仓可传 `{"deliver": false}`）

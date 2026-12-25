@@ -56,11 +56,13 @@
 
 所有文案与封面均由外部 Agent 完成（参考 [04-nutrition-and-wrapup-guide.md](04-nutrition-and-wrapup-guide.md)）：
 
-1. 为各阶段草稿写入预处理与制作步骤：`production-steps-set <draftId>`（不写克重）。
-2. 为各阶段草稿或系列写入呈现信息：标题（≤12 字）、封面副标题、卖点、描述（严禁医疗宣称）。
-   - `presentation-set <draftId>`
-   - `series-release-settings <seriesId>`（含 `coverImageUrl`、`coverTitle` 等系列级呈现）
-3. 由外部 Agent 生成/制作符合品牌风格的封面图，调用 `recipe_cli.py cover-upload <local-image-path>` 获取 URL 后填入 `coverImageUrl`。
-4. 确认需求分类挂载：`taxonomy-links-set <seriesId>`。
-5. 调用 `series-release-readiness <seriesId>`（以及必要时 `launch-readiness <draftId>`）做上架前总检。
-6. **停点 5**：向用户展示最终标题、文案、封面预览路径/URL、各阶段步骤摘要及 `release-readiness` 结论；确认后调用 `series-release <seriesId>` 完成上架。
+1. 为各阶段草稿写入预处理与制作步骤：`production-steps-set <draftId>`（不写克重，且确认每项需预处理食材均已填 `preparationMethod`、补剂已配置目标营养素）。
+2. 为各阶段草稿写入呈现文案（如需要）：`presentation-set <draftId>`（严禁医疗宣称）。
+3. **关键必做：先逐个阶段发布成待上架版本**：对每个已达标审核通过的生命阶段草稿调用 `draft-publish <draftId>`（可传 `{"reviewNote": "..."}`）。**只有发布成 `READY` 的阶段，后面的整系列上架才会把它们推到小程序橱窗。**
+4. 拉取健康标签 ID：`recipe_cli.py health-tags --pretty`（系列上架必填至少 1 个 `targetHealthTags`，可选最多 2 个 `badgeHealthTagIds` 封面角标）。
+5. 由外部 Agent 生成/制作 **16:9 横图（750×422）**封面，调用 `recipe_cli.py cover-upload <local-image-path>` 获取 URL。
+6. 保存系列级待发布信息（标题 ≤12 字、封面 URL、封面副标题、卖点、健康标签、封面角标、分类挂载）：
+   - 推荐统一使用 `series-release-draft <seriesId>`（带最新 `expectedUpdatedAt` 防覆盖）
+   - 若仅补充分类挂载也可单独用 `taxonomy-links-set <seriesId>`；老流程呈现设置可用 `series-release-settings <seriesId>`
+7. 调用 `series-release-readiness <seriesId>` 做上架前总检（重点确认无 `NAME_REQUIRED`、`COVER_IMAGE_REQUIRED`、`SELLING_POINT_REQUIRED`、`HEALTH_TAG_REQUIRED`、`TAXONOMY_REQUIRED` 等阻断项）。
+8. **停点 5**：向用户展示最终标题、文案、标签/角标、封面预览路径/URL、各阶段步骤摘要及 `release-readiness` 结论；确认后调用 `series-release <seriesId>` 完成上架。

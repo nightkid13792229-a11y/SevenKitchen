@@ -288,18 +288,33 @@ def build_parser() -> argparse.ArgumentParser:
     p = cmd("stage-copy-ingredients", "跨生命阶段复制原料框架", with_body=True)
     p.add_argument("series_id")
     p.add_argument("life_stage")
+    p = cmd("stage-duplicate", "复制生命阶段草稿")
+    p.add_argument("series_id")
+    p.add_argument("life_stage")
+
+    # --- Metadata & Templates ---
+    cmd("health-tags", "获取可用健康标签列表（用于 targetHealthTags 与封面角标）")
+    p = cmd("recipe-templates", "搜索可复用的模板食谱")
+    p.add_argument("--keyword")
+    p.add_argument("--kind")
 
     # --- Draft & Formulation ---
     p = cmd("ingredient-options", "检索库内可选食材与补剂")
     p.add_argument("--q")
     p.add_argument("--type")
-    p.add_argument("--limit", type=int)
+    p.add_argument("--category")
+    p.add_argument("--nutrient-key")
+    p.add_argument("--scenario")
+    p.add_argument("--page", type=int)
+    p.add_argument("--page-size", "--limit", dest="page_size", type=int, help="每页条数（默认后端分页）")
 
     for name, text in (
         ("draft-get", "读取草稿详情"),
         ("clinical-plan-get", "读取营养方案"),
         ("clinical-plan-clear", "清空营养方案"),
         ("production-steps-get", "读取制作步骤"),
+        ("nutrition-report-generate", "生成/刷新正式营养报告"),
+        ("nutrition-report-get", "读取已保存的营养报告"),
         ("launch-readiness", "单草稿发布/入仓前检查"),
         ("assess", "计算营养评估"),
         ("draft-revisions", "基于正式版创建修订草稿"),
@@ -315,6 +330,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("clinical-plan-set", "写入营养方案"),
         ("production-steps-set", "保存制作步骤"),
         ("presentation-set", "保存呈现文案、设计思路与封面 URL"),
+        ("draft-publish", "将单阶段草稿发布为待上架/就绪版本"),
     ):
         p = cmd(name, text, with_body=True)
         p.add_argument("draft_id")
@@ -347,6 +363,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("order_id")
 
     p = cmd("order-design-delete", "删除未交付设计槽位")
+    p.add_argument("order_id")
+    p.add_argument("design_id")
+
+    p = cmd("order-design-stage-set", "原地切换定制槽位的生命阶段", with_body=True)
     p.add_argument("order_id")
     p.add_argument("design_id")
 
@@ -428,11 +448,32 @@ def dispatch(client: SevenKitchenClient, args: argparse.Namespace) -> Any:
             f"/recipe-designer/series/{args.series_id}/stages/{args.life_stage}/copy-ingredients",
             body=read_payload(args),
         )
+    if c == "stage-duplicate":
+        return client.request(
+            "POST",
+            f"/recipe-designer/series/{args.series_id}/stages/{args.life_stage}/duplicate",
+        )
+    if c == "health-tags":
+        return client.request("GET", "/admin/recipes/metadata/health-tags")
+    if c == "recipe-templates":
+        return client.request(
+            "GET",
+            "/recipe-designer/recipe-templates",
+            params={"keyword": args.keyword, "kind": args.kind},
+        )
     if c == "ingredient-options":
         return client.request(
             "GET",
             "/recipe-designer/ingredient-options",
-            params={"search": args.q, "type": args.type, "limit": args.limit},
+            params={
+                "search": args.q,
+                "type": args.type,
+                "category": args.category,
+                "nutrientKey": args.nutrient_key,
+                "scenario": args.scenario,
+                "page": args.page,
+                "pageSize": args.page_size,
+            },
         )
     if c == "draft-get":
         return client.request("GET", f"/recipe-designer/drafts/{args.draft_id}")
@@ -456,6 +497,12 @@ def dispatch(client: SevenKitchenClient, args: argparse.Namespace) -> Any:
         return client.request("PATCH", f"/recipe-designer/drafts/{args.draft_id}/production-steps", body=read_payload(args))
     if c == "presentation-set":
         return client.request("PATCH", f"/recipe-designer/drafts/{args.draft_id}/presentation", body=read_payload(args))
+    if c == "nutrition-report-generate":
+        return client.request("POST", f"/recipe-designer/drafts/{args.draft_id}/nutrition-report")
+    if c == "nutrition-report-get":
+        return client.request("GET", f"/recipe-designer/drafts/{args.draft_id}/nutrition-report")
+    if c == "draft-publish":
+        return client.request("POST", f"/recipe-designer/drafts/{args.draft_id}/publish", body=read_payload(args))
     if c == "launch-readiness":
         return client.request("GET", f"/recipe-designer/drafts/{args.draft_id}/launch-readiness")
     if c == "draft-revisions":
@@ -486,6 +533,12 @@ def dispatch(client: SevenKitchenClient, args: argparse.Namespace) -> Any:
         return client.request("POST", f"/recipe-designer/orders/{args.order_id}/designs/from-template", body=read_payload(args))
     if c == "order-design-delete":
         return client.request("DELETE", f"/recipe-designer/orders/{args.order_id}/designs/{args.design_id}")
+    if c == "order-design-stage-set":
+        return client.request(
+            "PATCH",
+            f"/recipe-designer/orders/{args.order_id}/designs/{args.design_id}/stage",
+            body=read_payload(args),
+        )
     if c == "order-stage-ready":
         return client.request(
             "POST",

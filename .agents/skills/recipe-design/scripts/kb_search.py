@@ -64,6 +64,7 @@ def iter_docs(repo: str, doc_filter: Optional[str] = None):
         if not isinstance(data, dict) or "paragraphs" not in data:
             continue
         section_page = {s.get("id"): s.get("pageNo") for s in data.get("sections", [])}
+        section_title = {s.get("id"): (s.get("title") or "") for s in data.get("sections", [])}
         yield {
             "file": name,
             "docId": data.get("docId") or name,
@@ -71,6 +72,7 @@ def iter_docs(repo: str, doc_filter: Optional[str] = None):
             "pages": data.get("pages"),
             "sections": data.get("sections", []),
             "section_page": section_page,
+            "section_title": section_title,
             "paragraphs": data["paragraphs"],
         }
 
@@ -104,23 +106,43 @@ def cmd_catalog(repo: str, args: argparse.Namespace) -> None:
 
 
 def cmd_find(repo: str, args: argparse.Namespace) -> None:
-    needles = [q.lower() for q in args.queries if q.strip()]
+    needles = [q.lower().strip() for q in args.queries if q.strip()]
     hits = []
     for doc in iter_docs(repo, args.doc):
+        doc_hay = f"{doc['title']} {doc['docId']}".lower()
+        doc_bonus = sum(15 for n in needles if n in doc_hay)
         for para in doc["paragraphs"]:
             raw = para.get("text") or ""
             low = raw.lower()
             if not low or is_reference(raw):
                 continue
-            score = sum(1 for n in needles if n in low)
-            if score > 0:
-                page = para.get("pageStart") or doc["section_page"].get(para.get("sectionId"))
-                hits.append((score, doc, para, page))
-    hits.sort(key=lambda item: -item[0])
+            matched_terms = [n for n in needles if n in low]
+            if not matched_terms:
+                continue
+            sec_title = (doc["section_title"].get(para.get("sectionId")) or "").lower()
+            sec_bonus = sum(10 for n in needles if n in sec_title)
+            freq_bonus = sum(min(low.count(n), 6) * 2 for n in matched_terms)
+            score = len(matched_terms) * 20 + doc_bonus + sec_bonus + freq_bonus
+            page = para.get("pageStart") or doc["section_page"].get(para.get("sectionId"))
+            hits.append((score, doc, para, page))
+    hits.sort(key=lambda item: (-item[0], item[1]["docId"]))
     if not hits:
-        print("未命中。可尝试英文同义词或用 --doc 指定文档前缀。")
+        print("未命中。可尝试中英文同义词或用 --doc 指定文档前缀。")
         return
-    for idx, (_score, doc, para, page) in enumerate(hits[: args.limit], start=1):
+
+    max_per_doc = args.limit if args.doc else max(1, args.max_per_doc)
+    selected = []
+    per_doc: collections.Counter[str] = collections.Counter()
+    for item in hits:
+        doc_id = item[1]["docId"]
+        if per_doc[doc_id] >= max_per_doc:
+            continue
+        per_doc[doc_id] += 1
+        selected.append(item)
+        if len(selected) >= args.limit:
+            break
+
+    for idx, (_score, doc, para, page) in enumerate(selected, start=1):
         where = f"第 {page} 页" if page else f"章节 {para.get('sectionId') or '-'}"
         print(f"[{idx}] {doc['title']}（{doc['docId']}）{where}")
         print(f"    {clean_text(para.get('text') or '')}\n")
@@ -206,10 +228,11 @@ def main() -> None:
     p = sub.add_parser("catalog", help="列出知识库文档分组与表格数量", parents=[common])
     p.add_argument("--filter")
 
-    p = sub.add_parser("find", help="关键词检索原文段落", parents=[common])
+    p = sub.add_parser("find", help="关键词检索原文段落（按标题/章节/词频加权排序）", parents=[common])
     p.add_argument("queries", nargs="+")
     p.add_argument("--doc", help="按文件名/docId 前缀过滤")
     p.add_argument("--limit", type=int, default=8)
+    p.add_argument("--max-per-doc", type=int, default=2, help="未指定 --doc 时每篇文档最多返回条数")
 
     p = sub.add_parser("read", help="读取指定文档内容", parents=[common])
     p.add_argument("doc")

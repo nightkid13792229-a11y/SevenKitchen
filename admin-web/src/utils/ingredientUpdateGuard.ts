@@ -112,7 +112,9 @@ export async function updateIngredientWithGuards(
 
   if (allergensDirty && Array.isArray(allergenTagIds)) {
     try {
-      await ingredientWorkbenchApi.setIngredientAllergens(id, allergenTagIds, 'MANUAL')
+      await ingredientWorkbenchApi.setIngredientAllergens(id, allergenTagIds, 'MANUAL', {
+        silent: true,
+      })
     } catch (allergenError: unknown) {
       ElMessage.error(getApiErrorMessage(allergenError, '原料已保存，但过敏原标签更新失败'))
       throw allergenError

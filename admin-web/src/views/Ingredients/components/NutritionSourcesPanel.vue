@@ -17,14 +17,18 @@
           style="width: 300px"
           @keyup.enter="handleImportUsda"
         />
-        <el-button
-          type="primary"
-          :disabled="!fdcId.trim()"
-          :loading="importing"
-          @click="handleImportUsda"
-        >
-          导入 USDA 营养源
-        </el-button>
+        <el-tooltip :disabled="isAdmin" content="需管理员权限" placement="top">
+          <span>
+            <el-button
+              type="primary"
+              :disabled="!fdcId.trim() || !isAdmin"
+              :loading="importing"
+              @click="handleImportUsda"
+            >
+              导入 USDA 营养源
+            </el-button>
+          </span>
+        </el-tooltip>
       </div>
 
       <el-alert
@@ -51,9 +55,13 @@
           v-model="searchQuery"
           placeholder="输入中文或英文关键词检查本地营养源库是否已有记录"
           clearable
-          style="width: 360px"
+          style="width: 340px"
           @keyup.enter="handleLocalSearch"
         />
+        <el-radio-group v-model="searchState" size="default">
+          <el-radio-button value="RAW">生食</el-radio-button>
+          <el-radio-button value="COOKED">熟食</el-radio-button>
+        </el-radio-group>
         <el-button
           :disabled="!searchQuery.trim()"
           :loading="searching"
@@ -83,14 +91,22 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="来源编号" width="160">
+        <el-table-column label="状态与覆盖率" width="180">
           <template #default="{ row }">
-            {{ row.sourceKey || row.externalId || '—' }}
+            <el-tag size="small" :type="row.preparationState === 'COOKED' ? 'warning' : 'success'" effect="plain">
+              {{ row.preparationState === 'COOKED' ? '熟食' : row.preparationState === 'RAW' ? '生食' : '—' }}
+            </el-tag>
+            <span v-if="row.coveragePercent !== undefined && row.coveragePercent !== null" style="margin-left: 6px">
+              {{ row.coveragePercent }}%
+            </span>
+            <span v-if="row.cookingMethod" class="sub-text" style="margin-left: 6px">
+              {{ row.cookingMethod }}
+            </span>
           </template>
         </el-table-column>
-        <el-table-column label="记录 ID" min-width="180">
+        <el-table-column label="记录 ID" min-width="200">
           <template #default="{ row }">
-            <span class="mono-id">{{ row.id || row.recordId || '—' }}</span>
+            <span class="mono-id">{{ row.sourceRecordId || row.id || row.recordId || '—' }}</span>
           </template>
         </el-table-column>
       </el-table>
@@ -105,26 +121,31 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { nutritionGovernanceApi } from '@/api/nutritionGovernance'
 import { ingredientWorkbenchApi } from '@/api/ingredientWorkbench'
 import type { NutritionSourceRecord } from '@/types/nutritionGovernance'
-import { getApiErrorMessage } from '@/utils/apiError'
+import { useUserStore } from '@/store/user'
+import { toastApiError } from '@/utils/apiError'
 import CfctSourceReviewPanel from './CfctSourceReviewPanel.vue'
+
+const userStore = useUserStore()
+const isAdmin = computed(() => String(userStore.userInfo?.role || '').toUpperCase() === 'ADMIN')
 
 const fdcId = ref('')
 const importing = ref(false)
 const lastImportedRecord = ref<NutritionSourceRecord | null>(null)
 
 const searchQuery = ref('')
+const searchState = ref<'RAW' | 'COOKED'>('RAW')
 const searching = ref(false)
 const hasSearched = ref(false)
 const searchResults = ref<any[]>([])
 
 async function handleImportUsda() {
   const nextFdcId = fdcId.value.trim()
-  if (!nextFdcId) return
+  if (!nextFdcId || !isAdmin.value) return
 
   importing.value = true
   try {
@@ -133,7 +154,7 @@ async function handleImportUsda() {
     fdcId.value = ''
     ElMessage.success('USDA 营养源已导入')
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, 'USDA 营养源导入失败'))
+    toastApiError(error, 'USDA 营养源导入失败', (msg) => ElMessage.error(msg))
   } finally {
     importing.value = false
   }
@@ -149,19 +170,20 @@ async function handleLocalSearch() {
     const result = await ingredientWorkbenchApi.searchNutritionSources({
       mode: 'ranked',
       name: query,
+      state: searchState.value,
       limit: 10,
     })
     if (Array.isArray(result)) {
       searchResults.value = result
     } else if (Array.isArray(result?.candidates)) {
-      searchResults.value = result.candidates.map((item: any) => item.sourceRecord || item)
+      searchResults.value = result.candidates
     } else if (Array.isArray(result?.items)) {
       searchResults.value = result.items
     } else {
       searchResults.value = []
     }
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '检索本地营养源失败'))
+    toastApiError(error, '检索本地营养源失败', (msg) => ElMessage.error(msg))
     searchResults.value = []
   } finally {
     searching.value = false

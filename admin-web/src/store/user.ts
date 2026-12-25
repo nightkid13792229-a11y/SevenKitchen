@@ -41,6 +41,7 @@ export const useUserStore = defineStore('user', () => {
 
   function clearToken() {
     token.value = null
+    userInfo.value = null
     localStorage.removeItem('admin_token')
   }
 

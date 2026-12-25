@@ -665,15 +665,6 @@ export interface RecommendedProduct {
   displayUnit: string | null;
   isActive: boolean;
   sortOrder: number;
-  /** 补剂扩展档案字段 */
-  physicalForm?: string | null;
-  isOilBased?: boolean;
-  shelfLifeMonths?: number | null;
-  storageCondition?: string | null;
-  openedShelfLifeDays?: number | null;
-  /** 审核工作台挂起中的待审提案数 */
-  pendingProposalCount?: number;
-  hasCreationAudit?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -784,14 +775,6 @@ export interface ProcurementSkuForm {
   safetyStock?: number | null;
   reorderPoint?: number | null;
   targetStock?: number | null;
-  physicalForm?: string | null;
-  isOilBased?: boolean;
-  shelfLifeMonths?: number | null;
-  storageCondition?: string | null;
-  openedShelfLifeDays?: number | null;
-  confirmForce?: boolean;
-  allergenTagIds?: string[];
-  allergensDirty?: boolean;
 }
 
 export interface ProcurementSkuPriceHistory {

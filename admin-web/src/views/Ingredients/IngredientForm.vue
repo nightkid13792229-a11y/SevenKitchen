@@ -215,12 +215,16 @@
     <el-form-item label="基准单位" prop="baseUnit">
       <el-radio-group
         v-model="formData.baseUnit"
+        :disabled="isEdit && Boolean(baseUnitLockReason)"
         @change="handleBaseUnitChange"
       >
         <el-radio :value="BaseUnit.G">克 (G)</el-radio>
         <el-radio :value="BaseUnit.ML">毫升 (ML)</el-radio>
         <el-radio :value="BaseUnit.PCS">个/件 (PCS)</el-radio>
       </el-radio-group>
+      <div v-if="isEdit && baseUnitLockReason" class="form-item-helper">
+        {{ baseUnitLockReason }}
+      </div>
     </el-form-item>
 
     <el-form-item label="标准单位展示名">
@@ -1616,6 +1620,8 @@ const selectedAllergenTagIds = ref<string[]>([])
 const suggestedAllergens = ref<AllergenTagOption[]>([])
 const allergensDirty = ref(false)
 const pendingProposals = ref<Array<{ id: string; title: string; status: string }>>([])
+const baseUnitLockReason = ref('')
+let workbenchContextToken = 0
 
 const unselectedSuggestedAllergens = computed(() => {
   const chosen = new Set(selectedAllergenTagIds.value)
@@ -1638,10 +1644,13 @@ function goToPendingProposals() {
 }
 
 async function loadWorkbenchContext() {
+  const reqToken = ++workbenchContextToken
   pendingProposals.value = []
   suggestedAllergens.value = []
-  selectedAllergenTagIds.value = []
-  allergensDirty.value = false
+  baseUnitLockReason.value = ''
+  if (!allergensDirty.value) {
+    selectedAllergenTagIds.value = []
+  }
   if (!formData.id) return
 
   const targetId = formData.id
@@ -1650,14 +1659,24 @@ async function loadWorkbenchContext() {
       ingredientWorkbenchApi.listAllergens({ silent: true }).catch(() => []),
       ingredientWorkbenchApi.getFullProfile(targetId, { silent: true }).catch(() => null),
     ])
-    if (formData.id !== targetId) return
+    if (reqToken !== workbenchContextToken || formData.id !== targetId) return
     allAllergens.value = tags
     if (profile) {
       pendingProposals.value = (profile.pendingProposals || []).filter(
         (item) => item.status === 'PENDING_REVIEW',
       )
-      selectedAllergenTagIds.value = (profile.allergens || []).map((a) => a.allergenTagId)
+      if (!allergensDirty.value) {
+        selectedAllergenTagIds.value = (profile.allergens || []).map((a) => a.allergenTagId)
+      }
       suggestedAllergens.value = profile.suggestedAllergens || []
+
+      const lockReasons: string[] = []
+      if ((profile.associations?.procurementSkus?.length ?? 0) > 0) lockReasons.push('采购商品')
+      if ((profile.inventorySummary?.ledgerEntryCount ?? 0) > 0) lockReasons.push('库存流水')
+      if ((profile.recipeUsages?.publishedTotalCount ?? 0) > 0) lockReasons.push('已发布食谱')
+      baseUnitLockReason.value = lockReasons.length
+        ? `该原料已存在${lockReasons.join('、')}，为避免换算口径错误，基准单位已锁定`
+        : ''
     }
   } catch {
     // 辅助提醒加载失败不影响编辑主流程
@@ -2108,6 +2127,7 @@ const showSupplementPurchaseFields = computed(() =>
   resolveSupplementPurchaseFieldsVisibility({
     type: formData.type,
     procurementEnabled: !!formData.procurementEnabled,
+    supplementRetailEnabled: !!formData.supplementRetailEnabled,
   }),
 )
 const supplementPurchaseLink = computed<PurchaseLinkConfig>({
@@ -2761,6 +2781,11 @@ watch(
       selectedTagIds.value = []
       similarIngredients.value = []
       clearIngredientSkuLists()
+      pendingProposals.value = []
+      selectedAllergenTagIds.value = []
+      suggestedAllergens.value = []
+      allergensDirty.value = false
+      baseUnitLockReason.value = ''
 
       // 清除表单验证状态
       nextTick(() => {
@@ -2823,14 +2848,11 @@ watch(
       })
 
       // 重新加载 SKU 列表（切换原料时）
+      allergensDirty.value = false
       loadIngredientSkuLists()
       void loadWorkbenchContext()
     } else {
       clearIngredientSkuLists()
-      pendingProposals.value = []
-      selectedAllergenTagIds.value = []
-      suggestedAllergens.value = []
-      allergensDirty.value = false
     }
 
     // Reload ingredient master data whenever form is opened
@@ -3687,7 +3709,21 @@ const handleSubmit = async () => {
         throw new Error('ML类型必须输入密度且必须大于0')
       }
     } else if (formData.type === IngredientType.SUPPLEMENT) {
-      if (formData.procurementEnabled) {
+      if (formData.supplementRetailEnabled) {
+        if (!formData.physicalForm) {
+          throw new Error('开启补剂商城上架必须选择物理形态')
+        }
+        if (formData.physicalForm === 'LIQUID') {
+          throw new Error('液体形态暂不支持补剂商城分装上架')
+        }
+        if (!formData.shelfLifeMonths || Number(formData.shelfLifeMonths) <= 0) {
+          throw new Error('开启补剂商城上架必须填写原厂保质期（月）')
+        }
+        if (!formData.storageCondition?.trim()) {
+          throw new Error('开启补剂商城上架必须填写储存条件')
+        }
+      }
+      if (formData.procurementEnabled || formData.supplementRetailEnabled) {
         if (!getSingleLayerPurchaseUnit()) {
           throw new Error('请填写采购单位')
         }
@@ -3703,6 +3739,9 @@ const handleSubmit = async () => {
           formData.currentPricePerPurchaseUnit < 0
         ) {
           throw new Error('请填写当前采购价')
+        }
+        if (formData.supplementRetailEnabled && Number(formData.currentPricePerPurchaseUnit) <= 0) {
+          throw new Error('开启补剂商城上架时，当前采购价必须大于 0')
         }
       }
     } else if (formData.type === IngredientType.PACKAGING) {

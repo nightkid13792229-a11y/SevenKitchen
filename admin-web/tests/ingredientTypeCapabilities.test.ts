@@ -129,8 +129,16 @@ test('supplement purchase link only shows when diy is enabled', () => {
   assert.equal(shouldShowSupplementPurchaseLinkField({ type: 'FOOD', diyEnabled: true }), false)
 })
 
-test('supplement procurement fields only show when procurement is enabled', () => {
+test('supplement procurement fields show when procurement or retail is enabled', () => {
   assert.equal(shouldShowSupplementPurchaseFields({ type: 'SUPPLEMENT', procurementEnabled: true }), true)
   assert.equal(shouldShowSupplementPurchaseFields({ type: 'SUPPLEMENT', procurementEnabled: false }), false)
+  assert.equal(
+    shouldShowSupplementPurchaseFields({
+      type: 'SUPPLEMENT',
+      procurementEnabled: false,
+      supplementRetailEnabled: true,
+    }),
+    true
+  )
   assert.equal(shouldShowSupplementPurchaseFields({ type: 'PACKAGING', procurementEnabled: true }), false)
 })

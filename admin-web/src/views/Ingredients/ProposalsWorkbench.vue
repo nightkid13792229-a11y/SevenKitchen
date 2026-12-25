@@ -216,7 +216,7 @@ import {
   type IngredientProposalRecord,
 } from '@/api/ingredientProposals'
 import { useUserStore } from '@/store/user'
-import { getApiErrorMessage, isUserCancel } from '@/utils/apiError'
+import { toastApiError, isUserCancel } from '@/utils/apiError'
 import ProposalCreateDialog from './components/ProposalCreateDialog.vue'
 import ProposalDetailPane from './components/ProposalDetailPane.vue'
 import {
@@ -307,8 +307,13 @@ function toggleSelectPending(id: string, checked: boolean) {
   selectedPendingIds.value = [...next]
 }
 
+let listRequestSeq = 0
+let detailRequestSeq = 0
+let suppressNextQueryWatch = false
+
 async function loadList(nextPage = page.value, preferredId?: string) {
   page.value = nextPage
+  const reqSeq = ++listRequestSeq
   listLoading.value = true
   try {
     const res = await ingredientProposalApi.list({
@@ -322,9 +327,17 @@ async function loadList(nextPage = page.value, preferredId?: string) {
       page: page.value,
       pageSize: pageSize.value,
     })
+    if (reqSeq !== listRequestSeq) return
+
     items.value = res.items || []
     total.value = res.total || 0
     pendingCount.value = res.pendingCount || 0
+
+    // 当前页被清空但总数仍 > 0 时回退一页
+    if (items.value.length === 0 && total.value > 0 && page.value > 1) {
+      await loadList(page.value - 1, preferredId)
+      return
+    }
 
     // 清理已不在当前页的勾选项
     const pendingSet = new Set(
@@ -344,22 +357,31 @@ async function loadList(nextPage = page.value, preferredId?: string) {
       selectedDetail.value = null
     }
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '加载提案队列失败'))
+    if (reqSeq !== listRequestSeq) return
+    toastApiError(error, '加载提案队列失败', (msg) => ElMessage.error(msg))
   } finally {
-    listLoading.value = false
+    if (reqSeq === listRequestSeq) {
+      listLoading.value = false
+    }
   }
 }
 
 async function selectProposal(id: string) {
   if (!id) return
+  const reqSeq = ++detailRequestSeq
   selectedId.value = id
   detailLoading.value = true
   try {
-    selectedDetail.value = await ingredientProposalApi.getById(id)
+    const detail = await ingredientProposalApi.getById(id)
+    if (reqSeq !== detailRequestSeq || selectedId.value !== id) return
+    selectedDetail.value = detail
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '加载提案详情失败'))
+    if (reqSeq !== detailRequestSeq) return
+    toastApiError(error, '加载提案详情失败', (msg) => ElMessage.error(msg))
   } finally {
-    detailLoading.value = false
+    if (reqSeq === detailRequestSeq) {
+      detailLoading.value = false
+    }
   }
 }
 
@@ -379,13 +401,13 @@ async function handleApprove(options: ApproveProposalOptions) {
     const res = await ingredientProposalApi.approve(currentId, options)
     notifyBadgeRefresh()
     ElMessage.success(
-      res.verification?.ok
+      res.resultSummary?.verification?.ok
         ? '已审核通过并落库，全链路回查通过'
         : '已审核通过并落库，部分回查项有提醒',
     )
     await loadList(page.value, nextPending?.id)
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '审核通过失败'))
+    toastApiError(error, '审核通过失败', (msg) => ElMessage.error(msg))
     await selectProposal(currentId)
   } finally {
     actionBusy.value = false
@@ -424,7 +446,7 @@ async function handleBatchApprove() {
     }
     await loadList(1)
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '批量审核失败'))
+    toastApiError(error, '批量审核失败', (msg) => ElMessage.error(msg))
   } finally {
     batchApproving.value = false
   }
@@ -454,7 +476,7 @@ async function handleReject() {
     ElMessage.success('已退回修改')
     await loadList(page.value)
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '退回失败'))
+    toastApiError(error, '退回失败', (msg) => ElMessage.error(msg))
   } finally {
     actionBusy.value = false
   }
@@ -469,7 +491,7 @@ async function handleSubmit() {
     ElMessage.success('已提交进入待审核')
     await loadList(page.value, selectedDetail.value.id)
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '提交失败'))
+    toastApiError(error, '提交失败', (msg) => ElMessage.error(msg))
   } finally {
     actionBusy.value = false
   }
@@ -495,7 +517,7 @@ async function handleDiscard() {
     ElMessage.success('提案已作废')
     await loadList(page.value)
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '作废失败'))
+    toastApiError(error, '作废失败', (msg) => ElMessage.error(msg))
   } finally {
     actionBusy.value = false
   }
@@ -505,25 +527,34 @@ async function handleReverify() {
   if (!selectedDetail.value) return
   reverifying.value = true
   try {
-    await ingredientProposalApi.reverify(selectedDetail.value.id)
+    const updated = await ingredientProposalApi.reverify(selectedDetail.value.id)
+    if (selectedDetail.value && selectedDetail.value.id === updated.id) {
+      selectedDetail.value = {
+        ...selectedDetail.value,
+        resultSummary: updated.resultSummary,
+        updatedAt: updated.updatedAt,
+      }
+    }
     ElMessage.success('已完成重新回查')
-    await selectProposal(selectedDetail.value.id)
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '重新回查失败'))
+    toastApiError(error, '重新回查失败', (msg) => ElMessage.error(msg))
   } finally {
     reverifying.value = false
   }
 }
 
-async function handleRefreshPreview() {
+async function handleRefreshPreview(options?: ApproveProposalOptions) {
   if (!selectedDetail.value) return
+  const targetId = selectedDetail.value.id
   refreshingPreview.value = true
   try {
-    const preview = await ingredientProposalApi.preview(selectedDetail.value.id)
-    selectedDetail.value = { ...selectedDetail.value, preview }
+    const preview = await ingredientProposalApi.preview(targetId, options)
+    if (selectedDetail.value?.id === targetId) {
+      selectedDetail.value = { ...selectedDetail.value, preview }
+    }
     ElMessage.success('体检已刷新')
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '刷新体检失败'))
+    toastApiError(error, '刷新体检失败', (msg) => ElMessage.error(msg))
   } finally {
     refreshingPreview.value = false
   }
@@ -531,7 +562,6 @@ async function handleRefreshPreview() {
 
 async function handleSavedEdit() {
   if (!selectedDetail.value) return
-  await selectProposal(selectedDetail.value.id)
   await loadList(page.value, selectedDetail.value.id)
 }
 
@@ -551,6 +581,12 @@ async function handleProposalCreated(record: IngredientProposalRecord) {
 
 function clearTargetIngredientFilter() {
   filters.targetIngredientId = ''
+  if (route.query.targetIngredientId !== undefined) {
+    const nextQuery = { ...route.query }
+    delete nextQuery.targetIngredientId
+    suppressNextQueryWatch = true
+    void router.replace({ path: route.path, query: nextQuery })
+  }
   void loadList(1)
 }
 
@@ -559,17 +595,23 @@ function goBackToIngredients() {
 }
 
 function applyRouteQuery() {
-  if (typeof route.query.status === 'string') {
-    filters.status = route.query.status
-  }
-  if (typeof route.query.batchKey === 'string') {
-    filters.batchKey = route.query.batchKey
-  }
-  if (typeof route.query.targetIngredientId === 'string') {
-    filters.targetIngredientId = route.query.targetIngredientId
-  }
+  filters.status =
+    typeof route.query.status === 'string' ? route.query.status : 'PENDING_REVIEW'
+  filters.batchKey =
+    typeof route.query.batchKey === 'string' ? route.query.batchKey : ''
+  filters.targetIngredientId =
+    typeof route.query.targetIngredientId === 'string'
+      ? route.query.targetIngredientId
+      : ''
 
   const preferredId = typeof route.query.id === 'string' ? route.query.id : undefined
+
+  const hasDialogParam = Boolean(
+    route.query.fixIngredientId ||
+      route.query.copyFrom ||
+      route.query.create === '1' ||
+      route.query.issueCodes,
+  )
 
   if (typeof route.query.fixIngredientId === 'string' && route.query.fixIngredientId) {
     dialogCopyFromId.value = null
@@ -588,12 +630,26 @@ function applyRouteQuery() {
     openCreateProposalDialog()
   }
 
+  if (hasDialogParam) {
+    const cleanedQuery = { ...route.query }
+    delete cleanedQuery.create
+    delete cleanedQuery.copyFrom
+    delete cleanedQuery.fixIngredientId
+    delete cleanedQuery.issueCodes
+    suppressNextQueryWatch = true
+    void router.replace({ path: route.path, query: cleanedQuery })
+  }
+
   void loadList(1, preferredId)
 }
 
 watch(
   () => route.query,
   () => {
+    if (suppressNextQueryWatch) {
+      suppressNextQueryWatch = false
+      return
+    }
     applyRouteQuery()
   },
 )

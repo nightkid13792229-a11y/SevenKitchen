@@ -1,4 +1,4 @@
-import api from './index'
+import api, { type RequestConfig } from './index'
 import type { IngredientType } from '@/types/ingredient'
 
 export type IngredientProposalAction = 'CREATE' | 'UPDATE'
@@ -181,6 +181,13 @@ export interface ProposalVerificationReport {
   checks: ProposalVerificationCheck[]
 }
 
+export interface ProposalResultSummary {
+  ingredientId: string
+  nutritionAction: string | null
+  equivalenceAction: string | null
+  verification: ProposalVerificationReport
+}
+
 export interface ApproveProposalOptions {
   reviewNote?: string | null
   forcePriceChange?: boolean
@@ -245,7 +252,7 @@ export interface IngredientProposalRecord {
   baseUpdatedAt: string | null
   reviewNote: string | null
   resultIngredientId: string | null
-  resultSummary: ProposalVerificationReport | null
+  resultSummary: ProposalResultSummary | null
   createdBy: string
   submittedBy: string | null
   submittedAt: string | null
@@ -274,8 +281,11 @@ export interface BatchApproveProposalResponse {
 }
 
 export const ingredientProposalApi = {
-  list: (params?: ListIngredientProposalsQuery): Promise<IngredientProposalListResponse> =>
-    api.get('/admin/ingredient-proposals', { params }),
+  list: (
+    params?: ListIngredientProposalsQuery,
+    config?: RequestConfig,
+  ): Promise<IngredientProposalListResponse> =>
+    api.get('/admin/ingredient-proposals', { ...config, params }),
 
   getById: (id: string): Promise<IngredientProposalDetail> =>
     api.get(`/admin/ingredient-proposals/${id}`),
@@ -307,8 +317,7 @@ export const ingredientProposalApi = {
     options?: ApproveProposalOptions,
   ): Promise<{
     proposal: IngredientProposalRecord
-    resultIngredientId: string
-    verification: ProposalVerificationReport
+    resultSummary: ProposalResultSummary
   }> => api.post(`/admin/ingredient-proposals/${id}/approve`, options ?? {}),
 
   batchApprove: (ids: string[]): Promise<BatchApproveProposalResponse> =>
@@ -320,9 +329,7 @@ export const ingredientProposalApi = {
   discard: (id: string): Promise<IngredientProposalRecord> =>
     api.delete(`/admin/ingredient-proposals/${id}`),
 
-  reverify: (
-    id: string,
-  ): Promise<{ proposalId: string; verification: ProposalVerificationReport }> =>
+  reverify: (id: string): Promise<IngredientProposalRecord> =>
     api.post(`/admin/ingredient-proposals/${id}/reverify`),
 }
 

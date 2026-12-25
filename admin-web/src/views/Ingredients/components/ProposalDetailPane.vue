@@ -124,6 +124,24 @@
             <el-form-item label="储存条件">
               <el-input v-model="editScalar.storageCondition" maxlength="200" />
             </el-form-item>
+            <el-row :gutter="12">
+              <el-col :span="12">
+                <el-form-item label="每份单位数">
+                  <el-input-number
+                    v-model="editEvidence.servingUnitsPerDose"
+                    :min="0.01"
+                    :precision="2"
+                    placeholder="如：1（写入标签证据必填）"
+                    style="width: 100%"
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="证据来源链接">
+                  <el-input v-model="editEvidence.productUrl" maxlength="500" placeholder="可选" />
+                </el-form-item>
+              </el-col>
+            </el-row>
           </template>
           <el-form-item v-if="detail.ingredientType !== 'PACKAGING'" label="合规标签名称">
             <el-select
@@ -181,7 +199,11 @@
               <el-tag v-if="detail.preview.safeForBatchApprove" type="success" size="small">
                 可安全批量通过
               </el-tag>
-              <el-button size="small" :loading="refreshingPreview" @click="emit('refresh-preview')">
+              <el-button
+                size="small"
+                :loading="refreshingPreview"
+                @click="handleRefreshPreviewClick"
+              >
                 刷新体检
               </el-button>
             </div>
@@ -404,6 +426,30 @@
               <span class="evidence-image-label">{{ img.label }}</span>
             </div>
           </div>
+
+          <div v-if="nonImageAttachments.length" class="evidence-row">
+            <span class="evidence-label">其他附件：</span>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px">
+              <template v-for="att in nonImageAttachments" :key="att.url">
+                <a
+                  v-if="isSafeHttpUrl(att.url)"
+                  :href="att.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="evidence-link"
+                >
+                  {{ att.label || att.url }}
+                </a>
+                <span v-else>{{ att.label || att.url }}</span>
+              </template>
+            </div>
+          </div>
+
+          <el-collapse v-if="detail.evidence?.labelText" style="margin-top: 6px">
+            <el-collapse-item title="查看营养标签原文（labelText）" name="labelText">
+              <pre class="diff-pre" style="background: #f5f7fa; color: #303133">{{ detail.evidence.labelText }}</pre>
+            </el-collapse-item>
+          </el-collapse>
         </div>
       </el-card>
 
@@ -414,11 +460,11 @@
             <span>落库后全链路回查报告</span>
             <div class="card-header-actions">
               <el-tag
-                v-if="detail.resultSummary"
-                :type="detail.resultSummary.ok ? 'success' : 'warning'"
+                v-if="verificationReport"
+                :type="verificationReport.ok ? 'success' : 'warning'"
                 size="small"
               >
-                {{ detail.resultSummary.ok ? '全部通过' : '存在提醒项' }}
+                {{ verificationReport.ok ? '全部通过' : '存在提醒项' }}
               </el-tag>
               <el-button size="small" :loading="reverifying" @click="emit('reverify')">
                 重新回查
@@ -427,11 +473,17 @@
           </div>
         </template>
 
-        <template v-if="detail.resultSummary">
-          <div class="muted-text" style="margin-bottom: 8px">
-            最近回查时间：{{ formatProposalDateTime(detail.resultSummary.checkedAt) }}
+        <template v-if="verificationReport">
+          <div class="muted-text" style="margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 14px">
+            <span>最近回查时间：{{ formatProposalDateTime(verificationReport.checkedAt) }}</span>
+            <span v-if="detail.resultSummary?.nutritionAction">
+              营养同步：{{ detail.resultSummary.nutritionAction }}
+            </span>
+            <span v-if="detail.resultSummary?.equivalenceAction">
+              等价组联动：{{ detail.resultSummary.equivalenceAction }}
+            </span>
           </div>
-          <el-table :data="detail.resultSummary.checks || []" border size="small">
+          <el-table :data="verificationReport.checks || []" border size="small">
             <el-table-column prop="label" label="检查项" width="180" />
             <el-table-column label="结果" width="90" align="center">
               <template #default="{ row }">
@@ -477,14 +529,23 @@
             微调提案
           </el-button>
 
-          <el-button
+          <el-tooltip
             v-if="detail.status === 'DRAFT' || detail.status === 'REJECTED'"
-            type="primary"
-            :loading="actionBusy"
-            @click="emit('submit')"
+            :disabled="submitAllowed"
+            content="仅创建人或管理员可提交"
+            placement="top"
           >
-            提交待审核
-          </el-button>
+            <span>
+              <el-button
+                type="primary"
+                :disabled="!submitAllowed"
+                :loading="actionBusy"
+                @click="emit('submit')"
+              >
+                提交待审核
+              </el-button>
+            </span>
+          </el-tooltip>
 
           <template v-if="detail.status === 'PENDING_REVIEW'">
             <el-tooltip :disabled="isAdmin" content="需管理员审批" placement="top">
@@ -501,11 +562,15 @@
               </span>
             </el-tooltip>
 
-            <el-tooltip :disabled="isAdmin" content="需管理员审批" placement="top">
+            <el-tooltip
+              :disabled="isAdmin && unresolvedBlockers.length === 0"
+              :content="approveDisabledReason"
+              placement="top"
+            >
               <span>
                 <el-button
                   type="primary"
-                  :disabled="!isAdmin"
+                  :disabled="!isAdmin || unresolvedBlockers.length > 0"
                   :loading="actionBusy"
                   @click="handleApproveClick"
                 >
@@ -531,7 +596,7 @@ import {
   type IngredientProposalPayload,
 } from '@/api/ingredientProposals'
 import { PHYSICAL_FORM_LABELS } from '@/api/supplementShop'
-import { getApiErrorMessage } from '@/utils/apiError'
+import { toastApiError } from '@/utils/apiError'
 import {
   DIFF_KIND_LABELS,
   PROPOSAL_ACTION_LABELS,
@@ -542,8 +607,10 @@ import {
   PROPOSAL_TYPE_TAG_TYPES,
   canDiscardProposal,
   canInlineEditProposal,
+  canSubmitProposal,
   formatDiffValue,
   formatProposalDateTime,
+  getUnresolvedBlockers,
   isAdminRole,
   isLongDiffValue,
   isSafeHttpUrl,
@@ -568,7 +635,7 @@ const emit = defineEmits<{
   (e: 'submit'): void
   (e: 'discard'): void
   (e: 'reverify'): void
-  (e: 'refresh-preview'): void
+  (e: 'refresh-preview', options: ApproveProposalOptions): void
   (e: 'saved-edit'): void
 }>()
 
@@ -580,12 +647,30 @@ const editPayloadJson = ref('{}')
 const editEvidence = reactive({
   frontImageUrl: '',
   labelImageUrl: '',
+  servingUnitsPerDose: undefined as number | undefined,
+  productUrl: '',
+})
+const origEvidence = reactive({
+  frontImageUrl: '',
+  labelImageUrl: '',
+  servingUnitsPerDose: undefined as number | undefined,
+  productUrl: '',
 })
 const editForm = reactive({
   title: '',
   rationale: '',
 })
 const editScalar = reactive({
+  name: '',
+  brand: '',
+  productModel: '',
+  safetyStock: undefined as number | undefined,
+  physicalForm: '',
+  shelfLifeMonths: undefined as number | undefined,
+  storageCondition: '',
+  labelNames: [] as string[],
+})
+const origScalar = reactive({
   name: '',
   brand: '',
   productModel: '',
@@ -618,6 +703,9 @@ const isAdmin = computed(() => isAdminRole(props.userRole))
 const inlineEditAllowed = computed(() =>
   canInlineEditProposal(props.detail, props.userRole, props.currentUserId),
 )
+const submitAllowed = computed(() =>
+  canSubmitProposal(props.detail, props.userRole, props.currentUserId),
+)
 const discardAllowed = computed(() =>
   canDiscardProposal(props.detail, props.userRole, props.currentUserId),
 )
@@ -629,6 +717,19 @@ const canShowDiscard = computed(
 )
 const showForcePriceOption = computed(() => needsPriceForceOption(props.detail?.preview))
 const showConfirmForceOption = computed(() => needsConfirmForceOption(props.detail?.preview))
+const unresolvedBlockers = computed(() =>
+  getUnresolvedBlockers(props.detail?.preview, approveOptions),
+)
+const approveDisabledReason = computed(() => {
+  if (!isAdmin.value) return '需管理员审批'
+  if (unresolvedBlockers.value.length > 0) {
+    return `仍有 ${unresolvedBlockers.value.length} 项未解决阻断，请先微调或勾选确认项`
+  }
+  return ''
+})
+const verificationReport = computed(
+  () => props.detail?.resultSummary?.verification ?? null,
+)
 
 const linkedIngredientId = computed(
   () => props.detail?.resultIngredientId || props.detail?.targetIngredientId || null,
@@ -648,29 +749,54 @@ const evidenceImages = computed(() => {
   return list
 })
 
+const nonImageAttachments = computed(() => {
+  const ev = props.detail?.evidence
+  if (!ev?.attachments?.length) return []
+  return ev.attachments.filter(
+    (att) => att?.url && !/\.(png|jpe?g|webp|gif)(\?|$)/i.test(att.url),
+  )
+})
+
 function startEdit() {
   if (!props.detail) return
   const payload = (props.detail.payload || {}) as IngredientProposalPayload
   editForm.title = props.detail.title || ''
   editForm.rationale = props.detail.rationale || ''
-  editScalar.name = payload.name ?? ''
-  editScalar.brand = payload.brand ?? ''
-  editScalar.productModel = payload.productModel ?? ''
-  editScalar.safetyStock =
-    payload.safetyStock !== null && payload.safetyStock !== undefined
-      ? Number(payload.safetyStock)
-      : undefined
-  editScalar.physicalForm = payload.physicalForm ?? ''
-  editScalar.shelfLifeMonths =
-    payload.shelfLifeMonths !== null && payload.shelfLifeMonths !== undefined
-      ? Number(payload.shelfLifeMonths)
-      : undefined
-  editScalar.storageCondition = payload.storageCondition ?? ''
-  editScalar.labelNames = Array.isArray(payload.properties?.label_names)
-    ? [...payload.properties.label_names]
-    : []
-  editEvidence.frontImageUrl = props.detail.evidence?.frontImageUrl ?? ''
-  editEvidence.labelImageUrl = props.detail.evidence?.labelImageUrl ?? ''
+
+  const scalarInit = {
+    name: payload.name ?? '',
+    brand: payload.brand ?? '',
+    productModel: payload.productModel ?? '',
+    safetyStock:
+      payload.safetyStock !== null && payload.safetyStock !== undefined
+        ? Number(payload.safetyStock)
+        : undefined,
+    physicalForm: payload.physicalForm ?? '',
+    shelfLifeMonths:
+      payload.shelfLifeMonths !== null && payload.shelfLifeMonths !== undefined
+        ? Number(payload.shelfLifeMonths)
+        : undefined,
+    storageCondition: payload.storageCondition ?? '',
+    labelNames: Array.isArray(payload.properties?.label_names)
+      ? [...payload.properties.label_names]
+      : [],
+  }
+  Object.assign(editScalar, scalarInit, { labelNames: [...scalarInit.labelNames] })
+  Object.assign(origScalar, scalarInit, { labelNames: [...scalarInit.labelNames] })
+
+  const evInit = {
+    frontImageUrl: props.detail.evidence?.frontImageUrl ?? '',
+    labelImageUrl: props.detail.evidence?.labelImageUrl ?? '',
+    servingUnitsPerDose:
+      props.detail.evidence?.servingUnitsPerDose !== null &&
+      props.detail.evidence?.servingUnitsPerDose !== undefined
+        ? Number(props.detail.evidence.servingUnitsPerDose)
+        : undefined,
+    productUrl: props.detail.evidence?.productUrl ?? '',
+  }
+  Object.assign(editEvidence, evInit)
+  Object.assign(origEvidence, evInit)
+
   editPayloadJson.value = JSON.stringify(payload, null, 2)
   editing.value = true
 }
@@ -692,7 +818,7 @@ async function handleInlineImageUpload(
     editEvidence[field] = res.url
     ElMessage.success('图片已上传，点击「保存微调」后生效')
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '图片上传失败'))
+    toastApiError(error, '图片上传失败', (msg) => ElMessage.error(msg))
   } finally {
     uploadingImage.value = false
     input.value = ''
@@ -712,45 +838,34 @@ async function saveEdit() {
     return
   }
 
-  const orig = (props.detail.payload || {}) as IngredientProposalPayload
   const merged: IngredientProposalPayload = { ...parsedPayload }
 
-  if (editScalar.name.trim() && editScalar.name.trim() !== (orig.name ?? '')) {
-    merged.name = editScalar.name.trim()
+  if (editScalar.name.trim() !== origScalar.name.trim()) {
+    merged.name = editScalar.name.trim() || undefined
   }
-  if ((editScalar.brand.trim() || null) !== (orig.brand ?? null) && editScalar.brand !== '') {
-    merged.brand = editScalar.brand.trim()
+  if (editScalar.brand.trim() !== origScalar.brand.trim()) {
+    merged.brand = editScalar.brand.trim() || null
   }
-  if (
-    (editScalar.productModel.trim() || null) !== (orig.productModel ?? null) &&
-    editScalar.productModel !== ''
-  ) {
-    merged.productModel = editScalar.productModel.trim()
+  if (editScalar.productModel.trim() !== origScalar.productModel.trim()) {
+    merged.productModel = editScalar.productModel.trim() || null
   }
-  if (editScalar.safetyStock !== undefined && editScalar.safetyStock !== orig.safetyStock) {
-    merged.safetyStock = editScalar.safetyStock
+  if ((editScalar.safetyStock ?? null) !== (origScalar.safetyStock ?? null)) {
+    merged.safetyStock = editScalar.safetyStock ?? null
   }
   if (props.detail.ingredientType === 'SUPPLEMENT') {
-    if (editScalar.physicalForm && editScalar.physicalForm !== (orig.physicalForm ?? '')) {
-      merged.physicalForm = editScalar.physicalForm
+    if (editScalar.physicalForm !== origScalar.physicalForm) {
+      merged.physicalForm = editScalar.physicalForm || null
     }
-    if (
-      editScalar.shelfLifeMonths !== undefined &&
-      editScalar.shelfLifeMonths !== orig.shelfLifeMonths
-    ) {
-      merged.shelfLifeMonths = editScalar.shelfLifeMonths
+    if ((editScalar.shelfLifeMonths ?? null) !== (origScalar.shelfLifeMonths ?? null)) {
+      merged.shelfLifeMonths = editScalar.shelfLifeMonths ?? null
     }
-    if (
-      editScalar.storageCondition.trim() &&
-      editScalar.storageCondition.trim() !== (orig.storageCondition ?? '')
-    ) {
-      merged.storageCondition = editScalar.storageCondition.trim()
+    if (editScalar.storageCondition.trim() !== origScalar.storageCondition.trim()) {
+      merged.storageCondition = editScalar.storageCondition.trim() || null
     }
   }
   if (
     props.detail.ingredientType !== 'PACKAGING' &&
-    JSON.stringify(editScalar.labelNames) !== JSON.stringify(orig.properties?.label_names ?? []) &&
-    editScalar.labelNames.length > 0
+    JSON.stringify(editScalar.labelNames) !== JSON.stringify(origScalar.labelNames)
   ) {
     merged.properties = {
       ...(merged.properties || {}),
@@ -758,10 +873,20 @@ async function saveEdit() {
     }
   }
 
-  const nextEvidence = {
+  const nextEvidence: Record<string, any> = {
     ...(props.detail.evidence || {}),
-    ...(editEvidence.frontImageUrl ? { frontImageUrl: editEvidence.frontImageUrl } : {}),
-    ...(editEvidence.labelImageUrl ? { labelImageUrl: editEvidence.labelImageUrl } : {}),
+  }
+  if (editEvidence.frontImageUrl !== origEvidence.frontImageUrl) {
+    nextEvidence.frontImageUrl = editEvidence.frontImageUrl || null
+  }
+  if (editEvidence.labelImageUrl !== origEvidence.labelImageUrl) {
+    nextEvidence.labelImageUrl = editEvidence.labelImageUrl || null
+  }
+  if ((editEvidence.servingUnitsPerDose ?? null) !== (origEvidence.servingUnitsPerDose ?? null)) {
+    nextEvidence.servingUnitsPerDose = editEvidence.servingUnitsPerDose ?? null
+  }
+  if (editEvidence.productUrl.trim() !== origEvidence.productUrl.trim()) {
+    nextEvidence.productUrl = editEvidence.productUrl.trim() || null
   }
 
   savingEdit.value = true
@@ -776,24 +901,36 @@ async function saveEdit() {
     ElMessage.success('微调已保存')
     editing.value = false
     emit('saved-edit')
-  } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '保存微调失败'))
+  } catch (error: any) {
+    toastApiError(error, '保存微调失败', (msg) => ElMessage.error(msg))
+    if (error?.response?.status === 409) {
+      editing.value = false
+      emit('saved-edit')
+    }
   } finally {
     savingEdit.value = false
   }
 }
 
-function handleApproveClick() {
-  emit('approve', {
+function buildCurrentApproveOptions(): ApproveProposalOptions {
+  return {
     forcePriceChange: approveOptions.forcePriceChange || undefined,
     confirmForce: approveOptions.confirmForce || undefined,
     reapproveGroup: approveOptions.reapproveGroup || undefined,
     overrideConflict: approveOptions.overrideConflict || undefined,
-  })
+  }
+}
+
+function handleRefreshPreviewClick() {
+  emit('refresh-preview', buildCurrentApproveOptions())
+}
+
+function handleApproveClick() {
+  emit('approve', buildCurrentApproveOptions())
 }
 
 function goToIngredients(ingredientId: string) {
-  void router.push({ path: '/ingredients', query: { keyword: ingredientId } })
+  void router.push({ path: '/ingredients', query: { ingredientId } })
 }
 </script>
 

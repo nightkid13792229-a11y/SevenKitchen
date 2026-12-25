@@ -117,6 +117,10 @@ export function shouldShowSupplementPurchaseLinkField(params: {
 export function shouldShowSupplementPurchaseFields(params: {
   type: IngredientTypeCapabilityKey
   procurementEnabled: boolean
+  supplementRetailEnabled?: boolean
 }): boolean {
-  return params.type === 'SUPPLEMENT' && params.procurementEnabled
+  return (
+    params.type === 'SUPPLEMENT' &&
+    (params.procurementEnabled || Boolean(params.supplementRetailEnabled))
+  )
 }

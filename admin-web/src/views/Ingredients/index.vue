@@ -100,6 +100,14 @@
 
       <el-button @click="resetFilters">重置</el-button>
       <el-button @click="loadData" :icon="Refresh">刷新</el-button>
+      <el-tag
+        v-if="filterIngredientId"
+        closable
+        type="primary"
+        @close="clearIngredientIdFilter"
+      >
+        当前仅显示关联原料
+      </el-tag>
     </div>
 
     <!-- Statistics Panel -->
@@ -448,18 +456,35 @@
         />
       </div>
     </el-card>
+      </el-tab-pane>
 
-    <!-- Ingredient Form Dialog -->
+      <el-tab-pane label="健康巡检" name="health-audit" lazy>
+        <IngredientHealthAuditPanel
+          ref="healthAuditPanelRef"
+          @edit-ingredient="handleEditById"
+        />
+      </el-tab-pane>
+
+      <el-tab-pane label="标签体系" name="tags" lazy>
+        <IngredientTagsPanel />
+      </el-tab-pane>
+
+      <el-tab-pane label="营养源入库" name="nutrition-sources" lazy>
+        <NutritionSourcesPanel />
+      </el-tab-pane>
+    </el-tabs>
+
+    <!-- 弹窗放在 el-tabs 外并 append-to-body，避免从健康巡检页点「快捷编辑」时弹窗被隐藏页签吞掉 -->
     <el-dialog
       v-model="dialogVisible"
       :title="dialogTitle"
       width="800px"
+      append-to-body
       :close-on-click-modal="false"
       @close="handleDialogClose"
     >
       <IngredientFormComponent
         :ingredient="currentIngredient"
-        :copy-source-name="copySourceName || undefined"
         @submit="handleSubmit"
         @cancel="handleDialogClose"
       />
@@ -476,6 +501,7 @@
       v-model="usageDialogVisible"
       title="原料使用情况"
       width="700px"
+      append-to-body
     >
       <div v-loading="loadingUsage">
         <div class="usage-header">
@@ -544,20 +570,6 @@
       :from-ingredient="batchReplaceIngredient"
       @success="handleBatchReplaceSuccess"
     />
-      </el-tab-pane>
-
-      <el-tab-pane label="健康巡检" name="health-audit" lazy>
-        <IngredientHealthAuditPanel @edit-ingredient="handleEditById" />
-      </el-tab-pane>
-
-      <el-tab-pane label="标签体系" name="tags" lazy>
-        <IngredientTagsPanel />
-      </el-tab-pane>
-
-      <el-tab-pane label="营养源入库" name="nutrition-sources" lazy>
-        <NutritionSourcesPanel />
-      </el-tab-pane>
-    </el-tabs>
   </div>
 </template>
 
@@ -615,9 +627,10 @@ const filterMissingProcurementSku = ref(false)
 const filterMissingSafetyStock = ref(false)
 const filterStrategies = ref<string[]>([])
 const dateRange = ref<[Date, Date] | null>(null)
+const healthAuditPanelRef = ref<{ refresh: () => void } | null>(null)
+const filterIngredientId = ref('')
 const dialogVisible = ref(false)
 const currentIngredient = ref<Ingredient | IngredientForm | undefined>(undefined)
-const copySourceName = ref('')
 const tableRef = ref<InstanceType<typeof ElTable>>()
 const selectedIngredients = ref<Ingredient[]>([])
 const usageDialogVisible = ref(false)
@@ -634,12 +647,9 @@ const pageSize = ref(20)
 const pageSizes = [20, 50, 100]
 
 // Computed
-const dialogTitle = computed(() => {
-  if (copySourceName.value) {
-    return '复制新增标准原料'
-  }
-  return currentIngredient.value?.id ? '编辑标准原料' : '新增标准原料'
-})
+const dialogTitle = computed(() =>
+  currentIngredient.value?.id ? '编辑标准原料' : '新增标准原料',
+)
 
 const normalizeCenterTab = (value: unknown): IngredientCenterTab => {
   if (value === 'agent' || value === 'nutrition') {
@@ -652,12 +662,32 @@ const normalizeCenterTab = (value: unknown): IngredientCenterTab => {
 }
 
 watch(
-  () => route.query.tab,
-  (tab) => {
-    activeCenterTab.value = normalizeCenterTab(tab)
+  () => route.query,
+  (query) => {
+    if (query.ingredientId && typeof query.ingredientId === 'string') {
+      filterIngredientId.value = query.ingredientId
+      activeCenterTab.value = 'standard'
+      currentPage.value = 1
+      return
+    }
+    filterIngredientId.value = ''
+    if (typeof query.keyword === 'string') {
+      searchText.value = query.keyword
+      currentPage.value = 1
+    }
+    activeCenterTab.value = normalizeCenterTab(query.tab)
   },
   { immediate: true }
 )
+
+const clearIngredientIdFilter = () => {
+  filterIngredientId.value = ''
+  if (route.query.ingredientId !== undefined) {
+    const nextQuery = { ...route.query }
+    delete nextQuery.ingredientId
+    void router.replace({ path: '/ingredients', query: nextQuery })
+  }
+}
 
 const handleCenterTabChange = async (tab: string | number) => {
   const nextTab = normalizeCenterTab(String(tab))
@@ -716,6 +746,7 @@ const filteredCount = computed(() => filteredData.value.length)
 // 是否有激活的筛选条件
 const hasActiveFilters = computed(() => {
   return !!(
+    filterIngredientId.value ||
     searchText.value ||
     (filterTypes.value && filterTypes.value.length > 0) ||
     (filterStrategies.value && filterStrategies.value.length > 0) ||
@@ -735,10 +766,18 @@ const paginatedData = computed(() => {
 const filteredData = computed(() => {
   let result = ingredients.value
 
-  // 文本搜索（标准原料名称）
+  if (filterIngredientId.value) {
+    result = result.filter(item => item.id === filterIngredientId.value)
+  }
+
+  // 文本搜索（标准原料名称或编号）
   if (searchText.value) {
     const search = searchText.value.toLowerCase()
-    result = result.filter(item => item.name.toLowerCase().includes(search))
+    result = result.filter(
+      item =>
+        item.name.toLowerCase().includes(search) ||
+        item.id.toLowerCase() === search,
+    )
   }
 
   // 类型筛选（多选）
@@ -795,7 +834,10 @@ async function loadSupplementAttention() {
 
 async function loadPendingProposalTotal() {
   try {
-    const res = await ingredientProposalApi.list({ status: 'PENDING_REVIEW', pageSize: 1 })
+    const res = await ingredientProposalApi.list(
+      { status: 'PENDING_REVIEW', pageSize: 1 },
+      { silent: true },
+    )
     pendingProposalTotal.value = res.pendingCount ?? res.total ?? 0
   } catch {
     pendingProposalTotal.value = 0
@@ -838,6 +880,7 @@ const handleSizeChange = (size: number) => {
 }
 
 const resetFilters = () => {
+  filterIngredientId.value = ''
   filterTypes.value = []
   filterStrategies.value = []
   filterMissingProcurementSku.value = false
@@ -845,6 +888,12 @@ const resetFilters = () => {
   searchText.value = ''
   dateRange.value = null
   currentPage.value = 1
+  if (route.query.ingredientId !== undefined || route.query.keyword !== undefined) {
+    const nextQuery = { ...route.query }
+    delete nextQuery.ingredientId
+    delete nextQuery.keyword
+    void router.replace({ path: '/ingredients', query: nextQuery })
+  }
 }
 
 const handleCreate = () => {
@@ -865,7 +914,6 @@ const goToIngredientProposals = (ingredientId: string) => {
 const handleEditById = async (ingredientId: string) => {
   try {
     loading.value = true
-    copySourceName.value = ''
     const fullIngredient = await ingredientApi.getDetail(ingredientId)
     dialogVisible.value = true
     await nextTick()
@@ -879,28 +927,11 @@ const handleEditById = async (ingredientId: string) => {
 
 const handleDialogClose = () => {
   dialogVisible.value = false
-  copySourceName.value = ''
-  currentIngredient.value = undefined  // 重置状态，避免污染
+  currentIngredient.value = undefined
 }
 
 const handleEdit = async (ingredient: Ingredient) => {
-  // Fetch full ingredient details including properties
-  try {
-    loading.value = true
-    copySourceName.value = ''
-    const fullIngredient = await ingredientApi.getDetail(ingredient.id)
-
-    // Open dialog first
-    dialogVisible.value = true
-
-    // Then set the ingredient data after dialog is mounted
-    await nextTick()
-    currentIngredient.value = fullIngredient
-  } catch (error: any) {
-    ElMessage.error(error.message || '获取原料详情失败')
-  } finally {
-    loading.value = false
-  }
+  await handleEditById(ingredient.id)
 }
 
 const handleEditNutrition = async (ingredient: Ingredient) => {
@@ -1060,40 +1091,23 @@ const handleExport = () => {
 }
 
 const handleSubmit = async (data: IngredientForm) => {
+  if (!data.id) {
+    void router.push({ name: 'IngredientProposals', query: { create: '1' } })
+    return
+  }
   try {
     loading.value = true
-    if (data.id) {
-      const updated = await updateIngredientWithGuards(data.id, data)
-      if (!updated) {
-        return
-      }
-      ElMessage.success('更新成功')
-      dialogVisible.value = false
-      copySourceName.value = ''
-      currentIngredient.value = undefined
-    } else {
-      const createdIngredient = await ingredientApi.create(data)
-      copySourceName.value = ''
-      if (
-        createdIngredient.type === IngredientType.FOOD ||
-        createdIngredient.type === IngredientType.SUPPLEMENT
-      ) {
-        currentIngredient.value = createdIngredient
-        await nextTick()
-        if (createdIngredient.type === IngredientType.FOOD) {
-          ElMessage.success('标准原料已创建，可继续补充生产/采购SKU')
-        } else {
-          ElMessage.success('标准原料已创建，可继续上传产品图片')
-        }
-      } else {
-        dialogVisible.value = false
-        currentIngredient.value = undefined
-        ElMessage.success('标准原料已创建')
-      }
+    const updated = await updateIngredientWithGuards(data.id, data)
+    if (!updated) {
+      return
     }
+    ElMessage.success('更新成功')
+    dialogVisible.value = false
+    currentIngredient.value = undefined
     await loadData()
+    healthAuditPanelRef.value?.refresh()
   } catch {
-    // 拦截器或 updateIngredientWithGuards 已提示具体原因
+    // updateIngredientWithGuards 已提示具体原因
   } finally {
     loading.value = false
   }

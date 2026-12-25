@@ -383,11 +383,14 @@ function goToPendingProposals(ingredientId: string) {
 
 async function loadPendingProposals() {
   try {
-    const res = await ingredientProposalApi.list({
-      status: 'PENDING_REVIEW',
-      ingredientType: 'SUPPLEMENT',
-      pageSize: 100,
-    });
+    const res = await ingredientProposalApi.list(
+      {
+        status: 'PENDING_REVIEW',
+        ingredientType: 'SUPPLEMENT',
+        pageSize: 100,
+      },
+      { silent: true },
+    );
     const counts: Record<string, number> = {};
     for (const item of res.items || []) {
       if (item.targetIngredientId) {

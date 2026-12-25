@@ -1,8 +1,10 @@
 import type {
+  ApproveProposalOptions,
   IngredientProposalAction,
   IngredientProposalRecord,
   IngredientProposalSource,
   IngredientProposalStatus,
+  ProposalCheckItem,
   ProposalDiffItem,
   ProposalPreviewResult,
 } from '@/api/ingredientProposals'
@@ -56,25 +58,64 @@ export const DIFF_KIND_LABELS: Record<ProposalDiffItem['kind'], string> = {
   NUTRITION: '营养档案',
 }
 
+export const READINESS_LEVEL_LABELS: Record<string, string> = {
+  READY_FULL: '完全就绪',
+  READY_BASIC: '基础就绪',
+  PARTIAL: '部分就绪',
+  NOT_READY: '未就绪',
+}
+
+export const READINESS_LEVEL_TAG_TYPES: Record<
+  string,
+  'success' | 'primary' | 'warning' | 'danger'
+> = {
+  READY_FULL: 'success',
+  READY_BASIC: 'primary',
+  PARTIAL: 'warning',
+  NOT_READY: 'danger',
+}
+
+/** 与后端 IngredientHealthAuditService 输出的问题码严格 1:1 对齐 */
 export const HEALTH_AUDIT_ISSUE_LABELS: Record<string, string> = {
-  COMPLIANCE_NAME_NOT_IN_CATALOG: '标签名未命中目录',
-  COMPLIANCE_MISSING: '缺少标签合规信息',
-  NUTRITION_SYNC_DRIFT: '主营养档案未同步',
-  NUTRITION_PROFILE_MISSING: '缺少营养档案',
-  FEDIAF_NOT_READY: 'FEDIAF 未就绪',
-  PREP_STATE_PAIR_INCOMPLETE: '生熟档案缺一',
+  // COMMON
   DUPLICATE_NAME: '疑似重名',
-  SUPPLEMENT_EVIDENCE_IMAGE_MISSING: '补剂缺标签证据图',
-  SUPPLEMENT_DIY_ASSET_INCOMPLETE: 'DIY 推荐资产不全',
-  ALLERGEN_SUSPECTED_MISSING: '疑似漏标过敏原',
+  UNIT_INVALID: '基准单位无效',
   SAFETY_STOCK_MISSING: '缺安全库存',
-  SUPPLEMENT_STORAGE_MISSING: '缺储存条件',
-  SUPPLEMENT_EQUIV_PROCUREMENT_OVER_LIMIT: '等价组在采超限',
+  COMPLIANCE_NAME_NOT_IN_CATALOG: '标签名未命中目录',
+  // NUTRITION
+  PRIMARY_NUTRITION_MISSING: '缺少主营养档案',
+  PRIMARY_NUTRITION_PENDING: '主营养档案待验证',
+  PRIMARY_NUTRITION_DEPRECATED: '主营养档案已废弃',
+  NUTRITION_SYNC_DRIFT: '主营养档案未同步',
   ENERGY_ATWATER_DEVIATION: '能量反算偏差大',
+  PREP_STATE_PAIR_INCOMPLETE: '生熟档案缺一',
+  FEDIAF_NOT_READY: 'FEDIAF 未就绪',
+  SUPPLEMENT_DEFAULT_TARGETS_MISSING: '补剂缺默认目标营养素',
+  // FOOD
   FOOD_SKU_MISSING: '缺有效采购商品',
-  SUPPLEMENT_RETAIL_BLOCKED: '补剂商城上架受阻',
-  UNIT_PRICE_MISSING: '缺有效单价',
+  FOOD_ZERO_COST: '食材成本为 0',
+  ALLERGEN_SUSPECTED_MISSING: '疑似漏标过敏原',
+  // SUPPLEMENT
+  SUPPLEMENT_NO_PRICE: '补剂进货价为 0',
+  SUPPLEMENT_FORM_MISSING: '补剂缺物理形态',
+  SUPPLEMENT_LIQUID_UNSUPPORTED: '液体不支持商城上架',
+  SUPPLEMENT_SHELF_LIFE_MISSING: '补剂缺原厂保质期',
+  SUPPLEMENT_STORAGE_MISSING: '补剂缺储存条件',
+  SUPPLEMENT_UNIT_INCONSISTENT: '补剂展示单位不一致',
+  SUPPLEMENT_UNIT_INCOMPATIBLE: '补剂单位与形态不匹配',
+  SUPPLEMENT_EQUIVALENCE_UNGROUPED: '补剂未归等价组',
+  SUPPLEMENT_EQUIVALENCE_GROUP_NOT_APPROVED: '等价组未审核通过',
+  SUPPLEMENT_EQUIVALENCE_GROUP_SINGLETON: '等价组仅 1 个成员',
+  SUPPLEMENT_EQUIVALENCE_NUTRIENT_MISSING: '缺等价组目标营养素含量',
+  SUPPLEMENT_EQUIVALENCE_UNIT_MISMATCH: '目标营养素单位与等价组不匹配',
+  SUPPLEMENT_EQUIV_PROCUREMENT_OVER_LIMIT: '等价组在采超限',
+  SUPPLEMENT_DIY_ASSET_INCOMPLETE: 'DIY 推荐资产不全',
+  SUPPLEMENT_EVIDENCE_IMAGE_MISSING: '补剂缺标签证据图',
+  // PACKAGING
   PACKAGING_WEIGHT_MISSING: '包材缺单重',
+  PACKAGING_CAPACITY_MISSING: '包材缺最大容量',
+  PACKAGING_ZERO_PRICE: '包材进货价为 0',
+  PACKAGING_UNMOUNTED: '包材未关联配置规则',
 }
 
 export function getHealthAuditIssueLabel(code: string): string {
@@ -133,6 +174,17 @@ export function canRejectProposal(role?: string | null, status?: string | null):
   return isAdminRole(role) && status === 'PENDING_REVIEW'
 }
 
+export function canSubmitProposal(
+  proposal: Pick<IngredientProposalRecord, 'status' | 'createdBy'> | null | undefined,
+  role?: string | null,
+  currentUserId?: string | null,
+): boolean {
+  if (!proposal) return false
+  if (proposal.status !== 'DRAFT' && proposal.status !== 'REJECTED') return false
+  if (isAdminRole(role)) return true
+  return Boolean(currentUserId && proposal.createdBy === currentUserId)
+}
+
 export function canDiscardProposal(
   proposal: Pick<IngredientProposalRecord, 'status' | 'createdBy'> | null | undefined,
   role?: string | null,
@@ -162,16 +214,25 @@ export function canInlineEditProposal(
 
 export function needsPriceForceOption(preview: ProposalPreviewResult | null | undefined): boolean {
   if (!preview) return false
-  return preview.blockers.some((item) => /PRICE/i.test(item.code))
+  return preview.blockers.some((item) => item.code === 'PRICE_JUMP_TOO_LARGE')
 }
 
 export function needsConfirmForceOption(preview: ProposalPreviewResult | null | undefined): boolean {
   if (!preview) return false
-  return [...preview.blockers, ...preview.impacts].some(
-    (item) =>
-      item.code === 'CONFIRM_FORCE_REQUIRED' ||
-      /DISABLE_RETAIL|DISABLE_PROCUREMENT|CONFIRM_FORCE/i.test(item.code),
-  )
+  return preview.blockers.some((item) => item.code === 'CONFIRM_FORCE_REQUIRED')
+}
+
+export function getUnresolvedBlockers(
+  preview: ProposalPreviewResult | null | undefined,
+  options: ApproveProposalOptions = {},
+): ProposalCheckItem[] {
+  if (!preview) return []
+  return preview.blockers.filter((item) => {
+    if (item.code === 'CONCURRENCY_CONFLICT' && options.overrideConflict) return false
+    if (item.code === 'PRICE_JUMP_TOO_LARGE' && options.forcePriceChange) return false
+    if (item.code === 'CONFIRM_FORCE_REQUIRED' && options.confirmForce) return false
+    return true
+  })
 }
 
 export function isSafeHttpUrl(url?: string | null): boolean {

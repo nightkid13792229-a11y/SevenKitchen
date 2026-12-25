@@ -192,7 +192,13 @@
 
       <el-table-column label="FEDIAF 就绪度" width="120" align="center">
         <template #default="{ row }">
-          <span v-if="row.readinessLevel">{{ row.readinessLevel }}</span>
+          <el-tag
+            v-if="row.readinessLevel"
+            size="small"
+            :type="READINESS_LEVEL_TAG_TYPES[row.readinessLevel] || 'info'"
+          >
+            {{ READINESS_LEVEL_LABELS[row.readinessLevel] || row.readinessLevel }}
+          </el-tag>
           <span v-else class="muted-text">—</span>
         </template>
       </el-table-column>
@@ -269,10 +275,12 @@ import {
   type HealthAuditItem,
   type HealthAuditSummary,
 } from '@/api/ingredientWorkbench'
-import { getApiErrorMessage } from '@/utils/apiError'
+import { toastApiError } from '@/utils/apiError'
 import {
   PROPOSAL_TYPE_LABELS,
   PROPOSAL_TYPE_TAG_TYPES,
+  READINESS_LEVEL_LABELS,
+  READINESS_LEVEL_TAG_TYPES,
   getHealthAuditIssueLabel,
 } from './proposalDisplayHelpers'
 
@@ -339,7 +347,7 @@ async function loadAudit(nextPage = page.value) {
     total.value = res.total || 0
     Object.assign(summary, res.summary)
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '加载健康巡检结果失败'))
+    toastApiError(error, '加载健康巡检结果失败', (msg) => ElMessage.error(msg))
   } finally {
     loading.value = false
   }
@@ -389,6 +397,10 @@ function goToSupplementCatalog() {
 function goToProposals() {
   void router.push({ path: '/ingredients/proposals' })
 }
+
+defineExpose({
+  refresh: () => loadAudit(page.value),
+})
 
 onMounted(() => {
   void loadAudit(1)

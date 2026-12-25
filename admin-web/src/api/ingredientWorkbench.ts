@@ -140,8 +140,9 @@ export const ingredientWorkbenchApi = {
     id: string,
     allergenTagIds: string[],
     source: 'MANUAL' | 'AUTO' = 'MANUAL',
+    config?: RequestConfig,
   ): Promise<any> =>
-    api.put(`/admin/ingredients/${id}/allergens`, { allergenTagIds, source }),
+    api.put(`/admin/ingredients/${id}/allergens`, { allergenTagIds, source }, config),
 
   lookupFeedAdditives: (q?: string): Promise<any> =>
     api.get('/admin/ingredient-catalog/feed-additives', { params: { q } }),

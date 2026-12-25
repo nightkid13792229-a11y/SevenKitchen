@@ -1690,7 +1690,7 @@ function makeTiterReviewStep(
     titerNonResponder: undefined,
     basis:
       `上次检测（${toDateText(cover.testedAt)}）核心三项都合格，本次核心疫苗可免打。` +
-      `系统默认在 ${toDateText(cover.nextReviewAt)} 温和提醒复查（年轻健康犬一般 1~3 年测一次都行，老狗建议每年看一次，具体听主治医生安排）。`,
+      `将在 ${toDateText(cover.nextReviewAt)} 提醒复查（年轻健康犬一般 1~3 年测一次，老狗建议每年看一次，具体听医生安排）。`,
     matchedRecordId: null,
     matchedRecordDate: null,
     skipped,

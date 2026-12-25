@@ -109,7 +109,7 @@
           <view v-else-if="detailIsPending" class="vk-detail__alert vk-detail__alert--amber">
             <text class="vk-detail__alert-title">这条记录还没核对</text>
             <text class="vk-detail__alert-sub">
-              对着疫苗本看一眼名称和日期，没问题就点下方「核对无误」—— 读错了会影响后面的提醒。
+              请对照疫苗本确认名称和日期，无误后点「核对无误」。
             </text>
           </view>
 
@@ -159,7 +159,7 @@
               </view>
               <view v-else-if="!detailIsCoreTest" class="vk-detail__row">
                 <text class="vk-detail__label">用途说明</text>
-                <text class="vk-detail__val">仅作留档（出国/出行用，不设 1 年复查）</text>
+                <text class="vk-detail__val">仅作留档（出国/出行用）</text>
               </view>
             </template>
           </view>
@@ -334,11 +334,11 @@ const detailAntibodyResultText = computed(() => {
   const test = detailEntry.value.test
   if (test.coreOutcome === 'ALL_PASS') return '三项都测了，全部合格'
   if (test.coreOutcome === 'ANY_FAIL') return '有任意一项不合格'
-  if (test.coreOutcome === 'PARTIAL_OR_UNKNOWN') return '只测了一两项 / 没写结论（不替代核心）'
+  if (test.coreOutcome === 'PARTIAL_OR_UNKNOWN') return '只测了一两项 / 未写结论'
   const res = test.result
-  if (res === 'PASS') return '合格（照报告记录）'
-  if (res === 'FAIL') return '不合格（照报告记录）'
-  return '未判读（请以兽医判读为准）'
+  if (res === 'PASS') return '合格'
+  if (res === 'FAIL') return '不合格'
+  return '未判读'
 })
 
 const detailIsCoreTest = computed(
@@ -459,7 +459,7 @@ function entryTitle(entry: VaccineTimelineEntry): string {
 function entryBadge(entry: VaccineTimelineEntry): { label: string; tone: string } {
   if (entry.type === 'test') {
     if (entry.test.coreOutcome === 'PARTIAL_OR_UNKNOWN') {
-      return { label: '不替代核心', tone: 'amber' }
+      return { label: '未测全', tone: 'amber' }
     }
     const res = antibodyResultBadge(entry.test.result)
     if (res.tone === 'pass') return { label: res.label, tone: 'green' }

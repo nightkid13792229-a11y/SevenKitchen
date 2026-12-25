@@ -73,7 +73,7 @@ describe('B5 · 狂犬 36 个月 / 钩端“部分地区”', () => {
   it('狂犬：保留每年提醒，区分 12/36 个月说明书免疫期', () => {
     expect(RABIES_SCHEDULE.basis).toContain('36 个月');
     expect(RABIES_SCHEDULE.basis).toContain('12 个月');
-    expect(RABIES_SCHEDULE.basis).toContain('统一按每年提醒');
+    expect(RABIES_SCHEDULE.basis).toContain('按每年提醒一次');
   });
 
   it('钩端：覆盖城市公园草地、雨后积水与人兽共患风险', () => {

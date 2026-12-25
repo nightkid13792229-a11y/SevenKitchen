@@ -137,7 +137,7 @@
 
             <!-- 名字在目录里认不出时，直接在行内提供大白话一键分流 -->
             <view v-if="needsInlineDisambiguation(row)" class="vk-scan__inline-pick">
-              <text class="vk-scan__inline-label">点一下它属于哪一种，保存更省心：</text>
+              <text class="vk-scan__inline-label">选一下它属于哪一种：</text>
               <view class="vk-scan__inline-chips">
                 <text
                   v-for="preset in disambiguationList"

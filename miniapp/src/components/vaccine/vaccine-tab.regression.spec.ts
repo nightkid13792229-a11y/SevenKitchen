@@ -330,8 +330,8 @@ describe('疫苗 · "未判读"要解释一句（清单 E2 的发现）', () => 
      * 家长只看到一个"未判读"，不知道是报告没写、还是我们读不出来。
      */
     expect(editor).toContain("result === 'UNKNOWN'")
-    expect(editor).toContain('报告上没有写合格与否的结论')
-    expect(editor).toContain('以兽医的判读为准')
+    expect(editor).toContain('报告未写结论')
+    expect(editor).toContain('以医生判读为准')
   })
 });
 
@@ -434,7 +434,7 @@ describe('疫苗 · 抗体检测接入 AI 识别（老板 2026-10-16 第 2 条�
 
   it('识别填的那一份要说清"这是照报告填的，请核对"（抗体报告没有独立确认页）', () => {
     const editor = read('RecordEditor.vue')
-    expect(editor).toContain('下面这些是照报告填好的，请核对一下')
+    expect(editor).toContain('已按报告填入，请核对')
     expect(editor).toContain('v-if="preset"')
   })
 

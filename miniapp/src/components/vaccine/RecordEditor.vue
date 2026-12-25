@@ -105,7 +105,7 @@
                 {{
                   isAliasInput
                     ? '不同医院的联苗包含项目略有差别，点一下最接近的说法就行：'
-                    : '这个名字不在常见目录里，点一下下面最接近的说法即可：'
+                    : '选一下最接近的类型：'
                 }}
               </text>
               <view class="vk-editor__presets">
@@ -182,7 +182,6 @@
           <view class="vk-editor__block">
             <view class="vk-editor__row-head">
               <text class="vk-editor__label">打完后反应</text>
-              <text class="vk-editor__hint">默认没异常，不用改</text>
             </view>
             <view class="vk-editor__reaction-grid">
               <text
@@ -198,7 +197,7 @@
               >{{ opt.label }}</text>
             </view>
             <view v-if="reactionLevel === 'SEVERE'" class="vk-editor__reaction-tags">
-              <text class="vk-editor__reaction-hint">点一下当时情况（下次打针前会自动置顶提醒你告诉医生）：</text>
+              <text class="vk-editor__reaction-hint">选一下当时的情况：</text>
               <view class="vk-editor__chips">
                 <text
                   v-for="tag in REACTION_TAGS"
@@ -229,12 +228,12 @@
         <!-- ② 抗体检测模式 -->
         <template v-else>
           <text v-if="result === 'UNKNOWN'" class="vk-editor__hint vk-editor__hint--block">
-            报告上没有写合格与否的结论 —— 是否合格请以兽医的判读为准。
+            报告未写结论，请以医生判读为准。
           </text>
           <text v-if="preset" class="vk-editor__hint vk-editor__hint--block">
-            下面这些是照报告填好的，请核对一下；哪里不对直接改。
+            已按报告填入，请核对。
             <template v-if="pendingPages > 0">
-              （这份报告还有 {{ pendingPages }} 页，存好这条会接着来）
+              （还有 {{ pendingPages }} 页）
             </template>
           </text>
 
@@ -282,7 +281,7 @@
             </view>
             <text v-if="uploadingPhoto" class="vk-editor__hint">正在上传…</text>
             <text v-else-if="reportPhotos.length === 0" class="vk-editor__hint">
-              点上面的 ＋ 传报告照片（选填）
+              上传报告照片（选填）
             </text>
           </view>
 
@@ -307,7 +306,7 @@
                 </view>
               </view>
               <view v-if="coreOutcome === 'ANY_FAIL'" class="vk-editor__fail-pick">
-                <text class="vk-editor__reaction-hint">哪一项没合格？（选填，方便给医生看）</text>
+                <text class="vk-editor__reaction-hint">哪一项没合格？（选填）</text>
                 <view class="vk-editor__chips">
                   <text
                     v-for="item in CORE_ANTIGEN_LIST"
@@ -324,21 +323,21 @@
             <view class="vk-editor__block">
               <view class="vk-editor__collapse-card">
                 <view class="vk-editor__collapse-head" @tap="antigenDetailsOpen = !antigenDetailsOpen">
-                  <text class="vk-editor__label" style="margin:0">照抄报告上的三项数字（选填）</text>
+                  <text class="vk-editor__label" style="margin:0">三项检测数字（选填）</text>
                   <text class="vk-editor__pick">{{ antigenDetailsOpen ? '收起' : '展开 ›' }}</text>
                 </view>
                 <view v-if="antigenDetailsOpen" class="vk-editor__antigen-grid">
                   <view class="vk-editor__antigen-row">
                     <text class="vk-editor__antigen-name">犬瘟</text>
-                    <input class="vk-editor__input" :value="cdvValue" placeholder="照抄报告原数字，如 S5 或 1234" placeholder-class="vk-editor__ph" @input="onCdvInput" />
+                    <input class="vk-editor__input" :value="cdvValue" placeholder="如 S5 或 1234" placeholder-class="vk-editor__ph" @input="onCdvInput" />
                   </view>
                   <view class="vk-editor__antigen-row">
                     <text class="vk-editor__antigen-name">细小</text>
-                    <input class="vk-editor__input" :value="cpvValue" placeholder="照抄报告原数字，如 S5 或 1936" placeholder-class="vk-editor__ph" @input="onCpvInput" />
+                    <input class="vk-editor__input" :value="cpvValue" placeholder="如 S5 或 1936" placeholder-class="vk-editor__ph" @input="onCpvInput" />
                   </view>
                   <view class="vk-editor__antigen-row">
                     <text class="vk-editor__antigen-name">腺病毒</text>
-                    <input class="vk-editor__input" :value="cavValue" placeholder="照抄报告原数字，如 S4 或 5144" placeholder-class="vk-editor__ph" @input="onCavInput" />
+                    <input class="vk-editor__input" :value="cavValue" placeholder="如 S4 或 5144" placeholder-class="vk-editor__ph" @input="onCavInput" />
                   </view>
                 </view>
               </view>
@@ -348,7 +347,7 @@
           <template v-else>
             <view class="vk-editor__block">
               <text class="vk-editor__hint vk-editor__hint--block">
-                狂犬抗体仅作留档（出国/出行用）。狂犬不能靠测抗体免打，存好后也不会错算「1 年后复查」。
+                狂犬抗体仅用于出国/出行留档，不能替代狂犬接种。
               </text>
               <view class="vk-editor__options">
                 <view
@@ -363,7 +362,7 @@
               </view>
             </view>
             <view class="vk-editor__block">
-              <text class="vk-editor__label">报告数值与单位（选填，照抄报告即可）</text>
+              <text class="vk-editor__label">报告数值与单位（选填）</text>
               <view class="vk-editor__pair">
                 <view class="vk-editor__field vk-editor__field--half">
                   <input
@@ -538,7 +537,7 @@ const CORE_ANTIGEN_LIST: { key: 'cdv' | 'cpv' | 'cav'; label: string }[] = [
 const CORE_OUTCOME_OPTIONS: { value: CoreAntibodyOutcome; label: string; sub: string }[] = [
   { value: 'ALL_PASS', label: '三项都测了，全部合格', sub: '满 20 周且距上针满 4 周，这次可以不用打核心' },
   { value: 'ANY_FAIL', label: '有任意一项不合格', sub: '建议补打一针核心，满 4 周后再复测确认' },
-  { value: 'PARTIAL_OR_UNKNOWN', label: '只测了一两项 / 报告没写结论', sub: '帮你留档给医生看，这次不免打核心疫苗' },
+  { value: 'PARTIAL_OR_UNKNOWN', label: '只测了一两项 / 报告没写结论', sub: '仅作留档，本次仍按计划接种核心' },
 ]
 
 const DEFAULT_MANUAL_QUICK_PRODUCTS = [

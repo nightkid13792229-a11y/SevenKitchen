@@ -92,7 +92,7 @@ describe('B4 · V5 钩端重启 / V10 太早记录', () => {
       (item) => item.recordId === 'r2',
     );
     expect(rabiesConflict?.reason).toContain('12 周');
-    expect(rabiesConflict?.suggestion).toContain('未把它计入狂犬首针');
+    expect(rabiesConflict?.suggestion).toContain('未计入狂犬首针');
 
     // 计划不变：两针都不算数，仍然提醒首针
     expect(view.plan.find((step) => step.kind === 'core')!.status).not.toBe(

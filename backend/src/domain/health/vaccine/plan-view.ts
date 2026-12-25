@@ -633,7 +633,7 @@ export function buildConflicts(input: {
       vaccineName: item.record.vaccineName,
       reason: `这一针打在建议起始周龄（${RABIES_SCHEDULE.firstDoseWeeks} 周）之前`,
       suggestion:
-        '本程序未把它计入狂犬首针；请与兽医或当地免疫要求确认这一针是否有效、后续怎么补。',
+        '这一针未计入狂犬首针；请与兽医或当地免疫要求确认是否有效、后续怎么补。',
     });
   }
 

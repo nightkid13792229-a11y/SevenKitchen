@@ -355,7 +355,7 @@ export function buildDogUrgencySummary(input: {
         daysPastEnd: overdueDays,
         next,
         bannerTitle: `${dogName}的核心抗体可以复查了`,
-        bannerDetail: `上次检测 ${next.titer.testedAt}，可结合体检安排复查抗体（年轻健康犬一般 1~3 年弹性评估）`,
+        bannerDetail: `上次检测 ${next.titer.testedAt}，可结合体检安排复查抗体`,
         remainingQuota,
         hasRecords,
       };

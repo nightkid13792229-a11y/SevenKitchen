@@ -17,7 +17,7 @@
     <template v-else>
       <view v-if="planData && !planData.birthday" class="vk-state">
         <text class="vk-state__title">档案里还缺一个生日</text>
-        <text class="vk-state__desc">免疫计划是按生日算的 —— 填上生日，这里就知道该什么时候打了。</text>
+        <text class="vk-state__desc">填写生日后即可生成免疫计划。</text>
         <text class="vk-state__btn" @tap="goFillBirthday">去填生日</text>
       </view>
 

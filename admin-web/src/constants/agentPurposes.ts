@@ -20,13 +20,6 @@ export const AGENT_PURPOSES: AgentPurposeMeta[] = [
     defaultModel: 'deepseek-flash',
   },
   {
-    purpose: 'SUPPLEMENT_LABEL',
-    label: '补剂标签识图与链接抓取',
-    description:
-      '补剂双图标签识别（正面+成分表）与电商链接抓取。必须用**能读图**的模型（deepseek-flash）；deepseek-v4-pro 不支持读图',
-    defaultModel: 'deepseek-flash',
-  },
-  {
     purpose: 'HEALTH_REPORT_EXTRACTION',
     label: '健康 · 报告识别（看图）',
     description:

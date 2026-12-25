@@ -22,10 +22,7 @@ import source from '@/api/nutritionGovernance.ts?raw'
  * 这组断言把这个坑钉住 —— 这个按钮对**所有用途**都失效，不只是健康模块。
  */
 describe('Agent 配置 · 测试连接', () => {
-  const testCall = source.slice(
-    source.indexOf('testAgentSettings:'),
-    source.indexOf('startBatchAgentReview:'),
-  )
+  const testCall = source.slice(source.indexOf('testAgentSettings:'))
 
   it('请求体是 {} 而不是 null（写成 null 会让后端 JSON 解析 500/400）', () => {
     expect(testCall).toContain("'/admin/nutrition-governance/agent-settings/test'")

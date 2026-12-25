@@ -139,6 +139,23 @@ test('unified workbench panels exist for reuse', () => {
   )
 })
 
+test('legacy web ingredient AI pages, components, and APIs are removed', () => {
+  const retiredPaths = [
+    'admin-web/src/views/Ingredients/FoodStructuredCreationView.vue',
+    'admin-web/src/views/Ingredients/SupplementDraftPage.vue',
+    'admin-web/src/views/Ingredients/ai-agent',
+    'admin-web/src/views/Ingredients/components/SupplementOptionForm.vue',
+    'admin-web/src/views/Ingredients/components/IngredientNutritionGovernancePanel.vue',
+    'admin-web/src/views/NutritionGovernance',
+    'admin-web/src/api/ingredientCreation.ts',
+    'admin-web/src/api/supplementDrafts.ts',
+    'admin-web/src/types/ingredientCreation.ts'
+  ]
+  for (const rel of retiredPaths) {
+    assert.equal(existsSync(resolve(root, rel)), false, `should be removed: ${rel}`)
+  }
+})
+
 test('ingredient nutrition dialog manages mapped nutrition profiles with zero Agent AI buttons', () => {
   const dialog = read('admin-web/src/views/Ingredients/components/IngredientNutritionDialog.vue')
   const ingredientApi = read('admin-web/src/api/ingredients.ts')

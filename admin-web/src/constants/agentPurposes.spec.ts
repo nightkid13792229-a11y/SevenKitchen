@@ -54,21 +54,11 @@ describe('AI 用途清单 · 健康模块', () => {
   })
 })
 
-describe('AI 用途清单 · 补剂标签与退场项', () => {
-  const find = (purpose: string) => AGENT_PURPOSES.find((item) => item.purpose === purpose)
-
-  it('补剂标签识图与链接抓取独立在清单中，默认使用视觉模型 deepseek-flash', () => {
-    const supplementLabel = find('SUPPLEMENT_LABEL')
-
-    expect(supplementLabel).toBeTruthy()
-    expect(supplementLabel?.defaultModel).toBe('deepseek-flash')
-    expect(supplementLabel?.label).toContain('补剂标签')
-    expect(agentPurposeLabel('SUPPLEMENT_LABEL')).toContain('补剂标签')
-  })
-
-  it('已退场的对话式用途与死孤儿不再出现在配置清单中', () => {
+describe('AI 用途清单 · 退场项', () => {
+  it('已退场的对话式用途、补剂标签 AI 用途与死孤儿不再出现在配置清单中', () => {
     const purposes = AGENT_PURPOSES.map((item) => item.purpose)
 
+    expect(purposes).not.toContain('SUPPLEMENT_LABEL')
     expect(purposes).not.toContain('NUTRITION_REVIEW')
     expect(purposes).not.toContain('RECIPE_DESIGN')
     expect(purposes).not.toContain('RECIPE_DESIGN_CATALOG')

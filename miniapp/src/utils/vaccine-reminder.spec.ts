@@ -25,12 +25,16 @@ import {
 
 describe('vaccine-reminder 客户端工具', () => {
   const showToastMock = vi.fn()
+  const showModalMock = vi.fn()
+  const openSettingMock = vi.fn()
   const requestSubscribeMessageMock = vi.fn()
 
   beforeEach(() => {
     vi.clearAllMocks()
     ;(globalThis as any).uni = {
       showToast: showToastMock,
+      showModal: showModalMock,
+      openSetting: openSettingMock,
       requestSubscribeMessage: requestSubscribeMessageMock,
     }
   })
@@ -112,5 +116,53 @@ describe('vaccine-reminder 客户端工具', () => {
       templateId: 'tpl-1',
       accepted: true,
     })
+  })
+
+  it('拒绝或之前选了不再询问时明确弹窗引导去设置打开通知', async () => {
+    requestSubscribeMessageMock.mockImplementation(({ success }: any) => {
+      void success({ 'tpl-1': 'reject' })
+    })
+    subscribeReminderMock.mockResolvedValue({ code: 0, data: { remainingQuota: 0 } })
+
+    const res = await requestVaccineSubscribe({ dogId: 'dog-1', templateId: 'tpl-1' })
+    expect(res.accepted).toBe(false)
+    expect(showModalMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '未开启微信提醒',
+        confirmText: '去设置',
+      }),
+    )
+  })
+
+  it('微信接口报错时如实提示错误码；20004 主开关关闭时引导去设置', async () => {
+    requestSubscribeMessageMock.mockImplementation(({ fail }: any) => {
+      fail({ errCode: 20001, errMsg: 'requestSubscribeMessage:fail invalid template' })
+    })
+    await requestVaccineSubscribe({ dogId: 'dog-1', templateId: 'tpl-1' })
+    expect(showToastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ title: expect.stringContaining('20001') }),
+    )
+
+    showModalMock.mockClear()
+    requestSubscribeMessageMock.mockImplementation(({ fail }: any) => {
+      fail({ errCode: 20004, errMsg: 'requestSubscribeMessage:fail main switch off' })
+    })
+    await requestVaccineSubscribe({ dogId: 'dog-1', templateId: 'tpl-1' })
+    expect(showModalMock).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '未开启微信提醒' }),
+    )
+  })
+
+  it('授权成功但后端保存失败时明确提示保存失败', async () => {
+    requestSubscribeMessageMock.mockImplementation(({ success }: any) => {
+      void success({ 'tpl-1': 'accept' })
+    })
+    subscribeReminderMock.mockRejectedValue(new Error('network'))
+
+    const res = await requestVaccineSubscribe({ dogId: 'dog-1', templateId: 'tpl-1' })
+    expect(res.accepted).toBe(true)
+    expect(showToastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ title: expect.stringContaining('保存失败') }),
+    )
   })
 })

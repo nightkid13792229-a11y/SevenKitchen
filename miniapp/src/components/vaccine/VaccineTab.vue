@@ -379,9 +379,9 @@ const editorResetNonce = ref(0)
 const promptedSubscribeThisSession = ref(false)
 
 /**
- * 老板拍板 #4 闭环：在家长刚保存完接种记录、扫完保存、或设好「这次先不打（推迟 30 天）」时，
- * 若当前已配置微信订阅模板且该狗还没有剩余提醒次数，顺势弹出一次轻确认，
- * 家长点「开启提醒」即可在微信认可的点击手势里同步拉起订阅授权弹窗。
+ * 保存记录 / 扫完 / 推迟 30 天后的轻引导：
+ * 不在 uni.showModal 回调里调 requestSubscribeMessage（微信会因非直接点击手势拦截），
+ * 改为温和提示家长直接点击主卡右上角「设置提醒」开启微信提醒。
  */
 function promptSubscribeIfNeeded(sceneHint: string) {
   if (
@@ -390,19 +390,14 @@ function promptSubscribeIfNeeded(sceneHint: string) {
     reminderQuota.value > 0 ||
     promptedSubscribeThisSession.value
   ) {
+    uni.showToast({ title: sceneHint, icon: 'none' })
     return
   }
   promptedSubscribeThisSession.value = true
-  uni.showModal({
-    title: '顺便开启微信到期提醒？',
-    content: `${sceneHint}。开启后，下一次疫苗到期前 7 天、当天和逾期时都会通过微信提醒您。`,
-    confirmText: '开启提醒',
-    cancelText: '暂不需要',
-    success: (res) => {
-      if (res.confirm) {
-        void onSubscribeReminder()
-      }
-    },
+  uni.showToast({
+    title: `${sceneHint}，点主卡「设置提醒」可开启微信提醒`,
+    icon: 'none',
+    duration: 2800,
   })
 }
 

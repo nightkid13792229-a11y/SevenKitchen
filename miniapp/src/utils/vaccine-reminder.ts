@@ -179,6 +179,27 @@ export function addVaccineToPhoneCalendar(input: {
  * 发起微信订阅消息授权（必须在用户点击事件内同步调用，不可先 await 再调用）。
  * 授权成功后通知后端把该狗的提醒配额 +1。
  */
+function promptOpenSubscriptionSettings() {
+  if (typeof uni.showModal !== 'function') {
+    uni.showToast({
+      title: '请在小程序右上角设置里打开订阅消息',
+      icon: 'none',
+    })
+    return
+  }
+  uni.showModal({
+    title: '未开启微信提醒',
+    content: '微信通知权限已关闭，或之前选择了不再询问。可在小程序设置里打开订阅消息后重试。',
+    confirmText: '去设置',
+    cancelText: '知道了',
+    success: (modalRes) => {
+      if (modalRes.confirm && typeof (uni as any).openSetting === 'function') {
+        ;(uni as any).openSetting({ withSubscriptions: true })
+      }
+    },
+  })
+}
+
 export function requestVaccineSubscribe(input: {
   dogId: string
   templateId: string | null | undefined
@@ -189,7 +210,7 @@ export function requestVaccineSubscribe(input: {
     if (!templateId || !input.dogId) {
       if (!input.silent) {
         uni.showToast({
-          title: '暂未开通微信推送，站内到期提醒默认已开启（可在消息中心查看）',
+          title: '暂未开通微信推送，站内到期提醒默认已开启',
           icon: 'none',
         })
       }
@@ -200,41 +221,86 @@ export function requestVaccineSubscribe(input: {
     const requestSubscribe = (uni as any).requestSubscribeMessage
     if (typeof requestSubscribe !== 'function') {
       if (!input.silent) {
-        uni.showToast({ title: '当前环境不支持微信订阅，站内提醒默认已开启', icon: 'none' })
+        uni.showToast({ title: '当前环境不支持微信订阅，站内提醒已开启', icon: 'none' })
       }
       resolve({ accepted: false })
       return
     }
 
-    requestSubscribe({
-      tmplIds: [templateId],
-      success: async (res: Record<string, string>) => {
-        const accepted = res?.[templateId] === 'accept'
-        try {
-          const saved = await vaccineApi.subscribeReminder(input.dogId, {
-            templateId,
-            accepted,
-          })
-          if (accepted && !input.silent) {
-            uni.showToast({
-              title: '已开启微信提醒（到期前7天/当天/逾期提醒）',
-              icon: 'none',
+    let settled = false
+    const finish = (result: { accepted: boolean; remainingQuota?: number }) => {
+      if (settled) return
+      settled = true
+      resolve(result)
+    }
+
+    try {
+      requestSubscribe({
+        tmplIds: [templateId],
+        success: async (res: Record<string, string>) => {
+          const status = res?.[templateId]
+          const accepted = status === 'accept'
+          try {
+            const saved = await vaccineApi.subscribeReminder(input.dogId, {
+              templateId,
+              accepted,
             })
+            if (!input.silent) {
+              if (accepted) {
+                uni.showToast({
+                  title: '已开启微信到期提醒',
+                  icon: 'none',
+                })
+              } else if (status === 'reject' || status === 'ban') {
+                promptOpenSubscriptionSettings()
+              } else {
+                uni.showToast({
+                  title: '未完成微信提醒授权，请稍后重试',
+                  icon: 'none',
+                })
+              }
+            }
+            finish({
+              accepted,
+              remainingQuota: saved?.data?.remainingQuota,
+            })
+          } catch {
+            if (!input.silent) {
+              uni.showToast({
+                title: accepted ? '已授权，但保存失败，请重试' : '未完成微信提醒设置，请重试',
+                icon: 'none',
+              })
+            }
+            finish({ accepted })
           }
-          resolve({
-            accepted,
-            remainingQuota: saved?.data?.remainingQuota,
-          })
-        } catch {
-          resolve({ accepted })
-        }
-      },
-      fail: () => {
-        if (!input.silent) {
-          uni.showToast({ title: '站内到期提醒仍会按时发送', icon: 'none' })
-        }
-        resolve({ accepted: false })
-      },
-    })
+        },
+        fail: (err: any) => {
+          const errCode = err?.errCode
+          const errMsg = String(err?.errMsg || '')
+          console.warn('[VaccineReminder] requestSubscribeMessage fail:', err)
+          if (!input.silent) {
+            if (errCode === 20004) {
+              promptOpenSubscriptionSettings()
+            } else if (/cancel/i.test(errMsg)) {
+              uni.showToast({ title: '已取消微信提醒授权', icon: 'none' })
+            } else {
+              uni.showToast({
+                title: errCode
+                  ? `未能开启微信提醒（错误码 ${errCode}）`
+                  : '未能开启微信提醒，请稍后重试',
+                icon: 'none',
+              })
+            }
+          }
+          finish({ accepted: false })
+        },
+      })
+    } catch (err) {
+      console.warn('[VaccineReminder] requestSubscribeMessage exception:', err)
+      if (!input.silent) {
+        uni.showToast({ title: '未能拉起微信提醒，请稍后重试', icon: 'none' })
+      }
+      finish({ accepted: false })
+    }
   })
 }

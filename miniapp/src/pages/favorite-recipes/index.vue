@@ -46,7 +46,7 @@
         />
         <view v-else class="recipe-cover-placeholder">
           <text class="placeholder-initial">{{ getRecipeInitial(item.recipe?.name) }}</text>
-          <text class="placeholder-brand">赛文的食堂</text>
+          <text class="placeholder-brand">Setar</text>
         </view>
 
         <view class="recipe-info">
@@ -377,7 +377,7 @@ onReachBottom(() => {
 // 配置分享功能
 onShareAppMessage(() => {
   return {
-    title: '我收藏的狗狗食谱 - Setar 赛文的食堂',
+    title: '我收藏的狗狗食谱 - Setar赛文的食堂',
     imageUrl: CURRENT_SHARE_CONFIG.defaultImageUrl,
     path: '/pages/favorite-recipes/index',
   }
@@ -385,7 +385,7 @@ onShareAppMessage(() => {
 
 onShareTimeline(() => {
   return {
-    title: '我收藏的狗狗食谱 - Setar 赛文的食堂',
+    title: '我收藏的狗狗食谱 - Setar赛文的食堂',
     imageUrl: CURRENT_SHARE_CONFIG.defaultImageUrl,
   }
 })

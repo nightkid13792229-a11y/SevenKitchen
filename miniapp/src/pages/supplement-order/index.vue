@@ -36,7 +36,7 @@
       <button class="empty-action" @tap="goToDiySheetList">返回我的制作单</button>
       <CustomerServiceInlineButton
         class="empty-service"
-        label="找Seven爸"
+        label="客服"
         source-type="PRODUCT"
         :product-id="draft.recipeId"
         :product-name="draft.recipeName"

@@ -1189,7 +1189,7 @@ async function prepareLabelData(
 
   return {
     data: {
-      brandName: 'seven的厨房',
+      brandName: 'Setar赛文的食堂',
       recipeName: order.recipeName,
       nutritionStandard: resolvedSnapshot?.nutrition_standard || 'FEDIAF_2021',
       lifeStages,

@@ -10,7 +10,7 @@
         <view class="refund-card">
           <text class="refund-title">退款申请</text>
           <text class="refund-text">
-            退款申请页正在制作中。需要退款，请直接找 Seven爸爸，我们会尽快处理。
+            退款申请页正在制作中。需要退款，请直接联系客服，我们会尽快处理。
           </text>
         </view>
         <CustomerServiceInlineButton
@@ -20,7 +20,7 @@
           :title="`【定制退款】${orderId}`"
           :path="serviceOrderPath"
           :staff-target="serviceRefundStaffTarget"
-          label="找Seven爸"
+          label="客服"
         />
       </view>
 
@@ -224,7 +224,7 @@
         </view>
 
         <view v-else class="empty-recipe">
-          <text class="empty-recipe-text">暂时读不到这次的食谱摘要，请稍后重试或联系 Seven爸爸</text>
+          <text class="empty-recipe-text">暂时读不到这次的食谱摘要，请稍后重试或联系客服</text>
         </view>
       </template>
     </template>
@@ -239,7 +239,7 @@
           :path="serviceAftersalePath"
           :staff-target="serviceAftersaleStaffTarget"
           compact
-          label="找Seven爸"
+          label="客服"
         />
       </view>
       <button
@@ -374,7 +374,7 @@ const lockedText = computed(() => {
   if (openItem.value) {
     return '当前有一条调整正在处理，处理完之前不能再提交下一条。';
   }
-  return '当前暂时不能提交调整需求，如需帮助请联系 Seven爸爸。';
+  return '当前暂时不能提交调整需求，如需帮助请联系客服。';
 });
 
 const submitLabel = computed(() =>
@@ -874,7 +874,7 @@ async function handleSubmit() {
     if (!result.ok) {
       uni.showModal({
         title: '没能提交',
-        content: result.message || '请稍后重试，或直接联系 Seven爸爸',
+        content: result.message || '请稍后重试，或直接联系客服',
         showCancel: false,
       });
       return;

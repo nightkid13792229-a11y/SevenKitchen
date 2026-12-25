@@ -394,7 +394,7 @@ async function loadFromDeliverySnapshot() {
 
     if (!frozen) {
       report.value = null
-      emptyHint.value = '这份交付没有生成营养报告，想了解细节可以找 Seven爸爸。'
+      emptyHint.value = '这份交付没有生成营养报告，想了解细节可以联系客服。'
       loading.value = false
       return
     }

@@ -611,7 +611,7 @@ const form = ref<SupplementShopConfig>({
   wechatTemplateShipped: null,
   wechatTemplateDelay: null,
   wechatTemplateAftersale: null,
-  labelBrandName: '赛文的食堂',
+  labelBrandName: 'Setar赛文的食堂',
   labelIncludeDesiccantNotice: true,
   updatedAt: null,
 });

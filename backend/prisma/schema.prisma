@@ -2593,7 +2593,7 @@ model CustomerServiceConfig {
   orderCardPathTemplate    String   @default("/pages/order-detail/index?id={orderId}") @map("order_card_path_template") @db.VarChar(300)
   productCardTitleTemplate String   @default("咨询商品 {productName}") @map("product_card_title_template") @db.VarChar(120)
   productCardPathTemplate  String   @default("/pages/recipe-detail/index?recipeId={productId}") @map("product_card_path_template") @db.VarChar(300)
-  defaultCardTitleTemplate String   @default("SevenKitchen 客服咨询") @map("default_card_title_template") @db.VarChar(120)
+  defaultCardTitleTemplate String   @default("Setar赛文的食堂 客服咨询") @map("default_card_title_template") @db.VarChar(120)
   defaultCardPathTemplate  String   @default("/pages/home/index") @map("default_card_path_template") @db.VarChar(300)
   welcomeMessage           String?  @map("welcome_message") @db.VarChar(500)
   orderDetailDeliveryNote  String?  @map("order_detail_delivery_note") @db.VarChar(500)
@@ -5260,7 +5260,7 @@ model SupplementShopConfig {
 
   // ---- 分装标签 ----
   /// 标签上显示的品牌名（同时作为分装者）
-  labelBrandName            String                       @default("赛文的食堂") @map("label_brand_name") @db.VarChar(100)
+  labelBrandName            String                       @default("Setar赛文的食堂") @map("label_brand_name") @db.VarChar(100)
   /// 标签上是否提示「内含干燥剂，请勿食用」
   labelIncludeDesiccantNotice Boolean                    @default(true) @map("label_include_desiccant_notice")
 
@@ -6775,7 +6775,7 @@ model WaybillReceiptRecord {
   @@map("waybill_receipt_record")
 }
 
-/// 企业微信「七号厨房发货助手」双向安全收件箱（2026-12-20）
+/// 企业微信「Setar赛文的食堂发货助手」双向安全收件箱（2026-12-20）
 model ShippingAssistantInboxMessage {
   id             String    @id @default(uuid()) @map("id")
   wecomMsgId     String    @unique @map("wecom_msg_id") @db.VarChar(128)
@@ -6835,7 +6835,7 @@ model ShippingAssistantWorkerHeartbeat {
   @@map("shipping_assistant_worker_heartbeat")
 }
 
-/// 企业微信「七号厨房采购助手」接收消息收件箱（2026-12-22）
+/// 企业微信「Setar赛文的食堂采购助手」接收消息收件箱（2026-12-22）
 model PurchasingAssistantInboxMessage {
   id             String    @id @default(uuid()) @map("id")
   wecomMsgId     String    @unique @map("wecom_msg_id") @db.VarChar(128)

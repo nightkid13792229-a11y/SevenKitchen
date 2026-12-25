@@ -100,7 +100,7 @@
         <view class="amount-card">
           <view>
             <text class="amount-label">退款金额</text>
-            <text class="amount-pending">待Seven爸爸确认</text>
+            <text class="amount-pending">待客服确认</text>
           </view>
           <view class="amount-side">
             <text class="amount-side-line">最终金额以审核为准</text>
@@ -118,7 +118,7 @@
             <text>退款原因没加载出来</text>
             <text class="option-retry" @tap="retryReasons">重试</text>
           </view>
-          <view v-else-if="!reasonOptions.length" class="option-state">暂无可选原因，请联系Seven爸爸</view>
+          <view v-else-if="!reasonOptions.length" class="option-state">暂无可选原因，请联系客服</view>
           <view v-else class="chips">
             <text
               v-for="reason in reasonOptions"
@@ -160,7 +160,7 @@
               <text class="upload-label">添加</text>
             </view>
           </view>
-          <text class="upload-hint">食谱、实际喂食情况或狗狗状态的照片，能帮助Seven爸爸更快判断。</text>
+          <text class="upload-hint">食谱、实际喂食情况或狗狗状态的照片，能帮助客服更快判断。</text>
         </view>
 
         <view class="notice">提交后一个工作日内处理。审核通过且退款成功后，制作中的订单会自动停单并取消。</view>
@@ -169,7 +169,7 @@
           <view class="bottom-bar__row">
             <CustomerServiceInlineButton
               compact
-              label="找Seven爸"
+              label="客服"
               source-type="REFUND"
               :order-id="orderId"
               :order-no="orderId"
@@ -222,7 +222,7 @@
           <view class="bottom-bar__row">
             <CustomerServiceInlineButton
               compact
-              label="找Seven爸"
+              label="客服"
               source-type="REFUND"
               :order-id="orderId"
               :order-no="orderId"
@@ -339,7 +339,7 @@ const heroBadge = computed(() => {
 });
 const heroDesc = computed(() => {
   if (screen.value === 'A') {
-    return 'Seven爸爸还没开始设计这份食谱，定制费将原路退回微信。';
+    return '尚未开始设计这份食谱，定制费将原路退回微信。';
   }
   if (screen.value === 'B') {
     return '食谱已经进入制作或交付。退款会根据实际情况和你的说明审核，不是一键全额。';
@@ -402,7 +402,7 @@ const resultDesc = computed(() => {
         ? '退款已原路退回，制作已停止，订单已取消；到账时间以微信为准。'
         : '退款已原路退回，订单已取消；到账时间以微信为准。';
     }
-    if (refundStatus.value === 'FAILED') return '退款没有成功，请联系Seven爸爸处理。';
+    if (refundStatus.value === 'FAILED') return '退款没有成功，请联系客服处理。';
     return '退款已发起，正在原路退回你的微信支付账户。';
   }
   const status = activeRequest.value?.status;
@@ -411,10 +411,10 @@ const resultDesc = computed(() => {
       ? '退款已完成，制作已停止，订单已取消；到账时间以微信为准。'
       : '退款已完成，到账时间以微信为准。';
   }
-  if (status === 'REJECTED') return '这次申请没有通过。可以看看审核说明，或联系Seven爸爸。';
-  if (status === 'FAILED') return '退款没有成功，请联系Seven爸爸，我们会帮你查这笔退款。';
+  if (status === 'REJECTED') return '这次申请没有通过。可以看看审核说明，或联系客服。';
+  if (status === 'FAILED') return '退款没有成功，请联系客服，我们会帮你查这笔退款。';
   if (status === 'PROCESSING') return '审核已通过，退款正在处理中。';
-  return '已收到申请，Seven爸爸会在一个工作日内处理。';
+  return '已收到申请，客服会在一个工作日内处理。';
 });
 const resultAmountLabel = computed(() => {
   if (isCancelledWithRefund.value) return '退款金额';
@@ -469,7 +469,7 @@ const progressSteps = computed(() => {
   if (status === 'REFUNDED') {
     return [
       { title: '申请已提交', meta: '已收到退款申请', done: true, active: false },
-      { title: 'Seven爸爸审核通过', meta: '审核已完成', done: true, active: false },
+      { title: '审核通过', meta: '审核已完成', done: true, active: false },
       { title: '退款已发起', meta: '微信原路退回中', done: true, active: false },
       { title: '退款到账', meta: '零钱即时，银行卡 0-3 个工作日', done: true, active: false },
     ];
@@ -477,7 +477,7 @@ const progressSteps = computed(() => {
   if (status === 'PROCESSING') {
     return [
       { title: '申请已提交', meta: '已收到退款申请', done: true, active: false },
-      { title: 'Seven爸爸审核通过', meta: '审核已完成', done: true, active: false },
+      { title: '审核通过', meta: '审核已完成', done: true, active: false },
       { title: '退款已发起', meta: '等待微信处理', done: false, active: true },
       { title: '退款到账', meta: '零钱即时，银行卡 0-3 个工作日', done: false, active: false },
     ];
@@ -487,7 +487,7 @@ const progressSteps = computed(() => {
       { title: '申请已提交', meta: '已收到退款申请', done: true, active: false },
       {
         title: status === 'REJECTED' ? '审核未通过' : '退款失败',
-        meta: activeRequest.value?.adminNote || '请联系Seven爸爸',
+        meta: activeRequest.value?.adminNote || '请联系客服',
         done: false,
         active: true,
       },
@@ -495,7 +495,7 @@ const progressSteps = computed(() => {
   }
   return [
     { title: '申请已提交', meta: '已收到退款申请', done: true, active: false },
-    { title: 'Seven爸爸审核中', meta: '一个工作日内处理', done: false, active: true },
+    { title: '审核中', meta: '一个工作日内处理', done: false, active: true },
     { title: '审核通过后退款', meta: '审核通过后原路发起', done: false, active: false },
     { title: '微信退款到账', meta: '零钱即时，银行卡 0-3 个工作日', done: false, active: false },
   ];

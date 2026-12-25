@@ -88,7 +88,7 @@ describe('定制页 → 订单确认页（2026-10-19 老板确认）', () => {
 
   it('★ 支付前有退款/取消规则说明', () => {
     expect(confirm).toContain('未开始制作可全额退款');
-    expect(confirm).toContain('联系 Seven爸爸审核');
+    expect(confirm).toContain('联系客服审核');
   });
 
   it('★ 确认页死代码清理：不再有 post* 状态和 payAfterSubmit', () => {

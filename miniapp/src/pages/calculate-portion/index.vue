@@ -146,7 +146,7 @@
         </view>
       </view>
 
-      <!-- ==================== 3. 三模式切换（混合喂养 / 自有狗粮 / 赛文鲜食） ==================== -->
+      <!-- ==================== 3. 三模式切换（混合喂养 / 自有狗粮 / Setar鲜食） ==================== -->
       <view class="pl-card">
         <view class="pl-mode-tabs">
           <view
@@ -183,7 +183,7 @@
               :color="feedingMode === 'fresh' ? '#FFFFFF' : '#74796B'"
               :size="24"
             />
-            <text class="pl-mode-tab__text">赛文鲜食</text>
+            <text class="pl-mode-tab__text">Setar鲜食</text>
           </view>
         </view>
 
@@ -212,9 +212,9 @@
           </view>
         </view>
 
-        <!-- 赛文鲜食区块（混合 & 纯鲜食均展示） -->
+        <!-- Setar鲜食区块（混合 & 纯鲜食均展示） -->
         <view v-if="feedingMode === 'fresh' || feedingMode === 'mixed'" class="pl-subblock">
-          <text class="pl-subblock__title">选择搭配的赛文鲜食</text>
+          <text class="pl-subblock__title">选择搭配的Setar鲜食</text>
           <view v-if="storeRecipesLoading && storeRecipes.length === 0" class="pl-state">
             <text class="pl-state__text">正在加载本店鲜食食谱...</text>
           </view>
@@ -369,7 +369,7 @@
           >
             <view class="pl-result-row__left">
               <text class="pl-result-row__title">
-                赛文鲜食{{ selectedStoreRecipe ? `（${selectedStoreRecipe.name}）` : '' }}
+                Setar鲜食{{ selectedStoreRecipe ? `（${selectedStoreRecipe.name}）` : '' }}
               </text>
               <text class="pl-result-row__sub">
                 分配 {{ Math.round(freshFoodKcalBudget) }} kcal · 每天 {{ safeMealsPerDay }} 顿
@@ -423,7 +423,7 @@
           </text>
         </view>
 
-        <!-- 仅从首页算饭量进入、且处于赛文鲜食模式时保留轻入口；体重 tab 进入不放订购推送 -->
+        <!-- 仅从首页算饭量进入、且处于Setar鲜食模式时保留轻入口；体重 tab 进入不放订购推送 -->
         <view
           v-if="entryFrom !== 'weight' && feedingMode === 'fresh' && freshFoodCalc"
           class="pl-result-actions"

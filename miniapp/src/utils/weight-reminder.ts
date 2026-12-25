@@ -63,12 +63,12 @@ export function addWeightCycleToPhoneCalendar(input: {
         ? [
             `本次提醒周期：每 ${cycleDays} 天一次（建议固定在同一时段称重）`,
             `建议下次日期：${dateStr} ${hourText}`,
-            '来自七号厨房体重管理计划',
+            '来自Setar赛文的食堂体重管理计划',
           ].join('\n')
         : [
             `维持期每 ${cycleDays} 天复称一次（系统日历已预约下次单次复称提醒）`,
             `建议复称时间：${dateStr} ${hourText}`,
-            '来自七号厨房体重管理计划',
+            '来自Setar赛文的食堂体重管理计划',
           ].join('\n')
 
     if (cycleDays === 7 && typeof wxApi?.addPhoneRepeatCalendar === 'function') {

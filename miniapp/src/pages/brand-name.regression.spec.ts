@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 const read = (p: string) =>
   readFileSync(resolve(process.cwd(), p), 'utf-8');
 
-describe('brand name unification (赛文的食堂)', () => {
+describe('brand name unification (Setar赛文的食堂)', () => {
   const customerFacingFiles = [
     'src/pages/login/index.vue',
     'src/pages/home/index.vue',
@@ -19,18 +19,25 @@ describe('brand name unification (赛文的食堂)', () => {
     'src/pages/diy-sheet/index.vue',
     'src/utils/customer-service.ts',
     'src/pages/staff-production/utils/canvas-printer.ts',
+    'src/pages/staff-production/print-label.vue',
   ];
 
-  it('uses 赛文的食堂 across customer-facing surfaces', () => {
+  it('uses Setar赛文的食堂 across customer-facing surfaces without extra space', () => {
     for (const file of customerFacingFiles) {
-      expect(read(file)).toContain('赛文的食堂');
+      const content = read(file);
+      expect(content).toContain('Setar赛文的食堂');
+      expect(content).not.toContain('Setar 赛文的食堂');
     }
   });
 
-  it('no longer exposes Seven的厨房 or 七厨房 to customers', () => {
+  it('no longer exposes Seven的厨房, seven的厨房, 七号厨房, 七厨房, or Seven爸 to customers', () => {
     for (const file of customerFacingFiles) {
-      expect(read(file)).not.toContain('Seven的厨房');
-      expect(read(file)).not.toContain('七厨房');
+      const content = read(file);
+      expect(content).not.toContain('Seven的厨房');
+      expect(content).not.toContain('seven的厨房');
+      expect(content).not.toContain('七号厨房');
+      expect(content).not.toContain('七厨房');
+      expect(content).not.toContain('Seven爸');
     }
   });
 

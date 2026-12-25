@@ -270,10 +270,10 @@
       </view>
 
       <view v-if="singleFeeMissing" class="fee-missing">
-        定制费用没读取出来，请返回重试或联系 Seven爸爸。
+        定制费用没读取出来，请返回重试或联系客服。
       </view>
       <text class="refund-policy">
-        支付后未开始制作可全额退款；开始制作后如需退款，请联系 Seven爸爸审核。
+        支付后未开始制作可全额退款；开始制作后如需退款，请联系客服审核。
       </text>
 
       <view class="bottom-space" />
@@ -1111,7 +1111,7 @@ async function payCreatedOrder() {
       ? '订单已创建，本次支付已取消。可以在订单详情继续支付。'
       : outcome === 'CLOSED'
         ? '订单已关闭，不能再继续支付。可以返回定制页重新下单。'
-        : '订单已创建，但微信支付没有完成。可以在订单详情继续支付，或联系 Seven爸爸。';
+        : '订单已创建，但微信支付没有完成。可以在订单详情继续支付，或联系客服。';
   await new Promise<void>((resolve) => {
     uni.showModal({
       title: '订单已创建',

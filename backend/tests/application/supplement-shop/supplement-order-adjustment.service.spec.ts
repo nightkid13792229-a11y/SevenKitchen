@@ -465,7 +465,7 @@ describe('SupplementNotificationService（发货统一站内信终稿校验）',
       ],
     });
     expect(msg.title).toBe('补剂订单已发货，差价已退回');
-    expect(msg.body).toContain('您的补剂订单经Seven爸爸审核，做出以下调整：');
+    expect(msg.body).toContain('您的补剂订单经审核，做出以下调整：');
     expect(msg.body).toContain('鱼油大粒装（每袋25粒） → 鱼油小粒装（每袋10粒）');
     expect(msg.body).toContain('调整说明：原规格偏大，为您换为更适合小型犬的胶囊');
     expect(msg.body).toContain('差价 ¥15.50 已自动原路退回您的微信支付账户');
@@ -499,7 +499,7 @@ describe('SupplementNotificationService（发货统一站内信终稿校验）',
     expect(msg.body).not.toContain('已自动原路退回');
   });
 
-  it('经 Seven 爸爸审核调整但换更贵产品：写明差价由赛文的食堂承担，无需补款', async () => {
+  it('经审核调整但换更贵产品：写明差价由Setar赛文的食堂承担，无需补款', async () => {
     const msg = await runShipNotify({
       adjustedAt: new Date(),
       priceDiffSubsidyAmount: 12,
@@ -520,8 +520,8 @@ describe('SupplementNotificationService（发货统一站内信终稿校验）',
       ],
     });
     expect(msg.title).toBe('补剂订单已发货');
-    expect(msg.body).toContain('您的补剂订单经Seven爸爸审核，做出以下调整：');
-    expect(msg.body).toContain('本次调整产生的差价由赛文的食堂承担，您无需补款');
+    expect(msg.body).toContain('您的补剂订单经审核，做出以下调整：');
+    expect(msg.body).toContain('本次调整产生的差价由Setar赛文的食堂承担，您无需补款');
   });
 });
 

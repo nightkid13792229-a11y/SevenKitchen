@@ -42,7 +42,7 @@ const props = withDefaults(
     title?: string
     path?: string
     imageUrl?: string
-    /** 按钮文案（2026-12-10 精简统一为 找Seven爸） */
+    /** 按钮文案（统一为图标 + 客服） */
     label?: string
     /** 底栏图标下方短字（2026-12-10 老板定：图标 + 底部「客服」两字） */
     barLabel?: string
@@ -67,7 +67,7 @@ const props = withDefaults(
     title: '',
     path: '',
     imageUrl: '',
-    label: '找Seven爸',
+    label: '客服',
     barLabel: '客服',
     compact: false,
     barIcon: false,
@@ -127,8 +127,8 @@ onMounted(async () => {
 /* 档位 2：标准金色次级胶囊 —— 醒目但不与墨绿实心主按钮抢主次 */
 .customer-service-inline-button {
   height: 80rpx;
-  min-width: 192rpx;
-  padding: 0 30rpx;
+  min-width: 148rpx;
+  padding: 0 28rpx;
   margin: 0;
   border-radius: 40rpx;
   border: 1rpx solid rgba(176, 141, 79, 0.55);
@@ -174,7 +174,7 @@ onMounted(async () => {
 .customer-service-inline-button--compact {
   height: 76rpx;
   min-width: 0;
-  flex: 0 0 184rpx;
+  flex: 0 0 144rpx;
   padding: 0 16rpx;
   margin: 0;
   box-shadow: none;

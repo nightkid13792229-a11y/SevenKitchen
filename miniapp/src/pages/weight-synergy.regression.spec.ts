@@ -53,11 +53,11 @@ describe('体重管理与饮食协同（全 9 条定稿规则 + 阶段二优化�
     expect(section).toContain('RECENT_LIMIT')
   })
 
-  it('混合喂养 / 自有狗粮 / 赛文鲜食统一进入「控重喂食规划」且不重复堆叠公式卡片', () => {
+  it('混合喂养 / 自有狗粮 / Setar鲜食统一进入「控重喂食规划」且不重复堆叠公式卡片', () => {
     const planner = readSrc('pages/calculate-portion/index.vue')
     expect(planner).toContain('混合喂养')
     expect(planner).toContain('自有狗粮')
-    expect(planner).toContain('赛文鲜食')
+    expect(planner).toContain('Setar鲜食')
     expect(planner).toContain('pl-bar__seg--fresh')
     expect(planner).toContain('pl-bar__seg--kibble')
     expect(planner).toContain('pl-bar__seg--treat')

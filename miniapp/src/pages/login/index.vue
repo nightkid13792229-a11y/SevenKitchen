@@ -276,7 +276,7 @@ const handleWechatLogin = async () => {
 
       if (isNewUser) {
         uni.showToast({
-          title: "欢迎加入 Setar 赛文的食堂！",
+          title: "欢迎加入Setar赛文的食堂！",
           icon: "success",
           duration: 2000,
         });

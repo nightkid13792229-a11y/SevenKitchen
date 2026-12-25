@@ -432,7 +432,7 @@
     <view v-if="!needLogin" class="orders-service-footer">
       <CustomerServiceInlineButton
         text-link
-        label="没找到对应订单？找Seven爸 ›"
+        label="没找到对应订单？联系客服 ›"
         source-type="GENERAL"
         :title="orderListServiceTitle"
         path="/pages/orders-list/index"

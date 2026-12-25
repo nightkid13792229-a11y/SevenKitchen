@@ -57,7 +57,7 @@ describe('定制退款页（2026-10-25）', () => {
   });
 
   it('★ C 页展示审核进度，不只是微信退款', () => {
-    expect(page).toContain('Seven爸爸审核中');
+    expect(page).toContain('审核中');
     expect(page).toContain('审核通过后退款');
     expect(page).toContain('微信退款到账');
     expect(page).toContain('审核通过后才会发起退款');

@@ -1,7 +1,7 @@
 {
   "appid": "wx92924e25093f8f18",
-  "projectname": "SevenKitchen",
-  "description": "Seven的厨房小程序",
+  "projectname": "Setar赛文的食堂",
+  "description": "Setar赛文的食堂小程序",
   "compileType": "miniprogram",
   "miniprogramRoot": "dist/build/mp-weixin/",
   "setting": {

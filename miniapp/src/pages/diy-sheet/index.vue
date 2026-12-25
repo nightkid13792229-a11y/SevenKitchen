@@ -2079,7 +2079,7 @@ async function handlePrint() {
     const drawSheetContent = (builder: PrintCanvasBuilder): number => {
       // 1. 品牌头部（封面 + 品牌 + 狗狗头像 + 食谱名）
       builder.drawBrandHeader({
-        brand: 'Setar 赛文的食堂',
+        brand: 'Setar赛文的食堂',
         logoPath: '/static/logo.png',
         avatarPath: dog.value?.avatarUrl ? normalizeImageUrl(dog.value.avatarUrl) : undefined,
         backgroundImage: headerBackground,
@@ -2210,7 +2210,7 @@ async function handlePrint() {
 
     // 页脚贴最终画布底部
     const dateStr = new Date().toLocaleDateString('zh-CN')
-    builder.drawFooter(`Setar 赛文的食堂 | ${dateStr}`)
+    builder.drawFooter(`Setar赛文的食堂 | ${dateStr}`)
 
     const imagePath = await builder.toImage()
 
@@ -4456,7 +4456,7 @@ onShareTimeline(() => {
   border: 0;
 }
 
-/* 找 Seven爸爸：制作单没有第四颗底栏按钮，放内容末尾 */
+/* 客服：制作单没有第四颗底栏按钮，放内容末尾 */
 .sheet-service {
   display: flex;
   justify-content: center;

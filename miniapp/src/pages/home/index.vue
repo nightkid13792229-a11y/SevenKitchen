@@ -2620,7 +2620,7 @@ defineOptions({
   onShareAppMessage() {
     console.log('[Home Share] ========== 转发给朋友分享函数被调用 ==========')
     const config = {
-      title: 'Setar 赛文的食堂 - 鲜食制作&健康管理',
+      title: 'Setar赛文的食堂 - 鲜食制作&健康管理',
       imageUrl: CURRENT_SHARE_CONFIG.homeImageUrl,
       path: '/pages/home/index'
     }
@@ -2631,7 +2631,7 @@ defineOptions({
   onShareTimeline() {
     console.log('[Home Share] ========== 分享到朋友圈函数被调用 ==========')
     const config = {
-      title: 'Setar 赛文的食堂 - 鲜食制作&健康管理',
+      title: 'Setar赛文的食堂 - 鲜食制作&健康管理',
       imageUrl: CURRENT_SHARE_CONFIG.homeImageUrl
     }
     console.log('[Home Share] 朋友圈配置:', JSON.stringify(config, null, 2))
@@ -2643,7 +2643,7 @@ defineOptions({
 
 <style scoped>
 /* ==========================================================
-   SevenKitchen 首页 · 高级质感风（深墨绿 + 金色）
+   Setar赛文的食堂 首页 · 高级质感风（深墨绿 + 金色）
    全局设计规范见 App.vue 中 page 级别的 CSS 变量
    ========================================================== */
 

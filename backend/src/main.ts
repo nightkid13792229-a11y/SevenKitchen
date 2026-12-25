@@ -192,7 +192,7 @@ async function bootstrap() {
 
   // Swagger setup
   const config = new DocumentBuilder()
-    .setTitle('SevenKitchen API')
+    .setTitle('Setar赛文的食堂 API')
     .setDescription('Dog Fresh Food SaaS API')
     .setVersion('1.0')
     .addTag('Dogs', 'Dog profile management')

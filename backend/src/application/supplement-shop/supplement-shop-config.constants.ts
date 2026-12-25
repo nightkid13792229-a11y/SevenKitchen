@@ -38,7 +38,7 @@ export const SUPPLEMENT_SHOP_CONFIG_DEFAULTS = {
   oilShelfLifeMonths: 6,
   minRemainingShelfLifeDays: 90,
   aftersalePolicy: null,
-  labelBrandName: '赛文的食堂',
+  labelBrandName: 'Setar赛文的食堂',
   labelIncludeDesiccantNotice: true,
 } as const;
 

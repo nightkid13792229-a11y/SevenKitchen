@@ -148,7 +148,7 @@ export function addVaccineToPhoneCalendar(input: {
       input.step.combo
         ? `省一趟提示：可与${input.step.combo.withLabel}一针合打`
         : '',
-      '来自七号厨房健康档案',
+      '来自Setar赛文的食堂健康档案',
     ].filter(Boolean)
 
     wxApi.addPhoneCalendar({

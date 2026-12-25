@@ -264,18 +264,18 @@ export class SupplementNotificationService {
           return {
             category: 'SHIPPING',
             title: wechatSubmitted ? '补剂订单已发货，差价已退回' : '补剂订单已发货',
-            body: `您的补剂订单 ${order.orderNo} 已发出（${carrierLabel}，单号 ${tracking}）。\n您的补剂订单经Seven爸爸审核，做出以下调整：\n${changeLines}\n${noteLine}${refundSentence}点击查看订单与最新补剂清单。`,
+            body: `您的补剂订单 ${order.orderNo} 已发出（${carrierLabel}，单号 ${tracking}）。\n您的补剂订单经审核，做出以下调整：\n${changeLines}\n${noteLine}${refundSentence}点击查看订单与最新补剂清单。`,
           };
         }
 
         const noRefundSentence =
           subsidyAmt > 0
-            ? '本次调整产生的差价由赛文的食堂承担，您无需补款。'
+            ? '本次调整产生的差价由Setar赛文的食堂承担，您无需补款。'
             : '订单金额不变。';
         return {
           category: 'SHIPPING',
           title: '补剂订单已发货',
-          body: `您的补剂订单 ${order.orderNo} 已发出（${carrierLabel}，单号 ${tracking}）。\n您的补剂订单经Seven爸爸审核，做出以下调整：\n${changeLines}\n${noteLine}${noRefundSentence}点击查看订单与最新补剂清单。`,
+          body: `您的补剂订单 ${order.orderNo} 已发出（${carrierLabel}，单号 ${tracking}）。\n您的补剂订单经审核，做出以下调整：\n${changeLines}\n${noteLine}${noRefundSentence}点击查看订单与最新补剂清单。`,
         };
       }
       case 'AFTERSALE':

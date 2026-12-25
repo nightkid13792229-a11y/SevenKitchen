@@ -582,7 +582,7 @@
           <text class="option-state__retry" @tap="retryCurrentFoodOptions">重试</text>
         </view>
         <view v-else-if="!currentFoodOptions.length" class="option-state">
-          <text class="option-state__text">暂无可选项，请联系 Seven爸爸</text>
+          <text class="option-state__text">暂无可选项，请联系客服</text>
         </view>
         <view v-else class="intake-options">
           <text
@@ -624,7 +624,7 @@
           <text class="option-state__retry" @tap="retryChangeReasonOptions">重试</text>
         </view>
         <view v-else-if="!changeReasonOptions.length" class="option-state">
-          <text class="option-state__text">暂无可选项，请联系 Seven爸爸</text>
+          <text class="option-state__text">暂无可选项，请联系客服</text>
         </view>
         <view v-else class="intake-options">
           <text
@@ -847,7 +847,7 @@ async function openCustomRecipeService() {
       : '';
   const title = dogName
     ? `【食谱定制售前】狗狗：${dogName}${weightText}`
-    : '【食谱定制售前】Setar 赛文的食堂';
+    : '【食谱定制售前】Setar赛文的食堂';
   openCustomerServiceChat(cfg, {
     sourceType: 'GENERAL',
     title,

@@ -396,7 +396,7 @@
         <CustomerServiceInlineButton
           class="order-service"
           compact
-          label="找Seven爸"
+          label="客服"
           source-type="ORDER"
           :order-id="orderId"
           :order-no="orderId"

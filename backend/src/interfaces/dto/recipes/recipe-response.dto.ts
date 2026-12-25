@@ -160,7 +160,7 @@ export class RecipeDetailDto extends RecipeSummaryDto {
   })
   isUnpublished?: boolean;
 
-  @ApiPropertyOptional({ example: '七厨房' })
+  @ApiPropertyOptional({ example: 'Setar赛文的食堂' })
   designSource?: string;
 
   @ApiPropertyOptional({ description: 'Detailed nutrition data' })

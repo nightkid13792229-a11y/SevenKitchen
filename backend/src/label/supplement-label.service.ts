@@ -8,7 +8,7 @@ import type { SupplementLabel } from '../application/supplement-shop/supplement-
  * 补剂分装标签（40×60mm 竖版）图片渲染。
  *
  * 2026-12-19 用户视角改版（老板确认）：
- *   顶部：赛文的食堂（左加粗） / 预分装补剂（右）
+ *   顶部：Setar赛文的食堂（左加粗） / 预分装补剂（右）
  *   ───
  *   核心辨识区：补剂品名（最大加粗） / 黑底反白「每袋 XX」+ 多袋「第 X/Y 袋」 / 原品品牌规格
  *   - - -

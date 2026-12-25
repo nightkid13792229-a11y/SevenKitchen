@@ -114,7 +114,7 @@ describe('fresh food purchase P2 visual polish and repurchase closed-loop', () =
     expect(source).toContain("feedingMode = ref<'mixed' | 'kibble' | 'fresh'>('fresh')")
     expect(source).toContain('混合喂养')
     expect(source).toContain('自有狗粮')
-    expect(source).toContain('赛文鲜食')
+    expect(source).toContain('Setar鲜食')
     expect(source).toContain('/calc-for-recipe')
     expect(source).toContain('/pages/recipe-order/index?recipeId=')
     expect(source).toContain('setPendingLoginRedirect')

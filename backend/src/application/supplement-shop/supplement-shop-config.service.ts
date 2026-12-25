@@ -17,7 +17,7 @@ import {
 export const SUPPLEMENT_SHOP_CONFIG_ID = 'singleton';
 
 /** 标签上默认显示的品牌名 */
-export const DEFAULT_LABEL_BRAND_NAME = '赛文的食堂';
+export const DEFAULT_LABEL_BRAND_NAME = 'Setar赛文的食堂';
 
 export type SupplementServiceFeeMode = 'PER_ORDER' | 'PER_BAG';
 export type SupplementPriceRoundingMode =

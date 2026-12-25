@@ -1,6 +1,6 @@
 /**
  * 企业微信回调验签与 AES-256-CBC 加解密工具（2026-12-20）。
- * 遵循企业微信官方消息加解密协议，供「七号厨房发货助手」回调使用。
+ * 遵循企业微信官方消息加解密协议，供「Setar赛文的食堂」企业微信助手回调使用。
  */
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypto';

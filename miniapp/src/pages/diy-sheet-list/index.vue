@@ -80,7 +80,7 @@
               />
               <view v-else class="cover-placeholder">
                 <text class="cover-initial">{{ getRecipeInitial(sheet.recipeName) }}</text>
-                <text class="cover-brand">赛文的食堂</text>
+                <text class="cover-brand">Setar</text>
               </view>
             </view>
 

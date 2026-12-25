@@ -2905,7 +2905,7 @@ onShareAppMessage((event: any) => {
   }
 
   return {
-    title: 'SevenKitchen 后台订单',
+    title: 'Setar赛文的食堂 后台订单',
     path: `/pages/staff-orders/detail?id=${orderId.value}`,
   }
 })

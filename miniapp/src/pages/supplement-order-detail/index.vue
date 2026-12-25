@@ -44,7 +44,7 @@
           <text class="card-title-tip">标有「整袋加入」直接全倒即可</text>
         </view>
         <view v-if="hasAdjustment" class="adjust-banner">
-          <text class="adjust-banner-title">Seven爸爸已为您审核并调整补剂</text>
+          <text class="adjust-banner-title">已为您审核并调整补剂</text>
           <text v-if="order.adjustmentNote" class="adjust-banner-note">
             调整说明：{{ order.adjustmentNote }}
           </text>
@@ -99,7 +99,7 @@
         </view>
         <view v-else-if="(order.priceDiffSubsidyAmount || 0) > 0" class="fee-line fee-line--subsidy">
           <text>调品差价</text>
-          <text>赛文的食堂承担（无需补款）</text>
+          <text>Setar赛文的食堂承担（无需补款）</text>
         </view>
       </view>
 
@@ -152,7 +152,7 @@
       <view class="actions">
         <CustomerServiceInlineButton
           class="cs-action-btn"
-          label="找Seven爸"
+          label="客服"
           source-type="ORDER"
           :order-id="order.id"
           :order-no="order.orderNo"

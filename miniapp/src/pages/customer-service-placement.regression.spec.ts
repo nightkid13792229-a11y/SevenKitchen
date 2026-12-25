@@ -61,7 +61,7 @@ describe('customer service page placement regressions', () => {
     expect(source).not.toContain('<CustomerServiceFloatButton')
     expect(templateSource).toContain('class="orders-service-footer"')
     expect(templateSource).toContain('text-link')
-    expect(templateSource).toContain('没找到对应订单？找Seven爸 ›')
+    expect(templateSource).toContain('没找到对应订单？联系客服 ›')
     expect(templateSource).not.toContain('class="customer-service-bottom-bar"')
   })
 
@@ -93,10 +93,10 @@ describe('customer service page placement regressions', () => {
     expect(staffCustomOrder).toContain('/admin/custom-recipe/orders/')
   })
 
-  it('renders the inline customer service button with Plan 3 smile-headset icon and 找Seven爸 label', () => {
+  it('renders the inline customer service button with Plan 3 smile-headset icon and 客服 label', () => {
     const source = readPage('src/components/CustomerServiceInlineButton.vue')
 
-    expect(source).toContain("label: '找Seven爸'")
+    expect(source).toContain("label: '客服'")
     expect(source).toContain("barLabel: '客服'")
     expect(source).toContain('customer-service-inline-icon')
     expect(source).toContain('customer-service-inline-button--bar-icon')
@@ -113,12 +113,13 @@ describe('customer service page placement regressions', () => {
     expect(source).not.toContain('background: #07c160;')
   })
 
-  it('退款页客服入口与主按钮并排，文案精简为找Seven爸，不再单独占一行', () => {
+  it('退款页客服入口与主按钮并排，文案精简为客服，不再单独占一行', () => {
     const refund = readPage('src/pages/custom-recipe/refund.vue')
     const template = refund.slice(0, refund.indexOf('<script setup'))
 
     expect(template).toContain('class="bottom-bar__row"')
-    expect(template).toContain('label="找Seven爸"')
+    expect(template).toContain('label="客服"')
+    expect(template).not.toContain('找Seven爸')
     expect(template).not.toContain('拿不准？联系Seven爸爸')
     expect(template).not.toContain('退款有问题？联系Seven爸爸')
     expect(template).not.toContain('class="service-line"')

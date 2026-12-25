@@ -67,7 +67,7 @@
         <CustomerServiceInlineButton
           class="customer-service-bottom-action"
           compact
-          label="找Seven爸"
+          label="客服"
           source-type="AFTERSALE"
           :order-id="order.id"
           :order-no="order.orderNo"

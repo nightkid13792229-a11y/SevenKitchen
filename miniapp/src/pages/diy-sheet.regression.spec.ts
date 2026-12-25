@@ -549,7 +549,7 @@ describe('diy sheet layout regressions', () => {
     )
 
     expect(source).toContain('builder.drawBrandHeader({')
-    expect(source).toContain("brand: 'Setar 赛文的食堂'")
+    expect(source).toContain("brand: 'Setar赛文的食堂'")
     expect(source).not.toContain("brand: 'seven 的厨房'")
     expect(source).toContain("logoPath: '/static/logo.png'")
     // 图片上不再有卖点与营养标准 Banner（页面保留）

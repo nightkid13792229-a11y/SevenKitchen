@@ -131,7 +131,7 @@
     <!-- 底部品牌落款（管理员连点 5 次可呼出测试身份面板） -->
     <view class="brand-footer" @tap="handleTestIdentityHiddenTap">
       <text class="brand-footer__text">
-        Setar 赛文的食堂 · 为每一只狗狗定制新鲜健康
+        Setar赛文的食堂 · 为每一只狗狗定制新鲜健康
       </text>
     </view>
   </view>

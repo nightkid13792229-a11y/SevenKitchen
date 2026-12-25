@@ -240,7 +240,7 @@
       <view class="bottom-bar-actions">
         <CustomerServiceInlineButton
           compact
-          label="找Seven爸"
+          label="客服"
           :source-type="orderId ? 'ORDER' : 'PRODUCT'"
           :order-id="orderId"
           :order-no="orderId"
@@ -1611,7 +1611,7 @@ function getHealthTagLabel(tagOrUuid: string): string {
   color: #6b6653;
 }
 
-/* 底栏两颗：找 Seven爸爸 + 生成制作单（2026-10-24） */
+/* 底栏两颗：客服 + 生成制作单 */
 .bottom-bar-actions {
   display: flex;
   align-items: center;

@@ -24,7 +24,7 @@ export class ShippingAssistantWecomController {
   constructor(private readonly service: ShippingAssistantService) {}
 
   @Get('callback')
-  @ApiOperation({ summary: '企业微信「七号厨房发货助手」接收消息 URL 校验' })
+  @ApiOperation({ summary: '企业微信「Setar赛文的食堂发货助手」接收消息 URL 校验' })
   verify(
     @Query()
     query: {
@@ -45,7 +45,7 @@ export class ShippingAssistantWecomController {
   @Post('callback')
   @HttpCode(200)
   @ApiOperation({
-    summary: '企业微信「七号厨房发货助手」消息接收（5 秒内幂等落库）',
+    summary: '企业微信「Setar赛文的食堂发货助手」消息接收（5 秒内幂等落库）',
   })
   async receive(
     @Query()
@@ -154,7 +154,7 @@ export class AdminShippingAssistantController {
 
   @Post('send')
   @ApiSecurity('X-Admin-Token')
-  @ApiOperation({ summary: '经「七号厨房发货助手」发送文本通知' })
+  @ApiOperation({ summary: '经「Setar赛文的食堂发货助手」发送文本通知' })
   async send(@Body() body: { content: string; touser?: string }) {
     const sent = await this.service.sendWecomText(body.content, body.touser);
     return ApiResponseDto.success({ sent });

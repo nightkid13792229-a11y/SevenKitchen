@@ -775,7 +775,7 @@ export class SupplementPlanService {
           })),
           fallbackAmount: null,
           unavailableReason:
-            available.length > 0 ? null : '暂时买不到，找 Seven爸爸',
+            available.length > 0 ? null : '暂时买不到，请联系客服',
           preparationMethod: item.preparationMethod,
           addTimingLabel: item.addTimingLabel,
           sortOrder: item.sortOrder,

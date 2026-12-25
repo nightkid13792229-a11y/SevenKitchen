@@ -80,7 +80,7 @@
       <CustomerServiceInlineButton
         class="customer-service-bottom-action"
         compact
-        label="找Seven爸"
+        label="客服"
         source-type="AFTERSALE"
         :order-id="orderId"
         :order-no="orderInfo?.orderNo || formatOrderId(orderId)"

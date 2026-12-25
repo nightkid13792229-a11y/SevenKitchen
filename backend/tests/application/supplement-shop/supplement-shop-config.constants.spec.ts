@@ -28,7 +28,7 @@ describe('补剂首发目标差异检查', () => {
       solidShelfLifeMonths: 9,
       oilShelfLifeMonths: 6,
       minRemainingShelfLifeDays: 90,
-      labelBrandName: '赛文的食堂',
+      labelBrandName: 'Setar赛文的食堂',
       labelIncludeDesiccantNotice: true,
     };
     expect(diffSupplementLaunchTargets(config)).toEqual([]);
@@ -65,7 +65,7 @@ describe('补剂首发目标差异检查', () => {
       solidShelfLifeMonths: 9,
       oilShelfLifeMonths: 6,
       minRemainingShelfLifeDays: 90,
-      labelBrandName: '赛文的食堂',
+      labelBrandName: 'Setar赛文的食堂',
       labelIncludeDesiccantNotice: true,
     };
     expect(diffSupplementLaunchTargets(config)).toEqual([]);

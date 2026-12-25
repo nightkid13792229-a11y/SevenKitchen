@@ -77,9 +77,9 @@ describe('试吃装 · 结算页（stockBuy 模式）', () => {
     expect(source).toContain('estimatedShippingDate');
     expect(source).toContain('if (isStockOrder.value) return true');
     expect(source).toContain("isStockOrder.value ? 'TASTING_PACK' : 'FRESH_FOOD'");
-    expect(source).toContain('v-if="!isStockOrder" class="info-card dog-info-card"');
-    expect(source).toContain('v-if="!isStockOrder" class="info-card requirement-card"');
-    expect(source).toContain('可申请全额退款，或联系客服补发');
+    expect(source).toContain('v-if="!isStockOrder" class="dog-summary-bar"');
+    expect(source).toContain('v-if="!isStockOrder" class="prep-summary-box"');
+    expect(source).toContain('破损/变质免寄回，全额退款或联系客服补发');
     expect(source).not.toContain('现货商品');
     expect(source).not.toContain('已在库冷冻保存');
   });

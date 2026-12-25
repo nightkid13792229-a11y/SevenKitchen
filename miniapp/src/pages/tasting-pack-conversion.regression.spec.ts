@@ -117,12 +117,12 @@ describe('Task 10 · 多食谱合并预定页（multi-order.vue）与结算页�
 
   it('Task 6 & QA Fix：checkout/index.vue 多食谱去重分装明细、隐藏 0g 每日食量、续价调 quoteMultiRecipeFreshFood、跨截单 ETA 变更提醒、16:9 封面与专属取消说明', () => {
     expect(checkoutSrc).toContain('v-if="!isMultiFreshOrder && orderConfig.packagePlan.length"');
-    expect(checkoutSrc).toContain('多食谱按各菜能量密度独立计算');
+    expect(checkoutSrc).toContain('isMultiFreshOrder.value || !orderConfig.value.dailyIntakeG');
     expect(checkoutSrc).toContain('quoteMultiRecipeFreshFood');
     expect(checkoutSrc).toContain('orderConfig.value.estimatedShippingDate = res.data.estimatedShippingDate');
     expect(checkoutSrc).toContain('etaChanged');
     expect(checkoutSrc).toContain('aspect-ratio: 16 / 9');
-    expect(checkoutSrc).toContain('付款后在发货准备前可自助取消并全额退款');
+    expect(checkoutSrc).toContain('发货准备前可自助取消并全额退款');
     expect(checkoutSrc).not.toContain('现货商品');
     expect(checkoutSrc).not.toContain('已在库冷冻保存');
   });

@@ -1,6 +1,6 @@
 <template>
   <view class="checkout-page">
-    <!-- 管理员内部自用单开关（仅 ADMIN 且非试吃装现货可见，默认关闭） -->
+    <!-- 管理员内部自用单开关（仅 ADMIN 且非试吃装现货、未建单前可见） -->
     <view v-if="showSelfUseToggle" class="section self-use-toggle-section">
       <view class="self-use-toggle-row">
         <view class="self-use-toggle-copy">
@@ -8,9 +8,7 @@
             <text class="self-use-pill">自用</text>
             <text class="self-use-toggle-title">内部自用单</text>
           </view>
-          <text class="self-use-toggle-desc">
-            0 元直达已付款、免邮寄，制作完工进入急冻后自动完成
-          </text>
+          <text class="self-use-toggle-desc">0元免付免邮 · 急冻后自动完成</text>
         </view>
         <switch
           :checked="isSelfUseOrder"
@@ -20,26 +18,28 @@
       </view>
     </view>
 
-    <!-- 内部自用免邮寄提示条 -->
+    <!-- 1. 收货地址 / 内部自用免邮条 -->
     <view v-if="activeSelfUse" class="section self-use-address-banner">
       <text class="self-use-pill">内部自用</text>
       <text class="self-use-address-text">内部自用免邮寄，无需填写收货地址</text>
     </view>
 
-    <!-- 确认地址 -->
-    <view v-else class="section address-section" @tap="openAddressSelector">
-      <view class="section-title">
-        <text class="title-text">确认地址</text>
-      </view>
-
+    <view v-else class="section address-section">
       <!-- 有地址 -->
-      <view v-if="selectedAddress" class="address-card">
+      <view
+        v-if="selectedAddress"
+        class="address-card"
+        @tap="openAddressSelector"
+      >
+        <view class="address-pin">
+          <text class="address-pin-text">收</text>
+        </view>
         <view class="address-info">
           <view class="address-header">
-            <text class="recipient"
-              >{{ selectedAddress.recipientName }}
-              {{ formatPhoneDisplay(selectedAddress.phone) }}</text
-            >
+            <text class="recipient">{{ selectedAddress.recipientName }}</text>
+            <text class="recipient-phone">{{
+              formatPhoneDisplay(selectedAddress.phone)
+            }}</text>
             <text v-if="selectedAddress.isDefault" class="default-badge"
               >默认</text
             >
@@ -52,307 +52,423 @@
         <text class="arrow">›</text>
       </view>
 
-      <!-- 无地址 -->
-      <view v-else class="no-address-card">
-        <view class="empty-content">
-          <text class="empty-text">暂无收货地址</text>
-          <button class="btn-add-address" @tap.stop="goToAddAddress">
-            新增地址
-          </button>
+      <!-- 无地址：整卡与按钮统一落点直达新增 -->
+      <view v-else class="no-address-card" @tap="goToAddAddress">
+        <view class="no-address-left">
+          <view class="address-pin address-pin--empty">
+            <text class="address-pin-text address-pin-text--empty">+</text>
+          </view>
+          <view class="no-address-copy">
+            <text class="empty-title">请添加收货地址</text>
+            <text class="empty-sub">添加后即可下单</text>
+          </view>
+        </view>
+        <button class="btn-add-address" @tap.stop="goToAddAddress">
+          去添加
+        </button>
+      </view>
+
+      <view class="address-accent-bar" />
+    </view>
+
+    <!-- 2. 冷链履约时间：试吃装（2步冷链轴） / 鲜食（快捷3天胶囊 + 3步冷链轴） -->
+    <view v-if="isStockOrder" class="section schedule-section">
+      <view class="section-head">
+        <text class="title-text">发货时间</text>
+        <text class="schedule-badge">冷链合箱</text>
+      </view>
+
+      <view class="timeline-card timeline-card--stock">
+        <view class="timeline-stock-col">
+          <text class="timeline-dot timeline-dot--solid">1</text>
+          <view class="timeline-stock-copy">
+            <text class="timeline-step-label">预计发出</text>
+            <text class="timeline-step-value">{{ stockShippingEtaText }}</text>
+          </view>
+        </view>
+        <view class="timeline-stock-divider" />
+        <view class="timeline-stock-col">
+          <text class="timeline-dot timeline-dot--gold">2</text>
+          <view class="timeline-stock-copy">
+            <text class="timeline-step-label">预计送达</text>
+            <text class="timeline-step-value">{{
+              stockDeliveryDateRange || '顺丰 1-2 日达'
+            }}</text>
+          </view>
         </view>
       </view>
-
-      <!-- 配送说明 -->
-      <view class="shipping-note">
-        <text class="note-text">默认顺丰特快，1至2日送达</text>
-      </view>
     </view>
 
-    <!-- 试吃装：不选制作日，仅展示干净的预计发货时间 -->
-    <view v-if="isStockOrder" class="section production-date-section">
-      <view class="section-title">
-        <text class="title-text">发货时间</text>
-      </view>
-      <view class="date-display-button">
-        <text class="date-label">预计发出</text>
-        <text class="date-value">{{ stockShippingEtaText }}</text>
-        <text class="auto-tag">冷链合箱</text>
-      </view>
-      <view class="date-tips">
-        <text class="tip-text">每道食谱 100g 独立真空冷冻封装，顺丰冷链一次发出</text>
-      </view>
-    </view>
-
-    <!-- 确认日期（鲜食：需要排产） -->
-    <view v-else class="section production-date-section">
-      <view class="section-title">
-        <text class="title-text">确认日期</text>
+    <view v-else class="section schedule-section">
+      <view class="section-head">
+        <text class="title-text">预约制作日期</text>
+        <text class="schedule-rule">6:00前可约当天，次日急冻发出</text>
       </view>
 
-      <!-- 直接点日期弹出系统日历选择 -->
-      <picker
-        mode="date"
-        :value="selectedProductionDate"
-        :start="currentMinProductionDate()"
-        @change="onProductionDateChange"
-        @tap="syncProductionDateFloor"
-      >
-        <view class="date-display-button">
-          <text class="date-label">制作日期：</text>
-          <text class="date-value">{{
+      <!-- 跨过 6:00 截单自动顺延提醒 -->
+      <view v-if="cutoffShiftedNotice" class="inline-alert">
+        <text class="inline-alert-badge">!</text>
+        <text class="inline-alert-text">{{ cutoffShiftedNotice }}</text>
+      </view>
+
+      <!-- 快捷 3 天胶囊 + 原生日期选择器（点一次直出系统日历） -->
+      <view class="quick-date-grid">
+        <view
+          v-for="item in quickProductionDates"
+          :key="item.value"
+          class="quick-date-pill"
+          :class="{ 'is-active': selectedProductionDate === item.value }"
+          @tap="selectQuickProductionDate(item.value)"
+        >
+          <text class="quick-date-md">{{ item.label }}</text>
+          <text class="quick-date-tag">{{ item.tag }}</text>
+        </view>
+
+        <picker
+          class="quick-date-picker"
+          mode="date"
+          :value="selectedProductionDate"
+          :start="currentMinProductionDate()"
+          @change="onProductionDateChange"
+          @tap="syncProductionDateFloor"
+        >
+          <view
+            class="quick-date-pill quick-date-pill--more"
+            :class="{ 'is-active': isCustomPickedProductionDate }"
+          >
+            <text class="quick-date-md">{{
+              isCustomPickedProductionDate
+                ? formatDisplayDate(selectedProductionDate)
+                : '更多日期'
+            }}</text>
+            <text class="quick-date-tag">{{
+              isCustomPickedProductionDate ? '已选 ▾' : '日历 ▾'
+            }}</text>
+          </view>
+        </picker>
+      </view>
+
+      <!-- 自用单提示 / 3步可视化冷链时间轴 -->
+      <view v-if="activeSelfUse" class="self-use-schedule-note">
+        <text class="self-use-schedule-dot">✓</text>
+        <text class="self-use-schedule-text">
+          {{ formatDisplayDate(selectedProductionDate) }} 制作完工进入急冻后，订单将自动完成
+        </text>
+      </view>
+
+      <view v-else class="timeline-card">
+        <view class="timeline-line" />
+        <view class="timeline-step">
+          <text class="timeline-dot timeline-dot--solid">1</text>
+          <text class="timeline-step-label">当日现做</text>
+          <text class="timeline-step-value">{{
             formatDisplayDate(selectedProductionDate)
           }}</text>
-          <text class="auto-tag">预约制作日期</text>
-          <text class="picker-arrow">▼</text>
         </view>
-      </picker>
-
-      <!-- 提示文字 -->
-      <view class="date-tips">
-        <text class="tip-text">每天早上6点前下单可预约当天，6点后最早次日制作</text>
-        <text v-if="activeSelfUse" class="tip-text tip-text--self-use">
-          厨房制作完工并进入急冻后，订单将自动完成
-        </text>
-        <text v-else class="tip-text">制作完成后，需要急冻24小时后再发货</text>
-      </view>
-
-      <!-- 发货日期和收货日期并排展示（内部自用免发货） -->
-      <view v-if="!activeSelfUse" class="date-info-row">
-        <view class="date-info-item-left">
-          <text class="date-info-label">预计发货日期</text>
-          <text class="date-info-value">{{
+        <view class="timeline-step">
+          <text class="timeline-dot timeline-dot--gold">2</text>
+          <text class="timeline-step-label">急冻24h发出</text>
+          <text class="timeline-step-value">{{
             formatDisplayDate(calculatedShippingDate)
           }}</text>
         </view>
-        <view class="date-info-item-right">
-          <text class="date-info-label">预计收货日期</text>
-          <text class="date-info-value">{{ estimatedDeliveryDateRange }}</text>
+        <view class="timeline-step">
+          <text class="timeline-dot timeline-dot--outline">3</text>
+          <text class="timeline-step-label">预计送达</text>
+          <text class="timeline-step-value">{{
+            estimatedDeliveryDateRange
+          }}</text>
         </view>
       </view>
     </view>
 
-    <!-- 订单信息 -->
-    <view class="section config-info-section">
-      <view class="section-title">
-        <text class="title-text">订单信息</text>
-      </view>
+    <!-- 3. 鲜食清单（单卡整合：商品头 + 爱犬单行摘要 + 份量3指标 + 分装/多食谱 + 制作提示 + 折叠纯备注） -->
+    <view class="section items-section">
+      <view class="section-head">
+        <text class="title-text">鲜食清单</text>
 
-      <!-- 食谱（移到顶部，不显示标题） -->
-      <view class="info-card recipe-card-top">
-        <view class="recipe-content">
-          <image
-            v-if="orderConfig.recipeCoverImage"
-            :src="orderConfig.recipeCoverImage"
-            class="recipe-cover-small"
-            mode="aspectFill"
-          />
-          <view v-else class="recipe-cover-placeholder">
-            <text>{{ orderConfig.recipeName?.charAt(0) }}</text>
-          </view>
-          <text class="recipe-name">{{ orderConfig.recipeName }}</text>
-          <text v-if="orderConfig.lifeStageLabel" class="recipe-version">{{ orderConfig.lifeStageLabel }}</text>
-        </view>
-      </view>
-
-      <!-- 爱犬信息（现货不绑定狗狗，整块隐藏） -->
-      <view v-if="!isStockOrder" class="info-card dog-info-card">
-        <text class="info-card-title">爱犬信息</text>
-        <view class="config-grid">
-          <view class="config-item">
-            <text class="config-label">名称</text>
-            <text class="config-value">{{ orderConfig.dogName }}</text>
-          </view>
-          <view class="config-item">
-            <text class="config-label">品种</text>
-            <text class="config-value">{{ orderConfig.breedName || '-' }}</text>
-          </view>
-          <view class="config-item">
-            <text class="config-label">体重</text>
-            <text class="config-value">{{
-              orderConfig.weightKg ? orderConfig.weightKg + 'kg' : '-'
-            }}</text>
-          </view>
-          <view class="config-item">
-            <text class="config-label">每日餐数</text>
-            <text class="config-value">{{ orderConfig.mealsPerDay }}餐</text>
-          </view>
-          <view v-if="!isMultiFreshOrder" class="config-item">
-            <text class="config-label">每日食量</text>
-            <text class="config-value">{{ orderConfig.dailyIntakeG }}g</text>
-          </view>
-          <view v-else class="config-item">
-            <text class="config-label">食量计算</text>
-            <text class="config-value">多食谱按各菜能量密度独立计算</text>
-          </view>
-        </view>
-      </view>
-
-      <!-- 订购信息 -->
-      <view class="info-card order-info-card">
-        <text class="info-card-title">订购信息</text>
-        <view class="config-grid">
-          <view v-if="isStockOrder" class="config-item">
-            <text class="config-label">购买数量</text>
-            <text class="config-value">{{ orderConfig.sets }}套</text>
-          </view>
-          <view v-if="isStockOrder && orderConfig.estimatedShippingDate" class="config-item">
-            <text class="config-label">发货时间</text>
-            <text class="config-value">{{ stockShippingEtaText }}</text>
-          </view>
-          <view v-else-if="!isStockOrder" class="config-item">
-            <text class="config-label">预计可喂</text>
-            <text class="config-value"
-              >{{ orderConfig.estimatedFeedDays }}天</text
+        <!-- 试吃装：直接就地增减套数 -->
+        <view
+          v-if="isStockOrder && canEditStockSetsInPlace"
+          class="sets-stepper"
+        >
+          <text class="sets-stepper-label">套数</text>
+          <view class="stepper-box">
+            <view
+              class="stepper-btn"
+              :class="{
+                'is-disabled': orderConfig.sets <= 1 || repricing,
+              }"
+              @tap="changeStockSets(-1)"
+              >−</view
+            >
+            <text class="stepper-val">{{ orderConfig.sets }}</text>
+            <view
+              class="stepper-btn"
+              :class="{
+                'is-disabled':
+                  orderConfig.sets >= stockMaxSets || repricing,
+              }"
+              @tap="changeStockSets(1)"
+              >+</view
             >
           </view>
-          <view class="config-item">
-            <text class="config-label">总分装数</text>
-            <text class="config-value">{{ orderConfig.totalPackages }}袋</text>
-          </view>
-          <view class="config-item">
-            <text class="config-label">总净重</text>
-            <text class="config-value">{{ orderConfig.totalGrams }}g</text>
-          </view>
         </view>
 
-        <!-- 多食谱合并预定明细 -->
+        <!-- 鲜食单/多食谱：当前页弹半屏抽屉就地修改份量/分装 -->
         <view
-          v-if="isMultiFreshOrder && orderConfig.multiItems && orderConfig.multiItems.length > 0"
-          class="package-plan-section"
+          v-else-if="canEditFreshConfigInPlace"
+          class="edit-config-trigger"
+          @tap="openConfigEditor"
         >
-          <text class="info-card-subtitle">合并预定食谱（共 {{ orderConfig.multiItems.length }} 道）</text>
-          <view
-            v-for="mItem in orderConfig.multiItems"
-            :key="mItem.recipeId"
-            class="package-plan-row"
+          <text class="edit-config-trigger-text">{{
+            isMultiFreshOrder ? '调整份量 ›' : '修改份量/分装 ›'
+          }}</text>
+        </view>
+      </view>
+
+      <!-- 商品主头 -->
+      <view class="recipe-head">
+        <image
+          v-if="orderConfig.recipeCoverImage"
+          :src="orderConfig.recipeCoverImage"
+          class="recipe-cover-small"
+          mode="aspectFill"
+        />
+        <view v-else class="recipe-cover-placeholder">
+          <text>{{ orderConfig.recipeName?.charAt(0) || '鲜' }}</text>
+        </view>
+        <view class="recipe-head-meta">
+          <text class="recipe-name">{{ orderConfig.recipeName }}</text>
+          <text v-if="orderConfig.lifeStageLabel" class="recipe-version">{{
+            orderConfig.lifeStageLabel
+          }}</text>
+        </view>
+      </view>
+
+      <!-- 爱犬单行摘要（试吃装不绑定狗狗，整块隐藏） -->
+      <view v-if="!isStockOrder" class="dog-summary-bar">
+        <view class="dog-summary-left">
+          <text class="dog-summary-badge">犬</text>
+          <text class="dog-summary-main">{{ dogSummaryPrimaryText }}</text>
+        </view>
+        <text class="dog-summary-right">{{ dogSummaryIntakeText }}</text>
+      </view>
+
+      <!-- 份量 3 指标 -->
+      <view class="metrics-strip">
+        <view v-if="isStockOrder" class="metric-cell">
+          <text class="metric-label">购买数量</text>
+          <text class="metric-value">{{ orderConfig.sets }}套</text>
+        </view>
+        <view v-else class="metric-cell">
+          <text class="metric-label">预计可喂</text>
+          <text class="metric-value metric-value--primary"
+            >{{ orderConfig.estimatedFeedDays }}天</text
           >
-            <text class="package-plan-row-text">
-              {{ mItem.recipeName }} · {{ mItem.packageSpecG }}g × {{ mItem.packageCount }}袋（{{ mItem.quantityG }}g）{{ mItem.discountTag ? ` · ${mItem.discountTag}` : '' }}
-            </text>
-          </view>
         </view>
 
+        <view class="metric-divider" />
+
+        <view class="metric-cell">
+          <text class="metric-label">总分装</text>
+          <text class="metric-value">{{ orderConfig.totalPackages }}袋</text>
+        </view>
+
+        <view class="metric-divider" />
+
+        <view class="metric-cell">
+          <text class="metric-label">总净重</text>
+          <text class="metric-value">{{ orderConfig.totalGrams }}g</text>
+        </view>
+      </view>
+
+      <!-- 多食谱合并预定明细 -->
+      <view
+        v-if="
+          isMultiFreshOrder &&
+          orderConfig.multiItems &&
+          orderConfig.multiItems.length > 0
+        "
+        class="multi-items-list"
+      >
         <view
-          v-if="!isMultiFreshOrder && orderConfig.packagePlan.length"
-          class="package-plan-section"
+          v-for="mItem in orderConfig.multiItems"
+          :key="mItem.recipeId"
+          class="multi-item-row"
         >
-          <text class="info-card-subtitle">分装明细</text>
-          <view
+          <view class="multi-item-info">
+            <text class="multi-item-name">{{ mItem.recipeName }}</text>
+            <text class="multi-item-spec"
+              >{{ mItem.packageSpecG }}g × {{ mItem.packageCount }}袋（{{
+                mItem.quantityG
+              }}g）</text
+            >
+          </view>
+          <text v-if="mItem.discountTag" class="multi-item-tag">{{
+            mItem.discountTag
+          }}</text>
+        </view>
+      </view>
+
+      <!-- 单食谱 / 试吃装分装规格 -->
+      <view
+        v-if="!isMultiFreshOrder && orderConfig.packagePlan.length"
+        class="package-spec-wrap"
+      >
+        <text class="package-spec-label">分装规格</text>
+        <view class="package-spec-pills">
+          <text
             v-for="(row, index) in orderConfig.packagePlan"
             :key="`${row.packageSpecG}-${row.packageCount}-${index}`"
-            class="package-plan-row"
+            class="package-spec-pill"
+            >{{ row.packageSpecG }}g × {{ row.packageCount }}袋</text
           >
-            <text class="package-plan-row-text"
-              >{{ row.packageSpecG }}g × {{ row.packageCount }}袋</text
-            >
-          </view>
         </view>
       </view>
 
-      <!-- 制作说明（现货没有加工要求，整块隐藏） -->
-      <view v-if="!isStockOrder" class="info-card requirement-card">
-        <text class="info-card-title">制作说明</text>
-        <view class="config-grid">
-          <view class="config-item">
-            <text class="config-label">烹饪要求</text>
-            <text class="config-value">{{
-              orderConfig.cookingMethod === 'RAW'
-                ? '生鲜急冻发货，收货后需蒸 / 炖 / 低温慢煮熟透后食用'
-                : '预加热'
+      <!-- 制作与补剂说明（试吃装隐藏；单列紧凑两行，告别窄竖条） -->
+      <view v-if="!isStockOrder" class="prep-summary-box">
+        <view class="prep-summary-row">
+          <text class="prep-tag prep-tag--gold">烹饪</text>
+          <text class="prep-text">{{
+            orderConfig.cookingMethod === 'RAW'
+              ? '生鲜急冻 · 收货后请蒸/炖煮熟食用'
+              : '预加热'
+          }}</text>
+        </view>
+        <view class="prep-summary-row">
+          <text class="prep-tag prep-tag--green">补剂</text>
+          <text class="prep-text">已配齐配方全部补剂</text>
+        </view>
+      </view>
+
+      <!-- 折叠式订单备注（纯输入框，无快捷标签、无内部话术） -->
+      <view class="order-note-block">
+        <view class="order-note-header" @tap="toggleOrderNote">
+          <text class="order-note-title">订单备注</text>
+          <view class="order-note-preview-wrap">
+            <text
+              class="order-note-preview"
+              :class="{ 'has-value': customerNote.trim().length > 0 }"
+              >{{
+                customerNote.trim() || '选填，如配送或分装要求'
+              }}</text
+            >
+            <text class="order-note-arrow">{{
+              noteExpanded ? '▴' : '›'
             }}</text>
           </view>
-          <view class="config-item">
-            <text class="config-label">补剂配比</text>
-            <text class="config-value">厨房已按配方配齐全部补剂，无需另购</text>
-          </view>
+        </view>
+
+        <view v-if="noteExpanded" class="order-note-editor">
+          <textarea
+            v-model="customerNote"
+            class="order-note-input"
+            maxlength="200"
+            auto-height
+            placeholder="选填，如配送或分装要求"
+          />
+          <text class="order-note-count">{{ customerNote.length }}/200</text>
         </view>
       </view>
     </view>
 
-    <view class="section order-note-section">
-      <view class="section-title">
-        <text class="title-text">订单备注</text>
-      </view>
-      <textarea
-        v-model="customerNote"
-        class="order-note-input"
-        maxlength="200"
-        auto-height
-        placeholder="可填写过敏提醒、分装标签、配送时间等特殊要求"
-      />
-      <view class="order-note-footer">
-        <text class="order-note-hint"
-          >备注会随订单一起提交，客服和制作同事都能看到。</text
-        >
-        <text class="order-note-count">{{ customerNote.length }}/200</text>
-      </view>
-    </view>
-
-    <!-- 价格汇总（简化版） -->
+    <!-- 4. 费用明细与安心保障 -->
     <view class="section price-section">
-      <view class="section-title">
-        <text class="title-text">订单金额</text>
+      <view class="section-head">
+        <text class="title-text">费用明细</text>
+        <text v-if="activeSelfUse" class="self-use-pill">内部自用</text>
       </view>
 
-      <view class="price-card-simple">
-        <view class="price-label-wrap">
-          <text class="price-label">支付金额</text>
-          <text v-if="activeSelfUse" class="self-use-pill">内部自用</text>
+      <!-- 报价自动刷新且金额变化时的内联说明 -->
+      <view v-if="priceRefreshNotice" class="inline-alert">
+        <text class="inline-alert-badge">!</text>
+        <text class="inline-alert-text">{{ priceRefreshNotice }}</text>
+      </view>
+
+      <view class="bill-rows">
+        <view class="bill-row">
+          <text class="bill-label">{{
+            isStockOrder ? '试吃装金额' : '鲜食原价'
+          }}</text>
+          <text class="bill-value"
+            >¥{{ displayOriginalAmount.toFixed(2) }}</text
+          >
+        </view>
+
+        <view
+          v-if="!activeSelfUse && !isStockOrder && directBuyPrice.discountAmount > 0"
+          class="bill-row"
+        >
+          <text class="bill-label">周期阶梯优惠</text>
+          <text class="bill-value bill-value--discount"
+            >-¥{{ directBuyPrice.discountAmount.toFixed(2) }}</text
+          >
+        </view>
+
+        <view class="bill-row">
+          <text class="bill-label">顺丰冷链</text>
+          <text class="bill-value bill-value--primary">{{
+            activeSelfUse ? '免邮寄' : '包邮 ¥0.00'
+          }}</text>
+        </view>
+
+        <view v-if="activeSelfUse && totalAmount > 0" class="bill-row">
+          <text class="bill-label bill-label--self-use">自用核销</text>
+          <text class="bill-value bill-value--self-use"
+            >-¥{{ totalAmount.toFixed(2) }}</text
+          >
+        </view>
+      </view>
+
+      <view class="bill-total-row">
+        <view class="bill-total-left">
+          <text class="price-label">应付总额</text>
+          <text v-if="!activeSelfUse" class="bill-unit-hint"
+            >（{{ bottomPricePerPackageText }}）</text
+          >
         </view>
         <view class="price-value-wrap">
-          <text class="price-value-large">¥{{ displayTotalAmount.toFixed(2) }}</text>
-          <text v-if="activeSelfUse && totalAmount > 0" class="price-ref-strike">
-            原估算 ¥{{ totalAmount.toFixed(2) }}
+          <text
+            v-if="activeSelfUse && totalAmount > 0"
+            class="price-ref-strike"
+          >
+            ¥{{ totalAmount.toFixed(2) }}
           </text>
+          <text class="price-value-large"
+            >¥{{ displayTotalAmount.toFixed(2) }}</text
+          >
         </view>
       </view>
 
-      <view
-        v-if="!activeSelfUse && !isStockOrder && directBuyPrice.discountAmount > 0"
-        class="price-discount-row"
-      >
-        <text class="price-discount-label">周期阶梯优惠</text>
-        <text class="price-discount-value">-¥{{ directBuyPrice.discountAmount.toFixed(2) }}</text>
-      </view>
-
-      <view class="price-card-note">
-        <text v-if="activeSelfUse" class="price-note-text">
-          商品金额 ¥0.00 / 运费 ¥0.00（内部自用）
-        </text>
-        <text v-else class="price-note-text">已含顺丰冷链配送（不另收运费）</text>
-      </view>
-
-      <!-- 售后保障复述：支付前最后一次安心（与订购页同一口径） -->
+      <!-- 品质保障 + 1行精简取消规则 -->
       <view class="checkout-assurance">
         <text class="checkout-assurance-icon">✓</text>
         <text class="checkout-assurance-text">
           <template v-if="isStockOrder">
-            收到后如有破损、变质等品质问题，可申请全额退款，或联系客服补发
+            破损/变质免寄回，全额退款或联系客服补发
           </template>
           <template v-else>
-            收到后如有破损、变质等品质问题，可申请全额退款或免费重做
+            破损/变质免寄回，全额退款或免费重做
           </template>
         </text>
       </view>
 
-      <!--
-        取消政策：必须在支付前明确告知。
-        我们按预约当天采买、当天制作，一旦进入采购就无法撤回，
-        所以"开始备料后不能取消"这条规则只有提前说清楚才站得住。
-      -->
       <view class="checkout-cancel-policy">
-        <text class="checkout-cancel-policy-title">关于取消</text>
-        <text v-if="isStockOrder" class="checkout-cancel-policy-text">
-          付款后在发货准备前可自助取消并全额退款；进入备货/发货流程后如需修改或取消，请联系客服协助处理。
-        </text>
-        <text v-else class="checkout-cancel-policy-text">
-          支付后到进入采购前，可以随时取消并全额退款。
-          我们按您的预约日期当天采买、当天制作，一旦开始采购与制作，食材已单独投入，无法取消。
+        <text class="checkout-cancel-policy-text">
+          <text class="checkout-cancel-policy-title">取消规则：</text>
+          <template v-if="isStockOrder">
+            发货准备前可自助取消并全额退款，进入备货后请联系客服。
+          </template>
+          <template v-else>
+            进入采购前随时全额退；预约当天开始采购后不可取消。
+          </template>
         </text>
       </view>
     </view>
 
-    <!-- 底部操作栏 -->
+    <!-- 5. 底部操作栏 -->
     <view class="bottom-bar">
       <CustomerServiceInlineButton
         class="customer-service-bottom-action"
@@ -367,42 +483,44 @@
       <view class="bottom-price">
         <view class="bottom-total-row">
           <text class="bottom-total">{{ bottomPriceTitle }}</text>
-          <text v-if="activeSelfUse" class="self-use-pill self-use-pill--sm">自用</text>
+          <text v-if="activeSelfUse" class="self-use-pill self-use-pill--sm"
+            >自用</text
+          >
         </view>
         <view class="bottom-estimate">
-          <text v-if="!activeSelfUse" class="bottom-price-per-package">{{ bottomPricePerPackageText }}</text>
-          <text class="bottom-shipping-note">{{ activeSelfUse ? '内部自用免邮寄' : '已含顺丰冷链配送' }}</text>
+          <text v-if="!activeSelfUse" class="bottom-price-per-package">{{
+            bottomPricePerPackageText
+          }}</text>
+          <text class="bottom-shipping-note">{{
+            activeSelfUse ? '内部自用免邮寄' : '顺丰冷链包邮'
+          }}</text>
         </view>
       </view>
       <button
         class="btn-submit-order"
-        :disabled="submitting"
-        :class="{ 'is-disabled': !canSubmitOrder || submitting }"
+        :disabled="submitting || repricing"
+        :class="{
+          'is-self-use': activeSelfUse,
+          'is-need-address': needsAddressGuide,
+          'is-disabled': submitting || repricing || !pricingSnapshotId,
+        }"
         @tap="submitOrder()"
       >
-        {{
-          submitting
-            ? activeSelfUse
-              ? '提交中...'
-              : '提交支付中...'
-            : activeSelfUse
-              ? '提交内部自用单（免支付）'
-              : '提交订单并支付'
-        }}
+        {{ submitButtonLabel }}
       </button>
     </view>
 
     <!-- 地址选择器弹窗 -->
     <view
       v-if="showAddressSelector"
-      class="address-selector-overlay"
+      class="sheet-overlay"
       @tap="closeAddressSelector"
     >
-      <view class="address-selector" @tap.stop>
+      <view class="sheet-panel" @tap.stop>
         <view class="selector-header">
           <view class="selector-title-wrap">
             <text class="selector-title">选择收货地址</text>
-            <text class="selector-subtitle">顺丰冷链特快配送，请核对手机号与门牌</text>
+            <text class="selector-subtitle">请核对收件人电话与门牌号</text>
           </view>
           <text class="selector-close" @tap="closeAddressSelector">×</text>
         </view>
@@ -419,12 +537,18 @@
                 class="selector-radio"
                 :class="{ checked: selectedAddress?.id === addr.id }"
               >
-                <text v-if="selectedAddress?.id === addr.id" class="selector-radio-tick">✓</text>
+                <text
+                  v-if="selectedAddress?.id === addr.id"
+                  class="selector-radio-tick"
+                  >✓</text
+                >
               </view>
               <view class="list-address-info">
                 <view class="list-address-header">
                   <text class="list-recipient">{{ addr.recipientName }}</text>
-                  <text class="list-phone">{{ formatPhoneDisplay(addr.phone) }}</text>
+                  <text class="list-phone">{{
+                    formatPhoneDisplay(addr.phone)
+                  }}</text>
                   <text v-if="addr.isDefault" class="default-badge">默认</text>
                 </view>
                 <text class="list-detail"
@@ -444,8 +568,182 @@
           <button class="btn-manage-address" @tap="goToAddressList">
             管理地址
           </button>
-          <button class="btn-add-address-sheet" @tap="goToAddAddressFromSheet">
+          <button
+            class="btn-add-address-sheet"
+            @tap="goToAddAddressFromSheet"
+          >
             新增收货地址
+          </button>
+        </view>
+      </view>
+    </view>
+
+    <!-- 就地修改份量 / 分装半屏抽屉（单食谱 / 多食谱） -->
+    <view
+      v-if="showConfigEditor"
+      class="sheet-overlay"
+      @tap="closeConfigEditor"
+    >
+      <view class="sheet-panel config-sheet" @tap.stop>
+        <view class="selector-header">
+          <view class="selector-title-wrap">
+            <text class="selector-title">{{
+              isMultiFreshOrder ? '调整各食谱份量' : '修改份量与分装'
+            }}</text>
+            <text v-if="orderConfig.dogName" class="selector-subtitle">{{
+              isMultiFreshOrder
+                ? `${orderConfig.dogName} · 整单满 ${MIN_ORDER_WEIGHT_G}g 起订`
+                : `${orderConfig.dogName} · 推荐每日 ${Math.round(orderConfig.dailyIntakeG)}g（${orderConfig.mealsPerDay}餐/天）`
+            }}</text>
+          </view>
+          <text class="selector-close" @tap="closeConfigEditor">×</text>
+        </view>
+
+        <!-- 多食谱逐道调整天数 -->
+        <scroll-view
+          v-if="isMultiFreshOrder"
+          class="config-sheet-body"
+          scroll-y
+        >
+          <view class="config-sheet-inner">
+            <view
+              v-for="(row, rowIdx) in multiDraftRows"
+              :key="row.recipeId"
+              class="multi-draft-card"
+            >
+              <view class="multi-draft-head">
+                <text class="multi-draft-name">{{ row.recipeName }}</text>
+                <text class="multi-draft-spec"
+                  >{{ row.packageSpecG }}g × {{ row.packageCount }}袋（{{
+                    row.quantityG
+                  }}g）</text
+                >
+              </view>
+              <view class="multi-draft-days">
+                <view
+                  v-for="dayOpt in ORDER_CYCLE_OPTIONS"
+                  :key="dayOpt"
+                  class="multi-day-chip"
+                  :class="{ 'is-active': row.cycleDays === dayOpt }"
+                  @tap="selectMultiDraftDays(rowIdx, dayOpt)"
+                >
+                  <text class="multi-day-chip-text">{{ dayOpt }}天装</text>
+                </view>
+              </view>
+            </view>
+
+            <text v-if="configEditorError" class="config-editor-error">{{
+              configEditorError
+            }}</text>
+          </view>
+        </scroll-view>
+
+        <!-- 单食谱切换 7/15/30 天 或 自定义分装 -->
+        <scroll-view v-else class="config-sheet-body" scroll-y>
+          <view class="config-sheet-inner">
+            <view class="tier-grid">
+              <view
+                v-for="tier in singleDraftTiers"
+                :key="tier.days"
+                class="tier-card"
+                :class="{
+                  'is-active':
+                    singleDraftMode === 'tier' &&
+                    singleDraftCycleDays === tier.days,
+                  'is-disabled': !tier.minOrderMet,
+                }"
+                @tap="selectSingleDraftTier(tier)"
+              >
+                <text
+                  v-if="tier.badge && tier.minOrderMet"
+                  class="tier-badge"
+                  >{{ tier.badge }}</text
+                >
+                <text class="tier-days">{{ tier.days }}天装</text>
+                <text class="tier-spec"
+                  >{{ tier.packageSpecG }}g × {{ tier.packageCount }}袋</text
+                >
+                <text v-if="!tier.minOrderMet" class="tier-unavail"
+                  >未满1000g</text
+                >
+                <text v-else class="tier-grams">{{ tier.totalGrams }}g</text>
+              </view>
+            </view>
+
+            <view
+              class="custom-spec-panel"
+              :class="{ 'is-active': singleDraftMode === 'custom' }"
+            >
+              <view class="custom-spec-head">
+                <text class="custom-spec-title">自定义分装</text>
+                <text
+                  class="custom-spec-switch"
+                  @tap="enableSingleDraftCustom"
+                  >{{
+                    singleDraftMode === 'custom' ? '✓ 已启用' : '点此启用'
+                  }}</text
+                >
+              </view>
+
+              <view class="custom-rows">
+                <view
+                  v-for="(row, rowIdx) in customDraftRows"
+                  :key="rowIdx"
+                  class="custom-row"
+                >
+                  <view class="custom-input-box">
+                    <input
+                      class="custom-input"
+                      type="number"
+                      :value="row.specText"
+                      @input="onCustomDraftInput(rowIdx, 'specText', $event)"
+                    />
+                    <text class="custom-unit">g/袋</text>
+                  </view>
+                  <text class="custom-times">×</text>
+                  <view class="custom-input-box">
+                    <input
+                      class="custom-input"
+                      type="number"
+                      :value="row.countText"
+                      @input="onCustomDraftInput(rowIdx, 'countText', $event)"
+                    />
+                    <text class="custom-unit">袋</text>
+                  </view>
+                  <text
+                    v-if="customDraftRows.length > 1"
+                    class="custom-del"
+                    @tap="removeCustomDraftRow(rowIdx)"
+                    >删</text
+                  >
+                </view>
+              </view>
+
+              <view class="custom-spec-foot">
+                <text
+                  class="custom-total-hint"
+                  :class="{ 'is-error': !customDraftMinOrderMet }"
+                  >{{ customDraftSummaryText }}</text
+                >
+                <text class="custom-add-link" @tap="addCustomDraftRow"
+                  >+ 增加规格</text
+                >
+              </view>
+            </view>
+
+            <text v-if="configEditorError" class="config-editor-error">{{
+              configEditorError
+            }}</text>
+          </view>
+        </scroll-view>
+
+        <view class="config-sheet-footer">
+          <button
+            class="btn-confirm-config"
+            :disabled="repricing"
+            @tap="confirmConfigEditor"
+          >
+            {{ repricing ? '正在核算价格...' : '确认修改并重算价格' }}
           </button>
         </view>
       </view>
@@ -456,7 +754,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
-import { request } from '../../utils/api'
+import { request } from '../../utils/api';
 import { createWechatPayment } from '../../api/orders';
 import { requestWechatOrderPayment } from '../../utils/wechat-payment';
 import {
@@ -464,24 +762,28 @@ import {
   quoteTastingPack,
   type MultiRecipeQuoteItemInput,
 } from '../../api/tastingPack';
-import { ensurePhoneBound } from '../../utils/account';
-import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
+import { ensurePhoneBound, getStoredUser } from '../../utils/account';
+import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import { trackFunnelEvent } from '../../utils/funnel';
 import {
   addDaysToDateText,
   earliestCustomerProductionDate,
+  shanghaiTodayText,
 } from '../../utils/date';
 import {
+  MIN_ORDER_WEIGHT_G,
+  MIN_PACKAGE_SPEC_G,
+  ORDER_CYCLE_OPTIONS,
   buildDefaultPackagePlan,
   estimateFeedDays,
   getPackagePlanTotal,
+  isMinimumOrderMet,
 } from '../../utils/order-package-plan';
 import {
   formatAddressRegionText,
   formatPhoneDisplay,
   sortAddressesDefaultFirst,
 } from '../../utils/address-smart-parse';
-import { getStoredUser } from '../../utils/account';
 
 interface CartItem {
   id: string;
@@ -517,6 +819,16 @@ interface Address {
   isDefault?: boolean;
 }
 
+interface MultiFreshItemDisplay {
+  recipeId: string;
+  recipeName: string;
+  quantityG: number;
+  packageCount: number;
+  packageSpecG: number;
+  dailyIntakeG?: number;
+  discountTag?: string;
+}
+
 interface OrderConfig {
   dogId?: string;
   dogName: string;
@@ -536,7 +848,7 @@ interface OrderConfig {
   recipeCoverImage?: string;
   lifeStage?: string;
   lifeStageLabel?: string;
-  /** 订单种类：鲜食（默认）或试吃装现货 */
+  /** 订单种类：鲜食（默认）或试吃装 */
   orderKind?: 'FRESH_FOOD' | 'TASTING_PACK';
   /** 试吃装买了几个套装 */
   sets?: number;
@@ -547,19 +859,27 @@ interface OrderConfig {
   isShipsToday?: boolean;
   /** 是否为多食谱合并预定鲜食单（mode=multiFreshBuy） */
   isMultiFresh?: boolean;
-  multiItems?: Array<{
-    recipeId: string;
-    recipeName: string;
-    quantityG: number;
-    packageCount: number;
-    packageSpecG: number;
-    discountTag?: string;
-  }>;
+  multiItems?: MultiFreshItemDisplay[];
   multiQuoteItems?: MultiRecipeQuoteItemInput[];
   /** 是否撤回了体重计划覆盖 */
   useBaselineEnergy?: boolean;
   /** 复购撤回上次时的原单 ID */
   repurchaseOrderId?: string;
+}
+
+interface CustomDraftRow {
+  specText: string;
+  countText: string;
+}
+
+interface MultiDraftRow {
+  recipeId: string;
+  recipeName: string;
+  dailyIntakeG: number;
+  packageSpecG: number;
+  cycleDays: number;
+  packageCount: number;
+  quantityG: number;
 }
 
 const cartItems = ref<CartItem[]>([]);
@@ -587,7 +907,6 @@ const orderConfig = ref<OrderConfig>({
   tastingPackCode: '',
 });
 
-// 立即购买模式的价格显示（从URL参数获取，仅用于显示）
 const directBuyPrice = ref({
   amountProduct: 0,
   originalAmountProduct: 0,
@@ -598,18 +917,36 @@ const directBuyPrice = ref({
   discountAmount: 0,
 });
 
-// ========== 地址选择器相关 ==========
+// ========== 地址选择器 & 备注 & 状态提示 ==========
 const showAddressSelector = ref(false);
 const addressList = ref<Address[]>([]);
 const customerNote = ref('');
+const noteExpanded = ref(false);
+const cutoffShiftedNotice = ref('');
+const priceRefreshNotice = ref('');
+
 const pendingCreatedOrderId = ref('');
 const pendingOrderConfirmed = ref(false);
 const pendingOrderIsSelfUse = ref(false);
 const isAdminUser = ref(getStoredUser()?.role === 'ADMIN');
 const isSelfUseOrder = ref(false);
 
+// ========== 就地修改份量 / 分装 / 套数 ==========
+const repricing = ref(false);
+const stockMaxSets = ref(5);
+const stockPerSetPacks = ref(0);
+const stockPerSetGrams = ref(0);
+
+const showConfigEditor = ref(false);
+const configEditorError = ref('');
+const singleDraftMode = ref<'tier' | 'custom'>('tier');
+const singleDraftCycleDays = ref<number>(15);
+const customDraftRows = ref<CustomDraftRow[]>([]);
+const multiDraftRows = ref<MultiDraftRow[]>([]);
+
 // ========== 制作日期相关 ==========
 const submitting = ref(false);
+const minProductionDateFloor = ref(currentMinProductionDate());
 
 // 顾客最早只能约到这里：
 // 每天早上 6 点前下单可约当天，6 点起最早次日制作（管理员代下单不受限）。
@@ -619,12 +956,12 @@ function currentMinProductionDate(): string {
   return earliestCustomerProductionDate();
 }
 
-// 选中的制作日期
 const selectedProductionDate = ref(currentMinProductionDate());
 
 /** 页面可能跨过 6 点：把已经不合法的“今天”拉回当前最早可选日 */
 function syncProductionDateFloor(): boolean {
   const min = currentMinProductionDate();
+  minProductionDateFloor.value = min;
   if (!selectedProductionDate.value || selectedProductionDate.value < min) {
     selectedProductionDate.value = min;
     return true;
@@ -632,28 +969,71 @@ function syncProductionDateFloor(): boolean {
   return false;
 }
 
-// 计算发货日期（制作日期 + 1天）
+const quickProductionDates = computed(() => {
+  const min = minProductionDateFloor.value;
+  const today = shanghaiTodayText();
+  const offsets = [0, 1, 2];
+
+  return offsets.map((offset) => {
+    const value = addDaysToDateText(min, offset);
+    let tag = '';
+    if (offset === 0) {
+      tag = value === today ? '今日可约' : '最早可约';
+    } else if (value === addDaysToDateText(today, 1)) {
+      tag = '明天';
+    } else if (value === addDaysToDateText(today, 2)) {
+      tag = '后天';
+    } else if (value === addDaysToDateText(today, 3)) {
+      tag = '大后天';
+    } else {
+      tag = formatWeekdayLabel(value);
+    }
+    return {
+      value,
+      label: formatDisplayDate(value),
+      tag,
+    };
+  });
+});
+
+const isCustomPickedProductionDate = computed(() => {
+  if (!selectedProductionDate.value) return false;
+  return !quickProductionDates.value.some(
+    (item) => item.value === selectedProductionDate.value,
+  );
+});
+
 const calculatedShippingDate = computed(() =>
   selectedProductionDate.value
     ? addDaysToDateText(selectedProductionDate.value, 1)
     : '',
 );
 
-// 计算预计收货日期范围（发货日期 + 1~2天）
 const estimatedDeliveryDateRange = computed(() => {
   if (!calculatedShippingDate.value) return '';
   const start = addDaysToDateText(calculatedShippingDate.value, 1);
   const end = addDaysToDateText(calculatedShippingDate.value, 2);
-  return `${formatDisplayDate(start)}-${formatDisplayDate(end)}`;
+  return formatDisplayDateRange(start, end);
+});
+
+const stockDeliveryDateRange = computed(() => {
+  const shipDate = orderConfig.value.estimatedShippingDate;
+  if (!shipDate || !/^\d{4}-\d{2}-\d{2}/.test(shipDate)) return '';
+  const cleanShip = shipDate.slice(0, 10);
+  const start = addDaysToDateText(cleanShip, 1);
+  const end = addDaysToDateText(cleanShip, 2);
+  return formatDisplayDateRange(start, end);
 });
 
 // ========== 计算属性 ==========
-const totalAmount = computed(() => {
-  return directBuyPrice.value.amountTotal;
-});
+const totalAmount = computed(() => directBuyPrice.value.amountTotal);
 
 const isStockOrder = computed(
   () => orderConfig.value.orderKind === 'TASTING_PACK',
+);
+
+const isMultiFreshOrder = computed(
+  () => Boolean(orderConfig.value.isMultiFresh),
 );
 
 const showSelfUseToggle = computed(
@@ -667,8 +1047,18 @@ const activeSelfUse = computed(
   () => showSelfUseToggle.value && isSelfUseOrder.value,
 );
 
-const displayTotalAmount = computed(() => {
-  return activeSelfUse.value ? 0 : totalAmount.value;
+const displayTotalAmount = computed(() =>
+  activeSelfUse.value ? 0 : totalAmount.value,
+);
+
+const displayOriginalAmount = computed(() => {
+  if (!isStockOrder.value && directBuyPrice.value.discountAmount > 0) {
+    return Math.max(
+      directBuyPrice.value.originalAmountTotal,
+      directBuyPrice.value.amountTotal + directBuyPrice.value.discountAmount,
+    );
+  }
+  return directBuyPrice.value.amountTotal;
 });
 
 const averagePricePerPackage = computed(() => {
@@ -680,9 +1070,9 @@ const isSinglePackageSpec = computed(
   () => orderConfig.value.packagePlan.length === 1,
 );
 
-const bottomPriceTitle = computed(() => {
-  return `¥${displayTotalAmount.value.toFixed(2)}`;
-});
+const bottomPriceTitle = computed(
+  () => `¥${displayTotalAmount.value.toFixed(2)}`,
+);
 
 const bottomPricePerPackageText = computed(() => {
   if (isMultiFreshOrder.value && orderConfig.value.totalPackages > 0) {
@@ -703,39 +1093,146 @@ const bottomPricePerPackageText = computed(() => {
   return `均价 ¥${averagePricePerPackage.value.toFixed(2)}/袋`;
 });
 
-const isMultiFreshOrder = computed(
-  () => Boolean(orderConfig.value.isMultiFresh),
+const stockShippingEtaText = computed(() => {
+  const dateStr = orderConfig.value.estimatedShippingDate;
+  if (!dateStr) return '预计尽快发出';
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+  if (!match) return `${dateStr}`;
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  return orderConfig.value.isShipsToday
+    ? `${m}月${d}日（今日）`
+    : `${m}月${d}日`;
+});
+
+const dogSummaryPrimaryText = computed(() => {
+  const parts = [orderConfig.value.dogName || '爱犬'];
+  if (orderConfig.value.breedName) parts.push(orderConfig.value.breedName);
+  if (orderConfig.value.weightKg) parts.push(`${orderConfig.value.weightKg}kg`);
+  return parts.join(' · ');
+});
+
+const dogSummaryIntakeText = computed(() => {
+  const meals = orderConfig.value.mealsPerDay || 2;
+  if (isMultiFreshOrder.value || !orderConfig.value.dailyIntakeG) {
+    return `每日${meals}餐`;
+  }
+  return `${meals}餐/天 · ${Math.round(orderConfig.value.dailyIntakeG)}g/天`;
+});
+
+const canEditStockSetsInPlace = computed(
+  () =>
+    isStockOrder.value &&
+    Boolean(orderConfig.value.tastingPackCode) &&
+    !pendingCreatedOrderId.value,
 );
+
+const canEditFreshConfigInPlace = computed(() => {
+  if (isStockOrder.value || pendingCreatedOrderId.value) return false;
+  if (isMultiFreshOrder.value) {
+    return Boolean(
+      orderConfig.value.dogId &&
+      orderConfig.value.multiItems &&
+      orderConfig.value.multiItems.length > 0,
+    );
+  }
+  return Boolean(
+    orderConfig.value.dogId &&
+    orderConfig.value.recipeId &&
+    orderConfig.value.dailyIntakeG > 0,
+  );
+});
+
+const needsAddressGuide = computed(
+  () => !activeSelfUse.value && !selectedAddress.value,
+);
+
+const canSubmitOrder = computed(() => {
+  if (!pricingSnapshotId.value) return false;
+  if (!activeSelfUse.value && !selectedAddress.value) return false;
+  if (isStockOrder.value) return true;
+  return !!selectedProductionDate.value;
+});
+
+const submitButtonLabel = computed(() => {
+  if (repricing.value) return '核算价格中...';
+  if (submitting.value) {
+    return activeSelfUse.value ? '提交中...' : '提交支付中...';
+  }
+  if (activeSelfUse.value) return '确认自用单（免付）';
+  if (needsAddressGuide.value) return '先填写收货地址';
+  return '提交订单并支付';
+});
+
+// 单食谱就地修改抽屉：三档周期计算
+const singleDraftTiers = computed(() => {
+  const daily = orderConfig.value.dailyIntakeG;
+  const meals = orderConfig.value.mealsPerDay || 2;
+  return ORDER_CYCLE_OPTIONS.map((days) => {
+    const plan = buildDefaultPackagePlan({
+      dailyIntakeG: daily,
+      mealsPerDay: meals,
+      days,
+    });
+    const totals = getPackagePlanTotal(plan);
+    const badge = days === 15 ? '人气' : days === 30 ? '划算' : '';
+    return {
+      days,
+      badge,
+      packageSpecG: plan[0]?.packageSpecG || MIN_PACKAGE_SPEC_G,
+      packageCount: totals.totalPackages,
+      totalGrams: totals.totalGrams,
+      minOrderMet: isMinimumOrderMet(totals.totalGrams),
+      plan,
+    };
+  });
+});
+
+const parsedCustomDraftPlan = computed<PackagePlanItem[]>(() => {
+  return customDraftRows.value.reduce<PackagePlanItem[]>((acc, row) => {
+    const spec = Math.floor(Number(row.specText));
+    const count = Math.floor(Number(row.countText));
+    if (Number.isFinite(spec) && spec > 0 && Number.isFinite(count) && count > 0) {
+      acc.push({ packageSpecG: spec, packageCount: count });
+    }
+    return acc;
+  }, []);
+});
+
+const customDraftTotals = computed(() =>
+  getPackagePlanTotal(parsedCustomDraftPlan.value),
+);
+
+const customDraftMinOrderMet = computed(() => {
+  const rowsValid = customDraftRows.value.every((row) => {
+    const spec = Math.floor(Number(row.specText));
+    const count = Math.floor(Number(row.countText));
+    return spec >= MIN_PACKAGE_SPEC_G && count >= 1;
+  });
+  return rowsValid && isMinimumOrderMet(customDraftTotals.value.totalGrams);
+});
+
+const customDraftSummaryText = computed(() => {
+  const grams = customDraftTotals.value.totalGrams;
+  if (!customDraftMinOrderMet.value) {
+    return `满 ${MIN_ORDER_WEIGHT_G}g 起订，单袋不低于 ${MIN_PACKAGE_SPEC_G}g`;
+  }
+  const feedDays = estimateFeedDays(grams, orderConfig.value.dailyIntakeG);
+  return `合计 ${grams}g（约可喂 ${feedDays} 天）`;
+});
 
 function onSelfUseToggleChange(event: any) {
   isSelfUseOrder.value = Boolean(event?.detail?.value);
 }
 
-const stockShippingEtaText = computed(() => {
-  const dateStr = orderConfig.value.estimatedShippingDate;
-  if (!dateStr) return '预计尽快发货';
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
-  if (!match) return `预计 ${dateStr} 发货`;
-  const m = Number(match[2]);
-  const d = Number(match[3]);
-  return orderConfig.value.isShipsToday
-    ? `预计 ${m}月${d}日（今日）发货`
-    : `预计 ${m}月${d}日 发货`;
-});
-
-const canSubmitOrder = computed(() => {
-  if (!pricingSnapshotId.value) return false;
-  if (!activeSelfUse.value && !selectedAddress.value) return false;
-  // 现货不排产，没有制作日期这一项
-  if (isStockOrder.value) return true;
-  return !!selectedProductionDate.value;
-});
+function toggleOrderNote() {
+  noteExpanded.value = !noteExpanded.value;
+}
 
 // ========== 工具函数 ==========
 function formatDisplayDate(dateStr: string): string {
   if (!dateStr) return '请选择日期';
 
-  // YYYY-MM-DD 直接按字符串取月日，避免负时区把 UTC 零点显示成前一天
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
   if (match) {
     return `${Number(match[2])}月${Number(match[3])}日`;
@@ -747,24 +1244,39 @@ function formatDisplayDate(dateStr: string): string {
   return `${month}月${day}日`;
 }
 
+function formatDisplayDateRange(startStr: string, endStr: string): string {
+  const startMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startStr);
+  const endMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endStr);
+  if (startMatch && endMatch) {
+    const startMonth = Number(startMatch[2]);
+    const startDay = Number(startMatch[3]);
+    const endMonth = Number(endMatch[2]);
+    const endDay = Number(endMatch[3]);
+    if (startMonth === endMonth) {
+      return `${startMonth}月${startDay}日-${endDay}日`;
+    }
+    return `${startMonth}月${startDay}日-${endMonth}月${endDay}日`;
+  }
+  return `${formatDisplayDate(startStr)}-${formatDisplayDate(endStr)}`;
+}
+
+function formatWeekdayLabel(dateStr: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!match) return '';
+  const dt = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  const labels = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  return labels[dt.getUTCDay()] || '';
+}
+
 function normalizeText(value: unknown): string {
-  if (typeof value === 'string') {
-    return value.trim();
-  }
-
-  if (value === null || value === undefined) {
-    return '';
-  }
-
+  if (typeof value === 'string') return value.trim();
+  if (value === null || value === undefined) return '';
   return String(value).trim();
 }
 
 function decodeURLText(value: unknown): string {
   const text = normalizeText(value);
-  if (!text) {
-    return '';
-  }
-
+  if (!text) return '';
   try {
     return decodeURIComponent(text);
   } catch (error) {
@@ -774,60 +1286,39 @@ function decodeURLText(value: unknown): string {
 
 function readTextValue(primary: unknown, fallback: unknown = ''): string {
   const primaryText = normalizeText(primary);
-  if (primaryText) {
-    return primaryText;
-  }
-
+  if (primaryText) return primaryText;
   return decodeURLText(fallback);
 }
 
 function readNumberValue(primary: unknown, fallback: unknown = 0): number {
   const primaryNumber = Number(primary);
-  if (Number.isFinite(primaryNumber)) {
-    return primaryNumber;
-  }
-
+  if (Number.isFinite(primaryNumber)) return primaryNumber;
   const fallbackNumber = Number(fallback);
   return Number.isFinite(fallbackNumber) ? fallbackNumber : 0;
 }
 
 function readPositiveNumber(primary: unknown, fallback: unknown = 0): number {
   const primaryNumber = Number(primary);
-  if (Number.isFinite(primaryNumber) && primaryNumber > 0) {
-    return primaryNumber;
-  }
-
+  if (Number.isFinite(primaryNumber) && primaryNumber > 0) return primaryNumber;
   const fallbackNumber = Number(fallback);
-  return Number.isFinite(fallbackNumber) && fallbackNumber > 0
-    ? fallbackNumber
-    : 0;
+  return Number.isFinite(fallbackNumber) && fallbackNumber > 0 ? fallbackNumber : 0;
 }
 
 function readPositiveInteger(primary: unknown, fallback: unknown = 0): number {
   const primaryNumber = Math.floor(Number(primary));
-  if (Number.isFinite(primaryNumber) && primaryNumber > 0) {
-    return primaryNumber;
-  }
-
+  if (Number.isFinite(primaryNumber) && primaryNumber > 0) return primaryNumber;
   const fallbackNumber = Math.floor(Number(fallback));
-  return Number.isFinite(fallbackNumber) && fallbackNumber > 0
-    ? fallbackNumber
-    : 0;
+  return Number.isFinite(fallbackNumber) && fallbackNumber > 0 ? fallbackNumber : 0;
 }
 
 function normalizePackagePlanRows(rows: unknown): PackagePlanItem[] {
-  if (!Array.isArray(rows)) {
-    return [];
-  }
-
+  if (!Array.isArray(rows)) return [];
   return rows.reduce<PackagePlanItem[]>((plan, row: any) => {
     const packageSpecG = readPositiveInteger(row?.packageSpecG);
     const packageCount = readPositiveInteger(row?.packageCount);
-
     if (packageSpecG > 0 && packageCount > 0) {
       plan.push({ packageSpecG, packageCount });
     }
-
     return plan;
   }, []);
 }
@@ -842,54 +1333,31 @@ function resolvePackagePlan(
   perMealG: number,
 ): PackagePlanItem[] {
   const storedPlan = normalizePackagePlanRows(storedConfig.packagePlan);
-  if (storedPlan.length > 0) {
-    return storedPlan;
-  }
+  if (storedPlan.length > 0) return storedPlan;
 
   const storedRowPackageSpecG = readPositiveInteger(storedConfig.packageSpecG);
   const storedRowPackageCount = readPositiveInteger(storedConfig.packageCount);
   if (storedRowPackageSpecG > 0 && storedRowPackageCount > 0) {
-    return [
-      {
-        packageSpecG: storedRowPackageSpecG,
-        packageCount: storedRowPackageCount,
-      },
-    ];
+    return [{ packageSpecG: storedRowPackageSpecG, packageCount: storedRowPackageCount }];
   }
 
   const optionPlan = normalizePackagePlanRows(options.packagePlan);
-  if (optionPlan.length > 0) {
-    return optionPlan;
-  }
+  if (optionPlan.length > 0) return optionPlan;
 
   const optionRowPackageSpecG = readPositiveInteger(options.packageSpecG);
   const optionRowPackageCount = readPositiveInteger(
     options.packageCount || options.totalPackages,
   );
   if (optionRowPackageSpecG > 0 && optionRowPackageCount > 0) {
-    return [
-      {
-        packageSpecG: optionRowPackageSpecG,
-        packageCount: optionRowPackageCount,
-      },
-    ];
+    return [{ packageSpecG: optionRowPackageSpecG, packageCount: optionRowPackageCount }];
   }
 
   if (dailyIntakeG > 0 && mealsPerDay > 0) {
-    return buildDefaultPackagePlan({
-      dailyIntakeG,
-      mealsPerDay,
-      days: cycleDays,
-    });
+    return buildDefaultPackagePlan({ dailyIntakeG, mealsPerDay, days: cycleDays });
   }
 
   if (perMealG > 0 && totalPackages > 0) {
-    return [
-      {
-        packageSpecG: perMealG,
-        packageCount: totalPackages,
-      },
-    ];
+    return [{ packageSpecG: perMealG, packageCount: totalPackages }];
   }
 
   return [];
@@ -901,17 +1369,11 @@ function buildDirectBuyPrice(
 ) {
   const amountProduct = Math.max(
     0,
-    readNumberValue(
-      storedConfig.amountProduct,
-      readNumberValue(options.amountProduct, 0),
-    ),
+    readNumberValue(storedConfig.amountProduct, readNumberValue(options.amountProduct, 0)),
   );
   const amountShipping = Math.max(
     0,
-    readNumberValue(
-      storedConfig.amountShipping,
-      readNumberValue(options.amountShipping, 0),
-    ),
+    readNumberValue(storedConfig.amountShipping, readNumberValue(options.amountShipping, 0)),
   );
   const amountTotalFallback = amountProduct + amountShipping;
   const amountTotal = Math.max(
@@ -921,7 +1383,6 @@ function buildDirectBuyPrice(
       readNumberValue(options.amountTotal, amountTotalFallback),
     ),
   );
-
   const originalAmountProduct = Math.max(
     amountProduct,
     readNumberValue(
@@ -933,19 +1394,17 @@ function buildDirectBuyPrice(
     amountTotal > 0 ? amountTotal : amountTotalFallback,
     readNumberValue(
       storedConfig.originalAmountTotal,
-      readNumberValue(options.originalAmountTotal, amountTotal > 0 ? amountTotal : amountTotalFallback),
+      readNumberValue(
+        options.originalAmountTotal,
+        amountTotal > 0 ? amountTotal : amountTotalFallback,
+      ),
     ),
   );
-  const discountRate = readPositiveNumber(
-    storedConfig.discountRate,
-    readPositiveNumber(options.discountRate, 1),
-  ) || 1;
+  const discountRate =
+    readPositiveNumber(storedConfig.discountRate, readPositiveNumber(options.discountRate, 1)) || 1;
   const discountAmount = Math.max(
     0,
-    readNumberValue(
-      storedConfig.discountAmount,
-      readNumberValue(options.discountAmount, 0),
-    ),
+    readNumberValue(storedConfig.discountAmount, readNumberValue(options.discountAmount, 0)),
   );
 
   return {
@@ -963,8 +1422,6 @@ function buildDirectBuyOrderConfig(
   storedConfig: Record<string, any>,
   options: Record<string, any>,
 ): OrderConfig {
-  // 试吃装是现货：没有狗狗、没有每日饭量、不排产，
-  // 所以这批配置只用来渲染，价格与库存一律以服务端快照为准
   const orderKind =
     storedConfig.orderKind === 'TASTING_PACK' ? 'TASTING_PACK' : 'FRESH_FOOD';
   const dogId = readTextValue(storedConfig.dogId, options.dogId);
@@ -972,16 +1429,12 @@ function buildDirectBuyOrderConfig(
   const breedName = readTextValue(storedConfig.breedName, options.breedName);
   const weightKg = readPositiveNumber(storedConfig.weightKg, options.weightKg);
   const mealsPerDay =
-    readPositiveInteger(storedConfig.mealsPerDay, options.mealsPerDay || 2) ||
-    2;
+    readPositiveInteger(storedConfig.mealsPerDay, options.mealsPerDay || 2) || 2;
   const optionDailyIntakeG = readPositiveNumber(
     options.dailyIntakeG,
     readPositiveNumber(options.perMealG, 0) * mealsPerDay,
   );
-  const dailyIntakeG = readPositiveNumber(
-    storedConfig.dailyIntakeG,
-    optionDailyIntakeG,
-  );
+  const dailyIntakeG = readPositiveNumber(storedConfig.dailyIntakeG, optionDailyIntakeG);
   const perMealG = readPositiveNumber(
     storedConfig.perMealG,
     readPositiveNumber(
@@ -989,10 +1442,7 @@ function buildDirectBuyOrderConfig(
       dailyIntakeG > 0 && mealsPerDay > 0 ? dailyIntakeG / mealsPerDay : 0,
     ),
   );
-  const cycleDays = readPositiveInteger(
-    storedConfig.cycleDays,
-    options.cycleDays,
-  );
+  const cycleDays = readPositiveInteger(storedConfig.cycleDays, options.cycleDays);
   const packagePlan = resolvePackagePlan(
     storedConfig,
     options,
@@ -1064,14 +1514,15 @@ function buildDirectBuyOrderConfig(
       ? storedConfig.multiQuoteItems
       : [],
     useBaselineEnergy: Boolean(storedConfig.useBaselineEnergy),
-    repurchaseOrderId: readTextValue(storedConfig.repurchaseOrderId) || undefined,
+    repurchaseOrderId:
+      readTextValue(storedConfig.repurchaseOrderId) || undefined,
   };
 }
 
 // ========== 地址选择器相关 ==========
 async function openAddressSelector() {
   if (!selectedAddress.value) {
-    goToAddressList();
+    goToAddAddress();
     return;
   }
 
@@ -1110,15 +1561,414 @@ function selectAddress(addr: Address) {
   });
 }
 
-// ========== 制作日期相关 ==========
+// ========== 制作日期选择 ==========
+function selectQuickProductionDate(dateText: string) {
+  const min = currentMinProductionDate();
+  minProductionDateFloor.value = min;
+  selectedProductionDate.value = dateText >= min ? dateText : min;
+  cutoffShiftedNotice.value = '';
+}
+
 function onProductionDateChange(e: any) {
   const picked = String(e?.detail?.value || '');
   const min = currentMinProductionDate();
-  // 兜底：某些机型对 picker 的 start 限制不生效，选到更早的日期就拉回最早可选日
+  minProductionDateFloor.value = min;
   selectedProductionDate.value = picked && picked >= min ? picked : min;
-  console.log('[Checkout] Production date changed:', {
-    productionDate: selectedProductionDate.value,
-    shippingDate: calculatedShippingDate.value,
+  cutoffShiftedNotice.value = '';
+}
+
+// ========== 就地修改份量 / 分装 / 套数 ==========
+function openConfigEditor() {
+  if (!canEditFreshConfigInPlace.value || repricing.value) return;
+  configEditorError.value = '';
+
+  if (isMultiFreshOrder.value) {
+    const meals = orderConfig.value.mealsPerDay || 2;
+    const quoteMap = new Map<string, MultiRecipeQuoteItemInput>();
+    (orderConfig.value.multiQuoteItems || []).forEach((q) => {
+      quoteMap.set(q.recipeId, q);
+    });
+
+    multiDraftRows.value = (orderConfig.value.multiItems || []).map((item) => {
+      const q = quoteMap.get(item.recipeId);
+      const rawDays =
+        q?.cycleDays ||
+        Math.max(1, Math.round(item.packageCount / Math.max(1, meals)));
+      const matchedDays = (ORDER_CYCLE_OPTIONS as readonly number[]).includes(
+        rawDays,
+      )
+        ? rawDays
+        : 0;
+      const specG = Math.max(MIN_PACKAGE_SPEC_G, item.packageSpecG || 100);
+      const count = matchedDays > 0 ? meals * matchedDays : item.packageCount;
+      const qty = matchedDays > 0 ? specG * count : item.quantityG;
+      return {
+        recipeId: item.recipeId,
+        recipeName: item.recipeName,
+        dailyIntakeG: item.dailyIntakeG || specG * meals,
+        packageSpecG: specG,
+        cycleDays: matchedDays,
+        packageCount: count,
+        quantityG: qty,
+      };
+    });
+  } else {
+    const isStandardTier =
+      (ORDER_CYCLE_OPTIONS as readonly number[]).includes(
+        orderConfig.value.cycleDays,
+      ) && orderConfig.value.packagePlan.length === 1;
+    singleDraftMode.value = isStandardTier ? 'tier' : 'custom';
+    singleDraftCycleDays.value = isStandardTier
+      ? orderConfig.value.cycleDays
+      : 15;
+    customDraftRows.value =
+      orderConfig.value.packagePlan.length > 0
+        ? orderConfig.value.packagePlan.map((row) => ({
+            specText: String(row.packageSpecG),
+            countText: String(row.packageCount),
+          }))
+        : [
+            {
+              specText: String(
+                Math.max(
+                  MIN_PACKAGE_SPEC_G,
+                  Math.round(orderConfig.value.perMealG || 100),
+                ),
+              ),
+              countText: String(
+                Math.max(1, orderConfig.value.totalPackages || 14),
+              ),
+            },
+          ];
+  }
+
+  showConfigEditor.value = true;
+}
+
+function closeConfigEditor() {
+  if (repricing.value) return;
+  showConfigEditor.value = false;
+  configEditorError.value = '';
+}
+
+function selectSingleDraftTier(tier: {
+  days: number;
+  minOrderMet: boolean;
+}) {
+  if (!tier.minOrderMet) {
+    configEditorError.value = `该周期未满 ${MIN_ORDER_WEIGHT_G}g，请选择更长周期或自定义分装`;
+    return;
+  }
+  configEditorError.value = '';
+  singleDraftMode.value = 'tier';
+  singleDraftCycleDays.value = tier.days;
+}
+
+function enableSingleDraftCustom() {
+  configEditorError.value = '';
+  singleDraftMode.value = 'custom';
+}
+
+function onCustomDraftInput(
+  rowIdx: number,
+  field: 'specText' | 'countText',
+  event: any,
+) {
+  singleDraftMode.value = 'custom';
+  configEditorError.value = '';
+  const value = String(event?.detail?.value ?? '').replace(/[^\d]/g, '');
+  if (customDraftRows.value[rowIdx]) {
+    customDraftRows.value[rowIdx][field] = value;
+  }
+}
+
+function addCustomDraftRow() {
+  singleDraftMode.value = 'custom';
+  configEditorError.value = '';
+  const baseSpec =
+    customDraftRows.value[customDraftRows.value.length - 1]?.specText || '100';
+  customDraftRows.value.push({ specText: baseSpec, countText: '1' });
+}
+
+function removeCustomDraftRow(rowIdx: number) {
+  if (customDraftRows.value.length <= 1) return;
+  configEditorError.value = '';
+  customDraftRows.value.splice(rowIdx, 1);
+}
+
+function selectMultiDraftDays(rowIdx: number, days: number) {
+  const row = multiDraftRows.value[rowIdx];
+  if (!row) return;
+  configEditorError.value = '';
+  const meals = orderConfig.value.mealsPerDay || 2;
+  row.cycleDays = days;
+  row.packageCount = meals * days;
+  row.quantityG = row.packageSpecG * row.packageCount;
+}
+
+async function confirmConfigEditor() {
+  if (repricing.value) return;
+  configEditorError.value = '';
+
+  if (isMultiFreshOrder.value) {
+    const totalGrams = multiDraftRows.value.reduce(
+      (sum, row) => sum + row.quantityG,
+      0,
+    );
+    if (!isMinimumOrderMet(totalGrams)) {
+      configEditorError.value = `整单需满 ${MIN_ORDER_WEIGHT_G}g 起订，当前 ${totalGrams}g`;
+      return;
+    }
+
+    const nextQuoteItems: MultiRecipeQuoteItemInput[] = multiDraftRows.value.map(
+      (row) => ({
+        recipeId: row.recipeId,
+        cycleDays: row.cycleDays > 0 ? row.cycleDays : null,
+        quantityG: row.quantityG,
+        packageCount: row.packageCount,
+        packageSpecG: row.packageSpecG,
+        packagePlan: [
+          { packageSpecG: row.packageSpecG, packageCount: row.packageCount },
+        ],
+      }),
+    );
+
+    repricing.value = true;
+    try {
+      uni.showLoading({ title: '重新核算...' });
+      const res = await quoteMultiRecipeFreshFood({
+        dogId: orderConfig.value.dogId || '',
+        addressId: selectedAddress.value?.id,
+        items: nextQuoteItems,
+      });
+      if (res.code !== 0 || !res.data?.snapshotId) {
+        throw new Error(res.message || '价格核算失败');
+      }
+
+      const nextTotalPackages = res.data.items.reduce(
+        (sum, item) => sum + item.packageCount,
+        0,
+      );
+      const nextFeedDays = String(
+        multiDraftRows.value.reduce((sum, row) => {
+          if (row.cycleDays > 0) return sum + row.cycleDays;
+          return (
+            sum +
+            Math.max(1, Math.round(row.quantityG / Math.max(1, row.dailyIntakeG)))
+          );
+        }, 0),
+      );
+
+      pricingSnapshotId.value = res.data.snapshotId;
+      orderConfig.value.multiItems = res.data.items;
+      orderConfig.value.multiQuoteItems = nextQuoteItems;
+      orderConfig.value.totalGrams = res.data.totalNetFoodWeightG;
+      orderConfig.value.totalPackages = nextTotalPackages;
+      orderConfig.value.estimatedFeedDays = nextFeedDays;
+      directBuyPrice.value = {
+        amountProduct: res.data.amountProduct,
+        originalAmountProduct:
+          res.data.amountProduct + (res.data.totalDiscountAmount || 0),
+        amountShipping: res.data.amountShipping,
+        amountTotal: res.data.amountTotal,
+        originalAmountTotal:
+          res.data.amountTotal + (res.data.totalDiscountAmount || 0),
+        discountRate: 1,
+        discountAmount: res.data.totalDiscountAmount || 0,
+      };
+      priceRefreshNotice.value = '';
+      syncStoredDirectBuyConfig();
+      showConfigEditor.value = false;
+      uni.showToast({ title: '份量与价格已更新', icon: 'success' });
+    } catch (error: any) {
+      configEditorError.value = error?.message || '价格核算失败，请稍后重试';
+    } finally {
+      repricing.value = false;
+      uni.hideLoading();
+    }
+    return;
+  }
+
+  // 单食谱鲜食重算
+  let nextPlan: PackagePlanItem[] = [];
+  let nextCycleDays = 0;
+
+  if (singleDraftMode.value === 'tier') {
+    const matched = singleDraftTiers.value.find(
+      (t) => t.days === singleDraftCycleDays.value,
+    );
+    if (!matched || !matched.minOrderMet) {
+      configEditorError.value = `所选周期未满 ${MIN_ORDER_WEIGHT_G}g 起订`;
+      return;
+    }
+    nextPlan = matched.plan;
+    nextCycleDays = matched.days;
+  } else {
+    if (!customDraftMinOrderMet.value) {
+      configEditorError.value = `鲜食满 ${MIN_ORDER_WEIGHT_G}g 起订，单袋不低于 ${MIN_PACKAGE_SPEC_G}g`;
+      return;
+    }
+    nextPlan = parsedCustomDraftPlan.value;
+    nextCycleDays = 0;
+  }
+
+  const nextTotals = getPackagePlanTotal(nextPlan);
+  repricing.value = true;
+  try {
+    uni.showLoading({ title: '重新核算...' });
+    const res = await request({
+      url: '/orders/pricing/preview',
+      method: 'POST',
+      suppressErrorToast: true,
+      data: {
+        dogId: orderConfig.value.dogId,
+        type: 'FRESH_FOOD',
+        addressId: selectedAddress.value?.id,
+        ...(orderConfig.value.useBaselineEnergy
+          ? { useBaselineEnergy: true }
+          : {}),
+        ...(orderConfig.value.useBaselineEnergy &&
+        orderConfig.value.repurchaseOrderId
+          ? { repurchaseOrderId: orderConfig.value.repurchaseOrderId }
+          : {}),
+        items: [
+          {
+            recipeId: orderConfig.value.recipeId,
+            quantityG: Math.round(nextTotals.totalGrams),
+            packageCount: nextTotals.totalPackages,
+            packageSpecG: getPrimaryPackageSpecG(nextPlan),
+            packagePlan: nextPlan,
+            cycleDays: nextCycleDays > 0 ? nextCycleDays : undefined,
+            dailyIntakeG: orderConfig.value.dailyIntakeG,
+            cookingMethod: orderConfig.value.cookingMethod || undefined,
+            customRequirements: customerNote.value.trim() || undefined,
+          },
+        ],
+      },
+    });
+
+    if (res.code !== 0 || !res.data?.snapshotId) {
+      throw new Error(res.message || '价格核算失败');
+    }
+
+    pricingSnapshotId.value = res.data.snapshotId;
+    orderConfig.value.cycleDays = nextCycleDays;
+    orderConfig.value.packagePlan = nextPlan;
+    orderConfig.value.totalPackages = nextTotals.totalPackages;
+    orderConfig.value.totalGrams = nextTotals.totalGrams;
+    orderConfig.value.estimatedFeedDays = estimateFeedDays(
+      nextTotals.totalGrams,
+      orderConfig.value.dailyIntakeG,
+    );
+    directBuyPrice.value = {
+      amountProduct: res.data.amountProduct || 0,
+      originalAmountProduct:
+        res.data.originalAmountProduct ?? res.data.amountProduct ?? 0,
+      amountShipping: res.data.amountShipping || 0,
+      amountTotal: res.data.amountTotal || 0,
+      originalAmountTotal:
+        res.data.originalAmountTotal ?? res.data.amountTotal ?? 0,
+      discountRate: res.data.discountRate ?? 1,
+      discountAmount: res.data.discountAmount ?? 0,
+    };
+    priceRefreshNotice.value = '';
+    syncStoredDirectBuyConfig();
+    showConfigEditor.value = false;
+    uni.showToast({ title: '份量与价格已更新', icon: 'success' });
+  } catch (error: any) {
+    configEditorError.value = error?.message || '价格核算失败，请稍后重试';
+  } finally {
+    repricing.value = false;
+    uni.hideLoading();
+  }
+}
+
+async function changeStockSets(delta: number) {
+  if (!canEditStockSetsInPlace.value || repricing.value) return;
+  const currentSets = orderConfig.value.sets || 1;
+  const nextSets = currentSets + delta;
+  if (nextSets < 1 || nextSets > stockMaxSets.value) return;
+
+  const code = orderConfig.value.tastingPackCode;
+  if (!code) return;
+
+  repricing.value = true;
+  try {
+    uni.showLoading({ title: '更新套数...' });
+    const res = await quoteTastingPack({
+      idOrCode: code,
+      sets: nextSets,
+      addressId: selectedAddress.value?.id,
+    });
+    if (res.code !== 0 || !res.data?.snapshotId) {
+      throw new Error(res.message || '库存不足或暂不可调');
+    }
+
+    if (res.data.maxSetsPerOrder > 0) {
+      stockMaxSets.value = res.data.maxSetsPerOrder;
+    }
+
+    const perSetPacks =
+      stockPerSetPacks.value ||
+      Math.max(1, Math.round(orderConfig.value.totalPackages / currentSets));
+    const perSetGrams =
+      stockPerSetGrams.value ||
+      Math.max(100, Math.round(orderConfig.value.totalGrams / currentSets));
+
+    pricingSnapshotId.value = res.data.snapshotId;
+    orderConfig.value.sets = res.data.sets;
+    orderConfig.value.totalPackages = perSetPacks * res.data.sets;
+    orderConfig.value.totalGrams = perSetGrams * res.data.sets;
+    orderConfig.value.packagePlan = [
+      { packageSpecG: 100, packageCount: perSetPacks * res.data.sets },
+    ];
+    orderConfig.value.estimatedShippingDate = res.data.estimatedShippingDate;
+    orderConfig.value.isShipsToday = res.data.isShipsToday;
+    directBuyPrice.value = {
+      amountProduct: res.data.amountProduct,
+      originalAmountProduct: res.data.amountProduct,
+      amountShipping: res.data.amountShipping,
+      amountTotal: res.data.amountTotal,
+      originalAmountTotal: res.data.amountTotal,
+      discountRate: 1,
+      discountAmount: 0,
+    };
+    priceRefreshNotice.value = '';
+    syncStoredDirectBuyConfig();
+  } catch (error: any) {
+    uni.showToast({
+      title: error?.message || '套数调整失败',
+      icon: 'none',
+    });
+  } finally {
+    repricing.value = false;
+    uni.hideLoading();
+  }
+}
+
+function syncStoredDirectBuyConfig() {
+  const storedConfig = (uni.getStorageSync('direct_buy_order_config') ||
+    {}) as Record<string, any>;
+  uni.setStorageSync('direct_buy_order_config', {
+    ...storedConfig,
+    snapshotId: pricingSnapshotId.value,
+    cycleDays: orderConfig.value.cycleDays || undefined,
+    packagePlan: orderConfig.value.packagePlan,
+    totalPackages: orderConfig.value.totalPackages,
+    totalGrams: orderConfig.value.totalGrams,
+    estimatedFeedDays: orderConfig.value.estimatedFeedDays,
+    sets: orderConfig.value.sets,
+    estimatedShippingDate: orderConfig.value.estimatedShippingDate,
+    isShipsToday: orderConfig.value.isShipsToday,
+    multiItems: orderConfig.value.multiItems,
+    multiQuoteItems: orderConfig.value.multiQuoteItems,
+    amountProduct: directBuyPrice.value.amountProduct,
+    originalAmountProduct: directBuyPrice.value.originalAmountProduct,
+    amountShipping: directBuyPrice.value.amountShipping,
+    amountTotal: directBuyPrice.value.amountTotal,
+    originalAmountTotal: directBuyPrice.value.originalAmountTotal,
+    discountRate: directBuyPrice.value.discountRate,
+    discountAmount: directBuyPrice.value.discountAmount,
   });
 }
 
@@ -1130,24 +1980,24 @@ onMounted(() => {
   const currentPage = pages[pages.length - 1] as any;
   const options = currentPage.options || {};
 
-  console.log('[Checkout] URL options:', options);
-
   loadDirectBuyItem(options);
   loadDefaultAddress();
   hasCheckoutInitialized = true;
-  selectedProductionDate.value = currentMinProductionDate();
+  const min = currentMinProductionDate();
+  minProductionDateFloor.value = min;
+  selectedProductionDate.value = min;
 });
 
-// onShow - 每次页面显示时重新加载地址（单次请求，避免与 address-selected 重复拉取）
 onShow(async () => {
   isAdminUser.value = getStoredUser()?.role === 'ADMIN';
   if (!isAdminUser.value) {
     isSelfUseOrder.value = false;
   }
-  // 从后台切回来时可能已经过了早上 6 点，先按最新规则收紧日期
-  syncProductionDateFloor();
+  const shifted = syncProductionDateFloor();
+  if (shifted && !isStockOrder.value) {
+    cutoffShiftedNotice.value = `已过 6:00 截单，制作日已顺延至 ${formatDisplayDate(selectedProductionDate.value)}，请确认后支付。`;
+  }
 
-  // 漏斗：进入结算页（漏斗第 7 步）
   trackFunnelEvent({
     eventName: 'checkout_view',
     step: 'checkout',
@@ -1155,7 +2005,6 @@ onShow(async () => {
     dogId: orderConfig.value.dogId,
   });
 
-  // 首次进入由 onMounted 拉取；后续从地址列表/编辑页返回时统一在这里刷新一次
   if (hasCheckoutInitialized) {
     loadDefaultAddress();
   }
@@ -1163,10 +2012,8 @@ onShow(async () => {
 
 let pendingSelectedAddressId = '';
 
-// 监听地址选择事件（从地址列表或直达的新增/编辑页返回时）
 onMounted(() => {
   const handleAddressSelected = (data: any) => {
-    console.log('[Checkout] Address selected event:', data);
     showAddressSelector.value = false;
     const nextId = typeof data === 'string' ? data : data?.addressId;
     if (nextId) {
@@ -1176,7 +2023,6 @@ onMounted(() => {
 
   uni.$on('address-selected', handleAddressSelected);
 
-  // 清理事件监听器
   onUnmounted(() => {
     uni.$off('address-selected', handleAddressSelected);
   });
@@ -1194,7 +2040,6 @@ function loadDirectBuyItem(options: any) {
   const storedConfig = shouldUseStoredConfig ? rawStoredConfig : {};
 
   pricingSnapshotId.value = optionSnapshotId || storedSnapshotId || null;
-  console.log('[Checkout] Pricing Snapshot ID:', pricingSnapshotId.value);
 
   directBuyPrice.value = buildDirectBuyPrice(storedConfig, options);
   orderConfig.value = buildDirectBuyOrderConfig(storedConfig, options);
@@ -1202,6 +2047,20 @@ function loadDirectBuyItem(options: any) {
     storedConfig.lifeStageLabel,
     options.lifeStageLabel,
   );
+
+  if (
+    orderConfig.value.orderKind === 'TASTING_PACK' &&
+    (orderConfig.value.sets || 0) > 0
+  ) {
+    stockPerSetPacks.value = Math.max(
+      1,
+      Math.round(orderConfig.value.totalPackages / (orderConfig.value.sets || 1)),
+    );
+    stockPerSetGrams.value = Math.max(
+      100,
+      Math.round(orderConfig.value.totalGrams / (orderConfig.value.sets || 1)),
+    );
+  }
 
   const item: CartItem = {
     id: 'direct-buy-temp',
@@ -1225,11 +2084,6 @@ function loadDirectBuyItem(options: any) {
   };
 
   cartItems.value = [item];
-  console.log('[Checkout] Price display:', {
-    amountProduct: directBuyPrice.value.amountProduct,
-    amountShipping: directBuyPrice.value.amountShipping,
-    amountTotal: directBuyPrice.value.amountTotal,
-  });
 }
 
 async function loadDefaultAddress() {
@@ -1245,9 +2099,9 @@ async function loadDefaultAddress() {
         return;
       }
 
-      // 优先保留刚刚选中/新增的地址，其次保留当前已选中的地址，避免切页/选非默认地址被覆盖
       const fromSelection = Boolean(pendingSelectedAddressId);
-      const preferredId = pendingSelectedAddressId || selectedAddress.value?.id || '';
+      const preferredId =
+        pendingSelectedAddressId || selectedAddress.value?.id || '';
       const matchedSelected = preferredId
         ? res.data.find((addr: any) => addr.id === preferredId)
         : null;
@@ -1321,14 +2175,14 @@ function isPricingSnapshotExpiredError(error: any): boolean {
 async function refreshDirectBuyPricingSnapshot(): Promise<{
   success: boolean;
   priceChanged: boolean;
+  previousAmount?: number;
+  nextAmount?: number;
   etaChanged?: boolean;
   nextShippingDate?: string;
 }> {
-  // 现货：价格只认服务端的库存批次成本报价，不套用鲜食那套按狗狗算量的预览接口。
-  // 这里重新报价同时也会再校验一次可售量 —— 库存被别人买走时能及时拦住。
   if (isStockOrder.value) {
     const code = orderConfig.value.tastingPackCode;
-    if (!code || orderConfig.value.sets <= 0) {
+    if (!code || (orderConfig.value.sets || 0) <= 0) {
       uni.showToast({ title: '价格已过期，请返回重新下单', icon: 'none' });
       return { success: false, priceChanged: false };
     }
@@ -1339,7 +2193,7 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
       uni.showLoading({ title: '更新价格...' });
       const res = await quoteTastingPack({
         idOrCode: code,
-        sets: orderConfig.value.sets,
+        sets: orderConfig.value.sets || 1,
         addressId: selectedAddress.value?.id,
       });
       if (res.code !== 0 || !res.data?.snapshotId) {
@@ -1364,22 +2218,13 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
         discountAmount: 0,
       };
 
-      const storedConfig = (uni.getStorageSync('direct_buy_order_config') ||
-        {}) as Record<string, any>;
-      uni.setStorageSync('direct_buy_order_config', {
-        ...storedConfig,
-        snapshotId: pricingSnapshotId.value,
-        estimatedShippingDate: res.data.estimatedShippingDate,
-        isShipsToday: res.data.isShipsToday,
-        amountProduct: res.data.amountProduct,
-        amountShipping: res.data.amountShipping,
-        amountTotal: res.data.amountTotal,
-      });
+      syncStoredDirectBuyConfig();
 
       return {
         success: true,
-        priceChanged:
-          Math.abs(res.data.amountTotal - previousAmount) >= 0.01,
+        priceChanged: Math.abs(res.data.amountTotal - previousAmount) >= 0.01,
+        previousAmount,
+        nextAmount: res.data.amountTotal,
         etaChanged,
         nextShippingDate: res.data.estimatedShippingDate,
       };
@@ -1427,22 +2272,13 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
         discountAmount: res.data.totalDiscountAmount || 0,
       };
 
-      const storedConfig = (uni.getStorageSync('direct_buy_order_config') ||
-        {}) as Record<string, any>;
-      uni.setStorageSync('direct_buy_order_config', {
-        ...storedConfig,
-        snapshotId: pricingSnapshotId.value,
-        multiItems: res.data.items,
-        amountProduct: res.data.amountProduct,
-        amountShipping: res.data.amountShipping,
-        amountTotal: res.data.amountTotal,
-        discountAmount: res.data.totalDiscountAmount || 0,
-      });
+      syncStoredDirectBuyConfig();
 
       return {
         success: true,
-        priceChanged:
-          Math.abs(res.data.amountTotal - previousAmount) >= 0.01,
+        priceChanged: Math.abs(res.data.amountTotal - previousAmount) >= 0.01,
+        previousAmount,
+        nextAmount: res.data.amountTotal,
       };
     } catch (error: any) {
       console.error('Refresh multi fresh quote error:', error);
@@ -1483,7 +2319,8 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
         ...(orderConfig.value.useBaselineEnergy
           ? { useBaselineEnergy: true }
           : {}),
-        ...(orderConfig.value.useBaselineEnergy && orderConfig.value.repurchaseOrderId
+        ...(orderConfig.value.useBaselineEnergy &&
+        orderConfig.value.repurchaseOrderId
           ? { repurchaseOrderId: orderConfig.value.repurchaseOrderId }
           : {}),
         items: [buildPricingPreviewItemFromOrderConfig()],
@@ -1508,24 +2345,14 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
 
     pricingSnapshotId.value = res.data.snapshotId;
     directBuyPrice.value = refreshedPrice;
-    const storedConfig = (uni.getStorageSync('direct_buy_order_config') ||
-      {}) as Record<string, any>;
-    uni.setStorageSync('direct_buy_order_config', {
-      ...storedConfig,
-      snapshotId: pricingSnapshotId.value,
-      amountProduct: refreshedPrice.amountProduct,
-      originalAmountProduct: refreshedPrice.originalAmountProduct,
-      amountShipping: refreshedPrice.amountShipping,
-      amountTotal: refreshedPrice.amountTotal,
-      originalAmountTotal: refreshedPrice.originalAmountTotal,
-      discountRate: refreshedPrice.discountRate,
-      discountAmount: refreshedPrice.discountAmount,
-    });
+    syncStoredDirectBuyConfig();
 
     return {
       success: true,
       priceChanged:
         Math.abs(refreshedPrice.amountTotal - previousAmount) >= 0.01,
+      previousAmount,
+      nextAmount: refreshedPrice.amountTotal,
     };
   } catch (error) {
     console.error('Refresh pricing snapshot error:', error);
@@ -1541,7 +2368,7 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
 
 // ========== 订单提交 ==========
 async function submitOrder(hasRefreshedSnapshot = false) {
-  if (submitting.value && !hasRefreshedSnapshot) return;
+  if ((submitting.value && !hasRefreshedSnapshot) || repricing.value) return;
 
   if (!activeSelfUse.value && !selectedAddress.value) {
     uni.pageScrollTo({ scrollTop: 0, duration: 250 });
@@ -1575,11 +2402,11 @@ async function submitOrder(hasRefreshedSnapshot = false) {
     return;
   }
 
-  // 页面可能从早上 6 点前一直停留到 6 点后：提交前再按最新规则收紧一次，
-  // 避免把已经被规则淘汰的“今天”发到后端。
   const dateBeforeSync = selectedProductionDate.value;
   syncProductionDateFloor();
   if (!isStockOrder.value && selectedProductionDate.value !== dateBeforeSync) {
+    cutoffShiftedNotice.value = `已过 6:00 截单，制作日已顺延至 ${formatDisplayDate(selectedProductionDate.value)}，请确认后支付。`;
+    uni.pageScrollTo({ scrollTop: 0, duration: 250 });
     uni.showToast({
       title: '制作日期已更新，请确认后重新提交',
       icon: 'none',
@@ -1587,8 +2414,6 @@ async function submitOrder(hasRefreshedSnapshot = false) {
     return;
   }
 
-  // 手机号唯一的强制点：下单后需要用它做订单履约与售后联系。
-  // 放在这一秒而不是页面加载时，是为了不打断顾客核对订单的过程。
   if (!(await ensurePhoneBound('checkout'))) return;
 
   if (!canSubmitOrder.value) return;
@@ -1601,25 +2426,19 @@ async function submitOrder(hasRefreshedSnapshot = false) {
     uni.showLoading({ title: '提交中...' });
 
     if (!submittedOrderId) {
-      // 1. 创建订单
       const createRes = await request({
         url: '/orders',
         method: 'POST',
         suppressErrorToast: true,
         data: {
-          // 现货订单用 TASTING_PACK：服务端据此跳过排产、
-          // 并把成品库存扣掉；鲜食仍走 FRESH_FOOD
           type: isStockOrder.value ? 'TASTING_PACK' : 'FRESH_FOOD',
           ...(activeSelfUse.value
             ? { isSelfUse: true }
             : { addressId: selectedAddress.value!.id }),
           snapshotId: pricingSnapshotId.value,
-          // 现货不排产，不带制作日期
           ...(isStockOrder.value
             ? {}
             : { targetProductionDate: selectedProductionDate.value }),
-          // 备注是结算页才填的，价格快照里没有它；
-          // 必须随下单请求一起提交，客服与制作才能看到
           customerNote: customerNote.value.trim() || undefined,
         },
       });
@@ -1636,7 +2455,6 @@ async function submitOrder(hasRefreshedSnapshot = false) {
 
     const orderId = submittedOrderId;
 
-    // 管理员内部自用单：后端已一步生成 0 元 PAID 免发货单，跳过确认与微信支付
     if (pendingOrderIsSelfUse.value) {
       uni.hideLoading();
       uni.showToast({
@@ -1650,7 +2468,6 @@ async function submitOrder(hasRefreshedSnapshot = false) {
     }
 
     if (!confirmedOrder) {
-      // 2. 确认订单
       const confirmRes = await request({
         url: `/orders/${orderId}/confirm`,
         method: 'POST',
@@ -1663,7 +2480,6 @@ async function submitOrder(hasRefreshedSnapshot = false) {
       pendingOrderConfirmed.value = true;
     }
 
-    // 漏斗：订单提交成功（漏斗第 8 步）
     trackFunnelEvent({
       eventName: 'order_submitted',
       step: 'order_submitted',
@@ -1672,12 +2488,10 @@ async function submitOrder(hasRefreshedSnapshot = false) {
       orderId,
       properties: {
         amountTotal: totalAmount.value,
-        // 支付前的最后一道：用于验证"绑手机后置到结算"是否真的没有漏人
         hadAddress: Boolean(selectedAddress.value?.id),
       },
     });
 
-    // 3. 确认订单后直接拉起微信支付，省去跳去详情页再点一次支付
     uni.showLoading({ title: '调起支付中...' });
     const payRes = await createWechatPayment(orderId);
     if (payRes.code !== 0 || !payRes.data) {
@@ -1692,10 +2506,23 @@ async function submitOrder(hasRefreshedSnapshot = false) {
     });
   } catch (error: any) {
     console.error('Submit order error:', error);
-    if (!submittedOrderId && isPricingSnapshotExpiredError(error) && !hasRefreshedSnapshot) {
+    if (
+      !submittedOrderId &&
+      isPricingSnapshotExpiredError(error) &&
+      !hasRefreshedSnapshot
+    ) {
       uni.hideLoading();
       const refreshed = await refreshDirectBuyPricingSnapshot();
       if (!refreshed.success) return;
+
+      if (
+        refreshed.priceChanged &&
+        refreshed.previousAmount !== undefined &&
+        refreshed.nextAmount !== undefined
+      ) {
+        priceRefreshNotice.value = `报价已更新（¥${refreshed.previousAmount.toFixed(2)} → ¥${refreshed.nextAmount.toFixed(2)}），请核对后支付。`;
+      }
+
       if (refreshed.priceChanged && refreshed.etaChanged) {
         uni.showToast({
           title: '价格与预计发货日已更新，请确认后重新提交',
@@ -1803,92 +2630,181 @@ function goToEditAddress(addressId: string) {
 .checkout-page {
   min-height: 100vh;
   background-color: #f0f3e9;
-  padding: 20rpx 20rpx calc(210rpx + env(safe-area-inset-bottom));
+  padding: 20rpx 20rpx calc(196rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 
 .section {
   background-color: #fbfcf7;
-  border: 1rpx solid #e5e8d4;
-  border-radius: 24rpx;
-  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
-  padding: 26rpx 24rpx;
-  margin-bottom: 20rpx;
+  border: 1rpx solid #e3e6d4;
+  border-radius: 26rpx;
+  box-shadow: 0 8rpx 22rpx rgba(30, 46, 36, 0.04);
+  padding: 24rpx;
+  margin-bottom: 18rpx;
 }
 
-.section-title {
-  margin-bottom: 20rpx;
-  font-size: 30rpx;
-  font-weight: bold;
-  color: #26261f;
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  margin-bottom: 18rpx;
 }
 
 .title-text {
   font-size: 30rpx;
-  font-weight: bold;
+  font-weight: 700;
   color: #26261f;
 }
 
-.order-note-section {
-  display: flex;
-  flex-direction: column;
-}
-
-.order-note-input {
-  width: 100%;
-  min-height: 150rpx;
-  padding: 20rpx;
-  box-sizing: border-box;
-  border-radius: 12rpx;
-  background-color: #eef2e4;
-  font-size: 28rpx;
-  line-height: 1.6;
-  color: #26261f;
-}
-
-.order-note-footer {
+/* 内联提醒条（跨 6 点 / 报价刷新） */
+.inline-alert {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 20rpx;
-  margin-top: 14rpx;
+  gap: 12rpx;
+  padding: 14rpx 18rpx;
+  margin-bottom: 18rpx;
+  border-radius: 16rpx;
+  background-color: #f6efe0;
+  border: 1rpx solid rgba(176, 141, 79, 0.45);
 }
 
-.order-note-hint {
-  flex: 1;
-  font-size: 24rpx;
-  color: #6b6653;
-  line-height: 1.45;
-}
-
-.order-note-count {
+.inline-alert-badge {
+  width: 30rpx;
+  height: 30rpx;
+  line-height: 30rpx;
+  text-align: center;
+  border-radius: 50%;
+  background-color: #b08d4f;
+  color: #fbfcf7;
+  font-size: 20rpx;
+  font-weight: 700;
   flex-shrink: 0;
-  font-size: 24rpx;
-  color: #6b6653;
+  margin-top: 2rpx;
 }
 
-/* 收货地址 */
+.inline-alert-text {
+  flex: 1;
+  font-size: 23rpx;
+  line-height: 1.45;
+  color: #8a6b33;
+}
+
+/* 0. 内部自用单 */
+.self-use-toggle-section {
+  padding: 20rpx 24rpx;
+  border-color: #99ddd4;
+  background-color: #eef9f7;
+}
+
+.self-use-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.self-use-toggle-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.self-use-toggle-heading {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.self-use-toggle-title {
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #0f766e;
+}
+
+.self-use-toggle-desc {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #115e59;
+}
+
+.self-use-pill {
+  display: inline-block;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+  color: #0f766e;
+  background-color: #ccfbf1;
+  border: 1rpx solid #5eead4;
+}
+
+.self-use-pill--sm {
+  font-size: 18rpx;
+  padding: 2rpx 10rpx;
+}
+
+.self-use-address-banner {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding: 22rpx 24rpx;
+  background-color: #eef9f7;
+  border-color: #99ddd4;
+}
+
+.self-use-address-text {
+  font-size: 26rpx;
+  color: #0f766e;
+  font-weight: 600;
+}
+
+/* 1. 收货地址卡片 */
 .address-section {
-  position: relative;
+  padding: 0;
+  overflow: hidden;
 }
 
 .address-card {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 22rpx 20rpx;
-  background-color: #f2f4ea;
-  border: 1rpx solid #e3e6d4;
-  border-radius: 16rpx;
-  transition: background-color 0.2s;
+  gap: 20rpx;
+  padding: 26rpx 24rpx;
 }
 
 .address-card:active {
-  background-color: #f0f3e9;
+  background-color: #f3f5ec;
+}
+
+.address-pin {
+  width: 60rpx;
+  height: 60rpx;
+  border-radius: 50%;
+  background-color: #ebf1e7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.address-pin--empty {
+  background-color: #f6efe0;
+}
+
+.address-pin-text {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.address-pin-text--empty {
+  font-size: 32rpx;
+  color: #b08d4f;
 }
 
 .address-info {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 8rpx;
@@ -1897,90 +2813,965 @@ function goToEditAddress(addressId: string) {
 .address-header {
   display: flex;
   align-items: center;
-  gap: 12rpx;
+  flex-wrap: wrap;
+  gap: 10rpx;
 }
 
 .recipient {
-  font-size: 28rpx;
+  font-size: 29rpx;
+  font-weight: 700;
   color: #26261f;
-  font-weight: 500;
+}
+
+.recipient-phone {
+  font-size: 26rpx;
+  color: #6b6653;
 }
 
 .default-badge {
-  padding: 4rpx 12rpx;
-  background-color: #b4553f;
-  color: #f3eddd;
+  padding: 2rpx 10rpx;
+  background-color: #f6efe0;
+  border: 1rpx solid rgba(176, 141, 79, 0.4);
+  color: #8a6b33;
   font-size: 20rpx;
-  border-radius: 4rpx;
+  font-weight: 600;
+  border-radius: 6rpx;
 }
 
 .detail {
   font-size: 26rpx;
-  color: #26261f;
+  color: #3e3c31;
+  line-height: 1.45;
+  word-break: break-all;
+}
+
+.arrow {
+  font-size: 36rpx;
+  color: #968f6d;
+  line-height: 1;
+  flex-shrink: 0;
 }
 
 .no-address-card {
-  padding: 60rpx 20rpx;
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+  padding: 28rpx 24rpx;
 }
 
-.empty-content {
+.no-address-left {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.no-address-copy {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 16rpx;
+  gap: 6rpx;
 }
 
-.empty-text {
-  font-size: 28rpx;
+.empty-title {
+  font-size: 29rpx;
+  font-weight: 700;
+  color: #26261f;
+}
+
+.empty-sub {
+  font-size: 23rpx;
   color: #6b6653;
 }
 
 .btn-add-address {
-  padding: 12rpx 32rpx;
+  height: 64rpx;
+  padding: 0 28rpx;
+  background: linear-gradient(150deg, #274d3d 0%, #1e3a2f 100%);
+  border: 1rpx solid rgba(216, 188, 133, 0.45);
+  color: #f3eddd;
+  border-radius: 999rpx;
+  font-size: 25rpx;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.address-accent-bar {
+  height: 6rpx;
+  background: repeating-linear-gradient(
+    -45deg,
+    #1e3a2f 0rpx,
+    #1e3a2f 18rpx,
+    transparent 18rpx,
+    transparent 26rpx,
+    #b08d4f 26rpx,
+    #b08d4f 44rpx,
+    transparent 44rpx,
+    transparent 52rpx
+  );
+  opacity: 0.5;
+}
+
+/* 2. 冷链履约与制作日期 */
+.schedule-rule {
+  font-size: 22rpx;
+  color: #6b6653;
+  flex-shrink: 0;
+}
+
+.schedule-badge {
+  padding: 4rpx 16rpx;
+  border-radius: 999rpx;
+  background-color: #ebf1e7;
+  color: #1e3a2f;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.quick-date-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12rpx;
+  margin-bottom: 18rpx;
+}
+
+.quick-date-picker {
+  width: 100%;
+}
+
+.quick-date-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 14rpx 6rpx;
+  border-radius: 16rpx;
+  background-color: #f3f5ec;
+  border: 1rpx solid #e2e6d3;
+  box-sizing: border-box;
+}
+
+.quick-date-pill--more {
+  background-color: #fbfcf7;
+  border-color: #cfd7be;
+}
+
+.quick-date-pill.is-active {
+  background-color: #1e3a2f;
+  border-color: #1e3a2f;
+}
+
+.quick-date-md {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #26261f;
+  line-height: 1.25;
+}
+
+.quick-date-tag {
+  font-size: 20rpx;
+  color: #6b6653;
+  margin-top: 4rpx;
+  line-height: 1.2;
+}
+
+.quick-date-pill.is-active .quick-date-md {
+  color: #f3eddd;
+}
+
+.quick-date-pill.is-active .quick-date-tag {
+  color: #d8bc85;
+}
+
+.self-use-schedule-note {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 16rpx;
+  background-color: #eef9f7;
+  border: 1rpx solid #99ddd4;
+}
+
+.self-use-schedule-dot {
+  width: 32rpx;
+  height: 32rpx;
+  line-height: 32rpx;
+  text-align: center;
+  border-radius: 50%;
+  background-color: #0f766e;
+  color: #ffffff;
+  font-size: 20rpx;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.self-use-schedule-text {
+  flex: 1;
+  font-size: 23rpx;
+  color: #115e59;
+  line-height: 1.45;
+}
+
+.timeline-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8rpx;
+  padding: 18rpx 12rpx;
+  border-radius: 16rpx;
+  background-color: #f3f5ec;
+  border: 1rpx solid #e2e6d3;
+}
+
+.timeline-line {
+  position: absolute;
+  top: 34rpx;
+  left: 18%;
+  right: 18%;
+  height: 2rpx;
+  background-color: #cfd7be;
+}
+
+.timeline-step {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.timeline-dot {
+  width: 34rpx;
+  height: 34rpx;
+  line-height: 34rpx;
+  text-align: center;
+  border-radius: 50%;
+  font-size: 20rpx;
+  font-weight: 700;
+  box-sizing: border-box;
+}
+
+.timeline-dot--solid {
+  background-color: #1e3a2f;
+  color: #d8bc85;
+}
+
+.timeline-dot--gold {
+  background-color: #f6efe0;
+  color: #8a6b33;
+  border: 1rpx solid #d4b67c;
+}
+
+.timeline-dot--outline {
+  background-color: #fbfcf7;
+  color: #1e3a2f;
+  border: 2rpx solid #1e3a2f;
+  line-height: 30rpx;
+}
+
+.timeline-step-label {
+  font-size: 21rpx;
+  color: #6b6653;
+  margin-top: 8rpx;
+}
+
+.timeline-step-value {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #26261f;
+  margin-top: 4rpx;
+}
+
+.timeline-card--stock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20rpx 22rpx;
+}
+
+.timeline-stock-col {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.timeline-stock-copy {
+  display: flex;
+  flex-direction: column;
+}
+
+.timeline-stock-divider {
+  width: 1rpx;
+  height: 52rpx;
+  background-color: #dce1cc;
+  margin: 0 18rpx;
+}
+
+/* 3. 鲜食清单 */
+.edit-config-trigger {
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  background-color: #f6efe0;
+}
+
+.edit-config-trigger-text {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #8a6b33;
+}
+
+.sets-stepper {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.sets-stepper-label {
+  font-size: 23rpx;
+  color: #6b6653;
+}
+
+.stepper-box {
+  display: flex;
+  align-items: center;
+  border-radius: 999rpx;
+  border: 1rpx solid #cfd7be;
+  background-color: #f3f5ec;
+  overflow: hidden;
+}
+
+.stepper-btn {
+  width: 48rpx;
+  height: 46rpx;
+  line-height: 46rpx;
+  text-align: center;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.stepper-btn.is-disabled {
+  color: #b4b9a8;
+}
+
+.stepper-val {
+  min-width: 44rpx;
+  text-align: center;
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #26261f;
+}
+
+.recipe-head {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  margin-bottom: 18rpx;
+}
+
+.recipe-cover-small {
+  width: 144rpx;
+  aspect-ratio: 16 / 9;
+  border-radius: 12rpx;
+  flex-shrink: 0;
+}
+
+.recipe-cover-placeholder {
+  width: 144rpx;
+  aspect-ratio: 16 / 9;
+  border-radius: 12rpx;
+  background: linear-gradient(135deg, #274d3d 0%, #1e3a2f 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.recipe-cover-placeholder text {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #f3eddd;
+}
+
+.recipe-head-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.recipe-name {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #26261f;
+  line-height: 1.35;
+}
+
+.recipe-version {
+  display: inline-block;
+  flex-shrink: 0;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background-color: #f6efe0;
+  border: 1rpx solid rgba(176, 141, 79, 0.35);
+  font-size: 21rpx;
+  font-weight: 600;
+  color: #8a6b33;
+}
+
+/* 爱犬单行摘要 */
+.dog-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14rpx;
+  padding: 14rpx 18rpx;
+  margin-bottom: 16rpx;
+  border-radius: 14rpx;
+  background-color: #fbfcf7;
+  border: 1rpx solid #e6e9d8;
+}
+
+.dog-summary-left {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  min-width: 0;
+  flex: 1;
+}
+
+.dog-summary-badge {
+  width: 36rpx;
+  height: 36rpx;
+  line-height: 36rpx;
+  text-align: center;
+  border-radius: 50%;
   background-color: #1e3a2f;
   color: #f3eddd;
-  border-radius: 24rpx;
-  font-size: 26rpx;
-  border: none;
+  font-size: 20rpx;
+  font-weight: 700;
+  flex-shrink: 0;
 }
 
-.shipping-note {
-  margin-top: 16rpx;
-  padding: 12rpx 16rpx;
-  background-color: #eef2e4;
-  border-radius: 8rpx;
-}
-
-.note-text {
+.dog-summary-main {
   font-size: 24rpx;
-  color: #b08d4f;
+  font-weight: 600;
+  color: #26261f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.arrow {
-  font-size: 32rpx;
+.dog-summary-right {
+  font-size: 23rpx;
   color: #6b6653;
-  margin-left: 20rpx;
+  flex-shrink: 0;
 }
 
-/* 地址选择器 */
-.address-selector-overlay {
+/* 3 指标条 */
+.metrics-strip {
+  display: flex;
+  align-items: center;
+  padding: 16rpx 10rpx;
+  border-radius: 16rpx;
+  background-color: #f3f5ec;
+  margin-bottom: 16rpx;
+}
+
+.metric-cell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4rpx;
+}
+
+.metric-divider {
+  width: 1rpx;
+  height: 44rpx;
+  background-color: #dde2cf;
+}
+
+.metric-label {
+  font-size: 22rpx;
+  color: #6b6653;
+}
+
+.metric-value {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #26261f;
+}
+
+.metric-value--primary {
+  color: #1e3a2f;
+}
+
+/* 多食谱明细 */
+.multi-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+  margin-bottom: 16rpx;
+}
+
+.multi-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 16rpx;
+  background-color: #fbfcf7;
+  border: 1rpx solid #e6e9d8;
+}
+
+.multi-item-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.multi-item-name {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #26261f;
+}
+
+.multi-item-spec {
+  font-size: 22rpx;
+  color: #6b6653;
+}
+
+.multi-item-tag {
+  flex-shrink: 0;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background-color: #f6efe0;
+  color: #8a6b33;
+  font-size: 21rpx;
+  font-weight: 600;
+}
+
+/* 分装规格 */
+.package-spec-wrap {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16rpx;
+  margin-bottom: 16rpx;
+  padding: 0 4rpx;
+}
+
+.package-spec-label {
+  font-size: 24rpx;
+  color: #6b6653;
+  flex-shrink: 0;
+  padding-top: 4rpx;
+}
+
+.package-spec-pills {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10rpx;
+}
+
+.package-spec-pill {
+  padding: 6rpx 16rpx;
+  border-radius: 10rpx;
+  background-color: #ebf1e7;
+  color: #1e3a2f;
+  font-size: 23rpx;
+  font-weight: 600;
+}
+
+/* 制作与补剂说明（单列短句） */
+.prep-summary-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 16rpx;
+  background-color: #faf6ec;
+  border: 1rpx solid rgba(176, 141, 79, 0.25);
+  margin-bottom: 18rpx;
+}
+
+.prep-summary-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14rpx;
+}
+
+.prep-tag {
+  font-size: 22rpx;
+  font-weight: 700;
+  flex-shrink: 0;
+  line-height: 1.45;
+}
+
+.prep-tag--gold {
+  color: #8a6b33;
+}
+
+.prep-tag--green {
+  color: #1e3a2f;
+}
+
+.prep-text {
+  flex: 1;
+  font-size: 23rpx;
+  color: #3e3c31;
+  line-height: 1.45;
+}
+
+/* 折叠式纯文本订单备注 */
+.order-note-block {
+  padding-top: 18rpx;
+  border-top: 1rpx solid #eaecdc;
+}
+
+.order-note-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.order-note-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #26261f;
+  flex-shrink: 0;
+}
+
+.order-note-preview-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8rpx;
+}
+
+.order-note-preview {
+  font-size: 24rpx;
+  color: #968f6d;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.order-note-preview.has-value {
+  color: #1e3a2f;
+}
+
+.order-note-arrow {
+  font-size: 28rpx;
+  color: #968f6d;
+  flex-shrink: 0;
+}
+
+.order-note-editor {
+  position: relative;
+  margin-top: 16rpx;
+}
+
+.order-note-input {
+  width: 100%;
+  min-height: 136rpx;
+  padding: 18rpx 18rpx 44rpx;
+  box-sizing: border-box;
+  border-radius: 14rpx;
+  background-color: #f3f5ec;
+  border: 1rpx solid #d8dec9;
+  font-size: 26rpx;
+  line-height: 1.55;
+  color: #26261f;
+}
+
+.order-note-count {
+  position: absolute;
+  right: 18rpx;
+  bottom: 14rpx;
+  font-size: 21rpx;
+  color: #968f6d;
+}
+
+/* 4. 费用明细与保障 */
+.bill-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+  margin-bottom: 18rpx;
+}
+
+.bill-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 25rpx;
+}
+
+.bill-label {
+  color: #6b6653;
+}
+
+.bill-label--self-use {
+  color: #0f766e;
+}
+
+.bill-value {
+  color: #26261f;
+  font-weight: 500;
+}
+
+.bill-value--discount,
+.bill-value--primary {
+  color: #1e3a2f;
+  font-weight: 600;
+}
+
+.bill-value--self-use {
+  color: #0f766e;
+  font-weight: 600;
+}
+
+.bill-total-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-top: 18rpx;
+  border-top: 1rpx solid #eaecdc;
+}
+
+.bill-total-left {
+  display: flex;
+  align-items: baseline;
+  gap: 6rpx;
+}
+
+.price-label {
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #26261f;
+}
+
+.bill-unit-hint {
+  font-size: 22rpx;
+  color: #6b6653;
+}
+
+.price-value-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 12rpx;
+}
+
+.price-ref-strike {
+  font-size: 23rpx;
+  color: #968f6d;
+  text-decoration: line-through;
+}
+
+.price-value-large {
+  font-size: 44rpx;
+  font-weight: 800;
+  color: #b4553f;
+  line-height: 1.1;
+}
+
+.checkout-assurance {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-top: 18rpx;
+  padding: 14rpx 18rpx;
+  background-color: #ebf1e7;
+  border: 1rpx solid #d3e0cc;
+  border-radius: 14rpx;
+}
+
+.checkout-assurance-icon {
+  flex-shrink: 0;
+  width: 30rpx;
+  height: 30rpx;
+  border-radius: 50%;
+  background-color: #1e3a2f;
+  color: #f6efe0;
+  font-size: 19rpx;
+  font-weight: 700;
+  text-align: center;
+  line-height: 30rpx;
+}
+
+.checkout-assurance-text {
+  flex: 1;
+  font-size: 23rpx;
+  line-height: 1.45;
+  color: #1e3a2f;
+}
+
+.checkout-cancel-policy {
+  margin-top: 12rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 14rpx;
+  background-color: #f6f7f1;
+  border: 1rpx solid #e5e8d4;
+}
+
+.checkout-cancel-policy-title {
+  font-weight: 700;
+  color: #26261f;
+}
+
+.checkout-cancel-policy-text {
+  font-size: 22rpx;
+  line-height: 1.5;
+  color: #6b6653;
+}
+
+/* 5. 底部操作栏 */
+.bottom-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18rpx;
+  padding: 18rpx 26rpx calc(18rpx + env(safe-area-inset-bottom));
+  background-color: #fbfcf7;
+  border-top: 1rpx solid #e3e6d4;
+  box-shadow: 0 -8rpx 26rpx rgba(30, 46, 36, 0.08);
+  z-index: 100;
+}
+
+.customer-service-bottom-action {
+  flex: 0 0 auto;
+}
+
+.bottom-price {
+  min-width: 0;
+  margin-left: auto;
+  margin-right: 0;
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4rpx;
+  text-align: right;
+}
+
+.bottom-total-row {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.bottom-total {
+  font-size: 36rpx;
+  color: #b4553f;
+  font-weight: 800;
+  line-height: 1.15;
+  text-align: right;
+}
+
+.bottom-estimate {
+  max-width: 100%;
+  font-size: 22rpx;
+  color: #6b6653;
+  line-height: 1.3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2rpx;
+  overflow: hidden;
+  text-align: right;
+}
+
+.bottom-price-per-package {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bottom-shipping-note {
+  max-width: 100%;
+  font-size: 20rpx;
+  color: #1e3a2f;
+  white-space: nowrap;
+}
+
+.btn-submit-order {
+  min-width: 240rpx;
+  flex-shrink: 0;
+  margin: 0;
+  height: 80rpx;
+  line-height: 1;
+  padding: 0 28rpx;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(150deg, #274d3d 0%, #1e3a2f 100%);
+  border: 1rpx solid rgba(216, 188, 133, 0.4);
+  color: #f3eddd;
+  border-radius: 40rpx;
+  font-size: 26rpx;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.btn-submit-order.is-self-use {
+  background: linear-gradient(150deg, #0f766e 0%, #115e59 100%);
+  border-color: rgba(153, 221, 212, 0.5);
+  color: #ffffff;
+}
+
+.btn-submit-order.is-need-address {
+  background: linear-gradient(150deg, #c19b58 0%, #a47f3f 100%);
+  border-color: rgba(246, 239, 224, 0.5);
+  color: #fbfcf7;
+}
+
+.btn-submit-order[disabled],
+.btn-submit-order.is-disabled {
+  background: #eef2e4;
+  border-color: #dce2ce;
+  color: #968f6d;
+}
+
+/* 通用底部抽屉（地址 & 就地修改份量） */
+.sheet-overlay {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
   bottom: 0;
-  background-color: rgba(0, 0, 0, 0.5);
+  background-color: rgba(20, 29, 24, 0.5);
   z-index: 1000;
   display: flex;
   align-items: flex-end;
 }
 
-.address-selector {
+.sheet-panel {
   width: 100%;
-  max-height: 70vh;
+  max-height: 76vh;
   background-color: #fbfcf7;
-  border-radius: 24rpx 24rpx 0 0;
+  border-radius: 32rpx 32rpx 0 0;
   display: flex;
   flex-direction: column;
 }
@@ -2001,7 +3792,7 @@ function goToEditAddress(addressId: string) {
 
 .selector-title {
   font-size: 32rpx;
-  font-weight: bold;
+  font-weight: 700;
   color: #26261f;
 }
 
@@ -2011,7 +3802,7 @@ function goToEditAddress(addressId: string) {
 }
 
 .selector-close {
-  font-size: 48rpx;
+  font-size: 46rpx;
   color: #6b6653;
   line-height: 1;
   padding: 0 4rpx;
@@ -2020,7 +3811,6 @@ function goToEditAddress(addressId: string) {
 .address-list {
   flex: 1;
   max-height: 50vh;
-  overflow-y: auto;
 }
 
 .address-list-inner {
@@ -2124,11 +3914,6 @@ function goToEditAddress(addressId: string) {
 .btn-manage-address {
   height: 86rpx;
   padding: 0 34rpx;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
   background-color: #eef2e4;
   color: #1e3a2f;
   border: 1rpx solid #cfd8b9;
@@ -2136,926 +3921,292 @@ function goToEditAddress(addressId: string) {
   font-size: 27rpx;
   font-weight: 600;
   flex-shrink: 0;
-  margin: 0;
-}
-
-.btn-manage-address::after {
-  border: none;
 }
 
 .btn-add-address-sheet {
   flex: 1;
   height: 86rpx;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
   background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
   border: 1rpx solid rgba(216, 188, 133, 0.5);
   color: #f3eddd;
   border-radius: 999rpx;
   font-size: 28rpx;
   font-weight: 600;
-  margin: 0;
 }
 
-.btn-add-address-sheet::after {
-  border: none;
+/* 就地修改份量抽屉 */
+.config-sheet-body {
+  max-height: 54vh;
 }
 
-/* 制作日期选择 */
-.production-date-section {
-  background-color: #fbfcf7;
-  border: 1rpx solid #e5e8d4;
-  border-radius: 24rpx;
-  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
-  padding: 26rpx 24rpx;
-  margin-bottom: 20rpx;
-}
-
-.date-display-button {
-  display: flex;
-  align-items: center;
+.config-sheet-inner {
   padding: 24rpx;
-  background-color: #f2f4ea;
-  border-radius: 14rpx;
-  border: 1rpx solid #dde3cd;
-}
-
-.date-display-button:active {
-  background-color: #f0f3e9;
-}
-
-.date-label {
-  font-size: 28rpx;
-  color: #26261f;
-}
-
-.date-value {
-  flex: 1;
-  font-size: 32rpx;
-  color: #26261f;
-  font-weight: bold;
-  margin-left: 16rpx;
-}
-
-.auto-tag {
-  font-size: 24rpx;
-  color: #6b6653;
-  margin-left: 8rpx;
-}
-
-.picker-arrow {
-  font-size: 24rpx;
-  color: #6b6653;
-  margin-left: 16rpx;
-}
-
-.date-picker-button {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 24rpx;
-  background-color: #fbfcf7;
-  border-radius: 12rpx;
-  border: 2rpx solid #1e3a2f;
-}
-
-.date-tips {
-  margin-top: 16rpx;
-  padding: 16rpx;
-  background-color: #f6efe0;
-  border-radius: 8rpx;
-}
-
-.tip-text {
-  font-size: 24rpx;
-  color: #8a6b33;
-  line-height: 1.5;
-}
-
-.date-info-row {
-  margin-top: 16rpx;
-  display: flex;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 20rpx;
 }
 
-.date-info-item-left,
-.date-info-item-right {
-  flex: 1;
+.tier-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14rpx;
+}
+
+.tier-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 16rpx;
-  background-color: #eef2e4;
-  border-radius: 8rpx;
+  padding: 24rpx 10rpx 20rpx;
+  border-radius: 20rpx;
+  background-color: #f3f5ec;
+  border: 2rpx solid #e2e6d3;
+  box-sizing: border-box;
 }
 
-.date-info-label {
-  font-size: 24rpx;
-  color: #26261f;
-  margin-bottom: 8rpx;
+.tier-card.is-active {
+  background-color: #1e3a2f;
+  border-color: #1e3a2f;
 }
 
-.date-info-value {
-  font-size: 28rpx;
-  color: #1e3a2f;
-  font-weight: bold;
+.tier-card.is-disabled {
+  opacity: 0.55;
 }
 
-/* 配置信息板块 */
-.config-info-section {
-  background-color: #fbfcf7;
-  border: 1rpx solid #e5e8d4;
-  border-radius: 24rpx;
-  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
-  padding: 26rpx 24rpx;
-  margin-bottom: 20rpx;
-}
-
-.info-card {
-  padding: 20rpx;
-  border-radius: 12rpx;
-  margin-bottom: 16rpx;
-}
-
-.info-card:last-child {
-  margin-bottom: 0;
-}
-
-.dog-info-card {
-  background-color: #eef2e4;
-  border-left: 4rpx solid #1e3a2f;
-}
-
-.order-info-card {
-  background-color: #eef2e4;
-  border-left: 4rpx solid #1e3a2f;
-}
-
-.requirement-card {
-  background-color: #f6efe0;
-  border-left: 4rpx solid #b08d4f;
-}
-
-.recipe-card {
-  background-color: #fbfcf7;
-  border-left: 4rpx solid #1e3a2f;
-}
-
-.recipe-card-top {
-  background-color: #f2f4ea;
-  border: 1rpx solid #e3e6d4;
-  border-left: 6rpx solid #1e3a2f;
-  margin-bottom: 16rpx;
-}
-
-.info-card-title {
-  display: block;
-  font-size: 28rpx;
-  font-weight: bold;
-  color: #26261f;
-  margin-bottom: 16rpx;
-}
-
-.config-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12rpx 24rpx;
-}
-
-.config-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16rpx;
-  padding: 12rpx 0;
-}
-
-.config-label {
-  font-size: 26rpx;
-  color: #26261f;
-  flex-shrink: 0;
-}
-
-.config-value {
-  flex: 1;
-  font-size: 28rpx;
-  color: #26261f;
-  font-weight: 500;
-  text-align: right;
-  word-break: break-word;
-}
-
-.recipe-content {
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-}
-
-.recipe-cover-small {
-  width: 128rpx;
-  aspect-ratio: 16 / 9;
-  border-radius: 8rpx;
-  flex-shrink: 0;
-}
-
-.recipe-cover-placeholder {
-  width: 128rpx;
-  aspect-ratio: 16 / 9;
-  border-radius: 8rpx;
-  background: linear-gradient(135deg, #1e3a2f 0%, #173026 100%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.recipe-cover-placeholder text {
-  font-size: 32rpx;
-  font-weight: bold;
-  color: #f3eddd;
-}
-
-.recipe-version {
-  display: inline-block;
-  flex-shrink: 0;
-  padding: 4rpx 14rpx;
+.tier-badge {
+  position: absolute;
+  top: -12rpx;
+  right: 12rpx;
+  padding: 2rpx 12rpx;
   border-radius: 999rpx;
   background-color: #f6efe0;
-  border: 1rpx solid rgba(176, 141, 79, 0.4);
-  font-size: 21rpx;
-  font-weight: 600;
   color: #8a6b33;
+  font-size: 19rpx;
+  font-weight: 700;
 }
 
-.recipe-name {
-  flex: 1;
+.tier-card.is-active .tier-badge {
+  background-color: #d8bc85;
+  color: #1e3a2f;
+}
+
+.tier-days {
   font-size: 28rpx;
-  color: #26261f;
-  font-weight: 500;
-}
-
-.info-card-subtitle {
-  display: block;
-  margin-top: 16rpx;
-  margin-bottom: 12rpx;
-  font-size: 26rpx;
-  font-weight: 600;
+  font-weight: 700;
   color: #26261f;
 }
 
-.package-plan-section {
-  padding-top: 8rpx;
-}
-
-.package-plan-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  padding: 12rpx 16rpx;
-  margin-top: 12rpx;
-  background-color: rgba(251, 252, 247, 0.6);
-  border-radius: 8rpx;
-}
-
-.package-plan-row-text {
-  font-size: 26rpx;
-  color: #26261f;
-  word-break: break-word;
-}
-
-/* 简化价格展示 */
-.price-section {
-  background-color: #fbfcf7;
-  border: 1rpx solid #e5e8d4;
-  border-radius: 24rpx;
-  box-shadow: 0 8rpx 24rpx rgba(30, 46, 36, 0.05);
-  padding: 26rpx 24rpx;
-  margin-bottom: 20rpx;
-}
-
-.price-card-simple {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 28rpx 24rpx;
-  background: linear-gradient(150deg, #fdf8ee 0%, #f6efe0 100%);
-  border: 1rpx solid rgba(176, 141, 79, 0.35);
-  border-radius: 16rpx;
-}
-
-.price-card-note {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12rpx 24rpx 0;
-}
-
-.price-note-text {
-  font-size: 22rpx;
+.tier-spec {
+  font-size: 21rpx;
   color: #6b6653;
+  margin-top: 6rpx;
 }
 
-/* 售后保障复述：与订购页同一口径，支付前再讲一次 */
-.checkout-cancel-policy {
+.tier-grams {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+  margin-top: 8rpx;
+}
+
+.tier-unavail {
+  font-size: 21rpx;
+  color: #b4553f;
+  margin-top: 8rpx;
+}
+
+.tier-card.is-active .tier-days,
+.tier-card.is-active .tier-grams {
+  color: #f3eddd;
+}
+
+.tier-card.is-active .tier-spec {
+  color: #d8bc85;
+}
+
+.custom-spec-panel {
+  padding: 20rpx;
+  border-radius: 20rpx;
+  background-color: #fbfcf7;
+  border: 2rpx solid #e5e8d4;
+}
+
+.custom-spec-panel.is-active {
+  background-color: #f4f8f1;
+  border-color: #1e3a2f;
+}
+
+.custom-spec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16rpx;
+}
+
+.custom-spec-title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #26261f;
+}
+
+.custom-spec-switch {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.custom-rows {
   display: flex;
   flex-direction: column;
-  margin-top: 16rpx;
-  padding: 20rpx 22rpx;
-  border-radius: 12rpx;
-  background-color: #f7f8f2;
-  border: 1rpx solid #e5e8d4;
+  gap: 12rpx;
 }
 
-.checkout-cancel-policy-title {
-  font-size: 24rpx;
-  font-weight: 700;
-  color: #26261f;
-}
-
-.checkout-cancel-policy-text {
-  margin-top: 8rpx;
-  font-size: 23rpx;
-  line-height: 1.55;
-  color: #6b6653;
-}
-
-.checkout-assurance {
-  display: flex;
-  align-items: flex-start;
-  margin: 20rpx 0 0;
-  padding: 18rpx 20rpx;
-  background: #eef3ea;
-  border: 1rpx solid #d4e0ce;
-  border-radius: 14rpx;
-}
-
-.checkout-assurance-icon {
-  flex: none;
-  width: 32rpx;
-  height: 32rpx;
-  margin-right: 14rpx;
-  border-radius: 50%;
-  background: #1e3a2f;
-  color: #f6efe0;
-  font-size: 20rpx;
-  font-weight: 700;
-  text-align: center;
-  line-height: 32rpx;
-}
-
-.checkout-assurance-text {
-  flex: 1;
-  font-size: 24rpx;
-  line-height: 1.5;
-  color: #1e3a2f;
-}
-
-.price-label {
-  font-size: 28rpx;
-  color: #26261f;
-}
-
-.price-value-large {
-  font-size: 48rpx;
-  font-weight: bold;
-  color: #b4553f;
-}
-
-.price-discount-row {
-  margin-top: 12rpx;
-  padding: 10rpx 20rpx;
-  background-color: #f6efe0;
-  border-radius: 10rpx;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.price-discount-label {
-  font-size: 24rpx;
-  color: #8a6b33;
-}
-
-.price-discount-value {
-  font-size: 24rpx;
-  font-weight: 600;
-  color: #1e3a2f;
-}
-
-/* 支付方式提示 */
-.payment-guide-section {
-  background-color: #fbfcf7;
-  padding: 24rpx;
-  margin-bottom: 20rpx;
-}
-
-.payment-guide-card {
-  padding: 24rpx;
-  background: linear-gradient(135deg, #eef2e4 0%, #e2e8d4 100%);
-  border-radius: 12rpx;
-  border-left: 4rpx solid #1e3a2f;
-}
-
-.guide-header {
+.custom-row {
   display: flex;
   align-items: center;
   gap: 12rpx;
-  margin-bottom: 20rpx;
 }
 
-.guide-icon {
-  font-size: 32rpx;
-}
-
-.guide-title {
-  font-size: 30rpx;
-  font-weight: bold;
-  color: #b08d4f;
-}
-
-.guide-steps {
-  margin-bottom: 24rpx;
-}
-
-.step-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 12rpx;
-  margin-bottom: 16rpx;
-}
-
-.step-item:last-child {
-  margin-bottom: 0;
-}
-
-.step-number {
-  width: 36rpx;
-  height: 36rpx;
-  line-height: 36rpx;
-  text-align: center;
-  background-color: #1e3a2f;
-  color: #f3eddd;
-  border-radius: 50%;
-  font-size: 22rpx;
-  font-weight: bold;
-  flex-shrink: 0;
-}
-
-.step-text {
+.custom-input-box {
   flex: 1;
-  font-size: 26rpx;
-  color: #26261f;
-  line-height: 36rpx;
-}
-
-.wechat-contact {
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-  padding: 16rpx;
-  background-color: #fbfcf7;
-  border-radius: 8rpx;
-  margin-bottom: 16rpx;
-}
-
-.contact-label {
-  font-size: 26rpx;
-  color: #26261f;
-}
-
-.contact-value {
-  flex: 1;
-  font-size: 28rpx;
-  color: #b08d4f;
-  font-weight: bold;
-  font-family: monospace;
-}
-
-.btn-copy-wechat {
-  padding: 8rpx 20rpx;
-  background-color: #1e3a2f;
-  color: #f3eddd;
-  border-radius: 6rpx;
-  font-size: 24rpx;
-  border: none;
-}
-
-.payment-tip {
   display: flex;
   align-items: center;
   gap: 8rpx;
-  padding: 12rpx;
-  background-color: #f6efe0;
-  border-radius: 8rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  background-color: #ffffff;
+  border: 1rpx solid #d8dec9;
 }
 
-.tip-icon {
-  font-size: 28rpx;
-}
-
-.tip-text {
+.custom-input {
   flex: 1;
-  font-size: 24rpx;
-  color: #8a6b33;
-  line-height: 1.5;
+  min-width: 0;
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #26261f;
 }
 
-/* 底部操作栏 */
-.bottom-bar {
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
+.custom-unit {
+  font-size: 22rpx;
+  color: #6b6653;
+  flex-shrink: 0;
+}
+
+.custom-times {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #6b6653;
+}
+
+.custom-del {
+  padding: 10rpx 14rpx;
+  border-radius: 10rpx;
+  background-color: #f7e9e3;
+  color: #b4553f;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.custom-spec-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18rpx;
-  padding: 20rpx 28rpx calc(20rpx + env(safe-area-inset-bottom));
-  background-color: #fbfcf7;
-  box-shadow: 0 -8rpx 28rpx rgba(30, 46, 36, 0.08);
-  z-index: 100;
+  margin-top: 14rpx;
 }
 
-.bottom-price {
-  min-width: 0;
-  max-width: calc(100% - 470rpx);
-  margin-left: auto;
-  margin-right: 0;
-  flex: 0 1 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6rpx;
-  text-align: right;
+.custom-total-hint {
+  font-size: 22rpx;
+  color: #6b6653;
 }
 
-.bottom-total {
-  max-width: 100%;
-  font-size: 36rpx;
+.custom-total-hint.is-error {
   color: #b4553f;
-  font-weight: 800;
-  line-height: 1.15;
-  text-align: right;
 }
 
-.bottom-estimate {
-  max-width: 100%;
+.custom-add-link {
   font-size: 23rpx;
-  color: #6b6653;
-  line-height: 1.3;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2rpx;
-  overflow: hidden;
-  text-align: right;
-}
-
-.bottom-price-per-package {
-  max-width: 100%;
-  line-height: 1.3;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: right;
-}
-
-.bottom-shipping-note {
-  max-width: 100%;
-  font-size: 20rpx;
-  line-height: 1.3;
+  font-weight: 600;
   color: #1e3a2f;
-  white-space: nowrap;
-  text-align: right;
 }
 
-.btn-submit-order {
-  width: 240rpx;
-  flex-shrink: 0;
-  margin: 0;
-  height: 80rpx;
-  line-height: 1;
-  padding: 0 12rpx;
-  box-sizing: border-box;
+.multi-draft-card {
+  padding: 18rpx;
+  border-radius: 18rpx;
+  background-color: #f3f5ec;
+  border: 1rpx solid #e2e6d3;
+}
+
+.multi-draft-head {
   display: flex;
   align-items: center;
-  justify-content: center;
-  background-color: #1e3a2f;
-  color: #f3eddd;
-  border-radius: 40rpx;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 14rpx;
+}
+
+.multi-draft-name {
   font-size: 26rpx;
   font-weight: 700;
-  white-space: nowrap;
-  border: none;
-}
-
-.btn-submit-order[disabled],
-.btn-submit-order.is-disabled {
-  background-color: #eef2e4;
-  color: #968f6d;
-}
-
-.customer-service-bottom-action {
-  flex: 0 0 auto;
-}
-
-.btn-amount {
-  font-size: 36rpx;
-}
-
-/* 模拟支付弹窗 */
-.payment-modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: rgba(0, 0, 0, 0.5);
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.payment-modal {
-  width: 640rpx;
-  background-color: #fbfcf7;
-  border-radius: 24rpx;
-  overflow: hidden;
-}
-
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 32rpx;
-  border-bottom: 1rpx solid #eef1e2;
-}
-
-.modal-title {
-  font-size: 32rpx;
-  font-weight: bold;
   color: #26261f;
 }
 
-.modal-close {
-  font-size: 48rpx;
+.multi-draft-spec {
+  font-size: 22rpx;
   color: #6b6653;
-  line-height: 1;
+  flex-shrink: 0;
 }
 
-.modal-body {
-  padding: 32rpx;
+.multi-draft-days {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12rpx;
 }
 
-.payment-amount {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 32rpx;
-  padding-bottom: 24rpx;
-  border-bottom: 1rpx solid #eef1e2;
+.multi-day-chip {
+  padding: 12rpx 0;
+  border-radius: 14rpx;
+  text-align: center;
+  background-color: #fbfcf7;
+  border: 1rpx solid #d8dec9;
 }
 
-.amount-label {
-  font-size: 28rpx;
+.multi-day-chip.is-active {
+  background-color: #1e3a2f;
+  border-color: #1e3a2f;
+}
+
+.multi-day-chip-text {
+  font-size: 24rpx;
+  font-weight: 600;
   color: #26261f;
 }
 
-.amount-value {
-  font-size: 40rpx;
-  font-weight: bold;
+.multi-day-chip.is-active .multi-day-chip-text {
+  color: #f3eddd;
+}
+
+.config-editor-error {
+  font-size: 23rpx;
   color: #b4553f;
 }
 
-.payment-methods {
-  display: flex;
-  flex-direction: column;
-  gap: 16rpx;
+.config-sheet-footer {
+  padding: 18rpx 24rpx calc(20rpx + env(safe-area-inset-bottom));
+  border-top: 1rpx solid #eef1e2;
 }
 
-.payment-method-item {
-  display: flex;
-  align-items: center;
-  padding: 24rpx;
-  border: 2rpx solid #e5e8d4;
-  border-radius: 12rpx;
-  gap: 16rpx;
-}
-
-.payment-method-item.active {
-  border-color: #1e3a2f;
-  background-color: #eef2e4;
-}
-
-.method-icon {
-  font-size: 48rpx;
-  flex-shrink: 0;
-}
-
-.method-info {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 4rpx;
-}
-
-.method-name {
-  font-size: 28rpx;
-  font-weight: bold;
-  color: #26261f;
-}
-
-.method-desc {
-  font-size: 24rpx;
-  color: #6b6653;
-}
-
-.method-radio {
-  width: 40rpx;
-  height: 40rpx;
-  border: 2rpx solid #e5e8d4;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.method-radio.checked {
-  border-color: #1e3a2f;
-  background-color: #1e3a2f;
-}
-
-.radio-dot {
-  font-size: 24rpx;
-  color: #f3eddd;
-}
-
-.password-input {
-  margin-top: 24rpx;
-  padding: 24rpx;
-  background-color: #fbfcf7;
-  border-radius: 12rpx;
-}
-
-.password-label {
-  display: block;
-  font-size: 26rpx;
-  color: #26261f;
-  margin-bottom: 16rpx;
-  text-align: center;
-}
-
-.password-dots {
-  display: flex;
-  justify-content: center;
-  gap: 16rpx;
-}
-
-.dot {
-  width: 48rpx;
-  height: 48rpx;
-  border: 2rpx solid #e5e8d4;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.dot.filled {
-  border-color: #1e3a2f;
-  background-color: #eef2e4;
-}
-
-.dot text {
-  font-size: 32rpx;
-  color: #b08d4f;
-}
-
-.password-input-hidden {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.modal-footer {
-  padding: 24rpx 32rpx 32rpx;
-}
-
-.btn-pay-confirm {
+.btn-confirm-config {
   width: 100%;
-  height: 88rpx;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  background-color: #1e3a2f;
+  height: 86rpx;
+  border-radius: 999rpx;
+  background: linear-gradient(150deg, #274d3d 0%, #1e3a2f 100%);
+  border: 1rpx solid rgba(216, 188, 133, 0.45);
   color: #f3eddd;
-  border-radius: 44rpx;
-  font-size: 32rpx;
-  font-weight: bold;
-  border: none;
-  text-align: center;
-}
-
-.btn-pay-confirm[disabled] {
-  background-color: #f2f4ea;
-  color: #6b6653;
-}
-
-.self-use-toggle-section {
-  border: 1rpx solid #b7e2df;
-  background: #f0fdfa;
-}
-
-.self-use-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20rpx;
-}
-
-.self-use-toggle-copy {
-  flex: 1;
-  min-width: 0;
-}
-
-.self-use-toggle-heading {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-}
-
-.self-use-toggle-title {
   font-size: 28rpx;
   font-weight: 700;
-  color: #0f766e;
 }
 
-.self-use-toggle-desc {
-  display: block;
-  margin-top: 6rpx;
-  font-size: 22rpx;
-  line-height: 1.45;
-  color: #115e59;
-}
-
-.self-use-pill {
-  display: inline-block;
-  padding: 2rpx 12rpx;
-  border-radius: 999rpx;
-  font-size: 20rpx;
-  font-weight: 700;
-  color: #0f766e;
-  background: #ccfbf1;
-  border: 1rpx solid #5eead4;
-}
-
-.self-use-pill--sm {
-  font-size: 18rpx;
-  padding: 2rpx 10rpx;
-}
-
-.self-use-address-banner {
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-  background: #f0fdfa;
-  border: 1rpx solid #b7e2df;
-}
-
-.self-use-address-text {
-  font-size: 26rpx;
-  color: #115e59;
-  font-weight: 600;
-}
-
-.tip-text--self-use {
-  color: #0f766e;
-  font-weight: 600;
-}
-
-.price-label-wrap,
-.bottom-total-row {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-}
-
-.price-value-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-}
-
-.price-ref-strike {
-  font-size: 22rpx;
-  color: #9ca3af;
-  text-decoration: line-through;
+.btn-confirm-config[disabled] {
+  opacity: 0.65;
 }
 </style>

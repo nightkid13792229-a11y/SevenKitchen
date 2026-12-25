@@ -71,7 +71,7 @@ describe('checkout direct-buy storage contract', () => {
     expect(templateSource).toContain('bottom-price-per-package')
     expect(templateSource).not.toContain('bottom-price-package-summary')
     expect(templateSource).toContain('btn-submit-order')
-    expect(templateSource).toContain('提交订单')
+    expect(source).toContain('提交订单并支付')
     expect(templateSource).not.toContain('bottom-bar-amount-label')
     expect(templateSource).not.toContain('预计可喂{{ orderConfig.estimatedFeedDays }}天')
 
@@ -103,7 +103,7 @@ describe('checkout direct-buy storage contract', () => {
     })
 
     submitButtonBlocks.forEach((block) => {
-      expect(block).toContain('width: 240rpx;')
+      expect(block).toContain('min-width: 240rpx;')
       expect(block).toContain('margin: 0;')
       expect(block).toContain('height: 80rpx;')
       expect(block).toContain('border-radius: 40rpx;')
@@ -116,19 +116,21 @@ describe('checkout direct-buy storage contract', () => {
     expect(source).not.toContain('creditOriginalProductAmount')
     expect(source).not.toContain('定制费抵扣')
     expect(source).not.toContain('price-credit')
-    // 只删抵扣：支付金额与运费说明仍在
+    // 只删抵扣：支付金额与顺丰冷链包邮说明仍在
     expect(source).toContain('price-value-large')
     expect(source).toContain('totalAmount')
-    expect(source).toContain('已含顺丰冷链配送（不另收运费）')
+    expect(source).toContain('顺丰冷链包邮')
   })
 
-  it('把顾客在确认订单页填的备注随下单请求一起提交', () => {
+  it('把顾客在确认订单页填的备注随下单请求一起提交（默认折叠纯输入框、无内部视角文案）', () => {
     // 备注是在结算页才填的，价格快照里不会带着它，
     // 只送去算价的话客服/制作永远收不到 —— 必须放进下单请求体。
     expect(source).toContain('customerNote: customerNote.value.trim() || undefined')
     expect(source).toContain('const customerNote = ref(')
-    expect(source).toContain("placeholder=\"可填写过敏提醒、分装标签、配送时间等特殊要求\"")
+    expect(source).toContain('placeholder="选填，如配送或分装要求"')
     expect(source).toContain('maxlength="200"')
+    expect(source).toContain('toggleOrderNote')
+    expect(source).not.toContain('客服和制作同事都能看到')
   })
 
   it('shows which life-stage version is being bought', () => {
@@ -151,15 +153,15 @@ describe('checkout direct-buy storage contract', () => {
     expect(source).toContain('createWechatPayment')
     expect(source).toContain('requestWechatOrderPayment')
     expect(source).toContain('submitting')
-    expect(templateSource).toContain('提交订单并支付')
+    expect(source).toContain('提交订单并支付')
     expect(source).toContain('未扣款，订单已为您保留在待付款')
     expect(source).toContain('paymentSuccess=1')
 
-    // 2. 生鲜自煮与配齐补剂 + 不拆运费提示
-    expect(templateSource).toContain('生鲜急冻发货，收货后需蒸 / 炖 / 低温慢煮熟透后食用')
-    expect(templateSource).toContain('厨房已按配方配齐全部补剂，无需另购')
-    expect(templateSource).toContain('已含顺丰冷链配送（不另收运费）')
-    expect(templateSource).toContain('已含顺丰冷链配送')
+    // 2. 瘦身后的生鲜自煮与配齐补剂 + 顺丰冷链包邮提示
+    expect(templateSource).toContain('生鲜急冻 · 收货后请蒸/炖煮熟食用')
+    expect(templateSource).toContain('已配齐配方全部补剂')
+    expect(templateSource).toContain('包邮 ¥0.00')
+    expect(templateSource).toContain('顺丰冷链包邮')
 
     // 3. 制作日期点一次直接弹日历，无两步状态切换
     expect(templateSource).not.toContain('showProductionDatePicker')
@@ -198,8 +200,8 @@ describe('checkout direct-buy storage contract', () => {
     expect(source).toContain('showSelfUseToggle')
     expect(templateSource).toContain('内部自用单')
     expect(templateSource).toContain('内部自用免邮寄，无需填写收货地址')
-    expect(templateSource).toContain('厨房制作完工并进入急冻后，订单将自动完成')
-    expect(templateSource).toContain('提交内部自用单（免支付）')
+    expect(templateSource).toContain('制作完工进入急冻后，订单将自动完成')
+    expect(source).toContain('确认自用单（免付）')
     expect(source).toContain('isSelfUse: true')
     expect(source).toContain('内部自用单已生成，等待采购排产')
     // 一旦已有待确认订单 ID，锁定并隐藏自用开关，且跳过支付分支必须按建单时锁定的 pendingOrderIsSelfUse 判断
@@ -207,5 +209,21 @@ describe('checkout direct-buy storage contract', () => {
     expect(source).toContain('const pendingOrderIsSelfUse = ref(false)')
     expect(source).toContain('activeSelfUse.value || Boolean(createRes.data?.isSelfUse)')
     expect(source).toContain('if (pendingOrderIsSelfUse.value)')
+  })
+
+  it('v2 确认页：支持快捷制作日、3步冷链轴、就地修改份量分装/套数、无地址明示引导与清理旧死样式', () => {
+    const templateSource = source.slice(0, source.indexOf('<script setup'))
+
+    expect(templateSource).toContain('quick-date-grid')
+    expect(templateSource).toContain('timeline-card')
+    expect(source).toContain('cutoffShiftedNotice')
+    expect(source).toContain('priceRefreshNotice')
+    expect(source).toContain('openConfigEditor')
+    expect(source).toContain('confirmConfigEditor')
+    expect(source).toContain('changeStockSets')
+    expect(source).toContain('先填写收货地址')
+    expect(source).not.toContain('默认顺丰特快，1至2日送达')
+    expect(source).not.toContain('payment-guide-section')
+    expect(source).not.toContain('payment-modal-overlay')
   })
 })

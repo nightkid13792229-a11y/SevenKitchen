@@ -2,7 +2,6 @@ import { CoverTrashService } from './cover-trash.service';
 import {
   DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS,
   mergeDesignRationaleForbiddenClaims,
-  normalizeDesignRationaleSettings,
   scanDesignRationaleClaims,
 } from './design-rationale-config';
 import { scanForbiddenClaims } from './recipe-copywriting-compliance';
@@ -7342,25 +7341,20 @@ export class RecipeDesignerService {
   }
 
   /**
-   * 读取定制食谱「设计思路」当前生效的禁用词表（后台可配置，未配置或单测未 mock 时安全回退默认词表）。
+   * 读取定制食谱「设计思路」当前生效的禁用词表。
+   * 旧后台提示词配置表（agent_prompt_config）已冷归档退场，不再隐式读取；
+   * 统一使用内置默认合规词表，并支持通过环境变量 RECIPE_DESIGN_RATIONALE_FORBIDDEN_CLAIMS
+   * 逗号分隔追加禁用词（强制药物词底线不可被覆盖）。
    */
   async resolveDesignRationaleForbiddenClaims(): Promise<string[]> {
-    try {
-      const row = await (this.prisma as any)?.agentPromptConfig?.findUnique?.({
-        where: { purpose: 'RECIPE_DESIGN_RATIONALE' },
-        select: { configJson: true },
-      });
-      if (row?.configJson) {
-        return mergeDesignRationaleForbiddenClaims(
-          normalizeDesignRationaleSettings(row.configJson).forbiddenClaims,
-        );
-      }
-    } catch {
-      // 容错回退默认词表
-    }
-    return mergeDesignRationaleForbiddenClaims(
-      DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS,
-    );
+    const extra = (process.env.RECIPE_DESIGN_RATIONALE_FORBIDDEN_CLAIMS || '')
+      .split(/[,，\n]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    return mergeDesignRationaleForbiddenClaims([
+      ...DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS,
+      ...extra,
+    ]);
   }
 
   /** 保存成功后再扔旧图；失败只记录，不回滚已保存内容 */

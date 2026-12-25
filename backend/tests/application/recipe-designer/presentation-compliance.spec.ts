@@ -110,51 +110,18 @@ describe('人工保存 C 端展示字段合规校验（封堵漏口 B / C）', (
     expect(prisma.designRecipe.update).toHaveBeenCalledTimes(1);
   });
 
-  it('ORDER 模式人工保存 designRationale 时尊重后台可配置的禁用词表', async () => {
+  it('ORDER 模式人工保存 designRationale 时不再读取旧 agent_prompt_config 表，始终保留内置与强制药物禁用词', async () => {
     const { service, prisma } = createService({
       designMode: 'ORDER',
-      customForbiddenClaims: ['激素', '内部测试禁词'],
-    });
-
-    await expect(
-      service.updateDraftPresentation(
-        'draft-1',
-        { designRationale: '这段文字含内部测试禁词。' },
-        STAFF_ACCESS,
-      ),
-    ).rejects.toThrow(/内部测试禁词/);
-    expect(prisma.designRecipe.update).not.toHaveBeenCalled();
-  });
-
-  it('历史生产库旧版 17 词 configJson.forbiddenClaims 不能击穿 7 个新增高风险药物禁用词', async () => {
-    const LEGACY_17_CLAIMS = [
-      '治疗',
-      '治愈',
-      '疗效',
-      '药效',
-      '处方',
-      '预防',
-      '增强免疫',
-      '提高免疫力',
-      '抗炎',
-      '消炎',
-      '排毒',
-      '护肝',
-      '护肾',
-      '脱敏',
-      '药物',
-      '用药',
-      '吃药',
-    ];
-    const { service, prisma } = createService({
-      designMode: 'ORDER',
-      customForbiddenClaims: LEGACY_17_CLAIMS,
+      customForbiddenClaims: ['内部测试禁词'],
     });
 
     const resolved = await service.resolveDesignRationaleForbiddenClaims();
+    expect(prisma.agentPromptConfig.findUnique).not.toHaveBeenCalled();
     expect(resolved).toEqual(
       expect.arrayContaining([...MANDATORY_DESIGN_RATIONALE_MEDICATION_CLAIMS]),
     );
+    expect(resolved).not.toContain('内部测试禁词');
 
     for (const word of [
       '处方药',
@@ -174,6 +141,38 @@ describe('人工保存 C 端展示字段合规校验（封堵漏口 B / C）', (
       ).rejects.toThrow(/设计思路含禁用表述/);
     }
     expect(prisma.designRecipe.update).not.toHaveBeenCalled();
+  });
+
+  it('ORDER 模式支持通过环境变量 RECIPE_DESIGN_RATIONALE_FORBIDDEN_CLAIMS 安全追加禁用词', async () => {
+    const original = process.env.RECIPE_DESIGN_RATIONALE_FORBIDDEN_CLAIMS;
+    process.env.RECIPE_DESIGN_RATIONALE_FORBIDDEN_CLAIMS = '内部测试禁词, 额外禁词';
+    try {
+      const { service, prisma } = createService({ designMode: 'ORDER' });
+      const resolved = await service.resolveDesignRationaleForbiddenClaims();
+      expect(prisma.agentPromptConfig.findUnique).not.toHaveBeenCalled();
+      expect(resolved).toEqual(
+        expect.arrayContaining([
+          ...MANDATORY_DESIGN_RATIONALE_MEDICATION_CLAIMS,
+          '内部测试禁词',
+          '额外禁词',
+        ]),
+      );
+
+      await expect(
+        service.updateDraftPresentation(
+          'draft-1',
+          { designRationale: '这段文字含内部测试禁词。' },
+          STAFF_ACCESS,
+        ),
+      ).rejects.toThrow(/内部测试禁词/);
+      expect(prisma.designRecipe.update).not.toHaveBeenCalled();
+    } finally {
+      if (original === undefined) {
+        delete process.env.RECIPE_DESIGN_RATIONALE_FORBIDDEN_CLAIMS;
+      } else {
+        process.env.RECIPE_DESIGN_RATIONALE_FORBIDDEN_CLAIMS = original;
+      }
+    }
   });
 
   it('ORDER 模式人工保存 coverTitle 命中禁用表述时 400 拦截且不写库', async () => {

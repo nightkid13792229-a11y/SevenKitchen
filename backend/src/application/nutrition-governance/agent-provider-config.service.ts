@@ -221,19 +221,10 @@ export class AgentProviderConfigService {
   }
 
   /**
-   * 通用 provider 运行时配置（2026-10-18）。
+   * 通用 provider 运行时配置（不回退全局默认）。
    *
-   * ## 为什么要有它
-   *
-   * 原有的 `getEnabledDeepSeekRuntimeConfig` **写死** `provider: 'DEEPSEEK'`，
-   * 而且取不到时会**回退到全局默认**（一个纯文本模型）。
-   * 生图用途（`RECIPE_COVER_IMAGE` / provider = ZHIPU）用不了它：
-   * 回退到 DeepSeek 的文本模型，请求必然失败，而且报错信息会骗人。
-   *
-   * ## 与 DeepSeek 版的区别
-   *
-   * **不回退**。指定的 `purpose` 没配就是没配，直接报清楚 —— 
-   * 让管理员去后台把它配上，而不是偷偷用一个不相干的模型顶上。
+   * 与 `getEnabledDeepSeekRuntimeConfig` 的区别：指定 `purpose` 与 `provider`
+   * 未配置时直接报错，不静默回退到全局 DeepSeek 文本模型。
    */
   async getEnabledProviderRuntimeConfig(input: {
     purpose: string;

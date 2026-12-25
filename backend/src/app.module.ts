@@ -236,26 +236,8 @@ import { NutritionFoodController } from './interfaces/controllers/nutrition-food
 import { NutritionFoodService } from './application/nutrition-food/nutrition-food.service';
 import { NutritionGovernanceController } from './interfaces/controllers/nutrition-governance.controller';
 import { NutritionGovernanceService } from './application/nutrition-governance/nutrition-governance.service';
-import { IngredientCreationController } from './interfaces/controllers/ingredient-creation.controller';
-import { SupplementDraftController } from './interfaces/controllers/supplement-draft.controller';
 import { IngredientCatalogController } from './interfaces/controllers/ingredient-catalog.controller';
-import { SupplementAgentController } from './interfaces/controllers/supplement-agent.controller';
-import { SupplementLabelIntakeService } from './application/ingredient-creation/supplement-label-intake.service';
-import { SupplementLabelVisionService } from './application/ingredient-creation/supplement-label-vision.service';
-import { IngredientCreationAuditService } from './application/ingredient-creation/ingredient-creation-audit.service';
 import { IngredientCreationCandidateService } from './application/ingredient-creation/ingredient-creation-candidate.service';
-import { IngredientCreationAuthorizeService } from './application/ingredient-creation/ingredient-creation-authorize.service';
-import { IngredientCheckRunService } from './application/ingredient-creation/ingredient-check-run.service';
-import { IngredientCreationCheckService } from './application/ingredient-creation/ingredient-creation-check.service';
-import { IngredientCreationCommitService } from './application/ingredient-creation/ingredient-creation-commit.service';
-import { FoodDirectCreationService } from './application/ingredient-creation/food-direct-creation.service';
-import { SupplementIngredientService } from './application/ingredient-creation/supplement-ingredient.service';
-import { SupplementDraftService } from './application/ingredient-creation/supplement-draft.service';
-import { SupplementDraftAiService } from './application/ingredient-creation/supplement-draft-ai.service';
-import { SupplementDraftReviewService } from './application/ingredient-creation/supplement-draft-review.service';
-import { SupplementFinalizeService } from './application/ingredient-creation/supplement-finalize.service';
-import { SupplementVerificationService } from './application/ingredient-creation/supplement-verification.service';
-import { SupplementLinkPreviewService } from './application/ingredient-creation/supplement-link-preview.service';
 import { FeedAdditiveCatalogService } from './domain/ingredient/feed-additive-catalog.service';
 import { FeedMaterialCatalogService } from './domain/ingredient/feed-material-catalog.service';
 import { IngredientCreationMergeService } from './application/ingredient-creation/ingredient-creation-merge.service';
@@ -366,7 +348,6 @@ import { IngredientReadinessService } from './application/nutrition-calculation/
 import { NutrientMappingAuditService } from './application/nutrition-calculation/nutrient-mapping-audit.service';
 import { NutritionUnitNormalizerService } from './application/nutrition-calculation/nutrition-unit-normalizer.service';
 import { NutritionStandardService } from './application/nutrition-standard/nutrition-standard.service';
-import { IngredientCreationDraftService } from './application/ingredient-creation/ingredient-creation-draft.service';
 import { RecipeDesignerService } from './application/recipe-designer/recipe-designer.service';
 import { SupplementTargetService } from './application/recipe-designer/supplement-target.service';
 import { OrderRecipeDesignService } from './application/recipe-designer/order-recipe-design.service';
@@ -539,10 +520,7 @@ validatePrismaConfig();
     SharedPhotosController,
     NutritionFoodController,
     NutritionGovernanceController,
-    IngredientCreationController,
-    SupplementDraftController,
     IngredientCatalogController,
-    SupplementAgentController,
     SearchGovernanceController,
     RecommendedProductController,
     ReviewsController,
@@ -1125,27 +1103,11 @@ validatePrismaConfig();
     SupplementOrderAdjustmentService,
     NutrientMappingAuditService,
     IngredientReadinessService,
-    IngredientCreationDraftService,
-    IngredientCreationAuditService,
     IngredientCreationCandidateService,
     IngredientCreationOnlineService,
     IngredientCreationMergeService,
-    IngredientCreationCheckService,
-    IngredientCheckRunService,
-    IngredientCreationAuthorizeService,
-    IngredientCreationCommitService,
-    FoodDirectCreationService,
-    SupplementIngredientService,
-    SupplementLinkPreviewService,
     FeedAdditiveCatalogService,
     FeedMaterialCatalogService,
-    SupplementLabelIntakeService,
-    SupplementLabelVisionService,
-    SupplementDraftService,
-    SupplementDraftAiService,
-    SupplementDraftReviewService,
-    SupplementFinalizeService,
-    SupplementVerificationService,
     FediafTargetSelectorService,
     NutritionUnitNormalizerService,
     IngredientBatchReplaceService,

@@ -2,18 +2,11 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
 /**
- * 这个文件守的是「已经被删掉的危险做法不要再回来」，不是「不许再做 AI 辅助建原料」。
- *
- * 2026-05-27 做过一版手机端「AI 新增食材」：后台有一个 agent 服务直接生成并写入原料，
- * 小程序里有列表 / 草稿 / 详情三个页面。2026-05-30 整套删除，只保留迁移历史
- * （删除原因已不可考，老板 2026-10-22 确认记不清了）。
- *
- * 2026-10-22 重新做的是**后台 Web 端的六站向导**：每一步人工确认、提交只落「待验证」、
- * 确认可用必须管理员点。两者的安全边界不同，所以这里改为守具体的危险行为：
- *   1) 不要再出现那个「自动创建并写入」的 agent 服务；
- *   2) 不要再出现把营养档案自动写成「已验证」的代码路径；
- *   3) 保留已应用的迁移历史，避免部署时版本对不上。
- * 手机端页面是否复活，由 `miniapp/src/pages/ingredient-creation.regression.spec.ts` 负责。
+ * 这个文件守的是「已经被删掉的危险做法与退场的旧 Web AI 原料建档链路不要再回来」：
+ *   1) 不要再出现早期「自动创建并写入」的 agent 服务；
+ *   2) 统一提案审核落库（`IngredientProposalService`）写入营养档案时直接置为 `VERIFIED` 并记录确认人/时间；
+ *   3) 保留已应用的迁移历史，避免部署时版本对不上；
+ *   4) 确认 2026-12-26 退场的旧 Web 原料 AI 控制器/服务与内置对话层不再复活。
  */
 describe('removed AI ingredient creation workflow (auto-write path)', () => {
   const backendRoot = resolve(__dirname, '../..');
@@ -25,6 +18,8 @@ describe('removed AI ingredient creation workflow (auto-write path)', () => {
   const retainedMigrationHistory = [
     join('prisma', 'migrations', `202605270003_add_${featureSnake}_agent`),
     join('prisma', 'migrations', `202605300001_drop_${featureSnake}_agent`),
+    join('prisma', 'migrations', '20261220030100_supplement_label_provider_config'),
+    join('prisma', 'migrations', '20261225020000_add_ingredient_proposal'),
   ];
 
   function collectFiles(path: string): string[] {
@@ -59,28 +54,35 @@ describe('removed AI ingredient creation workflow (auto-write path)', () => {
     }
   });
 
-  it('授权写入即确认：营养档案直接 VERIFIED 并带确认人/时间', () => {
-    const commitService = join(
+  it('统一提案审核通过即确认：营养档案直接 VERIFIED 并带确认人/时间', () => {
+    const proposalService = join(
       backendRoot,
       'src',
       'application',
-      featureSlug,
-      `${featureSlug}-commit.service.ts`,
+      'ingredient-proposal',
+      'ingredient-proposal.service.ts',
     );
 
-    expect(existsSync(commitService)).toBe(true);
-    const source = readFileSync(commitService, 'utf8');
+    expect(existsSync(proposalService)).toBe(true);
+    const source = readFileSync(proposalService, 'utf8');
 
-    // 2026-11-21 起与补剂线一致：授权写入即确认可用。
-    expect(source).toMatch(/status:\s*'VERIFIED'/);
-    expect(source).toMatch(/verifiedBy:\s*createdBy/);
+    expect(source).toMatch(/status:\s*(NutritionFoodStatus\.)?VERIFIED|status:\s*'VERIFIED'/);
+    expect(source).toMatch(/verifiedBy/);
     expect(source).toMatch(/verifiedAt/);
-    expect(source).not.toMatch(/status:\s*'PENDING'/);
   });
 
-  it('does not resurrect the retired embedded web chat agent services or backend skills', () => {
+  it('does not resurrect retired embedded web AI ingredient controllers, services, or backend skills', () => {
     const retiredPaths = [
+      join('src', 'interfaces', 'controllers', 'ingredient-creation.controller.ts'),
+      join('src', 'interfaces', 'controllers', 'supplement-draft.controller.ts'),
+      join('src', 'interfaces', 'controllers', 'supplement-agent.controller.ts'),
       join('src', 'application', featureSlug, 'ingredient-draft-agent.service.ts'),
+      join('src', 'application', featureSlug, 'supplement-draft-ai.service.ts'),
+      join('src', 'application', featureSlug, 'supplement-label-vision.service.ts'),
+      join('src', 'application', featureSlug, 'supplement-label-intake.service.ts'),
+      join('src', 'application', featureSlug, 'supplement-link-preview.service.ts'),
+      join('src', 'application', featureSlug, 'ingredient-creation-commit.service.ts'),
+      join('src', 'application', featureSlug, 'food-direct-creation.service.ts'),
       join('src', 'application', 'recipe-designer', 'agent', 'recipe-agent.service.ts'),
       join('src', 'interfaces', 'controllers', 'recipe-agent.controller.ts'),
       join('skills'),

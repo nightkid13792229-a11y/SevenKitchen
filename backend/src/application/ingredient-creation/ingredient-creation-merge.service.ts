@@ -6,9 +6,7 @@ import {
 } from '../../domain/ingredient-creation/nutrition-merge';
 import { NUTRITION_FIELD_CATALOG } from '../../domain/ingredient/nutrition-field-catalog';
 import { PrismaService } from '../../infrastructure/prisma.service';
-import { IngredientCreationDraftService } from './ingredient-creation-draft.service';
 import type {
-  IngredientCreationDraft,
   MergePlan,
   NutritionEvidenceEntry,
   ProfileDraft,
@@ -26,12 +24,6 @@ export interface StatelessMergeInput {
 export interface StatelessMergeResult {
   mergePlan: MergePlan;
   profileDraft: ProfileDraft;
-}
-
-/** 选中主来源与补位来源，生成缝合方案。 */
-export interface CreateMergePlanInput {
-  primarySourceRecordId: string;
-  supplementalSourceRecordIds: string[];
 }
 
 /** 人工裁决一个冲突字段。 */
@@ -75,16 +67,6 @@ function readNumeric(value: unknown): number | null {
 
   const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-function isMergePlan(value: unknown): value is MergePlan {
-  return (
-    isRecord(value) &&
-    typeof value.primarySourceRecordId === 'string' &&
-    Array.isArray(value.rows) &&
-    Array.isArray(value.conflicts) &&
-    Array.isArray(value.missingFields)
-  );
 }
 
 function readMeta(profile: unknown): Record<string, unknown> | null {
@@ -160,100 +142,15 @@ export function toSourceNutrition(
 }
 
 /**
- * 缝合方案的应用服务。
- *
- * 职责：读来源记录 → 适配 `SourceNutrition` → 调领域层生成/裁决方案 →
- * 写 MERGE 提案快照 → 把当前方案 patch 进草稿。控制器只转发。
- *
- * 快照与当前方案的顺序有硬要求：**先存原始快照，再写当前方案**。人工裁决会覆盖
- * `mergePlan`，但 `proposalHistory` 里必须永远保留 AI 当初提的那一版（含冲突候选）。
+ * 无状态多源营养合并的应用服务（供统一营养源工具 `IngredientToolsController` 使用）。
  */
 @Injectable()
 export class IngredientCreationMergeService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly draftService: IngredientCreationDraftService,
-  ) {}
-
-  async createMergePlan(
-    draftId: string,
-    input: CreateMergePlanInput,
-  ): Promise<MergePlan> {
-    const draft = await this.draftService.get(draftId);
-    const sourceIds = [
-      input.primarySourceRecordId,
-      ...input.supplementalSourceRecordIds,
-    ];
-    const records = await this.loadSourceRecords(sourceIds);
-
-    const primaryRecord = records.get(input.primarySourceRecordId);
-    if (!primaryRecord) {
-      throw new BadRequestException(
-        `营养来源记录 ${input.primarySourceRecordId} 不存在，不能作为主来源`,
-      );
-    }
-
-    const supplementals = input.supplementalSourceRecordIds.map(
-      (sourceRecordId): SourceNutrition => {
-        const record = records.get(sourceRecordId);
-        if (!record) {
-          throw new BadRequestException(
-            `营养来源记录 ${sourceRecordId} 不存在，不能作为补位来源`,
-          );
-        }
-        return toSourceNutrition(record.id, record.normalizedNutrition);
-      },
-    );
-
-    const plan = buildMergePlan({
-      primary: toSourceNutrition(
-        primaryRecord.id,
-        primaryRecord.normalizedNutrition,
-      ),
-      supplementals,
-    });
-
-    // 1) 先把 AI 原始方案存成快照（只追加，不覆盖）。
-    await this.draftService.appendProposal(
-      draftId,
-      plan as unknown as Record<string, unknown>,
-      'MERGE',
-    );
-    // 2) 再写当前方案；人工裁决只会改这一步的结果。
-    await this.draftService.patch(draftId, draft.step, { mergePlan: plan });
-
-    return plan;
-  }
-
-  async resolveConflict(
-    draftId: string,
-    input: ResolveMergeConflictInput,
-  ): Promise<MergePlan> {
-    const draft = await this.draftService.get(draftId);
-    const plan = this.requireMergePlan(draft);
-
-    let resolved: MergePlan;
-    try {
-      resolved = applyManualResolution(plan, input.fieldPath, {
-        sourceRecordId: input.sourceRecordId,
-      });
-    } catch (error) {
-      // 领域层抛的是普通 Error（无值可裁决 / 来源没提供该字段 / 未知字段），
-      // 这些都是入参问题，统一映射成 400，而不是落到 500。
-      throw new BadRequestException(
-        error instanceof Error ? error.message : '人工裁决失败',
-      );
-    }
-
-    // 只更新当前方案；proposalHistory 是 appendProposal 的专属领地，这里绝不碰。
-    await this.draftService.patch(draftId, draft.step, { mergePlan: resolved });
-
-    return resolved;
-  }
+  constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * 无状态多源营养合并（不依赖 draftId），直接产出可传给 `foods/validate` 与 `foods/commit`
-   * 的结构化 `ProfileDraft`（含逐项 `NutritionEvidenceEntry` 证据账本）。
+   * 无状态多源营养合并（不依赖 draftId），直接产出可传给统一提案的结构化
+   * `ProfileDraft`（含逐项 `NutritionEvidenceEntry` 证据账本）。
    */
   async mergeStateless(
     input: StatelessMergeInput,
@@ -330,14 +227,6 @@ export class IngredientCreationMergeService {
       mergePlan: plan,
       profileDraft,
     };
-  }
-
-  private requireMergePlan(draft: IngredientCreationDraft): MergePlan {
-    const plan = draft.payload.mergePlan;
-    if (!isMergePlan(plan)) {
-      throw new BadRequestException('草稿还没有缝合方案，请先生成缝合方案');
-    }
-    return plan;
   }
 
   /** 读齐来源记录；不存在或没有营养数据都不进缝合（不猜、不补 0）。 */

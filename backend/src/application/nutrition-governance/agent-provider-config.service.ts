@@ -16,8 +16,6 @@ export const DEFAULT_AGENT_PURPOSE = 'DEFAULT';
  */
 export const PURCHASE_REIMBURSEMENT_AGENT_PURPOSE = 'PROCUREMENT_SKU_DRAFT';
 export const DEEPSEEK_PROVIDER = 'DEEPSEEK';
-/** 补剂标签双图识图与电商链接抓取（需视觉可用模型，如 deepseek-flash） */
-export const SUPPLEMENT_LABEL_AGENT_PURPOSE = 'SUPPLEMENT_LABEL';
 
 const DEFAULT_DEEPSEEK_SETTINGS = {
   purpose: NUTRITION_AGENT_PURPOSE,

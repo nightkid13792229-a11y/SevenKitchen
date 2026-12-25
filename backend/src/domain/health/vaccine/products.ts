@@ -1857,10 +1857,22 @@ export const VACCINE_DISAMBIGUATION_PRESETS: VaccineDisambiguationPreset[] = [
     components: ['rabies'],
   },
   {
+    id: 'puppy-dp',
+    title: '幼犬早期二联（犬瘟 + 细小）',
+    subtitle: '常见如宠必威幼犬保、犬特威、汪幼保',
+    components: ['cdv', 'cpv'],
+  },
+  {
     id: 'lepto-single',
     title: '单支钩端螺旋体疫苗',
     subtitle: '常见如宠必威乐必妥',
     components: ['lepto'],
+  },
+  {
+    id: 'bordetella-single',
+    title: '犬窝咳 / 呼吸道疫苗',
+    subtitle: '常去寄养、美容或狗聚会的可选疫苗',
+    components: ['bordetella'],
   },
 ];
 
@@ -1895,6 +1907,10 @@ function deriveProductDisplayHint(product: VaccineProduct): string {
     );
     return aliasTag ? `核心联苗 · 常叫${aliasTag}` : '核心联苗（不含钩端）';
   }
+  const hasDp =
+    product.components.includes('cdv') && product.components.includes('cpv');
+  if (hasDp && hasRabies) return '犬瘟+细小+狂犬三联';
+  if (hasDp) return '犬瘟+细小二联苗';
   if (hasRabies) return '狂犬单苗';
   if (hasLepto) return '钩端单苗';
   return '其他单苗';

@@ -4,6 +4,7 @@ jest.mock('../../../../src/application/health/pdf-page-renderer', () => ({
 
 import { buildPlanView } from '../../../../src/domain/health/vaccine/engine';
 import {
+  buildVaccineCatalog,
   classifyRecordKinds,
   findProductByText,
   resolveCombinedComponentsFromText,
@@ -306,5 +307,22 @@ describe('2026-12-25 疫苗板块临床升级回归测试', () => {
     ]);
     const stalePlan = await service.getPlan('u1', 'd-med');
     expect(stalePlan.safetyAlerts?.recentMedical).toBeNull();
+  });
+
+  it('DOM-1: 国产苗标签准确（汪倍护三联、犬特威/汪幼保/金倍安二联）、不推荐口径不变、兜底分类补齐二联与犬窝咳', () => {
+    const catalog = buildVaccineCatalog();
+    const byName = new Map(catalog.products.map((p) => [p.name, p]));
+
+    expect(byName.get('汪倍护')?.displayHint).toBe('犬瘟+细小+狂犬三联');
+    expect(byName.get('汪倍护')?.recommendable).toBe(false);
+    for (const dp of ['犬特威', '汪幼保', '金倍安']) {
+      expect(byName.get(dp)?.displayHint).toBe('犬瘟+细小二联苗');
+      expect(byName.get(dp)?.recommendable).toBe(false);
+    }
+
+    const presetIds = catalog.disambiguationPresets.map((p) => p.id);
+    expect(presetIds).toContain('puppy-dp');
+    expect(presetIds).toContain('bordetella-single');
+    expect(presetIds).toHaveLength(6);
   });
 });

@@ -70,7 +70,7 @@
               <input
                 class="vk-editor__search"
                 :value="keyword"
-                placeholder="搜商品名或俗称（如 卫佳、英特威、四联、狂犬）"
+                placeholder="搜商品名、品牌或俗称（如 卫佳、中牧、科前、二联、狂犬）"
                 placeholder-class="vk-editor__ph"
                 @input="onKeywordInput"
               />
@@ -616,7 +616,7 @@ function isQuickSelected(productName: string): boolean {
   return normalizeProductName(name.value) === normalizeProductName(productName)
 }
 
-/** 分组产品列表：高频进口苗置顶，其后按联苗/狂犬/钩端/其他分组 */
+/** 分组产品列表：高频进口苗置顶，国产苗按「联苗（四联/二联/三联）」与「国产狂犬」分开展示（不推荐但方便自选） */
 const groupedProducts = computed(() => {
   const list = filterCatalogProducts(props.products || [], keyword.value)
   if (list.length === 0) return []
@@ -628,18 +628,25 @@ const groupedProducts = computed(() => {
   const rest = list.filter((p) => !popularNames.has(p.name))
   const groups: { key: string; label: string; items: VaccineCatalogProduct[] }[] = []
   if (popular.length > 0) groups.push({ key: 'popular', label: '最常见进口苗', items: popular })
-  const combos = rest.filter((p) => p.categoryGroup === 'combo' && p.recommendable !== false)
-  const rabies = rest.filter((p) => p.categoryGroup === 'rabies' && p.recommendable !== false)
-  const lepto = rest.filter((p) => p.categoryGroup === 'lepto' && p.recommendable !== false)
-  const others = rest.filter(
-    (p) =>
-      p.recommendable === false ||
-      (p.categoryGroup !== 'combo' && p.categoryGroup !== 'rabies' && p.categoryGroup !== 'lepto'),
+  const importedRest = rest.filter((p) => p.recommendable !== false)
+  const combos = importedRest.filter((p) => p.categoryGroup === 'combo')
+  const rabies = importedRest.filter((p) => p.categoryGroup === 'rabies')
+  const lepto = importedRest.filter((p) => p.categoryGroup === 'lepto')
+  const importedOthers = importedRest.filter(
+    (p) => p.categoryGroup !== 'combo' && p.categoryGroup !== 'rabies' && p.categoryGroup !== 'lepto',
   )
+  const domestic = rest.filter((p) => p.recommendable === false)
+  const isPureRabies = (p: VaccineCatalogProduct) =>
+    p.components.length === 1 && p.components[0] === 'rabies'
+  const domesticCombos = domestic.filter((p) => !isPureRabies(p))
+  const domesticRabies = domestic.filter((p) => isPureRabies(p))
+
   if (combos.length > 0) groups.push({ key: 'combo', label: '其他进口联苗', items: combos })
   if (rabies.length > 0) groups.push({ key: 'rabies', label: '狂犬疫苗', items: rabies })
   if (lepto.length > 0) groups.push({ key: 'lepto', label: '钩端疫苗', items: lepto })
-  if (others.length > 0) groups.push({ key: 'other', label: '国产及其他疫苗', items: others })
+  if (importedOthers.length > 0) groups.push({ key: 'imported-other', label: '其他进口苗', items: importedOthers })
+  if (domesticCombos.length > 0) groups.push({ key: 'domestic-combo', label: '国产联苗（四联 / 二联 / 三联）', items: domesticCombos })
+  if (domesticRabies.length > 0) groups.push({ key: 'domestic-rabies', label: '国产狂犬', items: domesticRabies })
   return groups.length > 0 ? groups : [{ key: 'all', label: '全部常见疫苗', items: list }]
 })
 

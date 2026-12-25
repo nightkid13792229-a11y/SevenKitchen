@@ -178,10 +178,22 @@ export const VACCINE_DISAMBIGUATION_FALLBACK: VaccineDisambiguationPreset[] = [
     components: ['rabies'],
   },
   {
+    id: 'puppy-dp',
+    title: '幼犬早期二联（犬瘟 + 细小）',
+    subtitle: '常见如宠必威幼犬保、犬特威、汪幼保',
+    components: ['cdv', 'cpv'],
+  },
+  {
     id: 'lepto-single',
     title: '单支钩端螺旋体疫苗',
     subtitle: '常见如宠必威乐必妥',
     components: ['lepto'],
+  },
+  {
+    id: 'bordetella-single',
+    title: '犬窝咳 / 呼吸道疫苗',
+    subtitle: '常去寄养、美容或狗聚会的可选疫苗',
+    components: ['bordetella'],
   },
 ]
 
@@ -224,25 +236,35 @@ export function normalizeProductName(value: string): string {
     .replace(/[·・\-_/\\、,，.。．()（）【】\[\]]/g, '')
 }
 
-/** 在目录里找这个名字对应的产品（归一化之后比），找不到回 null */
+/** 在目录里找这个名字对应的产品（归一化后精确匹配全名或别名），找不到回 null */
 export function findCatalogProduct(
   products: readonly VaccineCatalogProduct[],
   name: string,
 ): VaccineCatalogProduct | null {
   const key = normalizeProductName(name)
   if (!key) return null
-  return products.find((item) => normalizeProductName(item.name) === key) || null
+  const byName = products.find((item) => normalizeProductName(item.name) === key)
+  if (byName) return byName
+  return (
+    products.find(
+      (item) =>
+        Array.isArray(item.searchAliases) &&
+        item.searchAliases.some((alias) => normalizeProductName(alias) === key),
+    ) || null
+  )
 }
 
-/** 名字/别名/厂商按关键词命中的候选（"从常见疫苗选"面板里边打字边筛） */
+/** 名字/别名/厂商按关键词命中的候选（"从常见疫苗选"面板里边打字边筛；搜「国产/国内」返回全部国产苗） */
 export function filterCatalogProducts(
   products: readonly VaccineCatalogProduct[],
   keyword: string,
 ): VaccineCatalogProduct[] {
   const key = normalizeProductName(keyword)
   if (!key) return products.slice(0, 50)
+  const isDomesticQuery = key === '国产' || key === '国内' || key === '国产苗' || key === '国产疫苗'
   return products
     .filter((item) => {
+      if (isDomesticQuery && item.recommendable === false) return true
       if (normalizeProductName(item.name).includes(key)) return true
       if (item.manufacturer && normalizeProductName(item.manufacturer).includes(key)) return true
       if (item.displayHint && normalizeProductName(item.displayHint).includes(key)) return true

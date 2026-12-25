@@ -131,9 +131,21 @@ describe('疫苗 · 产品名归一化（与后端同一套规则）', () => {
     expect(findCatalogProduct(products, '')).toBeNull();
   });
 
-  it('"从产品库选"面板按关键字筛；空关键字给前几条', () => {
+  it('"从产品库选"面板按关键字筛；空关键字给前几条；搜「国产/国内」返回全部国产苗', () => {
     expect(filterCatalogProducts(products, '卫佳').map((item) => item.name)).toEqual(['卫佳捌']);
     expect(filterCatalogProducts(products, '').length).toBe(2);
+
+    const mixed = [
+      { name: '卫佳伍', components: ['cdv', 'cpv', 'cav', 'cpi'], recommendable: true },
+      { name: '科旺福', components: ['cdv', 'cpv', 'cav', 'cpi'], recommendable: false, searchAliases: ['科前犬四联'] },
+      { name: '犬特威', components: ['cdv', 'cpv'], recommendable: false, displayHint: '犬瘟+细小二联苗' },
+    ];
+    expect(filterCatalogProducts(mixed, '国产').map((item) => item.name)).toEqual(['科旺福', '犬特威']);
+    expect(filterCatalogProducts(mixed, '国内').map((item) => item.name)).toEqual(['科旺福', '犬特威']);
+    expect(filterCatalogProducts(mixed, '二联').map((item) => item.name)).toEqual(['犬特威']);
+    // 精确别名可直接识别（避免误弹“不在常见目录里”），但模糊简称仍返回 null 走分流
+    expect(findCatalogProduct(mixed, '科前犬四联')?.name).toBe('科旺福');
+    expect(findCatalogProduct(mixed, '四联')).toBeNull();
   });
 
   it('目录查得到才写"含 …"，查不到就不写（绝不猜）', () => {
